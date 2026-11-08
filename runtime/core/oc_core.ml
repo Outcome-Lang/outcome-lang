@@ -34,13 +34,6 @@ let rec length = function
 | [] -> 0
 | _ :: l' -> Stdlib.Int.succ (length l')
 
-(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
-
-let rec app l0 m =
-  match l0 with
-  | [] -> m
-  | a :: l1 -> a :: (app l1 m)
-
 type comparison =
 | Eq
 | Lt
@@ -1205,12 +1198,6 @@ module N =
       n0
  end
 
-(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
-
-let rec map f = function
-| [] -> []
-| a :: l1 -> (f a) :: (map f l1)
-
 (** val seq : int -> int -> int list **)
 
 let rec seq start len =
@@ -1302,7 +1289,7 @@ let rec last l0 d =
 
 let rec rev = function
 | [] -> []
-| x :: l' -> app (rev l') (x :: [])
+| x :: l' -> List.append (rev l') (x :: [])
 
 (** val rev_append : 'a1 list -> 'a1 list -> 'a1 list **)
 
@@ -1310,12 +1297,6 @@ let rec rev_append l0 l' =
   match l0 with
   | [] -> l'
   | a :: l1 -> rev_append l1 (a :: l')
-
-(** val concat : 'a1 list list -> 'a1 list **)
-
-let rec concat = function
-| [] -> []
-| x :: l1 -> app x (concat l1)
 
 (** val list_eq_dec : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
 
@@ -1329,24 +1310,12 @@ let rec list_eq_dec eq_dec0 l0 l' =
      | [] -> false
      | a :: l2 -> if eq_dec0 y a then list_eq_dec eq_dec0 l1 l2 else false)
 
-(** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
-
-let rec flat_map f = function
-| [] -> []
-| x :: l1 -> app (f x) (flat_map f l1)
-
 (** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
 
 let rec fold_left f l0 a0 =
   match l0 with
   | [] -> a0
   | b :: l1 -> fold_left f l1 (f a0 b)
-
-(** val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1 **)
-
-let rec fold_right f a0 = function
-| [] -> a0
-| b :: l1 -> f b (fold_right f a0 l1)
 
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
@@ -1359,12 +1328,6 @@ let rec existsb f = function
 let rec forallb f = function
 | [] -> true
 | a :: l1 -> (&&) (f a) (forallb f l1)
-
-(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
-
-let rec filter f = function
-| [] -> []
-| x :: l1 -> if f x then x :: (filter f l1) else filter f l1
 
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
@@ -1391,7 +1354,7 @@ let rec nodup decA = function
 (** val list_sum : int list -> int **)
 
 let list_sum l0 =
-  fold_right add 0 l0
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) add 0 l0
 
 module Z =
  struct
@@ -3867,7 +3830,7 @@ let h0 =
 (** val bytes_of : string -> Big_int_Z.big_int list **)
 
 let bytes_of s =
-  map (fun c -> N.of_nat (nat_of_ascii c))
+  List.map (fun c -> N.of_nat (nat_of_ascii c))
     ((fun s -> List.init (String.length s) (fun i -> s.[i])) s)
 
 (** val string_of : Big_int_Z.big_int list -> string **)
@@ -3876,7 +3839,7 @@ let string_of bs =
   (fun l ->
       let a = Array.of_list l in
       String.init (Array.length a) (fun i -> a.(i)))
-    (map ascii_of_N bs)
+    (List.map ascii_of_N bs)
 
 (** val be_bytes : Big_int_Z.big_int -> Big_int_Z.big_int list **)
 
@@ -4036,13 +3999,13 @@ let pad bs =
       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
       Big_int_Z.unit_big_int)))
   in
-  app bs
-    (app ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+  List.append bs
+    (List.append ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
       (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))) :: [])
-      (app (repeat Big_int_Z.zero_big_int zeros)
-        (map (fun i ->
+      (List.append (repeat Big_int_Z.zero_big_int zeros)
+        (List.map (fun i ->
           N.modulo
             (shr
               (N.mul (Big_int_Z.mult_int_big_int 2
@@ -4154,7 +4117,7 @@ let rec sched n0 w =
               (Stdlib.Int.succ 0)))))))))))))))))
             w Big_int_Z.zero_big_int))
     in
-    sched n' (app w (v :: [])))
+    sched n' (List.append w (v :: [])))
     n0
 
 (** val round :
@@ -4221,19 +4184,20 @@ let compress hs block =
           (words block)))
       hs
   in
-  map (fun p -> add32 (fst p) (snd p)) (combine hs s)
+  List.map (fun p -> add32 (fst p) (snd p)) (combine hs s)
 
 (** val sha256 : string -> string **)
 
 let sha256 s =
   let p = pad (bytes_of s) in
-  string_of (flat_map be_bytes (fold_left compress (blocks (length p) p) h0))
+  string_of
+    (List.concat_map be_bytes (fold_left compress (blocks (length p) p) h0))
 
 (** val xor_bytes :
     Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list **)
 
 let xor_bytes a b =
-  map (fun p -> N.coq_lxor (fst p) (snd p)) (combine a b)
+  List.map (fun p -> N.coq_lxor (fst p) (snd p)) (combine a b)
 
 (** val hmac_key : string -> Big_int_Z.big_int list **)
 
@@ -4267,7 +4231,7 @@ let hmac_key key1 =
        then sha256 key1
        else key1)
   in
-  app k0
+  List.append k0
     (repeat Big_int_Z.zero_big_int
       (sub (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -4401,7 +4365,7 @@ let hex s =
   (fun l ->
       let a = Array.of_list l in
       String.init (Array.length a) (fun i -> a.(i)))
-    (flat_map (fun b ->
+    (List.concat_map (fun b ->
       (hex_digit
         (N.div b (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
           (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
@@ -5431,7 +5395,7 @@ module Make =
 
     let rec flatten_e = function
     | End -> []
-    | More (x, t0, r) -> x :: (app (elements t0) (flatten_e r))
+    | More (x, t0, r) -> x :: (List.append (elements t0) (flatten_e r))
 
     (** val rcase :
         (tree -> X.t -> tree -> 'a1) -> (tree -> 'a1) -> tree -> 'a1 **)
@@ -5714,7 +5678,7 @@ module Sort =
   | [] -> []
   | o :: stack' ->
     (match o with
-     | Some l0 -> app l0 (flatten_stack stack')
+     | Some l0 -> List.append l0 (flatten_stack stack')
      | None -> flatten_stack stack')
  end
 
@@ -5886,7 +5850,8 @@ module Raw =
       ('a1 -> 'a2 -> 'a3 -> 'a3) -> ('a1 * 'a2) list -> 'a3 -> 'a3 **)
 
   let fold_right_pair f l0 i =
-    fold_right (fun p -> f (fst p) (snd p)) i l0
+    (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+      (fun p -> f (fst p) (snd p)) i l0
 
   (** val map2_alt :
       ('a1 option -> 'a2 option -> 'a3 option) -> 'a1 t -> 'a2 t ->
@@ -6272,7 +6237,8 @@ module Coq_Raw =
 
     let rec flatten_e = function
     | End -> []
-    | More (x, e0, t0, r) -> (x, e0) :: (app (elements t0) (flatten_e r))
+    | More (x, e0, t0, r) ->
+      (x, e0) :: (List.append (elements t0) (flatten_e r))
    end
  end
 
@@ -9136,17 +9102,18 @@ let rec escape_chars = function
 | c :: l' ->
   let rest = escape_chars l' in
   if Char.equal c '<'
-  then app ('&' :: ('l' :: ('t' :: (';' :: [])))) rest
+  then List.append ('&' :: ('l' :: ('t' :: (';' :: [])))) rest
   else if Char.equal c '>'
-       then app ('&' :: ('g' :: ('t' :: (';' :: [])))) rest
+       then List.append ('&' :: ('g' :: ('t' :: (';' :: [])))) rest
        else if Char.equal c '&'
-            then app ('&' :: ('a' :: ('m' :: ('p' :: (';' :: []))))) rest
+            then List.append ('&' :: ('a' :: ('m' :: ('p' :: (';' :: [])))))
+                   rest
             else if Char.equal c '"'
-                 then app
+                 then List.append
                         ('&' :: ('q' :: ('u' :: ('o' :: ('t' :: (';' :: []))))))
                         rest
                  else if Char.equal c '\''
-                      then app
+                      then List.append
                              ('&' :: ('#' :: ('3' :: ('9' :: (';' :: [])))))
                              rest
                       else c :: rest
@@ -9423,7 +9390,7 @@ let str_splits = (fun s sep ->
 let rec repeat_l k0 l0 =
   (fun fO fS n -> if n=0 then fO () else fS (n-1))
     (fun _ -> [])
-    (fun k' -> app l0 (repeat_l k' l0))
+    (fun k' -> List.append l0 (repeat_l k' l0))
     k0
 
 (** val str_repeat : string -> Big_int_Z.big_int -> string **)
@@ -10897,7 +10864,7 @@ let check_rule d r =
 (** val heads : rule list -> rel list **)
 
 let heads rs =
-  map (fun r -> r.head) rs
+  List.map (fun r -> r.head) rs
 
 (** val mem0 : rel -> rel list -> bool **)
 
@@ -10942,7 +10909,7 @@ let strat_ok_rule here later r =
 let rec strat_ok = function
 | [] -> true
 | s :: ss' ->
-  (&&) (forallb (strat_ok_rule (heads s) (flat_map heads ss')) s)
+  (&&) (forallb (strat_ok_rule (heads s) (List.concat_map heads ss')) s)
     (strat_ok ss')
 
 (** val wf_prog : prog -> bool **)
@@ -10951,11 +10918,11 @@ let wf_prog p =
   (&&)
     ((&&)
       ((&&)
-        ((&&) (forallb (check_rule p.decls) (concat p.strata))
+        ((&&) (forallb (check_rule p.decls) (List.concat p.strata))
           (forallb (fun r -> match r.rwhen with
                              | Now -> true
                              | Next -> false)
-            (concat p.strata)))
+            (List.concat p.strata)))
         (forallb (check_rule p.decls) p.next_rules))
       (forallb (fun r -> match r.rwhen with
                          | Now -> false
@@ -10998,7 +10965,7 @@ let rec eval_body d ls e =
   | l0 :: ls' ->
     (match l0 with
      | LPos (r, ps) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match match_pats e ps (snd f) with
                | Some e' -> eval_body d ls' e'
@@ -11020,7 +10987,7 @@ let rec eval_body d ls e =
      | LIn (x, e0) ->
        (match eval e e0 with
         | Some l1 ->
-          flat_map (fun v -> eval_body d ls' ((x, v) :: e)) (elems l1)
+          List.concat_map (fun v -> eval_body d ls' ((x, v) :: e)) (elems l1)
         | None -> []))
 
 (** val eval_exprs : env -> expr list -> value list option **)
@@ -11089,7 +11056,7 @@ let rec runs_find k0 = function
 | p :: l' ->
   let (k', fs) = p in
   (match value_cmp k0 k' with
-   | Eq -> app fs (runs_find k0 l')
+   | Eq -> List.append fs (runs_find k0 l')
    | _ -> runs_find k0 l')
 
 (** val ixt_mk :
@@ -11159,7 +11126,7 @@ let build_kindex key1 d =
 (** val kix_find : value -> kindex -> fact list **)
 
 let rec kix_find k0 = function
-| IxTree (t0, rest) -> app (ixt_find k0 t0) (runs_find k0 rest)
+| IxTree (t0, rest) -> List.append (ixt_find k0 t0) (runs_find k0 rest)
 | IxRuns l0 -> runs_find k0 l0
 | IxCols (b, _) -> kix_find k0 b
 
@@ -11167,7 +11134,7 @@ let rec kix_find k0 = function
 
 let cols_key cs f =
   VPair ((VStr (fst f)),
-    (list_to_value (map (fun i -> nth i (snd f) VUnit) cs)))
+    (list_to_value (List.map (fun i -> nth i (snd f) VUnit) cs)))
 
 (** val cols_assoc : int list -> (int list * kindex) list -> kindex option **)
 
@@ -11224,7 +11191,7 @@ let rm_first m k0 = match k0 with
      let (fs, o) = r in
      (match o with
       | Some ki -> kix_find k0 ki
-      | None -> filter (fun f -> value_eqb (first_key f) k0) fs)
+      | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
    | None -> [])
 | _ -> []
 
@@ -11234,7 +11201,7 @@ let rm_put m kr =
   RMap.add (fst kr)
     ((match rm_get m (fst kr) with
       | [] -> snd kr
-      | f :: l0 -> app (snd kr) (f :: l0)),
+      | f :: l0 -> List.append (snd kr) (f :: l0)),
     None) m
 
 (** val build_rmap : db -> rmap **)
@@ -11315,8 +11282,8 @@ let rm_cols m r cs vs =
       | Some ix ->
         (match kix_cols cs ix with
          | Some t0 -> kix_find k0 t0
-         | None -> filter (fun f -> value_eqb (cols_key cs f) k0) fs)
-      | None -> filter (fun f -> value_eqb (cols_key cs f) k0) fs)
+         | None -> List.filter (fun f -> value_eqb (cols_key cs f) k0) fs)
+      | None -> List.filter (fun f -> value_eqb (cols_key cs f) k0) fs)
    | None -> [])
 
 (** val rm_has_cols : rmap -> rel -> int list -> bool **)
@@ -11380,10 +11347,11 @@ let rec ix_rels bound = function
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) ->
-     app (if first_bound bound ps then r :: [] else [])
-       (ix_rels (app (pat_vars ps) bound) ls')
+     List.append (if first_bound bound ps then r :: [] else [])
+       (ix_rels (List.append (pat_vars ps) bound) ls')
    | LNeg (r, ps) ->
-     app (if first_bound bound ps then r :: [] else []) (ix_rels bound ls')
+     List.append (if first_bound bound ps then r :: [] else [])
+       (ix_rels bound ls')
    | LBind (x, _) -> ix_rels (x :: bound) ls'
    | LGuard _ -> ix_rels bound ls'
    | LIn (x, _) -> ix_rels (x :: bound) ls')
@@ -11421,7 +11389,7 @@ let first2_e e r v0 o1 =
                 t0
             | None -> kix_find k0 ix)
          | None -> kix_find k0 ix)
-      | None -> filter (fun f -> value_eqb (first_key f) k0) fs)
+      | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
    | None -> [])
 
 (** val first2 : rmap -> rel -> value -> value option -> fact list **)
@@ -11455,7 +11423,8 @@ let first2_E e r v0 e0 ps =
            | None -> kix_find (VPair ((VStr r), v0)) ix)
         | None -> kix_find (VPair ((VStr r), v0)) ix)
      | None ->
-       filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0))) fs)
+       List.filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0)))
+         fs)
   | None -> []
 
 (** val first2M : rmap -> rel -> value -> env -> pat list -> fact list **)
@@ -11484,7 +11453,7 @@ let rec eval_body_ix rels srels ix d ls e =
   | l0 :: ls' ->
     (match l0 with
      | LPos (r, ps) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match match_pats e ps (snd f) with
                | Some e' -> eval_body_ix rels srels ix d ls' e'
@@ -11508,8 +11477,8 @@ let rec eval_body_ix rels srels ix d ls e =
      | LIn (x, e0) ->
        (match eval e e0 with
         | Some l1 ->
-          flat_map (fun v -> eval_body_ix rels srels ix d ls' ((x, v) :: e))
-            (elems l1)
+          List.concat_map (fun v ->
+            eval_body_ix rels srels ix d ls' ((x, v) :: e)) (elems l1)
         | None -> []))
 
 (** val sols : db -> rule -> env list **)
@@ -11525,7 +11494,7 @@ let sols d r =
 (** val apply_plain : db -> rule -> db **)
 
 let apply_plain d r =
-  flat_map (fun e ->
+  List.concat_map (fun e ->
     match eval_exprs e r.head_args with
     | Some vs -> (r.head, vs) :: []
     | None -> []) (sols d r)
@@ -11538,7 +11507,7 @@ let vals_eqb a b =
 (** val agg_pairs : db -> rule -> expr -> (value list * value) list **)
 
 let agg_pairs d r e =
-  flat_map (fun e0 ->
+  List.concat_map (fun e0 ->
     match eval_exprs e0 r.head_args with
     | Some k0 -> (match eval e0 e with
                   | Some v -> (k0, v) :: []
@@ -11639,14 +11608,14 @@ let rec kall fuel ls = match ls with
    | [] -> a
    | _ :: _ ->
      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-        (fun _ -> concat ls)
+        (fun _ -> List.concat ls)
         (fun f -> kall f (kpairs ls))
         fuel))
 
 (** val ksort : (value list * value) list -> (value list * value) list **)
 
 let ksort l0 =
-  kall (length l0) (map (fun x -> x :: []) l0)
+  kall (length l0) (List.map (fun x -> x :: []) l0)
 
 (** val runs : (value list * value) list -> (value list * value list) list **)
 
@@ -11669,9 +11638,10 @@ let apply_agg_ps h ps = match ps with
 | p :: _ ->
   let (k0, _) = p in
   if forallb (fun kv -> vals_eqb (fst kv) k0) ps
-  then (h, (app k0 ((list_to_value (canon (map snd ps))) :: []))) :: []
-  else map (fun kvs -> (h,
-         (app (fst kvs) ((list_to_value (canon (snd kvs))) :: []))))
+  then (h,
+         (List.append k0 ((list_to_value (canon (List.map snd ps))) :: []))) :: []
+  else List.map (fun kvs -> (h,
+         (List.append (fst kvs) ((list_to_value (canon (snd kvs))) :: []))))
          (runs (ksort ps))
 
 (** val apply_agg : db -> rule -> expr -> db **)
@@ -11897,17 +11867,18 @@ let body_frozen rs r =
 (** val stratum_ix_rels : rule list -> rel list **)
 
 let stratum_ix_rels rs =
-  filter (frozen_rel rs) (flat_map (fun r -> ix_rels [] r.body) rs)
+  List.filter (frozen_rel rs)
+    (List.concat_map (fun r -> ix_rels [] r.body) rs)
 
 (** val stratum_rd_rels : rule list -> rel list **)
 
 let stratum_rd_rels rs =
-  filter (frozen_rel rs) (flat_map (fun r -> body_rels r.body) rs)
+  List.filter (frozen_rel rs) (List.concat_map (fun r -> body_rels r.body) rs)
 
 (** val plain_of : env list -> rule -> db **)
 
 let plain_of sl r =
-  flat_map (fun e ->
+  List.concat_map (fun e ->
     match eval_exprs e r.head_args with
     | Some vs -> (r.head, vs) :: []
     | None -> []) sl
@@ -11915,7 +11886,7 @@ let plain_of sl r =
 (** val pairs_of : env list -> rule -> expr -> (value list * value) list **)
 
 let pairs_of sl r e =
-  flat_map (fun e0 ->
+  List.concat_map (fun e0 ->
     match eval_exprs e0 r.head_args with
     | Some k0 -> (match eval e0 e with
                   | Some v -> (k0, v) :: []
@@ -11932,20 +11903,21 @@ let rule_of sl r =
 (** val sols_c : rel list -> index -> db -> rule -> env list **)
 
 let sols_c rels ix d r =
-  match filter (fun x -> mem0 x rels) (ix_rels [] r.body) with
+  match List.filter (fun x -> mem0 x rels) (ix_rels [] r.body) with
   | [] ->
-    (match filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body) with
+    (match List.filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body) with
      | [] -> eval_body d r.body []
      | r0 :: l0 -> eval_body_ix [] (r0 :: l0) ix d r.body [])
   | r0 :: l0 ->
     eval_body_ix (r0 :: l0)
-      (filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body)) ix d r.body []
+      (List.filter (fun x -> mem0 x ix.ix_srels) (body_rels r.body)) ix d
+      r.body []
 
 (** val copy_out_ix : index -> db -> rel -> int -> db **)
 
 let copy_out_ix ix src x n0 =
   if mem0 x ix.ix_srels
-  then filter (fun f -> (=) (length (snd f)) n0) (rel_find x ix)
+  then List.filter (fun f -> (=) (length (snd f)) n0) (rel_find x ix)
   else copy_out src x n0
 
 (** val fast_out : rel list -> index -> db -> rule -> db **)
@@ -11991,7 +11963,9 @@ let contrib rels ix rs frz delta src r =
   | Some dl ->
     if body_frozen rs r
     then None
-    else Some (fast_out rels ix (if linear rs r then app dl frz else src) r)
+    else Some
+           (fast_out rels ix
+             (if linear rs r then List.append dl frz else src) r)
   | None -> Some (fast_out rels ix src r)
 
 (** val sn_step :
@@ -12004,7 +11978,7 @@ let sn_step c st r =
     let (l0, ch0) = p in
     let out = norm x in
     let (l', ch') = merge0 out l0 in
-    ((l', ((||) ch0 ch')), (app (fresh out l0) nd))
+    ((l', ((||) ch0 ch')), (List.append (fresh out l0) nd))
   | None -> st
 
 (** val apply_all_sn :
@@ -12038,7 +12012,8 @@ let rec sat_split fuel rels ix rs frz delta own =
     (fun _ -> None)
     (fun n0 ->
     let (p, nd) =
-      fold_left (sn_step (contrib rels ix rs frz delta (app own frz))) rs
+      fold_left
+        (sn_step (contrib rels ix rs frz delta (List.append own frz))) rs
         ((own, false), [])
     in
     let (own', ch0) = p in
@@ -12086,7 +12061,7 @@ let flat_out m r =
   match copy_of r with
   | Some p ->
     let (x, n0) = p in
-    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+    List.filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
   | None ->
     rule_of
       (eval_body_ix (ix_rels [] r.body) (body_rels r.body) { ix_map = m;
@@ -12096,7 +12071,7 @@ let flat_out m r =
 (** val rules_ix_rels : rule list -> rel list **)
 
 let rules_ix_rels rs =
-  flat_map (fun r -> ix_rels [] r.body) rs
+  List.concat_map (fun r -> ix_rels [] r.body) rs
 
 (** val run_strata_p :
     int -> rule list list -> db -> db -> rmap -> (db * rmap) option **)
@@ -12116,8 +12091,8 @@ let rec run_strata_p fuel ss d0 pend m =
             (fun _ -> None)
             (fun _ ->
             let m1 = rm_index (rules_ix_rels s) m in
-            let out = flat_map (flat_out m1) s in
-            run_strata_p fuel ss' d0 (app out pend) (rm_add out m1))
+            let out = List.concat_map (flat_out m1) s in
+            run_strata_p fuel ss' d0 (List.append out pend) (rm_add out m1))
             fuel)
 
 (** val strata_m : int -> rule list list -> db -> (db * rmap) option **)
@@ -12512,7 +12487,7 @@ let rec nleaves = function
 
 let rec leaves s = match s with
 | SL b -> b :: []
-| SP (a, c) -> app (leaves a) (leaves c)
+| SP (a, c) -> List.append (leaves a) (leaves c)
 | SN b -> b :: []
 | SV (_, _) -> (flat s) :: []
 
@@ -12534,7 +12509,7 @@ let rec comps s t0 =
        (match comps a t1 with
         | Some l1 ->
           (match comps c t2 with
-           | Some l2 -> Some (app l1 l2)
+           | Some l2 -> Some (List.append l1 l2)
            | None -> None)
         | None -> None)
      | _ -> None)
@@ -12581,7 +12556,7 @@ let rec lins n0 k0 = function
     int -> bexp -> bexp list -> bexp list -> bexp list -> bexp list **)
 
 let fstep n0 bl i r f =
-  map (fun k0 -> BAdd ((nth k0 i (BC 0)), (BMul (bl,
+  List.map (fun k0 -> BAdd ((nth k0 i (BC 0)), (BMul (bl,
     (msubst n0 f (nth k0 r (BC 0))))))) (seq 0 (length i))
 
 (** val iter0 : int -> (bexp list -> bexp list) -> bexp list -> bexp list **)
@@ -12698,7 +12673,7 @@ let fold_try n0 g sl cl s0 ci x acc eb =
         (match lins n0 0 c with
          | Some r ->
            let d =
-             map (fun r0 -> BAdd ((fst (ldsplit (add n0 m) bl r0)),
+             List.map (fun r0 -> BAdd ((fst (ldsplit (add n0 m) bl r0)),
                (snd (ldsplit (add n0 m) bl r0)))) r
            in
            let i = leaves s0 in
@@ -12907,19 +12882,22 @@ let rec fvs bound = function
   then []
   else x :: []
 | EUn (_, a) -> fvs bound a
-| EBin (_, a, b) -> app (fvs bound a) (fvs bound b)
-| EPair (a, b) -> app (fvs bound a) (fvs bound b)
+| EBin (_, a, b) -> List.append (fvs bound a) (fvs bound b)
+| EPair (a, b) -> List.append (fvs bound a) (fvs bound b)
 | EFst a -> fvs bound a
 | ESnd a -> fvs bound a
 | EInl (_, a) -> fvs bound a
 | EInr (_, a) -> fvs bound a
 | ECase (a, x, l0, y, r) ->
-  app (fvs bound a) (app (fvs (x :: bound) l0) (fvs (y :: bound) r))
-| EIf (c, a, b) -> app (fvs bound c) (app (fvs bound a) (fvs bound b))
-| ELet (x, a, b) -> app (fvs bound a) (fvs (x :: bound) b)
-| ECons (a, b) -> app (fvs bound a) (fvs bound b)
+  List.append (fvs bound a)
+    (List.append (fvs (x :: bound) l0) (fvs (y :: bound) r))
+| EIf (c, a, b) ->
+  List.append (fvs bound c) (List.append (fvs bound a) (fvs bound b))
+| ELet (x, a, b) -> List.append (fvs bound a) (fvs (x :: bound) b)
+| ECons (a, b) -> List.append (fvs bound a) (fvs bound b)
 | EFold (l0, i, x, acc, b) ->
-  app (fvs bound l0) (app (fvs bound i) (fvs (x :: (acc :: bound)) b))
+  List.append (fvs bound l0)
+    (List.append (fvs bound i) (fvs (x :: (acc :: bound)) b))
 | _ -> []
 
 (** val lit_exprs : literal -> expr list **)
@@ -12932,10 +12910,11 @@ let lit_exprs = function
 (** val rule_exprs : rule -> expr list **)
 
 let rule_exprs r =
-  app (flat_map lit_exprs r.body)
-    (app r.head_args (match r.ragg with
-                      | Some e -> e :: []
-                      | None -> []))
+  List.append (List.concat_map lit_exprs r.body)
+    (List.append r.head_args
+      (match r.ragg with
+       | Some e -> e :: []
+       | None -> []))
 
 (** val lit_vars : literal -> string list **)
 
@@ -12947,7 +12926,8 @@ let lit_vars = function
 (** val rule_vars : rule -> string list **)
 
 let rule_vars r =
-  app (flat_map lit_vars r.body) (flat_map (fvs []) (rule_exprs r))
+  List.append (List.concat_map lit_vars r.body)
+    (List.concat_map (fvs []) (rule_exprs r))
 
 (** val gsyms : int -> string list -> (string * shape) list **)
 
@@ -12977,7 +12957,7 @@ let rule_bound r =
 (** val rules_of : prog -> rule list **)
 
 let rules_of p =
-  app (concat p.strata) p.next_rules
+  List.append (List.concat p.strata) p.next_rules
 
 (** val prog_bounded : prog -> bool **)
 
@@ -13007,8 +12987,8 @@ let rec mmul a b =
 (** val pmul : poly -> poly -> poly **)
 
 let pmul p q =
-  flat_map (fun t0 ->
-    map (fun u -> ((mmul (fst t0) (fst u)), (mul (snd t0) (snd u)))) q) p
+  List.concat_map (fun t0 ->
+    List.map (fun u -> ((mmul (fst t0) (fst u)), (mul (snd t0) (snd u)))) q) p
 
 (** val mono_eqb : mono -> mono -> bool **)
 
@@ -13027,7 +13007,9 @@ let rec padd1 t0 = function
 (** val pnorm : poly -> poly **)
 
 let pnorm p =
-  filter (fun t0 -> negb ((=) (snd t0) 0)) (fold_right padd1 [] p)
+  List.filter (fun t0 -> negb ((=) (snd t0) 0))
+    ((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+      padd1 [] p)
 
 (** val bpoly : bexp -> poly **)
 
@@ -13038,9 +13020,9 @@ let rec bpoly = function
      (fun _ -> ([], k0) :: [])
      k0)
 | BV i -> ((i :: []), (Stdlib.Int.succ 0)) :: []
-| BAdd (p, q) -> pnorm (app (bpoly p) (bpoly q))
+| BAdd (p, q) -> pnorm (List.append (bpoly p) (bpoly q))
 | BMul (p, q) -> pnorm (pmul (bpoly p) (bpoly q))
-| BMax (p, q) -> pnorm (app (bpoly p) (bpoly q))
+| BMax (p, q) -> pnorm (List.append (bpoly p) (bpoly q))
 | BW p -> pnorm (([], (Stdlib.Int.succ 0)) :: (bpoly p))
 
 (** val rule_poly : rule -> poly option **)
@@ -13053,22 +13035,25 @@ let rule_poly r =
 (** val vmax : value list -> int **)
 
 let vmax l0 =
-  fold_right (fun v m -> Nat.max (vsize v) m) 0 l0
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun v m -> Nat.max (vsize v) m) 0 l0
 
 (** val dsize : db -> int **)
 
 let dsize d =
-  vmax (flat_map snd d)
+  vmax (List.concat_map snd d)
 
 (** val amax : db -> int **)
 
 let amax d =
-  fold_right (fun f m -> Nat.max (length (snd f)) m) 0 d
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun f m -> Nat.max (length (snd f)) m) 0 d
 
 (** val nmax : db -> int **)
 
 let nmax d =
-  fold_right (fun f m -> Nat.max (String.length (fst f)) m) 0 d
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun f m -> Nat.max (String.length (fst f)) m) 0 d
 
 (** val within : db -> int -> int -> int -> int -> bool **)
 
@@ -13105,7 +13090,7 @@ let rec bevalN sg = function
 (** val project : int list -> value list -> value option list **)
 
 let project ks vs =
-  map (fun i -> nth_error vs i) ks
+  List.map (fun i -> nth_error vs i) ks
 
 (** val ov_eq_dec : value option -> value option -> bool **)
 
@@ -13126,8 +13111,8 @@ let proj_eqb a b =
 (** val rows : db -> rel -> value list list **)
 
 let rows d r =
-  map snd
-    (filter (fun f ->
+  List.map snd
+    (List.filter (fun f ->
       (fun (a : string) b -> a == b || String.equal a b) (fst f) r) d)
 
 (** val key_check : db -> rel -> int list -> bool **)
@@ -13459,19 +13444,21 @@ let rec tx_fv b = function
   then []
   else x :: []
 | EUn (_, a) -> tx_fv b a
-| EBin (_, a, b0) -> app (tx_fv b a) (tx_fv b b0)
-| EPair (a, b0) -> app (tx_fv b a) (tx_fv b b0)
+| EBin (_, a, b0) -> List.append (tx_fv b a) (tx_fv b b0)
+| EPair (a, b0) -> List.append (tx_fv b a) (tx_fv b b0)
 | EFst a -> tx_fv b a
 | ESnd a -> tx_fv b a
 | EInl (_, a) -> tx_fv b a
 | EInr (_, a) -> tx_fv b a
 | ECase (a, x, l0, y, r) ->
-  app (tx_fv b a) (app (tx_fv (x :: b) l0) (tx_fv (y :: b) r))
-| EIf (c, a, b0) -> app (tx_fv b c) (app (tx_fv b a) (tx_fv b b0))
-| ELet (x, a, b0) -> app (tx_fv b a) (tx_fv (x :: b) b0)
-| ECons (a, b0) -> app (tx_fv b a) (tx_fv b b0)
+  List.append (tx_fv b a) (List.append (tx_fv (x :: b) l0) (tx_fv (y :: b) r))
+| EIf (c, a, b0) ->
+  List.append (tx_fv b c) (List.append (tx_fv b a) (tx_fv b b0))
+| ELet (x, a, b0) -> List.append (tx_fv b a) (tx_fv (x :: b) b0)
+| ECons (a, b0) -> List.append (tx_fv b a) (tx_fv b b0)
 | EFold (l0, i, x, acc, b0) ->
-  app (tx_fv b l0) (app (tx_fv b i) (tx_fv (x :: (acc :: b)) b0))
+  List.append (tx_fv b l0)
+    (List.append (tx_fv b i) (tx_fv (x :: (acc :: b)) b0))
 | _ -> []
 
 (** val tx_var : string **)
@@ -13816,12 +13803,14 @@ let tc_first = function
 let add_eq p cls =
   let (ca, rest) = extract (fst p) cls in
   let (cb, rest') = extract (snd p) rest in
-  (if (&&) (tc_first cb) (negb (tc_first ca)) then app cb ca else app ca cb) :: rest'
+  (if (&&) (tc_first cb) (negb (tc_first ca))
+   then List.append cb ca
+   else List.append ca cb) :: rest'
 
 (** val eq_pairs : lit list -> (tm * tm) list **)
 
 let eq_pairs lits =
-  flat_map (fun l0 ->
+  List.concat_map (fun l0 ->
     match l0 with
     | LTrue t0 ->
       (match t0 with
@@ -13835,14 +13824,15 @@ let eq_pairs lits =
 (** val classes : lit list -> tm list list **)
 
 let classes lits =
-  fold_right add_eq [] (eq_pairs lits)
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) add_eq
+    [] (eq_pairs lits)
 
 (** val consts : tm list -> value list **)
 
 let consts c =
-  flat_map (fun t0 -> match t0 with
-                      | TC v -> v :: []
-                      | _ -> []) c
+  List.concat_map (fun t0 -> match t0 with
+                             | TC v -> v :: []
+                             | _ -> []) c
 
 (** val cls_clash : tm list -> bool **)
 
@@ -13877,9 +13867,9 @@ let diseq_clash cls lits =
 let rec subterms t0 =
   t0 :: (match t0 with
          | TUn (_, a) -> subterms a
-         | TBin (_, a, b) -> app (subterms a) (subterms b)
+         | TBin (_, a, b) -> List.append (subterms a) (subterms b)
          | TIf (c, _, _) -> subterms c
-         | TPr (a, b) -> app (subterms a) (subterms b)
+         | TPr (a, b) -> List.append (subterms a) (subterms b)
          | TE (_, _, a) -> subterms a
          | _ -> [])
 
@@ -13949,7 +13939,7 @@ let rec merge_one all = function
 | [] -> None
 | c :: rest ->
   (match pick (cls_cong all c) rest with
-   | Some p -> let (c2, rest') = p in Some ((app c c2) :: rest')
+   | Some p -> let (c2, rest') = p in Some ((List.append c c2) :: rest')
    | None -> option_map (fun x -> c :: x) (merge_one all rest))
 
 (** val close : int -> tm list list -> tm list list **)
@@ -13968,7 +13958,7 @@ let rec close n0 cls =
 let cc_classes lits =
   let cls =
     with_subterms (classes lits)
-      (flat_map (fun l0 -> subterms (lit_tm l0)) lits)
+      (List.concat_map (fun l0 -> subterms (lit_tm l0)) lits)
   in
   close (length cls) cls
 
@@ -13983,12 +13973,12 @@ type poly0 = (tm * Big_int_Z.big_int) list * Big_int_Z.big_int
 (** val padd : poly0 -> poly0 -> poly0 **)
 
 let padd p q =
-  ((app (fst p) (fst q)), (Z.add (snd p) (snd q)))
+  ((List.append (fst p) (fst q)), (Z.add (snd p) (snd q)))
 
 (** val pscale : Big_int_Z.big_int -> poly0 -> poly0 **)
 
 let pscale c p =
-  ((map (fun tk -> ((fst tk), (Z.mul c (snd tk)))) (fst p)),
+  ((List.map (fun tk -> ((fst tk), (Z.mul c (snd tk)))) (fst p)),
     (Z.mul c (snd p)))
 
 (** val pvar : tm -> poly0 **)
@@ -14037,15 +14027,16 @@ let rec ins0 t0 k0 = function
 (** val pnorm0 : poly0 -> poly0 **)
 
 let pnorm0 p =
-  ((filter (fun tk -> negb (Z.eqb (snd tk) Big_int_Z.zero_big_int))
-     (fold_right (fun tk acc -> ins0 (fst tk) (snd tk) acc) [] (fst p))),
+  ((List.filter (fun tk -> negb (Z.eqb (snd tk) Big_int_Z.zero_big_int))
+     ((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+       (fun tk acc -> ins0 (fst tk) (snd tk) acc) [] (fst p))),
     (snd p))
 
 (** val coef : tm -> poly0 -> Big_int_Z.big_int **)
 
 let coef t0 p =
-  fold_right (fun tk acc ->
-    if tm_eqb t0 (fst tk) then Z.add (snd tk) acc else acc)
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun tk acc -> if tm_eqb t0 (fst tk) then Z.add (snd tk) acc else acc)
     Big_int_Z.zero_big_int (fst p)
 
 (** val combine_c : tm -> poly0 -> poly0 -> poly0 **)
@@ -14056,11 +14047,12 @@ let combine_c t0 p q =
 (** val fm_elim : tm -> poly0 list -> poly0 list **)
 
 let fm_elim t0 cs =
-  app (filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs)
-    (flat_map (fun p ->
-      map (fun q -> combine_c t0 p q)
-        (filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs))
-      (filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
+  List.append
+    (List.filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs)
+    (List.concat_map (fun p ->
+      List.map (fun q -> combine_c t0 p q)
+        (List.filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs))
+      (List.filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
 
 (** val p_absurd : poly0 -> bool **)
 
@@ -14578,10 +14570,13 @@ let fm_limit =
 
 let fm_size t0 cs =
   add
-    (length (filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs))
+    (length
+      (List.filter (fun p -> Z.eqb (coef t0 p) Big_int_Z.zero_big_int) cs))
     (mul
-      (length (filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
-      (length (filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs)))
+      (length
+        (List.filter (fun p -> Z.ltb Big_int_Z.zero_big_int (coef t0 p)) cs))
+      (length
+        (List.filter (fun q -> Z.ltb (coef t0 q) Big_int_Z.zero_big_int) cs)))
 
 (** val fm_pick : poly0 list -> tm list -> tm option **)
 
@@ -14640,7 +14635,7 @@ let rec fm_run fuel vars cs =
        | Some t0 ->
          if Nat.ltb fm_limit (fm_size t0 cs)
          then false
-         else fm_run f (filter (fun u -> negb (tm_eqb t0 u)) vars)
+         else fm_run f (List.filter (fun u -> negb (tm_eqb t0 u)) vars)
                 (ptidy (fm_elim t0 cs))
        | None -> false)
        fuel)
@@ -14648,7 +14643,7 @@ let rec fm_run fuel vars cs =
 (** val pterms : poly0 -> tm list **)
 
 let pterms p =
-  map fst (fst p)
+  List.map fst (fst p)
 
 (** val ptouches : tm list -> poly0 -> bool **)
 
@@ -14661,11 +14656,13 @@ let rec pgrow fuel ts cs =
   (fun fO fS n -> if n=0 then fO () else fS (n-1))
     (fun _ -> ts)
     (fun f ->
-    let ts' = app ts (flat_map pterms (filter (ptouches ts) cs)) in
-    let ts'0 = filter (fun t0 -> negb (existsb (tm_eqb t0) ts)) ts' in
+    let ts' =
+      List.append ts (List.concat_map pterms (List.filter (ptouches ts) cs))
+    in
+    let ts'0 = List.filter (fun t0 -> negb (existsb (tm_eqb t0) ts)) ts' in
     (match ts'0 with
      | [] -> ts
-     | _ :: _ -> pgrow f (app ts ts'0) cs))
+     | _ :: _ -> pgrow f (List.append ts ts'0) cs))
     fuel
 
 (** val pgroups : int -> poly0 list -> poly0 list list **)
@@ -14678,9 +14675,9 @@ let rec pgroups fuel cs =
     | [] -> []
     | p :: cs' ->
       let ts = pgrow (length cs) (pterms p) cs in
-      (filter (ptouches ts) cs) :: (pgroups f
-                                     (filter (fun q -> negb (ptouches ts q))
-                                       cs')))
+      (List.filter (ptouches ts) cs) :: (pgroups f
+                                          (List.filter (fun q ->
+                                            negb (ptouches ts q)) cs')))
     fuel
 
 (** val sub_p : tm -> tm -> Big_int_Z.big_int -> poly0 **)
@@ -14718,7 +14715,7 @@ let cls_cons g c = match c with
 | [] -> []
 | t0 :: ts ->
   if existsb (is_int g) c
-  then flat_map (fun t1 ->
+  then List.concat_map (fun t1 ->
          (sub_p t0 t1 Big_int_Z.zero_big_int) :: ((sub_p t1 t0
                                                     Big_int_Z.zero_big_int) :: []))
          ts
@@ -14744,13 +14741,14 @@ let length_cons t0 = match t0 with
 (** val with_lengths : poly0 list -> poly0 list **)
 
 let with_lengths cs =
-  app cs
-    (flat_map (fun p -> flat_map (fun tk -> length_cons (fst tk)) (fst p)) cs)
+  List.append cs
+    (List.concat_map (fun p ->
+      List.concat_map (fun tk -> length_cons (fst tk)) (fst p)) cs)
 
 (** val fm_vars : poly0 list -> tm list **)
 
 let fm_vars cs =
-  dedup0 (flat_map pterms cs)
+  dedup0 (List.concat_map pterms cs)
 
 (** val fm_solve : poly0 list -> bool **)
 
@@ -14765,7 +14763,9 @@ let fm_solve cs =
 let fm_contra g cls lits =
   fm_solve
     (with_lengths
-      (map pnorm0 (app (flat_map lit_cons lits) (flat_map (cls_cons g) cls))))
+      (List.map pnorm0
+        (List.append (List.concat_map lit_cons lits)
+          (List.concat_map (cls_cons g) cls))))
 
 (** val theory0 : aenv -> lit list -> bool **)
 
@@ -14872,7 +14872,7 @@ let canon_lit cls = function
 (** val canon_lits : lit list -> lit list **)
 
 let canon_lits lits =
-  map (canon_lit (classes lits)) lits
+  List.map (canon_lit (classes lits)) lits
 
 (** val theory : aenv -> lit list -> bool **)
 
@@ -14931,9 +14931,10 @@ let rec tm_atoms = function
 | TA a -> a :: []
 | TC _ -> []
 | TUn (_, a) -> tm_atoms a
-| TBin (_, a, b) -> app (tm_atoms a) (tm_atoms b)
-| TIf (c, a, b) -> app (tm_atoms c) (app (tm_atoms a) (tm_atoms b))
-| TPr (a, b) -> app (tm_atoms a) (tm_atoms b)
+| TBin (_, a, b) -> List.append (tm_atoms a) (tm_atoms b)
+| TIf (c, a, b) ->
+  List.append (tm_atoms c) (List.append (tm_atoms a) (tm_atoms b))
+| TPr (a, b) -> List.append (tm_atoms a) (tm_atoms b)
 | TE (_, _, a) -> tm_atoms a
 
 (** val lit_atoms : lit -> atom list **)
@@ -14959,18 +14960,18 @@ let rec atom_reach n0 xs lits =
     (fun _ -> xs)
     (fun n' ->
     let more =
-      filter (fun a -> negb (atom_in a xs))
-        (flat_map lit_atoms (filter (touches xs) lits))
+      List.filter (fun a -> negb (atom_in a xs))
+        (List.concat_map lit_atoms (List.filter (touches xs) lits))
     in
     (match more with
      | [] -> xs
-     | _ :: _ -> atom_reach n' (app xs more) lits))
+     | _ :: _ -> atom_reach n' (List.append xs more) lits))
     n0
 
 (** val near : lit -> lit list -> lit list **)
 
 let near l0 lits =
-  filter (touches (atom_reach (length lits) (lit_atoms l0) lits)) lits
+  List.filter (touches (atom_reach (length lits) (lit_atoms l0) lits)) lits
 
 (** val prune : aenv -> lit list -> hf -> hf **)
 
@@ -15116,7 +15117,7 @@ let rec bfind t0 = function
 (** val bjoin : bnd list -> bnd list -> bnd list **)
 
 let bjoin xs ys =
-  flat_map (fun b ->
+  List.concat_map (fun b ->
     let (y, h) = b in
     let (t0, l0) = y in
     (match bfind t0 ys with
@@ -15133,12 +15134,12 @@ let rec tm_bound g pos = function
   (match o with
    | OAnd ->
      if pos
-     then app (tm_bound g true a) (tm_bound g true b)
+     then List.append (tm_bound g true a) (tm_bound g true b)
      else bjoin (tm_bound g false a) (tm_bound g false b)
    | OOr ->
      if pos
      then bjoin (tm_bound g true a) (tm_bound g true b)
-     else app (tm_bound g false a) (tm_bound g false b)
+     else List.append (tm_bound g false a) (tm_bound g false b)
    | _ -> (match cmp_bound g pos o a b with
            | Some x -> x :: []
            | None -> []))
@@ -15154,7 +15155,7 @@ let lit_bound g = function
 
 let rec hull g = function
 | HL l0 -> lit_bound g l0
-| HA (a, b) -> app (hull g a) (hull g b)
+| HA (a, b) -> List.append (hull g a) (hull g b)
 | HO (a, b) -> bjoin (hull g a) (hull g b)
 | _ -> []
 
@@ -15163,7 +15164,7 @@ let rec hull g = function
 let bnd_lits = function
 | (p, hi) ->
   let (t0, lo) = p in
-  app
+  List.append
     (match lo with
      | Some l0 -> (LTrue (TBin (OLe, (TC (VInt l0)), t0))) :: []
      | None -> [])
@@ -15185,15 +15186,15 @@ let lit_eqb a b =
 (** val new_bounds : aenv -> lit list -> hf list -> lit list **)
 
 let new_bounds g lits todo =
-  filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
-    (flat_map bnd_lits (flat_map (hull g) todo))
+  List.filter (fun l0 -> negb (existsb (lit_eqb l0) lits))
+    (List.concat_map bnd_lits (List.concat_map (hull g) todo))
 
 (** val hf_atoms : hf -> atom list **)
 
 let rec hf_atoms = function
 | HL l0 -> lit_atoms l0
-| HA (a, b) -> app (hf_atoms a) (hf_atoms b)
-| HO (a, b) -> app (hf_atoms a) (hf_atoms b)
+| HA (a, b) -> List.append (hf_atoms a) (hf_atoms b)
+| HO (a, b) -> List.append (hf_atoms a) (hf_atoms b)
 | _ -> []
 
 (** val touches_h : atom list -> hf -> bool **)
@@ -15208,13 +15209,14 @@ let rec comp_reach n0 xs lits hs =
     (fun _ -> xs)
     (fun n' ->
     let more =
-      filter (fun a -> negb (atom_in a xs))
-        (app (flat_map lit_atoms (filter (touches xs) lits))
-          (flat_map hf_atoms (filter (touches_h xs) hs)))
+      List.filter (fun a -> negb (atom_in a xs))
+        (List.append
+          (List.concat_map lit_atoms (List.filter (touches xs) lits))
+          (List.concat_map hf_atoms (List.filter (touches_h xs) hs)))
     in
     (match more with
      | [] -> xs
-     | _ :: _ -> comp_reach n' (app xs more) lits hs))
+     | _ :: _ -> comp_reach n' (List.append xs more) lits hs))
     n0
 
 (** val split_comp :
@@ -15224,11 +15226,11 @@ let split_comp lits ps = match ps with
 | [] -> None
 | h1 :: tl0 ->
   let xs = comp_reach (add (length lits) (length ps)) (hf_atoms h1) lits ps in
-  (match filter (fun h -> negb (touches_h xs h)) tl0 with
+  (match List.filter (fun h -> negb (touches_h xs h)) tl0 with
    | [] -> None
    | h :: l0 ->
-     Some (((filter (touches xs) lits), (h1 :: (filter (touches_h xs) tl0))),
-       (h :: l0)))
+     Some (((List.filter (touches xs) lits),
+       (h1 :: (List.filter (touches_h xs) tl0))), (h :: l0)))
 
 (** val refute_go :
     int -> int -> aenv -> lit list -> hf list -> lit list option * int **)
@@ -15254,20 +15256,22 @@ let rec refute_go fuel budget g lits todo =
          | HO (a, b) ->
            if existsb (fun x -> negb (is_or x)) rest
            then refute_go n0 k0 g lits
-                  (app (filter (fun x -> negb (is_or x)) rest)
-                    (app (filter is_or rest) ((HO (a, b)) :: [])))
+                  (List.append (List.filter (fun x -> negb (is_or x)) rest)
+                    (List.append (List.filter is_or rest) ((HO (a, b)) :: [])))
            else if theory g lits
                 then (None, k0)
                 else (match new_bounds g lits ((HO (a, b)) :: rest) with
                       | [] ->
-                        let ps = map (prune g lits) ((HO (a, b)) :: rest) in
+                        let ps = List.map (prune g lits) ((HO (a, b)) :: rest)
+                        in
                         if existsb is_hf ps
                         then (None, k0)
                         else if existsb (fun x -> negb (is_or x)) ps
                              then refute_go n0 k0 g lits
-                                    (app
-                                      (filter (fun x -> negb (is_or x)) ps)
-                                      (filter is_or ps))
+                                    (List.append
+                                      (List.filter (fun x -> negb (is_or x))
+                                        ps)
+                                      (List.filter is_or ps))
                              else (match split_comp lits ps with
                                    | Some p ->
                                      let (p0, rt) = p in
@@ -15279,7 +15283,8 @@ let rec refute_go fuel budget g lits todo =
                                           refute_go n0 k' g lits rt
                                         in
                                         (match o0 with
-                                         | Some w2 -> ((Some (app w w2)), k'')
+                                         | Some w2 ->
+                                           ((Some (List.append w w2)), k'')
                                          | None -> (None, k''))
                                       | None -> (None, k'))
                                    | None ->
@@ -15299,8 +15304,8 @@ let rec refute_go fuel budget g lits todo =
                                                 (b' :: rest'))
                                          | _ -> ((Some lits), k0))))
                       | l0 :: l1 ->
-                        refute_go n0 k0 g (app (l0 :: l1) lits) ((HO (a,
-                          b)) :: rest))))
+                        refute_go n0 k0 g (List.append (l0 :: l1) lits) ((HO
+                          (a, b)) :: rest))))
       budget)
     fuel
 
@@ -15340,7 +15345,7 @@ let rec pat_eqs j i = function
 (** val col_map : (int -> atom) -> string list -> tmap **)
 
 let col_map mk xs x =
-  lookup (combine xs (map (fun i -> TA (mk i)) (seq 0 (length xs)))) x
+  lookup (combine xs (List.map (fun i -> TA (mk i)) (seq 0 (length xs)))) x
 
 (** val pf_hyp : tmap -> pf -> hf **)
 
@@ -15353,15 +15358,16 @@ let rec pf_hyp m = function
 (** val props_of : props -> rel -> prop list **)
 
 let props_of i r =
-  map snd
-    (filter (fun p ->
+  List.map snd
+    (List.filter (fun p ->
       (fun (a : string) b -> a == b || String.equal a b) (fst p) r) i)
 
 (** val inst_hyps : props -> int -> rel -> pat list -> hf list **)
 
 let inst_hyps i j r ps =
-  app (pat_eqs j 0 ps)
-    (map (fun pr -> pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
+  List.append (pat_eqs j 0 ps)
+    (List.map (fun pr ->
+      pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
       (props_of i r))
 
 (** val body_hyps : props -> int -> literal list -> hf list **)
@@ -15371,7 +15377,7 @@ let rec body_hyps i j = function
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) ->
-     app (inst_hyps i j r ps) (body_hyps i (Stdlib.Int.succ j) ls')
+     List.append (inst_hyps i j r ps) (body_hyps i (Stdlib.Int.succ j) ls')
    | LBind (x, e) ->
      (match tr rule_map e with
       | Some t0 ->
@@ -15470,7 +15476,8 @@ let rule_aenv d g is h = function
 
 let prove_prop d i r g pr =
   refute (Ol_budget.fuel ()) (rule_aenv d g (insts r.body) r.head) []
-    (app (app (body_hyps i 0 r.body) (head_eqs 0 r.head_args))
+    (List.append
+      (List.append (body_hyps i 0 r.body) (head_eqs 0 r.head_args))
       ((neg_goal
          (pf_goal (col_map (fun x -> AH x) pr.pvars0) (insts r.body) pr.pbody)) :: []))
 
@@ -15642,7 +15649,7 @@ let elem_ok d i r e x t0 =
     (match find_decl d elem_rel with
      | Some _ -> false
      | None ->
-       (match check_body (app d (elem_decl :: [])) [] r.body with
+       (match check_body (List.append d (elem_decl :: [])) [] r.body with
         | Some g' ->
           (&&)
             ((&&)
@@ -15651,12 +15658,12 @@ let elem_ok d i r e x t0 =
                              | TInt -> true
                              | _ -> false)
                | None -> false)
-              (forallb (prop_wf (app d (elem_decl :: [])))
-                (app i ((elem_rel, elem_prop) :: []))))
-            (rule_props_ok0 (app d (elem_decl :: []))
-              (app i ((elem_rel, elem_prop) :: [])) { head = elem_rel;
-              head_args = (te :: []); rwhen = Now; body = r.body; ragg =
-              None })
+              (forallb (prop_wf (List.append d (elem_decl :: [])))
+                (List.append i ((elem_rel, elem_prop) :: []))))
+            (rule_props_ok0 (List.append d (elem_decl :: []))
+              (List.append i ((elem_rel, elem_prop) :: [])) { head =
+              elem_rel; head_args = (te :: []); rwhen = Now; body = r.body;
+              ragg = None })
         | None -> false))
   | None -> false
 
@@ -15843,7 +15850,8 @@ let rule_props_ok d i r =
 
 let props_ok p i =
   (&&) (forallb (prop_wf p.decls) i)
-    (forallb (rule_props_ok p.decls i) (app (concat p.strata) p.next_rules))
+    (forallb (rule_props_ok p.decls i)
+      (List.append (List.concat p.strata) p.next_rules))
 
 (** val pats_ok : env -> pat list -> value list -> bool **)
 
@@ -16216,34 +16224,34 @@ let seval f =
 let rec sfv = function
 | SVar x -> x :: []
 | SUn (_, a) -> sfv a
-| SBin (_, a, b) -> app (sfv a) (sfv b)
-| SStarts (a, b) -> app (sfv a) (sfv b)
-| SPair (a, b) -> app (sfv a) (sfv b)
+| SBin (_, a, b) -> List.append (sfv a) (sfv b)
+| SStarts (a, b) -> List.append (sfv a) (sfv b)
+| SPair (a, b) -> List.append (sfv a) (sfv b)
 | SFst a -> sfv a
 | SSnd a -> sfv a
-| SIf (c, a, b) -> app (sfv c) (app (sfv a) (sfv b))
+| SIf (c, a, b) -> List.append (sfv c) (List.append (sfv a) (sfv b))
 | SLet (x, a, b) ->
-  app (sfv a)
-    (filter (fun y ->
+  List.append (sfv a)
+    (List.filter (fun y ->
       negb ((fun (a : string) b -> a == b || String.equal a b) y x)) 
       (sfv b))
-| SCons (a, b) -> app (sfv a) (sfv b)
+| SCons (a, b) -> List.append (sfv a) (sfv b)
 | SFold (l0, i, x, acc, b) ->
-  app (sfv l0)
-    (app (sfv i)
-      (filter (fun y ->
+  List.append (sfv l0)
+    (List.append (sfv i)
+      (List.filter (fun y ->
         (&&) (negb ((fun (a : string) b -> a == b || String.equal a b) y x))
           (negb ((fun (a : string) b -> a == b || String.equal a b) y acc)))
         (sfv b)))
 | SInl (_, a) -> sfv a
 | SInr (_, a) -> sfv a
 | SCase (a, x, l0, y, r) ->
-  app (sfv a)
-    (app
-      (filter (fun z0 ->
+  List.append (sfv a)
+    (List.append
+      (List.filter (fun z0 ->
         negb ((fun (a : string) b -> a == b || String.equal a b) z0 x))
         (sfv l0))
-      (filter (fun z0 ->
+      (List.filter (fun z0 ->
         negb ((fun (a : string) b -> a == b || String.equal a b) z0 y))
         (sfv r)))
 | SCall (_, args) -> sfv_args args
@@ -16253,7 +16261,7 @@ let rec sfv = function
 
 and sfv_args = function
 | SANil -> []
-| SACons (x, r) -> app (sfv x) (sfv_args r)
+| SACons (x, r) -> List.append (sfv x) (sfv_args r)
 
 (** val tr_bin : sbin -> expr -> expr -> expr **)
 
@@ -16560,7 +16568,7 @@ let enc_val = function
 (** val encode : string -> value list -> string **)
 
 let encode name vs =
-  (^) name (String.concat "" (map (fun v -> (^) " " (enc_val v)) vs))
+  (^) name (String.concat "" (List.map (fun v -> (^) " " (enc_val v)) vs))
 
 (** val digit_of_ref : char -> int option **)
 
@@ -16765,8 +16773,8 @@ let int_chars z0 =
   if s = 0 then fO () else if s > 0 then fp z
   else fn (Big_int_Z.minus_big_int z))
     (fun _ -> '0' :: [])
-    (fun p -> rev (map digit_char (pos_digits p)))
-    (fun p -> '-' :: (rev (map digit_char (pos_digits p))))
+    (fun p -> rev (List.map digit_char (pos_digits p)))
+    (fun p -> '-' :: (rev (List.map digit_char (pos_digits p))))
     z0
 
 (** val name_ok : string -> bool **)
@@ -17205,7 +17213,7 @@ let simple_esc c =
     option **)
 
 let cons_all p = function
-| Some p0 -> let (s, r) = p0 in Some ((app p s), r)
+| Some p0 -> let (s, r) = p0 in Some ((List.append p s), r)
 | None -> None
 
 (** val high : Big_int_Z.big_int -> bool **)
@@ -17662,7 +17670,7 @@ let jval t0 j =
 (** val named : string -> (string * json) list -> (string * json) list **)
 
 let named f kvs =
-  filter (fun kv ->
+  List.filter (fun kv ->
     (fun (a : string) b -> a == b || String.equal a b) (fst kv) f) kvs
 
 (** val json_fields :
@@ -17759,7 +17767,7 @@ let rec tuple_val = function
 
 let shape_ty = function
 | JScalar t0 -> t0
-| JList parts -> TList (tuple_ty (map snd parts))
+| JList parts -> TList (tuple_ty (List.map snd parts))
 
 (** val parts_val : (jpath * ty) list -> json -> value list option **)
 
@@ -17942,7 +17950,7 @@ let esc_char0 c =
 (** val str_chars : string -> char list **)
 
 let str_chars s =
-  '"' :: (app (flat_map esc_char0 (l s)) ('"' :: []))
+  '"' :: (List.append (List.concat_map esc_char0 (l s)) ('"' :: []))
 
 (** val val_chars : value -> char list **)
 
@@ -17964,16 +17972,17 @@ let rec mem_chars fs vs =
         | [] -> []
         | v :: vs' ->
           (match vs' with
-           | [] -> app (str_chars f) (':' :: (val_chars v))
+           | [] -> List.append (str_chars f) (':' :: (val_chars v))
            | _ :: _ ->
-             app (str_chars f)
-               (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+             List.append (str_chars f)
+               (':' :: (List.append (val_chars v)
+                         (',' :: (mem_chars fs' vs'))))))
      | _ :: _ ->
        (match vs with
         | [] -> []
         | v :: vs' ->
-          app (str_chars f)
-            (':' :: (app (val_chars v) (',' :: (mem_chars fs' vs'))))))
+          List.append (str_chars f)
+            (':' :: (List.append (val_chars v) (',' :: (mem_chars fs' vs'))))))
 
 (** val json_enc : (string * ty) list -> value list -> string **)
 
@@ -17981,7 +17990,7 @@ let json_enc fs vs =
   (fun l ->
       let a = Array.of_list l in
       String.init (Array.length a) (fun i -> a.(i)))
-    ('{' :: (app (mem_chars (map fst fs) vs) ('}' :: [])))
+    ('{' :: (List.append (mem_chars (List.map fst fs) vs) ('}' :: [])))
 
 (** val split_chars : char -> char list -> char list list **)
 
@@ -17998,7 +18007,7 @@ let rec split_chars c = function
 (** val split_ref : char -> string -> string list **)
 
 let split_ref c s =
-  map
+  List.map
     (fun l ->
       let a = Array.of_list l in
       String.init (Array.length a) (fun i -> a.(i)))
@@ -18332,13 +18341,13 @@ let rec numbered n0 = function
 (** val nonempty : string list -> string list **)
 
 let nonempty l0 =
-  filter (fun w ->
+  List.filter (fun w ->
     negb ((fun (a : string) b -> a == b || String.equal a b) w "")) l0
 
 (** val form_pairs : string -> (string * string) list **)
 
 let form_pairs s =
-  flat_map (fun kv ->
+  List.concat_map (fun kv ->
     if (fun (a : string) b -> a == b || String.equal a b) kv ""
     then []
     else let (k0, v) = str_cut '=' kv in
@@ -18387,22 +18396,23 @@ let cookie_piece p =
 (** val cookie_pairs : (string * string) list -> (string * string) list **)
 
 let cookie_pairs hs =
-  flat_map (fun kv ->
+  List.concat_map (fun kv ->
     if (fun (a : string) b -> a == b || String.equal a b) (lower (fst kv))
          "cookie"
-    then flat_map cookie_piece (str_split ';' (snd kv))
+    then List.concat_map cookie_piece (str_split ';' (snd kv))
     else []) hs
 
 (** val hdr_facts :
     Big_int_Z.big_int -> (string * string) list -> string -> db **)
 
 let hdr_facts rid hs rnd =
-  app
-    (map (fun kv -> ("header", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
-      (snd kv)) :: []))))) (first_keys [] (map lower_key hs)))
-    (app
-      (map (fun kv -> ("cookie", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
-        (snd kv)) :: []))))) (first_keys [] (cookie_pairs hs)))
+  List.append
+    (List.map (fun kv -> ("header", ((VInt rid) :: ((VStr (fst kv)) :: ((VStr
+      (snd kv)) :: []))))) (first_keys [] (List.map lower_key hs)))
+    (List.append
+      (List.map (fun kv -> ("cookie", ((VInt rid) :: ((VStr
+        (fst kv)) :: ((VStr (snd kv)) :: [])))))
+        (first_keys [] (cookie_pairs hs)))
       (("random", ((VInt rid) :: ((VStr rnd) :: []))) :: []))
 
 (** val max_words : int **)
@@ -18510,7 +18520,8 @@ let json_facts j name rid vs =
                         Big_int_Z.unit_big_int)))))))))))
              then []
              else (match json_get_at fs body0 with
-                   | Some ws0 -> (data, ((VInt rid) :: (app pre0 ws0))) :: []
+                   | Some ws0 ->
+                     (data, ((VInt rid) :: (List.append pre0 ws0))) :: []
                    | None -> [])
            | _ -> [])
         | _ -> [])
@@ -18545,23 +18556,25 @@ let expand_event s = function
     else []
   in
   ("request", ((VInt rid) :: ((VStr meth) :: ((VStr
-  path) :: [])))) :: (app
-                       (map (fun ns -> ("segment", ((VInt rid) :: ((VInt
+  path) :: [])))) :: (List.append
+                       (List.map (fun ns -> ("segment", ((VInt rid) :: ((VInt
                          (Big_int_Z.big_int_of_int (fst ns))) :: ((VStr
                          (snd ns)) :: [])))))
                          (numbered 0 (nonempty (str_split '/' path))))
-                       (app
-                         (map (fun kv -> ("form", ((VInt rid) :: ((VStr
+                       (List.append
+                         (List.map (fun kv -> ("form", ((VInt rid) :: ((VStr
                            (fst kv)) :: ((VStr (snd kv)) :: [])))))
-                           (first_keys [] (app (form_pairs query0) body_form)))
+                           (first_keys []
+                             (List.append (form_pairs query0) body_form)))
                          (hdr_facts rid hs rnd)))
 | EvBoot (rid, _) -> ("boot", ((VInt rid) :: [])) :: []
 | EvClock (rid, _) -> ("clock", ((VInt rid) :: [])) :: []
 | EvWsOpen (rid, _, c) -> ("ws_open", ((VInt rid) :: ((VInt c) :: []))) :: []
 | EvWsMsg (rid, _, c, text) ->
   ("ws_msg", ((VInt rid) :: ((VInt c) :: ((VStr
-    text) :: [])))) :: (app
-                         (map (fun ns -> ("ws_arg", ((VInt rid) :: ((VInt
+    text) :: [])))) :: (List.append
+                         (List.map (fun ns -> ("ws_arg", ((VInt
+                           rid) :: ((VInt
                            (Big_int_Z.big_int_of_int (fst ns))) :: ((VStr
                            (snd ns)) :: [])))))
                            (numbered 0
@@ -18619,9 +18632,9 @@ let contract_ok c f =
 (** val inputs_of : reldecl list -> schema -> event -> db **)
 
 let inputs_of d s ev =
-  filter (fun f -> (&&) (input_ok d f) (contract_ok s.contract f)) (("tick",
-    ((VInt (ev_rid ev)) :: [])) :: (("time", ((VInt (ev_rid ev)) :: ((VInt
-    (ev_time ev)) :: []))) :: (expand_event s ev)))
+  List.filter (fun f -> (&&) (input_ok d f) (contract_ok s.contract f))
+    (("tick", ((VInt (ev_rid ev)) :: [])) :: (("time", ((VInt
+    (ev_rid ev)) :: ((VInt (ev_time ev)) :: []))) :: (expand_event s ev)))
 
 (** val c_int : Big_int_Z.big_int -> expr **)
 
@@ -18651,7 +18664,7 @@ let platform_props =
 (** val platform_props_for : reldecl list -> props **)
 
 let platform_props_for d =
-  filter (prop_wf d) platform_props
+  List.filter (prop_wf d) platform_props
 
 (** val no_input_props : reldecl list -> props -> bool **)
 
@@ -18674,7 +18687,7 @@ let del_name r =
 (** val rows_of : rel -> db -> db **)
 
 let rows_of r d =
-  filter (fun f ->
+  List.filter (fun f ->
     (fun (a : string) b -> a == b || String.equal a b) (fst f) r) d
 
 (** val fact_in : fact -> db -> bool **)
@@ -18685,25 +18698,26 @@ let fact_in f d =
 (** val removed : rel -> db -> db -> db **)
 
 let removed r old new0 =
-  filter (fun f -> negb (fact_in f new0))
+  List.filter (fun f -> negb (fact_in f new0))
     (fresh (rows_of r old) (rows_of r new0))
 
 (** val added : rel -> db -> db -> db **)
 
 let added r old new0 =
-  filter (fun f -> negb (fact_in f old))
+  List.filter (fun f -> negb (fact_in f old))
     (fresh (rows_of r new0) (rows_of r old))
 
 (** val snapshot_texts : rel -> db -> string list **)
 
 let snapshot_texts r st =
-  map (fun f -> encode (add_name r) (snd f)) (rows_of r st)
+  List.map (fun f -> encode (add_name r) (snd f)) (rows_of r st)
 
 (** val sync_texts : rel -> db -> db -> string list **)
 
 let sync_texts r old new0 =
-  app (map (fun f -> encode (del_name r) (snd f)) (removed r old new0))
-    (map (fun f -> encode (add_name r) (snd f)) (added r old new0))
+  List.append
+    (List.map (fun f -> encode (del_name r) (snd f)) (removed r old new0))
+    (List.map (fun f -> encode (add_name r) (snd f)) (added r old new0))
 
 (** val vals_in : value list -> value list list -> bool **)
 
@@ -18719,7 +18733,7 @@ let apply_text r ts rho t0 =
     let (n0, vs) = p in
     if (fun (a : string) b -> a == b || String.equal a b) n0 (add_name r)
     then if vals_in vs rho then rho else vs :: rho
-    else filter (fun w -> negb (vals_eqb w vs)) rho
+    else List.filter (fun w -> negb (vals_eqb w vs)) rho
   | None -> rho
 
 (** val wire_ok : rel -> ty list -> bool **)
@@ -18731,7 +18745,7 @@ let wire_ok r ts =
 (** val scope_vals : rel -> Big_int_Z.big_int -> db -> value list **)
 
 let scope_vals v c st =
-  flat_map (fun f ->
+  List.concat_map (fun f ->
     let (v', y) = f in
     (match y with
      | [] -> []
@@ -18763,7 +18777,7 @@ let sees_in xs i vs =
 
 let scoped r v i c st =
   let xs = scope_vals v c st in
-  filter (fun f -> sees_in xs i (snd f)) (rows_of r st)
+  List.filter (fun f -> sees_in xs i (snd f)) (rows_of r st)
 
 (** val same_vals : value list -> value list -> bool **)
 
@@ -18774,7 +18788,7 @@ let same_vals xs ys =
 (** val view_rows : int -> value list -> db -> db **)
 
 let view_rows i xs d =
-  filter (fun f -> sees_in xs i (snd f)) d
+  List.filter (fun f -> sees_in xs i (snd f)) d
 
 (** val rel_prep : rel -> db -> db -> ((db * db) * db) * db **)
 
@@ -18805,22 +18819,24 @@ let conn_sync r i sc prep0 =
           (match add0 with
            | [] -> []
            | _ :: _ ->
-             app
-               (map (fun f -> encode (del_name r) (snd f))
+             List.append
+               (List.map (fun f -> encode (del_name r) (snd f))
                  (view_rows i xn rem))
-               (map (fun f -> encode (add_name r) (snd f))
+               (List.map (fun f -> encode (add_name r) (snd f))
                  (view_rows i xn add0)))
         | _ :: _ ->
-          app
-            (map (fun f -> encode (del_name r) (snd f)) (view_rows i xn rem))
-            (map (fun f -> encode (add_name r) (snd f)) (view_rows i xn add0)))
+          List.append
+            (List.map (fun f -> encode (del_name r) (snd f))
+              (view_rows i xn rem))
+            (List.map (fun f -> encode (add_name r) (snd f))
+              (view_rows i xn add0)))
   else sync_texts r (view_rows i xo ro) (view_rows i xn rn0)
 
 (** val import_rule : rel -> rel -> string list -> rule **)
 
 let import_rule imp r xs =
-  mkRule imp (map (fun x -> EVar x) xs) Now ((LPos (r,
-    (map (fun x -> PVar x) xs))) :: [])
+  mkRule imp (List.map (fun x -> EVar x) xs) Now ((LPos (r,
+    (List.map (fun x -> PVar x) xs))) :: [])
 
 (** val next_wf : reldecl list -> (rel * prop) -> bool **)
 
@@ -18864,7 +18880,7 @@ let rec hand = function
 (** val implied : (tm * tm) list -> hf -> hf **)
 
 let implied eqs concl =
-  hor (map (fun ab -> LFalse (TBin (OEq, (fst ab), (snd ab)))) eqs) concl
+  hor (List.map (fun ab -> LFalse (TBin (OEq, (fst ab), (snd ab)))) eqs) concl
 
 (** val nmap : (string -> atom) -> tmap **)
 
@@ -18889,8 +18905,9 @@ let rec pat_eqs_n mkv j i = function
     (string -> atom) -> props -> int -> rel -> pat list -> hf list **)
 
 let inst_hyps_n mkv i j r ps =
-  app (pat_eqs_n mkv j 0 ps)
-    (map (fun pr -> pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
+  List.append (pat_eqs_n mkv j 0 ps)
+    (List.map (fun pr ->
+      pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
       (props_of i r))
 
 (** val body_hyps_n :
@@ -18901,7 +18918,7 @@ let rec body_hyps_n mkv i j = function
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) ->
-     app (inst_hyps_n mkv i j r ps)
+     List.append (inst_hyps_n mkv i j r ps)
        (body_hyps_n mkv i (Stdlib.Int.succ j) ls')
    | LBind (x, e) ->
      (match tr (nmap mkv) e with
@@ -18937,7 +18954,7 @@ let rec neg_queries mkv = function
 | [] -> []
 | l0 :: ls' ->
   (match l0 with
-   | LNeg (r, ps) -> (r, (map (pat_arg mkv) ps)) :: (neg_queries mkv ls')
+   | LNeg (r, ps) -> (r, (List.map (pat_arg mkv) ps)) :: (neg_queries mkv ls')
    | _ -> neg_queries mkv ls')
 
 (** val numbered_from : 'a1 list -> (int * 'a1) list **)
@@ -18949,13 +18966,13 @@ let numbered_from l0 =
 
 let rec pairs_of0 = function
 | [] -> []
-| x :: l' -> app (map (fun y -> (x, y)) l') (pairs_of0 l')
+| x :: l' -> List.append (List.map (fun y -> (x, y)) l') (pairs_of0 l')
 
 (** val known_keys : (rel * int list) list -> rel -> int list list **)
 
 let known_keys k0 r =
-  map snd
-    (filter (fun k1 ->
+  List.map snd
+    (List.filter (fun k1 ->
       (fun (a : string) b -> a == b || String.equal a b) (fst k1) r) k0)
 
 (** val col_pair : int -> int -> int -> tm * tm **)
@@ -18967,7 +18984,7 @@ let col_pair a b i =
     (rel * int list) list -> (rel * pat list) list -> hf list **)
 
 let key_hyps k0 all =
-  flat_map (fun ab ->
+  List.concat_map (fun ab ->
     let (y, y0) = ab in
     let (a, y1) = y in
     let (ra, psa) = y1 in
@@ -18975,18 +18992,18 @@ let key_hyps k0 all =
     let (rb, psb) = y2 in
     if (&&) ((fun (a : string) b -> a == b || String.equal a b) ra rb)
          ((=) (length psa) (length psb))
-    then map (fun ks ->
-           implied (map (col_pair a b) ks)
+    then List.map (fun ks ->
+           implied (List.map (col_pair a b) ks)
              (hand
-               (map (fun i -> LTrue (TBin (OEq, (TA (AF (a, i))), (TA (AF (b,
-                 i)))))) (seq 0 (length psa)))))
+               (List.map (fun i -> LTrue (TBin (OEq, (TA (AF (a, i))), (TA
+                 (AF (b, i)))))) (seq 0 (length psa)))))
            (known_keys k0 ra)
     else []) (pairs_of0 (numbered_from all))
 
 (** val query_eqs : int -> tm option list -> (tm * tm) list **)
 
 let query_eqs j args =
-  flat_map (fun ia ->
+  List.concat_map (fun ia ->
     match snd ia with
     | Some t0 -> (t0, (TA (AF (j, (fst ia))))) :: []
     | None -> []) (numbered_from args)
@@ -18994,10 +19011,10 @@ let query_eqs j args =
 (** val inst_query_hyps : (rel * pat list) list -> query list -> hf list **)
 
 let inst_query_hyps all qs =
-  flat_map (fun jr ->
+  List.concat_map (fun jr ->
     let (j, y) = jr in
     let (r, ps) = y in
-    flat_map (fun kq ->
+    List.concat_map (fun kq ->
       let (k0, y0) = kq in
       let (qr, args) = y0 in
       if (&&) ((fun (a : string) b -> a == b || String.equal a b) qr r)
@@ -19033,14 +19050,14 @@ let rec cover_eqs args args' =
 (** val cover_hyps : query list -> hf list **)
 
 let cover_hyps qs =
-  flat_map (fun kk ->
+  List.concat_map (fun kk ->
     let (y, y0) = kk in
     let (k0, y1) = y in
     let (r, args) = y1 in
     let (k', y2) = y0 in
     let (r', args') = y2 in
     if (fun (a : string) b -> a == b || String.equal a b) r r'
-    then app
+    then List.append
            (match cover_eqs args args' with
             | Some eqs ->
               (HO ((HL (LFalse (TA (AE k0)))),
@@ -19056,7 +19073,7 @@ let cover_hyps qs =
 (** val first_vars : pat list -> (string * int) list **)
 
 let first_vars ps =
-  flat_map (fun ip ->
+  List.concat_map (fun ip ->
     match snd ip with
     | PVar x -> (x, (fst ip)) :: []
     | _ -> []) (numbered_from ps)
@@ -19149,9 +19166,9 @@ let closure_entry j r ps0 rq =
          ((=) (length ps) (length ps0))
     then let fvs0 = first_vars ps in
          let m = fv_map j fvs0 in
-         (match all_some (map (head_q m) rq.head_args) with
+         (match all_some (List.map (head_q m) rq.head_args) with
           | Some args ->
-            (match all_some (map (tr m) gs) with
+            (match all_some (List.map (tr m) gs) with
              | Some ts ->
                Some (((rq.head, args), (match_conds j 0 fvs0 ps)), ts)
              | None -> None)
@@ -19164,10 +19181,10 @@ let closure_entry j r ps0 rq =
     list) list **)
 
 let closures defs all =
-  flat_map (fun jr ->
+  List.concat_map (fun jr ->
     let (j, y) = jr in
     let (r, ps) = y in
-    flat_map (fun rq ->
+    List.concat_map (fun rq ->
       match closure_entry j r ps rq with
       | Some e -> e :: []
       | None -> []) defs)
@@ -19177,12 +19194,13 @@ let closures defs all =
     int -> ((query * (tm * tm) list) * tm list) list -> hf list **)
 
 let closure_hyps off cl =
-  map (fun ke ->
+  List.map (fun ke ->
     let (k0, y) = ke in
     let (y0, ts) = y in
     let (_, eqs) = y0 in
     implied eqs
-      (hor (map (fun x -> LFalse x) ts) (HL (LTrue (TA (AE (add off k0)))))))
+      (hor (List.map (fun x -> LFalse x) ts) (HL (LTrue (TA (AE
+        (add off k0)))))))
     (numbered_from cl)
 
 (** val pair_aenv :
@@ -19412,25 +19430,28 @@ let rec expr_eq_dec e x =
 let rec expr_vars = function
 | EVar x -> x :: []
 | EUn (_, a) -> expr_vars a
-| EBin (_, a, b) -> app (expr_vars a) (expr_vars b)
-| EPair (a, b) -> app (expr_vars a) (expr_vars b)
+| EBin (_, a, b) -> List.append (expr_vars a) (expr_vars b)
+| EPair (a, b) -> List.append (expr_vars a) (expr_vars b)
 | EFst a -> expr_vars a
 | ESnd a -> expr_vars a
 | EInl (_, a) -> expr_vars a
 | EInr (_, a) -> expr_vars a
 | ECase (a, x, l0, y, r) ->
-  app (expr_vars a) (x :: (app (expr_vars l0) (y :: (expr_vars r))))
-| EIf (c, a, b) -> app (expr_vars c) (app (expr_vars a) (expr_vars b))
-| ELet (x, a, b) -> x :: (app (expr_vars a) (expr_vars b))
-| ECons (a, b) -> app (expr_vars a) (expr_vars b)
+  List.append (expr_vars a)
+    (x :: (List.append (expr_vars l0) (y :: (expr_vars r))))
+| EIf (c, a, b) ->
+  List.append (expr_vars c) (List.append (expr_vars a) (expr_vars b))
+| ELet (x, a, b) -> x :: (List.append (expr_vars a) (expr_vars b))
+| ECons (a, b) -> List.append (expr_vars a) (expr_vars b)
 | EFold (l0, i, x, acc, b) ->
-  app (expr_vars l0) (app (expr_vars i) (x :: (acc :: (expr_vars b))))
+  List.append (expr_vars l0)
+    (List.append (expr_vars i) (x :: (acc :: (expr_vars b))))
 | _ -> []
 
 (** val restrict : ctx -> expr -> ctx **)
 
 let restrict g e =
-  filter (fun xt ->
+  List.filter (fun xt ->
     existsb ((fun (a : string) b -> a == b || String.equal a b) (fst xt))
       (expr_vars e))
     g
@@ -19438,7 +19459,7 @@ let restrict g e =
 (** val same_col_hyps : ctx -> ctx -> rule -> rule -> int -> hf list **)
 
 let same_col_hyps g1 g2 r1 r2 h2 =
-  flat_map (fun ie ->
+  List.concat_map (fun ie ->
     let (i, y) = ie in
     let (e1, e2) = y in
     if expr_eq_dec e1 e2
@@ -19449,8 +19470,8 @@ let same_col_hyps g1 g2 r1 r2 h2 =
          then (match typeof (restrict g1 e1) e1 with
                | Some _ ->
                  (implied
-                   (map (fun xt -> ((TA (AV (fst xt))), (TA (AW (fst xt)))))
-                     (restrict g1 e1))
+                   (List.map (fun xt -> ((TA (AV (fst xt))), (TA (AW
+                     (fst xt))))) (restrict g1 e1))
                    (HL (LTrue (TBin (OEq, (TA (AH i)), (TA (AF (h2, i)))))))) :: []
                | None -> [])
          else []
@@ -19459,15 +19480,16 @@ let same_col_hyps g1 g2 r1 r2 h2 =
 (** val binds : literal list -> (string * expr) list **)
 
 let binds ls =
-  flat_map (fun l0 -> match l0 with
-                      | LBind (x, e) -> (x, e) :: []
-                      | _ -> []) ls
+  List.concat_map (fun l0 ->
+    match l0 with
+    | LBind (x, e) -> (x, e) :: []
+    | _ -> []) ls
 
 (** val same_bind_hyps : ctx -> ctx -> rule -> rule -> hf list **)
 
 let same_bind_hyps g1 g2 r1 r2 =
-  flat_map (fun xe1 ->
-    flat_map (fun xe2 ->
+  List.concat_map (fun xe1 ->
+    List.concat_map (fun xe2 ->
       if expr_eq_dec (snd xe1) (snd xe2)
       then if forallb (fun xt ->
                 match lookup g2 (fst xt) with
@@ -19476,7 +19498,7 @@ let same_bind_hyps g1 g2 r1 r2 =
            then (match typeof (restrict g1 (snd xe1)) (snd xe1) with
                  | Some _ ->
                    (implied
-                     (map (fun xt -> ((TA (AV (fst xt))), (TA (AW
+                     (List.map (fun xt -> ((TA (AV (fst xt))), (TA (AW
                        (fst xt))))) (restrict g1 (snd xe1)))
                      (HL (LTrue (TBin (OEq, (TA (AV (fst xe1))), (TA (AW
                      (fst xe2)))))))) :: []
@@ -19525,14 +19547,16 @@ let rec path_of el = function
 (** val ins1 : literal list -> (string * expr) list **)
 
 let ins1 ls =
-  flat_map (fun l0 -> match l0 with
-                      | LIn (x, e) -> (x, e) :: []
-                      | _ -> []) ls
+  List.concat_map (fun l0 ->
+    match l0 with
+    | LIn (x, e) -> (x, e) :: []
+    | _ -> []) ls
 
 (** val vars_eq : ctx -> expr -> (tm * tm) list **)
 
 let vars_eq g1 e =
-  map (fun xt -> ((TA (AV (fst xt))), (TA (AW (fst xt))))) (restrict g1 e)
+  List.map (fun xt -> ((TA (AV (fst xt))), (TA (AW (fst xt)))))
+    (restrict g1 e)
 
 (** val reads_same : ctx -> ctx -> expr -> bool **)
 
@@ -19556,23 +19580,23 @@ let at_eq y1 y2 =
 let same_pos_hyps g1 g2 r1 r2 =
   let b1 = binds r1.body in
   let b2 = binds r2.body in
-  flat_map (fun xe1 ->
-    flat_map (fun xe2 ->
+  List.concat_map (fun xe1 ->
+    List.concat_map (fun xe2 ->
       let (el1, e) = xe1 in
       let (el2, e2) = xe2 in
       if expr_eq_dec e e2
       then if (&&) (enum_shape e) (reads_same g1 g2 e)
-           then flat_map (fun kb1 ->
-                  flat_map (fun kb2 ->
+           then List.concat_map (fun kb1 ->
+                  List.concat_map (fun kb2 ->
                     if expr_eq_dec (snd kb1) (EFst (EVar el1))
                     then if expr_eq_dec (snd kb2) (EFst (EVar el2))
                          then let pre0 =
-                                app (vars_eq g1 e) (((TA (AV (fst kb1))), (TA
-                                  (AW (fst kb2)))) :: [])
+                                List.append (vars_eq g1 e) (((TA (AV
+                                  (fst kb1))), (TA (AW (fst kb2)))) :: [])
                               in
-                              (implied pre0 (at_eq el1 el2)) :: (flat_map
+                              (implied pre0 (at_eq el1 el2)) :: (List.concat_map
                                                                   (fun yb1 ->
-                                                                  flat_map
+                                                                  List.concat_map
                                                                     (fun yb2 ->
                                                                     match 
                                                                     path_of
@@ -19626,40 +19650,40 @@ let key_pair0 d i k0 defs ks r1 r2 =
        (match cols d r1.head with
         | Some ts ->
           let n1 = length (insts r1.body) in
-          let all = app (insts r1.body) (insts r2.body) in
+          let all = List.append (insts r1.body) (insts r2.body) in
           let h2 = length all in
           let negs =
-            app (neg_queries (fun x -> AV x) r1.body)
+            List.append (neg_queries (fun x -> AV x) r1.body)
               (neg_queries (fun x -> AW x) r2.body)
           in
           let cl = closures defs all in
-          let qs = app negs (map (fun e -> fst (fst e)) cl) in
+          let qs = List.append negs (List.map (fun e -> fst (fst e)) cl) in
           refute (Ol_budget.fuel ()) (pair_aenv d g1 g2 all r1.head h2) []
-            (app
-              (app (body_hyps_n (fun x -> AV x) i 0 r1.body)
-                (app (body_hyps_n (fun x -> AW x) i n1 r2.body)
-                  (app
+            (List.append
+              (List.append (body_hyps_n (fun x -> AV x) i 0 r1.body)
+                (List.append (body_hyps_n (fun x -> AW x) i n1 r2.body)
+                  (List.append
                     (head_eqs_n (fun x -> AV x) (fun x -> AH x) 0
                       r1.head_args)
-                    (app
+                    (List.append
                       (head_eqs_n (fun x -> AW x) (fun x -> AF (h2, x)) 0
                         r2.head_args)
-                      (app
-                        (map (fun i0 -> HL (LTrue (TBin (OEq, (TA (AH i0)),
-                          (TA (AF (h2, i0))))))) ks)
-                        (app (key_hyps k0 all)
-                          (app
-                            (map (fun k1 -> HL (LFalse (TA (AE k1))))
+                      (List.append
+                        (List.map (fun i0 -> HL (LTrue (TBin (OEq, (TA (AH
+                          i0)), (TA (AF (h2, i0))))))) ks)
+                        (List.append (key_hyps k0 all)
+                          (List.append
+                            (List.map (fun k1 -> HL (LFalse (TA (AE k1))))
                               (seq 0 (length negs)))
-                            (app (inst_query_hyps all qs)
-                              (app (cover_hyps qs)
-                                (app (closure_hyps (length negs) cl)
-                                  (app (same_col_hyps g1 g2 r1 r2 h2)
-                                    (app (same_bind_hyps g1 g2 r1 r2)
+                            (List.append (inst_query_hyps all qs)
+                              (List.append (cover_hyps qs)
+                                (List.append (closure_hyps (length negs) cl)
+                                  (List.append (same_col_hyps g1 g2 r1 r2 h2)
+                                    (List.append (same_bind_hyps g1 g2 r1 r2)
                                       (same_pos_hyps g1 g2 r1 r2)))))))))))))
               ((hor
-                 (map (fun i0 -> LFalse (TBin (OEq, (TA (AH i0)), (TA (AF
-                   (h2, i0)))))) (seq 0 (length ts)))
+                 (List.map (fun i0 -> LFalse (TBin (OEq, (TA (AH i0)), (TA
+                   (AF (h2, i0)))))) (seq 0 (length ts)))
                  HF) :: []))
         | None -> Some [])
      | None -> Some [])
@@ -19668,17 +19692,18 @@ let key_pair0 d i k0 defs ks r1 r2 =
 (** val neg_rels : literal list -> rel list **)
 
 let neg_rels ls =
-  flat_map (fun l0 -> match l0 with
-                      | LNeg (r, _) -> r :: []
-                      | _ -> []) ls
+  List.concat_map (fun l0 -> match l0 with
+                             | LNeg (r, _) -> r :: []
+                             | _ -> [])
+    ls
 
 (** val closure_rules :
     literal list -> literal list -> rule list -> rule list **)
 
 let closure_rules b1 b2 defs =
-  filter (fun rq ->
+  List.filter (fun rq ->
     existsb ((fun (a : string) b -> a == b || String.equal a b) rq.head)
-      (app (neg_rels b1) (neg_rels b2)))
+      (List.append (neg_rels b1) (neg_rels b2)))
     defs
 
 (** val key_pair :
@@ -19744,7 +19769,7 @@ let key_rules_pairs_ok d i k0 defs r ks rs =
 (** val agg_key_ok : rel -> int list -> rule list -> bool **)
 
 let agg_key_ok r ks rs =
-  match filter (fun r0 ->
+  match List.filter (fun r0 ->
           (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs with
   | [] -> false
   | ra :: l0 ->
@@ -19779,13 +19804,14 @@ let pos_keys =
 (** val platform_keys : schema -> (rel * int list) list **)
 
 let platform_keys s =
-  app
-    (map (fun r -> (r, []))
-      (app single_rels
-        (filter (fun n0 -> negb (mem0 n0 platform_names))
-          (app (map fst s.msgs)
-            (app (map fst s.exts) (map (fun j -> fst (snd j)) s.jsons))))))
-    (app pos_keys (("random", []) :: (("time", []) :: [])))
+  List.append
+    (List.map (fun r -> (r, []))
+      (List.append single_rels
+        (List.filter (fun n0 -> negb (mem0 n0 platform_names))
+          (List.append (List.map fst s.msgs)
+            (List.append (List.map fst s.exts)
+              (List.map (fun j -> fst (snd j)) s.jsons))))))
+    (List.append pos_keys (("random", []) :: (("time", []) :: [])))
 
 (** val upre : string **)
 
@@ -19841,8 +19867,8 @@ let rn_pat p = match p with
 (** val rn_lit : literal -> literal **)
 
 let rn_lit = function
-| LPos (r, ps) -> LPos (r, (map rn_pat ps))
-| LNeg (r, ps) -> LNeg (r, (map rn_pat ps))
+| LPos (r, ps) -> LPos (r, (List.map rn_pat ps))
+| LNeg (r, ps) -> LNeg (r, (List.map rn_pat ps))
 | LBind (x, e) -> LBind (((^) upre x), (rn_expr e))
 | LGuard e -> LGuard (rn_expr e)
 | LIn (x, e) -> LIn (((^) upre x), (rn_expr e))
@@ -19893,9 +19919,9 @@ let plain_name x =
 
 let lit_binds = function
 | LPos (_, ps) ->
-  flat_map (fun p -> match p with
-                     | PVar x -> x :: []
-                     | _ -> []) ps
+  List.concat_map (fun p -> match p with
+                            | PVar x -> x :: []
+                            | _ -> []) ps
 | LBind (x, _) -> x :: []
 | LIn (x, _) -> x :: []
 | _ -> []
@@ -19927,7 +19953,7 @@ let rec head_eqs_lits bound ps es ts =
 (** val view_rules : rule list -> rel -> rule list **)
 
 let view_rules defs v =
-  filter (fun r ->
+  List.filter (fun r ->
     (fun (a : string) b -> a == b || String.equal a b) r.head v) defs
 
 (** val derived_rel : reldecl list -> rel -> bool **)
@@ -19973,20 +19999,21 @@ let rec unfold_body d defs self bound = function
       | Some p ->
         let (rvs, ts) = p in
         Some
-        (map (fun rv -> (LPos (v,
-          ps)) :: (app (map rn_lit rv.body)
-                    (app
-                      (head_eqs_lits (app (lit_binds (LPos (v, ps))) bound)
-                        ps rv.head_args ts)
+        (List.map (fun rv -> (LPos (v,
+          ps)) :: (List.append (List.map rn_lit rv.body)
+                    (List.append
+                      (head_eqs_lits
+                        (List.append (lit_binds (LPos (v, ps))) bound) ps
+                        rv.head_args ts)
                       rest)))
           rvs)
       | None ->
-        option_map (map (fun x -> (LPos (v, ps)) :: x))
-          (unfold_body d defs self (app (lit_binds (LPos (v, ps))) bound)
-            rest))
+        option_map (List.map (fun x -> (LPos (v, ps)) :: x))
+          (unfold_body d defs self
+            (List.append (lit_binds (LPos (v, ps))) bound) rest))
    | _ ->
-     option_map (map (fun x -> l0 :: x))
-       (unfold_body d defs self (app (lit_binds l0) bound) rest))
+     option_map (List.map (fun x -> l0 :: x))
+       (unfold_body d defs self (List.append (lit_binds l0) bound) rest))
 
 (** val unfold_rules : reldecl list -> rule list -> rule -> rule list **)
 
@@ -19998,8 +20025,8 @@ let unfold_rules d defs r =
          (forallb (names_ok plain_name) r.head_args)
     then (match unfold_body d defs r.head [] r.body with
           | Some bs ->
-            map (fun b -> { head = r.head; head_args = r.head_args; rwhen =
-              r.rwhen; body = b; ragg = None }) bs
+            List.map (fun b -> { head = r.head; head_args = r.head_args;
+              rwhen = r.rwhen; body = b; ragg = None }) bs
           | None -> r :: [])
     else r :: []
 
@@ -20011,7 +20038,8 @@ let role_of d r =
 (** val unfolded : prog -> rule list **)
 
 let unfolded p =
-  flat_map (unfold_rules p.decls (concat p.strata)) (concat p.strata)
+  List.concat_map (unfold_rules p.decls (List.concat p.strata))
+    (List.concat p.strata)
 
 (** val derived_keys_ok :
     prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
@@ -20029,9 +20057,10 @@ let rec derived_keys_ok p i k0 = function
                      | _ -> true)
        | None -> false)
       ((||)
-        (key_rules_ok p.decls i k0 (concat p.strata) r ks (concat p.strata))
-        (key_rules_ok p.decls i k0 (concat p.strata) r ks (unfolded p))))
-    (derived_keys_ok p i (app k0 ((r, ks) :: [])) rest)
+        (key_rules_ok p.decls i k0 (List.concat p.strata) r ks
+          (List.concat p.strata))
+        (key_rules_ok p.decls i k0 (List.concat p.strata) r ks (unfolded p))))
+    (derived_keys_ok p i (List.append k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok :
     prog -> props -> (rel * int list) list -> (rel * int list) list -> bool **)
@@ -20044,7 +20073,7 @@ let state_keys_ok p i k0 ks =
                     | State -> true
                     | _ -> false)
        | None -> false)
-      (key_rules_ok p.decls i k0 (concat p.strata) (fst rk) (snd rk)
+      (key_rules_ok p.decls i k0 (List.concat p.strata) (fst rk) (snd rk)
         p.next_rules))
     ks
 
@@ -20126,7 +20155,7 @@ let rec qfind qs q i =
 let qadd qs q =
   match qfind qs q 0 with
   | Some i -> (i, qs)
-  | None -> ((length qs), (app qs (q :: [])))
+  | None -> ((length qs), (List.append qs (q :: [])))
 
 (** val base_ty : ty -> bool **)
 
@@ -20231,13 +20260,14 @@ let rec pos_pats = function
 | [] -> []
 | l0 :: ls' ->
   (match l0 with
-   | LPos (_, ps) -> app ps (pos_pats ls')
+   | LPos (_, ps) -> List.append ps (pos_pats ls')
    | _ -> pos_pats ls')
 
 (** val pos_first : literal list -> literal list **)
 
 let pos_first ls =
-  app (filter is_pos ls) (filter (fun l0 -> negb (is_pos l0)) ls)
+  List.append (List.filter is_pos ls)
+    (List.filter (fun l0 -> negb (is_pos l0)) ls)
 
 (** val fire_rest :
     tmap -> tmap -> pat list -> literal list -> query list -> (tm
@@ -20249,7 +20279,7 @@ let rec fire_rest m w allps ls qs =
   | l0 :: ls' ->
     (match l0 with
      | LPos (x, ps) ->
-       (match all_some (map (ex_arg m allps) ps) with
+       (match all_some (List.map (ex_arg m allps) ps) with
         | Some args ->
           let (k0, qs1) = qadd qs (x, args) in
           (match fire_rest m (wext ps k0 w) allps ls' qs1 with
@@ -20257,7 +20287,7 @@ let rec fire_rest m w allps ls qs =
            | None -> None)
         | None -> None)
      | LNeg (x, ps) ->
-       (match all_some (map (neg_arg m) ps) with
+       (match all_some (List.map (neg_arg m) ps) with
         | Some args ->
           let (k0, qs1) = qadd qs (x, args) in
           (match fire_rest m w allps ls' qs1 with
@@ -20309,8 +20339,10 @@ let fire src kr ko ra qs =
              (match tr (fv_map 0 fvs0) ek with
               | Some tk ->
                 Some
-                  ((app (map (fun ab -> TBin (OEq, (fst ab), (snd ab))) eqs)
-                     (app cs ((TBin (OEq, tk, (TA (AF (0, kr))))) :: []))),
+                  ((List.append
+                     (List.map (fun ab -> TBin (OEq, (fst ab), (snd ab))) eqs)
+                     (List.append cs ((TBin (OEq, tk, (TA (AF (0,
+                       kr))))) :: []))),
                   qs1)
               | None -> None)
            | None -> None)
@@ -20372,13 +20404,15 @@ let gconds g cs =
                      | TBool -> true
                      | _ -> false)
        | None -> false) cs
-  then fold_right (fun c acc -> GA ((GL c), acc)) GT0 cs
+  then (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+         (fun c acc -> GA ((GL c), acc)) GT0 cs
   else GF
 
 (** val answer_goal : aenv -> ((rule * int) * tm list) list -> gf **)
 
 let answer_goal g fs =
-  fold_right (fun f acc -> GO ((gconds g (snd f)), acc)) GF fs
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun f acc -> GO ((gconds g (snd f)), acc)) GF fs
 
 (** val answer_ok :
     reldecl list -> props -> rel -> int -> (rel * int) list -> rule list ->
@@ -20389,16 +20423,17 @@ let answer_ok d i src kr targets defs =
   | Some ts ->
     (&&) (Nat.ltb kr (length ts))
       (let (fs, qs) = fires src kr targets defs [] in
-       let g = ans_aenv ts (map (fun q -> cols d (fst q)) qs) (length qs) in
+       let g = ans_aenv ts (List.map (fun q -> cols d (fst q)) qs) (length qs)
+       in
        (match refute (Ol_budget.fuel ()) g []
-                (app
-                  (app
-                    (map (fun pr ->
+                (List.append
+                  (List.append
+                    (List.map (fun pr ->
                       pf_hyp (col_map (fun x -> AF (0, x)) pr.pvars0) pr.pbody)
                       (props_of i src))
-                    (app
+                    (List.append
                       (inst_query_hyps ((src,
-                        (map (fun _ -> PWild) ts)) :: []) qs)
+                        (List.map (fun _ -> PWild) ts)) :: []) qs)
                       (cover_hyps qs)))
                   ((neg_goal (answer_goal g fs)) :: [])) with
         | Some _ -> false
@@ -20413,16 +20448,16 @@ let answer_case d i src kr targets defs =
   match cols d src with
   | Some ts ->
     let (fs, qs) = fires src kr targets defs [] in
-    let g = ans_aenv ts (map (fun q -> cols d (fst q)) qs) (length qs) in
+    let g = ans_aenv ts (List.map (fun q -> cols d (fst q)) qs) (length qs) in
     (match refute (Ol_budget.fuel ()) g []
-             (app
-               (app
-                 (map (fun pr ->
+             (List.append
+               (List.append
+                 (List.map (fun pr ->
                    pf_hyp (col_map (fun x -> AF (0, x)) pr.pvars0) pr.pbody)
                    (props_of i src))
-                 (app
-                   (inst_query_hyps ((src, (map (fun _ -> PWild) ts)) :: [])
-                     qs)
+                 (List.append
+                   (inst_query_hyps ((src,
+                     (List.map (fun _ -> PWild) ts)) :: []) qs)
                    (cover_hyps qs)))
                ((neg_goal (answer_goal g fs)) :: [])) with
      | Some lits -> Some (lits, qs)
@@ -20435,13 +20470,13 @@ let answer_case d i src kr targets defs =
 let answers_ok p i a =
   forallb (fun a0 ->
     let (y, targets) = a0 in
-    let (src, kr) = y in answer_ok p.decls i src kr targets (concat p.strata))
-    a
+    let (src, kr) = y in
+    answer_ok p.decls i src kr targets (List.concat p.strata)) a
 
 (** val lit_rels : literal list -> rel list **)
 
 let lit_rels ls =
-  flat_map (fun l0 ->
+  List.concat_map (fun l0 ->
     match l0 with
     | LPos (r, _) -> r :: []
     | LNeg (r, _) -> r :: []
@@ -20450,7 +20485,7 @@ let lit_rels ls =
 (** val reads : literal list -> rel list **)
 
 let reads ls =
-  map fst (insts ls)
+  List.map fst (insts ls)
 
 (** val memr : rel list -> rel -> bool **)
 
@@ -20460,7 +20495,7 @@ let memr s r =
 (** val restrict_defs : rel list -> rule list -> rule list **)
 
 let restrict_defs s defs =
-  filter (fun rq ->
+  List.filter (fun rq ->
     match rq.ragg with
     | Some _ -> false
     | None ->
@@ -20481,24 +20516,24 @@ let targeted targets ra =
 (** val ans_rels : rel -> (rel * int) list -> rule list -> rel list **)
 
 let ans_rels src targets defs =
-  src :: (flat_map (fun r -> lit_rels r.body)
-           (filter (targeted targets) defs))
+  src :: (List.concat_map (fun r -> lit_rels r.body)
+           (List.filter (targeted targets) defs))
 
 (** val restrict_D : rel list -> reldecl list -> reldecl list **)
 
 let restrict_D s d =
-  filter (fun d0 -> memr s d0.rname) d
+  List.filter (fun d0 -> memr s d0.rname) d
 
 (** val restrict_I : rel list -> props -> props **)
 
 let restrict_I s i =
-  filter (fun p -> memr s (fst p)) i
+  List.filter (fun p -> memr s (fst p)) i
 
 (** val restrict_K :
     rel list -> (rel * int list) list -> (rel * int list) list **)
 
 let restrict_K s k0 =
-  filter (fun k1 -> memr s (fst k1)) k0
+  List.filter (fun k1 -> memr s (fst k1)) k0
 
 type oblig =
 | OProp of reldecl list * props * rule * prop
@@ -20533,9 +20568,10 @@ let prop_ob d i r pr =
     -> rule -> rule -> oblig **)
 
 let pair_ob d i k0 defs ks r1 r2 =
-  let s = app (reads r1.body) (reads r2.body) in
+  let s = List.append (reads r1.body) (reads r2.body) in
   OPair
-  ((restrict_D (r1.head :: (app (lit_rels r1.body) (lit_rels r2.body))) d),
+  ((restrict_D
+     (r1.head :: (List.append (lit_rels r1.body) (lit_rels r2.body))) d),
   (restrict_I s i), (restrict_K s k0),
   (restrict_defs s (closure_rules r1.body r2.body defs)), ks, r1, r2)
 
@@ -20546,7 +20582,7 @@ let pair_ob d i k0 defs ks r1 r2 =
 let ans_ob d i src kr targets defs =
   OAns ((restrict_D (ans_rels src targets defs) d),
     (restrict_I (src :: []) i), src, kr, targets,
-    (filter (targeted targets) defs))
+    (List.filter (targeted targets) defs))
 
 type cache = oblig -> bool option
 
@@ -20567,7 +20603,7 @@ let props_ok_c c p i =
         forallb (fun pr ->
           (||) (cached c (prop_ob p.decls i r pr)) (alt_ok p.decls i r pr))
           (props_of i r.head)
-      | None -> false) (app (concat p.strata) p.next_rules))
+      | None -> false) (List.append (List.concat p.strata) p.next_rules))
 
 (** val next_ok_c : cache -> prog -> props -> props -> bool **)
 
@@ -20619,10 +20655,11 @@ let rec derived_keys_ok_c c p i k0 = function
                      | _ -> true)
        | None -> false)
       ((||)
-        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks
-          (concat p.strata))
-        (key_rules_ok_c c p.decls i k0 (concat p.strata) r ks (unfolded p))))
-    (derived_keys_ok_c c p i (app k0 ((r, ks) :: [])) rest)
+        (key_rules_ok_c c p.decls i k0 (List.concat p.strata) r ks
+          (List.concat p.strata))
+        (key_rules_ok_c c p.decls i k0 (List.concat p.strata) r ks
+          (unfolded p))))
+    (derived_keys_ok_c c p i (List.append k0 ((r, ks) :: [])) rest)
 
 (** val state_keys_ok_c :
     cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
@@ -20636,8 +20673,8 @@ let state_keys_ok_c c p i k0 ks =
                     | State -> true
                     | _ -> false)
        | None -> false)
-      (key_rules_ok_c c p.decls i k0 (concat p.strata) (fst rk) (snd rk)
-        p.next_rules))
+      (key_rules_ok_c c p.decls i k0 (List.concat p.strata) (fst rk) 
+        (snd rk) p.next_rules))
     ks
 
 (** val answers_ok_c :
@@ -20647,7 +20684,7 @@ let answers_ok_c c p i a =
   forallb (fun a0 ->
     let (y, targets) = a0 in
     let (src, kr) = y in
-    cached c (ans_ob p.decls i src kr targets (concat p.strata))) a
+    cached c (ans_ob p.decls i src kr targets (List.concat p.strata))) a
 
 type sfact = rel * tm list
 
@@ -20725,7 +20762,7 @@ let entails g hs t0 =
     (match t1 with
      | TBool ->
        (match refute (Ol_budget.fuel ()) g []
-                (app hs ((HL (LFalse t0)) :: [])) with
+                (List.append hs ((HL (LFalse t0)) :: [])) with
         | Some _ -> false
         | None -> true)
      | _ -> false)
@@ -20882,12 +20919,12 @@ let rec body_ok g hs kn ab m ls uses =
 (** val fresh_cols : int -> int -> tm list **)
 
 let fresh_cols n0 k0 =
-  map (fun i -> TA (AF (n0, i))) (seq 0 k0)
+  List.map (fun i -> TA (AF (n0, i))) (seq 0 k0)
 
 (** val pat_hyps : int -> tm option list -> hf list **)
 
 let pat_hyps n0 ps =
-  flat_map (fun ip ->
+  List.concat_map (fun ip ->
     match snd ip with
     | Some t0 -> (HL (LTrue (TBin (OEq, (TA (AF (n0, (fst ip)))), t0)))) :: []
     | None -> []) (combine (seq 0 (length ps)) ps)
@@ -20935,7 +20972,7 @@ let rec pf_hyp_ab m ab = function
 (** val prop_hyps : props -> spat list -> rel -> tm list -> hf list **)
 
 let prop_hyps i ab r ts =
-  map (fun pr ->
+  List.map (fun pr ->
     pf_hyp_ab (fun x -> lookup (combine pr.pvars0 ts) x) ab pr.pbody)
     (props_of i r)
 
@@ -20990,14 +21027,14 @@ let rec intro d ats kn ab hs m = function
         if (=) (length ps) (length cts)
         then let n0 = length ats in
              let (m', eqs) = bind_new n0 0 m ps in
-             intro d (app ats (x :: []))
-               (app kn ((x, (fresh_cols n0 (length cts))) :: [])) ab
-               (app hs eqs) m' ls'
+             intro d (List.append ats (x :: []))
+               (List.append kn ((x, (fresh_cols n0 (length cts))) :: [])) ab
+               (List.append hs eqs) m' ls'
         else None
       | None -> None)
    | LNeg (x, ps) ->
      (match neg_pat m ps with
-      | Some q -> intro d ats kn (app ab ((x, q) :: [])) hs m ls'
+      | Some q -> intro d ats kn (List.append ab ((x, q) :: [])) hs m ls'
       | None -> intro d ats kn ab hs m ls')
    | LBind (x, e) ->
      (match trc (fun y -> lookup m y) e with
@@ -21005,7 +21042,8 @@ let rec intro d ats kn ab hs m = function
       | None -> intro d ats kn ab hs m ls')
    | LGuard e ->
      (match trc (fun y -> lookup m y) e with
-      | Some t0 -> intro d ats kn ab (app hs ((HL (LTrue t0)) :: [])) m ls'
+      | Some t0 ->
+        intro d ats kn ab (List.append hs ((HL (LTrue t0)) :: [])) m ls'
       | None -> intro d ats kn ab hs m ls')
    | LIn (_, _) -> intro d ats kn ab hs m ls')
 
@@ -21081,9 +21119,9 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
                           | _ -> false)
             | None -> false))
          (lcheck d i nows nexts goals yes ats kn kn' ab
-           (app hs ((HL (LTrue t0)) :: []))))
+           (List.append hs ((HL (LTrue t0)) :: []))))
        (lcheck d i nows nexts goals no ats kn kn' ab
-         (app hs ((HL (LFalse t0)) :: [])))
+         (List.append hs ((HL (LFalse t0)) :: [])))
    | LExists (p, yes, no) ->
      let (r, ps) = p in
      (match cols d r with
@@ -21091,11 +21129,11 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
         (&&)
           ((&&)
             ((&&) ((=) (length ps) (length cts)) (forallb (opt_bnd n0) ps))
-            (lcheck d i nows nexts goals yes (app ats (r :: []))
-              (app kn ((r, (fresh_cols n0 (length cts))) :: [])) kn' ab
-              (app hs (pat_hyps n0 ps))))
-          (lcheck d i nows nexts goals no ats kn kn' (app ab ((r, ps) :: []))
-            hs)
+            (lcheck d i nows nexts goals yes (List.append ats (r :: []))
+              (List.append kn ((r, (fresh_cols n0 (length cts))) :: [])) kn'
+              ab (List.append hs (pat_hyps n0 ps))))
+          (lcheck d i nows nexts goals no ats kn kn'
+            (List.append ab ((r, ps) :: [])) hs)
       | None -> false)
    | LDerive (here, ri, inst, uses, k0) ->
      (match nth_error (if here then nows else nexts) ri with
@@ -21115,9 +21153,9 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
                   (body_ok g hs kn ab m ru.body uses))
                 (if here
                  then lcheck d i nows nexts goals k0 ats
-                        (app kn ((ru.head, ts) :: [])) kn' ab hs
+                        (List.append kn ((ru.head, ts) :: [])) kn' ab hs
                  else lcheck d i nows nexts goals k0 ats kn
-                        (app kn' ((ru.head, ts) :: [])) ab hs)
+                        (List.append kn' ((ru.head, ts) :: [])) ab hs)
             | None -> false))
       | None -> false)
    | LProp (i0, k0) ->
@@ -21126,7 +21164,7 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
         let (r, ts) = s in
         let hs' = prop_hyps i ab r ts in
         (&&) (forallb (hf_bnd n0) hs')
-          (lcheck d i nows nexts goals k0 ats kn kn' ab (app hs hs'))
+          (lcheck d i nows nexts goals k0 ats kn kn' ab (List.append hs hs'))
       | None -> false)
    | LCases (i0, bs) ->
      (match nth_error kn i0 with
@@ -21155,12 +21193,12 @@ let rec lcheck d i nows nexts goals c ats kn kn' ab hs =
                           let heqs = head_hyps m1 ru.head_args ts in
                           (&&) (forallb (hf_bnd (length ats1)) heqs)
                             (lcheck d i nows nexts goals c0 ats1 kn1 kn' ab1
-                              (app hs1 heqs))
+                              (List.append hs1 heqs))
                         | None -> false))
                     (alts rs' bs')
                 | _ -> false)
            in alts
-                (filter (fun ru ->
+                (List.filter (fun ru ->
                   (fun (a : string) b -> a == b || String.equal a b) ru.head r)
                   nows)
                 bs)
@@ -21174,7 +21212,8 @@ type live = { lv_src : rel; lv_vars : string list; lv_conds : expr list;
 (** val src_map : string list -> tmap **)
 
 let src_map xs x =
-  lookup (combine xs (map (fun i -> TA (AF (0, i))) (seq 0 (length xs)))) x
+  lookup
+    (combine xs (List.map (fun i -> TA (AF (0, i))) (seq 0 (length xs)))) x
 
 (** val trcs_all : tmap -> expr list -> tm list option **)
 
@@ -21192,7 +21231,7 @@ let rec trcs_all m = function
 
 let start_kn lv =
   (lv.lv_src,
-    (map (fun i -> TA (AF (0, i))) (seq 0 (length lv.lv_vars)))) :: (("tick",
+    (List.map (fun i -> TA (AF (0, i))) (seq 0 (length lv.lv_vars)))) :: (("tick",
     ((TA (AF ((Stdlib.Int.succ 0), 0))) :: [])) :: (("time", ((TA (AF
     ((Stdlib.Int.succ 0), 0))) :: ((TA (AF ((Stdlib.Int.succ (Stdlib.Int.succ
     0)), (Stdlib.Int.succ 0)))) :: []))) :: []))
@@ -21206,7 +21245,7 @@ let live_ats lv =
 
 let persist_goals lv =
   ((lv.lv_src,
-    (map (fun i -> Some (TA (AF (0, i)))) (seq 0 (length lv.lv_vars)))),
+    (List.map (fun i -> Some (TA (AF (0, i)))) (seq 0 (length lv.lv_vars)))),
     After) :: lv.lv_goals
 
 (** val live_ok : reldecl list -> props -> prog -> live -> bool **)
@@ -21260,20 +21299,24 @@ let live_ok d i p lv =
                                                   (tm_bnd (Stdlib.Int.succ 0))
                                                   cs))
                                               (tm_bnd (Stdlib.Int.succ 0) dl))
-                                            (lcheck d i (concat p.strata)
+                                            (lcheck d i
+                                              (List.concat p.strata)
                                               p.next_rules (persist_goals lv)
                                               lv.lv_persist (live_ats lv)
                                               (start_kn lv) [] []
-                                              (map (fun c -> HL (LTrue c)) cs)))
-                                          (lcheck d i (concat p.strata)
+                                              (List.map (fun c -> HL (LTrue
+                                                c)) cs)))
+                                          (lcheck d i (List.concat p.strata)
                                             p.next_rules lv.lv_goals
                                             lv.lv_due (live_ats lv)
-                                            (app (start_kn lv) ((lv.lv_trig,
-                                              ((TA (AF ((Stdlib.Int.succ 0),
+                                            (List.append (start_kn lv)
+                                              ((lv.lv_trig, ((TA (AF
+                                              ((Stdlib.Int.succ 0),
                                               0))) :: [])) :: []))
                                             [] []
-                                            (app
-                                              (map (fun c -> HL (LTrue c)) cs)
+                                            (List.append
+                                              (List.map (fun c -> HL (LTrue
+                                                c)) cs)
                                               ((HL (LTrue (TBin (OLe, dl, (TA
                                               (AF ((Stdlib.Int.succ
                                               (Stdlib.Int.succ 0)),
@@ -21401,8 +21444,8 @@ let atom_lab ok p ps =
        then (match part_find c p.pparts with
              | Some l0 -> l0
              | None -> p.pdef)
-       else fold_left rlab_meet (map snd p.pparts) p.pdef
-     | _ -> fold_left rlab_meet (map snd p.pparts) p.pdef)
+       else fold_left rlab_meet (List.map snd p.pparts) p.pdef
+     | _ -> fold_left rlab_meet (List.map snd p.pparts) p.pdef)
   | None -> p.pdef
 
 (** val pats_flow :
@@ -21518,7 +21561,8 @@ let lab_wf d l0 =
 
 let flow_ok ok l0 p =
   (&&)
-    ((&&) (lab_wf p.decls l0) (forallb (rule_flow ok l0) (concat p.strata)))
+    ((&&) (lab_wf p.decls l0)
+      (forallb (rule_flow ok l0) (List.concat p.strata)))
     (forallb (rule_flow ok l0) p.next_rules)
 
 type typed0 = __
@@ -21589,12 +21633,12 @@ let src_plab keys0 parts rows0 colsrc d =
        | None -> false)
   in
   let lab = fun sel -> { lrow = (row_of sel); lcols =
-    (map (col_of sel) (seq 0 (length d.rcols))) }
+    (List.map (col_of sel) (seq 0 (length d.rcols))) }
   in
   { pkey = key1; pparts =
-  (map (fun c -> (c, (lab (Some c))))
-    (map snd
-      (filter (fun x ->
+  (List.map (fun c -> (c, (lab (Some c))))
+    (List.map snd
+      (List.filter (fun x ->
         (fun (a : string) b -> a == b || String.equal a b) (fst x) r) parts)));
   pdef = (lab None) }
 
@@ -21721,13 +21765,13 @@ type scoped_share = (rel * rel) * int
 (** val open_texts : rel list -> db -> db -> string list **)
 
 let open_texts opens0 old new0 =
-  flat_map (fun r -> sync_texts r old new0) opens0
+  List.concat_map (fun r -> sync_texts r old new0) opens0
 
 (** val scoped_def :
     scoped_share list -> db -> db -> Big_int_Z.big_int -> string list **)
 
 let scoped_def scs old new0 c =
-  flat_map (fun s ->
+  List.concat_map (fun s ->
     let (y, i) = s in
     let (r, v) = y in sync_texts r (scoped r v i c old) (scoped r v i c new0))
     scs
@@ -21788,12 +21832,12 @@ let prep_view = function
 
 let conn_texts old new0 used preps c =
   let scopes =
-    map (fun e ->
+    List.map (fun e ->
       let (v, y) = e in
       let (y0, _) = y in let (vo, vn) = y0 in (v, (conn_scope v c vo vn)))
       used
   in
-  flat_map (fun p ->
+  List.concat_map (fun p ->
     let (y, prep0) = p in
     let (y0, i) = y in
     let (r, v) = y0 in
@@ -21810,22 +21854,23 @@ let conn_texts old new0 used preps c =
 let share_fast scs old new0 texts cs =
   let views =
     nodup String.equal
-      (map (fun s -> let (y, _) = s in let (_, v) = y in v) scs)
+      (List.map (fun s -> let (y, _) = s in let (_, v) = y in v) scs)
   in
-  let vrows = map (view_info old new0) views in
+  let vrows = List.map (view_info old new0) views in
   let preps = opt_map (share_prep vrows old new0) scs in
   (match preps with
-   | [] -> map (fun c -> (c, texts)) cs
+   | [] -> List.map (fun c -> (c, texts)) cs
    | _ :: _ ->
      let used =
-       filter (fun e ->
+       List.filter (fun e ->
          existsb (fun p ->
            (fun (a : string) b -> a == b || String.equal a b) (prep_view p)
              (fst e))
            preps)
          vrows
      in
-     map (fun c -> (c, (app texts (conn_texts old new0 used preps c)))) cs)
+     List.map (fun c -> (c,
+       (List.append texts (conn_texts old new0 used preps c)))) cs)
 
 (** val share_all :
     rel list -> scoped_share list -> db -> db -> Big_int_Z.big_int list ->
@@ -21834,11 +21879,12 @@ let share_fast scs old new0 texts cs =
 let share_all opens0 scs old new0 cs =
   let texts = open_texts opens0 old new0 in
   (match scs with
-   | [] -> map (fun c -> (c, texts)) cs
+   | [] -> List.map (fun c -> (c, texts)) cs
    | _ :: _ ->
      if (&&) (sorted_b old) (sorted_b new0)
      then share_fast scs old new0 texts cs
-     else map (fun c -> (c, (app texts (scoped_def scs old new0 c)))) cs)
+     else List.map (fun c -> (c,
+            (List.append texts (scoped_def scs old new0 c)))) cs)
 
 type pspec = (rel * int) list
 
@@ -21912,9 +21958,10 @@ let rule_local sp r =
 (** val pos_rels : literal list -> rel list **)
 
 let pos_rels ls =
-  flat_map (fun l0 -> match l0 with
-                      | LPos (x, _) -> x :: []
-                      | _ -> []) ls
+  List.concat_map (fun l0 -> match l0 with
+                             | LPos (x, _) -> x :: []
+                             | _ -> [])
+    ls
 
 (** val blocked : rel list -> rule -> bool **)
 
@@ -21941,18 +21988,19 @@ let rec live_iter n0 rs l0 =
 (** val all_rules : prog -> rule list **)
 
 let all_rules p =
-  app (concat p.strata) p.next_rules
+  List.append (List.concat p.strata) p.next_rules
 
 (** val state_rels : reldecl list -> rel list **)
 
 let state_rels d =
-  map (fun r -> r.rname) (filter (fun d0 -> role_eqb d0.rrole State) d)
+  List.map (fun r -> r.rname)
+    (List.filter (fun d0 -> role_eqb d0.rrole State) d)
 
 (** val live0 : prog -> db -> rel list **)
 
 let live0 p inp =
   live_iter (Stdlib.Int.succ (length (all_rules p))) (all_rules p)
-    (app (map fst inp) (state_rels p.decls))
+    (List.append (List.map fst inp) (state_rels p.decls))
 
 (** val closed_b : rel list -> rule list -> bool **)
 
@@ -21962,7 +22010,7 @@ let closed_b l0 rs =
 (** val body_rels0 : literal list -> rel list **)
 
 let body_rels0 ls =
-  flat_map (fun l0 ->
+  List.concat_map (fun l0 ->
     match lit_atom l0 with
     | Some p -> let (x, _) = p in x :: []
     | None -> []) ls
@@ -21989,7 +22037,7 @@ let proj_head sp p h =
         (match r.ragg with
          | Some _ -> false
          | None -> true))
-      (concat p.strata))
+      (List.concat p.strata))
 
 (** val tick_local : pspec -> prog -> db -> bool **)
 
@@ -22006,12 +22054,12 @@ let tick_local sp p inp =
                | None -> false)))
           (blocked l0 r))
         (all_rules p)))
-    (forallb (fun x -> negb (proj_head sp p x)) (map fst inp))
+    (forallb (fun x -> negb (proj_head sp p x)) (List.map fst inp))
 
 (** val part_restrict : pspec -> value -> db -> db **)
 
 let part_restrict sp q st =
-  filter (fun f ->
+  List.filter (fun f ->
     match part_of sp f with
     | Some v -> value_eqb v q
     | None -> true) st
@@ -22028,7 +22076,7 @@ let inst_part sp r s =
 (** val proj_sel : pspec -> (value option -> bool) -> db -> rule -> db **)
 
 let proj_sel sp sel d r =
-  flat_map (fun e ->
+  List.concat_map (fun e ->
     if sel (inst_part sp r e)
     then (match eval_exprs e r.head_args with
           | Some vs -> (r.head, vs) :: []
@@ -22038,9 +22086,9 @@ let proj_sel sp sel d r =
 (** val proj_out : pspec -> prog -> (value option -> bool) -> db -> db **)
 
 let proj_out sp p sel d =
-  flat_map (fun r ->
+  List.concat_map (fun r ->
     if proj_head sp p r.head then proj_sel sp sel d r else [])
-    (concat p.strata)
+    (List.concat p.strata)
 
 (** val tick_d : int -> prog -> db -> db -> (db * (db * db)) option **)
 
@@ -22077,7 +22125,7 @@ let rec parts_of sp = function
 (** val dirty : pspec -> db -> db -> value list option **)
 
 let dirty sp s cur =
-  option_map canon (parts_of sp (app (fresh s cur) (fresh cur s)))
+  option_map canon (parts_of sp (List.append (fresh s cur) (fresh cur s)))
 
 (** val in_vals : value -> value list -> bool **)
 
@@ -22114,8 +22162,9 @@ let at_sel q = function
 
 let splice sp ds full parts =
   add_facts
-    (flat_map (fun qd -> filter (part_is sp (fst qd)) (snd qd)) parts)
-    (filter (outside sp ds) full)
+    (List.concat_map (fun qd -> List.filter (part_is sp (fst qd)) (snd qd))
+      parts)
+    (List.filter (outside sp ds) full)
 
 (** val part_runs :
     int -> prog -> pspec -> value list -> db -> db ->
@@ -22152,20 +22201,21 @@ let resolve ok fuel p sp loc s cur inp dS r =
                       | Some rs ->
                         let st' =
                           splice sp ds st
-                            (map (fun x -> ((fst x), (fst (snd (snd x))))) rs)
+                            (List.map (fun x -> ((fst x),
+                              (fst (snd (snd x))))) rs)
                         in
                         let out' =
                           add_facts
-                            (app
-                              (flat_map (fun x ->
-                                filter (part_is sp (fst x))
+                            (List.append
+                              (List.concat_map (fun x ->
+                                List.filter (part_is sp (fst x))
                                   (snd (snd (snd x))))
                                 rs)
-                              (app (proj_out sp p (outside_sel ds) d)
-                                (flat_map (fun x ->
+                              (List.append (proj_out sp p (outside_sel ds) d)
+                                (List.concat_map (fun x ->
                                   proj_out sp p (at_sel (fst x)) (fst (snd x)))
                                   rs)))
-                            (filter (fun f ->
+                            (List.filter (fun f ->
                               (&&) (outside sp ds f)
                                 (negb (proj_head sp p (fst f))))
                               out)
@@ -22180,9 +22230,9 @@ let resolve ok fuel p sp loc s cur inp dS r =
 (** val relax : literal list -> literal list **)
 
 let relax ls =
-  filter (fun l0 -> match l0 with
-                    | LNeg (_, _) -> false
-                    | _ -> true) ls
+  List.filter (fun l0 -> match l0 with
+                         | LNeg (_, _) -> false
+                         | _ -> true) ls
 
 (** val relax_rule : rule -> rule **)
 
@@ -22193,7 +22243,7 @@ let relax_rule r =
 (** val glob_atoms : pspec -> literal list -> (rel * pat list) list **)
 
 let glob_atoms sp ls =
-  flat_map (fun l0 ->
+  List.concat_map (fun l0 ->
     match lit_atom l0 with
     | Some p ->
       let (x, ps) = p in
@@ -22218,7 +22268,7 @@ let rec rel_runs = function
 (** val rels_facts : (rel * db) list -> rel list -> db **)
 
 let rels_facts runs0 xs =
-  flat_map (fun xr -> if mem0 (fst xr) xs then snd xr else []) runs0
+  List.concat_map (fun xr -> if mem0 (fst xr) xs then snd xr else []) runs0
 
 (** val rule_src : (rel * db) list -> rule -> db **)
 
@@ -22266,7 +22316,7 @@ let is_nil = function
 let opt_cat a b =
   match a with
   | Some x -> (match b with
-               | Some y -> Some (app x y)
+               | Some y -> Some (List.append x y)
                | None -> None)
   | None -> None
 
@@ -22275,7 +22325,7 @@ let opt_cat a b =
     value list option **)
 
 let rule_sel sp runs0 d1 d0 r gas =
-  let gx = map fst gas in
+  let gx = List.map fst gas in
   let d1r = filter_rel (fun x -> mem0 x gx) (fun _ -> true) d1 in
   let d0r = filter_rel (fun x -> mem0 x gx) (fun _ -> true) d0 in
   fold_left (fun acc e ->
@@ -22286,7 +22336,7 @@ let rule_sel sp runs0 d1 d0 r gas =
 (** val changed : db -> db -> rel list **)
 
 let changed d1 d0 =
-  map fst (app (fresh d1 d0) (fresh d0 d1))
+  List.map fst (List.append (fresh d1 d0) (fresh d0 d1))
 
 (** val plan :
     pspec -> (rule * (rel * pat list) list) list -> db list -> db -> db ->
@@ -22297,13 +22347,14 @@ let plan sp rs qfs d1 d0 =
   let d1c = filter_rel (fun x -> mem0 x ch0) (fun _ -> true) d1 in
   let d0c = filter_rel (fun x -> mem0 x ch0) (fun _ -> true) d0 in
   let cands1 =
-    filter (fun rg -> existsb (fun a -> mem0 (fst a) ch0) (snd rg)) rs
+    List.filter (fun rg -> existsb (fun a -> mem0 (fst a) ch0) (snd rg)) rs
   in
-  let need = flat_map (fun rg -> pos_rels (relax (fst rg).body)) cands1 in
+  let need = List.concat_map (fun rg -> pos_rels (relax (fst rg).body)) cands1
+  in
   let runs0 =
     rel_runs
-      (flat_map (filter_rel (fun x -> mem0 x need) (fun _ -> true))
-        (app qfs (d1 :: (d0 :: []))))
+      (List.concat_map (filter_rel (fun x -> mem0 x need) (fun _ -> true))
+        (List.append qfs (d1 :: (d0 :: []))))
   in
   fold_left (fun acc rg ->
     if existsb (fun a -> mem0 (fst a) ch0) (snd rg)
@@ -22313,8 +22364,8 @@ let plan sp rs qfs d1 d0 =
 (** val prep : pspec -> prog -> (rule * (rel * pat list) list) list **)
 
 let prep sp p =
-  filter (fun rg -> negb (is_nil (snd rg)))
-    (map (fun r -> (r, (glob_atoms sp r.body))) (all_rules p))
+  List.filter (fun rg -> negb (is_nil (snd rg)))
+    (List.map (fun r -> (r, (glob_atoms sp r.body))) (all_rules p))
 
 (** val has_glob : pspec -> rule -> bool **)
 
@@ -22326,9 +22377,9 @@ let has_glob sp r =
 (** val crels : pspec -> prog -> rel list **)
 
 let crels sp p =
-  flat_map (fun r ->
+  List.concat_map (fun r ->
     if has_glob sp r
-    then filter (fun x ->
+    then List.filter (fun x ->
            match pcol sp x with
            | Some _ -> true
            | None -> false) (pos_rels r.body)
@@ -22344,21 +22395,21 @@ let no_part sp f =
 (** val parts_in : pspec -> db -> value list **)
 
 let parts_in sp fs =
-  flat_map (fun f -> match part_of sp f with
-                     | Some v -> v :: []
-                     | None -> [])
-    fs
+  List.concat_map (fun f ->
+    match part_of sp f with
+    | Some v -> v :: []
+    | None -> []) fs
 
 (** val proj_parts : pspec -> prog -> db -> value list **)
 
 let proj_parts sp p d =
-  flat_map (fun r ->
+  List.concat_map (fun r ->
     if proj_head sp p r.head
-    then flat_map (fun e ->
+    then List.concat_map (fun e ->
            match inst_part sp r e with
            | Some v -> v :: []
            | None -> []) (sols d r)
-    else []) (concat p.strata)
+    else []) (List.concat p.strata)
 
 (** val quiet_glob :
     int -> prog -> pspec -> db -> (db * value list) option **)
@@ -22369,8 +22420,8 @@ let quiet_glob fuel p sp g =
     let (d, p1) = p0 in
     let (st, out) = p1 in
     Some (d,
-    (app (parts_in sp st)
-      (app (parts_in sp out)
+    (List.append (parts_in sp st)
+      (List.append (parts_in sp out)
         (if forallb (fun f -> negb (proj_head sp p (fst f))) out
          then []
          else proj_parts sp p d))))
@@ -22451,26 +22502,27 @@ let pl_tick fuel p sp rs loc loc0 ge0 entries s inp =
     then (match tick_d fuel p (globals_of sp s) inp with
           | Some p1 ->
             let (d1, _) = p1 in
-            (match plan sp rs (map (fun e -> snd (snd e)) entries) d1 d0 with
+            (match plan sp rs (List.map (fun e -> snd (snd e)) entries) d1 d0 with
              | Some r0 ->
                let r =
                  canon
-                   (app r0
-                     (app extra
-                       (map fst
-                         (filter (fun e -> negb (fst (snd e))) entries))))
+                   (List.append r0
+                     (List.append extra
+                       (List.map fst
+                         (List.filter (fun e -> negb (fst (snd e))) entries))))
                in
                (match tick_d fuel p (part_filter sp (sel_in r) s) inp with
                 | Some p2 ->
                   let (dR, p3) = p2 in
                   let (stR, outR) = p3 in
-                  let pr = filter (fun f -> proj_head sp p (fst f)) outR in
+                  let pr = List.filter (fun f -> proj_head sp p (fst f)) outR
+                  in
                   ((Some r), (Some
-                  ((add_facts (filter (keep_in sp r) stR)
+                  ((add_facts (List.filter (keep_in sp r) stR)
                      (part_filter sp (fun o -> negb (sel_in r o)) s)),
                   (add_facts
                     (if is_nil pr then [] else proj_out sp p (sel_in r) dR)
-                    (filter (fun f ->
+                    (List.filter (fun f ->
                       (&&) (keep_in sp r f) (negb (proj_head sp p (fst f))))
                       outR)))))
                 | None -> (None, (tick fuel p s inp)))
@@ -22532,7 +22584,7 @@ module EntrySort = Sort(EntryOrder)
 
 let rm_facts keep m =
   norm
-    (flat_map (fun p ->
+    (List.concat_map (fun p ->
       match fst p with
       | VStr r -> if keep r then fst (snd p) else []
       | _ -> []) (EntrySort.sort (RMap.elements m)))
@@ -22590,7 +22642,7 @@ let rec body_cols b skip ls =
    | l0 :: ls' ->
      (match l0 with
       | LPos (r, ps) ->
-        app
+        List.append
           (match skip with
            | Some n0 ->
              ((fun fO fS n -> if n=0 then fO () else fS (n-1))
@@ -22598,9 +22650,9 @@ let rec body_cols b skip ls =
                 (fun _ -> (r, (bound_pos b ps 0)) :: [])
                 n0)
            | None -> (r, (bound_pos b ps 0)) :: [])
-          (body_cols (app (pat_vars ps) b) nx ls')
+          (body_cols (List.append (pat_vars ps) b) nx ls')
       | LNeg (r, ps) ->
-        app
+        List.append
           (match skip with
            | Some n0 ->
              ((fun fO fS n -> if n=0 then fO () else fS (n-1))
@@ -22616,16 +22668,17 @@ let rec body_cols b skip ls =
 (** val head_vars : rule -> string list **)
 
 let head_vars r =
-  flat_map (fun e -> match e with
-                     | EVar x -> x :: []
-                     | _ -> []) r.head_args
+  List.concat_map (fun e -> match e with
+                            | EVar x -> x :: []
+                            | _ -> [])
+    r.head_args
 
 (** val rule_cols : rule -> (rel * int list) list **)
 
 let rule_cols r =
-  app (body_cols [] None r.body)
-    (app (body_cols (head_vars r) None r.body)
-      (flat_map (fun k0 ->
+  List.append (body_cols [] None r.body)
+    (List.append (body_cols (head_vars r) None r.body)
+      (List.concat_map (fun k0 ->
         match nth_error r.body k0 with
         | Some l0 ->
           (match l0 with
@@ -22671,8 +22724,9 @@ let rec dedup_rc = function
 
 let cix_of f s =
   dedup_rc
-    (filter (fun rc -> cols_worth (snd rc))
-      (map (fun rc -> ((fst rc), (cols_prefix (snd rc)))) (flat_map f s)))
+    (List.filter (fun rc -> cols_worth (snd rc))
+      (List.map (fun rc -> ((fst rc), (cols_prefix (snd rc))))
+        (List.concat_map f s)))
 
 (** val rules_cix : rule list -> (rel * int list) list **)
 
@@ -22687,7 +22741,7 @@ let rules_vix s =
 (** val rules_ixo : rule list -> rel list **)
 
 let rules_ixo s =
-  filter (fun r ->
+  List.filter (fun r ->
     negb
       (existsb (fun rc ->
         (fun (a : string) b -> a == b || String.equal a b) (fst rc) r)
@@ -22697,10 +22751,10 @@ let rules_ixo s =
 (** val splan_of : rule list -> splan **)
 
 let splan_of s =
-  let rd = flat_map (fun r -> body_rels r.body) s in
+  let rd = List.concat_map (fun r -> body_rels r.body) s in
   { sp_rules = s; sp_reads = rd; sp_heads = (heads s); sp_ix = (rules_ixo s);
-  sp_own = (reads_own s); sp_all = (sort_rels (app rd (heads s))); sp_cix =
-  (rules_cix s); sp_vix = (rules_vix s) }
+  sp_own = (reads_own s); sp_all = (sort_rels (List.append rd (heads s)));
+  sp_cix = (rules_cix s); sp_vix = (rules_vix s) }
 
 (** val sp_index : splan -> rmap -> rmap **)
 
@@ -22711,7 +22765,8 @@ let sp_index sp m =
 
 let stratum_m fuel sp m =
   if sp.sp_own
-  then (match saturate fuel sp.sp_rules (norm (flat_map (rfacts m) sp.sp_all)) with
+  then (match saturate fuel sp.sp_rules
+                (norm (List.concat_map (rfacts m) sp.sp_all)) with
         | Some ds ->
           Some
             (rm_add
@@ -22721,7 +22776,7 @@ let stratum_m fuel sp m =
           (fun _ -> None)
           (fun _ ->
           let m1 = sp_index sp m in
-          Some (rm_add (flat_map (flat_out m1) sp.sp_rules) m1))
+          Some (rm_add (List.concat_map (flat_out m1) sp.sp_rules) m1))
           fuel)
 
 type rset = RSet.t
@@ -22759,8 +22814,8 @@ let rec run_strata_c fuel sps dirty0 m =
     then (match stratum_m fuel sp (rm_clear sp.sp_heads m) with
           | Some m1 ->
             let ch0 =
-              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
-                sp.sp_heads
+              List.filter (fun r ->
+                negb (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads
             in
             run_strata_c fuel sps' (option_map (rs_add_all ch0) dirty0) m1
           | None -> None)
@@ -22804,11 +22859,11 @@ let is_neg = function
 (** val cand_rules : rel -> string list -> literal list -> rule list **)
 
 let cand_rules x xs b =
-  flat_map (fun l0 ->
+  List.concat_map (fun l0 ->
     match l0 with
     | LNeg (y, ps) ->
-      (mkRule x (map (fun x0 -> EVar x0) xs) Next ((LPos (y, ps)) :: ((LPos
-        (x, (map (fun x0 -> PVar x0) xs))) :: []))) :: []
+      (mkRule x (List.map (fun x0 -> EVar x0) xs) Next ((LPos (y,
+        ps)) :: ((LPos (x, (List.map (fun x0 -> PVar x0) xs))) :: []))) :: []
     | _ -> []) b
 
 type kmode =
@@ -22832,26 +22887,27 @@ let mode_of x ks =
 
 let nplan_of rs x =
   let rx =
-    filter (fun r ->
+    List.filter (fun r ->
       (fun (a : string) b -> a == b || String.equal a b) r.head x) rs
   in
   let ks =
-    flat_map (fun r -> match keep_of r with
-                       | Some k0 -> k0 :: []
-                       | None -> [])
-      rx
+    List.concat_map (fun r ->
+      match keep_of r with
+      | Some k0 -> k0 :: []
+      | None -> []) rx
   in
   let gs =
-    filter (fun r -> match keep_of r with
-                     | Some _ -> false
-                     | None -> true) rx
+    List.filter (fun r ->
+      match keep_of r with
+      | Some _ -> false
+      | None -> true) rx
   in
   { np_rel = x; np_keeps = ks; np_gens = gs; np_mode = (mode_of x ks) }
 
 (** val keep_holds : rmap -> fact -> (string list * literal list) -> bool **)
 
 let keep_holds m f k0 =
-  match match_pats [] (map (fun x -> PVar x) (fst k0)) (snd f) with
+  match match_pats [] (List.map (fun x -> PVar x) (fst k0)) (snd f) with
   | Some e ->
     nonempty0
       (eval_body_ix (ix_rels (fst k0) (snd k0)) (body_rels (snd k0))
@@ -22866,14 +22922,15 @@ let in_rmap m f =
 (** val rel_delta : rmap -> nplan -> db * db **)
 
 let rel_delta m np =
-  let gen0 = norm (flat_map (flat_out m) np.np_gens) in
-  let added0 = filter (fun f -> negb (in_rmap m f)) gen0 in
+  let gen0 = norm (List.concat_map (flat_out m) np.np_gens) in
+  let added0 = List.filter (fun f -> negb (in_rmap m f)) gen0 in
   let lost0 = fun f -> negb (existsb (keep_holds m f) np.np_keeps) in
   let removed0 =
     match np.np_mode with
     | KAll -> []
-    | KAnti cs -> fresh (filter lost0 (norm (flat_map (flat_out m) cs))) gen0
-    | KScan -> fresh (filter lost0 (norm (rfacts m np.np_rel))) gen0
+    | KAnti cs ->
+      fresh (List.filter lost0 (norm (List.concat_map (flat_out m) cs))) gen0
+    | KScan -> fresh (List.filter lost0 (norm (rfacts m np.np_rel))) gen0
   in
   (added0, removed0)
 
@@ -22889,7 +22946,7 @@ let next_one m st np =
   if (||) (nonempty0 a) (nonempty0 r)
   then ((((rm_set acc np.np_rel
             (fst (merge0 a (fresh (norm (rfacts m np.np_rel)) r)))),
-         (app a ad)), (app r rm)), (np.np_rel :: ch0))
+         (List.append a ad)), (List.append r rm)), (np.np_rel :: ch0))
   else (((acc, ad), rm), ch0)
 
 (** val next_step :
@@ -22915,13 +22972,13 @@ let rec strata_sep ss nh =
   match ss with
   | [] -> true
   | s :: ss' ->
-    let later = flat_map heads ss' in
+    let later = List.concat_map heads ss' in
     (&&)
       ((&&)
         (forallb (fun h -> (&&) (negb (mem0 h later)) (negb (mem0 h nh)))
           (heads s))
         (forallb (fun x -> negb (mem0 x later))
-          (flat_map (fun r -> body_rels r.body) s)))
+          (List.concat_map (fun r -> body_rels r.body) s)))
       (strata_sep ss' nh)
 
 (** val uniq : rel list -> rel list **)
@@ -22934,25 +22991,26 @@ let rec uniq = function
 
 let iplan_of p =
   let nh = uniq (heads p.next_rules) in
-  let nps = map (nplan_of p.next_rules) nh in
+  let nps = List.map (nplan_of p.next_rules) nh in
   let cands1 =
-    flat_map (fun np ->
+    List.concat_map (fun np ->
       match np.np_mode with
       | KAll -> []
       | KAnti cs -> cs
       | KScan -> []) nps
   in
   { ip_prog = p; ip_ok = (strata_sep p.strata nh); ip_strata =
-  (map splan_of p.strata); ip_hs = (flat_map heads p.strata); ip_nh = nh;
-  ip_next = nps; ip_nix = (app nh (rules_ix_rels (app p.next_rules cands1)));
+  (List.map splan_of p.strata); ip_hs = (List.concat_map heads p.strata);
+  ip_nh = nh; ip_next = nps; ip_nix =
+  (List.append nh (rules_ix_rels (List.append p.next_rules cands1)));
   ip_outs =
-  (filter (fun x -> has_role p.decls Output (x, []))
-    (map (fun r -> r.rname) p.decls)) }
+  (List.filter (fun x -> has_role p.decls Output (x, []))
+    (List.map (fun r -> r.rname) p.decls)) }
 
 (** val fact_rels : db -> rel list **)
 
 let fact_rels fs =
-  uniq (map fst fs)
+  uniq (List.map fst fs)
 
 (** val pst_db : iplan -> pstate -> db **)
 
@@ -22991,7 +23049,7 @@ let junk_of pl ps =
   match ps.ps_dirty with
   | Some _ -> []
   | None ->
-    filter (fun r ->
+    List.filter (fun r ->
       (&&) (negb (mem0 r pl.ip_nh)) (nonempty0 (rfacts ps.ps_map r)))
       (RMap.fold (fun k0 _ acc ->
         match k0 with
@@ -23005,17 +23063,17 @@ let itick_go pl fuel ps inputs =
   let irs = fact_rels inputs in
   let junk = junk_of pl ps in
   (match run_strata_c fuel pl.ip_strata
-           (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty)
+           (option_map (fun ch0 -> rs_of (List.append irs ch0)) ps.ps_dirty)
            (rm_add inputs ps.ps_map) with
    | Some mf ->
      let m1 = rm_index pl.ip_nix mf in
      let (p, ch0) = next_step m1 pl.ip_next m1 in
      let (p0, rm) = p in
      let (m2, ad) = p0 in
-     Some ((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
-     (app junk (app ch0 irs))) }, (norm ad)),
-     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
-     (norm (flat_map (rfacts mf) pl.ip_outs)))
+     Some ((({ ps_map = (rm_clear (List.append junk irs) m2); ps_dirty =
+     (Some (List.append junk (List.append ch0 irs))) }, (norm ad)),
+     (norm (List.append (List.concat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (List.concat_map (rfacts mf) pl.ip_outs)))
    | None -> None)
 
 (** val itick :
@@ -23052,7 +23110,7 @@ let rec bscoped b = function
 | [] -> Some b
 | l0 :: ls' ->
   (match l0 with
-   | LPos (_, ps) -> bscoped (app (pat_vars ps) b) ls'
+   | LPos (_, ps) -> bscoped (List.append (pat_vars ps) b) ls'
    | LNeg (_, ps) ->
      if forallb (fun x -> mem0 x b) (pat_vars ps) then bscoped b ls' else None
    | LBind (x, e) ->
@@ -23105,7 +23163,7 @@ let rec evd_c cU dl i ls e =
    | l0 :: ls' ->
      (match l0 with
       | LPos (r, ps) ->
-        flat_map (fun f ->
+        List.concat_map (fun f ->
           if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
           then (match match_pats e ps (snd f) with
                 | Some e' -> evd_c cU dl nx ls' e'
@@ -23143,7 +23201,8 @@ let rec evd_c cU dl i ls e =
       | LIn (x, e0) ->
         (match eval e e0 with
          | Some l1 ->
-           flat_map (fun v -> evd_c cU dl nx ls' ((x, v) :: e)) (elems l1)
+           List.concat_map (fun v -> evd_c cU dl nx ls' ((x, v) :: e))
+             (elems l1)
          | None -> [])))
 
 (** val cands_rm : rmap -> env -> rel -> pat list -> fact list **)
@@ -23181,7 +23240,7 @@ let cands_c m e r ps =
 (** val cUd : rmap -> rmap -> env -> rel -> pat list -> fact list **)
 
 let cUd m ml e r ps =
-  app (cands_c m e r ps) (cands_c ml e r ps)
+  List.append (cands_c m e r ps) (cands_c ml e r ps)
 
 (** val dl_map : db -> rel list -> rmap **)
 
@@ -23197,7 +23256,7 @@ let rec eval_body_c cS ls e =
   | l0 :: ls' ->
     (match l0 with
      | LPos (r, ps) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match match_pats e ps (snd f) with
                | Some e' -> eval_body_c cS ls' e'
@@ -23221,20 +23280,21 @@ let rec eval_body_c cS ls e =
      | LIn (x, e0) ->
        (match eval e e0 with
         | Some l1 ->
-          flat_map (fun v -> eval_body_c cS ls' ((x, v) :: e)) (elems l1)
+          List.concat_map (fun v -> eval_body_c cS ls' ((x, v) :: e))
+            (elems l1)
         | None -> []))
 
 (** val dl1 : rmap -> rmap -> rel -> db **)
 
 let dl1 p m x =
   let o = norm (rm_get p (VStr x)) in
-  let n0 = norm (rm_get m (VStr x)) in app (fresh o n0) (fresh n0 o)
+  let n0 = norm (rm_get m (VStr x)) in List.append (fresh o n0) (fresh n0 o)
 
 (** val recheck_m : rmap -> rule -> fact -> bool **)
 
 let recheck_m m r h =
   (&&) ((fun (a : string) b -> a == b || String.equal a b) (fst h) r.head)
-    (match match_pats [] (map hpat r.head_args) (snd h) with
+    (match match_pats [] (List.map hpat r.head_args) (snd h) with
      | Some e0 ->
        existsb (fun f ->
          match eval_exprs f r.head_args with
@@ -23246,13 +23306,13 @@ let recheck_m m r h =
     (env -> rel -> pat list -> fact list) -> db -> rel list -> rule -> db **)
 
 let cand_rule_s cU dl chs0 r =
-  flat_map (fun k0 ->
+  List.concat_map (fun k0 ->
     match nth_error r.body k0 with
     | Some l0 ->
       (match l0 with
        | LPos (x, ps) ->
          if mem0 x chs0
-         then flat_map (fun f ->
+         then List.concat_map (fun f ->
                 if (fun (a : string) b -> a == b || String.equal a b) 
                      (fst f) x
                 then (match match_pats [] ps (snd f) with
@@ -23263,7 +23323,7 @@ let cand_rule_s cU dl chs0 r =
          else []
        | LNeg (x, ps) ->
          if mem0 x chs0
-         then flat_map (fun f ->
+         then List.concat_map (fun f ->
                 if (fun (a : string) b -> a == b || String.equal a b) 
                      (fst f) x
                 then (match match_pats [] ps (snd f) with
@@ -23288,7 +23348,7 @@ let ivm_agg_ok r =
 (** val grp_vals : env list -> rule -> expr -> value list -> value list **)
 
 let grp_vals sl r e k0 =
-  flat_map (fun f ->
+  List.concat_map (fun f ->
     match eval_exprs f r.head_args with
     | Some k1 ->
       (match eval f e with
@@ -23300,12 +23360,12 @@ let grp_vals sl r e k0 =
 
 let grp_fact h k0 vs = match vs with
 | [] -> []
-| _ :: _ -> (h, (app k0 ((list_to_value (canon vs)) :: []))) :: []
+| _ :: _ -> (h, (List.append k0 ((list_to_value (canon vs)) :: []))) :: []
 
 (** val regroup_m : rmap -> rule -> expr -> value list -> db **)
 
 let regroup_m m r e k0 =
-  match match_pats [] (map hpat r.head_args) k0 with
+  match match_pats [] (List.map hpat r.head_args) k0 with
   | Some e0 ->
     grp_fact r.head k0 (grp_vals (eval_body_c (cands_c m) r.body e0) r e k0)
   | None -> []
@@ -23320,12 +23380,12 @@ let key_set c =
 
 let ivm_agg_out_cs m r e o c =
   let s = key_set c in
-  app
-    (filter (fun f ->
+  List.append
+    (List.filter (fun f ->
       negb
         (ValueSet.mem (list_to_value (firstn (length r.head_args) (snd f))) s))
       o)
-    (flat_map (fun c0 -> regroup_m m r e (snd c0)) c)
+    (List.concat_map (fun c0 -> regroup_m m r e (snd c0)) c)
 
 (** val slot_of : string list -> string -> int option **)
 
@@ -23799,7 +23859,7 @@ let rec exec m p sv =
   | p0 :: p' ->
     (match p0 with
      | PScan (r, k0, os) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match exec_cols os sv (snd f) with
                | Some sv' -> exec m p' sv'
@@ -23822,7 +23882,7 @@ let rec exec m p sv =
         | None -> [])
      | PIn e ->
        (match ceval sv e with
-        | Some l0 -> flat_map (fun v -> exec m p' (v :: sv)) (elems l0)
+        | Some l0 -> List.concat_map (fun v -> exec m p' (v :: sv)) (elems l0)
         | None -> []))
 
 (** val cbody :
@@ -23857,7 +23917,7 @@ type prule = { pr_head : rel; pr_copy : (rel * int) option; pr_plan :
 let compile_rule r =
   let (p, cx) = cbody (ix_rels [] r.body) [] r.body in
   { pr_head = r.head; pr_copy = (copy_of r); pr_plan = p; pr_args =
-  (map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
+  (List.map (cexp cx) r.head_args); pr_agg = (option_map (cexp cx) r.ragg);
   pr_ivm = (ivm_ok r); pr_join =
   (match copy_of r with
    | Some _ -> false
@@ -23869,7 +23929,7 @@ let heads_out pr sl =
   match pr.pr_agg with
   | Some ce ->
     apply_agg_ps pr.pr_head
-      (flat_map (fun sv ->
+      (List.concat_map (fun sv ->
         match ceval_list sv pr.pr_args with
         | Some k0 ->
           (match ceval sv ce with
@@ -23877,7 +23937,7 @@ let heads_out pr sl =
            | None -> [])
         | None -> []) sl)
   | None ->
-    flat_map (fun sv ->
+    List.concat_map (fun sv ->
       match ceval_list sv pr.pr_args with
       | Some vs -> (pr.pr_head, vs) :: []
       | None -> []) sl
@@ -23892,7 +23952,7 @@ type rstep =
 (** val resolve_plan : rmap -> pplan -> rstep list **)
 
 let resolve_plan m p =
-  map (fun st ->
+  List.map (fun st ->
     match st with
     | PScan (r, k0, os) -> RScan (r, (RMap.find (VStr r) m), k0, os)
     | PNot (r, k0, os) -> RNot (r, (RMap.find (VStr r) m), k0, os)
@@ -23918,7 +23978,8 @@ let first2K e r v0 sv k0 =
            | None -> kix_find (VPair ((VStr r), v0)) ix)
         | None -> kix_find (VPair ((VStr r), v0)) ix)
      | None ->
-       filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0))) fs)
+       List.filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0)))
+         fs)
   | None -> []
 
 (** val ecands : rentry option -> value list -> rel -> kref -> fact list **)
@@ -23938,7 +23999,7 @@ let rec rexec p sv =
   | r0 :: p' ->
     (match r0 with
      | RScan (r, e, k0, os) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match exec_cols os sv (snd f) with
                | Some sv' -> rexec p' sv'
@@ -23961,7 +24022,7 @@ let rec rexec p sv =
         | None -> [])
      | RIn e ->
        (match ceval sv e with
-        | Some l0 -> flat_map (fun v -> rexec p' (v :: sv)) (elems l0)
+        | Some l0 -> List.concat_map (fun v -> rexec p' (v :: sv)) (elems l0)
         | None -> []))
 
 (** val entry_empty : rentry option -> bool **)
@@ -23999,7 +24060,7 @@ let plan_out m pr =
   match pr.pr_copy with
   | Some p ->
     let (x, n0) = p in
-    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+    List.filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
   | None ->
     let rp = resolve_plan m pr.pr_plan in
     if rp_empty rp then [] else heads_out pr (rexec rp [])
@@ -24027,7 +24088,7 @@ let rec xexec ix d p sv =
   | x :: p' ->
     (match x with
      | XScan (r, k0, sr, os) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match exec_cols os sv (snd f) with
                | Some sv' -> xexec ix d p' sv'
@@ -24050,7 +24111,8 @@ let rec xexec ix d p sv =
         | None -> [])
      | XIn e ->
        (match ceval sv e with
-        | Some l0 -> flat_map (fun v -> xexec ix d p' (v :: sv)) (elems l0)
+        | Some l0 ->
+          List.concat_map (fun v -> xexec ix d p' (v :: sv)) (elems l0)
         | None -> []))
 
 (** val xbody :
@@ -24084,11 +24146,11 @@ type xrule = { xr_rule : rule; xr_plan : xstep list; xr_args : cexpr list;
 (** val xcompile : rel list -> rel list -> rule -> xrule **)
 
 let xcompile rels srels r =
-  let rels' = filter (fun x -> mem0 x rels) (ix_rels [] r.body) in
-  let srels' = filter (fun x -> mem0 x srels) (body_rels r.body) in
+  let rels' = List.filter (fun x -> mem0 x rels) (ix_rels [] r.body) in
+  let srels' = List.filter (fun x -> mem0 x srels) (body_rels r.body) in
   let (p, cx) = xbody rels' srels' [] r.body in
-  { xr_rule = r; xr_plan = p; xr_args = (map (cexp cx) r.head_args); xr_agg =
-  (option_map (cexp cx) r.ragg) }
+  { xr_rule = r; xr_plan = p; xr_args = (List.map (cexp cx) r.head_args);
+  xr_agg = (option_map (cexp cx) r.ragg) }
 
 (** val xheads : xrule -> value list list -> db **)
 
@@ -24096,7 +24158,7 @@ let xheads xr sl =
   match xr.xr_agg with
   | Some ce ->
     apply_agg_ps xr.xr_rule.head
-      (flat_map (fun sv ->
+      (List.concat_map (fun sv ->
         match ceval_list sv xr.xr_args with
         | Some k0 ->
           (match ceval sv ce with
@@ -24104,7 +24166,7 @@ let xheads xr sl =
            | None -> [])
         | None -> []) sl)
   | None ->
-    flat_map (fun sv ->
+    List.concat_map (fun sv ->
       match ceval_list sv xr.xr_args with
       | Some vs -> (xr.xr_rule.head, vs) :: []
       | None -> []) sl
@@ -24119,7 +24181,7 @@ let xout ix src xr =
 (** val xfall : xstep list -> rel list **)
 
 let xfall p =
-  flat_map (fun st ->
+  List.concat_map (fun st ->
     match st with
     | XScan (r, _, sr, _) -> if sr then [] else r :: []
     | XNot (r, _, sr, _) -> if sr then [] else r :: []
@@ -24145,7 +24207,7 @@ let scompile rs rels srels r =
 (** val contrib_x : index -> db -> db option -> db -> srule -> db option **)
 
 let contrib_x ix frz delta own s =
-  let src = if s.sr_lean then own else app own frz in
+  let src = if s.sr_lean then own else List.append own frz in
   (match delta with
    | Some dl ->
      if s.sr_frozen
@@ -24153,7 +24215,7 @@ let contrib_x ix frz delta own s =
      else Some
             (xout ix
               (if s.sr_linear
-               then if s.sr_lean then dl else app dl frz
+               then if s.sr_lean then dl else List.append dl frz
                else src)
               s.sr_x)
    | None -> Some (xout ix src s.sr_x))
@@ -24168,7 +24230,7 @@ let sn_stepx c st s =
     let (l0, ch0) = p in
     let out = norm x in
     let (l', ch') = merge0 out l0 in
-    ((l', ((||) ch0 ch')), (app (fresh out l0) nd))
+    ((l', ((||) ch0 ch')), (List.append (fresh out l0) nd))
   | None -> st
 
 (** val sat_split_x :
@@ -24194,7 +24256,7 @@ let saturate_x fuel rs d =
   let ix = build_index rels (stratum_rd_rels rs) d in
   if reads_own rs
   then if sorted_b d
-       then sat_split_x fuel ix (map (scompile rs rels ix.ix_srels) rs)
+       then sat_split_x fuel ix (List.map (scompile rs rels ix.ix_srels) rs)
               (filter_rel (frozen_rel rs) (fun _ -> true) d) None
               (filter_rel (fun x -> negb (frozen_rel rs x)) (fun _ -> true) d)
        else saturate_ref fuel rs d
@@ -24205,7 +24267,7 @@ let saturate_x fuel rs d =
 let stratum_mp fuel sp prs m =
   if sp.sp_own
   then (match saturate_x fuel sp.sp_rules
-                (norm (flat_map (rfacts m) sp.sp_all)) with
+                (norm (List.concat_map (rfacts m) sp.sp_all)) with
         | Some ds ->
           Some
             (rm_add
@@ -24215,7 +24277,7 @@ let stratum_mp fuel sp prs m =
           (fun _ -> None)
           (fun _ ->
           let m1 = sp_index sp m in
-          Some (rm_add (flat_map (plan_out m1) prs) m1))
+          Some (rm_add (List.concat_map (plan_out m1) prs) m1))
           fuel)
 
 (** val run_strata_cp :
@@ -24230,8 +24292,8 @@ let rec run_strata_cp fuel sps dirty0 m =
     then (match stratum_mp fuel sp prs (rm_clear sp.sp_heads m) with
           | Some m1 ->
             let ch0 =
-              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
-                sp.sp_heads
+              List.filter (fun r ->
+                negb (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads
             in
             run_strata_cp fuel sps' (option_map (rs_add_all ch0) dirty0) m1
           | None -> None)
@@ -24240,7 +24302,7 @@ let rec run_strata_cp fuel sps dirty0 m =
 (** val plans_of : splan list -> (splan * prule list) list **)
 
 let plans_of sps =
-  map (fun sp -> (sp, (map compile_rule sp.sp_rules))) sps
+  List.map (fun sp -> (sp, (List.map compile_rule sp.sp_rules))) sps
 
 module NatOT =
  struct
@@ -24292,7 +24354,7 @@ let readers_of sps =
     bool **)
 
 let keep_holds_x ixr br m f k0 =
-  match match_pats [] (map (fun x -> PVar x) (fst k0)) (snd f) with
+  match match_pats [] (List.map (fun x -> PVar x) (fst k0)) (snd f) with
   | Some e ->
     nonempty0
       (eval_body_ix ixr br { ix_map = m; ix_srels = [] } [] (snd k0) e)
@@ -24305,20 +24367,20 @@ type cnplan = { cn_np : nplan; cn_gens : prule list; cn_cands : prule list;
 (** val cnplan_of : nplan -> cnplan **)
 
 let cnplan_of np =
-  { cn_np = np; cn_gens = (map compile_rule np.np_gens); cn_cands =
+  { cn_np = np; cn_gens = (List.map compile_rule np.np_gens); cn_cands =
     (match np.np_mode with
-     | KAnti cs -> map compile_rule cs
+     | KAnti cs -> List.map compile_rule cs
      | _ -> []);
     cn_keeps =
-    (map (fun k0 -> (((ix_rels (fst k0) (snd k0)), (body_rels (snd k0))),
-      k0)) np.np_keeps) }
+    (List.map (fun k0 -> (((ix_rels (fst k0) (snd k0)),
+      (body_rels (snd k0))), k0)) np.np_keeps) }
 
 (** val rel_delta_c : rmap -> cnplan -> db * db **)
 
 let rel_delta_c m cn0 =
   let np = cn0.cn_np in
-  let gen0 = norm (flat_map (plan_out m) cn0.cn_gens) in
-  let added0 = filter (fun f -> negb (in_rmap m f)) gen0 in
+  let gen0 = norm (List.concat_map (plan_out m) cn0.cn_gens) in
+  let added0 = List.filter (fun f -> negb (in_rmap m f)) gen0 in
   let lost0 = fun f ->
     negb
       (existsb (fun x ->
@@ -24328,8 +24390,10 @@ let rel_delta_c m cn0 =
     match np.np_mode with
     | KAll -> []
     | KAnti _ ->
-      fresh (filter lost0 (norm (flat_map (plan_out m) cn0.cn_cands))) gen0
-    | KScan -> fresh (filter lost0 (norm (rfacts m np.np_rel))) gen0
+      fresh
+        (List.filter lost0 (norm (List.concat_map (plan_out m) cn0.cn_cands)))
+        gen0
+    | KScan -> fresh (List.filter lost0 (norm (rfacts m np.np_rel))) gen0
   in
   (added0, removed0)
 
@@ -24345,7 +24409,7 @@ let next_one_c m st cn0 =
   if (||) (nonempty0 a) (nonempty0 r)
   then ((((rm_set acc cn0.cn_np.np_rel
             (fst (merge0 a (fresh (norm (rfacts m cn0.cn_np.np_rel)) r)))),
-         (app a ad)), (app r rm)), (cn0.cn_np.np_rel :: ch0))
+         (List.append a ad)), (List.append r rm)), (cn0.cn_np.np_rel :: ch0))
   else (((acc, ad), rm), ch0)
 
 type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
@@ -24357,7 +24421,8 @@ let cplan_of p =
   let ip = iplan_of p in
   let sps = plans_of ip.ip_strata in
   { cp_ip = ip; cp_strata = sps; cp_rd = (readers_of sps); cp_next =
-  (map cnplan_of ip.ip_next); cp_hset = (rs_of (app ip.ip_hs ip.ip_nh)) }
+  (List.map cnplan_of ip.ip_next); cp_hset =
+  (rs_of (List.append ip.ip_hs ip.ip_nh)) }
 
 (** val itick_ok_c : cplan -> pstate -> db -> bool **)
 
@@ -24378,17 +24443,17 @@ let citick_go cp fuel ps inputs =
   let irs = fact_rels inputs in
   let junk = junk_of pl ps in
   (match run_strata_cp fuel cp.cp_strata
-           (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty)
+           (option_map (fun ch0 -> rs_of (List.append irs ch0)) ps.ps_dirty)
            (rm_add inputs ps.ps_map) with
    | Some mf ->
      let m1 = rm_index pl.ip_nix mf in
      let (p, ch0) = next_step m1 pl.ip_next m1 in
      let (p0, rm) = p in
      let (m2, ad) = p0 in
-     Some ((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
-     (app junk (app ch0 irs))) }, (norm ad)),
-     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
-     (norm (flat_map (rfacts mf) pl.ip_outs)))
+     Some ((({ ps_map = (rm_clear (List.append junk irs) m2); ps_dirty =
+     (Some (List.append junk (List.append ch0 irs))) }, (norm ad)),
+     (norm (List.append (List.concat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (List.concat_map (rfacts mf) pl.ip_outs)))
    | None -> None)
 
 (** val citick :
@@ -24468,17 +24533,17 @@ let rm_out hs fs m =
 
 let old_out m hs =
   match uniq hs with
-  | [] -> norm (flat_map (rfacts m) [])
+  | [] -> norm (List.concat_map (rfacts m) [])
   | h :: l0 ->
     (match l0 with
      | [] -> rfacts m h
-     | r :: l1 -> norm (flat_map (rfacts m) (h :: (r :: l1))))
+     | r :: l1 -> norm (List.concat_map (rfacts m) (h :: (r :: l1))))
 
 (** val ivm_out_cs2 : rmap -> rule list -> db -> db -> db **)
 
 let ivm_out_cs2 m rs on c =
   fst
-    (merge0 (filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
+    (merge0 (List.filter (fun h -> existsb (fun r -> recheck_m m r h) rs) c)
       (fresh on c))
 
 (** val agg_one : rule list -> bool **)
@@ -24536,12 +24601,12 @@ let sp_ivm_p sp prs =
 let stratum_ivm fuel sp prs _ d m dlf =
   if (&&) ((&&) ivm_enabled (sp_ivm_p sp prs))
        (existsb (fun p -> p.pr_join) prs)
-  then let o = flat_map (rfacts m) (uniq sp.sp_heads) in
+  then let o = List.concat_map (rfacts m) (uniq sp.sp_heads) in
        let m0 = rm_clear sp.sp_heads m in
        let m1 = sp_index sp m0 in
        let mv = rm_index_cols sp.sp_vix m1 in
-       let chs0 = filter (fun x -> rs_mem x d) (uniq sp.sp_reads) in
-       let dl = flat_map dlf chs0 in
+       let chs0 = List.filter (fun x -> rs_mem x d) (uniq sp.sp_reads) in
+       let dl = List.concat_map dlf chs0 in
        let lim =
          Stdlib.max (Stdlib.Int.succ (div (length o) ivm_ratio)) ivm_min
        in
@@ -24549,7 +24614,7 @@ let stratum_ivm fuel sp prs _ d m dlf =
        then if forallb (fun p -> p.pr_ivm) prs
             then let c =
                    norm
-                     (flat_map
+                     (List.concat_map
                        (cand_rule_s (cUd mv (dl_map dl chs0)) dl chs0)
                        sp.sp_rules)
                  in
@@ -24608,14 +24673,14 @@ let cdl p m c x =
 
 let dl1s p m x =
   let o = rm_get p (VStr x) in
-  let n0 = rm_get m (VStr x) in app (fresh o n0) (fresh n0 o)
+  let n0 = rm_get m (VStr x) in List.append (fresh o n0) (fresh n0 o)
 
 (** val cache_next :
     rmap -> rmap -> rel list -> (rel * db) list -> (rel * db) list **)
 
 let cache_next p m1 ch0 c =
   if ivm_enabled
-  then app (map (fun h -> (h, (dl1s p m1 h))) (uniq ch0)) c
+  then List.append (List.map (fun h -> (h, (dl1s p m1 h))) (uniq ch0)) c
   else []
 
 (** val run_strata_ivm :
@@ -24631,8 +24696,8 @@ let rec run_strata_ivm fuel sps d p m c =
     then (match stratum_ivm fuel sp prs p d m (cdl p m c) with
           | Some m1 ->
             let ch0 =
-              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
-                sp.sp_heads
+              List.filter (fun r ->
+                negb (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads
             in
             run_strata_ivm fuel sps' (rs_add_all ch0 d) p m1
               (cache_next p m1 ch0 c)
@@ -24642,10 +24707,14 @@ let rec run_strata_ivm fuel sps d p m c =
 (** val np_reads : nplan -> rel list **)
 
 let np_reads np =
-  np.np_rel :: (app (flat_map (fun r -> body_rels r.body) np.np_gens)
-                 (app (flat_map (fun k0 -> body_rels (snd k0)) np.np_keeps)
+  np.np_rel :: (List.append
+                 (List.concat_map (fun r -> body_rels r.body) np.np_gens)
+                 (List.append
+                   (List.concat_map (fun k0 -> body_rels (snd k0))
+                     np.np_keeps)
                    (match np.np_mode with
-                    | KAnti cs -> flat_map (fun r -> body_rels r.body) cs
+                    | KAnti cs ->
+                      List.concat_map (fun r -> body_rels r.body) cs
                     | _ -> [])))
 
 (** val next_step_q :
@@ -24707,8 +24776,8 @@ let rec run_strata_ivm_r fuel rd i sps dS d p m c =
     then (match stratum_ivm fuel sp prs p d m (cdl p m c) with
           | Some m1 ->
             let ch0 =
-              filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
-                sp.sp_heads
+              List.filter (fun r ->
+                negb (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads
             in
             run_strata_ivm_r fuel rd (Stdlib.Int.succ i) sps'
               (ds_add rd ch0 dS) (rs_add_all ch0 d) p m1
@@ -24733,7 +24802,8 @@ let citick_go_ivm cp po fuel ps inputs =
   let irs = fact_rels inputs in
   let junk = junk_of pl ps in
   let m = rm_add inputs ps.ps_map in
-  let dirty0 = option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty in
+  let dirty0 = option_map (fun ch0 -> rs_of (List.append irs ch0)) ps.ps_dirty
+  in
   (match match po with
          | Some p ->
            (match dirty0 with
@@ -24747,10 +24817,10 @@ let citick_go_ivm cp po fuel ps inputs =
      let (p, ch0) = next_step_qc (nskip po ps mf) m1 cp.cp_next m1 in
      let (p0, rm) = p in
      let (m2, ad) = p0 in
-     Some (((({ ps_map = (rm_clear (app junk irs) m2); ps_dirty = (Some
-     (app junk (app ch0 irs))) }, (norm ad)),
-     (norm (app (flat_map (rfacts ps.ps_map) junk) rm))),
-     (norm (flat_map (rfacts mf) pl.ip_outs))), mf)
+     Some (((({ ps_map = (rm_clear (List.append junk irs) m2); ps_dirty =
+     (Some (List.append junk (List.append ch0 irs))) }, (norm ad)),
+     (norm (List.append (List.concat_map (rfacts ps.ps_map) junk) rm))),
+     (norm (List.concat_map (rfacts mf) pl.ip_outs))), mf)
    | None -> None)
 
 (** val citick_ivm :
@@ -24800,7 +24870,7 @@ let grid_build key1 vs =
 (** val grid_pick : grid_map -> value list -> value list **)
 
 let grid_pick m ks =
-  canon (flat_map (grid_get m) ks)
+  canon (List.concat_map (grid_get m) ks)
 
 (** val grid_payload : value -> value **)
 
@@ -24822,7 +24892,7 @@ let grid_cell w z0 =
 (** val grid_key : Big_int_Z.big_int -> Big_int_Z.big_int list -> value **)
 
 let grid_key w zs =
-  list_to_value (map (fun z0 -> VInt (grid_cell w z0)) zs)
+  list_to_value (List.map (fun z0 -> VInt (grid_cell w z0)) zs)
 
 (** val grid_cell_limit : int **)
 
@@ -24847,7 +24917,7 @@ let grid_axis w lo hi =
        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
        Big_int_Z.unit_big_int))))))))))))
   then Some
-         (map (fun n0 -> Z.add a (Big_int_Z.big_int_of_int n0))
+         (List.map (fun n0 -> Z.add a (Big_int_Z.big_int_of_int n0))
            (seq 0 (Z.to_nat count)))
   else None
 
@@ -24865,8 +24935,8 @@ let rec grid_box w = function
       | Some ks ->
         if (<=) (mul (length zs) (length ks)) grid_cell_limit
         then Some
-               (flat_map (fun z0 -> map (fun k0 -> VCons ((VInt z0), k0)) ks)
-                 zs)
+               (List.concat_map (fun z0 ->
+                 List.map (fun k0 -> VCons ((VInt z0), k0)) ks) zs)
         else None
       | None -> None)
    | None -> None)
@@ -24889,9 +24959,9 @@ let rec grid_outer n0 = function
 (** val grid_nbinds : colop list -> int **)
 
 let grid_nbinds os =
-  length (filter (fun o -> match o with
-                           | OBind -> true
-                           | _ -> false) os)
+  length (List.filter (fun o -> match o with
+                                | OBind -> true
+                                | _ -> false) os)
 
 (** val grid_binds : colop list -> value list -> value list option **)
 
@@ -24906,9 +24976,9 @@ let rec grid_binds os vs =
      | v :: vs' ->
        (match grid_binds os' vs' with
         | Some tail ->
-          Some (app tail (match o with
-                          | OBind -> v :: []
-                          | _ -> []))
+          Some (List.append tail (match o with
+                                  | OBind -> v :: []
+                                  | _ -> []))
         | None -> None))
 
 type grid_half = { gh_slot : int; gh_expr : cexpr; gh_strict : bool }
@@ -25138,7 +25208,7 @@ let grid_lookup _ hs fs m sv =
              (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
              Big_int_Z.unit_big_int))))) bs with
      | Some ks ->
-       map (fun t0 -> grid_unfact (grid_payload t0)) (grid_pick m ks)
+       List.map (fun t0 -> grid_unfact (grid_payload t0)) (grid_pick m ks)
      | None -> fs)
   | None -> fs
 
@@ -25187,7 +25257,7 @@ let rec grid_exec p sv =
          | Some a -> grid_lookup a.ga_cols a.ga_hints a.ga_rows a.ga_map sv
          | None -> ecands e sv r k0
        in
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match exec_cols os sv (snd f) with
                | Some sv' -> grid_exec tail sv'
@@ -25210,7 +25280,8 @@ let rec grid_exec p sv =
         | None -> [])
      | RIn e ->
        (match ceval sv e with
-        | Some l0 -> flat_map (fun v -> grid_exec tail (v :: sv)) (elems l0)
+        | Some l0 ->
+          List.concat_map (fun v -> grid_exec tail (v :: sv)) (elems l0)
         | None -> []))
 
 (** val grid_wanted : rstep list -> bool **)
@@ -25243,7 +25314,7 @@ let grid_plan_out m pr =
   match pr.pr_copy with
   | Some p ->
     let (x, n0) = p in
-    filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
+    List.filter (fun f -> (=) (length (snd f)) n0) (rm_get m (VStr x))
   | None ->
     let rp = resolve_plan m pr.pr_plan in
     if rp_empty rp then [] else heads_out pr (grid_rexec rp [])
@@ -25370,7 +25441,8 @@ let iindex_cols ics m =
     itab -> (rel * int list) list -> (int * int list) list option **)
 
 let tcix t0 rcs =
-  fold_right (fun rc acc ->
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun rc acc ->
     match tid t0 (fst rc) with
     | Some i ->
       (match acc with
@@ -25381,7 +25453,8 @@ let tcix t0 rcs =
 (** val tids : itab -> rel list -> int list option **)
 
 let tids t0 rs =
-  fold_right (fun r acc ->
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun r acc ->
     match tid t0 r with
     | Some i -> (match acc with
                  | Some l0 -> Some (i :: l0)
@@ -25415,7 +25488,7 @@ type iprule = { ipr_pr : prule; ipr_steps : istep list; ipr_copy : int option }
 (** val iprule_of : itab -> prule -> iprule **)
 
 let iprule_of t0 pr =
-  { ipr_pr = pr; ipr_steps = (map (istep_of t0) pr.pr_plan); ipr_copy =
+  { ipr_pr = pr; ipr_steps = (List.map (istep_of t0) pr.pr_plan); ipr_copy =
     (match pr.pr_copy with
      | Some p -> let (x, _) = p in tid t0 x
      | None -> None) }
@@ -25423,7 +25496,7 @@ let iprule_of t0 pr =
 (** val iresolve : itab -> imap -> istep list -> rstep list **)
 
 let iresolve t0 m p =
-  map (fun st ->
+  List.map (fun st ->
     match st with
     | IScan (r, oi, k0, os) -> RScan (r, (ilook t0 m r oi), k0, os)
     | INot (r, oi, k0, os) -> RNot (r, (ilook t0 m r oi), k0, os)
@@ -25437,7 +25510,7 @@ let plan_out_i t0 m ipr =
   match ipr.ipr_pr.pr_copy with
   | Some p ->
     let (x, n0) = p in
-    filter (fun f -> (=) (length (snd f)) n0)
+    List.filter (fun f -> (=) (length (snd f)) n0)
       (ientry_facts (ilook t0 m x ipr.ipr_copy))
   | None ->
     let rp = iresolve t0 m ipr.ipr_steps in
@@ -25460,9 +25533,9 @@ let isplan_of t0 rd = function
            (match tcix t0 sp.sp_cix with
             | Some cix ->
               Some { is_sp = sp; is_prs = prs; is_iprs =
-                (map (iprule_of t0) prs); is_heads = hs; is_ix = ix; is_all =
-                al; is_hrd =
-                (map (fun h ->
+                (List.map (iprule_of t0) prs); is_heads = hs; is_ix = ix;
+                is_all = al; is_hrd =
+                (List.map (fun h ->
                   ((match tid t0 h with
                     | Some i -> i
                     | None -> 0),
@@ -25479,7 +25552,7 @@ let istratum fuel isp t0 m =
   let sp = isp.is_sp in
   if sp.sp_own
   then (match saturate_x fuel sp.sp_rules
-                (norm (flat_map (iget m) isp.is_all)) with
+                (norm (List.concat_map (iget m) isp.is_all)) with
         | Some ds ->
           Some
             (iadd
@@ -25490,7 +25563,8 @@ let istratum fuel isp t0 m =
           (fun _ -> None)
           (fun _ ->
           let m1 = iindex_cols isp.is_cix (iindex isp.is_ix m) in
-          Some (iadd (flat_map (plan_out_i t0 m1) isp.is_iprs) (t0, m1)))
+          Some
+          (iadd (List.concat_map (plan_out_i t0 m1) isp.is_iprs) (t0, m1)))
           fuel)
 
 (** val ds_addl : int list -> NatSet.t -> NatSet.t **)
@@ -25511,7 +25585,7 @@ let rec irun fuel i isps dS t0 m =
           | Some p ->
             let (t1, m1) = p in
             let chh =
-              filter (fun hr ->
+              List.filter (fun hr ->
                 negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
                 isp.is_hrd
             in
@@ -25528,7 +25602,7 @@ let efirst o k0 =
     let (fs, o0) = r in
     (match o0 with
      | Some ki -> kix_find k0 ki
-     | None -> filter (fun f -> value_eqb (first_key f) k0) fs)
+     | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
   | None -> []
 
 (** val cands_f :
@@ -25554,7 +25628,7 @@ let rec eval_body_f fnd rels srels d ls e =
   | l0 :: ls' ->
     (match l0 with
      | LPos (r, ps) ->
-       flat_map (fun f ->
+       List.concat_map (fun f ->
          if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
          then (match match_pats e ps (snd f) with
                | Some e' -> eval_body_f fnd rels srels d ls' e'
@@ -25578,8 +25652,8 @@ let rec eval_body_f fnd rels srels d ls e =
      | LIn (x, e0) ->
        (match eval e e0 with
         | Some l1 ->
-          flat_map (fun v -> eval_body_f fnd rels srels d ls' ((x, v) :: e))
-            (elems l1)
+          List.concat_map (fun v ->
+            eval_body_f fnd rels srels d ls' ((x, v) :: e)) (elems l1)
         | None -> []))
 
 (** val alook :
@@ -25593,14 +25667,14 @@ let alook t0 m al r =
 (** val ids_of : itab -> rel list -> (rel * int option) list **)
 
 let ids_of t0 rs =
-  map (fun r -> (r, (tid t0 r))) rs
+  List.map (fun r -> (r, (tid t0 r))) rs
 
 (** val keep_holds_i :
     itab -> imap -> (rel * int option) list -> rel list -> rel list -> fact
     -> (string list * literal list) -> bool **)
 
 let keep_holds_i t0 m al ixr br f k0 =
-  match match_pats [] (map (fun x -> PVar x) (fst k0)) (snd f) with
+  match match_pats [] (List.map (fun x -> PVar x) (fst k0)) (snd f) with
   | Some e -> nonempty0 (eval_body_f (alook t0 m al) ixr br [] (snd k0) e)
   | None -> false
 
@@ -25625,18 +25699,18 @@ type icnplan = { icn_cn : cnplan; icn_id : int option;
 
 let icnplan_of t0 cn0 =
   { icn_cn = cn0; icn_id = (tid t0 cn0.cn_np.np_rel); icn_gens =
-    (map (iprule_of t0) cn0.cn_gens); icn_cands =
-    (map (iprule_of t0) cn0.cn_cands); icn_keeps =
-    (map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn0.cn_keeps); icn_reads =
-    (ids_of t0 (np_reads cn0.cn_np)) }
+    (List.map (iprule_of t0) cn0.cn_gens); icn_cands =
+    (List.map (iprule_of t0) cn0.cn_cands); icn_keeps =
+    (List.map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn0.cn_keeps);
+    icn_reads = (ids_of t0 (np_reads cn0.cn_np)) }
 
 (** val rel_delta_i : itab -> imap -> icnplan -> db * db **)
 
 let rel_delta_i t0 m icn =
   let np = icn.icn_cn.cn_np in
-  let gen0 = norm (flat_map (plan_out_i t0 m) icn.icn_gens) in
+  let gen0 = norm (List.concat_map (plan_out_i t0 m) icn.icn_gens) in
   let added0 =
-    filter (fun f -> negb (in_imap t0 m np.np_rel icn.icn_id f)) gen0
+    List.filter (fun f -> negb (in_imap t0 m np.np_rel icn.icn_id f)) gen0
   in
   let lost0 = fun f ->
     negb
@@ -25649,11 +25723,14 @@ let rel_delta_i t0 m icn =
     match np.np_mode with
     | KAll -> []
     | KAnti _ ->
-      fresh (filter lost0 (norm (flat_map (plan_out_i t0 m) icn.icn_cands)))
+      fresh
+        (List.filter lost0
+          (norm (List.concat_map (plan_out_i t0 m) icn.icn_cands)))
         gen0
     | KScan ->
       fresh
-        (filter lost0 (norm (ientry_facts (ilook t0 m np.np_rel icn.icn_id))))
+        (List.filter lost0
+          (norm (ientry_facts (ilook t0 m np.np_rel icn.icn_id))))
         gen0
   in
   (added0, removed0)
@@ -25679,7 +25756,7 @@ let next_one_i m st icn =
        ((((match icn.icn_id with
            | Some i -> (t0, (iset_id a i e))
            | None -> iset t0 a x e),
-       (app a0 ad)), (app r rm)), (x :: ch0))
+       (List.append a0 ad)), (List.append r rm)), (x :: ch0))
   else ((((t0, a), ad), rm), ch0)
 
 (** val skip_qi : itab -> imap -> rel list -> imap -> icnplan -> bool **)
@@ -25736,16 +25813,17 @@ type icplan = { ic_cp : cplan; ic_T0 : itab; ic_isps : isplan list;
 (** val cp_rels : cplan -> rel list **)
 
 let cp_rels cp =
-  app (map (fun r -> r.rname) cp.cp_ip.ip_prog.decls)
-    (app (flat_map (fun spr -> (fst spr).sp_all) cp.cp_strata)
-      (app (flat_map (fun cn0 -> np_reads cn0.cn_np) cp.cp_next)
-        (app cp.cp_ip.ip_nix cp.cp_ip.ip_outs)))
+  List.append (List.map (fun r -> r.rname) cp.cp_ip.ip_prog.decls)
+    (List.append (List.concat_map (fun spr -> (fst spr).sp_all) cp.cp_strata)
+      (List.append
+        (List.concat_map (fun cn0 -> np_reads cn0.cn_np) cp.cp_next)
+        (List.append cp.cp_ip.ip_nix cp.cp_ip.ip_outs)))
 
 (** val icplan_of : cplan -> icplan **)
 
 let icplan_of cp =
   let t0 = tab_of (cp_rels cp) in
-  let oisps = osequence (map (isplan_of t0 cp.cp_rd) cp.cp_strata) in
+  let oisps = osequence (List.map (isplan_of t0 cp.cp_rd) cp.cp_strata) in
   let oix = tids t0 cp.cp_ip.ip_nix in
   let oouts = tids t0 cp.cp_ip.ip_outs in
   let nok =
@@ -25761,8 +25839,8 @@ let icplan_of cp =
         (match oouts with
          | Some outs ->
            { ic_cp = cp; ic_T0 = t0; ic_isps = isps; ic_icns =
-             (map (icnplan_of t0) cp.cp_next); ic_nix = ix; ic_outs = outs;
-             ic_ok = nok }
+             (List.map (icnplan_of t0) cp.cp_next); ic_nix = ix; ic_outs =
+             outs; ic_ok = nok }
          | None ->
            { ic_cp = cp; ic_T0 = t0; ic_isps = []; ic_icns = []; ic_nix = [];
              ic_outs = []; ic_ok = false })
@@ -25781,7 +25859,8 @@ let citick_go_id ic po fuel t0 m chd inputs =
   let cp = ic.ic_cp in
   let irs = fact_rels inputs in
   let (t1, m1) = iadd inputs (t0, m) in
-  (match irun fuel 0 ic.ic_isps (ds_of cp.cp_rd (rs_of (app irs chd))) t1 m1 with
+  (match irun fuel 0 ic.ic_isps
+           (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 with
    | Some p ->
      let (t2, mf) = p in
      let mi = iindex ic.ic_nix mf in
@@ -25794,8 +25873,9 @@ let citick_go_id ic po fuel t0 m chd inputs =
      let (p1, rm) = p0 in
      let (p2, ad) = p1 in
      let (t3, m2) = p2 in
-     Some ((((((iclear_n t3 irs m2), (app [] (app ch0 irs))), (norm ad)),
-     (norm (app [] rm))), (norm (flat_map (iget mf) ic.ic_outs))), mf)
+     Some ((((((iclear_n t3 irs m2), (List.append [] (List.append ch0 irs))),
+     (norm ad)), (norm (List.append [] rm))),
+     (norm (List.concat_map (iget mf) ic.ic_outs))), mf)
    | None -> None)
 
 (** val iconv_step : (itab * imap) -> (value * rentry) -> itab * imap **)
@@ -25987,7 +26067,7 @@ let madd k0 x m =
     ('a1 -> 'a1 -> bool) -> value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t **)
 
 let mdel eqb0 k0 x m =
-  VMap.add k0 (filter (fun y -> negb (eqb0 y x)) (mget m k0)) m
+  VMap.add k0 (List.filter (fun y -> negb (eqb0 y x)) (mget m k0)) m
 
 (** val vfact_of : rel -> fact -> (Big_int_Z.big_int * value) option **)
 
@@ -26067,7 +26147,7 @@ let ix_build s =
 let ix_upd m adds dels =
   fold_left (fun m' r ->
     rm_set m' r (apply_delta (rfacts m r) (rows_of r adds) (rows_of r dels)))
-    (fact_rels (app adds dels)) m
+    (fact_rels (List.append adds dels)) m
 
 (** val ix_next : ist -> db -> db -> rmap **)
 
@@ -26130,12 +26210,12 @@ let cst_carried c =
 (** val views_of : rel list -> db -> view list option **)
 
 let views_of vs s =
-  if sorted_b s then Some (map (fun v -> view_build v s) vs) else None
+  if sorted_b s then Some (List.map (fun v -> view_build v s) vs) else None
 
 (** val keys_of : key0 list -> db -> key0 list **)
 
 let keys_of keys0 s =
-  filter (fun k0 -> key_check s (fst k0) (snd k0)) keys0
+  List.filter (fun k0 -> key_check s (fst k0) (snd k0)) keys0
 
 (** val cst_new_with :
     bool -> int -> prog -> rel list -> key0 list -> db -> cst **)
@@ -26164,7 +26244,7 @@ let cst_set c s =
 
 let tick_views c i' adds dels =
   match c.cs_vs with
-  | Some vs -> Some (map (fun vw -> vw_update vw adds dels) vs)
+  | Some vs -> Some (List.map (fun vw -> vw_update vw adds dels) vs)
   | None -> views_of c.cs_viewers i'.ist_db
 
 (** val key_inc_x : db -> ist -> rel -> int list -> bool **)
@@ -26177,7 +26257,7 @@ let key_inc_x adds i' r ks =
 (** val tick_kok : cst -> ist -> db -> key0 list **)
 
 let tick_kok c i' adds =
-  filter (fun k0 -> key_inc_x adds i' (fst k0) (snd k0)) c.cs_kok
+  List.filter (fun k0 -> key_inc_x adds i' (fst k0) (snd k0)) c.cs_kok
 
 (** val cst_tick : cst -> db -> (cstep * db) option **)
 
@@ -26208,8 +26288,8 @@ let answers_rows c d1 r kr o ko =
 (** val dtexts : rel -> db -> db -> string list **)
 
 let dtexts r dels adds =
-  app (map (fun f -> encode (del_name r) (snd f)) dels)
-    (map (fun f -> encode (add_name r) (snd f)) adds)
+  List.append (List.map (fun f -> encode (del_name r) (snd f)) dels)
+    (List.map (fun f -> encode (add_name r) (snd f)) adds)
 
 (** val vlookup : rel -> view list -> view option **)
 
@@ -26220,7 +26300,7 @@ let vlookup v vs =
 (** val conns_of : rel -> db -> Big_int_Z.big_int list **)
 
 let conns_of v l0 =
-  flat_map (fun f ->
+  List.concat_map (fun f ->
     match vfact_of v f with
     | Some p -> let (c, _) = p in c :: []
     | None -> []) l0
@@ -26228,7 +26308,7 @@ let conns_of v l0 =
 (** val seers : view -> int -> db -> Big_int_Z.big_int list **)
 
 let seers w i l0 =
-  flat_map (fun f ->
+  List.concat_map (fun f ->
     match nth_error (snd f) i with
     | Some x -> mget w.vw_rev x
     | None -> []) l0
@@ -26248,7 +26328,7 @@ let rindex i l0 =
 (** val route : fact list VMap.t -> value list -> db **)
 
 let route m xs =
-  norm (flat_map (mget m) xs)
+  norm (List.concat_map (mget m) xs)
 
 (** val full_entries :
     cst -> cst -> view -> view -> rel -> int -> Big_int_Z.big_int list ->
@@ -26261,13 +26341,13 @@ let full_entries o n0 wo wn r i ch0 = match ch0 with
   let rn0 = cst_rows n0 r in
   if (<=) (length ch0) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
        (Stdlib.Int.succ 0))))
-  then map (fun c -> (c,
+  then List.map (fun c -> (c,
          (sync_texts r (view_rows i (mget wo.vw_fwd (VInt c)) ro)
            (view_rows i (mget wn.vw_fwd (VInt c)) rn0))))
          ch0
   else let mo = rindex i ro in
        let mn = rindex i rn0 in
-       map (fun c -> (c,
+       List.map (fun c -> (c,
          (sync_texts r (route mo (mget wo.vw_fwd (VInt c)))
            (route mn (mget wn.vw_fwd (VInt c))))))
          ch0
@@ -26281,7 +26361,7 @@ let part_entries wn r i dd da cs = match cs with
 | _ :: _ ->
   let md = rindex i dd in
   let ma = rindex i da in
-  map (fun c ->
+  List.map (fun c ->
     let xs = mget wn.vw_fwd (VInt c) in
     (c, (dtexts r (route md xs) (route ma xs)))) cs
 
@@ -26299,17 +26379,18 @@ let scoped_entries o n0 vo vn dels adds cs s = match s with
         let dd = rows_of r dels in
         let da = rows_of r adds in
         let chs0 =
-          zset_add (app (conns_of v dels) (conns_of v adds)) ZSet.empty
+          zset_add (List.append (conns_of v dels) (conns_of v adds))
+            ZSet.empty
         in
-        app (full_entries o n0 wo wn r i (ZSet.elements chs0))
+        List.append (full_entries o n0 wo wn r i (ZSet.elements chs0))
           (part_entries wn r i dd da
-            (filter (fun c -> negb (ZSet.mem c chs0))
-              (zset (seers wn i (app dd da)))))
+            (List.filter (fun c -> negb (ZSet.mem c chs0))
+              (zset (seers wn i (List.append dd da)))))
       | None ->
-        map (fun c -> (c, (scoped_def (s :: []) (cst_db o) (cst_db n0) c)))
-          (zset cs))
+        List.map (fun c -> (c,
+          (scoped_def (s :: []) (cst_db o) (cst_db n0) c))) (zset cs))
    | None ->
-     map (fun c -> (c, (scoped_def (s :: []) (cst_db o) (cst_db n0) c)))
+     List.map (fun c -> (c, (scoped_def (s :: []) (cst_db o) (cst_db n0) c)))
        (zset cs))
 
 (** val share_step :
@@ -26321,9 +26402,9 @@ let share_step opens0 scs cs sp =
   | Some vo ->
     (match sp.sp_new.cs_vs with
      | Some vn ->
-       ((flat_map (fun r ->
+       ((List.concat_map (fun r ->
           dtexts r (rows_of r sp.sp_dels) (rows_of r sp.sp_adds)) opens0),
-         (flat_map
+         (List.concat_map
            (scoped_entries sp.sp_old sp.sp_new vo vn sp.sp_dels sp.sp_adds cs)
            scs))
      | None ->
@@ -26338,7 +26419,7 @@ let share_step opens0 scs cs sp =
     Big_int_Z.big_int -> (Big_int_Z.big_int * string list) list -> string list **)
 
 let msgs_for c per =
-  flat_map snd (filter (fun e -> Z.eqb (fst e) c) per)
+  List.concat_map snd (List.filter (fun e -> Z.eqb (fst e) c) per)
 
 (** val snap_step :
     cst -> rel -> (rel * int) option -> Big_int_Z.big_int -> string list **)
@@ -26438,9 +26519,9 @@ let keep_rule p r negs =
       (match keep_vars r0 with
        | Some _ ->
          strs_eqb
-           (map (fun l0 -> match l0 with
-                           | LNeg (a, _) -> a
-                           | _ -> "")
+           (List.map (fun l0 -> match l0 with
+                                | LNeg (a, _) -> a
+                                | _ -> "")
              (tl r0.body))
            negs
        | None -> false))
@@ -26552,7 +26633,7 @@ let fcmp_c f g =
 
 let vlsize vs =
   add (Stdlib.Int.succ 0)
-    (list_sum (map (fun v -> add (Stdlib.Int.succ 0) (vsize v)) vs))
+    (list_sum (List.map (fun v -> add (Stdlib.Int.succ 0) (vsize v)) vs))
 
 (** val merge_c : db -> db -> int **)
 
@@ -26835,7 +26916,7 @@ let rm_first_c m k0 =
              | None ->
                add (Stdlib.Int.succ 0)
                  (list_sum
-                   (map (fun f ->
+                   (List.map (fun f ->
                      add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
                        0))) (vcmp_c (first_key f) k0))
                      fs)))
@@ -27204,7 +27285,7 @@ let first2_e_c e r v0 o1 =
      | None ->
        add (Stdlib.Int.succ 0)
          (list_sum
-           (map (fun f ->
+           (List.map (fun f ->
              add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
                (vcmp_c (first_key f) (VPair ((VStr r), v0))))
              fs)))
@@ -27285,7 +27366,7 @@ let rec rexec_c p sv =
      | RScan (r, e, k0, os) ->
        add (add (Stdlib.Int.succ 0) (ecands_c e sv r k0))
          (list_sum
-           (map (fun f ->
+           (List.map (fun f ->
              add
                (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (scmp_c (fst f) r))
                (if (fun (a : string) b -> a == b || String.equal a b) 
@@ -27301,7 +27382,7 @@ let rec rexec_c p sv =
        add
          (add (add (Stdlib.Int.succ 0) (ecands_c e sv r k0))
            (list_sum
-             (map (fun f ->
+             (List.map (fun f ->
                add
                  (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
                    (scmp_c (fst f) r))
@@ -27329,7 +27410,7 @@ let rec rexec_c p sv =
           | Some l0 ->
             add (add (Stdlib.Int.succ 0) (length (elems l0)))
               (list_sum
-                (map (fun v ->
+                (List.map (fun v ->
                   add (add (Stdlib.Int.succ 0) (rexec_c p' (v :: sv)))
                     (length (rexec p' (v :: sv))))
                   (elems l0)))
@@ -27515,7 +27596,7 @@ let rec lbound ct sz kz cols0 a l0 k0 mCc n0 g = function
   (match l1 with
    | LPos (r, ps) ->
      (match lbound ct sz kz cols0 a l0 k0 mCc n0
-              (app (pshapes cols0 r 0 ps) g) ls' with
+              (List.append (pshapes cols0 r 0 ps) g) ls' with
       | Some p ->
         let (cb, sb) = p in
         if keyed kz g r ps
@@ -27605,7 +27686,8 @@ let rec lgamma cols0 n0 g = function
 | [] -> Some g
 | l0 :: ls' ->
   (match l0 with
-   | LPos (r, ps) -> lgamma cols0 n0 (app (pshapes cols0 r 0 ps) g) ls'
+   | LPos (r, ps) ->
+     lgamma cols0 n0 (List.append (pshapes cols0 r 0 ps) g) ls'
    | LNeg (_, _) -> lgamma cols0 n0 g ls'
    | LBind (x, e) ->
      (match ebound n0 g e with
@@ -27658,14 +27740,14 @@ let rec kall_c fuel ls =
         | [] -> 0
         | _ :: _ ->
           ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-             (fun _ -> add (length (concat ls)) (length ls))
+             (fun _ -> add (length (List.concat ls)) (length ls))
              (fun f -> add (kpairs_c ls) (kall_c f (kpairs ls)))
              fuel)))
 
 (** val ksort_c : (value list * value) list -> int **)
 
 let ksort_c l0 =
-  add (length l0) (kall_c (length l0) (map (fun x -> x :: []) l0))
+  add (length l0) (kall_c (length l0) (List.map (fun x -> x :: []) l0))
 
 (** val runs_c : (value list * value) list -> int **)
 
@@ -27719,19 +27801,19 @@ let apply_agg_c ps = match ps with
   add
     (add (Stdlib.Int.succ 0)
       (list_sum
-        (map (fun p0 -> add (Stdlib.Int.succ 0) (vals_c (fst p0) k0)) ps)))
+        (List.map (fun p0 -> add (Stdlib.Int.succ 0) (vals_c (fst p0) k0)) ps)))
     (if forallb (fun p0 -> vals_eqb (fst p0) k0) ps
      then add
             (add
               (add
                 (add (length k0)
                   (mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (length ps)))
-                (canon_c (map snd ps)))
-              (length (canon (map snd ps))))
+                (canon_c (List.map snd ps)))
+              (length (canon (List.map snd ps))))
             (Stdlib.Int.succ (Stdlib.Int.succ 0))
      else add (add (ksort_c ps) (runs_c (ksort ps)))
             (list_sum
-              (map (fun kvs ->
+              (List.map (fun kvs ->
                 add
                   (add
                     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -27882,7 +27964,7 @@ let rec pmaxn = function
 
 let mem_c r l0 =
   add (Stdlib.Int.succ 0)
-    (list_sum (map (fun y -> add (Stdlib.Int.succ 0) (scmp_c r y)) l0))
+    (list_sum (List.map (fun y -> add (Stdlib.Int.succ 0) (scmp_c r y)) l0))
 
 (** val bv_c : env -> pat -> int **)
 
@@ -27934,7 +28016,7 @@ let rec ebix_c rels srels ix d ls e =
      | LPos (r, ps) ->
        add (add (Stdlib.Int.succ 0) (cands_c0 rels srels ix e r ps))
          (list_sum
-           (map (fun f ->
+           (List.map (fun f ->
              add
                (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (scmp_c (fst f) r))
                (if (fun (a : string) b -> a == b || String.equal a b) 
@@ -27951,7 +28033,7 @@ let rec ebix_c rels srels ix d ls e =
        add
          (add (add (Stdlib.Int.succ 0) (cands_c0 rels srels ix e r ps))
            (list_sum
-             (map (fun f ->
+             (List.map (fun f ->
                add
                  (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
                    (scmp_c (fst f) r))
@@ -27979,7 +28061,7 @@ let rec ebix_c rels srels ix d ls e =
           | Some l1 ->
             add (add (Stdlib.Int.succ 0) (length (elems l1)))
               (list_sum
-                (map (fun v ->
+                (List.map (fun v ->
                   add
                     (add (Stdlib.Int.succ 0)
                       (ebix_c rels srels ix d ls' ((x, v) :: e)))
@@ -28051,7 +28133,7 @@ let rec ibound ct sz kz cols0 a l0 k0 mCc n0 nL r g = function
   (match l1 with
    | LPos (r0, ps) ->
      (match ibound ct sz kz cols0 a l0 k0 mCc n0 nL r
-              (app (pshapes cols0 r0 0 ps) g) ls' with
+              (List.append (pshapes cols0 r0 0 ps) g) ls' with
       | Some p ->
         let (cb, sb) = p in
         if keyed kz g r0 ps
@@ -28123,7 +28205,7 @@ let rec ibound ct sz kz cols0 a l0 k0 mCc n0 nL r g = function
 
 let ceval_list_c sv es =
   add (Stdlib.Int.succ 0)
-    (list_sum (map (fun e -> add (Stdlib.Int.succ 0) (ccost sv e)) es))
+    (list_sum (List.map (fun e -> add (Stdlib.Int.succ 0) (ccost sv e)) es))
 
 (** val heads_out_c : prule -> value list list -> int **)
 
@@ -28133,14 +28215,14 @@ let heads_out_c pr sl =
     add
       (add (Stdlib.Int.succ 0)
         (list_sum
-          (map (fun sv ->
+          (List.map (fun sv ->
             add
               (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
                 (ceval_list_c sv pr.pr_args))
               (ccost sv ce))
             sl)))
       (apply_agg_c
-        (flat_map (fun sv ->
+        (List.concat_map (fun sv ->
           match ceval_list sv pr.pr_args with
           | Some k0 ->
             (match ceval sv ce with
@@ -28150,7 +28232,7 @@ let heads_out_c pr sl =
   | None ->
     add (Stdlib.Int.succ 0)
       (list_sum
-        (map (fun sv ->
+        (List.map (fun sv ->
           add (Stdlib.Int.succ (Stdlib.Int.succ 0))
             (ceval_list_c sv pr.pr_args))
           sl))
@@ -28160,7 +28242,7 @@ let heads_out_c pr sl =
 let resolve_c m p =
   add (Stdlib.Int.succ 0)
     (list_sum
-      (map (fun st ->
+      (List.map (fun st ->
         add (Stdlib.Int.succ 0)
           (match st with
            | PScan (r, _, _) -> find_c (VStr r) m
@@ -28176,7 +28258,7 @@ let plan_out_c m pr =
     let (x, _) = p in
     add (add (rm_get_c m (VStr x)) (Stdlib.Int.succ 0))
       (list_sum
-        (map (fun f ->
+        (List.map (fun f ->
           add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (length (snd f)))
           (rm_get m (VStr x))))
   | None ->
@@ -28216,7 +28298,7 @@ let rec ebounds n0 g = function
 let rule_K r =
   add
     (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (lvars r.body))
-      (list_sum (map bdepth r.head_args)))
+      (list_sum (List.map bdepth r.head_args)))
     (match r.ragg with
      | Some e -> bdepth e
      | None -> 0)
@@ -28310,12 +28392,12 @@ let rbound ct sz kz cols0 dm a l0 mCc n0 lg r =
             | Some hs ->
               let argc =
                 sumb
-                  (map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)), (BMul ((BC
-                    k0), (snd p0))))) hs)
+                  (List.map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)), (BMul
+                    ((BC k0), (snd p0))))) hs)
               in
               let argz = BAdd ((BC (Stdlib.Int.succ 0)),
                 (sumb
-                  (map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)),
+                  (List.map (fun p0 -> BAdd ((BC (Stdlib.Int.succ 0)),
                     (flat (fst p0)))) hs)))
               in
               let res0 = BC
@@ -28332,7 +28414,7 @@ let rbound ct sz kz cols0 dm a l0 mCc n0 lg r =
                     let (se, ce) = p0 in
                     let kzb = BAdd ((BC (Stdlib.Int.succ 0)),
                       (sumb
-                        (map (fun p1 -> BAdd ((BC (Stdlib.Int.succ 0)),
+                        (List.map (fun p1 -> BAdd ((BC (Stdlib.Int.succ 0)),
                           (flat (fst p1)))) hs)))
                     in
                     let vz = flat se in
@@ -28482,13 +28564,14 @@ let stratum_c sp prs m =
           (rm_index_cols_c sp.sp_cix (rm_index sp.sp_ix m)))
         (Stdlib.Int.succ 0))
       (list_sum
-        (map (fun pr -> add (plan_out_c m1 pr) (length (plan_out m1 pr))) prs)))
-    (rm_add_c (flat_map (plan_out m1) prs) m1)
+        (List.map (fun pr ->
+          add (plan_out_c m1 pr) (length (plan_out m1 pr))) prs)))
+    (rm_add_c (List.concat_map (plan_out m1) prs) m1)
 
 (** val rule_KI : rule -> int **)
 
 let rule_KI r =
-  add (add (lvars r.body) (list_sum (map bdepth r.head_args)))
+  add (add (lvars r.body) (list_sum (List.map bdepth r.head_args)))
     (match r.ragg with
      | Some e -> bdepth e
      | None -> 0)
@@ -28497,7 +28580,9 @@ let rule_KI r =
 
 let rule_NL r =
   Nat.max (lmaxn r.body)
-    (Nat.max (fold_right Nat.max 0 (map emaxn r.head_args))
+    (Nat.max
+      ((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+        Nat.max 0 (List.map emaxn r.head_args))
       (match r.ragg with
        | Some e -> emaxn e
        | None -> 0))
@@ -28515,8 +28600,8 @@ let isols ct sz kz cols0 a l0 mCc n0 r =
 (** val keep_holds_c : rmap -> fact -> (string list * literal list) -> int **)
 
 let keep_holds_c m f k0 =
-  add (mp_c [] (map (fun x -> PVar x) (fst k0)) (snd f))
-    (match match_pats [] (map (fun x -> PVar x) (fst k0)) (snd f) with
+  add (mp_c [] (List.map (fun x -> PVar x) (fst k0)) (snd f))
+    (match match_pats [] (List.map (fun x -> PVar x) (fst k0)) (snd f) with
      | Some e ->
        add (Stdlib.Int.succ 0)
          (ebix_c (ix_rels (fst k0) (snd k0)) (body_rels (snd k0)) { ix_map =
@@ -28528,7 +28613,8 @@ let keep_holds_c m f k0 =
 let lost_c m keeps f =
   add (Stdlib.Int.succ 0)
     (list_sum
-      (map (fun k0 -> add (Stdlib.Int.succ 0) (keep_holds_c m f k0)) keeps))
+      (List.map (fun k0 -> add (Stdlib.Int.succ 0) (keep_holds_c m f k0))
+        keeps))
 
 (** val in_rmap_c : rmap -> fact -> int **)
 
@@ -28537,7 +28623,7 @@ let in_rmap_c m f =
     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
       (rm_first_c m (first_key f)))
     (list_sum
-      (map (fun g -> add (Stdlib.Int.succ 0) (fcmp_c f g))
+      (List.map (fun g -> add (Stdlib.Int.succ 0) (fcmp_c f g))
         (rm_first m (first_key f))))
 
 (** val outs_c : rmap -> rule list -> int **)
@@ -28545,7 +28631,7 @@ let in_rmap_c m f =
 let outs_c m rs =
   add (Stdlib.Int.succ 0)
     (list_sum
-      (map (fun r ->
+      (List.map (fun r ->
         add (plan_out_c m (compile_rule r)) (length (flat_out m r))) rs))
 
 (** val lost : rmap -> nplan -> fact -> bool **)
@@ -28556,28 +28642,29 @@ let lost m np f =
 (** val rel_delta_c0 : rmap -> nplan -> int **)
 
 let rel_delta_c0 m np =
-  let outs = flat_map (flat_out m) np.np_gens in
+  let outs = List.concat_map (flat_out m) np.np_gens in
   let gen0 = norm outs in
   add
     (add (add (add (outs_c m np.np_gens) (norm_c outs)) (Stdlib.Int.succ 0))
       (list_sum
-        (map (fun f ->
+        (List.map (fun f ->
           add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (in_rmap_c m f)) gen0)))
     (match np.np_mode with
      | KAll -> Stdlib.Int.succ 0
      | KAnti cs ->
-       let outs' = flat_map (flat_out m) cs in
+       let outs' = List.concat_map (flat_out m) cs in
        add
          (add (add (add (outs_c m cs) (norm_c outs')) (Stdlib.Int.succ 0))
-           (list_sum (map (lost_c m np.np_keeps) (norm outs'))))
-         (fresh_c (filter (lost m np) (norm outs')) gen0)
+           (list_sum (List.map (lost_c m np.np_keeps) (norm outs'))))
+         (fresh_c (List.filter (lost m np) (norm outs')) gen0)
      | KScan ->
        add
          (add
            (add (add (rfacts_c m np.np_rel) (norm_c (rfacts m np.np_rel)))
              (Stdlib.Int.succ 0))
-           (list_sum (map (lost_c m np.np_keeps) (norm (rfacts m np.np_rel)))))
-         (fresh_c (filter (lost m np) (norm (rfacts m np.np_rel))) gen0))
+           (list_sum
+             (List.map (lost_c m np.np_keeps) (norm (rfacts m np.np_rel)))))
+         (fresh_c (List.filter (lost m np) (norm (rfacts m np.np_rel))) gen0))
 
 (** val next_one_c0 :
     rmap -> (((rmap * db) * db) * rel list) -> nplan -> int **)
@@ -28612,7 +28699,7 @@ let skip_c p chp mf np =
      | KScan ->
        add (add (mem_c np.np_rel chp) (Stdlib.Int.succ 0))
          (list_sum
-           (map (fun y ->
+           (List.map (fun y ->
              add
                (add
                  (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
@@ -28646,11 +28733,12 @@ let next_step_q_c qc q m nps acc =
     list) -> bexp option **)
 
 let kbound ct sz kz cols0 a l0 mCc n0 z0 k0 =
-  let nL = Nat.max (pmaxn (map (fun x -> PVar x) (fst k0))) (lmaxn (snd k0))
+  let nL =
+    Nat.max (pmaxn (List.map (fun x -> PVar x) (fst k0))) (lmaxn (snd k0))
   in
   (match ibound ct sz kz cols0 a l0 (add (length (fst k0)) (lvars (snd k0)))
-           mCc n0 nL (length (snd k0)) (map (fun y -> (y, (SL z0))) (fst k0))
-           (snd k0) with
+           mCc n0 nL (length (snd k0))
+           (List.map (fun y -> (y, (SL z0))) (fst k0)) (snd k0) with
    | Some p ->
      let (cb, _) = p in
      Some (BAdd ((BC
@@ -28694,17 +28782,19 @@ let rec gbounds ct sz kz cols0 dm a l0 mCc n0 lg = function
 (** val gcost : ((bexp * bexp) * bexp) list -> bexp **)
 
 let gcost bs =
-  sumb (map (fun t0 -> let (y, _) = t0 in let (c, k0) = y in BAdd (c, k0)) bs)
+  sumb
+    (List.map (fun t0 -> let (y, _) = t0 in let (c, k0) = y in BAdd (c, k0))
+      bs)
 
 (** val gcnt : ((bexp * bexp) * bexp) list -> bexp **)
 
 let gcnt bs =
-  sumb (map (fun t0 -> let (y, _) = t0 in let (_, k0) = y in k0) bs)
+  sumb (List.map (fun t0 -> let (y, _) = t0 in let (_, k0) = y in k0) bs)
 
 (** val gsz : ((bexp * bexp) * bexp) list -> bexp **)
 
 let gsz bs =
-  maxb (map (fun t0 -> let (_, z0) = t0 in z0) bs)
+  maxb (List.map (fun t0 -> let (_, z0) = t0 in z0) bs)
 
 (** val fXb : (rel -> bexp) -> int -> rel -> bexp -> bexp **)
 
@@ -28800,7 +28890,8 @@ let dbound ct sz kz cols0 dm a l0 mCc n0 lg np =
 
 let dirty_c d rs =
   add (Stdlib.Int.succ 0)
-    (list_sum (map (fun x -> add (Stdlib.Int.succ 0) (smem_c (VStr x) d)) rs))
+    (list_sum
+      (List.map (fun x -> add (Stdlib.Int.succ 0) (smem_c (VStr x) d)) rs))
 
 (** val dirty_in_c : rset option -> rel list -> int **)
 
@@ -28814,7 +28905,7 @@ let dirty_in_c dirty0 rs =
 let ch_c m m1 hs =
   add (Stdlib.Int.succ 0)
     (list_sum
-      (map (fun r ->
+      (List.map (fun r ->
         add
           (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (rfacts_c m r))
             (rfacts_c m1 r))
@@ -28830,7 +28921,8 @@ let rs_add_all_c l0 d =
 (** val chs : rmap -> rmap -> splan -> rel list **)
 
 let chs m m1 sp =
-  filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r))) sp.sp_heads
+  List.filter (fun r -> negb (facts_eqb (rfacts m r) (rfacts m1 r)))
+    sp.sp_heads
 
 (** val run_strata_cp_c :
     int -> (splan * prule list) list -> rset option -> rmap -> int **)
@@ -28948,7 +29040,7 @@ let rec run_strata_ivm_r_c fuel rd i sps dS d p m =
 (** val rdn : (splan * prule list) list -> int **)
 
 let rdn sps =
-  list_sum (map (fun p -> length (fst p).sp_reads) sps)
+  list_sum (List.map (fun p -> length (fst p).sp_reads) sps)
 
 (** val sM : int -> value list -> int **)
 
@@ -28992,14 +29084,14 @@ let rec uniq_c = function
 (** val fact_rels_c : db -> int **)
 
 let fact_rels_c fs =
-  add (length fs) (uniq_c (map fst fs))
+  add (length fs) (uniq_c (List.map fst fs))
 
 (** val db_okb_c : reldecl list -> db -> int **)
 
 let db_okb_c d d0 =
   add (Stdlib.Int.succ 0)
     (list_sum
-      (map (fun f ->
+      (List.map (fun f ->
         add
           (add (Stdlib.Int.succ (Stdlib.Int.succ 0))
             (mul (length d)
@@ -29014,7 +29106,7 @@ let itick_cc cp ps inputs =
   add
     (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (fact_rels_c inputs))
       (list_sum
-        (map (fun r ->
+        (List.map (fun r ->
           add (Stdlib.Int.succ (Stdlib.Int.succ 0))
             (smem_c (VStr r) cp.cp_hset))
           (fact_rels inputs))))
@@ -29023,7 +29115,7 @@ let itick_cc cp ps inputs =
      | None ->
        add (Stdlib.Int.succ 0)
          (list_sum
-           (map (fun r ->
+           (List.map (fun r ->
              add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (rfacts_c ps.ps_map r))
              cp.cp_ip.ip_hs)))
 
@@ -29035,7 +29127,7 @@ let junk_c pl ps =
   | None ->
     add (all_c ps.ps_map)
       (list_sum
-        (map (fun r ->
+        (List.map (fun r ->
           add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (mem_c r pl.ip_nh))
             (rfacts_c ps.ps_map r))
           (RMap.fold (fun k0 _ acc ->
@@ -29049,7 +29141,7 @@ let itick_ok_c0 pl ps inputs =
   add
     (add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (fact_rels_c inputs))
       (list_sum
-        (map (fun r ->
+        (List.map (fun r ->
           add (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (mem_c r pl.ip_hs))
             (mem_c r pl.ip_nh))
           (fact_rels inputs))))
@@ -29058,7 +29150,7 @@ let itick_ok_c0 pl ps inputs =
      | None ->
        add (Stdlib.Int.succ 0)
          (list_sum
-           (map (fun r ->
+           (List.map (fun r ->
              add (Stdlib.Int.succ (Stdlib.Int.succ 0)) (rfacts_c ps.ps_map r))
              pl.ip_hs)))
 
@@ -29088,23 +29180,25 @@ let after_c cp po ps inputs mf =
                (add
                  (add
                    (add
-                     (add (add (length junk) (rm_clear_c (app junk irs) m2))
+                     (add
+                       (add (length junk)
+                         (rm_clear_c (List.append junk irs) m2))
                        (length junk))
                      (length ch0))
                    (Stdlib.Int.succ (Stdlib.Int.succ 0)))
                  (norm_c ad))
                (add (Stdlib.Int.succ 0)
                  (list_sum
-                   (map (fun r ->
+                   (List.map (fun r ->
                      add (rfacts_c ps.ps_map r) (length (rfacts ps.ps_map r)))
                      junk))))
-             (length (flat_map (rfacts ps.ps_map) junk)))
-           (norm_c (app (flat_map (rfacts ps.ps_map) junk) rm)))
+             (length (List.concat_map (rfacts ps.ps_map) junk)))
+           (norm_c (List.append (List.concat_map (rfacts ps.ps_map) junk) rm)))
          (add (Stdlib.Int.succ 0)
            (list_sum
-             (map (fun r -> add (rfacts_c mf r) (length (rfacts mf r)))
+             (List.map (fun r -> add (rfacts_c mf r) (length (rfacts mf r)))
                pl.ip_outs))))
-       (norm_c (flat_map (rfacts mf) pl.ip_outs)))
+       (norm_c (List.concat_map (rfacts mf) pl.ip_outs)))
 
 (** val citick_go_ivm_c :
     cplan -> rmap option -> int -> pstate -> db -> int **)
@@ -29119,31 +29213,39 @@ let citick_go_ivm_c cp po fuel ps inputs =
         (add (add (fact_rels_c inputs) (junk_c pl ps))
           (rm_add_c inputs ps.ps_map))
         (match ps.ps_dirty with
-         | Some ch0 -> add (length irs) (rs_of_c (app irs ch0))
+         | Some ch0 -> add (length irs) (rs_of_c (List.append irs ch0))
          | None -> Stdlib.Int.succ 0))
       (match po with
        | Some p ->
-         (match option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty with
+         (match option_map (fun ch0 -> rs_of (List.append irs ch0))
+                  ps.ps_dirty with
           | Some d ->
             add (ds_of_c cp.cp_rd d)
               (run_strata_ivm_r_c fuel cp.cp_rd 0 cp.cp_strata
                 (ds_of cp.cp_rd d) d p m)
           | None ->
             run_strata_cp_c fuel cp.cp_strata
-              (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty) m)
+              (option_map (fun ch0 -> rs_of (List.append irs ch0))
+                ps.ps_dirty)
+              m)
        | None ->
          run_strata_cp_c fuel cp.cp_strata
-           (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty) m))
+           (option_map (fun ch0 -> rs_of (List.append irs ch0)) ps.ps_dirty) m))
     (match match po with
            | Some p ->
-             (match option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty with
+             (match option_map (fun ch0 -> rs_of (List.append irs ch0))
+                      ps.ps_dirty with
               | Some d -> run_strata_ivm fuel cp.cp_strata d p m []
               | None ->
                 run_strata_cp fuel cp.cp_strata
-                  (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty) m)
+                  (option_map (fun ch0 -> rs_of (List.append irs ch0))
+                    ps.ps_dirty)
+                  m)
            | None ->
              run_strata_cp fuel cp.cp_strata
-               (option_map (fun ch0 -> rs_of (app irs ch0)) ps.ps_dirty) m with
+               (option_map (fun ch0 -> rs_of (List.append irs ch0))
+                 ps.ps_dirty)
+               m with
      | Some mf -> after_c cp po ps inputs mf
      | None -> 0)
 
@@ -29356,7 +29458,7 @@ let cixB ct sz l0 mCc rc =
 let sKBb ct sz l0 mCc dLb np =
   BAdd ((BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))),
     (BMul (dLb, (BC (add (Stdlib.Int.succ (Stdlib.Int.succ 0)) l0)))))),
-    (sumb (map (rdB ct sz l0 mCc) (np_reads np))))
+    (sumb (List.map (rdB ct sz l0 mCc) (np_reads np))))
 
 (** val nbcB :
     (rel -> bexp) -> int -> (nplan -> ((bexp * bexp) * bexp) * bexp) -> nplan
@@ -29399,8 +29501,8 @@ let nfB nb np =
 
 let afterB ct sz l0 mCc kS nb lGb dLb nIb fDb fOb pl =
   let nps = pl.ip_next in
-  let nA = sumb (map (naB nb) nps) in
-  let nR = sumb (map (nrB nb) nps) in
+  let nA = sumb (List.map (naB nb) nps) in
+  let nR = sumb (List.map (nrB nb) nps) in
   let k0 = BC (length kS) in
   let sixD = BMul ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -29411,11 +29513,11 @@ let afterB ct sz l0 mCc kS nb lGb dLb nIb fDb fOb pl =
     0))))))), (BAdd (fOb, (BC (Stdlib.Int.succ 0)))))), lGb)
   in
   sumb ((BAdd ((BC (Stdlib.Int.succ 0)),
-    (sumb (map (ixB ct sz l0 mCc) pl.ip_nix)))) :: ((BAdd ((BC
+    (sumb (List.map (ixB ct sz l0 mCc) pl.ip_nix)))) :: ((BAdd ((BC
     (Stdlib.Int.succ 0)),
     (sumb
-      (map (fun np -> BAdd ((sKBb ct sz l0 mCc dLb np), (nbcB ct mCc nb np)))
-        nps)))) :: (k0 :: ((BAdd
+      (List.map (fun np -> BAdd ((sKBb ct sz l0 mCc dLb np),
+        (nbcB ct mCc nb np))) nps)))) :: (k0 :: ((BAdd
     ((BC (Stdlib.Int.succ 0)), (BMul ((BAdd (k0, nIb)), (BC
     (add mCc (Stdlib.Int.succ 0))))))) :: (k0 :: ((BC (length nps)) :: ((BC
     (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((BMul (sixD, (BAdd (nA, (BC
@@ -29423,9 +29525,9 @@ let afterB ct sz l0 mCc kS nb lGb dLb nIb fDb fOb pl =
     (BAdd (nR, (BC (Stdlib.Int.succ 0)))))) :: ((BAdd ((BC (Stdlib.Int.succ
     0)),
     (sumb
-      (map (fun r -> BAdd ((BC (add mCc (Stdlib.Int.succ 0))), (ct r)))
+      (List.map (fun r -> BAdd ((BC (add mCc (Stdlib.Int.succ 0))), (ct r)))
         pl.ip_outs)))) :: ((BMul
-    (sixO, (BAdd ((sumb (map ct pl.ip_outs)), (BC (Stdlib.Int.succ
+    (sixO, (BAdd ((sumb (List.map ct pl.ip_outs)), (BC (Stdlib.Int.succ
     0)))))) :: []))))))))))))
 
 (** val stepB :
@@ -29439,7 +29541,7 @@ let stepB ct sz l0 mCc kS sp scb =
     (BMul ((BC (length sp.sp_heads)), (BC
     (add mCc (Stdlib.Int.succ 0))))))) :: (scb :: ((BAdd ((BC
     (Stdlib.Int.succ 0)),
-    (sumb (map (rdB ct sz l0 mCc) sp.sp_heads)))) :: ((BAdd ((BC
+    (sumb (List.map (rdB ct sz l0 mCc) sp.sp_heads)))) :: ((BAdd ((BC
     (Stdlib.Int.succ 0)), (BMul ((BC (length sp.sp_heads)),
     sMb)))) :: [])))))))
 
@@ -29489,7 +29591,7 @@ let goB ct sz l0 mCc kS nb lGb dLb nIb fIb fDb fOb pl sps scbs =
     (add (Stdlib.Int.succ 0) (sM l0 kS))))))) :: ((BAdd ((BC
     (dsof_b l0 kS (length sps) (rdn sps))), (BAdd ((BC (Stdlib.Int.succ 0)),
     (sumb
-      (map (fun p ->
+      (List.map (fun p ->
         stepRB ct sz l0 mCc kS (length sps) (rdn sps) (fst (fst p)) (snd p))
         (combine sps scbs))))))) :: ((afterB ct sz l0 mCc kS nb lGb dLb nIb
                                        fDb fOb pl) :: []))))))
@@ -29501,8 +29603,8 @@ let goB ct sz l0 mCc kS nb lGb dLb nIb fIb fDb fOb pl sps scbs =
     bexp list -> bexp **)
 
 let istB ct sz l0 mCc kS nb lGb dLb nIb nSb fIb fDb fOb d pl sps scbs =
-  let nA = sumb (map (naB nb) pl.ip_next) in
-  let nR = sumb (map (nrB nb) pl.ip_next) in
+  let nA = sumb (List.map (naB nb) pl.ip_next) in
+  let nR = sumb (List.map (nrB nb) pl.ip_next) in
   let dmI = BAdd ((BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BMul
     ((BC (length d)), (BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))),
     fIb)))))), fIb)
@@ -29572,7 +29674,7 @@ let rzB rb r =
 (** val nfS : (rule -> (bexp * bexp) * bexp) -> splan -> bexp **)
 
 let nfS rb sp =
-  sumb (map (rkB rb) sp.sp_rules)
+  sumb (List.map (rkB rb) sp.sp_rules)
 
 (** val stratB :
     (rel -> bexp) -> (rel -> bexp) -> int -> int -> (rule ->
@@ -29581,12 +29683,13 @@ let nfS rb sp =
 let stratB ct sz l0 mCc rb lg sp =
   let rs = sp.sp_rules in
   let nF = nfS rb sp in
-  let fO = fSb l0 (maxb (map (rzB rb) rs)) in
+  let fO = fSb l0 (maxb (List.map (rzB rb) rs)) in
   sumb ((BC (Stdlib.Int.succ
-    0)) :: ((sumb (map (ixB ct sz l0 mCc) sp.sp_ix)) :: ((BAdd ((BC
+    0)) :: ((sumb (List.map (ixB ct sz l0 mCc) sp.sp_ix)) :: ((BAdd ((BC
     (Stdlib.Int.succ 0)),
-    (sumb (map (cixB ct sz l0 mCc) sp.sp_cix)))) :: ((BC (Stdlib.Int.succ
-    0)) :: ((sumb (map (fun r -> BAdd ((rcB rb r), (rkB rb r))) rs)) :: (
+    (sumb (List.map (cixB ct sz l0 mCc) sp.sp_cix)))) :: ((BC
+    (Stdlib.Int.succ
+    0)) :: ((sumb (List.map (fun r -> BAdd ((rcB rb r), (rkB rb r))) rs)) :: (
     (sumb ((BMul ((BMul ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0))))))), (BAdd (fO, (BC (Stdlib.Int.succ 0)))))), lg)), (BAdd (nF, (BC
@@ -29662,17 +29765,18 @@ let an_D cp =
 (** val an_R : cplan -> rel list **)
 
 let an_R cp =
-  map (fun r -> r.rname) (an_D cp)
+  List.map (fun r -> r.rname) (an_D cp)
 
 (** val an_KS : cplan -> value list **)
 
 let an_KS cp =
-  map (fun x -> VStr x) (an_R cp)
+  List.map (fun x -> VStr x) (an_R cp)
 
 (** val an_L : cplan -> int **)
 
 let an_L cp =
-  fold_right Nat.max 0 (map vsize (an_KS cp))
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) Nat.max
+    0 (List.map vsize (an_KS cp))
 
 (** val an_MC : cplan -> int **)
 
@@ -29682,21 +29786,25 @@ let an_MC cp =
 (** val an_srules : cplan -> rule list **)
 
 let an_srules cp =
-  flat_map (fun p -> (fst p).sp_rules) cp.cp_strata
+  List.concat_map (fun p -> (fst p).sp_rules) cp.cp_strata
 
 (** val an_nrules : cplan -> rule list **)
 
 let an_nrules cp =
-  flat_map (fun np -> app np.np_gens (cands0 np)) (an_pl cp).ip_next
+  List.concat_map (fun np -> List.append np.np_gens (cands0 np))
+    (an_pl cp).ip_next
 
 (** val an_A : cplan -> int **)
 
 let an_A cp =
   Stdlib.Int.succ
-    (Nat.max (fold_right Nat.max 0 (map (fun d -> length d.rcols) (an_D cp)))
-      (fold_right Nat.max 0
-        (map (fun r -> length r.head_args)
-          (app (an_srules cp) (an_nrules cp)))))
+    (Nat.max
+      ((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+        Nat.max 0 (List.map (fun d -> length d.rcols) (an_D cp)))
+      ((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+        Nat.max 0
+        (List.map (fun r -> length r.head_args)
+          (List.append (an_srules cp) (an_nrules cp)))))
 
 (** val an_ct : cplan -> rel -> bexp **)
 
@@ -29753,14 +29861,14 @@ let col_lim cp lims r k0 =
 (** val an_ukz : (rel * int list) list -> rel -> int list list **)
 
 let an_ukz keys0 r =
-  map snd
-    (filter (fun k0 ->
+  List.map snd
+    (List.filter (fun k0 ->
       (fun (a : string) b -> a == b || String.equal a b) (fst k0) r) keys0)
 
 (** val agg_key : cplan -> rel -> int list list **)
 
 let agg_key cp h =
-  match filter (fun r ->
+  match List.filter (fun r ->
           (fun (a : string) b -> a == b || String.equal a b) r.head h)
           (an_srules cp) with
   | [] -> []
@@ -29797,7 +29905,7 @@ let ar1_key cp r =
 (** val an_kz : cplan -> (rel * int list) list -> rel -> int list list **)
 
 let an_kz cp keys0 r =
-  app (an_ukz keys0 r) (app (agg_key cp r) (ar1_key cp r))
+  List.append (an_ukz keys0 r) (List.append (agg_key cp r) (ar1_key cp r))
 
 (** val unit_col : cplan -> rel -> int -> bool **)
 
@@ -29837,7 +29945,7 @@ let arity cp r =
 let rowb cp lims r =
   BAdd ((BC (Stdlib.Int.succ 0)),
     (sumb
-      (map (fun k0 -> BAdd ((BC (Stdlib.Int.succ 0)),
+      (List.map (fun k0 -> BAdd ((BC (Stdlib.Int.succ 0)),
         (flat (an_cs0 cp lims r k0)))) (seq 0 (arity cp r)))))
 
 (** val an_rz0 : cplan -> ((rel * int) * int) list -> rel -> bexp **)
@@ -29863,8 +29971,8 @@ let rcolz cp keys0 c r k0 =
 
 let hcol cp keys0 c sp h k0 =
   joinl (SL (an_sz cp h))
-    (map (fun r -> rcolz cp keys0 c r k0)
-      (filter (fun r ->
+    (List.map (fun r -> rcolz cp keys0 c r k0)
+      (List.filter (fun r ->
         (fun (a : string) b -> a == b || String.equal a b) r.head h)
         sp.sp_rules))
 
@@ -29886,9 +29994,9 @@ let rec tab_upto cp keys0 lims t0 = function
 | [] -> t0
 | sp :: sps' ->
   tab_upto cp keys0 lims
-    (app
-      (map (fun h -> (h,
-        (map (fun k0 -> hcol cp keys0 (tcol cp lims t0) sp h k0)
+    (List.append
+      (List.map (fun h -> (h,
+        (List.map (fun k0 -> hcol cp keys0 (tcol cp lims t0) sp h k0)
           (seq 0 (an_A cp)))))
         sp.sp_heads)
       t0)
@@ -29899,7 +30007,7 @@ let rec tab_upto cp keys0 lims t0 = function
     (rel * shape list) list **)
 
 let an_tab cp keys0 lims =
-  tab_upto cp keys0 lims [] (map fst cp.cp_strata)
+  tab_upto cp keys0 lims [] (List.map fst cp.cp_strata)
 
 (** val an_cs :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
@@ -29929,8 +30037,8 @@ let rdomb cp keys0 lims d r k0 =
 
 let hdom cp keys0 lims d sp h k0 =
   sumb
-    (map (fun r -> rdomb cp keys0 lims d r k0)
-      (filter (fun r ->
+    (List.map (fun r -> rdomb cp keys0 lims d r k0)
+      (List.filter (fun r ->
         (fun (a : string) b -> a == b || String.equal a b) r.head h)
         sp.sp_rules))
 
@@ -29950,9 +30058,9 @@ let rec dtab_upto cp keys0 lims t0 = function
 | [] -> t0
 | sp :: sps' ->
   dtab_upto cp keys0 lims
-    (app
-      (map (fun h -> (h,
-        (map (fun k0 -> hdom cp keys0 lims (tdom cp t0) sp h k0)
+    (List.append
+      (List.map (fun h -> (h,
+        (List.map (fun k0 -> hdom cp keys0 lims (tdom cp t0) sp h k0)
           (seq 0 (an_A cp)))))
         sp.sp_heads)
       t0)
@@ -29963,7 +30071,7 @@ let rec dtab_upto cp keys0 lims t0 = function
     -> bexp **)
 
 let an_dm cp keys0 lims r k0 =
-  tdom cp (dtab_upto cp keys0 lims [] (map fst cp.cp_strata)) r k0
+  tdom cp (dtab_upto cp keys0 lims [] (List.map fst cp.cp_strata)) r k0
 
 (** val an_rbl :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp ->
@@ -30000,7 +30108,7 @@ let an_slb cp j =
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp list **)
 
 let an_scbs cp keys0 lims =
-  map (fun j ->
+  List.map (fun j ->
     match nth_error cp.cp_strata j with
     | Some p ->
       stratB (an_ct cp) (an_sz cp) (an_L cp) (an_MC cp)
@@ -30026,19 +30134,19 @@ let an_FI cp =
 (** val an_RZ : cplan -> ((rel * int) * int) list -> bexp **)
 
 let an_RZ cp lims =
-  maxb (map (an_rz0 cp lims) (an_pl cp).ip_nh)
+  maxb (List.map (an_rz0 cp lims) (an_pl cp).ip_nh)
 
 (** val an_FD :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp **)
 
 let an_FD cp keys0 lims =
   BMax ((fSb (an_L cp) (an_RZ cp lims)),
-    (maxb (map (nfB (an_nb cp keys0 lims)) (an_pl cp).ip_next)))
+    (maxb (List.map (nfB (an_nb cp keys0 lims)) (an_pl cp).ip_next)))
 
 (** val an_FO : cplan -> bexp **)
 
 let an_FO cp =
-  maxb (map (fRb (an_sz cp) (an_L cp)) (an_pl cp).ip_outs)
+  maxb (List.map (fRb (an_sz cp) (an_L cp)) (an_pl cp).ip_outs)
 
 (** val an_DL : cplan -> bexp **)
 
@@ -30070,41 +30178,34 @@ let gcntb cp keys0 lims rs =
 
 let an_TB cp keys0 lims =
   sumb
-    (an_NI :: ((sumb (map (naB (an_nb cp keys0 lims)) (an_pl cp).ip_next)) :: (
-    (sumb (map (nrB (an_nb cp keys0 lims)) (an_pl cp).ip_next)) :: ((sumb
-                                                                    (map
-                                                                    (an_ct cp)
-                                                                    (an_pl cp).ip_outs)) :: (
+    (an_NI :: ((sumb
+                 (List.map (naB (an_nb cp keys0 lims)) (an_pl cp).ip_next)) :: (
+    (sumb (List.map (nrB (an_nb cp keys0 lims)) (an_pl cp).ip_next)) :: (
+    (sumb (List.map (an_ct cp) (an_pl cp).ip_outs)) :: ((sumb
+                                                          (List.map
+                                                            (rsols (an_ct cp)
+                                                              (an_sz cp)
+                                                              (an_kz cp keys0)
+                                                              (an_cs cp keys0
+                                                                lims)
+                                                              (an_A cp)
+                                                              (an_L cp)
+                                                              (an_MC cp)
+                                                              (an_n cp))
+                                                            (an_srules cp))) :: (
     (sumb
-      (map
+      (List.map (fun p -> nfS (an_rb cp keys0 lims) (fst p)) cp.cp_strata)) :: (
+    (sumb
+      (List.map (fun r -> BAdd
+        ((isols (an_ct cp) (an_sz cp) (an_kz cp keys0) (an_cs cp keys0 lims)
+           (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r),
         (rsols (an_ct cp) (an_sz cp) (an_kz cp keys0) (an_cs cp keys0 lims)
-          (an_A cp) (an_L cp) (an_MC cp) (an_n cp))
-        (an_srules cp))) :: ((sumb
-                               (map (fun p ->
-                                 nfS (an_rb cp keys0 lims) (fst p))
-                                 cp.cp_strata)) :: ((sumb
-                                                      (map (fun r -> BAdd
-                                                        ((isols (an_ct cp)
-                                                           (an_sz cp)
-                                                           (an_kz cp keys0)
-                                                           (an_cs cp keys0
-                                                             lims)
-                                                           (an_A cp)
-                                                           (an_L cp)
-                                                           (an_MC cp)
-                                                           (an_n cp) r),
-                                                        (rsols (an_ct cp)
-                                                          (an_sz cp)
-                                                          (an_kz cp keys0)
-                                                          (an_cs cp keys0
-                                                            lims)
-                                                          (an_A cp) (an_L cp)
-                                                          (an_MC cp)
-                                                          (an_n cp) r)))
-                                                        (an_nrules cp))) :: (
-    (sumb
-      (map (fun np -> BAdd ((gcntb cp keys0 lims np.np_gens),
-        (gcntb cp keys0 lims (cands0 np)))) (an_pl cp).ip_next)) :: []))))))))
+          (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r)))
+        (an_nrules cp))) :: ((sumb
+                               (List.map (fun np -> BAdd
+                                 ((gcntb cp keys0 lims np.np_gens),
+                                 (gcntb cp keys0 lims (cands0 np))))
+                                 (an_pl cp).ip_next)) :: []))))))))
 
 (** val ctc : cplan -> rel -> bexp -> bcon list **)
 
@@ -30140,8 +30241,8 @@ let capb caps x =
     cplan -> ((rel * int) * int) list -> (rel * int) list -> bcon list **)
 
 let an_base cp lims caps =
-  flat_map (fun x ->
-    app (szc cp x (an_rz0 cp lims x))
+  List.concat_map (fun x ->
+    List.append (szc cp x (an_rz0 cp lims x))
       (ctc cp x
         (if mem0 x (an_pl cp).ip_nh
          then (match capb caps x with
@@ -30166,8 +30267,8 @@ let hcnt cp keys0 lims sp h =
   if nocol sp h
   then BC (Stdlib.Int.succ 0)
   else sumb
-         (map (rkB (an_rb cp keys0 lims))
-           (filter (fun r ->
+         (List.map (rkB (an_rb cp keys0 lims))
+           (List.filter (fun r ->
              (fun (a : string) b -> a == b || String.equal a b) r.head h)
              sp.sp_rules))
 
@@ -30175,10 +30276,12 @@ let hcnt cp keys0 lims sp h =
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
 let an_derived cp keys0 lims =
-  flat_map (fun p ->
+  List.concat_map (fun p ->
     let sp = fst p in
-    app (flat_map (fun h -> ctc cp h (hcnt cp keys0 lims sp h)) sp.sp_heads)
-      (flat_map (fun r -> szc cp r.head (rzB (an_rb cp keys0 lims) r))
+    List.append
+      (List.concat_map (fun h -> ctc cp h (hcnt cp keys0 lims sp h))
+        sp.sp_heads)
+      (List.concat_map (fun r -> szc cp r.head (rzB (an_rb cp keys0 lims) r))
         sp.sp_rules))
     cp.cp_strata
 
@@ -30190,7 +30293,7 @@ let an_sbody cp keys0 lims j =
   | Some p ->
     BAdd ((nfS (an_rb cp keys0 lims) (fst p)),
       (sumb
-        (map
+        (List.map
           (rsols (an_ct cp) (an_sz cp) (an_kz cp keys0) (an_cs cp keys0 lims)
             (an_A cp) (an_L cp) (an_MC cp) (an_n cp))
           (fst p).sp_rules)))
@@ -30200,7 +30303,7 @@ let an_sbody cp keys0 lims j =
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bcon list **)
 
 let an_slog cp keys0 lims =
-  map (fun j -> CLog ((slgsym (an_R cp) j), (an_sbody cp keys0 lims j)))
+  List.map (fun j -> CLog ((slgsym (an_R cp) j), (an_sbody cp keys0 lims j)))
     (seq 0 (length cp.cp_strata))
 
 (** val an_cons :
@@ -30208,9 +30311,9 @@ let an_slog cp keys0 lims =
     list -> bcon list **)
 
 let an_cons cp keys0 lims caps =
-  app (an_base cp lims caps)
-    (app (an_derived cp keys0 lims)
-      (app (an_slog cp keys0 lims) ((CLog ((lgsym (an_R cp)),
+  List.append (an_base cp lims caps)
+    (List.append (an_derived cp keys0 lims)
+      (List.append (an_slog cp keys0 lims) ((CLog ((lgsym (an_R cp)),
         (an_TB cp keys0 lims))) :: [])))
 
 (** val cols01 : int list -> bool **)
@@ -30296,7 +30399,8 @@ let np_okb cp keys0 lims np =
               (an_MC cp) (an_n cp) (an_lg cp) np))
           (mem0 np.np_rel (an_R cp)))
         (subR cp (np_reads np)))
-      (forallb (rule_okb cp (Some np.np_rel)) (app np.np_gens (cands0 np))))
+      (forallb (rule_okb cp (Some np.np_rel))
+        (List.append np.np_gens (cands0 np))))
     (forallb (fun k0 -> subR cp (body_rels (snd k0))) np.np_keeps)
 
 (** val an_ok :
@@ -30321,7 +30425,7 @@ let an_ok cp keys0 lims =
             (subR cp (an_pl cp).ip_nh))
           (forallb (fun k0 -> negb (mem0 (fst k0) (an_pl cp).ip_hs)) keys0))
         (forallb (fun d -> (<=) (length d.rcols) (an_A cp)) (an_D cp)))
-      (strat_okb (map fst cp.cp_strata)))
+      (strat_okb (List.map fst cp.cp_strata)))
     (forallb (fun x -> negb (mem0 x (an_pl cp).ip_hs)) (an_pl cp).ip_nh)
 
 (** val ints_vals :
@@ -30478,7 +30582,7 @@ let inputs_okb cp keys0 lims sg inputs =
             N.leb
               (N.of_nat
                 (length
-                  (filter (fun f ->
+                  (List.filter (fun f ->
                     (fun (a : string) b -> a == b || String.equal a b)
                       (fst f) r)
                     inputs)))
@@ -30497,7 +30601,7 @@ let capsb caps d =
   forallb (fun c ->
     (<=)
       (length
-        (filter (fun f ->
+        (List.filter (fun f ->
           (fun (a : string) b -> a == b || String.equal a b) (fst f) (fst c))
           d))
       (snd c))
@@ -30785,7 +30889,7 @@ let rec all_some0 = function
 (** val decs : gv list -> value list option **)
 
 let decs l0 =
-  all_some0 (map dec l0)
+  all_some0 (List.map dec l0)
 
 (** val row_enc : ty list -> value list -> gv list option **)
 
@@ -30909,7 +31013,10 @@ let rec gsorted cmp = function
 (** val sort_dedup : (gv -> gv -> comparison) -> gv list -> gv list **)
 
 let sort_dedup cmp l0 =
-  if gsorted cmp l0 then l0 else fold_right (gins cmp) [] l0
+  if gsorted cmp l0
+  then l0
+  else (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+         (gins cmp) [] l0
 
 (** val gmerge : (gv -> gv -> comparison) -> gv list -> gv list -> gv list **)
 
@@ -31065,9 +31172,9 @@ type prim =
 (** val raws : gv list -> value list option **)
 
 let raws l0 =
-  all_some0 (map (fun g -> match g with
-                           | GRaw v -> Some v
-                           | _ -> None) l0)
+  all_some0 (List.map (fun g -> match g with
+                                | GRaw v -> Some v
+                                | _ -> None) l0)
 
 (** val prim_sem : prim -> gv list -> gv option **)
 
@@ -31293,7 +31400,7 @@ let prim_sem p vs =
           (match l0 with
            | [] ->
              (match row_dec ts gs with
-              | Some vs0 -> Some (GL0 (map (fun x -> GRaw x) vs0))
+              | Some vs0 -> Some (GL0 (List.map (fun x -> GRaw x) vs0))
               | None -> None)
            | _ :: _ -> None)
         | _ -> None))
@@ -31573,7 +31680,7 @@ let rec geval g rho e =
       | None -> None)
    | XGLet (a, b) ->
      (match geval g rho a with
-      | Some v -> geval (app g (v :: [])) rho b
+      | Some v -> geval (List.append g (v :: [])) rho b
       | None -> None)
    | XMatchL (l0, n0, c) ->
      (match geval g rho l0 with
@@ -31599,7 +31706,7 @@ let rec run_defs g = function
 | [] -> Some g
 | d :: ds' ->
   (match geval g [] d with
-   | Some v -> run_defs (app g (v :: [])) ds'
+   | Some v -> run_defs (List.append g (v :: [])) ds'
    | None -> None)
 
 (** val run_prog : gprog -> gv list -> gv option **)
@@ -31689,14 +31796,14 @@ let rec cg_expr ns pos = function
              | Some _ ->
                XPrim ((PArith (CBin (o, (fst (arith_part a')),
                  (tshift (length (snd (arith_part a'))) (fst (arith_part b')))))),
-                 (app (snd (arith_part a')) (snd (arith_part b'))))
+                 (List.append (snd (arith_part a')) (snd (arith_part b'))))
              | None ->
                (match as_arith b' with
                 | Some _ ->
                   XPrim ((PArith (CBin (o, (fst (arith_part a')),
                     (tshift (length (snd (arith_part a')))
                       (fst (arith_part b')))))),
-                    (app (snd (arith_part a')) (snd (arith_part b'))))
+                    (List.append (snd (arith_part a')) (snd (arith_part b'))))
                 | None -> XPrim ((PBin o), (a' :: (b' :: [])))))
        else XPrim ((PBin o), (a' :: (b' :: []))))))
 | CPair (a, b) ->
@@ -31832,9 +31939,9 @@ let rec cg_cols n0 i nb ns off os fl sc =
 (** val nbinds : colop list -> int **)
 
 let nbinds os =
-  length (filter (fun o -> match o with
-                           | OBind -> true
-                           | _ -> false) os)
+  length (List.filter (fun o -> match o with
+                                | OBind -> true
+                                | _ -> false) os)
 
 (** val cg_plan : cctx -> int -> gplan -> (int -> ge option) -> ge option **)
 
@@ -31856,8 +31963,8 @@ let rec cg_plan c ns p hd0 =
                       (add nb (Stdlib.Int.succ (Stdlib.Int.succ 0))))
                       (fun nb -> XWith (((XVar
                       (add nb (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: 
-                      (app (map (fun x -> XVar x) (seq 0 nb))
-                        (map (fun j -> XVar
+                      (List.append (List.map (fun x -> XVar x) (seq 0 nb))
+                        (List.map (fun j -> XVar
                           (add
                             (add nb (Stdlib.Int.succ (Stdlib.Int.succ
                               (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
@@ -31892,7 +31999,8 @@ let rec cg_plan c ns p hd0 =
        obind (cg_ce ns (fun x -> Stdlib.Int.succ x) e) (fun e' ->
          obind (cg_plan c (Stdlib.Int.succ ns) p' hd0) (fun rest -> Some
            (XWith (((XVar
-           0) :: (e' :: (map (fun j -> XVar (Stdlib.Int.succ j)) (seq 0 ns)))),
+           0) :: (e' :: (List.map (fun j -> XVar (Stdlib.Int.succ j))
+                          (seq 0 ns)))),
            rest))))
      | GIf e ->
        obind (cg_ce ns (fun x -> Stdlib.Int.succ x) e) (fun e' ->
@@ -31903,7 +32011,7 @@ let rec cg_plan c ns p hd0 =
          obind (cg_plan c (Stdlib.Int.succ ns) p' hd0) (fun rest -> Some
            (XFoldR (e', (XVar 0), (XWith (((XVar (Stdlib.Int.succ
            0)) :: ((XVar
-           0) :: (map (fun j -> XVar
+           0) :: (List.map (fun j -> XVar
                    (add j (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
                      0)))))
                    (seq 0 ns)))),
@@ -31933,9 +32041,9 @@ let group_code sorted =
 
 let rows_of_groups nk groups =
   XFoldR (groups, XNil, (XCons ((XTup
-    (app
-      (map (fun i -> XProj (nk, i, (XProj ((Stdlib.Int.succ (Stdlib.Int.succ
-        0)), 0, (XVar 0))))) (seq 0 nk))
+    (List.append
+      (List.map (fun i -> XProj (nk, i, (XProj ((Stdlib.Int.succ
+        (Stdlib.Int.succ 0)), 0, (XVar 0))))) (seq 0 nk))
       ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0),
       (XVar 0))) :: []))),
     (XVar (Stdlib.Int.succ 0)))))
@@ -31960,8 +32068,8 @@ let cg_rule c r =
              (cg_plan c 0 p (fun ns ->
                obind
                  (all_some0
-                   (map (cg_ce ns (fun x -> Stdlib.Int.succ x))
-                     (map (cexp cx) r.head_args)))
+                   (List.map (cg_ce ns (fun x -> Stdlib.Int.succ x))
+                     (List.map (cexp cx) r.head_args)))
                  (fun ks ->
                  obind (cg_ce ns (fun x -> Stdlib.Int.succ x) (cexp cx e))
                    (fun v -> Some (XCons ((XTup ((XTup ks) :: (v :: []))),
@@ -31978,8 +32086,8 @@ let cg_rule c r =
       else cg_plan c 0 p (fun ns ->
              obind
                (all_some0
-                 (map (cg_ce ns (fun x -> Stdlib.Int.succ x))
-                   (map (cexp cx) r.head_args)))
+                 (List.map (cg_ce ns (fun x -> Stdlib.Int.succ x))
+                   (List.map (cexp cx) r.head_args)))
                (fun args -> Some (XCons ((XTup args), (XVar 0))))))
 
 (** val cg_merge :
@@ -31996,7 +32104,7 @@ let rec cg_merge ctx0 ts rs base =
 (** val rules_of0 : rule list -> rel -> rule list **)
 
 let rules_of0 rs h =
-  filter (fun r ->
+  List.filter (fun r ->
     (fun (a : string) b -> a == b || String.equal a b) r.head h) rs
 
 (** val cg_head : cctx -> rule list -> rel -> ge -> ge option **)
@@ -32017,8 +32125,8 @@ type gstate = { gs_defs : ge list; gs_ng : int; gs_ctx : cctx }
 (** val add_def : gstate -> ge -> gstate **)
 
 let add_def s d =
-  { gs_defs = (app s.gs_defs (d :: [])); gs_ng = (Stdlib.Int.succ s.gs_ng);
-    gs_ctx = s.gs_ctx }
+  { gs_defs = (List.append s.gs_defs (d :: [])); gs_ng = (Stdlib.Int.succ
+    s.gs_ng); gs_ctx = s.gs_ctx }
 
 (** val set_tab : cctx -> rel -> int -> cctx **)
 
@@ -32034,13 +32142,14 @@ let rec cg_heads c0 rs hs s =
   | h :: hs' ->
     obind (tabof c0 h) (fun t0 ->
       obind (cg_head c0 rs h (XPrim (PToList, ((XGlob t0) :: [])))) (fun d ->
-        cg_heads c0 rs hs' { gs_defs = (app s.gs_defs (d :: [])); gs_ng =
-          (Stdlib.Int.succ s.gs_ng); gs_ctx = (set_tab s.gs_ctx h s.gs_ng) }))
+        cg_heads c0 rs hs' { gs_defs = (List.append s.gs_defs (d :: []));
+          gs_ng = (Stdlib.Int.succ s.gs_ng); gs_ctx =
+          (set_tab s.gs_ctx h s.gs_ng) }))
 
 (** val own_ctx : cctx -> rel list -> int list -> cctx **)
 
 let own_ctx c hs gs =
-  { cc_tab = (app (combine hs gs) c.cc_tab); cc_ty = c.cc_ty }
+  { cc_tab = (List.append (combine hs gs) c.cc_tab); cc_ty = c.cc_ty }
 
 (** val sn_news :
     cctx -> cctx -> rule list -> rel list -> int list -> bool -> ge list
@@ -32057,7 +32166,7 @@ let rec sn_news cl cn0 rs hs tots first =
      | t0 :: tots' ->
        obind (tyof cn0 h) (fun ts ->
          let rh =
-           filter (fun r -> (||) first (negb (body_frozen rs r)))
+           List.filter (fun r -> (||) first (negb (body_frozen rs r)))
              (rules_of0 rs h)
          in
          obind
@@ -32089,13 +32198,13 @@ let rec any_new k0 j =
 
 let round_tup k0 tss tabs =
   XTup
-    ((any_new k0 k0) :: (app
-                          (map (fun jt -> XPrim (PArr, ((XPrim ((PMergeRows
-                            (snd (snd jt))), ((XPrim (PToList, ((XGlob
-                            (fst (snd jt))) :: []))) :: ((XVar
+    ((any_new k0 k0) :: (List.append
+                          (List.map (fun jt -> XPrim (PArr, ((XPrim
+                            ((PMergeRows (snd (snd jt))), ((XPrim (PToList,
+                            ((XGlob (fst (snd jt))) :: []))) :: ((XVar
                             (sub k0 (Stdlib.Int.succ (fst jt)))) :: [])))) :: [])))
                             (combine (seq 0 k0) (combine tabs tss)))
-                          (map (fun j -> XPrim (PArr, ((XVar
+                          (List.map (fun j -> XPrim (PArr, ((XVar
                             (sub k0 (Stdlib.Int.succ j))) :: []))) (seq 0 k0))))
 
 (** val xglets : int -> int -> ge -> ge **)
@@ -32113,8 +32222,8 @@ let cg_rec fuel rs hs s =
   let k0 = length hs in
   let ng = s.gs_ng in
   let c = s.gs_ctx in
-  obind (all_some0 (map (tabof c) hs)) (fun tabs ->
-    obind (all_some0 (map (tyof c) hs)) (fun tss ->
+  obind (all_some0 (List.map (tabof c) hs)) (fun tabs ->
+    obind (all_some0 (List.map (tyof c) hs)) (fun tss ->
       obind (sn_news c c rs hs tabs true) (fun news1 ->
         let round1 = lets news1 (round_tup k0 tss tabs) in
         let tots = seq (Stdlib.Int.succ ng) k0 in
@@ -32133,7 +32242,7 @@ let cg_rec fuel rs hs s =
           let s2 = add_def (add_def s round1) loop in
           Some
           (fold_left (fun st hi -> { gs_defs =
-            (app st.gs_defs ((XProj ((Stdlib.Int.succ (add k0 k0)),
+            (List.append st.gs_defs ((XProj ((Stdlib.Int.succ (add k0 k0)),
               (Stdlib.Int.succ (snd hi)), (XGlob (Stdlib.Int.succ
               ng)))) :: []));
             gs_ng = (Stdlib.Int.succ st.gs_ng); gs_ctx =
@@ -32143,7 +32252,7 @@ let cg_rec fuel rs hs s =
 (** val cg_stratum : int -> gstate -> rule list -> gstate option **)
 
 let cg_stratum fuel s rs =
-  let hs = dedup_rels (map (fun r -> r.head) rs) in
+  let hs = dedup_rels (List.map (fun r -> r.head) rs) in
   if reads_own rs then cg_rec fuel rs hs s else cg_heads s.gs_ctx rs hs s
 
 (** val cg_strata : int -> gstate -> rule list list -> gstate option **)
@@ -32165,7 +32274,8 @@ let rec rins x l0 = match l0 with
 (** val rsort : rel list -> rel list **)
 
 let rsort l0 =
-  fold_right rins [] l0
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) rins []
+    l0
 
 (** val rstrict : rel list -> bool **)
 
@@ -32205,23 +32315,24 @@ let rec cg_next c rs hs s acc =
   | h :: hs' ->
     obind (tyof c h) (fun ts ->
       obind (cg_head c rs h XNil) (fun d ->
-        cg_next c rs hs' (add_def s d) (app acc ((s.gs_ng, ts) :: []))))
+        cg_next c rs hs' (add_def s d) (List.append acc ((s.gs_ng, ts) :: []))))
 
 (** val gen : int -> prog -> gcode option **)
 
 let gen fuel p =
   let d = p.decls in
-  let r = rsort (map (fun r -> r.rname) d) in
+  let r = rsort (List.map (fun r -> r.rname) d) in
   if negb ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
   then None
   else let n0 = length r in
        obind
          (all_some0
-           (map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0)) r))
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
          (fun tys ->
          let c0 = { cc_tab = (combine r (seq n0 n0)); cc_ty = tys } in
          let encs =
-           map (fun ir ->
+           List.map (fun ir ->
              match lookup tys (fst ir) with
              | Some ts ->
                XPrim (PArr, ((XFoldR ((XGlob (snd ir)), XNil, (XCons ((XPrim
@@ -32232,7 +32343,7 @@ let gen fuel p =
          let s0 = { gs_defs = encs; gs_ng = (add n0 n0); gs_ctx = c0 } in
          obind (cg_strata fuel s0 p.strata) (fun s1 ->
            let outs =
-             filter (fun r0 ->
+             List.filter (fun r0 ->
                match grole_of d r0 with
                | Some r1 -> (match r1 with
                              | Output -> true
@@ -32240,7 +32351,7 @@ let gen fuel p =
                | None -> false) r
            in
            let states =
-             filter (fun r0 ->
+             List.filter (fun r0 ->
                match grole_of d r0 with
                | Some r1 -> (match r1 with
                              | State -> true
@@ -32251,7 +32362,7 @@ let gen fuel p =
              let (s2, nexts) = s2n in
              obind
                (all_some0
-                 (map (fun r0 ->
+                 (List.map (fun r0 ->
                    match tabof s2.gs_ctx r0 with
                    | Some t0 ->
                      (match lookup tys r0 with
@@ -32260,7 +32371,8 @@ let gen fuel p =
                    | None -> None) outs))
                (fun outt -> Some { gc_prog = { gp_defs = s2.gs_defs;
                gp_main = (XTup
-               (map (fun tt -> dec_table (fst tt) (snd tt)) (app outt nexts))) };
+               (List.map (fun tt -> dec_table (fst tt) (snd tt))
+                 (List.append outt nexts))) };
                gc_rels = r; gc_outs = outs; gc_states = states }))))
 
 (** val take_rel : rel -> db -> value list list * db **)
@@ -32286,9 +32398,9 @@ let rec split_rels rs d =
 let unrows = function
 | GL0 rows0 ->
   all_some0
-    (map (fun row -> match row with
-                     | GL0 l0 -> raws l0
-                     | _ -> None) rows0)
+    (List.map (fun row -> match row with
+                          | GL0 l0 -> raws l0
+                          | _ -> None) rows0)
 | _ -> None
 
 (** val ir_exec_ref :
@@ -32296,11 +32408,12 @@ let unrows = function
 
 let ir_exec_ref p ins2 =
   match run_prog p
-          (map (fun rows0 -> GL0
-            (map (fun vs -> GL0 (map (fun x -> GRaw x) vs)) rows0)) ins2) with
+          (List.map (fun rows0 -> GL0
+            (List.map (fun vs -> GL0 (List.map (fun x -> GRaw x) vs)) rows0))
+            ins2) with
   | Some g ->
     (match g with
-     | GT1 outs -> all_some0 (map unrows outs)
+     | GT1 outs -> all_some0 (List.map unrows outs)
      | _ -> None)
   | None -> None
 
@@ -32317,7 +32430,8 @@ let rec facts_of rs rows0 =
   | r :: rs' ->
     (match rows0 with
      | [] -> []
-     | vs :: rows' -> app (map (fun a -> (r, a)) vs) (facts_of rs' rows'))
+     | vs :: rows' ->
+       List.append (List.map (fun a -> (r, a)) vs) (facts_of rs' rows'))
 
 (** val gen_run : gcode -> db -> db -> (db * db) option **)
 
@@ -32377,7 +32491,7 @@ let rec cgc_next c rs hs s acc =
         if existsb (copy_n (length ts)) rh
         then obind
                (cg_merge (fun _ -> c) ts
-                 (filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
+                 (List.filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
                (fun da ->
                let gA = s.gs_ng in
                let s1 = add_def s da in
@@ -32393,12 +32507,12 @@ let rec cgc_next c rs hs s acc =
                    c0) :: []))) :: [])))) ts
                in
                cgc_next c rs hs' s2
-                 (app acc ((gN, ((XMatchL ((XGlob gA), (XMatchL ((XGlob i),
-                   XNil, addg)), addg)), XNil)) :: [])))
+                 (List.append acc ((gN, ((XMatchL ((XGlob gA), (XMatchL
+                   ((XGlob i), XNil, addg)), addg)), XNil)) :: [])))
         else obind (cg_head c rs h XNil) (fun d ->
                let gN = s.gs_ng in
                cgc_next c rs hs' (add_def s d)
-                 (app acc ((gN,
+                 (List.append acc ((gN,
                    ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
                       ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
                       c0) :: []))) :: [])))) ts),
@@ -32410,16 +32524,17 @@ let rec cgc_next c rs hs s acc =
 
 let genc fuel p =
   let d = p.decls in
-  let r = rsort (map (fun r -> r.rname) d) in
+  let r = rsort (List.map (fun r -> r.rname) d) in
   if negb ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
   then None
   else let n0 = length r in
        obind
          (all_some0
-           (map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0)) r))
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
          (fun tys ->
          let outs =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | Output -> true
@@ -32427,7 +32542,7 @@ let genc fuel p =
              | None -> false) r
          in
          let states =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | State -> true
@@ -32435,15 +32550,15 @@ let genc fuel p =
              | None -> false) r
          in
          let k0 = length states in
-         obind (all_some0 (map (lookup tys) states)) (fun stys ->
+         obind (all_some0 (List.map (lookup tys) states)) (fun stys ->
            let cidx = combine states (seq n0 k0) in
            let ridx = combine r (seq 0 n0) in
-           obind (all_some0 (map (lookup ridx) states)) (fun sins ->
+           obind (all_some0 (List.map (lookup ridx) states)) (fun sins ->
              let c0 = { cc_tab = (combine r (seq (add n0 k0) n0)); cc_ty =
                tys }
              in
              let encs =
-               map (fun ir ->
+               List.map (fun ir ->
                  match lookup tys (fst ir) with
                  | Some ts ->
                    (match lookup cidx (fst ir) with
@@ -32465,7 +32580,7 @@ let genc fuel p =
                  let (s2, nexts) = s2n in
                  obind
                    (all_some0
-                     (map (fun r0 ->
+                     (List.map (fun r0 ->
                        match tabof s2.gs_ctx r0 with
                        | Some t0 ->
                          (match lookup tys r0 with
@@ -32474,19 +32589,21 @@ let genc fuel p =
                        | None -> None) outs))
                    (fun outt ->
                    let step0 = { gp_defs = s2.gs_defs; gp_main = (XTup
-                     (app (map (fun tt -> dec_table (fst tt) (snd tt)) outt)
-                       (app (map (fun x -> fst (snd x)) nexts)
-                         (app (map (fun x -> snd (snd x)) nexts)
-                           (map (fun x -> XGlob (fst x)) nexts))))) }
+                     (List.append
+                       (List.map (fun tt -> dec_table (fst tt) (snd tt)) outt)
+                       (List.append (List.map (fun x -> fst (snd x)) nexts)
+                         (List.append (List.map (fun x -> snd (snd x)) nexts)
+                           (List.map (fun x -> XGlob (fst x)) nexts))))) }
                    in
                    let load = { gp_defs =
-                     (map (fun jt -> XPrim (PArr,
+                     (List.map (fun jt -> XPrim (PArr,
                        ((enc_rows (fst jt) (snd jt)) :: [])))
                        (combine (seq 0 k0) stys));
-                     gp_main = (XTup (map (fun x -> XGlob x) (seq k0 k0))) }
+                     gp_main = (XTup
+                     (List.map (fun x -> XGlob x) (seq k0 k0))) }
                    in
                    let dump = { gp_defs = []; gp_main = (XTup
-                     (map (fun jt -> dec_table (fst jt) (snd jt))
+                     (List.map (fun jt -> dec_table (fst jt) (snd jt))
                        (combine (seq 0 k0) stys))) }
                    in
                    Some { gk_step = step0; gk_load = load; gk_dump = dump;
@@ -32495,7 +32612,7 @@ let genc fuel p =
 (** val raw_rows : value list list -> gv **)
 
 let raw_rows rows0 =
-  GL0 (map (fun vs -> GL0 (map (fun x -> GRaw x) vs)) rows0)
+  GL0 (List.map (fun vs -> GL0 (List.map (fun x -> GRaw x) vs)) rows0)
 
 type ctabs = gv list
 
@@ -32504,12 +32621,12 @@ type ctabs = gv list
     option **)
 
 let ir_step_ref p ins2 tabs =
-  match run_prog p (app (map raw_rows ins2) tabs) with
+  match run_prog p (List.append (List.map raw_rows ins2) tabs) with
   | Some g ->
     (match g with
      | GT1 res0 ->
        let nr = sub (length res0) (length tabs) in
-       (match all_some0 (map unrows (firstn nr res0)) with
+       (match all_some0 (List.map unrows (firstn nr res0)) with
         | Some rows0 -> Some (rows0, (skipn nr res0))
         | None -> None)
      | _ -> None)
@@ -32518,7 +32635,7 @@ let ir_step_ref p ins2 tabs =
 (** val ir_load_ref : gprog -> value list list list -> ctabs option **)
 
 let ir_load_ref p ins2 =
-  match run_prog p (map raw_rows ins2) with
+  match run_prog p (List.map raw_rows ins2) with
   | Some g -> (match g with
                | GT1 tabs -> Some tabs
                | _ -> None)
@@ -32530,7 +32647,7 @@ let ir_dump_ref p tabs =
   match run_prog p tabs with
   | Some g ->
     (match g with
-     | GT1 res0 -> all_some0 (map unrows res0)
+     | GT1 res0 -> all_some0 (List.map unrows res0)
      | _ -> None)
   | None -> None
 
@@ -32607,7 +32724,7 @@ let rec cgh_next c rs hs s acc =
       if existsb (copy_n (length ts)) rh
       then obind
              (cg_merge (fun _ -> c) ts
-               (filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
+               (List.filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
              (fun da ->
              let gI = s.gs_ng in
              let s1 =
@@ -32616,12 +32733,13 @@ let rec cgh_next c rs hs s acc =
                    ((enc_rows i ts) :: (da :: [])))))
              in
              cgh_next c rs hs' s1
-               (app acc (((XPrim ((PInsRows ts), ((XGlob c0) :: ((XGlob
-                 gI) :: [])))), ((dec_rows (XGlob gI) ts), XNil)) :: [])))
+               (List.append acc (((XPrim ((PInsRows ts), ((XGlob
+                 c0) :: ((XGlob gI) :: [])))), ((dec_rows (XGlob gI) ts),
+                 XNil)) :: [])))
       else obind (cg_head c rs h XNil) (fun d ->
              let gN = s.gs_ng in
              cgh_next c rs hs' (add_def s d)
-               (app acc (((XGlob gN),
+               (List.append acc (((XGlob gN),
                  ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
                     ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
                     c0) :: []))) :: [])))) ts),
@@ -32633,16 +32751,17 @@ let rec cgh_next c rs hs s acc =
 
 let genh fuel p =
   let d = p.decls in
-  let r = rsort (map (fun r -> r.rname) d) in
+  let r = rsort (List.map (fun r -> r.rname) d) in
   if negb ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
   then None
   else let n0 = length r in
        obind
          (all_some0
-           (map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0)) r))
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
          (fun tys ->
          let outs =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | Output -> true
@@ -32650,7 +32769,7 @@ let genh fuel p =
              | None -> false) r
          in
          let states =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | State -> true
@@ -32658,15 +32777,15 @@ let genh fuel p =
              | None -> false) r
          in
          let k0 = length states in
-         obind (all_some0 (map (lookup tys) states)) (fun stys ->
+         obind (all_some0 (List.map (lookup tys) states)) (fun stys ->
            let cidx = combine states (seq n0 k0) in
            let ridx = combine r (seq 0 n0) in
-           obind (all_some0 (map (lookup ridx) states)) (fun sins ->
+           obind (all_some0 (List.map (lookup ridx) states)) (fun sins ->
              let c0 = { cc_tab = (combine r (seq (add n0 k0) n0)); cc_ty =
                tys }
              in
              let encs =
-               map (fun ir ->
+               List.map (fun ir ->
                  match lookup tys (fst ir) with
                  | Some ts ->
                    (match lookup cidx (fst ir) with
@@ -32688,7 +32807,7 @@ let genh fuel p =
                  let (s2, nexts) = s2n in
                  obind
                    (all_some0
-                     (map (fun r0 ->
+                     (List.map (fun r0 ->
                        match tabof s2.gs_ctx r0 with
                        | Some t0 ->
                          (match lookup tys r0 with
@@ -32697,19 +32816,21 @@ let genh fuel p =
                        | None -> None) outs))
                    (fun outt ->
                    let step0 = { gp_defs = s2.gs_defs; gp_main = (XTup
-                     (app (map (fun tt -> dec_table (fst tt) (snd tt)) outt)
-                       (app (map (fun x -> fst (snd x)) nexts)
-                         (app (map (fun x -> snd (snd x)) nexts)
-                           (map fst nexts))))) }
+                     (List.append
+                       (List.map (fun tt -> dec_table (fst tt) (snd tt)) outt)
+                       (List.append (List.map (fun x -> fst (snd x)) nexts)
+                         (List.append (List.map (fun x -> snd (snd x)) nexts)
+                           (List.map fst nexts))))) }
                    in
                    let load = { gp_defs =
-                     (map (fun jt -> XPrim (PArr,
+                     (List.map (fun jt -> XPrim (PArr,
                        ((enc_rows (fst jt) (snd jt)) :: [])))
                        (combine (seq 0 k0) stys));
-                     gp_main = (XTup (map (fun x -> XGlob x) (seq k0 k0))) }
+                     gp_main = (XTup
+                     (List.map (fun x -> XGlob x) (seq k0 k0))) }
                    in
                    let dump = { gp_defs = []; gp_main = (XTup
-                     (map (fun jt -> dec_table (fst jt) (snd jt))
+                     (List.map (fun jt -> dec_table (fst jt) (snd jt))
                        (combine (seq 0 k0) stys))) }
                    in
                    Some { gk_step = step0; gk_load = load; gk_dump = dump;
@@ -32835,12 +32956,12 @@ let genh_checked fuel p =
 (** val states_of : prog -> rel list **)
 
 let states_of p =
-  filter (fun r ->
+  List.filter (fun r ->
     match grole_of p.decls r with
     | Some r0 -> (match r0 with
                   | State -> true
                   | _ -> false)
-    | None -> false) (rsort (map (fun r -> r.rname) p.decls))
+    | None -> false) (rsort (List.map (fun r -> r.rname) p.decls))
 
 (** val glets : ge list -> ge -> ge **)
 
@@ -32879,18 +33000,20 @@ let flag_of f x =
 (** val any_flag : (rel * int) list -> rel list -> ge **)
 
 let any_flag f xs =
-  fold_right (fun x acc -> gor (flag_of f x) acc) gfalse xs
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun x acc -> gor (flag_of f x) acc) gfalse xs
 
 (** val stratum_rels : rule list -> rel list **)
 
 let stratum_rels rs =
-  dedup_rels (app (flat_map (fun r -> body_rels r.body) rs) (heads rs))
+  dedup_rels
+    (List.append (List.concat_map (fun r -> body_rels r.body) rs) (heads rs))
 
 (** val head_tup : cctx -> rel list -> ge option **)
 
 let head_tup c hs =
-  obind (all_some0 (map (tabof c) hs)) (fun ts -> Some (XTup
-    (map (fun x -> XGlob x) ts)))
+  obind (all_some0 (List.map (tabof c) hs)) (fun ts -> Some (XTup
+    (List.map (fun x -> XGlob x) ts)))
 
 type mstate = { ms_g : gstate; ms_flags : (rel * int) list;
                 ms_cache : (rel * int) list; ms_valid : int }
@@ -32904,13 +33027,13 @@ let head_flag gvalid t0 c ts =
 (** val proj_defs : int -> int -> ge list **)
 
 let proj_defs n0 g =
-  map (fun j -> XProj (n0, j, (XGlob g))) (seq 0 n0)
+  List.map (fun j -> XProj (n0, j, (XGlob g))) (seq 0 n0)
 
 (** val skip_stratum : int -> mstate -> rule list -> mstate option **)
 
 let skip_stratum fuel ms rs =
   let s = ms.ms_g in
-  let hs = dedup_rels (map (fun r -> r.head) rs) in
+  let hs = dedup_rels (List.map (fun r -> r.head) rs) in
   let nh = length hs in
   let gd = s.gs_ng in
   let s1 =
@@ -32919,31 +33042,31 @@ let skip_stratum fuel ms rs =
   in
   obind (cg_stratum fuel s1 rs) (fun s2 ->
     obind (head_tup s2.gs_ctx hs) (fun run ->
-      obind (all_some0 (map (lookup ms.ms_cache) hs)) (fun cs ->
-        obind (all_some0 (map (tyof s.gs_ctx) hs)) (fun tss ->
+      obind (all_some0 (List.map (lookup ms.ms_cache) hs)) (fun cs ->
+        obind (all_some0 (List.map (tyof s.gs_ctx) hs)) (fun tss ->
           let ds = skipn (length s1.gs_defs) s2.gs_defs in
           let gb = s1.gs_ng in
           let s3 =
             add_def s1 (XIf0 ((XGlob gd), (glets ds run), (XTup
-              (map (fun x -> XGlob x) cs))))
+              (List.map (fun x -> XGlob x) cs))))
           in
           let gh = s3.gs_ng in
-          let s4 = { gs_defs = (app s3.gs_defs (proj_defs nh gb)); gs_ng =
-            (add gh nh); gs_ctx =
+          let s4 = { gs_defs = (List.append s3.gs_defs (proj_defs nh gb));
+            gs_ng = (add gh nh); gs_ctx =
             (fold_left (fun c hj -> set_tab c (fst hj) (snd hj))
               (combine hs (seq gh nh)) s3.gs_ctx) }
           in
           let gf0 = s4.gs_ng in
           let fl =
-            map (fun j ->
+            List.map (fun j ->
               head_flag ms.ms_valid (add gh j) (nth j cs 0) (nth j tss []))
               (seq 0 nh)
           in
-          let s5 = { gs_defs = (app s4.gs_defs fl); gs_ng = (add gf0 nh);
-            gs_ctx = s4.gs_ctx }
+          let s5 = { gs_defs = (List.append s4.gs_defs fl); gs_ng =
+            (add gf0 nh); gs_ctx = s4.gs_ctx }
           in
           Some { ms_g = s5; ms_flags =
-          (app (combine hs (seq gf0 nh)) ms.ms_flags); ms_cache =
+          (List.append (combine hs (seq gf0 nh)) ms.ms_flags); ms_cache =
           ms.ms_cache; ms_valid = ms.ms_valid }))))
 
 (** val skip_strata : int -> mstate -> rule list list -> mstate option **)
@@ -32956,19 +33079,20 @@ let rec skip_strata fuel ms = function
 (** val skip_heads : prog -> rel list **)
 
 let skip_heads p =
-  flat_map (fun rs -> dedup_rels (map (fun r -> r.head) rs)) p.strata
+  List.concat_map (fun rs -> dedup_rels (List.map (fun r -> r.head) rs))
+    p.strata
 
 (** val next_reads : rule list -> rel -> rel list **)
 
 let next_reads rs h =
-  dedup_rels (flat_map (fun r -> body_rels r.body) (rules_of0 rs h))
+  dedup_rels (List.concat_map (fun r -> body_rels r.body) (rules_of0 rs h))
 
 (** val keep_rules : rule list -> rel -> rule list **)
 
 let keep_rules rs h =
-  filter (fun r -> match keep_of r with
-                   | Some _ -> true
-                   | None -> false)
+  List.filter (fun r -> match keep_of r with
+                        | Some _ -> true
+                        | None -> false)
     (rules_of0 rs h)
 
 (** val anti_ok : rel -> int -> (string list * literal list) list -> bool **)
@@ -33038,7 +33162,7 @@ let cgk_one c rs h c0 i s =
                          ((XGlob c0) :: []))) :: ((XPrim (PToList, ((XGlob
                          gN) :: []))) :: [])))) ts
                      in
-                     Some ({ gs_defs = (app s.gs_defs ds); gs_ng =
+                     Some ({ gs_defs = (List.append s.gs_defs ds); gs_ng =
                      (add s.gs_ng (Stdlib.Int.succ (Stdlib.Int.succ
                        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
                        (Stdlib.Int.succ (Stdlib.Int.succ 0))))))));
@@ -33081,7 +33205,7 @@ let rec skip_next c gvalid f rs hs s acc =
                 ((XGlob c0) :: (XNil :: (XNil :: []))))))
             in
             let s4 = { gs_defs =
-              (app s3.gs_defs
+              (List.append s3.gs_defs
                 (proj_defs (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
                   0))) gb));
               gs_ng =
@@ -33090,7 +33214,7 @@ let rec skip_next c gvalid f rs hs s acc =
               gs_ctx = s3.gs_ctx }
             in
             skip_next c gvalid f rs hs' s4
-              (app acc (((s3.gs_ng, (Stdlib.Int.succ s3.gs_ng)),
+              (List.append acc (((s3.gs_ng, (Stdlib.Int.succ s3.gs_ng)),
                 (Stdlib.Int.succ (Stdlib.Int.succ s3.gs_ng))) :: []))
           | _ :: _ -> None)))
 
@@ -33098,7 +33222,7 @@ let rec skip_next c gvalid f rs hs s acc =
 
 let genm fuel p =
   let d = p.decls in
-  let r = rsort (map (fun r -> r.rname) d) in
+  let r = rsort (List.map (fun r -> r.rname) d) in
   if negb
        ((&&) ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
          (strata_sep p.strata []))
@@ -33106,10 +33230,11 @@ let genm fuel p =
   else let n0 = length r in
        obind
          (all_some0
-           (map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0)) r))
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
          (fun tys ->
          let outs =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | Output -> true
@@ -33117,7 +33242,7 @@ let genm fuel p =
              | None -> false) r
          in
          let states =
-           filter (fun r0 ->
+           List.filter (fun r0 ->
              match grole_of d r0 with
              | Some r1 -> (match r1 with
                            | State -> true
@@ -33128,13 +33253,13 @@ let genm fuel p =
          let h = skip_heads p in
          let m = length h in
          let nc = add (add (add k0 m) n0) (Stdlib.Int.succ 0) in
-         obind (all_some0 (map (lookup tys) states)) (fun stys ->
+         obind (all_some0 (List.map (lookup tys) states)) (fun stys ->
            let cidx = combine states (seq n0 k0) in
            let ridx = combine r (seq 0 n0) in
-           obind (all_some0 (map (lookup ridx) states)) (fun sins ->
+           obind (all_some0 (List.map (lookup ridx) states)) (fun sins ->
              let gvalid = add (add (add n0 k0) m) n0 in
              let encs =
-               map (fun ir ->
+               List.map (fun ir ->
                  match lookup tys (fst ir) with
                  | Some ts ->
                    (match lookup cidx (fst ir) with
@@ -33146,14 +33271,14 @@ let genm fuel p =
                  | None -> XBail) ridx
              in
              let bflags =
-               map (fun q -> XIf0 ((XGlob gvalid),
+               List.map (fun q -> XIf0 ((XGlob gvalid),
                  (gor (XGlob (add (add (add n0 k0) m) q)) (nonempty_in q)),
                  gtrue)) (seq 0 n0)
              in
              let c0 = { cc_tab = (combine r (seq (add n0 nc) n0)); cc_ty =
                tys }
              in
-             let s0 = { gs_defs = (app encs bflags); gs_ng =
+             let s0 = { gs_defs = (List.append encs bflags); gs_ng =
                (add (add (add n0 nc) n0) n0); gs_ctx = c0 }
              in
              let ms0 = { ms_g = s0; ms_flags =
@@ -33169,7 +33294,7 @@ let genm fuel p =
                  let (s2, nexts) = s2n in
                  obind
                    (all_some0
-                     (map (fun r0 ->
+                     (List.map (fun r0 ->
                        match tabof s2.gs_ctx r0 with
                        | Some t0 ->
                          (match lookup tys r0 with
@@ -33177,10 +33302,11 @@ let genm fuel p =
                           | None -> None)
                        | None -> None) outs))
                    (fun outt ->
-                   obind (all_some0 (map (tabof s2.gs_ctx) h)) (fun hT ->
+                   obind (all_some0 (List.map (tabof s2.gs_ctx) h))
+                     (fun hT ->
                      let sidx = combine states nexts in
                      let oflags =
-                       map (fun ir ->
+                       List.map (fun ir ->
                          match lookup sidx (fst ir) with
                          | Some p0 ->
                            let (p1, gl) = p0 in
@@ -33191,25 +33317,31 @@ let genm fuel p =
                          | None -> nonempty_in (snd ir)) ridx
                      in
                      let step0 = { gp_defs = s2.gs_defs; gp_main = (XTup
-                       (app
-                         (map (fun tt -> dec_table (fst tt) (snd tt)) outt)
-                         (app (map (fun x -> XGlob (snd (fst x))) nexts)
-                           (app (map (fun x -> XGlob (snd x)) nexts)
-                             (app (map (fun x -> XGlob (fst (fst x))) nexts)
-                               (app (map (fun x -> XGlob x) hT)
-                                 (app oflags (gtrue :: [])))))))) }
+                       (List.append
+                         (List.map (fun tt -> dec_table (fst tt) (snd tt))
+                           outt)
+                         (List.append
+                           (List.map (fun x -> XGlob (snd (fst x))) nexts)
+                           (List.append
+                             (List.map (fun x -> XGlob (snd x)) nexts)
+                             (List.append
+                               (List.map (fun x -> XGlob (fst (fst x))) nexts)
+                               (List.append (List.map (fun x -> XGlob x) hT)
+                                 (List.append oflags (gtrue :: [])))))))) }
                      in
                      let load = { gp_defs =
-                       (map (fun jt -> XPrim (PArr,
+                       (List.map (fun jt -> XPrim (PArr,
                          ((enc_rows (fst jt) (snd jt)) :: [])))
                          (combine (seq 0 k0) stys));
                        gp_main = (XTup
-                       (app (map (fun x -> XGlob x) (seq k0 k0))
-                         (app (map (fun _ -> XPrim (PArr, (XNil :: []))) h)
-                           (app (map (fun _ -> gtrue) r) (gfalse :: []))))) }
+                       (List.append (List.map (fun x -> XGlob x) (seq k0 k0))
+                         (List.append
+                           (List.map (fun _ -> XPrim (PArr, (XNil :: []))) h)
+                           (List.append (List.map (fun _ -> gtrue) r)
+                             (gfalse :: []))))) }
                      in
                      let dump = { gp_defs = []; gp_main = (XTup
-                       (map (fun jt -> dec_table (fst jt) (snd jt))
+                       (List.map (fun jt -> dec_table (fst jt) (snd jt))
                          (combine (seq 0 k0) stys))) }
                      in
                      Some { gk_step = step0; gk_load = load; gk_dump = dump;
@@ -33235,7 +33367,7 @@ let rec erase g =
 (** val tagged : gv list list -> gv list **)
 
 let tagged rows0 =
-  map (fun jl -> GRef ((fst jl), (snd jl)))
+  List.map (fun jl -> GRef ((fst jl), (snd jl)))
     (combine (seq 0 (length rows0)) rows0)
 
 (** val ist_after : ist -> db -> db -> ist **)
@@ -33315,9 +33447,9 @@ let gst_tabs c g own =
 (** val retag_ref : ctabs -> ctabs **)
 
 let retag_ref t0 =
-  tagged (map (fun x -> match erase x with
-                        | GA0 l0 -> l0
-                        | _ -> []) t0)
+  tagged (List.map (fun x -> match erase x with
+                             | GA0 l0 -> l0
+                             | _ -> []) t0)
 
 (** val retag : ctabs -> ctabs **)
 

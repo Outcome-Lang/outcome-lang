@@ -78,44 +78,86 @@ let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
 (* [first_rid]: ticks are numbered from the one after it (the playground
    starts past the small ids [init] facts use, as the server's clock does) *)
 let make ?(first_rid = 0) (a : Olart.t) =
-  let state = ref (C.add_facts a.Olart.init []) in
+  let prog = a.Olart.prog in
+  let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) prog.C.decls in
+  let is_state r = role r = Some C.State in
+  (* the carried state (GirServer.gst, as the server keeps it): the compiled
+     plans and their indexes, ticked incrementally; the checked keys of
+     state relations ride along in it *)
+  let state_keys = List.filter_map (fun (r, ks) -> if is_state r then Some (Olart.intern r, ks) else None) a.Olart.keys in
+  let cur = ref (C.gst_new_with true fuel prog [] state_keys (C.add_facts a.Olart.init []) None) in
+  let state_db () = C.cst_db !cur.C.gs_c in
   let rid = ref first_rid in
   (* the copies of shared server state *)
   let copies = List.map (fun (r, ts) -> (r, ts, ref [])) a.Olart.shared in
   let copy_facts () =
     List.concat_map (fun (r, _, rho) -> List.map (fun vs -> (Olart.intern r, vs)) !rho) copies
   in
-  let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) a.Olart.prog.C.decls in
-  (* The [checked] outcomes, as the server checks them (Server.violations):
-     a key on the tick's facts of its relation (the next state's, for
-     state), and every source fact answered by one of its targets. *)
-  let violations d st' =
-    (* [d]: all the tick's facts (Partition.tick_d, the same tick: tick_tick_d) *)
-    let tick_db r = match role r with Some C.State -> st' | _ -> d in
-    List.filter_map
-      (fun (r, ks) -> if C.key_check (tick_db r) r ks then None else Some (Printf.sprintf "key %s does not hold: two facts share a key" r))
-      a.Olart.keys
-    @ List.concat_map
+  (* The [checked] outcomes, as the server checks them (Server.violations_gen,
+     olserve.ml): keys and answers of state relations from the step
+     ([Carried.key_step], [Carried.answers_rows]), of other relations on
+     the tick's facts of them (inputs, outputs; views computed again with
+     [tick_d], only when a check needs them). Programs whose outcomes are
+     all proved (the usual case) need none of this. *)
+  let violations inputs (sp : C.cstep) out =
+    let derived =
+      lazy (match C.tick_d fuel prog (C.cst_db sp.C.sp_old) inputs with Some (d, _) -> Some d | None -> None)
+    in
+    let tick_db name =
+      match role name with Some C.Input -> Some inputs | Some C.Output -> Some out | _ -> Lazy.force derived
+    in
+    let lost = "the tick's facts could not be computed again to check it" in
+    let key_errs =
+      List.filter_map
+        (fun (name, ks) ->
+          let ok =
+            if is_state name then Some (C.key_step sp (Olart.intern name) ks)
+            else Option.map (fun d -> C.key_check d name ks) (tick_db name)
+          in
+          match ok with
+          | None -> Some (Printf.sprintf "key %s: %s" name lost)
+          | Some true -> None
+          | Some false -> Some (Printf.sprintf "key %s does not hold: two facts share a key" name))
+        a.Olart.keys
+    in
+    let answer_errs =
+      List.concat_map
         (fun (src, k, targets) ->
-          List.filter_map
-            (fun ((r, _) as f : C.fact) ->
-              if r <> src || List.exists (fun (t, kt) -> C.answers_check [ f ] (tick_db t) src [ k ] t [ kt ]) targets then None
-              else Some (src ^ " fact is not answered"))
-            (tick_db src))
+          let srcs = if is_state src then Some (C.cst_rows sp.C.sp_new (Olart.intern src)) else tick_db src in
+          let targets = List.map (fun (t, kt) -> (t, kt, if is_state t then Some [] else tick_db t)) targets in
+          match srcs with
+          | Some srcs when List.for_all (fun (_, _, d) -> d <> None) targets ->
+              List.filter_map
+                (fun ((r, _) as f) ->
+                  if r <> src then None
+                  else if
+                    List.exists
+                      (fun (t, kt, d) ->
+                        if is_state t then C.answers_rows sp.C.sp_new [ f ] src [ k ] t [ kt ]
+                        else match d with Some d -> C.answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
+                      targets
+                  then None
+                  else Some (src ^ " fact is not answered"))
+                srcs
+          | _ -> [ Printf.sprintf "answers %s: %s" src lost ])
         a.Olart.answers
+    in
+    key_errs @ answer_errs
   in
-  (* one tick of the verified core on the given facts; a tick that breaks a
-     [checked] outcome is refused (an exception naming it), and the state
-     stays as it was *)
+  (* one tick of the verified core on the given facts (GirServer.gst_tick:
+     [tick] on the current state, computed incrementally); a tick that
+     breaks a [checked] outcome is refused (an exception naming it), and
+     the state stays as it was *)
   let run (facts : C.db) : Js.Unsafe.any =
-    match C.tick_d fuel a.Olart.prog !state facts with
+    match C.gst_tick !cur true facts with
     | None -> fail "tick did not reach a fixpoint within the fuel bound"
-    | Some (d, (st', out)) ->
-        (match violations d st' with
+    | Some (gs, out) ->
+        let sp = gs.C.gp_step in
+        (match violations facts sp out with
          | [] -> ()
          | errs -> fail ("tick refused (a checked outcome failed, as the server would refuse it): " ^ String.concat "; " errs));
-        let changed = st' <> !state in
-        state := st';
+        let changed = sp.C.sp_adds <> [] || sp.C.sp_dels <> [] in
+        cur := gs.C.gp_new;
         let by_rel = Hashtbl.create 8 in
         let sends = ref [] in
         List.iter
@@ -195,7 +237,7 @@ let make ?(first_rid = 0) (a : Olart.t) =
         rows_to_js
           (List.filter_map
              (fun ((r, vs) : C.fact) -> if r = name then Some vs else None)
-             !state)
+             (state_db ()))
   in
   Js.Unsafe.obj
     [| ("tick", Js.Unsafe.inject (Js.wrap_callback tick));

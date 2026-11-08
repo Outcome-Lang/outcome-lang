@@ -49,7 +49,7 @@
     constant in Rocq, runs as a mutable budget (see its realization below). *)
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
-From Stdlib Require Import ZArith String.
+From Stdlib Require Import ZArith String List.
 From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
 
 Extraction Language OCaml.
@@ -171,6 +171,20 @@ Extract Constant str_repeat =>
        for j = 0 to k - 1 do Bytes.blit_string s 0 b (j * m) m done;
        Bytes.unsafe_to_string b
      end)".
+
+(* The standard library's list functions as OCaml's own. They are the same
+   functions; the definitions, extracted as they are, recurse once per
+   element and overflow a browser's stack (ol.js, whose compiled plans of a
+   page program map over lists of thousands of literals), where OCaml's
+   map, append, filter, concat and concat_map are tail-recursive modulo
+   cons (OCaml >= 5.1) and fold_right is a fold_left over the reversed list.
+   [runtime/test/platform_agrees.ml] checks them against the definitions. *)
+Extract Inlined Constant List.map => "List.map".
+Extract Inlined Constant List.app => "List.append".
+Extract Inlined Constant List.filter => "List.filter".
+Extract Inlined Constant List.concat => "List.concat".
+Extract Inlined Constant List.flat_map => "List.concat_map".
+Extract Inlined Constant List.fold_right => "(fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))".
 
 (* String length and the conversion of a length to an integer, as OCaml's
    own operations instead of the definitions' unary recursion (which would
