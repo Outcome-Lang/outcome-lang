@@ -9187,6 +9187,8 @@ val merge_fn : bool -> gty -> func
 
 val arr_fn : gty -> func
 
+val tolist_fn : gty -> func
+
 val get_fn : gty -> func
 
 val bsearch_body :

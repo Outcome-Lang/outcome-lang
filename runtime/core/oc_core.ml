@@ -39487,6 +39487,28 @@ let arr_fn te =
        0) :: []))))))))))))))))))) :: []))) :: ((get p) :: ((get n0) :: []))))))))))))),
     c3))
 
+(** val tolist_fn : gty -> func **)
+
+let tolist_fn te =
+  mkfn (I32 :: (I32 :: [])) (I32 :: []) (fun c ->
+    let (i, c0) = fresh_vt I32 c in
+    let (acc, c1) = fresh_vt I32 c0 in
+    let (kc0, c2) = fresh_vt I32 c1 in
+    (((get (Stdlib.Int.succ 0)) :: ((set i) :: ((i32 Big_int_Z.zero_big_int) :: (
+    (set acc) :: ((IBlock (None, ((ILoop (None, ((get i) :: ((IEqz
+    I32) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((get i) :: ((i32 Big_int_Z.unit_big_int) :: (sub32 :: ((set i) :: (
+    (i32
+      (Z.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) (sz te))) :: ((ICall
+    0) :: ((set kc0) :: ((get kc0) :: ((get acc) :: ((st32
+                                                       Big_int_Z.zero_big_int) :: (
+    (get kc0) :: ((i32 (Z.of_N payload)) :: (add32 :: ((get 0) :: ((get i) :: (
+    (i32 (sz te)) :: (mul32 :: (add32 :: ((i32 (sz te)) :: (IMemCopy :: (
+    (get kc0) :: ((set acc) :: ((IBr
+    0) :: [])))))))))))))))))))))))))))) :: []))) :: ((get acc) :: [])))))),
+    c2))
+
 (** val get_fn : gty -> func **)
 
 let get_fn te =
@@ -40007,6 +40029,10 @@ let bench_inst p ats =
              (match g with
               | YL t0 ->
                 (match t0 with
+                 | YBot ->
+                   (match l0 with
+                    | [] -> Some (rt, join_fn)
+                    | _ :: _ -> None)
                  | YS ->
                    (match l0 with
                     | [] -> Some (rt, join_fn)
@@ -40142,6 +40168,16 @@ let bench_inst p ats =
            | YV _ ->
              (match l0 with
               | [] -> Some (rt, arr_id_fn)
+              | _ :: _ -> None)
+           | _ -> None))
+     | PToList ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YA te ->
+             (match l0 with
+              | [] -> Some (rt, (tolist_fn te))
               | _ :: _ -> None)
            | _ -> None))
      | PLen ->

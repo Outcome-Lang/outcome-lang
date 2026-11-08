@@ -38,4 +38,4 @@
 (library
  (name girwasm)
  (modules girwasm)
- (libraries wasmrt wasmio oc_core gir_hook))
+ (libraries wasmrt wasmio oc_core gir_hook unix))

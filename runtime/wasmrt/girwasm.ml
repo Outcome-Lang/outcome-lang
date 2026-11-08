@@ -52,21 +52,45 @@ let tick_fn (i : Wasmrt.inst) (ins : C.ty list list) (outs : C.ty list list) : (
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
   let passable facts = List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts in
+  let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
+  (* OL_WASM_TICK_ONLY=1 (benchmarks of the module alone): after the first
+     tick, outputs are not decoded again; the first tick's are returned *)
+  let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
+  let last = ref None in
+  let t_enc = ref 0. and t_tick = ref 0. and t_dec = ref 0. and calls = ref 0 in
+  if prof then at_exit (fun () ->
+    Printf.eprintf "wasm prof: %d ticks, encode+write %.1f us, tick %.1f us, read+decode %.1f us (per tick)
+"
+      !calls (!t_enc /. float !calls *. 1e6) (!t_tick /. float !calls *. 1e6) (!t_dec /. float !calls *. 1e6));
+  let timed r f = if prof then (let t0 = Unix.gettimeofday () in let x = f () in r := !r +. (Unix.gettimeofday () -. t0); x) else f () in
   Ok
     (fun facts ->
+      incr calls;
       if List.length facts <> List.length ins || not (passable facts) then None else
       match Wasmrt.call reset [||] with
       | None -> None
       | Some base -> (
-          match Wasmio.write_rels i enc_ins facts base with
+          match timed t_enc (fun () -> Wasmio.write_rels i enc_ins facts base) with
           | None -> None
           | Some len -> (
               match Wasmrt.call alloc [| len |] with
               | None -> None
               | Some _ -> (
-                  match Wasmrt.call tick [| base |] with
+                  match timed t_tick (fun () -> Wasmrt.call tick [| base |]) with
                   | None -> None
-                  | Some h -> Wasmio.read_rels i outs (h land 0xffffffff)))))
+                  | Some h -> timed t_dec (fun () ->
+                      (* the codec reads the memory as one copy, not byte by byte through the bindings *)
+                      match (if tick_only then !last else None) with
+                      | Some r -> r
+                      | None ->
+                      let r = Wasmrt.read i 0 (Wasmrt.mem_size i) in
+                      let res = match r with
+                      | None -> None
+                      | Some mem ->
+                          let n = String.length mem in
+                          C.decode_rels (fun a -> if a >= 0 && a < n then Some (String.unsafe_get mem a) else None) outs
+                            (h land 0xffffffff) in
+                      last := Some res; res)))))
 
 (* Compiles [g]'s tick, instantiates it, and registers it for [GirGen.ir_exec]
    on [g]'s program (Gir_hook.Exec). *)
