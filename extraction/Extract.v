@@ -50,7 +50,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
+From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec WasmSub WasmSubEncode GirWasm GirWasmBench.
 
 Extraction Language OCaml.
 
@@ -249,6 +249,12 @@ Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 
 (* The Wasm backend's host codec ([WasmCodec]: facts to and from a module's
    memory; runtime/wasmrt/wasmio.ml) is extracted as proved, with no
    realizations of its own. *)
+(* The Wasm backend's compiler ([GirWasm.compile_tick]: a GIR tick program
+   to a WasmSub module, proved in [GirWasmProof]) and the binary encoder
+   ([WasmSubEncode.encode], TRUSTED, checked by wasm-tools validate and the
+   differential test runtime/test/wasmsub_agrees.ml) are extracted as they
+   are. [GirWasmBench.bench_lib] is an UNPROVED primitives library for
+   benchmarks only (OL_GEN_KIND=w, opt-in), until WasmPrims lands. *)
 Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
@@ -280,4 +286,5 @@ Extraction "runtime/core/oc_core.ml"
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm gst_new gst_new_with gst_set gst_tick retag_ref
-  encode_facts_s encode_rels_s decode_facts decode_rels row_layout.
+  encode_facts_s encode_rels_s decode_facts decode_rels row_layout
+  compile_tick compile_value prim_rt mk_prim_lib entry_index WasmSubEncode.encode WasmSub.invoke WasmSub.instantiate bench_lib.
