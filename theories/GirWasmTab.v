@@ -82,8 +82,6 @@ Proof.
   assert (E2' : lv s2 (k + 2) w2) by (apply lv_setl_ne; [apply lv_setl_ne; [exact E2 | lia | lia] | lia | eapply lv_length; exact E1']).
   apply (wp_lset' M _ (k + 2) _ s2 _ _ (V32 p) w2 E2' ltac:(rewrite T2; reflexivity)).
   set (s3 := setl s2 (k + 2) (V32 p)).
-  assert (L3 : forall j, (j < 3)%nat -> (k + j < length (s_locals s3))%nat).
-  { intros j Hj. unfold s3, s2, s1, setl. cbn [s_locals with_locals]. rewrite !lset1_length. lia. }
   assert (Ki : lv s3 k (V64 (wrap I64 i))).
   { apply lv_setl_ne; [apply lv_setl_ne; [exact (lv_setl_same _ _ _ _ E0) | lia | eapply lv_length; exact E1'] | lia | eapply lv_length; exact E2']. }
   assert (Kn : lv s3 (k + 1) (V32 (Z.of_nat (length l)))).
@@ -125,7 +123,7 @@ Proof.
   { replace (Z.to_N q + 0)%N with (Z.to_N p + N.of_nat (Z.to_nat i) * msize te)%N by (unfold q; lia).
     exact (elems_nth _ _ _ _ _ _ Hel Hx). }
   rewrite <- (app_nil_r (load_at (k + 2) 0 te)).
-  apply (wp_load_at M _ (k + 2) q 0 te x s4 [] _ _ hp Kq ltac:(unfold q; nia) ltac:(unfold q; nia) Hms Hrx).
+  apply (wp_load_at M _ (k + 2) q 0 te x s4 st _ _ hp Kq ltac:(unfold q; nia) ltac:(unfold q; nia) Hms Hrx).
   intros wsx Rx. apply wp_nil. split.
   - unfold s4, s3, s2, s1, setl. cbn [s_locals with_locals].
     rewrite (typeof_lset _ _ _ (V32 p)), (typeof_lset _ _ _ w2), (typeof_lset _ _ _ w1), (typeof_lset _ _ _ w0); try reflexivity.
@@ -140,7 +138,7 @@ Proof.
   - exists hp. split.
     + apply grown_steps; [exact A | reflexivity | reflexivity |]. intros j Hj.
       unfold s4, s3, s2, s1, setl. cbn [s_locals with_locals].
-      rewrite !nth_error_lset1_other by (rewrite ?lset1_length; lia). reflexivity.
+      rewrite !nth_error_lset1_other by nlen. reflexivity.
     + exists x, wsx. split; [| split; [reflexivity | exact Rx]].
       destruct Hv as [-> | [loc ->]]; cbn [prim_sem]; replace (0 <=? i) with true by (symmetry; apply Z.leb_le; lia); exact Hx.
 Qed.
