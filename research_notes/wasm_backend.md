@@ -40,8 +40,10 @@ and can be deleted or reused.
   (`GirWasmFootLoop/FootFoldL/FootMap/FootCases.v`),
   XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
   library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
-  `foot_lib` = proved_lib minus the four row primitives. NOT done:
-  `sime_f_all`, `lib_okF` for `proved_lib`.
+  `foot_lib` = proved_lib minus the four row primitives.
+  `GirWasmFootAll.sime_f_all` is closed (all `okA`, assuming `lib_ok` and
+  `lib_okF`), with footprint companions for heads and concat chains.
+  NOT done: `lib_okF` for `proved_lib`.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -94,8 +96,8 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
 
 ## What is left, in priority order
 
-1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
-   loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
+1. CARRIED-STATE THEOREM (critical path to default-on): consume the closed
+   `GirWasmFootAll.sime_f_all` (F1 handoff in "Footprint companion:
    status"); add the row primitives' extra conclusion (result strings at or
    above b, or the arguments' own bytes) to mergev_inst/sortrows_inst/
    sortpairs_inst and prove `lib_okF proved_lib` (F2 handoff); then
@@ -1650,13 +1652,26 @@ are no-ops at run time.
   for the appropriate compiled input type (`YV`, `YL`, `YBot`).
   `hd_simF` retains the head's `sime_f` for the optimized map shape.
   All wrappers and generator companions are closed under the global
-  context. Item 1 is complete. After `git merge wasm-backend` (up to date),
+  context. Item 1 is complete in `fd95fd3`. After `git merge wasm-backend` (up to date),
   the whole Rocq tree passed the locked Docker `build.sh -j4` check.
-- Item 2 next: `sime_f_all`, with `hd_okF` and a genuine `chain_okF`
-  carrying `fsY` of the strings in the chain's locals. Use
-  `prim_simF L Hlib HlibF db p es` and `concat_sime_f`; project the
-  ordinary chain simulation for the latter. Use explicit projections of
-  induction hypotheses, never proof-search weakening of `sime_f`.
+- Item 2 COMPLETE (closed at 12:44 America/Guatemala, 2026-11-08):
+  `GirWasmFootAll.sime_f_all : forall L db e, lib_ok alloc L ->
+  lib_okF alloc L -> okA e = true -> sime_f L db e`.
+  The stronger `sime_f_all3` concludes
+  `(sime_f L db e /\ hd_okF L db e) /\ chain_okF L db e`.
+  `hd_okF_sim`, `fold_simF`, `mk3F`, and `all_sime_f` are also closed.
+  The induction uses only explicit projections of induction hypotheses,
+  avoiding proof-search weakening of `sime_f`/chain hypotheses.
+- `GirWasmFootChain.v`: `strs_inF` puts `fsY` on every stored operand;
+  `chain_simFull` has `fpre` and returns `strs_inF` with the original
+  extension/local-bound/growth facts. `chain_okF` conjoins the ordinary
+  `chain_ok` and this full companion. `strs_liftF`, `chain_leafF`, and
+  `chain_nodeF` are proved. The all-expression induction uses
+  `prim_simF L Hlib HlibF db p es` for ordinary primitives and
+  `concat_sime_f` with the ordinary projections of the chain hypotheses.
+  All new `Print Assumptions` results, including `sime_f_all`, say
+  "Closed under the global context". The whole tree passed again after
+  `git merge wasm-backend` (up to date), through the shared Docker lock.
 - Item 3 (union footprint and strengthened output invariant) not started.
 - Pitfalls: the scalar helper's final `split` needs parentheses under
   the constructor-distributing semicolons. The map mirror must import
