@@ -23,6 +23,15 @@ external call_ : inst -> fn -> int array -> int option = "ol_wasm_call"
 external mem_size : inst -> int = "ol_wasm_mem_size"
 external get_byte : inst -> int -> int = "ol_wasm_mem_get" [@@noalloc]
 external read : inst -> int -> int -> string option = "ol_wasm_mem_read"
+external call1_i32_ : inst -> fn -> int -> int = "ol_wasm_call1_i32" [@@noalloc]
+type glob
+external global : inst -> string -> (glob, string) result = "ol_wasm_global"
+external global_get : inst -> glob -> int = "ol_wasm_global_get" [@@noalloc]
+external global_set : inst -> glob -> int -> bool = "ol_wasm_global_set" [@@noalloc]
+external mem_reserve : inst -> int -> bool = "ol_wasm_mem_reserve" [@@noalloc]
+external view_ok : inst -> view -> bool = "ol_wasm_view_ok" [@@noalloc]
+external view_blit : view -> int -> string -> bool = "ol_wasm_view_blit" [@@noalloc]
+external view_sub : view -> int -> int -> string = "ol_wasm_view_sub"
 external write : inst -> int -> string -> bool = "ol_wasm_mem_write" [@@noalloc]
 
 let available = available_ ()
@@ -76,3 +85,5 @@ let compile ?cache_dir bytes =
 let func i name sg = match func_ i name sg with Ok f -> Ok { i; f } | Error e -> Error e
 
 let call { i; f } args = call_ i f args
+
+let call1_i32 { i; f } x = call1_i32_ i f x

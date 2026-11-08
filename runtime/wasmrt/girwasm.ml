@@ -536,26 +536,36 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let* i = Wasmrt.instantiate m in
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
-  let* alloc = Wasmrt.func i "alloc" "i:i" in
   let* load = Wasmrt.func i "load" "i:i" in
   let* step = Wasmrt.func i "step" "i:i" in
   let* dump = Wasmrt.func i "dump" ":i" in
+  let* hp = Wasmrt.global i "hp" in
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
+  (* the codec's layouts, once *)
+  let c_ins = Wasmio.prepare enc_ins and c_sts = Wasmio.prepare sts in
   let valid = ref false in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
     !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
+  (* the memory view, taken again only after the memory grew or moved
+     (Wasmrt.view_ok): every use goes through [mem ()] *)
+  let vw = ref (Wasmrt.view i) in
+  let mem () = if Wasmrt.view_ok i !vw then !vw else (vw := Wasmrt.view i; !vw) in
   (* in place, through the codec (a view of the memory, no copy) *)
   let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
-  (* the image of [facts] at [base + gap]: the arena (from [base], its
-     bottom) raised past the gap and the image first, then the image
-     written; the address it was written at *)
-  let write_in ?(gap = 0) base schemas facts =
+  (* the image of [facts] at [base + gap], written straight into the
+     memory: its size first, then the arena top (global 0, "hp", from
+     [base], the arena's bottom after reset) raised past the gap and the
+     image, the memory grown to hold it (what [alloc (gap + len)] does,
+     without the call), then the image; the address it was written at *)
+  let write_in ?(gap = 0) base (c : Wasmio.codec) facts =
     let at = base + gap in
-    match Wasmio.write_rels_after i schemas facts at (fun len -> Wasmrt.call alloc [| gap + len |] <> None) with
-    | None -> None
-    | Some _ -> Some at
+    let len = Wasmio.image_size c facts in
+    if len >= 0 && Wasmrt.mem_reserve i (at + len) && Wasmrt.global_set i hp (at + len)
+       && Wasmio.write_image c (mem ()) at len facts
+    then Some at
+    else None
   in
   (* the gap the step's inputs leave above global 1, where the step moves
      new row buffers and the strings of new rows (GirWasm.move_tab,
@@ -584,7 +594,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let load_facts facts =
     match Wasmrt.call clear [||] with
     | Some base -> (
-        match write_in base sts facts with
+        match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
             | Some top -> bottom := base; live := top - base; true
@@ -620,11 +630,11 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
        end
        else None));
   (* OL_WASM_PROF=2: the host boundary of each step, phase by phase:
-     reset, the inputs (encode, alloc, write), the step call, decoding the
+     reset, the inputs (size, hp and memory, write in place), the step call, decoding the
      row results, the reclaim check; mean ns per step at exit *)
   let prof2 = Sys.getenv_opt "OL_WASM_PROF" = Some "2" in
   let ph = Array.make 5 0. and ph_n = ref 0 in
-  let ph_names = [| "reset"; "inputs (encode, alloc, write)"; "step call"; "decode results"; "reclaim check" |] in
+  let ph_names = [| "reset"; "inputs (size, hp, write)"; "step call"; "decode results"; "reclaim check" |] in
   let tm k f = if prof2 then (let t0 = Unix.gettimeofday () in let r = f () in ph.(k) <- ph.(k) +. (Unix.gettimeofday () -. t0); r) else f () in
   if prof2 then at_exit (fun () ->
     let n = float (max 1 !ph_n) in
@@ -642,7 +652,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
               last load (a step that replaces every table moves about that
               much, with the capacity reserved), at least 64 KiB *)
            let gap = match fixed_gap with Some g -> g | None -> max 65536 (2 * !live) in
-           match tm 1 (fun () -> write_in ~gap base enc_ins facts) with
+           match tm 1 (fun () -> write_in ~gap base c_ins facts) with
            | None -> None
            | Some at ->
              (* OL_WASM_FAULT=after_insert (tests): the tables' counts
