@@ -1291,6 +1291,25 @@ are no-ops at run time.
     the header: `rflat (YV (YRaw tys))` from `WasmCodec.encode_rels`;
     outputs: `out_code`, two loops over the result list (count, then copy
     rows into an array allocated by `call 0`), and the header).
+  - Queue for agent A (sixth holder), in order, each a commit with a whole-tree
+    build: (6) the PArith constant-leaf change (above; also measure Friendzi's
+    start/host events before/after through benchq); (7) the scan compile case
+    (fusion section "The scan compile case": one check `0 <= lo && hi <= count`
+    before the loop, the body's `PGet` unchecked, the current loop as fallback;
+    invariant `lo <= k < hi <= count`) with its sim case; (8) the representation
+    round: (a) `fsafe`/footprint so `map_code` is emitted for non-scalar elements
+    again, (b) the YL list bound via distinct cell addresses (sort's per-cell
+    count check goes); announce new statements here before touching other
+    agents' files, never touch the tick agent's files. Fifth holder's state:
+    (6)-(8) not started.
+  - Pitfalls added by the fifth holder: weakening an induction hypothesis
+    with `apply lemma in IH` or closing goals by `assumption`/`auto` when
+    hypotheses mention `sime`/`chain_ok` can make Rocq unfold `cexp` and run
+    out of memory (9-14 GB); use explicit `proj1 (IH Hq)` terms
+    (`GirWasmSimAll.weak_ih`). Python string literals: `/\` at a line end is a
+    line continuation (write Coq text with Write/Edit or files). `destruct x
+    eqn:E` does not rewrite hypotheses holding beta-redexes: `cbn beta in H`
+    first. `Set Default Timeout 20.` before a slow proof finds the slow sentence.
   - Infrastructure note: the shared `ol_build_lock.sh` dies when a slot's
     owner line holds a multi-line command (`awk '{print $2}'` prints two
     lines into `$(( ))`); `scratchpad/wasm-simA5/lock.sh` is a copy that
