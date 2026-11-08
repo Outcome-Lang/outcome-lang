@@ -685,6 +685,30 @@ Proof (`theories/GirWasmArith.v`, closed under the global context):
   divisor 1, nested under `/`, and a zero divisor (traps), all against
   `prim_sem` by `vm_compute`.
 
+End to end (eb4011d's extraction):
+- Friendzi, `fzprof friendzi.ol 50 8 2` with `OL_GEN=check OL_GEN_KIND=w
+  FZ_INCR=check FZ_TRAPS=1`: before, `wasm steps trapped: host 50, clock
+  1, start 50` (1277 of 1378 ticks through the module); after, no trap,
+  all 1378 ticks through the module, all equal to `tick`.
+- `suite.exe bench` with `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+  benchmarks agree.
+- Timings, `OL_GEN=1 OL_GEN_KIND=w FZ_INCR=1`, benchq headless 2 cores, 3
+  alternating runs, medians, tick ms per event. The machine was heavily
+  loaded (other agents' builds; Docker restarted twice), so absolute
+  numbers are about twice the quiet ones above and runs spread widely:
+
+| event | count | before | after |
+|---|---|---|---|
+| start | 50 | 3.023 | 2.038 |
+| clock | 8 | 3.528 | 1.626 |
+| host | 50 | 0.768 | 0.260 |
+| all 1378 ticks | | 1632 ms | 1527 ms |
+
+  (all-ticks runs: before 1835, 1177, 1632; after 1527, 2117, 1345.)
+  `host` is the cleanest signal (a small tick, now 3x faster without the
+  trap, fallback and reload); `start` and `clock` lose the fallback but pay
+  the bit-by-bit products. Rerun on a quiet machine before quoting.
+
 #### Trusted surface of the server piece
 
 - `Girwasm.register_carried` (about 150 lines of OCaml): the marker rule
