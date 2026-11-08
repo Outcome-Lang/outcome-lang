@@ -11,8 +11,7 @@
     - [GirWasmMap]: the map shapes of [XRange] and [XFoldR] over an array
       ([map_code] for scalar elements, the general fold otherwise).
 
-    [okA] is the fragment: every construct but string concatenation, and the primitives outside [prim_okA]
-    ([ODiv]/[OMod], [PArith], row conversions). [compile_value_sound_all] is the program-level
+    [okA] is the fragment: every construct and every primitive but string concatenation ([prim_okA]). [compile_value_sound_all] is the program-level
     statement for it. *)
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
