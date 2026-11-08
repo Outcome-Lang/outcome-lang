@@ -508,6 +508,42 @@ are no-ops at run time.
       `minv_bindg`, `grown_trans`, `fresh_at`, `cexp_prim` (with the tactic
       `fold_cexps L db Gs Rs`, which turns `cexp`'s local list fix into
       `cexps`).
+  - `GirWasmMem` (agent A, item 2 groundwork), all closed:
+    - `alloc_into_wp`: both paths of `alloc_into n kp` (inline bump; call of
+      `alloc` via `alloc_spec`): old top `hp` in local `kp`, arena at
+      `hp + n`, other globals kept, `same_below hp`. `alloc_into` now emits
+      `[unreachable]` for `n >= 2^32` (GirWasm.v, d85a841).
+    - `fbytes m t ws`: the bytes `store_at` writes for a flat value
+      (`memory.copy` of `msize t` bytes for records). `store_at_wp` (and
+      `store1_wp`, `store64_wp`, `store2_wp`, `copy_wp`): post `spost`, i.e.
+      only `[a, a + msize t)` changes and holds `fbytes`. `store_at_cont`
+      is the continuation form.
+    - `rmem_reloc`: inline bytes copied (`Sh m m' a d k`) keep the value;
+      `rmem_bytes`: a place holding `fbytes mc t ws` of `rflat mc hp t ws v`
+      holds `v` at any bound `lim >= hp` (`lim < 2^32`).
+    - `blk_ok`: after `alloc_into`, `[ILocalGet kp; i; IStore I32 None 0] ++
+      store_at kp payload t k ++ [ILocalGet kp]` (a sum block or list cell;
+      `i` pushes the tag or the next pointer) stores the block.
+    - `rmem_anywhere`: a value at an address >= its bound reads nothing.
+  - `GirWasmSim` additions: `load_at_wp` (inline value pushed as flat;
+    records by wrapped address via `rec_addr`), `mk_sum_ok`, and `sim_ok`
+    now covers `XInl`/`XInr` (`ok` extended).
+  - Representation changes (minimal, proof-driven): `rflat` YA/YV carry
+    `0 <= c < 2^32` (c585fb3); `arr`'s first conjunct is
+    `(c = Z.of_nat (length l) /\ c < 2 ^ 32)` (95dbb9e).
+  - Next for item 2 (agent A): `mk_cell_ok` (same as `mk_sum_ok` with
+    `i := ILocalGet kt`, after `[ILocalSet kt]`), then `XNil`/`XCons`;
+    `XCase` (like `XIf` plus a bind; scrutinee pointer into `kp`, payload by
+    `load_at_wp` at `p + payload`); `XMatchL` (YL via `load_at_wp`, YV branch
+    needs the pointer/count arithmetic); `mk_record` (`set_all`,
+    `alloc_into`, `store_fields` by induction with `store_at_cont`, then
+    `flds` by `rmem_bytes` per field, field ranges from `fend_ge`/`up_ge`),
+    `XTup`/`XProj` (`load_at_wp` at `offsets`), `cconst` (data segment via
+    `data_ok`; records/sums/cells reuse the above). Then the footprint
+    companion (`rfoot`) the coordinator asked for, so `map_code` can be
+    proved: footprint of a representation, agreement on it preserves
+    `rflat`, `menv` footprints below `hp`, and `mpost`'s result footprint
+    within the environment's union `[hp, hp')`.
 - Technique that worked:
   - Read code through `wp M run code s st Post`: a match on
     `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
@@ -573,6 +609,12 @@ are no-ops at run time.
   - With Z scope open, a numeral passed to a `nat`-typed `let`-lambda needs
     `%nat`.
   - Pattern variables named `tt` or `Gt` clash with constructors.
+  - In an `all:` (or `;`) tactic, terms that name hypotheses or variables
+    (`p`, `lim`) are not found: use pattern variables or a helper lemma.
+    A `-` bullet followed by `all:` lines focuses only that bullet's goal;
+    use `{ }` for the first cases. `eapply` leaves evars that `lia` cannot
+    see through: solve the goal that instantiates them first.
+  - Python on Windows writes CRLF: open files with `newline=''`.
   - The `do '` notation is `Local` to each file.
 
 ### Proof B: status
