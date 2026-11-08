@@ -176,6 +176,22 @@ let () =
         let t0 = !Girwasm.traps and r0 = !Server.Cur.gen_reloads in
         for _ = 1 to 2 do check_kind "trap, Wasm in place" "w" trap (trap_events 150) done;
         let traps = !Girwasm.traps - t0 in
-        Printf.printf "gen_server: trap, Wasm in place: %d steps trapped, %d reloads of tables\n%!" traps (!Server.Cur.gen_reloads - r0);
-        if traps = 0 then (print_endline "gen_server: trap: no Wasm step trapped"; exit 1)
+        Printf.printf "gen_server: trap, Wasm in place: %d steps trapped (before the insertion), %d reloads of tables\n%!"
+          traps (!Server.Cur.gen_reloads - r0);
+        if traps = 0 then (print_endline "gen_server: trap: no Wasm step trapped"; exit 1);
+        (* genh's step inserts in place last (the tables close its result
+           tuple), so a real trap after an insertion can only come from the
+           epilogue (an allocation past the memory limit, the time limit);
+           the glue's fault injection fails every other step that grew a
+           table, after the insertion, the same way: the tables are then
+           undefined, and the next tick must reload them *)
+        match Girwasm.register_server ~fault:true trap.Elab.prog 100000 with
+        | Error e -> Printf.printf "gen_server: trap: %s\n%!" e; exit 1
+        | Ok () ->
+            let a0 = !Girwasm.traps_after_insert and r0 = !Server.Cur.gen_reloads in
+            for _ = 1 to 2 do check_kind "failed after insertion, Wasm in place" "w" trap (trap_events 150) done;
+            let after = !Girwasm.traps_after_insert - a0 in
+            Printf.printf "gen_server: failed after insertion, Wasm in place: %d steps failed after an in-place insertion, %d reloads of tables\n%!"
+              after (!Server.Cur.gen_reloads - r0);
+            if after = 0 then (print_endline "gen_server: no step failed after an in-place insertion"; exit 1)
   end

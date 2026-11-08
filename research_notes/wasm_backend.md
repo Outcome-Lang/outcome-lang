@@ -324,10 +324,11 @@ refused subexpression with its parts' types.
   give `None`, a bail, and the server reloads from the facts. A step that
   traps leaves the tables undefined: the hook marks them invalid, and every
   later step or dump bails until the next load.
-- **The gap.** The host writes a step's inputs `OL_WASM_GAP` bytes (default
-  64 KiB) above global 1; the step keeps the strings of rows it inserted in
-  place there (the carried-state invariant under "Entry ABI"). A step whose
-  kept strings do not fit keeps its whole arena instead.
+- **The gap.** The host writes a step's inputs `OL_WASM_GAP` bytes above
+  global 1 (default: twice the carried region after the last load, at
+  least 64 KiB); the step moves new row buffers and the strings of new rows
+  there (the carried-state invariant under "Entry ABI"). A step whose moved
+  bytes do not fit keeps its whole arena instead.
 - **Reclaim** (`OL_WASM_RECLAIM`): garbage below global 1 only grows
   (strings of rows deleted later; whole arenas kept when a table is
   replaced or outgrows its buffer). After a step, when the carried region
@@ -359,7 +360,16 @@ Tests (all pass, `./wasmrt.sh`, OCaml 5.3; no longer gated on
   `ist_tick`; rollbacks and states put back included). Plus
   `gen_server_trap.ol`: a POST whose response overflows the native integer
   range traps the step (39 of 300 ticks), the tick falls back, the tables
-  are reloaded, and every tick agrees.
+  are reloaded, and every tick agrees. Those traps come before the
+  insertion: genh's step inserts in place last (the tables close its result
+  tuple; `OL_WASM_DIAG=2` prints the step's shape), so a real trap after
+  `PInsRows` can only come from the epilogue (an allocation past
+  `OL_WASM_MAX_MEMORY`, the time limit). The same program is then run with
+  the glue's fault injection (`register_server ~fault:true`, or
+  `OL_WASM_FAULT=after_insert`), which fails every other step that
+  returned with a table grown in place, exactly as such a trap would: 53
+  of 300 steps fail after an insertion, the tables are reloaded, every tick
+  agrees.
 - `suite.exe`, `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
   benchmarks, reloading before every timed tick, and with
   `OL_WASM_NORELOAD=1` the todo benchmarks chained on the module's tables
@@ -367,9 +377,13 @@ Tests (all pass, `./wasmrt.sh`, OCaml 5.3; no longer gated on
   each response's hash and each tick against `ist_tick`): all agree.
 - Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
   FZ_INCR=check`): 438 ticks, all equal to `tick`; 397 through the module,
-  41 steps trap and fall back (host 20, start 20: the 63-bit hashing that
-  the OCaml code runs as fused `PArith`, which traps in the Wasm code's
-  range checks; clock 1, not investigated).
+  41 steps trap and fall back (host 20, start 20, clock 1). All three trap
+  at the same kind of instruction (`fzprof` with `FZ_TRAPS=1` prints the
+  offset; `OL_WASM_SAVE=FILE` writes the module for `wasm-tools print
+  --print-offsets`): `int_op OMul`'s overflow check, in std/text.ol's
+  `mix`. The clock tick is a timed round change in a royale lobby
+  (`deal_seed(l, t) :- now(t), due(l), ...`), which deals with `mix` as
+  `start` does. See "Wide products in PArith" below.
 - `ol run examples/todo/todo.ol --db F.sqlite` under `OL_GEN=check
   OL_GEN_KIND=w`: adds (one title with a two-byte character), a toggle and
   a delete, restarted twice; the page is byte-identical across each
@@ -385,18 +399,23 @@ benchq headless 2 cores, medians of 3 runs, µs:
 
 | benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
 |---|---|---|---|---|
-| todo-get-10 | 2.2 | 4.3 | 2.4 | 3.9 |
-| todo-get-100 | 18.5 | 31.9 | 18.8 | 28.2 |
-| todo-get-1000 | 195 | 324 | 206 | 292 |
-| todo-post-1000 | 8.6 | 51.9 | 0.5 | 1.7 |
-| reach-200 | 79.8 | 108 | (reloads) | |
-| report-300x1500 | 230 | 441 | (reloads) | |
+| todo-get-10 | 2.5 | 5.0 | 2.2 | 3.8 |
+| todo-get-100 | 18.4 | 33.4 | 18.2 | 28.7 |
+| todo-get-1000 | 183 | 314 | 183 | 270 |
+| todo-post-1000 | 9.1 | 50.0 | 0.5 | 1.6 |
+| reach-200 | 63.6 | 97.0 | (reloads) | |
+| report-300x1500 | 219 | 449 | (reloads) | |
+
+(After `move_tab`, 447ebf9. Before it, 2c83e29, with reloads: 2.2 / 4.3,
+18.5 / 31.9, 195 / 324, 8.6 / 51.9, 79.8 / 108, 230 / 441; chained
+todo-post 0.5 / 1.7.)
 
 todo-post-1000 chained is the server's case: the row goes in place and its
 one string is copied into the gap (0.5 µs; before the string fix 0.6-0.7
 µs, with the strings left in the arena). With a reload before each tick
 the loaded table has no spare capacity, so the insertion moves it to a
-doubled buffer and the step keeps its arena (8.6 µs). Before the scan
+doubled buffer, which the epilogue copies into the gap (9.1 µs; before
+`move_tab` it kept the whole arena instead, 8.6 µs). Before the scan
 started at the lowest written row it scanned the whole table: 5.7 µs
 chained.
 
@@ -433,30 +452,81 @@ plugin):
 | host | 50 | 0.072 | 0.108 | 0.104 | 0.414 (traps, falls back) |
 | all 1378 ticks | | 381 ms | 638 ms | 187 ms | 844 ms |
 
-`w` runs genh's step (every stratum every tick), so its peer is `h`, which
-it trails by a third: the module step averages 420 µs; 248 reclaims at
-about 380 µs each (Friendzi's tables are mostly replaced, not inserted
-into, so most steps keep their whole arena); and 101 trapping steps (host,
-start, one clock) pay for the trap, the fallback and a reload. Strata
-skipping (`m`) is not compiled to Wasm.
+That was before `move_tab` (2c83e29): Friendzi's tables are mostly
+replaced by new arrays, not inserted into, so most steps kept their whole
+arena, and 248 reclaims followed at about 380 µs each. With new tables
+moved into the gap (ce86a5b; all four alternating, 3 runs each):
+
+| event | count | incr | h | m | w |
+|---|---|---|---|---|---|
+| start | 50 | 0.307 | 0.800 | 0.171 | 1.274 (traps, falls back) |
+| report | 320 | 0.159 | 0.701 | 0.099 | 0.699 |
+| open | 450 | 0.483 | 0.295 | 0.209 | 0.349 |
+| add_game | 100 | 0.140 | 0.602 | 0.080 | 0.588 |
+| join | 400 | 0.130 | 0.346 | 0.088 | 0.419 |
+| clock | 8 | 0.536 | 0.905 | 0.286 | 1.534 |
+| host | 50 | 0.077 | 0.121 | 0.121 | 0.403 (traps, falls back) |
+| all 1378 ticks | | 359 ms | 610 ms | 192 ms | 705 ms |
+
+Reclaims 248 -> 15 per run (about 320 µs each); the module step averages
+about 400 µs. `w` runs genh's step (every stratum every tick), so its peer
+is `h`, which it now trails by 16%; much of the rest is the 101 trapping
+steps (host, start, one clock), each paying for the trap, the fallback and
+a reload. Strata skipping (`m`) is not compiled to Wasm.
 
 Default path: suite.exe built from 659d8cd against this branch, no
 `OL_*` settings, benchq headless 2 cores, 3 alternating runs, medians:
 geomean new/base 0.970 (per benchmark 0.91-1.03; the code on the default
 path is unchanged, so this is the noise band).
 
+#### Wide products in PArith (proposal for the compiler piece)
+
+Every Wasm trap on Friendzi is the same: `tmpl_code` compiles a `PArith`
+template operator by operator through `int_op`, and each product and sum
+is checked against the native range (`OMul` divides back, `range_check`),
+while `Gir.prim_sem (PArith t)` evaluates the template in `Z` (`teval`)
+and checks only the result's range. std/text.ol's `mix`
+
+    x = (a * 2862933555777941757 + b * 3202034522624059733 + 1013904223) % 4611686018427387847
+    y = (x * 3935559000370003845 + 2691343689449507681) % 4611686018427387847
+    (y / 7) % 1000000007
+
+has products near 2^124 (a is a time in ms or a request id, about 1.8e12),
+so the first `i64.mul` fails its check (offset 0x111138 for `host`,
+0x12e428 for `start` and the clock tick, both the `OMul` overflow
+`unreachable`). The template's result is in range; only intermediates are
+not.
+
+Proposed fix (compiler side, `tmpl_code`/`int_op`; not done here): under a
+`CBin OMod e (CConst (VInt m))` with `0 < m < 2^62`, compile the subtree
+`e` modulo `m` when it uses only `+`, `-`, `*`, variables and constants.
+`Z.modulo` by a positive `m` is a ring morphism onto `[0, m)`, so `e mod m`
+equals the result of reducing every leaf mod `m` and every `+`/`-`/`*` mod
+`m` (`Z.add_mod`, `Z.sub_mod`, `Z.mul_mod` in the proof). Each operation
+then stays in i64: `addmod` is one add (operands below 2^62) and a
+conditional subtract; `mulmod` needs the 124-bit product: four 32x32->64
+partial products into a (hi, lo) pair, then the remainder of the 128-bit
+value by `m`, by shift-subtract (64 rounds) or Barrett with a constant
+precomputed for `m` at compile time. A subtree with `/` or `%` inside, or
+a non-constant modulus, keeps today's checked path. As primitives this is
+`mulmod a b m` and `addmod`, each with a value spec over `Z` and an
+`inst_ok` proof; as compiler code it is a new case of `tmpl_code` whose
+correctness is the morphism lemma plus the limb arithmetic. Either removes
+all 101 fallbacks of a Friendzi run (7% of its ticks).
+
 #### Trusted surface of the server piece
 
-- `Girwasm.register_carried` (about 130 lines of OCaml): the marker rule
+- `Girwasm.register_carried` (about 150 lines of OCaml): the marker rule
   above (a step or dump runs only on the last load's markers, and not after
   a trap), the gap and the reclaim (dump, clear, load of the same facts),
-  and decoding the step's row results. With the module computing genh's
+  and decoding the step's row results. The fault injection (off unless
+  asked for) only turns a successful step into a bail. With the module computing genh's
   load, step and dump on the tables in place, this is the in-place code's
   contract that `GirServer` assumes of a registered module.
 - `Wasmio.write_rels_after` (10 lines): `write_rels` with the host's
   `alloc` between encoding and writing.
 - The carried module itself: `compile_carried`'s load, step (including the
-  epilogue's string keeping, `keep_tabs`) and dump are not proved, and the
+  epilogue's `move_tab`/`keep_tab`) and dump are not proved, and the
   benchmark library (`ins_fn` with its header word, `lower`, `chars`, list
   equality) is unproved. The load/dump/step proofs in GirServer style are
   the open part of this piece.
@@ -1055,12 +1125,16 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     table's rows reference (row buffers and string bytes) lies below
     global 1.** Two rules give it (`cstep`'s epilogue):
     - When any table's row buffer ends up at or above global 1 (a new
-      table, or an insertion that outgrew its capacity), the step keeps
+      array, or an insertion that outgrew its capacity), its rows are
+      copied into the gap (below), with room for its capacity, the header's
+      ptr moved there and its fourth word set to 0 (`move_tab`); an array
+      result's fourth word is always 0 (it may be a view of another
+      table's rows). Only when the gap is too small does the step keep
       everything it allocated (global 1 := global 0).
-    - Otherwise, for each table whose count changed during the step (the
-      counts are recorded in the prologue; only `PInsRows` changes a
-      carried table in place, and only by adding rows, so an unchanged
-      count means no insertion), every string column whose bytes lie at or
+    - Then, for each table whose fourth word is below its count (the
+      prologue sets the word to the count; only `PInsRows` changes a
+      carried table in place, only by adding rows, and it lowers the word;
+      a moved or array table has 0), every string column whose bytes lie at or
       above global 1 (only rows new in this step can have such: `PInsRows`
       copies a row's (ptr, len), and the bytes stay in the tick's inputs or
       the step's scratch) is copied into the *gap* the host leaves between
@@ -1075,8 +1149,9 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
       count and `GirWasmBench.ins_fn` lowers (its merge from the end leaves
       the rows below that index as they were). Appending one row scans one
       row, not the table.
-  - Memory reclaim: garbage below global 1 grows only on such steps (kept
-    strings of rows deleted later, whole arenas kept by the first rule).
+  - Memory reclaim: garbage below global 1 grows by the old buffers of
+    replaced or moved tables, kept strings of rows deleted later, and
+    whole arenas kept when the gap was too small.
     The host reclaims it by dump + clear + load when the carried region
     passes a threshold, and reloads after a trap, since a trapped step
     leaves the tables undefined.
@@ -1316,6 +1391,10 @@ argument types):
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
 | others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
+| `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
+| `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
+| `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
+| `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
