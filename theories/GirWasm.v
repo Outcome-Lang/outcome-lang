@@ -581,13 +581,16 @@ Definition store_at (kp : nat) (off : N) (t : gty) (k : nat) : list instr :=
 
 (** [n] bytes from the arena, their address into local [kp]: inline when
     the new top stays below the memory's end (a bump of global 0), else
-    through [alloc] (function 0), which grows the memory. *)
+    through [alloc] (function 0), which grows the memory. A size of 2^32
+    or more cannot fit the memory: a trap (its i32 constant would wrap). *)
 Definition alloc_into (n : N) (kp : nat) : list instr :=
+  if (n <? 2 ^ 32)%N then
   [IGlobalGet 0; ILocalSet kp;
    ILocalGet kp; IExtendU; IConst I64 (Z.of_N n); IBin I64 BAdd;
    IMemSize; IExtendU; IConst I64 16; IBin I64 BShl; IRel I64 RGeU;
    IIf None [IConst I32 (Z.of_N n); ICall 0; ILocalSet kp]
-            [ILocalGet kp; IConst I32 (Z.of_N n); IBin I32 BAdd; IGlobalSet 0]].
+            [ILocalGet kp; IConst I32 (Z.of_N n); IBin I32 BAdd; IGlobalSet 0]]
+  else [IUnreachable].
 
 (** The number of bytes in local [kn] (i32) from the arena, their address
     into local [kp], as [alloc_into]. *)
