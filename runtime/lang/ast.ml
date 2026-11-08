@@ -125,7 +125,31 @@ type role = RInput | RState | RView | ROutput
 (* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
 type route_seg = RLit of string | RParam of string * sty
 
+(* A page template's tree (Parser.parse_template). It becomes rules once the
+   program's parts are known (Parser.template_rules, from Elab.expand_pages). *)
+type tattr = TStr of string | TExpr of expr | TFlag
+
+type titem =
+  | TElem of telem
+  | TText of string
+  | TTextExpr of expr
+  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
+  | TWith of literal list * titem list (* {with literals} ... {/with}: at most once *)
+  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
+
+and telem = {
+  tag : string;
+  tkind : string option;
+  tkey : expr option;
+  tattrs : (string * tattr) list;
+  kids : titem list;
+  tpos : pos;
+  tsrc : string; (* the opening tag, for messages *)
+}
+
 type decl =
+  | DPage of titem list * pos (* [page { ... }] *)
+  | DPart of string * (string * sty) list * titem list * pos (* [part name(x: T, ...) { ... }] *)
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos

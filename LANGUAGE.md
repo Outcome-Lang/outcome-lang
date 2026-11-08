@@ -1640,6 +1640,11 @@ page {
   condition may itself hold one, as in `{if if a then b else c}`). An element repeated
   by a `{for}` must have a key, and the compiler says so if it has none; an `{if}`
   repeats nothing, so what it holds needs no key of its own.
+- `{with literals} ... {/with}` is a `{for}` that draws what it holds at most once, with
+  the values the literals bind: `{with here(w, p), project(p, name, _)}`. What it holds
+  keeps the key from above, as under an `{if}`. If the literals could match twice, the
+  page would have two elements with one kind and key, and the page's key proof refuses
+  the program, so a `{with}` says, where a reader sees it, that nothing repeats there.
 - `attr="text"` or `attr={expression}`; an attribute with no value is `""`.
 - Text and `{expression}`s inside an element are its text: runs of white space are one
   space, the ends are trimmed, and white space across a line break is layout. Text under
@@ -1650,6 +1655,42 @@ page {
 
 The template is only a shorthand: the rules it makes go through the compiler and the
 verified checker like any others, and errors point back into the template.
+
+#### Parts
+
+A page can be built from parts, each declared where its feature is, in any file the
+program uses:
+
+```
+// app/changes.ol
+part changes-tab(p: int, g: int) {
+  <section #changes[p] class="changes">
+    <header #chhead[p]>{for group(g, label: l, ..)}{l}{/for}</header>
+    {for drow(g, k, ..)}<div #drow[k]>...</div>{/for}
+  </section>
+}
+
+// app/page.ol
+page {
+  <main class="main">
+    {for showing(p, t), ptab(t, kind: ChangesTab, g: g, ..)}<changes-tab p={p} g={g}/>{/for}
+  </main>
+}
+```
+
+- A part's name has a `-` in it, as a custom element's does, so it is never taken for
+  an HTML tag. `<changes-tab p={p} g={g}/>` draws the part there: its elements, under the
+  element that holds the tag, in the tag's place among its siblings.
+- Its parameters are bound to the tag's values (`p={...}`, or `p="text"`); every one
+  must be given, and the tag takes nothing else. A part reads the program's facts with
+  its own `{for}` and `{with}`, like the page.
+- Its variables are its own: a part that names `k` inside does not see the page's `k`.
+- Parts use parts; a part that uses itself, directly or through others, is an error.
+- With a widget (`widget "x.js".`), a tag with a `-` that names no part is one of the
+  widget's custom elements, as before; without one, it is an error (no such part).
+- It is only notation: each use is written out into the page's rules before anything is
+  checked. A part used in several places gives its elements keys that tell the uses
+  apart (inside a `{for}`), or the page's key proof says which ones it cannot.
 
 The renderer, `ol-dom.js` (served with `ol.js`), makes the DOM match the facts and
 reports a click on a button, link, checkbox or `[data-click]` element as `click`, and a
@@ -2647,7 +2688,7 @@ planner selection, changing state, and sparse-query candidate reduction.
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
 | compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. For meaning, the proofs are about its translation of the program's outcomes, which `ol check --show-core` prints |
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
-| the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
+| the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates (parts and `{with}` included: `runtime/test/part_checks.ml` compares a page with parts to the page written out) | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage, replication to a standby (`runtime/src/replication.ml`) | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets; `failover_check.ml` kills a primary and finds every answered tick on its standby) |
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |

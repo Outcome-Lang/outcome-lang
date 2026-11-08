@@ -2729,6 +2729,7 @@ let rec rename_decl f (d : decl) : decl =
   | d -> d
 
 let decl_pos = function
+  | DPage (_, p) | DPart (_, _, _, p) -> p
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
   | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
@@ -5351,6 +5352,36 @@ let place_named cols_of ~head ?agg (rel : string) (p : pos) (args : expr list) :
 (* Every atom with named columns or [..] as the plain atom it stands for, in column
    order with [_] for the columns [..] leaves out. Only notation: nothing after this
    sees a name. *)
+(* A program's pages as rules (Parser.template_rules), each part a tag names
+   written out where it stands. Once modules are expanded: a part may come
+   from a file the program uses. *)
+let expand_pages (decls : decl list) : decl list =
+  let parts = List.filter_map (function DPart (n, ps, body, p) -> Some (n, (ps, body, p)) | _ -> None) decls in
+  List.iteri
+    (fun i (n, (_, _, p)) ->
+      if List.exists (fun (m, _) -> m = n) (List.filteri (fun j _ -> j < i) parts) then
+        error p "there is already a part called %s" n)
+    parts;
+  (* the names in a part that are not its variables: enum cases and constants *)
+  let globals =
+    List.concat_map
+      (function
+        | DEnum (_, cases, _) -> cases
+        | DUnion (_, cases, _) -> List.map fst cases
+        | DParamConst (n, _, _, _) -> [ n ]
+        | _ -> [])
+      decls
+  in
+  let is_var x = x <> "_" && not (List.mem x globals) in
+  let table = List.map (fun (n, (ps, body, _)) -> (n, (List.map fst ps, body))) parts in
+  let widgets = List.exists (function DWidget _ -> true | _ -> false) decls in
+  List.concat_map
+    (function
+      | DPage (items, p) -> Parser.template_rules ~parts:table ~widgets ~is_var p items
+      | DPart _ -> []
+      | d -> [ d ])
+    decls
+
 let resolve_named (decls : decl list) : decl list =
   let cols_of = named_columns decls in
   let atom ?(head = false) rel p args = fst (place_named cols_of ~head rel p args) in
@@ -5417,7 +5448,7 @@ let compile ?(file = "") (src : string) : program =
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (resolve_named (expand_uses file (Parser.parse_program src)))) in
+  let written = expand_formulas (resolve_types (resolve_named (expand_pages (expand_uses file (Parser.parse_program src))))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
