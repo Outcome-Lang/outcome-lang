@@ -36,9 +36,12 @@ export function hasAtom(e: Expr, isRel: (f: string) => boolean): boolean {
     case "proj": case "field": return h(e.a);
     case "tuple": case "list": return e.es.some(h);
     case "record": return e.fs.some((f) => h(f.e));
+    case "with": return h(e.a) || e.fs.some((f) => h(f.e));
     case "if": return h(e.c) || h(e.a) || h(e.b);
     case "fold": return h(e.l) || h(e.init) || h(e.body);
     case "match": return h(e.e) || h(e.none) || h(e.some);
+    case "matchCases": return h(e.e) || e.cases.some((c) => h(c.body));
+    case "ok": case "err": return h(e.a);
     default: return false;
   }
 }
@@ -146,12 +149,14 @@ function varsOf(e: Expr, isCase: (x: string) => boolean): { name: string; at: Ex
       case "call": e.args.forEach(g); return;
       case "tuple": case "list": e.es.forEach(g); return;
       case "bin": g(e.a); g(e.b); return;
-      case "un": case "proj": case "field": g(e.a); return;
+      case "un": case "proj": case "field": case "ok": case "err": g(e.a); return;
       case "if": g(e.c); g(e.a); g(e.b); return;
       case "let": g(e.a); go([e.x.name, ...bound], e.b); return;
       case "fold": g(e.l); g(e.init); go([e.x.name, e.acc.name, ...bound], e.body); return;
       case "match": g(e.e); g(e.none); go([e.x.name, ...bound], e.some); return;
+      case "matchCases": g(e.e); e.cases.forEach((c) => go([...c.vars.map((v) => v.name), ...bound], c.body)); return;
       case "record": e.fs.forEach((f) => g(f.e)); return;
+      case "with": g(e.a); e.fs.forEach((f) => g(f.e)); return;
       default: return;
     }
   };
@@ -170,6 +175,7 @@ export function checkOneSided(alts: BodyLit[][], head: Expr[], isRel: (f: string
     if (l.l === "expr" && l.e.k === "call" && isRel(l.e.f.name))
       return l.e.args.map(plain).filter((x): x is string => !!x && !bound.includes(x));
     if ((l.l === "bind" || l.l === "some") && !bound.includes(l.x.name)) return [l.x.name];
+    if (l.l === "in") return l.xs.map((x) => x.name).filter((x) => !bound.includes(x));
     return [];
   };
   const uses = (l: BodyLit): { name: string; at: Expr }[] => {

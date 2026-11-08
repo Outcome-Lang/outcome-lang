@@ -38,12 +38,14 @@ Fixpoint tdef (G : aenv) (t : tm) : option ty :=
       | Some TBool, Some ta, Some tb => if ty_eqb ta tb then Some ta else None
       | _, _, _ => None
       end
+  | TPr _ _ | TE _ _ _ => None
   end.
 
 Lemma tdef_sound : forall G V t ty, vtyped G V -> tdef G t = Some ty ->
   exists v, tsem V t = Some v /\ check_value v ty = true.
 Proof.
-  intros G V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb]; intros ty HV H; simpl in *.
+  intros G V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | pa IHpa pb IHpb | px pe pa IHpa];
+    intros ty HV H; simpl in *; try discriminate.
   - exists (V a). split; [reflexivity | apply HV, H].
   - exists c. split; [reflexivity |]. destruct c; simpl in H; inversion H; reflexivity.
   - destruct (tdef G a) as [ta|] eqn:Ea; try discriminate.
@@ -202,24 +204,10 @@ Definition wext (ps : list pat) (k : nat) (w : tmap) : tmap :=
 (** What the request determines, then the witnesses' columns. *)
 Definition mw (m w : tmap) : tmap := fun y => match m y with Some t => Some t | None => w y end.
 
-Lemma tr_mono : forall e m1 m2 t, (forall y u, m1 y = Some u -> m2 y = Some u) ->
-  tr m1 e = Some t -> tr m2 e = Some t.
-Proof.
-  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
-                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
-                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
-    intros m1 m2 t Hs H; simpl in *; try discriminate.
-  - apply Hs. exact H.
-  - exact H.
-  - destruct (tr m1 a) as [ta|] eqn:E; try discriminate. rewrite (IHa m1 m2 ta Hs E). exact H.
-  - destruct (tr m1 a) as [ta|] eqn:E1; try discriminate. destruct (tr m1 b) as [tb|] eqn:E2; try discriminate.
-    rewrite (IHa m1 m2 ta Hs E1), (IHb m1 m2 tb Hs E2). exact H.
-  - destruct (tr m1 c) as [tc|] eqn:E1; try discriminate. destruct (tr m1 a) as [ta|] eqn:E2; try discriminate.
-    destruct (tr m1 b) as [tb|] eqn:E3; try discriminate.
-    rewrite (IHc m1 m2 tc Hs E1), (IHa m1 m2 ta Hs E2), (IHb m1 m2 tb Hs E3). exact H.
-  - destruct (tr m1 a) as [ta|] eqn:E1; try discriminate. rewrite (IHa m1 m2 ta Hs E1).
-    eapply IHb; [| exact H]. intros y u Hy. cbv beta in Hy |- *. destruct (String.eqb y x); [exact Hy | apply Hs, Hy].
-Qed.
+(* a map that gives fewer variables, each the same term, agrees as well *)
+Lemma agrees_sub : forall m1 m2 E V, (forall y u, m1 y = Some u -> m2 y = Some u) ->
+  agrees m2 E V -> agrees m1 E V.
+Proof. intros m1 m2 E V Hs H x v t Hl Hm. eapply H; [exact Hl | apply Hs, Hm]. Qed.
 
 (** ** One rule's firing condition *)
 
@@ -568,7 +556,10 @@ Inductive rest_cond (m W : tmap) (allps : list pat) (Qs : list query) : literal 
 | rc_neg : forall x ps args k,
     all_some (map (neg_arg m) ps) = Some args -> nth_error Qs k = Some (x, args) ->
     rest_cond m W allps Qs (LNeg x ps) (TUn ONot (TA (AE k)))
-| rc_guard : forall e t, tr (mw m W) e = Some t -> rest_cond m W allps Qs (LGuard e) t.
+(* the guard as translated when it was reached: with the witness columns
+   named so far, which [W] all names too *)
+| rc_guard : forall e t w, (forall y u, w y = Some u -> W y = Some u) ->
+    tr (mw m w) e = Some t -> rest_cond m W allps Qs (LGuard e) t.
 
 Lemma rest_cond_mono : forall m W allps Qs Qs' l c,
   (forall j x, nth_error Qs j = Some x -> nth_error Qs' j = Some x) ->
@@ -620,8 +611,7 @@ Proof.
       exists W. split; [exact Hsub | split; [| split; [| split; [exact Hm2 | exact Hb]]]].
       * intros y t' HW. destruct (Hext y t' HW) as [Hw | [x' [ps' [args' [k' [i [Hin Hrest]]]]]]]; [left; exact Hw |].
         right. exists x', ps', args', k', i. split; [right; exact Hin | exact Hrest].
-      * constructor; [| exact Hf]. constructor. eapply tr_mono; [| exact Et].
-        intros y u Hy. unfold mw in *. destruct (m y); [exact Hy | apply Hsub, Hy].
+      * constructor; [| exact Hf]. eapply rc_guard; [exact Hsub | exact Et].
     + discriminate.
 Qed.
 
@@ -709,8 +699,12 @@ Proof.
   - simpl. eauto.
 Qed.
 
-Lemma rest_cond_guard : forall m W allps Qs e c, rest_cond m W allps Qs (LGuard e) c -> tr (mw m W) e = Some c.
-Proof. intros m W allps Qs e c H. inversion H; subst; assumption. Qed.
+Lemma rest_cond_guard : forall m W allps Qs e c, rest_cond m W allps Qs (LGuard e) c ->
+  exists w, (forall y u, mw m w y = Some u -> mw m W y = Some u) /\ tr (mw m w) e = Some c.
+Proof.
+  intros m W allps Qs e c H. inversion H; subst. exists w. split; [| assumption].
+  intros y u Hy. unfold mw in *. destruct (m y); [exact Hy | auto].
+Qed.
 
 Lemma rest_cond_pos : forall m W allps Qs x ps c, rest_cond m W allps Qs (LPos x ps) c ->
   exists args k, all_some (map (ex_arg m allps) ps) = Some args /\ nth_error Qs k = Some (x, args) /\
@@ -979,11 +973,11 @@ Proof.
     destruct l as [x ps | | | |]; try discriminate. apply Hposh. exact Hl. }
   assert (Hguard : forall e, In (LGuard e) rest -> eval s e = Some (VBool true)).
   { intros e Hin. destruct (Forall2_in_l _ _ _ _ _ Hconds Hrest_true Hin) as [c [Hrc Hct]].
-    pose proof (rest_cond_guard _ _ _ _ _ _ Hrc) as Htr.
+    destruct (rest_cond_guard _ _ _ _ _ _ Hrc) as [w0 [Hw0 Htr]].
     destruct (guard_typed _ _ _ _ _ Hb (Hin_rest _ Hin)) as [G' [Hte Hsub]].
     assert (HE' : env_ok G' s) by (intros y t' Hy; apply HE, Hsub, Hy).
     destruct (eval_sound e G' s TBool Hte HE') as [v [Hev _]].
-    pose proof (tr_sound e (mw m W) s V c v HAW Htr Hev) as E. rewrite Hct in E. injection E as E. subst v. exact Hev. }
+    pose proof (tr_sound e (mw m w0) s V c v (agrees_sub _ _ s V Hw0 HAW) Htr Hev) as E. rewrite Hct in E. injection E as E. subst v. exact Hev. }
   assert (Hneg : forall x ps, In (LNeg x ps) rest -> holds (in_db d) s (LNeg x ps)).
   { intros x ps Hin. destruct (Forall2_in_l _ _ _ _ _ Hconds Hrest_true Hin) as [c [Hrc Hct]].
     destruct (rest_cond_neg _ _ _ _ _ _ _ Hrc) as [args [k [Ha [Hk ->]]]].
@@ -1312,7 +1306,7 @@ Proof.
   intros V V' args. induction args as [|a args IH]; intros vs Hs HV; destruct vs; simpl in *; auto.
   apply andb_true_iff in Hs as [Ha Hs]. rewrite (IH vs Hs HV). f_equal.
   destruct a as [t|]; [| reflexivity].
-  unfold arg_ok. destruct t as [a | c | o t | o t1 t2 | c t1 t2]; simpl in Ha; try discriminate; [| reflexivity].
+  unfold arg_ok. destruct t as [a | c | o t | o t1 t2 | c t1 t2 | t1 t2 | x e t]; simpl in Ha; try discriminate; [| reflexivity].
   destruct a as [x | j i | i | x | k]; simpl in Ha; try discriminate.
   destruct j; [| discriminate]. simpl. rewrite HV. reflexivity.
 Qed.

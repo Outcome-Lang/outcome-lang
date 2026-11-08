@@ -92,7 +92,11 @@ let of_string (src : string) : sx =
         S s
     | _ ->
         let start = !i in
-        while !i < n && not (String.contains " \n()" src.[!i]) do incr i done;
+        (* not String.contains: it raises Not_found inside for every other
+           character, and exceptions are slow in JavaScript (ol.js,
+           olserve.js), very slow with a debugger attached *)
+        let delim = function ' ' | '\n' | '(' | ')' -> true | _ -> false in
+        while !i < n && not (delim src.[!i]) do incr i done;
         A (String.sub src start (!i - start))
   in
   let x = item () in
@@ -150,12 +154,14 @@ let rec sx_value = function
 
 let unops = [ (C.ONot, "not"); (C.ONeg, "neg"); (C.OStrLen, "len"); (C.OShow, "show"); (C.OEscape, "escape");
               (C.OJoin, "join"); (C.OParseInt, "int"); (C.OChars, "chars"); (C.OLower, "lower"); (C.OUpper, "upper");
-              (C.OCharLen, "length"); (C.OFromByte, "from_byte"); (C.ORev, "rev") ]
+              (C.OCharLen, "length"); (C.OFromByte, "from_byte"); (C.ORev, "rev");
+              (C.OSha256, "sha256") ]
 
 let binops = [ (C.OAdd, "+"); (C.OSub, "-"); (C.OMul, "*"); (C.ODiv, "/"); (C.OMod, "%"); (C.OLt, "<");
                (C.OLe, "<="); (C.OEq, "=="); (C.OAnd, "&&"); (C.OOr, "||"); (C.OConcat, "++");
                (C.OPrefix, "prefix"); (C.OSlice, "slice"); (C.OByte, "byte"); (C.OFind, "find");
-               (C.OSplit, "split"); (C.ORepeat, "repeat"); (C.OSliceChars, "slice_chars") ]
+               (C.OSplit, "split"); (C.ORepeat, "repeat"); (C.OSliceChars, "slice_chars");
+               (C.OHmac, "hmac"); (C.OPwHash, "pwhash") ]
 
 let rassoc x l = match List.find_opt (fun (_, y) -> y = x) l with Some (o, _) -> o | None -> bad "an operator"
 let name s = S s
@@ -276,6 +282,140 @@ let sx_client = function
 let encode (a : t) : string = to_string (client_sx a)
 let decode (src : string) : t = sx_client (of_string src)
 
+(* ---------- the compiled plans, shipped with a client ----------
+
+   Building a program's plans (Plan.iplan_of: the strata's reads, heads and
+   indexes; and the well-formedness check) is a pure function of the program,
+   and costs a browser half a second for a page program of a couple of
+   thousand rules. The compiler runs the same proved functions when it builds
+   a deployment, so it writes their result next to client.olc as client.plan:
+   a first line naming the client.olc text it belongs to (its MD5), then the
+   [plan] in base64, in the plain binary form below (OCaml's Marshal writes
+   an integer from 2^30 up with a code the browser's runtime refuses, and
+   its format is the two runtimes' to agree on; this one is ours). ol.js
+   reads it and finishes the plans from it
+   (the compiled rules hold closures, which cannot travel, and are cheap to
+   make: [cplan_of_ip] is Plan.cplan_of from its iplan onwards). A plan that
+   names another text, or that cannot be read, is ignored and the plans are
+   built. The browser trusts it as it trusts client.olc: both are the
+   server's word, written by the same `ol` from the same program. *)
+
+type plan = { p_art : t; p_iplan : C.iplan; p_wf : bool }
+
+(* A binary form of plain data: an int as a zigzag varint ('i'), a string
+   once ('s', its length, its bytes) and by its number after ('r'), a block as
+   its tag, its size and its fields ('b'). Nothing else: a value holding a
+   closure, a float or a custom block (a big integer) is refused, and an int
+   beyond 32 bits too, as the browser's ints are 32 bits. The reader makes
+   the same blocks back (Obj.new_block), so, like Marshal, it is only as
+   right as the type it is read at: the plan's, written by the same code. *)
+let bin_write (v : Obj.t) : string =
+  let b = Buffer.create (1 lsl 20) in
+  let strings : (string, int) Hashtbl.t = Hashtbl.create 4096 in
+  let nstr = ref 0 in
+  let rec varint n = if n < 128 then Buffer.add_char b (Char.chr n) else (Buffer.add_char b (Char.chr (n land 127 lor 128)); varint (n lsr 7)) in
+  let rec go (o : Obj.t) =
+    if Obj.is_int o then begin
+      let n : int = Obj.obj o in
+      if n > 0x7fffffff || n < -0x80000000 then failwith "an int beyond 32 bits";
+      Buffer.add_char b 'i';
+      varint (if n >= 0 then n lsl 1 else ((-n) lsl 1) - 1)
+    end
+    else
+      let t = Obj.tag o in
+      if t = Obj.string_tag then begin
+        let s : string = Obj.obj o in
+        match Hashtbl.find_opt strings s with
+        | Some k -> Buffer.add_char b 'r'; varint k
+        | None ->
+            Hashtbl.add strings s !nstr; incr nstr;
+            Buffer.add_char b 's'; varint (String.length s); Buffer.add_string b s
+      end
+      else if t < Obj.no_scan_tag then begin
+        Buffer.add_char b 'b'; varint t; varint (Obj.size o);
+        for i = 0 to Obj.size o - 1 do go (Obj.field o i) done
+      end
+      else failwith (Printf.sprintf "a block of tag %d (a float, a custom block or a closure)" t)
+  in
+  go v;
+  Buffer.contents b
+
+let bin_read (s : string) : Obj.t =
+  let pos = ref 0 in
+  let strings = ref (Array.make 4096 "") and nstr = ref 0 in
+  let byte () = let c = Char.code s.[!pos] in incr pos; c in
+  let rec varint shift acc = let c = byte () in let acc = acc lor ((c land 127) lsl shift) in if c < 128 then acc else varint (shift + 7) acc in
+  let rec go () =
+    match s.[!pos] with
+    | 'i' -> incr pos; let z = varint 0 0 in Obj.repr (if z land 1 = 0 then z lsr 1 else - ((z + 1) lsr 1))
+    | 's' ->
+        incr pos;
+        let n = varint 0 0 in
+        let str = String.sub s !pos n in
+        pos := !pos + n;
+        if !nstr = Array.length !strings then strings := Array.append !strings (Array.make (Array.length !strings) "");
+        !strings.(!nstr) <- str; incr nstr;
+        Obj.repr str
+    | 'r' -> incr pos; Obj.repr !strings.(varint 0 0)
+    | 'b' ->
+        incr pos;
+        let t = varint 0 0 in
+        let n = varint 0 0 in
+        let o = Obj.new_block t n in
+        for i = 0 to n - 1 do Obj.set_field o i (go ()) done;
+        o
+    | c -> failwith (Printf.sprintf "a bad code %C at %d" c !pos)
+  in
+  go ()
+
+(* [cplan_of p], given [iplan_of p]: the same record, built the same way *)
+let cplan_of_ip (ip : C.iplan) : C.cplan =
+  let sps = C.plans_of ip.C.ip_strata in
+  { C.cp_ip = ip; cp_strata = sps; cp_rd = C.readers_of sps; cp_next = List.map C.cnplan_of ip.C.ip_next;
+    cp_hset = C.rs_of (List.append ip.C.ip_hs ip.C.ip_nh) }
+
+let plan_hash (olc : string) = Digest.to_hex (Digest.string olc)
+
+let base64 (s : string) =
+  let tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let i = ref 0 in
+  while !i + 2 < n do
+    let x = Char.code s.[!i] and y = Char.code s.[!i + 1] and z = Char.code s.[!i + 2] in
+    Buffer.add_char b tbl.[x lsr 2];
+    Buffer.add_char b tbl.[((x land 3) lsl 4) lor (y lsr 4)];
+    Buffer.add_char b tbl.[((y land 15) lsl 2) lor (z lsr 6)];
+    Buffer.add_char b tbl.[z land 63];
+    i := !i + 3
+  done;
+  (match n - !i with
+   | 1 ->
+       let x = Char.code s.[!i] in
+       Buffer.add_char b tbl.[x lsr 2]; Buffer.add_char b tbl.[(x land 3) lsl 4]; Buffer.add_string b "=="
+   | 2 ->
+       let x = Char.code s.[!i] and y = Char.code s.[!i + 1] in
+       Buffer.add_char b tbl.[x lsr 2]; Buffer.add_char b tbl.[((x land 3) lsl 4) lor (y lsr 4)];
+       Buffer.add_char b tbl.[(y land 15) lsl 2]; Buffer.add_char b '='
+   | _ -> ());
+  Buffer.contents b
+
+(* client.plan for a client whose client.olc is [olc] *)
+let plan_blob (olc : string) (a : t) : string =
+  let p = { p_art = a; p_iplan = C.iplan_of a.prog; p_wf = C.wf_prog a.prog } in
+  plan_hash olc ^ "\n" ^ base64 (bin_write (Obj.repr p))
+
+(* the plan in client.plan's bytes (its base64 decoded), if it is the one of
+   [olc] when that text is at hand (the plan holds the program itself, so a
+   page may load from it alone); else why not *)
+let plan_read ?olc (hash : string) (bytes : string) : (plan, string) result =
+  match olc with
+  | Some olc when hash <> plan_hash olc -> Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
+  | _ ->
+    match (Obj.obj (bin_read bytes) : plan) with
+    | p -> Ok p
+    | exception e -> Error ("it could not be read: " ^ Printexc.to_string e)
+
 (* ---------- desktop apps ----------
 
    A desktop app ([desktop "name" page "shell.html".]) is compiled and proved
@@ -295,6 +435,11 @@ type app = {
   state_props : C.props; (* the properties of state relations: a saved state must meet them *)
   state_keys : (string * int list) list; (* and the keys of state *)
   terminal : t option; (* the program each terminal runs, one instance per terminal *)
+  stored : (string * string) list;
+      (* [input old_r(...) from stored r]: the input and the relation it reads in its
+         saved shape, to migrate a saved state (LANGUAGE.md, Migrations) *)
+  stored_props : C.props; (* what the program says of those inputs: the saved facts must meet it *)
+  stored_keys : (string * int list) list; (* and their keys *)
 }
 
 let rec pf_sx = function
@@ -323,16 +468,40 @@ let encode_app (a : app) : string =
          L (List.map prop_sx a.state_props);
          L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.state_keys);
          client_sx a.client; S a.icon ]
-       @ match a.terminal with Some t -> [ client_sx t ] | None -> []))
+       @ (match a.terminal with Some t -> [ client_sx t ] | None -> [])
+       @
+       if a.stored = [] then []
+       else
+         [ L
+             [ A "stored";
+               L (List.map (fun (i, r) -> L [ name i; name r ]) a.stored);
+               L (List.map prop_sx a.stored_props);
+               L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.stored_keys) ] ]))
 
 let decode_app (src : string) : app =
+  let keys_of =
+    List.map (function
+      | L (r :: ks) -> (sx_name r, List.map (function A k -> int_of_string k | _ -> bad "a column") ks)
+      | _ -> bad "a key")
+  in
   match of_string src with
-  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client ] as l)
-  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _ ] as l)
-  | L ([ A "ol-desktop-1"; S app_name; S page; L widgets; L props; L keys; client; _; _ ] as l) ->
-      let icon = match List.nth_opt l 7 with Some (S b) -> b | _ -> "" in
-      let terminal = match List.nth_opt l 8 with Some t -> Some (sx_client t) | None -> None in
-      { app_name; page; icon; terminal;
+  | L (A "ol-desktop-1" :: S app_name :: S page :: L widgets :: L props :: L keys :: client :: rest) ->
+      (* then the icon, the terminal's program and the stored inputs, each optional *)
+      let icon = match rest with S b :: _ -> b | _ -> "" in
+      let rest = match rest with S _ :: r -> r | r -> r in
+      let stored_sx = List.find_opt (function L (A "stored" :: _) -> true | _ -> false) rest in
+      let terminal =
+        match List.filter (function L (A "stored" :: _) -> false | _ -> true) rest with t :: _ -> Some (sx_client t) | [] -> None
+      in
+      let stored, stored_props, stored_keys =
+        match stored_sx with
+        | Some (L [ _; L ins; L ps; L ks ]) ->
+            ( List.map (function L [ i; r ] -> (sx_name i, sx_name r) | _ -> bad "a stored input") ins,
+              List.map sx_prop ps,
+              keys_of ks )
+        | _ -> ([], [], [])
+      in
+      { app_name; page; icon; terminal; stored; stored_props; stored_keys;
         widgets = List.map (function L [ S n; S c ] -> (n, c) | _ -> bad "a widget") widgets;
         state_props = List.map sx_prop props;
         state_keys =
@@ -343,3 +512,139 @@ let decode_app (src : string) : app =
             keys;
         client = sx_client client }
   | _ -> raise (Bad "not a compiled desktop app (ol-desktop-1)")
+
+(* ---------- a compiled server program ----------
+
+   What a host other than [ol run] needs to serve a program that `ol` has
+   compiled and proved: the program, its initial facts, the platform's
+   schema of its inputs (client and port messages, and the ports'
+   contracts), its shared relations, the outcomes still checked on every
+   tick, what a stored state must meet, and its [to net] contracts. A
+   Cloudflare Worker serves programs this way (runtime/cloudflare). *)
+
+type net = {
+  nname : string;
+  nmethod : string;
+  nurl : string;
+  nheaders : (string * (bool * string) list) list; (* header: parts, (true, NAME) a secret *)
+  nfixed : (string * C.value) list;
+  nfields : string list;
+  nbody : string; (* a body template ("" none) *)
+  nblob : string; (* the field whose file is the body ("" none) *)
+}
+
+type server = {
+  sprog : C.prog;
+  sinit : C.db;
+  smsgs_in : (string * C.ty list) list;
+  smsgs_out : (string * C.ty list) list;
+  sexts : (string * C.ty list) list;
+  scontracts : C.props;
+  sshares : (string * C.ty list) list;
+  sscopes : (string * (string * int)) list;
+  skeys : (string * int list) list; (* keys checked on every tick *)
+  sanswers : (string * int * (string * int) list) list; (* answers checked on every tick *)
+  sstate_keys : (string * int list) list; (* a stored state must meet them *)
+  sprops : C.props; (* and these *)
+  snets : net list;
+  sreport : string list;
+  sjsons : (string * (string * (C.jpath * C.jshape) list)) list; (* replies with JSON data: reply, data relation, fields by path and shape *)
+  scaps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
+  sports_out : (string * string) list; (* output relation, its port *)
+  sports_in : (string * string) list; (* input relation, its port *)
+}
+
+let jpath_sx (p : C.jpath) =
+  L (List.map (function C.JKey k -> L [ A "k"; S k ] | C.JIdx i -> L [ A "i"; A (string_of_int i) ] | C.JParse -> L [ A "j" ]) p)
+let sx_jpath = function
+  | L l ->
+      List.map
+        (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | L [ A "j" ] -> C.JParse | _ -> bad "a path step")
+        l
+  | _ -> bad "a path"
+let jshape_sx = function
+  | C.JScalar t -> L [ A "s"; ty_sx t ]
+  | C.JList parts -> L [ A "l"; L (List.map (fun (p, t) -> L [ jpath_sx p; ty_sx t ]) parts) ]
+let sx_jshape = function
+  | L [ A "s"; t ] -> C.JScalar (sx_ty t)
+  | L [ A "l"; L parts ] -> C.JList (List.map (function L [ p; t ] -> (sx_jpath p, sx_ty t) | _ -> bad "a part") parts)
+  | _ -> bad "a field shape"
+let props_sx (ps : C.props) = L (List.map prop_sx ps)
+let sx_props = function L l -> List.map sx_prop l | _ -> bad "properties"
+
+let int_sx n = A (string_of_int n)
+let sx_int = function A n -> int_of_string n | _ -> bad "a number"
+let keys_sx l = L (List.map (fun (r, ks) -> L [ name r; L (List.map int_sx ks) ]) l)
+let sx_keys = function L l -> List.map (function L [ r; L ks ] -> (sx_name r, List.map sx_int ks) | _ -> bad "a key") l | _ -> bad "keys"
+
+let net_sx (n : net) =
+  L [ S n.nname; S n.nmethod; S n.nurl;
+      L (List.map (fun (h, parts) -> L [ S h; L (List.map (fun (sec, t) -> L [ A (if sec then "secret" else "text"); S t ]) parts) ]) n.nheaders);
+      L (List.map (fun (f, v) -> L [ S f; value_sx v ]) n.nfixed);
+      L (List.map (fun f -> S f) n.nfields); S n.nbody; S n.nblob ]
+
+let sx_net = function
+  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields; S nbody; S nblob ] ->
+      { nname; nmethod; nurl; nbody; nblob;
+        nheaders =
+          List.map
+            (function
+              | L [ S h; L parts ] -> (h, List.map (function L [ A k; S t ] -> (k = "secret", t) | _ -> bad "a header part") parts)
+              | _ -> bad "a header")
+            hs;
+        nfixed = List.map (function L [ S f; v ] -> (f, sx_value v) | _ -> bad "a fixed field") fixed;
+        nfields = List.map (function S f -> f | _ -> bad "a field") fields }
+  | _ -> bad "a net contract"
+
+let encode_server (a : server) : string =
+  to_string
+    (L [ A "ol-server-3";
+         L (List.map decl_sx a.sprog.C.decls);
+         L (List.map (fun s -> L (List.map rule_sx s)) a.sprog.C.strata);
+         L (List.map rule_sx a.sprog.C.next_rules);
+         L (List.map fact_sx a.sinit);
+         rels_sx a.smsgs_in; rels_sx a.smsgs_out; rels_sx a.sexts; props_sx a.scontracts;
+         rels_sx a.sshares;
+         L (List.map (fun (r, (v, i)) -> L [ name r; name v; int_sx i ]) a.sscopes);
+         keys_sx a.skeys;
+         L (List.map (fun (s, k, ts) -> L [ name s; int_sx k; L (List.map (fun (t, kt) -> L [ name t; int_sx kt ]) ts) ]) a.sanswers);
+         keys_sx a.sstate_keys; props_sx a.sprops;
+         L (List.map net_sx a.snets);
+         L (List.map (fun s -> S s) a.sreport);
+         L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (p, sh) -> L [ jpath_sx p; jshape_sx sh ]) fs) ]) a.sjsons);
+         L (List.map (fun (r, n) -> L [ name r; int_sx n ]) a.scaps);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_out);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in) ])
+
+let decode_server (src : string) : server =
+  match of_string src with
+  | L [ A "ol-server-3"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
+        keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in ] ->
+      { sprog =
+          { C.decls = List.map sx_decl decls;
+            C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
+            C.next_rules = List.map sx_rule next };
+        sinit = List.map sx_fact init;
+        smsgs_in = sx_rels msgs_in; smsgs_out = sx_rels msgs_out; sexts = sx_rels exts; scontracts = sx_props contracts;
+        sshares = sx_rels shares;
+        sscopes = List.map (function L [ r; v; i ] -> (sx_name r, (sx_name v, sx_int i)) | _ -> bad "a scope") scopes;
+        skeys = sx_keys keys;
+        sanswers =
+          List.map
+            (function
+              | L [ s; k; L ts ] -> (sx_name s, sx_int k, List.map (function L [ t; kt ] -> (sx_name t, sx_int kt) | _ -> bad "a target") ts)
+              | _ -> bad "an answers")
+            answers;
+        sstate_keys = sx_keys state_keys; sprops = sx_props props;
+        snets = List.map sx_net nets;
+        sreport = List.map (function S s -> s | _ -> bad "a report line") report;
+        sjsons =
+          List.map
+            (function
+              | L [ r; d; L fs ] -> (sx_name r, (sx_name d, List.map (function L [ p; sh ] -> (sx_jpath p, sx_jshape sh) | _ -> bad "a field") fs))
+              | _ -> bad "a JSON reply")
+            jsons;
+        scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;
+        sports_out = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_out;
+        sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in }
+  | _ -> raise (Bad "not a compiled server program (ol-server-3)")

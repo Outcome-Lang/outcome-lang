@@ -58,7 +58,7 @@ Proof. intros G G' t H. unfold is_int. destruct t; try reflexivity. rewrite H. r
 Lemma expand_ext : forall G G' l, aenv_eq G G' -> expand G l = expand G' l.
 Proof.
   intros G G' l H. destruct l as [t|t]; [reflexivity |].
-  destruct t as [a|c|o a|o a b|c a b]; try reflexivity.
+  destruct t as [a|c|o a|o a b|c a b|a b|x e a]; try reflexivity.
   destruct o; try reflexivity. cbn [expand].
   rewrite (is_int_ext G G' a H), (is_int_ext G G' b H). reflexivity.
 Qed.

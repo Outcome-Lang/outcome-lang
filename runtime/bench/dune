@@ -2,7 +2,7 @@
  (names native olbench olprof exprprof suite reachprof reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
  (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix girrt gir_hook girwasm))
+ (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
 
 ; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
 ; generated code for it (linked whole, so a plugin finds what it uses)
@@ -29,7 +29,7 @@
  (modules parload parcpu parcheck)
  (enabled_if (>= %{ocaml_version} 5.0))
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix girrt gir_hook))
+ (libraries ollang olc unix girrt gir_hook digestif.c))
 
 ; The suite programs' generated modules (research_notes/codegen.md), printed
 ; with the runtime pasted in (olgen --rt: inlinable under dune's dev profile),

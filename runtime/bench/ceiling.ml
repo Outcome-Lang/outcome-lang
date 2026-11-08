@@ -24,7 +24,7 @@ let bin = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%" | C.OLt -> "<" | C.OLe -> "<="
   | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||" | C.OConcat -> "++" | C.OPrefix -> "prefix"
   | C.OSlice -> "slice" | C.OSliceChars -> "slice_chars" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split"
-  | C.ORepeat -> "repeat"
+  | C.ORepeat -> "repeat" | C.OHmac -> "hmac_sha256" | C.OPwHash -> "password_hash"
 
 let rec se = function
   | C.EVar x -> x

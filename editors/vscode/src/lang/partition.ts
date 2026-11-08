@@ -73,7 +73,7 @@ function coreRules(rules: RuleDecl[], rels: Map<string, RelInfo>): CoreRule[] {
         switch (a.k) {
           case "wild": return { k: "wild" };
           case "var": return { k: "var", x: a.name };
-          case "int": return { k: "const", shown: String(a.n) };
+          case "int": return { k: "const", shown: a.text ?? String(a.n) };
           case "bool": return { k: "const", shown: String(a.b) };
           case "unit": return { k: "const", shown: "()" };
           case "str": return { k: "const", shown: ocamlString(a.s) };
@@ -177,7 +177,7 @@ export function partitionError(decls: Decl[], rules: RuleDecl[], rels: Map<strin
       const err = (message: string): PartError => ({ pos: q.start, span: q, message });
       if (allNames.filter((m) => m.name === n).length > 1) return err(`${n} is named twice (in partition declarations)`);
       const ri = rels.get(n);
-      if (!ri) return err(`unknown relation ${n}`);
+      if (!ri) return err(`unknown relation ${n}: declare it first, e.g. view ${n}(rid: int, x: str)`);
       if (ri.role !== "state") return err(`only state relations are partitioned; ${n} is not state (views and outputs follow from their rules)`);
       const i = ri.cols.findIndex((c) => c.name.name === col.name);
       if (i < 0) return err(`${n} has no column ${col.name} to partition it by`);

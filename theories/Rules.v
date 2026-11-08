@@ -1072,10 +1072,11 @@ Definition apply_all (src : db) (rs : list rule) (acc : db) : db * bool :=
 (** Does some rule read a relation that the stratum itself defines? If not,
     one round of rule application already reaches the fixpoint. *)
 Definition reads_own (rs : list rule) : bool :=
+  let hs := heads rs in
   existsb (fun r =>
     existsb (fun l =>
       match l with
-      | LPos x _ | LNeg x _ => mem x (heads rs)
+      | LPos x _ | LNeg x _ => mem x hs
       | _ => false
       end) (body r)) rs.
 

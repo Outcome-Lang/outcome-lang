@@ -85,6 +85,10 @@ and expr_desc =
   | EUnit
   | EVar of string
   | EWild (* only meaningful as an atom argument *)
+  | ENamed of string * expr
+      (* [automation(id: a, ..)]: an atom's argument for the column [id]; gone after
+         Elab.resolve_named, which puts each in its column's place *)
+  | ERest (* [..]: an atom's remaining columns, each [_] (Elab.resolve_named) *)
   | ECall of string * expr list
   | EBin of string * expr * expr
   | EUn of string * expr
@@ -121,7 +125,31 @@ type role = RInput | RState | RView | ROutput
 (* a path segment of a route: written out, or a value of a type ({id: TodoId}) *)
 type route_seg = RLit of string | RParam of string * sty
 
+(* A page template's tree (Parser.parse_template). It becomes rules once the
+   program's parts are known (Parser.template_rules, from Elab.expand_pages). *)
+type tattr = TStr of string | TExpr of expr | TFlag
+
+type titem =
+  | TElem of telem
+  | TText of string
+  | TTextExpr of expr
+  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
+  | TWith of literal list * titem list (* {with literals} ... {/with}: at most once *)
+  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
+
+and telem = {
+  tag : string;
+  tkind : string option;
+  tkey : expr option;
+  tattrs : (string * tattr) list;
+  kids : titem list;
+  tpos : pos;
+  tsrc : string; (* the opening tag, for messages *)
+}
+
 type decl =
+  | DPage of titem list * pos (* [page { ... }] *)
+  | DPart of string * (string * sty) list * titem list * pos (* [part name(x: T, ...) { ... }] *)
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
@@ -195,11 +223,27 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
-  nreply : ((string * sty) list * pos) option;
-      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
-         which come in as NAME_data (theories/Json.v) *)
+  nbody : string option;
+      (* [body "{...{{field}}...}"]: the request's body, a template; each {{name}} is a
+         field or fixed field, JSON-encoded. Without it, POST bodies are the fields as
+         a JSON object *)
+  nblob : string option;
+      (* [body blob FIELD]: the body is the file (blobs port) whose id the str field
+         holds; the other fields go in the query string. Only on hosts with a blobs port *)
+  nreply : (jfield list * pos) option;
+      (* [reply json(text: str, n: int from usage.total, tags: list<str> from labels[])]:
+         a 2xx reply's JSON body has these fields, which come in as NAME_data
+         (theories/Json.v) *)
   npos : pos;
 }
+
+(* a field of a reply's JSON body: read at a path (a plain field [f] at [f]);
+   a list field reads an array there, each element by [jparts], paths into the
+   element ([[ [] ]]: the element itself), one per part of the element type *)
+and jfield = { jname : string; jty : sty; jpath : jstep list; jparts : jstep list list option }
+
+(* one step of a path into a JSON body: an object's key, or an array's index *)
+and jstep = JSKey of string | JSIdx of int | JSParse (* (json): the string found holds JSON; parse it *)
 
 (* a field the program fills in, or one the contract fixes *)
 and net_field = NFree of sty | NFixed of expr
@@ -244,3 +288,15 @@ let span_of (p : pos) = Hashtbl.find_opt spans (p.line, p.col)
 (* Where each rule's closing "." is, by the rule's head position (for fixes
    that add a literal to a rule's body). *)
 let rule_ends : (int * int, pos) Hashtbl.t = Hashtbl.create 64
+
+(* a path into a JSON body, as written: key.key[0] *)
+let show_jpath (p : jstep list) =
+  String.concat ""
+    (List.mapi
+       (fun i st ->
+         match st with
+         | JSKey k when i = 0 -> k
+         | JSKey k -> "." ^ k
+         | JSIdx n -> "[" ^ string_of_int n ^ "]"
+         | JSParse -> "(json)")
+       p)

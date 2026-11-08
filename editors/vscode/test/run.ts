@@ -5,14 +5,17 @@
 //   npm test -- --parity     also compare against `ol check` (needs Docker and a built runtime)
 
 import { spawn } from "child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
+import { Hover } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import * as onig from "vscode-oniguruma";
 import * as tm from "vscode-textmate";
 import * as F from "../src/features";
-import { analyze } from "../src/lang/analysis";
+import { Expr } from "../src/lang/ast";
+import { analyze, showTyShort } from "../src/lang/analysis";
 import { CompilerResult, offsetOf, runCompiler } from "../src/olcheck";
 
 // OL_REPO: another checkout to compare with (its examples and compiler)
@@ -29,14 +32,21 @@ const ok = (cond: unknown, what: string) => {
 
 function olFiles(dir: string): string[] {
   const out: string[] = [];
+  if (!existsSync(dir)) return out;
   for (const f of readdirSync(dir)) {
     const p = path.join(dir, f);
-    if (f === "node_modules" || f === "_build" || f === "scratch" || f.startsWith(".")) continue;
+    if (f === "node_modules" || f === "_build" || f === "scratch" || f === "blowups" || f.startsWith(".")) continue;
     if (statSync(p).isDirectory()) out.push(...olFiles(p));
     else if (f.endsWith(".ol")) out.push(p);
   }
   return out;
 }
+
+/** The programs that must check clean: the examples, the standard modules and the fixtures. */
+const corpus = () => [...olFiles(path.join(repo, "examples")), ...olFiles(path.join(repo, "std")), ...olFiles(path.join(__dirname, "../../test/fixtures"))];
+
+/** Also compared with the compiler: programs written by models (many with errors, which must be the same ones). */
+const parityCorpus = () => [...corpus(), ...olFiles(path.join(repo, "llm_eval", "runs")), ...olFiles(path.join(repo, "llm_eval", "pending"))];
 
 /** The first error the built-in checker reports, as the compiler would show it. */
 function firstError(src: string, file?: string): { line: number; col: number; message: string } | undefined {
@@ -271,6 +281,188 @@ const MUTATIONS: string[] = [
   "always next todo(i, t) => true.",
   "always next todo(i, t, d) => len(t).",
   "always next (i) => true.",
+  // strings and numbers
+  "item(1, 'x') :- request(_, _, _).",
+  "item(1, 'a\\eb\\r') :- request(_, _, _).",
+  "item(1, \"a\\'b\") :- request(_, _, _).",
+  "item(1, \"x\") :- request(r, _, _), r == 4611686018427387904.",
+  "item(1, \"x\") :- request(r, _, _), r == 4611686018427387903.",
+  "item(1, \"x\" ++ \\ \"y\") :- request(_, _, _).",
+  "item(1, \"x\") :- request(r, _, _), y = nil.",
+  "item(1, \"a\" ++ if true then \"b\" else \"c\") :- request(_, _, _).",
+  "item(1, \"x\") :- request(r, _, _), y = r + \"a\".",
+  "item(1, \"x\") :- request(r, _, _), y = \"a\" + \"b\".",
+  "item(1, \"x\") :- request(_, _, _). }",
+  // newtypes and refinements
+  "newtype Id = int.\nview v(x: Id)\nv(Id(r)) :- request(r, _, _).",
+  "newtype Id = int.\nview v(x: Id)\nv(r) :- request(r, _, _).",
+  "newtype Id = int.\nview v(x: int)\nv(Id(r).value) :- request(r, _, _).",
+  "newtype Id = int.\nview v(x: int)\nv(Id(r) + 1) :- request(r, _, _).",
+  "newtype id = int.",
+  "newtype Id = Id.",
+  "newtype Id = html.",
+  "newtype Id = int.\nnewtype Id = str.",
+  "newtype Id = int.\ninput q(rid: int, x: Id)",
+  "refine T = str where len(value) > 0.\ninput q(rid: int, x: T)",
+  "refine T = str where len(value) > 0.\nview v(x: list<T>)",
+  "refine T = str where len(value).\nview v(x: T)\nv(T(\"a\")) :- request(_, _, _).",
+  "refine T = str where len(value) > 0.\nview v(x: T)\nv(T(1)) :- request(_, _, _).",
+  "refine T = str.",
+  "view v(x: Nope)",
+  // enums with values, matches by cases, results
+  "enum shape = Circle(r: int) | Rect(w: int, h: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r | Rect(w, h) => w * h | Empty => 0.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r | Empty => 0 | _ => 1.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r, q) => r | Empty => 0.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r | Circle(q) => q | Empty => 0.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r | Square => 0.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with _ => 1 | Empty => 0.",
+  "enum shape = Circle(r: int) | Empty.\nfn area(s: shape) = match s with Circle(r) => r | Empty => \"a\".",
+  "enum shape = Circle(r: int) | Empty.\nfn mk() = Circle(1, 2).",
+  "enum shape = Circle(r: int) | Empty.\nfn mk() = Circle(\"a\").",
+  "enum shape = Circle(r: int) | Empty.\nfn mk() = Empty.",
+  "enum shape = Circle() | Empty.",
+  "enum shape = Circle(r: int, r: str) | Empty.",
+  "enum shape = Circle(r: int) | Empty.\nenum other = Empty | Full.",
+  "enum mode = A | B.\nfn f(m: mode) = match m with A => 1 | B => 2.",
+  "enum mode = A | B.\nfn f(m: mode) = match m with A => 1.",
+  "fn f(x: int) = match x with A => 1 | _ => 2.",
+  "fn f(o: option<int>) = match o with none => 0 | some(x) => x | _ => 1.",
+  "fn f(o: option<int>) = match o with some(x) => x | _ => 1.",
+  "fn f(r: result<int, str>) = match r with ok(x) => x | err(e) => 0.",
+  "fn f(r: result<int, str>) = match r with ok(x) => x.",
+  "fn f() = ok<str>(1).",
+  "fn f() = err<int>(\"x\").",
+  "fn f() = ok<nope>(1).",
+  "view v(x: result<int>)",
+  "fn f(x: int) = match x with 1 => 2.",
+  // records changed with `with`, names for types
+  "type point = (x: int, y: int).\nfn f(p: point) = p.x.",
+  "type point = (x: int, y: int).\nfn f(p: point) = p with (z: 1).",
+  "type point = (x: int, y: int).\nfn f(p: point) = p with (x: \"a\").",
+  "fn f(p: int) = p with (x: 1).",
+  "type point = (x: int).\ntype point = (y: int).",
+  "fn f(p: (x: int)) = p with (x: 1, x: 2).",
+  // x in e
+  "view w(x: str)\nw(c) :- request(_, _, p), c in chars(p).",
+  "view w(x: int, y: str)\nw(k, c) :- request(_, _, p), (k, c) in enumerate(chars(p)).",
+  "view w(x: int, y: str)\nw(k, c) :- request(_, _, p), (k, c) in chars(p).",
+  "view w(x: str)\nw(c) :- request(_, _, p), c in p.",
+  "view w(x: str)\nw(p) :- request(_, _, p), p in chars(p).",
+  "view w(x: int)\nw(k) :- request(_, _, p), k in [1, 2], k > 1.",
+  "view w(x: int)\nw(k) :- w(j), k in [j + 1].",
+  "fn f(l: list<int>) = enumerate(l).",
+  "fn f(l: int) = enumerate(l).",
+  "fn f(x: int) = safe_div(x, 0).",
+  "fn f(x: int) = safe_div(x).",
+  // update, upsert, delete, add, keep, rebuild, prefer
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.\nrebuild s.",
+  "state s(k: int, v: str)\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.",
+  "state s(k: int, v: str)\nkey s(k).\nupsert s(k, \"x\") :- request(k, _, _).\nrebuild s.",
+  "state s(k: int, v: str)\nkey s(k).\nchange s(k, \"x\") :- request(k, _, _).\nkeep s.",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\ndelete s(k, _) :- request(k, \"DELETE\", _).\nkeep s.\nprefer delete s.",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.\nprefer delete s.",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nnext s(1, \"a\") :- request(_, _, _).\nkeep s.",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k) :- request(k, _, _).\nkeep s.",
+  "view s(k: int, v: str)\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.",
+  "state s(k: int, v: str)\nkey s(k).\nadd s(k, \"x\") :- request(k, _, _).\nkeep s.\nitem(k, \"y\") :- s#exists(k).",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.\nitem(k, \"y\") :- s#missing(k).",
+  "state s(k: int, v: str)\nkey s(k).\nadd s(k, \"x\") :- request(k, _, _).\nkeep s.\nitem(k, \"y\") :- s#missing(k).",
+  "state s(k: int, v: str)\nkey s(k).\nupdate s(k, \"x\") :- request(k, _, _).\nkeep s.\nitem(k, \"y\") :- s#updated(k).",
+  "limit todo 10.",
+  "limit item 10.",
+  "limit nope 10.",
+  "limit todo -1.",
+  "limit todo x.",
+  // own
+  "state s(k: int, v: str)\nkey s(k).\nstate c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by s(k).\nadd c(k, k, \"x\") :- request(k, _, _), s#next(k).\nkeep c.\nadd s(k, \"x\") :- request(k, _, _).\nkeep s.",
+  "state c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by todo(id).\nkeep c.",
+  "own item(id) by todo(id).",
+  "own todo(id) by item(id).",
+  "own todo(id) by nope(id).",
+  "own todo(id) by todo(id).",
+  "state c(k: int, s: str)\nkey c(k).\nown c(s) by todo(id).\nkeep c.",
+  "state c(k: int, s: int)\nkey c(k).\nown c(s, k) by todo(id).\nkeep c.",
+  "state c(k: int, s: int)\nkey c(k).\nown c(s) by todo(title).\nkeep c.",
+  "state c(k: int, s: int)\nkey c(k).\nown c(z) by todo(id).\nkeep c.",
+  "state c(k: int, s: int)\nkey c(k).\nown c(s) by todo(id).",
+  "state c(k: int, s: int)\nkey c(k).\nown c(s) by todo(id).\nkeep c.\ninit c(1, 9).",
+  "state c(k: int, s: int)\nkey c(k).\nown c(s) by todo(id).\nkeep c.\ninit c(1, 1).",
+  // answers ... else, promise, foreign
+  "answers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"no\").",
+  "answers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"no\").\nanswers request(rid) by response(rid) else response(rid, 405, \"text/plain\", \"no\").",
+  "answers request(rid) by response(rid) else item(rid, \"no\").",
+  "answers request(rid) by response(rid) else response(1, 404, \"text/plain\", \"no\").",
+  "answers request(rid) by response(rid) else response(rid, \"x\", \"text/plain\", \"no\").",
+  "answers request(rid) by response(rid) else response(rid, 404, collect(1)).",
+  "view answer_response(rid: int)\nanswers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"no\").",
+  "answers request(rid) by response(rid), item(id).",
+  "promise request(rid) => next todo(id).",
+  "promise request(rid) => next nope(id).",
+  "foreign todo(id) references item(id).",
+  "foreign todo(id) references todo(nope).",
+  // routes
+  "input segment(rid: int, pos: int, seg: str)\nroute GET \"/x\" as gx {\n  response(rid, 200, \"text/plain\", \"x\").\n}\notherwise {\n  response(rid, 404, \"text/plain\", \"no\").\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" {\n  item(id, \"x\").\n  bad: response(rid, 400, \"text/plain\", \"bad\").\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" {\n  item(id, \"x\").\n  bad: item(id, \"y\").\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: str}\" {\n  item(1, id).\n  bad: item(1, id).\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n  item(1, \"x\").\n  bad: item(1, \"y\").\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" => tt.\nitem(id, \"x\") :- tt(_, id).",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" => tt.\nitem(id, \"x\") :- tt(id).",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: bool}\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: nope}\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id}\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"t\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST 5 => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}/{id: int}\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{rid: int}\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" => item.",
+  "route POST \"/t\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" form(n: str) => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" form(n: int) => tt.\nitem(n, \"x\") :- tt(_, n).",
+  "input segment(rid: int, pos: int, seg: str)\nview unrouted(rid: int)\nroute POST \"/t\" => tt.",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n  route GET \"/u\" { item(1, \"x\"). }\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n  item(1, \"x\").",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n  view v(x: int)\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n}\nroute POST \"/t\" {\n  item(1, \"x\").\n}",
+  "otherwise {\n  item(1, \"x\").\n}",
+  "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" {\n  update todo(id, t, true) :- todo(id, t, _).\n  bad: response(rid, 400, \"text/plain\", \"bad\").\n}",
+  // desktop apps
+  "desktop \"x\" page \"shell.html\".\nfrom client hi(x: int).",
+  "desktop \"x\" page \"shell.html\".\ndesktop \"y\" page \"shell.html\".",
+  "desktop \"x\" page \"shell.html\".\noutput pty(id: int, cmd: str)",
+  "desktop \"x\" page \"shell.html\" icon \"i.png\".",
+  "desktop \"x\" \"shell.html\".",
+  "desktop \"x\" page shell.",
+  "terminal \"std/term.ol\".",
+  // names and their types
+  "view v(x int)",
+  "view v(x)",
+  "fn f(x) = 1.",
+  "from client hi(x).",
+  "view v(x: int).",
+  "view v(x: int).\nv(1) :- request(_, _, _).",
+  "fn show(x: int) = x.",
+  "fn count(x: int) = x.",
+  "item(1, \"x\") :- request(r, _, _), nope(r).",
+  "item(1, \"x\") :- segment(r, _, _).",
+  "item(1, \"x\") :- not nope(1).",
+  "item(1, \"x\") :- not row(1, \"a\").",
+  "item(1, \"x\") :- request(r, _, _), y = row.",
+  // relation blocks
+  "state s(k: int, v: str) {\n  key k.\n  limit 5.\n  keep.\n  rebuild.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  prefer delete.\n  keep.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  own by todo(id).\n  keep.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  own (k) by todo(id).\n  keep.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  promise k => next todo(id).\n}",
+  "state s(k: int, v: str) {\n  key k.\n  foreign k references todo(id).\n}",
+  "state s(k: int, v: str) {\n  key k.\n  answers k by todo(id).\n}",
+  "state s(k: int, v: str) {\n  key k.\n  nope.\n}",
+  "state s(k: int, v: str) {\n  .\n}",
 ];
 
 // Rooms, for the partition check (only when the checkout has theories/Partition.v).
@@ -327,7 +519,7 @@ async function parity(): Promise<void> {
   const settings = { command: [], root: repo, timeoutMs: 60000 };
   const progs = [
     // a module with parameters is only compiled through its instances (the built-in checker also checks it on its own)
-    ...olFiles(repo)
+    ...parityCorpus()
       .map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined }))
       .filter((p) => !/^(param|export) /m.test(p.src)),
     ...MUTATIONS.map((m, i) => ({ name: `mutation ${i}: ${m.split("\n").join(" / ")}`, src: BASE + m + "\n", file: undefined })),
@@ -348,7 +540,7 @@ async function parity(): Promise<void> {
   let proofOnly = 0;
   progs.forEach((p, i) => {
     const r = results[i];
-    const mine = firstError(p.src);
+    const mine = firstError(p.src, p.file);
     if (r.kind === "unavailable") return ok(false, `${p.name}: compiler unavailable: ${r.message}`);
     if (r.kind === "ok") return ok(!mine, `${p.name}: compiler accepts, built-in says ${JSON.stringify(mine)}`);
     // Columns: the compiler counts bytes.
@@ -362,8 +554,10 @@ async function parity(): Promise<void> {
     // The compiler places a lexer error inside a template's {...} relative to the {...}
     // (line 1); the built-in checker places it in the file. Only the message must agree.
     const lexInTemplate = p.name.startsWith("mutation") && p.src.includes("page {") && r.line === 1 && !!mine;
+    // a missing module: the compiler adds where it looked, a path inside its container
+    const sameMessage = !!mine && (mine.message === r.message || (mine.message.startsWith("no module ") && r.message.startsWith(mine.message + " (looked for ")));
     ok(
-      mine && (lexInTemplate || (mine.line === r.line && mine.col === col)) && mine.message === r.message,
+      mine && (lexInTemplate || (mine.line === r.line && mine.col === col)) && sameMessage,
       `${p.name}\n    compiler: ${r.line}:${col}: ${r.message}\n    built-in: ${mine ? `${mine.line}:${mine.col}: ${mine.message}` : "no error"}`,
     );
   });
@@ -378,6 +572,9 @@ function at(src: string, needle: string, nth = 0, delta = 0): number {
   if (i < 0) throw new Error(`no ${needle}`);
   return i + delta;
 }
+
+/** A hover's text, or "" when there is none. */
+const hoverText = (h: Hover | null): string => (h?.contents as { value: string } | undefined)?.value ?? "";
 
 function features(): void {
   const src = readFileSync(path.join(__dirname, "../../test/fixtures/todo.ol"), "utf8");
@@ -448,7 +645,7 @@ function features(): void {
 
   const tsrc = "state s(a: ";
   const tdoc = TextDocument.create("file:///t.ol", "outcome-lang", 1, tsrc);
-  ok(F.completion(tdoc, analyze(tsrc), tsrc.length).map((i) => i.label).join() === "int,str,bool,unit,list,option,html", "type completion");
+  ok(F.completion(tdoc, analyze(tsrc), tsrc.length).map((i) => i.label).join() === "int,str,bool,unit,list,option,result,html", "type completion");
 
   // Error recovery: a broken rule does not hide the rest of the file.
   const bsrc = src.replace("view cleared(id: int)", "view cleared(id: int)\ncleared(id :- oops.");
@@ -578,7 +775,7 @@ function features(): void {
     "fn label(o: option<int>) = match o with none => \"none\" | some(x) => show(x).",
     "fn rec(n: int) = (n: n, label: label(some(n))).",
     "add item(rid, Open, rec(n)) :- parsed(rid, n).",
-    "change item(id, Closed, p) :- request(rid, \"POST\", \"/close\"), item(id, Open, p), parsed(rid, id).",
+    "update item(id, Closed, p) :- request(rid, \"POST\", \"/close\"), item(id, Open, p), parsed(rid, id).",
     "delete item(id, _, _) :- request(rid, \"POST\", \"/delete\"), parsed(rid, id).",
     "keep item.",
     "response(rid, 200, \"text/html\", \"<p>\" ++ text(p.label) ++ \"</p>\") :- request(rid, \"GET\", \"/\"), item(_, _, p), p.n > -1.",
@@ -591,7 +788,7 @@ function features(): void {
   ok(firstError(rsrc.replace("text(p.label)", "p.label"))?.message === "column body of response is a html, but this is a str: write text(...) to put it in as text (escaped), or raw(...) to say it is HTML you trust", "html: text from elsewhere is escaped");
   ok(firstError(rsrc.replace("text(p.label)", "text(p.label) ++ p.label"))?.message.startsWith("this is a str, joined to html"), "html: text joined to html is escaped");
   ok(firstError(rsrc.replace("p.n > -1", "p.m > -1"))?.message === "(n: int, label: str) has no field m (its fields: n, label)", "records: fields");
-  ok(firstError(rsrc.replace("key item(id).\n", ""))?.message === "change, delete, add and keep need a key of item: declare one (key item(...).)", "updates need a key");
+  ok(firstError(rsrc.replace("key item(id).\n", ""))?.message === "update, upsert, delete, add and keep need a key of item: declare one (key item(...).)", "updates need a key");
   ok(firstError(rsrc.replace("some(n) = int(s)", "some(n) = s"))?.message === "some(x) = e needs an option, but this is a str", "some(x) = e needs an option");
   ok(firstError(rsrc.replace("enum mode = Open | Closed.", "enum mode = Open | closed."))?.message.startsWith("the cases of an enum start with a capital letter"), "enum cases are capitalized");
 
@@ -629,10 +826,453 @@ function features(): void {
   const pbad = analyze(psrc.replace("</ul>", "</ol>") + "view later(x: int)\n");
   ok(pbad.syntaxErrors.length === 1 && pbad.decls.some((d) => d.d === "rel" && d.name.name === "later"), "a template error does not hide what follows the page");
 
+  // Routes, newtypes, refinements, enums with values, results, with, x in e, limit, own
+  const rtsrc = readFileSync(fix("routes.ol"), "utf8");
+  const rta = analyze(rtsrc, fix("routes.ol"));
+  const rtdoc = TextDocument.create("file:///routes.ol", "outcome-lang", 1, rtsrc);
+  ok(rta.syntaxErrors.length === 0 && rta.check.errors.length === 0, `routes fixture checks: ${JSON.stringify([...rta.syntaxErrors, ...rta.check.errors])}`);
+  ok(rta.check.rels.get("home")?.cols.map((c) => c.name.name).join() === "rid", "a named route's view");
+  ok(rta.check.rels.get("route_post_notes_id_pin")?.cols.map((c) => `${c.name.name}: ${showTyShort(c.ty)}`).join(", ") === "rid: int, id: NoteId", `a route block's view is named after its route: ${[...rta.check.rels.keys()].filter((k) => k.startsWith("route")).join(" ")}`);
+  ok(rta.check.rels.has("route_post_notes_id_tag_t#bad") && rta.check.rels.has("unrouted") && rta.check.rels.has("note#next") && rta.check.rels.has("note#updated"), "the views the compiler makes are known");
+  const idUse = at(rtsrc, "update note(id, t, !p)", 0, 12);
+  const idDef = F.definition(rtdoc, rta, idUse);
+  ok(!!idDef && rtdoc.offsetAt(idDef.range.start) === at(rtsrc, "{id: NoteId}/pin", 0, 1), `a route's value resolves to its path: ${JSON.stringify(idDef)}`);
+  const titleHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "add note(NoteId(rid), title", 0, 22)));
+  ok(titleHover.includes("title: Title"), `a form field's type in a route's rule: ${titleHover}`);
+  const nomHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "NoteId(rid)", 0, 1)));
+  ok(nomHover.includes("newtype NoteId = int"), `hover on a newtype: ${nomHover}`);
+  const refHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "form(title: Title)", 0, 13)));
+  ok(refHover.includes("refine Title = str where"), `hover on a refinement: ${refHover}`);
+  const homeHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "home(rid), (k, s)", 0, 1)));
+  ok(homeHover.includes("view home(rid: int)") && homeHover.includes("GET / requests"), `hover on a route's view: ${homeHover}`);
+  const noteHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "state note(", 0, 7)));
+  ok(noteHover.includes("limit note 1000.") && noteHover.includes("prefer delete note.") && noteHover.includes("own tag(note) by note(id)."), `a relation's hover lists limit, prefer and own: ${noteHover}`);
+  const kHover = hoverText(F.hover(rtdoc, rta, at(rtsrc, "piece(rid, k, s)", 0, 11)));
+  ok(kHover.includes("k: int"), `(k, s) in enumerate(...) binds k as an int: ${kHover}`);
+  ok(F.references(rtdoc, rta, at(rtsrc, "newtype NoteId", 0, 8), true).length === 5, `references of a newtype: ${F.references(rtdoc, rta, at(rtsrc, "newtype NoteId", 0, 8), true).length}`);
+  const rsyms = F.symbols(rtdoc, rta);
+  ok(rsyms.some((x) => x.name === "POST /notes/{id: NoteId}/pin" && x.children?.some((c) => c.name === "id")), `routes in the outline: ${rsyms.map((x) => x.name).join(" | ")}`);
+  ok(rsyms.some((x) => x.name === "shape" && x.children?.some((c) => c.name === "Rect" && c.detail === "(w: int, h: int)")), "an enum's cases with their values in the outline");
+  const rterr = (from: string, to: string) => firstError(rtsrc.replace(from, to), fix("routes.ol"))?.message;
+  ok(rterr("bad: response(rid, 400, \"text/plain\", \"bad id\").\n}\n\nroute POST \"/notes/{id: NoteId}/delete\"", "bad: response(rid, 400, \"text/plain\", show(id)).\n}\n\nroute POST \"/notes/{id: NoteId}/delete\"") === "id did not decode in a bad request: only rid is known here (name another value differently)", "a bad request's rule cannot name a value that did not decode");
+  ok(rterr("Circle(r) => 3 * r * r | ", "") === "this match on enum shape misses Circle: match every case (or say what the rest do with _ => ...)", "matches are exhaustive");
+  ok(rterr("p with (x: p.x + 1)", "p with (z: 1)") === "(x: int, y: int) has no field z (its fields: x, y)", "with names the record's fields");
+  ok(rterr("limit 1000.", "limit \"many\".") === 'a limit is a nonnegative machine-sized number of facts, not "many"', "a limit is a number");
+  ok(rterr("own (note) by note(id).", "own (tag) by note(id).") === "own tag(tag) by note(id): tag is a str but note.id is a NoteId", "own matches the columns' types");
+  ok(rterr("add note(NoteId(rid), title, false).", "add note(rid, title, false).") === "column id of note is a NoteId, but this is a int: write NoteId(x) to make a NoteId from a int", "a newtype is not its base type");
+  ok(rterr("(k, s) in enumerate(split(\"a,b,c\", \",\"))", "(k, s) in split(\"a,b,c\", \",\")") === "k, s has 2 parts, but the elements are str", "(k, x) in e takes the parts of each element");
+  const rtcomp = F.completion(rtdoc, rta, at(rtsrc, "\n// One fact per piece", 0, 1)).map((i) => i.label);
+  ok(rtcomp.includes("route") && rtcomp.includes("newtype") && rtcomp.includes("update") && rtcomp.includes("own"), `declaration snippets: ${rtcomp.slice(0, 20).join(" ")}`);
+  // a comma between the targets of answers still works, with a warning
+  const wa = analyze(BASE + "answers request(rid) by response(rid), item(id).\n");
+  ok(wa.check.errors.length === 0 && wa.warnings.length === 1 && wa.warnings[0].message.startsWith("write the targets of answers with ||"), `the comma form of answers warns: ${JSON.stringify(wa.warnings)}`);
+
   // Unicode: columns count UTF-16 units, the compiler's count bytes.
   const u = 'view v(s: str)\nv("✓✓") :- v(x), x == 1.\n';
   const ue = firstError(u)!;
   ok(ue.col === 20 && offsetOf(u, 2, 24) === u.indexOf("=="), `utf-16 vs byte columns: ${JSON.stringify(ue)}`);
+}
+
+// ---------- columns by name, {with}, parts (runtime/test/named_checks.ml, part_checks.ml) ----------
+
+/** The errors of [src] (as a file at [file]): syntax first, as firstError has them. */
+const errorsOf = (src: string, file?: string): string[] => {
+  const a = analyze(src, file);
+  return [...a.syntaxErrors, ...a.check.errors].map((e) => e.message);
+};
+
+function namedColumns(): void {
+  const decls = [
+    "input ev(rid: int, k: int, t: str)",
+    "input clock(ms: int)",
+    "input request(rid: int, method: str, path: str)",
+    "input segment(rid: int, pos: int, seg: str)",
+    "output response(rid: int, status: int, ctype: str, body: str)",
+    "key response(rid).",
+    "state automation(id: int, name: str, trigger: str, prio: str, on: bool)",
+    "key automation(id).",
+    "keep automation.",
+    "view new_tab(i: int, title: str, url: str, pinned: bool)",
+    "view auto_go(a: int)",
+    "state pending(i: int, prio: str, ms: int)",
+    "key pending(i, prio).",
+    "keep pending.",
+    "output o(rid: int, n: int)",
+    "route GET \"/a/{id: int}\" => show_a.",
+    "response(rid, 404, \"text/plain\", \"\") :- unrouted(rid).",
+    "response(rid, 400, \"text/plain\", \"\") :- show_a#bad(rid).",
+    "response(rid, 404, \"text/plain\", \"\") :- show_a(rid, id), not automation(id, _, _, _, _).",
+    "",
+  ].join("\n");
+  const positional = decls + [
+    "init automation(1, \"a\", \"t\", \"hi\", true).",
+    "new_tab(k, \"x\", \"u\", false) :- ev(_, k, _).",
+    "auto_go(a) :- automation(a, _, _, _, _), ev(_, _, \"go\").",
+    "add pending(i, pr, ms) :- new_tab(i, _, _, _), auto_go(a), automation(a, _, _, pr, _), clock(ms), pr != \"\".",
+    "o(rid, count()) :- ev(rid, _, _), not automation(_, _, _, _, false).",
+    "response(rid, 200, \"text/plain\", n) :- show_a(rid, id), automation(id, n, _, _, _).",
+    "always automation(_, _, _, p, _) => p != \"x\".",
+    "",
+  ].join("\n");
+  const named = decls + [
+    "init automation(id: 1, name: \"a\", trigger: \"t\", prio: \"hi\", on: true).",
+    "new_tab(i: k, url: \"u\", title: \"x\", pinned: false) :- ev(_, k, _).",
+    "auto_go(a) :- automation(a, ..), ev(t: \"go\", ..).",
+    "add pending(i, pr, ms) :- new_tab(i, ..), auto_go(a), automation(id: a, prio: pr, ..), clock(ms), pr != \"\".",
+    "o(rid, n: count()) :- ev(rid, ..), not automation(on: false, ..).",
+    "response(rid, status: 200, ctype: \"text/plain\", body: n) :- show_a(id: id, rid: rid), automation(id, name: n, ..).",
+    "always automation(prio: p, ..) => p != \"x\".",
+    "",
+  ].join("\n");
+  ok(errorsOf(positional).length === 0, `named columns: the positional program checks: ${errorsOf(positional)}`);
+  ok(errorsOf(named).length === 0, `named columns: the named program checks: ${errorsOf(named)}`);
+  // each argument goes to its column: a value of the wrong type is reported as the column's
+  ok(errorsOf(named.replace("prio: pr, ..)", "prio: 3, ..)"))[0]?.startsWith("expected str here but this has type int"),
+    `named columns: a named argument is checked against its column: ${errorsOf(named.replace("prio: pr, ..)", "prio: 3, ..)"))[0]}`);
+  ok(errorsOf(named.replace("pr != \"\"", "pr > 1"))[0]?.includes("str"), "named columns: a variable bound by name has its column's type");
+  // a delete names only the key, and an on block's fact may name its columns; upsert in an on block
+  const base = "input ev(rid: int, k: int, t: str)\nstate s(k: int, t: str, n: int)\nchecked key s(k).\nkeep s.\nprefer delete s.\noutput o(rid: int, k: int)\n";
+  const nd = base + "upsert s(n: 0, k: k, t: t) :- ev(_, k, t).\ndelete s(k: k, ..) :- ev(k: k, t: \"x\", ..).\non ev(rid, k: k, ..) {\n  o(rid, k).\n  upsert s(k, \"on\", 1).\n}\n";
+  ok(errorsOf(nd).length === 0, `named columns: delete with .., on blocks: ${errorsOf(nd)}`);
+  const rejects = (what: string, extra: string, needle: string) => {
+    const e = errorsOf(decls + extra)[0] ?? "";
+    ok(e.includes(needle), `named columns: ${what}: ${e}`);
+  };
+  rejects("an unknown column", "auto_go(a) :- automation(id: a, prioo: \"x\", ..).\n", "did you mean prio?");
+  rejects("a column given twice", "auto_go(a) :- automation(a, id: a, ..).\n", "given twice (it is column 1");
+  rejects("a missing column", "auto_go(a) :- automation(id: a, prio: \"x\").\n", "missing the columns name, trigger, on (end with ..");
+  rejects(".. in a head", "new_tab(i: k, ..) :- ev(_, k, _).\n", "needs every column");
+  rejects("a missing column in a head", "new_tab(i: k, title: \"\") :- ev(_, k, _).\n", "missing the columns url, pinned");
+  rejects("a positional argument after a named one", "auto_go(a) :- automation(id: a, _, ..).\n", "comes after a named one");
+  rejects(".. before a named column", "auto_go(a) :- automation(.., id: a).\n", ".. comes last");
+  rejects("a name for a function's argument", "fn f(x: int) = x + 1.\nauto_go(a) :- ev(_, k, _), a = f(x: k).\n", "f has no declared columns");
+  rejects(".. in an expression", "auto_go(a) :- ev(_, a, _), a == (..).\n", "unexpected");
+  rejects("a named aggregate in the wrong column", "o(n: rid, rid: count()) :- ev(rid, ..).\n", "aggregate of o makes its last column, n:");
+  rejects("too many positional arguments", "auto_go(a) :- automation(a, \"\", \"\", \"\", true, false, ..).\n", "has 5 columns but is given 6");
+  rejects("a named column in init", "init automation(id: 2, name: \"b\", ..).\n", "needs every column");
+  // the editor: a named column is the column (hover, definition, references), and completion offers them
+  const doc = TextDocument.create("file:///n.ol", "outcome-lang", 1, named);
+  const a = analyze(named);
+  const at0 = at(named, "prio: pr", 0, 1);
+  ok(hoverText(F.hover(doc, a, at0)).includes("prio: str"), `hover on a named column: ${hoverText(F.hover(doc, a, at0))}`);
+  const def = F.definition(doc, a, at0);
+  ok(!!def && doc.offsetAt(def.range.start) === at(named, "prio: str"), "definition of a named column: its declaration");
+  ok(F.references(doc, a, at(named, "prio: str"), true).length === 4, `references of a column reach its names: ${F.references(doc, a, at(named, "prio: str"), true).length}`);
+  const sig = F.signatureHelp(a, at(named, "prio: pr", 0, 6));
+  ok(sig?.activeParameter === 3, `signature help: a named argument is its column's: ${sig?.activeParameter}`);
+  const csrc = named + "auto_go(a) :- automation(a, ";
+  const cdoc = TextDocument.create("file:///c.ol", "outcome-lang", 1, csrc);
+  const cl = F.completion(cdoc, analyze(csrc), csrc.length).map((i) => i.label);
+  ok(cl.includes("name:") && cl.includes("..") && cl.includes("automation"), `completion offers the atom's columns by name: ${cl.slice(0, 8).join(" ")}`);
+  ok(!F.inlayHints(doc, a, { start: { line: 0, character: 0 }, end: doc.positionAt(named.length) }, "all").some((h) => doc.offsetAt(h.position) === at(named, "prio: pr")),
+    "no inlay hints in an atom with named columns");
+}
+
+/** Blocks and write statements as terminol writes them. */
+function blocks(): void {
+  const src = [
+    "input request(rid: int, method: str, path: str)",
+    "input segment(rid: int, pos: int, seg: str)",
+    "input ev(rid: int, k: int, t: str)",
+    "output response(rid: int, status: int, ctype: str, body: str) { key rid. }",
+    "state win(id: int) {",
+    "  key id.",
+    "  keep.",
+    "  init (1). init (2).",
+    "}",
+    "state todo(id: int, w: int, title: str, done: bool) {",
+    "  key id.",
+    "  keep.",
+    "  prefer delete.",
+    "  own (w) by win(id).",
+    "  always len(title) >= 0.",
+    "  init (1, 1, \"a\", false).",
+    "}",
+    "state note(id: int, text: str) {",
+    "  key id.",
+    "  keep.",
+    "  own by todo(id).",
+    "}",
+    "view one(n: int) { key (). }",
+    "one(1) :- ev(_, _, _).",
+    "on ev(rid, k, t) {",
+    "  add todo(k, 1, t, false).",
+    "  upsert note(k, t).",
+    "  update todo(id, w, t2, !d) :- todo(id: id, w: w, title: t2, done: d), id == k.",
+    "}",
+    "delete todo(id: k, ..) :- ev(k: k, t: \"x\", ..).",
+    "delete note(k, _) :- ev(_, k, \"x\").",
+    "route GET \"/todo/{id: int}\" {",
+    "  response(rid, 200, \"text/plain\", t) :- todo(id, title: t, ..).",
+    "  response(rid, 404, \"text/plain\", \"no\") :- not todo(id, ..).",
+    "  bad: response(rid, 400, \"text/plain\", \"bad id\").",
+    "}",
+    "otherwise {",
+    "  response(rid, 404, \"text/plain\", \"nothing here\").",
+    "}",
+    "",
+  ].join("\n");
+  ok(errorsOf(src).length === 0, `blocks, on, route, otherwise, add/update/upsert/delete: ${errorsOf(src)}`);
+  const ks = analyze(src).check.rels;
+  ok(ks.has("todo#updated") && ks.has("todo#deleted") && ks.has("win#next"), "the views update, delete and own make");
+}
+
+function pageWith(): void {
+  const base = [
+    "input ev(rid: int)",
+    "state lst(id: int, name: str) { key id. }",
+    "state current(id: int) { key (). }",
+    "",
+  ].join("\n");
+  const w = base + "page {\n  <main #main>\n    {with current(c), lst(c, t)}<p #current class=\"cur\">{t}</p>{/with}\n  </main>\n}\n";
+  ok(errorsOf(w).length === 0, `{with} keeps the key from above: ${errorsOf(w)}`);
+  ok(errorsOf(w.replace("{with", "{for").replace("{/with}", "{/for}"))[0]?.startsWith("<p> is repeated by {for ...}: give it a key"), "{for} under the same element needs a key");
+  ok(errorsOf(w.replace("{/with}", "{/for}"))[0] === "{/for} does not close anything here", `{with} is closed by {/with}: ${errorsOf(w.replace("{/with}", "{/for}"))[0]}`);
+  const wa = analyze(w);
+  ok(wa.occurrences.some((o) => o.name === "t" && o.kind === "var" && !o.isDef && o.target), "a {with}'s names are known inside it");
+}
+
+const PARTS_BASE = [
+  "input ev(rid: int)",
+  "state lst(id: int, name: str) { key id. }",
+  "state item(id: int, list: int, t: str, k: int) { key id. }",
+  "init lst(1, \"home\"). init lst(2, \"work\").",
+  "init item(1, 1, \"milk\", 2). init item(2, 1, \"eggs\", 1). init item(3, 2, \"mail\", 3).",
+  "state current(id: int) { key (). }",
+  "init current(2).",
+  "",
+].join("\n");
+
+function parts(): void {
+  const withParts = PARTS_BASE + [
+    "part item-row(i: int) {",
+    "  {for item(i, _, t, k)}",
+    "    <li #row[i] class={if k > 1 then \"many\" else \"one\"}>{t} ({show(k)})</li>",
+    "  {/for}",
+    "}",
+    "part list-box(l: int) {",
+    "  <section #box[l]>",
+    "    {for lst(l, k)}<h2 #title[l]>{k}</h2>{/for}",
+    "    <ul #rows[l]>",
+    "      {for item(i, l, _, _)}<item-row i={i}/>{/for}",
+    "    </ul>",
+    "  </section>",
+    "}",
+    "page {",
+    "  <main #main>",
+    "    {for lst(k, t)}<list-box l={k}/>{/for}",
+    "    {with current(c), lst(c, t)}<p #current class=\"cur\">{t}</p>{/with}",
+    "  </main>",
+    "}",
+    "",
+  ].join("\n");
+  const byHand = PARTS_BASE + [
+    "page {",
+    "  <main #main>",
+    "    {for lst(l, _)}",
+    "      <section #box[l]>",
+    "        {for lst(l, k)}<h2 #title[l]>{k}</h2>{/for}",
+    "        <ul #rows[l]>",
+    "          {for item(i, l, _, _)}",
+    "            {for item(i, _, t, k)}",
+    "              <li #row[i] class={if k > 1 then \"many\" else \"one\"}>{t} ({show(k)})</li>",
+    "            {/for}",
+    "          {/for}",
+    "        </ul>",
+    "      </section>",
+    "    {/for}",
+    "    {for current(c), lst(c, t)}<p #current[0] class=\"cur\">{t}</p>{/for}",
+    "  </main>",
+    "}",
+    "",
+  ].join("\n");
+  const pa = analyze(withParts);
+  const ha = analyze(byHand);
+  ok(errorsOf(withParts).length === 0 && errorsOf(byHand).length === 0, `parts: the page with parts checks, as written out: ${errorsOf(withParts)} ${errorsOf(byHand)}`);
+  // the same rules: each element, attribute and text, under the same parents
+  const shape = (a: ReturnType<typeof analyze>) =>
+    a.decls.flatMap((d) => (d.d === "page" ? d.rules : [])).map((r) => {
+      const h = r.head;
+      const s = (e: Expr) => (e.k === "str" ? e.s : e.k === "var" ? "x" : e.k);
+      return `${h.name.name}(${h.args.map(s).join(",")})/${r.body.length}`;
+    }).join(" ");
+  ok(shape(pa).replace(/\/\d+/g, "") === shape(ha).replace(/\/\d+/g, ""),
+    `parts: the rules of the page with parts are the page's written out:\n${shape(pa)}\n${shape(ha)}`);
+  // a part's variables are its own: renamed apart for each use
+  const kVars = pa.decls.flatMap((d) => (d.d === "page" ? d.rules : [])).flatMap((r) => r.body.flatMap((l) => (l.l === "bind" ? [l.x.name] : [])));
+  ok(kVars.includes("l'1") && kVars.includes("i'2"), `parts: each use's names are its own: ${kVars.join(" ")}`);
+  const rejected = (what: string, src: string, needle: string) => {
+    const e = errorsOf(src)[0] ?? "";
+    ok(e.includes(needle), `parts: ${what}: ${e}`);
+  };
+  rejected("an unknown part", PARTS_BASE + "page { <main #main><no-such/></main> }\n", "no part <no-such>: declare it with part no-such(...) { ... }");
+  rejected("an unknown part among others", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><no-such/></main> }\n", "no part <no-such> (the parts: a-b)");
+  rejected("a part that uses itself", PARTS_BASE + "part a-b(i: int) { <b-a i={i}/> }\npart b-a(i: int) { <a-b i={i}/> }\npage { <main #main><a-b i={1}/></main> }\n",
+    "the part <a-b> uses itself (a-b -> b-a -> a-b): parts cannot recurse");
+  rejected("a missing parameter", PARTS_BASE + "part a-b(i: int, j: int) { <p #x[i]>{show(j)}</p> }\npage { <main #main><a-b i={1}/></main> }\n", "<a-b> needs its parameter j");
+  rejected("an unknown parameter", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1} z={2}/></main> }\n", "the part <a-b> has no parameter z (its parameters: i)");
+  rejected("contents in a part's tag", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1}>text</a-b></main> }\n", "takes its parameters, not contents");
+  rejected("a name on a part's tag", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b #y i={1}/></main> }\n", "<a-b> is a part: its elements have names (#...), the tag has none");
+  rejected("a part named like an HTML tag", PARTS_BASE + "part box(i: int) { <p #x[i]>x</p> }\npage { <main #main></main> }\n", "a part's name has a - in it (like changes-tab), so it is never taken for an HTML tag: box");
+  rejected("two parts with one name", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npart a-b(i: int) { <p #y[i]>y</p> }\npage { <main #main><a-b i={1}/></main> }\n", "there is already a part called a-b");
+  rejected("a flag for a parameter", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i/></main> }\n", "the parameter i of <a-b> needs a value: i={...}");
+  rejected("a parameter's type", PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i=\"one\"/></main> }\n", "");
+  ok((errorsOf(PARTS_BASE + "part a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i=\"one\"/></main> }\n")[0] ?? "").includes("str"), "parts: a parameter has its type");
+  rejected("an error inside a part", PARTS_BASE + "part a-b(i: int) { {for nope(i)}<p #x[i]>x</p>{/for} }\npage { <main #main><a-b i={1}/></main> }\n", "nope");
+  // with a widget, a tag with a - that names no part is one of its custom elements
+  ok(errorsOf(PARTS_BASE + "widget \"w.js\".\npart a-b(i: int) { <p #x[i]>x</p> }\npage { <main #main><a-b i={1}/><w-canvas #c data-n=\"1\"></w-canvas></main> }\n").length === 0,
+    "parts: a widget's element beside a part");
+  // an unused part is not checked (as in the compiler)
+  ok(errorsOf(PARTS_BASE + "part a-b(i: int) { {for nope(i)}<p #x[i]>x</p>{/for} }\n").length === 0, "parts: a part no page uses is not written out");
+
+  // the editor, in one file
+  const doc = TextDocument.create("file:///p.ol", "outcome-lang", 1, withParts);
+  const tagAt = at(withParts, "<item-row i", 0, 3);
+  const def = F.definition(doc, pa, tagAt);
+  ok(!!def && doc.offsetAt(def.range.start) === at(withParts, "item-row(i: int)"), "definition of a part's tag: its declaration");
+  ok(hoverText(F.hover(doc, pa, tagAt)).includes("part item-row(i: int)"), `hover on a part's tag: ${hoverText(F.hover(doc, pa, tagAt))}`);
+  const pdef = F.definition(doc, pa, at(withParts, "i={i}/>", 0, 0));
+  ok(!!pdef && doc.offsetAt(pdef.range.start) === at(withParts, "item-row(i: int)", 0, 9), "definition of a part's parameter on its tag");
+  ok(hoverText(F.hover(doc, pa, at(withParts, "i={i}/>"))).includes("i: int"), "hover on a part's parameter");
+  const ldef = F.definition(doc, pa, at(withParts, "lst(l, k)", 0, 4));
+  ok(!!ldef && doc.offsetAt(ldef.range.start) === at(withParts, "list-box(l: int)", 0, 9), "a parameter used in its part goes to the part's parameter");
+  ok(F.references(doc, pa, at(withParts, "part list-box", 0, 6), true).length === 2, "references of a part: its declaration and its tags");
+  ok(F.highlights(doc, pa, tagAt).length === 2, "highlights of a part");
+  const syms = F.symbols(doc, pa);
+  ok(syms.some((s) => s.name === "list-box" && s.detail === "part(l: int)" && s.children?.some((c) => c.name === "#box")), `parts in the outline: ${syms.map((s) => s.name).join(" ")}`);
+  const toks = F.semanticTokens(doc, pa);
+  ok(toks.length === pa.occurrences.length * 5 && pa.occurrences.some((o) => o.kind === "part" && !o.isDef), "a part's tag is a semantic token");
+  ok(pa.occurrences.filter((o) => o.name === "t" && o.kind === "var").every((o) => !!o.target), "a part's names resolve inside it");
+  // completion: after <, the parts; in a part's tag, its parameters
+  const c1 = withParts.replace("<list-box l={k}/>", "<li");
+  const c1a = analyze(c1);
+  const c1d = TextDocument.create("file:///c1.ol", "outcome-lang", 1, c1);
+  const items = F.completion(c1d, c1a, at(c1, "<li", 1, 3));
+  ok(items.some((i) => i.label === "list-box") && items.some((i) => i.label === "item-row"), `completion after <: the parts: ${items.map((i) => i.label).join(" ")}`);
+  const c2 = PARTS_BASE + "part a-b(i: int, j: int) { <p #x[i]>{show(j)}</p> }\npage { <main #main><a-b i={1} /></main> }\n";
+  const c2d = TextDocument.create("file:///c2.ol", "outcome-lang", 1, c2);
+  const c2i = F.completion(c2d, analyze(c2), at(c2, "i={1} ", 0, 6)).map((i) => i.label);
+  ok(c2i.join() === "j", `completion in a part's tag: the parameters not given: ${c2i.join()}`);
+  const ps = F.signatureHelp(analyze(c2), at(c2, "i={1} ", 0, 6));
+  ok(ps?.signatures[0].label === "part a-b(i: int, j: int)", `signature help in a part's tag: ${ps?.signatures[0].label}`);
+}
+
+/** A part declared in a file the program uses, and a module opened on its own. */
+function partsAcrossFiles(): void {
+  const dir = mkdtempSync(path.join(tmpdir(), "ol-parts-"));
+  try {
+    const lib = [
+      "// one row of the list",
+      "part item-row(i: int) {",
+      "  {for item(id: i, t: t, ..)}<li #row[i]>{t}</li>{/for}",
+      "}",
+      "view shown(i: int)",
+      "shown(i) :- item(i, ..), lst(i, _).",
+      "",
+    ].join("\n");
+    const main = PARTS_BASE + [
+      "use \"lib.ol\".",
+      "page {",
+      "  <ul #main>",
+      "    {for item(i, ..)}<item-row i={i}/>{/for}",
+      "  </ul>",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(path.join(dir, "lib.ol"), lib);
+    writeFileSync(path.join(dir, "main.ol"), main);
+    const mf = path.join(dir, "main.ol");
+    const lf = path.join(dir, "lib.ol");
+    const ma = analyze(main, mf);
+    ok(errorsOf(main, mf).length === 0, `a part from a used module: ${errorsOf(main, mf)}`);
+    const doc = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, main);
+    const tagAt = at(main, "<item-row", 0, 2);
+    const def = F.definition(doc, ma, tagAt);
+    ok(def?.uri === pathToFileURL(lf).toString() && def.range.start.line === 1 && def.range.start.character === 5,
+      `definition of a part in another file: ${JSON.stringify(def)}`);
+    const h = hoverText(F.hover(doc, ma, tagAt));
+    ok(h.includes("part item-row(i: int)") && h.includes("lib.ol"), `hover on a part from another file: ${h}`);
+    const pdef = F.definition(doc, ma, at(main, "i={i}"));
+    ok(pdef?.uri === pathToFileURL(lf).toString() && pdef.range.start.character === 14, `definition of a parameter in another file: ${JSON.stringify(pdef)}`);
+    const refs = F.references(doc, ma, tagAt, true);
+    ok(refs.length === 2 && refs.some((r) => r.uri === pathToFileURL(lf).toString()), `references of a part reach its declaration in another file: ${JSON.stringify(refs)}`);
+    // a relation and its column declared in a used module
+    const m2 = main + "view seen(i: int)\nseen(i) :- shown(i: i).\n";
+    const m2a = analyze(m2, mf);
+    const m2d = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, m2);
+    const cdef = F.definition(m2d, m2a, at(m2, "shown(i: i)", 0, 7));
+    ok(cdef?.uri === pathToFileURL(lf).toString() && cdef.range.start.line === 4, `definition of a named column of another file's relation: ${JSON.stringify(cdef)}`);
+    const rdef = F.definition(m2d, m2a, at(m2, "shown(i: i)", 0, 1));
+    ok(rdef?.uri === pathToFileURL(lf).toString(), "definition of another file's relation");
+    // completion after < lists the parts of every file of the program
+    const m3 = main.replace("<item-row i={i}/>", "<it");
+    const m3d = TextDocument.create(pathToFileURL(mf).toString(), "outcome-lang", 1, m3);
+    ok(F.completion(m3d, analyze(m3, mf), at(m3, "<it", 0, 3)).some((i) => i.label === "item-row"), "completion lists a part from another file");
+    // an error inside the part is shown at the tag that uses it
+    const bad = lib.replace("t: t, ..", "t: t, nope: 1, ..");
+    writeFileSync(lf, bad);
+    const be = analyze(main, mf).check.errors[0];
+    ok(be?.message.startsWith("item has no column nope") && be.start === at(main, "item-row"), `an error in a part from another file is shown at its tag: ${JSON.stringify(be)}`);
+    writeFileSync(lf, lib);
+    // the module on its own: checked as part of the program that uses it
+    const la = analyze(lib, lf);
+    ok(la.syntaxErrors.length === 0 && la.check.errors.length === 0, `a module opened on its own knows its program's names: ${JSON.stringify(la.check.errors)}`);
+    const ld = TextDocument.create(pathToFileURL(lf).toString(), "outcome-lang", 1, lib);
+    ok(F.symbols(ld, la).some((s) => s.name === "item-row"), "a module's parts are in its outline");
+    const lrefs = F.references(ld, la, at(lib, "item-row"), false);
+    ok(lrefs.length === 1 && lrefs[0].uri === pathToFileURL(mf).toString(), `references of a part reach the program's tags: ${JSON.stringify(lrefs)}`);
+    const lh = hoverText(F.hover(ld, la, at(lib, "item(id", 0, 1)));
+    ok(lh.includes("state item("), `a module's hover on its program's relation: ${lh}`);
+    ok(analyze(lib.replace("lst(i, _)", "lst(i)"), lf).check.errors[0]?.message === "lst has 2 columns but 1 argument was given", "a module's own errors are still reported");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** terminol (another checkout, read only): every file checks with no built-in errors. */
+// ---------- a case with values as a pattern (runtime/test/case_checks.ml) ----------
+
+function casePatterns(): void {
+  const base = [
+    "enum screen = Home | Project(id: int) | Pair(a: int, b: str).",
+    "input ev(rid: int)",
+    "state win(id: int, shows: screen)",
+    "key win(id).",
+    "output home(rid: int, w: int)",
+    "output proj(rid: int, w: int, p: int)",
+    "output pair(rid: int, w: int, b: str)",
+    "",
+  ].join("\n");
+  const good = base + [
+    "home(rid, w) :- ev(rid), win(w, Home).",
+    "proj(rid, w, p) :- ev(rid), win(w, Project(p)).",
+    "proj(rid, w, 0) :- ev(rid), win(w, Project(_)).",
+    "pair(rid, w, b) :- ev(rid), win(w, Pair(4, b)).",
+    "proj(rid, w, p) :- ev(rid), p = 7, win(w, Project(p)).",
+    "",
+  ].join("\n");
+  ok(errorsOf(good).length === 0, `case patterns: the program checks: ${errorsOf(good)}`);
+  // a valueless case is a constant, not a new name: its type must fit the column
+  ok(errorsOf(base + "output n(rid: int, w: int)\nn(rid, w) :- ev(rid), win(w, Home), w > 0.\n").length === 0, "a valueless case in an atom is a constant");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")[0]?.startsWith("Pair has 2 values but 1 is given"),
+    `a case with too few values: ${errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")}`);
+  ok(errorsOf(base + "home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).\n")[0]?.startsWith("under 'not', a case gives every value"),
+    "a pattern under not");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(\"x\", b)).\n")[0]?.startsWith("expected int here but this has type str"),
+    "a pattern's constant has its field's type");
+}
+
+function terminol(): void {
+  const t = process.env.TERMINOL ?? path.resolve(repo, "../../repos/terminol");
+  if (!existsSync(path.join(t, "terminol.ol"))) {
+    console.log(`(terminol not found at ${t}: skipped)`);
+    return;
+  }
+  for (const f of [path.join(t, "terminol.ol"), ...olFiles(path.join(t, "app")), ...olFiles(path.join(t, "lib"))]) {
+    const a = analyze(readFileSync(f, "utf8"), f, repo);
+    const e = [...a.syntaxErrors, ...a.check.errors].map((x) => x.message);
+    ok(!e.length, `terminol: ${path.relative(t, f)} has no built-in errors: ${e.slice(0, 3).join(" | ")}`);
+  }
 }
 
 // ---------- the server over LSP ----------
@@ -682,7 +1322,7 @@ async function lsp(withCompiler: boolean): Promise<void> {
     send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "outcome-lang", version: 1, text } } });
     const diag = await waitFor((m) => m.method === "textDocument/publishDiagnostics" && m.params.uri === uri);
     const d = diag.params.diagnostics[0];
-    ok(d && d.message === "unbound variable x" && d.range.start.line === 1 && d.range.start.character === 7, `diagnostics over LSP: ${JSON.stringify(diag.params.diagnostics)}`);
+    ok(d && d.message.startsWith("unbound variable x") && d.range.start.line === 1 && d.range.start.character === 7, `diagnostics over LSP: ${JSON.stringify(diag.params.diagnostics)}`);
     const hov = await request("textDocument/hover", { textDocument: { uri }, position: { line: 1, character: 14 } });
     ok(hov && hov.contents.value.includes("state s(a: int)"), "hover over LSP");
     const comp = await request("textDocument/completion", { textDocument: { uri }, position: { line: 1, character: 13 } });
@@ -803,10 +1443,25 @@ async function grammar(): Promise<void> {
   has(s3, "reply", "keyword.other.reply");
   has(s3, "count", "support.function.builtin");
   has(s, "/", "keyword.control");
+  const s4 = scopes([
+    "part changes-tab(p: int) {",
+    "  {with group(p, label: l, ..)}<p #x[p]>{l}</p>{/with}",
+    "}",
+    "later(x) :- r(x, ..).",
+  ].join("\n"));
+  has(s4, "part", "keyword.other.part");
+  has(s4, "changes-tab", "entity.name.tag.part");
+  has(s4, "int", "support.type");
+  has(s4, "with", "keyword.control");
+  has(s4, "label", "variable.other.property.column");
+  has(s4, "x", "entity.other.attribute-name.id.kind");
+  has(s4, "..", "keyword.operator.rest");
+  has(s4, "later", "entity.name.function.call");
+  ok(!(s4.get("later") ?? []).some((x) => x.startsWith("meta.page")), "grammar: a part ends at its closing brace");
   has(s, "after", "entity.name.function.call"); // the page ended at its brace
   ok(!(s.get("after") ?? []).some((x) => x.startsWith("meta.page")), "grammar: the page ends at its closing brace");
   // Every example file: nothing is left inside a page or a string at the end.
-  for (const f of olFiles(repo)) {
+  for (const f of corpus()) {
     let state = tm.INITIAL;
     for (const line of readFileSync(f, "utf8").split(/\r?\n/)) state = g.tokenizeLine(line, state).ruleStack;
     // a rule after the file is coloured as a rule
@@ -816,11 +1471,18 @@ async function grammar(): Promise<void> {
 }
 
 (async () => {
-  for (const f of olFiles(repo)) {
+  for (const f of corpus()) {
     const e = firstError(readFileSync(f, "utf8"), f);
     ok(!e, `${path.relative(repo, f)} has no built-in errors: ${JSON.stringify(e)}`);
   }
   features();
+  namedColumns();
+  blocks();
+  pageWith();
+  parts();
+  partsAcrossFiles();
+  casePatterns();
+  terminol();
   await grammar();
   await lsp(process.argv.includes("--parity"));
   if (process.argv.includes("--parity")) await parity();

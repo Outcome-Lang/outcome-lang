@@ -49,8 +49,8 @@
     constant in Rocq, runs as a mutable budget (see its realization below). *)
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
-From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
+From Stdlib Require Import ZArith String List.
+From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup WasmLib.
 
 Extraction Language OCaml.
@@ -173,6 +173,74 @@ Extract Constant str_repeat =>
        Bytes.unsafe_to_string b
      end)".
 
+(* The standard library's list functions as OCaml's own. They are the same
+   functions; the definitions, extracted as they are, recurse once per
+   element and overflow a browser's stack (ol.js, whose compiled plans of a
+   page program map over lists of thousands of literals), where OCaml's
+   map, append, filter, concat and concat_map are tail-recursive modulo
+   cons (OCaml >= 5.1) and fold_right is a fold_left over the reversed list.
+   [runtime/test/platform_agrees.ml] checks them against the definitions. *)
+Extract Inlined Constant List.map => "List.map".
+Extract Inlined Constant List.app => "List.append".
+Extract Inlined Constant List.filter => "List.filter".
+Extract Inlined Constant List.concat => "List.concat".
+Extract Inlined Constant List.flat_map => "List.concat_map".
+Extract Inlined Constant List.fold_right => "(fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))".
+
+(* A JSON string's bytes ([Json.pstr]) read in a loop: the definition recurses
+   once per character and overflows a Worker isolate's stack on a model's
+   reply of a few thousand characters. The same function: the same escapes,
+   the same refusals (a lone surrogate, an unknown escape, a control
+   character), building the bytes in a buffer; [runtime/test/json_agrees.ml]
+   checks it against Python on strings up to thousands of characters. *)
+Extract Constant pstr =>
+  "(fun l ->
+     let buf = Buffer.create 64 in
+     let add = List.iter (Buffer.add_char buf) in
+     let z = Big_int_Z.big_int_of_int in
+     let between lo cp hi = Big_int_Z.le_big_int (z lo) cp && Big_int_Z.le_big_int cp (z hi) in
+     let high cp = between 55296 cp 56319 and low cp = between 56320 cp 57343 in
+     let rec go = function
+       | [] -> None
+       | c :: r ->
+         if Char.equal c '""' then Some (List.init (Buffer.length buf) (Buffer.nth buf), r)
+         else if Char.code c = 92 then
+           (match r with
+            | [] -> None
+            | e :: r1 ->
+              (match simple_esc e with
+               | Some b -> Buffer.add_char buf b; go r1
+               | None ->
+                 if Char.equal e 'u' then
+                   (match r1 with
+                    | h1 :: h2 :: h3 :: h4 :: r2 ->
+                      (match hex4 h1 h2 h3 h4 with
+                       | Some cp ->
+                         if high cp then
+                           (match r2 with
+                            | b1 :: b2 :: k1 :: k2 :: k3 :: k4 :: r3 ->
+                              if Char.code b1 = 92 && Char.equal b2 'u' then
+                                (match hex4 k1 k2 k3 k4 with
+                                 | Some lo ->
+                                   if low lo then begin
+                                     add (utf8_of (Big_int_Z.add_big_int (z 65536)
+                                       (Big_int_Z.add_big_int (Big_int_Z.mult_big_int (Big_int_Z.sub_big_int cp (z 55296)) (z 1024))
+                                          (Big_int_Z.sub_big_int lo (z 56320)))));
+                                     go r3
+                                   end else None
+                                 | None -> None)
+                              else None
+                            | _ -> None)
+                         else if low cp then None
+                         else (add (utf8_of cp); go r2)
+                       | None -> None)
+                    | _ -> None)
+                 else None))
+         else if Char.code c < 32 then None
+         else (Buffer.add_char buf c; go r)
+     in
+     go l)".
+
 (* String length and the conversion of a length to an integer, as OCaml's
    own operations instead of the definitions' unary recursion (which would
    take time quadratic in the length, and stack linear in it). Strings are
@@ -201,6 +269,14 @@ Extract Constant char_count =>
    sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
+(* SHA-256, HMAC-SHA256 and PBKDF2-HMAC-SHA256 ([Crypto.v]) as the Int32
+   OCaml of runtime/crypto/olcrypto.ml, which runs the same natively and in
+   ol.js. The definitions, extracted as they are ([*_ref]), are what
+   [runtime/test/crypto_agrees.ml] checks the realization against, with the
+   published test vectors. *)
+Extract Constant sha256_hex => "Olcrypto.sha256_hex".
+Extract Constant hmac_hex => "Olcrypto.hmac_hex".
+Extract Constant pbkdf2_hex => "(fun p s c -> Olcrypto.pbkdf2_hex p s (Big_int_Z.int_of_big_int c))".
 (* The costed expression evaluator ([Cost.eval_b], for tests): its budget's
    plumbing inlined, so that it runs as direct matches with no closure per
    step. *)
@@ -373,6 +449,7 @@ Extraction "runtime/core/oc_core.ml"
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
+  sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
   rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
@@ -386,7 +463,7 @@ Extraction "runtime/core/oc_core.ml"
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
-  json_get jparse json_enc
+  json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc simple_esc hex4 utf8_of
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows

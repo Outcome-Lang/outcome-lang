@@ -171,7 +171,8 @@ Definition rules_vix (s : list rule) : list (rel * list nat) := cix_of rule_cols
     two columns, which [rm_index_cols1] builds with their first-key index in
     one step. *)
 Definition rules_ixo (s : list rule) : list rel :=
-  filter (fun r => negb (existsb (fun rc => String.eqb (fst rc) r) (rules_cix s))) (rules_ix_rels s).
+  let cix := rules_cix s in
+  filter (fun r => negb (existsb (fun rc => String.eqb (fst rc) r) cix)) (rules_ix_rels s).
 
 Definition splan_of (s : list rule) : splan :=
   let rd := flat_map (fun r => body_rels (body r)) s in

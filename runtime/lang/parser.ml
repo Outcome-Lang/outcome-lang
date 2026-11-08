@@ -345,7 +345,7 @@ and parse_primary s =
       | FIELD f ->
           advance s;
           advance s;
-          let args = list_until s parse_expr ")" in
+          let args = list_until s parse_arg ")" in
           expect_sym s ")";
           mk (ECall (x ^ "." ^ f, args)) p
       | _ -> assert false)
@@ -353,7 +353,7 @@ and parse_primary s =
       advance s;
       if peek s = SYM "(" then begin
         advance s;
-        let args = list_until s parse_expr ")" in
+        let args = list_until s parse_arg ")" in
         expect_sym s ")";
         mk (ECall (x, args)) p
       end
@@ -375,22 +375,47 @@ and parse_primary s =
   | KW "not" -> error p "not is for rule bodies (not fact(...)); in an expression write !(condition)"
   | t -> error p "unexpected %s in an expression" (show_token t)
 
+(* an argument of a call: an expression, [col: e] (the column [col] of a relation) or
+   [..] (its other columns); Elab.resolve_named puts them in place *)
+and parse_arg s =
+  let p = pos s in
+  match (peek s, peek_at s 1) with
+  | IDENT x, SYM ":" ->
+      advance s;
+      advance s;
+      mk (ENamed (x, parse_expr s)) p
+  | SYM ".", SYM "." ->
+      let q = snd s.toks.(s.i + 1) in
+      if q.line <> p.line || q.col <> p.col + 1 then error p "write the other columns as .. (two dots together)";
+      advance s;
+      advance s;
+      mk ERest p
+  | _ -> parse_expr s
+
 let parse_head s =
   let p = pos s in
   let name = ident s in
   expect_sym s "(";
-  let args = list_until s parse_expr ")" in
+  let args = list_until s parse_arg ")" in
   expect_sym s ")";
-  let args, agg =
-    match List.rev args with
-    | { e = ECall ("collect", [ e ]); _ } :: rest -> (List.rev rest, Some e)
+  let agg_of (a : expr) =
+    match a.e with
+    | ECall ("collect", [ e ]) -> Some e
     (* count(), sum(e), min(e), max(e): aggregates over the body's solutions,
        marked with a name no program can write (Elab.expand_aggregates) *)
-    | ({ e = ECall (("count" as k), []); _ } as a) :: rest
-    | ({ e = ECall ((("sum" | "min" | "max") as k), [ _ ]); _ } as a) :: rest ->
-        let es = match a.e with ECall (_, es) -> es | _ -> [] in
-        (List.rev rest, Some { a with e = ECall ("%" ^ k, es) })
-    | _ -> (args, None)
+    | ECall ((("count" as k), ([] as es)))
+    | ECall ((("sum" | "min" | "max") as k), ([ _ ] as es)) -> Some { a with e = ECall ("%" ^ k, es) }
+    | _ -> None
+  in
+  let args, agg =
+    match List.rev args with
+    | a :: rest -> (
+        match a.e with
+        | ENamed (f, b) -> (
+            (* [n: count()]: the aggregate, named; Elab.resolve_named checks the name *)
+            match agg_of b with Some g -> (List.rev rest, Some { a with e = ENamed (f, g) }) | None -> (args, None))
+        | _ -> ( match agg_of a with Some g -> (List.rev rest, Some g) | None -> (args, None)))
+    | [] -> (args, None)
   in
   { hname = name; hargs = args; hagg = agg; hpos = p }
 
@@ -541,7 +566,7 @@ let rec parse_decl s =
       advance s;
       let name = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       expect_dot s "init";
       DInit (name, args, p)
@@ -972,6 +997,7 @@ let rec parse_decl s =
         | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
       in
       let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None and reply = ref None in
+      let body = ref None and blob = ref None in
       let rec clauses () =
         match (peek s, peek2 s) with
         | SYM ".", _ -> ()
@@ -993,16 +1019,79 @@ let rec parse_decl s =
             advance s;
             advance s;
             expect_sym s "(";
+            (* a path into the body: KEY, then .key or [index] or ["key"];
+               the first key may be a string too ("content-type") *)
+            let path s =
+              let first =
+                match peek s with
+                | IDENT k -> advance s; k
+                | STRING k -> advance s; k
+                | t -> error (pos s) "expected a path into the reply's body (key.key[0]...) but found %s" (show_token t)
+              in
+              let rec more acc =
+                match (peek s, peek2 s) with
+                | FIELD c, _ -> advance s; more (JSKey c :: acc)
+                | SYM ".", IDENT c -> advance s; advance s; more (JSKey c :: acc)
+                | SYM "[", INT n ->
+                    advance s;
+                    advance s;
+                    expect_sym s "]";
+                    if Z.sign n < 0 then error (pos s) "an index into a reply's array is 0 or more";
+                    more (JSIdx (Z.to_int n) :: acc)
+                | SYM "[", STRING k ->
+                    advance s;
+                    advance s;
+                    expect_sym s "]";
+                    more (JSKey k :: acc)
+                | SYM "(", IDENT "json" ->
+                    advance s;
+                    advance s;
+                    expect_sym s ")";
+                    more (JSParse :: acc)
+                | _ -> List.rev acc
+              in
+              more [ JSKey first ]
+            in
             let fs =
               list_until s
                 (fun s ->
                   let f = ident s in
                   expect_sym s ":";
-                  (f, parse_type s))
+                  let t = parse_type s in
+                  let p = if peek s = KW "from" then (advance s; path s) else [ JSKey f ] in
+                  (* PATH[]: a list, each element itself; PATH[] (p, q): each
+                     element a tuple of what the paths find in it *)
+                  let parts =
+                    if peek s = SYM "[]" || (peek s = SYM "[" && peek2 s = SYM "]") then begin
+                      if peek s = SYM "[]" then advance s else (advance s; advance s);
+                      if peek s = SYM "(" then begin
+                        advance s;
+                        let ps = list_until s path ")" in
+                        expect_sym s ")";
+                        if ps = [] then error (pos s) "a list field's element paths: (key, key.key, ...)";
+                        Some ps
+                      end
+                      else Some [ [] ]
+                    end
+                    else None
+                  in
+                  { jname = f; jty = t; jpath = p; jparts = parts })
                 ")"
             in
             expect_sym s ")";
             reply := Some (fs, rp);
+            clauses ()
+        | IDENT "body", STRING t ->
+            if !body <> None || !blob <> None then error (pos s) "%s has one body clause" nname;
+            advance s;
+            advance s;
+            body := Some t;
+            clauses ()
+        | IDENT "body", IDENT "blob" ->
+            if !body <> None || !blob <> None then error (pos s) "%s has one body clause" nname;
+            advance s;
+            advance s;
+            blob := Some (ident s);
             clauses ()
         | IDENT "when", _ ->
             if !whn <> None then error (pos s) "%s has one when clause" nname;
@@ -1017,7 +1106,7 @@ let rec parse_decl s =
             clauses ()
         | t, _ ->
             error (pos s)
-              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., body \"...\" or body blob FIELD, FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
               (show_token t)
       in
       clauses ();
@@ -1025,7 +1114,7 @@ let rec parse_decl s =
       let nmethod, nurl =
         match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
       in
-      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nreply = !reply; npos = p }
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nbody = !body; nblob = !blob; nreply = !reply; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;
@@ -1049,7 +1138,7 @@ let rec parse_decl s =
       advance s;
       let rel = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       let rec conds acc = if peek s = SYM "," then (advance s; conds (parse_expr s :: acc)) else List.rev acc in
       let lconds = conds [] in
@@ -1058,7 +1147,7 @@ let rec parse_decl s =
         let gp = pos s in
         let g = ident s in
         expect_sym s "(";
-        let gargs = list_until s parse_expr ")" in
+        let gargs = list_until s parse_arg ")" in
         expect_sym s ")";
         let acc = (g, gargs, gp) :: acc in
         if peek s = SYM "||" then (advance s; goals acc) else List.rev acc
@@ -1076,7 +1165,7 @@ let rec parse_decl s =
       if pnext then advance s;
       let rel = ident s in
       expect_sym s "(";
-      let args = list_until s parse_expr ")" in
+      let args = list_until s parse_arg ")" in
       expect_sym s ")";
       expect_sym s "=>";
       let rhs = parse_expr s in
@@ -1128,12 +1217,13 @@ let rec parse_decl s =
       let last = snd s.toks.(s.i - 1) in
       (match a.e with
        | ECall (_, args) ->
-           List.iter
-             (fun (x : expr) ->
-               match x.e with
-               | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> ()
-               | _ -> error x.pos "the fact of an on block takes names, _ or constants; put conditions in its rules")
-             args
+           let rec simple (x : expr) =
+             match x.e with
+             | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) | ERest -> ()
+             | ENamed (_, v) -> simple v
+             | _ -> error x.pos "the fact of an on block takes names, _ or constants; put conditions in its rules"
+           in
+           List.iter simple args
        | _ -> error q "on takes one fact, like on say(rid, conn, room, text) { ... }");
       match block_rules s ("the block on " ^ s.slice q last) (LExpr a) (fun _ -> ()) with
       | [] -> error p "this on block has no rules"
@@ -1315,12 +1405,12 @@ and decl_names (d : decl) : (string * pos) list =
     | EVar x -> (x, e.pos) :: acc
     | ECall (_, a) | ETuple a | EList a -> List.fold_left ex acc a
     | EBin (_, a, b) | ELet (_, a, b) -> ex (ex acc a) b
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> ex acc a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> ex acc a
     | EIf (a, b, c) | EFold (a, b, _, _, c) | EMatch (a, b, _, c) -> ex (ex (ex acc a) b) c
     | ERecord fs -> List.fold_left (fun acc (_, x) -> ex acc x) acc fs
     | EWith (a, fs) -> List.fold_left (fun acc (_, x) -> ex acc x) (ex acc a) fs
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, _, x, _) -> ex acc x) (ex acc a) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
   in
   let lit acc = function
     | LNot (_, a, _) -> List.fold_left ex acc a
@@ -1372,25 +1462,6 @@ and route_name meth segs =
    a condition ({if c then a else b}, with then, is an expression). Nothing here is checked by itself: the rules go through the
    compiler and the verified checker like any others. *)
 
-type tattr = TStr of string | TExpr of expr | TFlag
-
-type titem =
-  | TElem of telem
-  | TText of string
-  | TTextExpr of expr
-  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
-  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
-
-and telem = {
-  tag : string;
-  tkind : string option;
-  tkey : expr option;
-  tattrs : (string * tattr) list;
-  kids : titem list;
-  tpos : pos;
-  tsrc : string; (* the opening tag, for messages *)
-}
-
 let void_tags = [ "input"; "br"; "hr"; "img"; "area"; "col"; "source"; "wbr" ]
 
 (* The page's relations, declared by a program that has a page block. *)
@@ -1414,7 +1485,7 @@ let sub_state (text : string) (p : pos) : st =
 
 let at_end s what = if peek s <> EOF then error (pos s) "unexpected %s in %s" (show_token (peek s)) what
 
-let parse_page (raw : string) (base : pos) : decl list =
+let parse_template (raw : string) (base : pos) : titem list =
   let n = String.length raw in
   let i = ref 0 in
   let line = ref base.line and col = ref base.col in
@@ -1506,7 +1577,7 @@ let parse_page (raw : string) (base : pos) : decl list =
         let body, p = delimited '{' '}' in
         let t = String.trim body in
         let starts kw = String.length t > String.length kw && String.sub t 0 (String.length kw) = kw in
-        if t = "/for" || t = "/if" then begin
+        if t = "/for" || t = "/if" || t = "/with" then begin
           if close <> "{" ^ t ^ "}" then error p "{%s} does not close anything here" t;
           fin := true
         end
@@ -1516,6 +1587,13 @@ let parse_page (raw : string) (base : pos) : decl list =
           let ls = sep_by s parse_literal "," in
           at_end s "{for ...}";
           acc := TFor (ls, items "{/for}") :: !acc
+        end
+        else if starts "with " || starts "with\n" then begin
+          let s = sub_state body p in
+          advance s;
+          let ls = sep_by s parse_literal "," in
+          at_end s "{with ...}";
+          acc := TWith (ls, items "{/with}") :: !acc
         end
         else if (starts "if " || starts "if\n")
                 && (let s = sub_state body p in
@@ -1590,8 +1668,64 @@ let parse_page (raw : string) (base : pos) : decl list =
     let kids = if self_closed || List.mem tag void_tags then [] else items ("</" ^ tag ^ ">") in
     { tag; tkind = !kind; tkey = !key; tattrs = List.rev !attrs; kids; tpos = p; tsrc = src }
   in
-  let top = items "" in
-  (* ---- the rules ---- *)
+  items ""
+
+(* A part's variables, renamed apart for one use ([rn]: the names [is_var]
+   says are variables, not enum cases or constants). *)
+let rec rename_expr rn (e : expr) : expr =
+  let r = rename_expr rn in
+  let d =
+    match e.e with
+    | EVar x -> EVar (rn x)
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
+    | ENamed (c, a) -> ENamed (c, r a)
+    | ECall (f, args) -> ECall (f, List.map r args)
+    | EBin (o, a, b) -> EBin (o, r a, r b)
+    | EUn (o, a) -> EUn (o, r a)
+    | ETuple es -> ETuple (List.map r es)
+    | EProj (a, i) -> EProj (r a, i)
+    | EList es -> EList (List.map r es)
+    | EIf (c, a, b) -> EIf (r c, r a, r b)
+    | ELet (x, a, b) -> ELet (rn x, r a, r b)
+    | EFold (l, i, x, acc, b) -> EFold (r l, r i, rn x, rn acc, r b)
+    | ERecord fs -> ERecord (List.map (fun (f, a) -> (f, r a)) fs)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (f, b) -> (f, r b)) fs)
+    | EField (a, f) -> EField (r a, f)
+    | EMatch (a, b, x, c) -> EMatch (r a, r b, rn x, r c)
+    | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (c, xs, b, p) -> (c, List.map rn xs, r b, p)) cs)
+    | EOk (t, a) -> EOk (t, r a)
+    | EErr (t, a) -> EErr (t, r a)
+  in
+  { e with e = d }
+
+let rename_literal rn (l : literal) : literal =
+  match l with
+  | LNot (rel, args, p) -> LNot (rel, List.map (rename_expr rn) args, p)
+  | LBind (x, e, p) -> LBind (rn x, rename_expr rn e, p)
+  | LSome (x, e, p) -> LSome (rn x, rename_expr rn e, p)
+  | LIn (xs, e, p) -> LIn (List.map rn xs, rename_expr rn e, p)
+  | LExpr e -> LExpr (rename_expr rn e)
+
+let rec rename_item rn (t : titem) : titem =
+  match t with
+  | TElem el ->
+      TElem
+        { el with
+          tkey = Option.map (rename_expr rn) el.tkey;
+          tattrs = List.map (fun (a, v) -> (a, match v with TExpr e -> TExpr (rename_expr rn e) | v -> v)) el.tattrs;
+          kids = List.map (rename_item rn) el.kids }
+  | TText _ -> t
+  | TTextExpr e -> TTextExpr (rename_expr rn e)
+  | TFor (ls, b) -> TFor (List.map (rename_literal rn) ls, List.map (rename_item rn) b)
+  | TWith (ls, b) -> TWith (List.map (rename_literal rn) ls, List.map (rename_item rn) b)
+  | TIf (e, b) -> TIf (rename_expr rn e, List.map (rename_item rn) b)
+
+(* The rules of a page: its tree, with each part a tag like <changes-tab p={p}/>
+   stands for written out in its place. [parts]: each part's parameters and
+   tree. *)
+let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) -> true) (base : pos) (top : titem list) :
+    decl list =
+  let uses = ref 0 in
   let rules = ref [] in
   let add rel args conds (p : pos) src =
     Hashtbl.replace spans (p.line, p.col) src;
@@ -1641,15 +1775,52 @@ let parse_page (raw : string) (base : pos) : decl list =
          add "text" [ kind; key; e ] conds p src);
     List.iter
       (function
-        | TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src
+        | TFor (ls, body) | TWith (ls, body) -> texts (kind, key) (conds @ ls) body p src
         | TIf (e, body) -> texts (kind, key) (conds @ [ LExpr e ]) body p src
         | _ -> ())
       kids
   in
   let counter = ref 0 in
-  let rec walk ~inside (parent : expr * expr) keyed conds (kids : titem list) =
+  let rec walk ?(stack = []) ~inside (parent : expr * expr) keyed conds (kids : titem list) =
     List.iter
       (function
+        (* a tag with a - is a part when the program has one of that name; with a
+           widget (widget "x.js"), any other is one of its custom elements *)
+        | TElem el when String.contains el.tag '-' && (List.mem_assoc el.tag parts || not widgets) -> (
+            (* a part: its tree here, its parameters bound to the tag's values *)
+            let p = el.tpos and name = el.tag in
+            match List.assoc_opt name parts with
+            | None ->
+                error p "no part <%s>%s" name
+                  (if parts = [] then ": declare it with part " ^ name ^ "(...) { ... }"
+                   else " (the parts: " ^ String.concat ", " (List.map fst parts) ^ ")")
+            | Some (params, body) ->
+                if List.mem name stack then
+                  error p "the part <%s> uses itself (%s): parts cannot recurse" name
+                    (String.concat " -> " (List.rev (name :: stack)));
+                if el.tkind <> None || el.tkey <> None then
+                  error p "<%s> is a part: its elements have names (#...), the tag has none" name;
+                if List.exists (function TText s -> String.trim s <> "" | _ -> true) el.kids then
+                  error p "<%s> is a part: it takes its parameters, not contents (write <%s .../>)" name name;
+                List.iter
+                  (fun (a, _) ->
+                    if not (List.mem a params) then
+                      error p "the part <%s> has no parameter %s (its parameters: %s)" name a (String.concat ", " params))
+                  el.tattrs;
+                incr uses;
+                let u = !uses in
+                let rn x = if is_var x then x ^ "'" ^ string_of_int u else x in
+                let binds =
+                  List.map
+                    (fun x ->
+                      match List.assoc_opt x el.tattrs with
+                      | Some (TExpr e) -> LBind (rn x, e, p)
+                      | Some (TStr s) -> LBind (rn x, str s p, p)
+                      | Some TFlag -> error p "the parameter %s of <%s> needs a value: %s={...}" x name x
+                      | None -> error p "<%s> needs its parameter %s" name x)
+                    params
+                in
+                walk ~stack:(name :: stack) ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
         | TElem el ->
             let p = el.tpos in
             let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
@@ -1678,10 +1849,13 @@ let parse_page (raw : string) (base : pos) : decl list =
                 add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
               (List.filter (fun (a, _) -> a <> "order") el.tattrs);
             texts me conds el.kids p el.tsrc;
-            walk ~inside:true me keyed conds el.kids
-        | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body
-        (* an {if} does not repeat what it holds: a key from above still names it *)
-        | TIf (e, body) -> walk ~inside parent keyed (conds @ [ LExpr e ]) body
+            walk ~stack ~inside:true me keyed conds el.kids
+        | TFor (ls, body) -> walk ~stack ~inside parent false (conds @ ls) body
+        (* a {with} draws what it holds at most once, and an {if} does not repeat
+           it: a key from above still names it (two elements the key cannot tell
+           apart are two facts for one key: the page's key proof refuses them) *)
+        | TWith (ls, body) -> walk ~stack ~inside parent keyed (conds @ ls) body
+        | TIf (e, body) -> walk ~stack ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")
@@ -1730,7 +1904,25 @@ let parse_program ?(base = 0) (src : string) : decl list =
         let p = pos s in
         advance s;
         has_page := true;
-        loop (List.rev_append (parse_page raw p) acc)
+        loop (DPage (parse_template raw p, p) :: acc)
+    | IDENT "part", IDENT _ ->
+        (* [part changes-tab(p: int) { ... }]: a piece of a page, used as <changes-tab p={...}/> *)
+        let p = pos s in
+        advance s;
+        let first = ident s in
+        let rec rest acc = match peek s with SYM "-" -> advance s; rest (acc ^ "-" ^ ident s) | _ -> acc in
+        let name = rest first in
+        if not (String.contains name '-') then
+          error p "a part's name has a - in it (like changes-tab), so it is never taken for an HTML tag: %s" name;
+        expect_sym s "(";
+        let params = list_until s (fun s -> let x = typed_name s "parameter" in (x, parse_type s)) ")" in
+        expect_sym s ")";
+        (match peek s with
+         | TEMPLATE raw ->
+             let tp = pos s in
+             advance s;
+             loop (DPart (name, params, parse_template raw tp, p) :: acc)
+         | t -> error (pos s) "expected { ... } (the part's elements) but found %s" (show_token t))
     | _ ->
         let d = parse_decl s in
         let more = !extra in

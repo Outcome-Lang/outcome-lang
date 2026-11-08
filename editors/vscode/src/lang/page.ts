@@ -1,4 +1,5 @@
-// Page templates: a port of parse_page in runtime/lang/parser.ml.
+// Page templates: a port of parse_template and template_rules in
+// runtime/lang/parser.ml.
 //
 //   page {
 //     <ul>
@@ -11,8 +12,12 @@
 // is a set of rules for the page's facts: each element is a node fact, each
 // attribute an attr fact, and the text inside an element its text fact. The
 // rules are checked like any others; positions are offsets into the file.
+//
+// A template is read into a tree first (parseTemplate), and written out into
+// rules once the program's parts are known (templateRules): a tag like
+// <changes-tab p={p}/> stands for the part's tree, its variables renamed apart.
 
-import { Column, Decl, Expr, Literal, Name, PageElement, RuleDecl, Span, TInt, TStr } from "./ast";
+import { Column, Decl, Expr, Literal, Name, PageElement, PageError, RuleDecl, Span, TAttr, TElem, TInt, TItem, TStr } from "./ast";
 import { ParseError } from "./parseError";
 
 /** Parsing a piece of the template ({...}, [...], {for ...}) with the program's parser. */
@@ -20,32 +25,12 @@ export interface SubParser {
   parseExpr(): Expr;
   parseLiteral(): Literal;
   sepBy<T>(f: () => T, sep: string): T[];
-  /** Skips the first token ("for", "if"). */
+  /** Skips the first token ("for", "with", "if"). */
   skip(): void;
   /** Fails unless every token was used: "unexpected X in [what]". */
   atEnd(what: string): void;
   /** Whether the piece is an {if cond} block (rather than an if-expression). */
   ifBlock(): boolean;
-}
-
-type TAttr = { k: "str"; s: string } | { k: "expr"; e: Expr } | { k: "flag" };
-
-type TItem =
-  | { k: "elem"; el: TElem }
-  | { k: "text"; s: string }
-  | { k: "textExpr"; e: Expr }
-  | { k: "for"; lits: Literal[]; body: TItem[] }
-  | { k: "if"; e: Expr; body: TItem[] };
-
-interface TElem {
-  tag: string;
-  tagSpan: Span;
-  kind?: Name;
-  key?: Expr;
-  attrs: [string, TAttr][];
-  kids: TItem[];
-  /** Offset of its "<". */
-  pos: number;
 }
 
 const VOID_TAGS = ["input", "br", "hr", "img", "area", "col", "source", "wbr"];
@@ -80,13 +65,14 @@ export function pageRelDecls(kw: Span, declared: Set<string>): Decl[] {
   }));
 }
 
+
 /**
- * [raw] is the text inside the braces, starting at offset [base] of [src].
- * [sub] parses a piece of it that starts at an offset.
+ * The tree of a template. [raw] is the text inside the braces, starting at
+ * offset [base] of the file; [sub] parses a piece of it that starts at an offset.
  */
-export function parsePage(
-  raw: string, base: number, src: string, sub: (text: string, at: number) => SubParser,
-): { rules: RuleDecl[]; elements: PageElement[] } {
+export function parseTemplate(
+  raw: string, base: number, sub: (text: string, at: number) => SubParser,
+): { items: TItem[]; elements: PageElement[] } {
   const n = raw.length;
   let i = 0;
   const here = () => base + i;
@@ -138,7 +124,7 @@ export function parsePage(
   const elements: PageElement[] = [];
 
   const items = (close: string): TItem[] => {
-    // close: "" at the end of the page, "</tag>", "{/for}" or "{/if}"
+    // close: "" at the end of the template, "</tag>", "{/for}", "{/with}" or "{/if}"
     const acc: TItem[] = [];
     let text = "";
     const flush = () => {
@@ -171,7 +157,7 @@ export function parsePage(
         const [body, p] = delimited("{", "}");
         const t = body.trim();
         const starts = (kw: string) => t.length > kw.length && t.startsWith(kw);
-        if (t === "/for" || t === "/if") {
+        if (t === "/for" || t === "/if" || t === "/with") {
           if (close !== `{${t}}`) fail(p, `{${t}} does not close anything here`);
           break;
         } else if (starts("for ") || starts("for\n")) {
@@ -180,6 +166,12 @@ export function parsePage(
           const lits = s.sepBy(() => s.parseLiteral(), ",");
           s.atEnd("{for ...}");
           acc.push({ k: "for", lits, body: items("{/for}") });
+        } else if (starts("with ") || starts("with\n")) {
+          const s = sub(body, p);
+          s.skip();
+          const lits = s.sepBy(() => s.parseLiteral(), ",");
+          s.atEnd("{with ...}");
+          acc.push({ k: "with", lits, body: items("{/with}") });
         } else if ((starts("if ") || starts("if\n")) && sub(body, p).ifBlock()) {
           // {if cond} ... {/if}; an {if c then a else b} is an expression
           const s = sub(body, p);
@@ -205,7 +197,7 @@ export function parsePage(
     const tagSpan = { start: tagStart, end: here() };
     let kind: Name | undefined;
     let key: Expr | undefined;
-    const attrs: [string, TAttr][] = [];
+    const attrs: [Name, TAttr][] = [];
     const attributes = (): boolean => {
       for (;;) {
         skipWs();
@@ -226,7 +218,8 @@ export function parsePage(
             key = exprOf(t, kp);
           }
         } else if (c !== undefined) {
-          const a = name();
+          const as = here();
+          const a: Name = { name: name(), start: as, end: here() };
           skipWs();
           if (peekc(0) === "=") {
             adv();
@@ -245,21 +238,125 @@ export function parsePage(
             } else if (v === "{") {
               const [t, tp] = delimited("{", "}");
               attrs.push([a, { k: "expr", e: exprOf(t, tp) }]);
-            } else fail(here(), `expected "..." or {...} after ${a}=`);
+            } else fail(here(), `expected "..." or {...} after ${a.name}=`);
           } else attrs.push([a, { k: "flag" }]);
         } else fail(p, `unclosed <${tag}`);
       }
     };
     const selfClosed = attributes();
+    const end = here();
     elements.push({ tag: tagSpan, kind });
     const kids = selfClosed || VOID_TAGS.includes(tag) ? [] : items(`</${tag}>`);
-    return { tag, tagSpan, kind, key, attrs, kids, pos: p };
+    return { tag, tagSpan, kind, key, attrs, kids, pos: p, end };
   };
 
-  const top = items("");
+  return { items: items(""), elements };
+}
 
-  // ---- the rules ----
+// ---------- parts: a use's variables, renamed apart ----------
+
+/** [e] with each variable [x] named [rn(x)] ([rn] leaves enum cases and constants). */
+export function renameExpr(rn: (x: string) => string, e: Expr): Expr {
+  const r = (x: Expr) => renameExpr(rn, x);
+  const nm = (x: Name): Name => ({ ...x, name: rn(x.name) });
+  switch (e.k) {
+    case "var": return { ...e, name: rn(e.name) };
+    case "named": return { ...e, e: r(e.e) };
+    case "call": return { ...e, args: e.args.map(r) };
+    case "bin": return { ...e, a: r(e.a), b: r(e.b) };
+    case "un": case "proj": case "field": case "ok": case "err": return { ...e, a: r(e.a) };
+    case "tuple": case "list": return { ...e, es: e.es.map(r) };
+    case "if": return { ...e, c: r(e.c), a: r(e.a), b: r(e.b) };
+    case "let": return { ...e, x: nm(e.x), a: r(e.a), b: r(e.b) };
+    case "fold": return { ...e, l: r(e.l), init: r(e.init), x: nm(e.x), acc: nm(e.acc), body: r(e.body) };
+    case "record": return { ...e, fs: e.fs.map((f) => ({ ...f, e: r(f.e) })) };
+    case "with": return { ...e, a: r(e.a), fs: e.fs.map((f) => ({ ...f, e: r(f.e) })) };
+    case "match": return { ...e, e: r(e.e), none: r(e.none), x: nm(e.x), some: r(e.some) };
+    case "matchCases": return { ...e, e: r(e.e), cases: e.cases.map((c) => ({ ...c, vars: c.vars.map(nm), body: r(c.body) })) };
+    default: return e;
+  }
+}
+
+export function renameLiteral(rn: (x: string) => string, l: Literal): Literal {
+  const nm = (x: Name): Name => ({ ...x, name: rn(x.name) });
+  switch (l.l) {
+    case "not": return { ...l, args: l.args.map((a) => renameExpr(rn, a)) };
+    case "bind": case "some": return { ...l, x: nm(l.x), e: renameExpr(rn, l.e) };
+    case "in": return { ...l, xs: l.xs.map(nm), e: renameExpr(rn, l.e) };
+    case "expr": return { ...l, e: renameExpr(rn, l.e) };
+  }
+}
+
+export function renameItem(rn: (x: string) => string, t: TItem): TItem {
+  switch (t.k) {
+    case "elem": {
+      const el = t.el;
+      return {
+        k: "elem",
+        el: {
+          ...el,
+          key: el.key && renameExpr(rn, el.key),
+          attrs: el.attrs.map(([a, v]): [Name, TAttr] => [a, v.k === "expr" ? { k: "expr", e: renameExpr(rn, v.e) } : v]),
+          kids: el.kids.map((k) => renameItem(rn, k)),
+        },
+      };
+    }
+    case "text": return t;
+    case "textExpr": return { k: "textExpr", e: renameExpr(rn, t.e) };
+    case "for": case "with": return { k: t.k, lits: t.lits.map((l) => renameLiteral(rn, l)), body: t.body.map((b) => renameItem(rn, b)) };
+    case "if": return { k: "if", e: renameExpr(rn, t.e), body: t.body.map((b) => renameItem(rn, b)) };
+  }
+}
+
+/** A copy of [x] with every position at [at]: a part from another file, shown where its tag is. */
+export function placeAt<T>(x: T, at: { pos: number; start: number; end: number }): T {
+  if (Array.isArray(x)) return x.map((y) => placeAt(y, at)) as T;
+  if (x === null || typeof x !== "object") return x;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+    if (typeof v === "number" && (k === "pos" || k === "start" || k === "end")) out[k] = at[k];
+    else out[k] = placeAt(v, at);
+  }
+  return out as T;
+}
+
+// ---------- the rules ----------
+
+/** A part as a page's tags use it: its parameters and tree, and whether it is written in another file. */
+export interface PartUse {
+  params: string[];
+  items: TItem[];
+  /** Declared in another file than the page: its positions are shown at the tag. */
+  foreign: boolean;
+}
+
+class PageFail extends Error {
+  constructor(public err: PageError) {
+    super(err.message);
+  }
+}
+
+/**
+ * The rules of a template ([items], at offset [base] of [src]): each element a node fact,
+ * each attribute an attr fact, the text inside an element its text fact, and each part a
+ * tag like <changes-tab p={p}/> names written out in its place. [parts]: the program's
+ * parts, in the order they are declared. [widgets]: the program has a widget, so a tag
+ * with a - that names no part is one of its custom elements. [isVar]: the names in a part
+ * that are its variables (not enum cases or constants). The errors are the compiler's; an
+ * element with one is left out and the rest are still written.
+ */
+export function templateRules(
+  items: TItem[], base: number, src: string,
+  opts: { parts?: Map<string, PartUse>; widgets?: boolean; isVar?: (x: string) => boolean } = {},
+): { rules: RuleDecl[]; errors: PageError[] } {
+  const parts = opts.parts ?? new Map<string, PartUse>();
+  const widgets = opts.widgets ?? false;
+  const isVar = opts.isVar ?? (() => true);
+  const errors: PageError[] = [];
   const rules: RuleDecl[] = [];
+  const fail = (at: number, msg: string, span: Span = { start: at, end: at + 1 }): never => {
+    throw new PageFail({ pos: at, start: span.start, end: span.end, message: msg });
+  };
   // Made-up parts of a rule are shown at the element's tag.
   const add = (rel: string, args: Expr[], conds: Literal[], el: { pos: number; tagSpan: Span }) => {
     const p = el.pos;
@@ -272,7 +369,7 @@ export function parsePage(
   const str = (s: string, el: { pos: number; tagSpan: Span }): Expr => ({ k: "str", s, pos: el.pos, start: el.tagSpan.start, end: el.tagSpan.end });
   const int = (v: number, at: number, span: Span): Expr => ({ k: "int", n: v, pos: at, start: span.start, end: span.end });
   // the text inside an element: runs of white space are one space, and the
-  // ends are trimmed; text under {for} / {if} is a text fact of its own
+  // ends are trimmed; text under {for} / {with} / {if} is a text fact of its own
   const squeeze = (s: string): string => {
     let b = "";
     let sp = false;
@@ -297,8 +394,10 @@ export function parsePage(
     }
     const first = pieces[0];
     if (first && "s" in first && first.s.startsWith(" ")) pieces[0] = { s: first.s.slice(1) };
+    // a space before a child element is part of the text ("use <b>x</b>")
     const last = pieces[pieces.length - 1];
-    if (last && "s" in last && last.s.endsWith(" ")) pieces[pieces.length - 1] = { s: last.s.slice(0, -1) };
+    if (!kids.some((k) => k.k === "elem") && last && "s" in last && last.s.endsWith(" "))
+      pieces[pieces.length - 1] = { s: last.s.slice(0, -1) };
     pieces = pieces.filter((x) => !("s" in x && x.s === ""));
     if (pieces.length > 0) {
       const ex = (x: { s: string } | { e: Expr }) => ("s" in x ? str(x.s, el) : x.e);
@@ -309,48 +408,92 @@ export function parsePage(
       add("text", [me[0], me[1], e], conds, el);
     }
     for (const k of kids) {
-      if (k.k === "for") texts(me, [...conds, ...k.lits], k.body, el);
+      if (k.k === "for" || k.k === "with") texts(me, [...conds, ...k.lits], k.body, el);
       else if (k.k === "if") texts(me, [...conds, { l: "expr", e: k.e }], k.body, el);
     }
   };
   let counter = 0;
-  const walk = (inside: boolean, parent: [Expr, Expr], keyed: boolean, conds: Literal[], kids: TItem[]) => {
+  let uses = 0;
+  const partNames = [...parts.keys()];
+  // a part: its tree in the tag's place, its parameters bound to the tag's values
+  const part = (el: TElem, stack: string[]): { binds: Literal[]; body: TItem[] } => {
+    const p = el.pos;
+    const name = el.tag;
+    const at = el.tagSpan;
+    const pt = parts.get(name);
+    if (!pt)
+      return fail(p, `no part <${name}>${partNames.length === 0 ? `: declare it with part ${name}(...) { ... }` : ` (the parts: ${partNames.join(", ")})`}`, at);
+    if (stack.includes(name))
+      fail(p, `the part <${name}> uses itself (${[...stack].reverse().concat(name).join(" -> ")}): parts cannot recurse`, at);
+    if (el.kind || el.key) fail(p, `<${name}> is a part: its elements have names (#...), the tag has none`, el.kind ?? at);
+    if (el.kids.some((k) => k.k !== "text" || k.s.trim() !== ""))
+      fail(p, `<${name}> is a part: it takes its parameters, not contents (write <${name} .../>)`, at);
+    for (const [a] of el.attrs)
+      if (!pt.params.includes(a.name)) fail(p, `the part <${name}> has no parameter ${a.name} (its parameters: ${pt.params.join(", ")})`, a);
+    uses++;
+    const u = uses;
+    const rn = (x: string) => (isVar(x) ? `${x}'${u}` : x);
+    const tag = { pos: p, start: at.start, end: at.end };
+    const binds = pt.params.map((x): Literal => {
+      const v = el.attrs.find(([a]) => a.name === x);
+      if (!v) return fail(p, `<${name}> needs its parameter ${x}`, at);
+      const val = v[1];
+      const e: Expr = val.k === "expr" ? val.e : val.k === "str" ? str(val.s, el) : fail(p, `the parameter ${x} of <${name}> needs a value: ${x}={...}`, v[0]);
+      return { l: "bind", x: { name: rn(x), start: v[0].start, end: v[0].end }, e, ...tag };
+    });
+    const body = (pt.foreign ? placeAt(pt.items, tag) : pt.items).map((t) => renameItem(rn, t));
+    return { binds, body };
+  };
+  const walk = (stack: string[], inside: boolean, parent: [Expr, Expr], keyed: boolean, conds: Literal[], kids: TItem[]) => {
     for (const item of kids) {
-      if (item.k === "elem") {
-        const el = item.el;
-        const kind = el.kind?.name ?? `${el.tag}@${lineCol(src, el.pos)}`;
-        const key = el.key ?? parent[1];
-        const isKeyed = el.key ? true : keyed;
-        if (!isKeyed) fail(el.pos, `<${el.tag}> is repeated by {for ...}: give it a key, like <${el.tag} #item[i]>`);
-        const me: [Expr, Expr] = [str(kind, el), key];
-        // order={e} (0 to 999999) orders repeated elements among themselves; otherwise they follow their keys
-        const order = el.attrs.find(([a]) => a === "order")?.[1];
-        if (order && order.k !== "expr") fail(el.pos, "order takes an expression: order={...}");
-        const base = int(counter * 1000000, el.pos, el.tagSpan);
-        const place: Expr = order?.k === "expr"
-          ? { k: "bin", op: "+", a: base, b: order.e, pos: el.pos, start: el.tagSpan.start, end: el.tagSpan.end }
-          : base;
-        add("node", [me[0], key, parent[0], parent[1], place, str(el.tag, el)], conds, el);
-        counter++;
-        for (const [a, v] of el.attrs) {
-          if (a === "order") continue;
-          const ve = v.k === "str" ? str(v.s, el) : v.k === "expr" ? v.e : str("", el);
-          add("attr", [me[0], key, str(a, el), ve], conds, el);
-        }
-        texts(me, conds, el.kids, el);
-        walk(true, me, isKeyed, conds, el.kids);
-      } else if (item.k === "for") walk(inside, parent, false, [...conds, ...item.lits], item.body);
-      // an {if} does not repeat what it holds: a key from above still names it
-      else if (item.k === "if") walk(inside, parent, keyed, [...conds, { l: "expr", e: item.e }], item.body);
-      // an element's text is its text fact (see texts)
-      else if (item.k === "text") {
-        if (!inside && item.s.trim() !== "") fail(base, `text outside an element: ${item.s.trim()}`);
-      } else if (!inside) fail(item.e.pos, "text outside an element");
+      try {
+        if (item.k === "elem" && item.el.tag.includes("-") && (parts.has(item.el.tag) || !widgets)) {
+          // a tag with a - is a part when the program has one of that name; with a
+          // widget (widget "x.js"), any other is one of its custom elements
+          const { binds, body } = part(item.el, stack);
+          walk([item.el.tag, ...stack], inside, parent, keyed, [...conds, ...binds], body);
+        } else if (item.k === "elem") {
+          const el = item.el;
+          const kind = el.kind?.name ?? `${el.tag}@${lineCol(src, el.pos)}`;
+          if (kind === "root") fail(el.pos, "#root is the page's own name (its elements' parent); give the element another");
+          const key = el.key ?? parent[1];
+          const isKeyed = el.key ? true : keyed;
+          if (!isKeyed) fail(el.pos, `<${el.tag}> is repeated by {for ...}: give it a key, like <${el.tag} #item[i]>`);
+          const me: [Expr, Expr] = [str(kind, el), key];
+          // order={e} (0 to 999999) orders repeated elements among themselves; otherwise they follow their keys
+          const order = el.attrs.find(([a]) => a.name === "order")?.[1];
+          if (order && order.k !== "expr") fail(el.pos, "order takes an expression: order={...}");
+          const base = int(counter * 1000000, el.pos, el.tagSpan);
+          const place: Expr = order?.k === "expr"
+            ? { k: "bin", op: "+", a: base, b: order.e, pos: el.pos, start: el.tagSpan.start, end: el.tagSpan.end }
+            : base;
+          add("node", [me[0], key, parent[0], parent[1], place, str(el.tag, el)], conds, el);
+          counter++;
+          for (const [a, v] of el.attrs) {
+            if (a.name === "order") continue;
+            const ve = v.k === "str" ? str(v.s, el) : v.k === "expr" ? v.e : str("", el);
+            add("attr", [me[0], key, str(a.name, el), ve], conds, el);
+          }
+          texts(me, conds, el.kids, el);
+          walk(stack, true, me, isKeyed, conds, el.kids);
+        } else if (item.k === "for") walk(stack, inside, parent, false, [...conds, ...item.lits], item.body);
+        // a {with} draws what it holds at most once, and an {if} does not repeat
+        // it: a key from above still names it
+        else if (item.k === "with") walk(stack, inside, parent, keyed, [...conds, ...item.lits], item.body);
+        else if (item.k === "if") walk(stack, inside, parent, keyed, [...conds, { l: "expr", e: item.e }], item.body);
+        // an element's text is its text fact (see texts)
+        else if (item.k === "text") {
+          if (!inside && item.s.trim() !== "") fail(base, `text outside an element: ${item.s.trim()}`);
+        } else if (!inside) fail(item.e.pos, "text outside an element", item.e);
+      } catch (e) {
+        if (!(e instanceof PageFail)) throw e;
+        errors.push(e.err);
+      }
     }
   };
   const root = { pos: base, tagSpan: { start: base, end: base } };
-  walk(false, [str("root", root), int(0, base, root.tagSpan)], true, [], top);
-  return { rules, elements };
+  walk([], false, [str("root", root), int(0, base, root.tagSpan)], true, [], items);
+  return { rules, errors };
 }
 
 /** "line:col" of an offset, the way the compiler counts (columns in UTF-8 bytes). */

@@ -19,6 +19,8 @@ type net_info = {
   net_headers : (string * net_part list) list;
   net_fixed : (string * C.value) list;
   net_fields : (string * sty) list;
+  net_body : string option; (* a body template, {{field}} holes *)
+  net_blob : string option; (* the str field whose file is the body *)
 }
 
 (* [--sandbox]: the program may be untrusted, so it may reach the network
@@ -86,7 +88,7 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
-  jsons : (string * (string * (string * C.ty) list)) list;
+  jsons : (string * (string * (C.jpath * C.jshape) list)) list;
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
@@ -659,6 +661,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
       let x' = bound_name x and acc' = bound_name acc in
       (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
+  | ENamed _ | ERest -> error p "col: e and .. are only arguments of an atom of a declared relation"
 
 and elab_call c env p f args =
   let arity n =
@@ -711,6 +714,15 @@ and elab_call c env p f args =
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
+  | "sha256" -> arity 1; (C.EUn (C.OSha256, arg 0 TyStr), TyStr)
+  | "hmac_sha256" ->
+      arity 2;
+      let key = arg 0 TyStr in
+      (C.EBin (C.OHmac, key, arg 1 TyStr), TyStr)
+  | "password_hash" ->
+      arity 2;
+      let pw = arg 0 TyStr in
+      (C.EBin (C.OPwHash, pw, arg 1 TyStr), TyStr)
   | "length" -> arity 1; (C.EUn (C.OCharLen, arg 0 TyStr), TyInt)
   | "%parse_int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
   | ("safe_div" | "safe_mod") as f ->
@@ -934,7 +946,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
           C.SInr (C.TUnit, C.SBin ((if f = "safe_div" then C.SDiv else C.SMod), s a, s d)) )
   | ECall (f, [ a ]) when builtin_un f <> None -> C.SUn (Option.get (builtin_un f), s a)
   | ECall (f, args) -> C.SCall (f, List.fold_right (fun a acc -> C.SACons (s a, acc)) args C.SANil)
-  | EWild -> assert false
+  | EWild | ENamed _ | ERest -> assert false
 
 (* the program's functions, as the surface language has them *)
 let surf_fns (c : ctx) : C.sfns =
@@ -977,6 +989,10 @@ let rel_info c name p =
 let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
   let env = ref [] and out = ref [] in
   let emit l = out := l :: !out in
+  (* A case with values in an atom, as a pattern (win(w, Project(p))): the
+     column, the case's name and fields, and what is written for each, taken
+     apart once the atom is in place (case_tests) *)
+  let pending = ref [] in
   let atom_args name (args : expr list) p ~negated =
     let ri = rel_info c name p in
     if List.length ri.cols <> List.length args then
@@ -989,7 +1005,9 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
       (fun (cname, t) (a : expr) ->
         match a.e with
         | EWild -> C.PWild
-        | EVar x when enum_of c x <> None -> C.PConst (constant_value c a t)
+        (* a case, of an enum or of one whose cases carry values (Home in
+           enum screen = Home | Project(id: int)): a constant, never a variable *)
+        | EVar x when enum_of c x <> None || union_case x <> None -> C.PConst (constant_value c a t)
         | EVar x -> (
             match List.assoc_opt x !env with
             | Some t' ->
@@ -1006,6 +1024,27 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                 env := (x, t) :: !env;
                 C.PVar x)
         | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) -> C.PConst (constant_value c a t)
+        | ECall (k, subs)
+          when (match t with
+                | TyEnum u -> (match union_of u with Some cs -> (match List.assoc_opt k cs with Some (_ :: _) -> true | _ -> false) | None -> false)
+                | _ -> false)
+               && List.exists
+                    (fun (x : expr) -> match x.e with EWild -> true | EVar y -> enum_of c y = None && not (List.mem_assoc y !env) | _ -> false)
+                    subs ->
+            (* A pattern: only facts with this case, its values bound (or compared,
+               when a name is already bound, or a constant) *)
+            let fields = match t with TyEnum u -> List.assoc k (Option.get (union_of u)) | _ -> assert false in
+            if List.length fields <> List.length subs then
+              error a.pos "%s has %d value%s but %d %s given" k (List.length fields)
+                (if List.length fields = 1 then "" else "s") (List.length subs)
+                (if List.length subs = 1 then "is" else "are");
+            if negated then
+              error a.pos
+                "under 'not', a case gives every value, each bound already (not %s(..., %s(x), ...) with x bound):                  to say no fact has the case at all, use a view" name k;
+            let v = fresh c "case" in
+            env := (v, t) :: !env;
+            pending := !pending @ [ (v, k, fields, subs, a.pos) ];
+            C.PVar v
         | _ ->
             (* An expression argument: compute it first, then join on it. *)
             let ca, ta = elab c env0 a in
@@ -1018,8 +1057,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
             C.PVar v)
       ri.cols args
   in
-  List.iter
-    (function
+  let rec lit = function
       | LNot (r, args, p) ->
           let pats = atom_args r args p ~negated:true in
           emit (C.LNeg (r, pats))
@@ -1105,12 +1143,82 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
           | _ -> error p "x in e needs a list, but this is a %s" (show_sty t))
       | LExpr ({ e = ECall (r, args); pos } : expr) when List.mem_assoc r c.rels ->
           let pats = atom_args r args pos ~negated:false in
-          emit (C.LPos (r, pats))
+          emit (C.LPos (r, pats));
+          case_tests ()
       | LExpr e ->
           let ce, t = elab c !env e in
           if t <> TyBool then error e.pos "a condition must be a bool, but this is a %s" (show_sty t);
-          emit (C.LGuard ce))
-    lits;
+          emit (C.LGuard ce)
+  (* each case pattern of the atom just placed: some(t) = match col with K(a, b) =>
+     some((a, b)) | _ => none, then each value is t's part: bound, compared, or
+     (for _) left *)
+  and case_tests () =
+    let ps = !pending in
+    pending := [];
+    List.iter
+      (fun (v, k, fields, subs, (p : pos)) ->
+        let ex e = { e; pos = p } in
+        let ys = List.map (fun _ -> fresh c "f") fields in
+        (* the other cases of its type, which the match must also cover *)
+        let others =
+          match List.assoc_opt v !env with
+          | Some (TyEnum u) -> (match union_of u with Some cs -> List.length cs > 1 | None -> true)
+          | _ -> true
+        in
+        (* a value of each type, for the match's other cases, which the guard
+           before it leaves out: when every field has one, each value is a
+           match of the column alone (the checker sees two such matches of
+           equal columns as equal), not a part of an option *)
+        let rec dflt (t : sty) : expr option =
+          match t with
+          | TyInt -> Some (ex (EInt Z.zero))
+          | TyStr -> Some (ex (EStr ""))
+          | TyBool -> Some (ex (EBool false))
+          | TyUnit -> Some (ex EUnit)
+          | TyList a -> Some (ex (ENil a))
+          | TyOpt a -> Some (ex (ENone a))
+          | TyPair (a, b) -> (match (dflt a, dflt b) with Some x, Some y -> Some (ex (ETuple [ x; y ])) | _ -> None)
+          | TyEnum n when nominal_of n = None && union_of n = None -> (
+              match List.assoc_opt n c.enums with Some (x :: _) -> Some (ex (EVar x)) | _ -> None)
+          | _ -> None
+        in
+        let direct = List.map (fun (_, t) -> dflt t) fields in
+        if List.for_all Option.is_some direct then begin
+          if others then
+            lit (LExpr (ex (EMatchCases (ex (EVar v), [ (k, ys, ex (EBool true), p); ("_", [], ex (EBool false), p) ]))));
+          List.iteri
+            (fun i (sub : expr) ->
+              let value () =
+                let arms = [ (k, ys, ex (EVar (List.nth ys i)), p) ] in
+                let arms = if others then arms @ [ ("_", [], Option.get (List.nth direct i), p) ] else arms in
+                ex (EMatchCases (ex (EVar v), arms))
+              in
+              match sub.e with
+              | EWild -> ()
+              | EVar y when enum_of c y = None -> lit (LBind (y, value (), sub.pos))
+              | _ -> lit (LExpr { e = EBin ("==", value (), sub); pos = sub.pos }))
+            subs
+        end
+        else
+        let rec tuple = function [ y ] -> ex (EVar y) | y :: r -> ex (ETuple [ ex (EVar y); tuple r ]) | [] -> assert false in
+        let rec tty = function [ (_, t) ] -> t | (_, t) :: r -> TyPair (t, tty r) | [] -> assert false in
+        let some = ex (ECall ("some", [ tuple ys ])) in
+        let m = ex (EMatchCases (ex (EVar v), [ (k, ys, some, p); ("_", [], ex (ENone (tty fields)), p) ])) in
+        let tv = fresh c "cv" in
+        lit (LSome (tv, m, p));
+        let n = List.length fields in
+        List.iteri
+          (fun i (sub : expr) ->
+            let rec part j e = if j = 0 then (if i = n - 1 then e else ex (EProj (e, 0))) else part (j - 1) (ex (EProj (e, 1))) in
+            let value = if n = 1 then ex (EVar tv) else part i (ex (EVar tv)) in
+            match sub.e with
+            | EWild -> ()
+            | EVar y when enum_of c y = None -> lit (LBind (y, value, sub.pos))
+            | _ -> lit (LExpr { e = EBin ("==", value, sub); pos = sub.pos }))
+          subs)
+      ps
+  in
+  List.iter lit lits;
   (List.rev !out, !env)
 
 (* [e] with every occurrence of [t] replaced by [EVar v] *)
@@ -1442,7 +1550,7 @@ let atom_name c (r : C.rule) : C.atom -> string =
 let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
-  | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OConcat -> "++" | C.OPrefix -> "starts_with" | C.OHmac -> "hmac_sha256" | C.OPwHash -> "password_hash"
   | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
   | C.OSliceChars -> "slice_chars"
 
@@ -1461,6 +1569,8 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OChars, a) -> call "chars" a
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
+  | C.TUn (C.OSha256, a) -> call "sha256" a
+  | C.TBin ((C.OHmac | C.OPwHash) as o, a, b) -> binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TUn (C.OCharLen, a) -> call "length" a
   | C.TUn (C.OFromByte, a) -> call "from_byte" a
   | C.TUn (C.ORev, a) -> call "rev" a
@@ -1470,6 +1580,8 @@ let rec show_tm name (t : C.tm) : string =
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
+  | C.TPr (a, b) -> "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
+  | C.TE (_, e, a) -> Coreshow.te_show (show_tm name) e a
 
 and show_tm_p name t =
   match t with C.TA _ | C.TC _ | C.TUn _ -> show_tm name t | _ -> "(" ^ show_tm name t ^ ")"
@@ -1511,6 +1623,8 @@ let rec tm_atoms (t : C.tm) : C.atom list =
   | C.TUn (_, a) -> tm_atoms a
   | C.TBin (_, a, b) -> tm_atoms a @ tm_atoms b
   | C.TIf (x, a, b) -> tm_atoms x @ tm_atoms a @ tm_atoms b
+  | C.TPr (a, b) -> tm_atoms a @ tm_atoms b
+  | C.TE (_, _, a) -> tm_atoms a
 
 let lit_atoms = function C.LTrue t | C.LFalse t -> tm_atoms t
 
@@ -1558,7 +1672,18 @@ let inference_note () =
    completely, so it can most likely really happen. *)
 let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (rules : (C.rule * pos) list)
     (lits : C.lit list) : string list =
-  let opaque e = C.tr (fun x -> Some (C.TA (C.AV x))) e = None in
+  (* what the checker does not see into: an expression it keeps only as an
+     opaque term (equal to the same expression of equal values, and computed
+     once its values are known), or cannot translate at all *)
+  let rec has_te (t : C.tm) =
+    match t with
+    | C.TE _ -> true
+    | C.TA _ | C.TC _ -> false
+    | C.TUn (_, a) -> has_te a
+    | C.TBin (_, a, b) | C.TPr (a, b) -> has_te a || has_te b
+    | C.TIf (x, a, b) -> has_te x || has_te a || has_te b
+  in
+  let opaque e = match C.tr (fun x -> Some (C.TA (C.AV x))) e with None -> true | Some t -> has_te t in
   (* an opaque head column matters only if the case is about it *)
   let mentioned i = List.exists (fun l -> List.mem (C.AH i) (lit_atoms l)) lits in
   let per ((r : C.rule), (rp : pos)) =
@@ -1585,6 +1710,8 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
     | C.TBin (_, a, b) -> nl a || nl b
     | C.TUn (_, a) -> nl a
     | C.TIf (x, a, b) -> nl x || nl a || nl b
+    | C.TPr (a, b) -> nl a || nl b
+    | C.TE (_, _, a) -> nl a
     | _ -> false
   in
   let nonlinear = List.exists (function C.LTrue t | C.LFalse t -> nl t) lits in
@@ -1927,6 +2054,7 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OSha256, a) -> "sha256(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
@@ -1938,6 +2066,8 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
+  | C.EBin (C.OHmac, a, b) -> "hmac_sha256(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
+  | C.EBin (C.OPwHash, a, b) -> "password_hash(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (o, a, b) ->
       let op = match o with
         | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
@@ -2328,7 +2458,7 @@ let mem_hit = ref false
 let within (f : unit -> 'a) : 'a option =
   mem_hit := false;
   if !in_limit then Some (f ())
-  else if !proof_secs <= 0. then (
+  else if !proof_secs <= 0. || Sys.win32 (* no SIGALRM or interval timers: only the memory limit holds *) then (
     in_limit := true;
     match f () with
     | r -> in_limit := false; Some r
@@ -2650,6 +2780,7 @@ let rec rename_expr f (e : expr) : expr =
     | ECall (n, args) -> ECall (f n, List.map r args)
     | EBin (o, a, b) -> EBin (o, r a, r b)
     | EUn (o, a) -> EUn (o, r a)
+    | ENamed (k, a) -> ENamed (k, r a)
     | ETuple es -> ETuple (List.map r es)
     | EProj (a, i) -> EProj (r a, i)
     | EList es -> EList (List.map r es)
@@ -2663,7 +2794,7 @@ let rec rename_expr f (e : expr) : expr =
     | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
     | EOk (t, a) -> EOk (t, r a)
     | EErr (t, a) -> EErr (t, r a)
-    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+    | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _) as x -> x
   in
   { e with e = d }
 
@@ -2710,6 +2841,7 @@ let rec rename_decl f (d : decl) : decl =
   | d -> d
 
 let decl_pos = function
+  | DPage (_, p) | DPart (_, _, _, p) -> p
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
   | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
@@ -2823,6 +2955,7 @@ let resolve_types (decls : decl list) : decl list =
         | ECall (n, args) -> ECall (n, List.map ex args)
         | EBin (o, a, b) -> EBin (o, ex a, ex b)
         | EUn (o, a) -> EUn (o, ex a)
+        | ENamed (f, a) -> ENamed (f, ex a)
         | ETuple es -> ETuple (List.map ex es)
         | EProj (a, i) -> EProj (ex a, i)
         | EList es -> EList (List.map ex es)
@@ -2838,7 +2971,7 @@ let resolve_types (decls : decl list) : decl list =
         | EMatchCases (a, cs) -> EMatchCases (ex a, List.map (fun (k, xs, b, p) -> (k, xs, ex b, p)) cs)
         | EOk (t, a) -> EOk (ty t, ex a)
         | EErr (t, a) -> EErr (ty t, ex a)
-        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild) as x -> x
+        | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest) as x -> x
       in
       { e with e = d }
     in
@@ -3218,7 +3351,7 @@ let inline_binds (decls : decl list) : decl list =
     | EVar y -> y :: acc
     | ECall (_, a) | ETuple a | EList a -> List.fold_left names acc a
     | EBin (_, a, b) -> names (names acc a) b
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> names acc a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> names acc a
     | EIf (a, b, c) -> names (names (names acc a) b) c
     | ELet (y, a, b) -> names (names (y :: acc) a) b
     | EFold (a, b, y, z, c) -> names (names (names (y :: z :: acc) a) b) c
@@ -3226,7 +3359,7 @@ let inline_binds (decls : decl list) : decl list =
     | EWith (a, fs) -> List.fold_left (fun acc (_, v) -> names acc v) (names acc a) fs
     | EMatch (a, b, y, c) -> names (names (names (y :: acc) a) b) c
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, vs, b, _) -> names (vs @ acc) b) (names acc a) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> acc
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
   in
   (* [by] in place of [x]; Skip where a binder inside would capture or shadow *)
   let subst x (by : expr) =
@@ -3236,10 +3369,11 @@ let inline_binds (decls : decl list) : decl list =
       let d =
         match e.e with
         | EVar y when y = x -> by.e
-        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> e.e
+        | EVar _ | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
         | ECall (f, a) -> ECall (f, List.map s a)
         | EBin (o, a, b) -> EBin (o, s a, s b)
         | EUn (o, a) -> EUn (o, s a)
+        | ENamed (f, a) -> ENamed (f, s a)
         | ETuple a -> ETuple (List.map s a)
         | EProj (a, i) -> EProj (s a, i)
         | EList a -> EList (List.map s a)
@@ -3681,14 +3815,53 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
          (List.map (fun (f, _) -> f ^ " from " ^ srcs (from_of f)) free
           @ List.map (fun (f, v) -> f ^ " = " ^ Zint.show_value v) fixed))
       (srcs w)
-      (match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      ((match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      ^ (match n.nbody with Some _ -> "; body: a template of the fields" | None -> "")
+      ^ (match n.nblob with Some f -> "; body: the file " ^ f ^ " names (blobs port)" | None -> ""))
       (match n.nreply with
        | None -> ""
        | Some (fs, _) ->
            Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
-             (String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs)) s)
+             (String.concat ", "
+                (List.map
+                   (fun jf ->
+                     jf.jname ^ ": " ^ show_sty jf.jty
+                     ^
+                     match jf.jparts with
+                     | None -> if jf.jpath = [ JSKey jf.jname ] then "" else " from " ^ show_jpath jf.jpath
+                     | Some ps ->
+                         " from " ^ show_jpath jf.jpath ^ "[]"
+                         ^ (match ps with [ [] ] -> "" | _ -> " (" ^ String.concat ", " (List.map show_jpath ps) ^ ")"))
+                   fs))
+             s)
   in
-  ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
+  (* a body template names only the request's fields; a blob body is a str field *)
+  (match n.nbody with
+   | Some t ->
+       let names = List.map fst free @ List.map fst fixed in
+       let rec holes i acc =
+         match String.index_from_opt t i '{' with
+         | Some a when a + 1 < String.length t && t.[a + 1] = '{' -> (
+             match String.index_from_opt t (a + 2) '}' with
+             | Some b when b + 1 < String.length t && t.[b + 1] = '}' -> holes (b + 2) (String.sub t (a + 2) (b - a - 2) :: acc)
+             | _ -> acc)
+         | Some a -> holes (a + 1) acc
+         | None -> acc
+       in
+       List.iter
+         (fun h -> if not (List.mem h names) then error n.npos "the body template of %s has {{%s}}, which is not one of its fields" s h)
+         (holes 0 []);
+       if n.nmethod = "GET" || n.nmethod = "DELETE" then error n.npos "%s is a %s request, which has no body" s n.nmethod
+   | None -> ());
+  (match n.nblob with
+   | Some f -> (
+       match List.assoc_opt f free with
+       | Some TyStr -> ()
+       | Some t -> error n.npos "the blob body of %s is its field %s, which is a %s; a file id is a str" s f (show_sty t)
+       | None -> error n.npos "the blob body of %s names %s, which is not one of its fields" s f)
+   | None -> ());
+  ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free;
+     net_body = n.nbody; net_blob = n.nblob },
    report)
 
 (* ---------- partitions ----------
@@ -4489,25 +4662,29 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
         let p = h.hpos in
         let v x = { e = EVar x; pos = ap } in
         let wild = ref 0 in
+        (* each _ is named, in an atom or in a case pattern in one
+           (win(_, Project(_))), so every solution is told apart by named values *)
+        let rec named (x : expr) =
+          match x.e with
+          | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
+          | ECall (k, subs) when union_case k <> None -> { x with e = ECall (k, List.map named subs) }
+          | _ -> x
+        in
         let lits =
           List.map
             (function
               | LExpr ({ e = ECall (r, xs); _ } as a) when List.mem_assoc r c.rels ->
-                  LExpr
-                    { a with
-                      e =
-                        ECall
-                          ( r,
-                            List.map
-                              (fun (x : expr) ->
-                                match x.e with
-                                | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
-                                | _ -> x)
-                              xs ) }
+                  LExpr { a with e = ECall (r, List.map named xs) }
               | l -> l)
             lits
         in
         let _, env = elab_body c lits in
+        (* the names elab_body makes up (an expression argument's value, a case
+           pattern's column and parts) follow from the named ones, and are made
+           up again, by other names, when the rule is elaborated *)
+        let env =
+          List.filter (fun (x, _) -> x = "" || x.[0] <> '%' || (String.length x > 2 && x.[1] = 'w')) env
+        in
         let ri = rel_info c h.hname p in
         let ncols = List.length ri.cols in
         if List.length h.hargs + 1 <> ncols then
@@ -5031,14 +5208,14 @@ let expand_formulas (decls : decl list) : decl list =
     match e.e with
     | ECall (f, args) -> is_rel f || List.exists has_atom args
     | EUn ("not", _) -> true
-    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> has_atom a
+    | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> has_atom a
     | EBin (_, a, b) | ELet (_, a, b) -> has_atom a || has_atom b
     | ETuple es | EList es -> List.exists has_atom es
     | EIf (a, b, d) | EFold (a, b, _, _, d) | EMatch (a, b, _, d) -> has_atom a || has_atom b || has_atom d
     | ERecord fs -> List.exists (fun (_, x) -> has_atom x) fs
     | EWith (a, fs) -> has_atom a || List.exists (fun (_, x) -> has_atom x) fs
     | EMatchCases (a, cs) -> has_atom a || List.exists (fun (_, _, x, _) -> has_atom x) cs
-    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _ -> false
+    | EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _ -> false
   in
   (* a literal that is a formula: facts combined, rather than one fact or a condition *)
   let is_formula (e : expr) = has_atom e && (match e.e with ECall (r, _) -> not (is_rel r) | _ -> true) in
@@ -5052,7 +5229,7 @@ let expand_formulas (decls : decl list) : decl list =
           if not (List.mem x bound || List.mem x cases || List.mem_assoc x !acc) then acc := (x, e.pos) :: !acc
       | ECall (_, a) | ETuple a | EList a -> List.iter g a
       | EBin (_, a, b) -> g a; g b
-      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) -> g a
+      | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> g a
       | EIf (a, b, d) -> g a; g b; g d
       | ELet (x, a, b) -> g a; go (x :: bound) b
       | EFold (a, b, x, y, d) -> g a; g b; go (x :: y :: bound) d
@@ -5060,7 +5237,7 @@ let expand_formulas (decls : decl list) : decl list =
       | EMatchCases (a, cs) -> g a; List.iter (fun (_, xs, x, _) -> go (xs @ bound) x) cs
       | ERecord fs -> List.iter (fun (_, x) -> g x) fs
       | EWith (a, fs) -> g a; List.iter (fun (_, x) -> g x) fs
-      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ | ENone _ -> ()
+      | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> ()
     in
     go [] e;
     List.rev !acc
@@ -5218,12 +5395,215 @@ let formula_view_types (c0 : ctx) (decls : decl list) : (string * rel_info) list
           List.map (fun (n, ri) -> if n = name then (n, { ri with cols }) else (n, ri)) rels)
     c0.rels !formula_views
 
+(* ---------- named columns: [automation(id: a, prio: p, ..)] ---------- *)
+
+(* The edit distance of two names (for "did you mean"). *)
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let d = Array.make_matrix (la + 1) (lb + 1) 0 in
+  for i = 0 to la do d.(i).(0) <- i done;
+  for j = 0 to lb do d.(0).(j) <- j done;
+  for i = 1 to la do
+    for j = 1 to lb do
+      let c = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+      d.(i).(j) <- min (min (d.(i - 1).(j) + 1) (d.(i).(j - 1) + 1)) (d.(i - 1).(j - 1) + c)
+    done
+  done;
+  d.(la).(lb)
+
+(* The columns of every relation a program declares, by name: declared relations,
+   messages, shared copies, module parameters, outbound requests (and their replies)
+   and the views of routes. *)
+let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
+  let t = Hashtbl.create 64 in
+  let add n cols = if not (Hashtbl.mem t n) then Hashtbl.replace t n cols in
+  List.iter
+    (function
+      | DRel (_, n, cols, _) | DShared (n, cols, _) | DParam (n, cols, _) -> add n (List.map fst cols)
+      | DMsg (_, peer_client, n, fields, _) ->
+          add n (("rid" :: (if peer_client then [ "conn" ] else [])) @ List.map fst fields)
+      | DNet nd ->
+          let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
+          add nd.nname ("rid" :: free);
+          add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun jf -> jf.jname) fs)) nd.nreply
+      | DRoute (_, segs, form, n, _) ->
+          add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
+      | _ -> ())
+    decls;
+  t
+
+let has_named (args : expr list) = List.exists (fun (a : expr) -> match a.e with ENamed _ | ERest -> true | _ -> false) args
+
+(* [args] of an atom of [rel] in column order: positional arguments first, then
+   [col: e] for any column, then [..] for every column not given yet ([_]). [head]:
+   the atom makes facts, so it gives every column and [..] is an error. [agg]: the
+   head's aggregate, which is its last column. *)
+let place_named cols_of ~head ?agg (rel : string) (p : pos) (args : expr list) : expr list * expr option =
+  let named_agg = match agg with Some { e = ENamed _; _ } -> true | _ -> false in
+  if not (has_named args || named_agg) then (args, agg)
+  else
+    let cols =
+      match Hashtbl.find_opt cols_of rel with
+      | Some cols -> cols
+      | None ->
+          error p "%s has no declared columns to name: named columns (col: e) and .. are for relations the program declares"
+            rel
+    in
+    let agg =
+      match agg with
+      | Some ({ e = ENamed (f, g); _ } as a) ->
+          let last = List.nth cols (List.length cols - 1) in
+          if f <> last then error a.pos "the aggregate of %s makes its last column, %s: write %s: ..." rel last last;
+          Some g
+      | a -> a
+    in
+    let ncols = List.length cols - if agg <> None then 1 else 0 in
+    let cols = List.filteri (fun i _ -> i < ncols) cols in
+    let rec split acc = function
+      | ({ e = ENamed _ | ERest; _ } :: _) as rest -> (List.rev acc, rest)
+      | a :: rest -> split (a :: acc) rest
+      | [] -> (List.rev acc, [])
+    in
+    let positional, rest = split [] args in
+    let npos = List.length positional in
+    if npos > ncols then error p "%s has %d columns but is given %d before its named ones" rel ncols npos;
+    let given = Hashtbl.create 8 in
+    List.iteri (fun i a -> Hashtbl.replace given (List.nth cols i) a) positional;
+    let rec walk saw_rest = function
+      | [] -> saw_rest
+      | ({ e = ERest; _ } as a) :: more ->
+          if head then error a.pos "a fact of %s that a rule makes needs every column: .. is for atoms a rule reads" rel;
+          if more <> [] then error a.pos ".. comes last: it stands for the columns not given before it";
+          walk true more
+      | ({ e = ENamed (f, v); _ } as a) :: more ->
+          if not (List.mem f cols) then begin
+            let close = List.filter (fun c -> edit_distance c f <= max 1 (String.length f / 3)) cols in
+            error a.pos "%s has no column %s%s (its columns: %s)" rel f
+              (match close with c :: _ -> Printf.sprintf "; did you mean %s?" c | [] -> "")
+              (String.concat ", " cols)
+          end;
+          if Hashtbl.mem given f then begin
+            let rec index i = function [] -> None | c :: cs -> if c = f then Some i else index (i + 1) cs in
+            error a.pos "the column %s of %s is given twice%s" f rel
+              (match index 0 cols with
+              | Some i when i < npos -> Printf.sprintf " (it is column %d, given by position)" (i + 1)
+              | _ -> "")
+          end;
+          Hashtbl.replace given f v;
+          walk saw_rest more
+      | (a : expr) :: _ ->
+          error a.pos "a positional argument of %s comes after a named one: name it (col: e) or move it first" rel
+    in
+    let saw_rest = walk false rest in
+    let missing = List.filter (fun c -> not (Hashtbl.mem given c)) cols in
+    if missing <> [] && not saw_rest then
+      error p "%s is missing the column%s %s%s" rel
+        (if List.length missing > 1 then "s" else "")
+        (String.concat ", " missing)
+        (if head then "" else " (end with .. to match any value in the columns not named)");
+    (List.map (fun c -> match Hashtbl.find_opt given c with Some v -> v | None -> { e = EWild; pos = p }) cols, agg)
+
+(* Every atom with named columns or [..] as the plain atom it stands for, in column
+   order with [_] for the columns [..] leaves out. Only notation: nothing after this
+   sees a name. *)
+(* A program's pages as rules (Parser.template_rules), each part a tag names
+   written out where it stands. Once modules are expanded: a part may come
+   from a file the program uses. *)
+let expand_pages (decls : decl list) : decl list =
+  let parts = List.filter_map (function DPart (n, ps, body, p) -> Some (n, (ps, body, p)) | _ -> None) decls in
+  List.iteri
+    (fun i (n, (_, _, p)) ->
+      if List.exists (fun (m, _) -> m = n) (List.filteri (fun j _ -> j < i) parts) then
+        error p "there is already a part called %s" n)
+    parts;
+  (* the names in a part that are not its variables: enum cases and constants *)
+  let globals =
+    List.concat_map
+      (function
+        | DEnum (_, cases, _) -> cases
+        | DUnion (_, cases, _) -> List.map fst cases
+        | DParamConst (n, _, _, _) -> [ n ]
+        | _ -> [])
+      decls
+  in
+  let is_var x = x <> "_" && not (List.mem x globals) in
+  let table = List.map (fun (n, (ps, body, _)) -> (n, (List.map fst ps, body))) parts in
+  let widgets = List.exists (function DWidget _ -> true | _ -> false) decls in
+  List.concat_map
+    (function
+      | DPage (items, p) -> Parser.template_rules ~parts:table ~widgets ~is_var p items
+      | DPart _ -> []
+      | d -> [ d ])
+    decls
+
+let resolve_named (decls : decl list) : decl list =
+  let cols_of = named_columns decls in
+  let atom ?(head = false) rel p args = fst (place_named cols_of ~head rel p args) in
+  let rec ex (e : expr) : expr =
+    let r = ex in
+    let d =
+      match e.e with
+      | ECall (n, args) -> ECall (n, List.map r (atom n e.pos args))
+      | ENamed (f, _) -> error e.pos "%s: ... names a column of a relation: it is only an argument of an atom" f
+      | ERest -> error e.pos ".. stands for a relation's other columns: it only ends an atom's arguments"
+      | EBin (o, a, b) -> EBin (o, r a, r b)
+      | EUn (o, a) -> EUn (o, r a)
+      | ETuple es -> ETuple (List.map r es)
+      | EProj (a, i) -> EProj (r a, i)
+      | EList es -> EList (List.map r es)
+      | EIf (a, b, c) -> EIf (r a, r b, r c)
+      | ELet (x, a, b) -> ELet (x, r a, r b)
+      | EFold (l, i, x, acc, b) -> EFold (r l, r i, x, acc, r b)
+      | ERecord fs -> ERecord (List.map (fun (k, v) -> (k, r v)) fs)
+      | EField (a, k) -> EField (r a, k)
+      | EWith (a, fs) -> EWith (r a, List.map (fun (k, v) -> (k, r v)) fs)
+      | EMatch (a, b, x, c) -> EMatch (r a, r b, x, r c)
+      | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (k, vs, b, q) -> (k, vs, r b, q)) cs)
+      | EOk (t, a) -> EOk (t, r a)
+      | EErr (t, a) -> EErr (t, r a)
+      | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ENil _ | ENone _) as x -> x
+    in
+    { e with e = d }
+  in
+  let lit = function
+    | LNot (n, args, p) -> LNot (n, List.map ex (atom n p args), p)
+    | LBind (x, e, p) -> LBind (x, ex e, p)
+    | LSome (x, e, p) -> LSome (x, ex e, p)
+    | LIn (xs, e, p) -> LIn (xs, ex e, p)
+    | LExpr e -> LExpr (ex e)
+  in
+  let head ?(rest_ok = false) h =
+    let args, agg = place_named cols_of ~head:(not rest_ok) ?agg:h.hagg h.hname h.hpos h.hargs in
+    { h with hargs = List.map ex args; hagg = Option.map ex agg }
+  in
+  let rec decl = function
+    | DRule (nx, h, lits) -> DRule (nx, head h, List.map lit lits)
+    | DUpdate (k, h, lits) ->
+        (* [delete R(k, _)]: a delete names only the key, so it may end with .. *)
+        DUpdate (k, head ~rest_ok:(k = "delete") h, List.map lit lits)
+    | DInit (n, es, p) -> DInit (n, List.map ex (atom ~head:true n p es), p)
+    | DFn (n, ps, body, p) -> DFn (n, ps, ex body, p)
+    | DChecked (d, p) -> DChecked (decl d, p)
+    | DAnswersElse (s, k, ts, h, p) -> DAnswersElse (s, k, ts, head h, p)
+    | DProp pd -> DProp { pd with pargs = List.map ex (atom pd.prel pd.ppos pd.pargs); prhs = ex pd.prhs }
+    | DEventually ld ->
+        DEventually
+          { ld with
+            largs = List.map ex (atom ld.lrel ld.lpos ld.largs);
+            lconds = List.map ex ld.lconds;
+            lgoals = List.map (fun (g, es, q) -> (g, List.map ex (atom g q es), q)) ld.lgoals;
+            ldeadline = ex ld.ldeadline }
+    | d -> d
+  in
+  List.map decl decls
+
 let compile ?(file = "") (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (expand_uses file (Parser.parse_program src))) in
+  let written = expand_formulas (resolve_types (resolve_named (expand_pages (expand_uses file (Parser.parse_program src))))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
@@ -5275,18 +5655,36 @@ let compile ?(file = "") (src : string) : program =
             @ (match n.nreply with
             | None -> []
             | Some (fs, rp) ->
+                let names = List.map (fun jf -> jf.jname) fs in
+                let scalar = function TyInt | TyStr | TyBool -> true | _ -> false in
+                (* the parts of an element type: along the right spine of its
+                   tuple, as (a, b, c) is (a, (b, c)) (Json.tuple_ty) *)
+                let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
                 List.iter
-                  (fun (f, t) ->
+                  (fun jf ->
+                    let f = jf.jname and t = jf.jty in
                     if f = "rid" || List.mem_assoc f free then
                       error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
-                    match t with
-                    | TyInt | TyStr | TyBool -> ()
-                    | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
+                    match (t, jf.jparts) with
+                    | (TyInt | TyStr | TyBool), None -> ()
+                    | (TyInt | TyStr | TyBool), Some _ ->
+                        error rp "%s is a %s, not a list: it is read at a path, not from an array ([])" f (show_sty t)
+                    | TyList _, None ->
+                        error rp "%s is a list: say which array it is read from, %s: %s from PATH[] (or PATH[] (key, key) for each element's parts)" f f (show_sty t)
+                    | TyList el, Some ps ->
+                        let parts = spine el in
+                        if not (List.for_all scalar parts) then
+                          error rp "a list field's elements are int, str, bool or tuples of them; %s is a %s" f (show_sty t);
+                        if List.length ps <> List.length parts then
+                          error rp "%s's elements are %s, %d part%s, but %d path%s into each element %s given" f (show_sty el)
+                            (List.length parts) (if List.length parts = 1 then "" else "s")
+                            (List.length ps) (if List.length ps = 1 then "" else "s") (if List.length ps = 1 then "is" else "are")
+                    | _ -> error rp "a reply's JSON fields are int, str, bool or lists of them; %s is a %s" f (show_sty t))
                   fs;
                 List.iteri
-                  (fun i (f, _) -> if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error rp "the reply names %s twice" f)
-                  fs;
-                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ fs; rpos = rp }) ])
+                  (fun i f -> if List.mem f (List.filteri (fun j _ -> j < i) names) then error rp "the reply names %s twice" f)
+                  names;
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun jf -> (jf.jname, jf.jty)) fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -5497,7 +5895,21 @@ let compile ?(file = "") (src : string) : program =
     List.filter_map
       (fun n ->
         match n.nreply with
-        | Some (fs, _) -> Some (n.nname ^ "_reply", (n.nname ^ "_data", List.map (fun (f, t) -> (f, core_ty t)) fs))
+        | Some (fs, _) ->
+            let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i | JSParse -> C.JParse) p in
+            let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
+            Some
+              ( n.nname ^ "_reply",
+                ( n.nname ^ "_data",
+                  List.map
+                    (fun jf ->
+                      ( core_path jf.jpath,
+                        match jf.jparts with
+                        | None -> C.JScalar (core_ty jf.jty)
+                        | Some ps ->
+                            let el = match jf.jty with TyList t -> t | t -> t in
+                            C.JList (List.map2 (fun p t -> (core_path p, core_ty t)) ps (spine el)) ))
+                    fs ) )
         | None -> None)
       net_decls
   in

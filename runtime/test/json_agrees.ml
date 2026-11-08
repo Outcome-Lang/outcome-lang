@@ -29,7 +29,8 @@ let gen_bad_number () = pick [ "01"; "1."; ".5"; "-"; "1e"; "+1"; "0x10"; "NaN";
 
 let gen_str_body () =
   let b = Buffer.create 16 in
-  for _ = 1 to Random.int 8 do
+  (* mostly short; now and then thousands of characters, as a model's reply is *)
+  for _ = 1 to (if Random.int 200 = 0 then 2000 + Random.int 6000 else Random.int 8) do
     Buffer.add_string b
       (pick
          [ "a"; "z"; " "; "Q"; "7"; "\\n"; "\\\""; "\\\\"; "\\/"; "\\b"; "\\f"; "\\r"; "\\t";
@@ -84,17 +85,18 @@ let gen_doc () =
   end
   else doc
 
-let show_values = function
-  | None -> "none"
-  | Some vs ->
-      String.concat " "
-        (List.map
-           (function
-             | C.VInt z -> "i" ^ Big_int_Z.string_of_big_int z
-             | C.VBool b -> if b then "b1" else "b0"
-             | C.VStr s -> "s" ^ String.concat "" (List.init (String.length s) (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
-             | _ -> "?")
-           vs)
+let rec show_value = function
+  | C.VInt z -> "i" ^ Big_int_Z.string_of_big_int z
+  | C.VBool b -> if b then "b1" else "b0"
+  | C.VStr s -> "s" ^ String.concat "" (List.init (String.length s) (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
+  | C.VPair (a, b) -> "(" ^ show_value a ^ "," ^ show_value b ^ ")"
+  | C.VNil -> "[]"
+  | C.VCons _ as l ->
+      let rec items = function C.VCons (h, t) -> show_value h :: items t | _ -> [] in
+      "[" ^ String.concat "," (items l) ^ "]"
+  | _ -> "?"
+
+let show_values = function None -> "none" | Some vs -> String.concat " " (List.map show_value vs)
 
 let python =
   {|import json, sys
@@ -128,33 +130,226 @@ with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
         out.write(get(bytes.fromhex(line.strip())) + "\n")
 |}
 
-let () =
-  Random.init 2026;
-  (* the canonical encoding of random records decodes to them (json_get_enc, proved) *)
-  for _ = 1 to 2000 do
-    let s = String.init (Random.int 12) (fun _ -> Char.chr (Random.int 256)) in
-    let vs = [ C.VInt (Big_int_Z.big_int_of_int (Random.int 2000000 - 1000000)); C.VStr s; C.VBool (Random.bool ()) ] in
-    if C.json_get fs (C.json_enc fs vs) <> Some vs then begin
-      print_endline ("json: the encoding of a record does not decode to it: " ^ C.json_enc fs vs);
-      exit 1
-    end
-  done;
-  let docs = List.init 20000 (fun _ -> gen_doc ()) in
+
+(* Fields read by path (json_get_at): nested objects and arrays, a key that
+   must be there exactly once, an index that must be in range. *)
+let fs2 : (C.jpath * C.jshape) list =
+  [ ([ C.JKey "o"; C.JKey "a" ], C.JScalar C.TInt);
+    ([ C.JKey "arr"; C.JIdx 1 ], C.JScalar C.TStr);
+    ([ C.JKey "o"; C.JKey "d"; C.JIdx 0; C.JKey "c" ], C.JScalar C.TBool) ]
+
+(* List fields: [items] an array of objects read as (name, n) tuples, [tags]
+   an array of strings; every element must read. *)
+let fs3 : (C.jpath * C.jshape) list =
+  [ ([ C.JKey "items" ], C.JList [ ([ C.JKey "name" ], C.TStr); ([ C.JKey "n" ], C.TInt) ]);
+    ([ C.JKey "tags" ], C.JList [ ([], C.TStr) ]) ]
+
+let gen_doc3 () =
+  let item () =
+    let name = if Random.int 8 = 0 then gen_value 2 else gen_str () in
+    let n = if Random.int 8 = 0 then gen_value 2 else gen_int () in
+    let ms = List.filter (fun _ -> Random.int 12 <> 0) [ ("name", name); ("n", n) ] @ (if Random.int 10 = 0 then [ ("n", "7") ] else []) in
+    if Random.int 15 = 0 then gen_value 2 else gen_object 2 (shuffle ms)
+  in
+  let items = List.init (Random.int 4) (fun _ -> item ()) in
+  let tags = List.init (Random.int 4) (fun _ -> if Random.int 8 = 0 then gen_value 2 else gen_str ()) in
+  let arr l = "[" ^ ws () ^ String.concat ("," ^ ws ()) l ^ ws () ^ "]" in
+  let top =
+    shuffle
+      (List.filter (fun _ -> Random.int 12 <> 0)
+         [ ("items", if Random.int 12 = 0 then gen_value 1 else arr items); ("tags", if Random.int 12 = 0 then gen_value 1 else arr tags) ])
+  in
+  match Random.int 25 with 0 -> gen_value 0 | _ -> ws () ^ gen_object 0 top ^ ws ()
+
+(* A parse step: the value at [args] is a string holding JSON (as a tool call's
+   arguments come), read on into it. *)
+let fs4 : (C.jpath * C.jshape) list = [ ([ C.JKey "args"; C.JParse; C.JKey "n" ], C.JScalar C.TInt) ]
+
+let gen_doc4 () =
+  let inner =
+    match Random.int 6 with
+    | 0 -> gen_value 1
+    | 1 -> gen_object 2 [ ("n", gen_str ()) ]
+    | 2 -> gen_object 2 [ ("m", gen_int ()) ]
+    | _ -> gen_object 2 (shuffle ([ ("n", gen_int ()) ] @ if Random.int 6 = 0 then [ ("n", "1") ] else []))
+  in
+  (* the inner document as a JSON string (escaped), or, sometimes, not a string at all *)
+  let quoted =
+    if Random.int 8 = 0 then inner
+    else
+      let b = Buffer.create (String.length inner + 8) in
+      Buffer.add_char b '"';
+      String.iter
+        (fun ch ->
+          match ch with
+          | '"' -> Buffer.add_string b "\\\""
+          | '\\' -> Buffer.add_string b "\\\\"
+          | '\n' -> Buffer.add_string b "\\n"
+          | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+          | c -> Buffer.add_char b c)
+        inner;
+      Buffer.add_char b '"';
+      Buffer.contents b
+  in
+  match Random.int 25 with 0 -> gen_value 0 | _ -> ws () ^ gen_object 0 [ ("args", quoted) ] ^ ws ()
+
+let python4 =
+  {|import json, sys
+def no_const(x): raise ValueError(x)
+def strings_ok(o):
+    if isinstance(o, str): o.encode("utf-8")
+    elif isinstance(o, list): [strings_ok(x) for x in o]
+    elif isinstance(o, tuple):
+        for k, v in o[1]: strings_ok(k); strings_ok(v)
+def key(o, k):
+    if not (isinstance(o, tuple) and o[0] == "obj"): return None
+    vs = [v for kk, v in o[1] if kk == k]
+    return vs if len(vs) == 1 else None
+def load(text):
+    o = json.loads(text, object_pairs_hook=lambda ps: ("obj", ps), parse_constant=no_const)
+    strings_ok(o)
+    return o
+def get(raw):
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError: return "skip"
+    try: o = load(text)
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    args = key(o, "args")
+    if args is None or type(args[0]) is not str: return "none"
+    try: inner = load(args[0])
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    n = key(inner, "n")
+    if n is None or type(n[0]) is not int: return "none"
+    return "i%d" % n[0]
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f:
+        out.write(get(bytes.fromhex(line.strip())) + "\n")
+|}
+
+let python3 =
+  {|import json, sys
+def no_const(x): raise ValueError(x)
+def strings_ok(o):
+    if isinstance(o, str): o.encode("utf-8")
+    elif isinstance(o, list): [strings_ok(x) for x in o]
+    elif isinstance(o, tuple):
+        for k, v in o[1]: strings_ok(k); strings_ok(v)
+def key(o, k):
+    if not (isinstance(o, tuple) and o[0] == "obj"): return None
+    vs = [v for kk, v in o[1] if kk == k]
+    return vs if len(vs) == 1 else None
+def scalar(v, t):
+    if t == "int" and type(v) is int: return "i%d" % v
+    if t == "str" and type(v) is str: return "s" + v.encode("utf-8").hex()
+    if t == "bool" and type(v) is bool: return "b1" if v else "b0"
+    return None
+def get(raw):
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError: return "skip"
+    try:
+        o = json.loads(text, object_pairs_hook=lambda ps: ("obj", ps), parse_constant=no_const)
+        strings_ok(o)
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    if not (isinstance(o, tuple) and o[0] == "obj"): return "none"
+    items = key(o, "items")
+    if items is None or not isinstance(items[0], list): return "none"
+    out_items = []
+    for e in items[0]:
+        name = key(e, "name"); n = key(e, "n")
+        if name is None or n is None: return "none"
+        a = scalar(name[0], "str"); b = scalar(n[0], "int")
+        if a is None or b is None: return "none"
+        out_items.append("(" + a + "," + b + ")")
+    tags = key(o, "tags")
+    if tags is None or not isinstance(tags[0], list): return "none"
+    out_tags = []
+    for e in tags[0]:
+        a = scalar(e, "str")
+        if a is None: return "none"
+        out_tags.append(a)
+    return "[" + ",".join(out_items) + "] [" + ",".join(out_tags) + "]"
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f:
+        out.write(get(bytes.fromhex(line.strip())) + "\n")
+|}
+
+let gen_doc2 () =
+  let a = if Random.int 6 = 0 then gen_value 1 else gen_int () in
+  let s1 = if Random.int 6 = 0 then gen_value 1 else gen_str () in
+  let c = if Random.int 6 = 0 then gen_value 1 else pick [ "true"; "false" ] in
+  let d_items = List.init (Random.int 3) (fun _ -> gen_object 2 (shuffle [ ("c", c); ("x", gen_int ()) ])) in
+  let arr = List.filter (fun _ -> Random.int 8 <> 0) [ gen_int (); s1; gen_value 2 ] in
+  let o_members =
+    shuffle
+      (List.filter (fun _ -> Random.int 10 <> 0)
+         [ ("a", a); ("d", "[" ^ ws () ^ String.concat ("," ^ ws ()) d_items ^ "]"); ("z", gen_value 2) ]
+      @ if Random.int 10 = 0 then [ ("a", gen_int ()) ] else [])
+  in
+  let top =
+    shuffle
+      (List.filter (fun _ -> Random.int 12 <> 0)
+         [ ("o", if Random.int 15 = 0 then gen_value 1 else gen_object 1 o_members);
+           ("arr", if Random.int 15 = 0 then gen_value 1 else "[" ^ ws () ^ String.concat ("," ^ ws ()) arr ^ ws () ^ "]") ]
+      @ if Random.int 10 = 0 then [ ("o", "1") ] else [])
+  in
+  match Random.int 25 with 0 -> gen_value 0 | _ -> ws () ^ gen_object 0 top ^ ws ()
+
+let python2 =
+  {|import json, sys
+PATHS = [([("k", "o"), ("k", "a")], "int"), ([("k", "arr"), ("i", 1)], "str"), ([("k", "o"), ("k", "d"), ("i", 0), ("k", "c")], "bool")]
+def no_const(x): raise ValueError(x)
+def strings_ok(o):
+    if isinstance(o, str): o.encode("utf-8")
+    elif isinstance(o, list): [strings_ok(x) for x in o]
+    elif isinstance(o, tuple):
+        for k, v in o[1]: strings_ok(k); strings_ok(v)
+def follow(o, path):
+    for kind, x in path:
+        if kind == "k":
+            if not (isinstance(o, tuple) and o[0] == "obj"): return None
+            vs = [v for k, v in o[1] if k == x]
+            if len(vs) != 1: return None
+            o = vs[0]
+        else:
+            if not isinstance(o, list) or x >= len(o): return None
+            o = o[x]
+    return [o]
+def get(raw):
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError: return "skip"
+    try:
+        o = json.loads(text, object_pairs_hook=lambda ps: ("obj", ps), parse_constant=no_const)
+        strings_ok(o)
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    if not (isinstance(o, tuple) and o[0] == "obj"): return "none"
+    out = []
+    for path, t in PATHS:
+        got = follow(o, path)
+        if got is None: return "none"
+        v = got[0]
+        if t == "int" and type(v) is int: out.append("i%d" % v)
+        elif t == "str" and type(v) is str: out.append("s" + v.encode("utf-8").hex())
+        elif t == "bool" and type(v) is bool: out.append("b1" if v else "b0")
+        else: return "none"
+    return " ".join(out)
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f:
+        out.write(get(bytes.fromhex(line.strip())) + "\n")
+|}
+
+(* runs [decode] on [docs] against the Python program [prog]; returns (some, none, skipped) *)
+let against_python ~what prog docs decode =
   let dir = Filename.get_temp_dir_name () in
   let docs_file = Filename.temp_file ~temp_dir:dir "json_docs" ".txt" in
   let out_file = Filename.temp_file ~temp_dir:dir "json_out" ".txt" in
   let py_file = Filename.temp_file ~temp_dir:dir "json_ref" ".py" in
-  Out_channel.with_open_bin py_file (fun oc -> output_string oc python);
+  Out_channel.with_open_bin py_file (fun oc -> output_string oc prog);
   Out_channel.with_open_bin docs_file (fun oc ->
       List.iter
         (fun d ->
           String.iter (fun c -> Printf.fprintf oc "%02x" (Char.code c)) d;
           output_char oc '\n')
         docs);
-  if Sys.command "command -v python3 > /dev/null" <> 0 then begin
-    print_endline "json: python3 not found; only the encoding was checked";
-    exit 0
-  end;
   if Sys.command (Printf.sprintf "python3 %s %s %s" (Filename.quote py_file) (Filename.quote docs_file) (Filename.quote out_file)) <> 0
   then begin
     print_endline "json: the Python reference failed";
@@ -167,13 +362,54 @@ let () =
       match List.nth want i with
       | "skip" -> incr skipped
       | w ->
-          let got = show_values (C.json_get fs d) in
+          let got = show_values (decode d) in
           if got = "none" then incr none else incr some;
           if got <> w then begin
-            Printf.printf "json: disagrees with Python on %S:\n  decoder %s\n  python  %s\n" d got w;
+            Printf.printf "json (%s): disagrees with Python on %S:\n  decoder %s\n  python  %s\n" what d got w;
             exit 1
           end)
     docs;
   List.iter Sys.remove [ docs_file; out_file; py_file ];
+  (!some, !none, !skipped)
+
+let () =
+  Random.init 2026;
+  (* the canonical encoding of random records decodes to them (json_get_enc, proved) *)
+  for _ = 1 to 2000 do
+    let s = String.init (Random.int 12) (fun _ -> Char.chr (Random.int 256)) in
+    let vs = [ C.VInt (Big_int_Z.big_int_of_int (Random.int 2000000 - 1000000)); C.VStr s; C.VBool (Random.bool ()) ] in
+    if C.json_get fs (C.json_enc fs vs) <> Some vs then begin
+      print_endline ("json: the encoding of a record does not decode to it: " ^ C.json_enc fs vs);
+      exit 1
+    end
+  done;
+  (* read by plain paths, the same records decode (json_get_at_flat, proved) *)
+  let flat = List.map (fun (f, t) -> ([ C.JKey f ], C.JScalar t)) fs in
+  for _ = 1 to 500 do
+    let s = String.init (Random.int 12) (fun _ -> Char.chr (Random.int 256)) in
+    let vs = [ C.VInt (Big_int_Z.big_int_of_int (Random.int 2000)); C.VStr s; C.VBool (Random.bool ()) ] in
+    if C.json_get_at flat (C.json_enc fs vs) <> Some vs then begin
+      print_endline ("json: a record read by plain paths is not the record: " ^ C.json_enc fs vs);
+      exit 1
+    end
+  done;
+  if Sys.command "command -v python3 > /dev/null" <> 0 then begin
+    print_endline "json: python3 not found; only the encoding was checked";
+    exit 0
+  end;
+  let docs = List.init 20000 (fun _ -> gen_doc ()) in
+  let some, none, skipped = against_python ~what:"fields" python docs (C.json_get fs) in
   Printf.printf "json: agrees with Python's json on %d random documents (%d with the fields, %d without; %d not UTF-8, left out); 2000 encoded records decode\n"
-    (List.length docs - !skipped) !some !none !skipped
+    (List.length docs - skipped) some none skipped;
+  let docs2 = List.init 20000 (fun _ -> gen_doc2 ()) in
+  let some, none, skipped = against_python ~what:"paths" python2 docs2 (C.json_get_at fs2) in
+  Printf.printf "json: fields read by path (o.a, arr[1], o.d[0].c) agree with Python on %d nested documents (%d with every field, %d without; %d not UTF-8, left out)\n"
+    (List.length docs2 - skipped) some none skipped;
+  let docs3 = List.init 20000 (fun _ -> gen_doc3 ()) in
+  let some, none, skipped = against_python ~what:"lists" python3 docs3 (C.json_get_at fs3) in
+  Printf.printf "json: list fields (items[] (name, n), tags[]) agree with Python on %d documents (%d with both lists, %d without; %d not UTF-8, left out)\n"
+    (List.length docs3 - skipped) some none skipped;
+  let docs4 = List.init 20000 (fun _ -> gen_doc4 ()) in
+  let some, none, skipped = against_python ~what:"parse" python4 docs4 (C.json_get_at fs4) in
+  Printf.printf "json: a parse step (args(json).n) agrees with Python on %d documents (%d with the field, %d without; %d not UTF-8, left out)\n"
+    (List.length docs4 - skipped) some none skipped
