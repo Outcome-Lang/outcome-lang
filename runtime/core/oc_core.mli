@@ -8882,6 +8882,8 @@ val store_at : int -> Big_int_Z.big_int -> gty -> int -> instr list
 
 val alloc_into : Big_int_Z.big_int -> int -> instr list
 
+val alloc_dyn : int -> int -> instr list
+
 val range_check : int -> instr list
 
 type cst0 = { c_locals : vt list; c_data : char list; c_insts : func list }
@@ -8928,6 +8930,14 @@ val lib_call :
 val cprim :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
 
+val concat_code : int list -> int -> int -> int -> int -> instr list
+
+val uses : int -> ge -> bool
+
+val map_code :
+  gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
+  -> instr list
+
 val max_iter : int
 
 val acc_fix : int -> (gty -> gty option) -> gty -> gty option
@@ -8952,7 +8962,7 @@ val out_code :
   Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
 
 val outs_code :
-  int -> int -> int -> int -> int -> int -> int -> int -> int ->
+  int -> int -> int -> int -> int -> int -> int -> int -> int -> gty list ->
   Big_int_Z.big_int list -> ty list list -> instr list
 
 val out_ok : (gty * ty list) -> bool

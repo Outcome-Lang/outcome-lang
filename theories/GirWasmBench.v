@@ -158,7 +158,7 @@ Definition count_cells (kl kq kn : nat) : list instr :=
 (** A new cell whose element is the [n] bytes at (local [ks]), linked after
     the cell in [klast] (or as the head [khead]); [kc] scratch. *)
 Definition emit (n : Z) (ks khead klast kc : nat) : list instr :=
-  [i32 (8 + n); ICall 0; set kc; get kc; i32 0; st32 0;
+  alloc_into (Z.to_N (8 + n)) kc ++ [get kc; i32 0; st32 0;
    get kc; i32 (Z.of_N payload); add32; get ks; i32 n; IMemCopy;
    get klast; IEqz I32; IIf None [get kc; set khead] [get klast; get kc; st32 0];
    get kc; set klast].
@@ -186,7 +186,15 @@ Definition sort_fn (te : gty) : func :=
     let (cmp, c) := cmp_code te x y c in
     let min a b := [a; b; a; b; IRel I32 RLtU; ISelect] in
     let ix A i := [get A; get i; i32 4; mul32; add32; ld32 0] in
-    (count_cells 0 q n ++
+    (* already strictly sorted: the list itself ([sort_dedup] keeps it) *)
+    ([get 0; set q;
+      IBlock None [
+        get q; IEqz I32; IIf None [get 0; IReturn] [];
+        ILoop None (
+          [get q; ld32 0; set T; get T; IEqz I32; IIf None [get 0; IReturn] [];
+           get q; i32 (Z.of_N payload); add32; set x; get T; i32 (Z.of_N payload); add32; set y] ++
+          cmp ++ [i32 0; IRel I32 RGeS; IBrIf 1; get T; set q; IBr 0])]] ++
+     count_cells 0 q n ++
      [get n; i32 4; mul32; ICall 0; set A; get n; i32 4; mul32; ICall 0; set B;
       get 0; set q; i32 0; set i;
       IBlock None [ILoop None [get q; IEqz I32; IBrIf 1;
@@ -220,7 +228,7 @@ Definition sort_fn (te : gty) : func :=
          get i; get n; i32 1; sub32; IRel I32 REq;
          IIf (Some I32) [i32 1] (ix A i ++ [set x; get A; get i; i32 1; add32; i32 4; mul32; add32; ld32 0; set y] ++
                                  cmp ++ [i32 0; IRel I32 RNe]);
-         IIf None ([i32 (8 + sz te); ICall 0; set kc; get kc; get acc; st32 0;
+         IIf None (alloc_into (Z.to_N (8 + sz te)) kc ++ [get kc; get acc; st32 0;
                     get kc; i32 (Z.of_N payload); add32] ++ ix A i ++ [i32 (sz te); IMemCopy; get kc; set acc]) [];
          IBr 0])];
       get acc], c)).
@@ -275,10 +283,10 @@ Definition tolist_fn (te : gty) : func :=
     let (acc, c) := fresh_vt I32 c in
     let (kc, c) := fresh_vt I32 c in
     ([get 1; set i; i32 0; set acc;
-      IBlock None [ILoop None [get i; IEqz I32; IBrIf 1; get i; i32 1; sub32; set i;
-        i32 (8 + sz te); ICall 0; set kc; get kc; get acc; st32 0;
+      IBlock None [ILoop None ([get i; IEqz I32; IBrIf 1; get i; i32 1; sub32; set i] ++
+        alloc_into (Z.to_N (8 + sz te)) kc ++ [get kc; get acc; st32 0;
         get kc; i32 (Z.of_N payload); add32; get 0; get i; i32 (sz te); mul32; add32; i32 (sz te); IMemCopy;
-        get kc; set acc; IBr 0]];
+        get kc; set acc; IBr 0])];
       get acc], c)).
 
 (** Element [i] of an array (a trap out of bounds). *)
