@@ -56,6 +56,8 @@
 // server: the page then cannot send what it shows anywhere else.
 (function () {
   "use strict";
+  // attributes the browser reads by presence: a "false" value removes them
+  const BOOL_ATTRS = new Set(["disabled", "open", "autofocus", "required", "multiple", "readonly", "hidden", "autoplay", "controls", "loop", "muted", "novalidate", "default"]);
   const ROOT = "root";
   const BLOCKED = new Set(["script", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
   // An iframe shows a web page (http or https only, never srcdoc), always
@@ -147,6 +149,9 @@
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
         else if (n === "checked" && "checked" in el) el.checked = v !== "false";
+        else if (n === "selected" && "selected" in el) el.selected = v !== "false";
+        // the other boolean attributes: present when true, absent when "false"
+        else if (BOOL_ATTRS.has(n)) { if (v === "false") el.removeAttribute(n); else if (el.getAttribute(n) !== v) el.setAttribute(n, v); }
         else if (el.getAttribute(n) !== v) el.setAttribute(n, v);
       }
       if (w.text !== null) {

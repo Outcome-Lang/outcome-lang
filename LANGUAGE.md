@@ -1763,6 +1763,10 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
+An attribute the browser reads by presence (`checked`, `selected`, `disabled`, `open`,
+`autofocus`, `required`, `multiple`, `readonly`, `hidden`, ...) is absent when its value
+is `"false"` and present otherwise, so `selected={pressed(cur, "x")}` marks one option.
+
 Siblings are in the order of the template, and the elements one place in it repeats
 follow their keys; `order={e}` (0 to 999999) orders them otherwise, for example by rank.
 So `{for item(i, t)}<dt #term[i]>...</dt><dd #def[i]>...</dd>{/for}` draws every `dt`,
