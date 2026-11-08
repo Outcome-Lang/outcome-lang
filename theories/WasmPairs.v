@@ -227,7 +227,7 @@ Proof.
       arena (V32 (Z.of_N hp') :: g') m' hp' /\ (hp <= hp')%N /\ same_below hp (mem_bytes m) (mem_bytes m') /\
       rflat (mem_bytes m') hp' (YV (YT [YT kts; vt])) [V32 p; V32 cnt] (GL (sort_dedup pair_cmp l))).
   { intros F HF.
-    exact (sortv_run M (YT [YT kts; vt]) (pcmpb 1 0 2 8 kts vt) pair_cmp Hsz Hszb (pairs_cmp kts vt Hk Hv M Hstr)
+    exact (sortv_run M (YT [YT kts; vt]) (pcmpb 1 0 2 8 kts vt) pair_cmp Hsz Hszb (WasmCopy.msize_YT_mod8 _) (pairs_cmp kts vt Hk Hv M Hstr)
              (pairs_reloc kts vt Hk Hv) good_pair pair_heq pair_hrefl pair_hanti pair_htrans
              (pairs_good kts vt Hk Hv) k locs g' m hp pl l st F H0 Hkk Har Hpl Hc HF). }
   cbn [rev List.app].

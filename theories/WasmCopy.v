@@ -3,7 +3,7 @@
     [copy_words d s k off]: [k] pairs of [i64.load]/[i64.store] at the
     constant offsets [off], [off + 8], ... from the address in local [s]
     to the address in local [d]. On two disjoint regions inside the memory
-    it has the effect of [memory.copy] of [8 k] bytes ([copy_words_run]),
+    it has the effect of [memory.copy] of [8 k] bytes ([cwm_bytes], [cwm_row]),
     without the call into the engine that [memory.copy] costs; rows have a
     constant size, a multiple of 8, so the merge and sort steps copy them
     this way. *)

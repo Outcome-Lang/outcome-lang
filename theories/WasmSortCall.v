@@ -15,7 +15,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV.
+From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV WasmCopy.
 From OC Require GirWasmProof GirProof.
 Import ListNotations.
 
@@ -161,6 +161,7 @@ Section Ph2.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
+  Hypothesis Hm8 : (szN mod 8 = 0)%N.
   Variables (m0 : N -> byte) (hp0 : N) (gs : list val) (pg T : N).
   Hypothesis HT : (T <= pg * page_size)%N.
   Hypothesis HT32 : (T < 2 ^ 32)%N.
@@ -201,34 +202,44 @@ Section Ph2.
       assert (Wdsz : wrap I32 (d + sz) = d + sz) by (apply wrap_small; unfold sz in *; lia).
       assert (Ib1 : in_bounds mk (Z.to_N d) (Z.to_N sz) = true)
         by (apply (inb_pages _ pg); [exact Pg | unfold sz in *; lia]).
-      destruct (in_bounds mk (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) eqn:Ib2.
-      2: { left. unfold SL. cbn [step]. unfold ph2_body. gq. rewrite Ib2. gq. reflexivity. }
-      set (mk1 := mk_mem (copy_bytes (mem_bytes mk) (Z.to_N d) (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) (mem_pages mk)).
-      assert (Sb1 : same_below hp0 m0 (mem_bytes mk1)) by (apply same_below_copy; [exact Sb | lia]).
+      assert (Hm8z : sz mod 8 = 0) by (unfold sz; change 8 with (Z.of_N 8); rewrite <- N2Z.inj_mod, Hm8; reflexivity).
+      assert (Bd : (Z.to_N d + Z.to_N sz <= mem_size mk)%N) by (apply N.leb_le; exact Ib1).
+      assert (Rd : 0 <= d < 2 ^ 32) by (unfold sz in *; lia).
+      assert (Rc : 0 <= Z.of_N c < 2 ^ 32) by lia.
+      destruct (N.leb_spec (c + 8 + Z.to_N sz) (mem_size mk)) as [In | Out].
+      2: { left. unfold SL. cbn [step]. unfold ph2_body. gq. rewrite seq_app.
+           rewrite (copy_row_w_trap M _ 5 14 sz 8 _ gs mk [] d (Z.of_N c)) by (first [reflexivity | exact Hm8z | lia]).
+           reflexivity. }
+      remember (cwm mk (Z.to_N d) (c + 8) (Z.to_nat (sz / 8)) 0) as mk1 eqn:Hmk1.
+      assert (L1 : forall x, (x < Z.to_N d)%N -> mem_bytes mk1 x = mem_bytes mk x) by (intros x Hx; subst mk1; apply cwm_lo; lia).
+      assert (Sb1 : same_below hp0 m0 (mem_bytes mk1)) by (intros x Hx; rewrite L1 by lia; apply Sb; exact Hx).
+      assert (Pg1 : mem_pages mk1 = pg) by (subst mk1; rewrite cwm_pages; exact Pg).
       assert (Ib3 : in_bounds mk1 c (N.of_nat 4) = true)
-        by (apply (inb_pages _ pg); [exact Pg | cbn [N.of_nat Pos.of_succ_nat]; lia]).
-      assert (WL : wrap I32 (le_Z (read_bytes (copy_bytes (mem_bytes mk) (Z.to_N d) (Z.to_N (Z.of_N c + 8)) (Z.to_N sz)) c 4)) = Z.of_N (ldN m0 c)).
+        by (apply (inb_pages _ pg); [exact Pg1 | cbn [N.of_nat Pos.of_succ_nat]; lia]).
+      assert (WL' : wrap I32 (le_Z (read_bytes (mem_bytes mk1) c 4)) = Z.of_N (ldN m0 c)).
       { rewrite wrap_le4. unfold ldN. change (le_Z (read_bytes ?f c 4)) with (GirWasm.ld f c 4).
         rewrite (GirWasmProof.ld_ext _ m0); [rewrite Z2N.id by apply ld_nonneg; reflexivity |].
         intros i Hi. apply Sb1. cbn [N.of_nat Pos.of_succ_nat] in Hi. lia. }
-      assert (WL' : wrap I32 (le_Z (read_bytes (mem_bytes mk1) c 4)) = Z.of_N (ldN m0 c)) by exact WL.
       assert (A : seq (step M (exec (S F0) M)) (ph2_body sz)
                     (mk_state (SL pa p pb n X d ea eb kt r tot Y eX sg (Z.of_N c) u) gs mk) [] =
                   OBranch 0 (mk_state (SL pa p pb n X (d + sz) ea eb kt r tot Y eX sg (Z.of_N (ldN m0 c)) u) gs mk1) []).
-      { unfold SL, ph2_body. gq. fold mk1. gq. reflexivity. }
+      { unfold SL, ph2_body. gq. rewrite seq_app.
+        rewrite (copy_row_w_eq M _ 5 14 sz 8 _ gs mk [] d (Z.of_N c)) by (first [reflexivity | exact Hm8z | lia]).
+        rewrite N2Z.id, <- Hmk1. gq. reflexivity. }
       cbn [step]. rewrite A. rewrite exec_S. cbn [seq].
       assert (Gy : good te m0 hp0 (mem_bytes mk1) (Z.to_N d) y).
-      { exists (c + payload)%N. split; [exact Hy |]. intros j Hj Hh. unfold mk1. cbn [mem_bytes].
-        rewrite copy_bytes_in by (unfold sz; lia). rewrite Sb by (unfold payload in *; lia).
-        f_equal. unfold payload. lia. }
+      { exists (c + payload)%N. split; [exact Hy |]. intros j Hj Hh. subst mk1.
+        replace (Z.to_N d + j)%N with (Z.to_N d + 0 + j)%N by lia.
+        rewrite cwm_in; [| rewrite row_words by (first [exact Hm8z | unfold sz; lia]); unfold sz; lia | unfold payload in Hh; lia].
+        rewrite Sb by (unfold payload in *; lia). f_equal. unfold payload. lia. }
       assert (He1 : elems (good te m0 hp0 (mem_bytes mk1)) szN (Z.to_N X) (pre ++ [y])).
       { apply elems_snoc.
-        - apply (elems_good_frame te m0 hp0 (mem_bytes mk)); [exact He |]. intros x Hx. unfold mk1. cbn [mem_bytes].
-          apply copy_bytes_below. rewrite Ed. unfold sz in *. lia.
+        - apply (elems_good_frame te m0 hp0 (mem_bytes mk)); [exact He |]. intros x Hx.
+          apply L1. rewrite Ed. unfold sz in *. lia.
         - replace (Z.to_N X + N.of_nat (List.length pre) * szN)%N with (Z.to_N d) by (rewrite Ed; unfold sz in *; lia).
           exact Gy. }
       destruct (IH F0 mk1 (pre ++ [y]) X (ldN m0 c) (d + sz) pa p pb n ea eb kt r tot Y eX sg u Hc He1 Sb1
-                  Pg HX ltac:(rewrite length_app, Ed, Nat2Z.inj_add; cbn [List.length Z.of_nat Pos.of_succ_nat]; ring)
+                  Pg1 HX ltac:(rewrite length_app, Ed, Nat2Z.inj_add; cbn [List.length Z.of_nat Pos.of_succ_nat]; ring)
                   ltac:(rewrite <- app_assoc; cbn [List.app]; rewrite length_app; cbn [List.length];
                         eapply Z.le_trans; [| exact HXT]; apply Z.eq_le_incl; repeat f_equal; lia) ltac:(lia))
         as [E2 | [mk' [d' [E2 [Ed' [He' [Sb' Pg']]]]]]].
@@ -285,6 +296,7 @@ Section Call.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
+  Hypothesis Hm8 : (szN mod 8 = 0)%N.
   Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
@@ -372,7 +384,7 @@ Section Call.
     assert (HT : (T <= mem_pages m' * page_size)%N) by exact Hle'.
     assert (HnT : Z.of_N hp + Z.of_nat (List.length l) * sz <= Z.of_N T)
       by (unfold T, t; rewrite <- Hn1'; destruct ub1; unfold sz in *; nia).
-    destruct (ph2_loop M te Hsz Hszb (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
+    destruct (ph2_loop M te Hsz Hszb Hm8 (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
                 l F m' [] (Z.of_N hp) c0 (Z.of_N hp) pa1 (Z.of_N c0) pb1 n1 0 0 kt1 0 t 0 0 prev1
                 (if ub1 then 1 else 0) Hc I Sb' eq_refl ltac:(lia) ltac:(cbn [List.length Z.of_nat]; lia)
                 ltac:(cbn [List.app]; exact HnT) ltac:(lia))
@@ -391,7 +403,7 @@ Section Call.
       pose proof (big_gt T H32') as BT.
       assert (HYT : d2 + Z.of_nat (List.length l) * sz <= Z.of_N T)
         by (rewrite Ed2; unfold T, t; rewrite <- Hn1'; unfold sz in *; lia).
-      destruct (outer_loop M te cmpi cmp Hsz Hszb Hcmp Hreloc (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
+      destruct (outer_loop M te cmpi cmp Hsz Hszb Hm8 Hcmp Hreloc (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)
                   P Heq Hanti Htrans (S (List.length l)) l F mk2 (Z.of_N hp) d2 (List.length l) pa1 (Z.of_N c0) pb1 n1 d2
                   0 0 kt1 0 t prev1 0 1 d2 ltac:(lia) Hne Pl He2 Sb2 Pg2 ltac:(lia) ltac:(lia) Ed2 HYT Ed2 ltac:(lia))
         as [mk3 [R [pa' [p' [pb' [d' [ea' [eb' [kt' [r' [eX' [E3 [RY [SR [PR [IR [LR [Sb3 Pg3]]]]]]]]]]]]]]]]]].
@@ -488,7 +500,7 @@ Proof.
       arena (V32 (Z.of_N hp') :: g') m' hp' /\ (hp <= hp')%N /\ same_below hp (mem_bytes m) (mem_bytes m') /\
       rflat (mem_bytes m') hp' (YV (YT ts)) [V32 p; V32 cnt] (GL (sort_dedup row_cmp l))).
   { intros F HF.
-    exact (sortv_run M (YT ts) (cmpb 1 0 2 8 ts) row_cmp Hsz Hszb (rows_cmp ts Hts M Hstr) (rows_reloc ts Hts)
+    exact (sortv_run M (YT ts) (cmpb 1 0 2 8 ts) row_cmp Hsz Hszb (msize_YT_mod8 ts) (rows_cmp ts Hts M Hstr) (rows_reloc ts Hts)
              good_row GirProof.row_cmp_heq GirProof.row_cmp_hrefl GirProof.row_cmp_hanti GirProof.row_cmp_htrans
              (rows_good ts Hts) k locs g' m hp pl l st F H0 Hk Har Hpl Hc HF). }
   cbn [rev List.app].

@@ -1904,9 +1904,9 @@ argument types):
 | `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
 | `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
-| `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied with `memory.copy`, the rest of an input in one copy; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
-| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); still `memory.copy` per row and the per-cell count check (drops when the list length bound lands) |
-| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts` and `vt`, `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping (key hash, per-key values, sort the distinct keys and each key's values) is not done: its core is reserved as `theories/WasmGroup.v`, section `GroupCore` (hash of a key row, linear probing, used-slot list, keys sorted), meant to be instantiated by the fusion piece's `PGroupFold` too |
+| `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied by `copy_row_w` (i64 load/store pairs, since the sixth holder), the rest of an input in one `memory.copy`; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
+| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); rows copied by `copy_row_w` in the copy pass and the merge steps (sixth holder); the per-cell count check stays until the list length bound lands |
+| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts` and `vt`, `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |
 | others (`PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
@@ -1982,6 +1982,68 @@ Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
   stated on its body (`change (Z.of_N (msize te)) with sz in H`);
   `comparison` destructs as Eq, Lt, Gt; keep `left`/`right` until the
   inductive hypothesis has said trap or not; never name a variable `S`.
+
+Primitives piece, 2026-11-08 (branch wasm-prims, sixth holder):
+- Rows are copied by `WasmCopy.copy_row_w sz d s ds` (`sz / 8` pairs of
+  `i64.load`/`i64.store` at constant offsets, the source `ds` bytes further
+  than the destination) instead of `memory.copy` (a call into the engine
+  in wasmtime) in `WasmMergeV.mv_body`, `WasmSortV.mvg` (both through
+  `copy_row`) and `WasmSortV.ph2_body` (the cell's element at +8). The
+  bulk copies (the rest of an input, Y back to X) stay `memory.copy`.
+  - `WasmCopy.cwm m Da Sa k off` is the memory after the copy, as a
+    function, so the run rewrites (`copy_words_eq`, `copy_row_w_eq`)
+    instead of producing an existential; `cwm_row` (disjoint regions:
+    pointwise `copy_bytes`), `cwm_lo` (bytes below the destination keep),
+    `cwm_in` (a destination byte whose source byte is below the
+    destination is that byte: the cell element's padding may reach past
+    the arena top, so the sort's copy pass uses this, not disjointness),
+    `copy_row_w_trap` (a source word outside the memory traps), and
+    `msize_YT_mod8` (`msize (YT ts)` is a multiple of 8).
+  - The invariants are pointwise in the memory, so the merge steps use
+    `pre_snoc_w`/`push_row_w` (the `copy_bytes` lemmas for any memory equal
+    to that copy pointwise). The generic sort sections (`MergeG`, `SortG`,
+    `Ph2`, `Call`) take `Hm8 : msize te mod 8 = 0` after `Hszb`;
+    `sortv_run`'s callers pass `msize_YT_mod8`.
+  - Pitfall: `cbn` leaves `with_locals` folded, so the rewrite of the copy
+    needs `unfold with_locals` first (`cpy`/`cpyg` tactics).
+- GroupCore (`theories/WasmGroup.v`, section `GroupCore`), the value-level
+  core that the hash grouping refines and that the fusion piece's
+  `PGroupFold` can use:
+  - parameters: `P` (the elements), `key : gv -> gv`, `kc` (a strict total
+    order on the keys of `P` elements), `cmp` (a strict total order on
+    `P` elements that refines `kc`: `kc (key a) (key b) = Lt -> cmp a b =
+    Lt`, hypothesis `Hlex`);
+  - `gkeys l = sort_dedup kc (map key l)`: the distinct keys, sorted;
+  - `grp k l = filter (key = k) l`: a key's elements in input order (a
+    right fold over it runs in descending index order, as `PGroupFold`
+    asks);
+  - `gemit l = flat_map (fun k => sort_dedup cmp (grp k l)) (gkeys l)`;
+  - `gemit_ok : Forall P l -> gemit l = sort_dedup cmp l` (by
+    `WasmSortV.sort_dedup_eq`: the emitted list is strictly sorted and has
+    the input's elements). For `PSortPairs`: `key (GT [k; v]) = k`,
+    `kc = row_cmp`, `cmp = pair_cmp`, `P = good_pair`.
+  - Not yet the Wasm side. Plan (for whoever continues): one pass over the
+    cells counts them (`ph1`); one allocation of `cap = 2^ceil(log2 2n)`
+    i32 slots (zeroed: `memory.fill`), an i32 `next` per element, and the
+    key array; per cell, hash the key row's 8-byte words (Fibonacci:
+    `h = (h xor w) * 0x9E3779B97F4A7C15`, slot `h >> (64 - log2 cap)`),
+    probe linearly comparing keys with `WasmRows.cmpb` on the key columns;
+    an empty slot takes the element (its index + 1) and pushes the slot on
+    the used list; a match links the element into that key's chain. The
+    invariant over the slots: each used slot holds the first element of a
+    distinct key, its chain is `grp k l` (reversed while built, so prepend
+    gives input order at the end, or append with a tail pointer), and no
+    key's element sits past an empty slot of its probe sequence (needed
+    only for completeness of the lookup; the proof can avoid it by
+    proving: whatever slot the probe ends on, the key found equals the
+    element's key, and a key is claimed once because the probe from its
+    hash meets its own slot before any empty one). Then sort the used
+    slots' keys with `WasmSortV`'s generic passes (`te` = a key reference,
+    `cmpi` = `cmpb` through the reference), and for each key in order sort
+    its chain's values (`f_sortv` on the value) and emit `(key, value)`
+    rows. The refinement is then `gemit_ok`. The hash itself is never
+    needed in the proof (any slot choice is correct); only termination of
+    the probe (a free slot exists: `cap > n`) is.
 
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`

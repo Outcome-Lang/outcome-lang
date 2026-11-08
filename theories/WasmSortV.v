@@ -23,7 +23,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV.
+From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmCopy.
 From OC Require GirWasmProof.
 Import ListNotations.
 
@@ -332,9 +332,8 @@ Section Code.
      ILocalGet 10; IWrap; ICall 0; ILocalTee 4; ILocalSet 5].
 
   Definition ph2_body : list instr :=
-    [ILocalGet 14; IEqz I32; IBrIf 1;
-     ILocalGet 5; ILocalGet 14; IConst I32 8; IBin I32 BAdd; IConst I32 sz; IMemCopy;
-     ILocalGet 5; IConst I32 sz; IBin I32 BAdd; ILocalSet 5;
+    [ILocalGet 14; IEqz I32; IBrIf 1] ++ copy_row_w sz 5 14 8 ++
+    [ILocalGet 5; IConst I32 sz; IBin I32 BAdd; ILocalSet 5;
      ILocalGet 14; ILoad I32 None 0; ILocalSet 14;
      IBr 0].
 
@@ -477,6 +476,7 @@ Section MergeG.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
+  Hypothesis Hm8 : (szN mod 8 = 0)%N.
   Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
@@ -534,6 +534,42 @@ Section MergeG.
     - apply (good_copy te m0 hp0 (mem_bytes mk) mk' src _ v Gv). intros j Hj. apply copy_bytes_in. exact Hj.
   Qed.
 
+  Lemma push_row_w : forall mk ar br pre pa pb src v (mk'' : N -> byte),
+    0 <= pa -> pa + Z.of_nat (List.length ar) * sz <= out -> elems (good te m0 hp0 (mem_bytes mk)) szN (Z.to_N pa) ar ->
+    0 <= pb -> pb + Z.of_nat (List.length br) * sz <= out -> elems (good te m0 hp0 (mem_bytes mk)) szN (Z.to_N pb) br ->
+    elems (good te m0 hp0 (mem_bytes mk)) szN (Z.to_N out) pre ->
+    good te m0 hp0 (mem_bytes mk) src v ->
+    same_below hp0 m0 (mem_bytes mk) -> same_below (Z.to_N out) mS (mem_bytes mk) ->
+    (forall x, mk'' x = copy_bytes (mem_bytes mk) (Z.to_N out + N.of_nat (List.length pre) * szN) src szN x) ->
+    elems (good te m0 hp0 mk'') szN (Z.to_N pa) ar /\ elems (good te m0 hp0 mk'') szN (Z.to_N pb) br /\
+    elems (good te m0 hp0 mk'') szN (Z.to_N out) (pre ++ [v]) /\
+    same_below hp0 m0 mk'' /\ same_below (Z.to_N out) mS mk''.
+  Proof.
+    intros mk ar br pre pa pb src v mk'' Pa Ea Ra Pb Eb Rb Rp Gv S0 S1 Hx.
+    destruct (push_row mk ar br pre pa pb src v Pa Ea Ra Pb Eb Rb Rp Gv S0 S1) as [A1 [A2 [A3 [A4 A5]]]].
+    split; [apply (elems_good_frame te m0 hp0 _ mk'' _ _ A1); intros x _; apply Hx |].
+    split; [apply (elems_good_frame te m0 hp0 _ mk'' _ _ A2); intros x _; apply Hx |].
+    split; [apply (elems_good_frame te m0 hp0 _ mk'' _ _ A3); intros x _; apply Hx |].
+    split; intros x Hl; rewrite Hx; [apply A4 | apply A5]; exact Hl.
+  Qed.
+
+  Lemma szg_mod8 : sz mod 8 = 0.
+  Proof. unfold sz. change 8 with (Z.of_N 8). rewrite <- N2Z.inj_mod, Hm8. reflexivity. Qed.
+
+  Lemma cwg_eq : forall mk (pre : list gv) src, 0 <= src -> src + sz <= out ->
+    forall x, mem_bytes (cwm mk (Z.to_N out + N.of_nat (List.length pre) * szN) (Z.to_N src) (Z.to_nat (sz / 8)) 0) x =
+              copy_bytes (mem_bytes mk) (Z.to_N out + N.of_nat (List.length pre) * szN) (Z.to_N src) szN x.
+  Proof.
+    intros mk pre src H0 H1 x. rewrite cwm_row; [| unfold sz; lia | exact szg_mod8 | unfold sz in *; right; nia].
+    f_equal; unfold sz; lia.
+  Qed.
+
+  Ltac cpyg srcl dv sv :=
+    rewrite ?seq_app; try unfold with_locals; try unfold with_mem; cbn [s_locals s_globals s_mem];
+    rewrite (copy_row_w_eq M _ 5 srcl sz 0 _ gs _ [] dv sv)
+      by (first [reflexivity | exact szg_mod8 | unfold sz in *; lia | unfold dv, sz in *; nia]);
+    rewrite ?N.add_0_r; gw.
+
   Ltac fin_copy d pre v :=
     replace (out + Z.of_nat (List.length (pre ++ [v])) * sz) with (d + sz)
       by (unfold d; rewrite length_app; cbn [List.length]; lia);
@@ -568,6 +604,10 @@ Section MergeG.
     assert (Ia : in_bounds mk (Z.to_N pa) (Z.to_N sz) = true) by (apply (inb_pages _ pg); [exact Pg | unfold sz; nia]).
     assert (Ib : in_bounds mk (Z.to_N pb) (Z.to_N sz) = true) by (apply (inb_pages _ pg); [exact Pg | unfold sz; nia]).
     assert (Id : in_bounds mk (Z.to_N d) (Z.to_N sz) = true) by (apply (inb_pages _ pg); [exact Pg | unfold sz, d in *; nia]).
+    assert (Bd : (Z.to_N d + Z.to_N sz <= mem_size mk)%N) by (apply N.leb_le; exact Id).
+    assert (Ba : (Z.to_N pa + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ia).
+    assert (Bb : (Z.to_N pb + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ib).
+    assert (Rd : 0 <= d < 2 ^ 32) by (unfold d in *; nia).
     assert (Rx' : rmem (mem_bytes mk) (Z.to_N out) te (Z.to_N pa) x)
       by (apply good_rmem; [exact Sb | exact Rx | lia | unfold sz in *; nia]).
     assert (Ry' : rmem (mem_bytes mk) (Z.to_N out) te (Z.to_N pb) y)
@@ -587,31 +627,32 @@ Section MergeG.
         split; [lia |]. split; [lia |].
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [lia |]. auto.
-      + destruct (push_row mk ar br pre (pa + sz) (pb + sz) (Z.to_N pa) x ltac:(lia) ltac:(lia)
+      + cpyg 0%nat d pa.
+        destruct (push_row_w mk ar br pre (pa + sz) (pb + sz) (Z.to_N pa) x _ ltac:(lia) ltac:(lia)
                     ltac:(replace (Z.to_N (pa + sz)) with (Z.to_N pa + szN)%N by (unfold sz; lia); exact Ra)
                     ltac:(lia) ltac:(lia)
                     ltac:(replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb)
-                    Rp Rx Sb Sf) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
-        eexists (mk_mem _ (mem_pages mk)), ar, br, (pre ++ [x]), (pa + sz), (pb + sz), z, (wrap I64 (cmp_int Eq)).
+                    Rp Rx Sb Sf (cwg_eq mk pre pa ltac:(lia) ltac:(lia))) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
+        eexists _, ar, br, (pre ++ [x]), (pa + sz), (pb + sz), z, (wrap I64 (cmp_int Eq)).
         split; [fin_copy d pre x |].
         split; [| cbn [List.length]; lia].
         split; [lia |]. split; [lia |]. split; [exact Ra2 |].
         split; [lia |]. split; [lia |]. split; [exact Rb2 |].
         split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-        split; [rewrite length_app; cbn [List.length]; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact Pg]].
+        split; [rewrite length_app; cbn [List.length]; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)]].
     - (* less *)
-      gw.
-      destruct (push_row mk ar (y :: br) pre (pa + sz) pb (Z.to_N pa) x ltac:(lia) ltac:(lia)
+      gw. cpyg 0%nat d pa.
+      destruct (push_row_w mk ar (y :: br) pre (pa + sz) pb (Z.to_N pa) x _ ltac:(lia) ltac:(lia)
                   ltac:(replace (Z.to_N (pa + sz)) with (Z.to_N pa + szN)%N by (unfold sz; lia); exact Ra)
                   ltac:(lia) ltac:(cbn [List.length]; lia) ltac:(cbn [elems]; split; [exact Ry | exact Rb])
-                  Rp Rx Sb Sf) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
-      eexists (mk_mem _ (mem_pages mk)), ar, (y :: br), (pre ++ [x]), (pa + sz), pb, z, (wrap I64 (cmp_int Lt)).
+                  Rp Rx Sb Sf (cwg_eq mk pre pa ltac:(lia) ltac:(lia))) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
+      eexists _, ar, (y :: br), (pre ++ [x]), (pa + sz), pb, z, (wrap I64 (cmp_int Lt)).
       split; [fin_copy d pre x |].
       split; [| cbn [List.length]; lia].
       split; [lia |]. split; [lia |]. split; [exact Ra2 |].
       split; [exact Pb |]. split; [cbn [List.length]; lia |]. split; [exact Rb2 |].
       split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-      split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact Pg]].
+      split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)]].
     - (* greater *)
       gw. destruct minus eqn:Em; gw.
       + exists mk, (x :: ar), br, pre, pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
@@ -621,17 +662,18 @@ Section MergeG.
         split; [lia |]. split; [lia |].
         split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
         split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [cbn [List.length] in *; lia |]. auto.
-      + destruct (push_row mk (x :: ar) br pre pa (pb + sz) (Z.to_N pb) y ltac:(lia) ltac:(cbn [List.length]; lia)
+      + cpyg 2%nat d pb.
+        destruct (push_row_w mk (x :: ar) br pre pa (pb + sz) (Z.to_N pb) y _ ltac:(lia) ltac:(cbn [List.length]; lia)
                     ltac:(cbn [elems]; split; [exact Rx | exact Ra]) ltac:(lia) ltac:(lia)
                     ltac:(replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb)
-                    Rp Ry Sb Sf) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
-        eexists (mk_mem _ (mem_pages mk)), (x :: ar), br, (pre ++ [y]), pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
+                    Rp Ry Sb Sf (cwg_eq mk pre pb ltac:(lia) ltac:(lia))) as [Ra2 [Rb2 [Rp2 [Sb2 Sf2]]]].
+        eexists _, (x :: ar), br, (pre ++ [y]), pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
         split; [fin_copy d pre y |].
         split; [| cbn [List.length]; lia].
         split; [exact Pa |]. split; [cbn [List.length]; lia |]. split; [exact Ra2 |].
         split; [lia |]. split; [lia |]. split; [exact Rb2 |].
         split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
-        split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact Pg]].
+        split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | split; [exact Sf2 | exact (eq_trans (cwm_pages _ _ _ _ _) Pg)]].
   Qed.
 
   Lemma exitg_a : forall F mk br pre pa pb kt r, MINV mk [] br pre pa pb ->
@@ -802,6 +844,7 @@ Section SortG.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
+  Hypothesis Hm8 : (szN mod 8 = 0)%N.
   Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
@@ -1188,7 +1231,7 @@ Section SortG.
       change (mergeblk sz cmpi false :: mtail false ++ pass_b2)
         with ((IBlock None [ILoop None (mvg sz cmpi false)] :: mtail false) ++ pass_b2).
       rewrite seq_app.
-      destruct (mergeg M te cmpi cmp Hsz Hszb Hcmp Hreloc m0 hp0 false A B d q1 e1 (V32 p) (V32 n) (V32 X)
+      destruct (mergeg M te cmpi cmp Hsz Hszb Hm8 Hcmp Hreloc m0 hp0 false A B d q1 e1 (V32 p) (V32 n) (V32 X)
                   [V64 tot; V32 Y; V32 eX; V32 sg; V32 c; V32 u] gs pg (mem_bytes mk)
                   ltac:(lia) ltac:(lia) ltac:(subst d; zl) ltac:(rewrite ?ofs_eq, EA, EB; subst d; zl)
                   ltac:(rewrite ?ofs_eq, EA, EB; subst d; zl)
