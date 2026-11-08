@@ -316,6 +316,123 @@ Fixpoint json_fields (fs : list (string * ty)) (kvs : list (string * json)) : op
 Definition json_get (fs : list (string * ty)) (s : string) : option (list value) :=
   match jparse s with Some (JObj kvs) => json_fields fs kvs | _ => None end.
 
+(** ** Reading fields by path
+
+    A declared field names where its value is in the body: a path of object
+    keys and array indices, [choices[0].message.content]. A plain field [f]
+    is the path [[JKey f]]. A key is followed only when the object has it
+    exactly once (as [named] asks of a flat field), an index only when the
+    array is that long.
+
+    What a path finds is read at the field's shape: a scalar of the declared
+    type ([JScalar t], by [jval]: an object or array where a scalar is
+    declared gives nothing, as a wrong type does), or an array ([JList
+    parts]): a list, one element per element of the array, each read by the
+    parts, paths into the element with scalar types. One part gives the
+    element's value itself (the path [[]], or any path into it); several
+    give a right-nested tuple, as [(a, b, c)] is [(a, (b, c))]. Every
+    element must read, or the field gives nothing. *)
+Inductive jstep : Type :=
+| JKey (k : string)
+| JIdx (i : nat)
+| JParse. (* the value is a string holding JSON (a tool call's arguments): parse it and go on *)
+
+Definition jpath := list jstep.
+
+Inductive jshape : Type :=
+| JScalar (t : ty)
+| JList (parts : list (jpath * ty)).
+
+Fixpoint jget (p : jpath) (j : json) : option json :=
+  match p with
+  | [] => Some j
+  | JKey k :: p' =>
+      match j with
+      | JObj kvs => match named k kvs with [(_, j')] => jget p' j' | _ => None end
+      | _ => None
+      end
+  | JIdx i :: p' =>
+      match j with
+      | JArr l => match nth_error l i with Some j' => jget p' j' | None => None end
+      | _ => None
+      end
+  | JParse :: p' =>
+      match j with
+      | JStr s => match jparse s with Some j' => jget p' j' | None => None end
+      | _ => None
+      end
+  end.
+
+(** The type and the value of a tuple of parts: one part is the part itself. *)
+Fixpoint tuple_ty (ts : list ty) : ty :=
+  match ts with [] => TUnit | [t] => t | t :: r => TProd t (tuple_ty r) end.
+
+Fixpoint tuple_val (vs : list value) : value :=
+  match vs with [] => VUnit | [v] => v | v :: r => VPair v (tuple_val r) end.
+
+Definition shape_ty (sh : jshape) : ty :=
+  match sh with JScalar t => t | JList parts => TList (tuple_ty (map snd parts)) end.
+
+(** The parts of one element, each at its path, of its type. *)
+Fixpoint parts_val (parts : list (jpath * ty)) (e : json) : option (list value) :=
+  match parts with
+  | [] => Some []
+  | (p, t) :: r =>
+      match jget p e with
+      | Some j' =>
+          match jval t j', parts_val r e with
+          | Some v, Some vs => Some (v :: vs)
+          | _, _ => None
+          end
+      | None => None
+      end
+  end.
+
+Fixpoint elems_val (parts : list (jpath * ty)) (l : list json) : option (list value) :=
+  match l with
+  | [] => Some []
+  | e :: r =>
+      match parts_val parts e, elems_val parts r with
+      | Some vs, Some ws => Some (tuple_val vs :: ws)
+      | _, _ => None
+      end
+  end.
+
+Fixpoint list_val (vs : list value) : value :=
+  match vs with [] => VNil | v :: r => VCons v (list_val r) end.
+
+Definition shape_val (sh : jshape) (j : json) : option value :=
+  match sh with
+  | JScalar t => jval t j
+  | JList parts =>
+      match j with
+      | JArr l => match elems_val parts l with Some vs => Some (list_val vs) | None => None end
+      | _ => None
+      end
+  end.
+
+Fixpoint json_paths (fs : list (jpath * jshape)) (j : json) : option (list value) :=
+  match fs with
+  | [] => Some []
+  | (p, sh) :: fs' =>
+      match jget p j with
+      | Some j' =>
+          match shape_val sh j', json_paths fs' j with
+          | Some v, Some vs => Some (v :: vs)
+          | _, _ => None
+          end
+      | None => None
+      end
+  end.
+
+(** The body must still be an object; the paths start from it. *)
+Definition json_get_at (fs : list (jpath * jshape)) (s : string) : option (list value) :=
+  match jparse s with Some (JObj kvs) => json_paths fs (JObj kvs) | _ => None end.
+
+Definition flat_field (ft : string * ty) : jpath * jshape := ([JKey (fst ft)], JScalar (snd ft)).
+
+Definition field_ty (f : jpath * jshape) : ty := shape_ty (snd f).
+
 (** ** What the decoder gives *)
 
 Lemma jval_typed : forall t j v, jval t j = Some v -> check_value v t = true.
@@ -338,6 +455,117 @@ Theorem json_get_typed : forall fs s vs, json_get fs s = Some vs -> check_values
 Proof.
   unfold json_get. intros fs s vs H.
   destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. eapply json_fields_typed; eauto.
+Qed.
+
+Lemma parts_val_typed : forall parts e vs, parts_val parts e = Some vs -> check_values vs (map snd parts) = true.
+Proof.
+  induction parts as [| [p t] parts IH]; intros e vs H; simpl in H.
+  - injection H as <-. reflexivity.
+  - destruct (jget p e) as [j'|]; try discriminate.
+    destruct (jval t j') as [v|] eqn:Ev; try discriminate.
+    destruct (parts_val parts e) as [vs'|] eqn:Ef; try discriminate.
+    injection H as <-. simpl. rewrite (jval_typed _ _ _ Ev), (IH _ _ Ef). reflexivity.
+Qed.
+
+Lemma tuple_val_typed : forall vs ts, check_values vs ts = true -> check_value (tuple_val vs) (tuple_ty ts) = true.
+Proof.
+  induction vs as [| v r IH]; intros ts H; destruct ts as [| t ts']; simpl in H; try discriminate.
+  - reflexivity.
+  - apply andb_true_iff in H as [Hv Hr].
+    destruct r as [| v2 r2]; destruct ts' as [| t2 ts2]; simpl in Hr; try discriminate.
+    + exact Hv.
+    + cbn [tuple_val tuple_ty check_value]. rewrite Hv. apply (IH (t2 :: ts2)). exact Hr.
+Qed.
+
+Lemma elems_val_typed : forall parts l vs, elems_val parts l = Some vs ->
+  Forall (fun v => check_value v (tuple_ty (map snd parts)) = true) vs.
+Proof.
+  induction l as [| e r IH]; intros vs H; simpl in H.
+  - injection H as <-. constructor.
+  - destruct (parts_val parts e) as [ps|] eqn:Ep; try discriminate.
+    destruct (elems_val parts r) as [ws|] eqn:Er; try discriminate.
+    injection H as <-. constructor; [| apply IH; reflexivity].
+    apply tuple_val_typed. eapply parts_val_typed. exact Ep.
+Qed.
+
+Lemma list_val_typed : forall t vs, Forall (fun v => check_value v t = true) vs -> check_value (list_val vs) (TList t) = true.
+Proof.
+  intros t vs H. induction H as [| v vs Hv _ IH]; [reflexivity |].
+  cbn [list_val check_value]. rewrite Hv. exact IH.
+Qed.
+
+Lemma shape_val_typed : forall sh j v, shape_val sh j = Some v -> check_value v (shape_ty sh) = true.
+Proof.
+  intros [t | parts] j v H; simpl in H.
+  - eapply jval_typed. exact H.
+  - destruct j as [| | | | l |]; try discriminate.
+    destruct (elems_val parts l) as [vs|] eqn:E; try discriminate.
+    injection H as <-. simpl. apply list_val_typed. eapply elems_val_typed. exact E.
+Qed.
+
+Lemma json_paths_typed : forall fs j vs, json_paths fs j = Some vs -> check_values vs (map field_ty fs) = true.
+Proof.
+  induction fs as [| [p sh] fs IH]; intros j vs H; simpl in H.
+  - injection H as <-. reflexivity.
+  - destruct (jget p j) as [j'|]; try discriminate.
+    destruct (shape_val sh j') as [v|] eqn:Ev; try discriminate.
+    destruct (json_paths fs j) as [vs'|] eqn:Ef; try discriminate.
+    injection H as <-. simpl. unfold field_ty at 1. simpl. rewrite (shape_val_typed _ _ _ Ev), (IH _ _ Ef). reflexivity.
+Qed.
+
+Theorem json_get_at_typed : forall fs s vs, json_get_at fs s = Some vs -> check_values vs (map field_ty fs) = true.
+Proof.
+  unfold json_get_at. intros fs s vs H.
+  destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. eapply json_paths_typed; eauto.
+Qed.
+
+(** What each value is: the body parses to an object, and each field's value
+    is what its path finds in it, read at the declared shape. *)
+Theorem json_get_at_spec : forall fs s vs, json_get_at fs s = Some vs ->
+  exists kvs, jparse s = Some (JObj kvs) /\
+    Forall2 (fun ps v => exists j, jget (fst ps) (JObj kvs) = Some j /\ shape_val (snd ps) j = Some v) fs vs.
+Proof.
+  unfold json_get_at. intros fs s vs H.
+  destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. exists kvs. split; [reflexivity |].
+  revert vs H. induction fs as [| [p sh] fs IH]; intros vs H; simpl in H.
+  - injection H as <-. constructor.
+  - destruct (jget p (JObj kvs)) as [j|] eqn:Eg; try discriminate.
+    destruct (shape_val sh j) as [v|] eqn:Ev; try discriminate.
+    destruct (json_paths fs (JObj kvs)) as [vs'|] eqn:Ef; try discriminate.
+    injection H as <-. constructor; [| apply IH; reflexivity].
+    exists j. simpl. split; [exact Eg | exact Ev].
+Qed.
+
+(** A list field, element by element: the array's elements, each read by the
+    parts into a tuple, in order. *)
+Theorem shape_list_spec : forall parts j v, shape_val (JList parts) j = Some v ->
+  exists l vs, j = JArr l /\ v = list_val vs /\
+    Forall2 (fun e w => exists ps, parts_val parts e = Some ps /\ w = tuple_val ps) l vs.
+Proof.
+  intros parts j v H. simpl in H. destruct j as [| | | | l |]; try discriminate.
+  destruct (elems_val parts l) as [vs|] eqn:E; try discriminate. injection H as <-.
+  exists l, vs. split; [reflexivity | split; [reflexivity |]].
+  revert vs E. induction l as [| e r IH]; intros vs E; simpl in E.
+  - injection E as <-. constructor.
+  - destruct (parts_val parts e) as [ps|] eqn:Ep; try discriminate.
+    destruct (elems_val parts r) as [ws|] eqn:Er; try discriminate.
+    injection E as <-. constructor; [exists ps; split; [exact Ep | reflexivity] | apply IH; reflexivity].
+Qed.
+
+(** Plain fields read by path are the flat decoder: so everything proved of
+    [json_get] (the canonical encoding decodes, [json_get_enc]) holds of
+    [json_get_at] on flat fields. *)
+Lemma json_paths_flat : forall fs kvs, json_paths (map flat_field fs) (JObj kvs) = json_fields fs kvs.
+Proof.
+  induction fs as [| [f t] fs IH]; intros kvs; simpl; [reflexivity |].
+  unfold flat_field at 1. simpl. destruct (named f kvs) as [| [k j] [|]]; try reflexivity.
+  rewrite IH. reflexivity.
+Qed.
+
+Theorem json_get_at_flat : forall fs s, json_get_at (map flat_field fs) s = json_get fs s.
+Proof.
+  unfold json_get_at, json_get. intros fs s.
+  destruct (jparse s) as [[| | | | | kvs]|]; try reflexivity. apply json_paths_flat.
 Qed.
 
 Theorem json_get_spec : forall fs s vs, json_get fs s = Some vs ->

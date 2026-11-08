@@ -1,7 +1,7 @@
 (** * Pure, total, first-order expressions. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia.
-From OC Require Import Types.
+From OC Require Import Types Crypto.
 Import ListNotations.
 
 Inductive unop : Type :=
@@ -13,6 +13,7 @@ Inductive unop : Type :=
 | OChars    (* str -> list str: the string's characters (bytes), each as a string *)
 | OLower    (* str -> str: ASCII letters A-Z to a-z, everything else kept *)
 | OUpper    (* str -> str: ASCII letters a-z to A-Z, everything else kept *)
+| OSha256   (* str -> str: SHA-256 of the bytes, 64 lower-case hex digits (Crypto.v) *)
 | OCharLen  (* str -> int: the characters (code points) of UTF-8 text: bytes that do not continue one *)
 | OFromByte (* int -> str: the one-byte string of a byte 0..255, "" for any other number *)
 | ORev.     (* list t -> list t: the list reversed *)
@@ -627,6 +628,8 @@ Inductive binop : Type :=
 | OAnd | OOr                         (* bool -> bool -> bool *)
 | OConcat                            (* str -> str -> str *)
 | OPrefix                            (* str -> str -> bool: is a a prefix of b *)
+| OHmac                              (* str -> str -> str: HMAC-SHA256 with key a of message b, hex *)
+| OPwHash                            (* str -> str -> str: PBKDF2-HMAC-SHA256 of password a with salt b, hex *)
 | OSlice                             (* str -> (int * int) -> str: s, (i, n): the bytes i .. i+n-1 that s has *)
 | OByte                              (* str -> int -> int: the byte at a position, 0..255, or -1 *)
 | OFind                              (* str -> (str * int) -> int: s, (sub, from): first position >= from of sub, or -1 *)
@@ -673,6 +676,7 @@ Definition unop_ty (o : unop) (t : ty) : option ty :=
   | OChars, TStr => Some (TList TStr)
   | OLower, TStr => Some TStr
   | OUpper, TStr => Some TStr
+  | OSha256, TStr => Some TStr
   | OFromByte, TInt => Some TStr
   | ORev, TList t => Some (TList t)
   | _, _ => None
@@ -691,6 +695,8 @@ Definition binop_ty (o : binop) (a b : ty) : option ty :=
       match a, b with TStr, TStr => Some TStr | _, _ => None end
   | OPrefix =>
       match a, b with TStr, TStr => Some TBool | _, _ => None end
+  | OHmac | OPwHash =>
+      match a, b with TStr, TStr => Some TStr | _, _ => None end
   | OSlice =>
       match a, b with TStr, TProd TInt TInt => Some TStr | _, _ => None end
   | OByte =>
@@ -780,6 +786,7 @@ Definition eval_unop (o : unop) (v : value) : option value :=
   | OChars, VStr s => Some (chars_val (list_ascii_of_string s))
   | OLower, VStr s => Some (VStr (lower s))
   | OUpper, VStr s => Some (VStr (upper s))
+  | OSha256, VStr s => Some (VStr (sha256_hex s))
   | OJoin, v => match strs_of v with Some l => Some (VStr (String.concat "" l)) | None => None end
   | OFromByte, VInt z => Some (VStr (str_of_byte z))
   | ORev, v => rev_val v VNil
@@ -800,6 +807,8 @@ Definition eval_binop (o : binop) (a b : value) : option value :=
   | OOr, VBool x, VBool y => Some (VBool (x || y))
   | OConcat, VStr x, VStr y => Some (VStr (String.append x y))
   | OPrefix, VStr x, VStr y => Some (VBool (String.prefix x y))
+  | OHmac, VStr k, VStr m => Some (VStr (hmac_hex k m))
+  | OPwHash, VStr p, VStr s => Some (VStr (password_hash_hex p s))
   | OSlice, VStr s, VPair (VInt i) (VInt n) => Some (VStr (str_slice s i n))
   | OByte, VStr s, VInt i => Some (VInt (str_byte s i))
   | OFind, VStr s, VPair (VStr sub) (VInt from) => Some (VInt (str_find s sub from))
@@ -953,6 +962,7 @@ Definition unop_b (o : unop) (v : value) (b : nat) : res value :=
   | OLower, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (lower s)) b)
   | OUpper, VStr s => spend (2 * String.length s) b (fun b => ROk (VStr (upper s)) b)
   | OJoin, v => rbind (strs_of_b v b) (fun l b => ROk (VStr (String.concat "" l)) b)
+  | OSha256, _ => opu OSha256 v b
   | OFromByte, _ => opu OFromByte v b
   | ORev, _ => opu ORev v b
   | _, _ => RStuck b
@@ -976,6 +986,8 @@ Definition binop_b (o : binop) (x y : value) (b : nat) : res value :=
   | OConcat, VStr s, VStr t =>
       spend (String.length s + String.length t) b (fun b => ROk (VStr (String.append s t)) b)
   | OPrefix, VStr s, VStr t => spend (String.length s) b (fun b => ROk (VBool (String.prefix s t)) b)
+  | OHmac, _, _ => opb OHmac x y b
+  | OPwHash, _, _ => opb OPwHash x y b
   | OSlice, _, _ => opb OSlice x y b
   | OByte, _, _ => opb OByte x y b
   | OFind, _, _ => opb OFind x y b
@@ -1129,6 +1141,8 @@ Proof.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; [reflexivity |].
     induction (list_ascii_of_string s) as [|c l IH]; [reflexivity |]. simpl. exact IH.
+  - destruct ta; try discriminate. inversion Ht; subst.
+    destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.
     destruct (canon_str v Hv) as [s ->]. eexists; split; reflexivity.
   - destruct ta; try discriminate. inversion Ht; subst.

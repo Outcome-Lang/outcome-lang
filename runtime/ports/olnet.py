@@ -26,6 +26,7 @@ the message.
 """
 
 import json
+import re
 import os
 import sys
 import threading
@@ -141,7 +142,16 @@ def request(name, c, fields, grants=None):
                     text += x
             headers[h] = text
         url, data = c["url"], None
-        if c["method"] in ("GET", "DELETE"):
+        if c.get("blob"):
+            raise RuntimeError("the body of %s is a file of the blobs port, which ol run does not provide (ol build cloudflare does)" % name)
+        template = c.get("body")
+        if template is not None:
+            # a template of the fields: each {{name}} is its value, JSON-encoded
+            by_name = dict(values)
+            data = re.sub(r"\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}", lambda m: json.dumps(by_name[m.group(1)]), template).encode("utf-8")
+            if not any(h.lower() == "content-type" for h in headers):
+                headers["Content-Type"] = "application/json"
+        elif c["method"] in ("GET", "DELETE"):
             query = urllib.parse.urlencode([(f, json.dumps(v) if isinstance(v, bool) else v) for f, v in values])
             if query:
                 url += ("&" if "?" in url else "?") + query

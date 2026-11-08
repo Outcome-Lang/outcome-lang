@@ -39,9 +39,15 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val leb : int -> int -> bool
+
+val ltb : int -> int -> bool
+
 val divmod : int -> int -> int -> int -> int * int
 
 val div : int -> int -> int
+
+val modulo : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
 
@@ -210,6 +216,16 @@ module Pos :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val coq_Nsucc_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_Ndouble : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val iter_op : ('a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int -> 'a1 -> 'a1
 
   val to_nat : Big_int_Z.big_int -> int
@@ -227,7 +243,11 @@ module Coq_Pos :
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : ('a1 -> 'a1) -> 'a1 -> Big_int_Z.big_int -> 'a1
+
   val size : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
@@ -248,6 +268,12 @@ module N :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
     Big_int_Z.big_int * Big_int_Z.big_int
 
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val succ : Big_int_Z.big_int -> Big_int_Z.big_int
 
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
@@ -255,6 +281,8 @@ module N :
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -268,16 +296,24 @@ module N :
 
   val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val to_nat : Big_int_Z.big_int -> int
 
   val of_nat : int -> Big_int_Z.big_int
+
+  val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
  end
 
 val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val seq : int -> int -> int list
+
+val repeat : 'a1 -> int -> 'a1 list
 
 val nth : int -> 'a1 list -> 'a1 -> 'a1
 
@@ -437,6 +473,92 @@ val check_value : value -> ty -> bool
 val check_values : value list -> ty list -> bool
 
 val lookup : (string * 'a1) list -> string -> 'a1 option
+
+val w32 : Big_int_Z.big_int
+
+val mask32 : Big_int_Z.big_int
+
+val add32 : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val rotr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val shr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ch :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val maj :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val bsig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val bsig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val k : Big_int_Z.big_int list
+
+val h0 : Big_int_Z.big_int list
+
+val bytes_of : string -> Big_int_Z.big_int list
+
+val string_of : Big_int_Z.big_int list -> string
+
+val be_bytes : Big_int_Z.big_int -> Big_int_Z.big_int list
+
+val be_word :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int
+
+val words : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val pad : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val blocks : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list list
+
+val sched : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val round :
+  Big_int_Z.big_int list -> (Big_int_Z.big_int * Big_int_Z.big_int) ->
+  Big_int_Z.big_int list
+
+val compress :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val sha256 : string -> string
+
+val xor_bytes :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val hmac_key : string -> Big_int_Z.big_int list
+
+val hmac : string -> string -> string
+
+val pbkdf2 : string -> string -> Big_int_Z.big_int -> string
+
+val hex_digit : Big_int_Z.big_int -> char
+
+val hex : string -> string
+
+val sha256_hex_ref : string -> string
+
+val hmac_hex_ref : string -> string -> string
+
+val pbkdf2_hex_ref : string -> string -> Big_int_Z.big_int -> string
+
+val sha256_hex : string -> string
+
+val hmac_hex : string -> string -> string
+
+val pbkdf2_hex : string -> string -> Big_int_Z.big_int -> string
+
+val pw_iterations : Big_int_Z.big_int
+
+val password_hash_hex : string -> string -> string
 
 type 'x compare0 =
 | LT
@@ -3244,6 +3366,7 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OSha256
 | OCharLen
 | OFromByte
 | ORev
@@ -3376,6 +3499,8 @@ type binop =
 | OOr
 | OConcat
 | OPrefix
+| OHmac
+| OPwHash
 | OSlice
 | OByte
 | OFind
@@ -4628,6 +4753,37 @@ val json_fields :
 
 val json_get : (string * ty) list -> string -> value list option
 
+type jstep =
+| JKey of string
+| JIdx of int
+| JParse
+
+type jpath = jstep list
+
+type jshape =
+| JScalar of ty
+| JList of (jpath * ty) list
+
+val jget : jpath -> json -> json option
+
+val tuple_ty : ty list -> ty
+
+val tuple_val : value list -> value
+
+val shape_ty : jshape -> ty
+
+val parts_val : (jpath * ty) list -> json -> value list option
+
+val elems_val : (jpath * ty) list -> json list -> value list option
+
+val list_val : value list -> value
+
+val shape_val : jshape -> json -> value option
+
+val json_paths : (jpath * jshape) list -> json -> value list option
+
+val json_get_at : (jpath * jshape) list -> string -> value list option
+
 val hexd : int -> char
 
 val esc_char0 : char -> char list
@@ -4698,17 +4854,17 @@ val message_facts :
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (string * ty) list)) list }
+                jsons : (string * (string * (jpath * jshape) list)) list }
 
 val last2 : value list -> ((value list * value) * value) option
 
 val json_facts :
-  (string * (string * (string * ty) list)) list -> string ->
+  (string * (string * (jpath * jshape) list)) list -> string ->
   Big_int_Z.big_int -> value list -> db
 
 val ext_facts :
-  (string * ty list) list -> (string * (string * (string * ty) list)) list ->
-  Big_int_Z.big_int -> string -> db
+  (string * ty list) list -> (string * (string * (jpath * jshape) list)) list
+  -> Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
 

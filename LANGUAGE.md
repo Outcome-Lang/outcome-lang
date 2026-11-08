@@ -715,6 +715,15 @@ Pure and total: every expression terminates.
   These names are built in: a program's function cannot take one. The property checker
   treats them as opaque (it knows `byte` and `find` give integers, and evaluates them on
   constants).
+- Crypto, as lower-case hex: `sha256(s)` (64 digits), `hmac_sha256(key, msg)`
+  (HMAC-SHA256), and `password_hash(password, salt)` (PBKDF2-HMAC-SHA256 with 210000
+  iterations, a 32-byte key: for storing passwords; give each its own salt, such as
+  the id of the tick that sets it). They are defined in `theories/Crypto.v` (FIPS 180-4,
+  RFC 2104, RFC 8018) and computed by digestif. Like any expression they are opaque to the
+  property checker, which only knows that equal inputs give equal outputs. A
+  `password_hash` takes about a third of a second, so hash a password once (when it is
+  set, and when someone logs in), not on every tick; for a session, store
+  `sha256(token)` and compare that.
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
@@ -2201,6 +2210,46 @@ the body parses to, and to decode the canonical encoding of any record.
 documents. A program no longer has to pull fields out of a body with `fold` over
 `chars`.
 
+A field can be read from deeper in the body: `FIELD: TYPE from PATH`, the path a key,
+then `.key` or `[index]` steps (a key that is not a name goes in quotes: `["content-type"]`):
+
+```
+to net ask(id: int, prompt: str)
+  post "https://api.example.com/v1/chat/completions"
+  ...
+  reply json(text: str from choices[0].message.content, tokens: int from usage.total_tokens).
+```
+
+A key is followed only when the object has it exactly once, an index only when the
+array is that long, and the value found must be of the declared type: otherwise there is
+no `ask_data` fact, as for a flat field. A plain field `f` is the path `f`
+(`Json.json_get_at_flat`: read that way, it is the flat decoder). The body itself must
+still be an object.
+
+A step `(json)` parses the string found there as JSON and goes on into it: a tool call's
+arguments come back as a string holding JSON, so
+`events: list<(str, str)> from choices[0].message.tool_calls[0].function.arguments(json).events[] (category, message_id)`
+reads the events the model reported. A string that is not JSON, like any other failure
+on the path, gives no data fact.
+
+An array becomes a list: `FIELD: list<T> from PATH[]`, each element the `T` itself, or
+`from PATH[] (p, q, ...)` with each element a tuple of what the paths `p`, `q`, ... find
+in it, `T` the tuple of their types (as written: `(str, int, bool)` is `(str, (int,
+bool))`, so the parts go along its right spine):
+
+```
+  reply json(
+    findings: list<(str, int, str)> from result.findings[] (category, message_id, rationale),
+    tags: list<str> from labels[]).
+```
+
+Every element must read, at its type, or the field gives nothing (and so no data fact);
+an empty array is the empty list. What a list field is, is proved too
+(`Json.shape_list_spec`: the array's elements in order, each the tuple its parts find),
+and the data fact's columns have their declared types (`json_get_at_typed`,
+`json_get_at_spec`). A program takes the list apart with `fold`, or `x in e` for one
+element per solution.
+
 The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
 except the fields from the contract alone:
 
@@ -2210,8 +2259,36 @@ except the fields from the contract alone:
   port adds it to the request, so the program never sees it.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
-string (GET, DELETE). The port does not follow redirects: a request only ever goes to
-the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
+string (GET, DELETE), unless the contract says what the body is:
+
+- **`body "..."`**: a template, a string constant of the contract; each `{{name}}` in it is
+  that field or fixed field, JSON-encoded. For an API whose body is not a flat object
+  (a chat completion's `messages` and `tools`), the template holds the shape and the
+  fields fill the holes:
+
+  ```
+  to net ask(id: int, text: str)
+    post "https://api.example.com/v1/chat/completions"
+    header "Authorization" = "Bearer " ++ secret KEY
+    body "{\"model\":\"small\",\"messages\":[{\"role\":\"user\",\"content\":{{text}}}]}"
+    ...
+  ```
+
+  A `{{name}}` that is not a field is a compile error. The template is a constant like a
+  header, so the flow proof is unchanged: a request carries its fields, and what the
+  contract says.
+- **`body blob FIELD`**: the body is the file of the blobs port (Cloudflare) whose id the
+  `str` field `FIELD` holds, with its content type; the other fields go in the query
+  string. This is how a program hands a stored file to a processor of its own. `ol run`
+  has no blobs port, so its net port refuses such a request (status 0).
+
+A host `NAME.internal` in a contract's URL is not the network: on Cloudflare it is the
+Worker's binding `NAME` (upper-cased, `-` as `_`), a Durable Object or Container
+namespace, and the request goes to the object named like the program's instance
+(`processor.internal` with `--instances`: one processor per case). The contract is proved
+the same way; what the object does with the request is the object's.
+
+The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
 it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
 secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
 so only send a secret to an endpoint you trust with it.
@@ -2636,45 +2713,130 @@ declaration is allowed: list every partitioned relation in it`, `unknown relatio
 outputs follow from their rules)`, `R has no column l to partition it by`, `R's column
 l is str, but S's is int: a partition column has one type`.
 
-## Integer range joins
+## Hosting on Cloudflare
 
-The default incremental evaluator automatically uses a uniform grid for a
-one- or two-dimensional range join of this form:
-
-```ol
-nearby(q, id) :- search(q, cx, cy, radius), point(id, x, y),
-  x >= cx - radius, x <= cx + radius,
-  y >= cy - radius, y <= cy + radius.
+```
+ol build cloudflare case.ol deploy/ [--cache-gets] [--instances]
+cd deploy && npx wrangler deploy
 ```
 
-The lower and upper guards for each column must be adjacent, immediately
-after the scanned atom. Either guard order works, and `<`/`>` work as well
-as `<=`/`>=`. The coordinate must be newly bound by that atom. Bounds may be
-constants or arithmetic on variables already bound before the atom. Up to
-two consecutive pairs are indexed; any further guards are still evaluated.
-For a circular neighborhood, add the squared-distance guard shown in
-[`examples/range/nearby.ol`](examples/range/nearby.ol).
+`ol build cloudflare` checks and proves the program (and its client) as `ol check`
+does, then writes it as a Cloudflare Worker with Durable Objects:
 
-Cells are 32 integer units wide on each axis, with floor division for
-negative coordinates. Queries fetch intersecting cells and then check the
-original guards, so cell boundaries do not change the answer. Coordinates
-and bound arithmetic remain arbitrary-precision integers. A box needing
-more than 4,096 cells falls back to a scan before enumerating those cells.
+| file | what it is |
+|---|---|
+| `worker.js` | the Worker and the Durable Object `OLProgram` (`runtime/cloudflare/worker.js`) |
+| `olserve.js` | the verified core as a server: the same extracted tick as `ol run` (incremental, on a carried state), compiled by js_of_ocaml (`runtime/web/olserve.ml`) |
+| `ol-files.js` | the compiled, proved server program, and the static files `ol run` serves (`ol.js`, `ol-dom.js`, `/client.olc`, widgets) |
+| `wrangler.toml` | written only when there is none: the Durable Object, its SQLite storage, the cron trigger, the R2 bucket of the blobs port. Yours to change; `ol build` never rewrites it |
 
-The grid is built once per resolved rule evaluation and reused across its
-outer rows. It is rebuilt on the next evaluation, so moves and deletions
-cannot leave stale entries. This optimization runs on the carried relation-id
-path after the initial cold tick. First-key lookups, recursive saturation,
-`OL_IVM=1`, generated native code, partition-local evaluation, and sandboxed
-evaluation retain their existing access paths. There is no new declaration
-or runtime flag.
+A Durable Object is the server. It runs every tick, one at a time, as `ol run --workers 1`
+does: HTTP requests and WebSocket messages go to it, and it keeps the connections. The
+state lives in its SQLite storage, one row per fact. Each tick's change is written in one
+transaction before any reply, message or request leaves, and a tick that fails changes
+nothing. When it starts, the object checks the stored state against the program's
+properties and keys, as `ol run` checks its database, then runs `boot(rid)`. If a new
+version of the program declares a state relation differently, that relation's stored
+facts are dropped.
 
-The bucket implementation and planner transformation are proved in
-`theories/Grid.v` and `theories/GridPlan.v`. `grid_rexec_eq` establishes
-exact list equality with the ordinary evaluator, preserving order and
-duplicates as well as membership. `IdMap.plan_out_i_ag` carries this through
-the existing tick proof. `runtime/test/grid_agrees.ml` checks extraction,
-planner selection, changing state, and sparse-query candidate reduction.
+**Instances** (`--instances`): one object per instance of the program, each with its own
+state, at `/i/NAME/...` (a name of up to 64 letters, digits, `_`, `.` and `-`). The program
+sees the path after the prefix, and the header `x-ol-instance: NAME`; a page's links
+stay inside the instance when they are relative paths. A case-management tool keeps one
+instance per case (`examples/casefile/casefile.ol`). Without the flag, one object
+(`main`) serves everything.
+
+**Who is asking**: put a Cloudflare Access application in front of the Worker and set
+`ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.toml`'s `[vars]`. The Worker then
+checks every request's assertion (its RS256 signature against the team's published keys,
+audience, issuer and expiry) and gives the program the signed-in account's email as the
+header `x-ol-user`; a request without a valid assertion is refused (403), and an
+`x-ol-user` a client sends itself is dropped. So `header(rid, "x-ol-user", u)` is the
+viewer, and a property such as `always blob_send(rid, id) => viewer(rid, _) && file(id,
+...)` is about real identities. Without the two variables (`wrangler dev`), requests are
+anonymous, or `OL_DEV_USER` in `.dev.vars` names a user for local development; never set
+it on a deployed Worker. `node runtime/cloudflare/access_test.mjs deploy/` runs a built
+Worker's handler on signed, expired, forged and unsigned assertions. A WebSocket's user
+reaches the program through the access port (below).
+
+The rest of the platform maps onto Cloudflare like this:
+
+- **Static files**: the Worker serves them itself, with ETags (a browser that has them gets
+  a 304), and Cloudflare compresses them.
+- **`clock(rid)`**: a cron trigger, once a minute, to every object (with instances, an index
+  object remembers which exist). So `eventually ... by D on clock` is met within a minute
+  of `D`, not within a second.
+- **`to net`**: `fetch()`, built from the contract alone like the net port: no redirects,
+  the 1 MiB cap, secrets taken out of replies. A secret comes from the Worker's secrets
+  (`wrangler secret put NAME`), and `ol build` lists the ones the program needs. A reply's
+  JSON data (`reply json(...)`) is decoded by the verified decoder, as under `ol run`.
+- **`password_hash`**: the runtime's `node:crypto` PBKDF2 (the `nodejs_compat` flag), about
+  100 ms where digestif's OCaml compiled to JavaScript takes seconds. Its results are
+  the same bytes.
+- **Ports**: a Worker runs no processes, so a program's ports must be the platform's own,
+  which the Durable Object implements: `extern blobs = "%blobs".` and `extern access =
+  "%access".` (any names; the command says which). Another command is refused. `ol run`
+  does not provide these two yet, and says so.
+
+### Files: the blobs port
+
+A state holds facts, not files. A program that keeps uploads (evidence, images,
+recordings) declares the blobs port, and the Worker keeps the bytes in a private R2
+bucket (`BLOBS` in `wrangler.toml`; create it with `wrangler r2 bucket create NAME`),
+one key per file, under the instance's name:
+
+```
+extern blobs = "%blobs".
+input  blob_stored(rid: int, id: str, user: str, name: str, ctype: str, bytes: int, sha256: str) from blobs
+output blob_send(rid: int, id: str) to blobs
+output blob_delete(rid: int, id: str) to blobs
+```
+
+- A browser (or a tool) uploads with `PUT /__blob?name=FILENAME` (the file as the body,
+  its `Content-Type` kept). The Worker stores it under a fresh random id, so no upload
+  ever overwrites another, hashes it on the way, and then runs a tick with
+  `blob_stored(rid, id, user, name, ctype, bytes, sha256)`, `user` the uploader's
+  `x-ol-user`. The program's rules decide what the file is (record it, or not). The
+  reply is JSON: `{"id", "name", "bytes", "sha256"}`; if the tick fails, the file is
+  removed and the reply is a 500 that says why.
+- A request's tick that emits `blob_send(rid, id)` is answered with that file as the
+  body: the program's `response(rid, 200, ctype, "")` gives the status and type (an
+  empty type takes the file's own), and its `response_header` facts come too. So who
+  may download what is a rule, and a property of `blob_send` proves it.
+- `blob_delete(rid, id)` removes a file. A program that declares no `blob_delete` can
+  remove nothing: `examples/casefile/casefile.ol` keeps originals that way.
+
+The Worker is trusted for this: that it stores what it was sent under the id it reports,
+reports the right hash, and serves the file `blob_send` names. The proofs cover the
+program's part: when a file is recorded, who gets one, and that nothing else leaves
+through the net port (a `to net` contract cannot carry a file; files go only to browsers,
+through `blob_send`).
+
+### Connections: the access port
+
+```
+extern access = "%access".
+input  ws_user(rid: int, conn: int, user: str) from access
+```
+
+Right after a WebSocket opens (`ws_open(rid, conn)`), a tick of its own brings
+`ws_user(rid, conn, user)`: the `x-ol-user` of the request that opened it (`""` when
+anonymous). A program keeps `state who(conn, user)` from it and scopes what it shares
+by that.
+
+**`--cache-gets`**: the Durable Object remembers the reply to a GET that changed nothing,
+sent nothing and made no request, until the next tick that changes the state. Each such
+reply carries an ETag (this build of the program and the state's version) with
+`Cache-Control: no-cache`, so a browser asks again every time and gets a 304 until the
+state changes. Only use the flag when a GET's reply depends on nothing but the request
+and the state. A rule that compares `rid` with a time (say, a page that shows posts once
+their date has passed) would give a stale page. Publishing from a `clock` tick, which
+changes the state, is fine.
+
+WebAssembly would not make things more compatible: the core compiled by js_of_ocaml
+runs on any Workers runtime, and starts in about 0.1 s (decoding a large program is most
+of that). wasm_of_ocaml would make long ticks faster, at the cost of a bigger upload and
+a slower start.
 
 ## What is trusted
 
@@ -2694,7 +2856,7 @@ planner selection, changing state, and sparse-query candidate reduction.
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
-| JSON reply decoder (`json_get`, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields, decodes every canonical encoding); `json_agrees.ml` compares it with Python's `json` on 20k random documents |
+| JSON reply decoder (`json_get`, and `json_get_at` for fields read by path, scalars and lists of tuples, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields or what their paths find, each list the array's elements in order, decodes every canonical encoding; plain paths are the flat decoder); `json_agrees.ml` compares both with Python's `json` on 20k random documents per shape (flat, nested, lists) |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
@@ -2703,6 +2865,7 @@ planner selection, changing state, and sparse-query candidate reduction.
 | the browser inputs' keys (one click, submission, clock reading per tick; one value per URL parameter and stored key) | trusted, by construction of `ol.js` and `ol-dom.js` |
 | `str_cmp` as OCaml's native string comparison | trusted; tested against the proved definition (`runtime/test/str_cmp_agrees.ml`) |
 | `ceq` (character equality) as `Char.equal` | trusted; checked on all 65536 pairs (`ceq_agrees.ml`) |
+| `sha256`, `hmac_sha256`, `password_hash` as digestif (its C implementation in `ol`, its OCaml one in `ol.js`), with PBKDF2 as the RFC's loop over its HMAC | trusted; both implementations checked against the definitions in `Crypto.v`, extracted as they are, on 640 random inputs, and against the FIPS 180-4, RFC 4231 and RFC 7914 vectors (`crypto_agrees.ml`) |
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
 | the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
@@ -2722,6 +2885,10 @@ planner selection, changing state, and sparse-query candidate reduction.
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
+| `olserve.js` (the core as a server on Cloudflare, `runtime/web/olserve.ml`) | the same proved code, compiled by js_of_ocaml: the incremental tick on a carried state (`gst_tick`), the outcome checks (`key_step`, `answers_rows`), the inputs of each event (`inputs_of`, with JSON replies), the shared relations' messages (`share_step`, `snap_step`); trusted, small: wiring them as `runtime/src/server.ml` does, and the reply rules (`Server.respond`, copied) |
+| the Durable Object (`runtime/cloudflare/worker.js`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`), one object per instance (`--instances`), the blobs port (R2: a fresh id per upload, the hash it reports, serving the file `blob_send` names) and the access port | trusted, about 450 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
+| the Worker's check of Cloudflare Access assertions (RS256 against the team's published keys, audience, issuer, expiry) and the header `x-ol-user` it sets from it, never from a client | trusted; `runtime/cloudflare/access_test.mjs` runs a built Worker's handler on signed, expired, forged and unsigned assertions |
+| `password_hash` through `node:crypto`'s PBKDF2 on Cloudflare | trusted, like digestif; the same function, which the test vectors pin down |
 | with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
 | each connection's share of a tick's changes, computed once for all connections (`Share.share_all`: each scoped relation diffed once with `rel_prep`, each connection's scope found once per scope relation with `conn_scope`, the diff routed with `conn_sync`, falling back to the definition on states `sorted_b` rejects, skipping a relation whose diff is empty while its scope relation is unchanged): the same messages, in the same order, as each connection's `sync_texts` of the open relations and of its `scoped` views, for all states | proved in Rocq (`Share.share_all_correct`, built on `Replica.conn_sync_correct`), extracted to OCaml |
 | interning the shared relations' names and pairing `share_all`'s results with the connection numbers (`Server.share_texts`) | trusted, small; `runtime/test/share_agrees.ml` also checks the whole against the definition on 20k random ticks |
