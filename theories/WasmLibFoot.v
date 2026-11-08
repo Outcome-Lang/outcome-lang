@@ -12,7 +12,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge.
 From OC Require Import GirWasmFoot GirWasmFootCons GirWasmLibFoot WasmLib.
-From OC Require Import WasmEscape WasmJoin WasmStrInst WasmSortCall.
+From OC Require Import WasmEscape WasmJoin WasmStrInst WasmSortCall WasmParse WasmCharLen.
 From OC Require Import GirFacts WasmMerge WasmMergeV WasmSortV WasmPairs WasmRowOrigin WasmMergeOrigin WasmRowFoot.
 Import WasmRows.
 Import ListNotations.
@@ -20,6 +20,22 @@ Import ListNotations.
 Local Open Scope Z_scope.
 
 (** ** The proved instances *)
+
+Theorem parse_instF : forall L,
+  inst_okF GirWasm.alloc L (PUn OParseInt) [YS] YI f_parse_int.
+Proof. intros L. apply inst_okF_scalar. reflexivity. Qed.
+
+Theorem prefix_instF : forall L,
+  inst_okF GirWasm.alloc L (PBin OPrefix) [YS; YS] YB f_prefix.
+Proof. intros L. apply inst_okF_scalar. reflexivity. Qed.
+
+Theorem charlen_instF : forall L,
+  inst_okF GirWasm.alloc L (PUn OCharLen) [YS] YI f_charlen.
+Proof. intros L. apply inst_okF_scalar. reflexivity. Qed.
+
+Print Assumptions parse_instF.
+Print Assumptions prefix_instF.
+Print Assumptions charlen_instF.
 
 Theorem concat_instF : forall L, inst_okF GirWasm.alloc L (PBin OConcat) [YS; YS] YS (f_concat 0).
 Proof.

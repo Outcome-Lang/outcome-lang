@@ -9700,6 +9700,18 @@ val j_rest : int -> instr list
 
 val f_join : int -> func
 
+val pi_body : instr list
+
+val piblk : instr
+
+val pi_sign : instr list
+
+val f_parse_int : func
+
+val cl_body : instr list
+
+val f_charlen : func
+
 val f_rowcmp_g : gty list -> func
 
 val f_roweq_g : gty list -> func
@@ -9707,6 +9719,10 @@ val f_roweq_g : gty list -> func
 val streq_pre : instr list
 
 val f_streq : func
+
+val prefix_pre : instr list
+
+val f_prefix : func
 
 val f_len : func
 

@@ -47,22 +47,24 @@ and can be deleted or reused.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
-  `GirWasmBench.v` still serves: OEscape, OJoin, PGet, PToList, PArr on YL,
+  `GirWasmBench.v` still serves: PGet, PToList, PArr on YL,
   PCmp, PTabEq, YL-argument merge/minus, PInsRows, PAppend, PGroupFold, and
-  the corpus's nine (OParseInt, OCharLen, ORev, OPrefix, OByte, OSlice,
-  OFind, ORepeat, OSplit). `WasmGroup.GroupCore` value level proved; the Wasm hash grouping
+  the remaining corpus primitives (ORev, OByte, OSlice, OFind, ORepeat,
+  OSplit). `WasmGroup.GroupCore` value level proved; the Wasm hash grouping
   `WasmGroupV.f_groupv` is written, extracted and tested (OL_WASM_GROUP=1,
   measurement only, unproved) but measured only ~4% faster than the proved
   plain sort on report, so its proof is low priority. OEscape and OJoin are
   proved and default; PSortPairs covers pair-valued collects (`flat_val`),
-  so report's collects run the proved sort. OParseInt is half done in
-  `theories/WasmParse.v.wip` (outside _CoqProject).
+  so report's collects run the proved sort. OParseInt, OPrefix and OCharLen
+  are proved and bridged (primitives round 9), including both GIR integer
+  endpoints and arbitrary-byte character counting.
 - Runtime: `runtime/wasmrt/` (wasmtime 37.0.3 bindings, time and memory
   limits, module cache), proved codec `WasmCodec.v` with fast realizations
   (agreement-tested), carried kind `OL_GEN_KIND=w` in the server through the
   KH machinery with rollback by reload, host boundary 0.37 us/step,
   corpus runner `bench/corpus.sh` (17/18 web programs compile and agree;
-  epochs needs the YBot-primitive typing, now in cexp: rerun), Friendzi
+  round-9 rerun: epochs reaches Wasm validation but has an i32/i64 type
+  mismatch with both mixed and bench-only libraries), Friendzi
   438/438 ticks with no traps. LANGUAGE.md documents the kind (opt-in,
   "unproved until further notice": update when carried state is proved).
 - Fusion pass (`GirFuse.v`, `GirFuseGroup.v`, behind `OL_WASM_FUSE=1`):
@@ -107,8 +109,9 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    hypothesis.
 2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
    piece)"): todo-get-1000 toward 37 us, report toward 10.
-3. PRIMITIVES: GroupCore Wasm side + PSortPairs through it; OEscape, OJoin,
-   accessors; OParseInt/OPrefix/OCharLen (corpus); PInsRows.
+3. PRIMITIVES: PInsRows nonempty insertion paths (round 9 closed the empty
+   paths and value/frame prerequisites); accessors; GroupCore Wasm side
+   + PSortPairs through it. Escape/join/parse/prefix/charlen are bridged.
 4. COMPILER PERF (queue in "Proof handoff"): parked branch
    `wasm-simA-parith-wip` (constant leaves + Barrett, 5 steps listed); the
    scan compile case; PAppend inlined; representation round (b): distinct
@@ -2772,7 +2775,9 @@ argument types):
 | `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts`, `vt` flat or a pair of flat columns (`WasmPairs.flat_val`, since the seventh holder), `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |
 | `PUn OEscape` | `YS` | yes (`WasmEscape.escape_call`: a counting pass, the argument itself when nothing needs escaping, else one allocation and a pass of byte or entity stores; `escape_bytes`: the bytes are `flat_map esc_b`) | yes (`WasmStrInst.escape_inst`, `f_escape 0`) | yes |
 | `PUn OJoin` | `YL YS` | yes (`WasmJoin.join_call`: one length pass (a trap past 2^32 - 1), one allocation, one `memory.copy` per string) | yes (`join_inst`, `f_join 0`) | yes for `YL YS` (not `YL YBot`) |
-| `PUn OParseInt` | `YS` | in progress (`theories/WasmParse.v.wip`, not in `_CoqProject`) | no | no |
+| `PUn OParseInt` | `YS` | yes (`WasmParse.parse_call`, optional minus, leading digits, zero if none; overflow traps; includes `int_min`) | yes (`parse_inst`) | yes |
+| `PBin OPrefix` | `YS; YS` | yes (`f_prefix`, length guard then `f_strcmp` on the first argument's length) | yes (`prefix_inst`) | yes |
+| `PUn OCharLen` | `YS` | yes (`WasmCharLen.charlen_call`, counts non-continuation bytes exactly as `Expr.char_count`) | yes (`charlen_inst`) | yes |
 | others (`PGet`, `PToList`, `PArr` on `YL`, `PCmp`, `PInsRows`) | | no | no | no |
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
@@ -3111,6 +3116,33 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   documented profiling option `FZ_NOPROVE=1`, all 438 ticks agree with
   `tick` and `ist_tick`, all through generated code. Friendzi was mounted
   read-only for that run. These are agreement checks, not benchmarks.
+- Recovery merged the newer carried contracts in `5622c63` after another
+  whole-tree build. The footprint/library assumption audit (including the
+  carried load/dump specializations) printed `Closed under the global
+  context` for all ten checked entry points. `_CoqProject` retains every
+  integration entry exactly once, in integration order.
+- Item 2: retained and completed the interrupted `WasmParse.v` and
+  `WasmCharLen.v` work and the `parse_inst`, `prefix_inst`, `charlen_inst`
+  bridges in `WasmLib.v`; all three are selected by `proved_inst`.
+  `parse_call` follows `Expr.parse_int`: optional minus, leading decimal
+  digits, zero if none; the magnitude bound is `int_max + neg`, so both
+  endpoints are accepted and an out-of-range value traps. `prefix_inst`
+  guards the lengths then calls `f_strcmp` on `(pa, la, pb, la)`.
+  `charlen_call` counts bytes whose top two bits are not `10`, including
+  arbitrary byte strings, exactly as `Expr.char_count`. The new scalar
+  footprint names are `parse_instF`, `prefix_instF`, `charlen_instF`;
+  `proved_lib_okF` continues to cover the whole library. Extraction was
+  regenerated, not hand edited.
+- Item 2 checks: whole Rocq tree green; explicit assumption audit of the
+  byte/value bridges, both loops/calls, all six instances, both library
+  theorems and carried load specializations: all 16 closed. Runtime build
+  and `OL_GEN=check dune test -j1` passed (including `gen_server`);
+  `prims_wasm_agree` now has 2,584 parse/prefix/charlen comparisons with
+  `prim_sem`, including integer bounds, all 256 bytes, random strings,
+  and prefix lengths across word boundaries. All six suite cases agree
+  reload/chained. Friendzi again agrees on 438/438 checked/generated ticks
+  with the documented `FZ_NOPROVE=1` caveat. Logs: `scratch/prims-agree.log`
+  and `scratch/round9-text-assumptions.log`. Corpus results are below.
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
@@ -4409,3 +4441,57 @@ by `prim_rt`. Proposal for the compiler piece: type a primitive applied to
 a `YBot` argument as `YBot` (or as `prim_rt` of its other arguments) and
 compile it to `unreachable`, since bottom-typed code cannot be reached;
 that is sound for `cexp`'s typing and needs no instance.
+
+### Corpus with proved parse/prefix/charlen (2026-11-08, primitives round 9)
+
+Reran `bench/corpus.sh scratch/corpus-round9` for all 18 web programs,
+using the mixed library's newly proved text entries. All five hidden-test
+drivers passed. The 17 accepted Wasm programs ran **633/633 events through
+generated code and checked every event**, with matching default output
+digests and zero traps, both with fusion off and on. The printed OCaml
+kind agreed on all 674 events across all 18 programs. Voxel's current
+crawl recorded 23 events, so this is a new sequence rather than a timing
+comparison against the old 28-event sequence.
+
+Times are microseconds per event: medians of three alternating
+default/h/w runs, five replays per run (first excluded), through
+`benchq -Kind headless -Cores 2` inside the shared build lock. This was a
+loaded machine: our Rocq insertion proof checks ran concurrently, and the
+initial corpus runs overlapped the Friendzi agreement run. These small
+sequences are coverage checks, not a quiet-machine performance claim.
+
+| program | events | Wasm (both fusion settings) | default us | h us | w us |
+|---|---|---|---|---|---|
+| arena | 41 | agree, 0 traps | 8 | 8 | 10 |
+| bookmarks | 22 | agree, 0 traps | 15 | 5 | 5 |
+| epochs | 41 | validator rejects; interpreter fallback | 43 | 31 | - |
+| grid | 41 | agree, 0 traps | 30 | 29 | 28 |
+| guestbook | 41 | agree, 0 traps | 62 | 53 | 51 |
+| inventory | 32 | agree, 0 traps | 80 | 76 | 83 |
+| notes | 41 | agree, 0 traps | 21 | 19 | 20 |
+| notes/server | 41 | agree, 0 traps | 58 | 51 | 55 |
+| pad | 41 | agree, 0 traps | 8 | 7 | 7 |
+| polls | 27 | agree, 0 traps | 52 | 55 | 48 |
+| ports | 60 | agree, 0 traps | 12 | 5 | 9 |
+| reservations | 31 | agree, 0 traps | 84 | 84 | 75 |
+| shop | 41 | agree, 0 traps | 16 | 14 | 13 |
+| textproc | 41 | agree, 0 traps | 4 | 2 | 2 |
+| tickets | 28 | agree, 0 traps | 66 | 68 | 60 |
+| todo | 41 | agree, 0 traps | 12 | 4 | 4 |
+| todo_live | 41 | agree, 0 traps | 4 | 4 | 4 |
+| voxel | 23 | agree, 0 traps | 4 | 4 | 5 |
+
+Epochs is no longer refused at the old `YBot` typing step. Wasmtime now
+rejects the module: `expected i32, found i64`, function 846 without fusion
+and 674 with fusion. A separate `OL_WASM_LIB=bench` agreement replay
+reproduces the same error (function 845), so it is not specific to the
+new proved text instances. Its fallback agrees, but **no Wasm event is
+checked for epochs**. The existing table parser shows `?` for this
+multiline validation error; the row above is taken from `epochs.agree`,
+not that parser's placeholder. Logs: `scratch/corpus-round9/` and
+`scratch/round9-epochs-bench.log`. No compiler changes were made for it.
+
+Friendzi was checked separately after the primitive change: 438/438
+generated ticks, all agreeing under `OL_GEN=check FZ_INCR=check`, with
+`FZ_NOPROVE=1` for its existing rule-501 property failure as documented in
+the primitives status. No default-on switch was changed.

@@ -46362,6 +46362,120 @@ let f_join ka =
     (List.append ((ILocalGet 0) :: ((ILocalSet (Stdlib.Int.succ
       0)) :: (j1blk :: []))) (j_rest ka)) }
 
+(** val pi_body : instr list **)
+
+let pi_body =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((ILocalGet
+    (Stdlib.Int.succ 0)) :: ((IRel (I32, REq)) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((IBin (I32, BAdd0)) :: ((ILoad (I32, (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: ((IConst (I32, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))))))) :: ((IBin (I32, BSub)) :: ((ILocalSet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((IConst
+    (I32, (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IRel (I32,
+    RGeU)) :: ((IBrIf (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: (IExtendU :: ((ILocalSet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))) :: ((IConst (I64, int_max)) :: ((ILocalGet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: (IExtendU :: ((IBin (I64, BAdd0)) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))))) :: ((IBin (I64, BSub)) :: ((IConst (I64,
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IBin (I64,
+    BDivU)) :: ((IRel (I64, RGtU)) :: ((IIf0 (None, (IUnreachable :: []),
+    [])) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: ((IConst
+    (I64, (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IBin (I64,
+    BMul0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: ((IBin (I64,
+    BAdd0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((IConst (I32, Big_int_Z.unit_big_int)) :: ((IBin (I32,
+    BAdd0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((IBr
+    0) :: [])))))))))))))))))))))))))))))))))))))))
+
+(** val piblk : instr **)
+
+let piblk =
+  IBlock (None, ((ILoop (None, pi_body)) :: []))
+
+(** val pi_sign : instr list **)
+
+let pi_sign =
+  (ILocalGet (Stdlib.Int.succ 0)) :: ((IEqz I32) :: ((IIf0 (None, [],
+    ((ILocalGet 0) :: ((ILoad (I32, (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: ((IConst (I32,
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))) :: ((IRel
+    (I32, REq)) :: ((IIf0 (None, ((IConst (I32,
+    Big_int_Z.unit_big_int)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((IConst (I32,
+    Big_int_Z.unit_big_int)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: [])))), [])) :: []))))))) :: []))
+
+(** val f_parse_int : func **)
+
+let f_parse_int =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I64 :: []); fn_locals =
+    (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: []))))); fn_body =
+    (List.append pi_sign (piblk :: ((ILocalGet (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((IIf0
+      ((Some I64), ((IConst (I64, Big_int_Z.zero_big_int)) :: ((ILocalGet
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: ((IBin (I64,
+      BSub)) :: []))), ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))) :: []))) :: [])))) }
+
+(** val cl_body : instr list **)
+
+let cl_body =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((ILocalGet
+    (Stdlib.Int.succ 0)) :: ((IRel (I32, REq)) :: ((IBrIf (Stdlib.Int.succ
+    0)) :: ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((IBin (I32, BAdd0)) :: ((ILoad (I32, (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: ((IConst (I32, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))))))))) :: ((IBin (I32, BAnd)) :: ((IConst (I32,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))) :: ((IRel
+    (I32, RNe)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((IConst (I32,
+    Big_int_Z.unit_big_int)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((IBr
+    0) :: [])))))))))))))))))))
+
+(** val f_charlen : func **)
+
+let f_charlen =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I64 :: []); fn_locals =
+    (I32 :: (I32 :: [])); fn_body = ((IBlock (None, ((ILoop (None,
+    cl_body)) :: []))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))) :: (IExtendU :: []))) }
+
 (** val f_rowcmp_g : gty list -> func **)
 
 let f_rowcmp_g ts =
@@ -46396,6 +46510,24 @@ let f_streq =
       0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
       0))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0)))) :: ((ICall (Stdlib.Int.succ 0)) :: ((IEqz I32) :: []))))))) }
+
+(** val prefix_pre : instr list **)
+
+let prefix_pre =
+  (ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((IRel (I32, RGtU)) :: ((IIf0
+    (None, ((IConst (I32, Big_int_Z.zero_big_int)) :: (IReturn :: [])),
+    [])) :: [])))
+
+(** val f_prefix : func **)
+
+let f_prefix =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: []); fn_locals = []; fn_body =
+    (List.append prefix_pre ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ
+      0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      0))) :: ((ILocalGet (Stdlib.Int.succ 0)) :: ((ICall (Stdlib.Int.succ
+      0)) :: ((IEqz I32) :: []))))))) }
 
 (** val f_len : func **)
 
@@ -46468,6 +46600,25 @@ let proved_inst p ats =
                  | _ :: _ -> None)
               | _ -> None)
            | _ -> None))
+     | OParseInt ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YS ->
+             (match l0 with
+              | [] -> Some (YI, f_parse_int)
+              | _ :: _ -> None)
+           | _ -> None))
+     | OCharLen ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YS -> (match l0 with
+                    | [] -> Some (YI, f_charlen)
+                    | _ :: _ -> None)
+           | _ -> None))
      | _ -> None)
   | PBin o ->
     (match o with
@@ -46500,6 +46651,22 @@ let proved_inst p ats =
                  | YS ->
                    (match l1 with
                     | [] -> Some (YS, (f_concat 0))
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | _ -> None))
+     | OPrefix ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YS ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YS ->
+                   (match l1 with
+                    | [] -> Some (YB, f_prefix)
                     | _ :: _ -> None)
                  | _ -> None))
            | _ -> None))

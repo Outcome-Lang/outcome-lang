@@ -2,9 +2,9 @@
    wasmtime: each function runs in a small module next to GirWasm.alloc and
    f_strcmp, on random inputs written into the memory, and its result is
    compared with a reference (another proved function, or OCaml).
-   Covered: PSortPairs by hash grouping (WasmGroupV.f_groupv) against the
-   plain sort (WasmPairs.f_sortpairs), on int keys and int values. Without
-   wasmtime it prints a notice and succeeds. *)
+   Covered: PSortPairs by hash grouping against the plain sort, and the
+   proved OParseInt, OPrefix and OCharLen entries against prim_sem.
+   Without wasmtime it prints a notice and succeeds. *)
 open Oc_core
 
 let z = Big_int_Z.big_int_of_int
@@ -38,9 +38,75 @@ let cells pairs =
   String.concat ""
     (List.mapi (fun i (k, v) -> le32 (if i + 1 < n then base + 24 * (i + 1) else 0) ^ le32 0 ^ le64 k ^ le64 v) pairs)
 
+let check_text_primitives () =
+  let ops = [ PUn OParseInt, [ YS ]; PBin OPrefix, [ YS; YS ]; PUn OCharLen, [ YS ] ] in
+  let fs = List.map (fun (p, ats) ->
+    match proved_inst p ats with Some (_, f) -> f | None -> failwith "missing proved text primitive") ops in
+  let m = { (module_of []) with
+    wm_funcs = [ alloc; f_strcmp ] @ fs;
+    wm_exports = [ "memory", EMem; "hp", EGlobal 0; "parse", EFunc 2; "prefix", EFunc 3; "charlen", EFunc 4 ] } in
+  let get = function Ok x -> x | Error e -> failwith e in
+  let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "text encoder refuses" in
+  let inst = get (Wasmrt.instantiate (get (Wasmrt.compile bytes))) in
+  let parse = get (Wasmrt.func inst "parse" "ii:I") in
+  let prefix = get (Wasmrt.func inst "prefix" "iiii:i") in
+  let charlen = get (Wasmrt.func inst "charlen" "ii:I") in
+  let checks = ref 0 in
+  let check p f args strs =
+    incr checks;
+    let expected = match prim_sem p (List.map (fun s -> GS s) strs) with
+      | Some (GI n) -> Some (Big_int_Z.int_of_big_int n)
+      | Some (GB b) -> Some (if b then 1 else 0)
+      | None -> None
+      | _ -> failwith "unexpected text result" in
+    let got = Wasmrt.call f args in
+    if got <> expected then
+      failwith (Printf.sprintf "text primitive disagreement on %s: expected %s, got %s"
+        (String.concat ", " (List.map (Printf.sprintf "%S") strs))
+        (match expected with None -> "trap" | Some n -> string_of_int n)
+        (match got with None -> "trap" | Some n -> string_of_int n)) in
+  let unary p f s =
+    assert (Wasmrt.write inst 1024 s);
+    check p f [| 1024; String.length s |] [ s ] in
+  let binary a b =
+    assert (Wasmrt.write inst 1024 a && Wasmrt.write inst 16384 b);
+    check (PBin OPrefix) prefix [| 1024; String.length a; 16384; String.length b |] [ a; b ] in
+  List.iter (unary (PUn OParseInt) parse)
+    [ ""; "-"; "+1"; " 12"; "--1"; "-0"; "00000123z"; "-123x45";
+      "4611686018427387903"; "4611686018427387904";
+      "-4611686018427387904"; "-4611686018427387905";
+      "-46116860184273879040"; "4611686018427387903tail";
+      "-4611686018427387904tail"; String.make 100 '9' ];
+  List.iter (fun s -> unary (PUn OCharLen) charlen s)
+    [ ""; "ascii"; "\xc3\xa9"; "\xf0\x9f\x8c\x8d"; String.init 256 Char.chr ];
+  for c = 0 to 255 do
+    let s = String.make 1 (Char.chr c) in
+    unary (PUn OParseInt) parse s;
+    unary (PUn OCharLen) charlen s
+  done;
+  List.iter (fun n ->
+    let a = String.init n (fun i -> Char.chr ((i * 71) land 255)) in
+    binary a a; binary a (a ^ "extra"); binary (a ^ "extra") a;
+    if n > 0 then begin
+      let b = Bytes.of_string a in Bytes.set b (n - 1) (Char.chr ((Char.code a.[n - 1] + 1) land 255));
+      binary a (Bytes.to_string b)
+    end) [ 0; 1; 3; 4; 7; 8; 9; 15; 16; 17; 31; 32; 33 ];
+  Random.init 8301;
+  for _ = 1 to 500 do
+    let a = String.init (Random.int 100) (fun _ -> Char.chr (Random.int 256)) in
+    unary (PUn OCharLen) charlen a;
+    unary (PUn OParseInt) parse a;
+    let digits = (if Random.bool () then "-" else "") ^
+      String.init (Random.int 24) (fun _ -> Char.chr (48 + Random.int 10)) ^ "x" in
+    unary (PUn OParseInt) parse digits;
+    binary (String.sub a 0 (Random.int (String.length a + 1))) a
+  done;
+  Printf.printf "prims_wasm_agree: %d proved parse/prefix/charlen checks agree with prim_sem\n" !checks
+
 let () =
   if not Wasmrt.available then print_endline "prims_wasm_agree: wasmtime not available, skipped"
   else begin
+    check_text_primitives ();
     let m = module_of [ f_groupv [ YI ] YI; f_sortpairs [ YI ] YI ] in
     let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "encoder refuses" in
     let md = match Wasmrt.compile bytes with Ok md -> md | Error e -> failwith e in

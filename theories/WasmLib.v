@@ -17,7 +17,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench.
 Import ListNotations.
 
@@ -124,6 +124,65 @@ Proof.
   split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
   split; [exact Har |]. split; [lia |]. split; [intros x _; reflexivity | exact Hr].
 Qed.
+
+Theorem parse_inst : forall L, inst_ok GirWasm.alloc L (PUn OParseInt) [YS] YI f_parse_int.
+Proof.
+  intros L. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_YS _ _ _ _ A1) as [pa [a [-> [-> [Pa Sa]]]]].
+  pose proof Har as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Ha : bytes_at (s_mem s) pa (list_byte_of_string a)).
+  { rewrite <- (Z2N.id pa) by lia. apply (str_at_bytes _ hp); assumption. }
+  pose proof (fun F HF => parse_call M k Hk F s st pa _ Ha HF) as C.
+  cbv zeta in C. rewrite list_byte_of_string_length in C.
+  cbn [rev List.app].
+  change (prim_sem (PUn OParseInt) [GS a])
+    with (if in_range (parse_int a) then Some (GI (parse_int a)) else None).
+  rewrite parse_int_bytes.
+  split.
+  - apply call_spec_fuel with (N := (String.length a + 4)%nat).
+    intros F HF. destruct F as [|F]; [lia |].
+    destruct (C F ltac:(lia)) as [Et | [Hr Eo]]; [rewrite Et; exact I |].
+    rewrite Eo, (pint_range _ Hr).
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (pint (list_byte_of_string a)))] Har).
+    cbn [rflat]. split; [apply pint_range; exact Hr | reflexivity].
+  - intros v _. exists (S (String.length a + 3))%nat.
+    destruct (C (String.length a + 3)%nat ltac:(lia)) as [Et | [Hr Eo]];
+      [rewrite Et | rewrite Eo]; discriminate.
+Qed.
+
+Print Assumptions parse_inst.
+
+Theorem charlen_inst : forall L, inst_ok GirWasm.alloc L (PUn OCharLen) [YS] YI f_charlen.
+Proof.
+  intros L. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_YS _ _ _ _ A1) as [pa [a [-> [-> [Pa Sa]]]]].
+  pose proof Har as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Ha : bytes_at (s_mem s) pa (list_byte_of_string a)).
+  { rewrite <- (Z2N.id pa) by lia. apply (str_at_bytes _ hp); assumption. }
+  pose proof (fun F HF => charlen_call M k Hk F s st pa _ Ha HF) as C.
+  rewrite list_byte_of_string_length, <- char_count_bytes in C.
+  pose proof (ccount_bound (list_byte_of_string a)) as Cb.
+  rewrite list_byte_of_string_length, <- char_count_bytes in Cb.
+  assert (Rl : in_range (Z.of_nat (char_count a)) = true).
+  { pose proof Ha as [_ [_ [Hb _]]]. rewrite list_byte_of_string_length in Hb.
+    unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
+  cbn [rev List.app].
+  change (prim_sem (PUn OCharLen) [GS a])
+    with (if in_range (Z.of_nat (char_count a)) then Some (GI (Z.of_nat (char_count a))) else None).
+  rewrite Rl.
+  split.
+  - apply call_spec_fuel with (N := (String.length a + 3)%nat).
+    intros F HF. destruct F as [|F]; [lia |]. rewrite C by lia.
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (Z.of_nat (char_count a)))] Har).
+    cbn [rflat]. split; [exact Rl | reflexivity].
+  - intros v _. exists (S (String.length a + 2))%nat. rewrite C by lia. discriminate.
+Qed.
+
+Print Assumptions charlen_inst.
 
 Definition f_rowcmp_g (ts : list gty) : func := mk_func [I32; I32] [I64] [I32] [cmpb 1 0 1 2 ts].
 Definition f_roweq_g (ts : list gty) : func := mk_func [I32; I32] [I32] [I32] [cmpb 1 0 1 2 ts; IEqz I64].
@@ -272,6 +331,104 @@ Proof.
     cbn [rflat]. reflexivity.
   - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
+
+(** Prefix compares the first [length a] bytes with the proved comparator. *)
+Lemma substring0_length : forall n b,
+  String.length (String.substring 0 n b) = Nat.min n (String.length b).
+Proof. induction n as [|n IH]; intros [|c b]; cbn; auto. Qed.
+
+Lemma substring0_bytes : forall n b,
+  list_byte_of_string (String.substring 0 n b) = firstn n (list_byte_of_string b).
+Proof. induction n as [|n IH]; intros [|c b]; cbn; auto; f_equal; apply IH. Qed.
+
+Lemma bytes_at_firstn : forall m p bs n, bytes_at m p bs -> bytes_at m p (firstn n bs).
+Proof.
+  intros m p bs n [B0 [B1 [B2 B3]]]. unfold bytes_at. rewrite length_firstn.
+  repeat split; try lia. intros j Hj. rewrite nth_firstn.
+  replace (j <? n)%nat with true by (symmetry; apply Nat.ltb_lt; lia). apply B3. lia.
+Qed.
+
+Lemma prefix_cmp : forall a b,
+  String.prefix a b = match str_cmp a (String.substring 0 (String.length a) b) with Eq => true | _ => false end.
+Proof.
+  intros a b. destruct (str_cmp a (String.substring 0 (String.length a) b)) eqn:E.
+  - apply String.prefix_correct. symmetry. apply str_cmp_eq. exact E.
+  - apply Bool.not_true_iff_false. intros H. apply String.prefix_correct in H.
+    rewrite H, str_cmp_refl in E. discriminate.
+  - apply Bool.not_true_iff_false. intros H. apply String.prefix_correct in H.
+    rewrite H, str_cmp_refl in E. discriminate.
+Qed.
+
+Lemma prefix_too_long : forall a b, (String.length b < String.length a)%nat -> String.prefix a b = false.
+Proof.
+  intros a b H. apply Bool.not_true_iff_false. intros E. apply String.prefix_correct in E.
+  pose proof (f_equal String.length E) as El. rewrite substring0_length in El. lia.
+Qed.
+
+Definition prefix_pre : list instr := [ILocalGet 1; ILocalGet 3; IRel I32 RGtU; IIf None [IConst I32 0; IReturn] []].
+Definition f_prefix : func :=
+  mk_func [I32; I32; I32; I32] [I32] [] (prefix_pre ++ [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 1; ICall 1; IEqz I32]).
+
+Theorem prefix_inst : forall L, nth_error (pl_funcs L) 0 = Some f_strcmp ->
+  inst_ok GirWasm.alloc L (PBin OPrefix) [YS; YS] YB f_prefix.
+Proof.
+  intros L Hl. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  pose proof (lib_prefix_funcs L M 0 f_strcmp Hpre Hl) as Hstr.
+  destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
+  destruct (rflat_YS _ _ _ _ A1) as [pa [a [-> [-> [Pa Sa]]]]].
+  destruct (rflat_YS _ _ _ _ A2) as [pb [b [-> [-> [Pb Sb]]]]].
+  pose proof Har as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Ha : bytes_at (s_mem s) pa (list_byte_of_string a)).
+  { rewrite <- (Z2N.id pa) by lia. apply (str_at_bytes _ hp); assumption. }
+  assert (Hb : bytes_at (s_mem s) pb (list_byte_of_string b)).
+  { rewrite <- (Z2N.id pb) by lia. apply (str_at_bytes _ hp); assumption. }
+  assert (E : forall F, (String.length a + 3 <= F)%nat ->
+    step M (exec F M) (ICall k) s (rev ([V32 pa; V32 (Z.of_nat (String.length a))] ++
+                                      [V32 pb; V32 (Z.of_nat (String.length b))]) ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s))
+      (V32 (if String.prefix a b then 1 else 0) :: st)).
+  { intros F HF. destruct F as [|[|F]]; try lia.
+    destruct s as [locs gs m]. cbn [s_globals s_mem s_locals] in *.
+    assert (Wla : wrap I32 (Z.of_nat (String.length a)) = Z.of_nat (String.length a)) by (destruct Ha as [? [? [? _]]]; rewrite list_byte_of_string_length in *; apply wrap_small; lia).
+    assert (Wlb : wrap I32 (Z.of_nat (String.length b)) = Z.of_nat (String.length b)) by (destruct Hb as [? [? [? _]]]; rewrite list_byte_of_string_length in *; apply wrap_small; lia).
+    unfold f_prefix in Hk. enter_call Hk. rewrite seq_app.
+    destruct (Nat.le_gt_cases (String.length a) (String.length b)) as [Lab | Lab].
+    2: { assert (Nl : (Z.of_nat (String.length b) <? Z.of_nat (String.length a)) = true) by (apply Z.ltb_lt; lia).
+         unfold prefix_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
+         rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.leb firstn List.app call_out s_locals s_globals s_mem].
+         rewrite prefix_too_long by exact Lab. reflexivity. }
+    assert (Nl : (Z.of_nat (String.length b) <? Z.of_nat (String.length a)) = false) by (apply Z.ltb_ge; lia).
+    assert (P : seq (step M (exec (S F) M)) prefix_pre
+                  (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] =
+                ONormal (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) []).
+    { unfold prefix_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
+      rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.eqb List.app].
+      change (wrap I32 0) with 0. reflexivity. }
+    rewrite P. cbv beta iota.
+    change (seq ?e [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 1; ICall 1; IEqz I32] ?s ?t)
+      with (seq e ([ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 1] ++ [ICall 1; IEqz I32]) s t).
+    rewrite seq_app.
+    match goal with |- context [seq ?e (ICall ?k :: ?r)] => remember (seq e (ICall k :: r)) as REST eqn:HR end.
+    cbn [seq step exec_basic nth_error s_locals]. subst REST. cbn [seq].
+    assert (Hb' : bytes_at m pb (list_byte_of_string (String.substring 0 (String.length a) b))).
+    { rewrite substring0_bytes. apply bytes_at_firstn. exact Hb. }
+    assert (Lsub : String.length (String.substring 0 (String.length a) b) = String.length a).
+    { rewrite substring0_length, Nat.min_l by exact Lab. reflexivity. }
+    pose proof (strcmp_str M F 1 (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] pa pb a
+      (String.substring 0 (String.length a) b) Hstr Ha Hb' ltac:(lia)) as C.
+    rewrite Lsub in C. rewrite C.
+    cbn [seq step exec_basic as_t]. unfold cmp_val. rewrite prefix_cmp.
+    destruct (str_cmp a (String.substring 0 (String.length a) b)); call_done. }
+  change (prim_sem (PBin OPrefix) [GS a; GS b]) with (Some (GB (String.prefix a b))).
+  split.
+  - apply call_spec_fuel with (N := (String.length a + 3)%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YB _ [V32 (if String.prefix a b then 1 else 0)] Har).
+    cbn [rflat]. reflexivity.
+  - intros v _. exists (String.length a + 3)%nat. rewrite E by lia. discriminate.
+Qed.
+
+Print Assumptions prefix_inst.
 
 (** ** Header reads: [PLen] on arrays, [PArr] on input relations, string length *)
 
@@ -492,11 +649,14 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OEscape, [YS] => Some (YS, f_escape 0)
   | PUn OJoin, [YL YS] => Some (YS, f_join 0)
   | PBin OEq, [YS; YS] => Some (YB, f_streq)
+  | PBin OPrefix, [YS; YS] => Some (YB, f_prefix)
   | PRowCmp _, [YT a; YT b] => if flat_row a b then Some (YI, f_rowcmp_g a) else None
   | PRowEq, [YT a; YT b] => if flat_row a b then Some (YB, f_roweq_g a) else None
   | PLen, [YA te] => if (0 <? msize te)%N then Some (YI, f_len) else None
   | PArr, [YV te] => Some (YA te, f_arr_id)
   | PUn OStrLen, [YS] => Some (YI, f_len)
+  | PUn OParseInt, [YS] => Some (YI, f_parse_int)
+  | PUn OCharLen, [YS] => Some (YI, f_charlen)
   | PMergeRows _, [YV (YT a); YV (YT b)] =>
       if flat_row a b && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 32)%N
       then Some (YV (YT a), f_mergev false a) else None
@@ -535,10 +695,11 @@ Proof.
   repeat match goal with E : gty_eqb _ _ = true |- _ => apply GirWasmProof.gty_eqb_eq in E; subst end;
   repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
   first [ apply concat_inst | apply show_inst | apply escape_inst | apply join_inst | apply streq_inst; reflexivity
+        | apply prefix_inst; reflexivity
         | apply rowcmp_inst; [reflexivity | assumption]
         | apply roweq_inst; [reflexivity | assumption]
         | apply len_inst; apply N.ltb_lt; assumption
-        | apply arr_id_inst | apply strlen_inst
+        | apply arr_id_inst | apply strlen_inst | apply parse_inst | apply charlen_inst
         | apply rbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply (mergev_inst _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]

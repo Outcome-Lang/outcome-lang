@@ -83,6 +83,8 @@ theories/WasmOrigin.v
 theories/WasmEscape.v
 theories/WasmJoin.v
 theories/WasmStrInst.v
+theories/WasmParse.v
+theories/WasmCharLen.v
 theories/WasmGroup.v
 theories/WasmGroupV.v
 theories/WasmLib.v
