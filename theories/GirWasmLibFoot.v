@@ -16,26 +16,20 @@
     - a string freshly laid out at or above [b] ([fsY_str_fresh]);
     - the arguments' own words, the state untouched ([call_specF_same]).
 
-    This file depends on Stdlib, [WasmSub], [GirWasm], [GirWasmFoot]. *)
+    This file depends on Stdlib, [WasmSub], [GirWasm], [GirWasmFoot],
+    [GirWasmFootCons] (for [fsYs]). *)
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Gir WasmSub GirWasm GirWasmProof GirWasmFoot.
+From OC Require Import Types Order Expr Gir WasmSub GirWasm GirWasmProof GirWasmFoot GirWasmFootCons.
 Import ListNotations.
 
 Local Open Scope Z_scope.
 
 (** ** The obligation *)
 
-(** A list of values, each [fsY a b], by their types (as [rflats]). *)
-Fixpoint fsYs (a b : N) (m : N -> byte) (lim : N) (ts : list gty) (ws : list val) (vs : list gv) : Prop :=
-  match ts, vs with
-  | [], [] => ws = []
-  | t :: ts', v :: vs' =>
-      fsY a b m lim t (firstn (length (flat t)) ws) v /\
-      fsYs a b m lim ts' (skipn (length (flat t)) ws) vs'
-  | _, _ => False
-  end.
+(** The arguments are [GirWasmFootCons.fsYs] (each [fsY a b], by their
+    types, as [rflats]). *)
 
 (** A normal return whose result (at the top the arena then has) is laid
     out is [fsY a b] there. *)
@@ -58,14 +52,6 @@ Definition lib_okF (alloc : func) (L : prim_lib) : Prop :=
   forall p ats rt f, pl_inst L p ats = Some (rt, f) -> inst_okF alloc L p ats rt f.
 
 (** ** Generic facts *)
-
-Lemma fsYs_rflats : forall a b m lim ts ws vs, fsYs a b m lim ts ws vs -> rflats m lim ts ws vs.
-Proof.
-  intros a b m lim ts. induction ts as [|t ts IH]; intros ws vs H; destruct vs as [|v vs];
-    cbn [fsYs rflats] in *; try contradiction.
-  - exact H.
-  - destruct H as [H1 H2]. split; [exact (fsY_rflat _ _ _ _ _ _ _ H1) | exact (IH _ _ H2)].
-Qed.
 
 Lemma fsYs1 : forall a b m lim t ws vs, fsYs a b m lim [t] ws vs ->
   exists v, vs = [v] /\ fsY a b m lim t ws v.

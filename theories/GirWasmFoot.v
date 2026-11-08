@@ -476,5 +476,134 @@ Proof.
     split; [exact Hf | eapply fldstyO_below; eauto].
 Qed.
 
+(** ** A table-free value survives writes inside [[a, b)] ([fsY_write])
+    and is [fsafe] ([fsY_fsafe]) *)
+
+Lemma ld_agree : forall a b lim m m2 p k, agree_out a b lim m m2 -> p + N.of_nat k <= lim ->
+  outs a b p (N.of_nat k) -> ld m2 p k = ld m p k.
+Proof.
+  intros a b lim m m2 p k Ag L O. apply ld_ext. intros i Hi. apply Ag; [lia | apply O; lia].
+Qed.
+
+Lemma str_at_agree : forall a b lim m m2 q s, agree_out a b lim m m2 -> outs a b q (N.of_nat (String.length s)) ->
+  str_at m lim q s -> str_at m2 lim q s.
+Proof.
+  intros a b lim m m2 q s Ag O [Hb Hr]. split; [exact Hb |]. rewrite <- Hr. apply read_bytes_ext.
+  intros i Hi. apply Ag; [unfold inb in Hb; lia | apply O; lia].
+Qed.
+
+Ltac outs_by := match goal with O : outs ?a ?b ?q ?k |- outs ?a ?b ?p ?j =>
+  apply (outs_sub a b q k p j); [lia | lia | exact O] end.
+
+Ltac agr := unfold ldN; repeat match goal with Ag : agree_out ?a ?b ?lim ?m ?m2 |- context [ld ?m2 ?p ?k] =>
+  rewrite (ld_agree a b lim m m2 p k Ag) by (unfold inb, ldN, payload in *; first [lia | outs_by]) end.
+
+Lemma rty_agree : forall t a b lim m m2 p v, agree_out a b lim m m2 -> rmem_ty m lim t p v -> rtyO a b m t p v ->
+  rmem_ty m2 lim t p v /\ rtyO a b m2 t p v.
+Proof.
+  induction t as [| | | | ta IHa tb IHb | ta IHa tb IHb | te IHe]; intros a b lim m m2 p v Ag H O;
+    destruct v; cbn [rmem_ty rtyO] in *; try contradiction; try (split; exact I).
+  - destruct H as [Hb E]. split; [| exact O]. split; [exact Hb |]. agr. exact E.
+  - destruct H as [Hr [Hb E]]. split; [| exact O]. split; [exact Hr |]. split; [exact Hb |]. agr. exact E.
+  - destruct H as [Hb [Hs E]]. destruct O as [O1 O2]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 | exact O2]].
+    split; [eapply str_at_agree; eauto | exact E].
+  - destruct l as [|x [|y [|z l]]]; try contradiction; try (split; exact I). destruct H as [Hx Hy]. destruct O as [O1 O2].
+    destruct (IHa _ _ _ _ _ _ _ Ag Hx O1). destruct (IHb _ _ _ _ _ _ _ Ag Hy O2). auto.
+  - destruct H as [Hb [Hi [E Hx]]]. destruct O as [O1 [O2 O3]]. unfold ldN in *. agr.
+    destruct (IHa _ _ _ _ _ _ _ Ag Hx O3). split; [split; [exact Hb |] | auto].
+    split; [exact Hi |]. split; [agr; exact E | auto].
+  - destruct H as [Hb [Hi [E Hx]]]. destruct O as [O1 [O2 O3]]. unfold ldN in *. agr.
+    destruct (IHb _ _ _ _ _ _ _ Ag Hx O3). split; [split; [exact Hb |] | auto].
+    split; [exact Hi |]. split; [agr; exact E | auto].
+  - destruct H as [Hb Hc]. destruct O as [O1 O2]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 |]]; revert Hc O2; generalize (Z.to_N (ld m p 4)); induction l as [|x r IHl];
+      intros q Hc O2; cbn [cells cellsO] in *; try exact I; try exact Hc;
+      destruct Hc as [Hn [Hq [Hx Hr]]]; destruct O2 as [P1 [P2 P3]];
+      destruct (IHe _ _ _ _ _ _ _ Ag Hx P2) as [Hx' P2'].
+    + split; [exact Hn |]. split; [exact Hq |]. split; [exact Hx' |]. unfold ldN. agr. apply (IHl _ Hr P3).
+    + split; [exact P1 |]. split; [exact P2' |]. unfold ldN. agr. apply (IHl _ Hr P3).
+Qed.
+
+Lemma fldsty_agree : forall tys a b lim m m2 base off l, agree_out a b lim m m2 -> flds_ty m lim tys base off l ->
+  fldstyO a b m tys base off l -> flds_ty m2 lim tys base off l /\ fldstyO a b m2 tys base off l.
+Proof.
+  induction tys as [|t tys IH]; intros a b lim m m2 base off l Ag H O; destruct l as [|x l]; cbn [flds_ty fldstyO] in *;
+    try contradiction; try (split; auto; fail).
+  destruct H as [Hx Hl]. destruct O as [O1 O2]. destruct (rty_agree _ _ _ _ _ _ _ _ Ag Hx O1).
+  destruct (IH _ _ _ _ _ _ _ _ Ag Hl O2). auto.
+Qed.
+
+Lemma rY_write : forall t a b lim m m2 p v, yfree t = true -> agree_out a b lim m m2 -> rY a b m lim t p v ->
+  rY a b m2 lim t p v.
+Proof.
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
+    intros a b lim m m2 p v Yf Ag H; destruct v; cbn [rY yfree] in *; try contradiction; try exact I; try discriminate.
+  - destruct H as [[Hb E] O]. split; [| exact O]. split; [exact Hb |]. agr. exact E.
+  - destruct H as [[Hr [Hb E]] O]. split; [| exact O]. split; [exact Hr |]. split; [exact Hb |]. agr. exact E.
+  - destruct H as [[Hb [Hs E]] [O1 O2]]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 | exact O2]]. split; [eapply str_at_agree; eauto | exact E].
+  - revert H Yf. generalize 0. revert l. induction IHts as [|t ts Ht Hts IH]; intros l off H Yf;
+      destruct l as [|x l]; cbn [flds forallb] in *; auto.
+    apply andb_true_iff in Yf as [Y1 Y2]. destruct H as [Hx Hl].
+    split; [eapply Ht; [exact Y1 | exact Ag | exact Hx] | apply IH; [exact Hl | exact Y2]].
+  - apply andb_true_iff in Yf as [Ya Yb]. destruct H as [[Hb [Hi [E Hx]]] [O1 O2]]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 | exact O2]]. split; [exact Hi |]. split; [agr; exact E | eauto].
+  - apply andb_true_iff in Yf as [Ya Yb]. destruct H as [[Hb [Hi [E Hx]]] [O1 O2]]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 | exact O2]]. split; [exact Hi |]. split; [agr; exact E | eauto].
+  - destruct H as [[Hb Hc] [O1 O2]]. unfold ldN in *. agr.
+    split; [split; [exact Hb |] | split; [exact O1 |]]; revert Hc O2; generalize (Z.to_N (ld m p 4)); induction l as [|x r IHl];
+      intros q Hc O2; cbn [cells cellsO] in *; try exact I; try exact Hc;
+      destruct Hc as [Hn [Hq [Hx Hr]]]; destruct O2 as [P1 [P2 P3]].
+    + split; [exact Hn |]. split; [exact Hq |]. split; [eauto |]. unfold ldN. agr. apply (IHl _ Hr P3).
+    + split; [exact P1 |]. split; [exact I |]. unfold ldN. agr. apply (IHl _ Hr P3).
+  - destruct H as [[Hb Hc] O]. unfold ldN in *. agr. split; [| exact O]. split; [exact Hb |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hc]; intros; eauto.
+  - destruct H as [[Hb Hc] O]. unfold ldN in *. agr. split; [| exact O]. split; [exact Hb |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hc]; intros; eauto.
+  - destruct H as [[Hb Hc] O]. unfold ldN in *. agr. split; [| exact O]. split; [exact Hb |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hc]; intros; eauto.
+  - destruct H as [gs [Hr [Hf Ho]]]. destruct (fldsty_agree _ _ _ _ _ _ _ _ _ Ag Hf Ho). exists gs. auto.
+Qed.
+
+Lemma fsY_write : forall a b m m2 lim t ws v, yfree t = true -> agree_out a b lim m m2 ->
+  fsY a b m lim t ws v -> fsY a b m2 lim t ws v.
+Proof.
+  intros a b m m2 lim t ws v Yf Ag H. destruct t; cbn [fsY yfree] in *;
+    repeat match goal with
+    | H : match ?x with _ => _ end |- _ => destruct x; try contradiction
+    end; auto; try discriminate.
+  - destruct H as [[Hp [Hn Hs]] O]. split; [| exact O]. split; [exact Hp |]. split; [exact Hn | eapply str_at_agree; eauto].
+  - destruct H as [Hp Hf]. split; [exact Hp |]. revert Hf Yf. generalize 0%N. revert l.
+    induction ts as [|t ts IH]; intros l off H Yf; destruct l as [|x l]; cbn [flds forallb] in *; auto.
+    apply andb_true_iff in Yf as [Y1 Y2]. destruct H as [Hx Hl].
+    split; [eapply rY_write; [exact Y1 | exact Ag | exact Hx] | apply IH; [exact Hl | exact Y2]].
+  - apply andb_true_iff in Yf as [Ya Yb]. destruct H as [[Hp [Hi [E Hx]]] O].
+    split; [| exact O]. split; [exact Hp |]. split; [exact Hi |]. split; [agr; exact E | eapply rY_write; eauto].
+  - apply andb_true_iff in Yf as [Ya Yb]. destruct H as [[Hp [Hi [E Hx]]] O].
+    split; [| exact O]. split; [exact Hp |]. split; [exact Hi |]. split; [agr; exact E | eapply rY_write; eauto].
+  - destruct H as [[Hp Hc] O2]. split; [split; [exact Hp |] |]; revert Hc O2;
+      match goal with |- cells _ _ _ ?q _ -> _ => generalize q end; induction l as [|x r IHl];
+      intros q Hc O2; cbn [cells cellsO] in *; try exact I; try exact Hc;
+      destruct Hc as [Hn [Hq [Hx Hr]]]; destruct O2 as [P1 [P2 P3]].
+    + split; [exact Hn |]. split; [exact Hq |]. split; [eapply rY_write; eauto |]. unfold ldN. agr. apply (IHl _ Hr P3).
+    + split; [exact P1 |]. split; [exact I |]. unfold ldN. agr. apply (IHl _ Hr P3).
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hs]; intros; eapply rY_write; eauto.
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hs]; intros; eapply rY_write; eauto.
+  - destruct H as [Hp [Hc Hs]]. split; [exact Hp |]. split; [exact Hc |].
+    eapply (arr_mono _ _ m m); [apply mono_refl | | exact Hs]; intros; eapply rY_write; eauto.
+  - destruct H as [Hp [gs [Hr [Hf Ho]]]]. destruct (fldsty_agree _ _ _ _ _ _ _ _ _ Ag Hf Ho).
+    split; [exact Hp |]. exists gs. auto.
+Qed.
+
+Lemma fsY_fsafe : forall a b m lim t ws v, yfree t = true -> fsY a b m lim t ws v -> fsafe a b m lim t ws v.
+Proof.
+  intros a b m lim t ws v Yf H m' Ag. eapply fsY_rflat. eapply fsY_write; eauto.
+Qed.
+
 Print Assumptions fsY_mono.
 Print Assumptions fsY_below.
+Print Assumptions fsY_write.
+Print Assumptions fsY_fsafe.

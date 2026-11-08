@@ -13,20 +13,14 @@ From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
   GirWasmSim GirWasmCons GirWasmLoop GirWasmLoopSim GirWasmPrim GirWasmTab GirWasmIntOp GirWasmRow GirWasmPrimAll
-  GirWasmFoot GirWasmFootMem GirWasmLibFoot GirWasmPrimFoot.
+  GirWasmFoot GirWasmFootMem GirWasmFootSim GirWasmFootCons GirWasmLibFoot GirWasmPrimFoot.
 Import ListNotations.
 
 Local Open Scope Z_scope.
 
 (** ** Arguments into fresh locals, by [fsY] *)
 
-Lemma fenv_above : forall a b m lim ls ls' Es vs n, fenv a b m lim ls Es vs -> Forall (fun e => (n <= snd e)%nat) Es ->
-  (forall i, (n <= i)%nat -> nth_error ls' i = nth_error ls i) -> fenv a b m lim ls' Es vs.
-Proof.
-  intros a b m lim ls ls' Es vs n H. unfold fenv in *. induction H as [|e v Es vs He Hr IH]; intros B F; constructor.
-  - inversion B; subst. rewrite (lslice_ext ls' ls); [exact He |]. intros i _. apply F. lia.
-  - apply IH; [inversion B; auto | exact F].
-Qed.
+(* [fenv_above], [set_all_okF]: GirWasmFootCons. *)
 
 Lemma fenv_frame : forall a b m lim ls ls' n Es vs, fenv a b m lim ls Es vs -> mbound n Es -> frame n ls ls' ->
   fenv a b m lim ls' Es vs.
@@ -34,42 +28,6 @@ Proof.
   intros a b m lim ls ls' n Es vs H B F. unfold fenv in *. induction H as [|e v Es vs He Hr IH]; constructor.
   - inversion B as [| ? ? Be _]; subst. rewrite (lslice_frame n ls ls') by assumption. exact He.
   - apply IH. inversion B; auto.
-Qed.
-
-Lemma set_all_okF : forall M run ts c ks c1 cE s wss vs st a b m hp (P : state -> list val -> Prop),
-  fresh_many ts c = (ks, c1) -> ext c1 cE -> map typeof (s_locals s) = c_locals cE ->
-  fsYs a b m hp ts wss vs ->
-  (forall ls', map typeof ls' = map typeof (s_locals s) ->
-     (forall i, (i < length (c_locals c) \/ length (c_locals c1) <= i)%nat -> nth_error ls' i = nth_error (s_locals s) i) ->
-     fenv a b m hp ls' (combine ts ks) vs -> P (with_locals s ls') st) ->
-  wp M run (set_all ts ks) s (rev wss ++ st) P.
-Proof.
-  intros M run ts. induction ts as [|t ts IH]; intros c ks c1 cE s wss vs st a b m hp P Hf He Ht Hr HP.
-  - cbn in Hf. injection Hf as <- <-. destruct vs; cbn [fsYs] in Hr; [| contradiction]. subst wss.
-    destruct s as [ls g mm]. apply wp_nil. exact (HP ls eq_refl (fun _ _ => eq_refl) (Forall2_nil _)).
-  - cbn in Hf. destruct (fresh_many ts (mk_cst (c_locals c ++ flat t) (c_data c) (c_insts c))) as [ks' c2] eqn:E.
-    injection Hf as <- <-.
-    destruct vs as [|v vs]; cbn [fsYs] in Hr; [contradiction |]. destruct Hr as [Rv Rvs].
-    pose proof (fsY_rflat _ _ _ _ _ _ _ Rv) as Rv'.
-    destruct (fresh_many_ext _ _ _ _ E) as [X2 [_ Fb]].
-    pose proof (ext_length _ _ X2) as Lx. cbn [c_locals] in Lx. rewrite length_app in Lx.
-    rewrite <- (firstn_skipn (length (flat t)) wss), rev_app_distr, <- app_assoc.
-    cbn [set_all]. apply wp_app.
-    eapply (IH _ _ _ cE s _ vs _ a b m hp); [exact E | exact He | exact Ht | exact Rvs |].
-    intros ls' T' O' Me'.
-    destruct (fresh_at ls' c (flat t) cE ltac:(rewrite T'; exact Ht) (ext_trans _ _ _ X2 He)) as [Lk Tk].
-    apply (wp_bind M run (nflat t) (length (c_locals c)) _ (with_locals s ls') st);
-      [exact (rflat_length _ _ _ _ _ Rv') | exact Lk
-      | cbn [s_locals with_locals]; unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Rv') |].
-    intros ls'' T'' O'' S''. cbn [s_locals with_locals] in T'', O''.
-    change (with_locals (with_locals s ls') ls'') with (with_locals s ls'').
-    apply HP.
-    + rewrite T''. exact T'.
-    + intros i Hi. rewrite O'' by (unfold nflat; lia). apply O'. cbn [c_locals]. rewrite length_app. lia.
-    + constructor.
-      * cbn [fst snd]. rewrite S''. exact Rv.
-      * eapply fenv_above; [exact Me' | | intros i Hi; apply O''; right; exact Hi].
-        eapply Forall_impl; [| exact Fb]. intros e [H1 _]. cbn [c_locals] in H1. rewrite length_app in H1. unfold nflat. lia.
 Qed.
 
 (** ** A carried table as its array view *)
@@ -169,7 +127,7 @@ Proof.
   intros M F s st hp cE ws vs a b Hlib HlibF He Hmo Ht A Hb Hf.
   assert (HeB : ext cb cE) by (eapply ext_trans; [exact X2 | exact He]).
   rewrite <- app_assoc. apply wp_app.
-  eapply (set_all_okF M (exec F M) ats c ks ca cE s ws vs st a b (mem_bytes (s_mem s)) hp);
+  eapply (set_all_okF M (exec F M) ats c ks ca cE s ws vs st (mem_bytes (s_mem s)) hp a b);
     [exact Ef1 | eapply ext_trans; [exact Xb | exact HeB] | exact Ht | exact Hf |].
   intros ls1 T1 O1 Me1.
   apply wp_app.
@@ -328,6 +286,35 @@ Proof.
     all: first [ discriminate Hc | injection Hc as <- _ _; discriminate Es | apply lib_call_psimF; exact Hc ].
 Qed.
 
+(** ** [XPrim]: the arguments by [cexps_simF], the primitive by [cprim_psimF] *)
+
+Theorem prim_simF : forall L, lib_ok alloc L -> lib_okF alloc L -> forall db p es, prim_okA p = true ->
+  Forall (sime_f L db) es -> sime_f L db (XPrim p es).
+Proof.
+  intros L Hlib HlibF db p es Hp IHes. split.
+  - apply prim_simA; [exact Hlib | exact Hp |]. eapply Forall_impl; [| exact IHes]. intros e He. exact (proj1 He).
+  - intros Gs Rs cc t code c' Hc.
+    assert (Hpc : p <> PBin OConcat) by (intros ->; discriminate Hp).
+    rewrite cexp_prim in Hc by exact Hpc.
+    destruct (cexps L db Gs Rs es cc) as [[[ats codes] c1]|] eqn:E1; [| discriminate].
+    destruct (cprim L p ats c1) as [[[rt cp] c2]|] eqn:E2; [| discriminate].
+    injection Hc as <- <- <-.
+    destruct (cexps_simF _ _ _ _ _ _ _ _ _ IHes E1) as [X1 W1].
+    pose proof (proj1 (cprim_psimA L p ats c1 rt cp c2 Hp E2)) as X2.
+    pose proof (cprim_psimF L p ats c1 rt cp c2 Hp E2) as WF.
+    intros M F G rho s st hp cE a b He Hi Hb Hd HG HR.
+    apply wp_app. eapply wp_mono;
+      [| exact (W1 M F G rho s st hp cE a b (ext_trans _ _ _ X2 He) (conj Hi (conj Hb (conj Hd (conj HG HR)))))].
+    intros s1 st1 [Ht1 [hp1 [Gr1 [vs [wss [Evs [-> Fs1]]]]]]].
+    assert (Hb1 : (b <= hp1)%N) by (pose proof (proj2 (proj2 (proj2 (proj2 Gr1)))); lia).
+    eapply wp_mono; [| exact (WF M F s1 st hp1 cE wss vs a b Hlib HlibF He (minv_mod _ _ _ _ _ _ _ _ _ _ _ Hi) Ht1
+                                 (proj1 (proj2 (proj2 Gr1))) Hb1 Fs1)].
+    intros s2 st2 Post hp' v ws Gr Est Ev Hr.
+    assert (Ev' : prim_sem p vs = Some v) by (rewrite geval_prim, Evs in Ev; exact Ev).
+    exact (Post hp' v ws (proj1 (proj2 (proj2 Gr))) Est Ev' Hr).
+Qed.
+
+Print Assumptions prim_simF.
 Print Assumptions view_psimF.
 Print Assumptions get_psimF.
 Print Assumptions cprim_psimF.

@@ -88,6 +88,7 @@ theories/GirWasmLibFoot.v
 theories/WasmLibFoot.v
 theories/GirWasmPrimFoot.v
 theories/GirWasmConcatFoot.v
+theories/GirWasmTabFoot.v
 theories/GirWasmFrag.v
 theories/GirWasmTerm.v
 theories/GirWasmLoop.v
@@ -108,11 +109,17 @@ theories/GirWasmRow.v
 theories/GirWasmConcat.v
 theories/GirWasmPrimAll.v
 theories/GirWasmSimAll.v
+theories/GirWasmFootMem.v
+theories/GirWasmFootSim.v
+theories/GirWasmFootCons.v
+theories/GirWasmFootMatch.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
 theories/GirWasmTickGen.v
 theories/GirWasmCarried.v
 theories/GirWasmCarriedFoot.v
+theories/GirWasmCarriedHdr.v
+theories/GirWasmCarriedImg.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

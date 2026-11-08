@@ -1519,10 +1519,47 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
   -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v ->
   fsY a b (mem s') hp' t ws v`. `sime_f e := sime e /\ forall .., cexp ..
   = Some .. -> simF ..`. `wp_and` conjoins it with `sim`.
-- Proved: `fsY_rflat` (fsY implies rflat, every type), `fsY_mono`,
-  `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`, `outs_below/above/sub`.
-- Next: `fsY_below` (laid out below `a`: every type), `fsY_fsafe` and
-  `fsY_write` (yfree types), `join` lemmas, then the construct cases.
+- Proved in GirWasmFoot.v (closed): `fsY_rflat` (fsY implies rflat, every
+  type), `fsY_mono`, `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`,
+  `outs_below/above/sub`, `fsY_below` (laid out below `a`: every type),
+  `fsY_write` (a `yfree` value survives any write inside `[a, b)` or above
+  the bound: `agree_out`) and `fsY_fsafe` (`yfree`: it is `fsafe`).
+- Construct companion (closed, all `sime_f L db e` = `sime` and `simF`):
+  - GirWasmFootMem.v: `rY_reloc` (copies), `rY_bytes` (what `store_at`
+    writes, from `fsY` words, at a place outside `[a, b)`), `rY_anywhere`,
+    `load_at_wpF`.
+  - GirWasmFootSim.v: the working form `simFull` (pre `fpre` = `minv`, `b
+    <= hp`, data outside, `fenv` of both environments; post `mpostF` =
+    `mpost` with an `fsY` result); `sim_full` (from `sim` and `simF`, by
+    `wp_and`), `full_simF` (back to `simF`: `grown` fixes the top by
+    `arena_top`, the stack the words), `sime_f_full`; `fpre_after/bind`,
+    `fsY_join`, `coerce_okF`, `branch_okF`; cases `var_simF`, `glob_simF`,
+    `bail_simF`, `let_simF`, `if_simF`.
+  - GirWasmFootCons.v: `blk_okF`, `mk_sum_okF`, `mk_cell_okF` (blocks at
+    the old top `hp >= b`, payload `rY` by `rY_bytes`), `store_fields_okF`,
+    `mk_record_okF`, `cexps_simF` (`fsYs`), `set_all_okF`; cases
+    `nil_simF`, `cons_simF` (`cons_genF`), `case_simF`, `inl_simF`,
+    `inr_simF` (`sum_genF`), `tup_simF` (`rec_genF`), `proj_simF`,
+    `const_simF` (strings by the data hypothesis), `with_simF`,
+    `glet_simF`.
+  - GirWasmFootMatch.v: `matchl_simF` (cells and arrays).
+- Not done (next holder, in order): the loops, mirroring each `*_gen_sim`
+  with `fpre`/`mpostF`/`fsY`: GirWasmLoopSim (`range_gen_sim`,
+  `while_gen_sim`, `foldv_gen_sim`; loop invariants carry `fenv` for the
+  accumulator and the environment), GirWasmFoldL (`foldl_gen_sim`: the
+  pointer stack is at `[hp, ..)`, so above `b`), GirWasmMap
+  (`range_map_gen`, `foldv_map_gen`: scalar elements stored above `hp`,
+  `rY` of a scalar is `rmem` plus `outs_above`), GirWasmLoopCases; then
+  XPrim and concatenation against F2's `lib_okF` (WasmLibFoot.v, branch
+  wasm-footB); then `sime_f_all`, the induction of `sim_all_ok3` (with
+  `hd_ok`/`chain_ok` carried as `sime_f` versions; weaken induction
+  hypotheses with explicit `proj1` terms, never `apply .. in`).
+- Pitfalls met: `arr_mono`/`arr` do not mention the memory, so give it
+  (`arr_mono _ _ m m`) and solve the `exact` goal before an `eauto` goal
+  (else `eauto` instantiates the element predicate by the target);
+  `apply Ht` on an induction hypothesis over `a b` leaves evars (use the
+  term `Ht _ _ _ _ _ _ Hx` or `eapply`); after `destruct t` the `YRaw`
+  goal is LAST; `cbn` before `lia` unfolds `ld` (use plain `lia`).
 - F2 (primitives and library, branch `wasm-footB`):
   - `theories/GirWasmLibFoot.v` (closed): the library obligation beside
     `inst_ok` (no `GirWasm.v` change): `inst_okF alloc L p ats rt f` = a
@@ -1531,10 +1568,8 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
     `inst_okF_scalar` (any instance with a `YU`/`YB`/`YI` result),
     `fsY_str_fresh` (a string at or above `b`), `call_specF_same` (the
     arguments' own words, state untouched), `call_specF_fuel`,
-    `inst_ok_funcs`/`inst_okF_funcs`. NOTE: `fsYs`/`fsYs_rflats` are
-    defined here AND in F1's draft `GirWasmFootCons.v` (same definition):
-    whichever merges second must drop its copy and import the other (or
-    move them to `GirWasmFoot.v`).
+    `inst_ok_funcs`/`inst_okF_funcs`. `fsYs` is F1's
+    (`GirWasmFootCons`, imported).
   - `theories/WasmLibFoot.v` (closed): `concat_instF`, `show_instF` (fresh
     strings at or above the old top), `arr_id_instF`, scalar instances;
     `foot_lib` = `proved_lib` without `PMergeRows`, `PMinusRows`,
@@ -1545,14 +1580,21 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
     composes), `psimF_scalar` (from `psim`), `psimF_trap`,
     `lib_call_psimF` (from `lib_okF`), `rY_ty`/`rY_flds_ty` (`rY` at
     `ty_gty t` is `rmem_ty` with `rtyO`), `row_enc_psimF`, `row_dec_psimF`.
-  - Written, not yet in `_CoqProject` (needs F1's `GirWasmFootMem.load_at_wpF`):
-    `theories/GirWasmTabFoot.v`: `set_all_okF`, `coerce_refF`,
-    `view_pushF`, `view_psimF` (a carried table's view: header exempt,
-    rows `rY`), `get_psimF`, `cprim0_reads_psimF`, `cprim_psimF` (every
-    `prim_okA` primitive). Checked against F1's draft `GirWasmFootMem.v`.
-  - Next: `prim_simF` (`XPrim`, from F1's `cexps_simF` and `cprim_psimF`),
-    concatenation (`concat_code_ok` must expose its result words
-    `[V32 hp; V32 n]`: a fresh string at the old top).
+  - `theories/GirWasmTabFoot.v` (closed): `fenv_frame`, `coerce_refF`,
+    `coerce_viewF`, `view_pushF`, `view_psimF` (a carried table's view:
+    header exempt, rows `rY`), `get_psimF` (by `load_at_wpF`),
+    `cprim0_reads_psimF`, `cprim_psimF` (every `prim_okA` primitive), and
+    THE `XPrim` CASE: `prim_simF : lib_ok alloc L -> lib_okF alloc L ->
+    prim_okA p = true -> Forall (sime_f L db) es -> sime_f L db (XPrim p
+    es)` (from `cexps_simF` and `cprim_psimF`).
+  - `theories/GirWasmConcatFoot.v` (closed): `concat_simF`,
+    `concat_sime_f : chain_ok x -> chain_ok y -> sime_f (XPrim (PBin
+    OConcat) [x; y])` (the result is a fresh string at the old top whatever
+    the operands; `GirWasmConcat.concat_code_ok` now also gives its result
+    words `[V32 hp; V32 n]`, `concat_sim` adjusted).
+  - For `sime_f_all`: `prim_simF` needs `lib_okF` of the library; proved
+    for `WasmLibFoot.foot_lib` (`foot_lib_ok`, `foot_lib_okF`), not yet
+    for `proved_lib`/`mixed_lib` (the row primitives below).
   - REQUEST to the primitives side (`wasm-prims`): the four row primitives
     are out of `foot_lib` because their call theorems
     (`WasmMergeV.mergev_inst`'s run, `WasmSortCall.sortv_run`,
@@ -3263,6 +3305,70 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     0.40 of unfused, 0.60 of stage 1; the hand-built target is 37 µs: what
     is left is `items` itself (the rows and the per-row strings are still
     built, then scanned by `response`), i.e. (iii)-(iv).
+- **Equal keys, and where group points are made (fifth holder,
+  2026-11-08; proved, closed, whole tree builds).** In `GirFuseGroup.v`:
+  - `gpt` now matches on the accumulator of rows first. No row yet: as
+    before (`V` from `[]`, `PRowEq` decode check). A head row: `PCmp` of
+    the key with the head row's key; `0` (consecutive group points of one
+    group): the group's code runs from the head row's values `W`
+    (`rk 4 k ev` with `proj1 head` bound), so `vstep` checks the merged
+    run, and the head row becomes `(proj0 head, V ++ W)`; `-1`: `V` from
+    `[]` and, if not empty, the row `(key, V)` in front (no second key
+    check); anything else bails. `rk d k ev` is the renaming
+    (accumulator to local 0, the rest `d` deeper), `rk_ok`.
+  - Proof: `gfold_hd` (the head group of sorted pairs starts with the
+    first pair's value, its key decodes like the first pair's, its values
+    are `gcmp`-sorted), `gfold_run2` (values with a row-equal key join the
+    head group, which keeps its key), `gfold_app`, `sorted_run`,
+    `pair_cmp_pk2`, `eq_z`, `pcmp_zero`; `gp_ok` redone by cases on the
+    head row. No change to the invariant `inv` or to `grw_ok`.
+  - **Where group points are made (untrusted heuristics, for speed only;
+    the run-time checks decide correctness).** Equal keys alone left two
+    bails: report def 8 (orders grouped by customer: the key is a
+    *second* column of the scanned table, out of order) and Friendzi def
+    215 (the values are computed by arithmetic, out of order). A bail is a
+    cliff (the host falls back to the interpreter), so `gsub` now carries
+    tags of the locals (`tag`: 1/2/3 the outermost scan's index, row, first
+    field; 4 the second field of a two-field outermost row; 7/6/5 an inner
+    scan's index, row, first field; `top` says whether a scan was entered)
+    and `gp` fires only when the key is tagged 3 and every emitted value
+    (or its first tuple field) is tagged 4 or 5 (`vgood`/`lead_ok`). The
+    proof only threads the arguments (`gsub_ok` holds for every tagging).
+    Residual risk, by design: a value tagged 5 comes in order within one
+    outer row, so two outer rows with the same key (an outer table without
+    a key on that column) and inner values out of order would still bail;
+    app's `request(rid)` is keyed. The exact fix is a dedup-tolerant
+    `vstep` (equal values skipped, as `sort_dedup` drops them), which needs
+    `inv` restated over `sort_dedup pair_cmp E` (WasmSortV's
+    `sort_dedup_eq` characterization, with a predicate on which `pair_cmp`
+    `Eq` is equality), or the check-then-fall-back form.
+  - Checked: `check.sh` over all six suite benchmarks, `OL_WASM_FUSE=0` and
+    `=1`, reload and chained: all agree, none bails (reach-200 and
+    report-300x1500 included); Friendzi 438/438 with both, all through the
+    generated code (`fz.sh`). report's def 8 is now left unfused (it is
+    rewrite 7's case), def 10 is fused.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, µs, medians of 5; other agents'
+    Docker builds may have been running): todo-get-1000 unfused 181.1,
+    `s1` 127.2, `1` 79.5 (0.44 of unfused; unchanged by this commit);
+    reach-200 unfused 51.6, `s1` 58.4, `1` 50.4 (stage 1 alone is slower
+    on reach; the group point brings it back to unfused).
+  - Diagnostic: `OL_WASM_FUSE_ONLY=n` (girwasm.ml) takes definition `n`
+    from the whole pass and the others from `GirFuse` alone (how def 215
+    was found: one `fzprof` run per fused definition).
+  - Fifth holder stopped here (context). Deliverables (iii), (iv) and 7
+    not started. What (iii) needs that the plan above leaves implicit:
+    `response` reads `items` as a *global* (g15), so the rewrite is
+    program-level, not per expression: a step of `fuse_prog`'s kind that
+    rewrites definition j using definition i < j's code (`run_defs`
+    gives `nth_error G i = geval G_i [] d_i` with `G_i` a prefix of `G`;
+    a lemma that `geval` only reads globals below its own index, so the
+    prefix suffices). Then R1's scan of `PArr(PMergeRows(PToList g9;
+    PSortRows(rows)))` needs: `g9` empty (a run-time check `PLen g9 = 0`,
+    or the merge with `[]`), `PSortRows` the identity on the group rows
+    (strictly sorted by key: from `inv`, `gfold` of strictly sorted pairs
+    gives strictly increasing keys), and the scan by index over the array
+    equal to a fold over the list.
 - **Next for (iii)-(iv)** (not started): as planned above; `items` is now
   `PArr(PMergeRows(PToList g9; PSortRows(with([nil]; foldr(with([nil];
   range over g11 ... gpt ...); v0; cons)))))`, so `R1`'s scan of `items`

@@ -17,7 +17,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge.
-From OC Require Import GirWasmFoot GirWasmLibFoot WasmLib.
+From OC Require Import GirWasmFoot GirWasmFootCons GirWasmLibFoot WasmLib.
 Import ListNotations.
 
 Local Open Scope Z_scope.
