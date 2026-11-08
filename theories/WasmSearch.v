@@ -563,3 +563,30 @@ Proof.
   rewrite Du, Dw.
   destruct upper, (value_cmp u w); reflexivity.
 Qed.
+
+(** ** The instance functions *)
+
+(** [PRBsearch] on a table of records [ts] and a key record: parameters
+    0 p, 1 n, 2 key; locals 3 lo, 4 hi, 5 mid, 6 x, 7 scratch. *)
+Definition f_rbs (ts : list gty) : func :=
+  mk_func [I32; I32; I32] [I64] bs_locals (bs_body 3 (rbs_test 3 ts)).
+
+(** [PBsearch] on a table of rows [rowt] by its first column [t0]:
+    parameters 0 p, 1 n, then the key's flat values; then [lo], [hi],
+    [mid], [x], scratch. *)
+Definition f_pbs (rowt t0 : gty) (upper : bool) : func :=
+  mk_func ([I32; I32] ++ flat t0) [I64] bs_locals
+    (bs_body (2 + nflat t0) (pbs_test (2 + nflat t0) t0 (Z.of_N (msize rowt)) upper)).
+
+Lemma rflat_key_args : forall m lim t ws k, flat_key t = true -> rflat m lim t ws k -> args_ok (flat t) ws = true.
+Proof.
+  intros m lim t ws k Ht H. destruct t; try discriminate;
+    destruct ws as [|[] [|[] [|]]]; destruct k; cbn [rflat] in H; try contradiction; reflexivity.
+Qed.
+
+Lemma in_range_small : forall z, 0 <= z < 2 ^ 32 -> in_range z = true.
+Proof. intros z H. unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. Qed.
+
+Lemma row_addr : forall p mid sz, 0 <= p ->
+  Z.to_N (p + Z.of_nat mid * Z.of_N sz) = (Z.to_N p + N.of_nat mid * sz)%N.
+Proof. intros p mid sz Hp. lia. Qed.
