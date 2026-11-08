@@ -9199,6 +9199,17 @@ val lit_max : rpiece -> Big_int_Z.big_int
 
 val show_into : int -> int -> int -> int -> int -> int -> instr list
 
+val le_val0 : Big_int_Z.big_int list -> Big_int_Z.big_int
+
+val sgn : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val put_lit_go :
+  int -> int -> Big_int_Z.big_int -> Big_int_Z.big_int list -> instr list
+
+val put_lit : int -> Big_int_Z.big_int list -> instr list
+
+val esc_mask : Big_int_Z.big_int
+
 val esc_into : int -> int -> int -> int -> instr list
 
 val append_fn : rpiece list -> gty list -> func option

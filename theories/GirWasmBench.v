@@ -621,23 +621,57 @@ Definition show_into (px d x t cnt q : nat) : list instr :=
                             get x; i64 10; IBin I64 BDivU; set x; get x; IEqz I64; IBrIf 1; IBr 0]];
    get d; get cnt; add32; set d].
 
-(** The escape of the string in locals [pp], [S pp] at [d]. *)
+(** A constant's bytes at [kd], as 8-, 4-, 2- and 1-byte stores of
+    constants (todo.wat's idiom), then [kd] past them. *)
+Definition le_val (bs : list Z) : Z := fold_right (fun b acc => b + 256 * acc) 0 bs.
+Definition sgn (bits : Z) (v : Z) : Z := if v <? 2 ^ (bits - 1) then v else v - 2 ^ bits.
+
+Fixpoint put_lit_go (fuel : nat) (kd : nat) (off : N) (bs : list Z) : list instr :=
+  match fuel with
+  | O => []
+  | S f =>
+      match bs with
+      | [] => []
+      | _ =>
+          if (8 <=? length bs)%nat then
+            [get kd; i64 (sgn 64 (le_val (firstn 8 bs))); IStore I64 None off] ++ put_lit_go f kd (off + 8)%N (skipn 8 bs)
+          else if (4 <=? length bs)%nat then
+            [get kd; i32 (sgn 32 (le_val (firstn 4 bs))); IStore I32 None off] ++ put_lit_go f kd (off + 4)%N (skipn 4 bs)
+          else if (2 <=? length bs)%nat then
+            [get kd; i32 (le_val (firstn 2 bs)); IStore I32 (Some P16) off] ++ put_lit_go f kd (off + 2)%N (skipn 2 bs)
+          else [get kd; i32 (le_val (firstn 1 bs)); IStore I32 (Some P8) off] ++ put_lit_go f kd (off + 1)%N (skipn 1 bs)
+      end
+  end.
+
+Definition put_lit (kd : nat) (bs : list Z) : list instr :=
+  match bs with
+  | [] => []
+  | _ => put_lit_go (length bs) kd 0 bs ++ [get kd; i32 (Z.of_nat (length bs)); add32; set kd]
+  end.
+
+(** The bytes [Expr.escape] rewrites, all below 64, as a bit mask. *)
+Definition esc_mask : Z := 2 ^ 34 + 2 ^ 38 + 2 ^ 39 + 2 ^ 60 + 2 ^ 62.
+
+(** The escape of the string in locals [pp], [S pp] at [d]: a byte at or
+    above 64, or outside the mask, is stored as it is (one compare for
+    letters); the five others as their entity in word stores. *)
 Definition esc_into (pp d i ch : nat) : list instr :=
   [i32 0; set i;
    IBlock None [ILoop None (
      [get i; get (S pp); IRel I32 RGeU; IBrIf 1;
       get pp; get i; add32; ILoad I32 (Some (P8, SX_U)) 0; set ch;
-      get ch; i32 60; IRel I32 REq;
-      IIf None (put_bytes d [38; 108; 116; 59])
-       [get ch; i32 62; IRel I32 REq;
-        IIf None (put_bytes d [38; 103; 116; 59])
-         [get ch; i32 38; IRel I32 REq;
-          IIf None (put_bytes d [38; 97; 109; 112; 59])
-           [get ch; i32 34; IRel I32 REq;
-            IIf None (put_bytes d [38; 113; 117; 111; 116; 59])
-             [get ch; i32 39; IRel I32 REq;
-              IIf None (put_bytes d [38; 35; 51; 57; 59])
-               [get d; get ch; IStore I32 (Some P8) 0; get d; i32 1; add32; set d]]]]];
+      get ch; i32 64; IRel I32 RGeU;
+      IIf (Some I32) [i32 1] [i64 esc_mask; get ch; IExtendU; IBin I64 BShrU; i64 1; IBin I64 BAnd; IEqz I64];
+      IIf None [get d; get ch; IStore I32 (Some P8) 0; get d; i32 1; add32; set d]
+       [get ch; i32 60; IRel I32 REq;
+        IIf None (put_lit d [38; 108; 116; 59])
+         [get ch; i32 62; IRel I32 REq;
+          IIf None (put_lit d [38; 103; 116; 59])
+           [get ch; i32 38; IRel I32 REq;
+            IIf None (put_lit d [38; 97; 109; 112; 59])
+             [get ch; i32 34; IRel I32 REq;
+              IIf None (put_lit d [38; 113; 117; 111; 116; 59])
+               (put_lit d [38; 35; 51; 57; 59])]]]];
       get i; i32 1; add32; set i; IBr 0])]].
 
 Definition append_fn (ps : list rpiece) (ats : list gty) : option func :=
@@ -659,9 +693,9 @@ Definition append_fn (ps : list rpiece) (ats : list gty) : option func :=
                    | REsc a => [get (S (pa a)); IExtendU; i64 6; IBin I64 BMul; IBin I64 BAdd]
                    | _ => [] end) ps in
       let code := fun p => match p with
-        | RLit s => put_bytes d (str_zs s)
+        | RLit s => put_lit d (str_zs s)
         | RStr a => [get d; get (pa a); get (S (pa a)); IMemCopy; get d; get (S (pa a)); add32; set d]
-        | RIf a s1 s2 => [get (pa a); IIf None (put_bytes d (str_zs s1)) (put_bytes d (str_zs s2))]
+        | RIf a s1 s2 => [get (pa a); IIf None (put_lit d (str_zs s1)) (put_lit d (str_zs s2))]
         | RShow a => show_into (pa a) d x t cnt q
         | REsc a => esc_into (pa a) d i ch
         end in

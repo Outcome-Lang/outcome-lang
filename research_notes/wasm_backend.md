@@ -2273,9 +2273,36 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   the rendering's cost was mostly per byte, not the temporaries). report
   does not change: its join is over 300 short lines; its cost is the
   sort and grouping (rewrite 7, `PGroupFold`).
-- **Next, in order of measured effect**: the `PAppend` instance's idioms
-  (word stores for literals, a 256-byte class table for escape: library
-  only, no proof change); then 1-2 with `sfact` and 3-4 (the collect pass),
-  which is where todo-get's remaining ~55 µs and the pair records are; then
-  7. The question for the coordinator is whether to continue to 3-4 given
-  the first bar was missed for the reason above.
+- **PAppend idioms** (bench library only, no proof change): literals as
+  8/4/2/1-byte stores of constants (`put_lit`), escape with a one-compare
+  fast path for bytes at or above 64 and a 64-bit mask for the rest, the
+  entities as word stores. Re-measured (same script, benchq headless 2
+  cores, another agent's dune build running alongside), off / on µs:
+  todo-get-1000 234/175, 247/174, 230/153 (on/off 0.67-0.75);
+  todo-get-100 24.8/18.9, 21.3/18.0, 31.8/20.6; report 289/349, 423/377,
+  339/309 (noise). A further few percent on todo-get; the rest of the gap
+  is the collect pass, as the split predicted.
+- **Friendzi** (`bench/fusionvar/fz.sh`: `fzprof friendzi.ol 20 6 2`,
+  `OL_GEN=check OL_GEN_KIND=w FZ_INCR=check`): with `OL_WASM_FUSE=0` and
+  `=1`, 438 ticks each, all through the generated code, all equal to
+  `tick`. Suite: every benchmark agrees, both settings, reload and chained.
+- **Next (handoff)**: rewrites 1-2 with `sfact`, then 3-4, then 7 with
+  `PGroupFold` (this piece names and owns it; check the primitives piece's
+  hash-grouping section on wasm-backend first). How to continue:
+  - Where: `theories/GirFuse.v`. `fz` applies `rw` at each primitive node
+    bottom-up; new rewrites go in `rw` (or in a pass before `fz` that
+    needs the globals' facts, for 1-2: `fuse_prog` then threads a list of
+    per-global facts through the definitions, and `fz_ok` gets a
+    `genv_ok F G` hypothesis).
+  - Statement style: `refines e' e` (fused `Some v` gives original
+    `Some v`), composed by `fz_ok`; per-rewrite lemmas in the style of
+    `join_ok`/`chain_eq`.
+  - Proof technique that worked: views (`app_parts`, `join_parts`, `lit`)
+    with a generic `repeat match ... is_var x; destruct x` proof, rather
+    than big intro patterns; lemmas `prim1_eval`/`prim2_eval`/`let_some`/
+    `range_some` with explicit arguments instead of `cbn` on `geval`;
+    `cbv beta iota` before rewriting inside a match; after `destruct ...
+    eqn:E`, hypotheses that mentioned the term are rewritten too (so pass
+    `eq_refl`, not `E`).
+  - Tools: `bench/fusionvar/check.sh` (agreement), `ab.sh` (A/B timing),
+    `fz.sh` (Friendzi), `prof.sh` (the split).
