@@ -274,7 +274,7 @@ Qed.
 (** The count of an array whose elements take space fits 32 bits. *)
 Lemma arr_count : forall R sz lim p c l, (0 < sz)%N -> (lim < 2 ^ 32)%N -> arr R sz lim p c l -> 0 <= c < 2 ^ 32.
 Proof.
-  intros R sz lim p c l Hsz H32 [Ec [Hin _]]. unfold inb in Hin. subst c. nia.
+  intros R sz lim p c l Hsz H32 [[Ec Hc] [Hin _]]. subst c. lia.
 Qed.
 
 Definition f_len : func := mk_func [I32; I32] [I64] [] [ILocalGet 1; IExtendU].
@@ -287,7 +287,7 @@ Proof.
   destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
   destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
-  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec _].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [[Ec _] _].
   assert (Rl : in_range (Z.of_nat (List.length l)) = true).
   { unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
   replace (prim_sem PLen [v1])
@@ -362,7 +362,7 @@ Proof.
   destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   destruct (rflat_YT _ _ _ _ _ A2) as [pk [y [-> [-> [Pk Fy]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
-  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec [Hin Hel]].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [[Ec _] [Hin Hel]].
   assert (Hlen : Z.of_nat (List.length l) < 2 ^ 32) by lia.
   assert (Hps : prim_sem (PRBsearch n) [v1; GT y] = bs_result (gbs bs_fuel (row_below (GT y)) l 0 (List.length l)))
     by (destruct Ev as [-> | [loc ->]]; reflexivity).
@@ -409,7 +409,7 @@ Proof.
   destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [kv [-> [-> [A1 A2]]]]]]].
   destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
-  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec [Hin Hel]].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [[Ec _] [Hin Hel]].
   assert (Hlen : Z.of_nat (List.length l) < 2 ^ 32) by lia.
   assert (Hps : prim_sem (PBsearch n upper) [v1; kv] = bs_result (gbs bs_fuel (first_below upper kv) l 0 (List.length l)))
     by (destruct Ev as [-> | [loc ->]]; reflexivity).
