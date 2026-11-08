@@ -33,4 +33,12 @@ let read_rels (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value
      where [getter] gives 256); [gets]: in bulk (None exactly when a byte of
      it is outside) *)
   let getw a = if a >= 0 && a + 4 <= n then b a lor (b (a + 1) lsl 8) lor (b (a + 2) lsl 16) lor (b (a + 3) lsl 24) else 1 lsl 32 in
-  C.decode_rels_n (getter i) getw (fun a k -> Wasmrt.read i a k) schemas hdr
+  let gets a k =
+    if a < 0 || k < 0 || a + k > n then None
+    else if k > 256 then Wasmrt.read i a k
+    else begin
+      let s = Bytes.create k in
+      for j = 0 to k - 1 do Bytes.unsafe_set s j (Bigarray.Array1.unsafe_get v (a + j)) done;
+      Some (Bytes.unsafe_to_string s)
+    end in
+  C.decode_rels_n (getter i) getw gets schemas hdr

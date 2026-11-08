@@ -265,35 +265,34 @@ Extract Constant encode_rels_n =>
      let al t = match t with TInt -> 8 | TBool | TStr -> 4 | _ -> 1 in
      let sz t = match t with TInt | TStr -> 8 | TBool -> 4 | _ -> 0 in
      let up k o = (o + k - 1) / k * k in
-     let row_size ts = up 8 (List.fold_left (fun o t -> up (al t) o + sz t) 0 ts) in
+     (* each column with its offset in the row, and the row's size *)
+     let layout ts =
+       let rec go off = function [] -> ([], off) | t :: ts -> let o = up (al t) off in let (l, e) = go (o + sz t) ts in ((t, o) :: l, e) in
+       let (l, e) = go 0 ts in (l, up 8 e) in
      let lim = 1 lsl 32 in
      try
        let nrel = List.length schemas in
        if List.length facts <> nrel then raise No;
+       let lays = List.map layout schemas in
        (* the image's size (exact for facts the encoder accepts), so it is
           written into one zeroed buffer: padding is never written *)
-       let total = ref (8 * nrel) in
-       List.iter2 (fun ts rows ->
-         let sb = ref 0 in
-         List.iter (fun vs ->
-           if List.compare_lengths ts vs = 0 then
-             List.iter2 (fun t v -> match t, v with TStr, VStr s -> sb := !sb + String.length s | _ -> ()) ts vs) rows;
-         total := !total + up 8 (List.length rows * row_size ts + !sb)) schemas facts;
-       let buf = Bytes.make !total (Char.chr 0) in
+       let rec strlen ts vs acc =
+         match ts, vs with
+         | TStr :: ts, VStr s :: vs -> strlen ts vs (acc + String.length s)
+         | _ :: ts, _ :: vs -> strlen ts vs acc
+         | _ -> acc in
+       let total =
+         List.fold_left2 (fun tot ts ((_, rs), rows) ->
+             tot + up 8 (List.fold_left (fun acc vs -> strlen ts vs (acc + rs)) 0 rows))
+           (8 * nrel) schemas (List.combine lays facts) in
+       let buf = Bytes.make total (Char.chr 0) in
        let pos = ref (8 * nrel) in
-       List.iteri (fun k (ts, rows) ->
-         if not (List.for_all flat ts) then raise No;
-         let start = !pos in
-         let a = base + start in
-         let n = List.length rows in
-         let rs = row_size ts in
-         let sp = ref (a + n * rs) in
-         List.iteri (fun r vs ->
-           if List.compare_lengths ts vs <> 0 then raise No;
-           let off = ref 0 in
-           List.iter2 (fun t v ->
-             let o = up (al t) !off in
-             let at = start + r * rs + o in
+       let sp = ref 0 in
+       let rec cols row cs vs =
+         match cs, vs with
+         | [], [] -> ()
+         | (t, o) :: cs, v :: vs ->
+             let at = row + o in
              (match t, v with
               | TInt, VInt z ->
                   if Big_int_Z.is_int_big_int z then Bytes.set_int64_le buf at (Int64.of_int (Big_int_Z.int_of_big_int z))
@@ -308,14 +307,21 @@ Extract Constant encode_rels_n =>
                   sp := !sp + m
               | TUnit, VUnit -> ()
               | _ -> raise No);
-             off := o + sz t) ts vs) rows;
-         pos := !sp - base;
-         pos := start + up 8 (!pos - start);
+             cols row cs vs
+         | _ -> raise No in
+       List.iteri (fun k (ts, ((cs, rs), rows)) ->
+         if not (List.for_all flat ts) then raise No;
+         let start = !pos in
+         let a = base + start in
+         let n = List.length rows in
+         sp := a + n * rs;
+         List.iteri (fun r vs -> cols (start + r * rs) cs vs) rows;
+         pos := start + up 8 (!sp - a);
          if base + !pos >= lim || n >= lim then raise No;
          Bytes.set_int32_le buf (8 * k) (Int32.of_int a);
          Bytes.set_int32_le buf (8 * k + 4) (Int32.of_int n))
-         (List.combine schemas facts);
-       if !pos <> !total then raise No;
+         (List.combine schemas (List.combine lays facts));
+       if !pos <> total then raise No;
        Some (Bytes.unsafe_to_string buf)
      with No -> None)".
 Extract Constant decode_rels_n =>
@@ -325,6 +331,9 @@ Extract Constant decode_rels_n =>
      let al t = match t with TInt -> 8 | TBool | TStr -> 4 | _ -> 1 in
      let sz t = match t with TInt | TStr -> 8 | TBool -> 4 | _ -> 0 in
      let up k o = (o + k - 1) / k * k in
+     let layout ts =
+       let rec go off = function [] -> ([], off) | t :: ts -> let o = up (al t) off in let (l, e) = go (o + sz t) ts in ((t, o) :: l, e) in
+       let (l, e) = go 0 ts in (l, up 8 e) in
      let u32 a = let v = getw a in if v < 1 lsl 32 then v else raise No in
      let field t a =
        match t with
@@ -341,12 +350,9 @@ Extract Constant decode_rels_n =>
        | _ -> raise No in
      let rows ts p c =
        if not (List.for_all flat ts) then raise No;
-       let rs = up 8 (List.fold_left (fun o t -> up (al t) o + sz t) 0 ts) in
-       let rec cols a ts off =
-         match ts with
-         | [] -> []
-         | t :: ts' -> let o = up (al t) off in let v = field t (a + o) in v :: cols a ts' (o + sz t) in
-       let rec go r acc = if r = c then List.rev acc else go (r + 1) (cols (p + r * rs) ts 0 :: acc) in
+       let (cs, rs) = layout ts in
+       let rec cols a = function [] -> [] | (t, o) :: cs -> let v = field t (a + o) in v :: cols a cs in
+       let rec go r acc = if r = c then List.rev acc else go (r + 1) (cols (p + r * rs) cs :: acc) in
        go 0 [] in
      let rec rels ss h =
        match ss with
