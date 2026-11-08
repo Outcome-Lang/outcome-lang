@@ -57,6 +57,8 @@ let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
    design, bench/suite.sh): a tick that renders something else, or nothing,
    is not timed. *)
 let expected =
+  (* OL_SUITE_NOCHECK=1 (a measurement tool, for bench/fusionvar's variant
+     programs, whose responses differ): no response is checked against these *)
   [ ("todo-get-10", (671, 0x81b48c5489d81138L)); ("todo-get-100", (6793, 0x1b2c615d5c494172L));
     ("todo-get-1000", (69795, 0x01519b348c895290L)); ("todo-post-1000", (10, 0x3a16827d2bbad5e4L));
     ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L)) ]
@@ -127,7 +129,7 @@ let run name file state inputs =
                        && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) -> ist := i'
                 | _ -> failwith (Printf.sprintf "suite %s: chained Wasm tick %d differs from ist_tick" name !n)
               end;
-              (match List.assoc_opt name expected, body_of o with
+              (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
                | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
                | None, _ -> ()
                | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
@@ -149,7 +151,7 @@ let run name file state inputs =
               match C.genc_tick k tabs ins with
               | None -> failwith "Wasm step bailed"
               | Some (_, o) ->
-                  (match List.assoc_opt name expected, body_of o with
+                  (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
                    | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
                    | None, _ -> ()
                    | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
@@ -237,7 +239,7 @@ let run name file state inputs =
     | None -> "<out of fuel>"
   in
   Printf.printf "suite %s hash bytes=%d fnv=%016Lx\n%!" name (String.length body) (fnv body);
-  (match List.assoc_opt name expected with
+  (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected) with
    | Some (bytes, hash) when bytes <> String.length body || hash <> fnv body ->
        Printf.eprintf "suite %s: WRONG RESPONSE: bytes=%d fnv=%016Lx, expected bytes=%d fnv=%016Lx (bench/rust's)\n%!" name
          (String.length body) (fnv body) bytes hash;

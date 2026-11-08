@@ -134,6 +134,55 @@ Example t_arith : int_result (mk_gprog [] (XPrim (PArith (CBin OSub (CBin OAdd (
   = Some 4.
 Proof. vm_compute. reflexivity. Qed.
 
+(** PArith modulo a positive divisor ([mod_form]): the compiled template
+    agrees with [prim_sem] where the checked path would overflow, with
+    [Z.modulo]'s sign (not [rem]'s) on negative operands. *)
+Definition arith_agree (t : ctree) (args : list Z) : bool :=
+  match int_result (mk_gprog [] (XPrim (PArith t) (map I args))), prim_sem (PArith t) (map GI args) with
+  | Some r, Some (GI r') => Z.eqb r r'
+  | _, _ => false
+  end.
+
+Definition v0 := CVar 0. Definition v1 := CVar 1. Definition v2 := CVar 2.
+Definition v3 := CVar 3. Definition v4 := CVar 4. Definition v5 := CVar 5.
+Definition cadd a b := CBin OAdd a b. Definition csub a b := CBin OSub a b.
+Definition cmul a b := CBin OMul a b. Definition cmod a b := CBin OMod a b.
+
+(** std/text.ol's [mix], its two templates. *)
+Definition mix_x := cmod (cadd (cadd (cmul v0 v1) (cmul v2 v3)) v4) v5.
+Definition mix_y := cmod (cadd (cmul v0 v1) v2) v3.
+
+Example t_mix_x : arith_agree mix_x [1800000000000; 2862933555777941757; 123456; 3202034522624059733;
+                                      1013904223; 4611686018427387847] = true.
+Proof. vm_compute. reflexivity. Qed.
+Example t_mix_y : arith_agree mix_y [4611686018427387846; 3935559000370003845; 2691343689449507681;
+                                      4611686018427387847] = true.
+Proof. vm_compute. reflexivity. Qed.
+(** The checked path traps on the same products ([OMul]'s overflow). *)
+Example t_mix_checked : int_result (mk_gprog [] (XPrim (PArith (cadd (cmul v0 v1) v2)) (map I [1800000000000; 2862933555777941757; 1]))) = None.
+Proof. vm_compute. reflexivity. Qed.
+(** Operands at the ends of the range, divisor [2^62 - 1]. *)
+Example t_mod_edges : arith_agree (cmod (csub (cmul v0 v1) (cmul v0 v0)) v2) [- 2 ^ 62; 2 ^ 62 - 1; 2 ^ 62 - 1] = true.
+Proof. vm_compute. reflexivity. Qed.
+Example t_mod_edges2 : arith_agree (cmod (cmul (cadd v0 v1) (csub v0 v1)) v2) [2 ^ 62 - 1; - 2 ^ 62; 2 ^ 62 - 3] = true.
+Proof. vm_compute. reflexivity. Qed.
+(** Negative operands, small (the direct product): [Z.modulo], so 1, not -2. *)
+Example t_mod_neg_small : arith_agree (cmod (cmul v0 v1) v2) [-5; 7; 3] = true.
+Proof. vm_compute. reflexivity. Qed.
+Example t_mod_neg_value : int_result (mk_gprog [] (XPrim (PArith (cmod (cmul v0 v1) v2)) (map I [-5; 7; 3]))) = Some 1.
+Proof. vm_compute. reflexivity. Qed.
+(** A divisor of 1, and a negative large product. *)
+Example t_mod_one : arith_agree (cmod (cmul v0 v1) v2) [- 2 ^ 61; 2 ^ 61; 1] = true.
+Proof. vm_compute. reflexivity. Qed.
+Example t_mod_neg_big : arith_agree (cmod (csub v2 (cmul v0 v1)) v3) [- 2 ^ 61 + 7; 2 ^ 60 + 3; 5; 1000000007] = true.
+Proof. vm_compute. reflexivity. Qed.
+(** Nested in a checked operator. *)
+Example t_mod_nested : arith_agree (CBin ODiv (cmod (cmul v0 v1) v2) v3) [2 ^ 61 + 1; 2 ^ 61 - 1; 4611686018427387847; 7] = true.
+Proof. vm_compute. reflexivity. Qed.
+(** A divisor that is not positive traps (falls back to the interpreter). *)
+Example t_mod_zero : int_result (mk_gprog [] (XPrim (PArith (cmod (cmul v0 v1) v2)) (map I [5; 7; 0]))) = None.
+Proof. vm_compute. reflexivity. Qed.
+
 (** Strings come from the static data. *)
 Example t_str : match runp (mk_gprog [] (XConst (GS "hi"%string))) with
   | Some (YS, [V32 p; V32 n], m) => Some (n, read_bytes (mem_bytes m) (Z.to_N p) 2)

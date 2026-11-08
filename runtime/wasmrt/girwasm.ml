@@ -72,13 +72,19 @@ let variants (m : C.wmodule) : C.wmodule =
 (* the last module compiled, and the instances asked of the library *)
 let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
 
+(* OL_WASM_FUSE=1: compile the fused program ([GirFuse.fuse_prog], proved:
+   when it returns, the original returns the same) instead of the program
+   itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
+   pass"). *)
+let fuse (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
   match schemas p g.C.gc_rels, schemas p (g.C.gc_outs @ g.C.gc_states) with
   | Some ins, Some outs -> (
       let logged = ref [] in
       let lib = { blib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } in
-      match C.compile_tick lib 0 g.C.gc_prog ins outs with
+      match C.compile_tick lib 0 (fuse g.C.gc_prog) ins outs with
       | None -> Error "the Wasm compiler refuses this program (a type it cannot lay out, or a primitive the library lacks)"
       | Some m -> (
           last_module := Some (m, !logged);
@@ -172,7 +178,7 @@ let prim_str (p : C.prim) : string =
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
-  | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith"
+  | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
 
 let rec ge_str (d : int) (e : C.ge) : string =
   let s = ge_str (d - 1) in
@@ -243,6 +249,90 @@ let () =
                in
                if c > 0 then Printf.eprintf "count: f%d %s: %d calls, %d instrs
 " k name c (List.length f.C.fn_body)) m.C.wm_funcs)
+
+(* ---- instruction-count profile of the carried module (OL_WASM_VARIANT=p,
+   measurement only) ----
+   Every instruction sequence (a function body, a block, a loop body, an
+   if arm) starts by adding its own length (its top-level instructions) to
+   an i64 counter at count_base + 8 * slot: an estimate of the
+   instructions executed (a branch out of a sequence still counts it
+   whole). Slots: one per module function, and the step function's
+   top-level code split by what compiled it: prologue, each step
+   definition, the main expression, the epilogue. Printed at exit, ranked:
+   primitive instances (summed over their call sites by primitive and
+   argument types) and the step's constructs. *)
+let carried_prof : (Wasmrt.inst -> unit) ref = ref (fun _ -> ())
+
+let count_instrs (m : C.wmodule) (step_ix : int) (step_slots : (int * int) list) (nslots : int) : C.wmodule =
+  let inc slot c =
+    let a = Big_int_Z.big_int_of_int (count_base + 8 * slot) in
+    let z = Big_int_Z.zero_big_int in
+    [ C.IConst (C.I32, a); C.IConst (C.I32, a); C.ILoad (C.I64, None, z);
+      C.IConst (C.I64, Big_int_Z.big_int_of_int c); C.IBin (C.I64, C.BAdd0); C.IStore (C.I64, None, z) ] in
+  let rec nested slot (i : C.instr) : C.instr =
+    match i with
+    | C.IBlock (bt, b) -> C.IBlock (bt, seq slot b)
+    | C.ILoop (bt, b) -> C.ILoop (bt, seq slot b)
+    | C.IIf0 (bt, a, b) -> C.IIf0 (bt, seq slot a, seq slot b)
+    | i -> i
+  and seq slot is = inc slot (List.length is) @ List.map (nested slot) is in
+  let n = List.length m.C.wm_funcs in
+  ignore nslots;
+  let fs = List.mapi (fun k (f : C.func) ->
+    if k <> step_ix then { f with C.fn_body = seq k f.C.fn_body }
+    else begin
+      (* the step's top level: runs of instructions by slot, each run
+         counted at its start; nested sequences counted in their run's slot *)
+      let slot_of t = match List.find_opt (fun (lo, _) -> t >= lo) (List.rev step_slots) with
+        | Some (_, sl) -> n + sl | None -> k in
+      let body = List.mapi (fun t i -> (slot_of t, i)) f.C.fn_body in
+      let rec runs acc cur = function
+        | [] -> List.rev (match cur with Some (sl, is) -> (sl, List.rev is) :: acc | None -> acc)
+        | (sl, i) :: r -> (
+            match cur with
+            | Some (sl', is) when sl' = sl -> runs acc (Some (sl, i :: is)) r
+            | Some (sl', is) -> runs ((sl', List.rev is) :: acc) (Some (sl, [ i ])) r
+            | None -> runs acc (Some (sl, [ i ])) r) in
+      let code = List.concat_map (fun (sl, is) -> inc sl (List.length is) @ List.map (nested sl) is) (runs [] None body) in
+      { f with C.fn_body = code }
+    end) m.C.wm_funcs in
+  { m with C.wm_funcs = fs; C.wm_mem_min = Big_int_Z.big_int_of_int 4096 }
+
+(* the step's top-level slot boundaries: (first instruction index, slot)
+   with slot 0 the prologue, 1 + d definition d, 1 + nd the main, 2 + nd
+   the epilogue; and the slot names *)
+let step_layout (k : C.gcodec) ins sts : ((int * int) list * string array) option =
+  let db = C.heap_base (List.length sts) in
+  let c00 = { C.c_locals = [ C.I32 ]; C.c_data = []; C.c_insts = [] } in
+  let (gi, pro), c0 = C.in_globals 0 ins c00 in
+  let (gt, pro'), c0' = C.tab_globals 0 sts c0 in
+  let kcs, c0'' = C.fresh_i32s (List.length sts) c0' in
+  let pre = List.length pro + List.length pro' + List.length (C.counts_pro 0 kcs) in
+  let defs = k.C.gk_step.C.gp_defs in
+  let nd = List.length defs in
+  (* one definition at a time, threading the globals and the state, as
+     cdefs does: la.(i) is the length of the first i definitions' code *)
+  let la = Array.make (nd + 1) 0 in
+  let rec go i gs c = function
+    | [] -> Some (gs, c)
+    | d :: r -> (
+        match C.cdefs blib db gs [ d ] c with
+        | Some ((gs', code), c') -> la.(i + 1) <- la.(i) + List.length code; go (i + 1) gs' c' r
+        | None -> None) in
+  match go 0 (gi @ gt) c0'' defs with
+  | None -> None
+  | Some (gs, c1) ->
+      let all_defs = la.(nd) in
+      let main_len =
+        match C.cexp0 blib db gs [] k.C.gk_step.C.gp_main c1 with
+        | Some ((_, cm), _) -> List.length cm
+        | None -> 0 in
+      let slots = (0, 0) :: List.init nd (fun d -> (pre + la.(d), 1 + d))
+                  @ [ (pre + all_defs, 1 + nd); (pre + all_defs + main_len, 2 + nd) ] in
+      let names = Array.init (nd + 3) (fun s ->
+        if s = 0 then "step prologue" else if s = nd + 1 then "step main" else if s = nd + 2 then "step epilogue"
+        else Printf.sprintf "step def %d: %s" (s - 1) (ge_str 4 (List.nth defs (s - 1)))) in
+      Some (slots, names)
 
 (* ---- carried state (GirGen.genh): load, step, dump ---- *)
 
@@ -376,12 +466,50 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         Printf.eprintf "diag step main: %s
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
-      match C.compile_carried blib k.C.gk_step k.C.gk_load k.C.gk_dump ins sts rows with
+      let logged = ref [] in
+      let lib = if variant 'p' then { blib with C.pl_inst = (fun pr ats ->
+        if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } else blib in
+      match C.compile_carried lib (fuse k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"
       | Some m -> (
-          match C.encode0 (variants m) with
+          let m' = variants m in
+          let m' =
+            if not (variant 'p') then m'
+            else
+              match step_layout k ins sts with
+              | None -> prerr_endline "wasm prof: no step layout"; m'
+              | Some (slots, names) ->
+                  let n = List.length m.C.wm_funcs in
+                  let step_ix = n - 2 in
+                  carried_prof := (fun i ->
+                    let nslots = n + Array.length names in
+                    match Wasmrt.read i count_base (8 * nslots) with
+                    | None -> prerr_endline "wasm prof: no memory"
+                    | Some b ->
+                        let get s = Int64.to_int (String.get_int64_le b (8 * s)) in
+                        let total = ref 0 in
+                        let rows = Hashtbl.create 64 in
+                        let add name c = total := !total + c; Hashtbl.replace rows name (c + Option.value ~default:0 (Hashtbl.find_opt rows name)) in
+                        List.iteri (fun fk (f : C.func) ->
+                          let c = get fk in
+                          if c > 0 then
+                            let name =
+                              if fk = 0 then "alloc" else if fk = step_ix then "step (outside the slots)"
+                              else if fk = n - 1 then "dump" else if fk = n - 3 then "load" else if fk = n - 4 then "clear" else if fk = n - 5 then "reset"
+                              else match List.find_opt (fun (pr, ats) -> match blib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) !logged with
+                                | Some (pr, ats) -> "prim " ^ prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]"
+                                | None -> Printf.sprintf "f%d ?" fk in
+                            add name c) m.C.wm_funcs;
+                        Array.iteri (fun s nm -> let c = get (n + s) in if c > 0 then add nm c) names;
+                        let l = List.sort (fun (_, a) (_, b) -> compare b a) (Hashtbl.fold (fun k v a -> (k, v) :: a) rows []) in
+                        Printf.eprintf "wasm prof (instructions, estimated): %d in all\n" !total;
+                        List.iter (fun (nm, c) ->
+                          Printf.eprintf "wasm prof: %6.2f%% %14d  %s\n" (100. *. float c /. float (max 1 !total)) c nm) l);
+                  count_instrs m' step_ix slots (Array.length names)
+          in
+          match C.encode0 m' with
           | Some bytes ->
               let b = string_of_chars bytes in
               (* OL_WASM_SAVE=FILE: the carried module's bytes, for wasm-tools *)
@@ -419,26 +547,36 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let* i = Wasmrt.instantiate m in
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
-  let* alloc = Wasmrt.func i "alloc" "i:i" in
   let* load = Wasmrt.func i "load" "i:i" in
   let* step = Wasmrt.func i "step" "i:i" in
   let* dump = Wasmrt.func i "dump" ":i" in
+  let* hp = Wasmrt.global i "hp" in
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
+  (* the codec's layouts, once *)
+  let c_ins = Wasmio.prepare enc_ins and c_sts = Wasmio.prepare sts in
   let valid = ref false in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
     !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
+  (* the memory view, taken again only after the memory grew or moved
+     (Wasmrt.view_ok): every use goes through [mem ()] *)
+  let vw = ref (Wasmrt.view i) in
+  let mem () = if Wasmrt.view_ok i !vw then !vw else (vw := Wasmrt.view i; !vw) in
   (* in place, through the codec (a view of the memory, no copy) *)
   let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
-  (* the image of [facts] at [base + gap]: the arena (from [base], its
-     bottom) raised past the gap and the image first, then the image
-     written; the address it was written at *)
-  let write_in ?(gap = 0) base schemas facts =
+  (* the image of [facts] at [base + gap], written straight into the
+     memory: its size first, then the arena top (global 0, "hp", from
+     [base], the arena's bottom after reset) raised past the gap and the
+     image, the memory grown to hold it (what [alloc (gap + len)] does,
+     without the call), then the image; the address it was written at *)
+  let write_in ?(gap = 0) base (c : Wasmio.codec) facts =
     let at = base + gap in
-    match Wasmio.write_rels_after i schemas facts at (fun len -> Wasmrt.call alloc [| gap + len |] <> None) with
-    | None -> None
-    | Some _ -> Some at
+    let len = Wasmio.image_size c facts in
+    if len >= 0 && Wasmrt.mem_reserve i (at + len) && Wasmrt.global_set i hp (at + len)
+       && Wasmio.write_image c (mem ()) at len facts
+    then Some at
+    else None
   in
   (* the gap the step's inputs leave above global 1, where the step moves
      new row buffers and the strings of new rows (GirWasm.move_tab,
@@ -460,13 +598,14 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
+  if variant 'p' then at_exit (fun () -> !carried_prof i);
   let last_rows = ref None in
   (* clear, then the tables built from [facts]; the carried region's size
      after it is the live size *)
   let load_facts facts =
     match Wasmrt.call clear [||] with
     | Some base -> (
-        match write_in base sts facts with
+        match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
             | Some top -> bottom := base; live := top - base; true
@@ -501,18 +640,30 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
          marks := ms; valid := true; Some ms
        end
        else None));
+  (* OL_WASM_PROF=2: the host boundary of each step, phase by phase:
+     reset, the inputs (size, hp and memory, write in place), the step call, decoding the
+     row results, the reclaim check; mean ns per step at exit *)
+  let prof2 = Sys.getenv_opt "OL_WASM_PROF" = Some "2" in
+  let ph = Array.make 5 0. and ph_n = ref 0 in
+  let ph_names = [| "reset"; "inputs (size, hp, write)"; "step call"; "decode results"; "reclaim check" |] in
+  let tm k f = if prof2 then (let t0 = Unix.gettimeofday () in let r = f () in ph.(k) <- ph.(k) +. (Unix.gettimeofday () -. t0); r) else f () in
+  if prof2 then at_exit (fun () ->
+    let n = float (max 1 !ph_n) in
+    Printf.eprintf "wasm boundary (%d steps, mean ns per step):" !ph_n;
+    Array.iteri (fun k nm -> Printf.eprintf " %s %.0f;" nm (ph.(k) /. n *. 1e9)) ph_names;
+    Printf.eprintf " total outside the step call %.0f\n" ((Array.fold_left (+.) 0. ph -. ph.(2)) /. n *. 1e9));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
     let (facts, tabs) : C.value list list list * Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
        else
-         match Wasmrt.call reset [||] with
+         match tm 0 (fun () -> if prof2 then incr ph_n; Wasmrt.call reset [||]) with
          | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
            (* OL_WASM_GAP bytes, else twice the carried region after the
               last load (a step that replaces every table moves about that
               much, with the capacity reserved), at least 64 KiB *)
            let gap = match fixed_gap with Some g -> g | None -> max 65536 (2 * !live) in
-           match write_in ~gap base enc_ins facts with
+           match tm 1 (fun () -> write_in ~gap base c_ins facts) with
            | None -> None
            | Some at ->
              (* OL_WASM_FAULT=after_insert (tests): the tables' counts
@@ -526,7 +677,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
              let c0 = if fault then counts () else [] in
              let grew () = fault && List.exists2 (fun a b -> b > a) c0 (counts ()) in
              let t0 = Unix.gettimeofday () in
-             let r = Wasmrt.call step [| at |] in
+             let r = tm 2 (fun () -> Wasmrt.call step [| at |]) in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              match r with
              | Some _ when grew () && (incr fault_n; !fault_n mod 2 = 0) ->
@@ -536,13 +687,13 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
                    | None ->
-                       let o = decode rows h in
+                       let o = tm 3 (fun () -> decode rows h) in
                        if prof && o = None then
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
 %!" (h land 0xffffffff) (Wasmrt.mem_size i);
                        last_rows := Some o; o in
                  (match out with
-                  | Some _ -> maybe_reclaim ()
+                  | Some _ -> tm 4 maybe_reclaim
                   | None -> valid := false);
                  if !valid then Option.map (fun rs -> (rs, !marks)) out else None)
          | _ -> None));

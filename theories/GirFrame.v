@@ -275,6 +275,14 @@ Qed.
 Lemma tab_rows_erase : forall g, tab_rows (erase g) = option_map (map erase) (tab_rows g).
 Proof. intros g. destruct g; try (rewrite erase_GA || rewrite erase_GRef); reflexivity. Qed.
 
+Lemma render_erase : forall args ps, render (map erase args) ps = render args ps.
+Proof.
+  intros args ps. induction ps as [|p ps IH]; [reflexivity |]. cbn [render]. rewrite IH.
+  assert (E : piece (map erase args) p = piece args p).
+  { destruct p; cbn [piece]; try reflexivity; rewrite nth_error_map;
+      destruct (nth_error args a) as [g|]; try reflexivity; destruct g; reflexivity. }
+  rewrite E. reflexivity.
+Qed.
 
 Lemma prim_sem_erase : forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
 Proof.
@@ -332,6 +340,8 @@ Proof.
   - (* PArith *) cbn [prim_sem]. rewrite decs_erase. destruct (decs vs) as [ws|]; [| reflexivity].
     destruct (teval ws t) as [r|]; [| reflexivity]. destruct (enc r) as [g|] eqn:E; [| reflexivity].
     cbn [option_map]. rewrite (erase_refree g (enc_refree _ _ E)). reflexivity.
+  - (* PAppend *) destruct vs as [|a args]; [reflexivity |]. destruct a; try reflexivity.
+    cbn [map erase prim_sem]. rewrite render_erase. destruct (render args ps); reflexivity.
 Qed.
 
 (** ** Evaluation does not see locations *)

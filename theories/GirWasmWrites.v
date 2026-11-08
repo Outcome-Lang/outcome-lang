@@ -230,11 +230,40 @@ Proof.
   destruct o; try discriminate; injection H as <- <-; simp; wbt.
 Qed.
 
+Lemma mul_rounds_wb : forall n kx ky kr kt km k, (kr < n)%nat -> (kt < n)%nat ->
+  forallb (wbelow n) (mul_rounds kx ky kr kt km k) = true.
+Proof.
+  intros n kx ky kr kt km k Hr Ht. induction k as [|k IH]; [reflexivity |].
+  cbn [mul_rounds]. rewrite forallb_app, IH. unfold mul_round, add_fix. lit.
+Qed.
+
+Lemma mod_code_wb : forall n ks km kt kx ky kr t code, (kt < n)%nat -> (kx < n)%nat -> (ky < n)%nat -> (kr < n)%nat ->
+  mod_code ks km kt kx ky kr t = Some code -> forallb (wbelow n) code = true.
+Proof.
+  intros n ks km kt kx ky kr t. induction t; intros code Ht Hx Hy Hr H; cbn [mod_code] in H; try discriminate.
+  - destruct (nth_error ks i); [| discriminate]. injection H as <-. unfold neg_fix. lit.
+  - destruct (mod_code ks km kt kx ky kr t1) as [ca|] eqn:E1; [| discriminate].
+    destruct (mod_code ks km kt kx ky kr t2) as [cb|] eqn:E2; [| discriminate].
+    pose proof (IHt1 _ Ht Hx Hy Hr eq_refl) as W1. pose proof (IHt2 _ Ht Hx Hy Hr eq_refl) as W2.
+    destruct o; try discriminate; injection H as <-; rewrite !forallb_app, W1, W2; cbn [andb];
+      unfold add_fix, neg_fix, mul_mod; lit; apply mul_rounds_wb; assumption.
+Qed.
+
+Lemma mod_tmpl_wb : forall ks a j c code c', mod_tmpl ks a j c = Some (code, c') -> wbres c code c'.
+Proof.
+  intros ks a j c code c' H. unfold mod_tmpl, fresh_vt in H. destruct (nth_error ks j) as [km|]; [| discriminate].
+  cbn beta iota zeta in H.
+  destruct (mod_code _ _ _ _ _ _ _) as [code0|] eqn:E; [| discriminate]. injection H as <- <-.
+  assert (W := fun n H1 H2 H3 H4 => mod_code_wb n _ _ _ _ _ _ _ _ H1 H2 H3 H4 E).
+  simp. split; [lia |]. lit. apply W; lia.
+Qed.
+
 Lemma tmpl_code_wb : forall ks t c code c', tmpl_code ks t c = Some (code, c') -> wbres c code c'.
 Proof.
   intros ks t. induction t; intros c code c' H; cbn [tmpl_code] in H; try discriminate.
   - destruct (nth_error ks i); [| discriminate]. injection H as <- <-. split; [lia | reflexivity].
-  - destruct (tmpl_code ks t1 c) as [[ca c1]|] eqn:E1; [| discriminate].
+  - destruct (mod_form o t1 t2) as [j|]; [exact (mod_tmpl_wb _ _ _ _ _ _ H) |].
+    destruct (tmpl_code ks t1 c) as [[ca c1]|] eqn:E1; [| discriminate].
     destruct (tmpl_code ks t2 c1) as [[cb c2]|] eqn:E2; [| discriminate].
     destruct (int_op o c2) as [[co c3]|] eqn:E3; [| discriminate].
     injection H as <- <-.

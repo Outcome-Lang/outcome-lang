@@ -6,6 +6,7 @@ input  form(rid: int, key: str, value: str)
 output response(rid: int, status: int, ctype: str, body: str)
 output redirect(rid: int, location: str)
 state  todo(id: int, title: str, done: bool)
+key todo(id).
 
 fn row(id: int, title: str, done: bool) =
   "<li id=\"t" ++ show(id) ++ "\" class=\"" ++ (if done then "done" else "open") ++ "\">"
@@ -22,5 +23,5 @@ response(rid, 200, "text/html", page(nil<(int, str)>)) :-
   request(rid, "GET", "/"), not items(rid, _).
 
 next todo(id, t, d) :- todo(id, t, d).
-next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t).
+next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t), not todo(rid, _, _).
 redirect(rid, "/") :- request(rid, "POST", _).
