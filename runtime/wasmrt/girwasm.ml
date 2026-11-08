@@ -26,19 +26,65 @@ let schemas (p : C.prog) (rs : C.rel list) : C.ty list list option =
   in
   go rs
 
+(* ---- performance variants (OL_WASM_VARIANT, measurement only, UNSAFE) ----
+   'a': every call of alloc (function 0) replaced by an inline bump of
+   global 0 with no check, the memory made 4096 pages up front. *)
+let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.contains v c | None -> false
+
+let inline_alloc (m : C.wmodule) : C.wmodule =
+  let rec tr t (is : C.instr list) : C.instr list =
+    List.concat_map (fun (i : C.instr) ->
+      match i with
+      | C.ICall 0 -> [ C.ILocalSet t; C.IGlobalGet 0; C.IGlobalGet 0; C.ILocalGet t; C.IBin (C.I32, C.BAdd0); C.IGlobalSet 0 ]
+      | C.IBlock (bt, b) -> [ C.IBlock (bt, tr t b) ]
+      | C.ILoop (bt, b) -> [ C.ILoop (bt, tr t b) ]
+      | C.IIf0 (bt, a, b) -> [ C.IIf0 (bt, tr t a, tr t b) ]
+      | i -> [ i ]) is
+  in
+  let fs = List.mapi (fun k (f : C.func) ->
+    if k = 0 then f else
+    let t = List.length f.C.fn_params + List.length f.C.fn_locals in
+    { f with C.fn_locals = f.C.fn_locals @ [ C.I32 ]; C.fn_body = tr t f.C.fn_body }) m.C.wm_funcs in
+  { m with C.wm_funcs = fs; C.wm_mem_min = Big_int_Z.big_int_of_int 4096 }
+
+(* 'c': each function counts its calls in an i64 at 0x0F000000 + 8k (the
+   memory made 4096 pages), printed at exit by [count_report] *)
+let count_base = 0x0F000000
+
+let count_calls (m : C.wmodule) : C.wmodule =
+  let fs = List.mapi (fun k (f : C.func) ->
+    let a = Big_int_Z.big_int_of_int (count_base + 8 * k) in
+    let z = Big_int_Z.zero_big_int in
+    { f with C.fn_body = [ C.IConst (C.I32, a); C.IConst (C.I32, a); C.ILoad (C.I64, None, z);
+                           C.IConst (C.I64, Big_int_Z.unit_big_int); C.IBin (C.I64, C.BAdd0); C.IStore (C.I64, None, z) ] @ f.C.fn_body })
+    m.C.wm_funcs in
+  { m with C.wm_funcs = fs; C.wm_mem_min = Big_int_Z.big_int_of_int 4096 }
+
+let variants (m : C.wmodule) : C.wmodule =
+  let m = if variant 'a' then inline_alloc m else m in
+  if variant 'c' then count_calls m else m
+
+(* the last module compiled, and the instances asked of the library *)
+let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
+
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
   match schemas p g.C.gc_rels, schemas p (g.C.gc_outs @ g.C.gc_states) with
   | Some ins, Some outs -> (
-      match C.compile_tick C.bench_lib 0 g.C.gc_prog ins outs with
+      let logged = ref [] in
+      let lib = { C.bench_lib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } in
+      match C.compile_tick lib 0 g.C.gc_prog ins outs with
       | None -> Error "the Wasm compiler refuses this program (a type it cannot lay out, or a primitive the library lacks)"
       | Some m -> (
-          match C.encode0 m with
+          last_module := Some (m, !logged);
+          match C.encode0 (variants m) with
           | Some bytes -> Ok (string_of_chars bytes, ins, outs)
           | None -> Error "the encoder refuses the module"))
   | _ -> Error "a relation without declared columns"
 
 let ( let* ) = Result.bind
+
+let count_report : (Wasmrt.inst -> unit) ref = ref (fun _ -> ())
 
 (* The tick as [GirGen.ir_exec] takes it: each input relation's rows in,
    each output's rows out; None on a trap (a bail) or anything the codec
@@ -99,6 +145,7 @@ let register (p : C.prog) (g : C.gcode) : (unit, string) result =
   let* m = Wasmrt.compile bytes in
   let* i = Wasmrt.instantiate m in
   let* f = tick_fn i ins outs in
+  if variant 'c' then at_exit (fun () -> !count_report i);
   Gir_hook.register Gir_hook.Exec (Obj.repr g.C.gc_prog) (fun x -> Obj.repr (f (Obj.obj x)));
   Ok ()
 
@@ -169,3 +216,23 @@ let diag (p : C.prog) (g : C.gcode) : unit =
        let gs0 = List.mapi (fun k ts -> (C.YV (C.YRaw ts), 2 * k + 1)) ins in
        go gs0 0 ds
    | _ -> prerr_endline "diag: schemas")
+
+let () =
+  count_report := fun i ->
+    match !last_module with
+    | None -> ()
+    | Some (m, logged) ->
+        let n = List.length m.C.wm_funcs in
+        (match Wasmrt.read i count_base (8 * n) with
+         | None -> prerr_endline "count: no memory"
+         | Some b ->
+             List.iteri (fun k (f : C.func) ->
+               let c = Int64.to_int (String.get_int64_le b (8 * k)) in
+               let name =
+                 if k = 0 then "alloc" else if k = n - 1 then "tick" else if k = n - 2 then "reset" else
+                 match List.find_opt (fun (pr, ats) -> match C.bench_lib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) logged with
+                 | Some (pr, ats) -> prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]"
+                 | None -> "?"
+               in
+               if c > 0 then Printf.eprintf "count: f%d %s: %d calls, %d instrs
+" k name c (List.length f.C.fn_body)) m.C.wm_funcs)

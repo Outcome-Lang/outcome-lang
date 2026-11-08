@@ -8882,6 +8882,8 @@ val store_at : int -> Big_int_Z.big_int -> gty -> int -> instr list
 
 val alloc_into : Big_int_Z.big_int -> int -> instr list
 
+val alloc_dyn : int -> int -> instr list
+
 val range_check : int -> instr list
 
 type cst0 = { c_locals : vt list; c_data : char list; c_insts : func list }
@@ -8928,6 +8930,14 @@ val lib_call :
 val cprim :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
 
+val concat_code : int list -> int -> int -> int -> int -> instr list
+
+val uses : int -> ge -> bool
+
+val map_code :
+  gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
+  -> instr list
+
 val max_iter : int
 
 val acc_fix : int -> (gty -> gty option) -> gty -> gty option
@@ -8952,7 +8962,7 @@ val out_code :
   Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
 
 val outs_code :
-  int -> int -> int -> int -> int -> int -> int -> int -> int ->
+  int -> int -> int -> int -> int -> int -> int -> int -> int -> gty list ->
   Big_int_Z.big_int list -> ty list list -> instr list
 
 val out_ok : (gty * ty list) -> bool
@@ -9018,15 +9028,19 @@ val spill : gty -> int -> cst0 -> (instr list * int) * cst0
 
 val count_cells : int -> int -> int -> instr list
 
-val emit : Big_int_Z.big_int -> int -> int -> int -> int -> instr list
+val sort_gen : bool -> gty -> func
 
-val sort_fn : gty -> func
+val cur_end : gty -> int -> instr list
 
-val merge_fn : bool -> gty -> func
+val cur_elem : gty -> int -> instr list
+
+val cur_next : gty -> gty -> int -> instr list
+
+val cur_len : gty -> int -> int -> int -> instr list
+
+val merge_arr_fn : bool -> gty -> gty -> gty -> func
 
 val arr_fn : gty -> func
-
-val tolist_fn : gty -> func
 
 val get_fn : gty -> func
 
