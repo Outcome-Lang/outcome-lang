@@ -32864,6 +32864,114 @@ let rec decode_rels get0 schemas h =
         | None -> None)
      | None -> None)
 
+(** val encode_rels_n :
+    ty list list -> value list list list -> int -> string option **)
+
+let encode_rels_n = (fun schemas facts base ->
+     let exception No in
+     let flat t = match t with TInt | TBool | TStr | TUnit -> true | _ -> false in
+     let al t = match t with TInt -> 8 | TBool | TStr -> 4 | _ -> 1 in
+     let sz t = match t with TInt | TStr -> 8 | TBool -> 4 | _ -> 0 in
+     let up k o = (o + k - 1) / k * k in
+     (* each column with its offset in the row, and the row's size *)
+     let layout ts =
+       let rec go off = function [] -> ([], off) | t :: ts -> let o = up (al t) off in let (l, e) = go (o + sz t) ts in ((t, o) :: l, e) in
+       let (l, e) = go 0 ts in (l, up 8 e) in
+     let lim = 1 lsl 32 in
+     try
+       let nrel = List.length schemas in
+       if List.length facts <> nrel then raise No;
+       let lays = List.map layout schemas in
+       (* the image's size (exact for facts the encoder accepts), so it is
+          written into one zeroed buffer: padding is never written *)
+       let rec strlen ts vs acc =
+         match ts, vs with
+         | TStr :: ts, VStr s :: vs -> strlen ts vs (acc + String.length s)
+         | _ :: ts, _ :: vs -> strlen ts vs acc
+         | _ -> acc in
+       let total =
+         List.fold_left2 (fun tot ts ((_, rs), rows) ->
+             tot + up 8 (List.fold_left (fun acc vs -> strlen ts vs (acc + rs)) 0 rows))
+           (8 * nrel) schemas (List.combine lays facts) in
+       let buf = Bytes.make total (Char.chr 0) in
+       let pos = ref (8 * nrel) in
+       let sp = ref 0 in
+       let rec cols row cs vs =
+         match cs, vs with
+         | [], [] -> ()
+         | (t, o) :: cs, v :: vs ->
+             let at = row + o in
+             (match t, v with
+              | TInt, VInt z ->
+                  if Big_int_Z.is_int_big_int z then Bytes.set_int64_le buf at (Int64.of_int (Big_int_Z.int_of_big_int z))
+                  else raise No
+              | TBool, VBool b -> if b then Bytes.unsafe_set buf at (Char.chr 1)
+              | TStr, VStr s ->
+                  let m = String.length s in
+                  if !sp + m >= lim then raise No;
+                  Bytes.set_int32_le buf at (Int32.of_int !sp);
+                  Bytes.set_int32_le buf (at + 4) (Int32.of_int m);
+                  Bytes.blit_string s 0 buf (!sp - base) m;
+                  sp := !sp + m
+              | TUnit, VUnit -> ()
+              | _ -> raise No);
+             cols row cs vs
+         | _ -> raise No in
+       List.iteri (fun k (ts, ((cs, rs), rows)) ->
+         if not (List.for_all flat ts) then raise No;
+         let start = !pos in
+         let a = base + start in
+         let n = List.length rows in
+         sp := a + n * rs;
+         List.iteri (fun r vs -> cols (start + r * rs) cs vs) rows;
+         pos := start + up 8 (!sp - a);
+         if base + !pos >= lim || n >= lim then raise No;
+         Bytes.set_int32_le buf (8 * k) (Int32.of_int a);
+         Bytes.set_int32_le buf (8 * k + 4) (Int32.of_int n))
+         (List.combine schemas (List.combine lays facts));
+       if !pos <> total then raise No;
+       Some (Bytes.unsafe_to_string buf)
+     with No -> None)
+
+(** val decode_rels_n :
+    (int -> int) -> (int -> int) -> (int -> int -> string option) -> ty list
+    list -> int -> value list list list option **)
+
+let decode_rels_n = (fun _getb getw gets schemas h ->
+     let exception No in
+     let flat t = match t with TInt | TBool | TStr | TUnit -> true | _ -> false in
+     let al t = match t with TInt -> 8 | TBool | TStr -> 4 | _ -> 1 in
+     let sz t = match t with TInt | TStr -> 8 | TBool -> 4 | _ -> 0 in
+     let up k o = (o + k - 1) / k * k in
+     let layout ts =
+       let rec go off = function [] -> ([], off) | t :: ts -> let o = up (al t) off in let (l, e) = go (o + sz t) ts in ((t, o) :: l, e) in
+       let (l, e) = go 0 ts in (l, up 8 e) in
+     let u32 a = let v = getw a in if v < 1 lsl 32 then v else raise No in
+     let field t a =
+       match t with
+       | TInt ->
+           let lo = u32 a in let hi = u32 (a + 4) in
+           let v = Int64.logor (Int64.of_int lo) (Int64.shift_left (Int64.of_int hi) 32) in
+           if Int64.compare v (Int64.of_int min_int) >= 0 && Int64.compare v (Int64.of_int max_int) <= 0
+           then VInt (Big_int_Z.big_int_of_int (Int64.to_int v)) else raise No
+       | TBool -> let u = u32 a in if u = 0 then VBool false else if u = 1 then VBool true else raise No
+       | TStr ->
+           let p = u32 a in let n = u32 (a + 4) in
+           if n = 0 then VStr "" else (match gets p n with Some s -> VStr s | None -> raise No)
+       | TUnit -> VUnit
+       | _ -> raise No in
+     let rows ts p c =
+       if not (List.for_all flat ts) then raise No;
+       let (cs, rs) = layout ts in
+       let rec cols a = function [] -> [] | (t, o) :: cs -> let v = field t (a + o) in v :: cols a cs in
+       let rec go r acc = if r = c then List.rev acc else go (r + 1) (cols (p + r * rs) cs :: acc) in
+       go 0 [] in
+     let rec rels ss h =
+       match ss with
+       | [] -> []
+       | ts :: ss' -> let p = u32 h in let c = u32 (h + 4) in let r = rows ts p c in r :: rels ss' (h + 8) in
+     try Some (rels schemas h) with No -> None)
+
 type vt =
 | I32
 | I64

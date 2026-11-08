@@ -33,6 +33,7 @@
 #include <caml/alloc.h>
 #include <caml/custom.h>
 #include <caml/fail.h>
+#include <caml/bigarray.h>
 
 #ifndef Val_none
 #define Val_none Val_int(0)
@@ -81,16 +82,45 @@ CAMLprim value ol_wasm_last_error(value unit)
 
 #include <wasmtime.h>
 
-/* the process's engine, made on first use */
+#include <pthread.h>
+#include <time.h>
+
+/* The process's engine, made once (pthread_once: domains may race), with
+   epoch interruption on: a detached thread advances the engine's epoch
+   every EPOCH_MS milliseconds, and every call sets its deadline that many
+   epochs ahead (ol_wasm_call), so a call running past its time limit traps
+   (a bail) instead of hanging the tick. */
+#define EPOCH_MS 10
 static wasm_engine_t *engine = NULL;
+static pthread_once_t engine_once = PTHREAD_ONCE_INIT;
+
+static void *epoch_ticker(void *arg)
+{
+  struct timespec ts = { 0, EPOCH_MS * 1000000L };
+  for (;;) {
+    nanosleep(&ts, NULL);
+    wasmtime_engine_increment_epoch(engine);
+  }
+  return NULL;
+}
+
+static void make_engine(void)
+{
+  wasm_config_t *cfg = wasm_config_new();
+  wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
+  wasmtime_config_epoch_interruption_set(cfg, true);
+  engine = wasm_engine_new_with_config(cfg); /* takes cfg */
+  pthread_t t;
+  pthread_attr_t a;
+  pthread_attr_init(&a);
+  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+  pthread_create(&t, &a, epoch_ticker, NULL);
+  pthread_attr_destroy(&a);
+}
 
 static wasm_engine_t *get_engine(void)
 {
-  if (engine == NULL) {
-    wasm_config_t *cfg = wasm_config_new();
-    wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
-    engine = wasm_engine_new_with_config(cfg); /* takes cfg */
-  }
+  pthread_once(&engine_once, make_engine);
   return engine;
 }
 
@@ -192,6 +222,7 @@ typedef struct {
   wasmtime_instance_t inst;
   wasmtime_memory_t mem;
   int has_mem;
+  uint64_t deadline; /* epochs each call may run (EPOCH_MS each) */
 } inst_t;
 
 #define Inst_val(v) ((inst_t *) Data_custom_val(v))
@@ -207,14 +238,28 @@ static struct custom_operations inst_ops = {
   custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default
 };
 
-/* module -> (instance, string) result: a new store, the module instantiated
-   in it with no imports, and its export "memory" if it has one */
-CAMLprim value ol_wasm_instantiate(value m)
+/* epochs for a time limit in milliseconds (0: no limit, in practice) */
+static uint64_t deadline_of_ms(intnat ms)
 {
-  CAMLparam1(m);
+  if (ms <= 0) return UINT64_MAX / 4;
+  return (uint64_t) (ms + EPOCH_MS - 1) / EPOCH_MS + 1;
+}
+
+/* module -> max_memory -> timeout_ms -> (instance, string) result: a new
+   store, the module instantiated in it with no imports, and its export
+   "memory" if it has one. The store's linear memory may grow to at most
+   max_memory bytes (<= 0: unlimited; memory.grow past it returns -1), and
+   each call (and the start function) traps after about timeout_ms
+   milliseconds (<= 0: no limit). */
+CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
+{
+  CAMLparam3(m, vmax, vms);
   CAMLlocal1(v);
   wasmtime_store_t *store = wasmtime_store_new(get_engine(), NULL, NULL);
   wasmtime_context_t *ctx = wasmtime_store_context(store);
+  if (Long_val(vmax) > 0) wasmtime_store_limiter(store, (int64_t) Long_val(vmax), -1, -1, -1, -1);
+  uint64_t deadline = deadline_of_ms(Long_val(vms));
+  wasmtime_context_set_epoch_deadline(ctx, deadline);
   wasmtime_instance_t inst;
   wasm_trap_t *trap = NULL;
   wasmtime_error_t *err = wasmtime_instance_new(ctx, Module_val(m), NULL, 0, &inst, &trap);
@@ -226,6 +271,7 @@ CAMLprim value ol_wasm_instantiate(value m)
   i->ctx = ctx;
   i->inst = inst;
   i->has_mem = 0;
+  i->deadline = deadline;
   wasmtime_extern_t item;
   if (wasmtime_instance_export_get(ctx, &inst, "memory", 6, &item)) {
     if (item.kind == WASMTIME_EXTERN_MEMORY) { i->mem = item.of.memory; i->has_mem = 1; }
@@ -325,6 +371,7 @@ CAMLprim value ol_wasm_call(value vi, value vf, value args)
     else raw[k].i64 = (int64_t) Long_val(Field(args, k));
   }
   wasm_trap_t *trap = NULL;
+  wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
   wasmtime_error_t *err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, MAXP, &trap);
   if (err != NULL) { take_error("call: ", err); return Val_none; }
   if (trap != NULL) { take_trap("trap: ", trap); return Val_none; }
@@ -348,6 +395,26 @@ static uint8_t *mem_data(inst_t *i, size_t *size)
   if (i->store == NULL || !i->has_mem) { *size = 0; return NULL; }
   *size = wasmtime_memory_data_size(i->ctx, &i->mem);
   return wasmtime_memory_data(i->ctx, &i->mem);
+}
+
+/* instance -> int -> unit: each later call traps after about that many
+   milliseconds (<= 0: no limit) */
+CAMLprim value ol_wasm_set_timeout(value vi, value vms)
+{
+  Inst_val(vi)->deadline = deadline_of_ms(Long_val(vms));
+  return Val_unit;
+}
+
+/* instance -> char bigarray: the memory itself, not a copy (empty without
+   one). Valid only until the next call into the instance or its
+   finalization (a memory.grow may move it): wasmrt.mli says so, and its
+   users read it at once. */
+CAMLprim value ol_wasm_mem_view(value vi)
+{
+  size_t n;
+  uint8_t *d = mem_data(Inst_val(vi), &n);
+  if (d == NULL) n = 0;
+  return caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_EXTERNAL, 1, d, (intnat) n);
 }
 
 /* instance -> int: the memory's size in bytes (0 without one) */
@@ -411,7 +478,12 @@ CAMLprim value ol_wasm_version(value unit) { return caml_copy_string("none"); }
 CAMLprim value ol_wasm_module_new(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_module_serialize(value m) { return Val_none; }
 CAMLprim value ol_wasm_module_deserialize(value b) { return unavailable_error(); }
-CAMLprim value ol_wasm_instantiate(value m) { return unavailable_error(); }
+CAMLprim value ol_wasm_instantiate(value m, value x, value t) { return unavailable_error(); }
+CAMLprim value ol_wasm_set_timeout(value i, value t) { return Val_unit; }
+CAMLprim value ol_wasm_mem_view(value i)
+{
+  return caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT, 1, NULL, 0);
+}
 CAMLprim value ol_wasm_func(value i, value n, value s) { return unavailable_error(); }
 CAMLprim value ol_wasm_call(value i, value f, value a) { return Val_none; }
 CAMLprim value ol_wasm_mem_size(value i) { return Val_long(0); }

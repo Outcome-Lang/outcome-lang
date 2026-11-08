@@ -31,6 +31,6 @@ MSYS_NO_PATHCONV=1 docker run --rm ${PAR_GEN:+-e OL_GEN=$PAR_GEN} ${PAR_GEN_KIND
       printf "todos %s, workers %s: " '"$todos"' $w
       taskset -c 16-19 $load $port '"$clients"' '"$secs"' $mix
       kill $pid; wait $pid 2>/dev/null || true
-      grep "batches\|generated code: [0-9]" /tmp/par_srv.log | sed "s/^/    server: /" || true
+      grep "batches\|generated code: [0-9]\|OL_GEN_KIND=w" /tmp/par_srv.log | sed "s/^/    server: /" || true
     done
   done' </dev/null

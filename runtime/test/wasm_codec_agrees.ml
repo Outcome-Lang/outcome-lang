@@ -139,7 +139,64 @@ let trap_module =
   (func (export "add") (param i32 i32) (result i32) (i32.add (local.get 0) (local.get 1)))
   (func (export "big") (result i64) (i64.const 9223372036854775807))
   ;; a relation's count: the i32 at hdr+4, set to n
-  (func (export "set_count") (param $hdr i32) (param $n i32) (i32.store offset=4 (local.get $hdr) (local.get $n))))|}
+  (func (export "set_count") (param $hdr i32) (param $n i32) (i32.store offset=4 (local.get $hdr) (local.get $n)))
+  ;; runs forever
+  (func (export "spin") (result i32) (loop $l (br $l)) (i32.const 0))
+  ;; grows memory by n pages at a time until it cannot; the pages it reached
+  (func (export "grow") (param $n i32) (result i32)
+    (block $done (loop $l (br_if $done (i32.eq (memory.grow (local.get $n)) (i32.const -1))) (br $l)))
+    (memory.size)))|}
+
+(* a runaway call is a bail after its time limit; growth stops at the
+   memory limit *)
+let limits () =
+  let m = ok (Wasmrt.compile (assemble "wasm_codec_limits" trap_module)) in
+  let i = ok (Wasmrt.instantiate ~timeout_ms:200 ~max_memory:(16 lsl 20) m) in
+  let t0 = Unix.gettimeofday () in
+  if Wasmrt.call (ok (Wasmrt.func i "spin" ":i")) [||] <> None then fail "spin returned";
+  let dt = Unix.gettimeofday () -. t0 in
+  if dt < 0.15 || dt > 3.0 then fail "spin stopped after %.3f s, not about 0.2" dt;
+  if Wasmrt.call (ok (Wasmrt.func i "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "instance after a timeout";
+  (match Wasmrt.call (ok (Wasmrt.func i "grow" "i:i")) [| 16 |] with
+   | Some pages -> if pages * 65536 > 16 lsl 20 || pages * 65536 < (16 lsl 20) - (16 * 65536) then fail "grew to %d pages" pages
+   | None -> fail "grow trapped");
+  Wasmrt.set_timeout i 0;
+  if Wasmrt.call (ok (Wasmrt.func i "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "instance without a limit";
+  Printf.printf "wasmrt: a runaway call is a bail after %.2f s (limit 0.2 s); memory stops growing at the 16 MiB limit\n%!" dt
+
+(* the native realizations ([encode_rels_n], [decode_rels_n]) against the
+   extracted definitions ([encode_rels_s], [decode_rels]) *)
+let realizations_agree () =
+  let n = ref 0 in
+  for _ = 1 to rounds do
+    let rels = List.init (Random.int 4) (fun _ -> rand_rel ()) in
+    let schemas = List.map fst rels and facts = List.map snd rels in
+    let facts = if Random.int 20 = 0 then List.tl (facts @ [ [] ]) else facts in
+    let base = 8 * Random.int 64 + (if Random.int 10 = 0 then Random.int 8 else 0) in
+    let a = encode_rels_s schemas facts base and b = encode_rels_n schemas facts base in
+    if a <> b then fail "encode_rels_n disagrees with encode_rels_s";
+    (* decoding: the image, or junk, or the image with a byte changed, in a
+       memory that may end early *)
+    let img = match a with Some s -> s | None -> String.init (Random.int 64) (fun _ -> Char.chr (Random.int 256)) in
+    let mem = memory (base + String.length img + 64) base img in
+    if Random.int 3 = 0 && Bytes.length mem > 0 then Bytes.set mem (Random.int (Bytes.length mem)) (Char.chr (Random.int 256));
+    let cut = if Random.int 4 = 0 then Random.int (Bytes.length mem + 1) else Bytes.length mem in
+    let get x = if x >= 0 && x < cut then Some (Bytes.get mem x) else None in
+    let small_counts = (* junk counts can be huge: only decode where every header count is small *)
+      let rec ok k = k >= List.length schemas || (match get (base + 8 * k + 4), get (base + 8 * k + 5), get (base + 8 * k + 6), get (base + 8 * k + 7) with
+        | Some c0, Some c1, Some c2, Some c3 -> Char.code c1 + Char.code c2 + Char.code c3 = 0 && Char.code c0 < 64 && ok (k + 1) | _ -> false) in
+      ok 0 in
+    let getb x = match get x with Some c -> Char.code c | None -> 256 + Random.int 3 in
+    if small_counts then begin
+      incr n;
+      let gets a k = if a >= 0 && k >= 0 && a + k <= cut then Some (Bytes.sub_string mem a k) else None in
+      let getw a = match get a, get (a + 1), get (a + 2), get (a + 3) with
+        | Some c0, Some c1, Some c2, Some c3 -> Char.code c0 lor (Char.code c1 lsl 8) lor (Char.code c2 lsl 16) lor (Char.code c3 lsl 24)
+        | _ -> (1 lsl 32) + Random.int 3 in
+      if decode_rels get schemas base <> decode_rels_n getb getw gets schemas base then fail "decode_rels_n disagrees with decode_rels"
+    end
+  done;
+  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories\n%!" rounds !n
 
 let traps () =
   let m = ok (Wasmrt.compile (assemble "wasm_codec_traps" trap_module)) in
@@ -203,9 +260,40 @@ let traps () =
   if Wasmrt.call (ok (Wasmrt.func i3 "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "recompiled module";
   print_endline "wasmrt: the module cache reuses artifacts and recompiles a corrupt one"
 
+(* WASM_CODEC_BENCH=1: microseconds per 1000 todo-like rows (int, str, bool)
+   each way, through a byte buffer: the extracted definitions and the
+   native realizations the host uses *)
+let codec_bench () =
+  let ts = [ TInt; TStr; TBool ] in
+  let rows = List.init 1000 (fun i -> [ VInt (z (i + 1)); VStr ("Task " ^ string_of_int (i + 1) ^ " <x> & 'q'"); VBool (i mod 3 = 0) ]) in
+  let time n f =
+    let best = ref infinity and r = ref None in
+    for _ = 1 to 5 do
+      let t0 = Unix.gettimeofday () in
+      for _ = 1 to n do r := Some (f ()) done;
+      best := min !best ((Unix.gettimeofday () -. t0) /. float n *. 1e6)
+    done;
+    (Option.get !r, !best) in
+  let img, te = time 3 (fun () -> encode_rels_s [ ts ] [ rows ] 64) in
+  let img = Option.get img in
+  let mem = memory (64 + String.length img + 64) 64 img in
+  let back, td = time 3 (fun () -> decode_rels (get_of mem) [ ts ] 64) in
+  if back <> Some [ rows ] then fail "bench round trip";
+  let img', ten = time 200 (fun () -> encode_rels_n [ ts ] [ rows ] 64) in
+  if img' <> Some img then fail "bench: native encode";
+  let getb a = if a >= 0 && a < Bytes.length mem then Char.code (Bytes.unsafe_get mem a) else 256 in
+  let gets a k = if a >= 0 && k >= 0 && a + k <= Bytes.length mem then Some (Bytes.sub_string mem a k) else None in
+  let getw a = if a >= 0 && a + 4 <= Bytes.length mem then Int32.to_int (Bytes.get_int32_le mem a) land 0xffffffff else 1 lsl 32 in
+  let back', tdn = time 200 (fun () -> decode_rels_n getb getw gets [ ts ] 64) in
+  if back' <> back then fail "bench: native decode";
+  Printf.printf "wasm codec bench: 1000 rows (int, str, bool), %d bytes: extracted encode %.1f us, decode %.1f us; native encode %.1f us, decode %.1f us (best of 5)%s"
+    (String.length img) te td ten tdn "\n"
+
 let () =
   Random.init 7;
+  if Sys.getenv_opt "WASM_CODEC_BENCH" = Some "1" then (codec_bench (); exit 0);
   codec_round_trips ();
+  realizations_agree ();
   if not Wasmrt.available then print_endline "wasmrt: built without wasmtime, instance checks skipped"
   else if not (have_wasm_tools ()) then print_endline "wasmrt: wasm-tools not found, instance checks skipped"
-  else traps ()
+  else (traps (); limits ())
