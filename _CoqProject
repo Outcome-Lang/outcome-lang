@@ -136,8 +136,16 @@ theories/GirWasmTickGen.v
 theories/GirWasmCarried.v
 theories/GirWasmCarriedFoot.v
 theories/GirWasmCarriedHdr.v
+theories/GirWasmCarriedCounts.v
+theories/GirWasmCarriedLayout.v
+theories/GirWasmCarriedKeep.v
+theories/GirWasmCarriedMove.v
+theories/GirWasmCarriedFinish.v
 theories/GirWasmCarriedImg.v
 theories/GirWasmCarriedLoad.v
+theories/GirWasmCarriedGen.v
+theories/GirWasmCarriedLib.v
+theories/GirWasmCarriedIns.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

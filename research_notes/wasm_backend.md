@@ -26,15 +26,14 @@ and can be deleted or reused.
   outputs. Soundness only (a trap is a fallback to the proved interpreter).
 - Carried state, partial: `GirWasmCarried*.v`: `cinv` (tables at their
   headers below global 1), `cinv_reset`/`cinv_write`, `compile_carried_inv`,
-  `dump_sound`; `load_sound` is DRAFTED in a comment at the end of
-  GirWasmCarriedLoad.v with every supporting lemma proved (cload_inv,
-  tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
-  hypothesis `load_types` (add the check to cload or prove it of genh's load
-  program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
+  `dump_sound`; round 2 proves `GirWasmCarriedLoad.load_sound` and
+  `GirWasmCarriedGen.load_genh_sound`. `cload` now checks each result's
+  row type against its state schema, discharging the old `load_types`
+  hypothesis. NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
   keep_tab/counts_pro; the union frame and strengthened output invariant
   are now in `GirWasmFootUnion.v`/`GirWasmFootOut.v`, still to be integrated;
-  also needs `lib_okF` and a named PInsRows frame hypothesis) and the
-  composition into GirServer's gst form.
+  also needs `lib_okF`, a stronger carried layout invariant, and a named
+  PInsRows frame hypothesis) and the composition into GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
   (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
@@ -101,8 +100,9 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    `GirWasmFootAll.sime_f_all` (F1 handoff in "Footprint companion:
    status") and `WasmLibFoot.proved_lib_okF`; the separate row/string
    provenance companions are closed (primitives round 8, F2 request); then
-   `load_sound` and `step_sound` (carried handoff in "Tick and carried
-   theorems: status"), then compose into GirServer's gst form; PInsRows
+   `step_sound` (`load_sound` and its genh composition are now proved;
+   carried handoff in "Tick and carried theorems: status"), then compose
+   into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
    hypothesis.
 2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
@@ -2055,6 +2055,125 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
+  - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
+    `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
+    specification via `counts_state`; `mark_counts_lowwater` proves word
+    4 equals the original count; `counts_state_local` additionally proves
+    each distinct saved local contains its original table count. Header
+    words 0/4/8, globals, memory pages, and other locals have frame lemmas.
+    Every printed assumption report is closed under the global context.
+  - `GirWasmCarriedLayout.v`: `ctabF` is `fsY` at the carried header;
+    `cfoot sts rows m lim` says every table's rows and string payloads
+    avoid `[tab_base, heap_base (length sts))`. `ctabF_write` separately
+    preserves ordinary header words (headers are exempt from `fsY`).
+    `cfoot_counts` preserves this footprint; `cinv_counts` preserves
+    `cinv` under `cfoot`, flat state schemas, the saved-local count, and
+    module data beginning at or above `heap_base`. `cfoot_mono` covers
+    host writes above the carried bound; `cfoot_reset` composes with the
+    existing `cinv_reset`. All print closed. This is only the header
+    footprint: disjoint table capacities and non-aliasing string payloads
+    still need an ownership invariant for insertion/pointer patching.
+  - Checked counterexamples `counts_need_layout` and
+    `cinv_counts_need_layout` (closed): a one-integer row at address 20
+    satisfies old `cinv`, but table 0's fourth-word store changes 7 to 1.
+    Thus preservation from old `cinv` alone is false, before insertion.
+  - Contract boundary confirmed in source: `WasmLib.proved_lib` returns
+    `None` for every `PInsRows` instance. The runtime's `mixed_lib` uses
+    `GirWasmBench.ins_fn`. `sime_f_all` includes ordinary `sime`, whose
+    `grown`/`call_spec` require `same_below hp`; an in-place insertion
+    cannot satisfy that contract when its old header/rows change. Adding
+    a frame hypothesis beside `lib_ok` does not replace this requirement.
+    A separate effect-aware simulation and caller live-view obligation
+    are needed; the two proved-lib theorems alone do not supply them.
+  - Fourth checkpoint: `GirWasmCarriedLib.proved_sime_f` instantiates
+    `sime_f_all` with BOTH `WasmLib.proved_lib_ok` and
+    `WasmLibFoot.proved_lib_okF`. `load_genh_sound_proved`,
+    `load_sound_foot_proved`, and `dump_sound_proved` are closed theorem
+    specializations with no library/simulation hypotheses left.
+    `proved_lib_no_ins` proves `pl_inst proved_lib (PInsRows ts) ats =
+    None` for every schema/argument list. `call_spec_ref_length` proves
+    that a normal return satisfying ordinary `call_spec` on a carried
+    table has the SAME row count as before (via `ctab_same_below_length`).
+    All print "Closed under the global context". This formally rules out
+    using ordinary `sime` to justify an insertion that grows the count.
+  - `GirWasmCarriedIns.pinsrows_frame L` is the precise NAMED primitive
+    obligation, a Definition of Prop, NOT a proof/axiom/parameter. See the
+    updated PInsRows design section below for its pre/postconditions.
+    No step/server theorem has been asserted under it. Item 3's
+    specification alternative is supplied; an instance for `ins_fn` is
+    still unproved. `same_below_except_empty` is proved and prints closed.
+  - Second checkpoint: `GirWasmCarriedKeep.v` proves `keep_str_wp` for
+    all three branches against exact `keep_str_state`: below global 1
+    (skip), enough room (copy, patch, advance kd by the string length),
+    insufficient room (set kf). `keep_str_cursor`/`_bound` make the cursor
+    update and remaining-gap bound explicit; globals/pages are unchanged.
+    `str_patch_pointer`, `_bytes`, `_string` prove the patched string's
+    value; `_out`, `_union`, `_fsY`, `_output` prove the exact write frame
+    and use `fsY_union`/`out_atF_union_write`. All print closed.
+    `keep_str` itself does NOT raise global 1: cstep's final conditional
+    assigns global 1 from kd or hp. Its write set is the destination gap
+    PLUS the row's four-byte pointer slot. Header+gap footprints alone do
+    not cover pointer patches. `_output` needs an output footprint for
+    that pointer slot too; shared row views need value-preserving framing
+    (starting with `_string`), not an assumed byte-agreement proof.
+  - Third checkpoint: `GirWasmCarriedLoad.load_sound_foot` strengthens
+    load with `exists top, nth_error globals 1 = Some (V32 (Z.of_N top))
+    /\ cfoot sts (map rows_of tabs) memory top`. `ctabF_arr`/`ctabF_ref`
+    retain the row footprint through header installation. The original
+    `load_sound`, `ctab_arr`, and `ctab_ref` statements are unchanged
+    wrappers. Thus load now establishes the header part of the layout
+    invariant; it still does not establish disjoint reserved capacities.
+    All of these print closed; existing load/genh clients still build.
+  - `GirWasmCarriedMove.move_tab_wp` gives exact `move_tab_state` for all
+    branches, including the i64 capacity-size check. It assumes the usual
+    u32 addresses/row size and count <= capacity; source/destination
+    out-of-bounds copies may trap. `move_tab_cursor` reserves capacity
+    bytes, not just count bytes. `move_tab_state_mem` connects the state
+    effect to `moved_bytes`; `_out`, `_rows`, `_header` prove its write
+    frame, row bytes, pointer/count/capacity/zero-low-water results when
+    destination and header are disjoint. Globals/pages stay unchanged.
+    All print closed. Value-level preservation of every carried table
+    across these writes still needs the shared layout/ownership invariant.
+  - `GirWasmCarriedFinish.keep_finish_wp` proves cstep's final global-1
+    conditional exactly. `cinv_keep_top` assembles cinv from table and
+    data representations below the chosen top; `cinv_keep_all` specializes
+    to the whole-arena fallback. All print closed. In the actual compiler,
+    `keep_tab` names the string-scanning loop, NOT the fallback.
+  - Still open: load establishing disjoint capacities/payload ownership,
+    keep_tab's loop and the combined value-preserving step epilogue,
+    `step_sound`, and Wasm-to-`gst_tick` composition. No claim that a
+    generic step theorem is now proved. The next epilogue step is an
+    induction over rows from low-water to count, then over string offsets,
+    using `keep_str_wp`, `_cursor_bound`, and `str_patch_string`. Preserve
+    table/header/data/output values after each pointer patch; a bare
+    header+gap byte frame is insufficient. Counts, reset, buffer moves,
+    and the final top assignment now have checked operational lemmas.
+    For simulation, a narrower alternative to general mutation-aware
+    `sime` is to prove a special cstep main-tuple theorem: establish that
+    genh's definitions/output prefix are read-only, use existing
+    `sime_f_all` there, and handle the trailing per-table insertion calls
+    with `pinsrows_frame`. Prove that saved outputs and other tables are
+    unaffected. `frame_ok` only checks the shapes/owners of final table
+    expressions; it is not a memory-view liveness or non-aliasing check.
+    The state-result schema also needs to be connected to sts: unlike
+    cload, cstep currently checks result count, not `tab_type_ok`.
+  - Deliverables at handoff: item 1 PARTIAL (helpers above, no
+    `step_sound`); item 2 OPEN (load specialization and Wasm-to-GIR dump
+    specialization only, no Wasm carried gst kind or server/tick
+    composition); item 3 SPECIFIED, not discharged. No changes to
+    GirWasm.v, WasmSub.v, sim/sime/minv/mpost/rflat/okA, runtime code,
+    defaults, or another agent's proof files. Shared edits are
+    `_CoqProject` and this status/design document. Whole Rocq tree green
+    before each checkpoint; extraction produced no tracked runtime diff.
+    Builds used the shared lock, target builds used container-side
+    `ROCQ=timeout 1200 rocq`; no benchmarks or runtime changes/tests.
+  - Pitfalls: include a new file in `_CoqProject` before target builds;
+    an old `.vo` otherwise lets make report "nothing to be done" without
+    checking the new source. Use explicit conjunction construction for
+    `hdr`: `repeat split` unfolds `arr` and leaves stray goals. Keep the
+    fourth header word in the insertion write set (16 header bytes,
+    superseding the older 12-byte proposal).
 Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
 - `theories/GirWasmTick.v` and `theories/GirWasmTickOut.v` (closed under the
   global context; split because the epilogue proof is long):
@@ -2111,7 +2230,60 @@ Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commi
   minutes): keep the `NoDup` folded and prove disequalities with `dk`
   (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
   (and `le_bytes_length`): qualify after importing both.
-- Carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
+- Carried state, round 2 (`codex-wasm-carried`, worktree
+  `outcome-lang-codex-carried`; supersedes the load draft below):
+  - **Item 1 proved:** `GirWasmCarriedLoad.load_sound` is now checked. Its
+    statement takes `forall e db, P e = true -> sime_f L db e`, the load
+    and dump fragment checks, successful compilation, the encoded input
+    image above `heap_base`, and a normal invocation of the load export.
+    It gives `run_prog load (map raw_rel facts) = Some (GT tabs)`, return
+    `[V32 0]`, the table count, and `cinv` for `map rows_of tabs`.
+    `Print Assumptions load_sound`: **Closed under the global context**.
+  - Proof-forced minimal compiler change: `GirWasm.tab_type_ok` and an
+    additional `forallb` check in `cload` require each field to be
+    `YA (YT (map ty_gty tys))` or `YRef` of that row type. `cload_inv`
+    returns the corresponding `Forall2`, proved by `tab_type_ok_spec`;
+    `load_types_nth` extracts individual fields. The unproved universal
+    `load_types` hypothesis is removed. All these lemmas are closed.
+  - `GirWasmCarriedGen.load_genh_sound` composes with
+    `GirInPlace.genh_load_spec`: for a sorted source state supported on
+    `states_of`, normal Wasm load gives `genc_load gc state = Some
+    (map GA rows)`, `crep pr (map GA rows) state`, and `cinv M sts rows`.
+    `crep_rows_of` proves `map GA (map rows_of tabs) = tabs` from `crep`.
+    Both print **Closed under the global context**.
+    After merging F1 through `7de6a62`, `load_genh_sound_okA` instantiates
+    the expression hypothesis by name with `GirWasmFootAll.sime_f_all`,
+    under `lib_ok alloc L` and `lib_okF alloc L`; it also prints closed.
+    The post-merge whole tree passed, and both extracted OCaml file hashes
+    match the versions that passed the runtime suite.
+  - Draft repairs: the globals tail after setting global 1 must be the
+    original tail after global 1 (do not retain its old value); qualify
+    `GirWasmFoot.outs` under the output-schema binder; simplify the
+    local-slice equation as well as its goal; `Forall2_nth_iff` in
+    GirProof is only an introduction lemma despite its name; supply the
+    positive byte count explicitly to `outs_side`; unfold `with_globals`
+    before rewriting memory pages; rewrite the static-data equality only
+    on its RHS, not inside its own length.
+  - Build detail: this Rocq makefile uses `ROCQ`, not `COQC`. Use
+    `bash <lock> bash build.sh -j4 'ROCQ=timeout 1200 rocq' <target>`
+    for timed target checks; a `COQC=...` override does not add a timeout.
+    The whole tree passed after an isolated retry of `CostAgg.v` (its
+    existing 120-second `nia` timeout fired under load; no source change
+    was needed). Extraction changes only the new load check in
+    `runtime/core/oc_core.ml` and its generated interface. The current
+    runtime image needs `opam install --switch=5.3.0+flambda -y digestif`
+    in the same disposable container as the build/tests; installing in
+    opam's default switch does not make it available to the runtime.
+    `dune build -j4` and the complete `OL_GEN=check dune test -j4` passed
+    (exit 0), including all `wasm_carried` cases (small/no gap, reclaim,
+    constructed strings, deletions) and `gen_server`'s Wasm in-place,
+    ownership reload, rollback, and failed-after-insertion cases.
+  - Items 2/3 remain open. In particular, `cinv` permits table rows to
+    overlap the headers; the low-water prologue can then corrupt a row
+    before any `PInsRows` call. The step needs a stronger layout invariant
+    in addition to the insertion frame. The current load proof's `fsY`
+    information is a starting point, but is discarded by `cinv`.
+- Earlier carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
   stopped at the 2026-11-08 wrap-up). All files below are closed (no
   Admitted/Axiom) unless said otherwise:
   - `theories/GirWasmCarried.v` (merged to wasm-backend as 63cf334):
@@ -2305,6 +2477,8 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     - `load(inputs) -> i32`: from the state relations' facts (a header like
       `tick`'s), builds the tables and writes their headers. It keeps
       everything it allocated (global 1 := global 0) and returns 0.
+      The compiler checks each result field is an array or reference with
+      the corresponding state relation's row type (`tab_type_ok`).
     - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
       returns the header of the row results: outputs, then each state
       relation's added rows, then its removed rows. The carried tables are
@@ -2917,6 +3091,27 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, eighth holder):
   covers their footprint side when they enter `proved_inst`.
   Item 4 is untouched. No corpus rerun or performance measurement.
 
+Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
+- Recovery/item 1: finished the interrupted F1 merge as `60bf981` after
+  a whole-tree build. The escape/join footprint instances were already
+  committed in `3d70358`: `escape_instF`, `join_instF`, and
+  `proved_lib_okF : lib_okF GirWasm.alloc proved_lib` are closed;
+  `foot_lib` is only a compatibility alias. The newer carried library
+  specializations use `proved_lib` directly. No extra instance is needed.
+- Preserved the interrupted parse/prefix/charlen changes separately while
+  recovering the merge; their completion and validation follow below.
+- Recovery checks: runtime build passed using worktree-local `digestif`
+  1.3.1 and `eqaf` 0.10 (`scratch/runtime-deps`, `OCAMLPATH`), because the
+  shared runtime image lacks them. `OL_GEN=check dune test` passed after
+  rerunning its one failed timing assertion (`delegation_test/impl_checks`)
+  with `-j1`; the original parallel run was concurrent with the whole
+  Rocq rebuild. `gen_server` and the Wasm agreement tests passed. All six
+  suite cases agree in reload and chained modes. Friendzi's normal command
+  still fails the existing rule-501 `pname` length property; with its
+  documented profiling option `FZ_NOPROVE=1`, all 438 ticks agree with
+  `tick` and `ist_tick`, all through generated code. Friendzi was mounted
+  read-only for that run. These are agreement checks, not benchmarks.
+
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
 runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
@@ -2932,6 +3127,56 @@ size (all-unit records; count not bounded by memory) and `YRef` table
 arguments (the compiler passes carried tables as `YA` views).
 
 ### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Round-3 carried handoff: the precise obligation is now the checked Prop
+`GirWasmCarriedIns.pinsrows_frame L` (theories/GirWasmCarriedIns.v). This is
+a specification, not a proved fact about `ins_fn`. It supersedes the
+12-byte header footprint in the older proposal below with **16 bytes**,
+because insertion writes the low-water word at offset 12.
+
+Its shape is: for an instance selected by
+`pl_inst L (PInsRows tys) [YRef (tab_ty tys); tl]`, a normal
+`step M (exec F M) (ICall k)` on the table handle and inserted-row words
+returns that same handle and satisfies `pins_post`. The preconditions
+(`pins_pre`) are explicit:
+
+- Flat nonzero-size row schema, tl = YL or YV of that row type, the old
+  `ctab`, a full 16-byte header below hp, and header/buffer disjointness.
+- Inserted rows satisfy `fsY2` excluding both the header and the old
+  reserved buffer. Every old-row string payload excludes the same write
+  set (`ins_payloads_out`); inline row fields are intentionally writable.
+- Old and inserted rows are strictly sorted, and `prim_sem` accepts the
+  insertion (including absence of inserted rows from the old table).
+- The initial low-water mark is <= old count; doubled total count,
+  doubled total row-buffer bytes, and the inserted-address scratch array
+  (4 bytes per inserted row) fit u32. These prevent normal-return
+  arithmetic-wrap counterexamples; proving weaker sufficient guards is
+  a possible later refinement.
+
+The postcondition (`pins_post`) says: a grown arena, unchanged caller
+locals/global tail, the same header representing `gmerge row_cmp old ins`
+in strictly sorted order, and `same_below_except hp W` for
+`W = [header,header+16) union [oldptr,oldptr+rowsize*oldcap)`.
+When total count fits old capacity, pointer/capacity are unchanged, the
+new low-water mark is <= the old mark, and all bytes in the row prefix
+below the new mark are unchanged. On growth, the new pointer is >= old
+hp, the old reserved buffer is entirely unchanged, and the low-water
+word stays unchanged (move_tab subsequently resets it to zero). Allocation
+above old hp is allowed in both branches, including the address scratch
+array. "Every other byte" here means every other byte below old hp.
+
+The primitives piece can discharge this for an insertion-capable library
+with `ins_fn`; it cannot discharge it by appealing to ordinary `lib_ok`.
+`GirWasmCarriedLib.call_spec_ref_length` formally proves that an ordinary
+`call_spec` normal return cannot change a carried table's row count.
+`proved_lib_no_ins` confirms that the proved library refuses PInsRows;
+the runtime uses mixed_lib for it. The carried/compiler piece must still
+prove caller ownership (other tables, static data, saved outputs, and
+live views avoid writable rows), the prefix's original strings staying
+below global 1, and the epilogue's preservation of shared views during
+pointer patching. The named primitive frame alone does not imply those
+facts. On a trap, reload/restore is required before reusing the instance;
+no success postcondition or rollback theorem is claimed here.
 
 Today `call_spec` makes every instance keep every byte below the arena top
 `hp` (`same_below hp`). `PInsRows` on a carried table (`[YRef t; YL t]`, or
