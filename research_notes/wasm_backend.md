@@ -31,17 +31,20 @@ and can be deleted or reused.
   tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
   hypothesis `load_types` (add the check to cload or prove it of genh's load
   program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
-  keep_tab/counts_pro; needs fsY over the UNION of the header region and the
-  gap, a strengthened `oinv` with fsY, `lib_okF`, and a named PInsRows frame
-  hypothesis) and the composition into GirServer's gst form.
+  keep_tab/counts_pro; the union frame and strengthened output invariant
+  are now in `GirWasmFootUnion.v`/`GirWasmFootOut.v`, still to be integrated;
+  also needs `lib_okF` and a named PInsRows frame hypothesis) and the
+  composition into GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
-  (`GirWasmFootSim/Cons/Match.v`), the range loop (`GirWasmFootLoop.v`),
+  (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
+  (`GirWasmFootLoop/FootFoldL/FootMap/FootCases.v`),
   XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
   library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
   the whole `proved_lib` (`WasmLibFoot.proved_lib_okF`, primitives round 8;
-  `foot_lib` is now an alias). NOT done here: while/foldv/foldl/map loop
-  mirrors and `sime_f_all`.
+  `foot_lib` is now an alias).
+  `GirWasmFootAll.sime_f_all` is closed (all `okA`, assuming `lib_ok` and
+  `lib_okF`), with footprint companions for heads and concat chains.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -94,10 +97,10 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
 
 ## What is left, in priority order
 
-1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
-   loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
-   status"); `lib_okF proved_lib` and the separate row/string provenance
-   companions are closed (primitives round 8, F2 request); then
+1. CARRIED-STATE THEOREM (critical path to default-on): consume the closed
+   `GirWasmFootAll.sime_f_all` (F1 handoff in "Footprint companion:
+   status") and `WasmLibFoot.proved_lib_okF`; the separate row/string
+   provenance companions are closed (primitives round 8, F2 request); then
    `load_sound` and `step_sound` (carried handoff in "Tick and carried
    theorems: status"), then compose into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
@@ -1632,6 +1635,86 @@ are no-ops at run time.
   - The `do '` notation is `Local` to each file.
 
 ### Footprint companion: status
+**F1 round 3 (2026-11-08, branch `codex-wasm-footA`, worktree
+`outcome-lang-codex-footA`):**
+
+- Item 1: the five generator companions are proved and individually
+  checked: `while_gen_simF`/`foldv_gen_simF` in `GirWasmFootLoop.v`,
+  `foldl_gen_simF` in `GirWasmFootFoldL.v`, and
+  `range_map_genF`/`foldv_map_genF` in `GirWasmFootMap.v`. Like the
+  earlier range companion, they take the original `sim` hypotheses
+  (for compilation extensions) plus `simFull` hypotheses, and conclude
+  `simFull`. New helpers: `wp_load_atF`, `elems_scalar_aboveF`, `gfl_YU`,
+  `map_loopF`. Each new theorem's `Print Assumptions` is closed.
+- `GirWasmFootCases.v` contains the compiler-case wrappers:
+  `while_simF` and `range_simF` conclude `sime_f`;
+  `foldv_simF`, `foldl_simF`, and `foldr_bot_simF` conclude `simFull`
+  for the appropriate compiled input type (`YV`, `YL`, `YBot`).
+  `hd_simF` retains the head's `sime_f` for the optimized map shape.
+  All wrappers and generator companions are closed under the global
+  context. Item 1 is complete in `fd95fd3`. After `git merge wasm-backend` (up to date),
+  the whole Rocq tree passed the locked Docker `build.sh -j4` check.
+- Item 2 COMPLETE in `f70f260` (closed at 12:44 America/Guatemala, 2026-11-08):
+  `GirWasmFootAll.sime_f_all : forall L db e, lib_ok alloc L ->
+  lib_okF alloc L -> okA e = true -> sime_f L db e`.
+  The stronger `sime_f_all3` concludes
+  `(sime_f L db e /\ hd_okF L db e) /\ chain_okF L db e`.
+  `hd_okF_sim`, `fold_simF`, `mk3F`, and `all_sime_f` are also closed.
+  The induction uses only explicit projections of induction hypotheses,
+  avoiding proof-search weakening of `sime_f`/chain hypotheses.
+- `GirWasmFootChain.v`: `strs_inF` puts `fsY` on every stored operand;
+  `chain_simFull` has `fpre` and returns `strs_inF` with the original
+  extension/local-bound/growth facts. `chain_okF` conjoins the ordinary
+  `chain_ok` and this full companion. `strs_liftF`, `chain_leafF`, and
+  `chain_nodeF` are proved. The all-expression induction uses
+  `prim_simF L Hlib HlibF db p es` for ordinary primitives and
+  `concat_sime_f` with the ordinary projections of the chain hypotheses.
+  All new `Print Assumptions` results, including `sime_f_all`, say
+  "Closed under the global context". The whole tree passed again after
+  `git merge wasm-backend` (up to date), through the shared Docker lock.
+- Item 3 COMPLETE: `GirWasmFootUnion.v` defines `agree_union a b c d lim`
+  (memory agrees below `lim` outside BOTH intervals) and `fsY2`
+  (`fsY a b /\ fsY c d`, in the same memory/type/words/value).
+  `fsY_union : yfree t = true -> agree_union ... m m' ->
+  fsY2 ... m lim t ws v -> fsY2 ... m' lim t ws v` preserves both
+  positional footprints across writes in either region or above the bound.
+  The intervals may be disjoint or overlap; the gap between disjoint
+  regions is not excluded. `fsY_union_rflat` gives the resulting ordinary
+  representation. Supporting lemmas: `ld_union`, `str_at_union`,
+  `elems_zipF`, `arr_zipF`, `cells_union_left`, `rty_union_left`,
+  `fldsty_union_left`, `raw_row_uniqueF`, `rY_union_left`,
+  `fsY_union_left`, and `agree_union_swap`; all closed.
+- `GirWasmFootOut.v` is a separate companion, with no tick-file edits.
+  `out_atF a b c d` reads an output descriptor normally and gives its
+  `YV (YRaw ts)` rows both footprints plus the unboxing result.
+  `out_atF_out_at` projects the existing guarantee;
+  `out_atF_union_write` preserves it across a union write when its own
+  descriptor is kept. `oinvF` strengthens `oinv`'s universal output frame
+  to `out_atF`, retaining the existing placement/bound assumptions.
+  Proved: `oinvF_frame`, `oinvF_snoc`, `oinvF_oinv`, `oinvF_empty`,
+  `oinvF_output`. Every new `Print Assumptions` is closed, and the whole
+  tree passed the locked build after merging `wasm-backend` (up to date).
+- NEXT (carried integration): use `sime_f_all` for the header region and
+  the gap, combine the result footprints as `fsY2`, and use `fsY_union`
+  for the table-free output/row values during the epilogue writes.
+  Supply the strengthened output facts to `oinvF_snoc`; `oinvF_empty`
+  starts the output pass and `oinvF_output` retrieves completed outputs.
+  This supplies the requested companion lemmas; `keep_str`/`move_tab`/
+  `keep_tab`/`counts_pro`, `step_sound`, library obligations and the
+  carried-program composition remain the respective other pieces' work.
+  No changes to `GirWasm.v`, `WasmSub.v`, tick proofs, or runtime defaults.
+- Pitfalls: the scalar helper's final `split` needs parentheses under
+  the constructor-distributing semicolons. The map mirror must import
+  `GirWasmPrim` for `in_range_bounds`/`in_range_iff`. The wrappers' large
+  constructor-dispatch sentences and large `Qed` checks need `Timeout 180`;
+  other new sentences retain `Set Default Timeout 20`, with the file build
+  capped at 1200s.
+  The list pointer stack uses the original fresh-allocation frame; the
+  scalar map's result gets its footprint from `elems_scalar_aboveF`.
+
+Earlier F1/F2 handoffs (the current F1 state above supersedes their pending
+loop and induction items):
+
 Agent F1 (constructs), branch `wasm-footA` (worktree
 `../outcome-lang-wasm-footA`); agent F2 (primitives, `call_spec`) in
 `wasm-footB`. Shared definitions in `theories/GirWasmFoot.v`:
