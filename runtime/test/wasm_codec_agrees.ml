@@ -242,6 +242,20 @@ let realizations_agree () =
          for k = 0 to vlen - 1 do
            if (k < base || k >= base + max sz 0) && v.{k} <> junk.[k] then fail "Wasmio.write_image wrote outside the image"
          done);
+    (* the one-pass writer: the image when it fits, -2 when it does not
+       (then nothing outside the view), -1 or -2 when the codec refuses *)
+    let vlen' = base + (if Random.int 3 = 0 then Random.int (max 1 (max sz 0 + 1)) else max sz 0 + Random.int 64) in
+    let v' = Bigarray.Array1.create Bigarray.char Bigarray.c_layout vlen' in
+    for k = 0 to vlen' - 1 do v'.{k} <- Char.chr (Random.int 256) done;
+    let r = Wasmio.write_view c v' base facts in
+    (match a with
+     | Some img when base + String.length img <= vlen' ->
+         if r <> String.length img then fail "Wasmio.write_view: %d, not the image's %d bytes" r (String.length img);
+         for k = 0 to String.length img - 1 do
+           if v'.{base + k} <> img.[k] then fail "Wasmio.write_view: byte %d differs" k
+         done
+     | Some _ -> if r <> -2 then fail "Wasmio.write_view: %d for an image past the view" r
+     | None -> if r <> -1 && r <> -2 then fail "Wasmio.write_view accepted what encode_rels_s refuses");
     (* a view that ends before the image does is refused *)
     (match a with
      | Some img when String.length img > 0 ->
@@ -259,7 +273,7 @@ let realizations_agree () =
       if (small_counts || d <> None) && decode_rels get schemas base <> d then fail "Wasmio.decode disagrees with decode_rels"
     end
   done;
-  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, Wasmio.decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
+  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, write_view, decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
 
 let traps () =
   let m = ok (Wasmrt.compile (assemble "wasm_codec_traps" trap_module)) in

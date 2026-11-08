@@ -199,40 +199,138 @@ let write_image (c : codec) (v : view) (base : int) (total : int) (facts : C.val
     with Refused -> false
   end
 
+exception Room
+
+(* an int column's value: Zarith keeps every integer that fits OCaml's int
+   as that int itself (an immediate), which is checked first; anything else
+   goes through Zarith as [encode_rels_n] does *)
+let int_of_z (z : Big_int_Z.big_int) : int =
+  if Obj.is_int (Obj.repr z) then (Obj.magic z : int)
+  else if Big_int_Z.is_int_big_int z then Big_int_Z.int_of_big_int z
+  else raise Refused
+
+let zero (v : view) a e =
+  let a = ref a in
+  while !a + 8 <= e do set64 v !a 0L; a := !a + 8 done;
+  while !a < e do Bigarray.Array1.unsafe_set v !a '\000'; incr a done
+
+(* one row's columns at [row]; its strings from [sp]; the next [sp] *)
+let rec put_cols (v : view) n (lc : (C.ty * int) array) row k vs sp =
+  match vs with
+  | [] -> if k <> Array.length lc then raise Refused else sp
+  | x :: vs ->
+      if k >= Array.length lc then raise Refused;
+      let (t, o) = Array.unsafe_get lc k in
+      let at = row + o in
+      (match t, x with
+       | C.TInt, C.VInt z -> set64 v at (Int64.of_int (int_of_z z)); put_cols v n lc row (k + 1) vs sp
+       | C.TBool, C.VBool b -> if b then Bigarray.Array1.unsafe_set v at '\001'; put_cols v n lc row (k + 1) vs sp
+       | C.TStr, C.VStr s ->
+           let m = String.length s in
+           if sp + m >= lim then raise Refused;
+           if sp + m > n then raise Room;
+           set32 v at (Int32.of_int sp);
+           set32 v (at + 4) (Int32.of_int m);
+           if m <= 16 then
+             for j = 0 to m - 1 do Bigarray.Array1.unsafe_set v (sp + j) (String.unsafe_get s j) done
+           else if not (Wasmrt.view_blit v sp s) then raise Room;
+           put_cols v n lc row (k + 1) vs (sp + m)
+       | C.TUnit, C.VUnit -> put_cols v n lc row (k + 1) vs sp
+       | _ -> raise Refused)
+
+let rec put_rows v n (l : rlay) r rows sp =
+  match rows with [] -> sp | vs :: rows -> put_rows v n l (r + l.rs) rows (put_cols v n l.cols r 0 vs sp)
+
+(* the relations from [k] on, relation [k]'s image at [base + pos]; the
+   image's length *)
+let rec put_rels (c : codec) v n base k pos facts =
+  match facts with
+  | [] -> if k <> Array.length c then raise Refused else pos
+  | rows :: facts ->
+      if k >= Array.length c then raise Refused;
+      let l = Array.unsafe_get c k in
+      if not l.flat then raise Refused;
+      let start = base + pos in
+      let cnt = List.length rows in
+      if l.rs = 0 && cnt > 1 then raise Refused;
+      let rows_end = start + cnt * l.rs in
+      if rows_end > n then raise Room;
+      zero v start rows_end;
+      let sp = put_rows v n l start rows rows_end in
+      let e = start + up8 (sp - start) in
+      if e > n then raise Room;
+      zero v sp e;
+      let pos = e - base in
+      if base + pos >= lim || cnt >= lim then raise Refused;
+      set32 v (base + 8 * k) (Int32.of_int start);
+      set32 v (base + 8 * k + 4) (Int32.of_int cnt);
+      put_rels c v n base (k + 1) pos facts
+
+(* [write_view c v base facts]: [write_image] in one pass, without the size
+   first: [encode_rels_n]'s image written at [base], each relation's rows
+   zeroed before its columns are written and its padding after its
+   strings; its length, -1 when the codec refuses the facts, -2 when the
+   image does not fit the view (nothing is written outside it; the bytes
+   from [base] to the view's end are then unspecified, and the caller makes
+   room and uses [image_size] and [write_image]). *)
+let write_view (c : codec) (v : view) (base : int) (facts : C.value list list list) : int =
+  let n = Bigarray.Array1.dim v in
+  try
+    if base < 0 then raise Refused;
+    if base + 8 * Array.length c > n then raise Room;
+    put_rels c v n base 0 (8 * Array.length c) facts
+  with Refused -> -1 | Room -> -2
+
+(* ---- decoding ---- *)
+
+let u32 (v : view) n a = if a >= 0 && a + 4 <= n then Int32.to_int (get32 v a) land 0xffffffff else raise Refused
+
+let get_str (v : view) n p k =
+  if k = 0 then C.VStr ""
+  else if p < 0 || p + k > n then raise Refused
+  else if k <= 32 then begin
+    let s = Bytes.create k in
+    for j = 0 to k - 1 do Bytes.unsafe_set s j (Bigarray.Array1.unsafe_get v (p + j)) done;
+    C.VStr (Bytes.unsafe_to_string s)
+  end
+  else C.VStr (Wasmrt.view_sub v p k)
+
+let get_field (v : view) n t a =
+  match t with
+  | C.TInt ->
+      if a < 0 || a + 8 > n then raise Refused;
+      let x = get64 v a in
+      if Int64.compare x (Int64.of_int min_int) >= 0 && Int64.compare x (Int64.of_int max_int) <= 0
+      then C.VInt (Big_int_Z.big_int_of_int (Int64.to_int x)) else raise Refused
+  | C.TBool -> let u = u32 v n a in if u = 0 then C.VBool false else if u = 1 then C.VBool true else raise Refused
+  | C.TStr -> let p = u32 v n a in let k = u32 v n (a + 4) in get_str v n p k
+  | C.TUnit -> C.VUnit
+  | _ -> raise Refused
+
+let rec get_cols v n (lc : (C.ty * int) array) a k =
+  if k >= Array.length lc then []
+  else
+    let (t, o) = Array.unsafe_get lc k in
+    let x = get_field v n t (a + o) in
+    x :: get_cols v n lc a (k + 1)
+
+(* rows [0 .. r] of a relation at [p], from the last down (a count past the
+   memory fails at once), onto [acc] *)
+let rec get_rows v n (l : rlay) p r acc = if r < 0 then acc else get_rows v n l p (r - 1) (get_cols v n l.cols (p + r * l.rs) 0 :: acc)
+
+let rec get_rels (c : codec) v n k h =
+  if k >= Array.length c then []
+  else
+    let p = u32 v n h in
+    let cnt = u32 v n (h + 4) in
+    let l = Array.unsafe_get c k in
+    if not l.flat then raise Refused;
+    if l.rs = 0 && cnt > 1 then raise Refused;
+    let r = get_rows v n l p (cnt - 1) [] in
+    r :: get_rels c v n (k + 1) (h + 8)
+
 (* [decode c v h]: [decode_rels_n] on the view (its [getb], [getw] and
    [gets] all read [v], with the same bounds), for the schemas [c] was
    prepared from, at the header [h] *)
 let decode (c : codec) (v : view) (h : int) : C.value list list list option =
-  let n = Bigarray.Array1.dim v in
-  let u32 a = if a >= 0 && a + 4 <= n then Int32.to_int (get32 v a) land 0xffffffff else raise Refused in
-  let str p k =
-    if k = 0 then C.VStr ""
-    else if p < 0 || p + k > n then raise Refused
-    else if k <= 32 then begin
-      let s = Bytes.create k in
-      for j = 0 to k - 1 do Bytes.unsafe_set s j (Bigarray.Array1.unsafe_get v (p + j)) done;
-      C.VStr (Bytes.unsafe_to_string s)
-    end
-    else C.VStr (Wasmrt.view_sub v p k) in
-  let field t a =
-    match t with
-    | C.TInt ->
-        if a < 0 || a + 8 > n then raise Refused;
-        let x = get64 v a in
-        if Int64.compare x (Int64.of_int min_int) >= 0 && Int64.compare x (Int64.of_int max_int) <= 0
-        then C.VInt (Big_int_Z.big_int_of_int (Int64.to_int x)) else raise Refused
-    | C.TBool -> let u = u32 a in if u = 0 then C.VBool false else if u = 1 then C.VBool true else raise Refused
-    | C.TStr -> let p = u32 a in let k = u32 (a + 4) in str p k
-    | C.TUnit -> C.VUnit
-    | _ -> raise Refused in
-  let row (lc : (C.ty * int) array) a =
-    let rec go k = if k >= Array.length lc then [] else let (t, o) = Array.unsafe_get lc k in let x = field t (a + o) in x :: go (k + 1) in
-    go 0 in
-  let rows l p cnt =
-    if not l.flat then raise Refused;
-    if l.rs = 0 && cnt > 1 then raise Refused;
-    (* from the last row down: a count past the memory fails at once *)
-    let rec go r acc = if r < 0 then acc else go (r - 1) (row l.cols (p + r * l.rs) :: acc) in
-    go (cnt - 1) [] in
-  let rec rels k h = if k >= Array.length c then [] else let p = u32 h in let cnt = u32 (h + 4) in let r = rows c.(k) p cnt in r :: rels (k + 1) (h + 8) in
-  try Some (rels 0 h) with Refused -> None
+  try Some (get_rels c v (Bigarray.Array1.dim v) 0 h) with Refused -> None
