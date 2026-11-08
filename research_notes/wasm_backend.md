@@ -436,6 +436,21 @@ Runs: 1000/0%: w 3515, 3589, 3210; genh 3180, 3291, 3251. 100/0%: w
 10624, 8132, 6625 (the widest spread of the table). At 1000 todos the
 module is at or above genh; at 100 todos within noise of it.
 
+Again after `move_tab` (e93a2f9, same method; the machine was busier, the
+default column 15% lower than above):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 906 (16.2 ms) | 2942 (5.1 ms) | 2332 (6.5 ms) | 2894 (5.1 ms) |
+| 1000 | 10% | 758 (20.0 ms) | 1743 (8.6 ms) | 1573 (9.7 ms) | 1687 (8.8 ms) |
+| 100 | 0% | 5715 (2.1 ms) | 9237 (1.2 ms) | 5790 (1.2 ms) | 8017 (1.2 ms) |
+| 100 | 10% | 1447 (10.4 ms) | 2241 (6.7 ms) | 2279 (6.7 ms) | 2348 (6.5 ms) |
+
+Runs: 1000/0%: w 3232, 2894, 2406; genh 2933, 3127, 2942. 100/0%: w
+10517, 5008, 8017; genh 10408, 4795, 9237. `w` and genh are within each
+other's spread in every cell; `move_tab` changes nothing on this program
+(its table is only inserted into, in place).
+
 Friendzi (`fzprof friendzi.ol 50 8 2`, benchq headless 2 cores, medians of
 3 runs, tick ms per event; `incr`, `m` and `w` alternating, `h` in a
 separate block of 3 right after; `m` and `h` through `ol gen code`'s
@@ -766,19 +781,48 @@ are no-ops at run time.
   - Representation changes (minimal, proof-driven): `rflat` YA/YV carry
     `0 <= c < 2^32` (c585fb3); `arr`'s first conjunct is
     `(c = Z.of_nat (length l) /\ c < 2 ^ 32)` (95dbb9e).
-  - Next for item 2 (agent A): `mk_cell_ok` (same as `mk_sum_ok` with
-    `i := ILocalGet kt`, after `[ILocalSet kt]`), then `XNil`/`XCons`;
-    `XCase` (like `XIf` plus a bind; scrutinee pointer into `kp`, payload by
-    `load_at_wp` at `p + payload`); `XMatchL` (YL via `load_at_wp`, YV branch
-    needs the pointer/count arithmetic); `mk_record` (`set_all`,
-    `alloc_into`, `store_fields` by induction with `store_at_cont`, then
-    `flds` by `rmem_bytes` per field, field ranges from `fend_ge`/`up_ge`),
-    `XTup`/`XProj` (`load_at_wp` at `offsets`), `cconst` (data segment via
-    `data_ok`; records/sums/cells reuse the above). Then the footprint
-    companion (`rfoot`) the coordinator asked for, so `map_code` can be
-    proved: footprint of a representation, agreement on it preserves
-    `rflat`, `menv` footprints below `hp`, and `mpost`'s result footprint
-    within the environment's union `[hp, hp')`.
+  - `GirWasmCons` (agent A, third holder; 4e4fecf), all closed, each case
+    over `sime L db e` (= B's `sim_all`, now defined in `GirWasmSim`):
+    `mk_cell_ok`, `nil_sim`, `cons_gen`/`cons_sim`, `branch_post` (a
+    branch's value into the join's locals, the shape `XIf`/`XCase`/`XMatchL`
+    share), `minv_setl`/`minv_raise`/`minv_bind_at`/`minv_bind2`,
+    `case_sim`, `matchl_sim` (cells and arrays), `set_all_ok`,
+    `store_fields_ok`, `mk_record_ok`, `rec_gen`/`tup_sim`, `proj_sim`,
+    `inl_gen`/`inr_gen`, `cconst_sim` (every constant: strings from the data
+    segment via `data_ok`, records, sums, cells), `with_sim`, `glet_sim`.
+  - `GirWasmSim` refactor (d6bafce): `sim_ok`'s cases are lemmas over
+    `sime` (`var_simx`, `glob_simx`, `let_sim`, `if_sim`, `prim_simx`,
+    `bail_simx`); `cdefs_sim`/`compile_value_sound` take any fragment `P`
+    with `P e = true -> sime L db e` (`compile_value_sound_ok` is the old
+    statement for `ok`).
+  - `GirWasmSimAll` (d6bafce): `sim_all_ok : lib_ok alloc L -> okA e = true
+    -> sime L db e`, one induction over every construct, with B's
+    `while_sim`, `range_sim_nomap`, `foldl_sim`, `foldv_sim_nomap`,
+    `foldr_bot_sim` (via `fold_sim`, by the list's type); and
+    `compile_value_sound_all`. `okA` leaves out: the map shapes of
+    `XRange`/`XFoldR` (`is_map`), `PBin OConcat`, and every primitive but
+    `not` and `fop`'s operators (inline `PLen`/`PGet`, `int_op`, `PArith`,
+    library calls). Adding a construct = proving its `sime` lemma and a
+    case in `sim_all_ok`.
+  - Next (agent A, in order): the footprint companion for `map_code`
+    (see "Footprint plan" below), item 3 (concat, `PLen`/`PGet`,
+    `int_op`/`range_check`, `PArith`; library calls are `lib_call_psim`),
+    item 5 (`compile_tick`, `compile_carried`).
+  - Footprint plan (not started): what `map_code` needs is that the
+    body's value at round `j` reads no byte of slots `j+1 ..` (allocated
+    before the loop, so below the round's top). A semantic form avoids a
+    footprint function: `fsafe a b m lim t ws v := forall m', (forall x, x
+    < lim -> x < a \/ b <= x -> m' x = m x) -> rflat m' lim t ws v`. A value
+    laid out at a bound `<= a` is `fsafe a b` (by `rflat_mono`), and
+    `fsafe` survives `mono` growth. `mpost` would add: for every `[a, b)`
+    with `b <= hp` whose environment entries are all `fsafe a b`, the
+    result is `fsafe a b` at the new top. Every construct (and B's loop
+    invariants) must then carry it: variables trivially; blocks built at
+    `[hp, hp')` need `rmem`-level `fsafe` lemmas per representation
+    (`sumb`, `cells`, `arr`/`elems`, `flds`, `hdr`, strings, `rmem_ty`);
+    library calls need it from `call_spec` (a change to `inst_ok`, for the
+    validation piece). Scalar element types (`YU`, `YB`, `YI`) read no
+    memory, so `map_code` with a scalar `th` is provable now without it.
 - Technique that worked:
   - Read code through `wp M run code s st Post`: a match on
     `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
