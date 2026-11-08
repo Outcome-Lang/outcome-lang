@@ -197,11 +197,13 @@ Extract Constant pstr =>
      let buf = Buffer.create 64 in
      let add = List.iter (Buffer.add_char buf) in
      let z = Big_int_Z.big_int_of_int in
+     let between lo cp hi = Big_int_Z.le_big_int (z lo) cp && Big_int_Z.le_big_int cp (z hi) in
+     let high cp = between 55296 cp 56319 and low cp = between 56320 cp 57343 in
      let rec go = function
        | [] -> None
        | c :: r ->
          if Char.equal c '""' then Some (List.init (Buffer.length buf) (Buffer.nth buf), r)
-         else if Char.equal c '\' then
+         else if Char.code c = 92 then
            (match r with
             | [] -> None
             | e :: r1 ->
@@ -216,7 +218,7 @@ Extract Constant pstr =>
                          if high cp then
                            (match r2 with
                             | b1 :: b2 :: k1 :: k2 :: k3 :: k4 :: r3 ->
-                              if Char.equal b1 '\' && Char.equal b2 'u' then
+                              if Char.code b1 = 92 && Char.equal b2 'u' then
                                 (match hex4 k1 k2 k3 k4 with
                                  | Some lo ->
                                    if low lo then begin
@@ -340,7 +342,7 @@ Extraction "runtime/core/oc_core.ml"
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
-  json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc
+  json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc simple_esc hex4 utf8_of
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
