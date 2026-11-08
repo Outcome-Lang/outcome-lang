@@ -1955,6 +1955,12 @@ Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
   report-300x1500, carried kind) agrees, and Friendzi
   (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check FZ_INCR=check`) runs its 438
   ticks through the generated code, all equal to `tick`.
+- Friendzi A/B (`fzprof friendzi.ol 50 8 2`, `OL_GEN=1 FZ_INCR=1`, benchq
+  headless 2 cores, 3 alternating runs, machine loaded; median tick ms per
+  event, bench library / `OL_WASM_LIB=proved`): start 1.740 / 1.062,
+  report 1.319 / 1.107, open 0.802 / 0.385, add_game 1.291 / 0.722, join
+  1.086 / 0.509. Two of the three proved runs were 1.4-2.6x faster on every
+  event, the third was slower than its neighbours on both sides (load).
 - Handoff (primitives piece, after the fifth holder), in order:
   1. `copy_row` -> `WasmCopy.copy_words` (no `memory.copy` per row) in
      `WasmMergeV.mv_body` and `WasmSortV.mvg`, and `ph2_body`'s copy:
