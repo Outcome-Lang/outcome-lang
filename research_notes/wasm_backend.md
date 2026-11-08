@@ -31,9 +31,10 @@ and can be deleted or reused.
   tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
   hypothesis `load_types` (add the check to cload or prove it of genh's load
   program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
-  keep_tab/counts_pro; needs fsY over the UNION of the header region and the
-  gap, a strengthened `oinv` with fsY, `lib_okF`, and a named PInsRows frame
-  hypothesis) and the composition into GirServer's gst form.
+  keep_tab/counts_pro; the union frame and strengthened output invariant
+  are now in `GirWasmFootUnion.v`/`GirWasmFootOut.v`, still to be integrated;
+  also needs `lib_okF` and a named PInsRows frame hypothesis) and the
+  composition into GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
   (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
@@ -1654,7 +1655,7 @@ are no-ops at run time.
   All wrappers and generator companions are closed under the global
   context. Item 1 is complete in `fd95fd3`. After `git merge wasm-backend` (up to date),
   the whole Rocq tree passed the locked Docker `build.sh -j4` check.
-- Item 2 COMPLETE (closed at 12:44 America/Guatemala, 2026-11-08):
+- Item 2 COMPLETE in `f70f260` (closed at 12:44 America/Guatemala, 2026-11-08):
   `GirWasmFootAll.sime_f_all : forall L db e, lib_ok alloc L ->
   lib_okF alloc L -> okA e = true -> sime_f L db e`.
   The stronger `sime_f_all3` concludes
@@ -1672,7 +1673,37 @@ are no-ops at run time.
   All new `Print Assumptions` results, including `sime_f_all`, say
   "Closed under the global context". The whole tree passed again after
   `git merge wasm-backend` (up to date), through the shared Docker lock.
-- Item 3 (union footprint and strengthened output invariant) not started.
+- Item 3 COMPLETE: `GirWasmFootUnion.v` defines `agree_union a b c d lim`
+  (memory agrees below `lim` outside BOTH intervals) and `fsY2`
+  (`fsY a b /\ fsY c d`, in the same memory/type/words/value).
+  `fsY_union : yfree t = true -> agree_union ... m m' ->
+  fsY2 ... m lim t ws v -> fsY2 ... m' lim t ws v` preserves both
+  positional footprints across writes in either region or above the bound.
+  The intervals may be disjoint or overlap; the gap between disjoint
+  regions is not excluded. `fsY_union_rflat` gives the resulting ordinary
+  representation. Supporting lemmas: `ld_union`, `str_at_union`,
+  `elems_zipF`, `arr_zipF`, `cells_union_left`, `rty_union_left`,
+  `fldsty_union_left`, `raw_row_uniqueF`, `rY_union_left`,
+  `fsY_union_left`, and `agree_union_swap`; all closed.
+- `GirWasmFootOut.v` is a separate companion, with no tick-file edits.
+  `out_atF a b c d` reads an output descriptor normally and gives its
+  `YV (YRaw ts)` rows both footprints plus the unboxing result.
+  `out_atF_out_at` projects the existing guarantee;
+  `out_atF_union_write` preserves it across a union write when its own
+  descriptor is kept. `oinvF` strengthens `oinv`'s universal output frame
+  to `out_atF`, retaining the existing placement/bound assumptions.
+  Proved: `oinvF_frame`, `oinvF_snoc`, `oinvF_oinv`, `oinvF_empty`,
+  `oinvF_output`. Every new `Print Assumptions` is closed, and the whole
+  tree passed the locked build after merging `wasm-backend` (up to date).
+- NEXT (carried integration): use `sime_f_all` for the header region and
+  the gap, combine the result footprints as `fsY2`, and use `fsY_union`
+  for the table-free output/row values during the epilogue writes.
+  Supply the strengthened output facts to `oinvF_snoc`; `oinvF_empty`
+  starts the output pass and `oinvF_output` retrieves completed outputs.
+  This supplies the requested companion lemmas; `keep_str`/`move_tab`/
+  `keep_tab`/`counts_pro`, `step_sound`, library obligations and the
+  carried-program composition remain the respective other pieces' work.
+  No changes to `GirWasm.v`, `WasmSub.v`, tick proofs, or runtime defaults.
 - Pitfalls: the scalar helper's final `split` needs parentheses under
   the constructor-distributing semicolons. The map mirror must import
   `GirWasmPrim` for `in_range_bounds`/`in_range_iff`. The wrappers' large

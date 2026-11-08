@@ -124,6 +124,8 @@ theories/GirWasmFootMap.v
 theories/GirWasmFootCases.v
 theories/GirWasmFootChain.v
 theories/GirWasmFootAll.v
+theories/GirWasmFootUnion.v
+theories/GirWasmFootOut.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
 theories/GirWasmTickGen.v
