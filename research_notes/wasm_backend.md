@@ -2100,6 +2100,15 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     Target validation used the shared lock and container timeout 1200.
     Merged coordinator head `741dd96`; the whole Rocq tree then built
     green through the shared lock. No runtime changes/tests or benchmarks.
+  - Follow-up in the same file: `row_string_field`,
+    `copied_row_payloads`, and `load_copies_payloads` are also closed.
+    The copy certificate now supplies `ins_payloads_out mf j tys
+    (length rows_j)` after header installation. It proves each string's
+    bytes lie below the original input top and outside the header region;
+    each fresh writable buffer starts at or above that original top.
+    This discharges the OWN-buffer string exclusion that `cown` itself
+    intentionally does not assert. All eleven printed reports are closed.
+    Acquisition of the generated-load certificate is still OPEN.
 - Carried state, round 4 (`codex-wasm-carried`), ownership checkpoint:
   - `GirWasmCarriedOwn.v` adds `cown sts rows m lim` and `cinv_owned`.
     The old `cinv` and all frozen simulation statements are unchanged.

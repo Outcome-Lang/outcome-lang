@@ -11,6 +11,7 @@ From OC Require Import Types Gir WasmSub GirWasm GirWasmProof GirWasmFoot
   GirWasmFootUnion GirWasmCarried GirWasmCarriedFoot GirWasmCarriedHdr
   GirWasmCarriedLayout GirWasmCarriedFinish GirWasmCarriedLoad GirWasmTick
   GirWasmCarriedOwn WasmRows WasmMerge WasmMergeV WasmRowOrigin WasmRowFoot.
+From OC Require Import Static GirWasmCons GirWasmCarriedScan GirWasmCarriedIns.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -268,3 +269,79 @@ Qed.
 Print Assumptions load_headers_meta.
 Print Assumptions load_copies_cown.
 Print Assumptions cinv_owned_load_copies.
+
+(** The insertion precondition also excludes a table's OWN capacity from
+    its string payloads.  cown intentionally does not imply that fact.
+    Byte-copy provenance from the original input snapshot does. *)
+Lemma row_string_field : forall a b m hp tys src v o,
+  rY a b m hp (tab_ty tys) src v -> In o (str_offs tys) ->
+  exists txt, rY a b m hp YS (src + o) (GS txt).
+Proof.
+  intros a b m hp tys src v o R O.
+  unfold str_offs in O. apply in_map_iff in O as [[t q] [E H]]. cbn in E. subst q.
+  apply filter_In in H as [H T]. destruct t; try discriminate.
+  apply In_nth_error in H as [i Hi]. apply nth_error_combine2 in Hi as [Et Eo].
+  assert (Em : nth_error (map ty_gty tys) i = Some YS).
+  { rewrite nth_error_map, Et. reflexivity. }
+  destruct v; cbn [tab_ty rY] in R; try contradiction.
+  destruct (flds_nth _ _ _ _ _ _ _ _ R Em Eo) as [v [Ev Rv]].
+  destruct v; try contradiction. exists s. exact Rv.
+Qed.
+
+Lemma copied_row_payloads : forall (sts : list (list ty)) tys m0 m mf hp0 hp dst v,
+  RowOrigin.good
+    (origin := rY tab_base (heap_base (List.length sts)) m0 hp0 (tab_ty tys))
+    (tab_ty tys) m0 hp0 m dst v ->
+  heap_base (List.length sts) <= dst -> dst + msize (tab_ty tys) <= hp ->
+  agree_out tab_base (heap_base (List.length sts)) hp m mf ->
+  forall o, In o (str_offs tys) ->
+    let p := ldN mf (dst + o) in let n := Z.to_N (ld mf (dst + o + 4) 4) in
+    p + n <= hp0 /\ outs tab_base (heap_base (List.length sts)) p n.
+Proof.
+  intros sts tys m0 m mf hp0 hp dst v [src [R [F Copy]]] D B Ag o Ho.
+  pose proof (str_offs_bound tys o Ho) as Off. fold (tab_ty tys) in Off.
+  destruct (row_string_field _ _ _ _ _ _ _ _ F Ho) as [txt [[Ib [[Str Eq] Len]] [_ Payload]]].
+  unfold inb in Ib, Str.
+  assert (Bytes : forall j, j < 8 -> mf (dst + o + j) = m0 (src + o + j)).
+  { intros j Hj. rewrite Ag; [| lia | right; lia].
+    rewrite <- !N.add_assoc. apply Copy; lia. }
+  assert (E0 : ldN mf (dst + o) = ldN m0 (src + o)).
+  { unfold ldN. f_equal. apply ld_shift. intros j Hj. apply Bytes. lia. }
+  assert (E4 : ld mf (dst + o + 4) 4 = ld m0 (src + o + 4) 4).
+  { apply ld_shift. intros j Hj.
+    replace (dst + o + 4 + j) with (dst + o + (4 + j)) by lia.
+    replace (src + o + 4 + j) with (src + o + (4 + j)) by lia.
+    apply Bytes. lia. }
+  cbv zeta. rewrite E0, E4, Len, ZN_nat. split; [exact Str | exact Payload].
+Qed.
+
+Theorem load_copies_payloads : forall sts rows m0 m mf hp0 hp p c,
+  heap_base (List.length sts) <= hp0 ->
+  agree_out tab_base (heap_base (List.length sts)) hp m mf ->
+  load_copies sts rows m0 m hp0 hp p c -> load_headers sts mf p c ->
+  forall j tys l, nth_error sts j = Some tys -> nth_error rows j = Some l ->
+    ins_payloads_out mf j tys (List.length l).
+Proof.
+  intros sts rows m0 m mf hp0 hp p c Hb Ag Copies Headers j tys l Ej El.
+  destruct (Copies j tys l Ej El) as [R [Start Origin]].
+  destruct R as [_ [_ [_ [Ib _]]]]. unfold inb in Ib.
+  destruct (Headers j tys Ej) as [E0 [E4 E8]].
+  assert (J : (j < List.length sts)%nat) by (apply nth_error_Some; congruence).
+  intros i o x Hi Ho. cbv zeta.
+  destruct (nth_error l i) as [v|] eqn:Ei; [| apply nth_error_None in Ei; lia].
+  pose proof (WasmMergeV.elems_nth' _ _ _ _ _ _ Origin Ei) as Row.
+  replace (N.of_nat i * msize (tab_ty tys)) with (msize (tab_ty tys) * N.of_nat i) in Row by apply N.mul_comm.
+  assert (Mul : msize (tab_ty tys) * N.of_nat i + msize (tab_ty tys) <=
+    msize (tab_ty tys) * N.of_nat (List.length l)).
+  { rewrite <- N.mul_succ_r. apply N.mul_le_mono_l. lia. }
+  destruct (copied_row_payloads sts tys m0 m mf hp0 hp
+    (Z.to_N (p j) + msize (tab_ty tys) * N.of_nat i) v Row ltac:(lia) ltac:(lia) Ag o Ho) as [Payload O].
+  rewrite E0. intros Hx. unfold ins_write. rewrite E0.
+  intros [Wh|Wb].
+  - specialize (O x ltac:(lia)). unfold heap_base, tab_hdr, tab_base in *. lia.
+  - lia.
+Qed.
+
+Print Assumptions row_string_field.
+Print Assumptions copied_row_payloads.
+Print Assumptions load_copies_payloads.
