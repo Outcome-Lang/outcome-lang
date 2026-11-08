@@ -76,7 +76,13 @@ let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
    when it returns, the original returns the same) instead of the program
    itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
    pass"). *)
-let fuse0 (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+let fuse0 (p : C.gprog) : C.gprog =
+  (* =1: the whole pass ([GirFuseGroup.fuse_all]: GirFuse's rewrites, then
+     the group points, proved the same way); =s1: GirFuse's alone (A/B) *)
+  match Sys.getenv_opt "OL_WASM_FUSE" with
+  | Some "1" -> C.fuse_all p
+  | Some "s1" -> C.fuse_prog p
+  | _ -> p
 
 (* MEASUREMENT ONLY, UNSAFE (OL_WASM_FUSE_EXP): what removing work would
    save, before any proof. 's': every [PSortPairs [x]] and [PSortRows [x]]

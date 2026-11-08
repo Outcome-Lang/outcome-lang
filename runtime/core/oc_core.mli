@@ -9277,11 +9277,55 @@ val seed_parts :
 
 val seed_rw : ge -> ge option
 
+val wpos : int -> ge list -> int option
+
 val rw : ge -> ge
 
 val fz : ge -> ge
 
 val fuse_prog : gprog -> gprog
+
+val lbeq : (ge -> ge -> bool) -> ge list -> ge list -> bool
+
+val peq : ge -> ge -> bool
+
+val gbody0 : ge
+
+val mbody : int -> ge
+
+val vars_eq0 : ge list -> int list -> bool
+
+val fpos : int -> ge list -> int option
+
+val vpos : ge list -> int list -> int list option
+
+val vstep : int -> ge -> ge
+
+val emit : ge -> ((ge list * ge) * int) option
+
+val vsub : int -> int list -> ge -> ge option
+
+val xvars : ge list -> int list option
+
+val ekey : int -> ge -> int list option
+
+val kt : int -> int list -> ge
+
+val gpt : int -> ty list -> int -> int list -> ge -> ge
+
+val gp : int -> ty list -> int -> ge -> ge option
+
+val gsub : int -> ty list -> int -> ge -> ge option
+
+val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
+
+val grw : ge -> ge option
+
+val gz : ge -> ge
+
+val gz_prog : gprog -> gprog
+
+val fuse_all : gprog -> gprog
 
 val strcmp_loop : instr list
 
