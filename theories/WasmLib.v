@@ -254,6 +254,99 @@ Proof.
   - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
 
+(** ** Header reads: [PLen] on arrays, [PArr] on input relations, string length *)
+
+Lemma rflat_YA : forall m lim te ws v, rflat m lim (YA te) ws v ->
+  exists p c l, ws = [V32 p; V32 c] /\ v = GA l /\ 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
+Proof.
+  intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
+  destruct H as [P A]. exists p, c, l. auto.
+Qed.
+
+Lemma rflat_YV : forall m lim te ws v, rflat m lim (YV te) ws v ->
+  exists p c l, ws = [V32 p; V32 c] /\ v = GL l /\ 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
+Proof.
+  intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
+  destruct H as [P A]. exists p, c, l. auto.
+Qed.
+
+(** The count of an array whose elements take space fits 32 bits. *)
+Lemma arr_count : forall R sz lim p c l, (0 < sz)%N -> (lim < 2 ^ 32)%N -> arr R sz lim p c l -> 0 <= c < 2 ^ 32.
+Proof.
+  intros R sz lim p c l Hsz H32 [Ec [Hin _]]. unfold inb in Hin. subst c. nia.
+Qed.
+
+Definition f_len : func := mk_func [I32; I32] [I64] [] [ILocalGet 1; IExtendU].
+Definition f_arr_id : func := mk_func [I32; I32] [I32; I32] [] [ILocalGet 0; ILocalGet 1].
+
+Theorem len_inst : forall L te, (0 < msize te)%N -> inst_ok GirWasm.alloc L PLen [YA te] YI f_len.
+Proof.
+  intros L te Hsz. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [-> [P Ha]]]]]].
+  pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec _].
+  assert (Rl : in_range (Z.of_nat (List.length l)) = true).
+  { unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
+  change (prim_sem PLen [GA l])
+    with (if in_range (Z.of_nat (List.length l)) then Some (GI (Z.of_nat (List.length l))) else None).
+  rewrite Rl.
+  assert (E : forall F, (1 <= F)%nat -> step M (exec F M) (ICall k) s (rev [V32 p; V32 c] ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s)) (V64 (wrap I64 (Z.of_nat (List.length l))) :: st)).
+  { intros F HF. destruct F as [|F]; [lia |]. destruct s as [locs gs m].
+    unfold f_len in Hk. enter_call Hk. cbn [seq step exec_basic nth_error s_locals].
+    rewrite (wrap_small c) by lia. subst c. rewrite (wrap_small64 (Z.of_nat _)) by lia. call_done. }
+  split.
+  - apply call_spec_fuel with (N := 1%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (Z.of_nat (List.length l)))] Har).
+    cbn [rflat]. split; [exact Rl | reflexivity].
+  - intros v _. exists 1%nat. rewrite E by lia. discriminate.
+Qed.
+
+Theorem arr_id_inst : forall L te, inst_ok GirWasm.alloc L PArr [YV te] (YA te) f_arr_id.
+Proof.
+  intros L te. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_YV _ _ _ _ _ A1) as [p [c [l [-> [-> [P Ha]]]]]].
+  change (prim_sem PArr [GL l]) with (Some (GA l)).
+  assert (E : forall F, (1 <= F)%nat -> step M (exec F M) (ICall k) s (rev [V32 p; V32 c] ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s)) (rev [V32 p; V32 c] ++ st)).
+  { intros F HF. destruct F as [|F]; [lia |]. destruct s as [locs gs m].
+    unfold f_arr_id in Hk. enter_call Hk. cbn [seq step exec_basic nth_error s_locals]. call_done. }
+  split.
+  - apply call_spec_fuel with (N := 1%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp (YA te) _ [V32 p; V32 c] Har).
+    cbn [rflat]. split; [exact P | exact Ha].
+  - intros v _. exists 1%nat. rewrite E by lia. discriminate.
+Qed.
+
+Theorem strlen_inst : forall L, inst_ok GirWasm.alloc L (PUn OStrLen) [YS] YI f_len.
+Proof.
+  intros L. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_YS _ _ _ _ A1) as [p [a [-> [-> [P Sa]]]]].
+  pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (La : Z.of_nat (String.length a) < 2 ^ 32) by (destruct Sa as [I _]; unfold inb in I; lia).
+  assert (Rl : in_range (Z.of_nat (String.length a)) = true).
+  { unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
+  change (prim_sem (PUn OStrLen) [GS a])
+    with (if in_range (Z.of_nat (String.length a)) then Some (GI (Z.of_nat (String.length a))) else None).
+  rewrite Rl.
+  assert (E : forall F, (1 <= F)%nat -> step M (exec F M) (ICall k) s (rev [V32 p; V32 (Z.of_nat (String.length a))] ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s)) (V64 (wrap I64 (Z.of_nat (String.length a))) :: st)).
+  { intros F HF. destruct F as [|F]; [lia |]. destruct s as [locs gs m].
+    unfold f_len in Hk. enter_call Hk. cbn [seq step exec_basic nth_error s_locals].
+    rewrite (wrap_small (Z.of_nat _)) by lia. rewrite (wrap_small64 (Z.of_nat _)) by lia. call_done. }
+  split.
+  - apply call_spec_fuel with (N := 1%nat). intros F HF. rewrite E by exact HF.
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (Z.of_nat (String.length a)))] Har).
+    cbn [rflat]. split; [exact Rl | reflexivity].
+  - intros v _. exists 1%nat. rewrite E by lia. discriminate.
+Qed.
+
 (** ** The library *)
 
 Definition proved_funcs : list func := [f_strcmp].
@@ -267,6 +360,9 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PBin OEq, [YS; YS] => Some (YB, f_streq)
   | PRowCmp _, [YT a; YT b] => if flat_row a b then Some (YI, f_rowcmp_g a) else None
   | PRowEq, [YT a; YT b] => if flat_row a b then Some (YB, f_roweq_g a) else None
+  | PLen, [YA te] => if (0 <? msize te)%N then Some (YI, f_len) else None
+  | PArr, [YV te] => Some (YA te, f_arr_id)
+  | PUn OStrLen, [YS] => Some (YI, f_len)
   | _, _ => None
   end.
 
@@ -288,7 +384,9 @@ Proof.
   repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
   first [ apply concat_inst | apply show_inst | apply streq_inst; reflexivity
         | apply rowcmp_inst; [reflexivity | assumption]
-        | apply roweq_inst; [reflexivity | assumption] ].
+        | apply roweq_inst; [reflexivity | assumption]
+        | apply len_inst; apply N.ltb_lt; assumption
+        | apply arr_id_inst | apply strlen_inst ].
 Qed.
 
 Print Assumptions proved_lib_ok.
