@@ -53,7 +53,7 @@ let safe_name s =
   let s = String.map (fun c -> if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then c else '-') s in
   if s = "" then "ol-program" else s
 
-let build ~file ~out ~cache_gets ~instances (p : Elab.program) (client : Elab.program option) =
+let build ~file ~out ~cache_gets ~instances ~static (p : Elab.program) (client : Elab.program option) =
   let web = Filename.concat (Filename.dirname Sys.executable_name) "../web" in
   let need f =
     let path = Filename.concat web f in
@@ -97,6 +97,29 @@ let build ~file ~out ~cache_gets ~instances (p : Elab.program) (client : Elab.pr
               asset u "text/javascript; charset=utf-8" (read path))
             c.Elab.widgets urls
         @ [ asset "/widgets.json" "application/json" ("[" ^ String.concat "," (List.map (fun u -> Printf.sprintf "%S" u) urls) ^ "]") ]
+  in
+  (* --static DIR: every file in DIR, served at its path (stylesheets, images, fonts) *)
+  let content_type path =
+    match String.lowercase_ascii (Filename.extension path) with
+    | ".css" -> "text/css; charset=utf-8" | ".js" | ".mjs" -> "text/javascript; charset=utf-8" | ".json" -> "application/json"
+    | ".html" | ".htm" -> "text/html; charset=utf-8" | ".svg" -> "image/svg+xml" | ".png" -> "image/png" | ".jpg" | ".jpeg" -> "image/jpeg"
+    | ".gif" -> "image/gif" | ".webp" -> "image/webp" | ".ico" -> "image/x-icon" | ".woff2" -> "font/woff2" | ".woff" -> "font/woff"
+    | ".txt" | ".md" -> "text/plain; charset=utf-8" | _ -> "application/octet-stream"
+  in
+  let rec walk dir prefix =
+    List.concat_map
+      (fun name ->
+        let path = Filename.concat dir name in
+        if Sys.is_directory path then walk path (prefix ^ "/" ^ name)
+        else [ asset (prefix ^ "/" ^ name) (content_type name) (read path) ])
+      (List.sort compare (Array.to_list (Sys.readdir dir)))
+  in
+  let statics =
+    statics
+    @ match static with
+      | Some dir when Sys.file_exists dir && Sys.is_directory dir -> walk dir ""
+      | Some dir -> Printf.eprintf "%s: --static %s is not a directory\n" file dir; exit 1
+      | None -> []
   in
   let files =
     String.concat ",\n"

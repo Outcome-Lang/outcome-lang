@@ -2716,7 +2716,7 @@ l is str, but S's is int: a partition column has one type`.
 ## Hosting on Cloudflare
 
 ```
-ol build cloudflare case.ol deploy/ [--cache-gets] [--instances]
+ol build cloudflare case.ol deploy/ [--cache-gets] [--instances] [--static DIR]
 cd deploy && npx wrangler deploy
 ```
 
@@ -2762,7 +2762,9 @@ reaches the program through the access port (below).
 The rest of the platform maps onto Cloudflare like this:
 
 - **Static files**: the Worker serves them itself, with ETags (a browser that has them gets
-  a 304), and Cloudflare compresses them.
+  a 304), and Cloudflare compresses them. `--static DIR` adds every file under `DIR` at its
+  path (a stylesheet, images, fonts), typed by extension; with instances, `/i/NAME/app.css`
+  is `DIR/app.css`, so a page links it as `app.css`.
 - **`clock(rid)`**: a cron trigger, once a minute, to every object (with instances, an index
   object remembers which exist). So `eventually ... by D on clock` is met within a minute
   of `D`, not within a second.

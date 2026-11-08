@@ -582,7 +582,8 @@ let () =
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
-      Cloudflare.build ~file ~out ~cache_gets:(List.mem "--cache-gets" rest) ~instances:(List.mem "--instances" rest) p client
+      let rec opt = function "--static" :: d :: _ -> Some d | _ :: r -> opt r | [] -> None in
+      Cloudflare.build ~file ~out ~cache_gets:(List.mem "--cache-gets" rest) ~instances:(List.mem "--instances" rest) ~static:(opt rest) p client
   | _ :: "build" :: file :: out :: rest ->
       (* a desktop app: compiled and proved here, once; the native host only runs it *)
       let p = compile file in
@@ -820,5 +821,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2
