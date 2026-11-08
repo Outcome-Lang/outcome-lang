@@ -16,11 +16,19 @@ Import ListNotations.
 
 Local Open Scope Z_scope.
 
-Definition cw1 (d s : nat) (off : N) : list instr :=
-  [ILocalGet d; ILocalGet s; ILoad I64 None off; IStore I64 None off].
+Definition cw1 (d s : nat) (off ds : N) : list instr :=
+  [ILocalGet d; ILocalGet s; ILoad I64 None (off + ds); IStore I64 None off].
 
-Fixpoint copy_words (d s : nat) (k : nat) (off : N) : list instr :=
-  match k with O => [] | S k' => cw1 d s off ++ copy_words d s k' (off + 8) end.
+(** [ds]: the source's words start [ds] bytes further than the
+    destination's (a list cell's element is at +8). *)
+Fixpoint copy_words (d s : nat) (k : nat) (off ds : N) : list instr :=
+  match k with O => [] | S k' => cw1 d s off ds ++ copy_words d s k' (off + 8) ds end.
+
+(** A row of [sz] bytes (a multiple of 8), from [s + ds] to [d]. *)
+Definition copy_row_w (sz : Z) (d s : nat) (ds : N) : list instr := copy_words d s (Z.to_nat (sz / 8)) 0 ds.
+
+Lemma row_words : forall sz, 0 <= sz -> sz mod 8 = 0 -> N.of_nat (8 * Z.to_nat (sz / 8)) = Z.to_N sz.
+Proof. intros sz H0 H8. pose proof (Z.div_mod sz 8 ltac:(lia)). rewrite H8 in *. lia. Qed.
 
 Lemma le_bytes_le_Z : forall bs, le_bytes (List.length bs) (le_Z bs) = bs.
 Proof.
@@ -35,28 +43,28 @@ Qed.
 Section CW.
   Variables (M : wmodule) (run : list instr -> state -> list val -> outcome) (d s : nat).
 
-  Lemma cw1_run : forall off L gs m st Da Sa,
+  Lemma cw1_run : forall off ds L gs m st Da Sa,
     nth_error L d = Some (V32 (Z.of_N Da)) -> nth_error L s = Some (V32 (Z.of_N Sa)) ->
     (Da < 2 ^ 32)%N -> (Sa < 2 ^ 32)%N ->
-    (Da + off + 8 <= mem_size m)%N -> (Sa + off + 8 <= mem_size m)%N ->
-    seq (step M run) (cw1 d s off) (mk_state L gs m) st =
-    ONormal (mk_state L gs (mk_mem (write_bytes (mem_bytes m) (Da + off) (read_bytes (mem_bytes m) (Sa + off) 8))
+    (Da + off + 8 <= mem_size m)%N -> (Sa + (off + ds) + 8 <= mem_size m)%N ->
+    seq (step M run) (cw1 d s off ds) (mk_state L gs m) st =
+    ONormal (mk_state L gs (mk_mem (write_bytes (mem_bytes m) (Da + off) (read_bytes (mem_bytes m) (Sa + (off + ds)) 8))
                                    (mem_pages m))) st.
   Proof.
-    intros off L gs m st Da Sa Ld Ls HD HS Bd Bs.
+    intros off ds L gs m st Da Sa Ld Ls HD HS Bd Bs.
     assert (WD : wrap I32 (Z.of_N Da) = Z.of_N Da) by (unfold wrap, modulus, width; apply Z.mod_small; lia).
     assert (WS : wrap I32 (Z.of_N Sa) = Z.of_N Sa) by (unfold wrap, modulus, width; apply Z.mod_small; lia).
-    assert (Ib1 : in_bounds m (Sa + off) (N.of_nat 8) = true) by (unfold in_bounds; apply N.leb_le; cbn; lia).
+    assert (Ib1 : in_bounds m (Sa + (off + ds)) (N.of_nat 8) = true) by (unfold in_bounds; apply N.leb_le; cbn; lia).
     assert (Ib2 : in_bounds m (Da + off) (N.of_nat 8) = true) by (unfold in_bounds; apply N.leb_le; cbn; lia).
-    pose proof (GirWasmProof.le_Z_range (read_bytes (mem_bytes m) (Sa + off) 8)) as R.
+    pose proof (GirWasmProof.le_Z_range (read_bytes (mem_bytes m) (Sa + (off + ds)) 8)) as R.
     rewrite GirWasmProof.read_bytes_length in R.
-    assert (Wu : wrap I64 (le_Z (read_bytes (mem_bytes m) (Sa + off) 8)) = le_Z (read_bytes (mem_bytes m) (Sa + off) 8))
+    assert (Wu : wrap I64 (le_Z (read_bytes (mem_bytes m) (Sa + (off + ds)) 8)) = le_Z (read_bytes (mem_bytes m) (Sa + (off + ds)) 8))
       by (unfold wrap, modulus, width; apply Z.mod_small; exact R).
     unfold cw1. cbn [seq step exec_basic exec_load exec_store nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
     rewrite Ld. cbn [seq step exec_basic exec_load exec_store nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
     rewrite Ls. cbn [seq step exec_basic exec_load exec_store nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
     rewrite WS, N2Z.id. rewrite Ib1. cbn [seq step exec_basic exec_load exec_store nth_error as_t access_width option_map mkval s_locals s_mem s_globals]. rewrite !Wu, WD, N2Z.id, Ib2. cbn [with_mem s_mem s_locals s_globals seq].
-    rewrite <- (GirWasmProof.read_bytes_length (mem_bytes m) (Sa + off) 8) at 1. rewrite le_bytes_le_Z. reflexivity.
+    rewrite <- (GirWasmProof.read_bytes_length (mem_bytes m) (Sa + (off + ds)) 8) at 1. rewrite le_bytes_le_Z. reflexivity.
   Qed.
 
   (** The memory after [copy_words]: one 8-byte write per word. *)
@@ -91,45 +99,106 @@ Section CW.
   Qed.
 
   (** The run, with the addresses as the locals hold them. *)
-  Lemma copy_words_eq : forall k off L gs m st Dz Sz,
+  Lemma copy_words_eq : forall k off ds L gs m st Dz Sz,
     nth_error L d = Some (V32 Dz) -> nth_error L s = Some (V32 Sz) ->
     0 <= Dz < 2 ^ 32 -> 0 <= Sz < 2 ^ 32 ->
-    (Z.to_N Dz + off + N.of_nat (8 * k) <= mem_size m)%N -> (Z.to_N Sz + off + N.of_nat (8 * k) <= mem_size m)%N ->
-    seq (step M run) (copy_words d s k off) (mk_state L gs m) st =
-    ONormal (mk_state L gs (cwm m (Z.to_N Dz) (Z.to_N Sz) k off)) st.
+    (Z.to_N Dz + off + N.of_nat (8 * k) <= mem_size m)%N -> (Z.to_N Sz + ds + off + N.of_nat (8 * k) <= mem_size m)%N ->
+    seq (step M run) (copy_words d s k off ds) (mk_state L gs m) st =
+    ONormal (mk_state L gs (cwm m (Z.to_N Dz) (Z.to_N Sz + ds) k off)) st.
   Proof.
-    induction k as [|k IH]; intros off L gs m st Dz Sz Ld Ls HD HS Bd Bs; [reflexivity |].
+    induction k as [|k IH]; intros off ds L gs m st Dz Sz Ld Ls HD HS Bd Bs; [reflexivity |].
     cbn [copy_words cwm]. rewrite seq_app.
-    rewrite (cw1_run off L gs m st (Z.to_N Dz) (Z.to_N Sz) ltac:(rewrite Z2N.id by lia; exact Ld)
+    rewrite (cw1_run off ds L gs m st (Z.to_N Dz) (Z.to_N Sz) ltac:(rewrite Z2N.id by lia; exact Ld)
                ltac:(rewrite Z2N.id by lia; exact Ls) ltac:(lia) ltac:(lia) ltac:(lia) ltac:(lia)).
+    replace (Z.to_N Sz + (off + ds))%N with (Z.to_N Sz + ds + off)%N by lia.
     apply IH; try assumption; unfold mem_size in *; cbn [mem_pages]; lia.
   Qed.
 
-  Lemma copy_words_run : forall k off L gs m st Da Sa,
-    nth_error L d = Some (V32 (Z.of_N Da)) -> nth_error L s = Some (V32 (Z.of_N Sa)) ->
-    (Da < 2 ^ 32)%N -> (Sa < 2 ^ 32)%N ->
-    (Da + off + N.of_nat (8 * k) <= mem_size m)%N -> (Sa + off + N.of_nat (8 * k) <= mem_size m)%N ->
-    (Da + off + N.of_nat (8 * k) <= Sa + off \/ Sa + off + N.of_nat (8 * k) <= Da + off)%N ->
-    exists m', seq (step M run) (copy_words d s k off) (mk_state L gs m) st = ONormal (mk_state L gs m') st /\
-      mem_pages m' = mem_pages m /\
-      forall x, mem_bytes m' x = copy_bytes (mem_bytes m) (Da + off) (Sa + off) (N.of_nat (8 * k)) x.
+  Lemma copy_row_w_eq : forall sz ds L gs m st Dz Sz,
+    nth_error L d = Some (V32 Dz) -> nth_error L s = Some (V32 Sz) ->
+    0 <= Dz < 2 ^ 32 -> 0 <= Sz < 2 ^ 32 -> 0 <= sz -> sz mod 8 = 0 ->
+    (Z.to_N Dz + Z.to_N sz <= mem_size m)%N -> (Z.to_N Sz + ds + Z.to_N sz <= mem_size m)%N ->
+    seq (step M run) (copy_row_w sz d s ds) (mk_state L gs m) st =
+    ONormal (mk_state L gs (cwm m (Z.to_N Dz) (Z.to_N Sz + ds) (Z.to_nat (sz / 8)) 0)) st.
   Proof.
-    intros k off L gs m st Da Sa Ld Ls HD HS Bd Bs Dj.
-    exists (cwm m Da Sa k off). split; [| split; [apply cwm_pages | apply cwm_bytes; exact Dj]].
-    rewrite (copy_words_eq k off L gs m st (Z.of_N Da) (Z.of_N Sa)) by (try assumption; rewrite ?N2Z.id; lia).
-    rewrite !N2Z.id. reflexivity.
+    intros sz ds L gs m st Dz Sz Ld Ls HD HS H0 H8 Bd Bs. unfold copy_row_w.
+    apply copy_words_eq; try assumption; rewrite row_words by assumption; lia.
   Qed.
 End CW.
 
+Lemma cwm_row : forall sz m Da Sa, 0 <= sz -> sz mod 8 = 0 ->
+  (Da + Z.to_N sz <= Sa \/ Sa + Z.to_N sz <= Da)%N ->
+  forall x, mem_bytes (cwm m Da Sa (Z.to_nat (sz / 8)) 0) x = copy_bytes (mem_bytes m) Da Sa (Z.to_N sz) x.
+Proof.
+  intros sz m Da Sa H0 H8 Dj x. rewrite cwm_bytes; rewrite ?row_words by assumption; rewrite ?N.add_0_r; [reflexivity | lia].
+Qed.
+
 (** ** Rows: [sz] bytes, a multiple of 8 *)
-
-Definition copy_row_w (sz : Z) (d s : nat) : list instr := copy_words d s (Z.to_nat (sz / 8)) 0.
-
-Lemma row_words : forall sz, 0 <= sz -> sz mod 8 = 0 -> N.of_nat (8 * Z.to_nat (sz / 8)) = Z.to_N sz.
-Proof. intros sz H0 H8. pose proof (Z.div_mod sz 8 ltac:(lia)). rewrite H8 in *. lia. Qed.
 
 Lemma msize_YT_mod8 : forall ts, (GirWasm.msize (GirWasm.YT ts) mod 8 = 0)%N.
 Proof. intros ts. cbn [GirWasm.msize]. unfold GirWasm.up. apply N.Div0.mod_mul. Qed.
 
 Lemma msize_YT_mod8_Z : forall ts, Z.of_N (GirWasm.msize (GirWasm.YT ts)) mod 8 = 0.
 Proof. intros ts. change 8 with (Z.of_N 8). rewrite <- N2Z.inj_mod, msize_YT_mod8. reflexivity. Qed.
+
+(** Without disjointness: below the destination nothing changes, and a
+    destination byte whose source byte is below the destination is that
+    source byte (the case of a list cell's element copied above the arena
+    top, whose padding may reach past it). *)
+Lemma cwm_lo : forall k off m Da Sa x, (x < Da + off)%N -> mem_bytes (cwm m Da Sa k off) x = mem_bytes m x.
+Proof.
+  induction k as [|k IH]; intros off m Da Sa x Hx; [reflexivity |].
+  cbn [cwm]. rewrite IH by lia. cbn [mem_bytes]. unfold write_bytes.
+  destruct (N.leb_spec (Da + off) x); [lia | reflexivity].
+Qed.
+
+Lemma cwm_in : forall k off m Da Sa j, (j < N.of_nat (8 * k))%N -> (Sa + j < Da)%N ->
+  mem_bytes (cwm m Da Sa k off) (Da + off + j)%N = mem_bytes m (Sa + off + j)%N.
+Proof.
+  induction k as [|k IH]; intros off m Da Sa j Hj Hs; [cbn in Hj; lia |].
+  cbn [cwm]. destruct (N.ltb_spec j 8) as [J | J].
+  - rewrite cwm_lo by lia. cbn [mem_bytes]. unfold write_bytes. rewrite GirWasmProof.read_bytes_length.
+    destruct (N.leb_spec (Da + off) (Da + off + j)); [| lia].
+    destruct (N.ltb_spec (Da + off + j) (Da + off + N.of_nat 8)); [| cbn in *; lia]. cbn [andb].
+    rewrite GirWasmProof.read_bytes_nth by lia. f_equal. lia.
+  - replace (Da + off + j)%N with (Da + (off + 8) + (j - 8))%N by lia.
+    rewrite IH by lia. cbn [mem_bytes]. unfold write_bytes. rewrite GirWasmProof.read_bytes_length.
+    destruct (N.leb_spec (Da + off) (Sa + (off + 8) + (j - 8))); [lia |]. cbn [andb]. f_equal. lia.
+Qed.
+
+Section CWT.
+  Variables (M : wmodule) (run : list instr -> state -> list val -> outcome) (d s : nat).
+
+  (** A source word outside the memory traps (the destination inside). *)
+  Lemma copy_words_trap : forall k off ds L gs m st Dz Sz,
+    nth_error L d = Some (V32 Dz) -> nth_error L s = Some (V32 Sz) ->
+    0 <= Dz < 2 ^ 32 -> 0 <= Sz < 2 ^ 32 -> (0 < k)%nat ->
+    (Z.to_N Dz + off + N.of_nat (8 * k) <= mem_size m)%N -> (mem_size m < Z.to_N Sz + ds + off + N.of_nat (8 * k))%N ->
+    seq (step M run) (copy_words d s k off ds) (mk_state L gs m) st = OTrap.
+  Proof.
+    induction k as [|k IH]; intros off ds L gs m st Dz Sz Ld Ls HD HS Hk Bd Bs; [lia |].
+    cbn [copy_words]. rewrite seq_app.
+    destruct (N.leb_spec (Z.to_N Sz + (off + ds) + 8) (mem_size m)) as [In | Out].
+    - rewrite (cw1_run M run d s off ds L gs m st (Z.to_N Dz) (Z.to_N Sz) ltac:(rewrite Z2N.id by lia; exact Ld)
+                 ltac:(rewrite Z2N.id by lia; exact Ls) ltac:(lia) ltac:(lia) ltac:(lia) In).
+      destruct k as [|k']; [cbn in Bs; lia |].
+      apply (IH (off + 8)%N ds L gs _ st Dz Sz); try assumption; [lia | |]; unfold mem_size in *; cbn [mem_pages]; lia.
+    - unfold cw1. cbn [seq step exec_basic exec_load nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
+      rewrite Ld. cbn [seq step exec_basic exec_load nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
+      rewrite Ls. cbn [seq step exec_basic exec_load nth_error as_t access_width option_map mkval s_locals s_mem s_globals].
+      assert (WS : wrap I32 Sz = Sz) by (unfold wrap, modulus, width; apply Z.mod_small; lia).
+      rewrite WS. replace (in_bounds m (Z.to_N Sz + (off + ds)) (N.of_nat 8)) with false; [reflexivity |].
+      symmetry. unfold in_bounds. apply N.leb_gt. cbn. lia.
+  Qed.
+
+  Lemma copy_row_w_trap : forall sz ds L gs m st Dz Sz,
+    nth_error L d = Some (V32 Dz) -> nth_error L s = Some (V32 Sz) ->
+    0 <= Dz < 2 ^ 32 -> 0 <= Sz < 2 ^ 32 -> 0 < sz -> sz mod 8 = 0 ->
+    (Z.to_N Dz + Z.to_N sz <= mem_size m)%N -> (mem_size m < Z.to_N Sz + ds + Z.to_N sz)%N ->
+    seq (step M run) (copy_row_w sz d s ds) (mk_state L gs m) st = OTrap.
+  Proof.
+    intros sz ds L gs m st Dz Sz Ld Ls HD HS H0 H8 Bd Bs. unfold copy_row_w.
+    pose proof (row_words sz ltac:(lia) H8) as Rw.
+    apply copy_words_trap with (Dz := Dz) (Sz := Sz); try assumption; lia.
+  Qed.
+End CWT.
