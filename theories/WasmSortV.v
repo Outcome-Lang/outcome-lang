@@ -240,6 +240,12 @@ Section Model.
     - apply Forall_forall. intros z Hz. apply I in Hz. rewrite Forall_forall in Pl. auto.
     - intros z. rewrite Ir, I. tauto.
   Qed.
+  Lemma desc_le : forall l, (desc l <= List.length l)%nat.
+  Proof.
+    induction l as [|x l IH]; [cbn; lia |]. destruct l as [|y l]; [cbn; lia |].
+    change (desc (x :: y :: l)) with (match cmp x y with Lt => 0 | _ => 1 end + desc (y :: l))%nat.
+    cbn [List.length] in *. destruct (cmp x y); lia.
+  Qed.
 End Model.
 
 (** ** The code
@@ -1232,5 +1238,98 @@ Section SortG.
       split; [rewrite Es'; lia |].
       split; [rewrite <- L4; exact RX |].
       split; [rewrite app_assoc; exact RY |]. auto.
+  Qed.
+
+  (** ** The passes until one segment *)
+
+  Variable P : gv -> Prop.
+  Hypothesis Heq : forall a b, P a -> P b -> cmp a b = Eq -> a = b.
+  Hypothesis Hrefl : forall a, P a -> cmp a a = Eq.
+  Hypothesis Hanti : forall a b, P a -> P b -> cmp b a = CompOpp (cmp a b).
+  Hypothesis Htrans : forall a b c, P a -> P b -> P c -> cmp a b = Lt -> cmp b c = Lt -> cmp a c = Lt.
+
+  Lemma outer_loop : forall k lX F mk X Y nmax pa p pb n d ea eb kt r tot sg c u eX,
+    (desc cmp lX < k)%nat -> lX <> [] -> Forall P lX ->
+    elems (G (mem_bytes mk)) szN (Z.to_N X) lX -> same_below hp0 m0 (mem_bytes mk) -> mem_pages mk = pg ->
+    Z.of_N hp0 <= X -> (List.length lX <= nmax)%nat -> Y = X + Z.of_nat nmax * sz ->
+    Y + Z.of_nat nmax * sz <= Z.of_N T -> eX = X + Z.of_nat (List.length lX) * sz ->
+    (k + List.length lX + N.to_nat T + 10 < F)%nat ->
+    exists mk' R pa' p' pb' d' ea' eb' kt' r' eX',
+      step M (exec F M) (ILoop None (outer_body sz cmpi))
+        (mk_state (SL pa p pb n X d ea eb kt r tot Y eX sg c u) gs mk) [] =
+      OBranch 0 (mk_state (SL pa' p' pb' (Z.of_nat (List.length R)) X d' ea' eb' kt' r' tot Y eX' 1 c u) gs mk') [] /\
+      elems (G (mem_bytes mk')) szN (Z.to_N Y) R /\ StronglySorted (fun a b => cmp a b = Lt) R /\ Forall P R /\
+      (forall z, In z R <-> In z lX) /\ (List.length R <= nmax)%nat /\
+      same_below hp0 m0 (mem_bytes mk') /\ mem_pages mk' = pg.
+  Proof.
+    induction k as [|k IH]; intros lX F mk X Y nmax pa p pb n d ea eb kt r tot sg c u eX
+      Hk Hne Pl He Sb Pg HX Hn HY HYT EeX HF; [lia |].
+    rewrite !ofs_eq in HY, HYT, EeX.
+    pose proof (ofs_mono _ _ Hn) as F1.
+    assert (WX : wrap I32 X = X) by (apply wrap_small; zl).
+    assert (WY : wrap I32 Y = Y) by (apply wrap_small; zl).
+    assert (W0 : wrap I32 0 = 0) by reflexivity.
+    assert (A1 : seq (step M (exec F M)) [ILocalGet 4; ILocalSet 1; ILocalGet 11; ILocalSet 5; IConst I32 0; ILocalSet 13]
+                   (mk_state (SL pa p pb n X d ea eb kt r tot Y eX sg c u) gs mk) [] =
+                 ONormal (mk_state (SL pa X pb n X Y ea eb kt r tot Y eX 0 c u) gs mk) []).
+    { unfold SL. gs6. reflexivity. }
+    destruct (pass_loop (List.length lX) lX F mk [] [] X Y nmax pa pb n ea eb kt r tot 0 c u X Y eX
+                ltac:(lia) He ltac:(exact I) Sb Pg HX ltac:(exact Hn) ltac:(rewrite ofs_eq; exact HY)
+                ltac:(rewrite ofs_eq; exact HYT) ltac:(cbn; lia) ltac:(cbn; lia) ltac:(lia)
+                ltac:(cbn; lia) ltac:(cbn; lia) ltac:(rewrite ofs_eq; exact EeX))
+      as [mk1 [pa1 [p1 [pb1 [ea1 [eb1 [kt1 [r1 [d1 [sg1 [E1 [Ed1 [Es1 [RX1 [RY1 [Sb1 Pg1]]]]]]]]]]]]]]]].
+    cbn [List.app] in Ed1, RY1.
+    pose proof (pass_f_ok cmp P Heq Hanti Htrans (List.length lX) lX ltac:(lia) Pl) as Ok.
+    destruct (pass_f cmp (List.length lX) lX) as [res s] eqn:Ep. cbn [fst snd] in Ed1, Es1, RY1.
+    destruct Ok as [Pres [Ires [S2 [S1 [Dres [Sres Lres]]]]]].
+    specialize (S1 Hne).
+    rewrite ofs_eq in Ed1.
+    assert (Wd1 : wrap I32 (d1 - Y) = ofs (List.length res))
+      by (rewrite wrap_small by (subst d1; pose proof (ofs_mono _ _ Lres); zl); subst d1; zl).
+    assert (Wsz : wrap I32 sz = sz) by (apply wrap_small; zl).
+    assert (Nsz : (sz =? 0) = false) by (apply Z.eqb_neq; zl).
+    assert (Dv : ofs (List.length res) / sz = Z.of_nat (List.length res)) by (unfold ofs; apply Z.div_mul; zl).
+    assert (Wn : wrap I32 (Z.of_nat (List.length res)) = Z.of_nat (List.length res))
+      by (apply wrap_small; pose proof (ofs_ge (List.length res)); pose proof (ofs_mono _ _ Lres); zl).
+    assert (Ws1 : wrap I32 sg1 = sg1) by (apply wrap_small; rewrite Es1; pose proof (desc_le cmp lX); pose proof (ofs_ge (List.length lX)); zl).
+    assert (Wd1x : wrap I32 d1 = d1) by (apply wrap_small; subst d1; pose proof (ofs_mono _ _ Lres); zl).
+    cbn [step]. unfold outer_body.
+    change (ILocalGet 4 :: ILocalSet 1 :: ILocalGet 11 :: ILocalSet 5 :: IConst I32 0 :: ILocalSet 13 :: passblk sz cmpi :: ?rest)
+      with ([ILocalGet 4; ILocalSet 1; ILocalGet 11; ILocalSet 5; IConst I32 0; ILocalSet 13] ++ passblk sz cmpi :: rest).
+    rewrite seq_app, A1. cbn [seq].
+    unfold passblk. rewrite step_block, seq1, E1. cbn [block_out bt_arity Nat.leb Datatypes.length firstn List.app].
+    unfold SL. gs6. rewrite ?Wd1, ?Dv. gs6.
+    destruct (Nat.eq_dec s 1) as [E | NE].
+    - subst s. assert (Es1' : sg1 = 1) by lia. rewrite Es1'. gs6.
+      exists mk1, res, pa1, p1, pb1, d1, ea1, eb1, kt1, r1, eX.
+      split; [reflexivity |].
+      split; [exact RY1 |]. split; [apply Sres; reflexivity |]. split; [exact Pres |].
+      split; [exact Ires |]. split; [lia |]. auto.
+    - assert (Ns : (sg1 =? 1) = false) by (apply Z.eqb_neq; lia).
+      assert (Hs2 : (2 <= s)%nat) by lia.
+      pose proof (ofs_mono _ _ Lres) as F2.
+      assert (WXr : wrap I32 (X + ofs (List.length res)) = X + ofs (List.length res)) by (apply wrap_small; zl).
+      assert (Ib1 : in_bounds mk1 (Z.to_N X) (Z.to_N (ofs (List.length res))) = true)
+        by (apply (inb_pages _ pg); [exact Pg1 | zl]).
+      assert (Ib2 : in_bounds mk1 (Z.to_N Y) (Z.to_N (ofs (List.length res))) = true)
+        by (apply (inb_pages _ pg); [exact Pg1 | zl]).
+      gs6.
+      set (mk2 := mk_mem (copy_bytes (mem_bytes mk1) (Z.to_N X) (Z.to_N Y) (Z.to_N (ofs (List.length res)))) (mem_pages mk1)).
+      assert (Hne2 : res <> []).
+      { destruct lX as [|x0 l0]; [contradiction |]. intros E0. subst res.
+        destruct (proj2 (Ires x0) (or_introl eq_refl)). }
+      assert (He2 : elems (G (mem_bytes mk2)) szN (Z.to_N X) res).
+      { apply (elems_good_copy te m0 hp0 (mem_bytes mk1) res (Z.to_N Y) (Z.to_N X)); [exact RY1 |]. zl. }
+      destruct F as [|F0]; [lia |]. rewrite exec_S. cbn [seq].
+      destruct (IH res F0 mk2 X Y nmax pa1 p1 pb1 (Z.of_nat (List.length res)) d1 ea1 eb1 kt1 r1 tot sg1 c u
+                  (X + ofs (List.length res)) ltac:(lia) Hne2 Pres He2
+                  ltac:(apply same_below_copy; [exact Sb1 | lia]) Pg1 HX ltac:(lia)
+                  ltac:(rewrite ofs_eq; exact HY) ltac:(rewrite ofs_eq; exact HYT) ltac:(rewrite ofs_eq; reflexivity)
+                  ltac:(lia))
+        as [mk' [R [pa' [p' [pb' [d' [ea' [eb' [kt' [r' [eX' [E2 [RY [SR [PR [IR [LR [Sb' Pg']]]]]]]]]]]]]]]]]].
+      unfold outer_body, passblk, SL in E2. rewrite E2.
+      exists mk', R, pa', p', pb', d', ea', eb', kt', r', eX'. split; [reflexivity |].
+      split; [exact RY |]. split; [exact SR |]. split; [exact PR |].
+      split; [intros z; rewrite IR, Ires; tauto |]. auto.
   Qed.
 End SortG.

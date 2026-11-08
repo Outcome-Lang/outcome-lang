@@ -1059,7 +1059,9 @@ argument types):
 | `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied with `memory.copy`, the rest of an input in one copy; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
-| others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
+| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts` | partly (`WasmSortV`, generic in the element type and its comparison block): the model (natural merge passes, `pass_f_ok`, `ss_unique`, `sort_dedup_eq`), the merge step on any element type (`mergeg`), the run scans, one pass (`pass_loop`) and the passes until one segment (`outer_loop`) are proved; the cell count/sortedness pass, the copy pass, the call theorem and the instantiation are not | no | no |
+| `PSortPairs` | | no (coordinator: hash grouping by key, then sorting the distinct keys and each key's values; `WasmSortV`'s merge step and passes are generic and can sort the keys) | no | no |
+| others (`PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
