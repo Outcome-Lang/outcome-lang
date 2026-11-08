@@ -184,7 +184,7 @@ let limits () =
 (* the native realizations ([encode_rels_n], [decode_rels_n]) against the
    extracted definitions ([encode_rels_s], [decode_rels]) *)
 let realizations_agree () =
-  let n = ref 0 in
+  let n = ref 0 and nv = ref 0 in
   for _ = 1 to rounds do
     let rels = List.init (Random.int 4) (fun _ -> rand_rel ()) in
     let schemas = List.map fst rels and facts = List.map snd rels in
@@ -211,9 +211,49 @@ let realizations_agree () =
         | Some c0, Some c1, Some c2, Some c3 -> Char.code c0 lor (Char.code c1 lsl 8) lor (Char.code c2 lsl 16) lor (Char.code c3 lsl 24)
         | _ -> (1 lsl 32) + Random.int 3 in
       if decode_rels get schemas base <> decode_rels_n getb getw gets schemas base then fail "decode_rels_n disagrees with decode_rels"
+    end;
+    (* the view realizations (Wasmio.prepare, image_size, write_image,
+       decode: the carried step's path): the same image, written into a
+       view full of junk, every byte of it (padding too) and nothing
+       outside it; the same facts decoded from the same memory *)
+    let c = Wasmio.prepare schemas in
+    let sz = Wasmio.image_size c facts in
+    (match a with Some img when sz <> String.length img -> fail "Wasmio.image_size <> the image's length" | _ -> ());
+    let vlen = base + max sz 0 + Random.int 64 in
+    let junk = String.init vlen (fun _ -> Char.chr (Random.int 256)) in
+    let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout vlen in
+    String.iteri (fun k ch -> v.{k} <- ch) junk;
+    let wrote = sz >= 0 && Wasmio.write_image c v base sz facts in
+    (match a with
+     | Some img ->
+         if not wrote then fail "Wasmio.write_image refused what encode_rels_s accepts";
+         for k = 0 to vlen - 1 do
+           let want = if k >= base && k < base + sz then img.[k - base] else junk.[k] in
+           if v.{k} <> want then fail "Wasmio.write_image: byte %d differs" k
+         done
+     | None ->
+         if wrote then fail "Wasmio.write_image accepted what encode_rels_s refuses";
+         for k = 0 to vlen - 1 do
+           if (k < base || k >= base + max sz 0) && v.{k} <> junk.[k] then fail "Wasmio.write_image wrote outside the image"
+         done);
+    (* a view that ends before the image does is refused *)
+    (match a with
+     | Some img when String.length img > 0 ->
+         let short = Bigarray.Array1.create Bigarray.char Bigarray.c_layout (base + sz - 1) in
+         if Wasmio.write_image c short base sz facts then fail "Wasmio.write_image wrote past the view"
+     | _ -> ());
+    if small_counts || Random.int 4 = 0 then begin
+      incr nv;
+      let mv = Bigarray.Array1.create Bigarray.char Bigarray.c_layout cut in
+      for k = 0 to cut - 1 do mv.{k} <- Bytes.get mem k done;
+      let d = Wasmio.decode c mv base in
+      (* with junk counts, decode_rels can take very long: compare only
+         where every count is small, or where the view decoder decoded
+         (then every row is in memory) *)
+      if (small_counts || d <> None) && decode_rels get schemas base <> d then fail "Wasmio.decode disagrees with decode_rels"
     end
   done;
-  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories\n%!" rounds !n
+  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, Wasmio.decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
 
 let traps () =
   let m = ok (Wasmrt.compile (assemble "wasm_codec_traps" trap_module)) in

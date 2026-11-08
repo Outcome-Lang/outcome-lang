@@ -78,6 +78,37 @@ CAMLprim value ol_wasm_last_error(value unit)
   return caml_copy_string(last_error);
 }
 
+/* ---- byte views (any char bigarray: an instance's memory view, or a
+   test's buffer); built with or without wasmtime ---- */
+
+/* view -> pos -> string -> bool: the string's bytes at pos; false (nothing
+   written) if any would fall outside the view. No OCaml allocation. */
+CAMLprim value ol_wasm_view_blit(value vv, value vp, value s)
+{
+  intnat p = Long_val(vp);
+  uintnat n = (uintnat) Caml_ba_array_val(vv)->dim[0];
+  size_t l = caml_string_length(s);
+  if (p < 0 || (uintnat) p > n || l > n - (uintnat) p) return Val_false;
+  memcpy((uint8_t *) Caml_ba_data_val(vv) + p, String_val(s), l);
+  return Val_true;
+}
+
+/* view -> pos -> len -> string: a copy of [pos, pos+len). The caller has
+   checked the range (wasmio.ml does, before calling); out of range gives
+   "" rather than reading outside. */
+CAMLprim value ol_wasm_view_sub(value vv, value vp, value vl)
+{
+  CAMLparam3(vv, vp, vl);
+  CAMLlocal1(s);
+  intnat p = Long_val(vp), l = Long_val(vl);
+  uintnat n = (uintnat) Caml_ba_array_val(vv)->dim[0];
+  if (p < 0 || l < 0 || (uintnat) p > n || (uintnat) l > n - (uintnat) p) CAMLreturn(caml_alloc_string(0));
+  s = caml_alloc_string(l);
+  /* the view's data is outside the OCaml heap: the allocation did not move it */
+  memcpy(Bytes_val(s), (uint8_t *) Caml_ba_data_val(vv) + p, l);
+  CAMLreturn(s);
+}
+
 #ifdef HAVE_WASMTIME
 
 #include <wasmtime.h>
@@ -387,6 +418,99 @@ CAMLprim value ol_wasm_call(value vi, value vf, value args)
   return block1(0, Val_long(r));
 }
 
+/* instance -> func -> int -> int: the fast path of ol_wasm_call for a
+   function of type (i32) -> i32 (checked here against the type recorded
+   at lookup; any other function gives -1): its result as an unsigned
+   32-bit value (0 .. 2^32-1), or -1 when it trapped or failed (the
+   message kept for ol_wasm_last_error, as ol_wasm_call does). No argument
+   array, no option: no OCaml allocation at all ([@@noalloc] in
+   wasmrt.ml; the module has no imports, so the call cannot reach OCaml). */
+CAMLprim value ol_wasm_call1_i32(value vi, value vf, value va)
+{
+  inst_t *i = Inst_val(vi);
+  fn_t *f = Fn_val(vf);
+  wasmtime_val_raw_t raw[1];
+  if (i->store == NULL || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i') {
+    set_error("call1_i32: ", "not an (i32) -> i32 function", 28);
+    return Val_long(-1);
+  }
+  raw[0].i64 = 0;
+  raw[0].i32 = (int32_t) Long_val(va);
+  wasm_trap_t *trap = NULL;
+  wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
+  wasmtime_error_t *err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, 1, &trap);
+  if (err != NULL) { take_error("call: ", err); return Val_long(-1); }
+  if (trap != NULL) { take_trap("trap: ", trap); return Val_long(-1); }
+  return Val_long((intnat) (uint32_t) raw[0].i32);
+}
+
+/* ---- globals ---- */
+
+typedef struct { wasmtime_global_t g; } glob_t;
+
+#define Glob_val(v) ((glob_t *) Data_custom_val(v))
+
+static struct custom_operations glob_ops = {
+  "ol.wasmrt.global", custom_finalize_default, custom_compare_default, custom_hash_default,
+  custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default
+};
+
+/* instance -> name -> (global, string) result: the export [name], which
+   must be a mutable i32 global. Valid only in its instance's store (the
+   OCaml side keeps the instance beside it). */
+CAMLprim value ol_wasm_global(value vi, value name)
+{
+  CAMLparam2(vi, name);
+  CAMLlocal1(v);
+  inst_t *i = Inst_val(vi);
+  wasmtime_extern_t item;
+  if (i->store == NULL) { set_error("global: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
+  if (!wasmtime_instance_export_get(i->ctx, &i->inst, String_val(name), caml_string_length(name), &item)) {
+    set_error("global: no export ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  if (item.kind != WASMTIME_EXTERN_GLOBAL) {
+    wasmtime_extern_delete(&item);
+    set_error("global: not a global: ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  wasm_globaltype_t *ty = wasmtime_global_type(i->ctx, &item.of.global);
+  int ok = wasm_valtype_kind(wasm_globaltype_content(ty)) == WASM_I32 && wasm_globaltype_mutability(ty) == WASM_VAR;
+  wasm_globaltype_delete(ty);
+  if (!ok) {
+    set_error("global: not a mutable i32: ", String_val(name), caml_string_length(name));
+    CAMLreturn(result_error_msg());
+  }
+  v = caml_alloc_custom(&glob_ops, sizeof(glob_t), 0, 1);
+  Glob_val(v)->g = item.of.global;
+  CAMLreturn(block1(0, v));
+}
+
+/* instance -> global -> int: its value as an unsigned 32-bit value (-1
+   when the instance was freed). No allocation. */
+CAMLprim value ol_wasm_global_get(value vi, value vg)
+{
+  inst_t *i = Inst_val(vi);
+  wasmtime_val_t v;
+  if (i->store == NULL) return Val_long(-1);
+  wasmtime_global_get(i->ctx, &Glob_val(vg)->g, &v);
+  return Val_long((intnat) (uint32_t) v.of.i32);
+}
+
+/* instance -> global -> int -> bool: sets it to the int's low 32 bits;
+   false if that failed. No allocation. */
+CAMLprim value ol_wasm_global_set(value vi, value vg, value vx)
+{
+  inst_t *i = Inst_val(vi);
+  wasmtime_val_t v;
+  if (i->store == NULL) return Val_false;
+  v.kind = WASMTIME_I32;
+  v.of.i32 = (int32_t) Long_val(vx);
+  wasmtime_error_t *err = wasmtime_global_set(i->ctx, &Glob_val(vg)->g, &v);
+  if (err != NULL) { take_error("global_set: ", err); return Val_false; }
+  return Val_true;
+}
+
 /* ---- memory ---- */
 
 /* the instance's memory and its size in bytes (NULL and 0 without one) */
@@ -415,6 +539,32 @@ CAMLprim value ol_wasm_mem_view(value vi)
   uint8_t *d = mem_data(Inst_val(vi), &n);
   if (d == NULL) n = 0;
   return caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_EXTERNAL, 1, d, (intnat) n);
+}
+
+/* instance -> view -> bool: the view is still the memory (same address,
+   same size): no memory.grow since it was taken. No allocation. */
+CAMLprim value ol_wasm_view_ok(value vi, value vv)
+{
+  size_t n;
+  uint8_t *d = mem_data(Inst_val(vi), &n);
+  return Val_bool(d != NULL && (void *) d == Caml_ba_data_val(vv) && (intnat) n == Caml_ba_array_val(vv)->dim[0]);
+}
+
+/* instance -> top -> bool: the memory holds at least [top] bytes, grown
+   (whole pages, as the module's alloc grows it) when it was smaller; false
+   when top is 2^32 or more, or the memory cannot grow that far (its limit,
+   OL_WASM_MAX_MEMORY). No allocation. */
+CAMLprim value ol_wasm_mem_reserve(value vi, value vtop)
+{
+  inst_t *i = Inst_val(vi);
+  intnat top = Long_val(vtop);
+  size_t n;
+  if (mem_data(i, &n) == NULL || top < 0 || top > (intnat) 0xffffffff) return Val_false;
+  if ((size_t) top <= n) return Val_true;
+  uint64_t pages = ((uint64_t) top - n + 65535) / 65536, prev;
+  wasmtime_error_t *err = wasmtime_memory_grow(i->ctx, &i->mem, pages, &prev);
+  if (err != NULL) { take_error("mem_reserve: ", err); return Val_false; }
+  return Val_true;
 }
 
 /* instance -> int: the memory's size in bytes (0 without one) */
@@ -490,5 +640,11 @@ CAMLprim value ol_wasm_mem_size(value i) { return Val_long(0); }
 CAMLprim value ol_wasm_mem_get(value i, value a) { return Val_long(-1); }
 CAMLprim value ol_wasm_mem_read(value i, value p, value l) { return Val_none; }
 CAMLprim value ol_wasm_mem_write(value i, value p, value s) { return Val_false; }
+CAMLprim value ol_wasm_call1_i32(value i, value f, value a) { return Val_long(-1); }
+CAMLprim value ol_wasm_global(value i, value n) { return unavailable_error(); }
+CAMLprim value ol_wasm_global_get(value i, value g) { return Val_long(-1); }
+CAMLprim value ol_wasm_global_set(value i, value g, value x) { return Val_false; }
+CAMLprim value ol_wasm_view_ok(value i, value v) { return Val_false; }
+CAMLprim value ol_wasm_mem_reserve(value i, value t) { return Val_false; }
 
 #endif
