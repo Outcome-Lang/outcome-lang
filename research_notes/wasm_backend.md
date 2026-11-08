@@ -2124,6 +2124,32 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     and products; attempting the outer `wrap32_small` first leaves an
     unprovable arithmetic side condition. Explicitly instantiate lo/count
     when applying the scan rule. No `nia` or unbounded tactics added.
+  - Insertion-contract checkpoint: `GirWasmCarriedInsFoot.v` proves
+    `pins_post_need_footprint`, a concrete countermodel of the round-3
+    contract. Table 0 has one string row, value `"("`, with header at 8,
+    capacity-one buffer at 40, and payload at 64. Initial `cown` and
+    `pins_pre` hold, with low-water 1 and no inserted rows. A post-memory
+    changes only the string pointer at 40 to 8 and low-water at 20 to 0.
+    The header's first byte is also `"("`, so ALL of `pins_post` holds
+    (including the sorted merge, count, capacity, and prefix frame), but
+    `cfoot` fails. `alias_keep_tab_no_repair` checks a NORMAL execution of
+    the actual `keep_tab` with distinct typed locals: the bad pointer is
+    skipped because 8 < global 1, and memory remains that post-memory.
+    All nine printed lemmas in this file are closed. This is a contract
+    countermodel, NOT a demonstrated bug in `GirWasmBench.ins_fn`.
+  - Therefore the requested ownership-preserving step proof cannot use
+    the round-3 `pins_post` alone as its primitive abstraction. The old
+    `pinsrows_frame` is unchanged. New Prop definitions `pins_foot_post`
+    and `pinsrows_frameF` state the missing companion precisely: any
+    interval below old hp avoided by the old reserved buffer, old table
+    reads, and inserted-row reads is still avoided by the result table;
+    the result's own string payloads also avoid its header/new capacity.
+    The latter re-establishes the next call's `ins_payloads_out` premise.
+    These definitions are specifications, not assumptions/axioms or proved
+    instances. Item (f): the primitives piece must prove BOTH
+    `pinsrows_frame` and `pinsrows_frameF` for its insertion-capable library
+    (the bench entry selects `ins_fn tl (tab_ty tys)`); only the first
+    contract was specified in round 3. No bench primitive proof is claimed.
 - Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
   - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
     `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
@@ -3175,6 +3201,18 @@ size (all-unit records; count not bounded by memory) and `YRef` table
 arguments (the compiler passes carried tables as `YA` views).
 
 ### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Round-4 correction: value correctness plus the round-3 write frame is NOT
+enough to preserve carried ownership. The closed counterexample
+`GirWasmCarriedInsFoot.pins_post_need_footprint` starts with `cown` and
+`pins_pre`, satisfies `pins_post`, and loses the header footprint by
+redirecting an equal-valued string to its own header.
+`alias_keep_tab_no_repair` checks that the actual scan returns normally
+without fixing it. The primitive piece additionally needs the named
+`pinsrows_frameF` companion in that file: preserve every protected
+interval footprint (`pins_foot_post`), and establish `ins_payloads_out`
+for the merged rows and new buffer. The original `pinsrows_frame` remains
+unchanged; neither predicate has a proved `ins_fn` instance yet.
 
 Round-3 carried handoff: the precise obligation is now the checked Prop
 `GirWasmCarriedIns.pinsrows_frame L` (theories/GirWasmCarriedIns.v). This is
