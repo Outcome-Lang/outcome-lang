@@ -155,7 +155,15 @@ let rec gty_str (t : C.gty) : string =
 
 let prim_str (p : C.prim) : string =
   match p with
-  | C.PUn _ -> "PUn" | C.PBin _ -> "PBin" | C.PCmp -> "PCmp" | C.PSortRows _ -> "PSortRows" | C.PSortPairs _ -> "PSortPairs"
+  | C.PBin o -> "PBin " ^ (match o with
+      | C.OAdd -> "add" | C.OSub -> "sub" | C.OMul -> "mul" | C.ODiv -> "div" | C.OMod -> "mod" | C.OLt -> "lt"
+      | C.OLe -> "le" | C.OEq -> "eq" | C.OAnd -> "and" | C.OOr -> "or" | C.OConcat -> "concat" | C.OPrefix -> "prefix"
+      | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
+      | C.OSliceChars -> "slice_chars")
+  | C.PUn o -> "PUn " ^ (match o with
+      | C.ONot -> "not" | C.ONeg -> "neg" | C.OStrLen -> "strlen" | C.OShow -> "show" | C.OEscape -> "escape"
+      | C.OJoin -> "join" | C.OParseInt -> "parse_int" | C.OChars -> "chars" | C.OLower -> "lower" | C.OUpper -> "upper"
+      | C.OCharLen -> "char_len" | C.OFromByte -> "from_byte" | C.ORev -> "rev") | C.PCmp -> "PCmp" | C.PSortRows _ -> "PSortRows" | C.PSortPairs _ -> "PSortPairs"
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
@@ -233,18 +241,145 @@ let () =
 
 (* ---- carried state (GirGen.genh): load, step, dump ---- *)
 
+(* OL_WASM_DIAG=1: which of the carried module's functions the compiler
+   refuses, the primitives it asked for, and the step's first refused
+   definition *)
+let diag_carried (k : C.gcodec) ins sts rows : unit =
+  let asked = ref [] in
+  let lib = { C.pl_funcs = []; C.pl_inst = (fun pr ats ->
+    let have = C.bench_lib.C.pl_inst pr ats <> None in
+    if not (List.exists (fun (pr', ats', _) -> pr' = pr && ats' = ats) !asked) then asked := (pr, ats, have) :: !asked;
+    match C.bench_lib.C.pl_inst pr ats with
+    | Some _ as r -> r
+    | None -> (
+        match C.prim_rt pr ats with
+        | Some rt -> Some (rt, { C.fn_params = []; C.fn_results = []; C.fn_locals = []; C.fn_body = [] })
+        | None -> None)) } in
+  let c0 = { C.c_locals = []; C.c_data = []; C.c_insts = [] } in
+  let db = Big_int_Z.big_int_of_int 64 in
+  let say what r = Printf.eprintf "diag carried: %s: %s
+%!" what (if r then "accepted" else "REFUSED") in
+  say "step (the bench library, else prim_rt)" (C.cstep0 lib db k.C.gk_step ins sts rows c0 <> None);
+  say "step (bench library)" (C.cstep0 C.bench_lib db k.C.gk_step ins sts rows c0 <> None);
+  say "load (bench library)" (C.cload C.bench_lib db k.C.gk_load sts c0 <> None);
+  say "dump (bench library)" (C.cdump C.bench_lib db k.C.gk_dump sts c0 <> None);
+  say "outputs flat" (List.for_all (List.for_all C.flat_col) rows);
+  List.iter (fun (pr, ats, have) ->
+    Printf.eprintf "diag carried: %s %s [%s]
+" (if have then "have" else "MISSING") (prim_str pr) (String.concat "; " (List.map gty_str ats)))
+    (List.rev !asked);
+  (* every primitive the step names, by name *)
+  let names = Hashtbl.create 16 in
+  let rec walk (e : C.ge) = match e with
+    | C.XPrim (pr, es) -> Hashtbl.replace names (prim_str pr) (); List.iter walk es
+    | C.XLet0 (a, b) | C.XGLet (a, b) | C.XCons (a, b) -> walk a; walk b
+    | C.XWith (es, b) -> List.iter walk es; walk b
+    | C.XIf0 (a, b, c) | C.XCase (a, b, c) | C.XMatchL (a, b, c) | C.XFoldR (a, b, c) -> walk a; walk b; walk c
+    | C.XRange (a, b, c, d) | C.XWhile (a, b, c, d) -> walk a; walk b; walk c; walk d
+    | C.XTup es -> List.iter walk es
+    | C.XProj (_, _, a) | C.XInl a | C.XInr a -> walk a
+    | _ -> () in
+  List.iter walk k.C.gk_step.C.gp_defs; walk k.C.gk_step.C.gp_main;
+  Printf.eprintf "diag carried: the step's primitives: %s
+" (String.concat ", " (List.sort compare (Hashtbl.fold (fun n () a -> n :: a) names [])));
+  let (gi, _), c1 = C.in_globals 0 ins { C.c_locals = [ C.I32 ]; C.c_data = []; C.c_insts = [] } in
+  let (gt, _), c2 = C.tab_globals 0 sts c1 in
+  let rec go gs i c = function
+    | [] -> Printf.eprintf "diag carried: every step definition types; main: %s
+%!" (ge_str 6 k.C.gk_step.C.gp_main)
+    | d :: r ->
+        (match C.cdefs C.bench_lib db gs [ d ] c with
+         | Some ((gs', _), c') -> go gs' (i + 1) c' r
+         | None ->
+             Printf.eprintf "diag carried: step definition %d refused: %s
+%!" i (ge_str 8 d);
+             (* the types of the globals it names *)
+             let rec globs acc (e : C.ge) = match e with
+               | C.XGlob g -> if List.mem g acc then acc else g :: acc
+               | C.XLet0 (a, b) | C.XGLet (a, b) -> globs (globs acc a) b
+               | C.XWith (es, b) -> globs (List.fold_left globs acc es) b
+               | C.XIf0 (a, b, c) | C.XCase (a, b, c) | C.XMatchL (a, b, c) | C.XFoldR (a, b, c) -> globs (globs (globs acc a) b) c
+               | C.XRange (a, b, c, d) | C.XWhile (a, b, c, d) -> globs (globs (globs (globs acc a) b) c) d
+               | C.XTup es | C.XPrim (_, es) -> List.fold_left globs acc es
+               | C.XProj (_, _, a) | C.XInl a | C.XInr a -> globs acc a
+               | C.XCons (a, b) -> globs (globs acc a) b
+               | _ -> acc in
+             (* the smallest refused subexpression (binders typed from what
+                they bind, locals numbered 0: typing only) *)
+             let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
+             let ty rs e = match C.cexp0 C.bench_lib db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
+             let rec probe rs (e : C.ge) : unit =
+               let kids : ((C.gty * int) list * C.ge) list =
+                 match e with
+                 | C.XLet0 (a, b) -> (rs, a) :: (match ty rs a with Some t -> [ ((t, 0) :: rs, b) ] | None -> [])
+                 | C.XMatchL (l, n, c) ->
+                     (rs, l) :: (rs, n) :: (match ty rs l with
+                       | Some (C.YL t) -> [ ((t, 0) :: (C.YL t, 0) :: rs, c) ]
+                       | Some (C.YV t) -> [ ((t, 0) :: (C.YV t, 0) :: rs, c) ] | _ -> [])
+                 | C.XFoldR (l, i, b) ->
+                     (rs, l) :: (rs, i) :: (match ty rs l, ty rs i with
+                       | Some tl, Some ti -> (match elem tl with Some te -> [ ((te, 0) :: (ti, 0) :: rs, b) ] | None -> []) | _ -> [])
+                 | C.XWith (es, b) ->
+                     let ts = List.map (ty rs) es in
+                     List.map (fun e -> (rs, e)) es
+                     @ (if List.for_all Option.is_some ts then [ (List.map (fun t -> (Option.get t, 0)) ts, b) ] else [])
+                 | C.XRange (lo, hi, i, b) ->
+                     (rs, lo) :: (rs, hi) :: (rs, i)
+                     :: (match ty rs i with
+                         | Some ti ->
+                             (* the accumulator's type: a few rounds of the body from the initial one *)
+                             let rec fix n t = if n = 0 then t else
+                               match ty ((C.YI, 0) :: (t, 0) :: rs) b with
+                               | Some tb when tb <> t -> (match C.join1 t tb with Some t' -> fix (n - 1) t' | None -> t)
+                               | _ -> t in
+                             [ ((C.YI, 0) :: (fix 4 ti, 0) :: rs, b) ]
+                         | None -> [])
+                 | C.XIf0 (a, b, c) -> [ (rs, a); (rs, b); (rs, c) ]
+                 | C.XTup es | C.XPrim (_, es) -> List.map (fun e -> (rs, e)) es
+                 | C.XProj (_, _, a) | C.XInl a | C.XInr a -> [ (rs, a) ]
+                 | C.XCons (a, b) -> [ (rs, a); (rs, b) ]
+                 | _ -> [] in
+               match List.find_opt (fun (rs', k) -> ty rs' k = None) kids with
+               | Some (rs', k) -> probe rs' k
+               | None ->
+                   Printf.eprintf "diag carried:   smallest refused: %s
+" (ge_str 4 e);
+                   List.iter (fun (rs', k) ->
+                     Printf.eprintf "diag carried:     part %s : %s
+" (ge_str 3 k)
+                       (match ty rs' k with Some t -> gty_str t | None -> "?")) kids
+             in
+             probe [] d;
+             List.iter (fun g -> match List.nth_opt gs g with
+               | Some (t, _) -> Printf.eprintf "diag carried:   g%d : %s
+" g (gty_str t)
+               | None -> Printf.eprintf "diag carried:   g%d : (none)
+" g) (List.rev (globs [] d)))
+  in
+  go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
+
 (* the module of a gcodec's three programs *)
 let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   match schemas p k.C.gk_rels, schemas p k.C.gk_states, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
       let rows = outs @ sts @ sts in
       match C.compile_carried C.bench_lib k.C.gk_step k.C.gk_load k.C.gk_dump ins sts rows with
-      | None -> Error "the Wasm compiler refuses this program's carried-state code"
+      | None ->
+          if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
+          Error "the Wasm compiler refuses this program's carried-state code"
       | Some m -> (
           match C.encode0 (variants m) with
           | Some bytes -> Ok (string_of_chars bytes, ins, sts, rows)
           | None -> Error "the encoder refuses the module"))
   | _ -> Error "a relation without declared columns"
+
+(* reclaims of the carried region (dump + clear + load), and their time *)
+let reclaims = ref 0
+
+(* steps that trapped (a bail: the tables are undefined until the next load) *)
+let traps = ref 0
+let t_reclaim = ref 0.
 
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
    tables live in the instance; the host holds one marker per table, fresh
@@ -274,42 +409,90 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
     !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
   (* in place, through the codec (a view of the memory, no copy) *)
   let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
-  let write_in base schemas facts =
-    match Wasmio.write_rels i schemas facts base with
-    | None -> false
-    | Some len -> Wasmrt.call alloc [| len |] <> None
+  (* the image of [facts] at [base + gap]: the arena (from [base], its
+     bottom) raised past the gap and the image first, then the image
+     written; the address it was written at *)
+  let write_in ?(gap = 0) base schemas facts =
+    let at = base + gap in
+    match Wasmio.write_rels_after i schemas facts at (fun len -> Wasmrt.call alloc [| gap + len |] <> None) with
+    | None -> None
+    | Some _ -> Some at
   in
+  (* the gap the step's inputs leave above global 1, where the step keeps
+     the strings of rows it inserts in place (GirWasm.keep_str); when they
+     need more, the step keeps the whole arena instead *)
+  let gap = match Option.bind (Sys.getenv_opt "OL_WASM_GAP") int_of_string_opt with Some g when g >= 0 -> g | _ -> 65536 in
+  (* reclaim: the carried region (from the static data's end to global 1)
+     only grows, by kept strings and by tables that moved or were
+     replaced; when it passes the threshold after a step, the tables are
+     dumped, cleared and loaded again (the same state, so the same
+     markers). Threshold: OL_WASM_RECLAIM bytes, else twice the region
+     after the last load, at least 4 MiB. *)
+  let fixed_threshold = Option.bind (Sys.getenv_opt "OL_WASM_RECLAIM") int_of_string_opt in
+  let bottom = ref 0 and live = ref 0 in
+  let threshold () = match fixed_threshold with Some t -> t | None -> max (4 lsl 20) (2 * !live) in
   let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
   let t_step = ref 0. and n_step = ref 0 in
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only)\n" !n_step (!t_step /. float !n_step *. 1e6));
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each)\n"
+      !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let last_rows = ref None in
+  (* clear, then the tables built from [facts]; the carried region's size
+     after it is the live size *)
+  let load_facts facts =
+    match Wasmrt.call clear [||] with
+    | Some base -> (
+        match write_in base sts facts with
+        | Some at when Wasmrt.call load [| at |] <> None -> (
+            match Wasmrt.call reset [||] with
+            | Some top -> bottom := base; live := top - base; true
+            | None -> false)
+        | _ -> false)
+    | None -> false
+  in
+  (* after a step: when the carried region passed the threshold, the same
+     tables again from their dump, compact; any failure leaves no valid
+     tables (the next tick reloads) *)
+  let maybe_reclaim () =
+    match Wasmrt.call reset [||] with
+    | Some top when top - !bottom > threshold () ->
+        let t0 = Unix.gettimeofday () in
+        let ok =
+          match Wasmrt.call dump [||] with
+          | Some h -> (match decode sts h with Some facts -> load_facts facts | None -> false)
+          | None -> false
+        in
+        incr reclaims;
+        t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
+        if not ok then valid := false
+    | Some _ -> ()
+    | None -> valid := false
+  in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
     let facts : C.value list list list = Obj.obj x in
     valid := false;
     Obj.repr
-      (match Wasmrt.call clear [||] with
-       | Some base when write_in base sts facts -> (
-           match Wasmrt.call load [| base |] with
-           | Some _ ->
-               let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
-               marks := ms; valid := true; Some ms
-           | None -> None)
-       | _ -> None));
+      (if load_facts facts then begin
+         let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
+         marks := ms; valid := true; Some ms
+       end
+       else None));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
     let (facts, tabs) : C.value list list list * Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
        else
          match Wasmrt.call reset [||] with
-         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts
-                          && write_in base enc_ins facts -> (
+         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
+           match write_in ~gap base enc_ins facts with
+           | None -> None
+           | Some at ->
              let t0 = Unix.gettimeofday () in
-             let r = Wasmrt.call step [| base |] in
+             let r = Wasmrt.call step [| at |] in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              match r with
-             | None -> if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+             | None -> incr traps; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
              | Some h ->
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
@@ -319,7 +502,10 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
 %!" (h land 0xffffffff) (Wasmrt.mem_size i);
                        last_rows := Some o; o in
-                 Option.map (fun rs -> (rs, !marks)) out)
+                 (match out with
+                  | Some _ -> maybe_reclaim ()
+                  | None -> valid := false);
+                 if !valid then Option.map (fun rs -> (rs, !marks)) out else None)
          | _ -> None));
   Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun x ->
     let tabs : Obj.t list = Obj.obj x in

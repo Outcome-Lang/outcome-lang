@@ -56,13 +56,56 @@ let titles =
    next t(i, s) :- add(i, s).\n\
    out(i, s) :- t(i, s).\n"
 
+(* strings made in the step's scratch (a concatenation), two string
+   columns, two state relations, one of them also fed by the other *)
+let made =
+  "input  add(id: int, title: str, note: str)\n\
+   state  t(id: int, title: str, note: str)\n\
+   state  u(title: str)\n\
+   output out(id: int, title: str, note: str)\n\
+   output names(title: str)\n\
+   next t(i, s, n) :- t(i, s, n).\n\
+   next t(i, s ++ \"!\", n ++ show(i)) :- add(i, s, n).\n\
+   next u(s) :- u(s).\n\
+   next u(s) :- add(_, s, _).\n\
+   out(i, s, n) :- t(i, s, n).\n\
+   names(s) :- u(s).\n"
+
+(* deletions too: the next table is not the carried one *)
+let dels =
+  "input  add(id: int, title: str)\n\
+   input  del(id: int)\n\
+   state  t(id: int, title: str)\n\
+   output out(id: int, title: str)\n\
+   next t(i, s) :- t(i, s), not del(i).\n\
+   next t(i, s) :- add(i, s).\n\
+   out(i, s) :- t(i, s).\n"
+
+let title n = String.init (1 + (n * 7 mod 23)) (fun k -> Char.chr (97 + ((n + k) mod 26)))
+
 let () =
   if not Wasmrt.available then print_endline "wasm_carried: built without wasmtime, skipped"
   else if not Gir_hook.enabled then print_endline "wasm_carried: needs OL_GEN"
-  else if Sys.getenv_opt "GEN_SERVER_WASM" <> Some "1" then
-    print_endline
-      "wasm_carried: skipped (GEN_SERVER_WASM=1 runs it; open: rows inserted in place keep string pointers into the arena, which the next reset reclaims)"
   else begin
     let adds = List.init 6 (fun n -> [ ("add", [ vi (n + 2); vs (String.make 4 (Char.chr (97 + n))) ]) ]) in
-    check "titles" titles [ ("t", [ vi 1; vs "zzzz" ]) ] adds
+    check "titles" titles [ ("t", [ vi 1; vs "zzzz" ]) ] adds;
+    let many = List.init 60 (fun n -> [ ("add", [ vi (1000 - n); vs (title n) ]) ]) in
+    check "titles, 60 ticks" titles [] many;
+    (* a gap too small for some ticks' strings: those keep the whole arena *)
+    Unix.putenv "OL_WASM_GAP" "9";
+    check "titles, 9-byte gap" titles [] many;
+    (* no gap: every inserting tick keeps the whole arena *)
+    Unix.putenv "OL_WASM_GAP" "0";
+    check "titles, no gap" titles [] many;
+    Unix.putenv "OL_WASM_GAP" "65536";
+    (* a reclaim (dump, clear, load) after every step *)
+    Unix.putenv "OL_WASM_RECLAIM" "0";
+    let before = !Girwasm.reclaims in
+    check "titles, reclaim every step" titles [] many;
+    if !Girwasm.reclaims - before < 60 then (Printf.printf "wasm_carried: expected a reclaim per step, saw %d\n" (!Girwasm.reclaims - before); exit 1);
+    Unix.putenv "OL_WASM_RECLAIM" "";
+    let adds3 = List.init 40 (fun n -> [ ("add", [ vi (n * 37 mod 101); vs (title n); vs (title (n + 3)) ]) ]) in
+    check "made strings" made [ ("t", [ vi 500; vs "x"; vs "y" ]); ("u", [ vs "w" ]) ] adds3;
+    let evs = List.init 50 (fun n -> if n mod 4 = 3 then [ ("del", [ vi (n * 13 mod 50) ]) ] else [ ("add", [ vi (n * 13 mod 50); vs (title n) ]) ]) in
+    check "deletions" dels [] evs
   end
