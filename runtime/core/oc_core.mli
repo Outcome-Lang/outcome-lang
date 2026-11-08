@@ -9337,11 +9337,19 @@ val ekey : int -> ge -> int list option
 
 val kt : int -> int list -> ge
 
+val rk : int -> int -> ge -> ge
+
 val gpt : int -> int -> ge -> ge
 
-val gp : int -> ty list -> int -> ge -> ge option
+val tag0 : int list -> ge -> int
 
-val gsub : int -> ty list -> int -> ge -> ge option
+val lead_ok : int list -> ge -> bool
+
+val vgood : int list -> ge -> bool
+
+val gp : int -> ty list -> int list -> int -> ge -> ge option
+
+val gsub : int -> ty list -> int list -> bool -> int -> ge -> ge option
 
 val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
 
