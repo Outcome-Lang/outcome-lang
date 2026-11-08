@@ -410,30 +410,39 @@ Record prim_lib : Type := mk_prim_lib {
 Definition lib_prefix (alloc : func) (L : prim_lib) (M : wmodule) : Prop :=
   exists rest, wm_funcs M = alloc :: pl_funcs L ++ rest.
 
-(** What a call's outcome must be: a normal return gives [res] of type [rt]
-    for [v] in a memory that kept every byte below the old top, with a top
-    no lower. *)
-Definition call_spec (M : wmodule) (o : outcome) (hp : N) (m : mem) (rt : gty) (r : option gv) : Prop :=
+(** What the outcome [o] of a call made from state [s] with [st] below its
+    arguments must be: a normal return leaves the results [res] (first
+    result deepest) on [st], keeps the caller's locals and every global but
+    the arena top, keeps every byte below the old top [hp], raises the top
+    to some [hp' >= hp], and lays out [r]'s value at type [rt] below [hp'];
+    a trap or running out of fuel is allowed. *)
+Definition call_spec (o : outcome) (s : state) (st : list val) (hp : N) (rt : gty) (r : option gv) : Prop :=
   match o with
-  | ONormal s st =>
-      exists v hp', r = Some v /\ arena (s_globals s) (s_mem s) hp' /\ (hp <= hp')%N /\
-        same_below hp (mem_bytes m) (mem_bytes (s_mem s)) /\
-        rflat (mem_bytes (s_mem s)) hp' rt (rev st) v
+  | ONormal s' st' =>
+      exists v hp' res, r = Some v /\ st' = rev res ++ st /\ s_locals s' = s_locals s /\
+        tl (s_globals s') = tl (s_globals s) /\
+        arena (s_globals s') (s_mem s') hp' /\ (hp <= hp')%N /\
+        same_below hp (mem_bytes (s_mem s)) (mem_bytes (s_mem s')) /\
+        rflat (mem_bytes (s_mem s')) hp' rt res v
   | OTrap | OOutOfFuel => True
   | _ => False
   end.
 
-(** The obligation on an instance: called on arguments [vs] of types [ats],
-    laid out below the arena top, it returns [prim_sem p vs] laid out at
-    the result type, or traps; and it returns or traps when [prim_sem p vs]
-    has a value. *)
+(** The obligation on an instance [f] of primitive [p] on argument types
+    [ats], stated as WasmPrims states its theorems: in any module whose
+    functions start with [alloc] and the library, where [f] is function
+    [k], a call from any state [s] whose arena top is [hp], with the
+    arguments [ws] (first argument deepest) on the stack laid out below
+    [hp] for the values [vs], gives [prim_sem p vs] at the result type (or
+    traps, or runs out of fuel); and with enough fuel it does not run out
+    when [prim_sem p vs] has a value. *)
 Definition inst_ok (alloc : func) (L : prim_lib) (p : prim) (ats : list gty) (rt : gty) (f : func) : Prop :=
   fn_params f = flat_map flat ats /\ fn_results f = flat rt /\
-  forall M k g m hp ws vs,
+  forall M k s st hp ws vs,
     lib_prefix alloc L M -> nth_error (wm_funcs M) k = Some f ->
-    arena g m hp -> rflats (mem_bytes m) hp ats ws vs ->
-    (forall fuel, call_spec M (invoke fuel M k ws g m) hp m rt (prim_sem p vs)) /\
-    (forall v, prim_sem p vs = Some v -> exists fuel, invoke fuel M k ws g m <> OOutOfFuel).
+    arena (s_globals s) (s_mem s) hp -> rflats (mem_bytes (s_mem s)) hp ats ws vs ->
+    (forall F, call_spec (step M (exec F M) (ICall k) s (rev ws ++ st)) s st hp rt (prim_sem p vs)) /\
+    (forall v, prim_sem p vs = Some v -> exists F, step M (exec F M) (ICall k) s (rev ws ++ st) <> OOutOfFuel).
 
 Definition lib_ok (alloc : func) (L : prim_lib) : Prop :=
   forall p ats rt f, pl_inst L p ats = Some (rt, f) -> inst_ok alloc L p ats rt f.

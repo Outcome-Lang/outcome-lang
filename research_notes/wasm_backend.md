@@ -436,14 +436,21 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     results are `flat rt`.
   - `None` means the compiler refuses the program.
   Instances are found by primitive and argument types, not by name.
-- The obligation is `inst_ok alloc L p ats rt f`, stated with `invoke`: the
-  arguments are laid out (`rflats`) below `hp`. A normal return gives
-  `prim_sem p args = Some v`, laid out at `rt` below a top `hp' >= hp`, with
-  every byte below `hp` kept. When `prim_sem` has a value, it does not run out
-  of fuel.
-  WasmPrims states its theorems on `step M (exec F M) (ICall k)` from any
-  caller state, which is more general; `inst_ok` can be restated in that form
-  when bridging.
+- The obligation is `inst_ok alloc L p ats rt f`, stated as WasmPrims states
+  its theorems. In any module whose functions start with `alloc` and
+  `pl_funcs L`, take `f` as function `k`. Call it with
+  `step M (exec F M) (ICall k) s (rev ws ++ st)` from any state `s` whose
+  arena top is `hp`, with the arguments `ws` laid out (`rflats`) below `hp`
+  for the values `vs`. Then the outcome satisfies `call_spec`; a normal return
+  must:
+  - leave `rev res ++ st` on the stack;
+  - keep the caller's locals and every global but global 0;
+  - raise the arena to `hp' >= hp`;
+  - keep every byte below `hp`;
+  - lay out `prim_sem p vs = Some v` at `rt` below `hp'` (`rflat ... res v`).
+
+  It may also trap or run out of fuel. When `prim_sem p vs` has a value, some
+  fuel makes it not run out.
 - Compiled inline, not through the library:
   - `PUn ONot`/`ONeg`;
   - `PBin` `OAdd`/`OSub`/`OMul`/`ODiv`/`OMod`/`OLt`/`OLe`/`OAnd`/`OOr`, and
