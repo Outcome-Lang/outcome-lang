@@ -366,6 +366,8 @@ type net = {
   nheaders : (string * (bool * string) list) list; (* header: parts, (true, NAME) a secret *)
   nfixed : (string * C.value) list;
   nfields : string list;
+  nbody : string; (* a body template ("" none) *)
+  nblob : string; (* the field whose file is the body ("" none) *)
 }
 
 type server = {
@@ -389,9 +391,13 @@ type server = {
   sports_in : (string * string) list; (* input relation, its port *)
 }
 
-let jpath_sx (p : C.jpath) = L (List.map (function C.JKey k -> L [ A "k"; S k ] | C.JIdx i -> L [ A "i"; A (string_of_int i) ]) p)
+let jpath_sx (p : C.jpath) =
+  L (List.map (function C.JKey k -> L [ A "k"; S k ] | C.JIdx i -> L [ A "i"; A (string_of_int i) ] | C.JParse -> L [ A "j" ]) p)
 let sx_jpath = function
-  | L l -> List.map (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | _ -> bad "a path step") l
+  | L l ->
+      List.map
+        (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | L [ A "j" ] -> C.JParse | _ -> bad "a path step")
+        l
   | _ -> bad "a path"
 let jshape_sx = function
   | C.JScalar t -> L [ A "s"; ty_sx t ]
@@ -412,11 +418,11 @@ let net_sx (n : net) =
   L [ S n.nname; S n.nmethod; S n.nurl;
       L (List.map (fun (h, parts) -> L [ S h; L (List.map (fun (sec, t) -> L [ A (if sec then "secret" else "text"); S t ]) parts) ]) n.nheaders);
       L (List.map (fun (f, v) -> L [ S f; value_sx v ]) n.nfixed);
-      L (List.map (fun f -> S f) n.nfields) ]
+      L (List.map (fun f -> S f) n.nfields); S n.nbody; S n.nblob ]
 
 let sx_net = function
-  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields ] ->
-      { nname; nmethod; nurl;
+  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields; S nbody; S nblob ] ->
+      { nname; nmethod; nurl; nbody; nblob;
         nheaders =
           List.map
             (function
@@ -429,7 +435,7 @@ let sx_net = function
 
 let encode_server (a : server) : string =
   to_string
-    (L [ A "ol-server-2";
+    (L [ A "ol-server-3";
          L (List.map decl_sx a.sprog.C.decls);
          L (List.map (fun s -> L (List.map rule_sx s)) a.sprog.C.strata);
          L (List.map rule_sx a.sprog.C.next_rules);
@@ -449,7 +455,7 @@ let encode_server (a : server) : string =
 
 let decode_server (src : string) : server =
   match of_string src with
-  | L [ A "ol-server-2"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
+  | L [ A "ol-server-3"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
         keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in ] ->
       { sprog =
           { C.decls = List.map sx_decl decls;
@@ -478,4 +484,4 @@ let decode_server (src : string) : server =
         scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;
         sports_out = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_out;
         sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in }
-  | _ -> raise (Bad "not a compiled server program (ol-server-2)")
+  | _ -> raise (Bad "not a compiled server program (ol-server-3)")

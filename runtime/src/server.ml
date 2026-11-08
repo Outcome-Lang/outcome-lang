@@ -1865,7 +1865,8 @@ let server_artifact (p : Elab.program) : Olart.server =
               List.map
                 (fun (h, parts) -> (h, List.map (function Ast.NLit t -> (false, t) | Ast.NSecret k -> (true, k)) parts))
                 n.Elab.net_headers;
-            nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields })
+            nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields;
+            nbody = Option.value ~default:"" n.Elab.net_body; nblob = Option.value ~default:"" n.Elab.net_blob })
         p.Elab.nets;
     sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in }
 
@@ -1914,11 +1915,13 @@ let net_command (p : Elab.program) =
   let part = function Ast.NLit t -> "[\"text\"," ^ jstr t ^ "]" | Ast.NSecret k -> "[\"secret\"," ^ jstr k ^ "]" in
   let list f l = "[" ^ String.concat "," (List.map f l) ^ "]" in
   let msg (n : Elab.net_info) =
-    Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":%s,\"fixed\":%s,\"fields\":%s}" (jstr n.Elab.net_name)
+    Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":%s,\"fixed\":%s,\"fields\":%s,\"body\":%s,\"blob\":%s}" (jstr n.Elab.net_name)
       (jstr n.Elab.net_method) (jstr n.Elab.net_url)
       (list (fun (h, parts) -> "[" ^ jstr h ^ "," ^ list part parts ^ "]") n.Elab.net_headers)
       (list (fun (f, v) -> "[" ^ jstr f ^ "," ^ value v ^ "]") n.Elab.net_fixed)
       (list (fun (f, _) -> jstr f) n.Elab.net_fields)
+      (match n.Elab.net_body with Some t -> jstr t | None -> "null")
+      (match n.Elab.net_blob with Some f -> jstr f | None -> "null")
   in
   let dir =
     match Sys.getenv_opt "OL_PORTS" with

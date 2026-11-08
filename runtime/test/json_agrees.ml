@@ -160,6 +160,71 @@ let gen_doc3 () =
   in
   match Random.int 25 with 0 -> gen_value 0 | _ -> ws () ^ gen_object 0 top ^ ws ()
 
+(* A parse step: the value at [args] is a string holding JSON (as a tool call's
+   arguments come), read on into it. *)
+let fs4 : (C.jpath * C.jshape) list = [ ([ C.JKey "args"; C.JParse; C.JKey "n" ], C.JScalar C.TInt) ]
+
+let gen_doc4 () =
+  let inner =
+    match Random.int 6 with
+    | 0 -> gen_value 1
+    | 1 -> gen_object 2 [ ("n", gen_str ()) ]
+    | 2 -> gen_object 2 [ ("m", gen_int ()) ]
+    | _ -> gen_object 2 (shuffle ([ ("n", gen_int ()) ] @ if Random.int 6 = 0 then [ ("n", "1") ] else []))
+  in
+  (* the inner document as a JSON string (escaped), or, sometimes, not a string at all *)
+  let quoted =
+    if Random.int 8 = 0 then inner
+    else
+      let b = Buffer.create (String.length inner + 8) in
+      Buffer.add_char b '"';
+      String.iter
+        (fun ch ->
+          match ch with
+          | '"' -> Buffer.add_string b "\\\""
+          | '\\' -> Buffer.add_string b "\\\\"
+          | '\n' -> Buffer.add_string b "\\n"
+          | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+          | c -> Buffer.add_char b c)
+        inner;
+      Buffer.add_char b '"';
+      Buffer.contents b
+  in
+  match Random.int 25 with 0 -> gen_value 0 | _ -> ws () ^ gen_object 0 [ ("args", quoted) ] ^ ws ()
+
+let python4 =
+  {|import json, sys
+def no_const(x): raise ValueError(x)
+def strings_ok(o):
+    if isinstance(o, str): o.encode("utf-8")
+    elif isinstance(o, list): [strings_ok(x) for x in o]
+    elif isinstance(o, tuple):
+        for k, v in o[1]: strings_ok(k); strings_ok(v)
+def key(o, k):
+    if not (isinstance(o, tuple) and o[0] == "obj"): return None
+    vs = [v for kk, v in o[1] if kk == k]
+    return vs if len(vs) == 1 else None
+def load(text):
+    o = json.loads(text, object_pairs_hook=lambda ps: ("obj", ps), parse_constant=no_const)
+    strings_ok(o)
+    return o
+def get(raw):
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError: return "skip"
+    try: o = load(text)
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    args = key(o, "args")
+    if args is None or type(args[0]) is not str: return "none"
+    try: inner = load(args[0])
+    except (ValueError, UnicodeEncodeError, RecursionError): return "none"
+    n = key(inner, "n")
+    if n is None or type(n[0]) is not int: return "none"
+    return "i%d" % n[0]
+with open(sys.argv[1]) as f, open(sys.argv[2], "w") as out:
+    for line in f:
+        out.write(get(bytes.fromhex(line.strip())) + "\n")
+|}
+
 let python3 =
   {|import json, sys
 def no_const(x): raise ValueError(x)
@@ -342,4 +407,8 @@ let () =
   let docs3 = List.init 20000 (fun _ -> gen_doc3 ()) in
   let some, none, skipped = against_python ~what:"lists" python3 docs3 (C.json_get_at fs3) in
   Printf.printf "json: list fields (items[] (name, n), tags[]) agree with Python on %d documents (%d with both lists, %d without; %d not UTF-8, left out)\n"
-    (List.length docs3 - skipped) some none skipped
+    (List.length docs3 - skipped) some none skipped;
+  let docs4 = List.init 20000 (fun _ -> gen_doc4 ()) in
+  let some, none, skipped = against_python ~what:"parse" python4 docs4 (C.json_get_at fs4) in
+  Printf.printf "json: a parse step (args(json).n) agrees with Python on %d documents (%d with the field, %d without; %d not UTF-8, left out)\n"
+    (List.length docs4 - skipped) some none skipped

@@ -17699,6 +17699,7 @@ let json_get fs s =
 type jstep =
 | JKey of string
 | JIdx of int
+| JParse
 
 type jpath = jstep list
 
@@ -17730,6 +17731,12 @@ let rec jget p j =
           (match nth_error l0 i with
            | Some j' -> jget p' j'
            | None -> None)
+        | _ -> None)
+     | JParse ->
+       (match j with
+        | JStr s -> (match jparse s with
+                     | Some j' -> jget p' j'
+                     | None -> None)
         | _ -> None))
 
 (** val tuple_ty : ty list -> ty **)

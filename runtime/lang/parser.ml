@@ -997,6 +997,7 @@ let rec parse_decl s =
         | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
       in
       let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None and reply = ref None in
+      let body = ref None and blob = ref None in
       let rec clauses () =
         match (peek s, peek2 s) with
         | SYM ".", _ -> ()
@@ -1042,6 +1043,11 @@ let rec parse_decl s =
                     advance s;
                     expect_sym s "]";
                     more (JSKey k :: acc)
+                | SYM "(", IDENT "json" ->
+                    advance s;
+                    advance s;
+                    expect_sym s ")";
+                    more (JSParse :: acc)
                 | _ -> List.rev acc
               in
               more [ JSKey first ]
@@ -1075,6 +1081,18 @@ let rec parse_decl s =
             expect_sym s ")";
             reply := Some (fs, rp);
             clauses ()
+        | IDENT "body", STRING t ->
+            if !body <> None || !blob <> None then error (pos s) "%s has one body clause" nname;
+            advance s;
+            advance s;
+            body := Some t;
+            clauses ()
+        | IDENT "body", IDENT "blob" ->
+            if !body <> None || !blob <> None then error (pos s) "%s has one body clause" nname;
+            advance s;
+            advance s;
+            blob := Some (ident s);
+            clauses ()
         | IDENT "when", _ ->
             if !whn <> None then error (pos s) "%s has one when clause" nname;
             advance s;
@@ -1088,7 +1106,7 @@ let rec parse_decl s =
             clauses ()
         | t, _ ->
             error (pos s)
-              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., body \"...\" or body blob FIELD, FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
               (show_token t)
       in
       clauses ();
@@ -1096,7 +1114,7 @@ let rec parse_decl s =
       let nmethod, nurl =
         match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
       in
-      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nreply = !reply; npos = p }
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nbody = !body; nblob = !blob; nreply = !reply; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;

@@ -4756,6 +4756,7 @@ val json_get : (string * ty) list -> string -> value list option
 type jstep =
 | JKey of string
 | JIdx of int
+| JParse
 
 type jpath = jstep list
 

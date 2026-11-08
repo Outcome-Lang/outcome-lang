@@ -19,6 +19,8 @@ type net_info = {
   net_headers : (string * net_part list) list;
   net_fixed : (string * C.value) list;
   net_fields : (string * sty) list;
+  net_body : string option; (* a body template, {{field}} holes *)
+  net_blob : string option; (* the str field whose file is the body *)
 }
 
 (* [--sandbox]: the program may be untrusted, so it may reach the network
@@ -3716,7 +3718,9 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
          (List.map (fun (f, _) -> f ^ " from " ^ srcs (from_of f)) free
           @ List.map (fun (f, v) -> f ^ " = " ^ Zint.show_value v) fixed))
       (srcs w)
-      (match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      ((match n.nheaders with [] -> "" | hs -> "; header " ^ String.concat "; header " (List.map header_text hs))
+      ^ (match n.nbody with Some _ -> "; body: a template of the fields" | None -> "")
+      ^ (match n.nblob with Some f -> "; body: the file " ^ f ^ " names (blobs port)" | None -> ""))
       (match n.nreply with
        | None -> ""
        | Some (fs, _) ->
@@ -3734,7 +3738,33 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
                    fs))
              s)
   in
-  ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
+  (* a body template names only the request's fields; a blob body is a str field *)
+  (match n.nbody with
+   | Some t ->
+       let names = List.map fst free @ List.map fst fixed in
+       let rec holes i acc =
+         match String.index_from_opt t i '{' with
+         | Some a when a + 1 < String.length t && t.[a + 1] = '{' -> (
+             match String.index_from_opt t (a + 2) '}' with
+             | Some b when b + 1 < String.length t && t.[b + 1] = '}' -> holes (b + 2) (String.sub t (a + 2) (b - a - 2) :: acc)
+             | _ -> acc)
+         | Some a -> holes (a + 1) acc
+         | None -> acc
+       in
+       List.iter
+         (fun h -> if not (List.mem h names) then error n.npos "the body template of %s has {{%s}}, which is not one of its fields" s h)
+         (holes 0 []);
+       if n.nmethod = "GET" || n.nmethod = "DELETE" then error n.npos "%s is a %s request, which has no body" s n.nmethod
+   | None -> ());
+  (match n.nblob with
+   | Some f -> (
+       match List.assoc_opt f free with
+       | Some TyStr -> ()
+       | Some t -> error n.npos "the blob body of %s is its field %s, which is a %s; a file id is a str" s f (show_sty t)
+       | None -> error n.npos "the blob body of %s names %s, which is not one of its fields" s f)
+   | None -> ());
+  ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free;
+     net_body = n.nbody; net_blob = n.nblob },
    report)
 
 (* ---------- partitions ----------
@@ -5735,7 +5765,7 @@ let compile ?(file = "") (src : string) : program =
       (fun n ->
         match n.nreply with
         | Some (fs, _) ->
-            let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i) p in
+            let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i | JSParse -> C.JParse) p in
             let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
             Some
               ( n.nname ^ "_reply",

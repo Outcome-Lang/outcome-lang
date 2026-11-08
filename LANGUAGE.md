@@ -2185,6 +2185,12 @@ no `ask_data` fact, as for a flat field. A plain field `f` is the path `f`
 (`Json.json_get_at_flat`: read that way, it is the flat decoder). The body itself must
 still be an object.
 
+A step `(json)` parses the string found there as JSON and goes on into it: a tool call's
+arguments come back as a string holding JSON, so
+`events: list<(str, str)> from choices[0].message.tool_calls[0].function.arguments(json).events[] (category, message_id)`
+reads the events the model reported. A string that is not JSON, like any other failure
+on the path, gives no data fact.
+
 An array becomes a list: `FIELD: list<T> from PATH[]`, each element the `T` itself, or
 `from PATH[] (p, q, ...)` with each element a tuple of what the paths `p`, `q`, ... find
 in it, `T` the tuple of their types (as written: `(str, int, bool)` is `(str, (int,
@@ -2212,8 +2218,36 @@ except the fields from the contract alone:
   port adds it to the request, so the program never sees it.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
-string (GET, DELETE). The port does not follow redirects: a request only ever goes to
-the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
+string (GET, DELETE), unless the contract says what the body is:
+
+- **`body "..."`**: a template, a string constant of the contract; each `{{name}}` in it is
+  that field or fixed field, JSON-encoded. For an API whose body is not a flat object
+  (a chat completion's `messages` and `tools`), the template holds the shape and the
+  fields fill the holes:
+
+  ```
+  to net ask(id: int, text: str)
+    post "https://api.example.com/v1/chat/completions"
+    header "Authorization" = "Bearer " ++ secret KEY
+    body "{\"model\":\"small\",\"messages\":[{\"role\":\"user\",\"content\":{{text}}}]}"
+    ...
+  ```
+
+  A `{{name}}` that is not a field is a compile error. The template is a constant like a
+  header, so the flow proof is unchanged: a request carries its fields, and what the
+  contract says.
+- **`body blob FIELD`**: the body is the file of the blobs port (Cloudflare) whose id the
+  `str` field `FIELD` holds, with its content type; the other fields go in the query
+  string. This is how a program hands a stored file to a processor of its own. `ol run`
+  has no blobs port, so its net port refuses such a request (status 0).
+
+A host `NAME.internal` in a contract's URL is not the network: on Cloudflare it is the
+Worker's binding `NAME` (upper-cased, `-` as `_`), a Durable Object or Container
+namespace, and the request goes to the object named like the program's instance
+(`processor.internal` with `--instances`: one processor per case). The contract is proved
+the same way; what the object does with the request is the object's.
+
+The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
 it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
 secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
 so only send a secret to an endpoint you trust with it.

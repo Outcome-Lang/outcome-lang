@@ -199,6 +199,13 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
+  nbody : string option;
+      (* [body "{...{{field}}...}"]: the request's body, a template; each {{name}} is a
+         field or fixed field, JSON-encoded. Without it, POST bodies are the fields as
+         a JSON object *)
+  nblob : string option;
+      (* [body blob FIELD]: the body is the file (blobs port) whose id the str field
+         holds; the other fields go in the query string. Only on hosts with a blobs port *)
   nreply : (jfield list * pos) option;
       (* [reply json(text: str, n: int from usage.total, tags: list<str> from labels[])]:
          a 2xx reply's JSON body has these fields, which come in as NAME_data
@@ -212,7 +219,7 @@ and net_decl = {
 and jfield = { jname : string; jty : sty; jpath : jstep list; jparts : jstep list list option }
 
 (* one step of a path into a JSON body: an object's key, or an array's index *)
-and jstep = JSKey of string | JSIdx of int
+and jstep = JSKey of string | JSIdx of int | JSParse (* (json): the string found holds JSON; parse it *)
 
 (* a field the program fills in, or one the contract fixes *)
 and net_field = NFree of sty | NFixed of expr
@@ -266,5 +273,6 @@ let show_jpath (p : jstep list) =
          match st with
          | JSKey k when i = 0 -> k
          | JSKey k -> "." ^ k
-         | JSIdx n -> "[" ^ string_of_int n ^ "]")
+         | JSIdx n -> "[" ^ string_of_int n ^ "]"
+         | JSParse -> "(json)")
        p)

@@ -474,15 +474,42 @@ export class OLProgram {
       }
       let url = c.url, data;
       const plain = (v) => (typeof v === "bigint" ? v.toString() : v);
-      if (c.method === "GET" || c.method === "DELETE") {
+      const byName = Object.fromEntries(values);
+      const query = () => {
         const q = new URLSearchParams(values.map(([f, v]) => [f, typeof v === "boolean" ? JSON.stringify(v) : String(plain(v))])).toString();
         if (q) url += (url.includes("?") ? "&" : "?") + q;
+      };
+      if (c.blob) {
+        // the body is a file of the blobs port; the fields go in the query string
+        const obj = this.env.BLOBS ? await this.env.BLOBS.get(this.blobKey(String(byName[c.blob]))) : null;
+        if (!obj) throw new Error(`no file ${byName[c.blob]} for the body of ${name}`);
+        query();
+        data = obj.body;
+        headers["Content-Type"] = obj.httpMetadata?.contentType || "application/octet-stream";
+        headers["Content-Length"] = String(obj.size);
+      } else if (c.body !== null && c.body !== undefined) {
+        // a template of the fields: each {{name}} is its value, JSON-encoded
+        data = c.body.replace(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g, (_, f) => JSON.stringify(plain(byName[f])));
+        if (!Object.keys(headers).some((h) => h.toLowerCase() === "content-type")) headers["Content-Type"] = "application/json";
+      } else if (c.method === "GET" || c.method === "DELETE") {
+        query();
       } else {
         data = JSON.stringify(Object.fromEntries(values.map(([f, v]) => [f, plain(v)])));
         if (!Object.keys(headers).some((h) => h.toLowerCase() === "content-type")) headers["Content-Type"] = "application/json";
       }
+      // a host NAME.internal is the Worker's binding NAME (a Durable Object or
+      // Container namespace), one object per instance; anything else is the network
+      const host = new URL(url).hostname;
+      let send = (u, init) => fetch(u, init);
+      if (host.endsWith(".internal")) {
+        const binding = host.slice(0, -".internal".length).toUpperCase().replace(/-/g, "_");
+        const ns = this.env[binding];
+        if (!ns || typeof ns.idFromName !== "function") throw new Error(`no binding ${binding} for ${host} (wrangler.toml)`);
+        const stub = ns.get(ns.idFromName(this.name || "main"));
+        send = (u, init) => stub.fetch(u, init);
+      }
       // no redirects: a request (and its secret) only ever goes to the contract's URL
-      const res = await fetch(url, { method: c.method, headers, body: data, redirect: "manual" });
+      const res = await send(url, { method: c.method, headers, body: data, redirect: "manual" });
       status = res.status;
       body = (await res.text()).slice(0, MAX_BODY);
     } catch (e) {

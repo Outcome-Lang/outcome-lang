@@ -344,7 +344,7 @@ let make (a : Olart.server) =
     ^ String.concat ","
         (List.map
            (fun (n : Olart.net) ->
-             Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":[%s],\"fixed\":[%s],\"fields\":[%s]}" (jstr n.Olart.nname)
+             Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":[%s],\"fixed\":[%s],\"fields\":[%s],\"body\":%s,\"blob\":%s}" (jstr n.Olart.nname)
                (jstr n.Olart.nmethod) (jstr n.Olart.nurl)
                (String.concat ","
                   (List.map
@@ -353,7 +353,9 @@ let make (a : Olart.server) =
                          (String.concat "," (List.map (fun (sec, t) -> Printf.sprintf "[%s,%s]" (jstr (if sec then "secret" else "text")) (jstr t)) parts)))
                      n.Olart.nheaders))
                (String.concat "," (List.map (fun (f, v) -> Printf.sprintf "[%s,%s]" (jstr f) (value v)) n.Olart.nfixed))
-               (String.concat "," (List.map jstr n.Olart.nfields)))
+               (String.concat "," (List.map jstr n.Olart.nfields))
+               (if n.Olart.nbody = "" then "null" else jstr n.Olart.nbody)
+               (if n.Olart.nblob = "" then "null" else jstr n.Olart.nblob))
            a.Olart.snets)
     ^ "}"
   in

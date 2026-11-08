@@ -334,7 +334,8 @@ Definition json_get (fs : list (string * ty)) (s : string) : option (list value)
     element must read, or the field gives nothing. *)
 Inductive jstep : Type :=
 | JKey (k : string)
-| JIdx (i : nat).
+| JIdx (i : nat)
+| JParse. (* the value is a string holding JSON (a tool call's arguments): parse it and go on *)
 
 Definition jpath := list jstep.
 
@@ -353,6 +354,11 @@ Fixpoint jget (p : jpath) (j : json) : option json :=
   | JIdx i :: p' =>
       match j with
       | JArr l => match nth_error l i with Some j' => jget p' j' | None => None end
+      | _ => None
+      end
+  | JParse :: p' =>
+      match j with
+      | JStr s => match jparse s with Some j' => jget p' j' | None => None end
       | _ => None
       end
   end.
