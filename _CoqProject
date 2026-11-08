@@ -95,6 +95,9 @@ theories/GirWasmFoldL.v
 theories/GirWasmMap.v
 theories/GirWasmTab.v
 theories/GirWasmSimAll.v
+theories/GirWasmTick.v
+theories/GirWasmTickOut.v
+theories/GirWasmTickGen.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

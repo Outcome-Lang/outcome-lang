@@ -1348,6 +1348,59 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   (`map_code`) after agent A's footprint work (`rfoot`) or the
   fold-to-cells plus list-to-array fallback.
 
+### Tick and carried theorems: status
+Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
+- `theories/GirWasmTick.v` (closed under the global context):
+  - The boundary in: `getm m` is the host's byte reader on a module memory
+    (the codec's `get`; the runtime's `byte_get` of its byte view).
+    `enc_rels_rflat`: if the memory holds `encode_rels ins facts b`'s image
+    at `b` (`wc_agrees (getm m) b img`) below `lim`, the header's word pairs
+    are relation `i`'s (ptr, count) and each relation is
+    `rflat m lim (YV (YRaw tys)) [V32 p; V32 c] (raw_rel rows)`: the boxed
+    facts `GL (map (fun vs => GL (map GRaw vs)) rows)` that
+    `GirGen.ir_exec_ref` passes. Pieces: `enc_field_rmem`, `enc_cols_flds`,
+    `enc_rows_elems`, `encode_facts_rflat`; the layouts agree on flat
+    columns (`up_nat`, `ty_end_cols`, `msize_raw`: `msize (YRaw ts) =
+    row_size ts`).
+  - The boundary out: `decode_outs`: a header at `h` whose slot `j` holds an
+    output's (ptr, count) with rows laid out by `rmem` (`out_at`) decodes
+    with `WasmCodec.decode_rels` to the rows the boxed values stand for,
+    exactly when the codec accepts them (`wc_oks`: a relation of rows
+    without bytes has at most one row; else the decoder refuses, `None`).
+    Pieces: `rmem_ty_dec`, `flds_dec`, `elems_dec`, `out_at_dec`.
+  - `cells_len`: a list's cells are fewer than `2^32` (the addresses before
+    the chain's end are distinct, nonzero and below `lim < 2^32`): the
+    epilogue's i64 count is exact.
+  - The prologue: `in_globals_static`, `in_globals_wp`.
+  - The epilogue: `count_loop_wp`, `copy_loop_wp` (each row's bytes copied:
+    `Sh mc m' src dst rs` with `mc` the memory at that round, which agrees
+    with the main's memory below its top), `outv_wp` (an output already an
+    array), `outl_wp` (`out_code`: count, size check, `alloc`, copy, header
+    slot), `outs_code_wp`. Their invariant `oinv` states each finished
+    output for every memory that keeps its bytes (below the main's top, its
+    header slot, its rows), so later writes elsewhere keep it (a semantic
+    footprint for the copied rows only; no change to `rmem`). The row size
+    is bounded by a row actually laid out (`flds_ty_end`), so the wraps of
+    `rs * count` are exact.
+  - `compile_tick_sound` (any fragment `P` with `forall e db, P e = true ->
+    sime L db e`): for `compile_tick L nt p ins outs = Some M`, an arena at
+    `hp` with the module's data below it, the inputs' image at `b` below
+    `hp`, a normal return `invoke F M (entry_index M) [V32 b] g m = ONormal
+    s st` gives `run_prog p (map raw_rel facts) = Some v`, `tick_rows v =
+    Some rows`, `st = [V32 h]` and `decode_rels (getm (s_mem s)) outs
+    (Z.to_nat h) = if wc_oks outs rows then Some rows else None`.
+- `theories/GirWasmTickGen.v` (closed): `compile_tick_ir_exec` (the decode is
+  `GirGen.ir_exec p facts`), `compile_tick_tick` (composed with
+  `GirProof.gen_run_spec`: for `gen fuel pr = Some gc`, a sorted state, the
+  inputs encoded as `split_rels (gc_rels gc) (add_facts inputs state)`, a
+  normal return decoding to `rows` gives `tick fuel pr state inputs = Some
+  (run_of gc rows)`), and `compile_tick_tick_okA` (the fragment `okA`, any
+  `lib_ok` library). Programs outside `okA` today: `PBin OConcat`, and the
+  primitives outside `prim_ok` (table reads through `view_args`,
+  `ODiv`/`OMod`, `PArith`'s checked templates, `PRowEnc`/`PRowDec`); agent
+  A's cases enlarge `okA` with no change here.
+- Carried state (`GirWasmCarried.v`): not started; see the handoff below.
+
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
 bools and strings 4-aligned, unit takes no space, and records are padded to 8.
