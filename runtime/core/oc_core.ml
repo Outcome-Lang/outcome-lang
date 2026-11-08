@@ -40675,6 +40675,14 @@ let cstep0 l0 db0 p ins2 sts outs c00 =
         | None -> None)
   else None
 
+(** val tab_type_ok : (gty * ty list) -> bool **)
+
+let tab_type_ok x =
+  match fst x with
+  | YA t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
+  | YRef t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
+  | _ -> false
+
 (** val cload :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> cst0 ->
     (func * cst0) option **)
@@ -40695,7 +40703,8 @@ let cload l0 db0 p sts c00 =
         let (rt, cm) = p4 in
         (match rt with
          | YT ts ->
-           if (=) (length ts) (length sts)
+           if (&&) ((=) (length ts) (length sts))
+                (forallb tab_type_ok (combine ts sts))
            then let (kr, c3) = fresh_vt I32 c2 in
                 let (kf, c4) = fresh_vt I32 c3 in
                 (match tabs_out kr kf 0 ts (offsets Big_int_Z.zero_big_int ts) with

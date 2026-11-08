@@ -26,15 +26,14 @@ and can be deleted or reused.
   outputs. Soundness only (a trap is a fallback to the proved interpreter).
 - Carried state, partial: `GirWasmCarried*.v`: `cinv` (tables at their
   headers below global 1), `cinv_reset`/`cinv_write`, `compile_carried_inv`,
-  `dump_sound`; `load_sound` is DRAFTED in a comment at the end of
-  GirWasmCarriedLoad.v with every supporting lemma proved (cload_inv,
-  tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
-  hypothesis `load_types` (add the check to cload or prove it of genh's load
-  program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
+  `dump_sound`; round 2 proves `GirWasmCarriedLoad.load_sound` and
+  `GirWasmCarriedGen.load_genh_sound`. `cload` now checks each result's
+  row type against its state schema, discharging the old `load_types`
+  hypothesis. NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
   keep_tab/counts_pro; the union frame and strengthened output invariant
   are now in `GirWasmFootUnion.v`/`GirWasmFootOut.v`, still to be integrated;
-  also needs `lib_okF` and a named PInsRows frame hypothesis) and the
-  composition into GirServer's gst form.
+  also needs `lib_okF`, a stronger carried layout invariant, and a named
+  PInsRows frame hypothesis) and the composition into GirServer's gst form.
 - Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
   simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
   (`GirWasmFootSim/Cons/Match.v`), all loops and scalar maps
@@ -102,8 +101,9 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    status"); add the row primitives' extra conclusion (result strings at or
    above b, or the arguments' own bytes) to mergev_inst/sortrows_inst/
    sortpairs_inst and prove `lib_okF proved_lib` (F2 handoff); then
-   `load_sound` and `step_sound` (carried handoff in "Tick and carried
-   theorems: status"), then compose into GirServer's gst form; PInsRows
+   `step_sound` (`load_sound` and its genh composition are now proved;
+   carried handoff in "Tick and carried theorems: status"), then compose
+   into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
    hypothesis.
 2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
@@ -2102,7 +2102,60 @@ Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commi
   minutes): keep the `NoDup` folded and prove disequalities with `dk`
   (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
   (and `le_bytes_length`): qualify after importing both.
-- Carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
+- Carried state, round 2 (`codex-wasm-carried`, worktree
+  `outcome-lang-codex-carried`; supersedes the load draft below):
+  - **Item 1 proved:** `GirWasmCarriedLoad.load_sound` is now checked. Its
+    statement takes `forall e db, P e = true -> sime_f L db e`, the load
+    and dump fragment checks, successful compilation, the encoded input
+    image above `heap_base`, and a normal invocation of the load export.
+    It gives `run_prog load (map raw_rel facts) = Some (GT tabs)`, return
+    `[V32 0]`, the table count, and `cinv` for `map rows_of tabs`.
+    `Print Assumptions load_sound`: **Closed under the global context**.
+  - Proof-forced minimal compiler change: `GirWasm.tab_type_ok` and an
+    additional `forallb` check in `cload` require each field to be
+    `YA (YT (map ty_gty tys))` or `YRef` of that row type. `cload_inv`
+    returns the corresponding `Forall2`, proved by `tab_type_ok_spec`;
+    `load_types_nth` extracts individual fields. The unproved universal
+    `load_types` hypothesis is removed. All these lemmas are closed.
+  - `GirWasmCarriedGen.load_genh_sound` composes with
+    `GirInPlace.genh_load_spec`: for a sorted source state supported on
+    `states_of`, normal Wasm load gives `genc_load gc state = Some
+    (map GA rows)`, `crep pr (map GA rows) state`, and `cinv M sts rows`.
+    `crep_rows_of` proves `map GA (map rows_of tabs) = tabs` from `crep`.
+    Both print **Closed under the global context**.
+    After merging F1 through `7de6a62`, `load_genh_sound_okA` instantiates
+    the expression hypothesis by name with `GirWasmFootAll.sime_f_all`,
+    under `lib_ok alloc L` and `lib_okF alloc L`; it also prints closed.
+    The post-merge whole tree passed, and both extracted OCaml file hashes
+    match the versions that passed the runtime suite.
+  - Draft repairs: the globals tail after setting global 1 must be the
+    original tail after global 1 (do not retain its old value); qualify
+    `GirWasmFoot.outs` under the output-schema binder; simplify the
+    local-slice equation as well as its goal; `Forall2_nth_iff` in
+    GirProof is only an introduction lemma despite its name; supply the
+    positive byte count explicitly to `outs_side`; unfold `with_globals`
+    before rewriting memory pages; rewrite the static-data equality only
+    on its RHS, not inside its own length.
+  - Build detail: this Rocq makefile uses `ROCQ`, not `COQC`. Use
+    `bash <lock> bash build.sh -j4 'ROCQ=timeout 1200 rocq' <target>`
+    for timed target checks; a `COQC=...` override does not add a timeout.
+    The whole tree passed after an isolated retry of `CostAgg.v` (its
+    existing 120-second `nia` timeout fired under load; no source change
+    was needed). Extraction changes only the new load check in
+    `runtime/core/oc_core.ml` and its generated interface. The current
+    runtime image needs `opam install --switch=5.3.0+flambda -y digestif`
+    in the same disposable container as the build/tests; installing in
+    opam's default switch does not make it available to the runtime.
+    `dune build -j4` and the complete `OL_GEN=check dune test -j4` passed
+    (exit 0), including all `wasm_carried` cases (small/no gap, reclaim,
+    constructed strings, deletions) and `gen_server`'s Wasm in-place,
+    ownership reload, rollback, and failed-after-insertion cases.
+  - Items 2/3 remain open. In particular, `cinv` permits table rows to
+    overlap the headers; the low-water prologue can then corrupt a row
+    before any `PInsRows` call. The step needs a stronger layout invariant
+    in addition to the insertion frame. The current load proof's `fsY`
+    information is a starting point, but is discarded by `cinv`.
+- Earlier carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
   stopped at the 2026-11-08 wrap-up). All files below are closed (no
   Admitted/Axiom) unless said otherwise:
   - `theories/GirWasmCarried.v` (merged to wasm-backend as 63cf334):
@@ -2296,6 +2349,8 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     - `load(inputs) -> i32`: from the state relations' facts (a header like
       `tick`'s), builds the tables and writes their headers. It keeps
       everything it allocated (global 1 := global 0) and returns 0.
+      The compiler checks each result field is an array or reference with
+      the corresponding state relation's row type (`tab_type_ok`).
     - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
       returns the header of the row results: outputs, then each state
       relation's added rows, then its removed rows. The carried tables are

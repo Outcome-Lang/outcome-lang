@@ -1666,6 +1666,13 @@ Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : optio
     end
   else None.
 
+(** The carried header must describe rows of the declared state schema. *)
+Definition tab_type_ok (x : gty * list ty) : bool :=
+  match fst x with
+  | YA t | YRef t => gty_eqb t (YT (map ty_gty (snd x)))
+  | _ => false
+  end.
+
 (** [load]: the state relations' facts in; the tables (arrays) into their
     headers; everything allocated is kept (global 1 := global 0). *)
 Definition cload (p : gprog) (sts : list (list ty)) (c00 : cst) : option (func * cst) :=
@@ -1674,7 +1681,7 @@ Definition cload (p : gprog) (sts : list (list ty)) (c00 : cst) : option (func *
   do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
   match rt with
   | YT ts =>
-      if Nat.eqb (length ts) (length sts) then
+      if Nat.eqb (length ts) (length sts) && forallb tab_type_ok (combine ts sts) then
         let (kr, c3) := fresh_vt I32 c2 in
         let (kf, c4) := fresh_vt I32 c3 in
         do 'te <- tabs_out kr kf 0 ts (offsets 0 ts);
