@@ -50,7 +50,7 @@
 
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String.
-From OC Require Import Types Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
+From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer.
 
 Extraction Language OCaml.
 
@@ -200,6 +200,14 @@ Extract Constant char_count =>
    sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
+(* SHA-256, HMAC-SHA256 and PBKDF2-HMAC-SHA256 ([Crypto.v]) as the Int32
+   OCaml of runtime/crypto/olcrypto.ml, which runs the same natively and in
+   ol.js. The definitions, extracted as they are ([*_ref]), are what
+   [runtime/test/crypto_agrees.ml] checks the realization against, with the
+   published test vectors. *)
+Extract Constant sha256_hex => "Olcrypto.sha256_hex".
+Extract Constant hmac_hex => "Olcrypto.hmac_hex".
+Extract Constant pbkdf2_hex => "(fun p s c -> Olcrypto.pbkdf2_hex p s (Big_int_Z.int_of_big_int c))".
 (* The costed expression evaluator ([Cost.eval_b], for tests): its budget's
    plumbing inlined, so that it runs as direct matches with no closure per
    step. *)
@@ -252,6 +260,7 @@ Extraction "runtime/core/oc_core.ml"
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
+  sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
   rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
@@ -265,7 +274,7 @@ Extraction "runtime/core/oc_core.ml"
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
-  json_get jparse json_enc
+  json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows

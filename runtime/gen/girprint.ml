@@ -113,6 +113,7 @@ let unop (o : C.unop) a =
   | C.OCharLen -> "Oc_core.char_count " ^ a
   | C.OFromByte -> "Rt.from_byte " ^ a
   | C.ORev -> "List.rev " ^ a
+  | C.OSha256 -> "Oc_core.sha256_hex " ^ a
 
 let binop (o : C.binop) a b =
   let f name = Printf.sprintf "%s %s %s" name a b in
@@ -125,6 +126,7 @@ let binop (o : C.binop) a b =
   | C.OConcat -> Printf.sprintf "%s ^ %s" a b
   | C.OPrefix -> f "Rt.prefix" | C.OSlice -> f "Rt.slice" | C.OByte -> f "Rt.byte" | C.OFind -> f "Rt.find"
   | C.OSplit -> f "Rt.split" | C.ORepeat -> f "Rt.repeat" | C.OSliceChars -> f "Rt.slice_chars"
+  | C.OHmac -> f "Oc_core.hmac_hex" | C.OPwHash -> f "Oc_core.password_hash_hex"
 
 (* [Gir.PArith]'s template ([GirGen.as_arith]: [CVar] and integer [CBin]
    only), as native code over the arguments' names, and as a value *)

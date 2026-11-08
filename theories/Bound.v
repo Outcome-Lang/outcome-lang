@@ -942,14 +942,14 @@ Qed.
 
 (** The operations with a bound: not yet the byte-string ones and [rev]
     (a rule that uses one has no bound, which a sandbox refuses). *)
-Definition uok (o : unop) : bool := match o with OFromByte | ORev => false | _ => true end.
+Definition uok (o : unop) : bool := match o with OFromByte | ORev | OSha256 => false | _ => true end.
 Definition bok (o : binop) : bool :=
-  match o with OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => false | _ => true end.
+  match o with OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => false | _ => true end.
 
 (** The size and the cost of a unary operation, from its operand's size. *)
 Definition usize (o : unop) (s : bexp) : bexp :=
   match o with
-  | OFromByte | ORev => BC 0
+  | OFromByte | ORev | OSha256 => BC 0
   | ONot => BC 1
   | ONeg | OJoin | OLower | OUpper => s
   | OStrLen | OCharLen | OParseInt => BAdd s (BC 1)
@@ -960,7 +960,7 @@ Definition usize (o : unop) (s : bexp) : bexp :=
 
 Definition ucost (o : unop) (s : bexp) : bexp :=
   match o with
-  | OFromByte | ORev => BC 0
+  | OFromByte | ORev | OSha256 => BC 0
   | ONot | OStrLen => BC 0
   | ONeg | OJoin | OCharLen => s
   | OShow => BAdd (BC k_show1) (BMul (BC k_show) (BMul s s))
@@ -973,7 +973,7 @@ Definition bsize (o : binop) (s1 s2 : bexp) : bexp :=
   match o with
   | OAdd | OSub | OMul | ODiv | OMod | OConcat => BAdd s1 s2
   | OLt | OLe | OEq | OAnd | OOr | OPrefix => BC 1
-  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => BC 0
+  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => BC 0
   end.
 
 Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
@@ -982,7 +982,7 @@ Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
   | OMul | ODiv | OMod => BAdd (BMul s1 s2) (BAdd s1 s2)
   | OEq | OPrefix => s1
   | OAnd | OOr => BC 0
-  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars => BC 0
+  | OSlice | OByte | OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => BC 0
   end.
 
 Lemma show_cost_le : forall w, show_cost w <= k_show1 + k_show * (w * w).
@@ -998,7 +998,7 @@ Lemma unop_le : forall o v s sg, uok o = true -> vsize v <= beval sg s ->
   (forall r, eval_unop o v = Some r -> vsize r <= beval sg (usize o s)).
 Proof.
   intros o v s sg Hu Hv. destruct o.
-  12, 13: discriminate Hu.
+  11, 13, 14: discriminate Hu.
   6: { (* join *)
     pose proof (strs_of_b_le v) as Hk. unfold unop_b, eval_unop. cbv beta iota.
     split.
@@ -1037,7 +1037,7 @@ Lemma binop_le : forall o x y s1 s2 sg, bok o = true -> vsize x <= beval sg s1 -
   (forall r, eval_binop o x y = Some r -> vsize r <= beval sg (bsize o s1 s2)).
 Proof.
   intros o x y s1 s2 sg Hb Hx Hy. destruct o.
-  13, 14, 15, 16, 17, 18: discriminate Hb.
+  13, 14, 15, 16, 17, 18, 19, 20: discriminate Hb.
   8: { (* equality *)
     unfold binop_b, eval_binop. cbv beta iota. split.
     - eapply le_weaken; [eapply rbind_some_le; [exact (veq_b_le x y) | bstep] | cbn [vsize beval ucost usize bcost bsize]; lia].

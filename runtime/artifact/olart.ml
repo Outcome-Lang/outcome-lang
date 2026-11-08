@@ -92,7 +92,11 @@ let of_string (src : string) : sx =
         S s
     | _ ->
         let start = !i in
-        while !i < n && not (String.contains " \n()" src.[!i]) do incr i done;
+        (* not String.contains: it raises Not_found inside for every other
+           character, and exceptions are slow in JavaScript (ol.js,
+           olserve.js), very slow with a debugger attached *)
+        let delim = function ' ' | '\n' | '(' | ')' -> true | _ -> false in
+        while !i < n && not (delim src.[!i]) do incr i done;
         A (String.sub src start (!i - start))
   in
   let x = item () in
@@ -150,12 +154,14 @@ let rec sx_value = function
 
 let unops = [ (C.ONot, "not"); (C.ONeg, "neg"); (C.OStrLen, "len"); (C.OShow, "show"); (C.OEscape, "escape");
               (C.OJoin, "join"); (C.OParseInt, "int"); (C.OChars, "chars"); (C.OLower, "lower"); (C.OUpper, "upper");
-              (C.OCharLen, "length"); (C.OFromByte, "from_byte"); (C.ORev, "rev") ]
+              (C.OCharLen, "length"); (C.OFromByte, "from_byte"); (C.ORev, "rev");
+              (C.OSha256, "sha256") ]
 
 let binops = [ (C.OAdd, "+"); (C.OSub, "-"); (C.OMul, "*"); (C.ODiv, "/"); (C.OMod, "%"); (C.OLt, "<");
                (C.OLe, "<="); (C.OEq, "=="); (C.OAnd, "&&"); (C.OOr, "||"); (C.OConcat, "++");
                (C.OPrefix, "prefix"); (C.OSlice, "slice"); (C.OByte, "byte"); (C.OFind, "find");
-               (C.OSplit, "split"); (C.ORepeat, "repeat"); (C.OSliceChars, "slice_chars") ]
+               (C.OSplit, "split"); (C.ORepeat, "repeat"); (C.OSliceChars, "slice_chars");
+               (C.OHmac, "hmac"); (C.OPwHash, "pwhash") ]
 
 let rassoc x l = match List.find_opt (fun (_, y) -> y = x) l with Some (o, _) -> o | None -> bad "an operator"
 let name s = S s
@@ -343,3 +349,133 @@ let decode_app (src : string) : app =
             keys;
         client = sx_client client }
   | _ -> raise (Bad "not a compiled desktop app (ol-desktop-1)")
+
+(* ---------- a compiled server program ----------
+
+   What a host other than [ol run] needs to serve a program that `ol` has
+   compiled and proved: the program, its initial facts, the platform's
+   schema of its inputs (client and port messages, and the ports'
+   contracts), its shared relations, the outcomes still checked on every
+   tick, what a stored state must meet, and its [to net] contracts. A
+   Cloudflare Worker serves programs this way (runtime/cloudflare). *)
+
+type net = {
+  nname : string;
+  nmethod : string;
+  nurl : string;
+  nheaders : (string * (bool * string) list) list; (* header: parts, (true, NAME) a secret *)
+  nfixed : (string * C.value) list;
+  nfields : string list;
+}
+
+type server = {
+  sprog : C.prog;
+  sinit : C.db;
+  smsgs_in : (string * C.ty list) list;
+  smsgs_out : (string * C.ty list) list;
+  sexts : (string * C.ty list) list;
+  scontracts : C.props;
+  sshares : (string * C.ty list) list;
+  sscopes : (string * (string * int)) list;
+  skeys : (string * int list) list; (* keys checked on every tick *)
+  sanswers : (string * int * (string * int) list) list; (* answers checked on every tick *)
+  sstate_keys : (string * int list) list; (* a stored state must meet them *)
+  sprops : C.props; (* and these *)
+  snets : net list;
+  sreport : string list;
+  sjsons : (string * (string * (C.jpath * C.jshape) list)) list; (* replies with JSON data: reply, data relation, fields by path and shape *)
+  scaps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
+  sports_out : (string * string) list; (* output relation, its port *)
+  sports_in : (string * string) list; (* input relation, its port *)
+}
+
+let jpath_sx (p : C.jpath) = L (List.map (function C.JKey k -> L [ A "k"; S k ] | C.JIdx i -> L [ A "i"; A (string_of_int i) ]) p)
+let sx_jpath = function
+  | L l -> List.map (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | _ -> bad "a path step") l
+  | _ -> bad "a path"
+let jshape_sx = function
+  | C.JScalar t -> L [ A "s"; ty_sx t ]
+  | C.JList parts -> L [ A "l"; L (List.map (fun (p, t) -> L [ jpath_sx p; ty_sx t ]) parts) ]
+let sx_jshape = function
+  | L [ A "s"; t ] -> C.JScalar (sx_ty t)
+  | L [ A "l"; L parts ] -> C.JList (List.map (function L [ p; t ] -> (sx_jpath p, sx_ty t) | _ -> bad "a part") parts)
+  | _ -> bad "a field shape"
+let props_sx (ps : C.props) = L (List.map prop_sx ps)
+let sx_props = function L l -> List.map sx_prop l | _ -> bad "properties"
+
+let int_sx n = A (string_of_int n)
+let sx_int = function A n -> int_of_string n | _ -> bad "a number"
+let keys_sx l = L (List.map (fun (r, ks) -> L [ name r; L (List.map int_sx ks) ]) l)
+let sx_keys = function L l -> List.map (function L [ r; L ks ] -> (sx_name r, List.map sx_int ks) | _ -> bad "a key") l | _ -> bad "keys"
+
+let net_sx (n : net) =
+  L [ S n.nname; S n.nmethod; S n.nurl;
+      L (List.map (fun (h, parts) -> L [ S h; L (List.map (fun (sec, t) -> L [ A (if sec then "secret" else "text"); S t ]) parts) ]) n.nheaders);
+      L (List.map (fun (f, v) -> L [ S f; value_sx v ]) n.nfixed);
+      L (List.map (fun f -> S f) n.nfields) ]
+
+let sx_net = function
+  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields ] ->
+      { nname; nmethod; nurl;
+        nheaders =
+          List.map
+            (function
+              | L [ S h; L parts ] -> (h, List.map (function L [ A k; S t ] -> (k = "secret", t) | _ -> bad "a header part") parts)
+              | _ -> bad "a header")
+            hs;
+        nfixed = List.map (function L [ S f; v ] -> (f, sx_value v) | _ -> bad "a fixed field") fixed;
+        nfields = List.map (function S f -> f | _ -> bad "a field") fields }
+  | _ -> bad "a net contract"
+
+let encode_server (a : server) : string =
+  to_string
+    (L [ A "ol-server-2";
+         L (List.map decl_sx a.sprog.C.decls);
+         L (List.map (fun s -> L (List.map rule_sx s)) a.sprog.C.strata);
+         L (List.map rule_sx a.sprog.C.next_rules);
+         L (List.map fact_sx a.sinit);
+         rels_sx a.smsgs_in; rels_sx a.smsgs_out; rels_sx a.sexts; props_sx a.scontracts;
+         rels_sx a.sshares;
+         L (List.map (fun (r, (v, i)) -> L [ name r; name v; int_sx i ]) a.sscopes);
+         keys_sx a.skeys;
+         L (List.map (fun (s, k, ts) -> L [ name s; int_sx k; L (List.map (fun (t, kt) -> L [ name t; int_sx kt ]) ts) ]) a.sanswers);
+         keys_sx a.sstate_keys; props_sx a.sprops;
+         L (List.map net_sx a.snets);
+         L (List.map (fun s -> S s) a.sreport);
+         L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (p, sh) -> L [ jpath_sx p; jshape_sx sh ]) fs) ]) a.sjsons);
+         L (List.map (fun (r, n) -> L [ name r; int_sx n ]) a.scaps);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_out);
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in) ])
+
+let decode_server (src : string) : server =
+  match of_string src with
+  | L [ A "ol-server-2"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
+        keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in ] ->
+      { sprog =
+          { C.decls = List.map sx_decl decls;
+            C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
+            C.next_rules = List.map sx_rule next };
+        sinit = List.map sx_fact init;
+        smsgs_in = sx_rels msgs_in; smsgs_out = sx_rels msgs_out; sexts = sx_rels exts; scontracts = sx_props contracts;
+        sshares = sx_rels shares;
+        sscopes = List.map (function L [ r; v; i ] -> (sx_name r, (sx_name v, sx_int i)) | _ -> bad "a scope") scopes;
+        skeys = sx_keys keys;
+        sanswers =
+          List.map
+            (function
+              | L [ s; k; L ts ] -> (sx_name s, sx_int k, List.map (function L [ t; kt ] -> (sx_name t, sx_int kt) | _ -> bad "a target") ts)
+              | _ -> bad "an answers")
+            answers;
+        sstate_keys = sx_keys state_keys; sprops = sx_props props;
+        snets = List.map sx_net nets;
+        sreport = List.map (function S s -> s | _ -> bad "a report line") report;
+        sjsons =
+          List.map
+            (function
+              | L [ r; d; L fs ] -> (sx_name r, (sx_name d, List.map (function L [ p; sh ] -> (sx_jpath p, sx_jshape sh) | _ -> bad "a field") fs))
+              | _ -> bad "a JSON reply")
+            jsons;
+        scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;
+        sports_out = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_out;
+        sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in }
+  | _ -> raise (Bad "not a compiled server program (ol-server-2)")

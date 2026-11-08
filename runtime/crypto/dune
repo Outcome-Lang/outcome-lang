@@ -1,0 +1,3 @@
+(library
+ (name olcrypto)
+ (libraries digestif))

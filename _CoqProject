@@ -5,6 +5,7 @@
 theories/Types.v
 theories/Delegation.v
 theories/Order.v
+theories/Crypto.v
 theories/Expr.v
 theories/Cost.v
 theories/Bound.v

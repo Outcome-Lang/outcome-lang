@@ -86,7 +86,7 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
-  jsons : (string * (string * (string * C.ty) list)) list;
+  jsons : (string * (string * (C.jpath * C.jshape) list)) list;
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
@@ -712,6 +712,15 @@ and elab_call c env p f args =
   | "chars" -> arity 1; (C.EUn (C.OChars, arg 0 TyStr), TyList TyStr)
   | "lower" -> arity 1; (C.EUn (C.OLower, arg 0 TyStr), TyStr)
   | "upper" -> arity 1; (C.EUn (C.OUpper, arg 0 TyStr), TyStr)
+  | "sha256" -> arity 1; (C.EUn (C.OSha256, arg 0 TyStr), TyStr)
+  | "hmac_sha256" ->
+      arity 2;
+      let key = arg 0 TyStr in
+      (C.EBin (C.OHmac, key, arg 1 TyStr), TyStr)
+  | "password_hash" ->
+      arity 2;
+      let pw = arg 0 TyStr in
+      (C.EBin (C.OPwHash, pw, arg 1 TyStr), TyStr)
   | "length" -> arity 1; (C.EUn (C.OCharLen, arg 0 TyStr), TyInt)
   | "%parse_int" -> arity 1; (C.EUn (C.OParseInt, arg 0 TyStr), TyInt)
   | ("safe_div" | "safe_mod") as f ->
@@ -1443,7 +1452,7 @@ let atom_name c (r : C.rule) : C.atom -> string =
 let binop_str = function
   | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
   | C.OLt -> "<" | C.OLe -> "<=" | C.OEq -> "==" | C.OAnd -> "&&" | C.OOr -> "||"
-  | C.OConcat -> "++" | C.OPrefix -> "starts_with"
+  | C.OConcat -> "++" | C.OPrefix -> "starts_with" | C.OHmac -> "hmac_sha256" | C.OPwHash -> "password_hash"
   | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
   | C.OSliceChars -> "slice_chars"
 
@@ -1462,6 +1471,8 @@ let rec show_tm name (t : C.tm) : string =
   | C.TUn (C.OChars, a) -> call "chars" a
   | C.TUn (C.OLower, a) -> call "lower" a
   | C.TUn (C.OUpper, a) -> call "upper" a
+  | C.TUn (C.OSha256, a) -> call "sha256" a
+  | C.TBin ((C.OHmac | C.OPwHash) as o, a, b) -> binop_str o ^ "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
   | C.TUn (C.OCharLen, a) -> call "length" a
   | C.TUn (C.OFromByte, a) -> call "from_byte" a
   | C.TUn (C.ORev, a) -> call "rev" a
@@ -1945,6 +1956,7 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EUn (C.OChars, a) -> "chars(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OLower, a) -> "lower(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OUpper, a) -> "upper(" ^ pp_expr env a ^ ")"
+  | C.EUn (C.OSha256, a) -> "sha256(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OCharLen, a) -> "length(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OEscape, a) -> "escape(" ^ pp_expr env a ^ ")"
   | C.EUn (C.OJoin, a) -> "join(" ^ pp_expr env a ^ ")"
@@ -1956,6 +1968,8 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
   | C.EBin (C.OAnd, a, b) -> pp_and env a ^ " && " ^ pp_and env b
   | C.EBin (C.OOr, a, b) -> p a ^ " || " ^ p b
   | C.EBin (C.OPrefix, a, b) -> "starts_with(" ^ pp_expr env b ^ ", " ^ pp_expr env a ^ ")"
+  | C.EBin (C.OHmac, a, b) -> "hmac_sha256(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
+  | C.EBin (C.OPwHash, a, b) -> "password_hash(" ^ pp_expr env a ^ ", " ^ pp_expr env b ^ ")"
   | C.EBin (o, a, b) ->
       let op = match o with
         | C.OAdd -> "+" | C.OSub -> "-" | C.OMul -> "*" | C.ODiv -> "/" | C.OMod -> "%"
@@ -3707,7 +3721,18 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
        | None -> ""
        | Some (fs, _) ->
            Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
-             (String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs)) s)
+             (String.concat ", "
+                (List.map
+                   (fun jf ->
+                     jf.jname ^ ": " ^ show_sty jf.jty
+                     ^
+                     match jf.jparts with
+                     | None -> if jf.jpath = [ JSKey jf.jname ] then "" else " from " ^ show_jpath jf.jpath
+                     | Some ps ->
+                         " from " ^ show_jpath jf.jpath ^ "[]"
+                         ^ (match ps with [ [] ] -> "" | _ -> " (" ^ String.concat ", " (List.map show_jpath ps) ^ ")"))
+                   fs))
+             s)
   in
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
    report)
@@ -5270,7 +5295,7 @@ let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
           let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
           add nd.nname ("rid" :: free);
           add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
-          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map fst fs)) nd.nreply
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun jf -> jf.jname) fs)) nd.nreply
       | DRoute (_, segs, form, n, _) ->
           add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
       | _ -> ())
@@ -5469,18 +5494,36 @@ let compile ?(file = "") (src : string) : program =
             @ (match n.nreply with
             | None -> []
             | Some (fs, rp) ->
+                let names = List.map (fun jf -> jf.jname) fs in
+                let scalar = function TyInt | TyStr | TyBool -> true | _ -> false in
+                (* the parts of an element type: along the right spine of its
+                   tuple, as (a, b, c) is (a, (b, c)) (Json.tuple_ty) *)
+                let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
                 List.iter
-                  (fun (f, t) ->
+                  (fun jf ->
+                    let f = jf.jname and t = jf.jty in
                     if f = "rid" || List.mem_assoc f free then
                       error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
-                    match t with
-                    | TyInt | TyStr | TyBool -> ()
-                    | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
+                    match (t, jf.jparts) with
+                    | (TyInt | TyStr | TyBool), None -> ()
+                    | (TyInt | TyStr | TyBool), Some _ ->
+                        error rp "%s is a %s, not a list: it is read at a path, not from an array ([])" f (show_sty t)
+                    | TyList _, None ->
+                        error rp "%s is a list: say which array it is read from, %s: %s from PATH[] (or PATH[] (key, key) for each element's parts)" f f (show_sty t)
+                    | TyList el, Some ps ->
+                        let parts = spine el in
+                        if not (List.for_all scalar parts) then
+                          error rp "a list field's elements are int, str, bool or tuples of them; %s is a %s" f (show_sty t);
+                        if List.length ps <> List.length parts then
+                          error rp "%s's elements are %s, %d part%s, but %d path%s into each element %s given" f (show_sty el)
+                            (List.length parts) (if List.length parts = 1 then "" else "s")
+                            (List.length ps) (if List.length ps = 1 then "" else "s") (if List.length ps = 1 then "is" else "are")
+                    | _ -> error rp "a reply's JSON fields are int, str, bool or lists of them; %s is a %s" f (show_sty t))
                   fs;
                 List.iteri
-                  (fun i (f, _) -> if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error rp "the reply names %s twice" f)
-                  fs;
-                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ fs; rpos = rp }) ])
+                  (fun i f -> if List.mem f (List.filteri (fun j _ -> j < i) names) then error rp "the reply names %s twice" f)
+                  names;
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun jf -> (jf.jname, jf.jty)) fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -5691,7 +5734,21 @@ let compile ?(file = "") (src : string) : program =
     List.filter_map
       (fun n ->
         match n.nreply with
-        | Some (fs, _) -> Some (n.nname ^ "_reply", (n.nname ^ "_data", List.map (fun (f, t) -> (f, core_ty t)) fs))
+        | Some (fs, _) ->
+            let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i) p in
+            let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
+            Some
+              ( n.nname ^ "_reply",
+                ( n.nname ^ "_data",
+                  List.map
+                    (fun jf ->
+                      ( core_path jf.jpath,
+                        match jf.jparts with
+                        | None -> C.JScalar (core_ty jf.jty)
+                        | Some ps ->
+                            let el = match jf.jty with TyList t -> t | t -> t in
+                            C.JList (List.map2 (fun p t -> (core_path p, core_ty t)) ps (spine el)) ))
+                    fs ) )
         | None -> None)
       net_decls
   in

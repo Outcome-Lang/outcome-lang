@@ -1844,6 +1844,31 @@ let client_artifact (c : Elab.program) : Olart.t =
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
     msgs_out = c.Elab.msgs_out; report; keys = c.Elab.keys; answers = c.Elab.answers }
 
+(* A server program as another host gets it (Olart.server): compiled and
+   proved here, once; the host only runs it (runtime/cloudflare). *)
+let server_artifact (p : Elab.program) : Olart.server =
+  let report =
+    [ Printf.sprintf "%d relations, %d rules; verified checker accepted" (List.length p.Elab.rels) p.Elab.nrules ]
+    @ List.map
+        (fun ((d : Ast.prop_decl), n) -> Printf.sprintf "proved: %s (%d rule%s)" d.ptext n (if n = 1 then "" else "s"))
+        p.Elab.prop_report
+    @ List.filter (fun l -> String.length l > 7 && String.sub l 0 7 = "proved:") p.Elab.keys_report
+  in
+  { Olart.sprog = p.Elab.prog; sinit = p.Elab.init; smsgs_in = p.Elab.msgs_in; smsgs_out = p.Elab.msgs_out;
+    sexts = p.Elab.exts; scontracts = p.Elab.contracts; sshares = p.Elab.shares; sscopes = p.Elab.scopes;
+    skeys = p.Elab.keys; sanswers = p.Elab.answers; sstate_keys = p.Elab.state_keys; sprops = p.Elab.props;
+    snets =
+      List.map
+        (fun (n : Elab.net_info) ->
+          { Olart.nname = n.Elab.net_name; nmethod = n.Elab.net_method; nurl = n.Elab.net_url;
+            nheaders =
+              List.map
+                (fun (h, parts) -> (h, List.map (function Ast.NLit t -> (false, t) | Ast.NSecret k -> (true, k)) parts))
+                n.Elab.net_headers;
+            nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields })
+        p.Elab.nets;
+    sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in }
+
 (* ---------- ports ----------
 
    A port is a handler process the platform runs ([extern media = "cmd".]).
@@ -1914,6 +1939,16 @@ let net_command (p : Elab.program) =
   "python3 " ^ Filename.quote (Filename.concat dir "olnet.py") ^ " " ^ Filename.quote ("{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}") ^ grants
 
 let start_ports (p : Elab.program) ~dir =
+  (* the platform's other ports ("%blobs", "%access") are provided by the
+     Cloudflare host (runtime/cloudflare); ol run has none of them yet *)
+  List.iter
+    (fun (name, cmd) ->
+      if cmd <> "%net" && String.length cmd > 0 && cmd.[0] = '%' then begin
+        Printf.eprintf "port %s: %s is a port of the Cloudflare host (ol build cloudflare); ol run does not provide it
+" name cmd;
+        exit 1
+      end)
+    p.Elab.externs;
   ports :=
     List.map
       (fun (name, cmd) ->

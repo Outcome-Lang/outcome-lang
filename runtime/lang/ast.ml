@@ -199,11 +199,20 @@ and net_decl = {
   nheaders : (string * net_part list) list;
   nfrom : (string * (net_src * pos) list * pos) list; (* a field, and what it may depend on *)
   nwhen : (net_src * pos) list option; (* what may decide whether a request is sent *)
-  nreply : ((string * sty) list * pos) option;
-      (* [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields,
-         which come in as NAME_data (theories/Json.v) *)
+  nreply : (jfield list * pos) option;
+      (* [reply json(text: str, n: int from usage.total, tags: list<str> from labels[])]:
+         a 2xx reply's JSON body has these fields, which come in as NAME_data
+         (theories/Json.v) *)
   npos : pos;
 }
+
+(* a field of a reply's JSON body: read at a path (a plain field [f] at [f]);
+   a list field reads an array there, each element by [jparts], paths into the
+   element ([[ [] ]]: the element itself), one per part of the element type *)
+and jfield = { jname : string; jty : sty; jpath : jstep list; jparts : jstep list list option }
+
+(* one step of a path into a JSON body: an object's key, or an array's index *)
+and jstep = JSKey of string | JSIdx of int
 
 (* a field the program fills in, or one the contract fixes *)
 and net_field = NFree of sty | NFixed of expr
@@ -248,3 +257,14 @@ let span_of (p : pos) = Hashtbl.find_opt spans (p.line, p.col)
 (* Where each rule's closing "." is, by the rule's head position (for fixes
    that add a literal to a rule's body). *)
 let rule_ends : (int * int, pos) Hashtbl.t = Hashtbl.create 64
+
+(* a path into a JSON body, as written: key.key[0] *)
+let show_jpath (p : jstep list) =
+  String.concat ""
+    (List.mapi
+       (fun i st ->
+         match st with
+         | JSKey k when i = 0 -> k
+         | JSKey k -> "." ^ k
+         | JSIdx n -> "[" ^ string_of_int n ^ "]")
+       p)

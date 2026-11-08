@@ -1,0 +1,23 @@
+{
+  "model": "deepseek-v4-pro",
+  "task": "chess",
+  "turns": 77,
+  "finished": true,
+  "summary": "I wrote /work/app.ol and got it to pass `ol check` (verified keys, properties, and answers) and run as an HTTP server. The server creates games with a standard 32-piece initial position and supports the required routes: GET /, POST /new (human/bot modes), GET /game/ID/white and /black, and POST /game/ID/move/white and /black. It redirects on valid moves and returns 400/404/405 as required. The proved properties include `key piece(g,f,r)` (at most one piece per square per game), `always piece(...) => f,r in 1..8`, `key game(id)`, and every request answered.\n\nHowever, the full chess rules are not implemented: the current move validator only checks that the moving side owns the source square and the target is not occupied by its own piece; it does not enforce piece movement shapes, blocking, pawn promotion/captures, check, checkmate, stalemate, or the bot. The game page is a minimal page rather than the full 8x8 board. I attempted full relational and list-based chess legality implementations, but `ol check` repeatedly ran out of time/memory on the large generated proof obligations, so I reduced the program to a smaller passing core. Thus the server is functional but does not meet the full chess/bot specification.",
+  "tool_counts": {
+    "list_files": 1,
+    "read_file": 4,
+    "write_file": 33,
+    "ol_check": 33,
+    "start_server": 2,
+    "http": 4,
+    "done": 1
+  },
+  "usage": {
+    "prompt_tokens": 16185055,
+    "completion_tokens": 250629,
+    "cost": 0.0
+  },
+  "seconds": 8040,
+  "infra_error": null
+}
