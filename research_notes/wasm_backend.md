@@ -2067,6 +2067,48 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 3 (`codex-wasm-carried`), first checkpoint:
+  - Added the pre-existing untracked `GirWasmCarriedCounts.v` draft to
+    `_CoqProject` and checked it. `counts_pro_wp` is an exact operational
+    specification via `counts_state`; `mark_counts_lowwater` proves word
+    4 equals the original count; `counts_state_local` additionally proves
+    each distinct saved local contains its original table count. Header
+    words 0/4/8, globals, memory pages, and other locals have frame lemmas.
+    Every printed assumption report is closed under the global context.
+  - `GirWasmCarriedLayout.v`: `ctabF` is `fsY` at the carried header;
+    `cfoot sts rows m lim` says every table's rows and string payloads
+    avoid `[tab_base, heap_base (length sts))`. `ctabF_write` separately
+    preserves ordinary header words (headers are exempt from `fsY`).
+    `cfoot_counts` preserves this footprint; `cinv_counts` preserves
+    `cinv` under `cfoot`, flat state schemas, the saved-local count, and
+    module data beginning at or above `heap_base`. `cfoot_mono` covers
+    host writes above the carried bound; `cfoot_reset` composes with the
+    existing `cinv_reset`. All print closed. This is only the header
+    footprint: disjoint table capacities and non-aliasing string payloads
+    still need an ownership invariant for insertion/pointer patching.
+  - Checked counterexamples `counts_need_layout` and
+    `cinv_counts_need_layout` (closed): a one-integer row at address 20
+    satisfies old `cinv`, but table 0's fourth-word store changes 7 to 1.
+    Thus preservation from old `cinv` alone is false, before insertion.
+  - Contract boundary confirmed in source: `WasmLib.proved_lib` returns
+    `None` for every `PInsRows` instance. The runtime's `mixed_lib` uses
+    `GirWasmBench.ins_fn`. `sime_f_all` includes ordinary `sime`, whose
+    `grown`/`call_spec` require `same_below hp`; an in-place insertion
+    cannot satisfy that contract when its old header/rows change. Adding
+    a frame hypothesis beside `lib_ok` does not replace this requirement.
+    A separate effect-aware simulation and caller live-view obligation
+    are needed; the two proved-lib theorems alone do not supply them.
+  - Still open: load establishing the stronger ownership/layout
+    invariant, keep_str/move_tab/keep_tab and complete step epilogue,
+    `step_sound`, and Wasm-to-`gst_tick` composition. No claim that a
+    generic step theorem is now proved. Next work is the epilogue's
+    copy-and-patch frame and a precise named insertion obligation.
+  - Pitfalls: include a new file in `_CoqProject` before target builds;
+    an old `.vo` otherwise lets make report "nothing to be done" without
+    checking the new source. Use explicit conjunction construction for
+    `hdr`: `repeat split` unfolds `arr` and leaves stray goals. Keep the
+    fourth header word in the insertion write set (16 header bytes,
+    superseding the older 12-byte proposal).
 Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
 - `theories/GirWasmTick.v` and `theories/GirWasmTickOut.v` (closed under the
   global context; split because the epilogue proof is long):
