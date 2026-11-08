@@ -76,6 +76,7 @@ theories/GirWasm.v
 theories/GirWasmAlloc.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v
+theories/GirWasmFrag.v
 theories/GirWasmBench.v
 theories/GirFacts.v
 theories/GirGen.v

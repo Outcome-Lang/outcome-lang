@@ -415,6 +415,22 @@ Branch `wasm-compiler`. Updated at each commit.
   `encode0` = `WasmSubEncode.encode`).
 - `theories/GirWasmAlloc.v`: `alloc_spec`, `alloc_fuel`, `straight_fuel`. All
   three are closed under the global context.
+- `theories/GirWasmFrag.v`: the first top-level theorem that connects the
+  compiler to `run_prog`, for a scalar fragment.
+  `compile_value_frag_sound` covers programs whose definitions and main are
+  built from:
+  - variables and globals;
+  - unit, boolean and integer constants;
+  - `XLet`, `XIf` and `XBail`;
+  - integer `<`, `<=`, `==`, boolean `==`, `&&`, `||` and `not`.
+
+  For such a program, a normal return of the compiled entry
+  (`compile_value nolib p`), from any globals, memory and fuel, gives exactly
+  `run_prog p []`'s value, laid out at the synthesized type.
+  - Supporting lemmas: `frag_ok` (soundness of `cexp` on the fragment, as a
+    weakest precondition), `cdefs_ok` (the definitions, in order), `bind_ok`,
+    `var_gen`, `cprim_frag2`, `cprim_not`.
+  - Print Assumptions on all of them: Closed under the global context.
 - `theories/GirWasmProof.v` (in progress): bytes and little-endian loads after
   stores; the representation is preserved by any memory that keeps the bytes
   below its bound (`rmem_mono`, `rflat_mono`); joins keep layouts
