@@ -1,0 +1,76 @@
+(* A case with values as a pattern in an atom (win(w, Project(p))): only facts
+   with that case match, and its values are bound, compared with names bound
+   already or constants, or left (_). What a tick makes, compared with the
+   same rules written with match, and the mistakes, which are compile errors. *)
+
+module C = Oc_core
+
+let fail fmt = Printf.ksprintf (fun m -> print_endline ("cases: " ^ m); exit 1) fmt
+
+let has s sub =
+  let n = String.length sub in
+  let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in
+  go 0
+
+let compile what text = try Elab.compile ~file:"c.ol" text with Ast.Error (pos, m) -> fail "%s: %s: %s" what (Ast.show_pos pos) m
+
+let rejected what text needle =
+  match Elab.compile ~file:"c.ol" text with
+  | _ -> fail "%s: compiles" what
+  | exception Ast.Error (_, m) -> if not (has m needle) then fail "%s: the error does not say %S:\n%s" what needle m
+
+let base =
+  {|enum screen = Home | Project(id: int) | Pair(a: int, b: str).
+input ev(rid: int)
+state win(id: int, shows: screen) { key id. keep. }
+init win(1, Home). init win(2, Project(7)). init win(3, Pair(4, "x")). init win(4, Pair(5, "y")). init win(5, Project(8)).
+output home(rid: int, w: int)
+output proj(rid: int, w: int, p: int)
+output any(rid: int, w: int)
+output pair(rid: int, w: int, b: str)
+output seven(rid: int, w: int)
+|}
+
+(* the outputs of one tick *)
+let outputs what text =
+  let p = compile what text in
+  match C.tick 1_000_000 p.Elab.prog p.Elab.init (C.add_facts [ (Lexer.intern "ev", [ C.VInt (Zint.z_of_int 1) ]) ] []) with
+  | Some (_, out) -> List.sort compare out
+  | None -> fail "%s: the tick did not finish" what
+
+let () =
+  let patterns =
+    outputs "patterns"
+      (base
+      ^ {|home(rid, w) :- ev(rid), win(w, Home).
+proj(rid, w, p) :- ev(rid), win(w, Project(p)).
+any(rid, w) :- ev(rid), win(w, Project(_)).
+pair(rid, w, b) :- ev(rid), win(w, Pair(4, b)).
+seven(rid, w) :- ev(rid), p = 7, win(w, Project(p)).
+|})
+  in
+  let matches =
+    outputs "the same with match"
+      (base
+      ^ {|home(rid, w) :- ev(rid), win(w, s), match s with Home => true | _ => false.
+proj(rid, w, p) :- ev(rid), win(w, s), some(p) = match s with Project(x) => some(x) | _ => none<int>.
+any(rid, w) :- ev(rid), win(w, s), match s with Project(_) => true | _ => false.
+pair(rid, w, b) :- ev(rid), win(w, s), some(b) = match s with Pair(a, x) => (if a == 4 then some(x) else none<str>) | _ => none<str>.
+seven(rid, w) :- ev(rid), win(w, s), match s with Project(x) => x == 7 | _ => false.
+|})
+  in
+  if patterns <> matches then begin
+    let show l = String.concat "; " (List.map (fun (r, vs) -> r ^ "(" ^ String.concat ", " (List.map Coreshow.value vs) ^ ")") l) in
+    fail "the patterns make other facts than the matches:
+  patterns: %s
+  matches:  %s" (show patterns) (show matches)
+  end;
+  let count r = List.length (List.filter (fun (n, _) -> n = Lexer.intern r) patterns) in
+  if (count "home", count "proj", count "any", count "pair", count "seven") <> (1, 2, 2, 1, 1) then
+    fail "home %d proj %d any %d pair %d seven %d" (count "home") (count "proj") (count "any") (count "pair") (count "seven");
+  print_endline "cases: a case with values as a pattern matches its case and binds, compares or leaves its values";
+  rejected "a case with too few values" (base ^ {|pair(rid, w, b) :- ev(rid), win(w, Pair(b)).
+|}) "has 2 values";
+  rejected "a pattern under not" (base ^ {|home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).
+|}) "under 'not'";
+  print_endline "cases: a case with the wrong number of values, and a pattern under not, are compile errors"
