@@ -29,7 +29,8 @@ let gen_bad_number () = pick [ "01"; "1."; ".5"; "-"; "1e"; "+1"; "0x10"; "NaN";
 
 let gen_str_body () =
   let b = Buffer.create 16 in
-  for _ = 1 to Random.int 8 do
+  (* mostly short; now and then thousands of characters, as a model's reply is *)
+  for _ = 1 to (if Random.int 200 = 0 then 2000 + Random.int 6000 else Random.int 8) do
     Buffer.add_string b
       (pick
          [ "a"; "z"; " "; "Q"; "7"; "\\n"; "\\\""; "\\\\"; "\\/"; "\\b"; "\\f"; "\\r"; "\\t";

@@ -186,6 +186,58 @@ Extract Inlined Constant List.concat => "List.concat".
 Extract Inlined Constant List.flat_map => "List.concat_map".
 Extract Inlined Constant List.fold_right => "(fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))".
 
+(* A JSON string's bytes ([Json.pstr]) read in a loop: the definition recurses
+   once per character and overflows a Worker isolate's stack on a model's
+   reply of a few thousand characters. The same function: the same escapes,
+   the same refusals (a lone surrogate, an unknown escape, a control
+   character), building the bytes in a buffer; [runtime/test/json_agrees.ml]
+   checks it against Python on strings up to thousands of characters. *)
+Extract Constant pstr =>
+  "(fun l ->
+     let buf = Buffer.create 64 in
+     let add = List.iter (Buffer.add_char buf) in
+     let z = Big_int_Z.big_int_of_int in
+     let rec go = function
+       | [] -> None
+       | c :: r ->
+         if Char.equal c '""' then Some (List.init (Buffer.length buf) (Buffer.nth buf), r)
+         else if Char.equal c '\' then
+           (match r with
+            | [] -> None
+            | e :: r1 ->
+              (match simple_esc e with
+               | Some b -> Buffer.add_char buf b; go r1
+               | None ->
+                 if Char.equal e 'u' then
+                   (match r1 with
+                    | h1 :: h2 :: h3 :: h4 :: r2 ->
+                      (match hex4 h1 h2 h3 h4 with
+                       | Some cp ->
+                         if high cp then
+                           (match r2 with
+                            | b1 :: b2 :: k1 :: k2 :: k3 :: k4 :: r3 ->
+                              if Char.equal b1 '\' && Char.equal b2 'u' then
+                                (match hex4 k1 k2 k3 k4 with
+                                 | Some lo ->
+                                   if low lo then begin
+                                     add (utf8_of (Big_int_Z.add_big_int (z 65536)
+                                       (Big_int_Z.add_big_int (Big_int_Z.mult_big_int (Big_int_Z.sub_big_int cp (z 55296)) (z 1024))
+                                          (Big_int_Z.sub_big_int lo (z 56320)))));
+                                     go r3
+                                   end else None
+                                 | None -> None)
+                              else None
+                            | _ -> None)
+                         else if low cp then None
+                         else (add (utf8_of cp); go r2)
+                       | None -> None)
+                    | _ -> None)
+                 else None))
+         else if Char.code c < 32 then None
+         else (Buffer.add_char buf c; go r)
+     in
+     go l)".
+
 (* String length and the conversion of a length to an integer, as OCaml's
    own operations instead of the definitions' unary recursion (which would
    take time quadratic in the length, and stack linear in it). Strings are

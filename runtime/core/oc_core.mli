@@ -4689,26 +4689,6 @@ val is_ws : char -> bool
 
 val ws : char list -> char list
 
-val code : char -> Big_int_Z.big_int
-
-val hexv : char -> Big_int_Z.big_int option
-
-val hex4 : char -> char -> char -> char -> Big_int_Z.big_int option
-
-val byte : Big_int_Z.big_int -> char
-
-val utf8_of : Big_int_Z.big_int -> char list
-
-val simple_esc : char -> char option
-
-val cons_all :
-  char list -> (char list * char list) option -> (char list * char list)
-  option
-
-val high : Big_int_Z.big_int -> bool
-
-val low : Big_int_Z.big_int -> bool
-
 val pstr : char list -> (char list * char list) option
 
 val int_part : char list -> (Big_int_Z.big_int * char list) option
@@ -4792,7 +4772,7 @@ val str_split : char -> string -> string list
 
 val str_cut : char -> string -> string * string
 
-val hexv0 : char -> int option
+val hexv : char -> int option
 
 val dec_chars : bool -> char list -> char list
 
@@ -5345,7 +5325,7 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-val high0 : rlab
+val high : rlab
 
 val plab_of : labeling -> rel -> plab
 
