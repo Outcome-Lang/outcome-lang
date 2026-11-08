@@ -50,6 +50,7 @@ let incr_genc = Sys.getenv_opt "OL_INCR" = Some "genc"
    it is, each with a new request id. *)
 let incr_genh = Sys.getenv_opt "OL_INCR" = Some "genh"
 let gen_check = Sys.getenv_opt "OL_GEN" = Some "check"
+let wasm_kind = match Sys.getenv_opt "OL_GEN_KIND" with Some k -> String.contains k 'w' | None -> false
 let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
 
 (* Each benchmark's response, as bench/rust's suite gives it (byte-identical by
@@ -125,6 +126,12 @@ let run name file state inputs =
     end
     else if incr_gen then begin
       let g = match C.gen fuel p.Elab.prog with Some g -> g | None -> failwith "the generator does not cover this program" in
+      (* OL_GEN_KIND=w: the tick through the Wasm backend (Girwasm) *)
+      if wasm_kind then
+        (match Girwasm.register p.Elab.prog g with
+         | Ok () -> Printf.printf "suite %s: Wasm tick compiled and registered
+%!" name
+         | Error e -> Girwasm.diag p.Elab.prog g; failwith ("Wasm backend: " ^ e));
       let cold = C.ist_new fuel p.Elab.prog state in
       let reference () =
         match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
