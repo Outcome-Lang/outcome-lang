@@ -8,7 +8,7 @@
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmSim
-  GirWasmLoop GirWasmMem GirWasmLoopSim.
+  GirWasmLoop GirWasmMem GirWasmLoopSim GirWasmWrites GirWasmLoopCases.
 Import ListNotations.
 
 Local Open Scope Z_scope.

@@ -565,7 +565,7 @@ Proof.
   apply wp_app. apply (sim_run0 _ _ _ _ _ _ _ _ _ M F G rho s st hp cE _ Sl He1 Hi).
   intros s1 hp1 vl wsl T1 Gr1 El R1.
   destruct wsl as [|[p|?] [|[cnt|?] [|]]]; destruct vl; cbn [rflat] in R1; try contradiction.
-  rename l into xs. destruct R1 as [Hp [Hc32 [Ecnt [Hin Hel]]]]. subst cnt. cbn [rev app].
+  rename l into xs. destruct R1 as [Hp [Hc32 [[Ecnt _] [Hin Hel]]]]. subst cnt. cbn [rev app].
   destruct (Ty kn ltac:(lia) _ T1) as [w1 [Ew1 Tw1]].
   apply (wp_lset' M _ kn _ s1 _ _ (V32 (Z.of_nat (length xs))) w1 Ew1 ltac:(rewrite Tw1; reflexivity)).
   set (s1a := setl s1 kn (V32 (Z.of_nat (length xs)))).
@@ -590,7 +590,7 @@ Proof.
   assert (Kp2 : lv s2 kp (V32 p)) by (eapply above_lv; [exact Ab2 | lia | exact Kp1]).
   assert (Gr2' : grown n0 hp s hp2 s2) by (apply (grown_trans n0 (length (c_locals c1)) _ _ _ _ _ _ ltac:(lia) Gr1b Gr2)).
   assert (Rxs2 : rflat (mem_bytes (s_mem s2)) hp2 (YV te) [V32 p; V32 (Z.of_nat (length xs))] (GL xs)).
-  { eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr2))) |]. cbn [rflat]. split; [exact Hp |]. split; [exact Hc32 |]. split; [reflexivity |]. auto. }
+  { eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr2))) |]. cbn [rflat]. split; [exact Hp |]. split; [exact Hc32 |]. split; [split; [reflexivity | lia] |]. auto. }
   apply wp_app. rewrite Eka'.
   apply (wp_store_acc M _ c7 cE _ ta [] wsi vi s2 st hp2 _ T2 He7 Lka R2).
   rewrite <- Eka'. intros ls3 T3 O3 G3. cbv beta.
