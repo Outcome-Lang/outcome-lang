@@ -362,7 +362,7 @@ Proof.
   destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   destruct (rflat_YT _ _ _ _ _ A2) as [pk [y [-> [-> [Pk Fy]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
-  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec [Hin Hel]].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [[Ec _] [Hin Hel]].
   assert (Hlen : Z.of_nat (List.length l) < 2 ^ 32) by lia.
   assert (Hps : prim_sem (PRBsearch n) [v1; GT y] = bs_result (gbs bs_fuel (row_below (GT y)) l 0 (List.length l)))
     by (destruct Ev as [-> | [loc ->]]; reflexivity).
@@ -409,7 +409,7 @@ Proof.
   destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [kv [-> [-> [A1 A2]]]]]]].
   destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
-  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec [Hin Hel]].
+  pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [[Ec _] [Hin Hel]].
   assert (Hlen : Z.of_nat (List.length l) < 2 ^ 32) by lia.
   assert (Hps : prim_sem (PBsearch n upper) [v1; kv] = bs_result (gbs bs_fuel (first_below upper kv) l 0 (List.length l)))
     by (destruct Ev as [-> | [loc ->]]; reflexivity).
