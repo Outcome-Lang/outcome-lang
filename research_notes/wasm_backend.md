@@ -291,8 +291,11 @@ What the server piece's host side should do once the compiler exports
    relations as a header of relations) is for `OL_GEN=check` (compare the
    tables with the state's facts after each tick), for snapshots and for
    debugging.
-7. **Calls per tick**: `reset`, `alloc`, `step` (three calls, about 18 ns
-   each from OCaml), the input encode and the delta decode. Workers
+7. **Calls per tick**: originally `reset`, `alloc`, `step` (three calls,
+   about 18 ns each from OCaml), the input encode and the delta decode;
+   since the server piece's boundary work (see "The host boundary per
+   step") only `step` is called: the host reads global 1 ("ctop"), sets
+   global 0 ("hp") and writes the inputs into the memory itself. Workers
    (`--workers` > 1) do not use the instance: one store is not shared across
    domains; parallel batches keep running through the interpreter.
 
@@ -454,6 +457,156 @@ of 150 ns. Where it goes, and what would remove it:
 - the step call itself: `Wasmrt.call` allocates its argument array and
   an option per call; a dedicated `call1_i32` stub without the array and
   with the result unboxed removes those.
+
+##### Done (server piece, fourth holder), and what it gave
+
+Commits on wasm-server, in the plan's order, each with
+`wasm_codec_agrees`, `wasm_carried` and `gen_server` (Wasm kind,
+`OL_GEN=check`) passing:
+
+1. e628396, inputs: `Wasmio.prepare` (each relation's layout once per
+   schema list), `image_size` and `write_image` write the image straight
+   into the memory view (no OCaml string, no `Wasmrt.write` copy); global
+   0 is set by the host through the "hp" export and the memory grown by
+   `Wasmrt.mem_reserve` (what `alloc(gap + len)` did, without the call).
+2. 9bffa3d, decode: `Wasmio.decode` on the cached view with the layouts
+   prepared once. The lifetime rule (stated in `register_carried`): the
+   rows a call leaves in memory are read right after it returns and before
+   any other call into the instance; every string is copied, so nothing
+   decoded refers to the memory afterwards. The view itself is reused
+   across calls only while `Wasmrt.view_ok` says the memory did not grow
+   or move (tested: a view taken before a growth is refused).
+   Adds and dels are **not** left as a lazy view: they are consumed in the
+   same tick by extracted, proved code (`GirServer.gst_tick` ->
+   `cst_after` -> `ist_after`/`ix_upd`, `tick_views`, `tick_kok`, all
+   strict), so the step hook must hand over `value list list list`. A lazy
+   delta would need `cst_after` to take a delta abstraction (a theories
+   change in GirServer/Carried); proposal, not done. The page stays one
+   copy: a `VStr` must hold an OCaml string, so the response cannot be a
+   bigarray slice without a new value constructor; the copy is a single
+   `memcpy` (`Wasmrt.view_sub`), and most of get-1000's decode time is the
+   70 KB string's allocation in the major heap (strings past 256 words
+   skip the minor heap), not the copy (not separated further here).
+3. faaa0b8, reclaim check: global 1 read through a "ctop" export instead
+   of a second `reset` call. `compile_carried` does not export global 1;
+   the host appends `("ctop", EGlobal 1)` to the module's exports before
+   encoding it (an export changes no code).
+4. 5fdc95b, reset: no call at all. The step's base is global 1 and the
+   host sets global 0 itself (step 1), so `reset` + `alloc` became one
+   global write; no change to the step's prologue was needed.
+5. f337003, the call: `Wasmrt.call1_i32`, a `[@@noalloc]` stub for
+   (i32) -> i32 with no argument array and no option (-1 is a trap, still
+   a bail; the result is the header's address, unsigned).
+
+Then, from `OL_WASM_PROF=4` (below): 7592c3f writes the inputs in one
+pass (`Wasmio.write_view`: no size pass while the memory has room, -2
+sends the host to the sized path), makes the codec loops top-level
+functions (no closures, refs or local exceptions per call; Zarith's
+immediate ints read directly), and removes the per-step closures of the
+hook; dda8a17 reads global 1 once per step (the reclaim check's value is
+the next step's base, forgotten on any load, reclaim or trap) and
+precomputes the non-flat-inputs guard.
+
+New measurement modes: `OL_WASM_PROF=3` times the hook as a whole minus
+the step call (four clock reads per step; the clock's cost is measured
+at exit and two reads subtracted); `OL_WASM_PROF=4` times each boundary
+operation over 200 back-to-back repetitions every 16th step (inputs
+rewritten with the same bytes, results decoded again, globals read) and
+prints the boundary's shape (todo-post: 7 input relations, 3 facts, a
+136-byte image; 4 row results, 2 rows).
+
+Measured 2026-11-07/08 on a heavily loaded machine (other agents' Rocq
+builds and benchmarks; the base step call took 0.89 µs against 0.51-0.60
+µs in the table above, so absolute numbers run about 1.5x high). Chained
+ticks, `OL_WASM_PROF=2`, benchq headless 2 cores, the six binaries
+alternating, medians of 3 runs (ns per step; suite tick µs; base is
+8f6c076). The first column is the `reset` call up to commit 3 and the
+read of global 1 from commit 4 on. The
+`OL_WASM_PROF=2` columns each include one clock read (22-46 ns here); a
+binary of commit 3 alone was not measured (its copy was damaged when the
+Docker VM restarted).
+
+todo-post-1000:
+
+| build | reset / base | inputs | step call | decode | reclaim check | outside the call | suite tick |
+|---|---|---|---|---|---|---|---|
+| base | 62 | 983 | 889 | 678 | 86 | 1808 | 3.49 |
+| 1 inputs | 92 | 499 | 1082 | 882 | 118 | 1621 | 3.50 |
+| 2 decode | 65 | 329 | 838 | 163 | 73 | 630 | 1.99 |
+| 4 no reset | 52 | 308 | 798 | 144 | 62 | 566 | 2.14 |
+| 5 call1_i32 | 62 | 333 | 934 | 202 | 70 | 691 | 1.99 |
+| one pass, once (dda8a17) | 33 | 182 | 668 | 104 | 46 | 366 | 1.49 |
+
+todo-get-10: base 61 / 1124 / 2778 / 653 / 92, outside 1904, tick 5.30;
+dda8a17 32 / 201 / 2776 / 280 / 69, outside 587, tick 4.18.
+todo-get-1000: base 161 / 1960 / 212388 / 53113 / 372, outside 55606,
+tick 308; dda8a17 77 / 876 / 242415 / 49693 / 565, outside 50874, tick
+351 (the tick is the step's 210-260 µs plus the page; within noise).
+
+`OL_WASM_PROF=3` (the hook minus the step call, less two clock reads),
+medians of 3: todo-post-1000 478 ns at commit 5, **374 ns** (358-477) at
+dda8a17; todo-get-10 666 and 514 ns; todo-get-1000 44 and 50 µs (the
+page).
+
+`OL_WASM_PROF=4`, dda8a17, todo-post-1000, ns per operation: guard
+(current tables, flat inputs) 15; `write_view` 115 (the sized path:
+`image_size` 47 + `write_image` 121); `view_ok` 7; `mem_reserve` 6;
+global read 14; global read + write 29; decode of the row results 84.
+todo-get-1000's decode: 18-32 µs per decode back to back.
+
+So the boundary around todo-post's step went from about 1.8 µs to about
+0.37 µs on this machine (perhaps 0.25 µs on a quiet one: the base's 0.8-1.0
+µs above was measured quiet), not yet the 150 ns target. What is left:
+writing the 136-byte image (~100 ns: seven relations, zeroing, three
+facts), decoding the results into OCaml values (~85 ns: allocation the
+proved consumer needs), two global accesses (~30 ns), the guard and the
+hook's own work. What would go further, each needing a change outside the
+host: the step setting global 0 itself (a second i32 parameter, the
+image's length: ABI change in `compile_carried`, saves the global
+write); a lazy delta in `cst_after` (theories); a value constructor for a
+byte slice (the page without its copy).
+
+After these changes (b2e174f), same loaded machine. Module-only step
+(`OL_WASM_PROF=1`) and the suite's timed tick, benchq headless 2 cores,
+medians of 3 runs, µs:
+
+| benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
+|---|---|---|---|---|
+| todo-get-10 | 3.0 | 4.8 | 2.8 | 3.8 |
+| todo-get-100 | 23.0 | 38.7 | 22.8 | 30.5 |
+| todo-get-1000 | 279 | 449 | 261 | 358 |
+| todo-post-1000 | 13.0 | 50.5 | 0.7 | 1.5 |
+| reach-200 | 94.3 | 118 | (reloads) | |
+| report-300x1500 | 283 | 434 | (reloads) | |
+
+The module steps run 25-50% slower than the quiet table above (the
+machine, not the module: the step code is unchanged); chained
+todo-post-1000's tick minus its step is 0.8 µs here against 1.1 µs quiet
+before.
+
+bench/par.sh (bench/app.ol, SQLite, 16 clients, 4 s, `--workers 1`,
+benchq headless 8 cores, 3 alternating runs, medians, requests/s and p50;
+no bad replies; the default column is 30-60% below the quiet tables
+above, so compare within a row):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 633 (23.2 ms) | 2078 (7.1 ms) | 1492 (10.0 ms) | 2231 (6.7 ms) |
+| 1000 | 10% | 600 (24.9 ms) | 1248 (11.7 ms) | 954 (15.9 ms) | 1104 (13.6 ms) |
+| 100 | 0% | 4034 (3.4 ms) | 5969 (2.0 ms) | 7459 (1.7 ms) | 6282 (1.6 ms) |
+| 100 | 10% | 1018 (15.1 ms) | 1358 (11.2 ms) | 1437 (10.6 ms) | 1577 (9.8 ms) |
+
+Runs: 1000/0%: w 2120, 2231, 2357; genh 1685, 2283, 2078. 1000/10%: w
+1070, 1373, 1104; genh 1020, 1385, 1248. 100/0%: w 6282, 7171, 5709; genm
+7471, 7459, 4630. `w` is within genh's spread in every cell (above it in
+three of four medians); the server's request handling, SQLite and the
+socket dominate a request, so a sub-µs boundary does not show here.
+Agreement after the changes (b2e174f's code): the suite under
+`OL_GEN=check` (all six reloading, the four todo benchmarks chained) and
+Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
+FZ_INCR=check`: 438 ticks equal to `tick`, 397 through the module, 41
+trapping steps falling back as before). The default path is untouched
+(only runtime/wasmrt and the codec test changed).
 
 Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s,
 `--workers 1`, benchq headless 8 cores, medians of 3 alternating runs,
@@ -717,9 +870,21 @@ End to end (eb4011d's extraction):
   and decoding the step's row results. The fault injection (off unless
   asked for) only turns a successful step into a bail. With the module computing genh's
   load, step and dump on the tables in place, this is the in-place code's
-  contract that `GirServer` assumes of a registered module.
-- `Wasmio.write_rels_after` (10 lines): `write_rels` with the host's
-  `alloc` between encoding and writing.
+  contract that `GirServer` assumes of a registered module. Since the
+  boundary work it also: appends the "ctop" export (global 1) to the
+  module before encoding it; replaces `reset` + `alloc` by reading global
+  1 and setting global 0 past the gap and the image, growing the memory
+  first when it lacks room (`mem_reserve`; the same top and the same
+  2^32 refusal as `alloc`); keeps global 1's value from one step's
+  reclaim check to the next step's base (forgotten on every load, reclaim,
+  trap or failed step); keeps the memory view between calls only while
+  `view_ok` holds; calls the step through `call1_i32`; reads every row
+  result before the next call (the lifetime rule above). The measurement
+  modes (`OL_WASM_PROF=2/3/4`) only time; `OL_WASM_PROF=4` also rewrites
+  the inputs with the same bytes at the same place and decodes again.
+- `Wasmio`'s view realizations (about 200 lines, see the runtime piece's
+  list): `prepare`, `image_size`, `write_image`, `write_view`, `decode`.
+  (`write_rels_after` is gone: nothing used it after the change.)
 - The carried module itself: `compile_carried`'s load, step (including the
   epilogue's `move_tab`/`keep_tab`) and dump are not proved, and the
   benchmark library (`ins_fn` with its header word, `lower`, `chars`, list
@@ -778,7 +943,18 @@ row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
   the type was checked at lookup), bounds-checked memory access, a bigarray
   view of the memory (valid until the next call: its users read it at once),
   error and trap messages. Traps (including time and memory limits) map to
-  `None`.
+  `None`. Added for the carried step's fast path (about 150 lines, all
+  without OCaml allocation except the lookups and `view_sub`):
+  `call1_i32` (the recorded type checked again on every call: only
+  (i32) -> i32; -1 for a trap or error, else the unsigned result),
+  `global`/`global_get`/`global_set` (an exported mutable i32 global, its
+  type checked at lookup), `mem_reserve` (grows the memory by whole pages
+  to hold an address, under the store limiter; refuses 2^32),
+  `view_ok` (the view's address and size are still the memory's),
+  `view_blit` and `view_sub` (bounds-checked copies into and out of any
+  byte bigarray). Tested in `wasm_codec_agrees.ml` (results, traps,
+  unsigned values, a wrong signature refused, growth by one page, a view
+  refused after growth).
 - `runtime/wasmrt/wasmrt.ml` (about 70 lines): the module cache and the limit
   defaults. A cached artifact is native code wasmtime loads without checking
   it; the cache directory is trusted like the build tree.
@@ -795,6 +971,19 @@ row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
   truncated memories) for decode.
 - `runtime/wasmrt/wasmio.ml` (about 40 lines): writes exactly
   `encode_rels_n`'s string, reads through `decode_rels_n`.
+- `runtime/wasmrt/wasmio.ml`'s view realizations (about 200 lines; the
+  carried step's path since the server piece's boundary work):
+  `prepare` (the layout of `row_layout`, once per schema list),
+  `image_size` (`encode_rels_n`'s total), `write_image` (the image into a
+  view, zeroed first) and `write_view` (the same in one pass, zeroing each
+  relation's rows and padding as it goes; -2 when the view is too short,
+  then nothing outside it is written), and `decode` (`decode_rels_n` on a
+  view, rows read from the last down; ints read as Zarith immediates
+  first, else through Zarith). Agreement-tested in `wasm_codec_agrees.ml`
+  against the extracted `encode_rels_s` and `decode_rels` on the same
+  20000 random inputs and about 13000 memories: the same refusals, every
+  byte of the image (padding included) written into a junk-filled view and
+  none outside it, a too-short view refused, the same facts decoded.
 - (Removed in adb83bb, when `OL_GEN_KIND=w` became the carried kind; its
   trusted surface is under "Server piece: status".) `Server.wasm_full` and
   `Cur.tick`'s full-tick branch (about 10 lines,
@@ -1000,6 +1189,61 @@ are no-ops at run time.
     `map ty_gty`), and concat (`alloc_dyn` needs an `alloc_into_wp`
     twin; the operand chain needs an induction predicate stronger than
     `sime`: `sime e /\ chain e`'s locals hold the strings).
+  - Map shapes (agent A, fourth holder). Compiler change (GirWasm.v,
+    proof-driven, coordinator's decision): `map_code` is emitted only for a
+    scalar element type (`is_scalar`: `YU`/`YB`/`YI`, values that read no
+    memory); any other element type compiles as the general fold to cells
+    (the result type is then `YL th`, not `YV th`). The unused accumulator
+    of the map body is typed `YU` instead of `YBot` (same zero locals, same
+    code): `minv` cannot hold an entry of type `YBot` (`rflat` at `YBot` is
+    False), and `GU` at `YU` is what the body is simulated with.
+    `theories/GirWasmMap.v`:
+    - `alloc_dyn_wp` (`alloc_dyn`, the twin of `alloc_into_wp`; concat
+      needs it too);
+    - `geval_agree` (an expression's value depends only on the variables it
+      `uses`), `geval_unused1`;
+    - `map_loop`: `map_code` for a scalar element (size check, allocation,
+      `wp_up_loop` with the invariant: images so far in the slots, `grown`
+      from the state before the allocation with `same_below d` so the
+      stores into the slots are allowed, the environment below `d`);
+      `pre` is abstract (the element into the body's variable 0);
+    - `range_map_gen`, `foldv_map_gen` (the two instances, from the pieces),
+      `range_go_map`/`foldr_go_map` (GIR's value of the shapes);
+    - `range_sim`, `foldv_sim`: every shape from `cexp`'s result, with
+      `hd_sim` (the simulation of the body's head `h`, which the map shape
+      compiles alone). `GirWasmSimAll.sim_all_ok'` carries `hd_ok` (for
+      `XCons h _`, `sime h`) through the induction; `okA` no longer
+      excludes the map shapes.
+  - `theories/GirWasmTab.v`: `len_psim`, `get_psim` (inline `PLen` on
+    `YA te`, `PGet` on `[YA te; YI]` with its bounds check). Not yet in
+    `okA`: `cprim` sends `PLen`/`PGet` with a `YRef` argument through
+    `view_args`, which is not proved (next: a `psim` for `view_args ++
+    cprim0 p (map as_arr ats)` from `cprim0`'s, by `set_all_ok` and
+    `coerce` on each argument; then `prim_ok` can admit `PLen`/`PGet`,
+    and the library reads `PToList`/searches through the same lemma).
+  - Remaining of item (d), in order: `view_args` (above), `ODiv`/`OMod`
+    (sign of `r xor y`: `Z.testbit _ 63`, `Z.lxor_spec`; for a signed
+    64-bit `z`, `signed (wrap z) < 0 <-> Z.testbit z 63`), the row no-ops
+    (`flds_ty`/`rmem_ty` vs `flds (rmem)`/`map ty_gty`: `talign t =
+    galign (ty_gty t)`, `msize_ty t = msize (ty_gty t)`, `rmem_ty t <->
+    rmem (ty_gty t)` by induction on `ty`; `PRowDec` also needs `row_enc`
+    after `row_dec` on values that satisfy `rmem`), `PArith`'s checked
+    `tmpl_code` (needs `ODiv`/`OMod`; the modular `mod_form` path is
+    proved on wasm-backend in `GirWasmArith.v` as `tsim ks t c code c'`
+    via `tmpl_code_mod`: the remaining cases, `CVar` and the checked
+    `int_op` path, and the `PArith` psim are to be proved in that `tsim`
+    shape), concat. Performance item for after the tick and carried
+    theorems: `cexp`'s `XPrim (PArith t) xs` passes every leaf as an
+    argument, so a modulus is never a compile-time constant and `mul_mod`
+    costs ~1750 instructions per product (bit loop); substituting
+    `XConst (GI n)` arguments into the template as `CConst` leaves would
+    let it become four 32x32 partial products plus Barrett with a
+    compiler-computed constant (~40 instructions), replacing only
+    `mul_mod_ok`. Then item (e): the tick
+    theorem (inputs: `in_globals` loads each relation's (ptr, count) from
+    the header: `rflat (YV (YRaw tys))` from `WasmCodec.encode_rels`;
+    outputs: `out_code`, two loops over the result list (count, then copy
+    rows into an array allocated by `call 0`), and the header).
   - Elisions (the user's performance target; nothing elided yet):
     - range checks: `range_check_wp`'s continuation is the obligation (see
       above); `in_range_bounds`/`in_range_iff` give the arithmetic.
@@ -1418,10 +1662,19 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     passes a threshold, and reloads after a trap, since a trapped step
     leaves the tables undefined.
   - Host sequences (`runtime/wasmrt/girwasm.ml`):
-    - load: `clear`, encode the state facts, `alloc(len)`, write them,
-      `load`.
-    - step: `b = reset()`, encode the inputs at `b + gap`, `alloc(gap +
-      len)`, write them, `step(b + gap)`, `decode_rels`.
+    - load: `clear`, write the state facts' image at its result (straight
+      into the memory view), global 0 := past them, `load`, `reset` (its
+      result is the live size).
+    - step: `b` = global 1 (read through the "ctop" export, which the
+      host adds to `compile_carried`'s exports; kept from the previous
+      step's reclaim check), write the inputs' image at `b + gap` straight
+      into the memory view (memory grown first only when it lacks room),
+      global 0 := `b + gap + len` (what `reset` then `alloc(gap + len)`
+      did), `step(b + gap)` through `Wasmrt.call1_i32`, decode the row
+      results (`Wasmio.decode`), read global 1 for the reclaim check.
+      Proposal for the compiler piece: export global 1 as "ctop" from
+      `compile_carried` itself (an export changes no code); the step's
+      prologue needs no change.
     - dump: `reset`, `dump`, `decode_rels`.
   - Carried tables can also be read as arrays. A branch join of a carried
     table and an array (`jc`) gives an array view: ptr and count from the

@@ -7,26 +7,20 @@
       [XCase]), lists ([XNil], [XCons], [XMatchL]), records ([XTup],
       [XProj]), [XWith], [XGLet];
     - [GirWasmLoopCases], [GirWasmFoldL] (agent B): [XWhile], [XRange] and
-      [XFoldR] (over cells, arrays, and [YBot]) except the map shapes.
+      [XFoldR] (over cells, arrays, and [YBot]);
+    - [GirWasmMap]: the map shapes of [XRange] and [XFoldR] over an array
+      ([map_code] for scalar elements, the general fold otherwise).
 
-    [okA] is the fragment: every construct but the map shapes of
-    [XRange]/[XFoldR] (whose [map_code] needs the footprint argument),
-    string concatenation, and the primitives outside [prim_ok] (table
+    [okA] is the fragment: every construct but string concatenation, and the primitives outside [prim_ok] (table
     reads through [view_args], [ODiv]/[OMod], [PArith], row conversions). [compile_value_sound_all] is the program-level
     statement for it. *)
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
-  GirWasmSim GirWasmCons GirWasmPrim GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL.
+  GirWasmSim GirWasmCons GirWasmPrim GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL GirWasmMap.
 Import ListNotations.
 
 Local Open Scope Z_scope.
-
-Definition is_map (i b : ge) : bool :=
-  match i, b with XNil, XCons _ (XVar 1) => true | _, _ => false end.
-
-Lemma is_map_false : forall i b, is_map i b = false -> ~ map_shape i b.
-Proof. intros i b H [h [-> ->]]. discriminate H. Qed.
 
 Fixpoint okA (e : ge) : bool :=
   match e with
@@ -36,8 +30,8 @@ Fixpoint okA (e : ge) : bool :=
   | XIf a b c | XCase a b c | XMatchL a b c => okA a && okA b && okA c
   | XTup es => forallb okA es
   | XProj _ _ a | XInl a | XInr a => okA a
-  | XFoldR l i b => okA l && okA i && okA b && negb (is_map i b)
-  | XRange lo hi i b => okA lo && okA hi && okA i && okA b && negb (is_map i b)
+  | XFoldR l i b => okA l && okA i && okA b
+  | XRange lo hi i b => okA lo && okA hi && okA i && okA b
   | XWhile n s c b => okA n && okA s && okA c && okA b
   | XPrim p es => prim_ok p && forallb okA es
   end.
@@ -62,17 +56,17 @@ Proof.
 Qed.
 
 (** [XFoldR] by the type of the list: cells, an array, or [YBot]. *)
-Lemma fold_sim : forall L db el ei eb, sime L db el -> sime L db ei -> sime L db eb -> ~ map_shape ei eb ->
+Lemma fold_sim : forall L db el ei eb, sime L db el -> sime L db ei -> sime L db eb -> hd_sim L db eb ->
   sime L db (XFoldR el ei eb).
 Proof.
-  intros L db el ei eb IHl IHi IHb Hnm Gs Rs c t code c' Hc.
+  intros L db el ei eb IHl IHi IHb Hd Gs Rs c t code c' Hc.
   destruct (cexp L db Gs Rs el c) as [[[tl cl] c1]|] eqn:El;
     [| cbn [cexp] in Hc; rewrite El in Hc; discriminate].
   destruct tl as [| | | | |xs|a1 a2|te|x|te|x|xs];
     try (cbn [cexp] in Hc; rewrite El in Hc; discriminate).
   - eapply foldr_bot_sim; [apply sime_all, IHl | exact El | exact Hc].
   - eapply foldl_sim; [apply sime_all, IHl | apply sime_all, IHi | apply sime_all, IHb | exact El | exact Hc].
-  - eapply foldv_sim_nomap; [apply sime_all, IHl | apply sime_all, IHi | apply sime_all, IHb | exact Hnm | exact El | exact Hc].
+  - eapply foldv_sim; [apply sime_all, IHl | apply sime_all, IHi | apply sime_all, IHb | exact Hd | exact El | exact Hc].
 Qed.
 
 Lemma all_sime : forall L db es, Forall (fun e => okA e = true -> sime L db e) es -> forallb okA es = true ->
@@ -86,32 +80,51 @@ Ltac andb_split :=
   repeat match goal with H : _ && _ = true |- _ => apply andb_true_iff in H as [? ?] end;
   repeat match goal with H : negb _ = true |- _ => apply negb_true_iff in H end.
 
-Theorem sim_all_ok : forall L, lib_ok alloc L -> forall db e, okA e = true -> sime L db e.
+(** The induction carries, for [XCons h _], the simulation of [h]: the
+    map shapes ([XRange]/[XFoldR] with body [XCons h (XVar 1)]) compile
+    [h] on its own. *)
+Definition hd_ok (L : prim_lib) (db : N) (e : ge) : Prop :=
+  match e with XCons h _ => sime L db h | _ => True end.
+
+Lemma hd_ok_sim : forall L db b, hd_ok L db b -> hd_sim L db b.
+Proof. intros L db b H h tl ->. exact H. Qed.
+
+Theorem sim_all_ok' : forall L, lib_ok alloc L -> forall db e, okA e = true -> sime L db e /\ hd_ok L db e.
 Proof.
-  intros L Hlib db. apply (ge_ind' (fun e => okA e = true -> sime L db e)).
-  - intros i _. apply var_simx.
-  - intros i _. apply glob_simx.
-  - intros g _ Gs Rs c t code c' Hc. exact (cconst_sim L db Gs Rs g c t code c' Hc).
-  - intros a b IHa IHb H. cbn [okA] in H. andb_split. apply let_sim; auto.
-  - intros es b IHes IHb H. cbn [okA] in H. andb_split. apply with_sim; [apply all_sime |]; auto.
-  - intros a b c IHa IHb IHc H. cbn [okA] in H. andb_split. apply if_sim; auto.
-  - intros es IHes H. cbn [okA] in H. apply tup_sim, all_sime; auto.
-  - intros n i a IHa H. cbn [okA] in H. apply proj_sim; auto.
-  - intros a IHa H. cbn [okA] in H. apply inl_sim; auto.
-  - intros a IHa H. cbn [okA] in H. apply inr_sim; auto.
-  - intros a l r IHa IHl IHr H. cbn [okA] in H. andb_split. apply case_sim; auto.
-  - intros _. apply nil_sim.
-  - intros h t IHh IHt H. cbn [okA] in H. andb_split. apply cons_sim; auto.
-  - intros l i b IHl IHi IHb H. cbn [okA] in H. andb_split. apply fold_sim; auto. apply is_map_false; assumption.
-  - intros lo hi i b IHlo IHhi IHi IHb H. cbn [okA] in H. andb_split.
-    apply range_sim_nomap; try (apply sime_all; auto). apply is_map_false; assumption.
-  - intros n s c b IHn IHs IHc IHb H. cbn [okA] in H. andb_split. apply while_sim; apply sime_all; auto.
-  - intros a b IHa IHb H. cbn [okA] in H. andb_split. apply glet_sim; auto.
-  - intros l n c IHl IHn IHc H. cbn [okA] in H. andb_split. apply matchl_sim; auto.
-  - intros p es IHes H. cbn [okA] in H. apply andb_true_iff in H as [Hp Hes].
-    apply prim_sim; [exact Hlib | exact Hp | apply all_sime; auto].
-  - intros _. apply bail_simx.
+  intros L Hlib db. apply (ge_ind' (fun e => okA e = true -> sime L db e /\ hd_ok L db e)).
+  - intros i _. split; [apply var_simx | exact I].
+  - intros i _. split; [apply glob_simx | exact I].
+  - intros g _. split; [intros Gs Rs c t code c' Hc; exact (cconst_sim L db Gs Rs g c t code c' Hc) | exact I].
+  - intros a b IHa IHb H. cbn [okA] in H. andb_split. split; [apply let_sim; [apply IHa | apply IHb]; auto | exact I].
+  - intros es b IHes IHb H. cbn [okA] in H. andb_split. split; [| exact I]. apply with_sim; [| apply IHb; auto].
+    apply all_sime; [| assumption]. eapply Forall_impl; [| exact IHes]. intros x Hx Ho. apply Hx, Ho.
+  - intros a b c IHa IHb IHc H. cbn [okA] in H. andb_split. split; [apply if_sim; [apply IHa | apply IHb | apply IHc]; auto | exact I].
+  - intros es IHes H. cbn [okA] in H. split; [| exact I]. apply tup_sim, all_sime; [| assumption].
+    eapply Forall_impl; [| exact IHes]. intros x Hx Ho. apply Hx, Ho.
+  - intros n i a IHa H. cbn [okA] in H. split; [apply proj_sim, IHa; auto | exact I].
+  - intros a IHa H. cbn [okA] in H. split; [apply inl_sim, IHa; auto | exact I].
+  - intros a IHa H. cbn [okA] in H. split; [apply inr_sim, IHa; auto | exact I].
+  - intros a l r IHa IHl IHr H. cbn [okA] in H. andb_split. split; [apply case_sim; [apply IHa | apply IHl | apply IHr]; auto | exact I].
+  - intros _. split; [apply nil_sim | exact I].
+  - intros h t IHh IHt H. cbn [okA] in H. andb_split. split; [apply cons_sim; [apply IHh | apply IHt]; auto |].
+    cbn [hd_ok]. apply IHh; auto.
+  - intros l i b IHl IHi IHb H. cbn [okA] in H. andb_split. split; [| exact I].
+    apply fold_sim; [apply IHl | apply IHi | apply IHb | apply hd_ok_sim, IHb]; auto.
+  - intros lo hi i b IHlo IHhi IHi IHb H. cbn [okA] in H. andb_split. split; [| exact I].
+    apply range_sim; try (apply sime_all; first [apply IHlo | apply IHhi | apply IHi | apply IHb]; auto).
+    apply hd_ok_sim, IHb; auto.
+  - intros n s c b IHn IHs IHc IHb H. cbn [okA] in H. andb_split. split; [| exact I].
+    apply while_sim; apply sime_all; first [apply IHn | apply IHs | apply IHc | apply IHb]; auto.
+  - intros a b IHa IHb H. cbn [okA] in H. andb_split. split; [apply glet_sim; [apply IHa | apply IHb]; auto | exact I].
+  - intros l n c IHl IHn IHc H. cbn [okA] in H. andb_split. split; [apply matchl_sim; [apply IHl | apply IHn | apply IHc]; auto | exact I].
+  - intros p es IHes H. cbn [okA] in H. apply andb_true_iff in H as [Hp Hes]. split; [| exact I].
+    apply prim_sim; [exact Hlib | exact Hp | apply all_sime; [| exact Hes]].
+    eapply Forall_impl; [| exact IHes]. intros x Hx Ho. apply Hx, Ho.
+  - intros _. split; [apply bail_simx | exact I].
 Qed.
+
+Theorem sim_all_ok : forall L, lib_ok alloc L -> forall db e, okA e = true -> sime L db e.
+Proof. intros L Hlib db e H. exact (proj1 (sim_all_ok' L Hlib db e H)). Qed.
 
 (** A compiled program of the constructs of [okA], called with a memory
     holding the static data below the arena's top, returns normally only

@@ -8992,6 +8992,8 @@ val cprim :
 
 val uses : int -> ge -> bool
 
+val is_scalar : gty -> bool
+
 val map_code :
   gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
   -> instr list
