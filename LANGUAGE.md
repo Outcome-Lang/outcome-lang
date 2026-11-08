@@ -1763,6 +1763,10 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
+A field with `data-submit` submits its form when it changes (a `<select>` that filters a
+list needs no button). An `<iframe>` shows an `http(s)` page or a path on this server,
+always sandboxed by ol-dom (the program cannot set `sandbox` or `srcdoc`).
+
 An attribute the browser reads by presence (`checked`, `selected`, `disabled`, `open`,
 `autofocus`, `required`, `multiple`, `readonly`, `hidden`, ...) is absent when its value
 is `"false"` and present otherwise, so `selected={pressed(cur, "x")}` marks one option.

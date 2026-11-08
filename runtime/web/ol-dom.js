@@ -60,7 +60,8 @@
   const BOOL_ATTRS = new Set(["disabled", "open", "autofocus", "required", "multiple", "readonly", "hidden", "autoplay", "controls", "loop", "muted", "novalidate", "default"]);
   const ROOT = "root";
   const BLOCKED = new Set(["script", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
-  // An iframe shows a web page (http or https only, never srcdoc), always
+  // An iframe shows a web page (http or https, or a path on this server;
+  // never srcdoc), always
   // sandboxed by this file with FRAME_SANDBOX (the program cannot set it); a
   // sandboxed server (OL_SANDBOX) draws none. With data-load, its page
   // having loaded is widget(kind, key, "load", src).
@@ -83,7 +84,7 @@
 
   function attrAllowed(name, value, tag) {
     const n = name.toLowerCase();
-    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^\s*https?:\/\//i.test(value))))
+    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^\s*https?:\/\//i.test(value) && !localUrl(value))))
       return false;
     if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
     if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
@@ -364,7 +365,9 @@
   }
   app.addEventListener("change", e => {
     const el = e.target;
-    if (el && el._ol && el.type === "file" && el.files && el.files.length) { const fs = [...el.files]; el.value = ""; sendFiles(el, fs); }
+    if (el && el._ol && el.type === "file" && el.files && el.files.length) { const fs = [...el.files]; el.value = ""; sendFiles(el, fs); return; }
+    // a field with data-submit submits its form as it changes (a select that filters a list)
+    if (el && el.hasAttribute && el.hasAttribute("data-submit") && el.form) el.form.requestSubmit();
   });
   const dropTarget = t => { const el = t && t.closest ? t.closest("[data-files]") : null; return el && el._ol && app.contains(el) ? el : null; };
   app.addEventListener("paste", e => {
