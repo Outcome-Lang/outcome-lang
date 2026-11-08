@@ -530,6 +530,56 @@ Default path: suite.exe built from 659d8cd against this branch, no
 geomean new/base 0.970 (per benchmark 0.91-1.03; the code on the default
 path is unchanged, so this is the noise band).
 
+#### Where Friendzi's module step goes (instruction counts)
+
+`OL_WASM_VARIANT=p` (measurement only) adds to every instruction sequence
+of the carried module (function body, block, loop body, if arm) a counter
+of its length, per module function and, inside the step function, per
+construct that compiled the code (prologue, each step definition, the main
+expression, the epilogue). Counts are executed-instruction estimates (a
+branch out of a sequence still counts it whole; `memory.copy` counts as one
+instruction whatever its length), so they rank work, not time. Friendzi
+50x8, 2 rounds, `OL_GEN=1 OL_GEN_KIND=w FZ_INCR=1`, 1.03e10 instructions
+over the run, all steps (the trapping ones up to their trap):
+
+| share | instructions | where |
+|---|---|---|
+| 12.21% | 1.262e9 | `PMinusRows [vec<(str, int, str)>; vec<(str, int, str)>]` |
+| 9.29% | 9.60e8 | `PBsearch [arr<(str, int, list<int>)>; str]` |
+| 7.86% | 8.12e8 | `PBin OEq [str; str]` |
+| 6.40% | 6.61e8 | `PBsearch [arr<(str, bool)>; str]` |
+| 4.04% | 4.18e8 | `PSortRows [list<(str, int, str)>]` |
+| 3.98% | 4.11e8 | `PSortPairs [list<((str), int)>]` |
+| 3.92% | 4.05e8 | `PSortRows [list<(str, int)>]` |
+| 3.54% | 3.66e8 | `PMinusRows [vec<(str, int, int)>; ...]` |
+| 3.49% | 3.60e8 | `PSortRows [list<(str, int, int)>]` |
+| 3.32% | 3.43e8 | `PBsearch [arr<(str, int, int, int)>; str]` |
+| 3.23% | 3.34e8 | `PSortRows [list<(str, str)>]` |
+| 2.31% | 2.39e8 | step def 156 (a merge of a table and sorted new rows, inline code) |
+| 2.06% | 2.13e8 | `PMinusRows [vec<(int, str, int)>; ...]` |
+| 1.89% | 1.95e8 | `PMinusRows [vec<(int, str)>; ...]` |
+| 1.60% | 1.65e8 | `PBsearch [arr<(str)>; str]` |
+| 1.36% | 1.41e8 | `PMinusRows [vec<(str, int, int, int)>; ...]` |
+| 1.28% | 1.32e8 | `PRowEq [(str); (str)]` |
+| 1.20% | 1.25e8 | `PSortRows [list<(str, int, int, int)>]` |
+| 1.0-1.15% each | | step defs 269, 283, 179, 170, 257 (inline merge code) |
+| 0.95% | 9.8e7 | `PUn OLower [str]` |
+| 0.52% | 5.4e7 | step epilogue (`move_tab`, `keep_tab`) |
+| 0.46% | 4.8e7 | `alloc` |
+
+By primitive: `PMinusRows` about 23%, sorting (`PSortRows`,
+`PSortPairs`) about 22%, the binary searches about 21%, string equality
+(`PBin OEq [str; str]`, `PRowEq` on strings) about 9%; the inline step
+code about 15%. Almost all of it compares rows whose first column is a
+string (Friendzi keys most relations by a lobby code): the generic
+comparison (`cmp_code`, `str_cmp_code`) walks strings a byte at a time
+from memory for each comparison. Priority for the primitives agent, in
+order: a word-at-a-time string compare and equality (it is under all four
+families), `PMinusRows` on `YV` (one pass, like the bench `merge_arr_fn`,
+now unproved), the binary searches (`PBsearch` with a string key: blocked
+on `inst_ok` today, see above), then sorting (a merge sort that compares
+row addresses through the generic compare).
+
 #### Wide products in PArith (proposal for the compiler piece)
 
 Every Wasm trap on Friendzi is the same: `tmpl_code` compiles a `PArith`
