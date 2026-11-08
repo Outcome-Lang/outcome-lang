@@ -3030,3 +3030,57 @@ seven string primitives, the byte-level string library of std/text.ol.
 Priority for the primitives piece, by programs unblocked: `parse_int`
 (with its refusal of a non-number, as `Gir.prim_sem` defines it), then
 `prefix`, then `char_len`, then textproc's six.
+
+### Corpus after the bench-library entries (2026-11-08)
+
+The nine missing instances are now in `GirWasmBench.bench_inst`
+(unproved, benchmark only, rows in the per-primitive table):
+`parse_int_fn`, `char_len_fn`, `rev_fn`, `prefix_fn`, `byte_fn`,
+`slice_fn`, `find_fn`, `repeat_fn`, `split_fn` (results of slice and split
+are views of the argument's bytes; parse_int traps outside GIR's range,
+repeat past 2^31 bytes; a trap is a bail). `OL_WASM_DIAG` now continues
+past a step definition refused only for missing primitives (typing them by
+`prim_rt`) and says when a definition is refused for a construct.
+
+Rerun (same method; Friendzi not rerun, unchanged above):
+
+| program | events | Wasm compiles | check h | check w (fuse 0, 1) | trapped | default µs | genh µs | w µs |
+|---|---|---|---|---|---|---|---|---|
+| examples/todo | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 11 | 6 | 4 |
+| examples/guestbook | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 63 | 54 | 54 |
+| examples/notes (notes.ol) | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 22 | 19 | 20 |
+| examples/notes (server.ol) | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 59 | 52 | 52 |
+| examples/pad | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 9 | 8 | 7 |
+| examples/shop | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 14 | 14 | 17 |
+| examples/arena | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 8 | 9 | 10 |
+| examples/textproc | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 4 | 2 | 3 |
+| examples/epochs | 41 | no | agree 41/41 | refused | - | 48 | 52 | (falls back) |
+| examples/ports | 60 | yes | agree 60/60 | agree 60/60, 60/60 | 0 | 10 | 6 | 7 |
+| examples/grid | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 31 | 28 | 28 |
+| examples/todo_live | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 5 | 4 | 3 |
+| examples/voxel | 28 | yes | agree 28/28 | agree 28/28, 28/28 | 0 | 7 | 9 | 15 |
+| llm_eval bookmarks | 22 | **yes** (was no) | agree 22/22 | agree 22/22, 22/22 | 0 | 15 | 10 | 6 |
+| llm_eval inventory | 32 | **yes** (was no) | agree 32/32 | agree 32/32, 32/32 | 0 | 81 | 77 | 79 |
+| llm_eval polls | 27 | **yes** (was no) | agree 27/27 | agree 27/27, 27/27 | 0 | 52 | 49 | 56 |
+| llm_eval reservations | 31 | **yes** (was no) | agree 31/31 | agree 31/31, 31/31 | 0 | 85 | 82 | 81 |
+| llm_eval tickets | 28 | **yes** (was no) | agree 28/28 | agree 28/28, 28/28 | 0 | 72 | 66 | 62 |
+
+**17 of 18 web programs (and Friendzi) now compile for the Wasm kind, and
+every tick of every sequence agrees** (`OL_GEN=check`, outputs equal to the
+default kind's), with no trap. A caveat on coverage: agreement holds for
+the requests that ran; a crawled sequence need not reach every rule (for
+instance textproc's split and repeat run only for the requests that use
+them), so the new instances are checked only as far as the corpus reaches
+them.
+
+**epochs**, the one left, needs a compiler change, not a primitive: its
+step definition 40 (the next rows of a state relation) contains
+`concat(concat(concat(const, show(...)), const), escape(let(proj0/2(..),
+proj1/2(..))))` where the `let` types as `YBot` (the value comes from a
+source the compiler types as empty, so the code can never run), `escape`
+passes `YBot` through, and `PBin OConcat [YS; YBot]` has no `prim_rt`
+type, so the whole definition is refused even with every primitive typed
+by `prim_rt`. Proposal for the compiler piece: type a primitive applied to
+a `YBot` argument as `YBot` (or as `prim_rt` of its other arguments) and
+compile it to `unreachable`, since bottom-typed code cannot be reached;
+that is sound for `cexp`'s typing and needs no instance.
