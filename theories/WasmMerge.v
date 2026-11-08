@@ -393,3 +393,71 @@ Section Pass2.
         * split; [exact Hacc' | exact Hc'].
   Qed.
 End Pass2.
+
+(** ** Pass 1: the merge into a buffer of row addresses *)
+
+Lemma push_spec : forall M F a b buf k x y kt rest r acc c g' m t kx v,
+  nth_error (wm_funcs M) 0 = Some GirWasm.alloc -> F <> O ->
+  nth_error [V32 a; V32 b; V32 buf; V32 k; V32 x; V32 y; V32 kt; V32 rest; V64 r; V32 acc; V32 c] kx = Some (V32 v) ->
+  arena (V32 (Z.of_N t) :: g') m t -> 0 <= v < 2 ^ 32 -> 0 <= k -> k + 1 < 2 ^ 32 ->
+  seq (step M (exec F M)) (push kx) (mst a b buf k x y kt rest r acc c (V32 (Z.of_N t) :: g') m) [] = OTrap \/
+  exists m', seq (step M (exec F M)) (push kx) (mst a b buf k x y kt rest r acc c (V32 (Z.of_N t) :: g') m) [] =
+    ONormal (mst a b buf (k + 1) x y kt rest r acc c (V32 (Z.of_N (t + 4)) :: g') m') [] /\
+    arena (V32 (Z.of_N (t + 4)) :: g') m' (t + 4) /\ same_below t (mem_bytes m) (mem_bytes m') /\
+    GirWasm.ld (mem_bytes m') t 4 = v.
+Proof.
+  intros M F a b buf k x y kt rest r acc c g' m t kx v Hf HF Hkx Har Hv Hk Hk1.
+  unfold push. rewrite seq_app. cbn [seq step exec_basic mkval]. rewrite seq_app, seq1. unfold mst.
+  change (wrap I32 4) with 4.
+  destruct (alloc_step M F [V32 a; V32 b; V32 buf; V32 k; V32 x; V32 y; V32 kt; V32 rest; V64 r; V32 acc; V32 c] g' m t 4 [] Hf HF Har ltac:(lia)) as [Et | [m1 [Ea [Har1 Hs1]]]];
+    [rewrite Et; left; reflexivity |].
+  rewrite Ea. change (Z.to_N 4) with 4%N in *.
+  destruct (arena_facts _ _ _ Har1) as [Hsz1 [_ H32']].
+  assert (Wt : wrap I32 (Z.of_N t) = Z.of_N t) by (apply wrap_small; lia).
+  assert (Wv : wrap I32 v = v) by (apply wrap_small; lia).
+  assert (Wk : wrap I32 k = k) by (apply wrap_small; lia).
+  assert (Wk1 : wrap I32 (k + 1) = k + 1) by (apply wrap_small; lia).
+  assert (Ib : in_bounds m1 (Z.to_N (Z.of_N t) + 0) (N.of_nat 4) = true)
+    by (unfold in_bounds; apply N.leb_le; lia).
+  cbn [seq step exec_basic nth_error as_t eval_bin set_val typeof vt_eqb exec_store access_width option_map
+       with_locals with_mem mkval s_locals s_mem s_globals].
+  rewrite Hkx. cbn [seq step exec_basic nth_error as_t eval_bin set_val typeof vt_eqb exec_store access_width option_map
+       with_locals with_mem mkval s_locals s_mem s_globals].
+  rewrite Wv, Wt, Ib. cbn [seq step exec_basic nth_error as_t eval_bin set_val typeof vt_eqb exec_store access_width
+       option_map with_locals with_mem mkval s_locals s_mem s_globals].
+  gm1.
+  right. eexists. split; [reflexivity |].
+  split; [apply (arena_pages _ m1); [exact Har1 | unfold with_mem; cbn [s_mem mem_pages]; reflexivity] |].
+  split.
+  - intros z Hz. unfold with_mem; cbn [mem_bytes s_mem]. rewrite GirWasmProof.write_bytes_out by (left; lia). apply Hs1. exact Hz.
+  - unfold with_mem; cbn [mem_bytes s_mem]. replace (Z.to_N (Z.of_N t) + 0)%N with t by lia. apply (store4 m1); [lia | exact Hv].
+Qed.
+
+Lemma adv0_spec : forall M F a b buf k x y kt rest r acc c g m,
+  0 <= a < 2 ^ 32 -> in_bounds m (Z.to_N a) 4 = true ->
+  seq (step M (exec F M)) (adv 0) (mst a b buf k x y kt rest r acc c g m) [] =
+  ONormal (mst (GirWasm.ld (mem_bytes m) (Z.to_N a) 4) b buf k x y kt rest r acc c g m) [].
+Proof.
+  intros M F a b buf k x y kt rest r acc c g m Ha Ib.
+  assert (Wa : wrap I32 a = a) by (apply wrap_small; lia).
+  unfold adv. gm1. rewrite N.add_0_r, Ib. gm1. rewrite wrap_le4. reflexivity.
+Qed.
+
+Lemma adv1_spec : forall M F a b buf k x y kt rest r acc c g m,
+  0 <= b < 2 ^ 32 -> in_bounds m (Z.to_N b) 4 = true ->
+  seq (step M (exec F M)) (adv 1) (mst a b buf k x y kt rest r acc c g m) [] =
+  ONormal (mst a (GirWasm.ld (mem_bytes m) (Z.to_N b) 4) buf k x y kt rest r acc c g m) [].
+Proof.
+  intros M F a b buf k x y kt rest r acc c g m Hb Ib.
+  assert (Wb : wrap I32 b = b) by (apply wrap_small; lia).
+  unfold adv. gm1. rewrite N.add_0_r, Ib. gm1. rewrite wrap_le4. reflexivity.
+Qed.
+
+Lemma rel_lt_c : forall c, eval_rel I64 RLtS (wrap I64 (cmp_int c)) (wrap I64 0) = match c with Lt => true | _ => false end.
+Proof. intros []; reflexivity. Qed.
+
+Lemma eqz_c : forall c, (wrap I64 (cmp_int c) =? 0) = match c with Eq => true | _ => false end.
+Proof. intros []; reflexivity. Qed.
+
+Lemma row_cmp_decs : forall xs ys u w, decs xs = Some u -> decs ys = Some w -> row_cmp (GT xs) (GT ys) = vals_cmp u w.
+Proof. intros xs ys u w Du Dw. unfold row_cmp. rewrite Du, Dw. reflexivity. Qed.
