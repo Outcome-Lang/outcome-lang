@@ -45,6 +45,17 @@ let intern s =
   | Some s' -> s'
   | None -> Hashtbl.add names s s; s
 
+(* [part changes-tab(p: int) {]: the declaration so far starts with part and a
+   name, so this brace opens the part's template (tokens most recent first,
+   back to the end of the previous declaration) *)
+let part_header (toks : (token * pos) list) : bool =
+  let rec back acc = function
+    | [] -> acc
+    | ((SYM "." | SYM "}" | TEMPLATE _), _) :: _ -> acc
+    | t :: r -> back (t :: acc) r
+  in
+  match back [] toks with (IDENT "part", _) :: (IDENT _, _) :: _ -> true | _ -> false
+
 let tokenize (src : string) : (token * pos) array =
   let n = String.length src in
   let toks = ref [] in
@@ -127,7 +138,7 @@ let tokenize (src : string) : (token * pos) array =
       incr i;
       emit (STRING (Buffer.contents b)) p
     end
-    else if c = '{' && (match !toks with (IDENT "page", _) :: _ -> true | _ -> false) then begin
+    else if c = '{' && (match !toks with (IDENT "page", _) :: _ -> true | _ -> false || part_header !toks) then begin
       (* page { ... }: everything up to the matching brace, braces inside
          double-quoted strings aside *)
       incr i;

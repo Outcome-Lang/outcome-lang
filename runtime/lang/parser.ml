@@ -1462,25 +1462,6 @@ and route_name meth segs =
    a condition ({if c then a else b}, with then, is an expression). Nothing here is checked by itself: the rules go through the
    compiler and the verified checker like any others. *)
 
-type tattr = TStr of string | TExpr of expr | TFlag
-
-type titem =
-  | TElem of telem
-  | TText of string
-  | TTextExpr of expr
-  | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
-  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
-
-and telem = {
-  tag : string;
-  tkind : string option;
-  tkey : expr option;
-  tattrs : (string * tattr) list;
-  kids : titem list;
-  tpos : pos;
-  tsrc : string; (* the opening tag, for messages *)
-}
-
 let void_tags = [ "input"; "br"; "hr"; "img"; "area"; "col"; "source"; "wbr" ]
 
 (* The page's relations, declared by a program that has a page block. *)
@@ -1504,7 +1485,7 @@ let sub_state (text : string) (p : pos) : st =
 
 let at_end s what = if peek s <> EOF then error (pos s) "unexpected %s in %s" (show_token (peek s)) what
 
-let parse_page (raw : string) (base : pos) : decl list =
+let parse_template (raw : string) (base : pos) : titem list =
   let n = String.length raw in
   let i = ref 0 in
   let line = ref base.line and col = ref base.col in
@@ -1596,7 +1577,7 @@ let parse_page (raw : string) (base : pos) : decl list =
         let body, p = delimited '{' '}' in
         let t = String.trim body in
         let starts kw = String.length t > String.length kw && String.sub t 0 (String.length kw) = kw in
-        if t = "/for" || t = "/if" then begin
+        if t = "/for" || t = "/if" || t = "/with" then begin
           if close <> "{" ^ t ^ "}" then error p "{%s} does not close anything here" t;
           fin := true
         end
@@ -1606,6 +1587,13 @@ let parse_page (raw : string) (base : pos) : decl list =
           let ls = sep_by s parse_literal "," in
           at_end s "{for ...}";
           acc := TFor (ls, items "{/for}") :: !acc
+        end
+        else if starts "with " || starts "with\n" then begin
+          let s = sub_state body p in
+          advance s;
+          let ls = sep_by s parse_literal "," in
+          at_end s "{with ...}";
+          acc := TWith (ls, items "{/with}") :: !acc
         end
         else if (starts "if " || starts "if\n")
                 && (let s = sub_state body p in
@@ -1680,8 +1668,64 @@ let parse_page (raw : string) (base : pos) : decl list =
     let kids = if self_closed || List.mem tag void_tags then [] else items ("</" ^ tag ^ ">") in
     { tag; tkind = !kind; tkey = !key; tattrs = List.rev !attrs; kids; tpos = p; tsrc = src }
   in
-  let top = items "" in
-  (* ---- the rules ---- *)
+  items ""
+
+(* A part's variables, renamed apart for one use ([rn]: the names [is_var]
+   says are variables, not enum cases or constants). *)
+let rec rename_expr rn (e : expr) : expr =
+  let r = rename_expr rn in
+  let d =
+    match e.e with
+    | EVar x -> EVar (rn x)
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
+    | ENamed (c, a) -> ENamed (c, r a)
+    | ECall (f, args) -> ECall (f, List.map r args)
+    | EBin (o, a, b) -> EBin (o, r a, r b)
+    | EUn (o, a) -> EUn (o, r a)
+    | ETuple es -> ETuple (List.map r es)
+    | EProj (a, i) -> EProj (r a, i)
+    | EList es -> EList (List.map r es)
+    | EIf (c, a, b) -> EIf (r c, r a, r b)
+    | ELet (x, a, b) -> ELet (rn x, r a, r b)
+    | EFold (l, i, x, acc, b) -> EFold (r l, r i, rn x, rn acc, r b)
+    | ERecord fs -> ERecord (List.map (fun (f, a) -> (f, r a)) fs)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (f, b) -> (f, r b)) fs)
+    | EField (a, f) -> EField (r a, f)
+    | EMatch (a, b, x, c) -> EMatch (r a, r b, rn x, r c)
+    | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (c, xs, b, p) -> (c, List.map rn xs, r b, p)) cs)
+    | EOk (t, a) -> EOk (t, r a)
+    | EErr (t, a) -> EErr (t, r a)
+  in
+  { e with e = d }
+
+let rename_literal rn (l : literal) : literal =
+  match l with
+  | LNot (rel, args, p) -> LNot (rel, List.map (rename_expr rn) args, p)
+  | LBind (x, e, p) -> LBind (rn x, rename_expr rn e, p)
+  | LSome (x, e, p) -> LSome (rn x, rename_expr rn e, p)
+  | LIn (xs, e, p) -> LIn (List.map rn xs, rename_expr rn e, p)
+  | LExpr e -> LExpr (rename_expr rn e)
+
+let rec rename_item rn (t : titem) : titem =
+  match t with
+  | TElem el ->
+      TElem
+        { el with
+          tkey = Option.map (rename_expr rn) el.tkey;
+          tattrs = List.map (fun (a, v) -> (a, match v with TExpr e -> TExpr (rename_expr rn e) | v -> v)) el.tattrs;
+          kids = List.map (rename_item rn) el.kids }
+  | TText _ -> t
+  | TTextExpr e -> TTextExpr (rename_expr rn e)
+  | TFor (ls, b) -> TFor (List.map (rename_literal rn) ls, List.map (rename_item rn) b)
+  | TWith (ls, b) -> TWith (List.map (rename_literal rn) ls, List.map (rename_item rn) b)
+  | TIf (e, b) -> TIf (rename_expr rn e, List.map (rename_item rn) b)
+
+(* The rules of a page: its tree, with each part a tag like <changes-tab p={p}/>
+   stands for written out in its place. [parts]: each part's parameters and
+   tree. *)
+let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) -> true) (base : pos) (top : titem list) :
+    decl list =
+  let uses = ref 0 in
   let rules = ref [] in
   let add rel args conds (p : pos) src =
     Hashtbl.replace spans (p.line, p.col) src;
@@ -1731,15 +1775,52 @@ let parse_page (raw : string) (base : pos) : decl list =
          add "text" [ kind; key; e ] conds p src);
     List.iter
       (function
-        | TFor (ls, body) -> texts (kind, key) (conds @ ls) body p src
+        | TFor (ls, body) | TWith (ls, body) -> texts (kind, key) (conds @ ls) body p src
         | TIf (e, body) -> texts (kind, key) (conds @ [ LExpr e ]) body p src
         | _ -> ())
       kids
   in
   let counter = ref 0 in
-  let rec walk ~inside (parent : expr * expr) keyed conds (kids : titem list) =
+  let rec walk ?(stack = []) ~inside (parent : expr * expr) keyed conds (kids : titem list) =
     List.iter
       (function
+        (* a tag with a - is a part when the program has one of that name; with a
+           widget (widget "x.js"), any other is one of its custom elements *)
+        | TElem el when String.contains el.tag '-' && (List.mem_assoc el.tag parts || not widgets) -> (
+            (* a part: its tree here, its parameters bound to the tag's values *)
+            let p = el.tpos and name = el.tag in
+            match List.assoc_opt name parts with
+            | None ->
+                error p "no part <%s>%s" name
+                  (if parts = [] then ": declare it with part " ^ name ^ "(...) { ... }"
+                   else " (the parts: " ^ String.concat ", " (List.map fst parts) ^ ")")
+            | Some (params, body) ->
+                if List.mem name stack then
+                  error p "the part <%s> uses itself (%s): parts cannot recurse" name
+                    (String.concat " -> " (List.rev (name :: stack)));
+                if el.tkind <> None || el.tkey <> None then
+                  error p "<%s> is a part: its elements have names (#...), the tag has none" name;
+                if List.exists (function TText s -> String.trim s <> "" | _ -> true) el.kids then
+                  error p "<%s> is a part: it takes its parameters, not contents (write <%s .../>)" name name;
+                List.iter
+                  (fun (a, _) ->
+                    if not (List.mem a params) then
+                      error p "the part <%s> has no parameter %s (its parameters: %s)" name a (String.concat ", " params))
+                  el.tattrs;
+                incr uses;
+                let u = !uses in
+                let rn x = if is_var x then x ^ "'" ^ string_of_int u else x in
+                let binds =
+                  List.map
+                    (fun x ->
+                      match List.assoc_opt x el.tattrs with
+                      | Some (TExpr e) -> LBind (rn x, e, p)
+                      | Some (TStr s) -> LBind (rn x, str s p, p)
+                      | Some TFlag -> error p "the parameter %s of <%s> needs a value: %s={...}" x name x
+                      | None -> error p "<%s> needs its parameter %s" name x)
+                    params
+                in
+                walk ~stack:(name :: stack) ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
         | TElem el ->
             let p = el.tpos in
             let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
@@ -1768,10 +1849,13 @@ let parse_page (raw : string) (base : pos) : decl list =
                 add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
               (List.filter (fun (a, _) -> a <> "order") el.tattrs);
             texts me conds el.kids p el.tsrc;
-            walk ~inside:true me keyed conds el.kids
-        | TFor (ls, body) -> walk ~inside parent false (conds @ ls) body
-        (* an {if} does not repeat what it holds: a key from above still names it *)
-        | TIf (e, body) -> walk ~inside parent keyed (conds @ [ LExpr e ]) body
+            walk ~stack ~inside:true me keyed conds el.kids
+        | TFor (ls, body) -> walk ~stack ~inside parent false (conds @ ls) body
+        (* a {with} draws what it holds at most once, and an {if} does not repeat
+           it: a key from above still names it (two elements the key cannot tell
+           apart are two facts for one key: the page's key proof refuses them) *)
+        | TWith (ls, body) -> walk ~stack ~inside parent keyed (conds @ ls) body
+        | TIf (e, body) -> walk ~stack ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")
@@ -1820,7 +1904,25 @@ let parse_program ?(base = 0) (src : string) : decl list =
         let p = pos s in
         advance s;
         has_page := true;
-        loop (List.rev_append (parse_page raw p) acc)
+        loop (DPage (parse_template raw p, p) :: acc)
+    | IDENT "part", IDENT _ ->
+        (* [part changes-tab(p: int) { ... }]: a piece of a page, used as <changes-tab p={...}/> *)
+        let p = pos s in
+        advance s;
+        let first = ident s in
+        let rec rest acc = match peek s with SYM "-" -> advance s; rest (acc ^ "-" ^ ident s) | _ -> acc in
+        let name = rest first in
+        if not (String.contains name '-') then
+          error p "a part's name has a - in it (like changes-tab), so it is never taken for an HTML tag: %s" name;
+        expect_sym s "(";
+        let params = list_until s (fun s -> let x = typed_name s "parameter" in (x, parse_type s)) ")" in
+        expect_sym s ")";
+        (match peek s with
+         | TEMPLATE raw ->
+             let tp = pos s in
+             advance s;
+             loop (DPart (name, params, parse_template raw tp, p) :: acc)
+         | t -> error (pos s) "expected { ... } (the part's elements) but found %s" (show_token t))
     | _ ->
         let d = parse_decl s in
         let more = !extra in
