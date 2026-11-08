@@ -266,11 +266,11 @@ let prim_str (p : C.prim) : string =
       | C.OAdd -> "add" | C.OSub -> "sub" | C.OMul -> "mul" | C.ODiv -> "div" | C.OMod -> "mod" | C.OLt -> "lt"
       | C.OLe -> "le" | C.OEq -> "eq" | C.OAnd -> "and" | C.OOr -> "or" | C.OConcat -> "concat" | C.OPrefix -> "prefix"
       | C.OSlice -> "slice" | C.OByte -> "byte" | C.OFind -> "find" | C.OSplit -> "split" | C.ORepeat -> "repeat"
-      | C.OSliceChars -> "slice_chars")
+      | C.OSliceChars -> "slice_chars" | C.OHmac -> "hmac" | C.OPwHash -> "pwhash")
   | C.PUn o -> "PUn " ^ (match o with
       | C.ONot -> "not" | C.ONeg -> "neg" | C.OStrLen -> "strlen" | C.OShow -> "show" | C.OEscape -> "escape"
       | C.OJoin -> "join" | C.OParseInt -> "parse_int" | C.OChars -> "chars" | C.OLower -> "lower" | C.OUpper -> "upper"
-      | C.OCharLen -> "char_len" | C.OFromByte -> "from_byte" | C.ORev -> "rev") | C.PCmp -> "PCmp" | C.PSortRows _ -> "PSortRows" | C.PSortPairs _ -> "PSortPairs"
+      | C.OCharLen -> "char_len" | C.OFromByte -> "from_byte" | C.ORev -> "rev" | C.OSha256 -> "sha256") | C.PCmp -> "PCmp" | C.PSortRows _ -> "PSortRows" | C.PSortPairs _ -> "PSortPairs"
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
