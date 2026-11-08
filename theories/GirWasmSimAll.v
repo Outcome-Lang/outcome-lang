@@ -11,13 +11,13 @@
     - [GirWasmMap]: the map shapes of [XRange] and [XFoldR] over an array
       ([map_code] for scalar elements, the general fold otherwise).
 
-    [okA] is the fragment: every construct but string concatenation, and the primitives outside [prim_ok] (table
-    reads through [view_args], [ODiv]/[OMod], [PArith], row conversions). [compile_value_sound_all] is the program-level
+    [okA] is the fragment: every construct but string concatenation, and the primitives outside [prim_okA]
+    ([ODiv]/[OMod], [PArith], row conversions). [compile_value_sound_all] is the program-level
     statement for it. *)
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
-  GirWasmSim GirWasmCons GirWasmPrim GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL GirWasmMap.
+  GirWasmSim GirWasmCons GirWasmPrim GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL GirWasmMap GirWasmTab GirWasmPrimAll.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -33,7 +33,7 @@ Fixpoint okA (e : ge) : bool :=
   | XFoldR l i b => okA l && okA i && okA b
   | XRange lo hi i b => okA lo && okA hi && okA i && okA b
   | XWhile n s c b => okA n && okA s && okA c && okA b
-  | XPrim p es => prim_ok p && forallb okA es
+  | XPrim p es => prim_okA p && forallb okA es
   end.
 
 Lemma sime_all : forall L db e, sime L db e -> sim_all L db e.
@@ -118,7 +118,7 @@ Proof.
   - intros a b IHa IHb H. cbn [okA] in H. andb_split. split; [apply glet_sim; [apply IHa | apply IHb]; auto | exact I].
   - intros l n c IHl IHn IHc H. cbn [okA] in H. andb_split. split; [apply matchl_sim; [apply IHl | apply IHn | apply IHc]; auto | exact I].
   - intros p es IHes H. cbn [okA] in H. apply andb_true_iff in H as [Hp Hes]. split; [| exact I].
-    apply prim_sim; [exact Hlib | exact Hp | apply all_sime; [| exact Hes]].
+    apply prim_simA; [exact Hlib | exact Hp | apply all_sime; [| exact Hes]].
     eapply Forall_impl; [| exact IHes]. intros x Hx Ho. apply Hx, Ho.
   - intros _. split; [apply bail_simx | exact I].
 Qed.
