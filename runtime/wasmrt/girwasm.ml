@@ -71,7 +71,75 @@ let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
    when it returns, the original returns the same) instead of the program
    itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
    pass"). *)
-let fuse (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+let fuse0 (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+
+(* MEASUREMENT ONLY, UNSAFE (OL_WASM_FUSE_EXP): what removing work would
+   save, before any proof. 's': every [PSortPairs [x]] and [PSortRows [x]]
+   becomes [x]; 'm': every [PMergeRows [PToList [XGlob _]; x]] becomes [x].
+   Wrong in general; OL_GEN=check says where. *)
+let exp_has c = match Sys.getenv_opt "OL_WASM_FUSE_EXP" with Some v -> String.contains v c | None -> false
+
+let rec exp_rw (e : C.ge) : C.ge =
+  let r = exp_rw in
+  match e with
+  | C.XVar _ | C.XGlob _ | C.XConst _ | C.XNil | C.XBail -> e
+  | C.XLet0 (a, b) -> C.XLet0 (r a, r b)
+  | C.XWith (es, b) -> C.XWith (List.map r es, r b)
+  | C.XIf0 (c, a, b) -> C.XIf0 (r c, r a, r b)
+  | C.XTup es -> C.XTup (List.map r es)
+  | C.XProj (n, i, a) -> C.XProj (n, i, r a)
+  | C.XInl a -> C.XInl (r a)
+  | C.XInr a -> C.XInr (r a)
+  | C.XCase (a, l, rr) -> C.XCase (r a, r l, r rr)
+  | C.XCons (h, t) -> C.XCons (r h, r t)
+  | C.XFoldR (l, i, b) -> C.XFoldR (r l, r i, r b)
+  | C.XRange (lo, hi, i, b) -> C.XRange (r lo, r hi, r i, r b)
+  | C.XWhile (n, st, c, b) -> C.XWhile (r n, r st, r c, r b)
+  | C.XGLet (a, b) -> C.XGLet (r a, r b)
+  | C.XMatchL (l, n, c) -> C.XMatchL (r l, r n, r c)
+  | C.XPrim ((C.PSortPairs _ | C.PSortRows _), [ x ]) when exp_has 's' -> r x
+  | C.XPrim (C.PMergeRows _, [ C.XPrim (C.PToList, [ C.XGlob _ ]); x ]) when exp_has 'm' -> r x
+  | C.XPrim (p, es) -> C.XPrim (p, List.map r es)
+
+(* 'f' (bench/app.ol's step only: definitions 7 = items, 9 = response;
+   globals 11 = request, 12 = response's row input, 14 = todo): the
+   response as the design's target shape for rewrites 3, 4 and 6, one scan
+   of the requests writing the page in one loop over the todos (no tick
+   lookup); 'd': items' table empty (dead). *)
+let exp_app (ds : C.ge list) : C.ge list =
+  let z n = C.XConst (C.GI (Big_int_Z.big_int_of_int n)) in
+  let str s = C.XConst (C.GS s) in
+  let p1 p a = C.XPrim (p, [ a ]) and p2 p a b = C.XPrim (p, [ a; b ]) in
+  let len g = p1 C.PLen (C.XGlob g) in
+  let eq a b = p2 (C.PBin C.OEq) a b and sub a b = p2 (C.PBin C.OSub) a b in
+  (* profiling modifiers (outputs differ: OL_SUITE_NOCHECK=1): 'e' the
+     title unescaped, 'n' no number, 'g' rows read backwards (no index
+     arithmetic) *)
+  let ps = [ C.RLit "<li id=\"t"; (if exp_has 'n' then C.RLit "1" else C.RShow 0); C.RLit "\" class=\"";
+             C.RIf0 (1, "done", "open"); C.RLit "\">"; (if exp_has 'e' then C.RStr 2 else C.REsc 2); C.RLit "</li>" ] in
+  let loop =
+    C.XRange (z 0, len 14, str "<ul>",
+      C.XLet0 (p2 C.PGet (C.XGlob 14) (if exp_has 'g' then C.XVar 0 else sub (sub (len 14) (z 1)) (C.XVar 0)),
+        C.XPrim (C.PAppend ps, [ C.XVar 2; C.XProj (3, 0, C.XVar 0); C.XProj (3, 2, C.XVar 0); C.XProj (3, 1, C.XVar 0) ]))) in
+  let scan =
+    C.XRange (z 0, len 11, C.XVar 0,
+      C.XLet0 (p2 C.PGet (C.XGlob 11) (C.XVar 0),
+        C.XLet0 (C.XProj (3, 0, C.XVar 0),
+          C.XIf0 (eq (C.XProj (3, 1, C.XVar 1)) (str "GET"),
+            C.XIf0 (eq (C.XProj (3, 2, C.XVar 1)) (str "/"),
+              C.XCons (C.XTup [ C.XVar 0; z 200; str "text/html"; C.XPrim (C.PAppend [ C.RLit "</ul>" ], [ loop ]) ], C.XVar 3),
+              C.XVar 3),
+            C.XVar 3)))) in
+  let resp = p1 C.PArr (p2 (C.PMergeRows []) (p1 C.PToList (C.XGlob 12)) (p1 (C.PSortRows []) (C.XWith ([ C.XNil ], scan)))) in
+  List.mapi (fun i d ->
+    if i = 9 && exp_has 'f' then resp
+    else if i = 7 && exp_has 'd' then p1 C.PArr C.XNil
+    else d) ds
+
+let fuse (p : C.gprog) : C.gprog =
+  let p = fuse0 p in
+  if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
+  else { C.gp_defs = exp_app (List.map exp_rw p.C.gp_defs); C.gp_main = exp_rw p.C.gp_main }
 
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
@@ -461,6 +529,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         Printf.eprintf "diag step main: %s
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
+      if Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "1" then
+        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse k.C.gk_step).C.gp_defs;
       let logged = ref [] in
       let lib = if variant 'p' then { C.bench_lib with C.pl_inst = (fun pr ats ->
         if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } else C.bench_lib in

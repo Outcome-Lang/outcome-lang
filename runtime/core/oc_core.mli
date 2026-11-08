@@ -9258,6 +9258,23 @@ val join_loop : ge -> ge -> ge
 
 val join_rw : ge -> ge
 
+val abody_parts : ge -> ((ge * rpiece list) * ge list) option
+
+val abody : ge -> bool
+
+val seed_r : ge -> string -> ge option
+
+val seed : ge -> string -> ge option
+
+val pge1 : rpiece -> bool
+
+val unshiftp : rpiece -> rpiece
+
+val seed_parts :
+  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
+
+val seed_rw : ge -> ge option
+
 val rw : ge -> ge
 
 val fz : ge -> ge

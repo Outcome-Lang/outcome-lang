@@ -40132,6 +40132,138 @@ let join_rw e =
     if uses0 (Stdlib.Int.succ 0) h then e else join_loop l0 h
   | None -> e
 
+(** val abody_parts : ge -> ((ge * rpiece list) * ge list) option **)
+
+let abody_parts = function
+| XLet0 (g, b1) ->
+  (match b1 with
+   | XPrim (p, es) ->
+     (match p with
+      | PAppend ps ->
+        (match es with
+         | [] -> None
+         | g0 :: args ->
+           (match g0 with
+            | XVar i ->
+              ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                 (fun _ -> None)
+                 (fun n0 ->
+                 (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                   (fun _ -> None)
+                   (fun n1 ->
+                   (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                     (fun _ -> Some ((g, ps), args))
+                     (fun _ -> None)
+                     n1)
+                   n0)
+                 i)
+            | _ -> None))
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val abody : ge -> bool **)
+
+let abody b0 =
+  match abody_parts b0 with
+  | Some p ->
+    let (p0, args) = p in
+    let (g, _) = p0 in
+    (&&) (negb (uses0 (Stdlib.Int.succ 0) g))
+      (negb (existsb (uses0 (Stdlib.Int.succ (Stdlib.Int.succ 0))) args))
+  | None -> false
+
+(** val seed_r : ge -> string -> ge option **)
+
+let seed_r r p =
+  match r with
+  | XRange (lo, hi, i, b0) ->
+    (match i with
+     | XConst c ->
+       (match c with
+        | GS s ->
+          ((* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+             (fun _ ->
+             if abody b0
+             then Some (XRange (lo, hi, (XConst (GS p)), b0))
+             else None)
+             (fun _ _ -> None)
+             s)
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
+
+(** val seed : ge -> string -> ge option **)
+
+let seed j p =
+  match j with
+  | XLet0 (a, r) -> option_map (fun x -> XLet0 (a, x)) (seed_r r p)
+  | _ -> seed_r j p
+
+(** val pge1 : rpiece -> bool **)
+
+let pge1 = function
+| RLit _ -> true
+| RStr a -> Nat.ltb 0 a
+| RShow a -> Nat.ltb 0 a
+| REsc a -> Nat.ltb 0 a
+| RIf0 (a, _, _) -> Nat.ltb 0 a
+
+(** val unshiftp : rpiece -> rpiece **)
+
+let unshiftp = function
+| RLit s -> RLit s
+| RStr a -> RStr (pred a)
+| RShow a -> RShow (pred a)
+| REsc a -> REsc (pred a)
+| RIf0 (a, t0, e) -> RIf0 ((pred a), t0, e)
+
+(** val seed_parts :
+    rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option **)
+
+let seed_parts ps args =
+  match ps with
+  | [] -> None
+  | r :: l0 ->
+    (match r with
+     | RLit p ->
+       (match l0 with
+        | [] -> None
+        | r0 :: rest ->
+          (match r0 with
+           | RStr a ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ ->
+                match args with
+                | [] -> None
+                | j :: args' -> Some (((p, rest), j), args'))
+                (fun _ -> None)
+                a)
+           | _ -> None))
+     | _ -> None)
+
+(** val seed_rw : ge -> ge option **)
+
+let seed_rw e =
+  let (ps, args0) = pc 0 e in
+  (match seed_parts ps args0 with
+   | Some p0 ->
+     let (p1, args) = p0 in
+     let (p2, j) = p1 in
+     let (p, rest) = p2 in
+     (match seed j p with
+      | Some j' ->
+        if (&&) (forallb pge1 rest)
+             (forallb (pok (length args)) (map unshiftp rest))
+        then Some (XPrim ((PAppend (map unshiftp rest)), (j' :: args)))
+        else None
+      | None -> None)
+   | None -> None)
+
 (** val rw : ge -> ge **)
 
 let rw e = match e with
@@ -40148,9 +40280,13 @@ let rw e = match e with
          | _ :: l0 ->
            (match l0 with
             | [] -> e
-            | _ :: l1 -> (match l1 with
-                          | [] -> chain_rw e
-                          | _ :: _ -> e)))
+            | _ :: l1 ->
+              (match l1 with
+               | [] ->
+                 (match seed_rw e with
+                  | Some e' -> e'
+                  | None -> chain_rw e)
+               | _ :: _ -> e)))
       | _ -> e)
    | _ -> e)
 | _ -> e

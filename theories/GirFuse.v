@@ -769,12 +769,213 @@ Proof.
   rewrite geval_foldr, El. exact (fold_map_ok G rho h xs ss F).
 Qed.
 
+(** ** A loop as the rest of a chain: its seed
+
+    [p ++ loop ++ s], where [loop] appends to an accumulator that starts at
+    [""] (the [join] loop above), becomes the loop started at [p], then
+    [s] appended: the text the loop wrote is not copied again. *)
+
+Lemma geval_irrel : forall G e rho rho', (forall i, uses i e = true -> nth_error rho' i = nth_error rho i) ->
+  geval G rho' e = geval G rho e.
+Proof.
+  intros G e rho rho' A.
+  rewrite <- (geval_ren e (fun i => i) G rho' rho') by (intros i _; reflexivity).
+  apply geval_ren. exact A.
+Qed.
+
+Lemma gevals_irrel : forall G es rho rho', (forall i, existsb (uses i) es = true -> nth_error rho' i = nth_error rho i) ->
+  gevals G rho' es = gevals G rho es.
+Proof.
+  intros G es rho rho' A. induction es as [|e es IH]; [reflexivity |]. cbn [gevals].
+  rewrite (geval_irrel G e rho rho') by (intros i Hi; apply A; cbn [existsb]; rewrite Hi; reflexivity).
+  rewrite IH by (intros i Hi; apply A; cbn [existsb]; rewrite Hi, orb_true_r; reflexivity). reflexivity.
+Qed.
+
+(** A loop body (index 0, accumulator 1) that binds a value it computes
+    without the accumulator, then appends to the accumulator, reading it
+    nowhere else. *)
+Definition abody_parts (b : ge) : option (ge * list rpiece * list ge) :=
+  match b with XLet g (XPrim (PAppend ps) (XVar 2 :: args)) => Some (g, ps, args) | _ => None end.
+
+Lemma abody_parts_ok : forall b g ps args, abody_parts b = Some (g, ps, args) ->
+  b = XLet g (XPrim (PAppend ps) (XVar 2 :: args)).
+Proof.
+  intros b g ps args H. unfold abody_parts in H.
+  repeat match type of H with
+  | context [match ?x with _ => _ end] => is_var x; destruct x; try discriminate
+  end.
+  injection H as <- <- <-. reflexivity.
+Qed.
+
+Definition abody (b : ge) : bool :=
+  match abody_parts b with
+  | Some (g, _, args) => negb (uses 1 g) && negb (existsb (uses 2) args)
+  | None => false
+  end.
+
+(** Such a body's text does not depend on the accumulator. *)
+Lemma abody_eq : forall G b k a rest, abody b = true ->
+  geval G (k :: GS a :: rest) b =
+  match geval G (k :: GS EmptyString :: rest) b with Some (GS t) => Some (GS (String.append a t)) | _ => None end.
+Proof.
+  intros G b k a rest Hb. unfold abody in Hb.
+  destruct (abody_parts b) as [[[g ps] args]|] eqn:E; [| discriminate].
+  rewrite (abody_parts_ok _ _ _ _ E). apply andb_true_iff in Hb as [Hg Ha]. apply negb_true_iff in Hg, Ha.
+  assert (Eg : geval G (k :: GS a :: rest) g = geval G (k :: GS EmptyString :: rest) g).
+  { apply geval_irrel. intros [|[|i]] Hi; try reflexivity. rewrite Hg in Hi. discriminate. }
+  destruct (geval G (k :: GS EmptyString :: rest) g) as [x|] eqn:Ex;
+    [| rewrite (let_none _ _ _ _ Ex), (let_none _ _ _ _ Eg); reflexivity].
+  rewrite (let_some _ _ _ _ _ Ex), (let_some _ _ _ _ _ Eg).
+  assert (Ea : gevals G (x :: k :: GS a :: rest) args = gevals G (x :: k :: GS EmptyString :: rest) args).
+  { apply gevals_irrel. intros [|[|[|i]]] Hi; try reflexivity. rewrite Ha in Hi. discriminate. }
+  rewrite !geval_prim. cbn [gevals geval nth_error]. rewrite Ea.
+  destruct (gevals G (x :: k :: GS EmptyString :: rest) args) as [vs|]; [| reflexivity].
+  cbv beta iota. rewrite !append_sem. destruct (render vs ps); reflexivity.
+Qed.
+
+Lemma seed_go : forall G rho b hh p m v, abody b = true -> range_go G rho b hh (GS p) m = Some v ->
+  exists t, v = GS (String.append p t) /\ range_go G rho b hh (GS EmptyString) m = Some (GS t).
+Proof.
+  intros G rho b hh p m v Hb. revert v. induction m as [|m IH]; intros v H.
+  - cbn in H. injection H as <-. exists EmptyString. rewrite append_nil_r. split; reflexivity.
+  - cbn [range_go] in H |- *. destruct (range_go G rho b hh (GS p) m) as [acc|] eqn:Ea; [| discriminate].
+    destruct (IH acc eq_refl) as [t1 [-> E1]]. rewrite E1.
+    rewrite (abody_eq G b _ (String.append p t1) rho Hb) in H. rewrite (abody_eq G b _ t1 rho Hb).
+    destruct (geval G (GI (hh - Z.of_nat (S m)) :: GS EmptyString :: rho) b) as [[| | | t | | | | | | |]|];
+      cbv beta iota in H; try discriminate.
+    injection H as <-. exists (String.append t1 t). rewrite append_assoc. split; reflexivity.
+Qed.
+
+Lemma seed_range : forall G rho lo hi b p v, abody b = true ->
+  geval G rho (XRange lo hi (XConst (GS p)) b) = Some v ->
+  exists t, v = GS (String.append p t) /\ geval G rho (XRange lo hi (XConst (GS EmptyString)) b) = Some (GS t).
+Proof.
+  intros G rho lo hi b p v Hb H. rewrite geval_range in H |- *. cbn [geval] in H |- *.
+  destruct (geval G rho lo) as [[| | l | | | | | | | |]|]; try discriminate.
+  destruct (geval G rho hi) as [[| | h | | | | | | | |]|]; try discriminate.
+  exact (seed_go _ _ _ _ _ _ _ Hb H).
+Qed.
+
+(** The loop [J] started at [p] instead of [""]. *)
+Definition seed_r (R : ge) (p : string) : option ge :=
+  match R with
+  | XRange lo hi (XConst (GS EmptyString)) b => if abody b then Some (XRange lo hi (XConst (GS p)) b) else None
+  | _ => None
+  end.
+
+Definition seed (J : ge) (p : string) : option ge :=
+  match J with
+  | XLet a R => option_map (XLet a) (seed_r R p)
+  | _ => seed_r J p
+  end.
+
+Lemma seed_r_ok : forall G rho R p R' v, seed_r R p = Some R' -> geval G rho R' = Some v ->
+  exists t, v = GS (String.append p t) /\ geval G rho R = Some (GS t).
+Proof.
+  intros G rho R p R' v H Hv. unfold seed_r in H.
+  repeat match type of H with
+  | context [match ?x with _ => _ end] => is_var x; destruct x; try discriminate
+  end.
+  match type of H with context [abody ?b] => destruct (abody b) eqn:Hb end; [| discriminate].
+  injection H as <-. exact (seed_range _ _ _ _ _ _ _ Hb Hv).
+Qed.
+
+Lemma seed_ok : forall G rho J p J' v, seed J p = Some J' -> geval G rho J' = Some v ->
+  exists t, v = GS (String.append p t) /\ geval G rho J = Some (GS t).
+Proof.
+  intros G rho J p J' v H Hv. destruct J; try exact (seed_r_ok _ _ _ _ _ _ H Hv).
+  cbn [seed] in H. destruct (seed_r J2 p) as [R'|] eqn:E; [| discriminate]. injection H as <-.
+  cbn [geval] in Hv |- *. destruct (geval G rho J1) as [w|]; [| discriminate]. exact (seed_r_ok _ _ _ _ _ _ E Hv).
+Qed.
+
+Definition pge1 (p : rpiece) : bool :=
+  match p with RLit _ => true | RStr a | RShow a | REsc a | RIf a _ _ => Nat.ltb 0 a end.
+
+Definition unshiftp (p : rpiece) : rpiece :=
+  match p with
+  | RLit s => RLit s
+  | RStr a => RStr (pred a)
+  | RShow a => RShow (pred a)
+  | REsc a => REsc (pred a)
+  | RIf a t e => RIf (pred a) t e
+  end.
+
+Lemma unshift_ok : forall ps, forallb pge1 ps = true -> map (shiftp 1) (map unshiftp ps) = ps.
+Proof.
+  induction ps as [|p ps IH]; intros H; [reflexivity |]. cbn [forallb] in H. apply andb_true_iff in H as [Hp H].
+  cbn [map]. rewrite (IH H). f_equal.
+  destruct p as [s | a | a | a | a t e]; cbn [pge1] in Hp; try reflexivity;
+    (destruct a; [discriminate | reflexivity]).
+Qed.
+
+(** A chain is the string its pieces render. *)
+Lemma concat_strv : forall G rho x y, geval G rho (XPrim (PBin OConcat) [x; y]) =
+  match strv (geval G rho (XPrim (PBin OConcat) [x; y])) with Some s => Some (GS s) | None => None end.
+Proof.
+  intros G rho x y. rewrite geval_prim. cbn [gevals]. destruct (geval G rho x) as [vx|] eqn:Ex; [| reflexivity].
+  destruct (geval G rho y) as [vy|] eqn:Ey; [| reflexivity].
+  cbv beta iota. rewrite concat_sem. destruct vx; destruct vy; reflexivity.
+Qed.
+
+(** A chain that starts with a constant and then an expression. *)
+Definition seed_parts (ps : list rpiece) (args : list ge) : option (string * list rpiece * ge * list ge) :=
+  match ps, args with RLit p :: RStr O :: rest, J :: args' => Some (p, rest, J, args') | _, _ => None end.
+
+Lemma seed_parts_ok : forall ps args p rest J args', seed_parts ps args = Some (p, rest, J, args') ->
+  ps = RLit p :: RStr 0 :: rest /\ args = J :: args'.
+Proof.
+  intros ps args p rest J args' H. unfold seed_parts in H.
+  repeat match type of H with
+  | context [match ?x with _ => _ end] => is_var x; destruct x; try discriminate
+  end.
+  injection H as <- <- <- <-. split; reflexivity.
+Qed.
+
+Definition seed_rw (e : ge) : option ge :=
+  let (ps, args0) := pc 0 e in
+  match seed_parts ps args0 with
+  | Some (p, rest, J, args) =>
+      match seed J p with
+      | Some J' =>
+          if forallb pge1 rest && forallb (pok (length args)) (map unshiftp rest)
+          then Some (XPrim (PAppend (map unshiftp rest)) (J' :: args)) else None
+      | None => None
+      end
+  | None => None
+  end.
+
+Theorem seed_rw_ok : forall G rho x y e' v, seed_rw (XPrim (PBin OConcat) [x; y]) = Some e' ->
+  geval G rho e' = Some v -> geval G rho (XPrim (PBin OConcat) [x; y]) = Some v.
+Proof.
+  intros G rho x y e' v H Hv. set (e := XPrim (PBin OConcat) [x; y]) in *. unfold seed_rw in H.
+  destruct (pc_ok e 0 G rho) as [S _]. revert S H. destruct (pc 0 e) as [ps args0] eqn:Ep. cbn [fst snd]. intros S H.
+  destruct (seed_parts ps args0) as [[[[s rest] J] args]|] eqn:Sp; [| discriminate].
+  destruct (seed_parts_ok _ _ _ _ _ _ Sp) as [-> ->].
+  destruct (seed J s) as [J'|] eqn:Es; [| discriminate].
+  destruct (forallb pge1 rest && forallb (pok (length args)) (map unshiftp rest)) eqn:Hc; [| discriminate].
+  apply andb_true_iff in Hc as [H1 H2]. injection H as <-.
+  rewrite geval_prim in Hv. cbn [gevals] in Hv.
+  destruct (geval G rho J') as [vJ|] eqn:EJ'; cbv beta iota in Hv; [| discriminate].
+  destruct (seed_ok _ _ _ _ _ _ Es EJ') as [t [-> EJ]].
+  destruct (gevals G rho args) as [vs|] eqn:Vs; cbv beta iota in Hv; [| discriminate].
+  rewrite append_sem in Hv. destruct (render vs (map unshiftp rest)) as [r|] eqn:Rr; [| discriminate].
+  injection Hv as <-.
+  assert (Rr' : render (GS t :: vs) rest = Some r).
+  { rewrite <- (unshift_ok rest H1).
+    pose proof (render_shift [GS t] vs [] (map unshiftp rest)) as RS. rewrite app_nil_r in RS. cbn [app length] in RS.
+    rewrite RS by (rewrite (gevals_length _ _ _ _ Vs); exact H2). exact Rr. }
+  specialize (S [] [] (GS t :: vs) eq_refl). cbn [gevals] in S. rewrite EJ, Vs in S. specialize (S eq_refl).
+  rewrite app_nil_r in S. cbn [app render piece nth_error] in S. rewrite Rr' in S. cbv beta iota in S.
+  unfold e in S |- *. rewrite concat_strv, <- S. rewrite append_assoc. reflexivity.
+Qed.
+
 (** ** The pass *)
 
-(** At a primitive whose arguments are fused: a [join] of a map, or a chain. *)
+(** At a primitive whose arguments are fused: a [join] of a map, or a chain
+    (seeding a loop it starts with, or into one [PAppend]). *)
 Definition rw (e : ge) : ge :=
   match e with
-  | XPrim (PBin OConcat) [_; _] => chain_rw e
+  | XPrim (PBin OConcat) [_; _] => match seed_rw e with Some e' => e' | None => chain_rw e end
   | XPrim (PUn OJoin) _ => join_rw e
   | _ => e
   end.
@@ -785,7 +986,9 @@ Proof.
   destruct e; try exact H. destruct p; try exact H; destruct o; try exact H.
   - exact (join_ok _ _ _ _ H).
   - destruct es as [|x es]; try exact H. destruct es as [|y es]; try exact H. destruct es; try exact H.
-    rewrite chain_eq in H. exact H.
+    destruct (seed_rw (XPrim (PBin OConcat) [x; y])) as [e'|] eqn:Es.
+    + exact (seed_rw_ok _ _ _ _ _ _ Es H).
+    + rewrite chain_eq in H. exact H.
 Qed.
 
 Fixpoint fz (e : ge) : ge :=
