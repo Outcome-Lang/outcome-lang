@@ -80,6 +80,7 @@ theories/GirWasmProof.v
 theories/GirWasmFrag.v
 theories/GirWasmTerm.v
 theories/GirWasmLoop.v
+theories/GirWasmMem.v
 theories/GirWasmSim.v
 theories/GirWasmWrites.v
 theories/GirWasmBench.v

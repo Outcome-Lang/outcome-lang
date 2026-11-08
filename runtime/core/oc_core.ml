@@ -34895,16 +34895,22 @@ let store_at kp off t0 k =
 (** val alloc_into : Big_int_Z.big_int -> int -> instr list **)
 
 let alloc_into n0 kp =
-  (IGlobalGet 0) :: ((ILocalSet kp) :: ((ILocalGet
-    kp) :: (IExtendU :: ((IConst (I64, (Z.of_N n0))) :: ((IBin (I64,
-    BAdd0)) :: (IMemSize :: (IExtendU :: ((IConst (I64,
-    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    Big_int_Z.unit_big_int)))))) :: ((IBin (I64, BShl)) :: ((IRel (I64,
-    RGeU)) :: ((IIf0 (None, ((IConst (I32, (Z.of_N n0))) :: ((ICall
-    0) :: ((ILocalSet kp) :: []))), ((ILocalGet kp) :: ((IConst (I32,
-    (Z.of_N n0))) :: ((IBin (I32, BAdd0)) :: ((IGlobalSet
-    0) :: [])))))) :: [])))))))))))
+  if N.ltb n0
+       (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+  then (IGlobalGet 0) :: ((ILocalSet kp) :: ((ILocalGet
+         kp) :: (IExtendU :: ((IConst (I64, (Z.of_N n0))) :: ((IBin (I64,
+         BAdd0)) :: (IMemSize :: (IExtendU :: ((IConst (I64,
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+         Big_int_Z.unit_big_int)))))) :: ((IBin (I64, BShl)) :: ((IRel (I64,
+         RGeU)) :: ((IIf0 (None, ((IConst (I32, (Z.of_N n0))) :: ((ICall
+         0) :: ((ILocalSet kp) :: []))), ((ILocalGet kp) :: ((IConst (I32,
+         (Z.of_N n0))) :: ((IBin (I32, BAdd0)) :: ((IGlobalSet
+         0) :: [])))))) :: [])))))))))))
+  else IUnreachable :: []
 
 (** val alloc_dyn : int -> int -> instr list **)
 

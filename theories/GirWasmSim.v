@@ -205,7 +205,7 @@ Proof.
       - rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
         intros a' v' H'. eapply Rj; eauto. }
     repeat match goal with H : match ?x with _ => _ end |- _ => destruct x; try contradiction end;
-    destruct H as [Hp Hs]; (split; [exact Hp | apply Hgen, Hs]).
+    destruct H as [Hp [Hc Hs]]; (split; [exact Hp | split; [exact Hc | apply Hgen, Hs]]).
   - (* YV *)
     destruct (join x y) as [zz|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-. cbn [rflat] in *.
     assert (Hgen : forall p c l, arr (rmem m lim x) (msize x) lim p c l -> arr (rmem m lim zz) (msize zz) lim p c l).
@@ -218,7 +218,7 @@ Proof.
       - rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
         intros a' v' H'. eapply Rj; eauto. }
     repeat match goal with H : match ?x with _ => _ end |- _ => destruct x; try contradiction end;
-    destruct H as [Hp Hs]; (split; [exact Hp | apply Hgen, Hs]).
+    destruct H as [Hp [Hc Hs]]; (split; [exact Hp | split; [exact Hc | apply Hgen, Hs]]).
   - destruct (gty_eqb x y); [injection Hj as <-; exact H | discriminate].
   - destruct (tys_eqb xs ys); [injection Hj as <-; exact H | discriminate].
 Qed.
@@ -491,7 +491,7 @@ Proof.
       apply (HQ _ [V32 (ld (mem_bytes (s_mem s)) (Z.to_N p + 0) 4); V32 (ld (mem_bytes (s_mem s)) (Z.to_N p + 4) 4)]).
       * apply (typeof_lset _ _ _ w0 E0). rewrite T0. reflexivity.
       * intros i Hi. apply nth_error_lset1_other; [exact Hk' | exact Hi].
-      * cbn [rflat]. split; [apply ld4_range |]. rewrite N.add_0_r.
+      * cbn [rflat]. split; [apply ld4_range |]. split; [apply ld4_range |]. rewrite N.add_0_r.
         unfold ldN in Ha. eapply arr_join; [exact E | exact Ha].
     + (* with a table *)
       cbn in Hj. destruct (gty_eqb x y); [injection Hj as <-; apply Hid; exact H | discriminate].

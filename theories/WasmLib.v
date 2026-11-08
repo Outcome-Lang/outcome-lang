@@ -261,14 +261,14 @@ Lemma rflat_YA : forall m lim te ws v, rflat m lim (YA te) ws v ->
     arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
 Proof.
   intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction;
-  destruct H as [P A]; exists p, c, l; eauto 6.
+  destruct H as [P [_ A]]; exists p, c, l; eauto 6.
 Qed.
 
 Lemma rflat_YV : forall m lim te ws v, rflat m lim (YV te) ws v ->
   exists p c l, ws = [V32 p; V32 c] /\ v = GL l /\ 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
 Proof.
   intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
-  destruct H as [P A]. exists p, c, l. auto.
+  destruct H as [P [_ A]]. exists p, c, l. auto.
 Qed.
 
 (** The count of an array whose elements take space fits 32 bits. *)
@@ -320,7 +320,7 @@ Proof.
   split.
   - apply call_spec_fuel with (N := 1%nat). intros F HF. rewrite E by exact HF.
     apply (call_spec_same s st hp (YA te) _ [V32 p; V32 c] Har).
-    cbn [rflat]. split; [exact P | exact Ha].
+    exact A1.
   - intros v _. exists 1%nat. rewrite E by lia. discriminate.
 Qed.
 
