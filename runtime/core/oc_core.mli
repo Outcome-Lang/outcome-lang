@@ -9014,14 +9014,15 @@ val keep_str :
   int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list
 
 val keep_tab :
-  int -> int -> int -> int -> int -> int -> int -> int -> ty list -> instr
-  list
+  int -> int -> int -> int -> int -> int -> int -> ty list -> instr list
+
+val move_tab : int -> int -> int -> int -> int -> ty list -> instr list
 
 val counts_pro : int -> int list -> instr list
 
 val keep_tabs :
-  int -> int -> int -> int -> int -> int -> int -> int list -> ty list list
-  -> instr list
+  int -> int -> int -> int -> int -> int -> int -> int -> gty list -> ty list
+  list -> instr list
 
 val fresh_i32s : int -> cst0 -> int list * cst0
 

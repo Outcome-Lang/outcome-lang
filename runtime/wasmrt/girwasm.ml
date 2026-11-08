@@ -418,10 +418,10 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
     | None -> None
     | Some _ -> Some at
   in
-  (* the gap the step's inputs leave above global 1, where the step keeps
-     the strings of rows it inserts in place (GirWasm.keep_str); when they
-     need more, the step keeps the whole arena instead *)
-  let gap = match Option.bind (Sys.getenv_opt "OL_WASM_GAP") int_of_string_opt with Some g when g >= 0 -> g | _ -> 65536 in
+  (* the gap the step's inputs leave above global 1, where the step moves
+     new row buffers and the strings of new rows (GirWasm.move_tab,
+     keep_str); when they need more, the step keeps the whole arena *)
+  let fixed_gap = match Option.bind (Sys.getenv_opt "OL_WASM_GAP") int_of_string_opt with Some g when g >= 0 -> Some g | _ -> None in
   (* reclaim: the carried region (from the static data's end to global 1)
      only grows, by kept strings and by tables that moved or were
      replaced; when it passes the threshold after a step, the tables are
@@ -485,6 +485,10 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
        else
          match Wasmrt.call reset [||] with
          | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
+           (* OL_WASM_GAP bytes, else twice the carried region after the
+              last load (a step that replaces every table moves about that
+              much, with the capacity reserved), at least 64 KiB *)
+           let gap = match fixed_gap with Some g -> g | None -> max 65536 (2 * !live) in
            match write_in ~gap base enc_ins facts with
            | None -> None
            | Some at ->
