@@ -2059,6 +2059,47 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
+  - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
+    `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
+    `tab_ty_inline`, `load_array_headerF`, `load_headers_meta`,
+    `load_copies_cown`, and `cinv_owned_load_copies`. All eight
+    `Print Assumptions` reports say "Closed under the global context".
+  - `rY_inline_reloc_out` generalizes the row-copy footprint rule to a
+    destination buffer on either side of the protected interval (via
+    `outs`), rather than only above it. `copied_array_fsY_out` lifts this
+    to count-sized `YA` arrays, retaining `RowOrigin.good` source facts.
+    The proof handles zero-size and empty buffers, and adds no `nia`.
+  - `load_copies_cown` establishes actual `cown` after header stores from
+    (1) array result representations and byte-copy origins in a common
+    input snapshot, (2) fresh, pairwise separated result buffers, (3) the
+    header-store equations and frame. `load_copies`,
+    `load_buffers_separate`, and `load_headers` name these exact facts.
+    Headers are not required to frame themselves. Shared input string
+    payloads are allowed; every other table's entire reserved buffer is
+    excluded. `cinv_owned_load_copies` composes this with the existing
+    `cinv` conclusion of `load_sound`; it still explicitly requires the
+    copy/separation trace certificate. It is NOT a proved
+    `load_genh_owned` theorem.
+  - Remaining item (1): acquire that certificate from the actual generated
+    load. Important library boundary: genh's `enc_rows` folds to tuple
+    rows (not `is_scalar`), hence uses the general list-producing fold;
+    its surrounding `PArr` is the `YL` case. `proved_inst` only supplies
+    `PArr [YV te]` (identity); `GirWasmBench.arr_fn` supplies the list case.
+    Value/footprint correctness alone does not supply exclusive allocation
+    or source-byte provenance. Next: prove the selected list-PArr's
+    ordinary/footprint contracts plus fresh-buffer/copy-origin facts,
+    and track each generated load definition back to its original input
+    row. `RowOrigin.good_copy` is the transitive byte-copy helper.
+  - Round-5 items (2)-(6) remain OPEN, as does completion of (1). The
+    round-4 `pinsrows_frameF` is a companion of `pinsrows_frame`, not a
+    replacement: the mutation-aware suffix needs both. No step_sound,
+    semantic epilogue, carried gst kind, or Wasm tick claim is made.
+    Frozen definitions, compiler, runtime and default paths are unchanged.
+    Only this new proof file, `_CoqProject`, and these notes are edited.
+    Target validation used the shared lock and container timeout 1200.
+    Merged coordinator head `741dd96`; the whole Rocq tree then built
+    green through the shared lock. No runtime changes/tests or benchmarks.
 - Carried state, round 4 (`codex-wasm-carried`), ownership checkpoint:
   - `GirWasmCarriedOwn.v` adds `cown sts rows m lim` and `cinv_owned`.
     The old `cinv` and all frozen simulation statements are unchanged.
