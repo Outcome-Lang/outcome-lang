@@ -374,6 +374,13 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
           | None -> Error "the encoder refuses the module"))
   | _ -> Error "a relation without declared columns"
 
+(* reclaims of the carried region (dump + clear + load), and their time *)
+let reclaims = ref 0
+
+(* steps that trapped (a bail: the tables are undefined until the next load) *)
+let traps = ref 0
+let t_reclaim = ref 0.
+
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
    tables live in the instance; the host holds one marker per table, fresh
    at every load. A step or dump runs only when it is handed the markers of
@@ -384,13 +391,6 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
    them as genh's step does). *)
-(* reclaims of the carried region (dump + clear + load), and their time *)
-let reclaims = ref 0
-
-(* steps that trapped (a bail: the tables are undefined until the next load) *)
-let traps = ref 0
-let t_reclaim = ref 0.
-
 let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
   let* bytes, ins, sts, rows = carried_module p k in
   let* m = Wasmrt.compile bytes in

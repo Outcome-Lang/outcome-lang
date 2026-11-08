@@ -640,17 +640,23 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
       table, or an insertion that outgrew its capacity), the step keeps
       everything it allocated (global 1 := global 0).
     - Otherwise, for each table whose count changed during the step (the
-      counts are recorded in the prologue), every string column whose bytes
-      lie at or above global 1 (only rows new in this step can have such:
-      `PInsRows` copies a row's (ptr, len), and the bytes stay in the
-      tick's inputs or the step's scratch) is copied into the *gap* the host
-      leaves between global 1 and the inputs (`step`'s argument), and the
-      row's pointer patched (`keep_tabs`/`keep_tab`/`keep_str` in
-      GirWasm.v). Global 1 then rises by the copied bytes only. If the gap
-      is too small (or the inputs are below global 1), the first rule
-      applies instead. Found by `runtime/test/wasm_carried.ml` (before the
-      fix, a row inserted in place read back with the next tick's bytes as
-      its title).
+      counts are recorded in the prologue; only `PInsRows` changes a
+      carried table in place, and only by adding rows, so an unchanged
+      count means no insertion), every string column whose bytes lie at or
+      above global 1 (only rows new in this step can have such: `PInsRows`
+      copies a row's (ptr, len), and the bytes stay in the tick's inputs or
+      the step's scratch) is copied into the *gap* the host leaves between
+      global 1 and the inputs (`step`'s argument), and the row's pointer
+      patched (`keep_tabs`/`keep_tab`/`keep_str` in GirWasm.v). Global 1
+      then rises by the copied bytes only. If the gap is too small (or the
+      inputs are below global 1), the first rule applies instead. Found by
+      `runtime/test/wasm_carried.ml` (before the fix, a row inserted in
+      place read back with the next tick's bytes as its title).
+    - The scan starts at the lowest row an in-place insertion wrote: the
+      header's fourth word (offset 12), which the prologue sets to the
+      count and `GirWasmBench.ins_fn` lowers (its merge from the end leaves
+      the rows below that index as they were). Appending one row scans one
+      row, not the table.
   - Memory reclaim: garbage below global 1 grows only on such steps (kept
     strings of rows deleted later, whole arenas kept by the first rule).
     The host reclaims it by dump + clear + load when the carried region
@@ -669,16 +675,21 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     `GRef` values. Only `PInsRows` takes the table itself.
   - Measured, module only, on the bench library (benchq headless, 2 cores,
     2 runs; before the string fix above, so the post figure did not copy
-    the new row's strings; re-measured in "Server piece: status"):
+    the new row's strings; re-measured in "Server piece: status" under
+    the runtime section):
     - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
       new row is appended in place.
     - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
     - OCaml genh, whole path: 0.5 µs and 221–279 µs.
-  - Known harness issue (owned by the runtime piece): its `OL_INCR=genh` loop reuses the first
-    tick's tables (immutable OCaml arrays). The module's tables are the
-    state, so for reach and report, whose state relations have no next rule,
-    the second step sees the emptied state and their timed responses differ.
-    The first tick of each agrees with the interpreter.
+  - Harness issue, fixed (server piece): the suite's `OL_INCR=genh` loop
+    reused the first tick's tables (immutable OCaml arrays), but the
+    module's tables are the state, so for reach and report, whose state
+    relations have no next rule, the second step saw the emptied state.
+    `suite.exe` under `OL_GEN_KIND=w` now loads the state before every
+    timed tick and checks each response; `OL_WASM_NORELOAD=1` chains the
+    todo benchmarks' ticks on the module's tables instead (their state is
+    kept), each response checked, and each tick compared with `ist_tick`
+    under `OL_GEN=check`.
 
 ### Calling convention for primitives
 - The compiler takes a `prim_lib`, with these function indices:
