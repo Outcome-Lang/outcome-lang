@@ -77,15 +77,30 @@ let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
 
 (* [first_rid]: ticks are numbered from the one after it (the playground
    starts past the small ids [init] facts use, as the server's clock does) *)
-let make ?(first_rid = 0) (a : Olart.t) =
+let make ?(first_rid = 0) ?plan (a : Olart.t) =
   let prog = a.Olart.prog in
   let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) prog.C.decls in
   let is_state r = role r = Some C.State in
   (* the carried state (GirServer.gst, as the server keeps it): the compiled
      plans and their indexes, ticked incrementally; the checked keys of
-     state relations ride along in it *)
+     state relations ride along in it. With the plans the compiler shipped
+     (client.plan), it is assembled as gst_new_with assembles it, without
+     building them again. *)
   let state_keys = List.filter_map (fun (r, ks) -> if is_state r then Some (Olart.intern r, ks) else None) a.Olart.keys in
-  let cur = ref (C.gst_new_with true fuel prog [] state_keys (C.add_facts a.Olart.init []) None) in
+  let s0 = C.add_facts a.Olart.init [] in
+  let cur =
+    ref
+      (match plan with
+       | Some (p : Olart.plan) ->
+           let cp = Olart.cplan_of_ip p.Olart.p_iplan in
+           let ist =
+             { C.ist_cplan = cp; ist_icp = C.icplan_of cp; ist_fuel = fuel; ist_wf = p.Olart.p_wf; ist_ids = true;
+               ist_db = s0; ist_c = C.CNone0 }
+           in
+           { C.gs_c = { C.cs_ist = ist; cs_viewers = []; cs_vs = C.views_of [] s0; cs_keys = state_keys; cs_kok = C.keys_of state_keys s0 };
+             gs_mode = None; gs_tabs = None }
+       | None -> C.gst_new_with true fuel prog [] state_keys s0 None)
+  in
   let state_db () = C.cst_db !cur.C.gs_c in
   let rid = ref first_rid in
   (* the copies of shared server state *)
@@ -257,9 +272,36 @@ let make ?(first_rid = 0) (a : Olart.t) =
          Js.Unsafe.inject
            (Js.wrap_callback (fun () -> Js.array (Array.of_list (List.map Js.string a.Olart.report))))) |]
 
-let load (text : Js.js_string Js.t) =
-  match Olart.decode (Js.to_string text) with
-  | a -> make a
-  | exception Olart.Bad msg -> fail ("not a compiled client program: " ^ msg)
+(* OL.load(text) builds the program's plans; OL.load(text, hash, bytes), with
+   client.plan's first line and the bytes of the rest, uses the plans the
+   compiler shipped when they are this text's *)
+let load (text : Js.js_string Js.t) (hash : Js.Unsafe.any Js.Optdef.t) (bytes : Js.Unsafe.any Js.Optdef.t) =
+  let text = Js.to_string text in
+  let plan =
+    match (Js.Optdef.to_option hash, Js.Optdef.to_option bytes) with
+    | Some h, Some b -> (
+        match
+          try Olart.plan_read text (Js.to_string (Js.Unsafe.coerce h)) (Typed_array.String.of_uint8Array (Js.Unsafe.coerce b))
+          with e -> Error ("it could not be read: " ^ Printexc.to_string e)
+        with
+        | Ok p -> Some p
+        | Error why ->
+            ignore (Js.Unsafe.fun_call (Js.Unsafe.js_expr "console.warn") [| Js.Unsafe.inject (Js.string ("client.plan ignored, the plans are built here: " ^ why)) |]);
+            None)
+    | Some _, None | None, Some _ -> None
+    | _ -> None
+  in
+  match plan with
+  | Some p -> make ~plan:p p.Olart.p_art
+  | None -> (
+      match Olart.decode text with
+      | a -> make a
+      | exception Olart.Bad msg -> fail ("not a compiled client program: " ^ msg))
 
-let () = Js.export "OL" (Js.Unsafe.obj [| ("load", Js.Unsafe.inject (Js.wrap_callback load)) |])
+let () =
+  Js.export "OL"
+    (Js.Unsafe.obj
+       [| ("load",
+           Js.Unsafe.inject
+             (Js.Unsafe.callback_with_arguments (fun args ->
+                  load (Js.Unsafe.coerce (Js.Unsafe.get args 0)) (Js.Unsafe.get args 1) (Js.Unsafe.get args 2)))) |])

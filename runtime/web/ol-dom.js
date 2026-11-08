@@ -479,15 +479,20 @@
     act({});
     return;
   }
-  // compiled, and its properties proved, by ol before the server started: here it only runs
-  fetch(at("client.olc")).then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
-    try { prog = OL.load(text); }
+  // compiled, and its properties proved, by ol before the server started: here it only runs.
+  // client.plan holds the plans the compiler built for it (a hash line, then base64), when the server has it.
+  const planFetch = fetch(at("client.plan")).then(r => r.ok ? r.text() : null).catch(() => null);
+  fetch(at("client.olc")).then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => planFetch.then(plan => {
+    try {
+      const nl = plan ? plan.indexOf("\n") : -1;
+      prog = nl > 0 ? OL.load(text, plan.slice(0, nl), Uint8Array.from(atob(plan.slice(nl + 1)), c => c.charCodeAt(0))) : OL.load(text);
+    }
     catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
     console.info("client program\n" + prog.report().join("\n"));
     declared = new Set(prog.inputs());
     return fetch(at("widgets.json")).then(r => r.ok ? r.json() : []).catch(() => [])
       .then(urls => Promise.all(urls.map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
-  }).then(() => {
+  })).then(() => {
     if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});
     connect();

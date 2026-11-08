@@ -282,6 +282,137 @@ let sx_client = function
 let encode (a : t) : string = to_string (client_sx a)
 let decode (src : string) : t = sx_client (of_string src)
 
+(* ---------- the compiled plans, shipped with a client ----------
+
+   Building a program's plans (Plan.iplan_of: the strata's reads, heads and
+   indexes; and the well-formedness check) is a pure function of the program,
+   and costs a browser half a second for a page program of a couple of
+   thousand rules. The compiler runs the same proved functions when it builds
+   a deployment, so it writes their result next to client.olc as client.plan:
+   a first line naming the client.olc text it belongs to (its MD5), then the
+   [plan] in base64, in the plain binary form below (OCaml's Marshal writes
+   an integer from 2^30 up with a code the browser's runtime refuses, and
+   its format is the two runtimes' to agree on; this one is ours). ol.js
+   reads it and finishes the plans from it
+   (the compiled rules hold closures, which cannot travel, and are cheap to
+   make: [cplan_of_ip] is Plan.cplan_of from its iplan onwards). A plan that
+   names another text, or that cannot be read, is ignored and the plans are
+   built. The browser trusts it as it trusts client.olc: both are the
+   server's word, written by the same `ol` from the same program. *)
+
+type plan = { p_art : t; p_iplan : C.iplan; p_wf : bool }
+
+(* A binary form of plain data: an int as a zigzag varint ('i'), a string
+   once ('s', its length, its bytes) and by its number after ('r'), a block as
+   its tag, its size and its fields ('b'). Nothing else: a value holding a
+   closure, a float or a custom block (a big integer) is refused, and an int
+   beyond 32 bits too, as the browser's ints are 32 bits. The reader makes
+   the same blocks back (Obj.new_block), so, like Marshal, it is only as
+   right as the type it is read at: the plan's, written by the same code. *)
+let bin_write (v : Obj.t) : string =
+  let b = Buffer.create (1 lsl 20) in
+  let strings : (string, int) Hashtbl.t = Hashtbl.create 4096 in
+  let nstr = ref 0 in
+  let rec varint n = if n < 128 then Buffer.add_char b (Char.chr n) else (Buffer.add_char b (Char.chr (n land 127 lor 128)); varint (n lsr 7)) in
+  let rec go (o : Obj.t) =
+    if Obj.is_int o then begin
+      let n : int = Obj.obj o in
+      if n > 0x7fffffff || n < -0x80000000 then failwith "an int beyond 32 bits";
+      Buffer.add_char b 'i';
+      varint (if n >= 0 then n lsl 1 else ((-n) lsl 1) - 1)
+    end
+    else
+      let t = Obj.tag o in
+      if t = Obj.string_tag then begin
+        let s : string = Obj.obj o in
+        match Hashtbl.find_opt strings s with
+        | Some k -> Buffer.add_char b 'r'; varint k
+        | None ->
+            Hashtbl.add strings s !nstr; incr nstr;
+            Buffer.add_char b 's'; varint (String.length s); Buffer.add_string b s
+      end
+      else if t < Obj.no_scan_tag then begin
+        Buffer.add_char b 'b'; varint t; varint (Obj.size o);
+        for i = 0 to Obj.size o - 1 do go (Obj.field o i) done
+      end
+      else failwith (Printf.sprintf "a block of tag %d (a float, a custom block or a closure)" t)
+  in
+  go v;
+  Buffer.contents b
+
+let bin_read (s : string) : Obj.t =
+  let pos = ref 0 in
+  let strings = ref (Array.make 4096 "") and nstr = ref 0 in
+  let byte () = let c = Char.code s.[!pos] in incr pos; c in
+  let rec varint shift acc = let c = byte () in let acc = acc lor ((c land 127) lsl shift) in if c < 128 then acc else varint (shift + 7) acc in
+  let rec go () =
+    match s.[!pos] with
+    | 'i' -> incr pos; let z = varint 0 0 in Obj.repr (if z land 1 = 0 then z lsr 1 else - ((z + 1) lsr 1))
+    | 's' ->
+        incr pos;
+        let n = varint 0 0 in
+        let str = String.sub s !pos n in
+        pos := !pos + n;
+        if !nstr = Array.length !strings then strings := Array.append !strings (Array.make (Array.length !strings) "");
+        !strings.(!nstr) <- str; incr nstr;
+        Obj.repr str
+    | 'r' -> incr pos; Obj.repr !strings.(varint 0 0)
+    | 'b' ->
+        incr pos;
+        let t = varint 0 0 in
+        let n = varint 0 0 in
+        let o = Obj.new_block t n in
+        for i = 0 to n - 1 do Obj.set_field o i (go ()) done;
+        o
+    | c -> failwith (Printf.sprintf "a bad code %C at %d" c !pos)
+  in
+  go ()
+
+(* [cplan_of p], given [iplan_of p]: the same record, built the same way *)
+let cplan_of_ip (ip : C.iplan) : C.cplan =
+  let sps = C.plans_of ip.C.ip_strata in
+  { C.cp_ip = ip; cp_strata = sps; cp_rd = C.readers_of sps; cp_next = List.map C.cnplan_of ip.C.ip_next;
+    cp_hset = C.rs_of (List.append ip.C.ip_hs ip.C.ip_nh) }
+
+let plan_hash (olc : string) = Digest.to_hex (Digest.string olc)
+
+let base64 (s : string) =
+  let tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" in
+  let n = String.length s in
+  let b = Buffer.create ((n + 2) / 3 * 4) in
+  let i = ref 0 in
+  while !i + 2 < n do
+    let x = Char.code s.[!i] and y = Char.code s.[!i + 1] and z = Char.code s.[!i + 2] in
+    Buffer.add_char b tbl.[x lsr 2];
+    Buffer.add_char b tbl.[((x land 3) lsl 4) lor (y lsr 4)];
+    Buffer.add_char b tbl.[((y land 15) lsl 2) lor (z lsr 6)];
+    Buffer.add_char b tbl.[z land 63];
+    i := !i + 3
+  done;
+  (match n - !i with
+   | 1 ->
+       let x = Char.code s.[!i] in
+       Buffer.add_char b tbl.[x lsr 2]; Buffer.add_char b tbl.[(x land 3) lsl 4]; Buffer.add_string b "=="
+   | 2 ->
+       let x = Char.code s.[!i] and y = Char.code s.[!i + 1] in
+       Buffer.add_char b tbl.[x lsr 2]; Buffer.add_char b tbl.[((x land 3) lsl 4) lor (y lsr 4)];
+       Buffer.add_char b tbl.[(y land 15) lsl 2]; Buffer.add_char b '='
+   | _ -> ());
+  Buffer.contents b
+
+(* client.plan for a client whose client.olc is [olc] *)
+let plan_blob (olc : string) (a : t) : string =
+  let p = { p_art = a; p_iplan = C.iplan_of a.prog; p_wf = C.wf_prog a.prog } in
+  plan_hash olc ^ "\n" ^ base64 (bin_write (Obj.repr p))
+
+(* the plan in client.plan's bytes (its base64 decoded), if it is the one of [olc]; else why not *)
+let plan_read (olc : string) (hash : string) (bytes : string) : (plan, string) result =
+  if hash <> plan_hash olc then Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
+  else
+    match (Obj.obj (bin_read bytes) : plan) with
+    | p -> Ok p
+    | exception e -> Error ("it could not be read: " ^ Printexc.to_string e)
+
 (* ---------- desktop apps ----------
 
    A desktop app ([desktop "name" page "shell.html".]) is compiled and proved

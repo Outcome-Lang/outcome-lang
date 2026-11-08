@@ -2195,8 +2195,12 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
           (path, (ctype, body, Option.map read gz, "\"" ^ Digest.to_hex (Digest.string body) ^ "\""))
         in
         let gz = js ^ ".gz" in
+        let art = client_artifact c in
+        let olc = Olart.encode art in
         [ asset ?gz:(if Sys.file_exists gz then Some gz else None) "/ol.js" "text/javascript; charset=utf-8" (read js);
-          asset "/client.olc" "text/plain; charset=utf-8" (Olart.encode (client_artifact c)) ]
+          asset "/client.olc" "text/plain; charset=utf-8" olc;
+          (* the plans ol.js would build from it, built here once (Olart.plan_blob) *)
+          asset "/client.plan" "text/plain; charset=utf-8" (Olart.plan_blob olc art) ]
         (* in a sandbox, it is told so: its URLs may then only lead back here *)
         @ (if Sys.file_exists dom then
              [ asset "/ol-dom.js" "text/javascript; charset=utf-8"

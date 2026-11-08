@@ -84,8 +84,12 @@ let build ~file ~out ~cache_gets ~instances ~static (p : Elab.program) (client :
     | Some c ->
         let cdir = match p.Elab.client_file with Some (f, _) -> Filename.concat (Filename.dirname file) (Filename.dirname f) | None -> Filename.dirname file in
         let urls = List.map (fun w -> "/widgets/" ^ Filename.basename w) c.Elab.widgets in
+        let art = Server.client_artifact c in
+        let olc = Olart.encode art in
         [ asset "/ol.js" "text/javascript; charset=utf-8" (need "olweb.bc.js");
-          asset "/client.olc" "text/plain; charset=utf-8" (Olart.encode (Server.client_artifact c));
+          asset "/client.olc" "text/plain; charset=utf-8" olc;
+          (* the plans ol.js would build from it, built here once (Olart.plan_blob) *)
+          asset "/client.plan" "text/plain; charset=utf-8" (Olart.plan_blob olc art);
           asset "/ol-dom.js" "text/javascript; charset=utf-8" (need "ol_dom.js") ]
         @ List.map2
             (fun w u ->
