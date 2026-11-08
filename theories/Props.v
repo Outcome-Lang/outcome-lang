@@ -109,12 +109,20 @@ Inductive atom : Type :=
 | AW (x : string)   (* a variable of a second rule, when two are compared (Static.v) *)
 | AE (k : nat).     (* whether the [k]-th fact asked about exists (Static.v) *)
 
+(** [TPr a b] is the pair of two values. [TE x e a] is an expression the
+    checker does not see into (a fold, a [match], a list): [e] evaluated with
+    [x] bound to [a]'s value, which holds the values of [e]'s free variables
+    ([opaque]). It is a term like any other: two [TE]s with one [x] and [e] and
+    equal arguments are equal ([canon], [cong]), and one whose argument is a
+    constant is computed ([fold_te]). *)
 Inductive tm : Type :=
 | TA (a : atom)
 | TC (v : value)
 | TUn (o : unop) (a : tm)
 | TBin (o : binop) (a b : tm)
-| TIf (c a b : tm).
+| TIf (c a b : tm)
+| TPr (a b : tm)
+| TE (x : string) (e : expr) (a : tm).
 
 Definition unop_eq_dec : forall a b : unop, {a = b} + {a <> b}.
 Proof. decide equality. Defined.
@@ -122,11 +130,17 @@ Proof. decide equality. Defined.
 Definition binop_eq_dec : forall a b : binop, {a = b} + {a <> b}.
 Proof. decide equality. Defined.
 
+Definition pexpr_eq_dec : forall a b : expr, {a = b} + {a <> b}.
+Proof.
+  decide equality; first [apply value_eq_dec | apply ty_eq_dec | apply string_dec
+                          | apply unop_eq_dec | apply binop_eq_dec].
+Defined.
+
 Definition atom_eq_dec : forall a b : atom, {a = b} + {a <> b}.
 Proof. decide equality; auto using string_dec, Nat.eq_dec. Defined.
 
 Definition tm_eq_dec : forall a b : tm, {a = b} + {a <> b}.
-Proof. decide equality; auto using atom_eq_dec, value_eq_dec, unop_eq_dec, binop_eq_dec. Defined.
+Proof. decide equality; auto using atom_eq_dec, value_eq_dec, unop_eq_dec, binop_eq_dec, pexpr_eq_dec, string_dec. Defined.
 
 Definition tm_eqb (a b : tm) : bool := if tm_eq_dec a b then true else false.
 
@@ -151,6 +165,12 @@ Fixpoint tsem (V : valuation) (t : tm) : option value :=
       | Some (VBool false) => tsem V b
       | _ => None
       end
+  | TPr a b =>
+      match tsem V a, tsem V b with
+      | Some va, Some vb => Some (VPair va vb)
+      | _, _ => None
+      end
+  | TE x e a => match tsem V a with Some va => eval [(x, va)] e | None => None end
   end.
 
 Lemma tsem_bin : forall V o a b r, tsem V (TBin o a b) = Some r ->
@@ -166,73 +186,371 @@ Proof. intros V o a r H. simpl in H. destruct (tsem V a) as [va|]; try discrimin
 
 (** *** From expressions to terms
 
-    [m] says which term each variable stands for. Pairs, sums, lists and folds
-    are not translated: a condition that uses them gives the checker nothing
-    to work with (and a property that uses them cannot be proved). *)
+    [m] says which term each variable stands for. Constants, variables,
+    operations, [if], [let] and pairs are taken apart; any other expression
+    (a fold, a [match], a list), or one whose parts cannot be translated,
+    becomes an opaque term ([opaque]). *)
 
 Definition tmap := string -> option tm.
 
-Fixpoint tr (m : tmap) (e : expr) : option tm :=
+(** **** Expressions the checker does not see into
+
+    [tx_fv B e]: the variables [e] reads that [B] does not bind.
+    [opaque bl m e] is [TE tx_var e' a]: [a] the tuple of the terms [e]'s free
+    variables stand for, and [e'] [e] under [let]s that take their values back
+    out of [tx_var]. A term goes in the tuple only if it surely has a value
+    when [e] is evaluated: an atom or a constant, or the term of a variable a
+    [let] around [e] binds ([bl]: the [let] was evaluated first). *)
+
+Fixpoint tx_fv (B : list string) (e : expr) : list string :=
   match e with
-  | EVar x => m x
-  | EConst v _ => Some (TC v)
-  | EUn o a => match tr m a with Some ta => Some (TUn o ta) | None => None end
-  | EBin o a b =>
-      match tr m a, tr m b with
-      | Some ta, Some tb => Some (TBin o ta tb)
+  | EVar x => if existsb (String.eqb x) B then [] else [x]
+  | EConst _ _ | ENil _ => []
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => tx_fv B a
+  | EBin _ a b | EPair a b | ECons a b => tx_fv B a ++ tx_fv B b
+  | ECase a x l y r => tx_fv B a ++ tx_fv (x :: B) l ++ tx_fv (y :: B) r
+  | EIf c a b => tx_fv B c ++ tx_fv B a ++ tx_fv B b
+  | ELet x a b => tx_fv B a ++ tx_fv (x :: B) b
+  | EFold l i x acc b => tx_fv B l ++ tx_fv B i ++ tx_fv (x :: acc :: B) b
+  end.
+
+Definition tx_var : string := "%t".
+
+Fixpoint tx_tuple (ts : list tm) : tm :=
+  match ts with [] => TC (VBool true) | t :: ts' => TPr t (tx_tuple ts') end.
+
+Fixpoint tx_lets (ys : list string) (e : expr) : expr :=
+  match ys with
+  | [] => e
+  | y :: ys' => ELet y (EFst (EVar tx_var)) (ELet tx_var (ESnd (EVar tx_var)) (tx_lets ys' e))
+  end.
+
+Definition tm_total (t : tm) : bool := match t with TA _ | TC _ => true | _ => false end.
+
+Fixpoint tx_terms (bl : list string) (m : tmap) (ys : list string) : option (list tm) :=
+  match ys with
+  | [] => Some []
+  | y :: ys' =>
+      match m y, tx_terms bl m ys' with
+      | Some t, Some ts => if tm_total t || existsb (String.eqb y) bl then Some (t :: ts) else None
       | _, _ => None
       end
-  | EIf c a b =>
-      match tr m c, tr m a, tr m b with
-      | Some tc, Some ta, Some tb => Some (TIf tc ta tb)
-      | _, _, _ => None
-      end
-  | ELet x a b =>
-      match tr m a with
-      | Some ta => tr (fun y => if String.eqb y x then Some ta else m y) b
-      | None => None
-      end
-  | _ => None
   end.
+
+Definition opaque (bl : list string) (m : tmap) (e : expr) : option tm :=
+  let ys := nodup string_dec (tx_fv [] e) in
+  if existsb (String.eqb tx_var) ys then None
+  else match tx_terms bl m ys with
+       | Some ts => Some (TE tx_var (tx_lets ys e) (tx_tuple ts))
+       | None => None
+       end.
+Arguments opaque : simpl never.
+
+Lemma lookup_cons_eq : forall {A} (E : list (string * A)) x a, lookup ((x, a) :: E) x = Some a.
+Proof. intros A E x a. simpl. rewrite String.eqb_refl. reflexivity. Qed.
+
+Lemma lookup_cons_ne : forall {A} (E : list (string * A)) x y a, y <> x -> lookup ((x, a) :: E) y = lookup E y.
+Proof. intros A E x y a H. simpl. apply String.eqb_neq in H. rewrite H. reflexivity. Qed.
+
+(* binding [x] in both environments keeps them agreeing on [x :: B] *)
+Lemma tx_bind_same : forall B (E E' : env) x a,
+  (forall y, In y B -> lookup E y = lookup E' y) ->
+  forall y, In y (x :: B) -> lookup ((x, a) :: E) y = lookup ((x, a) :: E') y.
+Proof.
+  intros B E E' x a H y Hy. destruct (string_dec y x) as [-> | Hne].
+  - rewrite !lookup_cons_eq. reflexivity.
+  - rewrite !lookup_cons_ne by exact Hne. apply H. destruct Hy as [Hy | Hy]; [congruence | exact Hy].
+Qed.
+
+(* ... and keeps every value [E] gives a variable [P] allows *)
+Lemma tx_bind_fv : forall (P : string -> Prop) (E E' : env) x a,
+  (forall y w, P y -> y <> x -> lookup E y = Some w -> lookup E' y = Some w) ->
+  forall y w, P y -> lookup ((x, a) :: E) y = Some w -> lookup ((x, a) :: E') y = Some w.
+Proof.
+  intros P E E' x a H y w Hy Hl. destruct (string_dec y x) as [-> | Hne].
+  - rewrite lookup_cons_eq in *. exact Hl.
+  - rewrite lookup_cons_ne in * by exact Hne. eapply H; eauto.
+Qed.
+
+Ltac sub_fv HF := let y := fresh "y" in let w := fresh "w" in let Hy := fresh "Hy" in
+  intros y w Hy; apply HF; rewrite ?in_app_iff; tauto.
+
+Ltac bind_fv HF :=
+  match goal with |- forall y w, In y ?L -> _ =>
+    apply (tx_bind_fv (fun z => In z L)); intros ?y0 ?w0 ?Hy ?Hne; cbv beta in *;
+    apply HF; rewrite ?in_app_iff; tauto
+  end.
+
+(* two binders: the element and the accumulator of a fold *)
+Ltac bind2_fv HF :=
+  match goal with |- forall y w, In y ?L -> _ =>
+    apply (tx_bind_fv (fun z => In z L)); intros ?y0 ?w0 ?Hy ?Hne; cbv beta in *;
+    match goal with |- lookup ((?a, _) :: _) ?y1 = _ -> _ =>
+      destruct (string_dec y1 a) as [-> | ?Hne2];
+      [rewrite !lookup_cons_eq; auto
+      | rewrite !lookup_cons_ne by assumption; apply HF; rewrite ?in_app_iff; tauto]
+    end
+  end.
+
+(** Evaluation that succeeds reads only free variables that are bound: an
+    environment that gives each of them the same value evaluates the same. *)
+Lemma eval_fv_mono : forall e B E E' v,
+  eval E e = Some v ->
+  (forall y, In y B -> lookup E y = lookup E' y) ->
+  (forall y w, In y (tx_fv B e) -> lookup E y = Some w -> lookup E' y = Some w) ->
+  eval E' e = Some v.
+Proof.
+  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
+                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
+                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
+    intros B E E' v He HB HF; cbn [eval tx_fv] in *.
+  - (* EVar *)
+    destruct (existsb (String.eqb x) B) eqn:Hb.
+    + apply existsb_exists in Hb as [z [Hz Hzx]]. apply String.eqb_eq in Hzx. subst z.
+      rewrite <- (HB x Hz). exact He.
+    + apply (HF x v); [| exact He]. rewrite ?Hb. simpl. left. reflexivity.
+  - (* EConst *) exact He.
+  - (* EUn *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate].
+    rewrite (IHa B E E' va Ha HB HF). exact He.
+  - (* EBin *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate].
+    destruct (eval E b) as [vb|] eqn:Hb; [| discriminate].
+    rewrite (IHa B E E' va Ha HB ltac:(sub_fv HF)), (IHb B E E' vb Hb HB ltac:(sub_fv HF)). exact He.
+  - (* EPair *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate].
+    destruct (eval E b) as [vb|] eqn:Hb; [| discriminate].
+    rewrite (IHa B E E' va Ha HB ltac:(sub_fv HF)), (IHb B E E' vb Hb HB ltac:(sub_fv HF)). exact He.
+  - (* EFst *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate]. rewrite (IHa B E E' va Ha HB HF). exact He.
+  - (* ESnd *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate]. rewrite (IHa B E E' va Ha HB HF). exact He.
+  - (* EInl *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate]. rewrite (IHa B E E' va Ha HB HF). exact He.
+  - (* EInr *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate]. rewrite (IHa B E E' va Ha HB HF). exact He.
+  - (* ECase *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate].
+    rewrite (IHa B E E' va Ha HB ltac:(sub_fv HF)).
+    destruct va; try discriminate.
+    + eapply (IHl (x :: B)); [exact He | apply tx_bind_same, HB | bind_fv HF].
+    + eapply (IHr (y :: B)); [exact He | apply tx_bind_same, HB | bind_fv HF].
+  - (* EIf *)
+    destruct (eval E c) as [vc|] eqn:Hc; [| discriminate].
+    rewrite (IHc B E E' vc Hc HB ltac:(sub_fv HF)).
+    destruct vc as [| [|] | | | | | | |]; try discriminate.
+    + eapply (IHa B); [exact He | exact HB | sub_fv HF].
+    + eapply (IHb B); [exact He | exact HB | sub_fv HF].
+  - (* ELet *)
+    destruct (eval E a) as [va|] eqn:Ha; [| discriminate].
+    rewrite (IHa B E E' va Ha HB ltac:(sub_fv HF)).
+    eapply (IHb (x :: B)); [exact He | apply tx_bind_same, HB | bind_fv HF].
+  - (* ENil *) exact He.
+  - (* ECons *)
+    destruct (eval E h) as [vh|] eqn:Hh; [| discriminate].
+    destruct (eval E tl) as [vt|] eqn:Ht; [| discriminate].
+    rewrite (IHh B E E' vh Hh HB ltac:(sub_fv HF)), (IHtl B E E' vt Ht HB ltac:(sub_fv HF)). exact He.
+  - (* EFold *)
+    destruct (eval E l) as [vl|] eqn:Hl; [| discriminate].
+    destruct (eval E i) as [vi|] eqn:Hi; [| discriminate].
+    rewrite (IHl B E E' vl Hl HB ltac:(sub_fv HF)), (IHi B E E' vi Hi HB ltac:(sub_fv HF)).
+    clear Hl Hi. revert v He.
+    induction vl as [| | | | | | | | hd IHhd tl IHtl]; intros v He; simpl in *; try exact He; try discriminate.
+    match goal with H : match ?g with Some _ => _ | None => None end = Some _ |- _ =>
+      destruct g as [va|] eqn:Hg; [| discriminate] end.
+    rewrite (IHtl va eq_refl).
+    eapply (IHb (x :: acc :: B)); [exact He | apply tx_bind_same, tx_bind_same, HB | bind2_fv HF].
+Qed.
+
+Lemma tm_total_def : forall V t, tm_total t = true -> exists w, tsem V t = Some w.
+Proof. intros V t H. destruct t; try discriminate; simpl; eauto. Qed.
+
+Lemma tx_tuple_def : forall V bl m ys ts, tx_terms bl m ys = Some ts ->
+  (forall y t, In y bl -> m y = Some t -> exists w, tsem V t = Some w) ->
+  exists vt, tsem V (tx_tuple ts) = Some vt.
+Proof.
+  intros V bl m ys. induction ys as [|y ys IH]; intros ts H Hbl; simpl in H.
+  - injection H as <-. simpl. eauto.
+  - destruct (m y) as [t|] eqn:Hmy; [| discriminate]. destruct (tx_terms bl m ys) as [ts'|] eqn:Hts; [| discriminate].
+    destruct (tm_total t || existsb (String.eqb y) bl) eqn:Ht; [| discriminate]. injection H as <-.
+    assert (Hw : exists w, tsem V t = Some w).
+    { apply orb_true_iff in Ht as [Ht | Ht]; [exact (tm_total_def V t Ht) |].
+      apply existsb_exists in Ht as [z [Hz Hzy]]. apply String.eqb_eq in Hzy. subst z.
+      exact (Hbl y t Hz Hmy). }
+    destruct Hw as [w Hw]. destruct (IH ts' eq_refl Hbl) as [vt Hvt].
+    exists (VPair w vt). simpl. rewrite Hw, Hvt. reflexivity.
+Qed.
+
+Lemma tx_lets_eval : forall V bl m e ys ts vt E0,
+  tx_terms bl m ys = Some ts -> ~ In tx_var ys -> tsem V (tx_tuple ts) = Some vt ->
+  exists Ef,
+    eval ((tx_var, vt) :: E0) (tx_lets ys e) = eval Ef e /\
+    (forall y, In y ys -> exists t, m y = Some t /\ lookup Ef y = tsem V t) /\
+    (forall y, ~ In y ys -> y <> tx_var -> lookup Ef y = lookup E0 y).
+Proof.
+  intros V bl m e ys. induction ys as [|y ys IH]; intros ts vt E0 Hts Hni Hvt; simpl in Hts.
+  - injection Hts as <-. exists ((tx_var, vt) :: E0). split; [reflexivity | split].
+    + intros y [].
+    + intros y _ Hne. apply lookup_cons_ne, Hne.
+  - destruct (m y) as [t|] eqn:Hmy; [| discriminate].
+    destruct (tx_terms bl m ys) as [ts'|] eqn:Hts'; [| discriminate].
+    destruct (tm_total t || existsb (String.eqb y) bl) eqn:Ht; [| discriminate]. injection Hts as <-.
+    simpl in Hvt. destruct (tsem V t) as [w|] eqn:Hw; [| discriminate].
+    destruct (tsem V (tx_tuple ts')) as [vt'|] eqn:Hvt'; [| discriminate]. injection Hvt as <-.
+    assert (Hyx : y <> tx_var) by (intros ->; apply Hni; left; reflexivity).
+    assert (Hni' : ~ In tx_var ys) by (intros H; apply Hni; right; exact H).
+    destruct (IH ts' vt' ((y, w) :: (tx_var, VPair w vt') :: E0) eq_refl Hni' Hvt') as [Ef [Hev [Hin Hout]]].
+    exists Ef. split; [| split].
+    + rewrite <- Hev. cbn [tx_lets eval]. rewrite lookup_cons_eq. cbn [eval].
+      rewrite (lookup_cons_ne _ y tx_var) by (intros E; apply Hyx; symmetry; exact E).
+      rewrite lookup_cons_eq. reflexivity.
+    + intros y0 Hy0. destruct (in_dec string_dec y0 ys) as [Hin0 | Hnin0]; [apply Hin, Hin0 |].
+      destruct Hy0 as [<- | Hy0]; [| contradiction].
+      exists t. split; [exact Hmy |]. rewrite (Hout y Hnin0 Hyx), lookup_cons_eq. symmetry. exact Hw.
+    + intros y0 Hy0 Hne. rewrite (Hout y0 (fun H => Hy0 (or_intror H)) Hne).
+      rewrite lookup_cons_ne by (intros ->; apply Hy0; left; reflexivity).
+      apply lookup_cons_ne, Hne.
+Qed.
 
 (** [m] and [V] give each variable bound in [E] its value. *)
 Definition agrees (m : tmap) (E : env) (V : valuation) : Prop :=
   forall x v t, lookup E x = Some v -> m x = Some t -> tsem V t = Some v.
 
-Theorem tr_sound : forall e m E V t v,
-  agrees m E V -> tr m e = Some t -> eval E e = Some v -> tsem V t = Some v.
+Lemma opaque_sound : forall bl m e E V t v,
+  agrees m E V -> (forall y, In y bl -> exists w, lookup E y = Some w) ->
+  opaque bl m e = Some t -> eval E e = Some v -> tsem V t = Some v.
+Proof.
+  intros bl m e E V t v HA Hbl Ho He. unfold opaque in Ho. cbv zeta in Ho.
+  destruct (existsb (String.eqb tx_var) (nodup string_dec (tx_fv [] e))) eqn:Hx; [discriminate |].
+  destruct (tx_terms bl m (nodup string_dec (tx_fv [] e))) as [ts|] eqn:Hts; [| discriminate].
+  injection Ho as <-.
+  assert (Hni : ~ In tx_var (nodup string_dec (tx_fv [] e))).
+  { intros H. assert (Hc : existsb (String.eqb tx_var) (nodup string_dec (tx_fv [] e)) = true)
+      by (apply existsb_exists; exists tx_var; split; [exact H | apply String.eqb_refl]).
+    congruence. }
+  destruct (tx_tuple_def V bl m _ ts Hts) as [vt Hvt].
+  { intros y u Hy Hm. destruct (Hbl y Hy) as [w Hw]. exists w. eapply HA; eauto. }
+  destruct (tx_lets_eval V bl m e _ ts vt [] Hts Hni Hvt) as [Ef [Hev [Hin _]]].
+  cbn [tsem]. rewrite Hvt, Hev.
+  apply (eval_fv_mono e [] E Ef v He); [intros y [] |].
+  intros y w Hy Hl.
+  assert (Hy' : In y (nodup string_dec (tx_fv [] e))) by (apply nodup_In; exact Hy).
+  destruct (Hin y Hy') as [t0 [Hm Hl']]. rewrite Hl'. eapply HA; eauto.
+Qed.
+
+(* and the converse: an opaque term's value is its expression's, when each
+   variable's term has exactly the variable's value *)
+Lemma opaque_complete : forall bl m e E V t v,
+  (forall x u, m x = Some u -> lookup E x = tsem V u) ->
+  opaque bl m e = Some t -> tsem V t = Some v -> eval E e = Some v.
+Proof.
+  intros bl m e E V t v HC Ho Hv. unfold opaque in Ho. cbv zeta in Ho.
+  destruct (existsb (String.eqb tx_var) (nodup string_dec (tx_fv [] e))) eqn:Hx; [discriminate |].
+  destruct (tx_terms bl m (nodup string_dec (tx_fv [] e))) as [ts|] eqn:Hts; [| discriminate].
+  injection Ho as <-.
+  assert (Hni : ~ In tx_var (nodup string_dec (tx_fv [] e))).
+  { intros H. assert (Hc : existsb (String.eqb tx_var) (nodup string_dec (tx_fv [] e)) = true)
+      by (apply existsb_exists; exists tx_var; split; [exact H | apply String.eqb_refl]).
+    congruence. }
+  cbn [tsem] in Hv. destruct (tsem V (tx_tuple ts)) as [vt|] eqn:Hvt; [| discriminate].
+  destruct (tx_lets_eval V bl m e _ ts vt [] Hts Hni Hvt) as [Ef [Hev [Hin _]]].
+  rewrite Hev in Hv.
+  apply (eval_fv_mono e [] Ef E v Hv); [intros y [] |].
+  intros y w Hy Hl.
+  assert (Hy' : In y (nodup string_dec (tx_fv [] e))) by (apply nodup_In; exact Hy).
+  destruct (Hin y Hy') as [t0 [Hm Hl']]. rewrite (HC y t0 Hm), <- Hl'. exact Hl.
+Qed.
+
+Fixpoint trs (bl : list string) (m : tmap) (e : expr) : option tm :=
+  match e with
+  | EVar x => m x
+  | EConst v _ => Some (TC v)
+  | EUn o a => match trs bl m a with Some ta => Some (TUn o ta) | None => opaque bl m e end
+  | EBin o a b =>
+      match trs bl m a, trs bl m b with
+      | Some ta, Some tb => Some (TBin o ta tb)
+      | _, _ => opaque bl m e
+      end
+  | EPair a b =>
+      match trs bl m a, trs bl m b with
+      | Some ta, Some tb => Some (TPr ta tb)
+      | _, _ => opaque bl m e
+      end
+  | EIf c a b =>
+      match trs bl m c, trs bl m a, trs bl m b with
+      | Some tc, Some ta, Some tb => Some (TIf tc ta tb)
+      | _, _, _ => opaque bl m e
+      end
+  | ELet x a b =>
+      match trs bl m a with
+      | Some ta =>
+          match trs (x :: bl) (fun y => if String.eqb y x then Some ta else m y) b with
+          | Some tb => Some tb
+          | None => opaque bl m e
+          end
+      | None => opaque bl m e
+      end
+  | _ => opaque bl m e
+  end.
+
+(** The translation: no [let] around the expression yet. *)
+Definition tr (m : tmap) (e : expr) : option tm := trs [] m e.
+
+Theorem trs_sound : forall e bl m E V t v,
+  agrees m E V -> (forall y, In y bl -> exists w, lookup E y = Some w) ->
+  trs bl m e = Some t -> eval E e = Some v -> tsem V t = Some v.
 Proof.
   induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
                  | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
                  | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
-    intros m E V t v HA Ht He; simpl in Ht; try discriminate.
+    intros bl m E V t v HA Hbl Ht He; simpl in Ht;
+    try (eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]).
   - (* EVar *) eapply HA; eauto.
   - (* EConst *) simpl in He. inversion Ht; inversion He; subst. reflexivity.
   - (* EUn *)
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate. inversion Ht; subst. simpl in *.
+    destruct (trs bl m a) as [ta|] eqn:Hta; [| eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]].
+    inversion Ht; subst. simpl in *.
     destruct (eval E a) as [va|] eqn:Hea; try discriminate.
-    rewrite (IHa m E V ta va HA Hta Hea). exact He.
+    rewrite (IHa bl m E V ta va HA Hbl Hta Hea). exact He.
   - (* EBin *)
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Htb; try discriminate. inversion Ht; subst. simpl in *.
+    destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]).
+    inversion Ht; subst. simpl in *.
     destruct (eval E a) as [va|] eqn:Hea; try discriminate.
     destruct (eval E b) as [vb|] eqn:Heb; try discriminate.
-    rewrite (IHa m E V ta va HA Hta Hea), (IHb m E V tb vb HA Htb Heb). exact He.
+    rewrite (IHa bl m E V ta va HA Hbl Hta Hea), (IHb bl m E V tb vb HA Hbl Htb Heb). exact He.
+  - (* EPair *)
+    destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]).
+    inversion Ht; subst. simpl in *.
+    destruct (eval E a) as [va|] eqn:Hea; try discriminate.
+    destruct (eval E b) as [vb|] eqn:Heb; try discriminate.
+    rewrite (IHa bl m E V ta va HA Hbl Hta Hea), (IHb bl m E V tb vb HA Hbl Htb Heb). exact He.
   - (* EIf *)
-    destruct (tr m c) as [tc|] eqn:Htc; try discriminate.
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Htb; try discriminate. inversion Ht; subst. simpl in *.
+    destruct (trs bl m c) as [tc|] eqn:Htc; destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]).
+    inversion Ht; subst. simpl in *.
     destruct (eval E c) as [vc|] eqn:Hec; try discriminate.
-    rewrite (IHc m E V tc vc HA Htc Hec).
+    rewrite (IHc bl m E V tc vc HA Hbl Htc Hec).
     destruct vc as [| [|] | | | | | | |]; try discriminate; eauto.
   - (* ELet *)
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate. simpl in He.
+    destruct (trs bl m a) as [ta|] eqn:Hta; [| eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]].
+    destruct (trs (x :: bl) (fun y => if String.eqb y x then Some ta else m y) b) as [tb|] eqn:Htb;
+      [| eapply opaque_sound; [exact HA | exact Hbl | exact Ht | exact He]].
+    inversion Ht; subst. simpl in He.
     destruct (eval E a) as [va|] eqn:Hea; try discriminate.
-    eapply IHb; [| exact Ht | exact He].
-    intros y w u Hy Hm. simpl in Hy. destruct (String.eqb y x).
-    + inversion Hy; inversion Hm; subst. eapply IHa; eauto.
-    + eapply HA; eauto.
+    eapply IHb; [| | exact Htb | exact He].
+    + intros y w u Hy Hm. simpl in Hy. destruct (String.eqb y x).
+      * inversion Hy; inversion Hm; subst. eapply IHa; eauto.
+      * eapply HA; eauto.
+    + intros y [<- | Hy]; simpl.
+      * rewrite String.eqb_refl. eauto.
+      * destruct (String.eqb y x); eauto.
 Qed.
+
+Theorem tr_sound : forall e m E V t v,
+  agrees m E V -> tr m e = Some t -> eval E e = Some v -> tsem V t = Some v.
+Proof. intros e m E V t v HA Ht He. eapply (trs_sound e []); [exact HA | intros y [] | exact Ht | exact He]. Qed.
 
 (** ** Facts about values, and formulas over them *)
 
@@ -323,7 +641,7 @@ Definition is_int (G : aenv) (t : tm) : bool :=
 Lemma is_int_ok : forall G V t v,
   vtyped G V -> is_int G t = true -> tsem V t = Some v -> exists z, v = VInt z.
 Proof.
-  intros G V t v HV Hi Ht. destruct t as [a | c | o a | o a b | c a b]; simpl in Hi.
+  intros G V t v HV Hi Ht. destruct t as [a | c | o a | o a b | c a b | pa pb | px pe pa]; simpl in Hi.
   - destruct (G a) as [[]|] eqn:Ha; try discriminate.
     simpl in Ht. inversion Ht; subst. apply canon_int. apply HV. exact Ha.
   - destruct c; try discriminate. simpl in Ht. inversion Ht; eauto.
@@ -333,6 +651,8 @@ Proof.
     destruct o; try discriminate; destruct va, vb; simpl in Hv;
       repeat match goal with H : match ?x with _ => _ end = Some _ |- _ => destruct x; simpl in H; try discriminate H end;
       inversion Hv; eauto.
+  - discriminate.
+  - discriminate.
   - discriminate.
 Qed.
 
@@ -361,7 +681,7 @@ Lemma expand_sound : forall G V l h,
   vtyped G V -> lit_holds V l -> expand G l = Some h -> hf_holds V h.
 Proof.
   intros G V l h HV Hl He.
-  destruct l as [t|t]; destruct t as [a | c | o a | o a b | c a b]; simpl in He; try discriminate.
+  destruct l as [t|t]; destruct t as [a | c | o a | o a b | c a b | pa pb | px pe pa]; simpl in He; try discriminate.
   - (* LTrue (TUn _ _) *)
     destruct o; try discriminate. inversion He; subst. simpl in *.
     destruct (tsem V a) as [[]|]; try discriminate. destruct b; simpl in Hl; inversion Hl; auto.
@@ -453,13 +773,13 @@ Proof.
     | _ => None
     end) by (destruct pos; reflexivity).
   rewrite Ht in He. clear Ht.
-  destruct t as [ | | o x | o x y | ]; try discriminate.
-  - destruct x as [ | | | | c a b]; try discriminate. injection He as <-.
+  destruct t as [ | | o x | o x y | | | ]; try discriminate.
+  - destruct x as [ | | | | c a b | | ]; try discriminate. injection He as <-.
     apply (if_split_sound V pos (fun z => TUn o z) c a b); [| | exact Hl].
     + intros z1 z2 E. simpl. rewrite E. reflexivity.
     + intros z w Hz. simpl in Hz. destruct (tsem V z); [eauto | discriminate].
-  - destruct x as [ | | | | c a b].
-    1-4: destruct y as [ | | | | c' a' b']; try discriminate; injection He as <-;
+  - destruct x as [ | | | | c a b | | ].
+    1-4, 6-7: destruct y as [ | | | | c' a' b' | | ]; try discriminate; injection He as <-;
       apply (if_split_sound V pos (fun z => TBin o _ z) c' a' b'); [| | exact Hl];
       [ intros z1 z2 E; simpl; rewrite E; reflexivity
       | intros z w Hz; apply tsem_bin in Hz as [va [vb [_ [Hb _]]]]; eauto ].
@@ -553,7 +873,7 @@ Proof.
   intros V lits H. apply Forall_forall. intros p Hp. unfold eq_pairs in Hp.
   apply in_flat_map in Hp as [l [Hl Hp]]. rewrite Forall_forall in H. specialize (H l Hl).
   destruct l as [t|t]; simpl in H.
-  - destruct t as [a | c | o a | o a b | c a b];
+  - destruct t as [a | c | o a | o a b | c a b | pa pb | px pe pa];
       try (destruct Hp as [<- | []]; eexists; split; [exact H | reflexivity]).
     destruct o; try (destruct Hp as [<- | []]; eexists; split; [exact H | reflexivity]).
     destruct Hp as [<- | [<- | []]].
@@ -614,7 +934,7 @@ Proof.
   intros V cls lits Hcls H Hc.
   apply existsb_exists in Hc as [l [Hl Hc]]. rewrite Forall_forall in H. specialize (H l Hl).
   destruct l as [t|t]; try discriminate.
-  destruct t as [a0 | c | o a | o a b | c a b]; try discriminate. destruct o; try discriminate.
+  destruct t as [a0 | c | o a | o a b | c a b | pa pb | px pe pa]; try discriminate. destruct o; try discriminate.
   apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]]. simpl in Hv. injection Hv as Hne.
   assert (Hab : va = vb).
   { unfold same_cls in Hc. apply orb_true_iff in Hc as [Hc | Hc].
@@ -660,6 +980,8 @@ Fixpoint subterms (t : tm) : list tm :=
        | TUn _ a => subterms a
        | TBin _ a b => subterms a ++ subterms b
        | TIf c _ _ => subterms c
+       | TPr a b => subterms a ++ subterms b
+       | TE _ _ a => subterms a
        end.
 
 Definition lit_tm (l : lit) : tm := match l with LTrue t | LFalse t => t end.
@@ -672,6 +994,9 @@ Definition cong (cls : list (list tm)) (u w : tm) : bool :=
   | TUn o a, TUn o' b => (if unop_eq_dec o o' then true else false) && same_cls cls a b
   | TBin o a1 a2, TBin o' b1 b2 =>
       (if binop_eq_dec o o' then true else false) && same_cls cls a1 b1 && same_cls cls a2 b2
+  | TPr a1 a2, TPr b1 b2 => same_cls cls a1 b1 && same_cls cls a2 b2
+  | TE x e a, TE x' e' b =>
+      String.eqb x x' && (if pexpr_eq_dec e e' then true else false) && same_cls cls a b
   | _, _ => false
   end.
 
@@ -707,11 +1032,14 @@ Definition theory_cc (lits : list lit) : bool :=
 
 Lemma subterms_def : forall V t v, tsem V t = Some v -> forall u, In u (subterms t) -> exists w, tsem V u = Some w.
 Proof.
-  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb]; intros v Ht u Hu;
+  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | pa IHpa pb IHpb | px pe pa IHpa]; intros v Ht u Hu;
     simpl in Hu; destruct Hu as [<- | Hu]; eauto; try contradiction.
   - apply tsem_un in Ht as [va [Ha _]]. eauto.
   - apply tsem_bin in Ht as [va [vb [Ha [Hb _]]]]. apply in_app_or in Hu as [Hu | Hu]; eauto.
   - simpl in Ht. destruct (tsem V c) as [vc|] eqn:Hc; [| discriminate]. eauto.
+  - simpl in Ht. destruct (tsem V pa) as [va|] eqn:Ha; destruct (tsem V pb) as [vb|] eqn:Hb; try discriminate.
+    apply in_app_or in Hu as [Hu | Hu]; eauto.
+  - simpl in Ht. destruct (tsem V pa) as [va|] eqn:Ha; [| discriminate]. eauto.
 Qed.
 
 Lemma with_subterms_ok : forall V ts cls, Forall (cls_ok V) cls -> (forall t, In t ts -> exists w, tsem V t = Some w) ->
@@ -727,7 +1055,8 @@ Lemma cong_sound : forall V cls u w x y, Forall (cls_ok V) cls -> cong cls u w =
   tsem V u = Some x -> tsem V w = Some y -> x = y.
 Proof.
   intros V cls u w x y Hcls Hc Hu Hw.
-  destruct u as [| | o a | o a1 a2 |]; destruct w as [| | o' b | o' b1 b2 |]; simpl in Hc; try discriminate.
+  destruct u as [| | o a | o a1 a2 | | a1 a2 | ux ue a]; destruct w as [| | o' b | o' b1 b2 | | b1 b2 | wx we b];
+    simpl in Hc; try discriminate.
   - destruct (unop_eq_dec o o') as [<- |]; [| discriminate]. simpl in Hc.
     apply tsem_un in Hu as [va [Ha Hx]]. apply tsem_un in Hw as [vb [Hb Hy]].
     rewrite (same_cls_sound V cls a b va vb Hcls Hc Ha Hb) in Hx. congruence.
@@ -736,6 +1065,16 @@ Proof.
     apply tsem_bin in Hu as [va1 [va2 [Ha1 [Ha2 Hx]]]]. apply tsem_bin in Hw as [vb1 [vb2 [Hb1 [Hb2 Hy]]]].
     rewrite (same_cls_sound V cls a1 b1 va1 vb1 Hcls H1 Ha1 Hb1), (same_cls_sound V cls a2 b2 va2 vb2 Hcls H2 Ha2 Hb2) in Hx.
     congruence.
+  - apply andb_true_iff in Hc as [H1 H2]. simpl in Hu, Hw.
+    destruct (tsem V a1) as [va1|] eqn:Ha1; destruct (tsem V a2) as [va2|] eqn:Ha2; try discriminate.
+    destruct (tsem V b1) as [vb1|] eqn:Hb1; destruct (tsem V b2) as [vb2|] eqn:Hb2; try discriminate.
+    rewrite (same_cls_sound V cls a1 b1 va1 vb1 Hcls H1 Ha1 Hb1), (same_cls_sound V cls a2 b2 va2 vb2 Hcls H2 Ha2 Hb2) in Hu.
+    congruence.
+  - apply andb_true_iff in Hc as [Hc H3]. apply andb_true_iff in Hc as [H1 H2].
+    apply String.eqb_eq in H1. subst wx. destruct (pexpr_eq_dec ue we) as [<- |]; [| discriminate].
+    simpl in Hu, Hw.
+    destruct (tsem V a) as [va|] eqn:Ha; [| discriminate]. destruct (tsem V b) as [vb|] eqn:Hb; [| discriminate].
+    rewrite (same_cls_sound V cls a b va vb Hcls H3 Ha Hb) in Hu. congruence.
 Qed.
 
 Lemma pick_ok : forall p cls c rest, pick p cls = Some (c, rest) ->
@@ -849,7 +1188,7 @@ Proof. intros V t v H. unfold peval, pvar. cbn [fst snd psum]. unfold wz. rewrit
 
 Lemma lin_ok : forall V t v, tsem V t = Some v -> peval V (lin t) = zof v.
 Proof.
-  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb];
+  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | pa IHpa pb IHpb | px pe pa IHpa];
     intros v Ht.
   - apply peval_pvar; exact Ht.
   - destruct c; try (apply peval_pvar; exact Ht).
@@ -869,6 +1208,8 @@ Proof.
       * destruct (lin b) as [[|tb kb] cb] eqn:Lb.
         -- rewrite peval_scale, IHa. unfold peval in IHb. cbn [fst snd psum] in IHa, IHb. unfold zof in *. lia.
         -- apply peval_pvar; exact Ht0.
+  - apply peval_pvar; exact Ht.
+  - apply peval_pvar; exact Ht.
   - apply peval_pvar; exact Ht.
 Qed.
 
@@ -1093,7 +1434,7 @@ Qed.
 Lemma lit_cons_ok : forall V l, lit_holds V l -> Forall (pholds V) (lit_cons l).
 Proof.
   intros V l H.
-  destruct l as [t|t]; destruct t as [a0 | c | o a | o a b | c a b]; try (simpl; constructor; fail).
+  destruct l as [t|t]; destruct t as [a0 | c | o a | o a b | c a b | pa pb | px pe pa]; try (simpl; constructor; fail).
   all: destruct o; try (simpl; constructor; fail).
   all: cbn [lit_holds] in H; apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]];
     destruct va; destruct vb; simpl in Hv; try discriminate; injection Hv as Hz;
@@ -1280,7 +1621,7 @@ Proof.
   intros V cls o a r Hok H. unfold fold_un.
   apply tsem_un in H as [va [Ha Hv]].
   pose proof (const_of_ok V cls a va Hok Ha) as Hc.
-  destruct (const_of cls a) as [ | v | | | ] eqn:E; try (cbn [tsem]; rewrite Ha; exact Hv).
+  destruct (const_of cls a) as [ | v | | | | | ] eqn:E; try (cbn [tsem]; rewrite Ha; exact Hv).
   simpl in Hc. injection Hc as ->. rewrite Hv. reflexivity.
 Qed.
 
@@ -1290,9 +1631,44 @@ Proof.
   intros V cls o a b r Hok H. unfold fold_bin.
   apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]].
   pose proof (const_of_ok V cls a va Hok Ha) as Hca. pose proof (const_of_ok V cls b vb Hok Hb) as Hcb.
-  destruct (const_of cls a) as [ | v | | | ] eqn:Ea; try (cbn [tsem]; rewrite Ha, Hb; exact Hv);
-  destruct (const_of cls b) as [ | w | | | ] eqn:Eb; try (cbn [tsem]; rewrite Ha, Hb; exact Hv).
+  destruct (const_of cls a) as [ | v | | | | | ] eqn:Ea; try (cbn [tsem]; rewrite Ha, Hb; exact Hv);
+  destruct (const_of cls b) as [ | w | | | | | ] eqn:Eb; try (cbn [tsem]; rewrite Ha, Hb; exact Hv).
   simpl in Hca, Hcb. injection Hca as ->. injection Hcb as ->. rewrite Hv. reflexivity.
+Qed.
+
+(** A pair of constants is a constant, and an opaque term whose argument
+    is a constant is computed: the evaluator, run on known values. *)
+Definition fold_pr (cls : list (list tm)) (a b : tm) : tm :=
+  match const_of cls a, const_of cls b with
+  | TC v, TC w => TC (VPair v w)
+  | _, _ => TPr a b
+  end.
+
+Definition fold_te (cls : list (list tm)) (x : string) (e : expr) (a : tm) : tm :=
+  match const_of cls a with
+  | TC v => match eval [(x, v)] e with Some w => TC w | None => TE x e a end
+  | _ => TE x e a
+  end.
+
+Lemma fold_pr_ok : forall V cls a b r, Forall (cls_ok V) cls -> tsem V (TPr a b) = Some r ->
+  tsem V (fold_pr cls a b) = Some r.
+Proof.
+  intros V cls a b r Hok H. unfold fold_pr. pose proof H as H0. simpl in H.
+  destruct (tsem V a) as [va|] eqn:Ha; destruct (tsem V b) as [vb|] eqn:Hb; try discriminate.
+  pose proof (const_of_ok V cls a va Hok Ha) as Hca. pose proof (const_of_ok V cls b vb Hok Hb) as Hcb.
+  destruct (const_of cls a) as [ | v | | | | | ] eqn:Ea; try exact H0;
+  destruct (const_of cls b) as [ | w | | | | | ] eqn:Eb; try exact H0.
+  simpl in Hca, Hcb. injection Hca as ->. injection Hcb as ->. exact H.
+Qed.
+
+Lemma fold_te_ok : forall V cls x e a r, Forall (cls_ok V) cls -> tsem V (TE x e a) = Some r ->
+  tsem V (fold_te cls x e a) = Some r.
+Proof.
+  intros V cls x e a r Hok H. unfold fold_te. pose proof H as H0. simpl in H.
+  destruct (tsem V a) as [va|] eqn:Ha; [| discriminate].
+  pose proof (const_of_ok V cls a va Hok Ha) as Hc.
+  destruct (const_of cls a) as [ | v | | | | | ] eqn:E; try exact H0.
+  simpl in Hc. injection Hc as ->. rewrite H. reflexivity.
 Qed.
 
 Fixpoint canon (cls : list (list tm)) (t : tm) : tm :=
@@ -1301,12 +1677,14 @@ Fixpoint canon (cls : list (list tm)) (t : tm) : tm :=
   | TUn o a => rep cls (fold_un cls o (canon cls a))
   | TBin o a b => rep cls (fold_bin cls o (canon cls a) (canon cls b))
   | TIf c a b => rep cls (TIf (canon cls c) (canon cls a) (canon cls b))
+  | TPr a b => rep cls (fold_pr cls (canon cls a) (canon cls b))
+  | TE x e a => rep cls (fold_te cls x e (canon cls a))
   end.
 
 Lemma canon_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
   tsem V (canon cls t) = Some v.
 Proof.
-  intros V cls t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb];
+  intros V cls t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | pa IHpa pb IHpb | px pe pa IHpa];
     intros v Hok Ht; simpl; apply rep_ok; auto.
   - apply fold_un_ok; [exact Hok |]. apply tsem_un in Ht as [va [Ha Hv]]. simpl. rewrite (IHa va Hok Ha). exact Hv.
   - apply fold_bin_ok; [exact Hok |]. apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]]. simpl.
@@ -1314,6 +1692,12 @@ Proof.
   - simpl in Ht. simpl. destruct (tsem V c) as [vc|] eqn:Hc; try discriminate.
     rewrite (IHc vc Hok eq_refl).
     destruct vc as [| [|] | | | | | | |]; try discriminate; auto.
+  - apply fold_pr_ok; [exact Hok |]. simpl in Ht |- *.
+    destruct (tsem V pa) as [va|] eqn:Ha; destruct (tsem V pb) as [vb|] eqn:Hb; try discriminate.
+    rewrite (IHpa va Hok eq_refl), (IHpb vb Hok eq_refl). exact Ht.
+  - apply fold_te_ok; [exact Hok |]. simpl in Ht |- *.
+    destruct (tsem V pa) as [va|] eqn:Ha; [| discriminate].
+    rewrite (IHpa va Hok eq_refl). exact Ht.
 Qed.
 
 (* A literal's own term is in the class of [true] (or [false]), so it is
@@ -1324,19 +1708,27 @@ Definition canon_top (cls : list (list tm)) (t : tm) : tm :=
   | TUn o a => fold_un cls o (canon cls a)
   | TBin o a b => fold_bin cls o (canon cls a) (canon cls b)
   | TIf c a b => TIf (canon cls c) (canon cls a) (canon cls b)
+  | TPr a b => fold_pr cls (canon cls a) (canon cls b)
+  | TE x e a => fold_te cls x e (canon cls a)
   | _ => t
   end.
 
 Lemma canon_top_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
   tsem V (canon_top cls t) = Some v.
 Proof.
-  intros V cls t v Hok Ht. destruct t as [a | c | o a | o a b | c a b]; simpl; auto.
+  intros V cls t v Hok Ht. destruct t as [a | c | o a | o a b | c a b | pa pb | px pe pa]; simpl; auto.
   - apply fold_un_ok; [exact Hok |]. apply tsem_un in Ht as [va [Ha Hv]]. simpl. rewrite (canon_ok V cls a va Hok Ha). exact Hv.
   - apply fold_bin_ok; [exact Hok |]. apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]]. simpl.
     rewrite (canon_ok V cls a va Hok Ha), (canon_ok V cls b vb Hok Hb). exact Hv.
   - simpl in Ht. destruct (tsem V c) as [vc|] eqn:Hc; try discriminate.
     rewrite (canon_ok V cls c vc Hok Hc).
     destruct vc as [| [|] | | | | | | |]; try discriminate; apply canon_ok; auto.
+  - apply fold_pr_ok; [exact Hok |]. simpl in Ht |- *.
+    destruct (tsem V pa) as [va|] eqn:Ha; destruct (tsem V pb) as [vb|] eqn:Hb; try discriminate.
+    rewrite (canon_ok V cls pa va Hok Ha), (canon_ok V cls pb vb Hok Hb). exact Ht.
+  - apply fold_te_ok; [exact Hok |]. simpl in Ht |- *.
+    destruct (tsem V pa) as [va|] eqn:Ha; [| discriminate].
+    rewrite (canon_ok V cls pa va Hok Ha). exact Ht.
 Qed.
 
 Definition canon_lit (cls : list (list tm)) (l : lit) : lit :=
@@ -1358,7 +1750,7 @@ Definition theory (G : aenv) (lits : list lit) : bool :=
    one equation of several ([base == int(raw)] and [show(base) == raw] with
    [raw == raw'] and [show(int(raw')) != raw'] need both). Only there: it
    costs more, and on every step of the search it would cost too much. *)
-Definition is_app (t : tm) : bool := match t with TUn _ _ | TBin _ _ _ => true | _ => false end.
+Definition is_app (t : tm) : bool := match t with TUn _ _ | TBin _ _ _ | TPr _ _ | TE _ _ _ => true | _ => false end.
 
 (* only when an equation or a difference is about an operation's result:
    otherwise congruence adds nothing to what [theory] knows *)
@@ -1424,6 +1816,8 @@ Fixpoint tm_atoms (t : tm) : list atom :=
   | TUn _ a => tm_atoms a
   | TBin _ a b => tm_atoms a ++ tm_atoms b
   | TIf c a b => tm_atoms c ++ tm_atoms a ++ tm_atoms b
+  | TPr a b => tm_atoms a ++ tm_atoms b
+  | TE _ _ a => tm_atoms a
   end.
 
 Definition lit_atoms (l : lit) : list atom := match l with LTrue t | LFalse t => tm_atoms t end.
@@ -1531,7 +1925,7 @@ Definition const_int (t : tm) : option Z := match t with TC (VInt c) => Some c |
 
 Lemma const_int_sound : forall V t c, const_int t = Some c -> tsem V t = Some (VInt c).
 Proof.
-  intros V t c H. destruct t as [| v | | |]; try discriminate.
+  intros V t c H. destruct t as [| v | | | | |]; try discriminate.
   destruct v; try discriminate. injection H as <-. reflexivity.
 Qed.
 
@@ -1616,7 +2010,7 @@ Lemma split_off_ok : forall V b b' c z, split_off b = (b', c) -> tsem V b = Some
   exists z', tsem V b' = Some (VInt z') /\ z = (z' + c)%Z.
 Proof.
   intros V b b' c z Hs Hb. unfold split_off in Hs.
-  destruct b as [ | | | o x y | ];
+  destruct b as [ | | | o x y | | | ];
     try (injection Hs as <- <-; exists z; split; [exact Hb | lia]).
   destruct o; destruct (const_int y) as [k|] eqn:Ey;
     try (injection Hs as <- <-; exists z; split; [exact Hb | lia]).
@@ -1734,7 +2128,7 @@ Fixpoint tm_bound (G : aenv) (pos : bool) (t : tm) : list bnd :=
 
 Lemma tm_bound_sound : forall G V t pos, vtyped G V -> tsem V t = Some (VBool pos) -> Forall (bnd_holds V) (tm_bound G pos t).
 Proof.
-  intros G V t. induction t as [| | | o a IHa b IHb |]; intros pos HV H; cbn [tm_bound]; try apply Forall_nil.
+  intros G V t. induction t as [| | | o a IHa b IHb | | | ]; intros pos HV H; cbn [tm_bound]; try apply Forall_nil.
   destruct o.
   all: try (match goal with |- context [cmp_bound ?g ?p ?o ?x1 ?x2] =>
               destruct (cmp_bound g p o x1 x2) as [x|] eqn:E;
@@ -1812,9 +2206,9 @@ Lemma new_bounds_ext : forall G G' lits todo, (forall a, G a = G' a) ->
   new_bounds G lits todo = new_bounds G' lits todo.
 Proof.
   intros G G' lits todo HG.
-  assert (Hi : forall t, is_int G t = is_int G' t) by (intros [a| | | |]; simpl; try rewrite HG; reflexivity).
+  assert (Hi : forall t, is_int G t = is_int G' t) by (intros [a| | | | | |]; simpl; try rewrite HG; reflexivity).
   assert (Ht : forall t pos, tm_bound G pos t = tm_bound G' pos t).
-  { induction t as [| | | o a IHa b IHb |]; intros pos; cbn [tm_bound]; try reflexivity.
+  { induction t as [| | | o a IHa b IHb | | | ]; intros pos; cbn [tm_bound]; try reflexivity.
     destruct o; rewrite ?IHa, ?IHb; try reflexivity.
     all: unfold cmp_bound, diff_bound; rewrite ?Hi; reflexivity. }
   assert (Hh : forall h, hull G h = hull G' h).
@@ -2303,12 +2697,6 @@ Fixpoint pat_vars (ps : list pat) : option (list string) :=
   | PVar x :: ps' => option_map (cons x) (pat_vars ps')
   | _ => None
   end.
-
-Definition pexpr_eq_dec : forall a b : expr, {a = b} + {a <> b}.
-Proof.
-  decide equality; first [apply value_eq_dec | apply ty_eq_dec | apply string_dec
-                          | apply unop_eq_dec | apply binop_eq_dec].
-Defined.
 
 Definition is_const_int (t : expr) : bool := match t with EConst (VInt _) TInt => true | _ => false end.
 

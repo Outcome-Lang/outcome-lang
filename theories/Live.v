@@ -474,13 +474,16 @@ Definition agree_below (n : nat) (V V' : valuation) : Prop :=
 
 Lemma tsem_agree : forall n V V' t, agree_below n V V' -> tm_bnd n t = true -> tsem V t = tsem V' t.
 Proof.
-  intros n V V' t HA. unfold tm_bnd. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb];
+  intros n V V' t HA. unfold tm_bnd. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb
+                                                     | pa IHpa pb IHpb | px pe pa IHpa];
     simpl; intros H; try reflexivity.
   - rewrite andb_true_r in H. f_equal. apply HA. destruct a; try discriminate. apply Nat.ltb_lt. exact H.
   - rewrite IHa by exact H. reflexivity.
   - rewrite forallb_app in H. apply andb_true_iff in H as [Ha Hb]. rewrite IHa, IHb by assumption. reflexivity.
   - rewrite !forallb_app in H. apply andb_true_iff in H as [Hc H]. apply andb_true_iff in H as [Ha Hb].
     rewrite IHc, IHa, IHb by assumption. reflexivity.
+  - rewrite forallb_app in H. apply andb_true_iff in H as [Ha Hb]. rewrite IHpa, IHpb by assumption. reflexivity.
+  - rewrite IHpa by exact H. reflexivity.
 Qed.
 
 Lemma tsems_agree : forall n V V' ts, agree_below n V V' -> forallb (tm_bnd n) ts = true -> tsems V ts = tsems V' ts.
@@ -541,31 +544,45 @@ Definition linv (D : list reldecl) (d st' : db) (goals : list goal) (V : valuati
 
 (** *** Expressions without [let]: their translation means what they do *)
 
-Lemma tr_complete : forall e m E V t v, no_let e = true ->
+Lemma trs_complete : forall e bl m E V t v, no_let e = true ->
   (forall x t, m x = Some t -> lookup E x = tsem V t) ->
-  tr m e = Some t -> tsem V t = Some v -> eval E e = Some v.
+  trs bl m e = Some t -> tsem V t = Some v -> eval E e = Some v.
 Proof.
   induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
                  | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
                  | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
-    intros m E V t v HN HC Ht Hv; simpl in HN, Ht; try discriminate.
+    intros bl m E V t v HN HC Ht Hv; simpl in HN, Ht; try discriminate;
+    try (eapply opaque_complete; [exact HC | exact Ht | exact Hv]).
   - simpl. rewrite (HC x t Ht). exact Hv.
   - injection Ht as <-. simpl in Hv. injection Hv as <-. reflexivity.
-  - destruct (tr m a) as [ta|] eqn:Hta; try discriminate. injection Ht as <-.
-    apply tsem_un in Hv as [va [Hva Hv]]. simpl. rewrite (IHa m E V ta va HN HC Hta Hva). exact Hv.
+  - destruct (trs bl m a) as [ta|] eqn:Hta; [| eapply opaque_complete; [exact HC | exact Ht | exact Hv]].
+    injection Ht as <-.
+    apply tsem_un in Hv as [va [Hva Hv]]. simpl. rewrite (IHa bl m E V ta va HN HC Hta Hva). exact Hv.
   - apply andb_true_iff in HN as [Na Nb].
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Htb; try discriminate. injection Ht as <-.
+    destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_complete; [exact HC | exact Ht | exact Hv]).
+    injection Ht as <-.
     apply tsem_bin in Hv as [va [vb [Hva [Hvb Hv]]]]. simpl.
-    rewrite (IHa m E V ta va Na HC Hta Hva), (IHb m E V tb vb Nb HC Htb Hvb). exact Hv.
+    rewrite (IHa bl m E V ta va Na HC Hta Hva), (IHb bl m E V tb vb Nb HC Htb Hvb). exact Hv.
+  - apply andb_true_iff in HN as [Na Nb].
+    destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_complete; [exact HC | exact Ht | exact Hv]).
+    injection Ht as <-. simpl in Hv.
+    destruct (tsem V ta) as [va|] eqn:Hva; destruct (tsem V tb) as [vb|] eqn:Hvb; try discriminate.
+    simpl. rewrite (IHa bl m E V ta va Na HC Hta Hva), (IHb bl m E V tb vb Nb HC Htb Hvb). exact Hv.
   - apply andb_true_iff in HN as [HN Nb]. apply andb_true_iff in HN as [Nc Na].
-    destruct (tr m c) as [tc|] eqn:Htc; try discriminate.
-    destruct (tr m a) as [ta|] eqn:Hta; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Htb; try discriminate. injection Ht as <-.
+    destruct (trs bl m c) as [tc|] eqn:Htc; destruct (trs bl m a) as [ta|] eqn:Hta; destruct (trs bl m b) as [tb|] eqn:Htb;
+      try (eapply opaque_complete; [exact HC | exact Ht | exact Hv]).
+    injection Ht as <-.
     simpl in Hv. destruct (tsem V tc) as [vc|] eqn:Hvc; try discriminate.
-    simpl. rewrite (IHc m E V tc vc Nc HC Htc Hvc).
+    simpl. rewrite (IHc bl m E V tc vc Nc HC Htc Hvc).
     destruct vc as [| [|] | | | | | | |]; try discriminate; eauto.
 Qed.
+
+Lemma tr_complete : forall e m E V t v, no_let e = true ->
+  (forall x t, m x = Some t -> lookup E x = tsem V t) ->
+  tr m e = Some t -> tsem V t = Some v -> eval E e = Some v.
+Proof. intros e m E V t v HN HC Ht Hv. eapply (trs_complete e []); [exact HN | exact HC | exact Ht | exact Hv]. Qed.
 
 Lemma trc_complete : forall e m E V t v,
   (forall x t, m x = Some t -> lookup E x = tsem V t) ->
@@ -962,28 +979,57 @@ Proof.
   inversion Hb; subst. destruct (String.eqb v y); [injection Hl as <-; assumption | eauto].
 Qed.
 
-Lemma tr_bnd : forall e n (m : tmap) t, (forall x t', m x = Some t' -> tm_bnd n t' = true) ->
-  tr m e = Some t -> tm_bnd n t = true.
+(* an opaque term's atoms are those of the terms [m] gives *)
+Lemma opaque_bnd : forall bl e n (m : tmap) t, (forall x t', m x = Some t' -> tm_bnd n t' = true) ->
+  opaque bl m e = Some t -> tm_bnd n t = true.
 Proof.
-  unfold tm_bnd.
+  intros bl e n m t Hm Ho. unfold opaque in Ho. cbv zeta in Ho.
+  set (ys := nodup string_dec (tx_fv [] e)) in *. clearbody ys.
+  destruct (existsb (String.eqb tx_var) ys); [discriminate |].
+  destruct (tx_terms bl m ys) as [ts|] eqn:Hts; [| discriminate].
+  injection Ho as <-. unfold tm_bnd in *. cbn [tm_atoms].
+  revert ts Hts. induction ys as [|y ys IH]; intros ts Hts; simpl in Hts.
+  - injection Hts as <-. reflexivity.
+  - destruct (m y) as [u|] eqn:Hu; [| discriminate].
+    destruct (tx_terms bl m ys) as [ts'|] eqn:Hts'; [| discriminate].
+    destruct (tm_total u || existsb (String.eqb y) bl); [| discriminate]. injection Hts as <-.
+    cbn [tx_tuple tm_atoms]. rewrite forallb_app, (Hm y u Hu). simpl. apply (IH ts' eq_refl).
+Qed.
+
+Lemma trs_bnd : forall e bl n (m : tmap) t, (forall x t', m x = Some t' -> tm_bnd n t' = true) ->
+  trs bl m e = Some t -> tm_bnd n t = true.
+Proof.
   induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
                  | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
                  | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
-    intros n m t Hm Ht; simpl in Ht; try discriminate.
+    intros bl n m t Hm Ht; simpl in Ht; try (eapply opaque_bnd; [exact Hm | exact Ht]).
   - exact (Hm x t Ht).
   - injection Ht as <-. reflexivity.
-  - destruct (tr m a) as [ta|] eqn:Ha; try discriminate. injection Ht as <-. simpl. eapply IHa; eauto.
-  - destruct (tr m a) as [ta|] eqn:Ha; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Hb; try discriminate. injection Ht as <-. simpl.
-    rewrite forallb_app. rewrite (IHa n m ta Hm Ha), (IHb n m tb Hm Hb). reflexivity.
-  - destruct (tr m c) as [tc|] eqn:Hc; try discriminate.
-    destruct (tr m a) as [ta|] eqn:Ha; try discriminate.
-    destruct (tr m b) as [tb|] eqn:Hb; try discriminate. injection Ht as <-. simpl.
-    rewrite !forallb_app. rewrite (IHc n m tc Hm Hc), (IHa n m ta Hm Ha), (IHb n m tb Hm Hb). reflexivity.
-  - destruct (tr m a) as [ta|] eqn:Ha; try discriminate.
-    eapply (IHb n (fun y => if String.eqb y x then Some ta else m y)); [| exact Ht].
+  - destruct (trs bl m a) as [ta|] eqn:Ha; [| eapply opaque_bnd; [exact Hm | exact Ht]].
+    injection Ht as <-. unfold tm_bnd in *. simpl. eapply IHa; eauto.
+  - destruct (trs bl m a) as [ta|] eqn:Ha; destruct (trs bl m b) as [tb|] eqn:Hb;
+      try (eapply opaque_bnd; [exact Hm | exact Ht]).
+    injection Ht as <-. unfold tm_bnd in *. simpl.
+    rewrite forallb_app. rewrite (IHa bl n m ta Hm Ha), (IHb bl n m tb Hm Hb). reflexivity.
+  - destruct (trs bl m a) as [ta|] eqn:Ha; destruct (trs bl m b) as [tb|] eqn:Hb;
+      try (eapply opaque_bnd; [exact Hm | exact Ht]).
+    injection Ht as <-. unfold tm_bnd in *. simpl.
+    rewrite forallb_app. rewrite (IHa bl n m ta Hm Ha), (IHb bl n m tb Hm Hb). reflexivity.
+  - destruct (trs bl m c) as [tc|] eqn:Hc; destruct (trs bl m a) as [ta|] eqn:Ha; destruct (trs bl m b) as [tb|] eqn:Hb;
+      try (eapply opaque_bnd; [exact Hm | exact Ht]).
+    injection Ht as <-. unfold tm_bnd in *. simpl.
+    rewrite !forallb_app. rewrite (IHc bl n m tc Hm Hc), (IHa bl n m ta Hm Ha), (IHb bl n m tb Hm Hb). reflexivity.
+  - destruct (trs bl m a) as [ta|] eqn:Ha; [| eapply opaque_bnd; [exact Hm | exact Ht]].
+    destruct (trs (x :: bl) (fun y => if String.eqb y x then Some ta else m y) b) as [tb|] eqn:Hb;
+      [| eapply opaque_bnd; [exact Hm | exact Ht]].
+    injection Ht as <-.
+    eapply (IHb (x :: bl) n (fun y => if String.eqb y x then Some ta else m y)); [| exact Hb].
     intros y t' Hy. destruct (String.eqb y x); [injection Hy as <-; eapply IHa; eauto | eauto].
 Qed.
+
+Lemma tr_bnd : forall e n (m : tmap) t, (forall x t', m x = Some t' -> tm_bnd n t' = true) ->
+  tr m e = Some t -> tm_bnd n t = true.
+Proof. intros e n m t Hm Ht. eapply (trs_bnd e []); [exact Hm | exact Ht]. Qed.
 
 Lemma trc_bnd : forall n m e t, mbnd n m -> trc (fun y => lookup m y) e = Some t -> tm_bnd n t = true.
 Proof.

@@ -103,6 +103,40 @@ let rec expr = function
 
 let pat = function C.PVar x -> x | C.PWild -> "_" | C.PConst v -> value v
 
+(* An opaque term [TE (x, e, a)] (Props.v, [opaque]): [e] is an expression
+   under [let]s that take its free variables out of the tuple [a]. Its free
+   variables with their terms, and the expression. *)
+let te_parts (e : C.expr) (a : C.tm) : (string * C.tm) list * C.expr =
+  let rec comps = function C.TPr (t, rest) -> t :: comps rest | _ -> [] in
+  let rec strip ys = function
+    | C.ELet (y, C.EFst (C.EVar _), C.ELet (_, C.ESnd (C.EVar _), rest)) -> strip (y :: ys) rest
+    | e -> (List.rev ys, e)
+  in
+  let ys, body = strip [] e in
+  let ts = comps a in
+  if List.length ys = List.length ts then (List.combine ys ts, body) else ([], e)
+
+(* how an opaque term reads: a function the compiler inlined is called by its
+   name (its parameters are named [%.f.p]); anything else is its expression *)
+let te_show (show : C.tm -> string) (e : C.expr) (a : C.tm) : string =
+  let args, body = te_parts e a in
+  let fn_param y =
+    match String.split_on_char '.' y with
+    | [ "%"; f; p ] -> Some (f, p)
+    | _ -> None
+  in
+  let fs = List.map (fun (y, _) -> fn_param y) args in
+  match fs with
+  | Some (f, _) :: _ when List.for_all (function Some (g, _) -> g = f | None -> false) fs -> (
+      match args with
+      | [ (_, t) ] -> f ^ "(" ^ show t ^ ")"
+      | _ ->
+          f ^ "(" ^ String.concat ", "
+            (List.map2 (fun (_, t) p -> (match p with Some (_, p) -> p ^ ": " | None -> "") ^ show t) args fs) ^ ")")
+  | _ ->
+      let where = List.map (fun (y, t) -> y ^ " = " ^ show t) args in
+      "{" ^ expr body ^ (if where = [] then "" else " where " ^ String.concat ", " where) ^ "}"
+
 let atom r ps = r ^ "(" ^ String.concat ", " ps ^ ")"
 
 let literal = function
@@ -151,6 +185,8 @@ let rec tm vars = function
   | C.TUn (o, a) -> un o (tm vars a)
   | C.TBin (o, a, b) -> bin o (tm vars a) (tm vars b)
   | C.TIf (c, a, b) -> "(if " ^ tm vars c ^ " then " ^ tm vars a ^ " else " ^ tm vars b ^ ")"
+  | C.TPr (a, b) -> "(" ^ tm vars a ^ ", " ^ tm vars b ^ ")"
+  | C.TE (_, e, a) -> te_show (tm vars) e a
 
 let live (lv : C.live) =
   let goal ((r, ps), w) =

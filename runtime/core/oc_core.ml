@@ -10304,6 +10304,8 @@ type tm =
 | TUn of unop * tm
 | TBin of binop * tm * tm
 | TIf of tm * tm * tm
+| TPr of tm * tm
+| TE of string * expr * tm
 
 (** val unop_eq_dec : unop -> unop -> bool **)
 
@@ -10408,6 +10410,96 @@ let binop_eq_dec a b =
                     | OSliceChars -> true
                     | _ -> false)
 
+(** val pexpr_eq_dec : expr -> expr -> bool **)
+
+let rec pexpr_eq_dec e x =
+  match e with
+  | EVar x0 -> (match x with
+                | EVar x1 -> String.equal x0 x1
+                | _ -> false)
+  | EConst (v, t0) ->
+    (match x with
+     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | EUn (o, a) ->
+    (match x with
+     | EUn (o0, a0) -> if unop_eq_dec o o0 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EBin (o, a, b) ->
+    (match x with
+     | EBin (o0, a0, b0) ->
+       if binop_eq_dec o o0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | EPair (a, b) ->
+    (match x with
+     | EPair (a0, b0) ->
+       if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+     | _ -> false)
+  | EFst a -> (match x with
+               | EFst a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | ESnd a -> (match x with
+               | ESnd a0 -> pexpr_eq_dec a a0
+               | _ -> false)
+  | EInl (tr0, a) ->
+    (match x with
+     | EInl (tr1, a0) ->
+       if ty_eq_dec tr0 tr1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | EInr (tl0, a) ->
+    (match x with
+     | EInr (tl1, a0) ->
+       if ty_eq_dec tl0 tl1 then pexpr_eq_dec a a0 else false
+     | _ -> false)
+  | ECase (a, x0, l0, y, r) ->
+    (match x with
+     | ECase (a0, x1, l1, y0, r0) ->
+       if pexpr_eq_dec a a0
+       then if String.equal x0 x1
+            then if pexpr_eq_dec l0 l1
+                 then if String.equal y y0 then pexpr_eq_dec r r0 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | EIf (c, a, b) ->
+    (match x with
+     | EIf (c0, a0, b0) ->
+       if pexpr_eq_dec c c0
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ELet (x0, a, b) ->
+    (match x with
+     | ELet (x1, a0, b0) ->
+       if String.equal x0 x1
+       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
+       else false
+     | _ -> false)
+  | ENil t0 -> (match x with
+                | ENil t1 -> ty_eq_dec t0 t1
+                | _ -> false)
+  | ECons (h, tl0) ->
+    (match x with
+     | ECons (h0, tl1) ->
+       if pexpr_eq_dec h h0 then pexpr_eq_dec tl0 tl1 else false
+     | _ -> false)
+  | EFold (l0, i, x0, acc, b) ->
+    (match x with
+     | EFold (l1, i0, x1, acc0, b0) ->
+       if pexpr_eq_dec l0 l1
+       then if pexpr_eq_dec i i0
+            then if String.equal x0 x1
+                 then if String.equal acc acc0
+                      then pexpr_eq_dec b b0
+                      else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+
 (** val atom_eq_dec : atom -> atom -> bool **)
 
 let atom_eq_dec a b =
@@ -10457,6 +10549,17 @@ let rec tm_eq_dec t0 x =
        then if tm_eq_dec a a0 then tm_eq_dec b b0 else false
        else false
      | _ -> false)
+  | TPr (a, b) ->
+    (match x with
+     | TPr (a0, b0) -> if tm_eq_dec a a0 then tm_eq_dec b b0 else false
+     | _ -> false)
+  | TE (x0, e, a) ->
+    (match x with
+     | TE (x1, e0, a0) ->
+       if String.equal x0 x1
+       then if pexpr_eq_dec e e0 then tm_eq_dec a a0 else false
+       else false
+     | _ -> false)
 
 (** val tm_eqb : tm -> tm -> bool **)
 
@@ -10465,41 +10568,132 @@ let tm_eqb a b =
 
 type tmap = string -> tm option
 
-(** val tr : tmap -> expr -> tm option **)
+(** val tx_fv : string list -> expr -> string list **)
 
-let rec tr m = function
+let rec tx_fv b = function
+| EVar x ->
+  if existsb ((fun (a : string) b -> a == b || String.equal a b) x) b
+  then []
+  else x :: []
+| EUn (_, a) -> tx_fv b a
+| EBin (_, a, b0) -> app (tx_fv b a) (tx_fv b b0)
+| EPair (a, b0) -> app (tx_fv b a) (tx_fv b b0)
+| EFst a -> tx_fv b a
+| ESnd a -> tx_fv b a
+| EInl (_, a) -> tx_fv b a
+| EInr (_, a) -> tx_fv b a
+| ECase (a, x, l0, y, r) ->
+  app (tx_fv b a) (app (tx_fv (x :: b) l0) (tx_fv (y :: b) r))
+| EIf (c, a, b0) -> app (tx_fv b c) (app (tx_fv b a) (tx_fv b b0))
+| ELet (x, a, b0) -> app (tx_fv b a) (tx_fv (x :: b) b0)
+| ECons (a, b0) -> app (tx_fv b a) (tx_fv b b0)
+| EFold (l0, i, x, acc, b0) ->
+  app (tx_fv b l0) (app (tx_fv b i) (tx_fv (x :: (acc :: b)) b0))
+| _ -> []
+
+(** val tx_var : string **)
+
+let tx_var =
+  "%t"
+
+(** val tx_tuple : tm list -> tm **)
+
+let rec tx_tuple = function
+| [] -> TC (VBool true)
+| t0 :: ts' -> TPr (t0, (tx_tuple ts'))
+
+(** val tx_lets : string list -> expr -> expr **)
+
+let rec tx_lets ys e =
+  match ys with
+  | [] -> e
+  | y :: ys' ->
+    ELet (y, (EFst (EVar tx_var)), (ELet (tx_var, (ESnd (EVar tx_var)),
+      (tx_lets ys' e))))
+
+(** val tm_total : tm -> bool **)
+
+let tm_total = function
+| TA _ -> true
+| TC _ -> true
+| _ -> false
+
+(** val tx_terms : string list -> tmap -> string list -> tm list option **)
+
+let rec tx_terms bl m = function
+| [] -> Some []
+| y :: ys' ->
+  (match m y with
+   | Some t0 ->
+     (match tx_terms bl m ys' with
+      | Some ts ->
+        if (||) (tm_total t0)
+             (existsb ((fun (a : string) b -> a == b || String.equal a b) y)
+               bl)
+        then Some (t0 :: ts)
+        else None
+      | None -> None)
+   | None -> None)
+
+(** val opaque : string list -> tmap -> expr -> tm option **)
+
+let opaque bl m e =
+  let ys = nodup String.equal (tx_fv [] e) in
+  if existsb ((fun (a : string) b -> a == b || String.equal a b) tx_var) ys
+  then None
+  else (match tx_terms bl m ys with
+        | Some ts -> Some (TE (tx_var, (tx_lets ys e), (tx_tuple ts)))
+        | None -> None)
+
+(** val trs : string list -> tmap -> expr -> tm option **)
+
+let rec trs bl m e = match e with
 | EVar x -> m x
 | EConst (v, _) -> Some (TC v)
 | EUn (o, a) ->
-  (match tr m a with
+  (match trs bl m a with
    | Some ta -> Some (TUn (o, ta))
-   | None -> None)
+   | None -> opaque bl m e)
 | EBin (o, a, b) ->
-  (match tr m a with
+  (match trs bl m a with
    | Some ta ->
-     (match tr m b with
+     (match trs bl m b with
       | Some tb -> Some (TBin (o, ta, tb))
-      | None -> None)
-   | None -> None)
-| EIf (c, a, b) ->
-  (match tr m c with
-   | Some tc ->
-     (match tr m a with
-      | Some ta ->
-        (match tr m b with
-         | Some tb -> Some (TIf (tc, ta, tb))
-         | None -> None)
-      | None -> None)
-   | None -> None)
-| ELet (x, a, b) ->
-  (match tr m a with
+      | None -> opaque bl m e)
+   | None -> opaque bl m e)
+| EPair (a, b) ->
+  (match trs bl m a with
    | Some ta ->
-     tr (fun y ->
-       if (fun (a : string) b -> a == b || String.equal a b) y x
-       then Some ta
-       else m y) b
-   | None -> None)
-| _ -> None
+     (match trs bl m b with
+      | Some tb -> Some (TPr (ta, tb))
+      | None -> opaque bl m e)
+   | None -> opaque bl m e)
+| EIf (c, a, b) ->
+  (match trs bl m c with
+   | Some tc ->
+     (match trs bl m a with
+      | Some ta ->
+        (match trs bl m b with
+         | Some tb -> Some (TIf (tc, ta, tb))
+         | None -> opaque bl m e)
+      | None -> opaque bl m e)
+   | None -> opaque bl m e)
+| ELet (x, a, b) ->
+  (match trs bl m a with
+   | Some ta ->
+     (match trs (x :: bl) (fun y ->
+              if (fun (a : string) b -> a == b || String.equal a b) y x
+              then Some ta
+              else m y) b with
+      | Some tb -> Some tb
+      | None -> opaque bl m e)
+   | None -> opaque bl m e)
+| _ -> opaque bl m e
+
+(** val tr : tmap -> expr -> tm option **)
+
+let tr m e =
+  trs [] m e
 
 type lit =
 | LTrue of tm
@@ -10567,7 +10761,7 @@ let is_int g = function
    | OByte -> true
    | OFind -> true
    | _ -> false)
-| TIf (_, _, _) -> false
+| _ -> false
 
 (** val expand : aenv -> lit -> hf option **)
 
@@ -10745,6 +10939,8 @@ let rec subterms t0 =
          | TUn (_, a) -> subterms a
          | TBin (_, a, b) -> app (subterms a) (subterms b)
          | TIf (c, _, _) -> subterms c
+         | TPr (a, b) -> app (subterms a) (subterms b)
+         | TE (_, _, a) -> subterms a
          | _ -> [])
 
 (** val lit_tm : lit -> tm **)
@@ -10777,6 +10973,18 @@ let cong cls u w =
          ((&&) (if binop_eq_dec o o' then true else false)
            (same_cls cls a1 b1))
          (same_cls cls a2 b2)
+     | _ -> false)
+  | TPr (a1, a2) ->
+    (match w with
+     | TPr (b1, b2) -> (&&) (same_cls cls a1 b1) (same_cls cls a2 b2)
+     | _ -> false)
+  | TE (x, e, a) ->
+    (match w with
+     | TE (x', e', b) ->
+       (&&)
+         ((&&) ((fun (a : string) b -> a == b || String.equal a b) x x')
+           (if pexpr_eq_dec e e' then true else false))
+         (same_cls cls a b)
      | _ -> false)
   | _ -> false
 
@@ -11674,6 +11882,26 @@ let fold_bin cls o a b =
      | _ -> TBin (o, a, b))
   | _ -> TBin (o, a, b)
 
+(** val fold_pr : tm list list -> tm -> tm -> tm **)
+
+let fold_pr cls a b =
+  match const_of cls a with
+  | TC v ->
+    (match const_of cls b with
+     | TC w -> TC (VPair (v, w))
+     | _ -> TPr (a, b))
+  | _ -> TPr (a, b)
+
+(** val fold_te : tm list list -> string -> expr -> tm -> tm **)
+
+let fold_te cls x e a =
+  match const_of cls a with
+  | TC v ->
+    (match eval ((x, v) :: []) e with
+     | Some w -> TC w
+     | None -> TE (x, e, a))
+  | _ -> TE (x, e, a)
+
 (** val canon0 : tm list list -> tm -> tm **)
 
 let rec canon0 cls t0 = match t0 with
@@ -11681,6 +11909,8 @@ let rec canon0 cls t0 = match t0 with
 | TBin (o, a, b) -> rep cls (fold_bin cls o (canon0 cls a) (canon0 cls b))
 | TIf (c, a, b) ->
   rep cls (TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b)))
+| TPr (a, b) -> rep cls (fold_pr cls (canon0 cls a) (canon0 cls b))
+| TE (x, e, a) -> rep cls (fold_te cls x e (canon0 cls a))
 | _ -> rep cls t0
 
 (** val canon_top : tm list list -> tm -> tm **)
@@ -11689,6 +11919,8 @@ let canon_top cls t0 = match t0 with
 | TUn (o, a) -> fold_un cls o (canon0 cls a)
 | TBin (o, a, b) -> fold_bin cls o (canon0 cls a) (canon0 cls b)
 | TIf (c, a, b) -> TIf ((canon0 cls c), (canon0 cls a), (canon0 cls b))
+| TPr (a, b) -> fold_pr cls (canon0 cls a) (canon0 cls b)
+| TE (x, e, a) -> fold_te cls x e (canon0 cls a)
 | _ -> t0
 
 (** val canon_lit : tm list list -> lit -> lit **)
@@ -11710,9 +11942,10 @@ let theory g lits =
 (** val is_app : tm -> bool **)
 
 let is_app = function
-| TUn (_, _) -> true
-| TBin (_, _, _) -> true
-| _ -> false
+| TA _ -> false
+| TC _ -> false
+| TIf (_, _, _) -> false
+| _ -> true
 
 (** val cc_worth : lit list -> bool **)
 
@@ -11760,6 +11993,8 @@ let rec tm_atoms = function
 | TUn (_, a) -> tm_atoms a
 | TBin (_, a, b) -> app (tm_atoms a) (tm_atoms b)
 | TIf (c, a, b) -> app (tm_atoms c) (app (tm_atoms a) (tm_atoms b))
+| TPr (a, b) -> app (tm_atoms a) (tm_atoms b)
+| TE (_, _, a) -> tm_atoms a
 
 (** val lit_atoms : lit -> atom list **)
 
@@ -12510,96 +12745,6 @@ let rec pat_vars0 = function
   (match p with
    | PVar x -> option_map (fun x0 -> x :: x0) (pat_vars0 ps')
    | _ -> None)
-
-(** val pexpr_eq_dec : expr -> expr -> bool **)
-
-let rec pexpr_eq_dec e x =
-  match e with
-  | EVar x0 -> (match x with
-                | EVar x1 -> String.equal x0 x1
-                | _ -> false)
-  | EConst (v, t0) ->
-    (match x with
-     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
-     | _ -> false)
-  | EUn (o, a) ->
-    (match x with
-     | EUn (o0, a0) -> if unop_eq_dec o o0 then pexpr_eq_dec a a0 else false
-     | _ -> false)
-  | EBin (o, a, b) ->
-    (match x with
-     | EBin (o0, a0, b0) ->
-       if binop_eq_dec o o0
-       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
-       else false
-     | _ -> false)
-  | EPair (a, b) ->
-    (match x with
-     | EPair (a0, b0) ->
-       if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
-     | _ -> false)
-  | EFst a -> (match x with
-               | EFst a0 -> pexpr_eq_dec a a0
-               | _ -> false)
-  | ESnd a -> (match x with
-               | ESnd a0 -> pexpr_eq_dec a a0
-               | _ -> false)
-  | EInl (tr0, a) ->
-    (match x with
-     | EInl (tr1, a0) ->
-       if ty_eq_dec tr0 tr1 then pexpr_eq_dec a a0 else false
-     | _ -> false)
-  | EInr (tl0, a) ->
-    (match x with
-     | EInr (tl1, a0) ->
-       if ty_eq_dec tl0 tl1 then pexpr_eq_dec a a0 else false
-     | _ -> false)
-  | ECase (a, x0, l0, y, r) ->
-    (match x with
-     | ECase (a0, x1, l1, y0, r0) ->
-       if pexpr_eq_dec a a0
-       then if String.equal x0 x1
-            then if pexpr_eq_dec l0 l1
-                 then if String.equal y y0 then pexpr_eq_dec r r0 else false
-                 else false
-            else false
-       else false
-     | _ -> false)
-  | EIf (c, a, b) ->
-    (match x with
-     | EIf (c0, a0, b0) ->
-       if pexpr_eq_dec c c0
-       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
-       else false
-     | _ -> false)
-  | ELet (x0, a, b) ->
-    (match x with
-     | ELet (x1, a0, b0) ->
-       if String.equal x0 x1
-       then if pexpr_eq_dec a a0 then pexpr_eq_dec b b0 else false
-       else false
-     | _ -> false)
-  | ENil t0 -> (match x with
-                | ENil t1 -> ty_eq_dec t0 t1
-                | _ -> false)
-  | ECons (h, tl0) ->
-    (match x with
-     | ECons (h0, tl1) ->
-       if pexpr_eq_dec h h0 then pexpr_eq_dec tl0 tl1 else false
-     | _ -> false)
-  | EFold (l0, i, x0, acc, b) ->
-    (match x with
-     | EFold (l1, i0, x1, acc0, b0) ->
-       if pexpr_eq_dec l0 l1
-       then if pexpr_eq_dec i i0
-            then if String.equal x0 x1
-                 then if String.equal acc acc0
-                      then pexpr_eq_dec b b0
-                      else false
-                 else false
-            else false
-       else false
-     | _ -> false)
 
 (** val is_const_int : expr -> bool **)
 
@@ -16851,6 +16996,7 @@ let rec tdef g = function
          | None -> None)
       | _ -> None)
    | None -> None)
+| _ -> None
 
 (** val args_eqb : tm option list -> tm option list -> bool **)
 

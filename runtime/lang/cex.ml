@@ -32,6 +32,8 @@ let rec tm_atoms (t : C.tm) : C.atom list =
   | C.TUn (_, a) -> tm_atoms a
   | C.TBin (_, a, b) -> tm_atoms a @ tm_atoms b
   | C.TIf (x, a, b) -> tm_atoms x @ tm_atoms a @ tm_atoms b
+  | C.TPr (a, b) -> tm_atoms a @ tm_atoms b
+  | C.TE (_, _, a) -> tm_atoms a
 
 let lit_tm = function C.LTrue t | C.LFalse t -> t
 
@@ -42,6 +44,8 @@ let rec consts (t : C.tm) : C.value list =
   | C.TUn (_, a) -> consts a
   | C.TBin (_, a, b) -> consts a @ consts b
   | C.TIf (x, a, b) -> consts x @ consts a @ consts b
+  | C.TPr (a, b) -> consts a @ consts b
+  | C.TE (_, _, a) -> consts a
 
 let rec ev (look : C.atom -> C.value option) (t : C.tm) : C.value option =
   match t with
@@ -52,6 +56,8 @@ let rec ev (look : C.atom -> C.value option) (t : C.tm) : C.value option =
       match (ev look a, ev look b) with Some x, Some y -> C.eval_binop o x y | _ -> None)
   | C.TIf (c, a, b) -> (
       match ev look c with Some (C.VBool true) -> ev look a | Some (C.VBool false) -> ev look b | _ -> None)
+  | C.TPr (a, b) -> ( match (ev look a, ev look b) with Some x, Some y -> Some (C.VPair (x, y)) | _ -> None)
+  | C.TE (x, e, a) -> Option.bind (ev look a) (fun v -> C.eval [ (x, v) ] e)
 
 let holds m l =
   match l with
@@ -218,6 +224,8 @@ let model ~(ty_of : C.atom -> C.ty option) ?(extra = []) (lits : C.lit list) :
             let op = match o with C.OEq -> "==" | C.OLt -> "<" | C.OLe -> "<=" | C.OAdd -> "+" | C.OSub -> "-" | C.OAnd -> "&&" | C.OOr -> "||" | C.OConcat -> "++" | _ -> "op" in
             "(" ^ st a ^ " " ^ op ^ " " ^ st b ^ ")"
         | C.TIf (c, a, b) -> "if " ^ st c ^ " then " ^ st a ^ " else " ^ st b
+        | C.TPr (a, b) -> "(" ^ st a ^ ", " ^ st b ^ ")"
+        | C.TE (_, e, a) -> Coreshow.te_show st e a
       in
       List.iter (fun l -> debug ((match l with C.LTrue _ -> "  T " | C.LFalse _ -> "  F ") ^ st (lit_tm l))) lits
     end;

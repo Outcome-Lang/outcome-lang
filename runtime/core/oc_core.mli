@@ -4049,10 +4049,14 @@ type tm =
 | TUn of unop * tm
 | TBin of binop * tm * tm
 | TIf of tm * tm * tm
+| TPr of tm * tm
+| TE of string * expr * tm
 
 val unop_eq_dec : unop -> unop -> bool
 
 val binop_eq_dec : binop -> binop -> bool
+
+val pexpr_eq_dec : expr -> expr -> bool
 
 val atom_eq_dec : atom -> atom -> bool
 
@@ -4061,6 +4065,22 @@ val tm_eq_dec : tm -> tm -> bool
 val tm_eqb : tm -> tm -> bool
 
 type tmap = string -> tm option
+
+val tx_fv : string list -> expr -> string list
+
+val tx_var : string
+
+val tx_tuple : tm list -> tm
+
+val tx_lets : string list -> expr -> expr
+
+val tm_total : tm -> bool
+
+val tx_terms : string list -> tmap -> string list -> tm list option
+
+val opaque : string list -> tmap -> expr -> tm option
+
+val trs : string list -> tmap -> expr -> tm option
 
 val tr : tmap -> expr -> tm option
 
@@ -4210,6 +4230,10 @@ val const_of : tm list list -> tm -> tm
 val fold_un : tm list list -> unop -> tm -> tm
 
 val fold_bin : tm list list -> binop -> tm -> tm -> tm
+
+val fold_pr : tm list list -> tm -> tm -> tm
+
+val fold_te : tm list list -> string -> expr -> tm -> tm
 
 val canon0 : tm list list -> tm -> tm
 
@@ -4373,8 +4397,6 @@ val elem_ok : reldecl list -> props -> rule -> expr -> string -> expr -> bool
 val agg_fold_ok : reldecl list -> props -> rule -> prop -> bool
 
 val pat_vars0 : pat list -> string list option
-
-val pexpr_eq_dec : expr -> expr -> bool
 
 val is_const_int : expr -> bool
 
