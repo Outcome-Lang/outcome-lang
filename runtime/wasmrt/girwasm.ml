@@ -656,7 +656,22 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
     Printf.eprintf "wasm boundary (%d steps, mean ns per step):" !ph_n;
     Array.iteri (fun k nm -> Printf.eprintf " %s %.0f;" nm (ph.(k) /. n *. 1e9)) ph_names;
     Printf.eprintf " total outside the step call %.0f\n" ((Array.fold_left (+.) 0. ph -. ph.(2)) /. n *. 1e9));
-  Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
+  (* OL_WASM_PROF=3: the host boundary as a whole, with four clock reads
+     per step instead of ten: the hook's time minus the step call's. Each
+     of the two outside intervals includes about one clock read; the mean
+     cost of a read (measured at exit) is printed and subtracted. *)
+  let prof3 = Sys.getenv_opt "OL_WASM_PROF" = Some "3" in
+  let p3_all = ref 0. and p3_step = ref 0. and p3_n = ref 0 in
+  if prof3 then at_exit (fun () ->
+    let reads = 1_000_000 in
+    let t0 = Unix.gettimeofday () in
+    for _ = 1 to reads do ignore (Sys.opaque_identity (Unix.gettimeofday ())) done;
+    let clk = (Unix.gettimeofday () -. t0) /. float reads in
+    let n = float (max 1 !p3_n) in
+    let outside = (!p3_all -. !p3_step) /. n in
+    Printf.eprintf "wasm boundary (%d steps): outside the step call %.0f ns per step (%.0f less two clock reads of %.0f ns); step call %.0f ns\n"
+      !p3_n (outside *. 1e9) ((outside -. 2. *. clk) *. 1e9) (clk *. 1e9) (!p3_step /. n *. 1e9));
+  let step_hook x =
     let (facts, tabs) : C.value list list list * Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
@@ -683,14 +698,17 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                | Some b -> Int32.to_int (String.get_int32_le b 0) | None -> -1) sts in
              let c0 = if fault then counts () else [] in
              let grew () = fault && List.exists2 (fun a b -> b > a) c0 (counts ()) in
-             let t0 = if prof then Unix.gettimeofday () else 0. in
-             let r = tm 2 (fun () -> Wasmrt.call step [| at |]) in
+             let t0 = if prof || prof3 then Unix.gettimeofday () else 0. in
+             (* the step: (i32) -> i32 without an argument array or an
+                option; -1 is a trap (a bail), else the header's address *)
+             let r = tm 2 (fun () -> Wasmrt.call1_i32 step at) in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
+             if prof3 then p3_step := !p3_step +. (Unix.gettimeofday () -. t0);
              match r with
-             | Some _ when grew () && (incr fault_n; !fault_n mod 2 = 0) ->
+             | h when h >= 0 && grew () && (incr fault_n; !fault_n mod 2 = 0) ->
                  incr traps; incr traps_after_insert; valid := false; None
-             | None -> incr traps; if grew () then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
-             | Some h ->
+             | -1 -> incr traps; if grew () then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+             | h ->
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
                    | None ->
@@ -703,7 +721,15 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                   | Some _ -> tm 4 maybe_reclaim
                   | None -> valid := false);
                  if !valid then Option.map (fun rs -> (rs, !marks)) out else None)
-         | _ -> None));
+         | _ -> None) in
+  Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
+    (if not prof3 then step_hook
+     else fun x ->
+       let t0 = Unix.gettimeofday () in
+       let r = step_hook x in
+       p3_all := !p3_all +. (Unix.gettimeofday () -. t0);
+       incr p3_n;
+       r);
   Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun x ->
     let tabs : Obj.t list = Obj.obj x in
     Obj.repr
