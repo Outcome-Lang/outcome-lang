@@ -4,9 +4,9 @@
     from the arena through the module's allocator, function [ka] (function 0
     in GirWasm's modules). Until GirWasm.v's allocator and its proof are
     committed, its behaviour is the predicate [alloc_ok M ka] below, taken
-    as a hypothesis by every theorem here (each says so). Once the real
-    allocator is proved to satisfy [alloc_ok], the hypothesis is discharged
-    by that proof; nothing else changes.
+    as a hypothesis by every theorem here (each says so). GirWasm's
+    allocator (function 0) satisfies it: [WasmArenaAlloc.alloc_ok_0], from
+    [GirWasmAlloc.alloc_spec].
 
     The arena's top is global 0 ([V32 hp]). [alloc(n)] returns a pointer [q]
     to [n] bytes in [[hp, hp')], raises the top to [hp'], changes no byte
@@ -17,6 +17,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order WasmSub WasmPrims.
+From OC Require GirWasm.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -58,7 +59,8 @@ Definition alloc_res (s : state) (st : list val) (n hp : Z) (g' : list val) (o :
 
 Definition alloc_ok (M : wmodule) (ka : nat) : Prop :=
   forall F (s : state) st n hp g',
-    s_globals s = V32 hp :: g' -> 0 <= hp < 2 ^ 32 -> 0 <= n < 2 ^ 32 ->
+    s_globals s = V32 hp :: g' -> GirWasm.arena (s_globals s) (s_mem s) (Z.to_N hp) ->
+    0 <= hp < 2 ^ 32 -> 0 <= n < 2 ^ 32 ->
     alloc_res s st n hp g' (step M (exec (S F) M) (ICall ka) s (V32 n :: st)).
 
 Lemma list_byte_of_string_app : forall a b,
@@ -110,7 +112,7 @@ Section ConcatProof.
       string holding [A ++ B] above the old top, the top raised and nothing
       below the old top changed. (Carries the provisional [alloc_ok].) *)
   Theorem concat_call : forall F (s : state) st pa pb A B hp g',
-    s_globals s = V32 hp :: g' -> 0 <= hp < 2 ^ 32 ->
+    s_globals s = V32 hp :: g' -> GirWasm.arena (s_globals s) (s_mem s) (Z.to_N hp) -> 0 <= hp < 2 ^ 32 ->
     bytes_at (s_mem s) pa A -> pa + Z.of_nat (List.length A) <= hp ->
     bytes_at (s_mem s) pb B -> pb + Z.of_nat (List.length B) <= hp ->
     let la := Z.of_nat (List.length A) in
@@ -121,7 +123,7 @@ Section ConcatProof.
       bytes_at m' q (A ++ B) /\ hp <= q /\ q + la + lb <= hp' /\ hp' < 2 ^ 32 /\
       agree_below (Z.to_N hp) (s_mem s) m'.
   Proof.
-    intros F [locs gs m] st pa pb A B hp g' Hg Hhp HA HAl HB HBl la lb o. subst o.
+    intros F [locs gs m] st pa pb A B hp g' Hg Har Hhp HA HAl HB HBl la lb o. subst o.
     cbn [s_globals s_mem s_locals] in *. subst gs.
     pose proof HA as [A0 [A1 [A2 A3]]]. pose proof HB as [B0 [B1 [B2 B3]]].
     assert (Wla : wrap I32 la = la) by (apply wrap_small; unfold la; lia).
@@ -144,7 +146,7 @@ Section ConcatProof.
     rewrite Wn. rewrite (proj2 (Z.ltb_ge (la + lb) la) ltac:(unfold la, lb in *; lia)). goa.
     subst REST. cbn [seq List.app].
     pose proof (Halloc F (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 0] (V32 hp :: g') m)
-                [] (la + lb) hp g' eq_refl Hhp ltac:(unfold la, lb in *; lia)) as Hal.
+                [] (la + lb) hp g' eq_refl Har Hhp ltac:(unfold la, lb in *; lia)) as Hal.
     unfold alloc_res in Hal.
     destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Ag Sz]]]]]]]]]].
     { left. rewrite Et. reflexivity. }

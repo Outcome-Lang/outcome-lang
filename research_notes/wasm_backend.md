@@ -526,3 +526,22 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   bridge `fval_at`/`row_at` to GirWasm's `rmem`/`rflat` and state each
   primitive as `inst_ok`. PBsearch (first-column search with `upper`) is the
   same loop as `f_rbsearch` with a one-column compare.
+- PBsearch (`theories/WasmPrimsSearch.v`): `pbsearch_FI`/`_FB`/`_FS` for int,
+  bool and string keys, `upper` or not; a generic halving function
+  `f_bsearch_gen` with a per-kind row test and entry points `f_pbs_*` with
+  the primitive's own parameters. Closed.
+- Arena primitives (`theories/WasmArena.v`, `WasmShow.v`): OConcat
+  (`concat_call`, overflow of la+lb traps) and OShow (`show_call`, bytes of
+  `Expr.show_int`), stated against `alloc_ok M ka`, which
+  `theories/WasmArenaAlloc.v` discharges from `GirWasmAlloc.alloc_spec` for
+  function 0 = `GirWasm.alloc` (`alloc_ok_0`); `concat_call_alloc` and
+  `show_call_alloc` carry no hypothesis, Print Assumptions closed.
+  `f_concat 0` and `f_show 0` have the bench library's signatures
+  (`concat_fn`, `show_fn`: alloc at function 0, same params and results), so
+  they can replace those entries directly.
+- Bridged to `inst_ok`: none yet. Next: state each proved function as
+  `inst_ok` on `rflat`/`str_at`/`rmem` (string relation: `bytes_at` <->
+  `str_at`; result arena from alloc_spec's arena), starting with OConcat and
+  OShow, then rowcmp/PRBsearch/PTabEq/PBsearch with GirWasm's field offsets
+  (`fld_offs`) and list cells (element at +8). Still to write: merge/minus,
+  sort, PInsRows, OEscape.

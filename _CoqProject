@@ -66,6 +66,7 @@ theories/WasmPrims.v
 theories/WasmPrimsSearch.v
 theories/WasmArena.v
 theories/WasmShow.v
+theories/WasmArenaAlloc.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmAlloc.v

@@ -10,6 +10,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Ascii Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr WasmSub WasmPrims WasmArena.
+From OC Require GirWasm.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -250,7 +251,7 @@ Section ShowCall.
   (** Printing [z]: a trap, or a fresh string holding [Expr.show_int z]
       above the old arena top. (Carries the provisional [alloc_ok].) *)
   Theorem show_call : forall F (s : state) st z hp g',
-    s_globals s = V32 hp :: g' -> 0 <= hp < 2 ^ 32 -> - 2 ^ 62 <= z < 2 ^ 62 -> (20 <= F)%nat ->
+    s_globals s = V32 hp :: g' -> GirWasm.arena (s_globals s) (s_mem s) (Z.to_N hp) -> 0 <= hp < 2 ^ 32 -> - 2 ^ 62 <= z < 2 ^ 62 -> (20 <= F)%nat ->
     let o := step M (exec (S F) M) (ICall ks) s (V64 (wrap I64 z) :: st) in
     o = OTrap \/
     exists q hp' m', o = ONormal (mk_state (s_locals s) (V32 hp' :: g') m')
@@ -259,7 +260,7 @@ Section ShowCall.
       q + Z.of_nat (List.length (list_byte_of_string (show_int z))) <= hp' /\ hp' < 2 ^ 32 /\
       agree_below (Z.to_N hp) (s_mem s) m'.
   Proof.
-    intros F [locs gs m] st z hp g' Hg Hhp Hz HF o. subst o. cbn [s_globals s_mem s_locals] in *. subst gs.
+    intros F [locs gs m] st z hp g' Hg Har Hhp Hz HF o. subst o. cbn [s_globals s_mem s_locals] in *. subst gs.
     cbn [step]. rewrite Hks.
     cbn [f_show fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
          List.app args_ok vt_eqb typeof andb skipn call_locals map default_val mkval s_globals s_mem].
@@ -270,7 +271,7 @@ Section ShowCall.
     end.
     unfold show_pre. gos. change (wrap I32 20) with 20. subst REST. cbn [seq].
     pose proof (Halloc F' (mk_state [V64 (wrap I64 z); V32 0; V32 0; V64 (wrap I64 0); V32 0] (V32 hp :: g') m)
-                [] 20 hp g' eq_refl Hhp ltac:(lia)) as Hal.
+                [] 20 hp g' eq_refl Har Hhp ltac:(lia)) as Hal.
     unfold alloc_res in Hal.
     destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Ag Sz]]]]]]]]]].
     { left. rewrite Et. reflexivity. }
