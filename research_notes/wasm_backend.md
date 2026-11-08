@@ -633,15 +633,34 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
       must be `tab_hdr j`, else trap.
     - A new array: its (ptr, count, count) goes into the header.
 
-    When any table's rows end up above global 1 (a new table, or an insertion
-    that outgrew its capacity), the step keeps everything it allocated
-    (global 1 := global 0).
-  - Memory reclaim: garbage below global 1 grows only on such steps. The host
-    reclaims it by dump + clear + load, and does the same to roll back after
-    a trap, since a trapped step leaves the tables undefined.
+    **Invariant after a normal return of `step`: every byte a carried
+    table's rows reference (row buffers and string bytes) lies below
+    global 1.** Two rules give it (`cstep`'s epilogue):
+    - When any table's row buffer ends up at or above global 1 (a new
+      table, or an insertion that outgrew its capacity), the step keeps
+      everything it allocated (global 1 := global 0).
+    - Otherwise, for each table whose count changed during the step (the
+      counts are recorded in the prologue), every string column whose bytes
+      lie at or above global 1 (only rows new in this step can have such:
+      `PInsRows` copies a row's (ptr, len), and the bytes stay in the
+      tick's inputs or the step's scratch) is copied into the *gap* the host
+      leaves between global 1 and the inputs (`step`'s argument), and the
+      row's pointer patched (`keep_tabs`/`keep_tab`/`keep_str` in
+      GirWasm.v). Global 1 then rises by the copied bytes only. If the gap
+      is too small (or the inputs are below global 1), the first rule
+      applies instead. Found by `runtime/test/wasm_carried.ml` (before the
+      fix, a row inserted in place read back with the next tick's bytes as
+      its title).
+  - Memory reclaim: garbage below global 1 grows only on such steps (kept
+    strings of rows deleted later, whole arenas kept by the first rule).
+    The host reclaims it by dump + clear + load when the carried region
+    passes a threshold, and reloads after a trap, since a trapped step
+    leaves the tables undefined.
   - Host sequences (`runtime/wasmrt/girwasm.ml`):
-    - load: `clear`, write the state facts, `alloc(len)`, `load`.
-    - step: `reset`, write the inputs, `alloc(len)`, `step`, `decode_rels`.
+    - load: `clear`, encode the state facts, `alloc(len)`, write them,
+      `load`.
+    - step: `b = reset()`, encode the inputs at `b + gap`, `alloc(gap +
+      len)`, write them, `step(b + gap)`, `decode_rels`.
     - dump: `reset`, `dump`, `decode_rels`.
   - Carried tables can also be read as arrays. A branch join of a carried
     table and an array (`jc`) gives an array view: ptr and count from the
@@ -649,7 +668,8 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
     searches, `PTabEq`) receive views, and `rmem`/`rflat` at `YA` accept
     `GRef` values. Only `PInsRows` takes the table itself.
   - Measured, module only, on the bench library (benchq headless, 2 cores,
-    2 runs):
+    2 runs; before the string fix above, so the post figure did not copy
+    the new row's strings; re-measured in "Server piece: status"):
     - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
       new row is appended in place.
     - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.

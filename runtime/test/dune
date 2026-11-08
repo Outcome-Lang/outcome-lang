@@ -105,7 +105,7 @@
 (test
  (name gen_server)
  (modules gen_server gen_s_todo gen_s_rooms gen_s_timers)
- (deps gen_server.ol)
+ (deps gen_server.ol gen_server_trap.ol)
  (action (setenv OL_GEN check (run %{test})))
  (libraries oc_core ollang olc girrt gir_hook zarith wasmrt girwasm))
 
@@ -143,4 +143,4 @@
  (name wasm_carried)
  (modules wasm_carried)
  (action (setenv OL_GEN check (run %{test})))
- (libraries oc_core ollang olc gir_hook zarith wasmrt girwasm))
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm))

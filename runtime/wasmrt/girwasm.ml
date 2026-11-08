@@ -256,6 +256,13 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
    them as genh's step does). *)
+(* reclaims of the carried region (dump + clear + load), and their time *)
+let reclaims = ref 0
+
+(* steps that trapped (a bail: the tables are undefined until the next load) *)
+let traps = ref 0
+let t_reclaim = ref 0.
+
 let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
   let* bytes, ins, sts, rows = carried_module p k in
   let* m = Wasmrt.compile bytes in
@@ -274,42 +281,90 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
     !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
   (* in place, through the codec (a view of the memory, no copy) *)
   let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
-  let write_in base schemas facts =
-    match Wasmio.write_rels i schemas facts base with
-    | None -> false
-    | Some len -> Wasmrt.call alloc [| len |] <> None
+  (* the image of [facts] at [base + gap]: the arena (from [base], its
+     bottom) raised past the gap and the image first, then the image
+     written; the address it was written at *)
+  let write_in ?(gap = 0) base schemas facts =
+    let at = base + gap in
+    match Wasmio.write_rels_after i schemas facts at (fun len -> Wasmrt.call alloc [| gap + len |] <> None) with
+    | None -> None
+    | Some _ -> Some at
   in
+  (* the gap the step's inputs leave above global 1, where the step keeps
+     the strings of rows it inserts in place (GirWasm.keep_str); when they
+     need more, the step keeps the whole arena instead *)
+  let gap = match Option.bind (Sys.getenv_opt "OL_WASM_GAP") int_of_string_opt with Some g when g >= 0 -> g | _ -> 65536 in
+  (* reclaim: the carried region (from the static data's end to global 1)
+     only grows, by kept strings and by tables that moved or were
+     replaced; when it passes the threshold after a step, the tables are
+     dumped, cleared and loaded again (the same state, so the same
+     markers). Threshold: OL_WASM_RECLAIM bytes, else twice the region
+     after the last load, at least 4 MiB. *)
+  let fixed_threshold = Option.bind (Sys.getenv_opt "OL_WASM_RECLAIM") int_of_string_opt in
+  let bottom = ref 0 and live = ref 0 in
+  let threshold () = match fixed_threshold with Some t -> t | None -> max (4 lsl 20) (2 * !live) in
   let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
   let t_step = ref 0. and n_step = ref 0 in
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only)\n" !n_step (!t_step /. float !n_step *. 1e6));
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each)\n"
+      !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let last_rows = ref None in
+  (* clear, then the tables built from [facts]; the carried region's size
+     after it is the live size *)
+  let load_facts facts =
+    match Wasmrt.call clear [||] with
+    | Some base -> (
+        match write_in base sts facts with
+        | Some at when Wasmrt.call load [| at |] <> None -> (
+            match Wasmrt.call reset [||] with
+            | Some top -> bottom := base; live := top - base; true
+            | None -> false)
+        | _ -> false)
+    | None -> false
+  in
+  (* after a step: when the carried region passed the threshold, the same
+     tables again from their dump, compact; any failure leaves no valid
+     tables (the next tick reloads) *)
+  let maybe_reclaim () =
+    match Wasmrt.call reset [||] with
+    | Some top when top - !bottom > threshold () ->
+        let t0 = Unix.gettimeofday () in
+        let ok =
+          match Wasmrt.call dump [||] with
+          | Some h -> (match decode sts h with Some facts -> load_facts facts | None -> false)
+          | None -> false
+        in
+        incr reclaims;
+        t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
+        if not ok then valid := false
+    | Some _ -> ()
+    | None -> valid := false
+  in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
     let facts : C.value list list list = Obj.obj x in
     valid := false;
     Obj.repr
-      (match Wasmrt.call clear [||] with
-       | Some base when write_in base sts facts -> (
-           match Wasmrt.call load [| base |] with
-           | Some _ ->
-               let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
-               marks := ms; valid := true; Some ms
-           | None -> None)
-       | _ -> None));
+      (if load_facts facts then begin
+         let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
+         marks := ms; valid := true; Some ms
+       end
+       else None));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
     let (facts, tabs) : C.value list list list * Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
        else
          match Wasmrt.call reset [||] with
-         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts
-                          && write_in base enc_ins facts -> (
+         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
+           match write_in ~gap base enc_ins facts with
+           | None -> None
+           | Some at ->
              let t0 = Unix.gettimeofday () in
-             let r = Wasmrt.call step [| base |] in
+             let r = Wasmrt.call step [| at |] in
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              match r with
-             | None -> if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+             | None -> incr traps; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
              | Some h ->
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
@@ -319,7 +374,10 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
 %!" (h land 0xffffffff) (Wasmrt.mem_size i);
                        last_rows := Some o; o in
-                 Option.map (fun rs -> (rs, !marks)) out)
+                 (match out with
+                  | Some _ -> maybe_reclaim ()
+                  | None -> valid := false);
+                 if !valid then Option.map (fun rs -> (rs, !marks)) out else None)
          | _ -> None));
   Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun x ->
     let tabs : Obj.t list = Obj.obj x in

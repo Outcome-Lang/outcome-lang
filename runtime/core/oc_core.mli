@@ -9008,6 +9008,23 @@ val rows_epi :
   int -> gty list -> ty list list -> cst0 -> ((instr list * int) * cst0)
   option
 
+val str_offs : ty list -> Big_int_Z.big_int list
+
+val keep_str :
+  int -> int -> int -> int -> int -> Big_int_Z.big_int -> instr list
+
+val keep_tab :
+  int -> int -> int -> int -> int -> int -> int -> int -> ty list -> instr
+  list
+
+val counts_pro : int -> int list -> instr list
+
+val keep_tabs :
+  int -> int -> int -> int -> int -> int -> int -> int list -> ty list list
+  -> instr list
+
+val fresh_i32s : int -> cst0 -> int list * cst0
+
 val cstep0 :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
   ty list list -> cst0 -> (func * cst0) option
