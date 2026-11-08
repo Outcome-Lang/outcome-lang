@@ -151,3 +151,183 @@ Section Crow.
     apply (row_reloc m0 mk hp lim1 Hs Hl ts src _ x Hts Hr); [exact Hb |]. fold sz. nia.
   Qed.
 End Crow.
+
+(** ** One step of the pass *)
+
+Lemma copy_one : forall m0 hp ts mk src dst v, rmem m0 hp (YT ts) src v -> (src + msize (YT ts) <= hp)%N ->
+  same_below hp m0 mk -> crow m0 hp ts (copy_bytes mk dst src (msize (YT ts))) dst v.
+Proof.
+  intros m0 hp ts mk src dst v Hr Hb Hs. exists src. split; [exact Hr |].
+  intros j Hj Hh. unfold copy_bytes.
+  replace ((dst <=? dst + j)%N && (dst + j <? dst + msize (YT ts))%N) with true
+    by (symmetry; apply andb_true_iff; split; [apply N.leb_le | apply N.ltb_lt]; lia).
+  rewrite Hs by lia. f_equal. lia.
+Qed.
+
+Lemma pre_snoc : forall m0 hp ts mk outN pre src v, rmem m0 hp (YT ts) src v -> (src + msize (YT ts) <= hp)%N ->
+  same_below hp m0 mk -> (hp <= outN)%N ->
+  elems (crow m0 hp ts mk) (msize (YT ts)) outN pre ->
+  elems (crow m0 hp ts (copy_bytes mk (outN + N.of_nat (List.length pre) * msize (YT ts)) src (msize (YT ts))))
+    (msize (YT ts)) outN (pre ++ [v]) /\
+  same_below hp m0 (copy_bytes mk (outN + N.of_nat (List.length pre) * msize (YT ts)) src (msize (YT ts))).
+Proof.
+  intros m0 hp ts mk outN pre src v Hr Hb Hs Ho He. split.
+  - apply elems_snoc.
+    + apply (crow_frame m0 hp ts mk); [exact He |]. intros x Hx. unfold copy_bytes.
+      replace ((outN + N.of_nat (List.length pre) * msize (YT ts) <=? x)%N && _) with false; [reflexivity |].
+      symmetry. apply andb_false_iff. left. apply N.leb_gt. lia.
+    + apply copy_one; assumption.
+  - intros x Hx. unfold copy_bytes.
+    replace ((outN + N.of_nat (List.length pre) * msize (YT ts) <=? x)%N && _) with false; [apply Hs; exact Hx |].
+    symmetry. apply andb_false_iff. left. apply N.leb_gt. lia.
+Qed.
+
+Section Pass.
+  Variables (M : wmodule) (minus : bool) (ts : list gty).
+  Hypothesis Hstr : nth_error (wm_funcs M) 1 = Some f_strcmp.
+  Hypothesis Hts : forallb flat_col ts = true.
+  Let szN := msize (YT ts).
+  Let sz := Z.of_N szN.
+  Hypothesis Hsz : (0 < szN)%N.
+  Variables (m0 : N -> byte) (hp : N) (a b : list gv) (ca cb out ea eb tot : Z) (gs : list val) (pg : N).
+  Hypothesis Hhp : (hp < 2 ^ 32)%N.
+  Hypothesis Hea : ea <= Z.of_N hp.
+  Hypothesis Heb : eb <= Z.of_N hp.
+  Hypothesis Hout : Z.of_N hp <= out.
+  Hypothesis Hmem : out + Z.of_nat (List.length a + List.length b) * sz <= Z.of_N (pg * page_size).
+  Hypothesis Htop : out + Z.of_nat (List.length a + List.length b) * sz < 2 ^ 32.
+  Hypothesis Hhpm : (hp <= pg * page_size)%N.
+
+  Definition mvl (pa pb d kt r : Z) : list val :=
+    [V32 pa; V32 ca; V32 pb; V32 cb; V32 out; V32 d; V32 ea; V32 eb; V32 kt; V64 r; V64 tot].
+
+  Definition INV (mk : mem) (ar br pre : list gv) (pa pb : Z) : Prop :=
+    0 <= pa /\ pa + Z.of_nat (List.length ar) * sz = ea /\ elems (rmem m0 hp (YT ts)) szN (Z.to_N pa) ar /\
+    0 <= pb /\ pb + Z.of_nat (List.length br) * sz = eb /\ elems (rmem m0 hp (YT ts)) szN (Z.to_N pb) br /\
+    elems (crow m0 hp ts (mem_bytes mk)) szN (Z.to_N out) pre /\
+    pre ++ gm minus ar br = gm minus a b /\
+    (List.length pre + List.length ar + List.length br <= List.length a + List.length b)%nat /\
+    same_below hp m0 (mem_bytes mk) /\ mem_pages mk = pg.
+  Lemma rel_eq : forall t x y, eval_rel t REq x y = (x =? y). Proof. reflexivity. Qed.
+
+
+  Ltac gv := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_bin bool_val set_val typeof vt_eqb
+         block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app Z.eqb upd andb with_mem
+         Nat.eqb Nat.leb Datatypes.length firstn];
+    rewrite ?wrap_wrap, ?wrap1, ?wrap0, ?rel_eq;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : (_ =? _) = false |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Lemma inb_true : forall mk x n, mem_pages mk = pg -> (x + n <= pg * page_size)%N -> in_bounds mk x n = true.
+  Proof. intros mk x n P H. unfold in_bounds, mem_size. rewrite P. apply N.leb_le. exact H. Qed.
+
+  Ltac fin_copy d pre v :=
+    replace (out + Z.of_nat (List.length (pre ++ [v])) * sz) with (d + sz)
+      by (unfold d; rewrite length_app; cbn [List.length]; lia);
+    replace (Z.to_N d) with (Z.to_N out + N.of_nat (List.length pre) * szN)%N by (unfold d, sz; lia);
+    replace (Z.to_N sz) with szN by (unfold sz; lia); reflexivity.
+
+  Lemma iter : forall mk x ar y br pre pa pb kt r F,
+    INV mk (x :: ar) (y :: br) pre pa pb -> (N.to_nat hp + 2 <= F)%nat ->
+    exists mk' ar' br' pre' pa' pb' kt' r',
+      seq (step M (exec F M)) (mv_body minus ts)
+        (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
+      OBranch 0 (mk_state (mvl pa' pb' (out + Z.of_nat (List.length pre') * sz) kt' r') gs mk') [] /\
+      INV mk' ar' br' pre' pa' pb' /\ (List.length ar' + List.length br' < List.length (x :: ar) + List.length (y :: br))%nat.
+  Proof.
+    intros mk x ar y br pre pa pb kt r F
+      [Pa [Ea [Ra [Pb [Eb [Rb [Rp [Eg [Ln [Sb Pg]]]]]]]]]] HF.
+    cbn [List.length elems] in Ea, Eb, Ra, Rb, Ln.
+    destruct Ra as [Rx Ra]. destruct Rb as [Ry Rb].
+    set (d := out + Z.of_nat (List.length pre) * sz).
+    assert (Hd1 : d + sz <= out + Z.of_nat (List.length a + List.length b) * sz) by (unfold d; nia).
+    assert (Wpa : wrap I32 pa = pa) by (apply wrap_small; nia).
+    assert (Wpb : wrap I32 pb = pb) by (apply wrap_small; nia).
+    assert (Wea : wrap I32 ea = ea) by (apply wrap_small; nia).
+    assert (Web : wrap I32 eb = eb) by (apply wrap_small; nia).
+    assert (Wd : wrap I32 d = d) by (apply wrap_small; unfold d in *; nia).
+    assert (Wsz : wrap I32 sz = sz) by (apply wrap_small; unfold d in *; nia).
+    assert (Wpa1 : wrap I32 (pa + sz) = pa + sz) by (apply wrap_small; nia).
+    assert (Wpb1 : wrap I32 (pb + sz) = pb + sz) by (apply wrap_small; nia).
+    assert (Wd1 : wrap I32 (d + sz) = d + sz) by (apply wrap_small; unfold d in *; nia).
+    assert (Na : (pa =? ea) = false) by (apply Z.eqb_neq; nia).
+    assert (Nb : (pb =? eb) = false) by (apply Z.eqb_neq; nia).
+    assert (Ia : in_bounds mk (Z.to_N pa) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
+    assert (Ib : in_bounds mk (Z.to_N pb) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
+    assert (Id : in_bounds mk (Z.to_N d) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz, d in *; nia]).
+    destruct x as [| | | | xs | | | | | |]; cbn [rmem] in Rx; try contradiction.
+    destruct y as [| | | | ys | | | | | |]; cbn [rmem] in Ry; try contradiction.
+    assert (Mo : GirWasmProof.mono m0 (mem_bytes mk) hp hp) by (split; [exact Sb | lia]).
+    assert (Rx' : flds (rmem (mem_bytes mk) hp) ts (Z.to_N pa) 0 xs)
+      by (exact (GirWasmProof.rmem_mono (YT ts) _ _ _ _ _ (GT xs) Mo Rx)).
+    assert (Ry' : flds (rmem (mem_bytes mk) hp) ts (Z.to_N pb) 0 ys)
+      by (exact (GirWasmProof.rmem_mono (YT ts) _ _ _ _ _ (GT ys) Mo Ry)).
+    destruct F as [|F1]; [lia |].
+    assert (Hlok : lok 0 2 8 pa pb (mvl pa pb d kt r)) by (split; [reflexivity | split; [reflexivity | eexists; reflexivity]]).
+    destruct (cmpb_spec M 1 0 2 8 F1 Hstr ltac:(lia) ltac:(lia) pa pb mk gs hp ltac:(nia) ltac:(nia)
+                ltac:(unfold mem_size; rewrite Pg; exact Hhpm) Hhp ltac:(lia) ts _ xs ys [] Hlok Hts Rx' Ry')
+      as [u [w [z [Du [Dw E]]]]].
+    pose proof (gm_cons minus (GT xs) ar (GT ys) br) as G. rewrite (row_cmp_decs xs ys u w Du Dw) in G.
+    unfold mvl in E |- *. unfold mv_body, adv, copy_row. change (Z.of_N (msize (YT ts))) with sz. gv. rewrite E. gv. rewrite rel_lt_c.
+    destruct (vals_cmp u w) eqn:Ec.
+    - (* equal *)
+      gv. rewrite eqz_c. gv.
+      destruct minus eqn:Em; gv.
+      + exists mk, ar, br, pre, (pa + sz), (pb + sz), z, (wrap I64 (cmp_int Eq)).
+        split; [reflexivity |]. split; [| cbn [List.length]; lia].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pa + sz)) with (Z.to_N pa + szN)%N by (unfold sz; lia); exact Ra |].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
+        split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [lia |]. auto.
+      + gv.
+        destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
+                    Sb ltac:(lia) Rp) as [Rp2 Sb2].
+        eexists _, ar, br, (pre ++ [GT xs]), (pa + sz), (pb + sz), z, (wrap I64 (cmp_int Eq)).
+        split; [fin_copy d pre (GT xs) |].
+        split; [| cbn [List.length]; lia].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pa + sz)) with (Z.to_N pa + szN)%N by (unfold sz; lia); exact Ra |].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
+        split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
+        split; [rewrite length_app; cbn [List.length]; lia |]. split; [exact Sb2 | exact Pg].
+    - (* less *)
+      gv.
+      destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pa) (GT xs) Rx ltac:(fold szN; nia)
+                  Sb ltac:(lia) Rp) as [Rp2 Sb2].
+      eexists _, ar, (GT ys :: br), (pre ++ [GT xs]), (pa + sz), pb, z, (wrap I64 (cmp_int Lt)).
+      split; [fin_copy d pre (GT xs) |].
+      split; [| cbn [List.length]; lia].
+      split; [lia |]. split; [lia |].
+      split; [replace (Z.to_N (pa + sz)) with (Z.to_N pa + szN)%N by (unfold sz; lia); exact Ra |].
+      split; [exact Pb |]. split; [cbn [List.length]; lia |].
+      split; [cbn [elems]; split; [exact Ry | exact Rb] |].
+      split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
+      split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact Pg].
+    - (* greater *)
+      gv. rewrite eqz_c. gv.
+      destruct minus eqn:Em; gv.
+      + exists mk, (GT xs :: ar), br, pre, pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
+        split; [reflexivity |]. split; [| cbn [List.length]; lia].
+        split; [exact Pa |]. split; [cbn [List.length]; lia |].
+        split; [cbn [elems]; split; [exact Rx | exact Ra] |].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
+        split; [exact Rp |]. split; [try rewrite Em; rewrite <- Eg, G; reflexivity |]. split; [cbn [List.length] in *; lia |]. auto.
+      + gv.
+        destruct (pre_snoc m0 hp ts (mem_bytes mk) (Z.to_N out) pre (Z.to_N pb) (GT ys) Ry ltac:(fold szN; nia)
+                    Sb ltac:(lia) Rp) as [Rp2 Sb2].
+        eexists _, (GT xs :: ar), br, (pre ++ [GT ys]), pa, (pb + sz), z, (wrap I64 (cmp_int Gt)).
+        split; [fin_copy d pre (GT ys) |].
+        split; [| cbn [List.length]; lia].
+        split; [exact Pa |]. split; [cbn [List.length]; lia |].
+        split; [cbn [elems]; split; [exact Rx | exact Ra] |].
+        split; [lia |]. split; [lia |].
+        split; [replace (Z.to_N (pb + sz)) with (Z.to_N pb + szN)%N by (unfold sz; lia); exact Rb |].
+        split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
+        split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact Pg].
+  Qed.
+End Pass.
