@@ -76,7 +76,75 @@ let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
    when it returns, the original returns the same) instead of the program
    itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
    pass"). *)
-let fuse (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+let fuse0 (p : C.gprog) : C.gprog = if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then C.fuse_prog p else p
+
+(* MEASUREMENT ONLY, UNSAFE (OL_WASM_FUSE_EXP): what removing work would
+   save, before any proof. 's': every [PSortPairs [x]] and [PSortRows [x]]
+   becomes [x]; 'm': every [PMergeRows [PToList [XGlob _]; x]] becomes [x].
+   Wrong in general; OL_GEN=check says where. *)
+let exp_has c = match Sys.getenv_opt "OL_WASM_FUSE_EXP" with Some v -> String.contains v c | None -> false
+
+let rec exp_rw (e : C.ge) : C.ge =
+  let r = exp_rw in
+  match e with
+  | C.XVar _ | C.XGlob _ | C.XConst _ | C.XNil | C.XBail -> e
+  | C.XLet0 (a, b) -> C.XLet0 (r a, r b)
+  | C.XWith (es, b) -> C.XWith (List.map r es, r b)
+  | C.XIf0 (c, a, b) -> C.XIf0 (r c, r a, r b)
+  | C.XTup es -> C.XTup (List.map r es)
+  | C.XProj (n, i, a) -> C.XProj (n, i, r a)
+  | C.XInl a -> C.XInl (r a)
+  | C.XInr a -> C.XInr (r a)
+  | C.XCase (a, l, rr) -> C.XCase (r a, r l, r rr)
+  | C.XCons (h, t) -> C.XCons (r h, r t)
+  | C.XFoldR (l, i, b) -> C.XFoldR (r l, r i, r b)
+  | C.XRange (lo, hi, i, b) -> C.XRange (r lo, r hi, r i, r b)
+  | C.XWhile (n, st, c, b) -> C.XWhile (r n, r st, r c, r b)
+  | C.XGLet (a, b) -> C.XGLet (r a, r b)
+  | C.XMatchL (l, n, c) -> C.XMatchL (r l, r n, r c)
+  | C.XPrim ((C.PSortPairs _ | C.PSortRows _), [ x ]) when exp_has 's' -> r x
+  | C.XPrim (C.PMergeRows _, [ C.XPrim (C.PToList, [ C.XGlob _ ]); x ]) when exp_has 'm' -> r x
+  | C.XPrim (p, es) -> C.XPrim (p, List.map r es)
+
+(* 'f' (bench/app.ol's step only: definitions 7 = items, 9 = response;
+   globals 11 = request, 12 = response's row input, 14 = todo): the
+   response as the design's target shape for rewrites 3, 4 and 6, one scan
+   of the requests writing the page in one loop over the todos (no tick
+   lookup); 'd': items' table empty (dead). *)
+let exp_app (ds : C.ge list) : C.ge list =
+  let z n = C.XConst (C.GI (Big_int_Z.big_int_of_int n)) in
+  let str s = C.XConst (C.GS s) in
+  let p1 p a = C.XPrim (p, [ a ]) and p2 p a b = C.XPrim (p, [ a; b ]) in
+  let len g = p1 C.PLen (C.XGlob g) in
+  let eq a b = p2 (C.PBin C.OEq) a b and sub a b = p2 (C.PBin C.OSub) a b in
+  (* profiling modifiers (outputs differ: OL_SUITE_NOCHECK=1): 'e' the
+     title unescaped, 'n' no number, 'g' rows read backwards (no index
+     arithmetic) *)
+  let ps = [ C.RLit "<li id=\"t"; (if exp_has 'n' then C.RLit "1" else C.RShow 0); C.RLit "\" class=\"";
+             C.RIf0 (1, "done", "open"); C.RLit "\">"; (if exp_has 'e' then C.RStr 2 else C.REsc 2); C.RLit "</li>" ] in
+  let loop =
+    C.XRange (z 0, len 14, str "<ul>",
+      C.XLet0 (p2 C.PGet (C.XGlob 14) (if exp_has 'g' then C.XVar 0 else sub (sub (len 14) (z 1)) (C.XVar 0)),
+        C.XPrim (C.PAppend ps, [ C.XVar 2; C.XProj (3, 0, C.XVar 0); C.XProj (3, 2, C.XVar 0); C.XProj (3, 1, C.XVar 0) ]))) in
+  let scan =
+    C.XRange (z 0, len 11, C.XVar 0,
+      C.XLet0 (p2 C.PGet (C.XGlob 11) (C.XVar 0),
+        C.XLet0 (C.XProj (3, 0, C.XVar 0),
+          C.XIf0 (eq (C.XProj (3, 1, C.XVar 1)) (str "GET"),
+            C.XIf0 (eq (C.XProj (3, 2, C.XVar 1)) (str "/"),
+              C.XCons (C.XTup [ C.XVar 0; z 200; str "text/html"; C.XPrim (C.PAppend [ C.RLit "</ul>" ], [ loop ]) ], C.XVar 3),
+              C.XVar 3),
+            C.XVar 3)))) in
+  let resp = p1 C.PArr (p2 (C.PMergeRows []) (p1 C.PToList (C.XGlob 12)) (p1 (C.PSortRows []) (C.XWith ([ C.XNil ], scan)))) in
+  List.mapi (fun i d ->
+    if i = 9 && exp_has 'f' then resp
+    else if i = 7 && exp_has 'd' then p1 C.PArr C.XNil
+    else d) ds
+
+let fuse (p : C.gprog) : C.gprog =
+  let p = fuse0 p in
+  if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
+  else { C.gp_defs = exp_app (List.map exp_rw p.C.gp_defs); C.gp_main = exp_rw p.C.gp_main }
 
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
@@ -402,9 +470,10 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
              (* the smallest refused subexpression (binders typed from what
                 they bind, locals numbered 0: typing only) *)
              let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
-             let ty rs e = match C.cexp0 blib db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty_in pl rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty = ty_in blib in
              let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
-             let rec probe rs (e : C.ge) : unit =
+             let rec probe ?(ty = ty) rs (e : C.ge) : unit =
                let kids : ((C.gty * int) list * C.ge) list =
                  match e with
                  | C.XLet0 (a, b) -> (rs, a) :: (match ty rs a with Some t -> [ ((t, 0) :: rs, b) ] | None -> [])
@@ -436,7 +505,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                  | C.XCons (a, b) -> [ (rs, a); (rs, b) ]
                  | _ -> [] in
                match List.find_opt (fun (rs', k) -> ty rs' k = None) kids with
-               | Some (rs', k) -> probe rs' k
+               | Some (rs', k) -> probe ~ty rs' k
                | None ->
                    Printf.eprintf "diag carried:   smallest refused: %s
 " (ge_str 4 e);
@@ -450,7 +519,20 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                | Some (t, _) -> Printf.eprintf "diag carried:   g%d : %s
 " g (gty_str t)
                | None -> Printf.eprintf "diag carried:   g%d : (none)
-" g) (List.rev (globs [] d)))
+" g) (List.rev (globs [] d));
+             (* past it: with the missing primitives typed by prim_rt the
+                definition may type, and the later ones can be diagnosed
+                too; if it still does not, what the compiler itself
+                refuses in it *)
+             (match C.cdefs lib db gs [ d ] c with
+              | Some ((gs', _), c') ->
+                  Printf.eprintf "diag carried:   (only missing primitives: it types with them typed by prim_rt; continuing)
+%!";
+                  go gs' (i + 1) c' r
+              | None ->
+                  Printf.eprintf "diag carried:   refused even with every primitive typed by prim_rt (a construct the compiler refuses):
+%!";
+                  probe ~ty:(ty_in lib) [] d))
   in
   go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
 
@@ -466,6 +548,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         Printf.eprintf "diag step main: %s
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
+      if Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "1" then
+        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse k.C.gk_step).C.gp_defs;
       let logged = ref [] in
       let lib = if variant 'p' then { blib with C.pl_inst = (fun pr ats ->
         if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } else blib in

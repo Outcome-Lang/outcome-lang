@@ -9216,6 +9216,32 @@ val esc_into : int -> int -> int -> int -> instr list
 
 val append_fn : rpiece list -> gty list -> func option
 
+val ld8 : instr
+
+val max62 : Big_int_Z.big_int
+
+val parse_int_fn : func
+
+val char_len_fn : func
+
+val bytes_eq : int -> int -> int -> int -> instr list
+
+val prefix_fn : func
+
+val byte_fn : func
+
+val slice_fn : func
+
+val find_fn : func
+
+val repeat_fn : func
+
+val emit_str : int -> int -> int -> int -> int -> instr list
+
+val split_fn : func
+
+val rev_fn : gty -> func
+
 val strlen_fn : func
 
 val len_fn : func
@@ -9259,6 +9285,23 @@ val jstep : ge -> ge
 val join_loop : ge -> ge -> ge
 
 val join_rw : ge -> ge
+
+val abody_parts : ge -> ((ge * rpiece list) * ge list) option
+
+val abody : ge -> bool
+
+val seed_r : ge -> string -> ge option
+
+val seed : ge -> string -> ge option
+
+val pge1 : rpiece -> bool
+
+val unshiftp : rpiece -> rpiece
+
+val seed_parts :
+  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
+
+val seed_rw : ge -> ge option
 
 val rw : ge -> ge
 
