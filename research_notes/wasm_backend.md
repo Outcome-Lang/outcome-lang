@@ -3028,7 +3028,7 @@ the missing primitives typed by `prim_rt`). textproc needs the most:
 seven string primitives, the byte-level string library of std/text.ol.
 
 Priority for the primitives piece, by programs unblocked: `parse_int`
-(with its refusal of a non-number, as `Gir.prim_sem` defines it), then
+(`Expr.parse_int`: an optional '-', the leading digits, 0 if none), then
 `prefix`, then `char_len`, then textproc's six.
 
 ### Corpus after the bench-library entries (2026-11-08)
