@@ -3214,6 +3214,70 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     0.40 of unfused, 0.60 of stage 1; the hand-built target is 37 µs: what
     is left is `items` itself (the rows and the per-row strings are still
     built, then scanned by `response`), i.e. (iii)-(iv).
+- **Equal keys, and where group points are made (fifth holder,
+  2026-11-08; proved, closed, whole tree builds).** In `GirFuseGroup.v`:
+  - `gpt` now matches on the accumulator of rows first. No row yet: as
+    before (`V` from `[]`, `PRowEq` decode check). A head row: `PCmp` of
+    the key with the head row's key; `0` (consecutive group points of one
+    group): the group's code runs from the head row's values `W`
+    (`rk 4 k ev` with `proj1 head` bound), so `vstep` checks the merged
+    run, and the head row becomes `(proj0 head, V ++ W)`; `-1`: `V` from
+    `[]` and, if not empty, the row `(key, V)` in front (no second key
+    check); anything else bails. `rk d k ev` is the renaming
+    (accumulator to local 0, the rest `d` deeper), `rk_ok`.
+  - Proof: `gfold_hd` (the head group of sorted pairs starts with the
+    first pair's value, its key decodes like the first pair's, its values
+    are `gcmp`-sorted), `gfold_run2` (values with a row-equal key join the
+    head group, which keeps its key), `gfold_app`, `sorted_run`,
+    `pair_cmp_pk2`, `eq_z`, `pcmp_zero`; `gp_ok` redone by cases on the
+    head row. No change to the invariant `inv` or to `grw_ok`.
+  - **Where group points are made (untrusted heuristics, for speed only;
+    the run-time checks decide correctness).** Equal keys alone left two
+    bails: report def 8 (orders grouped by customer: the key is a
+    *second* column of the scanned table, out of order) and Friendzi def
+    215 (the values are computed by arithmetic, out of order). A bail is a
+    cliff (the host falls back to the interpreter), so `gsub` now carries
+    tags of the locals (`tag`: 1/2/3 the outermost scan's index, row, first
+    field; 4 the second field of a two-field outermost row; 7/6/5 an inner
+    scan's index, row, first field; `top` says whether a scan was entered)
+    and `gp` fires only when the key is tagged 3 and every emitted value
+    (or its first tuple field) is tagged 4 or 5 (`vgood`/`lead_ok`). The
+    proof only threads the arguments (`gsub_ok` holds for every tagging).
+    Residual risk, by design: a value tagged 5 comes in order within one
+    outer row, so two outer rows with the same key (an outer table without
+    a key on that column) and inner values out of order would still bail;
+    app's `request(rid)` is keyed. The exact fix is a dedup-tolerant
+    `vstep` (equal values skipped, as `sort_dedup` drops them), which needs
+    `inv` restated over `sort_dedup pair_cmp E` (WasmSortV's
+    `sort_dedup_eq` characterization, with a predicate on which `pair_cmp`
+    `Eq` is equality), or the check-then-fall-back form.
+  - Checked: `check.sh` over all six suite benchmarks, `OL_WASM_FUSE=0` and
+    `=1`, reload and chained: all agree, none bails (reach-200 and
+    report-300x1500 included); Friendzi 438/438 with both, all through the
+    generated code (`fz.sh`). report's def 8 is now left unfused (it is
+    rewrite 7's case), def 10 is fused.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, µs, medians of 5; other agents'
+    Docker builds may have been running): todo-get-1000 unfused 181.1,
+    `s1` 127.2, `1` 79.5 (0.44 of unfused; unchanged by this commit);
+    reach-200 unfused 51.6, `s1` 58.4, `1` 50.4 (stage 1 alone is slower
+    on reach; the group point brings it back to unfused).
+  - Diagnostic: `OL_WASM_FUSE_ONLY=n` (girwasm.ml) takes definition `n`
+    from the whole pass and the others from `GirFuse` alone (how def 215
+    was found: one `fzprof` run per fused definition).
+  - Fifth holder stopped here (context). Deliverables (iii), (iv) and 7
+    not started. What (iii) needs that the plan above leaves implicit:
+    `response` reads `items` as a *global* (g15), so the rewrite is
+    program-level, not per expression: a step of `fuse_prog`'s kind that
+    rewrites definition j using definition i < j's code (`run_defs`
+    gives `nth_error G i = geval G_i [] d_i` with `G_i` a prefix of `G`;
+    a lemma that `geval` only reads globals below its own index, so the
+    prefix suffices). Then R1's scan of `PArr(PMergeRows(PToList g9;
+    PSortRows(rows)))` needs: `g9` empty (a run-time check `PLen g9 = 0`,
+    or the merge with `[]`), `PSortRows` the identity on the group rows
+    (strictly sorted by key: from `inv`, `gfold` of strictly sorted pairs
+    gives strictly increasing keys), and the scan by index over the array
+    equal to a fold over the list.
 - **Next for (iii)-(iv)** (not started): as planned above; `items` is now
   `PArr(PMergeRows(PToList g9; PSortRows(with([nil]; foldr(with([nil];
   range over g11 ... gpt ...); v0; cons)))))`, so `R1`'s scan of `items`
