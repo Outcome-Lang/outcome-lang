@@ -94,7 +94,7 @@ Qed.
 (** ** The library without the row primitives *)
 
 Definition foot_ready (p : prim) : bool :=
-  match p with PMergeRows _ | PMinusRows _ | PSortRows _ | PSortPairs _ _ => false | _ => true end.
+  match p with PMergeRows _ | PMinusRows _ | PSortRows _ | PSortPairs _ _ | PUn OEscape | PUn OJoin => false | _ => true end.
 
 Definition foot_inst (p : prim) (ats : list gty) : option (gty * func) :=
   if foot_ready p then proved_inst p ats else None.

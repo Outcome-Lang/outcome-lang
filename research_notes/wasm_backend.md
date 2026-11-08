@@ -1,5 +1,148 @@
 # A proved WebAssembly backend for GIR
 
+# RESUME HERE (written 2026-11-08, end of the first build session)
+
+This is the entry point for continuing the proved WebAssembly backend. Read
+this section, then the per-piece status sections it points to. Everything
+below is on branch `main` after the merge of `wasm-backend`; the per-piece
+branches (`wasm-simA`, `wasm-tick`, `wasm-carried`, `wasm-footA`, `wasm-footB`,
+`wasm-prims`, `wasm-fusion`, `wasm-server`, `wasm-parith`) are fully merged
+and can be deleted or reused.
+
+## What exists and is proved (all closed under the global context, no Admitted)
+
+- `theories/WasmSub.v`: the Wasm subset and its big-step semantics, frozen;
+  differentially tested against wasmtime 37 on 20,000 random programs
+  (`runtime/test/wasmsub_agrees.ml`); encoder `WasmSubEncode.v` (trusted,
+  table-driven).
+- `theories/GirWasm.v`: the compiler (typed flat layout, arena, alloc,
+  `compile_tick`, `compile_carried` with load/step/dump and the in-place
+  carried tables, PArith modular path, inline bump allocation, concat
+  chains, map-to-array for scalar elements).
+- Expression-level simulation: `GirWasmSimAll.sim_all_ok` /
+  `compile_value_sound_all` over `okA` = every construct and primitive.
+- THE TICK THEOREM: `GirWasmTickGen.compile_tick_tick_okA`: for any program,
+  encode inputs (WasmCodec) -> invoke the entry -> decode outputs = `tick`'s
+  outputs. Soundness only (a trap is a fallback to the proved interpreter).
+- Carried state, partial: `GirWasmCarried*.v`: `cinv` (tables at their
+  headers below global 1), `cinv_reset`/`cinv_write`, `compile_carried_inv`,
+  `dump_sound`; `load_sound` is DRAFTED in a comment at the end of
+  GirWasmCarriedLoad.v with every supporting lemma proved (cload_inv,
+  tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
+  hypothesis `load_types` (add the check to cload or prove it of genh's load
+  program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
+  keep_tab/counts_pro; needs fsY over the UNION of the header region and the
+  gap, a strengthened `oinv` with fsY, `lib_okF`, and a named PInsRows frame
+  hypothesis) and the composition into GirServer's gst form.
+- Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
+  simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
+  (`GirWasmFootSim/Cons/Match.v`), the range loop (`GirWasmFootLoop.v`),
+  XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
+  library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
+  `foot_lib` = proved_lib minus the four row primitives. NOT done: while/
+  foldv/foldl/map loop mirrors, `sime_f_all`, `lib_okF` for `proved_lib`.
+- Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
+  `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
+  module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
+  `GirWasmBench.v` still serves: OEscape, OJoin, PGet, PToList, PArr on YL,
+  PCmp, PTabEq, YL-argument merge/minus, PInsRows, PAppend, PGroupFold, and
+  the corpus's nine (OParseInt, OCharLen, ORev, OPrefix, OByte, OSlice,
+  OFind, ORepeat, OSplit). `WasmGroup.GroupCore` value level proved; the Wasm hash grouping
+  `WasmGroupV.f_groupv` is written, extracted and tested (OL_WASM_GROUP=1,
+  measurement only, unproved) but measured only ~4% faster than the proved
+  plain sort on report, so its proof is low priority. OEscape and OJoin are
+  proved and default; PSortPairs covers pair-valued collects (`flat_val`),
+  so report's collects run the proved sort. OParseInt is half done in
+  `theories/WasmParse.v.wip` (outside _CoqProject).
+- Runtime: `runtime/wasmrt/` (wasmtime 37.0.3 bindings, time and memory
+  limits, module cache), proved codec `WasmCodec.v` with fast realizations
+  (agreement-tested), carried kind `OL_GEN_KIND=w` in the server through the
+  KH machinery with rollback by reload, host boundary 0.37 us/step,
+  corpus runner `bench/corpus.sh` (17/18 web programs compile and agree;
+  epochs needs the YBot-primitive typing, now in cexp: rerun), Friendzi
+  438/438 ticks with no traps. LANGUAGE.md documents the kind (opt-in,
+  "unproved until further notice": update when carried state is proved).
+- Fusion pass (`GirFuse.v`, `GirFuseGroup.v`, behind `OL_WASM_FUSE=1`):
+  render fusion with `PAppend`, seed rewrite, group fusion with equal keys,
+  all proved as refinements; no suite benchmark bails; Friendzi agrees.
+  todo-get-1000 module-only at 0.44x of unfused (~80 us loaded).
+  `GirFuseView.v` (sixth holder): a view read by exactly one definition is
+  moved into its reader (proved refinement, NOT wired into girwasm.ml/
+  Extract.v yet). The sixth holder found that the written plan for parts
+  (iii)-(iv) would make todo-get-1000 SLOWER (both readers would rebuild the
+  per-row strings): the corrected plan is a light emptiness test for R2 and
+  the page built straight from the emissions in ascending index order for
+  R1 (the hand-built target shape, OL_WASM_FUSE_EXP=fd, measured 37 us).
+  NOT done: that corrected (iii)-(iv), rewrite 7 (`PGroupFold` for report),
+  the `vstep` equal-values skip.
+
+## Numbers (module alone, carried, us; loaded machine; ceiling = bench/wasmceiling;
+JS = idiomatic JavaScript on Node 24, bench/jsref/suite.mjs, same hashes)
+
+| benchmark | interpreter | OCaml genh | Wasm unfused | Wasm fused | JS | suite Rust | ceiling |
+|---|---|---|---|---|---|---|---|
+| todo-get-1000 | 640 | 219 | 183 | ~80 | 275-333 | 65 | 16.7 |
+| todo-post-1000 | 21 | 0.5 | 0.5 | 0.5 | 0.008 (no boundary) | 0.025 | 0.015 |
+| reach-200 | 231 | 53 | ~52 | ~50 | 4.5-6.5 | 6.8 | 0.65 |
+| report-300x1500 | 640 | 194 | ~200 | ~200 | 40-80 | 28 | 7.4 |
+
+Server (requests/s, 1000 todos, 0% / 10% POST): default 906/758, genh
+2942/1743, w 2894/1687 (within genh's spread). Friendzi all ticks: incr 359
+ms, genh 610, genm 192, w 705 before the proved library and mod_form
+(both measured faster per event since; rerun needed).
+
+## What is left, in priority order
+
+1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
+   loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
+   status"); add the row primitives' extra conclusion (result strings at or
+   above b, or the arguments' own bytes) to mergev_inst/sortrows_inst/
+   sortpairs_inst and prove `lib_okF proved_lib` (F2 handoff); then
+   `load_sound` and `step_sound` (carried handoff in "Tick and carried
+   theorems: status"), then compose into GirServer's gst form; PInsRows
+   proved (frame proposal in the primitives section) closes the last
+   hypothesis.
+2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
+   piece)"): todo-get-1000 toward 37 us, report toward 10.
+3. PRIMITIVES: GroupCore Wasm side + PSortPairs through it; OEscape, OJoin,
+   accessors; OParseInt/OPrefix/OCharLen (corpus); PInsRows.
+4. COMPILER PERF (queue in "Proof handoff"): parked branch
+   `wasm-simA-parith-wip` (constant leaves + Barrett, 5 steps listed); the
+   scan compile case; PAppend inlined; representation round (b): distinct
+   cell addresses -> list length bound.
+5. TERMINATION (decided, deferred): `pl_fuel` bound in prim_lib, `gcost`
+   over geval, total `sim` via the wpx_*_total lemmas ("Proof B: status").
+6. DEFAULT-ON REVIEW: once 1 is closed: OL_GEN=check over suite, gen_server,
+   corpus, Friendzi; quiet-machine benchmark table; par.sh; then the user's
+   sign-off per the proved-before-core rule; update LANGUAGE.md's
+   "unproved until further notice".
+7. Later: visited-set strategy for linear recursion (reach), boundary
+   proposals P1-P3, hash grouping for PSortPairs everywhere, strata
+   skipping (genm's algorithm) on the Wasm path.
+
+## How the work was run (keep doing this)
+
+- One agent per piece, each in its own worktree/branch off the integration
+  branch; the coordinator verifies (whole-tree `bash build.sh -j4`, Print
+  Assumptions closed, agreement checks) and merges; agents merge the
+  integration branch before every commit they report and name any other
+  agent's file their change breaks.
+- Every Docker build/test/benchmark through a 2-slot lock script (the VM
+  died under more): scratchpad `ol_build_lock.sh` in this session; recreate
+  it (mkdir-based slots, reads the owner file's first line only).
+- Container-side `timeout 1200` on every proof check (looping `nia` hung
+  containers); `zl` instead of `nia`; explicit `proj1` terms instead of
+  `apply ... in` on hypotheses mentioning `sime` (14 GB memory trap);
+  `cbn beta in H` before `destruct ... eqn:`; keep `NoDup` folded for lia.
+- Write Coq text with Write/Edit, never shell heredocs (backslashes and
+  quotes get mangled); bash scripts with LF endings.
+- Benchmarks only through benchq (`-Kind headless -Cores 2`), medians,
+  alternating A/B, say what else was running.
+- Agents run out of context after ~400-600k tokens: each stops at a commit
+  boundary and writes a handoff in its status section; the next holder
+  reads only that section and greps for names.
+
+
 Status (2026-11-07): design and work split. Nothing built yet. Integration
 branch `wasm-backend` (worktree `../outcome-lang-wasm`); each piece is made on
 its own branch `wasm-<piece>` in its own worktree and merged here after
@@ -2574,7 +2717,7 @@ Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
   default). `runtime/test/prims_wasm_agree.ml` (a `dune test`, skipped
   without wasmtime) runs it against `f_sortpairs` and `List.sort_uniq`
   through wasmtime. Measured (benchq headless 2 cores, 5 interleaved runs,
-  report-300x1500 module-only step, µs, medians): bench entry ~229, hash
+  report-300x1500 module-only step, Âµs, medians): bench entry ~229, hash
   grouping ~195, proved plain sort ~203. So grouping buys ~4% over the
   plain sort on report; the plain sort with pair values (now proved and
   the default) buys ~11% over the bench entry. Proof plan, simplest found
@@ -2594,8 +2737,8 @@ Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
   `gen_server`; Friendzi `fzprof friendzi.ol 20 6 2` with `OL_GEN=check
   FZ_INCR=check`: 438 ticks, all equal, all through the generated code.
   Not benchmarked after the escape/join change (wrap-up); module-only steps
-  seen in the check run (loaded machine): todo-get-1000 175 µs, report
-  242 µs.
+  seen in the check run (loaded machine): todo-get-1000 175 Âµs, report
+  242 Âµs.
 - Handoff, in order: (1) finish `WasmParse.v.wip` (`pi_loop` and
   `parse_call` written; it failed at `parse_digits_pd`'s
   `nat_of_ascii_byte` step: prove `Z.of_nat (nat_of_ascii c) = Z_of_byte
