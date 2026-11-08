@@ -616,10 +616,38 @@ argument types):
 
 | primitive | argument types | proved | bridged | replaces bench |
 |---|---|---|---|---|
-| `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes |
-| `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes |
-| `PRowCmp` | flat rows | yes, as a call to `f_rowcmp` (column offsets explicit) | no | no |
-| `PRBsearch` | flat rows | yes, calling `f_rowcmp` at a fixed index | no | no |
-| `PTabEq` | flat rows | yes, calling `f_rowcmp` at a fixed index | no | no |
-| `PBsearch` | int/bool/str key | yes, wrapper + per-instance generic search | no | no |
-| others | | no | no | no |
+| `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes (same signature; still calls `alloc` instead of the inline bump) |
+| `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes (same; digit loop not yet split from the allocation) |
+| `PBin OEq` | `YS; YS` | yes (`f_streq`: `f_strcmp` = 0) | yes (`streq_inst`) | yes for `YS` (byte loop, not word-at-a-time) |
+| `PRowCmp` | `YT ts; YT ts`, flat `ts` | yes (`WasmRows.cmpb_spec`, inline block) | yes (`rowcmp_inst`) | yes for flat rows |
+| `PRowEq` | `YT ts; YT ts`, flat `ts` | yes (`cmpb` then eqz) | yes (`roweq_inst`) | yes for flat rows |
+| `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
+| `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
+| `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
+| `PRBsearch`, `PBsearch` | flat rows / int, bool, str key | yes on values (`rbsearch_call`, `pbsearch_*`) | **blocked**: see below | no |
+| `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
+| `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
+| others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
+
+Blocked: `PBsearch`/`PRBsearch` cannot meet `inst_ok`. `prim_sem` is
+`bs_result (gbs bs_fuel ...)` and `Gir.bs_fuel` is closed with `Qed`, so
+no proof can know it is at least 33. Whenever `gbs bs_fuel` runs out
+(`None`), `prim_sem` is `None` and `call_spec` then forbids a normal
+return, which the Wasm search (that always finds the answer for tables
+below 2^32 rows) cannot avoid. Proposed change in `Gir.v` (not made here):
+`Definition bs_fuel : nat := 64.` followed by `Global Opaque bs_fuel.` and
+`Lemma bs_fuel_eq : bs_fuel = 64. Proof. Transparent bs_fuel. reflexivity. Qed.`
+(the `Opaque` keeps `cbn`/`simpl` from unfolding it, which is why it was
+closed with `Qed`); then `gbs 64` succeeds on any table of fewer than 2^32
+rows and the existing search proofs bridge as `rowcmp` did, after
+`f_rbsearch`/`f_bsearch_gen` are rewritten with `cmpb` inline (an instance
+cannot call another instance).
+
+Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
+(exact: returns the old top, top + n after); copying a flat row keeps its
+representation (`WasmMerge.row_reloc`, footprint = the fields' bytes,
+strings below the old top); row comparison is `WasmRows.cmpb` on any three
+locals. The coordinator's performance requirements (inline bump with
+`alloc` only past the memory end, sort returning a sorted input unchanged,
+one-pass merge/minus into `YV`, separate digit/class-table loops, join in
+two passes) are not met yet by any proved entry except where noted.
