@@ -238,8 +238,13 @@ Fixpoint gbs (fuel : nat) (below : gv -> bool) (t : list gv) (lo hi : nat) : opt
     bits. Opaque, so that no proof ever unfolds a search over a table it
     does not know (both branches of every halving recur, and fully unfolded
     the search is exponential in this number); extraction still sees 64. *)
-Definition bs_fuel : nat.
-Proof. exact 64. Qed.
+Definition bs_fuel : nat := 64.
+Global Opaque bs_fuel.
+
+(** The value, for proofs that need it (a search over fewer than 2^64 rows
+    never runs out): rewrite with it instead of unfolding. *)
+Lemma bs_fuel_eq : bs_fuel = 64.
+Proof. reflexivity. Qed.
 
 (** A row below a key by its first column (or not above it, for the upper
     bound); a row with no columns counts as below. *)
