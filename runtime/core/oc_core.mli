@@ -13,8 +13,6 @@ val snd : ('a1 * 'a2) -> 'a2
 
 val length : 'a1 list -> int
 
-val app : 'a1 list -> 'a1 list -> 'a1 list
-
 type comparison =
 | Eq
 | Lt
@@ -309,8 +307,6 @@ module N :
   val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
  end
 
-val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
-
 val seq : int -> int -> int list
 
 val repeat : 'a1 -> int -> 'a1 list
@@ -335,21 +331,13 @@ val rev : 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
-val concat : 'a1 list list -> 'a1 list
-
 val list_eq_dec : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
 
-val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
-
 val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
-
-val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
-
-val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
