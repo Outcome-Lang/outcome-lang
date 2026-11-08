@@ -1000,6 +1000,63 @@ or `<= 0` for the upper bound. Neither allocates. Not covered: rows of zero
 size (all-unit records; count not bounded by memory) and `YRef` table
 arguments (the compiler passes carried tables as `YA` views).
 
+### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Today `call_spec` makes every instance keep every byte below the arena top
+`hp` (`same_below hp`). `PInsRows` on a carried table (`[YRef t; YL t]`, or
+`YV t` for the inserted rows) has to write below `hp`: the header at
+`tab_hdr loc` (count, and ptr/capacity when it grows) and the rows region
+`[ptr, ptr + msize t * cap)` from the old header. Proposed additions to
+`GirWasm.v` (the primitives piece does not edit it):
+
+1. **A write footprint per call.** Generalize `call_spec` with a set of
+   addresses `W : N -> Prop` the callee may change below `hp`:
+   `same_below_exc hp W m m' := forall x, x < hp -> ~ W x -> m' x = m x`.
+   `call_spec` is the case `W = fun _ => False`. `inst_ok` gets a parameter
+   `ifp : prim -> list gty -> list gv -> mem -> N -> Prop` (the footprint of a
+   call on arguments `vs` in memory `m`), `fun _ _ _ _ _ => False` for every
+   primitive but `PInsRows`, and for `PInsRows _` on `[YRef t; _]` with
+   argument `GRef loc l`: the 12 header bytes from `tab_hdr loc` and
+   `[ldN m h, ldN m h + msize t * cap)` with `cap = ld m (h + 8) 4`. The
+   rows past the old count are free space, so the written bytes past `count`
+   are exactly the capacity the header already reserves.
+2. **What stays valid across the call (the simulation side).** The
+   compiler's environment invariant must know that no other live value reads
+   `W`. A sufficient, checkable rule: `rmem_frame` -- if `m` and `m'` agree
+   outside `W`, every value whose representation reads no byte of `W` keeps
+   it (`rmem m lim t a v -> disjoint (rfp m t a v) W -> rmem m' lim t a v`,
+   with `rfp` the bytes `rmem` reads: inline fields, list cells, array
+   elements, string bytes, a header and its rows). Then for `PInsRows`
+   the obligation on the caller is that no other live value is (a view of)
+   carried table `loc`: arrays read from it (`YA` at `GRef loc`, `coerce`)
+   must be dead at the call. GirGen's `genh` output passes each state table
+   linearly (read views are consumed before the insertion), so a syntactic
+   check in `cexp` (no `YA`-at-`GRef loc` local live across the call) gives
+   the disjointness; otherwise the compiler refuses.
+3. **Strings of inserted rows must outlive the tick.** A row copied into
+   the table's rows region keeps its strings' (ptr, len), and those bytes are
+   in the arena, which `reset` empties. Either `PInsRows` copies each string
+   payload into the carried region as well (its own bump at global 1, which
+   the spec then also lets the callee raise: `arena`-like `carried g m top1`
+   with `top1 <= hp`), or the step marks the arena kept (global 1 := global 0
+   at the end, as already done when rows move above global 1). The second
+   costs nothing per row; the first keeps the arena reclaimable. The spec
+   change is the same either way: the result's `rflat` at `YRef t` must hold
+   below global 1 at the end of the step, not only below `hp'`.
+4. **Growth.** When `count + length ins > cap`, the instance allocates
+   `2 * (count + length ins)` rows with `alloc` (above `hp`), merges into
+   them, and writes the new (ptr, count, cap) into the header: `W` is then
+   only the header, and point 3's "kept arena" rule covers the new rows.
+5. **Bail after a write.** A tick that bails after an in-place insertion
+   leaves the carried table changed; the server piece's undo log (header and
+   overwritten rows recorded before the write) is what restores it. The
+   proof obligation for the host: the module's result on a trap is not used,
+   and `load`/`step` start again from the restored tables.
+
+The merge itself is `WasmMergeV`'s pass (rows compared with
+`WasmRows.cmpb`, copied with `memory.copy`), run from the end backwards so
+that it can work in place: the table's rows are moved up by the number of
+inserted rows still to place, last first, so no unread row is overwritten.
 Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
 (exact: returns the old top, top + n after); copying a flat row keeps its
 representation (`WasmMerge.row_reloc`, footprint = the fields' bytes,
