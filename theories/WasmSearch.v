@@ -458,7 +458,7 @@ End KCmp.
 Ltac gk0 := repeat (progress (
   cbn [seq step exec_basic as_t eval_rel eval_bin bool_val set_val typeof vt_eqb
        block_out bt_arity with_locals mkval s_locals s_mem s_globals List.app Nat.eqb Nat.leb
-       Datatypes.length firstn];
+       Datatypes.length firstn]; rewrite ?wrap_wrap;
   repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
   repeat match goal with H : nth_error _ _ = Some _ |- _ => rewrite H end)).
 
@@ -498,7 +498,7 @@ Lemma rbs_hb : forall M F L gs m hp p pk mid a z np ts xs y,
   nth_error L 0 = Some (V32 p) -> nth_error L 2 = Some (V32 pk) ->
   nth_error L (np + 2) = Some (V32 (Z.of_nat mid)) ->
   nth_error L (np + 3) = Some (V32 a) -> nth_error L (np + 4) = Some (V32 z) ->
-  0 <= p -> p + Z.of_nat mid * Z.of_N (msize (YT ts)) + Z.of_N (msize (YT ts)) <= Z.of_N hp ->
+  0 <= p -> Z.of_nat mid < 2 ^ 32 -> p + Z.of_nat mid * Z.of_N (msize (YT ts)) + Z.of_N (msize (YT ts)) <= Z.of_N hp ->
   0 <= pk < 2 ^ 32 ->
   flds (rmem (mem_bytes m) hp) ts (Z.to_N (p + Z.of_nat mid * Z.of_N (msize (YT ts)))) 0 xs ->
   flds (rmem (mem_bytes m) hp) ts (Z.to_N pk) 0 y ->
@@ -506,11 +506,11 @@ Lemma rbs_hb : forall M F L gs m hp p pk mid a z np ts xs y,
     ONormal (mk_state (upd (upd L (np + 3) (V32 a')) (np + 4) (V32 z')) gs m)
       [V32 (if row_below (GT y) (GT xs) then 1 else 0)].
 Proof.
-  intros M F L gs m hp p pk mid a z np ts xs y Hstr Hts Hlim H32 HF Hnp H0 H2 Hm Ha Hz Hp Hfit Hpk Fx Fy.
+  intros M F L gs m hp p pk mid a z np ts xs y Hstr Hts Hlim H32 HF Hnp H0 H2 Hm Ha Hz Hp Hmid Hfit Hpk Fx Fy.
+  unfold rbs_test. rewrite seq_app.
   set (rs := Z.of_N (msize (YT ts))) in *.
   set (pa := p + Z.of_nat mid * rs) in *.
-  unfold rbs_test. rewrite seq_app.
-  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp ltac:(unfold rs; lia) ltac:(lia)).
+  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp ltac:(unfold rs; lia) Hmid ltac:(lia)).
   fold pa. cbn [seq].
   destruct F as [|F1]; [lia |].
   assert (Hlok : lok (np + 3) 2 (np + 4) pa pk (upd L (np + 3) (V32 pa))).
@@ -522,7 +522,7 @@ Proof.
   rewrite E. exists pa, z'.
   cbn [seq step exec_basic mkval as_t bool_val].
   unfold row_below. rewrite (row_cmp_decs xs y u w Du Dw).
-  rewrite rel_lt_c. destruct (vals_cmp u w); reflexivity.
+  destruct (vals_cmp u w); reflexivity.
 Qed.
 
 Lemma rflat_key_len : forall m lim t ws k, flat_key t = true -> rflat m lim t ws k -> List.length ws = nflat t.
@@ -537,17 +537,17 @@ Lemma pbs_hb : forall M F L gs m hp p mid a z np t0 rs upper ws k x0 xs,
   nth_error L 0 = Some (V32 p) -> nth_error L (np + 2) = Some (V32 (Z.of_nat mid)) ->
   nth_error L (np + 3) = Some (V32 a) -> nth_error L (np + 4) = Some (V32 z) ->
   (forall i w, nth_error ws i = Some w -> nth_error L (2 + i) = Some w) -> (2 + List.length ws <= np)%nat ->
-  0 <= p -> 0 <= rs -> p + Z.of_nat mid * rs + rs <= Z.of_N hp ->
+  0 <= p -> 0 <= rs -> Z.of_nat mid < 2 ^ 32 -> p + Z.of_nat mid * rs + rs <= Z.of_N hp ->
   rmem (mem_bytes m) hp t0 (Z.to_N (p + Z.of_nat mid * rs) + up (galign t0) 0) x0 ->
   rflat (mem_bytes m) hp t0 ws k ->
   exists a' z', seq (step M (exec F M)) (pbs_test np t0 rs upper) (mk_state L gs m) [] =
     ONormal (mk_state (upd (upd L (np + 3) (V32 a')) (np + 4) (V32 z')) gs m)
       [V32 (if first_below upper k (GT (x0 :: xs)) then 1 else 0)].
 Proof.
-  intros M F L gs m hp p mid a z np t0 rs upper ws k x0 xs Hstr Ht Hlim H32 HF H0 Hm Ha Hz Hk Hnp Hp Hrs Hfit Hx Hkey.
+  intros M F L gs m hp p mid a z np t0 rs upper ws k x0 xs Hstr Ht Hlim H32 HF H0 Hm Ha Hz Hk Hnp Hp Hrs Hmid Hfit Hx Hkey.
   set (pa := p + Z.of_nat mid * rs) in *.
   unfold pbs_test. rewrite seq_app.
-  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp Hrs ltac:(lia)).
+  rewrite (raddr_spec M F L gs m p rs mid (np + 2) (np + 3) a H0 Hm Ha Hp Hrs Hmid ltac:(lia)).
   fold pa. cbn [seq].
   destruct F as [|F1]; [lia |].
   assert (Hpa : 0 <= pa < 2 ^ 32) by (unfold pa in *; nia).
@@ -561,5 +561,32 @@ Proof.
   rewrite E. exists pa, z'.
   cbn [seq step exec_basic mkval as_t bool_val first_below].
   rewrite Du, Dw.
-  destruct upper; [rewrite rel_le_c | rewrite rel_lt_c]; destruct (value_cmp u w); reflexivity.
+  destruct upper, (value_cmp u w); reflexivity.
 Qed.
+
+(** ** The instance functions *)
+
+(** [PRBsearch] on a table of records [ts] and a key record: parameters
+    0 p, 1 n, 2 key; locals 3 lo, 4 hi, 5 mid, 6 x, 7 scratch. *)
+Definition f_rbs (ts : list gty) : func :=
+  mk_func [I32; I32; I32] [I64] bs_locals (bs_body 3 (rbs_test 3 ts)).
+
+(** [PBsearch] on a table of rows [rowt] by its first column [t0]:
+    parameters 0 p, 1 n, then the key's flat values; then [lo], [hi],
+    [mid], [x], scratch. *)
+Definition f_pbs (rowt t0 : gty) (upper : bool) : func :=
+  mk_func ([I32; I32] ++ flat t0) [I64] bs_locals
+    (bs_body (2 + nflat t0) (pbs_test (2 + nflat t0) t0 (Z.of_N (msize rowt)) upper)).
+
+Lemma rflat_key_args : forall m lim t ws k, flat_key t = true -> rflat m lim t ws k -> args_ok (flat t) ws = true.
+Proof.
+  intros m lim t ws k Ht H. destruct t; try discriminate;
+    destruct ws as [|[] [|[] [|]]]; destruct k; cbn [rflat] in H; try contradiction; reflexivity.
+Qed.
+
+Lemma in_range_small : forall z, 0 <= z < 2 ^ 32 -> in_range z = true.
+Proof. intros z H. unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. Qed.
+
+Lemma row_addr : forall p mid sz, 0 <= p ->
+  Z.to_N (p + Z.of_nat mid * Z.of_N sz) = (Z.to_N p + N.of_nat mid * sz)%N.
+Proof. intros p mid sz Hp. lia. Qed.

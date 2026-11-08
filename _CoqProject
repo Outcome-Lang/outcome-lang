@@ -70,6 +70,7 @@ theories/WasmArenaAlloc.v
 theories/WasmBridge.v
 theories/WasmRows.v
 theories/WasmMerge.v
+theories/WasmSearch.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
@@ -79,6 +80,7 @@ theories/GirWasmProof.v
 theories/GirWasmFrag.v
 theories/GirWasmTerm.v
 theories/GirWasmLoop.v
+theories/GirWasmSim.v
 theories/GirWasmBench.v
 theories/GirFacts.v
 theories/GirGen.v

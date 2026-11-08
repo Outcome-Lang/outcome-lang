@@ -478,6 +478,36 @@ are no-ops at run time.
     and larger bounds), `join_rmem`, `join_comm`, `join_flat`, and `wp` with
     `wp_app`/`wp_cons`/`wp_mono`/`wp_trap`/`wp_get_vars`.
   - `GirWasmFrag`: `frag_ok`, `cdefs_ok`, `compile_value_frag_sound`.
+  - `GirWasmSim` (branch wasm-simA): the simulation with memory, the shape
+    every construct is stated against.
+    - `minv L db M cE Gs Rs G rho n hp s`: `mod_ok` (functions are `alloc`,
+      `pl_funcs L`, `c_insts cE`, ...), locals typed `c_locals cE`,
+      `arena ... hp`, `data_ok db (c_data cE)` (static data below `hp`),
+      `menv` for `Gs`/`Rs` (each entry `rflat` below `hp` on the slice
+      `lslice ls k (nflat t)`), `mbound n` (entries end below `n`).
+    - `mpost G rho e t cF n hp s st s' st'`: locals typed `cF`, and some
+      `hp'` with `grown n hp s hp' s'` (frame `n`, `tl` globals kept,
+      `arena ... hp'`, `mono` = `same_below hp` and `hp <= hp'`) and
+      `geval G rho e = Some v`, `st' = rev ws ++ st`, `rflat m' hp' t ws v`.
+    - `sim L db Gs Rs e c t code c'`: `ext c c'` (locals, data, instances
+      only grow) and, for all `M F G rho s st hp cE`, `ext c' cE` and
+      `minv ... (length (c_locals c)) hp s` give
+      `wp M (exec F M) code s st (mpost ... (c_locals cE) (length (c_locals c)) hp s st)`.
+    - `psim L p ats c rt cp c'`: a primitive's code on its arguments
+      (`rflats`) under `lib_ok`.
+    - Proved: `sim_ok` for `ok` expressions (variables, globals, unit/bool/
+      int constants, `XLet`, `XIf` with any branch types including the
+      `coerce` of a carried table to an array, `XBail`, `XPrim` of `not`
+      and `<`, `<=`, `==`, `&&`, `||` on any argument types: inline on
+      scalars, else a library call), `lib_call_psim` (inst_ok's `call_spec`
+      as a `psim`), `cexps_sim`, `cdefs_sim`, and `compile_value_sound`
+      (any library with `lib_ok`, memory holding `wm_data` below the top).
+    - Helpers: `wp_set_vars`/`wp_bind` (popping into locals, by nth_error
+      facts), `wp_get_slice`, `branch_ok` (coerce, bind, push), `coerce_ok`,
+      `rflat_join`, `arr_join`, `wp_load32/64`, `minv_after`, `minv_bind`,
+      `minv_bindg`, `grown_trans`, `fresh_at`, `cexp_prim` (with the tactic
+      `fold_cexps L db Gs Rs`, which turns `cexp`'s local list fix into
+      `cexps`).
 - Technique that worked:
   - Read code through `wp M run code s st Post`: a match on
     `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
@@ -503,7 +533,9 @@ are no-ops at run time.
   - Primitive code: `destruct` the argument types, `cbn in Hc`, `injection`;
     then step with `apply wp_cons; cbn` and finish with `all:` tactic blocks
     (see `cprim_frag2`).
-- Next, in order:
+- Next, in order (item 2's invariant change is done in `GirWasmSim`; agent
+  A: allocation, constants, concat, arithmetic, compile_tick/carried; agent
+  B: termination, loops in `GirWasmTerm`/`GirWasmLoop` against `sim`):
   1. Termination for the fragment: show frag code is `straight`
      (`forallb straight code = true`, by the same induction), then use
      `seq_straight_fuel` with `F = 1` in `invoke`.
@@ -948,24 +980,25 @@ argument types):
 | `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
 | `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
 | `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
-| `PRBsearch`, `PBsearch` | flat rows / int, bool, str key | yes on values (`rbsearch_call`, `pbsearch_*`) | **blocked**: see below | no |
+| `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
+| `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
 | others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 
-Blocked: `PBsearch`/`PRBsearch` cannot meet `inst_ok`. `prim_sem` is
-`bs_result (gbs bs_fuel ...)` and `Gir.bs_fuel` is closed with `Qed`, so
-no proof can know it is at least 33. Whenever `gbs bs_fuel` runs out
-(`None`), `prim_sem` is `None` and `call_spec` then forbids a normal
-return, which the Wasm search (that always finds the answer for tables
-below 2^32 rows) cannot avoid. Proposed change in `Gir.v` (not made here):
-`Definition bs_fuel : nat := 64.` followed by `Global Opaque bs_fuel.` and
-`Lemma bs_fuel_eq : bs_fuel = 64. Proof. Transparent bs_fuel. reflexivity. Qed.`
-(the `Opaque` keeps `cbn`/`simpl` from unfolding it, which is why it was
-closed with `Qed`); then `gbs 64` succeeds on any table of fewer than 2^32
-rows and the existing search proofs bridge as `rowcmp` did, after
-`f_rbsearch`/`f_bsearch_gen` are rewritten with `cmpb` inline (an instance
-cannot call another instance).
+Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
+now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
+runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
+The halving `bs_loop` is generic in the locals holding lo/hi/mid and in an
+inline row test that may change scratch locals (`loop_spec`, `bs_call`); it
+follows `Gir.gbs` on the `gv` rows directly (the older `WasmPrimsSearch`
+value-level proofs are superseded). Instance layout: parameters (ptr, count,
+key...), then locals lo, hi, mid, row address, scratch. `PRBsearch`'s test
+is `WasmRows.cmpb` against the key record, `< 0`; `PBsearch`'s is `kcmpb`
+(the row's first column against the key's flat values in locals), `< 0`,
+or `<= 0` for the upper bound. Neither allocates. Not covered: rows of zero
+size (all-unit records; count not bounded by memory) and `YRef` table
+arguments (the compiler passes carried tables as `YA` views).
 
 Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
 (exact: returns the old top, top + n after); copying a flat row keeps its
