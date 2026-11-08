@@ -560,11 +560,38 @@ So the boundary around todo-post's step went from about 1.8 µs to about
 writing the 136-byte image (~100 ns: seven relations, zeroing, three
 facts), decoding the results into OCaml values (~85 ns: allocation the
 proved consumer needs), two global accesses (~30 ns), the guard and the
-hook's own work. What would go further, each needing a change outside the
-host: the step setting global 0 itself (a second i32 parameter, the
-image's length: ABI change in `compile_carried`, saves the global
-write); a lazy delta in `cst_after` (theories); a value constructor for a
-byte slice (the page without its copy).
+hook's own work. The server piece stops here; what would go further needs
+a change outside the host, written up as proposals:
+
+- **P1, the step sets global 0 (compiler, Entry ABI).** `step(inputs,
+  len)`: a second i32 parameter, the image's length; the prologue sets
+  global 0 := `inputs + len` (with `alloc`'s check against the memory's
+  size and growth), so the host writes no global before the call (~15
+  ns). Together with exporting global 1 as "ctop" from `compile_carried`
+  itself (today appended by the host), the host's only module accesses per
+  step are the image write, the call and one read of global 1. Proof
+  impact: none on the proved tick; `compile_carried` is unproved.
+- **P2, a lazy delta in `cst_after` (theories: Carried, GirServer).**
+  Today the step's adds and dels are `db`s that `cst_after` consumes at
+  once (`ist_after`/`ix_upd`, `tick_views`, `tick_kok`), so the host must
+  decode them into OCaml values inside the step hook. A delta abstraction
+  (a record of the delta's relations with an accessor per relation, its
+  meaning `rows_of r adds`) would let the commit path read only the
+  relations it touches (the index update and the views of the relations
+  that changed; SQLite persistence later), and the host hand over a view
+  valid until the next step (the lifetime rule already stated). The
+  theorems (`cst_after_spec`, `gst_tick_spec`) would be restated over the
+  accessor; the decode would then cost what is read.
+- **P3, a byte-slice value (theories: the value type).** A `VStr` holds an
+  OCaml string, so a 70 KB page is copied out of the memory (and
+  allocated in the major heap) before the socket write. A value
+  constructor for an immutable byte slice (equal to `VStr` of its bytes in
+  every semantics) would let the response body stay in the instance's
+  memory until written, under the same lifetime rule (it must be written
+  or copied before the next step). Every primitive on strings would need a
+  case for it, or a normalisation at the boundary of the proved code; the
+  cheapest form is a server-only response path that recognises the slice
+  and is otherwise invisible to the semantics.
 
 After these changes (b2e174f), same loaded machine. Module-only step
 (`OL_WASM_PROF=1`) and the suite's timed tick, benchq headless 2 cores,
@@ -2888,3 +2915,109 @@ The general branch is today's code with today's proof.
 **Expected gain**: two compares, a branch and two range checks a row,
 about 1-3 ns: 1-3 µs of todo-get-1000's fused loop (1000 rows), more on
 GirGen's nested scans (each inner row of every scan).
+
+## Corpus
+
+Is the Wasm kind general enough for web apps beyond the three suite
+programs and Friendzi? `bench/corpus.sh OUT` (scripts in `bench/corpus/`,
+replay tool `runtime/bench/corpus.ml`) answers per program:
+
+- **Request sequences.** Each program runs under `ol run --dev --record`
+  and is driven over HTTP: the five `llm_eval/tasks/*/reference.ol` by
+  their hidden tests' own request sequences (`test.py` unchanged, through
+  `bench/corpus/testlib.py`, which sends to the running server instead of
+  checking and starting it: 22-32 requests, every hidden check passes), the
+  `examples/*/` programs by `bench/corpus/crawl.py` (40 requests, seeded: GET
+  `/`, the links and forms of each page with sample values that vary, the
+  program's literal paths with each method, ids appended to paths ending in
+  `/`, an unknown path, wrong methods).
+- **Replay.** `corpus.exe FILE REC` replays the recording through the
+  server's own tick path (`Server.run_tick`: incremental tick, generated
+  code when registered, declared outcomes, commit) from the initial state,
+  in the default kind; through the printed OCaml in-place code (`ol gen
+  code`, kind h); and through the carried Wasm module (kind w) with
+  `OL_WASM_FUSE=0` and `=1`. The generated kinds run under `OL_GEN=check`
+  (every tick compared with `ist_tick`, the replay stops on a difference),
+  and every replay prints a digest of all the outputs it answered: "agree"
+  below means no difference under `OL_GEN=check` **and** the same digest as
+  the default kind. `OL_WASM_DIAG=1` gives a refusal's reason.
+- **Timing.** The recording replayed 5 times per run (the first not timed),
+  default, h and w (`OL_WASM_FUSE=1`) alternating, 3 runs, benchq headless 2
+  cores, median of the runs' means: microseconds per request for the tick
+  and commit, without HTTP. The machine was loaded (other agents' builds and
+  benchmarks), and these sequences are short (small states), so the times
+  say little about the kinds' relative speed at scale; the suite and
+  `bench/par.sh` above do that.
+
+Results (2026-11-08, wasm-server after 28987e3; agree: ticks through
+generated code / events):
+
+| program | events | Wasm compiles | check h | check w (fuse 0, 1) | trapped | default µs | genh µs | w µs |
+|---|---|---|---|---|---|---|---|---|
+| examples/todo | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 19 | 13 | 21 |
+| examples/guestbook | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 85 | 59 | 91 |
+| examples/notes (notes.ol) | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 22 | 38 | 22 |
+| examples/notes (server.ol) | 41 | **no** | agree 41/41 | refused | - | 71 | 68 | (falls back) |
+| examples/pad | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 11 | 9 | 10 |
+| examples/shop | 41 | **no** | agree 41/41 | refused | - | 16 | 19 | (falls back) |
+| examples/arena | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 12 | 11 | 12 |
+| examples/textproc | 41 | **no** | agree 41/41 | refused | - | 4 | 5 | (falls back) |
+| examples/epochs | 41 | **no** | agree 41/41 | refused | - | 87 | 114 | (falls back) |
+| examples/ports (words.ol) | 60 | yes | agree 60/60 | agree 60/60, 60/60 | 0 | 10 | 6 | 8 |
+| examples/grid | 41 | **no** | agree 41/41 | refused | - | 40 | 44 | (falls back) |
+| examples/todo_live | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 4 | 3 | 6 |
+| examples/voxel | 28 | yes | agree 28/28 | agree 28/28, 28/28 | 0 | 5 | 6 | 12 |
+| llm_eval bookmarks | 22 | **no** | agree 22/22 | refused | - | 13 | 5 | (falls back) |
+| llm_eval inventory | 32 | **no** | agree 32/32 | refused | - | 83 | 81 | (falls back) |
+| llm_eval polls | 27 | **no** | agree 27/27 | refused | - | 66 | 56 | (falls back) |
+| llm_eval reservations | 31 | **no** | agree 31/31 | refused | - | 90 | 81 | (falls back) |
+| llm_eval tickets | 28 | **no** | agree 28/28 | refused | - | 79 | 76 | (falls back) |
+| Friendzi (fzprof 20 6 2) | 438 | yes | (h: plugin) | agree 438/438 (fuse 1) | **0** | 178 | 179 | 260 |
+
+- examples/range (`nearby.ol`) is not a web program (no `request`
+  input); examples/delegation and examples/egress need their companion
+  processes and were not run. The ports example's port handler ran during
+  the recording; its replies are recorded events and replay like requests.
+  todo_live, pad and voxel are driven only over HTTP here (their WebSocket
+  traffic is not exercised).
+- Friendzi: all 438 ticks through the module, none trapping (the
+  wide-product work merged into wasm-backend removed the 41 trapping
+  `mix` steps measured before), every tick equal to `tick`
+  (`FZ_INCR=check`) and to `ist_tick` (`OL_GEN=check`). Its time per event
+  is the mean over fzprof's event table (default = `FZ_INCR=1`).
+- 8 of 18 web programs (plus Friendzi) compile; every generated tick that
+  ran agreed; no trap anywhere in the corpus.
+
+**What the refused programs need** (all from `OL_WASM_DIAG`: the step is
+refused with the bench library, accepted when every primitive is typed by
+`prim_rt` for all but epochs, so a missing primitive *instance* in
+`GirWasmBench.bench_lib` is the whole reason; the compiler and the layout
+accept these programs):
+
+| missing instance | needed by |
+|---|---|
+| `PUn parse_int [str]` | grid, inventory, polls, reservations, shop, tickets, notes/server.ol, epochs, textproc |
+| `PBin prefix [str; str]` (`starts_with`) | bookmarks |
+| `PUn char_len [str]` | notes/server.ol |
+| `PBin byte [str; int]`, `PBin slice [str; (int, int)]`, `PBin find [str; (str, int)]`, `PBin repeat [str; int]`, `PBin split [str; str]`, `PUn rev [list<str>]` | textproc |
+
+So `parse_int` alone would bring six programs in (grid, inventory, polls,
+reservations, shop, tickets), with `prefix` bookmarks, with `char_len`
+notes/server.ol: 16 of 18. Where the refusal sits, as `OL_WASM_DIAG`
+prints it: the first refused step definition is the rule body that builds
+a state relation's next rows (`PArr(PMergeRows(PToList(T), PSortRows(...)))`),
+and the smallest refused subexpression is the primitive applied to a
+request's path segment or form value (`PUn parse_int(v1)` with `v1 : str`;
+in shop inside a `case` over a sum, `if show(n) = s then inr(parse_int s)
+else inl ...`, which the compiler accepts once `parse_int` has an
+instance). **epochs** is the exception: with every primitive typed by
+`prim_rt` its step is still refused, so it needs `parse_int` and at least
+one more construct; `OL_WASM_DIAG` reports only the first refused
+definition (the `parse_int` one), so the second is not isolated yet (next
+step: make the diagnosis continue past the first refused definition with
+the missing primitives typed by `prim_rt`). textproc needs the most:
+seven string primitives, the byte-level string library of std/text.ol.
+
+Priority for the primitives piece, by programs unblocked: `parse_int`
+(with its refusal of a non-number, as `Gir.prim_sem` defines it), then
+`prefix`, then `char_len`, then textproc's six.
