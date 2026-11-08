@@ -666,3 +666,112 @@ Proof.
     cbn [cexp] in Hc. injection Hc as <- <- <-. split; [reflexivity |]. split; [apply grows_refl |].
     intros. apply wp_trap.
 Qed.
+
+(** ** Programs of the fragment *)
+
+Lemma sbound_app : forall n a b, sbound n a -> sbound n b -> sbound n (a ++ b).
+Proof. intros. apply Forall_app. auto. Qed.
+
+Lemma cdefs_ok : forall ds db Gs c Gs' code c',
+  forallb frag ds = true -> sc Gs -> sbound (length (c_locals c)) Gs -> cdefs nolib db Gs ds c = Some (Gs', code, c') ->
+  sc Gs' /\ sbound (length (c_locals c')) Gs' /\ grows c c' /\
+  forall M run G s st cF,
+    grows c' (mk_cst cF [] []) -> map typeof (s_locals s) = cF ->
+    senv (s_locals s) Gs G ->
+    wp M run code s st (fun s' st' => st' = st /\ map typeof (s_locals s') = cF /\
+                          s_globals s' = s_globals s /\ s_mem s' = s_mem s /\
+                          exists G', run_defs G ds = Some G' /\ senv (s_locals s') Gs' G').
+Proof.
+  induction ds as [|d ds IH]; intros db Gs c Gs' code c' Hf HsG BG Hc.
+  - cbn in Hc. injection Hc as <- <- <-. split; [exact HsG |]. split; [exact BG |]. split; [apply grows_refl |].
+    intros. unfold wp; cbn. repeat split; auto. exists G. auto.
+  - cbn [forallb] in Hf. apply andb_true_iff in Hf as [Hd Hds].
+    cbn [cdefs] in Hc.
+    destruct (cexp nolib db Gs [] d c) as [[[t cd] c1]|] eqn:E1; [| discriminate].
+    unfold fresh in Hc. cbn [fst snd] in Hc.
+    destruct (cdefs nolib db (Gs ++ [(t, length (c_locals c1))]) ds
+                (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))) as [[[Gs2 codes] c3]|] eqn:E2;
+      [| discriminate].
+    injection Hc as <- <- <-.
+    destruct (frag_ok d db Gs [] c t cd c1 Hd HsG (Forall_nil _) E1) as [St [G1 W1]].
+    assert (HsG' : sc (Gs ++ [(t, length (c_locals c1))])) by (apply Forall_app; split; [exact HsG | constructor; [exact St | constructor]]).
+    assert (Lc : (length (c_locals c) <= length (c_locals c1))%nat) by (apply grows_length, G1).
+    assert (BG' : sbound (length (c_locals (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))))
+                         (Gs ++ [(t, length (c_locals c1))])).
+    { apply sbound_app.
+      * eapply sbound_mono; [| exact BG]. cbn. rewrite length_app. lia.
+      * constructor; [| constructor]. cbn. rewrite length_app.
+        destruct t; try discriminate; cbn; (left; reflexivity) || (right; lia). }
+    destruct (IH db _ _ Gs2 codes c3 Hds HsG' BG' E2) as [Sc2 [B2 [G2 W2]]].
+    assert (G12 : grows c1 (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))) by (exists (flat t); reflexivity).
+    split; [exact Sc2 |]. split; [exact B2 |]. split; [eapply grows_trans; [exact G1 | eapply grows_trans; [exact G12 | exact G2]] |].
+    intros M run G s st cF Hg Hm HG.
+    assert (Hg2 : grows (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1)) (mk_cst cF [] []))
+      by (eapply grows_trans; [exact G2 | exact Hg]).
+    assert (Hg1 : grows c1 (mk_cst cF [] [])) by (eapply grows_trans; [exact G12 | exact Hg2]).
+    apply wp_app. eapply wp_mono; [| apply (W1 M run G [] s st cF Hg1 Hm HG (Forall2_nil _) BG (Forall_nil _))].
+    intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [v [ws [Ev [-> Sv]]]]]]]].
+    apply wp_app. apply (bind_ok M run t (length (c_locals c1)) c1 cF s1 st v ws _ (length (c_locals c)) St Sv
+                           eq_refl Lc Hg2 Hm1).
+    intros s2 Hm2 F2 L2 Eg2 Em2.
+    assert (F02 : frame (length (c_locals c)) (s_locals s) (s_locals s2))
+      by (eapply frame_trans; [exact F1 | eapply frame_mono; [exact Lc | exact F2]]).
+    eapply wp_mono; [| apply (W2 M run (G ++ [v]) s2 st cF Hg Hm2)].
+    + intros s3 st3 [-> [Hm3 [Eg3 [Em3 [G' [Ed He]]]]]].
+      split; [reflexivity |]. split; [exact Hm3 |]. split; [congruence |]. split; [congruence |].
+      exists G'. split; [cbn; rewrite Ev; exact Ed | exact He].
+    + apply senv_app; [eapply senv_frame; [exact F02 | exact BG | exact HG] | constructor; [exact L2 | constructor]].
+Qed.
+
+Lemma typeof_defaults : forall ts, map typeof (map default_val ts) = ts.
+Proof. induction ts as [|t ts IH]; [reflexivity |]. cbn. rewrite IH. destruct t; reflexivity. Qed.
+
+Lemma nth_error_last : forall {A} (l : list A) x, nth_error (l ++ [x]) (length l) = Some x.
+Proof. intros. rewrite nth_error_app2 by lia. rewrite Nat.sub_diag. reflexivity. Qed.
+
+(** The theorem: a compiled program of the fragment, called with any
+    globals and memory and any fuel, returns normally only with
+    [run_prog]'s value of it, laid out at its type. *)
+Theorem compile_value_frag_sound : forall p M rt F g m s st,
+  forallb frag (gp_defs p) = true -> frag (gp_main p) = true ->
+  compile_value nolib p = Some (M, rt) ->
+  invoke F M (entry_index M) [] g m = ONormal s st ->
+  exists v, run_prog p [] = Some v /\ sval rt (rev st) v.
+Proof.
+  intros p M rt F g m s st Hd Hmn Hc Hi.
+  unfold compile_value in Hc.
+  destruct (cdefs nolib (heap_base 0) [] (gp_defs p) (mk_cst [] [] [])) as [[[Gs cd] c1]|] eqn:E1; [| discriminate].
+  destruct (cexp nolib (heap_base 0) Gs [] (gp_main p) c1) as [[[t cm] c2]|] eqn:E2; [| discriminate].
+  injection Hc as <- <-.
+  destruct (cdefs_ok _ _ _ _ _ _ _ Hd (Forall_nil _) (Forall_nil _) E1) as [Sc1 [B1 [G1 W1]]].
+  destruct (frag_ok _ _ _ _ _ _ _ _ Hmn Sc1 (Forall_nil _) E2) as [St [G2 W2]].
+  set (f := mk_func [] (flat t) (c_locals c2) (cd ++ cm)) in *.
+  set (M := mk_wmodule _ _ _ _ _ _) in *.
+  assert (Ef : nth_error (wm_funcs M) (entry_index M) = Some f).
+  { unfold entry_index. subst M. cbn [wm_funcs pl_funcs nolib app].
+    change (alloc :: c_insts c2 ++ [f]) with ((alloc :: c_insts c2) ++ [f]).
+    replace (pred (length ((alloc :: c_insts c2) ++ [f]))) with (length (alloc :: c_insts c2))
+      by (rewrite length_app; cbn; lia).
+    apply nth_error_last. }
+  unfold invoke in Hi. cbn [step] in Hi. rewrite Ef in Hi. cbn in Hi.
+  destruct F as [|F]; [discriminate |]. rewrite exec_S in Hi.
+  set (s0 := mk_state (map default_val (c_locals c2)) g m) in *.
+  assert (Hm0 : map typeof (s_locals s0) = c_locals c2) by apply typeof_defaults.
+  assert (W : wp M (exec F M) (cd ++ cm) s0 []
+                 (fun s' st' => exists v ws, run_prog p [] = Some v /\ st' = rev ws /\ sval t ws v)).
+  { apply wp_app. eapply wp_mono; [| apply (W1 M (exec F M) [] s0 [] (c_locals c2))];
+      [| eapply grows_trans; [exact G2 | exists []; rewrite app_nil_r; reflexivity] | exact Hm0
+       | constructor].
+    intros s1 st1 [-> [Hm1 [_ [_ [G' [Ed He]]]]]].
+    eapply wp_mono; [| apply (W2 M (exec F M) G' [] s1 [] (c_locals c2))];
+      [| exists []; rewrite app_nil_r; reflexivity | exact Hm1 | exact He | constructor
+       | exact B1 | constructor].
+    intros s2 st2 [_ [_ [_ [_ [v [ws [Ev [-> Sv]]]]]]]]. exists v, ws.
+    split; [unfold run_prog; rewrite Ed; exact Ev |]. split; [apply app_nil_r | exact Sv]. }
+  unfold wp in W.
+  destruct (seq (step M (exec F M)) (cd ++ cm) s0 []) as [s1 st1 | [|k] s1 st1 | s1 st1 | |] eqn:Es;
+    cbn in Hi; try discriminate; try contradiction.
+  destruct W as [v [ws [Er [-> Sv]]]].
+  destruct (Nat.eqb_spec (length (rev ws)) (length (flat t))) as [L | L]; [| discriminate].
+  injection Hi as _ <-. exists v. split; [exact Er |]. rewrite app_nil_r, rev_involutive. exact Sv.
+Qed.
