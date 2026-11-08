@@ -1595,6 +1595,15 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
   - For `sime_f_all`: `prim_simF` needs `lib_okF` of the library; proved
     for `WasmLibFoot.foot_lib` (`foot_lib_ok`, `foot_lib_okF`), not yet
     for `proved_lib`/`mixed_lib` (the row primitives below).
+  - Handoff (F2 stopped at cba11ec, whole tree builds, all closed). Next,
+    in order: (1) once `wasm-prims` adds the extra conclusion below, prove
+    `inst_okF` for `mergev`/`sortrows`/`sortpairs` in `WasmLibFoot.v`
+    (`rY` of each copied row: inline fields by `outs_above`, string
+    fields from the argument row's `rY` via `same_below`) and
+    `lib_okF GirWasm.alloc proved_lib` (then `mixed_lib` is moot: it is
+    not `lib_ok`); (2) `sime_f_all` (F1's next holder) uses `prim_simF`
+    for `XPrim p es` (`prim_okA p`) and `concat_sime_f` for concatenation
+    (it needs `chain_ok` operands, as `sim_all_ok3` builds them).
   - REQUEST to the primitives side (`wasm-prims`): the four row primitives
     are out of `foot_lib` because their call theorems
     (`WasmMergeV.mergev_inst`'s run, `WasmSortCall.sortv_run`,
