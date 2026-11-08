@@ -487,8 +487,9 @@ class Resolver {
 
 /**
  * Where [use "path"] points: "std/..." is the outcome-lang checkout's std/
- * (the nearest one above [dir], or beside a directory above it, as
- * friendzi-ol sits beside outcome-lang); other paths are relative to [dir].
+ * ([root], OL_STD, the nearest one above [dir], or beside a directory above it,
+ * as friendzi-ol sits beside outcome-lang), else the std/ the extension was
+ * built with; other paths are relative to [dir].
  */
 export function modulePath(file: string, dir: string, root?: string): string | undefined {
   if (!file.startsWith("std/")) {
@@ -496,10 +497,16 @@ export function modulePath(file: string, dir: string, root?: string): string | u
     return existsSync(p) ? p : undefined;
   }
   if (root && existsSync(path.join(root, file))) return path.join(root, file);
+  // OL_STD, as the compiler reads it
+  const env = process.env.OL_STD;
+  if (env && existsSync(path.join(env, file.slice(4)))) return path.join(env, file.slice(4));
   for (let d = dir; ; d = path.dirname(d)) {
     for (const c of [path.join(d, file), path.join(d, "outcome-lang", file)]) if (existsSync(c)) return c;
-    if (path.dirname(d) === d) return undefined;
+    if (path.dirname(d) === d) break;
   }
+  // the std/ the extension was built with (dist/std, beside the server)
+  const bundled = path.join(__dirname, "std", file.slice(4));
+  return existsSync(bundled) ? bundled : undefined;
 }
 
 /** The modules [decls] use, parsed (each file once). */

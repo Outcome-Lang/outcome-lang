@@ -1,5 +1,6 @@
 // Bundles the extension client, the language server and the tests.
 import * as esbuild from "esbuild";
+import { cpSync, mkdirSync } from "fs";
 
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
@@ -29,3 +30,8 @@ for (const b of builds) {
     await ctx.dispose();
   }
 }
+
+// The standard modules the extension was built with (std/*.ol), for a program
+// with no outcome-lang checkout above it: [use "std/..."] then still resolves.
+mkdirSync("dist/std", { recursive: true });
+cpSync("../../std", "dist/std", { recursive: true, filter: (f) => !f.includes("node_modules") });
