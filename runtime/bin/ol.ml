@@ -632,7 +632,10 @@ let () =
                 Oc_core.pf_pure pr.Oc_core.pbody
                 && (match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false))
               p.Elab.props;
-          state_keys = p.Elab.state_keys }
+          state_keys = p.Elab.state_keys;
+          stored = p.Elab.stored;
+          stored_props = List.filter (fun (r, _) -> List.mem_assoc r p.Elab.stored) p.Elab.contracts;
+          stored_keys = p.Elab.stored_keys }
       in
       let oc = open_out_bin out in
       output_string oc (Olart.encode_app app);
