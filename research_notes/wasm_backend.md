@@ -1523,6 +1523,55 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
   `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`, `outs_below/above/sub`.
 - Next: `fsY_below` (laid out below `a`: every type), `fsY_fsafe` and
   `fsY_write` (yfree types), `join` lemmas, then the construct cases.
+- F2 (primitives and library, branch `wasm-footB`):
+  - `theories/GirWasmLibFoot.v` (closed): the library obligation beside
+    `inst_ok` (no `GirWasm.v` change): `inst_okF alloc L p ats rt f` = a
+    call with `fsYs a b` arguments (`b <= hp`) has, on a normal return, an
+    `fsY a b` result at the new top (`call_specF`); `lib_okF`. Generic:
+    `inst_okF_scalar` (any instance with a `YU`/`YB`/`YI` result),
+    `fsY_str_fresh` (a string at or above `b`), `call_specF_same` (the
+    arguments' own words, state untouched), `call_specF_fuel`,
+    `inst_ok_funcs`/`inst_okF_funcs`. NOTE: `fsYs`/`fsYs_rflats` are
+    defined here AND in F1's draft `GirWasmFootCons.v` (same definition):
+    whichever merges second must drop its copy and import the other (or
+    move them to `GirWasmFoot.v`).
+  - `theories/WasmLibFoot.v` (closed): `concat_instF`, `show_instF` (fresh
+    strings at or above the old top), `arr_id_instF`, scalar instances;
+    `foot_lib` = `proved_lib` without `PMergeRows`, `PMinusRows`,
+    `PSortRows`, `PSortPairs`; `foot_lib_ok`, `foot_lib_okF`.
+  - `theories/GirWasmPrimFoot.v` (closed): `psimF` (the companion of
+    `psim`; post: `forall hp' v res, arena s' hp' -> st' = rev res ++ st ->
+    prim_sem p vs = Some v -> rflat .. -> fsY ..`, no `grown`, so it
+    composes), `psimF_scalar` (from `psim`), `psimF_trap`,
+    `lib_call_psimF` (from `lib_okF`), `rY_ty`/`rY_flds_ty` (`rY` at
+    `ty_gty t` is `rmem_ty` with `rtyO`), `row_enc_psimF`, `row_dec_psimF`.
+  - Written, not yet in `_CoqProject` (needs F1's `GirWasmFootMem.load_at_wpF`):
+    `theories/GirWasmTabFoot.v`: `set_all_okF`, `coerce_refF`,
+    `view_pushF`, `view_psimF` (a carried table's view: header exempt,
+    rows `rY`), `get_psimF`, `cprim0_reads_psimF`, `cprim_psimF` (every
+    `prim_okA` primitive). Checked against F1's draft `GirWasmFootMem.v`.
+  - Next: `prim_simF` (`XPrim`, from F1's `cexps_simF` and `cprim_psimF`),
+    concatenation (`concat_code_ok` must expose its result words
+    `[V32 hp; V32 n]`: a fresh string at the old top).
+  - REQUEST to the primitives side (`wasm-prims`): the four row primitives
+    are out of `foot_lib` because their call theorems
+    (`WasmMergeV.mergev_inst`'s run, `WasmSortCall.sortv_run`,
+    `WasmPairs` via `sortv_run`) conclude only `rflat (mem m') hp' (YV
+    (YT ts)) [V32 p; V32 cnt] (GL l')`, which does not say where a result
+    row's string field points (`fsY` needs its bytes outside `[a, b)`).
+    Extra conclusion needed, on the normal return with result `[V32 p;
+    V32 cnt]` (rows of size `sz`, `l'` the result rows), input memory `m`,
+    old top `hp`:
+    (1) `hp <= Z.to_N p` (mergev already has `p = hp`);
+    (2) every result row is a byte copy of an argument row: `forall j x,
+    nth_error l' j = Some x -> exists src, (src is the address of an
+    element of an argument holding x: an array element `pa + i * sz` with
+    `nth_error a i = Some x`, or a list cell's payload) /\ forall i, i <
+    sz -> m' (Z.to_N p + j * sz + i) = m (src + i)`.
+    From (1), (2), `same_below hp m m'` and the arguments' `rY`, F2 gets
+    the result's `fsY` (inline fields above `b`; a string field's pointer
+    and length are the argument row's, whose bytes `rY` puts outside
+    `[a, b)` and which lie below `hp`, unchanged).
 
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
