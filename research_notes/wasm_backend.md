@@ -1938,6 +1938,15 @@ argument types):
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
 | `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
+| `PUn OParseInt` (server piece, corpus) | `YS` | no | no | no (bench only: `parse_int_fn`; traps past [0, 2^62 - 1] before the sign) |
+| `PUn OCharLen` (server piece, corpus) | `YS` | no | no | no (bench only: `char_len_fn`) |
+| `PUn ORev` (server piece, corpus) | `YL te` | no | no | no (bench only: `rev_fn te`, new cells, elements copied) |
+| `PBin OPrefix` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `prefix_fn`) |
+| `PBin OByte` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `byte_fn`) |
+| `PBin OSlice` (server piece, corpus) | `YS; YT [YI; YI]` | no | no | no (bench only: `slice_fn`, a view of the argument's bytes) |
+| `PBin OFind` (server piece, corpus) | `YS; YT [YS; YI]` | no | no | no (bench only: `find_fn`) |
+| `PBin ORepeat` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `repeat_fn`; traps past 2^31 bytes) |
+| `PBin OSplit` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `split_fn`, pieces are views of the argument's bytes) |
 | `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
 
 Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):

@@ -470,9 +470,10 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
              (* the smallest refused subexpression (binders typed from what
                 they bind, locals numbered 0: typing only) *)
              let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
-             let ty rs e = match C.cexp0 blib db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty_in pl rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty = ty_in blib in
              let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
-             let rec probe rs (e : C.ge) : unit =
+             let rec probe ?(ty = ty) rs (e : C.ge) : unit =
                let kids : ((C.gty * int) list * C.ge) list =
                  match e with
                  | C.XLet0 (a, b) -> (rs, a) :: (match ty rs a with Some t -> [ ((t, 0) :: rs, b) ] | None -> [])
@@ -504,7 +505,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                  | C.XCons (a, b) -> [ (rs, a); (rs, b) ]
                  | _ -> [] in
                match List.find_opt (fun (rs', k) -> ty rs' k = None) kids with
-               | Some (rs', k) -> probe rs' k
+               | Some (rs', k) -> probe ~ty rs' k
                | None ->
                    Printf.eprintf "diag carried:   smallest refused: %s
 " (ge_str 4 e);
@@ -518,7 +519,20 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                | Some (t, _) -> Printf.eprintf "diag carried:   g%d : %s
 " g (gty_str t)
                | None -> Printf.eprintf "diag carried:   g%d : (none)
-" g) (List.rev (globs [] d)))
+" g) (List.rev (globs [] d));
+             (* past it: with the missing primitives typed by prim_rt the
+                definition may type, and the later ones can be diagnosed
+                too; if it still does not, what the compiler itself
+                refuses in it *)
+             (match C.cdefs lib db gs [ d ] c with
+              | Some ((gs', _), c') ->
+                  Printf.eprintf "diag carried:   (only missing primitives: it types with them typed by prim_rt; continuing)
+%!";
+                  go gs' (i + 1) c' r
+              | None ->
+                  Printf.eprintf "diag carried:   refused even with every primitive typed by prim_rt (a construct the compiler refuses):
+%!";
+                  probe ~ty:(ty_in lib) [] d))
   in
   go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
 
