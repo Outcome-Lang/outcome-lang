@@ -32,6 +32,7 @@ let rows st r = List.filter_map (fun (n, vs) -> if n = r then Some vs else None)
 (* OL_GEN_KIND=w: the events whose Wasm step trapped (a bail, the tick
    falls back), by kind *)
 let wasm_traps : (string, int) Hashtbl.t = Hashtbl.create 8
+let wasm_trap_at : (string * string, unit) Hashtbl.t = Hashtbl.create 8
 let () =
   at_exit (fun () ->
     if Hashtbl.length wasm_traps > 0 then
@@ -303,8 +304,25 @@ let () =
     let t0 = Unix.gettimeofday () in
     let traps0 = !Girwasm.traps in
     let r = run_tick kind inputs in
-    if !Girwasm.traps > traps0 then
+    if !Girwasm.traps > traps0 then begin
       Hashtbl.replace wasm_traps kind (1 + Option.value ~default:0 (Hashtbl.find_opt wasm_traps kind));
+      (* where it trapped (the backtrace's first frame), once per kind and place *)
+      let msg = Wasmrt.last_error () in
+      let frame =
+        let n = String.length msg in
+        let rec find i = if i + 1 >= n then None else if msg.[i] = '0' && msg.[i + 1] = 'x' then Some i else find (i + 1) in
+        match find 0 with
+        | Some i ->
+            let j = ref (i + 2) in
+            while !j < n && (match msg.[!j] with '0' .. '9' | 'a' .. 'f' -> true | _ -> false) do incr j done;
+            String.sub msg i (!j - i)
+        | None -> "?" in
+      if not (Hashtbl.mem wasm_trap_at (kind, frame)) then begin
+        Hashtbl.replace wasm_trap_at (kind, frame) ();
+        if Sys.getenv_opt "FZ_TRAPS" = Some "1" then Printf.printf "wasm trap in %s at %s (inputs: %d facts)
+%!" kind frame (List.length inputs)
+      end
+    end;
     let t0' = Unix.gettimeofday () in
     gc_add kind g0 (Gc.quick_stat ());
     verify kind inputs r;

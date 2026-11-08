@@ -370,7 +370,13 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
           Error "the Wasm compiler refuses this program's carried-state code"
       | Some m -> (
           match C.encode0 (variants m) with
-          | Some bytes -> Ok (string_of_chars bytes, ins, sts, rows)
+          | Some bytes ->
+              let b = string_of_chars bytes in
+              (* OL_WASM_SAVE=FILE: the carried module's bytes, for wasm-tools *)
+              (match Sys.getenv_opt "OL_WASM_SAVE" with
+               | Some f -> let oc = open_out_bin f in output_string oc b; close_out oc
+               | None -> ());
+              Ok (b, ins, sts, rows)
           | None -> Error "the encoder refuses the module"))
   | _ -> Error "a relation without declared columns"
 
