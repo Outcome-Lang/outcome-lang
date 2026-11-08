@@ -477,7 +477,7 @@ Section MergeG.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -541,7 +541,7 @@ Section MergeG.
     replace (Z.to_N sz) with szN by (unfold sz; lia); reflexivity.
 
   Lemma iterg : forall mk x ar y br pre pa pb kt r F,
-    MINV mk (x :: ar) (y :: br) pre pa pb -> (N.to_nat (Z.to_N out) < F)%nat ->
+    MINV mk (x :: ar) (y :: br) pre pa pb -> (N.to_nat (Z.to_N out) + 1 < F)%nat ->
     exists mk' ar' br' pre' pa' pb' kt' r',
       seq (step M (exec F M)) (mvg sz cmpi minus)
         (mk_state (mgl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
@@ -802,7 +802,7 @@ Section SortG.
   Let sz := Z.of_N szN.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -822,7 +822,7 @@ Section SortG.
   Lemma cmp_adj : forall F mk X pre x y rest L,
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: y :: rest) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: y :: rest)) * sz <= Z.of_N T ->
-    (N.to_nat T < F)%nat ->
+    (N.to_nat T + 1 < F)%nat ->
     nth_error L 0 = Some (V32 (X + Z.of_nat (List.length pre) * sz)) ->
     nth_error L 2 = Some (V32 (X + Z.of_nat (S (List.length pre)) * sz)) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     exists z, step M (exec F M) cmpi (mk_state L gs mk) [] =
@@ -882,7 +882,7 @@ Section SortG.
       assert (Wq1 : wrap I32 (q - sz) = q - sz) by (apply wrap_small; unfold sz in *; lia).
       assert (Wq2 : wrap I32 (q + sz) = q + sz) by (apply wrap_small; unfold sz in *; lia).
       assert (Nq : (q =? eX) = false) by (apply Z.eqb_neq; unfold sz in *; lia).
-      destruct (cmp_adj F mk X pre x y rr (SL (q - sz) p q n X d q eb kt r tot Y eX sg c u) He Sb Pg HX Ht ltac:(lia)
+      destruct (cmp_adj F mk X pre x y rr (SL (q - sz) p q n X d q eb kt r tot Y eX sg c u) He Sb Pg HX Ht ltac:(cbn [List.length] in HF; lia)
                   ltac:(cbn; f_equal; f_equal; unfold q; lia) eq_refl ltac:(eexists; reflexivity)) as [z E].
       unfold SL in E |- *. cbn [upd] in E.
       cbn [step]. unfold scan. gs6. unfold with_locals; cbn [s_locals s_globals s_mem]. rewrite E. gs6.
@@ -931,7 +931,7 @@ Section SortG.
       assert (Wq1 : wrap I32 (q - sz) = q - sz) by (apply wrap_small; unfold sz in *; lia).
       assert (Wq2 : wrap I32 (q + sz) = q + sz) by (apply wrap_small; unfold sz in *; lia).
       assert (Nq : (q =? eX) = false) by (apply Z.eqb_neq; unfold sz in *; lia).
-      destruct (cmp_adj F mk X pre x y rr (SL (q - sz) p q n X d ea q kt r tot Y eX sg c u) He Sb Pg HX Ht ltac:(lia)
+      destruct (cmp_adj F mk X pre x y rr (SL (q - sz) p q n X d ea q kt r tot Y eX sg c u) He Sb Pg HX Ht ltac:(cbn [List.length] in HF; lia)
                   ltac:(cbn; f_equal; f_equal; unfold q; lia) eq_refl ltac:(eexists; reflexivity)) as [z E].
       unfold SL in E |- *. cbn [upd] in E.
       cbn [step]. unfold scan. gs6. unfold with_locals; cbn [s_locals s_globals s_mem]. rewrite E. gs6.
