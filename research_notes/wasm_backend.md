@@ -3284,6 +3284,56 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   can become the same range over the requests with `R1`'s per-row code in
   place of `gpt`'s row (bfuse/bsub over the `foldr` copy first), and the
   checks of (ii) are already per request.
+- **Sixth holder (2026-11-08; stopped early on the coordinator's
+  wrap-up): `theories/GirFuseView.v`, proved, closed, NOT wired.**
+  - *Why not the plan's (iii)-(iv) as written.* Rewriting `R1` into a scan
+    of the requests and `R2`'s existence test into "this request's values
+    are empty" makes *both* readers run the group's code (the per-todo
+    strings, the dominant cost) for every GET "/" request, and (iv) can
+    then only remove `items`' one run: the values `V` are built twice
+    where today they are built once, a regression for todo-get-1000. A
+    win needs (a) `R2`'s test as a *light* emptiness test (the group's
+    code with each emission replaced by "found", no values built; its
+    refinement argument comes from `R1`'s full run in the same
+    expression, which shows `items`' code returns), and (b) `R1`'s page
+    built straight from the emissions (no `V`, no per-row strings). (b)
+    has an order problem: the group's code scans the todos with
+    `XRange`, which runs the indices *descending* and conses, so `V` is
+    ascending; the page appends `V` ascending. Appending at emission time
+    needs the inner scan run ascending: the `prep` class of the second
+    holder's handoff (a body that only puts its emissions in front of the
+    accumulator gives `E_lo ++ ... ++ E_hi-1 ++ init`), with the value
+    order check (`vstep`'s `PCmp`) kept on the todo id against the
+    previous one (a pair state, or the page's own last id).
+  - *What is built (the foundation for that).* A program-level step that
+    moves a view read by exactly one definition into that reader:
+    `inl ni p q` makes definition `q` `XGLet d_p (gren (vsig c c') d_q)`
+    (`c = ni + p` the view's global, `c' = ni + q` the `XGLet`'s) and
+    definition `p` `XPrim PArr [XNil]` (not `XConst (GA [])`: `compile`
+    refuses `GA` constants). Checks: `p < q`, `d_p`, `d_q` without
+    `XGLet` and reading only earlier globals (`gok`), no other definition
+    nor the main reads `c` (`rdc`). Lemmas: `geval_exc` (two global
+    environments differing only at `c`), `geval_gren` (renaming globals),
+    `gren_id`, `run_defs_app`/`_ext`/`_exc`; `inl_ok` (refinement of the
+    program, for `length inputs = ni`); `vpick_go` (untrusted: the first
+    definition shaped `PArr(PMergeRows(PToList g; PSortRows _))` with a
+    single reader and not read by the main); `view_prog`, `fuse_view ni
+    = view_prog ni o fuse_all`, `fuse_view_ok`, `fuse_view_step_ok`
+    (`ni = length ins + length tabs`): Print Assumptions closed.
+    After it, (iii)-(iv) are an expression-level rewrite of `XGLet d_p
+    body` (the `refines` framework of `fz`/`gz`), dropping `d_p` once
+    `body'` no longer reads global `c'` and its success implies `d_p`'s.
+  - *Not done:* wiring (`girwasm.ml`: `C.fuse_view (List.length
+    k.C.gk_rels + List.length k.C.gk_states) p` for the step programs
+    only, `Extract.v` to export `GirFuseView.fuse_view`; check with
+    `OL_WASM_FUSE_DUMP=1` that app picks (7, 9), i.e. ni = 8), so no
+    agreement run or A/B was made for it; it is expected to change no
+    timing by itself. (iv), rewrite 7, the dedup-tolerant `vstep`: not
+    started. todo-get-1000 stays at 79.5 µs (fifth holder's figure).
+  - *Tree:* wasm-backend's 63cf334 (carried-state agent) lists
+    `theories/GirWasmCarriedFoot.v` in `_CoqProject` without committing
+    it, so `build.sh` stops at once on wasm-backend and here; with that
+    line filtered out the whole tree builds (this commit included).
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped

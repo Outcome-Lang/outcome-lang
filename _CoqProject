@@ -117,6 +117,7 @@ theories/GirInPlace.v
 theories/GirFrame.v
 theories/GirFuse.v
 theories/GirFuseGroup.v
+theories/GirFuseView.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v
