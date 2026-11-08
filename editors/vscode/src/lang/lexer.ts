@@ -70,6 +70,23 @@ const isIdentStart = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= 
 const isDigit = (c: string) => c >= "0" && c <= "9";
 const isIdent = (c: string) => isIdentStart(c) || isDigit(c);
 
+/**
+ * [part changes-tab(p: int) {]: the declaration so far starts with part and a
+ * name, so this brace opens the part's template (back to the end of the
+ * previous declaration).
+ */
+function partHeader(tokens: Token[]): boolean {
+  let k = tokens.length;
+  while (k > 0) {
+    const t = tokens[k - 1];
+    if ((t.kind === "sym" && (t.text === "." || t.text === "}")) || t.kind === "template") break;
+    k--;
+  }
+  const a = tokens[k];
+  const b = tokens[k + 1];
+  return !!a && !!b && a.kind === "ident" && a.text === "part" && b.kind === "ident";
+}
+
 export interface LexResult {
   tokens: Token[];
   comments: Comment[];
@@ -158,9 +175,9 @@ export function tokenize(src: string): LexResult {
         i++;
         tokens.push({ kind: "string", text: out, start, end: i });
       }
-    } else if (c === "{" && tokens.length > 0 && tokens[tokens.length - 1].kind === "ident" && tokens[tokens.length - 1].text === "page") {
-      // page { ... }: everything up to the matching brace, braces inside
-      // double-quoted strings aside. The token is the text inside the braces.
+    } else if (c === "{" && ((tokens.length > 0 && tokens[tokens.length - 1].kind === "ident" && tokens[tokens.length - 1].text === "page") || partHeader(tokens))) {
+      // page { ... } and part name(...) { ... }: everything up to the matching brace,
+      // braces inside double-quoted strings aside. The token is the text inside the braces.
       const open = i;
       i++;
       const start = i;

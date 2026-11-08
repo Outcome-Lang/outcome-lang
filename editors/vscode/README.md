@@ -33,6 +33,24 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   `{for ...}` / `{/for}`, `{if ...}` / `{/if}`, `#kind[key]` and `attr={...}`. The template is
   read into the same rules the compiler makes from it, so its errors, hover, go to definition,
   references and rename work inside it too. The outline lists the page's named elements.
+  `{with ...}` / `{/with}` draws at most once and keeps the key from above.
+- **Parts** (`part changes-tab(p: int) { ... }`, drawn by `<changes-tab p={p}/>`): a part may be
+  declared in any file the program uses. Each use is written out into the page's rules as the
+  compiler does it, with the compiler's errors (no such part, a part using itself, missing or
+  unknown parameters, contents or `#name` on the tag, two parts with one name); an error inside a
+  part from another file is shown at its tag. Go to definition from a tag (and from its
+  attributes, to the parameters) into the part's file, hover with the part's signature,
+  references across the program's files, completion of part names after `<` and of the
+  parameters inside a tag, signature help in a tag, parts in the outline.
+- **Columns by name** (`automation(id: a, prio: p, ..)`): put in column order before checking,
+  with the compiler's errors (unknown column with the closest name, a column given twice,
+  missing columns, `..` in a head, misplaced arguments). A named column hovers and goes to its
+  declaration like any column; completion inside an atom offers `col:` for each column and `..`.
+- **Programs of several files**: the compiler merges the files a program uses, so the checker
+  knows in each file what the program's other files declare (relations, functions, types, and
+  where a relation is kept or keyed). A module opened on its own is checked as part of the
+  program that uses it (a `.ol` file in its directory or the two above it with a `use` naming
+  it). Go to definition of a relation, column or function declared in another file opens it.
 - **Partitions** (`partition R, S by col.`, one or more): the compiler's partition check runs while you type,
   including the "this rule reads more than one partition" error with its reason.
 - **Module instances** (`use "std/ratelimit.ol" as signin with attempt = tries, limit = 5.`):
