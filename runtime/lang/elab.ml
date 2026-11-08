@@ -1471,6 +1471,8 @@ let rec show_tm name (t : C.tm) : string =
   | C.TBin (o, a, b) -> show_tm_p name a ^ " " ^ binop_str o ^ " " ^ show_tm_p name b
   | C.TIf (x, a, b) ->
       "if " ^ show_tm name x ^ " then " ^ show_tm name a ^ " else " ^ show_tm name b
+  | C.TPr (a, b) -> "(" ^ show_tm name a ^ ", " ^ show_tm name b ^ ")"
+  | C.TE (_, e, a) -> Coreshow.te_show (show_tm name) e a
 
 and show_tm_p name t =
   match t with C.TA _ | C.TC _ | C.TUn _ -> show_tm name t | _ -> "(" ^ show_tm name t ^ ")"
@@ -1512,6 +1514,8 @@ let rec tm_atoms (t : C.tm) : C.atom list =
   | C.TUn (_, a) -> tm_atoms a
   | C.TBin (_, a, b) -> tm_atoms a @ tm_atoms b
   | C.TIf (x, a, b) -> tm_atoms x @ tm_atoms a @ tm_atoms b
+  | C.TPr (a, b) -> tm_atoms a @ tm_atoms b
+  | C.TE (_, _, a) -> tm_atoms a
 
 let lit_atoms = function C.LTrue t | C.LFalse t -> tm_atoms t
 
@@ -1559,7 +1563,18 @@ let inference_note () =
    completely, so it can most likely really happen. *)
 let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (rules : (C.rule * pos) list)
     (lits : C.lit list) : string list =
-  let opaque e = C.tr (fun x -> Some (C.TA (C.AV x))) e = None in
+  (* what the checker does not see into: an expression it keeps only as an
+     opaque term (equal to the same expression of equal values, and computed
+     once its values are known), or cannot translate at all *)
+  let rec has_te (t : C.tm) =
+    match t with
+    | C.TE _ -> true
+    | C.TA _ | C.TC _ -> false
+    | C.TUn (_, a) -> has_te a
+    | C.TBin (_, a, b) | C.TPr (a, b) -> has_te a || has_te b
+    | C.TIf (x, a, b) -> has_te x || has_te a || has_te b
+  in
+  let opaque e = match C.tr (fun x -> Some (C.TA (C.AV x))) e with None -> true | Some t -> has_te t in
   (* an opaque head column matters only if the case is about it *)
   let mentioned i = List.exists (fun l -> List.mem (C.AH i) (lit_atoms l)) lits in
   let per ((r : C.rule), (rp : pos)) =
@@ -1586,6 +1601,8 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
     | C.TBin (_, a, b) -> nl a || nl b
     | C.TUn (_, a) -> nl a
     | C.TIf (x, a, b) -> nl x || nl a || nl b
+    | C.TPr (a, b) -> nl a || nl b
+    | C.TE (_, _, a) -> nl a
     | _ -> false
   in
   let nonlinear = List.exists (function C.LTrue t | C.LFalse t -> nl t) lits in

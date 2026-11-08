@@ -115,7 +115,7 @@ Definition with_ex (V0 : valuation) (d : db) (Qs : list query) : valuation :=
     end.
 
 Lemma simple_same : forall V0 d Qs t, simple t = true -> tsem (with_ex V0 d Qs) t = tsem V0 t.
-Proof. intros V0 d Qs [[]| | | |] H; simpl in *; try discriminate; reflexivity. Qed.
+Proof. intros V0 d Qs [[]| | | | | |] H; simpl in *; try discriminate; reflexivity. Qed.
 
 Lemma args_ok_same : forall V0 d Qs args vs,
   forallb (fun a => match a with Some t => simple t | None => true end) args = true ->
@@ -138,7 +138,7 @@ Proof. intros V0 d Qs k q Hq H. simpl. rewrite Hq, H. reflexivity. Qed.
 Lemma eq_def : forall V a b, simple a = true -> simple b = true ->
   exists bb, tsem V (TBin OEq a b) = Some (VBool bb).
 Proof.
-  intros V [[]| | | |] [[]| | | |] Ha Hb; simpl in *; try discriminate; eexists; reflexivity.
+  intros V [[]| | | | | |] [[]| | | | | |] Ha Hb; simpl in *; try discriminate; eexists; reflexivity.
 Qed.
 
 (** A disjunction of literals, as a formula. *)
@@ -797,11 +797,14 @@ Fixpoint ae_free (t : tm) : bool :=
   | TUn _ a => ae_free a
   | TBin _ a b => ae_free a && ae_free b
   | TIf c a b => ae_free c && ae_free a && ae_free b
+  | TPr a b => ae_free a && ae_free b
+  | TE _ _ a => ae_free a
   end.
 
 Lemma ae_free_same : forall V0 d Qs t, ae_free t = true -> tsem (with_ex V0 d Qs) t = tsem V0 t.
 Proof.
-  intros V0 d Qs t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb];
+  intros V0 d Qs t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb
+                                   | pa IHpa pb IHpb | px pe pa IHpa];
     intros H; simpl in *.
   - destruct a; try discriminate; reflexivity.
   - reflexivity.
@@ -809,28 +812,57 @@ Proof.
   - apply andb_true_iff in H as [Ha Hb]. rewrite IHa, IHb by assumption. reflexivity.
   - apply andb_true_iff in H as [H Hb]. apply andb_true_iff in H as [Hc Ha].
     rewrite IHc, IHa, IHb by assumption. reflexivity.
+  - apply andb_true_iff in H as [Ha Hb]. rewrite IHpa, IHpb by assumption. reflexivity.
+  - rewrite IHpa by exact H. reflexivity.
 Qed.
 
-Lemma tr_ae_free : forall e m t, (forall x u, m x = Some u -> ae_free u = true) ->
-  tr m e = Some t -> ae_free t = true.
+(* an opaque term holds only the terms [m] gives *)
+Lemma opaque_ae_free : forall bl e m t, (forall x u, m x = Some u -> ae_free u = true) ->
+  opaque bl m e = Some t -> ae_free t = true.
+Proof.
+  intros bl e m t Hm Ho. unfold opaque in Ho. cbv zeta in Ho.
+  set (ys := nodup string_dec (tx_fv [] e)) in *. clearbody ys.
+  destruct (existsb (String.eqb tx_var) ys); [discriminate |].
+  destruct (tx_terms bl m ys) as [ts|] eqn:Hts; [| discriminate].
+  injection Ho as <-. cbn [ae_free].
+  revert ts Hts. induction ys as [|y ys IH]; intros ts Hts; simpl in Hts.
+  - injection Hts as <-. reflexivity.
+  - destruct (m y) as [u|] eqn:Hu; [| discriminate].
+    destruct (tx_terms bl m ys) as [ts'|] eqn:Hts'; [| discriminate].
+    destruct (tm_total u || existsb (String.eqb y) bl); [| discriminate]. injection Hts as <-.
+    cbn [tx_tuple ae_free]. rewrite (Hm y u Hu). simpl. apply (IH ts' eq_refl).
+Qed.
+
+Lemma trs_ae_free : forall e bl m t, (forall x u, m x = Some u -> ae_free u = true) ->
+  trs bl m e = Some t -> ae_free t = true.
 Proof.
   induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
                  | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
                  | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
-    intros m t Hm Ht; simpl in Ht; try discriminate.
+    intros bl m t Hm Ht; simpl in Ht; try (eapply opaque_ae_free; [exact Hm | exact Ht]).
   - eapply Hm; eauto.
   - inversion Ht; reflexivity.
-  - destruct (tr m a) eqn:E; try discriminate. inversion Ht; subst. simpl. eauto.
-  - destruct (tr m a) eqn:E1; try discriminate. destruct (tr m b) eqn:E2; try discriminate.
+  - destruct (trs bl m a) eqn:E; try (eapply opaque_ae_free; [exact Hm | exact Ht]).
+    inversion Ht; subst. simpl. eauto.
+  - destruct (trs bl m a) eqn:E1; destruct (trs bl m b) eqn:E2; try (eapply opaque_ae_free; [exact Hm | exact Ht]).
     inversion Ht; subst. simpl. erewrite IHa, IHb; eauto.
-  - destruct (tr m c) eqn:E1; try discriminate. destruct (tr m a) eqn:E2; try discriminate.
-    destruct (tr m b) eqn:E3; try discriminate. inversion Ht; subst. simpl.
-    erewrite IHc, IHa, IHb; eauto.
-  - destruct (tr m a) as [ta|] eqn:E; try discriminate.
-    eapply IHb; [| exact Ht]. intros y u Hy. cbv beta in Hy. destruct (String.eqb y x).
+  - destruct (trs bl m a) eqn:E1; destruct (trs bl m b) eqn:E2; try (eapply opaque_ae_free; [exact Hm | exact Ht]).
+    inversion Ht; subst. simpl. erewrite IHa, IHb; eauto.
+  - destruct (trs bl m c) eqn:E1; destruct (trs bl m a) eqn:E2; destruct (trs bl m b) eqn:E3;
+      try (eapply opaque_ae_free; [exact Hm | exact Ht]).
+    inversion Ht; subst. simpl. erewrite IHc, IHa, IHb; eauto.
+  - destruct (trs bl m a) as [ta|] eqn:E; [| eapply opaque_ae_free; [exact Hm | exact Ht]].
+    destruct (trs (x :: bl) (fun y => if String.eqb y x then Some ta else m y) b) as [tb|] eqn:Eb;
+      [| eapply opaque_ae_free; [exact Hm | exact Ht]].
+    inversion Ht; subst.
+    eapply IHb; [| exact Eb]. intros y u Hy. cbv beta in Hy. destruct (String.eqb y x).
     + injection Hy as <-. eapply IHa; eauto.
     + eauto.
 Qed.
+
+Lemma tr_ae_free : forall e m t, (forall x u, m x = Some u -> ae_free u = true) ->
+  tr m e = Some t -> ae_free t = true.
+Proof. intros e m t Hm Ht. eapply (trs_ae_free e []); [exact Hm | exact Ht]. Qed.
 
 Lemma lookup_in : forall {A} (l : list (string * A)) x v, lookup l x = Some v -> In (x, v) l.
 Proof.
