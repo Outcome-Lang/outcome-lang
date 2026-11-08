@@ -24,7 +24,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag.
+From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -425,6 +425,58 @@ Proof.
   cbn [mkval]. rewrite (wrap_small I64) by (rewrite modulus64; apply ld8_range). exact H.
 Qed.
 
+Lemma wrap_add32 : forall x y, wrap I32 (wrap I32 x + wrap I32 y) = wrap I32 (x + y).
+Proof. intros. unfold wrap. rewrite <- Z.add_mod by (unfold modulus; cbn; lia). reflexivity. Qed.
+
+Lemma rec_addr : forall m lim t v p off a, (p < 2 ^ 32)%N -> (lim < 2 ^ 32)%N -> rmem m lim t (p + off) v ->
+  a = wrap I32 (Z.of_N p + Z.of_N off) -> 0 <= a < 2 ^ 32 /\ rmem m lim t (Z.to_N a) v.
+Proof.
+  intros m lim t v p off a Hp H32 H ->. split; [unfold wrap, modulus; cbn [width]; apply Z.mod_pos_bound; lia |].
+  destruct (N.lt_ge_cases (p + off) (2 ^ 32)) as [L | L].
+  - rewrite (wrap_small I32) by (rewrite modulus32; lia). rewrite <- N2Z.inj_add, N2Z.id. exact H.
+  - eapply rmem_anywhere; [exact H | lia].
+Qed.
+
+(** A value stored inline at (local [kp]) + [off], pushed as its flat
+    value. *)
+Lemma load_at_wp : forall M run kp off t s st p v lim (Q : state -> list val -> Prop),
+  nth_error (s_locals s) kp = Some (V32 (Z.of_N p)) -> (p < 2 ^ 32)%N -> rmem (mem_bytes (s_mem s)) lim t (p + off) v ->
+  (lim <= mem_size (s_mem s))%N -> (lim < 2 ^ 32)%N ->
+  (forall ws, rflat (mem_bytes (s_mem s)) lim t ws v -> Q s (rev ws ++ st)) ->
+  wp M run (load_at kp off t) s st Q.
+Proof.
+  intros M run kp off t s st p v lim Q Hkp Hp H Hm H32 HQ.
+  assert (Ep : 0 <= Z.of_N p < 2 ^ 32) by lia.
+  destruct t; destruct v; cbn [rmem] in H; try contradiction; unfold load_at; unfold inb, ldN in H.
+  { apply wp_nil. apply (HQ []). exact I. }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id.
+    apply (HQ [_]). exact (proj2 H). }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load64; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id.
+    apply (HQ [_]). destruct H as [Hr [_ E]]. split; [exact Hr | first [exact E | symmetry; exact E]]. }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |].
+    apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id, N.add_assoc.
+    apply (HQ [_; _]). destruct H as [_ [Hs E]]. split; [apply ld4_range |]. split; [first [exact E | symmetry; exact E] | exact Hs]. }
+  all: try (apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |];
+            apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]; apply wp_nil; rewrite N2Z.id, N.add_assoc;
+            apply (HQ [_; _]); destruct H as [_ A]; split; [apply ld4_range |]; split; [apply ld4_range | exact A]; fail).
+  all: try (apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]; apply wp_nil; rewrite N2Z.id;
+            apply (HQ [_]); destruct H as [_ A]; split; [apply ld4_range | exact A]; fail).
+  (* records: the address, wrapped *)
+  all: apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+       apply wp_cons; cbn [step exec_basic mkval]; apply wp_cons; cbn [step exec_basic as_t eval_bin mkval];
+       apply wp_nil; rewrite ?wrap32_wrap, ?wrap_add32, ?wrap32_wrap.
+  all: first [ destruct (rec_addr _ _ (YT _) (GT _) _ _ _ Hp H32 H eq_refl) as [Ha Hr]
+              | destruct (rec_addr _ _ (YRaw _) (GL _) _ _ _ Hp H32 H eq_refl) as [Ha Hr] ];
+       apply (HQ [_]); cbn [rflat]; split; [exact Ha | exact Hr].
+Qed.
+
 (** ** Branches join *)
 
 Lemma arr_join : forall x y z m lim p c l, join x y = Some z ->
@@ -763,6 +815,58 @@ Proof.
   split; [apply mbound_app; [eapply mbound_mono; [| exact BG]; lia | constructor; [cbn; lia | constructor]] | constructor].
 Qed.
 
+(** ** Sum blocks *)
+
+(** [mk_sum tag t]: the payload of type [t] on the stack, boxed in a new
+    block {tag, payload} at the arena's old top. *)
+Lemma mk_sum_ok : forall tag t c mk c', mk_sum tag t c = (mk, c') -> 0 <= tag < 2 ^ 32 ->
+  ext c c' /\
+  forall M F s st hp cE ws v, ext c' cE -> nth_error (wm_funcs M) 0 = Some alloc ->
+    map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+    rflat (mem_bytes (s_mem s)) hp t ws v ->
+    wp M (exec F M) mk s (rev ws ++ st) (fun s' st' => map typeof (s_locals s') = c_locals cE /\
+      exists hp', grown (length (c_locals c)) hp s hp' s' /\ exists p, st' = V32 (Z.of_N p) :: st /\ (p < 2 ^ 32)%N /\
+        (p + payload + msize t <= hp')%N /\ ld (mem_bytes (s_mem s')) p 4 = tag /\
+        rmem (mem_bytes (s_mem s')) hp' t (p + payload) v).
+Proof.
+  intros tag t c mk c' H Htag. unfold mk_sum, fresh, fresh_vt in H. cbn [fst snd c_locals c_data c_insts] in H.
+  injection H as <- <-.
+  set (c1 := mk_cst (c_locals c ++ flat t) (c_data c) (c_insts c)).
+  assert (X1 : ext c c1) by apply ext_fresh.
+  assert (X2 : ext c1 (mk_cst (c_locals c1 ++ [I32]) (c_data c1) (c_insts c1))) by apply ext_fresh.
+  split; [exact (ext_trans _ _ _ X1 X2) |].
+  intros M F s st hp cE ws v He Hf Ht0 A Hr.
+  destruct (fresh_at (s_locals s) c (flat t) cE Ht0 (ext_trans _ _ _ X2 He)) as [Lk Tk].
+  apply wp_app.
+  apply (wp_bind M (exec F M) (nflat t) (length (c_locals c)) ws s st);
+    [exact (rflat_length _ _ _ _ _ Hr) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Hr) |].
+  intros ls1 T1 O1 S1.
+  destruct (fresh_vt_at ls1 c1 I32 cE ltac:(rewrite T1; exact Ht0) He) as [w [Ew Tw]].
+  assert (Hk1 : (length (c_locals c1) < length ls1)%nat) by (apply nth_error_Some; congruence).
+  assert (Lc1 : length (c_locals c1) = (length (c_locals c) + nflat t)%nat)
+    by (unfold c1, nflat; cbn [c_locals]; rewrite length_app; reflexivity).
+  apply wp_app. eapply alloc_into_wp; [exact Hf | exact A | exact Ew | exact Tw |].
+  intros s2 Hl2 A2 T2 Sb2.
+  eapply blk_ok with (z := tag) (ws := ws) (v := v) (hp := hp).
+  - rewrite Hl2. apply nth_error_lset1_same. exact Hk1.
+  - cbn [step exec_basic mkval]. rewrite (wrap_small I32 tag) by (rewrite modulus32; lia). reflexivity.
+  - exact Htag.
+  - rewrite Hl2. rewrite (lslice_frame (length (c_locals c1)) ls1); [exact S1 | apply frame_lset; [unfold c1 in *; cbn [c_locals] in *; lia | exact Hk1] | unfold c1, nflat in *; cbn [c_locals] in *; rewrite ?length_app in *; lia].
+  - eapply rflat_mono; [split; [exact Sb2 | lia] | exact Hr].
+  - exact A2.
+  - intros m' Hp' Hs' Hld Hrm. cbn [s_locals s_globals s_mem with_locals with_mem] in *.
+    pose proof A as [g0 [Eg [Hle [H8 [H32 Hpg]]]]].
+    split.
+    + rewrite Hl2, (typeof_lset ls1 _ _ w Ew) by (rewrite Tw; reflexivity). rewrite T1. exact Ht0.
+    + exists (hp + (payload + msize t))%N. split.
+      * split; [| split; [| split]].
+        -- intros i Hi. cbn [s_locals with_mem]. rewrite Hl2, nth_error_lset1_other by (exact Hk1 || (unfold c1 in *; cbn [c_locals] in *; rewrite ?length_app in *; lia)). apply O1. lia.
+        -- cbn [s_globals with_mem with_locals]. rewrite T2. reflexivity.
+        -- eapply arena_pages; [exact A2 | exact Hp'].
+        -- split; [intros x Hx; rewrite Hs' by exact Hx; apply Sb2, Hx | lia].
+      * exists hp. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [exact Hld | exact Hrm].
+Qed.
+
 (** ** The constructs proved so far *)
 
 Fixpoint ok (e : ge) : bool :=
@@ -771,6 +875,7 @@ Fixpoint ok (e : ge) : bool :=
   | XConst g => match g with GU | GB _ | GI _ => true | _ => false end
   | XLet a b => ok a && ok b
   | XIf a b c => ok a && ok b && ok c
+  | XInl a | XInr a => ok a
   | XPrim (PBin o) es => fop o && forallb ok es
   | XPrim (PUn ONot) es => forallb ok es
   | _ => false
@@ -907,6 +1012,34 @@ Proof.
       apply (Hk tb ta s2 _ vb); [rewrite jc_comm; exact J | cbn [geval]; rewrite Evc; exact Evb |].
       split; [exact Ht2 |]. exists hp2. split; [exact (grown_mono _ _ _ _ _ _ L12 Gr2) |].
       exists vb, wsb. auto.
+  - (* XInl *)
+    cbn [cexp] in Hc. destruct (cexp L db Gs Rs e cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+    destruct (mk_sum 0 ta c1) as [mk c2] eqn:Em. injection Hc as <- <- <-.
+    destruct (IHe db Gs Rs cc ta ca c1 Hok E1) as [X1 W1].
+    destruct (mk_sum_ok 0 ta c1 mk c2 Em ltac:(lia)) as [X2 W2].
+    split; [eapply ext_trans; eauto |]. intros M F G rho s st hp cE He Hi.
+    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE (ext_trans _ _ _ X2 He) Hi)].
+    intros s1 st1 [Ht1 [hp1 [Gr1 [va [wsa [Eva [-> Ra]]]]]]].
+    eapply wp_mono; [| apply (W2 M F s1 st hp1 cE wsa va He (mod_ok_alloc _ _ _ (minv_mod _ _ _ _ _ _ _ _ _ _ _ Hi)) Ht1
+                                 (proj1 (proj2 (proj2 Gr1))) Ra)].
+    intros s2 st2 [Ht2 [hp2 [Gr2 [p [-> [Hp [Hb [Htg Hrm]]]]]]]].
+    split; [exact Ht2 |]. exists hp2. split; [eapply grown_trans; [apply ext_length, X1 | exact Gr1 | exact Gr2] |].
+    exists (GInl va), [V32 (Z.of_N p)]. split; [cbn [geval]; rewrite Eva; reflexivity |]. split; [reflexivity |].
+    cbn [rflat]. rewrite N2Z.id. split; [lia |]. split; [unfold inb, payload in *; lia |]. split; [exact Htg | exact Hrm].
+  - (* XInr *)
+    cbn [cexp] in Hc. destruct (cexp L db Gs Rs e cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+    destruct (mk_sum 1 ta c1) as [mk c2] eqn:Em. injection Hc as <- <- <-.
+    destruct (IHe db Gs Rs cc ta ca c1 Hok E1) as [X1 W1].
+    destruct (mk_sum_ok 1 ta c1 mk c2 Em ltac:(lia)) as [X2 W2].
+    split; [eapply ext_trans; eauto |]. intros M F G rho s st hp cE He Hi.
+    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE (ext_trans _ _ _ X2 He) Hi)].
+    intros s1 st1 [Ht1 [hp1 [Gr1 [va [wsa [Eva [-> Ra]]]]]]].
+    eapply wp_mono; [| apply (W2 M F s1 st hp1 cE wsa va He (mod_ok_alloc _ _ _ (minv_mod _ _ _ _ _ _ _ _ _ _ _ Hi)) Ht1
+                                 (proj1 (proj2 (proj2 Gr1))) Ra)].
+    intros s2 st2 [Ht2 [hp2 [Gr2 [p [-> [Hp [Hb [Htg Hrm]]]]]]]].
+    split; [exact Ht2 |]. exists hp2. split; [eapply grown_trans; [apply ext_length, X1 | exact Gr1 | exact Gr2] |].
+    exists (GInr va), [V32 (Z.of_N p)]. split; [cbn [geval]; rewrite Eva; reflexivity |]. split; [reflexivity |].
+    cbn [rflat]. rewrite N2Z.id. split; [lia |]. split; [unfold inb, payload in *; lia |]. split; [exact Htg | exact Hrm].
   - (* XPrim *)
     match goal with H : Forall _ _ |- _ => rename H into IHes end.
     assert (Hpk : (p = PUn ONot \/ exists o, p = PBin o /\ fop o = true) /\ forallb ok es = true).
@@ -1048,3 +1181,8 @@ Proof.
   injection Hi as <- <-. exists v, hp'. cbn [s_globals s_mem].
   split; [exact Er |]. split; [exact A' |]. split; [exact Le |]. rewrite app_nil_r, rev_involutive. exact Rv.
 Qed.
+
+Print Assumptions sim_ok.
+Print Assumptions compile_value_sound.
+Print Assumptions load_at_wp.
+Print Assumptions mk_sum_ok.

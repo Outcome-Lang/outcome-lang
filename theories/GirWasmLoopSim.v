@@ -458,13 +458,13 @@ Proof.
       apply wp_lget with (w := V32 p); [exact Hk |]; apply wp_load32; [exact Hp | lia |];
       apply wp_lget with (w := V32 p); [exact Hk |]; apply wp_load32; [exact Hp | lia |];
       match goal with |- wp _ _ _ _ (?y :: ?x :: _) _ => apply (HQ [x; y]) end;
-      split; [apply ld4_range |]; rewrite N.add_assoc; exact H
+      split; [apply ld4_range |]; split; [apply ld4_range |]; rewrite N.add_assoc; exact H
   | forall ws, rflat _ _ (YV _) _ _ -> _ =>
       destruct Hr as [Hb H];
       apply wp_lget with (w := V32 p); [exact Hk |]; apply wp_load32; [exact Hp | lia |];
       apply wp_lget with (w := V32 p); [exact Hk |]; apply wp_load32; [exact Hp | lia |];
       match goal with |- wp _ _ _ _ (?y :: ?x :: _) _ => apply (HQ [x; y]) end;
-      split; [apply ld4_range |]; rewrite N.add_assoc; exact H
+      split; [apply ld4_range |]; split; [apply ld4_range |]; rewrite N.add_assoc; exact H
   | forall ws, rflat _ _ (YT _) _ _ -> _ =>
       apply wp_lget with (w := V32 p); [exact Hk |];
       apply wp_cons; cbn [step exec_basic mkval]; apply wp_cons; cbn [step exec_basic as_t eval_bin mkval];
@@ -503,19 +503,6 @@ Proof.
     exact IH.
 Qed.
 
-(** An array's count fits in an i32. It follows from the bytes the
-    elements take when they take any; for elements of size 0 (units, empty
-    records) [arr] says nothing, so it is a hypothesis of the array loops
-    (see the notes: a bound on the count in [arr] closes it). *)
-Definition count_ok (te : gty) : Prop :=
-  forall m lim p c l, (lim < 2 ^ 32)%N -> arr (rmem m lim te) (msize te) lim p c l -> c < 2 ^ 32.
-
-Lemma count_ok_pos : forall te, (0 < msize te)%N -> count_ok te.
-Proof.
-  intros te Hs m lim p c l Hlim [Ec [Hin _]]. unfold inb in Hin. subst c.
-  assert (N.of_nat (length l) <= msize te * N.of_nat (length l))%N by nia. lia.
-Qed.
-
 (** [kc := kp + kn * sz] on i32 locals, an element's address. *)
 Lemma wp_elem_addr : forall M run kp kn kc p k sz w rest s st P,
   lv s kp (V32 p) -> lv s kn (V32 k) -> lv s kc w -> typeof w = I32 -> 0 <= p + k * sz < 2 ^ 32 ->
@@ -541,7 +528,7 @@ Lemma foldv_gen_sim : forall L db Gs Rs el ei eb c c1 c2 c7 c8 te ti ta tb cl ci
   forallb (wbelow (length (c_locals c2))) ci = true ->
   ext c2 c7 -> c_locals c7 = c_locals c2 ++ [I32; I32; I32] ++ flat te ++ flat ta ->
   sim L db Gs ((te, ke) :: (ta, ka) :: Rs) eb c7 tb cb c8 ->
-  sub ti ta = true -> sub tb ta = true -> count_ok te ->
+  sub ti ta = true -> sub tb ta = true ->
   sim L db Gs Rs (XFoldR el ei eb) c ta
     (cl ++ [ILocalSet kn; ILocalSet kp] ++ ci ++ set_vars ka (nflat ta) ++
      [IBlock None [ILoop None (
@@ -553,7 +540,7 @@ Lemma foldv_gen_sim : forall L db Gs Rs el ei eb c c1 c2 c7 c8 te ti ta tb cl ci
      get_vars ka (nflat ta)) c8.
 Proof.
   intros L db Gs Rs el ei eb c c1 c2 c7 c8 te ti ta tb cl ci cb kp kn kc ke ka Ekp Ekn Ekc Eke Eka
-    Sl Si Wci X27 L7 Sb Su1 Su2 Hcnt.
+    Sl Si Wci X27 L7 Sb Su1 Su2.
   pose proof (proj1 Sl) as X1. pose proof (proj1 Si) as X2. pose proof (proj1 Sb) as X8.
   split; [eapply ext_trans; [exact X1 | eapply ext_trans; [exact X2 | eapply ext_trans; [exact X27 | exact X8]]] |].
   intros M F G rho s st hp cE He Hi.
@@ -578,7 +565,7 @@ Proof.
   apply wp_app. apply (sim_run0 _ _ _ _ _ _ _ _ _ M F G rho s st hp cE _ Sl He1 Hi).
   intros s1 hp1 vl wsl T1 Gr1 El R1.
   destruct wsl as [|[p|?] [|[cnt|?] [|]]]; destruct vl; cbn [rflat] in R1; try contradiction.
-  rename l into xs. destruct R1 as [Hp [Ecnt [Hin Hel]]]. subst cnt. cbn [rev app].
+  rename l into xs. destruct R1 as [Hp [Hc32 [[Ecnt _] [Hin Hel]]]]. subst cnt. cbn [rev app].
   destruct (Ty kn ltac:(lia) _ T1) as [w1 [Ew1 Tw1]].
   apply (wp_lset' M _ kn _ s1 _ _ (V32 (Z.of_nat (length xs))) w1 Ew1 ltac:(rewrite Tw1; reflexivity)).
   set (s1a := setl s1 kn (V32 (Z.of_nat (length xs)))).
@@ -603,7 +590,7 @@ Proof.
   assert (Kp2 : lv s2 kp (V32 p)) by (eapply above_lv; [exact Ab2 | lia | exact Kp1]).
   assert (Gr2' : grown n0 hp s hp2 s2) by (apply (grown_trans n0 (length (c_locals c1)) _ _ _ _ _ _ ltac:(lia) Gr1b Gr2)).
   assert (Rxs2 : rflat (mem_bytes (s_mem s2)) hp2 (YV te) [V32 p; V32 (Z.of_nat (length xs))] (GL xs)).
-  { eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr2))) |]. cbn [rflat]. split; [exact Hp |]. split; [reflexivity |]. auto. }
+  { eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr2))) |]. cbn [rflat]. split; [exact Hp |]. split; [exact Hc32 |]. split; [split; [reflexivity | lia] |]. auto. }
   apply wp_app. rewrite Eka'.
   apply (wp_store_acc M _ c7 cE _ ta [] wsi vi s2 st hp2 _ T2 He7 Lka R2).
   rewrite <- Eka'. intros ls3 T3 O3 G3. cbv beta.
@@ -614,9 +601,7 @@ Proof.
                       ILocalGet kn; IConst I32 1; IBin I32 BSub; ILocalSet kn] ++ body_rest ++ [IBr 0])
       by (unfold body_rest; cbn; rewrite <- !app_assoc; reflexivity) end.
   change (IBlock None [ILoop None ?b0]) with (loop b0).
-  assert (Hn : Z.of_nat (length xs) < 2 ^ 32).
-  { destruct (grown_arena _ _ _ _ _ Gr2') as [g' [_ [_ [_ [H32 _]]]]].
-    destruct Rxs2 as [_ Ha]. apply (Hcnt _ hp2 _ _ _ H32 Ha). }
+  assert (Hn : Z.of_nat (length xs) < 2 ^ 32) by lia.
   apply (wp_down_loop M kn (length xs) body_rest
            (fun j s' => exists acc hp', foldr_go G rho eb vi (skipn (length xs - j) xs) = Some acc /\
               map typeof (s_locals s') = c_locals cE /\ grown n0 hp s hp' s' /\
@@ -629,7 +614,7 @@ Proof.
     set (k := (length xs - S j)%nat).
     destruct (nth_error xs k) as [x|] eqn:Hx; [| apply nth_error_None in Hx; unfold k in Hx; lia].
     destruct (grown_arena _ _ _ _ _ Grs) as [g' [_ [Hle [_ [H32 _]]]]].
-    pose proof Rxs as Rxs0. destruct Rxs0 as [_ [_ [Hin' Hel']]]. unfold inb in Hin'.
+    pose proof Rxs as Rxs0. destruct Rxs0 as [_ [_ [_ [Hin' Hel']]]]. unfold inb in Hin'.
     assert (Hkx : (N.of_nat k * msize te <= msize te * N.of_nat (length xs))%N).
     { rewrite N.mul_comm. apply N.mul_le_mono_l. unfold k. lia. }
     set (s'' := setl s' kn (V32 (Z.of_nat k))).

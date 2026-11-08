@@ -42,3 +42,13 @@ let read_rels (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value
       Some (Bytes.unsafe_to_string s)
     end in
   C.decode_rels_n (getter i) getw gets schemas hdr
+
+(* [write_rels_after i schemas facts base room]: as [write_rels], but
+   [room len] runs between encoding and writing (the host's [alloc] past
+   the image, which grows the memory first), and the write happens only
+   when it says true *)
+let write_rels_after (i : Wasmrt.inst) (schemas : C.ty list list) (facts : C.value list list list) (base : int)
+    (room : int -> bool) : int option =
+  match C.encode_rels_n schemas facts base with
+  | Some s when room (String.length s) && Wasmrt.write i base s -> Some (String.length s)
+  | _ -> None

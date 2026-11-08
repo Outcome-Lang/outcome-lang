@@ -525,8 +525,8 @@ Proof.
   pose proof (lib_prefix_funcs L M 0 f_strcmp Hpre Hl) as Hstr.
   pose proof (lib_prefix_alloc L M Hpre) as H0.
   destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
-  destruct (rflat_YV' _ _ _ _ _ A1) as [pa [ca [a [-> [-> [Pa [Ca [Ia Ea]]]]]]]].
-  destruct (rflat_YV' _ _ _ _ _ A2) as [pb [cb [b [-> [-> [Pb [Cb [Ib Eb]]]]]]]].
+  destruct (rflat_YV' _ _ _ _ _ A1) as [pa [ca [a [-> [-> [Pa [[Ca _] [Ia Ea]]]]]]]].
+  destruct (rflat_YV' _ _ _ _ _ A2) as [pb [cb [b [-> [-> [Pb [[Cb _] [Ib Eb]]]]]]]].
   assert (Hps : prim_sem (mv_prim minus n) [GL a; GL b] = Some (GL (gm minus a b))) by (destruct minus; reflexivity).
   rewrite Hps.
   destruct s as [locs g m].
@@ -635,7 +635,7 @@ Proof.
         split; [unfold hp'; lia |].
         split; [exact S2 |].
         cbn [rflat]. split; [lia |]. split; [assert (Mg0 : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); nia |].
-        split; [reflexivity |]. split; [unfold inb, hp'; assert (Mg : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); unfold sz in Mg; lia |].
+        split; [split; [reflexivity | assert (Mg0 : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); nia] |]. split; [unfold inb, hp'; assert (Mg : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia); unfold sz in Mg; lia |].
         apply (crow_final (mem_bytes m) hp ts (mem_bytes mk2) hp' _ (Z.to_N (Z.of_N hp)) Hts); [| exact S2 | unfold hp'; lia |].
         * exact R2.
         * rewrite N2Z.id. assert (Mg : Z.of_nat (List.length (gm minus a b)) * sz <= tot) by (rewrite <- HL; apply Z.mul_le_mono_nonneg_r; lia). unfold hp'. unfold sz in Mg. lia. }

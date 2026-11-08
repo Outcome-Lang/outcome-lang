@@ -113,7 +113,7 @@ Qed.
 
 Print Assumptions range_sim_nomap.
 
-Ltac foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc :=
+Ltac foldv_general L db Gs Rs te c1 IHi IHb Sl Hc :=
   cbv beta iota zeta in Hc;
   let ti := fresh "ti" in let ci := fresh "ci" in let c2 := fresh "c2" in let E2 := fresh "E2" in
   match type of Hc with context [cexp L db Gs Rs ?ei c1] =>
@@ -143,22 +143,21 @@ Ltac foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc :=
     split; exists []; cbn; rewrite app_nil_r; reflexivity
   | cbn; rewrite <- !app_assoc; reflexivity
   | exact (IHb _ _ _ _ _ _ Eb)
-  | exact S1 | exact S2 | exact Hcnt ].
+  | exact S1 | exact S2 ].
 
-(** [XFoldR] over an input array, not a map. [count_ok te] holds for
-    elements of nonzero size ([count_ok_pos]). *)
+(** [XFoldR] over an input array, not a map. *)
 Theorem foldv_sim_nomap : forall L db el ei eb,
   sim_all L db el -> sim_all L db ei -> sim_all L db eb -> ~ map_shape ei eb ->
-  forall Gs Rs c t code c' te cl c1, cexp L db Gs Rs el c = Some (YV te, cl, c1) -> count_ok te ->
+  forall Gs Rs c t code c' te cl c1, cexp L db Gs Rs el c = Some (YV te, cl, c1) ->
   cexp L db Gs Rs (XFoldR el ei eb) c = Some (t, code, c') -> sim L db Gs Rs (XFoldR el ei eb) c t code c'.
 Proof.
-  intros L db el ei eb IHl IHi IHb Hnm Gs Rs c t code c' te cl c1 El Hcnt Hc.
+  intros L db el ei eb IHl IHi IHb Hnm Gs Rs c t code c' te cl c1 El Hc.
   cbn [cexp] in Hc. rewrite El in Hc. cbv beta iota zeta in Hc.
   pose proof (IHl _ _ _ _ _ _ El) as Sl.
-  destruct ei; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc; fail).
-  destruct eb; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc; fail).
-  match type of Hc with context [XCons _ ?tl] => destruct tl; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc; fail) end.
-  match type of Hc with context [XVar ?n] => destruct n as [|[|n]]; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hcnt Hc; fail) end.
+  destruct ei; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hc; fail).
+  destruct eb; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hc; fail).
+  match type of Hc with context [XCons _ ?tl] => destruct tl; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hc; fail) end.
+  match type of Hc with context [XVar ?n] => destruct n as [|[|n]]; try (foldv_general L db Gs Rs te c1 IHi IHb Sl Hc; fail) end.
   exfalso. apply Hnm. eexists. split; reflexivity.
 Qed.
 

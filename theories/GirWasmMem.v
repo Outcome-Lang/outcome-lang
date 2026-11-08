@@ -572,3 +572,9 @@ Proof.
   - destruct H as [gs [Hr Hf]]. exists gs. split; [exact Hr | eapply flds_ty_anywhere; [exact Hf | lia]].
 Qed.
 
+
+Print Assumptions alloc_into_wp.
+Print Assumptions store_at_wp.
+Print Assumptions rmem_bytes.
+Print Assumptions rmem_reloc.
+Print Assumptions blk_ok.
