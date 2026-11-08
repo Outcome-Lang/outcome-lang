@@ -22741,11 +22741,11 @@ let rules_vix s =
 (** val rules_ixo : rule list -> rel list **)
 
 let rules_ixo s =
+  let cix = rules_cix s in
   List.filter (fun r ->
     negb
       (existsb (fun rc ->
-        (fun (a : string) b -> a == b || String.equal a b) (fst rc) r)
-        (rules_cix s)))
+        (fun (a : string) b -> a == b || String.equal a b) (fst rc) r) cix))
     (rules_ix_rels s)
 
 (** val splan_of : rule list -> splan **)
