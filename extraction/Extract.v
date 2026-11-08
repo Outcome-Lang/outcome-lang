@@ -314,6 +314,7 @@ Extract Constant encode_rels_n =>
          let start = !pos in
          let a = base + start in
          let n = List.length rows in
+         if rs = 0 && n > 1 then raise No;
          sp := a + n * rs;
          List.iteri (fun r vs -> cols (start + r * rs) cs vs) rows;
          pos := start + up 8 (!sp - a);
@@ -351,6 +352,7 @@ Extract Constant decode_rels_n =>
      let rows ts p c =
        if not (List.for_all flat ts) then raise No;
        let (cs, rs) = layout ts in
+       if rs = 0 && c > 1 then raise No;
        let rec cols a = function [] -> [] | (t, o) :: cs -> let v = field t (a + o) in v :: cols a cs in
        let rec go r acc = if r = c then List.rev acc else go (r + 1) (cols (p + r * rs) cs :: acc) in
        go 0 [] in

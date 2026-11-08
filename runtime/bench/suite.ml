@@ -101,6 +101,27 @@ let run name file state inputs =
          each later tick runs on the state as it is, with a new request id
          (so todo-post adds a new item every tick, as a server would). *)
       let n = ref 0 in
+      if wasm_kind then
+        (* The Wasm module's tables are the state itself (in its memory), so
+           every timed tick loads the benchmark's state again (clear + load)
+           and checks its response: OL_WASM_PROF's step time is the module
+           alone. *)
+        fun () ->
+          n := !n + 1;
+          let r = vint (2_000_000_000 + !n) in
+          let ins = List.map (fun (rl, vs) -> (rl, List.map (fun v -> if v = rid then r else v) vs)) inputs in
+          match C.genc_load k state with
+          | None -> failwith "Wasm load bailed"
+          | Some tabs -> (
+              match C.genc_tick k tabs ins with
+              | None -> failwith "Wasm step bailed"
+              | Some (_, o) ->
+                  (match List.assoc_opt name expected, body_of o with
+                   | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
+                   | None, _ -> ()
+                   | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
+                  Some o)
+      else
       fun () ->
         n := !n + 1;
         let r = vint (2_000_000_000 + !n) in

@@ -471,19 +471,6 @@ let release fd =
    ([GirServer.gst_tick_spec] holds whatever the caller says of [own]).
    TRUSTED (research_notes/codegen.md): [owns] is true only while no
    in-place tick has been given the state's tables. *)
-(* OL_GEN_KIND=w, the Wasm backend's full tick (opt-in, OL_GEN set): the
-   program, fuel and generator output [gen fuel p] whose tick program a
-   compiled module is registered for (runtime/bin/genwasm.ml, Girwasm). A
-   tick of a state with no carried code then runs [gen_run] (through the
-   module, via [GirGen.ir_exec]) and, when it does not bail, commits its new
-   state with [gst_set]: [GirProof.gen_run_spec] makes [gen_run]'s result
-   [tick]'s (the server's states are sorted), and [gst_set] builds the step
-   between any two states ([Carried.cst_set_spec]). A bail runs [gst_tick]
-   as usual. TRUSTED: only that [g] is [gen] of this program at this fuel
-   (set once, by Genwasm, from [Oc_core.gen]). A step for the server piece to
-   replace with a proved carried kind. *)
-let wasm_full : (prog * int * gcode) option ref = ref None
-
 module Cur : sig
   type t
   type step
@@ -519,15 +506,7 @@ end = struct
   let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
   let gen_ticks = ref 0
   let gen_reloads = ref 0
-  let full_tick t inputs =
-    match !wasm_full, t.g.gs_mode with
-    | Some (q, f, g), None when q == cst_prog t.g.gs_c && f = cst_fuel t.g.gs_c -> (
-        match gen_run g (cst_db t.g.gs_c) inputs with
-        | Some (s', out) -> incr gen_ticks; let gs = gst_set t.g s' in Some (Some ({ gs; old = t; nw = wrap gs.gp_new }, out))
-        | None -> None)
-    | _ -> None
   let tick t inputs =
-    match full_tick t inputs with Some r -> r | None ->
     let own = t.owns in
     (match t.g.gs_mode with
      | Some (_, KH) -> if not own then incr gen_reloads; t.owns <- false
@@ -584,8 +563,11 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    OL_GEN set, the carried-state code a linked module was printed from
    ([GirGen.genh_checked], in place; [GirSkip.genm], skipping strata whose
    relations did not change; [GirGen.genc]), the first of OL_GEN_KIND's
-   letters (h, m, c; default hmc) that one was printed for ('w', the Wasm
-   backend, is no carried code: its full ticks go through [wasm_full]). Which code runs
+   letters (h, m, c, w; default hmc) that one was printed for. 'w' is
+   [genh_checked]'s code ([KH], in place) as the Wasm backend compiled it
+   (runtime/wasmrt/girwasm.ml registers its load, step and dump with
+   Gir_hook, as a printed module does), so [GirServer.gst_tick_spec] and the
+   [owns] rule are the same as for 'h'. Which code runs
    only decides speed: every tick is [tick] ([GirServer.gst_tick_spec]). *)
 let gen_choice : (prog * int * gkind option) option ref = ref None
 
@@ -606,8 +588,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
-            (* 'w': the Wasm backend's full ticks ([wasm_full]), no
-               carried code: skipped here, the next letter decides *)
+            | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | _ -> None
           in
           List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)
@@ -1111,6 +1092,47 @@ let gen_check st inputs (r : (Cur.step * db) option) =
     | None, None -> ()
     | _ ->
         Printf.printf "OL_GEN=check: a tick through generated code differs from ist_tick\n%!";
+        (* which facts differ: the first differing relation of the next
+           state, then of the outputs, with the rows only one side has *)
+        let diff what (a : db) (b : db) =
+          let rels = List.sort_uniq compare (List.map fst a @ List.map fst b) in
+          match List.find_opt (fun r -> let g d = List.sort compare (List.filter (fun (q, _) -> q = r) d) in g a <> g b) rels with
+          | None -> ()
+          | Some r ->
+              let only x y = List.filter (fun f -> fst f = r && not (List.mem f y)) x in
+              (* strings in full up to 2000 bytes (show_fact cuts them at 40) *)
+              let sv = function
+                | VStr s -> Printf.sprintf "%S" (if String.length s > 2000 then String.sub s 0 2000 ^ "..." else s)
+                | v -> Zint.show_value v in
+              let show = List.iter (fun (q, vs) -> Printf.printf "    %s(%s)\n" q (String.concat ", " (List.map sv vs))) in
+              Printf.printf "  %s: first differing relation %s\n   only through generated code:\n" what r;
+              show (only a b);
+              Printf.printf "   only in ist_tick:\n";
+              show (only b a);
+              (* one fact each side: where their strings first differ *)
+              (match (only a b, only b a) with
+               | [ (_, va) ], [ (_, vb) ] when List.length va = List.length vb ->
+                   List.iteri (fun k (x, y) ->
+                     match (x, y) with
+                     | VStr s, VStr t when s <> t ->
+                         let n = min (String.length s) (String.length t) in
+                         let i = ref 0 in
+                         while !i < n && s.[!i] = t.[!i] do incr i done;
+                         let tail u = String.sub u !i (min 200 (String.length u - !i)) in
+                         Printf.printf "   column %d: lengths %d and %d, first difference at byte %d:\n    gen: %S\n    ist: %S\n"
+                           k (String.length s) (String.length t) !i (tail s) (tail t)
+                     | _ -> ()) (List.combine va vb)
+               | _ -> ())
+        in
+        Printf.printf "  inputs: %s\n" (String.concat "; " (List.map Zint.show_fact inputs));
+        (match (r, reference) with
+         | Some (sp, o1), Some ((((i', _), _), o2)) ->
+             diff "next state" (Cur.db (Cur.next sp)) i'.ist_db;
+             diff "outputs" o1 o2
+         | Some _, None -> Printf.printf "  the generated tick has a result, ist_tick has none\n"
+         | None, Some _ -> Printf.printf "  ist_tick has a result, the generated tick has none\n"
+         | None, None -> ());
+        Printf.printf "%!";
         exit 3
   end;
   r
@@ -2212,7 +2234,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
          (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KC -> "carried tables")
          (if gen_checking then ", each checked against ist_tick" else "")
-   | None -> if Gir_hook.enabled && !wasm_full = None then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
+   | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
   (* A request read whole from its connection (hconns): answered here, or as
      a tick, whose reply goes out once it is committed. *)

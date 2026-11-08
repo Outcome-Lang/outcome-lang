@@ -575,6 +575,167 @@ are no-ops at run time.
   - Pattern variables named `tt` or `Gt` clash with constructors.
   - The `do '` notation is `Local` to each file.
 
+### Proof B: status
+Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
+loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
+- `theories/GirWasmTerm.v` (closed under the global context):
+  - `frag_straight`, `cdefs_straight`: the fragment's code (any `Gs`, `Rs`)
+    is `forallb straight` (no loop, no call; `cprim nolib` gives `IUnreachable`
+    or one inline instruction on the fragment's operators, at any argument
+    types).
+  - `compile_value_entry`: how `invoke (S F)` runs the entry of
+    `compile_value nolib p` (a `call_out` of the body `cd ++ cm` from default
+    locals).
+  - `compile_value_frag_fuel`: with any nonzero fuel the entry `ends`
+    (returns normally or traps; never out of fuel, a branch or a return).
+  - `compile_value_frag_correct`: with `run_prog p [] = Some v` and fuel
+    `F <> 0`, `invoke` is `OTrap` or `ONormal s st` with `sval rt (rev st) v`.
+- `theories/GirWasmLoop.v` (closed; independent of `post` and of the memory
+  representation), for `loop body := IBlock None [ILoop None body]`:
+  - `wpx oof M run code s st P B`: `wp` that also reads branches out of a
+    sequence (`B n s' st'` for `OBranch n`), `OReturn` is False, `OTrap`
+    True, `OOutOfFuel` is `oof` (True: partial, as `wp`; False: total).
+    `wp_wpx`/`wpx_wp`, `wpx_app`, `wpx_cons`, `wpx_mono`, `wpx_br`,
+    `wpx_brif`, `wpx_trap`, `wpx_wp_app` (a `wp` prefix, then `wpx`),
+    `wpx_straight`/`wp_straight_total` (straight code never runs out).
+  - Iteration readings: `lnormal Q` (the body falls off the end: with an
+    empty stack, `Q`), `lb I Q` (`br 0`: `I`; `br 1`: `Q`; deeper: False).
+    `br 0` drops the operand stack, so everything a loop carries is in
+    locals: the invariant is on states.
+  - `wp_loop`: if from every state with `I`, at every fuel, the body
+    (empty stack) satisfies `wpx True ... (lnormal Q) (lb I Q)`, then
+    `wp M (exec F M) (loop body :: rest) s st P` from `I s`, given
+    `Q s' -> wp ... rest s' st P` (the loop keeps the stack `st`).
+    `wp_loop_only`: postcondition `st' = st /\ Q s'`.
+  - `wpx_loop_total`: with a measure `mu` that each `br 0` decreases (`lbm`)
+    and a body that does not run out of fuel from `K` on (`wpx False` for
+    `F' >= K`), the loop does not run out at `F >= K + mu s`.
+    `loop_fuel`: with `mu <= n` on the invariant, fuel `K + n` suffices.
+    `loop_total_ends`: the construct's outcome is `ONormal s' st` with
+    `Q s'`, or a trap.
+  - Indexed invariants: `wpx_loop_total_idx` (`R m s`, `m` the re-entries
+    left, `br 0` to some `m' < m`), `wp_loop_count` / `wpx_loop_total_count`
+    (`R j s` after `j` iterations, `br 0` to `R (S j)` only when `j < N`;
+    fuel `K + (N - j)`). These are the forms for GIR's loops (iterations
+    done for `XRange`/`XWhile`, suffix left for `XFoldR`).
+  - Guarded loops (every loop `cexp` emits): body `guard ++ IBrIf 1 :: mid
+    ++ [IBr 0]`, the guard leaving one i32 (`gpost Q cont`: zero runs `mid`
+    to the next index, nonzero leaves with `Q`). `wp_guarded_loop`,
+    `wpx_guarded_loop_total`. `wpt` = `wpx False` with no branch out;
+    `wpt_app`, `wpt_wp`, `wpx_wpt_app`, `wpx_fuel_mono`/`wpt_fuel_mono`
+    (more fuel keeps a total result, by `step_mono`).
+  - Locals: `lv s k v` (local `k` holds `v`), `setl s k v`, `lv_setl_same`,
+    `lv_setl_other`; `wrap_wrap`, `wrap_sub_l/r`, `wrap_add_l/r`,
+    `in_range_between`. Instruction groups: `wp_le64` (`kk <= klo` on GIR
+    integers), `wp_dec64`, `wp_dec32`, `wp_inc32`, `wp_eqz32`, `wp_eq32`,
+    `wp_pos64` (`XWhile`'s bound check: trap unless positive).
+  - The four counter loops of `cexp`, each partial (`wp_*`, any fuel) and
+    total (`wpx_*_total`, fuel `K + rounds`), with the program-dependent part
+    of the body as `body_rest` under a hypothesis on states and an invariant
+    `A j s` after `j` rounds chosen by the caller:
+    - `wp_range_loop`: `XRange`'s general loop, `kk` from `h` down to `l`;
+      round `j` runs `body_rest` from `setl s kk (h - (j+1))` (GIR's
+      `go (S j)` index); exit with `A (Z.to_nat (h - l))`.
+    - `wp_down_loop`: `XFoldR`'s loops over a `YV` array and over the
+      pointer stack of a `YL` list: `kn` (i32) from `n` down to 0; round `j`
+      from `setl s kn (n - (j+1))`; exit with `A n`.
+    - `wp_up_loop`: `map_code`'s loop, `ki` from 0 up to `n` (`kn`); the
+      body's post gives `A (S j)` of the state after `ki := j + 1`.
+    - `wp_while_loop`: `XWhile`, `kn` (i64) = `Kb - j` rounds left, the
+      bound check, the condition `cc` (leaving a bool and, when false,
+      `E j s`), `body_rest`, the decrement; exit with some `E j` (`j <
+      Z.to_nat Kb`).
+    The loop bodies are stated as `cexp` emits them except for list
+    association: `cb ++ set_vars ka .. ++ [IBr 0]` in `cexp` is
+    `body_rest ++ [IBr 0]` here with `body_rest := cb ++ set_vars ka ..`
+    after `rewrite <- app_assoc` (and the fixed instructions before
+    `body_rest` are one literal list, as in `cexp`).
+  - GIR's loops named: `foldr_go`, `range_go`, `while_go` with
+    `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
+    the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
+    from `k + 1`), `foldr_go_all`.
+- Locals above the counter (`GirWasmLoop.v`, last section): `wbelow n i`
+  (every `local.set`/`local.tee` in `i`, nested, targets a local below
+  `n`), `above n s s'` (the locals from `n` on are equal), `exec_keeps`
+  (at any fuel, code whose writes are below `n` keeps the locals from `n`
+  on in every normal, branch or return outcome; callees have their own
+  locals), `wp_above` (adds `above n s s'` to a `wp` postcondition at
+  `run := exec F M`), `wbelow_mono`, `set_val_other`.
+- Locals a loop sets between operands (`clo ++ [ILocalSet klo] ++ chi`,
+  `cl ++ [ILocalSet kn; ILocalSet kp] ++ ci`, `cn ++ [ILocalSet kn] ++
+  cs`): `sim` keeps only the locals below the counter at the start, so the
+  later operand is also asked to write only below its own final counter.
+  `theories/GirWasmWrites.v`: `cexp_wbelow : cexp L db Gs Rs e c = Some (t,
+  code, c') -> length (c_locals c) <= length (c_locals c') /\ forallb
+  (wbelow (length (c_locals c'))) code = true`, by induction over every
+  construct (any library). `wp_above` then adds `above` to the operand's
+  `mpost`.
+- `theories/GirWasmLoopSim.v` (closed): the loops as `sim` statements over
+  the pieces `cexp` produces (the sub-expressions' `sim`, the operands'
+  `wbelow`, the locals' layout, the `sub` checks):
+  - `range_gen_sim`: `XRange`'s general loop (`wp_range_loop`; invariant:
+    `range_go ... j = Some acc`, locals typed, `grown` from the start, the
+    accumulator's `gloc` at `ka`; the body's environment `(YI, kk) :: (ta,
+    ka) :: Rs` built by `minv_cons`).
+  - `while_gen_sim`: `XWhile` (`wp_while_loop`; invariant: GIR's remaining
+    `while_go (N - j) acc` equals the whole loop's `while_go N s0`; the
+    condition false at round `j` gives the value; the bound running out is
+    the trap).
+  - `foldv_gen_sim`: `XFoldR` over an input array (`wp_down_loop`; element
+    `k = n - (j+1)` by `wp_elem_addr` and `wp_load_at`; invariant:
+    `foldr_go ... (skipn (n - j) xs) = Some acc`, the array's `rflat`
+    carried at the growing top, `kp` kept).
+  - Helpers: `sim_run0`/`sim_run` (run an operand, with `above`),
+    `wp_store_acc` (pop into fresh locals, as `gloc`), `wp_get_end`,
+    `minv_cons`, `loc_at`/`slice_at` (local types from the compiler's
+    state), `grown_then_setl`/`grown_then_locals`, `gloc_frame`/`gloc_after`,
+    `rflat_sub`, `wp_load_at` (`load_at` on every type: the pushed values
+    are `rflat` of an inline `rmem`), `wp_elem_addr`, `elems_nth`.
+- `theories/GirWasmLoopCases.v` (closed): the same, from `cexp`'s result,
+  in the shape of `sim_ok`'s cases, with `sim_all L db e` (= `forall Gs Rs
+  c t code c', cexp ... e c = Some (t, code, c') -> sim ...`) for each
+  sub-expression: `while_sim` (complete), `range_sim_nomap` and
+  `foldv_sim_nomap` (every body but the map shape `XNil`/`XCons h (XVar
+  1)`, `map_shape`), `foldr_bot_sim` (a `YBot` list). To plug into
+  `sim_ok`: weaken the IH `forall db Gs Rs c ..., ok e = true -> ...` to
+  `sim_all` with `ok e = true`.
+- Open in the representation, found here (for agent A / GirWasm.v):
+  - `count_ok te`: an array's count `c` (the `V32 c` of a `YV`/`YA`) is
+    not bounded by `arr` when elements have size 0 (`YU`, `YT []`): the
+    loops compare it as an i32, so a count of 2^32 or more would wrap.
+    `count_ok_pos` gives it for `msize te > 0`; `foldv_sim_nomap` takes it
+    as a hypothesis. Fix: `arr` (or `rflat` of `YV`/`YA`) with `0 <= c <
+    2^32`.
+  - `map_code` cannot be proved from the body's `sim` as it stands: it
+    allocates the whole array first, then for each element runs the body
+    and stores into slot `j`, a region below the current top. `mpost`
+    says the body's value is laid out somewhere below the new top, so it
+    may be read from bytes in the unwritten slots `j ..` (nothing says
+    otherwise), and the store of slot `j` would break it. Every other
+    write `cexp` emits is into memory allocated just before with nothing
+    computed in between (`mk_record`, `mk_sum`, `mk_cell`, the pointer
+    stack of `XFoldR` over `YL`). Two ways out: (a) a footprint in the
+    representation (a value laid out below `hp` reads only bytes outside
+    the regions allocated after some mark), or (b) change `map_code` to
+    compute every element first (e.g. into the pointer-stack scheme of the
+    `YL` fold, or a scratch region allocated after each element) and copy
+    into the array allocated last. The map paths of `XRange` and `XFoldR`
+    stay unproved until then.
+- Not yet: `XFoldR` over a `YL` list (its first loop allocates the pointer
+  stack with `alloc_into 4`): waits for agent A's `alloc_into_wp` and the
+  `alloc_into` change (sizes of 2^32 or more trap) in GirWasmMem.v, to
+  build on the same lemma; then a `wp_up_loop`-like loop for the stack
+  pushes (`wp_loop_count`) and `wp_down_loop` for the fold.
+- Termination (plan): fuel is depth, not length: `exec (S F)` runs a
+  sequence with `exec F` for loop re-entries and calls, so sequential code
+  takes the max of its parts and a loop of `N` rounds the body's fuel plus
+  `N` (`wpx_*_total`: a body total from `K` on gives the loop total from
+  `K + N` on). A total `sim` (`wpt` from some `K`) needs `K` from the GIR
+  run: a cost `gcost G rho e : option nat` along `geval` (max over the
+  operands, `max_j (body's cost at round j) + N` for a loop, `alloc`'s 1
+  for allocations, the library's own bound for calls), proved for every
+  construct by the same induction as `sim_ok`.
+
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
 bools and strings 4-aligned, unit takes no space, and records are padded to 8.
@@ -894,25 +1055,83 @@ argument types):
 | `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
 | `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
 | `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
-| `PRBsearch`, `PBsearch` | flat rows / int, bool, str key | yes on values (`rbsearch_call`, `pbsearch_*`) | **blocked**: see below | no |
+| `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
+| `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
 | others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 
-Blocked: `PBsearch`/`PRBsearch` cannot meet `inst_ok`. `prim_sem` is
-`bs_result (gbs bs_fuel ...)` and `Gir.bs_fuel` is closed with `Qed`, so
-no proof can know it is at least 33. Whenever `gbs bs_fuel` runs out
-(`None`), `prim_sem` is `None` and `call_spec` then forbids a normal
-return, which the Wasm search (that always finds the answer for tables
-below 2^32 rows) cannot avoid. Proposed change in `Gir.v` (not made here):
-`Definition bs_fuel : nat := 64.` followed by `Global Opaque bs_fuel.` and
-`Lemma bs_fuel_eq : bs_fuel = 64. Proof. Transparent bs_fuel. reflexivity. Qed.`
-(the `Opaque` keeps `cbn`/`simpl` from unfolding it, which is why it was
-closed with `Qed`); then `gbs 64` succeeds on any table of fewer than 2^32
-rows and the existing search proofs bridge as `rowcmp` did, after
-`f_rbsearch`/`f_bsearch_gen` are rewritten with `cmpb` inline (an instance
-cannot call another instance).
+Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
+now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
+runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
+The halving `bs_loop` is generic in the locals holding lo/hi/mid and in an
+inline row test that may change scratch locals (`loop_spec`, `bs_call`); it
+follows `Gir.gbs` on the `gv` rows directly (the older `WasmPrimsSearch`
+value-level proofs are superseded). Instance layout: parameters (ptr, count,
+key...), then locals lo, hi, mid, row address, scratch. `PRBsearch`'s test
+is `WasmRows.cmpb` against the key record, `< 0`; `PBsearch`'s is `kcmpb`
+(the row's first column against the key's flat values in locals), `< 0`,
+or `<= 0` for the upper bound. Neither allocates. Not covered: rows of zero
+size (all-unit records; count not bounded by memory) and `YRef` table
+arguments (the compiler passes carried tables as `YA` views).
 
+### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Today `call_spec` makes every instance keep every byte below the arena top
+`hp` (`same_below hp`). `PInsRows` on a carried table (`[YRef t; YL t]`, or
+`YV t` for the inserted rows) has to write below `hp`: the header at
+`tab_hdr loc` (count, and ptr/capacity when it grows) and the rows region
+`[ptr, ptr + msize t * cap)` from the old header. Proposed additions to
+`GirWasm.v` (the primitives piece does not edit it):
+
+1. **A write footprint per call.** Generalize `call_spec` with a set of
+   addresses `W : N -> Prop` the callee may change below `hp`:
+   `same_below_exc hp W m m' := forall x, x < hp -> ~ W x -> m' x = m x`.
+   `call_spec` is the case `W = fun _ => False`. `inst_ok` gets a parameter
+   `ifp : prim -> list gty -> list gv -> mem -> N -> Prop` (the footprint of a
+   call on arguments `vs` in memory `m`), `fun _ _ _ _ _ => False` for every
+   primitive but `PInsRows`, and for `PInsRows _` on `[YRef t; _]` with
+   argument `GRef loc l`: the 12 header bytes from `tab_hdr loc` and
+   `[ldN m h, ldN m h + msize t * cap)` with `cap = ld m (h + 8) 4`. The
+   rows past the old count are free space, so the written bytes past `count`
+   are exactly the capacity the header already reserves.
+2. **What stays valid across the call (the simulation side).** The
+   compiler's environment invariant must know that no other live value reads
+   `W`. A sufficient, checkable rule: `rmem_frame` -- if `m` and `m'` agree
+   outside `W`, every value whose representation reads no byte of `W` keeps
+   it (`rmem m lim t a v -> disjoint (rfp m t a v) W -> rmem m' lim t a v`,
+   with `rfp` the bytes `rmem` reads: inline fields, list cells, array
+   elements, string bytes, a header and its rows). Then for `PInsRows`
+   the obligation on the caller is that no other live value is (a view of)
+   carried table `loc`: arrays read from it (`YA` at `GRef loc`, `coerce`)
+   must be dead at the call. GirGen's `genh` output passes each state table
+   linearly (read views are consumed before the insertion), so a syntactic
+   check in `cexp` (no `YA`-at-`GRef loc` local live across the call) gives
+   the disjointness; otherwise the compiler refuses.
+3. **Strings of inserted rows must outlive the tick.** A row copied into
+   the table's rows region keeps its strings' (ptr, len), and those bytes are
+   in the arena, which `reset` empties. Either `PInsRows` copies each string
+   payload into the carried region as well (its own bump at global 1, which
+   the spec then also lets the callee raise: `arena`-like `carried g m top1`
+   with `top1 <= hp`), or the step marks the arena kept (global 1 := global 0
+   at the end, as already done when rows move above global 1). The second
+   costs nothing per row; the first keeps the arena reclaimable. The spec
+   change is the same either way: the result's `rflat` at `YRef t` must hold
+   below global 1 at the end of the step, not only below `hp'`.
+4. **Growth.** When `count + length ins > cap`, the instance allocates
+   `2 * (count + length ins)` rows with `alloc` (above `hp`), merges into
+   them, and writes the new (ptr, count, cap) into the header: `W` is then
+   only the header, and point 3's "kept arena" rule covers the new rows.
+5. **Bail after a write.** A tick that bails after an in-place insertion
+   leaves the carried table changed; the server piece's undo log (header and
+   overwritten rows recorded before the write) is what restores it. The
+   proof obligation for the host: the module's result on a trap is not used,
+   and `load`/`step` start again from the restored tables.
+
+The merge itself is `WasmMergeV`'s pass (rows compared with
+`WasmRows.cmpb`, copied with `memory.copy`), run from the end backwards so
+that it can work in place: the table's rows are moved up by the number of
+inserted rows still to place, last first, so no unread row is overwritten.
 Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
 (exact: returns the old top, top + n after); copying a flat row keeps its
 representation (`WasmMerge.row_reloc`, footprint = the fields' bytes,

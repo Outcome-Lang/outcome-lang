@@ -49,6 +49,9 @@ let rand_rel () =
 
 let flat t = match t with TInt | TBool | TStr | TUnit -> true | _ -> false
 
+(* rows that take no bytes (only unit columns) come at most one at a time *)
+let count_ok ts rows = List.exists (fun t -> t <> TUnit) ts || List.length rows <= 1
+
 (* a memory of [n] junk bytes, with [img] at [base] *)
 let memory n base img =
   let b = Bytes.init n (fun _ -> Char.chr (Random.int 256)) in
@@ -67,7 +70,7 @@ let codec_round_trips () =
     let schemas = List.map fst rels and facts = List.map snd rels in
     let base = 8 * Random.int 64 + (if Random.int 10 = 0 then Random.int 8 else 0) in
     let gir_ok =
-      List.for_all (fun (ts, rows) -> List.for_all flat ts && List.for_all (fun r -> row_enc ts r <> None) rows) rels
+      List.for_all (fun (ts, rows) -> List.for_all flat ts && count_ok ts rows && List.for_all (fun r -> row_enc ts r <> None) rows) rels
     in
     (* one relation alone *)
     let ts, rows = List.hd rels in
@@ -88,7 +91,7 @@ let codec_round_trips () =
                  done)
              ts
      | None ->
-         if List.for_all flat ts && List.for_all (fun r -> row_enc ts r <> None) rows then
+         if List.for_all flat ts && count_ok ts rows && List.for_all (fun r -> row_enc ts r <> None) rows then
            fail "encode_facts refused rows row_enc accepts");
     (match encode_rels_s schemas facts base with
      | Some img ->
@@ -104,7 +107,21 @@ let codec_round_trips () =
          incr refused;
          if gir_ok then fail "encode_rels refused rows row_enc accepts")
   done;
-  Printf.printf "wasm codec: %d round trips agree (%d refused, all outside GIR's rows)\n%!" !accepted !refused
+  (* a junk count for rows of no bytes is refused at once, not decoded *)
+  let hdr = Bytes.make 16 (Char.chr 0) in
+  Bytes.set_int32_le hdr 0 16l;
+  Bytes.set_int32_le hdr 4 (-1l);
+  let getb a = if a >= 0 && a < 16 then Char.code (Bytes.get hdr a) else 256 in
+  let getw a = if a >= 0 && a + 4 <= 16 then Int32.to_int (Bytes.get_int32_le hdr a) land 0xffffffff else 1 lsl 32 in
+  let gets _ _ = None in
+  List.iter
+    (fun ts ->
+      if decode_rels (get_of hdr) [ ts ] 0 <> None || decode_rels_n getb getw gets [ ts ] 0 <> None then
+        fail "a junk count of empty rows was decoded")
+    [ []; [ TUnit ]; [ TUnit; TUnit ] ];
+  if encode_rels_s [ [] ] [ [ []; [] ] ] 0 <> None || encode_rels_n [ [] ] [ [ []; [] ] ] 0 <> None then
+    fail "two empty rows were encoded";
+  Printf.printf "wasm codec: %d round trips agree (%d refused, all outside GIR's rows); junk counts of empty rows refused\n%!" !accepted !refused
 
 (* ---------- with wasmtime ---------- *)
 

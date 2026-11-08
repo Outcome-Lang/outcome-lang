@@ -8580,6 +8580,8 @@ val enc_row : ty list -> value list -> int -> (char list * char list) option
 val enc_rows0 :
   ty list -> value list list -> int -> (char list * char list) option
 
+val wc_ok : ty list -> int -> bool
+
 val encode_facts :
   ty list -> value list list -> int -> (char list * (int * int)) option
 

@@ -11,7 +11,7 @@
  (modules fzprof)
  (ocamlopt_flags (:standard -O3))
  (link_flags (-linkall))
- (libraries ollang olc unix girrt gir_hook dynlink))
+ (libraries ollang olc unix girrt gir_hook dynlink girwasm))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)
