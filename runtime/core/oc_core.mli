@@ -9028,15 +9028,19 @@ val spill : gty -> int -> cst0 -> (instr list * int) * cst0
 
 val count_cells : int -> int -> int -> instr list
 
-val emit : Big_int_Z.big_int -> int -> int -> int -> int -> instr list
+val sort_gen : bool -> gty -> func
 
-val sort_fn : gty -> func
+val cur_end : gty -> int -> instr list
 
-val merge_fn : bool -> gty -> func
+val cur_elem : gty -> int -> instr list
+
+val cur_next : gty -> gty -> int -> instr list
+
+val cur_len : gty -> int -> int -> int -> instr list
+
+val merge_arr_fn : bool -> gty -> gty -> gty -> func
 
 val arr_fn : gty -> func
-
-val tolist_fn : gty -> func
 
 val get_fn : gty -> func
 

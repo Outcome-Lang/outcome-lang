@@ -165,8 +165,8 @@ Definition emit (n : Z) (ks khead klast kc : nat) : list instr :=
 
 (** Sorting a list of [te], duplicates dropped ([sort_dedup] by
     [value_cmp]): bottom-up merge sort over the elements' addresses. *)
-Definition sort_fn (te : gty) : func :=
-  mkfn [I32] [I32] (fun c =>
+Definition sort_gen (to_arr : bool) (te : gty) : func :=
+  mkfn [I32] (if to_arr then [I32; I32] else [I32]) (fun c =>
     let (n, c) := fresh_vt I32 c in
     let (q, c) := fresh_vt I32 c in
     let (A, c) := fresh_vt I32 c in
@@ -183,15 +183,17 @@ Definition sort_fn (te : gty) : func :=
     let (y, c) := fresh_vt I32 c in
     let (acc, c) := fresh_vt I32 c in
     let (kc, c) := fresh_vt I32 c in
+    let (m, c) := fresh_vt I32 c in
     let (cmp, c) := cmp_code te x y c in
     let min a b := [a; b; a; b; IRel I32 RLtU; ISelect] in
     let ix A i := [get A; get i; i32 4; mul32; add32; ld32 0] in
     (* already strictly sorted: the list itself ([sort_dedup] keeps it) *)
-    ([get 0; set q;
+    let done_ d := if to_arr then [i32 1; set acc; IBr d] else [get 0; IReturn] in
+    ([i32 0; set acc; get 0; set q;
       IBlock None [
-        get q; IEqz I32; IIf None [get 0; IReturn] [];
+        get q; IEqz I32; IIf None (done_ 1%nat) [];
         ILoop None (
-          [get q; ld32 0; set T; get T; IEqz I32; IIf None [get 0; IReturn] [];
+          [get q; ld32 0; set T; get T; IEqz I32; IIf None (done_ 2%nat) [];
            get q; i32 (Z.of_N payload); add32; set x; get T; i32 (Z.of_N payload); add32; set y] ++
           cmp ++ [i32 0; IRel I32 RGeS; IBrIf 1; get T; set q; IBr 0])]] ++
      count_cells 0 q n ++
@@ -200,7 +202,7 @@ Definition sort_fn (te : gty) : func :=
       IBlock None [ILoop None [get q; IEqz I32; IBrIf 1;
         get A; get i; i32 4; mul32; add32; get q; i32 (Z.of_N payload); add32; st32 0;
         get i; i32 1; add32; set i; get q; ld32 0; set q; IBr 0]];
-      i32 1; set w;
+      (if to_arr then get acc else i32 0); IIf (Some I32) [get n] [i32 1]; set w;
       IBlock None [ILoop None (
         [get w; get n; IRel I32 RGeU; IBrIf 1; i32 0; set lo;
          IBlock None [ILoop None (
@@ -221,8 +223,16 @@ Definition sort_fn (te : gty) : func :=
                get k; i32 1; add32; set k; IBr 0])];
             get hi; set lo; IBr 0])];
          get A; set T; get B; set A; get T; set B;
-         get w; i32 2; mul32; set w; IBr 0])];
-      i32 0; set acc; get n; set i;
+         get w; i32 2; mul32; set w; IBr 0])]] ++ (if to_arr then [get n; i32 (sz te); mul32; ICall 0; set kc; i32 0; set m; i32 0; set i;
+      IBlock None [ILoop None (
+        [get i; get n; IRel I32 REq; IBrIf 1;
+         get i; IEqz I32;
+         IIf (Some I32) [i32 1] (ix A i ++ [set y; get A; get i; i32 1; sub32; i32 4; mul32; add32; ld32 0; set x] ++
+                                 cmp ++ [i32 0; IRel I32 RNe]);
+         IIf None ([get kc; get m; i32 (sz te); mul32; add32] ++ ix A i ++ [i32 (sz te); IMemCopy;
+                   get m; i32 1; add32; set m]) [];
+         get i; i32 1; add32; set i; IBr 0])];
+      get kc; get m] else [i32 0; set acc; get n; set i;
       IBlock None [ILoop None (
         [get i; IEqz I32; IBrIf 1; get i; i32 1; sub32; set i;
          get i; get n; i32 1; sub32; IRel I32 REq;
@@ -231,7 +241,9 @@ Definition sort_fn (te : gty) : func :=
          IIf None (alloc_into (Z.to_N (8 + sz te)) kc ++ [get kc; get acc; st32 0;
                     get kc; i32 (Z.of_N payload); add32] ++ ix A i ++ [i32 (sz te); IMemCopy; get kc; set acc]) [];
          IBr 0])];
-      get acc], c)).
+      get acc]), c)).
+
+Definition sort_fn (te : gty) : func := sort_gen false te.
 
 (** Merging two sorted lists ([gmerge]), or the first minus the second
     ([gminus]). *)
@@ -261,6 +273,50 @@ Definition merge_fn (minus : bool) (te : gty) : func :=
          IBr 0])];
       get last; IEqz I32; IIf None [get rest; set head] [get last; get rest; st32 0];
       get head], c)).
+
+(** A cursor over an input list at parameter [k]: cells ([YL]) or an array
+    ([YV], parameters [k], [k+1]): its end test, its element's address,
+    its advance, its length (into local [kn], scratch [kq]). *)
+Definition cur_end (t : gty) (k : nat) : list instr :=
+  match t with YV _ => [get (S k); IEqz I32] | _ => [get k; IEqz I32] end.
+Definition cur_elem (t : gty) (k : nat) : list instr :=
+  match t with YV _ => [get k] | _ => [get k; i32 (Z.of_N payload); add32] end.
+Definition cur_next (t : gty) (te : gty) (k : nat) : list instr :=
+  match t with
+  | YV _ => [get k; i32 (sz te); add32; set k; get (S k); i32 1; sub32; set (S k)]
+  | _ => [get k; ld32 0; set k]
+  end.
+Definition cur_len (t : gty) (k kn kq : nat) : list instr :=
+  match t with YV _ => [get (S k); set kn] | _ => count_cells k kq kn end.
+
+Definition merge_arr_fn (minus : bool) (ta tb te : gty) : func :=
+  mkfn (flat ta ++ flat tb) [I32; I32] (fun c =>
+    let ka := 0%nat in
+    let kb := nflat ta in
+    let (na, c) := fresh_vt I32 c in
+    let (nb, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (p, c) := fresh_vt I32 c in
+    let (m, c) := fresh_vt I32 c in
+    let (x, c) := fresh_vt I32 c in
+    let (y, c) := fresh_vt I32 c in
+    let (r, c) := fresh_vt I32 c in
+    let (cmp, c) := cmp_code te x y c in
+    let copy src := [get p; get m; i32 (sz te); mul32; add32] ++ src ++ [i32 (sz te); IMemCopy; get m; i32 1; add32; set m] in
+    (cur_len ta ka na q ++ cur_len tb kb nb q ++
+     [get na; get nb; add32; i32 (sz te); mul32; ICall 0; set p; i32 0; set m;
+      IBlock None [ILoop None (
+        cur_end ta ka ++ cur_end tb kb ++ [IBin I32 BAnd; IBrIf 1] ++
+        cur_end ta ka ++ [IIf None ((if minus then [IBr 2] else copy (cur_elem tb kb)) ++ cur_next tb te kb ++ [IBr 1]) []] ++
+        cur_end tb kb ++ [IIf None (copy (cur_elem ta ka) ++ cur_next ta te ka ++ [IBr 1]) []] ++
+        cur_elem ta ka ++ [set x] ++ cur_elem tb kb ++ [set y] ++ cmp ++ [set r;
+         get r; i32 0; IRel I32 RLtS;
+         IIf None (copy [get x] ++ cur_next ta te ka)
+           [get r; IEqz I32;
+            IIf None ((if minus then [] else copy [get x]) ++ cur_next ta te ka ++ cur_next tb te kb)
+              ((if minus then [] else copy [get y]) ++ cur_next tb te kb)];
+         IBr 0])];
+      get p; get m], c)).
 
 (** A list of cells to an array. *)
 Definition arr_fn (te : gty) : func :=
@@ -436,11 +492,22 @@ Definition arr_id_fn : func := mkfn [I32; I32] [I32; I32] (fun c => ([get 0; get
     merge, for arrays: a new array of the merged rows). *)
 
 Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
-  do 'rt <- prim_rt p ats;
+  let rt0 := match p, ats with
+             | (PMergeRows _ | PMinusRows _), [YV a; YV b] => option_map YL (join a b)
+             | (PMergeRows _ | PMinusRows _), [YV a; YL b] => option_map YL (join a b)
+             | (PMergeRows _ | PMinusRows _), [YL a; YV b] => option_map YL (join a b)
+             | _, _ => prim_rt p ats
+             end in
+  do 'rt <- rt0;
   match p, ats with
-  | PSortRows _, [YL te] | PSortPairs _ _, [YL te] => Some (rt, sort_fn te)
-  | PMergeRows _, [YL _; YL _] => match rt with YL te => Some (rt, merge_fn false te) | _ => None end
-  | PMinusRows _, [YL _; YL _] => match rt with YL te => Some (rt, merge_fn true te) | _ => None end
+  | PSortRows _, [YL te] | PSortPairs _ _, [YL te] => Some (YV te, sort_gen true te)
+  | PMergeRows _, [ta; tb] | PMinusRows _, [ta; tb] =>
+      let minus := match p with PMinusRows _ => true | _ => false end in
+      match ta, tb with
+      | (YL a | YV a), (YL b | YV b) =>
+          match join a b with Some te => Some (YV te, merge_arr_fn minus ta tb te) | None => None end
+      | _, _ => None
+      end
   | PArr, [YL te] => Some (rt, arr_fn te)
   | PArr, [YV te] => Some (rt, arr_id_fn)
   | PLen, [YA _] => Some (rt, len_fn)
@@ -455,7 +522,7 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OShow, [YI] => Some (rt, show_fn)
   | PUn OEscape, [YS] => Some (rt, escape_fn)
   | PUn OJoin, [YL YS] | PUn OJoin, [YL YBot] => Some (rt, join_fn)
-  | PToList, [YA te] => Some (rt, tolist_fn te)
+  | PToList, [YA te] => Some (YV te, arr_id_fn)
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
   | _, _ => None
   end.
