@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const verbose = process.argv.includes("-v");
 
-const P = require(join(here, "play", "olplay.bc.js")).OLPlay;
+const P = require(process.env.OL_PLAY_JS || join(here, "play", "olplay.bc.js")).OLPlay;
 globalThis.self = globalThis;
 require(join(here, "play", "std.js"));
 for (const [f, text] of Object.entries(globalThis.OL_STD)) P.addFile("std/" + f, text);

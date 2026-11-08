@@ -77,7 +77,7 @@ let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
 
 (* [first_rid]: ticks are numbered from the one after it (the playground
    starts past the small ids [init] facts use, as the server's clock does) *)
-let make ?(first_rid = 0) ?plan (a : Olart.t) =
+let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   let prog = a.Olart.prog in
   let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) prog.C.decls in
   let is_state r = role r = Some C.State in
@@ -168,6 +168,14 @@ let make ?(first_rid = 0) ?plan (a : Olart.t) =
      breaks a [checked] outcome is refused (an exception naming it), and
      the state stays as it was *)
   let run (facts : C.db) : Js.Unsafe.any =
+    (* The playground accepts hand-written ticks as well as browser events.
+       Check every input key assumed by its proofs before evaluating a tick. *)
+    List.iter
+      (fun (name, ks) ->
+        if not (C.key_check facts name ks) then
+          fail (if ks = [] then Printf.sprintf "tick refused: %s allows at most one fact per tick" name
+                else Printf.sprintf "tick refused: two %s facts share an input key" name))
+      input_keys;
     match C.gst_tick !cur true facts with
     | None -> fail "tick did not reach a fixpoint within the fuel bound"
     | Some (gs, out) ->

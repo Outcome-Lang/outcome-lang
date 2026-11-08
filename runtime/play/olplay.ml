@@ -108,9 +108,9 @@ let compile ~run (src : Js.js_string Js.t) =
   Buffer.clear printed;
   let file = "/static/main.ol" in
   let result =
-    match Elab.compile ~file (Js.to_string src) with
+    match Elab.compile ~file ~browser:true (Js.to_string src) with
     | p ->
-        let prog = if run then [ ("prog", Js.Unsafe.inject (Olweb.make ~first_rid:100 (artifact p))) ] else [] in
+        let prog = if run then [ ("prog", Js.Unsafe.inject (Olweb.make ~first_rid:100 ~input_keys:p.Elab.core_spec.cs_input_keys (artifact p))) ] else [] in
         Array.of_list
           ([ ("ok", Js.Unsafe.inject Js._true);
              ("errors", Js.Unsafe.inject (Js.array [||]));

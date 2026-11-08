@@ -1,0 +1,3 @@
+(test
+ (name browser_keys)
+ (libraries ollang oc_core zarith))

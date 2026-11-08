@@ -5599,7 +5599,7 @@ let resolve_named (decls : decl list) : decl list =
   in
   List.map decl decls
 
-let compile ?(file = "") (src : string) : program =
+let compile ?(file = "") ?(browser = false) (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
   inference_gave_up := [];
@@ -6274,7 +6274,7 @@ let compile ?(file = "") (src : string) : program =
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
-       @ (if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ (if browser || List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
        @ if desktop <> None then browser_keys @ desktop_keys else [])
     @ imported_keys @ stored_keys
   in

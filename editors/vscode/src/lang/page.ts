@@ -50,6 +50,13 @@ export const pageSignature = (name: string): string | undefined => {
   return r && `${r.role} ${r.name}(${r.cols.map(([c, t]) => `${c}: ${t}`).join(", ")})`;
 };
 
+/** Shared by VS Code and the browser playground's hover/signature help. */
+export const PAGE_DOCS: Record<string, string> = {
+  click: '`rid` identifies this tick. `kind` is the element name after `#`, for example "up" for `<button #up>`. `key` is its optional `[key]`, or 0 when omitted. The browser delivers at most one click per tick; rapid clicks are separate ticks.',
+  submitted: '`rid` identifies this tick. `kind` and `key` identify the submitted form (`<form #name[key]>`). At most one submission arrives per tick, together with its named `field` facts.',
+  field: '`rid` identifies the submission tick. `name` is a form control\'s name attribute and `value` is its submitted text. A submission can have several fields, with one value per name.',
+};
+
 /** Declarations of the page's relations, at the [page] keyword. */
 export function pageRelDecls(kw: Span, declared: Set<string>): Decl[] {
   return PAGE_RELS.filter((r) => !declared.has(r.name)).map((r) => ({
@@ -500,5 +507,5 @@ export function templateRules(
 function lineCol(src: string, at: number): string {
   const ls = src.lastIndexOf("\n", at - 1) + 1;
   const line = src.slice(0, ls).split("\n").length;
-  return `${line}:${Buffer.byteLength(src.slice(ls, at), "utf8") + 1}`;
+  return `${line}:${new TextEncoder().encode(src.slice(ls, at)).length + 1}`;
 }

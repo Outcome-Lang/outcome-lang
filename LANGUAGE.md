@@ -1763,6 +1763,16 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
+Standalone programs in the browser playground use these same input keys, even
+without messages to a server. Rules for `click(_, "up", _)` and
+`click(_, "down", _)` therefore cannot fire in one tick; no negated click guard
+is needed. Rapid clicks are separate ticks. `OLPlay.load` checks the input keys
+assumed by the compiler before evaluating every tick, including direct calls to
+`prog.tick`: a conflicting batch is refused without changing state. This does
+not limit a tick to one input fact overall: a form submission can include its
+distinct fields, and a key press can include the edited text. Plain server
+compilation does not acquire browser assumptions.
+
 A link the program draws to its own page with other query parameters (`<a href="?screen=settings">`) is
 followed in place: the URL changes, the program sees its new `param` facts, and nothing loads again. So
 is a link to a sibling instance's page (`../other/`, when the page's `ol-base` is relative, as on

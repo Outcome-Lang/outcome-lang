@@ -14,6 +14,7 @@ import { Analysis, Occurrence, declAt, docComment, occurrenceAt, relSignature, s
 import { BUILTINS, PartInfo, Source } from "./lang/check";
 import { bodyAtoms } from "./lang/formulas";
 import { KEYWORDS, Token } from "./lang/lexer";
+import { PAGE_DOCS } from "./lang/page";
 
 export const range = (doc: TextDocument, s: Span): Range => ({ start: doc.positionAt(s.start), end: doc.positionAt(s.end) });
 
@@ -76,7 +77,10 @@ function describe(a: Analysis, o: Occurrence): string[] | undefined {
           `A message ${via.incoming ? "received from" : "sent to"} ${via.peerClient ? "a client" : "the server"}. ` +
             `In rules it is the relation ${asRel}: \`rid\` is the tick${via.peerClient ? ", `conn` the connection" : ""}.`);
       else if (via?.kind === "shared") out.push("A copy of the server's shared state, kept exactly in sync.");
-      else if (via?.kind === "page") out.push("Declared by the page block: the page's elements, their attributes and text, and what the user does.");
+      else if (via?.kind === "page") {
+        out.push("Declared by the page block: the page's elements, their attributes and text, and what the user does.");
+        if (PAGE_DOCS[o.name]) out.push(PAGE_DOCS[o.name]);
+      }
       else if (via?.kind === "made") out.push(`A view the compiler makes: ${via.what}.`);
       out.push(`${roleBlurb(ri.role)} Written by ${plural(writers, "rule")}, read by ${plural(readers, "rule")}.`);
       return out;
@@ -576,7 +580,7 @@ function signatureFor(a: Analysis, name: string, active: number): SignatureHelp 
   if (ri) {
     params = ri.cols.map((c) => `${c.name.name}: ${showTyShort(c.ty)}`);
     label = `${ri.decl.via?.kind === "msg" ? "message" : ri.role} ${name}(${params.join(", ")})`;
-    doc = docComment(a, ri.decl.start);
+    doc = ri.decl.via?.kind === "page" ? PAGE_DOCS[name] : docComment(a, ri.decl.start);
   } else if (a.check.fns.has(name)) {
     const fn = a.check.fns.get(name)!;
     params = fn.params.map((p) => `${p.name.name}: ${showTyShort(p.ty)}`);
