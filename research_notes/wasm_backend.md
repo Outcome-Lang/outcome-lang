@@ -219,6 +219,10 @@ the OCaml 5.3 switch; `OL_SWITCH=4.14.2+flambda` for 4.14):
   (`Server.wasm_full`: `gen_run` through the module, then `gst_set` on its new
   state; `GirProof.gen_run_spec` makes that `tick`'s result, a bail falls back
   to `gst_tick`). `ol gen wasm FILE [OUT.wasm]` writes the module.
+  Superseded for servers by the carried kind ("Server piece: status"
+  below): `ol run` with `OL_GEN_KIND=w` now registers only the carried
+  module (if it is refused, ticks run as usual); full ticks through Wasm
+  remain in `suite.exe` (`OL_INCR=gen`) and `ol gen wasm`.
 - Default path unchanged: A/B of suite.exe (wasm-backend a2f5c14 against this
   branch, benchq headless 2 cores, 3 alternating runs, medians): geomean
   new/base 0.999; `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
@@ -298,6 +302,165 @@ outputs, then adds and dels per state relation in `gc_states` order),
 `dump() -> i32` (header of the state relations), plus `reset`, `alloc`,
 `memory`. The codec already reads and writes every one of these headers.
 
+### Server piece: status (branch wasm-server)
+
+`OL_GEN=1 OL_GEN_KIND=w` runs a server's ticks through the **carried**
+Wasm module: `Girwasm.register_server` compiles `GirGen.genh_checked`'s
+load, step and dump (`GirWasm.compile_carried`, the unproved benchmark
+primitives) and registers them with `Gir_hook` as a printed `h` module
+does, so `Server.Cur` treats it as kind `KH` (`GirServer.gst_tick_spec`,
+`owns`, reload on any bail). `ol run`, `fzprof` and `suite.exe`
+(`OL_INCR=genh`) take it. `OL_WASM_DIAG=1` says why a program's carried
+module is refused: the primitives the step asks for and whether the library
+has them, the first step definition that does not type, and its smallest
+refused subexpression with its parts' types.
+
+- **Markers.** The OCaml side of a load is one fresh marker per table
+  (`Gir_hook.wrap (ref j)`), new at every load. A step or dump runs only
+  when handed exactly the markers of the last load (physical equality,
+  element by element): the tables the instance holds are then the ones
+  that state's facts were loaded into and every step since applied to. Any
+  other tables (an older state put back by a rollback, a dev time travel)
+  give `None`, a bail, and the server reloads from the facts. A step that
+  traps leaves the tables undefined: the hook marks them invalid, and every
+  later step or dump bails until the next load.
+- **The gap.** The host writes a step's inputs `OL_WASM_GAP` bytes (default
+  64 KiB) above global 1; the step keeps the strings of rows it inserted in
+  place there (the carried-state invariant under "Entry ABI"). A step whose
+  kept strings do not fit keeps its whole arena instead.
+- **Reclaim** (`OL_WASM_RECLAIM`): garbage below global 1 only grows
+  (strings of rows deleted later; whole arenas kept when a table is
+  replaced or outgrows its buffer). After a step, when the carried region
+  (static data's end to global 1) passes the threshold (`OL_WASM_RECLAIM`
+  bytes, else twice the region after the last load, at least 4 MiB), the
+  host dumps the tables, clears and loads them again (same state, same
+  markers). Counted in `Girwasm.reclaims` and in `OL_WASM_PROF`'s line. A
+  failure there leaves no valid tables (the next tick reloads).
+- **Bench library additions** (GirWasmBench, unproved, for Friendzi):
+  `lower` (ASCII), `chars` (one-byte strings pointing into the source
+  string), and equality of lists whose element types join (`[]` against a
+  list of strings). `ins_fn` also lowers the header's fourth word to the
+  lowest row it wrote.
+
+Tests (all pass, `./wasmrt.sh`, OCaml 5.3; no longer gated on
+`GEN_SERVER_WASM`, skipped only without wasmtime):
+
+- `runtime/test/wasm_carried.ml`: the module's tables against `ist_tick`
+  fact by fact after every tick (outputs, adds, dels and the tables' dump):
+  the minimal `titles` program (6 ticks, then 60 ticks with rows inserted
+  at the front), the same with a 9-byte gap (some ticks keep the whole
+  arena), with no gap, with a reclaim after every step (60 reclaims), two
+  string columns made in the step's scratch over two state relations (40
+  ticks, rows at random positions), and deletions (the next table is a new
+  array, 50 ticks).
+- `runtime/test/gen_server.ml`, Wasm kind: todo, rooms and timers through
+  `Server.Cur` with the module registered (2 x 150-200 ticks each, every
+  tick checked against the run without generated code and against
+  `ist_tick`; rollbacks and states put back included). Plus
+  `gen_server_trap.ol`: a POST whose response overflows the native integer
+  range traps the step (39 of 300 ticks), the tick falls back, the tables
+  are reloaded, and every tick agrees.
+- `suite.exe`, `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+  benchmarks, reloading before every timed tick, and with
+  `OL_WASM_NORELOAD=1` the todo benchmarks chained on the module's tables
+  (todo-post-1000 inserts a row in place every tick: hundreds of ticks,
+  each response's hash and each tick against `ist_tick`): all agree.
+- Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
+  FZ_INCR=check`): 438 ticks, all equal to `tick`; 397 through the module,
+  41 steps trap and fall back (host 20, start 20: the 63-bit hashing that
+  the OCaml code runs as fused `PArith`, which traps in the Wasm code's
+  range checks; clock 1, not investigated).
+- `ol run examples/todo/todo.ol --db F.sqlite` under `OL_GEN=check
+  OL_GEN_KIND=w`: adds (one title with a two-byte character), a toggle and
+  a delete, restarted twice; the page is byte-identical across each
+  restart and every tick is checked against `ist_tick` (a shell script in
+  the server agent's scratch, not in the repo).
+
+#### Measured (benchq; other agents' work on the machine)
+
+Module-only step (`OL_WASM_PROF`, the `step` call alone) and the suite's
+timed tick (host encode + step + decode, in the reload mode also the
+`clear` + `load` before each tick), `OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w`,
+benchq headless 2 cores, medians of 3 runs, µs:
+
+| benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
+|---|---|---|---|---|
+| todo-get-10 | 2.2 | 4.3 | 2.4 | 3.9 |
+| todo-get-100 | 18.5 | 31.9 | 18.8 | 28.2 |
+| todo-get-1000 | 195 | 324 | 206 | 292 |
+| todo-post-1000 | 8.6 | 51.9 | 0.5 | 1.7 |
+| reach-200 | 79.8 | 108 | (reloads) | |
+| report-300x1500 | 230 | 441 | (reloads) | |
+
+todo-post-1000 chained is the server's case: the row goes in place and its
+one string is copied into the gap (0.5 µs; before the string fix 0.6-0.7
+µs, with the strings left in the arena). With a reload before each tick
+the loaded table has no spare capacity, so the insertion moves it to a
+doubled buffer and the step keeps its arena (8.6 µs). Before the scan
+started at the lowest written row it scanned the whole table: 5.7 µs
+chained.
+
+Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s,
+`--workers 1`, benchq headless 8 cores, medians of 3 alternating runs,
+requests/s and p50 latency; no bad replies). `w` is now the carried kind
+(tables in place); the full-tick figures are in the runtime piece's table
+above.
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 1065 (14.3 ms) | 3251 (4.6 ms) | 2745 (5.5 ms) | 3515 (4.2 ms) |
+| 1000 | 10% | 813 (18.4 ms) | 1979 (7.8 ms) | 1776 (8.5 ms) | 2014 (7.6 ms) |
+| 100 | 0% | 7569 (1.8 ms) | 9674 (0.9 ms) | 10111 (1.0 ms) | 8132 (0.9 ms) |
+| 100 | 10% | 1645 (9.6 ms) | 2638 (5.8 ms) | 2595 (5.9 ms) | 2751 (5.7 ms) |
+
+Runs: 1000/0%: w 3515, 3589, 3210; genh 3180, 3291, 3251. 100/0%: w
+10624, 8132, 6625 (the widest spread of the table). At 1000 todos the
+module is at or above genh; at 100 todos within noise of it.
+
+Friendzi (`fzprof friendzi.ol 50 8 2`, benchq headless 2 cores, medians of
+3 runs, tick ms per event; `incr`, `m` and `w` alternating, `h` in a
+separate block of 3 right after; `m` and `h` through `ol gen code`'s
+plugin):
+
+| event | count | incr | h | m | w |
+|---|---|---|---|---|---|
+| start | 50 | 0.309 | 0.807 | 0.171 | 1.392 (traps, falls back) |
+| report | 320 | 0.170 | 0.737 | 0.106 | 0.944 |
+| open | 450 | 0.510 | 0.303 | 0.209 | 0.377 |
+| add_game | 100 | 0.157 | 0.645 | 0.077 | 0.743 |
+| join | 400 | 0.145 | 0.358 | 0.089 | 0.471 |
+| clock | 8 | 0.565 | 0.967 | 0.289 | 1.739 |
+| host | 50 | 0.072 | 0.108 | 0.104 | 0.414 (traps, falls back) |
+| all 1378 ticks | | 381 ms | 638 ms | 187 ms | 844 ms |
+
+`w` runs genh's step (every stratum every tick), so its peer is `h`, which
+it trails by a third: the module step averages 420 µs; 248 reclaims at
+about 380 µs each (Friendzi's tables are mostly replaced, not inserted
+into, so most steps keep their whole arena); and 101 trapping steps (host,
+start, one clock) pay for the trap, the fallback and a reload. Strata
+skipping (`m`) is not compiled to Wasm.
+
+Default path: suite.exe built from 659d8cd against this branch, no
+`OL_*` settings, benchq headless 2 cores, 3 alternating runs, medians:
+geomean new/base 0.970 (per benchmark 0.91-1.03; the code on the default
+path is unchanged, so this is the noise band).
+
+#### Trusted surface of the server piece
+
+- `Girwasm.register_carried` (about 130 lines of OCaml): the marker rule
+  above (a step or dump runs only on the last load's markers, and not after
+  a trap), the gap and the reclaim (dump, clear, load of the same facts),
+  and decoding the step's row results. With the module computing genh's
+  load, step and dump on the tables in place, this is the in-place code's
+  contract that `GirServer` assumes of a registered module.
+- `Wasmio.write_rels_after` (10 lines): `write_rels` with the host's
+  `alloc` between encoding and writing.
+- The carried module itself: `compile_carried`'s load, step (including the
+  epilogue's string keeping, `keep_tabs`) and dump are not proved, and the
+  benchmark library (`ins_fn` with its header word, `lower`, `chars`, list
+  equality) is unproved. The load/dump/step proofs in GirServer style are
+  the open part of this piece.
+
 ### Layout as implemented by the codec
 
 This is the compiler's layout (typed, flat, as decided 2026-11-07) for the
@@ -367,7 +530,9 @@ row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
   truncated memories) for decode.
 - `runtime/wasmrt/wasmio.ml` (about 40 lines): writes exactly
   `encode_rels_n`'s string, reads through `decode_rels_n`.
-- `Server.wasm_full` and `Cur.tick`'s full-tick branch (about 10 lines,
+- (Removed in adb83bb, when `OL_GEN_KIND=w` became the carried kind; its
+  trusted surface is under "Server piece: status".) `Server.wasm_full` and
+  `Cur.tick`'s full-tick branch (about 10 lines,
   opt-in with `OL_GEN_KIND=w`): that the registered `gcode` is `gen` of the
   server's program at its fuel (`Genwasm.register` sets it from
   `Oc_core.gen`); the rest is `gen_run_spec` and `gst_set`. The module itself
