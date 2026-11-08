@@ -431,6 +431,40 @@ Proof.
 Qed.
 
 Print Assumptions foldl_gen_sim.
+
+(** From [cexp]'s result, in the shape of [sim_ok]'s cases. *)
+Theorem foldl_sim : forall L db el ei eb,
+  sim_all L db el -> sim_all L db ei -> sim_all L db eb ->
+  forall Gs Rs c t code c' te cl c1, cexp L db Gs Rs el c = Some (YL te, cl, c1) ->
+  cexp L db Gs Rs (XFoldR el ei eb) c = Some (t, code, c') -> sim L db Gs Rs (XFoldR el ei eb) c t code c'.
+Proof.
+  intros L db el ei eb IHl IHi IHb Gs Rs c t code c' te cl c1 El Hc.
+  cbn [cexp] in Hc. rewrite El in Hc. cbv beta iota zeta in Hc.
+  destruct (cexp L db Gs Rs ei c1) as [[[ti ci] c2]|] eqn:E2; [| discriminate].
+  unfold fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
+  match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end.
+  cbv beta iota zeta in Hc.
+  match type of Hc with context [cexp L db Gs ?R eb ?cc] =>
+    destruct (cexp L db Gs R eb cc) as [[[tb cb] c8]|] eqn:Eb; [| discriminate] end.
+  cbv beta iota zeta in Hc.
+  destruct (sub ti ta && sub tb ta) eqn:Hs; [| discriminate]. apply andb_true_iff in Hs as [S1 S2].
+  injection Hc as <- <- <-.
+  eapply (foldl_gen_sim L db Gs Rs el ei eb c c1 c2
+            (mk_cst ((((((c_locals c2 ++ [I32]) ++ [I32]) ++ [I32]) ++ [I32]) ++ flat te) ++ flat ta) (c_data c2) (c_insts c2))
+            c8 te ti ta tb cl ci cb (length (c_locals c2)));
+  [ reflexivity | cbn; rewrite ?length_app; cbn; lia | cbn; rewrite ?length_app; cbn; lia
+  | cbn; rewrite ?length_app; cbn; lia | cbn; rewrite ?length_app; cbn; lia
+  | cbn; rewrite ?length_app; unfold nflat; cbn; lia
+  | exact (IHl _ _ _ _ _ _ El) | exact (IHi _ _ _ _ _ _ E2)
+  | exact (proj2 (cexp_wbelow _ _ _ _ _ _ _ _ _ E2))
+  | split; [exists ([I32; I32; I32; I32] ++ flat te ++ flat ta); cbn; rewrite <- !app_assoc; reflexivity |];
+    split; exists []; cbn; rewrite app_nil_r; reflexivity
+  | cbn; rewrite <- !app_assoc; reflexivity
+  | exact (IHb _ _ _ _ _ _ Eb)
+  | exact S1 | exact S2 ].
+Qed.
+
+Print Assumptions foldl_sim.
 Print Assumptions cells_skip.
 Print Assumptions cells_at.
 Print Assumptions cptr_same.

@@ -742,12 +742,9 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   `sim_ok`: weaken the IH `forall db Gs Rs c ..., ok e = true -> ...` to
   `sim_all` with `ok e = true`.
 - Open in the representation, found here (for agent A / GirWasm.v):
-  - `count_ok te`: an array's count `c` (the `V32 c` of a `YV`/`YA`) is
-    not bounded by `arr` when elements have size 0 (`YU`, `YT []`): the
-    loops compare it as an i32, so a count of 2^32 or more would wrap.
-    `count_ok_pos` gives it for `msize te > 0`; `foldv_sim_nomap` takes it
-    as a hypothesis. Fix: `arr` (or `rflat` of `YV`/`YA`) with `0 <= c <
-    2^32`.
+  - (closed by agent A) the array count: `rflat` of `YV`/`YA` and `arr`
+    now carry `c < 2^32`; `count_ok` is gone and `foldv_sim_nomap` has no
+    extra hypothesis.
   - `map_code` cannot be proved from the body's `sim` as it stands: it
     allocates the whole array first, then for each element runs the body
     and stores into slot `j`, a region below the current top. `mpost`
@@ -763,20 +760,36 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     `YL` fold, or a scratch region allocated after each element) and copy
     into the array allocated last. The map paths of `XRange` and `XFoldR`
     stay unproved until then.
-- Not yet: `XFoldR` over a `YL` list (its first loop allocates the pointer
-  stack with `alloc_into 4`): waits for agent A's `alloc_into_wp` and the
-  `alloc_into` change (sizes of 2^32 or more trap) in GirWasmMem.v, to
-  build on the same lemma; then a `wp_up_loop`-like loop for the stack
-  pushes (`wp_loop_count`) and `wp_down_loop` for the fold.
-- Termination (plan): fuel is depth, not length: `exec (S F)` runs a
-  sequence with `exec F` for loop re-entries and calls, so sequential code
-  takes the max of its parts and a loop of `N` rounds the body's fuel plus
-  `N` (`wpx_*_total`: a body total from `K` on gives the loop total from
-  `K + N` on). A total `sim` (`wpt` from some `K`) needs `K` from the GIR
-  run: a cost `gcost G rho e : option nat` along `geval` (max over the
-  operands, `max_j (body's cost at round j) + N` for a loop, `alloc`'s 1
-  for allocations, the library's own bound for calls), proved for every
-  construct by the same induction as `sim_ok`.
+- `theories/GirWasmFoldL.v` (closed): `XFoldR` over a list of cells.
+  `cptr m p i` (cell `i`'s address), `cells_skip`, `cells_at`, `cells_end`,
+  `cptr_same` (addresses only read the cells' bytes), `cptr_range`.
+  `wp_push_loop`: the first loop on agent A's `alloc_into_wp` (invariant
+  `push_inv`: after `j` rounds `kn = j`, `kq` = cell `j`, top `hp0 + 4j`,
+  slot `i < j` at `hp0 + 4i` holds cell `i`, only `kq kn kc`, global 0 and
+  bytes from `hp0` changed). `foldl_gen_sim`: then `wp_down_loop` over the
+  slots (`wp_slot_load`, `wp_load_at` at `payload`), the cells and slots
+  kept by `mono` from the end of the pushes. `foldl_sim`: from `cexp`'s
+  result (`sim_all` hypotheses, the list's type `YL te`). With
+  `foldv_sim_nomap` and `foldr_bot_sim`, `XFoldR` is covered except the map
+  shape over `YV`.
+- Termination (decision needed): fuel is depth, not length: `exec (S F)`
+  runs a sequence with `exec F` for loop re-entries and calls, so
+  sequential code takes the max of its parts and a loop of `N` rounds the
+  body's fuel plus `N` (`wpx_*_total`: a body total from `K` on gives the
+  loop total from `K + N` on). A cost function `gcost G rho e : option nat`
+  along `geval` works for every construct but library calls: `inst_ok`'s
+  clause is `forall v, prim_sem p vs = Some v -> exists F, step ... (ICall
+  k) s ... <> OOutOfFuel`, an `exists F` per call state, not a bound from
+  `vs`, so `gcost` cannot name the call's cost. Either (a) `inst_ok` gives
+  a bound function (`pl_fuel : prim -> list gv -> nat` in `prim_lib`, the
+  clause at `F >= pl_fuel p vs`), then `gcost` is a function and the total
+  `sim` is `F >= gcost G rho e -> wpt ...`; or (b) the total `sim` is
+  existential per run (`exists K, forall F, K <= F -> wpt ...`), composed
+  with `exec_mono`/`step_mono` (the outcome at enough fuel is fixed, so a
+  loop's rounds can each pick their own `K` by induction on the rounds
+  left, and the loop takes the max plus `N`); that needs a loop lemma whose
+  body premise is per reachable state rather than the uniform `K` of
+  `wpx_*_total`. (a) is simpler to prove against and states a real bound.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
