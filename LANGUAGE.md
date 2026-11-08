@@ -247,9 +247,18 @@ in_project(w, p) :- win(w, Project(p)).
 any_project(w) :- win(w, Project(_)).
 ```
 
-It is only notation: the compiler writes `win(w, Project(p))` as `win(w, s)` and
-`some(p) = match s with Project(x) => some(x) | _ => none<int>`. Under `not`, a case
-gives every value, each bound already; to say no fact has the case at all, use a view.
+It is only notation: the compiler writes `win(w, Project(p))` as `win(w, s)`,
+`match s with Project(_) => true | _ => false`, and `p = match s with Project(x) => x | _ => 0`
+(each value its own match of the column, so the checker sees two rules reading the same
+`s` get the same `p`; for a value with no simple default, `some(p) = match ...`). Under
+`not`, a case gives every value, each bound already; to say no fact has the case at all,
+use a view.
+
+What the checker cannot prove yet is that two cases are different values: a view with a
+key column that rules fill with different cases (`env(Home, "") :- ...` and
+`env(Project(p), a) :- ...` with `key s`) does not prove. Key such a view by what the cases
+come from instead (`win_env(w, a)` with `key w`, from `here(w, Home)` and
+`here(w, Project(p))`): that a column has one case and not another, the checker does see.
 
 **Results**: `result<T, E>` is `ok<E>(x)` or `err<T>(e)` (the type argument names the
 other side), taken apart with `match r with ok(x) => ... | err(e) => ...`.
@@ -2041,6 +2050,16 @@ checker cannot know the new relation is empty when the old one is read; `ol chec
 it. A stored table whose shape changed and that no input reads is refused, as before, and
 so are stored facts that break what the program says of them. `runtime/test/migrate_checks.ml`
 checks all of this.
+
+A desktop app migrates its saved state the same way: when the host loads a state saved
+with another shape of a relation an input reads `from stored`, it checks the saved facts
+against what the program says of that input, runs the one tick (with `tick` and `now`
+when the app declares them), and the new state is checked and saved like any other. If
+the saved facts break what the program says of them, or the tick does not finish, the
+saved state is set aside (`state.olstate.rejected`) and the app starts from its initial
+facts. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
+without opening a window or saving anything, and prints how many facts each state relation
+has (and R's facts).
 
 ### The proof cache
 

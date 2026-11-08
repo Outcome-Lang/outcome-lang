@@ -69,6 +69,46 @@ seven(rid, w) :- ev(rid), win(w, s), match s with Project(x) => x == 7 | _ => fa
   if (count "home", count "proj", count "any", count "pair", count "seven") <> (1, 2, 2, 1, 1) then
     fail "home %d proj %d any %d pair %d seven %d" (count "home") (count "proj") (count "any") (count "pair") (count "seven");
   print_endline "cases: a case with values as a pattern matches its case and binds, compares or leaves its values";
+  (* in an aggregate's body: a pattern, and a case built from a bound name *)
+  let agg =
+    outputs "aggregates"
+      (base
+      ^ {|output nproj(rid: int, n: int)
+output low(rid: int, w: int)
+nproj(rid, count()) :- ev(rid), win(_, Project(_)).
+low(rid, min(w)) :- ev(rid), q = 8, win(w, Project(q)).
+|})
+  in
+  let show l = String.concat "; " (List.map (fun (r, vs) -> r ^ "(" ^ String.concat ", " (List.map Coreshow.value vs) ^ ")") l) in
+  let one = C.VInt (Zint.z_of_int 1) in
+  if agg <> List.sort compare [ (Lexer.intern "low", [ one; C.VInt (Zint.z_of_int 5) ]); (Lexer.intern "nproj", [ one; C.VInt (Zint.z_of_int 2) ]) ]
+  then fail "aggregates over case patterns: %s" (show agg);
+  print_endline "cases: count and min over a case pattern, and over a case built from a bound name";
+  (* keys through patterns: two rules that read the same window's case give
+     the same values (the checker sees each value as a match of the column),
+     and a case and a constant case of one column are told apart *)
+  let pk =
+    compile "keys"
+      {|enum screen = Home | Project(id: int).
+state viewer(w: int) { key (). keep. }
+state win(id: int, shows: screen) { key id. keep. }
+state outside(p: int, n: int) { key p. keep. }
+state att(p: int) { key p. keep. }
+view here(w: int, shows: screen) { key (). }
+here(w, s) :- viewer(w), win(w, s).
+view badge(n: int, c: str) { key (). }
+badge(n, "att") :- here(_, Project(p)), outside(p, n), att(p).
+badge(n, "done") :- here(_, Project(p)), outside(p, n), not att(p).
+view label(w: int, t: str) { key w. }
+label(w, "home") :- win(w, Home).
+label(w, "project") :- win(w, Project(_)).
+|}
+  in
+  if pk.Elab.keys <> [] then fail "keys left to run time: %s" (String.concat ", " (List.map fst pk.Elab.keys));
+  List.iter
+    (fun want -> if not (List.mem want pk.Elab.keys_report) then fail "not proved: %s" want)
+    [ "proved: key badge()"; "proved: key label(w)" ];
+  print_endline "cases: keys through case patterns are proved";
   rejected "a case with too few values" (base ^ {|pair(rid, w, b) :- ev(rid), win(w, Pair(b)).
 |}) "has 2 values";
   rejected "a pattern under not" (base ^ {|home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).

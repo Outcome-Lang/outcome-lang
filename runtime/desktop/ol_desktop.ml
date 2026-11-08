@@ -277,7 +277,7 @@ let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt 
    command line's words *)
 let positionals =
   let rec values = function
-    | ("--data" | "--package" | "--host") :: _ :: r -> values r
+    | ("--data" | "--package" | "--host" | "--show") :: _ :: r -> values r
     | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
@@ -375,11 +375,14 @@ let load_state () : C.db =
     let saved_had =
       ref (fun (d : C.reldecl) facts -> List.exists (fun ((r, _) : C.fact) -> r = d.C.rname) facts)
     in
+    (* the state relations as saved, when the file says *)
+    let saved_decls = ref None in
     let parsed =
       match Olart.of_string (read_file f) with
       | Olart.L [ Olart.A "ol-state-2"; Olart.L schema; Olart.L facts ] ->
           let had = List.filter_map (fun x -> try Some (Olart.sx_decl x) with Olart.Bad _ -> None) schema in
           saved_had := (fun d _ -> List.exists (fun (h : C.reldecl) -> h = d) had);
+          saved_decls := Some had;
           Some (Olart.L [ Olart.A "ol-state-1"; Olart.L facts ])
       | x -> Some x
       | exception (Olart.Bad _ | Sys_error _) -> None
@@ -387,6 +390,31 @@ let load_state () : C.db =
     match parsed with
     | Some (Olart.L [ Olart.A "ol-state-1"; Olart.L facts ]) -> (
         let facts = List.filter_map (fun x -> try Some (Olart.sx_fact x) with Olart.Bad _ -> None) facts in
+        (* A state relation saved in another shape, which an input reads
+           ([input old_r(...) from stored r]): its saved facts are that input's,
+           and one tick makes the new state from them (a migration, as ol run --db
+           does: LANGUAGE.md, Migrations) *)
+        let migrating =
+          match !saved_decls with
+          | None -> []
+          | Some had ->
+              List.filter
+                (fun (_, r) ->
+                  match
+                    ( List.find_opt (fun (d : C.reldecl) -> d.C.rname = r && d.C.rrole = C.State) decls,
+                      List.find_opt (fun (h : C.reldecl) -> h.C.rname = r) had )
+                  with
+                  | Some d, Some h -> d <> h
+                  | _ -> false)
+                !app.Olart.stored
+        in
+        let old =
+          List.concat_map
+            (fun (i, r) ->
+              List.filter_map (fun ((r', vs) : C.fact) -> if r' = r then Some (i, vs) else None) facts
+              |> List.filter (fun f -> C.db_okb decls [ f ]))
+            migrating
+        in
         let mine =
           List.filter
             (fun ((r, _) as fact) ->
@@ -396,7 +424,10 @@ let load_state () : C.db =
         in
         (* relations new since the state was saved start from their initial facts *)
         let fresh_rels =
-          List.filter (fun (d : C.reldecl) -> d.C.rrole = C.State && not (!saved_had d mine)) decls
+          List.filter
+            (fun (d : C.reldecl) ->
+              d.C.rrole = C.State && (not (!saved_had d mine)) && not (List.exists (fun (_, r) -> r = d.C.rname) migrating))
+            decls
         in
         let seeded =
           List.filter
@@ -404,7 +435,44 @@ let load_state () : C.db =
             (a ()).Olart.init
         in
         let st = C.add_facts (mine @ seeded) [] in
-        if List.length mine < List.length facts then
+        let st =
+          if migrating = [] then Some st
+          else
+            let oldn = C.add_facts old [] in
+            if
+              not
+                (C.inv_check !app.Olart.stored_props oldn oldn
+                && List.for_all (fun (r, ks) -> C.key_check oldn r ks) !app.Olart.stored_keys)
+            then begin
+              Printf.printf "saved state: the facts of %s break what this version says of them (its inputs from stored)\n%!"
+                (String.concat ", " (List.map snd migrating));
+              None
+            end
+            else
+              let now = C.VInt (Z.of_int (int_of_float (Unix.gettimeofday () *. 1000.))) in
+              let declared r = List.exists (fun (d : C.reldecl) -> d.C.rname = r) decls in
+              let inputs =
+                old
+                @ (if declared "tick" then [ ("tick", [ now ]) ] else [])
+                @ if declared "now" then [ ("now", [ now; now ]) ] else []
+              in
+              match C.tick 100_000 (a ()).Olart.prog st (C.add_facts inputs []) with
+              | Some (st', _) ->
+                  Printf.printf "saved state: migrated %s (%d saved facts read)\n%!"
+                    (String.concat ", " (List.map snd migrating)) (List.length old);
+                  Some st'
+              | None ->
+                  Printf.printf "saved state: migrating %s did not reach a fixpoint\n%!" (String.concat ", " (List.map snd migrating));
+                  None
+        in
+        match st with
+        | None ->
+            let aside = f ^ ".rejected" in
+            (try Sys.rename f aside with Sys_error _ -> ());
+            Printf.printf "saved state set aside as %s; starting fresh\n%!" aside;
+            init ()
+        | Some st ->
+        if List.length mine < List.length facts - List.length old then
           Printf.printf "saved state: %d facts of relations this version does not have (or of another type) left out\n%!"
             (List.length facts - List.length mine);
         if state_ok st then st
@@ -422,6 +490,26 @@ let load_state () : C.db =
    the self-test do not read (or set aside) the running app's state *)
 let state =
   ref (if Array.mem "--package" Sys.argv || Array.mem "--selftest" Sys.argv || Array.mem "cli" Sys.argv then C.add_facts [] [] else load_state ())
+
+(* --load-only: load the saved state (migrating it, or setting it aside, as a
+   start would), say how many facts of each state relation it has (and, with
+   --show r, the facts of r), and exit: no window, no process, nothing saved *)
+let () =
+  if flag "--load-only" then begin
+    List.iter
+      (fun (d : C.reldecl) ->
+        if d.C.rrole = C.State then
+          let n = List.length (List.filter (fun ((r, _) : C.fact) -> r = d.C.rname) !state) in
+          if n > 0 then Printf.printf "%s %d\n" d.C.rname n)
+      (a ()).Olart.prog.C.decls;
+    (match opt "--show" args with
+     | Some show ->
+         List.iter
+           (fun ((r, _) as f : C.fact) -> if r = show then Printf.printf "  %s\n" (Olart.to_string (Olart.fact_sx f)))
+           !state
+     | None -> ());
+    exit 0
+  end
 
 let save_state () =
   try

@@ -1159,6 +1159,47 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
       (fun (v, k, fields, subs, (p : pos)) ->
         let ex e = { e; pos = p } in
         let ys = List.map (fun _ -> fresh c "f") fields in
+        (* the other cases of its type, which the match must also cover *)
+        let others =
+          match List.assoc_opt v !env with
+          | Some (TyEnum u) -> (match union_of u with Some cs -> List.length cs > 1 | None -> true)
+          | _ -> true
+        in
+        (* a value of each type, for the match's other cases, which the guard
+           before it leaves out: when every field has one, each value is a
+           match of the column alone (the checker sees two such matches of
+           equal columns as equal), not a part of an option *)
+        let rec dflt (t : sty) : expr option =
+          match t with
+          | TyInt -> Some (ex (EInt Z.zero))
+          | TyStr -> Some (ex (EStr ""))
+          | TyBool -> Some (ex (EBool false))
+          | TyUnit -> Some (ex EUnit)
+          | TyList a -> Some (ex (ENil a))
+          | TyOpt a -> Some (ex (ENone a))
+          | TyPair (a, b) -> (match (dflt a, dflt b) with Some x, Some y -> Some (ex (ETuple [ x; y ])) | _ -> None)
+          | TyEnum n when nominal_of n = None && union_of n = None -> (
+              match List.assoc_opt n c.enums with Some (x :: _) -> Some (ex (EVar x)) | _ -> None)
+          | _ -> None
+        in
+        let direct = List.map (fun (_, t) -> dflt t) fields in
+        if List.for_all Option.is_some direct then begin
+          if others then
+            lit (LExpr (ex (EMatchCases (ex (EVar v), [ (k, ys, ex (EBool true), p); ("_", [], ex (EBool false), p) ]))));
+          List.iteri
+            (fun i (sub : expr) ->
+              let value () =
+                let arms = [ (k, ys, ex (EVar (List.nth ys i)), p) ] in
+                let arms = if others then arms @ [ ("_", [], Option.get (List.nth direct i), p) ] else arms in
+                ex (EMatchCases (ex (EVar v), arms))
+              in
+              match sub.e with
+              | EWild -> ()
+              | EVar y when enum_of c y = None -> lit (LBind (y, value (), sub.pos))
+              | _ -> lit (LExpr { e = EBin ("==", value (), sub); pos = sub.pos }))
+            subs
+        end
+        else
         let rec tuple = function [ y ] -> ex (EVar y) | y :: r -> ex (ETuple [ ex (EVar y); tuple r ]) | [] -> assert false in
         let rec tty = function [ (_, t) ] -> t | (_, t) :: r -> TyPair (t, tty r) | [] -> assert false in
         let some = ex (ECall ("some", [ tuple ys ])) in
@@ -2417,7 +2458,7 @@ let mem_hit = ref false
 let within (f : unit -> 'a) : 'a option =
   mem_hit := false;
   if !in_limit then Some (f ())
-  else if !proof_secs <= 0. then (
+  else if !proof_secs <= 0. || Sys.win32 (* no SIGALRM or interval timers: only the memory limit holds *) then (
     in_limit := true;
     match f () with
     | r -> in_limit := false; Some r
@@ -4621,25 +4662,29 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
         let p = h.hpos in
         let v x = { e = EVar x; pos = ap } in
         let wild = ref 0 in
+        (* each _ is named, in an atom or in a case pattern in one
+           (win(_, Project(_))), so every solution is told apart by named values *)
+        let rec named (x : expr) =
+          match x.e with
+          | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
+          | ECall (k, subs) when union_case k <> None -> { x with e = ECall (k, List.map named subs) }
+          | _ -> x
+        in
         let lits =
           List.map
             (function
               | LExpr ({ e = ECall (r, xs); _ } as a) when List.mem_assoc r c.rels ->
-                  LExpr
-                    { a with
-                      e =
-                        ECall
-                          ( r,
-                            List.map
-                              (fun (x : expr) ->
-                                match x.e with
-                                | EWild -> incr wild; { x with e = EVar ("%w" ^ string_of_int !wild) }
-                                | _ -> x)
-                              xs ) }
+                  LExpr { a with e = ECall (r, List.map named xs) }
               | l -> l)
             lits
         in
         let _, env = elab_body c lits in
+        (* the names elab_body makes up (an expression argument's value, a case
+           pattern's column and parts) follow from the named ones, and are made
+           up again, by other names, when the rule is elaborated *)
+        let env =
+          List.filter (fun (x, _) -> x = "" || x.[0] <> '%' || (String.length x > 2 && x.[1] = 'w')) env
+        in
         let ri = rel_info c h.hname p in
         let ncols = List.length ri.cols in
         if List.length h.hargs + 1 <> ncols then
