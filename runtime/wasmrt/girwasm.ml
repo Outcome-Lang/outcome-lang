@@ -299,24 +299,22 @@ let step_layout (k : C.gcodec) ins sts : ((int * int) list * string array) optio
   let pre = List.length pro + List.length pro' + List.length (C.counts_pro 0 kcs) in
   let defs = k.C.gk_step.C.gp_defs in
   let nd = List.length defs in
-  let rec go i acc =
-    if i > nd then Some (List.rev acc)
-    else
-      match C.cdefs C.bench_lib db (gi @ gt) (List.filteri (fun j _ -> j < i) defs) c0'' with
-      | Some ((_, code), _) -> go (i + 1) (List.length code :: acc)
-      | None -> None in
-  match go 0 [] with
+  (* one definition at a time, threading the globals and the state, as
+     cdefs does: la.(i) is the length of the first i definitions' code *)
+  let la = Array.make (nd + 1) 0 in
+  let rec go i gs c = function
+    | [] -> Some (gs, c)
+    | d :: r -> (
+        match C.cdefs C.bench_lib db gs [ d ] c with
+        | Some ((gs', code), c') -> la.(i + 1) <- la.(i) + List.length code; go (i + 1) gs' c' r
+        | None -> None) in
+  match go 0 (gi @ gt) c0'' defs with
   | None -> None
-  | Some lens ->
-      (* lens.(i): the code of the first i definitions *)
-      let la = Array.of_list lens in
+  | Some (gs, c1) ->
       let all_defs = la.(nd) in
       let main_len =
-        match C.cdefs C.bench_lib db (gi @ gt) defs c0'' with
-        | Some ((gs, _), c1) -> (
-            match C.cexp0 C.bench_lib db gs [] k.C.gk_step.C.gp_main c1 with
-            | Some ((_, cm), _) -> List.length cm
-            | None -> 0)
+        match C.cexp0 C.bench_lib db gs [] k.C.gk_step.C.gp_main c1 with
+        | Some ((_, cm), _) -> List.length cm
         | None -> 0 in
       let slots = (0, 0) :: List.init nd (fun d -> (pre + la.(d), 1 + d))
                   @ [ (pre + all_defs, 1 + nd); (pre + all_defs + main_len, 2 + nd) ] in
