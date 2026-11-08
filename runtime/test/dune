@@ -136,3 +136,11 @@
  (name wasm_codec_agrees)
  (modules wasm_codec_agrees)
  (libraries oc_core zarith unix wasmrt wasmio))
+
+; the Wasm backend's carried state (Girwasm.register_carried: load, step in
+; place, dump) against ist_tick fact by fact on small programs; wasmtime only
+(test
+ (name wasm_carried)
+ (modules wasm_carried)
+ (action (setenv OL_GEN check (run %{test})))
+ (libraries oc_core ollang olc gir_hook zarith wasmrt girwasm))
