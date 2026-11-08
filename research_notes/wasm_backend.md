@@ -862,24 +862,25 @@ argument types):
 | `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
 | `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
 | `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
-| `PRBsearch`, `PBsearch` | flat rows / int, bool, str key | yes on values (`rbsearch_call`, `pbsearch_*`) | **blocked**: see below | no |
+| `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
+| `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YL (YT ts)` both, flat | partly (`WasmMerge`): row relocation, the cell-building pass, push/advance/exit steps of the merge pass; the merge iteration itself is not proved | no | no: the bench entry now returns `YV` in one pass, so this two-pass `YL` design is superseded (its relocation lemma and steps carry over) |
 | others (`PSortRows`, `PSortPairs`, `PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 
-Blocked: `PBsearch`/`PRBsearch` cannot meet `inst_ok`. `prim_sem` is
-`bs_result (gbs bs_fuel ...)` and `Gir.bs_fuel` is closed with `Qed`, so
-no proof can know it is at least 33. Whenever `gbs bs_fuel` runs out
-(`None`), `prim_sem` is `None` and `call_spec` then forbids a normal
-return, which the Wasm search (that always finds the answer for tables
-below 2^32 rows) cannot avoid. Proposed change in `Gir.v` (not made here):
-`Definition bs_fuel : nat := 64.` followed by `Global Opaque bs_fuel.` and
-`Lemma bs_fuel_eq : bs_fuel = 64. Proof. Transparent bs_fuel. reflexivity. Qed.`
-(the `Opaque` keeps `cbn`/`simpl` from unfolding it, which is why it was
-closed with `Qed`); then `gbs 64` succeeds on any table of fewer than 2^32
-rows and the existing search proofs bridge as `rowcmp` did, after
-`f_rbsearch`/`f_bsearch_gen` are rewritten with `cmpb` inline (an instance
-cannot call another instance).
+Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
+now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
+runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
+The halving `bs_loop` is generic in the locals holding lo/hi/mid and in an
+inline row test that may change scratch locals (`loop_spec`, `bs_call`); it
+follows `Gir.gbs` on the `gv` rows directly (the older `WasmPrimsSearch`
+value-level proofs are superseded). Instance layout: parameters (ptr, count,
+key...), then locals lo, hi, mid, row address, scratch. `PRBsearch`'s test
+is `WasmRows.cmpb` against the key record, `< 0`; `PBsearch`'s is `kcmpb`
+(the row's first column against the key's flat values in locals), `< 0`,
+or `<= 0` for the upper bound. Neither allocates. Not covered: rows of zero
+size (all-unit records; count not bounded by memory) and `YRef` table
+arguments (the compiler passes carried tables as `YA` views).
 
 Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
 (exact: returns the old top, top + n after); copying a flat row keeps its
