@@ -288,4 +288,4 @@ Extraction "runtime/core/oc_core.ml"
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm gst_new gst_new_with gst_set gst_tick retag_ref
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout
-  GirWasm.compile_tick GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib.
+  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib.

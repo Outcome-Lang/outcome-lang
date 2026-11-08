@@ -419,8 +419,55 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
   the program. Input relations may have any columns, but the host can pass a
   non-flat one only empty (as a relation of no columns). Views are among
   `gc_rels` and are always empty.
-- Carried state (`load(inputs) -> i32`, `step(inputs) -> i32`, `dump() -> i32`,
-  tables persisting in module memory) is not implemented yet.
+- Carried state (`GirWasm.compile_carried`, from `GirGen.genh`'s step, load and
+  dump programs). The globals are global 0, the arena top ("hp"), and
+  global 1, the carried region's top. Table `j`'s header {ptr, count,
+  capacity} is at `tab_hdr j` = 8 + 16·j. Its rows lie below global 1, where
+  `reset` cannot reach them.
+  - Exports:
+    - `clear() -> i32`: empties both regions and returns the base.
+    - `reset() -> i32`: puts the arena back to global 1 and returns it.
+    - `alloc`.
+    - `load(inputs) -> i32`: from the state relations' facts (a header like
+      `tick`'s), builds the tables and writes their headers. It keeps
+      everything it allocated (global 1 := global 0) and returns 0.
+    - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
+      returns the header of the row results: outputs, then each state
+      relation's added rows, then its removed rows. The carried tables are
+      globals `nr ..` of the step program, each the constant address of its
+      header (type `YRef`).
+    - `dump() -> i32`: the state relations' facts, as a header.
+  - How `step` leaves each next table `j`, by its kind:
+    - The carried table itself (`PInsRows` in place): its header address
+      must be `tab_hdr j`, else trap.
+    - A new array: its (ptr, count, count) goes into the header.
+
+    When any table's rows end up above global 1 (a new table, or an insertion
+    that outgrew its capacity), the step keeps everything it allocated
+    (global 1 := global 0).
+  - Memory reclaim: garbage below global 1 grows only on such steps. The host
+    reclaims it by dump + clear + load, and does the same to roll back after
+    a trap, since a trapped step leaves the tables undefined.
+  - Host sequences (`runtime/wasmrt/girwasm.ml`):
+    - load: `clear`, write the state facts, `alloc(len)`, `load`.
+    - step: `reset`, write the inputs, `alloc(len)`, `step`, `decode_rels`.
+    - dump: `reset`, `dump`, `decode_rels`.
+  - Carried tables can also be read as arrays. A branch join of a carried
+    table and an array (`jc`) gives an array view: ptr and count from the
+    header. The read-only table primitives (`PToList`, `PLen`, `PGet`, the
+    searches, `PTabEq`) receive views, and `rmem`/`rflat` at `YA` accept
+    `GRef` values. Only `PInsRows` takes the table itself.
+  - Measured, module only, on the bench library (benchq headless, 2 cores,
+    2 runs):
+    - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
+      new row is appended in place.
+    - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
+    - OCaml genh, whole path: 0.5 µs and 221–279 µs.
+  - Caveat for the suite harness: its `OL_INCR=genh` loop reuses the first
+    tick's tables (immutable OCaml arrays). The module's tables are the
+    state, so for reach and report, whose state relations have no next rule,
+    the second step sees the emptied state and their timed responses differ.
+    The first tick of each agrees with the interpreter.
 
 ### Calling convention for primitives
 - The compiler takes a `prim_lib`, with these function indices:
