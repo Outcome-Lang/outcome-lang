@@ -320,7 +320,10 @@ Definition merge_arr_fn (minus : bool) (ta tb te : gty) : func :=
 
 (** Rows inserted into a carried table ([PInsRows]: the merge of the
     table and the new rows): in place when the capacity allows (a merge
-    from the end), else into a new buffer of twice the size. *)
+    from the end), else into a new buffer of twice the size. In place, the
+    header's fourth word (offset 12, which the step's prologue sets to the
+    count) becomes the lowest row index written, if lower: rows below it
+    are untouched ([GirWasm.keep_tab]). *)
 Definition ins_fn (tl : gty) (te : gty) : func :=
   mkfn (I32 :: flat tl) [I32] (fun c =>
     let (n, c) := fresh_vt I32 c in
@@ -358,6 +361,9 @@ Definition ins_fn (tl : gty) (te : gty) : func :=
             IIf None (move (row w) (row i ++ [i32 (sz te); sub32]) ++ [get i; i32 1; sub32; set i])
               (move (row w) [get A; get j; i32 1; sub32; i32 4; mul32; add32; ld32 0] ++ [get j; i32 1; sub32; set j]);
             IBr 0])];
+         (* the lowest row index written, into the header's fourth word
+            when below it (GirWasm.keep_tab scans the rows from there) *)
+         get w; get 0; ld32 12; IRel I32 RLtU; IIf None [get 0; get w; st32 12] [];
          get 0; get n; get k; add32; st32 4]
         (* a new buffer of twice the rows *)
         [get n; get k; add32; i32 2; mul32; set w; get w; i32 (sz te); mul32; ICall 0; set q;

@@ -56,7 +56,9 @@
     - An array: its [count] elements inline, one after the other, from
       [ptr] ([msize] bytes apart).
     - A table header ([YRef]), at [tab_hdr loc] for carried table [loc]: i32
-      ptr, i32 count, i32 capacity; rows as an array at ptr.
+      ptr, i32 count, i32 capacity; rows as an array at ptr. A fourth i32
+      (offset 12) is scratch of the carried step: the lowest row index an
+      in-place insertion wrote during the step ([keep_tab]).
 
     Memory: bytes [0, 8) are never used (so 0 is no cell); constants and
     everything a tick makes are allocated from a bump arena whose top is
@@ -1431,7 +1433,11 @@ Definition keep_str (kp ks kl kd kf : nat) (o : N) : list instr :=
      []].
 
 (** Table [j] (row types [tys], count at the step's start in local [kc]):
-    when its count changed, each row's strings kept ([kp], [ke] scratch). *)
+    when its count changed, each row's strings kept ([kp], [ke] scratch),
+    from the row whose index is in the header's fourth word (offset 12: the
+    prologue sets it to the count, and an in-place insertion lowers it to
+    the lowest index it wrote, [GirWasmBench.ins_fn]; rows below it are as
+    at the step's start, their strings below global 1). *)
 Definition keep_tab (kp ke ks kl kd kf kc : nat) (j : nat) (tys : list ty) : list instr :=
   let h := Z.of_N (tab_hdr j) in
   let rs := Z.of_N (msize (YT (map ty_gty tys))) in
@@ -1442,6 +1448,7 @@ Definition keep_tab (kp ke ks kl kd kf kc : nat) (j : nat) (tys : list ty) : lis
        IIf None
          [IConst I32 h; ILoad I32 None 0; ILocalSet kp;
           ILocalGet kp; IConst I32 h; ILoad I32 None 4; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalSet ke;
+          ILocalGet kp; IConst I32 h; ILoad I32 None 12; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalSet kp;
           IBlock None [ILoop None (
             [ILocalGet kp; ILocalGet ke; IRel I32 RGeU; IBrIf 1] ++
             flat_map (keep_str kp ks kl kd kf) so ++
@@ -1449,11 +1456,13 @@ Definition keep_tab (kp ke ks kl kd kf kc : nat) (j : nat) (tys : list ty) : lis
          []]
   end.
 
-(** Each table's count at the step's start, into locals [kcs]. *)
+(** Each table's count at the step's start, into locals [kcs] and into its
+    header's fourth word (the lowest row an insertion may have written). *)
 Fixpoint counts_pro (j : nat) (kcs : list nat) : list instr :=
   match kcs with
   | [] => []
-  | k :: r => [IConst I32 (Z.of_N (tab_hdr j)); ILoad I32 None 4; ILocalSet k] ++ counts_pro (S j) r
+  | k :: r => [IConst I32 (Z.of_N (tab_hdr j)); ILoad I32 None 4; ILocalSet k;
+               IConst I32 (Z.of_N (tab_hdr j)); ILocalGet k; IStore I32 None 12] ++ counts_pro (S j) r
   end.
 
 Fixpoint keep_tabs (kp ke ks kl kd kf : nat) (j : nat) (kcs : list nat) (sts : list (list ty)) : list instr :=

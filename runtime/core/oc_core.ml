@@ -36955,13 +36955,18 @@ let keep_tab kp ke ks kl kd kf kc0 j tys =
        kp) :: ((IConst (I32, h)) :: ((ILoad (I32, None,
        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
        Big_int_Z.unit_big_int)))) :: ((IConst (I32, rs)) :: ((IBin (I32,
-       BMul0)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet ke) :: ((IBlock (None,
+       BMul0)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet ke) :: ((ILocalGet
+       kp) :: ((IConst (I32, h)) :: ((ILoad (I32, None,
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+       Big_int_Z.unit_big_int))))) :: ((IConst (I32, rs)) :: ((IBin (I32,
+       BMul0)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet kp) :: ((IBlock (None,
        ((ILoop (None,
        (app ((ILocalGet kp) :: ((ILocalGet ke) :: ((IRel (I32,
          RGeU)) :: ((IBrIf (Stdlib.Int.succ 0)) :: []))))
          (app (flat_map (keep_str kp ks kl kd kf) (n0 :: l0)) ((ILocalGet
            kp) :: ((IConst (I32, rs)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
-           kp) :: ((IBr 0) :: []))))))))) :: []))) :: []))))))))))),
+           kp) :: ((IBr 0) :: []))))))))) :: []))) :: [])))))))))))))))))),
        [])) :: [])))))
 
 (** val counts_pro : int -> int list -> instr list **)
@@ -36971,8 +36976,11 @@ let rec counts_pro j = function
 | k :: r ->
   app ((IConst (I32, (Z.of_N (tab_hdr j)))) :: ((ILoad (I32, None,
     (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-    Big_int_Z.unit_big_int)))) :: ((ILocalSet k) :: [])))
-    (counts_pro (Stdlib.Int.succ j) r)
+    Big_int_Z.unit_big_int)))) :: ((ILocalSet k) :: ((IConst (I32,
+    (Z.of_N (tab_hdr j)))) :: ((ILocalGet k) :: ((IStore (I32, None,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))))) :: [])))))) (counts_pro (Stdlib.Int.succ j) r)
 
 (** val keep_tabs :
     int -> int -> int -> int -> int -> int -> int -> int list -> ty list list
@@ -37969,10 +37977,19 @@ let ins_fn tl0 te =
                (ld32 Big_int_Z.zero_big_int) :: [])))))))))
              ((get j) :: ((i32 Big_int_Z.unit_big_int) :: (sub32 :: (
              (set j) :: []))))))) :: ((IBr
-           0) :: [])))))))))))))) :: []))) :: ((get 0) :: ((get n0) :: (
-           (get k) :: (add32 :: ((st32 (Big_int_Z.mult_int_big_int 2
-                                   (Big_int_Z.mult_int_big_int 2
-                                   Big_int_Z.unit_big_int))) :: [])))))))))))))),
+           0) :: [])))))))))))))) :: []))) :: ((get w) :: ((get 0) :: (
+           (ld32 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+             Big_int_Z.unit_big_int)))) :: ((IRel
+           (I32, RLtU)) :: ((IIf0 (None,
+           ((get 0) :: ((get w) :: ((st32 (Big_int_Z.mult_int_big_int 2
+                                      (Big_int_Z.mult_int_big_int 2
+                                      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                      Big_int_Z.unit_big_int)))) :: []))),
+           [])) :: ((get 0) :: ((get n0) :: ((get k) :: (add32 :: ((st32
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    (Big_int_Z.mult_int_big_int 2
+                                                                    Big_int_Z.unit_big_int))) :: []))))))))))))))))))),
            ((get n0) :: ((get k) :: (add32 :: ((i32
                                                  (Big_int_Z.mult_int_big_int 2
                                                  Big_int_Z.unit_big_int)) :: (mul32 :: (
