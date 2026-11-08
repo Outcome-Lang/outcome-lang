@@ -411,3 +411,70 @@ Proof.
   - destruct (gty_eqb x y); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
   - destruct (tys_eqb x tys); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
 Qed.
+
+(** ** Running code: a weakest precondition
+
+    [wp M run code s st P]: running [code] from [s] and [st] either traps,
+    runs out of fuel, or ends normally in a state and stack satisfying [P];
+    never a branch or return out of it. *)
+
+Definition wp (M : wmodule) (run : list instr -> state -> list val -> outcome) (code : list instr)
+    (s : state) (st : list val) (P : state -> list val -> Prop) : Prop :=
+  match seq (step M run) code s st with
+  | ONormal s' st' => P s' st'
+  | OTrap | OOutOfFuel => True
+  | _ => False
+  end.
+
+Lemma wp_nil : forall M run s st (P : state -> list val -> Prop), P s st -> wp M run [] s st P.
+Proof. intros. exact H. Qed.
+
+Lemma wp_app : forall M run a b s st P,
+  wp M run a s st (fun s1 st1 => wp M run b s1 st1 P) -> wp M run (a ++ b) s st P.
+Proof.
+  intros M run a b s st P H. unfold wp in *. rewrite seq_app.
+  destruct (seq (step M run) a s st); auto.
+Qed.
+
+Lemma wp_cons : forall M run i rest s st P,
+  match step M run i s st with
+  | ONormal s1 st1 => wp M run rest s1 st1 P
+  | OTrap | OOutOfFuel => True
+  | _ => False
+  end -> wp M run (i :: rest) s st P.
+Proof. intros M run i rest s st P H. unfold wp. cbn [seq]. destruct (step M run i s st); auto. Qed.
+
+Lemma wp_mono : forall M run code s st (P Q : state -> list val -> Prop),
+  (forall s' st', P s' st' -> Q s' st') -> wp M run code s st P -> wp M run code s st Q.
+Proof. intros M run code s st P Q H W. unfold wp in *. destruct (seq (step M run) code s st); auto. Qed.
+
+Lemma wp_trap : forall M run rest s st P, wp M run (IUnreachable :: rest) s st P.
+Proof. intros. apply wp_cons. cbn. exact I. Qed.
+
+(** ** Locals *)
+
+(** [n] locals from [k]. *)
+Definition lslice (ls : list val) (k n : nat) : list val := firstn n (skipn k ls).
+
+Lemma skipn_nth_error : forall {A} (l : list A) k v, nth_error l k = Some v -> skipn k l = v :: skipn (S k) l.
+Proof.
+  intros A l. induction l as [|x l IH]; intros [|k] v E; cbn in *; try discriminate.
+  - injection E as ->. reflexivity.
+  - apply IH, E.
+Qed.
+
+Lemma lslice_S : forall ls k n v, nth_error ls k = Some v -> lslice ls k (S n) = v :: lslice ls (S k) n.
+Proof. intros ls k n v E. unfold lslice. rewrite (skipn_nth_error ls k v E). reflexivity. Qed.
+
+Lemma wp_get_vars : forall M run n k rest s st P,
+  (k + n <= length (s_locals s))%nat ->
+  wp M run rest s (rev (lslice (s_locals s) k n) ++ st) P ->
+  wp M run (get_vars k n ++ rest) s st P.
+Proof.
+  intros M run n. induction n as [|n IH]; intros k rest s st P Hk H.
+  - exact H.
+  - unfold get_vars. cbn [List.seq map app]. apply wp_cons. cbn [step exec_basic].
+    destruct (nth_error (s_locals s) k) as [v|] eqn:E; [| apply nth_error_None in E; lia].
+    fold (get_vars (S k) n). apply IH; [lia |].
+    rewrite (lslice_S _ _ _ v E) in H. cbn [rev] in H. rewrite <- app_assoc in H. exact H.
+Qed.
