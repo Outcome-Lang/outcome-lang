@@ -17,7 +17,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV.
 From OC Require GirWasmProof.
 Import ListNotations.
 
@@ -476,6 +476,12 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PLen, [YA te] => if (0 <? msize te)%N then Some (YI, f_len) else None
   | PArr, [YV te] => Some (YA te, f_arr_id)
   | PUn OStrLen, [YS] => Some (YI, f_len)
+  | PMergeRows _, [YV (YT a); YV (YT b)] =>
+      if flat_row a b && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 32)%N
+      then Some (YV (YT a), f_mergev false a) else None
+  | PMinusRows _, [YV (YT a); YV (YT b)] =>
+      if flat_row a b && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 32)%N
+      then Some (YV (YT a), f_mergev true a) else None
   | PRBsearch _, [YA (YT a); YT b] => if flat_row a b && (0 <? msize (YT a))%N then Some (YI, f_rbs a) else None
   | PBsearch _ upper, [YA (YT (t0 :: rest)); kt] =>
       if gty_eqb t0 kt && flat_key t0 && (0 <? msize (YT (t0 :: rest)))%N
@@ -507,7 +513,9 @@ Proof.
         | apply len_inst; apply N.ltb_lt; assumption
         | apply arr_id_inst | apply strlen_inst
         | apply rbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
-        | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption] ].
+        | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
+        | apply (mergev_inst _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
+        | apply (mergev_inst _ true); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption] ].
 Qed.
 
 Print Assumptions proved_lib_ok.
