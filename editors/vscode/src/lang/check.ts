@@ -800,7 +800,7 @@ class Checker {
         switch (a.k) {
           case "wild": return;
           case "var": {
-            if (this.enumOf(a.name)) {
+            if (this.enumOf(a.name) || this.unionCase(a.name)) {
               this.constant(a, t);
               return;
             }
@@ -824,6 +824,38 @@ class Checker {
           default: {
             if (a.k === "un" && a.op === "-" && a.a.k === "int") {
               this.constant(a, t);
+              return;
+            }
+            // A case with values as a pattern (win(w, Project(p))): only facts with
+            // that case; its values bound, or compared when bound already or constant
+            const uc = a.k === "call" && t.t === "enum" ? this.unionCase(a.f.name) : undefined;
+            if (a.k === "call" && uc && t.t === "enum" && uc.union.name.name === t.name && uc.fields.length > 0 &&
+                a.args.some((x) => x.k === "wild" || (x.k === "var" && !this.enumOf(x.name) && !this.unionCase(x.name) && !lookup(env, x.name)))) {
+              const k = a.f.name, nf = uc.fields.length, ns = a.args.length;
+              if (nf !== ns)
+                this.fail(a.pos, a, `${k} has ${nf} value${nf === 1 ? "" : "s"} but ${ns} ${ns === 1 ? "is" : "are"} given`);
+              if (negated)
+                this.fail(a.pos, a,
+                  `under 'not', a case gives every value, each bound already (not ${rel.name}(..., ${k}(x), ...) with x bound): to say no fact has the case at all, use a view`);
+              a.args.forEach((x, j) => {
+                const ft = uc.fields[j].ty;
+                if (x.k === "wild") return;
+                if (x.k === "var" && !this.enumOf(x.name) && !this.unionCase(x.name)) {
+                  const bound = lookup(env, x.name);
+                  if (bound) {
+                    if (!tyEq(bound, ft)) this.fail(x.pos, x, `${x.name} is a ${showTy(bound)} but is compared with a ${showTy(ft)}`);
+                    this.varTypes.set(x.start, bound);
+                  } else {
+                    this.notACase(x.pos, x, x.name);
+                    env = [[x.name, ft], ...env];
+                    this.varTypes.set(x.start, ft);
+                  }
+                  return;
+                }
+                const tx = this.elab(env, x);
+                if (!fits(x, tx, ft)) this.fail(x.pos, x, `expected ${showTy(ft)} here but this has type ${showTy(tx)}`);
+              });
+              binds = true;
               return;
             }
             // An expression argument: computed first, then joined on.

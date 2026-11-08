@@ -1230,6 +1230,38 @@ function partsAcrossFiles(): void {
 }
 
 /** terminol (another checkout, read only): every file checks with no built-in errors. */
+// ---------- a case with values as a pattern (runtime/test/case_checks.ml) ----------
+
+function casePatterns(): void {
+  const base = [
+    "enum screen = Home | Project(id: int) | Pair(a: int, b: str).",
+    "input ev(rid: int)",
+    "state win(id: int, shows: screen)",
+    "key win(id).",
+    "output home(rid: int, w: int)",
+    "output proj(rid: int, w: int, p: int)",
+    "output pair(rid: int, w: int, b: str)",
+    "",
+  ].join("\n");
+  const good = base + [
+    "home(rid, w) :- ev(rid), win(w, Home).",
+    "proj(rid, w, p) :- ev(rid), win(w, Project(p)).",
+    "proj(rid, w, 0) :- ev(rid), win(w, Project(_)).",
+    "pair(rid, w, b) :- ev(rid), win(w, Pair(4, b)).",
+    "proj(rid, w, p) :- ev(rid), p = 7, win(w, Project(p)).",
+    "",
+  ].join("\n");
+  ok(errorsOf(good).length === 0, `case patterns: the program checks: ${errorsOf(good)}`);
+  // a valueless case is a constant, not a new name: its type must fit the column
+  ok(errorsOf(base + "output n(rid: int, w: int)\nn(rid, w) :- ev(rid), win(w, Home), w > 0.\n").length === 0, "a valueless case in an atom is a constant");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")[0]?.startsWith("Pair has 2 values but 1 is given"),
+    `a case with too few values: ${errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(b)).\n")}`);
+  ok(errorsOf(base + "home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).\n")[0]?.startsWith("under 'not', a case gives every value"),
+    "a pattern under not");
+  ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(\"x\", b)).\n")[0]?.startsWith("expected int here but this has type str"),
+    "a pattern's constant has its field's type");
+}
+
 function terminol(): void {
   const t = process.env.TERMINOL ?? path.resolve(repo, "../../repos/terminol");
   if (!existsSync(path.join(t, "terminol.ol"))) {
@@ -1449,6 +1481,7 @@ async function grammar(): Promise<void> {
   pageWith();
   parts();
   partsAcrossFiles();
+  casePatterns();
   terminol();
   await grammar();
   await lsp(process.argv.includes("--parity"));
