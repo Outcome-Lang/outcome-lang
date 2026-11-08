@@ -467,6 +467,53 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
 - `PInsRows` writes carried tables in place, below `hp`; its spec needs a
   frame over the tables region (not yet in `inst_ok`).
 
+### Performance study (2026-11-07, module-only tick, OL_WASM_TICK_ONLY)
+Variants are cumulative, measured with benchq (headless, 2 cores, docker
+pinned to core 3, other agents active), 2 interleaved runs each, mean in µs:
+
+| variant | todo-get-1000 | report-300x1500 | reach-200 | kind |
+|---|---|---|---|---|
+| base (17632dc) | 383 | 317 | 111 | |
+| + inline arena bump (`alloc_into`), library allocs inline | 357 | 312 | 112 | compiler (+ library) |
+| + fused concat chains, inline `PLen`/`PGet`, sorted-input fast path in sort | 274 | 281 | 104 | compiler (+ library) |
+| + maps into arrays (`XFoldR`/`XRange` cons-only bodies give `YV`; outputs need no copy) | 229 | 263 | ~110 (noisy) | compiler |
+| + sort/merge/minus into arrays, `PToList` = identity (library) | 274 | 264 | 99 | library: worse on already-sorted input (copies) |
+
+For comparison, bench/wasmceiling is 16.7 (todo-get-1000) and 7.4 (report).
+The compiler-level changes are adopted (d90078f): inline bump, concat
+fusion, inline `PLen`/`PGet`, maps into arrays.
+
+Where the remaining gap is: not in per-operation code quality but in the
+shape of the GIR the full tick runs.
+- The tick recomputes and copies every state relation: on each tick the
+  `next` rules re-derive the state, and the rows are sorted (checked sorted),
+  merged and turned into an array again. todo-post-1000, which renders
+  nothing, costs about 160 µs per tick, about half of todo-get-1000. The
+  carried in-place form (`genh`: load/step/dump, tables kept in module memory)
+  removes this; it is the next compiler entry point.
+- Rendering goes through many passes over the rows, each allocating, before
+  the response string exists: a string per row (show, escape, concatenation),
+  the collect pairs, a sort check, `group_code`'s tuples and cells,
+  `rows_of_groups`, a fold to a list of strings, and finally the join. The
+  ceiling writes each row once into the output buffer. Closing this needs
+  either GIR-level fusion in GirGen (collect/group/fold/join) or a string
+  calling convention in which a concat chain or join measures its operands
+  and the string primitives write straight into the destination (`escape`
+  and `show` as length + write-into pairs). Both are design decisions above
+  the instruction level.
+
+Library-quality items (for the primitives piece):
+- allocate inline (bump global 0, call `alloc` only past the memory's end);
+- `sort_dedup`: check strict sortedness first and return the input unchanged
+  (cells), and do not copy into an array then;
+- merge/minus: write the output in one pass; array outputs pay off only when
+  the consumer is `PArr`;
+- `show`/`escape`: write digits and escapes straight into the final buffer
+  (two-phase measure + write);
+- monomorphic comparisons per row type (the bench library already generates
+  them per type); string equality through memcmp-style word compares;
+- `join`: one length pass and one copy pass (already the case).
+
 ### The benchmark library (UNPROVED)
 `theories/GirWasmBench.v` (`bench_lib`) provides WasmSub code for the
 primitives above, so the backend runs end to end before WasmPrims lands. It
