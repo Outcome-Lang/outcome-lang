@@ -546,9 +546,33 @@ Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
   `f_concat 0` and `f_show 0` have the bench library's signatures
   (`concat_fn`, `show_fn`: alloc at function 0, same params and results), so
   they can replace those entries directly.
-- Bridged to `inst_ok`: none yet. Next: state each proved function as
-  `inst_ok` on `rflat`/`str_at`/`rmem` (string relation: `bytes_at` <->
-  `str_at`; result arena from alloc_spec's arena), starting with OConcat and
-  OShow, then rowcmp/PRBsearch/PTabEq/PBsearch with GirWasm's field offsets
-  (`fld_offs`) and list cells (element at +8). Still to write: merge/minus,
-  sort, PInsRows, OEscape.
+- `theories/WasmLib.v` (branch wasm-prims): the proved library
+  `proved_lib` (`pl_funcs = [f_strcmp]`, so `f_strcmp` is module function
+  1) and `proved_lib_ok : lib_ok GirWasm.alloc proved_lib`, Print
+  Assumptions closed. Instances not listed as bridged below answer `None`.
+  Bridging lemmas: `call_spec_fuel` (a `call_spec` from some fuel on holds
+  for all fuel, by `step_mono`), `str_at_bytes`/`bytes_str_at`
+  (`GirWasm.str_at` <-> `WasmPrims.bytes_at`), `rflats1`/`rflats2`,
+  `rflat_YS`/`rflat_YI` (argument shapes), `arena_after`.
+  `WasmArena.alloc_res` (and `concat_call`/`show_call`) now also give
+  `hp' <= mem_size m'` and `mem_pages m' <= max_pages`, which the result's
+  `arena` needs.
+- Instances calling helpers: an instance cannot call another instance (its
+  index depends on the program), so a helper must be in `pl_funcs` (fixed,
+  type-independent) or inline. Row comparisons depend on the row type, so
+  they are inlined into each instance that needs them (search, table
+  equality, merge, sort); only `f_strcmp` is a library function.
+
+Per primitive (proved = against the value spec; bridged = `inst_ok` in
+`proved_lib`; replaces = the `bench_inst` entry can be dropped for these
+argument types):
+
+| primitive | argument types | proved | bridged | replaces bench |
+|---|---|---|---|---|
+| `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes |
+| `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes |
+| `PRowCmp` | flat rows | yes, as a call to `f_rowcmp` (column offsets explicit) | no | no |
+| `PRBsearch` | flat rows | yes, calling `f_rowcmp` at a fixed index | no | no |
+| `PTabEq` | flat rows | yes, calling `f_rowcmp` at a fixed index | no | no |
+| `PBsearch` | int/bool/str key | yes, wrapper + per-instance generic search | no | no |
+| others | | no | no | no |

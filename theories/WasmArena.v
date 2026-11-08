@@ -55,7 +55,7 @@ Definition alloc_res (s : state) (st : list val) (n hp : Z) (g' : list val) (o :
   o = OTrap \/
   exists q hp' m', o = ONormal (mk_state (s_locals s) (V32 hp' :: g') m') (V32 q :: st) /\
     hp <= q /\ q + n <= hp' /\ hp' <= Z.of_N (mem_size m') /\ hp' < 2 ^ 32 /\
-    agree_below (Z.to_N hp) (s_mem s) m'.
+    (mem_pages m' <= max_pages)%N /\ agree_below (Z.to_N hp) (s_mem s) m'.
 
 Definition alloc_ok (M : wmodule) (ka : nat) : Prop :=
   forall F (s : state) st n hp g',
@@ -120,8 +120,8 @@ Section ConcatProof.
     let o := step M (exec (S (S F)) M) (ICall kc) s (V32 lb :: V32 pb :: V32 la :: V32 pa :: st) in
     o = OTrap \/
     exists q hp' m', o = ONormal (mk_state (s_locals s) (V32 hp' :: g') m') (V32 (la + lb) :: V32 q :: st) /\
-      bytes_at m' q (A ++ B) /\ hp <= q /\ q + la + lb <= hp' /\ hp' < 2 ^ 32 /\
-      agree_below (Z.to_N hp) (s_mem s) m'.
+      bytes_at m' q (A ++ B) /\ hp <= q /\ q + la + lb <= hp' /\ hp' <= Z.of_N (mem_size m') /\ hp' < 2 ^ 32 /\
+      (mem_pages m' <= max_pages)%N /\ agree_below (Z.to_N hp) (s_mem s) m'.
   Proof.
     intros F [locs gs m] st pa pb A B hp g' Hg Har Hhp HA HAl HB HBl la lb o. subst o.
     cbn [s_globals s_mem s_locals] in *. subst gs.
@@ -148,7 +148,7 @@ Section ConcatProof.
     pose proof (Halloc F (mk_state [V32 pa; V32 la; V32 pb; V32 lb; V32 0] (V32 hp :: g') m)
                 [] (la + lb) hp g' eq_refl Har Hhp ltac:(unfold la, lb in *; lia)) as Hal.
     unfold alloc_res in Hal.
-    destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Ag Sz]]]]]]]]]].
+    destruct Hal as [Et | [q [hp' [m' [Ea [Q1 [Q2 [Q3 [Q4 [Pg [Ag Sz]]]]]]]]]]].
     { left. rewrite Et. reflexivity. }
     rewrite Ea. cbn [s_locals s_mem].
     assert (Wq : wrap I32 q = q) by (apply wrap_small; unfold la, lb in *; lia).
@@ -169,7 +169,7 @@ Section ConcatProof.
       by (unfold in_bounds; rewrite Sz1; apply N.leb_le; unfold la, lb in *; lia).
     goa.
     right. do 3 eexists. split; [reflexivity |].
-    split; [| split; [lia | split; [lia | split; [lia |]]]].
+    split; [| split; [lia | split; [lia | split; [unfold m1, mem_size in *; cbn [mem_pages] in *; lia | split; [lia | split; [exact Pg |]]]]]].
     - (* the bytes *)
       repeat split.
       + lia.
