@@ -13,8 +13,6 @@ val snd : ('a1 * 'a2) -> 'a2
 
 val length : 'a1 list -> int
 
-val app : 'a1 list -> 'a1 list -> 'a1 list
-
 type comparison =
 | Eq
 | Lt
@@ -39,9 +37,15 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val leb : int -> int -> bool
+
+val ltb : int -> int -> bool
+
 val divmod : int -> int -> int -> int -> int * int
 
 val div : int -> int -> int
+
+val modulo : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
 
@@ -214,6 +218,16 @@ module Pos :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val coq_Nsucc_double : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_Ndouble : Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val iter_op : ('a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int -> 'a1 -> 'a1
 
   val to_nat : Big_int_Z.big_int -> int
@@ -241,6 +255,8 @@ module Coq_Pos :
 
   val size : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
@@ -261,6 +277,12 @@ module N :
   val pos_div_eucl :
     Big_int_Z.big_int -> Big_int_Z.big_int ->
     Big_int_Z.big_int * Big_int_Z.big_int
+
+  val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val succ : Big_int_Z.big_int -> Big_int_Z.big_int
 
@@ -286,6 +308,10 @@ module N :
 
   val div : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val modulo : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+  val shiftl : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val shiftr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
@@ -293,9 +319,9 @@ module N :
   val to_nat : Big_int_Z.big_int -> int
 
   val of_nat : int -> Big_int_Z.big_int
- end
 
-val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+  val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
+ end
 
 val seq : int -> int -> int list
 
@@ -321,21 +347,13 @@ val rev : 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
-val concat : 'a1 list list -> 'a1 list
-
 val list_eq_dec : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
 
-val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
-
 val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
-
-val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
-
-val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
@@ -473,6 +491,92 @@ val check_value : value -> ty -> bool
 val check_values : value list -> ty list -> bool
 
 val lookup : (string * 'a1) list -> string -> 'a1 option
+
+val w32 : Big_int_Z.big_int
+
+val mask32 : Big_int_Z.big_int
+
+val add32 : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val rotr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val shr : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ch :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val maj :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int
+
+val bsig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val bsig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig0 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val ssig1 : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val k : Big_int_Z.big_int list
+
+val h0 : Big_int_Z.big_int list
+
+val bytes_of : string -> Big_int_Z.big_int list
+
+val string_of : Big_int_Z.big_int list -> string
+
+val be_bytes : Big_int_Z.big_int -> Big_int_Z.big_int list
+
+val be_word :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int
+
+val words : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val pad : Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val blocks : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list list
+
+val sched : int -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val round :
+  Big_int_Z.big_int list -> (Big_int_Z.big_int * Big_int_Z.big_int) ->
+  Big_int_Z.big_int list
+
+val compress :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val sha256 : string -> string
+
+val xor_bytes :
+  Big_int_Z.big_int list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val hmac_key : string -> Big_int_Z.big_int list
+
+val hmac : string -> string -> string
+
+val pbkdf2 : string -> string -> Big_int_Z.big_int -> string
+
+val hex_digit : Big_int_Z.big_int -> char
+
+val hex : string -> string
+
+val sha256_hex_ref : string -> string
+
+val hmac_hex_ref : string -> string -> string
+
+val pbkdf2_hex_ref : string -> string -> Big_int_Z.big_int -> string
+
+val sha256_hex : string -> string
+
+val hmac_hex : string -> string -> string
+
+val pbkdf2_hex : string -> string -> Big_int_Z.big_int -> string
+
+val pw_iterations : Big_int_Z.big_int
+
+val password_hash_hex : string -> string -> string
 
 type 'x compare0 =
 | LT
@@ -3280,6 +3384,7 @@ type unop =
 | OChars
 | OLower
 | OUpper
+| OSha256
 | OCharLen
 | OFromByte
 | ORev
@@ -3412,6 +3517,8 @@ type binop =
 | OOr
 | OConcat
 | OPrefix
+| OHmac
+| OPwHash
 | OSlice
 | OByte
 | OFind
@@ -4085,10 +4192,14 @@ type tm =
 | TUn of unop * tm
 | TBin of binop * tm * tm
 | TIf of tm * tm * tm
+| TPr of tm * tm
+| TE of string * expr * tm
 
 val unop_eq_dec : unop -> unop -> bool
 
 val binop_eq_dec : binop -> binop -> bool
+
+val pexpr_eq_dec : expr -> expr -> bool
 
 val atom_eq_dec : atom -> atom -> bool
 
@@ -4097,6 +4208,32 @@ val tm_eq_dec : tm -> tm -> bool
 val tm_eqb : tm -> tm -> bool
 
 type tmap = string -> tm option
+
+val tx_fv : string list -> expr -> string list
+
+val tx_var : string
+
+val tx_tuple : tm list -> tm
+
+val tx_lets : string list -> expr -> expr
+
+val bticks : int -> string
+
+val cn : int -> string
+
+val rn : (string * string) list -> string -> string
+
+val var_of : expr -> string option
+
+val anorm : int -> (string * string) list -> expr -> expr
+
+val tm_total : tm -> bool
+
+val tx_terms : string list -> tmap -> string list -> tm list option
+
+val opaque : string list -> tmap -> expr -> tm option
+
+val trs : string list -> tmap -> expr -> tm option
 
 val tr : tmap -> expr -> tm option
 
@@ -4246,6 +4383,10 @@ val const_of : tm list list -> tm -> tm
 val fold_un : tm list list -> unop -> tm -> tm
 
 val fold_bin : tm list list -> binop -> tm -> tm -> tm
+
+val fold_pr : tm list list -> tm -> tm -> tm
+
+val fold_te : tm list list -> string -> expr -> tm -> tm
 
 val canon0 : tm list list -> tm -> tm
 
@@ -4409,8 +4550,6 @@ val elem_ok : reldecl list -> props -> rule -> expr -> string -> expr -> bool
 val agg_fold_ok : reldecl list -> props -> rule -> prop -> bool
 
 val pat_vars0 : pat list -> string list option
-
-val pexpr_eq_dec : expr -> expr -> bool
 
 val is_const_int : expr -> bool
 
@@ -4592,14 +4731,6 @@ val utf8_of : Big_int_Z.big_int -> char list
 
 val simple_esc : char -> char option
 
-val cons_all :
-  char list -> (char list * char list) option -> (char list * char list)
-  option
-
-val high : Big_int_Z.big_int -> bool
-
-val low : Big_int_Z.big_int -> bool
-
 val pstr : char list -> (char list * char list) option
 
 val int_part : char list -> (Big_int_Z.big_int * char list) option
@@ -4631,6 +4762,37 @@ val json_fields :
   (string * ty) list -> (string * json) list -> value list option
 
 val json_get : (string * ty) list -> string -> value list option
+
+type jstep =
+| JKey of string
+| JIdx of int
+| JParse
+
+type jpath = jstep list
+
+type jshape =
+| JScalar of ty
+| JList of (jpath * ty) list
+
+val jget : jpath -> json -> json option
+
+val tuple_ty : ty list -> ty
+
+val tuple_val : value list -> value
+
+val shape_ty : jshape -> ty
+
+val parts_val : (jpath * ty) list -> json -> value list option
+
+val elems_val : (jpath * ty) list -> json list -> value list option
+
+val list_val : value list -> value
+
+val shape_val : jshape -> json -> value option
+
+val json_paths : (jpath * jshape) list -> json -> value list option
+
+val json_get_at : (jpath * jshape) list -> string -> value list option
 
 val hexd : int -> char
 
@@ -4702,17 +4864,17 @@ val message_facts :
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (string * ty) list)) list }
+                jsons : (string * (string * (jpath * jshape) list)) list }
 
 val last2 : value list -> ((value list * value) * value) option
 
 val json_facts :
-  (string * (string * (string * ty) list)) list -> string ->
+  (string * (string * (jpath * jshape) list)) list -> string ->
   Big_int_Z.big_int -> value list -> db
 
 val ext_facts :
-  (string * ty list) list -> (string * (string * (string * ty) list)) list ->
-  Big_int_Z.big_int -> string -> db
+  (string * ty list) list -> (string * (string * (jpath * jshape) list)) list
+  -> Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db
 
@@ -5205,7 +5367,7 @@ type plab = { pkey : int option; pparts : (value * rlab) list; pdef : rlab }
 
 type labeling = (rel * plab) list
 
-val high0 : rlab
+val high : rlab
 
 val plab_of : labeling -> rel -> plab
 
@@ -9121,7 +9283,7 @@ val i32 : Big_int_Z.big_int -> instr
 
 val i64 : Big_int_Z.big_int -> instr
 
-val add32 : instr
+val add0 : instr
 
 val sub32 : instr
 
@@ -9280,7 +9442,7 @@ val jbody : ge -> ge
 
 val len_minus_1_minus : ge -> ge -> ge
 
-val jstep : ge -> ge
+val jstep0 : ge -> ge
 
 val join_loop : ge -> ge -> ge
 
