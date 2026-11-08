@@ -419,6 +419,42 @@ doubled buffer, which the epilogue copies into the gap (9.1 µs; before
 started at the lowest written row it scanned the whole table: 5.7 µs
 chained.
 
+#### The host boundary per step (`OL_WASM_PROF=2`)
+
+`OL_WASM_PROF=2` times each phase of a step's host side with
+`Unix.gettimeofday` (each phase includes one clock read, about 20-40 ns)
+and prints the mean per step at exit. Chained suite ticks
+(`OL_WASM_NORELOAD=1 OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w`), benchq
+headless 2 cores, 3 runs each (ns per step; the timed suite tick in µs):
+
+| benchmark | reset | inputs (encode, alloc, write) | step call | decode results | reclaim check | outside the call | suite tick |
+|---|---|---|---|---|---|---|---|
+| todo-post-1000 | 40-46 | 410-564 | 514-600 | 309-385 | 52-59 | 811-1053 | 1.77-1.90 |
+| todo-get-10 | 41-44 | 449-603 | 2182-2432 | 361-421 | 49-67 | 900-1123 | 3.91-4.04 |
+| todo-get-1000 | 73-121 | 874-1727 | 179000-222000 | 36400-74200 | 170-405 | 37600-76500 | 264-283 |
+
+Around a 0.5 µs step the host spends about 0.8-1.0 µs, against a target
+of 150 ns. Where it goes, and what would remove it:
+
+- inputs (~0.45 µs): `encode_rels_n` builds the image in an OCaml string,
+  then `alloc` (a call) and `Wasmrt.write` copy it. Writing straight into
+  the memory view, with the size computed first, removes the string, the
+  copy, and (with the gap fixed for the instance) the `alloc` call: the
+  step's argument is `global 1 + gap` and the host can bump global 0
+  itself through the "hp" export, or the step can do it.
+- decode (~0.3-0.4 µs for post, 36-74 µs for get-1000, the 70 KB page):
+  every output, added and removed row becomes OCaml values at once. The
+  response could be decoded eagerly and adds and dels left as a view that
+  the commit path reads; for get-1000 most of the cost is the page string
+  copy, which a view (a bigarray slice) would avoid until the socket write.
+- reset (~40 ns) and the reclaim check (~50 ns, a second `reset` call to
+  read global 0): one call each; the reclaim check can read the "hp"
+  global instead of calling, and reset can be folded into the step (it
+  only sets global 0 := global 1).
+- the step call itself: `Wasmrt.call` allocates its argument array and
+  an option per call; a dedicated `call1_i32` stub without the array and
+  with the result unboxed removes those.
+
 Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s,
 `--workers 1`, benchq headless 8 cores, medians of 3 alternating runs,
 requests/s and p50 latency; no bad replies). `w` is now the carried kind
