@@ -83,6 +83,7 @@ theories/GirWasmLoop.v
 theories/GirWasmMem.v
 theories/GirWasmSim.v
 theories/GirWasmWrites.v
+theories/GirWasmArith.v
 theories/GirWasmBench.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v

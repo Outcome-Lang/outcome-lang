@@ -771,16 +771,110 @@ Definition int_op (o : Expr.binop) (c : cst) : option (list instr * cst) :=
   | _ => None
   end.
 
+(** *** [PArith] modulo a positive divisor
+
+    [CBin OMod e (CVar j)] where [e] is [+], [-], [*] over arguments and has
+    a product (std/text.ol's [mix]: [(a * 2862933555777941757 + ...) %
+    4611686018427387847]): [e] is computed modulo the divisor [m] (argument
+    [j]; a trap unless [m > 0]). [Z.modulo] by a positive [m] is a ring
+    morphism onto [[0, m)], so every intermediate value is reduced, below
+    [m < 2^62], and no product needs more than 64 bits: a product of two
+    reduced values is formed bit by bit (double, then add the multiplicand
+    when the bit is set, each step reduced), or directly when both are below
+    [2^31]. Scratch i64 locals: [kt], [kx], [ky], [kr]; the divisor in [km].
+    The proof is [GirWasmArith.mod_tmpl_ok]. *)
+
+Fixpoint ring_tmpl (t : ctree) : bool :=
+  match t with
+  | CVar _ => true
+  | CBin (OAdd | OSub | OMul) a b => ring_tmpl a && ring_tmpl b
+  | _ => false
+  end.
+
+Fixpoint has_mul (t : ctree) : bool :=
+  match t with
+  | CBin OMul _ _ => true
+  | CBin _ a b => has_mul a || has_mul b
+  | _ => false
+  end.
+
+(** The divisor's argument, when [CBin o a b] is compiled modulo it. *)
+Definition mod_form (o : Expr.binop) (a b : ctree) : option nat :=
+  match o, b with
+  | OMod, CVar j => if ring_tmpl a && has_mul a then Some j else None
+  | _, _ => None
+  end.
+
+(** On the stack an i64 [t] in [[0, 2m)]: [t mod m]. *)
+Definition add_fix (kt km : nat) : list instr :=
+  [ILocalTee kt; ILocalGet km; IBin I64 BSub; ILocalGet kt; ILocalGet kt; ILocalGet km; IRel I64 RGeU; ISelect].
+
+(** On the stack an i64 [t] in [(-m, m)]: [t mod m]. *)
+Definition neg_fix (kt km : nat) : list instr :=
+  [ILocalTee kt; ILocalGet km; IBin I64 BAdd; ILocalGet kt; ILocalGet kt; IConst I64 0; IRel I64 RLtS; ISelect].
+
+(** [kr := (2 kr + x * bit j of y) mod m]. *)
+Definition mul_round (kx ky kr kt km : nat) (j : Z) : list instr :=
+  [ILocalGet kr; ILocalGet kr; IBin I64 BAdd] ++ add_fix kt km ++
+  [ILocalGet kx; ILocalGet ky; IConst I64 j; IBin I64 BShrU; IConst I64 1; IBin I64 BAnd; IBin I64 BMul;
+   IBin I64 BAdd] ++ add_fix kt km ++ [ILocalSet kr].
+
+(** Bits [n - 1] down to [0]. *)
+Fixpoint mul_rounds (kx ky kr kt km : nat) (n : nat) : list instr :=
+  match n with
+  | O => []
+  | S n' => mul_round kx ky kr kt km (Z.of_nat n') ++ mul_rounds kx ky kr kt km n'
+  end.
+
+(** On the stack [x], [y] in [[0, m)]: [x * y mod m]. *)
+Definition mul_mod (kx ky kr kt km : nat) : list instr :=
+  [ILocalSet ky; ILocalSet kx;
+   ILocalGet kx; IConst I64 (2 ^ 31); IRel I64 RLtU; ILocalGet ky; IConst I64 (2 ^ 31); IRel I64 RLtU; IBin I32 BAnd;
+   IIf None [ILocalGet kx; ILocalGet ky; IBin I64 BMul; ILocalGet km; IBin I64 BRemU; ILocalSet kr]
+            ([IConst I64 0; ILocalSet kr] ++ mul_rounds kx ky kr kt km 62);
+   ILocalGet kr].
+
+(** [t]'s value modulo [m] (in [km]), [t] a [ring_tmpl]. *)
+Fixpoint mod_code (ks : list nat) (km kt kx ky kr : nat) (t : ctree) : option (list instr) :=
+  match t with
+  | CVar i => do 'k <- nth_error ks i; Some ([ILocalGet k; ILocalGet km; IBin I64 BRemS] ++ neg_fix kt km)
+  | CBin o a b =>
+      do 'ca <- mod_code ks km kt kx ky kr a;
+      do 'cb <- mod_code ks km kt kx ky kr b;
+      match o with
+      | OAdd => Some (ca ++ cb ++ [IBin I64 BAdd] ++ add_fix kt km)
+      | OSub => Some (ca ++ cb ++ [IBin I64 BSub] ++ neg_fix kt km)
+      | OMul => Some (ca ++ cb ++ mul_mod kx ky kr kt km)
+      | _ => None
+      end
+  | _ => None
+  end.
+
+(** [CBin OMod a (CVar j)] modulo argument [j]. *)
+Definition mod_tmpl (ks : list nat) (a : ctree) (j : nat) (c : cst) : option (list instr * cst) :=
+  do 'km <- nth_error ks j;
+  let (kt, c1) := fresh_vt I64 c in
+  let (kx, c2) := fresh_vt I64 c1 in
+  let (ky, c3) := fresh_vt I64 c2 in
+  let (kr, c4) := fresh_vt I64 c3 in
+  do 'code <- mod_code ks km kt kx ky kr a;
+  Some ([ILocalGet km; IConst I64 0; IRel I64 RLeS; IIf None [IUnreachable] []] ++ code, c4).
+
 (** [PArith]'s template over the arguments in locals [ks]: native i64
-    arithmetic, every intermediate value range-checked. *)
+    arithmetic, every intermediate value range-checked, except below a
+    [mod_form] (computed modulo the divisor). *)
 Fixpoint tmpl_code (ks : list nat) (t : ctree) (c : cst) : option (list instr * cst) :=
   match t with
   | CVar i => do 'k <- nth_error ks i; Some ([ILocalGet k], c)
   | CBin o a b =>
-      do '(ca, c1) <- tmpl_code ks a c;
-      do '(cb, c2) <- tmpl_code ks b c1;
-      do '(co, c3) <- int_op o c2;
-      Some (ca ++ cb ++ co, c3)
+      match mod_form o a b with
+      | Some j => mod_tmpl ks a j c
+      | None =>
+          do '(ca, c1) <- tmpl_code ks a c;
+          do '(cb, c2) <- tmpl_code ks b c1;
+          do '(co, c3) <- int_op o c2;
+          Some (ca ++ cb ++ co, c3)
+      end
   | _ => None
   end.
 

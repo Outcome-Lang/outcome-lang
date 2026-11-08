@@ -514,6 +514,76 @@ a non-constant modulus, keeps today's checked path. As primitives this is
 correctness is the morphism lemma plus the limb arithmetic. Either removes
 all 101 fallbacks of a Friendzi run (7% of its ticks).
 
+#### Wide products: as built (branch wasm-parith)
+
+Packaging: a `tmpl_code` case, inline (`GirWasm.mod_tmpl`), not library
+primitives: no `prim_lib`/`inst_ok` plumbing, no call, and the proof is one
+file of straight-line `wp` lemmas (`theories/GirWasmArith.v`).
+
+The divisor is not a compile-time constant. GirGen's `as_arith` makes
+every leaf of a fused template an argument (`mix`'s constants are
+`XConst` arguments, the template is `CBin OMod e (CVar 5)`), and `cprim`
+sees only the arguments' types. So the shape is `mod_form`: `CBin OMod e
+(CVar j)` with `e` made of `+`, `-`, `*` over arguments (`ring_tmpl`) and
+at least one `*` (`has_mul`); a template without a product keeps the
+checked path, so `x % -3` and `x % 0` don't change. The code:
+- `[get m; i64.const 0; i64.le_s; if [unreachable] []]`: a divisor `<= 0`
+  traps (falls back). A GIR integer is below `2^62`, so `0 < m < 2^62`.
+- a leaf: `i64.rem_s` by `m`, then `neg_fix` (add `m` if negative, by
+  `select`): `Z.modulo`, not `rem`. 11 instructions.
+- `+`: `i64.add` and `add_fix` (subtract `m` if `>= m`, `select`), 9.
+  `-`: `i64.sub` and `neg_fix`, 9.
+- `*` (`mul_mod`): both operands below `2^31`: `i64.mul`, `i64.rem_u`
+  (17 instructions run). Else bit by bit, unrolled: `r := 0`, then for
+  bit `j` = 61 .. 0 of `y`, `r := (2r mod m + x * bit) mod m` (28
+  instructions a round, two `add_fix`), all in i64 locals, no memory, no
+  range check inside the subtree. 1755 instructions in the module per
+  product, 1749 run on the wide path.
+- Scratch locals: four i64 per `mod_form` (`kt`, `kx`, `ky`, `kr`).
+
+Why not Barrett/Montgomery with a precomputed constant: there is no
+compile-time `m`. Runtime Barrett needs `floor(2^124 / m)`, a 128/64
+division (itself 64 shift-subtract rounds) per template run, and
+Montgomery needs `R^2 mod m` the same way, plus odd `m`; neither beats the
+bit loop for `mix`'s one or two products per template. To reach
+handwritten speed the next step is to let constant arguments into the
+template: `cexp`'s `XPrim (PArith t) xs` case (agent A's) substitutes each
+`XConst (GI n)` argument as a constant leaf (a new `ctree` constructor is
+not needed: a `CConst (VInt n)` leaf, with `teval` unchanged, and `tmpl_ok`
+over the remaining arguments); then `mod_form` sees `m`, and `mul_mod`
+becomes four 32x32 partial products into (hi, lo) and a Barrett reduction
+with `mu = floor(2^124 / m)` computed by the compiler (about 40
+instructions). The morphism half of the proof (`mod_code_ok`) is unchanged
+by that; only `mul_mod_ok` is replaced.
+
+Proof (`theories/GirWasmArith.v`, closed under the global context):
+- arithmetic: `rem_mod` (`Z.rem x m mod m = x mod m`), `rem_bound`,
+  `shiftr_split`, `round_math` (one round keeps `r = x * (y >> j) mod m`),
+  and the morphism by `Z.add_mod`, `Zminus_mod`, `Z.mul_mod` in
+  `mod_code_ok`.
+- `chg K s s'`: only locals `K` change (types, globals, memory kept).
+- i64 steps, each in continuation form (`code ++ rest`):
+  `add_fix_ok`, `neg_fix_ok`, `leaf_ok`, `round_ok`, `rounds_ok`
+  (induction over the rounds), `mul_mod_ok` (both paths).
+- `mod_code_ok`: for `mod_code ks km kt kx ky kr t = Some code`, from a
+  state with the arguments in `ks` (`args`), `m` in `km`, scratch i64
+  locals distinct from them: `code` pushes `V64 (r mod m)` where
+  `teval vs t = Some (VInt r)`, changing only the scratch locals.
+- `tsim ks t c code c'` is the statement a proof of `tmpl_code` states per
+  subtree (agent A: the induction for the PArith case of `sim_ok`):
+  `ext c c'` and, from a state whose locals have `cE`'s types and hold the
+  arguments, `wp M run code s st` of: same local types, globals, memory,
+  `frame (length (c_locals c))`, and `teval vs t = Some (VInt r)`,
+  `in_range r`, `st' = V64 (wrap I64 r) :: st`. `mod_tmpl_tsim` proves it
+  for `mod_tmpl`, and `tmpl_code_mod` for `tmpl_code`'s `mod_form` case;
+  the remaining cases (`CVar`, the checked `int_op` path) are A's.
+- `GirWasmWrites.tmpl_code_wb` follows the new case (`mod_code_wb`,
+  `mod_tmpl_wb`, `mul_rounds_wb`).
+- `GirWasmTests`: `mix`'s two templates at its real constants, operands
+  at `±2^62`, divisor `2^62 - 1`, negative operands (`-5 * 7 mod 3` is 1),
+  divisor 1, nested under `/`, and a zero divisor (traps), all against
+  `prim_sem` by `vm_compute`.
+
 #### Trusted surface of the server piece
 
 - `Girwasm.register_carried` (about 150 lines of OCaml): the marker rule
