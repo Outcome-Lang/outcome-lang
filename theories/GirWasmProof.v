@@ -112,11 +112,11 @@ Lemma gty_ind' : forall (P : gty -> Prop),
   P YBot -> P YU -> P YB -> P YI -> P YS ->
   (forall ts, Forall P ts -> P (YT ts)) ->
   (forall a b, P a -> P b -> P (YSum a b)) ->
-  (forall t, P t -> P (YL t)) -> (forall t, P t -> P (YA t)) -> (forall t, P t -> P (YRef t)) ->
-  (forall tys, P (YRaw tys)) ->
+  (forall t, P t -> P (YL t)) -> (forall t, P t -> P (YA t)) -> (forall t, P t -> P (YV t)) ->
+  (forall t, P t -> P (YRef t)) -> (forall tys, P (YRaw tys)) ->
   forall t, P t.
 Proof.
-  intros P H0 H1 H2 H3 H4 HT HS HL HA HR HW. fix IH 1. intros t. destruct t.
+  intros P H0 H1 H2 H3 H4 HT HS HL HA HV HR HW. fix IH 1. intros t. destruct t.
   - exact H0.
   - exact H1.
   - exact H2.
@@ -126,6 +126,7 @@ Proof.
   - apply HS; apply IH.
   - apply HL, IH.
   - apply HA, IH.
+  - apply HV, IH.
   - apply HR, IH.
   - apply HW.
 Qed.
@@ -147,7 +148,7 @@ Proof. intros m m' lim lim' a k [Sb _] H. apply read_bytes_ext. intros i Hi. app
 Lemma str_at_mono : forall m m' lim lim' p s, mono m m' lim lim' -> str_at m lim p s -> str_at m' lim' p s.
 Proof.
   intros m m' lim lim' p s Hm [Hb Hr]. split; [eapply mono_inb; eauto |].
-  rewrite (mono_read m m' lim lim') by (try exact Hm; unfold inb in Hb; lia). exact Hr.
+  rewrite (mono_read m m' lim lim') by (try exact Hm; unfold inb, payload in *; lia). exact Hr.
 Qed.
 
 Lemma cells_mono : forall (R R' : N -> gv -> Prop) m m' lim lim', mono m m' lim lim' ->
@@ -155,7 +156,7 @@ Lemma cells_mono : forall (R R' : N -> gv -> Prop) m m' lim lim', mono m m' lim 
 Proof.
   intros R R' m m' lim lim' Hm HR l. induction l as [|x r IH]; intros p H; cbn [cells] in *; [exact H |].
   destruct H as [H0 [Hb [Hx Hr]]]. split; [exact H0 |]. split; [eapply mono_inb; eauto |].
-  split; [apply HR, Hx |]. unfold ldN in *. rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb in Hb; lia).
+  split; [apply HR, Hx |]. unfold ldN in *. rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb, payload in *; lia).
   apply IH, Hr.
 Qed.
 
@@ -167,9 +168,9 @@ Proof.
 Qed.
 
 Lemma flds_mono : forall (R R' : gty -> N -> gv -> Prop) ts,
-  Forall (fun t => forall a x, R t a x -> R' t a x) ts -> forall a l, flds R ts a l -> flds R' ts a l.
+  Forall (fun t => forall a x, R t a x -> R' t a x) ts -> forall b a l, flds R ts b a l -> flds R' ts b a l.
 Proof.
-  intros R R' ts HR. induction HR as [|t ts Ht Hts IH]; intros a l H; destruct l as [|x l]; cbn [flds] in *; auto.
+  intros R R' ts HR. induction HR as [|t ts Ht Hts IH]; intros b a l H; destruct l as [|x l]; cbn [flds] in *; auto.
   destruct H as [Hx Hl]. split; [apply Ht, Hx | apply IH, Hl].
 Qed.
 
@@ -178,7 +179,7 @@ Lemma sumb_mono : forall Ra Rb Ra' Rb' m m' lim lim' p v, mono m m' lim lim' ->
   sumb Ra Rb m lim p v -> sumb Ra' Rb' m' lim' p v.
 Proof.
   intros Ra Rb Ra' Rb' m m' lim lim' p v Hm Ha Hb [Hi H]. split; [eapply mono_inb; eauto |].
-  rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb in Hi; lia).
+  rewrite (mono_ld m m' lim lim') by (try exact Hm; unfold inb, payload in *; lia).
   destruct v; try contradiction; destruct H as [E H]; split; auto.
 Qed.
 
@@ -205,7 +206,7 @@ Ltac mono_ld_rw Hm :=
   | |- context [ld ?m' ?a ?k] =>
       match goal with
       | Hm0 : mono ?m m' ?lim _ |- _ =>
-          rewrite (mono_ld m m' lim _ a k Hm0) by (unfold inb in *; lia)
+          rewrite (mono_ld m m' lim _ a k Hm0) by (unfold inb, payload in *; lia)
       end
   end.
 
@@ -223,15 +224,15 @@ Proof.
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply cells_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
 Qed.
 
-Lemma flds_ty_mono : forall tys m m' lim lim' a l, mono m m' lim lim' -> flds_ty m lim tys a l -> flds_ty m' lim' tys a l.
+Lemma flds_ty_mono : forall tys m m' lim lim' b a l, mono m m' lim lim' -> flds_ty m lim tys b a l -> flds_ty m' lim' tys b a l.
 Proof.
-  induction tys as [|t tys IH]; intros m m' lim lim' a l Hm H; destruct l as [|x l]; cbn [flds_ty] in *; auto.
+  induction tys as [|t tys IH]; intros m m' lim lim' b a l Hm H; destruct l as [|x l]; cbn [flds_ty] in *; auto.
   destruct H as [Hx Hl]. split; [eapply rmem_ty_mono; eauto | eapply IH; eauto].
 Qed.
 
 Lemma rmem_mono : forall t m m' lim lim' a v, mono m m' lim lim' -> rmem m lim t a v -> rmem m' lim' t a v.
 Proof.
-  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | tys] using gty_ind';
+  intros t. induction t as [| | | | | ts IHts | ta tb IHa IHb | te IHe | te IHe | te IHe | te IHe | tys] using gty_ind';
     intros m m' lim lim' a v Hm H; destruct v; cbn [rmem] in *; try contradiction; try exact I.
   - destruct H as [Hb E]. split; [eapply mono_inb; eauto |]. mono_ld_rw Hm. exact E.
   - destruct H as [Hr [Hb E]]. split; [exact Hr |]. split; [eapply mono_inb; eauto |]. mono_ld_rw Hm. exact E.
@@ -241,6 +242,7 @@ Proof.
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply sumb_mono; [exact Hm | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply sumb_mono; [exact Hm | intros; eapply IHa; eauto | intros; eapply IHb; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply cells_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
+  - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply hdr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [gs [Hr Hf]]. exists gs. split; [exact Hr | eapply flds_ty_mono; eauto].
@@ -258,6 +260,7 @@ Proof.
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply cells_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
+  - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply hdr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp [gs [Hr Hf]]]. split; [exact Hp |]. exists gs. split; [exact Hr | eapply flds_ty_mono; eauto].
@@ -279,11 +282,12 @@ Qed.
 
 Lemma gty_eqb_eq : forall a b, gty_eqb a b = true -> a = b.
 Proof.
-  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x] using gty_ind';
+  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x IH | x] using gty_ind';
     destruct b; cbn [gty_eqb]; intros H; try discriminate; auto.
   - f_equal. revert ts H. induction IH as [|x xs Hx Hxs IHxs]; destruct ts as [|y ys]; cbn; intros H; try discriminate; auto.
     apply andb_true_iff in H as [H1 H2]. rewrite (Hx y H1), (IHxs ys H2). reflexivity.
   - apply andb_true_iff in H as [H1 H2]. rewrite (IH1 _ H1), (IH2 _ H2). reflexivity.
+  - rewrite (IH _ H). reflexivity.
   - rewrite (IH _ H). reflexivity.
   - rewrite (IH _ H). reflexivity.
   - rewrite (IH _ H). reflexivity.
@@ -292,7 +296,7 @@ Qed.
 
 Lemma gty_eqb_refl : forall a, gty_eqb a a = true.
 Proof.
-  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x] using gty_ind'; cbn [gty_eqb]; auto.
+  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x IH | x] using gty_ind'; cbn [gty_eqb]; auto.
   - induction IH as [|x xs Hx Hxs IHxs]; cbn; [reflexivity | rewrite Hx, IHxs; reflexivity].
   - rewrite IH1, IH2. reflexivity.
   - apply tys_eqb_refl.
@@ -308,11 +312,12 @@ Qed.
     join, in as many bytes. *)
 Lemma join_comm : forall a b, join a b = join b a.
 Proof.
-  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x] using gty_ind';
-    destruct b as [| | | | | ys | b1 b2 | y | y | y | ys]; cbn [join]; try reflexivity.
+  intros a. induction a as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x IH | x] using gty_ind';
+    destruct b as [| | | | | ys | b1 b2 | y | y | y | y | ys]; cbn [join]; try reflexivity.
   - f_equal. revert ys. induction IH as [|x xs Hx Hxs IHxs]; destruct ys as [|y ys]; cbn; try reflexivity.
     rewrite Hx, IHxs. reflexivity.
   - rewrite IH1, IH2. reflexivity.
+  - rewrite IH. reflexivity.
   - rewrite IH. reflexivity.
   - rewrite IH. reflexivity.
   - destruct (gty_eqb x y) eqn:E1, (gty_eqb y x) eqn:E2; try reflexivity.
@@ -335,50 +340,74 @@ Proof.
     end; try (injection H as <-; reflexivity).
 Qed.
 
-Lemma join_list_flds : forall m lim xs ys zs a l,
-  Forall (fun x => forall y z a v, join x y = Some z -> rmem m lim x a v -> rmem m lim z a v /\ msize z = msize x) xs ->
-  join_list join xs ys = Some zs -> flds (rmem m lim) xs a l ->
-  flds (rmem m lim) zs a l /\ fold_right (fun x acc => msize x + acc)%N 0%N zs = fold_right (fun x acc => msize x + acc)%N 0%N xs.
+Definition fend (ts : list gty) (off : N) : N := fold_left (fun o x => up (galign x) o + msize x)%N ts off.
+
+Lemma join_list_flds : forall m lim xs ys zs b off l,
+  Forall (fun x => forall y z a v, join x y = Some z -> rmem m lim x a v ->
+                   rmem m lim z a v /\ msize z = msize x /\ galign z = galign x) xs ->
+  join_list join xs ys = Some zs -> flds (rmem m lim) xs b off l ->
+  flds (rmem m lim) zs b off l /\ fend zs off = fend xs off.
 Proof.
-  intros m lim xs. induction xs as [|x xs IH]; intros ys zs a l Hf Hj Hl.
+  intros m lim xs. induction xs as [|x xs IH]; intros ys zs b off l Hf Hj Hl.
   - destruct ys; cbn in Hj; [| discriminate]. injection Hj as <-. destruct l; [| contradiction]. auto.
   - inversion Hf as [| ? ? Hx Hxs]; subst. destruct ys as [|y ys]; cbn in Hj; [discriminate |].
     destruct (join x y) as [z|] eqn:Ez; [| discriminate].
     destruct (join_list join xs ys) as [zs'|] eqn:Ezs; [| discriminate]. injection Hj as <-.
     destruct l as [|v l]; [contradiction |]. destruct Hl as [Hv Hl].
-    destruct (Hx y z a v Ez Hv) as [Hz Sz]. rewrite <- Sz in Hl.
-    destruct (IH ys zs' (a + msize z)%N l Hxs Ezs Hl) as [Hl' S']. cbn. split; [split; assumption | rewrite S', Sz; reflexivity].
+    destruct (Hx y z _ v Ez Hv) as [Hz [Sz Az]]. rewrite <- Sz, <- Az in Hl.
+    destruct (IH ys zs' b _ l Hxs Ezs Hl) as [Hl' S']. cbn [flds]. split; [split; [rewrite Az; exact Hz | exact Hl'] |].
+    unfold fend in *. cbn [fold_left]. rewrite S', Az, Sz. reflexivity.
 Qed.
 
-Lemma join_rmem : forall x y z m lim a v, join x y = Some z -> rmem m lim x a v -> rmem m lim z a v /\ msize z = msize x.
+Lemma join_galign : forall x y z, join x y = Some z -> x <> YBot -> galign z = galign x.
 Proof.
-  intros x. induction x as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x] using gty_ind';
-    intros y z m lim a v Hj Hv; [contradiction | | | | | | | | | |];
+  intros x y z H Hx. destruct x; destruct y; cbn [join] in H; try congruence;
+    repeat match goal with
+    | H : option_map _ ?o = Some _ |- _ => destruct o; cbn in H; [injection H as <-; reflexivity | discriminate]
+    | H : (match ?o with _ => _ end) = Some _ |- _ => destruct o; try discriminate
+    | H : (if ?c then _ else _) = Some _ |- _ => destruct c; try discriminate
+    end; try (injection H as <-; reflexivity).
+Qed.
+
+Lemma join_rmem : forall x y z m lim a v, join x y = Some z -> rmem m lim x a v ->
+  rmem m lim z a v /\ msize z = msize x /\ galign z = galign x.
+Proof.
+  intros x. induction x as [| | | | | xs IH | a1 a2 IH1 IH2 | x IH | x IH | x IH | x IH | x] using gty_ind';
+    intros y z m lim a v Hj Hv; [contradiction | | | | | | | | | | |];
     destruct y; cbn [join] in Hj; try discriminate;
-    try (injection Hj as <-; split; [exact Hv | reflexivity]).
+    try (injection Hj as <-; split; [exact Hv | split; reflexivity]).
   - destruct (join_list join xs ts) as [zs|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-.
-    destruct v; try contradiction. cbn [rmem msize] in *.
-    apply (join_list_flds m lim xs ts zs a l); auto.
-    eapply Forall_impl; [| exact IH]. intros t Ht y z a' v' Hj' Hv'. eapply Ht; eauto.
+    destruct v; try contradiction. cbn [rmem msize galign] in *.
+    destruct (join_list_flds m lim xs ts zs a 0 l) as [H1 H2]; auto.
+    + eapply Forall_impl; [| exact IH]. intros t Ht y z a' v' Hj' Hv'. eapply Ht; eauto.
+    + split; [exact H1 |]. split; [| reflexivity]. unfold fend in H2. rewrite H2. reflexivity.
   - destruct (join a1 y1) as [z1|] eqn:E1; [| discriminate]. destruct (join a2 y2) as [z2|] eqn:E2; [| discriminate].
-    injection Hj as <-. split; [| reflexivity]. destruct v; try contradiction; cbn [rmem] in *;
+    injection Hj as <-. split; [| split; reflexivity]. destruct v; try contradiction; cbn [rmem] in *;
     destruct Hv as [Hb [Hi Hs]]; split; auto; split; auto; destruct Hs as [Et Hp]; split; auto.
     + eapply IH1; eauto.
     + eapply IH2; eauto.
-  - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-. split; [| reflexivity].
+  - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-. split; [| split; reflexivity].
     destruct v; try contradiction. cbn [rmem] in *. destruct Hv as [Hb Hc]. split; [exact Hb |].
     eapply cells_mono; [split; [intros ? ?; reflexivity | apply N.le_refl] | | exact Hc].
     intros a' v' H'. eapply IH; eauto.
   - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-.
     destruct v; try contradiction. cbn [rmem msize] in *. destruct Hv as [Hb [Hc [Hi He]]].
-    split; [| reflexivity]. split; [exact Hb |].
-    (* the elements, at the joined element size: each element is laid out, so its size is the same *)
+    split; [| split; reflexivity]. split; [exact Hb |].
     assert (Hsz : l = [] \/ msize z' = msize x).
-    { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj2 (IH y z' m lim _ v0 E H0)). }
+    { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
     destruct Hsz as [-> | Hsz].
     + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
     + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
       intros a' v' H'. eapply IH; eauto.
-  - destruct (gty_eqb x y); [injection Hj as <-; split; [exact Hv | reflexivity] | discriminate].
-  - destruct (tys_eqb x tys); [injection Hj as <-; split; [exact Hv | reflexivity] | discriminate].
+  - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-.
+    destruct v; try contradiction. cbn [rmem msize] in *. destruct Hv as [Hb [Hc [Hi He]]].
+    split; [| split; reflexivity]. split; [exact Hb |].
+    assert (Hsz : l = [] \/ msize z' = msize x).
+    { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
+    destruct Hsz as [-> | Hsz].
+    + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
+    + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
+      intros a' v' H'. eapply IH; eauto.
+  - destruct (gty_eqb x y); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
+  - destruct (tys_eqb x tys); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
 Qed.

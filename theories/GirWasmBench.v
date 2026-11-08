@@ -268,6 +268,19 @@ Definition arr_fn (te : gty) : func :=
         get d; i32 (sz te); add32; set d; get q; ld32 0; set q; IBr 0]];
       get p; get n], c)).
 
+(** An array to a list of cells, built from the last element. *)
+Definition tolist_fn (te : gty) : func :=
+  mkfn [I32; I32] [I32] (fun c =>
+    let (i, c) := fresh_vt I32 c in
+    let (acc, c) := fresh_vt I32 c in
+    let (kc, c) := fresh_vt I32 c in
+    ([get 1; set i; i32 0; set acc;
+      IBlock None [ILoop None [get i; IEqz I32; IBrIf 1; get i; i32 1; sub32; set i;
+        i32 (8 + sz te); ICall 0; set kc; get kc; get acc; st32 0;
+        get kc; i32 (Z.of_N payload); add32; get 0; get i; i32 (sz te); mul32; add32; i32 (sz te); IMemCopy;
+        get kc; set acc; IBr 0]];
+      get acc], c)).
+
 (** Element [i] of an array (a trap out of bounds). *)
 Definition get_fn (te : gty) : func :=
   mkfn [I32; I32; I64] (flat te) (fun c =>
@@ -433,7 +446,8 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PBin OConcat, [YS; YS] => Some (rt, concat_fn)
   | PUn OShow, [YI] => Some (rt, show_fn)
   | PUn OEscape, [YS] => Some (rt, escape_fn)
-  | PUn OJoin, [YL YS] => Some (rt, join_fn)
+  | PUn OJoin, [YL YS] | PUn OJoin, [YL YBot] => Some (rt, join_fn)
+  | PToList, [YA te] => Some (rt, tolist_fn te)
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
   | _, _ => None
   end.
