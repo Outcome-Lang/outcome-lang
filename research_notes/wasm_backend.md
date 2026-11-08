@@ -566,6 +566,48 @@ image's length: ABI change in `compile_carried`, saves the global
 write); a lazy delta in `cst_after` (theories); a value constructor for a
 byte slice (the page without its copy).
 
+After these changes (b2e174f), same loaded machine. Module-only step
+(`OL_WASM_PROF=1`) and the suite's timed tick, benchq headless 2 cores,
+medians of 3 runs, µs:
+
+| benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
+|---|---|---|---|---|
+| todo-get-10 | 3.0 | 4.8 | 2.8 | 3.8 |
+| todo-get-100 | 23.0 | 38.7 | 22.8 | 30.5 |
+| todo-get-1000 | 279 | 449 | 261 | 358 |
+| todo-post-1000 | 13.0 | 50.5 | 0.7 | 1.5 |
+| reach-200 | 94.3 | 118 | (reloads) | |
+| report-300x1500 | 283 | 434 | (reloads) | |
+
+The module steps run 25-50% slower than the quiet table above (the
+machine, not the module: the step code is unchanged); chained
+todo-post-1000's tick minus its step is 0.8 µs here against 1.1 µs quiet
+before.
+
+bench/par.sh (bench/app.ol, SQLite, 16 clients, 4 s, `--workers 1`,
+benchq headless 8 cores, 3 alternating runs, medians, requests/s and p50;
+no bad replies; the default column is 30-60% below the quiet tables
+above, so compare within a row):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 633 (23.2 ms) | 2078 (7.1 ms) | 1492 (10.0 ms) | 2231 (6.7 ms) |
+| 1000 | 10% | 600 (24.9 ms) | 1248 (11.7 ms) | 954 (15.9 ms) | 1104 (13.6 ms) |
+| 100 | 0% | 4034 (3.4 ms) | 5969 (2.0 ms) | 7459 (1.7 ms) | 6282 (1.6 ms) |
+| 100 | 10% | 1018 (15.1 ms) | 1358 (11.2 ms) | 1437 (10.6 ms) | 1577 (9.8 ms) |
+
+Runs: 1000/0%: w 2120, 2231, 2357; genh 1685, 2283, 2078. 1000/10%: w
+1070, 1373, 1104; genh 1020, 1385, 1248. 100/0%: w 6282, 7171, 5709; genm
+7471, 7459, 4630. `w` is within genh's spread in every cell (above it in
+three of four medians); the server's request handling, SQLite and the
+socket dominate a request, so a sub-µs boundary does not show here.
+Agreement after the changes (b2e174f's code): the suite under
+`OL_GEN=check` (all six reloading, the four todo benchmarks chained) and
+Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
+FZ_INCR=check`: 438 ticks equal to `tick`, 397 through the module, 41
+trapping steps falling back as before). The default path is untouched
+(only runtime/wasmrt and the codec test changed).
+
 Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s,
 `--workers 1`, benchq headless 8 cores, medians of 3 alternating runs,
 requests/s and p50 latency; no bad replies). `w` is now the carried kind
