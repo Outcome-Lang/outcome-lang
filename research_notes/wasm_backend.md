@@ -2098,6 +2098,23 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     a frame hypothesis beside `lib_ok` does not replace this requirement.
     A separate effect-aware simulation and caller live-view obligation
     are needed; the two proved-lib theorems alone do not supply them.
+  - Fourth checkpoint: `GirWasmCarriedLib.proved_sime_f` instantiates
+    `sime_f_all` with BOTH `WasmLib.proved_lib_ok` and
+    `WasmLibFoot.proved_lib_okF`. `load_genh_sound_proved`,
+    `load_sound_foot_proved`, and `dump_sound_proved` are closed theorem
+    specializations with no library/simulation hypotheses left.
+    `proved_lib_no_ins` proves `pl_inst proved_lib (PInsRows ts) ats =
+    None` for every schema/argument list. `call_spec_ref_length` proves
+    that a normal return satisfying ordinary `call_spec` on a carried
+    table has the SAME row count as before (via `ctab_same_below_length`).
+    All print "Closed under the global context". This formally rules out
+    using ordinary `sime` to justify an insertion that grows the count.
+  - `GirWasmCarriedIns.pinsrows_frame L` is the precise NAMED primitive
+    obligation, a Definition of Prop, NOT a proof/axiom/parameter. See the
+    updated PInsRows design section below for its pre/postconditions.
+    No step/server theorem has been asserted under it. Item 3's
+    specification alternative is supplied; an instance for `ins_fn` is
+    still unproved. `same_below_except_empty` is proved and prints closed.
   - Second checkpoint: `GirWasmCarriedKeep.v` proves `keep_str_wp` for
     all three branches against exact `keep_str_state`: below global 1
     (skip), enough room (copy, patch, advance kd by the string length),
@@ -2144,6 +2161,25 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     table/header/data/output values after each pointer patch; a bare
     header+gap byte frame is insufficient. Counts, reset, buffer moves,
     and the final top assignment now have checked operational lemmas.
+    For simulation, a narrower alternative to general mutation-aware
+    `sime` is to prove a special cstep main-tuple theorem: establish that
+    genh's definitions/output prefix are read-only, use existing
+    `sime_f_all` there, and handle the trailing per-table insertion calls
+    with `pinsrows_frame`. Prove that saved outputs and other tables are
+    unaffected. `frame_ok` only checks the shapes/owners of final table
+    expressions; it is not a memory-view liveness or non-aliasing check.
+    The state-result schema also needs to be connected to sts: unlike
+    cload, cstep currently checks result count, not `tab_type_ok`.
+  - Deliverables at handoff: item 1 PARTIAL (helpers above, no
+    `step_sound`); item 2 OPEN (load specialization and Wasm-to-GIR dump
+    specialization only, no Wasm carried gst kind or server/tick
+    composition); item 3 SPECIFIED, not discharged. No changes to
+    GirWasm.v, WasmSub.v, sim/sime/minv/mpost/rflat/okA, runtime code,
+    defaults, or another agent's proof files. Shared edits are
+    `_CoqProject` and this status/design document. Whole Rocq tree green
+    before each checkpoint; extraction produced no tracked runtime diff.
+    Builds used the shared lock, target builds used container-side
+    `ROCQ=timeout 1200 rocq`; no benchmarks or runtime changes/tests.
   - Pitfalls: include a new file in `_CoqProject` before target builds;
     an old `.vo` otherwise lets make report "nothing to be done" without
     checking the new source. Use explicit conjunction construction for
@@ -3082,6 +3118,56 @@ size (all-unit records; count not bounded by memory) and `YRef` table
 arguments (the compiler passes carried tables as `YA` views).
 
 ### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Round-3 carried handoff: the precise obligation is now the checked Prop
+`GirWasmCarriedIns.pinsrows_frame L` (theories/GirWasmCarriedIns.v). This is
+a specification, not a proved fact about `ins_fn`. It supersedes the
+12-byte header footprint in the older proposal below with **16 bytes**,
+because insertion writes the low-water word at offset 12.
+
+Its shape is: for an instance selected by
+`pl_inst L (PInsRows tys) [YRef (tab_ty tys); tl]`, a normal
+`step M (exec F M) (ICall k)` on the table handle and inserted-row words
+returns that same handle and satisfies `pins_post`. The preconditions
+(`pins_pre`) are explicit:
+
+- Flat nonzero-size row schema, tl = YL or YV of that row type, the old
+  `ctab`, a full 16-byte header below hp, and header/buffer disjointness.
+- Inserted rows satisfy `fsY2` excluding both the header and the old
+  reserved buffer. Every old-row string payload excludes the same write
+  set (`ins_payloads_out`); inline row fields are intentionally writable.
+- Old and inserted rows are strictly sorted, and `prim_sem` accepts the
+  insertion (including absence of inserted rows from the old table).
+- The initial low-water mark is <= old count; doubled total count,
+  doubled total row-buffer bytes, and the inserted-address scratch array
+  (4 bytes per inserted row) fit u32. These prevent normal-return
+  arithmetic-wrap counterexamples; proving weaker sufficient guards is
+  a possible later refinement.
+
+The postcondition (`pins_post`) says: a grown arena, unchanged caller
+locals/global tail, the same header representing `gmerge row_cmp old ins`
+in strictly sorted order, and `same_below_except hp W` for
+`W = [header,header+16) union [oldptr,oldptr+rowsize*oldcap)`.
+When total count fits old capacity, pointer/capacity are unchanged, the
+new low-water mark is <= the old mark, and all bytes in the row prefix
+below the new mark are unchanged. On growth, the new pointer is >= old
+hp, the old reserved buffer is entirely unchanged, and the low-water
+word stays unchanged (move_tab subsequently resets it to zero). Allocation
+above old hp is allowed in both branches, including the address scratch
+array. "Every other byte" here means every other byte below old hp.
+
+The primitives piece can discharge this for an insertion-capable library
+with `ins_fn`; it cannot discharge it by appealing to ordinary `lib_ok`.
+`GirWasmCarriedLib.call_spec_ref_length` formally proves that an ordinary
+`call_spec` normal return cannot change a carried table's row count.
+`proved_lib_no_ins` confirms that the proved library refuses PInsRows;
+the runtime uses mixed_lib for it. The carried/compiler piece must still
+prove caller ownership (other tables, static data, saved outputs, and
+live views avoid writable rows), the prefix's original strings staying
+below global 1, and the epilogue's preservation of shared views during
+pointer patching. The named primitive frame alone does not imply those
+facts. On a trap, reload/restore is required before reusing the instance;
+no success postcondition or rollback theorem is claimed here.
 
 Today `call_spec` makes every instance keep every byte below the arena top
 `hp` (`same_below hp`). `PInsRows` on a carried table (`[YRef t; YL t]`, or
