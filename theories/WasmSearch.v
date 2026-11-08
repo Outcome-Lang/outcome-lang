@@ -316,3 +316,139 @@ Section Call.
       rewrite wrap_small by lia. reflexivity.
   Qed.
 End Call.
+
+(** ** A column against a key held in locals *)
+
+Definition flat_key (t : gty) : bool := match t with YI | YB | YS => true | _ => false end.
+
+(** Pushes [value_cmp] of the column of type [t] at offset [o] of the row
+    at local [ka] and the key in locals [kk] (and [kk + 1] for a string),
+    as an i64; [kt] is scratch. *)
+Definition kcol (kstr ka kk kt : nat) (t : gty) (o : N) : list instr :=
+  match t with
+  | YI =>
+      [ILocalGet ka; ILoad I64 None o; ILocalGet kk; IRel I64 RLtS;
+       IIf None [IConst I64 (-1); IBr 1] [];
+       ILocalGet ka; ILoad I64 None o; ILocalGet kk; IRel I64 RGtS;
+       IIf None [IConst I64 1; IBr 1] []]
+  | YB =>
+      [ILocalGet ka; ILoad I32 None o; ILocalGet kk; IRel I32 RLtU;
+       IIf None [IConst I64 (-1); IBr 1] [];
+       ILocalGet ka; ILoad I32 None o; ILocalGet kk; IRel I32 RGtU;
+       IIf None [IConst I64 1; IBr 1] []]
+  | YS =>
+      [ILocalGet ka; ILoad I32 None o; ILocalGet ka; ILoad I32 None (o + 4);
+       ILocalGet kk; ILocalGet (S kk);
+       ICall kstr; ILocalTee kt; IIf None [ILocalGet kt; IExtendS; IBr 1] []]
+  | _ => []
+  end.
+
+Definition kcmpb (kstr ka kk kt : nat) (t : gty) (o : N) : instr :=
+  IBlock (Some I64) (kcol kstr ka kk kt t o ++ [IConst I64 0]).
+
+Section KCmp.
+  Variables (M : wmodule) (kstr ka kk kt : nat) (F : nat).
+  Hypothesis Hstr : nth_error (wm_funcs M) kstr = Some f_strcmp.
+  Variables (pa : Z) (m : mem) (gs : list val) (lim : N).
+  Hypothesis Hpa : 0 <= pa < 2 ^ 32.
+  Hypothesis Hlim : (lim <= mem_size m)%N.
+  Hypothesis H32 : (lim < 2 ^ 32)%N.
+  Hypothesis HF : (N.to_nat lim < F)%nat.
+
+  Ltac gc := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel bool_val set_val typeof vt_eqb
+         block_out bt_arity exec_load access_width option_map fst snd with_locals
+         mkval s_locals s_mem s_globals List.app Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont
+         Nat.eqb Nat.leb Datatypes.length firstn];
+    rewrite ?Nof8, ?Nof4, ?wrap_wrap, ?wrap1, ?wrap0, ?wrap_le4;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : nth_error _ _ = Some _ |- _ => rewrite H end;
+    repeat match goal with H : le_Z _ = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Ltac gk := repeat (progress (
+    cbn [seq step exec_basic as_t eval_rel bool_val set_val typeof vt_eqb
+         block_out bt_arity exec_load access_width option_map fst snd with_locals
+         mkval s_locals s_mem s_globals List.app Z.eqb Z.ltb Z.compare Pos.compare Pos.compare_cont
+         Nat.eqb Nat.leb Datatypes.length firstn];
+    rewrite ?Nof8, ?Nof4, ?wrap_wrap, ?wrap1, ?wrap0, ?wrap_le4;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : nth_error _ _ = Some _ |- _ => rewrite H end;
+    repeat match goal with H : le_Z _ = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Theorem kcmpb_spec : forall t o L x ws k st, flat_key t = true ->
+    nth_error L ka = Some (V32 pa) -> (exists x0, nth_error L kt = Some (V32 x0)) ->
+    (forall i w, nth_error ws i = Some w -> nth_error L (kk + i) = Some w) ->
+    rmem (mem_bytes m) lim t (Z.to_N pa + o) x -> rflat (mem_bytes m) lim t ws k ->
+    exists u w z, dec x = Some u /\ dec k = Some w /\
+      step M (exec (S F) M) (kcmpb kstr ka kk kt t o) (mk_state L gs m) st =
+      ONormal (mk_state (upd L kt (V32 z)) gs m) (V64 (wrap I64 (cmp_int (value_cmp u w))) :: st).
+  Proof.
+    intros t o L x ws k st Ht A [x0 C] K Hx Hk.
+    assert (Wa : wrap I32 pa = pa) by (apply wrap_small; lia).
+    destruct t; try discriminate; destruct x; try contradiction.
+    - (* bool *)
+      destruct ws as [|[z|z] [|]]; destruct k; cbn [rflat] in Hk; try contradiction. subst z.
+      pose proof (K 0%nat _ eq_refl) as K0. rewrite Nat.add_0_r in K0.
+      destruct Hx as [Bx Lx]. unfold GirWasm.ld in Lx.
+      apply (inb_bounds m) in Bx; [| exact Hlim].
+      exists (VBool b), (VBool b0), x0. split; [reflexivity | split; [reflexivity |]].
+      rewrite (upd_same L kt (V32 x0) C).
+      unfold kcmpb, kcol. cbn [step]. gc.
+      destruct b, b0; gc; reflexivity.
+    - (* int *)
+      destruct ws as [|[z|z] [|]]; destruct k; cbn [rflat] in Hk; try contradiction.
+      destruct Hk as [Rk ->].
+      pose proof (K 0%nat _ eq_refl) as K0. rewrite Nat.add_0_r in K0.
+      destruct Hx as [Rx [Bx Lx]]. unfold GirWasm.ld in Lx.
+      apply (inb_bounds m) in Bx; [| exact Hlim].
+      apply in_range_63 in Rx, Rk.
+      exists (VInt n), (VInt n0), x0. split; [reflexivity | split; [reflexivity |]].
+      rewrite (upd_same L kt (V32 x0) C).
+      unfold kcmpb, kcol. cbn [step]. gc. rewrite !signed_wrap64 by assumption. cbn [value_cmp].
+      destruct (Z.ltb_spec n n0) as [Lt12|Ge12]; gc.
+      + rewrite (proj2 (Z.compare_lt_iff _ _) Lt12). reflexivity.
+      + rewrite !signed_wrap64 by assumption.
+        destruct (Z.ltb_spec n0 n) as [Lt21|Ge21]; gc.
+        * rewrite (proj2 (Z.compare_gt_iff _ _) Lt21). reflexivity.
+        * replace (n ?= n0) with Eq by (symmetry; apply Z.compare_eq_iff; lia). reflexivity.
+    - (* string *)
+      destruct ws as [|[sp|z] [|[sl|z'] [|]]]; destruct k; cbn [rflat] in Hk; try contradiction.
+      destruct Hk as [Psp [-> Sk]].
+      pose proof (K 0%nat _ eq_refl) as K0. rewrite Nat.add_0_r in K0.
+      pose proof (K 1%nat _ eq_refl) as K1. rewrite Nat.add_1_r in K1.
+      destruct Hx as [Bx [Sx Nx]].
+      assert (Ba1 : in_bounds m (Z.to_N pa + o) 4 = true).
+      { unfold inb in Bx. unfold in_bounds. apply N.leb_le. lia. }
+      assert (Ba2 : in_bounds m (Z.to_N pa + (o + 4)) 4 = true).
+      { unfold inb in Bx. unfold in_bounds. apply N.leb_le. lia. }
+      clear Bx.
+      pose proof (str_at_bytes m lim _ s Hlim H32 Sx) as Ex.
+      pose proof (str_at_bytes m lim _ s0 Hlim H32 Sk) as Ey.
+      unfold ldN in Ex. rewrite Z2N.id in Ex by apply ld_nonneg. rewrite Z2N.id in Ey by lia.
+      assert (Lx : (String.length s < F)%nat).
+      { destruct Sx as [I _]. unfold inb in I. lia. }
+      rewrite <- N.add_assoc in Nx. unfold GirWasm.ld in Nx, Ex.
+      exists (VStr s), (VStr s0).
+      set (pre := [ILocalGet ka; ILoad I32 None o; ILocalGet ka; ILoad I32 None (o + 4);
+                   ILocalGet kk; ILocalGet (S kk)]).
+      assert (Hpre : forall G, seq (step M (exec G M)) pre (mk_state L gs m) [] =
+        ONormal (mk_state L gs m) [V32 (Z.of_nat (String.length s0)); V32 sp;
+                                   V32 (Z.of_nat (String.length s)); V32 (le_Z (read_bytes (mem_bytes m) (Z.to_N pa + o) 4))]).
+      { intros G. unfold pre. gk. reflexivity. }
+      unfold kcmpb, kcol. cbn [step].
+      change (ILocalGet ka :: ILoad I32 None o :: ILocalGet ka :: ILoad I32 None (o + 4) :: ILocalGet kk
+              :: ILocalGet (S kk) :: ?r) with (pre ++ r).
+      rewrite <- app_assoc, seq_app.
+      rewrite Hpre. cbn [seq List.app].
+      rewrite (strcmp_str M F kstr (mk_state L gs m) [] _ _ s s0 Hstr Ex Ey ltac:(lia)).
+      unfold cmp_val. cbn [step exec_basic s_locals].
+      rewrite (set_val_upd L kt _ (V32 x0) C) by reflexivity.
+      cbn [seq step exec_basic with_locals s_locals s_globals s_mem block_out bt_arity].
+      rewrite wrap_wrap.
+      rewrite (nth_upd_eq L kt _ (V32 x0) C).
+      cbn [value_cmp]. destruct (str_cmp s s0); eexists; (split; [reflexivity | split; [reflexivity |]]);
+        cbn; reflexivity.
+  Qed.
+End KCmp.
