@@ -1895,7 +1895,7 @@ argument types):
 |---|---|---|---|---|
 | `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes (same signature; still calls `alloc` instead of the inline bump) |
 | `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes (same; digit loop not yet split from the allocation) |
-| `PBin OEq` | `YS; YS` | yes (`f_streq`: `f_strcmp` = 0) | yes (`streq_inst`) | yes for `YS` (byte loop, not word-at-a-time) |
+| `PBin OEq` | `YS; YS` | yes (`f_streq`: unequal lengths answer 0 at once, else `f_strcmp` = 0) | yes (`streq_inst`) | yes for `YS` (`f_strcmp` word at a time since 2026-11-08) |
 | `PRowCmp` | `YT ts; YT ts`, flat `ts` | yes (`WasmRows.cmpb_spec`, inline block) | yes (`rowcmp_inst`) | yes for flat rows |
 | `PRowEq` | `YT ts; YT ts`, flat `ts` | yes (`cmpb` then eqz) | yes (`roweq_inst`) | yes for flat rows |
 | `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
@@ -1905,13 +1905,84 @@ argument types):
 | `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied with `memory.copy`, the rest of an input in one copy; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
-| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts` | partly (`WasmSortV`, generic in the element type and its comparison block): the model (natural merge passes, `pass_f_ok`, `ss_unique`, `sort_dedup_eq`), the merge step on any element type (`mergeg`), the run scans, one pass (`pass_loop`) and the passes until one segment (`outer_loop`) are proved; the cell count/sortedness pass, the copy pass, the call theorem and the instantiation are not | no | no |
-| `PSortPairs` | | no (coordinator: hash grouping by key, then sorting the distinct keys and each key's values; `WasmSortV`'s merge step and passes are generic and can sort the keys) | no | no |
+| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); still `memory.copy` per row and the per-cell count check (drops when the list length bound lands) |
+| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts` and `vt`, `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping (key hash, per-key values, sort the distinct keys and each key's values) is not done: its core is reserved as `theories/WasmGroup.v`, section `GroupCore` (hash of a key row, linear probing, used-slot list, keys sorted), meant to be instantiated by the fusion piece's `PGroupFold` too |
 | others (`PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
 | `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
 | `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
+
+Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
+- `f_strcmp` (the library's function 1, under every string comparison:
+  `cmpb`, `kcmpb`, merge/minus, search, sort, `f_streq`) is word at a time:
+  `word_loop` compares the two 8-byte words at the index while both strings
+  have 8 more bytes (`la - i < 8` as the exit test, so no wrap), skips them
+  when equal, and leaves the rest to the byte loop from that index
+  (`word_loop_spec`; `le_Z_inj` turns equal words into equal bytes;
+  `bytes_cmp_app` drops the equal prefix). Unaligned `i64.load`s are
+  allowed in WasmSub and in wasm. Per 8 equal bytes: 25 instructions
+  instead of 8 x 30. `strcmp_call`'s statement is unchanged, so no client
+  proof moved. `f_streq` first answers 0 when the lengths differ.
+- The module did not use the proved library: the runtime compiles with
+  `GirWasmBench.bench_lib`. `WasmLib.mixed_lib` (extracted) answers every
+  instance `proved_inst` has with the proved function and the others with
+  the bench entries (they call only `alloc`, so the extra library function
+  `f_strcmp` at index 1 does not disturb them). `OL_WASM_LIB=proved`
+  selects it in `girwasm.ml` (`blib`); the default is still the bench
+  library until the A/B timings are in.
+- `WasmSortV`'s comparison hypothesis `Hcmp` now asks for
+  `N.to_nat lim + 1 < F` (it was `lim < F`, which `cmpb_spec`, needing
+  `exec (S F)` with `lim < F` for `f_strcmp`, cannot meet; found when
+  instantiating it for rows).
+- `theories/WasmCopy.v`: `copy_words d s k off`, `k` pairs of
+  `i64.load`/`i64.store` at constant offsets, has the effect of
+  `memory.copy` of `8 k` bytes on disjoint regions (`copy_words_run`,
+  pointwise: memories are functions, so the result is stated as
+  `forall x, mem_bytes m' x = copy_bytes ...`). Rows have sizes that are
+  multiples of 8; replacing `copy_row`'s `memory.copy` (a call into the
+  engine in wasmtime) in the merge and sort steps by it is the next step:
+  `WasmMergeV.iter` and `WasmSortV.iterg`/`push_row` need their invariants
+  restated up to pointwise-equal memories.
+- Hash grouping core for `PSortPairs` and the fusion piece's
+  `PGroupFold`: reserved as `theories/WasmGroup.v`, section `GroupCore`
+  (Fibonacci hash over the key row's words, linear probing over slots in
+  the arena, a used-slot list, the distinct keys sorted with
+  `WasmSortV`'s generic passes); not written yet. `PSortPairs` is proved
+  meanwhile as a plain sort (`WasmPairs`).
+- Checks (2026-11-08, `OL_WASM_LIB=proved`, every tick compared with the
+  interpreter): the suite (todo-get-10/1000, todo-post-1000, reach-200,
+  report-300x1500, carried kind) agrees, and Friendzi
+  (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check FZ_INCR=check`) runs its 438
+  ticks through the generated code, all equal to `tick`.
+- Friendzi A/B (`fzprof friendzi.ol 50 8 2`, `OL_GEN=1 FZ_INCR=1`, benchq
+  headless 2 cores, 3 alternating runs, machine loaded; median tick ms per
+  event, bench library / `OL_WASM_LIB=proved`): start 1.740 / 1.062,
+  report 1.319 / 1.107, open 0.802 / 0.385, add_game 1.291 / 0.722, join
+  1.086 / 0.509. Two of the three proved runs were 1.4-2.6x faster on every
+  event, the third was slower than its neighbours on both sides (load).
+- Handoff (primitives piece, after the fifth holder), in order:
+  1. `copy_row` -> `WasmCopy.copy_words` (no `memory.copy` per row) in
+     `WasmMergeV.mv_body` and `WasmSortV.mvg`, and `ph2_body`'s copy:
+     restate `iter`/`iterg`/`push_row`/`pre_snoc` for a memory `m'` with
+     `forall x, mem_bytes m' x = copy_bytes ...` (the invariants are
+     pointwise, so an extensionality lemma per predicate suffices), and
+     prove `msize (YT ts) mod 8 = 0` (`msize` is `up 8 _`).
+  2. Drop `ph1_body`'s count check (`n = 2^32 - 1` traps) when the list
+     length bound lands on wasm-backend.
+  3. `WasmGroup.GroupCore` (reserved name) and `PSortPairs` through it.
+  4. Flip `blib`'s default in `girwasm.ml` to the proved library once the
+     timings agree; then OEscape, OJoin, PGet, PToList, PArr on YL, PCmp,
+     PTabEq (value proof in WasmPrims, needs the inline `cmpb`).
+  Proof pitfalls met this round: `cbn` never unfolds `with_locals`;
+  `try unfold a, b` does nothing when `b` is absent (unfold them
+  separately); `destruct (Z.eqb_spec x y)` already replaces `x =? y` in
+  the goal; `N.of_nat 8` in a `cbn` list becomes a `Pos.succ` chain that no
+  hypothesis matches; a section `Let sz` blocks `rewrite` with lemmas
+  stated on its body (`change (Z.of_N (msize te)) with sz in H`);
+  `comparison` destructs as Eq, Lt, Gt; keep `left`/`right` until the
+  inductive hypothesis has said trap or not; never name a variable `S`.
+
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
@@ -2532,7 +2603,7 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   with `OL_WASM_FUSE=1`.
 - **Measured** (`bench/fusionvar/ab.sh`: module-only step, `OL_WASM_FUSE`
   0 against 1 interleaved, benchq headless 2 cores; the machine was loaded,
-  so absolute times are 1.3-2x the quiet ones; ratios are the result), µs:
+  so absolute times are 1.3-2x the quiet ones; ratios are the result), Âµs:
 
   | benchmark | run 1 off/on | run 2 off/on | run 3 off/on | on/off |
   |---|---|---|---|---|
@@ -2541,10 +2612,10 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   | report-300x1500 | 370 / 375 | 414 / 305 | 449 / 435 | ~1 (noise) |
 
   So stage 1 takes about a quarter off todo-get (on a quiet machine about
-  183 -> ~135 µs), not the expected 70-80 µs: **the kill criterion's first
-  bar (under 90 µs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
+  183 -> ~135 Âµs), not the expected 70-80 Âµs: **the kill criterion's first
+  bar (under 90 Âµs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
   in yet (they need the `sfact` analysis); the measured split says what is
-  left: the collect pass (pairs, sorted check, `group_code`, ~55 µs) is
+  left: the collect pass (pairs, sorted check, `group_code`, ~55 Âµs) is
   untouched, and `PAppend`'s bench instance still does the per-byte work
   the old primitives did (literals byte by byte, escape by a compare chain:
   the rendering's cost was mostly per byte, not the temporaries). report
@@ -2554,7 +2625,7 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   8/4/2/1-byte stores of constants (`put_lit`), escape with a one-compare
   fast path for bytes at or above 64 and a 64-bit mask for the rest, the
   entities as word stores. Re-measured (same script, benchq headless 2
-  cores, another agent's dune build running alongside), off / on µs:
+  cores, another agent's dune build running alongside), off / on Âµs:
   todo-get-1000 234/175, 247/174, 230/153 (on/off 0.67-0.75);
   todo-get-100 24.8/18.9, 21.3/18.0, 31.8/20.6; report 289/349, 423/377,
   339/309 (noise). A further few percent on todo-get; the rest of the gap

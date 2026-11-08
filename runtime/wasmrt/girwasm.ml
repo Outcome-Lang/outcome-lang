@@ -31,6 +31,11 @@ let schemas (p : C.prog) (rs : C.rel list) : C.ty list list option =
    global 0 with no check, the memory made 4096 pages up front. *)
 let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.contains v c | None -> false
 
+(* OL_WASM_LIB=proved: the proved primitives (WasmLib.proved_inst) first,
+   the bench library for the others; default: the bench library alone *)
+let blib : C.prim_lib =
+  match Sys.getenv_opt "OL_WASM_LIB" with Some "proved" -> C.mixed_lib | _ -> C.bench_lib
+
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
     List.concat_map (fun (i : C.instr) ->
@@ -78,7 +83,7 @@ let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty lis
   match schemas p g.C.gc_rels, schemas p (g.C.gc_outs @ g.C.gc_states) with
   | Some ins, Some outs -> (
       let logged = ref [] in
-      let lib = { C.bench_lib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } in
+      let lib = { blib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } in
       match C.compile_tick lib 0 (fuse g.C.gc_prog) ins outs with
       | None -> Error "the Wasm compiler refuses this program (a type it cannot lay out, or a primitive the library lacks)"
       | Some m -> (
@@ -200,7 +205,7 @@ let rec ge_str (d : int) (e : C.ge) : string =
 let diag (p : C.prog) (g : C.gcode) : unit =
   let asked = ref [] in
   let lib = { C.pl_funcs = []; C.pl_inst = (fun pr ats ->
-    let have = C.bench_lib.C.pl_inst pr ats <> None in
+    let have = blib.C.pl_inst pr ats <> None in
     asked := (pr, ats, have) :: !asked;
     match C.prim_rt pr ats with
     | Some rt -> Some (rt, { C.fn_params = []; C.fn_results = []; C.fn_locals = []; C.fn_body = [] })
@@ -238,7 +243,7 @@ let () =
                let c = Int64.to_int (String.get_int64_le b (8 * k)) in
                let name =
                  if k = 0 then "alloc" else if k = n - 1 then "tick" else if k = n - 2 then "reset" else
-                 match List.find_opt (fun (pr, ats) -> match C.bench_lib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) logged with
+                 match List.find_opt (fun (pr, ats) -> match blib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) logged with
                  | Some (pr, ats) -> prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]"
                  | None -> "?"
                in
@@ -311,7 +316,7 @@ let step_layout (k : C.gcodec) ins sts : ((int * int) list * string array) optio
   let rec go i gs c = function
     | [] -> Some (gs, c)
     | d :: r -> (
-        match C.cdefs C.bench_lib db gs [ d ] c with
+        match C.cdefs blib db gs [ d ] c with
         | Some ((gs', code), c') -> la.(i + 1) <- la.(i) + List.length code; go (i + 1) gs' c' r
         | None -> None) in
   match go 0 (gi @ gt) c0'' defs with
@@ -319,7 +324,7 @@ let step_layout (k : C.gcodec) ins sts : ((int * int) list * string array) optio
   | Some (gs, c1) ->
       let all_defs = la.(nd) in
       let main_len =
-        match C.cexp0 C.bench_lib db gs [] k.C.gk_step.C.gp_main c1 with
+        match C.cexp0 blib db gs [] k.C.gk_step.C.gp_main c1 with
         | Some ((_, cm), _) -> List.length cm
         | None -> 0 in
       let slots = (0, 0) :: List.init nd (fun d -> (pre + la.(d), 1 + d))
@@ -337,9 +342,9 @@ let step_layout (k : C.gcodec) ins sts : ((int * int) list * string array) optio
 let diag_carried (k : C.gcodec) ins sts rows : unit =
   let asked = ref [] in
   let lib = { C.pl_funcs = []; C.pl_inst = (fun pr ats ->
-    let have = C.bench_lib.C.pl_inst pr ats <> None in
+    let have = blib.C.pl_inst pr ats <> None in
     if not (List.exists (fun (pr', ats', _) -> pr' = pr && ats' = ats) !asked) then asked := (pr, ats, have) :: !asked;
-    match C.bench_lib.C.pl_inst pr ats with
+    match blib.C.pl_inst pr ats with
     | Some _ as r -> r
     | None -> (
         match C.prim_rt pr ats with
@@ -350,9 +355,9 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
   let say what r = Printf.eprintf "diag carried: %s: %s
 %!" what (if r then "accepted" else "REFUSED") in
   say "step (the bench library, else prim_rt)" (C.cstep0 lib db k.C.gk_step ins sts rows c0 <> None);
-  say "step (bench library)" (C.cstep0 C.bench_lib db k.C.gk_step ins sts rows c0 <> None);
-  say "load (bench library)" (C.cload C.bench_lib db k.C.gk_load sts c0 <> None);
-  say "dump (bench library)" (C.cdump C.bench_lib db k.C.gk_dump sts c0 <> None);
+  say "step (bench library)" (C.cstep0 blib db k.C.gk_step ins sts rows c0 <> None);
+  say "load (bench library)" (C.cload blib db k.C.gk_load sts c0 <> None);
+  say "dump (bench library)" (C.cdump blib db k.C.gk_dump sts c0 <> None);
   say "outputs flat" (List.for_all (List.for_all C.flat_col) rows);
   List.iter (fun (pr, ats, have) ->
     Printf.eprintf "diag carried: %s %s [%s]
@@ -378,7 +383,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
     | [] -> Printf.eprintf "diag carried: every step definition types; main: %s
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
     | d :: r ->
-        (match C.cdefs C.bench_lib db gs [ d ] c with
+        (match C.cdefs blib db gs [ d ] c with
          | Some ((gs', _), c') -> go gs' (i + 1) c' r
          | None ->
              Printf.eprintf "diag carried: step definition %d refused: %s
@@ -397,7 +402,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
              (* the smallest refused subexpression (binders typed from what
                 they bind, locals numbered 0: typing only) *)
              let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
-             let ty rs e = match C.cexp0 C.bench_lib db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty rs e = match C.cexp0 blib db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
              let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
              let rec probe rs (e : C.ge) : unit =
                let kids : ((C.gty * int) list * C.ge) list =
@@ -462,8 +467,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
       let logged = ref [] in
-      let lib = if variant 'p' then { C.bench_lib with C.pl_inst = (fun pr ats ->
-        if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; C.bench_lib.C.pl_inst pr ats) } else C.bench_lib in
+      let lib = if variant 'p' then { blib with C.pl_inst = (fun pr ats ->
+        if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } else blib in
       match C.compile_carried lib (fuse k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
@@ -493,7 +498,7 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
                             let name =
                               if fk = 0 then "alloc" else if fk = step_ix then "step (outside the slots)"
                               else if fk = n - 1 then "dump" else if fk = n - 3 then "load" else if fk = n - 4 then "clear" else if fk = n - 5 then "reset"
-                              else match List.find_opt (fun (pr, ats) -> match C.bench_lib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) !logged with
+                              else match List.find_opt (fun (pr, ats) -> match blib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) !logged with
                                 | Some (pr, ats) -> "prim " ^ prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]"
                                 | None -> Printf.sprintf "f%d ?" fk in
                             add name c) m.C.wm_funcs;
