@@ -2373,11 +2373,19 @@ sends, is never a source: name what may leave with a typed message (`from client
 one word (`ws_arg.arg[pos = 1]`). Any other input relation can be split the same way, by
 naming one of its string or integer columns (`chat.text[room = "lobby"]`).
 
-In a sandbox, a message from the program's client may repeat anything the server sent
-to it. A contract naming that message must therefore also allow the sources of every
-client-visible message, shared relation (including its visibility), HTTP response and
-redirect. The verified flow checker checks these sinks too. This conservative rule
-does not inspect the client's code to distinguish a user's input from echoed data.
+In a sandbox, an HTTP request or WebSocket event from the program's client may repeat
+anything the server sent to it. This includes `request`, `segment`, `form` (query
+parameters and form bodies), `header`, `cookie`, `ws_open`, `ws_close`, `ws_msg`,
+`ws_arg`, and typed `from client` messages. It also includes `random`: its bits come
+from the host, but its presence depends on whether an HTTP request arrives. A contract
+naming any of these inputs must also allow the sources of every client-visible
+message, shared relation (including its visibility), HTTP response, response header
+and redirect. For example, redirecting to `/relay?q=<secret>` does not make that secret
+fresh form input, and setting a cookie does not make its return value fresh user input.
+This applies separately to field contents and to whether a request is sent, including
+an inferred `when` clause. The verified flow checker checks these sinks too. This
+conservative rule does not inspect the client's code to distinguish a user's input
+from echoed data.
 
 A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
 that reads the relation with a variable in that column (`form(rid, k, v)`) may read any

@@ -1,5 +1,12 @@
 # Egress contracts: follow-up status
 
+2026-11-08 follow-up: the client feedback check also covers ordinary HTTP inputs,
+including query parameters, form bodies, path segments, headers and cookies, plus
+the presence of HTTP random facts and WebSocket connection events. Previously only
+WebSocket messages triggered it. `runtime/test/http_feedback.ml` reproduces a local
+redirect that returns a secret through `form` and checks rejection unless the contract
+also allows the client-visible sources.
+
 Updated 2026-10-30 on `codex/future-work-20261030`. Both implementation gaps
 below are closed. The net port checks secret grants before reading the environment,
 and sandboxed client feedback must cover all client-visible sources, checked by

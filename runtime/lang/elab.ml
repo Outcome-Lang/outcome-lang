@@ -3739,9 +3739,10 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   in
   let problems = ref [] in
   (* A client can echo any data the server shows it, in either the contents
-     or the presence of a message. Declaring that message as a source does
-     not make the server's data fresh user input. Require the dependencies
-     of all client-visible relations too, and verify those sinks below. *)
+     or the presence of an HTTP request or WebSocket event. Declaring that
+     input as a source does not make the server's data fresh user input.
+     Require the dependencies of all client-visible relations too, and
+     verify those sinks below. *)
   let has_client_source a =
     S.exists (function Egress.Row (r, _) | Egress.Col (r, _, _) -> List.mem r client_inputs | _ -> false) a
   in
@@ -3781,7 +3782,7 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     (List.rev !unnamed_reads);
   if !problems <> [] then begin
     if has_client_source (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free))) then
-      problems := "a client message may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
+      problems := "client input (an HTTP request or WebSocket event) may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
       "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
@@ -5977,7 +5978,12 @@ let compile ?(file = "") (src : string) : program =
         else
           let incoming =
             List.filter_map (function DMsg (true, true, r, _, _) -> Some r | _ -> None) decls
-            @ [ "ws_msg"; "ws_arg" ]
+            (* Platform.expand_event: a browser can echo server data through
+               a URL, form body or cookie, or control whether a request or
+               connection event occurs. Even random, whose bits the host
+               chooses, is present only when an HTTP request arrives. *)
+            @ [ "request"; "segment"; "form"; "header"; "cookie"; "random";
+                "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ]
           in
           let visible =
             List.concat_map
