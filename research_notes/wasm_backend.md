@@ -1609,7 +1609,8 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
 
 ### Tick and carried theorems: status
 Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
-- `theories/GirWasmTick.v` (closed under the global context):
+- `theories/GirWasmTick.v` and `theories/GirWasmTickOut.v` (closed under the
+  global context; split because the epilogue proof is long):
   - The boundary in: `getm m` is the host's byte reader on a module memory
     (the codec's `get`; the runtime's `byte_get` of its byte view).
     `enc_rels_rflat`: if the memory holds `encode_rels ins facts b`'s image
@@ -1654,11 +1655,37 @@ Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commi
   inputs encoded as `split_rels (gc_rels gc) (add_facts inputs state)`, a
   normal return decoding to `rows` gives `tick fuel pr state inputs = Some
   (run_of gc rows)`), and `compile_tick_tick_okA` (the fragment `okA`, any
-  `lib_ok` library). Programs outside `okA` today: `PBin OConcat`, and the
-  primitives outside `prim_ok` (table reads through `view_args`,
-  `ODiv`/`OMod`, `PArith`'s checked templates, `PRowEnc`/`PRowDec`); agent
-  A's cases enlarge `okA` with no change here.
-- Carried state (`GirWasmCarried.v`): not started; see the handoff below.
+  `lib_ok` library). Since agent A's 7216989 (merged here), `okA` admits
+  every construct and primitive (concatenation in its inline shape; a chain
+  of `>= 2^32` operands is refused by `cexp`), so this is the whole
+  language under `lib_ok`.
+- Pitfalls found here: `lia` with many `x <> y` facts on locals in context
+  splits on each (a `NoDup` of 8 locals unfolded made one `lia` run for
+  minutes): keep the `NoDup` folded and prove disequalities with `dk`
+  (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
+  (and `le_bytes_length`): qualify after importing both.
+- Carried state (`GirWasmCarried.v`): not started. Handoff:
+  - `dump` is within reach of the tick proof: its prologue is
+    `tab_globals` (each table's header address, `rflat (YRef te)`, i.e.
+    `hdr` at `tab_hdr j`), its epilogue `rows_epi` is the tick's
+    (`alloc_into` + `outs_code`, reuse `outs_code_wp`), and it writes only
+    above the arena top. The carried invariant to state: for each state
+    relation `j`, `hdr (rmem m g1 (YT (map ty_gty tys))) (msize ..) m g1
+    (tab_hdr j) (GRef j rows_j)` with `g1` global 1; `reset_carried` keeps
+    memory and global 1 and sets global 0 to global 1, so the invariant
+    survives it (`rmem_mono`).
+  - `load` and `step` write the tables' headers (`tab_out`, `move_tab`,
+    `counts_pro`'s fourth word) and the gap (`keep_str`, `move_tab`):
+    memory *below* the arena top. Every value the program computed is
+    `rflat` below the top, but `rmem` says nothing about which bytes below
+    the top it reads, so those writes cannot be shown to keep the results
+    (the same obstacle as the "Footprint plan" above). Needed: the
+    footprint companion (`fsafe a b`) for the header region `[tab_base,
+    heap_base nt)` and for the gap `[g1, b)`, carried by `mpost` (agent A's
+    representation work) or an equivalent hypothesis; then `load` is
+    `tab_out` on top of the tick proof and `step` adds the epilogue
+    (`counts_pro`, `move_tab`, `keep_tab`, the low-water word) under an
+    `inst_ok`-style hypothesis for `PInsRows` in place.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
