@@ -83,6 +83,7 @@ theories/GirWasm.v
 theories/GirWasmAlloc.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v
+theories/GirWasmFoot.v
 theories/GirWasmFrag.v
 theories/GirWasmTerm.v
 theories/GirWasmLoop.v

@@ -1301,7 +1301,22 @@ are no-ops at run time.
     again, (b) the YL list bound via distinct cell addresses (sort's per-cell
     count check goes); announce new statements here before touching other
     agents' files, never touch the tick agent's files. Fifth holder's state:
-    (6)-(8) not started.
+    (6)-(8) not started. Sixth holder: reordered by the coordinator to (8a)
+    first; (8a) statement and foundation only (above). (6) is nearly done
+    on branch `wasm-simA-parith-wip` (commit on top of 3e7ccaa): GirWasm.v
+    `tconst`/`pfold` in `cexp`'s `XPrim` (constant integer arguments as
+    `CConst` leaves), `mod_code` generic over the leaf code and the product
+    code, `cmod_form`/`cmod_tmpl`/`mul_modc`/`mul128`/`barrett`; proofs
+    updated and building: GirWasmSim (`cexp_prim` now with `pfold`,
+    `pfold_sem`), GirWasmPrim/PrimAll (`prim_gen` over `pfold p es`),
+    GirWasmWrites, GirWasmArith (generic `mod_code_ok`, `cleaf_ok`); written,
+    not yet built: GirWasmBarrett.v (`mul128_ok`, `barrett_math`,
+    `mul_modc_ok`, `cmod_tmpl_tsim`, `tmpl_code_cmod`); left: the
+    `CConst`/`cmod_form` cases of `GirWasmIntOp.tmpl_code_tsim` (import
+    GirWasmBarrett), GirWasmTests (`t_mod_zero` now takes the checked path
+    when the divisor is a constant 0: test the variable-divisor path with
+    `XLet (I n) (XVar 0)` arguments), the whole-tree build, the Friendzi
+    measurement.
   - Pitfalls added by the fifth holder: weakening an induction hypothesis
     with `apply lemma in IH` or closing goals by `assumption`/`auto` when
     hypotheses mention `sime`/`chain_ok` can make Rocq unfold `cexp` and run
@@ -1340,6 +1355,51 @@ are no-ops at run time.
     (see "Footprint plan" below), item 3 (concat, `PLen`/`PGet`,
     `int_op`/`range_check`, `PArith`; library calls are `lib_call_psim`),
     item 5 (`compile_tick`, `compile_carried`).
+  - Footprint, item (8a) (agent A, sixth holder): statement chosen, foundation
+    proved, the per-construct companion NOT started. Announcement:
+    - `theories/GirWasmFoot.v` (closed): `agree_out a b lim m m'` (equal below
+      `lim` outside `[a, b)`), `fsafe a b m lim t ws v := forall m',
+      agree_out a b lim m m' -> rflat m' lim t ws v`; `fsafe_rflat`,
+      `fsafe_below` (laid out below `a`), `fsafe_mono` (any `mono` growth),
+      `fsafe_write` (any write inside `[a, b)` or at or above the bound keeps
+      it: what the carried step's writes need), `fsafe_sub`.
+    - Gap `[g1, b)`: plain `fsafe` suffices. Every environment entry of the
+      step is `fsafe g1 b` (inputs above local 0 >= b, carried rows/strings
+      below g1, headers and data below `heap_base`), so the companion "env
+      entries `fsafe a b` => result `fsafe a b`" gives the results.
+    - Header region `[tab_base, heap_base nt)`: plain `fsafe` is NOT enough:
+      a `YRef` entry reads its own header, so it is never `fsafe` there, and
+      nothing derived from a table (a `PGet` row, a `coerce`d view) could be
+      shown header-free. Needed: the typed form `fsY a b m lim t ws v`:
+      `YRef te`: `ws = [V32 h]`, `h = tab_hdr loc`, and the rows view
+      `(ld m h 4, ld m (h+4) 4)` is `fsafe a b` at `YA te` (the header words
+      themselves unconstrained); `YT ts`: componentwise on the slices; a type
+      with no `YRef` inside: `fsafe`; a `YRef` under `YSum`/`YL`/`YA`:
+      refused (the companion is stated for `okA` expressions whose types put
+      `YRef` only at the top or in a tuple; check `GirGen` produces nothing
+      else, else add the cases).
+    - Companion statement (proposed; sim, sime, mpost, minv, rflat unchanged
+      so the tick files keep building): `simF L db Gs Rs e c t code c' :=
+      forall M F G rho s st hp cE a b, ext c' cE -> minv ... hp s -> (b <= hp)
+      -> fenv a b (mem s) hp (s_locals s) Gs G /\ fenv ... Rs rho -> wp M
+      (exec F M) code s st (fun s' st' => forall hp' v ws, grown ... hp s hp'
+      s' -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v
+      -> fsY a b (mem s') hp' t ws v)` with `fenv` = `fsY` per entry; combined
+      with `sim` by `wp` conjunction (`wp` is a match on one deterministic
+      run). `sime_f e := sime e /\ forall Gs Rs .., cexp .. = Some .. -> simF ..`.
+      Note `grown` fixes `hp'` up to the arena, so the universally quantified
+      `hp'`/`ws` are the run's.
+    - Scope (why it is not done): every construct lemma needs its `simF`
+      case (GirWasmSim/Cons/Map/FoldL/LoopSim/Concat/Prim/Tab/Row/IntOp:
+      scalars trivial, since `rflat` at `YU`/`YB`/`YI` reads no memory;
+      blocks built in `[hp, hp')` need `rmem`-level lemmas per representation:
+      the block's own bytes are above `b`, its pointers' targets `fsafe` by
+      the operands), and every library primitive needs it from `call_spec`
+      (`inst_ok`'s `call_spec` must return `fsY` results for `fsY`
+      arguments: a change to WasmLib and every primitive's proof, the
+      validation piece). Proposed split: one agent per file group; the
+      carried-state agent can state load/step against `simF` as a
+      hypothesis (`forall e, okA e = true -> sime_f L db e`) now.
   - Footprint plan (not started): what `map_code` needs is that the
     body's value at round `j` reads no byte of slots `j+1 ..` (allocated
     before the loop, so below the round's top). A semantic form avoids a
