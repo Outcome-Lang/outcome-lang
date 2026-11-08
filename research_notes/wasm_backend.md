@@ -654,12 +654,41 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
     the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
     from `k + 1`), `foldr_go_all`.
-- Not yet (needs agent A's generalized `post`): the `cexp` cases
-  themselves (`map_code` for `XFoldR` over `YV` and for `XRange`, `XFoldR`
-  over `YL` with its pointer-stack loop and `alloc_into`, general `XRange`,
-  `XWhile`), which instantiate `A` with the environment, arena and
-  accumulator representation and discharge `body_rest` from the body's
-  induction hypothesis.
+- Locals above the counter (`GirWasmLoop.v`, last section): `wbelow n i`
+  (every `local.set`/`local.tee` in `i`, nested, targets a local below
+  `n`), `above n s s'` (the locals from `n` on are equal), `exec_keeps`
+  (at any fuel, code whose writes are below `n` keeps the locals from `n`
+  on in every normal, branch or return outcome; callees have their own
+  locals), `wp_above` (adds `above n s s'` to a `wp` postcondition at
+  `run := exec F M`), `wbelow_mono`, `set_val_other`.
+- Not yet: the `cexp` loop cases themselves (`map_code` for `XFoldR` over
+  `YV` and for `XRange`, `XFoldR` over `YL` with its pointer-stack loop
+  and `alloc_into`, general `XRange`, `XWhile`) as `sim` cases against
+  agent A's `GirWasmSim.v` (merged into wasm-simB at 83678c9).
+- Gap found in `sim` for the loops: `grown n` keeps only the locals below
+  the counter at the start (`frame n`). `cexp` sets a loop's own locals
+  between operands: `clo ++ [ILocalSet klo] ++ chi ++ ...` (`XRange`),
+  `cl ++ [ILocalSet kq] ++ ci` (`XFoldR` over `YL`), `cn ++ [ILocalSet kn]
+  ++ cs` (`XWhile`); `chi` was compiled earlier, so its locals lie below
+  `klo`, but nothing in `mpost` says `chi` leaves `klo` alone. The fix,
+  representation-independent: a syntactic lemma `cexp_wbelow : cexp L db
+  Gs Rs e c = Some (t, code, c') -> length (c_locals c) <= length
+  (c_locals c') /\ forallb (wbelow (length (c_locals c'))) code = true`
+  (every write in `cexp`'s output is a fresh local), by the same induction
+  as `sim_ok` over all constructs (`cconst`, `mk_record`, `mk_sum`,
+  `mk_cell`, `alloc_into`, `int_op`, `tmpl_code`, `concat_code`,
+  `view_args`, `map_code`). Then `wp_above` turns each operand's `mpost`
+  into `mpost /\ above (length (c_locals c'))`.
+- How the loop cases then go: operands by `sim` + `wp_above`; the loop
+  locals by `lv`/`setl` (`wp_lset'`); the loop by `wp_range_loop` /
+  `wp_down_loop` / `wp_up_loop` / `wp_while_loop` (partial; the `_total`
+  forms for termination) with `A j s := exists acc hp, <the GIR loop after
+  j rounds> = Some acc /\ minv ... ((ta, ka) :: Rs) (acc :: rho) ... hp s /\
+  grown n0 hp0 s0 hp s /\ above (length (c_locals c')) s0 s`; `body_rest`
+  from the body's `sim` (environment `(YI, kk) :: (ta, ka) :: Rs`, the
+  index's local from `setl`) and `wp_bind` for the accumulator's store;
+  the GIR side by `geval_range` / `geval_foldr` (`foldr_go_skipn`) /
+  `geval_while`.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
