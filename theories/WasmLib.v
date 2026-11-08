@@ -257,10 +257,11 @@ Qed.
 (** ** Header reads: [PLen] on arrays, [PArr] on input relations, string length *)
 
 Lemma rflat_YA : forall m lim te ws v, rflat m lim (YA te) ws v ->
-  exists p c l, ws = [V32 p; V32 c] /\ v = GA l /\ 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
+  exists p c l, ws = [V32 p; V32 c] /\ (v = GA l \/ exists loc, v = GRef loc l) /\ 0 <= p < 2 ^ 32 /\
+    arr (rmem m lim te) (msize te) lim (Z.to_N p) c l.
 Proof.
-  intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
-  destruct H as [P A]. exists p, c, l. auto.
+  intros m lim te ws v H. destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction;
+  destruct H as [P A]; exists p, c, l; eauto 6.
 Qed.
 
 Lemma rflat_YV : forall m lim te ws v, rflat m lim (YV te) ws v ->
@@ -284,13 +285,14 @@ Proof.
   intros L te Hsz. split; [reflexivity | split; [reflexivity |]].
   intros M k s st hp ws vs Hpre Hk Har Hargs.
   destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
-  destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [-> [P Ha]]]]]].
+  destruct (rflat_YA _ _ _ _ _ A1) as [p [c [l [-> [Ev [P Ha]]]]]].
   pose proof Har as Har0. destruct Har0 as [g' [Eg [Hle [H8 [H32 Hpg]]]]].
   pose proof (arr_count _ _ _ _ _ _ Hsz H32 Ha) as Hc. destruct Ha as [Ec _].
   assert (Rl : in_range (Z.of_nat (List.length l)) = true).
   { unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
-  change (prim_sem PLen [GA l])
-    with (if in_range (Z.of_nat (List.length l)) then Some (GI (Z.of_nat (List.length l))) else None).
+  replace (prim_sem PLen [v1])
+    with (if in_range (Z.of_nat (List.length l)) then Some (GI (Z.of_nat (List.length l))) else None)
+    by (destruct Ev as [-> | [loc ->]]; reflexivity).
   rewrite Rl.
   assert (E : forall F, (1 <= F)%nat -> step M (exec F M) (ICall k) s (rev [V32 p; V32 c] ++ st) =
     ONormal (mk_state (s_locals s) (s_globals s) (s_mem s)) (V64 (wrap I64 (Z.of_nat (List.length l))) :: st)).
