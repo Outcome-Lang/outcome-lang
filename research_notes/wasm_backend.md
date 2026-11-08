@@ -1558,8 +1558,11 @@ items = PArr [PMergeRows ts [PToList [XGlob V_items];
                     (XVar 0) (XCons (XVar 0) (XVar 1)))]]]
 PC = scan T_request 0 (PLen T_request) (XVar 0)          -- outer: rid, method, path
        (if col1 == "GET" then if col2 == "/" then
-          scan T_todo 0 (PLen T_todo) acc                -- inner: no key, full range
-            (XCons (XTup [XTup [rid]; XTup [id; ROW]]) acc)
+          scan T_tick (PBsearch rid) (PBsearch' rid) acc  -- tick(rid), added by Elab.tie_ticks
+            (if col0 == rid then
+               scan T_todo 0 (PLen T_todo) acc          -- inner: no key, full range
+                 (XCons (XTup [XTup [rid]; XTup [id; ROW]]) acc)
+             else acc)
         else acc else acc)
 ROW = "<li id=\"t" ++ PUn OShow [id] ++ "\" class=\"" ++ (XIf d "done" "open")
       ++ "\">" ++ PUn OEscape [t] ++ "</li>"            -- one cexp concat chain
@@ -1721,6 +1724,11 @@ applies them bottom-up to each definition and then to the program.
    every matching outer row (for an outer row with no inner rows `vals` is
    `[]`, and `F([])` is the second rule's head by the syntactic check;
    without a second rule the row is emitted only when the inner part emits).
+   Where `V`'s rule has outer atoms the second rule lacks (app: `items`'s
+   rule also reads `tick(rid)`, which `Elab.tie_ticks` adds to rules that
+   read a request through a view), the fused loop keeps those lookups and
+   emits the second rule's row when they fail (one binary search per
+   request), so no fact about the host's ticks is needed.
    `T_V` is then read by no one: its definition is replaced by
    `XConst (GA [])`. That keeps the equation only because the original
    definition cannot bail: the replaced definition must be in the *total
@@ -1782,7 +1790,7 @@ What `fuse` gives on the two benchmarks (target shapes):
 ```
 app, response (both rules, after 1-4, 6):
 scan T_request 0 (PLen T_request) acc
-  (if method == "GET" then if path == "/" then
+  (if method == "GET" then if path == "/" then if tick(rid) then
      XCons (XTup [rid; 200; "text/html";
        PAppend [RLit "</ul>"] [
          XRange 0 (PLen T_todo) (XConst (GS "<ul>"))
@@ -1790,7 +1798,10 @@ scan T_request 0 (PLen T_request) acc
               (PAppend [RLit "<li id=\"t"; RShow 0 0; RLit "\" class=\"";
                         RIf 0 2 [RLit "done\">"] [RLit "open\">"]; REsc 0 1; RLit "</li>"]
                        [XVar 2; XVar 0]))]]) acc
-   else acc else acc)
+   else acc else acc else acc)
+(pieces name arguments after the accumulator: argument 0 is the todo row,
+ fields 0 id, 1 title, 2 done; the second rule's rows are these rows for an
+ empty todo table, which is what the merge relies on)
 items = XConst (GA [])            -- dead (total fragment)
 report:
 groups = PGroupFold ... over T_order (hash on c, sum of a, backward scan, sorted by c)
@@ -1798,7 +1809,10 @@ response = if some request matches GET "/report" then per such rid:
   XRange 0 (PLen groups) (XConst (GS ""))
     (XLet (PGet [groups; n - 1 - k])
        (scan T_customer (PBsearch c) (PBsearch' c) acc
-          (if col0 == c then PAppend [RCol 1 1; RLit " "; RShow 0 1; RLit "\n"] [acc; row; g]
+          (if col0 == c then
+             XCase (XProj 2 1 g)                         -- the group's sum, or its overflow mark
+               (PAppend [RStr 0 1; RLit " "; RShow 1 0; RLit "\n"] [acc; row; XVar 0])
+               XBail                                     -- where the original fold bailed
            else acc)))
 spent, line, lines = XConst (GA [])
 ```
