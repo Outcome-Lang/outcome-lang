@@ -307,9 +307,10 @@ Definition sumb (Ra Rb : N -> gv -> Prop) (m : N -> byte) (lim p : N) (v : gv) :
   | _ => False
   end.
 
-(** An array of [l] at [p]. *)
+(** An array of [l] at [p]; its count [c] is a u32 even when elements
+    take no space. *)
 Definition arr (R : N -> gv -> Prop) (sz : N) (lim p : N) (c : Z) (l : list gv) : Prop :=
-  c = Z.of_nat (length l) /\ inb lim p (sz * N.of_nat (length l))%N /\ elems R sz p l.
+  (c = Z.of_nat (length l) /\ c < 2 ^ 32) /\ inb lim p (sz * N.of_nat (length l))%N /\ elems R sz p l.
 
 (** A table header at [h]: rows' ptr, count, capacity. *)
 Definition hdr (R : N -> gv -> Prop) (sz : N) (m : N -> byte) (lim h : N) (v : gv) : Prop :=
