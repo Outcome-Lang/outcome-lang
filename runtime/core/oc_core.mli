@@ -9311,7 +9311,7 @@ val ekey : int -> ge -> int list option
 
 val kt : int -> int list -> ge
 
-val gpt : int -> ty list -> int -> int list -> ge -> ge
+val gpt : int -> int -> ge -> ge
 
 val gp : int -> ty list -> int -> ge -> ge option
 

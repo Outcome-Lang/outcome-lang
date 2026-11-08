@@ -535,43 +535,55 @@ Fixpoint ekey (k : nat) (e : ge) {struct e} : option (list nat) :=
 
 Definition kt (d : nat) (kS : list nat) : ge := XTup (map (fun i => XVar (d + i)) kS).
 
-(** The group point's code: the values [V] (the group's code from [[]],
-    the accumulator's local renamed onto the new local 0), then, if [V] is
-    not empty, the row [kS ++ [V]] in front of the accumulator after
-    checking its key against the next row's (or that it decodes). *)
-Definition gpt (nk : nat) (ts : list ty) (k : nat) (kS : list nat) (ev : ge) : ge :=
+(** The group point's code, for a key of one field at local [g]: the
+    values [V] (the group's code from [[]], the accumulator's local renamed
+    onto the new local 0), then, if [V] is not empty, the row [g, V] in
+    front of the accumulator after checking the key against the next row's
+    ([PCmp] of the fields: the head row's type is the least one in the
+    compiler's first round of a loop, and a primitive on it is unreachable
+    code, so the field is compared, not a tuple of it), or that it decodes. *)
+Definition gpt (k g : nat) (ev : ge) : ge :=
   XLet (XLet XNil (ren (fun i => if Nat.eqb i k then 0 else S i) ev))
     (XMatchL (XVar 0) (XVar (S k))
-       (XIf (XMatchL (XVar (3 + k)) (XPrim PRowEq [kt 3 kS; kt 3 kS])
-               (XPrim (PBin OEq) [XPrim (PRowCmp ts) [kt 5 kS; XTup (map (fun j => XProj (S nk) j (XVar 0)) (seq 0 nk))];
-                                  XConst (GI (-1))]))
-            (XCons (XTup (map (fun i => XVar (3 + i)) kS ++ [XVar 2])) (XVar (3 + k)))
+       (XIf (XMatchL (XVar (3 + k)) (XPrim PRowEq [kt 3 [g]; kt 3 [g]])
+               (XPrim (PBin OEq) [XPrim PCmp [XVar (5 + g); XProj 2 0 (XVar 0)]; XConst (GI (-1))]))
+            (XCons (XTup (map (fun i => XVar (3 + i)) [g] ++ [XVar 2])) (XVar (3 + k)))
             XBail)).
 
 Definition gp (nk : nat) (ts : list ty) (k : nat) (e : ge) : option ge :=
   match ekey k e with
-  | Some kS =>
-      if Nat.eqb (length kS) nk && negb (existsb (fun i => Nat.eqb i k) kS) then
-        match vsub k kS e with Some ev => Some (gpt nk ts k kS ev) | None => None end
+  | Some [g] =>
+      if Nat.eqb nk 1 && negb (Nat.eqb g k) then
+        match vsub k [g] e with Some ev => Some (gpt k g ev) | None => None end
       else None
-  | None => None
+  | _ => None
   end.
+
+Lemma pcmp_key : forall x y, prim_sem PCmp [x; y] = Some (GI (-1)) ->
+  exists u w, decs [x] = Some u /\ decs [y] = Some w /\ vals_cmp u w = Lt.
+Proof.
+  intros x y H. cbn [prim_sem] in H.
+  destruct (dec x) as [a|] eqn:Dx; [| discriminate]. destruct (dec y) as [b|] eqn:Dy; [| discriminate].
+  injection H as H. exists [a], [b]. unfold decs. cbn. rewrite Dx, Dy. split; [reflexivity | split; [reflexivity |]].
+  cbn [vals_cmp]. destruct (value_cmp a b); cbn in H; congruence.
+Qed.
 
 Lemma gp_ok : forall nk ts k e e', gp nk ts k e = Some e' ->
   forall G pre post a P r, length pre = k -> inv nk a P -> geval G (pre ++ a :: post) e' = Some r ->
   exists E, (forall l, geval G (pre ++ GL l :: post) e = Some (GL (E ++ l))) /\ inv nk r (E ++ P).
 Proof.
   intros nk ts k e e' B G pre post a P r L Ia H. unfold gp in B.
-  destruct (ekey k e) as [kS|]; [| discriminate].
-  destruct (Nat.eqb (length kS) nk && negb (existsb (fun i => Nat.eqb i k) kS)) eqn:C; [| discriminate].
-  destruct (vsub k kS e) as [ev|] eqn:Ev; [| discriminate]. injection B as <-.
-  apply andb_true_iff in C as [C1 C2]. apply Nat.eqb_eq in C1. apply negb_true_iff in C2.
+  destruct (ekey k e) as [kS|]; [| discriminate]. destruct kS as [|g [|? ?]]; try discriminate.
+  destruct (Nat.eqb nk 1 && negb (Nat.eqb g k)) eqn:C; [| discriminate].
+  destruct (vsub k [g] e) as [ev|] eqn:Ev; [| discriminate]. injection B as <-. unfold gpt in H.
+  apply andb_true_iff in C as [C1 C2]. apply Nat.eqb_eq in C1. subst nk. apply negb_true_iff in C2.
+  remember [g] as kS eqn:EkS.
   remember (gevals G (pre ++ a :: post) (map XVar kS)) as KK eqn:EKK0.
   assert (HK : forall b, gevals G (pre ++ b :: post) (map XVar kS) = KK).
-  { intros b. rewrite EKK0. apply gevals_upd. rewrite uses_vars, L. exact C2. }
+  { intros b. rewrite EKK0. apply gevals_upd. rewrite uses_vars, L, EkS. cbn [existsb]. rewrite C2. reflexivity. }
   destruct Ia as [Ha [SP FP]]. subst a.
   remember (map rowg (GirProof.gfold P)) as RA eqn:ERA.
-  unfold gpt in H. rewrite geval_let, geval_let, geval_nil in H. cbv beta iota in H.
+  rewrite geval_let, geval_let, geval_nil in H. cbv beta iota in H.
   assert (Ren : geval G (GL [] :: pre ++ GL RA :: post) (ren (fun i => if Nat.eqb i k then 0 else S i) ev) =
                 geval G (pre ++ GL [] :: post) ev).
   { apply geval_ren. intros i _. cbv beta. destruct (Nat.eqb i k) eqn:Ei.
@@ -594,15 +606,20 @@ Proof.
     assert (Hkt5 : forall x y, gevals G (x :: y :: v0 :: GL vt :: GL (v0 :: vt) :: pre ++ GL RA :: post)
                                  (map (fun i => XVar (5 + i)) kS) = KK)
       by (intros x y; rewrite gevals_vars_5; apply HK).
+    assert (N5 : forall x y, nth_error (x :: y :: v0 :: GL vt :: GL (v0 :: vt) :: pre ++ GL RA :: post) (5 + g) =
+                             match KK with Some [z] => Some z | _ => None end).
+    { intros x y. pose proof (Hkt5 x y) as H5. rewrite EkS in H5. cbn [map gevals] in H5. rewrite geval_var in H5.
+      destruct (nth_error (x :: y :: v0 :: GL vt :: GL (v0 :: vt) :: pre ++ GL RA :: post) (5 + g)) as [z|];
+        cbv beta iota in H5; rewrite <- H5; reflexivity. }
     rewrite geval_if, geval_matchl', geval_var, Na in H.
     destruct KK as [K|].
     2:{ exfalso. destruct RA as [|rh rt]; cbv beta iota in H.
         - rewrite geval_prim in H. cbn [gevals] in H. unfold kt in H. rewrite geval_tup, Hkt3 in H.
           cbv beta iota in H. discriminate.
         - rewrite geval_prim in H. cbn [gevals] in H. rewrite geval_prim in H. cbn [gevals] in H.
-          unfold kt in H. rewrite geval_tup, Hkt5 in H. cbv beta iota in H. discriminate. }
-    assert (LK : length K = nk).
-    { pose proof (HK (GL RA)) as HKa. apply gevals_length in HKa. rewrite map_length in HKa. lia. }
+          rewrite geval_var, N5 in H. cbv beta iota in H. discriminate. }
+    assert (LK : length K = 1).
+    { pose proof (HK (GL RA)) as HKa. apply gevals_length in HKa. rewrite map_length, EkS in HKa. exact HKa. }
     assert (Gt3 : geval G (v0 :: GL vt :: GL (v0 :: vt) :: pre ++ GL RA :: post) (kt 3 kS) = Some (GT K))
       by (unfold kt; rewrite geval_tup, Hkt3; reflexivity).
     destruct RA as [|rh rt]; cbv beta iota in H.
@@ -614,7 +631,7 @@ Proof.
       rewrite geval_cons, geval_tup, gevals_app' in H. cbn [gevals] in H.
       rewrite Hkt3, !geval_var, Na in H. cbn [nth_error] in H. cbv beta iota in H.
       injection H as <-.
-      assert (P0 : P = []) by (symmetry in ERA; apply map_eq_nil in ERA; exact (gfold_nil nk P FP ERA)). subst P.
+      assert (P0 : P = []) by (symmetry in ERA; apply map_eq_nil in ERA; exact (gfold_nil 1 P FP ERA)). subst P.
       exists (map (pk K) (v0 :: vt)). split; [intros l; exact (HE K (or_intror eq_refl) l) |].
       unfold inv. split; [| split].
       * rewrite (gfold_grp K u (v0 :: vt) [] Dk ltac:(discriminate) (or_introl eq_refl)). reflexivity.
@@ -623,40 +640,33 @@ Proof.
     + (* a group follows: the key is below its key *)
       destruct P as [|p P']; [cbn in ERA; discriminate ERA |].
       pose proof (Forall_inv FP) as Hp. destruct Hp as [Kp [vp [up [Ep [Lp Dp]]]]]. subst p.
-      destruct (gfold_ok nk _ FP) as [FG Hhd].
+      destruct (gfold_ok 1 _ FP) as [FG Hhd].
       destruct (Hhd Kp vp P' eq_refl) as [K' [vs [rest [Eg DK']]]]. rewrite Eg in ERA, FG. cbn [map] in ERA.
       injection ERA as Erh Ert. subst rh rt. pose proof (Forall_inv FG) as Hg.
       destruct Hg as [K1 [vs1 [u1 [Eg1 [LK1 DK1]]]]]. injection Eg1 as E1 E2. subst K1 vs1.
-      cbn [rowg] in H.
-      assert (Gproj : forall rho0, gevals G (GT (K' ++ [GL vs]) :: rho0)
-                        (map (fun j => XProj (S nk) j (XVar 0)) (seq 0 nk)) = Some K').
-      { intros rho0. rewrite (gevals_projs G (GT (K' ++ [GL vs]) :: rho0) (XVar 0) (K' ++ [GL vs]) (S nk) nk 0 eq_refl)
-          by (try rewrite app_length; cbn; lia).
-        cbn [skipn]. rewrite <- LK1, firstn_len_app. reflexivity. }
-      assert (Gt5 : geval G (GT (K' ++ [GL vs]) :: GL (map rowg rest) :: v0 :: GL vt :: GL (v0 :: vt) :: pre ++
-                               GL (GT (K' ++ [GL vs]) :: map rowg rest) :: post) (kt 5 kS) = Some (GT K))
-        by (unfold kt; rewrite geval_tup, Hkt5; reflexivity).
+      destruct K as [|k0 [|? ?]]; try discriminate LK. destruct K' as [|k1 [|? ?]]; try discriminate LK1.
+      cbn [rowg app] in H, Na, Hkt3, N5.
       rewrite geval_prim in H. cbn [gevals] in H. rewrite geval_prim in H. cbn [gevals] in H.
-      rewrite Gt5, geval_tup, Gproj, geval_const in H. cbv beta iota in H.
-      destruct (prim_sem (PRowCmp ts) [GT K; GT K']) as [z|] eqn:Ez; cbv beta iota in H; [| discriminate].
+      rewrite geval_var, N5, geval_proj, geval_var, geval_const in H. cbn [nth_error length Nat.eqb] in H. cbv beta iota in H.
+      destruct (prim_sem PCmp [k0; k1]) as [z|] eqn:Ez; cbv beta iota in H; [| discriminate].
       destruct (prim_sem (PBin OEq) [z; GI (-1)]) as [[| [] | | | | | | | | |]|] eqn:Eq; cbv beta iota in H; try discriminate.
       all: try (rewrite geval_bail in H; discriminate).
-      apply eq_m1 in Eq. subst z. destruct (rowcmp_lt ts K K' Ez) as [u [w [Dk [Dw Cuw]]]].
+      apply eq_m1 in Eq. subst z. destruct (pcmp_key k0 k1 Ez) as [u [w [Dk [Dw Cuw]]]].
       rewrite geval_cons, geval_tup, gevals_app' in H. cbn [gevals] in H.
       rewrite Hkt3, !geval_var, Na in H. cbn [nth_error] in H. cbv beta iota in H.
       injection H as <-.
-      exists (map (pk K) (v0 :: vt)). split; [intros l; exact (HE K (or_intror eq_refl) l) |].
+      exists (map (pk [k0]) (v0 :: vt)). split; [intros l; exact (HE [k0] (or_intror eq_refl) l) |].
       assert (Ew : vals_eqb w u = false).
       { destruct (vals_eqb w u) eqn:E; [| reflexivity]. apply GirProof.vals_eqb_true in E. subst.
         rewrite GirProof.vals_cmp_refl in Cuw. discriminate. }
       unfold inv. split; [| split].
-      * rewrite (gfold_grp K u (v0 :: vt) _ Dk ltac:(discriminate)).
+      * rewrite (gfold_grp [k0] u (v0 :: vt) _ Dk ltac:(discriminate)).
         -- rewrite Eg. reflexivity.
-        -- right. exists K', vs, rest, w. auto.
-      * apply (sorted_grp K u (v0 :: vt) _ Dk SV SP). intros p P0 Hp x. injection Hp as <- <-.
+        -- right. exists [k1], vs, rest, w. auto.
+      * apply (sorted_grp [k0] u (v0 :: vt) _ Dk SV SP). intros p P0 Hp x. injection Hp as <- <-.
         unfold pair_cmp, pk. cbn [row_cmp]. rewrite Dk, <- DK', Dw, Cuw. reflexivity.
       * apply Forall_app. split; [| exact FP].
-        apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [x [<- _]]. exists K, x, u. auto.
+        apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [x [<- _]]. exists [k0], x, u. auto.
 Qed.
 
 (** ** Above the group points *)

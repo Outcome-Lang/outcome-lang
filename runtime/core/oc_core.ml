@@ -40604,39 +40604,46 @@ let rec ekey k = function
 let kt d kS =
   XTup (map (fun i -> XVar (add d i)) kS)
 
-(** val gpt : int -> ty list -> int -> int list -> ge -> ge **)
+(** val gpt : int -> int -> ge -> ge **)
 
-let gpt nk ts k kS ev =
+let gpt k g ev =
   XLet0 ((XLet0 (XNil,
     (ren (fun i -> if (=) i k then 0 else Stdlib.Int.succ i) ev))), (XMatchL
     ((XVar 0), (XVar (Stdlib.Int.succ k)), (XIf0 ((XMatchL ((XVar
     (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) k)), (XPrim
     (PRowEq,
-    ((kt (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) kS) :: (
-    (kt (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) kS) :: [])))),
-    (XPrim ((PBin OEq), ((XPrim ((PRowCmp ts),
-    ((kt (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-       (Stdlib.Int.succ 0))))) kS) :: ((XTup
-    (map (fun j -> XProj ((Stdlib.Int.succ nk), j, (XVar 0))) (seq 0 nk))) :: [])))) :: ((XConst
-    (GI (Big_int_Z.minus_big_int Big_int_Z.unit_big_int))) :: [])))))),
-    (XCons ((XTup
+    ((kt (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (g :: [])) :: (
+    (kt (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) (g :: [])) :: [])))),
+    (XPrim ((PBin OEq), ((XPrim (PCmp, ((XVar
+    (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))) g)) :: ((XProj
+    ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar
+    0))) :: [])))) :: ((XConst (GI (Big_int_Z.minus_big_int
+    Big_int_Z.unit_big_int))) :: [])))))), (XCons ((XTup
     (app
       (map (fun i -> XVar
-        (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) i)) kS)
+        (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) i))
+        (g :: []))
       ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: []))),
     (XVar (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) k)))),
     XBail)))))
 
 (** val gp : int -> ty list -> int -> ge -> ge option **)
 
-let gp nk ts k e =
+let gp nk _ k e =
   match ekey k e with
-  | Some kS ->
-    if (&&) ((=) (length kS) nk) (negb (existsb (fun i -> (=) i k) kS))
-    then (match vsub k kS e with
-          | Some ev -> Some (gpt nk ts k kS ev)
-          | None -> None)
-    else None
+  | Some l0 ->
+    (match l0 with
+     | [] -> None
+     | g :: l1 ->
+       (match l1 with
+        | [] ->
+          if (&&) ((=) nk (Stdlib.Int.succ 0)) (negb ((=) g k))
+          then (match vsub k (g :: []) e with
+                | Some ev -> Some (gpt k g ev)
+                | None -> None)
+          else None
+        | _ :: _ -> None))
   | None -> None
 
 (** val gsub : int -> ty list -> int -> ge -> ge option **)
