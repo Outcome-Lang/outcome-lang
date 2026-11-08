@@ -35890,6 +35890,14 @@ let rec uses k e =
    | XPrim (_, es) -> any es
    | _ -> false)
 
+(** val is_scalar : gty -> bool **)
+
+let is_scalar = function
+| YU -> true
+| YB -> true
+| YI -> true
+| _ -> false
+
 (** val map_code :
     gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
     -> instr list **)
@@ -36309,8 +36317,8 @@ let rec cexp0 l0 db0 gs rs e c =
                               let (kq, c6) = fresh_vt I32 c5 in
                               let (kb, c7) = fresh_vt I64 c6 in
                               let (ke, c8) = fresh0 te c7 in
-                              let (ka, c9) = fresh0 YBot c8 in
-                              (match cexp0 l0 db0 gs ((te, ke) :: ((YBot,
+                              let (ka, c9) = fresh0 YU c8 in
+                              (match cexp0 l0 db0 gs ((te, ke) :: ((YU,
                                        ka) :: rs)) h c9 with
                                | Some p1 ->
                                  let (p2, c10) = p1 in
@@ -36326,7 +36334,7 @@ let rec cexp0 l0 db0 gs rs e c =
                                        (load_at kq Big_int_Z.zero_big_int te)
                                        (set_vars ke (nflat te)))
                                  in
-                                 if gty_eqb th YBot
+                                 if negb (is_scalar th)
                                  then general ()
                                  else Some (((YV th),
                                         (app cl
@@ -36426,14 +36434,14 @@ let rec cexp0 l0 db0 gs rs e c =
                               let (kd, c7) = fresh_vt I32 c6 in
                               let (kq, c8) = fresh_vt I32 c7 in
                               let (kb, c9) = fresh_vt I64 c8 in
-                              let (ka, c10) = fresh0 YBot c9 in
-                              (match cexp0 l0 db0 gs ((YI, kk) :: ((YBot,
+                              let (ka, c10) = fresh0 YU c9 in
+                              (match cexp0 l0 db0 gs ((YI, kk) :: ((YU,
                                        ka) :: rs)) h c10 with
                                | Some p3 ->
                                  let (p4, c11) = p3 in
                                  let (th, ch) = p4 in
                                  let (kv, c12) = fresh0 th c11 in
-                                 if gty_eqb th YBot
+                                 if negb (is_scalar th)
                                  then general ()
                                  else Some (((YV th),
                                         (app clo
