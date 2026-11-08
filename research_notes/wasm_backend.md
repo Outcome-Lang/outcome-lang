@@ -2098,11 +2098,25 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     a frame hypothesis beside `lib_ok` does not replace this requirement.
     A separate effect-aware simulation and caller live-view obligation
     are needed; the two proved-lib theorems alone do not supply them.
+  - Second checkpoint: `GirWasmCarriedKeep.v` proves `keep_str_wp` for
+    all three branches against exact `keep_str_state`: below global 1
+    (skip), enough room (copy, patch, advance kd by the string length),
+    insufficient room (set kf). `keep_str_cursor`/`_bound` make the cursor
+    update and remaining-gap bound explicit; globals/pages are unchanged.
+    `str_patch_pointer`, `_bytes`, `_string` prove the patched string's
+    value; `_out`, `_union`, `_fsY`, `_output` prove the exact write frame
+    and use `fsY_union`/`out_atF_union_write`. All print closed.
+    `keep_str` itself does NOT raise global 1: cstep's final conditional
+    assigns global 1 from kd or hp. Its write set is the destination gap
+    PLUS the row's four-byte pointer slot. Header+gap footprints alone do
+    not cover pointer patches. `_output` needs an output footprint for
+    that pointer slot too; shared row views need value-preserving framing
+    (starting with `_string`), not an assumed byte-agreement proof.
   - Still open: load establishing the stronger ownership/layout
     invariant, keep_str/move_tab/keep_tab and complete step epilogue,
     `step_sound`, and Wasm-to-`gst_tick` composition. No claim that a
     generic step theorem is now proved. Next work is the epilogue's
-    copy-and-patch frame and a precise named insertion obligation.
+    loop/move frames and a precise named insertion obligation.
   - Pitfalls: include a new file in `_CoqProject` before target builds;
     an old `.vo` otherwise lets make report "nothing to be done" without
     checking the new source. Use explicit conjunction construction for

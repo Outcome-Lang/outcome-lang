@@ -138,6 +138,7 @@ theories/GirWasmCarriedFoot.v
 theories/GirWasmCarriedHdr.v
 theories/GirWasmCarriedCounts.v
 theories/GirWasmCarriedLayout.v
+theories/GirWasmCarriedKeep.v
 theories/GirWasmCarriedImg.v
 theories/GirWasmCarriedLoad.v
 theories/GirWasmCarriedGen.v
