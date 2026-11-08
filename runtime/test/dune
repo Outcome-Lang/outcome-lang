@@ -144,3 +144,10 @@
  (modules wasm_carried)
  (action (setenv OL_GEN check (run %{test})))
  (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm))
+
+; The proved primitive library's functions through wasmtime against
+; references (prims_wasm_agree.ml); skipped without wasmtime.
+(test
+ (name prims_wasm_agree)
+ (modules prims_wasm_agree)
+ (libraries oc_core zarith wasmrt))
