@@ -64,6 +64,7 @@ theories/WasmSubTests.v
 theories/WasmSubEncode.v
 theories/WasmPrims.v
 theories/WasmPrimsSearch.v
+theories/WasmArena.v
 theories/Gir.v
 theories/GirFacts.v
 theories/GirGen.v
