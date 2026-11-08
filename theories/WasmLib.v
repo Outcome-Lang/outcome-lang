@@ -17,7 +17,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs.
+From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst.
 From OC Require GirWasmProof GirWasmBench.
 Import ListNotations.
 
@@ -489,6 +489,8 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   match p, ats with
   | PBin OConcat, [YS; YS] => Some (YS, f_concat 0)
   | PUn OShow, [YI] => Some (YS, f_show 0)
+  | PUn OEscape, [YS] => Some (YS, f_escape 0)
+  | PUn OJoin, [YL YS] => Some (YS, f_join 0)
   | PBin OEq, [YS; YS] => Some (YB, f_streq)
   | PRowCmp _, [YT a; YT b] => if flat_row a b then Some (YI, f_rowcmp_g a) else None
   | PRowEq, [YT a; YT b] => if flat_row a b then Some (YB, f_roweq_g a) else None
@@ -505,7 +507,7 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
       if forallb flat_col a && (0 <? msize (YT a))%N && (msize (YT a) <? 2 ^ 31)%N
       then Some (YV (YT a), f_sortrows a) else None
   | PSortPairs _ _, [YL (YT [YT a; v])] =>
-      if forallb flat_col a && flat_col v && (0 <? msize (YT [YT a; v]))%N && (msize (YT [YT a; v]) <? 2 ^ 31)%N
+      if forallb flat_col a && flat_val v && (0 <? msize (YT [YT a; v]))%N && (msize (YT [YT a; v]) <? 2 ^ 31)%N
       then Some (YV (YT [YT a; v]), f_sortpairs a v) else None
   | PRBsearch _, [YA (YT a); YT b] => if flat_row a b && (0 <? msize (YT a))%N then Some (YI, f_rbs a) else None
   | PBsearch _ upper, [YA (YT (t0 :: rest)); kt] =>
@@ -532,7 +534,7 @@ Proof.
   repeat match goal with E : _ && _ = true |- _ => apply andb_true_iff in E as [? ?] end;
   repeat match goal with E : gty_eqb _ _ = true |- _ => apply GirWasmProof.gty_eqb_eq in E; subst end;
   repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
-  first [ apply concat_inst | apply show_inst | apply streq_inst; reflexivity
+  first [ apply concat_inst | apply show_inst | apply escape_inst | apply join_inst | apply streq_inst; reflexivity
         | apply rowcmp_inst; [reflexivity | assumption]
         | apply roweq_inst; [reflexivity | assumption]
         | apply len_inst; apply N.ltb_lt; assumption

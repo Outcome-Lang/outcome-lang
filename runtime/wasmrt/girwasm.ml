@@ -38,6 +38,19 @@ let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.con
 let blib : C.prim_lib =
   match Sys.getenv_opt "OL_WASM_LIB" with Some "bench" -> C.bench_lib | _ -> C.mixed_lib
 
+(* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance
+   lands): PSortPairs by hash grouping (WasmGroupV.f_groupv). *)
+let blib : C.prim_lib =
+  if Sys.getenv_opt "OL_WASM_GROUP" = Some "1" || Sys.getenv_opt "OL_WASM_GROUP" = Some "2" then
+    { blib with C.pl_inst = (fun pr ats ->
+        match pr, ats, blib.C.pl_inst pr ats with
+        | C.PSortPairs _, [ C.YL (C.YT [ C.YT a; v ]) ], Some (rt, _) ->
+            let rec g (t : C.gty) = match t with C.YI -> "i" | C.YS -> "s" | C.YB -> "b" | C.YU -> "u" | C.YT l -> "(" ^ String.concat "," (List.map g l) ^ ")" | _ -> "?" in
+            if Sys.getenv_opt "OL_WASM_GROUP_LOG" <> None then prerr_endline ("group: " ^ g (C.YT [ C.YT a; v ]));
+            Some (rt, if Sys.getenv_opt "OL_WASM_GROUP" = Some "2" then C.f_sortpairs a v else C.f_groupv a v)
+        | _, _, r -> r) }
+  else blib
+
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
     List.concat_map (fun (i : C.instr) ->

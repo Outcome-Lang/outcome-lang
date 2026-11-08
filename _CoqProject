@@ -77,7 +77,11 @@ theories/WasmMergeV.v
 theories/WasmSortV.v
 theories/WasmSortCall.v
 theories/WasmPairs.v
+theories/WasmEscape.v
+theories/WasmJoin.v
+theories/WasmStrInst.v
 theories/WasmGroup.v
+theories/WasmGroupV.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v

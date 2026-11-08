@@ -9646,9 +9646,57 @@ val f_sortv : gty -> instr -> func
 
 val f_sortrows : gty list -> func
 
+val vcols : gty -> gty list
+
 val pcmpb : int -> int -> int -> int -> gty list -> gty -> instr
 
+val flat_val : gty -> bool
+
 val f_sortpairs : gty list -> gty -> func
+
+val esc_mask0 : Big_int_Z.big_int
+
+val spc_code : instr list
+
+val ext_code : instr list
+
+val load_c : instr list
+
+val next_i : instr list
+
+val p1_body : instr list
+
+val p1blk : instr
+
+val put_go : Big_int_Z.big_int list -> Big_int_Z.big_int -> instr list
+
+val put : Big_int_Z.big_int list -> instr list
+
+val ent_code : instr list
+
+val plain_code : instr list
+
+val p2_body : instr list
+
+val p2blk : instr
+
+val p2_part : int -> instr list
+
+val esc_body : int -> instr list
+
+val f_escape : int -> func
+
+val j1_body : instr list
+
+val j2_body : instr list
+
+val j1blk : instr
+
+val j2blk : instr
+
+val j_rest : int -> instr list
+
+val f_join : int -> func
 
 val f_rowcmp_g : gty list -> func
 
@@ -9669,3 +9717,53 @@ val flat_row : gty list -> gty list -> bool
 val proved_inst : prim -> gty list -> (gty * func) option
 
 val mixed_lib : prim_lib
+
+val hconst : Big_int_Z.big_int
+
+val hash_words : int -> Big_int_Z.big_int -> instr list
+
+val slot_addr : instr list
+
+val claim : gty list -> instr list
+
+val probe_body : gty list -> gty -> instr list
+
+val probeblk : gty list -> gty -> instr
+
+val insert : instr list
+
+val hstart : gty list -> gty -> instr list
+
+val hslot : instr list
+
+val hbody : gty list -> gty -> instr list
+
+val hblk : gty list -> gty -> instr
+
+val gsetup : gty list -> gty -> instr list
+
+val ksetup : gty list -> instr list
+
+val ksortblk : gty list -> instr
+
+val wbody : gty list -> gty -> instr list
+
+val wblk : gty list -> gty -> instr
+
+val ebody : gty list -> gty -> instr list
+
+val eblk : gty list -> gty -> instr
+
+val esetup : gty list -> gty -> instr list
+
+val fsetup : gty list -> gty -> instr list
+
+val fsort : gty list -> gty -> instr list
+
+val gphase : gty list -> gty -> instr list
+
+val g_alloc : gty list -> gty -> instr list
+
+val group_body : gty list -> gty -> instr list
+
+val f_groupv : gty list -> gty -> func

@@ -2267,8 +2267,11 @@ argument types):
 | `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
 | `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied by `copy_row_w` (i64 load/store pairs, since the sixth holder), the rest of an input in one `memory.copy`; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
 | `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); rows copied by `copy_row_w` in the copy pass and the merge steps (sixth holder); the per-cell count check stays until the list length bound lands |
-| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts` and `vt`, `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |
-| others (`PGet`, `PToList`, `PArr` on `YL`, `OEscape`, `OJoin`, `PCmp`, `PInsRows`) | | no | no | no |
+| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts`, `vt` flat or a pair of flat columns (`WasmPairs.flat_val`, since the seventh holder), `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |
+| `PUn OEscape` | `YS` | yes (`WasmEscape.escape_call`: a counting pass, the argument itself when nothing needs escaping, else one allocation and a pass of byte or entity stores; `escape_bytes`: the bytes are `flat_map esc_b`) | yes (`WasmStrInst.escape_inst`, `f_escape 0`) | yes |
+| `PUn OJoin` | `YL YS` | yes (`WasmJoin.join_call`: one length pass (a trap past 2^32 - 1), one allocation, one `memory.copy` per string) | yes (`join_inst`, `f_join 0`) | yes for `YL YS` (not `YL YBot`) |
+| `PUn OParseInt` | `YS` | in progress (`theories/WasmParse.v.wip`, not in `_CoqProject`) | no | no |
+| others (`PGet`, `PToList`, `PArr` on `YL`, `PCmp`, `PInsRows`) | | no | no | no |
 | `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
 | `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
 | `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
@@ -2450,6 +2453,71 @@ Primitives piece, 2026-11-08 (branch wasm-prims, sixth holder):
      the sort's per-cell count check stays until the list length bound
      lands.
 
+
+Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
+- `PSortPairs` values may now be an ol pair of flat columns (`YT [a; b]`,
+  `WasmPairs.flat_val`, `vcols`): report-300x1500's two collects (values
+  `(int, int)` and `(int, str)`) were bench-only before; `pcmpb_spec`
+  compares the value's columns (`val_flds`, `vform_cmp`: `vals_cmp` of the
+  columns is `value_cmp` of the `VPair`), `val_reloc`, `val_dec`.
+- `OEscape` and `OJoin` proved and bridged (table above; `WasmEscape.v`,
+  `WasmJoin.v`, `WasmStrInst.v`); both in `proved_inst`, so the default
+  library runs them (todo-get uses both). Proof notes: `app1`/`to_app1`/
+  `fin_app1` (WasmEscape) wrap a call theorem's `o = OTrap \/ exists ..., o =
+  ...` goal so symbolic execution sees one copy of the step; loops in a
+  constant `IBlock`/`ILoop` definition (`p1blk`), and `unfold body at 1`
+  after `cbn [step]` so the loop's continuation keeps the folded body;
+  protect an `ICall` with `remember` before a `cbn [step]`-tactic; the
+  byte-table facts are `destruct b; vm_compute` lemmas (256 cases, fast).
+- GroupCore's Wasm side: written as code, NOT proved. `WasmGroupV.f_groupv`
+  (the hash grouping as planned: count/sortedness and copy as
+  `f_sortv`; slots `cap = 2n`, Fibonacci hash, linear probing with a probe
+  budget that traps, chains in input order, a used-slot list `K0` of
+  (key, slot) rows sorted by `outer_body` on `YT [YT kts; YI]`, the
+  chains emitted in key order into Y (a trap if Y overflows), Y copied
+  back and sorted by `outer_body`, a single scan when each key's values
+  came in order). It is extracted and selectable for measurement only:
+  `OL_WASM_GROUP=1` (grouping) / `=2` (the proved plain sort) override the
+  library's `PSortPairs` entry in `girwasm.ml` (UNPROVED path, off by
+  default). `runtime/test/prims_wasm_agree.ml` (a `dune test`, skipped
+  without wasmtime) runs it against `f_sortpairs` and `List.sort_uniq`
+  through wasmtime. Measured (benchq headless 2 cores, 5 interleaved runs,
+  report-300x1500 module-only step, µs, medians): bench entry ~229, hash
+  grouping ~195, proved plain sort ~203. So grouping buys ~4% over the
+  plain sort on report; the plain sort with pair values (now proved and
+  the default) buys ~11% over the bench entry. Proof plan, simplest found
+  (the correctness argument needs no hash facts): the output is sorted by
+  the final `outer_loop` whatever the grouping does, so only "the emitted
+  pairs are the input's pairs as a set, at most n of them" is needed:
+  invariant over the hash pass = every processed index is reachable from
+  the slot of some `K0` row along `next` (indices strictly increase along
+  a chain), every nonzero slot is in `K0`; `K0` rows are `good` copies of
+  key rows plus an int; the key sort is `outer_loop` with
+  `m0 :=` the memory after `K0`, `hp0 := K`'s start (so `K0` is copied to
+  `K` first); then the emit pass. Locals: the 16 of `SL`, `outer_loop`
+  keeps 10, 14 (X) and 15 (n). `PGroupFold` would reuse the hash pass and
+  the key sort and replace the emit pass by a per-group fold.
+- Checks with this commit (default library, every tick compared):
+  `prims_wasm_agree`; suite reload and chained, all six, `OL_GEN=check`;
+  `gen_server`; Friendzi `fzprof friendzi.ol 20 6 2` with `OL_GEN=check
+  FZ_INCR=check`: 438 ticks, all equal, all through the generated code.
+  Not benchmarked after the escape/join change (wrap-up); module-only steps
+  seen in the check run (loaded machine): todo-get-1000 175 µs, report
+  242 µs.
+- Handoff, in order: (1) finish `WasmParse.v.wip` (`pi_loop` and
+  `parse_call` written; it failed at `parse_digits_pd`'s
+  `nat_of_ascii_byte` step: prove `Z.of_nat (nat_of_ascii c) = Z_of_byte
+  (byte_of_ascii c)` by `destruct c as [[] [] [] [] [] [] [] []];
+  reflexivity` instead), then `parse_inst` (drafted in this holder's
+  history: bridge as `escape_inst`, `prim_sem` is `Some (GI _)` by
+  `in_range`), add to `proved_inst`; (2) `OPrefix` (call `f_strcmp` on
+  `(pa, la, pb, la)` after `la <= lb`, as `f_streq`), `OCharLen`; (3) the
+  footprint conclusion the F2 agent will specify for mergev/sortrows/
+  sortpairs (coordinator's note: a separate lemma, existing `inst_ok`
+  proofs untouched); (4) GroupCore's proof (plan above) only if the 4%
+  is wanted; (5) the rest of the old queue (PGet, PToList, PArr on YL,
+  PCmp, PTabEq, YL merge/minus, inline bump in concat/show, ORev, OByte,
+  OSlice, OFind, ORepeat, OSplit).
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
