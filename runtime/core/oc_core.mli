@@ -9260,8 +9260,164 @@ val join_loop : ge -> ge -> ge
 
 val join_rw : ge -> ge
 
+val abody_parts : ge -> ((ge * rpiece list) * ge list) option
+
+val abody : ge -> bool
+
+val seed_r : ge -> string -> ge option
+
+val seed : ge -> string -> ge option
+
+val pge1 : rpiece -> bool
+
+val unshiftp : rpiece -> rpiece
+
+val seed_parts :
+  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
+
+val seed_rw : ge -> ge option
+
 val rw : ge -> ge
 
 val fz : ge -> ge
 
 val fuse_prog : gprog -> gprog
+
+val strcmp_loop : instr list
+
+val word_loop : instr list
+
+val f_strcmp : func
+
+val concat_pre : instr list
+
+val concat_post : instr list
+
+val f_concat : int -> func
+
+val show_loop : instr list
+
+val show_set : instr list
+
+val show_end : instr list
+
+val show_pre : instr list
+
+val f_show : int -> func
+
+val flat_col0 : gty -> bool
+
+val ccol : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val ccols0 :
+  int -> int -> int -> int -> gty list -> Big_int_Z.big_int -> instr list
+
+val cmpb : int -> int -> int -> int -> gty list -> instr
+
+val bs_pre : int -> int -> int -> instr list
+
+val bs_post : int -> int -> int -> instr list
+
+val bs_loop : instr list -> int -> int -> int -> instr list
+
+val bs_body : int -> instr list -> instr list
+
+val bs_locals : vt list
+
+val flat_key : gty -> bool
+
+val kcol : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val kcmpb : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr
+
+val raddr_set : Big_int_Z.big_int -> int -> int -> instr list
+
+val rbs_test : int -> gty list -> instr list
+
+val pbs_test : int -> gty -> Big_int_Z.big_int -> bool -> instr list
+
+val f_rbs : gty list -> func
+
+val f_pbs : gty -> gty -> bool -> func
+
+val copy_row : Big_int_Z.big_int -> int -> instr list
+
+val adv : Big_int_Z.big_int -> int -> instr list
+
+val mv_body : bool -> gty list -> instr list
+
+val mv_pre : Big_int_Z.big_int -> instr list
+
+val copy_rest : int -> int -> instr list
+
+val mv_tail : bool -> Big_int_Z.big_int -> instr list
+
+val f_mergev : bool -> gty list -> func
+
+val mtail : bool -> instr list
+
+val mvg : Big_int_Z.big_int -> instr -> bool -> instr list
+
+val scan : Big_int_Z.big_int -> instr -> int -> instr list
+
+val scanblk : Big_int_Z.big_int -> instr -> int -> instr
+
+val mergeblk : Big_int_Z.big_int -> instr -> bool -> instr
+
+val pass_a1 : Big_int_Z.big_int -> instr list
+
+val pass_a2 : Big_int_Z.big_int -> instr list
+
+val pass_a3 : instr list
+
+val pass_b2 : instr list
+
+val pass_body : Big_int_Z.big_int -> instr -> instr list
+
+val passblk : Big_int_Z.big_int -> instr -> instr
+
+val outer_body : Big_int_Z.big_int -> instr -> instr list
+
+val ph1_body : instr -> instr list
+
+val ph_alloc : Big_int_Z.big_int -> instr list
+
+val ph2_body : Big_int_Z.big_int -> instr list
+
+val ph1blk : instr -> instr
+
+val ph2blk : Big_int_Z.big_int -> instr
+
+val ph3blk : Big_int_Z.big_int -> instr -> instr
+
+val ph3 : Big_int_Z.big_int -> instr -> instr list
+
+val sort_body : Big_int_Z.big_int -> instr -> instr list
+
+val f_sortv : gty -> instr -> func
+
+val f_sortrows : gty list -> func
+
+val pcmpb : int -> int -> int -> int -> gty list -> gty -> instr
+
+val f_sortpairs : gty list -> gty -> func
+
+val f_rowcmp_g : gty list -> func
+
+val f_roweq_g : gty list -> func
+
+val streq_pre : instr list
+
+val f_streq : func
+
+val f_len : func
+
+val f_arr_id : func
+
+val proved_funcs : func list
+
+val flat_row : gty list -> gty list -> bool
+
+val proved_inst : prim -> gty list -> (gty * func) option
+
+val mixed_lib : prim_lib
