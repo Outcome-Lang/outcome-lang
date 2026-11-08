@@ -24,7 +24,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag.
+From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -423,6 +423,58 @@ Proof.
   rewrite (wrap_small I32 a) by (rewrite modulus32; lia). unfold in_bounds.
   replace ((Z.to_N a + off + N.of_nat 8 <=? mem_size (s_mem s))%N) with true by (symmetry; apply N.leb_le; lia).
   cbn [mkval]. rewrite (wrap_small I64) by (rewrite modulus64; apply ld8_range). exact H.
+Qed.
+
+Lemma wrap_add32 : forall x y, wrap I32 (wrap I32 x + wrap I32 y) = wrap I32 (x + y).
+Proof. intros. unfold wrap. rewrite <- Z.add_mod by (unfold modulus; cbn; lia). reflexivity. Qed.
+
+Lemma rec_addr : forall m lim t v p off a, (p < 2 ^ 32)%N -> (lim < 2 ^ 32)%N -> rmem m lim t (p + off) v ->
+  a = wrap I32 (Z.of_N p + Z.of_N off) -> 0 <= a < 2 ^ 32 /\ rmem m lim t (Z.to_N a) v.
+Proof.
+  intros m lim t v p off a Hp H32 H ->. split; [unfold wrap, modulus; cbn [width]; apply Z.mod_pos_bound; lia |].
+  destruct (N.lt_ge_cases (p + off) (2 ^ 32)) as [L | L].
+  - rewrite (wrap_small I32) by (rewrite modulus32; lia). rewrite <- N2Z.inj_add, N2Z.id. exact H.
+  - eapply rmem_anywhere; [exact H | lia].
+Qed.
+
+(** A value stored inline at (local [kp]) + [off], pushed as its flat
+    value. *)
+Lemma load_at_wp : forall M run kp off t s st p v lim (Q : state -> list val -> Prop),
+  nth_error (s_locals s) kp = Some (V32 (Z.of_N p)) -> (p < 2 ^ 32)%N -> rmem (mem_bytes (s_mem s)) lim t (p + off) v ->
+  (lim <= mem_size (s_mem s))%N -> (lim < 2 ^ 32)%N ->
+  (forall ws, rflat (mem_bytes (s_mem s)) lim t ws v -> Q s (rev ws ++ st)) ->
+  wp M run (load_at kp off t) s st Q.
+Proof.
+  intros M run kp off t s st p v lim Q Hkp Hp H Hm H32 HQ.
+  assert (Ep : 0 <= Z.of_N p < 2 ^ 32) by lia.
+  destruct t; destruct v; cbn [rmem] in H; try contradiction; unfold load_at; unfold inb, ldN in H.
+  { apply wp_nil. apply (HQ []). exact I. }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id.
+    apply (HQ [_]). exact (proj2 H). }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load64; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id.
+    apply (HQ [_]). destruct H as [Hr [_ E]]. split; [exact Hr | first [exact E | symmetry; exact E]]. }
+  { apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |].
+    apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |].
+    apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]. apply wp_nil. rewrite N2Z.id, N.add_assoc.
+    apply (HQ [_; _]). destruct H as [_ [Hs E]]. split; [apply ld4_range |]. split; [first [exact E | symmetry; exact E] | exact Hs]. }
+  all: try (apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |];
+            apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]; apply wp_nil; rewrite N2Z.id, N.add_assoc;
+            apply (HQ [_; _]); destruct H as [_ A]; split; [apply ld4_range |]; split; [apply ld4_range | exact A]; fail).
+  all: try (apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+            apply wp_load32; [exact Ep | rewrite N2Z.id; lia |]; apply wp_nil; rewrite N2Z.id;
+            apply (HQ [_]); destruct H as [_ A]; split; [apply ld4_range | exact A]; fail).
+  (* records: the address, wrapped *)
+  all: apply wp_lget with (w := V32 (Z.of_N p)); [exact Hkp |];
+       apply wp_cons; cbn [step exec_basic mkval]; apply wp_cons; cbn [step exec_basic as_t eval_bin mkval];
+       apply wp_nil; rewrite ?wrap32_wrap, ?wrap_add32, ?wrap32_wrap.
+  all: first [ destruct (rec_addr _ _ (YT _) (GT _) _ _ _ Hp H32 H eq_refl) as [Ha Hr]
+              | destruct (rec_addr _ _ (YRaw _) (GL _) _ _ _ Hp H32 H eq_refl) as [Ha Hr] ];
+       apply (HQ [_]); cbn [rflat]; split; [exact Ha | exact Hr].
 Qed.
 
 (** ** Branches join *)
