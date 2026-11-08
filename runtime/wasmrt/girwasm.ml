@@ -247,9 +247,15 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
   | _ -> Error "a relation without declared columns"
 
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
-   tables live in the instance; the host holds one marker per table. A
-   trapped step leaves the tables in an unknown state: every later step and
-   dump fails until the next load. *)
+   tables live in the instance; the host holds one marker per table, fresh
+   at every load. A step or dump runs only when it is handed the markers of
+   the last load (the tables it holds are those the instance holds); any
+   other tables, and every call after a trapped step (tables undefined) until
+   the next load, give None: a bail, and the server reloads (GirServer's
+   [owns]/reload path). TRUSTED (research_notes/wasm_backend.md): with the
+   module computing genh's programs on the tables in place, this is the
+   in-place code's contract (a load's tables are the state's, a step changes
+   them as genh's step does). *)
 let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
   let* bytes, ins, sts, rows = carried_module p k in
   let* m = Wasmrt.compile bytes in
@@ -263,14 +269,11 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
   let valid = ref false in
-  let marks = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr j)) sts in
-  let decode schemas h =
-    match Wasmrt.read i 0 (Wasmrt.mem_size i) with
-    | None -> None
-    | Some mem ->
-        let n = String.length mem in
-        C.decode_rels (fun a -> if a >= 0 && a < n then Some (String.unsafe_get mem a) else None) schemas (h land 0xffffffff)
-  in
+  let marks = ref [] in
+  let current (tabs : Obj.t list) =
+    !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
+  (* in place, through the codec (a view of the memory, no copy) *)
+  let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
   let write_in base schemas facts =
     match Wasmio.write_rels i schemas facts base with
     | None -> false
@@ -289,13 +292,15 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
       (match Wasmrt.call clear [||] with
        | Some base when write_in base sts facts -> (
            match Wasmrt.call load [| base |] with
-           | Some _ -> valid := true; Some marks
+           | Some _ ->
+               let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
+               marks := ms; valid := true; Some ms
            | None -> None)
        | _ -> None));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step) (fun x ->
-    let (facts, _tabs) : C.value list list list * Obj.t list = Obj.obj x in
+    let (facts, tabs) : C.value list list list * Obj.t list = Obj.obj x in
     Obj.repr
-      (if not !valid then None
+      (if not (current tabs) then None
        else
          match Wasmrt.call reset [||] with
          | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts
@@ -314,13 +319,21 @@ let register_carried (p : C.prog) (k : C.gcodec) : (unit, string) result =
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
 %!" (h land 0xffffffff) (Wasmrt.mem_size i);
                        last_rows := Some o; o in
-                 Option.map (fun rs -> (rs, marks)) out)
+                 Option.map (fun rs -> (rs, !marks)) out)
          | _ -> None));
-  Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun _ ->
+  Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun x ->
+    let tabs : Obj.t list = Obj.obj x in
     Obj.repr
-      (if not !valid then None
+      (if not (current tabs) then None
        else
          match Wasmrt.call reset [||] with
          | None -> None
          | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode sts h | None -> None)));
   Ok ()
+
+(* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
+   and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
+let register_server (p : C.prog) (fuel : int) : (unit, string) result =
+  match C.genh_checked fuel p with
+  | None -> Error "no in-place code for this program (genh_checked)"
+  | Some k -> register_carried p k

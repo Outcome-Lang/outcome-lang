@@ -26,7 +26,6 @@ let enabled = match Sys.getenv_opt "OL_GEN" with Some ("1" | "check") -> true | 
 
 let table : ((kind * Obj.t) * (Obj.t -> Obj.t)) list ref = ref []
 
-let register (k : kind) (ir : Obj.t) (f : Obj.t -> Obj.t) = table := ((k, ir), f) :: !table
 
 (* the registered function, whether or not OL_GEN is set (for tests) *)
 let lookup (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option = List.assoc_opt (k, p) !table
@@ -36,6 +35,12 @@ let lookup (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option = List.assoc_opt (k,
 let last : (Obj.t * (Obj.t -> Obj.t) option) option array = Array.make 4 None
 
 let slot = function Exec -> 0 | Step -> 1 | Load -> 2 | Dump -> 3
+
+(* a later registration for the same entry point and program wins (the
+   Wasm backend registers after a linked module); the cache is cleared *)
+let register (k : kind) (ir : Obj.t) (f : Obj.t -> Obj.t) =
+  table := ((k, ir), f) :: !table;
+  Array.fill last 0 4 None
 
 let find (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option =
   if not enabled then None

@@ -588,7 +588,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
-            | 'w' -> if Gir_hook.wasm_wanted then Option.map (fun k -> (k, KH)) (genh_checked f p) else None
+            | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | _ -> None
           in
           List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)

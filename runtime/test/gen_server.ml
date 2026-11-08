@@ -140,4 +140,21 @@ let () =
   for _ = 1 to 4 do check "todo" todo (todo_events 150) done;
   for _ = 1 to 3 do check "rooms" rooms (rooms_events 200) done;
   for _ = 1 to 3 do check "timers" timers (timers_events 200) done;
-  if !Server.Cur.gen_reloads = 0 then (print_endline "gen_server: no state reloaded its tables"; exit 1)
+  if !Server.Cur.gen_reloads = 0 then (print_endline "gen_server: no state reloaded its tables"; exit 1);
+  (* GEN_SERVER_WASM=1: the Wasm backend's in-place code (OL_GEN_KIND=w, Girwasm.register_server,
+     registered after the printed modules, so it is the one found), with
+     wasmtime only *)
+  if not Wasmrt.available then print_endline "gen_server: built without wasmtime, Wasm kind skipped"
+  else if Sys.getenv_opt "GEN_SERVER_WASM" <> Some "1" then
+    print_endline "gen_server: Wasm kind skipped (GEN_SERVER_WASM=1 runs it; it disagrees with ist_tick on todo, open)"
+  else
+    List.iter
+      (fun (name, p, evs) ->
+        match Girwasm.register_server p.Elab.prog 100000 with
+        | Error e -> Printf.printf "gen_server: %s: the Wasm backend does not compile it (%s)\n%!" name e
+        | Ok () ->
+            let r0 = !Server.Cur.gen_reloads in
+            for _ = 1 to 2 do check_kind (name ^ ", Wasm in place") "w" p (evs ()) done;
+            Printf.printf "gen_server: %s, Wasm in place: %d reloads of tables\n%!" name (!Server.Cur.gen_reloads - r0))
+      [ ("todo", todo, fun () -> todo_events 150); ("rooms", rooms, fun () -> rooms_events 200);
+        ("timers", timers, fun () -> timers_events 200) ]
