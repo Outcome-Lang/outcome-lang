@@ -244,6 +244,7 @@ Proof.
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply cells_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
+  - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply arr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [Hb Hs]. mono_ld_rw Hm. split; [eapply mono_inb; eauto |]. eapply hdr_mono; [exact Hm | intros; eapply IHe; eauto | exact Hs].
   - destruct H as [gs [Hr Hf]]. exists gs. split; [exact Hr | eapply flds_ty_mono; eauto].
 Qed.
@@ -260,6 +261,7 @@ Proof.
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply sumb_mono; [exact Hm | intros; eapply rmem_mono; eauto | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply cells_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
+  - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply arr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
   - destruct H as [Hp Hs]. split; [exact Hp |]. eapply hdr_mono; [exact Hm | intros; eapply rmem_mono; eauto | exact Hs].
@@ -391,23 +393,29 @@ Proof.
     eapply cells_mono; [split; [intros ? ?; reflexivity | apply N.le_refl] | | exact Hc].
     intros a' v' H'. eapply IH; eauto.
   - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-.
-    destruct v; try contradiction. cbn [rmem msize] in *. destruct Hv as [Hb [Hc [Hi He]]].
-    split; [| split; reflexivity]. split; [exact Hb |].
-    assert (Hsz : l = [] \/ msize z' = msize x).
-    { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
-    destruct Hsz as [-> | Hsz].
-    + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
-    + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
-      intros a' v' H'. eapply IH; eauto.
+    split; [| split; reflexivity].
+    assert (Hgen : forall l, inb lim a 8 /\ arr (rmem m lim x) (msize x) lim (ldN m a) (ld m (a + 4)%N 4) l ->
+                             inb lim a 8 /\ arr (rmem m lim z') (msize z') lim (ldN m a) (ld m (a + 4)%N 4) l).
+    { intros l [Hb [Hc [Hi He]]]. split; [exact Hb |].
+      assert (Hsz : l = [] \/ msize z' = msize x).
+      { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
+      destruct Hsz as [-> | Hsz].
+      + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
+      + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
+        intros a' v' H'. eapply IH; eauto. }
+    destruct v; try contradiction; cbn [rmem msize] in *; apply Hgen, Hv.
   - destruct (join x y) as [z'|] eqn:E; cbn in Hj; [| discriminate]. injection Hj as <-.
-    destruct v; try contradiction. cbn [rmem msize] in *. destruct Hv as [Hb [Hc [Hi He]]].
-    split; [| split; reflexivity]. split; [exact Hb |].
-    assert (Hsz : l = [] \/ msize z' = msize x).
-    { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
-    destruct Hsz as [-> | Hsz].
-    + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
-    + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
-      intros a' v' H'. eapply IH; eauto.
+    split; [| split; reflexivity].
+    assert (Hgen : forall l, inb lim a 8 /\ arr (rmem m lim x) (msize x) lim (ldN m a) (ld m (a + 4)%N 4) l ->
+                             inb lim a 8 /\ arr (rmem m lim z') (msize z') lim (ldN m a) (ld m (a + 4)%N 4) l).
+    { intros l [Hb [Hc [Hi He]]]. split; [exact Hb |].
+      assert (Hsz : l = [] \/ msize z' = msize x).
+      { destruct l as [|v0 l]; [left; reflexivity | right]. destruct He as [H0 _]. apply (proj1 (proj2 (IH y z' m lim _ v0 E H0))). }
+      destruct Hsz as [-> | Hsz].
+      + split; [exact Hc |]. cbn. split; [unfold inb in *; cbn in *; lia | exact I].
+      + rewrite Hsz. split; [exact Hc |]. split; [exact Hi |]. eapply elems_mono; [| exact He].
+        intros a' v' H'. eapply IH; eauto. }
+    destruct v; try contradiction; cbn [rmem msize] in *; apply Hgen, Hv.
   - destruct (gty_eqb x y); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
   - destruct (tys_eqb x tys); [injection Hj as <-; split; [exact Hv | split; reflexivity] | discriminate].
 Qed.

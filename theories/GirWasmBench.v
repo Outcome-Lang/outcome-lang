@@ -318,6 +318,62 @@ Definition merge_arr_fn (minus : bool) (ta tb te : gty) : func :=
          IBr 0])];
       get p; get m], c)).
 
+(** Rows inserted into a carried table ([PInsRows]: the merge of the
+    table and the new rows): in place when the capacity allows (a merge
+    from the end), else into a new buffer of twice the size. *)
+Definition ins_fn (tl : gty) (te : gty) : func :=
+  mkfn (I32 :: flat tl) [I32] (fun c =>
+    let (n, c) := fresh_vt I32 c in
+    let (k, c) := fresh_vt I32 c in
+    let (A, c) := fresh_vt I32 c in
+    let (q, c) := fresh_vt I32 c in
+    let (i, c) := fresh_vt I32 c in
+    let (j, c) := fresh_vt I32 c in
+    let (w, c) := fresh_vt I32 c in
+    let (P, c) := fresh_vt I32 c in
+    let (x, c) := fresh_vt I32 c in
+    let (y, c) := fresh_vt I32 c in
+    let (cmp, c) := cmp_code te x y c in
+    let row i := [get P; get i; i32 (sz te); mul32; add32] in
+    let insr j := [get A; get j; i32 4; mul32; add32; ld32 0] in
+    let move dst src := dst ++ src ++ [i32 (sz te); IMemCopy] in
+    (* the new rows' addresses into an array A *)
+    (cur_len tl 1 k q ++
+     [get k; IEqz I32; IIf None [get 0; IReturn] [];
+      get k; i32 4; mul32; ICall 0; set A; i32 0; set j] ++
+     [IBlock None [ILoop None (
+        cur_end tl 1 ++ [IBrIf 1; get A; get j; i32 4; mul32; add32] ++ cur_elem tl 1 ++ [st32 0;
+        get j; i32 1; add32; set j] ++ cur_next tl te 1 ++ [IBr 0])]] ++
+     [get 0; ld32 4; set n; get 0; ld32 0; set P;
+      get n; get k; add32; get 0; ld32 8; IRel I32 RLeU;
+      IIf None
+        (* in place, from the end *)
+        [get n; set i; get k; set j; get n; get k; add32; set w;
+         IBlock None [ILoop None (
+           [get j; IEqz I32; IBrIf 1; get w; i32 1; sub32; set w;
+            get i; IEqz I32;
+            IIf (Some I32) [i32 0]
+              (row i ++ [i32 (sz te); sub32; set x] ++
+               [get A; get j; i32 1; sub32; i32 4; mul32; add32; ld32 0; set y] ++ cmp ++ [i32 0; IRel I32 RGtS]);
+            IIf None (move (row w) (row i ++ [i32 (sz te); sub32]) ++ [get i; i32 1; sub32; set i])
+              (move (row w) [get A; get j; i32 1; sub32; i32 4; mul32; add32; ld32 0] ++ [get j; i32 1; sub32; set j]);
+            IBr 0])];
+         get 0; get n; get k; add32; st32 4]
+        (* a new buffer of twice the rows *)
+        [get n; get k; add32; i32 2; mul32; set w; get w; i32 (sz te); mul32; ICall 0; set q;
+         i32 0; set i; i32 0; set j;
+         IBlock None [ILoop None (
+           [get i; get n; IRel I32 REq; get j; get k; IRel I32 REq; IBin I32 BAnd; IBrIf 1;
+            get j; get k; IRel I32 REq;
+            IIf (Some I32) [i32 1]
+              [get i; get n; IRel I32 REq;
+               IIf (Some I32) [i32 0] (row i ++ [set x] ++ insr j ++ [set y] ++ cmp ++ [i32 0; IRel I32 RLtS])];
+            IIf None (move [get q; get i; get j; add32; i32 (sz te); mul32; add32] (row i) ++ [get i; i32 1; add32; set i])
+              (move [get q; get i; get j; add32; i32 (sz te); mul32; add32] (insr j) ++ [get j; i32 1; add32; set j]);
+            IBr 0])];
+         get 0; get q; st32 0; get 0; get n; get k; add32; st32 4; get 0; get w; st32 8];
+      get 0], c)).
+
 (** A list of cells to an array. *)
 Definition arr_fn (te : gty) : func :=
   mkfn [I32] [I32; I32] (fun c =>
@@ -523,6 +579,7 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OEscape, [YS] => Some (rt, escape_fn)
   | PUn OJoin, [YL YS] | PUn OJoin, [YL YBot] => Some (rt, join_fn)
   | PToList, [YA te] => Some (YV te, arr_id_fn)
+  | PInsRows _, [YRef r; (YL _ | YV _) as tl] => Some (YRef r, ins_fn tl r)
   | PUn OStrLen, [YS] => Some (rt, strlen_fn)
   | _, _ => None
   end.

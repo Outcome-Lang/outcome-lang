@@ -2,4 +2,4 @@
  (name ol)
  (modules ol gents gencode genwasm)
  (link_flags (-linkall))
- (libraries ollang olc girprint dynlink unix wasmrt))
+ (libraries ollang olc girprint dynlink unix wasmrt girwasm))

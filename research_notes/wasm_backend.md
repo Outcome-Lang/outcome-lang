@@ -163,7 +163,7 @@ differential test), wasmtime, and WasmSub.v as the specification of Wasm.
 ### Runtime piece: status (branch wasm-runtime)
 
 Usable now (`./wasmrt.sh '<command>'` runs a command in `ol-dev:wasmrt` with
-the OCaml 5.3 switch; `OL_SWITCH=default` for 4.14):
+the OCaml 5.3 switch; `OL_SWITCH=4.14.2+flambda` for 4.14):
 
 - **Image** `docker/wasmrt/Dockerfile`, tag `ol-dev:wasmrt`: `ol-dev:par` plus
   wasmtime **37.0.3**'s C API (`wasmtime-v37.0.3-x86_64-linux-c-api.tar.xz`,
@@ -193,25 +193,110 @@ the OCaml 5.3 switch; `OL_SWITCH=default` for 4.14):
   directly.
 - **Codec** `theories/WasmCodec.v` (proved, extracted into `oc_core`) and
   `runtime/wasmrt/wasmio.ml` (library `wasmio`: `write_rels`, `read_rels` on an
-  instance's memory).
-- **Dispatch scaffolding**: `ol gen wasm FILE [OUT.wasm]` elaborates and proves
-  the program, builds its GIR program (`Oc_core.gen` at the server's fuel) and
-  says that nothing is emitted yet. With `OL_GEN=1` and `w` in `OL_GEN_KIND`,
-  `ol run FILE` compiles and instantiates `FILE.wasm` beside the program if it
-  exists (cache in `.ol-cache/`) and keeps it in `Gir_hook.wasm`;
-  `Server.gen_mode` skips `w` (no entry points yet), so ticks run exactly as
-  without it. Without `OL_GEN` or without `w`, nothing new runs. Default path
-  A/B (suite.exe of wasm-backend a2f5c14 against this branch, benchq
-  headless 2 cores, 3 alternating runs, medians, other agents' builds on the
-  machine): geomean new/base 0.999 (per benchmark 0.95 to 1.10, inside the run
-  to run spread); `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
+  instance's memory, read in place through a view, no copy). The host calls
+  `encode_rels_n`/`decode_rels_n`, defined as the proved `encode_rels_s` and
+  `decode_rels` and realized natively (trusted surface below). 1000 rows (int,
+  str, bool; 42 KB image), benchq headless 2 cores: encode **22.6 µs**, decode
+  **38.2 µs** (the extracted definitions: 7.6 ms and 2.9 ms). Inside the
+  suite's full tick (`OL_INCR=gen OL_GEN=1 OL_GEN_KIND=w OL_WASM_PROF=1
+  suite.exe`, benchq headless 2): todo-post-1000 encode 33 µs, decode 113 µs;
+  todo-get-1000 encode 30 µs, decode 166 µs (1000 state rows plus a 70 KB
+  page); report-300x1500 encode 66 µs (1800 rows), decode 2 µs. Decoding
+  inside the server costs about three times the isolated figure because the
+  decoded facts become the new state: the allocation and promotion of 1000
+  rows of OCaml values, not the codec's loops. Carried state (below) decodes
+  only the tick's adds and deletes.
+- **Limits** (bindings, default on): every call into an instance traps after
+  `OL_WASM_TIMEOUT_MS` (default 5000 ms; epoch interruption, a 10 ms ticker
+  thread; `Wasmrt.set_timeout` per instance), and an instance's memory cannot
+  grow past `OL_WASM_MAX_MEMORY` bytes (default 1 GiB; `memory.grow` returns
+  -1, so the module's allocator bails). Both are bails (`None`), and the
+  instance keeps working (test: `wasm_codec_agrees`, a `loop` with no exit
+  stops after 0.2 s with a 0.2 s limit; growth stops at a 16 MiB limit).
+- **`ol run` through Wasm** (opt-in): `OL_GEN=1 OL_GEN_KIND=w ol run FILE`
+  compiles the program's tick (Genwasm, Girwasm: the extracted compiler, the
+  unproved benchmark primitives library) and runs full ticks through it
+  (`Server.wasm_full`: `gen_run` through the module, then `gst_set` on its new
+  state; `GirProof.gen_run_spec` makes that `tick`'s result, a bail falls back
+  to `gst_tick`). `ol gen wasm FILE [OUT.wasm]` writes the module.
+- Default path unchanged: A/B of suite.exe (wasm-backend a2f5c14 against this
+  branch, benchq headless 2 cores, 3 alternating runs, medians): geomean
+  new/base 0.999; `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
 - **Bench** `runtime/bench/wasmbench.ml`: bench/wasmceiling's modules through
   the bindings, outputs checked against the Rust suite's FNV hashes, timed with
   the suite's method; numbers in bench/wasmceiling/README.md.
 
-Waiting on the compiler: the entry-point ABI (`tick(inputs_ptr) ->
-outputs_ptr`, `load`/`step`/`dump`), after which `w` becomes a real fourth kind
-in `Server.gen_mode` and `Gir_hook` (rollback per the server piece).
+#### Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s, serial server)
+
+benchq headless 8 cores (server on 4, load generator on 4, as bench/par.sh
+pins them), `--workers 1`, medians of 3 alternating runs, requests/s (p50
+latency); every reply 200 or 303. `default`: the incremental interpreter;
+`genh`/`genm`: OL_GEN=1 with `ol gen code`'s plugin, carried tables updated in
+place / strata skipped; `w`: OL_GEN=1 OL_GEN_KIND=w, full ticks through the
+Wasm module (the unproved benchmark primitives). Other agents' work was on the
+machine (run-to-run spread up to 20%).
+
+| todos | POST | default | genh | genm | w (full ticks) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 830 (17.2 ms) | 2582 (5.8 ms) | 2014 (7.4 ms) | 869 (16.9 ms) |
+| 1000 | 10% | 659 (22.7 ms) | 1501 (9.9 ms) | 1174 (12.6 ms) | 818 (18.6 ms) |
+| 100 | 0% | 5674 (2.5 ms) | 9639 (1.1 ms) | 8943 (1.2 ms) | 7349 (1.8 ms) |
+| 100 | 10% | 1443 (10.3 ms) | 2166 (7.0 ms) | 2077 (7.2 ms) | 1546 (9.6 ms) |
+
+Full ticks through Wasm are at or a little above the default and well below
+genh: each tick encodes the whole state in (todo-get-1000: 30 µs), the module
+recomputes everything from it (440 µs in the suite), the whole next state is
+decoded (110-170 µs) and `gst_set` rebuilds the interpreter's carried state
+from it. The carried-state sequence below removes all three per-state costs
+(tables stay in the module, only the delta crosses), which is where genh gets
+its 3x.
+
+#### Carried state through Wasm: the host sequence
+
+What the server piece's host side should do once the compiler exports
+`load`, `step` and `dump` (`GirGen.genh_checked`'s in-place code), mirroring
+`Server.Cur` with `KH` today (`GirServer.gst_tick`, `owns`):
+
+1. **One instance per server**, made at start (`Wasmrt.instantiate` with the
+   limits above). Carried tables live in a tables region of its memory that
+   `reset` does not touch; the arena is reset per call.
+2. **Load** (`Cur.make`, `Cur.set`, and any state that does not own the
+   tables): `b = reset()`, write `encode_rels (state relations) (facts) b`,
+   `alloc(len)`, `load(b) -> 0`. A trap is a bail: the state runs without
+   tables (`gs_tabs = None`, `gst_tick` falls back to `cst_tick`), as a `None`
+   from `genc_load` does today.
+3. **Tick** (`Cur.tick`, state owns the tables): clear `owns` first (as `KH`
+   does), then `b = reset()`, write the inputs, `alloc(len)`, `h = step(b)`.
+   The result header lists the outputs, then for each state relation its
+   added and its deleted rows (`genc_tick`'s `(t', adds, dels, outs)`), so the
+   host decodes only the delta, never the whole state, and builds the step
+   from it (adds and dels as `fresh` gives them: `GirServer.gen_tick_ok`). The
+   new state owns the tables.
+4. **Trap during `step`** (a bail, including a time or memory limit): the
+   tables may be half updated. Nothing in OCaml changed; the old state's
+   `owns` is already false, so its next tick reloads (step 2) from its facts,
+   which `gst_tick_spec` covers for `own = false`. The tick itself falls back
+   to `cst_tick`. No undo log is needed for correctness; one would only save
+   the reload.
+5. **Rollback after a successful `step`** (a key check fails, a group commit
+   fails, `--dev` time travel): the server puts an older `Cur.t` back. It does
+   not own the tables (they hold the newer state), so its next tick reloads
+   them, exactly as with `KH`.
+6. **SQLite**: persistence writes each step's adds and dels (already decoded
+   in step 3); `dump()` is not on the tick path. `dump() -> h` (the state
+   relations as a header of relations) is for `OL_GEN=check` (compare the
+   tables with the state's facts after each tick), for snapshots and for
+   debugging.
+7. **Calls per tick**: `reset`, `alloc`, `step` (three calls, about 18 ns
+   each from OCaml), the input encode and the delta decode. Workers
+   (`--workers` > 1) do not use the instance: one store is not shared across
+   domains; parallel batches keep running through the interpreter.
+
+Exports the compiler should provide for this (names as in the Entry ABI):
+`load(inputs: i32) -> i32` (0, or trap), `step(inputs: i32) -> i32` (header:
+outputs, then adds and dels per state relation in `gc_states` order),
+`dump() -> i32` (header of the state relations), plus `reset`, `alloc`,
+`memory`. The codec already reads and writes every one of these headers.
 
 ### Layout as implemented by the codec
 
@@ -257,22 +342,38 @@ row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
 
 ### Trusted surface of the runtime piece
 
-- `runtime/wasmrt/wasmrt_stubs.c` (about 300 lines): engine creation,
-  module compile/serialize/deserialize, instantiate, export lookup with a type
-  check, `wasmtime_func_call_unchecked` with the recorded kinds (sound only
-  because the type was checked at lookup), bounds-checked memory access, error
-  and trap messages. Traps map to `None`.
-- `runtime/wasmrt/wasmrt.ml` (about 60 lines): the module cache. A cached
-  artifact is native code wasmtime loads without checking it; the cache
-  directory is trusted like the build tree (`.ol-cache/` beside the program).
-- `runtime/wasmrt/wasmio.ml` (about 20 lines): writes exactly
-  `encode_rels_s`'s string, reads through `decode_rels` with `get a` = the byte
-  at `a` or `None` outside memory.
-- `runtime/bin/genwasm.ml`, `Gir_hook.wasm_wanted`/`wasm`, the `w` case in
-  `Server.gen_mode`: no effect on any result today (nothing calls the module).
+- `runtime/wasmrt/wasmrt_stubs.c` (about 400 lines): engine creation (with
+  epoch interruption and its 10 ms ticker thread), module
+  compile/serialize/deserialize, instantiate (memory limit through the store
+  limiter, per-call deadline), export lookup with a type check,
+  `wasmtime_func_call_unchecked` with the recorded kinds (sound only because
+  the type was checked at lookup), bounds-checked memory access, a bigarray
+  view of the memory (valid until the next call: its users read it at once),
+  error and trap messages. Traps (including time and memory limits) map to
+  `None`.
+- `runtime/wasmrt/wasmrt.ml` (about 70 lines): the module cache and the limit
+  defaults. A cached artifact is native code wasmtime loads without checking
+  it; the cache directory is trusted like the build tree.
+- **The codec's realizations** (`extraction/Extract.v`, `encode_rels_n` and
+  `decode_rels_n`, about 100 lines of OCaml): byte loops computing the same
+  image and the same facts as the proved `encode_rels_s` and `decode_rels`,
+  with the same refusals. The decoder reads through three readers of one
+  memory view that the definition models by the byte reader alone: `getw`
+  (u32) and `gets` (bulk string) must agree with `getb`, which
+  `runtime/wasmrt/wasmio.ml` guarantees by building all three from one view
+  with the same bounds. Checked by `runtime/test/wasm_codec_agrees.ml` against
+  the extracted definitions: 20000 random relation lists (refusals included)
+  for encode, about 13500 random memories (images, junk, flipped bytes,
+  truncated memories) for decode.
+- `runtime/wasmrt/wasmio.ml` (about 40 lines): writes exactly
+  `encode_rels_n`'s string, reads through `decode_rels_n`.
+- `Server.wasm_full` and `Cur.tick`'s full-tick branch (about 10 lines,
+  opt-in with `OL_GEN_KIND=w`): that the registered `gcode` is `gen` of the
+  server's program at its fuel (`Genwasm.register` sets it from
+  `Oc_core.gen`); the rest is `gen_run_spec` and `gst_set`. The module itself
+  is trusted as the compiler piece and the primitives library say.
 - wasmtime 37.0.3 (and its signal-based trap handling, installed beside
   OCaml's own handlers in the same process).
-- Not trusted: the codec (proved, extracted without realizations).
 
 ### Checks beyond proofs
 
@@ -419,8 +520,55 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
   the program. Input relations may have any columns, but the host can pass a
   non-flat one only empty (as a relation of no columns). Views are among
   `gc_rels` and are always empty.
-- Carried state (`load(inputs) -> i32`, `step(inputs) -> i32`, `dump() -> i32`,
-  tables persisting in module memory) is not implemented yet.
+- Carried state (`GirWasm.compile_carried`, from `GirGen.genh`'s step, load and
+  dump programs). The globals are global 0, the arena top ("hp"), and
+  global 1, the carried region's top. Table `j`'s header {ptr, count,
+  capacity} is at `tab_hdr j` = 8 + 16·j. Its rows lie below global 1, where
+  `reset` cannot reach them.
+  - Exports:
+    - `clear() -> i32`: empties both regions and returns the base.
+    - `reset() -> i32`: puts the arena back to global 1 and returns it.
+    - `alloc`.
+    - `load(inputs) -> i32`: from the state relations' facts (a header like
+      `tick`'s), builds the tables and writes their headers. It keeps
+      everything it allocated (global 1 := global 0) and returns 0.
+    - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
+      returns the header of the row results: outputs, then each state
+      relation's added rows, then its removed rows. The carried tables are
+      globals `nr ..` of the step program, each the constant address of its
+      header (type `YRef`).
+    - `dump() -> i32`: the state relations' facts, as a header.
+  - How `step` leaves each next table `j`, by its kind:
+    - The carried table itself (`PInsRows` in place): its header address
+      must be `tab_hdr j`, else trap.
+    - A new array: its (ptr, count, count) goes into the header.
+
+    When any table's rows end up above global 1 (a new table, or an insertion
+    that outgrew its capacity), the step keeps everything it allocated
+    (global 1 := global 0).
+  - Memory reclaim: garbage below global 1 grows only on such steps. The host
+    reclaims it by dump + clear + load, and does the same to roll back after
+    a trap, since a trapped step leaves the tables undefined.
+  - Host sequences (`runtime/wasmrt/girwasm.ml`):
+    - load: `clear`, write the state facts, `alloc(len)`, `load`.
+    - step: `reset`, write the inputs, `alloc(len)`, `step`, `decode_rels`.
+    - dump: `reset`, `dump`, `decode_rels`.
+  - Carried tables can also be read as arrays. A branch join of a carried
+    table and an array (`jc`) gives an array view: ptr and count from the
+    header. The read-only table primitives (`PToList`, `PLen`, `PGet`, the
+    searches, `PTabEq`) receive views, and `rmem`/`rflat` at `YA` accept
+    `GRef` values. Only `PInsRows` takes the table itself.
+  - Measured, module only, on the bench library (benchq headless, 2 cores,
+    2 runs):
+    - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
+      new row is appended in place.
+    - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
+    - OCaml genh, whole path: 0.5 µs and 221–279 µs.
+  - Caveat for the suite harness: its `OL_INCR=genh` loop reuses the first
+    tick's tables (immutable OCaml arrays). The module's tables are the
+    state, so for reach and report, whose state relations have no next rule,
+    the second step sees the emptied state and their timed responses differ.
+    The first tick of each agrees with the interpreter.
 
 ### Calling convention for primitives
 - The compiler takes a `prim_lib`, with these function indices:
