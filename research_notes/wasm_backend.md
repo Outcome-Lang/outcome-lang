@@ -2071,6 +2071,41 @@ Primitives piece, 2026-11-08 (branch wasm-prims, sixth holder):
     rows. The refinement is then `gemit_ok`. The hash itself is never
     needed in the proof (any slot choice is correct); only termination of
     the probe (a free slot exists: `cap > n`) is.
+- Default flipped: `girwasm.ml`'s `blib` is now `WasmLib.mixed_lib` (the
+  proved instances first, the bench library only for instances not proved
+  yet); `OL_WASM_LIB=bench` selects the bench library alone for A/B runs.
+  Timings: the fifth holder's Friendzi 50x8 A/B (benchq headless, other
+  agents' work on the machine, alternating runs) had the proved-first
+  library faster on every event (tick ms bench/proved, run 1: start
+  2.74/1.06, report 2.05/0.76, open 0.86/0.34, add_game 2.21/0.72, join
+  1.20/0.45; run 2: 1.74/0.77, 1.32/1.11, 0.80/0.39, 1.29/0.71,
+  1.09/0.51); the suite A/B was within noise either way (todo-get-1000,
+  report-300x1500, reach-200). Agreement after the flip, with the
+  copy_words change in (2026-11-08, default library, every tick checked):
+  - `suite.exe` with `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+    benchmarks reloading and chained (`OL_WASM_NORELOAD=1`), no
+    difference reported;
+  - `gen_server` (`OL_GEN=check`): todo, rooms, timers, carried and in
+    place, the trap program (39 steps trap before the insertion) and the
+    injected failures after insertion (53): every tick agrees;
+  - Friendzi `fzprof friendzi.ol 20 6 2` with `OL_GEN=check
+    FZ_INCR=check`: 438 ticks, all equal to `tick`, all 438 through the
+    generated code.
+- Handoff (primitives piece, after the sixth holder), in order:
+  1. GroupCore's Wasm side (plan above) and `PSortPairs` through it,
+     bridged as `sortpairs_inst` is now (`gemit_ok` gives the value).
+  2. OEscape (256-byte class table, inline entity stores), OJoin (one
+     length pass, one copy pass), PGet, PToList, PArr on `YL`, PCmp,
+     PTabEq bridged (needs the inline `cmpb`), the `YL`-argument
+     merge/minus instances; inline bump allocation in concat/show; show's
+     digit loop apart from its allocation.
+  3. The corpus piece's nine bench-only entries (OParseInt, OCharLen, ORev
+     on `YL te`, OPrefix, OByte, OSlice, OFind, ORepeat, OSplit; rows in
+     the table above): parse_int first (six corpus programs), then prefix
+     and char_len.
+  4. `PInsRows` stays blocked on the compiler-side frame (proposal below);
+     the sort's per-cell count check stays until the list length bound
+     lands.
 
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`

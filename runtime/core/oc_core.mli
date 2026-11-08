@@ -9340,6 +9340,14 @@ val f_rbs : gty list -> func
 
 val f_pbs : gty -> gty -> bool -> func
 
+val cw1 : int -> int -> Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
+
+val copy_words :
+  int -> int -> int -> Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
+
+val copy_row_w :
+  Big_int_Z.big_int -> int -> int -> Big_int_Z.big_int -> instr list
+
 val copy_row : Big_int_Z.big_int -> int -> instr list
 
 val adv : Big_int_Z.big_int -> int -> instr list
