@@ -114,6 +114,7 @@ theories/GirWasmFootMem.v
 theories/GirWasmFootSim.v
 theories/GirWasmFootCons.v
 theories/GirWasmFootMatch.v
+theories/GirWasmFootLoop.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
 theories/GirWasmTickGen.v

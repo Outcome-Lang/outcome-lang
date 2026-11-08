@@ -1543,7 +1543,22 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
     `const_simF` (strings by the data hypothesis), `with_simF`,
     `glet_simF`.
   - GirWasmFootMatch.v: `matchl_simF` (cells and arrays).
-- Not done (next holder, in order): the loops, mirroring each `*_gen_sim`
+- GirWasmFootLoop.v (second holder, closed): helpers `gfl` (`gloc` with
+  `fsY`), `gfl_gloc`, `fsY_sub`, `rflat_fsY_YI`/`_YB`, `gfl_YI`,
+  `gfl_frame`, `gfl_after`, `fpre_cons` (as `minv_cons`; 10 args before
+  `n`), `full_run0`/`full_run` (as `sim_run0`/`sim_run`, from `simFull`),
+  `wp_get_endF`, `wp_store_accF`; `range_gen_simF` (hypotheses: the
+  original's `sim` plus `simFull` for lo, hi, i, b; conclusion `simFull`).
+  Recipe for the rest (mechanical): copy the original proof, name the
+  region `a0 b0`, `sim_run0`/`sim_run` -> `full_run0`/`full_run` with the
+  `simFull` hypothesis, scalar results `apply fsY_rflat in R` then as
+  before, accumulator results `fsY_sub`, `minv_after` -> `fpre_after`,
+  `minv_cons` -> `fpre_cons`, `gloc*` -> `gfl*`, `wp_store_acc` ->
+  `wp_store_accF`, `wp_get_end` -> `wp_get_endF`, `proj2 Sb M F' ..` ->
+  `Fb M F' .. a0 b0 ..`. NEXT: `while_gen_simF` (not yet in the file;
+  write it with Write/Edit, a bash heredoc breaks on the primes), then
+  `foldv_gen_simF` in the same file.
+- Not done (next holder, in order): the rest of the loops, mirroring each `*_gen_sim`
   with `fpre`/`mpostF`/`fsY`: GirWasmLoopSim (`range_gen_sim`,
   `while_gen_sim`, `foldv_gen_sim`; loop invariants carry `fenv` for the
   accumulator and the environment), GirWasmFoldL (`foldl_gen_sim`: the
