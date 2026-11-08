@@ -4074,6 +4074,16 @@ val tx_tuple : tm list -> tm
 
 val tx_lets : string list -> expr -> expr
 
+val bticks : int -> string
+
+val cn : int -> string
+
+val rn : (string * string) list -> string -> string
+
+val var_of : expr -> string option
+
+val anorm : int -> (string * string) list -> expr -> expr
+
 val tm_total : tm -> bool
 
 val tx_terms : string list -> tmap -> string list -> tm list option

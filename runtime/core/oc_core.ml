@@ -10611,6 +10611,62 @@ let rec tx_lets ys e =
     ELet (y, (EFst (EVar tx_var)), (ELet (tx_var, (ESnd (EVar tx_var)),
       (tx_lets ys' e))))
 
+(** val bticks : int -> string **)
+
+let rec bticks k =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> "")
+    (fun k0 -> (^) "'" (bticks k0))
+    k
+
+(** val cn : int -> string **)
+
+let cn k =
+  (^) "%b" (bticks k)
+
+(** val rn : (string * string) list -> string -> string **)
+
+let rn ren x =
+  match lookup ren x with
+  | Some y -> y
+  | None -> x
+
+(** val var_of : expr -> string option **)
+
+let var_of = function
+| EVar y -> Some y
+| _ -> None
+
+(** val anorm : int -> (string * string) list -> expr -> expr **)
+
+let rec anorm k ren = function
+| EVar x -> EVar (rn ren x)
+| EUn (o, a) -> EUn (o, (anorm k ren a))
+| EBin (o, a, b) -> EBin (o, (anorm k ren a), (anorm k ren b))
+| EPair (a, b) -> EPair ((anorm k ren a), (anorm k ren b))
+| EFst a -> EFst (anorm k ren a)
+| ESnd a -> ESnd (anorm k ren a)
+| EInl (t0, a) -> EInl (t0, (anorm k ren a))
+| EInr (t0, a) -> EInr (t0, (anorm k ren a))
+| ECase (a, x, l0, y, r) ->
+  ECase ((anorm k ren a), (cn k),
+    (anorm (Stdlib.Int.succ k) ((x, (cn k)) :: ren) l0), (cn k),
+    (anorm (Stdlib.Int.succ k) ((y, (cn k)) :: ren) r))
+| EIf (c, a, b) -> EIf ((anorm k ren c), (anorm k ren a), (anorm k ren b))
+| ELet (x, a, b) ->
+  (match var_of a with
+   | Some y -> anorm k ((x, (rn ren y)) :: ren) b
+   | None ->
+     ELet ((cn k), (anorm k ren a),
+       (anorm (Stdlib.Int.succ k) ((x, (cn k)) :: ren) b)))
+| ECons (h, tl0) -> ECons ((anorm k ren h), (anorm k ren tl0))
+| EFold (l0, i, x, acc, b) ->
+  EFold ((anorm k ren l0), (anorm k ren i), (cn (Stdlib.Int.succ k)), 
+    (cn k),
+    (anorm (Stdlib.Int.succ (Stdlib.Int.succ k)) ((x,
+      (cn (Stdlib.Int.succ k))) :: ((acc, (cn k)) :: ren)) b))
+| x -> x
+
 (** val tm_total : tm -> bool **)
 
 let tm_total = function
@@ -10642,7 +10698,8 @@ let opaque bl m e =
   if existsb ((fun (a : string) b -> a == b || String.equal a b) tx_var) ys
   then None
   else (match tx_terms bl m ys with
-        | Some ts -> Some (TE (tx_var, (tx_lets ys e), (tx_tuple ts)))
+        | Some ts ->
+          Some (TE (tx_var, (anorm 0 [] (tx_lets ys e)), (tx_tuple ts)))
         | None -> None)
 
 (** val trs : string list -> tmap -> expr -> tm option **)
@@ -15718,7 +15775,7 @@ let conn_sync r i sc prep0 =
   let (xo, xn) = p in
   let (p0, add0) = prep0 in
   let (p1, rem) = p0 in
-  let (ro, rn) = p1 in
+  let (ro, rn0) = p1 in
   if same
   then (match rem with
         | [] ->
@@ -15734,7 +15791,7 @@ let conn_sync r i sc prep0 =
           app
             (map (fun f -> encode (del_name r) (snd f)) (view_rows i xn rem))
             (map (fun f -> encode (add_name r) (snd f)) (view_rows i xn add0)))
-  else sync_texts r (view_rows i xo ro) (view_rows i xn rn)
+  else sync_texts r (view_rows i xo ro) (view_rows i xn rn0)
 
 (** val import_rule : rel -> rel -> string list -> rule **)
 
@@ -21222,20 +21279,20 @@ let cnplan_of np =
 
 (** val rel_delta_c : rmap -> cnplan -> db * db **)
 
-let rel_delta_c m cn =
-  let np = cn.cn_np in
-  let gen0 = norm (flat_map (plan_out m) cn.cn_gens) in
+let rel_delta_c m cn0 =
+  let np = cn0.cn_np in
+  let gen0 = norm (flat_map (plan_out m) cn0.cn_gens) in
   let added0 = filter (fun f -> negb (in_rmap m f)) gen0 in
   let lost0 = fun f ->
     negb
       (existsb (fun x ->
-        keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) cn.cn_keeps)
+        keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) cn0.cn_keeps)
   in
   let removed0 =
     match np.np_mode with
     | KAll -> []
     | KAnti _ ->
-      fresh (filter lost0 (norm (flat_map (plan_out m) cn.cn_cands))) gen0
+      fresh (filter lost0 (norm (flat_map (plan_out m) cn0.cn_cands))) gen0
     | KScan -> fresh (filter lost0 (norm (rfacts m np.np_rel))) gen0
   in
   (added0, removed0)
@@ -21244,15 +21301,15 @@ let rel_delta_c m cn =
     rmap -> (((rmap * db) * db) * rel list) -> cnplan ->
     ((rmap * db) * db) * rel list **)
 
-let next_one_c m st cn =
+let next_one_c m st cn0 =
   let (p, ch) = st in
   let (p0, rm) = p in
   let (acc, ad) = p0 in
-  let (a, r) = rel_delta_c m cn in
+  let (a, r) = rel_delta_c m cn0 in
   if (||) (nonempty0 a) (nonempty0 r)
-  then ((((rm_set acc cn.cn_np.np_rel
-            (fst (merge0 a (fresh (norm (rfacts m cn.cn_np.np_rel)) r)))),
-         (app a ad)), (app r rm)), (cn.cn_np.np_rel :: ch))
+  then ((((rm_set acc cn0.cn_np.np_rel
+            (fst (merge0 a (fresh (norm (rfacts m cn0.cn_np.np_rel)) r)))),
+         (app a ad)), (app r rm)), (cn0.cn_np.np_rel :: ch))
   else (((acc, ad), rm), ch)
 
 type cplan = { cp_ip : iplan; cp_strata : (splan * prule list) list;
@@ -21627,8 +21684,8 @@ let rec run_strata_ivm_r fuel rd i sps dS d p m c =
     ((rmap * db) * db) * rel list **)
 
 let next_step_qc q m cns acc =
-  fold_left (fun st cn -> if q cn.cn_np then st else next_one_c m st cn) cns
-    (((acc, []), []), [])
+  fold_left (fun st cn0 -> if q cn0.cn_np then st else next_one_c m st cn0)
+    cns (((acc, []), []), [])
 
 (** val citick_go_ivm :
     cplan -> rmap option -> int -> pstate -> db ->
@@ -22529,12 +22586,12 @@ type icnplan = { icn_cn : cnplan; icn_id : int option;
 
 (** val icnplan_of : itab -> cnplan -> icnplan **)
 
-let icnplan_of t0 cn =
-  { icn_cn = cn; icn_id = (tid t0 cn.cn_np.np_rel); icn_gens =
-    (map (iprule_of t0) cn.cn_gens); icn_cands =
-    (map (iprule_of t0) cn.cn_cands); icn_keeps =
-    (map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn.cn_keeps); icn_reads =
-    (ids_of t0 (np_reads cn.cn_np)) }
+let icnplan_of t0 cn0 =
+  { icn_cn = cn0; icn_id = (tid t0 cn0.cn_np.np_rel); icn_gens =
+    (map (iprule_of t0) cn0.cn_gens); icn_cands =
+    (map (iprule_of t0) cn0.cn_cands); icn_keeps =
+    (map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn0.cn_keeps); icn_reads =
+    (ids_of t0 (np_reads cn0.cn_np)) }
 
 (** val rel_delta_i : itab -> imap -> icnplan -> db * db **)
 
@@ -22644,7 +22701,7 @@ type icplan = { ic_cp : cplan; ic_T0 : itab; ic_isps : isplan list;
 let cp_rels cp =
   app (map (fun r -> r.rname) cp.cp_ip.ip_prog.decls)
     (app (flat_map (fun spr -> (fst spr).sp_all) cp.cp_strata)
-      (app (flat_map (fun cn -> np_reads cn.cn_np) cp.cp_next)
+      (app (flat_map (fun cn0 -> np_reads cn0.cn_np) cp.cp_next)
         (app cp.cp_ip.ip_nix cp.cp_ip.ip_outs)))
 
 (** val icplan_of : cplan -> icplan **)
@@ -22655,8 +22712,8 @@ let icplan_of cp =
   let oix = tids t0 cp.cp_ip.ip_nix in
   let oouts = tids t0 cp.cp_ip.ip_outs in
   let nok =
-    forallb (fun cn ->
-      match tid t0 cn.cn_np.np_rel with
+    forallb (fun cn0 ->
+      match tid t0 cn0.cn_np.np_rel with
       | Some _ -> true
       | None -> false) cp.cp_next
   in
@@ -23164,15 +23221,15 @@ let full_entries o n0 wo wn r i ch = match ch with
 | [] -> []
 | _ :: _ ->
   let ro = cst_rows o r in
-  let rn = cst_rows n0 r in
+  let rn0 = cst_rows n0 r in
   if (<=) (length ch) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
        (Stdlib.Int.succ 0))))
   then map (fun c -> (c,
          (sync_texts r (view_rows i (mget wo.vw_fwd (VInt c)) ro)
-           (view_rows i (mget wn.vw_fwd (VInt c)) rn))))
+           (view_rows i (mget wn.vw_fwd (VInt c)) rn0))))
          ch
   else let mo = rindex i ro in
-       let mn = rindex i rn in
+       let mn = rindex i rn0 in
        map (fun c -> (c,
          (sync_texts r (route mo (mget wo.vw_fwd (VInt c)))
            (route mn (mget wn.vw_fwd (VInt c))))))
@@ -28946,7 +29003,7 @@ let own_ctx c hs gs =
     cctx -> cctx -> rule list -> rel list -> int list -> bool -> ge list
     option **)
 
-let rec sn_news cl cn rs hs tots first =
+let rec sn_news cl cn0 rs hs tots first =
   match hs with
   | [] -> (match tots with
            | [] -> Some []
@@ -28955,17 +29012,18 @@ let rec sn_news cl cn rs hs tots first =
     (match tots with
      | [] -> None
      | t0 :: tots' ->
-       obind (tyof cn h) (fun ts ->
+       obind (tyof cn0 h) (fun ts ->
          let rh =
            filter (fun r -> (||) first (negb (body_frozen rs r)))
              (rules_of0 rs h)
          in
          obind
            (cg_merge (fun r ->
-             if first then cn else if linear rs r then cl else cn) ts rh XNil)
+             if first then cn0 else if linear rs r then cl else cn0) ts rh
+             XNil)
            (fun outs ->
-           obind (sn_news cl cn rs hs' tots' first) (fun rest -> Some ((XPrim
-             ((PMinusRows ts), (outs :: ((XPrim (PToList, ((XGlob
+           obind (sn_news cl cn0 rs hs' tots' first) (fun rest -> Some
+             ((XPrim ((PMinusRows ts), (outs :: ((XPrim (PToList, ((XGlob
              t0) :: []))) :: [])))) :: rest)))))
 
 (** val lets : ge list -> ge -> ge **)

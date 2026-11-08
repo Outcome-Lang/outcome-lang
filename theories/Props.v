@@ -32,7 +32,7 @@
       generic form; the runs the platform drives are
       [Platform.reach_ev], whose inputs come from events. *)
 
-From Stdlib Require Import ZArith String List Bool Lia Arith.
+From Stdlib Require Import ZArith String List Bool Lia Arith Setoid.
 From OC Require Import Types Order Expr Rules Safety Semantics.
 Import ListNotations.
 
@@ -225,6 +225,53 @@ Fixpoint tx_lets (ys : list string) (e : expr) : expr :=
   | y :: ys' => ELet y (EFst (EVar tx_var)) (ELet tx_var (ESnd (EVar tx_var)) (tx_lets ys' e))
   end.
 
+(** **** One expression, however its variables are named
+
+    An inlined function reads the same in a rule and in a property but for
+    names: the compiler binds a parameter as [%.f.x], the translation of
+    properties as [x] after a temporary. [anorm] renames every bound variable
+    by its depth ([cn k]) and drops a [let] that only renames a variable, so
+    the two are one expression ([anorm_eval]: it evaluates the same). *)
+
+Fixpoint bticks (k : nat) : string := match k with O => EmptyString | S k => String.append "'" (bticks k) end.
+Definition cn (k : nat) : string := String.append "%b" (bticks k).
+
+Lemma bticks_inj : forall i j, bticks i = bticks j -> i = j.
+Proof. induction i; destruct j; simpl; intros H; try discriminate; auto. injection H as H. f_equal. auto. Qed.
+
+Lemma cn_inj : forall i j, cn i = cn j -> i = j.
+Proof. unfold cn. intros i j H. simpl in H. injection H as H. apply bticks_inj, H. Qed.
+
+Definition rn (ren : list (string * string)) (x : string) : string :=
+  match lookup ren x with Some y => y | None => x end.
+
+Definition var_of (a : expr) : option string := match a with EVar y => Some y | _ => None end.
+
+Fixpoint anorm (k : nat) (ren : list (string * string)) (e : expr) : expr :=
+  match e with
+  | EVar x => EVar (rn ren x)
+  | EConst v t => EConst v t
+  | EUn o a => EUn o (anorm k ren a)
+  | EBin o a b => EBin o (anorm k ren a) (anorm k ren b)
+  | EPair a b => EPair (anorm k ren a) (anorm k ren b)
+  | EFst a => EFst (anorm k ren a)
+  | ESnd a => ESnd (anorm k ren a)
+  | EInl t a => EInl t (anorm k ren a)
+  | EInr t a => EInr t (anorm k ren a)
+  | ECase a x l y r =>
+      ECase (anorm k ren a) (cn k) (anorm (S k) ((x, cn k) :: ren) l) (cn k) (anorm (S k) ((y, cn k) :: ren) r)
+  | EIf c a b => EIf (anorm k ren c) (anorm k ren a) (anorm k ren b)
+  | ELet x a b =>
+      match var_of a with
+      | Some y => anorm k ((x, rn ren y) :: ren) b
+      | None => ELet (cn k) (anorm k ren a) (anorm (S k) ((x, cn k) :: ren) b)
+      end
+  | ENil t => ENil t
+  | ECons h tl => ECons (anorm k ren h) (anorm k ren tl)
+  | EFold l i x acc b =>
+      EFold (anorm k ren l) (anorm k ren i) (cn (S k)) (cn k) (anorm (S (S k)) ((x, cn (S k)) :: (acc, cn k) :: ren) b)
+  end.
+
 Definition tm_total (t : tm) : bool := match t with TA _ | TC _ => true | _ => false end.
 
 Fixpoint tx_terms (bl : list string) (m : tmap) (ys : list string) : option (list tm) :=
@@ -241,7 +288,7 @@ Definition opaque (bl : list string) (m : tmap) (e : expr) : option tm :=
   let ys := nodup string_dec (tx_fv [] e) in
   if existsb (String.eqb tx_var) ys then None
   else match tx_terms bl m ys with
-       | Some ts => Some (TE tx_var (tx_lets ys e) (tx_tuple ts))
+       | Some ts => Some (TE tx_var (anorm 0 [] (tx_lets ys e)) (tx_tuple ts))
        | None => None
        end.
 Arguments opaque : simpl never.
@@ -412,6 +459,194 @@ Proof.
       apply lookup_cons_ne, Hne.
 Qed.
 
+(* the variables [e] reads that [B] does not bind are those it reads, less [B] *)
+Lemma tx_fv_spec : forall e B z, In z (tx_fv B e) <-> In z (tx_fv [] e) /\ ~ In z B.
+Proof.
+  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
+                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
+                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
+    intros B z; cbn [tx_fv]; rewrite ?in_app_iff.
+  - destruct (existsb (String.eqb x) B) eqn:Hb; simpl.
+    + apply existsb_exists in Hb as [w [Hw Hwx]]. apply String.eqb_eq in Hwx. subst w.
+      split; [intros [] | intros [[-> | []] Hn]; contradiction].
+    + assert (Hn : ~ In x B) by (intros H; assert (existsb (String.eqb x) B = true)
+        by (apply existsb_exists; exists x; split; [exact H | apply String.eqb_refl]); congruence).
+      split; [intros [<- | []]; split; [left; reflexivity | exact Hn] | intros [H _]; exact H].
+  - simpl. tauto.
+  - apply IHa.
+  - rewrite (IHa B), (IHb B). tauto.
+  - rewrite (IHa B), (IHb B). tauto.
+  - apply IHa.
+  - apply IHa.
+  - apply IHa.
+  - apply IHa.
+  - rewrite (IHa B), (IHl (x :: B)), (IHr (y :: B)), (IHl [x]), (IHr [y]). simpl. tauto.
+  - rewrite (IHc B), (IHa B), (IHb B). tauto.
+  - rewrite (IHa B), (IHb (x :: B)), (IHb [x]). simpl. tauto.
+  - simpl. tauto.
+  - rewrite (IHh B), (IHtl B). tauto.
+  - rewrite (IHl B), (IHi B), (IHb (x :: acc :: B)), (IHb [x; acc]). simpl. tauto.
+Qed.
+
+Lemma tx_lets_fv : forall ys e z, In z (tx_fv [] (tx_lets ys e)) -> z = tx_var \/ (In z (tx_fv [] e) /\ ~ In z ys).
+Proof.
+  induction ys as [|y ys IH]; intros e z H.
+  - right. split; [exact H | intros []].
+  - cbn [tx_lets] in H.
+    change (tx_fv [] (ELet y (EFst (EVar tx_var)) (ELet tx_var (ESnd (EVar tx_var)) (tx_lets ys e))))
+      with (tx_fv [] (EFst (EVar tx_var)) ++ tx_fv [y] (ELet tx_var (ESnd (EVar tx_var)) (tx_lets ys e))) in H.
+    rewrite in_app_iff in H. destruct H as [H | H].
+    + simpl in H. destruct H as [<- | []]. left. reflexivity.
+    + rewrite tx_fv_spec in H. destruct H as [H Hy].
+      change (tx_fv [] (ELet tx_var (ESnd (EVar tx_var)) (tx_lets ys e)))
+        with (tx_fv [] (ESnd (EVar tx_var)) ++ tx_fv [tx_var] (tx_lets ys e)) in H.
+      rewrite in_app_iff in H. destruct H as [H | H].
+      * simpl in H. destruct H as [<- | []]. left. reflexivity.
+      * rewrite tx_fv_spec in H. destruct H as [H Hn].
+        destruct (IH e z H) as [-> | [H1 H2]]; [left; reflexivity |].
+        right. simpl in Hy, Hn |- *. tauto.
+Qed.
+
+(* the variables [e] may read, at a binder's depth: bound ones and free ones *)
+Definition aq (B : list string) (e : expr) (y : string) : Prop := In y B \/ In y (tx_fv B e).
+
+(* a part's premises from the whole's ([H1], [H2]) *)
+Ltac aq_sub H1 H2 :=
+  let y := fresh "y" in let Hy := fresh "Hy" in
+  intros y Hy; first [apply H1 | apply H2]; unfold aq in *; cbn [tx_fv] in *; rewrite ?in_app_iff in *; tauto.
+
+Lemma rn_cons_eq : forall ren x a, rn ((x, a) :: ren) x = a.
+Proof. intros ren x a. unfold rn. simpl. rewrite String.eqb_refl. reflexivity. Qed.
+
+Lemma rn_cons_ne : forall ren x y a, y <> x -> rn ((x, a) :: ren) y = rn ren y.
+Proof. intros ren x y a H. unfold rn. simpl. apply String.eqb_neq in H. rewrite H. reflexivity. Qed.
+
+(* under one more binder [x], named [cn k], the two environments still agree *)
+Lemma anorm_bind1 : forall (P P' : string -> Prop) x k ren (E E' : env) v,
+  (forall y, P' y -> y <> x -> P y) ->
+  (forall y, P y -> exists w, lookup E y = Some w /\ lookup E' (rn ren y) = Some w) ->
+  (forall y, P y -> forall k', k <= k' -> rn ren y <> cn k') ->
+  (forall y, P' y -> exists w, lookup ((x, v) :: E) y = Some w /\
+                               lookup ((cn k, v) :: E') (rn ((x, cn k) :: ren) y) = Some w) /\
+  (forall y, P' y -> forall k', S k <= k' -> rn ((x, cn k) :: ren) y <> cn k').
+Proof.
+  intros P P' x k ren E E' v HP H1 H2. split; intros y Hy.
+  - destruct (string_dec y x) as [-> | Hne].
+    + exists v. rewrite rn_cons_eq, !lookup_cons_eq. split; reflexivity.
+    + destruct (H1 y (HP y Hy Hne)) as [w [Hw Hw']]. exists w.
+      rewrite (lookup_cons_ne E x y v Hne), (rn_cons_ne ren x y (cn k) Hne).
+      rewrite (lookup_cons_ne E' (cn k) (rn ren y) v (H2 y (HP y Hy Hne) k (le_n k))).
+      split; assumption.
+  - intros k' Hk. destruct (string_dec y x) as [-> | Hne].
+    + rewrite rn_cons_eq. intros E1. apply cn_inj in E1. lia.
+    + rewrite (rn_cons_ne ren x y (cn k) Hne). apply (H2 y (HP y Hy Hne) k'). lia.
+Qed.
+
+
+(** Renaming bound variables by depth, and dropping a [let] that only renames
+    a variable, keeps what an expression evaluates to, when each variable it
+    may read has a value, the same in both environments. *)
+Lemma anorm_eval : forall e B k ren (E E' : env),
+  (forall y, aq B e y -> exists w, lookup E y = Some w /\ lookup E' (rn ren y) = Some w) ->
+  (forall y, aq B e y -> forall k', k <= k' -> rn ren y <> cn k') ->
+  eval E' (anorm k ren e) = eval E e.
+Proof.
+  induction e as [x | c ty | o a IHa | o a IHa b IHb | a IHa b IHb | a IHa | a IHa
+                 | ty a IHa | ty a IHa | a IHa x l IHl y r IHr | c IHc a IHa b IHb
+                 | x a IHa b IHb | ty | h IHh tl IHtl | l IHl i IHi x acc b IHb];
+    intros B k ren E E' H1 H2; cbn [anorm eval].
+  - (* EVar *)
+    assert (Hx : aq B (EVar x) x).
+    { unfold aq. cbn [tx_fv]. destruct (existsb (String.eqb x) B) eqn:Hb.
+      - left. apply existsb_exists in Hb as [w [Hw Hwx]]. apply String.eqb_eq in Hwx. subst w. exact Hw.
+      - right. left. reflexivity. }
+    destruct (H1 x Hx) as [w [Hw Hw']]. rewrite Hw, Hw'. reflexivity.
+  - reflexivity.
+  - rewrite (IHa B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E'), (IHb B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E'), (IHb B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E') by aq_sub H1 H2. reflexivity.
+  - rewrite (IHa B k ren E E') by aq_sub H1 H2. reflexivity.
+  - (* ECase *)
+    rewrite (IHa B k ren E E') by aq_sub H1 H2.
+    destruct (eval E a) as [[| | | | | va | va | |]|]; try reflexivity.
+    + destruct (anorm_bind1 (aq B (ECase a x l y r)) (aq (x :: B) l) x k ren E E' va)
+        as [G1 G2]; [| exact H1 | exact H2 |].
+      { intros z Hz Hne. unfold aq in *. cbn [tx_fv In] in *. rewrite ?in_app_iff. destruct Hz as [[-> | Hz] | Hz]; tauto. }
+      apply (IHl (x :: B) (S k)); [exact G1 | exact G2].
+    + destruct (anorm_bind1 (aq B (ECase a x l y r)) (aq (y :: B) r) y k ren E E' va)
+        as [G1 G2]; [| exact H1 | exact H2 |].
+      { intros z Hz Hne. unfold aq in *. cbn [tx_fv In] in *. rewrite ?in_app_iff. destruct Hz as [[-> | Hz] | Hz]; tauto. }
+      apply (IHr (y :: B) (S k)); [exact G1 | exact G2].
+  - (* EIf *)
+    rewrite (IHc B k ren E E') by aq_sub H1 H2.
+    destruct (eval E c) as [[| [|] | | | | | | |]|]; try reflexivity.
+    + apply (IHa B); aq_sub H1 H2.
+    + apply (IHb B); aq_sub H1 H2.
+  - (* ELet *)
+    destruct (var_of a) as [y0|] eqn:Hv.
+    + (* a variable: the binder is that variable's name *)
+      assert (Ha : a = EVar y0) by (destruct a; try discriminate; injection Hv as <-; reflexivity). subst a.
+      cbn [anorm eval var_of].
+      assert (Hy0 : aq B (ELet x (EVar y0) b) y0).
+      { unfold aq. cbn [tx_fv]. rewrite in_app_iff. destruct (existsb (String.eqb y0) B) eqn:Hb.
+        - left. apply existsb_exists in Hb as [w [Hw Hwx]]. apply String.eqb_eq in Hwx. subst w. exact Hw.
+        - right. left. left. reflexivity. }
+      destruct (H1 y0 Hy0) as [w0 [Hw0 Hw0']]. rewrite Hw0.
+      apply (IHb (x :: B) k ((x, rn ren y0) :: ren) ((x, w0) :: E) E').
+      * intros z Hz. destruct (string_dec z x) as [-> | Hne].
+        -- exists w0. rewrite rn_cons_eq, lookup_cons_eq. split; [reflexivity | exact Hw0'].
+        -- assert (Hq : aq B (ELet x (EVar y0) b) z).
+           { unfold aq in *. cbn [tx_fv In] in *. rewrite ?in_app_iff. destruct Hz as [[-> | Hz] | Hz]; tauto. }
+           destruct (H1 z Hq) as [w [Hw Hw']]. exists w.
+           rewrite (lookup_cons_ne E x z w0 Hne), (rn_cons_ne ren x z (rn ren y0) Hne). split; assumption.
+      * intros z Hz k' Hk. destruct (string_dec z x) as [-> | Hne].
+        -- rewrite rn_cons_eq. apply (H2 y0 Hy0 k' Hk).
+        -- assert (Hq : aq B (ELet x (EVar y0) b) z).
+           { unfold aq in *. cbn [tx_fv In] in *. rewrite ?in_app_iff. destruct Hz as [[-> | Hz] | Hz]; tauto. }
+           rewrite (rn_cons_ne ren x z (rn ren y0) Hne). apply (H2 z Hq k' Hk).
+    + (* any other expression: a new binder, named [cn k] *)
+      cbn [anorm eval].
+      rewrite (IHa B k ren E E') by aq_sub H1 H2.
+      destruct (eval E a) as [va|]; [| reflexivity].
+      destruct (anorm_bind1 (aq B (ELet x a b)) (aq (x :: B) b) x k ren E E' va) as [G1 G2];
+        [ intros z Hz Hne; unfold aq in *; cbn [tx_fv In] in *; rewrite ?in_app_iff; destruct Hz as [[-> | Hz] | Hz]; tauto
+        | exact H1 | exact H2 | ].
+      exact (IHb (x :: B) (S k) _ _ _ G1 G2).
+  - reflexivity.
+  - rewrite (IHh B k ren E E'), (IHtl B k ren E E') by aq_sub H1 H2. reflexivity.
+  - (* EFold *)
+    rewrite (IHl B k ren E E'), (IHi B k ren E E') by aq_sub H1 H2.
+    destruct (eval E l) as [vl|]; [| reflexivity]. destruct (eval E i) as [vi|]; [| reflexivity].
+    induction vl as [| | | | | | | | hd IHhd tl IHtl]; try reflexivity.
+    cbn -[eval anorm cn rn lookup]. rewrite IHtl.
+    match goal with |- match ?g with Some _ => _ | None => None end = _ => destruct g as [va|] end; [| reflexivity].
+    (* the accumulator first ([cn k]), then the element ([cn (S k)]) *)
+    destruct (anorm_bind1 (aq B (EFold l i x acc b)) (fun z => aq (x :: acc :: B) b z /\ z <> x) acc k ren E E' va)
+      as [G1 G2]; [| exact H1 | exact H2 |].
+    { intros z [Hz Hzx] Hne. unfold aq in *. cbn [tx_fv In] in *. rewrite ?in_app_iff. destruct Hz as [[-> | [-> | Hz]] | Hz]; tauto. }
+    destruct (anorm_bind1 (fun z => aq (x :: acc :: B) b z /\ z <> x) (aq (x :: acc :: B) b) x (S k)
+                ((acc, cn k) :: ren) ((acc, va) :: E) ((cn k, va) :: E') hd) as [G3 G4]; [| exact G1 | exact G2 |].
+    { intros z Hz Hne. split; assumption. }
+    exact (IHb (x :: acc :: B) (S (S k)) _ _ _ G3 G4).
+Qed.
+
+Lemma cn_not_tx : forall k, cn k <> tx_var.
+Proof. intros k H. unfold cn, tx_var in H. simpl in H. injection H as H. discriminate. Qed.
+
+(* an opaque term's expression: [tx_lets] makes it read nothing but [tx_var] *)
+Lemma anorm_lets : forall ys e vt, (forall z, In z (tx_fv [] e) -> In z ys) ->
+  eval [(tx_var, vt)] (anorm 0 [] (tx_lets ys e)) = eval [(tx_var, vt)] (tx_lets ys e).
+Proof.
+  intros ys e vt Hys. apply (anorm_eval (tx_lets ys e) [] 0 []).
+  - intros y [[] | Hy]. destruct (tx_lets_fv ys e y Hy) as [-> | [H1 H2]]; [| exfalso; exact (H2 (Hys y H1))].
+    exists vt. split; reflexivity.
+  - intros y [[] | Hy] k' _. destruct (tx_lets_fv ys e y Hy) as [-> | [H1 H2]]; [| exfalso; exact (H2 (Hys y H1))].
+    unfold rn. simpl. intros E. symmetry in E. exact (cn_not_tx k' E).
+Qed.
+
 (** [m] and [V] give each variable bound in [E] its value. *)
 Definition agrees (m : tmap) (E : env) (V : valuation) : Prop :=
   forall x v t, lookup E x = Some v -> m x = Some t -> tsem V t = Some v.
@@ -431,7 +666,7 @@ Proof.
   destruct (tx_tuple_def V bl m _ ts Hts) as [vt Hvt].
   { intros y u Hy Hm. destruct (Hbl y Hy) as [w Hw]. exists w. eapply HA; eauto. }
   destruct (tx_lets_eval V bl m e _ ts vt [] Hts Hni Hvt) as [Ef [Hev [Hin _]]].
-  cbn [tsem]. rewrite Hvt, Hev.
+  cbn [tsem]. rewrite Hvt, anorm_lets by (intros z Hz; apply nodup_In, Hz). rewrite Hev.
   apply (eval_fv_mono e [] E Ef v He); [intros y [] |].
   intros y w Hy Hl.
   assert (Hy' : In y (nodup string_dec (tx_fv [] e))) by (apply nodup_In; exact Hy).
@@ -454,7 +689,7 @@ Proof.
     congruence. }
   cbn [tsem] in Hv. destruct (tsem V (tx_tuple ts)) as [vt|] eqn:Hvt; [| discriminate].
   destruct (tx_lets_eval V bl m e _ ts vt [] Hts Hni Hvt) as [Ef [Hev [Hin _]]].
-  rewrite Hev in Hv.
+  rewrite anorm_lets in Hv by (intros z Hz; apply nodup_In, Hz). rewrite Hev in Hv.
   apply (eval_fv_mono e [] Ef E v Hv); [intros y [] |].
   intros y w Hy Hl.
   assert (Hy' : In y (nodup string_dec (tx_fv [] e))) by (apply nodup_In; exact Hy).
