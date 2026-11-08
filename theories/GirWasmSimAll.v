@@ -11,13 +11,13 @@
 
     [okA] is the fragment: every construct but the map shapes of
     [XRange]/[XFoldR] (whose [map_code] needs the footprint argument),
-    string concatenation, and the primitives other than [not] and the
-    operators of [fop]. [compile_value_sound_all] is the program-level
+    string concatenation, and the primitives outside [prim_ok] (table
+    reads through [view_args], [ODiv]/[OMod], [PArith], row conversions). [compile_value_sound_all] is the program-level
     statement for it. *)
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
-  GirWasmSim GirWasmCons GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL.
+  GirWasmSim GirWasmCons GirWasmPrim GirWasmLoop GirWasmLoopSim GirWasmWrites GirWasmLoopCases GirWasmFoldL.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -39,9 +39,7 @@ Fixpoint okA (e : ge) : bool :=
   | XFoldR l i b => okA l && okA i && okA b && negb (is_map i b)
   | XRange lo hi i b => okA lo && okA hi && okA i && okA b && negb (is_map i b)
   | XWhile n s c b => okA n && okA s && okA c && okA b
-  | XPrim (PUn ONot) es => forallb okA es
-  | XPrim (PBin o) es => fop o && forallb okA es
-  | XPrim _ _ => false
+  | XPrim p es => prim_ok p && forallb okA es
   end.
 
 Lemma sime_all : forall L db e, sime L db e -> sim_all L db e.
@@ -110,9 +108,8 @@ Proof.
   - intros n s c b IHn IHs IHc IHb H. cbn [okA] in H. andb_split. apply while_sim; apply sime_all; auto.
   - intros a b IHa IHb H. cbn [okA] in H. andb_split. apply glet_sim; auto.
   - intros l n c IHl IHn IHc H. cbn [okA] in H. andb_split. apply matchl_sim; auto.
-  - intros p es IHes H. destruct p; cbn [okA] in H; try discriminate.
-    + destruct o; try discriminate. apply (prim_simx L Hlib db); [left; reflexivity | apply all_sime; auto].
-    + apply andb_true_iff in H as [Ho Hes]. apply (prim_simx L Hlib db); [right; exists o; auto | apply all_sime; auto].
+  - intros p es IHes H. cbn [okA] in H. apply andb_true_iff in H as [Hp Hes].
+    apply prim_sim; [exact Hlib | exact Hp | apply all_sime; auto].
   - intros _. apply bail_simx.
 Qed.
 
