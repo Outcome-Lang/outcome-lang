@@ -558,6 +558,34 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     (returns normally or traps; never out of fuel, a branch or a return).
   - `compile_value_frag_correct`: with `run_prog p [] = Some v` and fuel
     `F <> 0`, `invoke` is `OTrap` or `ONormal s st` with `sval rt (rev st) v`.
+- `theories/GirWasmLoop.v` (closed; independent of `post` and of the memory
+  representation), for `loop body := IBlock None [ILoop None body]`:
+  - `wpx oof M run code s st P B`: `wp` that also reads branches out of a
+    sequence (`B n s' st'` for `OBranch n`), `OReturn` is False, `OTrap`
+    True, `OOutOfFuel` is `oof` (True: partial, as `wp`; False: total).
+    `wp_wpx`/`wpx_wp`, `wpx_app`, `wpx_cons`, `wpx_mono`, `wpx_br`,
+    `wpx_brif`, `wpx_trap`, `wpx_wp_app` (a `wp` prefix, then `wpx`),
+    `wpx_straight`/`wp_straight_total` (straight code never runs out).
+  - Iteration readings: `lnormal Q` (the body falls off the end: with an
+    empty stack, `Q`), `lb I Q` (`br 0`: `I`; `br 1`: `Q`; deeper: False).
+    `br 0` drops the operand stack, so everything a loop carries is in
+    locals: the invariant is on states.
+  - `wp_loop`: if from every state with `I`, at every fuel, the body
+    (empty stack) satisfies `wpx True ... (lnormal Q) (lb I Q)`, then
+    `wp M (exec F M) (loop body :: rest) s st P` from `I s`, given
+    `Q s' -> wp ... rest s' st P` (the loop keeps the stack `st`).
+    `wp_loop_only`: postcondition `st' = st /\ Q s'`.
+  - `wpx_loop_total`: with a measure `mu` that each `br 0` decreases (`lbm`)
+    and a body that does not run out of fuel from `K` on (`wpx False` for
+    `F' >= K`), the loop does not run out at `F >= K + mu s`.
+    `loop_fuel`: with `mu <= n` on the invariant, fuel `K + n` suffices.
+    `loop_total_ends`: the construct's outcome is `ONormal s' st` with
+    `Q s'`, or a trap.
+  - Indexed invariants: `wpx_loop_total_idx` (`R m s`, `m` the re-entries
+    left, `br 0` to some `m' < m`), `wp_loop_count` / `wpx_loop_total_count`
+    (`R j s` after `j` iterations, `br 0` to `R (S j)` only when `j < N`;
+    fuel `K + (N - j)`). These are the forms for GIR's loops (iterations
+    done for `XRange`/`XWhile`, suffix left for `XFoldR`).
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
