@@ -343,7 +343,8 @@ Lemma concat_code_ok : forall M F ks strs kt s st hp,
     map typeof (s_locals s') = map typeof (s_locals s) /\ frame kt (s_locals s) (s_locals s') /\
     exists hp', tl (s_globals s') = tl (s_globals s) /\ arena (s_globals s') (s_mem s') hp' /\
       mono (mem_bytes (s_mem s)) (mem_bytes (s_mem s')) hp hp' /\
-      exists ws, st' = rev ws ++ st /\ rflat (mem_bytes (s_mem s')) hp' YS ws (GS (sconcat strs))).
+      exists ws, st' = rev ws ++ st /\ rflat (mem_bytes (s_mem s')) hp' YS ws (GS (sconcat strs)) /\
+        exists n, ws = [V32 (Z.of_N hp); V32 n]).
 Proof.
   intros M F ks strs kt s st hp Hal A Hs Hlen B [z0 L0] [z1 L1] [z2 L2] [z3 L3].
   pose proof (Forall2_and_l _ _ _ _ B (strs_info _ _ _ _ _ Hs)) as Hi.
@@ -446,7 +447,7 @@ Proof.
   { rewrite G6. apply (arena_pages _ (s_mem s5)); [exact A4 | exact P6]. }
   split.
   { split; [| lia]. intros y Hy. rewrite M6 by lia. apply Mem5, Hy. }
-  exists [V32 (Z.of_N hp); V32 T]. split; [reflexivity |].
+  exists [V32 (Z.of_N hp); V32 T]. split; [reflexivity |]. split; [| exists T; reflexivity].
   cbn [rflat]. split; [lia |]. split; [reflexivity |]. split.
   - unfold inb. unfold T. lia.
   - rewrite N2Z.id. exact R6.
@@ -491,7 +492,7 @@ Proof.
   assert (Ty : forall i, (i < 4)%nat -> nth_error (map typeof (s_locals s2)) (k + i) = nth_error [I64; I32; I32; I32] i)
     by (intros i Hi'; rewrite Ht2, Ex; apply nth_fresh4'; exact Hi').
   eapply wp_mono; [| apply (concat_code_ok M F (ks ++ ks') (sa ++ sb) k s2 st hp2)].
-  - intros s3 st3 [T3 [F3 [hp3 [G3 [A3 [M3 [ws [-> R3]]]]]]]].
+  - intros s3 st3 [T3 [F3 [hp3 [G3 [A3 [M3 [ws [-> [R3 _]]]]]]]]].
     split; [rewrite T3; exact Ht2 |]. exists hp3. split.
     + eapply grown_trans; [exact L1 | exact Gr1 |]. eapply grown_trans; [exact L2 | exact Gr2 |].
       split; [exact F3 | split; [exact G3 | split; [exact A3 | exact M3]]].
