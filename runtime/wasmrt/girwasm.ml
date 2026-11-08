@@ -543,7 +543,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
   (* the codec's layouts, once *)
-  let c_ins = Wasmio.prepare enc_ins and c_sts = Wasmio.prepare sts in
+  let c_ins = Wasmio.prepare enc_ins and c_sts = Wasmio.prepare sts and c_rows = Wasmio.prepare rows in
   let valid = ref false in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
@@ -552,8 +552,13 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      (Wasmrt.view_ok): every use goes through [mem ()] *)
   let vw = ref (Wasmrt.view i) in
   let mem () = if Wasmrt.view_ok i !vw then !vw else (vw := Wasmrt.view i; !vw) in
-  (* in place, through the codec (a view of the memory, no copy) *)
-  let decode schemas h = Wasmio.read_rels i schemas (h land 0xffffffff) in
+  (* in place, through the codec (the view, layouts prepared once). The
+     lifetime rule: the rows a call leaves in memory (its header and
+     everything it points to) are read right after that call returns and
+     before any other call into the instance, which may overwrite the arena
+     or grow (move) the memory; decoding copies every string, so nothing
+     returned refers to the memory afterwards. *)
+  let decode (c : Wasmio.codec) h = Wasmio.decode c (mem ()) (h land 0xffffffff) in
   (* the image of [facts] at [base + gap], written straight into the
      memory: its size first, then the arena top (global 0, "hp", from
      [base], the arena's bottom after reset) raised past the gap and the
@@ -611,7 +616,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
         let t0 = Unix.gettimeofday () in
         let ok =
           match Wasmrt.call dump [||] with
-          | Some h -> (match decode sts h with Some facts -> load_facts facts | None -> false)
+          | Some h -> (match decode c_sts h with Some facts -> load_facts facts | None -> false)
           | None -> false
         in
         incr reclaims;
@@ -676,7 +681,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
                    | None ->
-                       let o = tm 3 (fun () -> decode rows h) in
+                       let o = tm 3 (fun () -> decode c_rows h) in
                        if prof && o = None then
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
 %!" (h land 0xffffffff) (Wasmrt.mem_size i);
@@ -693,7 +698,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
        else
          match Wasmrt.call reset [||] with
          | None -> None
-         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode sts h | None -> None)));
+         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)));
   Ok ()
 
 (* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
