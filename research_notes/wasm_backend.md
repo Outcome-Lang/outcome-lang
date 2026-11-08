@@ -2754,6 +2754,59 @@ Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
   PCmp, PTabEq, YL merge/minus, inline bump in concat/show, ORev, OByte,
   OSlice, OFind, ORepeat, OSplit).
 
+Primitives piece, 2026-11-08 (branch codex-wasm-prims, eighth holder):
+- Item 1: separate provenance companions, original call theorems unchanged.
+  `WasmMergeOrigin.MergeOrigin.mergev_run_origin` and
+  `WasmRowOrigin.RowOrigin.sortv_run` retain a ghost predicate
+  `origin : N -> gv -> Prop` at every copied row's original address.
+  Their proofs replay the existing copy/merge/sort invariants; the code
+  and the old `crow`/`good` definitions are unchanged.
+  `WasmOrigin.mergev_call_origin` specializes this to either argument's
+  array index and gives full byte equality, `src + msize <= hp`, and a
+  result at `hp`. `sortrows_call_origin` / `sortpairs_call_origin` give
+  `hp <= Z.to_N p` and each result row's source list cell, its original
+  `rmem`, and equality for `i < msize` with `src + i < hp`.
+- Padding caveat for F2: the existing `cells` / `rmem` preconditions bound
+  links and fields, not trailing row padding (e.g. `YT [YB]` reads four
+  bytes but has size eight). Thus the unconditional full-row copy request
+  needs a full-row-bounds premise for lists. `WasmOrigin.good_full_copy`
+  supplies exactly that corollary. The conditional equality above covers
+  every field read, which is sufficient for the footprint obligation.
+  `cells_nth_origin` recovers any source row's argument predicate.
+- `WasmEscape.escape_call_origin` retains `hp <= q` or
+  `q = pa /\ flat_map esc_b A = A`; `WasmJoin.join_call_origin` exposes
+  the result's fresh address. All companion call theorems and the source
+  lemmas print `Closed under the global context`.
+- Footprint bridge infrastructure: `WasmRowFoot.rY_inline_reloc` handles
+  inline scalars/strings and nested records (including pair-valued
+  collects); `copied_array_fsY` turns fresh arrays of provenance witnesses
+  with `origin := rY a b m hp te` into `fsY`. Both closed.
+- Validation: `OL_GEN=check dune test` passed, including `gen_server`,
+  primitive agreement, and 2,000 Wasm/wasmtime comparisons. All six suite
+  cases agree in reload and chained modes (`OL_WASM_FUSE=0`); run the
+  suite from the repository root, since it opens `bench/app.ol` there.
+  The current external Friendzi source fails its static `pname` length
+  property at rule 501 before any tick runs. Its existing `FZ_NOPROVE=1`
+  profiling option checked all 438 ticks: all equal, all 438 through
+  generated code, no reported traps. The Friendzi checkout is not modified.
+  Whole Rocq tree (`-j4`) passed, followed by an explicit assumption audit
+  of all new call entry points, both footprint relocation lemmas, and
+  `CostAgg.apply_agg_c_le`: all closed. Infrastructure/proof fixes needed:
+  first attempt hit a Docker daemon I/O timeout before compilation;
+  `CostAgg.apply_agg_c_le` then hit its existing 120-second timeout at X4.
+  The X4 `nia` now sees only the abstract numeric variables and `Lg2`
+  (`clearbody n Lg; clear - Lg2`); its statement is unchanged. This is the
+  only unrelated proof file touched by this item.
+  Runtime image `ol-dev:wasmrt` lacks `digestif` required by the merged
+  crypto code: `opam install --switch=5.3.0+flambda -y digestif` in the
+  temporary container supplies it. No runtime default has changed.
+- Next item: install the `escape_instF`, `join_instF`, `mergev_instF`,
+  `sortrows_instF`, and `sortpairs_instF` bridges in `WasmLibFoot.v`, then
+  `proved_lib_okF` and make `foot_lib` an alias. The draft was checked in
+  isolation (all closed); it is not yet part of item 1's library.
+  Items 3 and 4 remain unchanged, including `WasmParse.v.wip` outside the
+  project. No corpus rerun or performance measurement in this item.
+
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
 runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.

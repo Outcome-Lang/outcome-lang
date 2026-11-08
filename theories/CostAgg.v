@@ -316,7 +316,8 @@ Proof.
     assert (X1 : n * (1 + KZ) <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.
     assert (X2 : n + 1 + Lg * ((2 * n + 1) * (KZ + 1) + 1) + 1 <= 4 * (KZ + VZ + 2) * Lg * (n + 1)) by nia.
     assert (X3 : (n + 1) * (KZ + 1) <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.
-    assert (X4 : n * (3 + KZ + 6 * (VZ + 1) * Lg) + (6 * (VZ + 1) * Lg + 1) * n <= 13 * (KZ + VZ + 2) * Lg * (n + 1)) by nia.
+    assert (X4 : n * (3 + KZ + 6 * (VZ + 1) * Lg) + (6 * (VZ + 1) * Lg + 1) * n <= 13 * (KZ + VZ + 2) * Lg * (n + 1))
+      by (clearbody n Lg; clear - Lg2; nia).
     assert (X5 : 1 <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.
     lia.
 Qed.

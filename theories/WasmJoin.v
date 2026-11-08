@@ -289,4 +289,22 @@ Section JoinCall.
       split; [| rewrite Smk; exact Sz].
       intros x Hx. rewrite Lo2 by lia. reflexivity.
   Qed.
+  (** The footprint companion exposes the result address without changing
+      [join_call]'s postcondition. *)
+  Theorem join_call_origin : forall F (s : state) st c l hp g' s' p n,
+    s_globals s = V32 hp :: g' -> GirWasm.arena (s_globals s) (s_mem s) (Z.to_N hp) -> 0 <= hp < 2 ^ 32 ->
+    cells (rmem (mem_bytes (s_mem s)) (Z.to_N hp) YS) (mem_bytes (s_mem s)) (Z.to_N hp) c l ->
+    (List.length l + 2 < F)%nat ->
+    step M (exec (S F) M) (ICall kj) s (V32 (Z.of_N c) :: st) =
+      ONormal s' (V32 n :: V32 p :: st) -> (Z.to_N hp <= Z.to_N p)%N.
+  Proof.
+    intros F s st c l hp g' s' p n Hg Har Hhp Hc HF E.
+    destruct (join_call F s st c l hp g' Hg Har Hhp Hc HF)
+      as [Et | [q [hp' [m' [Eo [Hb [Hq Hr]]]]]]].
+    - rewrite Et in E. discriminate.
+    - rewrite Eo in E. assert (Ep : q = p) by congruence. subst p. lia.
+  Qed.
+
 End JoinCall.
+
+Print Assumptions join_call_origin.
