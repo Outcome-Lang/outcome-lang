@@ -1519,10 +1519,47 @@ Agent F1 (constructs), branch `wasm-footA` (worktree
   -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v ->
   fsY a b (mem s') hp' t ws v`. `sime_f e := sime e /\ forall .., cexp ..
   = Some .. -> simF ..`. `wp_and` conjoins it with `sim`.
-- Proved: `fsY_rflat` (fsY implies rflat, every type), `fsY_mono`,
-  `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`, `outs_below/above/sub`.
-- Next: `fsY_below` (laid out below `a`: every type), `fsY_fsafe` and
-  `fsY_write` (yfree types), `join` lemmas, then the construct cases.
+- Proved in GirWasmFoot.v (closed): `fsY_rflat` (fsY implies rflat, every
+  type), `fsY_mono`, `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`,
+  `outs_below/above/sub`, `fsY_below` (laid out below `a`: every type),
+  `fsY_write` (a `yfree` value survives any write inside `[a, b)` or above
+  the bound: `agree_out`) and `fsY_fsafe` (`yfree`: it is `fsafe`).
+- Construct companion (closed, all `sime_f L db e` = `sime` and `simF`):
+  - GirWasmFootMem.v: `rY_reloc` (copies), `rY_bytes` (what `store_at`
+    writes, from `fsY` words, at a place outside `[a, b)`), `rY_anywhere`,
+    `load_at_wpF`.
+  - GirWasmFootSim.v: the working form `simFull` (pre `fpre` = `minv`, `b
+    <= hp`, data outside, `fenv` of both environments; post `mpostF` =
+    `mpost` with an `fsY` result); `sim_full` (from `sim` and `simF`, by
+    `wp_and`), `full_simF` (back to `simF`: `grown` fixes the top by
+    `arena_top`, the stack the words), `sime_f_full`; `fpre_after/bind`,
+    `fsY_join`, `coerce_okF`, `branch_okF`; cases `var_simF`, `glob_simF`,
+    `bail_simF`, `let_simF`, `if_simF`.
+  - GirWasmFootCons.v: `blk_okF`, `mk_sum_okF`, `mk_cell_okF` (blocks at
+    the old top `hp >= b`, payload `rY` by `rY_bytes`), `store_fields_okF`,
+    `mk_record_okF`, `cexps_simF` (`fsYs`), `set_all_okF`; cases
+    `nil_simF`, `cons_simF` (`cons_genF`), `case_simF`, `inl_simF`,
+    `inr_simF` (`sum_genF`), `tup_simF` (`rec_genF`), `proj_simF`,
+    `const_simF` (strings by the data hypothesis), `with_simF`,
+    `glet_simF`.
+  - GirWasmFootMatch.v: `matchl_simF` (cells and arrays).
+- Not done (next holder, in order): the loops, mirroring each `*_gen_sim`
+  with `fpre`/`mpostF`/`fsY`: GirWasmLoopSim (`range_gen_sim`,
+  `while_gen_sim`, `foldv_gen_sim`; loop invariants carry `fenv` for the
+  accumulator and the environment), GirWasmFoldL (`foldl_gen_sim`: the
+  pointer stack is at `[hp, ..)`, so above `b`), GirWasmMap
+  (`range_map_gen`, `foldv_map_gen`: scalar elements stored above `hp`,
+  `rY` of a scalar is `rmem` plus `outs_above`), GirWasmLoopCases; then
+  XPrim and concatenation against F2's `lib_okF` (WasmLibFoot.v, branch
+  wasm-footB); then `sime_f_all`, the induction of `sim_all_ok3` (with
+  `hd_ok`/`chain_ok` carried as `sime_f` versions; weaken induction
+  hypotheses with explicit `proj1` terms, never `apply .. in`).
+- Pitfalls met: `arr_mono`/`arr` do not mention the memory, so give it
+  (`arr_mono _ _ m m`) and solve the `exact` goal before an `eauto` goal
+  (else `eauto` instantiates the element predicate by the target);
+  `apply Ht` on an induction hypothesis over `a b` leaves evars (use the
+  term `Ht _ _ _ _ _ _ Hx` or `eapply`); after `destruct t` the `YRaw`
+  goal is LAST; `cbn` before `lia` unfolds `ld` (use plain `lia`).
 
 ### Proof B: status
 Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and

@@ -104,6 +104,10 @@ theories/GirWasmRow.v
 theories/GirWasmConcat.v
 theories/GirWasmPrimAll.v
 theories/GirWasmSimAll.v
+theories/GirWasmFootMem.v
+theories/GirWasmFootSim.v
+theories/GirWasmFootCons.v
+theories/GirWasmFootMatch.v
 theories/GirWasmTick.v
 theories/GirWasmTickOut.v
 theories/GirWasmTickGen.v
