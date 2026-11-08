@@ -83,7 +83,7 @@ Lemma coerce_wb : forall n a t k, (k + length (flat t) <= n)%nat -> forallb (wbe
 Proof. intros n a t k H. destruct a, t; try reflexivity. cbn in H. unfold coerce. lit. Qed.
 
 Lemma alloc_into_wb : forall n m kp, (kp < n)%nat -> forallb (wbelow n) (alloc_into m kp) = true.
-Proof. intros. unfold alloc_into. lit. Qed.
+Proof. intros. unfold alloc_into. destruct (m <? 2 ^ 32)%N; [lit | reflexivity]. Qed.
 
 Lemma alloc_dyn_wb : forall n kn kp, (kp < n)%nat -> forallb (wbelow n) (alloc_dyn kn kp) = true.
 Proof. intros. unfold alloc_dyn. lit. Qed.

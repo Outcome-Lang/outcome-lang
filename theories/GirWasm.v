@@ -56,7 +56,9 @@
     - An array: its [count] elements inline, one after the other, from
       [ptr] ([msize] bytes apart).
     - A table header ([YRef]), at [tab_hdr loc] for carried table [loc]: i32
-      ptr, i32 count, i32 capacity; rows as an array at ptr.
+      ptr, i32 count, i32 capacity; rows as an array at ptr. A fourth i32
+      (offset 12) is scratch of the carried step: the lowest row index an
+      in-place insertion wrote during the step ([keep_tab]).
 
     Memory: bytes [0, 8) are never used (so 0 is no cell); constants and
     everything a tick makes are allocated from a bump arena whose top is
@@ -1331,9 +1333,12 @@ Definition ctick (p : gprog) (ins outs : list (list ty)) : option (func * cst) :
     are below global 1 (the carried region's top), which [reset] leaves
     alone. A step's next table [j] is either the carried table itself (its
     header, as [PInsRows] updated it in place) or a new array, whose
-    (ptr, count) the step writes into the header; when any table's rows are
-    above global 1 (new, or moved by a growing insertion), the step keeps
-    everything it allocated: global 1 becomes the arena's top.
+    (ptr, count) the step writes into the header. After a normal return,
+    every byte the tables' rows reference lies below global 1: the step
+    moves row buffers and strings at or above it into the gap the host
+    leaves below the inputs ([move_tab], [keep_tab]) and raises global 1
+    over them only; when the gap is too small it keeps everything it
+    allocated (global 1 becomes the arena's top).
 
     - [load(inputs) -> i32]: from the state relations' facts (a header like
       [tick]'s), builds the tables; returns 0. Call [clear] first.
@@ -1401,13 +1406,127 @@ Definition rows_epi (kr : nat) (ts : list gty) (outs : list (list ty)) (c : cst)
           outs_code kr kh kq kc kd ki kn kb 0 (firstn (length outs) ts) (offsets 0 ts) outs, kh, c10)
   else None.
 
+(** Strings of rows inserted in place. [PInsRows] copies a row's string
+    columns as (ptr, len): the bytes stay where the row came from, in the
+    tick's inputs or the step's scratch, above global 1, which the next
+    [reset] reclaims; so do the rows of a new array, or of a buffer an
+    insertion outgrew. So the epilogue moves every such row buffer, and
+    then every string of the tables' rows whose bytes lie at or above
+    global 1, into the gap the host leaves between global 1 and the inputs
+    (local 0), at local [kd], patching the pointers. If the gap is too
+    small, [kf] becomes 1 (the whole arena is kept, as before). Afterwards
+    global 1 is [kd] (when [kf] is 0): the carried region grows by the
+    moved bytes only. *)
+
+(** The offsets of the string columns of a row of types [tys]. *)
+Definition str_offs (tys : list ty) : list N :=
+  map snd (filter (fun x => match fst x with TStr => true | _ => false end)
+                  (combine tys (offsets 0 (map ty_gty tys)))).
+
+(** One string column at offset [o] of the row at local [kp]: copied into
+    the gap when its bytes are at or above global 1 ([ks], [kl] scratch). *)
+Definition keep_str (kp ks kl kd kf : nat) (o : N) : list instr :=
+  [ILocalGet kp; ILoad I32 None o; ILocalSet ks;
+   ILocalGet ks; IGlobalGet 1; IRel I32 RGeU;
+   IIf None
+     [ILocalGet kp; ILoad I32 None (o + 4); ILocalSet kl;
+      (* kl <= local 0 - kd (kd <= local 0 holds throughout) *)
+      ILocalGet kl; ILocalGet 0; ILocalGet kd; IBin I32 BSub; IRel I32 RLeU;
+      IIf None
+        [ILocalGet kd; ILocalGet ks; ILocalGet kl; IMemCopy;
+         ILocalGet kp; ILocalGet kd; IStore I32 None o;
+         ILocalGet kd; ILocalGet kl; IBin I32 BAdd; ILocalSet kd]
+        [IConst I32 1; ILocalSet kf]]
+     []].
+
+(** Table [j] (row types [tys]): each row's strings kept ([kp], [ke]
+    scratch), from the row whose index is in the header's fourth word
+    (offset 12) to the count; nothing when that word is not below the
+    count. The prologue sets the word to the count; an in-place insertion
+    lowers it to the lowest index it wrote ([GirWasmBench.ins_fn]), so rows
+    below it are as at the step's start, their strings below global 1; a
+    table moved into the gap ([move_tab]) or replaced by an array has it 0. *)
+Definition keep_tab (kp ke ks kl kd kf : nat) (j : nat) (tys : list ty) : list instr :=
+  let h := Z.of_N (tab_hdr j) in
+  let rs := Z.of_N (msize (YT (map ty_gty tys))) in
+  match str_offs tys with
+  | [] => []
+  | so =>
+      [IConst I32 h; ILoad I32 None 12; IConst I32 h; ILoad I32 None 4; IRel I32 RLtU;
+       IIf None
+         [IConst I32 h; ILoad I32 None 0; ILocalSet kp;
+          ILocalGet kp; IConst I32 h; ILoad I32 None 4; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalSet ke;
+          ILocalGet kp; IConst I32 h; ILoad I32 None 12; IConst I32 rs; IBin I32 BMul; IBin I32 BAdd; ILocalSet kp;
+          IBlock None [ILoop None (
+            [ILocalGet kp; ILocalGet ke; IRel I32 RGeU; IBrIf 1] ++
+            flat_map (keep_str kp ks kl kd kf) so ++
+            [ILocalGet kp; IConst I32 rs; IBin I32 BAdd; ILocalSet kp; IBr 0])]]
+         []]
+  end.
+
+(** Table [j]'s row buffer, when it lies at or above global 1 (a new array,
+    or a buffer an insertion outgrew): its rows copied into the gap at
+    [kd], with room for its capacity reserved, and the header's ptr moved
+    there and its fourth word set to 0 (every row's strings are then
+    checked, [keep_tab]). When the gap is too small, [kf] becomes 1 (the
+    whole arena is kept). [kp], [kq] scratch. *)
+Definition move_tab (kp kq kd kf : nat) (j : nat) (tys : list ty) : list instr :=
+  let h := Z.of_N (tab_hdr j) in
+  let rs := Z.of_N (msize (YT (map ty_gty tys))) in
+  [IConst I32 h; ILoad I32 None 0; ILocalSet kp;
+   ILocalGet kp; IGlobalGet 1; IRel I32 RGeU;
+   IIf None
+     [IConst I32 h; ILoad I32 None 8; IExtendU; IConst I64 rs; IBin I64 BMul;
+      ILocalGet 0; ILocalGet kd; IBin I32 BSub; IExtendU; IRel I64 RLeU;
+      IIf None
+        [IConst I32 h; ILoad I32 None 8; IConst I32 rs; IBin I32 BMul; ILocalSet kq;
+         ILocalGet kd; ILocalGet kp; IConst I32 h; ILoad I32 None 4; IConst I32 rs; IBin I32 BMul; IMemCopy;
+         IConst I32 h; ILocalGet kd; IStore I32 None 0;
+         IConst I32 h; IConst I32 0; IStore I32 None 12;
+         ILocalGet kd; ILocalGet kq; IBin I32 BAdd; ILocalSet kd]
+        [IConst I32 1; ILocalSet kf]]
+     []].
+
+(** Each table's count at the step's start, into locals [kcs] and into its
+    header's fourth word (the lowest row an insertion may have written). *)
+Fixpoint counts_pro (j : nat) (kcs : list nat) : list instr :=
+  match kcs with
+  | [] => []
+  | k :: r => [IConst I32 (Z.of_N (tab_hdr j)); ILoad I32 None 4; ILocalSet k;
+               IConst I32 (Z.of_N (tab_hdr j)); ILocalGet k; IStore I32 None 12] ++ counts_pro (S j) r
+  end.
+
+(** Every table, by the type [t] the step returns it at: an array's
+    header gets fourth word 0 (all its rows checked: they may be another
+    table's rows, a view); then [move_tab], then [keep_tab]. *)
+Fixpoint keep_tabs (kp ke ks kl kd kf kq : nat) (j : nat) (tgs : list gty) (sts : list (list ty)) : list instr :=
+  match tgs, sts with
+  | t :: tgs', tys :: sts' =>
+      (match t with YA _ => [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] | _ => [] end) ++
+      move_tab kp kq kd kf j tys ++ keep_tab kp ke ks kl kd kf j tys ++ keep_tabs kp ke ks kl kd kf kq (S j) tgs' sts'
+  | _, _ => []
+  end.
+
+(** [n] fresh i32 locals. *)
+Fixpoint fresh_i32s (n : nat) (c : cst) : list nat * cst :=
+  match n with
+  | O => ([], c)
+  | S n' => let (k, c1) := fresh_vt I32 c in let (ks, c2) := fresh_i32s n' c1 in (k :: ks, c2)
+  end.
+
 (** [step]: inputs [ins] (all relations), carried tables of the state
-    relations [sts], row results [outs] (outputs, adds, dels). *)
+    relations [sts], row results [outs] (outputs, adds, dels). The host
+    writes the inputs at local 0, at or above global 1; the bytes between
+    global 1 and local 0 (the gap) are where inserted rows' strings are
+    kept ([keep_str]). Invariant after a normal return: every byte a
+    carried table's rows reference (row buffers and string bytes) lies
+    below global 1. *)
 Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : option (func * cst) :=
   if forallb (forallb flat_col) outs then
     let '(Gi, pro, c0) := in_globals 0 ins (mk_cst [I32] (c_data c00) (c_insts c00)) in
     let '(Gtab, pro', c0') := tab_globals 0 sts c0 in
-    do '(Gs, cd, c1) <- cdefs (Gi ++ Gtab) (gp_defs p) c0';
+    let (kcs, c0'') := fresh_i32s (length sts) c0' in
+    do '(Gs, cd, c1) <- cdefs (Gi ++ Gtab) (gp_defs p) c0'';
     do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
     match rt with
     | YT ts =>
@@ -1416,9 +1535,24 @@ Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : optio
           let (kf, c4) := fresh_vt I32 c3 in
           do '(epi, kh, c5) <- rows_epi kr ts outs c4;
           do 'te <- tabs_out kr kf 0 (skipn (length outs) ts) (skipn (length outs) (offsets 0 ts));
-          Some (mk_func [I32] [I32] (skipn 1 (c_locals c5))
-                  (pro ++ pro' ++ cd ++ cm ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++ epi ++ te ++
-                   [ILocalGet kf; IIf None [IGlobalGet 0; IGlobalSet 1] []; ILocalGet kh]), c5)
+          let (kp, c6) := fresh_vt I32 c5 in
+          let (ke, c7) := fresh_vt I32 c6 in
+          let (ks, c8) := fresh_vt I32 c7 in
+          let (kl, c9) := fresh_vt I32 c8 in
+          let (kd, c10) := fresh_vt I32 c9 in
+          let (kq, c11) := fresh_vt I32 c10 in
+          (* [tabs_out]'s flag (some table above global 1) is dropped: such
+             tables move into the gap; [kf] is now the fallback *)
+          let keep :=
+            [IGlobalGet 1; ILocalSet kd; IConst I32 0; ILocalSet kf;
+             (* the inputs below global 1: no gap, nothing kept apart *)
+             IGlobalGet 1; ILocalGet 0; IRel I32 RGtU; IIf None [IConst I32 1; ILocalSet kf] [];
+             ILocalGet kf; IEqz I32;
+             IIf None (keep_tabs kp ke ks kl kd kf kq 0 (skipn (length outs) ts) sts) []] in
+          Some (mk_func [I32] [I32] (skipn 1 (c_locals c11))
+                  (pro ++ pro' ++ counts_pro 0 kcs ++ cd ++ cm ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++
+                   epi ++ te ++ keep ++
+                   [ILocalGet kf; IIf None [IGlobalGet 0; IGlobalSet 1] [ILocalGet kd; IGlobalSet 1]; ILocalGet kh]), c11)
         else None
     | _ => None
     end
