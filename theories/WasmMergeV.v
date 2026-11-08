@@ -330,4 +330,50 @@ Section Pass.
         split; [exact Rp2 |]. split; [try rewrite Em; rewrite <- Eg, G, <- app_assoc; reflexivity |].
         split; [rewrite length_app; cbn [List.length] in *; lia |]. split; [exact Sb2 | exact Pg].
   Qed.
+
+  Lemma exit_a : forall F mk br pre pa pb kt r, INV mk [] br pre pa pb ->
+    seq (step M (exec F M)) (mv_body minus ts) (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
+    OBranch 1 (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [].
+  Proof.
+    intros F mk br pre pa pb kt r [Pa [Ea _]]. cbn [List.length Z.of_nat] in Ea.
+    assert (Wpa : wrap I32 pa = pa) by (apply wrap_small; lia).
+    assert (Wea : wrap I32 ea = ea) by (apply wrap_small; lia).
+    unfold mvl, mv_body. gv. rewrite (proj2 (Z.eqb_eq pa ea) ltac:(lia)). gv. reflexivity.
+  Qed.
+
+  Lemma exit_b : forall F mk x ar pre pa pb kt r, INV mk (x :: ar) [] pre pa pb ->
+    seq (step M (exec F M)) (mv_body minus ts) (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
+    OBranch 1 (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [].
+  Proof.
+    intros F mk x ar pre pa pb kt r [Pa [Ea [_ [Pb [Eb _]]]]]. cbn [List.length Z.of_nat] in Ea, Eb.
+    assert (Wpa : wrap I32 pa = pa) by (apply wrap_small; nia).
+    assert (Wea : wrap I32 ea = ea) by (apply wrap_small; nia).
+    assert (Wpb : wrap I32 pb = pb) by (apply wrap_small; nia).
+    assert (Web : wrap I32 eb = eb) by (apply wrap_small; nia).
+    assert (Na : (pa =? ea) = false) by (apply Z.eqb_neq; nia).
+    unfold mvl, mv_body. gv. rewrite (proj2 (Z.eqb_eq pb eb) ltac:(lia)). gv. reflexivity.
+  Qed.
+
+  Lemma pass_loop : forall n mk ar br pre pa pb kt r F, INV mk ar br pre pa pb ->
+    (List.length ar + List.length br <= n)%nat -> (n + N.to_nat hp + 3 <= F)%nat ->
+    exists mk' ar' br' pre' pa' pb' kt' r',
+      step M (exec F M) (ILoop None (mv_body minus ts))
+        (mk_state (mvl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
+      OBranch 0 (mk_state (mvl pa' pb' (out + Z.of_nat (List.length pre') * sz) kt' r') gs mk') [] /\
+      INV mk' ar' br' pre' pa' pb' /\ (ar' = [] \/ br' = []).
+  Proof.
+    induction n as [|n IH]; intros mk ar br pre pa pb kt r F HI Hn HF.
+    - destruct ar; [| cbn in Hn; lia]. cbn [step]. rewrite (exit_a F mk _ pre pa pb kt r HI).
+      exists mk, [], br, pre, pa, pb, kt, r. auto.
+    - destruct ar as [|x ar].
+      + cbn [step]. rewrite (exit_a F mk _ pre pa pb kt r HI). exists mk, [], br, pre, pa, pb, kt, r. auto.
+      + destruct br as [|y br].
+        * cbn [step]. rewrite (exit_b F mk x ar pre pa pb kt r HI). exists mk, (x :: ar), [], pre, pa, pb, kt, r. auto.
+        * destruct (iter mk x ar y br pre pa pb kt r F HI ltac:(lia))
+            as [mk1 [ar1 [br1 [pre1 [pa1 [pb1 [kt1 [r1 [E [HI1 Hlt]]]]]]]]]].
+          cbn [step]. rewrite E. destruct F as [|F0]; [lia |]. rewrite exec_S. cbn [seq].
+          destruct (IH mk1 ar1 br1 pre1 pa1 pb1 kt1 r1 F0 HI1 ltac:(cbn [List.length] in *; lia) ltac:(lia))
+            as [mk2 [ar2 [br2 [pre2 [pa2 [pb2 [kt2 [r2 [E2 R2]]]]]]]]].
+          rewrite E2. exists mk2, ar2, br2, pre2, pa2, pb2, kt2, r2. auto.
+  Qed.
 End Pass.
