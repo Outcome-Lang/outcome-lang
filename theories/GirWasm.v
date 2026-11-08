@@ -887,6 +887,12 @@ Fixpoint uses (k : nat) (e : ge) {struct e} : bool :=
   | XMatchL l n c => uses k l || uses k n || uses (S (S k)) c
   end.
 
+(** The element types [map_code] is used for: values that read no memory,
+    so storing an element into the array allocated before the loop cannot
+    disturb a later element's computation. A map of any other element type
+    compiles as the general fold (to cells). *)
+Definition is_scalar (t : gty) : bool := match t with YU | YB | YI => true | _ => false end.
+
 (** A map into a fresh array: [n] elements (count in local [kn], i32) of
     type [th], element [i] (in local [ki]) computed by [ch] after [pre],
     stored at its place; the result (ptr, count) as a [YV]. Locals: [kd]
@@ -1072,12 +1078,12 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
               let (kq, c6) := fresh_vt I32 c5 in
               let (kb, c7) := fresh_vt I64 c6 in
               let (ke, c8) := fresh te c7 in
-              let (ka, c9) := fresh YBot c8 in
-              do '(th, ch, c10) <- cexp Gs ((te, ke) :: (YBot, ka) :: Rs) h c9;
+              let (ka, c9) := fresh YU c8 in
+              do '(th, ch, c10) <- cexp Gs ((te, ke) :: (YU, ka) :: Rs) h c9;
               let (kv, c11) := fresh th c10 in
               let pre := [ILocalGet kp; ILocalGet ki; IConst I32 (Z.of_N (msize te)); IBin I32 BMul; IBin I32 BAdd;
                           ILocalSet kq] ++ load_at kq 0 te ++ set_vars ke (nflat te) in
-              if gty_eqb th YBot then general tt else
+              if negb (is_scalar th) then general tt else
               Some (YV th, cl ++ [ILocalSet kn; ILocalSet kp] ++ map_code th kn ki kd kq kv kb pre ch, c11)
           | _, _ => general tt
           end
@@ -1117,10 +1123,10 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
           let (kd, c7) := fresh_vt I32 c6 in
           let (kq, c8) := fresh_vt I32 c7 in
           let (kb, c9) := fresh_vt I64 c8 in
-          let (ka, c10) := fresh YBot c9 in
-          do '(th, ch, c11) <- cexp Gs ((YI, kk) :: (YBot, ka) :: Rs) h c10;
+          let (ka, c10) := fresh YU c9 in
+          do '(th, ch, c11) <- cexp Gs ((YI, kk) :: (YU, ka) :: Rs) h c10;
           let (kv, c12) := fresh th c11 in
-          if gty_eqb th YBot then general tt else
+          if negb (is_scalar th) then general tt else
           Some (YV th,
                 clo ++ [ILocalSet klo] ++ chi ++ [ILocalSet kk;
                 ILocalGet kk; ILocalGet klo; IBin I64 BSub; IConst I64 0;
