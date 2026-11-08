@@ -1660,6 +1660,44 @@ argument types):
 | `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
 | `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
 
+Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
+- `f_strcmp` (the library's function 1, under every string comparison:
+  `cmpb`, `kcmpb`, merge/minus, search, sort, `f_streq`) is word at a time:
+  `word_loop` compares the two 8-byte words at the index while both strings
+  have 8 more bytes (`la - i < 8` as the exit test, so no wrap), skips them
+  when equal, and leaves the rest to the byte loop from that index
+  (`word_loop_spec`; `le_Z_inj` turns equal words into equal bytes;
+  `bytes_cmp_app` drops the equal prefix). Unaligned `i64.load`s are
+  allowed in WasmSub and in wasm. Per 8 equal bytes: 25 instructions
+  instead of 8 x 30. `strcmp_call`'s statement is unchanged, so no client
+  proof moved. `f_streq` first answers 0 when the lengths differ.
+- The module did not use the proved library: the runtime compiles with
+  `GirWasmBench.bench_lib`. `WasmLib.mixed_lib` (extracted) answers every
+  instance `proved_inst` has with the proved function and the others with
+  the bench entries (they call only `alloc`, so the extra library function
+  `f_strcmp` at index 1 does not disturb them). `OL_WASM_LIB=proved`
+  selects it in `girwasm.ml` (`blib`); the default is still the bench
+  library until the A/B timings are in.
+- `WasmSortV`'s comparison hypothesis `Hcmp` now asks for
+  `N.to_nat lim + 1 < F` (it was `lim < F`, which `cmpb_spec`, needing
+  `exec (S F)` with `lim < F` for `f_strcmp`, cannot meet; found when
+  instantiating it for rows).
+- `theories/WasmCopy.v`: `copy_words d s k off`, `k` pairs of
+  `i64.load`/`i64.store` at constant offsets, has the effect of
+  `memory.copy` of `8 k` bytes on disjoint regions (`copy_words_run`,
+  pointwise: memories are functions, so the result is stated as
+  `forall x, mem_bytes m' x = copy_bytes ...`). Rows have sizes that are
+  multiples of 8; replacing `copy_row`'s `memory.copy` (a call into the
+  engine in wasmtime) in the merge and sort steps by it is the next step:
+  `WasmMergeV.iter` and `WasmSortV.iterg`/`push_row` need their invariants
+  restated up to pointwise-equal memories.
+- Hash grouping core for `PSortPairs` and the fusion piece's
+  `PGroupFold`: reserved as `theories/WasmGroup.v`, section `GroupCore`
+  (Fibonacci hash over the key row's words, linear probing over slots in
+  the arena, a used-slot list, the distinct keys sorted with
+  `WasmSortV`'s generic passes); not written yet. `PSortPairs` is proved
+  meanwhile as a plain sort (`WasmPairs`).
+
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
 runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
