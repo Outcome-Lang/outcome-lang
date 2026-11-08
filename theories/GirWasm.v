@@ -379,8 +379,8 @@ Definition rflat (m : N -> byte) (lim : N) (t : gty) (ws : list val) (v : gv) : 
   | YSum ta tb, [V32 p], (GInl _ | GInr _) =>
       0 <= p < 2 ^ 32 /\ sumb (rmem m lim ta) (rmem m lim tb) m lim (Z.to_N p) v
   | YL te, [V32 p], GL l => 0 <= p < 2 ^ 32 /\ cells (rmem m lim te) m lim (Z.to_N p) l
-  | YA te, [V32 p; V32 c], (GA l | GRef _ l) => 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
-  | YV te, [V32 p; V32 c], GL l => 0 <= p < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
+  | YA te, [V32 p; V32 c], (GA l | GRef _ l) => 0 <= p < 2 ^ 32 /\ 0 <= c < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
+  | YV te, [V32 p; V32 c], GL l => 0 <= p < 2 ^ 32 /\ 0 <= c < 2 ^ 32 /\ arr (rmem m lim te) (msize te) lim (Z.to_N p) c l
   | YRef te, [V32 p], GRef _ _ => 0 <= p < 2 ^ 32 /\ hdr (rmem m lim te) (msize te) m lim (Z.to_N p) v
   | _, _, _ => False
   end.
