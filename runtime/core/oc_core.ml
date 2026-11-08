@@ -36687,7 +36687,11 @@ let rec cexp0 l0 db0 gs rs e c =
                                     (set_vars k (Stdlib.Int.succ
                                       (Stdlib.Int.succ 0))))),
                                   c2)
-                             else None
+                             else if gty_eqb t0 YBot
+                                  then let (k, c2) = fresh0 YS c1 in
+                                       Some (((k :: []),
+                                       (app code0 (IUnreachable :: []))), c2)
+                                  else None
                            | None -> None)
                         | XPrim (p0, es0) ->
                           (match p0 with
@@ -36707,7 +36711,13 @@ let rec cexp0 l0 db0 gs rs e c =
                                              (set_vars k (Stdlib.Int.succ
                                                (Stdlib.Int.succ 0))))),
                                            c2)
-                                      else None
+                                      else if gty_eqb t0 YBot
+                                           then let (k, c2) = fresh0 YS c1 in
+                                                Some (((k :: []),
+                                                (app code0
+                                                  (IUnreachable :: []))),
+                                                c2)
+                                           else None
                                     | None -> None)
                                  | x :: l3 ->
                                    (match l3 with
@@ -36723,7 +36733,14 @@ let rec cexp0 l0 db0 gs rs e c =
                                                 (set_vars k (Stdlib.Int.succ
                                                   (Stdlib.Int.succ 0))))),
                                               c2)
-                                         else None
+                                         else if gty_eqb t0 YBot
+                                              then let (k, c2) = fresh0 YS c1
+                                                   in
+                                                   Some (((k :: []),
+                                                   (app code0
+                                                     (IUnreachable :: []))),
+                                                   c2)
+                                              else None
                                        | None -> None)
                                     | y :: l4 ->
                                       (match l4 with
@@ -36753,7 +36770,15 @@ let rec cexp0 l0 db0 gs rs e c =
                                                      (Stdlib.Int.succ
                                                      (Stdlib.Int.succ 0))))),
                                                  c2)
-                                            else None
+                                            else if gty_eqb t0 YBot
+                                                 then let (k, c2) =
+                                                        fresh0 YS c1
+                                                      in
+                                                      Some (((k :: []),
+                                                      (app code0
+                                                        (IUnreachable :: []))),
+                                                      c2)
+                                                 else None
                                           | None -> None))))
                               | _ ->
                                 (match cexp0 l0 db0 gs rs e0 c0 with
@@ -36767,7 +36792,12 @@ let rec cexp0 l0 db0 gs rs e c =
                                           (set_vars k (Stdlib.Int.succ
                                             (Stdlib.Int.succ 0))))),
                                         c2)
-                                   else None
+                                   else if gty_eqb t0 YBot
+                                        then let (k, c2) = fresh0 YS c1 in
+                                             Some (((k :: []),
+                                             (app code0 (IUnreachable :: []))),
+                                             c2)
+                                        else None
                                  | None -> None))
                            | _ ->
                              (match cexp0 l0 db0 gs rs e0 c0 with
@@ -36781,7 +36811,12 @@ let rec cexp0 l0 db0 gs rs e c =
                                        (set_vars k (Stdlib.Int.succ
                                          (Stdlib.Int.succ 0))))),
                                      c2)
-                                else None
+                                else if gty_eqb t0 YBot
+                                     then let (k, c2) = fresh0 YS c1 in
+                                          Some (((k :: []),
+                                          (app code0 (IUnreachable :: []))),
+                                          c2)
+                                     else None
                               | None -> None))
                         | _ ->
                           (match cexp0 l0 db0 gs rs e0 c0 with
@@ -36795,7 +36830,11 @@ let rec cexp0 l0 db0 gs rs e c =
                                     (set_vars k (Stdlib.Int.succ
                                       (Stdlib.Int.succ 0))))),
                                   c2)
-                             else None
+                             else if gty_eqb t0 YBot
+                                  then let (k, c2) = fresh0 YS c1 in
+                                       Some (((k :: []),
+                                       (app code0 (IUnreachable :: []))), c2)
+                                  else None
                            | None -> None)
                       in chain
                     in

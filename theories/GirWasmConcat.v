@@ -38,6 +38,8 @@ Fixpoint cchain (e : ge) (c : cst) {struct e} : option (list nat * list instr * 
       do '(t, code, c1) <- cexp L db Gs Rs e c;
       if gty_eqb t YS then
         let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+      else if gty_eqb t YBot then
+        let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2)
       else None
   end.
 
@@ -61,7 +63,8 @@ Definition is_cat (e : ge) : bool := match e with XPrim (PBin OConcat) [_; _] =>
 Lemma cchain_leaf : forall L db Gs Rs e c, is_cat e = false ->
   cchain L db Gs Rs e c =
   (do '(t, code, c1) <- cexp L db Gs Rs e c;
-   if gty_eqb t YS then let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2) else None).
+   if gty_eqb t YS then let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+   else if gty_eqb t YBot then let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2) else None).
 Proof.
   intros L db Gs Rs e c H. destruct e; try reflexivity. destruct p; try reflexivity. destruct o; try reflexivity.
   destruct es as [|x [|y [|z r]]]; try reflexivity. discriminate H.
@@ -125,7 +128,20 @@ Lemma chain_leaf : forall L db e, is_cat e = false -> sime L db e -> chain_ok L 
 Proof.
   intros L db e Hc He Gs Rs c ks code c' H. rewrite cchain_leaf in H by exact Hc.
   destruct (cexp L db Gs Rs e c) as [[[t ce] c1]|] eqn:E; [| discriminate].
-  destruct (gty_eqb t YS) eqn:Et; [| discriminate]. apply gty_eqb_eq in Et. subst t.
+  destruct (gty_eqb t YS) eqn:Et.
+  2:{ (* an operand of type [YBot]: its code never ends normally *)
+    destruct (gty_eqb t YBot) eqn:Eb; [| discriminate]. apply gty_eqb_eq in Eb. subst t.
+    unfold fresh in H. cbn [fst snd flat] in H. injection H as <- <- <-.
+    destruct (He _ _ _ _ _ _ E) as [X1 W1].
+    assert (X12 : ext c1 (mk_cst (c_locals c1 ++ [I32; I32]) (c_data c1) (c_insts c1))) by apply ext_fresh.
+    pose proof (ext_length _ _ X1) as L1.
+    split; [eapply ext_trans; [exact X1 | exact X12] |].
+    split; [constructor; [cbn [c_locals]; rewrite length_app; cbn [length]; lia | constructor] |].
+    intros M F G rho s st hp cE He2 Hi.
+    assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
+    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
+    intros s1 st1 [_ [hp1 [_ [v [ws [_ [_ R]]]]]]]. exfalso. exact (rflat_bot _ _ _ _ R). }
+  apply gty_eqb_eq in Et. subst t.
   unfold fresh in H. cbn [fst snd flat] in H. injection H as <- <- <-.
   destruct (He _ _ _ _ _ _ E) as [X1 W1].
   assert (X12 : ext c1 (mk_cst (c_locals c1 ++ [I32; I32]) (c_data c1) (c_insts c1))) by apply ext_fresh.

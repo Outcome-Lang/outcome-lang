@@ -1272,6 +1272,9 @@ are no-ops at run time.
     (GirWasm.v, proof-driven): `cexp`'s concatenation refuses a chain of
     `2^32` operands or more (`N.of_nat (length (ks ++ ks')) <? 2 ^ 32`),
     so the i64 sum of the lengths (each `< 2^32`) cannot wrap.
+    Second change (corpus: examples/epochs): an operand of type `YBot`
+    joins the chain as `code ++ [IUnreachable]` (it never has a value),
+    instead of refusing the program; `chain_leaf` covers it (vacuous).
     `GirWasmSimAll.sim_all_ok3` carries `chain_ok` through the induction
     (`mk3`, `weak_ih`); `okA` admits `XPrim (PBin OConcat) [a; b]`.
     `okA` now covers every construct and every primitive (a concatenation

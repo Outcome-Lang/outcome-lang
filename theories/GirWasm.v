@@ -1306,6 +1306,9 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
             do '(t, code, c1) <- cexp Gs Rs e c;
             if gty_eqb t YS then
               let (k, c2) := fresh YS c1 in Some ([k], code ++ set_vars k 2, c2)
+            else if gty_eqb t YBot then
+              (* an operand that never has a value: the chain never runs on *)
+              let (k, c2) := fresh YS c1 in Some ([k], code ++ [IUnreachable], c2)
             else None
         end in
       do '(ks, codes, c1) <- chain a c;
