@@ -14,6 +14,9 @@ Import ListNotations.
 
 Local Open Scope Z_scope.
 
+Local Notation "'do' ' p <- a ; b" := (match a with Some p => b | None => None end)
+  (at level 200, p pattern, a at level 100, b at level 200).
+
 (** ** The fragment *)
 
 Fixpoint frag (e : ge) : bool :=
@@ -329,6 +332,30 @@ Proof.
   split; [intros i _; reflexivity |]. exists v, ws. auto.
 Qed.
 
+Lemma var_gen : forall M run t k s st v (Q : state -> list val -> Prop),
+  sloc (s_locals s) t k v -> (forall ws, sval t ws v -> Q s (rev ws ++ st)) ->
+  wp M run (get_vars k (nflat t)) s st Q.
+Proof.
+  intros M run t k s st v Q Hl HQ.
+  destruct t; cbn in Hl; try contradiction.
+  - subst v. apply (HQ []). exact I.
+  - destruct Hl as [w [E S]]. cbn. apply wp_lget with (w := w); [exact E |]. apply (HQ [w]). exact S.
+  - destruct Hl as [w [E S]]. cbn. apply wp_lget with (w := w); [exact E |]. apply (HQ [w]). exact S.
+Qed.
+
+Lemma coerce_scal : forall a t k, scal a = true -> coerce a t k = [].
+Proof. intros a t k H. destruct a; try discriminate; reflexivity. Qed.
+
+Lemma scal_jc : forall ta tb t, scal ta = true -> scal tb = true -> jc ta tb = Some t ->
+  scal t = true /\ (ta <> YBot -> t = ta) /\ (tb <> YBot -> t = tb).
+Proof.
+  intros ta tb t Ha Hb H. destruct ta; try discriminate; destruct tb; try discriminate; cbn in H;
+    try discriminate; injection H as <-; repeat split; congruence.
+Qed.
+
+Lemma sval_bot : forall ws v, sval YBot ws v -> False.
+Proof. intros ws v H. exact H. Qed.
+
 (** The code of a scalar variable. *)
 Lemma var_ok : forall M run t k s st cF n G rho e v,
   map typeof (s_locals s) = cF -> sloc (s_locals s) t k v -> geval G rho e = Some v ->
@@ -382,6 +409,66 @@ Proof.
     + cbn. exists (V64 (wrap I64 z)). split; [apply nth_error_lset1_same, Hk1 | cbn; auto].
     + reflexivity.
     + reflexivity.
+Qed.
+
+(** ** The fragment's primitives *)
+
+Lemma wrap64_inj : forall x y, in_range x = true -> in_range y = true -> (wrap I64 x =? wrap I64 y) = (x =? y).
+Proof.
+  intros x y Hx Hy. destruct (Z.eqb_spec x y) as [-> | D]; [apply Z.eqb_refl |].
+  apply Z.eqb_neq. intros E. apply D. rewrite <- (wrap_signed64 x Hx), <- (wrap_signed64 y Hy), E. reflexivity.
+Qed.
+
+Definition fop (o : Expr.binop) : bool := match o with OLt | OLe | OEq | OAnd | OOr => true | _ => false end.
+
+Lemma cprim_frag2 : forall o ta tb c1 rt cp c2 M run s st wsa wsb va vb,
+  fop o = true -> cprim nolib (PBin o) [ta; tb] c1 = Some (rt, cp, c2) ->
+  sval ta wsa va -> sval tb wsb vb ->
+  scal rt = true /\ c2 = c1 /\
+  wp M run cp s (rev wsb ++ rev wsa ++ st)
+    (fun s' st' => s' = s /\ exists v ws, prim_sem (PBin o) [va; vb] = Some v /\ st' = rev ws ++ st /\ sval rt ws v).
+Proof.
+  intros o ta tb c1 rt cp c2 M run s st wsa wsb va vb Ho Hc Sa Sb.
+  destruct ta; try (exfalso; exact Sa); destruct tb; try (exfalso; exact Sb);
+    destruct o; try discriminate; cbn in Hc; try discriminate; injection Hc as <- <- <-;
+    split; try reflexivity; split; try reflexivity;
+    repeat match goal with
+    | H : sval YI _ _ |- _ => apply sval_YI in H as [? [-> [-> ?]]]
+    | H : sval YB _ _ |- _ => apply sval_YB in H as [? [-> ->]]
+    end;
+    apply wp_cons; cbn; rewrite ?wrap64_wrap, ?wrap32_b01.
+  all: split; [reflexivity |].
+  all: try (rewrite !wrap_signed64 by assumption).
+  all: try (rewrite wrap64_inj by assumption).
+  all: repeat match goal with |- context [if ?a then 1 else 0] => is_var a; destruct a end.
+  all: eexists _, [_]; split; [cbn; rewrite ?value_eqb_int, ?value_eqb_bool; reflexivity | split; reflexivity].
+Qed.
+
+Lemma cprim_not : forall ta c1 rt cp c2 M run s st wsa va,
+  cprim nolib (PUn ONot) [ta] c1 = Some (rt, cp, c2) -> sval ta wsa va ->
+  scal rt = true /\ c2 = c1 /\
+  wp M run cp s (rev wsa ++ st)
+    (fun s' st' => s' = s /\ exists v ws, prim_sem (PUn ONot) [va] = Some v /\ st' = rev ws ++ st /\ sval rt ws v).
+Proof.
+  intros ta c1 rt cp c2 M run s st wsa va Hc Sa.
+  destruct ta; try (exfalso; exact Sa); cbn in Hc; try discriminate; injection Hc as <- <- <-.
+  split; [reflexivity |]. split; [reflexivity |].
+  apply sval_YB in Sa as [b [-> ->]]. apply wp_cons. destruct b; cbn;
+    (split; [reflexivity |]); eexists _, [_]; (split; [reflexivity |]); split; reflexivity.
+Qed.
+
+Lemma cexp_prim2 : forall db Gs Rs o a b c, fop o = true ->
+  cexp nolib db Gs Rs (XPrim (PBin o) [a; b]) c =
+  (do '(ta, ca, c1) <- cexp nolib db Gs Rs a c;
+   do '(tb, cb, c2) <- cexp nolib db Gs Rs b c1;
+   do '(rt, cp, c3) <- cprim nolib (PBin o) [ta; tb] c2;
+   Some (rt, ca ++ (cb ++ cp), c3)).
+Proof.
+  intros db Gs Rs o a b c Ho. destruct o; try discriminate; cbn [cexp];
+    (destruct (cexp nolib db Gs Rs a c) as [[[ta ca] c1]|]; [| reflexivity]);
+    (destruct (cexp nolib db Gs Rs b c1) as [[[tb cb] c2]|]; [| reflexivity]);
+    cbn -[cprim]; (destruct (cprim nolib _ [ta; tb] c2) as [[[rt cp] c3]|]; [| reflexivity]);
+    rewrite app_nil_r, <- app_assoc; reflexivity.
 Qed.
 
 Lemma sc_nth : forall Es i e, sc Es -> nth_error Es i = Some e -> scal (fst e) = true.
@@ -457,10 +544,125 @@ Proof.
     + constructor; [cbn; rewrite length_app; destruct ta; try discriminate; cbn; (left; reflexivity) || (right; lia) |].
       eapply sbound_mono; [| exact BR]. cbn. rewrite length_app. lia.
   - (* XIf *)
-    admit.
+    apply andb_true_iff in Hf as [Hf Hb]. apply andb_true_iff in Hf as [Hc0 Ha].
+    cbn [cexp] in Hc.
+    destruct (cexp nolib db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+    destruct (cexp nolib db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
+    destruct (cexp nolib db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
+    destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
+    unfold fresh in Hc. cbn [fst snd] in Hc.
+    destruct (sub tc YB) eqn:Sc; [| discriminate]. injection Hc as <- <- <-.
+    destruct (IHe1 db Gs Rs cc tc cc0 c1 Hc0 HsG HsR E1) as [Stc [G1 W1]].
+    destruct (IHe2 db Gs Rs c1 ta ca c2 Ha HsG HsR E2) as [Sta [G2 W2]].
+    destruct (IHe3 db Gs Rs c2 tb cb c3 Hb HsG HsR E3) as [Stb [G3 W3]].
+    destruct (scal_jc ta tb t0 Sta Stb J) as [St [Jta Jtb]].
+    rewrite (coerce_scal ta t0 _ Sta), (coerce_scal tb t0 _ Stb). cbn [app].
+    set (c4 := mk_cst (c_locals c3 ++ flat t0) (c_data c3) (c_insts c3)).
+    assert (G34 : grows c3 c4) by (exists (flat t0); reflexivity).
+    split; [exact St |].
+    split; [eapply grows_trans; [exact G1 | eapply grows_trans; [exact G2 | eapply grows_trans; [exact G3 | exact G34]]] |].
+    intros M run G rho s st cF Hg Hm HG HR BG BR.
+    assert (Hg3 : grows c3 (mk_cst cF [] [])) by (eapply grows_trans; [exact G34 | exact Hg]).
+    assert (Hg2 : grows c2 (mk_cst cF [] [])) by (eapply grows_trans; [exact G3 | exact Hg3]).
+    assert (Hg1 : grows c1 (mk_cst cF [] [])) by (eapply grows_trans; [exact G2 | exact Hg2]).
+    assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply grows_length, G1).
+    assert (L12 : (length (c_locals c1) <= length (c_locals c2))%nat) by (apply grows_length, G2).
+    assert (L23 : (length (c_locals c2) <= length (c_locals c3))%nat) by (apply grows_length, G3).
+    apply wp_app. eapply wp_mono; [| apply (W1 M run G rho s st cF Hg1 Hm HG HR BG BR)].
+    intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [vc [wsc [Evc [-> Svc]]]]]]]].
+    assert (Htc : tc = YB) by (destruct tc; try discriminate; [exfalso; exact Svc | reflexivity]). subst tc.
+    apply sval_YB in Svc as [bc [-> ->]]. cbn [rev app].
+    assert (HG1 : senv (s_locals s1) Gs G) by (eapply senv_frame; [exact F1 | exact BG | exact HG]).
+    assert (HR1 : senv (s_locals s1) Rs rho) by (eapply senv_frame; [exact F1 | exact BR | exact HR]).
+    (* after either branch: its value bound into local k, then pushed *)
+    assert (Hk : forall s2 vx wsx tx, (tx <> YBot -> t0 = tx) -> sval tx wsx vx ->
+                 map typeof (s_locals s2) = cF -> frame (length (c_locals cc)) (s_locals s) (s_locals s2) ->
+                 s_globals s2 = s_globals s -> s_mem s2 = s_mem s ->
+                 geval G rho (XIf e1 e2 e3) = Some vx ->
+                 wp M run (set_vars (length (c_locals c3)) (nflat t0)) s2 (rev wsx ++ [])
+                   (fun s3 st3 => st3 = [] /\ wp M run (get_vars (length (c_locals c3)) (nflat t0)) s3 st
+                      (post G rho (XIf e1 e2 e3) t0 cF (length (c_locals cc)) s st))).
+    { intros s2 vx wsx tx Jt Sx Hm2 F2 Eg2 Em2 Ev.
+      assert (Ht : t0 = tx) by (apply Jt; intros ->; exact Sx). subst tx.
+      apply (bind_ok M run t0 _ c3 cF s2 [] vx wsx _ (length (c_locals cc)) St Sx eq_refl
+               ltac:(lia) Hg Hm2).
+      intros s3 Hm3 F3 L3 Eg3 Em3. split; [reflexivity |].
+      apply (var_gen M run t0 _ s3 st vx _ L3). intros ws Sw.
+      split; [congruence |]. split; [congruence |]. split; [exact Hm3 |].
+      split; [eapply frame_trans; [exact F2 | eapply frame_mono; [| exact F3]]; lia |].
+      exists vx, ws. auto. }
+    apply wp_if. destruct bc; cbn.
+    + (* then *)
+      apply wp_app. eapply wp_mono; [| apply (W2 M run G rho s1 [] cF Hg2 Hm1 HG1 HR1)];
+        [| eapply sbound_mono; [| exact BG]; lia | eapply sbound_mono; [| exact BR]; lia].
+      intros s2 st2 [Eg2 [Em2 [Hm2 [F2 [va [wsa [Eva [-> Sva]]]]]]]].
+      apply (Hk s2 va wsa ta Jta Sva Hm2); [eapply frame_trans; [exact F1 | eapply frame_mono; [| exact F2]]; lia
+                                          | congruence | congruence | cbn; rewrite Evc; exact Eva].
+    + (* else *)
+      apply wp_app. eapply wp_mono; [| apply (W3 M run G rho s1 [] cF Hg3 Hm1 HG1 HR1)];
+        [| eapply sbound_mono; [| exact BG]; lia | eapply sbound_mono; [| exact BR]; lia].
+      intros s2 st2 [Eg2 [Em2 [Hm2 [F2 [vb [wsb [Evb [-> Svb]]]]]]]].
+      apply (Hk s2 vb wsb tb Jtb Svb Hm2); [eapply frame_trans; [exact F1 | eapply frame_mono; [| exact F2]]; lia
+                                          | congruence | congruence | cbn; rewrite Evc; exact Evb].
   - (* XPrim *)
-    admit.
+    match goal with H : Forall _ _ |- _ => rename H into IHes end.
+    destruct p; try discriminate.
+    + (* not *)
+      destruct o; try discriminate. destruct es as [|a [|]]; try discriminate.
+      inversion IHes as [| ? ? IHa _]; subst.
+      cbn [cexp] in Hc.
+      destruct (cexp nolib db Gs Rs a cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+      cbn -[cprim] in Hc.
+      destruct (cprim nolib (PUn ONot) [ta] c1) as [[[rt cp] c2]|] eqn:Ep; [| discriminate].
+      injection Hc as <- <- <-.
+      destruct (IHa db Gs Rs cc ta ca c1 Hf HsG HsR E1) as [Sta [G1 W1]].
+      split; [destruct ta; try discriminate; cbn in Ep; try discriminate; injection Ep as <- _ _; reflexivity |].
+      assert (Ec : c2 = c1) by (destruct ta; cbn in Ep; try discriminate; injection Ep as _ _ <-; reflexivity).
+      subst c2. split; [exact G1 |].
+      intros M run G rho s st cF Hg Hm HG HR BG BR.
+      rewrite app_nil_r. apply wp_app. eapply wp_mono; [| apply (W1 M run G rho s st cF Hg Hm HG HR BG BR)].
+      intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [va [wsa [Eva [-> Sva]]]]]]]].
+      destruct (cprim_not ta c1 rt cp c1 M run s1 st wsa va Ep Sva) as [_ [_ Wp]].
+      eapply wp_mono; [| exact Wp]. intros s2 st2 [-> [v [ws [Ev [-> Sv]]]]].
+      split; [exact Eg1 |]. split; [exact Em1 |]. split; [exact Hm1 |]. split; [exact F1 |].
+      exists v, ws. split; [rewrite geval_prim; cbn; rewrite Eva; exact Ev | auto].
+    + (* binary *)
+      destruct es as [|a [|b [|]]]; try (destruct o; discriminate).
+      assert (Ho : fop o = true) by (destruct o; try discriminate; reflexivity).
+      assert (Hf' : frag a = true /\ frag b = true) by (destruct o; try discriminate; apply andb_true_iff; exact Hf).
+      destruct Hf' as [Ha Hb].
+      inversion IHes as [| ? ? IHa IHr]; subst. inversion IHr as [| ? ? IHb _]; subst.
+      rewrite (cexp_prim2 db Gs Rs o a b cc Ho) in Hc. rename Hc into Hc'.
+      destruct (cexp nolib db Gs Rs a cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+      destruct (cexp nolib db Gs Rs b c1) as [[[tb cb] c2]|] eqn:E2; [| discriminate].
+      destruct (cprim nolib (PBin o) [ta; tb] c2) as [[[rt cp] c3]|] eqn:Ep; [| discriminate].
+      injection Hc' as <- <- <-.
+      destruct (IHa db Gs Rs cc ta ca c1 Ha HsG HsR E1) as [Sta [G1 W1]].
+      destruct (IHb db Gs Rs c1 tb cb c2 Hb HsG HsR E2) as [Stb [G2 W2]].
+      (* the result's type and the state, from any arguments' values *)
+      assert (Hrt : scal rt = true /\ c3 = c2).
+      { destruct ta; try discriminate; destruct tb; try discriminate; destruct o; try discriminate;
+          cbn in Ep; try discriminate; injection Ep as <- _ <-; auto. }
+      destruct Hrt as [Srt ->].
+      split; [exact Srt |]. split; [eapply grows_trans; [exact G1 | exact G2] |].
+      intros M run G rho s st cF Hg Hm HG HR BG BR.
+      assert (Hg2 : grows c2 (mk_cst cF [] [])) by exact Hg.
+      assert (Hg1 : grows c1 (mk_cst cF [] [])) by (eapply grows_trans; [exact G2 | exact Hg2]).
+      assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply grows_length, G1).
+      apply wp_app.
+      eapply wp_mono; [| apply (W1 M run G rho s st cF Hg1 Hm HG HR BG BR)].
+      intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [va [wsa [Eva [-> Sva]]]]]]]].
+      apply wp_app.
+      eapply wp_mono; [| apply (W2 M run G rho s1 (rev wsa ++ st) cF Hg2 Hm1)];
+        [| eapply senv_frame; [exact F1 | exact BG | exact HG] | eapply senv_frame; [exact F1 | exact BR | exact HR]
+         | eapply sbound_mono; [| exact BG]; lia | eapply sbound_mono; [| exact BR]; lia].
+      intros s2 st2 [Eg2 [Em2 [Hm2 [F2 [vb [wsb [Evb [-> Svb]]]]]]]].
+      destruct (cprim_frag2 o ta tb c2 rt cp c2 M run s2 st wsa wsb va vb Ho Ep Sva Svb) as [_ [_ Wp]].
+      eapply wp_mono; [| exact Wp]. intros s3 st3 [-> [v [ws [Ev [-> Sv]]]]].
+      split; [congruence |]. split; [congruence |]. split; [exact Hm2 |].
+      split; [eapply frame_trans; [exact F1 | eapply frame_mono; [| exact F2]]; lia |].
+      exists v, ws. split; [rewrite geval_prim; cbn; rewrite Eva, Evb; exact Ev | auto].
   - (* XBail *)
     cbn [cexp] in Hc. injection Hc as <- <- <-. split; [reflexivity |]. split; [apply grows_refl |].
     intros. apply wp_trap.
-Admitted.
+Qed.
