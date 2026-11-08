@@ -13,7 +13,7 @@
 
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
+From OC Require Import WasmCodec GirWasmTick Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof GirWasmFrag GirWasmMem
   GirWasmSim GirWasmLoop GirWasmLoopSim GirWasmArith.
 Import ListNotations.
 
@@ -123,7 +123,15 @@ Proof.
   rewrite le_bytes_length in R. cbn in R. specialize (R ltac:(lia)). injection R as R. exact R.
 Qed.
 
+Ltac msz := unfold mem_size in *; cbn [s_mem with_mem mem_pages] in *; lia.
+
 (** An array component: its (ptr, count, count) into header [j]. *)
+Lemma mem_with : forall s f p, mem_bytes (s_mem (with_mem s (mk_mem f p))) = f.
+Proof. reflexivity. Qed.
+
+Lemma pages_with : forall s f p, mem_pages (s_mem (with_mem s (mk_mem f p))) = p.
+Proof. reflexivity. Qed.
+
 Lemma tab_out_arr_wp : forall M run kr kf j te off rest s st P pz zf,
   lv s kr (V32 pz) -> lv s kf (V32 zf) -> 0 <= pz < 2 ^ 32 ->
   (Z.to_N pz + off + 8 <= mem_size (s_mem s))%N -> (tab_hdr j + 12 <= mem_size (s_mem s))%N -> Z.of_N (tab_hdr j) < 2 ^ 32 ->
@@ -136,29 +144,23 @@ Lemma tab_out_arr_wp : forall M run kr kf j te off rest s st P pz zf,
   forall code, tab_out kr kf j (YA te) off = Some code -> wp M run (code ++ rest) s st P.
 Proof.
   intros M run kr kf j te off rest s st P pz zf Kr Kf Rp B1 B2 Hh D HP code Ec.
-  cbn in Ec. injection Ec as <-. cbn [app].
-  set (h := tab_hdr j) in *. set (m := mem_bytes (s_mem s)) in *.
-  set (p := ld m (Z.to_N pz + off) 4). set (c := ld m (Z.to_N pz + (off + 4)) 4).
-  assert (Ec : ld m (Z.to_N pz + off + 4) 4 = c) by (unfold c; f_equal; lia).
-  apply (wp_copy4 M run kr pz off h 0 _ s st P Kr Rp ltac:(lia) ltac:(lia) Hh).
-  set (m1 := write_bytes m (h + 0) (le_bytes 4 p)).
-  apply (wp_copy4 M run kr pz (off + 4) h 4 _ _ st P); [exact Kr | exact Rp | cbn; lia | cbn; lia | exact Hh |].
-  cbn [s_mem mem_bytes with_mem mem_pages].
-  assert (C1 : ld m1 (Z.to_N pz + (off + 4)) 4 = c) by (unfold m1; rewrite ld_write4_out by lia; reflexivity).
-  rewrite C1.
-  set (m2 := write_bytes m1 (h + 4) (le_bytes 4 c)).
-  apply (wp_copy4 M run kr pz (off + 4) h 8 _ _ st P); [exact Kr | exact Rp | cbn; lia | cbn; lia | exact Hh |].
-  cbn [s_mem mem_bytes with_mem mem_pages].
-  assert (C2 : ld m2 (Z.to_N pz + (off + 4)) 4 = c) by (unfold m2; rewrite ld_write4_out by lia; exact C1).
-  rewrite C2.
-  set (m3 := write_bytes m2 (h + 8) (le_bytes 4 c)).
+  cbv beta iota zeta delta [tab_out] in Ec. injection Ec as <-. cbn [app].
+  apply (wp_copy4 M run kr pz off (tab_hdr j) 0 _ s st P Kr Rp ltac:(lia) ltac:(lia) Hh).
+  apply (wp_copy4 M run kr pz (off + 4) (tab_hdr j) 4 _ _ st P); [exact Kr | exact Rp | msz | msz | exact Hh |].
+  rewrite ?mem_with, ?pages_with.
+  rewrite (ld_write4_out _ _ _ (Z.to_N pz + (off + 4))) by lia.
+  apply (wp_copy4 M run kr pz (off + 4) (tab_hdr j) 8 _ _ st P); [exact Kr | exact Rp | msz | msz | exact Hh |].
+  rewrite ?mem_with, ?pages_with.
+  rewrite (ld_write4_out _ _ _ (Z.to_N pz + (off + 4))) by lia.
+  rewrite (ld_write4_out _ _ _ (Z.to_N pz + (off + 4))) by lia.
   apply wp_cons. cbn [step exec_basic mkval].
   apply (wp_flag' M run kf zf _ rest _ st P); [exact Kf |].
-  intros z. apply HP.
-  - intros x Hx. unfold m3, m2, m1. rewrite !write4_out by lia. reflexivity.
-  - unfold m3, m2, m1. rewrite !ld_write4_out by lia. rewrite N.add_0_r. apply ld_write4, ld4_range.
-  - unfold m3, m2. rewrite ld_write4_out by lia. rewrite Ec. apply ld_write4, ld4_range.
-  - unfold m3. rewrite Ec. apply ld_write4, ld4_range.
+  intros z. rewrite ?mem_with, ?pages_with. apply HP.
+  - intros x Hx. rewrite !write4_out by lia. reflexivity.
+  - rewrite !(ld_write4_out _ _ _ (tab_hdr j)) by lia. rewrite N.add_0_r. apply ld_write4, ld4_range.
+  - rewrite (ld_write4_out _ _ _ (tab_hdr j + 4)) by lia.
+    replace (Z.to_N pz + (off + 4))%N with (Z.to_N pz + off + 4)%N by lia. apply ld_write4, ld4_range.
+  - replace (Z.to_N pz + (off + 4))%N with (Z.to_N pz + off + 4)%N by lia. apply ld_write4, ld4_range.
 Qed.
 
 (** The carried table itself: its header's address checked (else a trap). *)
@@ -171,7 +173,7 @@ Lemma tab_out_ref_wp : forall M run kr kf j te off rest s st P pz zf g1,
   forall code, tab_out kr kf j (YRef te) off = Some code -> wp M run (code ++ rest) s st P.
 Proof.
   intros M run kr kf j te off rest s st P pz zf g1 Kr Kf Rp B1 B2 Hh G1 HP code Ec.
-  cbn in Ec. injection Ec as <-. cbn [app].
+  cbv beta iota zeta delta [tab_out] in Ec. injection Ec as <-. cbn [app].
   apply wp_lget with (w := V32 pz); [exact Kr |].
   apply wp_load32; [exact Rp | exact B1 |].
   apply wp_cons. cbn [step exec_basic mkval]. rewrite (wrap_small I32 (Z.of_N (tab_hdr j))) by (rewrite modulus32; lia).
@@ -203,10 +205,8 @@ Lemma tabs_out_wp : forall M run kr kf ts offs j rest s st P pz zf g1 code,
   wp M run (code ++ rest) s st P.
 Proof.
   intros M run kr kf. induction ts as [|t ts IH]; intros offs j rest s st P pz zf g1 code Ec Kr Kf Dk Rp Bm Bh G1 Hs HP.
-  - cbn in Ec. injection Ec as <-. cbn [app]. apply HP; try reflexivity.
-    + exists zf. symmetry. apply lset_nth_same. exact Kf.
-    + intros; reflexivity.
-    + cbn. exact I.
+  - cbn in Ec. injection Ec as <-. cbn [app]. apply HP; try reflexivity; try exact I; try (intros; reflexivity).
+    exists zf. symmetry. apply lset_nth_same. exact Kf.
   - destruct offs as [|off offs]; [cbn in Ec; discriminate |].
     cbn [tabs_out] in Ec.
     destruct (tab_out kr kf j t off) as [a|] eqn:Ea; [| discriminate].
@@ -220,7 +220,7 @@ Proof.
               (Z.to_N pz + off' + slot_size t' <= tab_hdr (S j) \/ tab_hdr (S j + length ts) <= Z.to_N pz + off')%N).
     { intros i t' off' E1 E2. destruct (Hs (S i) t' off' E1 E2) as [B D]. split; [exact B |].
       replace (S j + length ts)%nat with (j + S (length ts))%nat by lia. rewrite tab_hdr_S. lia. }
-    destruct t as [| | | | | | | | te | | | te]; cbn in Ea; try discriminate.
+    destruct t as [| | | | | ts0 | a0 b0 | t0 | te | t1 | te | tys0]; cbn in Ea; try discriminate.
     + (* an array *)
       cbn [slot_size] in S0, D0.
       apply (tab_out_arr_wp M run kr kf j te off _ s st P pz zf Kr Kf Rp ltac:(lia) ltac:(lia) ltac:(unfold tab_hdr, tab_base in *; lia)
@@ -234,7 +234,7 @@ Proof.
       * eapply lv_setl_same. exact Kf'.
       * exact Dk.
       * exact Rp.
-      * cbn. replace (S j + length ts)%nat with (j + S (length ts))%nat by lia. exact Bm.
+      * replace (S j + length ts)%nat with (j + S (length ts))%nat by lia. unfold s1. rewrite setl_mem. exact Bm.
       * replace (S j + length ts)%nat with (j + S (length ts))%nat by lia. exact Bh.
       * unfold s1. rewrite setl_globals. exact G1.
       * intros i t' off' E1 E2. destruct (Hs' i t' off' E1 E2) as [B D]. split; [unfold s1; rewrite setl_mem; exact B | exact D].
@@ -247,11 +247,11 @@ Proof.
           rewrite Mem1. apply Agr. lia. }
         { cbn [tabs_eff]. split.
           - rewrite Mem1 in Te.
-            assert (Ae : forall a, (a + 4 <= tab_hdr (S j))%N -> ld (mem_bytes (s_mem s')) a 4 = ld m' a 4).
-            { intros a Ha. apply ld_ext. intros y Hy. apply Ag. left. lia. }
+            assert (Ae : forall q, (q + 4 <= tab_hdr (S j))%N -> ld (mem_bytes (s_mem s')) q 4 = ld m' q 4).
+            { intros q Ha. apply ld_ext. intros y Hy. apply Ag. left. lia. }
             rewrite !Ae by (rewrite tab_hdr_S; lia). split; [exact L0 |]. split; [exact L4 | exact L8].
           - rewrite Mem1 in Te. apply (tabs_eff_base _ m' _ _ _ _ _ Te).
-            + intros i t' off' y E1 E2 Hy. apply Agr. destruct (Hs (S i) t' off' E1 E2) as [_ D]. rewrite tab_hdr_S in Hj. lia.
+            + intros i t' off' y E1 E2 Hy. apply Agr. destruct (Hs (S i) t' off' E1 E2) as [_ D]. lia.
             + intros x Hx. apply Agr. rewrite tab_hdr_S in Hx. lia. }
     + (* the carried table *)
       cbn [slot_size] in S0, D0.
