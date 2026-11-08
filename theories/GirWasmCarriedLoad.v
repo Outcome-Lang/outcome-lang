@@ -16,7 +16,7 @@ From Stdlib Require Import Ascii String ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import WasmCodec GirWasmTick Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc GirWasmProof
   GirWasmFrag GirWasmMem GirWasmSim GirWasmLoop GirWasmLoopSim GirWasmArith GirWasmCons GirWasmTickOut GirWasmFoot
-  GirWasmCarried GirWasmCarriedFoot GirWasmCarriedHdr GirWasmCarriedImg GirProof.
+  GirWasmCarried GirWasmCarriedFoot GirWasmCarriedHdr GirWasmCarriedImg GirWasmCarriedLayout GirProof.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -140,33 +140,41 @@ Lemma tab_hdr_inj : forall i j, tab_hdr i = tab_hdr j -> i = j.
 Proof. intros i j H. unfold tab_hdr, tab_base in H. lia. Qed.
 
 (** An array result written into its header: the table, below the top. *)
+Lemma ctabF_arr : forall a db m3 mf hp3 j tys slot v,
+  forallb flat_col tys = true -> (tab_hdr j + 12 <= db)%N -> (db <= hp3)%N -> (a < db)%N -> (hp3 < 2 ^ 32)%N ->
+  rY a db m3 hp3 (YA (tab_ty tys)) slot v -> agree_out a db hp3 m3 mf ->
+  ld mf (tab_hdr j) 4 = ld m3 slot 4 -> ld mf (tab_hdr j + 4) 4 = ld m3 (slot + 4) 4 ->
+  ld mf (tab_hdr j + 8) 4 = ld m3 (slot + 4) 4 ->
+  ctabF a db mf hp3 j tys (rows_of v).
+Proof.
+  intros a db m3 mf hp3 j tys slot v Fl Lh Ld Lab H32 H Ag E0 E4 E8.
+  assert (Rt : row_ty_ok (tab_ty tys)) by exact (tab_ty_row tys Fl).
+  destruct v as [| | | | | | | | l | | n l]; cbn [rY] in H; try contradiction;
+    destruct H as [[Hi [[Ec Ec32] [Hin He]]] _]; cbn [rows_of]; unfold ctabF; cbn [fsY];
+    (split; [unfold tab_hdr, tab_base in *; lia |]); rewrite N2Z.id; cbn [hdr];
+    (split; [reflexivity |]); (split; [unfold inb; lia |]);
+    rewrite E8, E4; unfold ldN; rewrite E0; fold (ldN m3 slot); rewrite Ec;
+    (split; [lia |]); (split; [rewrite ZN_nat; exact Hin |]);
+    (split; [split; [reflexivity | rewrite <- Ec; exact Ec32] |]); (split; [exact Hin |]);
+    (eapply elems_impl; [| exact He]); intros q x Hx;
+    exact (rY_agree_row a db hp3 m3 mf _ q x Rt Ag Hx).
+Qed.
+
 Lemma ctab_arr : forall a db m3 mf hp3 j tys slot v,
   forallb flat_col tys = true -> (tab_hdr j + 12 <= db)%N -> (db <= hp3)%N -> (a < db)%N -> (hp3 < 2 ^ 32)%N ->
   rY a db m3 hp3 (YA (tab_ty tys)) slot v -> agree_out a db hp3 m3 mf ->
   ld mf (tab_hdr j) 4 = ld m3 slot 4 -> ld mf (tab_hdr j + 4) 4 = ld m3 (slot + 4) 4 ->
   ld mf (tab_hdr j + 8) 4 = ld m3 (slot + 4) 4 ->
   ctab mf hp3 j tys (rows_of v).
-Proof.
-  intros a db m3 mf hp3 j tys slot v Fl Lh Ld Lab H32 H Ag E0 E4 E8.
-  assert (Rt : row_ty_ok (tab_ty tys)) by exact (tab_ty_row tys Fl).
-  destruct v as [| | | | | | | | l | | n l]; cbn [rY] in H; try contradiction;
-    destruct H as [[Hi [[Ec Ec32] [Hin He]]] _]; cbn [rows_of]; unfold ctab; cbn [rflat];
-    (split; [unfold tab_hdr, tab_base in *; lia |]); rewrite N2Z.id; cbn [hdr];
-    (split; [reflexivity |]); (split; [unfold inb; lia |]);
-    rewrite E8, E4; unfold ldN; rewrite E0; fold (ldN m3 slot); rewrite Ec;
-    (split; [lia |]); (split; [rewrite ZN_nat; exact Hin |]);
-    (split; [split; [reflexivity | rewrite <- Ec; exact Ec32] |]); (split; [exact Hin |]);
-    (eapply elems_impl; [| exact He]); intros q x Hx; apply (rY_rmem _ a db);
-    exact (rY_agree_row a db hp3 m3 mf _ q x Rt Ag Hx).
-Qed.
+Proof. intros. eapply ctabF_ctab. eapply ctabF_arr; eauto. Qed.
 
 (** The carried table result: its own header, unchanged; its rows below
     the top. *)
-Lemma ctab_ref : forall a db m3 mf hp3 j tys slot v,
+Lemma ctabF_ref : forall a db m3 mf hp3 j tys slot v,
   forallb flat_col tys = true -> (a < db)%N -> (hp3 < 2 ^ 32)%N ->
   rY a db m3 hp3 (YRef (tab_ty tys)) slot v -> agree_out a db hp3 m3 mf ->
   ld m3 slot 4 = Z.of_N (tab_hdr j) -> (forall x, (tab_hdr j <= x < tab_hdr j + 16)%N -> mf x = m3 x) ->
-  ctab mf hp3 j tys (rows_of v) /\ exists l, v = GRef j l.
+  ctabF a db mf hp3 j tys (rows_of v) /\ exists l, v = GRef j l.
 Proof.
   intros a db m3 mf hp3 j tys slot v Fl Lab H32 H Ag Es Uh.
   assert (Rt : row_ty_ok (tab_ty tys)) by exact (tab_ty_row tys Fl).
@@ -178,18 +186,29 @@ Proof.
   assert (E4 : ld mf (tab_hdr j + 4) 4 = ld m3 (tab_hdr j + 4) 4) by (apply ld_ext; intros y Hy; apply Uh; lia).
   assert (E8 : ld mf (tab_hdr j + 8) 4 = ld m3 (tab_hdr j + 8) 4) by (apply ld_ext; intros y Hy; apply Uh; lia).
   split; [| eexists; reflexivity].
-  unfold ctab. cbn [rflat rows_of]. split; [unfold inb, tab_hdr, tab_base in *; lia |]. rewrite N2Z.id. cbn [hdr].
+  unfold ctabF. cbn [fsY rows_of]. split; [unfold inb, tab_hdr, tab_base in *; lia |]. rewrite N2Z.id. cbn [hdr].
   unfold ldN. rewrite E0, E4, E8.
   split; [reflexivity |]. split; [exact Hi12 |]. split; [exact Lc |]. split; [exact Hcap |].
   split; [split; [exact Ec | exact Ec32] |]. split; [exact Hin |].
-  eapply elems_impl; [| exact He]. intros q x Hx. apply (rY_rmem _ a db).
+  eapply elems_impl; [| exact He]. intros q x Hx.
   exact (rY_agree_row a db hp3 m3 mf _ q x Rt Ag Hx).
+Qed.
+
+Lemma ctab_ref : forall a db m3 mf hp3 j tys slot v,
+  forallb flat_col tys = true -> (a < db)%N -> (hp3 < 2 ^ 32)%N ->
+  rY a db m3 hp3 (YRef (tab_ty tys)) slot v -> agree_out a db hp3 m3 mf ->
+  ld m3 slot 4 = Z.of_N (tab_hdr j) -> (forall x, (tab_hdr j <= x < tab_hdr j + 16)%N -> mf x = m3 x) ->
+  ctab mf hp3 j tys (rows_of v) /\ exists l, v = GRef j l.
+Proof.
+  intros a db m3 mf hp3 j tys slot v Fl Lab H32 H Ag Es Uh.
+  destruct (ctabF_ref a db m3 mf hp3 j tys slot v Fl Lab H32 H Ag Es Uh) as [F R].
+  split; [eapply ctabF_ctab; exact F | exact R].
 Qed.
 
 (** [load]: from the state facts' image at [b] (above the headers), a
     normal return builds the tables GIR's load program computes, and keeps
     them ([cinv], global 1 at the arena's top). *)
-Theorem load_sound : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+Theorem load_sound_foot : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
   forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
   forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
   forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
@@ -201,7 +220,9 @@ Theorem load_sound : forall L (P : ge -> bool), (forall e db, P e = true -> sime
   (heap_base (length sts) <= N.of_nat b)%N ->
   invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
   exists tabs, run_prog pld (map raw_rel facts) = Some (GT tabs) /\ st = [V32 0] /\ length tabs = length sts /\
-    cinv M sts (map rows_of tabs) (s_globals s) (s_mem s).
+    cinv M sts (map rows_of tabs) (s_globals s) (s_mem s) /\
+    exists top, nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+      cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top.
 Proof.
   intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
   assert (HPs : forall e db, P e = true -> sime L db e) by (intros e db H; exact (proj1 (HP e db H))).
@@ -249,7 +270,9 @@ Proof.
   set (hs := map (fun pc => (Z.of_nat (fst pc), Z.of_nat (snd pc))) hsc).
   set (G0 := map raw_rel facts).
   set (Post := fun (s' : state) (st' : list val) => exists tabs, run_prog pld G0 = Some (GT tabs) /\ st' = [V32 0] /\
-                 length tabs = length sts /\ cinv M sts (map rows_of tabs) (s_globals s') (s_mem s')).
+                 length tabs = length sts /\ cinv M sts (map rows_of tabs) (s_globals s') (s_mem s') /\
+                 exists top, nth_error (s_globals s') 1 = Some (V32 (Z.of_N top)) /\
+                   cfoot sts (map rows_of tabs) (mem_bytes (s_mem s')) top).
   set (s0 := mk_state (V32 (Z.of_nat b) :: map default_val aL) g m).
   assert (T0 : map typeof (s_locals s0) = c_locals cE) by (rewrite EaL; unfold s0; cbn [s_locals map typeof]; rewrite typeof_defaults; reflexivity).
   destruct F as [|F].
@@ -369,17 +392,8 @@ Proof.
         assert (Agf : agree_out tab_base db hp3 m3 mf).
         { intros x Hx Ho. unfold mf, m3. rewrite Ag6, Mem5; [reflexivity |].
           destruct Ho as [Ho | Ho]; [left; unfold tab_hdr; lia | right; lia]. }
-        exists hp3, hp3, g''. split; [reflexivity |].
-        split; [exists (V32 (Z.of_N hp3) :: g''); split; [reflexivity |];
-                unfold with_globals; cbn [s_mem]; unfold mem_size in *; rewrite Pg6, Mem5;
-                split; [exact Hle3 |]; split; [exact H83 |]; split; [exact H323 | exact Hpg3] |].
-        split; [change (db <= hp3 <= hp3)%N; lia |]. split.
-        { rewrite Ed_M. constructor; [| constructor]. cbn [d_offset d_bytes].
-          assert (Dm3 : data_ok db (c_data c3') m3 hp3) by (eapply data_ok_mono; [| exact Dd]; eapply mono_trans; [exact Mo1 | exact Mo3]).
-          destruct Dm3 as [Dl Dr]. split; [exact Dl |]. rewrite <- Dr at 2. apply read_bytes_ext. intros y Hy.
-          apply Agf; lia. }
-        split; [rewrite length_map; exact Ltabs |].
-        intros j tys l Ej El. rewrite nth_error_map in El.
+        assert (Hfoot : cfoot sts (map rows_of tabs) mf hp3).
+        { intros j tys l Ej El. rewrite nth_error_map in El.
         destruct (nth_error tabs j) as [vj|] eqn:Evj; [| discriminate]. injection El as <-.
         assert (Hjn : (j < length ts)%nat) by (rewrite Lts; apply nth_error_Some; congruence).
         destruct (nth_error ts j) as [t|] eqn:Etj; [| apply nth_error_None in Etj; lia].
@@ -393,10 +407,23 @@ Proof.
         * destruct Tj as [T0' [T4' T8']].
           assert (Hhdr : (tab_hdr j + 12 <= db)%N).
           { assert (Hjl : (j < nt)%nat) by lia. unfold db, heap_base, tab_hdr in *. lia. }
-          exact (ctab_arr tab_base db m3 mf hp3 j tys (Z.to_N pz + off) vj Flj Hhdr
+          exact (ctabF_arr tab_base db m3 mf hp3 j tys (Z.to_N pz + off) vj Flj Hhdr
             ltac:(lia) Hdb8 H323 Hvi Agf T0' T4' T8').
         * destruct Tj as [Es Uh].
-          exact (proj1 (ctab_ref tab_base db m3 mf hp3 j tys (Z.to_N pz + off) vj Flj Hdb8 H323 Hvi Agf Es Uh)). }
+          exact (proj1 (ctabF_ref tab_base db m3 mf hp3 j tys (Z.to_N pz + off) vj Flj Hdb8 H323 Hvi Agf Es Uh)). }
+        split.
+        { exists hp3, hp3, g''. split; [reflexivity |].
+          split; [exists (V32 (Z.of_N hp3) :: g''); split; [reflexivity |];
+                  unfold with_globals; cbn [s_mem]; unfold mem_size in *; rewrite Pg6, Mem5;
+                  split; [exact Hle3 |]; split; [exact H83 |]; split; [exact H323 | exact Hpg3] |].
+          split; [change (db <= hp3 <= hp3)%N; lia |]. split.
+          { rewrite Ed_M. constructor; [| constructor]. cbn [d_offset d_bytes].
+            assert (Dm3 : data_ok db (c_data c3') m3 hp3) by (eapply data_ok_mono; [| exact Dd]; eapply mono_trans; [exact Mo1 | exact Mo3]).
+            destruct Dm3 as [Dl Dr]. split; [exact Dl |]. rewrite <- Dr at 2. apply read_bytes_ext. intros y Hy.
+            apply Agf; lia. }
+          split; [rewrite length_map; exact Ltabs |]. intros j tys l Ej El.
+          eapply ctabF_ctab. exact (Hfoot j tys l Ej El). }
+        exists hp3. split; [reflexivity | exact Hfoot]. }
   (* the call *)
   unfold invoke in Hi. cbn [step] in Hi. rewrite Eent in Hi.
   rewrite Ef in Hi. cbn [fn_params fn_results fn_body length Nat.leb firstn rev app args_ok typeof vt_eqb andb skipn] in Hi.
@@ -413,6 +440,31 @@ Proof.
   cbn [length Nat.eqb] in Hi. injection Hi as <- <-. exists tabs. cbn [s_mem s_globals app]. auto.
 Qed.
 
+Theorem load_sound : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+  forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
+  forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
+  forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
+  compile_carried L pst pld pdm ins sts outs = Some M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts facts b = Some img -> wc_agrees (getm m) b img -> (N.of_nat (b + length img) <= hp)%N ->
+  (heap_base (length sts) <= N.of_nat b)%N ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
+  exists tabs, run_prog pld (map raw_rel facts) = Some (GT tabs) /\ st = [V32 0] /\ length tabs = length sts /\
+    cinv M sts (map rows_of tabs) (s_globals s) (s_mem s).
+Proof.
+  intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  destruct (load_sound_foot L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+    Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi) as (tabs & Er & Est & Lt & Hcv & Hfoot).
+  exists tabs. auto.
+Qed.
+
+Print Assumptions ctabF_arr.
+Print Assumptions ctabF_ref.
+Print Assumptions ctab_arr.
+Print Assumptions ctab_ref.
+Print Assumptions load_sound_foot.
 Print Assumptions load_sound.
 Print Assumptions tab_type_ok_spec.
 Print Assumptions load_types_nth.

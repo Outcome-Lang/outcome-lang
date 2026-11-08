@@ -2112,11 +2112,38 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     not cover pointer patches. `_output` needs an output footprint for
     that pointer slot too; shared row views need value-preserving framing
     (starting with `_string`), not an assumed byte-agreement proof.
-  - Still open: load establishing the stronger ownership/layout
-    invariant, keep_str/move_tab/keep_tab and complete step epilogue,
+  - Third checkpoint: `GirWasmCarriedLoad.load_sound_foot` strengthens
+    load with `exists top, nth_error globals 1 = Some (V32 (Z.of_N top))
+    /\ cfoot sts (map rows_of tabs) memory top`. `ctabF_arr`/`ctabF_ref`
+    retain the row footprint through header installation. The original
+    `load_sound`, `ctab_arr`, and `ctab_ref` statements are unchanged
+    wrappers. Thus load now establishes the header part of the layout
+    invariant; it still does not establish disjoint reserved capacities.
+    All of these print closed; existing load/genh clients still build.
+  - `GirWasmCarriedMove.move_tab_wp` gives exact `move_tab_state` for all
+    branches, including the i64 capacity-size check. It assumes the usual
+    u32 addresses/row size and count <= capacity; source/destination
+    out-of-bounds copies may trap. `move_tab_cursor` reserves capacity
+    bytes, not just count bytes. `move_tab_state_mem` connects the state
+    effect to `moved_bytes`; `_out`, `_rows`, `_header` prove its write
+    frame, row bytes, pointer/count/capacity/zero-low-water results when
+    destination and header are disjoint. Globals/pages stay unchanged.
+    All print closed. Value-level preservation of every carried table
+    across these writes still needs the shared layout/ownership invariant.
+  - `GirWasmCarriedFinish.keep_finish_wp` proves cstep's final global-1
+    conditional exactly. `cinv_keep_top` assembles cinv from table and
+    data representations below the chosen top; `cinv_keep_all` specializes
+    to the whole-arena fallback. All print closed. In the actual compiler,
+    `keep_tab` names the string-scanning loop, NOT the fallback.
+  - Still open: load establishing disjoint capacities/payload ownership,
+    keep_tab's loop and the combined value-preserving step epilogue,
     `step_sound`, and Wasm-to-`gst_tick` composition. No claim that a
-    generic step theorem is now proved. Next work is the epilogue's
-    loop/move frames and a precise named insertion obligation.
+    generic step theorem is now proved. The next epilogue step is an
+    induction over rows from low-water to count, then over string offsets,
+    using `keep_str_wp`, `_cursor_bound`, and `str_patch_string`. Preserve
+    table/header/data/output values after each pointer patch; a bare
+    header+gap byte frame is insufficient. Counts, reset, buffer moves,
+    and the final top assignment now have checked operational lemmas.
   - Pitfalls: include a new file in `_CoqProject` before target builds;
     an old `.vo` otherwise lets make report "nothing to be done" without
     checking the new source. Use explicit conjunction construction for
