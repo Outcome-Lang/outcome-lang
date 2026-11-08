@@ -368,6 +368,80 @@ the suite programs. `YRaw tys` is a fact's boxed arguments (`GL (map GRaw
 vs)`), laid out as the native row they encode to, so `PRowEnc` and `PRowDec`
 are no-ops at run time.
 
+### Proof handoff (where the proof stands, how to continue)
+- Proved and closed:
+  - `GirWasmAlloc`: `alloc_spec`, `alloc_fuel`, `straight_fuel`,
+    `seq_straight_fuel`.
+  - `GirWasmProof`: the bytes lemmas, `rmem_mono`/`rflat_mono` (the
+    representation survives any memory that keeps the bytes below its bound,
+    and larger bounds), `join_rmem`, `join_comm`, `join_flat`, and `wp` with
+    `wp_app`/`wp_cons`/`wp_mono`/`wp_trap`/`wp_get_vars`.
+  - `GirWasmFrag`: `frag_ok`, `cdefs_ok`, `compile_value_frag_sound`.
+- Technique that worked:
+  - Read code through `wp M run code s st Post`: a match on
+    `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
+    out of fuel, False on branch or return. Compose it with `wp_app` and
+    `wp_mono`.
+  - Each construct's lemma takes the compiler's result
+    (`cexp ... = Some (t, code, c')`) and returns a static part (type facts,
+    `grows c c'` on the locals) plus `forall M run G rho s st cF`, the
+    invariants, and `wp ... (post ...)`.
+  - The invariants:
+    - `map typeof (s_locals s) = cF`, the final local types, with
+      `grows c' (mk_cst cF [] [])`;
+    - `senv`, locals holding the GIR environment;
+    - `sbound`, the environment below the compiler's local counter;
+    - `frame n`, locals below `n` unchanged.
+  - Fresh locals are handled by `bind_ok` (pop into local `k`) and
+    `var_gen` (push).
+  - To unfold `cexp` in a hypothesis: `cbn [cexp] in Hc`, then `destruct`
+    each sub-call with `eqn:`, then `unfold fresh in Hc; cbn [fst snd] in Hc`.
+    Use `cbn -[cprim]` so the primitive stays folded. Where `cbn` cannot
+    expose the nested `cexps` fix, prove an equation lemma first, as
+    `cexp_prim2` does.
+  - Primitive code: `destruct` the argument types, `cbn in Hc`, `injection`;
+    then step with `apply wp_cons; cbn` and finish with `all:` tactic blocks
+    (see `cprim_frag2`).
+- Next, in order:
+  1. Termination for the fragment: show frag code is `straight`
+     (`forallb straight code = true`, by the same induction), then use
+     `seq_straight_fuel` with `F = 1` in `invoke`.
+  2. Allocation: replace `sval` (scalars, no memory) by
+     `rflat (mem_bytes (s_mem s)) hp`, and add to `post`:
+     - `arena (s_globals s') (s_mem s') hp'` with `hp <= hp'`;
+     - `same_below hp`;
+     - the environment kept by `rflat_mono` (`mono`).
+
+     `alloc_into` has two paths: the inline fast path, where global 0 is
+     bumped and memory is unchanged, and the slow path, through
+     `alloc_spec`. `alloc_spec` is stated on `step M (exec F M) (ICall 0)`,
+     so in `wp` take `run := exec F' M`.
+
+     Stores need `ld_write`, `ld_write_out`, `read_write_same` (`GirWasmProof`).
+     Then `mk_record`, `mk_sum`, `mk_cell`, `cconst`.
+  3. Loops: a `wp_loop` lemma for `IBlock None [ILoop None body]` with
+     `run = exec F M`, by induction on `F`. The body runs on an empty stack.
+     It returns `OBranch 0` to keep looping (invariant) and `OBranch 1` to
+     exit (postcondition). Then `map_code`, the `XFoldR` forms (YL via the
+     pointer stack, YV), `XRange`, `XWhile`.
+  4. `concat_code`, the inline `PGet`/`PLen`, `int_op`/`range_check`
+     (`wrap_signed64` helps), and `PArith`.
+  5. Calls: `lib_call` under `inst_ok` (`call_spec` already has the form
+     `wp` needs).
+  6. `compile_tick`, with the boundary relation of `WasmCodec.encode_rels`.
+     Then `compile_carried`.
+- Pitfalls:
+  - Python edits: a `/\` at the end of a line in a non-raw Python string
+    becomes a line continuation, so write such text with the Write tool or
+    use raw strings.
+  - Bash heredocs that contain `'` patterns sometimes fail in this harness.
+  - `seq` is `WasmSub.seq` (use `List.seq`). Importing String makes
+    `length` mean `String.length`.
+  - With Z scope open, a numeral passed to a `nat`-typed `let`-lambda needs
+    `%nat`.
+  - Pattern variables named `tt` or `Gt` clash with constructors.
+  - The `do '` notation is `Local` to each file.
+
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
 bools and strings 4-aligned, unit takes no space, and records are padded to 8.
@@ -479,7 +553,7 @@ Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
       new row is appended in place.
     - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
     - OCaml genh, whole path: 0.5 µs and 221–279 µs.
-  - Caveat for the suite harness: its `OL_INCR=genh` loop reuses the first
+  - Known harness issue (owned by the runtime piece): its `OL_INCR=genh` loop reuses the first
     tick's tables (immutable OCaml arrays). The module's tables are the
     state, so for reach and report, whose state relations have no next rule,
     the second step sees the emptied state and their timed responses differ.
