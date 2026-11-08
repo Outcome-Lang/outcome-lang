@@ -117,8 +117,8 @@ Section PCmp.
     intros kts vt L x y st HL Hk Hv Hx Hy.
     destruct x as [| | | | lx | | | | | |]; cbn [rmem] in Hx; try contradiction.
     destruct y as [| | | | ly | | | | | |]; cbn [rmem] in Hy; try contradiction.
-    destruct lx as [|x1 [|x2 [|]]]; cbn [flds] in Hx; try contradiction.
-    destruct ly as [|y1 [|y2 [|]]]; cbn [flds] in Hy; try contradiction.
+    destruct lx as [|x1 [|x2 [|]]]; cbn [flds] in Hx; try (exfalso; tauto).
+    destruct ly as [|y1 [|y2 [|]]]; cbn [flds] in Hy; try (exfalso; tauto).
     destruct Hx as [Hx1 [Hx2 _]]. destruct Hy as [Hy1 [Hy2 _]].
     destruct x1 as [| | | | k1 | | | | | |]; cbn [rmem] in Hx1; try contradiction.
     destruct y1 as [| | | | k2 | | | | | |]; cbn [rmem] in Hy1; try contradiction.
@@ -184,7 +184,7 @@ Section Pairs.
     pose proof (msize_YT_fend [YT kts; vt]) as Fe. cbn [fend fold_left] in Fe.
     pose proof (up_ge (galign vt) (up (galign (YT kts)) 0 + msize (YT kts)) (galign_pos vt)) as U.
     destruct v as [| | | | l | | | | | |]; cbn [rmem] in Hr |- *; try contradiction.
-    destruct l as [|x1 [|x2 [|]]]; cbn [flds] in Hr |- *; try contradiction.
+    destruct l as [|x1 [|x2 [|]]]; cbn [flds] in Hr |- *; try (exfalso; tauto).
     destruct Hr as [H1 [H2 _]]. split; [| split; [| exact I]].
     - change (up (galign (YT kts)) 0) with 0%N in H1 |- *. rewrite N.add_0_r in H1 |- *.
       change (up (galign (YT kts)) 0) with 0%N in Fe, U.
@@ -197,7 +197,7 @@ Section Pairs.
   Lemma pairs_good : forall m lim a v, rmem m lim (YT [YT kts; vt]) a v -> good_pair v.
   Proof.
     intros m lim a v H. destruct v as [| | | | l | | | | | |]; cbn [rmem] in H; try contradiction.
-    destruct l as [|x1 [|x2 [|]]]; cbn [flds] in H; try contradiction. destruct H as [H1 [H2 _]].
+    destruct l as [|x1 [|x2 [|]]]; cbn [flds] in H; try (exfalso; tauto). destruct H as [H1 [H2 _]].
     destruct x1 as [| | | | k | | | | | |]; cbn [rmem] in H1; try contradiction.
     destruct (flds_decs _ _ _ _ _ _ Hk H1) as [u Du]. destruct (rmem_dec _ _ _ _ _ Hv H2) as [w Dw].
     exists k, x2, u, w. auto.

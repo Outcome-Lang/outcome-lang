@@ -238,14 +238,18 @@ Proof.
     unfold f_streq in Hk. enter_call Hk. rewrite seq_app.
     destruct (Nat.eq_dec (String.length a) (String.length b)) as [Lab | Lab].
     2: { assert (Nl : (Z.of_nat (String.length a) =? Z.of_nat (String.length b)) = false) by (apply Z.eqb_neq; lia).
-         unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval].
+         unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
          rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.leb firstn List.app call_out s_locals s_globals s_mem].
          replace (value_eqb (VStr a) (VStr b)) with false; [reflexivity |].
          symmetry. apply Bool.not_true_iff_false. intros Q. apply value_eqb_eq in Q. injection Q as ->. lia. }
     assert (Nl : (Z.of_nat (String.length a) =? Z.of_nat (String.length b)) = true) by (apply Z.eqb_eq; lia).
-    unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval].
-    rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.eqb List.app].
-    change (wrap I32 0) with 0. cbn [Z.eqb seq].
+    assert (P : seq (step M (exec (S F) M)) streq_pre
+                  (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] =
+                ONormal (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) []).
+    { unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
+      rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.eqb List.app].
+      change (wrap I32 0) with 0. reflexivity. }
+    rewrite P. cbv beta iota.
     change (seq ?e [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32] ?s ?t)
       with (seq e ([ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3] ++ [ICall 1; IEqz I32]) s t).
     rewrite seq_app.
