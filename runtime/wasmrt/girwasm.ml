@@ -645,11 +645,11 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
        end
        else None));
   (* OL_WASM_PROF=2: the host boundary of each step, phase by phase:
-     reset, the inputs (size, hp and memory, write in place), the step call, decoding the
+     the base (global 1), the inputs (size, hp and memory, write in place), the step call, decoding the
      row results, the reclaim check; mean ns per step at exit *)
   let prof2 = Sys.getenv_opt "OL_WASM_PROF" = Some "2" in
   let ph = Array.make 5 0. and ph_n = ref 0 in
-  let ph_names = [| "reset"; "inputs (size, hp, write)"; "step call"; "decode results"; "reclaim check" |] in
+  let ph_names = [| "base (ctop)"; "inputs (size, hp, write)"; "step call"; "decode results"; "reclaim check" |] in
   let tm k f = if prof2 then (let t0 = Unix.gettimeofday () in let r = f () in ph.(k) <- ph.(k) +. (Unix.gettimeofday () -. t0); r) else f () in
   if prof2 then at_exit (fun () ->
     let n = float (max 1 !ph_n) in
@@ -661,8 +661,11 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
     Obj.repr
       (if not (current tabs) then None
        else
-         match tm 0 (fun () -> if prof2 then incr ph_n; Wasmrt.call reset [||]) with
-         | Some base when List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
+         (* the arena's bottom: global 1 read, not reset called (write_in
+            sets global 0 past the gap and the inputs, which is what reset
+            then alloc did) *)
+         match tm 0 (fun () -> if prof2 then incr ph_n; Wasmrt.global_get i ctop) with
+         | base when base >= 0 && List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts -> (
            (* OL_WASM_GAP bytes, else twice the carried region after the
               last load (a step that replaces every table moves about that
               much, with the capacity reserved), at least 64 KiB *)
