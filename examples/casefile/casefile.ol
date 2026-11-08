@@ -46,7 +46,7 @@ to net classify(id: int, file: str, text: str)
     form.value[key = "file"], form.value[key = "id"], form.value[key = "n"], form.value[key = "text"],
     header.name, header.value, request.method[path = "/classify"], request.method[path = "/mark"],
     request.method[path = "/ocr"], "POST", "x-ol-user"
-  reply json(category: str).
+  reply json(category: str from result.labels[0].name).
 
 // who is asking: the signed-in account, verified by the Worker
 view viewer(rid: int, user: str) {

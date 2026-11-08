@@ -86,7 +86,7 @@ type program = {
   ports_out : (string * string) list; (* output relation, its port *)
   ports_in : (string * string) list; (* input relation, its port *)
   exts : (string * C.ty list) list; (* what ports send: relation, columns after rid *)
-  jsons : (string * (string * (string * C.ty) list)) list;
+  jsons : (string * (string * (C.jpath * C.ty) list)) list;
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
@@ -3704,7 +3704,11 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
        | None -> ""
        | Some (fs, _) ->
            Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
-             (String.concat ", " (List.map (fun (f, t) -> f ^ ": " ^ show_sty t) fs)) s)
+             (String.concat ", "
+                (List.map
+                   (fun (f, t, p) -> f ^ ": " ^ show_sty t ^ (if p = [ JSKey f ] then "" else " from " ^ show_jpath p))
+                   fs))
+             s)
   in
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free },
    report)
@@ -5267,7 +5271,7 @@ let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
           let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
           add nd.nname ("rid" :: free);
           add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
-          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map fst fs)) nd.nreply
+          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun (f, _, _) -> f) fs)) nd.nreply
       | DRoute (_, segs, form, n, _) ->
           add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
       | _ -> ())
@@ -5466,8 +5470,9 @@ let compile ?(file = "") (src : string) : program =
             @ (match n.nreply with
             | None -> []
             | Some (fs, rp) ->
+                let names = List.map (fun (f, _, _) -> f) fs in
                 List.iter
-                  (fun (f, t) ->
+                  (fun (f, t, _) ->
                     if f = "rid" || List.mem_assoc f free then
                       error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
                     match t with
@@ -5475,9 +5480,9 @@ let compile ?(file = "") (src : string) : program =
                     | _ -> error rp "a reply's JSON fields are int, str or bool; %s is a %s" f (show_sty t))
                   fs;
                 List.iteri
-                  (fun i (f, _) -> if List.mem_assoc f (List.filteri (fun j _ -> j < i) fs) then error rp "the reply names %s twice" f)
-                  fs;
-                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ fs; rpos = rp }) ])
+                  (fun i f -> if List.mem f (List.filteri (fun j _ -> j < i) names) then error rp "the reply names %s twice" f)
+                  names;
+                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun (f, t, _) -> (f, t)) fs; rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -5688,7 +5693,13 @@ let compile ?(file = "") (src : string) : program =
     List.filter_map
       (fun n ->
         match n.nreply with
-        | Some (fs, _) -> Some (n.nname ^ "_reply", (n.nname ^ "_data", List.map (fun (f, t) -> (f, core_ty t)) fs))
+        | Some (fs, _) ->
+            Some
+              ( n.nname ^ "_reply",
+                ( n.nname ^ "_data",
+                  List.map
+                    (fun (_, t, p) -> (List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i) p, core_ty t))
+                    fs ) )
         | None -> None)
       net_decls
   in

@@ -4721,6 +4721,18 @@ val json_fields :
 
 val json_get : (string * ty) list -> string -> value list option
 
+type jstep =
+| JKey of string
+| JIdx of int
+
+type jpath = jstep list
+
+val jget : jpath -> json -> json option
+
+val json_paths : (jpath * ty) list -> json -> value list option
+
+val json_get_at : (jpath * ty) list -> string -> value list option
+
 val hexd : int -> char
 
 val esc_char0 : char -> char list
@@ -4791,16 +4803,16 @@ val message_facts :
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (string * ty) list)) list }
+                jsons : (string * (string * (jpath * ty) list)) list }
 
 val last2 : value list -> ((value list * value) * value) option
 
 val json_facts :
-  (string * (string * (string * ty) list)) list -> string ->
-  Big_int_Z.big_int -> value list -> db
+  (string * (string * (jpath * ty) list)) list -> string -> Big_int_Z.big_int
+  -> value list -> db
 
 val ext_facts :
-  (string * ty list) list -> (string * (string * (string * ty) list)) list ->
+  (string * ty list) list -> (string * (string * (jpath * ty) list)) list ->
   Big_int_Z.big_int -> string -> db
 
 val expand_event : schema -> event -> db

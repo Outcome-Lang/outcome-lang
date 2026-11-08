@@ -316,6 +316,56 @@ Fixpoint json_fields (fs : list (string * ty)) (kvs : list (string * json)) : op
 Definition json_get (fs : list (string * ty)) (s : string) : option (list value) :=
   match jparse s with Some (JObj kvs) => json_fields fs kvs | _ => None end.
 
+(** ** Reading fields by path
+
+    A declared field names where its value is in the body: a path of object
+    keys and array indices, [choices[0].message.content]. A plain field [f]
+    is the path [[JKey f]]. A key is followed only when the object has it
+    exactly once (as [named] asks of a flat field), an index only when the
+    array is that long. The value found must be of the declared scalar type
+    ([jval]); an object or array where a scalar is declared gives nothing,
+    as a wrong type does. *)
+Inductive jstep : Type :=
+| JKey (k : string)
+| JIdx (i : nat).
+
+Definition jpath := list jstep.
+
+Fixpoint jget (p : jpath) (j : json) : option json :=
+  match p with
+  | [] => Some j
+  | JKey k :: p' =>
+      match j with
+      | JObj kvs => match named k kvs with [(_, j')] => jget p' j' | _ => None end
+      | _ => None
+      end
+  | JIdx i :: p' =>
+      match j with
+      | JArr l => match nth_error l i with Some j' => jget p' j' | None => None end
+      | _ => None
+      end
+  end.
+
+Fixpoint json_paths (fs : list (jpath * ty)) (j : json) : option (list value) :=
+  match fs with
+  | [] => Some []
+  | (p, t) :: fs' =>
+      match jget p j with
+      | Some j' =>
+          match jval t j', json_paths fs' j with
+          | Some v, Some vs => Some (v :: vs)
+          | _, _ => None
+          end
+      | None => None
+      end
+  end.
+
+(** The body must still be an object; the paths start from it. *)
+Definition json_get_at (fs : list (jpath * ty)) (s : string) : option (list value) :=
+  match jparse s with Some (JObj kvs) => json_paths fs (JObj kvs) | _ => None end.
+
+Definition flat_field (ft : string * ty) : jpath * ty := ([JKey (fst ft)], snd ft).
+
 (** ** What the decoder gives *)
 
 Lemma jval_typed : forall t j v, jval t j = Some v -> check_value v t = true.
@@ -338,6 +388,55 @@ Theorem json_get_typed : forall fs s vs, json_get fs s = Some vs -> check_values
 Proof.
   unfold json_get. intros fs s vs H.
   destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. eapply json_fields_typed; eauto.
+Qed.
+
+Lemma json_paths_typed : forall fs j vs, json_paths fs j = Some vs -> check_values vs (map snd fs) = true.
+Proof.
+  induction fs as [| [p t] fs IH]; intros j vs H; simpl in H.
+  - injection H as <-. reflexivity.
+  - destruct (jget p j) as [j'|]; try discriminate.
+    destruct (jval t j') as [v|] eqn:Ev; try discriminate.
+    destruct (json_paths fs j) as [vs'|] eqn:Ef; try discriminate.
+    injection H as <-. simpl. rewrite (jval_typed _ _ _ Ev), (IH _ _ Ef). reflexivity.
+Qed.
+
+Theorem json_get_at_typed : forall fs s vs, json_get_at fs s = Some vs -> check_values vs (map snd fs) = true.
+Proof.
+  unfold json_get_at. intros fs s vs H.
+  destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. eapply json_paths_typed; eauto.
+Qed.
+
+(** What each value is: the body parses to an object, and each field's value
+    is what its path finds in it, read at the declared type. *)
+Theorem json_get_at_spec : forall fs s vs, json_get_at fs s = Some vs ->
+  exists kvs, jparse s = Some (JObj kvs) /\
+    Forall2 (fun pt v => exists j, jget (fst pt) (JObj kvs) = Some j /\ jval (snd pt) j = Some v) fs vs.
+Proof.
+  unfold json_get_at. intros fs s vs H.
+  destruct (jparse s) as [[| | | | | kvs]|]; try discriminate. exists kvs. split; [reflexivity |].
+  revert vs H. induction fs as [| [p t] fs IH]; intros vs H; simpl in H.
+  - injection H as <-. constructor.
+  - destruct (jget p (JObj kvs)) as [j|] eqn:Eg; try discriminate.
+    destruct (jval t j) as [v|] eqn:Ev; try discriminate.
+    destruct (json_paths fs (JObj kvs)) as [vs'|] eqn:Ef; try discriminate.
+    injection H as <-. constructor; [| apply IH; reflexivity].
+    exists j. simpl. split; [exact Eg | exact Ev].
+Qed.
+
+(** Plain fields read by path are the flat decoder: so everything proved of
+    [json_get] (the canonical encoding decodes, [json_get_enc]) holds of
+    [json_get_at] on flat fields. *)
+Lemma json_paths_flat : forall fs kvs, json_paths (map flat_field fs) (JObj kvs) = json_fields fs kvs.
+Proof.
+  induction fs as [| [f t] fs IH]; intros kvs; simpl; [reflexivity |].
+  unfold flat_field at 1. simpl. destruct (named f kvs) as [| [k j] [|]]; try reflexivity.
+  rewrite IH. reflexivity.
+Qed.
+
+Theorem json_get_at_flat : forall fs s, json_get_at (map flat_field fs) s = json_get fs s.
+Proof.
+  unfold json_get_at, json_get. intros fs s.
+  destruct (jparse s) as [[| | | | | kvs]|]; try reflexivity. apply json_paths_flat.
 Qed.
 
 Theorem json_get_spec : forall fs s vs, json_get fs s = Some vs ->

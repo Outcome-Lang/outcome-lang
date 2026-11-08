@@ -2152,6 +2152,24 @@ the body parses to, and to decode the canonical encoding of any record.
 documents. A program no longer has to pull fields out of a body with `fold` over
 `chars`.
 
+A field can be read from deeper in the body: `FIELD: TYPE from PATH`, the path a key,
+then `.key` or `[index]` steps (a key that is not a name goes in quotes: `["content-type"]`):
+
+```
+to net ask(id: int, prompt: str)
+  post "https://api.example.com/v1/chat/completions"
+  ...
+  reply json(text: str from choices[0].message.content, tokens: int from usage.total_tokens).
+```
+
+A key is followed only when the object has it exactly once, an index only when the
+array is that long, and the value found must be of the declared type: otherwise there is
+no `ask_data` fact, as for a flat field. A plain field `f` is the path `f`
+(`Json.json_get_at_flat`: read that way, it is the flat decoder). The body itself must
+still be an object. What a path finds is proved as for flat fields (`json_get_at_typed`,
+`json_get_at_spec`). Arrays as values (a list of findings) are not yet a column: name
+each element by its index.
+
 The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes everything
 except the fields from the contract alone:
 
@@ -2730,7 +2748,7 @@ a slower start.
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
-| JSON reply decoder (`json_get`, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields, decodes every canonical encoding); `json_agrees.ml` compares it with Python's `json` on 20k random documents |
+| JSON reply decoder (`json_get`, and `json_get_at` for fields read by path, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields or what their paths find, decodes every canonical encoding; plain paths are the flat decoder); `json_agrees.ml` compares both with Python's `json` on 20k random documents each, the second set nested |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |

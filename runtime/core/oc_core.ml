@@ -17494,6 +17494,64 @@ let json_get fs s =
                | _ -> None)
   | None -> None
 
+type jstep =
+| JKey of string
+| JIdx of int
+
+type jpath = jstep list
+
+(** val jget : jpath -> json -> json option **)
+
+let rec jget p j =
+  match p with
+  | [] -> Some j
+  | j0 :: p' ->
+    (match j0 with
+     | JKey k0 ->
+       (match j with
+        | JObj kvs ->
+          (match named k0 kvs with
+           | [] -> None
+           | p0 :: l0 ->
+             let (_, j') = p0 in
+             (match l0 with
+              | [] -> jget p' j'
+              | _ :: _ -> None))
+        | _ -> None)
+     | JIdx i ->
+       (match j with
+        | JArr l0 ->
+          (match nth_error l0 i with
+           | Some j' -> jget p' j'
+           | None -> None)
+        | _ -> None))
+
+(** val json_paths : (jpath * ty) list -> json -> value list option **)
+
+let rec json_paths fs j =
+  match fs with
+  | [] -> Some []
+  | p0 :: fs' ->
+    let (p, t0) = p0 in
+    (match jget p j with
+     | Some j' ->
+       (match jval t0 j' with
+        | Some v ->
+          (match json_paths fs' j with
+           | Some vs -> Some (v :: vs)
+           | None -> None)
+        | None -> None)
+     | None -> None)
+
+(** val json_get_at : (jpath * ty) list -> string -> value list option **)
+
+let json_get_at fs s =
+  match jparse s with
+  | Some j -> (match j with
+               | JObj kvs -> json_paths fs (JObj kvs)
+               | _ -> None)
+  | None -> None
+
 (** val hexd : int -> char **)
 
 let hexd d =
@@ -18105,7 +18163,7 @@ let message_facts s rid c text =
 
 type schema = { msgs : (string * ty list) list;
                 exts : (string * ty list) list; contract : props;
-                jsons : (string * (string * (string * ty) list)) list }
+                jsons : (string * (string * (jpath * ty) list)) list }
 
 (** val last2 : value list -> ((value list * value) * value) option **)
 
@@ -18129,7 +18187,7 @@ let rec last2 = function
          | None -> None)))
 
 (** val json_facts :
-    (string * (string * (string * ty) list)) list -> string ->
+    (string * (string * (jpath * ty) list)) list -> string ->
     Big_int_Z.big_int -> value list -> db **)
 
 let json_facts j name rid vs =
@@ -18168,7 +18226,7 @@ let json_facts j name rid vs =
                         (Big_int_Z.mult_int_big_int 2
                         Big_int_Z.unit_big_int)))))))))))
              then []
-             else (match json_get fs body0 with
+             else (match json_get_at fs body0 with
                    | Some ws0 -> (data, ((VInt rid) :: (app pre0 ws0))) :: []
                    | None -> [])
            | _ -> [])
@@ -18177,7 +18235,7 @@ let json_facts j name rid vs =
   | None -> []
 
 (** val ext_facts :
-    (string * ty list) list -> (string * (string * (string * ty) list)) list
+    (string * ty list) list -> (string * (string * (jpath * ty) list)) list
     -> Big_int_Z.big_int -> string -> db **)
 
 let ext_facts x j rid text =

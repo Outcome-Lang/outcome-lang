@@ -274,7 +274,7 @@ Extraction "runtime/core/oc_core.ml"
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
-  json_get jparse json_enc
+  json_get json_get_at jget json_paths jparse json_enc
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows

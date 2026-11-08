@@ -383,12 +383,16 @@ type server = {
   sprops : C.props; (* and these *)
   snets : net list;
   sreport : string list;
-  sjsons : (string * (string * (string * C.ty) list)) list; (* replies with JSON data: reply, data relation, fields *)
+  sjsons : (string * (string * (C.jpath * C.ty) list)) list; (* replies with JSON data: reply, data relation, fields by path *)
   scaps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   sports_out : (string * string) list; (* output relation, its port *)
   sports_in : (string * string) list; (* input relation, its port *)
 }
 
+let jpath_sx (p : C.jpath) = L (List.map (function C.JKey k -> L [ A "k"; S k ] | C.JIdx i -> L [ A "i"; A (string_of_int i) ]) p)
+let sx_jpath = function
+  | L l -> List.map (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | _ -> bad "a path step") l
+  | _ -> bad "a path"
 let props_sx (ps : C.props) = L (List.map prop_sx ps)
 let sx_props = function L l -> List.map sx_prop l | _ -> bad "properties"
 
@@ -431,7 +435,7 @@ let encode_server (a : server) : string =
          keys_sx a.sstate_keys; props_sx a.sprops;
          L (List.map net_sx a.snets);
          L (List.map (fun s -> S s) a.sreport);
-         L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (f, t) -> L [ S f; ty_sx t ]) fs) ]) a.sjsons);
+         L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (p, t) -> L [ jpath_sx p; ty_sx t ]) fs) ]) a.sjsons);
          L (List.map (fun (r, n) -> L [ name r; int_sx n ]) a.scaps);
          L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_out);
          L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in) ])
@@ -461,7 +465,7 @@ let decode_server (src : string) : server =
         sjsons =
           List.map
             (function
-              | L [ r; d; L fs ] -> (sx_name r, (sx_name d, List.map (function L [ S f; t ] -> (f, sx_ty t) | _ -> bad "a field") fs))
+              | L [ r; d; L fs ] -> (sx_name r, (sx_name d, List.map (function L [ p; t ] -> (sx_jpath p, sx_ty t) | _ -> bad "a field") fs))
               | _ -> bad "a JSON reply")
             jsons;
         scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;

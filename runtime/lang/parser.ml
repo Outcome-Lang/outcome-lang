@@ -1018,12 +1018,42 @@ let rec parse_decl s =
             advance s;
             advance s;
             expect_sym s "(";
+            (* a path into the body: KEY, then .key or [index] or ["key"];
+               the first key may be a string too ("content-type") *)
+            let path s =
+              let first =
+                match peek s with
+                | IDENT k -> advance s; k
+                | STRING k -> advance s; k
+                | t -> error (pos s) "expected a path into the reply's body (key.key[0]...) but found %s" (show_token t)
+              in
+              let rec more acc =
+                match (peek s, peek2 s) with
+                | FIELD c, _ -> advance s; more (JSKey c :: acc)
+                | SYM ".", IDENT c -> advance s; advance s; more (JSKey c :: acc)
+                | SYM "[", INT n ->
+                    advance s;
+                    advance s;
+                    expect_sym s "]";
+                    if Z.sign n < 0 then error (pos s) "an index into a reply's array is 0 or more";
+                    more (JSIdx (Z.to_int n) :: acc)
+                | SYM "[", STRING k ->
+                    advance s;
+                    advance s;
+                    expect_sym s "]";
+                    more (JSKey k :: acc)
+                | _ -> List.rev acc
+              in
+              more [ JSKey first ]
+            in
             let fs =
               list_until s
                 (fun s ->
                   let f = ident s in
                   expect_sym s ":";
-                  (f, parse_type s))
+                  let t = parse_type s in
+                  let p = if peek s = KW "from" then (advance s; path s) else [ JSKey f ] in
+                  (f, t, p))
                 ")"
             in
             expect_sym s ")";

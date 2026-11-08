@@ -180,16 +180,17 @@ Definition message_facts (S : list (string * list ty)) (rid c : Z) (text : strin
     message must meet to be let in ([contract]: properties of those
     relations, about their own columns), and the replies to outbound
     requests whose bodies are JSON of a declared shape ([jsons]: the reply's
-    relation, the relation of its data, and the data's fields). *)
+    relation, the relation of its data, and the data's fields, each the path
+    in the body it is read from and its type, [Json.jpath]). *)
 Record schema := {
   msgs : list (string * list ty);
   exts : list (string * list ty);
   contract : props;
-  jsons : list (string * (string * list (string * ty)))
+  jsons : list (string * (string * list (jpath * ty)))
 }.
 
 (** A reply [name(rid, fields..., status, body)] whose status is 2xx and
-    whose body is a JSON object with the declared fields ([Json.json_get])
+    whose body is a JSON object with the declared fields ([Json.json_get_at])
     also gives [data(rid, fields..., values...)]: one fact, of a relation
     that is neither the reply's nor the platform's. *)
 Fixpoint last2 (vs : list value) : option (list value * value * value) :=
@@ -199,17 +200,17 @@ Fixpoint last2 (vs : list value) : option (list value * value * value) :=
   | [] => None
   end.
 
-Definition json_facts (J : list (string * (string * list (string * ty)))) (name : string) (rid : Z) (vs : list value) : db :=
+Definition json_facts (J : list (string * (string * list (jpath * ty)))) (name : string) (rid : Z) (vs : list value) : db :=
   match lookup J name, last2 vs with
   | Some (data, fs), Some (pre, VInt st, VStr body) =>
       if mem data platform_names || String.eqb data name || negb ((200 <=? st)%Z && (st <? 300)%Z) then []
-      else match json_get fs body with Some ws => [(data, VInt rid :: pre ++ ws)] | None => [] end
+      else match json_get_at fs body with Some ws => [(data, VInt rid :: pre ++ ws)] | None => [] end
   | _, _ => []
   end.
 
 (** A port's message, decoded like a client's, as [name(rid, fields...)];
     a reply with JSON data, also the data ([json_facts]). *)
-Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (string * ty)))) (rid : Z) (text : string) : db :=
+Definition ext_facts (X : list (string * list ty)) (J : list (string * (string * list (jpath * ty)))) (rid : Z) (text : string) : db :=
   match decode X text with
   | Some (name, vs) => if mem name platform_names then [] else (name, VInt rid :: vs) :: json_facts J name rid vs
   | None => []
@@ -343,7 +344,7 @@ Proof.
   destruct (mem data platform_names) eqn:Em; [contradiction |].
   destruct (String.eqb data name) eqn:Ee; [contradiction |].
   destruct (negb _); [contradiction |].
-  destruct (json_get fs s) as [ws|]; [| contradiction].
+  destruct (json_get_at fs s) as [ws|]; [| contradiction].
   destruct H as [<- | []]. simpl. split; [exact Em | split; [| reflexivity]].
   intros E. subst. rewrite String.eqb_refl in Ee. discriminate.
 Qed.
