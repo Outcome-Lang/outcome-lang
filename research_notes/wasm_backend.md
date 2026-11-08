@@ -1301,7 +1301,22 @@ are no-ops at run time.
     again, (b) the YL list bound via distinct cell addresses (sort's per-cell
     count check goes); announce new statements here before touching other
     agents' files, never touch the tick agent's files. Fifth holder's state:
-    (6)-(8) not started.
+    (6)-(8) not started. Sixth holder: reordered by the coordinator to (8a)
+    first; (8a) statement and foundation only (above). (6) is nearly done
+    on branch `wasm-simA-parith-wip` (commit on top of 3e7ccaa): GirWasm.v
+    `tconst`/`pfold` in `cexp`'s `XPrim` (constant integer arguments as
+    `CConst` leaves), `mod_code` generic over the leaf code and the product
+    code, `cmod_form`/`cmod_tmpl`/`mul_modc`/`mul128`/`barrett`; proofs
+    updated and building: GirWasmSim (`cexp_prim` now with `pfold`,
+    `pfold_sem`), GirWasmPrim/PrimAll (`prim_gen` over `pfold p es`),
+    GirWasmWrites, GirWasmArith (generic `mod_code_ok`, `cleaf_ok`); written,
+    not yet built: GirWasmBarrett.v (`mul128_ok`, `barrett_math`,
+    `mul_modc_ok`, `cmod_tmpl_tsim`, `tmpl_code_cmod`); left: the
+    `CConst`/`cmod_form` cases of `GirWasmIntOp.tmpl_code_tsim` (import
+    GirWasmBarrett), GirWasmTests (`t_mod_zero` now takes the checked path
+    when the divisor is a constant 0: test the variable-divisor path with
+    `XLet (I n) (XVar 0)` arguments), the whole-tree build, the Friendzi
+    measurement.
   - Pitfalls added by the fifth holder: weakening an induction hypothesis
     with `apply lemma in IH` or closing goals by `assumption`/`auto` when
     hypotheses mention `sime`/`chain_ok` can make Rocq unfold `cexp` and run
@@ -1340,6 +1355,51 @@ are no-ops at run time.
     (see "Footprint plan" below), item 3 (concat, `PLen`/`PGet`,
     `int_op`/`range_check`, `PArith`; library calls are `lib_call_psim`),
     item 5 (`compile_tick`, `compile_carried`).
+  - Footprint, item (8a) (agent A, sixth holder): statement chosen, foundation
+    proved, the per-construct companion NOT started. Announcement:
+    - `theories/GirWasmFoot.v` (closed): `agree_out a b lim m m'` (equal below
+      `lim` outside `[a, b)`), `fsafe a b m lim t ws v := forall m',
+      agree_out a b lim m m' -> rflat m' lim t ws v`; `fsafe_rflat`,
+      `fsafe_below` (laid out below `a`), `fsafe_mono` (any `mono` growth),
+      `fsafe_write` (any write inside `[a, b)` or at or above the bound keeps
+      it: what the carried step's writes need), `fsafe_sub`.
+    - Gap `[g1, b)`: plain `fsafe` suffices. Every environment entry of the
+      step is `fsafe g1 b` (inputs above local 0 >= b, carried rows/strings
+      below g1, headers and data below `heap_base`), so the companion "env
+      entries `fsafe a b` => result `fsafe a b`" gives the results.
+    - Header region `[tab_base, heap_base nt)`: plain `fsafe` is NOT enough:
+      a `YRef` entry reads its own header, so it is never `fsafe` there, and
+      nothing derived from a table (a `PGet` row, a `coerce`d view) could be
+      shown header-free. Needed: the typed form `fsY a b m lim t ws v`:
+      `YRef te`: `ws = [V32 h]`, `h = tab_hdr loc`, and the rows view
+      `(ld m h 4, ld m (h+4) 4)` is `fsafe a b` at `YA te` (the header words
+      themselves unconstrained); `YT ts`: componentwise on the slices; a type
+      with no `YRef` inside: `fsafe`; a `YRef` under `YSum`/`YL`/`YA`:
+      refused (the companion is stated for `okA` expressions whose types put
+      `YRef` only at the top or in a tuple; check `GirGen` produces nothing
+      else, else add the cases).
+    - Companion statement (proposed; sim, sime, mpost, minv, rflat unchanged
+      so the tick files keep building): `simF L db Gs Rs e c t code c' :=
+      forall M F G rho s st hp cE a b, ext c' cE -> minv ... hp s -> (b <= hp)
+      -> fenv a b (mem s) hp (s_locals s) Gs G /\ fenv ... Rs rho -> wp M
+      (exec F M) code s st (fun s' st' => forall hp' v ws, grown ... hp s hp'
+      s' -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v
+      -> fsY a b (mem s') hp' t ws v)` with `fenv` = `fsY` per entry; combined
+      with `sim` by `wp` conjunction (`wp` is a match on one deterministic
+      run). `sime_f e := sime e /\ forall Gs Rs .., cexp .. = Some .. -> simF ..`.
+      Note `grown` fixes `hp'` up to the arena, so the universally quantified
+      `hp'`/`ws` are the run's.
+    - Scope (why it is not done): every construct lemma needs its `simF`
+      case (GirWasmSim/Cons/Map/FoldL/LoopSim/Concat/Prim/Tab/Row/IntOp:
+      scalars trivial, since `rflat` at `YU`/`YB`/`YI` reads no memory;
+      blocks built in `[hp, hp')` need `rmem`-level lemmas per representation:
+      the block's own bytes are above `b`, its pointers' targets `fsafe` by
+      the operands), and every library primitive needs it from `call_spec`
+      (`inst_ok`'s `call_spec` must return `fsY` results for `fsY`
+      arguments: a change to WasmLib and every primitive's proof, the
+      validation piece). Proposed split: one agent per file group; the
+      carried-state agent can state load/step against `simF` as a
+      hypothesis (`forall e, okA e = true -> sime_f L db e`) now.
   - Footprint plan (not started): what `map_code` needs is that the
     body's value at round `j` reads no byte of slots `j+1 ..` (allocated
     before the loop, so below the round's top). A semantic form avoids a
@@ -1606,6 +1666,86 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   termination as above; the map paths of `XRange` and `XFoldR` over `YV`
   (`map_code`) after agent A's footprint work (`rfoot`) or the
   fold-to-cells plus list-to-array fallback.
+
+### Tick and carried theorems: status
+Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
+- `theories/GirWasmTick.v` and `theories/GirWasmTickOut.v` (closed under the
+  global context; split because the epilogue proof is long):
+  - The boundary in: `getm m` is the host's byte reader on a module memory
+    (the codec's `get`; the runtime's `byte_get` of its byte view).
+    `enc_rels_rflat`: if the memory holds `encode_rels ins facts b`'s image
+    at `b` (`wc_agrees (getm m) b img`) below `lim`, the header's word pairs
+    are relation `i`'s (ptr, count) and each relation is
+    `rflat m lim (YV (YRaw tys)) [V32 p; V32 c] (raw_rel rows)`: the boxed
+    facts `GL (map (fun vs => GL (map GRaw vs)) rows)` that
+    `GirGen.ir_exec_ref` passes. Pieces: `enc_field_rmem`, `enc_cols_flds`,
+    `enc_rows_elems`, `encode_facts_rflat`; the layouts agree on flat
+    columns (`up_nat`, `ty_end_cols`, `msize_raw`: `msize (YRaw ts) =
+    row_size ts`).
+  - The boundary out: `decode_outs`: a header at `h` whose slot `j` holds an
+    output's (ptr, count) with rows laid out by `rmem` (`out_at`) decodes
+    with `WasmCodec.decode_rels` to the rows the boxed values stand for,
+    exactly when the codec accepts them (`wc_oks`: a relation of rows
+    without bytes has at most one row; else the decoder refuses, `None`).
+    Pieces: `rmem_ty_dec`, `flds_dec`, `elems_dec`, `out_at_dec`.
+  - `cells_len`: a list's cells are fewer than `2^32` (the addresses before
+    the chain's end are distinct, nonzero and below `lim < 2^32`): the
+    epilogue's i64 count is exact.
+  - The prologue: `in_globals_static`, `in_globals_wp`.
+  - The epilogue: `count_loop_wp`, `copy_loop_wp` (each row's bytes copied:
+    `Sh mc m' src dst rs` with `mc` the memory at that round, which agrees
+    with the main's memory below its top), `outv_wp` (an output already an
+    array), `outl_wp` (`out_code`: count, size check, `alloc`, copy, header
+    slot), `outs_code_wp`. Their invariant `oinv` states each finished
+    output for every memory that keeps its bytes (below the main's top, its
+    header slot, its rows), so later writes elsewhere keep it (a semantic
+    footprint for the copied rows only; no change to `rmem`). The row size
+    is bounded by a row actually laid out (`flds_ty_end`), so the wraps of
+    `rs * count` are exact.
+  - `compile_tick_sound` (any fragment `P` with `forall e db, P e = true ->
+    sime L db e`): for `compile_tick L nt p ins outs = Some M`, an arena at
+    `hp` with the module's data below it, the inputs' image at `b` below
+    `hp`, a normal return `invoke F M (entry_index M) [V32 b] g m = ONormal
+    s st` gives `run_prog p (map raw_rel facts) = Some v`, `tick_rows v =
+    Some rows`, `st = [V32 h]` and `decode_rels (getm (s_mem s)) outs
+    (Z.to_nat h) = if wc_oks outs rows then Some rows else None`.
+- `theories/GirWasmTickGen.v` (closed): `compile_tick_ir_exec` (the decode is
+  `GirGen.ir_exec p facts`), `compile_tick_tick` (composed with
+  `GirProof.gen_run_spec`: for `gen fuel pr = Some gc`, a sorted state, the
+  inputs encoded as `split_rels (gc_rels gc) (add_facts inputs state)`, a
+  normal return decoding to `rows` gives `tick fuel pr state inputs = Some
+  (run_of gc rows)`), and `compile_tick_tick_okA` (the fragment `okA`, any
+  `lib_ok` library). Since agent A's 7216989 (merged here), `okA` admits
+  every construct and primitive (concatenation in its inline shape; a chain
+  of `>= 2^32` operands is refused by `cexp`), so this is the whole
+  language under `lib_ok`.
+- Pitfalls found here: `lia` with many `x <> y` facts on locals in context
+  splits on each (a `NoDup` of 8 locals unfolded made one `lia` run for
+  minutes): keep the `NoDup` folded and prove disequalities with `dk`
+  (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
+  (and `le_bytes_length`): qualify after importing both.
+- Carried state (`GirWasmCarried.v`): not started. Handoff:
+  - `dump` is within reach of the tick proof: its prologue is
+    `tab_globals` (each table's header address, `rflat (YRef te)`, i.e.
+    `hdr` at `tab_hdr j`), its epilogue `rows_epi` is the tick's
+    (`alloc_into` + `outs_code`, reuse `outs_code_wp`), and it writes only
+    above the arena top. The carried invariant to state: for each state
+    relation `j`, `hdr (rmem m g1 (YT (map ty_gty tys))) (msize ..) m g1
+    (tab_hdr j) (GRef j rows_j)` with `g1` global 1; `reset_carried` keeps
+    memory and global 1 and sets global 0 to global 1, so the invariant
+    survives it (`rmem_mono`).
+  - `load` and `step` write the tables' headers (`tab_out`, `move_tab`,
+    `counts_pro`'s fourth word) and the gap (`keep_str`, `move_tab`):
+    memory *below* the arena top. Every value the program computed is
+    `rflat` below the top, but `rmem` says nothing about which bytes below
+    the top it reads, so those writes cannot be shown to keep the results
+    (the same obstacle as the "Footprint plan" above). Needed: the
+    footprint companion (`fsafe a b`) for the header region `[tab_base,
+    heap_base nt)` and for the gap `[g1, b)`, carried by `mpost` (agent A's
+    representation work) or an equivalent hypothesis; then `load` is
+    `tab_out` on top of the tick proof and `step` adds the epilogue
+    (`counts_pro`, `move_tab`, `keep_tab`, the low-water word) under an
+    `inst_ok`-style hypothesis for `PInsRows` in place.
 
 ### Layout
 Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
