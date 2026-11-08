@@ -138,7 +138,7 @@ let assemble name wat =
   output_string oc wat;
   close_out oc;
   if Sys.command (Printf.sprintf "%s parse %s -o %s" wasm_tools (Filename.quote w) (Filename.quote b)) <> 0 then fail "parse %s" name;
-  if Sys.command (Printf.sprintf "%s validate --features mvp,bulk-memory,sign-extension %s" wasm_tools (Filename.quote b)) <> 0 then
+  if Sys.command (Printf.sprintf "%s validate --features mvp,mutable-global,bulk-memory,sign-extension %s" wasm_tools (Filename.quote b)) <> 0 then
     fail "wasm-tools validate %s" name;
   let ic = open_in_bin b in
   let s = really_input_string ic (in_channel_length ic) in
@@ -150,6 +150,12 @@ let ok = function Ok x -> x | Error e -> failwith e
 let trap_module =
   {|(module
   (memory (export "memory") 1)
+  (global (export "g") (mut i32) (i32.const 5))
+  (global (export "k") i32 (i32.const 7))
+  ;; x + g, trapping on x = 0 (the fast path's call1_i32)
+  (func (export "addg") (param i32) (result i32)
+    (if (i32.eqz (local.get 0)) (then unreachable))
+    (i32.add (local.get 0) (global.get 0)))
   (func (export "boom") (result i32) unreachable)
   (func (export "div") (param i64 i64) (result i64) (i64.div_s (local.get 0) (local.get 1)))
   (func (export "peek") (param i32) (result i32) (i32.load (local.get 0)))
@@ -236,6 +242,20 @@ let realizations_agree () =
          for k = 0 to vlen - 1 do
            if (k < base || k >= base + max sz 0) && v.{k} <> junk.[k] then fail "Wasmio.write_image wrote outside the image"
          done);
+    (* the one-pass writer: the image when it fits, -2 when it does not
+       (then nothing outside the view), -1 or -2 when the codec refuses *)
+    let vlen' = base + (if Random.int 3 = 0 then Random.int (max 1 (max sz 0 + 1)) else max sz 0 + Random.int 64) in
+    let v' = Bigarray.Array1.create Bigarray.char Bigarray.c_layout vlen' in
+    for k = 0 to vlen' - 1 do v'.{k} <- Char.chr (Random.int 256) done;
+    let r = Wasmio.write_view c v' base facts in
+    (match a with
+     | Some img when base + String.length img <= vlen' ->
+         if r <> String.length img then fail "Wasmio.write_view: %d, not the image's %d bytes" r (String.length img);
+         for k = 0 to String.length img - 1 do
+           if v'.{base + k} <> img.[k] then fail "Wasmio.write_view: byte %d differs" k
+         done
+     | Some _ -> if r <> -2 then fail "Wasmio.write_view: %d for an image past the view" r
+     | None -> if r <> -1 && r <> -2 then fail "Wasmio.write_view accepted what encode_rels_s refuses");
     (* a view that ends before the image does is refused *)
     (match a with
      | Some img when String.length img > 0 ->
@@ -253,7 +273,7 @@ let realizations_agree () =
       if (small_counts || d <> None) && decode_rels get schemas base <> d then fail "Wasmio.decode disagrees with decode_rels"
     end
   done;
-  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, Wasmio.decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
+  Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, write_view, decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
 
 let traps () =
   let m = ok (Wasmrt.compile (assemble "wasm_codec_traps" trap_module)) in
@@ -276,6 +296,36 @@ let traps () =
   if Wasmrt.read i 65530 10 <> None then fail "a read past memory succeeded";
   if Wasmrt.get_byte i 65536 <> -1 then fail "get_byte past memory";
   print_endline "wasmrt: traps are bails (unreachable, division by zero, out-of-bounds load), the instance works after them";
+  (* the carried step's fast path: call1_i32 (unsigned result, -1 for a
+     trap or a function of another type), the globals, mem_reserve, and the
+     view's lifetime (view_ok false once the memory grew) *)
+  let g = ok (Wasmrt.global i "g") in
+  (match Wasmrt.global i "k" with Ok _ -> fail "an immutable global was accepted" | Error _ -> ());
+  (match Wasmrt.global i "addg" with Ok _ -> fail "a function was accepted as a global" | Error _ -> ());
+  expect "global_get" (Wasmrt.global_get i g) 5;
+  let addg = f "addg" "i:i" in
+  expect "call1_i32" (Wasmrt.call1_i32 addg 10) 15;
+  if not (Wasmrt.global_set i g (-1)) then fail "global_set";
+  expect "global_get unsigned" (Wasmrt.global_get i g) 0xffffffff;
+  expect "call1_i32 unsigned" (Wasmrt.call1_i32 addg 3) 2;
+  expect "call1_i32 trap" (Wasmrt.call1_i32 addg 0) (-1);
+  expect "call1_i32 after trap" (Wasmrt.call1_i32 addg 1) 0;
+  expect "call1_i32 of another type" (Wasmrt.call1_i32 (f "add" "ii:i") 1) (-1);
+  ignore (Wasmrt.global_set i g 5);
+  expect "call1_i32 agrees with call" (Some (Wasmrt.call1_i32 addg 1234)) (Wasmrt.call addg [| 1234 |]);
+  let v0 = Wasmrt.view i in
+  if not (Wasmrt.view_ok i v0) then fail "a fresh view is not ok";
+  ignore (Wasmrt.call1_i32 addg 1);
+  if not (Wasmrt.view_ok i v0) then fail "a call that did not grow the memory invalidated the view";
+  let sz = Wasmrt.mem_size i in
+  if not (Wasmrt.mem_reserve i sz) then fail "mem_reserve within memory";
+  if Wasmrt.mem_size i <> sz then fail "mem_reserve grew a memory that was large enough";
+  if not (Wasmrt.mem_reserve i (sz + 1)) then fail "mem_reserve one byte past";
+  if Wasmrt.mem_size i <> sz + 65536 then fail "mem_reserve grew by %d bytes, not a page" (Wasmrt.mem_size i - sz);
+  if Wasmrt.view_ok i v0 then fail "a view taken before memory grew is still ok";
+  if not (Wasmrt.view_ok i (Wasmrt.view i)) then fail "a view after growth is not ok";
+  if Wasmrt.mem_reserve i (1 lsl 32) then fail "mem_reserve to 2^32";
+  print_endline "wasmrt: call1_i32, globals, mem_reserve; a memory view stops being ok once the memory grew";
   (* facts through the instance's memory *)
   let n = ref 0 in
   for _ = 1 to max 1 (rounds / 10) do
