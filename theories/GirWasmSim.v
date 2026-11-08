@@ -867,7 +867,170 @@ Proof.
       * exists hp. split; [reflexivity |]. split; [lia |]. split; [lia |]. split; [exact Hld | exact Hrm].
 Qed.
 
-(** ** The constructs proved so far *)
+(** ** The constructs proved so far
+
+    Each construct's case is a lemma over [sime] (the simulation of every
+    compilation of a sub-expression), so that [sim_ok] here and the
+    induction over every construct (with the loops, [GirWasmSimAll]) share
+    them. *)
+
+Definition sime (L : prim_lib) (db : N) (e : ge) : Prop :=
+  forall Gs Rs c t code c', cexp L db Gs Rs e c = Some (t, code, c') -> sim L db Gs Rs e c t code c'.
+
+Lemma var_simx : forall L db i, sime L db (XVar i).
+Proof.
+  intros L db i Gs Rs cc t code c' Hc.
+  cbn [cexp] in Hc. destruct (nth_error Rs i) as [[t0 k]|] eqn:E; [| discriminate]. injection Hc as <- <- <-.
+  split; [apply ext_refl |]. intros M F G rho s st hp cE He Hi.
+  destruct Hi as [_ [Ht [A [_ [_ [HR _]]]]]].
+  destruct (menv_nth _ _ _ _ _ _ _ HR E) as [v [Ev Hl]].
+  eapply var_sim; [exact Ht | exact A | exact Hl | exact Ev].
+Qed.
+
+Lemma glob_simx : forall L db i, sime L db (XGlob i).
+Proof.
+  intros L db i Gs Rs cc t code c' Hc.
+  cbn [cexp] in Hc. destruct (nth_error Gs i) as [[t0 k]|] eqn:E; [| discriminate]. injection Hc as <- <- <-.
+  split; [apply ext_refl |]. intros M F G rho s st hp cE He Hi.
+  destruct Hi as [_ [Ht [A [_ [HG _]]]]].
+  destruct (menv_nth _ _ _ _ _ _ _ HG E) as [v [Ev Hl]].
+  eapply var_sim; [exact Ht | exact A | exact Hl | exact Ev].
+Qed.
+
+Lemma let_sim : forall L db e1 e2, sime L db e1 -> sime L db e2 -> sime L db (XLet e1 e2).
+Proof.
+  intros L db e1 e2 IHe1 IHe2 Gs Rs cc t code c' Hc.
+  cbn [cexp] in Hc.
+  destruct (cexp L db Gs Rs e1 cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+  unfold fresh in Hc. cbn [fst snd] in Hc.
+  destruct (cexp L db Gs ((ta, length (c_locals c1)) :: Rs) e2
+             (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) as [[[tb cb] c3]|] eqn:E2;
+    [| discriminate].
+  injection Hc as <- <- <-.
+  destruct (IHe1 _ _ _ _ _ _ E1) as [X1 W1].
+  destruct (IHe2 _ _ _ _ _ _ E2) as [X2 W2].
+  assert (X12 : ext c1 (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) by apply ext_fresh.
+  split; [eapply ext_trans; [exact X1 | eapply ext_trans; [exact X12 | exact X2]] |].
+  intros M F G rho s st hp cE He Hi.
+  assert (He2 : ext (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)) cE)
+    by (eapply ext_trans; [exact X2 | exact He]).
+  assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
+  assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply ext_length, X1).
+  apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
+  intros s1 st1 [Ht1 [hp1 [Gr1 [va [wsa [Eva [-> Ra]]]]]]].
+  pose proof (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi L01 Ht1 Gr1) as Hi1.
+  destruct (fresh_at (s_locals s1) c1 (flat ta) cE Ht1 He2) as [Lk Tk].
+  apply wp_app.
+  apply (wp_bind M (exec F M) (nflat ta) (length (c_locals c1)) wsa s1 st);
+    [exact (rflat_length _ _ _ _ _ Ra) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Ra) |].
+  intros ls2 T2 O2 S2.
+  assert (F2 : frame (length (c_locals c1)) (s_locals s1) ls2) by (intros i Hi'; apply O2; lia).
+  assert (Hi2 : minv L db M cE Gs ((ta, length (c_locals c1)) :: Rs) G (va :: rho)
+                  (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)))) hp1 (with_locals s1 ls2)).
+  { replace (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))))
+      with (length (c_locals c1) + nflat ta)%nat by (cbn; rewrite length_app; reflexivity).
+    apply (minv_bind _ _ _ _ _ _ _ _ (length (c_locals c1))); [exact Hi1 | lia | exact T2 | exact F2 |].
+    unfold gloc. rewrite S2. exact Ra. }
+  eapply wp_mono; [| apply (W2 M F G (va :: rho) (with_locals s1 ls2) st hp1 cE He Hi2)].
+  intros s3 st3 [Ht3 [hp3 [Gr3 [vb [wsb [Evb [-> Rb]]]]]]].
+  split; [exact Ht3 |]. exists hp3.
+  split.
+  { eapply grown_trans; [exact L01 | exact Gr1 |].
+    eapply grown_trans; [| apply grown_locals; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi1) | exact F2] | exact Gr3].
+    cbn. rewrite length_app. lia. }
+  exists vb, wsb. split; [cbn [geval]; rewrite Eva; exact Evb | auto].
+Qed.
+
+Lemma if_sim : forall L db e1 e2 e3, sime L db e1 -> sime L db e2 -> sime L db e3 -> sime L db (XIf e1 e2 e3).
+Proof.
+  intros L db e1 e2 e3 IHe1 IHe2 IHe3 Gs Rs cc t code c' Hc.
+  cbn [cexp] in Hc.
+  destruct (cexp L db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+  destruct (cexp L db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
+  destruct (cexp L db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
+  destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
+  unfold fresh in Hc. cbn [fst snd] in Hc.
+  destruct (sub tc YB) eqn:Sc; [| discriminate]. injection Hc as <- <- <-.
+  destruct (IHe1 _ _ _ _ _ _ E1) as [X1 W1].
+  destruct (IHe2 _ _ _ _ _ _ E2) as [X2 W2].
+  destruct (IHe3 _ _ _ _ _ _ E3) as [X3 W3].
+  assert (X34 : ext c3 (mk_cst (c_locals c3 ++ flat t0) (c_data c3) (c_insts c3))) by apply ext_fresh.
+  split; [eapply ext_trans; [exact X1 | eapply ext_trans; [exact X2 | eapply ext_trans; [exact X3 | exact X34]]] |].
+  intros M F G rho s st hp cE He Hi.
+  assert (He3 : ext c3 cE) by (eapply ext_trans; [exact X34 | exact He]).
+  assert (He2 : ext c2 cE) by (eapply ext_trans; [exact X3 | exact He3]).
+  assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X2 | exact He2]).
+  assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply ext_length, X1).
+  assert (L12 : (length (c_locals c1) <= length (c_locals c2))%nat) by (apply ext_length, X2).
+  assert (L23 : (length (c_locals c2) <= length (c_locals c3))%nat) by (apply ext_length, X3).
+  apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
+  intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [-> Rc]]]]]]].
+  destruct tc; cbn in Sc; try discriminate; [exfalso; exact (rflat_bot _ _ _ _ Rc) |].
+  apply rflat_YB in Rc as [bc [-> ->]]. cbn [rev app].
+  (* after a branch of type [tx]: its value bound into the result's locals and pushed *)
+  assert (Hk : forall tx tz s2 st2 vx,
+             jc tx tz = Some t0 -> geval G rho (XIf e1 e2 e3) = Some vx ->
+             (map typeof (s_locals s2) = c_locals cE /\
+              exists hp', grown (length (c_locals c1)) hp1 s1 hp' s2 /\
+              exists v ws, Some vx = Some v /\ st2 = rev ws ++ [] /\ rflat (mem_bytes (s_mem s2)) hp' tx ws v) ->
+             wp M (exec F M) (coerce tx t0 (length (c_locals c3)) ++ set_vars (length (c_locals c3)) (nflat t0)) s2 st2
+               (fun s3 st3 => st3 = [] /\ wp M (exec F M) (get_vars (length (c_locals c3)) (nflat t0)) s3 st
+                  (mpost G rho (XIf e1 e2 e3) t0 (c_locals cE) (length (c_locals cc)) hp s st))).
+  { intros tx tz s2 st2 vx Jx Ev [Ht2 [hp2' [Gr2 [v [ws [Evx [-> Rx]]]]]]].
+    injection Evx as <-.
+    destruct (fresh_at (s_locals s2) c3 (flat t0) cE Ht2 He) as [Lk Tk].
+    eapply branch_ok; [exact Jx | exact Rx | exact (proj1 (proj2 (proj2 Gr2))) | exact Lk | exact Tk |].
+    intros ls3 ws3 T3 F3 R3.
+    split; [cbn [s_locals with_locals]; rewrite T3; exact Ht2 |]. exists hp2'. split.
+    - eapply grown_trans; [exact L01 | exact Gr1 |].
+      eapply grown_trans; [| exact Gr2 | apply grown_locals; [exact (proj1 (proj2 (proj2 Gr2))) | exact F3]]. lia.
+    - exists vx, ws3. auto. }
+  apply wp_if. rewrite wrap32_b01. destruct bc; cbn [Z.eqb Pos.eqb].
+  + (* then *)
+    apply wp_app. eapply wp_mono; [| apply (W2 M F G rho s1 [] hp1 cE He2
+                                             (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi L01 Ht1 Gr1))].
+    intros s2 st2 Hp2. destruct Hp2 as [Ht2 [hp2 [Gr2 [va [wsa [Eva [-> Ra]]]]]]].
+    apply (Hk ta tb s2 _ va J); [cbn [geval]; rewrite Evc; exact Eva |].
+    split; [exact Ht2 |]. exists hp2. split; [exact Gr2 |]. exists va, wsa. auto.
+  + (* else *)
+    apply wp_app. eapply wp_mono; [| apply (W3 M F G rho s1 [] hp1 cE He3
+                                             (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi (Nat.le_trans _ _ _ L01 L12) Ht1 Gr1))].
+    intros s2 st2 Hp2. destruct Hp2 as [Ht2 [hp2 [Gr2 [vb [wsb [Evb [-> Rb]]]]]]].
+    apply (Hk tb ta s2 _ vb); [rewrite jc_comm; exact J | cbn [geval]; rewrite Evc; exact Evb |].
+    split; [exact Ht2 |]. exists hp2. split; [exact (grown_mono _ _ _ _ _ _ L12 Gr2) |].
+    exists vb, wsb. auto.
+Qed.
+
+Lemma prim_simx : forall L, lib_ok alloc L -> forall db p es,
+  (p = PUn ONot \/ exists o, p = PBin o /\ fop o = true) -> Forall (sime L db) es -> sime L db (XPrim p es).
+Proof.
+  intros L Hlib db p es Hp IHes Gs Rs cc t code c' Hc.
+  rewrite cexp_prim in Hc by (destruct Hp as [-> | [o [-> Ho]]]; [discriminate | intros E; injection E as ->; discriminate]).
+  destruct (cexps L db Gs Rs es cc) as [[[ats codes] c1]|] eqn:E1; [| discriminate].
+  destruct (cprim L p ats c1) as [[[rt cp] c2]|] eqn:E2; [| discriminate].
+  injection Hc as <- <- <-.
+  assert (Hall : Forall (fun e => forall c t code c', cexp L db Gs Rs e c = Some (t, code, c') -> sim L db Gs Rs e c t code c') es)
+    by (eapply Forall_impl; [| exact IHes]; intros e He; apply He).
+  destruct (cexps_sim _ _ _ _ _ _ _ _ _ Hall E1) as [X1 W1].
+  assert (Ps : psim L p ats c1 rt cp c2)
+    by (destruct Hp as [-> | [o [-> Ho]]]; [apply not_psim, E2 | apply fop_psim; assumption]).
+  destruct Ps as [X2 W2].
+  split; [eapply ext_trans; eauto |].
+  intros M F G rho s st hp cE He Hi.
+  apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE (ext_trans _ _ _ X2 He) Hi)].
+  intros s1 st1 [Ht1 [hp1 [Gr1 [vs [wss [Evs [-> Rs1]]]]]]].
+  eapply wp_mono; [| apply (W2 M F s1 st hp1 cE wss vs Hlib He (minv_mod _ _ _ _ _ _ _ _ _ _ _ Hi) Ht1
+                               (proj1 (proj2 (proj2 Gr1))) Rs1)].
+  intros s2 st2 [Ht2 [hp2 [Gr2 [v [res [Ev [-> Rr]]]]]]].
+  split; [exact Ht2 |]. exists hp2. split; [eapply grown_trans; [apply ext_length, X1 | exact Gr1 | exact Gr2] |].
+  exists v, res. split; [rewrite geval_prim, Evs; exact Ev | auto].
+Qed.
+
+Lemma bail_simx : forall L db, sime L db XBail.
+Proof.
+  intros L db Gs Rs c t code c' Hc. cbn [cexp] in Hc. injection Hc as <- <- <-. split; [apply ext_refl |]. intros. apply wp_trap.
+Qed.
+
 
 Fixpoint ok (e : ge) : bool :=
   match e with
@@ -886,17 +1049,9 @@ Theorem sim_ok : forall L, lib_ok alloc L -> forall e db Gs Rs c t code c',
 Proof.
   intros L Hlib e. induction e using ge_ind'; intros db Gs Rs cc t code c' Hok Hc; cbn [ok] in Hok; try discriminate.
   - (* XVar *)
-    cbn [cexp] in Hc. destruct (nth_error Rs i) as [[t0 k]|] eqn:E; [| discriminate]. injection Hc as <- <- <-.
-    split; [apply ext_refl |]. intros M F G rho s st hp cE He Hi.
-    destruct Hi as [_ [Ht [A [_ [_ [HR _]]]]]].
-    destruct (menv_nth _ _ _ _ _ _ _ HR E) as [v [Ev Hl]].
-    eapply var_sim; [exact Ht | exact A | exact Hl | exact Ev].
+    exact (var_simx L db i Gs Rs cc t code c' Hc).
   - (* XGlob *)
-    cbn [cexp] in Hc. destruct (nth_error Gs i) as [[t0 k]|] eqn:E; [| discriminate]. injection Hc as <- <- <-.
-    split; [apply ext_refl |]. intros M F G rho s st hp cE He Hi.
-    destruct Hi as [_ [Ht [A [_ [HG _]]]]].
-    destruct (menv_nth _ _ _ _ _ _ _ HG E) as [v [Ev Hl]].
-    eapply var_sim; [exact Ht | exact A | exact Hl | exact Ev].
+    exact (glob_simx L db i Gs Rs cc t code c' Hc).
   - (* XConst *)
     destruct c; try discriminate; cbn [cexp cconst] in Hc.
     + injection Hc as <- <- <-. split; [apply ext_refl |]. intros M F G rho s st hp cE He Hi.
@@ -916,102 +1071,14 @@ Proof.
       exists hp. split; [apply grown_refl, (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi) |].
       exists (GI n), [V64 (wrap I64 n)]. split; [reflexivity |]. split; [reflexivity |]. split; [exact R | reflexivity].
   - (* XLet *)
-    apply andb_true_iff in Hok as [Ha Hb]. cbn [cexp] in Hc.
-    destruct (cexp L db Gs Rs e1 cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
-    unfold fresh in Hc. cbn [fst snd] in Hc.
-    destruct (cexp L db Gs ((ta, length (c_locals c1)) :: Rs) e2
-               (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) as [[[tb cb] c3]|] eqn:E2;
-      [| discriminate].
-    injection Hc as <- <- <-.
-    destruct (IHe1 db Gs Rs cc ta ca c1 Ha E1) as [X1 W1].
-    destruct (IHe2 db Gs _ _ tb cb c3 Hb E2) as [X2 W2].
-    assert (X12 : ext c1 (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) by apply ext_fresh.
-    split; [eapply ext_trans; [exact X1 | eapply ext_trans; [exact X12 | exact X2]] |].
-    intros M F G rho s st hp cE He Hi.
-    assert (He2 : ext (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)) cE)
-      by (eapply ext_trans; [exact X2 | exact He]).
-    assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
-    assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply ext_length, X1).
-    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
-    intros s1 st1 [Ht1 [hp1 [Gr1 [va [wsa [Eva [-> Ra]]]]]]].
-    pose proof (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi L01 Ht1 Gr1) as Hi1.
-    destruct (fresh_at (s_locals s1) c1 (flat ta) cE Ht1 He2) as [Lk Tk].
-    apply wp_app.
-    apply (wp_bind M (exec F M) (nflat ta) (length (c_locals c1)) wsa s1 st);
-      [exact (rflat_length _ _ _ _ _ Ra) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Ra) |].
-    intros ls2 T2 O2 S2.
-    assert (F2 : frame (length (c_locals c1)) (s_locals s1) ls2) by (intros i Hi'; apply O2; lia).
-    assert (Hi2 : minv L db M cE Gs ((ta, length (c_locals c1)) :: Rs) G (va :: rho)
-                    (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)))) hp1 (with_locals s1 ls2)).
-    { replace (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))))
-        with (length (c_locals c1) + nflat ta)%nat by (cbn; rewrite length_app; reflexivity).
-      apply (minv_bind _ _ _ _ _ _ _ _ (length (c_locals c1))); [exact Hi1 | lia | exact T2 | exact F2 |].
-      unfold gloc. rewrite S2. exact Ra. }
-    eapply wp_mono; [| apply (W2 M F G (va :: rho) (with_locals s1 ls2) st hp1 cE He Hi2)].
-    intros s3 st3 [Ht3 [hp3 [Gr3 [vb [wsb [Evb [-> Rb]]]]]]].
-    split; [exact Ht3 |]. exists hp3.
-    split.
-    { eapply grown_trans; [exact L01 | exact Gr1 |].
-      eapply grown_trans; [| apply grown_locals; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi1) | exact F2] | exact Gr3].
-      cbn. rewrite length_app. lia. }
-    exists vb, wsb. split; [cbn [geval]; rewrite Eva; exact Evb | auto].
+    apply andb_true_iff in Hok as [Ha Hb].
+    exact (let_sim L db e1 e2 (fun Gs Rs c t code c' => IHe1 db Gs Rs c t code c' Ha)
+             (fun Gs Rs c t code c' => IHe2 db Gs Rs c t code c' Hb) Gs Rs cc t code c' Hc).
   - (* XIf *)
     apply andb_true_iff in Hok as [Hok Hb]. apply andb_true_iff in Hok as [Hc0 Ha].
-    cbn [cexp] in Hc.
-    destruct (cexp L db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
-    destruct (cexp L db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
-    destruct (cexp L db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
-    destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
-    unfold fresh in Hc. cbn [fst snd] in Hc.
-    destruct (sub tc YB) eqn:Sc; [| discriminate]. injection Hc as <- <- <-.
-    destruct (IHe1 db Gs Rs cc tc cc0 c1 Hc0 E1) as [X1 W1].
-    destruct (IHe2 db Gs Rs c1 ta ca c2 Ha E2) as [X2 W2].
-    destruct (IHe3 db Gs Rs c2 tb cb c3 Hb E3) as [X3 W3].
-    assert (X34 : ext c3 (mk_cst (c_locals c3 ++ flat t0) (c_data c3) (c_insts c3))) by apply ext_fresh.
-    split; [eapply ext_trans; [exact X1 | eapply ext_trans; [exact X2 | eapply ext_trans; [exact X3 | exact X34]]] |].
-    intros M F G rho s st hp cE He Hi.
-    assert (He3 : ext c3 cE) by (eapply ext_trans; [exact X34 | exact He]).
-    assert (He2 : ext c2 cE) by (eapply ext_trans; [exact X3 | exact He3]).
-    assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X2 | exact He2]).
-    assert (L01 : (length (c_locals cc) <= length (c_locals c1))%nat) by (apply ext_length, X1).
-    assert (L12 : (length (c_locals c1) <= length (c_locals c2))%nat) by (apply ext_length, X2).
-    assert (L23 : (length (c_locals c2) <= length (c_locals c3))%nat) by (apply ext_length, X3).
-    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
-    intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [-> Rc]]]]]]].
-    destruct tc; cbn in Sc; try discriminate; [exfalso; exact (rflat_bot _ _ _ _ Rc) |].
-    apply rflat_YB in Rc as [bc [-> ->]]. cbn [rev app].
-    (* after a branch of type [tx]: its value bound into the result's locals and pushed *)
-    assert (Hk : forall tx tz s2 st2 vx,
-               jc tx tz = Some t0 -> geval G rho (XIf e1 e2 e3) = Some vx ->
-               (map typeof (s_locals s2) = c_locals cE /\
-                exists hp', grown (length (c_locals c1)) hp1 s1 hp' s2 /\
-                exists v ws, Some vx = Some v /\ st2 = rev ws ++ [] /\ rflat (mem_bytes (s_mem s2)) hp' tx ws v) ->
-               wp M (exec F M) (coerce tx t0 (length (c_locals c3)) ++ set_vars (length (c_locals c3)) (nflat t0)) s2 st2
-                 (fun s3 st3 => st3 = [] /\ wp M (exec F M) (get_vars (length (c_locals c3)) (nflat t0)) s3 st
-                    (mpost G rho (XIf e1 e2 e3) t0 (c_locals cE) (length (c_locals cc)) hp s st))).
-    { intros tx tz s2 st2 vx Jx Ev [Ht2 [hp2' [Gr2 [v [ws [Evx [-> Rx]]]]]]].
-      injection Evx as <-.
-      destruct (fresh_at (s_locals s2) c3 (flat t0) cE Ht2 He) as [Lk Tk].
-      eapply branch_ok; [exact Jx | exact Rx | exact (proj1 (proj2 (proj2 Gr2))) | exact Lk | exact Tk |].
-      intros ls3 ws3 T3 F3 R3.
-      split; [cbn [s_locals with_locals]; rewrite T3; exact Ht2 |]. exists hp2'. split.
-      - eapply grown_trans; [exact L01 | exact Gr1 |].
-        eapply grown_trans; [| exact Gr2 | apply grown_locals; [exact (proj1 (proj2 (proj2 Gr2))) | exact F3]]. lia.
-      - exists vx, ws3. auto. }
-    apply wp_if. rewrite wrap32_b01. destruct bc; cbn [Z.eqb Pos.eqb].
-    + (* then *)
-      apply wp_app. eapply wp_mono; [| apply (W2 M F G rho s1 [] hp1 cE He2
-                                               (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi L01 Ht1 Gr1))].
-      intros s2 st2 Hp2. destruct Hp2 as [Ht2 [hp2 [Gr2 [va [wsa [Eva [-> Ra]]]]]]].
-      apply (Hk ta tb s2 _ va J); [cbn [geval]; rewrite Evc; exact Eva |].
-      split; [exact Ht2 |]. exists hp2. split; [exact Gr2 |]. exists va, wsa. auto.
-    + (* else *)
-      apply wp_app. eapply wp_mono; [| apply (W3 M F G rho s1 [] hp1 cE He3
-                                               (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi (Nat.le_trans _ _ _ L01 L12) Ht1 Gr1))].
-      intros s2 st2 Hp2. destruct Hp2 as [Ht2 [hp2 [Gr2 [vb [wsb [Evb [-> Rb]]]]]]].
-      apply (Hk tb ta s2 _ vb); [rewrite jc_comm; exact J | cbn [geval]; rewrite Evc; exact Evb |].
-      split; [exact Ht2 |]. exists hp2. split; [exact (grown_mono _ _ _ _ _ _ L12 Gr2) |].
-      exists vb, wsb. auto.
+    exact (if_sim L db e1 e2 e3 (fun Gs Rs c t code c' => IHe1 db Gs Rs c t code c' Hc0)
+             (fun Gs Rs c t code c' => IHe2 db Gs Rs c t code c' Ha)
+             (fun Gs Rs c t code c' => IHe3 db Gs Rs c t code c' Hb) Gs Rs cc t code c' Hc).
   - (* XInl *)
     cbn [cexp] in Hc. destruct (cexp L db Gs Rs e cc) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
     destruct (mk_sum 0 ta c1) as [mk c2] eqn:Em. injection Hc as <- <- <-.
@@ -1047,40 +1114,23 @@ Proof.
       - destruct o; try discriminate. split; [left; reflexivity | exact Hok].
       - apply andb_true_iff in Hok as [Ho Hes]. split; [right; eauto | exact Hes]. }
     destruct Hpk as [Hp Hes].
-    rewrite cexp_prim in Hc by (destruct Hp as [-> | [o [-> Ho]]]; [discriminate | intros E; injection E as ->; discriminate]).
-    destruct (cexps L db Gs Rs es cc) as [[[ats codes] c1]|] eqn:E1; [| discriminate].
-    destruct (cprim L p ats c1) as [[[rt cp] c2]|] eqn:E2; [| discriminate].
-    injection Hc as <- <- <-.
-    assert (Hall : Forall (fun e => forall c t code c', cexp L db Gs Rs e c = Some (t, code, c') -> sim L db Gs Rs e c t code c') es).
-    { apply Forall_forall. intros x Hx c0 t0 code0 c0' Hx'.
-      apply (proj1 (Forall_forall _ _) IHes x Hx db Gs Rs c0 t0 code0 c0'); [apply (proj1 (forallb_forall _ _) Hes x Hx) | exact Hx']. }
-    destruct (cexps_sim _ _ _ _ _ _ _ _ _ Hall E1) as [X1 W1].
-    assert (Ps : psim L p ats c1 rt cp c2)
-      by (destruct Hp as [-> | [o [-> Ho]]]; [apply not_psim, E2 | apply fop_psim; assumption]).
-    destruct Ps as [X2 W2].
-    split; [eapply ext_trans; eauto |].
-    intros M F G rho s st hp cE He Hi.
-    apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE (ext_trans _ _ _ X2 He) Hi)].
-    intros s1 st1 [Ht1 [hp1 [Gr1 [vs [wss [Evs [-> Rs1]]]]]]].
-    eapply wp_mono; [| apply (W2 M F s1 st hp1 cE wss vs Hlib He (minv_mod _ _ _ _ _ _ _ _ _ _ _ Hi) Ht1
-                                 (proj1 (proj2 (proj2 Gr1))) Rs1)].
-    intros s2 st2 [Ht2 [hp2 [Gr2 [v [res [Ev [-> Rr]]]]]]].
-    split; [exact Ht2 |]. exists hp2. split; [eapply grown_trans; [apply ext_length, X1 | exact Gr1 | exact Gr2] |].
-    exists v, res. split; [rewrite geval_prim, Evs; exact Ev | auto].
+    apply (prim_simx L Hlib db p es Hp); [| exact Hc].
+    apply Forall_forall. intros x Hx Gs0 Rs0 c0 t0 code0 c0' Hx'.
+    apply (proj1 (Forall_forall _ _) IHes x Hx db Gs0 Rs0 c0 t0 code0 c0'); [apply (proj1 (forallb_forall _ _) Hes x Hx) | exact Hx'].
   - (* XBail *)
     cbn [cexp] in Hc. injection Hc as <- <- <-. split; [apply ext_refl |]. intros. apply wp_trap.
 Qed.
 
 (** ** Programs *)
 
-Lemma cdefs_sim : forall L, lib_ok alloc L -> forall ds db Gs c Gs' code c',
-  forallb ok ds = true -> mbound (length (c_locals c)) Gs -> cdefs L db Gs ds c = Some (Gs', code, c') ->
+Lemma cdefs_sim : forall L (P : ge -> bool), (forall e db, P e = true -> sime L db e) -> forall ds db Gs c Gs' code c',
+  forallb P ds = true -> mbound (length (c_locals c)) Gs -> cdefs L db Gs ds c = Some (Gs', code, c') ->
   mbound (length (c_locals c')) Gs' /\ ext c c' /\
   forall M F G s st hp cE, ext c' cE -> minv L db M cE Gs [] G [] (length (c_locals c)) hp s ->
     wp M (exec F M) code s st (fun s' st' => st' = st /\ exists hp', grown (length (c_locals c)) hp s hp' s' /\
        exists G', run_defs G ds = Some G' /\ minv L db M cE Gs' [] G' [] (length (c_locals c')) hp' s').
 Proof.
-  intros L Hlib ds. induction ds as [|d ds IH]; intros db Gs c Gs' code c' Hok BG Hc.
+  intros L P HP ds. induction ds as [|d ds IH]; intros db Gs c Gs' code c' Hok BG Hc.
   - cbn in Hc. injection Hc as <- <- <-. split; [exact BG |]. split; [apply ext_refl |].
     intros M F G s st hp cE He Hi. apply wp_nil. split; [reflexivity |]. exists hp.
     split; [apply grown_refl, (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi) |]. exists G. split; [reflexivity | exact Hi].
@@ -1092,7 +1142,7 @@ Proof.
                 (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))) as [[[Gs2 codes] c3]|] eqn:E2;
       [| discriminate].
     injection Hc as <- <- <-.
-    destruct (sim_ok L Hlib d db Gs [] c t cd c1 Hd E1) as [X1 W1].
+    destruct (HP d db Hd Gs [] c t cd c1 E1) as [X1 W1].
     assert (L01 : (length (c_locals c) <= length (c_locals c1))%nat) by (apply ext_length, X1).
     assert (BG' : mbound (length (c_locals (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))))
                          (Gs ++ [(t, length (c_locals c1))])).
@@ -1131,21 +1181,21 @@ Qed.
 (** A compiled program of the constructs proved so far, called with a
     memory holding the static data below the arena's top, returns normally
     only with [run_prog]'s value, laid out at its type below the new top. *)
-Theorem compile_value_sound : forall L p M rt F g m hp s st,
-  lib_ok alloc L -> forallb ok (gp_defs p) = true -> ok (gp_main p) = true ->
+Theorem compile_value_sound : forall L (P : ge -> bool), (forall e db, P e = true -> sime L db e) ->
+  forall p M rt F g m hp s st, forallb P (gp_defs p) = true -> P (gp_main p) = true ->
   compile_value L p = Some (M, rt) ->
   arena g m hp -> Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
   invoke F M (entry_index M) [] g m = ONormal s st ->
   exists v hp', run_prog p [] = Some v /\ arena (s_globals s) (s_mem s) hp' /\ (hp <= hp')%N /\
     rflat (mem_bytes (s_mem s)) hp' rt (rev st) v.
 Proof.
-  intros L p M rt F g m hp s st Hlib Hd Hmn Hc A Hdat Hi.
+  intros L P HP p M rt F g m hp s st Hd Hmn Hc A Hdat Hi.
   unfold compile_value in Hc.
   destruct (cdefs L (heap_base 0) [] (gp_defs p) (mk_cst [] [] [])) as [[[Gs cd] c1]|] eqn:E1; [| discriminate].
   destruct (cexp L (heap_base 0) Gs [] (gp_main p) c1) as [[[t cm] c2]|] eqn:E2; [| discriminate].
   injection Hc as <- <-.
-  destruct (cdefs_sim L Hlib _ _ _ _ _ _ _ Hd (Forall_nil _) E1) as [B1 [X1 W1]].
-  destruct (sim_ok L Hlib _ _ _ _ _ _ _ _ Hmn E2) as [X2 W2].
+  destruct (cdefs_sim L P HP _ _ _ _ _ _ _ Hd (Forall_nil _) E1) as [B1 [X1 W1]].
+  destruct (HP _ _ Hmn _ _ _ _ _ _ E2) as [X2 W2].
   set (f := mk_func [] (flat t) (c_locals c2) (cd ++ cm)) in *.
   set (M := mk_wmodule _ _ _ _ _ _) in *.
   assert (Ef : nth_error (wm_funcs M) (entry_index M) = Some f).
@@ -1183,6 +1233,20 @@ Proof.
 Qed.
 
 Print Assumptions sim_ok.
+(** For the constructs of [ok]. *)
+Corollary compile_value_sound_ok : forall L p M rt F g m hp s st,
+  lib_ok alloc L -> forallb ok (gp_defs p) = true -> ok (gp_main p) = true ->
+  compile_value L p = Some (M, rt) ->
+  arena g m hp -> Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  invoke F M (entry_index M) [] g m = ONormal s st ->
+  exists v hp', run_prog p [] = Some v /\ arena (s_globals s) (s_mem s) hp' /\ (hp <= hp')%N /\
+    rflat (mem_bytes (s_mem s)) hp' rt (rev st) v.
+Proof.
+  intros L p M rt F g m hp s st Hlib. apply (compile_value_sound L ok).
+  intros e db H Gs Rs c t code c'. exact (sim_ok L Hlib e db Gs Rs c t code c' H).
+Qed.
+
 Print Assumptions compile_value_sound.
+Print Assumptions compile_value_sound_ok.
 Print Assumptions load_at_wp.
 Print Assumptions mk_sum_ok.

@@ -1,7 +1,7 @@
 (** * The simulation for constructors and destructors
 
     Cases of the simulation (in the shape of [GirWasmSim.sim_ok]'s, with
-    the induction hypotheses stated as [sime]: [sim] of any compilation
+    the induction hypotheses stated as [GirWasmSim.sime]: [sim] of any compilation
     of the sub-expression) for the constructs that build or read blocks:
 
     - lists of cells: [XNil], [XCons] ([mk_cell_ok]);
@@ -23,9 +23,6 @@ Local Notation "'do' ' p <- a ; b" := (match a with Some p => b | None => None e
 
 Ltac lia' := unfold nflat in *; rewrite ?length_app in *; cbn [length c_locals] in *; lia.
 
-(** [sim] of every compilation of [e] (the induction hypothesis). *)
-Definition sime (L : prim_lib) (db : N) (e : ge) : Prop :=
-  forall Gs Rs c t code c', cexp L db Gs Rs e c = Some (t, code, c') -> sim L db Gs Rs e c t code c'.
 
 (** ** List cells *)
 
