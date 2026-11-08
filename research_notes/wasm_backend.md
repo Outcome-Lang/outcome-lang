@@ -2702,7 +2702,107 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   swapped later). Rewrites 1-2 stay unbuilt (measured reason above). The
   scan compile case and `PAppend` inlining go to the compiler piece's
   queue.
-- **Next (handoff)**: rewrite 3 is not started (the second holder stopped
+- **Part (i) done (third holder, 2026-11-08; proved, closed, whole tree
+  builds; not yet used by the pass, so no output or timing changes and no
+  agreement run was needed).** In `theories/GirFuse.v`, section
+  "Emitting in front of an accumulator: foldr/build":
+  - `bsub c k e`: the syntactic class `prep` and the substitution in one
+    function. It checks that `e`, with the accumulator at local `k`, is
+    `XVar k`, `XCons h (XVar k)` (`h` not reading `k`), `XIf a _ _` /
+    `XLet a _` (`a` not reading `k`), `XWith es b` with `XVar k` at exactly
+    one position `j` of `es` and no other element reading `k` (`wpos`,
+    `wpos_evals`; then `b` at local `j`), or `XRange lo hi (XVar k) b`
+    (`lo`, `hi`, `b` not reading `k`, resp. `k + 2`; `b` at local 1). It
+    replaces each emission `XCons h (XVar k)` by `XWith [h; XVar k] c`, the
+    step `c` of a fold seeing exactly the row (0) and the accumulator (1).
+    This covers every shape `cg_plan` makes (the dump of app's `items`:
+    `with([v3; v0]; range(...))`, `if(...; ...; v2)`, the `PBsearch`
+    ranges whose bounds are `let(v1; PBsearch(g13; v0))`).
+  - `bsub_ok`: if the substituted expression returns `r` with any value
+    `a` at local `k`, then there is a list `E` such that the original puts
+    `E` in front of *every* list at local `k` (`GL (E ++ l)`) and
+    `foldc G c E a = Some r` (the right fold of the step). So the rows are
+    independent of the accumulator (the design's "prep" fact) and the
+    fold over them is the substituted code (foldr/build).
+  - `bfuse_ok`: `XFoldR (XWith [XNil] e) z c` (how GirGen wraps a rule's
+    rows) refines to `XWith [z] (bsub c 0 e)` when `c` reads only locals 0
+    and 1 (`fvl 2 c`; `fvl_uses`, `foldc_foldr`).
+  - `rsub`/`rsub_ok`: the same with every scan on the way to an emission
+    turned around (`XRange lo hi (XVar k) (XLet (rix lo hi) (ren (up S)
+    b'))`, round `t` reading index `(hi - 1) - (t - lo)`), so the step sees
+    the rows in list order: `foldlc` (left fold). This is what a builder
+    needs (the page: `PAppend` of each row's pieces onto the accumulator,
+    first row first).
+  - Helpers: `geval_upd`/`gevals_upd` (an expression not reading local
+    `length pre` does not see what is there), `nth_mid`, `nth_upd`,
+    `foldc_app`, `foldlc_app`, `sub_inv`, `sh2_eval`, `skipn_nth`.
+- **How to continue with (ii)-(iv), as the third holder sees it** (not
+  built; read with the dump in mind: `OL_WASM_FUSE_DUMP=1`, app's step
+  definitions 7 = `items` = global 15, 9 = `response` = global 17; inputs
+  are globals 0-7, definitions 0-6 = globals 8-14, request = 11, tick = 13,
+  todo = 14, items' row input = 9, response's = 12):
+  - *Group point.* `items`' pairs come from `pc = XRange 0 (PLen T) (XVar
+    0) (XLet (PGet [T; XVar 0]) B)`; `B` (accumulator at 2) is a prefix of
+    `XLet`s and `XIf _ _ (XVar acc)` (app: `let(proj0/3(v0); if(GET; if("/";
+    ...)))`) ending at a point `S` whose environment holds the group key
+    (`rid`). Every emission below `S` has the key `XTup [XVar g]` where
+    `g` traces back (through `XWith`/`XLet`/`XRange`, like `wpos` traces
+    the accumulator) to one local `g_S` of `S`'s environment: extend
+    `bsub` to carry that renaming (it already carries `k`) and to check
+    it at each emission. Then the fused per-outer-row code at `S` is
+    `XLet (vals) (XIf (vals is []) acc (XCons (XTup [XVar g_S; vals]) acc))`
+    with `vals = bsub (XCons (XProj 2 1 (XVar 0)) (XVar 1))` of `S` started
+    at `[]` (bind `XNil` with `XLet` and rename `S`'s accumulator onto it:
+    `ren`/`geval_ren`, `geval_upd`).
+  - *(ii) sortedness without facts.* Under the check, the pairs are
+    `concat` over the passing outer rows `i` of `map (pair K_i) V_i`; then
+    `gsorted pair_cmp` holds when (a) consecutive values of one group are
+    `gcmp`-increasing and (b) the keys of consecutive nonempty groups are
+    `row_cmp`-increasing; and `fold_right gstep [] (concat ...) = map
+    (fun i => GT [K_i; GL V_i])` of the nonempty groups when `row_eqb
+    K_i K_i` and consecutive keys differ (a short induction on `gstep`,
+    in `GirProof` terms; `group_code_sim` needs the keys decodable, which
+    `PRowEq` in the fused code guarantees). (b) is cheap to check per
+    request in the fused loop: `PRowCmp [K_i; k_next] = -1` against the
+    head of the accumulator (the next group's row), bailing otherwise —
+    a refinement may bail, and on a checked program with `key
+    request(rid)` it never does. (a) per row: the coordinator's table
+    check (the inner table's key column strictly increasing, `key
+    todo(id)`) needs the emitted value's first field traced to that
+    column (same renaming as the key) and `value_cmp` on tuples being
+    lexicographic; a per-row `PCmp` of the values against the
+    accumulator's head is simpler to prove but costs a compare call a
+    row and stops working once view fusion stops building the values.
+    The trace is the better investment.
+  - *(iii) without merging.* `response`'s two rules can stay two sorted
+    lists (`PMergeRows (PMergeRows base (PSortRows R1)) (PSortRows R2)`):
+    rewrite `R1` (the scan of `items`) into a scan of the requests that
+    emits, per passing request with nonempty `vals`, the same head (the
+    lists are then equal, so the sorts and merges are untouched), and
+    rewrite `R2`'s existence test on `items` (a `PBsearch` range of global
+    15 testing `proj0/2 == rid`) into "this request's `vals` is empty"
+    (the same per-request code, run for the test; the proof needs the
+    binary search's range on `items`, a `PSortRows` result and so strictly
+    sorted, to hold exactly the rows with that `rid`: GirProof's
+    `cand_range` lemmas). That avoids the
+    `gmerge`/`sort_dedup` lemma (iii) needed; the two scans of the
+    requests cost per request, not per todo. The page code of `R1`
+    (`let(PArr(v0); range(...PAppend(v2; proj1/2(v0))))` after stage 1)
+    then becomes `rsub` of `S` with the page step (`PAppend` of the row's
+    text onto the accumulator) started at `"<ul>"`, the tuples the value
+    and the pair build dropped by a projection-of-tuple rewrite that keeps
+    the dropped fields' evaluation as `XLet`s (they are variables), and
+    the text's `PAppend("", ps)` merged into the step's (as `jbody`
+    does).
+  - *(iv) dead `items`.* With `R1` and `R2` no longer reading global 15,
+    `items` is replaced by `XIf check (XConst (GA [])) items` with the
+    same check as the readers (it reads only inputs, so both evaluate it
+    alike); the program lemma needs `items` to return when the check
+    holds (`total`, or: the fused readers ran the same per-request code,
+    so `items`' code returns on the same data).
+- **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
+  landed on wasm-backend (checked 2026-11-08).
+- **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
     is `XIf check fast orig`, `check` a loop of integer compares that the
