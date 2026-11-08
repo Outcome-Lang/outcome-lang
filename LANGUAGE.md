@@ -2587,6 +2587,61 @@ duplicates as well as membership. `IdMap.plan_out_i_ag` carries this through
 the existing tick proof. `runtime/test/grid_agrees.ml` checks extraction,
 planner selection, changing state, and sparse-query candidate reduction.
 
+## Generated code (opt-in)
+
+By default every tick runs through the incremental evaluator. With `OL_GEN` set, the
+server runs ticks through code generated from the program instead, when there is code for
+it; which code runs only changes speed, never results (`GirServer.gst_tick_spec`: every
+tick is `tick`). `ol gen code FILE OUT.cmxs` prints the proved generator's code for a
+program as an OCaml plugin, and `OL_GEN=1 ol run FILE --gen OUT.cmxs` runs it.
+`OL_GEN_KIND` picks among the kinds of code, the first one that exists (default `hmc`):
+`h` keeps the state's tables between ticks and updates them in place, `m` also skips the
+strata whose relations did not change, `c` carries the tables without updating them in
+place. `OL_GEN=check` runs the evaluator beside every generated tick and reports any
+difference, with the first relation that differs. A generated tick that cannot go on (it bails) falls back to the evaluator, and
+the tables are built again from the state at the next tick.
+
+### WebAssembly: `OL_GEN_KIND=w` (unproved, until further notice)
+
+`OL_GEN=1 OL_GEN_KIND=w ol run FILE` compiles the program's in-place code (the code `h`
+runs) to a WebAssembly module and runs it in wasmtime, in the server's process. It needs
+no plugin; `ol run` prints whether the module compiled, and if it did not (a construct or
+a primitive the compiler does not take yet), ticks run as usual. The state's tables live
+in the module's memory between ticks; each tick writes its input facts into the module,
+runs one step, and reads back only the outputs and the facts added to and removed from
+the state, which storage and replication use as they do any tick's. `ol gen wasm FILE`
+writes a module of the whole tick, for inspection.
+
+The compiler is being proved in Rocq (`theories/GirWasm.v`, `GirWasmProof.v`), but the
+module that runs today is not covered by a proof: the code that loads, steps and dumps
+the tables, and the primitives it calls (sorting, merging, string operations, the
+in-place insertion; `theories/GirWasmBench.v`), are checked by tests only. Use it to
+measure, with `OL_GEN=check` while trying a program, and not where a result must be
+backed by a proof.
+
+What happens when something goes wrong, and the limits:
+
+- A step that traps (an integer past the evaluator's range in an intermediate result, an
+  allocation past the memory limit, the time limit, any other trap) is a bail: the tick
+  runs through the evaluator, and the module's tables count as lost, so the next tick
+  loads them again from the state. A rollback (a failed check, a failed commit, dev mode's
+  time travel) does the same: the module only steps the tables of the last state it
+  loaded, and any other state loads its own.
+- `OL_WASM_TIMEOUT_MS` (default 5000): a call into the module that runs longer traps.
+- `OL_WASM_MAX_MEMORY` (bytes, default 1 GiB): the module's memory does not grow past it;
+  an allocation beyond it traps.
+- `OL_WASM_GAP` (bytes): the room a step has, below its inputs, to keep the tables' new
+  rows and strings in. By default twice the size of the tables when they were last
+  loaded, at least 64 KiB. A step that needs more keeps everything it allocated instead,
+  which only uses more memory until the next reclaim.
+- `OL_WASM_RECLAIM` (bytes): when the memory the tables hold, garbage included, passes
+  this, the server reads the tables out and loads them again, compact (by default when it
+  passes twice their size at the last load, at least 4 MiB).
+- `OL_WASM_PROF=1` prints, at exit, the steps run, the time spent in the module per step,
+  and the reclaims with their time; each trapped step is printed when it happens.
+- With generated code of any kind, `ol run` runs ticks one at a time, not in parallel
+  batches.
+
 ## What is trusted
 
 | part | status |
@@ -2639,6 +2694,7 @@ planner selection, changing state, and sparse-query candidate reduction.
 | incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
 | integer grid range joins on the carried relation-id path | proved in Rocq (`GridPlan.grid_rexec_eq`, exact list equality; integrated through `IdMap.plan_out_i_ag`), extracted directly to OCaml without a new trusted realization; see Integer range joins above |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
+| with `OL_GEN_KIND=w` only (opt-in): the WebAssembly module (its load, step and dump, and the primitives library `GirWasmBench`), wasmtime 37.0.3, and the host glue (`runtime/wasmrt/girwasm.ml`: a step or dump runs only on the tables of the last load and never after a trap; the reclaim loads the same facts again) | not proved yet; trusted and tested: `runtime/test/wasm_carried.ml` compares the module's tables with the evaluator fact by fact after every tick, `gen_server.ml` runs servers through it with rollbacks and traps, and `OL_GEN=check` checks every tick of a run |
 | the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic

@@ -71,6 +71,8 @@ theories/WasmBridge.v
 theories/WasmRows.v
 theories/WasmMerge.v
 theories/WasmSearch.v
+theories/WasmMergeV.v
+theories/WasmSortV.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
@@ -82,12 +84,15 @@ theories/GirWasmTerm.v
 theories/GirWasmLoop.v
 theories/GirWasmMem.v
 theories/GirWasmSim.v
+theories/GirWasmCons.v
+theories/GirWasmPrim.v
 theories/GirWasmWrites.v
 theories/GirWasmArith.v
 theories/GirWasmBench.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v
+theories/GirWasmSimAll.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
