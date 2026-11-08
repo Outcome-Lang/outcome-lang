@@ -236,10 +236,7 @@
     for (const text of r.send || []) if (ws && ws.readyState === 1) ws.send(text);
     // the copy of the server's state changed without a tick: derive the page
     // again, once for a burst of changes (a snapshot is one message per fact)
-    if (r.synced) {
-      if (!resync) { resync = true; setTimeout(() => { resync = false; handle(prog.tick(env())); }, 0); }
-      return;
-    }
+    if (r.synced) { resync(); return; }
     render(r.out || {});
     if (HOST && HOST.rendered) HOST.rendered();
     for (const row of (r.out && r.out.set_text) || []) setText(row);
@@ -248,7 +245,17 @@
     if (r.changed && !again) { again = true; try { handle(prog.tick(env())); } finally { again = false; } }
   }
   let again = false;
-  let resync = false;
+  // The copy of the server's state changed without a tick (a snapshot is one
+  // message per fact, hundreds on opening a case): derive the page again
+  // once the burst pauses, and at least every 250 ms while it goes on, not
+  // once per message.
+  let syncTimer = null, syncSince = 0;
+  function resync() {
+    const now = performance.now();
+    if (!syncSince) syncSince = now;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { syncTimer = null; syncSince = 0; handle(prog.tick(env())); }, now - syncSince > 250 ? 0 : 40);
+  }
   const act = inputs => {
     if (!prog) return;
     if (!inputs.edited) flushEdit(); // the program never acts on stale text
