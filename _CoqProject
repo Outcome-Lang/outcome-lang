@@ -179,6 +179,7 @@ theories/GirWasmCarriedScanValue.v
 theories/GirWasmCarriedStep.v
 theories/GirWasmCarriedInput.v
 theories/GirWasmCarriedLoadReady.v
+theories/GirWasmCarriedLoadCopy.v
 theories/GirWasmCarriedRetain.v
 theories/GirFacts.v
 theories/GirGen.v

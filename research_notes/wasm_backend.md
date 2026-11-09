@@ -2064,6 +2064,80 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 9 (`codex-wasm-carried`), load-origin checkpoint:
+  - Merged `wasm-backend` at `4b6e4a2` before starting. The primitive update
+    supplies `arr_list_run`, `arr_list_inst`/`arr_list_instF`, and
+    `WasmInsRowsRun.mixed_pinsrows_frame`/`mixed_pinsrows_frameF`.
+    **Correction to the round-9 brief:** there is NO `lib_ok alloc mixed_lib`
+    or `lib_okF alloc mixed_lib` theorem in this merged tree. `WasmLib.v`
+    explicitly says mixed_lib is not lib_ok; its remaining bench instances
+    are unproved, and insertion requires a separate mutation contract.
+    `proved_lib_ok` and `proved_lib_okF` are for **proved_lib**, which refuses
+    PInsRows. `GirWasmCarriedLib.call_spec_ref_length` proves why ordinary
+    call_spec cannot describe a normal insertion changing the row count.
+    Merely substituting mixed_lib in step_gst_sound cannot close this gap.
+  - No one of the nine named obligations is discharged at this checkpoint.
+    Exact open list (unchanged): `load_copy_provenance`,
+    `load_buffer_separation`, `step_generated_plan`, `step_suffix_save`,
+    `step_keep_control`, `step_keep_values`, `step_keep_outputs`,
+    `step_retained_bound`, `step_keep_ownership`. No new Section hypothesis
+    or stronger load_pre/step_pre was introduced to hide one of these gaps.
+  - New owned file `GirWasmCarriedLoadCopy.v` provides the concrete PArr
+    bridge and byte-copy composition needed for obligation 1:
+    - `load_raw_row_origin`: a header-safe YRaw host row and its row_enc
+      equation give RowOrigin.good at the SAME address as tab_ty.
+    - `store_row_origin_wp`: the actual store_at of a tuple preserves its
+      host RowOrigin.good at the destination, together with the complete
+      spost. It uses the byte-copy postcondition, including padding.
+    - `load_origin_compose`: compose host -> list-cell -> array copies;
+      the intermediate source's FULL inline extent must be below its top.
+    - `load_origin_frame` and `load_array_copy_frame`: preserve row/array
+      copy evidence across later same_below allocations.
+    - `arr_list_normal_origin`: any actual normal ICall to f_arr_list at
+      ANY fuel yields unchanged caller locals/global tail, exact result
+      stack, arena/growth/frame, YA value, fresh start, count-sized extent,
+      and elems RowOrigin.good. Uses step_mono and arr_list_run; no lib_ok.
+    - `mixed_arr_list_instance`: arr_list_ready te = true selects exactly
+      (YA te, f_arr_list te) in mixed_lib; no global mixed-library contract.
+    - `arr_list_host_origin`: actual PArr call plus list-cell host origins
+      and their full bounds gives fresh array origins in the HOST snapshot,
+      not just in the newer list-cell memory. The cell-origin premise is
+      a local execution invariant still to prove for generated enc_rows.
+    - `load_fresh_intervals_separate`: per-call fresh starts and full
+      extents, ordered by chronological arena tops, imply the exact
+      load_buffers_separate predicate. Those tops still need extraction
+      from the generated load trace; this is NOT obligation 2 discharged.
+  - Exact next step: strengthen the mk_cell/enc_rows fold execution with
+    `cells (fun src v => RowOrigin.good (origin := rY headers host hp0 te)
+      te host hp0 current src v /\ src + msize te <= hp) current hp ptr rows`.
+    `load_raw_row_origin` seeds it; `store_row_origin_wp` proves the payload
+    copy; thread it through the generated load's cdefs and apply
+    `arr_list_host_origin` at each actual PArr call. Preserve prior arrays
+    with `load_array_copy_frame`, retain chronological arena tops, and
+    transport the resulting descriptors to load_genh_boundary's m3/p/c.
+    Only then replace load_copy_provenance and load_buffer_separation.
+    Value/footprint simulation alone cannot supply the byte origins.
+    The concrete PArr companion requires arr_list_ready (inline, nonzero,
+    word-sized, below 2^31); mixed_lib can still fall back to bench_inst
+    outside that gate. Do not infer readiness from successful mixed
+    compilation without proving the relevant generated-layout condition.
+  - Final concrete-library work additionally needs a contract for ordinary
+    expressions that admits the required mixed instances while treating
+    PInsRows separately; the existing unconditional lib_ok premise cannot
+    be justified by the new insertion-frame theorems. Do not claim closure
+    from exported Print Assumptions while the named premises are generalized.
+  - Assumption audit: all nine new supporting lemmas print `Closed under
+    the global context`. Rebuilt `step_gst_sound` still reports the seven
+    named step obligations, `library_values`, `library_footprints`,
+    `insertion_frame`, `insertion_footprints`, and L inside its Section;
+    the exported theorem prints Closed because these are generalized
+    premises. `load_genh_ready` still has the two named load obligations,
+    its two library contracts, and L. The list has NOT shrunk this round.
+  - Validation: targeted check under the shared build lock with container
+    `timeout 1200`; whole Rocq tree green after merging wasm-backend.
+    Changes are this handoff, `_CoqProject`, and the new owned proof file.
+    No other agent's proof file, frozen statement, compiler, runtime, or
+    opt-in default was edited. No runtime tests or benchmarks were run.
 - Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
   - FINAL ROUND-8 HANDOFF (current exact open named obligations):
     load: `load_copy_provenance`, `load_buffer_separation`;
