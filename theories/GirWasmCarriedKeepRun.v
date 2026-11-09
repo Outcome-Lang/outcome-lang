@@ -13,7 +13,8 @@ From OC Require Import Types Static Order Expr Plan Gir WasmSub GirWasm GirWasmP
   GirWasmFootUnion GirWasmTick GirWasmCarried GirWasmCarriedLayout GirWasmCarriedFoot GirWasmCarriedHdr
   GirWasmCarriedOwn GirWasmCarriedIns GirWasmCarriedKeep GirWasmCarriedMove GirWasmCarriedLoadOwn
   GirWasmCarriedScan GirWasmFootUnion3 GirWasmCarriedRowPatch GirWasmSim GirWasmCarriedKeepMem
-  GirWasmCarriedKeepTrack GirWasmLoop GirWasmLoopSim GirWasmArith GirWasmTickOut GirWasmFrag.
+  GirWasmCarriedKeepTrack GirWasmLoop GirWasmLoopSim GirWasmArith GirWasmTickOut GirWasmFrag
+  GirWasmCarriedTab.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -428,6 +429,108 @@ Proof.
     eapply wrk_done; [| exact W2]. intros i' o' _ _ [Dp | [-> Hin]].
     + left. left. left. exact Dp.
     + destruct Hin as [<- | Hin]; [left; left; right; split; reflexivity | left; right; split; [reflexivity | exact Hin]].
+Qed.
+
+(** The scan loop's invariant at row [i], from the state [s0] it started at. *)
+Definition scanK (j : nat) (tj : list ty) (rj : list gv) (d0 : N) (R : N * N) (f0 : Z) (dA : N)
+    (s0 : state) (i : nat) (s : state) : Prop :=
+  mem_pages (s_mem s) = mem_pages (s_mem s0) /\ s_globals s = s_globals s0 /\
+  (exists zq, lv s kq (V32 zq)) /\
+  exists d f, dA <= d <= b /\ (Z.eqb (wrap I32 f) 0 = true -> Z.eqb (wrap I32 f0) 0 = true) /\
+    lv s kd (V32 (Z.of_N d)) /\ lv s kf (V32 f) /\
+    cbuf (mem_bytes (s_mem s)) j = cbuf (mem_bytes (s_mem s0)) j /\
+    wrk j tj rj d0 R (fun i' _ => (i' < i)%nat) f d (mem_bytes (s_mem s)) /\
+    oth j d0 f d (mem_bytes (s_mem s)).
+
+Lemma scanK_setl : forall j tj rj d0 R f0 dA s0 i s k v w, In k [kp; ke] -> lv s k w ->
+  scanK j tj rj d0 R f0 dA s0 i s -> scanK j tj rj d0 R f0 dA s0 i (setl s k v).
+Proof.
+  intros j tj rj d0 R f0 dA s0 i s k v w Hk Kw (Pg & Gl & [zq Kq] & d & f & D & Fm & Kd & Kf & Cb & W & O).
+  cbn [In] in Hk.
+  split; [exact Pg |]. split; [exact Gl |].
+  split; [exists zq; destruct Hk as [<- | [<- | []]]; klvs |].
+  exists d, f. split; [exact D |]. split; [exact Fm |].
+  split; [destruct Hk as [<- | [<- | []]]; klvs |]. split; [destruct Hk as [<- | [<- | []]]; klvs |].
+  rewrite setl_mem. auto.
+Qed.
+
+(** The active scan of the worked table, rows [lo] to its count. *)
+Lemma scan_wp : forall F j tj rj d0 R f d s st rest P lo zp ze zq,
+  nth_error sts j = Some tj -> (j < List.length sts)%nat ->
+  g1 <= d0 -> d0 <= d -> d <= b ->
+  str_offs tj <> [] -> (lo < List.length rj)%nat ->
+  keep_ctrl kp ke ks kl kd kf zp ze (Z.of_N b) (Z.of_N g1) s ->
+  lv s kd (V32 (Z.of_N d)) -> lv s kf (V32 f) -> lv s kq (V32 zq) ->
+  hp <= mem_size (s_mem s) ->
+  ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
+  wrk j tj rj d0 R (fun i _ => (i < lo)%nat) f d (mem_bytes (s_mem s)) ->
+  oth j d0 f d (mem_bytes (s_mem s)) ->
+  (forall s', scanK j tj rj d0 R f d s (List.length rj) s' -> wp M (exec F M) rest s' st P) ->
+  wp M (exec F M) (keep_tab kp ke ks kl kd kf j tj ++ rest) s st P.
+Proof.
+  intros F j tj rj d0 R f d s st rest P lo zp ze zq Ej Jn Gd0 D0 Db Os Llo Ctrl Kd Kf Kq Ms El W O Done.
+  pose proof (NoDup_remove_1 [0%nat; kp; ke; ks; kl; kd; kf] [] kq Nd) as N7. cbn [app] in N7.
+  set (m := mem_bytes (s_mem s)) in *.
+  pose proof W as ((T & _) & Cg & Rf & R1 & R2 & CH & _).
+  destruct T as [Hh _].
+  destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt [Cap [Ce [Hb [Cb C32]]]]].
+  set (sz := msize (tab_ty tj)) in *.
+  set (cnt := List.length rj) in *.
+  assert (Ep : ld m (tab_hdr j) 4 = Z.of_N (cbuf m j)).
+  { unfold cbuf, ldN. pose proof (ld4_range m (tab_hdr j)). lia. }
+  assert (RowsEnd : cbuf m j + N.of_nat cnt * sz <= hp).
+  { assert (Mc : N.of_nat cnt * sz <= sz * Z.to_N (ld m (tab_hdr j + 8) 4)).
+    { rewrite N.mul_comm. apply N.mul_le_mono_l. exact Cap. }
+    unfold cend in Ce. fold sz in Ce. lia. }
+  assert (Szb : sz <= N.of_nat cnt * sz) by (pose proof (row_le 0 cnt sz ltac:(lia)); lia).
+  apply (keep_tab_wp M kp ke ks kl kd kf j tj (Z.of_N (cbuf m j)) lo cnt zp ze (Z.of_N b) (Z.of_N g1)
+    (scanK j tj rj d0 R f d s) F s st rest P N7 Os Llo Ctrl).
+  - unfold heap_base, tab_hdr, tab_base in *. lia.
+  - unfold heap_base, tab_hdr, tab_base in *. lia.
+  - exact Ep.
+  - exact Cnt.
+  - exact El.
+  - fold (tab_ty tj) sz. lia.
+  - fold (tab_ty tj) sz. lia.
+  - lia.
+  - lia.
+  - intros i s' (Pg & _). rewrite <- (Z2N.id (Z.of_nat cnt)) by lia. unfold mem_size in *. rewrite Pg.
+    fold (tab_ty tj) sz. lia.
+  - intros i s' Ii (Pg & Gl & [zq' Kq'] & d' & f' & D' & Fm & Kd' & Kf' & Cb' & W' & O') Ctl.
+    fold (tab_ty tj) sz.
+    destruct Ctl as (K0 & Kp & Ke & G1 & d'' & zs & zl & zf & Db'' & Kd'' & Ks & Kl & Kf'').
+    assert (Ep' : (Z.of_N (cbuf m j) + Z.of_nat i * Z.of_N sz)%Z =
+      Z.of_N (cbuf (mem_bytes (s_mem s')) j + N.of_nat i * sz))
+      by (rewrite Cb', N2Z.inj_add, N2Z.inj_mul, nat_N_Z; reflexivity).
+    destruct (fields_step (str_offs tj) j tj rj d0 R (fun i' _ => (i' < i)%nat) f' d' s' i zs zl Ej Jn Gd0
+      ltac:(lia) ltac:(lia) (fun o H => H) Ks Kl Kd' Kf' W' O' ltac:(lia))
+      as (d2 & f2 & zs2 & zl2 & D2 & F2 & Ks2 & Kl2 & Kd2 & Kf2 & Cb2 & W2 & O2).
+    cbv zeta in Ks2, Kl2, Kd2, Kf2, Cb2, W2, O2. fold sz in Ks2, Kl2, Kd2, Kf2, Cb2, W2, O2.
+    rewrite <- Ep' in Ks2, Kl2, Kd2, Kf2, Cb2, W2, O2.
+    unfold keep_row_state.
+    set (s2 := keep_fields_state ks kl kd kf (str_offs tj) (Z.of_N (cbuf m j) + Z.of_nat i * Z.of_N sz)%Z
+      (Z.of_N b) (Z.of_N g1) s') in *.
+    assert (Kp2 : lv s2 kp (V32 (Z.of_N (cbuf m j) + Z.of_nat i * Z.of_N sz)%Z)).
+    { apply (keep_fields_lv _ _ _ _ _ zs zl _ zf Ks Kl Kd'' Kf''); [cbn; tauto | exact Kp]. }
+    assert (Kq2 : lv s2 kq (V32 zq')).
+    { apply (keep_fields_lv _ _ _ _ _ zs zl _ zf Ks Kl Kd'' Kf''); [cbn; tauto | exact Kq']. }
+    split; [rewrite setl_mem; unfold s2; rewrite keep_fields_pages; exact Pg |].
+    split; [rewrite setl_globals; unfold s2; rewrite keep_fields_globals; exact Gl |].
+    split; [exists zq'; klvs |].
+    exists d2, f2. split; [lia |]. split; [auto |].
+    split; [klvs |]. split; [klvs |]. rewrite setl_mem.
+    split; [rewrite Cb2; exact Cb' |]. split; [| exact O2].
+    eapply wrk_done; [| exact W2]. intros i' o Hi' Ho Lt. left.
+    destruct (Nat.lt_ge_cases i' i) as [L | G]; [left; exact L | right; split; [lia | exact Ho]].
+  - unfold keep_tab_init. fold (tab_ty tj) sz.
+    pose proof Ctrl as (_ & Kp0 & Ke0 & _).
+    eapply scanK_setl; [cbn; tauto | klvs |].
+    eapply scanK_setl; [cbn; tauto | klvs |].
+    eapply scanK_setl; [cbn; tauto | exact Kp0 |].
+    split; [reflexivity |]. split; [reflexivity |]. split; [exists zq; exact Kq |].
+    exists d, f. split; [lia |]. split; [auto |]. split; [exact Kd |]. split; [exact Kf |].
+    split; [reflexivity |]. split; [exact W | exact O].
+  - intros s' K' _. exact (Done s' K').
 Qed.
 
 End KeepRun.
