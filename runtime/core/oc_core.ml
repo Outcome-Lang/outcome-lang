@@ -11634,9 +11634,7 @@ let str_repeat = (fun s n ->
 
 (** val strs_val : string list -> value **)
 
-let rec strs_val = function
-| [] -> VNil
-| s :: r -> VCons ((VStr s), (strs_val r))
+let rec strs_val = (fun l -> List.fold_left (fun acc s -> VCons (VStr s, acc)) VNil (List.rev l))
 
 (** val rev_val : value -> value -> value option **)
 
@@ -11943,16 +11941,10 @@ let rec typeof g = function
 
 (** val strs_of : value -> string list option **)
 
-let rec strs_of = function
-| VNil -> Some []
-| VCons (h, t0) ->
-  (match h with
-   | VStr s ->
-     (match strs_of t0 with
-      | Some l0 -> Some (s :: l0)
-      | None -> None)
-   | _ -> None)
-| _ -> None
+let rec strs_of = (fun v -> let rec go acc = function
+     | VNil -> Some (List.rev acc)
+     | VCons (VStr s, t) -> go (s :: acc) t
+     | _ -> None in go [] v)
 
 (** val eval_unop : unop -> value -> value option **)
 

@@ -260,6 +260,13 @@ Extract Constant utf8_valid => "String.is_valid_utf_8".
    a cold server start). Preserve byte order with a tail-recursive fold. *)
 Extract Constant chars_val =>
   "(fun l -> List.fold_left (fun acc c -> VCons (VStr (String.make 1 c), acc)) VNil (List.rev l))".
+Extract Constant strs_val =>
+  "(fun l -> List.fold_left (fun acc s -> VCons (VStr s, acc)) VNil (List.rev l))".
+Extract Constant strs_of =>
+  "(fun v -> let rec go acc = function
+     | VNil -> Some (List.rev acc)
+     | VCons (VStr s, t) -> go (s :: acc) t
+     | _ -> None in go [] v)".
 Extract Constant char_count =>
   "(fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)".
 
