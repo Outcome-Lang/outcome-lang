@@ -48,6 +48,8 @@
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
    proof's result depends only on what it is kept under); --fresh proves
    everything again.
+   A project codestyles.ol is evaluated on the current source tree before
+   compilation, even with cached proofs. See examples/codestyles/README.md.
    --sandbox is for untrusted programs: the network only through their to net
    contracts (no ports or widgets), and pages that only talk to this server.
    It proves everything again without reading or writing proof cache files.
@@ -246,6 +248,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
     (List.length p.Elab.rels) p.Elab.nrules
     (List.length p.Elab.prog.Oc_core.strata)
     (List.length p.Elab.prog.Oc_core.next_rules);
+  List.iter (fun policy -> pr "source policy passed (current source tree): %s\n" policy) p.Elab.source_policies;
   let show_msgs dir l =
     if l <> [] then
       pr "%s: %s\n" dir

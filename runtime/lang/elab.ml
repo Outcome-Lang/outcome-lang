@@ -115,6 +115,7 @@ type program = {
   requirements : (bool * string) list;
       (* what the program says of each state relation and request, and what it leaves
          unsaid (true: undeclared); `ol check --report` (Elab.requirements_report) *)
+  source_policies : string list; (* policies evaluated on this source tree, not runtime properties *)
 }
 
 (* The program's own types beyond enums, set by [compile] before it
@@ -5628,7 +5629,7 @@ let checked_inputs decls =
         [DChecked (DProp { d with pargs = args }, p)]
     | d -> [d]) decls
 
-let compile ?(file = "") ?(browser = false) (src : string) : program =
+let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
   inference_gave_up := [];
@@ -7151,7 +7152,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
         | _ -> None)
       decls
   in
-  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
@@ -7361,3 +7362,43 @@ let check_pair (server : program) (client : program) : string list * string list
                results) ]
   in
   (protocol @ shares @ imports @ key_imports @ cond_errors, report)
+
+(* Source policies run before the application's compile, so their temporary
+   parser/type-checker state cannot replace the application's reports or types.
+   Browser compilation has no project filesystem and only checks the program. *)
+let compile ?(file = "") ?(browser = false) (src : string) : program =
+  let compile_policy policy source =
+    let old_proving = !proving and old_sandbox = !sandbox in
+    let p = Fun.protect
+      ~finally:(fun () -> proving := old_proving; sandbox := old_sandbox)
+      (fun () -> proving := true; sandbox := false; compile_program ~file:policy source)
+    in
+    let bad pos message = error pos "codestyles: %s" message in
+    List.iter (fun (name, r) ->
+      let types = List.map snd r.cols in
+      match r.role with
+      | RInput ->
+          if List.assoc_opt name Codestyles.inputs <> Some types then
+            bad r.rpos ("unsupported source input or wrong columns: " ^ name ^ "; use std/codestyles.ol")
+      | ROutput ->
+          if (name, types) <> Codestyles.output then
+            bad r.rpos "the only output is violation(file: str, line: int, column: int, message: str)"
+      | RState -> bad r.rpos "source policies run once and cannot declare state; use views for helpers"
+      | RView -> ()) p.rels;
+    (match List.assoc_opt "violation" p.rels with
+     | Some { role = ROutput; _ } -> ()
+     | _ -> bad Codestyles.origin "declare output violation, or use std/codestyles.ol");
+    if p.externs <> [] || p.widgets <> [] || p.desktop <> None || p.terminal <> None
+       || p.nets <> [] || p.client_file <> None || p.ports_in <> [] || p.ports_out <> [] then
+      bad Codestyles.origin "source policies are pure: host declarations are not supported";
+    if p.keys <> [] || p.answers <> [] || p.input_contracts <> [] || p.input_keys <> [] then
+      bad Codestyles.origin "source policies cannot defer checks to a runtime host";
+    p.prog, p.init
+  in
+  let dependencies = if browser || file = "" then [] else
+    Codestyles.check ~compile_policy ~std_dir:(std_dir ()) ~file ~src in
+  (* The playground uses unqualified main-file locations for editor markers. *)
+  if browser || file = "" then Hashtbl.remove Ast.files 0 else Hashtbl.replace Ast.files 0 file;
+  let p = compile_program ~file ~browser src in
+  List.iter (fun path -> if not (List.mem path !modules_used) then modules_used := path :: !modules_used) dependencies;
+  { p with source_policies = (match dependencies with policy :: _ -> [policy] | [] -> []) }

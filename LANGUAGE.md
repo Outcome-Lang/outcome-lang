@@ -2222,6 +2222,28 @@ started from). `ol replay FILE LOG` runs them through FILE again and reports any
 that fails; `ol replay NEW.ol LOG --against OLD.ol` runs both versions on the same events
 and lists the ticks whose outputs differ: real traffic as a regression test.
 
+### Project source policies
+
+A project's `codestyles.ol` expresses conventions about its OL source. The native
+compiler discovers the nearest policy above the entry point, stopping at a Git
+checkout/worktree boundary. The policy is an ordinary OL program using
+`std/codestyles.ol`: it receives facts about source files, strings, declarations,
+imports, template elements and attributes, and emits `violation(file, line,
+column, message)`. A violation rejects compilation at that location.
+
+This can require strings to live in a particular folder structure, names to use
+a prefix, or every paragraph and heading to have a `data-copy` label. Policies
+run against the current source even when behavioral proofs are cached. They run
+once, without application state or host effects; views and functions express
+the checks. The policy and its imports are watched after loading in dev mode.
+
+These are trusted source checks, separate from `always` proofs about application
+facts. They inspect reachable OL modules and authored template syntax, not
+external CSS/JS, rendered pixels, or the meaning of prose. Browser-only
+compilation does not discover filesystem policies. See the
+[codestyles example](examples/codestyles/README.md) for the complete input schema,
+discovery rules, scope, and a working centralized-copy policy.
+
 ### Modules
 
 `use "file.ol".` brings in the declarations of another file (once, however many files

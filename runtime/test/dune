@@ -9,6 +9,11 @@
  (modules examples_checks)
  (libraries oc_core ollang olc zarith unix))
 
+(test
+ (name codestyles_checks)
+ (modules codestyles_checks)
+ (libraries oc_core ollang zarith unix))
+
 ; App integration test, opt-in because runtime_config.ol is generated at build.
 (executable
  (name cadence_checks)

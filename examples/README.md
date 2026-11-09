@@ -30,6 +30,7 @@ state from the same current state.
 | [casefile](casefile/casefile.ol) | Authorized blob access, egress, list enumeration, human decisions | Trace `viewer -> ask -> classify -> finding -> decide` and sensitive-file exclusion |
 | [delegation](delegation/README.md) | A delegated budget, reserve/commit, host credentials | Run the local demo; compare automatic and explicit commit |
 | [Spoltify](spotify/README.md) | Desktop state, packet normalization, request correlation, bounded caching | Read `protocol.ol`, then cache selection, `work`, completion, and the page |
+| [codestyles](codestyles/README.md) | OL rules over source syntax, centralized copy, required template labels | Remove a label or inline a string; `ol check` points at the violation |
 
 `range` consumes custom facts rather than HTTP; its scenarios run in the regression
 check below. The Rocq files directly under `examples/` are proof examples, built by
