@@ -45144,6 +45144,22 @@ let view_prog ni pr =
 let fuse_view ni p =
   view_prog ni (fuse_all p)
 
+(** val nelit : rpiece list -> bool **)
+
+let nelit ps =
+  existsb (fun p ->
+    match p with
+    | RLit s ->
+      ((* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+         (fun _ -> false)
+         (fun _ _ -> true)
+         s)
+    | _ -> false) ps
+
 (** val pmerge : int -> ge -> ge option **)
 
 let rec pmerge j = function
@@ -45166,8 +45182,10 @@ let rec pmerge j = function
     let l = String.length s in
     if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
 
-                 (fun _ -> Some (XPrim ((PAppend ps), ((XVar
-                 j) :: args))))
+                 (fun _ ->
+                 if nelit ps
+                 then Some (XPrim ((PAppend ps), ((XVar j) :: args)))
+                 else None)
                  (fun _ _ -> None)
                  s)
             | _ -> None)
@@ -45269,50 +45287,62 @@ let rec psub m c k0 kc0 = function
    | _ -> None)
 | _ -> None
 
-(** val lstep : ge **)
+(** val lsi : ge **)
 
-let lstep =
+let lsi =
+  XIf0 ((XPrim ((PBin OEq), ((XPrim (PCmp, ((XVar (Stdlib.Int.succ
+    0)) :: ((XVar 0) :: [])))) :: ((XConst (GI (Big_int_Z.minus_big_int
+    Big_int_Z.unit_big_int))) :: [])))), (XVar 0), XBail)
+
+(** val lsg : ge **)
+
+let lsg =
   XCase ((XVar (Stdlib.Int.succ 0)), (XIf0 ((XPrim (PRowEq, ((XTup ((XVar
     (Stdlib.Int.succ 0)) :: [])) :: ((XTup ((XVar (Stdlib.Int.succ
-    0)) :: [])) :: [])))), (XInr (XTup ((XVar (Stdlib.Int.succ
-    0)) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))), XBail)), (XIf0
-    ((XPrim ((PBin OEq), ((XPrim (PCmp, ((XProj ((Stdlib.Int.succ
-    (Stdlib.Int.succ 0)), 0, (XVar 0))) :: ((XVar (Stdlib.Int.succ
+    0)) :: [])) :: [])))), (XInr (XVar (Stdlib.Int.succ 0))), XBail)), (XIf0
+    ((XPrim ((PBin OEq), ((XPrim (PCmp, ((XVar 0) :: ((XVar (Stdlib.Int.succ
     0)) :: [])))) :: ((XConst (GI (Big_int_Z.minus_big_int
-    Big_int_Z.unit_big_int))) :: [])))), (XInr (XTup ((XVar (Stdlib.Int.succ
-    0)) :: ((XPrim ((PBin OAdd), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ
-    0)), (Stdlib.Int.succ 0), (XVar 0))) :: ((XConst (GI
-    Big_int_Z.unit_big_int)) :: [])))) :: [])))), XBail)))
+    Big_int_Z.unit_big_int))) :: [])))), (XInr (XVar (Stdlib.Int.succ 0))),
+    XBail)))
 
-(** val inner : string -> string -> ge -> ge -> ge **)
+(** val inner : string -> string -> ge -> ge -> ge -> ge **)
 
-let inner o cl l0 p =
+let inner o cl zi l0 p =
   XLet0 ((XWith (((XVar 0) :: ((XVar (Stdlib.Int.succ 0)) :: ((XVar
-    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((XInl (XConst
-    GU)) :: (XNil :: []))))), l0)), (XLet0 ((XPrim ((PAppend ((RLit
-    cl) :: [])), ((XWith (((XVar (Stdlib.Int.succ 0)) :: ((XVar
-    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((XVar (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((XConst (GS
-    o)) :: (XNil :: []))))), p)) :: []))), (XCase ((XVar (Stdlib.Int.succ
-    0)), (XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (XMatchL
-    ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), (XIf0
-    ((XPrim (PRowEq, ((XTup ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0)))) :: [])) :: ((XTup ((XVar (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: [])) :: [])))), (XCons ((XTup
-    ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((XVar
-    (Stdlib.Int.succ 0)) :: []))), XNil)), XBail)), (XIf0 ((XPrim ((PBin
-    OEq), ((XPrim (PCmp, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: ((XProj
-    ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: (zi :: (XNil :: []))))), l0)),
+    (XLet0 ((XPrim ((PAppend ((RLit cl) :: [])), ((XWith (((XVar
+    (Stdlib.Int.succ 0)) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((XConst (GS o)) :: (XNil :: []))))), p)) :: []))), (XIf0
+    ((XPrim ((PBin OEq), ((XPrim ((PUn OStrLen), ((XVar
+    0) :: []))) :: ((XConst (GI
+    (Big_int_Z.big_int_of_int (add (String.length o) (String.length cl))))) :: [])))),
+    (XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))))), (XMatchL ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))), (XIf0 ((XPrim (PRowEq, ((XTup ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))) :: [])) :: ((XTup ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))) :: [])) :: [])))), (XCons ((XTup ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((XVar 0) :: []))), XNil)),
+    XBail)), (XIf0 ((XPrim ((PBin OEq), ((XPrim (PCmp, ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar
     0))) :: [])))) :: ((XConst (GI (Big_int_Z.minus_big_int
     Big_int_Z.unit_big_int))) :: [])))), (XCons ((XTup ((XVar
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0)))))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0)))) :: []))), (XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: []))), (XVar
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))), XBail)))))))))
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))),
+    XBail)))))))))
+
+(** val lchoose : ty -> ge * ge **)
+
+let lchoose = function
+| TProd (a, _) ->
+  (match a with
+   | TInt -> ((XConst (GI int_min)), lsi)
+   | _ -> ((XInl (XConst GU)), lsg))
+| _ -> ((XInl (XConst GU)), lsg)
 
 (** val gveq : gv -> gv -> bool **)
 
@@ -46102,16 +46132,18 @@ let rrw c = function
      let (p4, a1) = p3 in
      let (p5, hi) = p4 in
      let (p6, lo) = p5 in
-     let (p7, _) = p6 in
+     let (p7, t0) = p6 in
      let (p8, _) = p7 in
      let (_, g9) = p8 in
      (match findo b0 with
       | Some p10 ->
         let (o, cl) = p10 in
-        (match psub true lstep (Stdlib.Int.succ (Stdlib.Int.succ
+        let zi = fst (lchoose t0) in
+        let lc = snd (lchoose t0) in
+        (match psub true lc (Stdlib.Int.succ (Stdlib.Int.succ
                  (Stdlib.Int.succ 0))) (0 :: []) s with
          | Some p9 ->
-           (match psub false lstep (Stdlib.Int.succ (Stdlib.Int.succ
+           (match psub false lc (Stdlib.Int.succ (Stdlib.Int.succ
                     (Stdlib.Int.succ 0))) (0 :: []) s with
             | Some l0 ->
               if (&&)
@@ -46124,7 +46156,7 @@ let rrw c = function
                    (okc c (o, cl) b0)
               then Some (XIf0 ((chk9 g9), (XGLet ((XPrim (PArr, ((XWith
                      ((XNil :: []), (XRange (lo, hi, (XVar 0), (XLet0 (a1,
-                     (XLet0 (a2, (inner o cl l0 p9))))))))) :: []))),
+                     (XLet0 (a2, (inner o cl zi l0 p9))))))))) :: []))),
                      (rwt c (o, cl) b0))), XBail))
               else None
             | None -> None)

@@ -5726,6 +5726,43 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     conditions here: `1`/`vw` went from 0.85 to 0.73). What is left against
     `fd`: LIGHT (per todo a `PGet`, three projections, `PCmp`, a tuple and
     an `inr` allocated, a checked add) and the tick lookup per request.
+- **LIGHT unboxed (ninth holder, 2026-11-09; proved, closed, whole tree
+  builds).** GIR keeps a loop's accumulator in locals only when it is a
+  scalar (`YI`/`YB`/`YU`, or `YS` as ptr+len); a tuple or a sum is a heap
+  block. So LIGHT keeps only the order check, and the count moves to the
+  page:
+  - `GirFuseResp`: `pmerge` now requires a nonempty constant among the
+    pieces (`nelit`; app's first piece is `"<li id=\"t"`), so each value
+    adds at least a byte to the page (`render_ne`, `pmerge_ok`'s new
+    conjunct; `psub_ok` returns `Forall (fun v => 0 < slen v) V`, `foldp_len`:
+    `length o + length V <= length page`). LIGHT's steps: `lsi` (state the
+    last first field, started at `GI int_min`: `PCmp(last, v) = -1` then `v`;
+    no allocation; a first field equal to `int_min` bails) and `lsg` (any
+    type: `inl ()` then `inr last`, one sum block a value, no tuple, no add);
+    `lsi_ok`, `lsg_ok` (sorted and decodable), via `cmp_step`. `lstep` and
+    its count are gone.
+  - `GirFuseRespProg`: `inner o cl zi L P` runs LIGHT from `zi`, PAGE and
+    its close, then `if(PUn strlen(page) = len o + len cl; acc; <row in
+    front>)`: the page's length says whether values came (no value: open and
+    close only) and, since `strlen` fails out of range, bounds their number
+    (`in_range_le`), which the original's `PLen` needed. `lchoose t`
+    (untrusted) picks `lsi` when GirGen's pair value type is `TProd TInt _`
+    (app's `(id, text)`), else `lsg`; `lchoose_ok` proves both (`lgood`).
+    `scan_go` reworked (`strlen_sem`, `eqint_refl`, `eq_z`).
+  - Dump (`OL_WASM_FUSE_DUMP=2`, todo-get-10): LIGHT is `with([v3; v0];
+    if(PBin eq(PCmp(v1; v0); -1); v0; bail))` from
+    `-4611686018427387904`; the round ends `if(PBin eq(PUn strlen(v0); 9);
+    v5; matchl(v5; ...))`.
+  - Checked: `check.sh` (all six, both settings, reload and chained): every
+    hash equal, nothing bails, differs or is refused; Friendzi 438/438 both
+    settings, through the generated code, equal to `tick`.
+  - Measured (same script and conditions as the bullet above, 7 rounds,
+    medians (min-max), µs): unfused 186.8 (177.3-202.1), `vw` 72.4,
+    `1` **42.3 (41.3-67.1)**, `fd` 43.1 (41.3-45.8). So todo-get-1000 is at
+    the hand-built target (`fd`), 0.23 of unfused. Further gains are the
+    target's own costs (per todo the `PAppend` call, the index arithmetic,
+    the checked `PGet`; the tick lookup per request): the compiler piece's
+    scan case and `PAppend` inlining.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped

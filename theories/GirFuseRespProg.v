@@ -16,11 +16,13 @@
 
     where [T] is a light table built by one scan of the requests: per
     request, the group's code runs twice, rewritten by [GirFuseResp.psub]:
-    LIGHT (the values' first fields only, checked increasing and counted:
-    [lstep]) and PAGE (each todo's pieces appended straight onto the page,
-    started at the loop's "<ul>", then [R1]'s close "</ul>" appended in
-    place: the page is at the arena top then); when LIGHT found values, the
-    row [(rid, page)] is put in front, checked below the next row's id.
+    LIGHT (the values' first fields only, checked increasing: [lsi], an
+    unboxed integer state, or [lsg]; [lchoose]) and PAGE (each todo's
+    pieces appended straight onto the page, started at the loop's "<ul>",
+    then [R1]'s close "</ul>" appended in place: the page is at the arena
+    top then); the page's length says whether values came and bounds how
+    many (each adds a byte); with values, the row [(rid, page)] is put in
+    front, checked below the next row's id.
     [B'] is [B] with [R1]'s page ([concat (PAppend [] LOOP) "</ul>"])
     replaced by the row's finished page ([rwt]): no copy of the page is
     left in [B']; [MEMB] reads only the rows' first columns, which are the
@@ -28,10 +30,11 @@
 
     Correctness ([rrw_ok], a refinement): when the fused code returns,
     - [scan_go]: each request's round gave its row, id, values [V] (sorted,
-      decodable, counted in range) and page ([foldp V "<ul>"]), and the
-      group's code puts [map (pk [rid]) V] in front of any list
-      ([GirFuseResp.psub_ok], [lstep_ok], [vals_sorted]); the ids of the
-      requests with values are strictly increasing;
+      decodable, their number in range) and page ([foldp V "<ul>"] then
+      "</ul>"), and the group's code puts [map (pk [rid]) V] in front of
+      any list ([GirFuseResp.psub_ok], [lchoose_ok], [vals_sorted],
+      [foldp_len]); the ids of the requests with values are strictly
+      increasing;
     - [items_ok]: then [dp] returns the array of [(rid, V)] for those
       requests ([range_concat] for the pairs, [es_props]: sorted, keys
       decodable, [gfold] one group per request with values; the group
@@ -48,18 +51,55 @@ Import ListNotations.
 
 (** ** The light table's scan *)
 
-(** One request's round, after its row (local 1) and id (local 0): LIGHT,
-    PAGE (started at the open string [o], closed in place by [cl]: the page
-    is then at the arena top, so the close is no copy), then the row [(rid,
-    page)] in front when LIGHT found values. *)
-Definition inner (o cl : string) (l p : ge) : ge :=
-  XLet (XWith [XVar 0; XVar 1; XVar 2; XInl (XConst GU); XNil] l)
+(** One request's round, after its row (local 1) and id (local 0): LIGHT
+    (the values' order, from the state [zi]), PAGE (started at the open
+    string [o], closed in place by [cl]: the page is then at the arena top,
+    so the close is no copy); the page's length says whether values came
+    (each adds a byte: [GirFuseResp.nelit]) and bounds how many (in range,
+    or [PUn OStrLen] fails); with values, the row [(rid, page)] in front. *)
+Definition inner (o cl : string) (zi l p : ge) : ge :=
+  XLet (XWith [XVar 0; XVar 1; XVar 2; zi; XNil] l)
    (XLet (XPrim (PAppend [RLit cl]) [XWith [XVar 1; XVar 2; XVar 3; XConst (GS o); XNil] p])
-    (XCase (XVar 1) (XVar 6)
-      (XMatchL (XVar 6)
-        (XIf (XPrim PRowEq [XTup [XVar 3]; XTup [XVar 3]]) (XCons (XTup [XVar 3; XVar 1]) XNil) XBail)
-        (XIf (XPrim (PBin OEq) [XPrim PCmp [XVar 5; XProj 2 0 (XVar 0)]; XConst (GI (-1))])
-             (XCons (XTup [XVar 5; XVar 3]) (XVar 8)) XBail)))).
+    (XIf (XPrim (PBin OEq) [XPrim (PUn OStrLen) [XVar 0]; XConst (GI (Z.of_nat (String.length o + String.length cl)))])
+      (XVar 5)
+      (XMatchL (XVar 5)
+        (XIf (XPrim PRowEq [XTup [XVar 2]; XTup [XVar 2]]) (XCons (XTup [XVar 2; XVar 0]) XNil) XBail)
+        (XIf (XPrim (PBin OEq) [XPrim PCmp [XVar 4; XProj 2 0 (XVar 0)]; XConst (GI (-1))])
+             (XCons (XTup [XVar 4; XVar 2]) (XVar 7)) XBail)))).
+
+(** LIGHT's step [c] from the state [zi] checks the values' first fields
+    increasing and decodable. *)
+Definition lgood (zi c : ge) : Prop := forall G rho z ids r, geval G rho zi = Some z ->
+  foldlc G c ids z = Some r -> gsorted gcmp ids = true /\ Forall (fun v => exists u, dec v = Some u) ids.
+
+(** Which LIGHT (untrusted: any choice is proved): the unboxed one when the
+    values' first fields are integers (GirGen's type of the pairs' values). *)
+Definition lchoose (t : ty) : ge * ge :=
+  match t with TProd TInt _ => (XConst (GI int_min), lsi) | _ => (XInl (XConst GU), lsg) end.
+
+Lemma lchoose_ok : forall t, lgood (fst (lchoose t)) (snd (lchoose t)).
+Proof.
+  intros t G rho z ids r Ez Hf. unfold lchoose in *.
+  destruct t as [| | | | a b | |]; try (destruct a); cbn [fst snd] in Ez, Hf;
+    try (cbn in Ez; injection Ez as <-; exact (lsg_ok G ids r Hf)).
+  cbn in Ez. injection Ez as <-. destruct (lsi_ok G ids _ r Hf) as [S F]. split; [exact (gsorted_tail _ _ _ S) | exact F].
+Qed.
+
+Lemma strlen_sem : forall s, prim_sem (PUn OStrLen) [GS s] =
+  if in_range (Z.of_nat (String.length s)) then Some (GI (Z.of_nat (String.length s))) else None.
+Proof. reflexivity. Qed.
+
+Lemma eqint_refl : forall n, prim_sem (PBin OEq) [GI n; GI n] = Some (GB true).
+Proof.
+  intros n. change (prim_sem (PBin OEq) [GI n; GI n]) with (enc (VBool (value_eqb (VInt n) (VInt n)))).
+  rewrite (proj2 (GirProof.value_eqb_true (VInt n) (VInt n)) eq_refl). reflexivity.
+Qed.
+
+Lemma in_range_le : forall a b, (0 <= a <= b)%Z -> in_range b = true -> in_range a = true.
+Proof.
+  intros a b Hab H. unfold in_range, int_min, int_max in *. apply andb_true_iff in H as [H1 H2].
+  apply Z.leb_le in H1, H2. apply andb_true_iff. split; apply Z.leb_le; lia.
+Qed.
 
 Definition wrec : Type := (gv * gv * list gv * gv)%type.
 Definition wrid (w : wrec) : gv := match w with (_, r, _, _) => r end.
@@ -106,19 +146,17 @@ Proof. intros x y z H. cbn [prim_sem] in H. destruct (dec x) as [u|] eqn:D; [exi
 Lemma in_range_0 : in_range (Z.of_nat 0) = true.
 Proof. reflexivity. Qed.
 
-Lemma map_fst2_nil : forall V, map fst2 V = [] -> V = [].
-Proof. intros [|v V] H; [reflexivity | discriminate]. Qed.
 
-Theorem scan_go : forall G a1 a2 s o cl L P nh,
-  uses 1 a1 = false -> uses 2 a2 = false ->
-  psub true lstep 3 [0] s = Some P -> psub false lstep 3 [0] s = Some L ->
-  forall m r, range_go G [GL []] (XLet a1 (XLet a2 (inner o cl L P))) nh (GL []) m = Some r ->
+Theorem scan_go : forall G a1 a2 s o cl zi c L P nh,
+  uses 1 a1 = false -> uses 2 a2 = false -> lgood zi c ->
+  psub true c 3 [0] s = Some P -> psub false c 3 [0] s = Some L ->
+  forall m r, range_go G [GL []] (XLet a1 (XLet a2 (inner o cl zi L P))) nh (GL []) m = Some r ->
   exists Ws, length Ws = m /\
     (forall i, i < m -> rfact G a1 a2 s o cl (nh - Z.of_nat m + Z.of_nat i) (nth i Ws wd)) /\
     r = GL (map xrow (filter nz Ws)) /\
     gsorted gcmp (map wrid (filter nz Ws)) = true /\ Forall (fun w => dok (wrid w)) (filter nz Ws).
 Proof.
-  intros G a1 a2 s o cl L P nh U1 U2 B1 B2. induction m as [|m IH]; intros r H.
+  intros G a1 a2 s o cl zi c L P nh U1 U2 LG B1 B2. induction m as [|m IH]; intros r H.
   - cbn in H. injection H as <-. exists []. split; [reflexivity |]. split; [intros; lia |].
     split; [reflexivity | split; [reflexivity | constructor]].
   - cbn [range_go] in H.
@@ -135,27 +173,45 @@ Proof.
     assert (F2 : forall a, geval G [row; GI t; a; GL []] a2 = Some rid).
     { intros a. rewrite <- E2. exact (geval_upd G a2 [row; GI t] [GL []] a acc U2). }
     unfold inner in H.
-    assert (W1 : gevals G [rid; row; GI t; acc; GL []] [XVar 0; XVar 1; XVar 2; XInl (XConst GU); XNil] =
-                 Some [rid; row; GI t; GInl GU; GL []]) by reflexivity.
-    rewrite GirFuseGroup.geval_let, geval_with, W1 in H.
-    destruct (geval G [rid; row; GI t; GInl GU; GL []] L) as [lr|] eqn:EL; [| discriminate].
+    assert (W1 : forall z, geval G [rid; row; GI t; acc; GL []] zi = Some z ->
+      gevals G [rid; row; GI t; acc; GL []] [XVar 0; XVar 1; XVar 2; zi; XNil] = Some [rid; row; GI t; z; GL []]).
+    { intros z Ez. cbn [gevals geval nth_error]. rewrite Ez. reflexivity. }
+    assert (W0 : geval G [rid; row; GI t; acc; GL []] zi = None ->
+      gevals G [rid; row; GI t; acc; GL []] [XVar 0; XVar 1; XVar 2; zi; XNil] = None).
+    { intros Ez. cbn [gevals geval nth_error]. rewrite Ez. reflexivity. }
+    rewrite GirFuseGroup.geval_let, geval_with in H.
+    destruct (geval G [rid; row; GI t; acc; GL []] zi) as [zv|] eqn:Ezi;
+      [rewrite (W1 zv eq_refl) in H | rewrite (W0 eq_refl) in H; discriminate].
+    destruct (geval G [rid; row; GI t; zv; GL []] L) as [lr|] eqn:EL; [| discriminate].
     assert (EW : geval G [lr; rid; row; GI t; acc; GL []] (XWith [XVar 1; XVar 2; XVar 3; XConst (GS o); XNil] P) =
                  geval G [rid; row; GI t; GS o; GL []] P) by reflexivity.
     rewrite GirFuseGroup.geval_let in H.
     destruct (geval G [rid; row; GI t; GS o; GL []] P) as [pr0|] eqn:EP;
       [| rewrite (close_none G _ _ EW) in H; discriminate].
-    destruct (psub_ok lstep s 3 [0] P L B1 B2 G [rid; row; GI t] [GL []] (Some [rid]) (GS o) (GInl GU) pr0 lr
-                eq_refl (fun b => eq_refl) EP EL) as [V [FV [LV HV]]].
+    destruct (psub_ok c s 3 [0] P L B1 B2 G [rid; row; GI t] [GL []] (Some [rid]) (GS o) zv pr0 lr
+                eq_refl (fun b => eq_refl) EP EL) as [V [FV [LV [NV HV]]]].
+    destruct (LG G _ zv (map fst2 V) lr Ezi LV) as [Si Di].
     destruct (foldp_gs V o pr0 FV) as [ps ->].
+    pose proof (foldp_len V o ps FV NV) as LN.
     rewrite (close_eval G _ _ ps cl EW) in H.
     set (pr := GS (String.append ps cl)) in H.
     assert (FV' : exists ps', foldp V (GS o) = Some (GS ps') /\ pr = GS (String.append ps' cl)) by (exists ps; split; [exact FV | reflexivity]).
     assert (HV' : forall l, geval G [rid; row; GI t; GL l; GL []] s = Some (GL (map (pk [rid]) V ++ l)))
       by (intros l; exact (HV [rid] (or_intror eq_refl) l)).
-    rewrite geval_case, geval_var in H. cbn [nth_error] in H.
-    destruct (lstep_ok G (map fst2 V) lr LV) as [[V0 ->] | [y [-> [Rn [Si Di]]]]].
+    (* the page's length: in range, and the open and close strings' alone iff no values *)
+    set (n9 := Z.of_nat (String.length o + String.length cl)) in H.
+    set (lp := Z.of_nat (String.length (String.append ps cl))).
+    assert (EC : geval G [pr; lr; rid; row; GI t; acc; GL []] (XPrim (PBin OEq) [XPrim (PUn OStrLen) [XVar 0]; XConst (GI n9)]) =
+                 if in_range lp then prim_sem (PBin OEq) [GI lp; GI n9] else None).
+    { rewrite geval_prim. cbn [gevals]. rewrite geval_prim. cbn [gevals geval nth_error]. unfold pr. rewrite strlen_sem.
+      unfold lp. destruct (in_range _); reflexivity. }
+    rewrite geval_if, EC in H.
+    destruct (in_range lp) eqn:Rp; [| discriminate].
+    destruct (prim_sem (PBin OEq) [GI lp; GI n9]) as [[| [] | | | | | | | | |]|] eqn:E9; try discriminate.
     + (* no values: the accumulator as it was *)
-      apply map_fst2_nil in V0. subst V. rewrite geval_var in H. cbn [nth_error] in H. injection H as <-.
+      apply eq_z in E9. injection E9 as E9. unfold lp, n9 in E9. rewrite slen_app in E9.
+      assert (V = []) as -> by (destruct V; [reflexivity | cbn [length] in LN; lia]).
+      rewrite geval_var in H. cbn [nth_error] in H. injection H as <-.
       exists ((row, rid, [], pr) :: Ws). split; [cbn; lia |]. split.
       * intros [|i] Hi.
         -- cbn [nth]. replace (nh - Z.of_nat (S m) + Z.of_nat 0)%Z with t by (unfold t; lia).
@@ -165,9 +221,13 @@ Proof.
            apply RW. lia.
       * cbn [filter nz]. split; [reflexivity | split; [exact SW | exact DW]].
     + (* values: the row in front, its id below the next row's *)
-      rewrite length_map in Rn.
+      assert (VN : V <> []).
+      { intros ->. cbn [foldp] in FV. injection FV as <-. unfold lp, n9 in E9. rewrite slen_app, eqint_refl in E9.
+        discriminate. }
+      assert (Rn : in_range (Z.of_nat (length V)) = true).
+      { apply (in_range_le _ lp); [unfold lp; rewrite slen_app; lia | exact Rp]. }
       destruct (vals_sorted V (foldp_shape V _ _ FV) Si Di) as [SV DV].
-      assert (NZ : nz (row, rid, V, pr) = true) by (destruct V; [discriminate | reflexivity]).
+      assert (NZ : nz (row, rid, V, pr) = true) by (destruct V; [exfalso; exact (VN eq_refl) | reflexivity]).
       assert (RF0 : rfact G a1 a2 s o cl t (row, rid, V, pr)).
       { cbn [rfact]. split; [exact F1 | split; [exact F2 | split; [exact HV' |]]].
         split; [exact FV' | split; [exact SV | split; [exact DV | exact Rn]]]. }
@@ -825,11 +885,12 @@ Definition rrw (c : nat) (e : ge) : option ge :=
   | XGLet dp b =>
       match ip dp, findo b with
       | Some (m1, m2, g9, ts, t, lo, hi, a1, a2, s, gb, mb), Some (o, cl) =>
-          match psub true lstep 3 [0] s, psub false lstep 3 [0] s with
+          let zi := fst (lchoose t) in let lc := snd (lchoose t) in
+          match psub true lc 3 [0] s, psub false lc 3 [0] s with
           | Some P, Some L =>
               if peq gb gbody && peq mb (mbody 1) && negb (uses 1 a1) && negb (uses 2 a2) && okc c (o, cl) b then
                 Some (XIf (chk9 g9)
-                        (XGLet (XPrim PArr [XWith [XNil] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl L P))))])
+                        (XGLet (XPrim PArr [XWith [XNil] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl zi L P))))])
                                (rwt c (o, cl) b))
                         XBail)
               else None
@@ -851,8 +912,10 @@ Proof.
                 | n s c0 b0 | dp b | l n c0 | p es | ]; try discriminate.
   destruct (ip dp) as [[[[[[[[[[[[m1 m2] g9] ts] t] lo] hi] a1] a2] s] gb] mb]|] eqn:Ip; [| discriminate].
   destruct (findo b) as [[o cl]|]; [| discriminate].
-  destruct (psub true lstep 3 [0] s) as [P|] eqn:B1; [| discriminate].
-  destruct (psub false lstep 3 [0] s) as [L|] eqn:B2; [| discriminate].
+  pose proof (lchoose_ok t) as LG. cbv zeta in B.
+  destruct (lchoose t) as [zi lc]. cbn [fst snd] in B, LG.
+  destruct (psub true lc 3 [0] s) as [P|] eqn:B1; [| discriminate].
+  destruct (psub false lc 3 [0] s) as [L|] eqn:B2; [| discriminate].
   destruct (peq gb gbody && peq mb (mbody 1) && negb (uses 1 a1) && negb (uses 2 a2) && okc c (o, cl) b) eqn:C; [| discriminate].
   injection B as <-.
   repeat rewrite andb_true_iff in C. destruct C as [[[[Cg Cm] U1] U2] K].
@@ -862,17 +925,17 @@ Proof.
   destruct (geval G rho (chk9 g9)) as [[| [] | | | | | | | | |]|] eqn:C9; try discriminate.
   all: try (rewrite geval_bail in H; discriminate).
   rewrite geval_glet in H.
-  destruct (geval G rho (XPrim PArr [XWith [XNil] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl L P))))])) as [X2|] eqn:EX;
+  destruct (geval G rho (XPrim PArr [XWith [XNil] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl zi L P))))])) as [X2|] eqn:EX;
     [| discriminate].
   rewrite geval_prim in EX. cbn [gevals] in EX. rewrite geval_with in EX.
   change (gevals G rho [XNil]) with (Some [GL []]) in EX. cbv beta iota in EX.
-  destruct (geval G [GL []] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl L P))))) as [r0|] eqn:ER; [| discriminate].
+  destruct (geval G [GL []] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 (inner o cl zi L P))))) as [r0|] eqn:ER; [| discriminate].
   destruct r0; cbn [prim_sem] in EX; try discriminate. injection EX as <-.
   rewrite geval_range in ER.
   destruct (geval G [GL []] lo) as [[| | nl | | | | | | | |]|] eqn:Elo; try discriminate.
   destruct (geval G [GL []] hi) as [[| | nh | | | | | | | |]|] eqn:Ehi; try discriminate.
   cbn [geval nth_error] in ER.
-  destruct (scan_go G a1 a2 s o cl L P nh U1 U2 B1 B2 _ _ ER) as [Ws [LW [RW [Er [SW DW]]]]].
+  destruct (scan_go G a1 a2 s o cl zi lc L P nh U1 U2 LG B1 B2 _ _ ER) as [Ws [LW [RW [Er [SW DW]]]]].
   injection Er as ->. rewrite <- LW in RW.
   assert (FF : Forall (fok (o, cl)) (filter nz Ws)).
   { apply Forall_filter'. apply Forall_forall. intros w Hw. destruct (In_nth Ws w wd Hw) as [i [Hi <-]]. specialize (RW i Hi).

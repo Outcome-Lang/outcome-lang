@@ -9551,15 +9551,21 @@ val view_prog : int -> gprog -> gprog
 
 val fuse_view : int -> gprog -> gprog
 
+val nelit : rpiece list -> bool
+
 val pmerge : int -> ge -> ge option
 
 val emv : int list -> ge -> (ge * ge) option
 
 val psub : bool -> ge -> int -> int list -> ge -> ge option
 
-val lstep : ge
+val lsi : ge
 
-val inner : string -> string -> ge -> ge -> ge
+val lsg : ge
+
+val inner : string -> string -> ge -> ge -> ge -> ge
+
+val lchoose : ty -> ge * ge
 
 val gveq : gv -> gv -> bool
 
