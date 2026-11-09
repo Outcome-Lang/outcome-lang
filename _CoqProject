@@ -151,6 +151,7 @@ theories/GirWasmCarriedIns.v
 theories/GirWasmCarriedOwn.v
 theories/GirWasmCarriedLoadOwn.v
 theories/GirWasmCarriedLoadOrigin.v
+theories/GirWasmCarriedLoadTrace.v
 theories/GirWasmCarriedLoadPath.v
 theories/GirWasmCarriedScan.v
 theories/GirWasmCarriedTab.v
@@ -163,8 +164,10 @@ theories/WasmInsRowsHeader.v
 theories/WasmArrList.v
 theories/GirWasmCarriedTail.v
 theories/GirWasmCarriedPrefix.v
+theories/GirWasmCarriedEntry.v
 theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
+theories/GirWasmCarriedScanValue.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
