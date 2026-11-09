@@ -447,7 +447,7 @@ Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
-  inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
+  inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule

@@ -158,6 +158,9 @@ let make (a : Olart.server) =
   in
   (* one event: its tick, and what follows from it *)
   let run ev rid : (run, string) result =
+    match Olart.event_input_error prog.C.decls schema a.Olart.sinput_contracts a.Olart.sinput_keys ev with
+    | Some error -> Error ("tick refused: " ^ error)
+    | None ->
     let inputs = List.map (fun (r, vs) -> (Olart.intern r, vs)) (C.inputs_of prog.C.decls schema ev) in
     match C.gst_tick !cur true inputs with
     | None -> Error "tick did not reach a fixpoint within the fuel bound"

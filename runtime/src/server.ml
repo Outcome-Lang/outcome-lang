@@ -957,7 +957,13 @@ let schema (p : Elab.program) = { msgs = p.Elab.msgs_in; exts = p.Elab.exts; con
    comparisons hit the physical-equality fast path. *)
 let event_inputs st ev =
   Devtools.record_event (Zint.int_of_z (ev_rid ev)) ev;
-  List.map (fun (r, vs) -> (Lexer.intern r, vs)) (inputs_of st.program.Elab.prog.decls (schema st.program) ev)
+  let p = st.program in
+  let raw = Olart.event_facts p.Elab.prog.decls (schema p) ev in
+  (* Preserve a failing batch for enqueue_inputs to refuse, before a legacy
+     port filter can hide the offending row. No evaluator sees this batch. *)
+  let facts = match Olart.input_error p.Elab.input_contracts p.Elab.input_keys raw with
+    | Some _ -> raw | None -> inputs_of p.Elab.prog.decls (schema p) ev in
+  List.map (fun (r, vs) -> (Lexer.intern r, vs)) facts
 
 (* One tick of the verified core: check the declared outcomes, store the state
    change, and only then make it current. *)
@@ -1159,6 +1165,9 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
   let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_caps b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
+  match Olart.input_error st.program.Elab.input_contracts st.program.Elab.input_keys inputs with
+  | Some error -> failed ("tick refused: " ^ error)
+  | None ->
   match !sbox with
   | Some b when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) ->
       failed "This request is bigger than the sandbox allows, so it was not run\n"
@@ -1217,9 +1226,13 @@ let waiting : item Queue.t = Queue.create ()
 
 let log_error e = Printf.printf "error: %s\n%!" (Printexc.to_string e)
 
-let enqueue_inputs ?(abort = log_error) ~what ~rid inputs finish = Queue.add { rid; inputs; what; finish; abort } waiting
+let enqueue_inputs ?(abort = log_error) st ~what ~rid inputs finish =
+  (* Serial, parallel and remote execution share this admission check. *)
+  match Olart.input_error st.program.Elab.input_contracts st.program.Elab.input_keys inputs with
+  | Some error -> finish (Failed ("tick refused: " ^ error))
+  | None -> Queue.add { rid; inputs; what; finish; abort } waiting
 
-let enqueue ?abort st ~what ~rid ev finish = enqueue_inputs ?abort ~what ~rid (event_inputs st ev) finish
+let enqueue ?abort st ~what ~rid ev finish = enqueue_inputs ?abort st ~what ~rid (event_inputs st ev) finish
 
 let pool : Pool.t option ref = ref None
 
@@ -1534,7 +1547,7 @@ let handle st fd (req : request) =
   end
   else
   let inputs = event_inputs st ev in
-  enqueue_inputs ~what:(req.meth ^ " " ^ req.target) ~rid inputs
+  enqueue_inputs st ~what:(req.meth ^ " " ^ req.target) ~rid inputs
     ~abort:(fun e -> log_error e; close ())
     (fun res ->
       let status, headers, body = respond rid res in
@@ -1788,6 +1801,9 @@ let migrate (p : Elab.program) path =
         @ (if declared "tick" then [ ("tick", [ VInt z ]) ] else [])
         @ if declared "time" then [ ("time", [ VInt z; VInt (Zint.z_of_int (int_of_float (Unix.gettimeofday () *. 1000.))) ]) ] else []
       in
+      (match Olart.input_error p.Elab.input_contracts p.Elab.input_keys inputs with
+       | Some error -> Printf.eprintf "%s: migration refused: %s\n" path error; exit 1
+       | None -> ());
       match tick 100_000 p.Elab.prog (add_facts m.Storage.kept []) (add_facts inputs []) with
       | None ->
           Printf.eprintf "%s: migrating it did not reach a fixpoint\n" path;
@@ -1889,7 +1905,8 @@ let client_artifact (c : Elab.program) : Olart.t =
         c.Elab.imports
   in
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
-    msgs_out = c.Elab.msgs_out; report; keys = c.Elab.keys; answers = c.Elab.answers }
+    msgs_out = c.Elab.msgs_out; report; keys = c.Elab.keys; answers = c.Elab.answers;
+    input_contracts = c.Elab.input_contracts; input_keys = c.Elab.input_keys }
 
 (* A server program as another host gets it (Olart.server): compiled and
    proved here, once; the host only runs it (runtime/cloudflare). *)
@@ -1915,7 +1932,8 @@ let server_artifact (p : Elab.program) : Olart.server =
             nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields;
             nbody = Option.value ~default:"" n.Elab.net_body; nblob = Option.value ~default:"" n.Elab.net_blob })
         p.Elab.nets;
-    sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in }
+    sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in;
+    sinput_contracts = p.Elab.input_contracts; sinput_keys = p.Elab.input_keys }
 
 (* ---------- ports ----------
 
@@ -2120,7 +2138,9 @@ let serve_worker (p : Elab.program) ~port ~workers =
   (* the outcomes of a tick on state [before] *)
   let ok before inputs state' out = violations p ~before inputs state' out = [] in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  Remote.serve_worker p ~port ~pool ~step:(fun s inp -> try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
+  Remote.serve_worker p ~port ~pool ~step:(fun s inp ->
+    if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
+    else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
 let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();

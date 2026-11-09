@@ -34,3 +34,22 @@ test('string checks combine with exclusive input keys', () => {
   assert.throws(() => loaded.prog.tick({instruct: [['*']]}), /checked input condition failed: instruct/);
   assert.throws(() => loaded.prog.tick({instruct: [['+'], ['-']]}), /key instruct/);
 });
+
+test('validated input ranges and keys prove the output without repeated guards', () => {
+  const loaded = OLPlay.load(`
+input num(rid:int, n:int) { checked key rid. checked n >= 1 && n <= 99. }
+input instruction(rid:int, instr:str) { checked key rid. }
+output out(rid:int, n:int) { key rid. always n >= 0 && n <= 100. }
+out(r,n+1) :- num(r,n), instruction(r,i), i == "+".
+out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
+`);
+  assert.equal(loaded.ok, true, JSON.stringify(loaded.errors));
+  assert.ok(loaded.report.some(line => line.includes('validated before evaluation')));
+  assert.ok(!loaded.report.some(line => line.includes('NOT proved')));
+  for (const prog of [loaded.prog, loaded.prog.fresh()]) {
+    for (const [n, op, result] of [[1,'-',0], [99,'+',100], [2,'+',3]])
+      assert.deepEqual(prog.tick({num:[[n]], instruction:[[op]]}).out.out, [[result]]);
+    assert.throws(() => prog.tick({num:[[100]], instruction:[['+']]}), /checked input condition/);
+    assert.throws(() => prog.tick({num:[[2]], instruction:[['+'],['-']]}), /input key/);
+  }
+});

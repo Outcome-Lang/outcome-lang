@@ -4905,6 +4905,8 @@ val ev_time : event -> Big_int_Z.big_int
 
 val contract_ok : props -> fact -> bool
 
+val input_contracts_ok : props -> (rel * int list) list -> db -> bool
+
 val inputs_of : reldecl list -> schema -> event -> db
 
 val c_int : Big_int_Z.big_int -> expr

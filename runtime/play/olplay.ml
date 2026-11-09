@@ -54,6 +54,9 @@ let report (p : Elab.program) : string list =
     end
   in
   let block title l = if l <> [] then (say title; List.iter (fun l -> say ("  " ^ l)) l) in
+  block "input contracts (validated before evaluation):"
+    (List.map (fun (d : Ast.prop_decl) -> d.ptext) p.Elab.input_report
+     @ List.map (fun (r, _) -> "checked input key " ^ r) p.Elab.input_keys);
   block "inferred of views, and proved:" p.Elab.inferred;
   props "proved for every run:" p.Elab.prop_report;
   List.iter say p.Elab.part_report;
@@ -80,7 +83,8 @@ let artifact (c : Elab.program) : Olart.t =
       c.Elab.rels
   in
   { Olart.prog = c.Elab.prog; init = c.Elab.init; inputs; shared = c.Elab.shared; msgs_in = c.Elab.msgs_in;
-    msgs_out = c.Elab.msgs_out; report = []; keys = c.Elab.keys; answers = c.Elab.answers }
+    msgs_out = c.Elab.msgs_out; report = []; keys = c.Elab.keys; answers = c.Elab.answers;
+    input_contracts = c.Elab.input_contracts; input_keys = c.Elab.input_keys }
 
 let strs l = Js.Unsafe.inject (Js.array (Array.of_list (List.map Js.string l)))
 

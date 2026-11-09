@@ -15,8 +15,8 @@ let emit ?(checked = false) name source =
     else None) p.Elab.rels in
   let artifact = { Olart.prog = p.Elab.prog; init = p.Elab.init; inputs; shared = [];
     msgs_in = p.Elab.msgs_in; msgs_out = p.Elab.msgs_out; report = [];
-    keys = p.Elab.keys; answers = p.Elab.answers } in
-  List.iter (fun key -> assert (List.mem key (Olart.browser_input_keys artifact))) p.Elab.core_spec.cs_input_keys;
+    keys = p.Elab.keys; answers = p.Elab.answers; input_contracts = p.Elab.input_contracts; input_keys = p.Elab.input_keys } in
+  List.iter (fun key -> assert (List.mem key (Olart.browser_input_keys artifact @ artifact.Olart.input_keys))) p.Elab.core_spec.cs_input_keys;
   let text = Olart.encode artifact in
   assert (Olart.decode text = artifact);
   write (name ^ ".olc") text;
@@ -50,4 +50,23 @@ from server arrived(value:int).
 checked arrived(value) => value > 0 && value < 100.
 state accepted(n:int) { key n. keep. }
 add accepted(n) :- arrived(_, n).
-|}
+|};
+  emit "ranges" {|
+input num(rid:int, n:int) { checked key rid. checked n >= 1 && n <= 99. }
+input instruction(rid:int, instr:str) { checked key rid. }
+output out(rid:int, n:int) { key rid. always n >= 0 && n <= 100. }
+out(r,n+1) :- num(r,n), instruction(r,i), i == "+".
+out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
+|};
+  let server = Elab.compile {|
+input request(rid:int, method:str, path:str) { checked method == "GET". }
+input form(rid:int, name:str, value:str) { checked key (). checked name != "bad". }
+from client arrived(value:int).
+checked arrived(value) => value >= 1 && value <= 99.
+state accepted(path:str) { key path. keep. }
+add accepted(path) :- request(_,_,path).
+add accepted(show(n)) :- arrived(_,_,n).
+output response(rid:int, status:int, ctype:str, body:str)
+response(r,200,"text/plain",password_hash(path,"salt")) :- request(r,_,path).
+|} in
+  write "contracts.ols" (Olart.encode_server (Olc.Server.server_artifact server))

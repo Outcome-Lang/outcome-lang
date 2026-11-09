@@ -31,7 +31,7 @@ let () =
     let p = Elab.compile (read_file Sys.argv.(1)) in
     let a =
       { Olart.prog = p.Elab.prog; init = []; inputs = [ ("data", [ C.TStr ]) ]; shared = []; msgs_in = []; msgs_out = [];
-        report = []; keys = []; answers = [] }
+        report = []; keys = []; answers = []; input_contracts = []; input_keys = [] }
     in
     let oc = open_out_bin Sys.argv.(3) in
     output_string oc (Olart.encode a);

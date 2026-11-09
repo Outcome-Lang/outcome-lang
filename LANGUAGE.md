@@ -1122,14 +1122,31 @@ columns by their declared names (`num(n)`). A block uses its declared column nam
 Several `checked` lines all apply; `checked key rid.` can also enforce at most one
 distinct fact per tick. `checked always COND.` is an alias in an input block.
 
-One invalid fact rejects the entire tick, including a batch with valid facts: no
-state changes or outputs are committed. Conditions are boolean expressions over
-that input's columns. They do not become assumptions for static proofs; use a
-guarded view when subsequent rules need a statically proved range. Plain `always`
-on arbitrary inputs remains an error. Internally, each condition is lowered to a
-private view and the existing verified key monitor; no new trusted checker is used.
+These are **input contracts**: the host checks every condition and input key on
+the decoded facts before evaluating any rule. One invalid fact rejects the entire
+tick, including a batch with valid facts: no rules run, state changes, or outputs
+are produced. Conditions are boolean expressions over that input's own columns.
+The compiler uses the validated properties and keys as premises of its proofs:
 
-A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
+```
+input num(rid: int, n: int) {
+  checked key rid.
+  checked n >= 1 && n <= 99.
+}
+input instruction(rid: int, instr: str) { checked key rid. }
+output out(rid: int, n: int) { key rid. always n >= 0 && n <= 100. }
+out(r,n+1) :- num(r,n), instruction(r,i), i == "+".
+out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
+```
+
+Both output guarantees are proved without repeating the input range in the rules.
+The contracts travel with the compiled program, including browser plans and server
+artifacts. The entry checker is extracted from Rocq; `input_contracts_ok_sound`
+proves that acceptance establishes every condition and key. Plain `always` on
+arbitrary inputs remains an error. Existing port filters keep their filtering
+behavior, but explicit input contracts reject a failing event before that filtering.
+
+A `checked` outcome on derived facts or state is proved if it can be; otherwise extracted, verified monitors check
 it on every tick, and if it fails the tick is rolled back and the client gets a 500
 naming it. A server's client (`serve client`) runs the same checks in the browser: a
 client tick that breaks a `checked` outcome is not applied.

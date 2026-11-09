@@ -20824,6 +20824,12 @@ let contract_ok c f =
     (&&) (pf_pure pr.pbody) (pf_check [] (combine pr.pvars0 (snd f)) pr.pbody))
     (props_of c (fst f))
 
+(** val input_contracts_ok : props -> (rel * int list) list -> db -> bool **)
+
+let input_contracts_ok c k0 d =
+  (&&) (forallb (contract_ok c) d)
+    (forallb (fun k1 -> key_check d (fst k1) (snd k1)) k0)
+
 (** val inputs_of : reldecl list -> schema -> event -> db **)
 
 let inputs_of d s ev =

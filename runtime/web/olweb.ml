@@ -172,6 +172,8 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
      breaks a [checked] outcome is refused (an exception naming it), and
      the state stays as it was *)
   let run (facts : C.db) : Js.Unsafe.any =
+    (match Olart.input_error a.Olart.input_contracts a.Olart.input_keys facts with
+     | Some error -> fail ("tick refused: " ^ error) | None -> ());
     (* Direct tick/receive calls can bypass the DOM event bridge. Validate
        their input keys before evaluation, state changes, or outbound effects. *)
     List.iter

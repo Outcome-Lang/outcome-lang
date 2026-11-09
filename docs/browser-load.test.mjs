@@ -22,6 +22,16 @@ function load(name, mode) {
 }
 
 for (const mode of ['text', 'plan', 'text and plan']) {
+  test(`OL.load (${mode}) enforces the input premises of proved output ranges and keys`, () => {
+    const loaded = load('ranges', mode);
+    for (const prog of [loaded, loaded.fresh()]) {
+      assert.deepEqual(prog.tick({num:[[99]], instruction:[['+']]}).out.out, [[100]]);
+      assert.deepEqual(prog.tick({num:[[1]], instruction:[['-']]}).out.out, [[0]]);
+      assert.throws(() => prog.tick({num:[[100]], instruction:[['+']]}), /checked input condition/);
+      assert.throws(() => prog.tick({num:[[2]], instruction:[['+'],['-']]}), /input key/);
+      assert.deepEqual(prog.tick({num:[[2]], instruction:[['+']]}).out.out, [[3]]);
+    }
+  });
   test(`OL.load (${mode}) preserves checked inputs in artifacts and rolls back mixed batches`, () => {
     const loaded = load('checked', mode);
     for (const prog of [loaded, loaded.fresh()]) {

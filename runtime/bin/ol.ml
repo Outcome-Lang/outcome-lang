@@ -330,6 +330,11 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
         | Ok (c, names) -> pr "  %-4d %s: %s\n" pos.line r.Oc_core.head (Bounds.show c names)
         | Error _ -> ())
       bounds;
+  if p.Elab.input_report <> [] || p.Elab.input_keys <> [] then begin
+    pr "input contracts (validated before evaluation):\n";
+    List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.input_report;
+    List.iter (fun (r, _) -> pr "       checked input key %s\n" r) p.Elab.input_keys
+  end;
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
     List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report

@@ -92,6 +92,9 @@ type program = {
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
+  input_contracts : C.props; (* checked conditions, validated before any rule runs *)
+  input_keys : (string * int list) list; (* explicit checked keys of input batches *)
+  input_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
   desktop : (string * string * string option) option;
   terminal : string option; (* the program a desktop app's terminals run, as written *)
@@ -5599,19 +5602,13 @@ let resolve_named (decls : decl list) : decl list =
   in
   List.map decl decls
 
-(* A checked input condition is a verified key monitor, not a premise of
-   the program's proofs. Every matching input makes [true]; a violating one
-   also makes [false]. The empty key rejects precisely those ticks, including
-   batches containing both valid and invalid rows. No artifact change or new
-   trusted runtime checker is needed. The host checks before committing state
-   or delivering any outputs, exactly as for an explicit checked key. *)
+(* Normalize selected input columns. Keep the declaration as a contract:
+   the verified entry checker establishes it before any rule is evaluated. *)
 let checked_inputs decls =
   let inputs = List.filter_map (function
     | DRel (RInput, n, cs, _) -> Some (n, List.map fst cs)
     | DMsg (true, client, n, cs, _) -> Some (n, "rid" :: (if client then ["conn"] else []) @ List.map fst cs)
     | _ -> None) decls in
-  let names = List.filter_map (function DRel (_, n, _, _) | DMsg (_, _, n, _, _) | DShared (n, _, _) -> Some n | _ -> None) decls in
-  let serial = ref 0 in
   List.concat_map (function
     | DChecked (DProp d, p) ->
         if d.pnext then error p "checked input conditions describe this tick, not next state";
@@ -5628,17 +5625,7 @@ let checked_inputs decls =
                   && List.for_all (fun x -> List.mem x cols) vars then
             List.map (fun col -> { e = (if List.mem col vars then EVar col else EWild); pos = p }) cols
           else error p "%s has %d columns: name them all, or select columns by their declared names" d.prel (List.length cols) in
-        let rec fresh () =
-          incr serial;
-          let n = d.prel ^ "#checked" ^ string_of_int !serial in
-          if List.mem n names then fresh () else n in
-        let monitor = Lexer.intern (fresh ()) in
-        let atom = LExpr { e = ECall (d.prel, args); pos = p } in
-        let head value = { hname = monitor; hargs = [{ e = EBool value; pos = p }]; hagg = None; hpos = p } in
-        [ DRel (RView, monitor, [("ok", TyBool)], p);
-          DRule (false, head true, [atom]);
-          DRule (false, head false, [atom; LExpr { e = EUn ("!", d.prhs); pos = p }]);
-          DChecked (DKey (monitor, [], p), p) ]
+        [DChecked (DProp { d with pargs = args }, p)]
     | d -> [d]) decls
 
 let compile ?(file = "") ?(browser = false) (src : string) : program =
@@ -6052,10 +6039,27 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
         error p "%s has no column %s" name missing
   in
   let col_index name col p = List.hd (col_indexes name [ col ] p) in
+  let input_keys = List.filter_map (function
+    | DChecked (DKey (name, cols, p), _) when (rel_info c name p).role = RInput && not (List.mem name shared_names) ->
+        Some (name, col_indexes name cols p)
+    | _ -> None) decls in
+  let input_decls = List.filter_map (function
+    | DChecked (DProp d, _) ->
+        let rp = elab_prop ~contracts:[d.prel] c d in
+        if not (C.prop_wf cdecls rp) || not (C.pf_pure (snd rp).C.pbody) then
+          error d.ppos "an input contract must be a boolean condition on that input's own columns";
+        Some (d, rp)
+    | _ -> None) decls in
+  let input_contracts = List.map snd input_decls in
+  (* Sandboxes retain their existing restriction on runtime refusals. *)
+  if !sandbox && (input_keys <> [] || input_contracts <> []) then
+    error {line = 1; col = 1} "a sandboxed program cannot declare checked input contracts";
   (* outcomes, each with whether it may stay a run-time check ([checked ...]) and its position *)
   let outcome_decls =
     List.filter_map
       (function
+        | DChecked (DProp _, _) -> None
+        | DChecked (DKey (name, _, p), _) when (rel_info c name p).role = RInput && not (List.mem name shared_names) -> None
         | DChecked (_, p) when !sandbox ->
             error p "a sandboxed program proves every outcome: a run-time check rolls a tick back, and whether a tick is rolled back could depend on anything"
         | DChecked (((DKey _ | DAnswers _) as d), _) -> Some (d, true)
@@ -6126,7 +6130,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
   let contracts = List.map snd contract_decls in
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
-  let base = platform @ contracts @ List.map snd imports @ List.map snd elaborated in
+  let base = platform @ contracts @ input_contracts @ List.map snd imports @ List.map snd elaborated in
   (* what each proof will cost, before any runs (estimate_costs) *)
   let estimates =
     let key_label (r, ks) =
@@ -6171,11 +6175,12 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
             (String.concat ", " (List.filter_map (fun c -> if List.memq c kept then None else Some (fst c)) cands));
         kept))
   in
-  let props = platform @ contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
+  let props = platform @ contracts @ input_contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
   let src (d : prop_decl) = Printf.sprintf "line %d: %s" d.ppos.line d.ptext in
   let cs_props =
     List.map (fun p -> ("a platform theorem (Platform.v)", p)) platform
     @ List.map (fun (d, p) -> (src d ^ "  [a port's contract: checked on entry]", p)) contract_decls
+    @ List.map (fun (d, p) -> (src d ^ "  [an input contract: validated before evaluation]", p)) input_decls
     @ List.map (fun (d, p) -> (src d ^ "  [of a copy: proved from the server's properties]", p)) imports
     @ List.map (fun p -> ("inferred lemma", p)) inferred
     @ List.map (fun (d, p) -> (src d, p)) elaborated
@@ -6318,7 +6323,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
        @ (if browser || List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
        @ if desktop <> None then browser_keys @ desktop_keys else [])
-    @ imported_keys @ stored_keys
+    @ input_keys @ imported_keys @ stored_keys
   in
   if trace then
     Printf.eprintf "      keys of inputs: %s
@@ -7154,6 +7159,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
     ports_out = List.filter_map (fun (r, inc, port, _) -> if inc then None else Some (r, port)) ports;
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
     exts; jsons; contracts; contract_report = List.map fst contract_decls;
+    input_contracts; input_keys; input_report = List.map fst input_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
     desktop;
     terminal;

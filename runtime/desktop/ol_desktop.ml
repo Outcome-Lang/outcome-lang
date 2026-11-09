@@ -456,6 +456,9 @@ let load_state () : C.db =
                 @ (if declared "tick" then [ ("tick", [ now ]) ] else [])
                 @ if declared "now" then [ ("now", [ now; now ]) ] else []
               in
+              match Olart.input_error (a ()).Olart.input_contracts (a ()).Olart.input_keys inputs with
+              | Some error -> prerr_endline ("migration refused: " ^ error); None
+              | None ->
               match C.tick 100_000 (a ()).Olart.prog st (C.add_facts inputs []) with
               | Some (st', _) ->
                   Printf.printf "saved state: migrated %s (%d saved facts read)\n%!"
@@ -1127,6 +1130,9 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     @ (match viewer with Some w when declared "viewer" -> [ fact "viewer" [ r; vint w ] ] | _ -> [])
     @ List.filter_map (fun (n, vs) -> if declared n then Some (fact n (r :: vs)) else None) given
   in
+  match Olart.input_error (a ()).Olart.input_contracts (a ()).Olart.input_keys inputs with
+  | Some error -> prerr_endline ("tick refused: " ^ error); None
+  | None ->
   if full_ticks then
     match C.tick fuel (a ()).Olart.prog !state inputs with
     | Some (st', out) -> Some (ist_now (), st', out)
@@ -1453,6 +1459,10 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   t.trid <- t.trid + 1;
   let r = vint t.trid in
   let facts = List.filter_map (fun (n, vs) -> if term_declared n then Some (fact n (r :: vs)) else None) given in
+  let tp = Option.get !app.Olart.terminal in
+  match Olart.input_error tp.Olart.input_contracts tp.Olart.input_keys facts with
+  | Some error -> prerr_endline ("terminal tick refused: " ^ error)
+  | None ->
   match C.ist_tick t.ist facts with
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (((i, _), _), out) ->
@@ -1545,11 +1555,15 @@ let term_feed id data =
 let term_page (t : vterm) =
   match !app.Olart.terminal with
   | None -> ""
-  | Some _ -> (
+  | Some tp -> (
       (* incrementally, from its carried state (IncrState.ist_tick_spec: the
          same outputs as a full tick); a draw changes nothing, so the carried
          state stays as it was *)
-      match C.ist_tick t.ist (if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else []) with
+      let facts = if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else [] in
+      match Olart.input_error tp.Olart.input_contracts tp.Olart.input_keys facts with
+      | Some error -> prerr_endline ("terminal render refused: " ^ error); ""
+      | None ->
+      match C.ist_tick t.ist facts with
       | None -> ""
       | Some (_, out) ->
           let b = Buffer.create 8192 in

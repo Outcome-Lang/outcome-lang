@@ -25,6 +25,8 @@ type t = {
      on every tick, as the server does, and refuses a tick that breaks one *)
   keys : (string * int list) list;
   answers : (string * int * (string * int) list) list;
+  input_contracts : C.props; (* checked before evaluation; premises of the proofs *)
+  input_keys : (string * int list) list;
 }
 
 (* Browser input keys are one host contract, shared by the compiler and the
@@ -34,12 +36,32 @@ let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
     ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
 
-(* The compiler lowers checked input conditions to private empty-key views. *)
+(* Compatibility diagnostics for artifacts made before input contracts. *)
 let checked_input_error name =
   match String.index_opt name '#' with
   | Some i when String.length name > i + 8 && String.sub name i 8 = "#checked" ->
       Some ("checked input condition failed: " ^ String.sub name 0 i)
   | _ -> None
+
+(* This predicate is extracted from Platform.input_contracts_ok. Passing it
+   establishes all the input premises used by the compiler's proof checker. *)
+let input_error contracts keys facts =
+  if C.input_contracts_ok contracts keys facts then None
+  else match List.find_opt (fun f -> not (C.contract_ok contracts f)) facts with
+  | Some (r, _) -> Some ("checked input condition failed: " ^ r)
+  | None ->
+      let r, _ = List.find (fun (r, ks) -> not (C.key_check facts r ks)) keys in
+      Some ("checked input key " ^ r ^ " does not hold: two facts share a key")
+
+(* Check decoded, well-typed facts BEFORE legacy port contracts filter them.
+   Otherwise a bad row could disappear and a partial batch could be accepted. *)
+let event_facts decls schema ev =
+  List.filter (C.input_ok decls)
+    (("tick", [C.VInt (C.ev_rid ev)]) ::
+     ("time", [C.VInt (C.ev_rid ev); C.VInt (C.ev_time ev)]) :: C.expand_event schema ev)
+
+let event_input_error decls schema contracts keys ev =
+  input_error contracts keys (event_facts decls schema ev)
 
 let browser_input_keys (a : t) =
   let schema = { C.msgs = a.msgs_in; exts = []; contract = []; jsons = [] } in
@@ -266,8 +288,27 @@ let sx_rels = function L l -> List.map (function L [ n; L ts ] -> (sx_name n, Li
 let fact_sx ((r, vs) : C.fact) = L (name r :: List.map value_sx vs)
 let sx_fact = function L (r :: vs) -> (sx_name r, List.map sx_value vs) | _ -> bad "a fact"
 
+let rec pf_sx = function
+  | C.PfGuard e -> L [ A "guard"; expr_sx e ]
+  | C.PfAtom (r, ps) -> L (A "atom" :: name r :: List.map pat_sx ps)
+  | C.PfAnd (a, b) -> L [ A "and"; pf_sx a; pf_sx b ]
+  | C.PfOr (a, b) -> L [ A "or"; pf_sx a; pf_sx b ]
+
+let rec sx_pf = function
+  | L [ A "guard"; e ] -> C.PfGuard (sx_expr e)
+  | L (A "atom" :: r :: ps) -> C.PfAtom (sx_name r, List.map sx_pat ps)
+  | L [ A "and"; a; b ] -> C.PfAnd (sx_pf a, sx_pf b)
+  | L [ A "or"; a; b ] -> C.PfOr (sx_pf a, sx_pf b)
+  | _ -> bad "a property"
+
+let prop_sx ((r, p) : C.rel * C.prop) = L [ name r; L (List.map name p.C.pvars0); pf_sx p.C.pbody ]
+
+let sx_prop = function
+  | L [ r; L vs; b ] -> (sx_name r, { C.pvars0 = List.map sx_name vs; C.pbody = sx_pf b })
+  | _ -> bad "a property"
+
 let client_sx (a : t) : sx =
-  L [ A "ol-client-2";
+  L [ A "ol-client-3";
       L (List.map decl_sx a.prog.C.decls);
       L (List.map (fun s -> L (List.map rule_sx s)) a.prog.C.strata);
       L (List.map rule_sx a.prog.C.next_rules);
@@ -277,10 +318,13 @@ let client_sx (a : t) : sx =
       L (List.map (fun (r, ks) -> L [ name r; L (List.map (fun k -> A (string_of_int k)) ks) ]) a.keys);
       L (List.map (fun (src, k, ts) ->
              L [ name src; A (string_of_int k); L (List.map (fun (t, kt) -> L [ name t; A (string_of_int kt) ]) ts) ])
-           a.answers) ]
+           a.answers);
+      L (List.map prop_sx a.input_contracts);
+      L (List.map (fun (r, ks) -> L [ name r; L (List.map (fun k -> A (string_of_int k)) ks) ]) a.input_keys) ]
 
-let sx_client = function
-  | L [ A "ol-client-2"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report; L keys; L answers ] ->
+let rec sx_client = function
+  | L (A "ol-client-2" :: fields) -> sx_client (L (A "ol-client-3" :: fields @ [L []; L []]))
+  | L [ A "ol-client-3"; L decls; L strata; L next; L init; inputs; shared; msgs_in; msgs_out; L report; L keys; L answers; L contracts; L input_keys ] ->
       let num = function A a -> (match int_of_string_opt a with Some k -> k | None -> bad "a column") | _ -> bad "a column" in
       { prog =
           { C.decls = List.map sx_decl decls;
@@ -296,8 +340,10 @@ let sx_client = function
               | L [ src; k; L ts ] ->
                   (sx_name src, num k, List.map (function L [ t; kt ] -> (sx_name t, num kt) | _ -> bad "a target") ts)
               | _ -> bad "an answers outcome")
-            answers }
-  | _ -> raise (Bad "not a compiled client program (ol-client-2)")
+            answers;
+        input_contracts = List.map sx_prop contracts;
+        input_keys = List.map (function L [ r; L ks ] -> (sx_name r, List.map num ks) | _ -> bad "an input key") input_keys }
+  | _ -> raise (Bad "not a compiled client program (ol-client-3)")
 
 let encode (a : t) : string = to_string (client_sx a)
 let decode (src : string) : t = sx_client (of_string src)
@@ -423,7 +469,7 @@ let base64 (s : string) =
 (* client.plan for a client whose client.olc is [olc] *)
 let plan_blob (olc : string) (a : t) : string =
   let p = { p_art = a; p_iplan = C.iplan_of a.prog; p_wf = C.wf_prog a.prog } in
-  plan_hash olc ^ "\n" ^ base64 (bin_write (Obj.repr p))
+  plan_hash olc ^ "\n" ^ base64 ("OLP3" ^ bin_write (Obj.repr p))
 
 (* the plan in client.plan's bytes (its base64 decoded), if it is the one of
    [olc] when that text is at hand (the plan holds the program itself, so a
@@ -432,7 +478,21 @@ let plan_read ?olc (hash : string) (bytes : string) : (plan, string) result =
   match olc with
   | Some olc when hash <> plan_hash olc -> Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
   | _ ->
-    match (Obj.obj (bin_read bytes) : plan) with
+    (* The marker makes older runtimes refuse plans with input premises,
+       rather than silently run them without checking those premises. *)
+    match (if String.starts_with ~prefix:"OLP3" bytes then
+             (Obj.obj (bin_read (String.sub bytes 4 (String.length bytes - 4))) : plan)
+           else
+             let old = bin_read bytes in
+             if Obj.is_int old || Obj.size old <> 3 then failwith "bad legacy plan";
+             let a = Obj.field old 0 in
+             if Obj.is_int a || Obj.size a <> 9 then failwith "bad legacy artifact";
+             let art = { prog = Obj.obj (Obj.field a 0); init = Obj.obj (Obj.field a 1);
+                         inputs = Obj.obj (Obj.field a 2); shared = Obj.obj (Obj.field a 3);
+                         msgs_in = Obj.obj (Obj.field a 4); msgs_out = Obj.obj (Obj.field a 5);
+                         report = Obj.obj (Obj.field a 6); keys = Obj.obj (Obj.field a 7);
+                         answers = Obj.obj (Obj.field a 8); input_contracts = []; input_keys = [] } in
+             { p_art = art; p_iplan = Obj.obj (Obj.field old 1); p_wf = Obj.obj (Obj.field old 2) }) with
     | p -> Ok p
     | exception e -> Error ("it could not be read: " ^ Printexc.to_string e)
 
@@ -461,25 +521,6 @@ type app = {
   stored_props : C.props; (* what the program says of those inputs: the saved facts must meet it *)
   stored_keys : (string * int list) list; (* and their keys *)
 }
-
-let rec pf_sx = function
-  | C.PfGuard e -> L [ A "guard"; expr_sx e ]
-  | C.PfAtom (r, ps) -> L (A "atom" :: name r :: List.map pat_sx ps)
-  | C.PfAnd (a, b) -> L [ A "and"; pf_sx a; pf_sx b ]
-  | C.PfOr (a, b) -> L [ A "or"; pf_sx a; pf_sx b ]
-
-let rec sx_pf = function
-  | L [ A "guard"; e ] -> C.PfGuard (sx_expr e)
-  | L (A "atom" :: r :: ps) -> C.PfAtom (sx_name r, List.map sx_pat ps)
-  | L [ A "and"; a; b ] -> C.PfAnd (sx_pf a, sx_pf b)
-  | L [ A "or"; a; b ] -> C.PfOr (sx_pf a, sx_pf b)
-  | _ -> bad "a property"
-
-let prop_sx ((r, p) : C.rel * C.prop) = L [ name r; L (List.map name p.C.pvars0); pf_sx p.C.pbody ]
-
-let sx_prop = function
-  | L [ r; L vs; b ] -> (sx_name r, { C.pvars0 = List.map sx_name vs; C.pbody = sx_pf b })
-  | _ -> bad "a property"
 
 let encode_app (a : app) : string =
   to_string
@@ -572,6 +613,8 @@ type server = {
   scaps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   sports_out : (string * string) list; (* output relation, its port *)
   sports_in : (string * string) list; (* input relation, its port *)
+  sinput_contracts : C.props;
+  sinput_keys : (string * int list) list;
 }
 
 let jpath_sx (p : C.jpath) =
@@ -618,7 +661,7 @@ let sx_net = function
 
 let encode_server (a : server) : string =
   to_string
-    (L [ A "ol-server-3";
+    (L [ A "ol-server-4";
          L (List.map decl_sx a.sprog.C.decls);
          L (List.map (fun s -> L (List.map rule_sx s)) a.sprog.C.strata);
          L (List.map rule_sx a.sprog.C.next_rules);
@@ -634,12 +677,13 @@ let encode_server (a : server) : string =
          L (List.map (fun (r, (d, fs)) -> L [ name r; name d; L (List.map (fun (p, sh) -> L [ jpath_sx p; jshape_sx sh ]) fs) ]) a.sjsons);
          L (List.map (fun (r, n) -> L [ name r; int_sx n ]) a.scaps);
          L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_out);
-         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in) ])
+         L (List.map (fun (r, p) -> L [ name r; S p ]) a.sports_in);
+         props_sx a.sinput_contracts; keys_sx a.sinput_keys ])
 
-let decode_server (src : string) : server =
-  match of_string src with
-  | L [ A "ol-server-3"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
-        keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in ] ->
+let rec sx_server = function
+  | L (A "ol-server-3" :: fields) -> sx_server (L (A "ol-server-4" :: fields @ [L []; L []]))
+  | L [ A "ol-server-4"; L decls; L strata; L next; L init; msgs_in; msgs_out; exts; contracts; shares; L scopes;
+        keys; L answers; state_keys; props; L nets; L report; L jsons; L caps; L ports_out; L ports_in; input_contracts; input_keys ] ->
       { sprog =
           { C.decls = List.map sx_decl decls;
             C.strata = List.map (function L rs -> List.map sx_rule rs | _ -> bad "a stratum") strata;
@@ -666,5 +710,8 @@ let decode_server (src : string) : server =
             jsons;
         scaps = List.map (function L [ r; n ] -> (sx_name r, sx_int n) | _ -> bad "a limit") caps;
         sports_out = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_out;
-        sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in }
-  | _ -> raise (Bad "not a compiled server program (ol-server-3)")
+        sports_in = List.map (function L [ r; S p ] -> (sx_name r, p) | _ -> bad "a port relation") ports_in;
+        sinput_contracts = sx_props input_contracts; sinput_keys = sx_keys input_keys }
+  | _ -> raise (Bad "not a compiled server program (ol-server-4)")
+
+let decode_server src = sx_server (of_string src)
