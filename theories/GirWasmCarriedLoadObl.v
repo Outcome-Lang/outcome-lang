@@ -432,6 +432,380 @@ Qed.
 
 Print Assumptions load_rows_loop_origin.
 
+Definition load_rows_cbody (c : cst) :=
+  mk_cst (c_locals c ++ [I32; I32; I32; I32; I32]) (c_data c) (c_insts c).
+
+Definition load_rows_code tys loc c :=
+  let n := List.length (c_locals c) in
+  let '(mk, _) := mk_cell (tab_ty tys) (load_rows_cbody c) in
+  get_vars loc 2 ++
+  [ILocalSet (S n); ILocalSet n; IConst I32 0; ILocalSet (n + 4);
+   loop ([ILocalGet (S n); IEqz I32; IBrIf 1;
+          ILocalGet (S n); IConst I32 1; IBin I32 BSub; ILocalSet (S n)] ++
+         load_rows_body tys n (S n) (n + 2) (n + 3) (n + 4) mk ++ [IBr 0]);
+   ILocalGet (n + 4)].
+
+Lemma load_join_self : forall t, join t t = Some t.
+Proof.
+  induction t as [| | | | |ts IHts|ta tb IHa IHb|te IH|te IH|te IH|te IH|tys]
+    using gty_ind'; cbn [join]; try reflexivity.
+  - assert (E : join_list join ts ts = Some ts).
+    { induction IHts as [|t ts Ht Hts IH]; cbn [join_list]; [reflexivity |].
+      rewrite Ht, IH. reflexivity. }
+    rewrite E. reflexivity.
+  - rewrite IHa, IHb. reflexivity.
+  - rewrite IH. reflexivity.
+  - rewrite IH. reflexivity.
+  - rewrite IH. reflexivity.
+  - rewrite gty_eqb_refl. reflexivity.
+  - rewrite tys_eqb_refl. reflexivity.
+Qed.
+
+Lemma load_raw_tuple_size : forall tys, msize (YRaw tys) = msize (tab_ty tys).
+Proof.
+  intros tys. unfold tab_ty. cbn [msize]. f_equal. unfold ty_end.
+  generalize 0 as off. induction tys as [|t ts IH]; intros off; cbn [map fold_left]; [reflexivity |].
+  rewrite GirWasmRow.talign_eq, GirWasmRow.msize_eq. apply IH.
+Qed.
+
+Lemma load_rows_compile : forall L db Gs Rs i tys loc c,
+  nth_error Gs i = Some (YV (YRaw tys), loc) ->
+  cexp L db Gs Rs (GirGen.enc_rows i tys) c =
+    Some (YL (tab_ty tys), load_rows_code tys loc c,
+      snd (mk_cell (tab_ty tys) (load_rows_cbody c))).
+Proof.
+  intros L db Gs Rs i tys loc c Gi.
+  assert (J0 : join (tab_ty tys) YBot = Some (tab_ty tys)) by reflexivity.
+  assert (J1 : join (YL YBot) (YL (tab_ty tys)) = Some (YL (tab_ty tys))) by reflexivity.
+  assert (Sub0 : sub (YL (tab_ty tys)) (YL YBot) = false) by reflexivity.
+  assert (Sub1 : sub (YL YBot) (YL (tab_ty tys)) = true).
+  { unfold sub. rewrite J1, gty_eqb_refl. reflexivity. }
+  assert (Sub2 : sub (YL (tab_ty tys)) (YL (tab_ty tys)) = true).
+  { unfold sub. rewrite load_join_self, gty_eqb_refl. reflexivity. }
+  cbn [GirGen.enc_rows cexp]. rewrite Gi.
+  cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
+    GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd].
+  unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb].
+  rewrite tys_eqb_refl.
+  cbv beta iota zeta delta [orb andb option_map fst4 GirWasm.is_scalar negb
+    GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd
+    nth_error existsb].
+  cbn [max_iter acc_fix elem option_map fst4].
+  fold (tab_ty tys).
+  repeat first [rewrite J0 | rewrite J1 | rewrite Sub0 | rewrite Sub1 | rewrite Sub2
+    | rewrite load_join_self
+    | progress cbv beta iota zeta delta [mk_cell GirWasm.fresh_vt GirWasm.fresh
+        GirWasm.flat c_locals c_data c_insts fst snd option_map fst4 elem] ].
+  rewrite load_raw_tuple_size.
+  unfold load_rows_code, load_rows_cbody, load_rows_body.
+  cbn [mk_cell fresh fresh_vt c_locals c_data c_insts flat nflat tab_ty fst snd loop].
+  rewrite !app_nil_r, <- !app_assoc.
+  rewrite !length_app. cbn [List.length app].
+  destruct c as [ls ds insts].
+  cbv beta iota zeta delta [nflat flat tab_ty get_vars set_vars c_locals c_data c_insts loop].
+  cbn [List.map List.seq List.app Nat.add].
+  rewrite ?Nat.add_1_r.
+  reflexivity.
+Qed.
+
+Lemma load_rows_compile_mismatch : forall L db Gs Rs i tys its loc c,
+  nth_error Gs i = Some (YV (YRaw its), loc) -> tys_eqb tys its = false ->
+  cexp L db Gs Rs (GirGen.enc_rows i tys) c = None.
+Proof.
+  intros L db Gs Rs i tys its loc c Gi Ne.
+  cbn [GirGen.enc_rows cexp]. rewrite Gi.
+  cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
+    GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd].
+  unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb].
+  rewrite Ne. reflexivity.
+Qed.
+
+Lemma load_rows_compile_inv : forall L db Gs Rs i tys its loc c t code c',
+  nth_error Gs i = Some (YV (YRaw its), loc) ->
+  cexp L db Gs Rs (GirGen.enc_rows i tys) c = Some (t, code, c') ->
+  tys = its /\ t = YL (tab_ty tys) /\ code = load_rows_code tys loc c /\
+  c' = snd (mk_cell (tab_ty tys) (load_rows_cbody c)).
+Proof.
+  intros L db Gs Rs i tys its loc c t code c' Gi Comp.
+  destruct (tys_eqb tys its) eqn:Eq.
+  - apply tys_eqb_eq in Eq. subst its.
+    rewrite (load_rows_compile L db Gs Rs i tys loc c Gi) in Comp.
+    injection Comp as <- <- <-. auto.
+  - rewrite (load_rows_compile_mismatch L db Gs Rs i tys its loc c Gi Eq) in Comp.
+    discriminate.
+Qed.
+
+Print Assumptions load_join_self.
+Print Assumptions load_raw_tuple_size.
+Print Assumptions load_rows_compile.
+Print Assumptions load_rows_compile_mismatch.
+Print Assumptions load_rows_compile_inv.
+
+(** The compiler's whole enc_rows fragment, including descriptor setup
+    and the nil accumulator, now carries the host-origin invariant. *)
+Theorem load_rows_code_origin_wp : forall tys loc c M F cE s st hp
+    a b m0 hp0 p rows,
+  ext (snd (mk_cell (tab_ty tys) (load_rows_cbody c))) cE ->
+  nth_error (wm_funcs M) 0 = Some alloc ->
+  map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+  hp0 <= hp -> same_below hp0 m0 (mem_bytes (s_mem s)) ->
+  (0 <= p < 2 ^ 32)%Z ->
+  Z.to_N p + msize (tab_ty tys) * N.of_nat (List.length rows) <= hp0 ->
+  (Z.of_nat (List.length rows) < 2 ^ 32)%Z ->
+  elems (rY a b m0 hp0 (tab_ty tys)) (msize (tab_ty tys)) (Z.to_N p) rows ->
+  lv s loc (V32 p) -> lv s (S loc) (V32 (Z.of_nat (List.length rows))) ->
+  wp M (exec F M) (load_rows_code tys loc c) s st (fun s' st' =>
+    map typeof (s_locals s') = c_locals cE /\
+    exists hp' q, grown (List.length (c_locals c)) hp s hp' s' /\
+      st' = V32 q :: st /\ (0 <= q < 2 ^ 32)%Z /\
+      cells (load_cell_origin a b m0 hp0 (tab_ty tys) (mem_bytes (s_mem s')) hp')
+        (mem_bytes (s_mem s')) hp' (Z.to_N q) rows).
+Proof.
+  intros tys loc c M F cE s st hp a b m0 hp0 p rows Ext Alloc Types Arena
+    Grow Same Prng Bound Count Sources P Cnt.
+  destruct (mk_cell (tab_ty tys) (load_rows_cbody c)) as [mk cc] eqn:Cell.
+  cbn [snd] in Ext.
+  pose proof (proj1 (mk_cell_ok _ _ _ _ Cell)) as X.
+  assert (Xbody : ext (load_rows_cbody c) cE) by (eapply ext_trans; [exact X | exact Ext]).
+  set (n := List.length (c_locals c)).
+  assert (Scratch : forall k, (n <= k < n + 5)%nat -> nth_error (c_locals cE) k = Some I32).
+  { destruct Xbody as [[suffix Locals] _]. intros k Hk. rewrite Locals.
+    rewrite nth_error_app1 by (unfold load_rows_cbody; cbn [c_locals]; rewrite length_app; cbn; lia).
+    unfold load_rows_cbody. cbn [c_locals].
+    rewrite nth_error_app2 by lia. fold n.
+    destruct (k - n)%nat as [|[|[|[|[|i]]]]] eqn:Ek; try reflexivity; lia. }
+  unfold load_rows_code. rewrite Cell. fold n.
+  cbn [get_vars List.seq List.map app]. rewrite ?Nat.add_0_r, ?Nat.add_1_r.
+  apply wp_lget with (w := V32 p); [exact P |].
+  apply wp_lget with (w := V32 (Z.of_nat (List.length rows))); [exact Cnt |].
+  destruct (ltyp s _ (S n) I32 Types (Scratch (S n) ltac:(lia))) as (wn & Kn & Tn).
+  apply (wp_lset' M _ (S n) _ s _ _ (V32 (Z.of_nat (List.length rows))) wn Kn ltac:(rewrite Tn; reflexivity)).
+  set (s1 := setl s (S n) (V32 (Z.of_nat (List.length rows)))).
+  assert (T1 : map typeof (s_locals s1) = c_locals cE).
+  { apply (typeof_setl' _ _ _ _ _ Kn); [rewrite Tn; reflexivity | exact Types]. }
+  assert (G1 : grown n hp s hp s1) by (eapply grown_setl; [exact Arena | lia | exact Kn]).
+  destruct (ltyp s1 _ n I32 T1 (Scratch n ltac:(lia))) as (wp0 & Kp0 & Tp).
+  apply (wp_lset' M _ n _ s1 _ _ (V32 p) wp0 Kp0 ltac:(rewrite Tp; reflexivity)).
+  set (s2 := setl s1 n (V32 p)).
+  assert (T2 : map typeof (s_locals s2) = c_locals cE).
+  { apply (typeof_setl' _ _ _ _ _ Kp0); [rewrite Tp; reflexivity | exact T1]. }
+  assert (G2 : grown n hp s hp s2) by (eapply grown_then_setl; [exact G1 | lia | exact Kp0]).
+  apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z.
+  destruct (ltyp s2 _ (n + 4) I32 T2 (Scratch (n + 4)%nat ltac:(lia))) as (wa & Ka & Ta).
+  apply (wp_lset' M _ (n + 4) _ s2 st _ (V32 0) wa Ka ltac:(rewrite Ta; reflexivity)).
+  set (s3 := setl s2 (n + 4) (V32 0)).
+  assert (T3 : map typeof (s_locals s3) = c_locals cE).
+  { apply (typeof_setl' _ _ _ _ _ Ka); [rewrite Ta; reflexivity | exact T2]. }
+  assert (G3 : grown n hp s hp s3) by (eapply grown_then_setl; [exact G2 | lia | exact Ka]).
+  eapply wp_mono; [| apply (load_rows_loop_origin tys (load_rows_cbody c) mk cc
+    n (S n) (n + 2) (n + 3) (n + 4) n Cell ltac:(lia) ltac:(lia)
+    ltac:(unfold load_rows_cbody, n; cbn [c_locals]; rewrite length_app; cbn; lia)
+    M F cE s3 st hp a b m0 hp0 p rows Ext Alloc T3)].
+  - intros s' st' (Types' & hp' & q & Grown & Stack & Qrng & Cells).
+    split; [exact Types' |]. exists hp', q.
+    split; [exact (grown_trans n n _ _ _ _ _ _ (Nat.le_refl n) G3 Grown) |]. auto.
+  - intros k Hin. apply Scratch. cbn in Hin. destruct Hin as [<-|[<-|[<-|[<-|[<-|[]]]]]]; lia.
+  - exact (grown_arena _ _ _ _ _ G3).
+  - exact Grow.
+  - exact Same.
+  - exact Prng.
+  - exact Bound.
+  - exact Count.
+  - exact Sources.
+  - apply lv_setl_ne; [eapply lv_setl_same; exact Kp0 | lia | eapply lv_length; exact Ka].
+  - apply lv_setl_ne; [apply lv_setl_ne; [eapply lv_setl_same; exact Kn | lia | eapply lv_length; exact Kp0] | lia | eapply lv_length; exact Ka].
+  - eapply lv_setl_same. exact Ka.
+Qed.
+
+Print Assumptions load_rows_code_origin_wp.
+
+Lemma load_cell_origin_value : forall a b m0 hp0 t m hp dst v,
+  WasmRowFoot.inline_tree t = true -> hp0 <= hp -> same_below hp0 m0 m ->
+  load_cell_origin a b m0 hp0 t m hp dst v -> rmem m hp t dst v.
+Proof.
+  intros a b m0 hp0 t m hp dst v Inline Grow Same [(src & R & Origin & Copy) Bound].
+  apply (rY_rmem t hp0 hp0).
+  eapply rY_inline_reloc_out; [exact Same | exact Grow | exact Inline | | exact Copy | exact Bound |].
+  - exact (rmem_rY_below t hp0 hp0 m0 hp0 src v (N.le_refl _) R).
+  - unfold outs. intros x Hx. lia.
+Qed.
+
+Lemma load_cells_origin_values : forall a b m0 hp0 t m hp p rows,
+  WasmRowFoot.inline_tree t = true -> hp0 <= hp -> same_below hp0 m0 m ->
+  cells (load_cell_origin a b m0 hp0 t m hp) m hp p rows ->
+  cells (rmem m hp t) m hp p rows.
+Proof.
+  intros a b m0 hp0 t m hp p rows Inline Grow Same Cells.
+  eapply cells_mono; [apply mono_refl | | exact Cells].
+  intros dst v Origin. exact (load_cell_origin_value a b m0 hp0 t m hp dst v Inline Grow Same Origin).
+Qed.
+
+(** A successful concrete list-PArr call consumes the invariant returned
+    by the compiled enc_rows fragment; no second value invariant is needed. *)
+Theorem load_arr_list_call : forall M te k locs tail m hp pl rows st F s' st'
+    a b m0 hp0 rt f,
+  pl_inst proved_lib PArr [YL te] = Some (rt, f) ->
+  nth_error (wm_funcs M) 0 = Some alloc -> nth_error (wm_funcs M) k = Some f ->
+  arena (V32 (Z.of_N hp) :: tail) m hp -> (0 <= pl < 2 ^ 32)%Z ->
+  hp0 <= hp -> same_below hp0 m0 (mem_bytes m) ->
+  cells (load_cell_origin a b m0 hp0 te (mem_bytes m) hp)
+    (mem_bytes m) hp (Z.to_N pl) rows ->
+  step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: tail) m)
+    (V32 pl :: st) = ONormal s' st' ->
+  exists hp' p cnt,
+    s_locals s' = locs /\ s_globals s' = V32 (Z.of_N hp') :: tail /\
+    st' = V32 cnt :: V32 p :: st /\ arena (s_globals s') (s_mem s') hp' /\ hp <= hp' /\
+    same_below hp (mem_bytes m) (mem_bytes (s_mem s')) /\
+    rflat (mem_bytes (s_mem s')) hp' (YA te) [V32 p; V32 cnt] (GA rows) /\
+    hp <= Z.to_N p /\ Z.to_N p + msize te * Z.to_N cnt <= hp' /\
+    elems (RowOrigin.good (origin := rY a b m0 hp0 te) te m0 hp0
+      (mem_bytes (s_mem s'))) (msize te) (Z.to_N p) rows.
+Proof.
+  intros M te k locs tail m hp pl rows st F s' st' a b m0 hp0 rt f
+    Inst Alloc Fn Arena Prng Grow Same Cells Run.
+  destruct (proved_arr_list_instance_inv te rt f Inst) as (Ready & -> & ->).
+  pose proof (proj1 (arr_list_ready_spec te Ready)) as Inline.
+  exact (arr_list_host_origin M te k locs tail m hp pl rows st F s' st' a b m0 hp0
+    Ready Alloc Fn Arena Prng
+    (load_cells_origin_values a b m0 hp0 te (mem_bytes m) hp (Z.to_N pl) rows
+      Inline Grow Same Cells) Cells Run).
+Qed.
+
+(** Conversion of the host's raw array supplies the tuple sources used
+    above, at exactly the same addresses and with the same stride. *)
+Lemma load_raw_array_sources : forall tys a b m hp p facts,
+  elems (rY a b m hp (YRaw tys)) (msize (YRaw tys)) p
+    (map GirWasmTick.raw_row_of facts) ->
+  exists rows, List.length rows = List.length facts /\
+    elems (rY a b m hp (tab_ty tys)) (msize (tab_ty tys)) p rows /\
+    Forall2 (fun vs v => exists gs, row_enc tys vs = Some gs /\ v = GT gs) facts rows.
+Proof.
+  intros tys a b m hp p facts. revert p.
+  induction facts as [|vs facts IH]; intros p Raw; cbn [map elems] in Raw.
+  - exists []. cbn. auto.
+  - destruct Raw as [Head Tail].
+    destruct Head as (gs & (vs' & Args & Enc) & Fields & Outside).
+    cbn [GirWasmTick.raw_row_of] in Args.
+    rewrite GirWasmRow.raws_map_raw in Args. injection Args as <-.
+    destruct (IH _ Tail) as (rows & Len & Sources & Encoded).
+    exists (GT gs :: rows). split; [cbn; lia |]. split.
+    + cbn [elems]. split.
+      * unfold tab_ty. cbn [rY]. apply GirWasmPrimFoot.rY_flds_ty. auto.
+      * rewrite load_raw_tuple_size in Sources. exact Sources.
+    + constructor; [exists gs; auto | exact Encoded].
+Qed.
+
+Print Assumptions load_cell_origin_value.
+Print Assumptions load_cells_origin_values.
+Print Assumptions load_arr_list_call.
+Print Assumptions load_raw_array_sources.
+
+Theorem load_rows_array_normal : forall tys loc c M F cE s st hp
+    a b m0 hp0 p rows k sf stf,
+  ext (snd (mk_cell (tab_ty tys) (load_rows_cbody c))) cE ->
+  nth_error (wm_funcs M) 0 = Some alloc ->
+  nth_error (wm_funcs M) k = Some (f_arr_list (tab_ty tys)) ->
+  arr_list_ready (tab_ty tys) = true ->
+  map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+  hp0 <= hp -> same_below hp0 m0 (mem_bytes (s_mem s)) ->
+  (0 <= p < 2 ^ 32)%Z ->
+  Z.to_N p + msize (tab_ty tys) * N.of_nat (List.length rows) <= hp0 ->
+  (Z.of_nat (List.length rows) < 2 ^ 32)%Z ->
+  elems (rY a b m0 hp0 (tab_ty tys)) (msize (tab_ty tys)) (Z.to_N p) rows ->
+  lv s loc (V32 p) -> lv s (S loc) (V32 (Z.of_nat (List.length rows))) ->
+  seq (step M (exec F M)) (load_rows_code tys loc c ++ [ICall k]) s st = ONormal sf stf ->
+  exists call_top hp' ptr cnt,
+    hp <= call_top /\ call_top <= Z.to_N ptr /\
+    Z.to_N ptr + msize (tab_ty tys) * Z.to_N cnt <= hp' /\
+    map typeof (s_locals sf) = c_locals cE /\
+    grown (List.length (c_locals c)) hp s hp' sf /\
+    stf = V32 cnt :: V32 ptr :: st /\
+    rflat (mem_bytes (s_mem sf)) hp' (YA (tab_ty tys)) [V32 ptr; V32 cnt] (GA rows) /\
+    elems (RowOrigin.good (origin := rY a b m0 hp0 (tab_ty tys))
+      (tab_ty tys) m0 hp0 (mem_bytes (s_mem sf))) (msize (tab_ty tys)) (Z.to_N ptr) rows.
+Proof.
+  intros tys loc c M F cE s st hp a b m0 hp0 p rows k sf stf
+    Ext Alloc Fn Ready Types Arena Grow0 Same0 Prng Bound Count Sources P Cnt Run.
+  pose proof (load_rows_code_origin_wp tys loc c M F cE s st hp a b m0 hp0 p rows
+    Ext Alloc Types Arena Grow0 Same0 Prng Bound Count Sources P Cnt) as RowsWP.
+  rewrite seq_app in Run. unfold wp in RowsWP.
+  destruct (seq (step M (exec F M)) (load_rows_code tys loc c) s st)
+    as [s1 st1| | | |] eqn:RowsRun; try discriminate.
+  destruct RowsWP as (T1 & h1 & pl & G1 & -> & Plrng & Cells).
+  assert (Grow1 : hp <= h1) by exact (proj2 (proj2 (proj2 (proj2 G1)))).
+  assert (HostSame : same_below hp0 m0 (mem_bytes (s_mem s1))).
+  { intros x Hx. rewrite (proj1 (proj2 (proj2 (proj2 G1)))) by lia. apply Same0, Hx. }
+  pose proof (grown_arena _ _ _ _ _ G1) as Arena1.
+  destruct Arena1 as (tail & Globals & Rest).
+  destruct s1 as [ls1 gs1 m1]. cbn [s_globals] in Globals. subst gs1.
+  assert (A1 : arena (V32 (Z.of_N h1) :: tail) m1 h1) by (exists tail; auto).
+  cbn [seq] in Run.
+  destruct (step M (exec F M) (ICall k) (mk_state ls1 (V32 (Z.of_N h1) :: tail) m1)
+    (V32 pl :: st)) as [s2 st2| | | |] eqn:Call; try discriminate.
+  injection Run as <- <-.
+  destruct (load_arr_list_call M (tab_ty tys) k ls1 tail m1 h1 pl rows st F s2 st2
+    a b m0 hp0 (YA (tab_ty tys)) (f_arr_list (tab_ty tys))
+    (proved_arr_list_instance _ Ready) Alloc Fn A1 Plrng (N.le_trans _ _ _ Grow0 Grow1)
+    HostSame Cells Call)
+    as (h2 & ptr & cnt & Locals & Globs & Stack & A2 & Grow2 & Same2 & Values & Fresh & End & Copies).
+  exists h1, h2, ptr, cnt. split; [exact Grow1 |]. split; [exact Fresh |]. split; [exact End |].
+  split; [rewrite Locals; exact T1 |]. split.
+  - destruct G1 as (Frame1 & Tail1 & Ar1 & FrameMem1 & Le1).
+    split; [rewrite Locals; exact Frame1 |]. split; [rewrite Globs; exact Tail1 |].
+    split; [exact A2 |]. split; [| lia].
+    intros x Hx. rewrite Same2 by lia. apply FrameMem1, Hx.
+  - split; [exact Stack |]. split; [exact Values | exact Copies].
+Qed.
+
+(** Successful proved_lib compilation supplies every concrete PArr fact
+    needed above, including readiness and the actual module function. *)
+Theorem load_enc_array_normal : forall db Gs Rs i tys its loc c rt code c'
+    M F cE s st hp a b m0 hp0 p rows sf stf,
+  nth_error Gs i = Some (YV (YRaw its), loc) ->
+  cexp proved_lib db Gs Rs (XPrim PArr [GirGen.enc_rows i tys]) c = Some (rt, code, c') ->
+  ext c' cE -> mod_ok proved_lib M cE ->
+  map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+  hp0 <= hp -> same_below hp0 m0 (mem_bytes (s_mem s)) ->
+  (0 <= p < 2 ^ 32)%Z ->
+  Z.to_N p + msize (tab_ty tys) * N.of_nat (List.length rows) <= hp0 ->
+  (Z.of_nat (List.length rows) < 2 ^ 32)%Z ->
+  elems (rY a b m0 hp0 (tab_ty tys)) (msize (tab_ty tys)) (Z.to_N p) rows ->
+  lv s loc (V32 p) -> lv s (S loc) (V32 (Z.of_nat (List.length rows))) ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  tys = its /\ rt = YA (tab_ty tys) /\
+  exists call_top hp' ptr cnt,
+    hp <= call_top /\ call_top <= Z.to_N ptr /\
+    Z.to_N ptr + msize (tab_ty tys) * Z.to_N cnt <= hp' /\
+    map typeof (s_locals sf) = c_locals cE /\
+    grown (List.length (c_locals c)) hp s hp' sf /\
+    stf = V32 cnt :: V32 ptr :: st /\
+    rflat (mem_bytes (s_mem sf)) hp' (YA (tab_ty tys)) [V32 ptr; V32 cnt] (GA rows) /\
+    elems (RowOrigin.good (origin := rY a b m0 hp0 (tab_ty tys))
+      (tab_ty tys) m0 hp0 (mem_bytes (s_mem sf))) (msize (tab_ty tys)) (Z.to_N ptr) rows.
+Proof.
+  intros db Gs Rs i tys its loc c rt code c' M F cE s st hp a b m0 hp0 p rows sf stf
+    Gi Comp Ext Mod Types Arena Grow Same Prng Bound Count Sources P Cnt Run.
+  rewrite cexp_prim in Comp by discriminate. cbn [cexps] in Comp.
+  destruct (cexp proved_lib db Gs Rs (GirGen.enc_rows i tys) c)
+    as [[[tl cl] cc]|] eqn:Enc; cbn [GirGen.obind] in Comp; [| discriminate].
+  destruct (load_rows_compile_inv proved_lib db Gs Rs i tys its loc c tl cl cc Gi Enc)
+    as (-> & -> & -> & ->).
+  unfold cprim, cprim0, lib_call in Comp.
+  cbn [reads_tables existsb gty_eqb andb proved_lib pl_inst proved_inst] in Comp.
+  destruct (arr_list_ready (tab_ty its)) eqn:Ready; [| discriminate].
+  cbn [GirGen.obind] in Comp. injection Comp as <- <- <-.
+  rewrite ?app_nil_r in Run.
+  split; [reflexivity |]. split; [reflexivity |].
+  eapply load_rows_array_normal; try eassumption.
+  - eapply ext_trans; [| exact Ext]. unfold add_inst. apply ext_inst.
+  - exact (mod_ok_alloc _ _ _ Mod).
+  - exact (mod_ok_inst proved_lib M _ (f_arr_list (tab_ty its)) cE Mod Ext).
+  - exact Run.
+Qed.
+
+Print Assumptions load_rows_array_normal.
+Print Assumptions load_enc_array_normal.
+
 Print Assumptions proved_arr_list_instance.
 Print Assumptions proved_arr_list_instance_inv.
 Print Assumptions proved_pinsrows_frame.

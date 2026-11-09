@@ -2064,6 +2064,72 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried LOAD obligations, FINAL compiler/call checkpoint
+  (`codex-wasm-carried`, successor to round 9):
+  - **Exact requested status:** load_copy_provenance OPEN;
+    load_buffer_separation OPEN. Neither Hypothesis was replaced. The
+    stronger load_genh_ready specialization is NOT yet unconditional.
+    No new Section premise, load_pre/load_trace strengthening, or weakened
+    obligation statement was used. Backend defaults remain opt-in.
+  - All new proofs are in `GirWasmCarriedLoadObl.v`. CLOSED executable
+    bridge: `load_enc_array_normal`. Given the successful proved_lib
+    compilation of `XPrim PArr [enc_rows i tys]`, its actual normal seq,
+    mod_ok/ext/types/arena, and a bounded header-safe host source array
+    whose ptr/count are in the input global's locals, it proves:
+    tys = input schema, rt = YA (tab_ty tys), and exists call_top hp' ptr
+    cnt with hp <= call_top <= Z.to_N ptr, full count-sized extent <= hp',
+    grown, exact result stack, rflat array, and elems RowOrigin.good in
+    the ORIGINAL host snapshot. It derives arr_list_ready and the actual
+    f_arr_list function lookup from the successful proved_lib compilation.
+    `load_rows_array_normal` is the same execution bridge with an explicit
+    concrete call; `load_arr_list_call` derives its semantic cells premise
+    from the origin invariant via load_cells_origin_values.
+  - CLOSED static/setup bridge: `load_rows_compile` gives the exact
+    enc_rows compiler equation; `load_rows_compile_inv` also recovers the
+    matching input schema, output YL type, code, and final compiler state.
+    `load_rows_compile_mismatch` proves failure for unequal schemas.
+    `load_rows_code_origin_wp` executes descriptor setup, nil setup, and
+    the loop from the preceding checkpoint. `load_raw_array_sources`
+    converts a host YRaw array to tuple sources at the SAME addresses,
+    retaining Forall2 row_enc facts and length. `load_raw_tuple_size`
+    proves their strides equal for every schema, not just flat schemas.
+    Further closed helpers: load_join_self, load_cell_origin_value,
+    load_cells_origin_values. Every named theorem/lemma in the new file
+    has Print Assumptions output `Closed under the global context`.
+  - Remaining integration, in order: (1) strengthen the generated cdefs
+    execution to retain each array descriptor, rows, host origins, and
+    its chronological call_top/hp'; load_enc_array_normal now supplies
+    these facts for each actual expression; preserve older arrays with
+    load_array_copy_frame. (2) Carry descriptor identity through the
+    generated XTup of XGlobs, mk_record/store_fields, and tabs_out. Their
+    existing value-only posts do not identify array pointers. (3) Recover
+    the exact load_trace m3/p/c via its header equations and agree_out;
+    preserve bytes outside the headers. (4) Apply
+    load_fresh_intervals_separate to the retained chronological bounds,
+    then discharge the TWO original load obligations and instantiate
+    load_genh_ready with them. Per-expression freshness is not yet a
+    proof of pairwise separation at the final load boundary.
+  - Concrete library audit: load_genh_sound_proved,
+    load_sound_foot_proved, load_sound_boundary_proved,
+    load_genh_boundary_proved, dump_sound_proved each prints exactly
+    `Closed under the global context`, with library contracts supplied.
+    These are ordinary load/boundary/dump correctness, not the still-open
+    recurrent load-ready theorem. proved_inst refuses PInsRows; the new
+    proved_pinsrows_frame/F are explicitly vacuous. The seven remaining
+    arguments of step_gst_sound_proved_library are step_generated_plan,
+    step_suffix_save, step_keep_control, step_keep_values,
+    step_keep_outputs, step_retained_bound, step_keep_ownership.
+  - Validation: all targeted checks used container timeout 1200 and the
+    shared Docker lock; final whole-tree build after merging wasm-backend.
+    No Admitted/Axiom/Parameter added. Only the new owned proof file,
+    its single _CoqProject line, and this status were changed in the run.
+    No existing GirWasmCarried*.v, other agent's proof file, WasmSub.v,
+    GirWasm.v, frozen statement, runtime, or default path changed. No
+    runtime tests or benchmarks (proof-only work).
+  - Compiler proof pitfall: cbn alone did not normalize the nested fresh
+    states and body function. load_rows_compile uses explicitly scoped
+    cbv beta/iota/zeta plus six type equations before reducing the final
+    code. Do not unfold join recursively before using load_join_self.
 - Carried LOAD obligations, cell-loop checkpoint (`codex-wasm-carried`):
   - In `GirWasmCarriedLoadObl.v`, `load_cell_origin` is precisely
     RowOrigin.good with the header-safe host rY origin, conjoined with the
