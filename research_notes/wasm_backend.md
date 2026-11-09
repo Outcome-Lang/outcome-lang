@@ -9,6 +9,60 @@ branches (`wasm-simA`, `wasm-tick`, `wasm-carried`, `wasm-footA`, `wasm-footB`,
 `wasm-prims`, `wasm-fusion`, `wasm-server`, `wasm-parith`) are fully merged
 and can be deleted or reused.
 
+## Update 2026-11-09 (second session, coordinator; integration branch `wasm-backend`)
+
+Read this block first; the sections below it are the 2026-11-08 state and
+the per-piece status sections hold the details.
+
+- Carried-state theorem: `step_gst_sound` is assembled and every named
+  premise except `step_suffix_save` is closed (load obligations closed on
+  `wasm-cload`, merged; `step_generated_plan`, `step_keep_control`,
+  `step_keep_values`, `step_keep_outputs`, `step_retained_bound` merged at
+  d803dc0; `step_keep_ownership` closed on branch `wasm-cstep`, not yet
+  merged). Two statement changes were made and accepted: the invariant
+  gained `caps_apart` (capacities pairwise apart) and `step_suffix_save`'s
+  postcondition is `suffix_ready /\ suffix_bound`. The instantiation at
+  `proved_lib` (`step_gst_sound_proved_library`) takes one argument.
+  FINDING (wasm-cstep, "Tick and carried theorems: status"): `proved_lib`
+  cannot compile the generator's step for a program with a state relation
+  (no `PToList` instance; `PArr [XNil]` and `PMergeRows [XNil; _]` have no
+  instance at `YL YBot`), so at `proved_lib` the theorem would cover only
+  state-free programs. Piece `wasm-plib` (started 2026-11-09) adds those
+  instances, proved, to `proved_inst` (handoff section "Proved library:
+  stateful steps" when it lands).
+- Fusion (third holder, merged at f2cc736): the two page copies are gone,
+  LIGHT is unboxed, and rewrite 7 (`PGroupFold`, GIR side proved, Wasm
+  instance `WasmGroupFold.f_groupfold` NOT proved) is wired as
+  `OL_WASM_FUSE=1`; `=rs` is the previous all-proved-Wasm variant.
+  todo-get-1000 module-only 42.3 us = the design-shape reference `fd`
+  (41.5-43.1 in the same runs); NOTE `fd` is the design's target GIR shape
+  compiled by our compiler, not the handwritten module (16.7 us): the
+  remaining todo gap is the compiled loop's per-row cost (checked `PGet`,
+  checked index subtractions, the `PAppend` call with its end-of-arena
+  test, digits, escape), i.e. the compiler perf queue, item 4 below.
+  report-300x1500 135.3 us (unfused 207; ceiling 7.4): the pairs list is
+  still built; the design's full rewrite 7 scans the order table directly.
+- Pieces live on 2026-11-09 evening: `wasm-cstep` (close `step_suffix_save`,
+  closed `step_gst_sound_proved_library`, then `proved_lib_ins` statement);
+  `wasm-plib` (proved `PToList`/`PArr [YL YBot]`/merge-at-nil instances,
+  `OL_WASM_LIB=proved` diagnostic, stateful steps compile under
+  `proved_lib`); `wasm-fuse` round 4 (report: full rewrite 7 over the order
+  table, remaining per-row work; `OL_WASM_FUSE=rs` stays all-proved);
+  `wasm-gproof` (prove `f_groupv` and `f_groupfold` against `GroupCore`,
+  move them into `proved_inst`). Held until `wasm-cstep` lands (it depends
+  on the compiled step's shape): the compiler per-row piece for todo
+  (item 4). Worktrees: ../outcome-lang-wasm-{cstep,plib,fuse,gproof}.
+- Numbers (module-only step, carried kind, benchq headless 2 cores,
+  interleaved medians, other agents' builds running): todo-get-1000 unfused
+  190.6, fused 42.3, `fd` 41.5-43.1, handwritten 16.7; report-300x1500
+  unfused 207.3, `rs` 194.7, `=1` 135.3, handwritten 7.4; reach-200
+  unchanged (~50, handwritten 0.65; needs the visited-set strategy, item 7).
+- Still true: everything opt-in (`OL_GEN_KIND=w`, `OL_WASM_FUSE=1`),
+  LANGUAGE.md says "unproved until further notice", nothing pushed since
+  origin/main 9f4dbd4 (2026-11-08); the default-on review (item 6) waits
+  for the carried theorem closed at a library that compiles the real
+  programs, the group instances proved, and the user's sign-off.
+
 ## What exists and is proved (all closed under the global context, no Admitted)
 
 - `theories/WasmSub.v`: the Wasm subset and its big-step semantics, frozen;
