@@ -2059,6 +2059,44 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
+  - `GirWasmCarriedStep.v` now states and proves `step_sound`,
+    `step_tick_sound`, and `step_gst_sound` modulo seven precise Section
+    hypotheses: `step_entry_setup`, `step_suffix_save`,
+    `step_keep_control`, `step_keep_values`, `step_keep_outputs`,
+    `step_retained_bound`, and `step_keep_ownership`. Each has a one-line
+    derivation target above its declaration. This is conditional assembly,
+    NOT closure of carried correctness or authorization to enable it.
+  - `step_sound`: an encoded-input normal exported invocation returns
+    `ir_step`'s relations and tables, the matching erased rows, the result
+    handle and exact conditional `decode_rels`, and `carried_ready` for
+    those next rows. `carried_ready` is `cinv_owned` plus the self-payload
+    separation already required by `pins_pre`; it is restored, not assumed
+    afresh at the next tick. The input also supplies a semantic `crep`
+    witness and normalized input relations.
+  - `step_prefix_wp` directly consumes `carried_prologue_prefix_wp`;
+    `step_sound` uses `invoke_prefix_normal`, `keep_finish_wp`,
+    `cinv_keep_top`, and `saved_outputs_decode`. `plan_code` fixes the
+    actual compiler equations and scratch locals. `step_reached` and
+    `suffix_reached` retain actual normal execution histories, so semantic
+    values alone are never used to guess pointers or initialized locals.
+  - `step_tick_sound` composes with `genh_inplace_spec`: outputs, adds,
+    dels, next `crep`, KH `gtabs_ok`, and exact `tick` equation.
+    `step_gst_sound` connects the actual KH branch of `gst_tick` and
+    `gst_tick_spec`, including next `gst_ok` and `step_ok`.
+  - Assumption audit inside the Section: exactly the seven names above,
+    `library_values : lib_ok alloc L`, `library_footprints : lib_okF alloc L`,
+    `insertion_frame : pinsrows_frame L`, `insertion_footprints :
+    pinsrows_frameF L`, and the parameter `L`. After Section generalization
+    all three `Print Assumptions` say `Closed under the global context`:
+    the gaps are explicit theorem premises, not discharged obligations.
+  - Next work remains in the requested order: executable load copy origins
+    and separation; generated input/static instantiation; active scan
+    values, retained bounds, and ownership. The mutation suffix/output
+    saving obligation is now explicit rather than hidden between phases.
+  - Validation: targeted Docker build with container-side timeout 1200;
+    whole-tree locked build before commit. Changes only this new file,
+    `_CoqProject`, and this status; no compiler/frozen/runtime/default edits.
 - Carried state, round 7 (`codex-wasm-carried`), executable load boundary:
   - `GirWasmCarriedLoad.load_sound_boundary` strengthens the execution
     proof behind `load_sound_foot`; the old statements remain available
