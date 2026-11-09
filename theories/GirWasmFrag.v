@@ -547,6 +547,14 @@ Proof.
     apply andb_true_iff in Hf as [Hf Hb]. apply andb_true_iff in Hf as [Hc0 Ha].
     cbn [cexp] in Hc.
     destruct (cexp nolib db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+    destruct (gty_eqb tc YBot) eqn:Bot.
+    { apply gty_eqb_eq in Bot. subst tc. injection Hc as <- <- <-.
+      destruct (IHe1 db Gs Rs cc YBot cc0 c1 Hc0 HsG HsR E1) as [_ [G1 W1]].
+      split; [reflexivity |]. split; [exact G1 |].
+      intros M run G rho s st cF Hg Hm HG HR BG BR.
+      apply wp_app. eapply wp_mono; [| exact (W1 M run G rho s st cF Hg Hm HG HR BG BR)].
+      intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [vc [wsc [Ev [Est R]]]]]]]].
+      exfalso. exact (sval_bot _ _ R). }
     destruct (cexp nolib db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
     destruct (cexp nolib db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
     destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
@@ -570,7 +578,7 @@ Proof.
     assert (L23 : (length (c_locals c2) <= length (c_locals c3))%nat) by (apply grows_length, G3).
     apply wp_app. eapply wp_mono; [| apply (W1 M run G rho s st cF Hg1 Hm HG HR BG BR)].
     intros s1 st1 [Eg1 [Em1 [Hm1 [F1 [vc [wsc [Evc [-> Svc]]]]]]]].
-    assert (Htc : tc = YB) by (destruct tc; try discriminate; [exfalso; exact Svc | reflexivity]). subst tc.
+    assert (Htc : tc = YB) by (destruct tc; cbn in Sc, Bot; congruence). subst tc.
     apply sval_YB in Svc as [bc [-> ->]]. cbn [rev app].
     assert (HG1 : senv (s_locals s1) Gs G) by (eapply senv_frame; [exact F1 | exact BG | exact HG]).
     assert (HR1 : senv (s_locals s1) Rs rho) by (eapply senv_frame; [exact F1 | exact BR | exact HR]).

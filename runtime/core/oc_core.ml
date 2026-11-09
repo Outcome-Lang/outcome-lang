@@ -39231,33 +39231,35 @@ let rec cexp0 l0 db0 gs rs e c =
       | Some p ->
         let (p0, c1) = p in
         let (tc, cc) = p0 in
-        (match cexp0 l0 db0 gs rs a c1 with
-         | Some p1 ->
-           let (p2, c2) = p1 in
-           let (ta, ca) = p2 in
-           (match cexp0 l0 db0 gs rs b0 c2 with
-            | Some p3 ->
-              let (p4, c3) = p3 in
-              let (tb, cb) = p4 in
-              (match jc ta tb with
-               | Some t0 ->
-                 let (k0, c4) = fresh0 t0 c3 in
-                 if sub0 tc YB
-                 then Some ((t0,
-                        (List.append cc
-                          (List.append ((IIf0 (None,
-                            (List.append ca
-                              (List.append (coerce ta t0 k0)
-                                (set_vars k0 (nflat t0)))),
-                            (List.append cb
-                              (List.append (coerce tb t0 k0)
-                                (set_vars k0 (nflat t0)))))) :: [])
-                            (get_vars k0 (nflat t0))))),
-                        c4)
-                 else None
-               | None -> None)
-            | None -> None)
-         | None -> None)
+        if gty_eqb tc YBot
+        then Some ((YBot, (List.append cc (IUnreachable :: []))), c1)
+        else (match cexp0 l0 db0 gs rs a c1 with
+              | Some p1 ->
+                let (p2, c2) = p1 in
+                let (ta, ca) = p2 in
+                (match cexp0 l0 db0 gs rs b0 c2 with
+                 | Some p3 ->
+                   let (p4, c3) = p3 in
+                   let (tb, cb) = p4 in
+                   (match jc ta tb with
+                    | Some t0 ->
+                      let (k0, c4) = fresh0 t0 c3 in
+                      if sub0 tc YB
+                      then Some ((t0,
+                             (List.append cc
+                               (List.append ((IIf0 (None,
+                                 (List.append ca
+                                   (List.append (coerce ta t0 k0)
+                                     (set_vars k0 (nflat t0)))),
+                                 (List.append cb
+                                   (List.append (coerce tb t0 k0)
+                                     (set_vars k0 (nflat t0)))))) :: [])
+                                 (get_vars k0 (nflat t0))))),
+                             c4)
+                      else None
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
       | None -> None)
    | XTup es ->
      (match cexps es c with

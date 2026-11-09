@@ -1047,6 +1047,7 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
       Some (tb, codes ++ set_all ts ks ++ cb, c3)
   | XIf e0 a b =>
       do '(tc, cc, c1) <- cexp Gs Rs e0 c;
+      if gty_eqb tc YBot then Some (YBot, cc ++ [IUnreachable], c1) else
       do '(ta, ca, c2) <- cexp Gs Rs a c1;
       do '(tb, cb, c3) <- cexp Gs Rs b c2;
       do 't <- jc ta tb;

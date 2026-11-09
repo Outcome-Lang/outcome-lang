@@ -34,6 +34,16 @@ From OC Require Import Types Expr Plan Gir.
 
 Definition nolib : prim_lib := mk_prim_lib [] (fun _ _ => None).
 
+(** Bottom conditions have no operand slot: the condition code must end
+    in unreachable before any surrounding concrete i64 can be consumed. *)
+Example if_bottom_condition :
+  GirWasm.cexp nolib 0%N [] [(YBot, 0%nat)]
+    (XIf (XVar 0) (XConst (GI 1)) (XConst (GI 0))) (mk_cst [] [] []) =
+  Some (YBot, [IUnreachable], mk_cst [] [] []).
+Proof. vm_compute. reflexivity. Qed.
+
+Print Assumptions if_bottom_condition.
+
 (** Runs program [p] with no inputs; the flat results and the memory. *)
 Definition runp (p : gprog) : option (gty * list val * mem) :=
   match compile_value nolib p with

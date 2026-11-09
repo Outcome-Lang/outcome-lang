@@ -946,6 +946,13 @@ Proof.
   intros L db e1 e2 e3 IHe1 IHe2 IHe3 Gs Rs cc t code c' Hc.
   cbn [cexp] in Hc.
   destruct (cexp L db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+  destruct (gty_eqb tc YBot) eqn:Bot.
+  { apply gty_eqb_eq in Bot. subst tc. injection Hc as <- <- <-.
+    destruct (IHe1 _ _ _ _ _ _ E1) as [X1 W1]. split; [exact X1 |].
+    intros M F G rho s st hp cE He Hi.
+    apply wp_app. eapply wp_mono; [| exact (W1 M F G rho s st hp cE He Hi)].
+    intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [Est Rc]]]]]]].
+    exfalso. exact (rflat_bot _ _ _ _ Rc). }
   destruct (cexp L db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
   destruct (cexp L db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
   destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
@@ -965,7 +972,7 @@ Proof.
   assert (L23 : (length (c_locals c2) <= length (c_locals c3))%nat) by (apply ext_length, X3).
   apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE He1 Hi)].
   intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [-> Rc]]]]]]].
-  destruct tc; cbn in Sc; try discriminate; [exfalso; exact (rflat_bot _ _ _ _ Rc) |].
+  assert (Htc : tc = YB) by (destruct tc; cbn in Sc, Bot; congruence). subst tc.
   apply rflat_YB in Rc as [bc [-> ->]]. cbn [rev app].
   (* after a branch of type [tx]: its value bound into the result's locals and pushed *)
   assert (Hk : forall tx tz s2 st2 vx,

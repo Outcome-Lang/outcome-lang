@@ -388,6 +388,13 @@ Proof.
   intros Gs Rs cc t code c' Hc. apply full_simF.
   cbn [cexp] in Hc.
   destruct (cexp L db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+  destruct (gty_eqb tc YBot) eqn:Bot.
+  { apply gty_eqb_eq in Bot. subst tc. injection Hc as <- <- <-.
+    pose proof (sime_f_full _ _ _ _ _ _ _ _ _ IH1 E1) as W1.
+    intros M F G rho s st hp cE a b He Hi.
+    apply wp_app. eapply wp_mono; [| exact (W1 M F G rho s st hp cE a b He Hi)].
+    intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [Est Rc]]]]]]].
+    exfalso. exact (fsY_bot _ _ _ _ _ _ Rc). }
   destruct (cexp L db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
   destruct (cexp L db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
   destruct (jc ta tb) as [t0|] eqn:J; [| discriminate].
@@ -410,7 +417,7 @@ Proof.
   apply wp_app. eapply wp_mono; [| apply (W1 M F G rho s st hp cE a b He1 Hi)].
   intros s1 st1 [Ht1 [hp1 [Gr1 [vc [wsc [Evc [-> Rc]]]]]]].
   apply fsY_rflat in Rc.
-  destruct tc; cbn in Sc; try discriminate; [exfalso; exact (rflat_bot _ _ _ _ Rc) |].
+  assert (Htc : tc = YB) by (destruct tc; cbn in Sc, Bot; congruence). subst tc.
   apply rflat_YB in Rc as [bc [-> ->]]. cbn [rev app].
   assert (Hk : forall tx tz s2 st2 vx,
              jc tx tz = Some t0 -> geval G rho (XIf e1 e2 e3) = Some vx ->

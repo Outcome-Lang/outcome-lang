@@ -3687,6 +3687,25 @@ workarounds. Compiler-fix validation follows separately.
 The whole Rocq tree is green after merging carried work through `903c7c2`
 in `5a6672a`; the positive load-boundary example also prints closed.
 
+Compiler item 3: the only compiler implementation change is the early
+`YBot` branch in `GirWasm.cexp`'s `XIf` case: return the condition's code
+followed by `IUnreachable`, with result type `YBot`. The branches need not
+compile. `if_sim` and `if_simF` discharge this case using `rflat_bot` and
+`fsY_bot`; the scalar fragment and straight-line termination proofs have
+the same vacuous case. `if_bottom_condition` is a closed computation
+regression. Extraction is rebuilt. The 26-print audit in
+`scratch/round11-assumptions.log` is entirely closed, including
+`sim_all_ok`, `compile_value_sound_all`, and `compile_tick_tick_okA`.
+The latest carried work through `39ffd02` was merged in `c4dcae9`.
+
+Compiler agreement validation: `scratch/round11-final-agree.log` records
+the runtime build, full `OL_GEN=check dune test -j1`, explicit gen_server,
+six suite cases in both reload and chained modes, and Friendzi 20 6 2
+with `OL_GEN=check FZ_INCR=check FZ_NOPROVE=1`: 438/438 generated and checked,
+all equal. The complete web corpus is now **18/18**, detailed in the
+round-11 Corpus subsection. This closes the epochs compiler item; it
+does not close either insertion contract. Optional item 4 is untouched.
+
 ### Primitives round 10: insertion copy/provenance checkpoint
 
 Item 1 remains **partial**: neither `pinsrows_frame mixed_lib` nor
@@ -5226,3 +5245,32 @@ commands ran through the shared lock. Each replay has 41 events, zero
 failed events, zero generated/checked Wasm events, and interpreter-fallback
 digest `910fd9d980eca68b2fed23afa8e9e0b9`. This diagnosis does not change
 the corpus acceptance count or claim Wasm agreement for Epochs.
+
+### Corpus after the bottom-condition fix (primitives round 11)
+
+`bench/corpus.sh scratch/corpus-round11` reran the same 18 web programs
+as round 9. **18/18 compile and agree**, with `OL_GEN=check`, mixed library,
+and fusion both off and on. Every recorded event was generated and
+checked; there were zero Wasm traps and all replay digests matched the
+default interpreter. Epochs now compiles in both configurations and
+agrees on all 41 events (digest `910fd9d980eca68b2fed23afa8e9e0b9`).
+The minimal compiler fix emits `cc ++ [IUnreachable]` for an `XIf`
+condition compiled at `YBot`, instead of emitting an operandless `IIf`.
+
+Artifacts: `scratch/corpus-round11.log`, `scratch/corpus-round11/table.md`,
+and the per-program `.agree`, `.drive`, and timing files in that directory.
+The programs were todo, guestbook, notes, notes_server, pad, shop, arena,
+textproc, epochs, ports, grid, todo_live, voxel, bookmarks, inventory,
+polls, reservations, and tickets. The five hidden-driver results are
+bookmarks 33/33, inventory 35/35, polls 32/32, reservations 34/34, and
+tickets 32/32. Range and the optional Friendzi corpus entry were excluded
+to retain the 18-program comparison; Friendzi was checked separately at
+20 6 2 (438/438 ticks).
+
+Timings used the script's three alternating repetitions and medians,
+always through `benchq -Kind headless -Cores 2` inside the shared Docker
+lock. The full runtime agreement suite/gen_server/suite/Friendzi checks
+ran concurrently for part of this corpus run. These are loaded-machine
+measurements, not evidence of a performance improvement. The final
+Rocq rebuild after merging the latest carried files started after the
+corpus had completed. No opt-in environment default changed.

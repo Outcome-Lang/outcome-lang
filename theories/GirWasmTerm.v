@@ -97,6 +97,9 @@ Proof.
     apply andb_true_iff in Hf as [Hf Hb]. apply andb_true_iff in Hf as [Hc0 Ha].
     cbn [cexp] in Hc.
     destruct (cexp nolib db Gs Rs e1 cc) as [[[tc cc0] c1]|] eqn:E1; [| discriminate].
+    destruct (gty_eqb tc YBot).
+    { injection Hc as <- <- <-. rewrite forallb_app.
+      rewrite (IHe1 _ _ _ _ _ _ _ Hc0 E1). reflexivity. }
     destruct (cexp nolib db Gs Rs e2 c1) as [[[ta ca] c2]|] eqn:E2; [| discriminate].
     destruct (cexp nolib db Gs Rs e3 c2) as [[[tb cb] c3]|] eqn:E3; [| discriminate].
     destruct (jc ta tb) as [t0|]; [| discriminate].
