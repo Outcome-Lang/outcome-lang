@@ -125,7 +125,10 @@ Lemma outlF_wp : forall M F kr kh kq kc kd ki kn kb j off tys a0 b0 a1 b1 m0 hp0
   oinvF a0 b0 a1 b1 m0 hp0 h n pre rd s hp -> length pre = j -> (j < n)%nat -> (hp0 <= hp)%N ->
   (forall s' hp' rows, oinvF a0 b0 a1 b1 m0 hp0 h n (pre ++ [tys]) (rd ++ [rows]) s' hp' -> unrows_w (GL l) = Some rows ->
      map typeof (s_locals s') = map typeof (s_locals s) -> lv s' kr (V32 pz) -> lv s' kh (V32 (Z.of_N h)) ->
-     tl (s_globals s') = tl (s_globals s) -> (hp <= hp')%N -> wp M (exec F M) rest s' st P) ->
+     tl (s_globals s') = tl (s_globals s) -> (hp <= hp')%N ->
+     (forall x, x <> kq -> x <> kn -> x <> kc -> x <> kb -> x <> kd -> x <> ki ->
+        nth_error (s_locals s') x = nth_error (s_locals s) x) ->
+     wp M (exec F M) rest s' st P) ->
   wp M (exec F M) (out_code kr kh kq kc kd ki kn kb j off (msize (YRaw tys)) ++ rest) s st P.
 Proof.
   intros M F kr kh kq kc kd ki kn kb j off tys a0 b0 a1 b1 m0 hp0 h n pre rd pz a l s hp st rest P wq wc wd wi wn wb
@@ -339,6 +342,7 @@ Proof.
   - exact Kh10.
   - cbn [s12 s11 with_mem s_globals]. rewrite G10, Glob9, Tg6, Glob5. reflexivity.
   - lia.
+  - intros x N1 N2 N3 N4 N5 N6. cbn [s12 s11 with_mem s_locals]. rewrite O10 by assumption. apply L9; assumption.
 Qed.
 
 (** Every output, in order, with footprints. *)
@@ -355,15 +359,20 @@ Lemma outs_codeF_wp : forall M F kr kh kq kc kd ki kn kb cF a0 b0 a1 b1 m0 hp0 h
   length ts = length outs -> forallb out_ok (combine ts outs) = true -> forallb (forallb flat_col) outs = true ->
   oinvF a0 b0 a1 b1 m0 hp0 h n pre rd s hp -> length pre = j -> (j + length outs = n)%nat -> (hp0 <= hp)%N ->
   (forall s' hp' rd', oinvF a0 b0 a1 b1 m0 hp0 h n (pre ++ outs) (rd ++ rd') s' hp' -> all_some (map unrows_w l) = Some rd' ->
-     lv s' kh (V32 (Z.of_N h)) -> tl (s_globals s') = tl (s_globals s) -> wp M (exec F M) rest s' st P) ->
+     lv s' kh (V32 (Z.of_N h)) -> tl (s_globals s') = tl (s_globals s) -> (hp <= hp')%N ->
+     map typeof (s_locals s') = cF ->
+     (forall x, x <> kq -> x <> kn -> x <> kc -> x <> kb -> x <> kd -> x <> ki ->
+        nth_error (s_locals s') x = nth_error (s_locals s) x) ->
+     wp M (exec F M) rest s' st P) ->
   wp M (exec F M) (outs_code kr kh kq kc kd ki kn kb j ts (offsets off ts) outs ++ rest) s st P.
 Proof.
   intros M F kr kh kq kc kd ki kn kb cF a0 b0 a1 b1 m0 hp0 h n pz ts. induction ts as [|t ts IH];
     intros off l outs j pre rd s hp st rest P Hf Nd Tl Eq Ec Ed Ei En Eb Kr Kh Rp Hfl HF0 HF1 Hb0 Hb1 Lo Ok Fo Hi Lj Ln Lh HQ.
   - destruct outs; [| discriminate]. destruct l; cbn in Hfl; [| contradiction]. cbn [outs_code app offsets].
-    apply (HQ s hp []); [rewrite !app_nil_r; exact Hi | reflexivity | exact Kh | reflexivity].
+    apply (HQ s hp []); [rewrite !app_nil_r; exact Hi | reflexivity | exact Kh | reflexivity | lia | exact Tl |].
+    intros; reflexivity.
   - destruct outs as [|tys outs]; [discriminate |]. destruct l as [|v l]; cbn in Hfl; [contradiction |].
-    destruct Hfl as [Hv Hl]. cbn [flds] in HF0, HF1. destruct HF0 as [Hv0 Hl0]. destruct HF1 as [Hv1 Hl1].
+    destruct Hfl as [Hv Hl]. destruct HF0 as [Hv0 Hl0]. destruct HF1 as [Hv1 Hl1].
     cbn [length] in Lo. injection Lo as Lo.
     cbn [combine forallb] in Ok. apply andb_true_iff in Ok as [Ok1 Ok].
     cbn [forallb] in Fo. apply andb_true_iff in Fo as [Fo1 Fo]. rewrite flat_col_wc in Fo1.
@@ -374,17 +383,22 @@ Proof.
     assert (Cont : forall s' hp' rows, oinvF a0 b0 a1 b1 m0 hp0 h n (pre ++ [tys]) (rd ++ [rows]) s' hp' -> unrows_w v = Some rows ->
                      map typeof (s_locals s') = cF -> lv s' kr (V32 pz) -> lv s' kh (V32 (Z.of_N h)) ->
                      tl (s_globals s') = tl (s_globals s) -> (hp <= hp')%N ->
+                     (forall x, x <> kq -> x <> kn -> x <> kc -> x <> kb -> x <> kd -> x <> ki ->
+                        nth_error (s_locals s') x = nth_error (s_locals s) x) ->
                      wp M (exec F M) (outs_code kr kh kq kc kd ki kn kb (S j) ts
                                         (offsets (up (galign t) off + msize t) ts) outs ++ rest) s' st P).
-    { intros s' hp' rows Hi' Er T' Kr' Kh' G' Le'.
+    { intros s' hp' rows Hi' Er T' Kr' Kh' G' Le' Fr'.
       apply (IH _ l outs (S j) (pre ++ [tys]) (rd ++ [rows]) s' hp' st rest P Hf Nd T' Eq Ec Ed Ei En Eb Kr' Kh' Rp Hl Hl0 Hl1
         Hb0 Hb1 Lo Ok Fo Hi');
         [rewrite length_app; cbn; lia | cbn [length] in Ln; lia | lia |].
-      intros s2 hp2 rd2 Hi2 Er2 Kh2 G2. apply (HQ s2 hp2 (rows :: rd2)).
+      intros s2 hp2 rd2 Hi2 Er2 Kh2 G2 Le2 T2 Fr2. apply (HQ s2 hp2 (rows :: rd2)).
       - rewrite <- !app_assoc in Hi2. exact Hi2.
       - cbn [map all_some]. rewrite Er, Er2. reflexivity.
       - exact Kh2.
-      - rewrite G2, G'. reflexivity. }
+      - rewrite G2, G'. reflexivity.
+      - lia.
+      - exact T2.
+      - intros x N1 N2 N3 N4 N5 N6. rewrite (Fr2 x N1 N2 N3 N4 N5 N6). exact (Fr' x N1 N2 N3 N4 N5 N6). }
     destruct (yv_dec t) as [[x ->] | Nv].
     + apply out_ok_yv in Ok1. subst x.
       apply (outvF_wp M F kr kh j (up (galign (YV (YRaw tys))) off) tys a0 b0 a1 b1 m0 hp0 h n pre rd pz a v s hp st _ P);
@@ -396,6 +410,7 @@ Proof.
       * unfold lv. rewrite Ls. exact Kh.
       * rewrite Gs. reflexivity.
       * lia.
+      * intros x _ _ _ _ _ _. rewrite Ls. reflexivity.
     + assert (Hj : join t (YL (YRaw tys)) = Some (YL (YRaw tys))) by (apply out_ok_list; assumption).
       destruct (join_rmem _ _ _ _ _ _ _ Hj Hv) as [Hv' _].
       pose proof (proj1 (rY_join _ _ _ _ _ _ _ _ _ Hj Hv0)) as Hw0.
@@ -412,7 +427,7 @@ Proof.
       destruct (ltyp s cF kn I64 Tl En) as [wn [Kn Tn]]. destruct (ltyp s cF kb I64 Tl Eb) as [wb [Kb Tb]].
       apply (outlF_wp M F kr kh kq kc kd ki kn kb j (up (galign t) off) tys a0 b0 a1 b1 m0 hp0 h n pre rd pz a lv0 s hp st _ P
                wq wc wd wi wn wb Hf Nd Kr Kh Kq Kc Kd Ki Kn Kb Tq Tc Td Ti Tn Tb Rp eq_refl Hv' Hw0 Hw1 Hb0 Hb1 Fo1 Hi Lj Hjn Lh).
-      intros s' hp' rows Hi' Er T' Kr' Kh' G' Le'. apply (Cont s' hp' rows Hi' Er); auto. rewrite T'. exact Tl.
+      intros s' hp' rows Hi' Er T' Kr' Kh' G' Le' Fr'. apply (Cont s' hp' rows Hi' Er); auto. rewrite T'. exact Tl.
 Qed.
 
 Print Assumptions outvF_wp.
