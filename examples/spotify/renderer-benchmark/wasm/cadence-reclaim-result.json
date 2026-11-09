@@ -1,0 +1,173 @@
+{
+  "modulePath": "scratch/cadence-wasm-bench/cadence.wasm",
+  "tracePath": "scratch/cadence-wasm-bench/cadence.json",
+  "engine": {
+    "node": "24.13.1",
+    "acorn": "8.15.0",
+    "ada": "3.4.2",
+    "amaro": "1.1.5",
+    "ares": "1.34.6",
+    "brotli": "1.2.0",
+    "cjs_module_lexer": "2.2.0",
+    "cldr": "48.0",
+    "icu": "78.2",
+    "llhttp": "9.3.0",
+    "modules": "137",
+    "napi": "10",
+    "nbytes": "0.1.1",
+    "ncrypto": "0.0.1",
+    "nghttp2": "1.68.0",
+    "openssl": "3.5.5",
+    "simdjson": "4.2.4",
+    "simdutf": "6.4.0",
+    "sqlite": "3.51.2",
+    "tz": "2025c",
+    "undici": "7.18.2",
+    "unicode": "17.0",
+    "uv": "1.51.0",
+    "uvwasi": "0.0.23",
+    "v8": "13.6.233.17-node.40",
+    "zlib": "1.3.1-e00f703",
+    "zstd": "1.5.7"
+  },
+  "moduleBytes": 1792504,
+  "imports": [],
+  "framesChecked": 22,
+  "reclaims": 22,
+  "peakLinearBytes": 5177344,
+  "frames": [
+    {
+      "frame": 0,
+      "linearBytes": 917504,
+      "stepHp": 893372,
+      "carriedBytes": 1392
+    },
+    {
+      "frame": 1,
+      "linearBytes": 917504,
+      "stepHp": 893363,
+      "carriedBytes": 1448
+    },
+    {
+      "frame": 2,
+      "linearBytes": 917504,
+      "stepHp": 891971,
+      "carriedBytes": 1360
+    },
+    {
+      "frame": 3,
+      "linearBytes": 917504,
+      "stepHp": 895248,
+      "carriedBytes": 1376
+    },
+    {
+      "frame": 4,
+      "linearBytes": 917504,
+      "stepHp": 639437,
+      "carriedBytes": 1416
+    },
+    {
+      "frame": 5,
+      "linearBytes": 917504,
+      "stepHp": 836833,
+      "carriedBytes": 11146
+    },
+    {
+      "frame": 6,
+      "linearBytes": 5111808,
+      "stepHp": 5089897,
+      "carriedBytes": 22264
+    },
+    {
+      "frame": 7,
+      "linearBytes": 5111808,
+      "stepHp": 5090081,
+      "carriedBytes": 22272
+    },
+    {
+      "frame": 8,
+      "linearBytes": 5177344,
+      "stepHp": 5119842,
+      "carriedBytes": 22304
+    },
+    {
+      "frame": 9,
+      "linearBytes": 5177344,
+      "stepHp": 5107143,
+      "carriedBytes": 18752
+    },
+    {
+      "frame": 10,
+      "linearBytes": 5177344,
+      "stepHp": 637790,
+      "carriedBytes": 1452
+    },
+    {
+      "frame": 11,
+      "linearBytes": 5177344,
+      "stepHp": 639943,
+      "carriedBytes": 1384
+    },
+    {
+      "frame": 12,
+      "linearBytes": 5177344,
+      "stepHp": 642149,
+      "carriedBytes": 1654
+    },
+    {
+      "frame": 13,
+      "linearBytes": 5177344,
+      "stepHp": 715927,
+      "carriedBytes": 1989
+    },
+    {
+      "frame": 14,
+      "linearBytes": 5177344,
+      "stepHp": 715155,
+      "carriedBytes": 2266
+    },
+    {
+      "frame": 15,
+      "linearBytes": 5177344,
+      "stepHp": 713723,
+      "carriedBytes": 2024
+    },
+    {
+      "frame": 16,
+      "linearBytes": 5177344,
+      "stepHp": 532639,
+      "carriedBytes": 2000
+    },
+    {
+      "frame": 17,
+      "linearBytes": 5177344,
+      "stepHp": 530415,
+      "carriedBytes": 2000
+    },
+    {
+      "frame": 18,
+      "linearBytes": 5177344,
+      "stepHp": 531539,
+      "carriedBytes": 2016
+    },
+    {
+      "frame": 19,
+      "linearBytes": 5177344,
+      "stepHp": 517551,
+      "carriedBytes": 2133
+    },
+    {
+      "frame": 20,
+      "linearBytes": 5177344,
+      "stepHp": 524108,
+      "carriedBytes": 2096
+    },
+    {
+      "frame": 21,
+      "linearBytes": 5177344,
+      "stepHp": 523563,
+      "carriedBytes": 1810
+    }
+  ],
+  "note": "Actual Wasm execution; outputs, state additions/deletions and full state match the OL reference as sets. Linear memory is capacity, not process RAM. Node host uses GC."
+}

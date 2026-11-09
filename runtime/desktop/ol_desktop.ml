@@ -18,6 +18,8 @@
    - pty(id, cmd, cwd) facts say what runs: a process starts when its fact
      appears and is killed when it goes; one that exits is not restarted
      while its fact stays.
+   - --render-json FILE exports the current page facts without a window or
+     executing effects, for headless DOM/layout checks.
    - What a process prints goes to the page's widgets (olhost.pty in
      oldesk.js) without a tick; the host only reads it for what the app reacts
      to: its title, bell, notification and progress sequences, and whether it
@@ -27,8 +29,9 @@
    - window(id, title) facts say which windows are open (an app without them
      has one). Each window's page is what a tick with viewer(id) derives on
      the state, its own state and outputs dropped; every window's page is
-     drawn again after each tick, and an event from a page comes with its
-     window's viewer fact.
+     updated after each tick (state-only page derivations are cached and
+     identical pages are not resent), and an event from a page comes with
+     its window's viewer fact.
    - The state is saved in the app's data directory after every tick that
      changes it, and checked against the app's proved properties and keys of
      state when it is loaded (a state the app cannot have made, say by an
@@ -277,7 +280,7 @@ let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt 
    command line's words *)
 let positionals =
   let rec values = function
-    | ("--data" | "--package" | "--host" | "--show") :: _ :: r -> values r
+    | ("--data" | "--package" | "--host" | "--show" | "--render-json") :: _ :: r -> values r
     | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
@@ -622,7 +625,7 @@ let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
 
 (* ---------- windows ---------- *)
 
-type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *); mutable sent : string }
+type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *); mutable sent : string; page_cache : Page_cache.t }
 
 let windows : (int, win) Hashtbl.t = Hashtbl.create 4
 let legacy = ref false (* the app has no window facts: one window, 0, titled by window_title *)
@@ -1060,7 +1063,7 @@ let open_window wid title =
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid)
     [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
-  Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = "" };
+  Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create () };
   unpaged := wid :: !unpaged
 
 let page_windows () =
@@ -1073,7 +1076,7 @@ let page_windows () =
 
 (* ---------- ticks ---------- *)
 
-let page_rels = [ "node"; "text"; "attr" ]
+let page_rels = Page_cache.relations
 let declared name = List.mem_assoc name (a ()).Olart.inputs
 let fuel = 100_000
 let last_rid = ref 0
@@ -1145,11 +1148,7 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
    the field has it). *)
-let render ?(set_text = []) (w : win) =
-  if w.primed then
-    match compute ~boot:false ~viewer:w.wid [] with
-    | None -> ()
-    | Some (_, _, out) ->
+let render_json ?(set_text = []) out =
         let b = Buffer.create 4096 in
         let rel name rows =
           Buffer.add_string b (json_string name);
@@ -1163,14 +1162,37 @@ let render ?(set_text = []) (w : win) =
             rows;
           Buffer.add_char b ']'
         in
-        Buffer.add_string b "olhost._result({\"out\":{";
+        Buffer.add_string b "{\"out\":{";
         List.iter (fun name -> rel name (rows_of out name); Buffer.add_char b ',') page_rels;
         rel "set_text" (List.map (function _ :: r -> r | [] -> []) set_text);
-        Buffer.add_string b "}})";
-        let js = Buffer.contents b in
-        (* the same page again (most ticks change nothing on it) is not sent *)
-        if js <> w.sent || set_text <> [] then begin
-          w.sent <- js;
+        Buffer.add_string b "}}";
+        Buffer.contents b
+
+(* Inspect exactly what the native renderer sends without opening a window,
+   starting commands, committing a tick, or saving state. *)
+let () =
+  match opt "--render-json" args with
+  | None -> ()
+  | Some path ->
+      (match compute ~boot:false ~viewer:0 [] with
+       | None -> prerr_endline "render did not reach a fixpoint"; exit 1
+       | Some (_, _, out) -> write_file path (render_json out); exit 0)
+
+let check_page_cache = Sys.getenv_opt "OL_DESKTOP_PAGE_CACHE" = Some "check"
+
+let render ?(set_text = []) (w : win) =
+  if w.primed then
+    match Page_cache.resolve ~check:check_page_cache w.page_cache
+      ~prog:(a ()).Olart.prog ~state:!state
+      ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
+    | None -> ()
+    | Some out ->
+        let page = render_json out in
+        (* The cache is the page, never transient commands. Repeated set_text
+           commands must still be delivered, without invalidating the page. *)
+        if page <> w.sent || set_text <> [] then begin
+          let js = "olhost._result(" ^ (if set_text = [] then page else render_json ~set_text out) ^ ")" in
+          w.sent <- page;
           wv_eval w.wid js
         end
 
@@ -1963,7 +1985,7 @@ let main () =
         | a' -> app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; wv_set_html w.wid (page ())) windows);
+       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->

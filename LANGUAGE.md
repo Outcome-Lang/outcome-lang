@@ -1860,6 +1860,24 @@ What the renderer guarantees by construction: text is never parsed as HTML; even
 handler attributes, `javascript:` URLs and script-like elements are refused; elements
 whose parents do not lead to the root are not shown.
 
+The renderer retains one effective page per root. Repeating the same `node`, `text`
+and `attr` facts (even in a different order) is a DOM no-op: no element, attribute,
+text or form-property writes, and no post-render callback. When the page changes,
+unchanged elements keep their contents and widget instances. Explicit `set_text`
+commands still run, including repeated commands on an otherwise unchanged page;
+nested terminal pages have independent caches. This is an enforced, browser-tested
+invariant of the trusted renderer, not a Rocq theorem about browser painting or
+CSS animations. The regression page is `runtime/test/desktop_dom.browser.html`.
+
+The desktop host also retains one page derivation per window for a program whose
+page depends only on stored state. `runtime/desktop/page_cache.ml` follows positive
+and negative dependencies of the current page through derived relations. A page
+depending on any input (including `now`, `tick` or `viewer`) is reevaluated; identical
+page output is still not sent again. Program/state changes invalidate derivation
+reuse, and `--watch` app reloads clear the cache. `OL_DESKTOP_PAGE_CACHE=check` recomputes
+cache hits and fails on disagreement. This dependency check and cache are trusted
+host code. No application events, state transitions or effect commands are skipped.
+
 A client may state a key of its copy of shared state (`key todo(id).` next to
 `shared todo(...)`); it uses it like an input's key, and `ol check` makes sure the server
 proves the same key of its state. `examples/todo_live` is a todo list built this way:
@@ -2138,7 +2156,10 @@ the saved facts break what the program says of them, or the tick does not finish
 saved state is set aside (`state.olstate.rejected`) and the app starts from its initial
 facts. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
 without opening a window or saving anything, and prints how many facts each state relation
-has (and R's facts).
+has (and R's facts). `ol-desktop APP.olapp --render-json FILE` exports the current
+page as the same `{"out": ...}` JSON the native renderer receives, without opening
+a window, running effects or committing a tick. Combine it with `--data DIR` to
+inspect an isolated state folder.
 
 ### The proof cache
 

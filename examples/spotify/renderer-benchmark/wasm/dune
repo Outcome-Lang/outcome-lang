@@ -1,0 +1,19 @@
+(executable
+ (name export_renderer)
+ (modules export_renderer)
+ (libraries oc_core olart girwasm unix))
+
+(executable
+ (name export_trace)
+ (modules export_trace)
+ (libraries oc_core olart girwasm unix))
+
+(executable
+ (name inspect_def)
+ (modules inspect_def)
+ (libraries oc_core olart girwasm unix))
+
+(executable
+ (name compile_control)
+ (modules compile_control)
+ (libraries oc_core olart ollang unix))

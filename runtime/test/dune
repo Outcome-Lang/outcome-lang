@@ -3,6 +3,18 @@
  (modules plan_fields)
  (libraries oc_core zarith))
 
+; App integration test, opt-in because runtime_config.ol is generated at build.
+(executable
+ (name cadence_checks)
+ (modules cadence_checks)
+ (enabled_if (= %{env:OL_CADENCE_TEST=0} 1))
+ (libraries ollang oc_core ol_page_cache unix zarith))
+
+(test
+ (name desktop_page_cache)
+ (modules desktop_page_cache)
+ (libraries oc_core ol_page_cache zarith))
+
 (test
  (name plan_closures)
  (modules plan_closures)

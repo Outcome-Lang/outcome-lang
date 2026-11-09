@@ -1,0 +1,66 @@
+{
+  "testedAt": "2026-11-08",
+  "compilerRevision": "bfacac080c23e7f2a9d2b2b54de813012d5da14a",
+  "rendererRevision": "6ade3550a5e75ecfc116296154c1b7e30a4d700c",
+  "artifacts": {
+    "cadence_app": {
+      "path": "examples/spotify/dist/Cadence.olapp",
+      "sha256": "ab7776e4ec3528f51d5301d7e23501020ab73001edc894036110e1c64b354e06",
+      "bytes": 164596
+    },
+    "renderer_artifact": {
+      "path": "scratch/cadence-renderer-bench/src/runtime/_build_bench/default/olr/olr.olc",
+      "sha256": "2ef4e56d191e07ce55c615dc46a4622094046ef6e6975d763027bd8379bda663",
+      "bytes": 25649532
+    },
+    "cadence_module": {
+      "path": "scratch\\cadence-wasm-bench\\cadence-stock.wasm",
+      "sha256": "bf24d05088e0806be2d8f01cc65f162f5e1e86febae77a0cf89afab3cbc1ef41",
+      "bytes": 1792504
+    },
+    "cadence_cached_module": {
+      "path": "scratch\\cadence-wasm-bench\\cadence.wasm",
+      "sha256": "bf24d05088e0806be2d8f01cc65f162f5e1e86febae77a0cf89afab3cbc1ef41",
+      "bytes": 1792504
+    },
+    "control_module": {
+      "path": "scratch\\cadence-wasm-bench\\control-stock.wasm",
+      "sha256": "7946bbf9235a73884733436810639c6872bb7f6c544d5ddf5636347184446d3f",
+      "bytes": 10145
+    },
+    "control_cached_module": {
+      "path": "scratch\\cadence-wasm-bench\\control-cached.wasm",
+      "sha256": "7946bbf9235a73884733436810639c6872bb7f6c544d5ddf5636347184446d3f",
+      "bytes": 10145
+    },
+    "stock_compiler_core": {
+      "path": "scratch\\cadence-wasm-bench\\src\\runtime\\core\\oc_core.ml",
+      "sha256": "f7620b33e940f60e9b57a6321f90369506172bf995202e5fa09f6737b95c9e6f",
+      "bytes": 1829034
+    }
+  },
+  "stockCoreMatchesExport": true,
+  "cadenceStockAndCachedIdentical": true,
+  "controlStockAndCachedIdentical": true,
+  "compilerAttempts": {
+    "rendererSource": "stopped after hbroot uniqueness proof exceeded 3072 MB budget",
+    "rendererStock": {
+      "wallSeconds": 552,
+      "status": "manually stopped, no module"
+    },
+    "rendererCached": {
+      "wallSeconds": 558,
+      "status": "manually stopped, no module"
+    },
+    "cadenceStock": {
+      "wallSeconds": 152,
+      "status": "success",
+      "concurrentRendererCompile": true
+    }
+  },
+  "wasmGcDisabledValidation": {
+    "control": true,
+    "cadence": true
+  },
+  "wholeClientMemoryMeasured": false
+}
