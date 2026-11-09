@@ -2064,6 +2064,75 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`codex-wasm-carried2`), generated-plan checkpoint:
+  - Obligation 1, `step_generated_plan`, is now a proved lemma. It derives
+    `exists p, plan_static L q p` from the unchanged `step_pre L q` and
+    existing `library_values`; no compiler check, new premise, or compiler
+    change was needed. The semantic `crep` and `cinv` lengths align the
+    generated state suffix with the supplied state schemas.
+  - New owned file `GirWasmCarriedStepObl.v`: `genh_okA` and
+    `genh_checked_okA` prove `okA` for all definitions and main expressions
+    of generated step/load/dump programs. `cstep_split_code` exposes the
+    exact prefix/suffix/keep/finish body and all scratch-local equations;
+    `cstep_main_length` supplies the output split length.
+    `compile_carried_step_context` proves export lookup, `mod_ok`, the
+    data lower bound, and the final module's static-data-prefix witness.
+    `cdefs_ext_okA`, `cexps_ext_okA`, `cload_static_growth`, `rows_epi_ext`,
+    `fresh_vt_ext`, and `in_globals_plan_static` supply the remaining
+    compiler-state and input-environment facts. All their assumption
+    reports are `Closed under the global context` (library contracts,
+    where needed, are explicit arguments).
+  - Exact remaining STEP list after obligation 1: `step_suffix_save`,
+    `step_keep_control`, `step_keep_values`, `step_keep_outputs`,
+    `step_retained_bound`, `step_keep_ownership`. Inside the assembly,
+    `Print Assumptions step_gst_sound` lists these SIX names, the existing
+    four library/insertion contracts, and L. The exported theorem remains
+    Closed with those premises generalized; carried correctness is still
+    CONDITIONAL. The two LOAD obligations are owned by the sibling run.
+  - Next: compose the actual suffix, including the insertion calls,
+    record construction, rows epilogue, and tabs_out; then execute the
+    keep branches and lift the existing per-string/per-table results.
+    `cinv_owned_keep_all` consumes cown rather than deriving it for fresh
+    arrays; `cinv_owned_grown` preserves the old rows, not next-state rows.
+    Ownership of replacement arrays still needs an execution derivation.
+  - Per-item continuation (2--7 are NOT discharged):
+    2. `step_suffix_save`: `oinvF_saved_outputs` only converts an already
+       established oinvF. `GirWasmFootOut.v` provides its empty/snoc/frame
+       rules but no executable `outs_code_wp` footprint companion; the
+       existing `GirWasmTickOut.outs_code_wp` returns oinv. Build that
+       companion and compose it with the mutation-aware tail and
+       `tabs_out_wp`, deriving each `pins_pre` from the actual history.
+    3. `step_keep_control`: `keep_tabs_unchanged_wp` is restricted to
+       `map (fun tys => YRef (tab_ty tys)) sts`, pointers below global 1,
+       and count <= low-water. Active scans and moves still need the
+       full control/local initialization and cursor invariant. The Wasm
+       `set_val` operation checks types, so a generic local-type/frame
+       lemma is a possible alternative; cursor nonnegativity and absence
+       of escaping branches still need proof.
+    4. `step_keep_values`: lift `move_tab_values_wp` and
+       `keep_str_value_wp` through fields/rows/tables, preserving other
+       fields' payloads and subsequent tables' headers and capacities.
+    5. `step_keep_outputs`: `keep_tab_outputs_sound` requires output
+       footprints against the WHOLE scanned buffer plus the gap, while
+       `suffix_ready` records only headers plus gap. Recover the extra
+       footprints by replaying the actual prefix/suffix history; they
+       do not follow by strengthening the saved_outputs intervals.
+    6. `step_retained_bound`: lift the retained-string theorem, retaining
+       the descriptor-below-cursor and whole-old-payload-below-global-1
+       facts, then transport static data and capacities to the final top.
+    7. `step_keep_ownership`: derive separation for newly returned arrays
+       and insertion growth, then transport cown/self-payload exclusion
+       through moves and scans. Neither cited ownership lemma creates
+       the required next-state ownership certificate.
+  - Only existing carried file changed: `GirWasmCarriedStep.v` imports
+    the new file and replaces the generated-plan Hypothesis with its
+    proof. No other carried file, GirWasm.v, WasmSub.v, frozen statement,
+    runtime, or opt-in default changed. Targeted checks used the shared
+    lock and container-side timeout 1200. Merged `wasm-backend` (already
+    up to date at `5da87fd`), then built the WHOLE Rocq tree through the
+    lock; final native exit code 0. No runtime tests or benchmarks ran.
+    Stopped at this obligation-1 commit boundary; items 2--7 remain open
+    exactly as listed above, with no new hypotheses or strengthened pre.
 - Carried state, round 9 (`codex-wasm-carried`), load-origin checkpoint:
   - Merged `wasm-backend` at `4b6e4a2` before starting. The primitive update
     supplies `arr_list_run`, `arr_list_inst`/`arr_list_instF`, and
