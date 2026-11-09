@@ -254,6 +254,12 @@ Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.
    functions; [runtime/test/platform_agrees.ml] checks both against the
    list-based definitions on random byte strings. *)
 Extract Constant utf8_valid => "String.is_valid_utf_8".
+
+(* [chars_val] builds a list value one byte at a time. The direct recursive
+   extraction overflows JavaScript's stack on long text (including posts on
+   a cold server start). Preserve byte order with a tail-recursive fold. *)
+Extract Constant chars_val =>
+  "(fun l -> List.fold_left (fun acc c -> VCons (VStr (String.make 1 c), acc)) VNil (List.rev l))".
 Extract Constant char_count =>
   "(fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)".
 

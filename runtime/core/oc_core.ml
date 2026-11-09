@@ -11385,14 +11385,7 @@ let escape s =
 
 (** val chars_val : char list -> value **)
 
-let rec chars_val = function
-| [] -> VNil
-| c :: r ->
-  VCons ((VStr
-    ((* If this appears, you're using String internals. Please don't *)
-  (fun (c, s) -> String.make 1 c ^ s)
-
-    (c, ""))), (chars_val r))
+let rec chars_val = (fun l -> List.fold_left (fun acc c -> VCons (VStr (String.make 1 c), acc)) VNil (List.rev l))
 
 (** val letter_bits :
     bool -> bool -> bool -> bool -> bool -> bool -> bool -> bool **)
