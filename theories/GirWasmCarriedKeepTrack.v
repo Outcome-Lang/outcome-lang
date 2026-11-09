@@ -305,7 +305,10 @@ Lemma own_move : forall m j tj rj d,
   cbuf m' j = d /\ cend m' j tj = d + (cend m j tj - cbuf m j) /\
   ld m' (tab_hdr j + 4) 4 = ld m (tab_hdr j + 4) 4 /\ ld m' (tab_hdr j + 12) 4 = 0%Z /\
   (forall k, k <> j -> (k < List.length sts)%nat -> forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) /\
-  agree_union tab_base HB d b hp m m'.
+  agree_union tab_base HB d b hp m m' /\
+  (forall i o, (i < List.length rj)%nat -> In o (str_offs tj) ->
+     ld m' (fld m' j tj i o) 4 = ld m (fld m j tj i o) 4 /\
+     ld m' (fld m' j tj i o + 4) 4 = ld m (fld m j tj i o + 4) 4).
 Proof.
   intros m j tj rj d Flat J U32 Hg1 Gd Bh Pos CapH CapG Src [[Hh [Hg [Hu Hc]]] P] Fit m'.
   destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt [Cap [Ce [Hb [Cb C32]]]]].
@@ -333,6 +336,18 @@ Proof.
   assert (EB : cbuf m' j = d) by (unfold cbuf; exact E0).
   assert (EE : cend m' j tj = d + (cend m j tj - src)).
   { unfold cend at 1. rewrite EB, E8. fold sz. rewrite Caprs. reflexivity. }
+  assert (Words : forall i o, (i < List.length rj)%nat -> In o (str_offs tj) ->
+     ld m' (fld m' j tj i o) 4 = ld m (fld m j tj i o) 4 /\
+     ld m' (fld m' j tj i o + 4) 4 = ld m (fld m j tj i o + 4) 4).
+  { intros i o Hi Ho. pose proof (str_offs_bound tj o Ho) as Ob. fold (tab_ty tj) sz in Ob.
+    pose proof (row_le i (List.length rj) sz Hi) as R.
+    assert (Lin : N.of_nat (List.length rj) * sz = len) by (unfold len; lia).
+    unfold fld. rewrite EB. fold src sz.
+    split; apply ld_shift; intros k Hk.
+    - replace (d + N.of_nat i * sz + o + k) with (d + (N.of_nat i * sz + o + k)) by lia.
+      rewrite Copy by lia. f_equal. lia.
+    - replace (d + N.of_nat i * sz + o + 4 + k) with (d + (N.of_nat i * sz + o + 4 + k)) by lia.
+      rewrite Copy by lia. f_equal. lia. }
   split; [split |].
   - split; [apply Moved; [exact Hh | intros x Lx Hx; right; lia] |].
     split; [apply Moved; [eapply ctabF_impl; [| exact Hg]; intros q k0; apply outs_shrink; lia | intros x Lx Hx; left; lia] |].
@@ -370,7 +385,8 @@ Proof.
       * pose proof (tab_hdr_le (S k) j ltac:(lia)) as L. rewrite tab_hdr_S in L. lia.
       * assert (Lt : (j < k)%nat) by lia. pose proof (tab_hdr_le (S j) k ltac:(lia)) as L.
         rewrite tab_hdr_S in L. lia.
-    + intros x Hx Ha Hb'. unfold m'. apply moved_bytes_out; [unfold tab_hdr in *; lia | lia].
+    + split; [| exact Words].
+      intros x Hx Ha Hb'. unfold m'. apply moved_bytes_out; [unfold tab_hdr in *; lia | lia].
 Qed.
 
 End KeepTrack.

@@ -195,7 +195,8 @@ Definition wrk (j : nat) (tj : list ty) (rj : list gv) (d0 : N) (R : N * N)
   outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j) /\
   (forall i o, (i < List.length rj)%nat -> In o (str_offs tj) -> doneP i o ->
      Z.eqb (wrap I32 f) 0 = true -> pstart m j tj i o < g1 \/ pend m j tj i o <= d) /\
-  lwf1 m j tj (List.length rj).
+  lwf1 m j tj (List.length rj) /\
+  (Z.eqb (wrap I32 f) 0 = true -> cend m j tj <= d).
 
 Lemma wrk_wk : forall j tj rj d0 R doneP f d m, nth_error sts j = Some tj ->
   wrk j tj rj d0 R doneP f d m -> wk j d0 R.
@@ -220,9 +221,10 @@ Lemma wrk_flag : forall j tj rj d0 R doneP doneP' f f' d m,
   Z.eqb (wrap I32 f') 0 = false ->
   wrk j tj rj d0 R doneP f d m -> wrk j tj rj d0 R doneP' f' d m.
 Proof.
-  intros j tj rj d0 R doneP doneP' f f' d m F0 (O & C & Rf & R1 & R2 & CH & Q & L1).
-  refine (conj O (conj C (conj Rf (conj R1 (conj R2 (conj CH (conj _ L1))))))).
-  intros i o Hi Ho Hd F'. rewrite F0 in F'. discriminate.
+  intros j tj rj d0 R doneP doneP' f f' d m F0 (O & C & Rf & R1 & R2 & CH & Q & L1 & RC).
+  refine (conj O (conj C (conj Rf (conj R1 (conj R2 (conj CH (conj _ (conj L1 _)))))))).
+  - intros i o Hi Ho Hd F'. rewrite F0 in F'. discriminate.
+  - intros F'. rewrite F0 in F'. discriminate.
 Qed.
 
 Lemma flag1 : Z.eqb (wrap I32 1) 0 = false.
@@ -254,8 +256,8 @@ Lemma wrk_done : forall j tj rj d0 R doneP doneP' f d m,
      doneP i o \/ pstart m j tj i o < g1) ->
   wrk j tj rj d0 R doneP f d m -> wrk j tj rj d0 R doneP' f d m.
 Proof.
-  intros j tj rj d0 R doneP doneP' f d m Hd (O & C & Rf & R1 & R2 & CH & Q & L1).
-  refine (conj O (conj C (conj Rf (conj R1 (conj R2 (conj CH (conj _ L1))))))).
+  intros j tj rj d0 R doneP doneP' f d m Hd (O & C & Rf & R1 & R2 & CH & Q & L1 & RC).
+  refine (conj O (conj C (conj Rf (conj R1 (conj R2 (conj CH (conj _ (conj L1 RC)))))))).
   intros i o Hi Ho Dp F0.
   destruct (Hd i o Hi Ho Dp) as [D | D]; [exact (Q i o Hi Ho D F0) | left; exact D].
 Qed.
@@ -285,7 +287,7 @@ Proof.
   assert (EF : Z.to_N (Z.of_N (cbuf m j + N.of_nat i * msize (tab_ty tj))) + o = F)
     by (unfold F, fld; rewrite N2Z.id; reflexivity).
   pose proof (ld4_range m F) as Rq. pose proof (ld4_range m (F + 4)) as Rn.
-  pose proof W as (Own & Cg & Rf & R1 & R2 & CH & Qd & L1).
+  pose proof W as (Own & Cg & Rf & R1 & R2 & CH & Qd & L1 & RC).
   assert (Wk : wk j d0 R) by exact (wrk_wk _ _ _ _ _ _ _ _ _ Ej W).
   pose proof (NoDup_remove_1 [0%nat; kp] [ks; kl; kd; kf; kq] ke Nd) as N1.
   pose proof (NoDup_remove_1 [0%nat; kp; ks; kl; kd; kf] [] kq N1) as Ns. cbn [app] in Ns.
@@ -314,7 +316,8 @@ Proof.
       split; [replace (Z.of_N (d + n)) with (Z.of_N d + ld m (F + 4) 4)%Z by (unfold n; lia); exact Cur |].
       split; [exact Flg |]. split; [exact Eb |]. split.
       * split; [exact Own' |]. rewrite Eb, Ee. split; [destruct Cg; [left; lia | right; exact H] |].
-        split; [exact Rf |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact CH |]. split.
+        split; [exact Rf |]. split; [exact R1 |]. split; [exact R2 |]. split; [exact CH |].
+        split; [| split; [| intros F0; specialize (RC F0); lia]].
         -- intros i' o' Hi' Ho' Dp F0.
            destruct (Nat.eq_dec i' i) as [-> | Ni]; [destruct (N.eq_dec o' o) as [-> | No] |].
            ++ right. unfold pend. rewrite Ef'. fold F. rewrite EF0, EF4. fold n. lia.
@@ -465,7 +468,8 @@ Lemma scan_wp : forall F j tj rj d0 R f d s st rest P lo zp ze zq,
   ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
   wrk j tj rj d0 R (fun i _ => (i < lo)%nat) f d (mem_bytes (s_mem s)) ->
   oth j d0 f d (mem_bytes (s_mem s)) ->
-  (forall s', scanK j tj rj d0 R f d s (List.length rj) s' -> wp M (exec F M) rest s' st P) ->
+  (forall s', scanK j tj rj d0 R f d s (List.length rj) s' ->
+     (exists e, keep_ctrl kp ke ks kl kd kf e e (Z.of_N b) (Z.of_N g1) s') -> wp M (exec F M) rest s' st P) ->
   wp M (exec F M) (keep_tab kp ke ks kl kd kf j tj ++ rest) s st P.
 Proof.
   intros F j tj rj d0 R f d s st rest P lo zp ze zq Ej Jn Gd0 D0 Db Os Llo Ctrl Kd Kf Kq Ms El W O Done.
@@ -530,7 +534,158 @@ Proof.
     split; [reflexivity |]. split; [reflexivity |]. split; [exists zq; exact Kq |].
     exists d, f. split; [lia |]. split; [auto |]. split; [exact Kd |]. split; [exact Kf |].
     split; [reflexivity |]. split; [exact W | exact O].
-  - intros s' K' _. exact (Done s' K').
+  - intros s' K' C'. apply (Done s' K'). eexists. exact C'.
+Qed.
+
+Variables (G0 : list val) (pg : N).
+Hypothesis HG1 : nth_error G0 1 = Some (V32 (Z.of_N g1)).
+Hypothesis Hpg : hp <= pg * page_size.
+
+(** Before [keep_tabs] works on table [j]: tables before it finished. *)
+Definition tabI (j : nat) (s : state) : Prop :=
+  s_globals s = G0 /\ mem_pages (s_mem s) = pg /\ lv s 0 (V32 (Z.of_N b)) /\
+  (exists zp ze zs zl zq, lv s kp (V32 zp) /\ lv s ke (V32 ze) /\ lv s ks (V32 zs) /\
+     lv s kl (V32 zl) /\ lv s kq (V32 zq)) /\
+  exists d f, g1 <= d <= b /\ lv s kd (V32 (Z.of_N d)) /\ lv s kf (V32 f) /\
+    (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       trk d (mem_bytes (s_mem s)) k tk rk) /\
+    (forall k tk rk, (k < j)%nat -> nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       retk f d (mem_bytes (s_mem s)) k tk (List.length rk)) /\
+    (forall k tk rk tg, (j <= k)%nat -> nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       nth_error tgs k = Some tg ->
+       lwf1 (mem_bytes (s_mem s)) k tk (List.length rk) /\ lwf2 (mem_bytes (s_mem s)) k tk (List.length rk) tg) /\
+    (forall k, (j <= k)%nat -> (k < List.length sts)%nat ->
+       forall x, tab_hdr k <= x < tab_hdr k + 16 -> mem_bytes (s_mem s) x = m0 x) /\
+    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)).
+
+Lemma ownF_shrink : forall lo d m j tj rj, lo <= d -> ownF lo m j tj rj -> ownF d m j tj rj.
+Proof.
+  intros lo d m j tj rj Le [[Hh [Hg [Hu Hc]]] P]. split; [| exact P].
+  split; [exact Hh |]. split; [| split; [exact Hu | exact Hc]].
+  eapply ctabF_impl; [| exact Hg]. intros q k. apply outs_shrink; lia.
+Qed.
+
+(** The worked table, all its rows scanned: on to the next one. *)
+Lemma finish_table : forall j tj rj d0 R f d s,
+  nth_error sts j = Some tj -> nth_error rows j = Some rj ->
+  g1 <= d0 -> d0 <= d -> d <= b ->
+  s_globals s = G0 -> mem_pages (s_mem s) = pg -> lv s 0 (V32 (Z.of_N b)) ->
+  (exists zp ze zs zl zq, lv s kp (V32 zp) /\ lv s ke (V32 ze) /\ lv s ks (V32 zs) /\
+     lv s kl (V32 zl) /\ lv s kq (V32 zq)) ->
+  lv s kd (V32 (Z.of_N d)) -> lv s kf (V32 f) ->
+  wrk j tj rj d0 R (fun i _ => (i < List.length rj)%nat) f d (mem_bytes (s_mem s)) ->
+  oth j d0 f d (mem_bytes (s_mem s)) -> tabI (S j) s.
+Proof.
+  intros j tj rj d0 R f d s Ej Er Gd0 D0 Db Gl Pg K0 Ks Kd Kf W O.
+  destruct W as (Own & Cg & Rf & R1 & R2 & CH & Q & L1 & RC).
+  destruct O as (T & Rt & Lw & H0 & Os & Ds).
+  split; [exact Gl |]. split; [exact Pg |]. split; [exact K0 |]. split; [exact Ks |].
+  exists d, f. split; [lia |]. split; [exact Kd |]. split; [exact Kf |].
+  split; [| split; [| split; [| split; [| split; [exact Os | exact Ds]]]]].
+  - intros k tk rk Ek Erk. destruct (Nat.eq_dec k j) as [-> | Ne].
+    + rewrite Ej in Ek. injection Ek as <-. rewrite Er in Erk. injection Erk as <-.
+      exists d. split; [lia | exact Own].
+    + exact (trk_mono sts hp g1 b m0 d0 d _ k tk rk D0 (T k tk rk Ek Erk Ne)).
+  - intros k tk rk Lt Ek Erk. destruct (Nat.eq_dec k j) as [-> | Ne].
+    + rewrite Ej in Ek. injection Ek as <-. rewrite Er in Erk. injection Erk as <-.
+      intros F0. split; [exact (RC F0) |]. intros i o Hi Ho.
+      destruct (Q i o Hi Ho Hi F0) as [Ps | Pe]; [| exact Pe].
+      pose proof (L1 i o Hi Ho Ps). lia.
+    + exact (Rt k tk rk ltac:(lia) Ek Erk).
+  - intros k tk rk tg Le Ek Erk Eg. exact (Lw k tk rk tg ltac:(lia) Ek Erk Eg).
+  - intros k Le Kn x Hx. exact (H0 k ltac:(lia) Kn x Hx).
+Qed.
+
+Lemma move_tab_flag : forall kp' kq' kd' kf' j tys d b' g1' s zp zq zf,
+  NoDup [0%nat; kp'; kq'; kd'; kf'] ->
+  lv s kp' (V32 zp) -> lv s kq' (V32 zq) -> lv s kd' (V32 d) -> lv s kf' (V32 zf) ->
+  let p := ld (mem_bytes (s_mem s)) (tab_hdr j) 4 in
+  let cap := ld (mem_bytes (s_mem s)) (tab_hdr j + 8) 4 in
+  let rs := Z.of_N (msize (YT (map ty_gty tys))) in
+  lv (move_tab_state kp' kq' kd' kf' j tys d b' g1' s) kf'
+    (V32 (if (g1' <=? p)%Z && negb (cap * rs <=? b' - d)%Z then 1%Z else zf)).
+Proof.
+  intros kp' kq' kd' kf' j tys d b' g1' s zp zq zf Nm Kp Kq Kd Kf. cbv zeta. unfold move_tab_state.
+  repeat destruct (Z.leb _ _); cbn [andb negb]; klvs.
+Qed.
+
+Lemma move_tab_lv : forall j tys d s k v zp zq zd zf,
+  NoDup [0%nat; kp; kq; kd; kf] ->
+  lv s kp (V32 zp) -> lv s kq (V32 zq) -> lv s kd (V32 zd) -> lv s kf (V32 zf) ->
+  In k [0%nat; ke; ks; kl] -> lv s k v ->
+  lv (move_tab_state kp kq kd kf j tys d (Z.of_N b) (Z.of_N g1) s) k v.
+Proof.
+  intros j tys d s k v zp zq zd zf Nm Kp Kq Kd Kf Hk Kv. cbn [In] in Hk. unfold move_tab_state.
+  destruct Hk as [<- | [<- | [<- | [<- | []]]]]; repeat destruct (Z.leb _ _); klvs.
+Qed.
+
+Lemma move_tab_lv32 : forall j tys d s k zp zq zd zf,
+  NoDup [0%nat; kp; kq; kd; kf] ->
+  lv s kp (V32 zp) -> lv s kq (V32 zq) -> lv s kd (V32 zd) -> lv s kf (V32 zf) ->
+  In k [kp; kq] -> exists z, lv (move_tab_state kp kq kd kf j tys d (Z.of_N b) (Z.of_N g1) s) k (V32 z).
+Proof.
+  intros j tys d s k zp zq zd zf Nm Kp Kq Kd Kf Hk. cbn [In] in Hk. unfold move_tab_state.
+  destruct Hk as [<- | [<- | []]]; repeat destruct (Z.leb _ _); eexists; klvs.
+Qed.
+
+Lemma lwf1_words : forall m m' j tj n,
+  (forall i o, (i < n)%nat -> In o (str_offs tj) ->
+     ld m' (fld m' j tj i o) 4 = ld m (fld m j tj i o) 4 /\
+     ld m' (fld m' j tj i o + 4) 4 = ld m (fld m j tj i o + 4) 4) ->
+  lwf1 m j tj n -> lwf1 m' j tj n.
+Proof.
+  intros m m' j tj n W L i o Hi Ho Hs. destruct (W i o Hi Ho) as [W0 W4].
+  unfold lwf1, pstart, pend, ldN in *. rewrite W0 in Hs |- *. rewrite W4. exact (L i o Hi Ho Hs).
+Qed.
+
+Hypothesis Hsz : forall k tk, nth_error sts k = Some tk -> msize (tab_ty tk) < 2 ^ 32.
+
+(** [keep_tab] in all its cases (no string column, nothing above the
+    low-water word, an active scan), then on to the next table. *)
+Lemma keep_tab_any_wp : forall F j tj rj d0 R f d s st rest P lo zp ze zs zl zq,
+  nth_error sts j = Some tj -> nth_error rows j = Some rj -> (j < List.length sts)%nat ->
+  g1 <= d0 -> d0 <= d -> d <= b ->
+  s_globals s = G0 -> mem_pages (s_mem s) = pg -> lv s 0 (V32 (Z.of_N b)) ->
+  lv s kp (V32 zp) -> lv s ke (V32 ze) -> lv s ks (V32 zs) -> lv s kl (V32 zl) -> lv s kq (V32 zq) ->
+  lv s kd (V32 (Z.of_N d)) -> lv s kf (V32 f) ->
+  ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
+  wrk j tj rj d0 R (fun i _ => (i < lo)%nat) f d (mem_bytes (s_mem s)) ->
+  oth j d0 f d (mem_bytes (s_mem s)) ->
+  (forall s', tabI (S j) s' -> wp M (exec F M) rest s' st P) ->
+  wp M (exec F M) (keep_tab kp ke ks kl kd kf j tj ++ rest) s st P.
+Proof.
+  intros F j tj rj d0 R f d s st rest P lo zp ze zs zl zq Ej Er Jn Gd0 D0 Db Gl Pg K0 Kp Ke Ks Kl Kq Kd Kf El W O Done.
+  assert (Ms : hp <= mem_size (s_mem s)) by (unfold mem_size; rewrite Pg; exact Hpg).
+  assert (Jh : tab_hdr j + 16 <= HB) by (unfold heap_base, tab_hdr, tab_base in *; lia).
+  pose proof W as ((T & _) & _). destruct T as [Hh _].
+  destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt _].
+  destruct (str_offs tj) as [|o0 os] eqn:Eos.
+  - apply keep_tab_nostr_wp; [exact Eos |]. apply Done.
+    apply (finish_table j tj rj d0 R f d s Ej Er Gd0 D0 Db Gl Pg K0); [eauto 10 | exact Kd | exact Kf | | exact O].
+    eapply wrk_done; [| exact W]. intros i o _ Ho _. rewrite Eos in Ho. destruct Ho.
+  - destruct (Nat.lt_ge_cases lo (List.length rj)) as [Lt | Ge].
+    + assert (Ctrl : keep_ctrl kp ke ks kl kd kf zp ze (Z.of_N b) (Z.of_N g1) s).
+      { split; [exact K0 |]. split; [exact Kp |]. split; [exact Ke |]. split; [rewrite Gl; exact HG1 |].
+        exists (Z.of_N d), zs, zl, f. split; [lia |]. auto. }
+      apply (scan_wp F j tj rj d0 R f d s st rest P lo zp ze zq Ej Jn Gd0 D0 Db
+        ltac:(rewrite Eos; discriminate) Lt Ctrl Kd Kf Kq Ms El W O).
+      intros s' (Pg' & Gl' & [zq' Kq'] & d' & f' & D' & Fm & Kd' & Kf' & Cb' & W' & O') [e Ctl].
+      destruct Ctl as (K0' & Kp' & Ke' & _ & d'' & zs' & zl' & zf' & _ & _ & Ks' & Kl' & _).
+      apply Done. apply (finish_table j tj rj d0 R f' d' s' Ej Er Gd0 ltac:(lia) ltac:(lia)).
+      * rewrite Gl'. exact Gl.
+      * rewrite Pg'. exact Pg.
+      * exact K0'.
+      * exists e, e, zs', zl', zq'. auto.
+      * exact Kd'.
+      * exact Kf'.
+      * exact W'.
+      * exact O'.
+    + apply keep_tab_skip_wp.
+      * unfold heap_base, tab_hdr, tab_base in *. lia.
+      * unfold mem_size in *. rewrite Pg in *. lia.
+      * rewrite Cnt, El. lia.
+      * apply Done. apply (finish_table j tj rj d0 R f d s Ej Er Gd0 D0 Db Gl Pg K0); [eauto 10 | exact Kd | exact Kf | | exact O].
+        eapply wrk_done; [| exact W]. intros i o Hi _ _. left. lia.
 Qed.
 
 End KeepRun.
