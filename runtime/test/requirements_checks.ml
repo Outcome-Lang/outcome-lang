@@ -58,25 +58,34 @@ let () =
   Server.quiet := true;
   (* ---------- todo ---------- *)
   rejected "todo without a retention policy" "todo/todo.ol" [ ("  keep.\n", "") ] "say what happens to the todo facts";
-  rejected "todo with update and delete and no say in which wins" "todo/todo.ol" [ ("  prefer delete.\n", "") ]
+  (* Route shapes are disjoint. Introduce an actual competing mutation before
+     testing that removing its conflict policy is rejected. *)
+  rejected "todo with competing update and delete and no policy" "todo/todo.ol"
+    [ ("  prefer delete.\n", "");
+      ("  update todo(id, title, !done) :- todo(id, title, done).",
+       "  update todo(id, title, !done) :- todo(id, title, done).\n  delete todo(id: id, ..).") ]
     "an update and a delete";
-  rejected "todo with a request no rule answers" "todo/todo.ol"
-    [ ("response(rid, 404, \"text/plain; charset=utf-8\", \"not found\") :-\n  request(rid, \"GET\", p), p != \"/\".\n", "") ]
-    "cannot prove answers request(rid)";
-  rejected "todo adding a title of any length" "todo/todo.ol" [ (", t != \"\", len(t) <= 200.", ", t != \"\".") ]
+  rejected "todo with an unanswered route fallback" "todo/todo.ol"
+    [ ("  response(rid, 404, \"text/plain; charset=utf-8\", \"not found\") :- not unsupported_method(rid).\n", "") ]
+    "cannot prove answers unrouted(rid)";
+  rejected "todo adding a title of any length" "todo/todo.ol"
+    [ ("refine Title = str where value != \"\" && len(value) <= 200.", "refine Title = str where value != \"\".") ]
     "cannot prove this property";
   rejected "todo keeping todos by hand too" "todo/todo.ol"
     [ ("  init (4, \"Spin up a web app\", false).\n}\n", "  init (4, \"Spin up a web app\", false).\n}\nnext todo(id, t, d) :- todo(id, t, d).\n") ]
     "cannot also have `next todo` rules";
   undeclared "todo with no rule keeping todos" "todo/todo.ol"
-    [ ("update todo(id, t, !d) :- todo(id, t, d), target(\"toggle\", id).\n", "");
-      ("delete todo(id, _, _) :- target(\"delete\", id).\ndelete todo(id, _, _) :- cleared(id).\n", "");
+    [ ("  update todo(id, title, !done) :- todo(id, title, done).\n", "");
+      ("  delete todo(id: id, ..).\n", "");
+      ("  delete todo(id: id, ..) :- todo(id: id, done: true, ..).\n", "");
       ("  keep.\n  prefer delete.\n", "");
-      ("add todo(rid, t, false) :-", "view added(rid: int, t: str)\nadded(rid, t) :-");
+      ("  add todo(rid, title.value, false) :- form(rid, \"title\", title.value).\n", "");
       ("  always next todo(id, title, _) || form(id, \"title\", title).\n", "") ]
     "state todo: retention: NONE";
-  undeclared "todo answering nothing" "todo/todo.ol" [ ("  answers rid by response(rid) || redirect(rid).\n", "") ]
-    "requests: NOT DECLARED";
+  (* Route blocks declare their answers automatically. The explicit-HTTP notes
+     example still exercises a missing request outcome declaration. *)
+  undeclared "notes with no request outcome" "notes/notes.ol"
+    [ ("  answers rid by response(rid) || redirect(rid).\n", "") ] "requests: NOT DECLARED";
   print_endline "requirements: broken todos rejected, or their missing requirements flagged";
   (* ---------- notes: several users ---------- *)
   rejected "notes showing every user's notes" "notes/notes.ol"
@@ -88,29 +97,30 @@ let () =
        "viewer(rid, _), form(rid, \"id\", s), note(id, u, _), s == show(id).") ]
     "cannot prove this property";
   rejected "notes writing a note as someone else" "notes/notes.ol"
-    [ ("next note(id, u, t) :- written(id, u, t), not note(id, _, _).",
-       "next note(id, u, t) :- written(id, _, t), note(_, u, _), not note(id, _, _).") ]
+    [ ("add note(id, u, t) :- written(id, u, t).",
+       "add note(id, u, t) :- written(id, _, t), note(_, u, _).") ]
     "cannot prove this property";
-  (* a sign-in's token is fresh (not session(t, _)), so dropping only
-     [not signin(_, t, _)] still proves once the view is unfolded; drop both *)
-  rejected "notes keeping a session a sign-in replaces" "notes/notes.ol"
-    [ ("session(t, u), not ended(t), not signin(_, t, _).", "session(t, u), not ended(t).");
-      ("len(t) == 32, not session(t, _).", "len(t) == 32.") ] "key session(token)";
+  rejected "notes retaining sessions by hand as well as keep" "notes/notes.ol"
+    [ ("add session(t, u) :- signin(_, t, u).",
+       "add session(t, u) :- signin(_, t, u).\nnext session(t, u) :- session(t, u).") ]
+    "cannot also have `next session` rules";
   print_endline "requirements: notes that show, delete or write another user's notes rejected";
   (* ---------- shop ---------- *)
   rejected "shop without a retention policy" "shop/shop.ol" [ ("  keep.\n", "") ] "say what happens to the line facts";
   rejected "shop taking negative prices" "shop/shop.ol" [ ("some(price) = cents(ps), price >= 0, item != \"\".", "some(price) = cents(ps), item != \"\".") ]
     "cannot prove this property";
   rejected "shop with an empty cart unanswered" "shop/shop.ol"
-    [ ("response(rid, 200, \"text/plain; charset=utf-8\", \"the cart is empty\\n\") :-\n  request(rid, \"GET\", \"/cart\"), not total(rid, _).\n", "") ]
-    "cannot prove answers request(rid)";
+    [ ("  response(rid, 200, \"text/plain; charset=utf-8\", \"the cart is empty\\n\") :- not total(rid, _).\n", "") ]
+    "cannot prove answers cart(rid)";
   (* two lines of one price both count: the sum is over lines, not prices *)
   let p = compile "shop/shop.ol" (read "shop/shop.ol") in
   let z n = C.VInt (Zint.z_of_int n) in
   let req rid m path form =
+    let segments = List.filter (( <> ) "") (String.split_on_char '/' path) in
     C.add_facts
       ((Lexer.intern "tick", [ z rid ]) :: (Lexer.intern "request", [ z rid; C.VStr m; C.VStr path ])
-      :: List.map (fun (k, v) -> (Lexer.intern "form", [ z rid; C.VStr k; C.VStr v ])) form)
+      :: (List.mapi (fun pos seg -> (Lexer.intern "segment", [z rid; z pos; C.VStr seg])) segments
+      @ List.map (fun (k, v) -> (Lexer.intern "form", [ z rid; C.VStr k; C.VStr v ])) form))
       []
   in
   let step st inputs = match C.tick 1_000_000 p.Elab.prog st inputs with Some r -> r | None -> fail "shop: out of fuel" in
@@ -125,7 +135,7 @@ let () =
     (fun f ->
       let p = compile f (read f) in
       List.iter (fun (u, l) -> if u then fail "%s: not declared: %s" f l) p.Elab.requirements;
-      if not (List.exists (fun (_, l) -> has l "requests: answers request(rid)") p.Elab.requirements) then
+      if not (List.exists (fun (_, l) -> has l "requests: answers request(rid)" || has l "requests of no route's shape: answers unrouted(rid)") p.Elab.requirements) then
         fail "%s: the report says nothing of its requests" f)
     [ "todo/todo.ol"; "notes/notes.ol"; "shop/shop.ol" ];
   print_endline "requirements: todo, notes and shop declare every requirement the report asks of them"

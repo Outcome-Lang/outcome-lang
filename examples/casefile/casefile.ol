@@ -49,6 +49,9 @@ to net classify(id: int, file: str, text: str)
     request.method[path = "/ocr"], "POST", "x-ol-user"
   reply json(findings: list<(str, int)> from result.findings[] (category, line)).
 
+// Read in order: viewer -> stored files -> permitted actions -> replies.
+// Named patterns below show which columns an authorization check needs.
+
 // who is asking: the signed-in account, verified by the Worker
 view viewer(rid: int, user: str) {
   key rid.
@@ -57,38 +60,40 @@ viewer(rid, u) :- header(rid, "x-ol-user", u), u != "".
 
 state file(id: str, name: str, ctype: str, bytes: int, sha256: str, added_by: str) {
   key id.
+  keep.
 }
 state sensitive(id: str) {
   key id.
+  keep.
 }
 state ocr_line(file: str, n: int, text: str) {
   key file, n.
+  keep.
 }
 state asked(id: int, file: str, n: int) {
   key id.
+  keep.
 }
 state finding(id: int, file: str, line: int, category: str, status: str, who: str) {
   key id.
+  keep.
 }
 
 // a stored file is recorded once, and kept
-next file(id, name, ct, b, sha, u) :- blob_stored(_, id, u, name, ct, b, sha), not file(id, _, _, _, _, _).
-next file(id, name, ct, b, sha, u) :- file(id, name, ct, b, sha, u).
+add file(id, name, ct, b, sha, u) :- blob_stored(_, id, u, name, ct, b, sha).
 
 // POST /mark with id: a viewer marks a file sensitive; the mark stays
 view mark(rid: int, id: str)
-mark(rid, id) :- request(rid, "POST", "/mark"), form(rid, "id", id), viewer(rid, _), file(id, _, _, _, _, _).
-next sensitive(id) :- mark(_, id).
-next sensitive(id) :- sensitive(id).
+mark(rid, id) :- request(rid, "POST", "/mark"), form(rid, "id", id), viewer(rid, _), file(id: id, ..).
+add sensitive(id) :- mark(_, id).
 redirect(rid, "/") :- mark(rid, _).
 
 // POST /ocr with file, n, text: a line the processor read from a file
 view ocr_post(rid: int, file: str, n: int, text: str)
 ocr_post(rid, f, n, t) :-
   request(rid, "POST", "/ocr"), viewer(rid, _), form(rid, "file", f), form(rid, "n", ns), some(n) = int(ns),
-  form(rid, "text", t), file(f, _, _, _, _, _).
-next ocr_line(f, n, t) :- ocr_post(_, f, n, t), not ocr_line(f, n, _).
-next ocr_line(f, n, t) :- ocr_line(f, n, t).
+  form(rid, "text", t), file(id: f, ..).
+add ocr_line(f, n, t) :- ocr_post(_, f, n, t).
 response(rid, 200, "text/plain", "ok") :- ocr_post(rid, _, _, _).
 
 // POST /classify with file, n: ask the model about a line of a file nobody marked sensitive
@@ -97,16 +102,14 @@ ask(rid, f, n, t) :-
   request(rid, "POST", "/classify"), viewer(rid, _), form(rid, "file", f), form(rid, "n", ns), some(n) = int(ns),
   form(rid, "text", t), ocr_line(f, n, t), not sensitive(f).
 classify(rid, rid, f, t) :- ask(rid, f, _, t), sendable(f, t).
-next asked(rid, f, n) :- ask(rid, f, n, _).
-next asked(id, f, n) :- asked(id, f, n), not ask(id, _, _, _).
+upsert asked(rid, f, n) :- ask(rid, f, n, _).
 response(rid, 200, "text/plain", "asked") :- ask(rid, _, _, _).
 
 // the reply: the findings the model proposes (a list, one per element of the
 // body's array), each for a human to decide; a finding is named by the
 // request and its position in the list
-next finding(id * 100 + k, f, n, c, "proposed", "model") :-
-  classify_data(_, id, _, _, fs), asked(id, f, _), (k, c, n) in enumerate(fs), k >= 0, k < 100,
-  not finding(id * 100 + k, _, _, _, _, _).
+add finding(id * 100 + k, f, n, c, "proposed", "model") :-
+  classify_data(_, id, _, _, fs), asked(id, f, _), (k, c, n) in enumerate(fs), k >= 0, k < 100.
 
 // POST /finding/ID/accepted or /finding/ID/rejected, by a viewer
 view decide(rid: int, id: int, status: str) {
@@ -114,28 +117,30 @@ view decide(rid: int, id: int, status: str) {
 }
 decide(rid, id, "accepted") :-
   request(rid, "POST", _), segment(rid, 0, "finding"), segment(rid, 1, ids), some(id) = int(ids), segment(rid, 2, "accepted"),
-  viewer(rid, _), finding(id, _, _, _, "proposed", _).
+  viewer(rid, _), finding(id: id, status: "proposed", ..).
 decide(rid, id, "rejected") :-
   request(rid, "POST", _), segment(rid, 0, "finding"), segment(rid, 1, ids), some(id) = int(ids), segment(rid, 2, "rejected"),
-  viewer(rid, _), finding(id, _, _, _, "proposed", _).
-next finding(id, f, n, c, s, u) :- decide(rid, id, s), viewer(rid, u), finding(id, f, n, c, "proposed", _).
-next finding(id, f, n, c, s, u) :- finding(id, f, n, c, s, u), not decide(_, id, _).
+  viewer(rid, _), finding(id: id, status: "proposed", ..).
+update finding(id, f, n, c, s, u) :-
+  decide(rid, id, s), viewer(rid, u), finding(id: id, file: f, line: n, category: c, status: "proposed", ..).
 redirect(rid, "/") :- decide(rid, _, _).
 
 // GET /file/ID: the file itself, for a viewer
 view fetch(rid: int, id: str, ctype: str)
-fetch(rid, id, ct) :- request(rid, "GET", p), p != "/", segment(rid, 0, "file"), segment(rid, 1, id), not segment(rid, 2, _), viewer(rid, _), file(id, _, ct, _, _, _).
-blob_send(rid, id) :- fetch(rid, id, _), viewer(rid, _), file(id, _, _, _, _, _).
+fetch(rid, id, ct) :-
+  request(rid, "GET", p), p != "/", segment(rid, 0, "file"), segment(rid, 1, id), not segment(rid, 2, _),
+  viewer(rid, _), file(id: id, ctype: ct, ..).
+blob_send(rid, id) :- fetch(rid, id, _), viewer(rid, _), file(id: id, ..).
 response(rid, 200, ct, "") :- fetch(rid, _, ct).
 
 // what is proved of the files and the model
-always fetch(rid, id, ct) => viewer(rid, _) && file(id, _, ct, _, _, _).
-always blob_send(rid, id) => viewer(rid, _) && file(id, _, _, _, _, _).
+always fetch(rid, id, ct) => viewer(rid, _) && file(id: id, ctype: ct, ..).
+always blob_send(rid, id) => viewer(rid, _) && file(id: id, ..).
 // (a line that may be sent: of a file nobody marked sensitive)
 view sendable(file: str, text: str)
 sendable(f, t) :- ocr_line(f, _, t), not sensitive(f).
 always classify(rid, id, f, text) => sendable(f, text).
-always decide(rid, id, s) => viewer(rid, _) && finding(id, _, _, _, "proposed", _).
+always decide(rid, id, s) => viewer(rid, _) && finding(id: id, status: "proposed", ..).
 
 // GET /: the case, for a viewer
 fn file_row(id: str, name: str, bytes: int, s: bool) =
@@ -151,10 +156,13 @@ fn finding_row(id: int, f: str, n: int, c: str, st: str, who: str) =
       else "")
   ++ "</li>".
 view file_line(rid: int, id: str, html: str)
-file_line(rid, id, file_row(id, name, b, true)) :- request(rid, "GET", "/"), viewer(rid, _), file(id, name, _, b, _, _), sensitive(id).
-file_line(rid, id, file_row(id, name, b, false)) :- request(rid, "GET", "/"), viewer(rid, _), file(id, name, _, b, _, _), not sensitive(id).
+file_line(rid, id, file_row(id, name, b, true)) :-
+  request(rid, "GET", "/"), viewer(rid, _), file(id: id, name: name, bytes: b, ..), sensitive(id).
+file_line(rid, id, file_row(id, name, b, false)) :-
+  request(rid, "GET", "/"), viewer(rid, _), file(id: id, name: name, bytes: b, ..), not sensitive(id).
 view finding_line(rid: int, id: int, html: str)
-finding_line(rid, id, finding_row(id, f, n, c, st, who)) :- request(rid, "GET", "/"), viewer(rid, _), finding(id, f, n, c, st, who).
+finding_line(rid, id, finding_row(id, f, n, c, st, who)) :-
+  request(rid, "GET", "/"), viewer(rid, _), finding(id, f, n, c, st, who).
 view files(rid: int, items: list<(str, str)>)
 files(rid, collect((id, h))) :- file_line(rid, id, h).
 view findings(rid: int, items: list<(int, str)>)
@@ -175,7 +183,8 @@ view findings_html(rid: int, html: str)
 findings_html(rid, render_i(items)) :- request(rid, "GET", "/"), findings(rid, items).
 findings_html(rid, "") :- request(rid, "GET", "/"), not findings(rid, _).
 response(rid, 200, "text/html; charset=utf-8", h) :- page(rid, h).
-response(rid, 500, "text/plain", "the page could not be drawn") :- request(rid, "GET", "/"), viewer(rid, _), not page(rid, _).
+response(rid, 500, "text/plain", "the page could not be drawn") :-
+  request(rid, "GET", "/"), viewer(rid, _), not page(rid, _).
 
 // everything else
 response(rid, 403, "text/plain", "sign in through Cloudflare Access") :- request(rid, _, _), not viewer(rid, _).

@@ -5,10 +5,8 @@
 // of a relation (its key, its properties, how long its facts last) is written in
 // a block after it.
 
-// Every request gets a reply, proved.
-input  request(rid: int, method: str, path: str) {
-  answers rid by response(rid) || redirect(rid).
-}
+// Routes below prove that every request gets exactly one reply.
+input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
 // The page is html: built from the program's own text, text(s) (escaped) and
@@ -16,11 +14,14 @@ input  form(rid: int, key: str, value: str)
 // around one is a type error.
 output response(rid: int, status: int, ctype: str, body: html) {
   key rid.
-  always status == 200 || status == 404 || status == 405.
+  always status == 200 || status == 400 || status == 404 || status == 405.
 }
 output redirect(rid: int, location: str) {
   always location == "/".
 }
+
+// Decode a submitted title once, at the route boundary. State stores its string.
+refine Title = str where value != "" && len(value) <= 200.
 
 state  todo(id: int, title: str, done: bool) {
   key id.
@@ -29,8 +30,8 @@ state  todo(id: int, title: str, done: bool) {
   // exactly what was submitted, by the request that names it.
   always next todo(id, title, _) || form(id, "title", title).
   // A todo stays until a rule deletes it. When one tick both updates and
-  // deletes a todo (the checker cannot see that a toggle and a clear never
-  // come in one tick), the delete wins.
+  // deletes a todo, deletion wins. This is an explicit conflict policy,
+  // not an ordering of the rules.
   keep.
   prefer delete.
   init (1, "Formalize the core calculus in Rocq", true).
@@ -49,18 +50,20 @@ fn row(id: int, title: str, done: bool) =
   ++ "<form method=\"post\" action=\"/delete/" ++ text(show(id)) ++ "\">"
   ++ "<button class=\"del\" aria-label=\"Delete\">×</button></form></li>".
 
-// Each row carries (id, (done, html)); collect sorts rows by id.
-view items(rid: int, rows: list<(int, (bool, html))>)
-items(rid, collect((id, (done, row(id, title, done))))) :-
-  request(rid, "GET", "/"), todo(id, title, done).
+// Records keep the sort key first and give each remaining field a name.
+// collect sorts by the record's fields, so rows appear in id order.
+type TodoRow = (id: int, done: bool, body: html).
+view items(rid: int, rows: list<TodoRow>)
+items(rid, collect((id: id, done: done, body: row(id, title, done)))) :-
+  home(rid), todo(id, title, done).
 
-fn count_open(rows: list<(int, (bool, html))>) =
-  fold rows from 0 with (r, n) => if r.1.0 then n else n + 1.
+fn count_open(rows: list<TodoRow>) =
+  fold rows from 0 with (row, count) => if row.done then count else count + 1.
 
-fn render(rows: list<(int, (bool, html))>) =
-  join(fold rows from nil<html> with (r, acc) => r.1.1 :: acc).
+fn render(rows: list<TodoRow>) =
+  join(fold rows from nil<html> with (row, rendered) => row.body :: rendered).
 
-fn page(rows: list<(int, (bool, html))>) =
+fn page(rows: list<TodoRow>) =
   let open_n = count_open(rows) in
   let total = fold rows from 0 with (r, n) => n + 1 in
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
@@ -75,40 +78,45 @@ fn page(rows: list<(int, (bool, html))>) =
   ++ "<form method=\"post\" action=\"/clear\"><button class=\"link\">Clear done</button></form></footer>"
   ++ "</main></body></html>".
 
-response(rid, 200, "text/html; charset=utf-8", page(rows)) :- request(rid, "GET", "/"), items(rid, rows).
+// ---------- routes: decoded inputs, changes, and replies together ----------
 
-// No todos at all: there is no group to collect, so render the empty page.
-response(rid, 200, "text/html; charset=utf-8", page(nil<(int, (bool, html))>)) :-
-  request(rid, "GET", "/"), not items(rid, _).
+route GET "/" as home {
+  response(rid, 200, "text/html; charset=utf-8", page(rows)) :- items(rid, rows).
+  // An aggregate over no rows produces no fact, not an empty list.
+  response(rid, 200, "text/html; charset=utf-8", page(nil<TodoRow>)) :- not items(rid, _).
+}
 
-response(rid, 404, "text/plain; charset=utf-8", "not found") :-
-  request(rid, "GET", p), p != "/".
+// rid is the unique id of the request that creates the todo.
+route POST "/add" form(title: Title) {
+  // Retain the raw form witness for the across-tick provenance property.
+  add todo(rid, title.value, false) :- form(rid, "title", title.value).
+  redirect(rid, "/").
+  bad: response(rid, 400, "text/plain; charset=utf-8", "a title is 1 to 200 bytes").
+}
 
-response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
-  request(rid, m, _), m != "GET", m != "POST".
+route POST "/toggle/{id: int}" as toggling {
+  update todo(id, title, !done) :- todo(id, title, done).
+  redirect(rid, "/").
+  bad: response(rid, 404, "text/plain; charset=utf-8", "invalid todo id").
+}
 
-// ---------- writing ----------
+route POST "/delete/{id: int}" {
+  delete todo(id: id, ..).
+  redirect(rid, "/").
+  bad: response(rid, 404, "text/plain; charset=utf-8", "invalid todo id").
+}
 
-// A new todo is named by the id of the request that created it (add: only
-// if no todo has that id).
-add todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
+route POST "/clear" {
+  delete todo(id: id, ..) :- todo(id: id, done: true, ..).
+  redirect(rid, "/").
+}
 
-// POST /toggle/<id> and POST /delete/<id>
-view target(action: str, id: int)
-target(a, id) :-
-  request(rid, "POST", _), segment(rid, 0, a), segment(rid, 1, s),
-  todo(id, _, _), s == show(id).
-
-view cleared(id: int)
-cleared(id) :- request(_, "POST", "/clear"), todo(id, _, true).
-
-// Toggled todos flip, and deleted and cleared ones go (todo's block keeps the rest).
-update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
-delete todo(id, _, _) :- target("delete", id).
-delete todo(id, _, _) :- cleared(id).
-
-redirect(rid, "/") :- request(rid, "POST", _).
+view unsupported_method(rid: int)
+unsupported_method(rid) :- request(rid, method, _), method != "GET", method != "POST".
+otherwise {
+  response(rid, 404, "text/plain; charset=utf-8", "not found") :- not unsupported_method(rid).
+  response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :- unsupported_method(rid).
+}
 
 // ---------- style ----------
 

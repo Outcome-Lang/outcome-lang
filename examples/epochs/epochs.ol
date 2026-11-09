@@ -84,106 +84,112 @@ fn times(x: int) = show(x / 100) ++ "." ++ two(x % 100) ++ "×".
 
 // ---------- the history ----------
 
-// Epochs newest first: (−n, (n, (label, (get10, (get100, (get1000, post1000)))))).
+// collect sorts records lexicographically. Put the ordering field first;
+// the rest of the program reads named fields rather than tuple offsets.
+type EpochRow = (order: int, n: int, label: str, get10: int, get100: int, get1000: int, post1000: int).
+// Epochs newest first (order = -n).
 // A right fold over this list visits the oldest epoch first.
-view history(rid: int, es: list<(int, (int, (str, (int, (int, (int, int))))))>)
-history(rid, collect((0 - n, (n, (l, (a, (b, (c, d)))))))) :-
+view history(rid: int, es: list<EpochRow>)
+history(rid, collect((order: 0 - n, n: n, label: l, get10: a, get100: b, get1000: c, post1000: d))) :-
   request(rid, "GET", _), epoch(n, l, a, b, c, d).
 
-fn base10(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
-  fold es from 0 with (e, b) => if b == 0 then e.1.1.1.0 else b.
+fn base10(es: list<EpochRow>) =
+  fold es from 0 with (e, b) => if b == 0 then e.get10 else b.
 
-fn base1000(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
-  fold es from 0 with (e, b) => if b == 0 then e.1.1.1.1.1.0 else b.
+fn base1000(es: list<EpochRow>) =
+  fold es from 0 with (e, b) => if b == 0 then e.get1000 else b.
 
-// (best GET@1000 so far, (stalls in a row, table rows, newest first))
-fn walk(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
+// The fold accumulator names what survives from one epoch to the next.
+fn walk(es: list<EpochRow>) =
   let b10 = base10(es) in
   let b1000 = base1000(es) in
-  fold es from (0, (0, "")) with (e, acc) =>
-    let n = e.1.0 in
-    let g10 = e.1.1.1.0 in
-    let g100 = e.1.1.1.1.0 in
-    let g1000 = e.1.1.1.1.1.0 in
-    let p1000 = e.1.1.1.1.1.1 in
-    let best = acc.0 in
+  fold es from (best: 0, streak: 0, rows: "") with (e, acc) =>
+    let n = e.n in
+    let g10 = e.get10 in
+    let g100 = e.get100 in
+    let g1000 = e.get1000 in
+    let p1000 = e.post1000 in
+    let best = acc.best in
     let first = best == 0 in
     let improved = first || g1000 * 100 < best * (100 - stall_pct()) in
-    let streak = if improved then 0 else acc.1.0 + 1 in
+    let streak = if improved then 0 else acc.streak + 1 in
     let status =
       if first then "<span class=\"pill base\">baseline</span>"
       else if improved then "<span class=\"pill up\">−" ++ show((best - g1000) * 100 / best) ++ "%</span>"
       else "<span class=\"pill stall\">stall " ++ show(streak) ++ "</span>" in
     let row =
-      "<tr><td class=\"num\">" ++ show(n) ++ "</td><td>" ++ escape(e.1.1.0) ++ "</td>"
+      "<tr><td class=\"num\">" ++ show(n) ++ "</td><td>" ++ escape(e.label) ++ "</td>"
       ++ "<td class=\"num\">" ++ dur(g10) ++ "</td><td class=\"num\">" ++ dur(g100) ++ "</td>"
       ++ "<td class=\"num strong\">" ++ dur(g1000) ++ "</td><td class=\"num\">" ++ dur(p1000) ++ "</td>"
       ++ "<td class=\"num\">" ++ times(speedup(b1000, g1000)) ++ "</td>"
       ++ "<td class=\"num\">" ++ show(g10 / rust10()) ++ "× / " ++ show(g1000 / rust1000()) ++ "×</td>"
       ++ "<td>" ++ status ++ "</td></tr>" in
-    (if first || g1000 < best then g1000 else best, (streak, row ++ acc.1.1)).
+    (best: if first || g1000 < best then g1000 else best,
+     streak: streak, rows: row ++ acc.rows).
 
 // The largest speedup at either size, to scale the chart.
-fn max_speedup(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
+fn max_speedup(es: list<EpochRow>) =
   let b10 = base10(es) in
   let b1000 = base1000(es) in
   fold es from 100 with (e, m) =>
-    let s10 = speedup(b10, e.1.1.1.0) in
-    let s1000 = speedup(b1000, e.1.1.1.1.1.0) in
+    let s10 = speedup(b10, e.get10) in
+    let s1000 = speedup(b1000, e.get1000) in
     if s10 > m && s10 >= s1000 then s10 else if s1000 > m then s1000 else m.
 
 // Two bars per epoch: speedup over epoch 0 with 10 and with 1000 todos.
-fn chart(es: list<(int, (int, (str, (int, (int, (int, int))))))>) =
+fn chart(es: list<EpochRow>) =
   let b10 = base10(es) in
   let b1000 = base1000(es) in
   let top = max_speedup(es) in
   let bars =
-    fold es from (0, "") with (e, acc) =>
-      let i = acc.0 in
+    fold es from (index: 0, svg: "") with (e, acc) =>
+      let i = acc.index in
       let x = 40 + i * 56 in
-      let h10 = over(speedup(b10, e.1.1.1.0) * 200, top) in
-      let h1000 = over(speedup(b1000, e.1.1.1.1.1.0) * 200, top) in
-      (i + 1, acc.1
+      let h10 = over(speedup(b10, e.get10) * 200, top) in
+      let h1000 = over(speedup(b1000, e.get1000) * 200, top) in
+      (index: i + 1, svg: acc.svg
         ++ "<rect class=\"b10\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(220 - h10) ++ "\" width=\"20\" height=\"" ++ show(h10) ++ "\"/>"
         ++ "<rect class=\"b1000\" x=\"" ++ show(x + 22) ++ "\" y=\"" ++ show(220 - h1000) ++ "\" width=\"20\" height=\"" ++ show(h1000) ++ "\"/>"
-        ++ "<text class=\"tick\" x=\"" ++ show(x + 21) ++ "\" y=\"238\">" ++ show(e.1.0) ++ "</text>") in
-  let width = 60 + bars.0 * 56 in
+        ++ "<text class=\"tick\" x=\"" ++ show(x + 21) ++ "\" y=\"238\">" ++ show(e.n) ++ "</text>") in
+  let width = 60 + bars.index * 56 in
   "<svg viewBox=\"0 0 " ++ show(width) ++ " 250\" width=\"" ++ show(width) ++ "\" height=\"250\" role=\"img\" aria-label=\"Speedup per epoch\">"
   ++ "<line class=\"axis\" x1=\"30\" y1=\"220\" x2=\"" ++ show(width - 10) ++ "\" y2=\"220\"/>"
   ++ "<text class=\"tick\" x=\"26\" y=\"24\" text-anchor=\"end\">" ++ times(top) ++ "</text>"
   ++ "<text class=\"tick\" x=\"26\" y=\"222\" text-anchor=\"end\">0×</text>"
-  ++ bars.1 ++ "</svg>".
+  ++ bars.svg ++ "</svg>".
 
 // ---------- the suite ----------
 
-// Scores newest first: (-n, (n, geo)); a right fold visits the oldest first.
-view scores(rid: int, ss: list<(int, (int, int))>)
-scores(rid, collect((0 - n, (n, g)))) :- request(rid, "GET", _), score(n, g).
+type ScoreRow = (order: int, n: int, geo: int).
+// Scores newest first; a right fold visits the oldest first.
+view scores(rid: int, ss: list<ScoreRow>)
+scores(rid, collect((order: 0 - n, n: n, geo: g))) :- request(rid, "GET", _), score(n, g).
 
 fn ratio(x: int) = show(x / 100) ++ "." ++ two(x % 100) ++ "×".
 
-// (best so far, (stalls in a row, (rows newest first, (bars, (index, first score)))))
-fn walk_scores(ss: list<(int, (int, int))>) =
-  fold ss from (0, (0, ("", ("", (0, 0))))) with (e, acc) =>
-    let n = e.1.0 in
-    let g = e.1.1 in
-    let best = acc.0 in
+// Track the best score, consecutive stalls, and rendered rows/bars together.
+fn walk_scores(ss: list<ScoreRow>) =
+  fold ss from (best: 0, streak: 0, rows: "", bars: "", index: 0, baseline: 0) with (e, acc) =>
+    let n = e.n in
+    let g = e.geo in
+    let best = acc.best in
     let first = best == 0 in
-    let base = if first then g else acc.1.1.1.1.1 in
+    let base = if first then g else acc.baseline in
     let improved = first || g * 100 < best * (100 - stall_pct()) in
-    let streak = if improved then 0 else acc.1.0 + 1 in
+    let streak = if improved then 0 else acc.streak + 1 in
     let status =
       if first then "<span class=\"pill base\">suite baseline</span>"
       else if improved then "<span class=\"pill up\">−" ++ show((best - g) * 100 / best) ++ "%</span>"
       else "<span class=\"pill stall\">stall " ++ show(streak) ++ "</span>" in
     let row = "<tr><td class=\"num\">" ++ show(n) ++ "</td><td class=\"num strong\">" ++ ratio(g)
       ++ "</td><td class=\"num\">" ++ ratio(over(base * 100, g)) ++ "</td><td>" ++ status ++ "</td></tr>" in
-    let i = acc.1.1.1.1.0 in
+    let i = acc.index in
     let x = 40 + i * 44 in
     let h = over(100 * base, g) in
     let bar = "<rect class=\"b1000\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(220 - h / 2) ++ "\" width=\"30\" height=\"" ++ show(h / 2) ++ "\"/>"
       ++ "<text class=\"tick\" x=\"" ++ show(x + 15) ++ "\" y=\"238\">" ++ show(n) ++ "</text>" in
-    (if first || g < best then g else best, (streak, (row ++ acc.1.1.0, (acc.1.1.1.0 ++ bar, (i + 1, base))))).
+    (best: if first || g < best then g else best, streak: streak,
+     rows: row ++ acc.rows, bars: acc.bars ++ bar, index: i + 1, baseline: base).
 
 view latest(rid: int, n: int)
 latest(rid, max(n)) :- request(rid, "GET", _), score(n, _).
@@ -194,29 +200,29 @@ bench_rows(rid, collect((b, html))) :-
   html = "<tr><td>" ++ escape(b) ++ "</td><td class=\"num\">" ++ dur(o) ++ "</td><td class=\"num\">"
     ++ dur(r) ++ "</td><td class=\"num strong\">" ++ show(o / (if r == 0 then 1 else r)) ++ "×</td></tr>".
 
-fn suite_section(ss: list<(int, (int, int))>, rows: list<(str, str)>) =
+fn suite_section(ss: list<ScoreRow>, rows: list<(str, str)>) =
   let w = walk_scores(ss) in
-  let streak = w.1.0 in
+  let streak = w.streak in
   let paused = streak >= stall_limit() in
-  let width = 60 + w.1.1.1.1.0 * 44 in
+  let width = 60 + w.index * 44 in
   "<section class=\"cards\">"
-  ++ "<div class=\"card\"><div class=\"k\">suite: ol / Rust (geometric mean)</div><div class=\"v\">" ++ ratio(w.0) ++ "</div></div>"
-  ++ "<div class=\"card\"><div class=\"k\">suite speedup since its baseline</div><div class=\"v\">" ++ ratio(over(w.1.1.1.1.1 * 100, w.0)) ++ "</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">suite: ol / Rust (geometric mean)</div><div class=\"v\">" ++ ratio(w.best) ++ "</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">suite speedup since its baseline</div><div class=\"v\">" ++ ratio(over(w.baseline * 100, w.best)) ++ "</div></div>"
   ++ "<div class=\"card " ++ (if paused then "warn" else "ok") ++ "\"><div class=\"k\">suite stalls in a row</div><div class=\"v\">"
   ++ show(streak) ++ " / " ++ show(stall_limit()) ++ "</div><div class=\"note\">"
   ++ (if paused then "paused: no gain of " ++ show(stall_pct()) ++ "% or more" else "running") ++ "</div></div>"
   ++ "</section>"
   ++ "<h2>Suite speedup per epoch</h2><div class=\"chart\"><svg viewBox=\"0 0 " ++ show(width) ++ " 250\" width=\"" ++ show(width)
   ++ "\" height=\"250\" role=\"img\" aria-label=\"Suite speedup per epoch\"><line class=\"axis\" x1=\"30\" y1=\"220\" x2=\"" ++ show(width - 10)
-  ++ "\" y2=\"220\"/>" ++ w.1.1.1.0 ++ "</svg></div>"
+  ++ "\" y2=\"220\"/>" ++ w.bars ++ "</svg></div>"
   ++ "<div class=\"two\"><div><h2>Suite epochs</h2><div class=\"scroll\"><table><thead><tr><th>#</th><th>ol / Rust</th><th>speedup</th><th></th></tr></thead><tbody>"
-  ++ w.1.1.0 ++ "</tbody></table></div></div>"
+  ++ w.rows ++ "</tbody></table></div></div>"
   ++ "<div><h2>Latest epoch, per benchmark</h2><div class=\"scroll\"><table><thead><tr><th>benchmark</th><th>ol</th><th>Rust</th><th>ol / Rust</th></tr></thead><tbody>"
   ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</tbody></table></div></div></div>".
 
-fn page(es: list<(int, (int, (str, (int, (int, (int, int))))))>, suite: str) =
+fn page(es: list<EpochRow>, suite: str) =
   let w = walk(es) in
-  let streak = w.1.0 in
+  let streak = w.streak in
   let paused = streak >= stall_limit() in
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -226,14 +232,14 @@ fn page(es: list<(int, (int, (str, (int, (int, (int, int))))))>, suite: str) =
   ++ suite
   ++ "<h2 class=\"section\">Todo app history</h2>"
   ++ "<section class=\"cards\">"
-  ++ "<div class=\"card\"><div class=\"k\">best GET, 1000 todos</div><div class=\"v\">" ++ dur(w.0) ++ "</div></div>"
-  ++ "<div class=\"card\"><div class=\"k\">speedup since epoch 0</div><div class=\"v\">" ++ times(speedup(base1000(es), w.0)) ++ "</div></div>"
-  ++ "<div class=\"card\"><div class=\"k\">gap to hand-written Rust</div><div class=\"v\">" ++ show(w.0 / rust1000()) ++ "×</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">best GET, 1000 todos</div><div class=\"v\">" ++ dur(w.best) ++ "</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">speedup since epoch 0</div><div class=\"v\">" ++ times(speedup(base1000(es), w.best)) ++ "</div></div>"
+  ++ "<div class=\"card\"><div class=\"k\">gap to hand-written Rust</div><div class=\"v\">" ++ show(w.best / rust1000()) ++ "×</div></div>"
   ++ "</section>"
   ++ "<h2>Speedup over epoch 0</h2><div class=\"legend\"><span class=\"sw b10\"></span>10 todos <span class=\"sw b1000\"></span>1000 todos</div>"
   ++ "<div class=\"chart\">" ++ chart(es) ++ "</div>"
   ++ "<h2>Epochs</h2><div class=\"scroll\"><table><thead><tr><th>#</th><th>change</th><th>GET 10</th><th>GET 100</th><th>GET 1000</th><th>POST 1000</th><th>speedup</th><th>vs Rust (10 / 1000)</th><th></th></tr></thead><tbody>"
-  ++ w.1.1 ++ "</tbody></table></div>"
+  ++ w.rows ++ "</tbody></table></div>"
   ++ "<p class=\"foot\">Median time per request, handler only, one pinned core. Same HTML from ol, C, Rust and OCaml.</p>"
   ++ "</main></body></html>".
 
@@ -245,16 +251,16 @@ response(rid, 200, "text/html; charset=utf-8", page(es, "")) :-
   history(rid, es), request(rid, "GET", "/"), not scores(rid, _).
 
 response(rid, 200, "text/plain; charset=utf-8",
-         "epochs=" ++ show(len_es(es)) ++ " todo_stalls=" ++ show(walk(es).1.0)
-         ++ " best_get1000_ns=" ++ show(walk(es).0)
-         ++ " suite_stalls=" ++ show(walk_scores(ss).1.0) ++ " best_suite_geo=" ++ ratio(walk_scores(ss).0) ++ "\n") :-
+         "epochs=" ++ show(len_es(es)) ++ " todo_stalls=" ++ show(walk(es).streak)
+         ++ " best_get1000_ns=" ++ show(walk(es).best)
+         ++ " suite_stalls=" ++ show(walk_scores(ss).streak) ++ " best_suite_geo=" ++ ratio(walk_scores(ss).best) ++ "\n") :-
   history(rid, es), request(rid, "GET", "/status"), scores(rid, ss).
 response(rid, 200, "text/plain; charset=utf-8",
-         "epochs=" ++ show(len_es(es)) ++ " todo_stalls=" ++ show(walk(es).1.0)
-         ++ " best_get1000_ns=" ++ show(walk(es).0) ++ " suite_stalls=0 best_suite_geo=none\n") :-
+         "epochs=" ++ show(len_es(es)) ++ " todo_stalls=" ++ show(walk(es).streak)
+         ++ " best_get1000_ns=" ++ show(walk(es).best) ++ " suite_stalls=0 best_suite_geo=none\n") :-
   history(rid, es), request(rid, "GET", "/status"), not scores(rid, _).
 
-fn len_es(es: list<(int, (int, (str, (int, (int, (int, int))))))>) = fold es from 0 with (e, k) => k + 1.
+fn len_es(es: list<EpochRow>) = fold es from 0 with (e, k) => k + 1.
 
 response(rid, 200, "text/plain; charset=utf-8", "epochs=0 stalls_in_a_row=0 best_get1000_ns=0\n") :-
   request(rid, "GET", "/status"), not history(rid, _).
@@ -274,16 +280,17 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 // per run in thousandths of a dollar, median seconds per run.
 state llm_epoch(n: int, label: str) {
   key n.
+  keep.
 }
 state llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int) {
   key n, model.
+  keep.
 }
 
 view new_llm_epoch(n: int, label: str)
 new_llm_epoch(n, l) :-
   request(rid, "POST", "/llm-epoch"), form(rid, "n", sn), form(rid, "label", l), some(n) = int(sn).
-next llm_epoch(n, l) :- new_llm_epoch(n, l).
-next llm_epoch(n, l) :- llm_epoch(n, l), not new_llm_epoch(n, _).
+upsert llm_epoch(n, l) :- new_llm_epoch(n, l).
 
 view new_llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int)
 new_llm_result(n, m, a, b, c, d, e, f) :-
@@ -292,13 +299,12 @@ new_llm_result(n, m, a, b, c, d, e, f) :-
   form(rid, "cost", se), form(rid, "secs", sf),
   some(n) = int(sn), some(a) = int(sa), some(b) = int(sb), some(c) = int(sc), some(d) = int(sd),
   some(e) = int(se), some(f) = int(sf).
-next llm_result(n, m, a, b, c, d, e, f) :- new_llm_result(n, m, a, b, c, d, e, f).
-next llm_result(n, m, a, b, c, d, e, f) :-
-  llm_result(n, m, a, b, c, d, e, f), not new_llm_result(n, m, _, _, _, _, _, _).
+upsert llm_result(n, m, a, b, c, d, e, f) :- new_llm_result(n, m, a, b, c, d, e, f).
 
-// Results by model, then epoch: ((model, n), (label, (solve, (score, (proved, (turns, (cost, secs))))))).
-view llm_rows(rid: int, rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>)
-llm_rows(rid, collect(((m, n), (l, (a, (b, (c, (d, (e, f))))))))) :-
+// Results sort by model, then epoch, because those record fields come first.
+type ModelRow = (model: str, epoch: int, label: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int).
+view llm_rows(rid: int, rs: list<ModelRow>)
+llm_rows(rid, collect((model: m, epoch: n, label: l, solve: a, score: b, proved: c, turns: d, cost: e, secs: f))) :-
   request(rid, "GET", "/llm"), llm_result(n, m, a, b, c, d, e, f), llm_epoch(n, l).
 
 fn pct(permille: int) = show(permille / 10) ++ "%".
@@ -307,57 +313,62 @@ fn dollars(milli: int) = "$" ++ show(milli / 1000) ++ "." ++ (if milli % 1000 < 
 fn minutes(s: int) = if s < 60 then show(s) ++ " s" else show(s / 60) ++ " min".
 
 // The model's name without its vendor: what follows the last "/".
-fn short(m: str) =
-  (fold chars(m) from (false, "") with (c, acc) =>
-    if acc.0 then acc else if c == "/" then (true, acc.1) else (false, c ++ acc.1)).1.
+fn short(model: str) =
+  (fold chars(model) from (found: false, name: "") with (char, acc) =>
+    if acc.found then acc
+    else if char == "/" then acc with (found: true)
+    else acc with (name: char ++ acc.name)).name.
 
 // One bar chart over every result, grouped by model with a gap between groups. The fold
 // visits the rows last first, so bars are placed from the right: slot k counts from the end.
 // metric 0 is the mean hidden-test score (permille), 1 the median turns to a proved
 // program (tenths, out of 40 turns).
-fn llm_chart(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>, metric: int) =
-  // (slots including gaps, (groups, previous model))
-  let size = fold rs from (0, (0, "")) with (r, acc) =>
-    let fresh = r.0.0 != acc.1.1 in
-    (acc.0 + (if fresh && acc.0 > 0 then 2 else 1), (acc.1.0 + (if fresh then 1 else 0), r.0.0)) in
-  let slots = size.0 in
-  let groups = size.1.0 in
-  // (slot from the end, (group from the end, (previous model, svg)))
-  let drawn = fold rs from (0, (0, ("", ""))) with (r, acc) =>
-    let fresh = r.0.0 != acc.1.1.0 in
-    let k = acc.0 + (if fresh && acc.0 > 0 then 1 else 0) in
-    let g = acc.1.0 + (if fresh && acc.0 > 0 then 1 else 0) in
+fn llm_chart(rs: list<ModelRow>, metric: int) =
+  let size = fold rs from (slots: 0, groups: 0, previous: "") with (row, acc) =>
+    let fresh = row.model != acc.previous in
+    (slots: acc.slots + (if fresh && acc.slots > 0 then 2 else 1),
+     groups: acc.groups + (if fresh then 1 else 0), previous: row.model) in
+  let slots = size.slots in
+  let groups = size.groups in
+  // Lay out from the right because fold visits the last sorted row first.
+  let drawn = fold rs from (slot: 0, group: 0, previous: "", svg: "") with (r, acc) =>
+    let fresh = r.model != acc.previous in
+    let k = acc.slot + (if fresh && acc.slot > 0 then 1 else 0) in
+    let g = acc.group + (if fresh && acc.slot > 0 then 1 else 0) in
     let x = 40 + (slots - 1 - k) * 26 in
-    let v = if metric == 0 then r.1.1.1.0 else r.1.1.1.1.1.0 in
+    let v = if metric == 0 then r.score else r.turns in
     let h = if metric == 0 then v * 180 / 1000 else v * 180 / 400 in
-    (k + 1, (g, (r.0.0, acc.1.1.1
+    (slot: k + 1, group: g, previous: r.model, svg: acc.svg
       ++ "<rect class=\"m" ++ show((groups - 1 - g) % 3) ++ "\" x=\"" ++ show(x) ++ "\" y=\"" ++ show(210 - h)
-      ++ "\" width=\"20\" height=\"" ++ show(h) ++ "\"><title>" ++ escape(short(r.0.0)) ++ ", epoch " ++ show(r.0.1) ++ ": "
+      ++ "\" width=\"20\" height=\"" ++ show(h) ++ "\"><title>" ++ escape(short(r.model)) ++ ", epoch " ++ show(r.epoch) ++ ": "
       ++ (if metric == 0 then pct(v) else tenths(v) ++ " turns") ++ "</title></rect>"
-      ++ "<text class=\"tick\" x=\"" ++ show(x + 10) ++ "\" y=\"226\">" ++ show(r.0.1) ++ "</text>"))) in
+      ++ "<text class=\"tick\" x=\"" ++ show(x + 10) ++ "\" y=\"226\">" ++ show(r.epoch) ++ "</text>") in
   let width = 60 + slots * 26 in
   "<svg viewBox=\"0 0 " ++ show(width) ++ " 236\" width=\"" ++ show(width) ++ "\" height=\"236\" role=\"img\">"
   ++ "<line class=\"axis\" x1=\"30\" y1=\"210\" x2=\"" ++ show(width - 10) ++ "\" y2=\"210\"/>"
   ++ "<text class=\"tick\" x=\"26\" y=\"34\" text-anchor=\"end\">" ++ (if metric == 0 then "100%" else "40") ++ "</text>"
   ++ "<text class=\"tick\" x=\"26\" y=\"212\" text-anchor=\"end\">0</text>"
-  ++ drawn.1.1.1 ++ "</svg>".
+  ++ drawn.svg ++ "</svg>".
 
 // Each model's colour, as llm_chart picks it: groups numbered from the first model.
-fn llm_legend(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
-  let groups = (fold rs from (0, "") with (r, acc) => (acc.0 + (if r.0.0 != acc.1 then 1 else 0), r.0.0)).0 in
-  (fold rs from (0, ("", "")) with (r, acc) =>
-    if r.0.0 == acc.1.0 then acc
-    else (acc.0 + 1, (r.0.0, "<span class=\"sw m" ++ show((groups - 1 - acc.0) % 3) ++ "\"></span>" ++ escape(short(r.0.0)) ++ acc.1.1))).1.1.
+fn llm_legend(rs: list<ModelRow>) =
+  let groups = (fold rs from (count: 0, previous: "") with (row, acc) =>
+    (count: acc.count + (if row.model != acc.previous then 1 else 0), previous: row.model)).count in
+  (fold rs from (index: 0, previous: "", html: "") with (row, acc) =>
+    if row.model == acc.previous then acc
+    else (index: acc.index + 1, previous: row.model,
+          html: "<span class=\"sw m" ++ show((groups - 1 - acc.index) % 3) ++ "\"></span>"
+            ++ escape(short(row.model)) ++ acc.html)).html.
 
-fn llm_table(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
+fn llm_table(rs: list<ModelRow>) =
   join(fold rs from nil<str> with (r, acc) =>
-    ("<tr><td>" ++ escape(short(r.0.0)) ++ "</td><td class=\"num\">" ++ show(r.0.1) ++ "</td><td>" ++ escape(r.1.0)
-     ++ "</td><td class=\"num strong\">" ++ pct(r.1.1.0) ++ "</td><td class=\"num\">" ++ pct(r.1.1.1.0)
-     ++ "</td><td class=\"num\">" ++ pct(r.1.1.1.1.0) ++ "</td><td class=\"num\">" ++ tenths(r.1.1.1.1.1.0)
-     ++ "</td><td class=\"num\">" ++ dollars(r.1.1.1.1.1.1.0) ++ "</td><td class=\"num\">" ++ minutes(r.1.1.1.1.1.1.1)
+    ("<tr><td>" ++ escape(short(r.model)) ++ "</td><td class=\"num\">" ++ show(r.epoch) ++ "</td><td>" ++ escape(r.label)
+     ++ "</td><td class=\"num strong\">" ++ pct(r.solve) ++ "</td><td class=\"num\">" ++ pct(r.score)
+     ++ "</td><td class=\"num\">" ++ pct(r.proved) ++ "</td><td class=\"num\">" ++ tenths(r.turns)
+     ++ "</td><td class=\"num\">" ++ dollars(r.cost) ++ "</td><td class=\"num\">" ++ minutes(r.secs)
      ++ "</td></tr>") :: acc).
 
-fn llm_page(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>) =
+fn llm_page(rs: list<ModelRow>) =
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
   ++ "<title>small models · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
@@ -379,7 +390,7 @@ fn llm_page(rs: list<((str, int), (str, (int, (int, (int, (int, (int, int)))))))
   ++ "</main></body></html>".
 
 response(rid, 200, "text/html; charset=utf-8", llm_page(rs)) :- request(rid, "GET", "/llm"), llm_rows(rid, rs).
-response(rid, 200, "text/html; charset=utf-8", llm_page(nil<((str, int), (str, (int, (int, (int, (int, (int, int)))))))>)) :-
+response(rid, 200, "text/html; charset=utf-8", llm_page(nil<ModelRow>)) :-
   request(rid, "GET", "/llm"), not llm_rows(rid, _).
 
 // ---------- style ----------

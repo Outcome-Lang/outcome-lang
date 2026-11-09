@@ -67,11 +67,11 @@ always player(c, n) => len(n) >= 1 && len(n) <= 16.
 // Messages only ever go to players, or to whoever is joining in that tick,
 // and say only things that are true of the world.
 always you(rid, c, me) => joined(rid, c, _) && me == c.
-always here(rid, c, who, name) => joined(rid, c, _) && player(who, _) && len(name) <= 16.
-always arrived(rid, c, who, name) => player(c, _) && joined(rid, who, _).
-always left(rid, c, who) => player(c, _) && player(who, _) && c != who.
-always moved(rid, c, who, x, y, z, yaw, pitch) => player(c, _) && player(who, _) && c != who.
-always said(rid, c, name, text) => player(c, _) && len(name) <= 16 && len(text) >= 1 && len(text) <= 300.
+always here(rid, c, who, name) => joined(rid, c, _) && player(conn: who, ..) && len(name) <= 16.
+always arrived(rid, c, who, name) => player(conn: c, ..) && joined(rid, who, _).
+always left(rid, c, who) => player(conn: c, ..) && player(conn: who, ..) && c != who.
+always moved(rid, c, who, x, y, z, yaw, pitch) => player(conn: c, ..) && player(conn: who, ..) && c != who.
+always said(rid, c, name, text) => player(conn: c, ..) && len(name) <= 16 && len(text) >= 1 && len(text) <= 300.
 
 // ---------- across ticks: what can change, and how ----------
 
@@ -94,30 +94,32 @@ init cell(3, 20, 12, 7).
 // ---------- joining and leaving ----------
 
 view joined(rid: int, conn: int, name: str)
-joined(rid, c, n) :- hello(rid, c, n), len(n) >= 1, len(n) <= 16, not player(c, _).
+joined(rid, c, n) :- hello(rid, c, n), len(n) >= 1, len(n) <= 16, not player(conn: c, ..).
 
 // Connections end on close; none survive a restart.
 view gone(conn: int)
 gone(c) :- ws_close(_, c).
-gone(c) :- boot(_), player(c, _).
+gone(c) :- boot(_), player(conn: c, ..).
 
 add player(c, n) :- joined(_, c, n).
-delete player(c, _) :- gone(c).
+delete player(conn: c, ..) :- gone(c).
 
 // A new player hears who they are and who is here (the world itself is
 // shared state, so it needs no messages).
-you(rid, c, c) :- joined(rid, c, _).
-here(rid, c, o, n) :- joined(rid, c, _), player(o, n).
+on joined(rid, conn, _) {
+  you(rid, conn, conn).
+  here(rid, conn, other, name) :- player(other, name).
+}
 
 // Everyone else hears about arrivals and departures.
-arrived(rid, o, c, n) :- joined(rid, c, n), player(o, _).
-left(rid, o, c) :- ws_close(rid, c), player(c, _), player(o, _), o != c.
+arrived(rid, o, c, n) :- joined(rid, c, n), player(conn: o, ..).
+left(rid, o, c) :- ws_close(rid, c), player(conn: c, ..), player(conn: o, ..), o != c.
 
 // ---------- moving ----------
 
 // Positions are relayed, not stored: a client reports where it is often enough.
 moved(rid, o, c, x, y, z, yaw, pitch) :-
-  move(rid, c, x, y, z, yaw, pitch), player(c, _), player(o, _), o != c.
+  move(rid, c, x, y, z, yaw, pitch), player(conn: c, ..), player(conn: o, ..), o != c.
 
 // ---------- building ----------
 
@@ -127,13 +129,13 @@ fn in_world(x: int, y: int, z: int) =
 
 view edit(rid: int, x: int, y: int, z: int, k: int)
 edit(rid, x, y, z, k) :-
-  set(rid, c, x, y, z, k), player(c, _), in_world(x, y, z), k >= 0, k <= 8.
+  set(rid, c, x, y, z, k), player(conn: c, ..), in_world(x, y, z), k >= 0, k <= 8.
 
 upsert cell(x, y, z, k) :- edit(_, x, y, z, k).
 
 // ---------- chat ----------
 
-said(rid, o, n, t) :- chat(rid, c, t), player(c, n), player(o, _), len(t) >= 1, len(t) <= 300.
+said(rid, o, n, t) :- chat(rid, c, t), player(c, n), player(conn: o, ..), len(t) >= 1, len(t) <= 300.
 
 // ---------- the page ----------
 

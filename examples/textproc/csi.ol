@@ -47,9 +47,10 @@ fn second(l: str) =
   if c < 0 then "" else slice(l, c + 1, len(l)).
 
 fn seconds(text: str) =
-  let r = fold rev(split(text, "\n")) from (1, nil<str>)
-          with (l, acc) => (acc.0 + 1, (show(acc.0) ++ ": " ++ second(l) ++ "\n") :: acc.1) in
-  join(rev(r.1)).
+  let numbered = fold rev(split(text, "\n")) from (line: 1, rows: nil<str>)
+    with (row, acc) =>
+      (line: acc.line + 1, rows: (show(acc.line) ++ ": " ++ second(row) ++ "\n") :: acc.rows) in
+  join(rev(numbered.rows)).
 
 view rows_req(rid: int, text: str)
 rows_req(rid, t) :- request(rid, "POST", "/rows"), form(rid, "text", t).

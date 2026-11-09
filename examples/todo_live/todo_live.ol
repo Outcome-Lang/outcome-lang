@@ -27,6 +27,8 @@ from client clear_done().
 state todo(id: int, title: str, done: bool) {
   share.
   key id.
+  keep.
+  prefer delete.
   always title != "" && len(title) <= 200.
   init (1, "Draw the page from node facts", true).
   init (2, "Prove what the page lets a user do", false).
@@ -34,19 +36,20 @@ state todo(id: int, title: str, done: bool) {
 
 // ---------- changes ----------
 
-// A new todo is named by the id of the tick that made it.
-next todo(rid, t, false) :- add(rid, _, t), t != "", len(t) <= 200, not todo(rid, _, _).
-
-view cleared(id: int)
-cleared(id) :- clear_done(_, _), todo(id, _, true).
-
-view touched(id: int)
-touched(id) :- toggle(_, _, id).
-touched(id) :- remove(_, _, id).
-touched(id) :- cleared(id).
-
-next todo(id, t, d) :- todo(id, t, d), not touched(id).
-next todo(id, t, !d) :- todo(id, t, d), toggle(_, _, id).
+// All rules read the old state. keep carries untouched ids; deletion wins
+// if a synthetic tick contains both a toggle and a removal of the same id.
+on add(rid, _, title) {
+  add todo(rid, title, false) :- title != "", len(title) <= 200.
+}
+on toggle(_, _, id) {
+  update todo(id, title, !done) :- todo(id, title, done).
+}
+on remove(_, _, id) {
+  delete todo(id: id, ..).
+}
+on clear_done(_, _) {
+  delete todo(id: id, ..) :- todo(id: id, done: true, ..).
+}
 
 // ---------- the page's shell: the client program draws the rest ----------
 

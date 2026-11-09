@@ -103,7 +103,8 @@ always picked(k) => k >= 1 && k <= 8.
 
 // the i-th of the space-separated words of s (from 0)
 fn word(s: str, i: int) =
-  (fold rev(split(s, " ")) from (0, "") with (w, acc) => (acc.0 + 1, if acc.0 == i then w else acc.1)).1.
+  (fold rev(split(s, " ")) from (index: 0, found: "") with (word, acc) =>
+    (index: acc.index + 1, found: if acc.index == i then word else acc.found)).found.
 
 view dig(rid: int, x: int, y: int, z: int)
 dig(rid, x, y, z) :-
@@ -181,26 +182,28 @@ next picked(k) :- pick_now(k), k >= 1, k <= 8.
 next picked(k) :- picked(k), not pick_now(_).
 
 // The world's edits, for the 3D view: "x,y,z,k;..." (numbers only).
-view edits(l: list<(int, (int, (int, int)))>) {
+type CellEdit = (x: int, y: int, z: int, kind: int).
+view edits(l: list<CellEdit>) {
   key ().
 }
-edits(collect((x, (y, (z, k))))) :- cell(x, y, z, k).
+edits(collect((x: x, y: y, z: z, kind: k))) :- cell(x, y, z, k).
 view cells(s: str) {
   key ().
 }
 cells(join(fold l from nil<str> with (c, acc) =>
-  (show(c.0) ++ "," ++ show(c.1.0) ++ "," ++ show(c.1.1.0) ++ "," ++ show(c.1.1.1) ++ ";") :: acc)) :- edits(l).
+  (show(c.x) ++ "," ++ show(c.y) ++ "," ++ show(c.z) ++ "," ++ show(c.kind) ++ ";") :: acc)) :- edits(l).
 cells("") :- not edits(_).
 
 // The kinds' colours, for the 3D view: "k:top:side;..."
-view kinds(l: list<(int, (str, str))>) {
+type BlockColor = (kind: int, top: str, side: str).
+view kinds(l: list<BlockColor>) {
   key ().
 }
-kinds(collect((k, (t, s)))) :- block(k, _, t, s).
+kinds(collect((kind: k, top: t, side: s))) :- block(k, _, t, s).
 view palette(s: str) {
   key ().
 }
-palette(join(fold l from nil<str> with (b, acc) => (show(b.0) ++ ":" ++ b.1.0 ++ ":" ++ b.1.1 ++ ";") :: acc)) :- kinds(l).
+palette(join(fold l from nil<str> with (b, acc) => (show(b.kind) ++ ":" ++ b.top ++ ":" ++ b.side ++ ";") :: acc)) :- kinds(l).
 
 // ---------- the others ----------
 
@@ -209,9 +212,9 @@ next other(w, n) :- arrived(_, w, n), not here(_, w, _).
 next other(w, n) :- other(w, n), not left(_, w), not connected(_), not here(_, w, _), not arrived(_, w, _).
 
 view moved_now(who: int)
-moved_now(w) :- moved(_, w, _, _, _, _, _).
+moved_now(w) :- moved(who: w, ..).
 
-next at(w, x, y, z, a, b) :- moved(_, w, x, y, z, a, b).
+next at(w, x, y, z, a, b) :- moved(who: w, x: x, y: y, z: z, yaw: a, pitch: b, ..).
 next at(w, x, y, z, a, b) :- at(w, x, y, z, a, b), not moved_now(w), not left(_, w), not connected(_).
 
 move(rid, x, y, z, a, b) :- moving(rid, x, y, z, a, b), me(_).

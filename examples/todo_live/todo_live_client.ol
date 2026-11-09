@@ -23,8 +23,8 @@ key todo(id).
 // Only a real title is ever sent, and only todos that exist are toggled or
 // removed (whatever the page reports clicking).
 always add(rid, t) => t != "" && len(t) <= 200.
-always toggle(rid, id) => todo(id, _, _).
-always remove(rid, id) => todo(id, _, _).
+always toggle(rid, id) => todo(id: id, ..).
+always remove(rid, id) => todo(id: id, ..).
 
 // Every todo is on the page. (The page's own keys are proved too: one element
 // per name and key, one text per element, one value per attribute.)
@@ -32,9 +32,10 @@ answers todo(id) by node(key).
 
 // ---------- the page ----------
 
-view open_ids(ids: list<int>)
-open_ids(collect(i)) :- todo(i, _, false).
-fn count(l: list<int>) = fold l from 0 with (x, n) => n + 1.
+// Count facts directly; no intermediate list is needed. The empty case
+// still has no aggregate fact, and is rendered explicitly below.
+view open_count(n: int)
+open_count(count()) :- todo(done: false, ..).
 
 page {
   <main>
@@ -60,8 +61,8 @@ page {
 
     <footer>
       <span>
-        {for open_ids(ids)}{show(count(ids))} open{/for}
-        {for not open_ids(_)}nothing open{/for}
+        {for open_count(n)}{show(n)} open{/for}
+        {for not open_count(_)}nothing open{/for}
       </span>
       <button #clear class="link">Clear done</button>
     </footer>
@@ -71,6 +72,6 @@ page {
 // ---------- what the user does ----------
 
 add(rid, t) :- submitted(rid, "new", 0), field(rid, "title", t), t != "", len(t) <= 200.
-toggle(rid, i) :- click(rid, "check", i), todo(i, _, _).
-remove(rid, i) :- click(rid, "del", i), todo(i, _, _).
+toggle(rid, i) :- click(rid, "check", i), todo(id: i, ..).
+remove(rid, i) :- click(rid, "del", i), todo(id: i, ..).
 clear_done(rid) :- click(rid, "clear", 0).

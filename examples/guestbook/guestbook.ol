@@ -31,7 +31,10 @@ signing(rid, n, t) :-
   request(rid, "POST", "/sign"), form(rid, "name", n), form(rid, "text", t),
   n != "", len(n) <= 40, t != "", len(t) <= 500.
 
-// what each limit counts: signatures by name, and all of them
+// Both instances receive the same validated attempt, before acceptance.
+// Each instance counts attempts it allows, even if the other instance refuses
+// the signature. Remapping attempt supplies data; each instance owns its state.
+// What each limit counts: signatures by name, and all of them.
 view by_name(rid: int, key: str)
 by_name(rid, n) :- signing(rid, n, _).
 view by_all(rid: int, key: str)
@@ -40,7 +43,9 @@ by_all(rid, "all") :- signing(rid, _, _).
 view accepted(rid: int, name: str, text: str)
 accepted(rid, n, t) :- signing(rid, n, t), per_name.allowed(rid, n), overall.allowed(rid, "all").
 
-add entry(rid, n, t) :- accepted(rid, n, t).
+on accepted(rid, name, message) {
+  add entry(rid, name, message).
+}
 
 redirect(rid, "/") :- request(rid, "POST", "/sign"), accepted(rid, _, _).
 response(rid, 429, "text/plain; charset=utf-8", "too many signatures; try again in a minute\n") :-
@@ -51,15 +56,16 @@ response(rid, 400, "text/plain; charset=utf-8", "give a name (up to 40 bytes) an
 // the page
 view row(rid: int, id: int, h: html)
 row(rid, id, "<li><b>" ++ text(n) ++ "</b>: " ++ text(t) ++ "</li>") :- request(rid, "GET", "/"), entry(id, n, t).
-view rows(rid: int, items: list<(int, html)>)
-rows(rid, collect((id, h))) :- row(rid, id, h).
+type EntryRow = (id: int, body: html).
+view rows(rid: int, items: list<EntryRow>)
+rows(rid, collect((id: id, body: h))) :- row(rid, id, h).
 
-fn page(items: list<(int, html)>) =
+fn page(items: list<EntryRow>) =
   "<!doctype html><title>guestbook</title><h1>guestbook</h1><form method=post action=/sign><input name=name placeholder=name> <input name=text placeholder=message> <button>sign</button></form><ul>"
-  ++ join(fold items from nil<html> with (x, acc) => x.1 :: acc) ++ "</ul>".
+  ++ join(fold items from nil<html> with (x, acc) => x.body :: acc) ++ "</ul>".
 
 response(rid, 200, "text/html; charset=utf-8", page(items)) :- request(rid, "GET", "/"), rows(rid, items).
-response(rid, 200, "text/html; charset=utf-8", page(nil<(int, html)>)) :- request(rid, "GET", "/"), not rows(rid, _).
+response(rid, 200, "text/html; charset=utf-8", page(nil<EntryRow>)) :- request(rid, "GET", "/"), not rows(rid, _).
 response(rid, 404, "text/plain", "not found\n") :- request(rid, m, p), p != "/", p != "/sign".
 response(rid, 405, "text/plain", "method not allowed\n") :- request(rid, m, "/"), m != "GET".
 response(rid, 405, "text/plain", "method not allowed\n") :- request(rid, m, "/sign"), m != "POST".

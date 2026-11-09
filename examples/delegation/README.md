@@ -33,6 +33,15 @@ process receives only its own credentials and exact host/port secret grants.
 The demo's form endpoints are local test controls; they do not authenticate
 individual human users.
 
+The current sandbox also checks browser feedback: anything in a public status
+page might be copied into a later form. Both net contracts therefore list the
+public receipts, status fields, and response literals as permitted dependencies.
+Credentials and grant tokens remain host-owned and are absent from those lists.
+`answers tick(rid)` proves a reply for every host event, including HTTP requests;
+callbacks' HTTP response facts are not delivered. Unknown paths and methods get
+404. The requirements report currently warns that no request-specific answer
+declaration exists, even though the per-tick answer guarantee is proved.
+
 The RFC 8693 endpoint uses a private token profile,
 `urn:outcome:token-type:delegation`, with `token_type: N_A`. These opaque references
 are authorization grants bound to separately authenticated clients, not OAuth

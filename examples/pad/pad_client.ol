@@ -15,12 +15,13 @@ input widget(rid: int, kind: str, key: int, name: str, value: str)
 always stroke(rid, p) => p != "" && len(p) <= 4000.
 
 // all strokes, oldest first, separated by "|"
-view all(ps: list<(int, str)>) {
+type Stroke = (id: int, points: str).
+view all(ps: list<Stroke>) {
   key ().
 }
-all(collect((id, p))) :- line(id, p).
-fn joined(ps: list<(int, str)>) =
-  fold ps from "" with (x, acc) => if acc == "" then x.1 else x.1 ++ "|" ++ acc.
+all(collect((id: id, points: p))) :- line(id, p).
+fn joined(ps: list<Stroke>) =
+  fold ps from "" with (x, acc) => if acc == "" then x.points else x.points ++ "|" ++ acc.
 view strokes(s: str) {
   key ().
 }

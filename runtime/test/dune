@@ -3,6 +3,12 @@
  (modules plan_fields)
  (libraries oc_core zarith))
 
+; Run the teaching examples themselves, including malformed and multi-tick cases.
+(test
+ (name examples_checks)
+ (modules examples_checks)
+ (libraries oc_core ollang olc zarith unix))
+
 ; App integration test, opt-in because runtime_config.ol is generated at build.
 (executable
  (name cadence_checks)
