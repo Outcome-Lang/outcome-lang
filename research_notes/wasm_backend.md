@@ -2064,6 +2064,103 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`, third holder), FINAL: **the carried step
+  theorem is closed for proved_lib, but proved_lib only compiles
+  state-free steps.**
+  - `GirWasmCarriedProvedSuffix.step_gst_sound_proved :=
+    step_gst_sound_proved_library proved_step_suffix_save` has no premise;
+    `Print Assumptions step_gst_sound_proved`: Closed under the global
+    context. `proved_step_suffix_save` has exactly the statement of the
+    Section hypothesis `step_suffix_save` with L := proved_lib (Closed).
+    Inside GirWasmCarriedStep's Section, `step_gst_sound` still lists the
+    generic premises step_suffix_save, library_values, library_footprints,
+    insertion_frame, insertion_footprints, L (no keep obligation is left).
+  - The theorem, in words: for every step input q with `step_pre
+    proved_lib q` (the program passes genh_checked to codec gc; the
+    proved-library carried module exports the step; memory and globals
+    satisfy carried_ready for the carried rows: cinv_owned, self-payload
+    separation, capacities apart from the static data; flat schemas; the
+    inputs' image encoded at base inside the arena with global 1 <= base;
+    the rows represent a database that, with some inputs, gives the
+    facts) and every GirServer state c (gst_ok, mode (gc, KH), tables =
+    the tagged rows, same fuel/program/facts), a normal return (s, st) of
+    invoking the step export on base gives (1) step_result: ir_step on
+    the facts and rows yields row results rd and the next tables, st =
+    [h], carried_ready holds again for the next rows in s, and the host's
+    decode of the header at h is exactly rd (or the decoder's refusal when
+    wc_oks fails); and (2) gst_tick c own inputs = Some (sp, outputs) with
+    gst_ok (gp_new sp), step_ok (gp_step sp), and the reference `tick` of
+    the program maps the database and inputs to the new database and those
+    outputs.
+  - Caveat (closed lemma `GirWasmCarriedProvedStep.proved_step_stateless`):
+    step_pre proved_lib q forces si_sts q = []. Every state relation's
+    `encs` entry in genh's step reads its carried table with `PToList`,
+    which proved_inst lacks; cg_head's `PArr [XNil]` (YL YBot) and
+    `PMergeRows [XNil; _]` lack instances too. So the closed theorem
+    covers programs without state relations only. The suffix proof uses
+    this (no table: the suffix is the outputs' record and rows_epi only).
+  - WHEN `wasm-plib` LANDS (it adds proved PToList on YA/YRef, PArr [YL
+    YBot] and PMergeRows/PMinusRows [YL YBot; YV _] to proved_inst): the
+    stateless route stops being true, and GirWasmCarriedProvedStep will
+    NOT COMPILE (cprim_toList_none's `reflexivity` on the YRef/YA cases,
+    hence cexp_state_enc_none, proved_step_stateless, and everything in
+    GirWasmCarriedProvedSuffix that uses them: proved_prefix_frame's empty
+    prologue, proved_step_suffix_save, step_gst_sound_proved). The merger
+    must then either retire the two files' stateless route or replace it
+    with the tabled proof (plan (b) below). What survives unchanged and is
+    reusable: genh_encs, cdefs_nth, the input local-0 lemmas, rows_epi_inv,
+    the scratch-local bookkeeping, GirWasmFootOutCode (outputs with
+    footprints), and the whole outputs/record part of the suffix proof
+    (the tables add cexps of XGlobs, tabs_out and the bound's table
+    conjuncts). The instantiation must re-check: proved_lib_ok /
+    proved_lib_okF with the new instances (wasm-plib provides them), and
+    that the table expressions compile to YA (the generator's
+    `PArr [cg_merge ...]`), which they then do.
+  - Pieces: GirWasmCarriedProvedStep (genh_encs, cdefs_nth,
+    cexp_state_enc_none, proved_step_stateless); GirWasmFootOutCode
+    (outvF_wp, outlF_wp, outs_codeF_wp: the epilogue's output code keeps
+    oinvF, footprints of two regions; they also return the locals' types
+    and frame); GirWasmCarriedProvedSuffix (encoded_input_local0_wp,
+    proved_prefix_frame: local 0, the globals' tail and hp >= si_hp at
+    the prefix end; rows_epi_inv, proved_step_suffix_save,
+    step_gst_sound_proved).
+  - Item (4) (in-place insertion, `proved_lib_ins`) NOT done (plan below);
+    until wasm-plib lands it would not help: with only f_insrows added,
+    encs' PToList still has no instance, so the step compiles only
+    state-free programs and the insertion contracts are never used. Also lib_ok cannot hold for a
+    library with an insertion instance (call_spec_ref_length), so the
+    Section's `library_values`/`library_footprints` must first be
+    restricted to non-insertion instances (sime_f_all, cexp sims).
+    Plan, in order: (a) the proved instances genh's step uses (PToList,
+    PArr of YL YBot, merges of the typed nil) — being done on `wasm-plib`;
+    re-run the vm_compute probe (cexp proved_lib on `PArr [XNil]`,
+    `PMergeRows [XNil; PSortRows ...]`, encs' state entry) to confirm they
+    compile; also check that cg_strata's heads (PArr of a merge chain
+    whose base is `PToList [XGlob T]`) compile; (b)
+    then proved_step_stateless no longer holds and step_suffix_save
+    needs the general (tabled) proof: tables are fresh arrays (PArr of a
+    merge chain: mergev_call_origin gives the result at the call's hp),
+    so the boundary's capacities are pairwise apart and above base
+    (allocation order, as load_fresh_intervals_separate), every other
+    value and every payload avoids each array (a footprint simulation
+    with the table's own global exempted for row copies: payload-only
+    footprint), and lwf1 (see the FINDING below; weaken it in
+    suffix_bound and make wrk's lwf1 conditional on flag 0); (c) for the
+    insertion path: `proved_lib_ins` = proved_lib with
+    `PInsRows _, [YRef (YT ts); (YL _ | YV _) as tl] => Some (YRef (YT
+    ts), f_insrows tl ts)` first (mixed_lib's case). lib_ok cannot hold
+    for it (call_spec_ref_length), and okA does not exclude PInsRows, so
+    state the Section's library hypotheses for non-insertion instances
+    only (`forall p ats rt f, (forall ts, p <> PInsRows ts) -> pl_inst L p
+    ats = Some (rt, f) -> inst_ok ...`, same for inst_okF) and add a
+    syntactic `no_ins` to the defs/es (genh puts PInsRows only in the
+    main's table part: a GirWasmCarriedStepObl-style genh lemma), so the
+    prefix sims (sime_f_all) only meet non-insertion instances; the
+    suffix's insertion calls use pinsrows_frame/pinsrows_frameF
+    (mixed_pinsrows_frame/F from the primitives piece), and step_suffix_
+    save then needs pins_pre's fsY2 for the inserted list (provenance of
+    cg_merge's output cells: a payload-only footprint, as the first
+    holder described) plus the tabled boundary of (b).
 - STEP obligations (`wasm-cstep`, third holder), ownership checkpoint:
   **CLOSED `step_keep_ownership`** (Lemma with the identical statement in
   GirWasmCarriedStep's Section). `Print Assumptions step_gst_sound` inside
