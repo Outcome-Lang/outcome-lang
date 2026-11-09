@@ -2064,6 +2064,26 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`, second holder), FROZEN-STATEMENT CHANGE
+  (coordinator decision): the carried invariant is strengthened with the
+  capacities' separation from the static data.
+  - `GirWasmCarriedStep.caps_apart M sts m`: for every table j and every
+    data segment d of the module, every byte of d lies outside
+    [cbuf m j, cend m j tys). `carried_ready M sts rows g m` is now
+    `cinv_owned /\ (self payloads) /\ caps_apart M sts (mem_bytes m)`
+    (third conjunct new). So `step_pre` assumes it and `step_result`
+    (hence step_sound/step_tick_sound/step_gst_sound) concludes it.
+  - The obligation `step_keep_ownership` gains the matching conjunct
+    `caps_apart (si_module q) (si_sts q) (mem_bytes (s_mem s'))` (the
+    step must restore it for the next call). No other obligation changed.
+  - Load re-established: `load_ready_certificate` takes one new premise,
+    every data segment ends at or below the load's arena base hp0
+    (`load_genh_ready` derives it from load_pre's data_ok at li_hp);
+    `load_caps_apart` proves the conjunct from load_copies' `hp0 <= p j`
+    and load_headers. `load_genh_ready_proved` stays closed (no premise).
+  - `GirWasmCarriedDataNeed`: the countermodel now states the OLD
+    invariant explicitly (`carried_ready_old`), and `dneed_not_apart` /
+    `dneed_not_ready` (closed) show the strengthened invariant excludes it.
 - STEP obligations (`wasm-cstep`), keep-control checkpoint:
   - **CLOSED `step_keep_control`**: its Section Hypothesis in
     `GirWasmCarriedStep.v` is now a Lemma with the identical statement.

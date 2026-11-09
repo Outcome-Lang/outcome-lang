@@ -28,12 +28,24 @@ Record step_input := {
 }.
 Definition si_globals q := V32 (Z.of_N (si_hp q)) :: V32 (Z.of_N (si_top q)) :: si_tail q.
 
+(** Every byte of every static data segment lies outside every table's
+    reserved capacity [cbuf, cend): an in-place insertion may write anywhere
+    in that capacity (GirWasmCarriedDataNeed's countermodel), so without
+    this the static data need not survive a step. Load builds the tables in
+    the arena above the data; a step keeps a capacity in place, or moves it
+    into the gap above global 1, or allocates it above the arena base. *)
+Definition caps_apart (M : wmodule) (sts : list (list ty)) (m : N -> byte) : Prop :=
+  forall j tys d, nth_error sts j = Some tys -> In d (wm_data M) ->
+    outs (cbuf m j) (cend m j tys) (d_offset d) (N.of_nat (List.length (d_bytes d))).
+
 (** Self-payload separation is needed by pins_pre as well as inter-table
-    cown. It must be restored for the NEXT call, not silently assumed then. *)
+    cown. It must be restored for the NEXT call, not silently assumed then.
+    So must the capacities' separation from the static data. *)
 Definition carried_ready M sts rows g m :=
   cinv_owned M sts rows g m /\
-  forall j tys rs, nth_error sts j = Some tys -> nth_error rows j = Some rs ->
-    ins_payloads_out (mem_bytes m) j tys (List.length rs).
+  (forall j tys rs, nth_error sts j = Some tys -> nth_error rows j = Some rs ->
+    ins_payloads_out (mem_bytes m) j tys (List.length rs)) /\
+  caps_apart M sts (mem_bytes m).
 
 Definition step_pre L q : Prop :=
   genh_checked (si_fuel q) (si_prog q) = Some (si_gc q) /\
@@ -370,15 +382,17 @@ Hypothesis step_retained_bound : forall q p F s rd tabs rows h hp s' flag d,
     ctab (mem_bytes (s_mem s')) top j tys rs.
 
 (** From cown's disjoint capacities and ins_payloads_out, transported through
-    moves and scans; restores both inter-table and self-payload separation. *)
+    moves and scans; restores both inter-table and self-payload separation,
+    and the capacities' separation from the static data (caps_apart). *)
 Hypothesis step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
   step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   lv s' (cp_kf p) (V32 flag) -> lv s' (cp_kd p) (V32 (Z.of_N d)) ->
   cown (si_sts q) rows (mem_bytes (s_mem s')) (kept_top flag d hp) /\
-  forall j tys rs, nth_error (si_sts q) j = Some tys -> nth_error rows j = Some rs ->
-    ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length rs).
+  (forall j tys rs, nth_error (si_sts q) j = Some tys -> nth_error rows j = Some rs ->
+    ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length rs)) /\
+  caps_apart (si_module q) (si_sts q) (mem_bytes (s_mem s')).
 
 Lemma step_prefix_wp : forall q p F s st,
   step_pre L q -> plan_static L q p -> entry_ready q p s st ->
@@ -435,7 +449,7 @@ Proof.
     pose proof (step_keep_values q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Values.
     destruct (step_retained_bound q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd Values)
       as [Bound [Data Tables]].
-    destruct (step_keep_ownership q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd) as [Own Self].
+    destruct (step_keep_ownership q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd) as [Own [Self Apart]].
     pose proof (step_keep_outputs q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Outputs.
     pose proof Saved as (Eval & Erase & Len & Rest).
     assert (C : cinv (si_module q) (si_sts q) rows
@@ -450,7 +464,7 @@ Proof.
     assert (Et : (if Z.eqb (wrap I32 flag) 0 then Z.of_N d else Z.of_N hp) = Z.of_N (kept_top flag d hp)).
     { unfold kept_top. destruct (Z.eqb (wrap I32 flag) 0); reflexivity. }
     rewrite Et. split.
-    - split; [split; [exact C | exists (kept_top flag d hp); split; [reflexivity | exact Own]] | exact Self].
+    - split; [split; [exact C | exists (kept_top flag d hp); split; [reflexivity | exact Own]] | split; [exact Self | exact Apart]].
     - apply (saved_outputs_decode _ _ _ _ _ _ _ _ _ Outputs).
       destruct Static as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Flat & Code & DataTail). exact Flat. }
   destruct (invoke_prefix_normal (si_module q) (si_entry q) (cp_fn p)

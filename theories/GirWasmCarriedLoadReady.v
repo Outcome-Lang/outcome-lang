@@ -47,23 +47,45 @@ Definition load_trace q F s st rows top m3 p c : Prop :=
   agree_out tab_base (heap_base (List.length (li_sts q))) top m3 (mem_bytes (s_mem s)) /\
   load_arrays (li_sts q) rows m3 top p c /\ load_headers (li_sts q) (mem_bytes (s_mem s)) p c.
 
+(** The loaded buffers start at or above the load's arena base hp0, which is
+    above every static data segment: the capacities are apart from the data. *)
+Lemma load_caps_apart : forall M sts rows m0 m3 mf hp0 hp p c,
+  List.length rows = List.length sts ->
+  Forall (fun d => d_offset d + N.of_nat (List.length (d_bytes d)) <= hp0) (wm_data M) ->
+  load_copies sts rows m0 m3 hp0 hp p c -> load_headers sts mf p c ->
+  caps_apart M sts mf.
+Proof.
+  intros M sts rows m0 m3 mf hp0 hp p c Len Data Copies Headers j tys d Ej Hin.
+  destruct (nth_error rows j) as [l|] eqn:El.
+  2: { apply nth_error_None in El.
+       assert (J : (j < List.length sts)%nat) by (apply nth_error_Some; congruence). lia. }
+  destruct (Copies j tys l Ej El) as [_ [Start _]].
+  destruct (load_headers_meta sts mf p c Headers j tys Ej) as [E0 _].
+  pose proof (proj1 (Forall_forall _ _) Data d Hin) as Hd. cbv beta in Hd.
+  unfold outs. intros x Lo Hi. left. rewrite E0. lia.
+Qed.
+
 (** This part of the load-to-step obligation is fully discharged by the
-    already proved load_copies_payloads, without a new instance assumption. *)
+    already proved load_copies_payloads, without a new instance assumption;
+    the static data below hp0 keeps the capacities apart from it. *)
 Theorem load_ready_certificate : forall M sts rows g mf m0 m3 hp0 hp p c,
   cinv M sts rows g mf -> nth_error g 1 = Some (V32 (Z.of_N hp)) ->
   forallb (forallb flat_col) sts = true ->
   heap_base (List.length sts) <= hp0 -> hp0 <= hp -> hp < 2 ^ 32 ->
+  Forall (fun d => d_offset d + N.of_nat (List.length (d_bytes d)) <= hp0) (wm_data M) ->
   same_below hp0 m0 m3 ->
   agree_out tab_base (heap_base (List.length sts)) hp m3 (mem_bytes mf) ->
   load_copies sts rows m0 m3 hp0 hp p c -> load_buffers_separate sts p c ->
   load_headers sts (mem_bytes mf) p c ->
   carried_ready M sts rows g mf /\ loaded_strings sts rows m0 (mem_bytes mf) hp0 hp.
 Proof.
-  intros M sts rows g mf m0 m3 hp0 hp p c C Top Flat Base Le U32 Same Ag Copies Separate Headers.
+  intros M sts rows g mf m0 m3 hp0 hp p c C Top Flat Base Le U32 Data Same Ag Copies Separate Headers.
   destruct (load_install_certificate M sts rows g mf m0 m3 hp0 hp p c
     C Top Flat Base Le U32 Same Ag Copies Separate Headers) as [Owned Strings].
-  split; [split; [exact Owned |] | exact Strings].
-  exact (load_copies_payloads sts rows m0 m3 (mem_bytes mf) hp0 hp p c Base Ag Copies Headers).
+  pose proof C as (hc & gc & tc & _ & _ & _ & _ & Len & _).
+  split; [split; [exact Owned | split] | exact Strings].
+  - exact (load_copies_payloads sts rows m0 m3 (mem_bytes mf) hp0 hp p c Base Ag Copies Headers).
+  - exact (load_caps_apart M sts rows m0 m3 (mem_bytes mf) hp0 hp p c Len Data Copies Headers).
 Qed.
 
 Section LoadAssembly.
@@ -108,8 +130,11 @@ Proof.
   { destruct C as (hp & g1 & tail & Globals & Arena & Bounds & Rest).
     rewrite Globals in Top. cbn in Top. injection Top as Et. apply N2Z.inj in Et. subst g1.
     destruct Arena as (gt & Eg & Size & H8 & H32 & Pg). lia. }
+  assert (DataBelow : Forall (fun d => d_offset d + N.of_nat (List.length (d_bytes d)) <= li_hp q)
+    (wm_data (li_module q))).
+  { eapply Forall_impl; [| exact Data]. intros d [Hdo _]. exact Hdo. }
   destruct (load_ready_certificate (li_module q) (li_sts q) rows (s_globals s) (s_mem s)
-    (mem_bytes (li_mem q)) m3 (li_hp q) top p c C Top Flat Hb Le U32 Same Ag Copies Separate Headers)
+    (mem_bytes (li_mem q)) m3 (li_hp q) top p c C Top Flat Hb Le U32 DataBelow Same Ag Copies Separate Headers)
     as [Ready Strings].
   exists rows, top. auto 8.
 Qed.
