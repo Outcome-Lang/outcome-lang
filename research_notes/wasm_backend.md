@@ -2064,7 +2064,77 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
-<<<<<<< HEAD
+- Carried LOAD obligations CLOSED for proved_lib (`wasm-cload`, 2026-11-09):
+  - New file `theories/GirWasmCarriedLoadClose.v` (registered after
+    `GirWasmCarriedLoadObl.v`). `load_copy_provenance_proved` and
+    `load_buffer_separation_proved` have EXACTLY the statements of the two
+    Section hypotheses of `GirWasmCarriedLoadReady.load_genh_ready`, with
+    `L := proved_lib` (`load_pre proved_lib q -> load_trace q F s st rows top
+    m3 p c -> load_copies ...` / `load_buffers_separate ...`).
+    `load_genh_ready_proved := load_genh_ready proved_lib proved_lib_ok
+    proved_lib_okF load_copy_provenance_proved load_buffer_separation_proved`:
+    the executable load establishes `carried_ready` and `loaded_strings`
+    with NO remaining premise; Print Assumptions: `Closed under the global
+    context`. Every new lemma prints the same.
+  - Why only proved_lib: for an arbitrary library the two hypotheses are
+    not consequences of lib_ok/lib_okF (a list-PArr instance may copy
+    string payloads, so no byte origin in the host image). The generic
+    Section keeps them as premises; the concrete instantiation discharges
+    them. No Hypothesis was weakened or restated; load_pre/load_trace,
+    GirWasm.v, WasmSub.v and every existing proof file are unchanged.
+  - Proof route (all in the new file): `load_defs_run` executes the
+    generated `cdefs` of `XPrim PArr [enc_rows j tys]` definitions in run
+    style (`load_enc_array_normal` per definition, `set_vars` into fresh
+    locals) and keeps, per table, the descriptor locals, a `load_slot`
+    certificate (fresh start >= the definition's start top, extent <= the
+    current top, rflat, elems RowOrigin.good against the host snapshot,
+    Forall2 row_enc of the host facts), framed across later definitions,
+    plus the chronological order `ptr i + msize*cnt i <= ptr j` (i < j).
+    `load_main_run` executes `XTup (map XGlob ...)`: `set_all_ids`,
+    `store_fields_words`, `mk_record_words` give the record's stored WORDS
+    (not only its values), so each field holds exactly the descriptor
+    pair. `load_exec_proved` is load_sound_boundary's wp chain specialised
+    to proved_lib and the genh load shape: the value-level sims only rule
+    out escaping branches (`wp_with_run` pairs them with the actual run),
+    then tabs_out_wp's tabs_eff transports the record words into the
+    headers. `load_prog_rows`/`enc_def_enc` give the GIR rows of
+    `genc_load` as Forall2 row_enc of the same host facts, and
+    `row_enc_rows_unique` identifies them with the executed rows.
+    `load_trace_descriptors` matches the trace's arbitrary p/c/m3 with the
+    actual ones through the headers (load_headers) and agree_out.
+  - Shrinking assumption lists: inside its Section, `load_genh_ready` still
+    lists `load_copy_provenance`, `load_buffer_separation`,
+    `load_library_values`, `load_library_footprints`, `L`;
+    `load_genh_ready_proved` lists NOTHING (all five supplied). Inside its
+    Section `step_gst_sound` lists `step_suffix_save`, `step_keep_control`,
+    `step_keep_values`, `step_keep_outputs`, `step_retained_bound`,
+    `step_keep_ownership`, `library_values`, `library_footprints`,
+    `insertion_frame`, `insertion_footprints`, `L`; for proved_lib
+    (`step_gst_sound_proved_library`) the four library/insertion contracts
+    are supplied, so the remaining premises are exactly the SIX step
+    obligations (owned by the sibling STEP run). The two load obligations
+    are no longer open for proved_lib. Audit run after the final build
+    (scratch file importing LoadReady/Step/LoadObl/LoadClose): exported
+    `load_genh_ready`, `load_genh_ready_proved`, `step_gst_sound`,
+    `step_gst_sound_proved_library` all print `Closed under the global
+    context`; only `load_genh_ready_proved` has no generalized premise, and
+    `step_gst_sound_proved_library`'s type still takes the six step
+    obligations as arguments (suffix_save, keep_control, keep_values,
+    keep_outputs, retained_bound, keep_ownership, in that order).
+  - Commits: `618faa2` (resolved the merge markers committed in
+    `_CoqProject` and this file at `af853b4`; both sides kept),
+    `3613f12`/`8b254b6` (execution lemmas), `e8564d6` (obligation 1),
+    `f082ac1` (obligation 2 and `load_genh_ready_proved`). Each obligation
+    commit followed a whole-tree build through the shared lock (exit 0,
+    every `.vo` present); wasm-backend was already merged. No runtime
+    tests or benchmarks (proof-only). No other agent's file was touched;
+    nothing they own broke.
+  - Pitfalls met: `WasmSub.seq` shadows `List.seq` (write `List.seq`);
+    `WasmCodec.le_bytes` shadows `WasmSub.le_bytes`; `wrap_small` resolves
+    to WasmPrims' (use `GirWasmAlloc.wrap_small`); `cl_Forall2_nth` yields
+    beta-redexes (`cbv beta in`); `injection` on a concrete `proved_lib`
+    compile equation computes `inst_base` (state the equation explicitly);
+    the final state carries `with_globals` (cbn it before `set`).
 - Carried LOAD obligations, FINAL compiler/call checkpoint
   (`codex-wasm-carried`, successor to round 9):
   - **Exact requested status:** load_copy_provenance OPEN;
@@ -2189,7 +2259,6 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     Rocq tree through the shared build lock, after merging wasm-backend.
     No existing GirWasmCarried*.v, compiler, runtime, frozen statement, or
     other agent's proof file changed. No runtime tests or benchmarks.
-=======
 - STEP obligations (`codex-wasm-carried2`), generated-plan checkpoint:
   - Obligation 1, `step_generated_plan`, is now a proved lemma. It derives
     `exists p, plan_static L q p` from the unchanged `step_pre L q` and
@@ -2259,7 +2328,6 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     lock; final native exit code 0. No runtime tests or benchmarks ran.
     Stopped at this obligation-1 commit boundary; items 2--7 remain open
     exactly as listed above, with no new hypotheses or strengthened pre.
->>>>>>> codex-wasm-carried2
 - Carried state, round 9 (`codex-wasm-carried`), load-origin checkpoint:
   - Merged `wasm-backend` at `4b6e4a2` before starting. The primitive update
     supplies `arr_list_run`, `arr_list_inst`/`arr_list_instF`, and
