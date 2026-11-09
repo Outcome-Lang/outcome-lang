@@ -34,6 +34,13 @@ let browser_keys =
   [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
     ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
 
+(* The compiler lowers checked input conditions to private empty-key views. *)
+let checked_input_error name =
+  match String.index_opt name '#' with
+  | Some i when String.length name > i + 8 && String.sub name i 8 = "#checked" ->
+      Some ("checked input condition failed: " ^ String.sub name 0 i)
+  | _ -> None
+
 let browser_input_keys (a : t) =
   let schema = { C.msgs = a.msgs_in; exts = []; contract = []; jsons = [] } in
   List.filter

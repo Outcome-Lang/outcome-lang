@@ -1,0 +1,3 @@
+(test
+ (name input_checks)
+ (libraries ollang olc oc_core zarith))

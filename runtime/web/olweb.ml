@@ -140,7 +140,7 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
           match ok with
           | None -> Some (Printf.sprintf "key %s: %s" name lost)
           | Some true -> None
-          | Some false -> Some (Printf.sprintf "key %s does not hold: two facts share a key" name))
+          | Some false -> Some (match Olart.checked_input_error name with Some e -> e | None -> Printf.sprintf "key %s does not hold: two facts share a key" name))
         a.Olart.keys
     in
     let answer_errs =

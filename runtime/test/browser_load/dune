@@ -4,5 +4,5 @@
 
 (rule
  (alias fixtures)
- (targets counter.olc counter.plan form.olc form.plan messages.olc messages.plan)
+ (targets counter.olc counter.plan form.olc form.plan messages.olc messages.plan checked.olc checked.plan checked_messages.olc checked_messages.plan)
  (action (run %{exe:emit_browser_fixtures.exe})))

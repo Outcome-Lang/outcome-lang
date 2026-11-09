@@ -5599,6 +5599,48 @@ let resolve_named (decls : decl list) : decl list =
   in
   List.map decl decls
 
+(* A checked input condition is a verified key monitor, not a premise of
+   the program's proofs. Every matching input makes [true]; a violating one
+   also makes [false]. The empty key rejects precisely those ticks, including
+   batches containing both valid and invalid rows. No artifact change or new
+   trusted runtime checker is needed. The host checks before committing state
+   or delivering any outputs, exactly as for an explicit checked key. *)
+let checked_inputs decls =
+  let inputs = List.filter_map (function
+    | DRel (RInput, n, cs, _) -> Some (n, List.map fst cs)
+    | DMsg (true, client, n, cs, _) -> Some (n, "rid" :: (if client then ["conn"] else []) @ List.map fst cs)
+    | _ -> None) decls in
+  let names = List.filter_map (function DRel (_, n, _, _) | DMsg (_, _, n, _, _) | DShared (n, _, _) -> Some n | _ -> None) decls in
+  let serial = ref 0 in
+  List.concat_map (function
+    | DChecked (DProp d, p) ->
+        if d.pnext then error p "checked input conditions describe this tick, not next state";
+        let cols = match List.assoc_opt d.prel inputs with
+          | Some cs -> cs
+          | None -> error p "checked conditions require an input relation; %s is not one" d.prel in
+        let vars = List.filter_map (fun a -> match a.e with
+          | EVar x -> Some x | EWild -> None
+          | _ -> error a.pos "name the input columns with variables (or _); conditions go after =>") d.pargs in
+        if List.length (List.sort_uniq compare vars) <> List.length vars then
+          error p "a checked input condition names a column twice; compare its values after =>";
+        let args = if List.length d.pargs = List.length cols then d.pargs
+          else if List.length d.pargs < List.length cols && List.length vars = List.length d.pargs
+                  && List.for_all (fun x -> List.mem x cols) vars then
+            List.map (fun col -> { e = (if List.mem col vars then EVar col else EWild); pos = p }) cols
+          else error p "%s has %d columns: name them all, or select columns by their declared names" d.prel (List.length cols) in
+        let rec fresh () =
+          incr serial;
+          let n = d.prel ^ "#checked" ^ string_of_int !serial in
+          if List.mem n names then fresh () else n in
+        let monitor = Lexer.intern (fresh ()) in
+        let atom = LExpr { e = ECall (d.prel, args); pos = p } in
+        let head value = { hname = monitor; hargs = [{ e = EBool value; pos = p }]; hagg = None; hpos = p } in
+        [ DRel (RView, monitor, [("ok", TyBool)], p);
+          DRule (false, head true, [atom]);
+          DRule (false, head false, [atom; LExpr { e = EUn ("!", d.prhs); pos = p }]);
+          DChecked (DKey (monitor, [], p), p) ]
+    | d -> [d]) decls
+
 let compile ?(file = "") ?(browser = false) (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
@@ -5608,7 +5650,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
-  let decls = answers_else (refinement_props decls) in
+  let decls = answers_else (checked_inputs (refinement_props decls)) in
   let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_INLINE" = None then inline_binds decls else decls in

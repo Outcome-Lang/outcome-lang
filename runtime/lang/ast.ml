@@ -182,7 +182,7 @@ type decl =
   | DAnswersElse of string * string * (string * string) list * head * pos
       (* [answers request(rid) by response(rid) || redirect(rid) else response(rid, 404, ...).]:
          the default answer; [Elab.answers_else] turns it into ordinary declarations *)
-  | DChecked of decl * pos (* [checked key ...] / [checked answers ...]: may stay a run-time check *)
+  | DChecked of decl * pos (* [checked key/answers ...] or an input condition: may stay a run-time check *)
   | DProp of prop_decl
   | DMsg of bool * bool * string * (string * sty) list * pos
       (* incoming?, peer is a client?, name, fields: [from client m(...)] is

@@ -628,6 +628,7 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["always", "always ${1:rel}(${2:x}) => ${0}.", "a property, proved for every run"],
   ["always next", "always next ${1:state}(${2:x}) => ${0}.", "a property across ticks, proved on the next rules"],
   ["checked key", "checked key ${1:rel}(${2:col}).", "a key checked on every tick if it cannot be proved"],
+  ["checked input", "checked ${1:input}(${2:col}) => ${0}.", "an input condition; a violating fact refuses the whole tick"],
   ["checked answers", "checked answers ${1:request}(${2:rid}) by ${3:response}(${4:rid}).", "answers checked on every tick if it cannot be proved"],
   ["page", "page {\n  <main>\n    ${0}\n  </main>\n}", "the page: elements, attributes and text are facts"],
   ["part", "part ${1:name}-${2:part}(${3:p}: ${4:int}) {\n  ${0}\n}", "a piece of a page, drawn by <name-part p={...}/> (in any file the program uses)"],

@@ -22,6 +22,24 @@ function load(name, mode) {
 }
 
 for (const mode of ['text', 'plan', 'text and plan']) {
+  test(`OL.load (${mode}) preserves checked inputs in artifacts and rolls back mixed batches`, () => {
+    const loaded = load('checked', mode);
+    for (const prog of [loaded, loaded.fresh()]) {
+      prog.tick({num: [[1], [99]]});
+      const before = prog.state('accepted');
+      assert.throws(() => prog.tick({num: [[2], [100]]}), /checked input condition failed: num/);
+      assert.deepEqual(prog.state('accepted'), before);
+      prog.tick({num: [[3]]});
+      assert.equal(prog.state('accepted').length, 3);
+    }
+    const incoming = load('checked_messages', mode);
+    incoming.receive('arrived 1');
+    assert.throws(() => incoming.receive('arrived 100'), /checked input condition failed: arrived/);
+    assert.deepEqual(incoming.state('accepted'), [[1]]);
+    incoming.receive('arrived 99');
+    assert.equal(incoming.state('accepted').length, 2);
+  });
+
   test(`OL.load (${mode}) rejects multiple clicks before mutation, including receive and fresh`, () => {
     const loaded = load('counter', mode);
     for (const prog of [loaded, loaded.fresh()]) {

@@ -1034,10 +1034,19 @@ class Checker {
     return mentions(e, (f) => this.rels.has(f));
   }
 
-  elabProp(d: Decl & { d: "prop" }): void {
+  elabProp(d: Decl & { d: "prop" }, checkedInput = false): void {
     const ri = this.relInfo(d.rel, d.pos);
     const r = d.rel.name;
-    if (ri.role === "input" && ri.decl.via?.kind !== "shared" && !ri.decl.port?.incoming && !ri.decl.stored)
+    if (checkedInput) {
+      if (ri.role !== "input" || ri.decl.via?.kind === "shared") this.fail(d.pos, d.rel, `checked conditions require an input relation; ${r} is not one`);
+      if (d.next) this.fail(d.pos, d.rel, "checked input conditions describe this tick, not next state");
+      const vars = d.args.flatMap(a => a.k === "var" ? [a.name] : []);
+      if (new Set(vars).size !== vars.length) this.fail(d.pos, d.rel, "a checked input condition names a column twice; compare its values after =>");
+      if (d.args.length < ri.cols.length && d.args.every(a => a.k === "var" && ri.cols.some(c => c.name.name === a.name)))
+        d = {...d, args: ri.cols.map(c => d.args.find(a => a.k === "var" && a.name === c.name.name) ?? {k: "wild", pos: d.pos, start: d.start, end: d.start})};
+      if (this.mentionsRel(d.rhs)) this.fail(d.pos, d.rhs, "a checked input condition only constrains its own columns");
+    }
+    if (!checkedInput && ri.role === "input" && ri.decl.via?.kind !== "shared" && !ri.decl.port?.incoming && !ri.decl.stored)
       this.fail(d.pos, d.rel,
         `${r} is an input: the platform produces it, and what is known about it is what the platform proves (ol check lists it); a program cannot add assumptions`);
     if (d.args.length !== ri.cols.length)
@@ -1791,8 +1800,9 @@ class Checker {
         ri.cols.forEach((c, i) => this.constant(d.args[i], c.ty));
       });
     }
+    const checkedProps = new Set(decls.flatMap(d => d.d === "checked" && d.inner.d === "prop" ? [d.inner] : []));
     for (const d of decls)
-      if (d.d === "checked" && d.inner.d !== "key" && d.inner.d !== "answers")
+      if (d.d === "checked" && d.inner.d !== "key" && d.inner.d !== "answers" && d.inner.d !== "prop")
         this.attempt(() => this.fail(d.pos, d.kw, "only key and answers can be checked at run time"));
     decls = decls.map(unchecked);
     for (const d of decls) {
@@ -1806,7 +1816,7 @@ class Checker {
       });
     }
     for (const d of decls) {
-      if (d.d === "prop") this.attempt(() => this.elabProp(d));
+      if (d.d === "prop") this.attempt(() => this.elabProp(d, checkedProps.has(d)));
     }
     // Talking to clients or to a server, and what is shared.
     const peers = decls.flatMap((d) => (d.d === "rel" && d.via?.kind === "msg" ? [{ d, pc: d.via.peerClient }] : []));

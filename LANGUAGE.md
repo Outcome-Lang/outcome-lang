@@ -425,6 +425,7 @@ Each line is the declaration it stands for, with the relation's name filled in:
 |---|---|
 | `key a, b.` / `key ().` | `key R(a, b).` / `key R().` |
 | `checked key a.` | `checked key R(a).` |
+| `checked COND.` (input blocks) | `checked R(c1, ..., cn) => COND.` |
 | `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
 | `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
 | `limit N.` | `limit R N.` |
@@ -1100,6 +1101,33 @@ answers. To keep an unproved one as a run-time check instead, say so:
 ```
 checked key note(id).
 ```
+
+An input can check a condition on each received fact:
+
+```
+input num(rid: int, n: int)
+checked num(n) => n > 0 && n < 100.
+```
+
+Or put the checks in its declaration:
+
+```
+input num(rid: int, n: int) {
+  checked n > 0 && n < 100.
+}
+```
+
+The flat form can name all columns (`checked num(_, n) => ...`) or select fewer
+columns by their declared names (`num(n)`). A block uses its declared column names.
+Several `checked` lines all apply; `checked key rid.` can also enforce at most one
+distinct fact per tick. `checked always COND.` is an alias in an input block.
+
+One invalid fact rejects the entire tick, including a batch with valid facts: no
+state changes or outputs are committed. Conditions are boolean expressions over
+that input's columns. They do not become assumptions for static proofs; use a
+guarded view when subsequent rules need a statically proved range. Plain `always`
+on arbitrary inputs remains an error. Internally, each condition is lowered to a
+private view and the existing verified key monitor; no new trusted checker is used.
 
 A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
 it on every tick, and if it fails the tick is rolled back and the client gets a 500

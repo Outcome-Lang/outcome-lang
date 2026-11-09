@@ -871,7 +871,8 @@ let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~
         else
           let cols = match List.assoc_opt name p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
           let col k = match List.nth_opt cols k with Some (c, _) -> c | None -> string_of_int k in
-          Some (Printf.sprintf "key %s(%s) does not hold: two facts share a key" name
+          Some (match Olart.checked_input_error name with Some e -> e | None ->
+            Printf.sprintf "key %s(%s) does not hold: two facts share a key" name
                   (String.concat ", " (List.map col ks))))
       p.Elab.keys
   in
