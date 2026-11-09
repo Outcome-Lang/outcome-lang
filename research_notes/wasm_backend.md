@@ -2064,7 +2064,6 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
-<<<<<<< HEAD
 - Carried LOAD obligations, FINAL compiler/call checkpoint
   (`codex-wasm-carried`, successor to round 9):
   - **Exact requested status:** load_copy_provenance OPEN;
@@ -2189,7 +2188,6 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     Rocq tree through the shared build lock, after merging wasm-backend.
     No existing GirWasmCarried*.v, compiler, runtime, frozen statement, or
     other agent's proof file changed. No runtime tests or benchmarks.
-=======
 - STEP obligations (`codex-wasm-carried2`), generated-plan checkpoint:
   - Obligation 1, `step_generated_plan`, is now a proved lemma. It derives
     `exists p, plan_static L q p` from the unchanged `step_pre L q` and
@@ -2259,7 +2257,6 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     lock; final native exit code 0. No runtime tests or benchmarks ran.
     Stopped at this obligation-1 commit boundary; items 2--7 remain open
     exactly as listed above, with no new hypotheses or strengthened pre.
->>>>>>> codex-wasm-carried2
 - Carried state, round 9 (`codex-wasm-carried`), load-origin checkpoint:
   - Merged `wasm-backend` at `4b6e4a2` before starting. The primitive update
     supplies `arr_list_run`, `arr_list_inst`/`arr_list_instF`, and
