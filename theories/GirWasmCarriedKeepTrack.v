@@ -108,17 +108,18 @@ Local Notation HB := (heap_base (List.length sts)).
 Local Notation tabF := (tabF sts hp g1 b m0).
 Local Notation wk := (wk sts b m0).
 
-(** The table the keep works on, with free gap from [lo]: its footprints
-    and its self-payload separation. *)
-Definition ownF (lo : N) (m : N -> byte) (j : nat) (tys : list ty) (l : list gv) : Prop :=
-  tabF lo g1 m j tys l /\ ins_payloads_out m j tys (List.length l).
+(** The table the keep works on, started at cursor [st], with free gap
+    from [lo]: its footprints (none in [g1, st), where the tables before
+    it were placed, nor in [lo, b)) and its self-payload separation. *)
+Definition ownF (st lo : N) (m : N -> byte) (j : nat) (tys : list ty) (l : list gv) : Prop :=
+  tabF lo st m j tys l /\ ins_payloads_out m j tys (List.length l).
 
 (** A table the keep is not working on: some free-gap bound at most [lo_max]. *)
 Definition trk (lo_max : N) (m : N -> byte) (j : nat) (tys : list ty) (l : list gv) : Prop :=
-  exists lo, g1 <= lo <= lo_max /\ ownF lo m j tys l.
+  exists st lo, g1 <= lo <= lo_max /\ ownF st lo m j tys l.
 
 Lemma trk_mono : forall lo lo' m j tys l, lo <= lo' -> trk lo m j tys l -> trk lo' m j tys l.
-Proof. intros lo lo' m j tys l Le [x [Hx O]]. exists x. split; [lia | exact O]. Qed.
+Proof. intros lo lo' m j tys l Le [y [x [Hx O]]]. exists y, x. split; [lia | exact O]. Qed.
 
 Lemma trk_step : forall X1 X2 j lo' m m' k tk rk,
   forallb flat_col tk = true -> k <> j -> wk j lo' X1 -> wk j lo' X2 ->
@@ -126,13 +127,26 @@ Lemma trk_step : forall X1 X2 j lo' m m' k tk rk,
   (forall x, tab_hdr k <= x < tab_hdr k + 12 -> m' x = m x) ->
   trk lo' m k tk rk -> trk lo' m' k tk rk.
 Proof.
-  intros X1 X2 j lo' m m' k tk rk Flat Ne W1 W2 Ag Hd [lo [Lo [T P]]].
+  intros X1 X2 j lo' m m' k tk rk Flat Ne W1 W2 Ag Hd [st [lo [Lo [T P]]]].
   pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W1 T) as C1.
   pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W2 T) as C2.
-  exists lo. split; [exact Lo |]. split.
+  exists st, lo. split; [exact Lo |]. split.
   - exact (tabF_step sts hp g1 b m0 _ _ _ _ _ _ _ _ _ _ _ Flat Ne (proj2 Lo) W1 W2 Ag Hd T).
   - apply (payloads_transfer m m' k tk (List.length rk) Hd); [| exact P].
     intros i o Hi Ho. exact (ctabF_fields_same _ _ _ _ _ _ _ _ _ _ _ _ C1 C2 Ag Hi Ho).
+Qed.
+
+(** Any footprint fact of a tracked table survives a keep write it avoids. *)
+Lemma trk_ctabF : forall X1 X2 j lo' m m' k tk rk a c,
+  forallb flat_col tk = true -> k <> j -> wk j lo' X1 -> wk j lo' X2 ->
+  agree_union (fst X1) (snd X1) (fst X2) (snd X2) hp m m' ->
+  (forall x, tab_hdr k <= x < tab_hdr k + 12 -> m' x = m x) ->
+  trk lo' m k tk rk -> ctabF a c m hp k tk rk -> ctabF a c m' hp k tk rk.
+Proof.
+  intros X1 X2 j lo' m m' k tk rk a c Flat Ne W1 W2 Ag Hd [st [lo [Lo [T _]]]] H.
+  pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W1 T) as C1.
+  pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W2 T) as C2.
+  exact (ctabF_union3 _ _ _ _ _ _ _ _ _ _ _ _ (tab_ty_yfree tk Flat) Ag Hd C1 C2 H).
 Qed.
 
 Lemma ctabF_hdr_facts : forall a b' m lim j tys l, ctabF a b' m lim j tys l ->
@@ -150,19 +164,19 @@ Qed.
 
 (** The keep's pointer patch of row [i], field [o] of the table it works
     on, copying the payload to the free gap at [d]. *)
-Lemma own_patch : forall m j tj rj i o d,
+Lemma own_patch : forall m j tj rj i o st d,
   forallb flat_col tj = true -> (j < List.length sts)%nat ->
   hp < 2 ^ 32 -> HB <= g1 -> g1 <= d -> b <= hp ->
   (forall k tk, nth_error sts k = Some tk -> cend m0 k tk <= g1 \/ b <= cbuf m0 k) ->
   outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j) ->
   (cend m j tj <= d \/ b <= cbuf m j) ->
-  ownF d m j tj rj ->
+  st <= d -> ownF st d m j tj rj ->
   (i < List.length rj)%nat -> In o (str_offs tj) ->
   d + Z.to_N (ld m (fld m j tj i o + 4) 4) <= b ->
   let F := fld m j tj i o in
   let n := Z.to_N (ld m (F + 4) 4) in
   let m' := str_patch m F d (ldN m F) n in
-  ownF (d + n) m' j tj rj /\
+  ownF st (d + n) m' j tj rj /\
   (forall x, tab_hdr j <= x < tab_hdr j + 16 -> m' x = m x) /\
   ldN m' F = d /\ ld m' (F + 4) 4 = ld m (F + 4) 4 /\
   (forall i' o', (i' < List.length rj)%nat -> In o' (str_offs tj) -> (i' <> i \/ o' <> o) ->
@@ -170,7 +184,7 @@ Lemma own_patch : forall m j tj rj i o d,
      ld m' (fld m j tj i' o' + 4) 4 = ld m (fld m j tj i' o' + 4) 4) /\
   agree_union (cbuf m j) (cend m j tj) d b hp m m'.
 Proof.
-  intros m j tj rj i o d Flat J U32 Hg1 Gd Bh Pos CapH CapG [[Hh [Hg [Hu Hc]]] P] Hi Ho Fit F n m'.
+  intros m j tj rj i o st d Flat J U32 Hg1 Gd Bh Pos CapH CapG Sd [[Hh [Hg [Hu Hc]]] P] Hi Ho Fit F n m'.
   fold F n in Fit.
   destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt [Cap [Ce [Hb [Cb C32]]]]].
   destruct (ctabF_fld_bound _ _ _ _ _ _ _ _ _ Hh Hi Ho) as [FL FC].
@@ -252,16 +266,16 @@ Proof.
 Qed.
 
 (** [keep_tabs]' low-water reset of an array's header. *)
-Lemma own_reset : forall lo m j tj rj,
+Lemma own_reset : forall st lo m j tj rj,
   forallb flat_col tj = true -> (j < List.length sts)%nat ->
-  ownF lo m j tj rj ->
+  ownF st lo m j tj rj ->
   let m' := write_bytes m (tab_hdr j + 12) (le_bytes 4 0%Z) in
-  ownF lo m' j tj rj /\ cbuf m' j = cbuf m j /\ cend m' j tj = cend m j tj /\
+  ownF st lo m' j tj rj /\ cbuf m' j = cbuf m j /\ cend m' j tj = cend m j tj /\
   ld m' (tab_hdr j + 4) 4 = ld m (tab_hdr j + 4) 4 /\ ld m' (tab_hdr j + 12) 4 = 0%Z /\
   (forall k, k <> j -> forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) /\
   agree_union tab_base HB tab_base HB hp m m'.
 Proof.
-  intros lo m j tj rj Flat J [[Hh [Hg [Hu Hc]]] P] m'.
+  intros st lo m j tj rj Flat J [[Hh [Hg [Hu Hc]]] P] m'.
   assert (Jh : tab_hdr j + 16 <= HB) by (unfold heap_base, tab_hdr, tab_base in *; lia).
   assert (Hd : forall x, tab_hdr j <= x < tab_hdr j + 12 -> m' x = m x).
   { intros x Hx. unfold m'. apply write4_out. lia. }
@@ -292,16 +306,16 @@ Qed.
 
 (** [move_tab]'s successful branch on the table it works on: its rows
     copied to the free gap at [d], its capacity reserved after them. *)
-Lemma own_move : forall m j tj rj d,
+Lemma own_move : forall m j tj rj st d,
   forallb flat_col tj = true -> (j < List.length sts)%nat ->
   hp < 2 ^ 32 -> HB <= g1 -> g1 <= d -> b <= hp ->
   (forall k tk, nth_error sts k = Some tk -> cend m0 k tk <= g1 \/ b <= cbuf m0 k) ->
   outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j) ->
   (cend m j tj <= g1 \/ b <= cbuf m j) -> g1 <= cbuf m j ->
-  ownF d m j tj rj ->
+  st <= d -> ownF st d m j tj rj ->
   d + (cend m j tj - cbuf m j) <= b ->
   let m' := moved_bytes m j d (cbuf m j) (msize (tab_ty tj) * N.of_nat (List.length rj)) in
-  ownF (d + (cend m j tj - cbuf m j)) m' j tj rj /\
+  ownF st (d + (cend m j tj - cbuf m j)) m' j tj rj /\
   cbuf m' j = d /\ cend m' j tj = d + (cend m j tj - cbuf m j) /\
   ld m' (tab_hdr j + 4) 4 = ld m (tab_hdr j + 4) 4 /\ ld m' (tab_hdr j + 12) 4 = 0%Z /\
   (forall k, k <> j -> (k < List.length sts)%nat -> forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) /\
@@ -310,7 +324,7 @@ Lemma own_move : forall m j tj rj d,
      ld m' (fld m' j tj i o) 4 = ld m (fld m j tj i o) 4 /\
      ld m' (fld m' j tj i o + 4) 4 = ld m (fld m j tj i o + 4) 4).
 Proof.
-  intros m j tj rj d Flat J U32 Hg1 Gd Bh Pos CapH CapG Src [[Hh [Hg [Hu Hc]]] P] Fit m'.
+  intros m j tj rj st d Flat J U32 Hg1 Gd Bh Pos CapH CapG Src Sd [[Hh [Hg [Hu Hc]]] P] Fit m'.
   destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt [Cap [Ce [Hb [Cb C32]]]]].
   set (sz := msize (tab_ty tj)) in *.
   set (src := cbuf m j) in *.
