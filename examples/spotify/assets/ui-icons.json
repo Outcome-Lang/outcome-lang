@@ -36,5 +36,6 @@
   "transfer": "<path d='M3 7h16m-4-4 4 4-4 4M21 17H5m4-4-4 4 4 4'/>",
   "music": "<path d='M9 18V5l11-2v13M9 8l11-2'/><ellipse cx='6' cy='18' rx='3' ry='2'/><ellipse cx='17' cy='16' rx='3' ry='2'/>",
   "key": "<circle cx='8' cy='8' r='5'/><path d='m12 12 9 9m-5-5 3-3m-1 5 3-3'/>",
-  "info": "<circle cx='12' cy='12' r='9'/><path d='M12 11v6m0-10v.01'/>"
+  "info": "<circle cx='12' cy='12' r='9'/><path d='M12 11v6m0-10v.01'/>",
+  "sparkles": "<path d='m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6ZM20 2v4m-2-2h4M4 18v4m-2-2h4'/>"
 }

@@ -29,6 +29,12 @@
     }
     return out;
   }
+  function contextRow(state) {
+    const uri = str(state.context?.uri, 500);
+    const liked = /^spotify:user:[^:]+:collection$/.test(uri) || uri === "spotify:collection:tracks";
+    return [uri, liked ? "Liked songs" : str(state.context?.decorations?.identity?.name),
+      state.options?.modes?.context_enhancement === "RECOMMENDATION"];
+  }
   function controlFrames(action, arg, state) {
     const cmd = (command, fields = {}) => ({type: "command", command, ...fields});
     switch (action) {
@@ -51,7 +57,7 @@
     }
   }
   // A small CommonJS export lets protocol tests run without a DOM or account.
-  if (typeof module !== "undefined" && module.exports) module.exports = {entity, apiFacts, controlFrames, validUri};
+  if (typeof module !== "undefined" && module.exports) module.exports = {entity, apiFacts, controlFrames, validUri, contextRow};
   if (!root.customElements) return;
   const emit = facts => queueMicrotask(() => root.olhost?.act(Object.fromEntries(
     Object.entries(facts).map(([name, rows]) => [name === "click" ? name : "wire_" + name, rows]))));
@@ -146,6 +152,12 @@
     }
     publish() {
       const s = this.state, i = entity(s.item);
+      // Mode/context changes can arrive without a track or position change.
+      const context = contextRow(s), contextFingerprint = JSON.stringify(context);
+      if (this.contextSent !== contextFingerprint) {
+        this.contextSent = contextFingerprint;
+        emit({playback_context: [context]});
+      }
       const row = [i.name, i.artist, i.uri, i.cover, s.status === "playing", s.is_active === true,
         this.position(), i.duration, integer(s.volume, 0, 100), s.options?.shuffle === true, str(s.options?.repeat || "off", 20)];
       const fingerprint = JSON.stringify(row);

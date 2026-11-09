@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {entity, apiFacts, controlFrames, validUri} = require('./transport.js');
+const {entity, apiFacts, controlFrames, validUri, contextRow} = require('./transport.js');
 const track = 'spotify:track:' + 'a'.repeat(22);
 test('local playback uses Soloist protocol, including activation', () => {
   assert.deepEqual(controlFrames('play', track, {}), [
@@ -40,4 +40,12 @@ test('result decoder caps rows and sanitizes remote links/images', () => {
 });
 test('failed responses never populate library state', () => {
   assert.deepEqual(Object.keys(apiFacts(1,{ok:false,kind:'page',items:[{}]})),['api_done']);
+});
+test('Smart Shuffle reflects Spotify mode, separately from ordinary shuffle', () => {
+  assert.deepEqual(contextRow({context:{uri:'spotify:user:listener:collection'}, options:{shuffle:true,modes:{context_enhancement:'NONE'}}}),
+    ['spotify:user:listener:collection','Liked songs',false]);
+  assert.equal(contextRow({options:{shuffle:true,modes:{context_enhancement:'RECOMMENDATION'}}})[2],true);
+  assert.deepEqual(contextRow({}),['','',false]);
+  assert.equal(contextRow({context:{uri:'spotify:playlist:'+'b'.repeat(22),decorations:{identity:{name:'Evening'}}}})[1],'Evening');
+  assert.throws(()=>controlFrames('smart_shuffle','true',{}), /Unsupported/);
 });

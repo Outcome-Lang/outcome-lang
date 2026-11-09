@@ -49,6 +49,12 @@ player_connection_batch(collect((rid: rid, ready: ready, message: message))) :- 
 view player_connection(rid: int, ready: bool, message: str) { key (). }
 player_connection(x.rid, x.ready, x.message) :- player_connection_batch(rows), x = fold rows from (rid: 0, ready: false, message: "") with (v, acc) => v.
 
+input wire_playback_context(rid: int, uri: str, title: str, smart: bool)
+view playback_context_batch(rows: list<(rid: int, uri: str, title: str, smart: bool)>) { key (). }
+playback_context_batch(collect((rid: rid, uri: uri, title: title, smart: smart))) :- wire_playback_context(rid, uri, title, smart), tick(rid).
+view playback_context_event(rid: int, uri: str, title: str, smart: bool) { key (). }
+playback_context_event(x.rid, x.uri, x.title, x.smart) :- playback_context_batch(rows), x = fold rows from (rid: 0, uri: "", title: "", smart: false) with (v, acc) => v.
+
 input wire_queue_reset(rid: int)
 view queue_reset_batch(rows: list<(rid: int)>) { key (). }
 queue_reset_batch(collect((rid: rid))) :- wire_queue_reset(rid), tick(rid).

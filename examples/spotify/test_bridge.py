@@ -43,6 +43,51 @@ class AdapterTests(unittest.TestCase):
                 with patch.dict(os.environ, SPOLTIFY_DATA=str(root / "custom-new")):
                     self.assertEqual(b.data_dir(), root / "custom-new")
 
+    def test_liked_playback_keeps_full_collection_and_clicked_track(self):
+        def reply(path, *args):
+            if path == '/me': return {'id': 'listener'}
+            if path == '/me/player/devices': return {'devices': [
+                {'name': 'Spotify desktop', 'id': 'other', 'is_active': True},
+                {'name': 'Spoltify', 'id': 'local'}]}
+            return {}
+        with patch.object(b, 'api', side_effect=reply) as api:
+            b.dispatch('play_context', '', json.dumps({'kind':'tracks','track':TRACK,'shuffle':'keep'}))
+        self.assertEqual(api.call_args.args, ('/me/player/play?device_id=local', 'PUT',
+            {'context_uri':'spotify:user:listener:collection', 'offset':{'uri':TRACK}}))
+        self.assertFalse(any('/me/tracks' in c.args[0] or '/shuffle' in c.args[0] for c in api.call_args_list))
+
+    def test_playlist_shuffle_targets_only_spoltify(self):
+        def reply(path, *args):
+            return {'devices':[{'name':'Spoltify','id':'local','is_active':True}]} if path == '/me/player/devices' else {}
+        with patch.object(b, 'api', side_effect=reply) as api:
+            b.dispatch('play_context', PLAYLIST, json.dumps({'kind':'playlist','shuffle':'on'}))
+        self.assertEqual([c.args for c in api.call_args_list[1:]], [
+            ('/me/player/shuffle?device_id=local&state=true', 'PUT'),
+            ('/me/player/play?device_id=local', 'PUT', {'context_uri':PLAYLIST})])
+
+    def test_album_track_offset_preserves_album_context(self):
+        album = 'spotify:album:' + 'c'*22
+        with patch.object(b, 'api', return_value={'devices':[{'name':'Spoltify','id':'local'}]}) as api:
+            b.play_context(album, {'kind':'album','track':TRACK})
+        self.assertEqual(api.call_args.args[2], {'context_uri':album,'offset':{'uri':TRACK}})
+
+    def test_context_playback_refuses_missing_ambiguous_or_restricted_device(self):
+        for devices in [[], [{'name':'Spotify','id':'other'}],
+                        [{'name':'Spoltify','id':'x','is_restricted':True}],
+                        [{'name':'Spoltify','id':'x'},{'name':'Spoltify','id':'y'}],
+                        [{'name':'Spoltify','id':'x','is_active':True},{'name':'Spoltify','id':'y'}]]:
+            with self.subTest(devices=devices), patch.object(b, 'api', return_value={'devices':devices}) as api:
+                with self.assertRaises(b.BridgeError): b.play_context(PLAYLIST, {'kind':'playlist'})
+                self.assertTrue(all(len(c.args)==1 for c in api.call_args_list))
+
+    def test_context_playback_validates_uri_before_playing(self):
+        with patch.object(b, 'api') as api:
+            for context,spec in [('https://bad.invalid',{'kind':'playlist'}),
+                                 (PLAYLIST,{'kind':'playlist','track':'spotify:album:'+'a'*22}),
+                                 (PLAYLIST,{'kind':'playlist','shuffle':'smart'})]:
+                with self.assertRaises(b.BridgeError): b.play_context(context,spec)
+            api.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Windows credential storage")
     def test_dpapi_keeps_credentials_out_of_plaintext(self):
         secret = {"refresh_token": "test-refresh-never-in-plaintext", "soloist_key": "test-player-key"}
