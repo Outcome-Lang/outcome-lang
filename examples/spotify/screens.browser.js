@@ -63,6 +63,16 @@
       }
     }
   });
+  test('Liked songs offers collection controls and Smart Shuffle explains its actual availability', () => {
+    show('library');
+    const actions = document.querySelector('.collection-actions');
+    assert(actions.textContent.includes('Play Liked songs') && actions.textContent.includes('Shuffle'), 'Liked songs collection controls absent');
+    show('smart-shuffle');
+    assert(!document.querySelector('.smart-help').hidden, 'Smart Shuffle help did not open');
+    assert(document.querySelector('.smart-help h2').textContent === 'Smart Shuffle is on', 'Reported recommendation mode absent');
+    assert(document.querySelector('[data-icon="sparkles"]').getAttribute('aria-expanded') === 'true', 'Help expanded state missing');
+    assert(document.querySelector('.smart-help').textContent.includes("Spotify's app"), 'Enabling instructions missing');
+  });
   const timings = [];
   show('cached-library');
   for (let i = 0; i < 100; i++) {

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-names = ['cached-library', 'light-library', 'cached-settings', 'cached-queue', 'playlist-picker', 'playing-picker']
+names = ['library', 'smart-shuffle', 'cached-library', 'light-library', 'cached-settings', 'cached-queue', 'playlist-picker', 'playing-picker']
 fixtures = {name: json.loads((root / 'preview/spoltify-snapshots' / (name + '.json')).read_text(encoding='utf8')) for name in names}
 stub = '''window.screenFixtures=FIXTURES;
 window.olhost={inputs:()=>[],tick(){}};

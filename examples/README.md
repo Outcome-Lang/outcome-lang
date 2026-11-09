@@ -78,7 +78,7 @@ inventory check. The desktop check uses a temporary configuration: it starts no
 adapter, opens no window, needs no credentials, and leaves local configuration alone.
 
 `--strict` requires declared output/state outcomes to be proved. It differs from
-`--sandbox`: Spoltify currently has ten existing cost-bound warnings in its
+`--sandbox`: Spoltify currently has eleven existing cost-bound warnings in its
 packet-selection folds, and textproc has three existing cost-bound warnings.
 The voxel client's parsing folds also report cost-bound warnings. The checker
 prints warnings from clients as well as servers. A `checked` input contract is

@@ -31,6 +31,11 @@ state player(title: str, artist: str, uri: str, cover: str, playing: bool, activ
   always position >= 0 && duration >= 0 && volume >= 0 && volume <= 100.
 }
 state connection(ready: bool, message: str) { key (). keep. init (false, "Local player disconnected"). }
+state playback_context(uri: str, title: str, smart: bool) { key (). keep. init ("", "", false). }
+state smart_help(opened: bool) { key (). keep. init (false). }
+update smart_help(!opened) :- click(_, "smartshuffle", _), smart_help(opened), not pick_song(_, _, _).
+update smart_help(false) :- click(_, "smartclose", _).
+update smart_help(false) :- pick_song(_, _, _).
 state queued(pos: int, uri: str, title: str, artist: str, ms: int) { key pos. keep. prefer update. always pos >= 0 && pos < 50. }
 state command(id: int, action: str, arg: str) { key (). keep. init (0, "", ""). }
 
@@ -59,6 +64,8 @@ fn yes(b: bool) = if b then "true" else "false".
 fn clock_text(ms: int) = show(ms / 60000) ++ ":" ++ (if (ms / 1000) % 60 < 10 then "0" else "") ++ show((ms / 1000) % 60).
 fn playable(k: str) = k == "track" || k == "episode" || k == "album" || k == "playlist".
 fn browsable(k: str) = k == "album" || k == "playlist" || k == "artist" || k == "show".
+fn collection(k: str) = k == "tracks" || k == "album" || k == "playlist".
+fn context_spec(k: str, u: str, s: str) = '{"kind":' ++ q(k) ++ ',"track":' ++ q(u) ++ ',"shuffle":' ++ q(s) ++ '}'.
 fn navclass(s: str, current: str) = if s == current then "nav active" else "nav".
 fn work_timeout(a: str) = if a == "login" then 270000 else if a == "soloist" then 180000 else 60000.
 fn edits_library(a: str) = a == "save" || a == "unsave" || a == "create_playlist" || a == "rename_playlist" || a == "add_playlist" || a == "remove_playlist".
@@ -129,7 +136,8 @@ update picker("", "", false, 0) :- clear_cache().
 update picker(u, t, true, 0) :- pick_song(_, u, t), not clear_cache().
 update picker(u, t, true, o) :- choose_page(_, o), picker(u, t, true, _), not pick_song(_, _, _), not clear_cache().
 update picker(u, t, false, o) :-
-  click(_, "pickerclose", _), picker(u, t, _, o), not pick_song(_, _, _), not choose_page(_, _),
+  (click(_, "pickerclose", _) || click(_, "smartshuffle", _)), picker(u, t, _, o),
+  not pick_song(_, _, _), not choose_page(_, _),
   not clear_cache().
 update choices_fetched(0, 0, false) :- clear_cache().
 update choices_fetched(t, o, m) :-
@@ -161,6 +169,15 @@ navigate(r, k, a, (if o >= s then o - s else 0), t) :-
 
 view work(rid: int, action: str, arg: str, extra: str) { key (). }
 work(r, "status", "", "") :- boot(r), tick(r).
+work(r, "play_context", c, context_spec(k, u, "keep")) :-
+  click(r, "playrow", p), item(pos: p, uri: u, kind: "track", ..), location(k, c, _, _),
+  collection(k), not job(_, _), tick(r), not boot(_), not navigate(_, _, _, _, _).
+work(r, "play_context", c, context_spec(k, "", "keep")) :-
+  click(r, "playcontext", _), location(k, c, _, _), collection(k), not job(_, _), tick(r),
+  not boot(_), not navigate(_, _, _, _, _).
+work(r, "play_context", c, context_spec(k, "", "on")) :-
+  click(r, "shufflecontext", _), location(k, c, _, _), collection(k), not job(_, _), tick(r),
+  not boot(_), not navigate(_, _, _, _, _).
 work(r, "status", "", "") :-
   click(r, "playerstatus", _), not job(_, _), not boot(_), not navigate(_, _, _, _, _), tick(r).
 work(r, "browse", a, page_spec(k, o)) :- navigate(r, k, a, o, _), tick(r), not boot(_), not cache_match(_).
@@ -265,6 +282,9 @@ delete selected(_) :- boot(_).
 upsert selected(p) :- click(_, "select", p), item(pos: p, ..).
 update destination(u, t) :- click(_, "destination", p), item(pos: p, uri: u, title: t, kind: "playlist", ..).
 update connection(b, m) :- player_connection(_, b, m).
+update playback_context(u, t, s) :-
+  playback_context_event(_, u, t, s), not boot(_), not player_connection(_, false, _).
+update playback_context("", "", false) :- boot(_) || player_connection(_, false, _).
 update player(t, a, u, c, p, ac, ms, d, v, s, rep) :-
   playback(_, t, a, u, c, p, ac, ms, d, v, s, rep), ms >= 0, d >= 0, v >= 0, v <= 100.
 delete queued(p, _, _, _, _) :- queued(p, _, _, _, _), queue_reset(_).
@@ -272,9 +292,10 @@ delete queued(p, _, _, _, _) :- queued(p, _, _, _, _), boot(_).
 upsert queued(p, u, t, a, ms) :- queue_item(_, p, u, t, a, ms), p >= 0, p < 50.
 
 view control(rid: int, action: str, arg: str) { key (). }
-control(r, "play", u) :- click(r, "playrow", p), item(pos: p, uri: u, kind: k, ..), playable(k), tick(r).
+control(r, "play", u) :-
+  click(r, "playrow", p), item(pos: p, uri: u, kind: k, ..), playable(k), location(context, _, _, _),
+  (k != "track" || !collection(context)), tick(r).
 control(r, "play", u) :- click(r, "playqueue", p), queued(p, u, _, _, _), tick(r).
-control(r, "play", u) :- click(r, "playcontext", _), location(k, u, _, _), playable(k), tick(r).
 control(r, "toggle", "") :- click(r, "toggle", _), tick(r).
 control(r, "skip_next", "") :- click(r, "next", _), tick(r).
 control(r, "skip_prev", "") :- click(r, "previous", _), tick(r).
@@ -349,12 +370,12 @@ page {
    {with screen(current)}
     <section class="library" hidden={yes(current != "library")}>
      {with location(k, a, o, t)}<div class="section-head"><div><p class="small">Your collection</p><h1>{t}</h1></div><button #refresh data-icon="refresh" disabled={yes(b)}>Refresh</button></div>
-     {if k == "playlist" || k == "album"}<button #playcontext data-icon="play" class="primary">Play this {k}</button>{/if}
+     {if collection(k)}<div class="collection-actions"><button #playcontext data-icon="play" class="primary" disabled={yes(b)}>{if k == "tracks" then "Play Liked songs" else "Play this " ++ k}</button><button #shufflecontext data-icon="shuffle" disabled={yes(b)}>Shuffle</button><span class="small">Plays the whole collection</span></div>{/if}
      {if k == "playlists"}<form #create class="inline"><input name="title" placeholder="New private playlist" aria-label="New playlist name" maxlength="100" required="true"><button data-icon="plus" disabled={yes(b)}>Create playlist</button></form>{/if}
      {if k == "playlist"}<form #rename class="inline"><input name="title" placeholder="New playlist name" aria-label="Rename playlist" maxlength="100" required="true"><button data-icon="edit" disabled={yes(b)}>Rename</button></form>{/if}
      <div class="table-wrap"><table><thead><tr><th class="number">#</th><th>Title</th><th class="album-col">Album / type</th><th>Time</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       {for item(p, u, title, artist, album, ms, cover, kind, link)}
-       <tr #row[p]><td class="number">{show(o + p + 1)}</td><td><div class="song-cell">{if cover != ""}<img src={cover} alt="" loading="lazy" decoding="async" width="40" height="40">{/if}<button #select[p] class="song-title"><strong>{title}</strong><span>{artist}</span></button></div></td><td class="album-col">{if album != "" then album else kind}</td><td class="time">{if ms > 0 then clock_text(ms) else ""}</td><td><div class="row-actions">{if playable(kind)}<button #playrow[p] data-icon="play" class="icon-button" aria-label={"Play " ++ title} title="Play"></button>{/if}{if browsable(kind)}<button #open[p] data-icon="right" disabled={yes(b)}>Open</button>{/if}{if kind == "track"}<button #enqueue[p] data-icon="queue-add" class="icon-button" title="Add to queue" aria-label={"Queue " ++ title}></button>{if k == "tracks"}<button #unlikerow[p] data-icon="heart-filled" class="icon-button" disabled={yes(b)} title="Remove from Liked songs" aria-label={"Unlike " ++ title}></button>{/if}{if k != "tracks"}<button #likerow[p] data-icon="heart" class="icon-button" disabled={yes(b)} title="Save to Liked songs" aria-label={"Like " ++ title}></button>{/if}<button #addrow[p] data-icon="playlist-add" class="icon-button" disabled={yes(b)} title="Add to playlist" aria-label={"Add " ++ title ++ " to a playlist"}></button>{/if}{if kind == "playlist"}<button #destination[p] data-icon="check" title="Use as add-to playlist">Choose</button>{/if}<button #spotify[p] data-icon="external" class="icon-button" title="Open on Spotify" aria-label={"Open " ++ title ++ " on Spotify"}></button></div></td></tr>
+       <tr #row[p]><td class="number">{show(o + p + 1)}</td><td><div class="song-cell">{if cover != ""}<img src={cover} alt="" loading="lazy" decoding="async" width="40" height="40">{/if}<button #select[p] class="song-title"><strong>{title}</strong><span>{artist}</span></button></div></td><td class="album-col">{if album != "" then album else kind}</td><td class="time">{if ms > 0 then clock_text(ms) else ""}</td><td><div class="row-actions">{if playable(kind)}<button #playrow[p] disabled={yes(b)} data-icon="play" class="icon-button" aria-label={"Play " ++ title} title="Play"></button>{/if}{if browsable(kind)}<button #open[p] data-icon="right" disabled={yes(b)}>Open</button>{/if}{if kind == "track"}<button #enqueue[p] data-icon="queue-add" class="icon-button" title="Add to queue" aria-label={"Queue " ++ title}></button>{if k == "tracks"}<button #unlikerow[p] data-icon="heart-filled" class="icon-button" disabled={yes(b)} title="Remove from Liked songs" aria-label={"Unlike " ++ title}></button>{/if}{if k != "tracks"}<button #likerow[p] data-icon="heart" class="icon-button" disabled={yes(b)} title="Save to Liked songs" aria-label={"Like " ++ title}></button>{/if}<button #addrow[p] data-icon="playlist-add" class="icon-button" disabled={yes(b)} title="Add to playlist" aria-label={"Add " ++ title ++ " to a playlist"}></button>{/if}{if kind == "playlist"}<button #destination[p] data-icon="check" title="Use as add-to playlist">Choose</button>{/if}<button #spotify[p] data-icon="external" class="icon-button" title="Open on Spotify" aria-label={"Open " ++ title ++ " on Spotify"}></button></div></td></tr>
       {/for}
      </tbody></table></div>
      {with not item(..)}<div class="empty"><h2>{if b then "Loading your music..." else "No music on this page"}</h2><p>{if b then "Fetching one page from Spotify." else "Try a search, pick another section, or connect your library in Settings."}</p></div>{/with}
@@ -363,7 +384,7 @@ page {
      {with chosen(p, u, t, k)}<div class="selection"><strong>{t}</strong><div class="selection-actions"><button #save data-icon="heart" disabled={yes(b)}>Save to library</button><button #unsave data-icon="trash" disabled={yes(b)}>Remove from library</button>{if k == "track"}{with destination(d, name)}<button #addplaylist data-icon="playlist-add" disabled={yes(b || d == "")}>{"Add to: " ++ name}</button>{/with}{with location("playlist", _, _, _)}<button #removeplaylist data-icon="trash" disabled={yes(b)}>Remove song from playlist</button>{/with}{/if}</div></div>{/with}
     </section>
    {/with}
-   {with screen(current)}<section hidden={yes(current != "queue")}><div class="section-head"><div><p class="small">Playback on this PC</p><h1>Up next</h1></div><button #refreshqueue data-icon="refresh">Refresh queue</button></div><ol class="queue-list">{for queued(p, u, t, a, ms)}<li #queued[p]><span>{show(p + 1)}</span><button #playqueue[p]><strong>{t}</strong><span>{a}</span></button><span>{clock_text(ms)}</span></li>{/for}</ol>{with not queued(_, _, _, _, _)}<div class="empty"><h2>Your queue is clear</h2><p>Use the queue icon beside a song to add it here.</p></div>{/with}</section>{/with}
+   {with screen(current)}<section hidden={yes(current != "queue")}><div class="section-head"><div><p class="small">{with playback_context(_, title, _)}{if title != "" then "From " ++ title else "Playback on this PC"}{/with}</p><h1>Up next</h1></div><button #refreshqueue data-icon="refresh">Refresh queue</button></div><ol class="queue-list">{for queued(p, u, t, a, ms)}<li #queued[p]><span>{show(p + 1)}</span><button #playqueue[p]><strong>{t}</strong><span>{a}</span></button><span>{clock_text(ms)}</span></li>{/for}</ol>{with not queued(_, _, _, _, _)}<div class="empty"><h2>Your queue is clear</h2><p>Use the queue icon beside a song to add it here.</p></div>{/with}</section>{/with}
    {with screen(current)}<section hidden={yes(current != "devices")}><div class="section-head"><div><p class="small">Spotify Connect</p><h1>Where to listen</h1></div><button #refreshdevices data-icon="refresh" disabled={yes(b)}>Refresh devices</button></div><button #activate data-icon="devices" class="primary">Listen on this PC</button><p>The playback bar controls this PC. Transfer to another device below.</p><ul class="devices">{for device(p, id, t, a, x)}<li #device[p]><strong>{t}</strong><span>{if a then "Playing here" else if x then "Managed by Spotify" else "Available"}</span><button #transfer[p] data-icon="transfer" disabled={yes(b || x)}>Transfer</button></li>{/for}</ul></section>{/with}
    {/with}
    {with picker(u, title, opened, o)}{with busy(b)}
@@ -373,9 +394,15 @@ page {
     {with not playlist_choice(_, _, _)}<p>{if b then "Loading playlists..." else "No playlists here. Create one in Playlists first."}</p>{/with}
     <div class="picker-pages"><button #pickerprev data-icon="left" disabled={yes(b || o == 0)}>Previous</button><button #pickerrefresh data-icon="refresh" disabled={yes(b)}>Refresh</button>{with choices_fetched(_, offset, more)}<button #pickernext data-icon="right" disabled={yes(b || offset != o || !more)}>Next</button>{/with}</div>
    </section>{/with}{/with}
+   {with smart_help(opened)}{with playback_context(_, _, smart)}
+   <section class="playlist-picker smart-help" hidden={yes(!opened)} aria-label="Smart Shuffle">
+    <div class="picker-heading"><h2>{if smart then "Smart Shuffle is on" else "Discover with Smart Shuffle"}</h2><button #smartclose class="icon-button" data-icon="close" aria-label="Close Smart Shuffle help" title="Close"></button></div>
+    <p>Spotify mixes recommendations into Liked songs or a playlist. Enable Smart Shuffle in Spotify on your phone or PC while Spoltify is selected in Connect.</p>
+    <p class="small">The switch is currently available in Spotify's app. New songs will play here and appear in Up next.</p>
+   </section>{/with}{/with}
   </main>
   {with player(t, a, u, c, playing, active, pos, duration, volume, shuffle, repeat)}
-  <footer class="player"><div class="now-playing">{if c != ""}<img src={c} alt="" width="52" height="52">{/if}<div><strong>{t}</strong><span>{a}</span><span class="small">{if active then "On this PC" else "This PC is inactive"}</span>{if starts_with(u, "spotify:track:")}<div class="song-actions">{with busy(b)}<button #likeplaying data-icon="heart" title="Like current song" aria-label="Like current song" class="icon-button" disabled={yes(b)}></button><button #addplaying data-icon="playlist-add" title="Add current song to a playlist" aria-label="Add current song to a playlist" class="icon-button" disabled={yes(b)}></button>{/with}</div>{/if}</div></div><div class="transport"><div class="transport-buttons"><button #shuffle data-icon="shuffle" aria-pressed={yes(shuffle)} class={if shuffle then "enabled" else "quiet"} aria-label="Toggle shuffle" title="Shuffle"></button><button #previous data-icon="previous" class="icon-button" aria-label="Previous track" title="Previous"></button><button #toggle data-icon={if playing then "pause" else "play"} title={if playing then "Pause" else "Play"} class="play" aria-label={if playing then "Pause" else "Play"}></button><button #next data-icon="next" class="icon-button" aria-label="Next track" title="Next"></button><button #repeat data-icon={if repeat == "track" then "repeat-one" else "repeat"} title={"Repeat: " ++ repeat} aria-pressed={yes(repeat != "off")} class={if repeat != "off" then "enabled" else "quiet"} aria-label={"Repeat: " ++ repeat ++ ". Change repeat mode"}></button></div><ol-range #seek[0] label="Playback position" value={show(pos)} max={show(duration)} unit="time"></ol-range></div><div class="volume"><ol-range #volume[0] label="Volume" value={show(volume)} max="100" unit="volume"></ol-range>{with connection(_, m)}<span class="small">{m}</span>{/with}</div></footer>
+  <footer class="player"><div class="now-playing">{if c != ""}<img src={c} alt="" width="52" height="52">{/if}<div><strong>{t}</strong><span>{a}</span><span class="small">{if active then "On this PC" else "This PC is inactive"}</span>{if starts_with(u, "spotify:track:")}<div class="song-actions">{with busy(b)}<button #likeplaying data-icon="heart" title="Like current song" aria-label="Like current song" class="icon-button" disabled={yes(b)}></button><button #addplaying data-icon="playlist-add" title="Add current song to a playlist" aria-label="Add current song to a playlist" class="icon-button" disabled={yes(b)}></button>{/with}</div>{/if}</div></div><div class="transport"><div class="transport-buttons"><button #shuffle data-icon="shuffle" aria-pressed={yes(shuffle)} class={if shuffle then "enabled" else "quiet"} aria-label="Toggle shuffle" title="Shuffle"></button>{with smart_help(opened)}{with playback_context(_, _, smart)}<button #smartshuffle data-icon="sparkles" class={if smart then "enabled smart-active" else "quiet"} aria-expanded={yes(opened)} aria-label={if smart then "Smart Shuffle is on. How to change it" else "Enable Smart Shuffle in Spotify"} title={if smart then "Smart Shuffle is on" else "Smart Shuffle: enable in Spotify"}></button>{/with}{/with}<button #previous data-icon="previous" class="icon-button" aria-label="Previous track" title="Previous"></button><button #toggle data-icon={if playing then "pause" else "play"} title={if playing then "Pause" else "Play"} class="play" aria-label={if playing then "Pause" else "Play"}></button><button #next data-icon="next" class="icon-button" aria-label="Next track" title="Next"></button><button #repeat data-icon={if repeat == "track" then "repeat-one" else "repeat"} title={"Repeat: " ++ repeat} aria-pressed={yes(repeat != "off")} class={if repeat != "off" then "enabled" else "quiet"} aria-label={"Repeat: " ++ repeat ++ ". Change repeat mode"}></button></div><ol-range #seek[0] label="Playback position" value={show(pos)} max={show(duration)} unit="time"></ol-range></div><div class="volume"><ol-range #volume[0] label="Volume" value={show(volume)} max="100" unit="volume"></ol-range>{with connection(_, m)}<span class="small">{m}</span>{/with}</div></footer>
   {/with}
   {with command(id, a, b)}<ol-spotify-io #io[0] command-id={show(id)} command={a} argument={b}></ol-spotify-io>{/with}
   {with raw(id, data)}<ol-api-result #result[0] job={show(id)} payload={data}></ol-api-result>{/with}

@@ -276,7 +276,42 @@ def browse(kind, arg, offset):
                 more=bool(response.get("next")), step=PAGE_SIZE)
 
 
+def play_context(context, spec):
+    """Start the full Spotify context, optionally at the clicked track.
+
+    Soloist's local play command has no track-offset field. The Web API can
+    target the Connect device with both context and offset, so pagination never
+    truncates playback to the visible library rows.
+    """
+    kind, track, shuffle = spec.get("kind"), spec.get("track", ""), spec.get("shuffle", "keep")
+    if kind not in ("tracks", "album", "playlist") or shuffle not in ("keep", "on"):
+        raise BridgeError("Choose Liked songs, an album or a playlist to play.")
+    if track:
+        spotify_id(track, "track")
+    if kind == "tracks":
+        user = api("/me").get("id", "")
+        if not isinstance(user, str) or not user or len(user) > 255:
+            raise BridgeError("Spotify did not return your library identity. Sign in again in Settings.")
+        context = "spotify:user:" + urllib.parse.quote(user, safe="") + ":collection"
+    else:
+        spotify_id(context, kind)
+    devices = [d for d in api("/me/player/devices").get("devices", [])
+               if d.get("name") == "Spoltify" and d.get("id") and not d.get("is_restricted")]
+    if len(devices) != 1:
+        raise BridgeError("Select this Spoltify player in Spotify Connect, then try playing the collection again.")
+    query = "?device_id=" + urllib.parse.quote(devices[0]["id"], safe="")
+    body = {"context_uri": context}
+    if track:
+        body["offset"] = {"uri": track}
+    if shuffle == "on":
+        api("/me/player/shuffle" + query + "&state=true", "PUT")
+    api("/me/player/play" + query, "PUT", body)
+    return dict(kind="message", message="Collection playback requested. Up next follows this collection.")
+
+
 def dispatch(action, arg="", extra=""):
+    if action == "play_context":
+        return play_context(arg, json.loads(extra))
     if action == "status":
         config = load_config()
         status = "Library connected." if config.get("refresh_token") else "Connect your library in Settings to get started."

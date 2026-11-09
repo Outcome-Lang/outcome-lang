@@ -69,6 +69,21 @@ the playing song to open the playlist picker without leaving your screen, then
 select a playlist you own or can edit. The picker supports Previous/Next and Refresh.
 Removing a playlist song removes matching entries of that URI. Refresh after edits.
 
+Liked songs, albums and playlists have **Play** and **Shuffle** controls. Selecting
+a track inside one starts the full Spotify context at that track. The queue,
+next/previous, shuffle and repeat then operate on the collection, including items
+beyond the displayed page. This uses the Web API's context/offset playback request
+targeted specifically at Spoltify; Soloist's local `play` command has no offset
+parameter. Search results continue to start individual items.
+
+Soloist supports Spotify's **Smart Shuffle** recommendations, but its current
+public WebSocket and CLI APIs expose only ordinary shuffle on/off. Enable Smart
+Shuffle in Spotify on your phone or PC with Spoltify selected in Connect. The
+sparkles control shows help and lights up when Soloist reports recommendation
+mode; it does not send an unsupported toggle or invent recommendations. Queue
+contents continue to come from Soloist. See the
+[Soloist API](https://developer.spotify.com/documentation/soloist/reference/websocket-api).
+
 Spoltify starts in dark mode. Use **Light mode / Dark mode** below Settings to
 switch; the choice is saved with the UI state. Theme changes preserve cached rows,
 draft fields, slider instances and playback. Icon buttons have accessible names
@@ -233,7 +248,7 @@ without launching a window, running adapter commands, or committing a state tick
 Account-free tests cannot verify real Spotify permissions, audio output, pairing
 or streaming resource usage; those require the setup above.
 
-Verified on 2026-11-09: 23 Python tests, 8 JavaScript tests, the OL state-transition
+Verified on 2026-11-09: 28 Python tests, 9 JavaScript tests, the OL state-transition
 and page-cache checks, strict OL verifier and isolated native startup test passed.
 Browser fixtures cover DOM caching, slider events and theme changes; visual
 inspection includes dark and light palettes at desktop and compact widths. No

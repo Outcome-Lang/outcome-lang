@@ -54,11 +54,32 @@ let () =
   ignore (tick (done_ request true "Ready." :: ("wire_api_page", [i request; b true; i 50]) :: data));
   require "row cap" (List.length (rows "item" !state) = 50);
   require "request completes" (rows "job" !state = []);
+  ignore (tick ["wire_playback_context", [s "spotify:user:listener:collection"; s "Liked songs"; b false]]);
   snapshot "library";
   press "select" 0;
   require "selection" (rows "selected" !state = [[i 0]]);
-  press "playrow" 0;
-  require "OL emits playback intent" (List.exists (function [_; C.VStr "play"; _] -> true | _ -> false) (rows "command" !state));
+  let old_control = rows "command" !state in
+  let played = tick ["click", [s "playrow"; i 0]] in let play_id = !rid in
+  let payload extra = "{\"action\":\"play_context\",\"arg\":\"\",\"extra\":" ^ quote extra ^ "}" in
+  let sent expected out = List.exists (function [_; _; _; _; C.VStr actual] -> actual = expected | _ -> false) (rows "exec_input" out) in
+  require "liked song starts full collection at selected track, not standalone playback"
+    (rows "command" !state = old_control && sent (payload ("{\"kind\":\"tracks\",\"track\":\"spotify:track:" ^ String.make 22 'a' ^ "\",\"shuffle\":\"keep\"}")) played);
+  ignore (tick [done_ play_id true "Playing collection."]);
+  require "playing collection preserves cached rows" (List.length (rows "cached_item" !state) = 50);
+  let start_collection = tick ["click", [s "playcontext"; i 0]] in let start_id = !rid in
+  require "liked Play starts whole collection" (sent (payload "{\"kind\":\"tracks\",\"track\":\"\",\"shuffle\":\"keep\"}") start_collection);
+  ignore (tick [done_ start_id true "Playing collection."]);
+  let shuffled = tick ["click", [s "shufflecontext"; i 0]] in let shuffle_id = !rid in
+  require "liked Shuffle requests collection playback with shuffle" (sent (payload "{\"kind\":\"tracks\",\"track\":\"\",\"shuffle\":\"on\"}") shuffled);
+  ignore (tick [done_ shuffle_id true "Playing collection."]);
+  ignore (tick ["wire_playback_context", [s "spotify:user:listener:collection"; s "Liked songs"; b true]]);
+  press "smartshuffle" 0;
+  require "Smart Shuffle help reflects reported mode without sending unsupported controls"
+    (rows "playback_context" !state = [[s "spotify:user:listener:collection"; s "Liked songs"; b true]] && rows "command" !state = old_control && rows "job" !state = []);
+  snapshot "smart-shuffle";
+  press "smartclose" 0;
+  ignore (tick ["wire_player_connection", [b false; s "Disconnected"]]);
+  require "disconnect clears stale Smart Shuffle status" (rows "playback_context" !state = [[s ""; s ""; b false]]);
   press "nextpage" 0; let page2 = !rid in
   require "old page released" (rows "item" !state = [] && rows "selected" !state = []);
   require "page offset" (List.exists (function [_; _; C.VInt o; _] -> Z.equal o (Z.of_int 50) | _ -> false) (rows "location" !state));
@@ -143,6 +164,8 @@ let () =
   let milliseconds = (Unix.gettimeofday () -. start) *. 1000. /. 100. in
   Printf.printf "100 warm screen switches: %.2f ms mean for transition + page derivation; zero adapter requests; 400 cached rows\n%!" milliseconds;
   snapshot "cached-library";
+  press "playrow" 0;
+  require "search result playback remains a standalone track" (rows "job" !state = [] && List.exists (function [_; C.VStr "play"; _] -> true | _ -> false) (rows "command" !state));
   let cached_rows = rows "cached_item" !state and library_rows = rows "item" !state in
   let theme_out = tick ["click", [s "theme"; i 0]] in
   require "theme switches without fetching or invalidating cached music"

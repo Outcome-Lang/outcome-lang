@@ -94,6 +94,17 @@ player_connection(x.rid, x.ready, x.message) :-
   x = fold rows from (rid: 0, ready: false, message: "")
     with (packet, selected) => packet.
 
+type PlaybackContextPacket = (rid: int, uri: str, title: str, smart: bool).
+input wire_playback_context(rid: int, uri: str, title: str, smart: bool)
+view playback_context_batch(rows: list<PlaybackContextPacket>) { key (). }
+playback_context_batch(collect((rid: rid, uri: uri, title: title, smart: smart))) :-
+  wire_playback_context(rid, uri, title, smart), tick(rid).
+view playback_context_event(rid: int, uri: str, title: str, smart: bool) { key (). }
+playback_context_event(x.rid, x.uri, x.title, x.smart) :-
+  playback_context_batch(rows),
+  x = fold rows from (rid: 0, uri: "", title: "", smart: false)
+    with (packet, selected) => packet.
+
 type QueueResetPacket = (rid: int).
 input wire_queue_reset(rid: int)
 view queue_reset_batch(rows: list<QueueResetPacket>) { key (). }
