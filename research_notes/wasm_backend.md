@@ -5388,6 +5388,103 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `ol-dev:wasmrt-dg` (`FROM ol-dev:wasmrt`, `opam install
     --switch=5.3.0+flambda -y digestif`) builds them. Rebuilding
     `ol-dev:wasmrt` from the current `ol-dev:par` would do the same.
+- **Part (iii), corrected: what is built and the worked-out plan (seventh
+  holder, 2026-11-09; `theories/GirFuseResp.v`, proved, closed, NOT
+  wired).**
+  - *Built.* `psub m c k kc e` (two substitutions of one emitting code
+    `e`, accumulator at local `k`, key traced through `kc` as
+    `GirFuseGroup.vsub` does, scans turned around as `GirFuse.rsub`):
+    `m = true` is the PAGE code, each emission `XCons (XTup [XTup
+    (map XVar kc); XTup [a; b]]) acc` becoming `XLet a (pmerge (S k) (ren
+    S b))` (`pmerge`: `b`, a `PAppend ps` from `""` under `XLet`s, appended
+    to the page at local `k` instead: no string and no tuple allocated, so
+    the page stays at the arena top and grows in place); `m = false` is
+    the LIGHT code, each emission `XWith [a; acc] c` (the step `c` sees
+    only the first field). `psub_ok`: when both return (any accumulators
+    `a1`, `a2`), `e` puts `map (pk K) V` in front of *every* list, the page
+    is `foldp V a1` (each value `GT [_; GS s]`, `s` appended) and LIGHT is
+    `foldlc c (map fst2 V) a2`. One induction for both runs; the scan case
+    needs the two runs' outer environments equal, which `psub_uses` (the
+    rewritten code reads no local the original does not, besides the
+    accumulator) gives through `geval_upd`; `ren_uses`, `pmerge_uses`.
+    `lstep` (LIGHT's step: accumulator `GInl GU`, then `GInr (GT [last;
+    GI n])`; first value decode-checked by `PRowEq`, each next one `PCmp`
+    above the last, `n` counted with checked `PBin OAdd`) and `lstep_ok`:
+    the ids are `gcmp`-sorted, decode, and their count is `in_range`.
+  - *Why the count.* The original's page loop does `PLen (PArr V)`, which
+    bails when `length V` is out of range; the fused code never builds
+    `V`, so without a bound the fused code would return where the original
+    bails (not a refinement). `lstep`'s checked count is that bound.
+  - *Pipeline (decided, not built).* Work on items *before* `gz` (the
+    group points): `fuse_resp ni = gz_prog o resp_prog ni o view_prog ni
+    o fuse_prog`. `view_prog`'s `vshape` matches items there too; the
+    pre-`gz` items has the plain pair emissions `psub` needs (after `gz`
+    they are `vstep`s, which read the accumulator). Items there (app):
+    `PArr(PMergeRows(PToList(g9); PSortRows(with([nil]; foldr(GRP; v0;
+    cons(v0; v1))))))`, `GRP = foldr(foldr(PSortPairs ts t [with([nil];
+    pc)]; nil; gbody); nil; mbody 1)`, `pc = range(0; PLen(g11); v0;
+    let(PGet(g11; v0); let(proj0/3(v0); S)))`, `S` emitting
+    `cons(tup(tup(v_rid); tup(id; let(..PAppend[pieces]("";..)..))); acc)`
+    (accumulator local 3, key local 0).
+  - *Target of `resp_rw` on `glet(items; response)`* (`OL_WASM_FUSE_DUMP=2`
+    gives the exact response: `PArr(PMergeRows(PMergeRows(PToList(g12);
+    PSortRows(R1)); PSortRows(R2)))`, `R1` scanning `g17` with the row
+    code `F0 = let(proj0/2(v0); let(proj1/2(v1); with([v4; v0; v1];
+    cons(tup(v2; 200; "text/html"; let(v1; concat(PAppend[](LOOP);
+    "</ul>"))); v0))))`, `LOOP = let(PArr(v0); range(0; PLen(v0); "<ul>";
+    let(PGet(v2; sub(sub(PLen(v2); 1); v0)); PAppend[str0](v2;
+    proj1/2(v0)))))`; `R2` testing `MEMB = range(let(v1; PBsearch(g17;
+    v0)); let(v1; PBsearch(g17; v0)); false; let(PGet(g17; v0);
+    if(eq(proj0/2(v0); v4); true; v2)))` per GET "/" request):
+    `if(CHK; response'; bail)` with `CHK` = g9 empty and the request
+    table's first column strictly increasing and decodable (a loop of
+    `PCmp`s, one `PRowEq`); `response'` the response with
+    `R1' = with([nil]; range(0; PLen(g11); v0; let(PGet(g11; v0);
+    let(proj0/3(v0); let(with([v0; v1; v2; inl(())]; psub false lstep 3
+    [0] S); let(with([v1; v2; v3; "<ul>"]; psub true _ 3 [0] S);
+    case(v1; v6; cons(tup(v5; 200; "text/html"; concat(PAppend[](v2);
+    "</ul>")); v7))))))))` (PAGE computed even when LIGHT is empty, so
+    `psub_ok` always applies; it is the constant "<ul>" then) and `R2'` =
+    `R2` with a LIGHT bound after `proj0/3` and `MEMB` replaced by "LIGHT
+    is `inr`" (the `with([v3; v0]; ...)` around `MEMB` passes it:
+    `with([v4; v1; v0]; ...)`). No `g17` read is left: drop the `glet`.
+  - *Proof plan, in order* (each a lemma; statement sketches):
+    (a) `pc` returns `concat_t (map (pk [rid_t]) V_t)` (ascending `t`)
+    when every round's `S` is universal with `V_t` (from (`psub_ok`) in
+    `R1'`'s round `t`); a range induction like `rsub_ok`'s `RO`.
+    (b) values sorted: `foldp` success gives each value `GT [x; GS s]`;
+    `lstep_ok` gives the `x`s sorted and decodable; `gcmp` of two such
+    pairs is `value_cmp` of the `x`s (`VPair`, lexicographic), so `V_t` is
+    `gcmp`-sorted and decodable.
+    (c) items' value under `CHK`: `sort_dedup pair_cmp E = E` (sorted:
+    within a round (b), across rounds the keys by `CHK`); `gc_ok` (keys
+    decode) gives `gfold E`; `gfold_grp` repeatedly: one group
+    `GT [GT [rid_t]; GL V_t]` per round with `V_t <> []`; `mb_ok`; the
+    identity `foldr`; `sort_dedup row_cmp rows = rows` (`rid`s increasing,
+    rows decode by (b)); `gmerge [] = id`; so `X = GA [GT [rid_t; GL V_t] |
+    V_t <> []]`.
+    (d) `R1` over `X` = `map f rows` (range over an array by index, like
+    `GirProof.range_go_get`), `f` from `F0` matched against a template
+    (`peq` with the constants `200`, `"text/html"`, `"<ul>"`, `"</ul>"`
+    pulled out) and evaluated: `LOOP` of `V` = `foldp V "<ul>"` (`PAppend
+    [RStr 0]` is `pstep`; `PLen` in range by `lstep_ok`).
+    (e) `R1'` = the same list (per round: `case` on LIGHT is `inr` iff
+    `V_t <> []`).
+    (f) `MEMB` on `X` for request `t` is `V_t <> []`: `GirProof.bsearch_ok`
+    (rows of `X` decoded and strictly sorted) bounds the candidates to the
+    rows with key `rid_t`; `CHK` makes `rid_t` unique among all requests.
+    (g) `resp_prog`: index-aware (the `XGLet`'s value is global `ni + q` =
+    `length G`, which `R1`/`R2` read), and the parts of `B` kept in `B'`
+    must not read that global (`rdc`).
+    (h) wiring: `OL_WASM_FUSE=1` to `fuse_resp` for step programs; check
+    with `OL_WASM_FUSE_DUMP=2`, `check.sh`, `fz.sh` (`FZ_NOPROVE=1`), A/B.
+  - *Cost expectation.* Per todo row: LIGHT (a `PGet`, projections, a
+    `PCmp`, one small tuple and sum) in `R1'` and again in `R2'`, PAGE
+    (the pieces appended in place). Perhaps 45-50 µs against `fd`'s 37;
+    merging `R1'`/`R2'` (one scan writing every GET "/" page, the empty
+    one included; `gmerge` of two sorted lists with disjoint keys) removes
+    the second LIGHT.
+  - todo-get-1000 now: 76.3 µs (`OL_WASM_FUSE=1`, medians above).
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped

@@ -450,3 +450,88 @@ Proof.
 Qed.
 
 Print Assumptions psub_ok.
+
+(** ** The light run's step: first fields increasing, counted
+
+    The accumulator is [GInl GU] before the first value, then [GInr (GT
+    [last; GI n])]: the last value and how many came. The first value must
+    decode ([PRowEq] of it with itself), each next one must be above the
+    last ([PCmp]), and the count is checked arithmetic, so it stays in
+    range: the original's [PLen] of the values' array then cannot fail. *)
+Definition lstep : ge :=
+  XCase (XVar 1)
+    (XIf (XPrim PRowEq [XTup [XVar 1]; XTup [XVar 1]]) (XInr (XTup [XVar 1; XConst (GI 1)])) XBail)
+    (XIf (XPrim (PBin OEq) [XPrim PCmp [XProj 2 0 (XVar 0); XVar 1]; XConst (GI (-1))])
+         (XInr (XTup [XVar 1; XPrim (PBin OAdd) [XProj 2 1 (XVar 0); XConst (GI 1)]]))
+         XBail).
+
+Lemma geval_case : forall G rho a l r, geval G rho (XCase a l r) =
+  match geval G rho a with Some (GInl v) => geval G (v :: rho) l | Some (GInr v) => geval G (v :: rho) r | _ => None end.
+Proof. reflexivity. Qed.
+
+Lemma geval_inr : forall G rho a, geval G rho (XInr a) = match geval G rho a with Some v => Some (GInr v) | None => None end.
+Proof. reflexivity. Qed.
+
+Lemma add_inv : forall a b v, prim_sem (PBin OAdd) [GI a; GI b] = Some v -> v = GI (a + b) /\ in_range (a + b) = true.
+Proof.
+  intros a b v H. destruct (in_range (a + b)) eqn:E.
+  - cbn in H. rewrite E in H. injection H as <-. split; reflexivity.
+  - cbn in H. rewrite E in H. discriminate.
+Qed.
+
+Lemma pcmp_dec2 : forall x y z, prim_sem PCmp [x; y] = Some z -> exists u, dec y = Some u.
+Proof.
+  intros x y z H. cbn [prim_sem] in H. destruct (dec x); [| discriminate].
+  destruct (dec y) as [w|]; [exists w; reflexivity | discriminate].
+Qed.
+
+Lemma lstep_go : forall G ids x m r, foldlc G lstep ids (GInr (GT [x; GI m])) = Some r ->
+  exists y, r = GInr (GT [y; GI (m + Z.of_nat (length ids))]) /\
+    (ids = [] \/ in_range (m + Z.of_nat (length ids)) = true) /\
+    gsorted gcmp (x :: ids) = true /\ Forall (fun v => exists u, dec v = Some u) ids.
+Proof.
+  intros G ids. induction ids as [|v ids IH]; intros x m r H; cbn [foldlc] in H.
+  - injection H as <-. exists x. cbn [length]. rewrite Z.add_0_r.
+    split; [reflexivity | split; [left; reflexivity | split; [reflexivity | constructor]]].
+  - unfold lstep at 1 in H. rewrite geval_case, geval_var in H. cbn [nth_error] in H.
+    rewrite geval_if, geval_prim in H. cbn [gevals] in H. rewrite geval_prim in H. cbn [gevals] in H.
+    rewrite geval_proj, !geval_var, geval_const in H. cbn [nth_error length Nat.eqb] in H. cbv beta iota in H.
+    destruct (prim_sem PCmp [x; v]) as [z|] eqn:Ez; cbv beta iota in H; [| discriminate].
+    destruct (prim_sem (PBin OEq) [z; GI (-1)]) as [[| [] | | | | | | | | |]|] eqn:Eq; cbv beta iota in H; try discriminate.
+    all: try (rewrite geval_bail in H; discriminate).
+    apply eq_m1 in Eq. subst z.
+    rewrite geval_inr, geval_tup in H. cbn [gevals] in H. rewrite geval_var, geval_prim in H. cbn [gevals nth_error] in H.
+    rewrite geval_proj, geval_var, geval_const in H. cbn [nth_error length Nat.eqb] in H. cbv beta iota in H.
+    destruct (prim_sem (PBin OAdd) [GI m; GI 1]) as [w|] eqn:Ew; [| discriminate].
+    apply add_inv in Ew as [-> Rw].
+    destruct (IH v (m + 1)%Z r H) as [y [Hy [Hr [Hs Hf]]]].
+    exists y. split; [rewrite Hy; replace (m + 1 + Z.of_nat (length ids))%Z with (m + Z.of_nat (length (v :: ids)))%Z by (cbn [length]; lia); reflexivity |].
+    split; [right; destruct Hr as [-> | Hr]; [cbn [length]; replace (m + Z.of_nat 1)%Z with (m + 1)%Z by lia; exact Rw |] |].
+    + replace (m + Z.of_nat (length (v :: ids)))%Z with (m + 1 + Z.of_nat (length ids))%Z by (cbn [length]; lia). exact Hr.
+    + split; [rewrite gsorted_cons2, (pcmp_lt x v Ez); exact Hs |].
+      constructor; [exact (pcmp_dec2 x v _ Ez) | exact Hf].
+Qed.
+
+Lemma lstep_ok : forall G ids r, foldlc G lstep ids (GInl GU) = Some r ->
+  (ids = [] /\ r = GInl GU) \/
+  (exists y, r = GInr (GT [y; GI (Z.of_nat (length ids))]) /\ in_range (Z.of_nat (length ids)) = true /\
+     gsorted gcmp ids = true /\ Forall (fun v => exists u, dec v = Some u) ids).
+Proof.
+  intros G [|v ids] r H; cbn [foldlc] in H.
+  - left. injection H as <-. split; reflexivity.
+  - right. unfold lstep at 1 in H. rewrite geval_case, geval_var in H. cbn [nth_error] in H.
+    rewrite geval_if, geval_prim in H. cbn [gevals] in H. rewrite !geval_tup in H. cbn [gevals] in H.
+    rewrite geval_var in H. cbn [nth_error] in H.
+    destruct (prim_sem PRowEq [GT [v]; GT [v]]) as [[| [] | | | | | | | | |]|] eqn:Eq; cbv beta iota in H; try discriminate.
+    all: try (rewrite geval_bail in H; discriminate).
+    destruct (roweq_true [v] Eq) as [u Du]. unfold decs in Du. cbn [map all_some] in Du.
+    destruct (dec v) as [dv|] eqn:Dv; [| discriminate].
+    rewrite geval_inr, geval_tup in H. cbn [gevals] in H. rewrite geval_var, geval_const in H. cbn [nth_error] in H.
+    destruct (lstep_go G ids v 1 r H) as [y [Hy [Hr [Hs Hf]]]].
+    exists y. split; [rewrite Hy; replace (1 + Z.of_nat (length ids))%Z with (Z.of_nat (length (v :: ids))) by (cbn [length]; lia); reflexivity |].
+    split; [destruct Hr as [-> | Hr]; [reflexivity |];
+            replace (Z.of_nat (length (v :: ids))) with (1 + Z.of_nat (length ids))%Z by (cbn [length]; lia); exact Hr |].
+    split; [exact Hs | constructor; [exists dv; exact Dv | exact Hf]].
+Qed.
+
+Print Assumptions lstep_ok.
