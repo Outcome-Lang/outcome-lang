@@ -535,3 +535,65 @@ Proof.
 Qed.
 
 Print Assumptions lstep_ok.
+
+(** ** The values, sorted (plan step (b))
+
+    The page's fold gives each value's shape [GT [x; GS s]]; the light
+    run's gives the [x]s sorted and decodable; then the values are sorted
+    and decodable (a pair compares its first fields first). *)
+
+Lemma foldp_shape : forall V a r, foldp V a = Some r -> Forall (fun v => exists x s, v = GT [x; GS s]) V.
+Proof.
+  induction V as [|v V IH]; intros a r H; [constructor |]. cbn [foldp] in H.
+  destruct (pstep a v) as [a'|] eqn:P; [| discriminate].
+  constructor; [| exact (IH a' r H)].
+  unfold pstep in P.
+  repeat (match goal with P : context [match ?x with _ => _ end] |- _ => is_var x; destruct x end); try discriminate.
+  eexists; eexists; reflexivity.
+Qed.
+
+Lemma gcmp_pairs : forall a b s t da db, dec a = Some da -> dec b = Some db -> value_cmp da db = Lt ->
+  gcmp (GT [a; GS s]) (GT [b; GS t]) = Lt.
+Proof. intros a b s t da db Da Db C. unfold gcmp. cbn [dec]. rewrite Da, Db. cbn [value_cmp]. rewrite C. reflexivity. Qed.
+
+Lemma vals_sorted : forall V, Forall (fun v => exists x s, v = GT [x; GS s]) V ->
+  gsorted gcmp (map fst2 V) = true -> Forall (fun v => exists u, dec v = Some u) (map fst2 V) ->
+  gsorted gcmp V = true /\ Forall (fun v => exists u, dec v = Some u) V.
+Proof.
+  induction V as [|v V IH]; intros Sh So De; [split; [reflexivity | constructor] |].
+  inversion Sh as [|? ? [x [s Ev]] Sh']; subst. inversion De as [|? ? [dx Dx] De']; subst.
+  cbn [map fst2] in So, Dx.
+  destruct (IH Sh' (gsorted_tail _ _ _ So) De') as [S1 D1]. split.
+  - destruct V as [|w V']; [reflexivity |].
+    inversion Sh' as [|? ? [y [t Ew]] _]; subst. cbn [map fst2] in So. rewrite gsorted_cons2 in So |- *.
+    destruct (gcmp x y) eqn:C; try discriminate. unfold gcmp in C.
+    rewrite Dx in C. destruct (dec y) as [dy|] eqn:Dy; [| discriminate].
+    rewrite (gcmp_pairs x y s t dx dy Dx Dy C). exact S1.
+  - constructor; [exists (VPair dx (VStr s)); cbn [dec]; rewrite Dx; reflexivity | exact D1].
+Qed.
+
+Print Assumptions vals_sorted.
+
+(** ** A scan from its rounds (plan step (a))
+
+    A scan whose round at index [nl + j] puts [nth j Es []] in front of
+    any accumulator returns the rounds' lists in increasing index order:
+    the rounds run from the last index down, each in front. *)
+Lemma range_concat : forall G rho b nl nh (Es : list (list gv)), length Es = Z.to_nat (nh - nl) ->
+  (forall j l, j < length Es -> geval G (GI (nl + Z.of_nat j) :: GL l :: rho) b = Some (GL (nth j Es [] ++ l))) ->
+  forall l, range_go G rho b nh (GL l) (Z.to_nat (nh - nl)) = Some (GL (concat Es ++ l)).
+Proof.
+  intros G rho b nl nh Es LE PE l.
+  assert (RO : forall m, m <= length Es ->
+    range_go G rho b nh (GL l) m = Some (GL (concat (skipn (length Es - m) Es) ++ l))).
+  { induction m as [|m IHm]; intros Hm.
+    - cbn [range_go]. rewrite Nat.sub_0_r, skipn_all. reflexivity.
+    - cbn [range_go]. rewrite IHm by lia.
+      replace (nh - Z.of_nat (S m))%Z with (nl + Z.of_nat (length Es - S m))%Z by lia.
+      rewrite (PE (length Es - S m) (concat (skipn (length Es - m) Es) ++ l)) by lia.
+      rewrite (skipn_nth Es (length Es - S m)) by lia. replace (S (length Es - S m)) with (length Es - m) by lia.
+      cbn [concat]. rewrite app_assoc. reflexivity. }
+  rewrite <- LE, (RO (length Es) (le_n _)), Nat.sub_diag. reflexivity.
+Qed.
+
+Print Assumptions range_concat.

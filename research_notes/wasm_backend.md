@@ -5411,6 +5411,11 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     GI n])`; first value decode-checked by `PRowEq`, each next one `PCmp`
     above the last, `n` counted with checked `PBin OAdd`) and `lstep_ok`:
     the ids are `gcmp`-sorted, decode, and their count is `in_range`.
+    `vals_sorted` (plan step (b): with `foldp_shape`, the values `GT [x;
+    GS s]` are `gcmp`-sorted and decode when their `x`s are) and
+    `range_concat` (the core of step (a): a scan whose round at index
+    `nl + j` puts `nth j Es []` in front of any accumulator returns
+    `concat Es`, increasing index order).
   - *Why the count.* The original's page loop does `PLen (PArr V)`, which
     bails when `length V` is out of range; the fused code never builds
     `V`, so without a bound the fused code would return where the original
@@ -5440,11 +5445,15 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     table's first column strictly increasing and decodable (a loop of
     `PCmp`s, one `PRowEq`); `response'` the response with
     `R1' = with([nil]; range(0; PLen(g11); v0; let(PGet(g11; v0);
-    let(proj0/3(v0); let(with([v0; v1; v2; inl(())]; psub false lstep 3
-    [0] S); let(with([v1; v2; v3; "<ul>"]; psub true _ 3 [0] S);
-    case(v1; v6; cons(tup(v5; 200; "text/html"; concat(PAppend[](v2);
-    "</ul>")); v7))))))))` (PAGE computed even when LIGHT is empty, so
-    `psub_ok` always applies; it is the constant "<ul>" then) and `R2'` =
+    let(proj0/3(v0); let(with([v0; v1; v2; inl(()); nil]; psub false
+    lstep 3 [0] S); let(with([v1; v2; v3; "<ul>"; nil]; psub true _ 3 [0]
+    S); case(v1; v6; cons(tup(v3; 200; "text/html"; concat(PAppend[](v1);
+    "</ul>")); v6))))))))` (the trailing `nil` in the `with`s: `pc`'s `S`
+    runs in `rid :: row :: GI t :: acc :: [GL []]`, the `with([nil]; ...)`
+    binding last, and `psub_ok`'s universal statement keeps the `post`
+    of the run it is given, so the fused runs must have the same `post`;
+    PAGE computed even when LIGHT is empty, so `psub_ok` always applies;
+    it is the constant "<ul>" then) and `R2'` =
     `R2` with a LIGHT bound after `proj0/3` and `MEMB` replaced by "LIGHT
     is `inr`" (the `with([v3; v0]; ...)` around `MEMB` passes it:
     `with([v4; v1; v0]; ...)`). No `g17` read is left: drop the `glet`.
@@ -5485,6 +5494,11 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     one included; `gmerge` of two sorted lists with disjoint keys) removes
     the second LIGHT.
   - todo-get-1000 now: 76.3 µs (`OL_WASM_FUSE=1`, medians above).
+  - Seventh holder stopped here (context). Next: the rest of (a) (from
+    `R1'`'s run, each round's `psub_ok` with `pre = [rid; row; GI t]`,
+    `post = [GL []]`, `KK = Some [rid]`, then `range_concat` for `pc`),
+    then (c)-(h). (iv) is the `glet`'s disappearance in (g) (nothing else
+    reads items: `vpick` checked that). Rewrite 7 not started.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
