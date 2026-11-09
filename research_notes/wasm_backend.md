@@ -3435,6 +3435,26 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   is discharged by the empty-input theorems. The epoch validation issue
   and item 4 remain as recorded above.
 
+### Primitives round 11: in progress
+
+Insertion header checkpoint: `WasmInsRowsHeader.v` proves the final count
+and low-water stores (`pins_header_run`), exact pointer/count/capacity/low
+loads (`pins_header_words`), the union frame (`pins_header_frame`), and
+preservation of every byte of the reserved row buffer (`pins_header_buffer`).
+`pins_header_out` supplies the header-only byte frame. All five assumption
+prints are closed. This is a final-store fragment for a replacement
+implementation, not yet a proof of the bench `ins_fn` or either named
+`pinsrows_frame`/`pinsrows_frameF` contract. The merge execution and setup
+remain open; no runtime insertion selection has changed.
+
+Header checkpoint validation: whole Rocq tree green after merging
+`wasm-backend`; runtime build and `OL_GEN=check dune test -j1` passed.
+Explicit `gen_server`, all six suite cases in reload/chained modes, and
+Friendzi 20 6 2 (438/438 checked/generated ticks) passed. The Friendzi
+mount was read-only, with `FZ_NOPROVE=1`. Log:
+`scratch/round11-header-agree.log`. The runtime uses the already documented
+`OCAMLPATH=/work/scratch/runtime-deps/lib` workaround for missing digestif.
+
 ### Primitives round 10: insertion copy/provenance checkpoint
 
 Item 1 remains **partial**: neither `pinsrows_frame mixed_lib` nor

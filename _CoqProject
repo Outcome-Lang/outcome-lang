@@ -158,6 +158,7 @@ theories/WasmInsRows.v
 theories/WasmInsRowsCopy.v
 theories/WasmInsRowsReloc.v
 theories/WasmInsRowsOrigin.v
+theories/WasmInsRowsHeader.v
 theories/GirWasmCarriedTail.v
 theories/GirFacts.v
 theories/GirGen.v
