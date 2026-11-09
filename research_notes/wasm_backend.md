@@ -2059,6 +2059,25 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 6 (`codex-wasm-carried`), load string provenance:
+  - `GirWasmCarriedLoadOrigin.v`: `copied_row_string_origin` and
+    `load_copies_string_origin` are closed under the global context.
+    From the round-5 `load_copies` trace, the ordinary arena frame and
+    header installation, each string field has an original source row
+    in the host snapshot, an unchanged payload pointer, the same length,
+    and `str_at` for the SAME string in both the host memory at hp0 and
+    the installed memory at hp (load's new global 1). Its payload also
+    excludes the header region. This strengthens the old payload-bound
+    result to actual source-byte/value provenance.
+  - Item (1)'s semantic certificate consumer is done; acquiring the
+    certificate from the actual genh load remains open. This file does
+    not assume a list-PArr instance has been proved, or specialize to
+    proved_lib. No compiler or frozen statement changes.
+  - Items (2)-(5) remain open at this checkpoint. Next: establish the
+    carried globals' header/gap footprints, then combine cdefs_fc with
+    sime_f_all for the prefix. Validation: targeted compile printed both
+    closed reports; whole-tree build through the shared lock before
+    commit. Only this new proof file, _CoqProject and this status edited.
 - Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
   - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
     `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
