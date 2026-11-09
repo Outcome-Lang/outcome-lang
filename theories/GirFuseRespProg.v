@@ -175,3 +175,179 @@ Proof.
 Qed.
 
 Print Assumptions scan_go.
+
+(** ** The view's value, from the scan's rounds *)
+
+Definition wes (w : wrec) : list gv := map (pk [wrid w]) (wV w).
+
+(** The group's pairs: each round's, in index order. *)
+Lemma pc_val : forall G a1 a2 s o lo hi nl nh Ws,
+  geval G [GL []] lo = Some (GI nl) -> geval G [GL []] hi = Some (GI nh) ->
+  length Ws = Z.to_nat (nh - nl) ->
+  (forall i, i < length Ws -> rfact G a1 a2 s o (nh - Z.of_nat (length Ws) + Z.of_nat i) (nth i Ws wd)) ->
+  geval G [GL []] (XRange lo hi (XVar 0) (XLet a1 (XLet a2 s))) = Some (GL (concat (map wes Ws))).
+Proof.
+  intros G a1 a2 s o lo hi nl nh Ws Elo Ehi LW RW.
+  rewrite geval_range, Elo, Ehi. cbn [geval nth_error].
+  rewrite <- (app_nil_r (concat (map wes Ws))).
+  apply (range_concat G [GL []] _ nl nh (map wes Ws)); [rewrite length_map; exact LW |].
+  intros j l Hj. rewrite length_map in Hj. specialize (RW j Hj).
+  assert (Hz : Z.of_nat (length Ws) = (nh - nl)%Z).
+  { rewrite LW in Hj |- *. destruct (nh - nl)%Z eqn:D; cbn [Z.to_nat] in Hj |- *;
+      [reflexivity | apply positive_nat_Z | lia]. }
+  replace (nh - Z.of_nat (length Ws) + Z.of_nat j)%Z with (nl + Z.of_nat j)%Z in RW by lia.
+  replace (nth j (map wes Ws) []) with (wes (nth j Ws wd)) by (rewrite <- (map_nth wes Ws wd j); reflexivity).
+  destruct (nth j Ws wd) as [[[row rid] V] pr]. cbn [rfact] in RW. destruct RW as [F1 [F2 [F3 _]]].
+  rewrite (let_some _ _ _ _ _ (F1 (GL l))), (let_some _ _ _ _ _ (F2 (GL l))). exact (F3 l).
+Qed.
+
+Lemma hd_es : forall Ws, (filter nz Ws = [] -> concat (map wes Ws) = []) /\
+  (forall w Fs, filter nz Ws = w :: Fs -> exists x P', concat (map wes Ws) = pk [wrid w] x :: P').
+Proof.
+  induction Ws as [|w Ws [IH1 IH2]]; [split; [reflexivity | discriminate] |].
+  destruct w as [[[row rid] V] pr]. destruct V as [|x V].
+  - cbn [filter nz map concat wes wV app]. split; [exact IH1 | exact IH2].
+  - cbn [filter nz]. split; [discriminate |].
+    intros w Fs E. injection E as <- _. exists x, (map (pk [rid]) V ++ concat (map wes Ws)). reflexivity.
+Qed.
+
+(** The pairs are sorted, their keys decode, and [gfold] makes one group
+    per request with values. *)
+Lemma es_props : forall Ws, Forall (fun w => gsorted gcmp (wV w) = true) Ws ->
+  gsorted gcmp (map wrid (filter nz Ws)) = true -> Forall (fun w => dok (wrid w)) (filter nz Ws) ->
+  gsorted pair_cmp (concat (map wes Ws)) = true /\ Forall (kok 1) (concat (map wes Ws)) /\
+  GirProof.gfold (concat (map wes Ws)) = map (fun w => GT [GT [wrid w]; GL (wV w)]) (filter nz Ws).
+Proof.
+  induction Ws as [|w Ws IH]; intros HV HR HD; [split; [reflexivity | split; [constructor | reflexivity]] |].
+  inversion HV as [|? ? Hw HV']; subst.
+  destruct w as [[[row rid] V] pr]. destruct V as [|x V].
+  - cbn [filter nz map concat wes wV app] in HR, HD |- *. exact (IH HV' HR HD).
+  - change (concat (map wes ((row, rid, x :: V, pr) :: Ws))) with (map (pk [rid]) (x :: V) ++ concat (map wes Ws)).
+    cbn [filter nz] in HR, HD |- *. cbn [map wrid] in HR. cbn [wV] in Hw.
+    inversion HD as [|? ? [u Du] HD']; subst. cbn [wrid] in Du.
+    destruct (IH HV' (gsorted_tail _ _ _ HR) HD') as [S1 [K1 G1]].
+    assert (Dk : decs [rid] = Some [u]) by (unfold decs; cbn [map all_some]; rewrite Du; reflexivity).
+    (* the next request with values: its id above *)
+    assert (NX : forall w' Fs, filter nz Ws = w' :: Fs -> exists u', dec (wrid w') = Some u' /\ value_cmp u u' = Lt).
+    { intros w' Fs EF. rewrite EF in HR, HD'. cbn [map] in HR. rewrite gsorted_cons2 in HR.
+      destruct (gcmp rid (wrid w')) eqn:C; try discriminate.
+      inversion HD' as [|? ? [u' Du'] _]; subst. exists u'. split; [exact Du' |].
+      unfold gcmp in C. rewrite Du, Du' in C. exact C. }
+    split; [| split].
+    + apply (sorted_grp [rid] [u]); [exact Dk | exact Hw | exact S1 |].
+      intros p P' Ep y. destruct (filter nz Ws) as [|w' Fs] eqn:EF.
+      * rewrite (proj1 (hd_es Ws) EF) in Ep. discriminate.
+      * destruct (proj2 (hd_es Ws) w' Fs EF) as [x' [P'' Ep']]. rewrite Ep in Ep'. injection Ep' as -> _.
+        destruct (NX w' Fs eq_refl) as [u' [Du' C]].
+        unfold pair_cmp, pk. cbn [row_cmp]. unfold decs. cbn [map all_some]. rewrite Du, Du'. cbn [vals_cmp]. rewrite C. reflexivity.
+    + apply Forall_app. split; [| exact K1].
+      apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [v [<- _]].
+      exists [rid], v, [u]. split; [reflexivity | split; [reflexivity | exact Dk]].
+    + assert (Hh : GirProof.gfold (concat (map wes Ws)) = [] \/ exists K' vs rest u',
+                   GirProof.gfold (concat (map wes Ws)) = GT [GT K'; GL vs] :: rest /\ decs K' = Some u' /\ vals_eqb u' [u] = false).
+      { rewrite G1. destruct (filter nz Ws) as [|w' Fs] eqn:EF; [left; reflexivity | right].
+        destruct (NX w' Fs eq_refl) as [u' [Du' C]].
+        exists [wrid w'], (wV w'), (map (fun w => GT [GT [wrid w]; GL (wV w)]) Fs), [u'].
+        split; [reflexivity | split; [unfold decs; cbn [map all_some]; rewrite Du'; reflexivity |]].
+        destruct (vals_eqb [u'] [u]) eqn:Ev; [| reflexivity].
+        apply GirProof.vals_eqb_true in Ev. injection Ev as ->. rewrite value_cmp_refl in C. discriminate. }
+      rewrite (gfold_grp [rid] [u] (x :: V) _ Dk ltac:(discriminate) Hh), G1. reflexivity.
+Qed.
+
+(** The group code over sorted pairs whose keys decode (as in
+    [GirFuseGroup.grw_ok]). *)
+Lemma grp_val : forall G rho ts t pc E,
+  geval G [GL []] pc = Some (GL E) -> gsorted pair_cmp E = true -> Forall (kok 1) E ->
+  geval G rho (XFoldR (XFoldR (XPrim (PSortPairs ts t) [XWith [XNil] pc]) XNil gbody) XNil (mbody 1)) =
+    Some (GL (map rowg (GirProof.gfold E))).
+Proof.
+  intros G rho ts t pc E HE SE FE.
+  rewrite !geval_foldr. rewrite (prim1_eval _ _ _ _ (GL E)).
+  2:{ rewrite geval_with. cbn [gevals geval]. exact HE. }
+  replace (prim_sem (PSortPairs ts t) [GL E]) with (Some (GL E)) by (cbn [prim_sem]; unfold sort_dedup; rewrite SE; reflexivity).
+  rewrite geval_nil. cbv beta iota.
+  rewrite (gc_ok G rho 1 E FE). cbv beta iota.
+  rewrite (mb_ok G rho 1 _ (proj1 (gfold_ok _ E FE))). reflexivity.
+Qed.
+
+Lemma copy_ok : forall G rho xs, foldr_go G rho (XCons (XVar 0) (XVar 1)) (GL []) xs = Some (GL xs).
+Proof. intros G rho xs. induction xs as [|x xs IH]; [reflexivity |]. cbn [foldr_go]. rewrite IH. reflexivity. Qed.
+
+Lemma decs_all : forall V, Forall dok V -> exists vs, decs V = Some vs.
+Proof.
+  induction 1 as [|v V [u Du] _ [vs IH]]; [exists []; reflexivity |].
+  exists (u :: vs). unfold decs in *. cbn [map all_some]. rewrite Du, IH. reflexivity.
+Qed.
+
+Lemma rows_sorted : forall Fs, Forall (fun w => Forall dok (wV w)) Fs ->
+  gsorted gcmp (map wrid Fs) = true -> Forall (fun w => dok (wrid w)) Fs ->
+  gsorted row_cmp (map grow Fs) = true.
+Proof.
+  induction Fs as [|w Fs IH]; intros HV HR HD; [reflexivity |].
+  inversion HV as [|? ? Hw HV']; subst. inversion HD as [|? ? Dw HD']; subst.
+  destruct Fs as [|w' Fs']; [reflexivity |].
+  pose proof (IH HV' (gsorted_tail _ _ _ HR) HD') as IH'.
+  cbn [map] in HR |- *. rewrite gsorted_cons2 in HR |- *.
+  destruct (gcmp (wrid w) (wrid w')) eqn:C; try discriminate.
+  inversion HV' as [|? ? Hw' _]; subst. inversion HD' as [|? ? Dw' _]; subst.
+  destruct w as [[[row rid] V] pr]. destruct w' as [[[row' rid'] V'] pr']. cbn [wrid wV grow] in *.
+  destruct Dw as [u Du]. destruct Dw' as [u' Du']. destruct (decs_all V Hw) as [vs Dv]. destruct (decs_all V' Hw') as [vs' Dv'].
+  unfold gcmp in C. rewrite Du, Du' in C.
+  assert (D1 : decs [rid; GL V] = Some [u; list_to_value vs]) by (unfold decs; cbn [map all_some]; rewrite Du, dec_gl, Dv; reflexivity).
+  assert (D2 : decs [rid'; GL V'] = Some [u'; list_to_value vs']) by (unfold decs; cbn [map all_some]; rewrite Du', dec_gl, Dv'; reflexivity).
+  unfold row_cmp. rewrite D1, D2. cbn [vals_cmp]. rewrite C. exact IH'.
+Qed.
+
+Lemma g9_empty : forall G rho g9, geval G rho (XPrim (PBin OEq) [XPrim PLen [XGlob g9]; XConst (GI 0)]) = Some (GB true) ->
+  geval G rho (XPrim PToList [XGlob g9]) = Some (GL []).
+Proof.
+  intros G rho g9 H. rewrite geval_prim in H. cbn [gevals] in H. rewrite geval_prim in H. cbn [gevals geval] in H.
+  rewrite geval_prim. cbn [gevals geval].
+  destruct (nth_error G g9) as [tg|]; [| discriminate].
+  destruct (prim_sem PLen [tg]) as [z|] eqn:Ez; [| discriminate].
+  apply eq_z in H. subst z.
+  destruct tg; cbn [prim_sem] in Ez |- *; try discriminate.
+  all: destruct (in_range _); [| discriminate]; injection Ez as Ez.
+  all: match goal with l : list gv |- _ => destruct l; [reflexivity | cbn [length] in Ez; lia] end.
+Qed.
+
+(** [items]' code, as GirGen leaves it after [GirFuse]: its row input
+    merged with the sorted rows of the group code over the pairs of [pc]. *)
+Definition itm (m1 m2 : list ty) (g9 : nat) (ts : list ty) (t : ty) (pc : ge) : ge :=
+  XPrim PArr [XPrim (PMergeRows m1) [XPrim PToList [XGlob g9];
+    XPrim (PSortRows m2) [XWith [XNil] (XFoldR (XFoldR (XFoldR (XPrim (PSortPairs ts t) [XWith [XNil] pc]) XNil gbody) XNil (mbody 1))
+                                            (XVar 0) (XCons (XVar 0) (XVar 1)))]]].
+
+Lemma Forall_filter' : forall (A : Type) (P : A -> Prop) f l, Forall P l -> Forall P (filter f l).
+Proof. intros A P f l H. apply Forall_forall. intros x Hx. apply filter_In in Hx as [Hx _]. exact (proj1 (Forall_forall P l) H x Hx). Qed.
+
+Theorem items_ok : forall G rho m1 m2 g9 ts t lo hi a1 a2 s o nl nh Ws,
+  geval G rho (XPrim (PBin OEq) [XPrim PLen [XGlob g9]; XConst (GI 0)]) = Some (GB true) ->
+  geval G [GL []] lo = Some (GI nl) -> geval G [GL []] hi = Some (GI nh) ->
+  length Ws = Z.to_nat (nh - nl) ->
+  (forall i, i < length Ws -> rfact G a1 a2 s o (nh - Z.of_nat (length Ws) + Z.of_nat i) (nth i Ws wd)) ->
+  gsorted gcmp (map wrid (filter nz Ws)) = true -> Forall (fun w => dok (wrid w)) (filter nz Ws) ->
+  geval G rho (itm m1 m2 g9 ts t (XRange lo hi (XVar 0) (XLet a1 (XLet a2 s)))) = Some (GA (map grow (filter nz Ws))).
+Proof.
+  intros G rho m1 m2 g9 ts t lo hi a1 a2 s o nl nh Ws C9 Elo Ehi LW RW HR HD.
+  assert (FW : Forall (fun w => gsorted gcmp (wV w) = true /\ Forall dok (wV w)) Ws).
+  { apply Forall_forall. intros w Hw. destruct (In_nth Ws w wd Hw) as [i [Hi <-]]. specialize (RW i Hi).
+    destruct (nth i Ws wd) as [[[row rid] V] pr]. cbn [rfact] in RW. cbn [wV]. tauto. }
+  pose proof (pc_val G a1 a2 s o lo hi nl nh Ws Elo Ehi LW RW) as PC.
+  destruct (es_props Ws (Forall_impl _ (fun w H => proj1 H) FW) HR HD) as [SE [FE GE]].
+  pose proof (grp_val G [GL []] ts t _ _ PC SE FE) as GV.
+  rewrite GE, map_map in GV.
+  replace (map (fun x => rowg (GT [GT [wrid x]; GL (wV x)])) (filter nz Ws)) with (map grow (filter nz Ws)) in GV
+    by (apply map_ext; intros [[[? ?] ?] ?]; reflexivity).
+  pose proof (rows_sorted (filter nz Ws) (Forall_filter' _ _ _ _ (Forall_impl _ (fun w H => proj2 H) FW)) HR HD) as RS.
+  set (rows := map grow (filter nz Ws)) in *.
+  unfold itm. set (W := XWith [XNil] (XFoldR _ _ _)).
+  assert (CP : geval G rho W = Some (GL rows)).
+  { unfold W. rewrite geval_with. change (gevals G rho [XNil]) with (Some [GL []]). cbv beta iota.
+    rewrite geval_foldr, GV. cbn [geval nth_error]. exact (copy_ok G [GL []] rows). }
+  rewrite (prim1_eval G rho PArr _ (GL rows)); [reflexivity |].
+  rewrite (prim2_eval G rho (PMergeRows m1) _ _ (GL []) (GL rows)); [reflexivity | apply (g9_empty G rho g9 C9) |].
+  rewrite (prim1_eval G rho (PSortRows m2) W (GL rows) CP). cbn [prim_sem]. unfold sort_dedup. rewrite RS. reflexivity.
+Qed.
+
+Print Assumptions items_ok.
