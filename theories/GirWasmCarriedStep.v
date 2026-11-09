@@ -14,7 +14,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried
   GirWasmCarriedIns GirWasmCarriedInsFoot GirWasmCarriedTail
   GirWasmCarriedEntry GirWasmCarriedFinish GirWasmCarriedScanValue
   GirWasmCarriedInput GirWasmCarriedLoad GirWasmCarriedStepObl
-  Carried GirServer.
+  GirWasmCarriedKeepCtl Carried GirServer.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -312,11 +312,30 @@ Hypothesis step_suffix_save : pinsrows_frame L -> pinsrows_frameF L ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s').
 
-(** From move_tab/keep_tab_wp and local preservation; no value claim. *)
-Hypothesis step_keep_control : forall q p F s rd tabs rows h hp,
+(** Closed: the keep code is in GirWasmCarriedKeepCtl's syntactic class
+    (keep_control_wp), so it keeps globals, pages, kh and local types and
+    leaves kd an in-range i32. The scratch locals are distinct by plan_code. *)
+Lemma step_keep_control : forall q p F s rd tabs rows h hp,
   step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   wp (si_module q) (exec F (si_module q)) (cp_keep q p) s [] (keep_control q p h hp).
+Proof.
+  intros q p F s rd tabs rows h hp Pre Static Ready _.
+  pose proof Static as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & _).
+  destruct Code as (_ & _ & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
+    Ec & Em & E3 & E4 & E5 & Ete & E6 & E7 & E8 & E9 & E10 & E11 & _).
+  pose proof (keep_locals_nodup _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E4 E5 E6 E7 E8 E9 E10 E11) as Nd.
+  destruct Ready as (_ & _ & _ & A & Eg & Kh & _).
+  assert (Top : (si_top q < 2 ^ 32)%N).
+  { pose proof Pre as (_ & _ & _ & [Owned _] & _ & _ & _ & Bound & Gap & _).
+    destruct (proj1 Owned) as (hp0 & g1 & g' & E & A0 & _).
+    destruct A0 as (g0 & _ & _ & _ & H32 & _).
+    unfold si_globals in E. injection E as E1 _ _. apply N2Z.inj in E1. subst hp0.
+    rewrite Nat2N.inj_add in Bound. lia. }
+  unfold cp_keep, keep_control.
+  exact (keep_control_wp (si_module q) F (cp_kp p) (cp_ke p) (cp_kscan p) (cp_kl p) (cp_kd p)
+    (cp_kf p) (cp_kq p) (cp_kh p) (cp_tgs p) (si_sts q) s hp (si_top q) (si_tail q) h Nd Eg A Top Kh).
+Qed.
 
 (** From move_tab_values_wp and keep_str_value_wp lifted through fields/elems. *)
 Hypothesis step_keep_values : forall q p F s rd tabs rows h hp s',

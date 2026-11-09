@@ -184,6 +184,7 @@ theories/GirWasmCarriedRetain.v
 theories/GirWasmCarriedLoadObl.v
 theories/GirWasmCarriedLoadClose.v
 theories/GirWasmCarriedStepObl.v
+theories/GirWasmCarriedKeepCtl.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
