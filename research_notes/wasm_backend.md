@@ -2123,6 +2123,52 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     step_sound or a full keep_all branch proof. Items (4)-(5) are open.
     All eight Print Assumptions reports closed. Whole-tree validation
     after merging wasm-backend, through the shared lock, before commit.
+  - Active move checkpoint: `GirWasmCarriedMoveValue.v` adds four closed
+    results: `moved_ctabF`, `moved_ctab_values`, `move_tab_state_values`,
+    `move_tab_values_wp`. This now proves preservation of the next
+    table's actual row/string VALUES by move_tab, including its successful
+    copy branch and both no-copy branches. The preconditions are flat
+    schema, header and unused-gap footprints, a source buffer either
+    strictly below global 1 or at/above the input base, and the ordinary
+    cursor/u32 bounds. The result retains the table's header footprint
+    at the arena top. It does not yet shrink its bound to global 1,
+    establish ownership of all new capacities, or execute keep_str.
+  - Move proof technique: first use the union frame to retain the OLD
+    source rows in the post-copy memory; then use rY_inline_reloc_out
+    within that SAME memory, with exact destination/source byte equality.
+    This avoids the false requirement that moving into the gap preserve
+    all bytes below the old arena top. Capacity fit uses Z2N.inj_mul and
+    linear arithmetic; no nia, unbounded tactics, or new axioms.
+  - FINAL ROUND-6 HANDOFF (largest checked execution results are
+    carried_prefix_sim, carried_keep_unchanged_sound, and
+    move_tab_values_wp; no full step_sound):
+    (1) host-string semantics from load_copies DONE, executable genh-load
+    certificate acquisition OPEN; (2) dual-footprint prefix/live-view
+    rule DONE, entry-prologue and genh instantiation OPEN; (3) decoded
+    outputs through union-framed effects, unchanged-table keep execution,
+    and semantic move_tab DONE, active keep_str/keep_tab all-table
+    invariant and ownership restoration OPEN; (4) step_sound OPEN;
+    (5) gst/tick composition OPEN. No named insertion hypothesis is
+    discharged or silently replaced by lib_ok/lib_okF.
+  - Next concrete proof: instantiate keep_scan_wp's K with row values,
+    output values, capacity ownership, and a shrinking unused gap.
+    str_patch_string handles the changed field; untouched fields/rows
+    require union frames excluding BOTH that field and the remaining
+    gap. Derive these from ins_payloads_out/pinsrows_frameF and the
+    saved views' provenance. Then carry this across keep_tabs and use
+    keep_finish_wp/cinv_owned_keep_all. For the prefix, combine the
+    actual tab_globals locals equations with carried_live_fenv, and
+    cexps_app_inv with genh_step_parts. Do not apply ordinary sime to
+    the in-place insertion suffix; pins_call_wp still needs its own
+    continuation and both named insertion contracts.
+  - Round-6 validation: all 20 Print Assumptions reports across four
+    new proof files are "Closed under the global context". Each checkpoint
+    merged wasm-backend and built the whole Rocq tree through the shared
+    lock; targeted compiles used container timeout 1200. No runtime tests
+    or benchmarks (proof-only work). Source edits: the four new files,
+    shared _CoqProject, and this status section. No other agent's proof
+    file, GirWasm.v, WasmSub.v, frozen theorem statement, runtime, or
+    default changed. Coordinator additions were merged, not edited.
 - Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
   - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
     `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
