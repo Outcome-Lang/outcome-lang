@@ -2064,6 +2064,38 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried LOAD obligations, cell-loop checkpoint (`codex-wasm-carried`):
+  - In `GirWasmCarriedLoadObl.v`, `load_cell_origin` is precisely
+    RowOrigin.good with the header-safe host rY origin, conjoined with the
+    source row's COMPLETE inline extent below the current top.
+  - CLOSED: `load_cells_origin_frame`; `blk_row_origin_wp` (actual tag and
+    tuple payload stores retain byte origins); `mk_cell_row_origin_wp`
+    (actual allocator and stores, exact new cell address = old hp);
+    `mk_cell_host_cells_wp` (cons preserves the tail's cell origins).
+  - CLOSED: `load_rows_loop_origin`, executing the actual reverse raw-row
+    address / PRowEnc / mk_cell loop body. Given host tuple rows in a
+    bounded inline array, initialized ptr/count/nil locals, ordered scratch
+    locals, types, arena and host frame, it returns cells of those rows
+    satisfying load_cell_origin, together with types, grown, stack, and
+    the returned pointer's i32 range. Its invariant uses
+    skipn (length rows - iterations) rows; the source address comes from
+    the loop counter, not from semantic value equality.
+    Each theorem's Print Assumptions is `Closed under the global context`.
+  - STILL OPEN: the EXACT load_copy_provenance and load_buffer_separation
+    premises. Next connect the loop to the successful enc_rows compiler
+    equation (including scratch locals and nil setup), convert the host
+    YRaw array via row_enc, compose with arr_list_host_origin, thread the
+    results and chronological tops through generated cdefs, and transport
+    to load_trace's m3/p/c. No new Section hypothesis or strengthened
+    load_pre/load_trace was introduced; no obligation was replaced.
+  - Pitfalls: concrete tab_ty reduction unfolds set_vars and store_at;
+    refold the code with change before wp_app in mk_cell_row_origin_wp.
+    Use explicit grown_trans's intermediate local bound. cells_mono plus
+    load_origin_frame needs full source extent, not only rmem's field
+    bounds. Avoid inferring byte origins from value equality.
+  - Validation: container-timeout targeted check and whole-tree build
+    through the lock after merging wasm-backend. Only the owned new proof
+    file and this status changed in this checkpoint; no runtime/bench run.
 - Carried LOAD obligations, library checkpoint (`codex-wasm-carried`):
   - All new code is in `GirWasmCarriedLoadObl.v`. The concrete
     `proved_arr_list_instance` and its inverse prove the exact f_arr_list
