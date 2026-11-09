@@ -322,6 +322,14 @@ textarea.ticks {
   .verdict { transition: opacity 120ms; }
 }
 
-/* commands and other plain code blocks scroll on their own */
-section > pre { max-width: 40rem; overflow-x: auto; padding: 0.8rem 1rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; }
+/* All code is visible in the page flow, including the legacy tour. */
+.bench { grid-template-columns: minmax(0, 1fr); }
+.editor { border-right: 0; border-bottom: 1px solid var(--rule); align-items: flex-start; }
+.code, .hl { overflow: visible; }
+.hl { width: 100%; }
+.hl, .code textarea, .gutter { font-size: 16px; line-height: 1.8; }
+.hl, .code textarea, pre, textarea.ticks { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.source-line { display: block; min-height: 1.8em; }
+textarea.ticks { resize: none; overflow: hidden; }
+section > pre { max-width: 40rem; overflow: visible; padding: 0.8rem 1rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; }
 section > pre code { background: none; padding: 0; font-size: 0.82rem; }

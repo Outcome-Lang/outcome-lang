@@ -7,8 +7,9 @@
 //
 // Compiling and running happen in play/worker.js, on the compiler built to
 // WebAssembly; this file only draws.
-(function () {
+(async function () {
   "use strict";
+  const { formatCode } = await import('../content/code-style.mjs');
 
   // ---------- the worker ----------
 
@@ -65,10 +66,10 @@
       else if (BUILTINS.has(t)) cls = "b";
       else if (TYPES.has(t) || /^[A-Z]/.test(t)) cls = "t";
       else if (src[TOKEN.lastIndex] === "(") cls = "r";
-      out += cls ? '<span class="' + cls + '">' + esc(t) + "</span>" : esc(t);
+      out += cls ? t.split('\n').map(text => '<span class="' + cls + '">' + esc(text) + "</span>").join('\n') : esc(t);
       last = TOKEN.lastIndex;
     }
-    return out + esc(src.slice(last)) + "\n";
+    return out + esc(src.slice(last));
   }
 
   // ---------- values and facts ----------
@@ -90,7 +91,7 @@
   function setup(fig) {
     const srcEl = fig.querySelector('script[type="text/x-ol"]');
     const ticksEl = fig.querySelector('script[type="text/x-ticks"]');
-    const original = dedent(srcEl.textContent);
+    const original = formatCode(dedent(srcEl.textContent));
     const originalTicks = ticksEl ? dedent(ticksEl.textContent) : null;
     const live = fig.hasAttribute("data-live");
     const key = live ? "live" + ++liveCount : null;
@@ -165,13 +166,15 @@
     // ---- editing ----
     let badLine = 0; // the line the compiler's error points at, kept across redraws
     function sync() {
-      hl.innerHTML = highlight(ta.value);
+      hl.innerHTML = highlight(ta.value).split("\n").map(line => '<span class="source-line">' + (line || '\u200b') + '</span>').join('');
       const n = ta.value.split("\n").length;
       let g = "";
       for (let i = 1; i <= n; i++) g += '<span data-l="' + i + '"' + (i === badLine ? ' class="bad"' : "") + ">" + i + "</span>";
       gutter.innerHTML = g;
-      ta.style.height = hl.offsetHeight + "px";
-      ta.style.width = Math.max(scroller.clientWidth, hl.scrollWidth) + "px";
+      [...hl.children].forEach((line, i) => { gutter.children[i].style.height = line.getBoundingClientRect().height + 'px'; });
+      ta.style.height = Math.ceil(hl.getBoundingClientRect().height) + "px";
+      ta.style.width = scroller.clientWidth + "px";
+      if (tickTa) { tickTa.style.height = 'auto'; tickTa.style.height = (tickTa.scrollHeight + 2) + 'px'; }
       reset.hidden = ta.value === original && (!tickTa || tickTa.value === originalTicks);
     }
     ta.addEventListener("keydown", e => {

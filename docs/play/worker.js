@@ -72,9 +72,9 @@ function step(prog, rels, inputs) {
 }
 
 self.onmessage = async ({ data: q }) => {
-  await ready;
   let a;
   try {
+    await ready;
     const t0 = performance.now();
     if (q.op === "check") {
       a = compiled(P.check(q.src));
@@ -96,16 +96,19 @@ self.onmessage = async ({ data: q }) => {
         a.init = stateOf(r.prog, r.rels);
       }
       else open.delete(q.key);
+    } else if (q.op === "close") {
+      open.delete(q.key);
+      a = { ok: true };
     } else if (q.op === "tick") {
       const o = open.get(q.key);
-      if (!o) return;
+      if (!o) throw new Error("This page session ended. Run the program again.");
       const first = step(o.prog, o.rels, q.inputs);
       a = { steps: [first] };
       if (first.changed) a.steps.push(step(o.prog, o.rels, {}));
     }
     a.ms = performance.now() - t0;
   } catch (e) {
-    a = { ok: false, errors: [{ line: 0, col: 0, msg: "the compiler failed: " + (e && e.message ? e.message : e) }], report: [], printed: [], rels: [] };
+    a = { ok: false, unavailable: !P, errors: [{ line: 0, col: 0, msg: (!P ? "The compiler could not load. Build docs/play assets with npm run build:runtime, then retry. " : "The compiler failed: ") + (e && e.message ? e.message : e) }], report: [], printed: [], rels: [] };
   }
   a.id = q.id;
   a.engine = engine;

@@ -8,4 +8,4 @@ RUN curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version
       | tar -xz -C /opt \
  && ln -s /opt/binaryen-version_123/bin/* /usr/local/bin/
 USER rocq
-RUN opam install --switch=5.3.0+flambda -y --no-depexts wasm_of_ocaml-compiler.6.4.1
+RUN opam install --switch=5.3.0+flambda -y --no-depexts wasm_of_ocaml-compiler.6.4.1 digestif

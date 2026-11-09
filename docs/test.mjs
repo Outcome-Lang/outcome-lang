@@ -19,7 +19,7 @@ require(join(here, "play", "std.js"));
 for (const [f, text] of Object.entries(globalThis.OL_STD)) P.addFile("std/" + f, text);
 const { parse } = require(join(here, "assets", "ticks.js"));
 
-const html = readFileSync(join(here, "index.html"), "utf8");
+const html = readFileSync(join(here, "tour.html"), "utf8");
 const figures = [...html.matchAll(/<figure class="ol"([^>]*)>([\s\S]*?)<\/figure>/g)];
 const attr = (attrs, name) => (new RegExp(name + '(?:="([^"]*)")?(?=[\\s>]|$)').exec(attrs) || [])[1];
 const script = (body, type) => (new RegExp('<script type="' + type + '">([\\s\\S]*?)</script>').exec(body) || [])[1];

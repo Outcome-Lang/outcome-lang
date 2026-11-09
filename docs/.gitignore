@@ -2,3 +2,7 @@
 play/olplay.bc.*
 play/ol-dom.js
 play/std.js
+node_modules/
+generated/
+.artifacts/
+dist/

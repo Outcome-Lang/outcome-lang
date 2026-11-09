@@ -1,0 +1,20 @@
+{
+  "name": "outcome-language-docs",
+  "private": true,
+  "scripts": {
+    "build": "node build-app.mjs",
+    "build:runtime": "node build-runtime.mjs",
+    "package": "node package-site.mjs",
+    "dev": "node build-app.mjs && node serve.mjs",
+    "test": "node --test app.test.mjs && node demos.test.mjs && node test.mjs",
+    "test:content": "node --test app.test.mjs",
+    "test:demos": "node demos.test.mjs",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "marked": "17.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1"
+  }
+}
