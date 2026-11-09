@@ -1,16 +1,18 @@
-(** * Static data versus spare table capacity: a missing carried invariant
+(** * Static data versus spare table capacity: why carried_ready has caps_apart
 
     [step_retained_bound] asks for every static data segment intact below
-    the kept top after the step. [carried_ready] does not keep a table's
-    reserved capacity apart from the static data, and the insertion
-    contract ([pins_post], [pins_foot_post], [ins_payloads_out]) lets an
-    in-place insertion write anywhere in that capacity. The checked state
-    below is carried-ready, meets [pins_pre], and has a successor meeting
-    every insertion postcondition, yet no top keeps its static data. So the
-    data conjunct of [step_retained_bound] cannot follow from [step_pre]
-    and the four library/insertion contracts: carried_ready needs (and the
-    step must restore) capacity/static-data disjointness. This is a
-    countermodel of the contract boundary, NOT a claim about [ins_fn]. *)
+    the kept top after the step. The carried invariant WITHOUT [caps_apart]
+    ([carried_ready_old] below: cinv_owned and self-payload separation) does
+    not keep a table's reserved capacity apart from the static data, and the
+    insertion contract ([pins_post], [pins_foot_post], [ins_payloads_out])
+    lets an in-place insertion write anywhere in that capacity. The checked
+    state below meets carried_ready_old and [pins_pre], and has a successor
+    meeting every insertion postcondition, yet no top keeps its static data.
+    So the data conjunct of [step_retained_bound] could not follow from
+    [step_pre] and the four library/insertion contracts. The current
+    [carried_ready] adds [caps_apart] (capacity/static-data disjointness),
+    which this state violates ([dneed_not_ready]). This is a countermodel
+    of the contract boundary, NOT a claim about [ins_fn]. *)
 From Stdlib Require Import ZArith NArith List Bool Lia String Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmProof GirWasmSim GirWasmFoot
@@ -86,7 +88,13 @@ Proof.
   - change (64 <= x < 64 + 1 -> ~ (8 <= x < 8 + 16 \/ 32 <= x < 32 + 8 * 2)). lia.
 Qed.
 
-Lemma dneed_ready : carried_ready dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1).
+(** The carried invariant before [caps_apart] was added to [carried_ready]. *)
+Definition carried_ready_old M sts rows g m :=
+  cinv_owned M sts rows g m /\
+  forall j tys rs, nth_error sts j = Some tys -> nth_error rows j = Some rs ->
+    ins_payloads_out (mem_bytes m) j tys (List.length rs).
+
+Lemma dneed_ready : carried_ready_old dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1).
 Proof.
   split; [split |].
   - exists 80, 80, []. split; [reflexivity |]. split.
@@ -146,7 +154,7 @@ Lemma dneed_new_data : forall lim,
 Proof. intros lim [_ R]. vm_compute in R. congruence. Qed.
 
 Theorem carried_ready_need_data_apart :
-  carried_ready dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1) /\
+  carried_ready_old dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1) /\
   pins_pre dneed_old 80 0 [TStr] (YL (tab_ty [TStr])) [V32 0] dneed_rows [] /\
   pins_post (dneed_state dneed_old) 80 0 [TStr] dneed_rows [] (dneed_state dneed_new) /\
   pins_foot_post dneed_old 80 0 [TStr] (YL (tab_ty [TStr])) [V32 0] dneed_rows [] dneed_new 80 /\
@@ -158,4 +166,22 @@ Proof.
   intros lim H. inversion H as [| dt ds Hd _ E]. exact (dneed_new_data lim Hd).
 Qed.
 
+(** The strengthened invariant excludes the countermodel: its spare
+    capacity [32, 48) overlaps the static data [32, 41). *)
+Lemma dneed_not_apart : ~ caps_apart dneed_module [[TStr]] dneed_old.
+Proof.
+  intros H. pose proof (H 0%nat [TStr] dneed_data eq_refl (or_introl eq_refl) 32) as X.
+  assert (Eb : cbuf dneed_old 0 = 32) by (vm_compute; reflexivity).
+  assert (Ee : cend dneed_old 0 [TStr] = 48) by (vm_compute; reflexivity).
+  rewrite Eb, Ee in X. change (d_offset dneed_data) with 32 in X.
+  change (N.of_nat (List.length (d_bytes dneed_data))) with 9 in X.
+  destruct (X ltac:(lia) ltac:(lia)); lia.
+Qed.
+
+Corollary dneed_not_ready :
+  ~ carried_ready dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1).
+Proof. intros H. exact (dneed_not_apart (proj2 (proj2 H))). Qed.
+
 Print Assumptions carried_ready_need_data_apart.
+Print Assumptions dneed_not_apart.
+Print Assumptions dneed_not_ready.

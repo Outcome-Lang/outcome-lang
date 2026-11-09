@@ -187,6 +187,7 @@ theories/GirWasmCarriedLoadClose.v
 theories/GirWasmCarriedStepObl.v
 theories/GirWasmCarriedKeepCtl.v
 theories/GirWasmCarriedDataNeed.v
+theories/GirWasmFootUnion3.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
@@ -213,3 +214,7 @@ extraction/Extract.v
 extraction/ExtractDelegation.v
 extraction/DelegationAssumptions.v
 extraction/ExtractWasmSub.v
+theories/GirWasmCarriedRowPatch.v
+theories/GirWasmCarriedKeepMem.v
+theories/GirWasmCarriedKeepTrack.v
+theories/GirWasmCarriedKeepRun.v
