@@ -1668,7 +1668,8 @@ let inference_note () =
 
 (* What the checker cannot see into, in the rules behind a failing case:
    expressions it cannot translate, aggregates, and multiplication of two
-   variables. With none of these, the case only uses what it reasons about
+   variables, and division or remainders not resolved by constant/residue
+   reasoning. With none of these, the case only uses what it reasons about
    completely, so it can most likely really happen. *)
 let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (rules : (C.rule * pos) list)
     (lits : C.lit list) : string list =
@@ -1706,7 +1707,8 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
   let is_const = function C.TC _ -> true | _ -> false in
   let rec nl (t : C.tm) =
     match t with
-    | C.TBin ((C.OMul | C.ODiv | C.OMod), a, b) -> ((not (is_const a)) && not (is_const b)) || nl a || nl b
+    | C.TBin (C.OMul, a, b) -> ((not (is_const a)) && not (is_const b)) || nl a || nl b
+    | C.TBin ((C.ODiv | C.OMod), a, b) -> not (is_const a && is_const b) || nl a || nl b
     | C.TBin (_, a, b) -> nl a || nl b
     | C.TUn (_, a) -> nl a
     | C.TIf (x, a, b) -> nl x || nl a || nl b
@@ -1718,7 +1720,7 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
   List.fold_left
     (fun acc x -> if List.mem x acc then acc else acc @ [ x ])
     []
-    (List.concat_map per rules @ if nonlinear then [ "multiplication or division of two variables" ] else [])
+    (List.concat_map per rules @ if nonlinear then [ "nonlinear multiplication, division, or unresolved remainders" ] else [])
 
 let hint ?(outcome = "") (parts : string list) : string =
   match parts with

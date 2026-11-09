@@ -17050,9 +17050,9 @@ let fold_un cls o a =
              | None -> TUn (o, a))
   | _ -> TUn (o, a)
 
-(** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
+(** val fold_bin_const : tm list list -> binop -> tm -> tm -> tm **)
 
-let fold_bin cls o a b0 =
+let fold_bin_const cls o a b0 =
   match const_of cls a with
   | TC v ->
     (match const_of cls b0 with
@@ -17062,6 +17062,131 @@ let fold_bin cls o a b0 =
         | None -> TBin (o, a, b0))
      | _ -> TBin (o, a, b0))
   | _ -> TBin (o, a, b0)
+
+(** val mod_literal : tm -> tm **)
+
+let rec mod_literal t0 = match t0 with
+| TUn (o, a) -> fold_un [] o (mod_literal a)
+| TBin (o, a, b0) -> fold_bin_const [] o (mod_literal a) (mod_literal b0)
+| _ -> t0
+
+(** val mod_match : tm list list -> Big_int_Z.big_int -> tm -> tm -> bool **)
+
+let mod_match cls m t0 = function
+| TBin (o, a, b0) ->
+  (match o with
+   | OMod ->
+     (&&) (tm_eqb (rep cls a) (rep cls t0))
+       (tm_eqb (mod_literal (const_of cls b0)) (TC (VInt m)))
+   | _ -> false)
+| _ -> false
+
+(** val mod_lookup :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let mod_lookup cls m t0 =
+  match find (existsb (mod_match cls m t0)) cls with
+  | Some c ->
+    (match find is_tc (List.map mod_literal c) with
+     | Some t1 ->
+       (match t1 with
+        | TC v -> (match v with
+                   | VInt r -> Some r
+                   | _ -> None)
+        | _ -> None)
+     | None -> None)
+  | None -> None
+
+(** val mod_known :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let mod_known cls m t0 =
+  match const_of cls t0 with
+  | TC v ->
+    (match v with
+     | VInt z0 -> Some (Z.modulo z0 m)
+     | _ -> mod_lookup cls m t0)
+  | _ -> mod_lookup cls m t0
+
+(** val mod_eval :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let rec mod_eval cls m t0 =
+  match mod_known cls m t0 with
+  | Some r -> Some r
+  | None ->
+    (match t0 with
+     | TUn (o, a) ->
+       (match o with
+        | ONeg ->
+          (match mod_eval cls m a with
+           | Some x -> Some (Z.modulo (Z.sub Big_int_Z.zero_big_int x) m)
+           | None -> None)
+        | _ -> None)
+     | TBin (o, a, b0) ->
+       (match o with
+        | OAdd ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.add x y) m)
+              | None -> None)
+           | None -> None)
+        | OSub ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.sub x y) m)
+              | None -> None)
+           | None -> None)
+        | OMul ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.mul x y) m)
+              | None -> None)
+           | None -> None)
+        | _ -> None)
+     | _ -> None)
+
+(** val mod_arg : tm list list -> tm -> tm **)
+
+let mod_arg cls t0 =
+  match find (fun c -> existsb (tm_eqb t0) c) cls with
+  | Some c ->
+    (match find (fun u ->
+             match u with
+             | TUn (o, _) -> (match o with
+                              | ONeg -> true
+                              | _ -> false)
+             | TBin (o, _, _) ->
+               (match o with
+                | OAdd -> true
+                | OSub -> true
+                | OMul -> true
+                | _ -> false)
+             | _ -> false) c with
+     | Some u -> u
+     | None -> t0)
+  | None -> t0
+
+(** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
+
+let fold_bin cls o a b0 =
+  match o with
+  | OMod ->
+    (match const_of cls b0 with
+     | TC v ->
+       (match v with
+        | VInt m ->
+          if Z.eqb m Big_int_Z.zero_big_int
+          then fold_bin_const cls o a b0
+          else (match mod_eval cls m (mod_arg cls a) with
+                | Some r -> TC (VInt r)
+                | None -> fold_bin_const cls o a b0)
+        | _ -> fold_bin_const cls o a b0)
+     | _ -> fold_bin_const cls o a b0)
+  | _ -> fold_bin_const cls o a b0
 
 (** val fold_pr : tm list list -> tm -> tm -> tm **)
 

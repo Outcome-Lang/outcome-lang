@@ -1,0 +1,4 @@
+(test
+ (name modular_checks)
+ (libraries ollang oc_core zarith)
+ (deps even_counter.ol))

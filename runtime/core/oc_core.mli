@@ -4382,6 +4382,23 @@ val const_of : tm list list -> tm -> tm
 
 val fold_un : tm list list -> unop -> tm -> tm
 
+val fold_bin_const : tm list list -> binop -> tm -> tm -> tm
+
+val mod_literal : tm -> tm
+
+val mod_match : tm list list -> Big_int_Z.big_int -> tm -> tm -> bool
+
+val mod_lookup :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_known :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_eval :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_arg : tm list list -> tm -> tm
+
 val fold_bin : tm list list -> binop -> tm -> tm -> tm
 
 val fold_pr : tm list list -> tm -> tm -> tm

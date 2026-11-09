@@ -819,7 +819,13 @@ A required fact must be one the rule reads. The reasoning is a decision procedur
 `&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`, and
 `f(a, b) == f(c, d)` when `a == c` and `b == d`, by congruence closure:
 `Props.theory_cc_sound`) and linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
-is complete only over the rationals.
+is complete only over the rationals. Known remainders also propagate through
+addition, subtraction, multiplication and negation for a fixed nonzero modulus
+(`Props.mod_eval_ok`). For example, `always n % 2 == 0` is preserved by updates
+to `n + 2`, `n - 2`, or `n * 2`. Nonzero residues and negative moduli work too.
+This is partial modular reasoning, not a complete solver for division or
+arbitrary modular equations; an unresolved remainder is reported as a checker
+limitation rather than evidence of a reachable counterexample.
 
 An expression it cannot take apart (a `fold`, a `match`, a list, a function that uses
 them) is an opaque term to it: the expression, applied to the values of its variables.
