@@ -3489,8 +3489,10 @@ are still unproved. No changes to `GirWasm.v`, `WasmSub.v`, the carried
 contracts, or another agent's proof files. Shared edits: `_CoqProject`
 and this design document.
 
-Checkpoint validation: merged `wasm-backend` (already current at 741dd96),
-then the whole Rocq tree passed through the shared lock. Explicit audit:
+Checkpoint commits: `6ac79da` adds the insertion prerequisites;
+`cbdb3e8` merges the concurrently advanced `wasm-backend` through `d658980`
+(the two carried-load files are merge-only, not direct edits). The whole
+Rocq tree passed through the shared lock again after that merge. Explicit audit:
 all 23 prints say `Closed under the global context`
 (`scratch/round10-assumptions.log`). Runtime `dune build` and
 `OL_GEN=check dune test -j1` passed (cached test successes); `gen_server`
@@ -3501,6 +3503,25 @@ suite cases passed in both reload/chained modes. Friendzi 20 6 2 passed
 and the documented `FZ_NOPROVE=1` workaround; its mount was read-only.
 Agreement log: `scratch/round10-agree.log`. These were agreement checks,
 not benchmarks; their incidental timing output is not a measurement.
+
+Round-10 item 2 is diagnosed in the Corpus section below: the rejected
+Epochs instruction is in the compiled `step`, not a library instance.
+`YBot` has no flat slots; using a bottom-typed variable as an `XIf`
+condition emits no value and lets `if` consume an earlier concrete i64.
+`cexp` was not edited. Item 3 (accessors/comparisons, inline bump allocation,
+and a full corpus rerun) was not started. The final execution obligations
+for item 1 remain `pins_post` plus `ins_result_copies` for nonempty calls;
+the **last named carried-state hypotheses are still open**. Do not infer
+library-contract closure from the new conditional footprint theorems.
+
+Final round-10 validation after the carried merge and Epochs diagnosis:
+whole Rocq tree green; runtime build and `OL_GEN=check dune test -j1`
+green; explicit `gen_server` rerun green; all six suite cases agree in
+reload/chained modes; Friendzi again 438/438 checked/generated ticks with
+the same documented workaround. Log: `scratch/round10-final-agree.log`.
+All changes are committed on `codex-wasm-prims`; no backend or fusion
+default was enabled. Resume item 1 at its execution/copy invariant, not
+at the already-closed footprint reconstruction.
 
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
@@ -4865,3 +4886,91 @@ Friendzi was checked separately after the primitive change: 438/438
 generated ticks, all agreeing under `OL_GEN=check FZ_INCR=check`, with
 `FZ_NOPROVE=1` for its existing rule-501 property failure as documented in
 the primitives status. No default-on switch was changed.
+
+### Epochs validation diagnosis (2026-11-08, primitives round 10)
+
+**Compiler-piece item: a zero-slot `YBot` condition emits a bare `if` over
+an earlier concrete operand.** This is not a library-instance bug. No
+change to `GirWasm.v`/`cexp` was made for this diagnosis.
+
+Reproduced with `OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=0`, separately
+with the mixed and bench libraries. `OL_WASM_DIAG=2` recorded the step
+definitions, `OL_WASM_SAVE` saved each actual module, and
+`wasm-tools validate` plus `wasm-tools print --print-offsets` located the
+first invalid instruction:
+
+| library | exported function | failing instruction offset | preceding instruction |
+|---|---|---|---|
+| mixed (default) | `step`, function 846 | `0x5cbd4` (379860), `if` | `0x5cbd1`, `i64.load` |
+| bench | `step`, function 845 | `0x64bca` (412618), `if` | `0x64bc7`, `i64.load` |
+
+Both validators report `type mismatch: expected i32, found i64`. The
+relevant mixed-library WAT is:
+
+```wat
+;; An earlier integer term is already on the operand stack.
+local.get 11544
+local.get 11536
+local.set 11546
+local.get 11546
+i32.const 8
+i32.add
+local.set 11547
+local.get 11547
+i64.load               ;; integer accumulator field
+if                     ;; 0x5cbd4: no boolean operand was emitted
+  i64.const 1
+  local.set 11548
+else
+  i64.const 0
+  local.set 11548
+end
+```
+
+This sequence has the shape of the group-count expression in
+`examples/epochs/epochs.ol:322`,
+`acc.1.0 + (if fresh then 1 else 0)`, in the `llm_chart` fold. The empty
+list specialization emits an unreachable fold body, including several
+earlier `unreachable` instructions. Those do **not** make later concrete
+values untyped: the subsequent `i64.load` pushes an i64, and `if` must
+consume an i32.
+
+The compiler cause is independently reproduced with this tiny GIR term,
+with no library instance calls:
+
+```coq
+Definition repro := XLet XBail
+  (XPrim (PBin OAdd)
+    [XConst (GI 1); XIf (XVar 0) (XConst (GI 1)) (XConst (GI 0))]).
+Eval vm_compute in
+  (match cexp mixed_lib 0 [] [] repro (mk_cst [] [] []) with
+   | Some (t, code, c) => Some (t, firstn 4 code, c_locals c)
+   | None => None
+   end).
+(* Some (YI,
+   [IUnreachable; IConst I64 1;
+    IIf None [IConst I64 1; ILocalSet 0] [IConst I64 0; ILocalSet 0];
+    ILocalGet 0], [I64; I64; I64; I64; I64]) *)
+```
+
+`flat YBot = []` (`GirWasm.v`, `flat`), so the `XVar` case's
+`get_vars k (nflat YBot)` emits `[]`. The `XIf` case accepts it because
+`sub YBot YB = true`, then appends `IIf` without producing a boolean or
+re-establishing an unreachable stack at that use. Consequently the
+previous arithmetic operand becomes its condition. A standalone WAT
+reduction of that prefix also fails `wasm-tools validate` at `0x1d` with
+the same i32/i64 mismatch. Compiler follow-up: make bottom-typed uses
+preserve Wasm stack typing (including under nested operand evaluation),
+and add validator regressions for this term and Epochs. An earlier
+`unreachable` is insufficient; changing the libraries cannot repair it.
+
+Reproduction artifacts in this worktree: `scratch/round10_diag.sh`,
+`scratch/epochs-{mixed,bench}.{diag,wasm,wat,validate}`,
+`scratch/EpochsRepro.v`, and `scratch/epochs-ybot-if.{wat,wasm,validate}`.
+The real-module command is
+`runtime/_build/default/bench/corpus.exe examples/epochs/epochs.ol scratch/corpus-round9/epochs.rec`
+with the environment above and `OL_WASM_LIB=mixed` or `bench`; all Docker
+commands ran through the shared lock. Each replay has 41 events, zero
+failed events, zero generated/checked Wasm events, and interpreter-fallback
+digest `910fd9d980eca68b2fed23afa8e9e0b9`. This diagnosis does not change
+the corpus acceptance count or claim Wasm agreement for Epochs.
