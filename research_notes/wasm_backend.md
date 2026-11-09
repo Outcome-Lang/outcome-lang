@@ -2064,6 +2064,50 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`, third holder), ownership checkpoint:
+  **CLOSED `step_keep_ownership`** (Lemma with the identical statement in
+  GirWasmCarriedStep's Section). `Print Assumptions step_gst_sound` inside
+  the Section: step_suffix_save, library_values, library_footprints,
+  insertion_frame, insertion_footprints, L. After End: Closed under the
+  global context. `step_gst_sound_proved_library` now takes ONE argument
+  (step_suffix_save).
+  - KeepTrack: `ownF st lo` (start cursor st: tabF's third footprint is
+    now (g1, st)); trk keeps (st, lo) existential; own_patch/own_move need
+    st <= d; `trk_ctabF`.
+  - KeepRun: `plc`/`capF` (a capacity inside its initial one, in a gap
+    block, or empty), `finX j u e m` (unreached tables have no footprint
+    in the gap; finished ones have placed capacities; pairwise among
+    finished: footprints out of each other's capacity, capacities apart),
+    carried in oth/tabI; `finX_step`, `finX_finish`, `plc_apart`,
+    `ownF_begin`. New Section hypothesis `CapD0` (boundary capacities
+    pairwise apart). keep_results returns ins_payloads_out, capF and the
+    pairwise facts (at hp and, flag 0, at the kept cursor).
+  - suffix_bound gained ONE conjunct (internal interface between this
+    holder's two obligations; the composed theorem is unchanged): the
+    next tables' capacities are pairwise apart.
+  - FINDING (lwf1 when si_top = base): suffix_bound's lwf1 is derivable
+    from the gap footprint only when the gap [si_top, base) is nonempty
+    (a payload avoiding a nonempty gap and starting below it ends below
+    it). With si_top = base nothing excludes a payload straddling global
+    1 except provenance. The keep only needs lwf1 while the flag is 0, and
+    a table >= global 1 with nonempty capacity cannot move into an empty
+    gap (its move sets the flag), so the fix is to weaken lwf1 in
+    suffix_bound to `lwf1 \/ (si_top = base /\ base <= cbuf /\ cbuf <
+    cend)` and make wrk's lwf1 conditional on flag 0 (not done yet).
+  - FINDING (proved_lib cannot compile a stateful step): genh's step
+    defs start with `encs`; a state relation's encs entry is `XMatchL
+    (XGlob i) (XGlob c) (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList
+    [XGlob c]; enc_rows i ts]])`, and proved_inst has NO PToList
+    instance (the table global c is a YRef/YA, never YBot), so cdefs
+    fails. Likewise cg_head's `PArr [XNil]` (YL YBot: arr_list_ready
+    YBot is false) and `PMergeRows [XNil; _]` (no [YL YBot; YV]
+    instance) never compile under proved_lib (checked by vm_compute).
+    Hence `step_pre proved_lib q` forces si_sts q = [] (|sts| = |rows| =
+    |states_of prog| = |gk_states|), and any closure of
+    step_gst_sound_proved_library covers only state-free programs. To
+    make the proved carried kind meaningful, proved_lib needs a PToList
+    instance and merge/array instances accepting the generator's typed
+    nil (or the generator must emit a typed empty vector).
 - STEP obligations (`wasm-cstep`, second holder), keep checkpoint:
   **CLOSED `step_keep_values`, `step_keep_outputs`, `step_retained_bound`**
   (Lemmas with the identical statements, inside GirWasmCarriedStep's
