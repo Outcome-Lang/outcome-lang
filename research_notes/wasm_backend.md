@@ -2078,6 +2078,26 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     sime_f_all for the prefix. Validation: targeted compile printed both
     closed reports; whole-tree build through the shared lock before
     commit. Only this new proof file, _CoqProject and this status edited.
+  - Prefix checkpoint: `GirWasmCarriedPrefix.v` adds six closed results:
+    `tab_fenv_at`, `carried_live_fenv`, `cinv_owned_grown`,
+    `cexps_app_inv`, `cexps_simF2`, `carried_prefix_sim`.
+    `carried_live_fenv` derives both header and gap footprints for actual
+    live `YRef` handles in locals at an arbitrary base, from cinv_owned.
+    `carried_prefix_sim` runs `cd ++ ce`, where cd compiles definitions
+    and ce compiles a list of tuple slots, under lib_ok/lib_okF for L and
+    okA for those expressions. Its postcondition gives run_defs/gevals,
+    the exact value words, minv and fenv for the computed globals, fsYs
+    for BOTH regions, grown, and cinv_owned for the original tables.
+    `cexps_app_inv` identifies such a prefix inside the complete tuple
+    compilation without requiring a simulation of the suffix.
+  - Item (2)'s parametric prefix/live-view execution rule is DONE.
+    Integration with the complete genh entry is OPEN: instantiate the
+    host-input fenv/minv after the prologue, prove generated prefix okA,
+    and handle the mutation-aware suffix. The generic library hypotheses
+    remain explicit; this does not prove lib_ok of an insertion library.
+    Items (3)-(5) remain open. All six Print Assumptions reports closed.
+    Target compile and whole-tree build use the shared lock; no compiler,
+    runtime, frozen definition, default, or other agent's proof changed.
 - Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
   - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
     `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
