@@ -2059,6 +2059,117 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
+  - FINAL ROUND-8 HANDOFF (current exact open named obligations):
+    load: `load_copy_provenance`, `load_buffer_separation`;
+    step: `step_generated_plan`, `step_suffix_save`, `step_keep_control`,
+    `step_keep_values`, `step_keep_outputs`, `step_retained_bound`,
+    `step_keep_ownership`. The library premises stay parametric:
+    `library_values`/`load_library_values : lib_ok alloc L`,
+    `library_footprints`/`load_library_footprints : lib_okF alloc L`,
+    `insertion_frame : pinsrows_frame L`, and `insertion_footprints :
+    pinsrows_frameF L`. No concrete insertion or list-PArr instance was
+    claimed. The complete carried theorem is STILL CONDITIONAL.
+  - The top-down assembly and gst/tick composition are in commit
+    `2c75eb3`; load-to-recurrent-invariant assembly in `42963c7`;
+    executable input obligation discharge in `c4e41e7`.
+  - Retained-bound checkpoint: `GirWasmCarriedRetain.v` closes
+    `string_bound_shrink`, `keep_str_retained_value`, and
+    `keep_str_retained_wp`. The last theorem executes the actual keep_str
+    and returns the SAME string represented at `kept_top` read from the
+    resulting cursor/fallback locals, not just at hp. It covers copies,
+    skipped old strings, and insufficient-gap fallback. It requires the
+    descriptor to be below the initial cursor and, when pointer < g1,
+    the WHOLE old payload extent below g1. Both conditions are explicit.
+    This closes the single-field shrinking sub-fact of
+    `step_retained_bound`; lifting across flat rows and tables remains
+    part of that existing named obligation. All three assumption reports
+    are Closed under the global context. No new hypothesis was added.
+  - Exact next steps within the existing obligation list: obtain the
+    fresh copy trace and disjoint capacities at the m3/p/c returned by
+    `load_genh_boundary` (not a value-only guessed boundary); instantiate
+    `plan_static`/`plan_code` for the generated function; execute the
+    mutation/output-saving suffix using the named insertion contracts;
+    instantiate the existing scan rules to establish the five keep
+    obligations. `suffix_reached` retains the actual history required
+    to recover low-water provenance and initialized locals.
+  - Pitfalls: `plan_static` has a final static-data-prefix witness used by
+    `step_input_wp`; do not drop it on the grounds that mod_ok supplies
+    data (mod_ok only describes functions). `carried_ready` includes
+    self-payload exclusion as well as cown. `keep_str_retained_wp` requires
+    whole-payload old bounds, not just an old pointer. All conditional
+    theorem premises are generalized after End; exported Closed reports
+    must not be reported as unconditional carried correctness.
+  - Final validation: whole Rocq tree green through the shared lock after
+    `git merge wasm-backend`; targeted checks used container timeout 1200.
+    All new lemma/theorem assumption reports are emitted in source.
+    Only four new owned proof files, `_CoqProject`, and this status changed
+    during round 8. No other agent's proof file, GirWasm.v, WasmSub.v,
+    frozen statement, runtime, or opt-in default was changed. No benchmarks
+    or runtime tests were run for these proof-only changes.
+  - Entry discharge: `GirWasmCarriedInput.encoded_input_wp` is CLOSED.
+    It executes in_globals on the actual call_locals, derives the typed
+    locals, exact unchanged globals/memory, and fenv for any protected
+    interval ending at/below the encoded input base. `step_input_wp` is
+    CLOSED and instantiates it twice for the headers and gap, using the
+    actual cstep locals and the module's static-data prefix. Consequently
+    `step_entry_setup` is now a LEMMA, not a Hypothesis. Its sole remaining
+    premise is the narrower `step_generated_plan` (compiler equations,
+    generated okA, ext/mod_ok, and static-data prefix; no execution WP or
+    environment postcondition). The other six step obligations are unchanged.
+    The overall entry gap is reduced, not fully discharged or renamed as
+    a completed item. `encoded_input_wp` and `step_input_wp` print Closed
+    under the global context without any Section obligations.
+  - Load-to-step checkpoint: `GirWasmCarriedLoadReady.v` closes
+    `load_ready_certificate`, assembling `load_install_certificate` and
+    `load_copies_payloads` into the exact recurrent `carried_ready` plus
+    `loaded_strings`. No additional self-payload hypothesis remains.
+    `load_genh_ready` consumes actual `load_genh_boundary` descriptors and
+    proves the initialized invariant modulo exactly `load_copy_provenance`
+    and `load_buffer_separation`, plus lib_ok/lib_okF. Both obligations
+    include `load_pre` and the actual invoke/boundary `load_trace`; neither
+    is inferred from library value/footprint contracts. They remain OPEN:
+    the arbitrary library needs a list-PArr fresh copy companion.
+    Inside the Section Print Assumptions lists exactly those two names,
+    the two library contracts, and L. Both exported load theorems are
+    closed under the global context with these premises generalized.
+  - `GirWasmCarriedStep.v` now states and proves `step_sound`,
+    `step_tick_sound`, and `step_gst_sound` modulo seven precise Section
+    hypotheses: `step_entry_setup`, `step_suffix_save`,
+    `step_keep_control`, `step_keep_values`, `step_keep_outputs`,
+    `step_retained_bound`, and `step_keep_ownership`. Each has a one-line
+    derivation target above its declaration. This is conditional assembly,
+    NOT closure of carried correctness or authorization to enable it.
+  - `step_sound`: an encoded-input normal exported invocation returns
+    `ir_step`'s relations and tables, the matching erased rows, the result
+    handle and exact conditional `decode_rels`, and `carried_ready` for
+    those next rows. `carried_ready` is `cinv_owned` plus the self-payload
+    separation already required by `pins_pre`; it is restored, not assumed
+    afresh at the next tick. The input also supplies a semantic `crep`
+    witness and normalized input relations.
+  - `step_prefix_wp` directly consumes `carried_prologue_prefix_wp`;
+    `step_sound` uses `invoke_prefix_normal`, `keep_finish_wp`,
+    `cinv_keep_top`, and `saved_outputs_decode`. `plan_code` fixes the
+    actual compiler equations and scratch locals. `step_reached` and
+    `suffix_reached` retain actual normal execution histories, so semantic
+    values alone are never used to guess pointers or initialized locals.
+  - `step_tick_sound` composes with `genh_inplace_spec`: outputs, adds,
+    dels, next `crep`, KH `gtabs_ok`, and exact `tick` equation.
+    `step_gst_sound` connects the actual KH branch of `gst_tick` and
+    `gst_tick_spec`, including next `gst_ok` and `step_ok`.
+  - Assumption audit inside the Section: exactly the seven names above,
+    `library_values : lib_ok alloc L`, `library_footprints : lib_okF alloc L`,
+    `insertion_frame : pinsrows_frame L`, `insertion_footprints :
+    pinsrows_frameF L`, and the parameter `L`. After Section generalization
+    all three `Print Assumptions` say `Closed under the global context`:
+    the gaps are explicit theorem premises, not discharged obligations.
+  - Next work remains in the requested order: executable load copy origins
+    and separation; generated input/static instantiation; active scan
+    values, retained bounds, and ownership. The mutation suffix/output
+    saving obligation is now explicit rather than hidden between phases.
+  - Validation: targeted Docker build with container-side timeout 1200;
+    whole-tree locked build before commit. Changes only this new file,
+    `_CoqProject`, and this status; no compiler/frozen/runtime/default edits.
 - Carried state, round 7 (`codex-wasm-carried`), executable load boundary:
   - `GirWasmCarriedLoad.load_sound_boundary` strengthens the execution
     proof behind `load_sound_foot`; the old statements remain available

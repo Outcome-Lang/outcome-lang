@@ -168,6 +168,10 @@ theories/GirWasmCarriedEntry.v
 theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
 theories/GirWasmCarriedScanValue.v
+theories/GirWasmCarriedStep.v
+theories/GirWasmCarriedInput.v
+theories/GirWasmCarriedLoadReady.v
+theories/GirWasmCarriedRetain.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v
