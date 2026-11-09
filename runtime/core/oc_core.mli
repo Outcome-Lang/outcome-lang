@@ -8366,6 +8366,22 @@ val bs_result : int option -> gv option
 
 val gmem : (gv -> gv -> comparison) -> gv -> gv list -> bool
 
+val grow_eqb : gv -> gv -> bool
+
+val ggstep : gv -> gv list -> gv list
+
+val ggroup : gv list -> gv list
+
+val growg : gv -> gv
+
+val kdec1 : gv -> bool
+
+val pgf_step : ctree -> gv -> gv -> gv option
+
+val cfold : ctree -> value -> gv list -> gv option
+
+val grefold : ctree -> value -> gv -> gv
+
 type rpiece =
 | RLit of string
 | RStr of int
@@ -8399,6 +8415,7 @@ type prim =
 | PTabEq of ty list
 | PArith of ctree
 | PAppend of rpiece list
+| PGroupFold of ty list * ty * ctree * value
 
 val raws : gv list -> value list option
 
@@ -9551,15 +9568,21 @@ val view_prog : int -> gprog -> gprog
 
 val fuse_view : int -> gprog -> gprog
 
+val nelit : rpiece list -> bool
+
 val pmerge : int -> ge -> ge option
 
 val emv : int list -> ge -> (ge * ge) option
 
 val psub : bool -> ge -> int -> int list -> ge -> ge option
 
-val lstep : ge
+val lsi : ge
 
-val inner : string -> ge -> ge -> ge
+val lsg : ge
+
+val inner : string -> string -> ge -> ge -> ge -> ge
+
+val lchoose : ty -> ge * ge
 
 val gveq : gv -> gv -> bool
 
@@ -9571,34 +9594,38 @@ val loopt : string -> ge
 
 val rowexp : gv -> gv -> gv -> ge -> ge
 
+val rowexp2 : gv -> gv -> ge
+
+val r1g : int -> ge -> ge
+
 val r1t : int -> gv -> gv -> gv -> ge -> ge
 
 val memt : int -> int -> int -> int -> int -> bool -> bool -> gv -> gv -> ge
 
-val r1p : ge -> ((gv * gv) * gv) option
+val r1p : ge -> (gv * gv) option
 
-val r1m : int -> string -> ge -> ((gv * gv) * gv) option
+val r1m : int -> (string * string) -> ge -> (gv * gv) option
 
 val mmp :
   ge -> (((((((int * int) * int) * int) * bool) * bool) * gv) * gv) option
 
 val mm : int -> ge -> bool
 
-val sel : int -> string -> ge -> ge -> ge
+val sel : int -> (string * string) -> ge -> ge -> ge
 
-val rwt : int -> string -> ge -> ge
+val rwt : int -> (string * string) -> ge -> ge
 
-val selb : int -> string -> ge -> bool -> bool
+val selb : int -> (string * string) -> ge -> bool -> bool
 
-val okc : int -> string -> ge -> bool
+val okc : int -> (string * string) -> ge -> bool
 
 val ip :
   ge -> (((((((((((ty list * ty list) * int) * ty
   list) * ty) * ge) * ge) * ge) * ge) * ge) * ge) * ge) option
 
-val r1o : ge -> string option
+val r1o : ge -> (string * string) option
 
-val findo : ge -> string option
+val findo : ge -> (string * string) option
 
 val chk9 : int -> ge
 
@@ -9609,6 +9636,53 @@ val rdefs : int -> ge list -> ge list
 val resp_prog : int -> gprog -> gprog
 
 val fuse_resp : int -> gprog -> gprog
+
+val fstep0 : ge
+
+val cadd : ctree
+
+val foldF : Big_int_Z.big_int -> ge
+
+val caseF : ge
+
+val tailt : rpiece list -> ge -> ge
+
+val bodyt : int -> rpiece list -> ge -> ge
+
+val bnd0 : int -> int -> bool -> ge
+
+val innert : int -> int -> int -> bool -> bool -> rpiece list -> ge -> ge
+
+val linet : ty list -> ty list -> int -> int -> ge -> ge
+
+val tyl_eqb : ty list -> ty list -> bool
+
+val rp_eq_dec : rpiece -> rpiece -> bool
+
+val rpl_eqb : rpiece list -> rpiece list -> bool
+
+val primeq2 : prim -> prim -> bool
+
+val teq2 : ge -> ge -> bool
+
+val ip2 :
+  ge -> (((((((ty list * ty list) * int) * ty list) * ty) * ge) * ge) * ge)
+  option
+
+val lpar :
+  ge -> (((((((((ty list * ty
+  list) * int) * int) * int) * int) * bool) * bool) * rpiece
+  list) * Big_int_Z.big_int) option
+
+val fchoose : ty list -> ty -> bool
+
+val frw : int -> ge -> ge option
+
+val fdefs : int -> ge list -> ge list
+
+val fold_prog : int -> gprog -> gprog
+
+val fuse_fold : int -> gprog -> gprog
 
 val strcmp_loop : instr list
 
@@ -9896,3 +9970,15 @@ val g_alloc : gty list -> gty -> instr list
 val group_body : gty list -> gty -> instr list
 
 val f_groupv : gty list -> gty -> func
+
+val rowa : int -> instr list
+
+val gf_step : instr list
+
+val gf_group : instr
+
+val gf_emit : Big_int_Z.big_int -> instr list
+
+val gf_groups : instr list
+
+val f_groupfold : Big_int_Z.big_int -> func

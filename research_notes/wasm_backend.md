@@ -5825,8 +5825,155 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `bs_result (gbs bs_fuel ...) = bs_result (gbs bs_fuel ...)` runs for
     many minutes (conversion through the halvings); rewrite with an
     equation instead.
-- **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
-  landed on wasm-backend (checked 2026-11-08).
+- **The page copies removed (ninth holder, 2026-11-09; proved, Print
+  Assumptions closed, whole tree builds).** In `GirFuseRespProg.v`: `findo`
+  now returns `R1`'s open *and* close strings (`(o, cl)`, `"<ul>"`,
+  `"</ul>"`); `inner o cl L P` binds the page as `PAppend [RLit cl] (with(...;
+  PAGE))`, so the close is appended where the page ends, at the arena top
+  (in place, no copy); `B'`'s row is `rowexp2` (`tup(rid; 200; "text/html";
+  v1)`, the finished page taken as it is) instead of `concat(PAppend[](page);
+  "</ul>")` (two copies of the 70 KB page). Proof: `rfact`/`fok` say the
+  row's page is `GS (ps ++ cl)` with `foldp V (GS o) = Some (GS ps)`
+  (`foldp_gs`, `close_eval`); `r1_round` equates `rowexp2` over it with the
+  original's `concat(PAppend[](LOOP); cl)` (`append_sem`, `append_nil_r`,
+  `concat_sem`); `r1m` checks the template with `XConst (GS cl)`.
+  - Checked: `check.sh` (all six suite benchmarks, default and Wasm carried
+    kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`, reload and
+    chained): every hash equal, nothing bails, differs or is refused.
+    Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 both settings, all through
+    the generated code, equal to `tick`.
+  - Measured (`abx.sh`, `ABX_FUSE='0 vw 1'` plus `exp=fd`, `ABX_ROUNDS=7`,
+    benchq headless 2 cores, module-only step, todo-get-1000, µs, median
+    (min-max) of 7, machine quiet but for other agents' possible builds):
+    unfused 190.6 (184.7-206.6), `vw` 73.3, `1` **53.3 (52.8-58.9)**, the
+    hand-built target `fd` 41.5 (41.2-44.8). So 0.28 of unfused, 1.28 of
+    `fd` (was 61.2 and 1.29 of an `fd` measured on a busier machine; same
+    conditions here: `1`/`vw` went from 0.85 to 0.73). What is left against
+    `fd`: LIGHT (per todo a `PGet`, three projections, `PCmp`, a tuple and
+    an `inr` allocated, a checked add) and the tick lookup per request.
+- **LIGHT unboxed (ninth holder, 2026-11-09; proved, closed, whole tree
+  builds).** GIR keeps a loop's accumulator in locals only when it is a
+  scalar (`YI`/`YB`/`YU`, or `YS` as ptr+len); a tuple or a sum is a heap
+  block. So LIGHT keeps only the order check, and the count moves to the
+  page:
+  - `GirFuseResp`: `pmerge` now requires a nonempty constant among the
+    pieces (`nelit`; app's first piece is `"<li id=\"t"`), so each value
+    adds at least a byte to the page (`render_ne`, `pmerge_ok`'s new
+    conjunct; `psub_ok` returns `Forall (fun v => 0 < slen v) V`, `foldp_len`:
+    `length o + length V <= length page`). LIGHT's steps: `lsi` (state the
+    last first field, started at `GI int_min`: `PCmp(last, v) = -1` then `v`;
+    no allocation; a first field equal to `int_min` bails) and `lsg` (any
+    type: `inl ()` then `inr last`, one sum block a value, no tuple, no add);
+    `lsi_ok`, `lsg_ok` (sorted and decodable), via `cmp_step`. `lstep` and
+    its count are gone.
+  - `GirFuseRespProg`: `inner o cl zi L P` runs LIGHT from `zi`, PAGE and
+    its close, then `if(PUn strlen(page) = len o + len cl; acc; <row in
+    front>)`: the page's length says whether values came (no value: open and
+    close only) and, since `strlen` fails out of range, bounds their number
+    (`in_range_le`), which the original's `PLen` needed. `lchoose t`
+    (untrusted) picks `lsi` when GirGen's pair value type is `TProd TInt _`
+    (app's `(id, text)`), else `lsg`; `lchoose_ok` proves both (`lgood`).
+    `scan_go` reworked (`strlen_sem`, `eqint_refl`, `eq_z`).
+  - Dump (`OL_WASM_FUSE_DUMP=2`, todo-get-10): LIGHT is `with([v3; v0];
+    if(PBin eq(PCmp(v1; v0); -1); v0; bail))` from
+    `-4611686018427387904`; the round ends `if(PBin eq(PUn strlen(v0); 9);
+    v5; matchl(v5; ...))`.
+  - Checked: `check.sh` (all six, both settings, reload and chained): every
+    hash equal, nothing bails, differs or is refused; Friendzi 438/438 both
+    settings, through the generated code, equal to `tick`.
+  - Measured (same script and conditions as the bullet above, 7 rounds,
+    medians (min-max), µs): unfused 186.8 (177.3-202.1), `vw` 72.4,
+    `1` **42.3 (41.3-67.1)**, `fd` 43.1 (41.3-45.8). So todo-get-1000 is at
+    the hand-built target (`fd`), 0.23 of unfused. Further gains are the
+    target's own costs (per todo the `PAppend` call, the index arithmetic,
+    the checked `PGet`; the tick lookup per request): the compiler piece's
+    scan case and `PAppend` inlining.
+- **Rewrite 7, `PGroupFold` (ninth holder, 2026-11-09; GIR side proved,
+  Print Assumptions closed, whole tree builds after merging wasm-backend
+  d803dc0; the Wasm instance NOT proved).**
+  - *Where.* After `view_prog`, report's definition 9 is `glet(spent;
+    line)`: `spent` is the group code over the pairs `((c), (o, a))` of the
+    orders (GirFuseRespProg's `itm` shape, `PSortPairs [TInt] (TProd TInt
+    TInt)`), `line` scans `spent`'s rows (`r1g`) and reads each row's values
+    `xs` only in `foldr(xs; 0; v1 + proj1/2(v0))` (the customer's total).
+  - *The primitive* (`theories/Gir.v`): `PGroupFold ts t c z`; its
+    `prim_sem` on `[GL l]` is by definition what the group code makes:
+    `s = sort_dedup pair_cmp l`, if every pair's key is one decodable field
+    (`kdec1`), `GL (map (grefold c z) (sort_dedup row_cmp (map growg (ggroup
+    s))))`, where `ggroup`/`growg` are `GirProof.gfold`/`GirFuseGroup.rowg`
+    (copies, equal by `reflexivity`) and `grefold c z` replaces a row's
+    values by `GInl acc` (`cfold`: the right fold, from `enc z`, of
+    `pgf_step c`: decode element and accumulator, `teval c`, `enc`, so each
+    step range-checks like GIR's `PBin OAdd`) or by `GInr GU` where a step
+    fails. Defining it from the sorted rows (not from sortedness facts) is
+    what keeps the rewrite's proof short; the Wasm side may group by hash
+    because for well-typed data those rows are the sorted groups.
+    `GirFrame.prim_sem_erase` has its case (`ggroup_erase`, `growg_erase`,
+    `kdec1_erase`, `cfold_erase`, `cfold_refree`, `grefold_erase`);
+    `GirWasm.prim_rt` types it for the integer sum only (`cadd`, `VInt z`:
+    `YL (YT (kts ++ [YSum YI YU]))`).
+  - *The rewrite* (`theories/GirFuseFold.v`): `frw c (glet(dp; b))` when `dp`
+    is `itm` (`ip2`), `b` is the template `linet l1 l2 g11 c (innert g10 n1
+    n2 u1 u2 ps (foldF z))` (parameters by `lpar`, untrusted; checked by
+    `teq2`, `teq` extended with `XFoldR`/`XCase`/`XBail` and a prim
+    equality over `PMergeRows`/`PSortRows`/`PAppend`/...), and `fchoose ts t`
+    (untrusted: where the bench instance exists): `if(PLen(g16) = 0;
+    glet(PArr(PGroupFold ts t cadd z [with([nil]; pc)]); b'); bail)` with
+    `b'` = the template with `caseF = case(v2; v0; bail)` for the sum.
+    Proof: `spent_ok` (from the primitive's success: the original `dp`
+    returns `GA R`, `R` its rows, each `(k, GL vs)`; `gc_ok`/`mb_ok`,
+    `kdec1_kok`, `sort_dedup_in`), `line_ok` (a refinement: `b'` over `map
+    grefold R` returns what `b` returns over `R`; `r1g_ok` per view row,
+    `inner_ok`/`body_ok`/`tail_ok` per customer, `case_fold`/`cfold_add`/
+    `pgf_step_add`: the case's `GInl a` is the original fold's result),
+    `frw_ok`; `fold_prog`, `fuse_fold ni = gz_prog o fold_prog ni o
+    resp_prog ni o view_prog ni o fuse_prog`, `fuse_fold_ok`,
+    `fuse_fold_step_ok`. A refinement: the fused code bails where a step
+    of the sum fails (the original bails there too when it reads the row)
+    or where `pgf_step` is stricter (an undecodable order id).
+  - *The Wasm instance* (`theories/WasmGroupFold.v`, bench library, **not
+    proved**): `f_groupfold z` for one `YI` key and `(YI, YI)` values runs
+    `WasmGroupV.f_groupv`'s passes (hash grouping, keys sorted, each group's
+    values sorted: the pairs' `sort_dedup` in an array) and then one pass
+    from the last row down: each run of equal keys is summed from its last
+    row to its first with the in-range check after each step (out of range:
+    tag 1), and the row `(key, sum block)` is put in front of the output
+    list (sum blocks and cells hold their payload at `GirWasm.payload` = 8,
+    not 4 as the layout table's prose says). Registered in `girwasm.ml`
+    (`PGroupFold (_, _, _, VInt z)` on `[YL (YT [YT [YI]; YT [YI; YI]])]`).
+    `GroupCore` (theories/WasmGroup.v) is the value-level core a proof would
+    refine; neither `f_groupv` nor this instance is proved, so with
+    `OL_WASM_FUSE=1` report's step is no longer all proved code.
+  - Wiring: `OL_WASM_FUSE=1` compiles `GirFuseFold.fuse_fold` for step
+    programs; `=rs` is `fuse_resp` (the previous `=1`).
+  - Dump (`OL_WASM_FUSE_DUMP=2`, report-300x1500): definition 9 is
+    `if(PBin eq(PLen(g16); 0); glet(PArr(PGroupFold(with([nil]; range(...
+    orders ...)))); PArr(PMergeRows(PToList(g11); PSortRows(... PAppend[str0,"
+    ",show1,"\n"](""; v1; case(v2; v0; bail)) ...)))); bail)`; app's
+    definitions are unchanged (`frw` does not fire there).
+  - Checked: `check.sh` (all six suite benchmarks, default and Wasm carried
+    kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`, reload and
+    chained): every hash equal, nothing bails, differs or is refused (the
+    first instance had the payload at offset 4: `OL_GEN=check` caught it at
+    the first tick). Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 both
+    settings, through the generated code, equal to `tick`.
+  - Measured (module-only step as `abx.sh` takes it, `ABX_BENCH=report-300x1500
+    ABX_FUSE='0 rs 1'`, plus `rs` with `OL_WASM_GROUP=1`, interleaved, 7
+    rounds, benchq headless 2 cores, medians (min-max), µs; other agents'
+    builds possible):
+    report-300x1500 unfused 207.3 (204.3-222.7), `rs` 194.7, `rs` with
+    `OL_WASM_GROUP=1` (hash `PSortPairs`, unproved) 183.1, `1` **135.3
+    (133.8-162.7)**: 0.65 of unfused, 0.69 of `rs`; the handwritten ceiling
+    is 7.4. todo-get-1000 unchanged (`rs` 40.6, `1` 40.7, unfused 190.4).
+  - What is left on report (not measured by parts): the pairs are still
+    built (three tuples and a cell per order) and passed as a list, the
+    view's array of rows, `line`'s customer lookup per row and its
+    `PAppend`, `lines`' group point over 300 lines (a `PCmp` and a cell per
+    line), the response's join. The design's full rewrite 7 scans the
+    order table itself (`PGroupFold` over the table's rows by key columns:
+    no pairs), which needs the pair code `pc` proved to emit one pair per
+    order row once the request guard holds (a `GirFuse.bsub`-style
+    analysis) and `sort_dedup` of duplicates when several requests match.
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
