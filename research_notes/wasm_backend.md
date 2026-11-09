@@ -2064,6 +2064,75 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`), keep-control checkpoint:
+  - **CLOSED `step_keep_control`**: its Section Hypothesis in
+    `GirWasmCarriedStep.v` is now a Lemma with the identical statement.
+    New file `GirWasmCarriedKeepCtl.v` (imported by GirWasmCarriedStep):
+    a syntactic class `kci`/`kcs` (mutual inductive: no call, global
+    write, memory growth or return; branches below their nesting; local
+    writes only to a scratch list, the cursor kd only right after an i32
+    binop). `kc_sound`/`kc_exec`: at ANY fuel, a normal or branching end
+    keeps globals, memory pages, local types and every non-scratch local,
+    and leaves kd an in-range i32 (no escaping branch/return).
+    `keep_tabs_kc` puts every `keep_tabs` in the class, `kc_if_wp` runs
+    an arity-0 if, `keep_control_wp` executes the exact cp_keep code, and
+    `keep_locals_nodup` derives distinct kp..kq,kf,kh from plan_code's
+    fresh_vt/rows_epi equations. It uses no suffix history, value or
+    layout fact. All Print Assumptions: Closed under the global context.
+  - `Print Assumptions step_gst_sound` inside the Section now lists:
+    step_suffix_save, step_retained_bound, step_keep_values,
+    step_keep_ownership, step_keep_outputs, library_values,
+    library_footprints, insertion_frame, insertion_footprints, L
+    (step_keep_control is gone). The theorem stays CONDITIONAL.
+  - **FINDING (needs a frozen-statement decision):** the static-data
+    conjunct of `step_retained_bound` does not follow from `step_pre` and
+    the four library/insertion contracts. `GirWasmCarriedDataNeed.v`,
+    `carried_ready_need_data_apart` (Closed): a carried_ready state whose
+    one table's spare capacity overlaps the static data at heap_base meets
+    pins_pre, and has a successor meeting pins_post, pins_foot_post and
+    ins_payloads_out (an insertion of no rows that scribbles in its spare
+    capacity), after which NO top satisfies data_ok. carried_ready (cown)
+    never separates capacities from wm_data. Proposed fix: add to cown
+    (or carried_ready) that every table's [cbuf, cend) is disjoint from
+    every wm_data segment; restore it in step (in-place insertion keeps
+    the capacity; grown buffers and new arrays are above the arena base;
+    moved buffers go into the gap above global 1; all past the data) and
+    establish it at load (tables are built in the arena above the data).
+  - Why the other five still resist (all need the execution history;
+    suffix_ready is too weak by design): (1) `step_suffix_save`: every
+    PInsRows call needs pins_pre, whose fsY2 must keep the inserted list
+    away from table j's header AND its capacity [cbuf j, cend j). The
+    prefix footprint simulation only yields intervals the whole input
+    environment avoids, and table j's own global reads its buffer, so
+    fenv for [cbuf j, cend j) cannot even be initialized. Needed:
+    provenance that the inserted list (def global gs_ng from cg_merge) is
+    fresh cells whose rows' string payloads avoid that capacity (old rows'
+    payloads do, by ins_payloads_out); either a payload-only footprint
+    predicate with its own simulation (row copies drop the buffer) or a
+    GIR-level freshness lemma for cg_merge outputs plus a per-interval
+    simulation with table j's global exempted for copying primitives. (2)
+    the four keep obligations need a STRONG suffix invariant at the keep
+    boundary, which only a strong suffix theorem (wp of cp_ip ++ cp_prefix
+    ++ cp_suffix from the entry; suffix_reached then fixes s because seq
+    is a function) can give: local 0 = V32 base; per table header in
+    bounds, count <= cap, ptr < global 1 or ptr >= base, low-water word <=
+    count with every string payload of rows below it under global 1;
+    ctabF of the NEXT rows against the headers and against the gap;
+    each table's representation outside every other table's scanned row
+    region (and capacity, for ownership); each output's out_atF outside
+    every scanned region (keep_tab_outputs_sound's premise); static data
+    intact (needs the fix above); next-state cown pieces and
+    ins_payloads_out for fresh arrays and grown buffers. Then a
+    multi-table keep theorem lifts move_tab_values_wp,
+    keep_tab_outputs_sound, keep_str_value_wp and keep_str_retained_wp
+    over keep_tabs (per-table state functions move_tab_state /
+    keep_row_state exist; the cross-table footprint bookkeeping does not).
+  - Merged wasm-backend 9579612 (load obligations closed, conflict
+    markers of af853b4 resolved there; both sides kept here too).
+  - Validation: single-file checks with container `timeout 1200` through
+    the shared lock; whole tree built through the lock. No Admitted,
+    Axiom or Parameter; WasmSub.v, GirWasm.v and GirWasmCarriedLoadObl.v
+    unchanged. No runtime tests or benchmarks (proof-only change).
 - Carried LOAD obligations CLOSED for proved_lib (`wasm-cload`, 2026-11-09):
   - New file `theories/GirWasmCarriedLoadClose.v` (registered after
     `GirWasmCarriedLoadObl.v`). `load_copy_provenance_proved` and
