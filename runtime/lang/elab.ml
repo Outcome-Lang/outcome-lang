@@ -2314,9 +2314,7 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
    event and one batch of random bits, one value per URL parameter, per
    stored key and per form field (the first, as for a server's form), and at
    most one edited field, key press and file. *)
-let browser_keys =
-  [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+let browser_keys = Olart.browser_keys
 
 (* ---------- desktop apps ---------- *)
 

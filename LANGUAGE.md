@@ -1772,9 +1772,13 @@ selection), the page draws the next tick at once.
 Standalone programs in the browser playground use these same input keys, even
 without messages to a server. Rules for `click(_, "up", _)` and
 `click(_, "down", _)` therefore cannot fire in one tick; no negated click guard
-is needed. Rapid clicks are separate ticks. `OLPlay.load` checks the input keys
-assumed by the compiler before evaluating every tick, including direct calls to
-`prog.tick`: a conflicting batch is refused without changing state. This does
+is needed. Rapid clicks are separate ticks. Both `OLPlay.load` and `OL.load`
+check the browser input keys before evaluating every tick, including direct calls
+to `prog.tick` and the extra inputs to `prog.receive`: a conflicting batch is
+refused without changing state or sending outputs. This also covers text and
+precompiled-plan loads, text fallback when a plan is rejected, and `prog.fresh()`.
+The compiler and runtime share the browser contract table; existing artifacts
+need no format migration. Declared incoming messages use their platform keys too. This does
 not limit a tick to one input fact overall: a form submission can include its
 distinct fields, and a key press can include the edited text. Plain server
 compilation does not acquire browser assumptions.

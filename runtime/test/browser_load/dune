@@ -1,0 +1,8 @@
+(executable
+ (name emit_browser_fixtures)
+ (libraries ollang olart oc_core zarith))
+
+(rule
+ (alias fixtures)
+ (targets counter.olc counter.plan form.olc form.plan messages.olc messages.plan)
+ (action (run %{exe:emit_browser_fixtures.exe})))

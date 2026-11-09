@@ -79,6 +79,10 @@ let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
    starts past the small ids [init] facts use, as the server's clock does) *)
 let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   let prog = a.Olart.prog in
+  (* Every browser entry point enforces the host guarantees used by proofs,
+     including OL.load from text or plans and the instances made by fresh().
+     The playground may supply further keys (for example, shared copies). *)
+  let input_keys = List.sort_uniq compare (Olart.browser_input_keys a @ input_keys) in
   let role r = List.find_map (fun (d : C.reldecl) -> if d.C.rname = r then Some d.C.rrole else None) prog.C.decls in
   let is_state r = role r = Some C.State in
   (* the carried state (GirServer.gst, as the server keeps it): the compiled
@@ -168,8 +172,8 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
      breaks a [checked] outcome is refused (an exception naming it), and
      the state stays as it was *)
   let run (facts : C.db) : Js.Unsafe.any =
-    (* The playground accepts hand-written ticks as well as browser events.
-       Check every input key assumed by its proofs before evaluating a tick. *)
+    (* Direct tick/receive calls can bypass the DOM event bridge. Validate
+       their input keys before evaluation, state changes, or outbound effects. *)
     List.iter
       (fun (name, ks) ->
         if not (C.key_check facts name ks) then

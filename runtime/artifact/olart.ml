@@ -27,6 +27,19 @@ type t = {
   answers : (string * int * (string * int) list) list;
 }
 
+(* Browser input keys are one host contract, shared by the compiler and the
+   runtime. Keeping them outside the artifact also protects older .olc/.plan
+   files: OL.load must not need the playground compiler to supply these. *)
+let browser_keys =
+  [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
+    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+
+let browser_input_keys (a : t) =
+  let schema = { C.msgs = a.msgs_in; exts = []; contract = []; jsons = [] } in
+  List.filter
+    (fun (name, _) -> List.exists (fun (d : C.reldecl) -> d.C.rname = name && d.C.rrole = C.Input) a.prog.C.decls)
+    (browser_keys @ C.platform_keys schema)
+
 (* Names are interned, so the evaluator's name comparisons usually succeed on
    physical equality (as for programs parsed on the server). *)
 let names : (string, string) Hashtbl.t = Hashtbl.create 64
