@@ -3454,6 +3454,94 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   is discharged by the empty-input theorems. The epoch validation issue
   and item 4 remain as recorded above.
 
+### Primitives round 10: insertion copy/provenance checkpoint
+
+Item 1 remains **partial**: neither `pinsrows_frame mixed_lib` nor
+`pinsrows_frameF mixed_lib` has been discharged, and the module still runs
+the existing `ins_fn`. The current implementation is a backward merge
+within capacity and a forward merge into a doubled buffer on growth,
+not a per-row binary-search insertion. No runtime/library selection changed.
+
+New checked prerequisites (23 assumption prints, all closed):
+
+- `WasmInsRowsCopy.v`: `ins_copy_frame` and `ins_cwm_frame` preserve
+  `same_below_except hp W` when each destination byte below hp belongs to W;
+  the destination need not be fresh. `ins_copy_origin` and
+  `ins_cwm_origin` retain `RowOrigin.good` through shifts. The memory.copy
+  version allows overlap; the word-copy version requires disjoint ranges.
+- `ins_copy_descriptor` preserves both pointer and length at every
+  `str_offs` entry from the original source byte witness. It only requires
+  the descriptor bytes below hp, not row padding. `pins_post_write_subset`
+  shows the result write set below the original hp is a subset of the old
+  write set (in-capacity equality, or a fresh grown buffer).
+- `ins_source_payloads m hp j tys src` records original descriptor and
+  payload bounds and payload exclusion from the header/capacity union.
+  `pins_old_source_payloads` derives it from `pins_pre` and an old-row index;
+  `pins_input_source_payloads` derives it from the two inserted-row `rY`
+  footprints. `pins_copied_payloads_out` derives the actual
+  `ins_payloads_out` result from `pins_post` and per-result source witnesses.
+- `WasmInsRowsReloc.v`: `ins_row_relocF` relocates a flat record while
+  requiring agreement only on its string payloads and `outs` for the
+  destination row. This removes both obstacles in `rY_inline_reloc` for
+  in-place insertion: agreement on *all* old bytes and a fresh destination.
+  `pins_source_fields_keep` supplies that payload agreement from the union
+  frame and original source safety; `pins_row_relocF` is its insertion rule.
+- `WasmInsRowsOrigin.v`: `ins_origin` is a concrete source witness, either
+  an indexed old row or an indexed inserted row at its original YV address
+  or YL `cptr + payload`. `ins_input_rY`, `ins_origin_rY`, and
+  `ins_origin_safe` derive all source footprints/safety from the existing
+  inputs, without strengthening `pins_pre`.
+  `ins_result_copies` is `elems (RowOrigin.good (origin := ins_origin ...))`
+  at the result buffer for `gmerge row_cmp old ins`.
+  `pins_origin_foot_post` and `pins_origin_payloads_out` prove both exact
+  components of the existing `pinsrows_frameF` postcondition from
+  `pins_pre`, `pins_post`, and `ins_result_copies` (plus the result arena
+  for the former). These are conditional memory theorems, **not** proofs
+  of execution or of either named library contract.
+
+Next: prove the actual `ins_fn` call establishes `pins_post` and
+`ins_result_copies` together. Retain `ins_origin` in the row-address-array
+setup and both merge-loop invariants; the new copy lemmas propagate it,
+and the final footprint proof is then available. The bench `cmp_code`
+correctness, setup, merge-loop execution, and header/low-water updates
+are still unproved. No changes to `GirWasm.v`, `WasmSub.v`, the carried
+contracts, or another agent's proof files. Shared edits: `_CoqProject`
+and this design document.
+
+Checkpoint commits: `6ac79da` adds the insertion prerequisites;
+`cbdb3e8` merges the concurrently advanced `wasm-backend` through `d658980`
+(the two carried-load files are merge-only, not direct edits). The whole
+Rocq tree passed through the shared lock again after that merge. Explicit audit:
+all 23 prints say `Closed under the global context`
+(`scratch/round10-assumptions.log`). Runtime `dune build` and
+`OL_GEN=check dune test -j1` passed (cached test successes); `gen_server`
+was also executed explicitly, including its Wasm rollback/reload and
+failed-after-insertion paths (`scratch/round10-gen-server.log`). All six
+suite cases passed in both reload/chained modes. Friendzi 20 6 2 passed
+438/438 generated ticks, all checked, with `OL_GEN=check FZ_INCR=check`
+and the documented `FZ_NOPROVE=1` workaround; its mount was read-only.
+Agreement log: `scratch/round10-agree.log`. These were agreement checks,
+not benchmarks; their incidental timing output is not a measurement.
+
+Round-10 item 2 is diagnosed in the Corpus section below: the rejected
+Epochs instruction is in the compiled `step`, not a library instance.
+`YBot` has no flat slots; using a bottom-typed variable as an `XIf`
+condition emits no value and lets `if` consume an earlier concrete i64.
+`cexp` was not edited. Item 3 (accessors/comparisons, inline bump allocation,
+and a full corpus rerun) was not started. The final execution obligations
+for item 1 remain `pins_post` plus `ins_result_copies` for nonempty calls;
+the **last named carried-state hypotheses are still open**. Do not infer
+library-contract closure from the new conditional footprint theorems.
+
+Final round-10 validation after the carried merge and Epochs diagnosis:
+whole Rocq tree green; runtime build and `OL_GEN=check dune test -j1`
+green; explicit `gen_server` rerun green; all six suite cases agree in
+reload/chained modes; Friendzi again 438/438 checked/generated ticks with
+the same documented workaround. Log: `scratch/round10-final-agree.log`.
+All changes are committed on `codex-wasm-prims`; no backend or fusion
+default was enabled. Resume item 1 at its execution/copy invariant, not
+at the already-closed footprint reconstruction.
+
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
 runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
@@ -4817,3 +4905,91 @@ Friendzi was checked separately after the primitive change: 438/438
 generated ticks, all agreeing under `OL_GEN=check FZ_INCR=check`, with
 `FZ_NOPROVE=1` for its existing rule-501 property failure as documented in
 the primitives status. No default-on switch was changed.
+
+### Epochs validation diagnosis (2026-11-08, primitives round 10)
+
+**Compiler-piece item: a zero-slot `YBot` condition emits a bare `if` over
+an earlier concrete operand.** This is not a library-instance bug. No
+change to `GirWasm.v`/`cexp` was made for this diagnosis.
+
+Reproduced with `OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=0`, separately
+with the mixed and bench libraries. `OL_WASM_DIAG=2` recorded the step
+definitions, `OL_WASM_SAVE` saved each actual module, and
+`wasm-tools validate` plus `wasm-tools print --print-offsets` located the
+first invalid instruction:
+
+| library | exported function | failing instruction offset | preceding instruction |
+|---|---|---|---|
+| mixed (default) | `step`, function 846 | `0x5cbd4` (379860), `if` | `0x5cbd1`, `i64.load` |
+| bench | `step`, function 845 | `0x64bca` (412618), `if` | `0x64bc7`, `i64.load` |
+
+Both validators report `type mismatch: expected i32, found i64`. The
+relevant mixed-library WAT is:
+
+```wat
+;; An earlier integer term is already on the operand stack.
+local.get 11544
+local.get 11536
+local.set 11546
+local.get 11546
+i32.const 8
+i32.add
+local.set 11547
+local.get 11547
+i64.load               ;; integer accumulator field
+if                     ;; 0x5cbd4: no boolean operand was emitted
+  i64.const 1
+  local.set 11548
+else
+  i64.const 0
+  local.set 11548
+end
+```
+
+This sequence has the shape of the group-count expression in
+`examples/epochs/epochs.ol:322`,
+`acc.1.0 + (if fresh then 1 else 0)`, in the `llm_chart` fold. The empty
+list specialization emits an unreachable fold body, including several
+earlier `unreachable` instructions. Those do **not** make later concrete
+values untyped: the subsequent `i64.load` pushes an i64, and `if` must
+consume an i32.
+
+The compiler cause is independently reproduced with this tiny GIR term,
+with no library instance calls:
+
+```coq
+Definition repro := XLet XBail
+  (XPrim (PBin OAdd)
+    [XConst (GI 1); XIf (XVar 0) (XConst (GI 1)) (XConst (GI 0))]).
+Eval vm_compute in
+  (match cexp mixed_lib 0 [] [] repro (mk_cst [] [] []) with
+   | Some (t, code, c) => Some (t, firstn 4 code, c_locals c)
+   | None => None
+   end).
+(* Some (YI,
+   [IUnreachable; IConst I64 1;
+    IIf None [IConst I64 1; ILocalSet 0] [IConst I64 0; ILocalSet 0];
+    ILocalGet 0], [I64; I64; I64; I64; I64]) *)
+```
+
+`flat YBot = []` (`GirWasm.v`, `flat`), so the `XVar` case's
+`get_vars k (nflat YBot)` emits `[]`. The `XIf` case accepts it because
+`sub YBot YB = true`, then appends `IIf` without producing a boolean or
+re-establishing an unreachable stack at that use. Consequently the
+previous arithmetic operand becomes its condition. A standalone WAT
+reduction of that prefix also fails `wasm-tools validate` at `0x1d` with
+the same i32/i64 mismatch. Compiler follow-up: make bottom-typed uses
+preserve Wasm stack typing (including under nested operand evaluation),
+and add validator regressions for this term and Epochs. An earlier
+`unreachable` is insufficient; changing the libraries cannot repair it.
+
+Reproduction artifacts in this worktree: `scratch/round10_diag.sh`,
+`scratch/epochs-{mixed,bench}.{diag,wasm,wat,validate}`,
+`scratch/EpochsRepro.v`, and `scratch/epochs-ybot-if.{wat,wasm,validate}`.
+The real-module command is
+`runtime/_build/default/bench/corpus.exe examples/epochs/epochs.ol scratch/corpus-round9/epochs.rec`
+with the environment above and `OL_WASM_LIB=mixed` or `bench`; all Docker
+commands ran through the shared lock. Each replay has 41 events, zero
+failed events, zero generated/checked Wasm events, and interpreter-fallback
+digest `910fd9d980eca68b2fed23afa8e9e0b9`. This diagnosis does not change
+the corpus acceptance count or claim Wasm agreement for Epochs.
