@@ -2064,6 +2064,67 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`, second holder), keep checkpoint:
+  **CLOSED `step_keep_values`, `step_keep_outputs`, `step_retained_bound`**
+  (Lemmas with the identical statements, inside GirWasmCarriedStep's
+  Section). FROZEN-STATEMENT CHANGE 2: `step_suffix_save`'s postcondition
+  is strengthened to `suffix_ready ... s' /\ suffix_bound q p rd rows h hp s'`.
+  - `suffix_bound` (GirWasmCarriedStep.v): local 0 = V32 base; the seven
+    keep scratch locals hold i32s and are not local 0; base <= hp; per
+    next table: msize < 2^32, capacity below global 1 or at/above base,
+    capacity outside the headers; `ownF` (ctabF against the headers, the
+    gap [si_top, base), every OTHER table's capacity, plus
+    ins_payloads_out); `lwf1` (a payload starting below global 1 ends
+    there) and `lwf2` (non-array table: low-water word <= count, rows
+    below it start below global 1); `outsF` (each output's descriptor and
+    rows outside the headers, the gap and every capacity); `dataF` (static
+    data intact below global 1, at/above heap_base, outside every
+    capacity). All true of the real code; NOTE msize < 2^32 is only
+    derivable for tables with capacity > 0 (a zero-capacity table of an
+    absurd 2^29-column schema would violate it: a compile-time arity check
+    or a weaker move lemma would remove it). The scratch-local facts are
+    static (plan_code's fresh_vt chain) and could be proved instead.
+  - `suffix_bound_at` (the strong suffix theorem): wp of cp_ip ++
+    cp_prefix ++ cp_suffix from the entry (step_input_wp, step_prefix_wp,
+    step_suffix_save) and `suffix_reached` pin the boundary at the keep's
+    start; suffix_ready fixes rd/tabs/rows/hp/h.
+  - `step_keep_facts`: `GirWasmCarriedKeepRun.keep_all_wp` runs the exact
+    cp_keep code from the boundary; `keep_results` reads: every table's
+    ctabF at hp, at the kept cursor when kf = 0 (via `ctabF_lim`), outsF,
+    dataF. The three obligations follow directly.
+  - New closed files: GirWasmFootUnion3 (a third footprint across a write
+    in two regions), GirWasmCarriedRowPatch (footprints to smaller
+    regions/limits; a table across keep_str's relocation of one string
+    field: ctabF_patch; ctabF_lim), GirWasmCarriedKeepMem (moved_ctabF_gen;
+    tabF/outF/dataF and their preservation), GirWasmCarriedKeepTrack
+    (trk/ownF; own_patch/own_move/own_reset for the worked table),
+    GirWasmCarriedKeepRun (oth/wrk invariants; str_step, fields_step,
+    scan_wp, keep_tab_any_wp, move_scan_wp, table_wp, keep_tabs_wp,
+    keep_all_wp, keep_results). Structure: every keep write touches at
+    most two regions among {headers, free gap above the worked table's
+    start cursor, the worked table's initial capacity}; every tracked
+    value carries a footprint for each, so union3 keeps all its facts.
+  - Remaining premises of `step_gst_sound` (Print Assumptions inside the
+    Section): step_suffix_save (strengthened), step_keep_ownership,
+    library_values, library_footprints, insertion_frame,
+    insertion_footprints, L. `step_gst_sound_proved_library` takes exactly
+    two: step_suffix_save, step_keep_ownership. All Print Assumptions:
+    Closed under the global context.
+  - Next for `step_keep_ownership`: keep_results already gives
+    ins_payloads_out (ownF tracks it with the current header) and the
+    data part of caps_apart (dataF keeps data outside every initial
+    capacity; moved capacities lie in the gap above global 1). Missing:
+    per table, record whether it moved (capacity = its initial one, or a
+    block [st, lo) of the gap, st = cursor when it started, lo = when it
+    finished) and use tabF's third footprint (g1, st) (now the trivial
+    (g1, g1)) so later tables avoid earlier blocks; then cown at the kept
+    top from ctabF_lim.
+  - Next for `step_suffix_save`: for proved_lib, pl_inst refuses
+    PInsRows, so every next table is an XGlob of a PArr def (YA, fresh in
+    the arena) and the suffix has no insertion call; the boundary facts
+    need freshness of those PArr buffers and of rows_epi's output arrays
+    relative to each other (allocation-order intervals, as
+    load_fresh_intervals_separate did for the load).
 - STEP obligations (`wasm-cstep`, second holder), FROZEN-STATEMENT CHANGE
   (coordinator decision): the carried invariant is strengthened with the
   capacities' separation from the static data.
