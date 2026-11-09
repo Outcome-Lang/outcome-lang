@@ -2060,6 +2060,53 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
 
 ### Tick and carried theorems: status
 - Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
+  - FINAL ROUND-8 HANDOFF (current exact open named obligations):
+    load: `load_copy_provenance`, `load_buffer_separation`;
+    step: `step_generated_plan`, `step_suffix_save`, `step_keep_control`,
+    `step_keep_values`, `step_keep_outputs`, `step_retained_bound`,
+    `step_keep_ownership`. The library premises stay parametric:
+    `library_values`/`load_library_values : lib_ok alloc L`,
+    `library_footprints`/`load_library_footprints : lib_okF alloc L`,
+    `insertion_frame : pinsrows_frame L`, and `insertion_footprints :
+    pinsrows_frameF L`. No concrete insertion or list-PArr instance was
+    claimed. The complete carried theorem is STILL CONDITIONAL.
+  - The top-down assembly and gst/tick composition are in commit
+    `2c75eb3`; load-to-recurrent-invariant assembly in `42963c7`;
+    executable input obligation discharge in `c4e41e7`.
+  - Retained-bound checkpoint: `GirWasmCarriedRetain.v` closes
+    `string_bound_shrink`, `keep_str_retained_value`, and
+    `keep_str_retained_wp`. The last theorem executes the actual keep_str
+    and returns the SAME string represented at `kept_top` read from the
+    resulting cursor/fallback locals, not just at hp. It covers copies,
+    skipped old strings, and insufficient-gap fallback. It requires the
+    descriptor to be below the initial cursor and, when pointer < g1,
+    the WHOLE old payload extent below g1. Both conditions are explicit.
+    This closes the single-field shrinking sub-fact of
+    `step_retained_bound`; lifting across flat rows and tables remains
+    part of that existing named obligation. All three assumption reports
+    are Closed under the global context. No new hypothesis was added.
+  - Exact next steps within the existing obligation list: obtain the
+    fresh copy trace and disjoint capacities at the m3/p/c returned by
+    `load_genh_boundary` (not a value-only guessed boundary); instantiate
+    `plan_static`/`plan_code` for the generated function; execute the
+    mutation/output-saving suffix using the named insertion contracts;
+    instantiate the existing scan rules to establish the five keep
+    obligations. `suffix_reached` retains the actual history required
+    to recover low-water provenance and initialized locals.
+  - Pitfalls: `plan_static` has a final static-data-prefix witness used by
+    `step_input_wp`; do not drop it on the grounds that mod_ok supplies
+    data (mod_ok only describes functions). `carried_ready` includes
+    self-payload exclusion as well as cown. `keep_str_retained_wp` requires
+    whole-payload old bounds, not just an old pointer. All conditional
+    theorem premises are generalized after End; exported Closed reports
+    must not be reported as unconditional carried correctness.
+  - Final validation: whole Rocq tree green through the shared lock after
+    `git merge wasm-backend`; targeted checks used container timeout 1200.
+    All new lemma/theorem assumption reports are emitted in source.
+    Only four new owned proof files, `_CoqProject`, and this status changed
+    during round 8. No other agent's proof file, GirWasm.v, WasmSub.v,
+    frozen statement, runtime, or opt-in default was changed. No benchmarks
+    or runtime tests were run for these proof-only changes.
   - Entry discharge: `GirWasmCarriedInput.encoded_input_wp` is CLOSED.
     It executes in_globals on the actual call_locals, derives the typed
     locals, exact unchanged globals/memory, and fenv for any protected

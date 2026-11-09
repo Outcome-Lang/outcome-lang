@@ -441,6 +441,9 @@ Print Assumptions step_sound.
 Print Assumptions step_tick_sound.
 Print Assumptions step_gst_sound.
 End Assembly.
+Print Assumptions wp_record_run.
+Print Assumptions step_entry_setup.
+Print Assumptions step_prefix_wp.
 Print Assumptions step_sound.
 Print Assumptions step_tick_sound.
 Print Assumptions step_gst_sound.
