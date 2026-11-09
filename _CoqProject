@@ -161,6 +161,7 @@ theories/WasmInsRowsReloc.v
 theories/WasmInsRowsOrigin.v
 theories/GirWasmCarriedTail.v
 theories/GirWasmCarriedPrefix.v
+theories/GirWasmCarriedEpilogue.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

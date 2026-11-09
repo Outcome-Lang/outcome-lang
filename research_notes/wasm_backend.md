@@ -2098,6 +2098,31 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     Items (3)-(5) remain open. All six Print Assumptions reports closed.
     Target compile and whole-tree build use the shared lock; no compiler,
     runtime, frozen definition, default, or other agent's proof changed.
+  - Semantic epilogue checkpoint: `GirWasmCarriedEpilogue.v` adds eight
+    closed results: `oinvF_decode_union`, `moved_bytes_union`,
+    `oinvF_move_decode`, `oinvF_patch_decode`, `oinvF_counts_decode`,
+    `move_tab_below_wp`, `keep_tabs_unchanged_wp`,
+    `carried_keep_unchanged_sound`. The first five preserve actual
+    decode_rels values through union-framed writes, concrete row moves,
+    concrete string patches, and counts_state. The patch rule explicitly
+    requires the pointer FIELD footprint, not just header/gap footprints.
+  - `carried_keep_unchanged_sound` executes keep_tabs plus the final
+    global-1 store and output-handle return. It permits nonempty state
+    lists and strings, assuming next tables are the same YRef handles,
+    each buffer pointer is strictly below global 1, and low-water >=
+    count. It preserves cinv_owned and decodes the outputs from oinvF.
+    `keep_tabs_unchanged_wp` proves the loop skips all moves/scans and
+    changes only kp; it does not assume loop execution as a premise.
+    Empty buffers with pointer = global 1 are explicitly outside this
+    subcase. The count prologue supplies the low-water equality when
+    table headers have not subsequently changed.
+  - Item (3) is PARTIAL: output semantic frames and the unchanged-table
+    epilogue are done; relocating/patching the represented next tables
+    through an active scan, and establishing the needed saved-output
+    field footprints after insertion, remain open. This is NOT
+    step_sound or a full keep_all branch proof. Items (4)-(5) are open.
+    All eight Print Assumptions reports closed. Whole-tree validation
+    after merging wasm-backend, through the shared lock, before commit.
 - Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
   - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
     `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
