@@ -813,4 +813,127 @@ Proof.
       * rewrite Em. exact O.
 Qed.
 
+Lemma lv_with_mem : forall s k v mm, lv s k v -> lv (with_mem s mm) k v.
+Proof. intros. exact H. Qed.
+
+(** One table of [keep_tabs]: an array's low-water reset, the move, the scan. *)
+Lemma table_wp : forall F j tj rj tg s st rest P,
+  nth_error sts j = Some tj -> nth_error rows j = Some rj -> nth_error tgs j = Some tg ->
+  tabI j s -> (forall s', tabI (S j) s' -> wp M (exec F M) rest s' st P) ->
+  wp M (exec F M)
+    ((match tg with YA _ => [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] | _ => [] end) ++
+     move_tab kp kq kd kf j tj ++ keep_tab kp ke ks kl kd kf j tj ++ rest) s st P.
+Proof.
+  intros F j tj rj tg s st rest P Ej Er Eg I Done.
+  assert (Jn : (j < List.length sts)%nat) by (apply nth_error_Some; congruence).
+  destruct I as (Gl & Pg & K0 & (zp & ze & zs & zl & zq & Kp & Ke & Ks & Kl & Kq) & d & f & Db & Kd & Kf &
+    T & Rt & Lw & H0 & Os & Ds).
+  set (m := mem_bytes (s_mem s)) in *.
+  destruct (T j tj rj Ej Er) as [lo0 [Lo0 Own0]].
+  pose proof (ownF_shrink lo0 d m j tj rj ltac:(lia) Own0) as Own.
+  destruct (Lw j tj rj tg (Nat.le_refl _) Ej Er Eg) as [L1 L2].
+  assert (Hj : forall x, tab_hdr j <= x < tab_hdr j + 16 -> m x = m0 x) by exact (H0 j (Nat.le_refl _) Jn).
+  assert (Cb0 : cbuf m j = cbuf m0 j).
+  { unfold cbuf, ldN. f_equal. apply ld_ext. intros x Hx. apply Hj. lia. }
+  assert (Ce0 : cend m j tj = cend m0 j tj).
+  { unfold cend. rewrite Cb0. f_equal. f_equal. f_equal. apply ld_ext. intros x Hx. apply Hj. lia. }
+  assert (O : oth j d f d m).
+  { split; [intros k tk rk Ek Erk Nk; exact (T k tk rk Ek Erk) |].
+    split; [exact Rt |].
+    split; [intros k tk rk tg' Lt Ek Erk Eg'; exact (Lw k tk rk tg' ltac:(lia) Ek Erk Eg') |].
+    split; [intros k Lt Kn x Hx; exact (H0 k ltac:(lia) Kn x Hx) |].
+    split; [exact Os | exact Ds]. }
+  assert (Code : (match tg with YA _ => [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] | _ => [] end) =
+    if isYA tg then [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] else []) by (destruct tg; reflexivity).
+  rewrite Code. destruct (isYA tg) eqn:Ya.
+  - (* an array: its low-water word to 0 *)
+    assert (Jh : tab_hdr j + 16 <= HB) by (unfold heap_base, tab_hdr, tab_base in *; lia).
+    assert (Ms : hp <= mem_size (s_mem s)) by (unfold mem_size; rewrite Pg; exact Hpg).
+    cbn [app]. apply wp_cons. cbn [step exec_basic mkval].
+    rewrite (GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; lia).
+    apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z.
+    apply wp_store32; [lia | rewrite N2Z.id; lia |]. rewrite N2Z.id. change (wrap I32 0) with 0%Z.
+    fold m.
+    destruct (own_reset sts hp g1 b m0 d m j tj rj (flat_nth j tj Ej) Jn Own)
+      as (Own1 & Cb1 & Ce1 & E4 & E12 & Hdr1 & Ag1).
+    set (m1 := write_bytes m (tab_hdr j + 12) (le_bytes 4 0%Z)) in *.
+    set (s1 := with_mem s (mk_mem m1 (mem_pages (s_mem s)))).
+    pose proof Own as [[Hh _] _].
+    assert (Fields : forall i o, (i < List.length rj)%nat -> In o (str_offs tj) ->
+      ld m1 (fld m1 j tj i o) 4 = ld m (fld m j tj i o) 4 /\
+      ld m1 (fld m1 j tj i o + 4) 4 = ld m (fld m j tj i o + 4) 4).
+    { intros i o Hi Ho. assert (Ef : fld m1 j tj i o = fld m j tj i o) by (unfold fld; rewrite Cb1; reflexivity).
+      rewrite Ef. exact (ctabF_fields_same _ _ _ _ _ _ _ _ _ _ _ _ Hh Hh Ag1 Hi Ho). }
+    apply (move_scan_wp F j tj rj s1 st rest P d f 0 zp ze zs zl zq Ej Er Jn (proj1 Db) (proj2 Db)).
+    + exact Gl.
+    + exact Pg.
+    + exact K0.
+    + exact Kp.
+    + exact Ke.
+    + exact Ks.
+    + exact Kl.
+    + exact Kq.
+    + exact Kd.
+    + exact Kf.
+    + exact Own1.
+    + cbn [s1 with_mem s_mem mem_bytes]. rewrite Cb1. exact Cb0.
+    + cbn [s1 with_mem s_mem mem_bytes]. rewrite Ce1. exact Ce0.
+    + exact E12.
+    + intros i o Lt. lia.
+    + exact (lwf1_words m m1 j tj _ Fields L1).
+    + apply (oth_step (tab_base, HB) (tab_base, HB) j d f f d d m m1 (proj1 Db) (N.le_refl _) (fun x => x)).
+      * left. reflexivity.
+      * left. reflexivity.
+      * exact Ag1.
+      * intros k Nk Kn x Hx. exact (Hdr1 k Nk x Hx).
+      * exact O.
+    + exact Done.
+  - (* a carried table: its low-water word as the insertion left it *)
+    destruct (L2 Ya) as [lo [El [Le Lb]]].
+    cbn [app]. apply (move_scan_wp F j tj rj s st rest P d f lo zp ze zs zl zq Ej Er Jn (proj1 Db) (proj2 Db)
+      Gl Pg K0 Kp Ke Ks Kl Kq Kd Kf Own Cb0 Ce0 El); [| exact L1 | exact O | exact Done].
+    intros i o Lt _ Ho. exact (Lb i o Lt Ho).
+Qed.
+
+Hypothesis Hlen : List.length rows = List.length sts.
+Hypothesis Hlen' : List.length tgs = List.length sts.
+
+Lemma tabI_end : forall j s, (List.length sts <= j)%nat -> tabI j s -> tabI (List.length sts) s.
+Proof.
+  intros j s Le (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds).
+  split; [exact Gl |]. split; [exact Pg |]. split; [exact K0 |]. split; [exact Ks |].
+  exists d, f. split; [exact Db |]. split; [exact Kd |]. split; [exact Kf |]. split; [exact T |].
+  split; [intros k tk rk Lt Ek Er; exact (Rt k tk rk ltac:(lia) Ek Er) |].
+  split; [intros k tk rk tg Lk Ek; exfalso; assert (Kn : (k < List.length sts)%nat) by (apply nth_error_Some; congruence); lia |].
+  split; [intros k Lk Kn; lia |]. split; [exact Os | exact Ds].
+Qed.
+
+(** All of [keep_tabs] from table [j] on. *)
+Lemma keep_tabs_wp : forall F sts' tgs' j s st rest P,
+  skipn j sts = sts' -> skipn j tgs = tgs' ->
+  tabI j s -> (forall s', tabI (List.length sts) s' -> wp M (exec F M) rest s' st P) ->
+  wp M (exec F M) (keep_tabs kp ke ks kl kd kf kq j tgs' sts' ++ rest) s st P.
+Proof.
+  intros F sts'. induction sts' as [|tys sts' IH]; intros tgs' j s st rest P Es Eg I Done.
+  - destruct tgs' as [|t tgs']; cbn [keep_tabs app]; apply Done;
+      (apply (tabI_end j s); [| exact I]);
+      (destruct (Nat.le_gt_cases (List.length sts) j) as [Le | Gt]; [exact Le |]);
+      exfalso; pose proof (f_equal (@List.length _) Es) as L; rewrite length_skipn in L; cbn in L; lia.
+  - destruct tgs' as [|t tgs'].
+    + exfalso. pose proof (f_equal (@List.length _) Es) as L1. pose proof (f_equal (@List.length _) Eg) as L2.
+      rewrite length_skipn in L1, L2. cbn in L1, L2. lia.
+    + assert (Ej : nth_error sts j = Some tys).
+      { rewrite <- (Nat.add_0_r j), <- nth_error_skipn, Es. reflexivity. }
+      assert (Eg' : nth_error tgs j = Some t).
+      { rewrite <- (Nat.add_0_r j), <- nth_error_skipn, Eg. reflexivity. }
+      destruct (nth_error rows j) as [rj|] eqn:Er.
+      2: { exfalso. apply nth_error_None in Er.
+           assert (Jn : (j < List.length sts)%nat) by (apply nth_error_Some; congruence). lia. }
+      cbn [keep_tabs]. rewrite <- !app_assoc.
+      apply (table_wp F j tys rj t s st _ P Ej Er Eg' I).
+      intros s' I'. apply (IH tgs' (S j) s' st rest P); [| | exact I' | exact Done].
+      * rewrite <- (skipn_skipn 1 j), Es. reflexivity.
+      * rewrite <- (skipn_skipn 1 j), Eg. reflexivity.
+Qed.
+
 End KeepRun.
