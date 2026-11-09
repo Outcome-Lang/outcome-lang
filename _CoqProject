@@ -162,6 +162,7 @@ theories/WasmInsRowsReloc.v
 theories/WasmInsRowsOrigin.v
 theories/GirWasmCarriedTail.v
 theories/GirWasmCarriedPrefix.v
+theories/GirWasmCarriedEntry.v
 theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
 theories/GirFacts.v

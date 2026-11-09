@@ -2079,7 +2079,25 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     needs an explicit copy/freshness companion and enc_rows needs to
     transport the host-row origin through its list cells. Do not claim
     those obligations follow from a mere `pl_inst` equation.
-  - Item (2) entry/prologue integration, (3) active scan and ownership,
+  - Entry checkpoint: `GirWasmCarriedEntry.v` proves nine closed results:
+    `fresh_i32s_static`, `counts_state_types`, `counts_state_frame`,
+    `fenv_menv`, `counts_input_fenv`, `carried_prologue_wp`,
+    `carried_prologue_prefix_wp`, `invoke_prefix_normal`, and
+    `cstep_body_prefix`. The table/count prologue now establishes minv,
+    both footprint environments, cinv_owned, and exact low-water marks
+    from input environments before that prologue. The combined theorem
+    executes that prologue followed by the definitions/tuple prefix.
+    `invoke_prefix_normal` extracts an actual normal prefix boundary;
+    `cstep_body_prefix` exposes that entry's compiled pieces.
+  - Item (2) is PARTIAL: instantiate the input environments from encoded
+    host inputs plus in_globals, prove the needed ext/mod_ok and generated
+    okA facts, and plug the syntactic prefix into invoke_prefix_normal.
+    The prologue no longer assumes its post-minv/fpre as a premise.
+    Inputs use the YRef-free union frame; live tables are reconstructed
+    from cinv_owned_counts, never passed through that frame rule.
+    Targeted and whole-tree builds passed through the shared lock before
+    the entry checkpoint commit. No other agent's proof file changed.
+  - Item (3) active scan and ownership,
     (4) step_sound (including restricted moved/unchanged case), and
     (5) gst/tick composition remain OPEN at this checkpoint.
   - Validation: all four new theorem assumption reports are closed;
