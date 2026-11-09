@@ -7,7 +7,7 @@
     facts ([lwf1]/[lwf2]); the outputs and the static data keep theirs.
     [oth_step]: every keep write in the worked table's region and the free
     gap keeps all of it. *)
-From Stdlib Require Import ZArith NArith List Bool Lia String.
+From Stdlib Require Import ZArith NArith List Bool Lia String Permutation.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Static Order Expr Plan Gir WasmSub GirWasm GirWasmProof GirWasmMem GirWasmFoot
   GirWasmFootUnion GirWasmTick GirWasmCarried GirWasmCarriedLayout GirWasmCarriedFoot GirWasmCarriedHdr
@@ -686,6 +686,131 @@ Proof.
       * rewrite Cnt, El. lia.
       * apply Done. apply (finish_table j tj rj d0 R f d s Ej Er Gd0 D0 Db Gl Pg K0); [eauto 10 | exact Kd | exact Kf | | exact O].
         eapply wrk_done; [| exact W]. intros i o Hi _ _. left. lia.
+Qed.
+
+(** [move_tab] in all its cases, then [keep_tab]. *)
+Lemma move_scan_wp : forall F j tj rj s st rest P d f lo zp ze zs zl zq,
+  nth_error sts j = Some tj -> nth_error rows j = Some rj -> (j < List.length sts)%nat ->
+  g1 <= d -> d <= b ->
+  s_globals s = G0 -> mem_pages (s_mem s) = pg -> lv s 0 (V32 (Z.of_N b)) ->
+  lv s kp (V32 zp) -> lv s ke (V32 ze) -> lv s ks (V32 zs) -> lv s kl (V32 zl) -> lv s kq (V32 zq) ->
+  lv s kd (V32 (Z.of_N d)) -> lv s kf (V32 f) ->
+  ownF d (mem_bytes (s_mem s)) j tj rj ->
+  cbuf (mem_bytes (s_mem s)) j = cbuf m0 j -> cend (mem_bytes (s_mem s)) j tj = cend m0 j tj ->
+  ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
+  (forall i o, (i < lo)%nat -> (i < List.length rj)%nat -> In o (str_offs tj) ->
+     pstart (mem_bytes (s_mem s)) j tj i o < g1) ->
+  lwf1 (mem_bytes (s_mem s)) j tj (List.length rj) ->
+  oth j d f d (mem_bytes (s_mem s)) ->
+  (forall s', tabI (S j) s' -> wp M (exec F M) rest s' st P) ->
+  wp M (exec F M) (move_tab kp kq kd kf j tj ++ keep_tab kp ke ks kl kd kf j tj ++ rest) s st P.
+Proof.
+  intros F j tj rj s st rest P d f lo zp ze zs zl zq Ej Er Jn Gd Db Gl Pg K0 Kp Ke Ks Kl Kq Kd Kf
+    Own Cb0 Ce0 El Low L1 O Done.
+  set (m := mem_bytes (s_mem s)) in *.
+  pose proof (NoDup_remove_1 [0%nat; kp] [ks; kl; kd; kf; kq] ke Nd) as N1.
+  pose proof (NoDup_remove_1 [0%nat; kp] [kl; kd; kf; kq] ks N1) as N2.
+  pose proof (NoDup_remove_1 [0%nat; kp] [kd; kf; kq] kl N2) as N3. cbn [app] in N3.
+  assert (Nm : NoDup [0%nat; kp; kq; kd; kf]).
+  { refine (Permutation_NoDup _ N3). apply perm_skip, perm_skip. apply Permutation_sym.
+    exact (Permutation_cons_append [kd; kf] kq). }
+  pose proof Own as [[Hh [Hg [Hu Hc]]] P0].
+  destruct (ctabF_hdr_facts _ _ _ _ _ _ _ Hh) as [Cnt [Cap [Ce [Hb [Cb C32]]]]].
+  assert (Jh : tab_hdr j + 16 <= HB) by (unfold heap_base, tab_hdr, tab_base in *; lia).
+  assert (Ms : hp <= mem_size (s_mem s)) by (unfold mem_size; rewrite Pg; exact Hpg).
+  pose proof (Hsz j tj Ej) as Sz.
+  apply (move_tab_wp M (exec F M) kp kq kd kf j tj (Z.of_N d) (Z.of_N b) (Z.of_N g1) s st _ P zp zq f
+    Nm K0 Kp Kq Kd Kf).
+  - rewrite Gl. exact HG1.
+  - lia.
+  - lia.
+  - lia.
+  - unfold heap_base, tab_hdr, tab_base in *. lia.
+  - unfold heap_base, tab_hdr, tab_base in *. lia.
+  - exact Sz.
+  - fold m. rewrite Cnt. pose proof (ld4_range m (tab_hdr j + 8)). lia.
+  - set (s1 := move_tab_state kp kq kd kf j tj (Z.of_N d) (Z.of_N b) (Z.of_N g1) s).
+    pose proof (move_tab_state_mem kp kq kd kf j tj (Z.of_N d) (Z.of_N b) (Z.of_N g1) s ltac:(lia)) as Mem.
+    pose proof (move_tab_cursor kp kq kd kf j tj (Z.of_N d) (Z.of_N b) (Z.of_N g1) s zp zq f Nm Kp Kq Kd Kf) as Cur.
+    pose proof (move_tab_flag kp kq kd kf j tj (Z.of_N d) (Z.of_N b) (Z.of_N g1) s zp zq f Nm Kp Kq Kd Kf) as Flg.
+    cbv zeta in Mem, Cur, Flg. fold m s1 in Mem, Cur, Flg.
+    assert (K0' : lv s1 0 (V32 (Z.of_N b)))
+      by (apply (move_tab_lv j tj (Z.of_N d) s 0 _ zp zq (Z.of_N d) f Nm Kp Kq Kd Kf); [cbn; tauto | exact K0]).
+    assert (Ke' : lv s1 ke (V32 ze))
+      by (apply (move_tab_lv j tj (Z.of_N d) s ke _ zp zq (Z.of_N d) f Nm Kp Kq Kd Kf); [cbn; tauto | exact Ke]).
+    assert (Ks' : lv s1 ks (V32 zs))
+      by (apply (move_tab_lv j tj (Z.of_N d) s ks _ zp zq (Z.of_N d) f Nm Kp Kq Kd Kf); [cbn; tauto | exact Ks]).
+    assert (Kl' : lv s1 kl (V32 zl))
+      by (apply (move_tab_lv j tj (Z.of_N d) s kl _ zp zq (Z.of_N d) f Nm Kp Kq Kd Kf); [cbn; tauto | exact Kl]).
+    destruct (move_tab_lv32 j tj (Z.of_N d) s kp zp zq (Z.of_N d) f Nm Kp Kq Kd Kf ltac:(cbn; tauto)) as [zp1 Kp1].
+    destruct (move_tab_lv32 j tj (Z.of_N d) s kq zp zq (Z.of_N d) f Nm Kp Kq Kd Kf ltac:(cbn; tauto)) as [zq1 Kq1].
+    fold s1 in Kp1, Kq1.
+    assert (Gl1 : s_globals s1 = G0) by (unfold s1; rewrite move_tab_globals; exact Gl).
+    assert (Pg1 : mem_pages (s_mem s1) = pg) by (unfold s1; rewrite move_tab_pages; exact Pg).
+    assert (Ep : ld m (tab_hdr j) 4 = Z.of_N (cbuf m j)).
+    { unfold cbuf, ldN. pose proof (ld4_range m (tab_hdr j)). lia. }
+    pose proof (ld4_range m (tab_hdr j + 8)) as R8.
+    assert (Caprs : (Z.of_N (cend m j tj - cbuf m j) =
+      ld m (tab_hdr j + 8) 4 * Z.of_N (msize (YT (map ty_gty tj))))%Z).
+    { unfold cend. change (YT (map ty_gty tj)) with (tab_ty tj).
+      replace (cbuf m j + msize (tab_ty tj) * Z.to_N (ld m (tab_hdr j + 8) 4) - cbuf m j)
+        with (msize (tab_ty tj) * Z.to_N (ld m (tab_hdr j + 8) 4)) by lia.
+      rewrite N2Z.inj_mul, Z2N.id by lia. lia. }
+    rewrite Ep in Mem, Cur, Flg.
+    assert (Unmoved : forall f', (Z.eqb (wrap I32 f') 0 = true -> cend m j tj <= d) ->
+      wrk j tj rj d (cbuf m0 j, cend m0 j tj) (fun i _ => (i < lo)%nat) f' d m).
+    { intros f' RC. split; [exact Own |].
+      split; [rewrite Cb0, Ce0; destruct (Pos j tj Ej); [left; lia | right; assumption] |].
+      split; [left; reflexivity |]. cbn [fst snd]. rewrite Cb0, Ce0.
+      split; [lia |]. split; [lia |]. split; [exact (CapH0 j tj Ej) |].
+      split; [| split; [exact L1 | rewrite <- Ce0; exact RC]].
+      intros i o Hi Ho Lt _. left. exact (Low i o Lt Hi Ho). }
+    destruct (Z.leb (Z.of_N g1) (Z.of_N (cbuf m j))) eqn:Eg;
+      [destruct (Z.leb (ld m (tab_hdr j + 8) 4 * Z.of_N (msize (YT (map ty_gty tj)))) (Z.of_N b - Z.of_N d)) eqn:Ef |];
+      cbn [andb negb] in Mem, Cur, Flg.
+    + (* the rows move into the gap at d *)
+      apply Z.leb_le in Eg. apply Z.leb_le in Ef.
+      assert (Fit : d + (cend m j tj - cbuf m j) <= b) by lia.
+      assert (CapH : outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j)) by (rewrite Cb0, Ce0; exact (CapH0 j tj Ej)).
+      assert (CapG : cend m j tj <= g1 \/ b <= cbuf m j) by (rewrite Cb0, Ce0; exact (Pos j tj Ej)).
+      destruct (own_move sts hp g1 b m0 m j tj rj d (flat_nth j tj Ej) Jn ltac:(lia) HBg1 Gd ltac:(lia)
+        Pos CapH CapG ltac:(lia) Own Fit) as (Own1 & Cb1 & Ce1 & E4 & E12 & Hdr1 & Ag1 & Words).
+      set (m1 := moved_bytes m j d (cbuf m j) (msize (tab_ty tj) * N.of_nat (List.length rj))) in *.
+      assert (Em : mem_bytes (s_mem s1) = m1).
+      { rewrite Mem. unfold m1. rewrite !N2Z.id. f_equal. rewrite Cnt.
+        rewrite Z2N.inj_mul by lia. rewrite ZN_nat, N2Z.id. change (YT (map ty_gty tj)) with (tab_ty tj). lia. }
+      set (d1 := d + (cend m j tj - cbuf m j)).
+      assert (Cur1 : lv s1 kd (V32 (Z.of_N d1))).
+      { replace (Z.of_N d1) with (Z.of_N d + ld m (tab_hdr j + 8) 4 * Z.of_N (msize (YT (map ty_gty tj))))%Z
+          by (unfold d1; lia). exact Cur. }
+      apply (keep_tab_any_wp F j tj rj d (d, b) f d1 s1 st rest P 0 zp1 ze zs zl zq1 Ej Er Jn Gd ltac:(lia)
+        ltac:(unfold d1; lia) Gl1 Pg1 K0' Kp1 Ke' Ks' Kl' Kq1 Cur1 Flg); [rewrite Em; exact E12 | | | exact Done].
+      * rewrite Em. split; [exact Own1 |]. split; [left; rewrite Ce1; unfold d1; lia |].
+        split; [right; reflexivity |]. cbn [fst snd]. rewrite Cb1, Ce1.
+        split; [lia |]. split; [unfold d1 in *; lia |].
+        split; [intros x Lx Hx; right; lia |].
+        split; [intros i o Hi Ho Lt; lia |]. split; [| intros _; unfold d1; lia].
+        exact (lwf1_words m m1 j tj _ Words L1).
+      * rewrite Em. apply (oth_step (tab_base, HB) (d, b) j d f f d d1 m m1 Gd ltac:(unfold d1; lia) (fun x => x)).
+        -- left. reflexivity.
+        -- right. right. exists d. split; [lia | reflexivity].
+        -- exact Ag1.
+        -- exact Hdr1.
+        -- exact O.
+    + (* the gap is too small: the flag *)
+      assert (Em : mem_bytes (s_mem s1) = m) by exact Mem.
+      apply (keep_tab_any_wp F j tj rj d (cbuf m0 j, cend m0 j tj) 1%Z d s1 st rest P lo zp1 ze zs zl zq1
+        Ej Er Jn Gd ltac:(lia) Db Gl1 Pg1 K0' Kp1 Ke' Ks' Kl' Kq1 Cur Flg); [rewrite Em; exact El | | | exact Done].
+      * rewrite Em. apply Unmoved. intros F0. rewrite flag1 in F0. discriminate.
+      * rewrite Em. apply (oth_flag j d f 1 d d m (N.le_refl _)); [intros F0; rewrite flag1 in F0; discriminate | exact O].
+    + (* the rows stay below global 1 *)
+      apply Z.leb_gt in Eg.
+      assert (Em : mem_bytes (s_mem s1) = m) by exact Mem.
+      apply (keep_tab_any_wp F j tj rj d (cbuf m0 j, cend m0 j tj) f d s1 st rest P lo zp1 ze zs zl zq1
+        Ej Er Jn Gd ltac:(lia) Db Gl1 Pg1 K0' Kp1 Ke' Ks' Kl' Kq1 Cur Flg); [rewrite Em; exact El | | | exact Done].
+      * rewrite Em. apply Unmoved. intros _. rewrite Ce0. rewrite Cb0 in Eg.
+        destruct (Pos j tj Ej); lia.
+      * rewrite Em. exact O.
 Qed.
 
 End KeepRun.
