@@ -5656,6 +5656,70 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `post = [GL []]`, `KK = Some [rid]`, then `range_concat` for `pc`),
     then (c)-(h). (iv) is the `glet`'s disappearance in (g) (nothing else
     reads items: `vpick` checked that). Rewrite 7 not started.
+- **Parts (iii)-(iv) done, by a light table (eighth holder, 2026-11-09;
+  `theories/GirFuseRespProg.v`, proved, Print Assumptions closed, whole tree
+  builds; wired: `OL_WASM_FUSE=1` compiles `fuse_resp ni` for the step
+  programs).**
+  - *Design, changed from the plan (a)-(h) above.* The plan rewrote `R1`
+    into a scan of the requests and `R2`'s `MEMB` into a LIGHT run per
+    request (two LIGHT runs; deliverable (2) would then merge them with a
+    `gmerge` lemma). Built instead: `glet(items; B)` (definition 9 after
+    `view_prog`) becomes `if(PLen(g9) = 0; glet(T; B'); bail)` (`rrw`).
+    `T`, the *light table*, is one scan of the requests (`pc`'s own range
+    and row/id lets) that runs per request LIGHT (`psub false lstep`) and
+    PAGE (`psub true`, started at `R1`'s loop's open string `"<ul>"`,
+    found by `findo`, untrusted) and, when LIGHT found values, puts the row
+    `(rid, page)` in front (`inner`): `PRowEq` decode check when it is the
+    last row, else `PCmp` of the id below the next row's (so the ids need
+    to increase only among requests with values). `B'` is `B` with `R1`'s
+    page loop replaced by the row's page (`rwt`: `R1` matched as the
+    template `r1t c m1 m2 cl (loopt o)` by `r1m`, which becomes `r1t ...
+    (XVar 0)`); `MEMB` (template `memt`, `mm`) is left as it is: it reads
+    only the rows' first columns and binary-searches on them, which are
+    the same in `T` and in items' value. Every other read of the view's
+    global is refused (`okc`). So LIGHT runs once (deliverable (2)'s aim),
+    and neither a merge lemma nor `GirProof.bsearch_ok` is needed.
+  - *Proof.* `scan_go` (each round of `T`'s scan: `psub_ok`, `lstep_ok`,
+    `vals_sorted`; the row in front or not; the ids sorted and decodable),
+    `pc_val` (`range_concat`), `es_props` (pairs sorted, keys decodable,
+    `gfold` one group per request with values: `sorted_grp`, `gfold_grp`),
+    `grp_val` (as `grw_ok`), `rows_sorted`, `g9_empty`, `items_ok` (items'
+    code returns `GA [(rid, V) | V <> []]`), `loop_val` (`LOOP` over `V` is
+    the page), `r1_ok`, `mm_eval` (`gbs_same`), `rwt_ok` (congruence over
+    `B`: `sel`/`selb` decide each node), `rrw_ok`, `rdefs_ok`,
+    `resp_prog_ok`; `fuse_resp ni = gz_prog o resp_prog ni o view_prog ni
+    o fuse_prog`, `fuse_resp_ok`, `fuse_resp_step_ok`.
+  - Dump (`OL_WASM_FUSE_DUMP=2`, todo-get-10): definition 9 is
+    `if(PBin eq(PLen(g9); 0); glet(PArr(with([nil]; range(0; PLen(g11);
+    ... LIGHT ... PAGE ... case ...))); B'); bail)`.
+  - Checked: `check.sh` (all six suite benchmarks, default path and the
+    Wasm carried kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`,
+    reload and chained): every hash equal, nothing bails, differs or is
+    refused. Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 with both
+    settings, all through the generated code and equal to `tick`.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 g vw 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, todo-get-1000, µs, median (min-max)
+    of 5; other agents' builds possible): unfused 188.5 (188.0-222.7),
+    `s1` 108.5, `g` 68.4, `vw` (the view step, the previous `=1`) 72.3,
+    `1` **61.2 (57.4-63.9)**: 0.32 of unfused, 0.85 of `vw`. Not the
+    45-50 hoped. What is left against `fd` (47.6 in the same conditions
+    earlier): LIGHT per todo (a `PGet`, projections, `PCmp`, a tuple and an
+    `inr` allocated per row, checked add) and two copies of the 70 KB page
+    in `B'` (`PAppend[](page)`: the page is no longer at the arena top once
+    `T`'s rows are allocated; then the `concat` with `"</ul>"`).
+  - Next (not done): append `R1`'s close string (`cl`, `"</ul>"`) to the
+    page in place at the end of PAGE (`PAppend [RLit cl]`, the page is then
+    at the arena top) and let `B'` take the finished page (`r1t`'s last
+    field `XVar 1`; equal to the original by `append_nil_r`): removes both
+    copies. Then LIGHT's state unboxed (count and last id as two values).
+  - Tools: `OL_WASM_FUSE=vw` is the previous `=1` (view step without the
+    light table), `=v` the view step on `fuse_prog` alone (diagnostic, the
+    shapes before the group points); the dump prints `PBsearchU` for the
+    upper bound. benchq cannot start `./wasmrt.sh` itself: run a wrapper
+    (`benchq -- bash wrapper.sh`). Pitfall: `f_equal` on a goal
+    `bs_result (gbs bs_fuel ...) = bs_result (gbs bs_fuel ...)` runs for
+    many minutes (conversion through the halvings); rewrite with an
+    equation instead.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped

@@ -97,7 +97,10 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
      number of inputs [ni] is known, then [GirFuseView.view_prog]: a view
      read by one definition moved into it, [fuse_view_step_ok]); =g: the
      step without the view step (A/B); =s1: GirFuse's alone (A/B) *)
-  let whole p = match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p in
+  (* =1 for a step program: [GirFuseRespProg.fuse_resp] (the view read by
+     one definition replaced by a light table, [fuse_resp_step_ok]); =vw:
+     the view step alone (the previous =1, A/B) *)
+  let whole p = match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -108,7 +111,10 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
            let a = whole p and b = C.fuse_prog p in
            { b with C.gp_defs = List.mapi (fun i d -> if i = n then List.nth a.C.gp_defs i else d) b.C.gp_defs })
   | Some "g" -> C.fuse_all p
+  | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
+  (* =v (diagnostic): the view step on GirFuse's rewrites, no group points *)
+  | Some "v" -> (match ni with Some n -> C.view_prog n (C.fuse_prog p) | None -> C.fuse_prog p)
   | _ -> p
 
 (* MEASUREMENT ONLY, UNSAFE (OL_WASM_FUSE_EXP): what removing work would
@@ -278,7 +284,7 @@ let prim_str (p : C.prim) : string =
       | C.OCharLen -> "char_len" | C.OFromByte -> "from_byte" | C.ORev -> "rev" | C.OSha256 -> "sha256") | C.PCmp -> "PCmp" | C.PSortRows _ -> "PSortRows" | C.PSortPairs _ -> "PSortPairs"
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
-  | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
+  | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch (_, u) -> if u then "PBsearchU" else "PBsearch" | C.PRBsearch _ -> "PRBsearch"
   | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
 
 (* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)

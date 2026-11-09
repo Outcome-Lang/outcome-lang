@@ -9469,6 +9469,10 @@ val seed_rw : ge -> ge option
 
 val wpos : int -> ge list -> int option
 
+val sh2 : ge -> ge
+
+val rix : ge -> ge -> ge
+
 val rw : ge -> ge
 
 val fz : ge -> ge
@@ -9546,6 +9550,65 @@ val vpick_go : int -> int -> ge list -> ge list -> ge -> (int * int) option
 val view_prog : int -> gprog -> gprog
 
 val fuse_view : int -> gprog -> gprog
+
+val pmerge : int -> ge -> ge option
+
+val emv : int list -> ge -> (ge * ge) option
+
+val psub : bool -> ge -> int -> int list -> ge -> ge option
+
+val lstep : ge
+
+val inner : string -> ge -> ge -> ge
+
+val gveq : gv -> gv -> bool
+
+val primeq : prim -> prim -> bool
+
+val teq : ge -> ge -> bool
+
+val loopt : string -> ge
+
+val rowexp : gv -> gv -> gv -> ge -> ge
+
+val r1t : int -> gv -> gv -> gv -> ge -> ge
+
+val memt : int -> int -> int -> int -> int -> bool -> bool -> gv -> gv -> ge
+
+val r1p : ge -> ((gv * gv) * gv) option
+
+val r1m : int -> string -> ge -> ((gv * gv) * gv) option
+
+val mmp :
+  ge -> (((((((int * int) * int) * int) * bool) * bool) * gv) * gv) option
+
+val mm : int -> ge -> bool
+
+val sel : int -> string -> ge -> ge -> ge
+
+val rwt : int -> string -> ge -> ge
+
+val selb : int -> string -> ge -> bool -> bool
+
+val okc : int -> string -> ge -> bool
+
+val ip :
+  ge -> (((((((((((ty list * ty list) * int) * ty
+  list) * ty) * ge) * ge) * ge) * ge) * ge) * ge) * ge) option
+
+val r1o : ge -> string option
+
+val findo : ge -> string option
+
+val chk9 : int -> ge
+
+val rrw : int -> ge -> ge option
+
+val rdefs : int -> ge list -> ge list
+
+val resp_prog : int -> gprog -> gprog
+
+val fuse_resp : int -> gprog -> gprog
 
 val strcmp_loop : instr list
 
