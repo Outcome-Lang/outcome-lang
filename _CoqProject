@@ -181,7 +181,11 @@ theories/GirWasmCarriedInput.v
 theories/GirWasmCarriedLoadReady.v
 theories/GirWasmCarriedLoadCopy.v
 theories/GirWasmCarriedRetain.v
+<<<<<<< HEAD
 theories/GirWasmCarriedLoadObl.v
+=======
+theories/GirWasmCarriedStepObl.v
+>>>>>>> codex-wasm-carried2
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

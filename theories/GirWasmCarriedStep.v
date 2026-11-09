@@ -13,7 +13,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried
   GirWasmTickOut GirWasmFootOut GirWasmCarried GirWasmCarriedOwn
   GirWasmCarriedIns GirWasmCarriedInsFoot GirWasmCarriedTail
   GirWasmCarriedEntry GirWasmCarriedFinish GirWasmCarriedScanValue
-  GirWasmCarriedInput GirWasmCarriedLoad
+  GirWasmCarriedInput GirWasmCarriedLoad GirWasmCarriedStepObl
   Carried GirServer.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -219,7 +219,81 @@ Hypothesis insertion_footprints : pinsrows_frameF L.
 
 (** From cstep_body_prefix, cexps_app_inv, generated okA, and ext/mod_ok
     plus static-data prefix lemmas. No execution/environment premise. *)
-Hypothesis step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+Lemma step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+Proof.
+  intros q Pre.
+  pose proof Pre as (Gen & Comp & Export & [Owned Self] & FlatS & Enc & Agree & Bound & Gap & state & inputs & Rep & Facts).
+  destruct (genh_checked_step_parts _ _ _ Gen)
+    as (outputs & adds & dels & tables & Main0 & Tail & Lt & La & Ld).
+  set (es := outputs ++ adds ++ dels).
+  assert (Main : gp_main (gk_step (si_gc q)) = XTup (es ++ tables)).
+  { unfold es. rewrite <- !app_assoc. exact Main0. }
+  assert (States : gk_states (si_gc q) = states_of (si_prog q)).
+  { unfold genh_checked in Gen.
+    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
+    destruct (_ && _); [| discriminate]. injection Gen as <-.
+    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
+  assert (Ltables : List.length tables = List.length (si_sts q)).
+  { pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
+    destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
+    rewrite Lt, States. lia. }
+  destruct (compile_carried_inv _ _ _ _ _ _ _ _ Comp)
+    as (fn & cE & fl & cl & fd & cdump & Step & Rest).
+  assert (Les : List.length es = List.length (si_outs q)).
+  { pose proof (cstep_main_length _ _ _ _ _ _ _ _ _ Main Step) as Len.
+    rewrite length_app, Ltables in Len. lia. }
+  destruct (cstep_split_code _ _ _ _ _ _ _ _ _ _ Main Les Step)
+    as (Gi & ip & c0 & Gt & tp & ct & ks & c & Gs & cd & c1 & ts & ce & c2 & tc & cc & cx &
+      mk & cr & kr & c3 & kf & c4 & epi & kh & c5 & te & kp & c6 & ke & c7 & kscan & c8 &
+      kl & c9 & kd & c10 & kq & Ei & Et & Ek & Ed & Ee & Ec & Em & E3 & E4 & E5 & Ete &
+      E6 & E7 & E8 & E9 & E10 & E11 & Lts & Ltc & Flat & Fn).
+  destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
+  rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
+  apply andb_true_iff in MainA as [EsA TablesA].
+  assert (X2 : ext c2 cE).
+  { eapply ext_trans; [exact (cexps_ext_okA L library_values _ _ _ _ _ _ _ _ TablesA Ec) |].
+    eapply ext_trans; [exact (proj1 (GirWasmCons.mk_record_ok _ _ _ _ Em)) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E3) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E4) |].
+    eapply ext_trans; [exact (rows_epi_ext _ _ _ _ _ _ _ E5) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E6) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E7) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E8) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E9) |].
+    eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E10) |].
+    exact (fresh_vt_ext _ _ _ _ E11). }
+  assert (X : ext c cE).
+  { eapply ext_trans; [exact (cdefs_ext_okA L library_values _ _ _ _ _ _ _ DefsA Ed) |].
+    eapply ext_trans; [exact (cexps_ext_okA L library_values _ _ _ _ _ _ _ _ EsA Ee) | exact X2]. }
+  destruct (compile_carried_step_context L library_values _ _ _ _ _ _ _ _ _ _
+    LoadD LoadM DumpD DumpM Comp Export Step) as [FnAt [Mod [Data DataTail]]].
+  destruct (in_globals_plan_static _ _ _ _ Ei) as [B Y].
+  set (p := {| cp_fn := fn; cp_Gi := Gi; cp_ip := ip; cp_c0 := c0;
+    cp_Gt := Gt; cp_tp := tp; cp_ct := ct; cp_ks := ks; cp_c := c; cp_cE := cE;
+    cp_es := es; cp_tables := tables; cp_Gs := Gs; cp_cd := cd; cp_c1 := c1;
+    cp_ts := ts; cp_ce := ce; cp_c2 := c2;
+    cp_suffix := cc ++ mk ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++ epi ++ te;
+    cp_tgs := tc; cp_kp := kp; cp_ke := ke; cp_kscan := kscan; cp_kl := kl;
+    cp_kd := kd; cp_kf := kf; cp_kq := kq; cp_kh := kh |}).
+  assert (Code : plan_code L q p).
+  { unfold plan_code, p. cbn.
+    split; [exact Step |]. split; [exact Ei |].
+    exists tc, cc, cx, mk, cr, kr, c3, c4, epi, c5, te, c6, c7, c8, c9, c10.
+    repeat split; try assumption; reflexivity. }
+  exists p. unfold plan_static. cbn [p].
+  split; [exact FnAt |].
+  split; [change (fn_params fn = [I32]); rewrite Fn; reflexivity |].
+  split; [change (fn_results fn = [I32]); rewrite Fn; reflexivity |].
+  split.
+  - change (fn_body fn = cp_ip p ++ cp_prefix p ++ cp_suffix p ++ cp_keep q p ++ cp_finish p).
+    rewrite Fn. unfold p, cp_prefix, cp_keep, cp_finish. cbn.
+    rewrite <- !app_assoc. reflexivity.
+  - split; [exact Main |]. split; [exact Tail |]. split; [exact Et |]. split; [exact Ek |].
+    split; [exact X |]. split; [exact X2 |]. split; [exact DefsA |]. split; [exact EsA |].
+    split; [exact Ed |]. split; [exact Ee |]. split; [exact Mod |]. split; [exact Data |].
+    split; [exact B |]. split; [exact Y |]. split; [rewrite <- flat_cols_wc; exact Flat |].
+    split; [exact Code | exact DataTail].
+Qed.
 
 Lemma step_entry_setup : forall q, step_pre L q -> exists p,
   plan_static L q p /\ forall F, wp (si_module q) (exec F (si_module q)) (cp_ip p)
@@ -442,6 +516,7 @@ Print Assumptions step_tick_sound.
 Print Assumptions step_gst_sound.
 End Assembly.
 Print Assumptions wp_record_run.
+Print Assumptions step_generated_plan.
 Print Assumptions step_entry_setup.
 Print Assumptions step_prefix_wp.
 Print Assumptions step_sound.
