@@ -5889,6 +5889,13 @@ val fsnd : ftree -> ftree
 
 val fuse : ctree -> ftree
 
+val vfold_collect : value -> value list -> value list option
+
+val vfold_run :
+  (value -> value -> value option) -> value -> value list -> value option
+
+val vfold : (value -> value -> value option) -> value -> value -> value option
+
 val fcomp : ftree -> value list -> value option
 
 val ccompile : ctree -> value list -> value option

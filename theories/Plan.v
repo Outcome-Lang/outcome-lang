@@ -359,6 +359,45 @@ Proof.
     apply IHb.
 Qed.
 
+(** A right fold with bounded call-stack use, including improper-list refusal. *)
+Fixpoint vfold_ref (f : value -> value -> option value) (vi v : value) : option value :=
+  match v with
+  | VNil => Some vi
+  | VCons h t => match vfold_ref f vi t with Some a => f h a | None => None end
+  | _ => None
+  end.
+
+Fixpoint vfold_collect (v : value) (acc : list value) : option (list value) :=
+  match v with
+  | VNil => Some acc
+  | VCons h t => vfold_collect t (h :: acc)
+  | _ => None
+  end.
+
+Fixpoint vfold_run (f : value -> value -> option value) (acc : value) (xs : list value) : option value :=
+  match xs with
+  | [] => Some acc
+  | h :: t => match f h acc with Some a => vfold_run f a t | None => None end
+  end.
+
+Definition vfold (f : value -> value -> option value) (vi v : value) : option value :=
+  match vfold_collect v [] with Some xs => vfold_run f vi xs | None => None end.
+
+Lemma vfold_collect_correct : forall v acc f vi,
+  (match vfold_collect v acc with Some xs => vfold_run f vi xs | None => None end) =
+  (match vfold_ref f vi v with Some a => vfold_run f a acc | None => None end).
+Proof.
+  induction v as [| | | | | | | | h IHh t IHt]; intros acc f vi; cbn; try reflexivity.
+  rewrite IHt. destruct (vfold_ref f vi t) as [a|]; [| reflexivity].
+  cbn. destruct (f h a); reflexivity.
+Qed.
+
+Lemma vfold_correct : forall f vi v, vfold f vi v = vfold_ref f vi v.
+Proof.
+  intros. unfold vfold. rewrite vfold_collect_correct.
+  destruct (vfold_ref f vi v); reflexivity.
+Qed.
+
 (** Closures: each node's closure built once from its children's. *)
 Fixpoint fcomp (e : ftree) : list value -> option value :=
   match e with
@@ -390,11 +429,7 @@ Fixpoint fcomp (e : ftree) : list value -> option value :=
   | FFold l i b => let fl := fcomp l in let fi := fcomp i in let fb := fcomp b in
       fun sv => match fl sv, fi sv with
         | Some vl, Some vi =>
-            (fix go (v : value) : option value :=
-               match v with
-               | VNil => Some vi
-               | VCons h t => match go t with Some va => fb (h :: va :: sv) | None => None end
-               | _ => None end) vl
+            vfold (fun h va => fb (h :: va :: sv)) vi vl
         | _, _ => None end
   end.
 
@@ -415,7 +450,8 @@ Proof.
   - rewrite IHh, IHt. reflexivity.
   - rewrite IHl, IHi.
     destruct (feval sv l) as [vl|]; [| reflexivity]. destruct (feval sv i) as [vi|]; [| reflexivity].
-    induction vl as [| | | | | | | | h IHh tl IHt]; try reflexivity.
+    rewrite vfold_correct.
+    induction vl as [| | | | | | | | h IHh tl IHt]; cbn [vfold_ref]; try reflexivity.
     rewrite IHt. match goal with |- match ?o with Some _ => _ | None => None end = _ => destruct o end; [| reflexivity].
     apply IHb.
 Qed.

@@ -25801,6 +25801,31 @@ let rec fuse = function
 | CCons (h, t0) -> FCons ((fuse h), (fuse t0))
 | CFold (l0, i, b0) -> FFold ((fuse l0), (fuse i), (fuse b0))
 
+(** val vfold_collect : value -> value list -> value list option **)
+
+let rec vfold_collect v acc =
+  match v with
+  | VNil -> Some acc
+  | VCons (h, t0) -> vfold_collect t0 (h :: acc)
+  | _ -> None
+
+(** val vfold_run :
+    (value -> value -> value option) -> value -> value list -> value option **)
+
+let rec vfold_run f acc = function
+| [] -> Some acc
+| h :: t0 -> (match f h acc with
+              | Some a -> vfold_run f a t0
+              | None -> None)
+
+(** val vfold :
+    (value -> value -> value option) -> value -> value -> value option **)
+
+let vfold f vi v =
+  match vfold_collect v [] with
+  | Some xs -> vfold_run f vi xs
+  | None -> None
+
 (** val fcomp : ftree -> value list -> value option **)
 
 let rec fcomp = function
@@ -25898,15 +25923,7 @@ let rec fcomp = function
   match fl sv with
   | Some vl ->
     (match fi sv with
-     | Some vi ->
-       let rec go = function
-       | VNil -> Some vi
-       | VCons (h, t0) ->
-         (match go t0 with
-          | Some va -> fb (h :: (va :: sv))
-          | None -> None)
-       | _ -> None
-       in go vl
+     | Some vi -> vfold (fun h va -> fb (h :: (va :: sv))) vi vl
      | None -> None)
   | None -> None)
 
