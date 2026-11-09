@@ -1194,5 +1194,29 @@ Proof.
     lia.
 Qed.
 
+Theorem load_buffer_separation_proved : forall q F s st rows top m3 p c,
+  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+  load_buffers_separate (li_sts q) p c.
+Proof.
+  intros q F s st rows top m3 p c Pre Trace.
+  destruct (load_trace_descriptors q F s st rows top m3 p c Pre Trace) as [_ Order].
+  apply (load_fresh_intervals_separate (li_sts q) p c (fun j => Z.to_N (p j))
+    (fun j => match nth_error (li_sts q) j with
+              | Some tys => Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) | None => 0 end)).
+  - intros j tys Ej. rewrite Ej. lia.
+  - intros i j ti tj Ei Ej Lt. rewrite Ei.
+    exact (Order i j ti Lt (nth_error_Some_length' _ _ _ Ej) Ei).
+Qed.
+
+(** [load_genh_ready] with both obligations discharged: the executable load
+    establishes the recurrent carried invariant, for proved_lib, with no
+    remaining premise. *)
+Definition load_genh_ready_proved :=
+  load_genh_ready proved_lib proved_lib_ok proved_lib_okF
+    load_copy_provenance_proved load_buffer_separation_proved.
+
+Check load_genh_ready_proved.
 Print Assumptions load_trace_descriptors.
 Print Assumptions load_copy_provenance_proved.
+Print Assumptions load_buffer_separation_proved.
+Print Assumptions load_genh_ready_proved.
