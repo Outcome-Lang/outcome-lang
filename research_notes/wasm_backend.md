@@ -5359,6 +5359,35 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `theories/GirWasmCarriedFoot.v` in `_CoqProject` without committing
     it, so `build.sh` stops at once on wasm-backend and here; with that
     line filtered out the whole tree builds (this commit included).
+- **The view step wired (seventh holder, 2026-11-09; branch `wasm-fuse`).**
+  `OL_WASM_FUSE=1` now compiles `GirFuseView.fuse_view ni` for the step
+  programs (`ni = List.length gk_rels + List.length gk_states`,
+  `fuse_view_step_ok`) and `fuse_all` for the tick programs (their input
+  count is not passed); `OL_WASM_FUSE=g` is the step without the view step
+  (A/B), `s1` as before. `Extract.v` exports `GirFuseView.fuse_view`.
+  `OL_WASM_FUSE_DUMP=2` prints constants and `PAppend`'s pieces.
+  - Dump (todo-get-10): app picks `(7, 9)`: definition 7 is `PArr(nil)`,
+    definition 9 is `glet(items; response)` with the response reading
+    global 17 (the `XGLet`'s own).
+  - Checked: `check.sh` (all six suite benchmarks, default path and the
+    Wasm carried kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`,
+    reload and chained): every hash equal, nothing bails or differs.
+    Friendzi (`fz.sh`): 438/438 with both settings, all through the
+    generated code and equal to `tick`; it needs `FZ_NOPROVE=1` now: since
+    main's merge (bb3d9c1) the checker stops on Friendzi's `always
+    pname(...) => len(name) >= 3 ...` (rule at line 501) before any code
+    is generated, with either setting.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 g 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, todo-get-1000, µs, medians of 5;
+    no other benchmark queued, other agents' builds possible): unfused
+    189.1, `s1` 106.0, `g` (group points, no view step) 73.1, `1` (with
+    the view step) 76.3: no change beyond the noise, as expected.
+  - Tooling: wasm-backend's runtime now needs `digestif` (main's crypto
+    merge), which `ol-dev:wasmrt` lacks (`bench/`, `bin/`, `web/`
+    stop at "Library digestif.c not found"); the scratch image
+    `ol-dev:wasmrt-dg` (`FROM ol-dev:wasmrt`, `opam install
+    --switch=5.3.0+flambda -y digestif`) builds them. Rebuilding
+    `ol-dev:wasmrt` from the current `ol-dev:par` would do the same.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped

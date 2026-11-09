@@ -91,18 +91,23 @@ let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
    when it returns, the original returns the same) instead of the program
    itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
    pass"). *)
-let fuse0 (p : C.gprog) : C.gprog =
+let fuse0 ?ni (p : C.gprog) : C.gprog =
   (* =1: the whole pass ([GirFuseGroup.fuse_all]: GirFuse's rewrites, then
-     the group points, proved the same way); =s1: GirFuse's alone (A/B) *)
+     the group points, proved the same way; for a step program, whose
+     number of inputs [ni] is known, then [GirFuseView.view_prog]: a view
+     read by one definition moved into it, [fuse_view_step_ok]); =g: the
+     step without the view step (A/B); =s1: GirFuse's alone (A/B) *)
+  let whole p = match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
          pass, the others from GirFuse's alone *)
       (match Option.bind (Sys.getenv_opt "OL_WASM_FUSE_ONLY") int_of_string_opt with
-       | None -> C.fuse_all p
+       | None -> whole p
        | Some n ->
-           let a = C.fuse_all p and b = C.fuse_prog p in
+           let a = whole p and b = C.fuse_prog p in
            { b with C.gp_defs = List.mapi (fun i d -> if i = n then List.nth a.C.gp_defs i else d) b.C.gp_defs })
+  | Some "g" -> C.fuse_all p
   | Some "s1" -> C.fuse_prog p
   | _ -> p
 
@@ -169,8 +174,8 @@ let exp_app (ds : C.ge list) : C.ge list =
     else if i = 7 && exp_has 'd' then p1 C.PArr C.XNil
     else d) ds
 
-let fuse (p : C.gprog) : C.gprog =
-  let p = fuse0 p in
+let fuse ?ni (p : C.gprog) : C.gprog =
+  let p = fuse0 ?ni p in
   if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
   else { C.gp_defs = exp_app (List.map exp_rw p.C.gp_defs); C.gp_main = exp_rw p.C.gp_main }
 
@@ -276,11 +281,30 @@ let prim_str (p : C.prim) : string =
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch _ -> "PBsearch" | C.PRBsearch _ -> "PRBsearch"
   | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
 
+(* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)
+let dump_full = Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "2"
+
+let const_str (c : C.gv) : string =
+  if not dump_full then "const" else
+  match c with
+  | C.GS s -> Printf.sprintf "%S" s
+  | C.GI n -> Big_int_Z.string_of_big_int n
+  | C.GB b -> string_of_bool b
+  | C.GU -> "()"
+  | _ -> "const"
+
+let piece_str (p : C.rpiece) : string =
+  match p with
+  | C.RLit s -> Printf.sprintf "%S" s | C.RStr a -> Printf.sprintf "str%d" a | C.RShow a -> Printf.sprintf "show%d" a
+  | C.REsc a -> Printf.sprintf "esc%d" a | C.RIf0 (a, t, e) -> Printf.sprintf "if%d?%S:%S" a t e
+
 let rec ge_str (d : int) (e : C.ge) : string =
   let s = ge_str (d - 1) in
   if d <= 0 then "..." else
   match e with
-  | C.XVar i -> Printf.sprintf "v%d" i | C.XGlob i -> Printf.sprintf "g%d" i | C.XConst _ -> "const"
+  | C.XPrim (C.PAppend ps, es) when dump_full ->
+      "PAppend[" ^ String.concat "," (List.map piece_str ps) ^ "](" ^ String.concat "; " (List.map s es) ^ ")"
+  | C.XVar i -> Printf.sprintf "v%d" i | C.XGlob i -> Printf.sprintf "g%d" i | C.XConst c -> const_str c
   | C.XLet0 (a, b) -> "let(" ^ s a ^ "; " ^ s b ^ ")"
   | C.XWith (es, b) -> "with([" ^ String.concat "; " (List.map s es) ^ "]; " ^ s b ^ ")"
   | C.XIf0 (c, a, b) -> "if(" ^ s c ^ "; " ^ s a ^ "; " ^ s b ^ ")"
@@ -576,12 +600,12 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         Printf.eprintf "diag step main: %s
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
-      if Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "1" then
-        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse k.C.gk_step).C.gp_defs;
+      if Sys.getenv_opt "OL_WASM_FUSE_DUMP" <> None then
+        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step).C.gp_defs;
       let logged = ref [] in
       let lib = if variant 'p' then { blib with C.pl_inst = (fun pr ats ->
         if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } else blib in
-      match C.compile_carried lib (fuse k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
+      match C.compile_carried lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"

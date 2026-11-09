@@ -44926,6 +44926,210 @@ let gz_prog p =
 let fuse_all p =
   gz_prog (fuse_prog p)
 
+(** val rdc : int -> ge -> bool **)
+
+let rec rdc c = function
+| XGlob j -> (=) j c
+| XLet0 (a, b0) -> (||) (rdc c a) (rdc c b0)
+| XWith (es, b0) -> (||) (existsb (rdc c) es) (rdc c b0)
+| XIf0 (a, b0, d) -> (||) ((||) (rdc c a) (rdc c b0)) (rdc c d)
+| XTup es -> existsb (rdc c) es
+| XProj (_, _, a) -> rdc c a
+| XInl a -> rdc c a
+| XInr a -> rdc c a
+| XCase (a, b0, d) -> (||) ((||) (rdc c a) (rdc c b0)) (rdc c d)
+| XCons (a, b0) -> (||) (rdc c a) (rdc c b0)
+| XFoldR (a, b0, d) -> (||) ((||) (rdc c a) (rdc c b0)) (rdc c d)
+| XRange (a, b0, d, f) ->
+  (||) ((||) ((||) (rdc c a) (rdc c b0)) (rdc c d)) (rdc c f)
+| XWhile (a, b0, d, f) ->
+  (||) ((||) ((||) (rdc c a) (rdc c b0)) (rdc c d)) (rdc c f)
+| XGLet (a, b0) -> (||) (rdc c a) (rdc c b0)
+| XMatchL (a, b0, d) -> (||) ((||) (rdc c a) (rdc c b0)) (rdc c d)
+| XPrim (_, es) -> existsb (rdc c) es
+| _ -> false
+
+(** val gok : (int -> bool) -> ge -> bool **)
+
+let rec gok p = function
+| XGlob j -> p j
+| XLet0 (a, b0) -> (&&) (gok p a) (gok p b0)
+| XWith (es, b0) -> (&&) (forallb (gok p) es) (gok p b0)
+| XIf0 (a, b0, d) -> (&&) ((&&) (gok p a) (gok p b0)) (gok p d)
+| XTup es -> forallb (gok p) es
+| XProj (_, _, a) -> gok p a
+| XInl a -> gok p a
+| XInr a -> gok p a
+| XCase (a, b0, d) -> (&&) ((&&) (gok p a) (gok p b0)) (gok p d)
+| XCons (a, b0) -> (&&) (gok p a) (gok p b0)
+| XFoldR (a, b0, d) -> (&&) ((&&) (gok p a) (gok p b0)) (gok p d)
+| XRange (a, b0, d, f) ->
+  (&&) ((&&) ((&&) (gok p a) (gok p b0)) (gok p d)) (gok p f)
+| XWhile (a, b0, d, f) ->
+  (&&) ((&&) ((&&) (gok p a) (gok p b0)) (gok p d)) (gok p f)
+| XGLet (_, _) -> false
+| XMatchL (a, b0, d) -> (&&) ((&&) (gok p a) (gok p b0)) (gok p d)
+| XPrim (_, es) -> forallb (gok p) es
+| _ -> true
+
+(** val gren : (int -> int) -> ge -> ge **)
+
+let rec gren s e = match e with
+| XGlob j -> XGlob (s j)
+| XLet0 (a, b0) -> XLet0 ((gren s a), (gren s b0))
+| XWith (es, b0) -> XWith ((List.map (gren s) es), (gren s b0))
+| XIf0 (a, b0, d) -> XIf0 ((gren s a), (gren s b0), (gren s d))
+| XTup es -> XTup (List.map (gren s) es)
+| XProj (n0, i, a) -> XProj (n0, i, (gren s a))
+| XInl a -> XInl (gren s a)
+| XInr a -> XInr (gren s a)
+| XCase (a, l0, r) -> XCase ((gren s a), (gren s l0), (gren s r))
+| XCons (a, b0) -> XCons ((gren s a), (gren s b0))
+| XFoldR (l0, i, b0) -> XFoldR ((gren s l0), (gren s i), (gren s b0))
+| XRange (lo, hi, i, b0) ->
+  XRange ((gren s lo), (gren s hi), (gren s i), (gren s b0))
+| XWhile (n0, st, c, b0) ->
+  XWhile ((gren s n0), (gren s st), (gren s c), (gren s b0))
+| XGLet (a, b0) -> XGLet ((gren s a), (gren s b0))
+| XMatchL (l0, n0, c) -> XMatchL ((gren s l0), (gren s n0), (gren s c))
+| XPrim (p, es) -> XPrim (p, (List.map (gren s) es))
+| _ -> e
+
+(** val xnil_arr : ge **)
+
+let xnil_arr =
+  XPrim (PArr, (XNil :: []))
+
+(** val vsig : int -> int -> int -> int **)
+
+let vsig c c' j =
+  if (=) j c then c' else j
+
+(** val inl : int -> int -> int -> ge list -> ge -> ge list option **)
+
+let inl ni p q ds m =
+  let c = add ni p in
+  let c' = add ni q in
+  (match skipn p ds with
+   | [] -> None
+   | dp :: rest ->
+     (match skipn (sub q (Stdlib.Int.succ p)) rest with
+      | [] -> None
+      | dq :: post ->
+        let mid = firstn (sub q (Stdlib.Int.succ p)) rest in
+        if (&&)
+             ((&&)
+               ((&&) ((&&) (Nat.ltb p q) (gok (fun j -> Nat.ltb j c) dp))
+                 (gok (fun j -> Nat.ltb j c') dq))
+               (forallb (fun d -> negb (rdc c d)) (List.append mid post)))
+             (negb (rdc c m))
+        then Some
+               (List.append (firstn p ds)
+                 (xnil_arr :: (List.append mid ((XGLet (dp,
+                                (gren (vsig c c') dq))) :: post))))
+        else None))
+
+(** val vshape : ge -> bool **)
+
+let vshape = function
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> false
+      | g :: l0 ->
+        (match g with
+         | XPrim (p0, es0) ->
+           (match p0 with
+            | PMergeRows _ ->
+              (match es0 with
+               | [] -> false
+               | g0 :: l1 ->
+                 (match g0 with
+                  | XPrim (p1, es1) ->
+                    (match p1 with
+                     | PToList ->
+                       (match es1 with
+                        | [] -> false
+                        | g1 :: l2 ->
+                          (match g1 with
+                           | XGlob _ ->
+                             (match l2 with
+                              | [] ->
+                                (match l1 with
+                                 | [] -> false
+                                 | g2 :: l3 ->
+                                   (match g2 with
+                                    | XPrim (p2, es2) ->
+                                      (match p2 with
+                                       | PSortRows _ ->
+                                         (match es2 with
+                                          | [] -> false
+                                          | _ :: l4 ->
+                                            (match l4 with
+                                             | [] ->
+                                               (match l3 with
+                                                | [] ->
+                                                  (match l0 with
+                                                   | [] -> true
+                                                   | _ :: _ -> false)
+                                                | _ :: _ -> false)
+                                             | _ :: _ -> false))
+                                       | _ -> false)
+                                    | _ -> false))
+                              | _ :: _ -> false)
+                           | _ -> false))
+                     | _ -> false)
+                  | _ -> false))
+            | _ -> false)
+         | _ -> false))
+   | _ -> false)
+| _ -> false
+
+(** val readers : int -> int -> ge list -> int list **)
+
+let rec readers c i = function
+| [] -> []
+| d :: r ->
+  if rdc c d
+  then i :: (readers c (Stdlib.Int.succ i) r)
+  else readers c (Stdlib.Int.succ i) r
+
+(** val vpick_go :
+    int -> int -> ge list -> ge list -> ge -> (int * int) option **)
+
+let rec vpick_go ni i ds rest m =
+  match rest with
+  | [] -> None
+  | d :: r ->
+    if vshape d
+    then (match readers (add ni i) 0 ds with
+          | [] -> vpick_go ni (Stdlib.Int.succ i) ds r m
+          | q :: l0 ->
+            (match l0 with
+             | [] ->
+               if negb (rdc (add ni i) m)
+               then Some (i, q)
+               else vpick_go ni (Stdlib.Int.succ i) ds r m
+             | _ :: _ -> vpick_go ni (Stdlib.Int.succ i) ds r m))
+    else vpick_go ni (Stdlib.Int.succ i) ds r m
+
+(** val view_prog : int -> gprog -> gprog **)
+
+let view_prog ni pr =
+  match vpick_go ni 0 pr.gp_defs pr.gp_defs pr.gp_main with
+  | Some p0 ->
+    let (p, q) = p0 in
+    (match inl ni p q pr.gp_defs pr.gp_main with
+     | Some ds' -> { gp_defs = ds'; gp_main = pr.gp_main }
+     | None -> pr)
+  | None -> pr
+
+(** val fuse_view : int -> gprog -> gprog **)
+
+let fuse_view ni p =
+  view_prog ni (fuse_all p)
+
 (** val strcmp_loop : instr list **)
 
 let strcmp_loop =

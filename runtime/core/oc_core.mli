@@ -9525,6 +9525,28 @@ val gz_prog : gprog -> gprog
 
 val fuse_all : gprog -> gprog
 
+val rdc : int -> ge -> bool
+
+val gok : (int -> bool) -> ge -> bool
+
+val gren : (int -> int) -> ge -> ge
+
+val xnil_arr : ge
+
+val vsig : int -> int -> int -> int
+
+val inl : int -> int -> int -> ge list -> ge -> ge list option
+
+val vshape : ge -> bool
+
+val readers : int -> int -> ge list -> int list
+
+val vpick_go : int -> int -> ge list -> ge list -> ge -> (int * int) option
+
+val view_prog : int -> gprog -> gprog
+
+val fuse_view : int -> gprog -> gprog
+
 val strcmp_loop : instr list
 
 val word_loop : instr list
