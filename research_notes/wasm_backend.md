@@ -3565,6 +3565,38 @@ mount was read-only, with `FZ_NOPROVE=1`. Log:
 `scratch/round11-header-agree.log`. The runtime uses the already documented
 `OCAMLPATH=/work/scratch/runtime-deps/lib` workaround for missing digestif.
 
+List PArr: `WasmArrList.arr_list_run` retains arbitrary source predicates
+through count/allocation/copy, with the result exactly the input sequence
+(including duplicates). `arr_list_inst` and `arr_list_instF` are closed,
+and `proved_inst` now selects `f_arr_list` under `arr_list_ready`: inline
+trees, positive size below 2^31, and size divisible by 8. This includes
+nonempty flat row layouts and nested inline records. Zero-size layouts,
+scalar booleans, and pointer-bearing containers remain on the mixed
+library's existing fallback; this is not an unrestricted all-gty adapter.
+The implementation reuses `f_sortv` with a constant Lt comparison; its
+sorting branch is proved unreachable (`arr_uns`), so no sorting or
+deduplication occurs. `arr_inline_reloc` supplies value reconstruction;
+`copied_array_fsY` supplies protected interval preservation.
+
+`GirWasmCarriedLoadPath.v` was necessarily edited: its negative theorems
+are now generalized to a library with the explicit premise
+`forall t, pl_inst L PArr [YL t] = None`, under names
+`enc_array_no_arr_list_none`, `cload_genh_no_arr_list_no_states`, and
+`compile_carried_genh_no_arr_list_no_states`. They no longer assert the
+now-false unconditional obstruction for `proved_lib`. The positive
+`enc_array_proved_int` checks that the exact `enc_rows`/PArr boundary
+compiles a nonempty integer-row schema. Runtime differential checks add
+201 empty/random/duplicate/unsorted input lists against `prim_sem`, and
+check that the original cells remain byte-identical.
+
+Array validation: `scratch/round11-arr-agree.log` records runtime build,
+the full `OL_GEN=check dune test -j1` suite (including the 201 new PArr
+checks), explicit gen_server, all six reload/chained suite cases, and
+438/438 Friendzi ticks, all passed with the same dependency/profiling
+workarounds. Compiler-fix validation follows separately.
+The whole Rocq tree is green after merging carried work through `903c7c2`
+in `5a6672a`; the positive load-boundary example also prints closed.
+
 ### Primitives round 10: insertion copy/provenance checkpoint
 
 Item 1 remains **partial**: neither `pinsrows_frame mixed_lib` nor

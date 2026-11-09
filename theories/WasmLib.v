@@ -19,6 +19,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench.
+From OC Require Import WasmArrList.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -654,6 +655,7 @@ Definition proved_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PRowEq, [YT a; YT b] => if flat_row a b then Some (YB, f_roweq_g a) else None
   | PLen, [YA te] => if (0 <? msize te)%N then Some (YI, f_len) else None
   | PArr, [YV te] => Some (YA te, f_arr_id)
+  | PArr, [YL te] => if arr_list_ready te then Some (YA te, f_arr_list te) else None
   | PUn OStrLen, [YS] => Some (YI, f_len)
   | PUn OParseInt, [YS] => Some (YI, f_parse_int)
   | PUn OCharLen, [YS] => Some (YI, f_charlen)
@@ -694,12 +696,13 @@ Proof.
   repeat match goal with E : _ && _ = true |- _ => apply andb_true_iff in E as [? ?] end;
   repeat match goal with E : gty_eqb _ _ = true |- _ => apply GirWasmProof.gty_eqb_eq in E; subst end;
   repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
+  repeat match goal with E : arr_list_ready _ = true |- _ => apply arr_list_ready_spec in E as [? [? [? ?]]] end;
   first [ apply concat_inst | apply show_inst | apply escape_inst | apply join_inst | apply streq_inst; reflexivity
         | apply prefix_inst; reflexivity
         | apply rowcmp_inst; [reflexivity | assumption]
         | apply roweq_inst; [reflexivity | assumption]
         | apply len_inst; apply N.ltb_lt; assumption
-        | apply arr_id_inst | apply strlen_inst | apply parse_inst | apply charlen_inst
+        | apply arr_id_inst | apply arr_list_inst; assumption | apply strlen_inst | apply parse_inst | apply charlen_inst
         | apply rbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply pbs_inst; [reflexivity | assumption | apply N.ltb_lt; assumption]
         | apply (mergev_inst _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]

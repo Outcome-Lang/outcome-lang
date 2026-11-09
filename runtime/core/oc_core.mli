@@ -9712,6 +9712,12 @@ val cl_body : instr list
 
 val f_charlen : func
 
+val inline_tree : gty -> bool
+
+val f_arr_list : gty -> func
+
+val arr_list_ready : gty -> bool
+
 val f_rowcmp_g : gty list -> func
 
 val f_roweq_g : gty list -> func

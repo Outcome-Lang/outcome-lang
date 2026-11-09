@@ -1,9 +1,8 @@
-(** * The generated load's primitive boundary
+(** * The carried load path needs list-to-array support
 
-    enc_rows produces tuple rows, so the scalar map optimization does not
-    apply. Its result is YL, and its PArr needs a list-to-array instance.
-    This file checks that fact at the compiler, rather than assuming that
-    the proved library's YV identity instance supplies allocation. *)
+    The negative results are now parameterized by the absence of PArr on
+    lists. They no longer apply to proved_lib, which supplies the inline
+    list-to-array instance. The structural enc_rows_list fact is unchanged. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From OC Require Import Types Gir GirGen GirProof GirCarried GirInPlace GirWasm
   GirWasmProof GirWasmSim GirWasmTick GirWasmCarried GirWasmCarriedLoad WasmLib.
@@ -53,21 +52,18 @@ Proof.
   injection H as <- _ _. eauto.
 Qed.
 
-Lemma proved_lib_no_arr_list : forall t,
-  pl_inst proved_lib PArr [YL t] = None.
-Proof. reflexivity. Qed.
-
-Theorem enc_array_proved_none : forall db Gs Rs i tys its loc c,
+Theorem enc_array_no_arr_list_none : forall L,
+  (forall t, pl_inst L PArr [YL t] = None) -> forall db Gs Rs i tys its loc c,
   nth_error Gs i = Some (YV (YRaw its), loc) ->
-  cexp proved_lib db Gs Rs (XPrim PArr [enc_rows i tys]) c = None.
+  cexp L db Gs Rs (XPrim PArr [enc_rows i tys]) c = None.
 Proof.
-  intros db Gs Rs i tys its loc c Gi. rewrite cexp_prim by discriminate.
+  intros L NoArr db Gs Rs i tys its loc c Gi. rewrite cexp_prim by discriminate.
   cbn [cexps].
-  destruct (cexp proved_lib db Gs Rs (enc_rows i tys) c) as [[[t code] c']|] eqn:E;
+  destruct (cexp L db Gs Rs (enc_rows i tys) c) as [[[t code] c']|] eqn:E;
     cbn [obind]; [| reflexivity].
   destruct (enc_rows_list _ _ _ _ _ _ _ _ _ _ _ _ Gi E) as [u ->].
   unfold cprim, cprim0, lib_call. cbn [reads_tables andb existsb gty_eqb].
-  rewrite proved_lib_no_arr_list. reflexivity.
+  rewrite NoArr. reflexivity.
 Qed.
 
 Lemma enc_array_no_input : forall L db Gs Rs i tys c,
@@ -76,42 +72,52 @@ Proof.
   intros L db Gs Rs i tys c Gi. cbn [cexp enc_rows]. rewrite Gi. reflexivity.
 Qed.
 
-Theorem cload_genh_proved_no_states : forall fuel pr gc db sts c0 f c1,
-  genh fuel pr = Some gc -> cload proved_lib db (gk_load gc) sts c0 = Some (f, c1) ->
+Theorem cload_genh_no_arr_list_no_states : forall L,
+  (forall t, pl_inst L PArr [YL t] = None) -> forall fuel pr gc db sts c0 f c1,
+  genh fuel pr = Some gc -> cload L db (gk_load gc) sts c0 = Some (f, c1) ->
   gk_states gc = [].
 Proof.
-  intros fuel pr gc db sts c0 f c1 Gen Load.
+  intros L NoArr fuel pr gc db sts c0 f c1 Gen Load.
   destruct (genh_shape fuel pr gc Gen) as (tys & stys & _ & Estys & States & _ & Shape & _).
   rewrite States. destruct (states_of pr) as [|r rs] eqn:State; [reflexivity |].
   assert (Len : List.length stys = S (List.length rs)).
   { exact (all_some_length' _ _ _ Estys). }
   destruct stys as [|ts stys]; [discriminate |].
-  destruct (cload_inv proved_lib db (gk_load gc) sts c0 f c1 Load)
+  destruct (cload_inv L db (gk_load gc) sts c0 f c1 Load)
     as (Gi & pro & ca & Gs & cd & cb & result & cm & cc & te & InG & Defs & Rest).
   destruct (in_globals_static _ _ _ _ _ _ InG) as [Ec [LG NG]].
   rewrite Shape in Defs. cbn [gp_defs List.length seq combine map] in Defs.
-  assert (Fail : cexp proved_lib db Gi [] (XPrim PArr [enc_rows 0 ts]) ca = None).
+  assert (Fail : cexp L db Gi [] (XPrim PArr [enc_rows 0 ts]) ca = None).
   { destruct sts as [|is ss].
     - apply enc_array_no_input. apply nth_error_None. cbn in LG. lia.
-    - apply enc_array_proved_none with (its := is) (loc := 1%nat). exact (NG 0%nat is eq_refl). }
+    - apply enc_array_no_arr_list_none with (its := is) (loc := 1%nat); [exact NoArr | exact (NG 0%nat is eq_refl)]. }
   cbn [cdefs fst snd] in Defs. rewrite Fail in Defs. discriminate.
 Qed.
 
-Corollary compile_carried_genh_proved_no_states : forall fuel pr gc ins sts outs M,
+Corollary compile_carried_genh_no_arr_list_no_states : forall L,
+  (forall t, pl_inst L PArr [YL t] = None) -> forall fuel pr gc ins sts outs M,
   genh fuel pr = Some gc ->
-  compile_carried proved_lib (gk_step gc) (gk_load gc) (gk_dump gc) ins sts outs = Some M ->
+  compile_carried L (gk_step gc) (gk_load gc) (gk_dump gc) ins sts outs = Some M ->
   gk_states gc = [].
 Proof.
-  intros fuel pr gc ins sts outs M Gen Comp.
+  intros L NoArr fuel pr gc ins sts outs M Gen Comp.
   destruct (compile_carried_inv _ _ _ _ _ _ _ _ Comp)
     as (fs & cs & fl & cl & fd & cd & _ & Load & _).
-  exact (cload_genh_proved_no_states fuel pr gc _ sts cs fl cl Gen Load).
+  exact (cload_genh_no_arr_list_no_states L NoArr fuel pr gc _ sts cs fl cl Gen Load).
 Qed.
 
+(** A nonempty row schema now crosses the exact enc_rows/PArr boundary
+    that previously prevented every stateful generated load. *)
+Example enc_array_proved_int : exists code c',
+  cexp proved_lib 0%N [(YV (YRaw [TInt]), 0%nat)] []
+    (XPrim PArr [enc_rows 0 [TInt]]) (mk_cst [WasmSub.I32; WasmSub.I32] [] []) =
+  Some (YA (YT [YI]), code, c').
+Proof. eexists. eexists. vm_compute. reflexivity. Qed.
+
+Print Assumptions enc_array_proved_int.
 Print Assumptions acc_fix_list.
 Print Assumptions enc_rows_list.
-Print Assumptions proved_lib_no_arr_list.
-Print Assumptions enc_array_proved_none.
+Print Assumptions enc_array_no_arr_list_none.
 Print Assumptions enc_array_no_input.
-Print Assumptions cload_genh_proved_no_states.
-Print Assumptions compile_carried_genh_proved_no_states.
+Print Assumptions cload_genh_no_arr_list_no_states.
+Print Assumptions compile_carried_genh_no_arr_list_no_states.

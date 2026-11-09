@@ -38,6 +38,33 @@ let cells pairs =
   String.concat ""
     (List.mapi (fun i (k, v) -> le32 (if i + 1 < n then base + 24 * (i + 1) else 0) ^ le32 0 ^ le64 k ^ le64 v) pairs)
 
+let check_arr_list () =
+  let get = function Ok x -> x | Error e -> failwith e in
+  let row = YT [ YI; YI ] in
+  let f = match proved_inst PArr [ YL row ] with
+    | Some (YA _, f) -> f | _ -> failwith "missing proved list PArr" in
+  let bytes = match encode0 (module_of [ f ]) with
+    | Some b -> string_of_chars b | None -> failwith "PArr encoder refuses" in
+  let md = get (Wasmrt.compile bytes) in
+  Random.init 8311;
+  for trial = 0 to 200 do
+    let n = if trial = 0 then 0 else Random.int 200 in
+    let pairs = List.init n (fun _ -> Random.int 5 - 2, Random.int 7 - 3) in
+    let inst = get (Wasmrt.instantiate md) in
+    let input = cells pairs in
+    assert (Wasmrt.write inst 1024 input);
+    let run = get (Wasmrt.func inst "w0" "i:") in
+    if Wasmrt.call run [| if n = 0 then 0 else 1024 |] = None then failwith "PArr trapped";
+    let hdr = Option.get (Wasmrt.read inst 8 8) in
+    let p = rd32 hdr 0 and count = rd32 hdr 4 in
+    let data = Option.get (Wasmrt.read inst p (16 * count)) in
+    let result = List.init count (fun i -> GT1 [ GI (z (rd64 data (16 * i))); GI (z (rd64 data (16 * i + 8))) ]) in
+    let args = GL0 (List.map (fun (a, b) -> GT1 [ GI (z a); GI (z b) ]) pairs) in
+    if prim_sem PArr [ args ] <> Some (GA0 result) then failwith "PArr changed order or duplicates";
+    if Wasmrt.read inst 1024 (String.length input) <> Some input then failwith "PArr overwrote input"
+  done;
+  print_endline "prims_wasm_agree: 201 proved list PArr checks preserve order, duplicates and input"
+
 let check_text_primitives () =
   let ops = [ PUn OParseInt, [ YS ]; PBin OPrefix, [ YS; YS ]; PUn OCharLen, [ YS ] ] in
   let fs = List.map (fun (p, ats) ->
@@ -106,6 +133,7 @@ let check_text_primitives () =
 let () =
   if not Wasmrt.available then print_endline "prims_wasm_agree: wasmtime not available, skipped"
   else begin
+    check_arr_list ();
     check_text_primitives ();
     let m = module_of [ f_groupv [ YI ] YI; f_sortpairs [ YI ] YI ] in
     let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "encoder refuses" in

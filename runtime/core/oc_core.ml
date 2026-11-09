@@ -46476,6 +46476,39 @@ let f_charlen =
     cl_body)) :: []))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0)))) :: (IExtendU :: []))) }
 
+(** val inline_tree : gty -> bool **)
+
+let rec inline_tree = function
+| YU -> true
+| YB -> true
+| YI -> true
+| YS -> true
+| YT ts -> forallb inline_tree ts
+| _ -> false
+
+(** val f_arr_list : gty -> func **)
+
+let f_arr_list te =
+  f_sortv te (IConst (I64, (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)))
+
+(** val arr_list_ready : gty -> bool **)
+
+let arr_list_ready te =
+  (&&)
+    ((&&) ((&&) (inline_tree te) (N.ltb Big_int_Z.zero_big_int (msize te)))
+      (N.ltb (msize te)
+        (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          Big_int_Z.unit_big_int)))))))
+    (N.eqb
+      (N.modulo (msize te) (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))
+      Big_int_Z.zero_big_int)
+
 (** val f_rowcmp_g : gty list -> func **)
 
 let f_rowcmp_g ts =
@@ -46832,6 +46865,13 @@ let proved_inst p ats =
      | [] -> None
      | g :: l0 ->
        (match g with
+        | YL te ->
+          (match l0 with
+           | [] ->
+             if arr_list_ready te
+             then Some ((YA te), (f_arr_list te))
+             else None
+           | _ :: _ -> None)
         | YV te ->
           (match l0 with
            | [] -> Some ((YA te), f_arr_id)

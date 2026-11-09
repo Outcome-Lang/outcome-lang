@@ -12,6 +12,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge.
 From OC Require Import GirWasmFoot GirWasmFootCons GirWasmLibFoot WasmLib.
+From OC Require Import WasmArrList.
 From OC Require Import WasmEscape WasmJoin WasmStrInst WasmSortCall WasmParse WasmCharLen.
 From OC Require Import GirFacts WasmMerge WasmMergeV WasmSortV WasmPairs WasmRowOrigin WasmMergeOrigin WasmRowFoot.
 Import WasmRows.
@@ -306,8 +307,10 @@ Proof.
   repeat match goal with E : _ && _ = true |- _ => apply andb_true_iff in E as [? ?] end;
   repeat match goal with E : gty_eqb _ _ = true |- _ => apply GirWasmProof.gty_eqb_eq in E; subst end;
   repeat match goal with E : flat_row _ _ = true |- _ => apply flat_row_eq in E as [-> ?] end;
+  repeat match goal with E : arr_list_ready _ = true |- _ => apply arr_list_ready_spec in E as [? [? [? ?]]] end;
   first [ apply inst_okF_scalar; reflexivity
         | apply concat_instF | apply show_instF | apply escape_instF | apply join_instF | apply arr_id_instF
+        | apply arr_list_instF; assumption
         | apply (mergev_instF _ false); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
         | apply (mergev_instF _ true); [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
         | apply sortrows_instF; [reflexivity | assumption | apply N.ltb_lt; assumption | apply N.ltb_lt; assumption]
