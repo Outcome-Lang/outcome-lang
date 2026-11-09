@@ -936,4 +936,78 @@ Proof.
       * rewrite <- (skipn_skipn 1 j), Eg. reflexivity.
 Qed.
 
+(** The whole keep code of cstep, from the boundary the suffix leaves. *)
+Theorem keep_all_wp : forall F s zp ze zs zl zq zd zf,
+  s_globals s = G0 -> mem_pages (s_mem s) = pg -> mem_bytes (s_mem s) = m0 ->
+  lv s 0 (V32 (Z.of_N b)) -> lv s kp (V32 zp) -> lv s ke (V32 ze) -> lv s ks (V32 zs) ->
+  lv s kl (V32 zl) -> lv s kq (V32 zq) -> lv s kd (V32 zd) -> lv s kf (V32 zf) ->
+  (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk -> ownF g1 m0 k tk rk) ->
+  (forall k tk rk tg, nth_error sts k = Some tk -> nth_error rows k = Some rk -> nth_error tgs k = Some tg ->
+     lwf1 m0 k tk (List.length rk) /\ lwf2 m0 k tk (List.length rk) tg) ->
+  outsF m0 -> dataF m0 ->
+  wp M (exec F M)
+    [IGlobalGet 1; ILocalSet kd; IConst I32 0; ILocalSet kf;
+     IGlobalGet 1; ILocalGet 0; IRel I32 RGtU; IIf None [IConst I32 1; ILocalSet kf] [];
+     ILocalGet kf; IEqz I32; IIf None (keep_tabs kp ke ks kl kd kf kq 0 tgs sts) []] s []
+    (fun s' st' => st' = [] /\ tabI (List.length sts) s').
+Proof.
+  intros F s zp ze zs zl zq zd zf Gl Pg Em K0 Kp Ke Ks Kl Kq Kd Kf Own Lw Os Ds.
+  destruct Bnds as (Gb & Bh & U32).
+  apply wp_cons. cbn [step exec_basic]. rewrite Gl, HG1.
+  apply (wp_lset' M _ kd _ s [] _ (V32 (Z.of_N g1)) (V32 zd) Kd eq_refl).
+  apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z.
+  eapply wp_lset' with (w := V32 zf); [klvs | reflexivity |].
+  set (s2 := setl (setl s kd (V32 (Z.of_N g1))) kf (V32 0)).
+  apply wp_cons. cbn [step exec_basic]. unfold s2. rewrite !setl_globals, Gl, HG1. fold s2.
+  apply wp_lget' with (w := V32 (Z.of_N b)); [unfold s2; klvs |].
+  apply wp_cons. cbn [step exec_basic as_t eval_rel].
+  rewrite !(GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; lia).
+  replace (Z.of_N b <? Z.of_N g1)%Z with false by (symmetry; apply Z.ltb_ge; lia).
+  apply wp_if_false. apply wp_nil. split; [reflexivity |].
+  apply wp_lget' with (w := V32 0); [unfold s2; klvs |].
+  apply wp_cons. cbn [step exec_basic as_t]. change (wrap I32 0 =? 0)%Z with true.
+  apply wp_if_true. rewrite <- (app_nil_r (keep_tabs kp ke ks kl kd kf kq 0 tgs sts)).
+  apply (keep_tabs_wp F sts tgs 0 s2 [] [] _ eq_refl eq_refl).
+  - unfold s2. split; [rewrite !setl_globals; exact Gl |]. split; [rewrite !setl_mem; exact Pg |].
+    split; [klvs |]. split; [exists zp, ze, zs, zl, zq; repeat split; klvs |].
+    exists g1, 0%Z. split; [lia |]. split; [klvs |]. split; [klvs |].
+    rewrite !setl_mem, Em. split; [| split; [| split; [| split; [| split; [exact Os | exact Ds]]]]].
+    + intros k tk rk Ek Er. exists g1. split; [lia | exact (Own k tk rk Ek Er)].
+    + intros k tk rk Lt. lia.
+    + intros k tk rk tg _ Ek Er Eg. exact (Lw k tk rk tg Ek Er Eg).
+    + intros k _ _ x _. reflexivity.
+  - intros s' I'. apply wp_nil. split; [reflexivity |]. apply wp_nil. split; [reflexivity | exact I'].
+Qed.
+
+(** What the finished keep gives: every table's value at the arena top,
+    within the kept cursor when no fallback happened, the outputs and the
+    static data. *)
+Lemma keep_results : forall s, tabI (List.length sts) s ->
+  exists d f, g1 <= d <= b /\ lv s kd (V32 (Z.of_N d)) /\ lv s kf (V32 f) /\
+    s_globals s = G0 /\ mem_pages (s_mem s) = pg /\
+    (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       ctabF tab_base HB (mem_bytes (s_mem s)) hp k tk rk) /\
+    (Z.eqb (wrap I32 f) 0 = true -> forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       ctabF tab_base HB (mem_bytes (s_mem s)) d k tk rk) /\
+    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)).
+Proof.
+  intros s (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds).
+  exists d, f. split; [exact Db |]. split; [exact Kd |]. split; [exact Kf |].
+  split; [exact Gl |]. split; [exact Pg |].
+  assert (Val : forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+    ctabF tab_base HB (mem_bytes (s_mem s)) hp k tk rk).
+  { intros k tk rk Ek Er. destruct (T k tk rk Ek Er) as [lo [_ [[Hh _] _]]]. exact Hh. }
+  split; [exact Val |]. split; [| exact (conj Os Ds)].
+  intros F0 k tk rk Ek Er.
+  assert (Kn : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+  destruct (Rt k tk rk Kn Ek Er F0) as [Ce Pe].
+  apply (ctabF_lim tab_base HB (mem_bytes (s_mem s)) hp d k tk rk (flat_nth k tk Ek) (Val k tk rk Ek Er)).
+  - unfold heap_base, tab_hdr, tab_base in *. lia.
+  - exact Ce.
+  - intros i o Hi Ho. cbv zeta. exact (Pe i o Hi Ho).
+Qed.
+
 End KeepRun.
+
+Print Assumptions keep_all_wp.
+Print Assumptions keep_results.

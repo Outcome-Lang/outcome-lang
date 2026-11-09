@@ -388,6 +388,64 @@ Proof.
       apply str_patch_out; assumption.
 Qed.
 
+(** ** A smaller limit, when every byte read lies below it *)
+
+Lemma rY_field_lim : forall tc a b m lim lim' A v,
+  flat_col tc = true -> rY a b m lim (ty_gty tc) A v -> A + msize (ty_gty tc) <= lim' ->
+  (tc = TStr -> ldN m A + Z.to_N (ld m (A + 4) 4) <= lim') ->
+  rY a b m lim' (ty_gty tc) A v.
+Proof.
+  intros tc a b m lim lim' A v F H Hb Hp.
+  destruct tc; try discriminate; cbn [ty_gty msize rY] in *; destruct v; try contradiction.
+  - exact I.
+  - destruct H as [[Hi E] O]. split; [| exact O]. split; [unfold inb; lia | exact E].
+  - destruct H as [[Hr [Hi E]] O]. split; [| exact O]. split; [exact Hr |]. split; [unfold inb; lia | exact E].
+  - destruct H as [[Hi [[Hs Hr] E]] [O1 O2]]. specialize (Hp eq_refl). rewrite E, ZN_nat in Hp.
+    split; [| split; [exact O1 | exact O2]].
+    split; [unfold inb; lia |]. split; [| exact E]. split; [unfold inb; lia | exact Hr].
+Qed.
+
+Lemma rY_row_lim : forall tys a b m lim lim' A v,
+  forallb flat_col tys = true -> rY a b m lim (tab_ty tys) A v ->
+  A + msize (tab_ty tys) <= lim' ->
+  (forall o, In o (str_offs tys) -> ldN m (A + o) + Z.to_N (ld m (A + o + 4) 4) <= lim') ->
+  rY a b m lim' (tab_ty tys) A v.
+Proof.
+  intros tys a b m lim lim' A v Flat H Hb Hp. unfold tab_ty in H |- *.
+  destruct v; cbn [rY] in H |- *; try contradiction.
+  eapply flds_impl_at; [| exact H]. intros i t o x Ei Eo Ex Hx.
+  pose proof (field_bound tys i t o Ei Eo) as B.
+  destruct (flat_field tys i t Flat Ei) as [tc [Etc [-> Ftc]]].
+  apply (rY_field_lim tc a b m lim lim'); [exact Ftc | exact Hx | lia |].
+  intros Es. subst tc. exact (Hp o (index_str_offs tys i o Etc Eo)).
+Qed.
+
+Lemma ctabF_lim : forall a b m lim lim' j tys l,
+  forallb flat_col tys = true -> ctabF a b m lim j tys l ->
+  tab_hdr j + 12 <= lim' ->
+  ldN m (tab_hdr j) + msize (tab_ty tys) * Z.to_N (ld m (tab_hdr j + 8) 4) <= lim' ->
+  (forall i o, (i < List.length l)%nat -> In o (str_offs tys) ->
+     let a' := ldN m (tab_hdr j) + N.of_nat i * msize (tab_ty tys) + o in
+     ldN m a' + Z.to_N (ld m (a' + 4) 4) <= lim') ->
+  ctabF a b m lim' j tys l.
+Proof.
+  intros a b m lim lim' j tys l Flat H Hh Hc Hp.
+  unfold ctabF, fsY in H |- *. rewrite N2Z.id in H |- *.
+  destruct H as [Hp32 H]. split; [exact Hp32 |]. cbn [hdr] in H |- *.
+  destruct H as [E [Hb [Cap [Buf [[Cnt C32] [Ib Harr]]]]]].
+  assert (Mc : msize (tab_ty tys) * N.of_nat (List.length l) <=
+    msize (tab_ty tys) * Z.to_N (ld m (tab_hdr j + 8) 4)).
+  { apply N.mul_le_mono_l. lia. }
+  split; [exact E |]. split; [unfold inb; lia |]. split; [exact Cap |]. split; [unfold inb; lia |].
+  split; [split; [exact Cnt | exact C32] |]. split; [unfold inb; lia |].
+  eapply elems_impl_at; [| exact Harr]. intros i v Ev Hv.
+  assert (Hi : (i < List.length l)%nat) by (apply nth_error_Some; congruence).
+  pose proof (row_le i (List.length l) (msize (tab_ty tys)) Hi) as R.
+  apply (rY_row_lim tys a b m lim lim'); [exact Flat | exact Hv | lia |].
+  intros o Ho. exact (Hp i o Hi Ho).
+Qed.
+
+Print Assumptions ctabF_lim.
 Print Assumptions elems_impl_at.
 Print Assumptions ctabF_payload_outs.
 Print Assumptions ctabF_patch.
