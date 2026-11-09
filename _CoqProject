@@ -182,6 +182,7 @@ theories/GirWasmCarriedLoadReady.v
 theories/GirWasmCarriedLoadCopy.v
 theories/GirWasmCarriedRetain.v
 theories/GirWasmCarriedLoadObl.v
+theories/GirWasmCarriedLoadClose.v
 theories/GirWasmCarriedStepObl.v
 theories/GirFacts.v
 theories/GirGen.v
