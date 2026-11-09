@@ -9559,7 +9559,7 @@ val psub : bool -> ge -> int -> int list -> ge -> ge option
 
 val lstep : ge
 
-val inner : string -> ge -> ge -> ge
+val inner : string -> string -> ge -> ge -> ge
 
 val gveq : gv -> gv -> bool
 
@@ -9571,34 +9571,38 @@ val loopt : string -> ge
 
 val rowexp : gv -> gv -> gv -> ge -> ge
 
+val rowexp2 : gv -> gv -> ge
+
+val r1g : int -> ge -> ge
+
 val r1t : int -> gv -> gv -> gv -> ge -> ge
 
 val memt : int -> int -> int -> int -> int -> bool -> bool -> gv -> gv -> ge
 
-val r1p : ge -> ((gv * gv) * gv) option
+val r1p : ge -> (gv * gv) option
 
-val r1m : int -> string -> ge -> ((gv * gv) * gv) option
+val r1m : int -> (string * string) -> ge -> (gv * gv) option
 
 val mmp :
   ge -> (((((((int * int) * int) * int) * bool) * bool) * gv) * gv) option
 
 val mm : int -> ge -> bool
 
-val sel : int -> string -> ge -> ge -> ge
+val sel : int -> (string * string) -> ge -> ge -> ge
 
-val rwt : int -> string -> ge -> ge
+val rwt : int -> (string * string) -> ge -> ge
 
-val selb : int -> string -> ge -> bool -> bool
+val selb : int -> (string * string) -> ge -> bool -> bool
 
-val okc : int -> string -> ge -> bool
+val okc : int -> (string * string) -> ge -> bool
 
 val ip :
   ge -> (((((((((((ty list * ty list) * int) * ty
   list) * ty) * ge) * ge) * ge) * ge) * ge) * ge) * ge) option
 
-val r1o : ge -> string option
+val r1o : ge -> (string * string) option
 
-val findo : ge -> string option
+val findo : ge -> (string * string) option
 
 val chk9 : int -> ge
 

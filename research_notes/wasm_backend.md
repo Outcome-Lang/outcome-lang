@@ -5700,6 +5700,32 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     `bs_result (gbs bs_fuel ...) = bs_result (gbs bs_fuel ...)` runs for
     many minutes (conversion through the halvings); rewrite with an
     equation instead.
+- **The page copies removed (ninth holder, 2026-11-09; proved, Print
+  Assumptions closed, whole tree builds).** In `GirFuseRespProg.v`: `findo`
+  now returns `R1`'s open *and* close strings (`(o, cl)`, `"<ul>"`,
+  `"</ul>"`); `inner o cl L P` binds the page as `PAppend [RLit cl] (with(...;
+  PAGE))`, so the close is appended where the page ends, at the arena top
+  (in place, no copy); `B'`'s row is `rowexp2` (`tup(rid; 200; "text/html";
+  v1)`, the finished page taken as it is) instead of `concat(PAppend[](page);
+  "</ul>")` (two copies of the 70 KB page). Proof: `rfact`/`fok` say the
+  row's page is `GS (ps ++ cl)` with `foldp V (GS o) = Some (GS ps)`
+  (`foldp_gs`, `close_eval`); `r1_round` equates `rowexp2` over it with the
+  original's `concat(PAppend[](LOOP); cl)` (`append_sem`, `append_nil_r`,
+  `concat_sem`); `r1m` checks the template with `XConst (GS cl)`.
+  - Checked: `check.sh` (all six suite benchmarks, default and Wasm carried
+    kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`, reload and
+    chained): every hash equal, nothing bails, differs or is refused.
+    Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 both settings, all through
+    the generated code, equal to `tick`.
+  - Measured (`abx.sh`, `ABX_FUSE='0 vw 1'` plus `exp=fd`, `ABX_ROUNDS=7`,
+    benchq headless 2 cores, module-only step, todo-get-1000, µs, median
+    (min-max) of 7, machine quiet but for other agents' possible builds):
+    unfused 190.6 (184.7-206.6), `vw` 73.3, `1` **53.3 (52.8-58.9)**, the
+    hand-built target `fd` 41.5 (41.2-44.8). So 0.28 of unfused, 1.28 of
+    `fd` (was 61.2 and 1.29 of an `fd` measured on a busier machine; same
+    conditions here: `1`/`vw` went from 0.85 to 0.73). What is left against
+    `fd`: LIGHT (per todo a `PGet`, three projections, `PCmp`, a tuple and
+    an `inr` allocated, a checked add) and the tick lookup per request.
 - **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
   landed on wasm-backend (checked 2026-11-08).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
