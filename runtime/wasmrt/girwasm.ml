@@ -51,6 +51,16 @@ let blib : C.prim_lib =
         | _, _, r -> r) }
   else blib
 
+(* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1): the bench
+   library's instance for one integer key, (int, int) values and the integer
+   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). *)
+let blib : C.prim_lib =
+  { blib with C.pl_inst = (fun pr ats ->
+      match pr, ats with
+      | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ] ->
+          (match C.prim_rt pr ats with Some rt -> Some (rt, C.f_groupfold z) | None -> None)
+      | _ -> blib.C.pl_inst pr ats) }
+
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
     List.concat_map (fun (i : C.instr) ->
@@ -100,7 +110,11 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   (* =1 for a step program: [GirFuseRespProg.fuse_resp] (the view read by
      one definition replaced by a light table, [fuse_resp_step_ok]); =vw:
      the view step alone (the previous =1, A/B) *)
-  let whole p = match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p in
+  (* =1 for a step program: [GirFuseFold.fuse_fold] ([fuse_resp], then
+     rewrite 7: a view's group code and its reader's sum replaced by
+     [PGroupFold], [fuse_fold_step_ok]); =rs: [fuse_resp] alone (the
+     previous =1, A/B) *)
+  let whole p = match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -112,6 +126,7 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
            { b with C.gp_defs = List.mapi (fun i d -> if i = n then List.nth a.C.gp_defs i else d) b.C.gp_defs })
   | Some "g" -> C.fuse_all p
   | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
+  | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
   (* =v (diagnostic): the view step on GirFuse's rewrites, no group points *)
   | Some "v" -> (match ni with Some n -> C.view_prog n (C.fuse_prog p) | None -> C.fuse_prog p)
@@ -286,6 +301,7 @@ let prim_str (p : C.prim) : string =
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch (_, u) -> if u then "PBsearchU" else "PBsearch" | C.PRBsearch _ -> "PRBsearch"
   | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
+  | C.PGroupFold _ -> "PGroupFold"
 
 (* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)
 let dump_full = Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "2"

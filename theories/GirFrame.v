@@ -284,6 +284,69 @@ Proof.
   rewrite E. reflexivity.
 Qed.
 
+(** [PGroupFold]'s parts see no location. *)
+Lemma grow_eqb_erase : forall a b, grow_eqb (erase a) (erase b) = grow_eqb a b.
+Proof.
+  intros a b. destruct a; ers; try reflexivity; destruct b; ers; try reflexivity.
+  cbn [grow_eqb]. rewrite !decs_erase. reflexivity.
+Qed.
+
+Lemma ggstep_erase : forall p acc, ggstep (erase p) (map erase acc) = map erase (ggstep p acc).
+Proof.
+  intros p acc. destruct p as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|k [|v [|w l]]]; ers; try reflexivity.
+  destruct acc as [|g rest]; ers; [reflexivity |].
+  destruct g as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|k' [|x [|y l]]]; ers; try reflexivity;
+    destruct x as [| | | | l0 | | | | | | n l0]; ers; try reflexivity.
+  unfold ggstep. rewrite grow_eqb_erase. destruct (grow_eqb k' k); ers; reflexivity.
+Qed.
+
+Lemma ggroup_erase : forall L, ggroup (map erase L) = map erase (ggroup L).
+Proof.
+  unfold ggroup. induction L as [|x L IH]; [reflexivity |]. cbn [map fold_right]. rewrite IH. apply ggstep_erase.
+Qed.
+
+Lemma growg_erase : forall g, growg (erase g) = erase (growg g).
+Proof.
+  intros g. destruct g as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|k [|v [|w l]]]; ers; try reflexivity;
+    destruct k as [| | | | K | | | | | | n K]; ers; try reflexivity.
+  cbn [growg]. rewrite erase_GT, map_app. reflexivity.
+Qed.
+
+Lemma kdec1_erase : forall l, forallb kdec1 (map erase l) = forallb kdec1 l.
+Proof.
+  induction l as [|p l IH]; [reflexivity |]. cbn [map forallb]. rewrite IH. f_equal.
+  destruct p as [| | | | l' | | | | | | n l']; ers; try reflexivity.
+  destruct l' as [|k [|v [|w l']]]; ers; try reflexivity;
+    destruct k as [| | | | K | | | | | | n K]; ers; try reflexivity;
+    destruct K as [|x [|y K]]; ers; try reflexivity. cbn [kdec1]. rewrite dec_erase. reflexivity.
+Qed.
+
+Lemma cfold_erase : forall c z vs, cfold c z (map erase vs) = cfold c z vs.
+Proof.
+  intros c z. induction vs as [|v vs IH]; [reflexivity |]. cbn [map cfold]. rewrite IH.
+  destruct (cfold c z vs) as [a|]; [| reflexivity]. unfold pgf_step, decs. cbn [map]. rewrite dec_erase. reflexivity.
+Qed.
+
+Lemma cfold_refree : forall c z vs a, cfold c z vs = Some a -> refree a = true.
+Proof.
+  intros c z. induction vs as [|v vs IH]; intros a H; cbn [cfold] in H; [exact (enc_refree _ _ H) |].
+  destruct (cfold c z vs) as [b|]; [| discriminate]. unfold pgf_step in H.
+  destruct (decs [v; b]) as [ws|]; [| discriminate]. destruct (teval ws c) as [r|]; [| discriminate].
+  exact (enc_refree _ _ H).
+Qed.
+
+Lemma grefold_erase : forall c z r, grefold c z (erase r) = erase (grefold c z r).
+Proof.
+  intros c z r. destruct r as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|k [|x [|y l]]]; ers; try reflexivity;
+    destruct x as [| | | | | | | l0 | | |]; ers; try reflexivity.
+  cbn [grefold]. rewrite cfold_erase. destruct (cfold c z l0) as [a|] eqn:E; ers; [| reflexivity].
+  rewrite (erase_refree a (cfold_refree _ _ _ _ E)). reflexivity.
+Qed.
+
 Lemma prim_sem_erase : forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
 Proof.
   intros p vs. destruct p.
@@ -342,6 +405,15 @@ Proof.
     cbn [option_map]. rewrite (erase_refree g (enc_refree _ _ E)). reflexivity.
   - (* PAppend *) destruct vs as [|a args]; [reflexivity |]. destruct a; try reflexivity.
     cbn [map erase prim_sem]. rewrite render_erase. destruct (render args ps); reflexivity.
+  - (* PGroupFold *) destruct vs as [|a [|b vs]]; try reflexivity; destruct a; try reflexivity.
+    ers. cbn [prim_sem]. rewrite (sort_dedup_erase pair_cmp pair_cmp_erase), kdec1_erase.
+    destruct (forallb kdec1 (sort_dedup pair_cmp l)); [| reflexivity].
+    rewrite ggroup_erase, map_map.
+    replace (map (fun x => growg (erase x)) (ggroup (sort_dedup pair_cmp l)))
+      with (map erase (map growg (ggroup (sort_dedup pair_cmp l))))
+      by (rewrite map_map; apply map_ext; intros x; symmetry; apply growg_erase).
+    rewrite (sort_dedup_erase row_cmp row_cmp_erase), map_map. ers. rewrite map_map. f_equal. f_equal.
+    apply map_ext. intros x. apply grefold_erase.
 Qed.
 
 (** ** Evaluation does not see locations *)

@@ -513,6 +513,9 @@ Definition prim_rt (p : prim) (ats : list gty) : option gty :=
   | PTabEq _, [a; b] => match is_tab a, is_tab b with Some _, Some _ => Some YB | _, _ => None end
   | PArith _, _ => if forallb (gty_eqb YI) ats then Some YI else None
   | PAppend _, YS :: _ => Some YS
+  (* the fusion pass's rewrite 7, for the integer sum it makes ([GirFuseFold]) *)
+  | PGroupFold _ _ (CBin OAdd (CVar 1) (CSnd (CVar 0))) (VInt _), [YL (YT [YT kts; _])] =>
+      Some (YL (YT (kts ++ [YSum YI YU])))
   | _, _ => None
   end.
 

@@ -280,6 +280,56 @@ Definition bs_result (r : option nat) : option gv :=
 Definition gmem (cmp : gv -> gv -> comparison) (x : gv) (l : list gv) : bool :=
   existsb (fun y => match cmp x y with Eq => true | _ => false end) l.
 
+(** ** Grouping with a fold per group ([PGroupFold], the fusion pass's
+    rewrite 7)
+
+    What GirGen's group code makes of sorted pairs [(K, v)] (as
+    [GirProof.gfold] and [GirFuseGroup.rowg]: one row [K ++ [GL vs]] per
+    key), each row's values then folded from the right by a step [c] over
+    decoded values (the element at slot 0, the accumulator at 1), from the
+    constant [z]: the row's last field becomes [GInl acc], or [GInr GU]
+    where a step fails (the reader bails there, where the original fold
+    did). *)
+Definition grow_eqb (a b : gv) : bool :=
+  match a, b with
+  | GT x, GT y => match decs x, decs y with Some u, Some w => vals_eqb u w | _, _ => false end
+  | _, _ => false
+  end.
+
+Definition ggstep (p : gv) (acc : list gv) : list gv :=
+  match p with
+  | GT [k; v] =>
+      match acc with
+      | [] => [GT [k; GL [v]]]
+      | GT [k'; GL vs'] :: rest => if grow_eqb k' k then GT [k'; GL (v :: vs')] :: rest else GT [k; GL [v]] :: acc
+      | _ => []
+      end
+  | _ => []
+  end.
+
+Definition ggroup (L : list gv) : list gv := fold_right ggstep [] L.
+
+Definition growg (g : gv) : gv := match g with GT [GT K; vs] => GT (K ++ [vs]) | _ => GU end.
+
+(** A pair whose key is one field that decodes. *)
+Definition kdec1 (p : gv) : bool :=
+  match p with GT [GT [k]; _] => match dec k with Some _ => true | None => false end | _ => false end.
+
+Definition pgf_step (c : ctree) (acc v : gv) : option gv :=
+  match decs [v; acc] with Some vs => match teval vs c with Some r => enc r | None => None end | None => None end.
+
+Fixpoint cfold (c : ctree) (z : value) (vs : list gv) : option gv :=
+  match vs with
+  | [] => enc z
+  | v :: r => match cfold c z r with Some a => pgf_step c a v | None => None end
+  end.
+
+Definition grefold (c : ctree) (z : value) (r : gv) : gv :=
+  match r with
+  | GT [k; GL vs] => GT [k; match cfold c z vs with Some a => GInl a | None => GInr GU end]
+  | _ => GU
+  end.
+
 (** ** Primitives *)
 
 (** A piece of text [PAppend] writes, over its arguments (after the
@@ -340,9 +390,13 @@ Inductive prim : Type :=
 | PArith (t : ctree)        (* an expression of the evaluator over the decoded arguments
                                ([CVar i]: argument [i]), only its result encoded: integer
                                arithmetic whose intermediate values may leave the native range *)
-| PAppend (ps : list rpiece).
+| PAppend (ps : list rpiece)
                             (* a string, then the pieces over the other arguments ([render]):
                                the string builder of the fusion pass (GirFuse) *)
+| PGroupFold (ts : list ty) (t : ty) (c : ctree) (z : value).
+                            (* pairs [(K, v)] (key of type [ts], value of type [t]) to the
+                               group code's rows by key, each row's values folded by [c]
+                               from [z] ([grefold]): the fusion pass's rewrite 7 *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -402,6 +456,9 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match row_dec ts gs with Some vs => Some (GL (map GRaw vs)) | None => None end
   | PAppend ps, GS acc :: args =>
       match render args ps with Some s => Some (GS (String.append acc s)) | None => None end
+  | PGroupFold _ _ c z, [GL l] =>
+      let s := sort_dedup pair_cmp l in
+      if forallb kdec1 s then Some (GL (map (grefold c z) (sort_dedup row_cmp (map growg (ggroup s))))) else None
   | _, _ => None
   end.
 

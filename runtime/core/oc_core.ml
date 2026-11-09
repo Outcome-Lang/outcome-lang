@@ -33226,6 +33226,149 @@ let gmem cmp x l0 =
                     | Eq -> true
                     | _ -> false) l0
 
+(** val grow_eqb : gv -> gv -> bool **)
+
+let grow_eqb a b0 =
+  match a with
+  | GT1 x ->
+    (match b0 with
+     | GT1 y ->
+       (match decs x with
+        | Some u -> (match decs y with
+                     | Some w -> vals_eqb u w
+                     | None -> false)
+        | None -> false)
+     | _ -> false)
+  | _ -> false
+
+(** val ggstep : gv -> gv list -> gv list **)
+
+let ggstep p acc =
+  match p with
+  | GT1 l0 ->
+    (match l0 with
+     | [] -> []
+     | k0 :: l1 ->
+       (match l1 with
+        | [] -> []
+        | v :: l2 ->
+          (match l2 with
+           | [] ->
+             (match acc with
+              | [] -> (GT1 (k0 :: ((GL0 (v :: [])) :: []))) :: []
+              | g :: rest ->
+                (match g with
+                 | GT1 l3 ->
+                   (match l3 with
+                    | [] -> []
+                    | k' :: l4 ->
+                      (match l4 with
+                       | [] -> []
+                       | g0 :: l5 ->
+                         (match g0 with
+                          | GL0 vs' ->
+                            (match l5 with
+                             | [] ->
+                               if grow_eqb k' k0
+                               then (GT1 (k' :: ((GL0
+                                      (v :: vs')) :: []))) :: rest
+                               else (GT1 (k0 :: ((GL0
+                                      (v :: [])) :: []))) :: acc
+                             | _ :: _ -> [])
+                          | _ -> [])))
+                 | _ -> []))
+           | _ :: _ -> [])))
+  | _ -> []
+
+(** val ggroup : gv list -> gv list **)
+
+let ggroup l0 =
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) ggstep
+    [] l0
+
+(** val growg : gv -> gv **)
+
+let growg = function
+| GT1 l0 ->
+  (match l0 with
+   | [] -> GU
+   | g0 :: l1 ->
+     (match g0 with
+      | GT1 k0 ->
+        (match l1 with
+         | [] -> GU
+         | vs :: l2 ->
+           (match l2 with
+            | [] -> GT1 (List.append k0 (vs :: []))
+            | _ :: _ -> GU))
+      | _ -> GU))
+| _ -> GU
+
+(** val kdec1 : gv -> bool **)
+
+let kdec1 = function
+| GT1 l0 ->
+  (match l0 with
+   | [] -> false
+   | g :: l1 ->
+     (match g with
+      | GT1 l2 ->
+        (match l2 with
+         | [] -> false
+         | k0 :: l3 ->
+           (match l3 with
+            | [] ->
+              (match l1 with
+               | [] -> false
+               | _ :: l4 ->
+                 (match l4 with
+                  | [] -> (match dec k0 with
+                           | Some _ -> true
+                           | None -> false)
+                  | _ :: _ -> false))
+            | _ :: _ -> false))
+      | _ -> false))
+| _ -> false
+
+(** val pgf_step : ctree -> gv -> gv -> gv option **)
+
+let pgf_step c acc v =
+  match decs (v :: (acc :: [])) with
+  | Some vs -> (match teval vs c with
+                | Some r -> enc r
+                | None -> None)
+  | None -> None
+
+(** val cfold : ctree -> value -> gv list -> gv option **)
+
+let rec cfold c z0 = function
+| [] -> enc z0
+| v :: r -> (match cfold c z0 r with
+             | Some a -> pgf_step c a v
+             | None -> None)
+
+(** val grefold : ctree -> value -> gv -> gv **)
+
+let grefold c z0 = function
+| GT1 l0 ->
+  (match l0 with
+   | [] -> GU
+   | k0 :: l1 ->
+     (match l1 with
+      | [] -> GU
+      | g :: l2 ->
+        (match g with
+         | GL0 vs ->
+           (match l2 with
+            | [] ->
+              GT1
+                (k0 :: ((match cfold c z0 vs with
+                         | Some a -> GInl a
+                         | None -> GInr GU) :: []))
+            | _ :: _ -> GU)
+         | _ -> GU)))
+| _ -> GU
+
 type rpiece =
 | RLit of string
 | RStr of int
@@ -33296,6 +33439,7 @@ type prim =
 | PTabEq of ty list
 | PArith of ctree
 | PAppend of rpiece list
+| PGroupFold of ty list * ty * ctree * value
 
 (** val raws : gv list -> value list option **)
 
@@ -33648,6 +33792,22 @@ let prim_sem p vs =
           (match render args ps with
            | Some s -> Some (GS ((^) acc s))
            | None -> None)
+        | _ -> None))
+  | PGroupFold (_, _, c, z0) ->
+    (match vs with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | GL0 l1 ->
+          (match l0 with
+           | [] ->
+             let s = sort_dedup pair_cmp l1 in
+             if forallb kdec1 s
+             then Some (GL0
+                    (List.map (grefold c z0)
+                      (sort_dedup row_cmp (List.map growg (ggroup s)))))
+             else None
+           | _ :: _ -> None)
         | _ -> None))
 
 type ge =
@@ -37981,6 +38141,64 @@ let prim_rt p ats =
      | g :: _ -> (match g with
                   | YS -> Some YS
                   | _ -> None))
+  | PGroupFold (_, _, c, z0) ->
+    (match c with
+     | CBin (o, a, b0) ->
+       (match o with
+        | OAdd ->
+          (match a with
+           | CVar i ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> None)
+                (fun n0 ->
+                (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                  (fun _ ->
+                  match b0 with
+                  | CSnd a0 ->
+                    (match a0 with
+                     | CVar i0 ->
+                       ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                          (fun _ ->
+                          match z0 with
+                          | VInt _ ->
+                            (match ats with
+                             | [] -> None
+                             | g :: l0 ->
+                               (match g with
+                                | YL t0 ->
+                                  (match t0 with
+                                   | YT ts0 ->
+                                     (match ts0 with
+                                      | [] -> None
+                                      | g0 :: l1 ->
+                                        (match g0 with
+                                         | YT kts ->
+                                           (match l1 with
+                                            | [] -> None
+                                            | _ :: l2 ->
+                                              (match l2 with
+                                               | [] ->
+                                                 (match l0 with
+                                                  | [] ->
+                                                    Some (YL (YT
+                                                      (List.append kts ((YSum
+                                                        (YI, YU)) :: []))))
+                                                  | _ :: _ -> None)
+                                               | _ :: _ -> None))
+                                         | _ -> None))
+                                   | _ -> None)
+                                | _ -> None))
+                          | _ -> None)
+                          (fun _ -> None)
+                          i0)
+                     | _ -> None)
+                  | _ -> None)
+                  (fun _ -> None)
+                  n0)
+                i)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
   | _ ->
     (match ats with
      | [] -> None
@@ -46184,6 +46402,682 @@ let resp_prog ni p =
 let fuse_resp ni p =
   gz_prog (resp_prog ni (view_prog ni (fuse_prog p)))
 
+(** val fstep0 : ge **)
+
+let fstep0 =
+  XPrim ((PBin OAdd), ((XVar (Stdlib.Int.succ 0)) :: ((XProj
+    ((Stdlib.Int.succ (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0), (XVar
+    0))) :: [])))
+
+(** val cadd : ctree **)
+
+let cadd =
+  CBin (OAdd, (CVar (Stdlib.Int.succ 0)), (CSnd (CVar 0)))
+
+(** val foldF : Big_int_Z.big_int -> ge **)
+
+let foldF z0 =
+  XFoldR ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XConst (GI z0)),
+    fstep0)
+
+(** val caseF : ge **)
+
+let caseF =
+  XCase ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XVar 0), XBail)
+
+(** val tailt : rpiece list -> ge -> ge **)
+
+let tailt ps f =
+  XCons ((XTup ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((XPrim ((PAppend ps), ((XConst (GS "")) :: ((XVar
+    (Stdlib.Int.succ 0)) :: (f :: []))))) :: []))), (XVar 0))
+
+(** val bodyt : int -> rpiece list -> ge -> ge **)
+
+let bodyt g10 ps f =
+  XLet0 ((XPrim (PGet, ((XGlob g10) :: ((XVar 0) :: [])))), (XIf0 ((XPrim
+    ((PBin OEq), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar
+    0))) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: [])))), (XLet0 ((XProj
+    ((Stdlib.Int.succ (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0), (XVar 0))),
+    (XWith (((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((XVar 0) :: ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: [])))), (tailt ps f))))),
+    (XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+
+(** val bnd0 : int -> int -> bool -> ge **)
+
+let bnd0 g10 n0 u =
+  XLet0 ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XPrim ((PBsearch (n0,
+    u)), ((XGlob g10) :: ((XVar 0) :: [])))))
+
+(** val innert :
+    int -> int -> int -> bool -> bool -> rpiece list -> ge -> ge **)
+
+let innert g10 n1 n2 u1 u2 ps f =
+  XRange ((bnd0 g10 n1 u1), (bnd0 g10 n2 u2), (XVar 0), (bodyt g10 ps f))
+
+(** val linet : ty list -> ty list -> int -> int -> ge -> ge **)
+
+let linet m1 m2 g11 c inner0 =
+  XPrim (PArr, ((XPrim ((PMergeRows m1), ((XPrim (PToList, ((XGlob
+    g11) :: []))) :: ((XPrim ((PSortRows m2),
+    ((r1g c inner0) :: []))) :: [])))) :: []))
+
+(** val tyl_eqb : ty list -> ty list -> bool **)
+
+let tyl_eqb a b0 =
+  if list_eq_dec ty_eq_dec a b0 then true else false
+
+(** val rp_eq_dec : rpiece -> rpiece -> bool **)
+
+let rp_eq_dec a b0 =
+  match a with
+  | RLit s -> (match b0 with
+               | RLit s0 -> String.equal s s0
+               | _ -> false)
+  | RStr a0 -> (match b0 with
+                | RStr a1 -> (=) a0 a1
+                | _ -> false)
+  | RShow a0 -> (match b0 with
+                 | RShow a1 -> (=) a0 a1
+                 | _ -> false)
+  | REsc a0 -> (match b0 with
+                | REsc a1 -> (=) a0 a1
+                | _ -> false)
+  | RIf0 (a0, t0, e) ->
+    (match b0 with
+     | RIf0 (a1, t1, e0) ->
+       if (=) a0 a1
+       then if String.equal t0 t1 then String.equal e e0 else false
+       else false
+     | _ -> false)
+
+(** val rpl_eqb : rpiece list -> rpiece list -> bool **)
+
+let rpl_eqb a b0 =
+  if list_eq_dec rp_eq_dec a b0 then true else false
+
+(** val primeq2 : prim -> prim -> bool **)
+
+let primeq2 p q =
+  match p with
+  | PBin o ->
+    (match o with
+     | OAdd ->
+       (match q with
+        | PBin o0 -> (match o0 with
+                      | OAdd -> true
+                      | _ -> false)
+        | _ -> false)
+     | OEq ->
+       (match q with
+        | PBin o0 -> (match o0 with
+                      | OEq -> true
+                      | _ -> false)
+        | _ -> false)
+     | _ -> false)
+  | PSortRows a -> (match q with
+                    | PSortRows b0 -> tyl_eqb a b0
+                    | _ -> false)
+  | PMergeRows a -> (match q with
+                     | PMergeRows b0 -> tyl_eqb a b0
+                     | _ -> false)
+  | PArr -> (match q with
+             | PArr -> true
+             | _ -> false)
+  | PToList -> (match q with
+                | PToList -> true
+                | _ -> false)
+  | PLen -> (match q with
+             | PLen -> true
+             | _ -> false)
+  | PGet -> (match q with
+             | PGet -> true
+             | _ -> false)
+  | PBsearch (n0, u) ->
+    (match q with
+     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb u u')
+     | _ -> false)
+  | PAppend a -> (match q with
+                  | PAppend b0 -> rpl_eqb a b0
+                  | _ -> false)
+  | _ -> false
+
+(** val teq2 : ge -> ge -> bool **)
+
+let rec teq2 a b0 =
+  match a with
+  | XVar i -> (match b0 with
+               | XVar j -> (=) i j
+               | _ -> false)
+  | XGlob i -> (match b0 with
+                | XGlob j -> (=) i j
+                | _ -> false)
+  | XConst x -> (match b0 with
+                 | XConst y -> gveq x y
+                 | _ -> false)
+  | XLet0 (x, y) ->
+    (match b0 with
+     | XLet0 (x', y') -> (&&) (teq2 x x') (teq2 y y')
+     | _ -> false)
+  | XWith (es, x) ->
+    (match b0 with
+     | XWith (fs, y) -> (&&) (lbeq teq2 es fs) (teq2 x y)
+     | _ -> false)
+  | XIf0 (c, x, y) ->
+    (match b0 with
+     | XIf0 (c', x', y') -> (&&) ((&&) (teq2 c c') (teq2 x x')) (teq2 y y')
+     | _ -> false)
+  | XTup es -> (match b0 with
+                | XTup fs -> lbeq teq2 es fs
+                | _ -> false)
+  | XProj (n0, i, x) ->
+    (match b0 with
+     | XProj (m, j, y) -> (&&) ((&&) ((=) n0 m) ((=) i j)) (teq2 x y)
+     | _ -> false)
+  | XCase (c, x, y) ->
+    (match b0 with
+     | XCase (c', x', y') -> (&&) ((&&) (teq2 c c') (teq2 x x')) (teq2 y y')
+     | _ -> false)
+  | XNil -> (match b0 with
+             | XNil -> true
+             | _ -> false)
+  | XCons (x, y) ->
+    (match b0 with
+     | XCons (x', y') -> (&&) (teq2 x x') (teq2 y y')
+     | _ -> false)
+  | XFoldR (c, x, y) ->
+    (match b0 with
+     | XFoldR (c', x', y') -> (&&) ((&&) (teq2 c c') (teq2 x x')) (teq2 y y')
+     | _ -> false)
+  | XRange (a0, b1, c, d) ->
+    (match b0 with
+     | XRange (a', b', c', d') ->
+       (&&) ((&&) ((&&) (teq2 a0 a') (teq2 b1 b')) (teq2 c c')) (teq2 d d')
+     | _ -> false)
+  | XPrim (p, es) ->
+    (match b0 with
+     | XPrim (q, fs) -> (&&) (primeq2 p q) (lbeq teq2 es fs)
+     | _ -> false)
+  | XBail -> (match b0 with
+              | XBail -> true
+              | _ -> false)
+  | _ -> false
+
+(** val ip2 :
+    ge -> (((((((ty list * ty list) * int) * ty list) * ty) * ge) * ge) * ge)
+    option **)
+
+let ip2 = function
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> None
+      | g :: l0 ->
+        (match g with
+         | XPrim (p0, es0) ->
+           (match p0 with
+            | PMergeRows m1 ->
+              (match es0 with
+               | [] -> None
+               | g0 :: l1 ->
+                 (match g0 with
+                  | XPrim (p1, es1) ->
+                    (match p1 with
+                     | PToList ->
+                       (match es1 with
+                        | [] -> None
+                        | g1 :: l2 ->
+                          (match g1 with
+                           | XGlob g9 ->
+                             (match l2 with
+                              | [] ->
+                                (match l1 with
+                                 | [] -> None
+                                 | g2 :: l3 ->
+                                   (match g2 with
+                                    | XPrim (p2, es2) ->
+                                      (match p2 with
+                                       | PSortRows m2 ->
+                                         (match es2 with
+                                          | [] -> None
+                                          | g3 :: l4 ->
+                                            (match g3 with
+                                             | XWith (es3, b0) ->
+                                               (match es3 with
+                                                | [] -> None
+                                                | g4 :: l5 ->
+                                                  (match g4 with
+                                                   | XNil ->
+                                                     (match l5 with
+                                                      | [] ->
+                                                        (match b0 with
+                                                         | XFoldR (l6, i, b1) ->
+                                                           (match l6 with
+                                                            | XFoldR (
+                                                                l7, i0, mb) ->
+                                                              (match l7 with
+                                                               | XFoldR (
+                                                                   l8, i1, gb) ->
+                                                                 (match l8 with
+                                                                  | XPrim (
+                                                                    p3, es4) ->
+                                                                    (match p3 with
+                                                                    | PSortPairs (
+                                                                    ts, t0) ->
+                                                                    (match es4 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | g5 :: l9 ->
+                                                                    (match g5 with
+                                                                    | XWith (
+                                                                    es5, pc0) ->
+                                                                    (match es5 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | g6 :: l10 ->
+                                                                    (match g6 with
+                                                                    | XNil ->
+                                                                    (match l10 with
+                                                                    | [] ->
+                                                                    (match l9 with
+                                                                    | [] ->
+                                                                    (match i1 with
+                                                                    | XNil ->
+                                                                    (match i0 with
+                                                                    | XNil ->
+                                                                    (match i with
+                                                                    | XVar i2 ->
+                                                                    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                                                    (fun _ ->
+                                                                    match b1 with
+                                                                    | XCons (
+                                                                    h, t1) ->
+                                                                    (match h with
+                                                                    | XVar i3 ->
+                                                                    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                                                    (fun _ ->
+                                                                    match t1 with
+                                                                    | XVar i4 ->
+                                                                    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                                                    (fun _ ->
+                                                                    None)
+                                                                    (fun n0 ->
+                                                                    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                                                    (fun _ ->
+                                                                    match l4 with
+                                                                    | [] ->
+                                                                    (match l3 with
+                                                                    | [] ->
+                                                                    (match l0 with
+                                                                    | [] ->
+                                                                    Some
+                                                                    (((((((m1,
+                                                                    m2), g9),
+                                                                    ts), t0),
+                                                                    pc0),
+                                                                    gb), mb)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    (fun _ ->
+                                                                    None)
+                                                                    n0)
+                                                                    i4)
+                                                                    | _ ->
+                                                                    None)
+                                                                    (fun _ ->
+                                                                    None)
+                                                                    i3)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    (fun _ ->
+                                                                    None)
+                                                                    i2)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None))
+                                                                    | _ ->
+                                                                    None))
+                                                                    | _ ->
+                                                                    None)
+                                                                  | _ -> None)
+                                                               | _ -> None)
+                                                            | _ -> None)
+                                                         | _ -> None)
+                                                      | _ :: _ -> None)
+                                                   | _ -> None))
+                                             | _ -> None))
+                                       | _ -> None)
+                                    | _ -> None))
+                              | _ :: _ -> None)
+                           | _ -> None))
+                     | _ -> None)
+                  | _ -> None))
+            | _ -> None)
+         | _ -> None))
+   | _ -> None)
+| _ -> None
+
+(** val lpar :
+    ge -> (((((((((ty list * ty
+    list) * int) * int) * int) * int) * bool) * bool) * rpiece
+    list) * Big_int_Z.big_int) option **)
+
+let lpar = function
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> None
+      | g :: l0 ->
+        (match g with
+         | XPrim (p0, es0) ->
+           (match p0 with
+            | PMergeRows l1 ->
+              (match es0 with
+               | [] -> None
+               | g0 :: l2 ->
+                 (match g0 with
+                  | XPrim (p1, es1) ->
+                    (match p1 with
+                     | PToList ->
+                       (match es1 with
+                        | [] -> None
+                        | g1 :: l3 ->
+                          (match g1 with
+                           | XGlob g11 ->
+                             (match l3 with
+                              | [] ->
+                                (match l2 with
+                                 | [] -> None
+                                 | g2 :: l4 ->
+                                   (match g2 with
+                                    | XPrim (p2, es2) ->
+                                      (match p2 with
+                                       | PSortRows l5 ->
+                                         (match es2 with
+                                          | [] -> None
+                                          | g3 :: l6 ->
+                                            (match g3 with
+                                             | XWith (_, b1) ->
+                                               (match b1 with
+                                                | XRange (_, _, _, b2) ->
+                                                  (match b2 with
+                                                   | XLet0 (_, b3) ->
+                                                     (match b3 with
+                                                      | XLet0 (_, b4) ->
+                                                        (match b4 with
+                                                         | XLet0 (_, b5) ->
+                                                           (match b5 with
+                                                            | XWith (_, b6) ->
+                                                              (match b6 with
+                                                               | XRange (
+                                                                   lo0, hi0,
+                                                                   _, b7) ->
+                                                                 (match lo0 with
+                                                                  | XLet0 (
+                                                                    _, b8) ->
+                                                                    (match b8 with
+                                                                    | XPrim (
+                                                                    p3, es5) ->
+                                                                    (match p3 with
+                                                                    | PBsearch (
+                                                                    n1, u1) ->
+                                                                    (match es5 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | g4 :: l7 ->
+                                                                    (match g4 with
+                                                                    | XGlob g10 ->
+                                                                    (match l7 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | _ :: l8 ->
+                                                                    (match l8 with
+                                                                    | [] ->
+                                                                    (match hi0 with
+                                                                    | XLet0 (
+                                                                    _, b9) ->
+                                                                    (match b9 with
+                                                                    | XPrim (
+                                                                    p4, _) ->
+                                                                    (match p4 with
+                                                                    | PBsearch (
+                                                                    n2, u2) ->
+                                                                    (match b7 with
+                                                                    | XLet0 (
+                                                                    _, b10) ->
+                                                                    (match b10 with
+                                                                    | XIf0 (
+                                                                    _, a5, _) ->
+                                                                    (match a5 with
+                                                                    | XLet0 (
+                                                                    _, b11) ->
+                                                                    (match b11 with
+                                                                    | XWith (
+                                                                    _, b12) ->
+                                                                    (match b12 with
+                                                                    | XCons (
+                                                                    h, _) ->
+                                                                    (match h with
+                                                                    | XTup es8 ->
+                                                                    (match es8 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | _ :: l9 ->
+                                                                    (match l9 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | g7 :: l10 ->
+                                                                    (match g7 with
+                                                                    | XPrim (
+                                                                    p5, es9) ->
+                                                                    (match p5 with
+                                                                    | PAppend ps ->
+                                                                    (match es9 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | _ :: l11 ->
+                                                                    (match l11 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | _ :: l12 ->
+                                                                    (match l12 with
+                                                                    | [] ->
+                                                                    None
+                                                                    | g12 :: l13 ->
+                                                                    (match g12 with
+                                                                    | XFoldR (
+                                                                    _, i1, _) ->
+                                                                    (match i1 with
+                                                                    | XConst c0 ->
+                                                                    (match c0 with
+                                                                    | GI z0 ->
+                                                                    (match l13 with
+                                                                    | [] ->
+                                                                    (match l10 with
+                                                                    | [] ->
+                                                                    (match l6 with
+                                                                    | [] ->
+                                                                    (match l4 with
+                                                                    | [] ->
+                                                                    (match l0 with
+                                                                    | [] ->
+                                                                    Some
+                                                                    (((((((((l1,
+                                                                    l5),
+                                                                    g11),
+                                                                    g10),
+                                                                    n1), n2),
+                                                                    u1), u2),
+                                                                    ps), z0)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None))))
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)))
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None))
+                                                                    | _ ->
+                                                                    None))
+                                                                    | _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None)
+                                                                  | _ -> None)
+                                                               | _ -> None)
+                                                            | _ -> None)
+                                                         | _ -> None)
+                                                      | _ -> None)
+                                                   | _ -> None)
+                                                | _ -> None)
+                                             | _ -> None))
+                                       | _ -> None)
+                                    | _ -> None))
+                              | _ :: _ -> None)
+                           | _ -> None))
+                     | _ -> None)
+                  | _ -> None))
+            | _ -> None)
+         | _ -> None))
+   | _ -> None)
+| _ -> None
+
+(** val fchoose : ty list -> ty -> bool **)
+
+let fchoose ts t0 =
+  match ts with
+  | [] -> false
+  | t1 :: l0 ->
+    (match t1 with
+     | TInt ->
+       (match l0 with
+        | [] ->
+          (match t0 with
+           | TProd (a, b0) ->
+             (match a with
+              | TInt -> (match b0 with
+                         | TInt -> true
+                         | _ -> false)
+              | _ -> false)
+           | _ -> false)
+        | _ :: _ -> false)
+     | _ -> false)
+
+(** val frw : int -> ge -> ge option **)
+
+let frw c = function
+| XGLet (dp, b0) ->
+  (match ip2 dp with
+   | Some p ->
+     let (p0, mb) = p in
+     let (p1, gb) = p0 in
+     let (p2, pc0) = p1 in
+     let (p3, t0) = p2 in
+     let (p4, ts) = p3 in
+     let (_, g16) = p4 in
+     (match lpar b0 with
+      | Some p6 ->
+        let (p7, z0) = p6 in
+        let (p8, ps) = p7 in
+        let (p9, u2) = p8 in
+        let (p10, u1) = p9 in
+        let (p11, n2) = p10 in
+        let (p12, n1) = p11 in
+        let (p13, g10) = p12 in
+        let (p14, g11) = p13 in
+        let (l1, l2) = p14 in
+        if (&&)
+             ((&&)
+               ((&&)
+                 ((&&)
+                   ((&&) (peq gb gbody0) (peq mb (mbody (Stdlib.Int.succ 0))))
+                   (fchoose ts t0))
+                 (Nat.ltb g10 c))
+               (Nat.ltb g11 c))
+             (teq2 b0
+               (linet l1 l2 g11 c (innert g10 n1 n2 u1 u2 ps (foldF z0))))
+        then Some (XIf0 ((chk9 g16), (XGLet ((XPrim (PArr, ((XPrim
+               ((PGroupFold (ts, t0, cadd, (VInt z0))), ((XWith
+               ((XNil :: []), pc0)) :: []))) :: []))),
+               (linet l1 l2 g11 c (innert g10 n1 n2 u1 u2 ps caseF)))),
+               XBail))
+        else None
+      | None -> None)
+   | None -> None)
+| _ -> None
+
+(** val fdefs : int -> ge list -> ge list **)
+
+let rec fdefs c = function
+| [] -> []
+| d :: r ->
+  (match frw c d with
+   | Some d' -> d'
+   | None -> d) :: (fdefs (Stdlib.Int.succ c) r)
+
+(** val fold_prog : int -> gprog -> gprog **)
+
+let fold_prog ni p =
+  { gp_defs = (fdefs ni p.gp_defs); gp_main = p.gp_main }
+
+(** val fuse_fold : int -> gprog -> gprog **)
+
+let fuse_fold ni p =
+  gz_prog (fold_prog ni (resp_prog ni (view_prog ni (fuse_prog p))))
+
 (** val strcmp_loop : instr list **)
 
 let strcmp_loop =
@@ -49096,3 +49990,318 @@ let f_groupv kts vt0 =
   { fn_params = (I32 :: []); fn_results = (I32 :: (I32 :: [])); fn_locals =
     (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: [])))))))))))))));
     fn_body = (group_body kts vt0) }
+
+(** val rowa : int -> instr list **)
+
+let rowa j =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) :: ((ILocalGet j) :: ((IConst (I32,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BMul0)) :: ((IBin (I32,
+    BAdd0)) :: []))))
+
+(** val gf_step : instr list **)
+
+let gf_step =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))))))) :: ((IIf0 (None,
+    (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))))))))))) :: [])
+      (List.append
+        (rowa (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))))
+        ((ILoad (I64, None, (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((IBin
+        (I64, BAdd0)) :: ((ILocalTee (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))) :: ((IConst (I64,
+        (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+          (Big_int_Z.mult_int_big_int 2
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          Big_int_Z.unit_big_int)))))))) :: ((IBin
+        (I64, BAdd0)) :: ((IConst (I64,
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        Big_int_Z.unit_big_int))))))) :: ((IBin (I64, BShrU)) :: ((IEqz
+        I64) :: ((IIf0 (None, ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))) :: ((ILocalSet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0))))))))))))))))))) :: [])), ((IConst (I32,
+        Big_int_Z.zero_big_int)) :: ((ILocalSet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))) :: [])))) :: []))))))))))),
+    [])) :: [])
+
+(** val gf_group : instr **)
+
+let gf_group =
+  IBlock (None, ((ILoop (None,
+    (List.append gf_step ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))) :: ((IEqz I32) :: ((IBrIf (Stdlib.Int.succ
+      0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))) :: ((ILocalGet (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))) :: ((IConst (I32,
+      Big_int_Z.unit_big_int)) :: ((IBin (I32, BSub)) :: ((IConst (I32,
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BMul0)) :: ((IBin (I32,
+      BAdd0)) :: ((ILoad (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalGet
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))))))))) :: ((IRel (I64, RNe)) :: ((IBrIf
+      (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))) :: ((IConst (I32,
+      Big_int_Z.unit_big_int)) :: ((IBin (I32, BSub)) :: ((ILocalSet
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))))))))) :: ((IBr
+      0) :: [])))))))))))))))))))))) :: []))
+
+(** val gf_emit : Big_int_Z.big_int -> instr list **)
+
+let gf_emit z0 =
+  (IConst (I32, Big_int_Z.zero_big_int)) :: ((ILocalSet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0)))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))) :: ((IBlock (None,
+    ((ILoop (None,
+    (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))) :: ((IEqz
+      I32) :: ((IBrIf (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))))))))) :: ((IConst (I32, Big_int_Z.unit_big_int)) :: ((IBin
+      (I32, BSub)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))) :: [])))))))
+      (List.append
+        (rowa (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))))
+        ((ILoad (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalSet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))))) :: ((IConst (I64, z0)) :: ((ILocalSet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))))) :: ((IConst
+        (I32, Big_int_Z.unit_big_int)) :: ((ILocalSet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))) :: (gf_group :: ((IConst (I32,
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int)))))) :: ((ICall 0) :: ((ILocalSet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))))))))) :: ((ILocalGet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))))))))) :: ((ILocalGet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))) :: ((IEqz I32) :: ((IStore (I32, None,
+        Big_int_Z.zero_big_int)) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0))))))))))))))))))) :: ((IStore (I64, None,
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IConst
+        (I32, (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))) :: ((ICall
+        0) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0))))))))))))))))))))))))) :: ((ILocalGet
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))) :: ((IStore (I32, None,
+        Big_int_Z.zero_big_int)) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))))) :: ((IStore (I64, None,
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))) :: ((IStore (I32, None,
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int)))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))) :: ((ILocalSet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))) :: ((ILocalGet (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))) :: ((IBr
+        0) :: [])))))))))))))))))))))))))))))))))))))) :: []))) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))))))))))))))))) :: [])))))
+
+(** val gf_groups : instr list **)
+
+let gf_groups =
+  let b0 = group_body (YI :: []) (YT (YI :: (YI :: []))) in
+  firstn (sub (length b0) (Stdlib.Int.succ (Stdlib.Int.succ 0))) b0
+
+(** val f_groupfold : Big_int_Z.big_int -> func **)
+
+let f_groupfold z0 =
+  { fn_params = (I32 :: []); fn_results = (I32 :: []); fn_locals =
+    (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I64 :: (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: (I32 :: []))))))))))))))))))))))));
+    fn_body = (List.append gf_groups (gf_emit z0)) }

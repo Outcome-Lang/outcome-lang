@@ -87,6 +87,7 @@ theories/WasmParse.v
 theories/WasmCharLen.v
 theories/WasmGroup.v
 theories/WasmGroupV.v
+theories/WasmGroupFold.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
@@ -197,6 +198,7 @@ theories/GirFuseGroup.v
 theories/GirFuseView.v
 theories/GirFuseResp.v
 theories/GirFuseRespProg.v
+theories/GirFuseFold.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v
