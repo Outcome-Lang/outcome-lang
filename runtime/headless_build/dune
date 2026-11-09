@@ -1,0 +1,2 @@
+(executable (name narrow) (modules narrow) (libraries compiler-libs.common))
+(executable (name export) (modules export closed partial share) (libraries ollang oc_core girwasm zarith))

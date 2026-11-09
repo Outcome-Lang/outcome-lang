@@ -9186,6 +9186,8 @@ val map_code :
   gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
   -> instr list
 
+val memo_body : ('a1 -> 'a2) -> 'a1 -> 'a2
+
 val max_iter : int
 
 val acc_fix : int -> (gty -> gty option) -> gty -> gty option
@@ -9417,6 +9419,8 @@ val bytes_eq : int -> int -> int -> int -> instr list
 val prefix_fn : func
 
 val byte_fn : func
+
+val from_byte_fn : func
 
 val slice_fn : func
 

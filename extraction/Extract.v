@@ -54,6 +54,12 @@ From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup WasmLib WasmGroupV.
 
 Extraction Language OCaml.
+(* Pure, closure-local compiler sharing; no global cache or application data. *)
+Extract Constant GirWasm.memo_body =>
+  "(fun f -> let cache = Hashtbl.create 4 in fun key ->
+     match Hashtbl.find_opt cache key with
+     | Some value -> value
+     | None -> let value = f key in Hashtbl.add cache key value; value)".
 
 (* Same functions as the standard library's "(=)" realizations, specialized to
    strings; a physically equal pair (the common case: relation names are

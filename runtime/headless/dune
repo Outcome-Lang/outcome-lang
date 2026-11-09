@@ -1,0 +1,10 @@
+(library
+ (name olhost)
+ (modules bundle codec common machine process framing json_fields http ports)
+ (libraries headless_core wasmrt zarith sqlite3 yojson unix digestif str))
+(executable
+ (name main)
+ (modules main)
+ (libraries olhost)
+ (link_flags (:standard -cclib -Wl,--gc-sections)))
+(test (name checks) (modules checks) (libraries olhost))

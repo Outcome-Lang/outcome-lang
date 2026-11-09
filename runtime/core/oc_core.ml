@@ -39272,6 +39272,13 @@ let map_code th kn ki kd kq kv kb pre0 ch0 =
                   BAdd0)) :: ((ILocalSet ki) :: ((IBr 0) :: []))))))))))))) :: []))) :: ((ILocalGet
       kd) :: ((ILocalGet kn) :: []))))))
 
+(** val memo_body : ('a1 -> 'a2) -> 'a1 -> 'a2 **)
+
+let memo_body = (fun f -> let cache = Hashtbl.create 4 in fun key ->
+     match Hashtbl.find_opt cache key with
+     | Some value -> value
+     | None -> let value = f key in Hashtbl.add cache key value; value)
+
 (** val max_iter : int **)
 
 let max_iter =
@@ -39522,11 +39529,12 @@ let rec cexp0 l0 db0 gs rs e c =
               let (kn, c5) = fresh_vt I32 c4 in
               let (kc0, c6) = fresh_vt I32 c5 in
               let (ke, c7) = fresh0 te c6 in
-              let body0 = fun ta ->
-                let (ka, c8) = fresh0 ta c7 in
-                (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c8 with
-                 | Some p3 -> Some (p3, ka)
-                 | None -> None)
+              let body0 =
+                memo_body (fun ta ->
+                  let (ka, c8) = fresh0 ta c7 in
+                  (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c8 with
+                   | Some p3 -> Some (p3, ka)
+                   | None -> None))
               in
               (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                        ti with
@@ -39603,11 +39611,12 @@ let rec cexp0 l0 db0 gs rs e c =
                let (kn, c4) = fresh_vt I32 c3 in
                let (kc0, c5) = fresh_vt I32 c4 in
                let (ke, c6) = fresh0 te c5 in
-               let body0 = fun ta ->
-                 let (ka, c7) = fresh0 ta c6 in
-                 (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c7 with
-                  | Some p3 -> Some (p3, ka)
-                  | None -> None)
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c7) = fresh0 ta c6 in
+                   (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c7 with
+                    | Some p3 -> Some (p3, ka)
+                    | None -> None))
                in
                (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                         ti with
@@ -39725,11 +39734,12 @@ let rec cexp0 l0 db0 gs rs e c =
                let (ti, ci) = p4 in
                let (klo, c4) = fresh_vt I64 c3 in
                let (kk, c5) = fresh_vt I64 c4 in
-               let body0 = fun ta ->
-                 let (ka, c6) = fresh0 ta c5 in
-                 (match cexp0 l0 db0 gs ((YI, kk) :: ((ta, ka) :: rs)) b0 c6 with
-                  | Some p5 -> Some (p5, ka)
-                  | None -> None)
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c6) = fresh0 ta c5 in
+                   (match cexp0 l0 db0 gs ((YI, kk) :: ((ta, ka) :: rs)) b0 c6 with
+                    | Some p5 -> Some (p5, ka)
+                    | None -> None))
                in
                (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                         ti with
@@ -39857,17 +39867,18 @@ let rec cexp0 l0 db0 gs rs e c =
            let (p2, c2) = p1 in
            let (ts, cs) = p2 in
            let (kn, c3) = fresh_vt I64 c2 in
-           let body0 = fun ta ->
-             let (ks, c4) = fresh0 ta c3 in
-             (match cexp0 l0 db0 gs ((ta, ks) :: rs) e0 c4 with
-              | Some p3 ->
-                let (p4, c5) = p3 in
-                (match cexp0 l0 db0 gs ((ta, ks) :: rs) b0 c5 with
-                 | Some p5 ->
-                   let (p6, c6) = p5 in
-                   let (tb, cb) = p6 in Some (((tb, (p4, cb)), c6), ks)
-                 | None -> None)
-              | None -> None)
+           let body0 =
+             memo_body (fun ta ->
+               let (ks, c4) = fresh0 ta c3 in
+               (match cexp0 l0 db0 gs ((ta, ks) :: rs) e0 c4 with
+                | Some p3 ->
+                  let (p4, c5) = p3 in
+                  (match cexp0 l0 db0 gs ((ta, ks) :: rs) b0 c5 with
+                   | Some p5 ->
+                     let (p6, c6) = p5 in
+                     let (tb, cb) = p6 in Some (((tb, (p4, cb)), c6), ks)
+                   | None -> None)
+                | None -> None))
            in
            (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0)) ts with
             | Some ta ->
@@ -42963,6 +42974,28 @@ let byte_fn =
     ((get 0) :: ((get (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: (IWrap :: (add0 :: (ld8 :: (IExtendU :: [])))))))) :: []))))))))),
     c))
 
+(** val from_byte_fn : func **)
+
+let from_byte_fn =
+  mkfn (I64 :: []) (I32 :: (I32 :: [])) (fun c ->
+    let (p, c0) = fresh_vt I32 c in
+    (((get 0) :: ((i64
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    Big_int_Z.unit_big_int)))))))) :: ((IRel
+    (I64, RGtU)) :: ((IIf0 (None,
+    ((i32 Big_int_Z.zero_big_int) :: ((i32 Big_int_Z.zero_big_int) :: (IReturn :: []))),
+    [])) :: ((i32 Big_int_Z.unit_big_int) :: ((ICall
+    0) :: ((set p) :: ((get p) :: ((get 0) :: (IWrap :: ((IStore (I32, (Some
+    P8),
+    Big_int_Z.zero_big_int)) :: ((get p) :: ((i32 Big_int_Z.unit_big_int) :: []))))))))))))),
+    c0))
+
 (** val slice_fn : func **)
 
 let slice_fn =
@@ -43348,6 +43381,16 @@ let bench_inst p ats =
                | YS ->
                  (match l0 with
                   | [] -> Some (rt, char_len_fn)
+                  | _ :: _ -> None)
+               | _ -> None))
+         | OFromByte ->
+           (match ats with
+            | [] -> None
+            | g :: l0 ->
+              (match g with
+               | YI ->
+                 (match l0 with
+                  | [] -> Some (rt, from_byte_fn)
                   | _ :: _ -> None)
                | _ -> None))
          | ORev ->

@@ -778,6 +778,18 @@ Definition byte_fn : func :=
     ([get 2; i64 0; IRel I64 RLtS; get 2; get 1; IExtendU; IRel I64 RGeS; IBin I32 BOr;
       IIf (Some I64) [i64 (-1)] [get 0; get 2; IWrap; add32; ld8; IExtendU]], c)).
 
+(** [OFromByte]: a single byte for 0..255, the empty string otherwise.
+    This experimental instance is covered by Wasm/reference agreement,
+    like the other instances in this benchmark library. *)
+Definition from_byte_fn : func :=
+  mkfn [I64] [I32; I32] (fun c =>
+    let (p, c) := fresh_vt I32 c in
+    ([get 0; i64 255; IRel I64 RGtU;
+      IIf None [i32 0; i32 0; IReturn] [];
+      i32 1; ICall 0; set p;
+      get p; get 0; IWrap; IStore I32 (Some P8) 0;
+      get p; i32 1], c)).
+
 (** [OSlice] ([Expr.str_slice] s (i, n)): the bytes at positions from
     max i 0 to min (i + n) len, a view of [s]'s bytes. *)
 Definition slice_fn : func :=
@@ -931,6 +943,7 @@ Definition bench_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn ORev, [YL te] => Some (rt, rev_fn te)
   | PBin OPrefix, [YS; YS] => Some (rt, prefix_fn)
   | PBin OByte, [YS; YI] => Some (rt, byte_fn)
+  | PUn OFromByte, [YI] => Some (rt, from_byte_fn)
   | PBin OSlice, [YS; YT [YI; YI]] => Some (rt, slice_fn)
   | PBin OFind, [YS; YT [YS; YI]] => Some (rt, find_fn)
   | PBin ORepeat, [YS; YI] => Some (rt, repeat_fn)
