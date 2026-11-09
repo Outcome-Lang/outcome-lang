@@ -2109,6 +2109,43 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     This discharges the OWN-buffer string exclusion that `cown` itself
     intentionally does not assert. All eleven printed reports are closed.
     Acquisition of the generated-load certificate is still OPEN.
+  - Compiler-boundary checkpoint: `GirWasmCarriedLoadPath.v` adds seven
+    closed results: `acc_fix_list`, `enc_rows_list`,
+    `proved_lib_no_arr_list`, `enc_array_proved_none`,
+    `enc_array_no_input`, `cload_genh_proved_no_states`, and
+    `compile_carried_genh_proved_no_states`. The last theorem states
+    `genh fuel pr = Some gc -> compile_carried proved_lib (gk_step gc)
+    (gk_load gc) (gk_dump gc) ins sts outs = Some M -> gk_states gc = []`.
+    Thus the missing list-PArr path is a checked compiler obstruction,
+    not merely an unproved allocation fact. `enc_rows_list` allows
+    different source/target schemas: any successful compilation from
+    `YV (YRaw its)` has result `YL u`; schema mismatch fails. The
+    `is_scalar` map branch cannot handle tuple rows, including empty ones.
+    A stateful theorem specialized solely to the current `proved_lib`
+    would be vacuous. The actual mixed-library load needs the list-PArr
+    instance and its source-copy/fresh-buffer proof, separately from the
+    insertion contracts. No library/compiler behavior was changed here.
+  - Exact final round-5 state: (1) the header-installation ownership and
+    own-payload bridge is DONE, acquisition from genh's executable load
+    is OPEN with the compiler obstruction above; (2) prefix/live-view
+    simulation OPEN; (3) semantic epilogue OPEN; (4) step_sound OPEN;
+    (5) carried gst/tick composition OPEN; (6) nonempty insertion
+    contracts/instance OPEN (coordinator merge supplies the primitives
+    agent's empty-input results in WasmInsRows; this round did not edit
+    that file). Eighteen printed results across the two new files are
+    closed, with no Admitted/Axiom/Parameter or frozen-statement edits.
+    Next concrete work is a checked list-PArr implementation/contract
+    with count/size overflow bounds, exclusive fresh allocation, and
+    transitive RowOrigin.good provenance. Then retain that certificate
+    through the load definitions and tuple and apply load_copies_cown
+    and load_copies_payloads. Do not substitute lib_okF for this origin
+    certificate or assume lib_ok for the insertion-capable mixed library.
+    Final validation: merged wasm-backend before each finished checkpoint;
+    the whole Rocq tree is green after all three checkpoints. All builds
+    used the shared lock; single-file checks used container timeout 1200.
+    Final source changes are only GirWasmCarriedLoadOwn.v,
+    GirWasmCarriedLoadPath.v, shared _CoqProject, and this status section.
+    No other agent's proof file, runtime file, benchmark, or default changed.
 - Carried state, round 4 (`codex-wasm-carried`), ownership checkpoint:
   - `GirWasmCarriedOwn.v` adds `cown sts rows m lim` and `cinv_owned`.
     The old `cinv` and all frozen simulation statements are unchanged.
