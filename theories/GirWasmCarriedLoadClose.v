@@ -680,3 +680,367 @@ Proof.
 Qed.
 
 Print Assumptions load_main_run.
+
+(** ** The whole load function *)
+
+Lemma wp_with_run : forall M run code s st (P : state -> list val -> Prop),
+  wp M run code s st P ->
+  wp M run code s st (fun s' st' => P s' st' /\ seq (step M run) code s st = ONormal s' st').
+Proof.
+  intros M run code s st P W. unfold wp in *.
+  destruct (seq (step M run) code s st); auto.
+Qed.
+
+Lemma arena_top_eq : forall g m h1 h2, arena g m h1 -> arena g m h2 -> h1 = h2.
+Proof.
+  intros g m h1 h2 (g1 & E1 & _) (g2 & E2 & _). rewrite E1 in E2. injection E2 as E _.
+  apply N2Z.inj. exact E.
+Qed.
+
+(** What the load leaves for one table: the descriptor in its header is a
+    fresh array of host byte copies, below the final top. *)
+Definition load_final a b (m0 : N -> byte) hp0 (mf : N -> byte) (top lo : N) (tys : list ty)
+    (facts : list (list value)) (ptr cnt : Z) (rows : list gv) : Prop :=
+  lo <= Z.to_N ptr /\ Z.to_N ptr + msize (tab_ty tys) * Z.to_N cnt <= top /\
+  cnt = Z.of_nat (List.length rows) /\
+  elems (RowOrigin.good (origin := rY a b m0 hp0 (tab_ty tys)) (tab_ty tys) m0 hp0 mf)
+    (msize (tab_ty tys)) (Z.to_N ptr) rows /\
+  Forall2 (fun vs v => exists gs, row_enc tys vs = Some gs /\ v = GT gs) facts rows.
+
+Lemma load_slot_final : forall a b m0 hp0 m hp lo tys facts ptr cnt rows mf top,
+  load_slot a b m0 hp0 m hp lo tys facts ptr cnt rows -> hp <= top ->
+  (forall x, Z.to_N ptr <= x < Z.to_N ptr + msize (tab_ty tys) * Z.to_N cnt -> mf x = m x) ->
+  load_final a b m0 hp0 mf top lo tys facts ptr cnt rows.
+Proof.
+  intros a b m0 hp0 m hp lo tys facts ptr cnt rows mf top (Lo & Hi & V & C & R) Le Same.
+  destruct V as (Pr & Cr & (Ec & _) & _).
+  split; [exact Lo |]. split; [lia |]. split; [exact Ec |]. split; [| exact R].
+  eapply RowOrigin.elems_good_frame; [exact C |].
+  intros x Hx. apply Same. rewrite Ec, <- nat_N_Z, N2Z.id. lia.
+Qed.
+
+Theorem load_exec_proved : forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+    (stys : list (list ty)),
+  gp_defs pld = map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)])
+    (combine (List.seq 0 (List.length stys)) stys) ->
+  gp_main pld = XTup (map XGlob (List.seq (List.length stys) (List.length stys))) ->
+  forallb okA (gp_defs pld) = true -> okA (gp_main pld) = true ->
+  forallb okA (gp_defs pdm) = true -> okA (gp_main pdm) = true ->
+  compile_carried proved_lib pst pld pdm ins sts outs = Some M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts facts b = Some img -> wc_agrees (getm m) b img ->
+  N.of_nat (b + List.length img) <= hp -> heap_base (List.length sts) <= N.of_nat b ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
+  exists top (ptr cnt : nat -> Z) (rws : nat -> list gv),
+    nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+    (forall j tys, nth_error sts j = Some tys ->
+       nth_error stys j = Some tys /\
+       ldN (mem_bytes (s_mem s)) (tab_hdr j) = Z.to_N (ptr j) /\
+       ld (mem_bytes (s_mem s)) (tab_hdr j + 4) 4 = cnt j /\
+       exists fs, nth_error facts j = Some fs /\
+         load_final tab_base (heap_base (List.length sts)) (mem_bytes m) hp (mem_bytes (s_mem s))
+           top hp tys fs (ptr j) (cnt j) (rws j)) /\
+    (forall i j ti, (i < j)%nat -> (j < List.length sts)%nat -> nth_error sts i = Some ti ->
+       Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j)).
+Proof.
+  intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys
+    Hdefs Hmain Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  pose proof proved_sime_f as HP.
+  assert (HPs : forall e db, okA e = true -> sime proved_lib db e) by (intros e db H; exact (proj1 (HP e db H))).
+  set (g := V32 (Z.of_N hp) :: V32 z1 :: g'') in *.
+  destruct (compile_carried_inv _ _ _ _ _ _ _ _ Hc)
+    as (fs & c1' & fl & c2' & fd & c3' & _ & Ecl & Ecd & Ef_M & _ & Ed_M & _ & _ & Ek & _ & _).
+  assert (Ek' : (inst_base proved_lib + List.length (c_insts c3') + 2)%nat = k)
+    by (rewrite Ek in Hk; injection Hk as E; rewrite <- E; reflexivity).
+  set (nt := List.length sts) in *. set (db := heap_base nt) in *.
+  destruct (cload_inv proved_lib db pld sts c1' fl c2' Ecl)
+    as (Gi & pro & c0 & Gs & cd & c1 & ts & cm & c2 & te & Ein & E1 & E2 & Lts & Tts & Ete & Ec & Ef).
+  destruct (cdump_grows proved_lib okA HPs db pdm sts c2' fd c3' Hdd Hmd Ecd) as [[dx Edx] [[ix Eix] Fo]].
+  set (kr := List.length (c_locals c2)) in *.
+  destruct (in_globals_static _ _ _ _ _ _ Ein) as [Ec0 [LG0 NG0]].
+  set (n0 := List.length (c_locals c0)).
+  assert (B0 : mbound n0 Gi).
+  { apply Forall_forall. intros e Hin. apply In_nth_error in Hin as [j Ej].
+    assert (Hj : (j < List.length sts)%nat) by (rewrite <- LG0; apply nth_error_Some; congruence).
+    destruct (nth_error sts j) as [tys|] eqn:Et; [| apply nth_error_None in Et; lia].
+    rewrite (NG0 j tys Et) in Ej. injection Ej as <-. unfold n0. rewrite Ec0. cbn. unfold nflat. cbn.
+    rewrite repeat_length. lia. }
+  destruct (cdefs_sim proved_lib okA HPs _ _ _ _ _ _ _ Hd B0 E1) as [B1 [X1 W1]].
+  destruct (HPs _ db Hmn _ _ _ _ _ _ E2) as [X2 W2].
+  (* the main's shape: K tables, the K globals after the inputs *)
+  set (K := List.length stys) in *.
+  assert (E2' := E2). rewrite Hmain, cexp_tup in E2'.
+  destruct (cexps proved_lib db Gs [] (map XGlob (List.seq K K)) c1) as [[[ts1 codes1] c11]|] eqn:Es1;
+    [| discriminate].
+  cbn beta iota in E2'. destruct (mk_record ts1 c11) as [mk1 c12] eqn:Em1. injection E2' as -> _ _.
+  destruct (cexps_globs _ _ _ _ _ _ _ _ _ Es1) as (_ & LtsK & _).
+  rewrite length_seq in LtsK.
+  assert (LK : K = nt) by (unfold nt; lia).
+  subst c2'. set (cE := mk_cst (c_locals c2 ++ [I32; I32]) (c_data c2) (c_insts c2)) in *.
+  assert (X3 : ext c2 cE) by apply ext_fresh.
+  assert (X13 : ext c1 cE) by (eapply ext_trans; [exact X2 | exact X3]).
+  assert (X03 : ext c0 cE) by (eapply ext_trans; [exact X1 | exact X13]).
+  assert (Eent : nth_error (wm_funcs M) k = Some fl) by (rewrite <- Ek', Ef_M; apply funcs_at; reflexivity).
+  assert (Hmo : mod_ok proved_lib M cE).
+  { exists (ix ++ [reset_carried; clear_func (ctop sts c3'); fl; fs; fd]). rewrite Ef_M, Eix, <- !app_assoc. reflexivity. }
+  rewrite Ed_M in Hdat. pose proof (Forall_inv Hdat) as Dd. cbn [d_offset d_bytes] in Dd.
+  assert (Hdo : data_ok db (c_data cE) (mem_bytes m) hp)
+    by (rewrite Edx in Dd; exact (data_ok_prefix _ _ _ _ _ Dd)).
+  assert (LcE : exists a, c_locals cE = I32 :: a).
+  { destruct X03 as [[a Ea] _]. rewrite Ea, Ec0. cbn. eexists; reflexivity. }
+  destruct LcE as [aL EaL].
+  (* the inputs *)
+  assert (Hbl : (b + List.length img <= N.to_nat hp)%nat) by lia.
+  destruct (enc_rels_fsY m (N.to_nat hp) tab_base db sts facts b img He Hag Hbl Hbb) as (hsc & Lh & Lf & Hh & Hr).
+  rewrite N2Nat.id in Hr.
+  pose proof A as [g0 [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Hdb : db <= hp) by lia.
+  assert (Hdb8 : tab_base < db) by (unfold db, heap_base, tab_hdr, tab_base; lia).
+  set (hs := map (fun pc => (Z.of_nat (fst pc), Z.of_nat (snd pc))) hsc).
+  set (G0 := map GirWasmTick.raw_rel facts).
+  set (jts := combine (List.seq 0 K) stys).
+  set (Post := fun (s' : state) (st' : list val) => st' = [V32 0%Z] /\
+    exists top (ptr cnt : nat -> Z) (rws : nat -> list gv),
+    nth_error (s_globals s') 1 = Some (V32 (Z.of_N top)) /\
+    (forall j tys, nth_error sts j = Some tys ->
+       nth_error stys j = Some tys /\
+       ldN (mem_bytes (s_mem s')) (tab_hdr j) = Z.to_N (ptr j) /\
+       ld (mem_bytes (s_mem s')) (tab_hdr j + 4) 4 = cnt j /\
+       exists fs, nth_error facts j = Some fs /\
+         load_final tab_base db (mem_bytes m) hp (mem_bytes (s_mem s')) top hp tys fs (ptr j) (cnt j) (rws j)) /\
+    (forall i j ti, (i < j)%nat -> (j < nt)%nat -> nth_error sts i = Some ti ->
+       Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j))).
+  set (s0 := mk_state (V32 (Z.of_nat b) :: map default_val aL) g m).
+  assert (T0 : map typeof (s_locals s0) = c_locals cE)
+    by (rewrite EaL; unfold s0; cbn [s_locals map typeof]; rewrite typeof_defaults; reflexivity).
+  destruct F as [|F].
+  { unfold invoke in Hi. cbn [step] in Hi. rewrite Eent in Hi. rewrite Ef in Hi. cbn in Hi. discriminate. }
+  assert (W : wp M (exec F M) (pro ++ cd ++ cm ++ ([ILocalSet kr; IConst I32 0; ILocalSet (kr + 1)] ++ te ++
+                 [IGlobalGet 0; IGlobalSet 1; IConst I32 0])) s0 [] Post).
+  { apply wp_app.
+    destruct X03 as [[sfx Esfx] _].
+    rewrite Ec0 in Esfx. cbn [c_locals] in Esfx.
+    assert (Ty0 : map typeof (s_locals s0) = c_locals (mk_cst [I32] [] []) ++ repeat I32 (2 * List.length sts) ++ sfx)
+      by (rewrite T0, Esfx; cbn; reflexivity).
+    destruct (fresh_types (s_locals s0) (mk_cst [I32] [] []) (repeat I32 (2 * List.length sts)) sfx Ty0) as [Ls0 Tsl].
+    rewrite repeat_length in Ls0, Tsl.
+    apply (in_globals_wp M (exec F M) sts 0 (mk_cst [I32] (c_data c1') (c_insts c1')) Gi pro c0 s0 [] _ (Z.of_nat b) hs Ein).
+    - reflexivity.
+    - lia.
+    - cbn. lia.
+    - exact Ls0.
+    - exact Tsl.
+    - unfold hs. rewrite length_map. exact Lh.
+    - intros j pc Ej. unfold hs in Ej. rewrite nth_error_map in Ej.
+      destruct (nth_error hsc j) as [pcn|] eqn:Ejn; [| discriminate]. injection Ej as <-.
+      destruct (Hh j pcn Ejn) as [E1a [E1b _]]. cbn [s0 s_mem fst snd].
+      replace (Z.to_N (Z.of_nat b) + N.of_nat (8 * (0 + j))) with (N.of_nat (b + 8 * j)) by lia.
+      replace (Z.to_N (Z.of_nat b) + N.of_nat (8 * (0 + j) + 4)) with (N.of_nat (b + 8 * j + 4)) by lia.
+      assert (Hjl : (j < List.length sts)%nat) by (rewrite <- Lh; apply nth_error_Some; congruence).
+      assert (Limg : (8 * List.length sts <= List.length img)%nat) by (destruct (encode_rels_bounds _ _ _ _ He); lia).
+      split; [unfold mem_size in *; lia |]. split; [exact E1a | exact E1b].
+    - intros ls1 T1 O1 S1.
+      set (s1 := with_locals s0 ls1).
+      assert (Ent : forall j e v, nth_error Gi j = Some e -> nth_error G0 j = Some v ->
+                exists tys rows pcn, nth_error sts j = Some tys /\ nth_error facts j = Some rows /\ nth_error hsc j = Some pcn /\
+                  e = (YV (YRaw tys), (1 + 2 * j)%nat) /\ v = GirWasmTick.raw_rel rows /\
+                  lslice ls1 (snd e) (nflat (fst e)) = [V32 (Z.of_nat (fst pcn)); V32 (Z.of_nat (snd pcn))]).
+      { intros j e v Ee Ev. assert (Hjl : (j < List.length sts)%nat) by (rewrite <- LG0; apply nth_error_Some; congruence).
+        destruct (nth_error sts j) as [tys|] eqn:Et; [| apply nth_error_None in Et; lia].
+        destruct (nth_error facts j) as [rows|] eqn:Er; [| apply nth_error_None in Er; lia].
+        destruct (nth_error hsc j) as [pcn|] eqn:Ejn; [| apply nth_error_None in Ejn; lia].
+        rewrite (NG0 j tys Et) in Ee. injection Ee as <-. unfold G0 in Ev. rewrite nth_error_map, Er in Ev. injection Ev as <-.
+        exists tys, rows, pcn. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+        split; [cbn; reflexivity |]. split; [reflexivity |].
+        cbn [fst snd]. unfold nflat. cbn [flat List.length].
+        assert (Ej' : nth_error hs j = Some (Z.of_nat (fst pcn), Z.of_nat (snd pcn))) by (unfold hs; rewrite nth_error_map, Ejn; reflexivity).
+        pose proof (S1 j _ Ej') as Es. cbn [c_locals List.length] in Es. exact Es. }
+      assert (Hi1 : minv proved_lib db M cE Gi [] G0 [] n0 hp s1).
+      { split; [exact Hmo |]. split; [cbn; rewrite T1; exact T0 |]. split; [exact A |]. split; [exact Hdo |].
+        split; [| split; [constructor |]; split; [exact B0 | constructor]].
+        apply Forall2_nth_intro; [unfold G0; rewrite length_map; lia |].
+        intros j e v Ee Ev. destruct (Ent j e v Ee Ev) as (tys & rows & pcn & Et & Er & Ejn & -> & -> & Es).
+        unfold gloc. cbn [fst snd] in Es. cbn [fst snd s1 with_locals s_locals s_mem]. rewrite Es.
+        exact (proj1 (Hr j tys rows pcn Et Er Ejn)). }
+      (* the host source of every input relation *)
+      assert (Hosts : forall jt, In jt jts -> exists its loc fs,
+        nth_error Gi (fst jt) = Some (YV (YRaw its), loc) /\ (S loc < List.length (c_locals c0))%nat /\
+        nth_error sts (fst jt) = Some its /\ nth_error facts (fst jt) = Some fs /\
+        load_host tab_base db (mem_bytes m) hp s1 loc its fs).
+      { intros [j tys] Hin. cbn [fst snd].
+        apply In_nth_error in Hin as [d Ed]. unfold jts in Ed.
+        assert (Hd' : (d < K)%nat).
+        { apply nth_error_Some_length' in Ed. rewrite length_combine, length_seq in Ed. lia. }
+        destruct (nth_error stys d) as [tys'|] eqn:Esd; [| apply nth_error_None in Esd; unfold K in Hd'; lia].
+        rewrite (nth_error_combine' _ _ d d tys' (nth_error_seq' 0 K d Hd') Esd) in Ed.
+        injection Ed as <- <-.
+        assert (Hjl : (d < List.length sts)%nat) by (fold nt; lia).
+        destruct (nth_error sts d) as [its|] eqn:Et; [| apply nth_error_None in Et; lia].
+        destruct (nth_error facts d) as [rows|] eqn:Er; [| apply nth_error_None in Er; lia].
+        destruct (nth_error hsc d) as [pcn|] eqn:Ejn; [| apply nth_error_None in Ejn; lia].
+        assert (Ev : nth_error G0 d = Some (GirWasmTick.raw_rel rows)) by (unfold G0; rewrite nth_error_map, Er; reflexivity).
+        destruct (Ent d _ _ (NG0 d its Et) Ev) as (tys2 & rows2 & pcn2 & Et2 & Er2 & Ejn2 & Ee2 & _ & Es2).
+        rewrite Et in Et2. injection Et2 as <-. rewrite Er in Er2. injection Er2 as <-.
+        rewrite Ejn in Ejn2. injection Ejn2 as <-.
+        exists its, (1 + 2 * d)%nat, rows.
+        split; [rewrite (NG0 d its Et); reflexivity |].
+        split; [rewrite Ec0; cbn [c_locals]; rewrite length_app, repeat_length; cbn [List.length]; lia |].
+        split; [reflexivity |]. split; [reflexivity |].
+        clear Ee2.
+        assert (Es3 : lslice ls1 (1 + 2 * d) 2 = [V32 (Z.of_nat (fst pcn)); V32 (Z.of_nat (snd pcn))])
+          by exact Es2.
+        destruct (Hr d its rows pcn Et Er Ejn) as [_ Fy].
+        destruct (Hh d pcn Ejn) as (_ & _ & Pr & Cr).
+        cbn [fsY GirWasmTick.raw_rel] in Fy. destruct Fy as (_ & _ & (Ec' & Clt) & Inb & Rows).
+        rewrite length_map in Ec', Inb. unfold inb in Inb.
+        exists (Z.of_nat (fst pcn)).
+        unfold lv. cbn [s1 s_locals with_locals].
+        split; [rewrite <- (Nat.add_0_r (1 + 2 * d)); apply (lslice_at ls1 _ 2 0); rewrite Es3; reflexivity |].
+        split.
+        { replace (S (1 + 2 * d)) with (1 + 2 * d + 1)%nat by lia. apply (lslice_at ls1 _ 2 1).
+          rewrite Es3. cbn. rewrite Ec'. reflexivity. }
+        split; [lia |].
+        split; [rewrite <- load_raw_tuple_size; exact Inb |].
+        split; [lia |].
+        exact Rows. }
+      apply wp_app. eapply wp_mono; [| apply (wp_with_run _ _ _ _ _ _ (W1 M F G0 s1 [] hp cE X13 Hi1))].
+      intros s2 st2 [[-> [hp1 [Gr1 [G' [Ed Hi2]]]]] Run1].
+      assert (E1' := E1). rewrite Hdefs in E1'.
+      destruct (load_defs_run tab_base db (mem_bytes m) hp sts facts db jts Gi c0 Gs cd c1 M F cE s1 [] s2 []
+        hp E1' X13 Hmo ltac:(cbn; rewrite T1; exact T0) A (N.le_refl _) (fun _ _ => eq_refl) Hosts Run1)
+        as (_ & hpf & D & ptr & cnt & kl & rws & EGs & LD & Grf & T2 & Slots & Order).
+      assert (Ehp : hpf = hp1) by exact (arena_top_eq _ _ _ _ (proj1 (proj2 (proj2 Grf))) (proj1 (proj2 (proj2 Gr1)))).
+      subst hpf.
+      (* the result record *)
+      apply wp_app. eapply wp_mono; [| apply (wp_with_run _ _ _ _ _ _ (W2 M F G' [] s2 [] hp1 cE X3 Hi2))].
+      intros s3 st3 [[T3 [hp3 [Gr3 [v [ws [Ev [-> Rv]]]]]]] Run2].
+      assert (E2m := E2). rewrite Hmain in E2m.
+      assert (Glob : forall d gg, nth_error (List.seq K K) d = Some gg -> exists te0,
+        nth_error Gs gg = Some (YA te0, kl d) /\
+        lslice (s_locals s2) (kl d) 2 = [V32 (ptr d); V32 (cnt d)] /\
+        rflat (mem_bytes (s_mem s2)) hp1 (YA te0) [V32 (ptr d); V32 (cnt d)] (GA (rws d))).
+      { intros d gg Eg'.
+        assert (Hd' : (d < K)%nat) by (apply nth_error_Some_length' in Eg'; rewrite length_seq in Eg'; exact Eg').
+        rewrite nth_error_seq' in Eg' by exact Hd'. injection Eg' as <-.
+        destruct (nth_error stys d) as [tys|] eqn:Esd; [| apply nth_error_None in Esd; unfold K in Hd'; lia].
+        assert (Ejt : nth_error jts d = Some (d, tys)).
+        { unfold jts. rewrite (nth_error_combine' _ _ d d tys (nth_error_seq' 0 K d Hd') Esd). reflexivity. }
+        destruct (Slots d (d, tys) Ejt) as (fs' & _ & _ & Dd' & _ & Ids & (_ & _ & Val & _)).
+        exists (tab_ty tys). split; [| split; [exact Ids | exact Val]].
+        rewrite EGs, nth_error_app2 by (rewrite LG0; fold nt; lia).
+        replace (K + d - List.length Gi)%nat with d by (rewrite LG0; fold nt; lia). exact Dd'. }
+      destruct (load_main_run db Gs (List.seq K K) c1 ts cm c2 M F cE s2 [] s3 (rev ws ++ []) hp1 kl ptr cnt rws
+        E2m X3 (mod_ok_alloc _ _ _ Hmo) T2 (proj1 (proj2 (proj2 Grf))) Glob Run2)
+        as (Est3 & _ & Grm & _ & Words).
+      pose proof Gr3 as [_ [Tg3 [A3 Mo3]]]. pose proof Gr1 as [_ [Tg1 [_ Mo1]]].
+      assert (Ehp3 : hp3 = hp1 + msize (YT ts)) by exact (arena_top_eq _ _ _ _ A3 (proj1 (proj2 (proj2 Grm)))).
+      assert (Lws : List.length ws = 1%nat).
+      { apply (f_equal (@List.length val)) in Est3. rewrite length_app, length_rev in Est3.
+        cbn in Est3. lia. }
+      destruct ws as [|w [|w' ws]]; cbn [List.length] in Lws; try lia.
+      cbn [rev app] in Est3. injection Est3 as ->.
+      cbn [rflat] in Rv. destruct v as [| | | | tabs | | | | | | ]; try contradiction.
+      destruct Rv as [Rp Hfl].
+      pose proof A3 as [g3 [Eg3 [Hle3 [H83 [H323 Hpg3]]]]].
+      assert (Eg3t : g3 = V32 z1 :: g'').
+      { assert (E : tl (s_globals s3) = tl g) by (rewrite Tg3, Tg1; reflexivity). rewrite Eg3 in E. exact E. }
+      assert (Lhp : hp <= hp1) by (destruct Mo1; lia).
+      (* the epilogue: the result record in [kr], each table's header *)
+      cbn [app].
+      assert (Nk0 : nth_error (c_locals cE) kr = Some I32)
+        by (unfold cE, kr; cbn [c_locals]; rewrite <- (Nat.add_0_r (List.length (c_locals c2))); rewrite nth_app_len; reflexivity).
+      assert (Nk1 : nth_error (c_locals cE) (kr + 1) = Some I32) by (unfold cE, kr; cbn [c_locals]; rewrite nth_app_len; reflexivity).
+      destruct (ltyp s3 (c_locals cE) kr I32 T3 Nk0) as [w0 [K0 Tw0]].
+      apply (wp_lset' M _ kr _ s3 [] _ (V32 (Z.of_N hp1)) w0 K0 Tw0).
+      set (s4 := setl s3 kr (V32 (Z.of_N hp1))).
+      assert (T4 : map typeof (s_locals s4) = c_locals cE) by (eapply typeof_setl'; [exact K0 | exact Tw0 | exact T3]).
+      apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z.
+      destruct (ltyp s4 (c_locals cE) (kr + 1) I32 T4 Nk1) as [w1 [K1 Tw1]].
+      apply (wp_lset' M _ (kr + 1) _ s4 [] _ (V32 0) w1 K1 Tw1).
+      set (s5 := setl s4 (kr + 1) (V32 0)).
+      assert (Kr5 : lv s5 kr (V32 (Z.of_N hp1))).
+      { unfold s5, lv. rewrite (setl_ne s4 (kr + 1) (V32 0) kr w1 K1) by lia. eapply lv_setl_same. exact K0. }
+      assert (Kf5 : lv s5 (kr + 1) (V32 0)) by (eapply lv_setl_same; exact K1).
+      assert (Mem5 : s_mem s5 = s_mem s3) by (unfold s5, s4; rewrite !setl_mem; reflexivity).
+      assert (Glob5 : s_globals s5 = s_globals s3) by (unfold s5, s4; rewrite !setl_globals; reflexivity).
+      assert (Hdbt : tab_hdr (0 + List.length ts) + 8 = db) by (rewrite Lts; reflexivity).
+      apply (tabs_out_wp M (exec F M) kr (kr + 1) ts (offsets 0 ts) 0 _ s5 [] Post (Z.of_N hp1) 0 z1 te Ete Kr5 Kf5
+        ltac:(lia) ltac:(lia)).
+      + rewrite Mem5. unfold mem_size in *. lia.
+      + lia.
+      + rewrite Glob5, Eg3, Eg3t. reflexivity.
+      + intros i t off Eti Eoi. rewrite Mem5. rewrite N2Z.id in Hfl.
+        destruct (flds_nth _ _ _ _ _ i t off Hfl Eti Eoi) as [vi [Evi Hvi]].
+        pose proof (load_types_nth ts sts Tts) as Tn.
+        destruct (nth_error sts i) as [tys|] eqn:Esi;
+          [| apply nth_error_None in Esi; apply nth_error_Some_length' in Eti; lia].
+        rewrite N2Z.id.
+        destruct (Tn i t tys Eti Esi) as [-> | ->]; cbn [slot_size].
+        * cbn [rmem] in Hvi. destruct vi; try contradiction; destruct Hvi as [Hin _];
+            (split; [unfold inb in Hin; unfold mem_size in *; lia | right; unfold db in Hdb; lia]).
+        * cbn [rmem] in Hvi. destruct vi; try contradiction. destruct Hvi as [Hin _].
+          split; [unfold inb in Hin; unfold mem_size in *; lia | right; unfold db in Hdb; lia].
+      + intros s6 Gl6 Pg6 _ Ag6 Te6.
+        apply wp_cons. cbn [step exec_basic]. rewrite Gl6, Glob5, Eg3, Eg3t. cbn [nth_error].
+        apply wp_cons. cbn [step exec_basic]. rewrite Gl6, Glob5, Eg3, Eg3t.
+        cbn [set_val typeof vt_eqb with_globals].
+        apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z. apply wp_nil.
+        split; [reflexivity |].
+        cbn [with_globals s_globals s_mem].
+        set (mf := mem_bytes (s_mem s6)). set (m3 := mem_bytes (s_mem s3)).
+        rewrite Mem5 in Te6, Ag6. fold m3 mf in Te6, Ag6.
+        exists hp3, ptr, cnt, rws. split; [reflexivity |].
+        split.
+        * intros j tys Ej.
+          assert (Hj : (j < K)%nat) by (rewrite LK; apply nth_error_Some_length' in Ej; exact Ej).
+          destruct (nth_error stys j) as [tys'|] eqn:Esj; [| apply nth_error_None in Esj; unfold K in Hj; lia].
+          assert (Ejt : nth_error jts j = Some (j, tys')).
+          { unfold jts. rewrite (nth_error_combine' _ _ j j tys' (nth_error_seq' 0 K j Hj) Esj). reflexivity. }
+          destruct (Slots j (j, tys') Ejt) as (fsj & Stj & Fj & Dj & _ & _ & Slot).
+          cbn [fst snd] in Stj, Fj, Dj, Slot. rewrite Ej in Stj. injection Stj as <-.
+          split; [reflexivity |].
+          assert (Gj : nth_error (List.seq K K) j = Some (K + j)%nat) by (rewrite nth_error_seq' by exact Hj; reflexivity).
+          assert (GsKj : nth_error Gs (K + j) = Some (YA (tab_ty tys), kl j)).
+          { rewrite EGs, nth_error_app2 by (rewrite LG0; fold nt; lia).
+            replace (K + j - List.length Gi)%nat with j by (rewrite LG0; fold nt; lia). exact Dj. }
+          destruct (Words j (K + j)%nat (tab_ty tys) Gj GsKj) as (off & Etj & Eoj & W0 & W4).
+          pose proof (tabs_eff_nth _ _ _ _ _ _ j _ off Te6 Etj Eoj) as Tj. cbn [Nat.add] in Tj.
+          destruct Tj as (H0 & H4 & _).
+          rewrite N2Z.id in H0, H4. unfold m3 in H0, H4.
+          split; [unfold ldN; rewrite H0, W0; reflexivity |].
+          split; [rewrite H4, W4; reflexivity |].
+          exists fsj. split; [exact Fj |].
+          assert (Slot3 : load_slot tab_base db (mem_bytes m) hp m3 hp3 hp tys fsj (ptr j) (cnt j) (rws j)).
+          { eapply load_slot_frame; [exact Slot | lia | | apply N.le_refl].
+            intros x Hx. exact (proj1 (proj2 (proj2 (proj2 Grm))) x Hx). }
+          apply (load_slot_final _ _ _ _ _ _ _ _ _ _ _ _ mf hp3 Slot3 (N.le_refl _)).
+          intros x Hx. apply Ag6. right.
+          destruct Slot3 as (Lo3 & _).
+          replace (0 + List.length ts)%nat with nt by (rewrite Lts; reflexivity).
+          assert (Hdbe : tab_hdr nt + 8 = db) by reflexivity. lia.
+        * intros i j ti Lt Lj Ei.
+          assert (Hi' : (i < K)%nat) by lia.
+          destruct (nth_error stys i) as [tsi|] eqn:Esi; [| apply nth_error_None in Esi; unfold K in Hi'; lia].
+          assert (Eit : nth_error jts i = Some (i, tsi)).
+          { unfold jts. rewrite (nth_error_combine' _ _ i i tsi (nth_error_seq' 0 K i Hi') Esi). reflexivity. }
+          destruct (Slots i (i, tsi) Eit) as (_ & Sti & _). cbn [fst snd] in Sti. rewrite Ei in Sti. injection Sti as <-.
+          exact (Order i j (i, ti) Lt ltac:(unfold jts; rewrite length_combine, length_seq; unfold K in *; lia) Eit). }
+  (* the call *)
+  unfold invoke in Hi. cbn [step] in Hi. rewrite Eent in Hi.
+  rewrite Ef in Hi. cbn [fn_params fn_results fn_body List.length Nat.leb firstn rev app args_ok typeof vt_eqb andb skipn] in Hi.
+  unfold call_locals in Hi. cbn [fn_params fn_locals app] in Hi.
+  replace (match c_locals c2 ++ [I32; I32] with [] => [] | _ :: l => l end) with aL in Hi
+    by (change (c_locals c2 ++ [I32; I32]) with (c_locals cE); rewrite EaL; reflexivity).
+  cbn [s_globals s_mem] in Hi.
+  rewrite exec_S in Hi.
+  fold s0 in Hi.
+  unfold wp in W.
+  destruct (seq (step M (exec F M)) _ s0 []) as [s1 st1 | [|j] s1 st1 | s1 st1 | |] eqn:Es;
+    cbn [call_out] in Hi; try discriminate; try contradiction.
+  destruct W as [-> Hpost].
+  cbn [List.length Nat.eqb] in Hi. injection Hi as <- <-. exact Hpost.
+Qed.
+
+Print Assumptions load_exec_proved.
