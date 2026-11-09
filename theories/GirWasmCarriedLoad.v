@@ -208,7 +208,17 @@ Qed.
 (** [load]: from the state facts' image at [b] (above the headers), a
     normal return builds the tables GIR's load program computes, and keeps
     them ([cinv], global 1 at the arena's top). *)
-Theorem load_sound_foot : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+Definition load_boundary (sts : list (list ty)) (tabs : list gv)
+    (m0 mf : N -> byte) (hp0 top : N) : Prop :=
+  exists m3 p ts,
+    (hp0 <= top)%N /\ same_below hp0 m0 m3 /\
+    agree_out tab_base (heap_base (length sts)) top m3 mf /\
+    length ts = length sts /\
+    Forall2 (fun t tys => t = YA (tab_ty tys) \/ t = YRef (tab_ty tys)) ts sts /\
+    flds (rY tab_base (heap_base (length sts)) m3 top) ts p 0 tabs /\
+    tabs_eff m3 mf p 0 ts (offsets 0 ts).
+
+Theorem load_sound_boundary : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
   forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
   forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
   forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
@@ -222,7 +232,8 @@ Theorem load_sound_foot : forall L (P : ge -> bool), (forall e db, P e = true ->
   exists tabs, run_prog pld (map raw_rel facts) = Some (GT tabs) /\ st = [V32 0] /\ length tabs = length sts /\
     cinv M sts (map rows_of tabs) (s_globals s) (s_mem s) /\
     exists top, nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
-      cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top.
+      cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top /\
+      load_boundary sts tabs (mem_bytes m) (mem_bytes (s_mem s)) hp top.
 Proof.
   intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
   assert (HPs : forall e db, P e = true -> sime L db e) by (intros e db H; exact (proj1 (HP e db H))).
@@ -272,7 +283,8 @@ Proof.
   set (Post := fun (s' : state) (st' : list val) => exists tabs, run_prog pld G0 = Some (GT tabs) /\ st' = [V32 0] /\
                  length tabs = length sts /\ cinv M sts (map rows_of tabs) (s_globals s') (s_mem s') /\
                  exists top, nth_error (s_globals s') 1 = Some (V32 (Z.of_N top)) /\
-                   cfoot sts (map rows_of tabs) (mem_bytes (s_mem s')) top).
+                   cfoot sts (map rows_of tabs) (mem_bytes (s_mem s')) top /\
+                   load_boundary sts tabs (mem_bytes m) (mem_bytes (s_mem s')) hp top).
   set (s0 := mk_state (V32 (Z.of_nat b) :: map default_val aL) g m).
   assert (T0 : map typeof (s_locals s0) = c_locals cE) by (rewrite EaL; unfold s0; cbn [s_locals map typeof]; rewrite typeof_defaults; reflexivity).
   destruct F as [|F].
@@ -423,7 +435,12 @@ Proof.
             apply Agf; lia. }
           split; [rewrite length_map; exact Ltabs |]. intros j tys l Ej El.
           eapply ctabF_ctab. exact (Hfoot j tys l Ej El). }
-        exists hp3. split; [reflexivity | exact Hfoot]. }
+        exists hp3. split; [reflexivity |]. split; [exact Hfoot |].
+        exists m3, (Z.to_N pz), ts.
+        split; [exact Lhp |]. split.
+        { exact (proj1 (mono_trans _ _ _ _ _ _ Mo1 Mo3)). }
+        split; [exact Agf |]. split; [exact Lts |]. split; [exact Tts |].
+        split; [exact Hfy |]. rewrite Mem5 in Te6. exact Te6. }
   (* the call *)
   unfold invoke in Hi. cbn [step] in Hi. rewrite Eent in Hi.
   rewrite Ef in Hi. cbn [fn_params fn_results fn_body length Nat.leb firstn rev app args_ok typeof vt_eqb andb skipn] in Hi.
@@ -438,6 +455,31 @@ Proof.
     cbn [call_out] in Hi; try discriminate; try contradiction.
   destruct W as [tabs [Er [-> [Lt Hcv]]]].
   cbn [length Nat.eqb] in Hi. injection Hi as <- <-. exists tabs. cbn [s_mem s_globals app]. auto.
+Qed.
+
+Theorem load_sound_foot : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+  forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
+  forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
+  forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
+  compile_carried L pst pld pdm ins sts outs = Some M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts facts b = Some img -> wc_agrees (getm m) b img -> (N.of_nat (b + length img) <= hp)%N ->
+  (heap_base (length sts) <= N.of_nat b)%N ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
+  exists tabs, run_prog pld (map raw_rel facts) = Some (GT tabs) /\ st = [V32 0] /\ length tabs = length sts /\
+    cinv M sts (map rows_of tabs) (s_globals s) (s_mem s) /\
+    exists top, nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+      cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top.
+Proof.
+  intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+    Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  destruct (load_sound_boundary L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+    Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi)
+    as (tabs & Er & Est & Lt & C & top & Etop & Foot & Trace).
+  exists tabs. split; [exact Er |]. split; [exact Est |]. split; [exact Lt |].
+  split; [exact C |]. exists top. auto.
 Qed.
 
 Theorem load_sound : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
@@ -465,6 +507,7 @@ Print Assumptions ctabF_ref.
 Print Assumptions ctab_arr.
 Print Assumptions ctab_ref.
 Print Assumptions load_sound_foot.
+Print Assumptions load_sound_boundary.
 Print Assumptions load_sound.
 Print Assumptions tab_type_ok_spec.
 Print Assumptions load_types_nth.

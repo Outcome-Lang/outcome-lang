@@ -2059,6 +2059,35 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 7 (`codex-wasm-carried`), executable load boundary:
+  - `GirWasmCarriedLoad.load_sound_boundary` strengthens the execution
+    proof behind `load_sound_foot`; the old statements remain available
+    unchanged as wrappers. A normal actual load call now exposes the
+    pre-installation memory, typed result tuple, exact `tabs_eff`,
+    `same_below` from the host memory, and the header installation frame.
+  - `GirWasmCarriedLoadTrace.v`: `load_boundary_arrays` extracts the
+    actual array descriptors when the semantic result is `map GA rows`;
+    `load_genh_boundary` obtains these descriptors from an actual genh
+    load call together with `genc_load`, `crep`, `cinv`, and global 1.
+    `load_install_certificate` combines `load_copies_string_origin` with
+    ownership restoration, returning `cinv_owned` and `loaded_strings`.
+  - Item (1) is PARTIAL, not closed: the actual boundary is now exposed,
+    but its `load_arrays` must still be strengthened to `load_copies`
+    (fresh start plus `RowOrigin.good`) and `load_buffers_separate`.
+    `lib_ok`/`lib_okF` specify semantic values and footprints, not fresh
+    allocation or identical source pointers. The list-PArr implementation
+    needs an explicit copy/freshness companion and enc_rows needs to
+    transport the host-row origin through its list cells. Do not claim
+    those obligations follow from a mere `pl_inst` equation.
+  - Item (2) entry/prologue integration, (3) active scan and ownership,
+    (4) step_sound (including restricted moved/unchanged case), and
+    (5) gst/tick composition remain OPEN at this checkpoint.
+  - Validation: all four new theorem assumption reports are closed;
+    targeted builds use container `timeout 1200` and the shared lock;
+    whole-tree build after merging wasm-backend before commit. Edits:
+    our existing GirWasmCarriedLoad.v, new GirWasmCarriedLoadTrace.v,
+    _CoqProject and this status. No compiler, frozen statements, runtime,
+    defaults, or other agent's proof source changed.
 - Carried state, round 6 (`codex-wasm-carried`), load string provenance:
   - `GirWasmCarriedLoadOrigin.v`: `copied_row_string_origin` and
     `load_copies_string_origin` are closed under the global context.
