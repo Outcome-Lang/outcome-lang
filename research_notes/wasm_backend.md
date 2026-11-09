@@ -2059,6 +2059,116 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried state, round 6 (`codex-wasm-carried`), load string provenance:
+  - `GirWasmCarriedLoadOrigin.v`: `copied_row_string_origin` and
+    `load_copies_string_origin` are closed under the global context.
+    From the round-5 `load_copies` trace, the ordinary arena frame and
+    header installation, each string field has an original source row
+    in the host snapshot, an unchanged payload pointer, the same length,
+    and `str_at` for the SAME string in both the host memory at hp0 and
+    the installed memory at hp (load's new global 1). Its payload also
+    excludes the header region. This strengthens the old payload-bound
+    result to actual source-byte/value provenance.
+  - Item (1)'s semantic certificate consumer is done; acquiring the
+    certificate from the actual genh load remains open. This file does
+    not assume a list-PArr instance has been proved, or specialize to
+    proved_lib. No compiler or frozen statement changes.
+  - Items (2)-(5) remain open at this checkpoint. Next: establish the
+    carried globals' header/gap footprints, then combine cdefs_fc with
+    sime_f_all for the prefix. Validation: targeted compile printed both
+    closed reports; whole-tree build through the shared lock before
+    commit. Only this new proof file, _CoqProject and this status edited.
+  - Prefix checkpoint: `GirWasmCarriedPrefix.v` adds six closed results:
+    `tab_fenv_at`, `carried_live_fenv`, `cinv_owned_grown`,
+    `cexps_app_inv`, `cexps_simF2`, `carried_prefix_sim`.
+    `carried_live_fenv` derives both header and gap footprints for actual
+    live `YRef` handles in locals at an arbitrary base, from cinv_owned.
+    `carried_prefix_sim` runs `cd ++ ce`, where cd compiles definitions
+    and ce compiles a list of tuple slots, under lib_ok/lib_okF for L and
+    okA for those expressions. Its postcondition gives run_defs/gevals,
+    the exact value words, minv and fenv for the computed globals, fsYs
+    for BOTH regions, grown, and cinv_owned for the original tables.
+    `cexps_app_inv` identifies such a prefix inside the complete tuple
+    compilation without requiring a simulation of the suffix.
+  - Item (2)'s parametric prefix/live-view execution rule is DONE.
+    Integration with the complete genh entry is OPEN: instantiate the
+    host-input fenv/minv after the prologue, prove generated prefix okA,
+    and handle the mutation-aware suffix. The generic library hypotheses
+    remain explicit; this does not prove lib_ok of an insertion library.
+    Items (3)-(5) remain open. All six Print Assumptions reports closed.
+    Target compile and whole-tree build use the shared lock; no compiler,
+    runtime, frozen definition, default, or other agent's proof changed.
+  - Semantic epilogue checkpoint: `GirWasmCarriedEpilogue.v` adds eight
+    closed results: `oinvF_decode_union`, `moved_bytes_union`,
+    `oinvF_move_decode`, `oinvF_patch_decode`, `oinvF_counts_decode`,
+    `move_tab_below_wp`, `keep_tabs_unchanged_wp`,
+    `carried_keep_unchanged_sound`. The first five preserve actual
+    decode_rels values through union-framed writes, concrete row moves,
+    concrete string patches, and counts_state. The patch rule explicitly
+    requires the pointer FIELD footprint, not just header/gap footprints.
+  - `carried_keep_unchanged_sound` executes keep_tabs plus the final
+    global-1 store and output-handle return. It permits nonempty state
+    lists and strings, assuming next tables are the same YRef handles,
+    each buffer pointer is strictly below global 1, and low-water >=
+    count. It preserves cinv_owned and decodes the outputs from oinvF.
+    `keep_tabs_unchanged_wp` proves the loop skips all moves/scans and
+    changes only kp; it does not assume loop execution as a premise.
+    Empty buffers with pointer = global 1 are explicitly outside this
+    subcase. The count prologue supplies the low-water equality when
+    table headers have not subsequently changed.
+  - Item (3) is PARTIAL: output semantic frames and the unchanged-table
+    epilogue are done; relocating/patching the represented next tables
+    through an active scan, and establishing the needed saved-output
+    field footprints after insertion, remain open. This is NOT
+    step_sound or a full keep_all branch proof. Items (4)-(5) are open.
+    All eight Print Assumptions reports closed. Whole-tree validation
+    after merging wasm-backend, through the shared lock, before commit.
+  - Active move checkpoint: `GirWasmCarriedMoveValue.v` adds four closed
+    results: `moved_ctabF`, `moved_ctab_values`, `move_tab_state_values`,
+    `move_tab_values_wp`. This now proves preservation of the next
+    table's actual row/string VALUES by move_tab, including its successful
+    copy branch and both no-copy branches. The preconditions are flat
+    schema, header and unused-gap footprints, a source buffer either
+    strictly below global 1 or at/above the input base, and the ordinary
+    cursor/u32 bounds. The result retains the table's header footprint
+    at the arena top. It does not yet shrink its bound to global 1,
+    establish ownership of all new capacities, or execute keep_str.
+  - Move proof technique: first use the union frame to retain the OLD
+    source rows in the post-copy memory; then use rY_inline_reloc_out
+    within that SAME memory, with exact destination/source byte equality.
+    This avoids the false requirement that moving into the gap preserve
+    all bytes below the old arena top. Capacity fit uses Z2N.inj_mul and
+    linear arithmetic; no nia, unbounded tactics, or new axioms.
+  - FINAL ROUND-6 HANDOFF (largest checked execution results are
+    carried_prefix_sim, carried_keep_unchanged_sound, and
+    move_tab_values_wp; no full step_sound):
+    (1) host-string semantics from load_copies DONE, executable genh-load
+    certificate acquisition OPEN; (2) dual-footprint prefix/live-view
+    rule DONE, entry-prologue and genh instantiation OPEN; (3) decoded
+    outputs through union-framed effects, unchanged-table keep execution,
+    and semantic move_tab DONE, active keep_str/keep_tab all-table
+    invariant and ownership restoration OPEN; (4) step_sound OPEN;
+    (5) gst/tick composition OPEN. No named insertion hypothesis is
+    discharged or silently replaced by lib_ok/lib_okF.
+  - Next concrete proof: instantiate keep_scan_wp's K with row values,
+    output values, capacity ownership, and a shrinking unused gap.
+    str_patch_string handles the changed field; untouched fields/rows
+    require union frames excluding BOTH that field and the remaining
+    gap. Derive these from ins_payloads_out/pinsrows_frameF and the
+    saved views' provenance. Then carry this across keep_tabs and use
+    keep_finish_wp/cinv_owned_keep_all. For the prefix, combine the
+    actual tab_globals locals equations with carried_live_fenv, and
+    cexps_app_inv with genh_step_parts. Do not apply ordinary sime to
+    the in-place insertion suffix; pins_call_wp still needs its own
+    continuation and both named insertion contracts.
+  - Round-6 validation: all 20 Print Assumptions reports across four
+    new proof files are "Closed under the global context". Each checkpoint
+    merged wasm-backend and built the whole Rocq tree through the shared
+    lock; targeted compiles used container timeout 1200. No runtime tests
+    or benchmarks (proof-only work). Source edits: the four new files,
+    shared _CoqProject, and this status section. No other agent's proof
+    file, GirWasm.v, WasmSub.v, frozen theorem statement, runtime, or
+    default changed. Coordinator additions were merged, not edited.
 - Carried state, round 5 (`codex-wasm-carried`), load-provenance checkpoint:
   - `GirWasmCarriedLoadOwn.v` adds eight closed lemmas/theorems:
     `fields_reloc_out`, `rY_inline_reloc_out`, `copied_array_fsY_out`,
