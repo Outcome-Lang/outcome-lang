@@ -3348,6 +3348,73 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   is discharged by the empty-input theorems. The epoch validation issue
   and item 4 remain as recorded above.
 
+### Primitives round 10: insertion copy/provenance checkpoint
+
+Item 1 remains **partial**: neither `pinsrows_frame mixed_lib` nor
+`pinsrows_frameF mixed_lib` has been discharged, and the module still runs
+the existing `ins_fn`. The current implementation is a backward merge
+within capacity and a forward merge into a doubled buffer on growth,
+not a per-row binary-search insertion. No runtime/library selection changed.
+
+New checked prerequisites (23 assumption prints, all closed):
+
+- `WasmInsRowsCopy.v`: `ins_copy_frame` and `ins_cwm_frame` preserve
+  `same_below_except hp W` when each destination byte below hp belongs to W;
+  the destination need not be fresh. `ins_copy_origin` and
+  `ins_cwm_origin` retain `RowOrigin.good` through shifts. The memory.copy
+  version allows overlap; the word-copy version requires disjoint ranges.
+- `ins_copy_descriptor` preserves both pointer and length at every
+  `str_offs` entry from the original source byte witness. It only requires
+  the descriptor bytes below hp, not row padding. `pins_post_write_subset`
+  shows the result write set below the original hp is a subset of the old
+  write set (in-capacity equality, or a fresh grown buffer).
+- `ins_source_payloads m hp j tys src` records original descriptor and
+  payload bounds and payload exclusion from the header/capacity union.
+  `pins_old_source_payloads` derives it from `pins_pre` and an old-row index;
+  `pins_input_source_payloads` derives it from the two inserted-row `rY`
+  footprints. `pins_copied_payloads_out` derives the actual
+  `ins_payloads_out` result from `pins_post` and per-result source witnesses.
+- `WasmInsRowsReloc.v`: `ins_row_relocF` relocates a flat record while
+  requiring agreement only on its string payloads and `outs` for the
+  destination row. This removes both obstacles in `rY_inline_reloc` for
+  in-place insertion: agreement on *all* old bytes and a fresh destination.
+  `pins_source_fields_keep` supplies that payload agreement from the union
+  frame and original source safety; `pins_row_relocF` is its insertion rule.
+- `WasmInsRowsOrigin.v`: `ins_origin` is a concrete source witness, either
+  an indexed old row or an indexed inserted row at its original YV address
+  or YL `cptr + payload`. `ins_input_rY`, `ins_origin_rY`, and
+  `ins_origin_safe` derive all source footprints/safety from the existing
+  inputs, without strengthening `pins_pre`.
+  `ins_result_copies` is `elems (RowOrigin.good (origin := ins_origin ...))`
+  at the result buffer for `gmerge row_cmp old ins`.
+  `pins_origin_foot_post` and `pins_origin_payloads_out` prove both exact
+  components of the existing `pinsrows_frameF` postcondition from
+  `pins_pre`, `pins_post`, and `ins_result_copies` (plus the result arena
+  for the former). These are conditional memory theorems, **not** proofs
+  of execution or of either named library contract.
+
+Next: prove the actual `ins_fn` call establishes `pins_post` and
+`ins_result_copies` together. Retain `ins_origin` in the row-address-array
+setup and both merge-loop invariants; the new copy lemmas propagate it,
+and the final footprint proof is then available. The bench `cmp_code`
+correctness, setup, merge-loop execution, and header/low-water updates
+are still unproved. No changes to `GirWasm.v`, `WasmSub.v`, the carried
+contracts, or another agent's proof files. Shared edits: `_CoqProject`
+and this design document.
+
+Checkpoint validation: merged `wasm-backend` (already current at 741dd96),
+then the whole Rocq tree passed through the shared lock. Explicit audit:
+all 23 prints say `Closed under the global context`
+(`scratch/round10-assumptions.log`). Runtime `dune build` and
+`OL_GEN=check dune test -j1` passed (cached test successes); `gen_server`
+was also executed explicitly, including its Wasm rollback/reload and
+failed-after-insertion paths (`scratch/round10-gen-server.log`). All six
+suite cases passed in both reload/chained modes. Friendzi 20 6 2 passed
+438/438 generated ticks, all checked, with `OL_GEN=check FZ_INCR=check`
+and the documented `FZ_NOPROVE=1` workaround; its mount was read-only.
+Agreement log: `scratch/round10-agree.log`. These were agreement checks,
+not benchmarks; their incidental timing output is not a measurement.
+
 Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
 now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
 runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
