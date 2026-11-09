@@ -167,6 +167,7 @@ theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
 theories/GirWasmCarriedScanValue.v
 theories/GirWasmCarriedStep.v
+theories/GirWasmCarriedLoadReady.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

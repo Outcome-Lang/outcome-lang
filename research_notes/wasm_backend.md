@@ -2060,6 +2060,19 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
 
 ### Tick and carried theorems: status
 - Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
+  - Load-to-step checkpoint: `GirWasmCarriedLoadReady.v` closes
+    `load_ready_certificate`, assembling `load_install_certificate` and
+    `load_copies_payloads` into the exact recurrent `carried_ready` plus
+    `loaded_strings`. No additional self-payload hypothesis remains.
+    `load_genh_ready` consumes actual `load_genh_boundary` descriptors and
+    proves the initialized invariant modulo exactly `load_copy_provenance`
+    and `load_buffer_separation`, plus lib_ok/lib_okF. Both obligations
+    include `load_pre` and the actual invoke/boundary `load_trace`; neither
+    is inferred from library value/footprint contracts. They remain OPEN:
+    the arbitrary library needs a list-PArr fresh copy companion.
+    Inside the Section Print Assumptions lists exactly those two names,
+    the two library contracts, and L. Both exported load theorems are
+    closed under the global context with these premises generalized.
   - `GirWasmCarriedStep.v` now states and proves `step_sound`,
     `step_tick_sound`, and `step_gst_sound` modulo seven precise Section
     hypotheses: `step_entry_setup`, `step_suffix_save`,

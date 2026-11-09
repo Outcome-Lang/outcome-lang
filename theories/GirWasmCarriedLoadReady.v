@@ -1,0 +1,120 @@
+(** * Executable load to the recurrent step invariant
+
+    The two remaining instance obligations are attached to the ACTUAL load
+    boundary. Ordinary lib_ok/lib_okF do not specify these allocation facts. *)
+From Stdlib Require Import ZArith NArith List Bool Lia Sorting.Sorted.
+From Stdlib Require Import Strings.Byte.
+From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPlace
+  WasmSub WasmCodec GirWasm GirWasmProof GirWasmSim GirWasmFoot GirWasmTick
+  GirWasmSimAll GirWasmLibFoot GirWasmFootAll GirWasmCarried GirWasmCarriedOwn
+  GirWasmCarriedLoadOwn GirWasmCarriedLoadTrace GirWasmCarriedStep.
+Import ListNotations.
+Local Open Scope N_scope.
+Set Default Timeout 20.
+
+Record load_input := {
+  li_fuel : nat; li_prog : prog; li_gc : gcodec;
+  li_ins : list (list ty); li_sts : list (list ty); li_outs : list (list ty);
+  li_module : wmodule; li_state : db; li_base : nat; li_image : list Ascii.ascii;
+  li_hp : N; li_z1 : Z; li_tail : list val; li_mem : mem; li_entry : nat
+}.
+Definition li_globals q := V32 (Z.of_N (li_hp q)) :: V32 (li_z1 q) :: li_tail q.
+Definition load_pre L q : Prop :=
+  genh (li_fuel q) (li_prog q) = Some (li_gc q) /\
+  StronglySorted flt (li_state q) /\
+  (forall f, In f (li_state q) -> In (fst f) (states_of (li_prog q))) /\
+  forallb okA (gp_defs (gk_load (li_gc q))) = true /\ okA (gp_main (gk_load (li_gc q))) = true /\
+  forallb okA (gp_defs (gk_dump (li_gc q))) = true /\ okA (gp_main (gk_dump (li_gc q))) = true /\
+  compile_carried L (gk_step (li_gc q)) (gk_load (li_gc q)) (gk_dump (li_gc q))
+    (li_ins q) (li_sts q) (li_outs q) = Some (li_module q) /\
+  find_export load_name (wm_exports (li_module q)) = Some (EFunc (li_entry q)) /\
+  arena (li_globals q) (li_mem q) (li_hp q) /\
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes (li_mem q)) (li_hp q)) (wm_data (li_module q)) /\
+  encode_rels (li_sts q) (split_rels (gk_states (li_gc q)) (li_state q)) (li_base q) = Some (li_image q) /\
+  wc_agrees (getm (li_mem q)) (li_base q) (li_image q) /\
+  N.of_nat (li_base q + List.length (li_image q)) <= li_hp q /\
+  heap_base (List.length (li_sts q)) <= N.of_nat (li_base q) /\
+  forallb (forallb flat_col) (li_sts q) = true.
+
+Definition load_trace q F s st rows top m3 p c : Prop :=
+  invoke F (li_module q) (li_entry q) [V32 (Z.of_nat (li_base q))]
+    (li_globals q) (li_mem q) = ONormal s st /\
+  genc_load (li_gc q) (li_state q) = Some (map GA rows) /\
+  crep (li_prog q) (map GA rows) (li_state q) /\ st = [V32 0] /\
+  cinv (li_module q) (li_sts q) rows (s_globals s) (s_mem s) /\
+  nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+  li_hp q <= top /\ same_below (li_hp q) (mem_bytes (li_mem q)) m3 /\
+  agree_out tab_base (heap_base (List.length (li_sts q))) top m3 (mem_bytes (s_mem s)) /\
+  load_arrays (li_sts q) rows m3 top p c /\ load_headers (li_sts q) (mem_bytes (s_mem s)) p c.
+
+(** This part of the load-to-step obligation is fully discharged by the
+    already proved load_copies_payloads, without a new instance assumption. *)
+Theorem load_ready_certificate : forall M sts rows g mf m0 m3 hp0 hp p c,
+  cinv M sts rows g mf -> nth_error g 1 = Some (V32 (Z.of_N hp)) ->
+  forallb (forallb flat_col) sts = true ->
+  heap_base (List.length sts) <= hp0 -> hp0 <= hp -> hp < 2 ^ 32 ->
+  same_below hp0 m0 m3 ->
+  agree_out tab_base (heap_base (List.length sts)) hp m3 (mem_bytes mf) ->
+  load_copies sts rows m0 m3 hp0 hp p c -> load_buffers_separate sts p c ->
+  load_headers sts (mem_bytes mf) p c ->
+  carried_ready M sts rows g mf /\ loaded_strings sts rows m0 (mem_bytes mf) hp0 hp.
+Proof.
+  intros M sts rows g mf m0 m3 hp0 hp p c C Top Flat Base Le U32 Same Ag Copies Separate Headers.
+  destruct (load_install_certificate M sts rows g mf m0 m3 hp0 hp p c
+    C Top Flat Base Le U32 Same Ag Copies Separate Headers) as [Owned Strings].
+  split; [split; [exact Owned |] | exact Strings].
+  exact (load_copies_payloads sts rows m0 m3 (mem_bytes mf) hp0 hp p c Base Ag Copies Headers).
+Qed.
+
+Section LoadAssembly.
+Variable L : prim_lib.
+Hypothesis load_library_values : lib_ok alloc L.
+Hypothesis load_library_footprints : lib_okF alloc L.
+
+(** From a list-PArr copy/freshness instance and enc_rows origin transport;
+    a pl_inst equation or lib_ok/lib_okF alone does not imply this. *)
+Hypothesis load_copy_provenance : forall q F s st rows top m3 p c,
+  load_pre L q -> load_trace q F s st rows top m3 p c ->
+  load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
+
+(** From the chronological fresh allocation intervals of the generated
+    load's list-PArr calls, with their actual returned capacities. *)
+Hypothesis load_buffer_separation : forall q F s st rows top m3 p c,
+  load_pre L q -> load_trace q F s st rows top m3 p c ->
+  load_buffers_separate (li_sts q) p c.
+
+Theorem load_genh_ready : forall q F s st, load_pre L q ->
+  invoke F (li_module q) (li_entry q) [V32 (Z.of_nat (li_base q))]
+    (li_globals q) (li_mem q) = ONormal s st ->
+  exists rows top, genc_load (li_gc q) (li_state q) = Some (map GA rows) /\
+    crep (li_prog q) (map GA rows) (li_state q) /\ st = [V32 0] /\
+    carried_ready (li_module q) (li_sts q) rows (s_globals s) (s_mem s) /\
+    nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+    loaded_strings (li_sts q) rows (mem_bytes (li_mem q)) (mem_bytes (s_mem s)) (li_hp q) top.
+Proof.
+  intros q F s st Pre Run.
+  pose proof Pre as (Gen & Sorted & State & Hd & Hm & Hdd & Hmd & Comp & Export & A & Data & Enc & Agree & Bound & Base & Flat).
+  destruct (load_genh_boundary L okA (fun e db He => sime_f_all L db e load_library_values load_library_footprints He)
+    (li_fuel q) (li_prog q) (li_gc q) (li_ins q) (li_sts q) (li_outs q) (li_module q)
+    (li_state q) (li_base q) (li_image q) F (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st
+    Gen Sorted State Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
+    as (rows & top & m3 & p & c & Load & Rep & Stack & C & Top & Le & Same & Ag & Arrays & Headers).
+  assert (Trace : load_trace q F s st rows top m3 p c) by (unfold load_trace; auto 12).
+  pose proof (load_copy_provenance q F s st rows top m3 p c Pre Trace) as Copies.
+  pose proof (load_buffer_separation q F s st rows top m3 p c Pre Trace) as Separate.
+  assert (Hb : heap_base (List.length (li_sts q)) <= li_hp q).
+  { rewrite Nat2N.inj_add in Bound. lia. }
+  assert (U32 : top < 2 ^ 32).
+  { destruct C as (hp & g1 & tail & Globals & Arena & Bounds & Rest).
+    rewrite Globals in Top. cbn in Top. injection Top as Et. apply N2Z.inj in Et. subst g1.
+    destruct Arena as (gt & Eg & Size & H8 & H32 & Pg). lia. }
+  destruct (load_ready_certificate (li_module q) (li_sts q) rows (s_globals s) (s_mem s)
+    (mem_bytes (li_mem q)) m3 (li_hp q) top p c C Top Flat Hb Le U32 Same Ag Copies Separate Headers)
+    as [Ready Strings].
+  exists rows, top. auto 8.
+Qed.
+
+Print Assumptions load_genh_ready.
+End LoadAssembly.
+Print Assumptions load_ready_certificate.
+Print Assumptions load_genh_ready.
