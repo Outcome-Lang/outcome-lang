@@ -165,6 +165,7 @@ theories/GirWasmCarriedPrefix.v
 theories/GirWasmCarriedEntry.v
 theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
+theories/GirWasmCarriedScanValue.v
 theories/GirFacts.v
 theories/GirGen.v
 theories/GirProof.v

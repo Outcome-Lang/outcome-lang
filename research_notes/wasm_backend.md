@@ -2097,9 +2097,52 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
     from cinv_owned_counts, never passed through that frame rule.
     Targeted and whole-tree builds passed through the shared lock before
     the entry checkpoint commit. No other agent's proof file changed.
-  - Item (3) active scan and ownership,
-    (4) step_sound (including restricted moved/unchanged case), and
-    (5) gst/tick composition remain OPEN at this checkpoint.
+  - Active scan checkpoint: `GirWasmCarriedScanValue.v` proves nine
+    closed results: `oinvF_saved_outputs`, `saved_outputs_decode`,
+    `saved_outputs_frame`, `keep_str_union_frame`,
+    `keep_fields_union_frame`, `keep_str_value`, `local32_setl_other`,
+    `keep_tab_outputs_sound`, and `keep_str_value_wp`.
+    `keep_tab_outputs_sound` executes the ACTIVE keep_tab branch with
+    arbitrary flat string offsets, lo < count, all rows from lo to count,
+    copies and insufficient-gap branches. It preserves saved_outputs
+    and the exact decode_rels result, from a footprint excluding the
+    scanned buffer [a,b) and the full gap [g1,input), with descriptor
+    disjointness. It does not assume the loop's execution or its invariant
+    transition: the proof instantiates keep_tab_wp's K itself.
+    `keep_str_value_wp` proves the pointed string's actual value survives
+    the executable keep_str, under separation of its descriptor and gap.
+  - The key scan invariant is `saved_outputs`, which retains out_atF,
+    list length and memory bound but deliberately drops oinvF's
+    same_below hp0 assertion: patching old pointer fields invalidates
+    that byte equality. `oinvF_saved_outputs` supplies the initial
+    invariant. The full-buffer output footprint is an explicit premise;
+    deriving it from the actual saved views is still necessary.
+  - FINAL ROUND-7 HANDOFF: (1) actual load boundary/descriptors and the
+    ownership+string certificate consumer DONE; executable genh load's
+    fresh copy origins and separation OPEN. (2) table/count prologue and
+    prologue+ordinary-prefix execution DONE; input loader, generated okA,
+    and complete actual-module instantiation OPEN. (3) full active scan's
+    saved decoded outputs and individual keep_str value preservation
+    DONE; next-table row values, shrinking retained bound, and cown for
+    all tables after keep_tabs OPEN. (4) step_sound OPEN, including the
+    requested restricted unchanged-or-moved case: no theorem with that
+    name or a disguised step-correctness hypothesis was added. (5)
+    GirServer-style gst/tick composition OPEN. No insertion contract was
+    discharged or replaced by ordinary lib_ok/lib_okF.
+  - Next: lift keep_str_value through flat row fields and elems, using
+    ins_payloads_out to exclude every patched field from other payloads;
+    transport header and remaining-gap footprints and capacity ownership.
+    Combine this with move_tab_values_wp and the active scan output
+    theorem. The low-water prefix below lo needs its original payload
+    provenance/bounds; pointer < g1 alone does not bound a whole string.
+    For entry integration use cstep_body_prefix, cexps_app_inv,
+    carried_prologue_prefix_wp, then invoke_prefix_normal. For the load
+    use the exact m3/p/c from load_genh_boundary, not guessed descriptors.
+  - Validation of the scan checkpoint: targeted timeout 1200 build and
+    whole-tree build through the shared lock after merging wasm-backend;
+    all nine Print Assumptions reports are closed. Source edits only the
+    new scan file, _CoqProject and this status; no runtime tests or
+    benchmarks for these proof-only changes.
   - Validation: all four new theorem assumption reports are closed;
     targeted builds use container `timeout 1200` and the shared lock;
     whole-tree build after merging wasm-backend before commit. Edits:
