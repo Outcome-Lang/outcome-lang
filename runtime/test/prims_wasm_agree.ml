@@ -65,6 +65,64 @@ let check_arr_list () =
   done;
   print_endline "prims_wasm_agree: 201 proved list PArr checks preserve order, duplicates and input"
 
+let check_insrows () =
+  let get = function Ok x -> x | Error e -> failwith e in
+  let row = YT [ YI; YS ] in
+  let choose tl = match mixed_lib.pl_inst (PInsRows [ TInt; TStr ]) [ YRef row; tl ] with
+    | Some (YRef _, f) -> f | _ -> failwith "missing mixed insertion" in
+  let fl = choose (YL row) and fv = choose (YV row) in
+  if fl <> f_insrows (YL row) [ YI; YS ] || fv <> f_insrows (YV row) [ YI; YS ] then
+    failwith "mixed insertion did not select proved scratch implementation";
+  let m = { (module_of []) with wm_funcs = [ alloc; f_strcmp; fl; fv ];
+    wm_exports = [ "memory", EMem; "hp", EGlobal 0; "list", EFunc 2; "vec", EFunc 3 ] } in
+  let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "insertion encoder refuses" in
+  let md = get (Wasmrt.compile bytes) in
+  Random.init 8312;
+  let checks = ref 0 in
+  for trial = 0 to 120 do
+    let n = if trial < 3 then trial else Random.int 90 in
+    let all = List.init n (fun i -> i, String.make (i mod 13) (Char.chr (65 + i mod 26))) in
+    let old, added = List.partition (fun _ -> Random.bool ()) all in
+    let payload i = 32768 + 32 * i in
+    let row_bytes (i, s) = le64 i ^ le32 (payload i) ^ le32 (String.length s) in
+    let input_cells = String.concat "" (List.mapi (fun k v ->
+      le32 (if k + 1 = List.length added then 0 else 1024 + 24 * (k + 1)) ^ le32 0 ^ row_bytes v) added) in
+    let input_vec = String.concat "" (List.map row_bytes added) in
+    List.iter (fun vector ->
+      List.iter (fun overflow ->
+        let inst = get (Wasmrt.instantiate md) in
+        let cap = if overflow then List.length old else n + 3 in
+        let header = le32 16384 ^ le32 (List.length old) ^ le32 cap ^ le32 (List.length old) in
+        let oldbuf = String.concat "" (List.map row_bytes old) ^
+          String.make (16 * (cap - List.length old)) '\x5a' in
+        assert (Wasmrt.write inst 8 header && Wasmrt.write inst 16384 oldbuf);
+        assert (Wasmrt.write inst 1024 input_cells && Wasmrt.write inst 8192 input_vec);
+        List.iter (fun (i, s) -> assert (Wasmrt.write inst (payload i) s)) all;
+        let before = Option.get (Wasmrt.read inst 0 hp0) in
+        let run = get (Wasmrt.func inst (if vector then "vec" else "list") (if vector then "iii:i" else "ii:i")) in
+        let result = Wasmrt.call run (if vector then [| 8; 8192; List.length added |]
+          else [| 8; if added = [] then 0 else 1024 |]) in
+        incr checks;
+        if result <> Some 8 then failwith "insertion trapped or changed handle";
+        let grew = overflow && added <> [] in
+        let h = Option.get (Wasmrt.read inst 8 16) in
+        let ptr = rd32 h 0 in
+        if (if grew then ptr < hp0 else ptr <> 16384) || rd32 h 4 <> n ||
+           rd32 h 8 <> (if grew then 2 * n else cap) ||
+           rd32 h 12 <> (if grew then List.length old else 0) then
+          failwith "insertion header mismatch";
+        let merged = String.concat "" (List.map row_bytes all) in
+        if Wasmrt.read inst ptr (16 * n) <> Some merged then failwith "insertion rows or string origins differ";
+        if grew && Wasmrt.read inst 16384 (String.length oldbuf) <> Some oldbuf then
+          failwith "growth modified old buffer";
+        let after = Option.get (Wasmrt.read inst 0 hp0) in
+        for i = 0 to hp0 - 1 do
+          if not ((8 <= i && i < 24) || (not grew && 16384 <= i && i < 16384 + 16 * cap)) &&
+             before.[i] <> after.[i] then failwith "insertion escaped owned write regions"
+        done) [ false; true ]) [ false; true ]
+  done;
+  Printf.printf "prims_wasm_agree: %d proved insertion list/vector, header, origin, frame and doubled growth checks passed\n" !checks
+
 let check_text_primitives () =
   let ops = [ PUn OParseInt, [ YS ]; PBin OPrefix, [ YS; YS ]; PUn OCharLen, [ YS ] ] in
   let fs = List.map (fun (p, ats) ->
@@ -134,6 +192,7 @@ let () =
   if not Wasmrt.available then print_endline "prims_wasm_agree: wasmtime not available, skipped"
   else begin
     check_arr_list ();
+    check_insrows ();
     check_text_primitives ();
     let m = module_of [ f_groupv [ YI ] YI; f_sortpairs [ YI ] YI ] in
     let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "encoder refuses" in

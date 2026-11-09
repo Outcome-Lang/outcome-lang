@@ -9718,6 +9718,26 @@ val f_arr_list : gty -> func
 
 val arr_list_ready : gty -> bool
 
+val ins_list_setup : Big_int_Z.big_int -> instr list
+
+val ins_vec_setup : instr list
+
+val ins_load : instr list
+
+val ins_back : Big_int_Z.big_int -> instr list
+
+val ins_grow_stores : instr list
+
+val ins_grow : Big_int_Z.big_int -> instr list
+
+val ins_choose : Big_int_Z.big_int -> instr list
+
+val ins_merge : gty list -> instr list
+
+val ins_types : vt list
+
+val f_insrows : gty -> gty list -> func
+
 val f_rowcmp_g : gty list -> func
 
 val f_roweq_g : gty list -> func

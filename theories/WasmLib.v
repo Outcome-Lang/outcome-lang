@@ -19,7 +19,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench.
-From OC Require Import WasmArrList.
+From OC Require Import WasmArrList WasmInsRowsCode.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -718,8 +718,14 @@ Print Assumptions proved_lib_ok.
     [mixed_lib] answers each instance [proved_lib] has with the proved
     function, and the others with [GirWasmBench]'s unproved ones (which
     call only [alloc], so the extra library function [f_strcmp] does not
-    disturb them). Opt-in in the runtime (OL_WASM_LIB=proved). It is not
-    [lib_ok]: the bench entries are not proved. *)
+    disturb them). Carried insertion has its separate owned-buffer
+    contract in [WasmInsRowsRun]; it must not claim ordinary [inst_ok].
+    It is not [lib_ok]: the remaining bench entries are not proved. *)
 Definition mixed_lib : prim_lib :=
   mk_prim_lib proved_funcs (fun p ats =>
-    match proved_inst p ats with Some r => Some r | None => GirWasmBench.bench_inst p ats end).
+    match p, ats with
+    | PInsRows _, [YRef (YT ts); (YL _ | YV _) as tl] =>
+        Some (YRef (YT ts), f_insrows tl ts)
+    | _, _ =>
+        match proved_inst p ats with Some r => Some r | None => GirWasmBench.bench_inst p ats end
+    end).

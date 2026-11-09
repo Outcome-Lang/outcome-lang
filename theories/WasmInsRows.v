@@ -306,33 +306,33 @@ Proof.
     cbn beta iota in H; try discriminate; congruence.
 Qed.
 
-Lemma mixed_ins_fn_selected : forall tys tl f,
+Lemma bench_lib_ins_fn_selected : forall tys tl f,
   (tl = YL (tab_ty tys) \/ tl = YV (tab_ty tys)) ->
-  pl_inst mixed_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
+  pl_inst bench_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
   f = ins_fn tl (tab_ty tys).
 Proof.
-  intros tys tl f Tl H. cbn [mixed_lib pl_inst proved_inst] in H.
+  intros tys tl f Tl H. cbn [bench_lib pl_inst] in H.
   exact (bench_ins_fn_selected tys tl f Tl H).
 Qed.
 
-(** The empty-input specialization of [pinsrows_frame] for the library
-    the runtime actually selects. This does not discharge nonempty input. *)
-Theorem mixed_pinsrows_empty : forall tys tl f M k F s st hp j ws old s' st',
-  pl_inst mixed_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
-  lib_prefix alloc mixed_lib M -> nth_error (wm_funcs M) k = Some f ->
+(** Historical bench-library empty-input specialization. The runtime's
+    mixed library now uses the full contract in [WasmInsRowsRun]. *)
+Theorem bench_pinsrows_empty : forall tys tl f M k F s st hp j ws old s' st',
+  pl_inst bench_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
+  lib_prefix alloc bench_lib M -> nth_error (wm_funcs M) k = Some f ->
   arena (s_globals s) (s_mem s) hp ->
   pins_pre (mem_bytes (s_mem s)) hp j tys tl ws old [] ->
   step M (exec F M) (ICall k) s (rev (V32 (Z.of_N (tab_hdr j)) :: ws) ++ st) = ONormal s' st' ->
   st' = V32 (Z.of_N (tab_hdr j)) :: st /\ pins_post s hp j tys old [] s'.
 Proof.
   intros tys tl f M k F s st hp j ws old s' st' Inst Prefix Hk Har Hpre Hrun.
-  pose proof (mixed_ins_fn_selected tys tl f (proj1 (proj2 (proj2 Hpre))) Inst) as Ef.
+  pose proof (bench_lib_ins_fn_selected tys tl f (proj1 (proj2 (proj2 Hpre))) Inst) as Ef.
   subst f. eapply pinsrows_empty; eassumption.
 Qed.
 
 Print Assumptions bench_ins_fn_selected.
-Print Assumptions mixed_ins_fn_selected.
-Print Assumptions mixed_pinsrows_empty.
+Print Assumptions bench_lib_ins_fn_selected.
+Print Assumptions bench_pinsrows_empty.
 
 Lemma pinsrows_empty_state : forall tys tl M k F s st hp j ws old s' st',
   nth_error (wm_funcs M) k = Some (ins_fn tl (tab_ty tys)) ->
@@ -356,9 +356,9 @@ Qed.
 
 (** The new carried footprint companion also follows from actual
     execution on empty input, rather than from [pins_post] alone. *)
-Theorem mixed_pinsrows_emptyF : forall tys tl f M k F s st hp j ws old s' st',
-  pl_inst mixed_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
-  lib_prefix alloc mixed_lib M -> nth_error (wm_funcs M) k = Some f ->
+Theorem bench_pinsrows_emptyF : forall tys tl f M k F s st hp j ws old s' st',
+  pl_inst bench_lib (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
+  lib_prefix alloc bench_lib M -> nth_error (wm_funcs M) k = Some f ->
   arena (s_globals s) (s_mem s) hp ->
   pins_pre (mem_bytes (s_mem s)) hp j tys tl ws old [] ->
   step M (exec F M) (ICall k) s (rev (V32 (Z.of_N (tab_hdr j)) :: ws) ++ st) = ONormal s' st' ->
@@ -367,7 +367,7 @@ Theorem mixed_pinsrows_emptyF : forall tys tl f M k F s st hp j ws old s' st',
     ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length (gmerge row_cmp old [])).
 Proof.
   intros tys tl f M k F s st hp j ws old s' st' Inst Prefix Hk Har Hpre Hrun hp' Har'.
-  pose proof (mixed_ins_fn_selected tys tl f (proj1 (proj2 (proj2 Hpre))) Inst) as Ef.
+  pose proof (bench_lib_ins_fn_selected tys tl f (proj1 (proj2 (proj2 Hpre))) Inst) as Ef.
   subst f.
   pose proof (pinsrows_empty_state _ _ _ _ _ _ _ _ _ _ _ _ _ Hk Hpre Hrun) as Es.
   subst s'. pose proof (arena_hp_uniq _ _ _ _ Har' Har) as Eh. subst hp'.
@@ -379,4 +379,4 @@ Proof.
 Qed.
 
 Print Assumptions pinsrows_empty_state.
-Print Assumptions mixed_pinsrows_emptyF.
+Print Assumptions bench_pinsrows_emptyF.

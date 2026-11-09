@@ -48,8 +48,8 @@ and can be deleted or reused.
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
-  `GirWasmBench.v` still serves: PGet, PToList, PArr on YL,
-  PCmp, PTabEq, YL-argument merge/minus, PInsRows, PAppend, PGroupFold, and
+  `GirWasmBench.v` still serves: PGet, PToList, PArr on unsupported YL layouts,
+  PCmp, PTabEq, YL-argument merge/minus, PAppend, PGroupFold, and
   the remaining corpus primitives (ORev, OByte, OSlice, OFind, ORepeat,
   OSplit). `WasmGroup.GroupCore` value level proved; the Wasm hash grouping
   `WasmGroupV.f_groupv` is written, extracted and tested (OL_WASM_GROUP=1,
@@ -59,13 +59,18 @@ and can be deleted or reused.
   so report's collects run the proved sort. OParseInt, OPrefix and OCharLen
   are proved and bridged (primitives round 9), including both GIR integer
   endpoints and arbitrary-byte character counting.
+  Round 11 adds proved list PArr for inline nonzero word layouts and
+  closes both insertion contracts for the default mixed library:
+  `WasmInsRowsRun.mixed_pinsrows_frame` / `mixed_pinsrows_frameF`.
+  Insertion merges through fresh scratch and copies back into the owned
+  capacity, or publishes a fresh doubled buffer on growth. See the
+  primitives round-11 status for limits.
 - Runtime: `runtime/wasmrt/` (wasmtime 37.0.3 bindings, time and memory
   limits, module cache), proved codec `WasmCodec.v` with fast realizations
   (agreement-tested), carried kind `OL_GEN_KIND=w` in the server through the
   KH machinery with rollback by reload, host boundary 0.37 us/step,
-  corpus runner `bench/corpus.sh` (17/18 web programs compile and agree;
-  round-9 rerun: epochs reaches Wasm validation but has an i32/i64 type
-  mismatch with both mixed and bench-only libraries), Friendzi
+  corpus runner `bench/corpus.sh` (18/18 web programs compile and agree
+  after the round-11 bottom-condition compiler fix), Friendzi
   438/438 ticks with no traps. LANGUAGE.md documents the kind (opt-in,
   "unproved until further notice": update when carried state is proved).
 - Fusion pass (`GirFuse.v`, `GirFuseGroup.v`, behind `OL_WASM_FUSE=1`):
@@ -3746,9 +3751,127 @@ Primitives piece, 2026-11-08 (branch codex-wasm-prims, ninth holder):
   is discharged by the empty-input theorems. The epoch validation issue
   and item 4 remain as recorded above.
 
-### Primitives round 11: in progress
+### Primitives round 11: insertion contract closed
 
-Insertion header checkpoint: `WasmInsRowsHeader.v` proves the final count
+The last named insertion hypotheses are now discharged for the library
+the opt-in module actually selects:
+`WasmInsRowsRun.mixed_pinsrows_frame : pinsrows_frame mixed_lib` and
+`mixed_pinsrows_frameF : pinsrows_frameF mixed_lib`. Both print **Closed
+under the global context**. This does not claim the entire carried-state
+theorem: its remaining composition work belongs to the carried piece.
+
+`WasmInsRowsCode.f_insrows` replaces the bench `ins_fn` in `mixed_lib`.
+For list input it counts/copies the cells without sorting or deduplication;
+for vector input it uses the existing rows. It allocates a fresh merge
+scratch array and executes the proved forward `gmerge` loop and tails.
+Within capacity it copies the merged rows into the original buffer,
+writes the exact merged count and low-water **zero**, and leaves pointer
+and capacity unchanged. On growth it reserves the adjacent second half
+of the scratch buffer, publishes that fresh pointer with capacity exactly
+twice the merged count, and preserves the old low-water word and every
+byte of the old reserved buffer. Allocation failure and static layouts
+of size >=2^31 trap. Low-water zero in the in-capacity branch is
+conservative and can cause more epilogue scans than the bench backward
+merge. The normal-result theorem covers both YL and YV under `pins_pre`.
+
+Execution/provenance proof map (all assumption reports closed):
+
+- `WasmInsRowsSetup.ins_list_setup_run`: the exact list count/allocation/
+  copy prefix preserves an arbitrary original source predicate and leaves
+  the header address in local 11.
+- `WasmInsRowsMerge.ins_merge_scratch`: executes allocation, forward merge
+  and tails on two arrays of `RowOrigin.good`; produces `gmerge` with the
+  original source witnesses, arena growth, and original-arena byte frame.
+- `WasmInsRowsFinish.ins_load_run`, `ins_back_run`: exact header loads,
+  memory.copy, count/low stores and return. `ins_guard_run` remains as an
+  unused proof of the earlier trap-only capacity guard.
+- `WasmInsRowsScratch.pins_scratch_post`: an owned copy-back of merged rows
+  with original witnesses establishes `pins_post` and `ins_result_copies`.
+- `WasmInsRowsGrow.pins_grow_words`, `pins_grow_out`, `pins_grow_post`:
+  exact pointer/count/doubled-capacity updates, preserved low-water and
+  old buffer, `pins_post`, and original source-copy witnesses.
+- `WasmInsRowsGrowRun.ins_choose_run`, `ins_grow_run`,
+  `ins_grow_stores_run`: capacity branch, adjacent allocation and header
+  publication execution. `ins_merge_scratch` additionally states the
+  exact final top (`hp + Z.to_N ((ca+cb)*sz)`) needed for adjacency.
+- `WasmInsRowsRun.ins_after_setup`: connects setup output to merge,
+  copy-back or growth and the postcondition. `f_insrows_frame` handles both argument
+  layouts and any fuel (using fuel monotonicity), returns the original
+  handle, `pins_post`, and source-copy witnesses. `mixed_f_insrows_selected`
+  ties the proof to actual library dispatch; `mixed_f_insrows_list` and
+  `mixed_f_insrows_vec` positively establish that both entries are selected.
+  The footprint theorem then
+  uses the round-10 `pins_origin_foot_post` and `pins_origin_payloads_out`.
+
+The old empty-input bench proofs remain, but their library specializations
+are renamed `bench_lib_ins_fn_selected`, `bench_pinsrows_empty`, and
+`bench_pinsrows_emptyF`. They describe `bench_lib`; they cannot describe
+the new mixed implementation, which may allocate even for empty input.
+No other file used their old mixed names. `WasmSub.v` and the protected
+simulation/theorem statements are unchanged.
+
+Other-piece source edits across this round are confined to
+`GirWasmCarriedLoadPath.v` (the PArr negative/positive boundary described
+below), the one-line compiler `GirWasm.v` fix, and its proof/test companions
+`GirWasmSim.v`, `GirWasmFootSim.v`, `GirWasmFrag.v`, `GirWasmTerm.v`, and
+`GirWasmTests.v`. Other carried files arrived only through coordinator
+merges. Shared project metadata, these notes, extracted OCaml and the
+primitive differential test were updated. No runtime opt-in default changed.
+
+Next insertion work, if desired, is an optimization: prove a direct
+backward merge to avoid scratch allocation and retain a more
+precise low-water mark. It is no longer needed to discharge either named
+insertion contract. Optional round-11 item 4 is not started. List PArr's
+remaining layout restrictions are recorded below.
+
+Validation caught a real limitation in the initial trap-only growth
+implementation: load gives capacity equal to count, so `gen_server` lost
+its fault-after-insertion coverage and `todo-post-1000` bailed in both
+suite modes. Those assertions were retained. The proved growth path
+above was added to resolve this rather than changing the tests. Direct
+Wasmtime checks cover 484 YL/YV cases, including empty rows, spare
+capacity and doubled growth, string descriptor provenance, exact four
+header words, the union write frame, and old-buffer preservation on growth.
+All 484 direct cases passed. The full `OL_GEN=check dune test -j1` run,
+explicit `gen_server`, and all six suite cases in both reload/chained
+modes passed with the rebuilt extraction. `gen_server` exercised **53**
+failures after insertion and 12 reloads in that regression; its assertion
+is unchanged. Carried title/reclamation, generated-string, and deletion
+regressions also passed. Friendzi 20 6 2 passed with **438/438** generated/
+checked ticks under `OL_GEN=check OL_GEN_KIND=w FZ_INCR=check FZ_NOPROVE=1`
+and a read-only `/fz` mount. The final replay of all 18 corpus recordings
+passed with fusion off and on: **674/674** generated/checked events per
+configuration, zero failed events or traps, and every digest identical
+to the saved default-interpreter run. Logs are
+`scratch/round11-growth-agree.log` and `scratch/round11-growth-corpus.log`;
+`scratch/round11_corpus_summary.py` checks all 36 replay digests/counts.
+All Docker builds/tests used the shared lock. The final replay was an
+agreement check only; its incidental timings are not benchmark results.
+
+The first bridge reused `prim_rt`, which refuses the YV insertion form;
+the direct tests caught that absence. Dispatch now directly selects the
+proved function for both supported shapes. This is why the positive
+selection lemmas above accompany the conditional contract theorems.
+The final proof audit has **47 closed prints**, including both named
+contracts, all new execution lemmas, PArr and its footprint instance,
+the compiler cases, the library instances, and the unchanged tick/value
+umbrellas (`scratch/round11-final-assumptions.log`). Whole-tree build is
+green after merge `fcf5521` through carried commit `2e71c2c`; it was rebuilt
+again after the final growth source and extraction changes. The earlier
+item commits are header checkpoint `710f6d8`, guarded PArr `cb8c037`, and
+minimal bottom-condition compiler fix `093c0df`. Item 1 is now closed;
+item 2 is bridged for the stated inline word layouts, with broader
+layouts still open; item 3 is complete; optional item 4 remains unstarted.
+
+Proof pitfalls from this completion: symbolic execution needs explicit
+`(4%N)` when reducing `N.of_nat 4` in a Z-scoped file; an unscoped 4 silently
+left load bounds unreduced. `rewrite` also required unfolding `SL` or a
+local alias and normalizing `tab_ty` before matching execution equations.
+For arithmetic, clear unrelated invariants before `nia` (even the small
+copy-back frame goals timed out with the full context). Use the lock and
+container-side timeout for all single-file checks.
+
+Earlier header checkpoint (`710f6d8`): `WasmInsRowsHeader.v` proves the final count
 and low-water stores (`pins_header_run`), exact pointer/count/capacity/low
 loads (`pins_header_words`), the union frame (`pins_header_frame`), and
 preservation of every byte of the reserved row buffer (`pins_header_buffer`).
@@ -3809,13 +3932,14 @@ regression. Extraction is rebuilt. The 26-print audit in
 `sim_all_ok`, `compile_value_sound_all`, and `compile_tick_tick_okA`.
 The latest carried work through `39ffd02` was merged in `c4dcae9`.
 
-Compiler agreement validation: `scratch/round11-final-agree.log` records
+Compiler-commit agreement validation: `scratch/round11-final-agree.log` records
 the runtime build, full `OL_GEN=check dune test -j1`, explicit gen_server,
 six suite cases in both reload and chained modes, and Friendzi 20 6 2
 with `OL_GEN=check FZ_INCR=check FZ_NOPROVE=1`: 438/438 generated and checked,
 all equal. The complete web corpus is now **18/18**, detailed in the
-round-11 Corpus subsection. This closes the epochs compiler item; it
-does not close either insertion contract. Optional item 4 is untouched.
+round-11 Corpus subsection. That compiler commit alone did not close
+insertion; the later execution proof at the top of this status does.
+Optional item 4 is untouched.
 
 ### Primitives round 10: insertion copy/provenance checkpoint
 
@@ -5385,3 +5509,14 @@ ran concurrently for part of this corpus run. These are loaded-machine
 measurements, not evidence of a performance improvement. The final
 Rocq rebuild after merging the latest carried files started after the
 corpus had completed. No opt-in environment default changed.
+
+Final validation after selecting the proved insertion with doubled growth:
+all 18 saved recordings were replayed with fusion off and on, giving
+**36/36** successful compilations/replays and **674/674** generated/checked
+events per configuration, zero failed events or traps, and all digests
+equal to the `.agree` default-interpreter results. Epochs remains 41/41.
+The hidden-driver assertion totals above differ from replay request counts:
+bookmarks 22, inventory 32, polls 27, reservations 31, and tickets 28.
+Artifacts: `scratch/round11-growth-corpus.log` and the validating
+`scratch/round11_corpus_summary.py`. This final pass did not rerun timing
+benchmarks; the incidental means printed by `corpus.exe` are ignored.

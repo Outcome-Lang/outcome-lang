@@ -161,6 +161,14 @@ theories/WasmInsRowsCopy.v
 theories/WasmInsRowsReloc.v
 theories/WasmInsRowsOrigin.v
 theories/WasmInsRowsHeader.v
+theories/WasmInsRowsCode.v
+theories/WasmInsRowsSetup.v
+theories/WasmInsRowsMerge.v
+theories/WasmInsRowsFinish.v
+theories/WasmInsRowsScratch.v
+theories/WasmInsRowsGrow.v
+theories/WasmInsRowsGrowRun.v
+theories/WasmInsRowsRun.v
 theories/WasmArrList.v
 theories/GirWasmCarriedTail.v
 theories/GirWasmCarriedPrefix.v
