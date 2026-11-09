@@ -2064,6 +2064,32 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- Carried LOAD obligations, library checkpoint (`codex-wasm-carried`):
+  - All new code is in `GirWasmCarriedLoadObl.v`. The concrete
+    `proved_arr_list_instance` and its inverse prove the exact f_arr_list
+    selection and recover arr_list_ready from successful lookup.
+  - `load_sound_boundary_proved` and `load_genh_boundary_proved` instantiate
+    the execution-boundary theorems with proved_lib_ok/proved_lib_okF via
+    proved_sime_f. Together with the existing `load_genh_sound_proved`,
+    `load_sound_foot_proved`, and `dump_sound_proved`, their exact
+    Print Assumptions output is `Closed under the global context`.
+  - Confirmed: proved_inst still has NO PInsRows entry. The new
+    `proved_pinsrows_frame` / `proved_pinsrows_frameF` are closed by that
+    absent-instance equation, explicitly vacuous. They do not derive a
+    mixed-library value contract or prove mixed insertion correctness.
+    `step_gst_sound_proved_library` supplies all four library contracts;
+    its seven explicit remaining premises are step_generated_plan,
+    step_suffix_save, step_keep_control, step_keep_values,
+    step_keep_outputs, step_retained_bound, step_keep_ownership. Its
+    exported Print Assumptions is Closed, with those premises generalized.
+  - The two load obligations remain OPEN at this checkpoint. No Hypothesis
+    was replaced and no precondition was strengthened. The next work is
+    the origin-and-full-extent invariant through actual mk_cell/enc_rows
+    execution, then the chronological per-table allocation trace.
+  - Validation: targeted Docker check (container timeout 1200) and whole
+    Rocq tree through the shared build lock, after merging wasm-backend.
+    No existing GirWasmCarried*.v, compiler, runtime, frozen statement, or
+    other agent's proof file changed. No runtime tests or benchmarks.
 - Carried state, round 9 (`codex-wasm-carried`), load-origin checkpoint:
   - Merged `wasm-backend` at `4b6e4a2` before starting. The primitive update
     supplies `arr_list_run`, `arr_list_inst`/`arr_list_instF`, and
