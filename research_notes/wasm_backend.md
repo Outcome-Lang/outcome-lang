@@ -2060,6 +2060,19 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
 
 ### Tick and carried theorems: status
 - Carried state, round 8 (`codex-wasm-carried`), TOP-DOWN checkpoint:
+  - Entry discharge: `GirWasmCarriedInput.encoded_input_wp` is CLOSED.
+    It executes in_globals on the actual call_locals, derives the typed
+    locals, exact unchanged globals/memory, and fenv for any protected
+    interval ending at/below the encoded input base. `step_input_wp` is
+    CLOSED and instantiates it twice for the headers and gap, using the
+    actual cstep locals and the module's static-data prefix. Consequently
+    `step_entry_setup` is now a LEMMA, not a Hypothesis. Its sole remaining
+    premise is the narrower `step_generated_plan` (compiler equations,
+    generated okA, ext/mod_ok, and static-data prefix; no execution WP or
+    environment postcondition). The other six step obligations are unchanged.
+    The overall entry gap is reduced, not fully discharged or renamed as
+    a completed item. `encoded_input_wp` and `step_input_wp` print Closed
+    under the global context without any Section obligations.
   - Load-to-step checkpoint: `GirWasmCarriedLoadReady.v` closes
     `load_ready_certificate`, assembling `load_install_certificate` and
     `load_copies_payloads` into the exact recurrent `carried_ready` plus

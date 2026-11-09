@@ -13,6 +13,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried
   GirWasmTickOut GirWasmFootOut GirWasmCarried GirWasmCarriedOwn
   GirWasmCarriedIns GirWasmCarriedInsFoot GirWasmCarriedTail
   GirWasmCarriedEntry GirWasmCarriedFinish GirWasmCarriedScanValue
+  GirWasmCarriedInput GirWasmCarriedLoad
   Carried GirServer.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -108,7 +109,9 @@ Definition plan_static L q p : Prop :=
   Forall (fun d => heap_base (List.length (si_sts q)) <= d_offset d) (wm_data (si_module q)) /\
   mbound (List.length (c_locals (cp_c0 p))) (cp_Gi p) /\
   Forall (fun e => yfree (fst e) = true) (cp_Gi p) /\
-  forallb (forallb wc_flat) (si_outs q) = true /\ plan_code L q p.
+  forallb (forallb wc_flat) (si_outs q) = true /\ plan_code L q p /\
+  exists data_tail, In (mk_data (heap_base (List.length (si_sts q)))
+    (c_data (cp_cE p) ++ data_tail)) (wm_data (si_module q)).
 
 Definition entry_ready q p s (st : list val) : Prop :=
   st = [] /\ map typeof (s_locals s) = c_locals (cp_cE p) /\
@@ -165,6 +168,48 @@ Lemma wp_record_run : forall M run code s st P,
     seq (step M run) code s st = ONormal s' st' /\ P s' st').
 Proof. intros. unfold wp in *. destruct (seq (step M run) code s st); auto. Qed.
 
+(** The executable part of step_entry_setup is now closed: initialize both
+    protected input environments from the host image and exact call locals. *)
+Theorem step_input_wp : forall L q p F, step_pre L q -> plan_static L q p ->
+  wp (si_module q) (exec F (si_module q)) (cp_ip p)
+    (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q))
+    [] (entry_ready q p).
+Proof.
+  intros L q p F Pre Static.
+  pose proof Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & data_tail & DataIn).
+  destruct Code as [Step [Input Rest]].
+  destruct (cstep_body_prefix L _ _ _ _ _ _ _ _ Step)
+    as (Gi & ip & c0 & Gt & tp & ct & ks & c & Gs & cd & c1 & ts & cm & c2 & rest &
+      Ei & Et & Ek & Ed & Em & Params & Results & Locals & Body).
+  pose proof (proj1 (tab_globals_static _ _ _ _ _ _ Tabs)) as Ct.
+  pose proof (proj2 (fresh_i32s_static _ _ _ _ Fresh)) as Cc.
+  assert (X0 : ext (cp_c0 p) (cp_cE p)).
+  { eapply ext_trans; [| exact X]. apply (ext_trans (cp_c0 p) (cp_ct p) (cp_c p)).
+    - rewrite Ct. apply ext_fresh.
+    - rewrite Cc. apply ext_fresh. }
+  pose proof Pre as (_ & _ & _ & [Owned Self] & _ & Enc & Agree & Bound & Gap & Semantic).
+  pose proof (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tables).
+  unfold si_globals in Globals. injection Globals as Eh Etp Etail.
+  apply N2Z.inj in Eh, Etp. subst hp top tail.
+  destruct (in_globals_static _ _ _ _ _ _ Input) as [Ci [LG NG]].
+  assert (Base : heap_base (List.length (si_sts q)) <= N.of_nat (si_base q)) by lia.
+  assert (D : data_ok (heap_base (List.length (si_sts q))) (c_data (cp_cE p))
+    (mem_bytes (si_mem q)) (si_top q)).
+  { pose proof (proj1 (Forall_forall _ _) Data _ DataIn) as H.
+    exact (data_ok_prefix _ _ _ _ _ H). }
+  eapply wp_mono; [| exact (wp_and _ _ _ _ _ _ _
+    (encoded_input_wp (si_module q) F (si_ins q) (si_facts q) (si_base q) (si_image q)
+      (si_hp q) (si_mem q) (si_globals q) (cp_Gi p) (cp_ip p) (cp_c0 p) (cp_cE p) (cp_fn p)
+      tab_base (heap_base (List.length (si_sts q))) Input X0 Locals A Enc Agree Bound Base)
+    (encoded_input_wp (si_module q) F (si_ins q) (si_facts q) (si_base q) (si_image q)
+      (si_hp q) (si_mem q) (si_globals q) (cp_Gi p) (cp_ip p) (cp_c0 p) (cp_cE p) (cp_fn p)
+      (si_top q) (N.of_nat (si_base q)) Input X0 Locals A Enc Agree Bound (N.le_refl _)))].
+  intros s st [[Stack [Ty [GlobalsOut [Mem FH]]]] [_ [_ [_ [_ FG]]]]].
+  unfold entry_ready. rewrite Mem, GlobalsOut. auto 8.
+Qed.
+
+Print Assumptions step_input_wp.
+
 Section Assembly.
 Variable L : prim_lib.
 Hypothesis library_values : lib_ok alloc L.
@@ -172,12 +217,18 @@ Hypothesis library_footprints : lib_okF alloc L.
 Hypothesis insertion_frame : pinsrows_frame L.
 Hypothesis insertion_footprints : pinsrows_frameF L.
 
-(** From cstep_body_prefix, enc_rels_fsY, in_globals, generated okA, and
-    ext/mod_ok lemmas; contains ONLY the input loader, not the prologue. *)
-Hypothesis step_entry_setup : forall q, step_pre L q -> exists p,
+(** From cstep_body_prefix, cexps_app_inv, generated okA, and ext/mod_ok
+    plus static-data prefix lemmas. No execution/environment premise. *)
+Hypothesis step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+
+Lemma step_entry_setup : forall q, step_pre L q -> exists p,
   plan_static L q p /\ forall F, wp (si_module q) (exec F (si_module q)) (cp_ip p)
     (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q))
     [] (entry_ready q p).
+Proof.
+  intros q Pre. destruct (step_generated_plan q Pre) as [p Static].
+  exists p. split; [exact Static |]. intros F. exact (step_input_wp L q p F Pre Static).
+Qed.
 
 (** From genh_checked_step_parts, pins_call_wp under the two named
     insertion contracts, tabs_out and the footprint rows epilogue. *)
@@ -241,7 +292,7 @@ Lemma step_prefix_wp : forall q p F s st,
   wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
 Proof.
   intros q p F s st Pre Static (-> & Ty & Globals & Own & Data & FH & FG).
-  destruct Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & X2 & Hd & He & Defs & Exps & Mod & Start & B & Y & Flat & Code).
+  destruct Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & X2 & Hd & He & Defs & Exps & Mod & Start & B & Y & Flat & Code & DataTail).
   pose proof Pre as (_ & _ & _ & _ & FlatS & _ & _ & Bound & Gap & Semantic).
   assert (Gap' : si_top q <= N.of_nat (si_base q) <= si_hp q).
   { split; [exact Gap |]. rewrite Nat2N.inj_add in Bound. lia. }
@@ -308,7 +359,7 @@ Proof.
     rewrite Et. split.
     - split; [split; [exact C | exists (kept_top flag d hp); split; [reflexivity | exact Own]] | exact Self].
     - apply (saved_outputs_decode _ _ _ _ _ _ _ _ _ Outputs).
-      destruct Static as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Flat & Code). exact Flat. }
+      destruct Static as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Flat & Code & DataTail). exact Flat. }
   destruct (invoke_prefix_normal (si_module q) (si_entry q) (cp_fn p)
     (cp_ip p ++ cp_prefix p ++ cp_suffix p ++ cp_keep q p ++ cp_finish p) []
     (Z.of_nat (si_base q)) (si_globals q) (si_mem q) F s st (step_result q)
