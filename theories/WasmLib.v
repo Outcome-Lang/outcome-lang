@@ -20,6 +20,7 @@ From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench.
 From OC Require Import WasmArrList WasmInsRowsCode.
+From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -713,19 +714,98 @@ Qed.
 
 Print Assumptions proved_lib_ok.
 
+(** ** The library for stateful carried steps
+
+    [proved_lib] does not compile the generator's carried step for a
+    program with a state relation (research_notes/wasm_backend.md,
+    "Proved library: stateful steps"): [genh]'s [encs] read each carried
+    table as a list ([PToList] on the array view [YA] of its header) and
+    merge it with the rows of the tick's input facts ([PMergeRows] on a
+    vector and a list), and [cg_head] builds from the untyped empty list
+    ([PArr], [PMergeRows], [PMinusRows] with a [YL YBot] argument).
+    [st_inst] has those instances, each proved ([WasmPrimToList],
+    [WasmPrimNil], [WasmPrimMergeL]); [proved_lib_st] answers
+    [proved_inst] first, then [st_inst]. [proved_inst] itself is
+    unchanged ([GirWasmCarriedProvedStep] relies on its refusals).
+    [proved_lib_st_ok] is its [lib_ok]; the footprint companion is
+    [WasmLibStFoot.proved_lib_st_okF]. *)
+Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
+  match p, ats with
+  | PToList, [YA te] => Some (YV te, f_tolist)
+  | PArr, [YL YBot] => Some (YA YBot, f_nil_arr)
+  | PArr, [YL te] => if arr_ptr_ready te then Some (YA te, f_arr_list te) else None
+  | PMergeRows _, [YL YBot; YV t] => Some (YV t, f_nil_l false)
+  | PMinusRows _, [YL YBot; YV t] => Some (YV t, f_nil_l true)
+  | PMergeRows _, [YV t; YL YBot] => Some (YV t, f_nil_r)
+  | PMinusRows _, [YV t; YL YBot] => Some (YV t, f_nil_r)
+  | PMergeRows _, [YL YBot; YL t] => Some (YL t, f_nil_ll false)
+  | PMinusRows _, [YL YBot; YL t] => Some (YL t, f_nil_ll true)
+  | PMergeRows _, [YL t; YL YBot] => Some (YL t, f_nil_rl)
+  | PMinusRows _, [YL t; YL YBot] => Some (YL t, f_nil_rl)
+  | PMergeRows _, [YV (YT a); YL (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergevl false a) else None
+  | PMinusRows _, [YV (YT a); YL (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergevl true a) else None
+  | PMergeRows _, [YL (YT a); YV (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergelv false a) else None
+  | PMinusRows _, [YL (YT a); YV (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergelv true a) else None
+  | _, _ => None
+  end.
+
+Definition proved_inst_st (p : prim) (ats : list gty) : option (gty * func) :=
+  match proved_inst p ats with Some r => Some r | None => st_inst p ats end.
+
+Definition proved_lib_st : prim_lib := mk_prim_lib proved_funcs proved_inst_st.
+
+Theorem st_inst_ok : forall p ats rt f, st_inst p ats = Some (rt, f) ->
+  inst_ok GirWasm.alloc proved_lib_st p ats rt f.
+Proof.
+  intros p ats rt f H. unfold st_inst in H.
+  repeat match type of H with
+  | match ?x with _ => _ end = Some _ => let E := fresh "E" in destruct x eqn:E; try discriminate H
+  end;
+  injection H as <- <-;
+  repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
+  repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
+  first [ apply tolist_inst | apply nil_arr_inst | apply arr_ptr_inst; assumption
+        | apply (nil_l_inst _ false) | apply (nil_l_inst _ true)
+        | apply (nil_r_inst _ false) | apply (nil_r_inst _ true)
+        | apply (nil_ll_inst _ false) | apply (nil_ll_inst _ true)
+        | apply (nil_rl_inst _ false) | apply (nil_rl_inst _ true)
+        | apply (mergevl_inst _ false); [reflexivity | assumption | assumption | assumption]
+        | apply (mergevl_inst _ true); [reflexivity | assumption | assumption | assumption]
+        | apply (mergelv_inst _ false); [reflexivity | assumption | assumption | assumption]
+        | apply (mergelv_inst _ true); [reflexivity | assumption | assumption | assumption] ].
+Qed.
+
+Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.
+Proof.
+  intros p ats rt f H. cbn [pl_inst proved_lib_st] in H. unfold proved_inst_st in H.
+  destruct (proved_inst p ats) as [[rt' f'] |] eqn:E.
+  - injection H as <- <-.
+    apply (GirWasmLibFoot.inst_ok_funcs GirWasm.alloc proved_lib proved_lib_st); [reflexivity |].
+    exact (proved_lib_ok p ats rt' f' E).
+  - exact (st_inst_ok p ats rt f H).
+Qed.
+
+Print Assumptions st_inst_ok.
+Print Assumptions proved_lib_st_ok.
+
 (** ** The library the runtime can use: proved instances first
 
-    [mixed_lib] answers each instance [proved_lib] has with the proved
-    function, and the others with [GirWasmBench]'s unproved ones (which
-    call only [alloc], so the extra library function [f_strcmp] does not
-    disturb them). Carried insertion has its separate owned-buffer
-    contract in [WasmInsRowsRun]; it must not claim ordinary [inst_ok].
-    It is not [lib_ok]: the remaining bench entries are not proved. *)
+    [mixed_lib] answers each instance [proved_lib_st] has with the proved
+    function ([proved_inst], then [st_inst], as [proved_inst_st] does,
+    written out so that [proved_inst] unfolds as before), and the others
+    with [GirWasmBench]'s unproved ones (which call only [alloc], so the
+    extra library function [f_strcmp] does not disturb them). Carried
+    insertion has its separate owned-buffer contract in [WasmInsRowsRun];
+    it must not claim ordinary [inst_ok]. It is not [lib_ok]: the
+    remaining bench entries are not proved. *)
 Definition mixed_lib : prim_lib :=
   mk_prim_lib proved_funcs (fun p ats =>
     match p, ats with
     | PInsRows _, [YRef (YT ts); (YL _ | YV _) as tl] =>
         Some (YRef (YT ts), f_insrows tl ts)
     | _, _ =>
-        match proved_inst p ats with Some r => Some r | None => GirWasmBench.bench_inst p ats end
+        match proved_inst p ats with
+        | Some r => Some r
+        | None => match st_inst p ats with Some r => Some r | None => GirWasmBench.bench_inst p ats end
+        end
     end).

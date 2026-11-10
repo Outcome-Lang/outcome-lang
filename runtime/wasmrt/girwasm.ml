@@ -35,12 +35,22 @@ let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.con
    bench library (UNPROVED) only for the instances not proved yet
    (WasmLib.mixed_lib). OL_WASM_LIB=bench selects the bench library alone,
    for A/B timings. OL_WASM_LIB=proved selects the proved library alone
-   (WasmLib.proved_lib, every instance proved; diagnostic, it refuses
-   programs that need an unproved instance). *)
+   (WasmLib.proved_lib_st: proved_lib and the stateful-step instances,
+   every instance proved by lib_ok/lib_okF; diagnostic, it refuses
+   programs that need an unproved instance). OL_WASM_LIB=proved_ins
+   (measurement) adds mixed_lib's in-place insertion (PInsRows, proved
+   under its separate frame contract, WasmInsRowsRun) to it. *)
+let proved_only = match Sys.getenv_opt "OL_WASM_LIB" with Some ("proved" | "proved_ins") -> true | _ -> false
+
 let blib : C.prim_lib =
   match Sys.getenv_opt "OL_WASM_LIB" with
   | Some "bench" -> C.bench_lib
-  | Some "proved" -> C.proved_lib
+  | Some "proved" -> C.proved_lib_st
+  | Some "proved_ins" ->
+      { C.proved_lib_st with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
+          | _ -> C.proved_lib_st.C.pl_inst pr ats) }
   | _ -> C.mixed_lib
 
 (* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance
@@ -59,9 +69,10 @@ let blib : C.prim_lib =
 (* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1): the bench
    library's instance for one integer key, (int, int) values and the integer
    sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). Not added
-   under OL_WASM_LIB=proved, which stays proved instances only. *)
+   under OL_WASM_LIB=proved (or proved_ins), which stay proved instances
+   only. *)
 let blib : C.prim_lib =
-  if Sys.getenv_opt "OL_WASM_LIB" = Some "proved" then blib else
+  if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
       match pr, ats with
       | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ] ->

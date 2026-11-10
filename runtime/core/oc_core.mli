@@ -9897,6 +9897,34 @@ val ins_types : vt list
 
 val f_insrows : gty -> gty list -> func
 
+val f_tolist : func
+
+val f_nil_arr : func
+
+val f_nil_l : bool -> func
+
+val f_nil_r : func
+
+val f_nil_rl : func
+
+val f_nil_ll : bool -> func
+
+val l2a : Big_int_Z.big_int -> instr list
+
+val mg : bool -> gty list -> instr list
+
+val ml_locals : vt list
+
+val f_mergevl : bool -> gty list -> func
+
+val f_mergelv : bool -> gty list -> func
+
+val ml_ready : gty list -> gty list -> bool
+
+val ptr_tree : gty -> bool
+
+val arr_ptr_ready : gty -> bool
+
 val f_rowcmp_g : gty list -> func
 
 val f_roweq_g : gty list -> func
@@ -9920,6 +9948,12 @@ val flat_row : gty list -> gty list -> bool
 val proved_inst : prim -> gty list -> (gty * func) option
 
 val proved_lib : prim_lib
+
+val st_inst : prim -> gty list -> (gty * func) option
+
+val proved_inst_st : prim -> gty list -> (gty * func) option
+
+val proved_lib_st : prim_lib
 
 val mixed_lib : prim_lib
 

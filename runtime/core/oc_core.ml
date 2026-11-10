@@ -48829,6 +48829,198 @@ let f_insrows tl0 ts =
           (List.append ins_load (ins_merge ts))
    else IUnreachable :: []) }
 
+(** val f_tolist : func **)
+
+let f_tolist =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I32 :: (I32 :: []));
+    fn_locals = []; fn_body = ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ
+    0)) :: [])) }
+
+(** val f_nil_arr : func **)
+
+let f_nil_arr =
+  { fn_params = (I32 :: []); fn_results = (I32 :: (I32 :: [])); fn_locals =
+    []; fn_body = ((IConst (I32, Big_int_Z.zero_big_int)) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: [])) }
+
+(** val f_nil_l : bool -> func **)
+
+let f_nil_l minus =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = []; fn_body =
+    (if minus
+     then (IConst (I32, Big_int_Z.zero_big_int)) :: ((IConst (I32,
+            Big_int_Z.zero_big_int)) :: [])
+     else (ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+            (Stdlib.Int.succ 0))) :: [])) }
+
+(** val f_nil_r : func **)
+
+let f_nil_r =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = []; fn_body = ((ILocalGet
+    0) :: ((ILocalGet (Stdlib.Int.succ 0)) :: [])) }
+
+(** val f_nil_rl : func **)
+
+let f_nil_rl =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I32 :: []); fn_locals =
+    []; fn_body = ((ILocalGet 0) :: []) }
+
+(** val f_nil_ll : bool -> func **)
+
+let f_nil_ll minus =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I32 :: []); fn_locals =
+    []; fn_body =
+    (if minus
+     then (IConst (I32, Big_int_Z.zero_big_int)) :: []
+     else (ILocalGet (Stdlib.Int.succ 0)) :: []) }
+
+(** val l2a : Big_int_Z.big_int -> instr list **)
+
+let l2a sz0 =
+  List.append ((ILocalGet 0) :: ((ILocalSet (Stdlib.Int.succ
+    0)) :: ((ILocalGet 0) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))))))))))) :: ((ph1blk (IConst (I64, (Big_int_Z.minus_big_int
+                           Big_int_Z.unit_big_int)))) :: [])))))
+    (List.append (ph_alloc sz0) ((ILocalGet (Stdlib.Int.succ
+      0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))))))) :: ((ph2blk sz0) :: []))))
+
+(** val mg : bool -> gty list -> instr list **)
+
+let mg minus ts =
+  List.append (mv_pre (Z.of_N (msize (YT ts)))) ((IBlock (None, ((ILoop
+    (None,
+    (mvg (Z.of_N (msize (YT ts)))
+      (cmpb (Stdlib.Int.succ 0) 0 (Stdlib.Int.succ (Stdlib.Int.succ 0))
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))) ts)
+      minus))) :: []))) :: (List.append (mtail minus) ((ILocalGet
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             0))))) :: ((ILocalGet (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             0)))))) :: ((ILocalGet (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ 0))))) :: ((IBin (I32,
+                             BSub)) :: ((IConst (I32,
+                             (Z.of_N (msize (YT ts))))) :: ((IBin (I32,
+                             BDivU)) :: []))))))))
+
+(** val ml_locals : vt list **)
+
+let ml_locals =
+  I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: []))))))))))))
+
+(** val f_mergevl : bool -> gty list -> func **)
+
+let f_mergevl minus ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = ml_locals; fn_body =
+    (List.append ((ILocalGet 0) :: ((ILocalSet (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))) :: ((ILocalGet
+      (Stdlib.Int.succ 0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))) :: ((ILocalGet
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((ILocalSet 0) :: []))))))
+      (List.append (l2a (Z.of_N (msize (YT ts))))
+        (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))) :: ((ILocalSet 0) :: ((ILocalGet
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))))))))) :: ((ILocalSet (Stdlib.Int.succ 0)) :: ((ILocalGet
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+          0))) :: [])))))) (mg minus ts)))) }
+
+(** val f_mergelv : bool -> gty list -> func **)
+
+let f_mergelv minus ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = ml_locals; fn_body =
+    (List.append ((ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      0))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))))))))))) :: []))))
+      (List.append (l2a (Z.of_N (msize (YT ts))))
+        (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((ILocalSet
+          0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))) :: ((ILocalSet (Stdlib.Int.succ
+          0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))) :: ((ILocalSet (Stdlib.Int.succ
+          (Stdlib.Int.succ 0))) :: ((ILocalGet (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))))))))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))) :: [])))))))) (mg minus ts)))) }
+
+(** val ml_ready : gty list -> gty list -> bool **)
+
+let ml_ready a b0 =
+  (&&)
+    ((&&) ((&&) (gty_eqb (YT a) (YT b0)) (forallb flat_col0 a))
+      (N.ltb Big_int_Z.zero_big_int (msize (YT a))))
+    (N.ltb (msize (YT a))
+      (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        Big_int_Z.unit_big_int))))))
+
+(** val ptr_tree : gty -> bool **)
+
+let rec ptr_tree = function
+| YU -> true
+| YB -> true
+| YI -> true
+| YS -> true
+| YT ts -> forallb ptr_tree ts
+| YL _ -> true
+| _ -> false
+
+(** val arr_ptr_ready : gty -> bool **)
+
+let arr_ptr_ready te =
+  (&&)
+    ((&&) ((&&) (ptr_tree te) (N.ltb Big_int_Z.zero_big_int (msize te)))
+      (N.ltb (msize te)
+        (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+          Big_int_Z.unit_big_int)))))))
+    (N.eqb
+      (N.modulo (msize te) (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))
+      Big_int_Z.zero_big_int)
+
 (** val f_rowcmp_g : gty list -> func **)
 
 let f_rowcmp_g ts =
@@ -49281,6 +49473,447 @@ let proved_inst p ats =
 let proved_lib =
   { pl_funcs = proved_funcs; pl_inst = proved_inst }
 
+(** val st_inst : prim -> gty list -> (gty * func) option **)
+
+let st_inst p ats =
+  match p with
+  | PMergeRows _ ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YL t0 ->
+          (match t0 with
+           | YBot ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match l1 with
+                    | [] -> Some ((YL t1), (f_nil_ll false))
+                    | _ :: _ -> None)
+                 | YV t1 ->
+                   (match l1 with
+                    | [] -> Some ((YV t1), (f_nil_l false))
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | YV t1 ->
+                   (match t1 with
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if ml_ready a b0
+                         then Some ((YV (YT a)), (f_mergelv false a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | YV t0 ->
+          (match t0 with
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if ml_ready a b0
+                         then Some ((YV (YT a)), (f_mergevl false a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | _ -> None))
+  | PMinusRows _ ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YL t0 ->
+          (match t0 with
+           | YBot ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match l1 with
+                    | [] -> Some ((YL t1), (f_nil_ll true))
+                    | _ :: _ -> None)
+                 | YV t1 ->
+                   (match l1 with
+                    | [] -> Some ((YV t1), (f_nil_l true))
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | YV t1 ->
+                   (match t1 with
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if ml_ready a b0
+                         then Some ((YV (YT a)), (f_mergelv true a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YL t0), f_nil_rl)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | YV t0 ->
+          (match t0 with
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if ml_ready a b0
+                         then Some ((YV (YT a)), (f_mergevl true a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YL t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some ((YV t0), f_nil_r)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | _ -> None))
+  | PArr ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YL te ->
+          (match te with
+           | YBot ->
+             (match l0 with
+              | [] -> Some ((YA YBot), f_nil_arr)
+              | _ :: _ -> None)
+           | _ ->
+             (match l0 with
+              | [] ->
+                if arr_ptr_ready te
+                then Some ((YA te), (f_arr_list te))
+                else None
+              | _ :: _ -> None))
+        | _ -> None))
+  | PToList ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YA te ->
+          (match l0 with
+           | [] -> Some ((YV te), f_tolist)
+           | _ :: _ -> None)
+        | _ -> None))
+  | _ -> None
+
+(** val proved_inst_st : prim -> gty list -> (gty * func) option **)
+
+let proved_inst_st p ats =
+  match proved_inst p ats with
+  | Some r -> Some r
+  | None -> st_inst p ats
+
+(** val proved_lib_st : prim_lib **)
+
+let proved_lib_st =
+  { pl_funcs = proved_funcs; pl_inst = proved_inst_st }
+
 (** val mixed_lib : prim_lib **)
 
 let mixed_lib =
@@ -49291,7 +49924,10 @@ let mixed_lib =
        | [] ->
          (match proved_inst p ats with
           | Some r -> Some r
-          | None -> bench_inst p ats)
+          | None ->
+            (match st_inst p ats with
+             | Some r -> Some r
+             | None -> bench_inst p ats))
        | g :: l0 ->
          (match g with
           | YRef t0 ->
@@ -49301,7 +49937,10 @@ let mixed_lib =
                 | [] ->
                   (match proved_inst p ats with
                    | Some r -> Some r
-                   | None -> bench_inst p ats)
+                   | None ->
+                     (match st_inst p ats with
+                      | Some r -> Some r
+                      | None -> bench_inst p ats))
                 | tl0 :: l1 ->
                   (match tl0 with
                    | YL _ ->
@@ -49310,30 +49949,48 @@ let mixed_lib =
                       | _ :: _ ->
                         (match proved_inst p ats with
                          | Some r -> Some r
-                         | None -> bench_inst p ats))
+                         | None ->
+                           (match st_inst p ats with
+                            | Some r -> Some r
+                            | None -> bench_inst p ats)))
                    | YV _ ->
                      (match l1 with
                       | [] -> Some ((YRef (YT ts)), (f_insrows tl0 ts))
                       | _ :: _ ->
                         (match proved_inst p ats with
                          | Some r -> Some r
-                         | None -> bench_inst p ats))
+                         | None ->
+                           (match st_inst p ats with
+                            | Some r -> Some r
+                            | None -> bench_inst p ats)))
                    | _ ->
                      (match proved_inst p ats with
                       | Some r -> Some r
-                      | None -> bench_inst p ats)))
+                      | None ->
+                        (match st_inst p ats with
+                         | Some r -> Some r
+                         | None -> bench_inst p ats))))
              | _ ->
                (match proved_inst p ats with
                 | Some r -> Some r
-                | None -> bench_inst p ats))
+                | None ->
+                  (match st_inst p ats with
+                   | Some r -> Some r
+                   | None -> bench_inst p ats)))
           | _ ->
             (match proved_inst p ats with
              | Some r -> Some r
-             | None -> bench_inst p ats)))
+             | None ->
+               (match st_inst p ats with
+                | Some r -> Some r
+                | None -> bench_inst p ats))))
     | _ ->
       (match proved_inst p ats with
        | Some r -> Some r
-       | None -> bench_inst p ats)) }
+       | None ->
+         (match st_inst p ats with
+          | Some r -> Some r
+          | None -> bench_inst p ats))) }
 
 (** val hconst : Big_int_Z.big_int **)
 
