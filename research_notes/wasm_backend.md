@@ -31,7 +31,15 @@ the per-piece status sections hold the details.
   instances, proved, as a SUPERSET library `WasmLib.proved_lib_st`
   (`proved_lib` itself is unchanged, so the stateless route below keeps
   compiling; `mixed_lib` falls back through it; handoff section "Proved
-  library: stateful steps" when it lands).
+  library: stateful steps"). LANDED at bfe2e60: `proved_lib_st` with
+  `proved_lib_st_ok`/`proved_lib_st_okF` closed. Two caveats: (a) no suite
+  step compiles under it yet, because the collect views' rows have list
+  columns and row comparison (`WasmRows.cmpb`) is flat-only; (b) the
+  default path regressed with the new proved instances (todo-get-1000
+  fused 46.6 vs 41.2 us with `OL_WASM_LIB=mixed_old`; report 135 vs 130).
+  Round 2 (live, `wasm-plib2`): remove the regression (the default must
+  not get slower), list-column row comparison proved and the sort/merge
+  gates widened, full corpus and Friendzi runs.
   Third STEP holder, merged at bcf5a40: `step_keep_ownership` closed for any
   library; `step_gst_sound_proved` (GirWasmCarriedProvedSuffix.v) is
   `step_gst_sound` at `proved_lib` with NO premise, "Closed under the
