@@ -169,7 +169,9 @@ Definition suffix_ready q p rd tabs rows h hp s : Prop :=
     (fresh arrays are allocated apart, a capacity kept in place was apart
     by the carried invariant); each table keeps its footprints outside the
     headers, the gap and every other capacity, and its self-payload
-    separation ([ownF]); low-water facts ([lwf1]/[lwf2]); the outputs
+    separation ([ownF]); low-water facts ([lwf1x]/[lwf2]: [lwf1x] is
+    [lwf1], or no gap and a nonempty capacity at or above the base, which
+    the keep never moves into the empty gap); the outputs
     outside the headers, the gap and every capacity ([outsF]); the static
     data intact below global 1 and apart from the capacities ([dataF]).
     All facts the real code establishes; GirWasmCarriedKeepRun.keep_all_wp
@@ -193,7 +195,8 @@ Definition suffix_bound q p (rd : list (list (list value))) rows (h hp : N) s : 
      ownF sts hp (si_top q) (N.of_nat (si_base q)) m (si_top q) (si_top q) m k tk rk) /\
   (forall k tk rk tg, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
      nth_error (cp_tgs p) k = Some tg ->
-     lwf1 (si_top q) m k tk (List.length rk) /\ lwf2 (si_top q) m k tk (List.length rk) tg) /\
+     lwf1x (si_top q) (N.of_nat (si_base q)) m k tk (List.length rk) /\
+     lwf2 (si_top q) m k tk (List.length rk) tg) /\
   outsF sts (si_outs q) rd hp h (si_top q) (N.of_nat (si_base q)) m m /\
   dataF (si_module q) sts (si_top q) m m.
 
