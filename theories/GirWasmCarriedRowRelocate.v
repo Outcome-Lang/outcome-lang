@@ -170,3 +170,65 @@ Proof.
 Qed.
 
 Print Assumptions born_vector_back.
+
+Lemma fields_foot_back : forall ts a b m hp m' hp',
+  Forall (fun t => forall p v, rmem m hp t p v -> rY a b m' hp' t p v -> rY a b m hp t p v) ts ->
+  forall p off rows, flds (rmem m hp) ts p off rows -> flds (rY a b m' hp') ts p off rows ->
+    flds (rY a b m hp) ts p off rows.
+Proof.
+  intros ts a b m hp m' hp' IH. induction IH as [|t ts It Its Rest]; intros p off [|v rows] Pre Post;
+    cbn [flds] in *; try contradiction; [exact I |].
+  destruct Pre as [P Ps], Post as [Q Qs]. split; [eapply It; eassumption | eapply Rest; eassumption].
+Qed.
+
+Lemma inline_foot_back : forall t, inline_tree t = true -> forall a b m hp m' hp' p v,
+  same_below hp m m' -> rmem m hp t p v -> rY a b m' hp' t p v -> rY a b m hp t p v.
+Proof.
+  intros t. induction t as [| | | | |ts IHts|ta tb IHa IHb|te IHe|te IHe|te IHe|te IHe|tys] using gty_ind';
+    intros Inline a b m hp m' hp' p v Same Pre Post; cbn [inline_tree] in Inline; try discriminate;
+    destruct v; cbn [rmem rY] in Pre, Post |- *; try contradiction; try exact I.
+  - exact (conj Pre (proj2 Post)).
+  - exact (conj Pre (proj2 Post)).
+  - destruct Post as [Rpost [Direct Payload]]. split; [exact Pre |]. split; [exact Direct |].
+    assert (Eq : ldN m' p = ldN m p).
+    { unfold ldN. f_equal. apply ld_ext. intros i Hi. apply Same. destruct Pre as [Bound _]. unfold inb in Bound. lia. }
+    rewrite Eq in Payload. exact Payload.
+  - eapply fields_foot_back; [| exact Pre | exact Post].
+    apply Forall_forall. intros t Int p0 v0.
+    exact (proj1 (Forall_forall _ _) IHts t Int
+      (proj1 (forallb_forall _ _) Inline t Int) a b m hp m' hp' p0 v0 Same).
+Qed.
+
+Lemma vector_foot_back : forall a b m hp m' hp' t p cnt rows,
+  inline_tree t = true -> same_below hp m m' ->
+  rflat m hp (YV t) [V32 p; V32 cnt] (GL rows) ->
+  fsY a b m' hp' (YV t) [V32 p; V32 cnt] (GL rows) ->
+  fsY a b m hp (YV t) [V32 p; V32 cnt] (GL rows).
+Proof.
+  intros a b m hp m' hp' t p cnt rows Inline Same (P & C & Count & Bound & Rows) (_ & _ & _ & _ & Foot).
+  split; [exact P |]. split; [exact C |]. split; [exact Count |]. split; [exact Bound |].
+  apply elems_intro. intros j v E. apply (inline_foot_back t Inline a b m hp m' hp' _ v Same).
+  - exact (elems_nth _ _ _ _ _ _ Rows E).
+  - exact (elems_nth _ _ _ _ _ _ Foot E).
+Qed.
+
+Print Assumptions vector_foot_back.
+
+Definition table_copy_certificate a b m hp t p cnt rows : Prop :=
+  fsY a b m hp (YV t) [V32 p; V32 cnt] (GL rows) \/
+  (a = Z.to_N p /\ exists lo, born_vector lo m hp (YV t) [V32 p; V32 cnt] (GL rows)).
+
+Lemma table_copy_certificate_back : forall a b m hp m' hp' t p cnt rows,
+  inline_tree t = true -> same_below hp m m' ->
+  rflat m hp (YV t) [V32 p; V32 cnt] (GL rows) ->
+  table_copy_certificate a b m' hp' t p cnt rows ->
+  elems (row_relocatable a b m hp t) (msize t) (Z.to_N p) rows.
+Proof.
+  intros a b m hp m' hp' t p cnt rows Inline Same Value [Foot | [At [lo Birth]]].
+  - apply (vector_relocatable_from_foot _ _ _ _ _ _ cnt _ Inline).
+    exact (vector_foot_back _ _ _ _ _ _ _ _ _ _ Inline Same Value Foot).
+  - eapply born_vector_relocatable; [exact Inline | exact At | | exact Value].
+    exact (born_vector_back _ _ _ _ _ _ _ _ _ Value Same Birth).
+Qed.
+
+Print Assumptions table_copy_certificate_back.

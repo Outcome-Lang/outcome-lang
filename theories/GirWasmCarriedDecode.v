@@ -167,3 +167,43 @@ Proof.
 Qed.
 
 Print Assumptions decode_normal_footprint.
+
+Lemma decode_input_type : forall L db Gs Rs tys ts e c cl c1 t code c',
+  cexp L db Gs Rs e c = Some (YV (YT ts), cl, c1) ->
+  cexp L db Gs Rs (dec_rows e tys) c = Some (t, code, c') ->
+  ts = map ty_gty tys.
+Proof.
+  intros L db Gs Rs tys ts e c cl c1 t code c' El Comp.
+  cbn [dec_rows cexp] in Comp. rewrite El in Comp.
+  cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
+    GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd] in Comp.
+  unfold cprim, cprim0 in Comp. cbn [reads_tables existsb gty_eqb andb] in Comp.
+  destruct (eqb_list gty_eqb ts (map ty_gty tys)) eqn:Eq; [| discriminate].
+  change (gty_eqb (YT ts) (YT (map ty_gty tys)) = true) in Eq.
+  apply gty_eqb_eq in Eq. congruence.
+Qed.
+
+Print Assumptions decode_input_type.
+
+Lemma decode_bot : forall L db Gs Rs tys e c cl c1,
+  cexp L db Gs Rs e c = Some (YBot, cl, c1) ->
+  cexp L db Gs Rs (dec_rows e tys) c = Some (YBot, cl ++ [IUnreachable], c1).
+Proof. intros. cbn [dec_rows cexp]. rewrite H. reflexivity. Qed.
+
+Lemma decode_has_input : forall L db Gs Rs tys e c t code c',
+  cexp L db Gs Rs (dec_rows e tys) c = Some (t, code, c') ->
+  exists te cl c1, cexp L db Gs Rs e c = Some (te, cl, c1).
+Proof.
+  intros L db Gs Rs tys e c t code c' H. cbn [dec_rows cexp] in H.
+  destruct (cexp L db Gs Rs e c) as [[[te cl] c1]|] eqn:E; [eauto | discriminate].
+Qed.
+
+Lemma decode_tail_ext : forall tys c, ext c (snd (mk_cell (YRaw tys) (decode_cbody c))).
+Proof.
+  intros tys c. unfold mk_cell. cbn [fresh_vt fresh fst snd].
+  eapply ext_trans; [| apply ext_fresh].
+  eapply ext_trans; [| apply ext_fresh].
+  eapply ext_trans; [| apply ext_fresh].
+  split; [exists [I32; I32; I32; I32; I32]; reflexivity |].
+  split; exists []; cbn [decode_cbody c_data c_insts]; rewrite app_nil_r; reflexivity.
+Qed.

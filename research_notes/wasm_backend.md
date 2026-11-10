@@ -84,6 +84,17 @@ both its semantic value and footprint. Connecting these lemmas to each
 generated delta expression and the complete output execution remains
 open; these helpers do not by themselves close `step_prefix_tables`.
 
+`GirWasmCarriedOutputOperands` now restores the old operand's footprint
+from the common pre-table context and the next operand's row-copy
+certificate from the final prefix state. It checks the exact identity
+table-to-vector conversion and the accepted minus argument types.
+`GirWasmCarriedDeltaMerge.delta_expression_normal_footprint` composes
+both actual operand runs, the allocating minus call, and the generated
+decoder. The complete compiled delta expression now has its semantic
+value and protected-buffer footprint. The remaining integration is to
+instantiate this expression theorem for the generated output list and
+assemble the concrete `step_prefix_tables` theorem.
+
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree
 with `ist_tick` on outputs, additions, deletions and dumped state. Cases

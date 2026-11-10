@@ -243,3 +243,5 @@ theories/GirWasmCarriedStateFoot.v
 theories/GirWasmCarriedRowRelocate.v
 theories/GirWasmFootFoldTail.v
 theories/GirWasmCarriedDecode.v
+theories/GirWasmCarriedOutputOperands.v
+theories/GirWasmCarriedDeltaMerge.v
