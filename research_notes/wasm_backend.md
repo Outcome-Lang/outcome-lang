@@ -6293,8 +6293,28 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
        producing the array directly would remove the copy and `line`'s
        `PGet` per row), and the heapsort's indirect key loads (sort an
        array of (key, slot) pairs instead).
-    4. Small: `PMergeRows` with an empty `g11` (a `PLen(g11) = 0` guard
-       makes it the identity), `PSortRows`' sorted check of 300 rows.
+    4. Not worth a rewrite: `OL_WASM_FUSE_EXP=m` (every
+       `PMergeRows(PToList(g); x)` stripped), `s` (every `PSortRows`
+       stripped) and `sm` measure 98.3, 98.2, 98.7 against `1` 89.6 µs
+       (7 rounds, same conditions): within the noise, so the merges with
+       the empty view inputs and the sorted checks cost ~nothing; a
+       `PLen(g) = 0`-guarded identity for them was not built.
+  - *Measured table (module-only step, µs, medians; loaded machine, see
+    above)*: report-300x1500 unfused 234.3, `rs` 218.5, `gf` (rewrite 7 on
+    pairs) 146.5 / 140.6, `1` (`fuse_tab`) **92.1 / 104.4 / 89.6** (three
+    runs); the rk variant (state kept) `1` 49.5. todo-get-1000 unfused
+    191.3, `rs` 48.0, `1` 51.5 (neither `fold_prog` nor `tab_prog` fires
+    there, so `1` and `rs` compile the same program: the gap is noise).
+  - *Next for this piece, in order of value*: (a) settle the deletion of
+    report's state (benchmark definition, or an O(1) whole-table delete in
+    the carried kind): ~45 µs; (b) one loop from the groups to the
+    response body (item 1): ~25-30 µs, the biggest fusion item, a
+    multi-session proof like parts (iii)-(iv) were for app; (c) the merge
+    join for the customer lookup (item 2): ~8-10 µs, needs `gbs_spec`
+    (GirProof) under a run-time sortedness check of the customer table and
+    a cursor in the scan's accumulator; (d) `PGroupFoldT`'s instance
+    (item 3, unproved code): a few µs, and its proof against `GroupCore`
+    (the sibling `wasm-gproof` piece's method for `f_groupfold`).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
