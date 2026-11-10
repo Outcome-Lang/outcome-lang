@@ -207,6 +207,7 @@ theories/GirFuseResp.v
 theories/GirFuseRespProg.v
 theories/GirFuseFold.v
 theories/GirFuseTab.v
+theories/GirFuseLines.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v

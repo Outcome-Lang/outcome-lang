@@ -158,7 +158,11 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   (* =1 for a step program: [GirFuseTab.fuse_tab] ([fuse_fold], then
      rewrite 7 over the order table: [PGroupFoldT], no pairs built,
      [fuse_tab_step_ok]); =gf: [fuse_fold] alone (the previous =1, A/B) *)
-  let whole p = match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p in
+  (* =1 for a step program: [GirFuseLines.fuse_lines] ([fuse_tab]'s stages
+     with report's line, lines and response replaced, under a check, by one
+     loop appending each line straight onto the response body,
+     [fuse_lines_step_ok]); =tb: [fuse_tab] (the previous =1, A/B) *)
+  let whole p = match ni with Some n -> C.fuse_lines n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -172,7 +176,10 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
   | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
   | Some "gf" -> (match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p)
+  | Some "tb" -> (match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
+  (* =pre (diagnostic): [fuse_fold]'s stages before its group points *)
+  | Some "pre" -> (match ni with Some n -> C.fold_prog n (C.resp_prog n (C.view_prog n (C.fuse_prog p))) | None -> p)
   (* =v (diagnostic): the view step on GirFuse's rewrites, no group points *)
   | Some "v" -> (match ni with Some n -> C.view_prog n (C.fuse_prog p) | None -> C.fuse_prog p)
   | _ -> p

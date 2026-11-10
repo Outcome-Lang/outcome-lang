@@ -6345,6 +6345,77 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     a cursor in the scan's accumulator; (d) `PGroupFoldT`'s instance
     (item 3, unproved code): a few µs, and its proof against `GroupCore`
     (the sibling `wasm-gproof` piece's method for `f_groupfold`).
+- **Report's lines straight into the response body (eleventh holder =
+  fifth of round 5, 2026-11-09; `theories/GirFuseLines.v`, GIR side
+  proved, Print Assumptions closed for every theorem, whole tree builds;
+  no new primitive, no Wasm change: the fused code uses `PGroupFoldT`,
+  `PAppend`, `PBsearch`, `PGet` and native `OLt`/`OEq`/`OSub`).**
+  - *Where it applies.* Before the group points (after
+    `GirFuseFold.fold_prog`), report's step has three definitions in a
+    row, globals `c`, `c+1`, `c+2` (c = ni + 9): `line` (`d9t`: rewrite
+    7's `if(chk9 g16; glet(PArr(PGroupFold(pairs)); LINE); bail)`, LINE
+    `linet .. (innert g10 .. caseF)`: per sum row the customers between
+    two binary searches, a fresh string `name " " sum "\n"` per line,
+    sorted, merged with the view's empty input), `lines` (`itm m1 m2 g12
+    ts t (pc10t g14 cs10 g17 n1 n2 c)`: per request passing the guards
+    `cs10`, the tick rows with its id (`g17`, two searches), for each the
+    scan `scan19` of `line`'s rows putting `((rid), (c, t))` in front) and
+    `response` (`d11t`: per `lines` row `(rid, 200, ctype, jloop)`,
+    `jloop` GirFuse's join loop). The main and the later definitions read
+    neither `line` nor `lines`.
+  - *The step* (`blk`, program level): the three become `if C xnil d9;
+    if C xnil d10; if C F d11`. `C` (`ct`) = `chk9` of the four views'
+    inputs (`g16 g11 g12 g15`), `gcond g14 cs9` (one request, passing
+    `spent`'s guards: GirFuseTab's) and `gcond10` (one tick row, request 0
+    passes `lines`' guards, the tick row's id equals the request's). Under
+    `C` the two views are never computed (the empty array) and the
+    response is `F` (`ft`): `glet(PArr(PGroupFoldT(g13)); if(kchk;
+    with([0; nil; nil]; let(PGet(g14; 0); let(proj0; let(aloop; fresp))));
+    bail))`. `kchk`: the sums' keys strictly increasing (native `OLt`, one
+    pass; that makes the lines strictly sorted, so the original's
+    `PSortRows` is the identity and `lines`' one group is them in order).
+    `aloop`: one `range` over the sums read in increasing index order
+    (`len_minus_1_minus`), per sum the original's two searches, at most one
+    row between them (else bail), and that customer's line pieces appended
+    straight onto the body (`PAppend ps [body; name; case(sum; v0;
+    bail)]`, in place: nothing is allocated between two appends). `fresp`:
+    no row when the body is empty, else the one row `(rid, 200, ctype,
+    body)`. When `C` is false all three run as before.
+  - *Lemmas* (each `Print Assumptions`: closed): `blk_ok` (program
+    refinement from `bsem c C F d9 d10 d11`: for `G` of length `c` with
+    `C` true, `F` returning `w` at `G ++ [GA []; GA []]` gives `d9`,
+    `d10`, `d11` returning, the last `w`; the two dead globals by
+    `GirFuseView.run_defs_exc`/`geval_exc` twice), `round_ok` (one fused
+    round appends what the original's inner customer loop puts in front:
+    `lshape` none or one line `(k, t)`, `t` nonempty), `aloop_go`
+    (`rfacts` for every sum row, `foldp` of all lines = the body),
+    `line_scan`, `kchk_ok`, `keys_lt`, `lines_sorted_go` (by `row_cmp` and
+    by key), `d9_ok` (line's value `GA Lr`, via `GirFuseTab.tgf_ok`),
+    `scan19_ok`, `tk_ok` (the tick lookup over a one-row table: `gbs1`),
+    `lines`' value by `GirFuseRespProg.items_ok` (one request, `rfact` at
+    0), `d11_ok`, `lsem_ok` (= `bsem` for the templates), `lrw_ok`
+    (parameters parsed untrusted: `d9par`, `d10par`, `d11par`, `lpar2`,
+    `GirFuseTab.tpar`; templates checked by `teq2`/`teq3` = `teq2` with
+    `OSub`), `lscan_ok`, `lines_prog_ok`, `fuse_lines_ok`,
+    `fuse_lines_step_ok` (the `ir_step_ref` corollary).
+  - *Wiring*: `fuse_lines ni = tab_prog o gz_prog o lines_prog ni o
+    fold_prog ni o resp_prog ni o view_prog ni o fuse_prog`: fuse_tab's
+    stages with this step inserted before the group points (`lines`'
+    group code has to be `itm`-shaped for `items_ok`; after `gz_prog` it
+    is the group-point form, whose success would need a forward proof);
+    where it does not fire, it is `fuse_tab`. `OL_WASM_FUSE=1` =
+    `fuse_lines`, `=tb` = `fuse_tab` (the previous `=1`), `=pre`
+    (diagnostic) = fuse_fold's stages before its group points. Dump
+    (`OL_WASM_FUSE_DUMP=2`): defs 9, 10 = `if(C; PArr(nil); ..)`, def 11 =
+    `if(C; glet(PArr(PGroupFoldT(g13)); if(range(1; PLen(g21); true;
+    if(PBin lt(..); v1; bail)); with([0; nil; nil]; let(PGet(g14; v0);
+    let(proj0/3(v0); let(range(0; PLen(g21); ""; ..PAppend..); ..)))); bail));
+    ..)`.
+  - *Checked*: `check.sh` (six suite benchmarks, default and Wasm carried
+    kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`, reload and
+    chained): every hash equal to the Rust suite's, nothing bails, differs
+    or is refused. Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 both
+    settings, through the generated code, equal to `tick`.
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
