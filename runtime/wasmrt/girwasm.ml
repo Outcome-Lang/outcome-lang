@@ -51,6 +51,13 @@ let blib : C.prim_lib =
           match pr, ats with
           | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
           | _ -> C.proved_lib_st.C.pl_inst pr ats) }
+  (* measurement only: mixed_lib as it was before WasmLib.st_inst (the
+     stateful-step instances answered by the bench library) *)
+  | Some "mixed_old" ->
+      { C.mixed_lib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
+          | _ -> (match C.proved_inst pr ats with Some r -> Some r | None -> C.bench_inst pr ats)) }
   | _ -> C.mixed_lib
 
 (* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance

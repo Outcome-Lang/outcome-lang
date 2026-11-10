@@ -113,6 +113,13 @@ the per-piece status sections hold the details.
   `foot_lib` is now an alias).
   `GirWasmFootAll.sime_f_all` is closed (all `okA`, assuming `lib_ok` and
   `lib_okF`), with footprint companions for heads and concat chains.
+- Proved library for stateful steps (`wasm-plib`, 2026-11-09):
+  `WasmLib.proved_lib_st` (superset of `proved_lib`: PToList, the typed-nil
+  PArr/merges, vector-list merges, PArr on rows with list columns) with
+  `proved_lib_st_ok` (lib_ok) and `WasmLibStFoot.proved_lib_st_okF`
+  (lib_okF), closed; `OL_WASM_LIB=proved` selects it. Still refused in
+  every suite program: sort/merge of rows with a list column (collect
+  views). Section "Proved library: stateful steps".
 - Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
   `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
   module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
@@ -6568,3 +6575,172 @@ bookmarks 22, inventory 32, polls 27, reservations 31, and tickets 28.
 Artifacts: `scratch/round11-growth-corpus.log` and the validating
 `scratch/round11_corpus_summary.py`. This final pass did not rerun timing
 benchmarks; the incidental means printed by `corpus.exe` are ignored.
+
+## Proved library: stateful steps
+
+Piece `wasm-plib` (2026-11-09; worktree ../outcome-lang-wasm-plib, branch
+`wasm-plib`, from `wasm-backend` f2cc736, merged `wasm-backend` at b25e901).
+
+**State: items 1-2 done (commits 92ffc66, 59598d2), item 3 partly (one
+primitive family still refused, below), item 4 this section.** The
+library the step round-4 agent instantiates the tabled theorem at is
+**`WasmLib.proved_lib_st`**.
+
+### What was built
+
+- `OL_WASM_LIB=proved` (runtime/wasmrt/girwasm.ml) compiles with
+  `C.proved_lib_st` only (every instance proved); the unproved `PGroupFold`
+  measurement layer is not added under it. `OL_WASM_LIB=proved_ins`
+  (measurement only) adds `mixed_lib`'s `PInsRows` instance (`f_insrows`,
+  proved under its separate frame contract `WasmInsRowsRun`) for
+  copy-rule states. `extraction/Extract.v` exports `proved_lib` and
+  `proved_lib_st`.
+- `WasmLib.st_inst` (only the cases the stateful step needs),
+  `proved_inst_st p ats = match proved_inst p ats with Some r => Some r |
+  None => st_inst p ats end`, `proved_lib_st = mk_prim_lib proved_funcs
+  proved_inst_st` (no new library function). `proved_inst`/`proved_lib`
+  are UNCHANGED (`GirWasmCarriedProvedStep` proves their refusals by
+  reflexivity). `mixed_lib` now answers `proved_inst`, then `st_inst`,
+  then `bench_inst` (written out, not through `proved_inst_st`, so that
+  `GirWasmCarriedLoadCopy`'s `cbn [mixed_lib pl_inst proved_inst]` still
+  unfolds): the default runtime uses the new proved instances.
+- Instances, each with `inst_ok` and the footprint `inst_okF`; result
+  types as `GirWasmBench.bench_inst` gives them where it has the instance:
+  - `WasmPrimToList`: `PToList, [YA te] => (YV te, f_tolist)` (`f_arr_id`'s
+    code). Only `YA` is needed: `cprim` views a `YRef` table as `YA` for
+    `PToList` (`reads_tables`). `tolist_inst`, `tolist_instF`.
+  - `WasmPrimNil` (the generator's `XNil` is typed `YL YBot` and holds only
+    the empty list, `rflat_nil`): `PArr, [YL YBot] => (YA YBot, f_nil_arr)`
+    ((0, 0)); `PMergeRows`/`PMinusRows` at `[YL YBot; YV t]` (`f_nil_l
+    minus`: the second's words, or (0, 0)), `[YV t; YL YBot]` (`f_nil_r`:
+    the first's words), `[YL YBot; YL t]` (`f_nil_ll minus`), `[YL t;
+    YL YBot]` (`f_nil_rl`, the result stays a list: `cgh_next`'s
+    `PMergeRows [enc_rows; XNil]`). Theorems `nil_arr_inst(F)`,
+    `nil_l_inst(F)`, `nil_r_inst(F)`, `nil_ll_inst(F)`, `nil_rl_inst(F)`:
+    `forall L minus n t, inst_ok alloc L (mv_prim minus n) [..] (..) f`.
+  - `WasmPrimMergeL`: `PMergeRows`/`PMinusRows` at `[YV (YT a); YL (YT b)]`
+    (genh's `encs`: the carried table merged with the tick's input rows)
+    and `[YL (YT a); YV (YT b)]`, gated by `ml_ready a b` (same flat row,
+    0 < msize < 2^31): `f_mergevl minus ts` / `f_mergelv minus ts`. The
+    list is copied to an array (`l2a`: `f_sortv`'s count/copy passes with
+    a constant comparison, as `f_arr_list`), then `WasmMergeV`'s
+    allocation, merge step and tails (`mg`), in one function with the
+    sort kernel's 16 locals (`SL`). Run lemmas `l2a_run`, `mg_run` (over
+    `RowOrigin.mergeg`, which accepts any locals after the merge's own and
+    rows that are byte copies of rows of the call's memory), `vl_run`,
+    `lv_run` carry a source predicate `origin`: `origin := rmem` gives
+    `mergevl_inst`/`mergelv_inst`, `origin := rY a b m hp` gives
+    `mergevl_instF`/`mergelv_instF` (via `WasmRowFoot.copied_array_fsY`).
+  - `WasmPrimArrPtr`: `PArr, [YL te] => (YA te, f_arr_list te)` when
+    `arr_ptr_ready te` (`ptr_tree`: rows of scalars, strings and LIST
+    fields; every relation has an `encs` entry `PArr [enc_rows ..]`, and a
+    view with a `collect` column has rows like `(int, list<..>)`).
+    `f_arr_list` is unchanged; its run is replayed (`arr_ptr_run`) with
+    `rY_ptr_reloc` (a list field's pointer is copied and its cells stay
+    below the call's arena top: `rY_mono`, `cells_mono`, `cellsO_mono`).
+    `arr_ptr_inst`, `arr_ptr_instF`, `inline_ptr`.
+- Library theorems: `WasmLib.st_inst_ok`, **`WasmLib.proved_lib_st_ok :
+  lib_ok GirWasm.alloc proved_lib_st`** (the first branch from
+  `proved_lib_ok` through `GirWasmLibFoot.inst_ok_funcs`),
+  `WasmLibStFoot.st_inst_okF`, **`WasmLibStFoot.proved_lib_st_okF :
+  lib_okF GirWasm.alloc proved_lib_st`**. Print Assumptions of every
+  instance theorem and of these four: "Closed under the global context".
+  (WasmLib.v's doc comment above `st_inst` lists ToList/Nil/MergeL; the
+  ArrPtr case was added after it was written.)
+
+### Refused instances (OL_GEN_KIND=w OL_WASM_LIB=proved OL_WASM_DIAG=1, all
+six suite benchmarks, OL_WASM_FUSE 0 and 1; script `plib_suite_diag.sh`)
+
+Before (`proved_lib`, 92ffc66; a missing `PToList` is typed by `prim_rt` as
+a list, so its consumers show as list merges): `PToList` on every carried
+table (`arr<(int, str, bool)>`, `arr<(int, str)>`, `arr<(int, int)>`,
+`arr<(int, int, int)>`, `arr<(int, list<..>)>`); `PMergeRows
+[list<bot>; vec<(int, int)>]`; `PMergeRows [list<T>; list<T>]` and
+`[list<(int, str)>; vec<(int, str)>]` (behind `PToList`); `PArr
+[list<(int, list<(int, str)>)>]`, `[list<(int, list<int>)>]`,
+`[list<(int, list<(int, int)>)>]`; `PSortRows` and `PMergeRows` on rows
+with a list column.
+
+After (`proved_lib_st`, 59598d2): ONE family left, in every suite program:
+the collect view's rows `(int, list<..>)`: `PSortRows
+[list<(int, list<(int, str)>)>]` (todo, all four), `[list<(int,
+list<int>)>]` (reach-200), `[list<(int, list<(int, int)>)>]`
+(report-300x1500), and the merge of the view's table with those rows
+(`PMergeRows [vec<R>; vec<R>]`; printed with a list second argument because
+the missing `PSortRows` is typed by `prim_rt`). So no suite step compiles
+under `proved_lib_st` yet. Copy-rule states (todo) also need `PInsRows`,
+not in `proved_lib_st` (`OL_WASM_LIB=proved_ins` adds it); the diagnostic
+stops at the first refused definition, so that was not reached.
+
+**Next (the blocker for item 3)**: row comparison with list columns.
+`WasmRows.cmpb` compares flat columns only, and the `PSortRows`,
+`PMergeRows`/`PMinusRows` instances (`sortrows_inst`, `mergev_inst`,
+`mergevl_inst`) are gated on `forallb flat_col`. The collect rows need
+`row_cmp` on a `GL` field (`value_cmp`, lexicographic over the cells;
+elements ints or flat rows): a cell-walking comparison block with a
+`cmpb_spec`-style lemma, then those gates widened to "flat or list of
+flat" (row copies are already pointer-safe: `rY_ptr_reloc`). Then re-run
+the diagnostic to find what follows (PInsRows for copy-rule states is the
+step agent's `proved_lib_ins`).
+
+### Checks
+
+- Whole Rocq tree green at 92ffc66 and at 59598d2 (after merging
+  `wasm-backend` b25e901; `GirWasmCarriedProvedStep.v` and
+  `GirWasmCarriedProvedSuffix.v` build unchanged).
+- `./wasmrt.sh 'cd runtime && OL_GEN=check dune test'`: passes (default
+  library, which now routes through `st_inst`).
+- `bench/fusionvar/check.sh` with `OL_WASM_LIB=proved`: every Wasm run
+  refused (as above). With the default library (which changed): all six
+  benchmarks, `OL_WASM_FUSE=0` and `=1`, reload and no-reload, every hash
+  equal to the default path's, nothing refused, wrong or different.
+- Corpus (agreement half of `bench/corpus.sh`: scratchpad
+  `plib_corpus.sh`, the same `one.sh` per program with `-e OL_WASM_LIB`
+  passed into the container, no timings), default library: todo, guestbook, notes agree (41/41 events through the Wasm kind under `OL_GEN=check`, fuse 0 and 1, digests equal to the default kind); the remaining programs were still queued on the build lock at this commit (outputs in the scratchpad `wasm-plib/corpus_default/`, see the last commit of this section).
+- Measurement: the brief's (todo-get-1000 and report-300x1500 with
+  `OL_WASM_LIB=proved` vs default) is not possible yet: neither compiles
+  under `proved_lib_st` (collect rows). Measured instead what the change
+  does to the DEFAULT path: `OL_WASM_LIB=mixed_old` (girwasm.ml,
+  measurement only) is `mixed_lib` as it was before `st_inst` (those
+  instances answered by the bench library). Module-only carried step
+  (`OL_WASM_PROF=1`), 7 interleaved rounds, benchq headless 2 cores,
+  medians µs (two other agents' full Rocq builds and the corpus replay
+  running; loaded machine):
+
+  | benchmark | fuse | default (new mixed) | mixed_old |
+  |---|---|---|---|
+  | todo-post-1000 | 0 / 1 | 3.0 / 3.0 | 2.8 / 2.9 |
+  | todo-get-1000 | 0 / 1 | 179.7 / **46.6** | 183.6 / **41.2** |
+  | report-300x1500 | 0 / 1 | 206.8 / **135.2** | 205.3 / **129.6** |
+  | reach-200 | 0 / 1 | 55.7 / 46.9 | 57.8 / 46.9 |
+
+  So the proved instances cost ~13% on fused todo-get-1000 and ~4% on
+  fused report (unfused: within noise). Not yet attributed; the suspects
+  are the vector-list merge (`f_mergevl` copies the list to an array
+  before merging; the bench `merge_arr_fn` walks the cells directly) and
+  `f_arr_list` (count pass, then copy) where the bench `arr_fn` was used
+  for rows with list columns. `OL_WASM_VARIANT=p` (instruction counts per
+  function) on both settings would say which (queued at this commit). If it is the
+  merge, a direct vector-list merge (cells walked, as `WasmMerge.v`
+  began for two lists) avoids the copy; until then `mixed_lib` could
+  route `[YV; YL]` merges to the bench instance for speed while
+  `proved_lib_st` keeps the proved one. (The notes' older todo-post-1000
+  step of 0.5-0.7 µs predates this change: `mixed_old` is 2.8 µs too.)
+  For reference, against the all-bench library (`OL_WASM_LIB=bench`,
+  5 rounds): todo-post 3.0 vs 10.5, todo-get fused 47 vs 46, report fused
+  136 vs 144.
+
+### Pitfalls met
+
+- Section `Let`s (`sz := Z.of_N szN`) are inlined when the section closes:
+  a lemma from another section states `Z.of_N (msize (YT ts))`, so
+  `change (Z.of_N (msize (YT ts))) with sz in E` before `rewrite E`, or
+  keep the goal unfolded. Avoid `set` variables in goals a lemma's
+  equation must match (pass explicit terms; use `remember`): lia does not
+  see `set` bodies, and a `rewrite` of a hypothesis about a `set` variable
+  silently failed inside `gw` (`2^32-1 <? tot1`).
+- Section hypotheses are abstracted only when used:
+  `WasmRowFoot.fields_relocF` takes `Hlim` but not `Hsame`.
+- `proved_inst`'s `PArr, [YL te]` case shadows any later `[YL YBot]` case:
+  new cases belong in `st_inst`, reached only when `proved_inst` is None.
+- The build lock is contended: single-file checks waited up to 20 min.
