@@ -170,4 +170,8 @@
 (test
  (name wasm_proved_stateful)
  (modules wasm_proved_stateful)
- (libraries oc_core ollang olc zarith))
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm)
+ (action
+  (setenv OL_GEN check
+   (setenv OL_WASM_LIB proved
+    (run %{test})))))

@@ -1,5 +1,50 @@
 # A proved WebAssembly backend for GIR
 
+## Update 2026-11-10: the stateful table-shape obligation is closed
+
+`GirWasmCarriedStateShape.proved_st_tables_arrays` proves the first of
+the two remaining stateful STEP obligations. It follows `cgh_next` back
+to the generated `PArr` definition, carries its type through `cdefs`,
+and uses the compiler's table-type check to exclude bottom and reference
+types. It applies to `proved_lib_st`, with no state-free restriction.
+`step_gst_sound_st_from_provenance` supplies this proof to the existing
+assembly. **Allocation provenance remains an explicit argument.**
+
+`GirWasmCarriedStateOrigin.v` closes concrete supporting facts for that
+argument: `sortrows_normal_origin` and `mergev_normal_origin` retain the
+actual pre-call memory, allocation top and copied row addresses for any
+normally returning call, without a caller-supplied fuel bound.
+`copied_row_payload_before` and `copied_array_payloads_out` prove that a
+fresh row buffer's string payloads precede that buffer. The source
+descriptor's bounds suffice; tuple padding is not silently assumed to
+be bounded by `rmem`. These facts are proved, but do **not** yet establish
+`step_prefix_tables` for the whole generated prefix.
+
+Remaining provenance work: recover the per-definition allocation trace
+from `step_reached`; frame each earlier table across later definitions
+that use only the pre-table global context; compose row origins through
+the added/removed-row `PMinusRows` calls and the output decoding code.
+Then instantiate `step_gst_sound_st_from_provenance` with the resulting
+proof. The compiler and its accepted fragment have not been changed to
+avoid this obligation. There is no unconditional stateful STEP theorem
+or default-on claim in this update.
+
+The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
+well as compiling directly with `proved_lib_st`. All **520 ticks** agree
+with `ist_tick` on outputs, additions, deletions and dumped state. Cases
+include integer and string replacement, two tables sharing strings,
+generated strings, retained rows, empty transitions, zero/9-byte/normal
+gaps, and reclamation after every step. Dune sets `OL_GEN=check` and
+`OL_WASM_LIB=proved` for the test action. A direct invocation must set
+both variables; a build without Wasmtime explicitly skips execution.
+
+Validation in `ol-dev:wasmrt`: the full registered Rocq build and new
+assumption checks pass; the 520 proved-library ticks, all 336 existing
+carried ticks, and the existing server agreement/rollback suites pass.
+The server tests also exercise 39 pre-insertion traps and 53 failures
+after insertion. Logs are in the main checkout's
+`scratch/wasm-recovery/verify.log` and `stateful-runtime.log`.
+
 ## Recovery 2026-11-09 (Codex, `codex/wasm-resume-20261109`)
 
 The Claude conversation **Outcome lang evaluation** stopped at its usage

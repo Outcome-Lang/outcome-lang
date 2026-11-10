@@ -231,3 +231,5 @@ theories/GirWasmFootOutCode.v
 theories/GirWasmCarriedProvedSuffix.v
 theories/GirWasmCarriedSuffixTab.v
 theories/GirWasmCarriedStateful.v
+theories/GirWasmCarriedStateShape.v
+theories/GirWasmCarriedStateOrigin.v

@@ -4,7 +4,8 @@
     state-free impossibility theorem. The generator's table-shape fact
     and the prefix's allocation provenance remain explicit premises of
     [step_gst_sound_st_from_prefix]; this is not an unconditional
-    correctness theorem for stateful programs. *)
+    correctness theorem for stateful programs. GirWasmCarriedStateShape
+    supplies the table-shape premise; allocation provenance is still open. *)
 From OC Require Import Gir WasmSub GirWasm WasmLib WasmLibStFoot
   GirWasmCarriedSuffixTab.
 Set Default Timeout 20.
