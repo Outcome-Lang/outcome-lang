@@ -415,6 +415,7 @@ Theorem cstep_split_code : forall L db pr ins sts outs es tables fn cE,
   fresh_vt I32 c9 = (kd, c10) /\ fresh_vt I32 c10 = (kq, cE) /\
   List.length ts = List.length outs /\ List.length tc = List.length sts /\
   forallb (forallb flat_col) outs = true /\
+  forallb tab_type_ok (combine tc sts) = true /\ forallb row_size_ok sts = true /\
   fn = mk_func [I32] [I32] (skipn 1 (c_locals cE))
     (ip ++ (tp ++ counts_pro 0 ks) ++ (cd ++ ce) ++
      (cc ++ mk ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++ epi ++ te) ++
@@ -435,7 +436,10 @@ Proof.
   destruct (cexps _ _ _ _ _ _) as [[[allts allcode] cx]|] eqn:Ex; [| discriminate].
   destruct (mk_record allts cx) as [mk cr] eqn:Em.
   cbn beta iota zeta in H.
-  destruct (Nat.eqb (List.length allts) (List.length outs + List.length sts)) eqn:Eq; [| discriminate].
+  destruct (Nat.eqb (List.length allts) (List.length outs + List.length sts) &&
+    forallb tab_type_ok (combine (skipn (List.length outs) allts) sts) && forallb row_size_ok sts) eqn:Eq;
+    [| discriminate].
+  apply andb_true_iff in Eq as [Eq Rsz]. apply andb_true_iff in Eq as [Eq Tty].
   apply Nat.eqb_eq in Eq.
   destruct (fresh_vt I32 cr) as [kr c3] eqn:E3.
   destruct (fresh_vt I32 c3) as [kf c4] eqn:E4.
@@ -455,7 +459,7 @@ Proof.
   assert (Ltc : List.length tc = List.length sts) by lia.
   assert (Skip : skipn (List.length outs) (ts ++ tc) = tc).
   { rewrite <- Lt, skipn_app, skipn_all, Nat.sub_diag. reflexivity. }
-  rewrite Skip in Ete |- *.
+  rewrite Skip in Ete, Tty |- *.
   exists Gi, ip, c0, Gt, tp, ct, ks, c, Gs, cd, c1, ts, ce, c2, tc, cc, cx,
     mk, cr, kr, c3, kf, c4, epi, kh, c5, te, kp, c6, ke, c7, kscan, c8, kl, c9, kd, c10, kq.
   repeat split; try eassumption.
@@ -562,7 +566,8 @@ Proof.
   rewrite Main, GirWasmWrites.cexp_tup in H.
   destruct (cexps _ _ _ _ _ _) as [[[ts code] cx]|] eqn:Ex; [| discriminate].
   destruct (mk_record ts cx). cbn beta iota zeta in H.
-  destruct (Nat.eqb (List.length ts) (List.length outs + List.length sts)) eqn:Len; [| discriminate].
+  destruct (Nat.eqb (List.length ts) (List.length outs + List.length sts) && _ && _) eqn:Len; [| discriminate].
+  apply andb_true_iff in Len as [Len _]. apply andb_true_iff in Len as [Len _].
   apply Nat.eqb_eq in Len. rewrite <- (cexps_length _ _ _ _ _ _ _ _ _ Ex). exact Len.
 Qed.
 

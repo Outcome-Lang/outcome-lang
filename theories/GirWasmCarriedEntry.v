@@ -314,7 +314,7 @@ Proof.
   destruct (cdefs L db (Gi ++ Gt) (gp_defs p) c) as [[[Gs cd] c1]|] eqn:Ed; [| discriminate].
   destruct (cexp L db Gs [] (gp_main p) c1) as [[[rt cm] c2]|] eqn:Em; [| discriminate].
   destruct rt as [| | | | | ts | | | | | |]; try discriminate.
-  destruct (Nat.eqb (List.length ts) (List.length outs + List.length sts)); [| discriminate].
+  destruct (Nat.eqb (List.length ts) (List.length outs + List.length sts) && _ && _); [| discriminate].
   cbv beta iota zeta delta [fresh_vt] in H. cbn [c_locals c_data c_insts] in H.
   repeat match type of H with
   | context [rows_epi ?kr ?ts ?os ?cx] => destruct (rows_epi kr ts os cx) as [[[epi kh] ce]|] eqn:Eepi

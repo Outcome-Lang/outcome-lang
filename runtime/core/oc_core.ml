@@ -40811,6 +40811,23 @@ let rec fresh_i32s n0 c =
     let (ks, c2) = fresh_i32s n' c1 in ((k0 :: ks), c2))
     n0
 
+(** val tab_type_ok : (gty * ty list) -> bool **)
+
+let tab_type_ok x =
+  match fst x with
+  | YA t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
+  | YRef t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
+  | _ -> false
+
+(** val row_size_ok : ty list -> bool **)
+
+let row_size_ok tys =
+  N.ltb (msize (YT (List.map ty_gty tys)))
+    (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))
+
 (** val cstep0 :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
     ty list list -> cst0 -> (func * cst0) option **)
@@ -40835,7 +40852,11 @@ let cstep0 l0 db0 p ins2 sts outs c00 =
              let (rt, cm) = p5 in
              (match rt with
               | YT ts ->
-                if (=) (length ts) (add (length outs) (length sts))
+                if (&&)
+                     ((&&) ((=) (length ts) (add (length outs) (length sts)))
+                       (forallb tab_type_ok
+                         (combine (skipn (length outs) ts) sts)))
+                     (forallb row_size_ok sts)
                 then let (kr, c3) = fresh_vt I32 c2 in
                      let (kf, c4) = fresh_vt I32 c3 in
                      (match rows_epi kr ts outs c4 with
@@ -40896,14 +40917,6 @@ let cstep0 l0 db0 p ins2 sts outs c00 =
            | None -> None)
         | None -> None)
   else None
-
-(** val tab_type_ok : (gty * ty list) -> bool **)
-
-let tab_type_ok x =
-  match fst x with
-  | YA t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
-  | YRef t0 -> gty_eqb t0 (YT (List.map ty_gty (snd x)))
-  | _ -> false
 
 (** val cload :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> cst0 ->

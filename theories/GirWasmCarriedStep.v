@@ -304,7 +304,7 @@ Proof.
     as (Gi & ip & c0 & Gt & tp & ct & ks & c & Gs & cd & c1 & ts & ce & c2 & tc & cc & cx &
       mk & cr & kr & c3 & kf & c4 & epi & kh & c5 & te & kp & c6 & ke & c7 & kscan & c8 &
       kl & c9 & kd & c10 & kq & Ei & Et & Ek & Ed & Ee & Ec & Em & E3 & E4 & E5 & Ete &
-      E6 & E7 & E8 & E9 & E10 & E11 & Lts & Ltc & Flat & Fn).
+      E6 & E7 & E8 & E9 & E10 & E11 & Lts & Ltc & Flat & _ & _ & Fn).
   destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
   rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
   apply andb_true_iff in MainA as [EsA TablesA].
