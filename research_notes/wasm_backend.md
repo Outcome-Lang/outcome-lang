@@ -28,8 +28,19 @@ the per-piece status sections hold the details.
   (no `PToList` instance; `PArr [XNil]` and `PMergeRows [XNil; _]` have no
   instance at `YL YBot`), so at `proved_lib` the theorem would cover only
   state-free programs. Piece `wasm-plib` (started 2026-11-09) adds those
-  instances, proved, to `proved_inst` (handoff section "Proved library:
-  stateful steps" when it lands).
+  instances, proved, as a SUPERSET library `WasmLib.proved_lib_st`
+  (`proved_lib` itself is unchanged, so the stateless route below keeps
+  compiling; `mixed_lib` falls back through it; handoff section "Proved
+  library: stateful steps" when it lands).
+  Third STEP holder, merged at bcf5a40: `step_keep_ownership` closed for any
+  library; `step_gst_sound_proved` (GirWasmCarriedProvedSuffix.v) is
+  `step_gst_sound` at `proved_lib` with NO premise, "Closed under the
+  global context", but through `proved_step_stateless` (at `proved_lib`
+  every step input has no tables), so it covers state-free programs only.
+  Round 4 (live, `wasm-cstep`): the lwf1 fix, the tabled `step_suffix_save`
+  for a general library modulo named instance hypotheses, then the
+  instantiation at `proved_lib_st` (`step_gst_sound_proved_st`), then the
+  `proved_lib_ins` restriction plan.
 - Fusion (third holder, merged at f2cc736): the two page copies are gone,
   LIGHT is unboxed, and rewrite 7 (`PGroupFold`, GIR side proved, Wasm
   instance `WasmGroupFold.f_groupfold` NOT proved) is wired as
@@ -49,9 +60,12 @@ the per-piece status sections hold the details.
   `proved_lib`); `wasm-fuse` round 4 (report: full rewrite 7 over the order
   table, remaining per-row work; `OL_WASM_FUSE=rs` stays all-proved);
   `wasm-gproof` (prove `f_groupv` and `f_groupfold` against `GroupCore`,
-  move them into `proved_inst`). Held until `wasm-cstep` lands (it depends
-  on the compiled step's shape): the compiler per-row piece for todo
-  (item 4). Worktrees: ../outcome-lang-wasm-{cstep,plib,fuse,gproof}.
+  move them into `proved_inst`); `wasm-cperf` (compiler per-row piece for
+  todo, started after the third STEP holder landed: attribution by parts,
+  the scan compile case, `PAppend` inlined, then the parked PArith
+  constant-leaf + Barrett branch `wasm-simA-parith-wip`; it must not touch
+  `compile_carried`'s wrapper). Worktrees:
+  ../outcome-lang-wasm-{cstep,plib,fuse,gproof,cperf}.
 - Numbers (module-only step, carried kind, benchq headless 2 cores,
   interleaved medians, other agents' builds running): todo-get-1000 unfused
   190.6, fused 42.3, `fd` 41.5-43.1, handwritten 16.7; report-300x1500
