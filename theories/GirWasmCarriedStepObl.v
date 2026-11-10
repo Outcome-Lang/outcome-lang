@@ -180,6 +180,8 @@ Proof.
   destruct (tyof C h); [| discriminate]. cbn [obind] in H.
   destruct (cg_merge _ _ _ _) as [m|] eqn:E; [| discriminate].
   cbn [obind] in H. injection H as <-. cbn [okA prim_okA2 prim_okA forallb].
+  assert (Typed : okA (typed_empty_rows l m) = okA m) by (destruct m; reflexivity).
+  rewrite Typed.
   rewrite (cg_merge_okA _ _ _ _ _ B E). reflexivity.
 Qed.
 

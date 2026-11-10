@@ -8508,6 +8508,8 @@ val cg_merge : (rule -> cctx) -> ty list -> rule list -> ge -> ge option
 
 val rules_of0 : rule list -> rel -> rule list
 
+val typed_empty_rows : ty list -> ge -> ge
+
 val cg_head : cctx -> rule list -> rel -> ge -> ge option
 
 val dedup_rels : rel list -> rel list
@@ -10025,6 +10027,8 @@ val ins_types : vt list
 val f_insrows : gty -> gty list -> func
 
 val f_tolist : func
+
+val f_nil_vec : func
 
 val f_nil_arr : func
 

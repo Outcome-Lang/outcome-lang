@@ -16,9 +16,11 @@
     - [PMergeRows]/[PMinusRows] on [YV t; YL YBot]: [gmerge a [] = a] and
       [gminus a [] = a], the first argument's own words ([f_nil_r]).
 
-    The result types are those of [GirWasmBench.bench_inst] ([YV (join
-    YBot t)] = [YV t] for the merges), so a program compiles to the same
-    types under either library.
+    Those instances retain [GirWasmBench.bench_inst]'s result types.
+    [PSortRows ts] on [YL YBot] additionally returns a typed empty vector
+    ([f_nil_vec]): its declared row schema, current arena top and zero
+    capacity let an empty replacement satisfy the carried table checks
+    and allocation-provenance invariant.
 
     This file depends on Stdlib, [WasmSub], [GirWasm], [WasmBridge],
     [GirWasmFoot], [GirWasmLibFoot], [WasmMergeV] (for [mv_prim]) and
@@ -78,6 +80,65 @@ Proof.
   destruct ws as [|[p|z] [|[c|z'] [|]]]; destruct v; cbn [rflat] in H; try contradiction.
   exists p, c, l. auto.
 Qed.
+
+(** ** [PSortRows] on [YL YBot] *)
+
+(** A typed empty vector starts at the current allocation top, with zero
+    capacity. This also supplies the freshness needed by carried tables. *)
+Definition f_nil_vec : func := mk_func [I32] [I32; I32] [] [IGlobalGet 0; IConst I32 0].
+
+Lemma fsY_empty_top : forall a b s hp t,
+  arena (s_globals s) (s_mem s) hp ->
+  fsY a b (mem_bytes (s_mem s)) hp (YV t) [V32 (Z.of_N hp); V32 0] (GL []).
+Proof.
+  intros a b s hp t (tail & Globals & Hmem & H8 & H32 & Hpages).
+  cbn [fsY]. split; [lia |]. split; [lia |].
+  split; [split; [reflexivity | lia] |].
+  split; [unfold inb; cbn [List.length N.of_nat]; rewrite N2Z.id; lia | exact I].
+Qed.
+
+Lemma nil_vec_step : forall M k s st hp F,
+  (1 <= F)%nat -> nth_error (wm_funcs M) k = Some f_nil_vec ->
+  arena (s_globals s) (s_mem s) hp ->
+  step M (exec F M) (ICall k) s (rev [V32 0] ++ st) =
+    ONormal (mk_state (s_locals s) (s_globals s) (s_mem s))
+      (rev [V32 (Z.of_N hp); V32 0] ++ st).
+Proof.
+  intros M k s st hp F HF Hk (tail & Globals & Bounds).
+  destruct F as [|F]; [lia |]. destruct s as [locs gs m]. cbn in Globals. subst gs.
+  unfold f_nil_vec in Hk. tl_enter Hk.
+  cbn [seq step exec_basic nth_error s_globals mkval]. tl_done.
+Qed.
+
+Theorem nil_sort_inst : forall L ts,
+  inst_ok GirWasm.alloc L (PSortRows ts) [YL YBot] (YV (YT (map ty_gty ts))) f_nil_vec.
+Proof.
+  intros L ts. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs Hpre Hk Har Hargs.
+  destruct (rflats1 _ _ _ _ _ Hargs) as [v1 [-> A1]].
+  destruct (rflat_nil _ _ _ _ A1) as [-> ->].
+  change (prim_sem (PSortRows ts) [GL []]) with (Some (GL [])). split.
+  - apply call_spec_fuel with (N := 1%nat). intros F HF.
+    rewrite (nil_vec_step M k s st hp F HF Hk Har).
+    apply tl_spec_same; [exact Har |].
+    eapply fsY_rflat. exact (fsY_empty_top 0 0 s hp _ Har).
+  - intros v _. exists 1%nat. rewrite (nil_vec_step M k s st hp 1 (le_n _) Hk Har). discriminate.
+Qed.
+
+Theorem nil_sort_instF : forall L ts,
+  inst_okF GirWasm.alloc L (PSortRows ts) [YL YBot] (YV (YT (map ty_gty ts))) f_nil_vec.
+Proof.
+  intros L ts M k s st hp ws vs a b Hpre Hk Har Hb Hf.
+  destruct (fsYs1 _ _ _ _ _ _ _ Hf) as [v1 [-> A1]].
+  destruct (fsY_nil _ _ _ _ _ _ A1) as [-> ->].
+  change (prim_sem (PSortRows ts) [GL []]) with (Some (GL [])).
+  apply call_specF_fuel with (N := 1%nat). intros F HF.
+  rewrite (nil_vec_step M k s st hp F HF Hk Har).
+  apply (call_specF_same s st hp); [exact Har | apply fsY_empty_top; exact Har].
+Qed.
+
+Print Assumptions nil_sort_inst.
+Print Assumptions nil_sort_instF.
 
 (** ** [PArr] on [YL YBot] *)
 

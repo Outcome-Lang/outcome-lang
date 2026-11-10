@@ -612,8 +612,19 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
   let (gi, _), c1 = C.in_globals 0 ins { C.c_locals = [ C.I32 ]; C.c_data = []; C.c_insts = [] } in
   let (gt, _), c2 = C.tab_globals 0 sts c1 in
   let rec go gs i c = function
-    | [] -> Printf.eprintf "diag carried: every step definition types; main: %s
-%!" (ge_str 6 k.C.gk_step.C.gp_main)
+    | [] ->
+        Printf.eprintf "diag carried: every step definition types; main: %s\n%!"
+          (ge_str 6 k.C.gk_step.C.gp_main);
+        (match C.cexp0 blib db gs [] k.C.gk_step.C.gp_main c with
+         | Some ((C.YT ts, _), _) ->
+             let tables = List.filteri (fun i _ -> i >= List.length rows) ts in
+             if List.length tables = List.length sts then
+               List.iteri (fun i (t, schema) ->
+                 Printf.eprintf "diag carried: next table %d: %s; expected %s; schema check %s\n%!"
+                   i (gty_str t) (gty_str (C.YA (C.YT (List.map C.ty_gty schema))))
+                   (if C.tab_type_ok (t, schema) then "accepted" else "REFUSED"))
+                 (List.combine tables sts)
+         | _ -> ())
     | d :: r ->
         (match C.cdefs blib db gs [ d ] c with
          | Some ((gs', _), c') -> go gs' (i + 1) c' r

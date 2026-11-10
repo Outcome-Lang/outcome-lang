@@ -489,11 +489,20 @@ Fixpoint cg_merge (ctx : rule -> cctx) (ts : list ty) (rs : list rule) (base : g
 
 Definition rules_of (rs : list rule) (h : rel) : list rule := filter (fun r => String.eqb (head r) h) rs.
 
+(** An empty replacement still has its declared row schema. Sorting an
+    empty list preserves its value and lets a backend give it that schema. *)
+Definition typed_empty_rows (ts : list ty) (e : ge) : ge :=
+  match e with XNil => XPrim (PSortRows ts) [XNil] | _ => e end.
+
+Lemma typed_empty_rows_sem : forall ts e G rho,
+  geval G rho (typed_empty_rows ts e) = geval G rho e.
+Proof. intros ts e G rho. destruct e; reflexivity. Qed.
+
 (** A head's new table: [base] (a sorted list) with its rules' rows. *)
 Definition cg_head (C : cctx) (rs : list rule) (h : rel) (base : ge) : option ge :=
   do ts <- tyof C h;
   do m <- cg_merge (fun _ => C) ts (rules_of rs h) base;
-  Some (XPrim PArr [m]).
+  Some (XPrim PArr [typed_empty_rows ts m]).
 
 Fixpoint dedup_rels (l : list rel) : list rel :=
   match l with

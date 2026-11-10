@@ -182,6 +182,9 @@ Proof.
   destruct (tyof C h); [| discriminate]. cbn [obind] in H.
   destruct (cg_merge _ _ _ _) as [m|] eqn:E; [| discriminate].
   cbn [obind] in H. injection H as <-. cbn [globals_below gok  forallb].
+  assert (Typed : globals_below limit (typed_empty_rows l m) = globals_below limit m)
+    by (destruct m; reflexivity).
+  rewrite Typed.
   rewrite (cg_merge_scope _ _ _ _ _ (fun _ => Cscope) B E). reflexivity.
 Qed.
 

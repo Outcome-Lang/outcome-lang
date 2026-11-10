@@ -2,8 +2,8 @@
 
     [proved_lib_st] answers [proved_inst] first, then [st_inst] (the
     instances the generator's carried step needs for state relations:
-    [PToList] on arrays, the untyped empty list under [PArr] and the row
-    merges, and the merges of a row vector with a row list). Its footprint
+    [PToList] on arrays, typed empty sorts, the untyped empty list under
+    [PArr] and the row merges, and the merges of a row vector with a row list). Its footprint
     obligation [lib_okF] is [WasmLibFoot.proved_lib_okF] for the first and
     the companions in [WasmPrimToList], [WasmPrimNil], [WasmPrimMergeL] for
     the second. *)
@@ -23,7 +23,7 @@ Proof.
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
-  first [ apply tolist_instF | apply nil_arr_instF | apply arr_ptr_instF; assumption
+  first [ apply tolist_instF | apply nil_sort_instF | apply nil_arr_instF | apply arr_ptr_instF; assumption
         | apply (nil_l_instF _ false) | apply (nil_l_instF _ true)
         | apply (nil_r_instF _ false) | apply (nil_r_instF _ true)
         | apply (nil_ll_instF _ false) | apply (nil_ll_instF _ true)

@@ -723,7 +723,7 @@ Print Assumptions proved_lib_ok.
     merge it with the rows of the tick's input facts ([PMergeRows] on a
     vector and a list), and [cg_head] builds from the untyped empty list
     ([PArr], [PMergeRows], [PMinusRows] with a [YL YBot] argument).
-    [st_inst] has those instances, each proved ([WasmPrimToList],
+    [st_inst] has those instances and typed empty sorts, each proved ([WasmPrimToList],
     [WasmPrimNil], [WasmPrimMergeL]); [proved_lib_st] answers
     [proved_inst] first, then [st_inst]. [proved_inst] itself is
     unchanged ([GirWasmCarriedProvedStep] relies on its refusals).
@@ -732,6 +732,7 @@ Print Assumptions proved_lib_ok.
 Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   match p, ats with
   | PToList, [YA te] => Some (YV te, f_tolist)
+  | PSortRows ts, [YL YBot] => Some (YV (YT (map ty_gty ts)), f_nil_vec)
   | PArr, [YL YBot] => Some (YA YBot, f_nil_arr)
   | PArr, [YL te] => if arr_ptr_ready te then Some (YA te, f_arr_list te) else None
   | PMergeRows _, [YL YBot; YV t] => Some (YV t, f_nil_l false)
@@ -764,7 +765,7 @@ Proof.
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
-  first [ apply tolist_inst | apply nil_arr_inst | apply arr_ptr_inst; assumption
+  first [ apply tolist_inst | apply nil_sort_inst | apply nil_arr_inst | apply arr_ptr_inst; assumption
         | apply (nil_l_inst _ false) | apply (nil_l_inst _ true)
         | apply (nil_r_inst _ false) | apply (nil_r_inst _ true)
         | apply (nil_ll_inst _ false) | apply (nil_ll_inst _ true)

@@ -1,8 +1,8 @@
 (* Non-vacuity checks for the stateful proved library. Generated programs
    must compile with proved_lib_st alone. With Wasmtime, also compare
    outputs, deltas and dumped state against ist_tick across repeated
-   replacements and reclamation. These checks do not replace the open
-   carried-prefix provenance proof. *)
+   replacements and reclamation, including deletion of every row when
+   a state relation has no next rule. *)
 module C = Oc_core
 
 let vi n = C.VInt (Zint.z_of_int n)
@@ -51,6 +51,12 @@ let run name p k state events =
   Printf.printf "wasm_proved_stateful: %s: %d ticks agree\n%!" name (List.length events)
 
 let () =
+  let pe, ke = check "no next rules"
+    "input pulse(id: int)\n\
+     state t(id: int, title: str)\n\
+     state u(id: int)\n\
+     output out(id: int, title: str)\n\
+     out(i, s) :- t(i, s).\n" in
   let pi, ki = check "integer replacement"
     "input add(id: int)\n\
      state t(id: int)\n\
@@ -93,8 +99,11 @@ let () =
       [("add", [vi (n mod 7); vs title]); ("add", [vi ((n + 3) mod 7); vs title])]) in
     let deletions = List.init 40 (fun n -> if n mod 3 = 0 then
       [("del", [vi (n mod 7)])] else [("add", [vi (n mod 7); vs (string_of_int n)])]) in
+    let empty_events = [[("pulse", [vi 1])]; []; [("pulse", [vi 2])]; []] in
+    let empty_state = [("t", [vi 99; vs "seed"]); ("u", [vi 7])] in
     List.iter (fun gap ->
       Unix.putenv "OL_WASM_GAP" gap;
+      run ("no next rules, gap " ^ gap) pe ke empty_state empty_events;
       run ("integer, gap " ^ gap) pi ki [("t", [vi 99])] integers;
       run ("string, gap " ^ gap) ps ks [("t", [vi 99; vs "seed"])] strings;
       run ("two tables, gap " ^ gap) pm km [] strings;
@@ -104,5 +113,6 @@ let () =
     let before = !Girwasm.reclaims in
     run "two tables, reclaim every step" pm km [] strings;
     if !Girwasm.reclaims - before < List.length strings then
-      failwith "expected a reclaim after every stateful step"
+      failwith "expected a reclaim after every stateful step";
+    run "no next rules, reclaim every step" pe ke empty_state empty_events
   end

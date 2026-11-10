@@ -1837,6 +1837,7 @@ Proof.
   unfold cg_head in Hc. rewrite Hts in Hc. cbn [obind] in Hc.
   destruct (cg_merge (fun _ => C) ts (rules_of rs h) base) as [m|] eqn:Hm; [| discriminate].
   cbn [obind] in Hc. injection Hc as <-. rewrite geval_prim in Hg. cbn [gevals] in Hg.
+  rewrite typed_empty_rows_sem in Hg.
   destruct (geval G rho m) as [mv|] eqn:Gm; [| discriminate].
   assert (Hr : forall r, In r (rules_of rs h) -> tabs_ok G C d /\ arity_ok C d /\ StronglySorted flt d /\ tyof C (head r) = Some ts).
   { intros r Hr. unfold rules_of in Hr. apply filter_In in Hr as [_ E]. apply String.eqb_eq in E. rewrite E. auto. }

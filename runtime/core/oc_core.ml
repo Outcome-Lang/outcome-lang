@@ -34457,12 +34457,18 @@ let rules_of0 rs h =
   List.filter (fun r ->
     (fun (a : string) b -> a == b || String.equal a b) r.head h) rs
 
+(** val typed_empty_rows : ty list -> ge -> ge **)
+
+let typed_empty_rows ts e = match e with
+| XNil -> XPrim ((PSortRows ts), (XNil :: []))
+| _ -> e
+
 (** val cg_head : cctx -> rule list -> rel -> ge -> ge option **)
 
 let cg_head c rs h base =
   obind (tyof c h) (fun ts ->
     obind (cg_merge (fun _ -> c) ts (rules_of0 rs h) base) (fun m -> Some
-      (XPrim (PArr, (m :: [])))))
+      (XPrim (PArr, ((typed_empty_rows ts m) :: [])))))
 
 (** val dedup_rels : rel list -> rel list **)
 
@@ -50477,6 +50483,13 @@ let f_tolist =
     fn_locals = []; fn_body = ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ
     0)) :: [])) }
 
+(** val f_nil_vec : func **)
+
+let f_nil_vec =
+  { fn_params = (I32 :: []); fn_results = (I32 :: (I32 :: [])); fn_locals =
+    []; fn_body = ((IGlobalGet 0) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: [])) }
+
 (** val f_nil_arr : func **)
 
 let f_nil_arr =
@@ -51118,6 +51131,19 @@ let proved_lib =
 
 let st_inst p ats =
   match p with
+  | PSortRows ts ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YL t0 ->
+          (match t0 with
+           | YBot ->
+             (match l0 with
+              | [] -> Some ((YV (YT (List.map ty_gty ts))), f_nil_vec)
+              | _ :: _ -> None)
+           | _ -> None)
+        | _ -> None))
   | PMergeRows _ ->
     (match ats with
      | [] -> None
