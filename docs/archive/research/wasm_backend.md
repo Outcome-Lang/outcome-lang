@@ -1,0 +1,4007 @@
+# A proved WebAssembly backend for GIR
+
+> Historical design/research record. This describes the work and assumptions
+> at the time it was written; it is not the current language specification
+> or an active task list. See [the language reference](../../language.md).
+
+# RESUME HERE (written 2026-11-08, end of the first build session)
+
+This is the entry point for continuing the proved WebAssembly backend. Read
+this section, then the per-piece status sections it points to. Everything
+below is on branch `main` after the merge of `wasm-backend`; the per-piece
+branches (`wasm-simA`, `wasm-tick`, `wasm-carried`, `wasm-footA`, `wasm-footB`,
+`wasm-prims`, `wasm-fusion`, `wasm-server`, `wasm-parith`) are fully merged
+and can be deleted or reused.
+
+## What exists and is proved (all closed under the global context, no Admitted)
+
+- `theories/WasmSub.v`: the Wasm subset and its big-step semantics, frozen;
+  differentially tested against wasmtime 37 on 20,000 random programs
+  (`runtime/test/wasmsub_agrees.ml`); encoder `WasmSubEncode.v` (trusted,
+  table-driven).
+- `theories/GirWasm.v`: the compiler (typed flat layout, arena, alloc,
+  `compile_tick`, `compile_carried` with load/step/dump and the in-place
+  carried tables, PArith modular path, inline bump allocation, concat
+  chains, map-to-array for scalar elements).
+- Expression-level simulation: `GirWasmSimAll.sim_all_ok` /
+  `compile_value_sound_all` over `okA` = every construct and primitive.
+- THE TICK THEOREM: `GirWasmTickGen.compile_tick_tick_okA`: for any program,
+  encode inputs (WasmCodec) -> invoke the entry -> decode outputs = `tick`'s
+  outputs. Soundness only (a trap is a fallback to the proved interpreter).
+- Carried state, partial: `GirWasmCarried*.v`: `cinv` (tables at their
+  headers below global 1), `cinv_reset`/`cinv_write`, `compile_carried_inv`,
+  `dump_sound`; `load_sound` is DRAFTED in a comment at the end of
+  GirWasmCarriedLoad.v with every supporting lemma proved (cload_inv,
+  tabs_out_wp, enc_rels_fsY, cdefs_fc, rY_agree_row); it needs one extra
+  hypothesis `load_types` (add the check to cload or prove it of genh's load
+  program). NOT proved: `step_sound` (the epilogue: keep_str/move_tab/
+  keep_tab/counts_pro; needs fsY over the UNION of the header region and the
+  gap, a strengthened `oinv` with fsY, `lib_okF`, and a named PInsRows frame
+  hypothesis) and the composition into GirServer's gst form.
+- Footprint companion (needed by load/step): `GirWasmFoot.v` (fsY, fenv,
+  simF, sime_f, fsY_write, fsY_fsafe) and the cases for every data construct
+  (`GirWasmFootSim/Cons/Match.v`), the range loop (`GirWasmFootLoop.v`),
+  XPrim (`GirWasmTabFoot.prim_simF`) and concat (`GirWasmConcatFoot.v`), the
+  library obligation `inst_okF`/`lib_okF` (`GirWasmLibFoot.v`) proved for
+  `foot_lib` = proved_lib minus the four row primitives. NOT done: while/
+  foldv/foldl/map loop mirrors, `sime_f_all`, `lib_okF` for `proved_lib`.
+- Primitives (`WasmPrims*.v`, `WasmSort*.v`, `WasmMergeV.v`, `WasmPairs.v`,
+  `WasmLib.v`): 16+ proved and bridged; the proved/mixed library is the
+  module's DEFAULT (`OL_WASM_LIB=bench` restores the stand-in); the stand-in
+  `GirWasmBench.v` still serves: OEscape, OJoin, PGet, PToList, PArr on YL,
+  PCmp, PTabEq, YL-argument merge/minus, PInsRows, PAppend, PGroupFold, and
+  the corpus's nine (OParseInt, OCharLen, ORev, OPrefix, OByte, OSlice,
+  OFind, ORepeat, OSplit). `WasmGroup.GroupCore` value level proved; the Wasm hash grouping
+  `WasmGroupV.f_groupv` is written, extracted and tested (OL_WASM_GROUP=1,
+  measurement only, unproved) but measured only ~4% faster than the proved
+  plain sort on report, so its proof is low priority. OEscape and OJoin are
+  proved and default; PSortPairs covers pair-valued collects (`flat_val`),
+  so report's collects run the proved sort. OParseInt is half done in
+  `theories/WasmParse.v.wip` (outside _CoqProject).
+- Runtime: `runtime/wasmrt/` (wasmtime 37.0.3 bindings, time and memory
+  limits, module cache), proved codec `WasmCodec.v` with fast realizations
+  (agreement-tested), carried kind `OL_GEN_KIND=w` in the server through the
+  KH machinery with rollback by reload, host boundary 0.37 us/step,
+  corpus runner `bench/corpus.sh` (17/18 web programs compile and agree;
+  epochs needs the YBot-primitive typing, now in cexp: rerun), Friendzi
+  438/438 ticks with no traps. LANGUAGE.md documents the kind (opt-in,
+  "unproved until further notice": update when carried state is proved).
+- Fusion pass (`GirFuse.v`, `GirFuseGroup.v`, behind `OL_WASM_FUSE=1`):
+  render fusion with `PAppend`, seed rewrite, group fusion with equal keys,
+  all proved as refinements; no suite benchmark bails; Friendzi agrees.
+  todo-get-1000 module-only at 0.44x of unfused (~80 us loaded).
+  `GirFuseView.v` (sixth holder): a view read by exactly one definition is
+  moved into its reader (proved refinement, NOT wired into girwasm.ml/
+  Extract.v yet). The sixth holder found that the written plan for parts
+  (iii)-(iv) would make todo-get-1000 SLOWER (both readers would rebuild the
+  per-row strings): the corrected plan is a light emptiness test for R2 and
+  the page built straight from the emissions in ascending index order for
+  R1 (the hand-built target shape, OL_WASM_FUSE_EXP=fd, measured 37 us).
+  NOT done: that corrected (iii)-(iv), rewrite 7 (`PGroupFold` for report),
+  the `vstep` equal-values skip.
+
+## Numbers (module alone, carried, us; loaded machine; ceiling = bench/wasmceiling;
+JS = idiomatic JavaScript on Node 24, bench/jsref/suite.mjs, same hashes)
+
+| benchmark | interpreter | OCaml genh | Wasm unfused | Wasm fused | JS | suite Rust | ceiling |
+|---|---|---|---|---|---|---|---|
+| todo-get-1000 | 640 | 219 | 183 | ~80 | 275-333 | 65 | 16.7 |
+| todo-post-1000 | 21 | 0.5 | 0.5 | 0.5 | 0.008 (no boundary) | 0.025 | 0.015 |
+| reach-200 | 231 | 53 | ~52 | ~50 | 4.5-6.5 | 6.8 | 0.65 |
+| report-300x1500 | 640 | 194 | ~200 | ~200 | 40-80 | 28 | 7.4 |
+
+Server (requests/s, 1000 todos, 0% / 10% POST): default 906/758, genh
+2942/1743, w 2894/1687 (within genh's spread). Friendzi all ticks: incr 359
+ms, genh 610, genm 192, w 705 before the proved library and mod_form
+(both measured faster per event since; rerun needed).
+
+## What is left, in priority order
+
+1. CARRIED-STATE THEOREM (critical path to default-on): finish the footprint
+   loop mirrors and `sime_f_all` (F1 handoff in "Footprint companion:
+   status"); add the row primitives' extra conclusion (result strings at or
+   above b, or the arguments' own bytes) to mergev_inst/sortrows_inst/
+   sortpairs_inst and prove `lib_okF proved_lib` (F2 handoff); then
+   `load_sound` and `step_sound` (carried handoff in "Tick and carried
+   theorems: status"), then compose into GirServer's gst form; PInsRows
+   proved (frame proposal in the primitives section) closes the last
+   hypothesis.
+2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
+   piece)"): todo-get-1000 toward 37 us, report toward 10.
+3. PRIMITIVES: GroupCore Wasm side + PSortPairs through it; OEscape, OJoin,
+   accessors; OParseInt/OPrefix/OCharLen (corpus); PInsRows.
+4. COMPILER PERF (queue in "Proof handoff"): parked branch
+   `wasm-simA-parith-wip` (constant leaves + Barrett, 5 steps listed); the
+   scan compile case; PAppend inlined; representation round (b): distinct
+   cell addresses -> list length bound.
+5. TERMINATION (decided, deferred): `pl_fuel` bound in prim_lib, `gcost`
+   over geval, total `sim` via the wpx_*_total lemmas ("Proof B: status").
+6. DEFAULT-ON REVIEW: once 1 is closed: OL_GEN=check over suite, gen_server,
+   corpus, Friendzi; quiet-machine benchmark table; par.sh; then the user's
+   sign-off per the proved-before-core rule; update LANGUAGE.md's
+   "unproved until further notice".
+7. Later: visited-set strategy for linear recursion (reach), boundary
+   proposals P1-P3, hash grouping for PSortPairs everywhere, strata
+   skipping (genm's algorithm) on the Wasm path.
+
+## How the work was run (keep doing this)
+
+- One agent per piece, each in its own worktree/branch off the integration
+  branch; the coordinator verifies (whole-tree `bash build.sh -j4`, Print
+  Assumptions closed, agreement checks) and merges; agents merge the
+  integration branch before every commit they report and name any other
+  agent's file their change breaks.
+- Every Docker build/test/benchmark through a 2-slot lock script (the VM
+  died under more): scratchpad `ol_build_lock.sh` in this session; recreate
+  it (mkdir-based slots, reads the owner file's first line only).
+- Container-side `timeout 1200` on every proof check (looping `nia` hung
+  containers); `zl` instead of `nia`; explicit `proj1` terms instead of
+  `apply ... in` on hypotheses mentioning `sime` (14 GB memory trap);
+  `cbn beta in H` before `destruct ... eqn:`; keep `NoDup` folded for lia.
+- Write Coq text with Write/Edit, never shell heredocs (backslashes and
+  quotes get mangled); bash scripts with LF endings.
+- Benchmarks only through benchq (`-Kind headless -Cores 2`), medians,
+  alternating A/B, say what else was running.
+- Agents run out of context after ~400-600k tokens: each stops at a commit
+  boundary and writes a handoff in its status section; the next holder
+  reads only that section and greps for names.
+
+
+Status (2026-11-07): design and work split. Nothing built yet. Integration
+branch `wasm-backend` (worktree `../outcome-lang-wasm`); each piece is made on
+its own branch `wasm-<piece>` in its own worktree and merged here after
+verification. Nothing on a default path changes until the whole chain is
+proved and measured; the backend is opt-in (`OL_GEN_KIND=w`) until then.
+
+## Why
+
+The OCaml target caps the generated code at 4-8x from Rust: GC, materialized
+lists, immutable strings (research_notes/compiled_evaluation.md, codegen.md).
+Hand-written Wasm in wasmtime equals Rust written with flat tables
+(bench/wasmceiling/README.md): todo-get-1000 16.7 µs against genh's 219,
+report 7.4 against 194, reach 0.65 against 53. A proved translation from GIR to
+Wasm keeps [proved before core]: what runs is what was proved, compiled by a
+trusted compiler of a specified language (wasmtime for Wasm, as the OCaml
+compiler is for OCaml today).
+
+## Architecture
+
+```
+ol program --(GirGen, proved)--> GIR program
+    --(GirWasm.compile, proved against WasmSub)--> Wasm module (WasmSub AST)
+    --(binary encoder for the subset, written in Rocq, trusted)--> bytes
+       [WasmSub's extracted interpreter is differentially tested against
+        wasmtime on random subset programs: that is the check that the
+        semantics means what the engine executes]
+    --(wasmtime, trusted)--> native code; runtime/wasmrt drives it from OCaml
+```
+
+One proof layer and one validation layer (decided 2026-11-07: WasmCert-Coq is
+not used; the user wants the backend to be ours end to end, and the subset is
+small enough that its semantics is checked by testing against the engine, as
+the repo checks every other trusted realization):
+
+1. **WasmSub** (`theories/WasmSub.v`): the subset of Wasm the compiler emits, as
+   its own inductive AST with a *big-step, fuel-indexed, functional* semantics
+   over a byte memory. Everything the compiler proves is against this
+   semantics, with Print Assumptions closed. It depends only on Stdlib. It is
+   the specification of the target: the trusted claim is that it agrees with
+   the Wasm specification on the subset.
+2. **Differential validation** (`runtime/test/wasmsub_agrees.ml`): WasmSub's
+   extracted interpreter against wasmtime on thousands of random subset
+   programs, stressing numerics edges, address arithmetic, memory.grow,
+   fill/copy overlap and nested labels, comparing results, traps and final
+   memory. Part of `dune test`.
+
+WasmSub.v is owned by the compiler piece and must be committed first and kept
+stable (any later change to its syntax or semantics is announced to the
+coordinator the same day).
+
+### WasmSub, the subset
+
+wasm32, one linear memory, no tables beyond what direct calls need, no
+imports except the host's `bail` signal (or a returned flag), no SIMD, no
+threads, no floats. Instructions: `i32`/`i64` const, add/sub/mul/div_s/rem_s,
+and/or/xor/shl/shr_s/shr_u, eq/ne/lt_s/le_s/gt_s/ge_s/eqz, extend/wrap,
+local.get/set/tee, global.get/set, i32/i64 load/store with offset (all
+widths: load8_u, load16_u, store8, store16, i64.load/store), `block`, `loop`,
+`br`, `br_if`, `if`/`else`, `return`, `call`, `memory.size`, `memory.grow`,
+`memory.fill`, `memory.copy`, `unreachable` (a bail). Functions have typed
+params, locals and at most one result. Structured control is the only
+control. The big-step semantics: `exec (fuel) (module) (frame) (instrs) (stack) (mem) : outcome`
+with outcomes Normal / Branch n / Return / Trap / OutOfFuel; a trap is a bail
+(the caller falls back to the proved interpreter, as today's `None`).
+Overflow: GIR integers are in `[-2^62, 2^62-1]` (`Gir.in_range`); i64
+arithmetic on them cannot wrap, and the compiler range-checks results as the
+OCaml printer does (`PArith` falls back by bailing to the host's `ceval`).
+
+### Memory layout (owned by the compiler piece, documented in GirWasm.v)
+
+- Linear memory = [static data | carried tables region | scratch arena]. The
+  arena is a bump allocator reset at the start of every tick; nothing
+  allocated in a tick survives it except what `PInsRows` writes into carried
+  tables.
+- Native representations of `gv`: `GI` as i64; `GB` as i32 0/1; `GU` as
+  nothing; `GS` as (ptr, len) with bytes in memory, immutable once written;
+  `GT` as a fixed-layout record of its fields' representations (field offsets
+  from the column types `ty`); `GInl`/`GInr` as a tag word plus payload; `GL`
+  and `GA` as (ptr, count) over contiguous rows of the element layout (lists
+  are built by appending to the arena, `XFoldR` iterates downward); `GRef loc
+  l` as a table header {ptr, count, capacity} at a fixed address per `loc`,
+  rows contiguous, growable (capacity doubling by `memory.grow` or
+  reallocation inside the tables region); `GRaw` never exists inside the
+  module: boxed values are decoded at the host boundary by `PRowEnc`/`PRowDec`
+  (the host codec piece), so a program whose GIR keeps a `GRaw` past the
+  boundary is not compiled (compile returns None, as today's printer refuses
+  what it cannot print).
+- A representation relation `repr : ty -> gv -> mem -> ptr/val -> Prop` and
+  a layout invariant over the whole memory (arena pointer, tables region,
+  static data) are the backbone of the simulation proof. Strings and rows
+  are immutable; only table headers, table rows (via `PInsRows`) and the
+  arena pointer change.
+
+### Compiler (`theories/GirWasm.v`, `GirWasmProof.v`)
+
+`compile : gprog -> option wmodule`, structurally recursive on `ge`, in a
+compile-time environment mapping GIR locals and globals to Wasm locals,
+globals or memory. `XLet`/`XWith` are locals; `XIf`/`XCase`/`XMatchL` are
+`if`; `XFoldR`/`XRange`/`XWhile` are `loop`s with a counter (the fuel of
+`XWhile` is a literal bound); `XBail` is `unreachable`; `XPrim p` calls the
+runtime function for `p` (the primitives piece), monomorphized by its type
+arguments (`ts`), with `PUn`/`PBin` compiled inline for the operators the
+piece supports and refused otherwise. Entry points: `tick(inputs_ptr) ->
+outputs_ptr` plus `load`/`dump`/`step` for carried state, mirroring
+`GirGen.ir_exec`/`ir_step`/`ir_load`/`ir_dump` so `runtime/girhook/gir_hook.ml`
+can dispatch to it as a fourth kind.
+
+Theorem shape (the only one the backend needs):
+```
+compile p = Some M ->
+repr_inputs inputs mem0 ->
+run_prog p inputs = Some v ->
+exists fuel mem' r, exec fuel M (entry) ... mem0 = Normal /\ repr v mem' r
+```
+and its carried-state forms (`genh`-style, in place) stated the way
+`GirInPlace.genh_tick_spec` and `GirFrame.genh_inplace_spec` are. When
+`run_prog` is `None` the module may trap or return anything: the host treats
+a trap as the bail and falls back; a non-trapping result when GIR bails
+would be a soundness bug, so the theorem is stated in both directions where
+GIR's bail is decidable at the boundary, or the host runs the proved
+interpreter on `None`. Prove against WasmSub's big-step semantics with a
+simulation that is *equational*, in the style of GirProof.v, not against
+small-step reduction.
+
+### Primitives (`theories/WasmPrims.v`, in WasmSub)
+
+Each `prim` the compiler calls is a WasmSub function (or family by `ts`):
+sort rows (merge sort over rows in the arena), merge, minus, row compare,
+row equality, binary searches, table equality, insert rows in place,
+`PArr`/`PToList`/`PLen`/`PGet` (identity or header reads under the layout),
+and the `unop`/`binop` operators the suite and Friendzi use: `OConcat`,
+`OEscape`, `OShow` (decimal printing), string length, string compare,
+equality, the integer operators. Each has a theorem `exec ... = Normal /\
+repr (prim_sem p args) ...` under the layout invariant. Written as WasmSub
+AST terms in Rocq (not WAT), so they are proved once and emitted by the
+compiler as module functions. The hand-written WAT in bench/wasmceiling is
+the performance target and the idiom guide (byte-class table for escape,
+inline stores for short constants, backward digit loop, used-slot clearing).
+
+### Host boundary (`theories/WasmCodec.v`, `runtime/wasmrt/`)
+
+Facts in: the tick's input facts are encoded by the OCaml host into the
+module's input region as rows under the same layout (the codec is proved
+against `repr`: `encode_inputs` writes bytes such that `repr_inputs`
+holds, in the Protocol.v style, extracted). Outputs out: the module returns
+pointers to output relations' rows; `decode_outputs` (proved inverse under
+`repr`) reads them. Carried tables stay in the module's memory between
+ticks; `load`/`dump` move them to and from the OCaml state for SQLite and
+rollback. Rollback of a bailed in-place tick: an undo log (table headers and
+overwritten rows recorded before change, replayed on bail) or copy-on-tick
+of touched tables; proved as `GirServer`'s `owns`/reload does today.
+
+`runtime/wasmrt/`: OCaml bindings to wasmtime's C API (`libwasmtime`, static,
+in a `docker/wasmrt` image on top of `ol-dev:par`), dune foreign stubs, an
+engine per process, a module per (program, kind) cached on disk beside the
+program like `ol gen code` does, instance per server, `OL_GEN_KIND=w`.
+Trusted: the bindings, the binary encoder (table-driven, written in Rocq for
+exactly the subset, checked against `wasm-tools validate` and by the
+differential test), wasmtime, and WasmSub.v as the specification of Wasm.
+
+### Runtime piece: status (branch wasm-runtime)
+
+Usable now (`./wasmrt.sh '<command>'` runs a command in `ol-dev:wasmrt` with
+the OCaml 5.3 switch; `OL_SWITCH=4.14.2+flambda` for 4.14):
+
+- **Image** `docker/wasmrt/Dockerfile`, tag `ol-dev:wasmrt`: `ol-dev:par` plus
+  wasmtime **37.0.3**'s C API (`wasmtime-v37.0.3-x86_64-linux-c-api.tar.xz`,
+  sha256 `06ec412929b84c41671e89bc88745936367c8f87cc95266a43aed930ba1cf7e5`;
+  only `include/` and the static `lib/libwasmtime.a` kept, in `/opt/wasmtime`)
+  and wasm-tools **1.263.0** (sha256
+  `21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431`).
+  37.0.3 is the version the Rust host in bench/wasmceiling uses. `ENV
+  WASMTIME_DIR=/opt/wasmtime` is what turns the bindings on.
+- **Bindings** `runtime/wasmrt/` (library `wasmrt`): one engine per process
+  (Cranelift, opt-level speed), `compile ?cache_dir bytes` (validates and
+  compiles; with a cache directory the native artifact is kept as
+  `<md5(version, config, bytes)>.cwasm`, reused, and recompiled if it fails to
+  load), `instantiate` (own store, no imports, export `memory`), `func i name
+  sig` (the export's type checked once against `sig`, e.g. `":i"`, `"iI:I"`),
+  `call f args : int option` (`None` = trap or failure = bail), `mem_size`,
+  `get_byte`, `read`, `write` (bounds-checked). Built outside `ol-dev:wasmrt`
+  (no `WASMTIME_DIR`), the stubs compile without wasmtime and every call
+  fails, so `ol-dev:par` builds and `dune test` are unchanged. Builds with
+  both switches (the repo's test matrix builds the runtime with 4.14 too).
+- **CLI for differential tests** `runtime/wasmrt/wasmrun.exe` (usable now):
+  `wasmrun FILE.wasm --call NAME SIG ARGS... --writehex ADDR HEX --write ADDR
+  FILE --dump ADDR LEN --dumpfile ADDR LEN FILE --memsize`, steps in order on
+  one instance; prints `call NAME = R` or `call NAME trap MESSAGE`, `dump ADDR
+  LEN HEX`. Build: `./wasmrt.sh 'cd runtime && dune build wasmrt/wasmrun.exe'`.
+  From OCaml, link `wasmrt` and call `Wasmrt.compile/instantiate/func/call/read`
+  directly.
+- **Codec** `theories/WasmCodec.v` (proved, extracted into `oc_core`) and
+  `runtime/wasmrt/wasmio.ml` (library `wasmio`: `write_rels`, `read_rels` on an
+  instance's memory, read in place through a view, no copy). The host calls
+  `encode_rels_n`/`decode_rels_n`, defined as the proved `encode_rels_s` and
+  `decode_rels` and realized natively (trusted surface below). 1000 rows (int,
+  str, bool; 42 KB image), benchq headless 2 cores: encode **22.6 µs**, decode
+  **38.2 µs** (the extracted definitions: 7.6 ms and 2.9 ms). Inside the
+  suite's full tick (`OL_INCR=gen OL_GEN=1 OL_GEN_KIND=w OL_WASM_PROF=1
+  suite.exe`, benchq headless 2): todo-post-1000 encode 33 µs, decode 113 µs;
+  todo-get-1000 encode 30 µs, decode 166 µs (1000 state rows plus a 70 KB
+  page); report-300x1500 encode 66 µs (1800 rows), decode 2 µs. Decoding
+  inside the server costs about three times the isolated figure because the
+  decoded facts become the new state: the allocation and promotion of 1000
+  rows of OCaml values, not the codec's loops. Carried state (below) decodes
+  only the tick's adds and deletes.
+- **Limits** (bindings, default on): every call into an instance traps after
+  `OL_WASM_TIMEOUT_MS` (default 5000 ms; epoch interruption, a 10 ms ticker
+  thread; `Wasmrt.set_timeout` per instance), and an instance's memory cannot
+  grow past `OL_WASM_MAX_MEMORY` bytes (default 1 GiB; `memory.grow` returns
+  -1, so the module's allocator bails). Both are bails (`None`), and the
+  instance keeps working (test: `wasm_codec_agrees`, a `loop` with no exit
+  stops after 0.2 s with a 0.2 s limit; growth stops at a 16 MiB limit).
+- **`ol run` through Wasm** (opt-in): `OL_GEN=1 OL_GEN_KIND=w ol run FILE`
+  compiles the program's tick (Genwasm, Girwasm: the extracted compiler, the
+  unproved benchmark primitives library) and runs full ticks through it
+  (`Server.wasm_full`: `gen_run` through the module, then `gst_set` on its new
+  state; `GirProof.gen_run_spec` makes that `tick`'s result, a bail falls back
+  to `gst_tick`). `ol gen wasm FILE [OUT.wasm]` writes the module.
+  Superseded for servers by the carried kind ("Server piece: status"
+  below): `ol run` with `OL_GEN_KIND=w` now registers only the carried
+  module (if it is refused, ticks run as usual); full ticks through Wasm
+  remain in `suite.exe` (`OL_INCR=gen`) and `ol gen wasm`.
+- Default path unchanged: A/B of suite.exe (wasm-backend a2f5c14 against this
+  branch, benchq headless 2 cores, 3 alternating runs, medians): geomean
+  new/base 0.999; `dune test` under `OL_GEN=check` passes in `ol-dev:par`.
+- **Bench** `runtime/bench/wasmbench.ml`: bench/wasmceiling's modules through
+  the bindings, outputs checked against the Rust suite's FNV hashes, timed with
+  the suite's method; numbers in bench/wasmceiling/README.md.
+
+#### Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s, serial server)
+
+benchq headless 8 cores (server on 4, load generator on 4, as bench/par.sh
+pins them), `--workers 1`, medians of 3 alternating runs, requests/s (p50
+latency); every reply 200 or 303. `default`: the incremental interpreter;
+`genh`/`genm`: OL_GEN=1 with `ol gen code`'s plugin, carried tables updated in
+place / strata skipped; `w`: OL_GEN=1 OL_GEN_KIND=w, full ticks through the
+Wasm module (the unproved benchmark primitives). Other agents' work was on the
+machine (run-to-run spread up to 20%).
+
+| todos | POST | default | genh | genm | w (full ticks) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 830 (17.2 ms) | 2582 (5.8 ms) | 2014 (7.4 ms) | 869 (16.9 ms) |
+| 1000 | 10% | 659 (22.7 ms) | 1501 (9.9 ms) | 1174 (12.6 ms) | 818 (18.6 ms) |
+| 100 | 0% | 5674 (2.5 ms) | 9639 (1.1 ms) | 8943 (1.2 ms) | 7349 (1.8 ms) |
+| 100 | 10% | 1443 (10.3 ms) | 2166 (7.0 ms) | 2077 (7.2 ms) | 1546 (9.6 ms) |
+
+Full ticks through Wasm are at or a little above the default and well below
+genh: each tick encodes the whole state in (todo-get-1000: 30 µs), the module
+recomputes everything from it (440 µs in the suite), the whole next state is
+decoded (110-170 µs) and `gst_set` rebuilds the interpreter's carried state
+from it. The carried-state sequence below removes all three per-state costs
+(tables stay in the module, only the delta crosses), which is where genh gets
+its 3x.
+
+#### Carried state through Wasm: the host sequence
+
+What the server piece's host side should do once the compiler exports
+`load`, `step` and `dump` (`GirGen.genh_checked`'s in-place code), mirroring
+`Server.Cur` with `KH` today (`GirServer.gst_tick`, `owns`):
+
+1. **One instance per server**, made at start (`Wasmrt.instantiate` with the
+   limits above). Carried tables live in a tables region of its memory that
+   `reset` does not touch; the arena is reset per call.
+2. **Load** (`Cur.make`, `Cur.set`, and any state that does not own the
+   tables): `b = reset()`, write `encode_rels (state relations) (facts) b`,
+   `alloc(len)`, `load(b) -> 0`. A trap is a bail: the state runs without
+   tables (`gs_tabs = None`, `gst_tick` falls back to `cst_tick`), as a `None`
+   from `genc_load` does today.
+3. **Tick** (`Cur.tick`, state owns the tables): clear `owns` first (as `KH`
+   does), then `b = reset()`, write the inputs, `alloc(len)`, `h = step(b)`.
+   The result header lists the outputs, then for each state relation its
+   added and its deleted rows (`genc_tick`'s `(t', adds, dels, outs)`), so the
+   host decodes only the delta, never the whole state, and builds the step
+   from it (adds and dels as `fresh` gives them: `GirServer.gen_tick_ok`). The
+   new state owns the tables.
+4. **Trap during `step`** (a bail, including a time or memory limit): the
+   tables may be half updated. Nothing in OCaml changed; the old state's
+   `owns` is already false, so its next tick reloads (step 2) from its facts,
+   which `gst_tick_spec` covers for `own = false`. The tick itself falls back
+   to `cst_tick`. No undo log is needed for correctness; one would only save
+   the reload.
+5. **Rollback after a successful `step`** (a key check fails, a group commit
+   fails, `--dev` time travel): the server puts an older `Cur.t` back. It does
+   not own the tables (they hold the newer state), so its next tick reloads
+   them, exactly as with `KH`.
+6. **SQLite**: persistence writes each step's adds and dels (already decoded
+   in step 3); `dump()` is not on the tick path. `dump() -> h` (the state
+   relations as a header of relations) is for `OL_GEN=check` (compare the
+   tables with the state's facts after each tick), for snapshots and for
+   debugging.
+7. **Calls per tick**: originally `reset`, `alloc`, `step` (three calls,
+   about 18 ns each from OCaml), the input encode and the delta decode;
+   since the server piece's boundary work (see "The host boundary per
+   step") only `step` is called: the host reads global 1 ("ctop"), sets
+   global 0 ("hp") and writes the inputs into the memory itself. Workers
+   (`--workers` > 1) do not use the instance: one store is not shared across
+   domains; parallel batches keep running through the interpreter.
+
+Exports the compiler should provide for this (names as in the Entry ABI):
+`load(inputs: i32) -> i32` (0, or trap), `step(inputs: i32) -> i32` (header:
+outputs, then adds and dels per state relation in `gc_states` order),
+`dump() -> i32` (header of the state relations), plus `reset`, `alloc`,
+`memory`. The codec already reads and writes every one of these headers.
+
+### Server piece: status (branch wasm-server)
+
+`OL_GEN=1 OL_GEN_KIND=w` runs a server's ticks through the **carried**
+Wasm module: `Girwasm.register_server` compiles `GirGen.genh_checked`'s
+load, step and dump (`GirWasm.compile_carried`, the unproved benchmark
+primitives) and registers them with `Gir_hook` as a printed `h` module
+does, so `Server.Cur` treats it as kind `KH` (`GirServer.gst_tick_spec`,
+`owns`, reload on any bail). `ol run`, `fzprof` and `suite.exe`
+(`OL_INCR=genh`) take it. `OL_WASM_DIAG=1` says why a program's carried
+module is refused: the primitives the step asks for and whether the library
+has them, the first step definition that does not type, and its smallest
+refused subexpression with its parts' types.
+
+- **Markers.** The OCaml side of a load is one fresh marker per table
+  (`Gir_hook.wrap (ref j)`), new at every load. A step or dump runs only
+  when handed exactly the markers of the last load (physical equality,
+  element by element): the tables the instance holds are then the ones
+  that state's facts were loaded into and every step since applied to. Any
+  other tables (an older state put back by a rollback, a dev time travel)
+  give `None`, a bail, and the server reloads from the facts. A step that
+  traps leaves the tables undefined: the hook marks them invalid, and every
+  later step or dump bails until the next load.
+- **The gap.** The host writes a step's inputs `OL_WASM_GAP` bytes above
+  global 1 (default: twice the carried region after the last load, at
+  least 64 KiB); the step moves new row buffers and the strings of new rows
+  there (the carried-state invariant under "Entry ABI"). A step whose moved
+  bytes do not fit keeps its whole arena instead.
+- **Reclaim** (`OL_WASM_RECLAIM`): garbage below global 1 only grows
+  (strings of rows deleted later; whole arenas kept when a table is
+  replaced or outgrows its buffer). After a step, when the carried region
+  (static data's end to global 1) passes the threshold (`OL_WASM_RECLAIM`
+  bytes, else twice the region after the last load, at least 4 MiB), the
+  host dumps the tables, clears and loads them again (same state, same
+  markers). Counted in `Girwasm.reclaims` and in `OL_WASM_PROF`'s line. A
+  failure there leaves no valid tables (the next tick reloads).
+- **Bench library additions** (GirWasmBench, unproved, for Friendzi):
+  `lower` (ASCII), `chars` (one-byte strings pointing into the source
+  string), and equality of lists whose element types join (`[]` against a
+  list of strings). `ins_fn` also lowers the header's fourth word to the
+  lowest row it wrote.
+
+Tests (all pass, `./wasmrt.sh`, OCaml 5.3; no longer gated on
+`GEN_SERVER_WASM`, skipped only without wasmtime):
+
+- `runtime/test/wasm_carried.ml`: the module's tables against `ist_tick`
+  fact by fact after every tick (outputs, adds, dels and the tables' dump):
+  the minimal `titles` program (6 ticks, then 60 ticks with rows inserted
+  at the front), the same with a 9-byte gap (some ticks keep the whole
+  arena), with no gap, with a reclaim after every step (60 reclaims), two
+  string columns made in the step's scratch over two state relations (40
+  ticks, rows at random positions), and deletions (the next table is a new
+  array, 50 ticks).
+- `runtime/test/gen_server.ml`, Wasm kind: todo, rooms and timers through
+  `Server.Cur` with the module registered (2 x 150-200 ticks each, every
+  tick checked against the run without generated code and against
+  `ist_tick`; rollbacks and states put back included). Plus
+  `gen_server_trap.ol`: a POST whose response overflows the native integer
+  range traps the step (39 of 300 ticks), the tick falls back, the tables
+  are reloaded, and every tick agrees. Those traps come before the
+  insertion: genh's step inserts in place last (the tables close its result
+  tuple; `OL_WASM_DIAG=2` prints the step's shape), so a real trap after
+  `PInsRows` can only come from the epilogue (an allocation past
+  `OL_WASM_MAX_MEMORY`, the time limit). The same program is then run with
+  the glue's fault injection (`register_server ~fault:true`, or
+  `OL_WASM_FAULT=after_insert`), which fails every other step that
+  returned with a table grown in place, exactly as such a trap would: 53
+  of 300 steps fail after an insertion, the tables are reloaded, every tick
+  agrees.
+- `suite.exe`, `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+  benchmarks, reloading before every timed tick, and with
+  `OL_WASM_NORELOAD=1` the todo benchmarks chained on the module's tables
+  (todo-post-1000 inserts a row in place every tick: hundreds of ticks,
+  each response's hash and each tick against `ist_tick`): all agree.
+- Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
+  FZ_INCR=check`): 438 ticks, all equal to `tick`; 397 through the module,
+  41 steps trap and fall back (host 20, start 20, clock 1). All three trap
+  at the same kind of instruction (`fzprof` with `FZ_TRAPS=1` prints the
+  offset; `OL_WASM_SAVE=FILE` writes the module for `wasm-tools print
+  --print-offsets`): `int_op OMul`'s overflow check, in std/text.ol's
+  `mix`. The clock tick is a timed round change in a royale lobby
+  (`deal_seed(l, t) :- now(t), due(l), ...`), which deals with `mix` as
+  `start` does. See "Wide products in PArith" below.
+- `ol run examples/todo/todo.ol --db F.sqlite` under `OL_GEN=check
+  OL_GEN_KIND=w`: adds (one title with a two-byte character), a toggle and
+  a delete, restarted twice; the page is byte-identical across each
+  restart and every tick is checked against `ist_tick` (a shell script in
+  the server agent's scratch, not in the repo).
+
+#### Measured (benchq; other agents' work on the machine)
+
+Module-only step (`OL_WASM_PROF`, the `step` call alone) and the suite's
+timed tick (host encode + step + decode, in the reload mode also the
+`clear` + `load` before each tick), `OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w`,
+benchq headless 2 cores, medians of 3 runs, µs:
+
+| benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
+|---|---|---|---|---|
+| todo-get-10 | 2.5 | 5.0 | 2.2 | 3.8 |
+| todo-get-100 | 18.4 | 33.4 | 18.2 | 28.7 |
+| todo-get-1000 | 183 | 314 | 183 | 270 |
+| todo-post-1000 | 9.1 | 50.0 | 0.5 | 1.6 |
+| reach-200 | 63.6 | 97.0 | (reloads) | |
+| report-300x1500 | 219 | 449 | (reloads) | |
+
+(After `move_tab`, 447ebf9. Before it, 2c83e29, with reloads: 2.2 / 4.3,
+18.5 / 31.9, 195 / 324, 8.6 / 51.9, 79.8 / 108, 230 / 441; chained
+todo-post 0.5 / 1.7.)
+
+todo-post-1000 chained is the server's case: the row goes in place and its
+one string is copied into the gap (0.5 µs; before the string fix 0.6-0.7
+µs, with the strings left in the arena). With a reload before each tick
+the loaded table has no spare capacity, so the insertion moves it to a
+doubled buffer, which the epilogue copies into the gap (9.1 µs; before
+`move_tab` it kept the whole arena instead, 8.6 µs). Before the scan
+started at the lowest written row it scanned the whole table: 5.7 µs
+chained.
+
+#### The host boundary per step (`OL_WASM_PROF=2`)
+
+`OL_WASM_PROF=2` times each phase of a step's host side with
+`Unix.gettimeofday` (each phase includes one clock read, about 20-40 ns)
+and prints the mean per step at exit. Chained suite ticks
+(`OL_WASM_NORELOAD=1 OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w`), benchq
+headless 2 cores, 3 runs each (ns per step; the timed suite tick in µs):
+
+| benchmark | reset | inputs (encode, alloc, write) | step call | decode results | reclaim check | outside the call | suite tick |
+|---|---|---|---|---|---|---|---|
+| todo-post-1000 | 40-46 | 410-564 | 514-600 | 309-385 | 52-59 | 811-1053 | 1.77-1.90 |
+| todo-get-10 | 41-44 | 449-603 | 2182-2432 | 361-421 | 49-67 | 900-1123 | 3.91-4.04 |
+| todo-get-1000 | 73-121 | 874-1727 | 179000-222000 | 36400-74200 | 170-405 | 37600-76500 | 264-283 |
+
+Around a 0.5 µs step the host spends about 0.8-1.0 µs, against a target
+of 150 ns. Where it goes, and what would remove it:
+
+- inputs (~0.45 µs): `encode_rels_n` builds the image in an OCaml string,
+  then `alloc` (a call) and `Wasmrt.write` copy it. Writing straight into
+  the memory view, with the size computed first, removes the string, the
+  copy, and (with the gap fixed for the instance) the `alloc` call: the
+  step's argument is `global 1 + gap` and the host can bump global 0
+  itself through the "hp" export, or the step can do it.
+- decode (~0.3-0.4 µs for post, 36-74 µs for get-1000, the 70 KB page):
+  every output, added and removed row becomes OCaml values at once. The
+  response could be decoded eagerly and adds and dels left as a view that
+  the commit path reads; for get-1000 most of the cost is the page string
+  copy, which a view (a bigarray slice) would avoid until the socket write.
+- reset (~40 ns) and the reclaim check (~50 ns, a second `reset` call to
+  read global 0): one call each; the reclaim check can read the "hp"
+  global instead of calling, and reset can be folded into the step (it
+  only sets global 0 := global 1).
+- the step call itself: `Wasmrt.call` allocates its argument array and
+  an option per call; a dedicated `call1_i32` stub without the array and
+  with the result unboxed removes those.
+
+##### Done (server piece, fourth holder), and what it gave
+
+Commits on wasm-server, in the plan's order, each with
+`wasm_codec_agrees`, `wasm_carried` and `gen_server` (Wasm kind,
+`OL_GEN=check`) passing:
+
+1. e628396, inputs: `Wasmio.prepare` (each relation's layout once per
+   schema list), `image_size` and `write_image` write the image straight
+   into the memory view (no OCaml string, no `Wasmrt.write` copy); global
+   0 is set by the host through the "hp" export and the memory grown by
+   `Wasmrt.mem_reserve` (what `alloc(gap + len)` did, without the call).
+2. 9bffa3d, decode: `Wasmio.decode` on the cached view with the layouts
+   prepared once. The lifetime rule (stated in `register_carried`): the
+   rows a call leaves in memory are read right after it returns and before
+   any other call into the instance; every string is copied, so nothing
+   decoded refers to the memory afterwards. The view itself is reused
+   across calls only while `Wasmrt.view_ok` says the memory did not grow
+   or move (tested: a view taken before a growth is refused).
+   Adds and dels are **not** left as a lazy view: they are consumed in the
+   same tick by extracted, proved code (`GirServer.gst_tick` ->
+   `cst_after` -> `ist_after`/`ix_upd`, `tick_views`, `tick_kok`, all
+   strict), so the step hook must hand over `value list list list`. A lazy
+   delta would need `cst_after` to take a delta abstraction (a theories
+   change in GirServer/Carried); proposal, not done. The page stays one
+   copy: a `VStr` must hold an OCaml string, so the response cannot be a
+   bigarray slice without a new value constructor; the copy is a single
+   `memcpy` (`Wasmrt.view_sub`), and most of get-1000's decode time is the
+   70 KB string's allocation in the major heap (strings past 256 words
+   skip the minor heap), not the copy (not separated further here).
+3. faaa0b8, reclaim check: global 1 read through a "ctop" export instead
+   of a second `reset` call. `compile_carried` does not export global 1;
+   the host appends `("ctop", EGlobal 1)` to the module's exports before
+   encoding it (an export changes no code).
+4. 5fdc95b, reset: no call at all. The step's base is global 1 and the
+   host sets global 0 itself (step 1), so `reset` + `alloc` became one
+   global write; no change to the step's prologue was needed.
+5. f337003, the call: `Wasmrt.call1_i32`, a `[@@noalloc]` stub for
+   (i32) -> i32 with no argument array and no option (-1 is a trap, still
+   a bail; the result is the header's address, unsigned).
+
+Then, from `OL_WASM_PROF=4` (below): 7592c3f writes the inputs in one
+pass (`Wasmio.write_view`: no size pass while the memory has room, -2
+sends the host to the sized path), makes the codec loops top-level
+functions (no closures, refs or local exceptions per call; Zarith's
+immediate ints read directly), and removes the per-step closures of the
+hook; dda8a17 reads global 1 once per step (the reclaim check's value is
+the next step's base, forgotten on any load, reclaim or trap) and
+precomputes the non-flat-inputs guard.
+
+New measurement modes: `OL_WASM_PROF=3` times the hook as a whole minus
+the step call (four clock reads per step; the clock's cost is measured
+at exit and two reads subtracted); `OL_WASM_PROF=4` times each boundary
+operation over 200 back-to-back repetitions every 16th step (inputs
+rewritten with the same bytes, results decoded again, globals read) and
+prints the boundary's shape (todo-post: 7 input relations, 3 facts, a
+136-byte image; 4 row results, 2 rows).
+
+Measured 2026-11-07/08 on a heavily loaded machine (other agents' Rocq
+builds and benchmarks; the base step call took 0.89 µs against 0.51-0.60
+µs in the table above, so absolute numbers run about 1.5x high). Chained
+ticks, `OL_WASM_PROF=2`, benchq headless 2 cores, the six binaries
+alternating, medians of 3 runs (ns per step; suite tick µs; base is
+8f6c076). The first column is the `reset` call up to commit 3 and the
+read of global 1 from commit 4 on. The
+`OL_WASM_PROF=2` columns each include one clock read (22-46 ns here); a
+binary of commit 3 alone was not measured (its copy was damaged when the
+Docker VM restarted).
+
+todo-post-1000:
+
+| build | reset / base | inputs | step call | decode | reclaim check | outside the call | suite tick |
+|---|---|---|---|---|---|---|---|
+| base | 62 | 983 | 889 | 678 | 86 | 1808 | 3.49 |
+| 1 inputs | 92 | 499 | 1082 | 882 | 118 | 1621 | 3.50 |
+| 2 decode | 65 | 329 | 838 | 163 | 73 | 630 | 1.99 |
+| 4 no reset | 52 | 308 | 798 | 144 | 62 | 566 | 2.14 |
+| 5 call1_i32 | 62 | 333 | 934 | 202 | 70 | 691 | 1.99 |
+| one pass, once (dda8a17) | 33 | 182 | 668 | 104 | 46 | 366 | 1.49 |
+
+todo-get-10: base 61 / 1124 / 2778 / 653 / 92, outside 1904, tick 5.30;
+dda8a17 32 / 201 / 2776 / 280 / 69, outside 587, tick 4.18.
+todo-get-1000: base 161 / 1960 / 212388 / 53113 / 372, outside 55606,
+tick 308; dda8a17 77 / 876 / 242415 / 49693 / 565, outside 50874, tick
+351 (the tick is the step's 210-260 µs plus the page; within noise).
+
+`OL_WASM_PROF=3` (the hook minus the step call, less two clock reads),
+medians of 3: todo-post-1000 478 ns at commit 5, **374 ns** (358-477) at
+dda8a17; todo-get-10 666 and 514 ns; todo-get-1000 44 and 50 µs (the
+page).
+
+`OL_WASM_PROF=4`, dda8a17, todo-post-1000, ns per operation: guard
+(current tables, flat inputs) 15; `write_view` 115 (the sized path:
+`image_size` 47 + `write_image` 121); `view_ok` 7; `mem_reserve` 6;
+global read 14; global read + write 29; decode of the row results 84.
+todo-get-1000's decode: 18-32 µs per decode back to back.
+
+So the boundary around todo-post's step went from about 1.8 µs to about
+0.37 µs on this machine (perhaps 0.25 µs on a quiet one: the base's 0.8-1.0
+µs above was measured quiet), not yet the 150 ns target. What is left:
+writing the 136-byte image (~100 ns: seven relations, zeroing, three
+facts), decoding the results into OCaml values (~85 ns: allocation the
+proved consumer needs), two global accesses (~30 ns), the guard and the
+hook's own work. The server piece stops here; what would go further needs
+a change outside the host, written up as proposals:
+
+- **P1, the step sets global 0 (compiler, Entry ABI).** `step(inputs,
+  len)`: a second i32 parameter, the image's length; the prologue sets
+  global 0 := `inputs + len` (with `alloc`'s check against the memory's
+  size and growth), so the host writes no global before the call (~15
+  ns). Together with exporting global 1 as "ctop" from `compile_carried`
+  itself (today appended by the host), the host's only module accesses per
+  step are the image write, the call and one read of global 1. Proof
+  impact: none on the proved tick; `compile_carried` is unproved.
+- **P2, a lazy delta in `cst_after` (theories: Carried, GirServer).**
+  Today the step's adds and dels are `db`s that `cst_after` consumes at
+  once (`ist_after`/`ix_upd`, `tick_views`, `tick_kok`), so the host must
+  decode them into OCaml values inside the step hook. A delta abstraction
+  (a record of the delta's relations with an accessor per relation, its
+  meaning `rows_of r adds`) would let the commit path read only the
+  relations it touches (the index update and the views of the relations
+  that changed; SQLite persistence later), and the host hand over a view
+  valid until the next step (the lifetime rule already stated). The
+  theorems (`cst_after_spec`, `gst_tick_spec`) would be restated over the
+  accessor; the decode would then cost what is read.
+- **P3, a byte-slice value (theories: the value type).** A `VStr` holds an
+  OCaml string, so a 70 KB page is copied out of the memory (and
+  allocated in the major heap) before the socket write. A value
+  constructor for an immutable byte slice (equal to `VStr` of its bytes in
+  every semantics) would let the response body stay in the instance's
+  memory until written, under the same lifetime rule (it must be written
+  or copied before the next step). Every primitive on strings would need a
+  case for it, or a normalisation at the boundary of the proved code; the
+  cheapest form is a server-only response path that recognises the slice
+  and is otherwise invisible to the semantics.
+
+After these changes (b2e174f), same loaded machine. Module-only step
+(`OL_WASM_PROF=1`) and the suite's timed tick, benchq headless 2 cores,
+medians of 3 runs, µs:
+
+| benchmark | step (reload) | tick (reload) | step (no reload) | tick (no reload) |
+|---|---|---|---|---|
+| todo-get-10 | 3.0 | 4.8 | 2.8 | 3.8 |
+| todo-get-100 | 23.0 | 38.7 | 22.8 | 30.5 |
+| todo-get-1000 | 279 | 449 | 261 | 358 |
+| todo-post-1000 | 13.0 | 50.5 | 0.7 | 1.5 |
+| reach-200 | 94.3 | 118 | (reloads) | |
+| report-300x1500 | 283 | 434 | (reloads) | |
+
+The module steps run 25-50% slower than the quiet table above (the
+machine, not the module: the step code is unchanged); chained
+todo-post-1000's tick minus its step is 0.8 µs here against 1.1 µs quiet
+before.
+
+bench/par.sh (bench/app.ol, SQLite, 16 clients, 4 s, `--workers 1`,
+benchq headless 8 cores, 3 alternating runs, medians, requests/s and p50;
+no bad replies; the default column is 30-60% below the quiet tables
+above, so compare within a row):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 633 (23.2 ms) | 2078 (7.1 ms) | 1492 (10.0 ms) | 2231 (6.7 ms) |
+| 1000 | 10% | 600 (24.9 ms) | 1248 (11.7 ms) | 954 (15.9 ms) | 1104 (13.6 ms) |
+| 100 | 0% | 4034 (3.4 ms) | 5969 (2.0 ms) | 7459 (1.7 ms) | 6282 (1.6 ms) |
+| 100 | 10% | 1018 (15.1 ms) | 1358 (11.2 ms) | 1437 (10.6 ms) | 1577 (9.8 ms) |
+
+Runs: 1000/0%: w 2120, 2231, 2357; genh 1685, 2283, 2078. 1000/10%: w
+1070, 1373, 1104; genh 1020, 1385, 1248. 100/0%: w 6282, 7171, 5709; genm
+7471, 7459, 4630. `w` is within genh's spread in every cell (above it in
+three of four medians); the server's request handling, SQLite and the
+socket dominate a request, so a sub-µs boundary does not show here.
+Agreement after the changes (b2e174f's code): the suite under
+`OL_GEN=check` (all six reloading, the four todo benchmarks chained) and
+Friendzi (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check OL_GEN_KIND=w
+FZ_INCR=check`: 438 ticks equal to `tick`, 397 through the module, 41
+trapping steps falling back as before). The default path is untouched
+(only runtime/wasmrt and the codec test changed).
+
+Through the server (bench/par.sh, bench/app.ol, SQLite, 16 clients, 4 s,
+`--workers 1`, benchq headless 8 cores, medians of 3 alternating runs,
+requests/s and p50 latency; no bad replies). `w` is now the carried kind
+(tables in place); the full-tick figures are in the runtime piece's table
+above.
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 1065 (14.3 ms) | 3251 (4.6 ms) | 2745 (5.5 ms) | 3515 (4.2 ms) |
+| 1000 | 10% | 813 (18.4 ms) | 1979 (7.8 ms) | 1776 (8.5 ms) | 2014 (7.6 ms) |
+| 100 | 0% | 7569 (1.8 ms) | 9674 (0.9 ms) | 10111 (1.0 ms) | 8132 (0.9 ms) |
+| 100 | 10% | 1645 (9.6 ms) | 2638 (5.8 ms) | 2595 (5.9 ms) | 2751 (5.7 ms) |
+
+Runs: 1000/0%: w 3515, 3589, 3210; genh 3180, 3291, 3251. 100/0%: w
+10624, 8132, 6625 (the widest spread of the table). At 1000 todos the
+module is at or above genh; at 100 todos within noise of it.
+
+Again after `move_tab` (e93a2f9, same method; the machine was busier, the
+default column 15% lower than above):
+
+| todos | POST | default | genh | genm | w (carried) |
+|---|---|---|---|---|---|
+| 1000 | 0% | 906 (16.2 ms) | 2942 (5.1 ms) | 2332 (6.5 ms) | 2894 (5.1 ms) |
+| 1000 | 10% | 758 (20.0 ms) | 1743 (8.6 ms) | 1573 (9.7 ms) | 1687 (8.8 ms) |
+| 100 | 0% | 5715 (2.1 ms) | 9237 (1.2 ms) | 5790 (1.2 ms) | 8017 (1.2 ms) |
+| 100 | 10% | 1447 (10.4 ms) | 2241 (6.7 ms) | 2279 (6.7 ms) | 2348 (6.5 ms) |
+
+Runs: 1000/0%: w 3232, 2894, 2406; genh 2933, 3127, 2942. 100/0%: w
+10517, 5008, 8017; genh 10408, 4795, 9237. `w` and genh are within each
+other's spread in every cell; `move_tab` changes nothing on this program
+(its table is only inserted into, in place).
+
+Friendzi (`fzprof friendzi.ol 50 8 2`, benchq headless 2 cores, medians of
+3 runs, tick ms per event; `incr`, `m` and `w` alternating, `h` in a
+separate block of 3 right after; `m` and `h` through `ol gen code`'s
+plugin):
+
+| event | count | incr | h | m | w |
+|---|---|---|---|---|---|
+| start | 50 | 0.309 | 0.807 | 0.171 | 1.392 (traps, falls back) |
+| report | 320 | 0.170 | 0.737 | 0.106 | 0.944 |
+| open | 450 | 0.510 | 0.303 | 0.209 | 0.377 |
+| add_game | 100 | 0.157 | 0.645 | 0.077 | 0.743 |
+| join | 400 | 0.145 | 0.358 | 0.089 | 0.471 |
+| clock | 8 | 0.565 | 0.967 | 0.289 | 1.739 |
+| host | 50 | 0.072 | 0.108 | 0.104 | 0.414 (traps, falls back) |
+| all 1378 ticks | | 381 ms | 638 ms | 187 ms | 844 ms |
+
+That was before `move_tab` (2c83e29): Friendzi's tables are mostly
+replaced by new arrays, not inserted into, so most steps kept their whole
+arena, and 248 reclaims followed at about 380 µs each. With new tables
+moved into the gap (ce86a5b; all four alternating, 3 runs each):
+
+| event | count | incr | h | m | w |
+|---|---|---|---|---|---|
+| start | 50 | 0.307 | 0.800 | 0.171 | 1.274 (traps, falls back) |
+| report | 320 | 0.159 | 0.701 | 0.099 | 0.699 |
+| open | 450 | 0.483 | 0.295 | 0.209 | 0.349 |
+| add_game | 100 | 0.140 | 0.602 | 0.080 | 0.588 |
+| join | 400 | 0.130 | 0.346 | 0.088 | 0.419 |
+| clock | 8 | 0.536 | 0.905 | 0.286 | 1.534 |
+| host | 50 | 0.077 | 0.121 | 0.121 | 0.403 (traps, falls back) |
+| all 1378 ticks | | 359 ms | 610 ms | 192 ms | 705 ms |
+
+Reclaims 248 -> 15 per run (about 320 µs each); the module step averages
+about 400 µs. `w` runs genh's step (every stratum every tick), so its peer
+is `h`, which it now trails by 16%; much of the rest is the 101 trapping
+steps (host, start, one clock), each paying for the trap, the fallback and
+a reload. Strata skipping (`m`) is not compiled to Wasm.
+
+Default path: suite.exe built from 659d8cd against this branch, no
+`OL_*` settings, benchq headless 2 cores, 3 alternating runs, medians:
+geomean new/base 0.970 (per benchmark 0.91-1.03; the code on the default
+path is unchanged, so this is the noise band).
+
+#### Where Friendzi's module step goes (instruction counts)
+
+`OL_WASM_VARIANT=p` (measurement only) adds to every instruction sequence
+of the carried module (function body, block, loop body, if arm) a counter
+of its length, per module function and, inside the step function, per
+construct that compiled the code (prologue, each step definition, the main
+expression, the epilogue). Counts are executed-instruction estimates (a
+branch out of a sequence still counts it whole; `memory.copy` counts as one
+instruction whatever its length), so they rank work, not time. Friendzi
+50x8, 2 rounds, `OL_GEN=1 OL_GEN_KIND=w FZ_INCR=1`, 1.03e10 instructions
+over the run, all steps (the trapping ones up to their trap):
+
+| share | instructions | where |
+|---|---|---|
+| 12.21% | 1.262e9 | `PMinusRows [vec<(str, int, str)>; vec<(str, int, str)>]` |
+| 9.29% | 9.60e8 | `PBsearch [arr<(str, int, list<int>)>; str]` |
+| 7.86% | 8.12e8 | `PBin OEq [str; str]` |
+| 6.40% | 6.61e8 | `PBsearch [arr<(str, bool)>; str]` |
+| 4.04% | 4.18e8 | `PSortRows [list<(str, int, str)>]` |
+| 3.98% | 4.11e8 | `PSortPairs [list<((str), int)>]` |
+| 3.92% | 4.05e8 | `PSortRows [list<(str, int)>]` |
+| 3.54% | 3.66e8 | `PMinusRows [vec<(str, int, int)>; ...]` |
+| 3.49% | 3.60e8 | `PSortRows [list<(str, int, int)>]` |
+| 3.32% | 3.43e8 | `PBsearch [arr<(str, int, int, int)>; str]` |
+| 3.23% | 3.34e8 | `PSortRows [list<(str, str)>]` |
+| 2.31% | 2.39e8 | step def 156 (a merge of a table and sorted new rows, inline code) |
+| 2.06% | 2.13e8 | `PMinusRows [vec<(int, str, int)>; ...]` |
+| 1.89% | 1.95e8 | `PMinusRows [vec<(int, str)>; ...]` |
+| 1.60% | 1.65e8 | `PBsearch [arr<(str)>; str]` |
+| 1.36% | 1.41e8 | `PMinusRows [vec<(str, int, int, int)>; ...]` |
+| 1.28% | 1.32e8 | `PRowEq [(str); (str)]` |
+| 1.20% | 1.25e8 | `PSortRows [list<(str, int, int, int)>]` |
+| 1.0-1.15% each | | step defs 269, 283, 179, 170, 257 (inline merge code) |
+| 0.95% | 9.8e7 | `PUn OLower [str]` |
+| 0.52% | 5.4e7 | step epilogue (`move_tab`, `keep_tab`) |
+| 0.46% | 4.8e7 | `alloc` |
+
+By primitive: `PMinusRows` about 23%, sorting (`PSortRows`,
+`PSortPairs`) about 22%, the binary searches about 21%, string equality
+(`PBin OEq [str; str]`, `PRowEq` on strings) about 9%; the inline step
+code about 15%. Almost all of it compares rows whose first column is a
+string (Friendzi keys most relations by a lobby code): the generic
+comparison (`cmp_code`, `str_cmp_code`) walks strings a byte at a time
+from memory for each comparison. Priority for the primitives agent, in
+order: a word-at-a-time string compare and equality (it is under all four
+families), `PMinusRows` on `YV` (one pass, like the bench `merge_arr_fn`,
+now unproved), the binary searches (`PBsearch` with a string key: blocked
+on `inst_ok` today, see above), then sorting (a merge sort that compares
+row addresses through the generic compare).
+
+#### Wide products in PArith (proposal for the compiler piece)
+
+Every Wasm trap on Friendzi is the same: `tmpl_code` compiles a `PArith`
+template operator by operator through `int_op`, and each product and sum
+is checked against the native range (`OMul` divides back, `range_check`),
+while `Gir.prim_sem (PArith t)` evaluates the template in `Z` (`teval`)
+and checks only the result's range. std/text.ol's `mix`
+
+    x = (a * 2862933555777941757 + b * 3202034522624059733 + 1013904223) % 4611686018427387847
+    y = (x * 3935559000370003845 + 2691343689449507681) % 4611686018427387847
+    (y / 7) % 1000000007
+
+has products near 2^124 (a is a time in ms or a request id, about 1.8e12),
+so the first `i64.mul` fails its check (offset 0x111138 for `host`,
+0x12e428 for `start` and the clock tick, both the `OMul` overflow
+`unreachable`). The template's result is in range; only intermediates are
+not.
+
+Proposed fix (compiler side, `tmpl_code`/`int_op`; not done here): under a
+`CBin OMod e (CConst (VInt m))` with `0 < m < 2^62`, compile the subtree
+`e` modulo `m` when it uses only `+`, `-`, `*`, variables and constants.
+`Z.modulo` by a positive `m` is a ring morphism onto `[0, m)`, so `e mod m`
+equals the result of reducing every leaf mod `m` and every `+`/`-`/`*` mod
+`m` (`Z.add_mod`, `Z.sub_mod`, `Z.mul_mod` in the proof). Each operation
+then stays in i64: `addmod` is one add (operands below 2^62) and a
+conditional subtract; `mulmod` needs the 124-bit product: four 32x32->64
+partial products into a (hi, lo) pair, then the remainder of the 128-bit
+value by `m`, by shift-subtract (64 rounds) or Barrett with a constant
+precomputed for `m` at compile time. A subtree with `/` or `%` inside, or
+a non-constant modulus, keeps today's checked path. As primitives this is
+`mulmod a b m` and `addmod`, each with a value spec over `Z` and an
+`inst_ok` proof; as compiler code it is a new case of `tmpl_code` whose
+correctness is the morphism lemma plus the limb arithmetic. Either removes
+all 101 fallbacks of a Friendzi run (7% of its ticks).
+
+#### Wide products: as built (branch wasm-parith)
+
+Packaging: a `tmpl_code` case, inline (`GirWasm.mod_tmpl`), not library
+primitives: no `prim_lib`/`inst_ok` plumbing, no call, and the proof is one
+file of straight-line `wp` lemmas (`theories/GirWasmArith.v`).
+
+The divisor is not a compile-time constant. GirGen's `as_arith` makes
+every leaf of a fused template an argument (`mix`'s constants are
+`XConst` arguments, the template is `CBin OMod e (CVar 5)`), and `cprim`
+sees only the arguments' types. So the shape is `mod_form`: `CBin OMod e
+(CVar j)` with `e` made of `+`, `-`, `*` over arguments (`ring_tmpl`) and
+at least one `*` (`has_mul`); a template without a product keeps the
+checked path, so `x % -3` and `x % 0` don't change. The code:
+- `[get m; i64.const 0; i64.le_s; if [unreachable] []]`: a divisor `<= 0`
+  traps (falls back). A GIR integer is below `2^62`, so `0 < m < 2^62`.
+- a leaf: `i64.rem_s` by `m`, then `neg_fix` (add `m` if negative, by
+  `select`): `Z.modulo`, not `rem`. 11 instructions.
+- `+`: `i64.add` and `add_fix` (subtract `m` if `>= m`, `select`), 9.
+  `-`: `i64.sub` and `neg_fix`, 9.
+- `*` (`mul_mod`): both operands below `2^31`: `i64.mul`, `i64.rem_u`
+  (17 instructions run). Else bit by bit, unrolled: `r := 0`, then for
+  bit `j` = 61 .. 0 of `y`, `r := (2r mod m + x * bit) mod m` (28
+  instructions a round, two `add_fix`), all in i64 locals, no memory, no
+  range check inside the subtree. 1755 instructions in the module per
+  product, 1749 run on the wide path.
+- Scratch locals: four i64 per `mod_form` (`kt`, `kx`, `ky`, `kr`).
+
+Why not Barrett/Montgomery with a precomputed constant: there is no
+compile-time `m`. Runtime Barrett needs `floor(2^124 / m)`, a 128/64
+division (itself 64 shift-subtract rounds) per template run, and
+Montgomery needs `R^2 mod m` the same way, plus odd `m`; neither beats the
+bit loop for `mix`'s one or two products per template. To reach
+handwritten speed the next step is to let constant arguments into the
+template: `cexp`'s `XPrim (PArith t) xs` case (agent A's) substitutes each
+`XConst (GI n)` argument as a constant leaf (a new `ctree` constructor is
+not needed: a `CConst (VInt n)` leaf, with `teval` unchanged, and `tmpl_ok`
+over the remaining arguments); then `mod_form` sees `m`, and `mul_mod`
+becomes four 32x32 partial products into (hi, lo) and a Barrett reduction
+with `mu = floor(2^124 / m)` computed by the compiler (about 40
+instructions). The morphism half of the proof (`mod_code_ok`) is unchanged
+by that; only `mul_mod_ok` is replaced.
+
+Proof (`theories/GirWasmArith.v`, closed under the global context):
+- arithmetic: `rem_mod` (`Z.rem x m mod m = x mod m`), `rem_bound`,
+  `shiftr_split`, `round_math` (one round keeps `r = x * (y >> j) mod m`),
+  and the morphism by `Z.add_mod`, `Zminus_mod`, `Z.mul_mod` in
+  `mod_code_ok`.
+- `chg K s s'`: only locals `K` change (types, globals, memory kept).
+- i64 steps, each in continuation form (`code ++ rest`):
+  `add_fix_ok`, `neg_fix_ok`, `leaf_ok`, `round_ok`, `rounds_ok`
+  (induction over the rounds), `mul_mod_ok` (both paths).
+- `mod_code_ok`: for `mod_code ks km kt kx ky kr t = Some code`, from a
+  state with the arguments in `ks` (`args`), `m` in `km`, scratch i64
+  locals distinct from them: `code` pushes `V64 (r mod m)` where
+  `teval vs t = Some (VInt r)`, changing only the scratch locals.
+- `tsim ks t c code c'` is the statement a proof of `tmpl_code` states per
+  subtree (agent A: the induction for the PArith case of `sim_ok`):
+  `ext c c'` and, from a state whose locals have `cE`'s types and hold the
+  arguments, `wp M run code s st` of: same local types, globals, memory,
+  `frame (length (c_locals c))`, and `teval vs t = Some (VInt r)`,
+  `in_range r`, `st' = V64 (wrap I64 r) :: st`. `mod_tmpl_tsim` proves it
+  for `mod_tmpl`, and `tmpl_code_mod` for `tmpl_code`'s `mod_form` case;
+  the remaining cases (`CVar`, the checked `int_op` path) are A's.
+- `GirWasmWrites.tmpl_code_wb` follows the new case (`mod_code_wb`,
+  `mod_tmpl_wb`, `mul_rounds_wb`).
+- `GirWasmTests`: `mix`'s two templates at its real constants, operands
+  at `±2^62`, divisor `2^62 - 1`, negative operands (`-5 * 7 mod 3` is 1),
+  divisor 1, nested under `/`, and a zero divisor (traps), all against
+  `prim_sem` by `vm_compute`.
+
+End to end (eb4011d's extraction):
+- Friendzi, `fzprof friendzi.ol 50 8 2` with `OL_GEN=check OL_GEN_KIND=w
+  FZ_INCR=check FZ_TRAPS=1`: before, `wasm steps trapped: host 50, clock
+  1, start 50` (1277 of 1378 ticks through the module); after, no trap,
+  all 1378 ticks through the module, all equal to `tick`.
+- `suite.exe bench` with `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+  benchmarks agree.
+- Timings, `OL_GEN=1 OL_GEN_KIND=w FZ_INCR=1`, benchq headless 2 cores, 3
+  alternating runs, medians, tick ms per event. The machine was heavily
+  loaded (other agents' builds; Docker restarted twice), so absolute
+  numbers are about twice the quiet ones above and runs spread widely:
+
+| event | count | before | after |
+|---|---|---|---|
+| start | 50 | 3.023 | 2.038 |
+| clock | 8 | 3.528 | 1.626 |
+| host | 50 | 0.768 | 0.260 |
+| all 1378 ticks | | 1632 ms | 1527 ms |
+
+  (all-ticks runs: before 1835, 1177, 1632; after 1527, 2117, 1345.)
+  `host` is the cleanest signal (a small tick, now 3x faster without the
+  trap, fallback and reload); `start` and `clock` lose the fallback but pay
+  the bit-by-bit products. Rerun on a quiet machine before quoting.
+
+#### Trusted surface of the server piece
+
+- `Girwasm.register_carried` (about 150 lines of OCaml): the marker rule
+  above (a step or dump runs only on the last load's markers, and not after
+  a trap), the gap and the reclaim (dump, clear, load of the same facts),
+  and decoding the step's row results. The fault injection (off unless
+  asked for) only turns a successful step into a bail. With the module computing genh's
+  load, step and dump on the tables in place, this is the in-place code's
+  contract that `GirServer` assumes of a registered module. Since the
+  boundary work it also: appends the "ctop" export (global 1) to the
+  module before encoding it; replaces `reset` + `alloc` by reading global
+  1 and setting global 0 past the gap and the image, growing the memory
+  first when it lacks room (`mem_reserve`; the same top and the same
+  2^32 refusal as `alloc`); keeps global 1's value from one step's
+  reclaim check to the next step's base (forgotten on every load, reclaim,
+  trap or failed step); keeps the memory view between calls only while
+  `view_ok` holds; calls the step through `call1_i32`; reads every row
+  result before the next call (the lifetime rule above). The measurement
+  modes (`OL_WASM_PROF=2/3/4`) only time; `OL_WASM_PROF=4` also rewrites
+  the inputs with the same bytes at the same place and decodes again.
+- `Wasmio`'s view realizations (about 200 lines, see the runtime piece's
+  list): `prepare`, `image_size`, `write_image`, `write_view`, `decode`.
+  (`write_rels_after` is gone: nothing used it after the change.)
+- The carried module itself: `compile_carried`'s load, step (including the
+  epilogue's `move_tab`/`keep_tab`) and dump are not proved, and the
+  benchmark library (`ins_fn` with its header word, `lower`, `chars`, list
+  equality) is unproved. The load/dump/step proofs in GirServer style are
+  the open part of this piece.
+
+### Layout as implemented by the codec
+
+This is the compiler's layout (typed, flat, as decided 2026-11-07) for the
+relations that cross the host boundary; `theories/WasmCodec.v` states it as
+one function the compiler imports or restates:
+
+```
+row_layout : list ty -> list N * N   (* each column's offset in the row, padded row size *)
+row_layout ts = (map N.of_nat (col_offs ts 0), N.of_nat (row_size ts))
+```
+
+- Column types: `TInt`, `TBool`, `TStr`, `TUnit` (others: the codec returns
+  `None`, the host bails). Size/alignment: `TInt` 8/8 (i64, little-endian two's
+  complement, only `Gir.in_range` values); `TBool` 4/4 (i32 0 or 1); `TStr` 8/4
+  (i32 ptr then i32 len, the bytes elsewhere, immutable); `TUnit` 0/1.
+- A row: columns in declaration order, each at the previous end rounded up to
+  its alignment (`wc_up k off = (off + k - 1) / k * k`); the row size is the
+  end rounded up to 8. With rows starting 8-aligned every i64 is 8-aligned
+  (`row_layout_aligned`). Padding bytes are zero when the host writes them and
+  ignored when it reads.
+- A relation at `base`: its rows contiguous from `base` (count rows of
+  `row_size`), then its strings' bytes, in row then column order, unaligned,
+  then zero padding to a multiple of 8. The module sees (ptr, count) =
+  (`base`, number of rows).
+- A list of relations at `base` (a tick's inputs, and what a module returns
+  for its outputs): a header of one (ptr i32, count i32) pair per relation,
+  8 bytes each, then the relations' images one after another. The decoder only
+  follows the header and the string pointers, so a module may place output rows
+  and strings anywhere in its memory (arena, tables) and return a header for
+  them.
+- Proved: `decode_encode` (relation) and `decode_rels_encode` (header + list),
+  for every memory that holds the image (whatever is elsewhere: the decoder
+  reads only the image), `encode_facts_bounds`/`encode_rels_bounds` (image a
+  multiple of 8 bytes, below 2^32, pointers and counts fit i32),
+  `encode_facts_typed` (only rows `Gir.row_enc` accepts are encoded),
+  `dec_cols_offs` (the decoder reads column i at offset i of `col_offs`),
+  `row_size_mod8`, `col_offs_aligned`. Print Assumptions closed.
+- Not yet: `TProd`/`TSum`/`TList` columns (inline records and tagged payloads
+  per the compiler's `repr`, when the compiler needs them at the boundary); a
+  theorem tying the codec to `repr` itself (once `repr` exists in GirWasm.v:
+  `encode_rels ... = Some img -> holds mem base img -> repr_inputs ...`).
+
+### Trusted surface of the runtime piece
+
+- `runtime/wasmrt/wasmrt_stubs.c` (about 400 lines): engine creation (with
+  epoch interruption and its 10 ms ticker thread), module
+  compile/serialize/deserialize, instantiate (memory limit through the store
+  limiter, per-call deadline), export lookup with a type check,
+  `wasmtime_func_call_unchecked` with the recorded kinds (sound only because
+  the type was checked at lookup), bounds-checked memory access, a bigarray
+  view of the memory (valid until the next call: its users read it at once),
+  error and trap messages. Traps (including time and memory limits) map to
+  `None`. Added for the carried step's fast path (about 150 lines, all
+  without OCaml allocation except the lookups and `view_sub`):
+  `call1_i32` (the recorded type checked again on every call: only
+  (i32) -> i32; -1 for a trap or error, else the unsigned result),
+  `global`/`global_get`/`global_set` (an exported mutable i32 global, its
+  type checked at lookup), `mem_reserve` (grows the memory by whole pages
+  to hold an address, under the store limiter; refuses 2^32),
+  `view_ok` (the view's address and size are still the memory's),
+  `view_blit` and `view_sub` (bounds-checked copies into and out of any
+  byte bigarray). Tested in `wasm_codec_agrees.ml` (results, traps,
+  unsigned values, a wrong signature refused, growth by one page, a view
+  refused after growth).
+- `runtime/wasmrt/wasmrt.ml` (about 70 lines): the module cache and the limit
+  defaults. A cached artifact is native code wasmtime loads without checking
+  it; the cache directory is trusted like the build tree.
+- **The codec's realizations** (`extraction/Extract.v`, `encode_rels_n` and
+  `decode_rels_n`, about 100 lines of OCaml): byte loops computing the same
+  image and the same facts as the proved `encode_rels_s` and `decode_rels`,
+  with the same refusals. The decoder reads through three readers of one
+  memory view that the definition models by the byte reader alone: `getw`
+  (u32) and `gets` (bulk string) must agree with `getb`, which
+  `runtime/wasmrt/wasmio.ml` guarantees by building all three from one view
+  with the same bounds. Checked by `runtime/test/wasm_codec_agrees.ml` against
+  the extracted definitions: 20000 random relation lists (refusals included)
+  for encode, about 13500 random memories (images, junk, flipped bytes,
+  truncated memories) for decode.
+- `runtime/wasmrt/wasmio.ml` (about 40 lines): writes exactly
+  `encode_rels_n`'s string, reads through `decode_rels_n`.
+- `runtime/wasmrt/wasmio.ml`'s view realizations (about 200 lines; the
+  carried step's path since the server piece's boundary work):
+  `prepare` (the layout of `row_layout`, once per schema list),
+  `image_size` (`encode_rels_n`'s total), `write_image` (the image into a
+  view, zeroed first) and `write_view` (the same in one pass, zeroing each
+  relation's rows and padding as it goes; -2 when the view is too short,
+  then nothing outside it is written), and `decode` (`decode_rels_n` on a
+  view, rows read from the last down; ints read as Zarith immediates
+  first, else through Zarith). Agreement-tested in `wasm_codec_agrees.ml`
+  against the extracted `encode_rels_s` and `decode_rels` on the same
+  20000 random inputs and about 13000 memories: the same refusals, every
+  byte of the image (padding included) written into a junk-filled view and
+  none outside it, a too-short view refused, the same facts decoded.
+- (Removed in adb83bb, when `OL_GEN_KIND=w` became the carried kind; its
+  trusted surface is under "Server piece: status".) `Server.wasm_full` and
+  `Cur.tick`'s full-tick branch (about 10 lines,
+  opt-in with `OL_GEN_KIND=w`): that the registered `gcode` is `gen` of the
+  server's program at its fuel (`Genwasm.register` sets it from
+  `Oc_core.gen`); the rest is `gen_run_spec` and `gst_set`. The module itself
+  is trusted as the compiler piece and the primitives library say.
+- wasmtime 37.0.3 (and its signal-based trap handling, installed beside
+  OCaml's own handlers in the same process).
+
+### Checks beyond proofs
+
+- `gencheck`-style agreement: every tick of the suite and Friendzi run through
+  the Wasm path equals the proved interpreter (`OL_GEN=check`).
+- `wasm-tools validate` on every emitted module in `dune test`.
+- Differential tests of the codec on random facts.
+- Benchmarks only through `benchq` (`-Kind headless -Cores 2`), same-process
+  A/B where possible; `bench/wasmceiling/host` is the harness to extend.
+
+## Milestones and who does what
+
+| piece | branch | deliverable | depends on |
+|---|---|---|---|
+| validation+prims | wasm-agree | binary encoder in Rocq, `runtime/test/wasmsub_agrees.ml` (WasmSub's interpreter against wasmtime), then `theories/WasmPrims.v`, each primitive proved | WasmSub.v (lands first from the compiler piece) |
+| compiler | wasm-compiler | `theories/WasmSub.v` (first, within the first day), `GirWasm.v`, `GirWasmProof.v`, extraction of `compile` | — |
+| runtime | wasm-runtime | `runtime/wasmrt/`, `docker/wasmrt`, `theories/WasmCodec.v`, `ol gen wasm`, `OL_GEN_KIND=w` dispatch, agreement tests, benchmarks | compiler's entry-point ABI (documented in GirWasm.v); can start with a hand-written module (bench/wasmceiling) |
+| server | wasm-server | carried tables in module memory, load/dump/rollback proofs in GirServer style, Friendzi end to end | compiler, prims, runtime |
+
+Rules for every piece: no `Admitted`; no new `Axiom`/`Parameter`;
+`Print Assumptions` of every theorem in `theories/` closed; extraction regenerated and `oc_core.ml` committed when it changes;
+`bash build.sh -j10` and `dune test` (OCaml 5.3 and 4.14 configs, with
+`OL_INCR=0` and `OL_GEN=check`) pass before a merge request; benchmarks via
+benchq; each piece commits on its own branch in its own worktree and reports
+commit hashes to the coordinator, who verifies and merges into `wasm-backend`.
+
+## Compiler piece: status
+
+Branch `wasm-compiler`. Updated at each commit.
+
+### Done
+- `theories/WasmSub.v` (c841f94): the subset and its semantics; `exec_mono`,
+  `invoke_mono`. Frozen except for bug fixes from the differential test.
+- `theories/GirWasm.v`: GIR types `gty`, the layout, the representation
+  (`rmem`, `rflat`), the arena, the allocator, the primitives' interface
+  (`prim_lib`, `inst_ok`, `prim_rt`), and the compiler: `cexp` (every GIR
+  construct), `cconst`, `cprim`, `cdefs`, `ctick`, `compile_tick` (the
+  `ir_exec` shape). Extracted into oc_core (`compile_tick`, `bench_lib`,
+  `encode0` = `WasmSubEncode.encode`).
+- `theories/GirWasmAlloc.v`: `alloc_spec`, `alloc_fuel`, `straight_fuel`. All
+  three are closed under the global context.
+- `theories/GirWasmFrag.v`: the first top-level theorem that connects the
+  compiler to `run_prog`, for a scalar fragment.
+  `compile_value_frag_sound` covers programs whose definitions and main are
+  built from:
+  - variables and globals;
+  - unit, boolean and integer constants;
+  - `XLet`, `XIf` and `XBail`;
+  - integer `<`, `<=`, `==`, boolean `==`, `&&`, `||` and `not`.
+
+  For such a program, a normal return of the compiled entry
+  (`compile_value nolib p`), from any globals, memory and fuel, gives exactly
+  `run_prog p []`'s value, laid out at the synthesized type.
+  - Supporting lemmas: `frag_ok` (soundness of `cexp` on the fragment, as a
+    weakest precondition), `cdefs_ok` (the definitions, in order), `bind_ok`,
+    `var_gen`, `cprim_frag2`, `cprim_not`.
+  - Print Assumptions on all of them: Closed under the global context.
+- `theories/GirWasmProof.v` (in progress): bytes and little-endian loads after
+  stores; the representation is preserved by any memory that keeps the bytes
+  below its bound (`rmem_mono`, `rflat_mono`); joins keep layouts
+  (`join_rmem`, `join_comm`, `join_flat`). The simulation itself is not done
+  yet.
+- `theories/GirWasmTests.v` (vm_compute): compiled programs run in WasmSub,
+  covering lets, folds, ranges, tuples, sums, list matches, `while` and its
+  bail, division edge cases, overflow bails and strings. Two full ticks run
+  through the boundary: the inputs are written by `WasmCodec.encode_rels` and
+  the outputs read by `WasmCodec.decode_rels`.
+- `theories/GirWasmBench.v`: an UNPROVED primitives library for benchmarks
+  only (see below).
+- `runtime/wasmrt/girwasm.ml` (trusted glue): it compiles a program's tick,
+  encodes it, instantiates it, and registers it for `GirGen.ir_exec`
+  (`Gir_hook.Exec`). `suite.exe` uses it under `OL_INCR=gen` with
+  `OL_GEN_KIND=w`; `OL_WASM_DIAG`-style diagnostics print every primitive
+  instance asked for when the compiler refuses.
+
+### Types (how GIR gets them)
+GIR is untyped, and the layout depends on the type, so `cexp` synthesizes a
+`gty` for every expression bottom-up and refuses the program when it cannot.
+- What has no type of its own gets the least one, with `YBot` where it says
+  nothing: `XNil : YL YBot`, `XInl a : YSum ta YBot`, `XBail : YBot`.
+- A construct whose scrutinee has type `YBot` (projection, case, list match,
+  fold, a primitive) has type `YBot` and compiles to `unreachable`. It can
+  never run, because `YBot` holds no value.
+- A value of a type also has every type above it (`join`), with the same
+  representation. Branches join.
+- Loop accumulators (`XFoldR`/`XRange`/`XWhile`) are iterated up to 4 times to
+  a fixpoint, and the result is checked (`sub`).
+
+No separate trusted checker exists: the simulation theorem states the
+representation at the synthesized type, and the representation implies the
+typing. GirGen's output types as it is: the whole todo app types, and so do
+the suite programs. `YRaw tys` is a fact's boxed arguments (`GL (map GRaw
+vs)`), laid out as the native row they encode to, so `PRowEnc` and `PRowDec`
+are no-ops at run time.
+
+### Proof handoff (where the proof stands, how to continue)
+- Proved and closed:
+  - `GirWasmAlloc`: `alloc_spec`, `alloc_fuel`, `straight_fuel`,
+    `seq_straight_fuel`.
+  - `GirWasmProof`: the bytes lemmas, `rmem_mono`/`rflat_mono` (the
+    representation survives any memory that keeps the bytes below its bound,
+    and larger bounds), `join_rmem`, `join_comm`, `join_flat`, and `wp` with
+    `wp_app`/`wp_cons`/`wp_mono`/`wp_trap`/`wp_get_vars`.
+  - `GirWasmFrag`: `frag_ok`, `cdefs_ok`, `compile_value_frag_sound`.
+  - `GirWasmSim` (branch wasm-simA): the simulation with memory, the shape
+    every construct is stated against.
+    - `minv L db M cE Gs Rs G rho n hp s`: `mod_ok` (functions are `alloc`,
+      `pl_funcs L`, `c_insts cE`, ...), locals typed `c_locals cE`,
+      `arena ... hp`, `data_ok db (c_data cE)` (static data below `hp`),
+      `menv` for `Gs`/`Rs` (each entry `rflat` below `hp` on the slice
+      `lslice ls k (nflat t)`), `mbound n` (entries end below `n`).
+    - `mpost G rho e t cF n hp s st s' st'`: locals typed `cF`, and some
+      `hp'` with `grown n hp s hp' s'` (frame `n`, `tl` globals kept,
+      `arena ... hp'`, `mono` = `same_below hp` and `hp <= hp'`) and
+      `geval G rho e = Some v`, `st' = rev ws ++ st`, `rflat m' hp' t ws v`.
+    - `sim L db Gs Rs e c t code c'`: `ext c c'` (locals, data, instances
+      only grow) and, for all `M F G rho s st hp cE`, `ext c' cE` and
+      `minv ... (length (c_locals c)) hp s` give
+      `wp M (exec F M) code s st (mpost ... (c_locals cE) (length (c_locals c)) hp s st)`.
+    - `psim L p ats c rt cp c'`: a primitive's code on its arguments
+      (`rflats`) under `lib_ok`.
+    - Proved: `sim_ok` for `ok` expressions (variables, globals, unit/bool/
+      int constants, `XLet`, `XIf` with any branch types including the
+      `coerce` of a carried table to an array, `XBail`, `XPrim` of `not`
+      and `<`, `<=`, `==`, `&&`, `||` on any argument types: inline on
+      scalars, else a library call), `lib_call_psim` (inst_ok's `call_spec`
+      as a `psim`), `cexps_sim`, `cdefs_sim`, and `compile_value_sound`
+      (any library with `lib_ok`, memory holding `wm_data` below the top).
+    - Helpers: `wp_set_vars`/`wp_bind` (popping into locals, by nth_error
+      facts), `wp_get_slice`, `branch_ok` (coerce, bind, push), `coerce_ok`,
+      `rflat_join`, `arr_join`, `wp_load32/64`, `minv_after`, `minv_bind`,
+      `minv_bindg`, `grown_trans`, `fresh_at`, `cexp_prim` (with the tactic
+      `fold_cexps L db Gs Rs`, which turns `cexp`'s local list fix into
+      `cexps`).
+  - `GirWasmMem` (agent A, item 2 groundwork), all closed:
+    - `alloc_into_wp`: both paths of `alloc_into n kp` (inline bump; call of
+      `alloc` via `alloc_spec`): old top `hp` in local `kp`, arena at
+      `hp + n`, other globals kept, `same_below hp`. `alloc_into` now emits
+      `[unreachable]` for `n >= 2^32` (GirWasm.v, d85a841).
+    - `fbytes m t ws`: the bytes `store_at` writes for a flat value
+      (`memory.copy` of `msize t` bytes for records). `store_at_wp` (and
+      `store1_wp`, `store64_wp`, `store2_wp`, `copy_wp`): post `spost`, i.e.
+      only `[a, a + msize t)` changes and holds `fbytes`. `store_at_cont`
+      is the continuation form.
+    - `rmem_reloc`: inline bytes copied (`Sh m m' a d k`) keep the value;
+      `rmem_bytes`: a place holding `fbytes mc t ws` of `rflat mc hp t ws v`
+      holds `v` at any bound `lim >= hp` (`lim < 2^32`).
+    - `blk_ok`: after `alloc_into`, `[ILocalGet kp; i; IStore I32 None 0] ++
+      store_at kp payload t k ++ [ILocalGet kp]` (a sum block or list cell;
+      `i` pushes the tag or the next pointer) stores the block.
+    - `rmem_anywhere`: a value at an address >= its bound reads nothing.
+  - `GirWasmSim` additions: `load_at_wp` (inline value pushed as flat;
+    records by wrapped address via `rec_addr`), `mk_sum_ok`, and `sim_ok`
+    now covers `XInl`/`XInr` (`ok` extended).
+  - Representation changes (minimal, proof-driven): `rflat` YA/YV carry
+    `0 <= c < 2^32` (c585fb3); `arr`'s first conjunct is
+    `(c = Z.of_nat (length l) /\ c < 2 ^ 32)` (95dbb9e).
+  - `GirWasmCons` (agent A, third holder; 4e4fecf), all closed, each case
+    over `sime L db e` (= B's `sim_all`, now defined in `GirWasmSim`):
+    `mk_cell_ok`, `nil_sim`, `cons_gen`/`cons_sim`, `branch_post` (a
+    branch's value into the join's locals, the shape `XIf`/`XCase`/`XMatchL`
+    share), `minv_setl`/`minv_raise`/`minv_bind_at`/`minv_bind2`,
+    `case_sim`, `matchl_sim` (cells and arrays), `set_all_ok`,
+    `store_fields_ok`, `mk_record_ok`, `rec_gen`/`tup_sim`, `proj_sim`,
+    `inl_gen`/`inr_gen`, `cconst_sim` (every constant: strings from the data
+    segment via `data_ok`, records, sums, cells), `with_sim`, `glet_sim`.
+  - `GirWasmSim` refactor (d6bafce): `sim_ok`'s cases are lemmas over
+    `sime` (`var_simx`, `glob_simx`, `let_sim`, `if_sim`, `prim_simx`,
+    `bail_simx`); `cdefs_sim`/`compile_value_sound` take any fragment `P`
+    with `P e = true -> sime L db e` (`compile_value_sound_ok` is the old
+    statement for `ok`).
+  - `GirWasmSimAll` (d6bafce): `sim_all_ok : lib_ok alloc L -> okA e = true
+    -> sime L db e`, one induction over every construct, with B's
+    `while_sim`, `range_sim_nomap`, `foldl_sim`, `foldv_sim_nomap`,
+    `foldr_bot_sim` (via `fold_sim`, by the list's type); and
+    `compile_value_sound_all`. `okA` leaves out: the map shapes of
+    `XRange`/`XFoldR` (`is_map`), `PBin OConcat`, and every primitive but
+    `not` and `fop`'s operators (inline `PLen`/`PGet`, `int_op`, `PArith`,
+    library calls). Adding a construct = proving its `sime` lemma and a
+    case in `sim_all_ok`.
+  - `GirWasmPrim` (agent A): `range_check_wp` (on `wrap I64 z`, `z` a
+    signed 64-bit number: a trap unless `in_range z`, else the value; the
+    elision of the check for a statically bounded template is exactly its
+    continuation with `in_range z` discharged), `neg_psim`, `int_psim`
+    (`OAdd`/`OSub`/`OMul`; the product by dividing back, `quot_back`),
+    `cprim_psim` for `prim_ok` primitives (inline or `lib_call_psim`),
+    `prim_gen` (any `p <> OConcat` whose `cprim` code is a `psim`),
+    `prim_sim`; `okA` covers `XPrim p es` for `prim_ok p`. Left in item 3:
+    `view_args` (table reads: `PLen`/`PGet`/`PToList`/searches on carried
+    tables; `coerce_ok` does one argument), inline `PLen`/`PGet`, `ODiv`/
+    `OMod` (quot/rem with the sign fix-up: bit-level `BXor` sign facts),
+    `PArith` (`tmpl_code` = `int_op` chains: needs `ODiv`/`OMod`), the row
+    conversions (`PRowEnc`/`PRowDec` no-ops: `flds_ty` vs `flds` of
+    `map ty_gty`), and concat (`alloc_dyn` needs an `alloc_into_wp`
+    twin; the operand chain needs an induction predicate stronger than
+    `sime`: `sime e /\ chain e`'s locals hold the strings).
+  - Map shapes (agent A, fourth holder). Compiler change (GirWasm.v,
+    proof-driven, coordinator's decision): `map_code` is emitted only for a
+    scalar element type (`is_scalar`: `YU`/`YB`/`YI`, values that read no
+    memory); any other element type compiles as the general fold to cells
+    (the result type is then `YL th`, not `YV th`). The unused accumulator
+    of the map body is typed `YU` instead of `YBot` (same zero locals, same
+    code): `minv` cannot hold an entry of type `YBot` (`rflat` at `YBot` is
+    False), and `GU` at `YU` is what the body is simulated with.
+    `theories/GirWasmMap.v`:
+    - `alloc_dyn_wp` (`alloc_dyn`, the twin of `alloc_into_wp`; concat
+      needs it too);
+    - `geval_agree` (an expression's value depends only on the variables it
+      `uses`), `geval_unused1`;
+    - `map_loop`: `map_code` for a scalar element (size check, allocation,
+      `wp_up_loop` with the invariant: images so far in the slots, `grown`
+      from the state before the allocation with `same_below d` so the
+      stores into the slots are allowed, the environment below `d`);
+      `pre` is abstract (the element into the body's variable 0);
+    - `range_map_gen`, `foldv_map_gen` (the two instances, from the pieces),
+      `range_go_map`/`foldr_go_map` (GIR's value of the shapes);
+    - `range_sim`, `foldv_sim`: every shape from `cexp`'s result, with
+      `hd_sim` (the simulation of the body's head `h`, which the map shape
+      compiles alone). `GirWasmSimAll.sim_all_ok'` carries `hd_ok` (for
+      `XCons h _`, `sime h`) through the induction; `okA` no longer
+      excludes the map shapes.
+  - `theories/GirWasmTab.v`: `len_psim`, `get_psim` (inline `PLen` on
+    `YA te`, `PGet` on `[YA te; YI]` with its bounds check); `view_args`
+    (agent A, fifth holder): `coerce_ref_ok`/`coerce_view` (a `YRef`
+    argument becomes its (ptr, count) view from the header), `view_push`
+    (each argument from its locals, as its view, only locals from the
+    view's counter change), `fresh_many_types`, `view_psim` (`view_args`
+    then any `psim` of `cprim0` on `map as_arr ats`), `cprim0_reads_psim`.
+  - `theories/GirWasmIntOp.v` (fifth holder): `div_fix`/`mod_fix`
+    (`Z.div`/`Z.modulo` from `quot`/`rem`: one less, or `r + y`, when
+    `r <> 0` and the signs differ), `xor_sign` (the sign bit of `wrap r
+    xor wrap y` by `Z.testbit _ 63`, `Z.lxor_spec`,
+    `Z.mod_pow2_bits_low`), `int_op_ok` (every `int_op` operator in
+    `chg` shape: only its four scratch locals change; `x / 0 = 0`, `x mod
+    0 = x`), `int_op_psim`, `tmpl_code_tsim` (`PArith`'s template in
+    `GirWasmArith`'s `tsim` shape: `CVar`, the checked `int_op` node, the
+    `mod_form` node), `parith_psim` (`set_all` then the template;
+    `args_of_menv`).
+  - `theories/GirWasmRow.v` (fifth holder): `talign_eq`, `msize_eq`,
+    `rmem_ty_iff`, `flds_ty_iff`, `rmem_ty_dec`/`flds_ty_dec` (`row_enc`
+    after `row_dec` on laid-out values), `row_enc_psim`, `row_dec_psim`.
+  - `theories/GirWasmPrimAll.v`: `prim_okA` (every primitive but `PBin
+    OConcat`), `cprim_psimA`, `prim_simA`.
+  - `theories/GirWasmConcat.v` (fifth holder): `cchain` (the chain as a
+    function of its own, in a Section so that `cexp_concat` is
+    `reflexivity`), `chain_sim`/`chain_ok` (the induction predicate: the
+    operands' strings in their locals below the new top, the chain's
+    value their `sconcat`), `chain_leaf`, `chain_node`, `sum_ok`,
+    `copy_ok`, `concat_code_ok`, `concat_sim`. Compiler change
+    (GirWasm.v, proof-driven): `cexp`'s concatenation refuses a chain of
+    `2^32` operands or more (`N.of_nat (length (ks ++ ks')) <? 2 ^ 32`),
+    so the i64 sum of the lengths (each `< 2^32`) cannot wrap.
+    Second change (corpus: examples/epochs): an operand of type `YBot`
+    joins the chain as `code ++ [IUnreachable]` (it never has a value),
+    instead of refusing the program; `chain_leaf` covers it (vacuous).
+    `GirWasmSimAll.sim_all_ok3` carries `chain_ok` through the induction
+    (`mk3`, `weak_ih`); `okA` admits `XPrim (PBin OConcat) [a; b]`.
+    `okA` now covers every construct and every primitive (a concatenation
+    of other arity than two is not admitted; `cexp` never inlines it).
+  - Remaining: performance item: `cexp`'s `XPrim (PArith t) xs` passes
+    every leaf as an argument, so a modulus is never a compile-time
+    constant and `mul_mod` costs ~1750 instructions per product (bit
+    loop); substituting `XConst (GI n)` arguments into the template as
+    `CConst` leaves would let it become four 32x32 partial products plus
+    Barrett with a compiler-computed constant (~40 instructions),
+    replacing only `mul_mod_ok` (`tmpl_code_tsim`'s `CVar` case then gets
+    a `CConst` sibling). Then item (e): the tick
+    theorem (inputs: `in_globals` loads each relation's (ptr, count) from
+    the header: `rflat (YV (YRaw tys))` from `WasmCodec.encode_rels`;
+    outputs: `out_code`, two loops over the result list (count, then copy
+    rows into an array allocated by `call 0`), and the header).
+  - Queue for agent A (sixth holder), in order, each a commit with a whole-tree
+    build: (6) the PArith constant-leaf change (above; also measure Friendzi's
+    start/host events before/after through benchq); (7) the scan compile case
+    (fusion section "The scan compile case": one check `0 <= lo && hi <= count`
+    before the loop, the body's `PGet` unchecked, the current loop as fallback;
+    invariant `lo <= k < hi <= count`) with its sim case; (8) the representation
+    round: (a) `fsafe`/footprint so `map_code` is emitted for non-scalar elements
+    again, (b) the YL list bound via distinct cell addresses (sort's per-cell
+    count check goes); announce new statements here before touching other
+    agents' files, never touch the tick agent's files. Fifth holder's state:
+    (6)-(8) not started. Sixth holder: reordered by the coordinator to (8a)
+    first; (8a) statement and foundation only (above). (6) is nearly done
+    on branch `wasm-simA-parith-wip` (commit on top of 3e7ccaa): GirWasm.v
+    `tconst`/`pfold` in `cexp`'s `XPrim` (constant integer arguments as
+    `CConst` leaves), `mod_code` generic over the leaf code and the product
+    code, `cmod_form`/`cmod_tmpl`/`mul_modc`/`mul128`/`barrett`; proofs
+    updated and building: GirWasmSim (`cexp_prim` now with `pfold`,
+    `pfold_sem`), GirWasmPrim/PrimAll (`prim_gen` over `pfold p es`),
+    GirWasmWrites, GirWasmArith (generic `mod_code_ok`, `cleaf_ok`); written,
+    not yet built: GirWasmBarrett.v (`mul128_ok`, `barrett_math`,
+    `mul_modc_ok`, `cmod_tmpl_tsim`, `tmpl_code_cmod`); left: the
+    `CConst`/`cmod_form` cases of `GirWasmIntOp.tmpl_code_tsim` (import
+    GirWasmBarrett), GirWasmTests (`t_mod_zero` now takes the checked path
+    when the divisor is a constant 0: test the variable-divisor path with
+    `XLet (I n) (XVar 0)` arguments), the whole-tree build, the Friendzi
+    measurement.
+  - Pitfalls added by the fifth holder: weakening an induction hypothesis
+    with `apply lemma in IH` or closing goals by `assumption`/`auto` when
+    hypotheses mention `sime`/`chain_ok` can make Rocq unfold `cexp` and run
+    out of memory (9-14 GB); use explicit `proj1 (IH Hq)` terms
+    (`GirWasmSimAll.weak_ih`). Python string literals: `/\` at a line end is a
+    line continuation (write Coq text with Write/Edit or files). `destruct x
+    eqn:E` does not rewrite hypotheses holding beta-redexes: `cbn beta in H`
+    first. `Set Default Timeout 20.` before a slow proof finds the slow sentence.
+  - Infrastructure note: the shared `ol_build_lock.sh` dies when a slot's
+    owner line holds a multi-line command (`awk '{print $2}'` prints two
+    lines into `$(( ))`); `scratchpad/wasm-simA5/lock.sh` is a copy that
+    reads only the first line (same slots, same protocol).
+  - Elisions (the user's performance target; nothing elided yet):
+    - range checks: `range_check_wp`'s continuation is the obligation (see
+      above); `in_range_bounds`/`in_range_iff` give the arithmetic.
+    - bounds checks of `PGet` inside a loop over the same array: B's loop
+      invariants (`wp_up_loop`, `wp_down_loop`) carry the index `j < n` and
+      `elems_nth`/`wp_elem_addr` give the element at `p + j * sz`; an
+      unchecked `PGet` lemma would take `0 <= i < n` from that invariant.
+    - one allocation per loop: `alloc_into_wp` is stated for any size `n`
+      (`< 2^32`): the arena's `hp + n` with `same_below hp`, so a loop can
+      allocate `n * sz` once and store into slots (what `map_code` does),
+      given the footprint argument below.
+  - Requested by the primitives side, not done: a length bound on `YL`
+    lists (`length l < 2^32`) so a proved sort need not check counts per
+    cell. A bare bound in `rmem`/`rflat` at `YL` is not maintainable by
+    `XCons`/`mk_cell` (the tail may already have length `2^32 - 1`: `cells`
+    allows a cyclic chain of any length). What is maintainable: the cell
+    addresses are distinct (`NoDup` of the chain's addresses; `mk_cell`
+    puts the new cell at the old top, above every tail cell), from which
+    `length l <= 2^32 / 8` follows (each cell has `inb lim p 8`, `lim <
+    2^32`). That changes `cells` (and so `cells_mono`, `join_rmem`,
+    `rmem_bytes`, `rmem_reloc`, B's `GirWasmFoldL` pointer stack, the
+    library's `call_spec` results); it needs a coordinated change.
+  - Next (agent A, in order): the footprint companion for `map_code`
+    (see "Footprint plan" below), item 3 (concat, `PLen`/`PGet`,
+    `int_op`/`range_check`, `PArith`; library calls are `lib_call_psim`),
+    item 5 (`compile_tick`, `compile_carried`).
+  - Footprint, item (8a) (agent A, sixth holder): statement chosen, foundation
+    proved, the per-construct companion NOT started. Announcement:
+    - `theories/GirWasmFoot.v` (closed): `agree_out a b lim m m'` (equal below
+      `lim` outside `[a, b)`), `fsafe a b m lim t ws v := forall m',
+      agree_out a b lim m m' -> rflat m' lim t ws v`; `fsafe_rflat`,
+      `fsafe_below` (laid out below `a`), `fsafe_mono` (any `mono` growth),
+      `fsafe_write` (any write inside `[a, b)` or at or above the bound keeps
+      it: what the carried step's writes need), `fsafe_sub`.
+    - Gap `[g1, b)`: plain `fsafe` suffices. Every environment entry of the
+      step is `fsafe g1 b` (inputs above local 0 >= b, carried rows/strings
+      below g1, headers and data below `heap_base`), so the companion "env
+      entries `fsafe a b` => result `fsafe a b`" gives the results.
+    - Header region `[tab_base, heap_base nt)`: plain `fsafe` is NOT enough:
+      a `YRef` entry reads its own header, so it is never `fsafe` there, and
+      nothing derived from a table (a `PGet` row, a `coerce`d view) could be
+      shown header-free. Needed: the typed form `fsY a b m lim t ws v`:
+      `YRef te`: `ws = [V32 h]`, `h = tab_hdr loc`, and the rows view
+      `(ld m h 4, ld m (h+4) 4)` is `fsafe a b` at `YA te` (the header words
+      themselves unconstrained); `YT ts`: componentwise on the slices; a type
+      with no `YRef` inside: `fsafe`; a `YRef` under `YSum`/`YL`/`YA`:
+      refused (the companion is stated for `okA` expressions whose types put
+      `YRef` only at the top or in a tuple; check `GirGen` produces nothing
+      else, else add the cases).
+    - Companion statement (proposed; sim, sime, mpost, minv, rflat unchanged
+      so the tick files keep building): `simF L db Gs Rs e c t code c' :=
+      forall M F G rho s st hp cE a b, ext c' cE -> minv ... hp s -> (b <= hp)
+      -> fenv a b (mem s) hp (s_locals s) Gs G /\ fenv ... Rs rho -> wp M
+      (exec F M) code s st (fun s' st' => forall hp' v ws, grown ... hp s hp'
+      s' -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v
+      -> fsY a b (mem s') hp' t ws v)` with `fenv` = `fsY` per entry; combined
+      with `sim` by `wp` conjunction (`wp` is a match on one deterministic
+      run). `sime_f e := sime e /\ forall Gs Rs .., cexp .. = Some .. -> simF ..`.
+      Note `grown` fixes `hp'` up to the arena, so the universally quantified
+      `hp'`/`ws` are the run's.
+    - Scope (why it is not done): every construct lemma needs its `simF`
+      case (GirWasmSim/Cons/Map/FoldL/LoopSim/Concat/Prim/Tab/Row/IntOp:
+      scalars trivial, since `rflat` at `YU`/`YB`/`YI` reads no memory;
+      blocks built in `[hp, hp')` need `rmem`-level lemmas per representation:
+      the block's own bytes are above `b`, its pointers' targets `fsafe` by
+      the operands), and every library primitive needs it from `call_spec`
+      (`inst_ok`'s `call_spec` must return `fsY` results for `fsY`
+      arguments: a change to WasmLib and every primitive's proof, the
+      validation piece). Proposed split: one agent per file group; the
+      carried-state agent can state load/step against `simF` as a
+      hypothesis (`forall e, okA e = true -> sime_f L db e`) now.
+  - Footprint plan (not started): what `map_code` needs is that the
+    body's value at round `j` reads no byte of slots `j+1 ..` (allocated
+    before the loop, so below the round's top). A semantic form avoids a
+    footprint function: `fsafe a b m lim t ws v := forall m', (forall x, x
+    < lim -> x < a \/ b <= x -> m' x = m x) -> rflat m' lim t ws v`. A value
+    laid out at a bound `<= a` is `fsafe a b` (by `rflat_mono`), and
+    `fsafe` survives `mono` growth. `mpost` would add: for every `[a, b)`
+    with `b <= hp` whose environment entries are all `fsafe a b`, the
+    result is `fsafe a b` at the new top. Every construct (and B's loop
+    invariants) must then carry it: variables trivially; blocks built at
+    `[hp, hp')` need `rmem`-level `fsafe` lemmas per representation
+    (`sumb`, `cells`, `arr`/`elems`, `flds`, `hdr`, strings, `rmem_ty`);
+    library calls need it from `call_spec` (a change to `inst_ok`, for the
+    validation piece). Scalar element types (`YU`, `YB`, `YI`) read no
+    memory, so `map_code` with a scalar `th` is provable now without it.
+- Technique that worked:
+  - Read code through `wp M run code s st Post`: a match on
+    `seq (step M run) code s st` giving Post on `ONormal`, True on trap or
+    out of fuel, False on branch or return. Compose it with `wp_app` and
+    `wp_mono`.
+  - Each construct's lemma takes the compiler's result
+    (`cexp ... = Some (t, code, c')`) and returns a static part (type facts,
+    `grows c c'` on the locals) plus `forall M run G rho s st cF`, the
+    invariants, and `wp ... (post ...)`.
+  - The invariants:
+    - `map typeof (s_locals s) = cF`, the final local types, with
+      `grows c' (mk_cst cF [] [])`;
+    - `senv`, locals holding the GIR environment;
+    - `sbound`, the environment below the compiler's local counter;
+    - `frame n`, locals below `n` unchanged.
+  - Fresh locals are handled by `bind_ok` (pop into local `k`) and
+    `var_gen` (push).
+  - To unfold `cexp` in a hypothesis: `cbn [cexp] in Hc`, then `destruct`
+    each sub-call with `eqn:`, then `unfold fresh in Hc; cbn [fst snd] in Hc`.
+    Use `cbn -[cprim]` so the primitive stays folded. Where `cbn` cannot
+    expose the nested `cexps` fix, prove an equation lemma first, as
+    `cexp_prim2` does.
+  - Primitive code: `destruct` the argument types, `cbn in Hc`, `injection`;
+    then step with `apply wp_cons; cbn` and finish with `all:` tactic blocks
+    (see `cprim_frag2`).
+- Next, in order (item 2's invariant change is done in `GirWasmSim`; agent
+  A: allocation, constants, concat, arithmetic, compile_tick/carried; agent
+  B: termination, loops in `GirWasmTerm`/`GirWasmLoop` against `sim`):
+  1. Termination for the fragment: show frag code is `straight`
+     (`forallb straight code = true`, by the same induction), then use
+     `seq_straight_fuel` with `F = 1` in `invoke`.
+  2. Allocation: replace `sval` (scalars, no memory) by
+     `rflat (mem_bytes (s_mem s)) hp`, and add to `post`:
+     - `arena (s_globals s') (s_mem s') hp'` with `hp <= hp'`;
+     - `same_below hp`;
+     - the environment kept by `rflat_mono` (`mono`).
+
+     `alloc_into` has two paths: the inline fast path, where global 0 is
+     bumped and memory is unchanged, and the slow path, through
+     `alloc_spec`. `alloc_spec` is stated on `step M (exec F M) (ICall 0)`,
+     so in `wp` take `run := exec F' M`.
+
+     Stores need `ld_write`, `ld_write_out`, `read_write_same` (`GirWasmProof`).
+     Then `mk_record`, `mk_sum`, `mk_cell`, `cconst`.
+  3. Loops: a `wp_loop` lemma for `IBlock None [ILoop None body]` with
+     `run = exec F M`, by induction on `F`. The body runs on an empty stack.
+     It returns `OBranch 0` to keep looping (invariant) and `OBranch 1` to
+     exit (postcondition). Then `map_code`, the `XFoldR` forms (YL via the
+     pointer stack, YV), `XRange`, `XWhile`.
+  4. `concat_code`, the inline `PGet`/`PLen`, `int_op`/`range_check`
+     (`wrap_signed64` helps), and `PArith`.
+  5. Calls: `lib_call` under `inst_ok` (`call_spec` already has the form
+     `wp` needs).
+  6. `compile_tick`, with the boundary relation of `WasmCodec.encode_rels`.
+     Then `compile_carried`.
+- Pitfalls:
+  - Python edits: a `/\` at the end of a line in a non-raw Python string
+    becomes a line continuation, so write such text with the Write tool or
+    use raw strings.
+  - Bash heredocs that contain `'` patterns sometimes fail in this harness.
+  - `seq` is `WasmSub.seq` (use `List.seq`). Importing String makes
+    `length` mean `String.length`.
+  - With Z scope open, a numeral passed to a `nat`-typed `let`-lambda needs
+    `%nat`.
+  - Pattern variables named `tt` or `Gt` clash with constructors.
+  - In an `all:` (or `;`) tactic, terms that name hypotheses or variables
+    (`p`, `lim`) are not found: use pattern variables or a helper lemma.
+    A `-` bullet followed by `all:` lines focuses only that bullet's goal;
+    use `{ }` for the first cases. `eapply` leaves evars that `lia` cannot
+    see through: solve the goal that instantiates them first.
+  - Python on Windows writes CRLF: open files with `newline=''`.
+  - The `do '` notation is `Local` to each file.
+
+### Footprint companion: status
+Agent F1 (constructs), branch `wasm-footA` (worktree
+`../outcome-lang-wasm-footA`); agent F2 (primitives, `call_spec`) in
+`wasm-footB`. Shared definitions in `theories/GirWasmFoot.v`:
+
+- Decision: `fsY` is POSITIONAL, not the semantic `fsafe` the 8a note
+  proposed for YRef-free types. Reason: a semantic frame ("`rmem` holds in
+  every memory agreeing outside `[a, b)`") cannot be pushed through a load:
+  it does not say the loaded words lie outside `[a, b)` (a zero-length
+  string's pointer, or a pointer that happens to land on another valid
+  list, satisfy it), so projections, case payloads, list and array
+  elements would have no footprint. `rY a b m lim t p v` is `rmem` with
+  `outs a b p k` ("the k bytes from p are outside `[a, b)`", vacuous for
+  k = 0) added at every direct read: scalars, a string's descriptor and
+  bytes, a sum's pointer and tag, a list's pointer and cell links
+  (`cellsO`), array descriptors (elements by their own `rY`), record
+  fields by theirs, `YRaw` rows by `rtyO`/`fldstyO`. `fsY` is `rflat` with
+  `rY` for `rmem` and the same `outs` on its direct reads.
+- The header exemption: a table header (`hdr`, at `YRef`, at ANY depth) is
+  read without `outs`; the rows it points to are `rY`. So no type is
+  refused (`YRef` under `YSum`/`YL`/`YA` is fine), and at `YRef te` what
+  `fsY` says is the note's "rows view at `YA te`", read through the
+  header in the current memory.
+- `fenv a b m lim ls Es vs`: every entry `fsY` (`Forall2`, as `menv`).
+- `simF L db Gs Rs e c t code c'`: as the note, with ONE added
+  hypothesis: `outs a b db (length (c_data cE))` (constants are read from
+  the data segment; in the tick, data starts at `heap_base nt`, above the
+  headers and below the gap). Post: `forall hp' v ws, grown .. hp s hp' s'
+  -> st' = rev ws ++ st -> geval G rho e = Some v -> rflat .. hp' t ws v ->
+  fsY a b (mem s') hp' t ws v`. `sime_f e := sime e /\ forall .., cexp ..
+  = Some .. -> simF ..`. `wp_and` conjoins it with `sim`.
+- Proved in GirWasmFoot.v (closed): `fsY_rflat` (fsY implies rflat, every
+  type), `fsY_mono`, `rY_mono`, `fenv_mono`, `rY_rmem`, `wp_and`,
+  `outs_below/above/sub`, `fsY_below` (laid out below `a`: every type),
+  `fsY_write` (a `yfree` value survives any write inside `[a, b)` or above
+  the bound: `agree_out`) and `fsY_fsafe` (`yfree`: it is `fsafe`).
+- Construct companion (closed, all `sime_f L db e` = `sime` and `simF`):
+  - GirWasmFootMem.v: `rY_reloc` (copies), `rY_bytes` (what `store_at`
+    writes, from `fsY` words, at a place outside `[a, b)`), `rY_anywhere`,
+    `load_at_wpF`.
+  - GirWasmFootSim.v: the working form `simFull` (pre `fpre` = `minv`, `b
+    <= hp`, data outside, `fenv` of both environments; post `mpostF` =
+    `mpost` with an `fsY` result); `sim_full` (from `sim` and `simF`, by
+    `wp_and`), `full_simF` (back to `simF`: `grown` fixes the top by
+    `arena_top`, the stack the words), `sime_f_full`; `fpre_after/bind`,
+    `fsY_join`, `coerce_okF`, `branch_okF`; cases `var_simF`, `glob_simF`,
+    `bail_simF`, `let_simF`, `if_simF`.
+  - GirWasmFootCons.v: `blk_okF`, `mk_sum_okF`, `mk_cell_okF` (blocks at
+    the old top `hp >= b`, payload `rY` by `rY_bytes`), `store_fields_okF`,
+    `mk_record_okF`, `cexps_simF` (`fsYs`), `set_all_okF`; cases
+    `nil_simF`, `cons_simF` (`cons_genF`), `case_simF`, `inl_simF`,
+    `inr_simF` (`sum_genF`), `tup_simF` (`rec_genF`), `proj_simF`,
+    `const_simF` (strings by the data hypothesis), `with_simF`,
+    `glet_simF`.
+  - GirWasmFootMatch.v: `matchl_simF` (cells and arrays).
+- GirWasmFootLoop.v (second holder, closed): helpers `gfl` (`gloc` with
+  `fsY`), `gfl_gloc`, `fsY_sub`, `rflat_fsY_YI`/`_YB`, `gfl_YI`,
+  `gfl_frame`, `gfl_after`, `fpre_cons` (as `minv_cons`; 10 args before
+  `n`), `full_run0`/`full_run` (as `sim_run0`/`sim_run`, from `simFull`),
+  `wp_get_endF`, `wp_store_accF`; `range_gen_simF` (hypotheses: the
+  original's `sim` plus `simFull` for lo, hi, i, b; conclusion `simFull`).
+  Recipe for the rest (mechanical): copy the original proof, name the
+  region `a0 b0`, `sim_run0`/`sim_run` -> `full_run0`/`full_run` with the
+  `simFull` hypothesis, scalar results `apply fsY_rflat in R` then as
+  before, accumulator results `fsY_sub`, `minv_after` -> `fpre_after`,
+  `minv_cons` -> `fpre_cons`, `gloc*` -> `gfl*`, `wp_store_acc` ->
+  `wp_store_accF`, `wp_get_end` -> `wp_get_endF`, `proj2 Sb M F' ..` ->
+  `Fb M F' .. a0 b0 ..`. NEXT: `while_gen_simF` (not yet in the file;
+  write it with Write/Edit, a bash heredoc breaks on the primes), then
+  `foldv_gen_simF` in the same file.
+- Not done (next holder, in order): the rest of the loops, mirroring each `*_gen_sim`
+  with `fpre`/`mpostF`/`fsY`: GirWasmLoopSim (`range_gen_sim`,
+  `while_gen_sim`, `foldv_gen_sim`; loop invariants carry `fenv` for the
+  accumulator and the environment), GirWasmFoldL (`foldl_gen_sim`: the
+  pointer stack is at `[hp, ..)`, so above `b`), GirWasmMap
+  (`range_map_gen`, `foldv_map_gen`: scalar elements stored above `hp`,
+  `rY` of a scalar is `rmem` plus `outs_above`), GirWasmLoopCases; then
+  XPrim and concatenation against F2's `lib_okF` (WasmLibFoot.v, branch
+  wasm-footB); then `sime_f_all`, the induction of `sim_all_ok3` (with
+  `hd_ok`/`chain_ok` carried as `sime_f` versions; weaken induction
+  hypotheses with explicit `proj1` terms, never `apply .. in`).
+- Pitfalls met: `arr_mono`/`arr` do not mention the memory, so give it
+  (`arr_mono _ _ m m`) and solve the `exact` goal before an `eauto` goal
+  (else `eauto` instantiates the element predicate by the target);
+  `apply Ht` on an induction hypothesis over `a b` leaves evars (use the
+  term `Ht _ _ _ _ _ _ Hx` or `eapply`); after `destruct t` the `YRaw`
+  goal is LAST; `cbn` before `lia` unfolds `ld` (use plain `lia`).
+- F2 (primitives and library, branch `wasm-footB`):
+  - `theories/GirWasmLibFoot.v` (closed): the library obligation beside
+    `inst_ok` (no `GirWasm.v` change): `inst_okF alloc L p ats rt f` = a
+    call with `fsYs a b` arguments (`b <= hp`) has, on a normal return, an
+    `fsY a b` result at the new top (`call_specF`); `lib_okF`. Generic:
+    `inst_okF_scalar` (any instance with a `YU`/`YB`/`YI` result),
+    `fsY_str_fresh` (a string at or above `b`), `call_specF_same` (the
+    arguments' own words, state untouched), `call_specF_fuel`,
+    `inst_ok_funcs`/`inst_okF_funcs`. `fsYs` is F1's
+    (`GirWasmFootCons`, imported).
+  - `theories/WasmLibFoot.v` (closed): `concat_instF`, `show_instF` (fresh
+    strings at or above the old top), `arr_id_instF`, scalar instances;
+    `foot_lib` = `proved_lib` without `PMergeRows`, `PMinusRows`,
+    `PSortRows`, `PSortPairs`; `foot_lib_ok`, `foot_lib_okF`.
+  - `theories/GirWasmPrimFoot.v` (closed): `psimF` (the companion of
+    `psim`; post: `forall hp' v res, arena s' hp' -> st' = rev res ++ st ->
+    prim_sem p vs = Some v -> rflat .. -> fsY ..`, no `grown`, so it
+    composes), `psimF_scalar` (from `psim`), `psimF_trap`,
+    `lib_call_psimF` (from `lib_okF`), `rY_ty`/`rY_flds_ty` (`rY` at
+    `ty_gty t` is `rmem_ty` with `rtyO`), `row_enc_psimF`, `row_dec_psimF`.
+  - `theories/GirWasmTabFoot.v` (closed): `fenv_frame`, `coerce_refF`,
+    `coerce_viewF`, `view_pushF`, `view_psimF` (a carried table's view:
+    header exempt, rows `rY`), `get_psimF` (by `load_at_wpF`),
+    `cprim0_reads_psimF`, `cprim_psimF` (every `prim_okA` primitive), and
+    THE `XPrim` CASE: `prim_simF : lib_ok alloc L -> lib_okF alloc L ->
+    prim_okA p = true -> Forall (sime_f L db) es -> sime_f L db (XPrim p
+    es)` (from `cexps_simF` and `cprim_psimF`).
+  - `theories/GirWasmConcatFoot.v` (closed): `concat_simF`,
+    `concat_sime_f : chain_ok x -> chain_ok y -> sime_f (XPrim (PBin
+    OConcat) [x; y])` (the result is a fresh string at the old top whatever
+    the operands; `GirWasmConcat.concat_code_ok` now also gives its result
+    words `[V32 hp; V32 n]`, `concat_sim` adjusted).
+  - For `sime_f_all`: `prim_simF` needs `lib_okF` of the library; proved
+    for `WasmLibFoot.foot_lib` (`foot_lib_ok`, `foot_lib_okF`), not yet
+    for `proved_lib`/`mixed_lib` (the row primitives below).
+  - Handoff (F2 stopped at cba11ec, whole tree builds, all closed). Next,
+    in order: (1) once `wasm-prims` adds the extra conclusion below, prove
+    `inst_okF` for `mergev`/`sortrows`/`sortpairs` in `WasmLibFoot.v`
+    (`rY` of each copied row: inline fields by `outs_above`, string
+    fields from the argument row's `rY` via `same_below`) and
+    `lib_okF GirWasm.alloc proved_lib` (then `mixed_lib` is moot: it is
+    not `lib_ok`); (2) `sime_f_all` (F1's next holder) uses `prim_simF`
+    for `XPrim p es` (`prim_okA p`) and `concat_sime_f` for concatenation
+    (it needs `chain_ok` operands, as `sim_all_ok3` builds them).
+  - REQUEST to the primitives side (`wasm-prims`): the four row primitives
+    are out of `foot_lib` because their call theorems
+    (`WasmMergeV.mergev_inst`'s run, `WasmSortCall.sortv_run`,
+    `WasmPairs` via `sortv_run`) conclude only `rflat (mem m') hp' (YV
+    (YT ts)) [V32 p; V32 cnt] (GL l')`, which does not say where a result
+    row's string field points (`fsY` needs its bytes outside `[a, b)`).
+    Extra conclusion needed, on the normal return with result `[V32 p;
+    V32 cnt]` (rows of size `sz`, `l'` the result rows), input memory `m`,
+    old top `hp`:
+    (1) `hp <= Z.to_N p` (mergev already has `p = hp`);
+    (2) every result row is a byte copy of an argument row: `forall j x,
+    nth_error l' j = Some x -> exists src, (src is the address of an
+    element of an argument holding x: an array element `pa + i * sz` with
+    `nth_error a i = Some x`, or a list cell's payload) /\ forall i, i <
+    sz -> m' (Z.to_N p + j * sz + i) = m (src + i)`.
+    From (1), (2), `same_below hp m m'` and the arguments' `rY`, F2 gets
+    the result's `fsY` (inline fields above `b`; a string field's pointer
+    and length are the argument row's, whose bytes `rY` puts outside
+    `[a, b)` and which lie below `hp`, unchanged).
+
+### Proof B: status
+Branch `wasm-simB` (worktree `../outcome-lang-wasm-simB`): termination and
+loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
+- `theories/GirWasmTerm.v` (closed under the global context):
+  - `frag_straight`, `cdefs_straight`: the fragment's code (any `Gs`, `Rs`)
+    is `forallb straight` (no loop, no call; `cprim nolib` gives `IUnreachable`
+    or one inline instruction on the fragment's operators, at any argument
+    types).
+  - `compile_value_entry`: how `invoke (S F)` runs the entry of
+    `compile_value nolib p` (a `call_out` of the body `cd ++ cm` from default
+    locals).
+  - `compile_value_frag_fuel`: with any nonzero fuel the entry `ends`
+    (returns normally or traps; never out of fuel, a branch or a return).
+  - `compile_value_frag_correct`: with `run_prog p [] = Some v` and fuel
+    `F <> 0`, `invoke` is `OTrap` or `ONormal s st` with `sval rt (rev st) v`.
+- `theories/GirWasmLoop.v` (closed; independent of `post` and of the memory
+  representation), for `loop body := IBlock None [ILoop None body]`:
+  - `wpx oof M run code s st P B`: `wp` that also reads branches out of a
+    sequence (`B n s' st'` for `OBranch n`), `OReturn` is False, `OTrap`
+    True, `OOutOfFuel` is `oof` (True: partial, as `wp`; False: total).
+    `wp_wpx`/`wpx_wp`, `wpx_app`, `wpx_cons`, `wpx_mono`, `wpx_br`,
+    `wpx_brif`, `wpx_trap`, `wpx_wp_app` (a `wp` prefix, then `wpx`),
+    `wpx_straight`/`wp_straight_total` (straight code never runs out).
+  - Iteration readings: `lnormal Q` (the body falls off the end: with an
+    empty stack, `Q`), `lb I Q` (`br 0`: `I`; `br 1`: `Q`; deeper: False).
+    `br 0` drops the operand stack, so everything a loop carries is in
+    locals: the invariant is on states.
+  - `wp_loop`: if from every state with `I`, at every fuel, the body
+    (empty stack) satisfies `wpx True ... (lnormal Q) (lb I Q)`, then
+    `wp M (exec F M) (loop body :: rest) s st P` from `I s`, given
+    `Q s' -> wp ... rest s' st P` (the loop keeps the stack `st`).
+    `wp_loop_only`: postcondition `st' = st /\ Q s'`.
+  - `wpx_loop_total`: with a measure `mu` that each `br 0` decreases (`lbm`)
+    and a body that does not run out of fuel from `K` on (`wpx False` for
+    `F' >= K`), the loop does not run out at `F >= K + mu s`.
+    `loop_fuel`: with `mu <= n` on the invariant, fuel `K + n` suffices.
+    `loop_total_ends`: the construct's outcome is `ONormal s' st` with
+    `Q s'`, or a trap.
+  - Indexed invariants: `wpx_loop_total_idx` (`R m s`, `m` the re-entries
+    left, `br 0` to some `m' < m`), `wp_loop_count` / `wpx_loop_total_count`
+    (`R j s` after `j` iterations, `br 0` to `R (S j)` only when `j < N`;
+    fuel `K + (N - j)`). These are the forms for GIR's loops (iterations
+    done for `XRange`/`XWhile`, suffix left for `XFoldR`).
+  - Guarded loops (every loop `cexp` emits): body `guard ++ IBrIf 1 :: mid
+    ++ [IBr 0]`, the guard leaving one i32 (`gpost Q cont`: zero runs `mid`
+    to the next index, nonzero leaves with `Q`). `wp_guarded_loop`,
+    `wpx_guarded_loop_total`. `wpt` = `wpx False` with no branch out;
+    `wpt_app`, `wpt_wp`, `wpx_wpt_app`, `wpx_fuel_mono`/`wpt_fuel_mono`
+    (more fuel keeps a total result, by `step_mono`).
+  - Locals: `lv s k v` (local `k` holds `v`), `setl s k v`, `lv_setl_same`,
+    `lv_setl_other`; `wrap_wrap`, `wrap_sub_l/r`, `wrap_add_l/r`,
+    `in_range_between`. Instruction groups: `wp_le64` (`kk <= klo` on GIR
+    integers), `wp_dec64`, `wp_dec32`, `wp_inc32`, `wp_eqz32`, `wp_eq32`,
+    `wp_pos64` (`XWhile`'s bound check: trap unless positive).
+  - The four counter loops of `cexp`, each partial (`wp_*`, any fuel) and
+    total (`wpx_*_total`, fuel `K + rounds`), with the program-dependent part
+    of the body as `body_rest` under a hypothesis on states and an invariant
+    `A j s` after `j` rounds chosen by the caller:
+    - `wp_range_loop`: `XRange`'s general loop, `kk` from `h` down to `l`;
+      round `j` runs `body_rest` from `setl s kk (h - (j+1))` (GIR's
+      `go (S j)` index); exit with `A (Z.to_nat (h - l))`.
+    - `wp_down_loop`: `XFoldR`'s loops over a `YV` array and over the
+      pointer stack of a `YL` list: `kn` (i32) from `n` down to 0; round `j`
+      from `setl s kn (n - (j+1))`; exit with `A n`.
+    - `wp_up_loop`: `map_code`'s loop, `ki` from 0 up to `n` (`kn`); the
+      body's post gives `A (S j)` of the state after `ki := j + 1`.
+    - `wp_while_loop`: `XWhile`, `kn` (i64) = `Kb - j` rounds left, the
+      bound check, the condition `cc` (leaving a bool and, when false,
+      `E j s`), `body_rest`, the decrement; exit with some `E j` (`j <
+      Z.to_nat Kb`).
+    The loop bodies are stated as `cexp` emits them except for list
+    association: `cb ++ set_vars ka .. ++ [IBr 0]` in `cexp` is
+    `body_rest ++ [IBr 0]` here with `body_rest := cb ++ set_vars ka ..`
+    after `rewrite <- app_assoc` (and the fixed instructions before
+    `body_rest` are one literal list, as in `cexp`).
+  - GIR's loops named: `foldr_go`, `range_go`, `while_go` with
+    `geval_foldr`, `geval_range`, `geval_while` (`geval` of the construct is
+    the named loop), `foldr_go_skipn` (the suffix from `k` from the suffix
+    from `k + 1`), `foldr_go_all`.
+- Locals above the counter (`GirWasmLoop.v`, last section): `wbelow n i`
+  (every `local.set`/`local.tee` in `i`, nested, targets a local below
+  `n`), `above n s s'` (the locals from `n` on are equal), `exec_keeps`
+  (at any fuel, code whose writes are below `n` keeps the locals from `n`
+  on in every normal, branch or return outcome; callees have their own
+  locals), `wp_above` (adds `above n s s'` to a `wp` postcondition at
+  `run := exec F M`), `wbelow_mono`, `set_val_other`.
+- Locals a loop sets between operands (`clo ++ [ILocalSet klo] ++ chi`,
+  `cl ++ [ILocalSet kn; ILocalSet kp] ++ ci`, `cn ++ [ILocalSet kn] ++
+  cs`): `sim` keeps only the locals below the counter at the start, so the
+  later operand is also asked to write only below its own final counter.
+  `theories/GirWasmWrites.v`: `cexp_wbelow : cexp L db Gs Rs e c = Some (t,
+  code, c') -> length (c_locals c) <= length (c_locals c') /\ forallb
+  (wbelow (length (c_locals c'))) code = true`, by induction over every
+  construct (any library). `wp_above` then adds `above` to the operand's
+  `mpost`.
+- `theories/GirWasmLoopSim.v` (closed): the loops as `sim` statements over
+  the pieces `cexp` produces (the sub-expressions' `sim`, the operands'
+  `wbelow`, the locals' layout, the `sub` checks):
+  - `range_gen_sim`: `XRange`'s general loop (`wp_range_loop`; invariant:
+    `range_go ... j = Some acc`, locals typed, `grown` from the start, the
+    accumulator's `gloc` at `ka`; the body's environment `(YI, kk) :: (ta,
+    ka) :: Rs` built by `minv_cons`).
+  - `while_gen_sim`: `XWhile` (`wp_while_loop`; invariant: GIR's remaining
+    `while_go (N - j) acc` equals the whole loop's `while_go N s0`; the
+    condition false at round `j` gives the value; the bound running out is
+    the trap).
+  - `foldv_gen_sim`: `XFoldR` over an input array (`wp_down_loop`; element
+    `k = n - (j+1)` by `wp_elem_addr` and `wp_load_at`; invariant:
+    `foldr_go ... (skipn (n - j) xs) = Some acc`, the array's `rflat`
+    carried at the growing top, `kp` kept).
+  - Helpers: `sim_run0`/`sim_run` (run an operand, with `above`),
+    `wp_store_acc` (pop into fresh locals, as `gloc`), `wp_get_end`,
+    `minv_cons`, `loc_at`/`slice_at` (local types from the compiler's
+    state), `grown_then_setl`/`grown_then_locals`, `gloc_frame`/`gloc_after`,
+    `rflat_sub`, `wp_load_at` (`load_at` on every type: the pushed values
+    are `rflat` of an inline `rmem`), `wp_elem_addr`, `elems_nth`.
+- `theories/GirWasmLoopCases.v` (closed): the same, from `cexp`'s result,
+  in the shape of `sim_ok`'s cases, with `sim_all L db e` (= `forall Gs Rs
+  c t code c', cexp ... e c = Some (t, code, c') -> sim ...`) for each
+  sub-expression: `while_sim` (complete), `range_sim_nomap` and
+  `foldv_sim_nomap` (every body but the map shape `XNil`/`XCons h (XVar
+  1)`, `map_shape`), `foldr_bot_sim` (a `YBot` list). To plug into
+  `sim_ok`: weaken the IH `forall db Gs Rs c ..., ok e = true -> ...` to
+  `sim_all` with `ok e = true`.
+- Open in the representation, found here (for agent A / GirWasm.v):
+  - (closed by agent A) the array count: `rflat` of `YV`/`YA` and `arr`
+    now carry `c < 2^32`; `count_ok` is gone and `foldv_sim_nomap` has no
+    extra hypothesis.
+  - `map_code` cannot be proved from the body's `sim` as it stands: it
+    allocates the whole array first, then for each element runs the body
+    and stores into slot `j`, a region below the current top. `mpost`
+    says the body's value is laid out somewhere below the new top, so it
+    may be read from bytes in the unwritten slots `j ..` (nothing says
+    otherwise), and the store of slot `j` would break it. Every other
+    write `cexp` emits is into memory allocated just before with nothing
+    computed in between (`mk_record`, `mk_sum`, `mk_cell`, the pointer
+    stack of `XFoldR` over `YL`). Two ways out: (a) a footprint in the
+    representation (a value laid out below `hp` reads only bytes outside
+    the regions allocated after some mark), or (b) change `map_code` to
+    compute every element first (e.g. into the pointer-stack scheme of the
+    `YL` fold, or a scratch region allocated after each element) and copy
+    into the array allocated last. The map paths of `XRange` and `XFoldR`
+    stay unproved until then.
+- `theories/GirWasmFoldL.v` (closed): `XFoldR` over a list of cells.
+  `cptr m p i` (cell `i`'s address), `cells_skip`, `cells_at`, `cells_end`,
+  `cptr_same` (addresses only read the cells' bytes), `cptr_range`.
+  `wp_push_loop`: the first loop on agent A's `alloc_into_wp` (invariant
+  `push_inv`: after `j` rounds `kn = j`, `kq` = cell `j`, top `hp0 + 4j`,
+  slot `i < j` at `hp0 + 4i` holds cell `i`, only `kq kn kc`, global 0 and
+  bytes from `hp0` changed). `foldl_gen_sim`: then `wp_down_loop` over the
+  slots (`wp_slot_load`, `wp_load_at` at `payload`), the cells and slots
+  kept by `mono` from the end of the pushes. `foldl_sim`: from `cexp`'s
+  result (`sim_all` hypotheses, the list's type `YL te`). With
+  `foldv_sim_nomap` and `foldr_bot_sim`, `XFoldR` is covered except the map
+  shape over `YV`.
+- Termination: decided (coordinator, 2026-11-07), deferred. Option (a):
+  `prim_lib` gets `pl_fuel : prim -> list gv -> nat`, and `inst_ok`'s
+  fuel clause becomes "does not run out of fuel at `F >= pl_fuel p vs`".
+  Then `gcost G rho e : option nat` is a function along `geval`: the max
+  of the operands' costs for sequential code, `max_j (body at round j) + N`
+  for a loop of `N` rounds (fuel is depth: `exec (S F)` runs a sequence
+  with `exec F` for loop re-entries and calls), 1 for an allocation
+  (`alloc_fuel`), `pl_fuel p vs` for a library call. The total `sim` is
+  `F >= gcost G rho e -> wpt M (exec F M) code s st (mpost ...)`, proved
+  by the same induction as `sim_ok`. The loop cases reuse
+  `wpx_range_loop_total`, `wpx_down_loop_total`, `wpx_up_loop_total` and
+  `wpx_while_loop_total` (a body total from `K` on gives the loop total
+  from `K + N` on), with the invariants of `range_gen_sim`,
+  `while_gen_sim`, `foldv_gen_sim`, `foldl_gen_sim` (and `wp_push_loop`
+  through `wpx_loop_total_count`). Why deferred: soundness is what the
+  server's correctness rests on (a trap or a timeout falls back);
+  termination only rules out spurious timeouts. It comes after
+  `compile_tick`/`compile_carried` soundness, when the primitives' bridged
+  proofs can supply their `pl_fuel` bounds in the same pass.
+- Handoff (agent B stopped here, d7c4eb8 merged): open for a later agent:
+  termination as above; the map paths of `XRange` and `XFoldR` over `YV`
+  (`map_code`) after agent A's footprint work (`rfoot`) or the
+  fold-to-cells plus list-to-array fallback.
+
+### Tick and carried theorems: status
+Branch `wasm-tick` (worktree `../outcome-lang-wasm-tick`). Updated at each commit.
+- `theories/GirWasmTick.v` and `theories/GirWasmTickOut.v` (closed under the
+  global context; split because the epilogue proof is long):
+  - The boundary in: `getm m` is the host's byte reader on a module memory
+    (the codec's `get`; the runtime's `byte_get` of its byte view).
+    `enc_rels_rflat`: if the memory holds `encode_rels ins facts b`'s image
+    at `b` (`wc_agrees (getm m) b img`) below `lim`, the header's word pairs
+    are relation `i`'s (ptr, count) and each relation is
+    `rflat m lim (YV (YRaw tys)) [V32 p; V32 c] (raw_rel rows)`: the boxed
+    facts `GL (map (fun vs => GL (map GRaw vs)) rows)` that
+    `GirGen.ir_exec_ref` passes. Pieces: `enc_field_rmem`, `enc_cols_flds`,
+    `enc_rows_elems`, `encode_facts_rflat`; the layouts agree on flat
+    columns (`up_nat`, `ty_end_cols`, `msize_raw`: `msize (YRaw ts) =
+    row_size ts`).
+  - The boundary out: `decode_outs`: a header at `h` whose slot `j` holds an
+    output's (ptr, count) with rows laid out by `rmem` (`out_at`) decodes
+    with `WasmCodec.decode_rels` to the rows the boxed values stand for,
+    exactly when the codec accepts them (`wc_oks`: a relation of rows
+    without bytes has at most one row; else the decoder refuses, `None`).
+    Pieces: `rmem_ty_dec`, `flds_dec`, `elems_dec`, `out_at_dec`.
+  - `cells_len`: a list's cells are fewer than `2^32` (the addresses before
+    the chain's end are distinct, nonzero and below `lim < 2^32`): the
+    epilogue's i64 count is exact.
+  - The prologue: `in_globals_static`, `in_globals_wp`.
+  - The epilogue: `count_loop_wp`, `copy_loop_wp` (each row's bytes copied:
+    `Sh mc m' src dst rs` with `mc` the memory at that round, which agrees
+    with the main's memory below its top), `outv_wp` (an output already an
+    array), `outl_wp` (`out_code`: count, size check, `alloc`, copy, header
+    slot), `outs_code_wp`. Their invariant `oinv` states each finished
+    output for every memory that keeps its bytes (below the main's top, its
+    header slot, its rows), so later writes elsewhere keep it (a semantic
+    footprint for the copied rows only; no change to `rmem`). The row size
+    is bounded by a row actually laid out (`flds_ty_end`), so the wraps of
+    `rs * count` are exact.
+  - `compile_tick_sound` (any fragment `P` with `forall e db, P e = true ->
+    sime L db e`): for `compile_tick L nt p ins outs = Some M`, an arena at
+    `hp` with the module's data below it, the inputs' image at `b` below
+    `hp`, a normal return `invoke F M (entry_index M) [V32 b] g m = ONormal
+    s st` gives `run_prog p (map raw_rel facts) = Some v`, `tick_rows v =
+    Some rows`, `st = [V32 h]` and `decode_rels (getm (s_mem s)) outs
+    (Z.to_nat h) = if wc_oks outs rows then Some rows else None`.
+- `theories/GirWasmTickGen.v` (closed): `compile_tick_ir_exec` (the decode is
+  `GirGen.ir_exec p facts`), `compile_tick_tick` (composed with
+  `GirProof.gen_run_spec`: for `gen fuel pr = Some gc`, a sorted state, the
+  inputs encoded as `split_rels (gc_rels gc) (add_facts inputs state)`, a
+  normal return decoding to `rows` gives `tick fuel pr state inputs = Some
+  (run_of gc rows)`), and `compile_tick_tick_okA` (the fragment `okA`, any
+  `lib_ok` library). Since agent A's 7216989 (merged here), `okA` admits
+  every construct and primitive (concatenation in its inline shape; a chain
+  of `>= 2^32` operands is refused by `cexp`), so this is the whole
+  language under `lib_ok`.
+- Pitfalls found here: `lia` with many `x <> y` facts on locals in context
+  splits on each (a `NoDup` of 8 locals unfolded made one `lia` run for
+  minutes): keep the `NoDup` folded and prove disequalities with `dk`
+  (GirWasmTickOut.v). `WasmCodec` and `WasmSub` both define `le_bytes`
+  (and `le_bytes_length`): qualify after importing both.
+- Carried state (branch `wasm-carried`, worktree `../outcome-lang-wasm-carried`;
+  stopped at the 2026-11-08 wrap-up). All files below are closed (no
+  Admitted/Axiom) unless said otherwise:
+  - `theories/GirWasmCarried.v` (merged to wasm-backend as 63cf334):
+    `cinv M sts rows g m` (globals `V32 hp :: V32 g1 :: _`, `arena` at hp,
+    `heap_base nt <= g1 <= hp`, the module's data below g1, and each table
+    `j` is `ctab m g1 j tys l` = `rflat m g1 (YRef (tab_ty tys)) [V32
+    (tab_hdr j)] (GRef j l)`, i.e. header at `tab_hdr j`, rows and their
+    string bytes below g1); `cinv_write` (any write at or above g1 and any
+    new arena top >= g1 keep it: the host's input writes), `cinv_reset`
+    (`reset_carried` gives global 0 := g1, memory unchanged, cinv kept);
+    `tab_globals_static/_wp` (the dump/step prologue), `compile_carried_inv`
+    (the three entries, funcs, data, export indices), `cdump_inv`, and
+    **`dump_sound`** (under `sime` of the dump program: a normal return of
+    the "dump" export gives `run_prog dump (tagged rows) = Some v`,
+    `tick_rows v = Some res`, the header decodes to `res` (as the tick's,
+    up to `wc_oks`), and `cinv` still holds). Sortedness is not in `cinv`:
+    it comes from `crep` on the GIR side (`genh_load_spec`/`genh_inplace_spec`).
+  - `theories/GirWasmCarriedFoot.v`: uses F1's `fsY`/`fenv`/`simF`/`sime_f`
+    (GirWasmFoot.v). `cdefs_fc` (the definitions' values are `fsY`, from
+    `sime_f` of each definition; the `cdefs` analogue F1 may also want),
+    `fenv_after`, `arena_top`/`grown_top`, `rY_agree_row` / `elems_impl` /
+    `tab_ty_row` (rows of flat columns read by `rY` survive any write inside
+    the region: the frame for header writes; F1's planned `fsY_write`
+    would subsume it).
+  - `theories/GirWasmCarriedHdr.v`: `tabs_out_wp` (the header writes of
+    `tabs_out`: memory changed only in headers `[tab_hdr j, tab_hdr (j+n))`,
+    each header as `tabs_eff` says: an array's (ptr, count, count) from its
+    record slot, a carried table's slot checked equal to its own header,
+    which is unchanged), with `tab_out_arr_wp`, `tab_out_ref_wp`,
+    `wp_copy4`, `wp_flag'`, `tabs_eff_base`, `lset_twice`.
+  - `theories/GirWasmCarriedImg.v`: `enc_rels_fsY` (the host's input image
+    at b is, besides `rflat`, `fsY a bb` for any region with `bb <= b`;
+    positional proof over the codec's encoding: `enc_field_O`,
+    `enc_cols_O`, `enc_rows_O`, `encode_facts_fsY`). Needed by load and by
+    step (the gap is below the inputs).
+  - `theories/GirWasmCarriedLoad.v`: `cload_inv`, `cdump_grows` (dump's
+    compile state extends load's: `mod_ok` for load's cE), `data_ok_prefix`,
+    `outs_side`, `tabs_eff_nth`, `ctab_arr` / `ctab_ref` (an `fsY` record
+    field written into header j, or the carried table checked at header j,
+    gives `ctab` in the final memory). **`load_sound` is written but NOT
+    type-checked**: it is at the end of the file inside a comment (DRAFT).
+    Statement: under `sime_f` for the load and dump programs (any fragment
+    `P`), `load_types` (the load's result types are `YA (tab_ty tys)` or
+    `YRef (tab_ty tys)`: `cload` does not check this; either add the check
+    to `cload` as a proof-driven change, after confirming with
+    `./wasmrt.sh wasm_carried` that genh's loads pass, or prove it for
+    genh's load program), the image at `b >= heap_base nt`, data below hp;
+    a normal return of "load" gives `run_prog load (map raw_rel facts) =
+    Some (GT tabs)`, result `[V32 0]`, and `cinv M sts (map rows_of tabs)`
+    with global 1 = global 0 = the arena top after the main. Next: uncomment,
+    compile, fix (expect the usual small tactic fixes; structure follows
+    `compile_tick_sound` + `dump_sound`), then compose with
+    `GirInPlace.genh_load_spec` (crep gives GA tables, `map GA (map rows_of
+    tabs) = tabs`).
+  - Not started: `step_sound` and the composition with
+    `genh_inplace_spec`/`GirServer`. What step needs:
+    - from F1: `sime_f` for the step program; but the step writes BOTH the
+      header region `[tab_base, heap_base nt)` (`tabs_out`, `move_tab`,
+      `counts_pro`'s fourth word, `keep_tab`) AND the gap `[g1, b)`
+      (`keep_str`, `move_tab`), and `keep_str` also patches string pointers
+      inside table row buffers (below g1, rows at or above the fourth word).
+      `fsY` for one interval at a time does not compose to the union (a
+      value positional for each interval separately is positional for the
+      union only if `rY` is: it is, since `outs` is per byte, so `fsY a b`
+      and `fsY c d` should give `outs` for both; check: a lemma `fsY_union`
+      from two `fsY` to "every read outside both" would do, and the frame
+      then needs the agreement outside both intervals).
+    - from F2: `lib_okF` (`inst_okF`, WasmLibFoot.v) for library calls in
+      the step; plus the PInsRows in-place frame (design section "PInsRows
+      in place"): today `call_spec` keeps every byte below hp, so a
+      `lib_ok` PInsRows on a `YRef` cannot change the header; the in-place
+      step needs a generalized `call_spec` with a write footprint and the
+      "no live view of table loc across the call" obligation. State
+      `step_sound` against a named hypothesis for it.
+    - the epilogue helpers, each to prove on its own against `cinv`:
+      `counts_pro` (fourth word := count), `rows_epi` (reuse
+      `outs_code_wp`; but the copied outputs' strings must survive the later
+      gap/header writes, so `oinv`'s "every memory that keeps its bytes"
+      must be strengthened with `fsY` of the outputs), `tabs_out`
+      (`tabs_out_wp`, done), `move_tab` (memory.copy of rows into the gap,
+      header ptr := kd, word 4 := 0), `keep_str`/`keep_tab` (loop over rows
+      from word 4: copy string bytes at or above g1 into the gap, patch the
+      ptr), the `kf` fallback (global 1 := global 0 keeps every byte).
+  - Pitfalls found: `cbn` unfolds `set` variables (use `remember`, or keep
+    terms explicit and rewrite with `mem_with`/`pages_with`); `cbn in H`
+    on compiled code unfolds `tab_hdr` into binary arithmetic (use `cbv
+    beta iota zeta delta [tab_out]`); `cbv delta [c_locals]` turns
+    projections of a variable into matches (use `cbv delta [fresh_vt]` then
+    `cbn [c_locals ..]`); a binder named `step` shadows `WasmSub.step` in
+    `cbn [step]`; `inst_base L` is unfolded by `cbn [step]` (keep the
+    export index opaque, `injection Hk as Ek'`).
+  - Earlier handoff (kept):
+  - `dump` is within reach of the tick proof: its prologue is
+    `tab_globals` (each table's header address, `rflat (YRef te)`, i.e.
+    `hdr` at `tab_hdr j`), its epilogue `rows_epi` is the tick's
+    (`alloc_into` + `outs_code`, reuse `outs_code_wp`), and it writes only
+    above the arena top. The carried invariant to state: for each state
+    relation `j`, `hdr (rmem m g1 (YT (map ty_gty tys))) (msize ..) m g1
+    (tab_hdr j) (GRef j rows_j)` with `g1` global 1; `reset_carried` keeps
+    memory and global 1 and sets global 0 to global 1, so the invariant
+    survives it (`rmem_mono`).
+  - `load` and `step` write the tables' headers (`tab_out`, `move_tab`,
+    `counts_pro`'s fourth word) and the gap (`keep_str`, `move_tab`):
+    memory *below* the arena top. Every value the program computed is
+    `rflat` below the top, but `rmem` says nothing about which bytes below
+    the top it reads, so those writes cannot be shown to keep the results
+    (the same obstacle as the "Footprint plan" above). Needed: the
+    footprint companion (`fsafe a b`) for the header region `[tab_base,
+    heap_base nt)` and for the gap `[g1, b)`, carried by `mpost` (agent A's
+    representation work) or an equivalent hypothesis; then `load` is
+    `tab_out` on top of the tick proof and `step` adds the epilogue
+    (`counts_pro`, `move_tab`, `keep_tab`, the low-water word) under an
+    `inst_ok`-style hypothesis for `PInsRows` in place.
+
+### Layout
+Records follow `WasmCodec.row_layout` on flat columns: ints are 8-aligned,
+bools and strings 4-aligned, unit takes no space, and records are padded to 8.
+
+| type | flat (stack, locals, params, results) | inline (`msize`, `galign`) |
+|---|---|---|
+| `YU`, `YBot` | nothing | 0, align 1 |
+| `YB` | i32 0/1 | 4, align 4 |
+| `YI` | i64 | 8, align 8 |
+| `YS` | i32 ptr, i32 len | ptr, len: 8, align 4 |
+| `YT ts`, `YRaw tys` | i32 ptr to the record | fields aligned, size padded to 8, align 8 |
+| `YSum a b` | i32 ptr to a block {i32 tag (0 inl, 1 inr), payload at +8} | the ptr: 4 |
+| `YL t` | i32 ptr to a cell {i32 next (0 = end), element at +8}; 0 is nil | the ptr: 4 |
+| `YA t` | i32 ptr, i32 count; elements `msize t` apart | 8 |
+| `YV t` | a GIR list held as (ptr, count) over contiguous elements: the input relations | 8 |
+| `YRef t` | i32 ptr to the header at `tab_hdr loc` = 8 + 16·loc {ptr, count, cap} | the ptr: 4 |
+
+Memory layout, in order:
+- [0,8) is unused, so address 0 is never a cell.
+- The carried-table headers.
+- Static data (string constants), at `heap_base nt`.
+- The arena, from `round8(data end)`, whose top is global 0.
+
+Strings, cells, records and sum blocks are never written after they are made.
+
+### Arena and allocator (for the primitives)
+- Global 0 (`hp`, i32, mutable, exported as "hp") is the arena top.
+  `arena g m hp` says global 0 holds `hp`, `8 <= hp <= mem_size m`,
+  `hp < 2^32`, and the memory has at most 65536 pages.
+- Function 0, `alloc (n : i32) -> i32` (exported as "alloc"), returns the old
+  top and raises it by `n`, with no alignment. It grows the memory by just
+  enough pages when needed and checks memory.grow's result: -1 means
+  `unreachable`, which is a bail. It traps too when the new top would reach
+  2^32.
+- `GirWasmAlloc.alloc_spec`: on any module whose function 0 is `alloc`, from
+  any caller state with `arena` and `0 <= n < 2^32`, a normal return gives:
+  - `V32 hp` on top of the caller's stack;
+  - the caller's locals unchanged;
+  - `arena` at `hp + n`;
+  - the other globals unchanged;
+  - every byte below the old memory size unchanged, and the memory no smaller.
+
+  Otherwise it traps or runs out of fuel. `alloc_fuel`: with nonzero fuel it
+  never runs out of fuel.
+- Growth is incremental: each `alloc` grows only what it needs. Growing the
+  arena in large steps at tick start is an open performance item.
+
+### Entry ABI (for the runtime and server pieces)
+Exports: "tick", "reset", "alloc", "hp" (global 0), "memory".
+- `reset() -> i32` empties the arena (the top goes back to its initial value)
+  and returns that address.
+- `tick(inputs : i32) -> i32`: `inputs` is the address of a header of one
+  (ptr i32, count i32) pair per input relation (`gc_rels` order), each a
+  relation's rows in `row_layout`, exactly as `WasmCodec.encode_rels` writes
+  them. The result is the address of the same kind of header for the outputs
+  (`gc_outs ++ gc_states`), whose rows the entry copies into fresh arrays.
+  Read it with `WasmCodec.decode_rels`. A trap is a bail.
+- Host sequence per tick (`girwasm.ml`):
+  1. `b = reset()`.
+  2. Write `encode_rels ins facts b` at `b`.
+  3. `alloc(len)`.
+  4. `h = tick(b)`.
+  5. `decode_rels outs h`.
+- Output columns must be flat (int, bool, str, unit), or the compiler refuses
+  the program. Input relations may have any columns, but the host can pass a
+  non-flat one only empty (as a relation of no columns). Views are among
+  `gc_rels` and are always empty.
+- Carried state (`GirWasm.compile_carried`, from `GirGen.genh`'s step, load and
+  dump programs). The globals are global 0, the arena top ("hp"), and
+  global 1, the carried region's top. Table `j`'s header {ptr, count,
+  capacity} is at `tab_hdr j` = 8 + 16·j. Its rows lie below global 1, where
+  `reset` cannot reach them.
+  - Exports:
+    - `clear() -> i32`: empties both regions and returns the base.
+    - `reset() -> i32`: puts the arena back to global 1 and returns it.
+    - `alloc`.
+    - `load(inputs) -> i32`: from the state relations' facts (a header like
+      `tick`'s), builds the tables and writes their headers. It keeps
+      everything it allocated (global 1 := global 0) and returns 0.
+    - `step(inputs) -> i32`: inputs are all relations, as for `tick`. It
+      returns the header of the row results: outputs, then each state
+      relation's added rows, then its removed rows. The carried tables are
+      globals `nr ..` of the step program, each the constant address of its
+      header (type `YRef`).
+    - `dump() -> i32`: the state relations' facts, as a header.
+  - How `step` leaves each next table `j`, by its kind:
+    - The carried table itself (`PInsRows` in place): its header address
+      must be `tab_hdr j`, else trap.
+    - A new array: its (ptr, count, count) goes into the header.
+
+    **Invariant after a normal return of `step`: every byte a carried
+    table's rows reference (row buffers and string bytes) lies below
+    global 1.** Two rules give it (`cstep`'s epilogue):
+    - When any table's row buffer ends up at or above global 1 (a new
+      array, or an insertion that outgrew its capacity), its rows are
+      copied into the gap (below), with room for its capacity, the header's
+      ptr moved there and its fourth word set to 0 (`move_tab`); an array
+      result's fourth word is always 0 (it may be a view of another
+      table's rows). Only when the gap is too small does the step keep
+      everything it allocated (global 1 := global 0).
+    - Then, for each table whose fourth word is below its count (the
+      prologue sets the word to the count; only `PInsRows` changes a
+      carried table in place, only by adding rows, and it lowers the word;
+      a moved or array table has 0), every string column whose bytes lie at or
+      above global 1 (only rows new in this step can have such: `PInsRows`
+      copies a row's (ptr, len), and the bytes stay in the tick's inputs or
+      the step's scratch) is copied into the *gap* the host leaves between
+      global 1 and the inputs (`step`'s argument), and the row's pointer
+      patched (`keep_tabs`/`keep_tab`/`keep_str` in GirWasm.v). Global 1
+      then rises by the copied bytes only. If the gap is too small (or the
+      inputs are below global 1), the first rule applies instead. Found by
+      `runtime/test/wasm_carried.ml` (before the fix, a row inserted in
+      place read back with the next tick's bytes as its title).
+    - The scan starts at the lowest row an in-place insertion wrote: the
+      header's fourth word (offset 12), which the prologue sets to the
+      count and `GirWasmBench.ins_fn` lowers (its merge from the end leaves
+      the rows below that index as they were). Appending one row scans one
+      row, not the table.
+  - Memory reclaim: garbage below global 1 grows by the old buffers of
+    replaced or moved tables, kept strings of rows deleted later, and
+    whole arenas kept when the gap was too small.
+    The host reclaims it by dump + clear + load when the carried region
+    passes a threshold, and reloads after a trap, since a trapped step
+    leaves the tables undefined.
+  - Host sequences (`runtime/wasmrt/girwasm.ml`):
+    - load: `clear`, write the state facts' image at its result (straight
+      into the memory view), global 0 := past them, `load`, `reset` (its
+      result is the live size).
+    - step: `b` = global 1 (read through the "ctop" export, which the
+      host adds to `compile_carried`'s exports; kept from the previous
+      step's reclaim check), write the inputs' image at `b + gap` straight
+      into the memory view (memory grown first only when it lacks room),
+      global 0 := `b + gap + len` (what `reset` then `alloc(gap + len)`
+      did), `step(b + gap)` through `Wasmrt.call1_i32`, decode the row
+      results (`Wasmio.decode`), read global 1 for the reclaim check.
+      Proposal for the compiler piece: export global 1 as "ctop" from
+      `compile_carried` itself (an export changes no code); the step's
+      prologue needs no change.
+    - dump: `reset`, `dump`, `decode_rels`.
+  - Carried tables can also be read as arrays. A branch join of a carried
+    table and an array (`jc`) gives an array view: ptr and count from the
+    header. The read-only table primitives (`PToList`, `PLen`, `PGet`, the
+    searches, `PTabEq`) receive views, and `rmem`/`rflat` at `YA` accept
+    `GRef` values. Only `PInsRows` takes the table itself.
+  - Measured, module only, on the bench library (benchq headless, 2 cores,
+    2 runs; before the string fix above, so the post figure did not copy
+    the new row's strings; re-measured in "Server piece: status" under
+    the runtime section):
+    - todo-post-1000 step: 0.6–0.7 µs, against 162 µs for the full tick; the
+      new row is appended in place.
+    - todo-get-1000 step: 153–171 µs, against 229 µs for the full tick.
+    - OCaml genh, whole path: 0.5 µs and 221–279 µs.
+  - Harness issue, fixed (server piece): the suite's `OL_INCR=genh` loop
+    reused the first tick's tables (immutable OCaml arrays), but the
+    module's tables are the state, so for reach and report, whose state
+    relations have no next rule, the second step saw the emptied state.
+    `suite.exe` under `OL_GEN_KIND=w` now loads the state before every
+    timed tick and checks each response; `OL_WASM_NORELOAD=1` chains the
+    todo benchmarks' ticks on the module's tables instead (their state is
+    kept), each response checked, and each tick compared with `ist_tick`
+    under `OL_GEN=check`.
+
+### Calling convention for primitives
+- The compiler takes a `prim_lib`, with these function indices:
+  - `alloc` is function 0;
+  - the library's own functions `pl_funcs` are 1, 2, ...;
+  - then one function per instance the program uses, in call order (not
+    deduplicated yet);
+  - then `reset`, then `tick`.
+- `pl_inst L p ats = Some (rt, f)` gives primitive `p` on argument types
+  `ats`:
+  - its result type `rt` (what it must be is `prim_rt p ats`);
+  - its function `f`, whose parameters are `flat_map flat ats` and whose
+    results are `flat rt`.
+  - `None` means the compiler refuses the program.
+  Instances are found by primitive and argument types, not by name.
+- The obligation is `inst_ok alloc L p ats rt f`, stated as WasmPrims states
+  its theorems. In any module whose functions start with `alloc` and
+  `pl_funcs L`, take `f` as function `k`. Call it with
+  `step M (exec F M) (ICall k) s (rev ws ++ st)` from any state `s` whose
+  arena top is `hp`, with the arguments `ws` laid out (`rflats`) below `hp`
+  for the values `vs`. Then the outcome satisfies `call_spec`; a normal return
+  must:
+  - leave `rev res ++ st` on the stack;
+  - keep the caller's locals and every global but global 0;
+  - raise the arena to `hp' >= hp`;
+  - keep every byte below `hp`;
+  - lay out `prim_sem p vs = Some v` at `rt` below `hp'` (`rflat ... res v`).
+
+  It may also trap or run out of fuel. When `prim_sem p vs` has a value, some
+  fuel makes it not run out.
+- Compiled inline, not through the library:
+  - `PUn ONot`/`ONeg`;
+  - `PBin` `OAdd`/`OSub`/`OMul`/`ODiv`/`OMod`/`OLt`/`OLe`/`OAnd`/`OOr`, and
+    `OEq` on `YI` or `YB`;
+  - `PArith`;
+  - `PRowEnc`/`PRowDec`.
+  Integer results are range-checked (`range_check`). `OMul` is checked by
+  dividing back. `ODiv`/`OMod` are `Z.div`/`Z.modulo` built from
+  div_s/rem_s, with x/0 = 0 and x mod 0 = x.
+- What the suite programs ask of the library: `PArr` (list to array),
+  `PToList`, `PLen`, `PGet`, `PBsearch` (first column), `PSortRows`,
+  `PSortPairs`, `PMergeRows`, `PMinusRows`, `PRowEq`, `OEq` on strings,
+  `OConcat`, `OShow`, `OEscape`, `OJoin` (also on `YL YBot`).
+- `PInsRows` writes carried tables in place, below `hp`; its spec needs a
+  frame over the tables region (not yet in `inst_ok`).
+
+### Performance study (2026-11-07, module-only tick, OL_WASM_TICK_ONLY)
+Variants are cumulative, measured with benchq (headless, 2 cores, docker
+pinned to core 3, other agents active), 2 interleaved runs each, mean in µs:
+
+| variant | todo-get-1000 | report-300x1500 | reach-200 | kind |
+|---|---|---|---|---|
+| base (17632dc) | 383 | 317 | 111 | |
+| + inline arena bump (`alloc_into`), library allocs inline | 357 | 312 | 112 | compiler (+ library) |
+| + fused concat chains, inline `PLen`/`PGet`, sorted-input fast path in sort | 274 | 281 | 104 | compiler (+ library) |
+| + maps into arrays (`XFoldR`/`XRange` cons-only bodies give `YV`; outputs need no copy) | 229 | 263 | ~110 (noisy) | compiler |
+| + sort/merge/minus into arrays, `PToList` = identity (library) | 274 | 264 | 99 | library: worse on already-sorted input (copies) |
+
+For comparison, bench/wasmceiling is 16.7 (todo-get-1000) and 7.4 (report).
+The compiler-level changes are adopted (d90078f): inline bump, concat
+fusion, inline `PLen`/`PGet`, maps into arrays.
+
+Where the remaining gap is: not in per-operation code quality but in the
+shape of the GIR the full tick runs.
+- The tick recomputes and copies every state relation: on each tick the
+  `next` rules re-derive the state, and the rows are sorted (checked sorted),
+  merged and turned into an array again. todo-post-1000, which renders
+  nothing, costs about 160 µs per tick, about half of todo-get-1000. The
+  carried in-place form (`genh`: load/step/dump, tables kept in module memory)
+  removes this; it is the next compiler entry point.
+- Rendering goes through many passes over the rows, each allocating, before
+  the response string exists: a string per row (show, escape, concatenation),
+  the collect pairs, a sort check, `group_code`'s tuples and cells,
+  `rows_of_groups`, a fold to a list of strings, and finally the join. The
+  ceiling writes each row once into the output buffer. Closing this needs
+  either GIR-level fusion in GirGen (collect/group/fold/join) or a string
+  calling convention in which a concat chain or join measures its operands
+  and the string primitives write straight into the destination (`escape`
+  and `show` as length + write-into pairs). Both are design decisions above
+  the instruction level.
+
+Library-quality items (for the primitives piece):
+- allocate inline (bump global 0, call `alloc` only past the memory's end);
+- `sort_dedup`: check strict sortedness first and return the input unchanged
+  (cells), and do not copy into an array then;
+- merge/minus: write the output in one pass; array outputs pay off only when
+  the consumer is `PArr`;
+- `show`/`escape`: write digits and escapes straight into the final buffer
+  (two-phase measure + write);
+- monomorphic comparisons per row type (the bench library already generates
+  them per type); string equality through memcmp-style word compares;
+- `join`: one length pass and one copy pass (already the case).
+
+### The benchmark library (UNPROVED)
+`theories/GirWasmBench.v` (`bench_lib`) provides WasmSub code for the
+primitives above, so the backend runs end to end before WasmPrims lands. It
+is not proved, no theorem uses it, and it is opt-in only (`OL_GEN_KIND=w`).
+Every suite tick is checked against the interpreter (`OL_GEN=check`).
+Comparison is generic over a type: it compares inline values at two
+addresses, walking lists and arrays, with no recursion. Sorting is a
+bottom-up merge sort on element addresses.
+
+### Refused by `compile`
+- Constants holding `GRaw`, `GRef` or `GA`.
+- Integer constants outside the native range, and strings of 2^31 bytes or
+  more.
+- Any expression without a type: lists mixing element types, `XProj` of a
+  non-tuple, a branch join that fails, an accumulator that does not reach a
+  fixpoint in 4 rounds.
+- A main that is not a tuple of row lists of the output types.
+- Non-flat output columns.
+- Any primitive the library has no instance for.
+- `XCons` onto an input relation (`YV`): there is no join with cell lists.
+
+## Validation and primitives piece: status
+
+Branch `wasm-agree` (worktree `../outcome-lang-wasm-agree`).
+
+- 2026-11-07: scope changed from a WasmCert agreement proof to differential
+  validation plus primitives; nothing of WasmCert remains on the branch.
+- Encoder `theories/WasmSubEncode.v` (trusted, table-driven: LEB128, opcode
+  tables, natural alignment; `None` for offsets or data offsets >= 2^32,
+  memory limits > 65536 pages, `i32.load32`/`i32.store32`). Standalone
+  extraction `extraction/ExtractWasmSub.v` -> `runtime/wasmsub/wasmsub_core.ml`.
+- `runtime/test/wasmsub_agrees.ml` (in `dune test`): random typed programs,
+  run through runtime/wasmrt (wasmtime 37.0.3) in ol-dev:wasmrt; each module
+  exports `run : () -> ()` which calls the generated entry and stores its
+  results and globals in memory, so the outcome is compared through memory;
+  `wasm-tools validate` when on PATH; each part skipped with a notice when its
+  tool is missing (plain ol-dev:par).
+- 15,000 random programs (3 seeds x 5,000) agree with wasmtime 37 and pass
+  `wasm-tools validate`; deliberate mutations of the semantics (shr_s, load
+  sign extension) and of the encoder (extend_s opcode) are each caught.
+  Corner raised: memory.grow may fail in a real engine at any time; WasmSub
+  stays deterministic and no theorem may depend on a grow succeeding.
+- `theories/WasmPrims.v`: `f_strcmp` (byte loop), `strcmp_call`/`strcmp_str`:
+  calling it on two strings in memory returns `Order.str_cmp` as -1/0/1;
+  Print Assumptions closed. Convention used: `(ptr, len)` i32 pairs,
+  `bytes_at m p bs` (in bounds, ending below 2^32).
+- `f_rowcmp kstr ks` / `rowcmp_call`: rows of int (8 bytes), bool (4) and
+  string (ptr, len: 8) columns inline at two i32 pointers; returns
+  `rows_cmp` (= `Rules.vals_cmp` on the column values) as an i64 -1/0/1;
+  unrolled per column, strings through `f_strcmp`. Provisional column
+  relation `fval_at`/`row_at` over explicit column offsets (WasmCodec's
+  `row_layout` gives them); to be bridged to GirWasm's `rmem` once final.
+- `f_rbsearch krow rs` / `rbsearch_call` (PRBsearch): table `(p, n)` of
+  `rs`-byte rows, key row pointer; returns `rbs` (the same halving as
+  `Gir.gbs` with `row_below`, mid = lo + (hi - lo)/2, no wrap) as an i64,
+  calling `f_rowcmp`. Fuel: halvings + longest string + 2.
+- `f_tabeq krow rs` / `tabeq_call` (PTabEq): two `(ptr, count)` tables;
+  returns `tabs_eqv` (= `Gir.tabs_eqb` by row comparison) as an i32 0/1.
+- All four call theorems (`strcmp_str`, `rowcmp_call`, `rbsearch_call`,
+  `tabeq_call`): Print Assumptions closed. `bash build.sh -j4` passes.
+- Next, waiting on GirWasm.v's committed `alloc` spec and list-cell layout:
+  merge/minus of sorted row lists, sort rows/pairs, PInsRows, and the string
+  operators (OConcat, OEscape, OShow), which all allocate in the arena; then
+  bridge `fval_at`/`row_at` to GirWasm's `rmem`/`rflat` and state each
+  primitive as `inst_ok`. PBsearch (first-column search with `upper`) is the
+  same loop as `f_rbsearch` with a one-column compare.
+- PBsearch (`theories/WasmPrimsSearch.v`): `pbsearch_FI`/`_FB`/`_FS` for int,
+  bool and string keys, `upper` or not; a generic halving function
+  `f_bsearch_gen` with a per-kind row test and entry points `f_pbs_*` with
+  the primitive's own parameters. Closed.
+- Arena primitives (`theories/WasmArena.v`, `WasmShow.v`): OConcat
+  (`concat_call`, overflow of la+lb traps) and OShow (`show_call`, bytes of
+  `Expr.show_int`), stated against `alloc_ok M ka`, which
+  `theories/WasmArenaAlloc.v` discharges from `GirWasmAlloc.alloc_spec` for
+  function 0 = `GirWasm.alloc` (`alloc_ok_0`); `concat_call_alloc` and
+  `show_call_alloc` carry no hypothesis, Print Assumptions closed.
+  `f_concat 0` and `f_show 0` have the bench library's signatures
+  (`concat_fn`, `show_fn`: alloc at function 0, same params and results), so
+  they can replace those entries directly.
+- `theories/WasmLib.v` (branch wasm-prims): the proved library
+  `proved_lib` (`pl_funcs = [f_strcmp]`, so `f_strcmp` is module function
+  1) and `proved_lib_ok : lib_ok GirWasm.alloc proved_lib`, Print
+  Assumptions closed. Instances not listed as bridged below answer `None`.
+  Bridging lemmas: `call_spec_fuel` (a `call_spec` from some fuel on holds
+  for all fuel, by `step_mono`), `str_at_bytes`/`bytes_str_at`
+  (`GirWasm.str_at` <-> `WasmPrims.bytes_at`), `rflats1`/`rflats2`,
+  `rflat_YS`/`rflat_YI` (argument shapes), `arena_after`.
+  `WasmArena.alloc_res` (and `concat_call`/`show_call`) now also give
+  `hp' <= mem_size m'` and `mem_pages m' <= max_pages`, which the result's
+  `arena` needs.
+- Instances calling helpers: an instance cannot call another instance (its
+  index depends on the program), so a helper must be in `pl_funcs` (fixed,
+  type-independent) or inline. Row comparisons depend on the row type, so
+  they are inlined into each instance that needs them (search, table
+  equality, merge, sort); only `f_strcmp` is a library function.
+
+Per primitive (proved = against the value spec; bridged = `inst_ok` in
+`proved_lib`; replaces = the `bench_inst` entry can be dropped for these
+argument types):
+
+| primitive | argument types | proved | bridged | replaces bench |
+|---|---|---|---|---|
+| `PBin OConcat` | `YS; YS` | yes (`concat_call`) | yes (`concat_inst`) | yes (same signature; still calls `alloc` instead of the inline bump) |
+| `PUn OShow` | `YI` | yes (`show_call`) | yes (`show_inst`) | yes (same; digit loop not yet split from the allocation) |
+| `PBin OEq` | `YS; YS` | yes (`f_streq`: unequal lengths answer 0 at once, else `f_strcmp` = 0) | yes (`streq_inst`) | yes for `YS` (`f_strcmp` word at a time since 2026-11-08) |
+| `PRowCmp` | `YT ts; YT ts`, flat `ts` | yes (`WasmRows.cmpb_spec`, inline block) | yes (`rowcmp_inst`) | yes for flat rows |
+| `PRowEq` | `YT ts; YT ts`, flat `ts` | yes (`cmpb` then eqz) | yes (`roweq_inst`) | yes for flat rows |
+| `PLen` | `YA te`, `msize te > 0` | yes | yes (`len_inst`) | yes (now compiled inline anyway) |
+| `PArr` | `YV te` | yes (identity) | yes (`arr_id_inst`) | yes |
+| `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
+| `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
+| `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
+| `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
+| `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied by `copy_row_w` (i64 load/store pairs, since the sixth holder), the rest of an input in one `memory.copy`; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
+| `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); rows copied by `copy_row_w` in the copy pass and the merge steps (sixth holder); the per-cell count check stays until the list length bound lands |
+| `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts`, `vt` flat or a pair of flat columns (`WasmPairs.flat_val`, since the seventh holder), `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |
+| `PUn OEscape` | `YS` | yes (`WasmEscape.escape_call`: a counting pass, the argument itself when nothing needs escaping, else one allocation and a pass of byte or entity stores; `escape_bytes`: the bytes are `flat_map esc_b`) | yes (`WasmStrInst.escape_inst`, `f_escape 0`) | yes |
+| `PUn OJoin` | `YL YS` | yes (`WasmJoin.join_call`: one length pass (a trap past 2^32 - 1), one allocation, one `memory.copy` per string) | yes (`join_inst`, `f_join 0`) | yes for `YL YS` (not `YL YBot`) |
+| `PUn OParseInt` | `YS` | in progress (`theories/WasmParse.v.wip`, not in `_CoqProject`) | no | no |
+| others (`PGet`, `PToList`, `PArr` on `YL`, `PCmp`, `PInsRows`) | | no | no | no |
+| `PUn OLower` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `lower_fn`) |
+| `PUn OChars` (server piece, for Friendzi) | `YS` | no | no | no (bench only: `chars_fn`, cells of one-byte strings pointing into the source) |
+| `PBin OEq` on lists whose element types join (server piece) | `YL a; YL b` | no | no | no (bench only: `cmp2_fn (YL (join a b))`; the result type is the bench entry's own, `prim_rt` refuses unequal types) |
+| `PUn OParseInt` (server piece, corpus) | `YS` | no | no | no (bench only: `parse_int_fn`; traps past [0, 2^62 - 1] before the sign) |
+| `PUn OCharLen` (server piece, corpus) | `YS` | no | no | no (bench only: `char_len_fn`) |
+| `PUn ORev` (server piece, corpus) | `YL te` | no | no | no (bench only: `rev_fn te`, new cells, elements copied) |
+| `PBin OPrefix` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `prefix_fn`) |
+| `PBin OByte` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `byte_fn`) |
+| `PBin OSlice` (server piece, corpus) | `YS; YT [YI; YI]` | no | no | no (bench only: `slice_fn`, a view of the argument's bytes) |
+| `PBin OFind` (server piece, corpus) | `YS; YT [YS; YI]` | no | no | no (bench only: `find_fn`) |
+| `PBin ORepeat` (server piece, corpus) | `YS; YI` | no | no | no (bench only: `repeat_fn`; traps past 2^31 bytes) |
+| `PBin OSplit` (server piece, corpus) | `YS; YS` | no | no | no (bench only: `split_fn`, pieces are views of the argument's bytes) |
+| `PInsRows`'s header word (server piece) | `YRef r; YL/YV` | no | no | no (bench `ins_fn` also lowers the header's word at offset 12 to the lowest row it wrote) |
+
+Primitives piece, 2026-11-08 (branch wasm-prims, fifth holder):
+- `f_strcmp` (the library's function 1, under every string comparison:
+  `cmpb`, `kcmpb`, merge/minus, search, sort, `f_streq`) is word at a time:
+  `word_loop` compares the two 8-byte words at the index while both strings
+  have 8 more bytes (`la - i < 8` as the exit test, so no wrap), skips them
+  when equal, and leaves the rest to the byte loop from that index
+  (`word_loop_spec`; `le_Z_inj` turns equal words into equal bytes;
+  `bytes_cmp_app` drops the equal prefix). Unaligned `i64.load`s are
+  allowed in WasmSub and in wasm. Per 8 equal bytes: 25 instructions
+  instead of 8 x 30. `strcmp_call`'s statement is unchanged, so no client
+  proof moved. `f_streq` first answers 0 when the lengths differ.
+- The module did not use the proved library: the runtime compiles with
+  `GirWasmBench.bench_lib`. `WasmLib.mixed_lib` (extracted) answers every
+  instance `proved_inst` has with the proved function and the others with
+  the bench entries (they call only `alloc`, so the extra library function
+  `f_strcmp` at index 1 does not disturb them). `OL_WASM_LIB=proved`
+  selects it in `girwasm.ml` (`blib`); the default is still the bench
+  library until the A/B timings are in.
+- `WasmSortV`'s comparison hypothesis `Hcmp` now asks for
+  `N.to_nat lim + 1 < F` (it was `lim < F`, which `cmpb_spec`, needing
+  `exec (S F)` with `lim < F` for `f_strcmp`, cannot meet; found when
+  instantiating it for rows).
+- `theories/WasmCopy.v`: `copy_words d s k off`, `k` pairs of
+  `i64.load`/`i64.store` at constant offsets, has the effect of
+  `memory.copy` of `8 k` bytes on disjoint regions (`copy_words_run`,
+  pointwise: memories are functions, so the result is stated as
+  `forall x, mem_bytes m' x = copy_bytes ...`). Rows have sizes that are
+  multiples of 8; replacing `copy_row`'s `memory.copy` (a call into the
+  engine in wasmtime) in the merge and sort steps by it is the next step:
+  `WasmMergeV.iter` and `WasmSortV.iterg`/`push_row` need their invariants
+  restated up to pointwise-equal memories.
+- Hash grouping core for `PSortPairs` and the fusion piece's
+  `PGroupFold`: reserved as `theories/WasmGroup.v`, section `GroupCore`
+  (Fibonacci hash over the key row's words, linear probing over slots in
+  the arena, a used-slot list, the distinct keys sorted with
+  `WasmSortV`'s generic passes); not written yet. `PSortPairs` is proved
+  meanwhile as a plain sort (`WasmPairs`).
+- Checks (2026-11-08, `OL_WASM_LIB=proved`, every tick compared with the
+  interpreter): the suite (todo-get-10/1000, todo-post-1000, reach-200,
+  report-300x1500, carried kind) agrees, and Friendzi
+  (`fzprof friendzi.ol 20 6 2`, `OL_GEN=check FZ_INCR=check`) runs its 438
+  ticks through the generated code, all equal to `tick`.
+- Friendzi A/B (`fzprof friendzi.ol 50 8 2`, `OL_GEN=1 FZ_INCR=1`, benchq
+  headless 2 cores, 3 alternating runs, machine loaded; median tick ms per
+  event, bench library / `OL_WASM_LIB=proved`): start 1.740 / 1.062,
+  report 1.319 / 1.107, open 0.802 / 0.385, add_game 1.291 / 0.722, join
+  1.086 / 0.509. Two of the three proved runs were 1.4-2.6x faster on every
+  event, the third was slower than its neighbours on both sides (load).
+- Handoff (primitives piece, after the fifth holder), in order:
+  1. `copy_row` -> `WasmCopy.copy_words` (no `memory.copy` per row) in
+     `WasmMergeV.mv_body` and `WasmSortV.mvg`, and `ph2_body`'s copy:
+     restate `iter`/`iterg`/`push_row`/`pre_snoc` for a memory `m'` with
+     `forall x, mem_bytes m' x = copy_bytes ...` (the invariants are
+     pointwise, so an extensionality lemma per predicate suffices), and
+     prove `msize (YT ts) mod 8 = 0` (`msize` is `up 8 _`).
+  2. Drop `ph1_body`'s count check (`n = 2^32 - 1` traps) when the list
+     length bound lands on wasm-backend.
+  3. `WasmGroup.GroupCore` (reserved name) and `PSortPairs` through it.
+  4. Flip `blib`'s default in `girwasm.ml` to the proved library once the
+     timings agree; then OEscape, OJoin, PGet, PToList, PArr on YL, PCmp,
+     PTabEq (value proof in WasmPrims, needs the inline `cmpb`).
+  Proof pitfalls met this round: `cbn` never unfolds `with_locals`;
+  `try unfold a, b` does nothing when `b` is absent (unfold them
+  separately); `destruct (Z.eqb_spec x y)` already replaces `x =? y` in
+  the goal; `N.of_nat 8` in a `cbn` list becomes a `Pos.succ` chain that no
+  hypothesis matches; a section `Let sz` blocks `rewrite` with lemmas
+  stated on its body (`change (Z.of_N (msize te)) with sz in H`);
+  `comparison` destructs as Eq, Lt, Gt; keep `left`/`right` until the
+  inductive hypothesis has said trap or not; never name a variable `S`.
+
+Primitives piece, 2026-11-08 (branch wasm-prims, sixth holder):
+- Rows are copied by `WasmCopy.copy_row_w sz d s ds` (`sz / 8` pairs of
+  `i64.load`/`i64.store` at constant offsets, the source `ds` bytes further
+  than the destination) instead of `memory.copy` (a call into the engine
+  in wasmtime) in `WasmMergeV.mv_body`, `WasmSortV.mvg` (both through
+  `copy_row`) and `WasmSortV.ph2_body` (the cell's element at +8). The
+  bulk copies (the rest of an input, Y back to X) stay `memory.copy`.
+  - `WasmCopy.cwm m Da Sa k off` is the memory after the copy, as a
+    function, so the run rewrites (`copy_words_eq`, `copy_row_w_eq`)
+    instead of producing an existential; `cwm_row` (disjoint regions:
+    pointwise `copy_bytes`), `cwm_lo` (bytes below the destination keep),
+    `cwm_in` (a destination byte whose source byte is below the
+    destination is that byte: the cell element's padding may reach past
+    the arena top, so the sort's copy pass uses this, not disjointness),
+    `copy_row_w_trap` (a source word outside the memory traps), and
+    `msize_YT_mod8` (`msize (YT ts)` is a multiple of 8).
+  - The invariants are pointwise in the memory, so the merge steps use
+    `pre_snoc_w`/`push_row_w` (the `copy_bytes` lemmas for any memory equal
+    to that copy pointwise). The generic sort sections (`MergeG`, `SortG`,
+    `Ph2`, `Call`) take `Hm8 : msize te mod 8 = 0` after `Hszb`;
+    `sortv_run`'s callers pass `msize_YT_mod8`.
+  - Pitfall: `cbn` leaves `with_locals` folded, so the rewrite of the copy
+    needs `unfold with_locals` first (`cpy`/`cpyg` tactics).
+- GroupCore (`theories/WasmGroup.v`, section `GroupCore`), the value-level
+  core that the hash grouping refines and that the fusion piece's
+  `PGroupFold` can use:
+  - parameters: `P` (the elements), `key : gv -> gv`, `kc` (a strict total
+    order on the keys of `P` elements), `cmp` (a strict total order on
+    `P` elements that refines `kc`: `kc (key a) (key b) = Lt -> cmp a b =
+    Lt`, hypothesis `Hlex`);
+  - `gkeys l = sort_dedup kc (map key l)`: the distinct keys, sorted;
+  - `grp k l = filter (key = k) l`: a key's elements in input order (a
+    right fold over it runs in descending index order, as `PGroupFold`
+    asks);
+  - `gemit l = flat_map (fun k => sort_dedup cmp (grp k l)) (gkeys l)`;
+  - `gemit_ok : Forall P l -> gemit l = sort_dedup cmp l` (by
+    `WasmSortV.sort_dedup_eq`: the emitted list is strictly sorted and has
+    the input's elements). For `PSortPairs`: `key (GT [k; v]) = k`,
+    `kc = row_cmp`, `cmp = pair_cmp`, `P = good_pair`.
+  - Not yet the Wasm side. Plan (for whoever continues): one pass over the
+    cells counts them (`ph1`); one allocation of `cap = 2^ceil(log2 2n)`
+    i32 slots (zeroed: `memory.fill`), an i32 `next` per element, and the
+    key array; per cell, hash the key row's 8-byte words (Fibonacci:
+    `h = (h xor w) * 0x9E3779B97F4A7C15`, slot `h >> (64 - log2 cap)`),
+    probe linearly comparing keys with `WasmRows.cmpb` on the key columns;
+    an empty slot takes the element (its index + 1) and pushes the slot on
+    the used list; a match links the element into that key's chain. The
+    invariant over the slots: each used slot holds the first element of a
+    distinct key, its chain is `grp k l` (reversed while built, so prepend
+    gives input order at the end, or append with a tail pointer), and no
+    key's element sits past an empty slot of its probe sequence (needed
+    only for completeness of the lookup; the proof can avoid it by
+    proving: whatever slot the probe ends on, the key found equals the
+    element's key, and a key is claimed once because the probe from its
+    hash meets its own slot before any empty one). Then sort the used
+    slots' keys with `WasmSortV`'s generic passes (`te` = a key reference,
+    `cmpi` = `cmpb` through the reference), and for each key in order sort
+    its chain's values (`f_sortv` on the value) and emit `(key, value)`
+    rows. The refinement is then `gemit_ok`. The hash itself is never
+    needed in the proof (any slot choice is correct); only termination of
+    the probe (a free slot exists: `cap > n`) is.
+- Default flipped: `girwasm.ml`'s `blib` is now `WasmLib.mixed_lib` (the
+  proved instances first, the bench library only for instances not proved
+  yet); `OL_WASM_LIB=bench` selects the bench library alone for A/B runs.
+  Timings: the fifth holder's Friendzi 50x8 A/B (benchq headless, other
+  agents' work on the machine, alternating runs) had the proved-first
+  library faster on every event (tick ms bench/proved, run 1: start
+  2.74/1.06, report 2.05/0.76, open 0.86/0.34, add_game 2.21/0.72, join
+  1.20/0.45; run 2: 1.74/0.77, 1.32/1.11, 0.80/0.39, 1.29/0.71,
+  1.09/0.51); the suite A/B was within noise either way (todo-get-1000,
+  report-300x1500, reach-200). Agreement after the flip, with the
+  copy_words change in (2026-11-08, default library, every tick checked):
+  - `suite.exe` with `OL_INCR=genh OL_GEN=check OL_GEN_KIND=w`: all six
+    benchmarks reloading and chained (`OL_WASM_NORELOAD=1`), no
+    difference reported;
+  - `gen_server` (`OL_GEN=check`): todo, rooms, timers, carried and in
+    place, the trap program (39 steps trap before the insertion) and the
+    injected failures after insertion (53): every tick agrees;
+  - Friendzi `fzprof friendzi.ol 20 6 2` with `OL_GEN=check
+    FZ_INCR=check`: 438 ticks, all equal to `tick`, all 438 through the
+    generated code.
+- Handoff (primitives piece, after the sixth holder), in order:
+  1. GroupCore's Wasm side (plan above) and `PSortPairs` through it,
+     bridged as `sortpairs_inst` is now (`gemit_ok` gives the value).
+  2. OEscape (256-byte class table, inline entity stores), OJoin (one
+     length pass, one copy pass), PGet, PToList, PArr on `YL`, PCmp,
+     PTabEq bridged (needs the inline `cmpb`), the `YL`-argument
+     merge/minus instances; inline bump allocation in concat/show; show's
+     digit loop apart from its allocation.
+  3. The corpus piece's nine bench-only entries (OParseInt, OCharLen, ORev
+     on `YL te`, OPrefix, OByte, OSlice, OFind, ORepeat, OSplit; rows in
+     the table above): parse_int first (six corpus programs), then prefix
+     and char_len.
+  4. `PInsRows` stays blocked on the compiler-side frame (proposal below);
+     the sort's per-cell count check stays until the list length bound
+     lands.
+
+
+Primitives piece, 2026-11-08 (branch wasm-prims, seventh holder):
+- `PSortPairs` values may now be an ol pair of flat columns (`YT [a; b]`,
+  `WasmPairs.flat_val`, `vcols`): report-300x1500's two collects (values
+  `(int, int)` and `(int, str)`) were bench-only before; `pcmpb_spec`
+  compares the value's columns (`val_flds`, `vform_cmp`: `vals_cmp` of the
+  columns is `value_cmp` of the `VPair`), `val_reloc`, `val_dec`.
+- `OEscape` and `OJoin` proved and bridged (table above; `WasmEscape.v`,
+  `WasmJoin.v`, `WasmStrInst.v`); both in `proved_inst`, so the default
+  library runs them (todo-get uses both). Proof notes: `app1`/`to_app1`/
+  `fin_app1` (WasmEscape) wrap a call theorem's `o = OTrap \/ exists ..., o =
+  ...` goal so symbolic execution sees one copy of the step; loops in a
+  constant `IBlock`/`ILoop` definition (`p1blk`), and `unfold body at 1`
+  after `cbn [step]` so the loop's continuation keeps the folded body;
+  protect an `ICall` with `remember` before a `cbn [step]`-tactic; the
+  byte-table facts are `destruct b; vm_compute` lemmas (256 cases, fast).
+- GroupCore's Wasm side: written as code, NOT proved. `WasmGroupV.f_groupv`
+  (the hash grouping as planned: count/sortedness and copy as
+  `f_sortv`; slots `cap = 2n`, Fibonacci hash, linear probing with a probe
+  budget that traps, chains in input order, a used-slot list `K0` of
+  (key, slot) rows sorted by `outer_body` on `YT [YT kts; YI]`, the
+  chains emitted in key order into Y (a trap if Y overflows), Y copied
+  back and sorted by `outer_body`, a single scan when each key's values
+  came in order). It is extracted and selectable for measurement only:
+  `OL_WASM_GROUP=1` (grouping) / `=2` (the proved plain sort) override the
+  library's `PSortPairs` entry in `girwasm.ml` (UNPROVED path, off by
+  default). `runtime/test/prims_wasm_agree.ml` (a `dune test`, skipped
+  without wasmtime) runs it against `f_sortpairs` and `List.sort_uniq`
+  through wasmtime. Measured (benchq headless 2 cores, 5 interleaved runs,
+  report-300x1500 module-only step, µs, medians): bench entry ~229, hash
+  grouping ~195, proved plain sort ~203. So grouping buys ~4% over the
+  plain sort on report; the plain sort with pair values (now proved and
+  the default) buys ~11% over the bench entry. Proof plan, simplest found
+  (the correctness argument needs no hash facts): the output is sorted by
+  the final `outer_loop` whatever the grouping does, so only "the emitted
+  pairs are the input's pairs as a set, at most n of them" is needed:
+  invariant over the hash pass = every processed index is reachable from
+  the slot of some `K0` row along `next` (indices strictly increase along
+  a chain), every nonzero slot is in `K0`; `K0` rows are `good` copies of
+  key rows plus an int; the key sort is `outer_loop` with
+  `m0 :=` the memory after `K0`, `hp0 := K`'s start (so `K0` is copied to
+  `K` first); then the emit pass. Locals: the 16 of `SL`, `outer_loop`
+  keeps 10, 14 (X) and 15 (n). `PGroupFold` would reuse the hash pass and
+  the key sort and replace the emit pass by a per-group fold.
+- Checks with this commit (default library, every tick compared):
+  `prims_wasm_agree`; suite reload and chained, all six, `OL_GEN=check`;
+  `gen_server`; Friendzi `fzprof friendzi.ol 20 6 2` with `OL_GEN=check
+  FZ_INCR=check`: 438 ticks, all equal, all through the generated code.
+  Not benchmarked after the escape/join change (wrap-up); module-only steps
+  seen in the check run (loaded machine): todo-get-1000 175 µs, report
+  242 µs.
+- Handoff, in order: (1) finish `WasmParse.v.wip` (`pi_loop` and
+  `parse_call` written; it failed at `parse_digits_pd`'s
+  `nat_of_ascii_byte` step: prove `Z.of_nat (nat_of_ascii c) = Z_of_byte
+  (byte_of_ascii c)` by `destruct c as [[] [] [] [] [] [] [] []];
+  reflexivity` instead), then `parse_inst` (drafted in this holder's
+  history: bridge as `escape_inst`, `prim_sem` is `Some (GI _)` by
+  `in_range`), add to `proved_inst`; (2) `OPrefix` (call `f_strcmp` on
+  `(pa, la, pb, la)` after `la <= lb`, as `f_streq`), `OCharLen`; (3) the
+  footprint conclusion the F2 agent will specify for mergev/sortrows/
+  sortpairs (coordinator's note: a separate lemma, existing `inst_ok`
+  proofs untouched); (4) GroupCore's proof (plan above) only if the 4%
+  is wanted; (5) the rest of the old queue (PGet, PToList, PArr on YL,
+  PCmp, PTabEq, YL merge/minus, inline bump in concat/show, ORev, OByte,
+  OSlice, OFind, ORepeat, OSplit).
+
+Binary searches (`theories/WasmSearch.v`, 2026-11-07): with `Gir.bs_fuel`
+now an opaque 64 (`bs_fuel_eq`), `gbs_fuel_some` shows `gbs bs_fuel` never
+runs out on a table of fewer than 2^32 rows, so `prim_sem` has a value.
+The halving `bs_loop` is generic in the locals holding lo/hi/mid and in an
+inline row test that may change scratch locals (`loop_spec`, `bs_call`); it
+follows `Gir.gbs` on the `gv` rows directly (the older `WasmPrimsSearch`
+value-level proofs are superseded). Instance layout: parameters (ptr, count,
+key...), then locals lo, hi, mid, row address, scratch. `PRBsearch`'s test
+is `WasmRows.cmpb` against the key record, `< 0`; `PBsearch`'s is `kcmpb`
+(the row's first column against the key's flat values in locals), `< 0`,
+or `<= 0` for the upper bound. Neither allocates. Not covered: rows of zero
+size (all-unit records; count not bounded by memory) and `YRef` table
+arguments (the compiler passes carried tables as `YA` views).
+
+### `PInsRows` in place: the frame `inst_ok` needs (proposal for the compiler piece)
+
+Today `call_spec` makes every instance keep every byte below the arena top
+`hp` (`same_below hp`). `PInsRows` on a carried table (`[YRef t; YL t]`, or
+`YV t` for the inserted rows) has to write below `hp`: the header at
+`tab_hdr loc` (count, and ptr/capacity when it grows) and the rows region
+`[ptr, ptr + msize t * cap)` from the old header. Proposed additions to
+`GirWasm.v` (the primitives piece does not edit it):
+
+1. **A write footprint per call.** Generalize `call_spec` with a set of
+   addresses `W : N -> Prop` the callee may change below `hp`:
+   `same_below_exc hp W m m' := forall x, x < hp -> ~ W x -> m' x = m x`.
+   `call_spec` is the case `W = fun _ => False`. `inst_ok` gets a parameter
+   `ifp : prim -> list gty -> list gv -> mem -> N -> Prop` (the footprint of a
+   call on arguments `vs` in memory `m`), `fun _ _ _ _ _ => False` for every
+   primitive but `PInsRows`, and for `PInsRows _` on `[YRef t; _]` with
+   argument `GRef loc l`: the 12 header bytes from `tab_hdr loc` and
+   `[ldN m h, ldN m h + msize t * cap)` with `cap = ld m (h + 8) 4`. The
+   rows past the old count are free space, so the written bytes past `count`
+   are exactly the capacity the header already reserves.
+2. **What stays valid across the call (the simulation side).** The
+   compiler's environment invariant must know that no other live value reads
+   `W`. A sufficient, checkable rule: `rmem_frame` -- if `m` and `m'` agree
+   outside `W`, every value whose representation reads no byte of `W` keeps
+   it (`rmem m lim t a v -> disjoint (rfp m t a v) W -> rmem m' lim t a v`,
+   with `rfp` the bytes `rmem` reads: inline fields, list cells, array
+   elements, string bytes, a header and its rows). Then for `PInsRows`
+   the obligation on the caller is that no other live value is (a view of)
+   carried table `loc`: arrays read from it (`YA` at `GRef loc`, `coerce`)
+   must be dead at the call. GirGen's `genh` output passes each state table
+   linearly (read views are consumed before the insertion), so a syntactic
+   check in `cexp` (no `YA`-at-`GRef loc` local live across the call) gives
+   the disjointness; otherwise the compiler refuses.
+3. **Strings of inserted rows must outlive the tick.** A row copied into
+   the table's rows region keeps its strings' (ptr, len), and those bytes are
+   in the arena, which `reset` empties. Either `PInsRows` copies each string
+   payload into the carried region as well (its own bump at global 1, which
+   the spec then also lets the callee raise: `arena`-like `carried g m top1`
+   with `top1 <= hp`), or the step marks the arena kept (global 1 := global 0
+   at the end, as already done when rows move above global 1). The second
+   costs nothing per row; the first keeps the arena reclaimable. The spec
+   change is the same either way: the result's `rflat` at `YRef t` must hold
+   below global 1 at the end of the step, not only below `hp'`.
+4. **Growth.** When `count + length ins > cap`, the instance allocates
+   `2 * (count + length ins)` rows with `alloc` (above `hp`), merges into
+   them, and writes the new (ptr, count, cap) into the header: `W` is then
+   only the header, and point 3's "kept arena" rule covers the new rows.
+5. **Bail after a write.** A tick that bails after an in-place insertion
+   leaves the carried table changed; the server piece's undo log (header and
+   overwritten rows recorded before the write) is what restores it. The
+   proof obligation for the host: the module's result on a trap is not used,
+   and `load`/`step` start again from the restored tables.
+
+The merge itself is `WasmMergeV`'s pass (rows compared with
+`WasmRows.cmpb`, copied with `memory.copy`), run from the end backwards so
+that it can work in place: the table's rows are moved up by the number of
+inserted rows still to place, last first, so no unread row is overwritten.
+Lessons for the next primitives: `alloc` via `WasmMerge.alloc_step`
+(exact: returns the old top, top + n after); copying a flat row keeps its
+representation (`WasmMerge.row_reloc`, footprint = the fields' bytes,
+strings below the old top); row comparison is `WasmRows.cmpb` on any three
+locals. The coordinator's performance requirements (inline bump with
+`alloc` only past the memory end, sort returning a sorted input unchanged,
+one-pass merge/minus into `YV`, separate digit/class-table loops, join in
+two passes) are not met yet by any proved entry except where noted.
+
+## Fusion pass
+
+Branch `wasm-fusion` (worktree `../outcome-lang-wasm-fusion`). Design
+(2026-11-07), for review before any code. Target, as set by the user: the
+handwritten modules' times (bench/wasmceiling: todo-get-1000 16.7 µs,
+report-300x1500 7.4 µs), not a factor from them. So the pass must leave no
+work the handwritten module does not do, except what is listed, with a
+reason, under "Residue" below.
+
+### Where it sits
+
+`theories/GirFuse.v`: `fuse : facts -> gprog -> gprog`, a GIR-to-GIR pass
+applied to the program GirGen made (`gen`'s tick and `genh`'s step), on the
+Wasm path only (`Girwasm` compiles `fuse F p` instead of `p`), opt-in
+(`OL_WASM_FUSE=1`) until measured. GirGen, GirProof and every theorem about
+`gen`/`genh` stay as they are: the pass's theorem says the fused program
+computes what the original does, so `gen_run_spec`, `genh_tick_spec` and
+`genh_inplace_spec` carry over unchanged (see "Correctness").
+
+### (a) The shapes GirGen emits
+
+Quoted from GirGen's definitions instantiated on the programs, checked
+against `olgen`'s print of `bench/app.ol` and `bench/suite/report.ol`
+(`runtime/_build/default/gen/olgen.exe`, run_main / run_step1). Notation:
+`T_r` is relation `r`'s table global, `V_r` its row input (empty for views and
+outputs), `scan T lo hi acc body` is
+`XRange lo hi acc (XLet (XPrim PGet [XGlob T; XVar 0]) body)` (body sees the
+row as 0, the index as 1, the accumulator as 2), `++` is `XPrim (PBin OConcat)`.
+
+**`collect` into a view** (`cg_rule`, `ragg = Some e`; app's `items`):
+```
+items = PArr [PMergeRows ts [PToList [XGlob V_items];
+          PSortRows ts [XWith [XNil]
+            (XFoldR (rows_of_groups 1 (group_code
+                       (PSortPairs [TInt] (TProd TInt TStr) [XWith [XNil] PC])))
+                    (XVar 0) (XCons (XVar 0) (XVar 1)))]]]
+PC = scan T_request 0 (PLen T_request) (XVar 0)          -- outer: rid, method, path
+       (if col1 == "GET" then if col2 == "/" then
+          scan T_tick (PBsearch rid) (PBsearch' rid) acc  -- tick(rid), added by Elab.tie_ticks
+            (if col0 == rid then
+               scan T_todo 0 (PLen T_todo) acc          -- inner: no key, full range
+                 (XCons (XTup [XTup [rid]; XTup [id; ROW]]) acc)
+             else acc)
+        else acc else acc)
+ROW = "<li id=\"t" ++ PUn OShow [id] ++ "\" class=\"" ++ (XIf d "done" "open")
+      ++ "\">" ++ PUn OEscape [t] ++ "</li>"            -- one cexp concat chain
+```
+`group_code` (GirGen.v) is an `XFoldR` over the sorted pairs that rebuilds
+the head group's tuple and conses one cell per element; `rows_of_groups 1`
+turns `(GT [k], vals)` into `GT [k0; GL vals]`; the identity `XFoldR` copies
+the rows; `PSortRows`/`PMergeRows`/`PArr` make the table.
+
+**The fold to a list of strings and `join`** (the head of
+`response(rid, 200, "text/html", page(rows)) :- items(rid, rows)`):
+```
+scan T_items 0 (PLen T_items) (XVar 0)
+  (XCons (XTup [rid; 200; "text/html";
+     "<ul>" ++ PUn OJoin [XFoldR rows XNil (XCons (XProj 2 1 (XVar 0)) (XVar 1))]
+            ++ "</ul>"]) acc)
+```
+and the complementary rule `response(rid, ..., page(nil)) :- request(rid,
+"GET", "/"), not items(rid, _)`: the same head with `XNil` for `rows`, under
+an `XIf` on an existence scan of `T_items` between two `PBsearch`es on `rid`.
+Both rules' rows go through `PSortRows` and `PMergeRows` into `T_response`,
+which `dec_table` turns into output rows.
+
+**report** (`spent`, `line`, `lines`, `response`):
+```
+spent = PArr [... PSortRows [... rows_of_groups 1 (group_code
+          (PSortPairs [TInt] (TProd TInt TInt) [XWith [XNil]
+             scan T_request ... (if GET && "/report" then
+               scan T_order 0 (PLen T_order) acc
+                 (XCons (XTup [XTup [c]; XTup [o; a]]) acc) ...)]))]]
+line  = PArr [... PSortRows [ scan T_spent 0 (PLen T_spent) (XVar 0)
+          (scan T_customer (PBsearch c) (PBsearch' c) acc     -- customer(c, name)
+             (if col0 == c then
+                XCons (XTup [c; name ++ " " ++ PUn OShow [XFoldR xs 0 (PBin OAdd [t; x.1])]
+                            ++ "\n"]) acc else acc))]]
+lines = PArr [... rows_of_groups 1 (group_code (PSortPairs ... [
+          scan T_request ... (if GET && "/report" then
+            scan T_line 0 (PLen T_line) acc
+              (XCons (XTup [XTup [rid]; XTup [c; text]]) acc) ...)]))]
+response = scan T_lines ... (XCons (XTup [rid; 200; "text/plain";
+             PUn OJoin [XFoldR ls XNil (XCons (XProj 2 1 (XVar 0)) (XVar 1))]]) acc)
+```
+So report's shape is: group by key (`c`, which comes from the *inner*
+scan, so the pairs are not sorted by it: `PSortPairs` really sorts), then a
+fold within each group (`xs`), then one line per group joined with a second
+table (`customer`, found by binary search), then a second `collect` of the
+lines per request, then `join`.
+
+### What the handwritten modules do, and the passes ours makes today
+
+todo.wat's tick: one loop over the 24-byte rows, writing `<li id="t`,
+the digits, the class literal chosen by `done`, the escaped title (class
+table) and `</li>` straight into the output buffer, literals as word stores;
+no measuring, no per-row allocation, no checks. report.wat: one pass over
+the orders adding `amount` into an open-addressing table keyed by `cid`
+(slots cleared from the previous tick's used list), a sort of the occupied
+slots by key, then one pass emitting `name total\n` with a binary search
+for each name.
+
+Ours (todo-get-1000, module-only step 183 µs, about 180 ns a row against
+16.7): per row a `show` string, an `escape` string, the concat chain's
+copy, three records and a cell for the pair, the pairs' sorted check
+(generic comparison), `group_code`'s record and two cells, the response
+fold's pointer stack and cell, `join`'s two passes and copy, and the copy
+of the whole page into `"<ul>" ++ _ ++ "</ul>"`. Measured split
+(variants of app.ol, see "Measured split" below) attributes these.
+
+### Static facts the pass uses
+
+The pass is driven by facts that hold of the inputs of every run the
+theorems are about, and by facts it derives from the shapes it rewrites.
+Nothing is checked at run time when a fact is static; where a fact is not
+available the pass either leaves the code as it is or emits a run-time
+check with the *original code* as the other branch (never a bail), so the
+statement stays an equation.
+
+Input facts (`facts`, a record the glue builds from the program and the
+checker's result; precondition `facts_ok F inputs`):
+- **sorted**: every table global (carried `GRef`/`GA` at the state slots,
+  and the encoded inputs) holds strictly `row_cmp`-sorted rows. `crep`
+  gives it for the carried tables (`genh_inplace_spec`'s hypothesis), and
+  `split_rels` of a sorted database for the row inputs (as `gen_run_spec`
+  already assumes `StronglySorted flt state`); merges and sorts the step
+  makes keep it (`gmerge` of sorted lists is sorted).
+- **empty**: the row input of a view or an output relation is empty (the
+  host passes them empty: "Views are among `gc_rels` and are always empty").
+- **keys**: for each key `key R(cols)` the checker proved (Static.v's
+  `K : list (rel * list nat)`), no two rows of `R`'s table agree on `cols`.
+  `Static.reach_keys` gives it for every reachable state; the server
+  carries reachability already (it only ever runs ticks from the loaded
+  state). This is the one input fact that is new to the Wasm path's
+  statement; without it the pass treats the relation as keyless.
+
+Derived facts (`sfact`, computed by the pass over the expression it is
+rewriting, with a soundness lemma `sfact_sound : sfact F e = Some o ->
+facts_ok F G -> geval G rho e = Some v -> holds o v`):
+- **strict order** of a list an expression returns, under `row_cmp` or
+  `pair_cmp`: a scan of a sorted table over `[lo, hi)`, emitting at most
+  one row per table row, whose emitted row is the table row's columns in
+  order with the columns fixed by an equality test (a constant or an outer
+  variable) dropped, is strictly sorted ("key-preserving map"). Emitting
+  `(k, f(row))` is strictly sorted by `pair_cmp` when the key columns
+  `k` are a declared key of the table and a prefix of its column order (or
+  `f` itself is a key-preserving map). Nested scans: an outer scan that
+  emits strictly increasing outer keys, with inner scans emitting under
+  each of them, is strictly sorted lexicographically.
+- **grouped by the outer scan**: the group key of a `collect` is bound by
+  an outer scan alone (app's `rid`), so each group is exactly one outer
+  iteration's inner emissions, in the inner scan's order.
+- **dedup is a no-op**: strict order implies it; and an outer scan whose
+  variables the emitted pairs do not use (report's `request(_, ...)`) is an
+  existence test (`sort_dedup` of `k` copies of one strictly sorted list is
+  that list), so it becomes an `XIf` on "some row matches".
+
+For the suite programs as written: `todo` has no declared key, so app's
+pairs `(id, row(id, t, d))` are not statically sorted (two todos with the
+same id, `("b", true)` after `("a", false)`, render as `"...done...b"` before
+`"...open...a"`); `customer` has no key, so report's lines are not either.
+`order`'s projection `(o, a)` under a fixed `c` is a key-preserving map
+(no key needed). Proposal (a decision for the coordinator/user): add
+`key todo(id).`, `key customer(cid).` (and `key order(oid).`) to
+bench/app.ol and bench/suite/report.ol. The handwritten modules, the Rust
+and the C versions all assume these keys; the outputs do not change. Without
+them the pass emits a strictness check (one pass of integer compares over
+the scanned range, about 0.5 ns a row) with the unfused code as the
+fallback branch.
+
+### (b) The rewrites
+
+Each rewrite is a function on `ge` with its own equation lemma; `fuse`
+applies them bottom-up to each definition and then to the program.
+
+1. **Empty merge.** `PMergeRows ts [PToList [XGlob V]; x]` -> `x` when `V`
+   is empty (`gmerge row_cmp [] b = b`). Same for `PArr [PToList [x]]`
+   pairs that GirGen leaves after it.
+2. **Sort elimination.** `PSortRows ts [x]` -> `x` and `PSortPairs ts t [x]`
+   -> `x` when `sfact x` is strict order under `row_cmp`/`pair_cmp`
+   (`sort_dedup cmp l = l` when `gsorted cmp l = true`, by definition). The
+   sort is dropped, not checked. Without the fact: unchanged (the
+   library's sorted fast path remains).
+3. **Group fusion** (`collect` grouped by an outer scan). With the pairs
+   strictly sorted and grouped by the outer scan,
+   `rows_of_groups nk (group_code PC)` is the outer scan emitting, per
+   iteration whose inner part emits something, the row `key ++ [GL vals]`.
+   The pass rewrites it to that outer scan with the inner emissions as the
+   value list. Lemma against `GirProof.gfold_spec`'s statement of
+   `group_code` on sorted pairs (the same function, now for a pair list
+   whose key runs are the outer iterations).
+4. **View fusion (left-join collect).** A view `V` defined by one `collect`
+   rule after 1-3 (a scan producing `(k, vals)` per outer row), whose only
+   readers are
+   - a rule `H(k, ..., F(rows)) :- V(k, rows)` (a full scan of `T_V`), and
+     optionally
+   - a rule `H(k, ..., F(nil)) :- O(k, ...), not V(k, _)` with the same
+     outer atom `O` and filters as `V`'s rule, and the same head code with
+     `XNil` for `rows` (checked syntactically),
+
+   becomes one scan of the outer table emitting `H(k, ..., F(vals))` for
+   every matching outer row (for an outer row with no inner rows `vals` is
+   `[]`, and `F([])` is the second rule's head by the syntactic check;
+   without a second rule the row is emitted only when the inner part emits).
+   Where `V`'s rule has outer atoms the second rule lacks (app: `items`'s
+   rule also reads `tick(rid)`, which `Elab.tie_ticks` adds to rules that
+   read a request through a view), the fused loop keeps those lookups and
+   emits the second rule's row when they fail (one binary search per
+   request), so no fact about the host's ticks is needed.
+   `T_V` is then read by no one: its definition is replaced by
+   `XConst (GA [])`. That keeps the equation only because the original
+   definition cannot bail: the replaced definition must be in the *total
+   fragment* (`total e = true -> facts_ok F G -> exists v, geval G rho e =
+   Some v`: scans of tables with `PGet` inside their own `PLen`/`PBsearch`
+   range, projections of rows of the table's arity, strings, comparisons,
+   `PSortRows`/`PSortPairs`/`PMergeRows`/`PArr`; no `PArith`, no `XBail`, no
+   `PGet` elsewhere). app's `items` is in it; a view whose definition may
+   bail is not fused.
+5. **Foldr/build.** A scan of a table that is `PArr` of a strictly sorted
+   list some definition builds by consing in scan order, read by exactly one
+   scan and no other reader (report's `line`, read only by `lines`), is
+   replaced by the producer's scan with the consumer's body inside (the
+   classic fold fusion: `fold c n (build g) = g c n`, here over the `XRange`
+   that conses), and the producer's definition goes as in 4 (total
+   fragment).
+6. **Render fusion** (the write loop). `p ++ PUn OJoin [XFoldR L XNil
+   (XCons h (XVar 1))] ++ s`, where after 3-5 `L`'s elements come from a
+   scan, and `h` is a chain of pieces, becomes a scan *in increasing index
+   order* that appends each element's pieces to a builder: the accumulator is
+   the page so far (a `GS`, starting at `p`), the body
+   `PAppend ps [XVar acc; args...]`, and `s` is appended last. Increasing
+   order: `XRange` evaluates its body from `hi-1` down to `lo`, so the body
+   reads row `lo + hi - 1 - k` (an index computed inline, no allocation), and
+   the right fold then appends rows `lo, lo+1, ...` (`String.concat` is
+   associative; lemma `join_map_range`). A lone concat chain whose operands
+   include `show`/`escape` (report's line text when it is not inside a
+   fused loop) becomes `PAppend ps ["" ; args]`, one write.
+7. **Aggregate fusion** (report: a fold within a group). A `collect`
+   whose only reader folds each group's list with an accumulator of
+   integer arithmetic (`fold xs from 0 with (x, t) => t + x.1`) becomes a
+   per-key accumulator computed in one scan of the inner table, *in the
+   order the original fold applies its steps*: `XFoldR` over a group's
+   sorted values applies the step to the last value first, the values are in
+   scan order (key-preserving map), and `XRange` scans from the last row
+   down, so the accumulation visits each group's values in exactly the
+   original order, and every checked addition (`PBin OAdd`'s range check) is the
+   same operation on the same operands. Where the original evaluates the
+   fold matters too: `line` folds a group only when a `customer` row
+   matches. So the grouped accumulator does not bail; a group whose fold
+   overflows carries a mark (`GInr GU` in place of `GInl (GI acc)`), and the
+   fused emission does `XCase` on it *where the original fold was*, bailing
+   there. The bails then coincide, and the equation holds with overflow.
+   The groups are found by hashing the key; this is the grouping primitive
+   of the primitives piece (see below), whose output is the `(key, acc)`
+   rows sorted by key. Then 5 and 6 emit `name total\n` per group in key
+   order into the builder, with the `customer` binary search once per
+   group.
+
+   Dead definitions in general: a definition no later expression reads is
+   replaced by `XConst (GA [])` only when it is in the total fragment
+   (app's `items`, report's `spent` and `lines`), or when the rewrite that
+   consumed it reproduces each of its failures at the place it consumed
+   it (report's `line`: its only possible failure is the fold's overflow,
+   reproduced by the mark above; `line` is empty when no request matches,
+   and so is the fused emission).
+
+What `fuse` gives on the two benchmarks (target shapes):
+```
+app, response (both rules, after 1-4, 6):
+scan T_request 0 (PLen T_request) acc
+  (if method == "GET" then if path == "/" then if tick(rid) then
+     XCons (XTup [rid; 200; "text/html";
+       PAppend [RLit "</ul>"] [
+         XRange 0 (PLen T_todo) (XConst (GS "<ul>"))
+           (XLet (PGet [XGlob T_todo; (PLen T_todo) - 1 - XVar 0])
+              (PAppend [RLit "<li id=\"t"; RShow 0 0; RLit "\" class=\"";
+                        RIf 0 2 [RLit "done\">"] [RLit "open\">"]; REsc 0 1; RLit "</li>"]
+                       [XVar 2; XVar 0]))]]) acc
+   else acc else acc else acc)
+(pieces name arguments after the accumulator: argument 0 is the todo row,
+ fields 0 id, 1 title, 2 done; the second rule's rows are these rows for an
+ empty todo table, which is what the merge relies on)
+items = XConst (GA [])            -- dead (total fragment)
+report:
+groups = PGroupFold ... over T_order (hash on c, sum of a, backward scan, sorted by c)
+response = if some request matches GET "/report" then per such rid:
+  XRange 0 (PLen groups) (XConst (GS ""))
+    (XLet (PGet [groups; n - 1 - k])
+       (scan T_customer (PBsearch c) (PBsearch' c) acc
+          (if col0 == c then
+             XCase (XProj 2 1 g)                         -- the group's sum, or its overflow mark
+               (PAppend [RStr 0 1; RLit " "; RShow 1 0; RLit "\n"] [acc; row; XVar 0])
+               XBail                                     -- where the original fold bailed
+           else acc)))
+spent, line, lines = XConst (GA [])
+```
+
+### The new primitive: `PAppend` (one, in Gir.v)
+
+```
+Inductive rpiece : Type :=
+| RLit (s : string)              (* a constant *)
+| RStr (a f : nat)               (* field f of argument a (a string; f = 0 on a non-tuple) *)
+| RShow (a f : nat)              (* show of an int field *)
+| REsc (a f : nat)               (* escape of a string field *)
+| RIf (a f : nat) (t e : list rpiece).   (* on a bool field *)
+
+| PAppend (ps : list rpiece)     (* GS acc :: args  |->  GS (acc ++ render ps args) *)
+```
+`prim_sem (PAppend ps) (GS acc :: args) = option_map (fun s => GS (acc ++ s))
+(render ps args)`, `render` the pieces' strings concatenated with
+`Expr.show_int` and `Expr.escape`, `None` on a field of the wrong kind
+(never for GirGen's typed code). It is the string builder: the accumulator
+is an ordinary `GS`, so no new value, type or construct, and no change to
+`geval`, `refree_ge`, `uses` or `cexp`'s cases. Fields of arguments let one
+call read the row record (`RStr 0 1` = the title of the row in argument 0)
+without projecting first. `PUn OShow`/`OEscape`/`OConcat` stay as they are
+for code the pass does not touch.
+
+Coordination: names proposed for the primitives table: `PAppend` (this
+piece), and for the primitives piece's hash grouping, an aggregate-taking
+form `PGroupFold kcols (t : ctree) (z : gv)`: rows of a table, grouped by
+key columns, each group's values folded by `t` in the table's *descending*
+index order (the right fold's order), output `(key, GInl acc)` rows (or
+`GInr GU` for a group whose fold failed) strictly sorted by key; it never
+bails on a fold step. Its `prim_sem` is the composition the pass replaces
+(`rows_of_groups`, `group_code`, `PSortPairs`, the fold), so the pass's
+lemma is the definition. If the primitives piece's grouping returns
+`(key, values)` instead, fusion 7 runs the fold over each group's
+`YV` values (no pointer stack: a `YV` fold iterates by index), at the cost
+of materializing the values once (1500 records of 16 bytes for report).
+
+### (c) Correctness
+
+```
+Theorem fuse_run : forall F p inputs, facts_ok F inputs ->
+  run_prog (fuse F p) inputs = run_prog p inputs.
+```
+from one lemma per rewrite in GirProof's equational style,
+`geval G rho (rw e) = geval G rho e` under `genv_ok F G` (the facts, as they
+hold of the globals defined so far; each definition the pass leaves or
+rewrites keeps `genv_ok` for the next), plus the program-level lemma for
+dead definitions (`XConst (GA [])` in place of a total definition no later
+expression reads: by a `reads_glob j` check and `total`). It is an equation,
+not a refinement: the fused program bails exactly when the original does
+(rewrites 1-6 cannot bail differently: the original code they replace is
+total or computes the same operations; 7 repeats the original checked
+additions in the original order). So the Wasm path's statement is
+`compile (fuse F p)` simulating `run_prog (fuse F p)` = `run_prog p`, and
+`gen_run_spec` / `genh_inplace_spec` apply as they are, with `facts_ok`
+discharged by their own hypotheses (sorted state, `crep`), the host's
+empty view and output inputs, and `Static.reach_keys` for keys.
+
+Proof plan, in order of the risk: `sfact_sound` (induction on the scan
+shapes, using `GirProof`'s `rows_fold`/`range_go` lemmas); rewrites 1-2
+(short); 6 (`join_map_range`, reindexing `range_go`); 3-4 (the largest:
+`gfold_spec` on pairs grouped by the outer scan, the left-join merge, the
+dead-definition lemma and `total`); 5; 7 (`PGroupFold`'s semantics against
+`group_code` on the sorted pairs).
+
+### (d) The Wasm side
+
+- **Compile case.** `PAppend ps` needs no new `cexp` case: `cprim0`'s
+  default `lib_call` handles it, and `lib_call_psim` (GirWasmSim) is its sim
+  case once its instance meets `inst_ok`. GirWasm.v gains only a
+  `prim_rt` line (`PAppend _`, `YS :: _` -> `YS`). For speed the instance
+  can later be emitted inline by `cprim` (as `PArith`'s `tmpl_code` is),
+  which removes the call; that is a local change to `cprim0`, with its sim
+  case by the same instance proof.
+- **Instance** (WasmSub, in WasmPrims style; one function per `ps`, as
+  instances are per primitive and argument types): parameters `acc (ptr,
+  len)` and the arguments' flat values.
+  1. Worst-case size `W` = literal lengths + 20 per `RShow` + 6 x length per
+     `REsc` + length per `RStr` (an `RIf` takes its longer branch), in i64,
+     trap from 2^31.
+  2. If `acc.ptr + acc.len = hp` (the page so far ends at the arena top:
+     always so from the second row on, because nothing else allocates in the
+     fused loop's body), reserve `W` at `hp`; otherwise reserve `acc.len + W`
+     and copy `acc` first (the first row, and any use outside a fused loop).
+  3. Write the pieces: literals as 8/4/2/1-byte stores of constants
+     (adjacent literals and `RIf` branches merged at compile time, as
+     todo.wat stores `" class="done">` in three stores); `RShow` digits
+     backwards into place from the digit count (no scratch copy); `REsc`
+     through a 256-byte class table (the library's data segment; todo.wat's
+     idiom, measured faster than a compare chain in `var/todo_cmp.wat`).
+  4. Set the arena top to the end actually written (at or above the old
+     top, so `call_spec`'s `hp <= hp'` holds; the slack above it is free) and
+     return `(acc.ptr, total)`.
+  `inst_ok` proof: bytes below the old `hp` unchanged (the extension writes
+  only at `hp` and above; the copy path writes only above `hp`), result
+  `str_at` from `acc`'s bytes (unchanged) and the written bytes, by
+  induction on `ps` with `show_call`/`concat_call`'s lemmas (WasmShow,
+  WasmArena) for the pieces; escape's class-table loop is new.
+- **Bounds checks.** Inside the fused loop the index is `n - 1 - k` with
+  `0 <= k < n = PLen T`, so it is in range by construction. The inline
+  `PGet` today checks `0 <= i < count` on every row. Proposal for the
+  compiler piece: an `XRange` compile case for the *scan* shape
+  `XRange lo hi i (XLet (PGet [T; idx]) b)` with `hi` from `PLen T` or a
+  `PBsearch` on `T` (both `<= count`, `gbs`'s bound), `lo >= 0` and `idx`
+  either `XVar 0` or `hi' - 1 - XVar 0` with `hi'` the same `PLen T`: check
+  `0 <= lo` and `hi <= count` once before the loop and load without a check
+  inside. Invariant for its sim case: `lo <= k < hi <= count` at each
+  iteration, so `idx` is in `[0, count)`. Until then the check stays (two
+  compares and a branch a row, predicted).
+- **Growth.** The arena grows through `alloc`'s `memory.grow` when the
+  reservation passes the memory's end; reserving `W` per row means one
+  comparison a row and a `memory.grow` every 64 KiB of page. A doubling
+  reservation (reserve 2x the page so far when the end is near) is a later
+  option if the per-row compare shows up.
+
+### (e) Residue against the handwritten modules, and expected numbers
+
+| residue (todo-get-1000) | stays? | why / what removes it |
+|---|---|---|
+| per-row strings, pairs, cells, group records, the fold's pointer stack, `join`'s passes, the page copy | removed | 3, 4, 6 (with `key todo(id)`; otherwise the strictness pass below) |
+| pairs' sort and dedup | removed | `sfact` strict order: key `todo(id)` + scan of a sorted carried table |
+| strictness check when `todo` has no key | 1000 integer compares (~0.5 µs) | the key declaration removes it |
+| `PGet`'s bounds check per row | until the scan compile case lands | invariant `lo <= k < hi <= count` (above) |
+| `PAppend` call per row | until inlined in `cprim` | local `cprim0` case |
+| reservation compare per row | stays | memory growth; one predicted branch |
+| request scan with two string compares, `redirect`/POST rules scanning the request, the epilogue (`keep_tabs`), output header copy | stays (~0.3-1 µs) | generality: the handwritten module has no routing or other rules; a static bound cannot remove a rule |
+| host encode/decode of the request and the 70 KB response | not in module-only time | the boundary; the same for the handwritten module's host |
+
+| residue (report-300x1500) | stays? | why |
+|---|---|---|
+| pairs `(c, (o, a))`, their sort, groups' records and cells, the per-group lists, `line`/`lines` tables, line strings, `join` | removed | 2, 3, 5, 6, 7 |
+| checked addition per order | stays (one compare) | GIR's native range: the original bails on overflow, so must the fused code (7 keeps the original order) |
+| hash table clearing | ~1.5 µs (memory.fill of the slots) | the arena is reset per tick, so the slots are not kept between ticks as report.wat keeps them; a used-slot list in the carried region would remove it but needs a frame in `call_spec` like `PInsRows`'s |
+| sort of the 300 keys | same as report.wat | |
+| strictness check of lines when `customer` has no key | 300 compares | `key customer(cid)` |
+
+Expected module-only step (todo-get-1000, benchq headless 2 cores):
+after 1, 2, 6 alone (render fusion on the materialized view): see
+"Measured split"; after 3-4 as well: 20-25 µs (per row: the index
+arithmetic, the bounds check, the call, the writes); with the scan compile
+case and `PAppend` inline: 17-19 µs. report-300x1500: after 7 and the
+rest, 9-11 µs, of which ~1.5 µs is the hash clearing. reach-200 (0.65 µs
+handwritten, 63.6 today) renders one number: none of this applies; its gap
+is the semi-naive loop's tables, not rendering.
+
+Kill criterion: stop (and report) if, after rewrites 1, 2 and 6 with
+`PAppend` (the cheap half), todo-get-1000 is not under 90 µs module-only,
+or if after 3-4 it is not under 30 µs; and do not enable the pass if any
+suite benchmark or the Friendzi run gets slower by more than 5% with it, or
+`OL_GEN=check` disagrees anywhere. On the proof side: if the group/view
+fusion lemmas (3-4, the largest) do not close in the time of the rest put
+together, ship 1, 2, 6 (proved) and report 3-4 as the remaining gap with
+its measured size.
+
+### Measured split (todo-get-1000, today, module-only step)
+
+Variants of bench/app.ol (in the worktree, untracked: `bench/fusionvar/v*`,
+run by `bench/fusionvar/prof.sh` with a local `OL_SUITE_NOCHECK=1` switch
+in suite.ml that skips the response check), `OL_INCR=genh OL_GEN=1
+OL_GEN_KIND=w OL_WASM_PROF=1`, benchq headless 2 cores, docker on core 3,
+other agents' builds running (noisy: one v2 run of 115 µs dropped), µs:
+
+| variant | runs | step |
+|---|---|---|
+| v0: app.ol as is | 217, 203 | ~210 |
+| v1: `response(..., "x") :- items(rid, rows)` (no fold, join or page) | 184, 172 | ~178 |
+| v2: v1 with `collect((id, t))` (no row strings) | 80, 58, 55, 55 | ~56 |
+| v3: no `items` view, no GET response | 0.3, 0.2, 0.2 | 0.2 |
+
+So, of ~210 µs: rendering the rows (`show`, `escape`, the concat chain:
+about 120 ns a row in the bench library) ~120 µs; collecting 1000 pairs
+into the view (pairs, sorted check, `group_code`, the table) and the
+response scan ~55 µs; the fold to strings, `join` and the page copy ~32
+µs; everything else (request scan, the other rules, the step's epilogue)
+0.2 µs. Hence the order of work: `PAppend` with rewrite 6 first (expected
+~210 -> 70-80 µs: the rendering becomes ~10-15 ns a row and the join goes),
+then 2-4 (-> 20-25 µs), then the bounds-check case and inlining (-> 17-19).
+
+### Implementation status (fusion piece)
+
+Decisions after review (coordinator, 2026-11-07): keys added to the bench
+programs; `fuse` takes the checker's proved key list; names `PAppend` and
+`PGroupFold kcols t z` (this piece owns `PGroupFold`); order of work 1, 2
+and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
+
+- **Keys in the bench programs.** `key todo(id).` needed one change to
+  check: the add rule `next todo(rid, t, false) :- request(rid, "POST",
+  "/add"), form(rid, "title", t)` could make a second fact for an id that
+  exists; with `not todo(rid, _, _)` added (the checker's own suggested
+  fix) `ol check` proves `key todo(id)` (and `key items(rid)`).
+  `key customer(cid).` and `key order(oid).` check as they are. No
+  benchmark request meets the guard, so the responses are unchanged
+  (bench/README.md says so).
+- **Where `facts_ok` comes from, for a checked program.** Sortedness of the
+  tables: `crep` (the hypothesis of `GirFrame.genh_inplace_spec`) for the
+  carried tables, `StronglySorted flt` of the database for the row inputs
+  (the hypothesis of `GirProof.gen_run_spec`). Keys of state relations:
+  `Static.reach_keys`, first conjunct (every state reachable by
+  `reach_ev` from a checked initial state has the keys `Ks`), given the
+  checker's `derived_keys_ok` and `state_keys_ok` (which the verified checker
+  computes; `ol check` prints them as "proved: key ..."); per tick,
+  `Static.tick_keys`. Keys of input relations: `reach_keys`' hypothesis on
+  `KI`. The step itself needs no fact for rewrites 6 and the chains, which
+  are proved for every program.
+- **Stage 1 (done: proved, Print Assumptions closed, full tree builds):**
+  - `theories/Gir.v`: `rpiece` (`RLit s | RStr a | RShow a | REsc a | RIf a t
+    e`, over the arguments after the accumulator; no field access, and
+    `RIf` chooses between two constants, simpler than the design's
+    sketch), `piece`, `render`, `PAppend ps` with
+    `prim_sem (PAppend ps) (GS acc :: args) = GS (acc ++ s)` when
+    `render args ps = Some s`.
+  - `theories/GirFuse.v`: `uses`, renaming `ren` with `geval_ren`
+    (environments that agree on what an expression reads); `pc` (a chain's
+    operands as pieces, flattening nested chains and earlier `PAppend`s)
+    with `pc_ok`; `chain_rw` and `chain_eq` (an *equation*: a chain that
+    writes a number, an escape or a choice becomes one `PAppend` from `""`);
+    `join_rw` and `join_ok` (`join` of a map becomes `join_loop`: the list
+    as an array, an `XRange` whose body reads element `len - 1 - k`, so the
+    elements are appended in increasing order, `jbody` merging the element's
+    chain into the accumulator's `PAppend`); `fz` (bottom-up) and
+    `fuse_prog`, `fuse_prog_ok`, `fuse_exec_ok`, `fuse_step_ok`.
+    The program statement is a refinement, `run_prog (fuse_prog p) ins =
+    Some v -> run_prog p ins = Some v`, because the loop's `PLen` bails on
+    a list of 2^62 elements where `join` of the fold does not; that is all
+    `gen_run_spec`/`genh_inplace_spec` need (they assume the generated code
+    returned). The chain rewrite alone is an equation.
+  - `theories/GirFrame.v`: `prim_sem_erase`'s new case (`render_erase`).
+  - `theories/GirWasm.v`: one `prim_rt` line. `theories/GirWasmBench.v`:
+    `append_fn` (reserve the worst case, extend in place when the
+    accumulator ends at the arena top, else copy it; literals byte by byte
+    for now, digits backwards, escape by the compare chain; the top set back
+    to the end written), registered for `PAppend ps` on `YS :: ats`.
+  - `runtime/wasmrt/girwasm.ml`: `OL_WASM_FUSE=1` compiles `fuse_prog` of
+    the tick or step program; `runtime/gen/girprint.ml` prints `PAppend`
+    (the printed OCaml kinds do not run the pass yet: `olgen` would have to
+    print the fused code under the original program's key).
+- **Checked**: every suite benchmark agrees through the default path (the
+  Rust suite's hashes, with the key declarations) and through the Wasm
+  carried kind with `OL_WASM_FUSE=0` and `=1`, both under `OL_GEN=check`,
+  reload and chained (`bench/fusionvar/check.sh`). The printed OCaml
+  kinds: not run through the pass yet (see above). Friendzi: not yet run
+  with `OL_WASM_FUSE=1`.
+- **Measured** (`bench/fusionvar/ab.sh`: module-only step, `OL_WASM_FUSE`
+  0 against 1 interleaved, benchq headless 2 cores; the machine was loaded,
+  so absolute times are 1.3-2x the quiet ones; ratios are the result), µs:
+
+  | benchmark | run 1 off/on | run 2 off/on | run 3 off/on | on/off |
+  |---|---|---|---|---|
+  | todo-get-1000 | 244 / 179 | 417 / 326 | 310 / 223 | 0.72-0.78 |
+  | todo-get-100 | 39.4 / 24.9 | 28.3 / 19.9 | 28.2 / 19.8 | 0.63-0.70 |
+  | report-300x1500 | 370 / 375 | 414 / 305 | 449 / 435 | ~1 (noise) |
+
+  So stage 1 takes about a quarter off todo-get (on a quiet machine about
+  183 -> ~135 µs), not the expected 70-80 µs: **the kill criterion's first
+  bar (under 90 µs after 1, 2 and 6) is not met**. Rewrites 1 and 2 are not
+  in yet (they need the `sfact` analysis); the measured split says what is
+  left: the collect pass (pairs, sorted check, `group_code`, ~55 µs) is
+  untouched, and `PAppend`'s bench instance still does the per-byte work
+  the old primitives did (literals byte by byte, escape by a compare chain:
+  the rendering's cost was mostly per byte, not the temporaries). report
+  does not change: its join is over 300 short lines; its cost is the
+  sort and grouping (rewrite 7, `PGroupFold`).
+- **PAppend idioms** (bench library only, no proof change): literals as
+  8/4/2/1-byte stores of constants (`put_lit`), escape with a one-compare
+  fast path for bytes at or above 64 and a 64-bit mask for the rest, the
+  entities as word stores. Re-measured (same script, benchq headless 2
+  cores, another agent's dune build running alongside), off / on µs:
+  todo-get-1000 234/175, 247/174, 230/153 (on/off 0.67-0.75);
+  todo-get-100 24.8/18.9, 21.3/18.0, 31.8/20.6; report 289/349, 423/377,
+  339/309 (noise). A further few percent on todo-get; the rest of the gap
+  is the collect pass, as the split predicted.
+- **Friendzi** (`bench/fusionvar/fz.sh`: `fzprof friendzi.ol 20 6 2`,
+  `OL_GEN=check OL_GEN_KIND=w FZ_INCR=check`): with `OL_WASM_FUSE=0` and
+  `=1`, 438 ticks each, all through the generated code, all equal to
+  `tick`. Suite: every benchmark agrees, both settings, reload and chained.
+- **Stage 1b: the page's seed (done: proved, closed, full tree builds).**
+  The fused page was still `"<ul>" ++ loop ++ "</ul>"`: the loop's text
+  copied twice more. `GirFuse.seed_rw`: a chain whose pieces start with a
+  constant `p` and then a loop that appends to an accumulator started at
+  `""` (`abody`: the body binds a value computed without the accumulator,
+  then `PAppend`s to it, reading it nowhere else) becomes the loop started
+  at `p`, with the rest of the chain appended by one `PAppend`
+  (`seed_rw_ok`, a refinement like the rest; `abody_eq`: such a body's
+  text does not depend on the accumulator; `seed_go` by induction on the
+  rounds). Gain within the noise of a loaded machine (two copies of 70 KB,
+  a few µs). Checked: every suite benchmark agrees with `OL_WASM_FUSE=0`
+  and `=1` (`check.sh`, the Rust suite's hashes, reload and chained), and
+  Friendzi's 438 ticks, both settings, all through the generated code and
+  all equal to `tick` (`fz.sh`).
+- **Rewrites 1-2 measured before proving them: no gain.**
+  `OL_WASM_FUSE_EXP` (girwasm.ml, measurement only, unsafe) strips, after
+  the pass, every `PSortPairs [x]`/`PSortRows [x]` (`s`) and every
+  `PMergeRows [PToList [XGlob _]; x]` (`m`): the most rewrites 1 and 2
+  could remove. todo-get-1000 agrees under `OL_GEN=check` with either, and
+  takes the same time (benchq headless 2 cores, two Rocq builds of other
+  agents running, µs, rounds interleaved): on 152/139/166, `s`
+  182/141/166, `m` 206/209/156, `sm` 195/156/153. The sorted check of the
+  1000 pairs is a monomorphic compare a pair and the merges are of one row
+  (items and response have one row per request); what the collect costs
+  is building the pairs, `group_code`'s tuples and cells, the per-row
+  strings and the view's lists, which only 3-4 remove. So 1-2 were not
+  built: their value is as the sortedness facts that 3 needs, and those
+  can be checks instead (below).
+- **Kill bar 1: not met.** After 6 (with the seed) the step is 0.72 of
+  the unfused one (7 interleaved rounds, medians: off 249, on 180 µs,
+  same load as above), about 132 µs against the quiet machine's 183; 1-2
+  would not change it (above). Per the design: stop and report.
+- **Upper bound of 3-4, measured: about 35-37 µs quiet.**
+  `OL_WASM_FUSE_EXP=fd` replaces app's step definitions by hand with the
+  design's target shape (`exp_app` in girwasm.ml, app-specific, indices
+  hard-coded): `response` as one scan of the requests that, for each GET
+  "/" request, writes the page in one loop over the todos
+  (`XRange 0 (PLen T_todo) "<ul>"` with `PAppend` of the row's pieces,
+  then `"</ul>"`), and `items` dead (`PArr [XNil]`); no tick lookup.
+  `OL_GEN=check` agrees (todo-get-10 and -1000, `exp1.sh`). Same 7
+  rounds: medians off 249, on 180, `fd` 47.6 µs; per-round `fd`/off
+  0.11-0.26, median 0.20: about 37 µs quiet. So rewrites 3-4 would take
+  todo-get-1000 from ~132 to ~37 µs (3.6x), but by themselves not under
+  the second bar (30 µs); the design's 20-25 µs assumed the per-row cost
+  of the fused loop at the handwritten module's level. What remains is
+  the loop itself (the rest of the step is 0.2 µs, "Measured split"):
+  per row the checked `PGet`, two checked subtractions for the index, the
+  `PAppend` call (reserve, the end-of-arena test, pieces, digits, escape).
+  The profiling variants (`fde` title unescaped, `fdn` no number, `fdg`
+  no index arithmetic) were inside the noise (two Rocq builds running);
+  they need a quiet machine. The scan compile case (proposal below) and
+  `PAppend` inline in `cprim0` are the two items the design names for the
+  rest.
+- **Rewrite 7 / `PGroupFold`**: the primitives piece's hash grouping has
+  not landed on wasm-backend: its core is reserved as
+  `theories/WasmGroup.v`, section `GroupCore` (key hash, linear probing,
+  used-slot list, sorted keys), meant to be instantiated by `PGroupFold`
+  too; `PSortPairs` is proved as a plain sort (`WasmPairs`). Not started
+  here, being after the kill bar.
+- **Decision (coordinator, 2026-11-08)**: proceed with 3-4 despite bar 1,
+  because the hand-built target measured 3.6x; by the plan below (run-time
+  checks, `XIf check fast orig`, no facts threaded, no new hypotheses on
+  `gen_run_spec`/`genh_inplace_spec`), each part shipped as proved with
+  its agreement check and A/B. Then 7 with `PGroupFold` on the primitives
+  piece's `WasmGroup.GroupCore` (or a minimal grouping of this piece's,
+  swapped later). Rewrites 1-2 stay unbuilt (measured reason above). The
+  scan compile case and `PAppend` inlining go to the compiler piece's
+  queue.
+- **Part (i) done (third holder, 2026-11-08; proved, closed, whole tree
+  builds; not yet used by the pass, so no output or timing changes and no
+  agreement run was needed).** In `theories/GirFuse.v`, section
+  "Emitting in front of an accumulator: foldr/build":
+  - `bsub c k e`: the syntactic class `prep` and the substitution in one
+    function. It checks that `e`, with the accumulator at local `k`, is
+    `XVar k`, `XCons h (XVar k)` (`h` not reading `k`), `XIf a _ _` /
+    `XLet a _` (`a` not reading `k`), `XWith es b` with `XVar k` at exactly
+    one position `j` of `es` and no other element reading `k` (`wpos`,
+    `wpos_evals`; then `b` at local `j`), or `XRange lo hi (XVar k) b`
+    (`lo`, `hi`, `b` not reading `k`, resp. `k + 2`; `b` at local 1). It
+    replaces each emission `XCons h (XVar k)` by `XWith [h; XVar k] c`, the
+    step `c` of a fold seeing exactly the row (0) and the accumulator (1).
+    This covers every shape `cg_plan` makes (the dump of app's `items`:
+    `with([v3; v0]; range(...))`, `if(...; ...; v2)`, the `PBsearch`
+    ranges whose bounds are `let(v1; PBsearch(g13; v0))`).
+  - `bsub_ok`: if the substituted expression returns `r` with any value
+    `a` at local `k`, then there is a list `E` such that the original puts
+    `E` in front of *every* list at local `k` (`GL (E ++ l)`) and
+    `foldc G c E a = Some r` (the right fold of the step). So the rows are
+    independent of the accumulator (the design's "prep" fact) and the
+    fold over them is the substituted code (foldr/build).
+  - `bfuse_ok`: `XFoldR (XWith [XNil] e) z c` (how GirGen wraps a rule's
+    rows) refines to `XWith [z] (bsub c 0 e)` when `c` reads only locals 0
+    and 1 (`fvl 2 c`; `fvl_uses`, `foldc_foldr`).
+  - `rsub`/`rsub_ok`: the same with every scan on the way to an emission
+    turned around (`XRange lo hi (XVar k) (XLet (rix lo hi) (ren (up S)
+    b'))`, round `t` reading index `(hi - 1) - (t - lo)`), so the step sees
+    the rows in list order: `foldlc` (left fold). This is what a builder
+    needs (the page: `PAppend` of each row's pieces onto the accumulator,
+    first row first).
+  - Helpers: `geval_upd`/`gevals_upd` (an expression not reading local
+    `length pre` does not see what is there), `nth_mid`, `nth_upd`,
+    `foldc_app`, `foldlc_app`, `sub_inv`, `sh2_eval`, `skipn_nth`.
+- **How to continue with (ii)-(iv), as the third holder sees it** (not
+  built; read with the dump in mind: `OL_WASM_FUSE_DUMP=1`, app's step
+  definitions 7 = `items` = global 15, 9 = `response` = global 17; inputs
+  are globals 0-7, definitions 0-6 = globals 8-14, request = 11, tick = 13,
+  todo = 14, items' row input = 9, response's = 12):
+  - *Group point.* `items`' pairs come from `pc = XRange 0 (PLen T) (XVar
+    0) (XLet (PGet [T; XVar 0]) B)`; `B` (accumulator at 2) is a prefix of
+    `XLet`s and `XIf _ _ (XVar acc)` (app: `let(proj0/3(v0); if(GET; if("/";
+    ...)))`) ending at a point `S` whose environment holds the group key
+    (`rid`). Every emission below `S` has the key `XTup [XVar g]` where
+    `g` traces back (through `XWith`/`XLet`/`XRange`, like `wpos` traces
+    the accumulator) to one local `g_S` of `S`'s environment: extend
+    `bsub` to carry that renaming (it already carries `k`) and to check
+    it at each emission. Then the fused per-outer-row code at `S` is
+    `XLet (vals) (XIf (vals is []) acc (XCons (XTup [XVar g_S; vals]) acc))`
+    with `vals = bsub (XCons (XProj 2 1 (XVar 0)) (XVar 1))` of `S` started
+    at `[]` (bind `XNil` with `XLet` and rename `S`'s accumulator onto it:
+    `ren`/`geval_ren`, `geval_upd`).
+  - *(ii) sortedness without facts.* Under the check, the pairs are
+    `concat` over the passing outer rows `i` of `map (pair K_i) V_i`; then
+    `gsorted pair_cmp` holds when (a) consecutive values of one group are
+    `gcmp`-increasing and (b) the keys of consecutive nonempty groups are
+    `row_cmp`-increasing; and `fold_right gstep [] (concat ...) = map
+    (fun i => GT [K_i; GL V_i])` of the nonempty groups when `row_eqb
+    K_i K_i` and consecutive keys differ (a short induction on `gstep`,
+    in `GirProof` terms; `group_code_sim` needs the keys decodable, which
+    `PRowEq` in the fused code guarantees). (b) is cheap to check per
+    request in the fused loop: `PRowCmp [K_i; k_next] = -1` against the
+    head of the accumulator (the next group's row), bailing otherwise —
+    a refinement may bail, and on a checked program with `key
+    request(rid)` it never does. (a) per row: the coordinator's table
+    check (the inner table's key column strictly increasing, `key
+    todo(id)`) needs the emitted value's first field traced to that
+    column (same renaming as the key) and `value_cmp` on tuples being
+    lexicographic; a per-row `PCmp` of the values against the
+    accumulator's head is simpler to prove but costs a compare call a
+    row and stops working once view fusion stops building the values.
+    The trace is the better investment.
+  - *(iii) without merging.* `response`'s two rules can stay two sorted
+    lists (`PMergeRows (PMergeRows base (PSortRows R1)) (PSortRows R2)`):
+    rewrite `R1` (the scan of `items`) into a scan of the requests that
+    emits, per passing request with nonempty `vals`, the same head (the
+    lists are then equal, so the sorts and merges are untouched), and
+    rewrite `R2`'s existence test on `items` (a `PBsearch` range of global
+    15 testing `proj0/2 == rid`) into "this request's `vals` is empty"
+    (the same per-request code, run for the test; the proof needs the
+    binary search's range on `items`, a `PSortRows` result and so strictly
+    sorted, to hold exactly the rows with that `rid`: GirProof's
+    `cand_range` lemmas). That avoids the
+    `gmerge`/`sort_dedup` lemma (iii) needed; the two scans of the
+    requests cost per request, not per todo. The page code of `R1`
+    (`let(PArr(v0); range(...PAppend(v2; proj1/2(v0))))` after stage 1)
+    then becomes `rsub` of `S` with the page step (`PAppend` of the row's
+    text onto the accumulator) started at `"<ul>"`, the tuples the value
+    and the pair build dropped by a projection-of-tuple rewrite that keeps
+    the dropped fields' evaluation as `XLet`s (they are variables), and
+    the text's `PAppend("", ps)` merged into the step's (as `jbody`
+    does).
+  - *(iv) dead `items`.* With `R1` and `R2` no longer reading global 15,
+    `items` is replaced by `XIf check (XConst (GA [])) items` with the
+    same check as the readers (it reads only inputs, so both evaluate it
+    alike); the program lemma needs `items` to return when the check
+    holds (`total`, or: the fused readers ran the same per-request code,
+    so `items`' code returns on the same data).
+- **Part (ii) and the group point (fourth holder, 2026-11-08; proved,
+  closed, whole tree builds; commits 66ff4fa, 9f8eae8).** New file
+  `theories/GirFuseGroup.v`, after `GirFuse` (no change to `GirFuse.v`):
+  - The rewrite (`grw`): `rows_of_groups 1 (group_code (PSortPairs ts t
+    [XWith [XNil] pc]))` (matched with `peq`, an equality on the shapes the
+    group code is made of; `gbody_ok`/`mbody_ok` tie it to GirGen's
+    definitions by `reflexivity`) becomes `XWith [XNil] pc'`: the pairs, the
+    sort, `group_code` and the rows' map are gone. `pc'` is `gsub` of `pc`:
+    `bsub`'s shapes above the group points, and at each group point (the
+    first node, top-down, whose emissions' key is a local it sees: `ekey`
+    guesses it, untrusted) `gpt`: the values `V` (the node's code with each
+    emission `XCons (XTup [XTup [XVar g']; v]) acc` replaced by `vstep`:
+    `v` in front of the accumulator, checked `PCmp v head = -1`; `vsub`
+    traces the key local through `XLet`/`XWith`/`XRange` like `wpos`
+    traces the accumulator), started at `[]` (`XLet XNil` and the
+    accumulator's local renamed onto it, `geval_ren`); if `V` is not empty,
+    the row `(key, V)` in front of the rows, checked against the head
+    row's key (`PCmp key (proj0 head) = -1`) or, last group, `PRowEq` of the
+    key with itself (decodes). Any failed check bails (`XBail`).
+  - Proof: `vsub_ok` (the original emits `map (pk K) V` in front of any
+    list, `V ++ la` is `gcmp`-sorted), `gp_ok`/`gsub_ok` with the invariant
+    `inv nk a P` (the rows `a` are `map rowg (gfold P)`, `P` strictly
+    `pair_cmp`-sorted with decodable one-field keys), `gfold_grp` (a sorted
+    group in front of `P` is one more group), `sorted_grp`, `gc_ok`
+    (`group_code`'s fold on such pairs, without `group_code_sim`'s
+    decodable values), `mb_ok`, `grw_ok`; the pass `gz` (bottom-up, at
+    every `XFoldR`), `fuse_all = gz_prog o fuse_prog`, `fuse_all_ok`,
+    `fuse_all_exec_ok`, `fuse_all_step_ok`: closed.
+  - Keys of one field only (`gp` requires `nk = 1`): the compiler types a
+    loop's accumulator from `YL YBot` up, and in the first round the head
+    row has type `YBot`; a primitive on a `YBot` argument is unreachable
+    code (`cprim0`), but `XTup [proj0 head]` has type `YT [YBot]`, and
+    `PRowCmp`'s instance refuses two different tuple types. So the key
+    field is compared by `PCmp`, which for one field is exact. Several
+    fields would need a lexicographic chain of `PCmp`s.
+  - Wiring: `OL_WASM_FUSE=1` now compiles `fuse_all`; `OL_WASM_FUSE=s1`
+    `fuse_prog` alone (stage 1, for A/B). `bench/fusionvar/abx.sh` takes
+    `ABX_FUSE` (default `0 1`).
+  - Checked: todo-get-10/100/1000 and todo-post-1000 agree with
+    `OL_WASM_FUSE=0` and `=1` under `OL_GEN=check`, reload and chained
+    (`check.sh`); Friendzi 438/438 with both (`fz.sh`), all through the
+    generated code and equal to `tick`. **reach-200 and report-300x1500
+    bail with `OL_WASM_FUSE=1`** ("generated tick (in place) bailed"): their
+    group points (reach def 10, report defs 8 and 10) are one row of a
+    table whose first column (the key) repeats, so consecutive group points
+    have *equal* keys and the key check fails. The proof is right (a
+    refinement may bail) but the host treats a bail as fatal, so the pass
+    must not stay on by default as it is. Fix (next): when the head row's
+    key equals the key (`PCmp = 0`), start `V` from the head row's values
+    instead of `[]` (`vstep` then checks the merged run) and replace the
+    head row by `(head key, V ++ vs)`; in the proof, `gfold` keeps the
+    head group's key (`gfold_run` holds for row-equal keys) and the head
+    group's values are `gcmp`-sorted (a lemma from `gsorted pair_cmp P`
+    on the leading run). Or check first and fall back (`XIf valid fast
+    orig`, the plan's form), at the price of a second run where it fails.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, todo-get-1000, µs; other
+    agents' Docker builds may have been running): unfused 185-193 (median 191), stage 1 (`s1`)
+    124-129 (127), with the group point (`1`) 75.6-78.7 (75.9). So
+    0.40 of unfused, 0.60 of stage 1; the hand-built target is 37 µs: what
+    is left is `items` itself (the rows and the per-row strings are still
+    built, then scanned by `response`), i.e. (iii)-(iv).
+- **Equal keys, and where group points are made (fifth holder,
+  2026-11-08; proved, closed, whole tree builds).** In `GirFuseGroup.v`:
+  - `gpt` now matches on the accumulator of rows first. No row yet: as
+    before (`V` from `[]`, `PRowEq` decode check). A head row: `PCmp` of
+    the key with the head row's key; `0` (consecutive group points of one
+    group): the group's code runs from the head row's values `W`
+    (`rk 4 k ev` with `proj1 head` bound), so `vstep` checks the merged
+    run, and the head row becomes `(proj0 head, V ++ W)`; `-1`: `V` from
+    `[]` and, if not empty, the row `(key, V)` in front (no second key
+    check); anything else bails. `rk d k ev` is the renaming
+    (accumulator to local 0, the rest `d` deeper), `rk_ok`.
+  - Proof: `gfold_hd` (the head group of sorted pairs starts with the
+    first pair's value, its key decodes like the first pair's, its values
+    are `gcmp`-sorted), `gfold_run2` (values with a row-equal key join the
+    head group, which keeps its key), `gfold_app`, `sorted_run`,
+    `pair_cmp_pk2`, `eq_z`, `pcmp_zero`; `gp_ok` redone by cases on the
+    head row. No change to the invariant `inv` or to `grw_ok`.
+  - **Where group points are made (untrusted heuristics, for speed only;
+    the run-time checks decide correctness).** Equal keys alone left two
+    bails: report def 8 (orders grouped by customer: the key is a
+    *second* column of the scanned table, out of order) and Friendzi def
+    215 (the values are computed by arithmetic, out of order). A bail is a
+    cliff (the host falls back to the interpreter), so `gsub` now carries
+    tags of the locals (`tag`: 1/2/3 the outermost scan's index, row, first
+    field; 4 the second field of a two-field outermost row; 7/6/5 an inner
+    scan's index, row, first field; `top` says whether a scan was entered)
+    and `gp` fires only when the key is tagged 3 and every emitted value
+    (or its first tuple field) is tagged 4 or 5 (`vgood`/`lead_ok`). The
+    proof only threads the arguments (`gsub_ok` holds for every tagging).
+    Residual risk, by design: a value tagged 5 comes in order within one
+    outer row, so two outer rows with the same key (an outer table without
+    a key on that column) and inner values out of order would still bail;
+    app's `request(rid)` is keyed. The exact fix is a dedup-tolerant
+    `vstep` (equal values skipped, as `sort_dedup` drops them), which needs
+    `inv` restated over `sort_dedup pair_cmp E` (WasmSortV's
+    `sort_dedup_eq` characterization, with a predicate on which `pair_cmp`
+    `Eq` is equality), or the check-then-fall-back form.
+  - Checked: `check.sh` over all six suite benchmarks, `OL_WASM_FUSE=0` and
+    `=1`, reload and chained: all agree, none bails (reach-200 and
+    report-300x1500 included); Friendzi 438/438 with both, all through the
+    generated code (`fz.sh`). report's def 8 is now left unfused (it is
+    rewrite 7's case), def 10 is fused.
+  - Measured (`abx.sh`, `ABX_FUSE='0 s1 1'`, `ABX_ROUNDS=5`, benchq
+    headless 2 cores, module-only step, µs, medians of 5; other agents'
+    Docker builds may have been running): todo-get-1000 unfused 181.1,
+    `s1` 127.2, `1` 79.5 (0.44 of unfused; unchanged by this commit);
+    reach-200 unfused 51.6, `s1` 58.4, `1` 50.4 (stage 1 alone is slower
+    on reach; the group point brings it back to unfused).
+  - Diagnostic: `OL_WASM_FUSE_ONLY=n` (girwasm.ml) takes definition `n`
+    from the whole pass and the others from `GirFuse` alone (how def 215
+    was found: one `fzprof` run per fused definition).
+  - Fifth holder stopped here (context). Deliverables (iii), (iv) and 7
+    not started. What (iii) needs that the plan above leaves implicit:
+    `response` reads `items` as a *global* (g15), so the rewrite is
+    program-level, not per expression: a step of `fuse_prog`'s kind that
+    rewrites definition j using definition i < j's code (`run_defs`
+    gives `nth_error G i = geval G_i [] d_i` with `G_i` a prefix of `G`;
+    a lemma that `geval` only reads globals below its own index, so the
+    prefix suffices). Then R1's scan of `PArr(PMergeRows(PToList g9;
+    PSortRows(rows)))` needs: `g9` empty (a run-time check `PLen g9 = 0`,
+    or the merge with `[]`), `PSortRows` the identity on the group rows
+    (strictly sorted by key: from `inv`, `gfold` of strictly sorted pairs
+    gives strictly increasing keys), and the scan by index over the array
+    equal to a fold over the list.
+- **Next for (iii)-(iv)** (not started): as planned above; `items` is now
+  `PArr(PMergeRows(PToList g9; PSortRows(with([nil]; foldr(with([nil];
+  range over g11 ... gpt ...); v0; cons)))))`, so `R1`'s scan of `items`
+  can become the same range over the requests with `R1`'s per-row code in
+  place of `gpt`'s row (bfuse/bsub over the `foldr` copy first), and the
+  checks of (ii) are already per request.
+- **Sixth holder (2026-11-08; stopped early on the coordinator's
+  wrap-up): `theories/GirFuseView.v`, proved, closed, NOT wired.**
+  - *Why not the plan's (iii)-(iv) as written.* Rewriting `R1` into a scan
+    of the requests and `R2`'s existence test into "this request's values
+    are empty" makes *both* readers run the group's code (the per-todo
+    strings, the dominant cost) for every GET "/" request, and (iv) can
+    then only remove `items`' one run: the values `V` are built twice
+    where today they are built once, a regression for todo-get-1000. A
+    win needs (a) `R2`'s test as a *light* emptiness test (the group's
+    code with each emission replaced by "found", no values built; its
+    refinement argument comes from `R1`'s full run in the same
+    expression, which shows `items`' code returns), and (b) `R1`'s page
+    built straight from the emissions (no `V`, no per-row strings). (b)
+    has an order problem: the group's code scans the todos with
+    `XRange`, which runs the indices *descending* and conses, so `V` is
+    ascending; the page appends `V` ascending. Appending at emission time
+    needs the inner scan run ascending: the `prep` class of the second
+    holder's handoff (a body that only puts its emissions in front of the
+    accumulator gives `E_lo ++ ... ++ E_hi-1 ++ init`), with the value
+    order check (`vstep`'s `PCmp`) kept on the todo id against the
+    previous one (a pair state, or the page's own last id).
+  - *What is built (the foundation for that).* A program-level step that
+    moves a view read by exactly one definition into that reader:
+    `inl ni p q` makes definition `q` `XGLet d_p (gren (vsig c c') d_q)`
+    (`c = ni + p` the view's global, `c' = ni + q` the `XGLet`'s) and
+    definition `p` `XPrim PArr [XNil]` (not `XConst (GA [])`: `compile`
+    refuses `GA` constants). Checks: `p < q`, `d_p`, `d_q` without
+    `XGLet` and reading only earlier globals (`gok`), no other definition
+    nor the main reads `c` (`rdc`). Lemmas: `geval_exc` (two global
+    environments differing only at `c`), `geval_gren` (renaming globals),
+    `gren_id`, `run_defs_app`/`_ext`/`_exc`; `inl_ok` (refinement of the
+    program, for `length inputs = ni`); `vpick_go` (untrusted: the first
+    definition shaped `PArr(PMergeRows(PToList g; PSortRows _))` with a
+    single reader and not read by the main); `view_prog`, `fuse_view ni
+    = view_prog ni o fuse_all`, `fuse_view_ok`, `fuse_view_step_ok`
+    (`ni = length ins + length tabs`): Print Assumptions closed.
+    After it, (iii)-(iv) are an expression-level rewrite of `XGLet d_p
+    body` (the `refines` framework of `fz`/`gz`), dropping `d_p` once
+    `body'` no longer reads global `c'` and its success implies `d_p`'s.
+  - *Not done:* wiring (`girwasm.ml`: `C.fuse_view (List.length
+    k.C.gk_rels + List.length k.C.gk_states) p` for the step programs
+    only, `Extract.v` to export `GirFuseView.fuse_view`; check with
+    `OL_WASM_FUSE_DUMP=1` that app picks (7, 9), i.e. ni = 8), so no
+    agreement run or A/B was made for it; it is expected to change no
+    timing by itself. (iv), rewrite 7, the dedup-tolerant `vstep`: not
+    started. todo-get-1000 stays at 79.5 µs (fifth holder's figure).
+  - *Tree:* wasm-backend's 63cf334 (carried-state agent) lists
+    `theories/GirWasmCarriedFoot.v` in `_CoqProject` without committing
+    it, so `build.sh` stops at once on wasm-backend and here; with that
+    line filtered out the whole tree builds (this commit included).
+- **Rewrite 7 (`PGroupFold`)**: not started; `theories/WasmGroup.v` has not
+  landed on wasm-backend (checked 2026-11-08).
+- **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
+  at this commit boundary for context). How to continue:
+  - 3-4 with run-time checks instead of `facts_ok`: the fused definition
+    is `XIf check fast orig`, `check` a loop of integer compares that the
+    inner scan's key column is strictly increasing over its table and the
+    outer scan's group key strictly increasing over its passing rows
+    (O(rows), ~0.5 ns a row). Then no hypothesis is added to
+    `gen_run_spec`/`genh_inplace_spec`, no facts are threaded per global
+    and `Static.reach_keys` is not needed; the proof is `check = true ->
+    fast` refines `orig`. Its pieces: (i) a syntactic class `prep k e`
+    (with the accumulator at local `k`, `e` returns its emissions in front
+    of the accumulator, independent of it: `XVar k`, `XCons h t`, `XIf`,
+    `XLet`, `XWith` passing local `k` through, `XRange lo hi (XVar k) b`
+    with `prep 1 b`), so a scan's emissions are the concatenation of each
+    round's in index order (the `abody_eq`/`seed_go` pattern of stage 1b
+    generalized from strings to lists); (ii) under `check`, the pairs are
+    strictly `pair_cmp`-sorted, so `sort_dedup` is the identity and
+    `GirProof.gfold_spec` gives one group per passing outer row; (iii) the
+    view's two readers (the `items` scan and the anti-join `not items`)
+    merged by `gmerge` of two sorted lists with disjoint keys equal the
+    fused scan in request order; (iv) the dead definition: `items` in the
+    total fragment.
+  - Where: `theories/GirFuse.v`. `fz` applies `rw` at each primitive node
+    bottom-up; new rewrites go in `rw` (or in a pass before `fz` that
+    needs the globals' facts, for 1-2: `fuse_prog` then threads a list of
+    per-global facts through the definitions, and `fz_ok` gets a
+    `genv_ok F G` hypothesis).
+  - Statement style: `refines e' e` (fused `Some v` gives original
+    `Some v`), composed by `fz_ok`; per-rewrite lemmas in the style of
+    `join_ok`/`chain_eq`.
+  - Proof technique that worked: views (`app_parts`, `join_parts`, `lit`)
+    with a generic `repeat match ... is_var x; destruct x` proof, rather
+    than big intro patterns; lemmas `prim1_eval`/`prim2_eval`/`let_some`/
+    `range_some` with explicit arguments instead of `cbn` on `geval`;
+    `cbv beta iota` before rewriting inside a match; after `destruct ...
+    eqn:E`, hypotheses that mentioned the term are rewritten too (so pass
+    `eq_refl`, not `E`).
+  - Tools: `bench/fusionvar/check.sh` (agreement), `ab.sh` (A/B timing),
+    `fz.sh` (Friendzi), `prof.sh` (the split).
+
+### The scan compile case (proposal for the compiler piece, agent A)
+
+Not built: `cexp` is the compiler piece's. Every scan GirGen makes, and
+every loop the fusion pass makes, reads a table row by row with an inline
+`PGet` (GirWasm.v, `cprim0`'s `PGet, [YA te; YI]` case) that checks
+`0 <= i < count` on every row, and the fused loops compute the index
+`count - 1 - k` with two checked subtractions (`int_op OSub`: a range check
+each). Inside such a loop the index is in range by construction, so the
+checks can go to the loop's head.
+
+**Shape** (all three occur: GirGen's `cg_plan` scans, `GirFuse.join_loop`,
+the design's fused response):
+```
+XRange lo hi i (XLet (XPrim PGet [t; idx]) b)
+  t   = XGlob g, or XVar (S (S j)) where the range's own environment has the
+        table at XVar j (join_loop: the array bound just outside, XVar 2
+        in the body)
+  hi  = XPrim PLen [t0]                 (t0 = t seen from outside the range)
+      | XLet k (XPrim (PBsearch n u) [t0; XVar 0])   (cand_range's bounds)
+  lo  = XConst (GI z) with 0 <= z       | the same PBsearch form
+  idx = XVar 0                                              (forward scan)
+      | PBin OSub [PBin OSub [XPrim PLen [t]; XConst (GI 1)]; XVar 0]
+                                                            (backward scan)
+  b   contains no PInsRows (the table is not updated in place in the loop)
+```
+**Code.** Before the loop: evaluate `t0` once into (ptr, count) (`coerce`
+for a carried table, as `view_args` does), evaluate `lo` and `hi` as
+today, and test `0 <= lo && hi <= count` (`hi = PLen t0` needs only the
+first test, a constant `lo` neither). If the test holds, run the loop
+with the body's `PGet` compiled as `ptr + idx * msize te` and a load
+(`load_at`), with `idx` as `k` or `count - 1 - k` in plain i64 arithmetic;
+otherwise run the loop as it is compiled today (the general case: it bails
+where the GIR does). Code size: the body twice; restricting the fast form
+to bodies under a size bound keeps that small.
+
+**Proof (sim case).** The loop invariant adds `lo <= k < hi <= count <=
+2^31` to the general case's: so `idx` is in `[0, count)`, `nth_error`
+of the table at `idx` exists (`get_psim`'s value), and `count - 1 - k` is
+in range, so `int_op OSub`'s two checks never fail (`in_range` of a value
+in `[0, 2^31)`) and equal the plain subtraction. `gbs`'s result is at most
+the table's length (both `PBsearch` forms), which gives `hi <= count`.
+The general branch is today's code with today's proof.
+
+**Expected gain**: two compares, a branch and two range checks a row,
+about 1-3 ns: 1-3 µs of todo-get-1000's fused loop (1000 rows), more on
+GirGen's nested scans (each inner row of every scan).
+
+## Corpus
+
+Is the Wasm kind general enough for web apps beyond the three suite
+programs and Friendzi? `bench/corpus.sh OUT` (scripts in `bench/corpus/`,
+replay tool `runtime/bench/corpus.ml`) answers per program:
+
+- **Request sequences.** Each program runs under `ol run --dev --record`
+  and is driven over HTTP: the five `llm_eval/tasks/*/reference.ol` by
+  their hidden tests' own request sequences (`test.py` unchanged, through
+  `bench/corpus/testlib.py`, which sends to the running server instead of
+  checking and starting it: 22-32 requests, every hidden check passes), the
+  `examples/*/` programs by `bench/corpus/crawl.py` (40 requests, seeded: GET
+  `/`, the links and forms of each page with sample values that vary, the
+  program's literal paths with each method, ids appended to paths ending in
+  `/`, an unknown path, wrong methods).
+- **Replay.** `corpus.exe FILE REC` replays the recording through the
+  server's own tick path (`Server.run_tick`: incremental tick, generated
+  code when registered, declared outcomes, commit) from the initial state,
+  in the default kind; through the printed OCaml in-place code (`ol gen
+  code`, kind h); and through the carried Wasm module (kind w) with
+  `OL_WASM_FUSE=0` and `=1`. The generated kinds run under `OL_GEN=check`
+  (every tick compared with `ist_tick`, the replay stops on a difference),
+  and every replay prints a digest of all the outputs it answered: "agree"
+  below means no difference under `OL_GEN=check` **and** the same digest as
+  the default kind. `OL_WASM_DIAG=1` gives a refusal's reason.
+- **Timing.** The recording replayed 5 times per run (the first not timed),
+  default, h and w (`OL_WASM_FUSE=1`) alternating, 3 runs, benchq headless 2
+  cores, median of the runs' means: microseconds per request for the tick
+  and commit, without HTTP. The machine was loaded (other agents' builds and
+  benchmarks), and these sequences are short (small states), so the times
+  say little about the kinds' relative speed at scale; the suite and
+  `bench/par.sh` above do that.
+
+Results (2026-11-08, wasm-server after 28987e3; agree: ticks through
+generated code / events):
+
+| program | events | Wasm compiles | check h | check w (fuse 0, 1) | trapped | default µs | genh µs | w µs |
+|---|---|---|---|---|---|---|---|---|
+| examples/todo | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 19 | 13 | 21 |
+| examples/guestbook | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 85 | 59 | 91 |
+| examples/notes (notes.ol) | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 22 | 38 | 22 |
+| examples/notes (server.ol) | 41 | **no** | agree 41/41 | refused | - | 71 | 68 | (falls back) |
+| examples/pad | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 11 | 9 | 10 |
+| examples/shop | 41 | **no** | agree 41/41 | refused | - | 16 | 19 | (falls back) |
+| examples/arena | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 12 | 11 | 12 |
+| examples/textproc | 41 | **no** | agree 41/41 | refused | - | 4 | 5 | (falls back) |
+| examples/epochs | 41 | **no** | agree 41/41 | refused | - | 87 | 114 | (falls back) |
+| examples/ports (words.ol) | 60 | yes | agree 60/60 | agree 60/60, 60/60 | 0 | 10 | 6 | 8 |
+| examples/grid | 41 | **no** | agree 41/41 | refused | - | 40 | 44 | (falls back) |
+| examples/todo_live | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 4 | 3 | 6 |
+| examples/voxel | 28 | yes | agree 28/28 | agree 28/28, 28/28 | 0 | 5 | 6 | 12 |
+| llm_eval bookmarks | 22 | **no** | agree 22/22 | refused | - | 13 | 5 | (falls back) |
+| llm_eval inventory | 32 | **no** | agree 32/32 | refused | - | 83 | 81 | (falls back) |
+| llm_eval polls | 27 | **no** | agree 27/27 | refused | - | 66 | 56 | (falls back) |
+| llm_eval reservations | 31 | **no** | agree 31/31 | refused | - | 90 | 81 | (falls back) |
+| llm_eval tickets | 28 | **no** | agree 28/28 | refused | - | 79 | 76 | (falls back) |
+| Friendzi (fzprof 20 6 2) | 438 | yes | (h: plugin) | agree 438/438 (fuse 1) | **0** | 178 | 179 | 260 |
+
+- examples/range (`nearby.ol`) is not a web program (no `request`
+  input); examples/delegation and examples/egress need their companion
+  processes and were not run. The ports example's port handler ran during
+  the recording; its replies are recorded events and replay like requests.
+  todo_live, pad and voxel are driven only over HTTP here (their WebSocket
+  traffic is not exercised).
+- Friendzi: all 438 ticks through the module, none trapping (the
+  wide-product work merged into wasm-backend removed the 41 trapping
+  `mix` steps measured before), every tick equal to `tick`
+  (`FZ_INCR=check`) and to `ist_tick` (`OL_GEN=check`). Its time per event
+  is the mean over fzprof's event table (default = `FZ_INCR=1`).
+- 8 of 18 web programs (plus Friendzi) compile; every generated tick that
+  ran agreed; no trap anywhere in the corpus.
+
+**What the refused programs need** (all from `OL_WASM_DIAG`: the step is
+refused with the bench library, accepted when every primitive is typed by
+`prim_rt` for all but epochs, so a missing primitive *instance* in
+`GirWasmBench.bench_lib` is the whole reason; the compiler and the layout
+accept these programs):
+
+| missing instance | needed by |
+|---|---|
+| `PUn parse_int [str]` | grid, inventory, polls, reservations, shop, tickets, notes/server.ol, epochs, textproc |
+| `PBin prefix [str; str]` (`starts_with`) | bookmarks |
+| `PUn char_len [str]` | notes/server.ol |
+| `PBin byte [str; int]`, `PBin slice [str; (int, int)]`, `PBin find [str; (str, int)]`, `PBin repeat [str; int]`, `PBin split [str; str]`, `PUn rev [list<str>]` | textproc |
+
+So `parse_int` alone would bring six programs in (grid, inventory, polls,
+reservations, shop, tickets), with `prefix` bookmarks, with `char_len`
+notes/server.ol: 16 of 18. Where the refusal sits, as `OL_WASM_DIAG`
+prints it: the first refused step definition is the rule body that builds
+a state relation's next rows (`PArr(PMergeRows(PToList(T), PSortRows(...)))`),
+and the smallest refused subexpression is the primitive applied to a
+request's path segment or form value (`PUn parse_int(v1)` with `v1 : str`;
+in shop inside a `case` over a sum, `if show(n) = s then inr(parse_int s)
+else inl ...`, which the compiler accepts once `parse_int` has an
+instance). **epochs** is the exception: with every primitive typed by
+`prim_rt` its step is still refused, so it needs `parse_int` and at least
+one more construct; `OL_WASM_DIAG` reports only the first refused
+definition (the `parse_int` one), so the second is not isolated yet (next
+step: make the diagnosis continue past the first refused definition with
+the missing primitives typed by `prim_rt`). textproc needs the most:
+seven string primitives, the byte-level string library of std/text.ol.
+
+Priority for the primitives piece, by programs unblocked: `parse_int`
+(`Expr.parse_int`: an optional '-', the leading digits, 0 if none), then
+`prefix`, then `char_len`, then textproc's six.
+
+
+### Corpus after the bench-library entries (2026-11-08)
+
+The nine missing instances are now in `GirWasmBench.bench_inst`
+(unproved, benchmark only, rows in the per-primitive table):
+`parse_int_fn`, `char_len_fn`, `rev_fn`, `prefix_fn`, `byte_fn`,
+`slice_fn`, `find_fn`, `repeat_fn`, `split_fn` (results of slice and split
+are views of the argument's bytes; parse_int traps outside GIR's range,
+repeat past 2^31 bytes; a trap is a bail). `OL_WASM_DIAG` now continues
+past a step definition refused only for missing primitives (typing them by
+`prim_rt`) and says when a definition is refused for a construct.
+
+Rerun (same method; Friendzi not rerun, unchanged above):
+
+| program | events | Wasm compiles | check h | check w (fuse 0, 1) | trapped | default µs | genh µs | w µs |
+|---|---|---|---|---|---|---|---|---|
+| examples/todo | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 11 | 6 | 4 |
+| examples/guestbook | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 63 | 54 | 54 |
+| examples/notes (notes.ol) | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 22 | 19 | 20 |
+| examples/notes (server.ol) | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 59 | 52 | 52 |
+| examples/pad | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 9 | 8 | 7 |
+| examples/shop | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 14 | 14 | 17 |
+| examples/arena | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 8 | 9 | 10 |
+| examples/textproc | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 4 | 2 | 3 |
+| examples/epochs | 41 | no | agree 41/41 | refused | - | 48 | 52 | (falls back) |
+| examples/ports | 60 | yes | agree 60/60 | agree 60/60, 60/60 | 0 | 10 | 6 | 7 |
+| examples/grid | 41 | **yes** (was no) | agree 41/41 | agree 41/41, 41/41 | 0 | 31 | 28 | 28 |
+| examples/todo_live | 41 | yes | agree 41/41 | agree 41/41, 41/41 | 0 | 5 | 4 | 3 |
+| examples/voxel | 28 | yes | agree 28/28 | agree 28/28, 28/28 | 0 | 7 | 9 | 15 |
+| llm_eval bookmarks | 22 | **yes** (was no) | agree 22/22 | agree 22/22, 22/22 | 0 | 15 | 10 | 6 |
+| llm_eval inventory | 32 | **yes** (was no) | agree 32/32 | agree 32/32, 32/32 | 0 | 81 | 77 | 79 |
+| llm_eval polls | 27 | **yes** (was no) | agree 27/27 | agree 27/27, 27/27 | 0 | 52 | 49 | 56 |
+| llm_eval reservations | 31 | **yes** (was no) | agree 31/31 | agree 31/31, 31/31 | 0 | 85 | 82 | 81 |
+| llm_eval tickets | 28 | **yes** (was no) | agree 28/28 | agree 28/28, 28/28 | 0 | 72 | 66 | 62 |
+
+**17 of 18 web programs (and Friendzi) now compile for the Wasm kind, and
+every tick of every sequence agrees** (`OL_GEN=check`, outputs equal to the
+default kind's), with no trap. A caveat on coverage: agreement holds for
+the requests that ran; a crawled sequence need not reach every rule (for
+instance textproc's split and repeat run only for the requests that use
+them), so the new instances are checked only as far as the corpus reaches
+them.
+
+**epochs**, the one left, needs a compiler change, not a primitive: its
+step definition 40 (the next rows of a state relation) contains
+`concat(concat(concat(const, show(...)), const), escape(let(proj0/2(..),
+proj1/2(..))))` where the `let` types as `YBot` (the value comes from a
+source the compiler types as empty, so the code can never run), `escape`
+passes `YBot` through, and `PBin OConcat [YS; YBot]` has no `prim_rt`
+type, so the whole definition is refused even with every primitive typed
+by `prim_rt`. Proposal for the compiler piece: type a primitive applied to
+a `YBot` argument as `YBot` (or as `prim_rt` of its other arguments) and
+compile it to `unreachable`, since bottom-typed code cannot be reached;
+that is sound for `cexp`'s typing and needs no instance.

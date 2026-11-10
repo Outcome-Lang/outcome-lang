@@ -1,4 +1,4 @@
-(* The GIR printer (TRUSTED; listed in research_notes/codegen.md): a GIR
+(* The GIR printer (TRUSTED; listed in docs/archive/research/codegen.md): a GIR
    program, as the proved generator builds it ([GirGen.gen]), to the OCaml
    module that computes it. Each construct prints to the OCaml construct of
    the same meaning (Gir.geval), each primitive to a Rt function or OCaml

@@ -1,5 +1,5 @@
 (* The runtime of printed GIR programs (TRUSTED; listed in
-   research_notes/codegen.md). Each function computes what the primitive
+   docs/archive/research/codegen.md). Each function computes what the primitive
    it prints for computes in [Gir.prim_sem], on the native values the
    printer uses (OCaml [int] for GIR integers, which stay within OCaml's
    63-bit range: every integer result outside it raises [Bail]), or raises

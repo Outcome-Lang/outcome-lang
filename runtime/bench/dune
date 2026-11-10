@@ -31,7 +31,7 @@
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook digestif.c))
 
-; The suite programs' generated modules (research_notes/codegen.md), printed
+; The suite programs' generated modules (docs/archive/research/codegen.md), printed
 ; with the runtime pasted in (olgen --rt: inlinable under dune's dev profile),
 ; by olgen from the proved generator's output. The .ol files are outside the
 ; dune project, so they are read by path (relative to _build/default/bench).

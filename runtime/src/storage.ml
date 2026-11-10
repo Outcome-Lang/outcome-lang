@@ -257,7 +257,7 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
         | None -> ());
        meta_set db "schema" schema
    | Some s when s <> schema ->
-       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(to migrate it, declare an input that reads each changed table in its old shape, input old_t(...) from stored t, and next rules that make the new state from it: LANGUAGE.md, Migrations; or use a new database file, or ol run --dev, which drops changed relations)"
+       fail "%s stores state for a different schema:\n  stored:  %s\n  program: %s\n(to migrate it, declare an input that reads each changed table in its old shape, input old_t(...) from stored t, and next rules that make the new state from it: docs/language.md, Migrations; or use a new database file, or ol run --dev, which drops changed relations)"
          path s schema
    | _ -> ());
   List.iter

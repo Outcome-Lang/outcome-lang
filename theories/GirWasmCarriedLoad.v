@@ -167,7 +167,7 @@ Proof.
 Qed.
 
 (* DRAFT of [load_sound], not yet type-checked (stopped at the wrap-up); see
-   research_notes/wasm_backend.md, "Tick and carried theorems: status".
+   docs/archive/research/wasm_backend.md, "Tick and carried theorems: status".
 
 (** [load]: from the state facts' image at [b] (above the headers), a
     normal return builds the tables GIR's load program computes, and keeps

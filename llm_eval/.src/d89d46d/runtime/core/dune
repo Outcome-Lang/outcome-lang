@@ -1,4 +1,0 @@
-(library
- (name oc_core)
- (libraries zarith ol_budget)
- (flags (:standard -w -a)))

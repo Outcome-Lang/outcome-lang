@@ -5,7 +5,7 @@
 //   npm test -- --parity     also compare against `ol check` (needs Docker and a built runtime)
 
 import { spawn } from "child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
@@ -46,11 +46,11 @@ function olFiles(dir: string): string[] {
 const corpus = () => [...olFiles(path.join(repo, "examples")), ...olFiles(path.join(repo, "std")), ...olFiles(path.join(__dirname, "../../test/fixtures"))];
 
 /** Also compared with the compiler: programs written by models (many with errors, which must be the same ones). */
-const parityCorpus = () => [...corpus(), ...olFiles(path.join(repo, "llm_eval", "runs")), ...olFiles(path.join(repo, "llm_eval", "pending"))];
+const parityCorpus = () => [...corpus(), ...olFiles(path.join(repo, "bench", "llm", "tasks")), ...olFiles(path.join(repo, "bench", "llm", "runs"))];
 
 /** The first error the built-in checker reports, as the compiler would show it. */
 function firstError(src: string, file?: string): { line: number; col: number; message: string } | undefined {
-  const a = analyze(src, file);
+  const a = analyze(src, file, repo);
   const e = a.syntaxErrors[0] ? { pos: a.syntaxErrors[0].start, message: a.syntaxErrors[0].message } : a.check.errors[0];
   if (!e) return undefined;
   const doc = TextDocument.create("file:///x.ol", "outcome-lang", 1, src);
@@ -749,7 +749,7 @@ function features(): void {
     `NAME_data: ${aa.check.rels.get("answer_data")?.cols.map((c) => c.name.name)}`);
   ok(aa.occurrences.some((o) => o.name === "answer_data" && o.kind === "rel" && o.target === "rel:answer_data"), "NAME_data resolves");
   ok(firstError(asrc.replace("reply json(answer: str, tokens: int)", "reply json(answer: str, id: int)"))?.message === "the reply's field id has the name of a column of answer_data (rid, or a request field)", "reply fields: names");
-  ok(firstError(asrc.replace("reply json(answer: str, tokens: int)", "reply json(answer: list<str>)"))?.message === "a reply's JSON fields are int, str or bool; answer is a list<str>", "reply fields: types");
+  ok(firstError(asrc.replace("reply json(answer: str, tokens: int)", "reply json(answer: list<str>)"))?.message.startsWith("answer is a list: say which array"), "reply lists require an array path");
   ok(firstError(asrc.replace("reply json(answer: str, tokens: int).", "reply json(answer: str) reply json(x: int)."))?.message === "answer has one reply clause", "one reply clause");
   ok(firstError(asrc.replace("answer_data(_, id, _, a, n)", "answer_data(_, id, _, a)"))?.message.startsWith("answer_data has 5 columns"), "NAME_data's columns");
 
@@ -1485,9 +1485,45 @@ async function grammar(): Promise<void> {
 
 (async () => {
   for (const f of corpus()) {
-    const e = firstError(readFileSync(f, "utf8"), f);
+    // Match examples/check.py: a generated adapter config is never a prerequisite
+    // and a developer's local command is never read or overwritten by this test.
+    const temporary = path.basename(f) === "spoltify.ol" ? mkdtempSync(path.join(tmpdir(), "ol-editor-example-")) : undefined;
+    let e;
+    try {
+      const checked = temporary ? path.join(temporary, "spoltify.ol") : f;
+      if (temporary) {
+        copyFileSync(f, checked);
+        copyFileSync(path.join(path.dirname(f), "protocol.ol"), path.join(temporary, "protocol.ol"));
+        writeFileSync(path.join(temporary, "runtime_config.ol"), 'fn adapter_command() = "python3 bridge.py".\n');
+      }
+      e = firstError(readFileSync(checked, "utf8"), checked);
+    } finally {
+      if (temporary) rmSync(temporary, { recursive: true, force: true });
+    }
     ok(!e, `${path.relative(repo, f)} has no built-in errors: ${JSON.stringify(e)}`);
   }
+  for (const call of ['sha256("abc")', 'hmac_sha256("key", "message")', 'password_hash("password", "salt")'])
+    ok(!firstError(`fn digest() = ${call}.`), `crypto builtin: ${call}`);
+  ok(!!firstError('fn digest() = sha256(1).'), "SHA-256 rejects a non-string");
+  for (const fields of [
+    'name: str from response[0]["name"]',
+    'items: list<(str, int)> from body(json).items[] (name, count)',
+    'values: list<int> from values[]',
+  ]) ok(!firstError(`to net fetch() get "https://example.test" reply json(${fields}).`), `JSON path: ${fields}`);
+  for (const fields of [
+    'item: str from items[]', 'items: list<int>',
+    'items: list<(str, int)> from items[] (name)',
+    'items: list<list<int>> from items[]',
+  ]) ok(!!firstError(`to net fetch() get "https://example.test" reply json(${fields}).`), `invalid JSON path/type: ${fields}`);
+  for (const body of ['body "{{file}}"', 'body blob file'])
+    ok(!firstError(`to net upload(file: str) post "https://example.test" ${body}.`), `request body: ${body}`);
+  for (const declaration of [
+    'to net upload(file: str) post "https://example.test" body "{{missing}}".',
+    'to net upload(file: str) get "https://example.test" body "{{file}}".',
+    'to net upload(file: int) post "https://example.test" body blob file.',
+    'to net upload(file: str) post "https://example.test" body blob missing.',
+    'to net upload(file: str) post "https://example.test" body "" body blob file.',
+  ]) ok(!!firstError(declaration), `invalid request body: ${declaration}`);
   features();
   namedColumns();
   blocks();

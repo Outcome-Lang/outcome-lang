@@ -31,3 +31,16 @@ scratch/
 .nia.cache
 .ol-cache/
 __pycache__/
+
+# Local worktrees, editor state, and generated artifacts
+.worktrees/
+.claude/
+.vscode/
+*.py[cod]
+node_modules/
+_build_*/
+*.olapp
+
+# Benchmark runs are regenerated; curated measurements are committed explicitly.
+bench/llm/runs/
+bench/llm/adhoc/

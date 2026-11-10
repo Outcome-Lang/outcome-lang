@@ -1,5 +1,5 @@
 (* ol gen wasm FILE [OUT.wasm], and OL_GEN_KIND=w in ol run
-   (research_notes/wasm_backend.md).
+   (docs/archive/research/wasm_backend.md).
 
    [build] writes the Wasm module of FILE's GIR tick: the proved generator's
    program at the server's fuel ([Oc_core.gen]), compiled by the extracted

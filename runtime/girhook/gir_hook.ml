@@ -95,7 +95,7 @@ let dump (p : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
   | Native_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> Obj.repr None)
   | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference ())
 
-(* OL_GEN_KIND=w: the Wasm backend (research_notes/wasm_backend.md). Its
+(* OL_GEN_KIND=w: the Wasm backend (docs/archive/research/wasm_backend.md). Its
    tick registers here as an [Exec] function (runtime/wasmrt/girwasm.ml);
    ol run then runs full ticks through it (Server.wasm_full,
    runtime/bin/genwasm.ml). *)

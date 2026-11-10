@@ -125,6 +125,9 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
   chars: { sig: "chars(s: str): list<str>", doc: "The characters (bytes) of a string, in order." },
   lower: { sig: "lower(s: str): str", doc: "ASCII lower-casing." },
   upper: { sig: "upper(s: str): str", doc: "ASCII upper-casing." },
+  sha256: { sig: "sha256(s: str): str", doc: "SHA-256 of the string's bytes, as 64 lower-case hexadecimal digits." },
+  hmac_sha256: { sig: "hmac_sha256(key: str, message: str): str", doc: "HMAC-SHA256 as lower-case hexadecimal digits." },
+  password_hash: { sig: "password_hash(password: str, salt: str): str", doc: "PBKDF2-HMAC-SHA256 with 210000 iterations and a 32-byte result, as lower-case hexadecimal digits." },
   slice: {
     sig: "slice(s: str, i: int, n: int): str",
     doc: "The bytes at positions `i` to `i + n - 1` that `s` has (positions from 0): out of range gives `\"\"`.",
@@ -172,9 +175,10 @@ export const AGGREGATES = ["count", "sum", "min", "max"];
 export const BUILTIN_NAMES = [
   "show", "escape", "len", "join", "text", "raw", "int", "some", "chars", "lower", "upper", "length",
   "starts_with", "collect", "enumerate", "slice", "slice_chars", "byte", "from_byte", "find", "split", "repeat", "rev",
+  "sha256", "hmac_sha256", "password_hash",
 ];
 
-/** The HTTP platform's relations, as a program declares them (LANGUAGE.md, The HTTP platform). */
+/** The HTTP platform's relations, as a program declares them (docs/language.md, The HTTP platform). */
 export const PLATFORM_DECLS: Record<string, string> = {
   request: "input  request(rid: int, method: str, path: str)",
   segment: "input  segment(rid: int, pos: int, seg: str)",
@@ -690,6 +694,8 @@ class Checker {
     switch (f) {
       case "show": arity(1); arg(0, TInt); return TStr;
       case "escape": arity(1); arg(0, TStr); return TStr;
+      case "sha256": arity(1); arg(0, TStr); return TStr;
+      case "hmac_sha256": case "password_hash": arity(2); arg(0, TStr); arg(1, TStr); return TStr;
       case "len": arity(1); arg(0, TStr); return TInt;
       case "join": {
         arity(1);
@@ -1586,6 +1592,23 @@ class Checker {
             this.fail(f.name.start, f.name, `a request's fields are int, str or bool; ${f.name.name} is a ${showTy(f.ty)}`);
         });
       }
+      this.attempt(() => {
+        if (!d.body) return;
+        if ("template" in d.body) {
+          for (const [, hole] of d.body.template.matchAll(/\{\{([^}]*)\}\}/g))
+            if (!d.fields.some((f) => f.name.name === hole))
+              this.fail(d.pos, d.name, `the body template of ${d.name.name} has {{${hole}}}, which is not one of its fields`);
+          if (["GET", "DELETE"].includes(d.method))
+            this.fail(d.pos, d.name, `${d.name.name} is a ${d.method} request, which has no body`);
+        } else {
+          const blob = d.body.blob;
+          const field = d.fields.find((f) => f.ty && f.name.name === blob.name);
+          if (!field)
+            this.fail(d.pos, blob, `the blob body of ${d.name.name} names ${blob.name}, which is not one of its fields`);
+          else if (field.ty!.t !== "str")
+            this.fail(d.pos, blob, `the blob body of ${d.name.name} is its field ${blob.name}, which is a ${showTy(field.ty!)}; a file id is a str`);
+        }
+      });
       const reply = d.reply;
       if (!reply) continue;
       const data = d.name.name + "_data";
@@ -1593,8 +1616,21 @@ class Checker {
         this.attempt(() => {
           if (f.name.name === "rid" || d.fields.some((g) => g.ty && g.name.name === f.name.name))
             this.fail(reply.pos, f.name, `the reply's field ${f.name.name} has the name of a column of ${data} (rid, or a request field)`);
-          if (f.ty.t !== "int" && f.ty.t !== "str" && f.ty.t !== "bool")
-            this.fail(reply.pos, f.name, `a reply's JSON fields are int, str or bool; ${f.name.name} is a ${showTy(f.ty)}`);
+          const scalar = (ty: Ty) => ["int", "str", "bool"].includes(ty.t);
+          const spine = (ty: Ty): Ty[] => ty.t === "pair" ? [ty.a, ...spine(ty.b)] : [ty];
+          if (scalar(f.ty)) {
+            if (f.parts !== undefined)
+              this.fail(reply.pos, f.name, `${f.name.name} is a ${showTy(f.ty)}, not a list: it is read at a path, not from an array ([])`);
+          } else if (f.ty.t === "list") {
+            if (f.parts === undefined)
+              this.fail(reply.pos, f.name, `${f.name.name} is a list: say which array it is read from, ${f.name.name}: ${showTy(f.ty)} from PATH[] (or PATH[] (key, key) for each element's parts)`);
+            const parts = spine(f.ty.elem);
+            if (!parts.every(scalar))
+              this.fail(reply.pos, f.name, `a list field's elements are int, str, bool or tuples of them; ${f.name.name} is a ${showTy(f.ty)}`);
+            if (parts.length !== f.parts)
+              this.fail(reply.pos, f.name, `${f.name.name}'s elements are ${showTy(f.ty.elem)}, ${parts.length} part${parts.length === 1 ? "" : "s"}, but ${f.parts} path${f.parts === 1 ? "" : "s"} into each element ${f.parts === 1 ? "is" : "are"} given`);
+          } else
+            this.fail(reply.pos, f.name, `a reply's JSON fields are int, str, bool or lists of them; ${f.name.name} is a ${showTy(f.ty)}`);
           if (reply.fields.slice(0, i).some((g) => g.name.name === f.name.name))
             this.fail(reply.pos, f.name, `the reply names ${f.name.name} twice`);
         });

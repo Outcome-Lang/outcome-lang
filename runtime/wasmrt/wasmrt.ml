@@ -1,5 +1,5 @@
 (* OCaml side of the wasmtime bindings (TRUSTED; see wasmrt.mli and
-   research_notes/wasm_backend.md, "Trusted surface"). The C stubs are in
+   docs/archive/research/wasm_backend.md, "Trusted surface"). The C stubs are in
    wasmrt_stubs.c; this file adds only the on-disk cache of compiled
    modules and keeps each function beside its instance. *)
 

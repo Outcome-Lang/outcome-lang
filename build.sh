@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Rocq development inside the official rocq/rocq-prover Docker image.
+# Builds the Rocq development inside the configured toolchain image.
 set -euo pipefail
 cd "$(dirname "$0")"
 host_dir="$(pwd -W 2>/dev/null || pwd)"

@@ -144,7 +144,7 @@ Definition gst_tabs (c : gst) (g : gcodec) (own : bool) : option ctabs :=
   end.
 
 (** Each table tagged as its slot's carried table ([GirFrame.tagged]). The
-    printed code's tables are the same either way (research_notes/codegen.md:
+    printed code's tables are the same either way (docs/archive/research/codegen.md:
     [GA] and [GRef] tables are both the slot's vector); extraction keeps
     printed tables as they are. *)
 Definition retag_ref (t : ctabs) : ctabs :=

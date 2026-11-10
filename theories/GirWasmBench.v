@@ -709,7 +709,7 @@ Definition append_fn (ps : list rpiece) (ats : list gty) : option func :=
        [get d; IGlobalSet 0; get base; get d; get base; sub32], c)))
   else None.
 
-(** ** String primitives the corpus needs (research_notes/wasm_backend.md,
+(** ** String primitives the corpus needs (docs/archive/research/wasm_backend.md,
     "Corpus"); UNPROVED like everything here, checked only by
     [OL_GEN=check] agreement. Strings are (ptr, len); a result may point
     into an argument's bytes (strings are never written in place). A

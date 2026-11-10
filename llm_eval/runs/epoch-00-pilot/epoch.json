@@ -1,1 +1,0 @@
-{"n": 0, "label": "pilot: one bookmarks run before the harness was finalized (harness v0: no list_files tool, old hidden test script)", "commit": "d28b0ce", "dirty": false, "harness": 0, "models": ["qwen/qwen3.8-27b"], "tasks": ["bookmarks"], "trials": 1, "max_turns": 40}

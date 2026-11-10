@@ -579,7 +579,7 @@ class Parser {
   }
 
   /**
-   * A declaration, or a block's declarations (research_notes/blocks.md): on A { rules } and
+   * A declaration, or a block's declarations (docs/archive/research/blocks.md): on A { rules } and
    * otherwise { rules } are their rules with A (or unrouted(rid)) first in each body, a route
    * block is the route and its rules reading the route's view, and R(cols) { outcomes } is R's
    * declaration and the outcomes its lines stand for.
@@ -1385,9 +1385,10 @@ class Parser {
       else if (this.isIdent("secret")) { this.advance(); this.ident(); }
       else this.fail(`expected a string or secret NAME but found ${showToken(t)}`);
     };
-    let meth = false;
+    let meth: string | undefined;
     let when = false;
-    let reply: { fields: { name: Name; ty: Ty }[]; pos: number } | undefined;
+    let body: { template: string } | { blob: Name } | undefined;
+    let reply: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number } | undefined;
     for (;;) {
       const t = this.peek();
       const t2 = this.peek2();
@@ -1398,10 +1399,43 @@ class Parser {
         this.advance();
         this.advance();
         this.expectSym("(");
+        // Paths follow the runtime parser: keys, indices and embedded JSON.
+        const jsonPath = (): void => {
+          const first = this.peek();
+          if (first.kind !== "ident" && first.kind !== "string")
+            this.fail(`expected a path into the reply's body (key.key[0]...) but found ${showToken(first)}`);
+          this.advance();
+          for (;;) {
+            if (this.peek().kind === "field") this.advance();
+            else if (this.isSym(".") && this.peek2().kind === "ident") { this.advance(); this.advance(); }
+            else if (this.isSym("[") && ["int", "string"].includes(this.peek2().kind)) {
+              this.advance();
+              const index = this.advance();
+              this.expectSym("]");
+              if (index.kind === "int" && BigInt(index.text) < 0n)
+                this.fail("an index into a reply's array is 0 or more", index);
+            } else if (this.isSym("(") && this.isIdent("json", this.peek2())) {
+              this.advance(); this.advance(); this.expectSym(")");
+            } else break;
+          }
+        };
         const fields = this.listUntil(() => {
           const f = this.ident();
           this.expectSym(":");
-          return { name: f, ty: this.parseType() };
+          const ty = this.parseType();
+          if (this.isKw("from")) { this.advance(); jsonPath(); }
+          let parts: number | undefined;
+          if (this.isSym("[") && this.isSym("]", this.peek2())) {
+            this.advance(); this.advance();
+            parts = 1;
+            if (this.isSym("(")) {
+              this.advance();
+              parts = this.listUntil(jsonPath, ")").length;
+              this.expectSym(")");
+              if (!parts) this.fail("a list field's element paths: (key, key.key, ...)");
+            }
+          }
+          return { name: f, ty, parts };
         }, ")");
         this.expectSym(")");
         reply = { fields, pos: t.start };
@@ -1409,7 +1443,7 @@ class Parser {
       }
       if (t.kind === "ident" && ["get", "post", "put", "patch", "delete"].includes(t.text) && t2.kind === "string") {
         if (meth) this.fail(`${name.name} has one method and URL`);
-        meth = true;
+        meth = t.text.toUpperCase();
         this.advance();
         this.advance();
       } else if (this.isIdent("header") && t2.kind === "string") {
@@ -1417,6 +1451,11 @@ class Parser {
         this.advance();
         this.expectSym("=");
         this.sepBy(part, "++");
+      } else if (this.isIdent("body") && (t2.kind === "string" || this.isIdent("blob", t2))) {
+        if (body) this.fail(`${name.name} has one body clause`);
+        this.advance();
+        this.advance();
+        body = t2.kind === "string" ? { template: t2.text } : { blob: this.ident() };
       } else if (this.isIdent("when")) {
         if (when) this.fail(`${name.name} has one when clause`);
         when = true;
@@ -1427,11 +1466,11 @@ class Parser {
         this.advance();
         this.sepBy(source, ",");
       } else
-        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., FIELD from ..., when ..., reply json(...), or the end (.) but found ${showToken(t)}`);
+        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., body "..." or body blob FIELD, FIELD from ..., when ..., reply json(...), or the end (.) but found ${showToken(t)}`);
     }
     this.endDecl(p);
     if (!meth) throw new ParseError(p, name.end, `${name.name} needs a method and URL, like post "https://..."`);
-    return done({ d: "net", name, fields, sources, reply });
+    return done({ d: "net", name, fields, sources, method: meth, body, reply });
   }
 
   atLineStart(t: Token): boolean {

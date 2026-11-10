@@ -2,7 +2,7 @@
 # bench/corpus/one.sh NAME APP.ol DRIVER OUT: one corpus program, inside the
 # ol-dev:wasmrt image, from the repo root (bench/corpus.sh runs it).
 #  1. record: `ol run APP --dev --record OUT/NAME.rec` driven by DRIVER
-#     (crawl: bench/corpus/crawl.py; a path to an llm_eval test.py: that
+#     (crawl: bench/corpus/crawl.py; a path to a bench/llm task test.py: that
 #     hidden test's request sequence, through bench/corpus/testlib.py);
 #  2. agreement: the recording replayed (runtime/bench/corpus.exe) in the
 #     default kind, through the printed OCaml in-place code (h), and through

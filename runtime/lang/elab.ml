@@ -963,7 +963,7 @@ let surf_fuel = if Sys.int_size > 31 then 1 lsl 30 else max_int
 
 (* ---------- rule bodies ---------- *)
 
-(* the HTTP platform's relations, as a program declares them (LANGUAGE.md, The HTTP platform) *)
+(* the HTTP platform's relations, as a program declares them (docs/language.md, The HTTP platform) *)
 let platform_decls =
   [ ("request", "input  request(rid: int, method: str, path: str)");
     ("segment", "input  segment(rid: int, pos: int, seg: str)");

@@ -2,6 +2,7 @@
 """Check every OL example without starting hosts or contacting external services."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -13,44 +14,13 @@ EXAMPLES = ROOT / "examples"
 
 # Clients need their server's shared-state properties and protocol. Modules
 # need their caller. List them explicitly so new sources cannot evade checking.
-ENTRIES = {
-    "arena/arena.ol": (),
-    "casefile/casefile.ol": (),
-    "codestyles/main.ol": ("codestyles/copy/en/settings.ol",),
-    "delegation/client_a.ol": (),
-    "delegation/client_b.ol": (),
-    "egress/ask.ol": (),
-    "epochs/epochs.ol": (),
-    "grid/board.ol": (),
-    "guestbook/guestbook.ol": (),
-    "headless/echo.ol": (),
-    "headless/json.ol": (),
-    "notes/notes.ol": (),
-    "notes/server.ol": (),
-    "pad/pad.ol": ("pad/pad_client.ol",),
-    "ports/words.ol": (),
-    "range/nearby.ol": (),
-    "shop/shop.ol": (),
-    "spotify/spoltify.ol": ("spotify/protocol.ol",),
-    "spotify/renderer-benchmark/wasm/control.ol": (),
-    "textproc/csi.ol": (),
-    "todo/todo.ol": (),
-    "todo_live/todo_live.ol": ("todo_live/todo_live_client.ol",),
-    "voxel/voxel.ol": ("voxel/voxel_client.ol",),
-}
-SANDBOX = ("egress/ask.ol", "delegation/client_a.ol", "delegation/client_b.ol")
+CATALOG = json.loads((EXAMPLES / "catalog.json").read_text(encoding="utf-8"))
+ENTRIES = {entry["path"]: entry.get("companions", []) for entry in CATALOG}
+SANDBOX = tuple(entry["path"] for entry in CATALOG if entry.get("sandbox"))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ol", type=Path, default=ROOT / "runtime/_build/default/bin/ol.exe")
-    parser.add_argument("--fresh", action="store_true", help="reprove without cached proofs")
-    parser.add_argument("--timeout", type=int, default=180, help="seconds per compiler invocation")
-    args = parser.parse_args()
-    compiler = args.ol.resolve()
-    if not compiler.is_file():
-        parser.error(f"compiler not found: {compiler}; build with bash ol.sh check examples/todo/todo.ol first")
-
+def inventory():
+    """Check the catalog even on machines without the compiler toolchain."""
     covered = set(ENTRIES) | {path for companions in ENTRIES.values() for path in companions}
     ignored_dirs = {"dist", "preview", ".ol-cache", "__pycache__"}
     sources = {
@@ -59,8 +29,35 @@ def main():
         if path.name != "runtime_config.ol"
         and not ignored_dirs.intersection(path.relative_to(EXAMPLES).parts)
     }
+    if len(ENTRIES) != len(CATALOG):
+        raise ValueError("duplicate entry points in catalog.json")
     if sources != covered:
-        parser.error(f"update ENTRIES: uncovered={sorted(sources - covered)}, missing={sorted(covered - sources)}")
+        raise ValueError(f"update catalog.json: uncovered={sorted(sources - covered)}, missing={sorted(covered - sources)}")
+    for entry in CATALOG:
+        if not entry.get("features") or not entry.get("host"):
+            raise ValueError(f"catalog entry needs features and host: {entry['path']}")
+    return covered
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ol", type=Path, default=ROOT / "runtime/_build/default/bin/ol.exe")
+    parser.add_argument("--fresh", action="store_true", help="reprove without cached proofs")
+    parser.add_argument("--list", action="store_true", help="validate and print the catalog without compiling")
+    parser.add_argument("--timeout", type=int, default=180, help="seconds per compiler invocation")
+    args = parser.parse_args()
+    try:
+        covered = inventory()
+    except ValueError as error:
+        parser.error(str(error))
+    if args.list:
+        for entry in CATALOG:
+            print(f"{entry['path']} [{entry['host']}]: {', '.join(entry['features'])}")
+        print(f"{len(covered)} OL sources; {len(ENTRIES)} entry points.")
+        return 0
+    compiler = args.ol.resolve()
+    if not compiler.is_file():
+        parser.error(f"compiler not found: {compiler}; build with bash ol.sh check examples/todo/todo.ol first")
 
     failures = []
     env = dict(os.environ, OL_STD=str(ROOT / "std"))
@@ -81,7 +78,7 @@ def main():
             failures.append(label)
             print(f"FAIL {label}\n{log}", flush=True)
         else:
-            warnings = [line.strip() for line in log.splitlines() if line.lstrip().lower().startswith("warning:")]
+            warnings = [line.strip() for line in log.splitlines() if "warning:" in line.lower()]
             noun = "warning" if len(warnings) == 1 else "warnings"
             suffix = f" ({len(warnings)} compiler {noun})" if warnings else ""
             print(f"PASS {label}{suffix}", flush=True)

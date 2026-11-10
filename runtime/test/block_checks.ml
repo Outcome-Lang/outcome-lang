@@ -1,4 +1,4 @@
-(* Blocks (research_notes/blocks.md): a program written with route, on and
+(* Blocks (docs/archive/research/blocks.md): a program written with route, on and
    relation blocks means what its flat form means, request for request; the
    outcomes stay proved; and the mistakes blocks are meant to catch are
    compile errors. *)

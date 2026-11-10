@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# tbench_run.sh NAME REPS [ENV=VAL...] -- [PHASES]
-. /c/Users/dagga/AppData/Local/Temp/claude/C--Users-dagga-Documents-code-messin-outcome-lang/e487e215-5c78-4cab-af16-d802e0fb43f6/scratchpad/tbench_env.sh
-name=$1; reps=$2; shift 2
+# NAME REPS [ENV=VALUE...] -- [PHASES]; see docs/benchmarks.md.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+: "${TB_APP:?Set TB_APP to the compiled Terminol .olapp}"
+work=${TB_WORK:-"$repo/scratch/terminol"}
+build=${TB_BUILD:-"$repo/runtime/_build/default"}
+name=${1:?expected NAME}; reps=${2:?expected REPS}; shift 2
+[[ $name =~ ^[a-zA-Z0-9_-]+$ && $reps =~ ^[1-9][0-9]*$ ]] || { echo 'invalid NAME or REPS' >&2; exit 2; }
 envs=()
-while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
-[ "${1:-}" = "--" ] && shift
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+if [ "${1:-}" = -- ]; then shift; fi
 phases=${1:-startup,idle,switch,rerender,typing,burst,diff,rerender_diff,files,idle2}
-mkdir -p $S/tbench_out
-for r in $(seq 1 $reps); do
-  env TB_DIFF=$S/tbench_diff_mid.txt TB_FILES=$S/tbench_files.txt TB_LOG=$S/tbench_log.txt "${envs[@]}" \
-    benchq -Kind headless -Cores 2 -Name tbench_$name -- $OLB/bench/tbench.exe $TERM_WT/.ol-cache/tb/terminol.olapp $phases > $S/tbench_out/$name.$r.txt 2>&1
-  echo "$name run $r exit $?"
+for file in "$TB_APP" "$build/bench/tbench.exe" "$work/tbench_diff_mid.txt" "$work/tbench_files.txt" "$work/tbench_log.txt"; do
+  [ -f "$file" ] || { echo "missing input: $file" >&2; exit 1; }
+done
+mkdir -p "$work/tbench_out"
+for ((r=1; r<=reps; r++)); do
+  log="$work/tbench_out/$name.$r.txt"
+  [ ! -e "$log" ] || { echo "choose a new NAME; result exists: $log" >&2; exit 1; }
+  env TB_DIFF="$work/tbench_diff_mid.txt" TB_FILES="$work/tbench_files.txt" TB_LOG="$work/tbench_log.txt" "${envs[@]}" \
+    "$build/bench/tbench.exe" "$TB_APP" "$phases" > "$log" 2>&1
+  echo "$name run $r completed"
 done
