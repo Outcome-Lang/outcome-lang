@@ -53,6 +53,20 @@ the per-piece status sections hold the details.
   test, digits, escape), i.e. the compiler perf queue, item 4 below.
   report-300x1500 135.3 us (unfused 207; ceiling 7.4): the pairs list is
   still built; the design's full rewrite 7 scans the order table directly.
+  Fourth holder (merged at f893af3): full rewrite 7 reads the order table
+  (`Gir.PGroupFoldT`, pass `GirFuseTab.fuse_tab` = `OL_WASM_FUSE=1`, `=gf`
+  the previous one; GIR side proved; Wasm instance `WasmTabFold.f_tabfold`
+  NOT proved, routed to `wasm-gproof`): report-300x1500 ~92 us. FINDING:
+  ~43 of those us are the step deleting report's whole state each tick
+  (the suite's report.ol has no `next` rules, so 1800 deletions cross the
+  boundary every step); with the state kept (`bench/fusionvar/rk`) the
+  step is 49.5 us, which is the number comparable to the handwritten 7.4
+  (the handwritten module keeps its tables). Report's own 49.5 by parts:
+  `PGroupFoldT` + copy 13-17, per-customer line 19-24 (two binary searches
+  8-10), collect + response 15-18; each line materialised three times.
+  Fifth holder (live): one loop writing the lines straight into the body,
+  the customer lookup as a merge join under a run-time sortedness check.
+  The deletion cost is the boundary proposals P1-P3 (lazy delta), item 7.
 - Pieces live on 2026-11-09 evening: `wasm-cstep` (close `step_suffix_save`,
   closed `step_gst_sound_proved_library`, then `proved_lib_ins` statement);
   `wasm-plib` (proved `PToList`/`PArr [YL YBot]`/merge-at-nil instances,
@@ -73,8 +87,9 @@ the per-piece status sections hold the details.
 - Numbers (module-only step, carried kind, benchq headless 2 cores,
   interleaved medians, other agents' builds running): todo-get-1000 unfused
   190.6, fused 42.3, `fd` 41.5-43.1, handwritten 16.7; report-300x1500
-  unfused 207.3, `rs` 194.7, `=1` 135.3, handwritten 7.4; reach-200
-  unchanged (~50, handwritten 0.65; needs the visited-set strategy, item 7).
+  unfused 207-234, `rs` 194-218, `gf` 135-146, `=1` (`fuse_tab`) ~92,
+  state kept (`rk`) 49.5, handwritten 7.4; reach-200 unchanged (~50,
+  handwritten 0.65; the `wasm-reach` piece).
 - Still true: everything opt-in (`OL_GEN_KIND=w`, `OL_WASM_FUSE=1`),
   LANGUAGE.md says "unproved until further notice", nothing pushed since
   origin/main 9f4dbd4 (2026-11-08); the default-on review (item 6) waits
