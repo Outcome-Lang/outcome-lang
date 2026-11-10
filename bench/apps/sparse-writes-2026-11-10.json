@@ -1,0 +1,1857 @@
+{
+  "baseline_commit": "3e3b5d1413878ded1e58ac6803caa6804a53e7e5",
+  "implementation_commit": "9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b",
+  "summary_n1000": [
+    {
+      "profile": "inbox-read",
+      "before_runs_us": [
+        390.299,
+        400.953
+      ],
+      "before_us": 395.626,
+      "after_runs_us": [
+        313.438,
+        368.815
+      ],
+      "after_us": 341.12649999999996,
+      "speedup": 1.1597633136094676
+    },
+    {
+      "profile": "inbox-change",
+      "before_runs_us": [
+        2206.397,
+        2032.447
+      ],
+      "before_us": 2119.422,
+      "after_runs_us": [
+        743.049,
+        747.246
+      ],
+      "after_us": 745.1475,
+      "speedup": 2.844298612019768
+    },
+    {
+      "profile": "sales-read",
+      "before_runs_us": [
+        502.735,
+        535.857
+      ],
+      "before_us": 519.296,
+      "after_runs_us": [
+        431.404,
+        424.609
+      ],
+      "after_us": 428.00649999999996,
+      "speedup": 1.2132899850820025
+    },
+    {
+      "profile": "sales-change",
+      "before_runs_us": [
+        3627.499,
+        3739.675
+      ],
+      "before_us": 3683.587,
+      "after_runs_us": [
+        579.397,
+        928.124
+      ],
+      "after_us": 753.7605000000001,
+      "speedup": 4.8869461851609355
+    },
+    {
+      "profile": "stock-change",
+      "before_runs_us": [
+        5490.615,
+        5860.769
+      ],
+      "before_us": 5675.692,
+      "after_runs_us": [
+        1659.613,
+        1475.774
+      ],
+      "after_us": 1567.6934999999999,
+      "speedup": 3.620409219021448
+    },
+    {
+      "profile": "jobs-idle",
+      "before_runs_us": [
+        576.222,
+        716.597
+      ],
+      "before_us": 646.4095,
+      "after_runs_us": [
+        531.578,
+        532.651
+      ],
+      "after_us": 532.1144999999999,
+      "speedup": 1.2147939964049093
+    },
+    {
+      "profile": "jobs-ready",
+      "before_runs_us": [
+        553.596,
+        596.148
+      ],
+      "before_us": 574.8720000000001,
+      "after_runs_us": [
+        536.871,
+        515.175
+      ],
+      "after_us": 526.0229999999999,
+      "speedup": 1.092864760666359
+    },
+    {
+      "profile": "jobs-claim",
+      "before_runs_us": [
+        1251.292,
+        1543.856
+      ],
+      "before_us": 1397.574,
+      "after_runs_us": [
+        980.902,
+        1129.305
+      ],
+      "after_us": 1055.1035000000002,
+      "speedup": 1.324584744529802
+    },
+    {
+      "profile": "acl-read",
+      "before_runs_us": [
+        1002.918,
+        1197.875
+      ],
+      "before_us": 1100.3965,
+      "after_runs_us": [
+        1097.878,
+        1096.835
+      ],
+      "after_us": 1097.3564999999999,
+      "speedup": 1.0027702938835286
+    },
+    {
+      "profile": "acl-revoke",
+      "before_runs_us": [
+        1197.648,
+        1744.246
+      ],
+      "before_us": 1470.9470000000001,
+      "after_runs_us": [
+        1115.203,
+        1224.303
+      ],
+      "after_us": 1169.7530000000002,
+      "speedup": 1.2574851272020673
+    }
+  ],
+  "binary_sha256": {
+    "before": "7b852e06f1c111c760dd1b39511cde267f4be4ee5290cdf8931cc088a49ba9ec",
+    "after": "2e3950db1897eb2171e50dba79642fc009cc8b93368721cf286eff8a1b691ccd"
+  },
+  "source_sha256": {
+    "theories/SparseIndex.v": "00effc198cc77aa1ec7385cfa74d0e1ac5ea4f4002d99771d74e5c8f7ec422fc",
+    "theories/IncrState.v": "c0be8360a689b8152e74535b5eba473b6985cebda53a633d3b122feec1ca0e5f",
+    "runtime/core/oc_core.ml": "f3459c99ae644609e725982369fec30dee74c4ad9a666db3ee2ad0182b949c0e",
+    "runtime/core/oc_core.mli": "8c6b0b8f78251b79c240e413a90e059dd73a924a4825af3983bce9045b0a9b60",
+    "runtime/test/sparse_index.ml": "ce7ad7780d574f1d0901e09e0b1eccec9b433018d4d53ae32bb3b0fd69cf1616",
+    "runtime/bench/appbench.ml": "a1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8",
+    "runtime/bench/appincrprof.ml": "4501a2042104669f85e23308ff102ae0eca83c3ae291af1f632f885b61c657fc",
+    "bench/apps/run.sh": "8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d",
+    "bench/apps/docker.sh": "fce1bbe4f6addcae5494b8c609744e3f2960fcae06c975c43588156e1c947f3a"
+  },
+  "methodology": {
+    "metric": "median of two independently launched run medians; each run has 11 full-trace-average samples, not p95",
+    "run_order": [
+      "before-1-1000",
+      "after-1-1000",
+      "after-2-1000",
+      "before-2-1000",
+      "after-scaling-10",
+      "after-scaling-100"
+    ],
+    "toolchain": "OCaml 5.3.0+flambda, ol-dev:wasmrt",
+    "queue": "benchq headless, 2 Windows cores; Docker Linux CPU 3, 6 GiB memory limit",
+    "load": "No concurrent builds or tests from this task during timing. Shared workstation; Windows and Docker CPU numbering differ, so no exclusive physical-core isolation claim.",
+    "commands": [
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh before-1 1000",
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh after-1 1000",
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh after-2 1000",
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh before-2 1000",
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh after-scaling 10",
+      "benchq -Kind headless -Cores 2 -- bash scratch/sparse-writes/measure-host.sh after-scaling 100"
+    ]
+  },
+  "runs": {
+    "before-1-1000": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-read-1000.log",
+          "status": "ok",
+          "median_us": 390.299,
+          "min_us": 386.894,
+          "facts": 48000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-change-1000.log",
+          "status": "ok",
+          "median_us": 2206.397,
+          "min_us": 2001.405,
+          "facts": 48000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-read-1000.log",
+          "status": "ok",
+          "median_us": 502.735,
+          "min_us": 487.562,
+          "facts": 40000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-change-1000.log",
+          "status": "ok",
+          "median_us": 3627.499,
+          "min_us": 3328.164,
+          "facts": 40000,
+          "ticks": 6,
+          "reps": 2,
+          "samples": 11,
+          "checked_ticks": 168
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-stock-change-1000.log",
+          "status": "ok",
+          "median_us": 5490.615,
+          "min_us": 4934.219,
+          "facts": 40000,
+          "ticks": 13,
+          "reps": 1,
+          "samples": 11,
+          "checked_ticks": 195
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-1000.log",
+          "status": "ok",
+          "median_us": 576.222,
+          "min_us": 538.826,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-1000.log",
+          "status": "ok",
+          "median_us": 553.596,
+          "min_us": 541.824,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-1000.log",
+          "status": "ok",
+          "median_us": 1251.292,
+          "min_us": 1060.891,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-read-1000.log",
+          "status": "ok",
+          "median_us": 1002.918,
+          "min_us": 928.084,
+          "facts": 14000,
+          "ticks": 6,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 324
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-1000.log",
+          "status": "ok",
+          "median_us": 1197.648,
+          "min_us": 1031.005,
+          "facts": 14000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        }
+      ],
+      "environment": "2026-11-10T20:42:25Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux 5f94e4e6be18 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=1000 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n7b852e06f1c111c760dd1b39511cde267f4be4ee5290cdf8931cc088a49ba9ec  scratch/sparse-writes/appbench-before.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t1000\t0\tincr-inbox-read-1000.log\nincr\tinbox-change\t1000\t0\tincr-inbox-change-1000.log\nincr\tsales-read\t1000\t0\tincr-sales-read-1000.log\nincr\tsales-change\t1000\t0\tincr-sales-change-1000.log\nincr\tstock-change\t1000\t0\tincr-stock-change-1000.log\nincr\tjobs-idle\t1000\t0\tincr-jobs-idle-1000.log\nincr\tjobs-ready\t1000\t0\tincr-jobs-ready-1000.log\nincr\tjobs-claim\t1000\t0\tincr-jobs-claim-1000.log\nincr\tacl-read\t1000\t0\tincr-acl-read-1000.log\nincr\tacl-revoke\t1000\t0\tincr-acl-revoke-1000.log\n",
+      "logs": {
+        "incr-inbox-read-1000.log": "APPBENCH backend=incr profile=inbox-read scale=1000 facts=48000 ticks=4 status=ok median_us=390.299 min_us=386.894 reps=16 samples=11 checked_ticks=840\n",
+        "incr-inbox-change-1000.log": "APPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=2206.397 min_us=2001.405 reps=4 samples=11 checked_ticks=270\n",
+        "incr-sales-read-1000.log": "APPBENCH backend=incr profile=sales-read scale=1000 facts=40000 ticks=4 status=ok median_us=502.735 min_us=487.562 reps=16 samples=11 checked_ticks=840\n",
+        "incr-sales-change-1000.log": "APPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=3627.499 min_us=3328.164 reps=2 samples=11 checked_ticks=168\n",
+        "incr-stock-change-1000.log": "APPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=5490.615 min_us=4934.219 reps=1 samples=11 checked_ticks=195\n",
+        "incr-jobs-idle-1000.log": "APPBENCH backend=incr profile=jobs-idle scale=1000 facts=40008 ticks=5 status=ok median_us=576.222 min_us=538.826 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-ready-1000.log": "APPBENCH backend=incr profile=jobs-ready scale=1000 facts=40008 ticks=5 status=ok median_us=553.596 min_us=541.824 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-claim-1000.log": "APPBENCH backend=incr profile=jobs-claim scale=1000 facts=40008 ticks=5 status=ok median_us=1251.292 min_us=1060.891 reps=4 samples=11 checked_ticks=270\n",
+        "incr-acl-read-1000.log": "APPBENCH backend=incr profile=acl-read scale=1000 facts=14000 ticks=6 status=ok median_us=1002.918 min_us=928.084 reps=4 samples=11 checked_ticks=324\n",
+        "incr-acl-revoke-1000.log": "APPBENCH backend=incr profile=acl-revoke scale=1000 facts=14000 ticks=5 status=ok median_us=1197.648 min_us=1031.005 reps=4 samples=11 checked_ticks=270\n"
+      }
+    },
+    "after-1-1000": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-read-1000.log",
+          "status": "ok",
+          "median_us": 313.438,
+          "min_us": 303.607,
+          "facts": 48000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-change-1000.log",
+          "status": "ok",
+          "median_us": 743.049,
+          "min_us": 681.627,
+          "facts": 48000,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-read-1000.log",
+          "status": "ok",
+          "median_us": 431.404,
+          "min_us": 400.532,
+          "facts": 40000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-change-1000.log",
+          "status": "ok",
+          "median_us": 579.397,
+          "min_us": 561.376,
+          "facts": 40000,
+          "ticks": 6,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 636
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-stock-change-1000.log",
+          "status": "ok",
+          "median_us": 1659.613,
+          "min_us": 1307.543,
+          "facts": 40000,
+          "ticks": 13,
+          "reps": 1,
+          "samples": 11,
+          "checked_ticks": 195
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-1000.log",
+          "status": "ok",
+          "median_us": 531.578,
+          "min_us": 504.398,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-1000.log",
+          "status": "ok",
+          "median_us": 536.871,
+          "min_us": 516.576,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-1000.log",
+          "status": "ok",
+          "median_us": 980.902,
+          "min_us": 835.848,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-read-1000.log",
+          "status": "ok",
+          "median_us": 1097.878,
+          "min_us": 1004.954,
+          "facts": 14000,
+          "ticks": 6,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 324
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-1000.log",
+          "status": "ok",
+          "median_us": 1115.203,
+          "min_us": 966.692,
+          "facts": 14000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        }
+      ],
+      "environment": "2026-11-10T20:42:42Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux 6a1f811f1ee5 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=1000 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n2e3950db1897eb2171e50dba79642fc009cc8b93368721cf286eff8a1b691ccd  scratch/sparse-writes/appbench-after.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t1000\t0\tincr-inbox-read-1000.log\nincr\tinbox-change\t1000\t0\tincr-inbox-change-1000.log\nincr\tsales-read\t1000\t0\tincr-sales-read-1000.log\nincr\tsales-change\t1000\t0\tincr-sales-change-1000.log\nincr\tstock-change\t1000\t0\tincr-stock-change-1000.log\nincr\tjobs-idle\t1000\t0\tincr-jobs-idle-1000.log\nincr\tjobs-ready\t1000\t0\tincr-jobs-ready-1000.log\nincr\tjobs-claim\t1000\t0\tincr-jobs-claim-1000.log\nincr\tacl-read\t1000\t0\tincr-acl-read-1000.log\nincr\tacl-revoke\t1000\t0\tincr-acl-revoke-1000.log\n",
+      "logs": {
+        "incr-inbox-read-1000.log": "APPBENCH backend=incr profile=inbox-read scale=1000 facts=48000 ticks=4 status=ok median_us=313.438 min_us=303.607 reps=16 samples=11 checked_ticks=840\n",
+        "incr-inbox-change-1000.log": "APPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=743.049 min_us=681.627 reps=8 samples=11 checked_ticks=530\n",
+        "incr-sales-read-1000.log": "APPBENCH backend=incr profile=sales-read scale=1000 facts=40000 ticks=4 status=ok median_us=431.404 min_us=400.532 reps=16 samples=11 checked_ticks=840\n",
+        "incr-sales-change-1000.log": "APPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=579.397 min_us=561.376 reps=8 samples=11 checked_ticks=636\n",
+        "incr-stock-change-1000.log": "APPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=1659.613 min_us=1307.543 reps=1 samples=11 checked_ticks=195\n",
+        "incr-jobs-idle-1000.log": "APPBENCH backend=incr profile=jobs-idle scale=1000 facts=40008 ticks=5 status=ok median_us=531.578 min_us=504.398 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-ready-1000.log": "APPBENCH backend=incr profile=jobs-ready scale=1000 facts=40008 ticks=5 status=ok median_us=536.871 min_us=516.576 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-claim-1000.log": "APPBENCH backend=incr profile=jobs-claim scale=1000 facts=40008 ticks=5 status=ok median_us=980.902 min_us=835.848 reps=4 samples=11 checked_ticks=270\n",
+        "incr-acl-read-1000.log": "APPBENCH backend=incr profile=acl-read scale=1000 facts=14000 ticks=6 status=ok median_us=1097.878 min_us=1004.954 reps=4 samples=11 checked_ticks=324\n",
+        "incr-acl-revoke-1000.log": "APPBENCH backend=incr profile=acl-revoke scale=1000 facts=14000 ticks=5 status=ok median_us=1115.203 min_us=966.692 reps=4 samples=11 checked_ticks=270\n"
+      }
+    },
+    "after-2-1000": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-read-1000.log",
+          "status": "ok",
+          "median_us": 368.815,
+          "min_us": 307.441,
+          "facts": 48000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-change-1000.log",
+          "status": "ok",
+          "median_us": 747.246,
+          "min_us": 668.478,
+          "facts": 48000,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-read-1000.log",
+          "status": "ok",
+          "median_us": 424.609,
+          "min_us": 388.421,
+          "facts": 40000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-change-1000.log",
+          "status": "ok",
+          "median_us": 928.124,
+          "min_us": 583.291,
+          "facts": 40000,
+          "ticks": 6,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 324
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-stock-change-1000.log",
+          "status": "ok",
+          "median_us": 1475.774,
+          "min_us": 1374.758,
+          "facts": 40000,
+          "ticks": 13,
+          "reps": 1,
+          "samples": 11,
+          "checked_ticks": 195
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-1000.log",
+          "status": "ok",
+          "median_us": 532.651,
+          "min_us": 509.596,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-1000.log",
+          "status": "ok",
+          "median_us": 515.175,
+          "min_us": 505.996,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-1000.log",
+          "status": "ok",
+          "median_us": 1129.305,
+          "min_us": 876.498,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-read-1000.log",
+          "status": "ok",
+          "median_us": 1096.835,
+          "min_us": 996.878,
+          "facts": 14000,
+          "ticks": 6,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 324
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-1000.log",
+          "status": "ok",
+          "median_us": 1224.303,
+          "min_us": 1055.849,
+          "facts": 14000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        }
+      ],
+      "environment": "2026-11-10T20:42:54Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux d4de8ce4aada 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=1000 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n2e3950db1897eb2171e50dba79642fc009cc8b93368721cf286eff8a1b691ccd  scratch/sparse-writes/appbench-after.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t1000\t0\tincr-inbox-read-1000.log\nincr\tinbox-change\t1000\t0\tincr-inbox-change-1000.log\nincr\tsales-read\t1000\t0\tincr-sales-read-1000.log\nincr\tsales-change\t1000\t0\tincr-sales-change-1000.log\nincr\tstock-change\t1000\t0\tincr-stock-change-1000.log\nincr\tjobs-idle\t1000\t0\tincr-jobs-idle-1000.log\nincr\tjobs-ready\t1000\t0\tincr-jobs-ready-1000.log\nincr\tjobs-claim\t1000\t0\tincr-jobs-claim-1000.log\nincr\tacl-read\t1000\t0\tincr-acl-read-1000.log\nincr\tacl-revoke\t1000\t0\tincr-acl-revoke-1000.log\n",
+      "logs": {
+        "incr-inbox-read-1000.log": "APPBENCH backend=incr profile=inbox-read scale=1000 facts=48000 ticks=4 status=ok median_us=368.815 min_us=307.441 reps=16 samples=11 checked_ticks=840\n",
+        "incr-inbox-change-1000.log": "APPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=747.246 min_us=668.478 reps=8 samples=11 checked_ticks=530\n",
+        "incr-sales-read-1000.log": "APPBENCH backend=incr profile=sales-read scale=1000 facts=40000 ticks=4 status=ok median_us=424.609 min_us=388.421 reps=16 samples=11 checked_ticks=840\n",
+        "incr-sales-change-1000.log": "APPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=928.124 min_us=583.291 reps=4 samples=11 checked_ticks=324\n",
+        "incr-stock-change-1000.log": "APPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=1475.774 min_us=1374.758 reps=1 samples=11 checked_ticks=195\n",
+        "incr-jobs-idle-1000.log": "APPBENCH backend=incr profile=jobs-idle scale=1000 facts=40008 ticks=5 status=ok median_us=532.651 min_us=509.596 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-ready-1000.log": "APPBENCH backend=incr profile=jobs-ready scale=1000 facts=40008 ticks=5 status=ok median_us=515.175 min_us=505.996 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-claim-1000.log": "APPBENCH backend=incr profile=jobs-claim scale=1000 facts=40008 ticks=5 status=ok median_us=1129.305 min_us=876.498 reps=4 samples=11 checked_ticks=270\n",
+        "incr-acl-read-1000.log": "APPBENCH backend=incr profile=acl-read scale=1000 facts=14000 ticks=6 status=ok median_us=1096.835 min_us=996.878 reps=4 samples=11 checked_ticks=324\n",
+        "incr-acl-revoke-1000.log": "APPBENCH backend=incr profile=acl-revoke scale=1000 facts=14000 ticks=5 status=ok median_us=1224.303 min_us=1055.849 reps=4 samples=11 checked_ticks=270\n"
+      }
+    },
+    "before-2-1000": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-read-1000.log",
+          "status": "ok",
+          "median_us": 400.953,
+          "min_us": 385.422,
+          "facts": 48000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-inbox-change-1000.log",
+          "status": "ok",
+          "median_us": 2032.447,
+          "min_us": 1781.046,
+          "facts": 48000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-read-1000.log",
+          "status": "ok",
+          "median_us": 535.857,
+          "min_us": 519.421,
+          "facts": 40000,
+          "ticks": 4,
+          "reps": 16,
+          "samples": 11,
+          "checked_ticks": 840
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-sales-change-1000.log",
+          "status": "ok",
+          "median_us": 3739.675,
+          "min_us": 3434.916,
+          "facts": 40000,
+          "ticks": 6,
+          "reps": 2,
+          "samples": 11,
+          "checked_ticks": 168
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-stock-change-1000.log",
+          "status": "ok",
+          "median_us": 5860.769,
+          "min_us": 5404.454,
+          "facts": 40000,
+          "ticks": 13,
+          "reps": 1,
+          "samples": 11,
+          "checked_ticks": 195
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-1000.log",
+          "status": "ok",
+          "median_us": 716.597,
+          "min_us": 626.147,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-1000.log",
+          "status": "ok",
+          "median_us": 596.148,
+          "min_us": 567.698,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 8,
+          "samples": 11,
+          "checked_ticks": 530
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-1000.log",
+          "status": "ok",
+          "median_us": 1543.856,
+          "min_us": 1174.855,
+          "facts": 40008,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-read-1000.log",
+          "status": "ok",
+          "median_us": 1197.875,
+          "min_us": 1083.126,
+          "facts": 14000,
+          "ticks": 6,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 324
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "1000",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-1000.log",
+          "status": "ok",
+          "median_us": 1744.246,
+          "min_us": 1226.842,
+          "facts": 14000,
+          "ticks": 5,
+          "reps": 4,
+          "samples": 11,
+          "checked_ticks": 270
+        }
+      ],
+      "environment": "2026-11-10T20:43:08Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux b4508caf59f6 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=1000 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n7b852e06f1c111c760dd1b39511cde267f4be4ee5290cdf8931cc088a49ba9ec  scratch/sparse-writes/appbench-before.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t1000\t0\tincr-inbox-read-1000.log\nincr\tinbox-change\t1000\t0\tincr-inbox-change-1000.log\nincr\tsales-read\t1000\t0\tincr-sales-read-1000.log\nincr\tsales-change\t1000\t0\tincr-sales-change-1000.log\nincr\tstock-change\t1000\t0\tincr-stock-change-1000.log\nincr\tjobs-idle\t1000\t0\tincr-jobs-idle-1000.log\nincr\tjobs-ready\t1000\t0\tincr-jobs-ready-1000.log\nincr\tjobs-claim\t1000\t0\tincr-jobs-claim-1000.log\nincr\tacl-read\t1000\t0\tincr-acl-read-1000.log\nincr\tacl-revoke\t1000\t0\tincr-acl-revoke-1000.log\n",
+      "logs": {
+        "incr-inbox-read-1000.log": "APPBENCH backend=incr profile=inbox-read scale=1000 facts=48000 ticks=4 status=ok median_us=400.953 min_us=385.422 reps=16 samples=11 checked_ticks=840\n",
+        "incr-inbox-change-1000.log": "APPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=2032.447 min_us=1781.046 reps=4 samples=11 checked_ticks=270\n",
+        "incr-sales-read-1000.log": "APPBENCH backend=incr profile=sales-read scale=1000 facts=40000 ticks=4 status=ok median_us=535.857 min_us=519.421 reps=16 samples=11 checked_ticks=840\n",
+        "incr-sales-change-1000.log": "APPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=3739.675 min_us=3434.916 reps=2 samples=11 checked_ticks=168\n",
+        "incr-stock-change-1000.log": "APPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=5860.769 min_us=5404.454 reps=1 samples=11 checked_ticks=195\n",
+        "incr-jobs-idle-1000.log": "APPBENCH backend=incr profile=jobs-idle scale=1000 facts=40008 ticks=5 status=ok median_us=716.597 min_us=626.147 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-ready-1000.log": "APPBENCH backend=incr profile=jobs-ready scale=1000 facts=40008 ticks=5 status=ok median_us=596.148 min_us=567.698 reps=8 samples=11 checked_ticks=530\n",
+        "incr-jobs-claim-1000.log": "APPBENCH backend=incr profile=jobs-claim scale=1000 facts=40008 ticks=5 status=ok median_us=1543.856 min_us=1174.855 reps=4 samples=11 checked_ticks=270\n",
+        "incr-acl-read-1000.log": "APPBENCH backend=incr profile=acl-read scale=1000 facts=14000 ticks=6 status=ok median_us=1197.875 min_us=1083.126 reps=4 samples=11 checked_ticks=324\n",
+        "incr-acl-revoke-1000.log": "APPBENCH backend=incr profile=acl-revoke scale=1000 facts=14000 ticks=5 status=ok median_us=1744.246 min_us=1226.842 reps=4 samples=11 checked_ticks=270\n"
+      }
+    },
+    "after-scaling-10": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-inbox-read-10.log",
+          "status": "ok",
+          "median_us": 7.039,
+          "min_us": 6.608,
+          "facts": 480,
+          "ticks": 4,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 53256
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-inbox-change-10.log",
+          "status": "ok",
+          "median_us": 6.053,
+          "min_us": 5.823,
+          "facts": 480,
+          "ticks": 5,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 66570
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-sales-read-10.log",
+          "status": "ok",
+          "median_us": 9.062,
+          "min_us": 8.767,
+          "facts": 400,
+          "ticks": 4,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 53256
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-sales-change-10.log",
+          "status": "ok",
+          "median_us": 9.597,
+          "min_us": 9.155,
+          "facts": 400,
+          "ticks": 6,
+          "reps": 512,
+          "samples": 11,
+          "checked_ticks": 39948
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-stock-change-10.log",
+          "status": "ok",
+          "median_us": 6.117,
+          "min_us": 6.026,
+          "facts": 400,
+          "ticks": 13,
+          "reps": 256,
+          "samples": 11,
+          "checked_ticks": 43290
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-10.log",
+          "status": "ok",
+          "median_us": 5.854,
+          "min_us": 5.699,
+          "facts": 408,
+          "ticks": 5,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 66570
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-10.log",
+          "status": "ok",
+          "median_us": 6.227,
+          "min_us": 6.115,
+          "facts": 408,
+          "ticks": 5,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 66570
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-10.log",
+          "status": "ok",
+          "median_us": 5.758,
+          "min_us": 5.53,
+          "facts": 408,
+          "ticks": 5,
+          "reps": 1024,
+          "samples": 11,
+          "checked_ticks": 66570
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-acl-read-10.log",
+          "status": "ok",
+          "median_us": 10.244,
+          "min_us": 9.691,
+          "facts": 140,
+          "ticks": 6,
+          "reps": 256,
+          "samples": 11,
+          "checked_ticks": 19980
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "10",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-10.log",
+          "status": "ok",
+          "median_us": 10.754,
+          "min_us": 9.678,
+          "facts": 140,
+          "ticks": 5,
+          "reps": 512,
+          "samples": 11,
+          "checked_ticks": 33290
+        }
+      ],
+      "environment": "2026-11-10T20:43:22Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux cc01559c584d 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=10 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n2e3950db1897eb2171e50dba79642fc009cc8b93368721cf286eff8a1b691ccd  scratch/sparse-writes/appbench-after.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t10\t0\tincr-inbox-read-10.log\nincr\tinbox-change\t10\t0\tincr-inbox-change-10.log\nincr\tsales-read\t10\t0\tincr-sales-read-10.log\nincr\tsales-change\t10\t0\tincr-sales-change-10.log\nincr\tstock-change\t10\t0\tincr-stock-change-10.log\nincr\tjobs-idle\t10\t0\tincr-jobs-idle-10.log\nincr\tjobs-ready\t10\t0\tincr-jobs-ready-10.log\nincr\tjobs-claim\t10\t0\tincr-jobs-claim-10.log\nincr\tacl-read\t10\t0\tincr-acl-read-10.log\nincr\tacl-revoke\t10\t0\tincr-acl-revoke-10.log\n",
+      "logs": {
+        "incr-inbox-read-10.log": "APPBENCH backend=incr profile=inbox-read scale=10 facts=480 ticks=4 status=ok median_us=7.039 min_us=6.608 reps=1024 samples=11 checked_ticks=53256\n",
+        "incr-inbox-change-10.log": "APPBENCH backend=incr profile=inbox-change scale=10 facts=480 ticks=5 status=ok median_us=6.053 min_us=5.823 reps=1024 samples=11 checked_ticks=66570\n",
+        "incr-sales-read-10.log": "APPBENCH backend=incr profile=sales-read scale=10 facts=400 ticks=4 status=ok median_us=9.062 min_us=8.767 reps=1024 samples=11 checked_ticks=53256\n",
+        "incr-sales-change-10.log": "APPBENCH backend=incr profile=sales-change scale=10 facts=400 ticks=6 status=ok median_us=9.597 min_us=9.155 reps=512 samples=11 checked_ticks=39948\n",
+        "incr-stock-change-10.log": "APPBENCH backend=incr profile=stock-change scale=10 facts=400 ticks=13 status=ok median_us=6.117 min_us=6.026 reps=256 samples=11 checked_ticks=43290\n",
+        "incr-jobs-idle-10.log": "APPBENCH backend=incr profile=jobs-idle scale=10 facts=408 ticks=5 status=ok median_us=5.854 min_us=5.699 reps=1024 samples=11 checked_ticks=66570\n",
+        "incr-jobs-ready-10.log": "APPBENCH backend=incr profile=jobs-ready scale=10 facts=408 ticks=5 status=ok median_us=6.227 min_us=6.115 reps=1024 samples=11 checked_ticks=66570\n",
+        "incr-jobs-claim-10.log": "APPBENCH backend=incr profile=jobs-claim scale=10 facts=408 ticks=5 status=ok median_us=5.758 min_us=5.530 reps=1024 samples=11 checked_ticks=66570\n",
+        "incr-acl-read-10.log": "APPBENCH backend=incr profile=acl-read scale=10 facts=140 ticks=6 status=ok median_us=10.244 min_us=9.691 reps=256 samples=11 checked_ticks=19980\n",
+        "incr-acl-revoke-10.log": "APPBENCH backend=incr profile=acl-revoke scale=10 facts=140 ticks=5 status=ok median_us=10.754 min_us=9.678 reps=512 samples=11 checked_ticks=33290\n"
+      }
+    },
+    "after-scaling-100": {
+      "results": [
+        {
+          "backend": "incr",
+          "profile": "inbox-read",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-inbox-read-100.log",
+          "status": "ok",
+          "median_us": 37.646,
+          "min_us": 34.67,
+          "facts": 4800,
+          "ticks": 4,
+          "reps": 256,
+          "samples": 11,
+          "checked_ticks": 13320
+        },
+        {
+          "backend": "incr",
+          "profile": "inbox-change",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-inbox-change-100.log",
+          "status": "ok",
+          "median_us": 38.328,
+          "min_us": 36.803,
+          "facts": 4800,
+          "ticks": 5,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 8330
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-read",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-sales-read-100.log",
+          "status": "ok",
+          "median_us": 45.476,
+          "min_us": 44.024,
+          "facts": 4000,
+          "ticks": 4,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 6664
+        },
+        {
+          "backend": "incr",
+          "profile": "sales-change",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-sales-change-100.log",
+          "status": "ok",
+          "median_us": 61.341,
+          "min_us": 58.38,
+          "facts": 4000,
+          "ticks": 6,
+          "reps": 64,
+          "samples": 11,
+          "checked_ticks": 5004
+        },
+        {
+          "backend": "incr",
+          "profile": "stock-change",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-stock-change-100.log",
+          "status": "ok",
+          "median_us": 77.216,
+          "min_us": 68.748,
+          "facts": 4000,
+          "ticks": 13,
+          "reps": 32,
+          "samples": 11,
+          "checked_ticks": 5434
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-idle",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-jobs-idle-100.log",
+          "status": "ok",
+          "median_us": 48.684,
+          "min_us": 48.092,
+          "facts": 4008,
+          "ticks": 5,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 8330
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-ready",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-jobs-ready-100.log",
+          "status": "ok",
+          "median_us": 53.272,
+          "min_us": 51.194,
+          "facts": 4008,
+          "ticks": 5,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 8330
+        },
+        {
+          "backend": "incr",
+          "profile": "jobs-claim",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-jobs-claim-100.log",
+          "status": "ok",
+          "median_us": 55.969,
+          "min_us": 55.408,
+          "facts": 4008,
+          "ticks": 5,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 8330
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-read",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-acl-read-100.log",
+          "status": "ok",
+          "median_us": 63.82,
+          "min_us": 53.901,
+          "facts": 1400,
+          "ticks": 6,
+          "reps": 64,
+          "samples": 11,
+          "checked_ticks": 5004
+        },
+        {
+          "backend": "incr",
+          "profile": "acl-revoke",
+          "scale": "100",
+          "exit_code": "0",
+          "log": "incr-acl-revoke-100.log",
+          "status": "ok",
+          "median_us": 56.63,
+          "min_us": 53.013,
+          "facts": 1400,
+          "ticks": 5,
+          "reps": 128,
+          "samples": 11,
+          "checked_ticks": 8330
+        }
+      ],
+      "environment": "2026-11-10T20:43:31Z\n9ac8bb7b3bcfdf2e8a32e42720b83b9ff70ede1b\n M bench/rust/src/bin/suite.rs\n M editors/vscode/src/extension.ts\n M examples/voxel/synctest.py\n M examples/voxel/wstest.py\n M runtime/bench/termbench.ml\n M runtime/headless/codec.ml\n M runtime/headless_build/narrow.ml\n M runtime/play/olplay.ml\n M runtime/test/browser_load/emit_browser_fixtures.ml\n M runtime/web/olserve.ml\n M runtime/web/olweb.ml\n M theories/Props.v\n M theories/Protocol.v\n?? reports/\nLinux 39b8f61f1443 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\n5.3.0\nArchitecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  20\nOn-line CPU(s) list:                     0-19\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i5-13600KF\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      10\nSocket(s):                               1\nStepping:                                1\nBogoMIPS:                                6988.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves avx_vnni vnmi umip waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               480 KiB (10 instances)\nL1i cache:                               320 KiB (10 instances)\nL2 cache:                                20 MiB (10 instances)\nL3 cache:                                24 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-19\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\npid 7's current affinity list: 3\nmode=measure scales=100 backends=incr profiles=inbox-read inbox-change sales-read sales-change stock-change jobs-idle jobs-ready jobs-claim acl-read acl-revoke timeout_seconds=180\nOL_DOCKER_FLAGS=--cpuset-cpus=3 --memory=6g --memory-swap=6g OL_WASM_LIB=unset OL_WASM_RECLAIM=unset OL_WASM_GAP=unset OL_WASM_MAX_MEMORY=unset OL_WASM_RETAIN=default\n2e3950db1897eb2171e50dba79642fc009cc8b93368721cf286eff8a1b691ccd  scratch/sparse-writes/appbench-after.exe\na1744a41daf7e6cd77c7023de0d05873d726877fef03ba621107a03a268675d8  runtime/bench/appbench.ml\n894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d  bench/apps/inbox.ol\n1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be  bench/apps/jobs.ol\nae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda  bench/apps/permissions.ol\n100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169  bench/apps/sales.ol\n55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe  bench/apps/stock.ol\n8f47543f8359f3554e6b745b786576fa473939f35ec759323f21d6492e8e204d  bench/apps/run.sh\n",
+      "manifest": "backend\tprofile\tscale\texit_code\tlog\nincr\tinbox-read\t100\t0\tincr-inbox-read-100.log\nincr\tinbox-change\t100\t0\tincr-inbox-change-100.log\nincr\tsales-read\t100\t0\tincr-sales-read-100.log\nincr\tsales-change\t100\t0\tincr-sales-change-100.log\nincr\tstock-change\t100\t0\tincr-stock-change-100.log\nincr\tjobs-idle\t100\t0\tincr-jobs-idle-100.log\nincr\tjobs-ready\t100\t0\tincr-jobs-ready-100.log\nincr\tjobs-claim\t100\t0\tincr-jobs-claim-100.log\nincr\tacl-read\t100\t0\tincr-acl-read-100.log\nincr\tacl-revoke\t100\t0\tincr-acl-revoke-100.log\n",
+      "logs": {
+        "incr-inbox-read-100.log": "APPBENCH backend=incr profile=inbox-read scale=100 facts=4800 ticks=4 status=ok median_us=37.646 min_us=34.670 reps=256 samples=11 checked_ticks=13320\n",
+        "incr-inbox-change-100.log": "APPBENCH backend=incr profile=inbox-change scale=100 facts=4800 ticks=5 status=ok median_us=38.328 min_us=36.803 reps=128 samples=11 checked_ticks=8330\n",
+        "incr-sales-read-100.log": "APPBENCH backend=incr profile=sales-read scale=100 facts=4000 ticks=4 status=ok median_us=45.476 min_us=44.024 reps=128 samples=11 checked_ticks=6664\n",
+        "incr-sales-change-100.log": "APPBENCH backend=incr profile=sales-change scale=100 facts=4000 ticks=6 status=ok median_us=61.341 min_us=58.380 reps=64 samples=11 checked_ticks=5004\n",
+        "incr-stock-change-100.log": "APPBENCH backend=incr profile=stock-change scale=100 facts=4000 ticks=13 status=ok median_us=77.216 min_us=68.748 reps=32 samples=11 checked_ticks=5434\n",
+        "incr-jobs-idle-100.log": "APPBENCH backend=incr profile=jobs-idle scale=100 facts=4008 ticks=5 status=ok median_us=48.684 min_us=48.092 reps=128 samples=11 checked_ticks=8330\n",
+        "incr-jobs-ready-100.log": "APPBENCH backend=incr profile=jobs-ready scale=100 facts=4008 ticks=5 status=ok median_us=53.272 min_us=51.194 reps=128 samples=11 checked_ticks=8330\n",
+        "incr-jobs-claim-100.log": "APPBENCH backend=incr profile=jobs-claim scale=100 facts=4008 ticks=5 status=ok median_us=55.969 min_us=55.408 reps=128 samples=11 checked_ticks=8330\n",
+        "incr-acl-read-100.log": "APPBENCH backend=incr profile=acl-read scale=100 facts=1400 ticks=6 status=ok median_us=63.820 min_us=53.901 reps=64 samples=11 checked_ticks=5004\n",
+        "incr-acl-revoke-100.log": "APPBENCH backend=incr profile=acl-revoke scale=100 facts=1400 ticks=5 status=ok median_us=56.630 min_us=53.013 reps=128 samples=11 checked_ticks=8330\n"
+      }
+    }
+  },
+  "profiling_logs": {
+    "after-inbox-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/inbox.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=746.727 min_us=701.296 reps=8 samples=11 checked_ticks=530\nINCR_PROFILE ticks=515 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=515 us_per_tick=278.788 allocated_bytes_per_tick=768221\nINCR_PHASE input-add calls=515 us_per_tick=0.292 allocated_bytes_per_tick=547\nINCR_PHASE input-clear calls=515 us_per_tick=0.244 allocated_bytes_per_tick=315\nINCR_PHASE next-index calls=515 us_per_tick=0.203 allocated_bytes_per_tick=176\nINCR_PHASE next[notification]/all calls=515 us_per_tick=0.283 allocated_bytes_per_tick=360\nINCR_PHASE next[receipt]/anti calls=515 us_per_tick=42.885 allocated_bytes_per_tick=1509\nINCR_PHASE normalize-results calls=515 us_per_tick=0.309 allocated_bytes_per_tick=331\nINCR_PHASE propagate-dirty calls=1442 us_per_tick=0.601 allocated_bytes_per_tick=734\nINCR_PHASE repair-state-indexes calls=515 us_per_tick=1.736 allocated_bytes_per_tick=907\nINCR_PHASE stratum-0[changed] calls=515 us_per_tick=3.692 allocated_bytes_per_tick=2066\nINCR_PHASE stratum-0[changed]/index calls=515 us_per_tick=0.149 allocated_bytes_per_tick=112\nINCR_PHASE stratum-0[changed]/rules calls=515 us_per_tick=2.454 allocated_bytes_per_tick=723\nINCR_PHASE stratum-0[changed]/store calls=515 us_per_tick=0.094 allocated_bytes_per_tick=302\nINCR_PHASE stratum-1[item] calls=412 us_per_tick=455.256 allocated_bytes_per_tick=1339523\nINCR_PHASE stratum-1[item]/index calls=412 us_per_tick=0.029 allocated_bytes_per_tick=90\nINCR_PHASE stratum-1[item]/rules calls=412 us_per_tick=452.912 allocated_bytes_per_tick=1338037\nINCR_PHASE stratum-1[item]/store calls=412 us_per_tick=0.882 allocated_bytes_per_tick=750\nINCR_PHASE stratum-2[acknowledged,acknowledged] calls=515 us_per_tick=2.435 allocated_bytes_per_tick=3251\nINCR_PHASE stratum-2[acknowledged,acknowledged]/index calls=515 us_per_tick=0.478 allocated_bytes_per_tick=531\nINCR_PHASE stratum-2[acknowledged,acknowledged]/rules calls=515 us_per_tick=0.775 allocated_bytes_per_tick=1206\nINCR_PHASE stratum-2[acknowledged,acknowledged]/store calls=515 us_per_tick=0.117 allocated_bytes_per_tick=394\nINCR_PHASE tick calls=515 us_per_tick=794.850 allocated_bytes_per_tick=2123629\n",
+    "after-sales-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/sales.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=675.524 min_us=596.772 reps=8 samples=11 checked_ticks=636\nINCR_PROFILE ticks=618 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=618 us_per_tick=0.334 allocated_bytes_per_tick=216\nINCR_PHASE input-add calls=618 us_per_tick=0.303 allocated_bytes_per_tick=544\nINCR_PHASE input-clear calls=618 us_per_tick=0.582 allocated_bytes_per_tick=312\nINCR_PHASE next-index calls=618 us_per_tick=0.111 allocated_bytes_per_tick=160\nINCR_PHASE next[purchase]/anti calls=618 us_per_tick=492.343 allocated_bytes_per_tick=3948676\nINCR_PHASE normalize-results calls=618 us_per_tick=0.474 allocated_bytes_per_tick=216\nINCR_PHASE propagate-dirty calls=2060 us_per_tick=0.686 allocated_bytes_per_tick=939\nINCR_PHASE repair-state-indexes calls=618 us_per_tick=1.498 allocated_bytes_per_tick=1437\nINCR_PHASE stratum-0[amounts] calls=412 us_per_tick=178.368 allocated_bytes_per_tick=1407125\nINCR_PHASE stratum-0[amounts]/index calls=412 us_per_tick=0.093 allocated_bytes_per_tick=64\nINCR_PHASE stratum-0[amounts]/rules calls=412 us_per_tick=176.428 allocated_bytes_per_tick=1406171\nINCR_PHASE stratum-0[amounts]/store calls=412 us_per_tick=0.630 allocated_bytes_per_tick=304\nINCR_PHASE stratum-1[revised] calls=618 us_per_tick=2.016 allocated_bytes_per_tick=2213\nINCR_PHASE stratum-1[revised]/index calls=618 us_per_tick=0.088 allocated_bytes_per_tick=112\nINCR_PHASE stratum-1[revised]/rules calls=618 us_per_tick=1.162 allocated_bytes_per_tick=901\nINCR_PHASE stratum-1[revised]/store calls=618 us_per_tick=0.105 allocated_bytes_per_tick=272\nINCR_PHASE stratum-2[total] calls=412 us_per_tick=1.257 allocated_bytes_per_tick=5811\nINCR_PHASE stratum-2[total]/index calls=412 us_per_tick=0.015 allocated_bytes_per_tick=64\nINCR_PHASE stratum-2[total]/rules calls=412 us_per_tick=0.813 allocated_bytes_per_tick=4920\nINCR_PHASE stratum-2[total]/store calls=412 us_per_tick=0.070 allocated_bytes_per_tick=288\nINCR_PHASE stratum-3[acknowledged,acknowledged] calls=618 us_per_tick=1.473 allocated_bytes_per_tick=3392\nINCR_PHASE stratum-3[acknowledged,acknowledged]/index calls=618 us_per_tick=0.250 allocated_bytes_per_tick=509\nINCR_PHASE stratum-3[acknowledged,acknowledged]/rules calls=618 us_per_tick=0.502 allocated_bytes_per_tick=1211\nINCR_PHASE stratum-3[acknowledged,acknowledged]/store calls=618 us_per_tick=0.086 allocated_bytes_per_tick=456\nINCR_PHASE tick calls=618 us_per_tick=687.972 allocated_bytes_per_tick=5376983\n",
+    "after-stock-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/stock.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=2383.911 min_us=1838.226 reps=1 samples=11 checked_ticks=195\nINCR_PROFILE ticks=156 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=156 us_per_tick=1142.621 allocated_bytes_per_tick=1107894\nINCR_PHASE input-add calls=156 us_per_tick=0.900 allocated_bytes_per_tick=528\nINCR_PHASE input-clear calls=156 us_per_tick=1.351 allocated_bytes_per_tick=296\nINCR_PHASE next-index calls=156 us_per_tick=0.081 allocated_bytes_per_tick=144\nINCR_PHASE next[stock]/anti calls=156 us_per_tick=1356.513 allocated_bytes_per_tick=1109998\nINCR_PHASE normalize-results calls=156 us_per_tick=0.689 allocated_bytes_per_tick=176\nINCR_PHASE propagate-dirty calls=312 us_per_tick=0.611 allocated_bytes_per_tick=528\nINCR_PHASE repair-state-indexes calls=156 us_per_tick=4.125 allocated_bytes_per_tick=1378\nINCR_PHASE stratum-0[accepted] calls=156 us_per_tick=6.161 allocated_bytes_per_tick=2971\nINCR_PHASE stratum-0[accepted]/index calls=156 us_per_tick=0.199 allocated_bytes_per_tick=112\nINCR_PHASE stratum-0[accepted]/rules calls=156 us_per_tick=4.284 allocated_bytes_per_tick=1576\nINCR_PHASE stratum-0[accepted]/store calls=156 us_per_tick=0.229 allocated_bytes_per_tick=402\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted] calls=156 us_per_tick=5.334 allocated_bytes_per_tick=5209\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/index calls=156 us_per_tick=0.348 allocated_bytes_per_tick=611\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/rules calls=156 us_per_tick=3.773 allocated_bytes_per_tick=2758\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/store calls=156 us_per_tick=0.164 allocated_bytes_per_tick=576\nINCR_PHASE tick calls=156 us_per_tick=2531.399 allocated_bytes_per_tick=2233709\n",
+    "before-inbox-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/inbox.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=inbox-change scale=1000 facts=48000 ticks=5 status=ok median_us=2375.007 min_us=1946.020 reps=2 samples=11 checked_ticks=140\nINCR_PROFILE ticks=125 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=125 us_per_tick=386.789 allocated_bytes_per_tick=768221\nINCR_PHASE input-add calls=125 us_per_tick=0.759 allocated_bytes_per_tick=547\nINCR_PHASE input-clear calls=125 us_per_tick=0.330 allocated_bytes_per_tick=315\nINCR_PHASE next-index calls=125 us_per_tick=0.282 allocated_bytes_per_tick=176\nINCR_PHASE next[notification]/all calls=125 us_per_tick=0.320 allocated_bytes_per_tick=360\nINCR_PHASE next[receipt]/anti calls=125 us_per_tick=56.095 allocated_bytes_per_tick=1509\nINCR_PHASE normalize-results calls=125 us_per_tick=0.511 allocated_bytes_per_tick=331\nINCR_PHASE propagate-dirty calls=350 us_per_tick=1.238 allocated_bytes_per_tick=734\nINCR_PHASE stratum-0[changed] calls=125 us_per_tick=4.152 allocated_bytes_per_tick=2066\nINCR_PHASE stratum-0[changed]/index calls=125 us_per_tick=0.166 allocated_bytes_per_tick=112\nINCR_PHASE stratum-0[changed]/rules calls=125 us_per_tick=2.579 allocated_bytes_per_tick=723\nINCR_PHASE stratum-0[changed]/store calls=125 us_per_tick=0.151 allocated_bytes_per_tick=302\nINCR_PHASE stratum-1[item] calls=100 us_per_tick=2049.143 allocated_bytes_per_tick=4309290\nINCR_PHASE stratum-1[item]/index calls=100 us_per_tick=1702.238 allocated_bytes_per_tick=2969856\nINCR_PHASE stratum-1[item]/rules calls=100 us_per_tick=342.262 allocated_bytes_per_tick=1338037\nINCR_PHASE stratum-1[item]/store calls=100 us_per_tick=1.440 allocated_bytes_per_tick=750\nINCR_PHASE stratum-2[acknowledged,acknowledged] calls=125 us_per_tick=2.907 allocated_bytes_per_tick=3252\nINCR_PHASE stratum-2[acknowledged,acknowledged]/index calls=125 us_per_tick=0.467 allocated_bytes_per_tick=531\nINCR_PHASE stratum-2[acknowledged,acknowledged]/rules calls=125 us_per_tick=0.938 allocated_bytes_per_tick=1206\nINCR_PHASE stratum-2[acknowledged,acknowledged]/store calls=125 us_per_tick=0.147 allocated_bytes_per_tick=394\nINCR_PHASE tick calls=125 us_per_tick=2517.479 allocated_bytes_per_tick=5092315\n",
+    "before-sales-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/sales.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=sales-change scale=1000 facts=40000 ticks=6 status=ok median_us=3796.021 min_us=3241.499 reps=1 samples=11 checked_ticks=90\nINCR_PROFILE ticks=72 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=72 us_per_tick=0.364 allocated_bytes_per_tick=216\nINCR_PHASE input-add calls=72 us_per_tick=0.520 allocated_bytes_per_tick=544\nINCR_PHASE input-clear calls=72 us_per_tick=0.613 allocated_bytes_per_tick=312\nINCR_PHASE next-index calls=72 us_per_tick=0.066 allocated_bytes_per_tick=160\nINCR_PHASE next[purchase]/anti calls=72 us_per_tick=663.522 allocated_bytes_per_tick=3948676\nINCR_PHASE normalize-results calls=72 us_per_tick=0.437 allocated_bytes_per_tick=216\nINCR_PHASE propagate-dirty calls=240 us_per_tick=1.540 allocated_bytes_per_tick=939\nINCR_PHASE stratum-0[amounts] calls=48 us_per_tick=197.202 allocated_bytes_per_tick=1407126\nINCR_PHASE stratum-0[amounts]/index calls=48 us_per_tick=0.086 allocated_bytes_per_tick=64\nINCR_PHASE stratum-0[amounts]/rules calls=48 us_per_tick=195.424 allocated_bytes_per_tick=1406171\nINCR_PHASE stratum-0[amounts]/store calls=48 us_per_tick=0.477 allocated_bytes_per_tick=304\nINCR_PHASE stratum-1[revised] calls=72 us_per_tick=2792.401 allocated_bytes_per_tick=6188958\nINCR_PHASE stratum-1[revised]/index calls=72 us_per_tick=2784.222 allocated_bytes_per_tick=6186856\nINCR_PHASE stratum-1[revised]/rules calls=72 us_per_tick=2.305 allocated_bytes_per_tick=901\nINCR_PHASE stratum-1[revised]/store calls=72 us_per_tick=0.354 allocated_bytes_per_tick=272\nINCR_PHASE stratum-2[total] calls=48 us_per_tick=2.848 allocated_bytes_per_tick=5811\nINCR_PHASE stratum-2[total]/index calls=48 us_per_tick=0.043 allocated_bytes_per_tick=64\nINCR_PHASE stratum-2[total]/rules calls=48 us_per_tick=1.699 allocated_bytes_per_tick=4920\nINCR_PHASE stratum-2[total]/store calls=48 us_per_tick=0.546 allocated_bytes_per_tick=288\nINCR_PHASE stratum-3[acknowledged,acknowledged] calls=72 us_per_tick=4.113 allocated_bytes_per_tick=3393\nINCR_PHASE stratum-3[acknowledged,acknowledged]/index calls=72 us_per_tick=0.285 allocated_bytes_per_tick=509\nINCR_PHASE stratum-3[acknowledged,acknowledged]/rules calls=72 us_per_tick=2.868 allocated_bytes_per_tick=1211\nINCR_PHASE stratum-3[acknowledged,acknowledged]/store calls=72 us_per_tick=0.132 allocated_bytes_per_tick=456\nINCR_PHASE tick calls=72 us_per_tick=3675.318 allocated_bytes_per_tick=11562118\n",
+    "before-stock-change.log": "APPBENCH_DIAGNOSTIC source=\"bench/apps/stock.ol\" incremental_profile=true reuse_recursive_index=false\nAPPBENCH backend=incr profile=stock-change scale=1000 facts=40000 ticks=13 status=ok median_us=5911.222 min_us=5030.229 reps=1 samples=11 checked_ticks=195\nINCR_PROFILE ticks=156 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)\nINCR_PHASE apply-state-delta calls=156 us_per_tick=853.807 allocated_bytes_per_tick=1107894\nINCR_PHASE input-add calls=156 us_per_tick=0.989 allocated_bytes_per_tick=528\nINCR_PHASE input-clear calls=156 us_per_tick=0.894 allocated_bytes_per_tick=296\nINCR_PHASE next-index calls=156 us_per_tick=0.131 allocated_bytes_per_tick=144\nINCR_PHASE next[stock]/anti calls=156 us_per_tick=950.390 allocated_bytes_per_tick=1109998\nINCR_PHASE normalize-results calls=156 us_per_tick=0.633 allocated_bytes_per_tick=176\nINCR_PHASE propagate-dirty calls=312 us_per_tick=1.264 allocated_bytes_per_tick=528\nINCR_PHASE stratum-0[accepted] calls=156 us_per_tick=4610.827 allocated_bytes_per_tick=8569187\nINCR_PHASE stratum-0[accepted]/index calls=156 us_per_tick=4599.727 allocated_bytes_per_tick=8566329\nINCR_PHASE stratum-0[accepted]/rules calls=156 us_per_tick=6.767 allocated_bytes_per_tick=1576\nINCR_PHASE stratum-0[accepted]/store calls=156 us_per_tick=0.669 allocated_bytes_per_tick=402\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted] calls=156 us_per_tick=3.994 allocated_bytes_per_tick=5209\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/index calls=156 us_per_tick=0.390 allocated_bytes_per_tick=611\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/rules calls=156 us_per_tick=1.337 allocated_bytes_per_tick=2758\nINCR_PHASE stratum-1[adjusted,adjusted,adjusted]/store calls=156 us_per_tick=0.303 allocated_bytes_per_tick=576\nINCR_PHASE tick calls=156 us_per_tick=6437.671 allocated_bytes_per_tick=10798371\n"
+  },
+  "profiling_phases": {
+    "after-inbox-change.log": {
+      "apply-state-delta": {
+        "calls": 515,
+        "us_per_tick": 278.788,
+        "allocated_bytes_per_tick": 768221.0
+      },
+      "input-add": {
+        "calls": 515,
+        "us_per_tick": 0.292,
+        "allocated_bytes_per_tick": 547.0
+      },
+      "input-clear": {
+        "calls": 515,
+        "us_per_tick": 0.244,
+        "allocated_bytes_per_tick": 315.0
+      },
+      "next-index": {
+        "calls": 515,
+        "us_per_tick": 0.203,
+        "allocated_bytes_per_tick": 176.0
+      },
+      "next[notification]/all": {
+        "calls": 515,
+        "us_per_tick": 0.283,
+        "allocated_bytes_per_tick": 360.0
+      },
+      "next[receipt]/anti": {
+        "calls": 515,
+        "us_per_tick": 42.885,
+        "allocated_bytes_per_tick": 1509.0
+      },
+      "normalize-results": {
+        "calls": 515,
+        "us_per_tick": 0.309,
+        "allocated_bytes_per_tick": 331.0
+      },
+      "propagate-dirty": {
+        "calls": 1442,
+        "us_per_tick": 0.601,
+        "allocated_bytes_per_tick": 734.0
+      },
+      "repair-state-indexes": {
+        "calls": 515,
+        "us_per_tick": 1.736,
+        "allocated_bytes_per_tick": 907.0
+      },
+      "stratum-0[changed]": {
+        "calls": 515,
+        "us_per_tick": 3.692,
+        "allocated_bytes_per_tick": 2066.0
+      },
+      "stratum-0[changed]/index": {
+        "calls": 515,
+        "us_per_tick": 0.149,
+        "allocated_bytes_per_tick": 112.0
+      },
+      "stratum-0[changed]/rules": {
+        "calls": 515,
+        "us_per_tick": 2.454,
+        "allocated_bytes_per_tick": 723.0
+      },
+      "stratum-0[changed]/store": {
+        "calls": 515,
+        "us_per_tick": 0.094,
+        "allocated_bytes_per_tick": 302.0
+      },
+      "stratum-1[item]": {
+        "calls": 412,
+        "us_per_tick": 455.256,
+        "allocated_bytes_per_tick": 1339523.0
+      },
+      "stratum-1[item]/index": {
+        "calls": 412,
+        "us_per_tick": 0.029,
+        "allocated_bytes_per_tick": 90.0
+      },
+      "stratum-1[item]/rules": {
+        "calls": 412,
+        "us_per_tick": 452.912,
+        "allocated_bytes_per_tick": 1338037.0
+      },
+      "stratum-1[item]/store": {
+        "calls": 412,
+        "us_per_tick": 0.882,
+        "allocated_bytes_per_tick": 750.0
+      },
+      "stratum-2[acknowledged,acknowledged]": {
+        "calls": 515,
+        "us_per_tick": 2.435,
+        "allocated_bytes_per_tick": 3251.0
+      },
+      "stratum-2[acknowledged,acknowledged]/index": {
+        "calls": 515,
+        "us_per_tick": 0.478,
+        "allocated_bytes_per_tick": 531.0
+      },
+      "stratum-2[acknowledged,acknowledged]/rules": {
+        "calls": 515,
+        "us_per_tick": 0.775,
+        "allocated_bytes_per_tick": 1206.0
+      },
+      "stratum-2[acknowledged,acknowledged]/store": {
+        "calls": 515,
+        "us_per_tick": 0.117,
+        "allocated_bytes_per_tick": 394.0
+      },
+      "tick": {
+        "calls": 515,
+        "us_per_tick": 794.85,
+        "allocated_bytes_per_tick": 2123629.0
+      }
+    },
+    "after-sales-change.log": {
+      "apply-state-delta": {
+        "calls": 618,
+        "us_per_tick": 0.334,
+        "allocated_bytes_per_tick": 216.0
+      },
+      "input-add": {
+        "calls": 618,
+        "us_per_tick": 0.303,
+        "allocated_bytes_per_tick": 544.0
+      },
+      "input-clear": {
+        "calls": 618,
+        "us_per_tick": 0.582,
+        "allocated_bytes_per_tick": 312.0
+      },
+      "next-index": {
+        "calls": 618,
+        "us_per_tick": 0.111,
+        "allocated_bytes_per_tick": 160.0
+      },
+      "next[purchase]/anti": {
+        "calls": 618,
+        "us_per_tick": 492.343,
+        "allocated_bytes_per_tick": 3948676.0
+      },
+      "normalize-results": {
+        "calls": 618,
+        "us_per_tick": 0.474,
+        "allocated_bytes_per_tick": 216.0
+      },
+      "propagate-dirty": {
+        "calls": 2060,
+        "us_per_tick": 0.686,
+        "allocated_bytes_per_tick": 939.0
+      },
+      "repair-state-indexes": {
+        "calls": 618,
+        "us_per_tick": 1.498,
+        "allocated_bytes_per_tick": 1437.0
+      },
+      "stratum-0[amounts]": {
+        "calls": 412,
+        "us_per_tick": 178.368,
+        "allocated_bytes_per_tick": 1407125.0
+      },
+      "stratum-0[amounts]/index": {
+        "calls": 412,
+        "us_per_tick": 0.093,
+        "allocated_bytes_per_tick": 64.0
+      },
+      "stratum-0[amounts]/rules": {
+        "calls": 412,
+        "us_per_tick": 176.428,
+        "allocated_bytes_per_tick": 1406171.0
+      },
+      "stratum-0[amounts]/store": {
+        "calls": 412,
+        "us_per_tick": 0.63,
+        "allocated_bytes_per_tick": 304.0
+      },
+      "stratum-1[revised]": {
+        "calls": 618,
+        "us_per_tick": 2.016,
+        "allocated_bytes_per_tick": 2213.0
+      },
+      "stratum-1[revised]/index": {
+        "calls": 618,
+        "us_per_tick": 0.088,
+        "allocated_bytes_per_tick": 112.0
+      },
+      "stratum-1[revised]/rules": {
+        "calls": 618,
+        "us_per_tick": 1.162,
+        "allocated_bytes_per_tick": 901.0
+      },
+      "stratum-1[revised]/store": {
+        "calls": 618,
+        "us_per_tick": 0.105,
+        "allocated_bytes_per_tick": 272.0
+      },
+      "stratum-2[total]": {
+        "calls": 412,
+        "us_per_tick": 1.257,
+        "allocated_bytes_per_tick": 5811.0
+      },
+      "stratum-2[total]/index": {
+        "calls": 412,
+        "us_per_tick": 0.015,
+        "allocated_bytes_per_tick": 64.0
+      },
+      "stratum-2[total]/rules": {
+        "calls": 412,
+        "us_per_tick": 0.813,
+        "allocated_bytes_per_tick": 4920.0
+      },
+      "stratum-2[total]/store": {
+        "calls": 412,
+        "us_per_tick": 0.07,
+        "allocated_bytes_per_tick": 288.0
+      },
+      "stratum-3[acknowledged,acknowledged]": {
+        "calls": 618,
+        "us_per_tick": 1.473,
+        "allocated_bytes_per_tick": 3392.0
+      },
+      "stratum-3[acknowledged,acknowledged]/index": {
+        "calls": 618,
+        "us_per_tick": 0.25,
+        "allocated_bytes_per_tick": 509.0
+      },
+      "stratum-3[acknowledged,acknowledged]/rules": {
+        "calls": 618,
+        "us_per_tick": 0.502,
+        "allocated_bytes_per_tick": 1211.0
+      },
+      "stratum-3[acknowledged,acknowledged]/store": {
+        "calls": 618,
+        "us_per_tick": 0.086,
+        "allocated_bytes_per_tick": 456.0
+      },
+      "tick": {
+        "calls": 618,
+        "us_per_tick": 687.972,
+        "allocated_bytes_per_tick": 5376983.0
+      }
+    },
+    "after-stock-change.log": {
+      "apply-state-delta": {
+        "calls": 156,
+        "us_per_tick": 1142.621,
+        "allocated_bytes_per_tick": 1107894.0
+      },
+      "input-add": {
+        "calls": 156,
+        "us_per_tick": 0.9,
+        "allocated_bytes_per_tick": 528.0
+      },
+      "input-clear": {
+        "calls": 156,
+        "us_per_tick": 1.351,
+        "allocated_bytes_per_tick": 296.0
+      },
+      "next-index": {
+        "calls": 156,
+        "us_per_tick": 0.081,
+        "allocated_bytes_per_tick": 144.0
+      },
+      "next[stock]/anti": {
+        "calls": 156,
+        "us_per_tick": 1356.513,
+        "allocated_bytes_per_tick": 1109998.0
+      },
+      "normalize-results": {
+        "calls": 156,
+        "us_per_tick": 0.689,
+        "allocated_bytes_per_tick": 176.0
+      },
+      "propagate-dirty": {
+        "calls": 312,
+        "us_per_tick": 0.611,
+        "allocated_bytes_per_tick": 528.0
+      },
+      "repair-state-indexes": {
+        "calls": 156,
+        "us_per_tick": 4.125,
+        "allocated_bytes_per_tick": 1378.0
+      },
+      "stratum-0[accepted]": {
+        "calls": 156,
+        "us_per_tick": 6.161,
+        "allocated_bytes_per_tick": 2971.0
+      },
+      "stratum-0[accepted]/index": {
+        "calls": 156,
+        "us_per_tick": 0.199,
+        "allocated_bytes_per_tick": 112.0
+      },
+      "stratum-0[accepted]/rules": {
+        "calls": 156,
+        "us_per_tick": 4.284,
+        "allocated_bytes_per_tick": 1576.0
+      },
+      "stratum-0[accepted]/store": {
+        "calls": 156,
+        "us_per_tick": 0.229,
+        "allocated_bytes_per_tick": 402.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]": {
+        "calls": 156,
+        "us_per_tick": 5.334,
+        "allocated_bytes_per_tick": 5209.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/index": {
+        "calls": 156,
+        "us_per_tick": 0.348,
+        "allocated_bytes_per_tick": 611.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/rules": {
+        "calls": 156,
+        "us_per_tick": 3.773,
+        "allocated_bytes_per_tick": 2758.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/store": {
+        "calls": 156,
+        "us_per_tick": 0.164,
+        "allocated_bytes_per_tick": 576.0
+      },
+      "tick": {
+        "calls": 156,
+        "us_per_tick": 2531.399,
+        "allocated_bytes_per_tick": 2233709.0
+      }
+    },
+    "before-inbox-change.log": {
+      "apply-state-delta": {
+        "calls": 125,
+        "us_per_tick": 386.789,
+        "allocated_bytes_per_tick": 768221.0
+      },
+      "input-add": {
+        "calls": 125,
+        "us_per_tick": 0.759,
+        "allocated_bytes_per_tick": 547.0
+      },
+      "input-clear": {
+        "calls": 125,
+        "us_per_tick": 0.33,
+        "allocated_bytes_per_tick": 315.0
+      },
+      "next-index": {
+        "calls": 125,
+        "us_per_tick": 0.282,
+        "allocated_bytes_per_tick": 176.0
+      },
+      "next[notification]/all": {
+        "calls": 125,
+        "us_per_tick": 0.32,
+        "allocated_bytes_per_tick": 360.0
+      },
+      "next[receipt]/anti": {
+        "calls": 125,
+        "us_per_tick": 56.095,
+        "allocated_bytes_per_tick": 1509.0
+      },
+      "normalize-results": {
+        "calls": 125,
+        "us_per_tick": 0.511,
+        "allocated_bytes_per_tick": 331.0
+      },
+      "propagate-dirty": {
+        "calls": 350,
+        "us_per_tick": 1.238,
+        "allocated_bytes_per_tick": 734.0
+      },
+      "stratum-0[changed]": {
+        "calls": 125,
+        "us_per_tick": 4.152,
+        "allocated_bytes_per_tick": 2066.0
+      },
+      "stratum-0[changed]/index": {
+        "calls": 125,
+        "us_per_tick": 0.166,
+        "allocated_bytes_per_tick": 112.0
+      },
+      "stratum-0[changed]/rules": {
+        "calls": 125,
+        "us_per_tick": 2.579,
+        "allocated_bytes_per_tick": 723.0
+      },
+      "stratum-0[changed]/store": {
+        "calls": 125,
+        "us_per_tick": 0.151,
+        "allocated_bytes_per_tick": 302.0
+      },
+      "stratum-1[item]": {
+        "calls": 100,
+        "us_per_tick": 2049.143,
+        "allocated_bytes_per_tick": 4309290.0
+      },
+      "stratum-1[item]/index": {
+        "calls": 100,
+        "us_per_tick": 1702.238,
+        "allocated_bytes_per_tick": 2969856.0
+      },
+      "stratum-1[item]/rules": {
+        "calls": 100,
+        "us_per_tick": 342.262,
+        "allocated_bytes_per_tick": 1338037.0
+      },
+      "stratum-1[item]/store": {
+        "calls": 100,
+        "us_per_tick": 1.44,
+        "allocated_bytes_per_tick": 750.0
+      },
+      "stratum-2[acknowledged,acknowledged]": {
+        "calls": 125,
+        "us_per_tick": 2.907,
+        "allocated_bytes_per_tick": 3252.0
+      },
+      "stratum-2[acknowledged,acknowledged]/index": {
+        "calls": 125,
+        "us_per_tick": 0.467,
+        "allocated_bytes_per_tick": 531.0
+      },
+      "stratum-2[acknowledged,acknowledged]/rules": {
+        "calls": 125,
+        "us_per_tick": 0.938,
+        "allocated_bytes_per_tick": 1206.0
+      },
+      "stratum-2[acknowledged,acknowledged]/store": {
+        "calls": 125,
+        "us_per_tick": 0.147,
+        "allocated_bytes_per_tick": 394.0
+      },
+      "tick": {
+        "calls": 125,
+        "us_per_tick": 2517.479,
+        "allocated_bytes_per_tick": 5092315.0
+      }
+    },
+    "before-sales-change.log": {
+      "apply-state-delta": {
+        "calls": 72,
+        "us_per_tick": 0.364,
+        "allocated_bytes_per_tick": 216.0
+      },
+      "input-add": {
+        "calls": 72,
+        "us_per_tick": 0.52,
+        "allocated_bytes_per_tick": 544.0
+      },
+      "input-clear": {
+        "calls": 72,
+        "us_per_tick": 0.613,
+        "allocated_bytes_per_tick": 312.0
+      },
+      "next-index": {
+        "calls": 72,
+        "us_per_tick": 0.066,
+        "allocated_bytes_per_tick": 160.0
+      },
+      "next[purchase]/anti": {
+        "calls": 72,
+        "us_per_tick": 663.522,
+        "allocated_bytes_per_tick": 3948676.0
+      },
+      "normalize-results": {
+        "calls": 72,
+        "us_per_tick": 0.437,
+        "allocated_bytes_per_tick": 216.0
+      },
+      "propagate-dirty": {
+        "calls": 240,
+        "us_per_tick": 1.54,
+        "allocated_bytes_per_tick": 939.0
+      },
+      "stratum-0[amounts]": {
+        "calls": 48,
+        "us_per_tick": 197.202,
+        "allocated_bytes_per_tick": 1407126.0
+      },
+      "stratum-0[amounts]/index": {
+        "calls": 48,
+        "us_per_tick": 0.086,
+        "allocated_bytes_per_tick": 64.0
+      },
+      "stratum-0[amounts]/rules": {
+        "calls": 48,
+        "us_per_tick": 195.424,
+        "allocated_bytes_per_tick": 1406171.0
+      },
+      "stratum-0[amounts]/store": {
+        "calls": 48,
+        "us_per_tick": 0.477,
+        "allocated_bytes_per_tick": 304.0
+      },
+      "stratum-1[revised]": {
+        "calls": 72,
+        "us_per_tick": 2792.401,
+        "allocated_bytes_per_tick": 6188958.0
+      },
+      "stratum-1[revised]/index": {
+        "calls": 72,
+        "us_per_tick": 2784.222,
+        "allocated_bytes_per_tick": 6186856.0
+      },
+      "stratum-1[revised]/rules": {
+        "calls": 72,
+        "us_per_tick": 2.305,
+        "allocated_bytes_per_tick": 901.0
+      },
+      "stratum-1[revised]/store": {
+        "calls": 72,
+        "us_per_tick": 0.354,
+        "allocated_bytes_per_tick": 272.0
+      },
+      "stratum-2[total]": {
+        "calls": 48,
+        "us_per_tick": 2.848,
+        "allocated_bytes_per_tick": 5811.0
+      },
+      "stratum-2[total]/index": {
+        "calls": 48,
+        "us_per_tick": 0.043,
+        "allocated_bytes_per_tick": 64.0
+      },
+      "stratum-2[total]/rules": {
+        "calls": 48,
+        "us_per_tick": 1.699,
+        "allocated_bytes_per_tick": 4920.0
+      },
+      "stratum-2[total]/store": {
+        "calls": 48,
+        "us_per_tick": 0.546,
+        "allocated_bytes_per_tick": 288.0
+      },
+      "stratum-3[acknowledged,acknowledged]": {
+        "calls": 72,
+        "us_per_tick": 4.113,
+        "allocated_bytes_per_tick": 3393.0
+      },
+      "stratum-3[acknowledged,acknowledged]/index": {
+        "calls": 72,
+        "us_per_tick": 0.285,
+        "allocated_bytes_per_tick": 509.0
+      },
+      "stratum-3[acknowledged,acknowledged]/rules": {
+        "calls": 72,
+        "us_per_tick": 2.868,
+        "allocated_bytes_per_tick": 1211.0
+      },
+      "stratum-3[acknowledged,acknowledged]/store": {
+        "calls": 72,
+        "us_per_tick": 0.132,
+        "allocated_bytes_per_tick": 456.0
+      },
+      "tick": {
+        "calls": 72,
+        "us_per_tick": 3675.318,
+        "allocated_bytes_per_tick": 11562118.0
+      }
+    },
+    "before-stock-change.log": {
+      "apply-state-delta": {
+        "calls": 156,
+        "us_per_tick": 853.807,
+        "allocated_bytes_per_tick": 1107894.0
+      },
+      "input-add": {
+        "calls": 156,
+        "us_per_tick": 0.989,
+        "allocated_bytes_per_tick": 528.0
+      },
+      "input-clear": {
+        "calls": 156,
+        "us_per_tick": 0.894,
+        "allocated_bytes_per_tick": 296.0
+      },
+      "next-index": {
+        "calls": 156,
+        "us_per_tick": 0.131,
+        "allocated_bytes_per_tick": 144.0
+      },
+      "next[stock]/anti": {
+        "calls": 156,
+        "us_per_tick": 950.39,
+        "allocated_bytes_per_tick": 1109998.0
+      },
+      "normalize-results": {
+        "calls": 156,
+        "us_per_tick": 0.633,
+        "allocated_bytes_per_tick": 176.0
+      },
+      "propagate-dirty": {
+        "calls": 312,
+        "us_per_tick": 1.264,
+        "allocated_bytes_per_tick": 528.0
+      },
+      "stratum-0[accepted]": {
+        "calls": 156,
+        "us_per_tick": 4610.827,
+        "allocated_bytes_per_tick": 8569187.0
+      },
+      "stratum-0[accepted]/index": {
+        "calls": 156,
+        "us_per_tick": 4599.727,
+        "allocated_bytes_per_tick": 8566329.0
+      },
+      "stratum-0[accepted]/rules": {
+        "calls": 156,
+        "us_per_tick": 6.767,
+        "allocated_bytes_per_tick": 1576.0
+      },
+      "stratum-0[accepted]/store": {
+        "calls": 156,
+        "us_per_tick": 0.669,
+        "allocated_bytes_per_tick": 402.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]": {
+        "calls": 156,
+        "us_per_tick": 3.994,
+        "allocated_bytes_per_tick": 5209.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/index": {
+        "calls": 156,
+        "us_per_tick": 0.39,
+        "allocated_bytes_per_tick": 611.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/rules": {
+        "calls": 156,
+        "us_per_tick": 1.337,
+        "allocated_bytes_per_tick": 2758.0
+      },
+      "stratum-1[adjusted,adjusted,adjusted]/store": {
+        "calls": 156,
+        "us_per_tick": 0.303,
+        "allocated_bytes_per_tick": 576.0
+      },
+      "tick": {
+        "calls": 156,
+        "us_per_tick": 6437.671,
+        "allocated_bytes_per_tick": 10798371.0
+      }
+    }
+  },
+  "validation": {
+    "rocq_build_command": "bash build.sh -j4",
+    "rocq_build_exit_code": 0,
+    "rocq_build_log": "ROCQ DEP VFILES\nROCQ compile theories/Carried.v\nROCQ compile theories/CostIncr.v\nROCQ compile theories/GirServer.v\nROCQ compile theories/CostAnalysis.v\nROCQ compile theories/GirWasmCarriedStep.v\nROCQ compile theories/CostCheck.v\nClosed under the global context\nROCQ compile extraction/Extract.v\nFile \"./extraction/Extract.v\", line 465, characters 0-3121:\nWarning: Setting extraction output directory by default to \"/work\". Use\n\"Set Extraction Output Directory\" or command line option \"-output-directory\"\nto set a different directory for extracted files to appear in.\n[extraction-default-directory,extraction,default]\nSection Variables:\nstep_suffix_save\n: pinsrows_frame L ->\n  pinsrows_frameF L ->\n  forall (q : step_input) (p : carried_step_plan) \n    (F : nat) (s : state) (st : list val),\n  step_pre L q ->\n  plan_static L q p ->\n  prefix_ready L q p s st ->\n  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->\n  wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st\n    (fun (s' : state) (st' : list val) =>\n     st' = [] /\\\n     (exists\n        (rd : list (list (list value))) (tabs : ctabs) \n      (rows : list (list gv)) (h hp : N),\n        suffix_ready q p rd tabs rows h hp s' /\\\n        suffix_bound q p rd rows h hp s'))\nlibrary_values\n: lib_ok alloc L\nlibrary_footprints\n: lib_okF alloc L\ninsertion_frame\n: pinsrows_frame L\ninsertion_footprints\n: pinsrows_frameF L\nL\n: prim_lib\nSection Variables:\nstep_suffix_save\n: pinsrows_frame L ->\n  pinsrows_frameF L ->\n  forall (q : step_input) (p : carried_step_plan) \n    (F : nat) (s : state) (st : list val),\n  step_pre L q ->\n  plan_static L q p ->\n  prefix_ready L q p s st ->\n  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->\n  wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st\n    (fun (s' : state) (st' : list val) =>\n     st' = [] /\\\n     (exists\n        (rd : list (list (list value))) (tabs : ctabs) \n      (rows : list (list gv)) (h hp : N),\n        suffix_ready q p rd tabs rows h hp s' /\\\n        suffix_bound q p rd rows h hp s'))\nlibrary_values\n: lib_ok alloc L\nlibrary_footprints\n: lib_okF alloc L\ninsertion_frame\n: pinsrows_frame L\ninsertion_footprints\n: pinsrows_frameF L\nL\n: prim_lib\nSection Variables:\nstep_suffix_save\n: pinsrows_frame L ->\n  pinsrows_frameF L ->\n  forall (q : step_input) (p : carried_step_plan) \n    (F : nat) (s : state) (st : list val),\n  step_pre L q ->\n  plan_static L q p ->\n  prefix_ready L q p s st ->\n  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->\n  wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st\n    (fun (s' : state) (st' : list val) =>\n     st' = [] /\\\n     (exists\n        (rd : list (list (list value))) (tabs : ctabs) \n      (rows : list (list gv)) (h hp : N),\n        suffix_ready q p rd tabs rows h hp s' /\\\n        suffix_bound q p rd rows h hp s'))\nlibrary_values\n: lib_ok alloc L\nlibrary_footprints\n: lib_okF alloc L\ninsertion_frame\n: pinsrows_frame L\ninsertion_footprints\n: pinsrows_frameF L\nL\n: prim_lib\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedLoadReady.v\nROCQ compile theories/GirWasmCarriedRetain.v\nROCQ compile theories/GirWasmCarriedDataNeed.v\nROCQ compile theories/GirWasmCarriedProvedStep.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nSection Variables:\nload_library_values\n: lib_ok alloc L\nload_library_footprints\n: lib_okF alloc L\nload_copy_provenance\n: forall (q : load_input) (F : nat) (s : state) (st : list val)\n    (rows : list (list gv)) (top : N) (m3 : N -> byte) \n    (p c : nat -> Z),\n  load_pre L q ->\n  load_trace q F s st rows top m3 p c ->\n  load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c\nload_buffer_separation\n: forall (q : load_input) (F : nat) (s : state) (st : list val)\n    (rows : list (list gv)) (top : N) (m3 : N -> byte) \n    (p c : nat -> Z),\n  load_pre L q ->\n  load_trace q F s st rows top m3 p c -> load_buffers_separate (li_sts q) p c\nL\n: prim_lib\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedLoadObl.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedLoadClose.v\nROCQ compile theories/GirWasmCarriedProvedSuffix.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nload_genh_ready_proved\n     : forall (q : load_input) (F : nat) (s : state) (st : list val),\n       load_pre proved_lib q ->\n       invoke F (li_module q) (li_entry q) [V32 (Z.of_nat (li_base q))]\n         (li_globals q) (li_mem q) =\n       ONormal s st ->\n       exists (rows : list (list gv)) (top : N),\n         genc_load (li_gc q) (li_state q) = Some (map GA rows) /\\\n         crep (li_prog q) (map GA rows) (li_state q) /\\\n         st = [V32 0] /\\\n         carried_ready (li_module q) (li_sts q) rows (s_globals s) (s_mem s) /\\\n         nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\\\n         loaded_strings (li_sts q) rows (mem_bytes (li_mem q))\n           (mem_bytes (s_mem s)) (li_hp q) top\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedSuffixTab.v\nROCQ compile theories/GirWasmDefinitionTrace.v\nROCQ compile theories/GirWasmCarriedDecode.v\nROCQ compile theories/GirWasmOutputTrace.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nSection Variables:\nstep_tables_arrays\n: forall (q : step_input) (p : carried_step_plan),\n  step_pre L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true\nstep_prefix_tables\n: forall (q : step_input) (p : carried_step_plan) \n    (F : nat) (s : state) (st : list val) (hp : N) \n    (G vs : list gv) (ws : list val),\n  step_pre L q ->\n  plan_static L q p ->\n  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->\n  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))\n    (gp_defs (gk_step (si_gc q))) =\n  Some G ->\n  gevals G [] (cp_es p) = Some vs ->\n  st = rev ws ->\n  minv L (heap_base (length (si_sts q))) (si_module q) \n    (cp_cE p) (cp_Gs p) [] G [] (length (c_locals (cp_c1 p))) hp s ->\n  prefix_tables q p G vs ws s hp\nlibrary_values\n: lib_ok alloc L\nlibrary_footprints\n: lib_okF alloc L\ninsertion_none\n: no_insertion L\nL\n: prim_lib\nSection Variables:\nstep_tables_arrays\n: forall (q : step_input) (p : carried_step_plan),\n  step_pre L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true\nstep_prefix_tables\n: forall (q : step_input) (p : carried_step_plan) \n    (F : nat) (s : state) (st : list val) (hp : N) \n    (G vs : list gv) (ws : list val),\n  step_pre L q ->\n  plan_static L q p ->\n  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->\n  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))\n    (gp_defs (gk_step (si_gc q))) =\n  Some G ->\n  gevals G [] (cp_es p) = Some vs ->\n  st = rev ws ->\n  minv L (heap_base (length (si_sts q))) (si_module q) \n    (cp_cE p) (cp_Gs p) [] G [] (length (c_locals (cp_c1 p))) hp s ->\n  prefix_tables q p G vs ws s hp\nlibrary_values\n: lib_ok alloc L\nlibrary_footprints\n: lib_okF alloc L\ninsertion_none\n: no_insertion L\nL\n: prim_lib\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateful.v\nROCQ compile theories/GirWasmCarriedStateOrigin.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateAlloc.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateShape.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateLayout.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateTrace.v\nROCQ compile theories/GirWasmCarriedRowRelocate.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateFoot.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedOutputOperands.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedDeltaMerge.v\nClosed under the global context\nClosed under the global context\nROCQ compile theories/GirWasmCarriedStateOutputs.v\nClosed under the global context\nClosed under the global context\nClosed under the global context\nstep_gst_sound_proved_st\n     : forall (q : step_input) (F : nat) (s : state) \n         (st : list val) (c : GirServer.gst) (own : bool) \n         (t : ctabs) (inputs : db),\n       step_pre proved_lib_st q ->\n       GirServer.gst_ok c ->\n       GirServer.gs_mode c = Some (si_gc q, GirServer.KH) ->\n       GirServer.gst_tabs c (si_gc q) own = Some t ->\n       GirServer.pre GirServer.KH t = tagged (si_rows q) ->\n       si_fuel q = Carried.cst_fuel (GirServer.gs_c c) ->\n       si_prog q = Carried.cst_prog (GirServer.gs_c c) ->\n       si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs) ->\n       invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]\n         (si_globals q) (si_mem q) =\n       ONormal s st ->\n       step_result q s st /\\\n       (exists (sp : GirServer.gstep) (outputs : db),\n          GirServer.gst_tick c own inputs = Some (sp, outputs) /\\\n          GirServer.gst_ok (GirServer.gp_new sp) /\\\n          Carried.step_ok (GirServer.gp_step sp) /\\\n          tick (si_fuel q) (si_prog q) (Carried.cst_db (GirServer.gs_c c))\n            inputs =\n          Some\n            (Carried.cst_db (GirServer.gs_c (GirServer.gp_new sp)), outputs))\n",
+    "runtime_tests": "sparse_index: 300 index cases, 205 differential ticks, restores, snapshots, empty tables; 1014/1023 tree nodes shared\nincr_memo: 49 differential ticks, physical reuse, eviction, restore, isolation and fuel passed\nincr_agrees: todo: each stratum's heads once on ids\nincr_agrees: todo: 120 ticks agree (40 changed the state, 114 incremental from a carried state, 12 of them rolled back)\nincr_agrees: todo: 120 ticks agree (50 changed the state, 113 incremental from a carried state, 6 of them rolled back)\nincr_agrees: todo: 120 ticks agree (33 changed the state, 114 incremental from a carried state, 11 of them rolled back)\nincr_agrees: todo: 120 ticks agree (46 changed the state, 114 incremental from a carried state, 7 of them rolled back)\nincr_agrees: todo: 120 ticks agree (44 changed the state, 114 incremental from a carried state, 9 of them rolled back)\nincr_agrees: rooms: 192 ticks agree (44 changed the state, 182 incremental from a carried state, 0 of them rolled back)\nincr_agrees: rooms: 192 ticks agree (107 changed the state, 182 incremental from a carried state, 0 of them rolled back)\nincr_agrees: rooms: 189 ticks agree (105 changed the state, 179 incremental from a carried state, 0 of them rolled back)\nincr_agrees: rooms: 192 ticks agree (60 changed the state, 182 incremental from a carried state, 0 of them rolled back)\nincr_agrees: rooms: 192 ticks agree (100 changed the state, 182 incremental from a carried state, 0 of them rolled back)\nincr_agrees: timers: 200 ticks agree (136 changed the state, 190 incremental from a carried state, 0 of them rolled back)\nincr_agrees: timers: 200 ticks agree (121 changed the state, 190 incremental from a carried state, 0 of them rolled back)\nincr_agrees: timers: 200 ticks agree (129 changed the state, 190 incremental from a carried state, 0 of them rolled back)\nincr_agrees: timers: 200 ticks agree (126 changed the state, 190 incremental from a carried state, 0 of them rolled back)\nincr_agrees: timers: 200 ticks agree (130 changed the state, 190 incremental from a carried state, 0 of them rolled back)\n",
+    "strict_fixture_and_smoke_checks": "ok: 7 relations, 7 rules in 3 strata (+3 next rules); verified checker accepted\nsource policy passed (current source tree): /work/codestyles.ol\ncost of each rule bounded by a polynomial of degree 0 in the sizes of what it matched (theories/Bound.v); --bounds shows them\nkeys and answers:\n       proved: keep notification: every notification fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key notification(mid)\n       proved: key receipt(mid)\nproofs took 0.1 s of CPU (slowest: key notification(mid), 0.1 s); 0 proofs reused from earlier compiles, 4 checked now\nok: 7 relations, 7 rules in 3 strata (+3 next rules); verified checker accepted\nsource policy passed (current source tree): /work/codestyles.ol\ncost of each rule bounded by a polynomial of degree 1 in the sizes of what it matched (theories/Bound.v); --bounds shows them\nkeys and answers:\n       proved: keep job: every job fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key job(jid)\n       proved: key lease(jid)\nproofs took 0.1 s of CPU (slowest: key job(jid), 0.1 s); 0 proofs reused from earlier compiles, 4 checked now\nok: 11 relations, 12 rules in 5 strata (+5 next rules); verified checker accepted\nsource policy passed (current source tree): /work/codestyles.ol\ncost of each rule bounded by a polynomial of degree 0 in the sizes of what it matched (theories/Bound.v); --bounds shows them\nkeys and answers:\n       proved: keep member: every member fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: keep parent: every parent fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: keep deny: every deny fact whose key no update or delete accepted is carried over (Keep.tick_keeps)\n       proved: key member(user, group)\n       proved: key parent(child, group)\n       proved: key grant(group, document)\n       proved: key deny(user, document)\nproofs took 0.1 s of CPU (slowest: key member(user, group), 0.1 s); 0 proofs reused from earlier compiles, 6 checked now\nok: 7 relations, 7 rules in 4 strata (+2 next rules); verified checker accepted\nsource policy passed (current source tree): /work/codestyles.ol\ncost of each rule bounded by a polynomial of degree 2 in the sizes of what it matched (theories/Bound.v); --bounds shows them\ninput contracts (validated before evaluation):\n       checked input key set_price\ninferred of views, and proved:\n       revised(oid, amount) => 0 <= amount\nkeys and answers:\n       proved: key purchase(oid)\n       proved: key revised(oid)\n       proved: key amounts(rid, status)\nproofs took 0.1 s of CPU (slowest: inferring lemmas about views, 0.1 s); 0 proofs reused from earlier compiles, 5 checked now\nok: 4 relations, 6 rules in 2 strata (+2 next rules); verified checker accepted\nsource policy passed (current source tree): /work/codestyles.ol\ncost of each rule bounded by a polynomial of degree 1 in the sizes of what it matched (theories/Bound.v); --bounds shows them\ninput contracts (validated before evaluation):\n       checked input key adjust\ninferred of views, and proved:\n       accepted(sku, qty) => 0 <= qty\nkeys and answers:\n       proved: key stock(sku)\n       proved: key accepted(sku)\nproofs took 0.1 s of CPU (slowest: inferring lemmas about views, 0.1 s); 0 proofs reused from earlier compiles, 5 checked now\nRunning native inbox-read scale=3 (check)\nAPPBENCH backend=native profile=inbox-read scale=3 facts=144 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning incr inbox-read scale=3 (check)\nAPPBENCH backend=incr profile=inbox-read scale=3 facts=144 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning wasm inbox-read scale=3 (check)\nAPPBENCH backend=wasm profile=inbox-read scale=3 facts=144 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning wasm-rc inbox-read scale=3 (check)\nAPPBENCH backend=wasm profile=inbox-read scale=3 facts=144 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning native inbox-change scale=3 (check)\nAPPBENCH backend=native profile=inbox-change scale=3 facts=144 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning incr inbox-change scale=3 (check)\nAPPBENCH backend=incr profile=inbox-change scale=3 facts=144 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm inbox-change scale=3 (check)\nAPPBENCH backend=wasm profile=inbox-change scale=3 facts=144 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm-rc inbox-change scale=3 (check)\nAPPBENCH backend=wasm profile=inbox-change scale=3 facts=144 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning native sales-read scale=3 (check)\nAPPBENCH backend=native profile=sales-read scale=3 facts=120 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning incr sales-read scale=3 (check)\nAPPBENCH backend=incr profile=sales-read scale=3 facts=120 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning wasm sales-read scale=3 (check)\nAPPBENCH backend=wasm profile=sales-read scale=3 facts=120 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning wasm-rc sales-read scale=3 (check)\nAPPBENCH backend=wasm profile=sales-read scale=3 facts=120 ticks=4 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=12\nRunning native sales-change scale=3 (check)\nAPPBENCH backend=native profile=sales-change scale=3 facts=120 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning incr sales-change scale=3 (check)\nAPPBENCH backend=incr profile=sales-change scale=3 facts=120 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning wasm sales-change scale=3 (check)\nAPPBENCH backend=wasm profile=sales-change scale=3 facts=120 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning wasm-rc sales-change scale=3 (check)\nAPPBENCH backend=wasm profile=sales-change scale=3 facts=120 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning native stock-change scale=3 (check)\nAPPBENCH backend=native profile=stock-change scale=3 facts=120 ticks=13 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=39\nRunning incr stock-change scale=3 (check)\nAPPBENCH backend=incr profile=stock-change scale=3 facts=120 ticks=13 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=39\nRunning wasm stock-change scale=3 (check)\nAPPBENCH backend=wasm profile=stock-change scale=3 facts=120 ticks=13 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=39\nRunning wasm-rc stock-change scale=3 (check)\nAPPBENCH backend=wasm profile=stock-change scale=3 facts=120 ticks=13 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=39\nRunning native jobs-idle scale=3 (check)\nAPPBENCH backend=native profile=jobs-idle scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning incr jobs-idle scale=3 (check)\nAPPBENCH backend=incr profile=jobs-idle scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm jobs-idle scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-idle scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm-rc jobs-idle scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-idle scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning native jobs-ready scale=3 (check)\nAPPBENCH backend=native profile=jobs-ready scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning incr jobs-ready scale=3 (check)\nAPPBENCH backend=incr profile=jobs-ready scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm jobs-ready scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-ready scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm-rc jobs-ready scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-ready scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning native jobs-claim scale=3 (check)\nAPPBENCH backend=native profile=jobs-claim scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning incr jobs-claim scale=3 (check)\nAPPBENCH backend=incr profile=jobs-claim scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm jobs-claim scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-claim scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm-rc jobs-claim scale=3 (check)\nAPPBENCH backend=wasm profile=jobs-claim scale=3 facts=128 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning native acl-read scale=3 (check)\nAPPBENCH backend=native profile=acl-read scale=3 facts=42 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning incr acl-read scale=3 (check)\nAPPBENCH backend=incr profile=acl-read scale=3 facts=42 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning wasm acl-read scale=3 (check)\nAPPBENCH backend=wasm profile=acl-read scale=3 facts=42 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning wasm-rc acl-read scale=3 (check)\nAPPBENCH backend=wasm profile=acl-read scale=3 facts=42 ticks=6 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=18\nRunning native acl-revoke scale=3 (check)\nAPPBENCH backend=native profile=acl-revoke scale=3 facts=42 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning incr acl-revoke scale=3 (check)\nAPPBENCH backend=incr profile=acl-revoke scale=3 facts=42 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm acl-revoke scale=3 (check)\nAPPBENCH backend=wasm profile=acl-revoke scale=3 facts=42 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nRunning wasm-rc acl-revoke scale=3 (check)\nAPPBENCH backend=wasm profile=acl-revoke scale=3 facts=42 ticks=5 status=checked median_us=0.000 min_us=0.000 reps=0 samples=0 checked_ticks=15\nMedian microseconds per tick (trace-average batches, **not p95**).\n\n| Profile | Scale | native | incr | wasm | wasm-rc |\n| --- | ---: | ---: | ---: | ---: | ---: |\n| inbox-read | 3 | checked | checked | checked | checked |\n| inbox-change | 3 | checked | checked | checked | checked |\n| sales-read | 3 | checked | checked | checked | checked |\n| sales-change | 3 | checked | checked | checked | checked |\n| stock-change | 3 | checked | checked | checked | checked |\n| jobs-idle | 3 | checked | checked | checked | checked |\n| jobs-ready | 3 | checked | checked | checked | checked |\n| jobs-claim | 3 | checked | checked | checked | checked |\n| acl-read | 3 | checked | checked | checked | checked |\n| acl-revoke | 3 | checked | checked | checked | checked |\n",
+    "grid": "720 rule comparisons and 50 changing-state ticks passed before the final bulk/no-op guards; its incidental timing is excluded from performance evidence.",
+    "timed_matrix_cases": 60,
+    "diagnostic_profile_cases": 6,
+    "notes": "Earlier development proof builds were interrupted/restarted after source changes; only the completed final build is reported."
+  },
+  "runner_scripts": {
+    "measure-host.sh": "#!/usr/bin/env bash\nset -euo pipefail\nexport OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g'\nexport OL_STD=/work/std\nexport APPBENCH_SCALES=\"${2:-1000}\"\nexport APPBENCH_BACKENDS=incr\ncase \"$1\" in\n  before*) export APPBENCH_EXE=scratch/sparse-writes/appbench-before.exe ;;\n  after*) export APPBENCH_EXE=scratch/sparse-writes/appbench-after.exe ;;\n  *) exit 2 ;;\nesac\nbash bench/apps/docker.sh measure \"scratch/sparse-writes/$1-$APPBENCH_SCALES\"\n",
+    "measure-series.sh": "#!/usr/bin/env bash\nset -euo pipefail\nif [[ $# -gt 0 ]]; then\n  status=$(docker wait \"$1\")\n  [[ \"$status\" == 0 ]] || { echo \"Proof build failed: $status\"; exit 1; }\nfi\nfor run in before-1 after-1 after-2 before-2; do\n  benchq -Kind headless -Cores 2 -Name \"ol-sparse-$run\" -- bash scratch/sparse-writes/measure-host.sh \"$run\" 1000\ndone\nfor scale in 10 100; do\n  benchq -Kind headless -Cores 2 -Name ol-sparse-scaling -- bash scratch/sparse-writes/measure-host.sh after-scaling \"$scale\"\ndone\nbenchq -Kind headless -Cores 2 -Name ol-sparse-profile -- bash scratch/sparse-writes/profile-host.sh\n",
+    "profile-host.sh": "#!/usr/bin/env bash\nset -euo pipefail\nexport OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g'\nbash scripts/wasmrt.sh 'bash scratch/sparse-writes/profile-inner.sh'\n",
+    "profile-inner.sh": "#!/usr/bin/env bash\nset -euo pipefail\nexport OL_STD=/work/std\nmkdir scratch/sparse-writes/profile\nfor version in before after; do\n  for profile in stock-change sales-change inbox-change; do\n    APPBENCH_PROFILE_INCR=1 \"scratch/sparse-writes/appbench-$version.exe\" incr \"$profile\" 1000 \\\n      > \"scratch/sparse-writes/profile/$version-$profile.log\" 2>&1\n  done\ndone\n"
+  }
+}

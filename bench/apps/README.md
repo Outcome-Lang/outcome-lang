@@ -10,13 +10,17 @@ The [profiling investigation](investigation-2026-11-10.md) separates table
 replacement/compaction from query work and tests reuse of recursive indexes.
 The [production optimization results](production-2026-11-10.md) record the
 proved implementation, before/after timings, and remaining regressions.
+The [sparse-write results](sparse-writes-2026-11-10.md) measure production
+first-key index repair, including allocation savings and remaining scans.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Programs without recursive strata use the
 original incremental evaluator directly. Table retention can be disabled for A/B runs
 with `OL_WASM_RETAIN=0`; it is independent of `OL_WASM_FUSE`. This still computes
-replacement rows and their deltas. Sparse writes that really change a table
-still rebuild it; constant-time keyed state maintenance remains future work.
+replacement rows and their deltas. The incremental interpreter now patches
+first-key indexes for sparse writes to known keys, reusing unchanged tree
+branches. Its fact lists still need scans, and changed Wasm tables still need
+replacement; constant-time full writes remain future work.
 
 | App | Profiles | State at scale N | What it can expose |
 | --- | --- | --- | --- |
