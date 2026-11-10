@@ -43,6 +43,7 @@ theories/GridPlan.v
 theories/IvmTick.v
 theories/IdMap.v
 theories/IncrMemo.v
+theories/SparseIndex.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v

@@ -7030,6 +7030,26 @@ val citick_go_memo :
   icplan -> imap option -> int -> itab -> imap -> rel list -> db -> rcache ->
   id_result option * rcache
 
+val tree_edit : value -> (db -> db) -> ixt -> ixt option
+
+val bucket_edit : bool -> fact -> db -> db
+
+val tree_edits : bool -> db -> ixt -> ixt option
+
+val small_delta : int -> db -> db -> bool
+
+val patch_index : db -> kindex -> db -> db -> kindex
+
+val repair_entry : rentry option -> rentry -> db -> db -> rentry
+
+val rel_rows : rel -> db -> (string * value list) list
+
+val needs_index_repair : rel -> rentry -> db -> db -> bool
+
+val repair_one : itab -> imap -> db -> db -> itab -> rel -> imap -> imap
+
+val repair_maps : rel list -> itab -> imap -> db -> db -> itab -> imap -> imap
+
 type carry =
 | CNone0
 | COld of pstate * rmap option

@@ -44,6 +44,11 @@
  (libraries oc_core zarith ollang))
 
 (test
+ (name sparse_index)
+ (modules sparse_index)
+ (libraries oc_core zarith ollang))
+
+(test
  (name gir_retain)
  (modules gir_retain)
  (libraries oc_core zarith))

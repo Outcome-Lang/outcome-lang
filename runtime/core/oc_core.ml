@@ -28243,6 +28243,159 @@ let citick_go_memo ic po fuel t0 m chd inputs k0 =
        k')
   else ((citick_go_id ic po fuel t0 m chd inputs), k0)
 
+(** val tree_edit : value -> (db -> db) -> ixt -> ixt option **)
+
+let rec tree_edit k0 edit = function
+| IxLeaf -> None
+| IxNode (l0, key1, fs, r) ->
+  (match value_cmp k0 key1 with
+   | Eq -> Some (IxNode (l0, key1, (edit fs), r))
+   | Lt ->
+     option_map (fun l' -> IxNode (l', key1, fs, r)) (tree_edit k0 edit l0)
+   | Gt ->
+     option_map (fun r' -> IxNode (l0, key1, fs, r')) (tree_edit k0 edit r))
+
+(** val bucket_edit : bool -> fact -> db -> db **)
+
+let bucket_edit add1 f fs =
+  if add1
+  then norm (f :: fs)
+  else List.filter (fun g -> negb (fact_eqb f g)) fs
+
+(** val tree_edits : bool -> db -> ixt -> ixt option **)
+
+let rec tree_edits add1 fs t0 =
+  match fs with
+  | [] -> Some t0
+  | f :: rest ->
+    (match tree_edit (first_key f) (bucket_edit add1 f) t0 with
+     | Some t' -> tree_edits add1 rest t'
+     | None -> None)
+
+(** val small_delta : int -> db -> db -> bool **)
+
+let rec small_delta fuel adds dels =
+  match adds with
+  | [] ->
+    (match dels with
+     | [] -> true
+     | _ :: rest ->
+       ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> false)
+          (fun n0 -> small_delta n0 [] rest)
+          fuel))
+  | _ :: rest ->
+    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+       (fun _ -> false)
+       (fun n0 -> small_delta n0 rest dels)
+       fuel)
+
+(** val patch_index : db -> kindex -> db -> db -> kindex **)
+
+let patch_index fresh1 ix adds dels =
+  if small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ
+       0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) adds
+       dels
+  then (match ix with
+        | IxTree (t0, rest) ->
+          (match rest with
+           | [] ->
+             (match tree_edits false dels t0 with
+              | Some t1 ->
+                (match tree_edits true adds t1 with
+                 | Some t2 -> IxTree (t2, [])
+                 | None -> build_kindex first_key fresh1)
+              | None -> build_kindex first_key fresh1)
+           | _ :: _ -> build_kindex first_key fresh1)
+        | _ -> build_kindex first_key fresh1)
+  else build_kindex first_key fresh1
+
+(** val repair_entry : rentry option -> rentry -> db -> db -> rentry **)
+
+let repair_entry old e adds dels =
+  let (fs, o) = e in
+  (match fs with
+   | [] -> ([], None)
+   | _ :: _ ->
+     (match o with
+      | Some _ -> e
+      | None ->
+        (fs, (Some
+          (match old with
+           | Some r ->
+             let (_, o0) = r in
+             (match o0 with
+              | Some ix -> patch_index fs ix adds dels
+              | None -> build_kindex first_key fs)
+           | None -> build_kindex first_key fs)))))
+
+(** val rel_rows : rel -> db -> (string * value list) list **)
+
+let rel_rows r fs =
+  List.filter (fun f ->
+    (fun (a : string) b -> a == b || String.equal a b) (fst f) r) fs
+
+(** val needs_index_repair : rel -> rentry -> db -> db -> bool **)
+
+let needs_index_repair r e adds dels =
+  let (l0, o) = e in
+  (match l0 with
+   | [] -> false
+   | _ :: _ ->
+     (match o with
+      | Some _ -> false
+      | None ->
+        (||)
+          (existsb (fun f ->
+            (fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+            adds)
+          (existsb (fun f ->
+            (fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+            dels)))
+
+(** val repair_one :
+    itab -> imap -> db -> db -> itab -> rel -> imap -> imap **)
+
+let repair_one oldT oldM adds dels t0 r m =
+  match tid t0 r with
+  | Some i ->
+    (match NMap.find i m with
+     | Some e ->
+       if needs_index_repair r e adds dels
+       then NMap.add i
+              (repair_entry (ifind oldT oldM r) e (rel_rows r adds)
+                (rel_rows r dels))
+              m
+       else m
+     | None -> m)
+  | None -> m
+
+(** val repair_maps :
+    rel list -> itab -> imap -> db -> db -> itab -> imap -> imap **)
+
+let rec repair_maps rs oldT oldM adds dels t0 m =
+  match rs with
+  | [] -> m
+  | r :: rest ->
+    repair_maps rest oldT oldM adds dels t0
+      (repair_one oldT oldM adds dels t0 r m)
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
@@ -28356,7 +28509,8 @@ let ist_tick i inputs =
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                   i.ist_ids; ist_db = (apply_delta i.ist_db adds dels);
-                  ist_c = (CId (t', m', d',
+                  ist_c = (CId (t',
+                  (repair_maps (ist_plan i).ip_nh t0 m adds dels t' m'), d',
                   (match po with
                    | Some _ -> Some mf
                    | None -> None),

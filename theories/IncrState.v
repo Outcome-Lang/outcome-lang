@@ -34,7 +34,7 @@
     ([IdMap.citick_go_id_ag]); [ist_ok] keeps that [pstate] as a witness. *)
 
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo SparseIndex.
 Import ListNotations.
 
 (** What stands for the state between ticks. *)
@@ -142,7 +142,8 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
           match result with
           | Some (T', M', d', adds, dels, outs, Mf) =>
               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (apply_delta (ist_db i) adds dels)
-                      (CId T' M' d' (match Po with Some _ => Some Mf | None => None end) K'), adds, dels, outs)
+                      (CId T' (repair_maps (ip_nh (ist_plan i)) T M adds dels T' M') d'
+                        (match Po with Some _ => Some Mf | None => None end) K'), adds, dels, outs)
           | None => None
           end
         else ist_full i inputs
@@ -341,17 +342,26 @@ Proof.
       try contradiction; [| exact S].
     destruct R as [Ht' [Hx' [HA' [Hb' [Hd' [-> [-> [-> [HAf Hbf]]]]]]]]].
     destruct S as [Htk [Hdb' [Hps' [K' [HP' [Ha Hdl]]]]]].
+    assert (HSrc : source_ok T M).
+    { apply (source_ok_ag T M (ps_map ps) HA). exact (proj1 (proj2 (proj1 (proj2 (proj2 G))))). }
+    destruct (repair_maps_ag (ip_nh (ist_plan i)) T M adds' dels' T' M' (ps_map ps') Ht' HA' Hb') as [HAr Hbr].
+    assert (HDelta : map_delta (ip_nh (ist_plan i)) T M (ps_map ps') adds' dels').
+    { replace (ist_plan i) with (iplan_of (ist_prog i)) by (unfold ist_plan; rewrite Hp; reflexivity).
+      exact (carried_map_delta (ist_fuel i) (ist_prog i) ps ps' (ist_db i)
+        (apply_delta (ist_db i) adds' dels') T M adds' dels' (proj1 (proj2 (proj2 G))) Hps' HA Ha Hdl). }
+    destruct (repair_ps_ok (ip_nh (ist_plan i)) T M adds' dels' (ist_fuel i) (ist_prog i) ps'
+      (apply_delta (ist_db i) adds' dels') _ HSrc Hps' K' HP' HDelta) as [Hpr [Kr HPr]].
     cbn [ist_db ist_prog ist_plan ist_cplan ist_fuel]. split; [exact Htk |].
     split; [| split; [reflexivity | split; [reflexivity | split; assumption]]].
     unfold ist_ok. cbn [ist_cplan ist_icp ist_wf ist_c]. unfold ist_prog, ist_plan in *. cbn [ist_cplan].
     split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
-    split; [exact HKnext |]. exists ps', (match Pg, ps_dirty ps with None, Some _ => None | _, _ => Some mf end).
+    split; [exact HKnext |]. exists (repair_ps (ip_nh (ist_plan i)) T M adds' dels' ps'), (match Pg, ps_dirty ps with None, Some _ => None | _, _ => Some mf end).
     rewrite Hd. split.
     + unfold ghost_ok, ist_prog, ist_plan. cbn [ist_cplan ist_db ist_fuel].
-      split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hps' |]. split; [exact K' |].
-      rewrite Hd in HP'. exact HP'.
+      split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hpr |]. split; [exact Kr |].
+      rewrite Hd in HPr. exact HPr.
     + split; [exact Hd' |]. split; [exact Hoff |]. split; [exact Hic |]. split; [exact Ht' |]. split; [exact Hx' |].
-      split; [exact HA' |]. split; [exact Hb' |].
+      split; [exact HAr |]. split; [exact Hbr |].
       destruct Po as [P|]; destruct Pg as [Pr|]; cbn [pag] in HP |- *; try contradiction; [split; assumption | exact I].
 Qed.
 
