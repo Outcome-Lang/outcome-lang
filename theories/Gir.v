@@ -352,6 +352,52 @@ Definition tpair (n kc v1 v2 : nat) (r : gv) : option gv :=
 
 Definition tpairs (n kc v1 v2 : nat) (t : list gv) : option (list gv) := all_some (map (tpair n kc v1 v2) t).
 
+(** ** The closure of a linear rule ([PClosure], the reach pass's primitive)
+
+    What GirGen's semi-naive loop computes for a recursive stratum whose
+    only recursive rule is [H(k, z) :- H(k, y), E(y, z)]
+    ([GirFuseReach]), by definition: from the table [tab] and the rows
+    [del] the previous round added, a round joins [del] with the edges
+    [E] ([cl_join]: a row [(k, z)] for each row [(k, y)] of [del], in
+    order, and each row [(y', z)] of [E] whose first column equals [y], in
+    order), keeps the sorted rows [tab] lacks ([gminus] of [sort_dedup])
+    and adds them ([gmerge]); the rounds stop when one adds nothing, after
+    at most [n] tests of the condition (the loop's fuel, as [XWhile]
+    counts it); [None] past that, or where the loop's code would fail (a
+    [del] row not a pair, more rows than [PLen] counts). The edges must be
+    pairs that decode, strictly sorted ([PClosure]'s condition): then each
+    [y]'s edges are the rows the loop's binary searches find. *)
+Definition cl_adj (E : list gv) (y : gv) : list gv :=
+  flat_map (fun e => match e with
+                     | GT [a; b] =>
+                         match dec a, dec y with Some u, Some w => if value_eqb u w then [b] else [] | _, _ => [] end
+                     | _ => []
+                     end) E.
+
+Definition cl_join (E del : list gv) : list gv :=
+  flat_map (fun d => match d with GT [k; y] => map (fun z => GT [k; z]) (cl_adj E y) | _ => [] end) del.
+
+Definition cl_pair (d : gv) : bool := match d with GT [_; _] => true | _ => false end.
+
+(** An edge: a pair whose fields decode. *)
+Definition cl_dpair (e : gv) : bool :=
+  match e with GT [a; b] => match dec a, dec b with Some _, Some _ => true | _, _ => false end | _ => false end.
+
+Definition cl_edges_ok (E : list gv) : bool :=
+  in_range (Z.of_nat (length E)) && forallb cl_dpair E && gsorted row_cmp E.
+
+Fixpoint cl_go (E : list gv) (n : nat) (tab del : list gv) : option (list gv) :=
+  match n with
+  | O => None
+  | S n' =>
+      if in_range (Z.of_nat (length del)) && forallb cl_pair del then
+        match gminus row_cmp (sort_dedup row_cmp (cl_join E del)) tab with
+        | [] => match n' with O => None | S _ => Some tab end
+        | news => cl_go E n' (gmerge row_cmp tab news) news
+        end
+      else None
+  end.
+
 (** ** Primitives *)
 
 (** A piece of text [PAppend] writes, over its arguments (after the
@@ -419,10 +465,13 @@ Inductive prim : Type :=
                             (* pairs [(K, v)] (key of type [ts], value of type [t]) to the
                                group code's rows by key, each row's values folded by [c]
                                from [z] ([grefold]): the fusion pass's rewrite 7 *)
-| PGroupFoldT (c : ctree) (z : value) (n kc v1 v2 : nat).
+| PGroupFoldT (c : ctree) (z : value) (n kc v1 v2 : nat)
                             (* [PGroupFold] over the pairs [tpair n kc v1 v2] of a table's
                                rows, in table order: rewrite 7 over the table itself
                                (GirFuseTab) *)
+| PClosure (ts : list ty).  (* a table, the rows its last round added, edges, the fuel: the
+                               table where the semi-naive rounds of H(k, z) :- H(k, y), E(y, z)
+                               stop ([cl_go]): the reach pass ([GirFuseReach]) *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -492,6 +541,11 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
             match tpairs n kc v1 v2 t with Some l => gfold_sem c z l | None => None end
           else None
       | None => None
+      end
+  | PClosure _, [ta; da; ea; GI f] =>
+      match tab_rows ta, tab_rows da, tab_rows ea with
+      | Some tab, Some del, Some E => if cl_edges_ok E then option_map GA (cl_go E (Z.to_nat f) tab del) else None
+      | _, _, _ => None
       end
   | _, _ => None
   end.

@@ -12,6 +12,7 @@
    still checked against the interpreter wherever OL_GEN=check is honoured. *)
 
 module C = Oc_core
+module Reachcache = Reachcache
 
 let string_of_chars (l : char list) : string =
   let b = Buffer.create (List.length l) in
@@ -41,6 +42,11 @@ let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.con
    (measurement) adds mixed_lib's in-place insertion (PInsRows, proved
    under its separate frame contract, WasmInsRowsRun) to it. *)
 let proved_only = match Sys.getenv_opt "OL_WASM_LIB" with Some ("proved" | "proved_ins") -> true | _ -> false
+let reach_cache = not proved_only && Sys.getenv_opt "OL_WASM_FUSE" = Some "rc" && Reachcache.enabled ()
+
+(* Diagnostic counters of the last registered instance: hits, misses,
+   exact graph changes. Loads/reclaims clear entries but retain counters. *)
+let reach_cache_stats : (unit -> int * int * int) ref = ref (fun () -> 0, 0, 0)
 
 let blib : C.prim_lib =
   match Sys.getenv_opt "OL_WASM_LIB" with
@@ -99,6 +105,23 @@ let blib : C.prim_lib =
         when (kc, v1, v2) = (0, 1, 2) || (kc, v1, v2) = (1, 0, 2) || (kc, v1, v2) = (2, 0, 1) ->
           (match C.prim_rt pr ats with
            | Some rt -> Some (rt, C.f_tabfold z kc v2 (match t with C.YRef _ -> true | _ -> false))
+           | None -> None)
+      | _ -> blib.C.pl_inst pr ats) }
+
+(* The reach rewrite is proved; its BFS implementation is experimental.
+   Keep it out of the proved-only library, including proved_ins. *)
+let blib : C.prim_lib =
+  if proved_only then blib else
+  { blib with C.pl_inst = (fun pr ats ->
+      let r2 = C.YT [ C.YI; C.YI ] in
+      match pr, ats with
+      | C.PClosure _, [ C.YA a; C.YA d; e; C.YI ]
+        when a = r2 && d = r2 && (e = C.YA r2 || e = C.YRef r2) ->
+          (match C.prim_rt pr ats with
+           | Some rt ->
+               let eref = e = C.YRef r2 in
+               let f = C.f_closure eref in
+               Some (rt, if reach_cache then Reachcache.wrap eref f else f)
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
@@ -179,6 +202,7 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
   | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
   | Some "gf" -> (match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p)
+  | Some "rc" -> (match ni with Some n -> C.fuse_reach n p | None -> C.fuse_all p)
   | Some "tb" -> (match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p)
   | Some "ln" -> (match ni with Some n -> C.fuse_lines false n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
@@ -391,7 +415,7 @@ let prim_str (p : C.prim) : string =
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch (_, u) -> if u then "PBsearchU" else "PBsearch" | C.PRBsearch _ -> "PRBsearch"
   | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
-  | C.PGroupFold _ -> "PGroupFold" | C.PGroupFoldT _ -> "PGroupFoldT"
+  | C.PGroupFold _ -> "PGroupFold" | C.PGroupFoldT _ -> "PGroupFoldT" | C.PClosure _ -> "PClosure"
 
 (* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)
 let dump_full = Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "2"
@@ -726,8 +750,11 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
       if Sys.getenv_opt "OL_WASM_FUSE_DUMP" <> None then
         List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step).C.gp_defs;
       let logged = ref [] in
-      let lib = if variant 'p' then { blib with C.pl_inst = (fun pr ats ->
-        if not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } else blib in
+      let has_closure = ref false in
+      let lib = { blib with C.pl_inst = (fun pr ats ->
+        (match pr with C.PClosure _ -> has_closure := true | _ -> ());
+        if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
+        blib.C.pl_inst pr ats) } in
       match C.compile_carried lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
@@ -774,6 +801,12 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
              computes the same. Host-side until compile_carried exports it
              itself (proposed to the compiler piece). *)
           let m' = { m' with C.wm_exports = m'.C.wm_exports @ [ ("ctop", C.EGlobal 1) ] } in
+          let m' = if not (reach_cache && !has_closure) then m' else begin
+            assert (List.length m'.C.wm_globals = 2);
+            { m' with C.wm_globals = m'.C.wm_globals @
+                [{ C.gl_type = C.I32; C.gl_mut = true; C.gl_init = Big_int_Z.zero_big_int }];
+              C.wm_exports = m'.C.wm_exports @ [("reach_cache", C.EGlobal 2)] }
+          end in
           match C.encode0 m' with
           | Some bytes ->
               let b = string_of_chars bytes in
@@ -817,6 +850,11 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let* dump = Wasmrt.func i "dump" ":i" in
   let* hp = Wasmrt.global i "hp" in
   let* ctop = Wasmrt.global i "ctop" in
+  (* The optional export exists only when the module actually contains a
+     cached closure. Other programs incur no cache storage reservation. *)
+  let cache_global = if reach_cache then
+      (match Wasmrt.global i "reach_cache" with Ok g -> Some g | Error _ -> None)
+    else None in
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
   let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
   (* the codec's layouts, once *)
@@ -838,6 +876,41 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      (Wasmrt.view_ok): every use goes through [mem ()] *)
   let vw = ref (Wasmrt.view i) in
   let mem () = if Wasmrt.view_ok i !vw then !vw else (vw := Wasmrt.view i; !vw) in
+  let cache_totals = Array.make 3 0 in
+  let cache_counts () =
+    let counts = Array.copy cache_totals in
+    (match cache_global with
+     | Some g ->
+         let at = Wasmrt.global_get i g in
+         if at > 0 then (match Wasmrt.read i at 12 with
+           | Some s -> for k = 0 to 2 do
+               counts.(k) <- counts.(k) + (Int32.to_int (String.get_int32_le s (4*k)) land 0xffffffff)
+             done
+           | None -> ())
+     | None -> ());
+    counts.(0), counts.(1), counts.(2)
+  in
+  reach_cache_stats := cache_counts;
+  let cache_clear () = match cache_global with
+    | None -> ()
+    | Some g ->
+        let h, m, c = cache_counts () in
+        cache_totals.(0) <- h; cache_totals.(1) <- m; cache_totals.(2) <- c;
+        ignore (Wasmrt.global_set i g 0)
+  in
+  (* Reserve below the carried top, outside every future input/scratch
+     arena. A dump/clear/load reclaims this region and starts a cold cache.
+     If the reservation cannot fit, BFS still runs with caching disabled. *)
+  let cache_reserve top = match cache_global with
+    | None -> true
+    | Some g ->
+        let at = (top + 7) land (-8) in
+        let finish = at + Reachcache.bytes in
+        if finish > 0xffffffff || not (Wasmrt.mem_reserve i finish) then true
+        else Wasmrt.write i at (String.make 64 '\000') &&
+             Wasmrt.global_set i hp finish && Wasmrt.global_set i ctop finish &&
+             Wasmrt.global_set i g at
+  in
   (* in place, through the codec (the view, layouts prepared once). The
      lifetime rule: the rows a call leaves in memory (its header and
      everything it points to) are read right after that call returns and
@@ -877,6 +950,9 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   let threshold () = match fixed_threshold with Some t -> t | None -> max (4 lsl 20) (2 * !live) in
   let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
   let t_step = ref 0. and n_step = ref 0 in
+  if prof && reach_cache then at_exit (fun () ->
+    let h, m, c = cache_counts () in
+    Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
     Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
@@ -887,12 +963,13 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
   (* clear, then the tables built from [facts]; the carried region's size
      after it is the live size *)
   let load_facts facts =
+    cache_clear ();
     match Wasmrt.call clear [||] with
     | Some base -> (
         match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
-            | Some top -> bottom := base; live := top - base; next_base := -1; true
+            | Some top -> bottom := base; live := top - base; next_base := -1; cache_reserve top
             | None -> false)
         | _ -> false)
     | None -> false

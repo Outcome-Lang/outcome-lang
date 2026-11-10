@@ -89,6 +89,7 @@ theories/WasmGroup.v
 theories/WasmGroupV.v
 theories/WasmGroupFold.v
 theories/WasmTabFold.v
+theories/WasmClosure.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
@@ -208,6 +209,8 @@ theories/GirFuseRespProg.v
 theories/GirFuseFold.v
 theories/GirFuseTab.v
 theories/GirFuseLines.v
+theories/GirFuseReach.v
+theories/ClosureCore.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v

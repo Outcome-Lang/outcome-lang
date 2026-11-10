@@ -37,5 +37,5 @@
 ; the Wasm backend's tick: compile (proved), encode, run, through the codec
 (library
  (name girwasm)
- (modules girwasm)
+ (modules girwasm reachcache)
  (libraries wasmrt wasmio oc_core gir_hook unix))

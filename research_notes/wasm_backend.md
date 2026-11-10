@@ -1,5 +1,72 @@
 # A proved WebAssembly backend for GIR
 
+## Reach closure and bounded memoization (2026-11-10)
+
+`OL_WASM_FUSE=rc` composes the existing `fuse_lines` pass with the recovered
+and checked `GirFuseReach` rewrite. A matching single-head linear recursive
+loop, `H(k,z) :- H(k,y), E(y,z)`, over two integer columns becomes one
+`PClosure`. Other schemas retain the original loop. Its experimental Wasm
+implementation uses adjacency runs, a queue and a visited byte per node,
+then emits sorted rows. It replaces the rounds' repeated sorts, minus,
+merge and array copies. The original benchmark source is unchanged.
+
+Add `OL_WASM_REACH_CACHE=1` to memoize that closure across requests. The
+cache belongs to one Wasm instance. It compares the complete ordered edge
+table and the ordered node columns of the initial table and delta. For
+single-key inputs it leaves the key (often the request ID) out of the memo
+and constructs fresh result rows with the current key on a hit. Multiple
+keys still use BFS. Reuse requires at least the successful call's fuel;
+smaller budgets run the primitive again. `ClosureCore.cl_go_morefuel`
+states the corresponding value-level property.
+
+Storage is bounded to 576 KiB: one graph page and eight FIFO entry pages.
+The graph fits up to 4,092 edges; an entry fits 8,188 node IDs in total
+across its table, delta and result. Larger inputs/results bypass the memo.
+Graph contents are compared exactly, including same-size edits; no hash
+or pointer identity can produce a hit. A graph change invalidates entries
+before publishing its new snapshot. Entry validity is published last.
+
+The host reserves the cache below the carried region's top, outside all
+future input and scratch arenas. Loads, rollback reloads and reclamation
+discard entries. Failed reservation disables the cache while retaining
+BFS. A failed step invalidates the instance until reload. Sparse integer
+ID ranges can still make the dense BFS bail; the server's existing
+interpreter fallback supplies the result. That path is tested.
+
+**Proof scope:** the GIR rewrite and the value-level closure lemmas are
+proved. The BFS machine implementation and memo wrapper are experimental,
+not proved `inst_ok`/`inst_okF` instances. Both remain opt-in and are
+excluded from `OL_WASM_LIB=proved` and `proved_ins`. The established
+stateful soundness theorem and proved library are not weakened.
+
+`runtime/test/wasm_reach.ml` checks 4,248 primitive cases per configuration
+and 94 generated/server ticks. The five configurations (cache off/on,
+forced reclamation, zero input gap and insufficient cache memory) pass:
+21,240 primitive comparisons and 470 ticks in total. Coverage includes
+cycles, empty graphs, independent keys, large signed IDs, fuel exhaustion,
+eight cached seed sets, eviction, bounded-storage bypass, changed request
+IDs, edge deletion/replacement/insertion, reloads and injected failures.
+A separate check confirms the proved-only library excludes the primitive.
+Logs: `scratch/wasm-recovery/reach-runtime.log` in the main checkout.
+
+The full registered Rocq build passes, including the closed
+`step_gst_sound_proved_st` theorem. Broader regressions pass: 536
+proved-library stateful ticks, 336 carried ticks, 2,400 randomized native
+generator comparisons and 7,002 server agreement ticks. All six suite
+programs pass with baseline fusion, closure and closure+memo, as do the
+three retained-state workloads. The final host change avoids reserving
+cache storage for modules without a matching closure; the new tests and
+all six suite programs pass after that change too. Logs are
+`reach-proofs.log`, `reach-verify.log` and `reach-final-runtime.log` beside
+the runtime log.
+
+`runtime/bench/reachcachebench.ml` retains the graph and changes the request
+ID on every tick. Its `single`, `eight` and `many` workloads cycle through
+1, 8 and 32 source nodes, checking every response. The existing suite is
+still the cold/reload measurement. `OL_SUITE_CHECK_ONLY=1` runs either
+harness's correctness checks without timing; measured runs go through
+benchq using `scratch/wasm-recovery/reach-bench-{host,linux}.sh`.
+
 ## Fix 2026-11-10: empty replacement tables compile
 
 Commit `a77607a` restores the standard reach and report benchmarks.

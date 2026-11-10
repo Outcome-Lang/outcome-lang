@@ -522,6 +522,8 @@ Definition prim_rt (p : prim) (ats : list gty) : option gty :=
       | Some (YT cols) => option_map (fun kt => YL (YT [kt; YSum YI YU])) (nth_error cols kc)
       | _ => None
       end
+  (* the reach pass's closure ([GirFuseReach]): the table's type *)
+  | PClosure _, [YA r; _; _; YI] => Some (YA r)
   | _, _ => None
   end.
 

@@ -8388,6 +8388,18 @@ val tpair : int -> int -> int -> int -> gv -> gv option
 
 val tpairs : int -> int -> int -> int -> gv list -> gv list option
 
+val cl_adj : gv list -> gv -> gv list
+
+val cl_join : gv list -> gv list -> gv list
+
+val cl_pair : gv -> bool
+
+val cl_dpair : gv -> bool
+
+val cl_edges_ok : gv list -> bool
+
+val cl_go : gv list -> int -> gv list -> gv list -> gv list option
+
 type rpiece =
 | RLit of string
 | RStr of int
@@ -8423,6 +8435,7 @@ type prim =
 | PAppend of rpiece list
 | PGroupFold of ty list * ty * ctree * value
 | PGroupFoldT of ctree * value * int * int * int * int
+| PClosure of ty list
 
 val raws : gv list -> value list option
 
@@ -9860,6 +9873,44 @@ val lines_prog : bool -> int -> gprog -> gprog
 
 val fuse_lines : bool -> int -> gprog -> gprog
 
+val gveqr : gv -> gv -> bool
+
+val tyleq : ty list -> ty list -> bool
+
+val primeqr : prim -> prim -> bool
+
+val lbr : (ge -> ge -> bool) -> ge list -> ge list -> bool
+
+val teqr : ge -> ge -> bool
+
+val bst0 : int -> bool -> ge
+
+val edget : int -> ge
+
+val joint : int -> int -> ge
+
+val newst : ty list -> int -> int -> ge
+
+val roundt : ty list -> int -> ge
+
+val bodyt0 : ty list -> int -> int -> ge
+
+val condt : ge
+
+val fastt : ty list -> Big_int_Z.big_int -> ge -> int -> ge
+
+val tcpar : ge -> (ty list * int) option
+
+val epar : ge -> int option
+
+val rrw0 : int -> ge -> ge option
+
+val rdefs0 : int -> ge list -> ge list
+
+val reach_prog : int -> gprog -> gprog
+
+val fuse_reach : int -> gprog -> gprog
+
 val show_loop : instr list
 
 val show_set : instr list
@@ -10213,3 +10264,35 @@ val tf_emit : instr list
 val tf_body : Big_int_Z.big_int -> int -> int -> instr list
 
 val f_tabfold : Big_int_Z.big_int -> int -> int -> bool -> func
+
+val cl_max64 : Big_int_Z.big_int
+
+val cl_min64 : Big_int_Z.big_int
+
+val cl_rowa : int -> int -> instr list
+
+val cl_incr : int -> instr list
+
+val cl_fori : int -> int -> instr list -> instr list
+
+val cl_chk_sorted : int -> int -> int -> instr list
+
+val cl_minmax : int -> int -> int -> instr list
+
+val cl_setup : int -> instr list
+
+val cl_runs : int -> instr list
+
+val cl_push : int -> instr list
+
+val cl_bfs : int -> instr list
+
+val cl_emit : int -> instr list
+
+val cl_group : int -> instr list
+
+val cl_body0 : int -> int -> instr list
+
+val cl_locals : vt list
+
+val f_closure : bool -> func

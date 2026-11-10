@@ -248,6 +248,10 @@ let run name file state inputs =
          (String.length body) (fnv body) bytes hash;
        exit 1
    | _ -> ());
+  if Sys.getenv_opt "OL_SUITE_CHECK_ONLY" = Some "1" then begin
+    for _ = 1 to 32 do ignore (tick ()) done;
+    Printf.printf "suite %s: agreement checks passed (no timing)\n%!" name
+  end else begin
   measure "suite" name 0 (fun () -> ignore (Sys.opaque_identity (tick ())));
   (* OL_LOOP_SECS=S keeps ticking for S seconds, for an external profiler *)
   match Sys.getenv_opt "OL_LOOP_SECS" with
@@ -257,6 +261,7 @@ let run name file state inputs =
         for _ = 1 to 20 do ignore (Sys.opaque_identity (tick ())) done
       done
   | None -> ()
+  end
 
 let todos n =
   List.init n (fun k ->

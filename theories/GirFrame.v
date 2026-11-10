@@ -378,7 +378,54 @@ Proof.
   destruct (all_some (map (tpair n kc v1 v2) t)); cbn [option_map map]; reflexivity.
 Qed.
 
-Lemma prim_sem_erase: forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
+
+(** [PClosure]'s parts see no location. *)
+Lemma cl_adj_erase : forall E y, cl_adj (map erase E) (erase y) = map erase (cl_adj E y).
+Proof.
+  intros E y. unfold cl_adj. induction E as [|e E IH]; [reflexivity |].
+  cbn [map flat_map]. rewrite IH, map_app. f_equal.
+  destruct e as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|a [|b [|c l]]]; ers; try reflexivity.
+  rewrite !dec_erase. destruct (dec a), (dec y); try reflexivity. destruct (value_eqb _ _); reflexivity.
+Qed.
+
+Lemma cl_join_erase : forall E del, cl_join (map erase E) (map erase del) = map erase (cl_join E del).
+Proof.
+  intros E del. unfold cl_join. induction del as [|d del IH]; [reflexivity |].
+  cbn [map flat_map]. rewrite IH, map_app. f_equal.
+  destruct d as [| | | | l | | | | | | n l]; ers; try reflexivity.
+  destruct l as [|k [|y [|c l]]]; ers; try reflexivity.
+  fold (cl_adj (map erase E) (erase y)). fold (cl_adj E y).
+  rewrite cl_adj_erase, !map_map. apply map_ext. intros z. rewrite erase_GT. reflexivity.
+Qed.
+
+Lemma cl_pair_erase : forall l, forallb cl_pair (map erase l) = forallb cl_pair l.
+Proof.
+  induction l as [|x l IH]; [reflexivity |]. cbn [map forallb]. rewrite IH. f_equal.
+  destruct x as [| | | | l' | | | | | | n l']; ers; try reflexivity. destruct l' as [|a [|b [|c l']]]; reflexivity.
+Qed.
+
+Lemma cl_edges_ok_erase : forall E, cl_edges_ok (map erase E) = cl_edges_ok E.
+Proof.
+  intros E. unfold cl_edges_ok. rewrite length_map, (gsorted_erase row_cmp row_cmp_erase). f_equal. f_equal.
+  induction E as [|x l IH]; [reflexivity |]. cbn [map forallb]. rewrite IH. f_equal.
+  destruct x as [| | | | l' | | | | | | n l']; ers; try reflexivity.
+  destruct l' as [|a [|b [|c l']]]; ers; try reflexivity. cbn [cl_dpair]. rewrite !dec_erase. reflexivity.
+Qed.
+
+Lemma cl_go_erase : forall E n tab del,
+  cl_go (map erase E) n (map erase tab) (map erase del) = option_map (map erase) (cl_go E n tab del).
+Proof.
+  intros E n. induction n as [|n IH]; intros tab del; [reflexivity |]. cbn [cl_go].
+  rewrite length_map, cl_pair_erase. destruct (_ && _); [| reflexivity].
+  rewrite cl_join_erase, (sort_dedup_erase row_cmp row_cmp_erase), (gminus_erase row_cmp row_cmp_erase).
+  destruct (gminus row_cmp (sort_dedup row_cmp (cl_join E del)) tab) as [|x r]; cbn [map].
+  - destruct n; reflexivity.
+  - change (erase x :: map erase r) with (map erase (x :: r)).
+    rewrite (gmerge_erase row_cmp row_cmp_erase). apply IH.
+Qed.
+
+Lemma prim_sem_erase : forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
 Proof.
   intros p vs. destruct p.
   - (* PUn *) destruct vs as [|a [|b vs]]; try reflexivity. cbn [map prim_sem]. rewrite dec_erase.
@@ -450,6 +497,14 @@ Proof.
     rewrite length_map. destruct (in_range _); [| reflexivity].
     rewrite tpairs_erase. destruct (tpairs _ _ _ _ t) as [l|]; [| reflexivity]. cbn [option_map].
     apply gfold_sem_erase.
+  - (* PClosure *) destruct vs as [|a [|b [|c [|d [|e vs]]]]]; try reflexivity.
+    2: { cbn [map]. destruct d; reflexivity. }
+    destruct d as [| | n | | | | | | | | ]; ers; try reflexivity.
+    cbn [prim_sem]. rewrite !tab_rows_erase.
+    destruct (tab_rows a) as [tab|]; [| reflexivity]. destruct (tab_rows b) as [del|]; [| reflexivity].
+    destruct (tab_rows c) as [E|]; [| reflexivity]. cbn [option_map].
+    rewrite cl_edges_ok_erase. destruct (cl_edges_ok E); [| reflexivity].
+    rewrite cl_go_erase. destruct (cl_go E (Z.to_nat n) tab del); cbn [option_map]; [rewrite erase_GA |]; reflexivity.
 Qed.
 
 (** ** Evaluation does not see locations *)
