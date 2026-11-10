@@ -41,6 +41,17 @@ result. `replacement_defs_scope` proves these definitions all use the
 same earlier global context. These prerequisites do not yet close the
 whole-prefix allocation trace or the delta-output footprint proof.
 
+`GirWasmCarriedStateAlloc.compiled_head_born` now proves the allocation
+certificate for an actual compiled `cg_head ... XNil` returning a
+non-bottom array. The proof follows the generated sort/merge pipeline,
+distinguishes the empty-left identity merge from allocating vector
+merges, and follows the identity `PArr` conversion. It retains a source
+snapshot, agreement below its top, row-byte origins, and fresh buffer
+bounds. `born_vector_payloads` derives exclusion of the table's own row
+buffer from its string payloads. The remaining step is whole-prefix
+composition and the delta/output decoding footprint, not another
+primitive allocation contract.
+
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree
 with `ist_tick` on outputs, additions, deletions and dumped state. Cases
