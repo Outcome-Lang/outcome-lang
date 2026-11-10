@@ -5,6 +5,8 @@
 // of a relation (its key, its properties, how long its facts last) is written in
 // a block after it.
 
+use "std/text.ol".
+
 // Routes below prove that every request gets exactly one reply.
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
@@ -21,7 +23,7 @@ output redirect(rid: int, location: str) {
 }
 
 // Decode a submitted title once, at the route boundary. State stores its string.
-refine Title = str where value != "" && len(value) <= 200.
+refine Title = str where visible(value) > 0 && len(value) <= 200.
 
 state  todo(id: int, title: str, done: bool) {
   key id.
