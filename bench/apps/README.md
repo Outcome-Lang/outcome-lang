@@ -15,6 +15,9 @@ first-key index repair, including allocation savings and remaining scans.
 The [persistent-state results](persistent-state-2026-11-10.md) measure removal
 of flat state copies, scan-aware list retention, stock scaling to 100,000 rows,
 and a separate SQLite durable-server benchmark.
+The [read-performance follow-up](read-performance-2026-11-10.md) compares all
+three interpreter versions and measures filtering unrelated rows before
+allocating their variable bindings.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Programs without recursive strata use the
@@ -24,8 +27,10 @@ replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
 branches. Keyed tables now use those roots as their state, with row lists and
 whole-state snapshots materialized on demand. Relations with unkeyed scans
-retain strict lists alongside their indexes to preserve tail sharing. Full
-scans, validation and changed Wasm tables still have separate costs.
+retain strict lists alongside their indexes to preserve tail sharing. Unkeyed
+scans reject rows using an outer equality or constant before allocating their
+variable bindings. Full scans, validation and changed Wasm tables still have
+separate costs.
 
 | App | Profiles | State at scale N | What it can expose |
 | --- | --- | --- | --- |
