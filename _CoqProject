@@ -239,3 +239,4 @@ theories/GirWasmCarriedStateAlloc.v
 theories/GirWasmCarriedStateLayout.v
 theories/GirWasmDefinitionTrace.v
 theories/GirWasmCarriedStateTrace.v
+theories/GirWasmCarriedStateFoot.v

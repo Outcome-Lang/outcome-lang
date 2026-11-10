@@ -20,10 +20,9 @@ descriptor's bounds suffice; tuple padding is not silently assumed to
 be bounded by `rmem`. These facts are proved, but do **not** yet establish
 `step_prefix_tables` for the whole generated prefix.
 
-Remaining provenance work: recover the per-definition allocation trace
-from `step_reached`; frame each earlier table across later definitions
-that use only the pre-table global context; compose row origins through
-the added/removed-row `PMinusRows` calls and the output decoding code.
+Remaining provenance work: compose row origins through the
+added/removed-row `PMinusRows` calls and the output decoding code, and
+frame the declared outputs against each replacement table.
 Then instantiate `step_gst_sound_st_from_provenance` with the resulting
 proof. The compiler and its accepted fragment have not been changed to
 avoid this obligation. There is no unconditional stateful STEP theorem
@@ -38,8 +37,8 @@ generated expressions, plans, rules and heads; context bounds through
 both flat and recursive strata; and `cgh_next_replacements`, which
 recovers one distinct generating definition per non-inserting next-table
 result. `replacement_defs_scope` proves these definitions all use the
-same earlier global context. These prerequisites do not yet close the
-whole-prefix allocation trace or the delta-output footprint proof.
+same earlier global context. The whole-prefix allocation trace is now
+closed below; the delta-output footprint proof remains open.
 
 `GirWasmCarriedStateAlloc.compiled_head_born` now proves the allocation
 certificate for an actual compiled `cg_head ... XNil` returning a
@@ -48,9 +47,8 @@ distinguishes the empty-left identity merge from allocating vector
 merges, and follows the identity `PArr` conversion. It retains a source
 snapshot, agreement below its top, row-byte origins, and fresh buffer
 bounds. `born_vector_payloads` derives exclusion of the table's own row
-buffer from its string payloads. The remaining step is whole-prefix
-composition and the delta/output decoding footprint, not another
-primitive allocation contract.
+buffer from its string payloads. The remaining step is the delta/output
+decoding footprint.
 
 `GirWasmCarriedStateLayout.proved_st_replacement_layout` connects those
 facts to the actual carried-step plan, including bounds on every
@@ -61,9 +59,17 @@ that trace from `step_reached`, through the input/prologue and output
 code. Consequently `proved_st_prefix_allocations` now discharges, for
 every next table in the concrete stateful prefix, entry-top freshness,
 final capacity bounds, and exclusion of its own buffer from string
-payloads. **The pairwise table footprints and output footprints in
-`prefix_tables` remain open.** The unconditional stateful STEP assembly
-has not yet been instantiated.
+payloads.
+
+`GirWasmCarriedStateFoot.proved_st_table_buffers_apart` and
+`proved_st_table_values_apart` now close pairwise capacity separation and
+inter-table value footprints for the concrete prefix. Earlier globals
+are represented below each later table's pointer; later replacement
+definitions use only the common pre-table context. The proof restores
+that context's footprint in each actual intermediate memory before
+applying the existing compiler footprint simulation. **Only the output
+footprints in `prefix_tables` remain open.** The unconditional stateful
+STEP assembly has not yet been instantiated.
 
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree

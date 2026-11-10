@@ -17,7 +17,12 @@ Theorem definition_event_head : forall db M F cE Gsf Gf sf hpf locbound entry j 
     lslice (s_locals sf) k 2 = [V32 p; V32 cnt] /\
     nth_error Gf (entry + j) = Some (GA rows) /\
     rflat (mem_bytes (s_mem sf)) hpf (YA te) [V32 p; V32 cnt] (GA rows) /\
-    born_vector lo (mem_bytes (s_mem sf)) hpf (YV te) [V32 p; V32 cnt] (GL rows).
+    born_vector lo (mem_bytes (s_mem sf)) hpf (YV te) [V32 p; V32 cnt] (GL rows) /\
+    db + N.of_nat (List.length (c_data cE)) <= Z.to_N p /\
+    (forall i0 t0 k0 v0, (i0 < entry + j)%nat ->
+      nth_error Gsf i0 = Some (t0, k0) -> nth_error Gf i0 = Some v0 ->
+      rflat (mem_bytes (s_mem sf)) (Z.to_N p) t0
+        (lslice (s_locals sf) k0 (nflat t0)) v0).
 Proof.
   intros db M F cE Gsf Gf sf hpf locbound entry j d lo C rs h te k
     (Gsb & Gb & Gsa & Ga & ci & rt & body & cb & kl & sb & se & hb & he & ws & v &
@@ -36,12 +41,30 @@ Proof.
   assert (V : v = GA rows) by congruence. subst v.
   rewrite app_nil_r in Stack1. apply (f_equal (@rev val)) in Stack1.
   rewrite !rev_involutive in Stack1. rewrite Stack1 in *; clear Stack1.
+  assert (Fresh : hb <= Z.to_N p).
+  { destruct Birth as (te0 & p0 & cnt0 & rows0 & m0 & hp0 & Et & Ew & Ev0 & Fresh & Rest).
+    injection Ew as <- <-. exact Fresh. }
   exists p, cnt, rows. split; [exact Slice |]. split.
   - rewrite EG. replace (entry + j)%nat with (List.length Gb) by lia.
     rewrite nth_error_app2, Nat.sub_diag by lia. reflexivity.
   - split; [eapply rflat_mono; [exact Memory | exact Value1] |].
-    eapply born_vector_lower; [exact Lower |].
-    eapply born_vector_frame; [exact Value1 | exact Birth | exact Memory].
+    split.
+    + eapply born_vector_lower; [exact Lower |].
+      eapply born_vector_frame; [exact Value1 | exact Birth | exact Memory].
+    + split.
+      { pose proof Inv as (_ & _ & _ & [DataBound _] & _). lia. }
+      intros i0 t0 k0 v0 Before Es Ev.
+      rewrite EGs, nth_error_app1 in Es by lia.
+      rewrite EG, nth_error_app1 in Ev by lia.
+      pose proof Inv as (_ & _ & _ & _ & Env & _ & Bounds & _).
+      destruct (menv_nth _ _ _ _ _ _ _ Env Es) as (v1 & Ev1 & Rv).
+      assert (V0 : v1 = v0) by congruence. subst v1.
+      unfold mbound in Bounds. rewrite Forall_forall in Bounds.
+      specialize (Bounds _ (nth_error_In _ _ Es)). cbn [fst snd] in Bounds.
+      rewrite (lslice_frame (List.length (c_locals ci)) (s_locals sb) (s_locals sf))
+        by assumption.
+      eapply rflat_mono; [| exact Rv]. split; [| exact Fresh].
+      exact (proj1 (mono_trans _ _ _ _ _ _ (proj2 (proj2 (proj2 Gr1))) Memory)).
 Qed.
 
 Print Assumptions definition_event_head.
@@ -126,7 +149,7 @@ Qed.
 (** The concrete prefix restores freshness, capacity bounds and the
     table's own string-payload separation. Inter-table/output footprints
     are separate remaining parts of prefix_tables. *)
-Theorem proved_st_prefix_allocations : forall q p F s st hp G,
+Theorem proved_st_table_birth : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
@@ -134,8 +157,13 @@ Theorem proved_st_prefix_allocations : forall q p F s st hp G,
   minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
     (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
   forall k tk pt cnt v, tab_arr q p G s k tk pt cnt v ->
-    si_hp q <= Z.to_N pt /\ cap_hi tk pt cnt <= hp /\
-    arr_payloads_out (mem_bytes (s_mem s)) tk pt cnt (List.length (rows_of v)).
+    exists rows, v = GA rows /\
+    rflat (mem_bytes (s_mem s)) hp (YA (tab_ty tk)) [V32 pt; V32 cnt] (GA rows) /\
+    born_vector (si_hp q) (mem_bytes (s_mem s)) hp (YV (tab_ty tk)) [V32 pt; V32 cnt] (GL rows) /\
+    heap_base (List.length (si_sts q)) + N.of_nat (List.length (c_data (cp_cE p))) <= Z.to_N pt /\
+    (forall it i0 t0 k0 v0, nth_error (cp_tables p) k = Some (XGlob it) ->
+      (i0 < it)%nat -> nth_error (cp_Gs p) i0 = Some (t0, k0) -> nth_error G i0 = Some v0 ->
+      rflat (mem_bytes (s_mem s)) (Z.to_N pt) t0 (lslice (s_locals s) k0 (nflat t0)) v0).
 Proof.
   intros q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v
     (St & i & kl & Table & Tyi & Slice & Val).
@@ -161,11 +189,35 @@ Proof.
     exact Tyi. }
   destruct (definition_event_head _ _ _ _ _ _ _ _ _ _ _ _ _ C (next_rules (si_prog q)) h (tab_ty tk) kl
     Event Head ltac:(discriminate) Slot)
-    as (pt0 & cnt0 & rows & Slice0 & Val0 & Value & Birth).
+    as (pt0 & cnt0 & rows & Slice0 & Val0 & Value & Birth & DataBound & Prior).
   rewrite Slice in Slice0. injection Slice0 as Ep Ec.
   subst pt0 cnt0.
   replace (List.length (cp_Gi p ++ cp_Gt p) + (List.length earlier + k))%nat with (n + k)%nat in Val0 by lia.
-  rewrite Val in Val0. injection Val0 as Ev. rewrite Ev.
+  rewrite Val in Val0. injection Val0 as Ev.
+  exists rows. split; [exact Ev |]. split; [exact Value |]. split; [exact Birth |].
+  split; [exact DataBound |].
+  intros it i0 t0 k0 v0 Et Before Es Ev0.
+  rewrite Tables, nth_error_map, nth_error_seq' in Et by exact K.
+  cbn [option_map] in Et. injection Et as <-.
+  exact (Prior i0 t0 k0 v0 ltac:(lia) Es Ev0).
+Qed.
+
+Print Assumptions proved_st_table_birth.
+
+Theorem proved_st_prefix_allocations : forall q p F s st hp G,
+  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt cnt v, tab_arr q p G s k tk pt cnt v ->
+    si_hp q <= Z.to_N pt /\ cap_hi tk pt cnt <= hp /\
+    arr_payloads_out (mem_bytes (s_mem s)) tk pt cnt (List.length (rows_of v)).
+Proof.
+  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v Tab.
+  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
+    as (rows & -> & Value & Birth & DataBound & Prior).
   exact (born_vector_payloads tk _ _ _ _ _ _ Birth).
 Qed.
 
