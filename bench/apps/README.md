@@ -8,6 +8,8 @@ The implementations and deterministic seed/trace generators are in
 The [initial measured baseline](baseline-2026-11-10.md) includes all three scales.
 The [profiling investigation](investigation-2026-11-10.md) separates table
 replacement/compaction from query work and tests reuse of recursive indexes.
+The [production optimization results](production-2026-11-10.md) record the
+proved implementation, before/after timings, and remaining regressions.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Programs without recursive strata use the
