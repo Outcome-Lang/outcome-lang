@@ -67,6 +67,42 @@ still the cold/reload measurement. `OL_SUITE_CHECK_ONLY=1` runs either
 harness's correctness checks without timing; measured runs go through
 benchq using `scratch/wasm-recovery/reach-bench-{host,linux}.sh`.
 
+### Measured reach results at `cb62732`
+
+Five interleaved rounds after all builds/tests finished, benchq headless
+two cores, Docker Linux CPU 3, `ol-dev:wasmrt`, OCaml 5.3.0+flambda,
+`OL_WASM_LIB=mixed`. Baseline is `OL_WASM_FUSE=1`; BFS is `rc`; memo is
+`rc` with `OL_WASM_REACH_CACHE=1`. Every one of the 60 runs passed its
+response checks. Units are microseconds. Module columns are medians of
+the five profiler means; tick columns are medians of the five harness
+sample medians. Tick time includes host input/output and response checks
+(plus load/reset for cold), but no HTTP. Module means can exceed a
+full-tick median because they include all calls and outliers.
+
+| Workload | Baseline module | BFS module | Memo module | Baseline tick | BFS tick | Memo tick |
+|---|---:|---:|---:|---:|---:|---:|
+| cold/reload reach-200 | 42.9 | 15.9 | 16.1 | 56.703 | 31.102 | 31.795 |
+| retained, repeated source | 35.5 | 10.2 | 8.3 | 34.954 | 11.035 | 8.766 |
+| retained, eight sources | 45.4 | 10.6 | 8.3 | 45.389 | 11.550 | 8.887 |
+| retained, 32 sources | 46.1 | 11.2 | 11.6 | 46.734 | 11.899 | 12.230 |
+
+Cold BFS is 2.70x faster inside Wasm and 1.82x faster per full tick.
+Memoized full ticks improve 3.99x for repeated requests and 5.11x for
+eight rotating sources, each against the corresponding retained-state
+baseline. The cache contributes a further 20.6% and 23.1% reduction in
+full-tick time beyond BFS in those two workloads.
+
+Cache counters across the five runs: cold 0 hits / 4,997 misses; repeated
+source 16,635 / 5; eight sources 16,635 / 40; 32 sources 0 / 16,795. Thus
+the cold improvement is independent of cache reuse. Cycling through 32
+sources exceeds the eight-entry cache; its full-tick median was 0.331 us
+(2.8%) above BFS alone. The cache remains optional. Cold memo's module
+means ranged from 15.6 to 19.6 us; that outlier is retained.
+
+Raw logs, all per-run values (`samples.csv`) and aggregate values
+(`summary.json`) are in the main checkout's
+`scratch/wasm-recovery/bench-reach-cb62732-20261110T172754Z/`.
+
 ## Fix 2026-11-10: empty replacement tables compile
 
 Commit `a77607a` restores the standard reach and report benchmarks.
