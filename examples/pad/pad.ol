@@ -21,7 +21,9 @@ from client wipe().
 state line(id: int, points: str) {
   share.
   key id.
-  // what is kept: never empty, never huge, at most 500 strokes
+  keep.
+  // Each stored stroke is nonempty and bounded. The admission rule below
+  // stops accepting strokes once the existing count reaches 500.
   always points != "" && len(points) <= 4000.
 }
 
@@ -31,10 +33,12 @@ count(count()) :- line(_, _).
 view full()
 full() :- count(n), n >= 500.
 
-next line(rid, p) :- stroke(rid, _, p), p != "", len(p) <= 4000, not full(), not line(rid, _).
-next line(id, p) :- line(id, p), not wiped().
-view wiped()
-wiped() :- wipe(_, _).
+on stroke(rid, _, points) {
+  add line(rid, points) :- points != "", len(points) <= 4000, not full().
+}
+on wipe(_, _) {
+  delete line(id: id, ..) :- line(id: id, ..).
+}
 
 response(rid, 200, "text/html; charset=utf-8", page()) :- request(rid, "GET", "/").
 response(rid, 404, "text/plain", "not found") :- request(rid, _, p), p != "/".

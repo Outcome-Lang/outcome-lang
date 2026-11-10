@@ -23,7 +23,7 @@ Proof.
   cbn [cexp] in Hc.
   destruct (cexp L db Gs Rs en c) as [[[tn cn] c1]|] eqn:E1; [| discriminate].
   destruct (cexp L db Gs Rs e0 c1) as [[[ts cs] c2]|] eqn:E2; [| discriminate].
-  unfold fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
+  unfold memo_body, fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
   match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end.
   cbv beta iota zeta in Hc.
   match type of Hc with context [cexp L db Gs ?R ec ?cc] =>
@@ -64,7 +64,7 @@ Ltac range_generalF L db Gs Rs c2 IHi IHb Slo Shi Flo Fhi E2 Hc :=
   let ti := fresh "ti" in let ci := fresh "ci" in let c3 := fresh "c3" in let E3 := fresh "E3" in
   match type of Hc with context [cexp L db Gs Rs ?ei c2] =>
     destruct (cexp L db Gs Rs ei c2) as [[[ti ci] c3]|] eqn:E3; [| discriminate] end;
-  unfold fresh, fresh_vt in Hc; cbn [fst snd] in Hc;
+  unfold memo_body, fresh, fresh_vt in Hc; cbn [fst snd] in Hc;
   let ta := fresh "ta" in let Ea := fresh "Ea" in
   match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end;
   cbv beta iota zeta in Hc;
@@ -98,7 +98,7 @@ Ltac foldv_generalF L db Gs Rs te c1 IHi IHb Sl Fl Hc :=
   let ti := fresh "ti" in let ci := fresh "ci" in let c2 := fresh "c2" in let E2 := fresh "E2" in
   match type of Hc with context [cexp L db Gs Rs ?ei c1] =>
     destruct (cexp L db Gs Rs ei c1) as [[[ti ci] c2]|] eqn:E2; [| discriminate] end;
-  unfold fresh, fresh_vt in Hc; cbn [fst snd] in Hc;
+  unfold memo_body, fresh, fresh_vt in Hc; cbn [fst snd] in Hc;
   let ta := fresh "ta" in let Ea := fresh "Ea" in
   match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end;
   cbv beta iota zeta in Hc;
@@ -217,7 +217,7 @@ Proof.
   intros L db el ei eb IHl IHi IHb Gs Rs c t code c' te cl c1 El Hc.
   cbn [cexp] in Hc. rewrite El in Hc. cbv beta iota zeta in Hc.
   destruct (cexp L db Gs Rs ei c1) as [[[ti ci] c2]|] eqn:E2; [| discriminate].
-  unfold fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
+  unfold memo_body, fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
   match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end.
   cbv beta iota zeta in Hc.
   match type of Hc with context [cexp L db Gs ?R eb ?cc] =>

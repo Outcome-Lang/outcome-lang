@@ -11,7 +11,7 @@
  (enabled_if (= %{env:OL_PLAYGROUND=} 1))
  (modes js wasm)
  (modules olweb olplay)
- (libraries ollang olart oc_core zarith js_of_ocaml zarith_stubs_js)
+ (libraries ollang olart oc_core zarith js_of_ocaml zarith_stubs_js digestif.ocaml)
  (js_of_ocaml
   (compilation_mode whole_program)
   (sourcemap no)

@@ -121,3 +121,11 @@ code --install-extension outcome-lang-0.1.0.vsix
 changes, update it there and add a case to the parity corpus in `test/run.ts`. The parity
 test shows whether the port has drifted. The server (`dist/server.js --stdio`) works with
 any LSP client, not only VS Code.
+
+Browser editors can reuse the same hover, signature help, and completions without
+running a server. `npm run build:browser` writes `dist/browser.js`, exposing
+`OLLanguage.setFiles({"std/mod.ol": source})` and
+`OLLanguage.inspect(source, offset, "cursor" | "hover")`. Run the bundle in a Web
+Worker; offsets are UTF-16 string offsets. Only the supplied virtual files are
+accessible. `npm run test:browser` checks the browser bundle, including incomplete
+calls and the implicit page inputs such as `click(rid: int, kind: str, key: int)`.

@@ -1844,7 +1844,7 @@ Definition fold_un (cls : list (list tm)) (o : unop) (a : tm) : tm :=
   | _ => TUn o a
   end.
 
-Definition fold_bin (cls : list (list tm)) (o : binop) (a b : tm) : tm :=
+Definition fold_bin_const (cls : list (list tm)) (o : binop) (a b : tm) : tm :=
   match const_of cls a, const_of cls b with
   | TC v, TC w => match eval_binop o v w with Some r => TC r | None => TBin o a b end
   | _, _ => TBin o a b
@@ -1860,15 +1860,208 @@ Proof.
   simpl in Hc. injection Hc as ->. rewrite Hv. reflexivity.
 Qed.
 
-Lemma fold_bin_ok : forall V cls o a b r, Forall (cls_ok V) cls -> tsem V (TBin o a b) = Some r ->
-  tsem V (fold_bin cls o a b) = Some r.
+Lemma fold_bin_const_ok : forall V cls o a b r, Forall (cls_ok V) cls -> tsem V (TBin o a b) = Some r ->
+  tsem V (fold_bin_const cls o a b) = Some r.
 Proof.
-  intros V cls o a b r Hok H. unfold fold_bin.
+  intros V cls o a b r Hok H. unfold fold_bin_const.
   apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]].
   pose proof (const_of_ok V cls a va Hok Ha) as Hca. pose proof (const_of_ok V cls b vb Hok Hb) as Hcb.
   destruct (const_of cls a) as [ | v | | | | | ] eqn:Ea; try (cbn [tsem]; rewrite Ha, Hb; exact Hv);
   destruct (const_of cls b) as [ | w | | | | | ] eqn:Eb; try (cbn [tsem]; rewrite Ha, Hb; exact Hv).
   simpl in Hca, Hcb. injection Hca as ->. injection Hcb as ->. rewrite Hv. reflexivity.
+Qed.
+
+(** Known remainders propagate through ring operations. This is deliberately
+    partial: an unknown residue stays unknown, never an extra assumption. *)
+Fixpoint mod_literal (t : tm) : tm :=
+  match t with
+  | TUn o a => fold_un [] o (mod_literal a)
+  | TBin o a b => fold_bin_const [] o (mod_literal a) (mod_literal b)
+  | _ => t
+  end.
+
+Lemma mod_literal_ok : forall V t v, tsem V t = Some v -> tsem V (mod_literal t) = Some v.
+Proof.
+  intros V t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | a IHa b IHb | x e a IHa];
+    intros v H; cbn [mod_literal]; try exact H.
+  - apply fold_un_ok; [constructor |]. apply tsem_un in H as [va [Ha Hv]].
+    cbn [tsem]. rewrite (IHa _ Ha). exact Hv.
+  - apply fold_bin_const_ok; [constructor |]. apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]].
+    cbn [tsem]. rewrite (IHa _ Ha), (IHb _ Hb). exact Hv.
+Qed.
+
+Definition mod_match (cls : list (list tm)) (m : Z) (t u : tm) : bool :=
+  match u with
+  | TBin OMod a b => tm_eqb (rep cls a) (rep cls t) &&
+                     tm_eqb (mod_literal (const_of cls b)) (TC (VInt m))
+  | _ => false
+  end.
+
+Lemma mod_match_ok : forall V cls m t z u v,
+  Forall (cls_ok V) cls -> tsem V t = Some (VInt z) ->
+  tsem V u = Some v -> mod_match cls m t u = true ->
+  v = VInt (z mod m).
+Proof.
+  intros V cls m t z u v Hok Ht Hu Hmatch.
+  destruct u as [a | c | o a | o a b | c a b | a b | x e a]; try discriminate.
+  destruct o; try discriminate.
+  apply andb_true_iff in Hmatch as [Hma Hmb].
+  apply tm_eqb_eq in Hma. apply tm_eqb_eq in Hmb.
+  apply tsem_bin in Hu as [va [vb [Ha [Hb Hv]]]].
+  pose proof (rep_ok V cls _ _ Hok Ha) as Hra.
+  pose proof (rep_ok V cls _ _ Hok Ht) as Hrt.
+  rewrite Hma, Hrt in Hra. injection Hra as <-.
+  pose proof (mod_literal_ok V _ _ (const_of_ok V cls _ _ Hok Hb)) as Hcb.
+  rewrite Hmb in Hcb. cbn [tsem] in Hcb. injection Hcb as <-.
+  cbn [eval_binop] in Hv. injection Hv as <-. reflexivity.
+Qed.
+
+Definition mod_lookup (cls : list (list tm)) (m : Z) (t : tm) : option Z :=
+  match find (existsb (mod_match cls m t)) cls with
+  | Some c => match find is_tc (map mod_literal c) with Some (TC (VInt r)) => Some r | _ => None end
+  | None => None
+  end.
+
+Lemma mod_lookup_ok : forall V cls m t z r,
+  Forall (cls_ok V) cls -> tsem V t = Some (VInt z) ->
+  mod_lookup cls m t = Some r -> r = (z mod m)%Z.
+Proof.
+  intros V cls m t z r Hok Ht Hr. unfold mod_lookup in Hr.
+  destruct (find _ cls) as [c|] eqn:Hc; try discriminate.
+  apply find_some in Hc as [Hc He]. apply existsb_exists in He as [u [Hu Hmatch]].
+  pose proof Hok as Hclasses. rewrite Forall_forall in Hclasses.
+  destruct (Hclasses c Hc) as [v Hv].
+  destruct (find is_tc (map mod_literal c)) as [k|] eqn:Hk; try discriminate.
+  apply find_some in Hk as [Hk _].
+  apply in_map_iff in Hk as [original [Hliteral Hk]].
+  pose proof (mod_literal_ok V original v (Hv _ Hk)) as Hconst.
+  rewrite Hliteral in Hconst.
+  destruct k; try discriminate. destruct v0; try discriminate.
+  injection Hr as <-. cbn [tsem] in Hconst.
+  injection Hconst as <-.
+  pose proof (mod_match_ok V cls m t z u (VInt z0) Hok Ht (Hv _ Hu) Hmatch) as Hmod.
+  injection Hmod as ->. reflexivity.
+Qed.
+
+Definition mod_known (cls : list (list tm)) (m : Z) (t : tm) : option Z :=
+  match const_of cls t with
+  | TC (VInt z) => Some (z mod m)%Z
+  | _ => mod_lookup cls m t
+  end.
+
+Lemma mod_known_ok : forall V cls m t z r,
+  Forall (cls_ok V) cls -> tsem V t = Some (VInt z) ->
+  mod_known cls m t = Some r -> r = (z mod m)%Z.
+Proof.
+  intros V cls m t z r Hok Ht Hr. unfold mod_known in Hr.
+  pose proof (const_of_ok V cls t (VInt z) Hok Ht) as Hc.
+  destruct (const_of cls t) as [a | v | o a | o a b | c a b | a b | x e a];
+    try exact (mod_lookup_ok V cls m t z r Hok Ht Hr).
+  destruct v; cbn [tsem] in Hc; try discriminate.
+  injection Hc as ->. injection Hr as <-. reflexivity.
+Qed.
+
+Fixpoint mod_eval (cls : list (list tm)) (m : Z) (t : tm) : option Z :=
+  match mod_known cls m t with
+  | Some r => Some r
+  | None =>
+      match t with
+      | TBin OAdd a b =>
+          match mod_eval cls m a, mod_eval cls m b with
+          | Some x, Some y => Some ((x + y) mod m)%Z | _, _ => None end
+      | TBin OSub a b =>
+          match mod_eval cls m a, mod_eval cls m b with
+          | Some x, Some y => Some ((x - y) mod m)%Z | _, _ => None end
+      | TBin OMul a b =>
+          match mod_eval cls m a, mod_eval cls m b with
+          | Some x, Some y => Some ((x * y) mod m)%Z | _, _ => None end
+      | TUn ONeg a =>
+          match mod_eval cls m a with
+          | Some x => Some ((0 - x) mod m)%Z | None => None end
+      | _ => None
+      end
+  end.
+
+Lemma mod_eval_ok : forall V cls m t z r,
+  m <> 0%Z -> Forall (cls_ok V) cls -> tsem V t = Some (VInt z) ->
+  mod_eval cls m t = Some r -> r = (z mod m)%Z.
+Proof.
+  intros V cls m t. induction t as [a | c | o a IHa | o a IHa b IHb | c IHc a IHa b IHb | a IHa b IHb | x e a IHa];
+    intros z r Hm Hok Ht Hr; cbn [mod_eval] in Hr;
+    match type of Hr with context [mod_known _ _ ?t] =>
+      destruct (mod_known cls m t) as [k|] eqn:Hk
+    end; try (injection Hr as <-; eapply mod_known_ok; eauto); try discriminate.
+  - destruct o; try discriminate. apply tsem_un in Ht as [va [Ha Hv]].
+    destruct va; cbn [eval_unop] in Hv; try discriminate. injection Hv as <-.
+    destruct (mod_eval cls m a) as [ra|] eqn:Hr1; try discriminate.
+    injection Hr as <-. rewrite (IHa _ _ Hm Hok Ha eq_refl).
+    pose proof (Zminus_mod 0 z0 m) as Hsub.
+    rewrite Z.mod_0_l in Hsub by exact Hm. symmetry. exact Hsub.
+  - destruct o; try discriminate;
+      apply tsem_bin in Ht as [va [vb [Ha [Hb Hv]]]];
+      destruct va; destruct vb; cbn [eval_binop] in Hv; try discriminate;
+      injection Hv as <-;
+      destruct (mod_eval cls m a) as [ra|] eqn:Hr1; try discriminate;
+      destruct (mod_eval cls m b) as [rb|] eqn:Hr2; try discriminate;
+      injection Hr as <-;
+      rewrite (IHa _ _ Hm Hok Ha eq_refl), (IHb _ _ Hm Hok Hb eq_refl).
+    + symmetry. apply Z.add_mod. exact Hm.
+    + symmetry. apply Zminus_mod.
+    + symmetry. apply Z.mul_mod. exact Hm.
+Qed.
+
+(** A head column can be equated to an arithmetic expression (for example
+    [count.n = n + 2]). Inspect that expression when reducing its remainder,
+    rather than stopping at the column chosen as the class representative. *)
+Definition mod_arg (cls : list (list tm)) (t : tm) : tm :=
+  match find (fun c => existsb (tm_eqb t) c) cls with
+  | Some c =>
+      match find (fun u => match u with
+                           | TBin OAdd _ _ | TBin OSub _ _ | TBin OMul _ _ | TUn ONeg _ => true
+                           | _ => false end) c with
+      | Some u => u | None => t end
+  | None => t
+  end.
+
+Lemma mod_arg_ok : forall V cls t v, Forall (cls_ok V) cls -> tsem V t = Some v ->
+  tsem V (mod_arg cls t) = Some v.
+Proof.
+  intros V cls t v Hok Ht. unfold mod_arg.
+  destruct (find _ cls) as [c|] eqn:Hc; auto.
+  apply find_some in Hc as [Hc He]. apply existsb_exists in He as [u [Hu Hut]].
+  apply tm_eqb_eq in Hut. subst u. rewrite Forall_forall in Hok.
+  destruct (Hok _ Hc) as [w Hw].
+  destruct (find _ c) as [u|] eqn:Hfind; auto.
+  apply find_some in Hfind as [Hmember _]. rewrite (Hw _ Hmember).
+  rewrite (Hw _ Hu) in Ht. exact Ht.
+Qed.
+
+Definition fold_bin (cls : list (list tm)) (o : binop) (a b : tm) : tm :=
+  match o, const_of cls b with
+  | OMod, TC (VInt m) =>
+      if Z.eqb m 0 then fold_bin_const cls o a b else
+      match mod_eval cls m (mod_arg cls a) with
+      | Some r => TC (VInt r)
+      | None => fold_bin_const cls o a b
+      end
+  | _, _ => fold_bin_const cls o a b
+  end.
+
+Lemma fold_bin_ok : forall V cls o a b r, Forall (cls_ok V) cls -> tsem V (TBin o a b) = Some r ->
+  tsem V (fold_bin cls o a b) = Some r.
+Proof.
+  intros V cls o a b r Hok H. unfold fold_bin.
+  destruct o; try (apply fold_bin_const_ok; assumption).
+  pose proof H as H0. apply tsem_bin in H as [va [vb [Ha [Hb Hv]]]].
+  pose proof (const_of_ok V cls b vb Hok Hb) as Hcb.
+  destruct (const_of cls b); try (apply fold_bin_const_ok; assumption).
+  destruct v; try (apply fold_bin_const_ok; assumption).
+  destruct (Z.eqb z 0) eqn:Hz; [apply fold_bin_const_ok; assumption |].
+  destruct (mod_eval cls z (mod_arg cls a)) as [k|] eqn:Hk; [|apply fold_bin_const_ok; assumption].
+  cbn [tsem] in Hcb. injection Hcb as <-.
+  destruct va; cbn [eval_binop] in Hv; try discriminate. injection Hv as <-.
+  apply Z.eqb_neq in Hz.
+  rewrite (mod_eval_ok V cls z _ z0 k Hz Hok (mod_arg_ok V cls a _ Hok Ha) Hk). reflexivity.
 Qed.
 
 (** A pair of constants is a constant, and an opaque term whose argument

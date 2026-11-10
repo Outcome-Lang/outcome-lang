@@ -276,7 +276,7 @@ export type Decl =
       pos: number; start: number; end: number;
     }
   /**
-   * [checked key ...] / [checked answers ...]: may stay a run-time check. Also what
+   * [checked key ...] / [checked answers ...] / checked input conditions: may stay a run-time check. Also what
    * [promise R(c) => next T(d).] and [foreign S(c) references T(d).] stand for (checked answers).
    */
   | { d: "checked"; kw: Name; inner: Decl; form?: "promise" | "foreign"; pos: number; start: number; end: number }

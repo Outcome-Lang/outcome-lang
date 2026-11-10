@@ -806,6 +806,10 @@ class Parser {
         const cond = d.text.replace(/^always /, "").replace(/^next /, "");
         d = { ...d, text: `always ${d.next ? "next " : ""}${name.name}(${cols.map((c) => c.name).join(", ")}) => ${cond}` };
       }
+      if (d.d === "checked" && d.inner.d === "prop") {
+        const cond = d.inner.text.replace(/^checked /, "").replace(/^always /, "");
+        d = {...d, inner: {...d.inner, text: `checked ${name.name}(${cols.map(c => c.name).join(", ")}) => ${cond}`}};
+      }
       out.push(d);
     }
     this.advance();
@@ -825,7 +829,11 @@ class Parser {
       if (is(rest[0], "sym", "(")) return [k, nm, ...rest];
       return [k, nm, sym("("), ...untilDot(rest), sym(")"), dot];
     }
-    if (is(k, "ident", "checked")) return [k, ...this.relationItem(name, cols, first, rest)];
+    if (is(k, "ident", "checked")) {
+      if (is(rest[0], "ident", "key", "always") || is(rest[0], "kw", "answers"))
+        return [k, ...this.relationItem(name, cols, first, rest)];
+      return [k, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest];
+    }
     if (is(k, "ident", "keep", "rebuild", "limit", "share", "partition")) return [k, nm, ...rest];
     if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
     if (is(k, "ident", "own") && is(rest[0], "sym", "(")) return [k, nm, ...rest];
@@ -988,11 +996,23 @@ class Parser {
       this.expectDot("fn");
       return done({ d: "fn", name, params, body });
     }
-    if (this.isIdent("checked") && (this.isIdent("key", this.peek2()) || this.isKw("answers", this.peek2()))) {
+    if (this.isIdent("checked") && (this.isIdent("key", this.peek2()) || this.isIdent("always", this.peek2()) || this.isKw("answers", this.peek2()))) {
       // an outcome allowed to stay a run-time check when the compiler cannot prove it
       const kw = this.advance();
       const inner = this.parseDecl();
       return done({ d: "checked", kw: nameOf(kw), inner });
+    }
+    if (this.isIdent("checked") && peek2Ident) {
+      const kw = this.advance();
+      const rel = this.ident();
+      this.expectSym("(");
+      const args = this.listUntil(() => this.parseArg(), ")");
+      this.expectSym(")");
+      this.expectSym("=>");
+      const rhs = this.parseExpr();
+      const text = this.endDecl(p);
+      const inner = done({d: "prop", next: false, rel, args, rhs, text});
+      return done({d: "checked", kw: nameOf(kw), inner});
     }
     if (this.isIdent("key") && peek2Ident) {
       // "key" is only a keyword at the start of a declaration

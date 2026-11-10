@@ -441,7 +441,7 @@ Proof.
   intros L db el ei eb IHl IHi IHb Gs Rs c t code c' te cl c1 El Hc.
   cbn [cexp] in Hc. rewrite El in Hc. cbv beta iota zeta in Hc.
   destruct (cexp L db Gs Rs ei c1) as [[[ti ci] c2]|] eqn:E2; [| discriminate].
-  unfold fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
+  unfold memo_body, fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
   match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta|] eqn:Ea; [| discriminate] end.
   cbv beta iota zeta in Hc.
   match type of Hc with context [cexp L db Gs ?R eb ?cc] =>

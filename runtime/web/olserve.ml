@@ -117,7 +117,7 @@ let make (a : Olart.server) =
           match ok with
           | None -> Some (Printf.sprintf "key %s: %s" name lost)
           | Some true -> None
-          | Some false -> Some (Printf.sprintf "key %s does not hold: two facts share a key" name))
+          | Some false -> Some (match Olart.checked_input_error name with Some e -> e | None -> Printf.sprintf "key %s does not hold: two facts share a key" name))
         a.Olart.skeys
     in
     let answer_errs =
@@ -158,6 +158,9 @@ let make (a : Olart.server) =
   in
   (* one event: its tick, and what follows from it *)
   let run ev rid : (run, string) result =
+    match Olart.event_input_error prog.C.decls schema a.Olart.sinput_contracts a.Olart.sinput_keys ev with
+    | Some error -> Error ("tick refused: " ^ error)
+    | None ->
     let inputs = List.map (fun (r, vs) -> (Olart.intern r, vs)) (C.inputs_of prog.C.decls schema ev) in
     match C.gst_tick !cur true inputs with
     | None -> Error "tick did not reach a fixpoint within the fuel bound"

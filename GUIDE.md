@@ -1,194 +1,173 @@
 # outcome-lang: a first app
 
-This guide runs the todo app, explains how it works, and changes it. It takes about
-twenty minutes. For every construct, the platform's relations and what is trusted, see
-the reference, [LANGUAGE.md](LANGUAGE.md).
+Run a todo list, read its contracts, then add an operation that deliberately
+breaks a proof. The complete program is [examples/todo/todo.ol](examples/todo/todo.ol).
+Continue with the [example learning path](examples/README.md);
+[LANGUAGE.md](LANGUAGE.md) is the full reference.
 
-## Running it
+## Run and check
 
-You need Docker and the `ol-dev:par` image (`docker/par/Dockerfile`). `ol.sh` builds the
-runtime in that image and runs `ol`:
+From the repository root, with Docker and the `ol-dev:par` image available:
 
-```
-bash ol.sh check examples/todo/todo.ol
+```sh
+bash ol.sh check examples/todo/todo.ol --strict
 OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
-`check` compiles the program and proves what it says about itself. It prints what it
-proved, or the first thing it could not prove, with an example. `run` does the same
-and then serves the app: open http://localhost:8787, add a todo, tick it off, delete
-it. The state is kept in `todo.sqlite` (`sqlite3 todo.sqlite 'select * from todo'`),
-so it survives a restart.
+Open http://localhost:8787. Add a todo, toggle it, then clear completed todos.
+The database survives a restart. `check` proves the declared properties and
+outcomes; `--strict` refuses output/state outcomes left to runtime monitoring.
 
-## How it works
+Every request is a **tick**: old state and input facts determine outputs and next
+state. Rules describe facts that hold together. Moving a rule above another rule
+does not make it happen earlier. A rule reads current state, not another rule's
+next-state write.
 
-Open `examples/todo/todo.ol`. A program is relations, and rules about them.
+## Start with the contracts
 
-**Relations** are tables of facts. Each one has a role:
+```ol
+refine Title = str where value != "" && len(value) <= 200.
 
-```
-input  request(rid: int, method: str, path: str)    // from the platform: one per HTTP request
-input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: html)
-output redirect(rid: int, location: str)
-state  todo(id: int, title: str, done: bool)        // kept from one request to the next
-```
-
-Every request is one *tick*. The platform adds the request's facts (`request`, `segment`
-for each part of the path, `form` for each field). The rules then say what follows, and
-the outputs are the reply. A tick is a function: the same state and request always give
-the same reply and the same next state.
-
-**Rules** say when a fact holds: the head holds whenever the body does. `:-` reads as
-"if", and `,` as "and":
-
-```
-items(rid, collect((id, (done, row(id, title, done))))) :-
-  request(rid, "GET", "/"), todo(id, title, done).
-```
-
-`||` reads as "or", `&&` is another way to write the comma, and `not` says facts are
-absent: `pinned(id) || starred(id)`, `not (owns(p, t), banned(t))` (LANGUAGE.md,
-"Combining facts").
-
-For a `GET /` request, `items` collects every todo's row. A rule like
-`response(rid, 200, ..., page(rows)) :- request(rid, "GET", "/"), items(rid, rows).` then
-turns it into the page. `fn` declares functions (`row`, `page`), and `text(title)`
-escapes a title for HTML. Forgetting it is a type error, because `body` is `html`.
-
-**The next state** is made by `add`, `update` and `delete`:
-
-```
-add todo(rid, t, false) :-
-  request(rid, "POST", "/add"), form(rid, "title", t), t != "", len(t) <= 200.
-update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
-delete todo(id, _, _) :- target("delete", id).
-```
-
-A new todo is named by the id of the request that made it (`rid`, unique forever).
-
-**What the program says of itself** is written in a block after each relation, and
-proved when it compiles:
-
-```
-input  request(rid: int, method: str, path: str) {
-  answers rid by response(rid) || redirect(rid).   // every request gets exactly one reply
-}
-
-state  todo(id: int, title: str, done: bool) {
-  key id.                                          // one todo per id
+state todo(id: int, title: str, done: bool) {
+  key id.
   always title != "" && len(title) <= 200.
   always next todo(id, title, _) || form(id, "title", title).
   keep.
   prefer delete.
   init (1, "Formalize the core calculus in Rocq", true).
-  ...
+  // The source includes three more initial todos.
 }
 ```
 
-`key` says there is at most one fact per key. `answers` says every request gets exactly
-one reply. `always` states a property of every fact a relation can ever hold, with the
-relation's columns (`id`, `title`, `done`) as its names. `always next` relates the next
-state to the tick that made it: here, a todo's title is the one it had, or the one
-submitted by the request it is named after. These are proved for every run, before the
-server starts. A program that could break one does not start.
+`key id` means one todo per id. `always` constrains every stored title. `keep`
+retains facts untouched by a mutation; `prefer delete` gives an explicit policy
+if an update and a delete meet on one key.
 
-A todo that no rule updates or deletes is kept: `keep.` says so, and the compiler proves
-its rule does it. A relation written with `add`, `update` and `delete` has to say that
-(or `rebuild.`, which drops them), so forgetting it is a compile error, not todos that
-vanish. `prefer delete.` says what happens when one tick both updates and deletes a
-todo. Each line of a block is a declaration about the relation (`key id.` is `key
-todo(id).`, `keep.` is `keep todo.`), and writing those at the top level means the same.
+`always next` relates each new todo to the tick that produced it: its title is
+unchanged, or came from the form of the request whose id names that todo. This is
+stronger than a length check. It prevents an operation from silently renaming an
+existing todo.
 
-## Changing it
+These declarations are proved, including the initial facts. A refinement is a
+type whose constructor requires its condition to hold; `.value` is the underlying
+string. `len` measures bytes, independently of an HTML input's character limit.
 
-Let's add renaming: `POST /rename/<id>` with a `title` field. Add this rule after the
-other update of `todo`:
+## Put an endpoint's rules together
 
-```
-update todo(id, t, d) :-
-  request(rid, "POST", _), segment(rid, 0, "rename"), segment(rid, 1, s),
-  todo(id, _, d), s == show(id), form(rid, "title", t), t != "", len(t) <= 200.
-```
-
-and run `bash ol.sh check examples/todo/todo.ol`. It fails, and says why:
-
-```
-cannot prove this property:
-    always next todo(id, title, done) => todo(id, title, _) || form(id, "title", title).
-  The rule at line 108 produces todo facts:
-    update todo(id, t, d) :- request(rid, "POST", _), segment(rid, 0, "rename"), ...
-  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
-    request(2, "POST", "")
-    tick(2)
-    segment(2, 0, "rename")
-    segment(2, 1, "1")
-    form(2, "title", "a")
-    todo(1, "b", false)
-    todo#updated(1)
-  the rule at line 108 makes todo(1, "a", false), which breaks it
+```ol
+route POST "/add" form(title: Title) {
+  // Retain the raw form witness for the across-tick provenance property.
+  add todo(rid, title.value, false) :- form(rid, "title", title.value).
+  redirect(rid, "/").
+  bad: response(rid, 400, "text/plain; charset=utf-8", "a title is 1 to 200 bytes").
+}
 ```
 
-The program said a title never changes, and renaming changes one. The example is a
-real tick that does it. Here the property is what has to change: a title is now the old
-one, or one that some request submitted:
+The route decodes the form before its normal rules apply. An absent, empty, or
+oversized title reaches `bad:` instead. `rid` and `title` are bound in every
+normal rule. `rid` names the request uniquely; `add` inserts only if that id is
+absent. The explicit `form` match gives the provenance proof its original fact,
+even though decoding has already validated the value.
 
+Routes also declare that valid and malformed requests each get one reply. The
+final `otherwise` block answers unmatched requests. Do not add a separate
+`answers request(...)` declaration when routes already provide that coverage.
+
+Path parameters work the same way:
+
+```ol
+route POST "/toggle/{id: int}" as toggling {
+  update todo(id, title, !done) :- todo(id, title, done).
+  redirect(rid, "/").
+  bad: response(rid, 404, "text/plain; charset=utf-8", "invalid todo id").
+}
 ```
+
+The body reads the old `done`; the head produces its opposite. `as toggling`
+names the decoded request view `toggling(rid, id)` so other rules can refer to it.
+A missing id changes nothing and redirects. A malformed integer or extra path
+segment gets 404. Unknown POST paths also get 404; invalid additions get 400.
+
+Named patterns make partial reads clear:
+
+```ol
+delete todo(id: id, ..) :- todo(id: id, done: true, ..).
+```
+
+Inside `/clear`, this deletes completed todos. `..` explicitly ignores the other
+columns. A head creating a fact must supply every column; deletion needs the key.
+
+## Render from facts
+
+```ol
+type TodoRow = (id: int, done: bool, body: html).
+view items(rid: int, rows: list<TodoRow>)
+items(rid, collect((id: id, done: done, body: row(id, title, done)))) :-
+  home(rid), todo(id, title, done).
+
+fn render(rows: list<TodoRow>) =
+  join(fold rows from nil<html> with (row, rendered) => row.body :: rendered).
+```
+
+`home` is the view named by `route GET "/" as home`. `collect` sorts records by
+their fields, so `id` first determines the order. `fold` is a right fold: it starts
+at the last element. Prepending bodies preserves the order, then `join` assembles
+the list once. Named fields keep these functions readable as the record grows.
+
+An aggregate over no matches produces **no fact**. The home route also handles
+`not items(rid, _)` and renders `nil<TodoRow>`. Always account for this case.
+
+The response body is `html`. Dynamic strings enter it through `text(title)` or
+`text(show(id))`, which escape them. `raw(css())` explicitly trusts the program's
+own stylesheet. User content never needs `raw`.
+
+## Change the behavior and its proof
+
+Add this route before the stylesheet:
+
+```ol
+route POST "/rename/{id: int}" form(title: Title) {
+  update todo(id, title.value, done) :-
+    todo(id, _, done), form(rid, "title", title.value), not toggling(_, id).
+  redirect(rid, "/") :- todo(id: id, ..).
+  response(rid, 404, "text/plain; charset=utf-8", "no such todo") :- not todo(id: id, ..).
+  bad: response(rid, 400, "text/plain; charset=utf-8", "invalid id or title").
+}
+```
+
+`not toggling(_, id)` makes competing updates visibly exclusive to the state-key
+checker. HTTP route shapes differ, but that checker sees their decoded views and
+needs this condition to rule out two different updates of the same todo.
+
+Run `check`. The across-tick property fails: request 120 could rename todo 104,
+but the property requires either the old title or `form(104, "title", ...)`.
+The rename request supplies `form(120, "title", ...)` instead.
+
+Change the property to permit a title submitted by any request in this tick:
+
+```ol
   always next todo(id, title, _) || form(_, "title", title).
 ```
 
-Check again. Now the key fails:
+Now it proves. The rule still requires an existing todo and a validated title;
+the property describes the new behavior. Try an existing id:
 
-```
-cannot prove key todo(id): two todo facts could agree on it and still differ.
-  One made by line 107: update todo(id, t, !d) :- todo(id, t, d), target("toggle", id).
-  and one by line 108: update todo(id, t, d) :- ...
-  ...
-  Suggested fix (with it, the checker proves these two rules agree on the key; `ol check --fix` applies it):
-    line 108: add `not target("toggle", id)`
+```sh
+curl -d title=renamed http://localhost:8787/rename/4
 ```
 
-Could one request both toggle a todo and rename it? Not really, since a path is
-`/toggle/1` or `/rename/1`. But the checker reasons about the rules as written, and
-`target` is a view of its own. So say it in the rule: a rename is for a todo that
-nothing else targets.
+The automated example checks exercise both the rejected and corrected versions.
+That is the development loop: state the intended behavior, write rules, then use
+a failed proof to distinguish a faulty rule from an outdated contract.
 
-```
-  todo(id, _, d), s == show(id), not target(_, id), form(rid, "title", t), t != "", len(t) <= 200.
-```
+## Continue learning
 
-Now `ol check` proves everything. The new request already gets its reply: the rule
-`redirect(rid, "/") :- request(rid, "POST", _)` answers every POST. That's how the
-`answers` declaration stays proved. Run the server, and rename a todo with
-`curl -d title=new http://localhost:8787/rename/4`.
-
-That is the loop: write rules, state what must hold, and let the checker find the tick
-that breaks it. When a property is about one fact's own columns (`always todo(...) =>
-...`), the checker proves it from the rules that make the fact. When it can't, the
-example tells you whether the rule or the claim is wrong.
-
-## Where to go next
-
-In [LANGUAGE.md](LANGUAGE.md):
-
-- **Writing a server: start here:** routes, whose blocks hold each endpoint's rules
-  (`route POST "/notes/{id: int}/pin" { ... }`), in `examples/notes/server.ol`. The todo
-  app above matches paths by hand instead.
-- **Rules:** `||`, `&&` and `not` over facts, and blocks: `on say(...) { ... }` for a
-  message's rules, and a relation's block for what is true of it.
-- **Expressions and types:** records, enums, `option`, `html`, lists, `fold`, and
-  aggregates (`count()`, `sum(...)`).
-- **Properties:** what the checker can prove, and its cost.
-- **Outcomes and `eventually`:** keys, answers, and deadlines.
-- **The HTTP platform:** headers, cookies, sessions (`examples/notes`), WebSockets,
-  typed messages, client programs and pages drawn from facts (`examples/todo_live`,
-  `examples/voxel`).
-- **Developing:** `--show-core`, dev mode and its tools, metrics, a standby, migrations
-  and modules (`std/`).
-- **Extending:** ports, `to net` requests with contracts, and sandboxing.
-- **Ticks in parallel:** partitions and remote workers.
-- **What is trusted:** what is proved in Rocq, and what is not.
-
-More examples are in `examples/`: `shop` (money and a cart), `guestbook` (rate limits
-from `std/ratelimit.ol`), `notes` (sessions, and proofs that each user sees only their
-own notes), `egress/ask.ol` (an outbound request with a contract), `arena` (partitions).
+- [shop](examples/shop/shop.ol): money, typed form decoding, aggregation.
+- [notes](examples/notes/notes.ol): sessions and ownership across requests.
+- [todo_live](examples/todo_live/todo_live.ol): typed messages, shared state,
+  and a checked client whose page is derived from facts.
+- [range](examples/range/nearby.ol): contracts rejecting an invalid input batch
+  before any rule runs, and spatial joins.
+- [ports](examples/ports/words.ol): asynchronous replies and a proved deadline.
+- [All examples](examples/README.md): modules, partitions, egress, record folds,
+  custom widgets, and desktop application structure.

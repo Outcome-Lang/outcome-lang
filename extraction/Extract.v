@@ -54,6 +54,12 @@ From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
 
 Extraction Language OCaml.
+(* Pure, closure-local compiler sharing; no global cache or application data. *)
+Extract Constant GirWasm.memo_body =>
+  "(fun f -> let cache = Hashtbl.create 4 in fun key ->
+     match Hashtbl.find_opt cache key with
+     | Some value -> value
+     | None -> let value = f key in Hashtbl.add cache key value; value)".
 
 (* Same functions as the standard library's "(=)" realizations, specialized to
    strings; a physically equal pair (the common case: relation names are
@@ -254,6 +260,19 @@ Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.
    functions; [runtime/test/platform_agrees.ml] checks both against the
    list-based definitions on random byte strings. *)
 Extract Constant utf8_valid => "String.is_valid_utf_8".
+
+(* [chars_val] builds a list value one byte at a time. The direct recursive
+   extraction overflows JavaScript's stack on long text (including posts on
+   a cold server start). Preserve byte order with a tail-recursive fold. *)
+Extract Constant chars_val =>
+  "(fun l -> List.fold_left (fun acc c -> VCons (VStr (String.make 1 c), acc)) VNil (List.rev l))".
+Extract Constant strs_val =>
+  "(fun l -> List.fold_left (fun acc s -> VCons (VStr s, acc)) VNil (List.rev l))".
+Extract Constant strs_of =>
+  "(fun v -> let rec go acc = function
+     | VNil -> Some (List.rev acc)
+     | VCons (VStr s, t) -> go (s :: acc) t
+     | _ -> None in go [] v)".
 Extract Constant char_count =>
   "(fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)".
 
@@ -447,7 +466,7 @@ Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
-  inputs_of platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
+  inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
   snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule

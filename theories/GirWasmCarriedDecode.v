@@ -56,7 +56,7 @@ Proof.
   { unfold sub. rewrite J1, gty_eqb_refl. reflexivity. }
   assert (Sub2 : sub (YL (YRaw tys)) (YL (YRaw tys)) = true).
   { unfold sub. rewrite load_join_self, gty_eqb_refl. reflexivity. }
-  cbn [dec_rows cexp]. rewrite El.
+  cbn [dec_rows cexp]. unfold memo_body. rewrite El.
   cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
     GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd].
   unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb tab_ty].
@@ -174,7 +174,7 @@ Lemma decode_input_type : forall L db Gs Rs tys ts e c cl c1 t code c',
   ts = map ty_gty tys.
 Proof.
   intros L db Gs Rs tys ts e c cl c1 t code c' El Comp.
-  cbn [dec_rows cexp] in Comp. rewrite El in Comp.
+  cbn [dec_rows cexp] in Comp. unfold memo_body in Comp. rewrite El in Comp.
   cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
     GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd] in Comp.
   unfold cprim, cprim0 in Comp. cbn [reads_tables existsb gty_eqb andb] in Comp.

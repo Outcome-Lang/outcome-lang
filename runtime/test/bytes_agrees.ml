@@ -39,6 +39,10 @@ let () =
   let n = 200_000 in
   for _ = 1 to n do
     let s = random_string () and sub = random_string () in
+    let expected = List.fold_right (fun c tail -> VCons (VStr (String.make 1 c), tail)) (chars s) VNil in
+    if chars_val (chars s) <> expected then fail "chars %S: byte order or values differ" s;
+    let strings = List.map (String.make 1) (chars s) in
+    assert (strs_val strings = expected && strs_of expected = Some strings);
     let i = random_int () and k = random_int () in
     let a = str_slice s i k and b = str (slice_l (chars s) i k) in
     if a <> b then fail "slice %S %s %s: native %S, definition %S" s (zs i) (zs k) a b;
@@ -59,6 +63,17 @@ let () =
     let a = str_repeat s k and b = str (repeat_l (max 0 (Big_int_Z.int_of_big_int k)) (chars s)) in
     if a <> b then fail "repeat %S %s: native %S, definition %S" s (zs k) a b
   done;
+  let long = String.init 200_000 (fun i -> Char.chr (i mod 256)) in
+  let rec check_chars i = function
+    | VNil -> assert (i = String.length long)
+    | VCons (VStr c, rest) -> assert (c = String.make 1 long.[i]); check_chars (i + 1) rest
+    | _ -> fail "chars: not a byte-string list" in
+  check_chars 0 (chars_val (chars long));
+  let strings = List.map (String.make 1) (chars long) in
+  check_chars 0 (strs_val strings);
+  assert (Option.map (String.concat "") (strs_of (strs_val strings)) = Some long);
+  assert (strs_of (VCons (VUnit, VNil)) = None);
+  assert (strs_of (VCons (VStr "ok", VUnit)) = None);
   (* repeat: huge counts of the empty string, and nothing for counts <= 0 *)
   if str_repeat "" big <> "" || str_repeat "ab" (Big_int_Z.minus_big_int big) <> "" then fail "repeat: huge counts";
   for v = -300 to 300 do

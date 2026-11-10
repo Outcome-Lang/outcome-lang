@@ -1019,6 +1019,11 @@ Definition map_code (th : gty) (kn ki kd kq kv kb : nat) (pre ch : list instr) :
 (** ** Expressions *)
 
 (** Tries for an accumulator's type to be a fixpoint. *)
+(** Pure sharing at extraction: inference and emission ask for the same loop
+    body at the same accumulator type. In Rocq this is definitionally the
+    identity; its OCaml realization caches within this one lexical closure. *)
+Definition memo_body {A B : Type} (f : A -> B) : A -> B := f.
+
 Definition max_iter : nat := 4.
 
 Fixpoint acc_fix (n : nat) (body : gty -> option gty) (t : gty) : option gty :=
@@ -1126,10 +1131,10 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
           let (kn, c5) := fresh_vt I32 c4 in
           let (kc, c6) := fresh_vt I32 c5 in
           let (ke, c7) := fresh te c6 in
-          let body := fun ta =>
+          let body := memo_body (fun ta =>
             let (ka, c8) := fresh ta c7 in
             do '(tb, cb, c9) <- cexp Gs ((te, ke) :: (ta, ka) :: Rs) b c8;
-            Some (tb, cb, c9, ka) in
+            Some (tb, cb, c9, ka)) in
           do 'ta <- acc_fix max_iter (fun t => option_map fst4 (body t)) ti;
           do '(tb, cb, c9, ka) <- body ta;
           if sub ti ta && sub tb ta then
@@ -1157,10 +1162,10 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
           let (kn, c4) := fresh_vt I32 c3 in
           let (kc, c5) := fresh_vt I32 c4 in
           let (ke, c6) := fresh te c5 in
-          let body := fun ta =>
+          let body := memo_body (fun ta =>
             let (ka, c7) := fresh ta c6 in
             do '(tb, cb, c8) <- cexp Gs ((te, ke) :: (ta, ka) :: Rs) b c7;
-            Some (tb, cb, c8, ka) in
+            Some (tb, cb, c8, ka)) in
           do 'ta <- acc_fix max_iter (fun t => option_map fst4 (body t)) ti;
           do '(tb, cb, c8, ka) <- body ta;
           if sub ti ta && sub tb ta then
@@ -1204,10 +1209,10 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
       do '(ti, ci, c3) <- cexp Gs Rs i c2;
       let (klo, c4) := fresh_vt I64 c3 in
       let (kk, c5) := fresh_vt I64 c4 in
-      let body := fun ta =>
+      let body := memo_body (fun ta =>
         let (ka, c6) := fresh ta c5 in
         do '(tb, cb, c7) <- cexp Gs ((YI, kk) :: (ta, ka) :: Rs) b c6;
-        Some (tb, cb, c7, ka) in
+        Some (tb, cb, c7, ka)) in
       do 'ta <- acc_fix max_iter (fun t => option_map fst4 (body t)) ti;
       do '(tb, cb, c7, ka) <- body ta;
       if sub tlo YI && sub thi YI && sub ti ta && sub tb ta then
@@ -1248,11 +1253,11 @@ Fixpoint cexp (Gs Rs : list (gty * nat)) (e : ge) (c : cst) {struct e} : option 
       do '(tn, cn, c1) <- cexp Gs Rs n c;
       do '(ts, cs, c2) <- cexp Gs Rs s c1;
       let (kn, c3) := fresh_vt I64 c2 in
-      let body := fun ta =>
+      let body := memo_body (fun ta =>
         let (ks, c4) := fresh ta c3 in
         do '(tc, cc, c5) <- cexp Gs ((ta, ks) :: Rs) e0 c4;
         do '(tb, cb, c6) <- cexp Gs ((ta, ks) :: Rs) b c5;
-        Some (tb, (tc, cc, cb), c6, ks) in
+        Some (tb, (tc, cc, cb), c6, ks)) in
       do 'ta <- acc_fix max_iter (fun t => option_map fst4 (body t)) ts;
       do '(tb, (tc, cc, cb), c6, ks) <- body ta;
       if sub tn YI && sub ts ta && sub tb ta && sub tc YB then

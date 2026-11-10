@@ -10,9 +10,8 @@
 
 use "std/money.ol".
 
-input  request(rid: int, method: str, path: str) {
-  answers rid by response(rid).
-}
+input  request(rid: int, method: str, path: str)
+input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
 output response(rid: int, status: int, ctype: str, body: str) {
   key rid.
@@ -29,40 +28,47 @@ view quote(rid: int, sub: int, tax: int, total: int) {
   always total == sub + tax.
 }
 quote(rid, sub, tax, sub + tax) :-
-  request(rid, "GET", "/quote"),
-  form(rid, "price", ps), form(rid, "qty", qs), form(rid, "tax", ts),
-  some(price) = cents(ps), some(qty) = int(qs), some(bp) = int(ts),
+  quote_input(rid, price_text, qty, bp), some(price) = cents(price_text),
   price >= 0, qty >= 1, qty <= 1000, bp >= 0, bp <= 10000,
   sub = times(price, qty), tax = percent(sub, bp).
 
-response(rid, 200, "text/plain; charset=utf-8", money(sub) ++ " + " ++ money(tax) ++ " tax = " ++ money(total) ++ "\n") :-
-  request(rid, "GET", "/quote"), quote(rid, sub, tax, total).
-response(rid, 400, "text/plain; charset=utf-8", "give price (an amount, like 12.50), qty (1 to 1000) and tax (basis points)\n") :-
-  request(rid, "GET", "/quote"), not quote(rid, _, _, _).
-response(rid, 404, "text/plain; charset=utf-8", "try /quote?price=12.50&qty=3&tax=825\n") :-
-  request(rid, m, p), p != "/quote", p != "/add", p != "/cart".
-response(rid, 405, "text/plain; charset=utf-8", "GET only\n") :-
-  request(rid, m, "/quote"), m != "GET".
+// Routes decode ordinary integers; cents handles decimal money separately.
+// Each endpoint accounts for both valid and invalid input in one place.
+route GET "/quote" form(price: str, qty: int, tax: int) as quote_input {
+  response(rid, 200, "text/plain; charset=utf-8",
+    money(sub) ++ " + " ++ money(tax_cents) ++ " tax = " ++ money(total) ++ "\n") :- quote(rid, sub, tax_cents, total).
+  response(rid, 400, "text/plain; charset=utf-8", "give price (an amount, like 12.50), qty (1 to 1000) and tax (basis points)\n") :-
+    not quote(rid, _, _, _).
+  bad: response(rid, 400, "text/plain; charset=utf-8", "give price (an amount, like 12.50), qty (1 to 1000) and tax (basis points)\n").
+}
 
 // the cart
 view adding(rid: int, item: str, price: int)
 adding(rid, item, price) :-
-  request(rid, "POST", "/add"), form(rid, "item", item), form(rid, "price", ps),
+  add_input(rid, item, ps),
   some(price) = cents(ps), price >= 0, item != "".
 add line(rid, item, price) :- adding(rid, item, price).
 
 // every line counts, also two of the same price
 view total(rid: int, t: int)
-total(rid, sum(price)) :- request(rid, "GET", "/cart"), line(_, _, price).
+total(rid, sum(price)) :- cart(rid), line(price: price, ..).
 
-response(rid, 200, "text/plain; charset=utf-8", "total " ++ money(t) ++ "\n") :-
-  request(rid, "GET", "/cart"), total(rid, t).
-response(rid, 200, "text/plain; charset=utf-8", "the cart is empty\n") :-
-  request(rid, "GET", "/cart"), not total(rid, _).
-response(rid, 200, "text/plain; charset=utf-8", "added\n") :- request(rid, "POST", "/add"), adding(rid, _, _).
-response(rid, 400, "text/plain; charset=utf-8", "give item and price (an amount)\n") :-
-  request(rid, "POST", "/add"), not adding(rid, _, _).
-response(rid, 405, "text/plain; charset=utf-8", "POST /add, GET /cart\n") :-
-  request(rid, m, "/add"), m != "POST".
-response(rid, 405, "text/plain; charset=utf-8", "POST /add, GET /cart\n") :-
-  request(rid, m, "/cart"), m != "GET".
+route GET "/cart" as cart {
+  response(rid, 200, "text/plain; charset=utf-8", "total " ++ money(amount) ++ "\n") :- total(rid, amount).
+  // No group exists for an empty cart, so it needs a separate reply.
+  response(rid, 200, "text/plain; charset=utf-8", "the cart is empty\n") :- not total(rid, _).
+}
+
+route POST "/add" form(item: str, price: str) as add_input {
+  response(rid, 200, "text/plain; charset=utf-8", "added\n") :- adding(rid, _, _).
+  response(rid, 400, "text/plain; charset=utf-8", "give item and price (an amount)\n") :- not adding(rid, _, _).
+  bad: response(rid, 400, "text/plain; charset=utf-8", "give item and price (an amount)\n").
+}
+
+view wrong_method(rid: int)
+wrong_method(rid) :- request(rid, method, path),
+  ((path == "/quote" || path == "/cart") && method != "GET") || (path == "/add" && method != "POST").
+otherwise {
+  response(rid, 405, "text/plain; charset=utf-8", "GET /quote, POST /add, GET /cart\n") :- wrong_method(rid).
+  response(rid, 404, "text/plain; charset=utf-8", "try /quote?price=12.50&qty=3&tax=825\n") :- not wrong_method(rid).
+}

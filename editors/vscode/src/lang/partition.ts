@@ -36,8 +36,8 @@ interface CoreRule {
 
 /** OCaml's %S, after show_value's cut at 40 bytes. */
 function ocamlString(s: string): string {
-  let b = Buffer.from(s, "utf8");
-  if (b.length > 40) b = Buffer.concat([b.subarray(0, 37), Buffer.from("...")]);
+  let b = new TextEncoder().encode(s);
+  if (b.length > 40) b = new Uint8Array([...b.subarray(0, 37), 46, 46, 46]);
   let out = '"';
   for (const c of b) {
     if (c === 0x22) out += '\\"';
@@ -132,7 +132,11 @@ const blocked = (live: Set<string>, r: CoreRule) => r.body.some((a) => !a.neg &&
 const showPat = (p: Pat) => (p.k === "wild" ? "_" : p.k === "const" ? p.shown : p.x.startsWith("%") ? "(an expression)" : p.x);
 const showAtom = (a: Atom) => `${a.rel}(${a.pats.map(showPat).join(", ")})`;
 const showVar = (x: string) => (x.startsWith("%") ? "an expression" : x);
-const byteOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+const byteOrder = (a: string, b: string) => {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+};
 
 /** Why a rule is not local, for the message. */
 function crossReason(spec: Spec, rels: Map<string, RelInfo>, r: CoreRule): string {

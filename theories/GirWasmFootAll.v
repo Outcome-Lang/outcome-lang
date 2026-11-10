@@ -9,7 +9,7 @@ From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmAlloc Gi
   GirWasmLibFoot GirWasmTabFoot GirWasmConcatFoot.
 Import ListNotations.
 Local Open Scope Z_scope.
-Set Default Timeout 20.
+Set Default Timeout 60.
 
 Definition hd_okF (L : prim_lib) (db : N) (e : ge) : Prop :=
   match e with XCons h _ => sime_f L db h | _ => True end.

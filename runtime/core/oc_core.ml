@@ -11385,14 +11385,7 @@ let escape s =
 
 (** val chars_val : char list -> value **)
 
-let rec chars_val = function
-| [] -> VNil
-| c :: r ->
-  VCons ((VStr
-    ((* If this appears, you're using String internals. Please don't *)
-  (fun (c, s) -> String.make 1 c ^ s)
-
-    (c, ""))), (chars_val r))
+let rec chars_val = (fun l -> List.fold_left (fun acc c -> VCons (VStr (String.make 1 c), acc)) VNil (List.rev l))
 
 (** val letter_bits :
     bool -> bool -> bool -> bool -> bool -> bool -> bool -> bool **)
@@ -11641,9 +11634,7 @@ let str_repeat = (fun s n ->
 
 (** val strs_val : string list -> value **)
 
-let rec strs_val = function
-| [] -> VNil
-| s :: r -> VCons ((VStr s), (strs_val r))
+let rec strs_val = (fun l -> List.fold_left (fun acc s -> VCons (VStr s, acc)) VNil (List.rev l))
 
 (** val rev_val : value -> value -> value option **)
 
@@ -11950,16 +11941,10 @@ let rec typeof g = function
 
 (** val strs_of : value -> string list option **)
 
-let rec strs_of = function
-| VNil -> Some []
-| VCons (h, t0) ->
-  (match h with
-   | VStr s ->
-     (match strs_of t0 with
-      | Some l0 -> Some (s :: l0)
-      | None -> None)
-   | _ -> None)
-| _ -> None
+let rec strs_of = (fun v -> let rec go acc = function
+     | VNil -> Some (List.rev acc)
+     | VCons (VStr s, t) -> go (s :: acc) t
+     | _ -> None in go [] v)
 
 (** val eval_unop : unop -> value -> value option **)
 
@@ -17050,9 +17035,9 @@ let fold_un cls o a =
              | None -> TUn (o, a))
   | _ -> TUn (o, a)
 
-(** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
+(** val fold_bin_const : tm list list -> binop -> tm -> tm -> tm **)
 
-let fold_bin cls o a b0 =
+let fold_bin_const cls o a b0 =
   match const_of cls a with
   | TC v ->
     (match const_of cls b0 with
@@ -17062,6 +17047,131 @@ let fold_bin cls o a b0 =
         | None -> TBin (o, a, b0))
      | _ -> TBin (o, a, b0))
   | _ -> TBin (o, a, b0)
+
+(** val mod_literal : tm -> tm **)
+
+let rec mod_literal t0 = match t0 with
+| TUn (o, a) -> fold_un [] o (mod_literal a)
+| TBin (o, a, b0) -> fold_bin_const [] o (mod_literal a) (mod_literal b0)
+| _ -> t0
+
+(** val mod_match : tm list list -> Big_int_Z.big_int -> tm -> tm -> bool **)
+
+let mod_match cls m t0 = function
+| TBin (o, a, b0) ->
+  (match o with
+   | OMod ->
+     (&&) (tm_eqb (rep cls a) (rep cls t0))
+       (tm_eqb (mod_literal (const_of cls b0)) (TC (VInt m)))
+   | _ -> false)
+| _ -> false
+
+(** val mod_lookup :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let mod_lookup cls m t0 =
+  match find (existsb (mod_match cls m t0)) cls with
+  | Some c ->
+    (match find is_tc (List.map mod_literal c) with
+     | Some t1 ->
+       (match t1 with
+        | TC v -> (match v with
+                   | VInt r -> Some r
+                   | _ -> None)
+        | _ -> None)
+     | None -> None)
+  | None -> None
+
+(** val mod_known :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let mod_known cls m t0 =
+  match const_of cls t0 with
+  | TC v ->
+    (match v with
+     | VInt z0 -> Some (Z.modulo z0 m)
+     | _ -> mod_lookup cls m t0)
+  | _ -> mod_lookup cls m t0
+
+(** val mod_eval :
+    tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option **)
+
+let rec mod_eval cls m t0 =
+  match mod_known cls m t0 with
+  | Some r -> Some r
+  | None ->
+    (match t0 with
+     | TUn (o, a) ->
+       (match o with
+        | ONeg ->
+          (match mod_eval cls m a with
+           | Some x -> Some (Z.modulo (Z.sub Big_int_Z.zero_big_int x) m)
+           | None -> None)
+        | _ -> None)
+     | TBin (o, a, b0) ->
+       (match o with
+        | OAdd ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.add x y) m)
+              | None -> None)
+           | None -> None)
+        | OSub ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.sub x y) m)
+              | None -> None)
+           | None -> None)
+        | OMul ->
+          (match mod_eval cls m a with
+           | Some x ->
+             (match mod_eval cls m b0 with
+              | Some y -> Some (Z.modulo (Z.mul x y) m)
+              | None -> None)
+           | None -> None)
+        | _ -> None)
+     | _ -> None)
+
+(** val mod_arg : tm list list -> tm -> tm **)
+
+let mod_arg cls t0 =
+  match find (fun c -> existsb (tm_eqb t0) c) cls with
+  | Some c ->
+    (match find (fun u ->
+             match u with
+             | TUn (o, _) -> (match o with
+                              | ONeg -> true
+                              | _ -> false)
+             | TBin (o, _, _) ->
+               (match o with
+                | OAdd -> true
+                | OSub -> true
+                | OMul -> true
+                | _ -> false)
+             | _ -> false) c with
+     | Some u -> u
+     | None -> t0)
+  | None -> t0
+
+(** val fold_bin : tm list list -> binop -> tm -> tm -> tm **)
+
+let fold_bin cls o a b0 =
+  match o with
+  | OMod ->
+    (match const_of cls b0 with
+     | TC v ->
+       (match v with
+        | VInt m ->
+          if Z.eqb m Big_int_Z.zero_big_int
+          then fold_bin_const cls o a b0
+          else (match mod_eval cls m (mod_arg cls a) with
+                | Some r -> TC (VInt r)
+                | None -> fold_bin_const cls o a b0)
+        | _ -> fold_bin_const cls o a b0)
+     | _ -> fold_bin_const cls o a b0)
+  | _ -> fold_bin_const cls o a b0
 
 (** val fold_pr : tm list list -> tm -> tm -> tm **)
 
@@ -20698,6 +20808,12 @@ let contract_ok c f =
   forallb (fun pr ->
     (&&) (pf_pure pr.pbody) (pf_check [] (combine pr.pvars0 (snd f)) pr.pbody))
     (props_of c (fst f))
+
+(** val input_contracts_ok : props -> (rel * int list) list -> db -> bool **)
+
+let input_contracts_ok c k0 d =
+  (&&) (forallb (contract_ok c) d)
+    (forallb (fun k1 -> key_check d (fst k1) (snd k1)) k0)
 
 (** val inputs_of : reldecl list -> schema -> event -> db **)
 
@@ -25678,6 +25794,31 @@ let rec fuse = function
 | CCons (h, t0) -> FCons ((fuse h), (fuse t0))
 | CFold (l0, i, b0) -> FFold ((fuse l0), (fuse i), (fuse b0))
 
+(** val vfold_collect : value -> value list -> value list option **)
+
+let rec vfold_collect v acc =
+  match v with
+  | VNil -> Some acc
+  | VCons (h, t0) -> vfold_collect t0 (h :: acc)
+  | _ -> None
+
+(** val vfold_run :
+    (value -> value -> value option) -> value -> value list -> value option **)
+
+let rec vfold_run f acc = function
+| [] -> Some acc
+| h :: t0 -> (match f h acc with
+              | Some a -> vfold_run f a t0
+              | None -> None)
+
+(** val vfold :
+    (value -> value -> value option) -> value -> value -> value option **)
+
+let vfold f vi v =
+  match vfold_collect v [] with
+  | Some xs -> vfold_run f vi xs
+  | None -> None
+
 (** val fcomp : ftree -> value list -> value option **)
 
 let rec fcomp = function
@@ -25775,15 +25916,7 @@ let rec fcomp = function
   match fl sv with
   | Some vl ->
     (match fi sv with
-     | Some vi ->
-       let rec go = function
-       | VNil -> Some vi
-       | VCons (h, t0) ->
-         (match go t0 with
-          | Some va -> fb (h :: (va :: sv))
-          | None -> None)
-       | _ -> None
-       in go vl
+     | Some vi -> vfold (fun h va -> fb (h :: (va :: sv))) vi vl
      | None -> None)
   | None -> None)
 
@@ -39618,6 +39751,13 @@ let map_code th kn ki kd kq kv kb pre0 ch0 =
                   BAdd0)) :: ((ILocalSet ki) :: ((IBr 0) :: []))))))))))))) :: []))) :: ((ILocalGet
       kd) :: ((ILocalGet kn) :: []))))))
 
+(** val memo_body : ('a1 -> 'a2) -> 'a1 -> 'a2 **)
+
+let memo_body = (fun f -> let cache = Hashtbl.create 4 in fun key ->
+     match Hashtbl.find_opt cache key with
+     | Some value -> value
+     | None -> let value = f key in Hashtbl.add cache key value; value)
+
 (** val max_iter : int **)
 
 let max_iter =
@@ -39870,11 +40010,12 @@ let rec cexp0 l0 db0 gs rs e c =
               let (kn, c5) = fresh_vt I32 c4 in
               let (kc0, c6) = fresh_vt I32 c5 in
               let (ke, c7) = fresh0 te c6 in
-              let body0 = fun ta ->
-                let (ka, c8) = fresh0 ta c7 in
-                (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c8 with
-                 | Some p3 -> Some (p3, ka)
-                 | None -> None)
+              let body0 =
+                memo_body (fun ta ->
+                  let (ka, c8) = fresh0 ta c7 in
+                  (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c8 with
+                   | Some p3 -> Some (p3, ka)
+                   | None -> None))
               in
               (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                        ti with
@@ -39951,11 +40092,12 @@ let rec cexp0 l0 db0 gs rs e c =
                let (kn, c4) = fresh_vt I32 c3 in
                let (kc0, c5) = fresh_vt I32 c4 in
                let (ke, c6) = fresh0 te c5 in
-               let body0 = fun ta ->
-                 let (ka, c7) = fresh0 ta c6 in
-                 (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c7 with
-                  | Some p3 -> Some (p3, ka)
-                  | None -> None)
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c7) = fresh0 ta c6 in
+                   (match cexp0 l0 db0 gs ((te, ke) :: ((ta, ka) :: rs)) b0 c7 with
+                    | Some p3 -> Some (p3, ka)
+                    | None -> None))
                in
                (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                         ti with
@@ -40073,11 +40215,12 @@ let rec cexp0 l0 db0 gs rs e c =
                let (ti, ci) = p4 in
                let (klo, c4) = fresh_vt I64 c3 in
                let (kk, c5) = fresh_vt I64 c4 in
-               let body0 = fun ta ->
-                 let (ka, c6) = fresh0 ta c5 in
-                 (match cexp0 l0 db0 gs ((YI, kk) :: ((ta, ka) :: rs)) b0 c6 with
-                  | Some p5 -> Some (p5, ka)
-                  | None -> None)
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c6) = fresh0 ta c5 in
+                   (match cexp0 l0 db0 gs ((YI, kk) :: ((ta, ka) :: rs)) b0 c6 with
+                    | Some p5 -> Some (p5, ka)
+                    | None -> None))
                in
                (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
                         ti with
@@ -40205,17 +40348,18 @@ let rec cexp0 l0 db0 gs rs e c =
            let (p2, c2) = p1 in
            let (ts, cs) = p2 in
            let (kn, c3) = fresh_vt I64 c2 in
-           let body0 = fun ta ->
-             let (ks, c4) = fresh0 ta c3 in
-             (match cexp0 l0 db0 gs ((ta, ks) :: rs) e0 c4 with
-              | Some p3 ->
-                let (p4, c5) = p3 in
-                (match cexp0 l0 db0 gs ((ta, ks) :: rs) b0 c5 with
-                 | Some p5 ->
-                   let (p6, c6) = p5 in
-                   let (tb, cb) = p6 in Some (((tb, (p4, cb)), c6), ks)
-                 | None -> None)
-              | None -> None)
+           let body0 =
+             memo_body (fun ta ->
+               let (ks, c4) = fresh0 ta c3 in
+               (match cexp0 l0 db0 gs ((ta, ks) :: rs) e0 c4 with
+                | Some p3 ->
+                  let (p4, c5) = p3 in
+                  (match cexp0 l0 db0 gs ((ta, ks) :: rs) b0 c5 with
+                   | Some p5 ->
+                     let (p6, c6) = p5 in
+                     let (tb, cb) = p6 in Some (((tb, (p4, cb)), c6), ks)
+                   | None -> None)
+                | None -> None))
            in
            (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0)) ts with
             | Some ta ->
@@ -43333,6 +43477,28 @@ let byte_fn =
     ((get 0) :: ((get (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: (IWrap :: (add0 :: (ld8 :: (IExtendU :: [])))))))) :: []))))))))),
     c))
 
+(** val from_byte_fn : func **)
+
+let from_byte_fn =
+  mkfn (I64 :: []) (I32 :: (I32 :: [])) (fun c ->
+    let (p, c0) = fresh_vt I32 c in
+    (((get 0) :: ((i64
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    Big_int_Z.unit_big_int)))))))) :: ((IRel
+    (I64, RGtU)) :: ((IIf0 (None,
+    ((i32 Big_int_Z.zero_big_int) :: ((i32 Big_int_Z.zero_big_int) :: (IReturn :: []))),
+    [])) :: ((i32 Big_int_Z.unit_big_int) :: ((ICall
+    0) :: ((set p) :: ((get p) :: ((get 0) :: (IWrap :: ((IStore (I32, (Some
+    P8),
+    Big_int_Z.zero_big_int)) :: ((get p) :: ((i32 Big_int_Z.unit_big_int) :: []))))))))))))),
+    c0))
+
 (** val slice_fn : func **)
 
 let slice_fn =
@@ -43718,6 +43884,16 @@ let bench_inst p ats =
                | YS ->
                  (match l0 with
                   | [] -> Some (rt, char_len_fn)
+                  | _ :: _ -> None)
+               | _ -> None))
+         | OFromByte ->
+           (match ats with
+            | [] -> None
+            | g :: l0 ->
+              (match g with
+               | YI ->
+                 (match l0 with
+                  | [] -> Some (rt, from_byte_fn)
                   | _ :: _ -> None)
                | _ -> None))
          | ORev ->

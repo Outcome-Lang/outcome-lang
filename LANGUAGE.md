@@ -2,7 +2,8 @@
 
 This is the reference: every construct, the platform's relations, the tools, and what is
 trusted. New to the language? Start with [GUIDE.md](GUIDE.md), which runs the todo app
-and changes it.
+and changes it. The [example learning path](examples/README.md) maps the rest of
+the collection and its verification commands.
 
 A program declares relations and states rules about them. Each HTTP request is one
 *tick*: the platform adds facts about the request, the rules say what is true of the
@@ -15,10 +16,13 @@ answered, one reply each, keys and properties of the state. Start from it. (It i
 [examples/notes/server.ol](examples/notes/server.ol).)
 
 ```
+// Typed routes and refinements: the smallest complete HTTP example.
+// Read the state contract, then the GET and POST blocks below.
+
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str) {
+output response(rid: int, status: int, ctype: str, body: html) {
   key rid.
 }
 output redirect(rid: int, location: str)
@@ -35,21 +39,23 @@ state note(id: int, text: Text, pinned: bool) {
 // a request of the route's shape whose values do not decode, and otherwise for a
 // request of no route's shape. The compiler proves each request gets one reply.
 
-fn page(rows: list<(int, str)>) =
-  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
+type NoteRow = (id: int, body: html).
+
+fn page(rows: list<NoteRow>) =
+  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<html> with (r, acc) => r.body :: acc) ++ "</ul>"
   ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
 
 // The rows of the home page, one per note. home(rid) is the view of GET / requests,
 // named by `as home` on the route below.
-view rows(rid: int, rows: list<(int, str)>)
-rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
+view rows(rid: int, rows: list<NoteRow>)
+rows(rid, collect((id: id, body: "<li>" ++ text(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
   home(rid), note(id, t, p).
 
 // GET /: a collect has no fact when there is nothing to collect, so the empty page
 // is its own rule.
 route GET "/" as home {
   response(rid, 200, "text/html; charset=utf-8", page(rs))                :- rows(rid, rs).
-  response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- not rows(rid, _).
+  response(rid, 200, "text/html; charset=utf-8", page(nil<NoteRow>)) :- not rows(rid, _).
 }
 
 // The new note's id is the request's id, which no note has yet.
@@ -67,7 +73,7 @@ route POST "/notes/{id: int}/pin" {
 }
 
 route POST "/notes/{id: int}/delete" {
-  delete note(id, _, _).
+  delete note(id: id, ..).
   redirect(rid, "/")                                              :- note(id, _, _).
   response(rid, 404, "text/plain; charset=utf-8", "no such note") :- not note(id, _, _).
   bad: response(rid, 404, "text/plain; charset=utf-8", "no such note").
@@ -425,6 +431,7 @@ Each line is the declaration it stands for, with the relation's name filled in:
 |---|---|
 | `key a, b.` / `key ().` | `key R(a, b).` / `key R().` |
 | `checked key a.` | `checked key R(a).` |
+| `checked COND.` (input blocks) | `checked R(c1, ..., cn) => COND.` |
 | `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
 | `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
 | `limit N.` | `limit R N.` |
@@ -819,7 +826,13 @@ A required fact must be one the rule reads. The reasoning is a decision procedur
 `&&`, `||`, `!`, `if`, equalities, congruence (`a == b` gives `len(a) == len(b)`, and
 `f(a, b) == f(c, d)` when `a == c` and `b == d`, by congruence closure:
 `Props.theory_cc_sound`) and linear integer arithmetic. Fourier-Motzkin elimination is sound over the integers; it
-is complete only over the rationals.
+is complete only over the rationals. Known remainders also propagate through
+addition, subtraction, multiplication and negation for a fixed nonzero modulus
+(`Props.mod_eval_ok`). For example, `always n % 2 == 0` is preserved by updates
+to `n + 2`, `n - 2`, or `n * 2`. Nonzero residues and negative moduli work too.
+This is partial modular reasoning, not a complete solver for division or
+arbitrary modular equations; an unresolved remainder is reported as a checker
+limitation rather than evidence of a reachable counterexample.
 
 An expression it cannot take apart (a `fold`, a `match`, a list, a function that uses
 them) is an opaque term to it: the expression, applied to the values of its variables.
@@ -1095,7 +1108,51 @@ answers. To keep an unproved one as a run-time check instead, say so:
 checked key note(id).
 ```
 
-A `checked` outcome is proved if it can be; otherwise extracted, verified monitors check
+An input can check a condition on each received fact:
+
+```
+input num(rid: int, n: int)
+checked num(n) => n > 0 && n < 100.
+```
+
+Or put the checks in its declaration:
+
+```
+input num(rid: int, n: int) {
+  checked n > 0 && n < 100.
+}
+```
+
+The flat form can name all columns (`checked num(_, n) => ...`) or select fewer
+columns by their declared names (`num(n)`). A block uses its declared column names.
+Several `checked` lines all apply; `checked key rid.` can also enforce at most one
+distinct fact per tick. `checked always COND.` is an alias in an input block.
+
+These are **input contracts**: the host checks every condition and input key on
+the decoded facts before evaluating any rule. One invalid fact rejects the entire
+tick, including a batch with valid facts: no rules run, state changes, or outputs
+are produced. Conditions are boolean expressions over that input's own columns.
+The compiler uses the validated properties and keys as premises of its proofs:
+
+```
+input num(rid: int, n: int) {
+  checked key rid.
+  checked n >= 1 && n <= 99.
+}
+input instruction(rid: int, instr: str) { checked key rid. }
+output out(rid: int, n: int) { key rid. always n >= 0 && n <= 100. }
+out(r,n+1) :- num(r,n), instruction(r,i), i == "+".
+out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
+```
+
+Both output guarantees are proved without repeating the input range in the rules.
+The contracts travel with the compiled program, including browser plans and server
+artifacts. The entry checker is extracted from Rocq; `input_contracts_ok_sound`
+proves that acceptance establishes every condition and key. Plain `always` on
+arbitrary inputs remains an error. Existing port filters keep their filtering
+behavior, but explicit input contracts reject a failing event before that filtering.
+
+A `checked` outcome on derived facts or state is proved if it can be; otherwise extracted, verified monitors check
 it on every tick, and if it fails the tick is rolled back and the client gets a 500
 naming it. A server's client (`serve client`) runs the same checks in the browser: a
 client tick that breaks a `checked` outcome is not applied.
@@ -1763,6 +1820,20 @@ The browser runtime gives at most one `tick`, `click`, `submitted`, `now`, `conn
 per name; the checker uses these as keys of the inputs. When a tick changes the program's own state (a toggle, a
 selection), the page draws the next tick at once.
 
+Standalone programs in the browser playground use these same input keys, even
+without messages to a server. Rules for `click(_, "up", _)` and
+`click(_, "down", _)` therefore cannot fire in one tick; no negated click guard
+is needed. Rapid clicks are separate ticks. Both `OLPlay.load` and `OL.load`
+check the browser input keys before evaluating every tick, including direct calls
+to `prog.tick` and the extra inputs to `prog.receive`: a conflicting batch is
+refused without changing state or sending outputs. This also covers text and
+precompiled-plan loads, text fallback when a plan is rejected, and `prog.fresh()`.
+The compiler and runtime share the browser contract table; existing artifacts
+need no format migration. Declared incoming messages use their platform keys too. This does
+not limit a tick to one input fact overall: a form submission can include its
+distinct fields, and a key press can include the edited text. Plain server
+compilation does not acquire browser assumptions.
+
 A link the program draws to its own page with other query parameters (`<a href="?screen=settings">`) is
 followed in place: the URL changes, the program sees its new `param` facts, and nothing loads again. So
 is a link to a sibling instance's page (`../other/`, when the page's `ol-base` is relative, as on
@@ -1794,6 +1865,24 @@ What the compiler proves about a page:
 What the renderer guarantees by construction: text is never parsed as HTML; event
 handler attributes, `javascript:` URLs and script-like elements are refused; elements
 whose parents do not lead to the root are not shown.
+
+The renderer retains one effective page per root. Repeating the same `node`, `text`
+and `attr` facts (even in a different order) is a DOM no-op: no element, attribute,
+text or form-property writes, and no post-render callback. When the page changes,
+unchanged elements keep their contents and widget instances. Explicit `set_text`
+commands still run, including repeated commands on an otherwise unchanged page;
+nested terminal pages have independent caches. This is an enforced, browser-tested
+invariant of the trusted renderer, not a Rocq theorem about browser painting or
+CSS animations. The regression page is `runtime/test/desktop_dom.browser.html`.
+
+The desktop host also retains one page derivation per window for a program whose
+page depends only on stored state. `runtime/desktop/page_cache.ml` follows positive
+and negative dependencies of the current page through derived relations. A page
+depending on any input (including `now`, `tick` or `viewer`) is reevaluated; identical
+page output is still not sent again. Program/state changes invalidate derivation
+reuse, and `--watch` app reloads clear the cache. `OL_DESKTOP_PAGE_CACHE=check` recomputes
+cache hits and fails on disagreement. This dependency check and cache are trusted
+host code. No application events, state transitions or effect commands are skipped.
 
 A client may state a key of its copy of shared state (`key todo(id).` next to
 `shared todo(...)`); it uses it like an input's key, and `ol check` makes sure the server
@@ -2073,7 +2162,10 @@ the saved facts break what the program says of them, or the tick does not finish
 saved state is set aside (`state.olstate.rejected`) and the app starts from its initial
 facts. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
 without opening a window or saving anything, and prints how many facts each state relation
-has (and R's facts).
+has (and R's facts). `ol-desktop APP.olapp --render-json FILE` exports the current
+page as the same `{"out": ...}` JSON the native renderer receives, without opening
+a window, running effects or committing a tick. Combine it with `--data DIR` to
+inspect an isolated state folder.
 
 ### The proof cache
 
@@ -2129,6 +2221,28 @@ function of the state before it and its inputs, so the server keeps only those t
 started from). `ol replay FILE LOG` runs them through FILE again and reports any tick
 that fails; `ol replay NEW.ol LOG --against OLD.ol` runs both versions on the same events
 and lists the ticks whose outputs differ: real traffic as a regression test.
+
+### Project source policies
+
+A project's `codestyles.ol` expresses conventions about its OL source. The native
+compiler discovers the nearest policy above the entry point, stopping at a Git
+checkout/worktree boundary. The policy is an ordinary OL program using
+`std/codestyles.ol`: it receives facts about source files, strings, declarations,
+imports, template elements and attributes, and emits `violation(file, line,
+column, message)`. A violation rejects compilation at that location.
+
+This can require strings to live in a particular folder structure, names to use
+a prefix, or every paragraph and heading to have a `data-copy` label. Policies
+run against the current source even when behavioral proofs are cached. They run
+once, without application state or host effects; views and functions express
+the checks. The policy and its imports are watched after loading in dev mode.
+
+These are trusted source checks, separate from `always` proofs about application
+facts. They inspect reachable OL modules and authored template syntax, not
+external CSS/JS, rendered pixels, or the meaning of prose. Browser-only
+compilation does not discover filesystem policies. See the
+[codestyles example](examples/codestyles/README.md) for the complete input schema,
+discovery rules, scope, and a working centralized-copy policy.
 
 ### Modules
 
@@ -2373,11 +2487,19 @@ sends, is never a source: name what may leave with a typed message (`from client
 one word (`ws_arg.arg[pos = 1]`). Any other input relation can be split the same way, by
 naming one of its string or integer columns (`chat.text[room = "lobby"]`).
 
-In a sandbox, a message from the program's client may repeat anything the server sent
-to it. A contract naming that message must therefore also allow the sources of every
-client-visible message, shared relation (including its visibility), HTTP response and
-redirect. The verified flow checker checks these sinks too. This conservative rule
-does not inspect the client's code to distinguish a user's input from echoed data.
+In a sandbox, an HTTP request or WebSocket event from the program's client may repeat
+anything the server sent to it. This includes `request`, `segment`, `form` (query
+parameters and form bodies), `header`, `cookie`, `ws_open`, `ws_close`, `ws_msg`,
+`ws_arg`, and typed `from client` messages. It also includes `random`: its bits come
+from the host, but its presence depends on whether an HTTP request arrives. A contract
+naming any of these inputs must also allow the sources of every client-visible
+message, shared relation (including its visibility), HTTP response, response header
+and redirect. For example, redirecting to `/relay?q=<secret>` does not make that secret
+fresh form input, and setting a cookie does not make its return value fresh user input.
+This applies separately to field contents and to whether a request is sent, including
+an inferred `when` clause. The verified flow checker checks these sinks too. This
+conservative rule does not inspect the client's code to distinguish a user's input
+from echoed data.
 
 A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
 that reads the relation with a variable in that column (`form(rid, k, v)`) may read any

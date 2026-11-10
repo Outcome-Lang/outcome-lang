@@ -58,6 +58,19 @@ function firstError(src: string, file?: string): { line: number; col: number; me
   return { line: p.line + 1, col: p.character + 1, message: e.message };
 }
 
+for (const source of [
+  'input num(rid: int, n: int)\nchecked num(n) => n > 0 && n < 100.',
+  'input num(rid: int, n: int)\nchecked num(_, n) => n > 0 && n < 100.',
+  'input num(rid: int, n: int) { checked n > 0. checked n < 100. checked key rid. }',
+  'input num(rid: int, n: int) { checked always n > 0. }',
+]) ok(!firstError(source), `checked input syntax: ${JSON.stringify(firstError(source))}`);
+for (const source of [
+  'input num(rid:int,n:int) { checked n + 1. }',
+  'input num(rid:int,n:int)\nchecked num(missing) => missing > 0.',
+  'input num(rid:int,n:int)\nchecked num(n,n) => n > 0.',
+  'state num(n:int) { checked n > 0. }',
+]) ok(!!firstError(source), `invalid checked input: ${source}`);
+
 // ---------- the corpus ----------
 
 const BASE = `input  request(rid: int, method: str, path: str)

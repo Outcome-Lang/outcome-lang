@@ -1,7 +1,10 @@
+// Typed routes and refinements: the smallest complete HTTP example.
+// Read the state contract, then the GET and POST blocks below.
+
 input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 input  form(rid: int, key: str, value: str)
-output response(rid: int, status: int, ctype: str, body: str) {
+output response(rid: int, status: int, ctype: str, body: html) {
   key rid.
 }
 output redirect(rid: int, location: str)
@@ -18,21 +21,23 @@ state note(id: int, text: Text, pinned: bool) {
 // a request of the route's shape whose values do not decode, and otherwise for a
 // request of no route's shape. The compiler proves each request gets one reply.
 
-fn page(rows: list<(int, str)>) =
-  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<str> with (r, acc) => r.1 :: acc) ++ "</ul>"
+type NoteRow = (id: int, body: html).
+
+fn page(rows: list<NoteRow>) =
+  "<!doctype html><title>notes</title><ul>" ++ join(fold rows from nil<html> with (r, acc) => r.body :: acc) ++ "</ul>"
   ++ '<form method="post" action="/notes"><input name="text"><button>add</button></form>'.
 
 // The rows of the home page, one per note. home(rid) is the view of GET / requests,
 // named by `as home` on the route below.
-view rows(rid: int, rows: list<(int, str)>)
-rows(rid, collect((id, "<li>" ++ escape(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
+view rows(rid: int, rows: list<NoteRow>)
+rows(rid, collect((id: id, body: "<li>" ++ text(t.value) ++ (if p then " (pinned)" else "") ++ "</li>"))) :-
   home(rid), note(id, t, p).
 
 // GET /: a collect has no fact when there is nothing to collect, so the empty page
 // is its own rule.
 route GET "/" as home {
   response(rid, 200, "text/html; charset=utf-8", page(rs))                :- rows(rid, rs).
-  response(rid, 200, "text/html; charset=utf-8", page(nil<(int, str)>)) :- not rows(rid, _).
+  response(rid, 200, "text/html; charset=utf-8", page(nil<NoteRow>)) :- not rows(rid, _).
 }
 
 // The new note's id is the request's id, which no note has yet.
@@ -50,7 +55,7 @@ route POST "/notes/{id: int}/pin" {
 }
 
 route POST "/notes/{id: int}/delete" {
-  delete note(id, _, _).
+  delete note(id: id, ..).
   redirect(rid, "/")                                              :- note(id, _, _).
   response(rid, 404, "text/plain; charset=utf-8", "no such note") :- not note(id, _, _).
   bad: response(rid, 404, "text/plain; charset=utf-8", "no such note").

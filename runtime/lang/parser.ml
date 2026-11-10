@@ -648,10 +648,20 @@ let rec parse_decl s =
       let body = parse_expr s in
       expect_dot s "fn";
       DFn (name, params, body, p)
-  | IDENT "checked" when (match peek2 s with IDENT "key" | KW "answers" -> true | _ -> false) ->
+  | IDENT "checked" when (match peek2 s with IDENT "key" | IDENT "always" | KW "answers" -> true | _ -> false) ->
       (* an outcome allowed to stay a run-time check when the compiler cannot prove it *)
       advance s;
       DChecked (parse_decl s, p)
+  | IDENT "checked" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let rel = ident s in
+      expect_sym s "(";
+      let args = list_until s parse_arg ")" in
+      expect_sym s ")";
+      expect_sym s "=>";
+      let rhs = parse_expr s in
+      let text = end_decl s p in
+      DChecked (DProp { pnext = false; prel = rel; pargs = args; prhs = rhs; ppos = p; ptext = text }, p)
   | IDENT "key" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       (* "key" is only a keyword at the start of a declaration *)
       advance s;
@@ -1379,7 +1389,10 @@ and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
   match item with
   | ((IDENT "key", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest
   | ((IDENT "key", _) as k) :: rest -> (k :: nm :: sym "(" :: until_dot rest) @ [ sym ")"; dot ]
-  | ((IDENT "checked", _) as c) :: rest -> c :: relation_item name cols q rest
+  | ((IDENT "checked", _) as c) :: (((IDENT ("key" | "always"), _) :: _ | (KW "answers", _) :: _) as rest) ->
+      c :: relation_item name cols q rest
+  | ((IDENT "checked", _) as c) :: rest ->
+      (c :: nm :: sym "(" :: col_toks) @ (sym ")" :: sym "=>" :: rest)
   | ((IDENT ("keep" | "rebuild" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
   | ((IDENT "prefer", _) as k) :: kind :: rest -> k :: kind :: nm :: rest
   | ((IDENT "own", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest

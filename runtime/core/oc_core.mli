@@ -4382,6 +4382,23 @@ val const_of : tm list list -> tm -> tm
 
 val fold_un : tm list list -> unop -> tm -> tm
 
+val fold_bin_const : tm list list -> binop -> tm -> tm -> tm
+
+val mod_literal : tm -> tm
+
+val mod_match : tm list list -> Big_int_Z.big_int -> tm -> tm -> bool
+
+val mod_lookup :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_known :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_eval :
+  tm list list -> Big_int_Z.big_int -> tm -> Big_int_Z.big_int option
+
+val mod_arg : tm list list -> tm -> tm
+
 val fold_bin : tm list list -> binop -> tm -> tm -> tm
 
 val fold_pr : tm list list -> tm -> tm -> tm
@@ -4887,6 +4904,8 @@ val ev_rid : event -> Big_int_Z.big_int
 val ev_time : event -> Big_int_Z.big_int
 
 val contract_ok : props -> fact -> bool
+
+val input_contracts_ok : props -> (rel * int list) list -> db -> bool
 
 val inputs_of : reldecl list -> schema -> event -> db
 
@@ -5869,6 +5888,13 @@ val ffst : ftree -> ftree
 val fsnd : ftree -> ftree
 
 val fuse : ctree -> ftree
+
+val vfold_collect : value -> value list -> value list option
+
+val vfold_run :
+  (value -> value -> value option) -> value -> value list -> value option
+
+val vfold : (value -> value -> value option) -> value -> value -> value option
 
 val fcomp : ftree -> value list -> value option
 
@@ -9199,6 +9225,8 @@ val map_code :
   gty -> int -> int -> int -> int -> int -> int -> instr list -> instr list
   -> instr list
 
+val memo_body : ('a1 -> 'a2) -> 'a1 -> 'a2
+
 val max_iter : int
 
 val acc_fix : int -> (gty -> gty option) -> gty -> gty option
@@ -9434,6 +9462,8 @@ val bytes_eq : int -> int -> int -> int -> instr list
 val prefix_fn : func
 
 val byte_fn : func
+
+val from_byte_fn : func
 
 val slice_fn : func
 

@@ -60,4 +60,7 @@ let () =
   Array.iter (fun o -> check (EUn (o, EVar "x"))) unary;
   Array.iter (fun o -> check (EBin (o, EVar "x", EVar "y"))) binary;
   for _ = 1 to 2500 do check (expression 4) done;
+  let count = cexp ["text"] (EFold (EUn (OChars, EVar "text"), EConst (integer 0, TInt),
+    "c", "n", EBin (OAdd, EVar "n", EConst (integer 1, TInt)))) in
+  assert (ceval [VStr (String.make 200_000 'x')] count = Some (integer 200_000));
   Printf.printf "compiled closures: agree with eval on %d reused-environment cases\n" !total

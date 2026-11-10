@@ -1,0 +1,641 @@
+{
+  "modulePath": "scratch/cadence-wasm-bench/control.wasm",
+  "tracePath": "scratch/cadence-wasm-bench/control.json",
+  "engine": {
+    "node": "24.13.1",
+    "acorn": "8.15.0",
+    "ada": "3.4.2",
+    "amaro": "1.1.5",
+    "ares": "1.34.6",
+    "brotli": "1.2.0",
+    "cjs_module_lexer": "2.2.0",
+    "cldr": "48.0",
+    "icu": "78.2",
+    "llhttp": "9.3.0",
+    "modules": "137",
+    "napi": "10",
+    "nbytes": "0.1.1",
+    "ncrypto": "0.0.1",
+    "nghttp2": "1.68.0",
+    "openssl": "3.5.5",
+    "simdjson": "4.2.4",
+    "simdutf": "6.4.0",
+    "sqlite": "3.51.2",
+    "tz": "2025c",
+    "undici": "7.18.2",
+    "unicode": "17.0",
+    "uv": "1.51.0",
+    "uvwasi": "0.0.23",
+    "v8": "13.6.233.17-node.40",
+    "zlib": "1.3.1-e00f703",
+    "zstd": "1.5.7"
+  },
+  "moduleBytes": 10145,
+  "imports": [],
+  "framesChecked": 100,
+  "reclaims": 100,
+  "peakLinearBytes": 131072,
+  "frames": [
+    {
+      "frame": 0,
+      "linearBytes": 131072,
+      "stepHp": 65925,
+      "carriedBytes": 45
+    },
+    {
+      "frame": 1,
+      "linearBytes": 131072,
+      "stepHp": 66261,
+      "carriedBytes": 133
+    },
+    {
+      "frame": 2,
+      "linearBytes": 131072,
+      "stepHp": 66597,
+      "carriedBytes": 221
+    },
+    {
+      "frame": 3,
+      "linearBytes": 131072,
+      "stepHp": 66925,
+      "carriedBytes": 301
+    },
+    {
+      "frame": 4,
+      "linearBytes": 131072,
+      "stepHp": 67261,
+      "carriedBytes": 389
+    },
+    {
+      "frame": 5,
+      "linearBytes": 131072,
+      "stepHp": 67597,
+      "carriedBytes": 477
+    },
+    {
+      "frame": 6,
+      "linearBytes": 131072,
+      "stepHp": 67925,
+      "carriedBytes": 557
+    },
+    {
+      "frame": 7,
+      "linearBytes": 131072,
+      "stepHp": 68261,
+      "carriedBytes": 645
+    },
+    {
+      "frame": 8,
+      "linearBytes": 131072,
+      "stepHp": 68589,
+      "carriedBytes": 725
+    },
+    {
+      "frame": 9,
+      "linearBytes": 131072,
+      "stepHp": 68925,
+      "carriedBytes": 813
+    },
+    {
+      "frame": 10,
+      "linearBytes": 131072,
+      "stepHp": 69262,
+      "carriedBytes": 902
+    },
+    {
+      "frame": 11,
+      "linearBytes": 131072,
+      "stepHp": 69590,
+      "carriedBytes": 982
+    },
+    {
+      "frame": 12,
+      "linearBytes": 131072,
+      "stepHp": 69926,
+      "carriedBytes": 1070
+    },
+    {
+      "frame": 13,
+      "linearBytes": 131072,
+      "stepHp": 70262,
+      "carriedBytes": 1158
+    },
+    {
+      "frame": 14,
+      "linearBytes": 131072,
+      "stepHp": 70598,
+      "carriedBytes": 1246
+    },
+    {
+      "frame": 15,
+      "linearBytes": 131072,
+      "stepHp": 70926,
+      "carriedBytes": 1326
+    },
+    {
+      "frame": 16,
+      "linearBytes": 131072,
+      "stepHp": 71262,
+      "carriedBytes": 1414
+    },
+    {
+      "frame": 17,
+      "linearBytes": 131072,
+      "stepHp": 71598,
+      "carriedBytes": 1502
+    },
+    {
+      "frame": 18,
+      "linearBytes": 131072,
+      "stepHp": 71934,
+      "carriedBytes": 1590
+    },
+    {
+      "frame": 19,
+      "linearBytes": 131072,
+      "stepHp": 72262,
+      "carriedBytes": 1670
+    },
+    {
+      "frame": 20,
+      "linearBytes": 131072,
+      "stepHp": 72598,
+      "carriedBytes": 1758
+    },
+    {
+      "frame": 21,
+      "linearBytes": 131072,
+      "stepHp": 72934,
+      "carriedBytes": 1846
+    },
+    {
+      "frame": 22,
+      "linearBytes": 131072,
+      "stepHp": 73270,
+      "carriedBytes": 1934
+    },
+    {
+      "frame": 23,
+      "linearBytes": 131072,
+      "stepHp": 73598,
+      "carriedBytes": 2014
+    },
+    {
+      "frame": 24,
+      "linearBytes": 131072,
+      "stepHp": 73934,
+      "carriedBytes": 2102
+    },
+    {
+      "frame": 25,
+      "linearBytes": 131072,
+      "stepHp": 74270,
+      "carriedBytes": 2190
+    },
+    {
+      "frame": 26,
+      "linearBytes": 131072,
+      "stepHp": 74606,
+      "carriedBytes": 2278
+    },
+    {
+      "frame": 27,
+      "linearBytes": 131072,
+      "stepHp": 74934,
+      "carriedBytes": 2358
+    },
+    {
+      "frame": 28,
+      "linearBytes": 131072,
+      "stepHp": 75270,
+      "carriedBytes": 2446
+    },
+    {
+      "frame": 29,
+      "linearBytes": 131072,
+      "stepHp": 75606,
+      "carriedBytes": 2534
+    },
+    {
+      "frame": 30,
+      "linearBytes": 131072,
+      "stepHp": 75942,
+      "carriedBytes": 2622
+    },
+    {
+      "frame": 31,
+      "linearBytes": 131072,
+      "stepHp": 76270,
+      "carriedBytes": 2702
+    },
+    {
+      "frame": 32,
+      "linearBytes": 131072,
+      "stepHp": 76606,
+      "carriedBytes": 2790
+    },
+    {
+      "frame": 33,
+      "linearBytes": 131072,
+      "stepHp": 76942,
+      "carriedBytes": 2878
+    },
+    {
+      "frame": 34,
+      "linearBytes": 131072,
+      "stepHp": 77278,
+      "carriedBytes": 2966
+    },
+    {
+      "frame": 35,
+      "linearBytes": 131072,
+      "stepHp": 77606,
+      "carriedBytes": 3046
+    },
+    {
+      "frame": 36,
+      "linearBytes": 131072,
+      "stepHp": 77942,
+      "carriedBytes": 3134
+    },
+    {
+      "frame": 37,
+      "linearBytes": 131072,
+      "stepHp": 78278,
+      "carriedBytes": 3222
+    },
+    {
+      "frame": 38,
+      "linearBytes": 131072,
+      "stepHp": 78614,
+      "carriedBytes": 3310
+    },
+    {
+      "frame": 39,
+      "linearBytes": 131072,
+      "stepHp": 78942,
+      "carriedBytes": 3390
+    },
+    {
+      "frame": 40,
+      "linearBytes": 131072,
+      "stepHp": 79278,
+      "carriedBytes": 3478
+    },
+    {
+      "frame": 41,
+      "linearBytes": 131072,
+      "stepHp": 79614,
+      "carriedBytes": 3566
+    },
+    {
+      "frame": 42,
+      "linearBytes": 131072,
+      "stepHp": 79950,
+      "carriedBytes": 3654
+    },
+    {
+      "frame": 43,
+      "linearBytes": 131072,
+      "stepHp": 80278,
+      "carriedBytes": 3734
+    },
+    {
+      "frame": 44,
+      "linearBytes": 131072,
+      "stepHp": 80614,
+      "carriedBytes": 3822
+    },
+    {
+      "frame": 45,
+      "linearBytes": 131072,
+      "stepHp": 80950,
+      "carriedBytes": 3910
+    },
+    {
+      "frame": 46,
+      "linearBytes": 131072,
+      "stepHp": 81286,
+      "carriedBytes": 3998
+    },
+    {
+      "frame": 47,
+      "linearBytes": 131072,
+      "stepHp": 81614,
+      "carriedBytes": 4078
+    },
+    {
+      "frame": 48,
+      "linearBytes": 131072,
+      "stepHp": 81950,
+      "carriedBytes": 4166
+    },
+    {
+      "frame": 49,
+      "linearBytes": 131072,
+      "stepHp": 82286,
+      "carriedBytes": 4254
+    },
+    {
+      "frame": 50,
+      "linearBytes": 131072,
+      "stepHp": 82622,
+      "carriedBytes": 4342
+    },
+    {
+      "frame": 51,
+      "linearBytes": 131072,
+      "stepHp": 82950,
+      "carriedBytes": 4422
+    },
+    {
+      "frame": 52,
+      "linearBytes": 131072,
+      "stepHp": 83286,
+      "carriedBytes": 4510
+    },
+    {
+      "frame": 53,
+      "linearBytes": 131072,
+      "stepHp": 83622,
+      "carriedBytes": 4598
+    },
+    {
+      "frame": 54,
+      "linearBytes": 131072,
+      "stepHp": 83958,
+      "carriedBytes": 4686
+    },
+    {
+      "frame": 55,
+      "linearBytes": 131072,
+      "stepHp": 84286,
+      "carriedBytes": 4766
+    },
+    {
+      "frame": 56,
+      "linearBytes": 131072,
+      "stepHp": 84622,
+      "carriedBytes": 4854
+    },
+    {
+      "frame": 57,
+      "linearBytes": 131072,
+      "stepHp": 84958,
+      "carriedBytes": 4942
+    },
+    {
+      "frame": 58,
+      "linearBytes": 131072,
+      "stepHp": 85294,
+      "carriedBytes": 5030
+    },
+    {
+      "frame": 59,
+      "linearBytes": 131072,
+      "stepHp": 85622,
+      "carriedBytes": 5110
+    },
+    {
+      "frame": 60,
+      "linearBytes": 131072,
+      "stepHp": 85680,
+      "carriedBytes": 5152
+    },
+    {
+      "frame": 61,
+      "linearBytes": 131072,
+      "stepHp": 85352,
+      "carriedBytes": 5072
+    },
+    {
+      "frame": 62,
+      "linearBytes": 131072,
+      "stepHp": 85016,
+      "carriedBytes": 4984
+    },
+    {
+      "frame": 63,
+      "linearBytes": 131072,
+      "stepHp": 84680,
+      "carriedBytes": 4896
+    },
+    {
+      "frame": 64,
+      "linearBytes": 131072,
+      "stepHp": 84352,
+      "carriedBytes": 4816
+    },
+    {
+      "frame": 65,
+      "linearBytes": 131072,
+      "stepHp": 84016,
+      "carriedBytes": 4728
+    },
+    {
+      "frame": 66,
+      "linearBytes": 131072,
+      "stepHp": 83680,
+      "carriedBytes": 4640
+    },
+    {
+      "frame": 67,
+      "linearBytes": 131072,
+      "stepHp": 83352,
+      "carriedBytes": 4560
+    },
+    {
+      "frame": 68,
+      "linearBytes": 131072,
+      "stepHp": 83016,
+      "carriedBytes": 4472
+    },
+    {
+      "frame": 69,
+      "linearBytes": 131072,
+      "stepHp": 82688,
+      "carriedBytes": 4392
+    },
+    {
+      "frame": 70,
+      "linearBytes": 131072,
+      "stepHp": 82352,
+      "carriedBytes": 4304
+    },
+    {
+      "frame": 71,
+      "linearBytes": 131072,
+      "stepHp": 82016,
+      "carriedBytes": 4216
+    },
+    {
+      "frame": 72,
+      "linearBytes": 131072,
+      "stepHp": 81680,
+      "carriedBytes": 4128
+    },
+    {
+      "frame": 73,
+      "linearBytes": 131072,
+      "stepHp": 81352,
+      "carriedBytes": 4048
+    },
+    {
+      "frame": 74,
+      "linearBytes": 131072,
+      "stepHp": 81016,
+      "carriedBytes": 3960
+    },
+    {
+      "frame": 75,
+      "linearBytes": 131072,
+      "stepHp": 80680,
+      "carriedBytes": 3872
+    },
+    {
+      "frame": 76,
+      "linearBytes": 131072,
+      "stepHp": 80344,
+      "carriedBytes": 3784
+    },
+    {
+      "frame": 77,
+      "linearBytes": 131072,
+      "stepHp": 80016,
+      "carriedBytes": 3704
+    },
+    {
+      "frame": 78,
+      "linearBytes": 131072,
+      "stepHp": 79680,
+      "carriedBytes": 3616
+    },
+    {
+      "frame": 79,
+      "linearBytes": 131072,
+      "stepHp": 79344,
+      "carriedBytes": 3528
+    },
+    {
+      "frame": 80,
+      "linearBytes": 131072,
+      "stepHp": 79008,
+      "carriedBytes": 3440
+    },
+    {
+      "frame": 81,
+      "linearBytes": 131072,
+      "stepHp": 78680,
+      "carriedBytes": 3360
+    },
+    {
+      "frame": 82,
+      "linearBytes": 131072,
+      "stepHp": 78344,
+      "carriedBytes": 3272
+    },
+    {
+      "frame": 83,
+      "linearBytes": 131072,
+      "stepHp": 78008,
+      "carriedBytes": 3184
+    },
+    {
+      "frame": 84,
+      "linearBytes": 131072,
+      "stepHp": 77672,
+      "carriedBytes": 3096
+    },
+    {
+      "frame": 85,
+      "linearBytes": 131072,
+      "stepHp": 77344,
+      "carriedBytes": 3016
+    },
+    {
+      "frame": 86,
+      "linearBytes": 131072,
+      "stepHp": 77008,
+      "carriedBytes": 2928
+    },
+    {
+      "frame": 87,
+      "linearBytes": 131072,
+      "stepHp": 76672,
+      "carriedBytes": 2840
+    },
+    {
+      "frame": 88,
+      "linearBytes": 131072,
+      "stepHp": 76336,
+      "carriedBytes": 2752
+    },
+    {
+      "frame": 89,
+      "linearBytes": 131072,
+      "stepHp": 76008,
+      "carriedBytes": 2672
+    },
+    {
+      "frame": 90,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 91,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 92,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 93,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 94,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 95,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 96,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 97,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 98,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    },
+    {
+      "frame": 99,
+      "linearBytes": 131072,
+      "stepHp": 75696,
+      "carriedBytes": 2600
+    }
+  ],
+  "note": "Actual Wasm execution; outputs, state additions/deletions and full state match the OL reference as sets. Linear memory is capacity, not process RAM. Node host uses GC."
+}

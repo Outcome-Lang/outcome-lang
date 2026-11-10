@@ -532,7 +532,7 @@ Ltac fin H :=
   repeat match goal with S : Psub (XCons ?h _) |- _ => change (Pc L db h) in S end;
   use_ih; simp; wbt.
 
-Ltac go_from H := unfold fresh, fresh_vt in H; cbn beta iota zeta in H; dms H; fin H.
+Ltac go_from H := unfold memo_body, fresh, fresh_vt in H; cbn beta iota zeta in H; dms H; fin H.
 
 Ltac split_ih :=
   repeat match goal with

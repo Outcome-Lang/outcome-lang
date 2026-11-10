@@ -482,7 +482,7 @@ Proof.
   { unfold sub. rewrite J1, gty_eqb_refl. reflexivity. }
   assert (Sub2 : sub (YL (tab_ty tys)) (YL (tab_ty tys)) = true).
   { unfold sub. rewrite load_join_self, gty_eqb_refl. reflexivity. }
-  cbn [GirGen.enc_rows cexp]. rewrite Gi.
+  cbn [GirGen.enc_rows cexp]. unfold memo_body. rewrite Gi.
   cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
     GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd].
   unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb].
@@ -513,7 +513,7 @@ Lemma load_rows_compile_mismatch : forall L db Gs Rs i tys its loc c,
   cexp L db Gs Rs (GirGen.enc_rows i tys) c = None.
 Proof.
   intros L db Gs Rs i tys its loc c Gi Ne.
-  cbn [GirGen.enc_rows cexp]. rewrite Gi.
+  cbn [GirGen.enc_rows cexp]. unfold memo_body. rewrite Gi.
   cbv beta iota zeta delta [GirWasm.uses Nat.eqb orb nth_error
     GirWasm.fresh_vt GirWasm.fresh GirWasm.flat c_locals c_data c_insts fst snd].
   unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb].

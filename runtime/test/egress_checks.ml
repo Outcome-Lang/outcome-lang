@@ -86,12 +86,15 @@ output o(rid: int, x: str) to h|} in
   (* nor through a tick rolled back on purpose: a run-time check could fail
      on a secret, and the request in that tick would not be sent *)
   let m =
-    rejected "a run-time check in a sandbox"
-      {|ask(rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+    match Elab.compile
+      {|input form(rid: int, key: str, value: str)
 view probe(rid: int, n: int)
 probe(rid, 1) :- form(rid, "password", p), len(p) > 3.
 probe(rid, 2) :- form(rid, "password", p), len(p) > 3.
 checked key probe(rid).|}
+    with
+    | _ -> failwith "accepted a run-time check in a sandbox"
+    | exception Ast.Error (_, msg) -> msg
   in
   expect "checked outcome" m "proves every outcome";
   Elab.sandbox := false;
@@ -180,7 +183,7 @@ forward(rid, q) :- echoed(rid, _, q).
       (match Elab.compile (feedback v "") with
        | _ -> failwith "a client can launder server data through an egress source"
        | exception Ast.Error (_, m) ->
-           expect "feedback diagnostic" m "a client message may repeat";
+           expect "feedback diagnostic" m "client input (an HTTP request or WebSocket event) may repeat";
            expect "feedback source" m "classified")) visible;
   ignore (Elab.compile (feedback (List.nth visible 0) ", \"classified\""));
   ignore (Elab.compile (feedback (List.nth visible 1) ", \"classified\""));

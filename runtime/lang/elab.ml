@@ -92,6 +92,9 @@ type program = {
       (* replies with JSON data: the reply's relation, its data's relation, the data's fields *)
   contracts : C.props; (* what a port's message must meet to be let in (Platform.contract_ok) *)
   contract_report : prop_decl list;
+  input_contracts : C.props; (* checked conditions, validated before any rule runs *)
+  input_keys : (string * int list) list; (* explicit checked keys of input batches *)
+  input_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
   desktop : (string * string * string option) option;
   terminal : string option; (* the program a desktop app's terminals run, as written *)
@@ -112,6 +115,7 @@ type program = {
   requirements : (bool * string) list;
       (* what the program says of each state relation and request, and what it leaves
          unsaid (true: undeclared); `ol check --report` (Elab.requirements_report) *)
+  source_policies : string list; (* policies evaluated on this source tree, not runtime properties *)
 }
 
 (* The program's own types beyond enums, set by [compile] before it
@@ -1668,7 +1672,8 @@ let inference_note () =
 
 (* What the checker cannot see into, in the rules behind a failing case:
    expressions it cannot translate, aggregates, and multiplication of two
-   variables. With none of these, the case only uses what it reasons about
+   variables, and division or remainders not resolved by constant/residue
+   reasoning. With none of these, the case only uses what it reasons about
    completely, so it can most likely really happen. *)
 let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (rules : (C.rule * pos) list)
     (lits : C.lit list) : string list =
@@ -1706,7 +1711,8 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
   let is_const = function C.TC _ -> true | _ -> false in
   let rec nl (t : C.tm) =
     match t with
-    | C.TBin ((C.OMul | C.ODiv | C.OMod), a, b) -> ((not (is_const a)) && not (is_const b)) || nl a || nl b
+    | C.TBin (C.OMul, a, b) -> ((not (is_const a)) && not (is_const b)) || nl a || nl b
+    | C.TBin ((C.ODiv | C.OMod), a, b) -> not (is_const a && is_const b) || nl a || nl b
     | C.TBin (_, a, b) -> nl a || nl b
     | C.TUn (_, a) -> nl a
     | C.TIf (x, a, b) -> nl x || nl a || nl b
@@ -1718,7 +1724,7 @@ let opaque_parts ?(skip_col = fun _ -> false) ~(col : string -> int -> string) (
   List.fold_left
     (fun acc x -> if List.mem x acc then acc else acc @ [ x ])
     []
-    (List.concat_map per rules @ if nonlinear then [ "multiplication or division of two variables" ] else [])
+    (List.concat_map per rules @ if nonlinear then [ "nonlinear multiplication, division, or unresolved remainders" ] else [])
 
 let hint ?(outcome = "") (parts : string list) : string =
   match parts with
@@ -2312,9 +2318,7 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
    event and one batch of random bits, one value per URL parameter, per
    stored key and per form field (the first, as for a server's form), and at
    most one edited field, key press and file. *)
-let browser_keys =
-  [ ("tick", []); ("click", []); ("submitted", []); ("now", []); ("connected", []); ("random", []);
-    ("param", [ 1 ]); ("stored", [ 1 ]); ("field", [ 1 ]); ("widget", []); ("edited", []); ("keydown", []); ("file", []) ]
+let browser_keys = Olart.browser_keys
 
 (* ---------- desktop apps ---------- *)
 
@@ -3739,9 +3743,10 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   in
   let problems = ref [] in
   (* A client can echo any data the server shows it, in either the contents
-     or the presence of a message. Declaring that message as a source does
-     not make the server's data fresh user input. Require the dependencies
-     of all client-visible relations too, and verify those sinks below. *)
+     or the presence of an HTTP request or WebSocket event. Declaring that
+     input as a source does not make the server's data fresh user input.
+     Require the dependencies of all client-visible relations too, and
+     verify those sinks below. *)
   let has_client_source a =
     S.exists (function Egress.Row (r, _) | Egress.Col (r, _, _) -> List.mem r client_inputs | _ -> false) a
   in
@@ -3781,7 +3786,7 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     (List.rev !unnamed_reads);
   if !problems <> [] then begin
     if has_client_source (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free))) then
-      problems := "a client message may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
+      problems := "client input (an HTTP request or WebSocket event) may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
       "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
@@ -5598,7 +5603,33 @@ let resolve_named (decls : decl list) : decl list =
   in
   List.map decl decls
 
-let compile ?(file = "") (src : string) : program =
+(* Normalize selected input columns. Keep the declaration as a contract:
+   the verified entry checker establishes it before any rule is evaluated. *)
+let checked_inputs decls =
+  let inputs = List.filter_map (function
+    | DRel (RInput, n, cs, _) -> Some (n, List.map fst cs)
+    | DMsg (true, client, n, cs, _) -> Some (n, "rid" :: (if client then ["conn"] else []) @ List.map fst cs)
+    | _ -> None) decls in
+  List.concat_map (function
+    | DChecked (DProp d, p) ->
+        if d.pnext then error p "checked input conditions describe this tick, not next state";
+        let cols = match List.assoc_opt d.prel inputs with
+          | Some cs -> cs
+          | None -> error p "checked conditions require an input relation; %s is not one" d.prel in
+        let vars = List.filter_map (fun a -> match a.e with
+          | EVar x -> Some x | EWild -> None
+          | _ -> error a.pos "name the input columns with variables (or _); conditions go after =>") d.pargs in
+        if List.length (List.sort_uniq compare vars) <> List.length vars then
+          error p "a checked input condition names a column twice; compare its values after =>";
+        let args = if List.length d.pargs = List.length cols then d.pargs
+          else if List.length d.pargs < List.length cols && List.length vars = List.length d.pargs
+                  && List.for_all (fun x -> List.mem x cols) vars then
+            List.map (fun col -> { e = (if List.mem col vars then EVar col else EWild); pos = p }) cols
+          else error p "%s has %d columns: name them all, or select columns by their declared names" d.prel (List.length cols) in
+        [DChecked (DProp { d with pargs = args }, p)]
+    | d -> [d]) decls
+
+let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   Hashtbl.reset timings;
   Ast.warnings := [];
   inference_gave_up := [];
@@ -5607,7 +5638,7 @@ let compile ?(file = "") (src : string) : program =
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
-  let decls = answers_else (refinement_props decls) in
+  let decls = answers_else (checked_inputs (refinement_props decls)) in
   let decls = if Sys.getenv_opt "OL_NO_UNFOLD" = None then unfold_views decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_TIE" = None then tie_ticks decls else decls in
   let decls = if Sys.getenv_opt "OL_NO_INLINE" = None then inline_binds decls else decls in
@@ -5977,7 +6008,12 @@ let compile ?(file = "") (src : string) : program =
         else
           let incoming =
             List.filter_map (function DMsg (true, true, r, _, _) -> Some r | _ -> None) decls
-            @ [ "ws_msg"; "ws_arg" ]
+            (* Platform.expand_event: a browser can echo server data through
+               a URL, form body or cookie, or control whether a request or
+               connection event occurs. Even random, whose bits the host
+               chooses, is present only when an HTTP request arrives. *)
+            @ [ "request"; "segment"; "form"; "header"; "cookie"; "random";
+                "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ]
           in
           let visible =
             List.concat_map
@@ -6004,10 +6040,27 @@ let compile ?(file = "") (src : string) : program =
         error p "%s has no column %s" name missing
   in
   let col_index name col p = List.hd (col_indexes name [ col ] p) in
+  let input_keys = List.filter_map (function
+    | DChecked (DKey (name, cols, p), _) when (rel_info c name p).role = RInput && not (List.mem name shared_names) ->
+        Some (name, col_indexes name cols p)
+    | _ -> None) decls in
+  let input_decls = List.filter_map (function
+    | DChecked (DProp d, _) ->
+        let rp = elab_prop ~contracts:[d.prel] c d in
+        if not (C.prop_wf cdecls rp) || not (C.pf_pure (snd rp).C.pbody) then
+          error d.ppos "an input contract must be a boolean condition on that input's own columns";
+        Some (d, rp)
+    | _ -> None) decls in
+  let input_contracts = List.map snd input_decls in
+  (* Sandboxes retain their existing restriction on runtime refusals. *)
+  if !sandbox && (input_keys <> [] || input_contracts <> []) then
+    error {line = 1; col = 1} "a sandboxed program cannot declare checked input contracts";
   (* outcomes, each with whether it may stay a run-time check ([checked ...]) and its position *)
   let outcome_decls =
     List.filter_map
       (function
+        | DChecked (DProp _, _) -> None
+        | DChecked (DKey (name, _, p), _) when (rel_info c name p).role = RInput && not (List.mem name shared_names) -> None
         | DChecked (_, p) when !sandbox ->
             error p "a sandboxed program proves every outcome: a run-time check rolls a tick back, and whether a tick is rolled back could depend on anything"
         | DChecked (((DKey _ | DAnswers _) as d), _) -> Some (d, true)
@@ -6078,7 +6131,7 @@ let compile ?(file = "") (src : string) : program =
   let contracts = List.map snd contract_decls in
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
-  let base = platform @ contracts @ List.map snd imports @ List.map snd elaborated in
+  let base = platform @ contracts @ input_contracts @ List.map snd imports @ List.map snd elaborated in
   (* what each proof will cost, before any runs (estimate_costs) *)
   let estimates =
     let key_label (r, ks) =
@@ -6123,11 +6176,12 @@ let compile ?(file = "") (src : string) : program =
             (String.concat ", " (List.filter_map (fun c -> if List.memq c kept then None else Some (fst c)) cands));
         kept))
   in
-  let props = platform @ contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
+  let props = platform @ contracts @ input_contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
   let src (d : prop_decl) = Printf.sprintf "line %d: %s" d.ppos.line d.ptext in
   let cs_props =
     List.map (fun p -> ("a platform theorem (Platform.v)", p)) platform
     @ List.map (fun (d, p) -> (src d ^ "  [a port's contract: checked on entry]", p)) contract_decls
+    @ List.map (fun (d, p) -> (src d ^ "  [an input contract: validated before evaluation]", p)) input_decls
     @ List.map (fun (d, p) -> (src d ^ "  [of a copy: proved from the server's properties]", p)) imports
     @ List.map (fun p -> ("inferred lemma", p)) inferred
     @ List.map (fun (d, p) -> (src d, p)) elaborated
@@ -6268,9 +6322,9 @@ let compile ?(file = "") (src : string) : program =
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
-       @ (if List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
+       @ (if browser || List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
        @ if desktop <> None then browser_keys @ desktop_keys else [])
-    @ imported_keys @ stored_keys
+    @ input_keys @ imported_keys @ stored_keys
   in
   if trace then
     Printf.eprintf "      keys of inputs: %s
@@ -7098,7 +7152,7 @@ let compile ?(file = "") (src : string) : program =
         | _ -> None)
       decls
   in
-  { prog; core_spec; init; pspec; part_report; requirements; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
@@ -7106,6 +7160,7 @@ let compile ?(file = "") (src : string) : program =
     ports_out = List.filter_map (fun (r, inc, port, _) -> if inc then None else Some (r, port)) ports;
     ports_in = List.filter_map (fun (r, inc, port, _) -> if inc then Some (r, port) else None) ports;
     exts; jsons; contracts; contract_report = List.map fst contract_decls;
+    input_contracts; input_keys; input_report = List.map fst input_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
     desktop;
     terminal;
@@ -7307,3 +7362,43 @@ let check_pair (server : program) (client : program) : string list * string list
                results) ]
   in
   (protocol @ shares @ imports @ key_imports @ cond_errors, report)
+
+(* Source policies run before the application's compile, so their temporary
+   parser/type-checker state cannot replace the application's reports or types.
+   Browser compilation has no project filesystem and only checks the program. *)
+let compile ?(file = "") ?(browser = false) (src : string) : program =
+  let compile_policy policy source =
+    let old_proving = !proving and old_sandbox = !sandbox in
+    let p = Fun.protect
+      ~finally:(fun () -> proving := old_proving; sandbox := old_sandbox)
+      (fun () -> proving := true; sandbox := false; compile_program ~file:policy source)
+    in
+    let bad pos message = error pos "codestyles: %s" message in
+    List.iter (fun (name, r) ->
+      let types = List.map snd r.cols in
+      match r.role with
+      | RInput ->
+          if List.assoc_opt name Codestyles.inputs <> Some types then
+            bad r.rpos ("unsupported source input or wrong columns: " ^ name ^ "; use std/codestyles.ol")
+      | ROutput ->
+          if (name, types) <> Codestyles.output then
+            bad r.rpos "the only output is violation(file: str, line: int, column: int, message: str)"
+      | RState -> bad r.rpos "source policies run once and cannot declare state; use views for helpers"
+      | RView -> ()) p.rels;
+    (match List.assoc_opt "violation" p.rels with
+     | Some { role = ROutput; _ } -> ()
+     | _ -> bad Codestyles.origin "declare output violation, or use std/codestyles.ol");
+    if p.externs <> [] || p.widgets <> [] || p.desktop <> None || p.terminal <> None
+       || p.nets <> [] || p.client_file <> None || p.ports_in <> [] || p.ports_out <> [] then
+      bad Codestyles.origin "source policies are pure: host declarations are not supported";
+    if p.keys <> [] || p.answers <> [] || p.input_contracts <> [] || p.input_keys <> [] then
+      bad Codestyles.origin "source policies cannot defer checks to a runtime host";
+    p.prog, p.init
+  in
+  let dependencies = if browser || file = "" then [] else
+    Codestyles.check ~compile_policy ~std_dir:(std_dir ()) ~file ~src in
+  (* The playground uses unqualified main-file locations for editor markers. *)
+  if browser || file = "" then Hashtbl.remove Ast.files 0 else Hashtbl.replace Ast.files 0 file;
+  let p = compile_program ~file ~browser src in
+  List.iter (fun path -> if not (List.mem path !modules_used) then modules_used := path :: !modules_used) dependencies;
+  { p with source_policies = (match dependencies with policy :: _ -> [policy] | [] -> []) }

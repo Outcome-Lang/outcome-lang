@@ -7,13 +7,19 @@
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (modules ol_desktop assets)
- (libraries oc_core olart ol_shim zarith unix threads.posix)
+ (libraries oc_core olart ol_shim ol_page_cache zarith unix threads.posix)
  (foreign_stubs
   (language cxx)
   (names host_stubs)
   (include_dirs vendor)
   (flags (:standard (:include cxx_flags.sexp))))
  (link_flags (:include link_flags.sexp)))
+
+(library
+ (name ol_page_cache)
+ (wrapped false)
+ (modules page_cache)
+ (libraries oc_core))
 
 (rule
  (enabled_if (= %{env:OL_DESKTOP=0} 1))

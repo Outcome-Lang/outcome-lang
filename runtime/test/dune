@@ -3,6 +3,29 @@
  (modules plan_fields)
  (libraries oc_core zarith))
 
+; Run the teaching examples themselves, including malformed and multi-tick cases.
+(test
+ (name examples_checks)
+ (modules examples_checks)
+ (libraries oc_core ollang olc zarith unix))
+
+(test
+ (name codestyles_checks)
+ (modules codestyles_checks)
+ (libraries oc_core ollang zarith unix))
+
+; App integration test, opt-in because runtime_config.ol is generated at build.
+(executable
+ (name cadence_checks)
+ (modules cadence_checks)
+ (enabled_if (= %{env:OL_CADENCE_TEST=0} 1))
+ (libraries ollang oc_core ol_page_cache unix zarith))
+
+(test
+ (name desktop_page_cache)
+ (modules desktop_page_cache)
+ (libraries oc_core ol_page_cache zarith))
+
 (test
  (name plan_closures)
  (modules plan_closures)
@@ -30,6 +53,11 @@
 (test
  (name sandbox_platform)
  (modules sandbox_platform)
+ (libraries oc_core ollang olc unix))
+
+(test
+ (name http_feedback)
+ (modules http_feedback)
  (libraries oc_core ollang olc unix))
 
 (rule

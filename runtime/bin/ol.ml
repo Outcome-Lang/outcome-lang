@@ -48,6 +48,8 @@
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a
    proof's result depends only on what it is kept under); --fresh proves
    everything again.
+   A project codestyles.ol is evaluated on the current source tree before
+   compilation, even with cached proofs. See examples/codestyles/README.md.
    --sandbox is for untrusted programs: the network only through their to net
    contracts (no ports or widgets), and pages that only talk to this server.
    It proves everything again without reading or writing proof cache files.
@@ -246,6 +248,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
     (List.length p.Elab.rels) p.Elab.nrules
     (List.length p.Elab.prog.Oc_core.strata)
     (List.length p.Elab.prog.Oc_core.next_rules);
+  List.iter (fun policy -> pr "source policy passed (current source tree): %s\n" policy) p.Elab.source_policies;
   let show_msgs dir l =
     if l <> [] then
       pr "%s: %s\n" dir
@@ -330,6 +333,11 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
         | Ok (c, names) -> pr "  %-4d %s: %s\n" pos.line r.Oc_core.head (Bounds.show c names)
         | Error _ -> ())
       bounds;
+  if p.Elab.input_report <> [] || p.Elab.input_keys <> [] then begin
+    pr "input contracts (validated before evaluation):\n";
+    List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.input_report;
+    List.iter (fun (r, _) -> pr "       checked input key %s\n" r) p.Elab.input_keys
+  end;
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
     List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report

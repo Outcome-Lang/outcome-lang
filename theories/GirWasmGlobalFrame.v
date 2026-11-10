@@ -41,7 +41,7 @@ Ltac frame_destruct x :=
   | _ => let T := type of x in lazymatch T with ge => fail 1 | _ => destruct x eqn:? end
   end.
 Ltac frame_reduce :=
-  unfold cexp_agree, cchain_agree in *;
+  unfold cexp_agree, cchain_agree, memo_body in *;
   repeat first [reflexivity | progress cbv beta iota zeta |
     progress cbn [fresh fresh_vt fst snd c_locals c_data c_insts] |
     match goal with

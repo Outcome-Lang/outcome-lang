@@ -12,7 +12,7 @@ input  request(rid: int, method: str, path: str) {
 input  form(rid: int, key: str, value: str)
 input  cookie(rid: int, name: str, value: str)
 input  random(rid: int, hex: str)
-output response(rid: int, status: int, ctype: str, body: str) {
+output response(rid: int, status: int, ctype: str, body: html) {
   key rid.
 }
 output redirect(rid: int, location: str)
@@ -20,10 +20,12 @@ output response_header(rid: int, name: str, value: str)
 
 state session(token: str, user: str) {
   key token.
+  keep.
   always len(token) == 32 && user != "" && len(user) <= 32.
 }
 state note(id: int, owner: str, text: str) {
   key id.
+  keep.
   always owner != "" && text != "" && len(text) <= 500.
   // A note never changes owner or text, and a new one is its writer's.
   always next note(id, owner, text) || written(id, owner, text).
@@ -52,8 +54,8 @@ view written(id: int, owner: str, text: str) {
 written(rid, u, t) :-
   request(rid, "POST", "/add"), viewer(rid, u), form(rid, "text", t), t != "", len(t) <= 500.
 
-next note(id, u, t) :- written(id, u, t), not note(id, _, _).
-next note(id, u, t) :- note(id, u, t), not removed(_, id, _).
+add note(id, u, t) :- written(id, u, t).
+delete note(id: id, ..) :- removed(_, id, _).
 
 // A user may delete their own notes, and only those: what removes a note is
 // a request whose viewer owns it.
@@ -69,8 +71,8 @@ signin(rid, t, u) :-
   request(rid, "POST", "/login"), form(rid, "name", u), u != "", len(u) <= 32,
   random(rid, t), len(t) == 32, not session(t, _).
 
-next session(t, u) :- signin(_, t, u).
-next session(t, u) :- session(t, u), not ended(t), not signin(_, t, _).
+add session(t, u) :- signin(_, t, u).
+delete session(token: t, ..) :- ended(t).
 
 view ended(token: str)
 ended(t) :- request(rid, "POST", "/logout"), cookie(rid, "sid", t), session(t, _).
@@ -84,19 +86,19 @@ view rows(rid: int, items: list<(int, str)>)
 rows(rid, collect((id, t))) :- shown(rid, id, _, t).
 
 fn item(id: int, t: str) =
-  "<li>" ++ escape(t) ++ " <form method=\"post\" action=\"/delete\"><input type=\"hidden\" name=\"id\" value=\""
-  ++ show(id) ++ "\"><button>delete</button></form></li>".
+  "<li>" ++ text(t) ++ " <form method=\"post\" action=\"/delete\"><input type=\"hidden\" name=\"id\" value=\""
+  ++ text(show(id)) ++ "\"><button>delete</button></form></li>".
 
-fn list(items: list<(int, str)>) = join(fold items from nil<str> with (r, acc) => item(r.0, r.1) :: acc).
+fn list(items: list<(int, str)>) = join(fold items from nil<html> with (r, acc) => item(r.0, r.1) :: acc).
 
-fn page(user: str, body: str) =
+fn page(user: str, body: html) =
   "<!doctype html><meta charset=\"utf-8\"><title>notes</title><h1>notes</h1><p>signed in as "
-  ++ escape(user) ++ " <form method=\"post\" action=\"/logout\"><button>sign out</button></form></p>"
+  ++ text(user) ++ " <form method=\"post\" action=\"/logout\"><button>sign out</button></form></p>"
   ++ "<form method=\"post\" action=\"/add\"><input name=\"text\" maxlength=\"500\"><button>add</button></form>"
   ++ "<ul>" ++ body ++ "</ul>".
 
 fn signin_page() =
-  "<!doctype html><meta charset=\"utf-8\"><title>notes</title><h1>notes</h1>"
+  raw("<!doctype html><meta charset=\"utf-8\"><title>notes</title><h1>notes</h1>")
   ++ "<form method=\"post\" action=\"/login\"><input name=\"name\" maxlength=\"32\" placeholder=\"your name\"><button>sign in</button></form>".
 
 response(rid, 200, "text/html; charset=utf-8", page(u, list(items))) :-

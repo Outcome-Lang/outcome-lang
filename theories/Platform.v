@@ -19,7 +19,7 @@
     definitions. *)
 
 From Stdlib Require Import ZArith String Ascii List Bool Lia Arith.
-From OC Require Import Types Expr Rules Safety Semantics Props Protocol Json.
+From OC Require Import Types Expr Rules Safety Semantics Props Protocol Json Outcomes.
 Import ListNotations.
 Open Scope string_scope.
 
@@ -278,6 +278,11 @@ Definition ev_time (ev : event) : Z :=
 Definition contract_ok (C : props) (f : fact) : bool :=
   forallb (fun pr => pf_pure (pbody pr) && pf_check [] (combine (pvars pr) (snd f)) (pbody pr)) (props_of C (fst f)).
 
+(** An explicit input contract accepts or refuses the entire batch, before
+    evaluation. Unlike a port's filter, it never removes just the bad rows. *)
+Definition input_contracts_ok (C : props) (K : list (rel * list nat)) (d : db) : bool :=
+  forallb (contract_ok C) d && forallb (fun k => key_check d (fst k) (snd k)) K.
+
 (** The input facts of an event: well typed, of a declared input relation,
     and meeting their contract (a port message that does not is dropped). *)
 Definition inputs_of (D : list reldecl) (S : schema) (ev : event) : db :=
@@ -378,6 +383,18 @@ Proof.
   apply (proj2 (props_of_In C (fst f) pr)) in Hin. specialize (H pr Hin).
   apply andb_true_iff in H as [Hp Hc]. unfold prop_holds.
   eapply pf_pure_indep; [exact Hp |]. apply (pf_check_sound [] _ _ Hc).
+Qed.
+
+Theorem input_contracts_ok_sound : forall C K d P,
+  input_contracts_ok C K d = true ->
+  (forall f, In f d -> inv_fact C P f) /\
+  (forall k, In k K -> key_check d (fst k) (snd k) = true).
+Proof.
+  intros C K d P H. unfold input_contracts_ok in H.
+  apply andb_true_iff in H as [HC HK].
+  rewrite forallb_forall in HC, HK. split.
+  - intros f Hf. apply contract_ok_holds, HC, Hf.
+  - exact HK.
 Qed.
 
 Lemma ws_arg_facts : forall S ev f, In f (expand_event S ev) -> fst f = "ws_arg" ->

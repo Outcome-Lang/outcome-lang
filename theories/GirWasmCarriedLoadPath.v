@@ -29,7 +29,7 @@ Proof.
   assert (Cp : forall c0, cprim L (PRowEnc tys) [YRaw its] c0 =
     if tys_eqb tys its then Some (YT (map ty_gty tys), [], c0) else None).
   { intros c0. unfold cprim, cprim0. cbn [reads_tables existsb gty_eqb andb]. reflexivity. }
-  cbn [enc_rows cexp] in H. rewrite Gi in H.
+  cbn [enc_rows cexp] in H. unfold memo_body in H. rewrite Gi in H.
   repeat progress cbn [obind fst snd uses Nat.eqb orb nth_error fresh_vt fresh] in H.
   rewrite ?Cp in H.
   destruct (tys_eqb tys its) eqn:Types;

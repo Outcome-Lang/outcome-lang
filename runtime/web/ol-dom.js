@@ -101,6 +101,10 @@
   // (el._olSub) keeps its children: its own renderer owns them.
   function renderer(root) {
   const els = new Map(); // ident -> element
+  let previous = null; // one owned snapshot, never the caller's mutable arrays
+  const sameAttrs = (a, b) => a.size === b.size && [...a].every(([n, v]) => b.get(n) === v);
+  const sameContent = (a, b) => b && a.tag === b.tag && a.text === b.text && sameAttrs(a.attrs, b.attrs);
+  const sameNode = (a, b) => sameContent(a, b) && a.parent === b.parent && a.pos === b.pos;
   function render(out) {
     // what the facts ask for
     const want = new Map();
@@ -134,6 +138,10 @@
       return r;
     };
     for (const i of want.keys()) reaches(i, new Set());
+    for (const i of want.keys()) if (!reach.get(i)) want.delete(i);
+    // Invariant: identical effective page facts perform zero DOM writes and
+    // no post-render callbacks, even when rows arrive in a different order.
+    if (previous && want.size === previous.size && [...want].every(([i, w]) => sameNode(w, previous.get(i)))) return false;
     // elements that are gone, or became another tag
     for (const [i, el] of els) {
       const w = want.get(i);
@@ -148,11 +156,14 @@
         el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
         if (w.tag === "iframe") el.setAttribute("sandbox", FRAME_SANDBOX); // before it has a src
       }
+      // A change elsewhere must not reset a field, restart a custom widget,
+      // or touch attributes/text of this unchanged element.
+      else if (previous && sameContent(w, previous.get(i))) continue;
       for (const a of [...el.attributes]) if (!w.attrs.has(a.name) && !(w.tag === "iframe" && a.name === "sandbox")) el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
-        else if (n === "checked" && "checked" in el) el.checked = v !== "false";
-        else if (n === "selected" && "selected" in el) el.selected = v !== "false";
+        else if (n === "checked" && "checked" in el) { if (el.checked !== (v !== "false")) el.checked = v !== "false"; }
+        else if (n === "selected" && "selected" in el) { if (el.selected !== (v !== "false")) el.selected = v !== "false"; }
         // the other boolean attributes: present when true, absent when "false"
         else if (BOOL_ATTRS.has(n)) { if (v === "false") el.removeAttribute(n); else if (el.getAttribute(n) !== v) el.setAttribute(n, v); }
         else if (el.getAttribute(n) !== v) el.setAttribute(n, v);
@@ -192,6 +203,8 @@
     // does that for the page it loads)
     const af = fresh.find(el => el.hasAttribute("autofocus"));
     if (af) af.focus();
+    previous = want;
+    return true;
   }
   return { render, els };
   }
@@ -201,7 +214,7 @@
   // another program's page, drawn inside el (which then keeps its children)
   if (HOST) HOST.renderInto = (el, out) => {
     if (!el._olSub) { el._olSub = renderer(el); }
-    el._olSub.render(out || {});
+    return el._olSub.render(out || {});
   };
 
   // what the browser tells every tick, for the inputs the program declares
@@ -239,8 +252,8 @@
     // the copy of the server's state changed without a tick: derive the page
     // again, once for a burst of changes (a snapshot is one message per fact)
     if (r.synced) { resync(); return; }
-    render(r.out || {});
-    if (HOST && HOST.rendered) HOST.rendered();
+    const painted = render(r.out || {});
+    if (painted && HOST && HOST.rendered) HOST.rendered();
     for (const row of (r.out && r.out.set_text) || []) setText(row);
     // the program's own state changed in this tick (a toggle, a selection):
     // draw what it now shows at once, rather than at the next event
@@ -462,8 +475,11 @@
   // page served below it (an instance on Cloudflare: /i/NAME/).
   const META = (document.querySelector('meta[name="ol-base"]') || {}).content || "";
   const META_REL = META !== "" && localUrl(META) && !/^[\\/]/.test(META); // "./": the page's own directory
-  let BASE = new URL(META || "/", location.href);
-  const rebase = () => { const b = new URL(META || "/", location.href); const moved = b.href !== BASE.href; BASE = b; return moved; };
+  // Native hosts load their shell at about:blank (WebView2 NavigateToString).
+  // There is no server base there, and resolving "/" against it throws before
+  // HOST.handle is installed. Only browser clients fetch program files.
+  let BASE = HOST ? null : new URL(META || "/", location.href);
+  const rebase = () => { if (HOST) return false; const b = new URL(META || "/", location.href); const moved = b.href !== BASE.href; BASE = b; return moved; };
   const at = p => new URL(p.replace(/^\//, ""), BASE).href;
   let navigated = false; // the page was followed in place to another instance, not yet connected
   function connect() {
