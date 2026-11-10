@@ -8382,6 +8382,12 @@ val cfold : ctree -> value -> gv list -> gv option
 
 val grefold : ctree -> value -> gv -> gv
 
+val gfold_sem : ctree -> value -> gv list -> gv option
+
+val tpair : int -> int -> int -> int -> gv -> gv option
+
+val tpairs : int -> int -> int -> int -> gv list -> gv list option
+
 type rpiece =
 | RLit of string
 | RStr of int
@@ -8416,6 +8422,7 @@ type prim =
 | PArith of ctree
 | PAppend of rpiece list
 | PGroupFold of ty list * ty * ctree * value
+| PGroupFoldT of ctree * value * int * int * int * int
 
 val raws : gv list -> value list option
 
@@ -9684,6 +9691,36 @@ val fold_prog : int -> gprog -> gprog
 
 val fuse_fold : int -> gprog -> gprog
 
+val innp : int -> int -> int -> int -> ge
+
+val gtree : ge list -> ge -> ge
+
+val outp : int -> ge list -> ge -> ge
+
+val gtest : ge list -> ge
+
+val gcond : int -> ge list -> ge
+
+val tgf :
+  ctree -> value -> ty list -> ty -> int -> int -> int -> int -> int -> ge
+  list -> ge
+
+val gcs : ge -> (ge list * ge) option
+
+val tpar : ge -> (((((int * int) * int) * int) * int) * ge list) option
+
+val tchoose : int -> int -> int -> bool
+
+val tsub : ge -> ge option
+
+val trw : ge -> ge option
+
+val tdef0 : ge -> ge
+
+val tab_prog : gprog -> gprog
+
+val fuse_tab : int -> gprog -> gprog
+
 val strcmp_loop : instr list
 
 val word_loop : instr list
@@ -10018,3 +10055,67 @@ val gf_emit : Big_int_Z.big_int -> instr list
 val gf_groups : instr list
 
 val f_groupfold : Big_int_Z.big_int -> func
+
+val tf_hconst : Big_int_Z.big_int
+
+val li : int
+
+val lcap : int
+
+val lT : int
+
+val lF : int
+
+val lU : int
+
+val lm : int
+
+val lrow0 : int
+
+val lkey : int
+
+val lh : int
+
+val ls : int
+
+val lx : int
+
+val lout : int
+
+val lmem : int
+
+val lj : int
+
+val lc : int
+
+val lt : int
+
+val lr : int
+
+val tf_locals : vt list
+
+val tf_field : Big_int_Z.big_int -> instr list
+
+val tf_check : instr list
+
+val tf_setup : instr list
+
+val slot_of0 : int -> instr list
+
+val flag_of0 : int -> instr list
+
+val tf_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val uaddr : int -> instr list
+
+val ukey : int -> Big_int_Z.big_int -> instr list
+
+val tf_sift : instr
+
+val tf_sort : instr list
+
+val tf_emit : instr list
+
+val tf_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold : Big_int_Z.big_int -> int -> int -> bool -> func

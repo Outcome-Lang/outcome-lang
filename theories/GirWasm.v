@@ -516,6 +516,12 @@ Definition prim_rt (p : prim) (ats : list gty) : option gty :=
   (* the fusion pass's rewrite 7, for the integer sum it makes ([GirFuseFold]) *)
   | PGroupFold _ _ (CBin OAdd (CVar 1) (CSnd (CVar 0))) (VInt _), [YL (YT [YT kts; _])] =>
       Some (YL (YT (kts ++ [YSum YI YU])))
+  (* the same over a table's rows ([GirFuseTab]) *)
+  | PGroupFoldT (CBin OAdd (CVar 1) (CSnd (CVar 0))) (VInt _) _ kc _ _, [t] =>
+      match is_tab t with
+      | Some (YT cols) => option_map (fun kt => YL (YT [kt; YSum YI YU])) (nth_error cols kc)
+      | _ => None
+      end
   | _, _ => None
   end.
 

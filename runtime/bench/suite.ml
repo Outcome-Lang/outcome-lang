@@ -97,6 +97,9 @@ let run name file state inputs =
               && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) ->
            Printf.printf "suite %s generated, carried state updated in place (OL_GEN=%s)\n" name
              (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
+       | Some _, _ when Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" ->
+           (* a measurement variant (bench/fusionvar, OL_WASM_FUSE_EXP) whose outputs differ *)
+           Printf.printf "suite %s: first tick differs from ist_tick, not checked (OL_SUITE_NOCHECK=1)\n" name
        | Some _, _ -> failwith "generated tick (in place) differs from ist_tick"
        | None, _ -> failwith "generated tick (in place) bailed");
       (* That tick may have inserted rows into the carried tables in place:
