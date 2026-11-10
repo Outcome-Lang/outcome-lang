@@ -233,3 +233,5 @@ theories/GirWasmCarriedSuffixTab.v
 theories/GirWasmCarriedStateful.v
 theories/GirWasmCarriedStateShape.v
 theories/GirWasmCarriedStateOrigin.v
+theories/GirWasmGlobalFrame.v
+theories/GirGenStateScope.v

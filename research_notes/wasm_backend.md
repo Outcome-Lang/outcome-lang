@@ -29,6 +29,18 @@ proof. The compiler and its accepted fragment have not been changed to
 avoid this obligation. There is no unconditional stateful STEP theorem
 or default-on claim in this update.
 
+The scope/frame prerequisites now also have checked proofs:
+`GirWasmGlobalFrame.cexp_globals_below` proves compiler equality under
+changes to unused globals (including loop type inference and flattened
+concatenation), and `cexp_prefix_footprint` frames a protected region using
+only the visible global prefix. `GirGenStateScope` proves scope for
+generated expressions, plans, rules and heads; context bounds through
+both flat and recursive strata; and `cgh_next_replacements`, which
+recovers one distinct generating definition per non-inserting next-table
+result. `replacement_defs_scope` proves these definitions all use the
+same earlier global context. These prerequisites do not yet close the
+whole-prefix allocation trace or the delta-output footprint proof.
+
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree
 with `ist_tick` on outputs, additions, deletions and dumped state. Cases
