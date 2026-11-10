@@ -1,11 +1,60 @@
 # A proved WebAssembly backend for GIR
 
-## Benchmarks 2026-11-10: current recovery branch
+## Fix 2026-11-10: empty replacement tables compile
+
+Commit `a77607a` restores the standard reach and report benchmarks.
+The diagnostic confirmed the cause: a state relation without `next`
+rules generated `PArr [XNil]`, inferred as `arr<bot>`, while the carried
+header requires its declared row schema (for example `arr<(int, int)>`).
+The table-type and row-size checks in `GirWasm.v` remain unchanged.
+
+`GirGen.typed_empty_rows` preserves the value of the generated expression
+and annotates a syntactically empty replacement with `PSortRows ts`.
+The new proved `WasmPrimNil.f_nil_vec` instance returns an empty vector
+with that schema, the current arena top and zero capacity. It takes
+constant work and satisfies the existing allocation-provenance invariant.
+The generator correctness and allocation proofs were updated; the final
+`step_gst_sound_proved_st` statement still has both obligations supplied,
+and `Print Assumptions` remains closed under the global context.
+
+Validation passed: the full registered Rocq project; **536 proved-library
+stateful ticks**, including the new two-table/no-next-rules regression
+with strings, zero/small/normal gaps and reclamation; **336 carried ticks**;
+**2400 randomized generated-code comparisons**; and **7002 server agreement
+ticks**, including the existing trap/rollback cases. All six suite cases
+also pass with fusion off/on and the supported reload/chained checks.
+The suite check script now propagates a failed command's exit status;
+previously its output filter could print a refusal but report success.
+Runtime diagnostics now print each next table's inferred/expected type.
+
+Fresh timing results at `a77607a`: microseconds, five interleaved rounds,
+the same benchq/Docker/CPU configuration as the baseline below, after all
+builds and checks finished. Wasm uses the mixed library. Module columns
+are medians of per-run profiler means; full-tick columns include host
+handling and reloading the initial state, and use medians of the harness
+sample medians. All 35 timing runs completed and passed response checks.
+
+| Case | Unfused module | Fused module (range) | Fused full tick | OCaml genh full tick |
+|---|---:|---:|---:|---:|
+| reach-200 | 46.0 | 42.5 (41.0-67.1) | 59.254 | 56.174 |
+| report-300x1500, standard state deletion | 187.2 | 45.2 (42.9-46.3) | 148.505 | 220.567 |
+| report variant retaining state | not measured | 19.1 (18.7-20.4) | 73.589 | not measured |
+
+The reach run had one large outlier, retained in the reported range.
+The standard report and retained-state variant remain distinct workloads.
+Logs and sample/summary files are in the main checkout's
+`scratch/wasm-recovery/bench-a77607a-refusal-fix/`; runtime verification is
+`scratch/wasm-recovery/refusal-verify.log`, and the original type diagnostic
+is `scratch/wasm-recovery/refusal-before.log`. Reproduction scripts are
+`refusal-verify.sh` and `refusal-bench-{host,linux}.sh` in that directory's
+parent; timing runs use benchq inside the shared Docker lock.
+
+## Benchmark baseline 2026-11-10 (before the refusal fix)
 
 Fresh measurements at `3cc17943b8271224ad9592b478631e98766ae14c`, after
-closing the two stateful STEP obligations. These replace the older tables
-below when describing the current branch. The proof completion itself
-did not change executable compiler/runtime code.
+closing the two stateful STEP obligations, before `a77607a`. The fix and
+measurements above supersede this checkpoint's refusal statuses. The
+proof completion itself did not change executable compiler/runtime code.
 
 Five rounds, rotating the order of OCaml genh, unfused Wasm and fused
 Wasm, through `benchq -Kind headless -Cores 2` and the shared Docker lock.
@@ -31,9 +80,9 @@ that reload and host-side input/output handling are outside this column.
 | report-300x1500 | REFUSED | REFUSED | | |
 | report variant retaining state (`bench/fusionvar/rk`) | not measured | 19.7 | 18.8-20.9 | |
 
-**Coverage regression:** the standard reach and report cases refuse to
+**Coverage regression at this checkpoint:** the standard reach and report cases refuse to
 compile in all five rounds, with fusion both off and on. The old timings
-for those cases are therefore not results for this branch. The retained
+for those cases are therefore not results for this checkpoint. The retained
 report variant changes the next-state semantics and must stay a separate
 row. The refusal's cause has not been established by this measurement;
 the recovered `5d8d1c0` table-type/row-size checks are a candidate to
