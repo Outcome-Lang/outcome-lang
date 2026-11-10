@@ -71,6 +71,19 @@ applying the existing compiler footprint simulation. **Only the output
 footprints in `prefix_tables` remain open.** The unconditional stateful
 STEP assembly has not yet been instantiated.
 
+The delta-output primitives now also have checked composition lemmas.
+`GirWasmCarriedRowRelocate` proves that copying rows from a protected
+table into a fresh buffer preserves their indirect payload footprints,
+and `mergev_normal_footprint` applies this to concrete merge/minus calls.
+`born_vector_back` restores an allocation certificate at an earlier
+prefix state using its actual descriptor bounds and memory agreement.
+`GirWasmFootFoldTail` isolates the existing vector fold invariant after
+the input expression. `GirWasmCarriedDecode.decode_compile` proves the
+generated decoder's exact code, and `decode_normal_footprint` preserves
+both its semantic value and footprint. Connecting these lemmas to each
+generated delta expression and the complete output execution remains
+open; these helpers do not by themselves close `step_prefix_tables`.
+
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree
 with `ist_tick` on outputs, additions, deletions and dumped state. Cases

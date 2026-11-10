@@ -240,3 +240,6 @@ theories/GirWasmCarriedStateLayout.v
 theories/GirWasmDefinitionTrace.v
 theories/GirWasmCarriedStateTrace.v
 theories/GirWasmCarriedStateFoot.v
+theories/GirWasmCarriedRowRelocate.v
+theories/GirWasmFootFoldTail.v
+theories/GirWasmCarriedDecode.v
