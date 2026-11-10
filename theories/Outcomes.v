@@ -8,7 +8,7 @@
     Each has an executable checker proved to decide it exactly, so it can run
     as a monitor on every tick (or in differential tests). Properties that must
     hold for *all* inputs are proved in Rocq against the declarative semantics;
-    see [examples/ServerProof.v]. *)
+    see [tests/rocq/ServerProof.v]. *)
 
 From Stdlib Require Import String List Bool.
 From OC Require Import Types Expr Rules Safety Semantics.

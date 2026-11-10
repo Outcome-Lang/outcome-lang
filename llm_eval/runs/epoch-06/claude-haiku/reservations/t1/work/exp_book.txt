@@ -1,7 +1,0 @@
-response(rid, 404, "text/plain; charset=utf-8", "no such room") :- req_book(rid, name), not room(name, _, _).
-response(rid, 400, "text/plain; charset=utf-8", "invalid name") :- req_book(rid, name), room(name, _, _), not form(rid, "who", _).
-response(rid, 400, "text/plain; charset=utf-8", "invalid name") :- req_book(rid, name), room(name, _, _), form(rid, "who", who), len(who) == 0.
-response(rid, 400, "text/plain; charset=utf-8", "invalid name") :- req_book(rid, name), room(name, _, _), form(rid, "who", who), len(who) > 30.
-response(rid, 409, "text/plain; charset=utf-8", "already booked") :- req_book(rid, name), form(rid, "who", who), len(who) >= 1, len(who) <= 30, room(name, _, _), booking(name, who).
-response(rid, 409, "text/plain; charset=utf-8", "full") :- req_book(rid, name), form(rid, "who", who), len(who) >= 1, len(who) <= 30, room(name, cap, n), not booking(name, who), n >= cap.
-response(rid, 200, "text/plain; charset=utf-8", "booked " ++ show(n + 1) ++ "/" ++ show(cap)) :- bk_ok(rid, _, _, cap, n).

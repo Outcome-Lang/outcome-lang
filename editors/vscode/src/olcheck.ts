@@ -26,7 +26,7 @@ export type CompilerResult =
   | { kind: "error"; line: number; col: number; message: string; other?: string }
   | { kind: "unavailable"; message: string };
 
-const DOCKER_IMAGE = "ol-dev:1";
+const DOCKER_IMAGE = "ol-dev:par";
 
 /** The image the checkout's ol.sh runs in (ol-dev:1, or ol-dev:par for parallel ticks). */
 function imageOf(root: string): string {

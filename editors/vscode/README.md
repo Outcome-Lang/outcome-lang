@@ -109,7 +109,7 @@ takes about 0.6 s. Settings:
 ```
 npm install
 npm test                # built-in checker, features, grammar, LSP smoke test
-npm test -- --parity    # also: the examples, std, the fixtures, the programs under llm_eval/ and ~350 broken
+npm test -- --parity    # also: the examples, std, the fixtures, the programs under bench/llm/ and ~350 broken
                         # programs give the same first error as `ol check` (modules with parameters are left
                         # out: the compiler only checks them through an instance)
 OL_REPO=../other-checkout npm test -- --parity   # the same, against another checkout's examples and compiler

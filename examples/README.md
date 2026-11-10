@@ -1,7 +1,7 @@
 # Learning OL through examples
 
-Start with the [first-app guide](../GUIDE.md), then choose a pattern below.
-[LANGUAGE.md](../LANGUAGE.md) defines the syntax and proof boundaries.
+Start with the [first-app guide](../docs/guide.md), then choose a pattern below.
+[docs/language.md](../docs/language.md) defines the syntax and proof boundaries.
 
 Read each program's inputs and outputs, state contracts, derived views,
 mutations, then presentation. `on` and `route` blocks group related rules;
@@ -13,6 +13,11 @@ state from the same current state.
 | Example | What to study | What to try |
 | --- | --- | --- |
 | [todo](todo/todo.ol) | Typed routes, refinements, retention, named records, typed HTML, across-tick provenance | Add, toggle, clear; reject an empty title; follow the guide's rename exercise |
+| [access](access/access.ol) | Recursive group inheritance, stratified negation | GET `/access/ada/handbook` and `/access/ada/payroll`; add another parent group |
+| [shipping](shipping/shipping.ol) | Nominal ids, enum payloads, results, exhaustive matches | GET `/quote/42?grams=750`, then try zero or malformed weight |
+| [projects](projects/projects.ol) | Owned state, `#next` witnesses, `upsert` | Create a project, save its draft, close it; the draft disappears too |
+| [digest](digest/digest.ol) | SHA-256, bounded UTF-8 content | POST `/digest` with `text=abc`; compare with a local SHA-256 tool |
+| [migrations](migrations/after.ol) | Stored inputs, proved schema changes | Run [before.ol](migrations/before.ol), stop it, then run `after.ol` on the same database |
 | [notes/server](notes/server.ol) | A compact route template with refined text and missing-entity replies | Create, pin, delete; compare malformed and absent ids |
 | [shop](shop/shop.ol) | `std/money`, integer form decoding, sums, empty aggregates | `/quote?price=12.50&qty=3&tax=825`; add two equally priced cart lines |
 | [guestbook](guestbook/guestbook.ol) | Module instances, relation remapping, combined admission | Sign four times with one name; examine each rate limiter's decision |
@@ -31,10 +36,12 @@ state from the same current state.
 | [delegation](delegation/README.md) | A delegated budget, reserve/commit, host credentials | Run the local demo; compare automatic and explicit commit |
 | [Spoltify](spotify/README.md) | Desktop state, packet normalization, request correlation, bounded caching | Read `protocol.ol`, then cache selection, `work`, completion, and the page |
 | [codestyles](codestyles/README.md) | OL rules over source syntax, centralized copy, required template labels | Remove a label or inline a string; `ol check` points at the violation |
+| [headless echo](headless/echo.ol) | Asynchronous host effects, JSON decoding | Export and run with the [headless host](../runtime/headless/README.md) |
+| [headless JSON](headless/json.ol) | Arguments, JSON encoding, byte conversion | Pass text and byte values to the headless host |
 
 `range` consumes custom facts rather than HTTP; its scenarios run in the regression
-check below. The Rocq files directly under `examples/` are proof examples, built by
-the repository's Rocq workflow. Spoltify's [Wasm control](spotify/renderer-benchmark/wasm/control.ol)
+check below. [tests/rocq](../tests/rocq) holds proof examples, built by
+the repository's Rocq workflow. Spoltify's [Wasm control](../bench/renderer/wasm/control.ol)
 is a frozen benchmark fixture: checked for compatibility, structurally unchanged
 so historical measurements remain reproducible.
 
@@ -72,16 +79,17 @@ docker run --rm -v "$PWD:/work" -w /work ol-dev:par python3 examples/check.py --
 On Windows, use an absolute checkout path for Docker's volume argument. For a
 native compiler elsewhere, pass `--ol PATH`.
 
-The checker covers all 24 OL sources through 20 entry points, including paired
-clients, the desktop module, and the benchmark control. It additionally checks
+The [catalog](catalog.json) lists every entry point, companion, host and teaching
+feature. `python3 examples/check.py --list` validates it without a compiler.
+The checker covers every example, including paired clients and the desktop module. It additionally checks
 egress and delegation in sandbox mode. An unlisted new `.ol` file fails the
 inventory check. The desktop check uses a temporary configuration: it starts no
 adapter, opens no window, needs no credentials, and leaves local configuration alone.
 
 `--strict` requires declared output/state outcomes to be proved. It differs from
-`--sandbox`: Spoltify currently has eleven existing cost-bound warnings in its
-packet-selection folds, and textproc has three existing cost-bound warnings.
-The voxel client's parsing folds also report cost-bound warnings. The checker
+`--sandbox`: the ordinary strict check can still report unproved cost bounds,
+including folds in Spoltify, textproc and the voxel client, and primitives in
+digest and headless programs. The checker
 prints warnings from clients as well as servers. A `checked` input contract is
 entry validation; its established conditions may be premises of proofs.
 

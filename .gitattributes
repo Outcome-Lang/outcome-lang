@@ -1,3 +1,10 @@
+# Keep shell entry points readable by Bash after Windows edits.
+*.sh text eol=lf
+
 # Preserve Rocq's exact generated output, including its line-wrap whitespace.
+runtime/core/oc_core.ml linguist-generated=true whitespace=-blank-at-eol
+runtime/core/oc_core.mli linguist-generated=true whitespace=-blank-at-eol
+runtime/wasmsub/wasmsub_core.ml linguist-generated=true whitespace=-blank-at-eol
+runtime/wasmsub/wasmsub_core.mli linguist-generated=true whitespace=-blank-at-eol
 runtime/delegation/delegation_core.ml linguist-generated=true whitespace=-blank-at-eol
 runtime/delegation/delegation_core.mli linguist-generated=true whitespace=-blank-at-eol

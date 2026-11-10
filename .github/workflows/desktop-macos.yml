@@ -19,7 +19,7 @@ jobs:
         with:
           ocaml-compiler: "5.3"
 
-      - run: opam install -y dune zarith
+      - run: opam install -y dune zarith digestif
 
       - name: build
         working-directory: runtime

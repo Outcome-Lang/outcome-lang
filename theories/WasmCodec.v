@@ -1,6 +1,6 @@
 (** * WasmCodec: ol facts to and from a Wasm module's linear memory
 
-    The host side of the Wasm backend (research_notes/wasm_backend.md,
+    The host side of the Wasm backend (docs/archive/research/wasm_backend.md,
     "Layout as implemented by the codec") moves a tick's input facts into
     the module's memory and reads output facts back. This file defines that
     byte layout, the encoder, the decoder, and proves they agree.

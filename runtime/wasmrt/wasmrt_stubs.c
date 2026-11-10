@@ -1,5 +1,5 @@
 /* C stubs binding the part of wasmtime's C API the Wasm backend's runtime
-   uses (TRUSTED: listed in research_notes/wasm_backend.md, "Trusted
+   uses (TRUSTED: listed in docs/archive/research/wasm_backend.md, "Trusted
    surface"). Built against $WASMTIME_DIR (/opt/wasmtime in docker/wasmrt)
    when dune sees that variable; otherwise every stub reports wasmtime
    unavailable and nothing else here is compiled.

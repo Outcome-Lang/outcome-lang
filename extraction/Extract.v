@@ -312,7 +312,7 @@ Extract Constant ivm_enabled => "(Sys.getenv_opt ""OL_IVM"" = Some ""1"")".
    by the program they were printed from, compared structurally), it runs
    instead. TRUSTED (opt-in, OL_GEN only): the printed module computes
    [ir_exec_ref] of its program, or raises [Bail], which gives [None]
-   (research_notes/codegen.md lists what the printer and its runtime
+   (docs/archive/research/codegen.md lists what the printer and its runtime
    assume). *)
 Extract Constant ir_exec =>
   "(fun p ins -> match Gir_hook.find Gir_hook.Exec (Obj.repr p) with Some f -> (Obj.obj (f (Obj.repr ins))) | None -> ir_exec_ref p ins)".
@@ -346,7 +346,7 @@ Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 
    memory; runtime/wasmrt/wasmio.ml). [encode_rels_s] and [decode_rels] are
    extracted as proved (over character lists, for the agreement test);
    the host calls [encode_rels_n] and [decode_rels_n], which are defined as
-   them and realized here as byte loops. TRUSTED (research_notes/
+   them and realized here as byte loops. TRUSTED (docs/archive/research/
    wasm_backend.md, trusted surface): they compute the same layout as
    WasmCodec.v (the same refusals: a column type other than int, bool, str,
    unit; a row of the wrong length or wrong value types; an int outside

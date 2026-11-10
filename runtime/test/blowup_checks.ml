@@ -1,5 +1,5 @@
 (* Programs that once made `ol check` run out of memory or time, written by a
-   model asked for a chess server (llm_eval/adhoc/chess):
+   model asked for a chess server (bench/llm/adhoc/chess):
 
    - board_fold.ol draws the board with two nested folds over [8, ..., 1] and
      [1, ..., 8]. Its cost bound's polynomial (Bound.v, bpoly) kept every

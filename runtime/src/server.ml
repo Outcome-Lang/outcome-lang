@@ -469,7 +469,7 @@ let release fd =
    below), and a state that ticked again (its tick was rolled back, or a
    group commit put it back) reloads them from its facts, proved the same
    ([GirServer.gst_tick_spec] holds whatever the caller says of [own]).
-   TRUSTED (research_notes/codegen.md): [owns] is true only while no
+   TRUSTED (docs/archive/research/codegen.md): [owns] is true only while no
    in-place tick has been given the state's tables. *)
 module Cur : sig
   type t

@@ -1220,7 +1220,7 @@ let rec parse_decl s =
       DOwn (r, cols, o, ocols, text, p)
   | IDENT "on" when (match peek2 s with IDENT _ -> true | _ -> false) -> (
       (* on say(rid, conn, room, text) { rules }: each rule with the fact first
-         in its body (research_notes/blocks.md) *)
+         in its body (docs/archive/research/blocks.md) *)
       advance s;
       let q = pos s in
       let a = parse_primary s in
@@ -1248,7 +1248,7 @@ let rec parse_decl s =
   | IDENT _ -> rule_rest s p false (parse_head s)
   | t -> error p "expected a declaration or a rule but found %s" (show_token t)
 
-(* ---------- blocks (research_notes/blocks.md) ----------
+(* ---------- blocks (docs/archive/research/blocks.md) ----------
 
    Blocks are written out here, so nothing after the parser sees them: an
    event block's rules get its fact first in their bodies, a route block is

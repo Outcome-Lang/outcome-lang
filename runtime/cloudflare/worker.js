@@ -29,7 +29,7 @@
 //   user), right after ws_open.
 //
 // Written by `ol build cloudflare`; the files it imports are written next to
-// it. See LANGUAGE.md, "Hosting on Cloudflare".
+// it. See docs/language.md, "Hosting on Cloudflare".
 
 import { pbkdf2Sync } from "node:crypto";
 import { Buffer } from "node:buffer";

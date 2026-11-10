@@ -15,7 +15,7 @@
      ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
                                       (needs the build tree and ocamlfind)
      ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
-                                      (theories/GirServer.v; research_notes/codegen.md)
+                                      (theories/GirServer.v; docs/archive/research/codegen.md)
      ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
                                       "shell.html".) into one file the native host runs
                                       (runtime/desktop: ol-desktop OUT.olapp)
@@ -42,7 +42,7 @@
    tick, or not declared.
    --show-core prints what the verified checkers were handed, exactly: the
    properties, keys, answers and eventually statements as the compiler
-   translated them, and the core rules (LANGUAGE.md, "What was proved").
+   translated them, and the core rules (docs/language.md, "What was proved").
    --fix applies the fixes the compiler suggests for failed proofs (each one
    checked by the verified checker) to FILE, and compiles again.
    Proofs are remembered in .ol-cache/ beside FILE (theories/Cache.v proves a

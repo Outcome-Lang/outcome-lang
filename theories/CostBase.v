@@ -1,7 +1,7 @@
 (** * CostBase: what comparing values and facts, and walking sorted lists of
     facts, costs
 
-    The cost model of the evaluator that runs (STATIC_BOUNDS_PLAN.md). Costs
+    The cost model of the evaluator that runs (docs/language.md, Tick bounds). Costs
     are functions next to the code they describe, following its recursion
     step by step and calling the real functions for intermediate results;
     they exist only in proofs. A unit is a constant amount of work: one step

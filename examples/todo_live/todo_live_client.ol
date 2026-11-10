@@ -37,6 +37,18 @@ answers todo(id) by node(key).
 view open_count(n: int)
 open_count(count()) :- todo(done: false, ..).
 
+// A part keeps the row's rendering beside its parameters. It expands to the
+// same page facts; the page and protocol properties still have to prove.
+part todo-row(i: int, t: str, d: bool) {
+  <li #row[i] class={if d then "done" else "open"}>
+    <button #check[i] class="check" aria-label={if d then "Mark as open" else "Mark as done"}>
+      {if d then "✓" else ""}
+    </button>
+    <span class="title">{t}</span>
+    <button #del[i] class="del" aria-label="Delete">×</button>
+  </li>
+}
+
 page {
   <main>
     <h1>todo</h1>
@@ -49,13 +61,7 @@ page {
 
     <ul>
       {for todo(i, t, d)}
-        <li #row[i] class={if d then "done" else "open"}>
-          <button #check[i] class="check" aria-label={if d then "Mark as open" else "Mark as done"}>
-            {if d then "✓" else ""}
-          </button>
-          <span class="title">{t}</span>
-          <button #del[i] class="del" aria-label="Delete">×</button>
-        </li>
+        <todo-row i={i} t={t} d={d}/>
       {/for}
     </ul>
 

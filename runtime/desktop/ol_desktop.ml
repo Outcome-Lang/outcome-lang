@@ -43,7 +43,7 @@
 module C = Oc_core
 
 (* ---------- natives (host_stubs.cpp; pty_stubs.c and cli_stubs.c are
-   Ol_shim.Shim's). Their contracts: LANGUAGE.md, "What is trusted", the
+   Ol_shim.Shim's). Their contracts: docs/language.md, "What is trusted", the
    desktop host. ---------- *)
 
 (* windows are named by the app's ids for them *)
@@ -396,7 +396,7 @@ let load_state () : C.db =
         (* A state relation saved in another shape, which an input reads
            ([input old_r(...) from stored r]): its saved facts are that input's,
            and one tick makes the new state from them (a migration, as ol run --db
-           does: LANGUAGE.md, Migrations) *)
+           does: docs/language.md, Migrations) *)
         let migrating =
           match !saved_decls with
           | None -> []
@@ -552,7 +552,7 @@ let pending : (string * C.value list) Queue.t = Queue.create ()
 
 let vint n = C.VInt (Z.of_int n)
 
-(* Every string the host hands the program is UTF-8 text, as LANGUAGE.md
+(* Every string the host hands the program is UTF-8 text, as docs/language.md
    promises programs (Platform.text_ok): what a process printed, a file's
    name, a command's output. Bytes that are not (a Latin-1 file in a diff,
    a program printing binary) become U+FFFD. The check is the verified

@@ -7,7 +7,7 @@
    window, or webview_dispatch). The main thread drains the queue with
    ol_pty_poll; OCaml only ever runs there. Handles are never reused, so an
    event of a process that is gone names a handle the host no longer knows.
-   The contracts: LANGUAGE.md, "What is trusted", the desktop host. */
+   The contracts: docs/language.md, "What is trusted", the desktop host. */
 
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE /* pipe2 */

@@ -199,7 +199,7 @@ let tokenize (src : string) : (token * pos) array =
                      Inside \"...\" write \\\" for a quote, or use single quotes: '<a href=\"/x\">'"
           else if c = '{' || c = '}' then begin
             (* blocks: on a(x) { ... }, route ... { ... }, state r(...) { ... }
-               (research_notes/blocks.md) *)
+               (docs/archive/research/blocks.md) *)
             incr i;
             emit (SYM (String.make 1 c)) p
           end

@@ -1,4 +1,4 @@
-(** OCaml bindings to wasmtime (TRUSTED, research_notes/wasm_backend.md,
+(** OCaml bindings to wasmtime (TRUSTED, docs/archive/research/wasm_backend.md,
     "Trusted surface"): compile a Wasm module, instantiate it, call its
     exported functions, read and write its linear memory. A trap is a bail:
     calls return [None]. Built without wasmtime (outside the ol-dev:wasmrt

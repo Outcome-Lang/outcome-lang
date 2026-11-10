@@ -235,8 +235,10 @@ export type Decl =
       fields: { name: Name; ty?: Ty; value?: Expr }[];
       /** the relations and columns its contract names (prompt from chat.text, when chat) */
       sources: { rel: Name; col?: Name; elem?: { key: Name; value: Expr } }[];
+      method: string;
+      body?: { template: string } | { blob: Name };
       /** [reply json(text: str, n: int)]: a 2xx reply's JSON fields, which come in as NAME_data */
-      reply?: { fields: { name: Name; ty: Ty }[]; pos: number };
+      reply?: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number };
       pos: number;
       start: number;
       end: number;

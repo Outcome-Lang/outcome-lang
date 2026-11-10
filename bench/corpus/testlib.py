@@ -1,5 +1,5 @@
-"""Stand-in for llm_eval/harness/testlib.py (bench/corpus.sh): a task's
-hidden test (llm_eval/tasks/*/test.py) sends its request sequence to a
+"""Stand-in for bench/llm/harness/testlib.py (bench/corpus.sh): a task's
+hidden test (bench/llm/tasks/*/test.py) sends its request sequence to a
 server that is already running (started by corpus.sh with --record) on
 CORPUS_PORT, instead of checking and starting the program itself. The
 test's own pass/fail results are printed (they are the reference

@@ -532,7 +532,9 @@ Ltac fin H :=
   repeat match goal with S : Psub (XCons ?h _) |- _ => change (Pc L db h) in S end;
   use_ih; simp; wbt.
 
-Ltac go_from H := unfold fresh, fresh_vt in H; cbn beta iota zeta in H; dms H; fin H.
+(* [memo_body] only caches compilation after extraction. Its Rocq definition
+   is the identity; expose the body call so [use_ih] can use its write bound. *)
+Ltac go_from H := unfold fresh, fresh_vt, memo_body in H; cbn beta iota zeta in H; dms H; fin H.
 
 Ltac split_ih :=
   repeat match goal with

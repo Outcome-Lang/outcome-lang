@@ -1,0 +1,276 @@
+[
+  {
+    "path": "access/access.ol",
+    "host": "http",
+    "features": [
+      "recursion",
+      "stratified negation",
+      "routes"
+    ]
+  },
+  {
+    "path": "arena/arena.ol",
+    "host": "websocket",
+    "features": [
+      "partitions",
+      "typed messages",
+      "ring buffer"
+    ]
+  },
+  {
+    "path": "casefile/casefile.ol",
+    "host": "cloudflare",
+    "features": [
+      "blob access",
+      "egress",
+      "enumeration",
+      "authorization"
+    ]
+  },
+  {
+    "path": "codestyles/main.ol",
+    "host": "browser",
+    "features": [
+      "source policies",
+      "modules",
+      "page templates"
+    ],
+    "companions": [
+      "codestyles/copy/en/settings.ol"
+    ]
+  },
+  {
+    "path": "delegation/client_a.ol",
+    "host": "http",
+    "features": [
+      "delegated budgets",
+      "egress",
+      "automatic commit"
+    ],
+    "sandbox": true
+  },
+  {
+    "path": "delegation/client_b.ol",
+    "host": "http",
+    "features": [
+      "delegated budgets",
+      "egress",
+      "explicit commit"
+    ],
+    "sandbox": true
+  },
+  {
+    "path": "digest/digest.ol",
+    "host": "http",
+    "features": [
+      "SHA-256",
+      "refinements",
+      "byte limits"
+    ]
+  },
+  {
+    "path": "egress/ask.ol",
+    "host": "http",
+    "features": [
+      "network contracts",
+      "host secrets",
+      "JSON replies"
+    ],
+    "sandbox": true
+  },
+  {
+    "path": "epochs/epochs.ol",
+    "host": "http",
+    "features": [
+      "records",
+      "record updates",
+      "ordered folds"
+    ]
+  },
+  {
+    "path": "grid/board.ol",
+    "host": "http",
+    "features": [
+      "composite keys",
+      "refined coordinates",
+      "typed HTML"
+    ]
+  },
+  {
+    "path": "guestbook/guestbook.ol",
+    "host": "http",
+    "features": [
+      "module instances",
+      "relation remapping",
+      "rate limits"
+    ]
+  },
+  {
+    "path": "headless/echo.ol",
+    "host": "headless",
+    "features": [
+      "host effects",
+      "asynchronous replies",
+      "JSON decoding"
+    ]
+  },
+  {
+    "path": "headless/json.ol",
+    "host": "headless",
+    "features": [
+      "arguments",
+      "JSON encoding",
+      "byte operations"
+    ]
+  },
+  {
+    "path": "migrations/before.ol",
+    "host": "http",
+    "features": [
+      "initial state",
+      "schema migration source"
+    ]
+  },
+  {
+    "path": "migrations/after.ol",
+    "host": "http",
+    "features": [
+      "stored inputs",
+      "schema migration",
+      "state properties"
+    ]
+  },
+  {
+    "path": "notes/notes.ol",
+    "host": "http",
+    "features": [
+      "sessions",
+      "authorization",
+      "across-tick properties"
+    ]
+  },
+  {
+    "path": "notes/server.ol",
+    "host": "http",
+    "features": [
+      "routes",
+      "refinements",
+      "missing entities"
+    ]
+  },
+  {
+    "path": "pad/pad.ol",
+    "host": "browser",
+    "features": [
+      "widgets",
+      "shared state",
+      "ordered strokes"
+    ],
+    "companions": [
+      "pad/pad_client.ol"
+    ]
+  },
+  {
+    "path": "ports/words.ol",
+    "host": "http",
+    "features": [
+      "process ports",
+      "correlation",
+      "eventually",
+      "deadlines"
+    ]
+  },
+  {
+    "path": "projects/projects.ol",
+    "host": "http",
+    "features": [
+      "ownership",
+      "next-state witnesses",
+      "upsert"
+    ]
+  },
+  {
+    "path": "range/nearby.ol",
+    "host": "facts",
+    "features": [
+      "checked inputs",
+      "grid joins",
+      "update/delete precedence"
+    ]
+  },
+  {
+    "path": "shipping/shipping.ol",
+    "host": "http",
+    "features": [
+      "newtypes",
+      "enum payloads",
+      "results",
+      "exhaustive match"
+    ]
+  },
+  {
+    "path": "shop/shop.ol",
+    "host": "http",
+    "features": [
+      "money",
+      "sum",
+      "empty aggregates"
+    ]
+  },
+  {
+    "path": "spotify/spoltify.ol",
+    "host": "desktop",
+    "features": [
+      "desktop effects",
+      "packet normalization",
+      "bounded caching"
+    ],
+    "companions": [
+      "spotify/protocol.ol"
+    ]
+  },
+  {
+    "path": "textproc/csi.ol",
+    "host": "http",
+    "features": [
+      "options",
+      "byte parsing",
+      "fold accumulators"
+    ]
+  },
+  {
+    "path": "todo/todo.ol",
+    "host": "http",
+    "features": [
+      "routes",
+      "retention",
+      "named columns",
+      "provenance"
+    ]
+  },
+  {
+    "path": "todo_live/todo_live.ol",
+    "host": "browser",
+    "features": [
+      "typed messages",
+      "shared state",
+      "page parts",
+      "count"
+    ],
+    "companions": [
+      "todo_live/todo_live_client.ol"
+    ]
+  },
+  {
+    "path": "voxel/voxel.ol",
+    "host": "browser",
+    "features": [
+      "shared state",
+      "cross-program proofs",
+      "widgets"
+    ],
+    "companions": [
+      "voxel/voxel_client.ol"
+    ]
+  }
+]

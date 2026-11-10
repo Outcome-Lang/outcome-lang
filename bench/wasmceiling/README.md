@@ -52,8 +52,8 @@ are the same within noise. For the server the per-tick call overhead is
 negligible next to any tick; what will matter is moving facts in and out
 (the codec), not the call.
 
-Run: `./wasmrt.sh 'cd runtime && dune build bench/wasmbench.exe'` then
-`benchq -Kind headless -Cores 2 -- bash -c "OL_DOCKER_FLAGS=--cpuset-cpus=3 ./wasmrt.sh './runtime/_build/default/bench/wasmbench.exe bench/wasmceiling'"`
+Run: `./scripts/wasmrt.sh 'cd runtime && dune build bench/wasmbench.exe'` then
+`benchq -Kind headless -Cores 2 -- bash -c "OL_DOCKER_FLAGS=--cpuset-cpus=3 ./scripts/wasmrt.sh './runtime/_build/default/bench/wasmbench.exe bench/wasmceiling'"`
 from the repo root (after `sh build.sh` here, in the image or with wasm-tools).
 
 Build and check: `sh build.sh && node check.mjs` (wasm-tools, node). Time:

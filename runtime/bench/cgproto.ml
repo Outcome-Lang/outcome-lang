@@ -1,6 +1,6 @@
 (* UNTRUSTED PROTOTYPE, never used by the server: hand-written OCaml in the
    shape a proved code generator would print for the three suite programs
-   (research_notes/codegen.md, milestone 0). It measures the ceiling such a
+   (docs/archive/research/codegen.md, milestone 0). It measures the ceiling such a
    generator is proving toward.
 
    "Generated style" means only what a rule-by-rule generator emits:

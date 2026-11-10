@@ -8,4 +8,4 @@ RUN opam switch create 5.3.0+flambda --packages=ocaml-variants.5.3.0+options,oca
 RUN opam install --switch=5.3.0+flambda -y dune zarith sqlite3 js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
 # SHA-256, HMAC and PBKDF2 for the crypto operators (theories/Crypto.v): digestif has a C
 # implementation for ol and a pure-OCaml one for ol.js (PBKDF2 is a loop over its HMAC).
-RUN opam install --switch=5.3.0+flambda -y digestif
+RUN opam install --switch=5.3.0+flambda -y digestif yojson
