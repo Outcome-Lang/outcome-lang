@@ -175,7 +175,7 @@ Definition apply_delta_c (s adds dels : db) : nat := fresh_c s dels + merge_c ad
 Definition ist_tick_c (i : ist) (inputs : db) : nat :=
   db_okb_c (decls (ist_prog i)) inputs + 1 +
   match ist_c i with
-  | CId _ _ _ _ => 0
+  | CId _ _ _ _ _ => 0
   | _ =>
       match ist_start i with
       | Some (ps, Po) =>
@@ -192,7 +192,7 @@ Definition ist_tick_c (i : ist) (inputs : db) : nat :=
 Definition fast_path (i : ist) (inputs : db) : bool :=
   db_okb (decls (ist_prog i)) inputs &&
   match ist_c i with
-  | CId _ _ _ _ => false
+  | CId _ _ _ _ _ => false
   | _ => match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end
   end.
 
@@ -985,7 +985,7 @@ Section IstThm2.
     assert (Hnxm : cp_next (ist_cplan i) = map cnplan_of (ip_next (cp_ip (ist_cplan i)))) by (rewrite Hcpo; reflexivity).
     assert (Hhset : cp_hset (ist_cplan i) = rs_of (ip_hs (cp_ip (ist_cplan i)) ++ ip_nh (cp_ip (ist_cplan i)))) by (rewrite Hcpo; reflexivity).
     unfold fast_path in Hfp. apply andb_true_iff in Hfp as [Hdb Hfp].
-    assert (Hnid : match ist_c i with CId _ _ _ _ => False | _ => True end) by (destruct (ist_c i); [exact I | exact I | discriminate | exact I]).
+    assert (Hnid : match ist_c i with CId _ _ _ _ _ => False | _ => True end) by (destruct (ist_c i); [exact I | exact I | discriminate | exact I]).
     assert (Hfp' : match ist_start i with Some (ps, _) => itick_ok (cp_ip (ist_cplan i)) ps inputs | None => false end = true)
       by (destruct (ist_c i); [exact Hfp | exact Hfp | discriminate | exact Hfp]).
     clear Hfp. rename Hfp' into Hfp.

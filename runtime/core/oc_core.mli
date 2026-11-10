@@ -7003,10 +7003,37 @@ val iconv_step : (itab * imap) -> (value * rentry) -> itab * imap
 
 val iconv : itab -> imap -> rmap -> itab * imap
 
+type rcache = (db * kindex) RMap.t
+
+val rcache_empty : rcache
+
+val cached_index : rel -> db -> rcache -> kindex
+
+val memo_index1 : rel -> rmap -> rcache -> rmap * rcache
+
+val memo_index : rel list -> rmap -> rcache -> rmap * rcache
+
+val build_index_memo : rel list -> rel list -> db -> rcache -> index * rcache
+
+val saturate_memo : int -> rule list -> db -> rcache -> db option * rcache
+
+val istratum_memo :
+  int -> isplan -> itab -> imap -> rcache -> (itab * imap) option * rcache
+
+val irun_memo :
+  int -> int -> isplan list -> NatSet.t -> itab -> imap -> rcache ->
+  (itab * imap) option * rcache
+
+type id_result = (((((itab * imap) * rel list) * db) * db) * db) * imap
+
+val citick_go_memo :
+  icplan -> imap option -> int -> itab -> imap -> rel list -> db -> rcache ->
+  id_result option * rcache
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
-| CId of itab * imap * rel list * imap option
+| CId of itab * imap * rel list * imap option * rcache
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
@@ -9940,6 +9967,20 @@ val rdefs0 : int -> ge list -> ge list
 val reach_prog : int -> gprog -> gprog
 
 val fuse_reach : int -> gprog -> gprog
+
+val retain_body : ge
+
+val same_table : ge -> ge -> ge
+
+val retain_array : int -> ge -> ge
+
+val retain_candidate : int -> ge -> int option
+
+val retain_def : ge -> int -> ge -> ge
+
+val retain_defs : ge -> int -> ge list -> ge list
+
+val retain_prog : int -> gprog -> gprog
 
 val show_loop : instr list
 

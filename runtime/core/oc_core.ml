@@ -28100,10 +28100,153 @@ let iconv_step st kv =
 let iconv t0 m m0 =
   fold_left iconv_step (RMap.elements m0) (t0, m)
 
+type rcache = (db * kindex) RMap.t
+
+(** val rcache_empty : rcache **)
+
+let rcache_empty =
+  RMap.empty
+
+(** val cached_index : rel -> db -> rcache -> kindex **)
+
+let cached_index r fs k0 =
+  match RMap.find (VStr r) k0 with
+  | Some p ->
+    let (old, ix) = p in
+    if facts_eqb fs old then ix else build_kindex first_key fs
+  | None -> build_kindex first_key fs
+
+(** val memo_index1 : rel -> rmap -> rcache -> rmap * rcache **)
+
+let memo_index1 r m k0 =
+  match RMap.find (VStr r) m with
+  | Some r0 ->
+    let (fs, o) = r0 in
+    (match o with
+     | Some _ -> (m, k0)
+     | None ->
+       let ix = cached_index r fs k0 in
+       ((RMap.add (VStr r) (fs, (Some ix)) m),
+       (RMap.add (VStr r) (fs, ix) k0)))
+  | None -> (m, (RMap.remove (VStr r) k0))
+
+(** val memo_index : rel list -> rmap -> rcache -> rmap * rcache **)
+
+let rec memo_index rs m k0 =
+  match rs with
+  | [] -> (m, k0)
+  | r :: rs' -> let (m', k') = memo_index1 r m k0 in memo_index rs' m' k'
+
+(** val build_index_memo :
+    rel list -> rel list -> db -> rcache -> index * rcache **)
+
+let build_index_memo rels srels d k0 =
+  let (m, k') =
+    memo_index rels
+      (build_rmap (filter_rel (fun x -> mem0 x srels) (fun _ -> true) d)) k0
+  in
+  ({ ix_map = m; ix_srels = srels }, k')
+
+(** val saturate_memo :
+    int -> rule list -> db -> rcache -> db option * rcache **)
+
+let saturate_memo fuel rs d k0 =
+  let rels = stratum_ix_rels rs in
+  let (ix, k') = build_index_memo rels (stratum_rd_rels rs) d k0 in
+  ((if reads_own rs
+    then if sorted_b d
+         then sat_split_x fuel ix
+                (List.map (scompile rs rels ix.ix_srels) rs)
+                (filter_rel (frozen_rel rs) (fun _ -> true) d) None
+                (filter_rel (fun x -> negb (frozen_rel rs x)) (fun _ -> true)
+                  d)
+         else saturate_ref fuel rs d
+    else sat_loop fuel rels ix rs [] None d),
+  k')
+
+(** val istratum_memo :
+    int -> isplan -> itab -> imap -> rcache -> (itab * imap) option * rcache **)
+
+let istratum_memo fuel isp t0 m k0 =
+  let sp = isp.is_sp in
+  if sp.sp_own
+  then let (result, k') =
+         saturate_memo fuel sp.sp_rules
+           (norm (List.concat_map (iget m) isp.is_all)) k0
+       in
+       ((option_map (fun ds ->
+          iadd (filter_rel (fun x -> mem0 x sp.sp_heads) (fun _ -> true) ds)
+            (t0, m))
+          result),
+       k')
+  else ((istratum fuel isp t0 m), k0)
+
+(** val irun_memo :
+    int -> int -> isplan list -> NatSet.t -> itab -> imap -> rcache ->
+    (itab * imap) option * rcache **)
+
+let rec irun_memo fuel i isps dS t0 m k0 =
+  match isps with
+  | [] -> ((Some (t0, m)), k0)
+  | isp :: rest ->
+    if NatSet.mem i dS
+    then let (result, k1) =
+           istratum_memo fuel isp t0 (iclear isp.is_heads m) k0
+         in
+         (match result with
+          | Some p ->
+            let (t1, m1) = p in
+            let changed0 =
+              List.filter (fun hr ->
+                negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
+                isp.is_hrd
+            in
+            irun_memo fuel (Stdlib.Int.succ i) rest
+              (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
+              m1 k1
+          | None -> (None, k1))
+    else irun_memo fuel (Stdlib.Int.succ i) rest dS t0 m k0
+
+type id_result = (((((itab * imap) * rel list) * db) * db) * db) * imap
+
+(** val citick_go_memo :
+    icplan -> imap option -> int -> itab -> imap -> rel list -> db -> rcache
+    -> id_result option * rcache **)
+
+let citick_go_memo ic po fuel t0 m chd inputs k0 =
+  if existsb (fun isp -> isp.is_sp.sp_own) ic.ic_isps
+  then let cp = ic.ic_cp in
+       let irs = fact_rels inputs in
+       let (t1, m1) = iadd inputs (t0, m) in
+       let (result, k') =
+         irun_memo fuel 0 ic.ic_isps
+           (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0
+       in
+       ((match result with
+         | Some p ->
+           let (t2, mf) = p in
+           let mi = iindex ic.ic_nix mf in
+           let q =
+             match po with
+             | Some p0 -> skip_qi t2 p0 chd mf
+             | None -> (fun _ -> false)
+           in
+           let (p0, ch0) = next_step_qi q t2 mi ic.ic_icns mi in
+           let (p1, rm) = p0 in
+           let (p2, ad) = p1 in
+           let (t3, m2) = p2 in
+           Some ((((((iclear_n t3 irs m2),
+           (List.append [] (List.append ch0 irs))), (norm ad)),
+           (norm (List.append [] rm))),
+           (norm (List.concat_map (iget mf) ic.ic_outs))), mf)
+         | None -> None),
+       k')
+  else ((citick_go_id ic po fuel t0 m chd inputs), k0)
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
-| CId of itab * imap * rel list * imap option
+| CId of itab * imap * rel list * imap option * rcache
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
@@ -28149,7 +28292,7 @@ let ist_carried i =
 let ist_start i =
   match i.ist_c with
   | COld (ps, po) -> Some (ps, po)
-  | CId (_, _, _, _) -> None
+  | CId (_, _, _, _, _) -> None
   | _ ->
     if (&&) ((&&) i.ist_wf (sorted_b i.ist_db))
          (db_okb (ist_prog i).decls i.ist_db)
@@ -28179,8 +28322,9 @@ let ist_carry ids ic ps' p' =
     then let (t1, m1) = iconv ic.ic_T0 NMap.empty ps'.ps_map in
          (match p' with
           | Some p ->
-            let (t2, p2) = iconv t1 NMap.empty p in CId (t2, m1, d, (Some p2))
-          | None -> CId (t1, m1, d, None))
+            let (t2, p2) = iconv t1 NMap.empty p in
+            CId (t2, m1, d, (Some p2), rcache_empty)
+          | None -> CId (t1, m1, d, None, rcache_empty))
     else COld (ps', p')
   | None -> COld (ps', p')
 
@@ -28195,25 +28339,28 @@ let itick_ok_ci cp inputs =
 let ist_tick i inputs =
   if db_okb (ist_prog i).decls inputs
   then (match i.ist_c with
-        | CId (t0, m, chd, po) ->
+        | CId (t0, m, chd, po, k0) ->
           if (&&) ((&&) (negb ivm_enabled) i.ist_icp.ic_ok)
                (itick_ok_ci i.ist_cplan inputs)
-          then (match citick_go_id i.ist_icp po i.ist_fuel t0 m chd inputs with
-                | Some p ->
-                  let (p0, mf) = p in
-                  let (p1, outs) = p0 in
-                  let (p2, dels) = p1 in
-                  let (p3, adds) = p2 in
-                  let (p4, d') = p3 in
-                  let (t', m') = p4 in
+          then let (result, k') =
+                 citick_go_memo i.ist_icp po i.ist_fuel t0 m chd inputs k0
+               in
+               (match result with
+                | Some i0 ->
+                  let (p, mf) = i0 in
+                  let (p0, outs) = p in
+                  let (p1, dels) = p0 in
+                  let (p2, adds) = p1 in
+                  let (p3, d') = p2 in
+                  let (t', m') = p3 in
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                   i.ist_ids; ist_db = (apply_delta i.ist_db adds dels);
                   ist_c = (CId (t', m', d',
                   (match po with
                    | Some _ -> Some mf
-                   | None -> None))) },
-                  adds), dels), outs)
+                   | None -> None),
+                  k')) }, adds), dels), outs)
                 | None -> None)
           else ist_full i inputs
         | _ ->
@@ -28341,7 +28488,7 @@ let ist_rows i r =
   match i.ist_c with
   | CNone0 -> rows_of r i.ist_db
   | COld (ps, _) -> ps_rows i ps r
-  | CId (t0, m, _, _) ->
+  | CId (t0, m, _, _, _) ->
     if mem0 r (ist_plan i).ip_hs
     then []
     else norm (ientry_facts (ifind t0 m r))
@@ -31501,7 +31648,7 @@ let apply_delta_c s adds dels =
 let ist_tick_c i inputs =
   add (add (db_okb_c (ist_prog i).decls inputs) (Stdlib.Int.succ 0))
     (match i.ist_c with
-     | CId (_, _, _, _) -> 0
+     | CId (_, _, _, _, _) -> 0
      | _ ->
        (match ist_start i with
         | Some p ->
@@ -31524,7 +31671,7 @@ let ist_tick_c i inputs =
 let fast_path i inputs =
   (&&) (db_okb (ist_prog i).decls inputs)
     (match i.ist_c with
-     | CId (_, _, _, _) -> false
+     | CId (_, _, _, _, _) -> false
      | _ ->
        (match ist_start i with
         | Some p -> let (ps, _) = p in itick_ok i.ist_cplan.cp_ip ps inputs
@@ -49747,6 +49894,124 @@ let reach_prog ni p =
 
 let fuse_reach ni p =
   reach_prog ni (fuse_lines true ni p)
+
+(** val retain_body : ge **)
+
+let retain_body =
+  XIf0 ((XVar (Stdlib.Int.succ 0)), (XPrim (PRowEq, ((XPrim (PGet, ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((XVar 0) :: [])))) :: ((XPrim
+    (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((XVar 0) :: [])))) :: [])))), (XConst (GB false)))
+
+(** val same_table : ge -> ge -> ge **)
+
+let same_table a b0 =
+  XWith ((a :: (b0 :: [])), (XIf0 ((XPrim ((PBin OEq), ((XPrim (PLen, ((XVar
+    0) :: []))) :: ((XPrim (PLen, ((XVar (Stdlib.Int.succ
+    0)) :: []))) :: [])))), (XRange ((XConst (GI Big_int_Z.zero_big_int)),
+    (XPrim (PLen, ((XVar 0) :: []))), (XConst (GB true)), retain_body)),
+    (XConst (GB false)))))
+
+(** val retain_array : int -> ge -> ge **)
+
+let retain_array old rows0 =
+  XLet0 ((XPrim (PArr, (rows0 :: []))), (XIf0
+    ((same_table (XGlob old) (XVar 0)), (XPrim (PArr, ((XPrim (PToList,
+    ((XGlob old) :: []))) :: []))), (XVar 0))))
+
+(** val retain_candidate : int -> ge -> int option **)
+
+let rec retain_candidate pos e =
+  let first =
+    let rec first = function
+    | [] -> None
+    | x :: r ->
+      (match retain_candidate pos x with
+       | Some c -> Some c
+       | None -> first r)
+    in first
+  in
+  (match e with
+   | XTup es -> first es
+   | XFoldR (l0, _, _) -> retain_candidate pos l0
+   | XPrim (p, es) ->
+     (match p with
+      | PMinusRows _ ->
+        (match es with
+         | [] -> first es
+         | g :: l0 ->
+           (match g with
+            | XPrim (p0, es0) ->
+              (match p0 with
+               | PToList ->
+                 (match es0 with
+                  | [] -> first es
+                  | g0 :: l1 ->
+                    (match g0 with
+                     | XGlob a ->
+                       (match l1 with
+                        | [] ->
+                          (match l0 with
+                           | [] -> first es
+                           | g1 :: l2 ->
+                             (match g1 with
+                              | XPrim (p1, es1) ->
+                                (match p1 with
+                                 | PToList ->
+                                   (match es1 with
+                                    | [] -> first es
+                                    | g2 :: l3 ->
+                                      (match g2 with
+                                       | XGlob b0 ->
+                                         (match l3 with
+                                          | [] ->
+                                            (match l2 with
+                                             | [] ->
+                                               if (&&) ((=) a pos)
+                                                    (Nat.ltb b0 pos)
+                                               then Some b0
+                                               else None
+                                             | _ :: _ -> first es)
+                                          | _ :: _ -> first es)
+                                       | _ -> first es))
+                                 | _ -> first es)
+                              | _ -> first es))
+                        | _ :: _ -> first es)
+                     | _ -> first es))
+               | _ -> first es)
+            | _ -> first es))
+      | _ -> first es)
+   | _ -> None)
+
+(** val retain_def : ge -> int -> ge -> ge **)
+
+let retain_def main pos d = match d with
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> d
+      | rows0 :: l0 ->
+        (match l0 with
+         | [] ->
+           (match retain_candidate pos main with
+            | Some old -> retain_array old rows0
+            | None -> d)
+         | _ :: _ -> d))
+   | _ -> d)
+| _ -> d
+
+(** val retain_defs : ge -> int -> ge list -> ge list **)
+
+let rec retain_defs main pos = function
+| [] -> []
+| d :: ds' ->
+  (retain_def main pos d) :: (retain_defs main (Stdlib.Int.succ pos) ds')
+
+(** val retain_prog : int -> gprog -> gprog **)
+
+let retain_prog ni p =
+  { gp_defs = (retain_defs p.gp_main ni p.gp_defs); gp_main = p.gp_main }
 
 (** val show_loop : instr list **)
 

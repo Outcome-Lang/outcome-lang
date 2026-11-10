@@ -107,5 +107,16 @@ let () =
     let adds3 = List.init 40 (fun n -> [ ("add", [ vi (n * 37 mod 101); vs (title n); vs (title (n + 3)) ]) ]) in
     check "made strings" made [ ("t", [ vi 500; vs "x"; vs "y" ]); ("u", [ vs "w" ]) ] adds3;
     let evs = List.init 50 (fun n -> if n mod 4 = 3 then [ ("del", [ vi (n * 13 mod 50) ]) ] else [ ("add", [ vi (n * 13 mod 50); vs (title n) ]) ]) in
-    check "deletions" dels [] evs
+    check "deletions" dels [] evs;
+    (* Replacements that do not change rows should reuse the carried row
+       buffer, including strings. A tiny reclaim threshold exposes growth. *)
+    Unix.putenv "OL_WASM_RECLAIM" "65536";
+    let seed = List.init 160 (fun n -> "t", [vi n; vs (title n)]) in
+    let before = !Girwasm.reclaims in
+    check "unchanged replacement retained" dels seed (List.init 80 (fun _ -> []));
+    if !Girwasm.reclaims <> before then failwith "unchanged replacement grew the carried arena";
+    Unix.putenv "OL_WASM_RECLAIM" "";
+    let edits = List.concat (List.init 30 (fun n ->
+      [["del",[vi (n mod 160)]; "add",[vi (n mod 160);vs ("changed" ^ string_of_int n)]]; []; []])) in
+    check "retained table then same-size string replacement" dels seed edits
   end

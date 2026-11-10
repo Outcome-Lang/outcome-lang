@@ -9,6 +9,13 @@ The [initial measured baseline](baseline-2026-11-10.md) includes all three scale
 The [profiling investigation](investigation-2026-11-10.md) separates table
 replacement/compaction from query work and tests reuse of recursive indexes.
 
+Production now carries verified recursive-index memos in `ist_tick` and retains
+unchanged Wasm replacement buffers. Programs without recursive strata use the
+original incremental evaluator directly. Table retention can be disabled for A/B runs
+with `OL_WASM_RETAIN=0`; it is independent of `OL_WASM_FUSE`. This still computes
+replacement rows and their deltas. Sparse writes that really change a table
+still rebuild it; constant-time keyed state maintenance remains future work.
+
 | App | Profiles | State at scale N | What it can expose |
 | --- | --- | --- | --- |
 | [Inbox](inbox.ol) | `inbox-read`, `inbox-change` | 32N notifications + 16N receipts | Secondary-key lookup, anti-joins, sparse read/unread changes |
@@ -109,6 +116,14 @@ the final state. Wasm registration and native carried tables are required;
 unsupported compilation, bailouts, traps and mismatches cannot become fast
 successful results. Compilation inside the measurement process skips proof
 search; run the separate strict check first.
+
+`appbench --check-index-cache` exercises the production memo through inserts,
+deletes, cycles, same-size graph replacements, empty graphs and restores. The
+older `APPBENCH_REUSE_RECURSIVE_INDEX=1` option remains a diagnostic prototype;
+normal incremental benchmarks call the proved `ist_tick` directly. The phase
+profiler without that option follows the production memo path. For relocated
+binary snapshots, set `OL_STD=/work/std` in Docker (or the checkout's `std`
+directory locally) so both snapshots resolve the same standard modules.
 
 Times cover carried **full evaluator ticks**, input construction and exact
 output comparisons. They exclude source compilation, Wasmtime compilation,

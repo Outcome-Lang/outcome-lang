@@ -39,6 +39,16 @@
 
 ; Proved grid range joins, planner selection and changing state.
 (test
+ (name incr_memo)
+ (modules incr_memo)
+ (libraries oc_core zarith ollang))
+
+(test
+ (name gir_retain)
+ (modules gir_retain)
+ (libraries oc_core zarith))
+
+(test
  (name grid_agrees)
  (modules grid_agrees)
  (libraries oc_core zarith ollang unix))

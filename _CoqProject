@@ -42,6 +42,7 @@ theories/Grid.v
 theories/GridPlan.v
 theories/IvmTick.v
 theories/IdMap.v
+theories/IncrMemo.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
@@ -208,6 +209,7 @@ theories/GirFuseResp.v
 theories/GirFuseRespProg.v
 theories/GirFuseFold.v
 theories/GirFuseTab.v
+theories/GirRetain.v
 theories/GirFuseLines.v
 theories/GirFuseReach.v
 theories/ClosureCore.v

@@ -1546,7 +1546,7 @@ Definition ist_po (i : ist) : option rmap := match ist_c i with COld _ Po => Po 
 
 Lemma ist_start_po : forall i ps Po, ist_start i = Some (ps, Po) -> ist_po i = Po /\ (ist_ps i = Some ps \/ Po = None).
 Proof.
-  intros i ps Po H. unfold ist_start in H. unfold ist_po, ist_ps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 | ix].
+  intros i ps Po H. unfold ist_start in H. unfold ist_po, ist_ps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 K | ix].
   - destruct (ist_wf i && sorted_b (ist_db i) && db_okb (decls (ist_prog i)) (ist_db i)); [| discriminate].
     injection H as <- <-. split; [reflexivity | right; reflexivity].
   - injection H as <- <-. split; [reflexivity | left; reflexivity].
@@ -1687,7 +1687,7 @@ Section Final.
     pose proof Hpst as [Hsorted _].
     assert (Hdbs' : forall f, In f (ist_db i) -> In (fst f) R /\ length (snd f) <= an_A cp)
       by (apply (an_db_ok cp keys lims Hok); rewrite ED; exact Hdbs).
-    unfold ist_ps in Hps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 | ix] eqn:Eps.
+    unfold ist_ps in Hps. destruct (ist_c i) as [| ps0 Po0 | T M chd P0 K | ix] eqn:Eps.
       2: { unfold ist_start in Hs. rewrite Eps in Hs. injection Hs as <- <-. apply Hps. reflexivity. }
       2: { unfold ist_start in Hs. rewrite Eps in Hs. discriminate. }
       - unfold ist_start in Hs. rewrite Eps in Hs.

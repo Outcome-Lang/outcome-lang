@@ -292,11 +292,9 @@ let run backend name n check_only =
     (if check_only then "checked" else "ok") median minimum reps samples !sequence;
   Appincrprof.report ()
 
-(* Untimed invalidation checks for the benchmark-only recursive-index probe.
+(* Untimed invalidation checks for the production recursive-index memo.
    Queries observe the old state during a mutation tick, as normal OL does. *)
 let check_index_cache () =
-  if not (Appincrprof.enabled && Appincrprof.reuse_indexes) then
-    failwith "set APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1";
   Elab.proving := false;
   let p = (Elab.compile {|
 input ask(rid: int, root: str)
@@ -327,14 +325,16 @@ next edge(x, y) :- insert(x, y).
       incr count;
       let inputs = norm (fact "ask" [vi !count;vs (group 0 0)] :: mutations) in
       let next,want = require "cache check reference" (C.tick fuel p !ref_state inputs) in
-      let (((s,a),d),out) = require "cache check prototype" (Appincrprof.step !state inputs) in
+      let (((s,a),d),out) = require "cache check production" (C.ist_tick !state inputs) in
       same "cache check output after graph edit" out want;
       same "cache check state after graph edit" s.C.ist_db next;
       same "cache check additions" a (C.fresh next !ref_state);
       same "cache check deletions" d (C.fresh !ref_state next);
       ref_state:=next; state:=s) commands
   done;
-  if !Appincrprof.ticks=0 then failwith "cache check did not reach the instrumented CId path";
+  (match (!state).C.ist_c with
+   | C.CId (_,_,_,_,cache) when not (C.RMap.is_empty cache) -> ()
+   | _ -> failwith "cache check did not retain a production recursive index");
   Printf.printf "INDEX_CACHE_CHECK ticks=%d passed (inserts, deletions, duplicate insert, same-size replacement, cycles, empty graph, restore)\n%!" !count
 
 let () =

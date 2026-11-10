@@ -28,11 +28,11 @@ let report () = if enabled then begin
   flush stdout
 end
 
-let saturate label fuel rs d index =
+let saturate label fuel rs d index cache =
   let rels = C.stratum_ix_rels rs in
-  let ix = time (label^"/build-index") (fun () -> match index with
-    | Some ix -> ix | None -> C.build_index rels (C.stratum_rd_rels rs) d) in
-  if C.reads_own rs then
+  let ix,cache = time (label^"/build-index-memo") (fun () -> match index with
+    | Some ix -> ix,cache | None -> C.build_index_memo rels (C.stratum_rd_rels rs) d cache) in
+  let result = if C.reads_own rs then
     if time (label^"/sorted-check") (fun () -> C.sorted_b d) then
       let srs,frz,own = time (label^"/partition") (fun () ->
         List.map (C.scompile rs rels ix.C.ix_srels) rs,
@@ -40,9 +40,10 @@ let saturate label fuel rs d index =
         C.filter_rel (fun x -> not (C.frozen_rel rs x)) (fun _ -> true) d) in
       time (label^"/rounds") (fun () -> C.sat_split_x fuel ix srs frz None own)
     else C.saturate_ref fuel rs d
-  else C.sat_loop fuel rels ix rs [] None d
+  else C.sat_loop fuel rels ix rs [] None d in
+  result,cache
 
-let stratum label fuel isp t m =
+let stratum label fuel isp t m cache =
   let sp = isp.C.is_sp in
   if sp.C.sp_own then
     let d = time (label^"/assemble-db") (fun () -> C.norm (List.concat_map (C.iget m) isp.C.is_all)) in
@@ -53,31 +54,33 @@ let stratum label fuel isp t m =
       let ix = {C.ix_map=C.rm_index rels selected; C.ix_srels=reads} in
       let t,m = C.iconv t m ix.C.ix_map in
       Some ix,t,m) else None,t,m in
-    match saturate label fuel sp.C.sp_rules d index with
+    let result,cache = saturate label fuel sp.C.sp_rules d index cache in
+    (match result with
     | None -> None
     | Some ds -> Some (time (label^"/store") (fun () ->
-        C.iadd (C.filter_rel (fun x -> C.mem0 x sp.C.sp_heads) (fun _ -> true) ds) (t,m)))
-  else if fuel=0 then None else
+        C.iadd (C.filter_rel (fun x -> C.mem0 x sp.C.sp_heads) (fun _ -> true) ds) (t,m)))),cache
+  else if fuel=0 then None,cache else
     let m1 = time (label^"/index") (fun () -> C.iindex_cols isp.C.is_cix (C.iindex isp.C.is_ix m)) in
     let facts = time (label^"/rules") (fun () -> List.concat_map (C.plan_out_i t m1) isp.C.is_iprs) in
-    Some (time (label^"/store") (fun () -> C.iadd facts (t,m1)))
+    Some (time (label^"/store") (fun () -> C.iadd facts (t,m1))),cache
 
-let rec run fuel index plans dirty t m = match plans with
-  | [] -> Some (t,m)
+let rec run fuel index plans dirty t m cache = match plans with
+  | [] -> Some (t,m),cache
   | isp::rest ->
       if C.NatSet.mem index dirty then
         let label = Printf.sprintf "stratum-%d[%s]" index (String.concat "," isp.C.is_sp.C.sp_heads) in
-        match time label (fun () -> stratum label fuel isp t (C.iclear isp.C.is_heads m)) with
-        | None -> None
+        let result,cache = time label (fun () -> stratum label fuel isp t (C.iclear isp.C.is_heads m) cache) in
+        match result with
+        | None -> None,cache
         | Some (t1,m1) ->
             let dirty' = time "propagate-dirty" (fun () ->
               let changed = List.filter (fun (h,_) -> not (C.facts_eqb (C.iget m h) (C.iget m1 h))) isp.C.is_hrd in
               List.fold_left (fun ds (_,readers) -> C.ds_addl readers ds) dirty changed) in
-            run fuel (index+1) rest dirty' t1 m1
-      else run fuel (index+1) rest dirty t m
+            run fuel (index+1) rest dirty' t1 m1 cache
+      else run fuel (index+1) rest dirty t m cache
 
 let step i inputs = match i.C.ist_c with
-  | C.CId (t,m,chd,po) when not C.ivm_enabled && i.C.ist_icp.C.ic_ok &&
+  | C.CId (t,m,chd,po,cache) when not C.ivm_enabled && i.C.ist_icp.C.ic_ok &&
       C.db_okb (C.ist_prog i).C.decls inputs && C.itick_ok_ci i.C.ist_cplan inputs ->
       incr ticks;
       time "tick" (fun () ->
@@ -85,7 +88,8 @@ let step i inputs = match i.C.ist_c with
         let irs = C.fact_rels inputs in
         let t1,m1 = time "input-add" (fun () -> C.iadd inputs (t,m)) in
         let dirty = C.ds_of ic.C.ic_cp.C.cp_rd (C.rs_of (irs @ chd)) in
-        match run i.C.ist_fuel 0 ic.C.ic_isps dirty t1 m1 with
+        let result,cache = run i.C.ist_fuel 0 ic.C.ic_isps dirty t1 m1 cache in
+        match result with
         | None -> None
         | Some (t2,mf) ->
             let mi = time "next-index" (fun () -> C.iindex ic.C.ic_nix mf) in
@@ -99,5 +103,5 @@ let step i inputs = match i.C.ist_c with
               C.norm adds,C.norm dels,C.norm (List.concat_map (C.iget mf) ic.C.ic_outs)) in
             let db = time "apply-state-delta" (fun () -> C.apply_delta i.C.ist_db adds dels) in
             Some ((({i with C.ist_db=db;
-              C.ist_c=C.CId(t4,m3,changed@irs,Option.map (fun _ -> mf) po)},adds),dels),outs))
+              C.ist_c=C.CId(t4,m3,changed@irs,Option.map (fun _ -> mf) po,cache)},adds),dels),outs))
   | _ -> C.ist_tick i inputs

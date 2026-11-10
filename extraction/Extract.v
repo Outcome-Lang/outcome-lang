@@ -51,7 +51,7 @@
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String List.
 From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
-From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
+From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
 
 Extraction Language OCaml.
 (* Pure, closure-local compiler sharing; no global cache or application data. *)
@@ -484,7 +484,7 @@ Extraction "runtime/core/oc_core.ml"
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
   json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc simple_esc hex4 utf8_of
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
-  itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog
+  itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog GirRetain.retain_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody fact_cmp_def
   grid_plan_out grid_rexec grid_prepare grid_exec grid_lookup grid_axis grid_cell

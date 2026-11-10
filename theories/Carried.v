@@ -273,7 +273,7 @@ Definition ps_rows (i : ist) (ps : pstate) (r : rel) : db :=
 Definition ist_rows (i : ist) (r : rel) : db :=
   match ist_c i with
   | COld ps _ => ps_rows i ps r
-  | CId T M _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
+  | CId T M _ _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
   | CNone => rows_of r (ist_db i)
   | CIx m => rfacts m r
   end.
@@ -301,8 +301,8 @@ Qed.
 Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
 Proof.
   intros i r [Hp [Hi [Hw Hc]]]. unfold ist_rows.
-  destruct (ist_c i) as [| ps Po | T M chd Po | m]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) | |].
-  - destruct Hc as [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]].
+  destruct (ist_c i) as [| ps Po | T M chd Po K | m]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) | |].
+  - destruct Hc as [_ [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]]].
     rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
     rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
   - destruct Hc as [Ss Hm]. destruct (Hm r) as [Sr Ir].

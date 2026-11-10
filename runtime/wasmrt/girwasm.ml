@@ -311,6 +311,11 @@ let exp_report (ds : C.ge list) : C.ge list =
 
 let fuse ?ni (p : C.gprog) : C.gprog =
   let p = fuse0 ?ni p in
+  (* Proven [GirRetain.retain_step_ok]: an unchanged replacement can keep
+     the old row buffer. =0 is an A/B diagnostic, independent of fusion. *)
+  let p = match ni, Sys.getenv_opt "OL_WASM_RETAIN" with
+    | Some n, (None | Some "1") -> C.retain_prog n p
+    | _ -> p in
   if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
   else { C.gp_defs = exp_report (exp_app (List.map exp_rw p.C.gp_defs)); C.gp_main = exp_rw p.C.gp_main }
 
