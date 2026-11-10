@@ -54,6 +54,8 @@ From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
 
 Extraction Language OCaml.
+Extraction NoInline ready_rows.
+Extraction NoInline SparseIndex.snapshot_rows.
 (* Pure, closure-local compiler sharing; no global cache or application data. *)
 Extract Constant GirWasm.memo_body =>
   "(fun f -> let cache = Hashtbl.create 4 in fun key ->

@@ -166,7 +166,7 @@ let ticks () =
     let ins = C.add_facts ["query",[vi j;vi 0]] [] in
     let expected,o = some "sparse reference" (C.tick 10000 p !db ins) in
     let sp,o' = some "sparse server fallback" (C.gst_tick !server true ins) in
-    assert (C.db_eqb o o' && C.db_eqb expected sp.C.gp_new.C.gs_c.C.cs_ist.C.ist_db);
+    assert (C.db_eqb o o' && C.db_eqb expected (C.ist_db sp.C.gp_new.C.gs_c.C.cs_ist));
     server := sp.C.gp_new; db := expected
   done;
   assert (!Girwasm.traps >= trap0 + 4);
@@ -183,7 +183,7 @@ let ticks () =
     let ins = C.add_facts ["query",[vi j;vi 0];"add",[vi 3;vi (j+10)]] [] in
     let expected,o = some "fault reference" (C.tick 10000 p !db ins) in
     let sp,o' = some "fault server fallback" (C.gst_tick !server true ins) in
-    assert (C.db_eqb o o' && C.db_eqb expected sp.C.gp_new.C.gs_c.C.cs_ist.C.ist_db);
+    assert (C.db_eqb o o' && C.db_eqb expected (C.ist_db sp.C.gp_new.C.gs_c.C.cs_ist));
     server := sp.C.gp_new; db := expected
   done;
   assert (!Girwasm.traps_after_insert > trap0);

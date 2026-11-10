@@ -71,7 +71,7 @@ let () =
   done;
 
   (* Unsupported bound expressions keep the reference scan. *)
-  let unsafe = [C.RScan ("point", Some ([point 1 Z.zero Z.one], None), C.KNone, [C.OBind; C.OBind; C.OBind]);
+  let unsafe = [C.RScan ("point", Some (lazy (C.Rows [point 1 Z.zero Z.one]), None), C.KNone, [C.OBind; C.OBind; C.OBind]);
                 C.RIf (compiled (C.CBin (C.OLe, C.CVar 0, C.CVar 1)));
                 C.RIf (compiled (C.CBin (C.OLe, C.CVar 1, C.CConst (z 100))))] in
   check "row-dependent bounds are not indexed" (accesses (C.grid_prepare unsafe) = []);
@@ -90,7 +90,7 @@ let () =
       else if t mod 3 = 1 then ["erase", [z t; z (t mod 90)]] else []) in
     match C.tick 1000 p.Elab.prog !state inputs, C.ist_tick !carried inputs with
     | Some (s, outs), Some (((i, _), _), outs') ->
-        check "incremental tick state and output" (s = i.C.ist_db && outs = outs');
+        check "incremental tick state and output" (s = (C.ist_db i) && outs = outs');
         state := s; carried := i
     | _ -> failwith "grid: unexpected failed tick"
   done;

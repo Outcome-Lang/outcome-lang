@@ -392,9 +392,9 @@ let () =
     let state = C.add_facts state0 [] in
     let cold = C.ist_new fuel p.Elab.prog state in
     let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
-    let i = match C.ist_tick cold warm_in with Some (((i, _), _), _) when C.db_eqb i.C.ist_db state -> i | _ -> cold in
+    let i = match C.ist_tick cold warm_in with Some (((i, _), _), _) when C.db_eqb (C.ist_db i) state -> i | _ -> cold in
     let ref_s, ref_a, ref_d, ref_o =
-      match C.ist_tick i inputs with Some (((i', a), d), o) -> (i'.C.ist_db, a, d, o) | None -> failwith "fuel" in
+      match C.ist_tick i inputs with Some (((i', a), d), o) -> ((C.ist_db i'), a, d, o) | None -> failwith "fuel" in
     List.iter (fun (vname, f) ->
         let s', a, d, o = f () in
         let ok = C.db_eqb o ref_o && C.db_eqb a ref_a && C.db_eqb d ref_d && C.db_eqb s' ref_s in

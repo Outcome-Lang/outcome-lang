@@ -937,9 +937,12 @@ Fixpoint rexec (p : list rstep) (sv : list value) : list (list value) :=
 Definition entry_empty (e : option rentry) : bool :=
   match e with
   | None => true
-  | Some ([], None) => true
-  | Some ([], Some (IxTree IxLeaf [])) => true
-  | _ => false
+  | Some (fs, ix) =>
+      match ix with
+      | None | Some (IxTree IxLeaf []) =>
+          match rows_force fs with [] => true | _ => false end
+      | _ => false
+      end
   end.
 
 Definition rp_empty (p : list rstep) : bool :=
@@ -974,9 +977,9 @@ Qed.
 Lemma entry_empty_cands : forall e sv r k, entry_empty e = true -> ecands e sv r k = [].
 Proof.
   intros e sv r k H. unfold entry_empty in H. unfold ecands. rewrite ?first2K_eq.
-  destruct e as [[fs [ki|]]|]; [| | destruct (kval sv k); reflexivity].
-  - destruct fs; [| discriminate]. destruct ki as [t rest | l | b more]; [| discriminate | discriminate].
-    destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct (kval sv k); [| reflexivity].
+  destruct e as [[[fs] [ki|]]|]; [| | destruct (kval sv k); reflexivity].
+  - destruct ki as [t rest | l | b more]; [| discriminate | discriminate].
+    destruct t; [| discriminate]. destruct rest; [| discriminate]. destruct fs; [| discriminate]. destruct (kval sv k); [| reflexivity].
     unfold first2K. destruct (kval2 sv k); reflexivity.
   - destruct fs; [| discriminate]. destruct (kval sv k); reflexivity.
 Qed.

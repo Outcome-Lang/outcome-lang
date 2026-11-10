@@ -3657,6 +3657,14 @@ type fact = rel * value list
 
 type db = fact list
 
+type drows = __drows Lazy.t
+and __drows =
+| Rows of db
+
+val rows_force : drows -> fact list
+
+val ready_rows : db -> drows
+
 val role_eqb : role -> role -> bool
 
 val find_decl : reldecl list -> rel -> reldecl option
@@ -3747,7 +3755,7 @@ val prefix_len : int list -> int -> int
 
 val add_cols : int list -> kindex -> kindex -> kindex
 
-type rentry = fact list * kindex option
+type rentry = drows * kindex option
 
 type rmap = rentry RMap.t
 
@@ -7030,6 +7038,16 @@ val citick_go_memo :
   icplan -> imap option -> int -> itab -> imap -> rel list -> db -> rcache ->
   id_result option * rcache
 
+val tree_keys : ixt -> value list
+
+val index_keys : kindex -> value list
+
+val tree_runs : ixt -> (value * db) list -> (value * db) list
+
+val index_listing : kindex -> db
+
+val index_rows : kindex -> db
+
 val tree_edit : value -> (db -> db) -> ixt -> ixt option
 
 val bucket_edit : bool -> fact -> db -> db
@@ -7038,17 +7056,28 @@ val tree_edits : bool -> db -> ixt -> ixt option
 
 val small_delta : int -> db -> db -> bool
 
-val patch_index : db -> kindex -> db -> db -> kindex
+val patch_index : drows -> kindex -> db -> db -> kindex
 
-val repair_entry : rentry option -> rentry -> db -> db -> rentry
+val repair_entry : bool -> rentry option -> rentry -> db -> db -> rentry
 
 val rel_rows : rel -> db -> (string * value list) list
 
 val needs_index_repair : rel -> rentry -> db -> db -> bool
 
-val repair_one : itab -> imap -> db -> db -> itab -> rel -> imap -> imap
+val prule_scans : rel -> prule -> bool
 
-val repair_maps : rel list -> itab -> imap -> db -> db -> itab -> imap -> imap
+val scan_rows : cplan -> rel -> bool
+
+val repair_one :
+  (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap
+
+val repair_maps :
+  (rel -> bool) -> rel list -> itab -> imap -> db -> db -> itab -> imap ->
+  imap
+
+val id_state_rows : rel list -> itab -> imap -> db
+
+val snapshot_rows : rel list -> itab -> imap -> drows
 
 type carry =
 | CNone0
@@ -7057,7 +7086,10 @@ type carry =
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_ids : bool; ist_db : db; ist_c : carry }
+             ist_wf : bool; ist_ids : bool; ist_store : drows; ist_c : 
+             carry }
+
+val ist_db : ist -> db
 
 val ist_plan : ist -> iplan
 
@@ -7076,6 +7108,8 @@ val ist_start : ist -> (pstate * rmap option) option
 val ist_full : ist -> db -> (((ist * db) * db) * db) option
 
 val apply_delta : db -> db -> db -> db
+
+val state_view : drows -> drows -> db -> db -> drows
 
 val ist_carry : bool -> icplan -> pstate -> rmap option -> carry
 
@@ -7467,6 +7501,10 @@ type cstep = { sp_old : cst; sp_new : cst; sp_adds : db; sp_dels : db }
 val cst_set : cst -> db -> cstep
 
 val tick_views : cst -> ist -> db -> db -> view list option
+
+val ist_first : ist -> rel -> value list -> db
+
+val key_inc_first : db -> ist -> rel -> int list -> bool
 
 val key_inc_x : db -> ist -> rel -> int list -> bool
 

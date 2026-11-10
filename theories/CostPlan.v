@@ -540,7 +540,7 @@ Qed.
 
 (** A lookup [first2_e] in an entry of at most [n] facts, of keys of size at
     most [V]. *)
-Lemma first2_e_c_le : forall e r v0 o1 n V,
+Lemma first2_e_c_le : forall (e : option rentry) r v0 o1 n V,
   (forall fs ki, e = Some (fs, Some ki) -> kix_shape fs ki) ->
   (forall fs x, e = Some (fs, x) -> length fs <= n /\ forall f, In f fs -> vsize (first_key f) <= V /\ vsize (cols_key [0; 1] f) <= V) ->
   first2_e_c e r v0 o1 <= 6 + 4 * (n + 1) * (V + 3).

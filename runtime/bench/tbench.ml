@@ -293,7 +293,7 @@ let compute ~boot ?viewer ~commit given =
       | None -> None
     else
       match C.ist_tick (ist_now ()) inputs with
-      | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
+      | Some (((i, _), _), out) -> Some (i, (C.ist_db i), out)
       | None -> None
   in
   let dt = now () -. t0 in
@@ -331,9 +331,9 @@ let term_tick (t : vterm) given =
   else
     match C.ist_tick t.ist facts with
     | Some (((i, _), _), out) ->
-        note "term" i.C.ist_db out;
-        check_against "terminal" tp.Olart.prog t.ist.C.ist_db facts i.C.ist_db out;
-        if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
+        note "term" (C.ist_db i) out;
+        check_against "terminal" tp.Olart.prog (C.ist_db t.ist) facts (C.ist_db i) out;
+        if (C.ist_db i) != (C.ist_db t.ist) then t.dirty <- true;
         t.ist <- i
     | None -> failwith "terminal tick ran out of fuel"
 
@@ -343,7 +343,7 @@ let term_page (t : vterm) =
     if full then match C.tick 100_000 tp.Olart.prog t.st inputs with Some (_, o) -> o | None -> []
     else
       match C.ist_tick t.ist inputs with
-      | Some (((i, _), _), o) -> check_against "terminal draw" tp.Olart.prog t.ist.C.ist_db inputs i.C.ist_db o; o
+      | Some (((i, _), _), o) -> check_against "terminal draw" tp.Olart.prog (C.ist_db t.ist) inputs (C.ist_db i) o; o
       | None -> []
   in
   note "draw" [] out;
@@ -682,7 +682,7 @@ let () =
       | _ -> ())
     [ "startup"; "idle"; "switch"; "rerender"; "rerender_diff"; "typing_fill"; "typing"; "burst"; "diff"; "files"; "idle2" ];
   Printf.printf "state facts %d, terminals %d, terminal state facts (tab %d) %d\n" (List.length !state) (Hashtbl.length vterms) tab1
-    (match Hashtbl.find_opt vterms tab1 with Some t -> List.length (if full then t.st else t.ist.C.ist_db) | None -> 0);
+    (match Hashtbl.find_opt vterms tab1 with Some t -> List.length (if full then t.st else (C.ist_db t.ist)) | None -> 0);
   if check then Printf.printf "check: %d ticks compared with full ticks, %d differed\n" !checked !mismatches;
   Option.iter close_out digest_oc;
   (match !app_prof with Some pf -> prof_report "app" pf | None -> ());

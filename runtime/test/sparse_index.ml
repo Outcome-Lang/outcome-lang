@@ -7,8 +7,9 @@ let check label b = if not b then failwith ("sparse_index: " ^ label)
 let require = function Some x -> x | None -> failwith "sparse_index: unexpected failure"
 let lookup ix k = C.norm (C.kix_find (C.first_key (stock k 0)) ix)
 let repair before after ix =
-  C.patch_index after ix (C.fresh (C.norm after) (C.norm before)) (C.fresh (C.norm before) (C.norm after))
+  C.patch_index (lazy (C.Rows after)) ix (C.fresh (C.norm after) (C.norm before)) (C.fresh (C.norm before) (C.norm after))
 let verify fs ix =
+  check "materialized index rows" (C.index_rows ix = C.norm fs);
   for k = -2 to 66 do
     let wanted = C.norm (List.filter (fun x -> C.first_key x = C.first_key (stock k 0)) fs) in
     check "lookup membership" (lookup ix k = wanted)
@@ -67,6 +68,11 @@ let () =
   List.iter (fun ix -> verify rows (repair [stock 1 0;stock 2 0] rows ix))
     [C.build_kindex C.first_key [stock 2 0;stock 1 0];
      C.IxCols (C.build_kindex C.first_key [stock 1 0;stock 2 0], [])];
+  (* kix_ok specifies reachable buckets. A malformed search tree may contain
+     unreachable nodes; snapshot materialization must not expose them. *)
+  let hidden = C.IxTree (C.IxNode (C.IxNode (C.IxLeaf, C.first_key (stock 9 0), [stock 9 0], C.IxLeaf),
+    C.first_key (stock 4 0), [stock 4 0], C.IxLeaf), []) in
+  check "unreachable bucket stays hidden" (C.index_rows hidden = [stock 4 0]);
   let source = {|
 input put(k: int, v: int)
 input drop(k: int)
@@ -85,7 +91,7 @@ next stock(k, v) :- put(k, v).
     let next,out = require (C.tick 100 p !s ins) in
     let (((i,a),d),o) = require (C.ist_tick !carried ins) in
     check "full tick state/output/deltas"
-      (next=i.C.ist_db && out=o && a=C.fresh next !s && d=C.fresh !s next);
+      (next=(C.ist_db i) && out=o && a=C.fresh next !s && d=C.fresh !s next);
     s := next; carried := i
   in
   step [f "ask" [1]]; step [f "ask" [2]];
@@ -99,7 +105,7 @@ next stock(k, v) :- put(k, v).
   check "production snapshot isolation" (lookup previous 1 = [stock 1 100]);
   (match (!carried).C.ist_c with
    | C.CId (t,m,_,_,_) -> check "no-op repair preserves map identity"
-       (C.repair_maps ["stock"] t m [] [] t m == m)
+       (C.repair_maps (fun _ -> false) ["stock"] t m [] [] t m == m)
    | _ -> failwith "missing id carry");
   for j = 0 to 199 do
     if j mod 31 = 0 then (s := seed; carried := C.ist_with !carried seed);
@@ -109,7 +115,7 @@ next stock(k, v) :- put(k, v).
   step (List.init 35 (fun k -> f "drop" [k]));
   check "empty table" (!s=[]);
   (match (!carried).C.ist_c with
-   | C.CId (t,m,_,_,_) -> check "empty table releases index" (C.ifind t m "stock" = Some ([],None))
+   | C.CId (t,m,_,_,_) -> check "empty table has no visible rows" (C.ientry_facts (C.ifind t m "stock") = [])
    | _ -> failwith "missing id carry");
   step [f "put" [8;99]];
   Printf.printf "sparse_index: 300 index cases, 205 differential ticks, restores, snapshots, empty tables; %d/1023 tree nodes shared\n" kept

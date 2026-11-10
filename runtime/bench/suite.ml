@@ -73,12 +73,12 @@ let run name file state inputs =
       let warm_in = [ (rel "request", [ vint 1_999_999_999; vstr "GET"; vstr "/warm" ]); (rel "tick", [ vint 1_999_999_999 ]) ] in
       let i =
         match C.ist_tick cold warm_in with
-        | Some (((i, _), _), _) when C.db_eqb i.C.ist_db state ->
+        | Some (((i, _), _), _) when C.db_eqb (C.ist_db i) state ->
             Printf.printf "suite %s incremental (ist), warm\n" name; i
         | _ -> Printf.printf "suite %s incremental (ist), cold\n" name; cold
       in
       (match (C.tick fuel p.Elab.prog state inputs, C.ist_tick i inputs) with
-       | Some (s', out), Some (((i', _), _), out') when C.db_eqb s' i'.C.ist_db && C.db_eqb out out' -> ()
+       | Some (s', out), Some (((i', _), _), out') when C.db_eqb s' (C.ist_db i') && C.db_eqb out out' -> ()
        | _ -> failwith "incremental tick differs");
       fun () -> Option.map snd (C.ist_tick i inputs)
     end
@@ -94,7 +94,7 @@ let run name file state inputs =
       (match (C.genc_tick k tabs inputs, C.ist_tick cold inputs) with
        | Some (((t', a), d), o), Some (((i', a'), d'), o')
          when C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
-              && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) ->
+              && (match C.genc_dump k t' with Some s -> C.db_eqb s (C.ist_db i') | None -> false) ->
            Printf.printf "suite %s generated, carried state updated in place (OL_GEN=%s)\n" name
              (Option.value ~default:"" (Sys.getenv_opt "OL_GEN"))
        | Some _, _ when Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" ->
@@ -129,7 +129,7 @@ let run name file state inputs =
                 match C.ist_tick !ist ins with
                 | Some (((i', a'), d'), o')
                   when C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
-                       && (match C.genc_dump k t' with Some s -> C.db_eqb s i'.C.ist_db | None -> false) -> ist := i'
+                       && (match C.genc_dump k t' with Some s -> C.db_eqb s (C.ist_db i') | None -> false) -> ist := i'
                 | _ -> failwith (Printf.sprintf "suite %s: chained Wasm tick %d differs from ist_tick" name !n)
               end;
               (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
@@ -170,7 +170,7 @@ let run name file state inputs =
       let k = match C.genc fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
       let cold = C.ist_new fuel p.Elab.prog state in
       let reference () =
-        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
+        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some ((C.ist_db i'), a, d, o) | None -> None in
       let tabs = match C.genc_load k state with Some t -> t | None -> failwith "genc_load bailed" in
       let gt () = C.genc_tick k tabs inputs in
       let same r =
@@ -198,7 +198,7 @@ let run name file state inputs =
          | Error e -> Girwasm.diag p.Elab.prog g; failwith ("Wasm backend: " ^ e));
       let cold = C.ist_new fuel p.Elab.prog state in
       let reference () =
-        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some (i'.C.ist_db, a, d, o) | None -> None in
+        match C.ist_tick cold inputs with Some (((i', a), d), o) -> Some ((C.ist_db i'), a, d, o) | None -> None in
       let same r =
         match (r, reference ()) with
         | Some (s, a, d, o), Some (s', a', d', o') -> C.db_eqb s s' && C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'

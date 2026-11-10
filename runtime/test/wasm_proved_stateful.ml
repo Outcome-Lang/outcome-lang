@@ -44,7 +44,7 @@ let run name p k state events =
     | Some (((next, adds), dels), outs), Some (((expected, adds'), dels'), outs') ->
         let equal = C.db_eqb adds adds' && C.db_eqb dels dels' && C.db_eqb outs outs'
           && (match C.genc_dump k next with
-              | Some db -> C.db_eqb db expected.C.ist_db | None -> false) in
+              | Some db -> C.db_eqb db (C.ist_db expected) | None -> false) in
         if not equal then failwith (Printf.sprintf "%s: tick %d disagrees" name tick);
         tables := next; reference := expected
     | _ -> failwith (Printf.sprintf "%s: tick %d failed" name tick)) events;

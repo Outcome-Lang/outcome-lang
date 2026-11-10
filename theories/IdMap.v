@@ -187,7 +187,7 @@ Qed.
 Definition imerge (st : itab * imap) (kr : value * list fact) : itab * imap :=
   let (T, M) := st in
   match fst kr with
-  | VStr r => iset T M r (fst (merge (snd kr) (ientry_facts (ifind T M r))), None)
+  | VStr r => iset T M r (Rows (fst (merge (snd kr) (ientry_facts (ifind T M r)))), None)
   | _ => st
   end.
 
@@ -236,7 +236,7 @@ Qed.
 
 (** ** Clearing relations, by id: [rm_clear] *)
 
-Definition iclear (is : list nat) (M : imap) : imap := fold_left (fun M i => iset_id M i ([], None)) is M.
+Definition iclear (is : list nat) (M : imap) : imap := fold_left (fun M i => iset_id M i (Rows [], None)) is M.
 
 Lemma iclear_ag : forall T M m rs is, tab_ok T -> iag T M m ->
   Forall2 (fun r i => tid T r = Some i) rs is -> iag T (iclear is M) (rm_clear rs m).
@@ -1016,7 +1016,7 @@ Definition next_one_i (M : imap) (st : itab * imap * db * db * list rel) (icn : 
   let (a, r) := rel_delta_i T M icn in
   if nonempty a || nonempty r then
     let x := np_rel (cn_np (icn_cn icn)) in
-    let e := (fst (merge a (fresh (norm (ientry_facts (ilook T M x (icn_id icn)))) r)), None) in
+    let e := (Rows (fst (merge a (fresh (norm (ientry_facts (ilook T M x (icn_id icn)))) r))), None) in
     let (T', A') := match icn_id icn with Some i => (T, iset_id A i e) | None => iset T A x e end in
     (T', A', a ++ ad, r ++ rm, x :: ch)
   else (T, A, ad, rm, ch).
@@ -1088,7 +1088,7 @@ Qed.
 (** ** Clearing relations by name *)
 
 Definition iclear_n (T : itab) (rs : list rel) (M : imap) : itab * imap :=
-  fold_left (fun st r => iset (fst st) (snd st) r ([], None)) rs (T, M).
+  fold_left (fun st r => iset (fst st) (snd st) r (Rows [], None)) rs (T, M).
 
 Lemma iclear_n_ag : forall rs T M m, tab_ok T -> iag T M m -> ibnd T M ->
   let (T', M') := iclear_n T rs M in
@@ -1097,10 +1097,10 @@ Proof.
   intros rs. unfold iclear_n, rm_clear. induction rs as [|r rs IH]; intros T M m Ht HA Hb.
   - cbn. split; [exact Ht |]. split; [apply tab_grow_refl |]. split; assumption.
   - cbn [fold_left fst snd].
-    destruct (iset_ag T M m r ([], None) Ht HA) as [Ht1 [_ HA1]].
-    destruct (iset_grow T M r ([], None) Ht Hb) as [G1 B1].
-    destruct (iset T M r ([], None)) as [T1 M1]. cbn [fst snd] in *.
-    pose proof (IH T1 M1 (RMap.add (VStr r) ([], None) m) Ht1 HA1 B1) as R.
+    destruct (iset_ag T M m r (Rows [], None) Ht HA) as [Ht1 [_ HA1]].
+    destruct (iset_grow T M r (Rows [], None) Ht Hb) as [G1 B1].
+    destruct (iset T M r (Rows [], None)) as [T1 M1]. cbn [fst snd] in *.
+    pose proof (IH T1 M1 (RMap.add (VStr r) (Rows [], None) m) Ht1 HA1 B1) as R.
     destruct (fold_left _ rs (T1, M1)) as [T' M']. destruct R as [Ht' [G2 [HA' B']]].
     split; [exact Ht' |]. split; [exact (tab_grow_trans _ _ _ Ht1 G1 G2) |]. split; [exact HA' | exact B'].
 Qed.
@@ -1414,4 +1414,3 @@ Proof. intros T. split; intros; rewrite ?NMapF.empty_o, ?RMapF.empty_o; reflexiv
 
 Lemma ibnd_empty : forall T, ibnd T (NMap.empty rentry).
 Proof. intros T i e H. rewrite NMapF.empty_o in H. discriminate. Qed.
-

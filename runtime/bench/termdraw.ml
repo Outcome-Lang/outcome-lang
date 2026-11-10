@@ -71,7 +71,7 @@ let () =
   in
   tick [ ("size", [ vint 120; vint 40 ]) ];
   List.iter (fun c -> tick [ ("data", [ C.VStr c ]) ]) (chunks_of (read_file session));
-  let db = !ist.C.ist_db in
+  let db = (C.ist_db !ist) in
   let draw = [ ("draw", [ vint 0 ]) ] in
   let spans = match C.tick fuel prog db draw with Some (_, out) -> List.length (List.filter (fun (r, _) -> r = "span") out) | None -> 0 in
   Printf.printf "a 120x40 screen after %s: %d spans a draw\n%!" (Filename.basename session) spans;

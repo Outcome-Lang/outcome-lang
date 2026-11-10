@@ -1142,7 +1142,7 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     | None -> None
   else
     match C.ist_tick (ist_now ()) inputs with
-    | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
+    | Some (((i, _), _), out) -> Some (i, (C.ist_db i), out)
     | None -> None
 
 (* A window's page: what a tick for it derives, its state and outputs dropped;
@@ -1419,7 +1419,7 @@ let save_terms () =
               (Olart.to_string
                  (Olart.L
                     [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
-                      Olart.L (List.map Olart.fact_sx t.ist.C.ist_db) ]))
+                      Olart.L (List.map Olart.fact_sx (C.ist_db t.ist)) ]))
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
 
@@ -1468,7 +1468,7 @@ let () =
                    match vs with
                    | [ C.VInt k; C.VStr text; _ ] when r = rel -> Some (Z.to_int k, strip text)
                    | _ -> None)
-                 t.ist.C.ist_db)
+                 (C.ist_db t.ist))
           in
           let all = List.map snd (lines "sb" @ lines "row") in
           let rec drop_blank = function "" :: r -> drop_blank r | l -> l in
@@ -1488,7 +1488,7 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   match C.ist_tick t.ist facts with
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (((i, _), _), out) ->
-      if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
+      if (C.ist_db i) != (C.ist_db t.ist) then t.dirty <- true;
       t.ist <- i;
       (* what the program in it asked for: a title (the latest, at most one a
          second: flush_titles), the bell (at most one a second), progress and

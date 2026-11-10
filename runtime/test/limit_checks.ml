@@ -77,7 +77,7 @@ let () =
     measured := max !measured work;
     match ist_tick !current inputs with
     | Some (((next, adds), _dels), _out) ->
-        if not (commit_okb cp keys lims caps sg next.ist_db adds) then failwith "bounded commit";
+        if not (commit_okb cp keys lims caps sg (ist_db next) adds) then failwith "bounded commit";
         current := next
     | None -> failwith "bounded tick failed"
   done;

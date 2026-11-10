@@ -13,6 +13,7 @@ theories/DbSize.v
 theories/TickLimit.v
 theories/Rules.v
 theories/Safety.v
+theories/TreeRows.v
 theories/Semantics.v
 theories/Termination.v
 theories/Outcomes.v

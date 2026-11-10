@@ -98,7 +98,7 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
            let cp = Olart.cplan_of_ip p.Olart.p_iplan in
            let ist =
              { C.ist_cplan = cp; ist_icp = C.icplan_of cp; ist_fuel = fuel; ist_wf = p.Olart.p_wf; ist_ids = true;
-               ist_db = s0; ist_c = C.CNone0 }
+               ist_store = lazy (C.Rows s0); ist_c = C.CNone0 }
            in
            { C.gs_c = { C.cs_ist = ist; cs_viewers = []; cs_vs = C.views_of [] s0; cs_keys = state_keys; cs_kok = C.keys_of state_keys s0 };
              gs_mode = None; gs_tabs = None }

@@ -195,7 +195,7 @@ let engine backend p initial f =
       let tick = if Appincrprof.enabled then Appincrprof.step else C.ist_tick in
       {step=(fun _ _ ins -> let (((s,a),d),o) = require "incremental tick bailed" (tick !state ins) in
          state:=s; delta:=Some (a,d); o);
-       dump=(fun () -> !state.C.ist_db); delta=(fun () -> !delta)}
+       dump=(fun () -> (C.ist_db !state)); delta=(fun () -> !delta)}
   | "wasm" ->
       if not Gir_hook.enabled then failwith "wasm requires OL_GEN=1";
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
@@ -327,7 +327,7 @@ next edge(x, y) :- insert(x, y).
       let next,want = require "cache check reference" (C.tick fuel p !ref_state inputs) in
       let (((s,a),d),out) = require "cache check production" (C.ist_tick !state inputs) in
       same "cache check output after graph edit" out want;
-      same "cache check state after graph edit" s.C.ist_db next;
+      same "cache check state after graph edit" (C.ist_db s) next;
       same "cache check additions" a (C.fresh next !ref_state);
       same "cache check deletions" d (C.fresh !ref_state next);
       ref_state:=next; state:=s) commands

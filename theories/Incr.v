@@ -35,7 +35,7 @@ Import ListNotations.
 Definition rfacts (m : rmap) (r : rel) : list fact := rm_get m (VStr r).
 
 (** Sets a relation's facts (without an index). *)
-Definition rm_set (m : rmap) (r : rel) (fs : list fact) : rmap := RMap.add (VStr r) (fs, None) m.
+Definition rm_set (m : rmap) (r : rel) (fs : list fact) : rmap := RMap.add (VStr r) (Rows fs, None) m.
 
 Definition rm_clear (rs : list rel) (m : rmap) : rmap := fold_left (fun m r => rm_set m r []) rs m.
 
@@ -68,7 +68,7 @@ Module EntrySort := Mergesort.Sort EntryOrder.
     relation's facts are (they always are in a map built by [rm_add]):
     [norm] then only checks it, instead of sorting the whole state. *)
 Definition rm_facts (keep : rel -> bool) (m : rmap) : db :=
-  norm (flat_map (fun p => match fst p with VStr r => if keep r then fst (snd p) else [] | _ => [] end)
+  norm (flat_map (fun p : value * rentry => match fst p with VStr r => if keep r then rows_force (fst (snd p)) else [] | _ => [] end)
                  (EntrySort.sort (RMap.elements m))).
 
 (** ** Strata, re-evaluated only when what they read changed *)

@@ -1,12 +1,14 @@
-(** * Persistent repair of first-key indexes after sparse writes
+(** * Persistent table roots after sparse writes
 
     Only paths to changed keys are copied. Empty buckets retain their
     search-tree position; an unseen key or an unsupported representation
-    rebuilds the index. The index is discarded when the table becomes empty.
-    Facts remain sorted lists; the tick supplies the existing sparse delta.
+    rebuilds the index. The resulting root supplies an on-demand, canonical
+    row list; a sparse tick never needs to construct that list. Empty buckets
+    contain no deleted facts but can retain their search-tree positions.
+    The tick supplies the existing sparse delta.
     No physical equality, hashes, or mutable process-wide cache is trusted. *)
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan IvmTick IdMap.
+From OC Require Import Types Order Expr Rules Safety TreeRows Incr IncrProof Plan IvmTick IdMap.
 Import ListNotations.
 
 Local Lemma value_eqb_refl : forall v, value_eqb v v = true.
@@ -108,7 +110,7 @@ Fixpoint small_delta (fuel : nat) (adds dels : db) : bool :=
 
 (** Production already has the state delta. Avoid rediscovering it by
     scanning the old and new tables; the carried invariant supplies [D]. *)
-Definition patch_index (fresh : db) (ix : kindex) (adds dels : db) : kindex :=
+Definition patch_index (fresh : drows) (ix : kindex) (adds dels : db) : kindex :=
   if small_delta 64 adds dels then
   match ix with
   | IxTree t [] =>
@@ -119,7 +121,7 @@ Definition patch_index (fresh : db) (ix : kindex) (adds dels : db) : kindex :=
   | _ => build_kindex first_key fresh end
   else build_kindex first_key fresh.
 
-Theorem patch_index_ok : forall old fresh ix adds dels, kix_ok old ix ->
+Theorem patch_index_ok : forall old (fresh : drows) ix adds dels, kix_ok old ix ->
   (forall f, In f fresh <-> In f adds \/ (In f old /\ ~ In f dels)) ->
   kix_ok fresh (patch_index fresh ix adds dels).
 Proof.
@@ -149,25 +151,38 @@ Definition source_ok (T : itab) (M : imap) : Prop :=
 Definition entry_delta (old : option rentry) (e : rentry) (adds dels : db) : Prop :=
   forall f, In f (fst e) <-> In f adds \/ (In f (ientry_facts old) /\ ~ In f dels).
 
-Definition repair_entry (old : option rentry) (e : rentry) (adds dels : db) : rentry :=
+Definition repair_entry (eager : bool) (old : option rentry) (e : rentry) (adds dels : db) : rentry :=
   match e with
-  | ([], _) => ([], None)
   | (_, Some _) => e
   | (fs, None) =>
-      (fs, Some (match old with
-                 | Some (_, Some ix) => patch_index fs ix adds dels
-                 | _ => build_kindex first_key fs end))
+      let ix := match old with
+                | Some (_, Some ix) => patch_index fs ix adds dels
+                | _ => build_kindex first_key fs end in
+      (if eager then ready_rows fs else Rows (index_rows ix), Some ix)
   end.
 
-Lemma repair_entry_facts : forall old e adds dels, fst (repair_entry old e adds dels) = fst e.
-Proof. intros old [fs [ix|]] adds dels; destruct fs; reflexivity. Qed.
-
-Lemma repair_entry_ok : forall old e adds dels, (match old with Some v => entry_ok v | None => True end) ->
-  entry_delta old e adds dels -> entry_ok e -> entry_ok (repair_entry old e adds dels).
+Lemma repair_entry_spec : forall eager old e adds dels, (match old with Some v => entry_ok v | None => True end) ->
+  entry_delta old e adds dels -> entry_ok e ->
+  entry_ok (repair_entry eager old e adds dels) /\
+  (forall f, In f (fst (repair_entry eager old e adds dels)) <-> In f (fst e)) /\
+  (StronglySorted flt (fst e) -> StronglySorted flt (fst (repair_entry eager old e adds dels))).
 Proof.
-  intros old [[|f fs] [ix|]] adds dels Ho D He; try exact I; try exact He.
-  cbn [repair_entry entry_ok fst snd]. destruct old as [[before [ix|]]|];
-    try apply kix_ok_build. apply (patch_index_ok before); [exact Ho | exact D].
+  intros eager old [fs [ix|]] adds dels Ho D He.
+  { split; [exact He |]. split; [intros f; reflexivity | auto]. }
+  cbn [repair_entry].
+  set (ix := match old with Some (_, Some ix) => patch_index fs ix adds dels | _ => build_kindex first_key fs end).
+  assert (Hix : kix_ok fs ix).
+  { unfold ix. destruct old as [[before [j|]]|]; try apply kix_ok_build.
+    apply (patch_index_ok before); [exact Ho | exact D]. }
+  destruct eager.
+  { cbn [entry_ok fst snd ready_rows rows_force]. split; [exact Hix |].
+    split; [intros f; reflexivity | auto]. }
+  pose proof (index_rows_in fs ix Hix) as I.
+  cbn [entry_ok fst snd rows_force]. split.
+  - destruct Hix as [H1 H2]. split.
+    + intros k f. rewrite H1, I. reflexivity.
+    + intros cs j E k f. rewrite (H2 cs j E k f), I. reflexivity.
+  - split; [exact I | intros _; apply norm_spec].
 Qed.
 
 Definition rel_rows (r : rel) (fs : db) := filter (fun f => String.eqb (fst f) r) fs.
@@ -178,15 +193,37 @@ Definition map_delta (rs : list rel) (oldT : itab) (oldM : imap) (m : rmap) (add
 
 Definition needs_index_repair (r : rel) (e : rentry) (adds dels : db) : bool :=
   match e with
-  | (_ :: _, None) => existsb (fun f => String.eqb (fst f) r) adds ||
+  | (_, None) => existsb (fun f => String.eqb (fst f) r) adds ||
                       existsb (fun f => String.eqb (fst f) r) dels
   | _ => false end.
+
+(** Keep a strict list alongside the root for relations whose compiled rules
+    scan without a first key. Updating that list can share its unchanged tail;
+    rebuilding it from a tree on every following scan would lose that sharing.
+    This is a performance choice only: either representation is proved below. *)
+Definition prule_scans (r : rel) (pr : prule) : bool :=
+  match pr_copy pr with
+  | Some (x, _) => String.eqb r x
+  | None => existsb (fun st => match st with
+      | PScan x KNone _ | PNot x KNone _ => String.eqb r x
+      | _ => false end) (pr_plan pr)
+  end.
+
+Definition scan_rows (cp : cplan) (r : rel) : bool :=
+  existsb (fun spr => existsb (prule_scans r) (snd spr)) (cp_strata cp) ||
+  existsb (fun cn =>
+    existsb (prule_scans r) (cn_gens cn ++ cn_cands cn) ||
+    match np_mode (cn_np cn) with KScan => String.eqb r (np_rel (cn_np cn)) | _ => false end)
+    (cp_next cp).
+
+Section Repair.
+Variable eager : rel -> bool.
 
 Definition repair_one (oldT : itab) (oldM : imap) (adds dels : db) (T : itab) (r : rel) (M : imap) : imap :=
   match tid T r with
   | Some i => match NMap.find i M with
               | Some e => if needs_index_repair r e adds dels then
-                  NMap.add i (repair_entry (ifind oldT oldM r) e (rel_rows r adds) (rel_rows r dels)) M else M
+                  NMap.add i (repair_entry (eager r) (ifind oldT oldM r) e (rel_rows r adds) (rel_rows r dels)) M else M
               | None => M end
   | None => M
   end.
@@ -194,33 +231,33 @@ Definition repair_one (oldT : itab) (oldM : imap) (adds dels : db) (T : itab) (r
 Definition repair_rone (oldT : itab) (oldM : imap) (adds dels : db) (r : rel) (m : rmap) : rmap :=
   match RMap.find (VStr r) m with
   | Some e => if needs_index_repair r e adds dels then
-      RMap.add (VStr r) (repair_entry (ifind oldT oldM r) e (rel_rows r adds) (rel_rows r dels)) m else m
+      RMap.add (VStr r) (repair_entry (eager r) (ifind oldT oldM r) e (rel_rows r adds) (rel_rows r dels)) m else m
   | None => m end.
 
-Lemma repair_rone_facts : forall oldT oldM adds dels r m k,
-  rm_get (repair_rone oldT oldM adds dels r m) k = rm_get m k.
+Lemma repair_rone_spec : forall oldT oldM adds dels r m, source_ok oldT oldM -> rm_wf m ->
+  map_delta [r] oldT oldM m adds dels ->
+  rm_wf (repair_rone oldT oldM adds dels r m) /\
+  (forall k f, In f (rm_get (repair_rone oldT oldM adds dels r m) k) <-> In f (rm_get m k)) /\
+  (forall k, StronglySorted flt (rm_get m k) -> StronglySorted flt (rm_get (repair_rone oldT oldM adds dels r m) k)).
 Proof.
-  intros oldT oldM adds dels r m k. unfold repair_rone. destruct (RMap.find (VStr r) m) as [e|] eqn:E; [| reflexivity].
-  destruct (needs_index_repair r e adds dels); [| reflexivity].
-  unfold rm_get. rewrite RMapF.add_o. destruct (RMap.E.eq_dec (VStr r) k) as [<-|N]; [| reflexivity].
-  rewrite E. apply repair_entry_facts.
-Qed.
-
-Lemma repair_rone_wf : forall oldT oldM adds dels r m, source_ok oldT oldM -> rm_wf m ->
-  map_delta [r] oldT oldM m adds dels -> rm_wf (repair_rone oldT oldM adds dels r m).
-Proof.
-  intros oldT oldM adds dels r m Ho H D. unfold repair_rone. destruct (RMap.find (VStr r) m) as [e|] eqn:E; [| exact H].
-  destruct (needs_index_repair r e adds dels); [| exact H].
+  intros oldT oldM adds dels r m Ho H D. unfold repair_rone.
+  destruct (RMap.find (VStr r) m) as [e|] eqn:E; [| split; [exact H | split; auto; intros; reflexivity]].
+  destruct (needs_index_repair r e adds dels); [| split; [exact H | split; auto; intros; reflexivity]].
   assert (He : entry_ok e).
   { destruct e as [fs [ix|]]; [apply (H _ _ _ E) | exact I]. }
-  assert (Hr : entry_ok (repair_entry (ifind oldT oldM r) e (rel_rows r adds) (rel_rows r dels))).
-  { apply repair_entry_ok.
-    - destruct (ifind oldT oldM r) as [v|] eqn:V; [apply (Ho _ _ V) | exact I].
-    - specialize (D r (or_introl eq_refl)). unfold rm_get in D. rewrite E in D. exact D.
-    - exact He. }
-  intros k fs ix K. rewrite RMapF.add_o in K. destruct (RMap.E.eq_dec (VStr r) k).
-  - injection K as K. rewrite K in Hr. exact Hr.
-  - exact (H _ _ _ K).
+  assert (Old : match ifind oldT oldM r with Some v => entry_ok v | None => True end).
+  { destruct (ifind oldT oldM r) as [v|] eqn:V; [apply (Ho _ _ V) | exact I]. }
+  specialize (D r (or_introl eq_refl)). unfold rm_get in D. rewrite E in D.
+  destruct (repair_entry_spec (eager r) _ _ _ _ Old D He) as [Hr [F S]].
+  split.
+  - intros k fs ix K. rewrite RMapF.add_o in K. destruct (RMap.E.eq_dec (VStr r) k).
+    + injection K as K. rewrite K in Hr. exact Hr.
+    + exact (H _ _ _ K).
+  - split.
+    + intros k f. unfold rm_get. rewrite RMapF.add_o.
+      destruct (RMap.E.eq_dec (VStr r) k) as [<-|N]; [rewrite E; exact (F f) | reflexivity].
+    + intros k. unfold rm_get. rewrite RMapF.add_o.
+      destruct (RMap.E.eq_dec (VStr r) k) as [<-|N]; [rewrite E; exact S | auto].
 Qed.
 
 Lemma repair_one_ag : forall oldT oldM adds dels T r M m, tab_ok T -> iag T M m ->
@@ -258,15 +295,20 @@ Qed.
 
 Theorem repair_rmaps_spec : forall rs oldT oldM adds dels m, source_ok oldT oldM -> rm_wf m ->
   map_delta rs oldT oldM m adds dels ->
-  rm_wf (repair_rmaps rs oldT oldM adds dels m) /\ forall k, rm_get (repair_rmaps rs oldT oldM adds dels m) k = rm_get m k.
+  rm_wf (repair_rmaps rs oldT oldM adds dels m) /\
+  (forall k f, In f (rm_get (repair_rmaps rs oldT oldM adds dels m) k) <-> In f (rm_get m k)) /\
+  (forall k, StronglySorted flt (rm_get m k) -> StronglySorted flt (rm_get (repair_rmaps rs oldT oldM adds dels m) k)).
 Proof.
-  induction rs as [|r rs IH]; intros oldT oldM adds dels m Ho H D; [auto |]. cbn [repair_rmaps].
+  induction rs as [|r rs IH]; intros oldT oldM adds dels m Ho H D.
+  { split; [exact H |]. split; [intros k f; reflexivity | auto]. }
+  cbn [repair_rmaps].
   assert (D1 : map_delta [r] oldT oldM m adds dels) by
     (intros r' [<-|[]] f; apply D; left; reflexivity).
+  destruct (repair_rone_spec _ _ _ _ _ _ Ho H D1) as [W1 [F1 S1]].
   assert (D2 : map_delta rs oldT oldM (repair_rone oldT oldM adds dels r m) adds dels).
-  { intros r' Hr f. rewrite repair_rone_facts. apply D; right; exact Hr. }
-  destruct (IH oldT oldM adds dels (repair_rone oldT oldM adds dels r m) Ho (repair_rone_wf _ _ _ _ _ _ Ho H D1) D2) as [W F].
-  split; [exact W |]. intros k. rewrite F. apply repair_rone_facts.
+  { intros r' Hr f. rewrite F1. apply D; right; exact Hr. }
+  destruct (IH oldT oldM adds dels (repair_rone oldT oldM adds dels r m) Ho W1 D2) as [W [F S]].
+  split; [exact W |]. split; [intros k f; rewrite F; apply F1 | intros k Hs; apply S, S1, Hs].
 Qed.
 
 Lemma source_ok_ag : forall T M m, iag T M m -> rm_wf m -> source_ok T M.
@@ -274,7 +316,8 @@ Proof.
   intros T M m A W r [fs [ix|]] E; [| exact I]. rewrite (ifind_ag _ _ _ _ A) in E. exact (W _ _ _ E).
 Qed.
 
-(** Replacing only indexes preserves the carried semantic witness. *)
+(** Replacing entries with roots and equivalent row views preserves the
+    carried semantic witness, including its sorted derived relations. *)
 Definition repair_ps rs oldT oldM adds dels ps := mk_pst (repair_rmaps rs oldT oldM adds dels (ps_map ps)) (ps_dirty ps).
 
 Theorem repair_ps_ok : forall rs oldT oldM adds dels fuel p ps s P,
@@ -285,7 +328,7 @@ Theorem repair_ps_ok : forall rs oldT oldM adds dels fuel p ps s P,
   (match P with Some m => cinv p m (repair_ps rs oldT oldM adds dels ps) | None => True end).
 Proof.
   intros rs oldT oldM adds dels fuel p ps s P Ho Hp Hk Hc D.
-  destruct (repair_rmaps_spec rs oldT oldM adds dels (ps_map ps) Ho (proj1 (proj2 Hp)) D) as [W F].
+  destruct (repair_rmaps_spec rs oldT oldM adds dels (ps_map ps) Ho (proj1 (proj2 Hp)) D) as [W [F S]].
   unfold repair_ps; cbn [ps_map ps_dirty].
   assert (A : forall Q d, agree_on Q (repair_rmaps rs oldT oldM adds dels (ps_map ps)) d <-> agree_on Q (ps_map ps) d).
   { intros Q d. unfold agree_on. setoid_rewrite F. reflexivity. }
@@ -303,8 +346,10 @@ Proof.
     destruct Hc as [Wm [Km [Cons [Hch [Agree [Nil [Hs1 Hs2]]]]]]].
     split; [exact Wm |]. split; [exact Km |]. split; [exact Cons |]. split; [exact Hch |].
     split; [intros x Hx Hn f; rewrite F; exact (Agree x Hx Hn f) |].
-    split; [exact Nil |]. split; [exact Hs1 |]. intros x Hx. unfold rfacts. rewrite F. apply Hs2, Hx.
+    split; [exact Nil |]. split; [exact Hs1 |]. intros x Hx. apply S, Hs2, Hx.
 Qed.
+
+End Repair.
 
 Print Assumptions repair_ps_ok.
 
@@ -333,3 +378,32 @@ Qed.
 
 Print Assumptions patch_index_ok.
 Print Assumptions carried_map_delta.
+
+(** The whole state is a view of the current table roots. It captures no
+    previous state or delta chain, and is materialized only for a snapshot. *)
+Definition id_state_rows (rs : list rel) (T : itab) (M : imap) : db :=
+  norm (flat_map (fun r => ientry_facts (ifind T M r)) rs).
+
+(** Bind snapshot inputs before allocating its closure, so the closure
+    cannot accidentally capture the previous [ist] through a projection. *)
+Definition snapshot_rows (rs : list rel) (T : itab) (M : imap) : drows :=
+  Rows (id_state_rows rs T M).
+
+Theorem id_state_rows_spec : forall fuel p ps s ch T M,
+  pst_ok fuel p ps s -> ps_dirty ps = Some ch -> iag T M (ps_map ps) ->
+  id_state_rows (ip_nh (iplan_of p)) T M = s.
+Proof.
+  intros fuel p ps s ch T M H Hd A.
+  pose proof H as [Ss [_ Hc]]. rewrite Hd in Hc. destruct Hc as [_ [_ [Hnh _]]].
+  apply fsorted_unique; [apply norm_spec | exact Ss |]. intros f.
+  unfold id_state_rows. rewrite (proj1 (norm_spec _)), in_flat_map. split.
+  - intros [r [Hr Hf]]. unfold ientry_facts in Hf. rewrite (ifind_ag _ _ _ _ A) in Hf.
+    change (In f (rm_get (ps_map ps) (VStr r))) in Hf.
+    apply (pst_next_rows _ _ _ _ _ H Hr) in Hf. tauto.
+  - intros Hf. exists (fst f). split; [apply Hnh, Hf |].
+    unfold ientry_facts. rewrite (ifind_ag _ _ _ _ A).
+    change (In f (rm_get (ps_map ps) (VStr (fst f)))).
+    apply (pst_next_rows _ _ _ _ _ H (Hnh f Hf)). auto.
+Qed.
+
+Print Assumptions id_state_rows_spec.

@@ -1095,7 +1095,7 @@ let gen_check st inputs (r : (Cur.step * db) option) =
     let reference = ist_tick (ist_new f p (db_of st)) inputs in
     incr gen_checked;
     match (r, reference) with
-    | Some (sp, o1), Some ((((i', _), _), o2)) when db_eqb (Cur.db (Cur.next sp)) i'.ist_db && db_eqb o1 o2 -> ()
+    | Some (sp, o1), Some ((((i', _), _), o2)) when db_eqb (Cur.db (Cur.next sp)) (ist_db i') && db_eqb o1 o2 -> ()
     | None, None -> ()
     | _ ->
         Printf.printf "OL_GEN=check: a tick through generated code differs from ist_tick\n%!";
@@ -1134,7 +1134,7 @@ let gen_check st inputs (r : (Cur.step * db) option) =
         Printf.printf "  inputs: %s\n" (String.concat "; " (List.map Zint.show_fact inputs));
         (match (r, reference) with
          | Some (sp, o1), Some ((((i', _), _), o2)) ->
-             diff "next state" (Cur.db (Cur.next sp)) i'.ist_db;
+             diff "next state" (Cur.db (Cur.next sp)) (ist_db i');
              diff "outputs" o1 o2
          | Some _, None -> Printf.printf "  the generated tick has a result, ist_tick has none\n"
          | None, Some _ -> Printf.printf "  ist_tick has a result, the generated tick has none\n"
@@ -1313,13 +1313,11 @@ let in_group st f =
       in
       Storage.begin_group s;
       deferred := Some q;
-      (match f () with
-       | () -> deferred := None
-       | exception e ->
-           deferred := None;
-           (try Storage.end_group s with _ -> ());
-           flush ();
-           raise e);
+      (* Even if the drain raises after some ticks, those ticks may only be
+         published through the same checked commit as a normal batch. Keep
+         the original exception (and backtrace) until storage is resolved. *)
+      let raised = try f (); None with e -> Some (e, Printexc.get_raw_backtrace ()) in
+      deferred := None;
       let c0 = Unix.gettimeofday () in
       (match Storage.end_group s with
        | () -> if st.ticks > ticks then Metrics.commit (Unix.gettimeofday () -. c0); flush ()
@@ -1336,7 +1334,8 @@ let in_group st f =
              (function
                | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
                | Send _ -> ())
-             q)
+             q);
+      (match raised with None -> () | Some (e, bt) -> Printexc.raise_with_backtrace e bt)
   | _ -> f ()
 
 let drain_some st =

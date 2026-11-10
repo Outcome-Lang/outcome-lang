@@ -35,7 +35,7 @@ Import ListNotations.
     an index of each relation's facts ([CIx], [Carried.ix_next]), kept from
     the delta, so reading a relation does not scan the state. *)
 Definition ist_after (i : ist) (adds dels : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (apply_delta (ist_db i) adds dels) (CIx (ix_next i adds dels)).
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels)).
 
 Lemma ist_after_spec : forall i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
   StronglySorted flt adds -> StronglySorted flt dels ->
@@ -87,9 +87,9 @@ Proof.
       destruct Hv as [So' Hv]. rewrite ?D'.
       split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
       rewrite Ha, Hd. apply vw_update_ok; auto.
-    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq, Hkey, D' by exact Hin. reflexivity.
+    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq, Hkey, D' by first [exact O | exact Hin]. reflexivity.
   - unfold kinv, cst_db. cbn [cs_ist cs_kok cs_keys]. intros k Hin.
-    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi. split; [apply (Hk k Hin) |].
+    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi by exact O. split; [apply (Hk k Hin) |].
     rewrite ?D' in Hi |- *. rewrite <- ?D', <- (Hkey k Hin). exact Hi.
 Qed.
 

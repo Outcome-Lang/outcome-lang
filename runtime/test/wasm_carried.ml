@@ -29,14 +29,14 @@ let check name src state evs =
       | Some (((t', a), d), o), Some (((i', a'), d'), o') ->
           let dumped = C.genc_dump k t' in
           let ok = C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
-                   && (match dumped with Some s -> C.db_eqb s i'.C.ist_db | None -> false) in
+                   && (match dumped with Some s -> C.db_eqb s (C.ist_db i') | None -> false) in
           if not ok then begin
             Printf.printf "wasm_carried: %s: tick %d (inputs %s) differs\n" name n (show ins);
             Printf.printf "  outputs: wasm %s\n           ist  %s\n" (show o) (show o');
             Printf.printf "  adds:    wasm %s\n           ist  %s\n" (show a) (show a');
             Printf.printf "  dels:    wasm %s\n           ist  %s\n" (show d) (show d');
             Printf.printf "  tables:  wasm %s\n           ist  %s\n"
-              (match dumped with Some s -> show s | None -> "(dump bailed)") (show i'.C.ist_db);
+              (match dumped with Some s -> show s | None -> "(dump bailed)") (show (C.ist_db i'));
             exit 1
           end;
           tabs := t'; ist := i'

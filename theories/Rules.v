@@ -67,6 +67,18 @@ Record prog : Type := mkProg {
 Definition fact := (rel * list value)%type.
 Definition db := list fact.
 
+(** A row list whose construction is deferred until it is read. The standard
+    extraction of coinductive values supplies OCaml's memoized [Lazy.t]. *)
+CoInductive drows : Type := Rows : db -> drows.
+Definition rows_force (s : drows) : list fact := match s with Rows fs => fs end.
+Coercion rows_force : drows >-> list.
+
+Lemma rows_eta : forall s, Rows (rows_force s) = s.
+Proof. intros [fs]. reflexivity. Qed.
+
+(** Preserve strict construction at the reference/restore boundary. *)
+Definition ready_rows (fs : db) : drows := Rows fs.
+
 Definition role_eqb (a b : role) : bool :=
   match a, b with
   | Input, Input | State, State | Derived, Derived | Output, Output => true
@@ -492,7 +504,7 @@ Definition add_cols (cs : list nat) (t : kindex) (ix : kindex) : kindex :=
     comparisons in a lookup do not read the names' characters) to its facts
     and, once some rule needs it, their first-key index. *)
 
-Definition rentry : Type := (list fact * option kindex)%type.
+Definition rentry : Type := (drows * option kindex)%type.
 Definition rmap : Type := RMap.t rentry.
 
 Definition rm_get (m : rmap) (k : value) : list fact :=
@@ -513,7 +525,7 @@ Definition rm_first (m : rmap) (k : value) : list fact :=
 
 (** Adds a run of facts under a key (no copy when the key is new). *)
 Definition rm_put (m : rmap) (kr : value * list fact) : rmap :=
-  RMap.add (fst kr) (match rm_get m (fst kr) with [] => snd kr | old => snd kr ++ old end, None) m.
+  RMap.add (fst kr) (Rows (match rm_get m (fst kr) with [] => snd kr | old => snd kr ++ old end), None) m.
 
 Definition build_rmap (d : db) : rmap := fold_left rm_put (key_runs rel_key d) (RMap.empty rentry).
 
@@ -1256,7 +1268,7 @@ Fixpoint run_strata (fuel : nat) (ss : list (list rule)) (d : db) : option db :=
 
 (** Adds a sorted run of facts under a key, merged with the facts already there. *)
 Definition rm_merge (m : rmap) (kr : value * list fact) : rmap :=
-  RMap.add (fst kr) (fst (merge (snd kr) (rm_get m (fst kr))), None) m.
+  RMap.add (fst kr) (Rows (fst (merge (snd kr) (rm_get m (fst kr)))), None) m.
 
 Definition rm_add (fs : db) (m : rmap) : rmap := fold_left rm_merge (key_runs rel_key (norm fs)) m.
 

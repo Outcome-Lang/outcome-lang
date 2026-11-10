@@ -29,7 +29,7 @@ let () =
     let s,o = require (C.tick 100 p !reference ins) in
     let (((i,a),d),o') = require (C.ist_tick !carried ins) in
     check "state/output/delta agreement"
-      (s=i.C.ist_db && o=o' && a=C.fresh s !reference && d=C.fresh !reference s);
+      (s=(C.ist_db i) && o=o' && a=C.fresh s !reference && d=C.fresh !reference s);
     reference:=s; carried:=i in
   step []; step [];
   let _,before = require (entry !carried) in

@@ -49,7 +49,7 @@ Definition memo_index1 (r : rel) (m : rmap) (K : rcache) : rmap * rcache :=
   match RMap.find (VStr r) m with
   | Some (fs, None) =>
       let ix := cached_index r fs K in
-      (RMap.add (VStr r) (fs, Some ix) m, RMap.add (VStr r) (fs, ix) K)
+      (RMap.add (VStr r) (fs, Some ix) m, RMap.add (VStr r) (rows_force fs, ix) K)
   | Some (_, Some _) => (m, K)
   | None => (m, RMap.remove (VStr r) K)
   end.

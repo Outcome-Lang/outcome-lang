@@ -49,6 +49,16 @@
  (libraries oc_core zarith ollang))
 
 (test
+ (name storage_commit)
+ (modules storage_commit)
+ (libraries oc_core ollang olc zarith unix sqlite3))
+
+(test
+ (name persistent_state)
+ (modules persistent_state)
+ (libraries oc_core zarith ollang))
+
+(test
  (name gir_retain)
  (modules gir_retain)
  (libraries oc_core zarith))

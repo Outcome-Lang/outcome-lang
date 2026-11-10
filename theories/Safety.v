@@ -361,7 +361,7 @@ Proof.
   intros m [k0 fs] k f. unfold rm_put. cbn [fst snd]. unfold rm_get at 1. rewrite RMapF.add_o.
   destruct (RMap.E.eq_dec k0 k) as [He | Hne].
   - unfold RMap.E.eq, RelKeyOTF.eq in He. subst k0. cbn [fst].
-    destruct (rm_get m k) as [|g gs]; [simpl; tauto |]. rewrite in_app_iff. tauto.
+    destruct (rm_get m k) as [|g gs]; cbn [rows_force]; [simpl; tauto |]. rewrite in_app_iff. tauto.
   - unfold rm_get. split; [auto |]. intros [[He _] | H]; [| exact H].
     exfalso. apply Hne. exact He.
 Qed.

@@ -32,9 +32,9 @@
 
 From Stdlib Require Import ZArith String List Bool Sorting.Sorted.
 From Stdlib Require Import MSets FMapFacts SetoidList OrdersEx.
-From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Props Protocol Incr IncrProof IncrState Replica Parallel Share.
+From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Props Protocol Incr IncrProof IncrState SparseIndex Replica Parallel Share.
 From OC Require IdMap.
-Import IdMap (ifind, ientry_facts, ifind_ag).
+Import IdMap (ifind, ientry_facts, ifind_ag, efirst).
 Import ListNotations.
 Open Scope list_scope.
 
@@ -520,18 +520,80 @@ Definition tick_views (c : cst) (i' : ist) (adds dels : db) : option (list view)
   | None => views_of (cs_viewers c) (ist_db i')
   end.
 
-(** [key_inc] on the new state's facts of [r], read ([ist_rows]) only when
-    the tick added a fact of [r]: with none, there is nothing to compare
-    ([key_inc_x_eq]). (Extracted OCaml is strict: an argument is computed
-    even when the function would not look at it.) *)
+(** First-column key checks read only the buckets that added rows can
+    conflict with. Other keys keep the general checker. *)
+Lemma efirst_in : forall e k f,
+  (match e with Some v => entry_ok v | None => True end) ->
+  In f (efirst e k) <-> In f (ientry_facts e) /\ first_key f = k.
+Proof.
+  intros [[[fs] [ix|]]|] k f H; cbn [efirst ientry_facts fst rows_force]; try tauto.
+  - apply H.
+  - rewrite filter_In. split; intros [I E]; split; try exact I.
+    + apply value_eqb_eq, E.
+    + subst k. unfold value_eqb. destruct (value_eq_dec (first_key f) (first_key f)); congruence.
+  - simpl. tauto.
+Qed.
+
+Definition ist_first (i : ist) (r : rel) (a : list value) : db :=
+  match ist_c i with
+  | CId T M _ _ _ =>
+      if mem r (ip_hs (ist_plan i)) then [] else efirst (ifind T M r) (first_key (r,a))
+  | _ => filter (fun f => value_eqb (first_key f) (first_key (r,a))) (ist_rows i r)
+  end.
+
+Lemma ist_first_in : forall i r a b, ist_ok i ->
+  In (r,b) (ist_first i r a) <-> In (r,b) (ist_rows i r) /\ first_key (r,b) = first_key (r,a).
+Proof.
+  intros i r a b O. unfold ist_first. destruct (ist_c i) as [|ps Po|T M ch Po K|m] eqn:E.
+  1,2,4: rewrite filter_In; split; intros [I H]; split; try exact I;
+    [apply value_eqb_eq, H | rewrite H; unfold value_eqb; destruct (value_eq_dec _ _); congruence].
+  unfold ist_rows. rewrite E. destruct (mem r (ip_hs (ist_plan i))); [simpl; tauto |].
+  rewrite (proj1 (norm_spec _)). apply efirst_in.
+  destruct O as [_ [_ [_ O]]]. unfold carry_ok in O. rewrite E in O.
+  destruct O as [_ [ps [Pg [G [_ [_ [_ [_ [_ [A _]]]]]]]]]].
+  assert (S : source_ok T M).
+  { apply (source_ok_ag T M (ps_map ps) A). exact (proj1 (proj2 (proj1 (proj2 (proj2 G))))). }
+  destruct (ifind T M r) as [v|] eqn:V; [apply (S _ _ V) | exact I].
+Qed.
+
+Definition key_inc_first (adds : db) (i : ist) (r : rel) (ks : list nat) : bool :=
+  forallb (fun a => forallb (fun b => implb (proj_eqb (project ks a) (project ks b)) (vals_eqb a b))
+    (rows (ist_first i r a) r)) (rows adds r).
+
+Lemma first_project : forall ks r a b, project (0::ks) a = project (0::ks) b ->
+  first_key (r,a) = first_key (r,b).
+Proof. intros ks r [|a ar] [|b br] E; try reflexivity; simpl in E; injection E as E; try discriminate; subst; reflexivity. Qed.
+
+Theorem key_inc_first_eq : forall adds i r ks, ist_ok i ->
+  key_inc_first adds i r (0::ks) = key_inc adds (ist_rows i r) r (0::ks).
+Proof.
+  intros adds i r ks O. apply eq_iff_eq_true.
+  unfold key_inc_first, key_inc. rewrite !forallb_forall. split; intros H a A; specialize (H a A);
+    rewrite forallb_forall in H |- *; intros b B.
+  - destruct (proj_eqb (project (0::ks) a) (project (0::ks) b)) eqn:P; [| reflexivity].
+    assert (F : first_key (r,b) = first_key (r,a)) by (symmetry; apply (first_project ks); apply proj_eqb_iff, P).
+    assert (I : In b (rows (ist_first i r a) r)).
+    { apply in_rows, ist_first_in; [exact O |]. split; [apply in_rows, B | exact F]. }
+    specialize (H b I). rewrite P in H. exact H.
+  - apply in_rows in B. apply (ist_first_in i r a b O) in B as [B _]. apply H, in_rows, B.
+Qed.
+
 Definition key_inc_x (adds : db) (i' : ist) (r : rel) (ks : list nat) : bool :=
   match rows adds r with
   | [] => true
-  | _ => key_inc adds (ist_rows i' r) r ks
+  | _ => match ks with
+         | 0 :: _ => key_inc_first adds i' r ks
+         | _ => key_inc adds (ist_rows i' r) r ks
+         end
   end.
 
-Lemma key_inc_x_eq : forall adds i' r ks, key_inc_x adds i' r ks = key_inc adds (ist_rows i' r) r ks.
-Proof. intros adds i' r ks. unfold key_inc_x, key_inc. destruct (rows adds r); reflexivity. Qed.
+Lemma key_inc_x_eq : forall adds i' r ks, ist_ok i' ->
+  key_inc_x adds i' r ks = key_inc adds (ist_rows i' r) r ks.
+Proof.
+  intros adds i' r ks O. unfold key_inc_x. destruct (rows adds r) eqn:E.
+  - unfold key_inc. rewrite E. reflexivity.
+  - destruct ks as [|k ks]; [reflexivity |]. destruct k; [apply key_inc_first_eq, O | reflexivity].
+Qed.
 
 (** The keys still known to hold after a tick that added [adds]. *)
 Definition tick_kok (c : cst) (i' : ist) (adds : db) : list key :=
@@ -595,9 +657,9 @@ Proof.
       destruct Hv as [So Hv]. pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
       split; [exact Sn |]. intros vw' Hin. apply in_map_iff in Hin as [vw [<- Hin]].
       rewrite Ha, Hd. apply vw_update_ok; auto.
-    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq. apply Hkey, Hin.
+    + intros k Hin. unfold tick_kok. rewrite kmem_filter by exact Hin. rewrite key_inc_x_eq by exact O. apply Hkey, Hin.
   - unfold kinv, cst_db. cbn [sp_new cs_ist cs_kok cs_keys]. intros k Hin.
-    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi. split; [apply (Hk k Hin) |].
+    unfold tick_kok in Hin. apply filter_In in Hin as [Hin Hi]. rewrite key_inc_x_eq in Hi by exact O. split; [apply (Hk k Hin) |].
     rewrite <- (Hkey k Hin). exact Hi.
 Qed.
 

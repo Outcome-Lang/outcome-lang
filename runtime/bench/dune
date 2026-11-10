@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
 
@@ -10,6 +10,12 @@
  (modules appbench appincrprof)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix gir_hook girwasm wasmrt))
+
+(executable
+ (name durable_stock)
+ (modules durable_stock)
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc unix))
 
 ; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
 ; generated code for it (linked whole, so a plugin finds what it uses)

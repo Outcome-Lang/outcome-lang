@@ -253,7 +253,7 @@ let rand_out ctx rng =
 
 (* a number of the state's (an id, mostly), or a small constant *)
 let rand_int ctx rng (w : world) =
-  let db = w.ist.C.ist_db in
+  let db = (C.ist_db w.ist) in
   let from_state () =
     match db with
     | [] -> None
@@ -316,16 +316,16 @@ let step ?on_tick ctx (w : world) (e : ev) : world =
       w.procs
   in
   let inputs = inputs_of ctx ~boot:(e.restart || w.nticks = 0) ~viewer:e.viewer rid e.facts in
-  Option.iter (fun f -> f w.ist.C.ist_db inputs) on_tick;
+  Option.iter (fun f -> f (C.ist_db w.ist) inputs) on_tick;
   let ist, out =
     match C.ist_tick w.ist inputs with
     | Some (((i, _), _), out) -> (i, out)
     | None -> raise (Out_of_fuel w.nticks)
   in
   if ctx.cfg.cross then begin
-    match C.tick ctx.cfg.fuel ctx.prog w.ist.C.ist_db inputs with
+    match C.tick ctx.cfg.fuel ctx.prog (C.ist_db w.ist) inputs with
     | Some (st, out') ->
-        if sorted st <> sorted ist.C.ist_db || sorted out' <> sorted out then
+        if sorted st <> sorted (C.ist_db ist) || sorted out' <> sorted out then
           failwith (Printf.sprintf "tick %d: the incremental tick and the full tick disagree" w.nticks)
     | None -> failwith (Printf.sprintf "tick %d: the full tick ran out of fuel, the incremental one did not" w.nticks)
   end;
@@ -620,7 +620,7 @@ let settle ctx (w : world) : world * C.fact list =
   done;
   let rid = !w.clock + ctx.cfg.quiet_ms in
   let inputs = inputs_of ctx ~boot:false ~viewer rid [] in
-  match C.tick_d ctx.cfg.fuel ctx.prog !w.ist.C.ist_db inputs with
+  match C.tick_d ctx.cfg.fuel ctx.prog (C.ist_db !w.ist) inputs with
   | Some (d, _) -> (!w, List.filter (fun ((r, _) : C.fact) -> is_monitor r) d)
   | None -> raise (Out_of_fuel !w.nticks)
 
@@ -763,7 +763,7 @@ let watch_replay ctx (evs : ev list) =
   | w', _ ->
       Printf.printf "    after the quiet period:\n";
       let viewer = match w'.windows with v :: _ when declared ctx "viewer" -> Some v | _ -> None in
-      show w'.ist.C.ist_db (inputs_of ctx ~boot:false ~viewer (w'.clock + ctx.cfg.quiet_ms) [])
+      show (C.ist_db w'.ist) (inputs_of ctx ~boot:false ~viewer (w'.clock + ctx.cfg.quiet_ms) [])
   | exception Out_of_fuel _ -> print_endline "    the quiet period ran out of fuel"
 
 type stats = { mutable seqs : int; mutable nticks : int; mutable nchecks : int; mutable hits : (failure * int) list;
@@ -802,7 +802,7 @@ let run_one ctx st ~file run_seed (report : ctx -> failure -> ev list -> C.fact 
        evs := e :: !evs;
        if cfg.trace then print_endline (show_ev e);
        (match step ctx w' e with
-        | w'' -> w := w''; List.iter (fun ((r, _) : C.fact) -> Hashtbl.replace reached r ()) w''.ist.C.ist_db
+        | w'' -> w := w''; List.iter (fun ((r, _) : C.fact) -> Hashtbl.replace reached r ()) (C.ist_db w''.ist)
         | exception Out_of_fuel _ -> record_hit [ Fuel ] []);
        st.nticks <- st.nticks + 1;
        (let k = match e.facts with (n, _) :: _ -> n | [] -> if e.restart then "restart" else "clock" in

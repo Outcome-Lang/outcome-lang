@@ -101,9 +101,9 @@ let step i inputs = match i.C.ist_c with
             let t4,m3 = time "input-clear" (fun () -> C.iclear_n t3 irs m2) in
             let adds,dels,outs = time "normalize-results" (fun () ->
               C.norm adds,C.norm dels,C.norm (List.concat_map (C.iget mf) ic.C.ic_outs)) in
-            let db = time "apply-state-delta" (fun () -> C.apply_delta i.C.ist_db adds dels) in
             let m3 = time "repair-state-indexes" (fun () ->
-              C.repair_maps (C.ist_plan i).C.ip_nh t m adds dels t4 m3) in
-            Some ((({i with C.ist_db=db;
+              C.repair_maps (C.scan_rows i.C.ist_cplan) (C.ist_plan i).C.ip_nh t m adds dels t4 m3) in
+            let store = C.state_view i.C.ist_store (C.snapshot_rows (C.ist_plan i).C.ip_nh t4 m3) adds dels in
+            Some ((({i with C.ist_store=store;
               C.ist_c=C.CId(t4,m3,changed@irs,Option.map (fun _ -> mf) po,cache)},adds),dels),outs))
   | _ -> C.ist_tick i inputs

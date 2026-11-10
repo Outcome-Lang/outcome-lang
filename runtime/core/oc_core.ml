@@ -12903,6 +12903,20 @@ type fact = rel * value list
 
 type db = fact list
 
+type drows = __drows Lazy.t
+and __drows =
+| Rows of db
+
+(** val rows_force : drows -> fact list **)
+
+let rows_force s =
+  let Rows fs = Lazy.force s in fs
+
+(** val ready_rows : db -> drows **)
+
+let ready_rows fs =
+  lazy (Rows fs)
+
 (** val role_eqb : role -> role -> bool **)
 
 let role_eqb a b0 =
@@ -13391,7 +13405,7 @@ let add_cols cs t0 ix = match ix with
 | IxCols (b0, more) -> IxCols (b0, ((cs, t0) :: more))
 | _ -> IxCols (ix, ((cs, t0) :: []))
 
-type rentry = fact list * kindex option
+type rentry = drows * kindex option
 
 type rmap = rentry RMap.t
 
@@ -13399,7 +13413,7 @@ type rmap = rentry RMap.t
 
 let rm_get m k0 =
   match RMap.find k0 m with
-  | Some e -> fst e
+  | Some e -> rows_force (fst e)
   | None -> []
 
 (** val rm_first : rmap -> value -> fact list **)
@@ -13411,7 +13425,8 @@ let rm_first m k0 = match k0 with
      let (fs, o) = r in
      (match o with
       | Some ki -> kix_find k0 ki
-      | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
+      | None ->
+        List.filter (fun f -> value_eqb (first_key f) k0) (rows_force fs))
    | None -> [])
 | _ -> []
 
@@ -13419,9 +13434,9 @@ let rm_first m k0 = match k0 with
 
 let rm_put m kr =
   RMap.add (fst kr)
-    ((match rm_get m (fst kr) with
-      | [] -> snd kr
-      | f :: l0 -> List.append (snd kr) (f :: l0)),
+    ((lazy (Rows (match rm_get m (fst kr) with
+                  | [] -> snd kr
+                  | f :: l0 -> List.append (snd kr) (f :: l0)))),
     None) m
 
 (** val build_rmap : db -> rmap **)
@@ -13437,7 +13452,9 @@ let rm_index1 m r =
     let (fs, o) = r0 in
     (match o with
      | Some _ -> m
-     | None -> RMap.add (VStr r) (fs, (Some (build_kindex first_key fs))) m)
+     | None ->
+       RMap.add (VStr r) (fs, (Some
+         (build_kindex first_key (rows_force fs)))) m)
   | None -> m
 
 (** val rm_index : rel list -> rmap -> rmap **)
@@ -13483,7 +13500,9 @@ let rm_index_cols1 m = function
       | Some _ -> m
       | None ->
         RMap.add (VStr r) (fs, (Some
-          (cols_entry cs fs (build_kindex first_key fs)))) m)
+          (cols_entry cs (rows_force fs)
+            (build_kindex first_key (rows_force fs)))))
+          m)
    | None -> m)
 
 (** val rm_index_cols : (rel * int list) list -> rmap -> rmap **)
@@ -13502,8 +13521,10 @@ let rm_cols m r cs vs =
       | Some ix ->
         (match kix_cols cs ix with
          | Some t0 -> kix_find k0 t0
-         | None -> List.filter (fun f -> value_eqb (cols_key cs f) k0) fs)
-      | None -> List.filter (fun f -> value_eqb (cols_key cs f) k0) fs)
+         | None ->
+           List.filter (fun f -> value_eqb (cols_key cs f) k0) (rows_force fs))
+      | None ->
+        List.filter (fun f -> value_eqb (cols_key cs f) k0) (rows_force fs))
    | None -> [])
 
 (** val rm_has_cols : rmap -> rel -> int list -> bool **)
@@ -13609,7 +13630,8 @@ let first2_e e r v0 o1 =
                 t0
             | None -> kix_find k0 ix)
          | None -> kix_find k0 ix)
-      | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
+      | None ->
+        List.filter (fun f -> value_eqb (first_key f) k0) (rows_force fs))
    | None -> [])
 
 (** val first2 : rmap -> rel -> value -> value option -> fact list **)
@@ -13644,7 +13666,7 @@ let first2_E e r v0 e0 ps =
         | None -> kix_find (VPair ((VStr r), v0)) ix)
      | None ->
        List.filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0)))
-         fs)
+         (rows_force fs))
   | None -> []
 
 (** val first2M : rmap -> rel -> value -> env -> pat list -> fact list **)
@@ -14269,7 +14291,8 @@ let rec run_strata fuel ss d =
 (** val rm_merge : rmap -> (value * fact list) -> rmap **)
 
 let rm_merge m kr =
-  RMap.add (fst kr) ((fst (merge0 (snd kr) (rm_get m (fst kr)))), None) m
+  RMap.add (fst kr)
+    ((lazy (Rows (fst (merge0 (snd kr) (rm_get m (fst kr)))))), None) m
 
 (** val rm_add : db -> rmap -> rmap **)
 
@@ -24729,7 +24752,7 @@ let rfacts m r =
 (** val rm_set : rmap -> rel -> fact list -> rmap **)
 
 let rm_set m r fs =
-  RMap.add (VStr r) (fs, None) m
+  RMap.add (VStr r) ((lazy (Rows fs)), None) m
 
 (** val rm_clear : rel list -> rmap -> rmap **)
 
@@ -24776,7 +24799,7 @@ let rm_facts keep m =
   norm
     (List.concat_map (fun p ->
       match fst p with
-      | VStr r -> if keep r then fst (snd p) else []
+      | VStr r -> if keep r then rows_force (fst (snd p)) else []
       | _ -> []) (EntrySort.sort (RMap.elements m)))
 
 type splan = { sp_rules : rule list; sp_reads : rel list;
@@ -26188,7 +26211,7 @@ let first2K e r v0 sv k0 =
         | None -> kix_find (VPair ((VStr r), v0)) ix)
      | None ->
        List.filter (fun f -> value_eqb (first_key f) (VPair ((VStr r), v0)))
-         fs)
+         (rows_force fs))
   | None -> []
 
 (** val ecands : rentry option -> value list -> rel -> kref -> fact list **)
@@ -26196,9 +26219,10 @@ let first2K e r v0 sv k0 =
 let ecands e sv r k0 =
   match kval sv k0 with
   | Some v -> first2K e r v sv k0
-  | None -> (match e with
-             | Some r0 -> let (fs, _) = r0 in fs
-             | None -> [])
+  | None ->
+    (match e with
+     | Some r0 -> let (fs, _) = r0 in rows_force fs
+     | None -> [])
 
 (** val rexec : rstep list -> value list -> value list list **)
 
@@ -26238,21 +26262,23 @@ let rec rexec p sv =
 
 let entry_empty = function
 | Some r ->
-  let (l0, o) = r in
-  (match l0 with
-   | [] ->
-     (match o with
-      | Some k0 ->
-        (match k0 with
-         | IxTree (t0, rest) ->
-           (match t0 with
-            | IxLeaf -> (match rest with
-                         | [] -> true
-                         | _ :: _ -> false)
-            | IxNode (_, _, _, _) -> false)
-         | _ -> false)
-      | None -> true)
-   | _ :: _ -> false)
+  let (fs, ix) = r in
+  (match ix with
+   | Some k0 ->
+     (match k0 with
+      | IxTree (t0, rest) ->
+        (match t0 with
+         | IxLeaf ->
+           (match rest with
+            | [] -> (match rows_force fs with
+                     | [] -> true
+                     | _ :: _ -> false)
+            | _ :: _ -> false)
+         | IxNode (_, _, _, _) -> false)
+      | _ -> false)
+   | None -> (match rows_force fs with
+              | [] -> true
+              | _ :: _ -> false))
 | None -> true
 
 (** val rp_empty : rstep list -> bool **)
@@ -27440,8 +27466,8 @@ let grid_access_of st tail =
            | [] -> None
            | g :: l0 ->
              let hs = g :: l0 in
-             Some { ga_cols = os; ga_hints = hs; ga_rows = fs; ga_map =
-             (grid_table os hs fs) })
+             Some { ga_cols = os; ga_hints = hs; ga_rows = (rows_force fs);
+             ga_map = (grid_table os hs (rows_force fs)) })
         | _ -> None)
      | None -> None)
   | _ -> None
@@ -27566,7 +27592,7 @@ let ifind t0 m r =
 (** val ientry_facts : rentry option -> fact list **)
 
 let ientry_facts = function
-| Some e -> fst e
+| Some e -> rows_force (fst e)
 | None -> []
 
 (** val iget : imap -> int -> fact list **)
@@ -27599,7 +27625,9 @@ let imerge st kr =
   let (t0, m) = st in
   (match fst kr with
    | VStr r ->
-     iset t0 m r ((fst (merge0 (snd kr) (ientry_facts (ifind t0 m r)))), None)
+     iset t0 m r
+       ((lazy (Rows (fst (merge0 (snd kr) (ientry_facts (ifind t0 m r)))))),
+       None)
    | _ -> st)
 
 (** val iadd : db -> (itab * imap) -> itab * imap **)
@@ -27610,7 +27638,7 @@ let iadd fs st =
 (** val iclear : int list -> imap -> imap **)
 
 let iclear is m =
-  fold_left (fun m0 i -> iset_id m0 i ([], None)) is m
+  fold_left (fun m0 i -> iset_id m0 i ((lazy (Rows [])), None)) is m
 
 (** val iindex1 : imap -> int -> imap **)
 
@@ -27620,7 +27648,8 @@ let iindex1 m i =
     let (fs, o) = r in
     (match o with
      | Some _ -> m
-     | None -> NMap.add i (fs, (Some (build_kindex first_key fs))) m)
+     | None ->
+       NMap.add i (fs, (Some (build_kindex first_key (rows_force fs)))) m)
   | None -> m
 
 (** val iindex : int list -> imap -> imap **)
@@ -27639,7 +27668,9 @@ let iindex_cols1 m = function
       | Some _ -> m
       | None ->
         NMap.add i (fs, (Some
-          (cols_entry cs fs (build_kindex first_key fs)))) m)
+          (cols_entry cs (rows_force fs)
+            (build_kindex first_key (rows_force fs)))))
+          m)
    | None -> m)
 
 (** val iindex_cols : (int * int list) list -> imap -> imap **)
@@ -27812,7 +27843,8 @@ let efirst o k0 =
     let (fs, o0) = r in
     (match o0 with
      | Some ki -> kix_find k0 ki
-     | None -> List.filter (fun f -> value_eqb (first_key f) k0) fs)
+     | None ->
+       List.filter (fun f -> value_eqb (first_key f) k0) (rows_force fs))
   | None -> []
 
 (** val cands_f :
@@ -27958,9 +27990,10 @@ let next_one_i m st icn =
   if (||) (nonempty0 a0) (nonempty0 r)
   then let x = icn.icn_cn.cn_np.np_rel in
        let e =
-         ((fst
-            (merge0 a0
-              (fresh (norm (ientry_facts (ilook t0 m x icn.icn_id))) r))),
+         ((lazy (Rows (fst
+                        (merge0 a0
+                          (fresh
+                            (norm (ientry_facts (ilook t0 m x icn.icn_id))) r))))),
          None)
        in
        ((((match icn.icn_id with
@@ -27992,7 +28025,8 @@ let next_step_qi q t0 m icns a =
 (** val iclear_n : itab -> rel list -> imap -> itab * imap **)
 
 let iclear_n t0 rs m =
-  fold_left (fun st r -> iset (fst st) (snd st) r ([], None)) rs (t0, m)
+  fold_left (fun st r -> iset (fst st) (snd st) r ((lazy (Rows [])), None))
+    rs (t0, m)
 
 (** val tab_empty : itab **)
 
@@ -28125,9 +28159,9 @@ let memo_index1 r m k0 =
     (match o with
      | Some _ -> (m, k0)
      | None ->
-       let ix = cached_index r fs k0 in
+       let ix = cached_index r (rows_force fs) k0 in
        ((RMap.add (VStr r) (fs, (Some ix)) m),
-       (RMap.add (VStr r) (fs, ix) k0)))
+       (RMap.add (VStr r) ((rows_force fs), ix) k0)))
   | None -> (m, (RMap.remove (VStr r) k0))
 
 (** val memo_index : rel list -> rmap -> rcache -> rmap * rcache **)
@@ -28243,6 +28277,42 @@ let citick_go_memo ic po fuel t0 m chd inputs k0 =
        k')
   else ((citick_go_id ic po fuel t0 m chd inputs), k0)
 
+(** val tree_keys : ixt -> value list **)
+
+let rec tree_keys = function
+| IxLeaf -> []
+| IxNode (l0, k0, _, r) -> k0 :: (List.append (tree_keys l0) (tree_keys r))
+
+(** val index_keys : kindex -> value list **)
+
+let rec index_keys = function
+| IxTree (t0, rest) -> List.append (tree_keys t0) (List.map fst rest)
+| IxRuns runs1 -> List.map fst runs1
+| IxCols (base, _) -> index_keys base
+
+(** val tree_runs : ixt -> (value * db) list -> (value * db) list **)
+
+let rec tree_runs t0 tail =
+  match t0 with
+  | IxLeaf -> tail
+  | IxNode (l0, k0, fs, r) -> tree_runs l0 ((k0, fs) :: (tree_runs r tail))
+
+(** val index_listing : kindex -> db **)
+
+let rec index_listing ix = match ix with
+| IxTree (t0, rest) ->
+  let runs1 = tree_runs t0 [] in
+  if keys_sorted runs1
+  then List.append (List.concat_map snd runs1) (List.concat_map snd rest)
+  else List.concat_map (fun k0 -> kix_find k0 ix) (index_keys ix)
+| IxRuns runs1 -> List.concat_map snd runs1
+| IxCols (base, _) -> index_listing base
+
+(** val index_rows : kindex -> db **)
+
+let index_rows ix =
+  norm (index_listing ix)
+
 (** val tree_edit : value -> (db -> db) -> ixt -> ixt option **)
 
 let rec tree_edit k0 edit = function
@@ -28290,7 +28360,7 @@ let rec small_delta fuel adds dels =
        (fun n0 -> small_delta n0 rest dels)
        fuel)
 
-(** val patch_index : db -> kindex -> db -> db -> kindex **)
+(** val patch_index : drows -> kindex -> db -> db -> kindex **)
 
 let patch_index fresh1 ix adds dels =
   if small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -28320,30 +28390,33 @@ let patch_index fresh1 ix adds dels =
               | Some t1 ->
                 (match tree_edits true adds t1 with
                  | Some t2 -> IxTree (t2, [])
-                 | None -> build_kindex first_key fresh1)
-              | None -> build_kindex first_key fresh1)
-           | _ :: _ -> build_kindex first_key fresh1)
-        | _ -> build_kindex first_key fresh1)
-  else build_kindex first_key fresh1
+                 | None -> build_kindex first_key (rows_force fresh1))
+              | None -> build_kindex first_key (rows_force fresh1))
+           | _ :: _ -> build_kindex first_key (rows_force fresh1))
+        | _ -> build_kindex first_key (rows_force fresh1))
+  else build_kindex first_key (rows_force fresh1)
 
-(** val repair_entry : rentry option -> rentry -> db -> db -> rentry **)
+(** val repair_entry :
+    bool -> rentry option -> rentry -> db -> db -> rentry **)
 
-let repair_entry old e adds dels =
+let repair_entry eager old e adds dels =
   let (fs, o) = e in
-  (match fs with
-   | [] -> ([], None)
-   | _ :: _ ->
-     (match o with
-      | Some _ -> e
-      | None ->
-        (fs, (Some
-          (match old with
-           | Some r ->
-             let (_, o0) = r in
-             (match o0 with
-              | Some ix -> patch_index fs ix adds dels
-              | None -> build_kindex first_key fs)
-           | None -> build_kindex first_key fs)))))
+  (match o with
+   | Some _ -> e
+   | None ->
+     let ix =
+       match old with
+       | Some r ->
+         let (_, o0) = r in
+         (match o0 with
+          | Some ix -> patch_index fs ix adds dels
+          | None -> build_kindex first_key (rows_force fs))
+       | None -> build_kindex first_key (rows_force fs)
+     in
+     ((if eager
+       then ready_rows (rows_force fs)
+       else lazy (Rows (index_rows ix))),
+     (Some ix)))
 
 (** val rel_rows : rel -> db -> (string * value list) list **)
 
@@ -28354,32 +28427,59 @@ let rel_rows r fs =
 (** val needs_index_repair : rel -> rentry -> db -> db -> bool **)
 
 let needs_index_repair r e adds dels =
-  let (l0, o) = e in
-  (match l0 with
-   | [] -> false
-   | _ :: _ ->
-     (match o with
-      | Some _ -> false
-      | None ->
-        (||)
-          (existsb (fun f ->
-            (fun (a : string) b -> a == b || String.equal a b) (fst f) r)
-            adds)
-          (existsb (fun f ->
-            (fun (a : string) b -> a == b || String.equal a b) (fst f) r)
-            dels)))
+  let (_, o) = e in
+  (match o with
+   | Some _ -> false
+   | None ->
+     (||)
+       (existsb (fun f ->
+         (fun (a : string) b -> a == b || String.equal a b) (fst f) r) adds)
+       (existsb (fun f ->
+         (fun (a : string) b -> a == b || String.equal a b) (fst f) r) dels))
+
+(** val prule_scans : rel -> prule -> bool **)
+
+let prule_scans r pr =
+  match pr.pr_copy with
+  | Some p ->
+    let (x, _) = p in (fun (a : string) b -> a == b || String.equal a b) r x
+  | None ->
+    existsb (fun st ->
+      match st with
+      | PScan (x, k0, _) ->
+        (match k0 with
+         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
+         | _ -> false)
+      | PNot (x, k0, _) ->
+        (match k0 with
+         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
+         | _ -> false)
+      | _ -> false) pr.pr_plan
+
+(** val scan_rows : cplan -> rel -> bool **)
+
+let scan_rows cp r =
+  (||) (existsb (fun spr -> existsb (prule_scans r) (snd spr)) cp.cp_strata)
+    (existsb (fun cn0 ->
+      (||) (existsb (prule_scans r) (List.append cn0.cn_gens cn0.cn_cands))
+        (match cn0.cn_np.np_mode with
+         | KScan ->
+           (fun (a : string) b -> a == b || String.equal a b) r
+             cn0.cn_np.np_rel
+         | _ -> false))
+      cp.cp_next)
 
 (** val repair_one :
-    itab -> imap -> db -> db -> itab -> rel -> imap -> imap **)
+    (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap **)
 
-let repair_one oldT oldM adds dels t0 r m =
+let repair_one eager oldT oldM adds dels t0 r m =
   match tid t0 r with
   | Some i ->
     (match NMap.find i m with
      | Some e ->
        if needs_index_repair r e adds dels
        then NMap.add i
-              (repair_entry (ifind oldT oldM r) e (rel_rows r adds)
+              (repair_entry (eager r) (ifind oldT oldM r) e (rel_rows r adds)
                 (rel_rows r dels))
               m
        else m
@@ -28387,14 +28487,25 @@ let repair_one oldT oldM adds dels t0 r m =
   | None -> m
 
 (** val repair_maps :
-    rel list -> itab -> imap -> db -> db -> itab -> imap -> imap **)
+    (rel -> bool) -> rel list -> itab -> imap -> db -> db -> itab -> imap ->
+    imap **)
 
-let rec repair_maps rs oldT oldM adds dels t0 m =
+let rec repair_maps eager rs oldT oldM adds dels t0 m =
   match rs with
   | [] -> m
   | r :: rest ->
-    repair_maps rest oldT oldM adds dels t0
-      (repair_one oldT oldM adds dels t0 r m)
+    repair_maps eager rest oldT oldM adds dels t0
+      (repair_one eager oldT oldM adds dels t0 r m)
+
+(** val id_state_rows : rel list -> itab -> imap -> db **)
+
+let id_state_rows rs t0 m =
+  norm (List.concat_map (fun r -> ientry_facts (ifind t0 m r)) rs)
+
+(** val snapshot_rows : rel list -> itab -> imap -> drows **)
+
+let snapshot_rows rs t0 m =
+  lazy (Rows (id_state_rows rs t0 m))
 
 type carry =
 | CNone0
@@ -28403,7 +28514,13 @@ type carry =
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_ids : bool; ist_db : db; ist_c : carry }
+             ist_wf : bool; ist_ids : bool; ist_store : drows; ist_c : 
+             carry }
+
+(** val ist_db : ist -> db **)
+
+let ist_db i =
+  rows_force i.ist_store
 
 (** val ist_plan : ist -> iplan **)
 
@@ -28420,7 +28537,7 @@ let ist_prog i =
 let ist_new_with ids fuel p s =
   let cp = cplan_of p in
   { ist_cplan = cp; ist_icp = (icplan_of cp); ist_fuel = fuel; ist_wf =
-  (wf_prog p); ist_ids = ids; ist_db = s; ist_c = CNone0 }
+  (wf_prog p); ist_ids = ids; ist_store = (lazy (Rows s)); ist_c = CNone0 }
 
 (** val ist_new : int -> prog -> db -> ist **)
 
@@ -28431,7 +28548,8 @@ let ist_new fuel p s =
 
 let ist_with i s =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_db = s; ist_c = CNone0 }
+    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_store = (lazy (Rows s));
+    ist_c = CNone0 }
 
 (** val ist_carried : ist -> bool **)
 
@@ -28447,24 +28565,34 @@ let ist_start i =
   | COld (ps, po) -> Some (ps, po)
   | CId (_, _, _, _, _) -> None
   | _ ->
-    if (&&) ((&&) i.ist_wf (sorted_b i.ist_db))
-         (db_okb (ist_prog i).decls i.ist_db)
-    then Some ((pst_init i.ist_db), None)
+    if (&&) ((&&) i.ist_wf (sorted_b (ist_db i)))
+         (db_okb (ist_prog i).decls (ist_db i))
+    then Some ((pst_init (ist_db i)), None)
     else None
 
 (** val ist_full : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_full i inputs =
-  match tick i.ist_fuel (ist_prog i) i.ist_db inputs with
+  match tick i.ist_fuel (ist_prog i) (ist_db i) inputs with
   | Some p ->
     let (s', outs) = p in
-    Some ((((ist_with i s'), (fresh s' i.ist_db)), (fresh i.ist_db s')), outs)
+    Some ((((ist_with i s'), (fresh s' (ist_db i))), (fresh (ist_db i) s')),
+    outs)
   | None -> None
 
 (** val apply_delta : db -> db -> db -> db **)
 
 let apply_delta s adds dels =
   fst (merge0 adds (fresh s dels))
+
+(** val state_view : drows -> drows -> db -> db -> drows **)
+
+let state_view old next adds dels =
+  match adds with
+  | [] -> (match dels with
+           | [] -> old
+           | _ :: _ -> next)
+  | _ :: _ -> next
 
 (** val ist_carry : bool -> icplan -> pstate -> rmap option -> carry **)
 
@@ -28506,11 +28634,16 @@ let ist_tick i inputs =
                   let (p2, adds) = p1 in
                   let (p3, d') = p2 in
                   let (t', m') = p3 in
+                  let mr =
+                    repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
+                      m adds dels t' m'
+                  in
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
-                  i.ist_ids; ist_db = (apply_delta i.ist_db adds dels);
-                  ist_c = (CId (t',
-                  (repair_maps (ist_plan i).ip_nh t0 m adds dels t' m'), d',
+                  i.ist_ids; ist_store =
+                  (state_view i.ist_store
+                    (snapshot_rows (ist_plan i).ip_nh t' mr) adds dels);
+                  ist_c = (CId (t', mr, d',
                   (match po with
                    | Some _ -> Some mf
                    | None -> None),
@@ -28529,7 +28662,8 @@ let ist_tick i inputs =
                 let (ps', adds) = p3 in
                 Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                 ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
-                i.ist_ids; ist_db = (apply_delta i.ist_db adds dels); ist_c =
+                i.ist_ids; ist_store =
+                (ready_rows (apply_delta (ist_db i) adds dels)); ist_c =
                 (ist_carry i.ist_ids i.ist_icp ps' p') }, adds), dels), outs)
               | None -> None)
            | None -> ist_full i inputs))
@@ -28640,7 +28774,7 @@ let ps_rows i ps r =
 
 let ist_rows i r =
   match i.ist_c with
-  | CNone0 -> rows_of r i.ist_db
+  | CNone0 -> rows_of r (ist_db i)
   | COld (ps, _) -> ps_rows i ps r
   | CId (t0, m, _, _, _) ->
     if mem0 r (ist_plan i).ip_hs
@@ -28665,7 +28799,7 @@ let ix_upd m adds dels =
 let ix_next i adds dels =
   ix_upd (match i.ist_c with
           | CIx m -> m
-          | _ -> ix_build i.ist_db) adds dels
+          | _ -> ix_build (ist_db i)) adds dels
 
 type key0 = rel * int list
 
@@ -28696,7 +28830,7 @@ type cst = { cs_ist : ist; cs_viewers : rel list; cs_vs : view list option;
 (** val cst_db : cst -> db **)
 
 let cst_db c =
-  c.cs_ist.ist_db
+  ist_db c.cs_ist
 
 (** val cst_prog : cst -> prog **)
 
@@ -28756,14 +28890,42 @@ let cst_set c s =
 let tick_views c i' adds dels =
   match c.cs_vs with
   | Some vs -> Some (List.map (fun vw -> vw_update vw adds dels) vs)
-  | None -> views_of c.cs_viewers i'.ist_db
+  | None -> views_of c.cs_viewers (ist_db i')
+
+(** val ist_first : ist -> rel -> value list -> db **)
+
+let ist_first i r a =
+  match i.ist_c with
+  | CId (t0, m, _, _, _) ->
+    if mem0 r (ist_plan i).ip_hs
+    then []
+    else efirst (ifind t0 m r) (first_key (r, a))
+  | _ ->
+    List.filter (fun f -> value_eqb (first_key f) (first_key (r, a)))
+      (ist_rows i r)
+
+(** val key_inc_first : db -> ist -> rel -> int list -> bool **)
+
+let key_inc_first adds i r ks =
+  forallb (fun a ->
+    forallb (fun b0 ->
+      implb (proj_eqb (project ks a) (project ks b0)) (vals_eqb a b0))
+      (rows (ist_first i r a) r))
+    (rows adds r)
 
 (** val key_inc_x : db -> ist -> rel -> int list -> bool **)
 
 let key_inc_x adds i' r ks =
   match rows adds r with
   | [] -> true
-  | _ :: _ -> key_inc adds (ist_rows i' r) r ks
+  | _ :: _ ->
+    (match ks with
+     | [] -> key_inc adds (ist_rows i' r) r ks
+     | n0 :: _ ->
+       ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> key_inc_first adds i' r ks)
+          (fun _ -> key_inc adds (ist_rows i' r) r ks)
+          n0))
 
 (** val tick_kok : cst -> ist -> db -> key0 list **)
 
@@ -29430,7 +29592,7 @@ let rm_first_c m k0 =
                    (List.map (fun f ->
                      add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
                        0))) (vcmp_c (first_key f) k0))
-                     fs)))
+                     (rows_force fs))))
           | None -> 0)
      | _ -> 0)
 
@@ -29455,7 +29617,8 @@ let rm_index1_c m r =
        let (fs, o) = r0 in
        (match o with
         | Some _ -> Stdlib.Int.succ 0
-        | None -> add (build_kindex_c first_key fs) (add_c (VStr r) m))
+        | None ->
+          add (build_kindex_c first_key (rows_force fs)) (add_c (VStr r) m))
      | None -> Stdlib.Int.succ 0)
 
 (** val rm_index_c : rel list -> rmap -> int **)
@@ -29799,7 +29962,7 @@ let first2_e_c e r v0 o1 =
            (List.map (fun f ->
              add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
                (vcmp_c (first_key f) (VPair ((VStr r), v0))))
-             fs)))
+             (rows_force fs))))
   | None -> Stdlib.Int.succ 0
 
 (** val ecands_c : rentry option -> value list -> rel -> kref -> int **)
@@ -31056,8 +31219,9 @@ let rm_index_cols1_c m = function
         | Some _ -> Stdlib.Int.succ 0
         | None ->
           add
-            (add (build_kindex_c first_key fs)
-              (cols_entry_c cs fs (build_kindex first_key fs)))
+            (add (build_kindex_c first_key (rows_force fs))
+              (cols_entry_c cs (rows_force fs)
+                (build_kindex first_key (rows_force fs))))
             (add_c (VStr r) m))
      | None -> 0)
 
@@ -31780,16 +31944,16 @@ let ist_start_c i =
     add
       (add
         (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
-          (sorted_c i.ist_db))
-        (db_okb_c (ist_prog i).decls i.ist_db))
-      (build_rmap_c i.ist_db)
+          (sorted_c (ist_db i)))
+        (db_okb_c (ist_prog i).decls (ist_db i)))
+      (build_rmap_c (ist_db i))
   | CIx _ ->
     add
       (add
         (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
-          (sorted_c i.ist_db))
-        (db_okb_c (ist_prog i).decls i.ist_db))
-      (build_rmap_c i.ist_db)
+          (sorted_c (ist_db i)))
+        (db_okb_c (ist_prog i).decls (ist_db i)))
+      (build_rmap_c (ist_db i))
   | _ -> Stdlib.Int.succ 0
 
 (** val apply_delta_c : db -> db -> db -> int **)
@@ -31816,7 +31980,7 @@ let ist_tick_c i inputs =
                let (p2, _) = p1 in
                let (p3, dels) = p2 in
                let (_, adds) = p3 in
-               add (apply_delta_c i.ist_db adds dels) (Stdlib.Int.succ 0)
+               add (apply_delta_c (ist_db i) adds dels) (Stdlib.Int.succ 0)
              | None -> 0)
         | None -> 0))
 
@@ -36300,8 +36464,9 @@ let tagged rows0 =
 
 let ist_after i adds dels =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_db =
-    (apply_delta i.ist_db adds dels); ist_c = (CIx (ix_next i adds dels)) }
+    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_store =
+    (ready_rows (apply_delta (ist_db i) adds dels)); ist_c = (CIx
+    (ix_next i adds dels)) }
 
 (** val cst_after : cst -> db -> db -> cst **)
 

@@ -173,7 +173,7 @@ let ol_dump (cols, rows, chunks) =
       tail := String.sub s cut (String.length s - cut);
       if cut > 0 then tick [ ("data", [ C.VStr (utf8_fix (String.sub s 0 cut)) ]) ])
     chunks;
-  let db = !ist.C.ist_db in
+  let db = (C.ist_db !ist) in
   let v =
     match List.find_map (function "term", [ v ] -> Some v | _ -> None) db with
     | Some v -> List.combine vt_fields (flat (List.length vt_fields) v)
