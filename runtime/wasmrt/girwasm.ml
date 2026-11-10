@@ -34,9 +34,14 @@ let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.con
 (* The primitives: the proved instances (WasmLib.proved_inst) first, the
    bench library (UNPROVED) only for the instances not proved yet
    (WasmLib.mixed_lib). OL_WASM_LIB=bench selects the bench library alone,
-   for A/B timings. *)
+   for A/B timings. OL_WASM_LIB=proved selects the proved library alone
+   (WasmLib.proved_lib, every instance proved; diagnostic, it refuses
+   programs that need an unproved instance). *)
 let blib : C.prim_lib =
-  match Sys.getenv_opt "OL_WASM_LIB" with Some "bench" -> C.bench_lib | _ -> C.mixed_lib
+  match Sys.getenv_opt "OL_WASM_LIB" with
+  | Some "bench" -> C.bench_lib
+  | Some "proved" -> C.proved_lib
+  | _ -> C.mixed_lib
 
 (* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance
    lands): PSortPairs by hash grouping (WasmGroupV.f_groupv). *)
@@ -53,8 +58,10 @@ let blib : C.prim_lib =
 
 (* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1): the bench
    library's instance for one integer key, (int, int) values and the integer
-   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). *)
+   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). Not added
+   under OL_WASM_LIB=proved, which stays proved instances only. *)
 let blib : C.prim_lib =
+  if Sys.getenv_opt "OL_WASM_LIB" = Some "proved" then blib else
   { blib with C.pl_inst = (fun pr ats ->
       match pr, ats with
       | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ] ->

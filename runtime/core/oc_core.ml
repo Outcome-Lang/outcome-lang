@@ -49276,6 +49276,11 @@ let proved_inst p ats =
         | _ -> None))
   | _ -> None
 
+(** val proved_lib : prim_lib **)
+
+let proved_lib =
+  { pl_funcs = proved_funcs; pl_inst = proved_inst }
+
 (** val mixed_lib : prim_lib **)
 
 let mixed_lib =

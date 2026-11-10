@@ -9919,6 +9919,8 @@ val flat_row : gty list -> gty list -> bool
 
 val proved_inst : prim -> gty list -> (gty * func) option
 
+val proved_lib : prim_lib
+
 val mixed_lib : prim_lib
 
 val hconst : Big_int_Z.big_int
