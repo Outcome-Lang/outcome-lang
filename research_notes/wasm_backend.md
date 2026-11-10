@@ -6219,6 +6219,78 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     (130.7-168.5), `1` **92.1 (84.6-132.6)**: 0.63 of `gf`. todo-get-1000
     (5 rounds): unfused 191.3, `rs` 48.0, `1` 51.5 (within the noise of
     `rs`; the rewrite does not fire there).
+- **Report's step by parts, after the full rewrite 7 (tenth holder,
+  2026-11-09; measurement only, nothing shipped on a numbered mode).**
+  - *The finding: half of report's step is not report's computation.*
+    `bench/suite/report.ol` has no `next` rules, so by OL's semantics its
+    state (300 customers, 1500 orders) is gone after every tick: each step
+    deletes the whole state, and the carried kind does that work inside the
+    module. `bench/fusionvar/rk/suite/report.ol` (MEASUREMENT VARIANT) is
+    the same program with `next customer(c, n) :- customer(c, n).` and
+    `next order(o, c, a) :- order(o, c, a).`: the same response, nothing
+    deleted. Module-only step, `OL_WASM_FUSE=1`, 7 rounds interleaved,
+    benchq headless 2 cores, other agents' builds running, medians (min-max)
+    µs (scratch script `wf4_rk.sh`):
+
+    | program | full step | definition 9 empty (`S`: no report work) |
+    |---|---|---|
+    | report.ol (state deleted every tick) | 100.4 (91.5-136.8) | 43.0 (38.4-53.2) |
+    | rk variant (state kept) | **49.5 (46.6-67.3)** | **2.1 (1.9-2.5)** |
+
+    So ~41-47 µs of report-300x1500's step is deleting 1800 state rows
+    (the step's deletions and state epilogue: the carried-state compiler,
+    not fusion), and report's own work (definitions 9-11) is ~47 µs. The
+    handwritten ceiling (7.4 µs, `bench/wasmceiling/report.wat`) keeps its
+    tables, so it compares with the rk row: **49.5 against 7.4**. Either
+    the suite's report should keep its state (a benchmark-definition
+    decision for the coordinator/user: the Rust suite and the JS reference
+    should then be checked for which semantics they time), or the carried
+    kind's deletion of a whole table should become O(1) (drop the table,
+    report "all rows deleted" without encoding each), which is the
+    carried-state piece's.
+  - *Report's own ~47 µs by parts* (`OL_WASM_FUSE_EXP`, `OL_SUITE_NOCHECK=1`,
+    report.ol, 7 rounds, same conditions; subtraction of medians, so
+    ±5 µs): full 104.4, `R` (response empty) 116.5 (noise: above full),
+    `L` (lines empty) 86.4, `P` (only the grouped sums) 62.8, `S` 46.1.
+    Scaled to the ~47 µs: `PGroupFoldT` and the `PArr` of its 300 rows
+    ~13-17 µs; `line` (per group: two `PBsearch` over the customers, the
+    customer row, a fresh string by `PAppend` (name, " ", the sum's
+    digits, "\n"), a tuple and a cell; then `PSortRows`' sorted check,
+    `PMergeRows` with the empty `g11`, `PArr`) ~19-24 µs, i.e. ~65-80 ns a
+    line; `lines` and the response ~15-18 µs (per line: `PGet`, two
+    projections, a tuple, a `PCmp` call (a typed compare, `cmp2_fn`), a
+    cell; then the response's `PArr(ls)` and the join's `PAppend` copying
+    each line's text into the body).
+  - *What pays each remaining µs against 7.4 (rk: 49.5)*, with my
+    estimate of what removing it is worth:
+    1. The three materialisations of every line (`line`'s string and
+       row, `lines`' cell and tuple, the response's array and second
+       copy of the text): ~25-30 µs. The design's target is one loop over
+       `PGroupFoldT`'s rows writing `name " " sum "\n"` straight into the
+       response body (the todo-get `fd` shape). Needs: `view_prog` again
+       (`lines` read only by the response: no `XGLet` in either, so
+       `inl` applies) and a light-table rewrite of `glet(lines;
+       response)` in the style of `GirFuseRespProg.rrw` (the group point
+       over `line`'s table proved to give one row `(rid, ls)` with `ls`
+       = `line`'s rows in order: `GirFuseResp.psub`/`range_concat`,
+       `gc_ok`/`mb_ok` as there), then `line` itself moved into the
+       response — but `line`'s table `g11`/`g19` is read through
+       `PMergeRows(PToList(g11); ...)`: whether the views' tables are part
+       of the carried state (then the strings must be kept anyway) is the
+       first thing to settle.
+    2. The customer lookup: two binary searches per group (~300 x 2 x 9
+       probes, ~8-10 µs); a merge join of the sorted groups with the
+       sorted customers is O(300 + 300). A rewrite of `innert`'s
+       `range(bsearch; bsearchU; ...)` into a cursor carried in the
+       accumulator needs a monotonicity argument (keys increasing).
+    3. `PGroupFoldT`'s instance (unproved) ~10 µs where the handwritten
+       module does hash + heapsort + render in 7.4 µs total: the sortedness
+       check (one pass), the `PArr` copy of its list afterwards (an instance
+       producing the array directly would remove the copy and `line`'s
+       `PGet` per row), and the heapsort's indirect key loads (sort an
+       array of (key, slot) pairs instead).
+    4. Small: `PMergeRows` with an empty `g11` (a `PLen(g11) = 0` guard
+       makes it the identity), `PSortRows`' sorted check of 300 rows.
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
