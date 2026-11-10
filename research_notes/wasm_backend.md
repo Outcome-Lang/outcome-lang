@@ -6438,6 +6438,102 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     (`u1 = false`, `u2 = true`), else `aloop`.
   - Wiring: `fuse_lines al ni`; `OL_WASM_FUSE=1` = `fuse_lines true`,
     `=ln` = `fuse_lines false` (deliverable 1 alone).
+  - Statement shapes (GirFuseLines.v, all closed): `blk_ok : bcond (|inputs|
+    + |pre|) C post m = true -> bsem (|inputs| + |pre|) C F d9 d10 d11 ->
+    run_prog (pre ++ blk C F d9 d10 d11 ++ post, m) inputs = Some v ->
+    run_prog (pre ++ [d9; d10; d11] ++ post, m) inputs = Some v`;
+    `bok c g10 n1 n2 u1 u2 ps bd` = for `G` of length `c`, sums `X` in
+    range with keys pairwise `gcmp`-increasing, `bd` returning `w` in
+    `(G ++ [GA []; GA []]) ++ [GA X]` gives lines `Ls` (one per sum) with
+    `foldp (concat Ls) "" = Some w` and `rfacts (G ++ [GA X]) .. X j (nth
+    j Ls [])` for each `j`; `bs_aligned : aligned T X -> in_range |T| ->
+    j < |X| -> keys increasing -> forall u, bs_result (gbs bs_fuel
+    (first_below u (key2 X[j])) T 0 |T|) = Some (GI (if u then j+1 else
+    j))`; `lsem_ok : .. -> bok c g10 n1 n2 u1 u2 ps bd -> .. -> bsem c (ct
+    ..) (ft c z kc v1 v2 g13 g14 bd m1 m2) (d9t ..) (itm .. (pc10t ..))
+    (d11t .. (S c) m1 m2)`; `lrw_ok : lrw al c d9 d10 d11 = Some (C, F) ->
+    bsem c C F d9 d10 d11`; `fuse_lines_ok : run_prog (fuse_lines al
+    |inputs| p) inputs = Some v -> run_prog p inputs = Some v`;
+    `fuse_lines_step_ok : ir_step_ref (fuse_lines al (|ins| + |tabs|) p)
+    ins tabs = Some r -> ir_step_ref p ins tabs = Some r`.
+  - Checked (as deliverable 1): `check.sh` every hash equal, nothing
+    bails, differs or is refused; Friendzi 438/438 both settings;
+    `OL_GEN=check dune test` passes. todo-get-1000 and reach-200: the
+    rewrite does not fire, and the fused step programs under `=tb` and
+    `=1` are identical (dumps compared), so they cannot regress.
+- **Measured, round 5 (module-only step, µs, medians of 7 interleaved
+  rounds (todo/reach 5), benchq headless 2 cores; LOADED machine: two
+  other agents' Docker builds ran throughout, so every number is high and
+  spread; compare within a row).**
+
+  | program | `tb` (fuse_tab, round 4's `=1`) | `ln` (deliverable 1) | `1` (deliverables 1 + 2) |
+  |---|---|---|---|
+  | report-300x1500, report.ol (state deleted each tick) | 143.0 (125.6-157.7) | 125.7 (112.9-157.0) | 109.5 (90.1-205.8) |
+  | report-300x1500, rk variant (state kept) | 75.8 (66.3-90.1) | 58.5 (49.4-66.9) | **35.7 (29.2-42.1)** |
+  | todo-get-1000 | 63.9 (57.4-77.8) | | 72.3 (57.9-77.9), same program |
+  | reach-200 | 89.9 (67.1-105.9) | | 83.2 (70.1-132.8), same program |
+
+  The rk row is report's own work plus the ~2-3 µs step baseline: 0.47 of
+  `tb` in the same runs (round 4 measured `tb` = 49.5 on a quieter
+  machine; scaled, `1` would be ~23 there). Report's response by parts on
+  the rk variant (`OL_WASM_FUSE_EXP`, `=1`, 7 rounds, same conditions,
+  medians; subtraction, so ±3): full 30.3, `R` (response empty) 2.9, `G`
+  (only `PArr(PGroupFoldT)`) 21.8, `K` (+ `kchk`) 25.1, `A` (aligned loop
+  without `achk`) 30.1. So of report's ~27 µs: `PGroupFoldT`'s instance
+  and the `PArr` copy ~19, the two checks ~1-3 (`achk` within the noise),
+  the body loop (300 `PAppend`s with a decimal each) and the one row ~5.
+- **What remains against the handwritten 7.4 µs (rk variant; round-5
+  estimates, quiet-machine scale ~0.65 of the loaded numbers above):**
+  1. `PGroupFoldT`'s instance (`WasmTabFold.f_tabfold`, unproved; the
+     `wasm-gproof` piece's file): ~12-14 µs quiet, where the handwritten
+     module spends ~5 on the same grouping. Its 1500-row sortedness pass,
+     the open-addressing table with a flag byte per slot, the heapsort's
+     indirect loads and the list it emits (then copied by `PArr`): an
+     instance emitting the array directly and sorting (key, slot) pairs
+     would leave ~5-6. Not this piece's file.
+  2. The body loop ~3 µs quiet: per line a `PGet`, two projections, the
+     `case`, and the `PAppend` call (render: string, literal, decimal,
+     literal, end-of-arena test). Inlining `PAppend` and its decimal (the
+     `wasm-cperf` piece's queue) would leave ~1-1.5.
+  3. The checks ~1-2 µs quiet: `kchk` and `achk` are two passes over the
+     sums; one pass doing both (keys increasing and aligned) is a small
+     proof change (the `bok` interface already isolates the body; `ft`
+     would branch on the merged check before `kchk`) worth ~0.5-1.
+  4. The step baseline ~2 µs (input encoding, the state deltas in the
+     main): the carried-state piece's.
+  5. For the suite's report.ol (no `next` rules) the deletion of the whole
+     state each tick (~45 µs, round 4's finding) dominates everything
+     above: a benchmark-definition decision or an O(1) whole-table delete
+     in the carried kind.
+  Deliverable 3 ("collect/response"): after deliverable 1 nothing of the
+  old collect/response remains (no line strings, no lists, no join copy);
+  what is left of building the response is item 2 (the loop itself) and
+  the one row (~0.1 µs). No further rewrite was made for it.
+- **Unproved on the Wasm side under `OL_WASM_FUSE=1` (unchanged by round
+  5):** only `PGroupFoldT`'s instance (`WasmTabFold.f_tabfold`, registered
+  in `girwasm.ml` with the UNPROVED comment by round 4). Round 5 adds no
+  primitive and no instance: the fused response uses `PAppend`, `PGet`,
+  `PLen`, `PArr`, `PBsearch`, `PBin` (`OEq`, `OLt`, `OSub`, `OAdd`),
+  `PUn OStrLen`, all already in the libraries. `OL_WASM_FUSE=rs` is still
+  all proved library code.
+- **Tooling and pitfalls (round 5).** The build lock had ~10 waiters
+  (other agents' whole-tree builds of 15-20 min each); a single-file
+  compile could wait 30-60 min. `wf5_compile_raw.sh`/`wf5_srv2.sh` (scratch,
+  `wasm-fuse-5/`) hold ONE slot for at most 25 minutes and serve requests
+  (`c FILE`, `all`, `rt CMD`, `bq CMD` = benchq headless 2 cores, `quit`),
+  exiting after 7 idle minutes; release with `quit`. Do not `TaskStop` a
+  job waiting in the lock: its waiter is orphaned and later runs the
+  command anyway. Coq pitfalls met: `destruct (f x) eqn:E` also rewrites
+  the hypotheses that mention `f x` (an `IH` premise becomes `Some a =
+  Some a`: pass `eq_refl`); `cbn [geval]` unfolds every `geval` on a
+  constructor, including branches to be rewritten later (use `prim2_eval`
+  with explicit environments, or `cbn [gevals]` only); `nth_indep`'s
+  `n d d'` are implicit (use `change` on the `nth` term).
+- **Next for this piece**, in order of value: (a) the state deletion of
+  report.ol (benchmark or carried kind, not fusion); (b) `PGroupFoldT`'s
+  instance emitting the array (item 1; with the `wasm-gproof` piece,
+  whose file it is); (c) the merged check pass (item 3, small, here);
+  (d) `PAppend` inlining (item 2, `wasm-cperf`).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
