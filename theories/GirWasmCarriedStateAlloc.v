@@ -447,3 +447,19 @@ Qed.
 
 Print Assumptions compiled_head_born.
 Print Assumptions born_vector_payloads.
+
+Lemma born_vector_frame : forall lo m hp t ws v m' hp',
+  rflat m hp t ws v -> born_vector lo m hp t ws v ->
+  mono m m' hp hp' -> born_vector lo m' hp' t ws v.
+Proof.
+  intros lo m hp t ws v m' hp' Value
+    (te & p & cnt & rows & m0 & hp0 & -> & -> & -> & Lo & Hi & Fresh & OriginSame & Copies)
+    [Same Grow].
+  destruct (load_array_copy_frame te (fun _ _ => True) m0 hp0 m hp m' hp' p cnt rows
+    Value Copies Grow Same) as [_ Copies'].
+  exists te, p, cnt, rows, m0, hp0. do 3 (split; [reflexivity |]).
+  split; [exact Lo |]. split; [lia |]. split; [exact Fresh |]. split; [| exact Copies'].
+  intros x Hx. rewrite Same by lia. exact (OriginSame x Hx).
+Qed.
+
+Print Assumptions born_vector_frame.

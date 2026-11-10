@@ -52,6 +52,19 @@ buffer from its string payloads. The remaining step is whole-prefix
 composition and the delta/output decoding footprint, not another
 primitive allocation contract.
 
+`GirWasmCarriedStateLayout.proved_st_replacement_layout` connects those
+facts to the actual carried-step plan, including bounds on every
+old-table delta operand. `GirWasmDefinitionTrace.cdefs_definition_events`
+recovers each definition's actual intermediate execution and its final
+descriptor. `GirWasmCarriedStateTrace.step_definition_events` obtains
+that trace from `step_reached`, through the input/prologue and output
+code. Consequently `proved_st_prefix_allocations` now discharges, for
+every next table in the concrete stateful prefix, entry-top freshness,
+final capacity bounds, and exclusion of its own buffer from string
+payloads. **The pairwise table footprints and output footprints in
+`prefix_tables` remain open.** The unconditional stateful STEP assembly
+has not yet been instantiated.
+
 The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
 well as compiling directly with `proved_lib_st`. All **520 ticks** agree
 with `ist_tick` on outputs, additions, deletions and dumped state. Cases

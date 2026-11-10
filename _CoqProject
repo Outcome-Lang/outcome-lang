@@ -236,3 +236,6 @@ theories/GirWasmCarriedStateOrigin.v
 theories/GirWasmGlobalFrame.v
 theories/GirGenStateScope.v
 theories/GirWasmCarriedStateAlloc.v
+theories/GirWasmCarriedStateLayout.v
+theories/GirWasmDefinitionTrace.v
+theories/GirWasmCarriedStateTrace.v
