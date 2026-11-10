@@ -6468,6 +6468,30 @@ val citick_ivm :
   cplan -> rmap option -> int -> pstate -> db ->
   ((((pstate * db) * db) * db) * rmap option) option
 
+type guard_value =
+| GuardConst of value
+| GuardSlot of int
+
+type scan_guard = (int * guard_value) option
+
+val guard_shift : scan_guard -> scan_guard
+
+val guard_of : int -> colop list -> scan_guard
+
+val guard_prepare : scan_guard -> value list -> (int * value option) option
+
+val guard_lookup : int -> value -> value list -> bool
+
+val guard_test : (int * value option) option -> value list -> bool
+
+val scan_guard_for : kref -> colop list -> scan_guard
+
+val guarded_rexec : rstep list -> value list -> value list list
+
+val read_wanted : rstep list -> bool
+
+val read_rexec : rstep list -> value list -> value list list
+
 type grid_map = value list VMap.t
 
 val grid_get : grid_map -> value -> value list

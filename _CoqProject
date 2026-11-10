@@ -39,6 +39,7 @@ theories/Incr.v
 theories/IncrProof.v
 theories/Ivm.v
 theories/Plan.v
+theories/ReadPlan.v
 theories/Grid.v
 theories/GridPlan.v
 theories/IvmTick.v

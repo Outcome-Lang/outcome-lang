@@ -59,6 +59,11 @@
  (libraries oc_core zarith ollang))
 
 (test
+ (name read_plan)
+ (modules read_plan)
+ (libraries oc_core zarith))
+
+(test
  (name gir_retain)
  (modules gir_retain)
  (libraries oc_core zarith))

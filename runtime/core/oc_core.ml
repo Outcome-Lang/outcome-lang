@@ -27079,6 +27079,126 @@ let citick_ivm cp po fuel ps inputs =
         | Some p -> Some (p, None)
         | None -> None)
 
+type guard_value =
+| GuardConst of value
+| GuardSlot of int
+
+type scan_guard = (int * guard_value) option
+
+(** val guard_shift : scan_guard -> scan_guard **)
+
+let guard_shift g =
+  option_map (fun pat0 ->
+    let (column, v) = pat0 in ((Stdlib.Int.succ column), v)) g
+
+(** val guard_of : int -> colop list -> scan_guard **)
+
+let rec guard_of bound = function
+| [] -> None
+| c :: rest ->
+  (match c with
+   | OSkip -> guard_shift (guard_of bound rest)
+   | OConst v -> Some (0, (GuardConst v))
+   | OSlot i ->
+     if (<=) bound i
+     then Some (0, (GuardSlot (sub i bound)))
+     else guard_shift (guard_of bound rest)
+   | OBind -> guard_shift (guard_of (Stdlib.Int.succ bound) rest))
+
+(** val guard_prepare :
+    scan_guard -> value list -> (int * value option) option **)
+
+let guard_prepare g sv =
+  option_map (fun pat0 ->
+    let (column, v) = pat0 in
+    (column,
+    (match v with
+     | GuardConst c -> Some c
+     | GuardSlot i -> nth_error sv i)))
+    g
+
+(** val guard_lookup : int -> value -> value list -> bool **)
+
+let rec guard_lookup column expected = function
+| [] -> false
+| actual :: rest ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> value_eqb expected actual)
+     (fun column' -> guard_lookup column' expected rest)
+     column)
+
+(** val guard_test : (int * value option) option -> value list -> bool **)
+
+let guard_test g vs =
+  match g with
+  | Some p ->
+    let (column, o) = p in
+    (match o with
+     | Some expected -> guard_lookup column expected vs
+     | None -> false)
+  | None -> true
+
+(** val scan_guard_for : kref -> colop list -> scan_guard **)
+
+let scan_guard_for k0 os =
+  match k0 with
+  | KNone -> guard_of 0 os
+  | _ -> None
+
+(** val guarded_rexec : rstep list -> value list -> value list list **)
+
+let rec guarded_rexec p sv =
+  match p with
+  | [] -> sv :: []
+  | r0 :: rest ->
+    (match r0 with
+     | RScan (r, e, k0, os) ->
+       let guard = guard_prepare (scan_guard_for k0 os) sv in
+       List.concat_map (fun f ->
+         if (&&)
+              ((fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+              (guard_test guard (snd f))
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> guarded_rexec rest sv'
+               | None -> [])
+         else []) (ecands e sv r k0)
+     | RNot (r, e, k0, os) ->
+       if existsb (matches_c r os sv) (ecands e sv r k0)
+       then []
+       else guarded_rexec rest sv
+     | RLet e ->
+       (match ceval sv e with
+        | Some v -> guarded_rexec rest (v :: sv)
+        | None -> [])
+     | RIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b0 -> if b0 then guarded_rexec rest sv else []
+           | _ -> [])
+        | None -> [])
+     | RIn e ->
+       (match ceval sv e with
+        | Some v ->
+          List.concat_map (fun x -> guarded_rexec rest (x :: sv)) (elems v)
+        | None -> []))
+
+(** val read_wanted : rstep list -> bool **)
+
+let read_wanted p =
+  existsb (fun st ->
+    match st with
+    | RScan (_, _, k0, os) ->
+      (match scan_guard_for k0 os with
+       | Some _ -> true
+       | None -> false)
+    | _ -> false) p
+
+(** val read_rexec : rstep list -> value list -> value list list **)
+
+let read_rexec p sv =
+  if read_wanted p then guarded_rexec p sv else rexec p sv
+
 type grid_map = value list VMap.t
 
 (** val grid_get : grid_map -> value -> value list **)
@@ -27542,7 +27662,7 @@ let rec grid_wanted = function
 (** val grid_rexec : rstep list -> value list -> value list list **)
 
 let grid_rexec p sv =
-  if grid_wanted p then grid_exec (grid_prepare p) sv else rexec p sv
+  if grid_wanted p then grid_exec (grid_prepare p) sv else read_rexec p sv
 
 (** val grid_plan_out : rmap -> prule -> db **)
 
