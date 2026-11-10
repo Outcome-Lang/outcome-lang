@@ -61,6 +61,21 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with Some rt -> Some (rt, C.f_groupfold z) | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
+(* PGroupFoldT (rewrite 7 over the table itself, GirFuseTab, OL_WASM_FUSE=1):
+   the bench library's instance for a table of three integer fields, the
+   value fields the other two in order (GirFuseTab.tchoose), the integer sum
+   (WasmTabFold.f_tabfold: a sortedness check, then hash grouping over the
+   table, UNPROVED). *)
+let blib : C.prim_lib =
+  { blib with C.pl_inst = (fun pr ats ->
+      match pr, ats with
+      | C.PGroupFoldT (_, C.VInt z, 3, kc, v1, v2), [ (C.YRef (C.YT [ C.YI; C.YI; C.YI ]) | C.YA (C.YT [ C.YI; C.YI; C.YI ])) as t ]
+        when (kc, v1, v2) = (0, 1, 2) || (kc, v1, v2) = (1, 0, 2) || (kc, v1, v2) = (2, 0, 1) ->
+          (match C.prim_rt pr ats with
+           | Some rt -> Some (rt, C.f_tabfold z kc v2 (match t with C.YRef _ -> true | _ -> false))
+           | None -> None)
+      | _ -> blib.C.pl_inst pr ats) }
+
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
     List.concat_map (fun (i : C.instr) ->
@@ -114,7 +129,10 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
      rewrite 7: a view's group code and its reader's sum replaced by
      [PGroupFold], [fuse_fold_step_ok]); =rs: [fuse_resp] alone (the
      previous =1, A/B) *)
-  let whole p = match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p in
+  (* =1 for a step program: [GirFuseTab.fuse_tab] ([fuse_fold], then
+     rewrite 7 over the order table: [PGroupFoldT], no pairs built,
+     [fuse_tab_step_ok]); =gf: [fuse_fold] alone (the previous =1, A/B) *)
+  let whole p = match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -127,6 +145,7 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   | Some "g" -> C.fuse_all p
   | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
   | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
+  | Some "gf" -> (match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
   (* =v (diagnostic): the view step on GirFuse's rewrites, no group points *)
   | Some "v" -> (match ni with Some n -> C.view_prog n (C.fuse_prog p) | None -> C.fuse_prog p)
@@ -195,10 +214,33 @@ let exp_app (ds : C.ge list) : C.ge list =
     else if i = 7 && exp_has 'd' then p1 C.PArr C.XNil
     else d) ds
 
+(* report-300x1500's step (bench/suite/report.ol; definitions 9 = spent and
+   line, 10 = lines, 11 = response), parts by subtraction (outputs differ:
+   OL_SUITE_NOCHECK=1): 'R' the response empty; 'L' lines empty (so the
+   response's join is of nothing); 'P' definition 9 keeps only the grouped
+   sums (line empty); 'Q' only the pairs (built, then dropped); 'S'
+   definition 9 empty. *)
+let exp_report (ds : C.ge list) : C.ge list =
+  let empty = C.XPrim (C.PArr, [ C.XNil ]) in
+  List.mapi (fun i d ->
+    if i = 11 && exp_has 'R' then empty
+    else if i = 10 && exp_has 'L' then empty
+    else if i = 9 && exp_has 'S' then empty
+    else if i = 9 && (exp_has 'P' || exp_has 'Q') then
+      (match d with
+       | C.XIf0 (c, C.XGLet (C.XPrim (C.PArr, [ C.XPrim (gf, [ C.XWith ([ C.XNil ], pc) ]) ]), _), f) ->
+           if exp_has 'Q' then C.XLet0 (C.XWith ([ C.XNil ], pc), empty)
+           else C.XIf0 (c, C.XGLet (C.XPrim (C.PArr, [ C.XPrim (gf, [ C.XWith ([ C.XNil ], pc) ]) ]), empty), f)
+       | C.XIf0 (c, C.XGLet (C.XPrim (C.PArr, [ a ]), _), f) ->
+           if exp_has 'Q' then empty
+           else C.XIf0 (c, C.XGLet (C.XPrim (C.PArr, [ a ]), empty), f)
+       | _ -> prerr_endline "exp_report: definition 9 not the fused shape"; d)
+    else d) ds
+
 let fuse ?ni (p : C.gprog) : C.gprog =
   let p = fuse0 ?ni p in
   if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
-  else { C.gp_defs = exp_app (List.map exp_rw p.C.gp_defs); C.gp_main = exp_rw p.C.gp_main }
+  else { C.gp_defs = exp_report (exp_app (List.map exp_rw p.C.gp_defs)); C.gp_main = exp_rw p.C.gp_main }
 
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
@@ -301,7 +343,7 @@ let prim_str (p : C.prim) : string =
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch (_, u) -> if u then "PBsearchU" else "PBsearch" | C.PRBsearch _ -> "PRBsearch"
   | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
-  | C.PGroupFold _ -> "PGroupFold"
+  | C.PGroupFold _ -> "PGroupFold" | C.PGroupFoldT _ -> "PGroupFoldT"
 
 (* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)
 let dump_full = Sys.getenv_opt "OL_WASM_FUSE_DUMP" = Some "2"

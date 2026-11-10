@@ -5984,6 +5984,86 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     no pairs), which needs the pair code `pc` proved to emit one pair per
     order row once the request guard holds (a `GirFuse.bsub`-style
     analysis) and `sort_dedup` of duplicates when several requests match.
+- **Full rewrite 7: `PGroupFoldT` over the order table (tenth holder,
+  2026-11-09; GIR side proved, Print Assumptions closed, whole tree builds;
+  the Wasm instance NOT proved).**
+  - *The primitive* (`theories/Gir.v`): `PGroupFoldT c z n kc v1 v2`. Its
+    `prim_sem` on `[tg]` (an array or a carried table, `tab_rows`) is by
+    definition `PGroupFold`'s on the pairs `tpairs n kc v1 v2 rows` (per
+    row `GT xs` of `n` fields, `GT [GT [xs.kc]; GT [xs.v1; xs.v2]]`, in
+    table order; `None` if a row has another shape), and `None` when the
+    row count is not `in_range` (the original's `PLen` fails there).
+    `gfold_sem c z l` is `PGroupFold`'s body as a definition (`PGroupFold`'s
+    own case is unchanged, so rewrite 7's proofs are untouched). Erase
+    case: `GirFrame.gfold_sem_erase`, `tpair_erase`, `tpairs_erase`.
+    `GirWasm.prim_rt`: one case, the integer sum over a table, result
+    `YL (YT [kt; YSum YI YU])` with `kt` the key field's type.
+  - *The rewrite* (`theories/GirFuseTab.v`): after `fuse_fold`, report's
+    definition 9 is `if(chk9; glet(PArr(PGroupFold ts t cadd z [with([nil];
+    pc)]); B'); bail)` with `pc = outp g14 cs (innp g13 kc v1 v2)`:
+    `outp` scans the request table `g14`, each row through the guards `cs`
+    (`gtree`: nested `if(c; .; v2)`), and runs `innp` (a scan of the
+    3-field table `g13` consing `tup(tup(x.kc); tup(x.v1; x.v2))` per
+    row) from the accumulator. `tsub` (parameters by `tpar`, untrusted,
+    checked by `teq2`; `tchoose` untrusted: where the instance exists)
+    replaces that `PGroupFold` by `tgf` =
+    `if(gcond g14 cs; PGroupFoldT cadd z 3 kc v1 v2 [g13]; <the original>)`
+    with `gcond` = `PLen(g14) = 1` and the guards true of request row 0
+    (evaluated in the very environment `pc`'s one round has:
+    `with([0; nil; nil]; let(PGet(g14; v0); gtest cs))`). With several
+    matching requests (copies of the pairs) or none, the original runs, so
+    no `sort_dedup` reasoning about duplicates is needed.
+  - *Lemmas* (all `refines`-shaped, Print Assumptions closed):
+    `innp_round` (one round: the row's pair in front), `innp_ok` (`tpairs
+    3 kc v1 v2 rows = Some P -> geval G (GL l :: rho) (innp g kc v1 v2) =
+    Some (GL (P ++ l))`, by `GirFuseResp.range_concat`), `gtree_ok` (guards
+    true: `gtree cs x` is `x`), `tgf_ok` (`geval (tgf ...) = Some v ->
+    geval (PGroupFold ts t c z [with([nil]; outp ...)]) = Some v`),
+    `tsub_ok`, `trw_ok` (at the definition's `PArr` under rewrite 7's
+    guard), `tab_prog_ok`; `fuse_tab ni = tab_prog o fuse_fold ni`,
+    `fuse_tab_ok : run_prog (fuse_tab (length inputs) p) inputs = Some v ->
+    run_prog p inputs = Some v`, `fuse_tab_step_ok` (the `ir_step_ref`
+    corollary, as `fuse_fold_step_ok`).
+  - *The Wasm instance* (`theories/WasmTabFold.v`, bench library, **NOT
+    proved**, registered in `girwasm.ml` with the UNPROVED comment):
+    `f_tabfold z kc v2 byref` for a table of three integer fields (a
+    carried table's header, or an array view (ptr, count)), `tchoose`'s
+    field orders only. It checks the rows strictly increasing
+    (lexicographic, signed; a trap otherwise, the fallback), then scans the
+    table from the last row to the first, adding field `v2` to its key's
+    slot (open addressing, Fibonacci hash, a flag byte per slot zeroed by
+    `memory.fill`; the range check of `enc` after each step, a failed step
+    marks the group `GInr GU`), heapsorts the used slots by key and emits
+    the cells (key, sum block) from the largest key down, one allocation
+    for all. Why that is `prim_sem`'s answer: a strictly sorted integer
+    table has distinct pairs (each pair holds the whole row), so the pairs'
+    `sort_dedup` only sorts them by (key, v1, v2), and with the key fixed
+    the table's order is (v1, v2) order: `cfold`'s right fold over a group
+    is the backward scan. A proof would refine `GroupCore` the same way as
+    `f_groupfold`'s.
+  - Wiring: `OL_WASM_FUSE=1` compiles `GirFuseTab.fuse_tab` for step
+    programs; `=gf` is `fuse_fold` (the previous `=1`), `=rs` is
+    `fuse_resp` (its Wasm is all proved library code: neither
+    `PGroupFold` nor `PGroupFoldT` occurs). Dump (`OL_WASM_FUSE_DUMP=2`):
+    def 9 = `if(PBin eq(PLen(g16); 0); glet(PArr(if(if(PBin eq(PLen(g14);
+    1); with([0; nil; nil]; let(PGet(g14; v0); if(... "GET"; if(...
+    "/report"; true; false); false))); false); PGroupFoldT(g13);
+    PGroupFold(...))); ...); bail)`.
+  - Measurement tooling: `runtime/bench/suite.ml` now lets
+    `OL_SUITE_NOCHECK=1` skip the first tick's comparison with `ist_tick`
+    too (before, a variant whose outputs differ stopped after ONE cold
+    step, so `OL_WASM_FUSE_EXP` timings of such variants were single cold
+    steps: discard any taken that way). `girwasm.ml`'s `exp_report`:
+    report's parts by subtraction (`R` response empty, `L` lines empty,
+    `P` definition 9 keeps only the grouped sums, `Q` only the pairs, `S`
+    definition 9 empty).
+  - Measured (`abx.sh`, 7 rounds interleaved, benchq headless 2 cores,
+    medians (min-max), µs; my own `check.sh` run and other agents' builds
+    in Docker at the same time, so absolute times are high and spread):
+    report-300x1500 unfused 234.3 (197.9-294.7), `rs` 218.5, `gf` 146.5
+    (130.7-168.5), `1` **92.1 (84.6-132.6)**: 0.63 of `gf`. todo-get-1000
+    (5 rounds): unfused 191.3, `rs` 48.0, `1` 51.5 (within the noise of
+    `rs`; the rewrite does not fire there).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

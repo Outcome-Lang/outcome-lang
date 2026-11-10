@@ -347,7 +347,38 @@ Proof.
   rewrite (erase_refree a (cfold_refree _ _ _ _ E)). reflexivity.
 Qed.
 
-Lemma prim_sem_erase : forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
+(** [PGroupFoldT]'s parts see no location either. *)
+Lemma gfold_sem_erase : forall c z l, gfold_sem c z (map erase l) = option_map erase (gfold_sem c z l).
+Proof.
+  intros c z l. unfold gfold_sem. cbv zeta.
+  rewrite (sort_dedup_erase pair_cmp pair_cmp_erase), kdec1_erase.
+  destruct (forallb kdec1 (sort_dedup pair_cmp l)); [| reflexivity].
+  rewrite ggroup_erase, map_map.
+  replace (map (fun x => growg (erase x)) (ggroup (sort_dedup pair_cmp l)))
+    with (map erase (map growg (ggroup (sort_dedup pair_cmp l))))
+    by (rewrite map_map; apply map_ext; intros x; symmetry; apply growg_erase).
+  rewrite (sort_dedup_erase row_cmp row_cmp_erase), map_map. ers. rewrite map_map. f_equal. f_equal.
+  apply map_ext. intros x. apply grefold_erase.
+Qed.
+
+Lemma tpair_erase : forall n kc v1 v2 r, tpair n kc v1 v2 (erase r) = option_map erase (tpair n kc v1 v2 r).
+Proof.
+  intros n kc v1 v2 r. destruct r as [| | | | l | | | | | | m l]; ers; try reflexivity.
+  cbn [tpair]. rewrite length_map, !nth_error_map.
+  destruct (Nat.eqb (length l) n); [| reflexivity].
+  destruct (nth_error l kc); [| reflexivity]. destruct (nth_error l v1); [| reflexivity].
+  destruct (nth_error l v2); [| reflexivity]. cbn [option_map]. ers. reflexivity.
+Qed.
+
+Lemma tpairs_erase : forall n kc v1 v2 t, tpairs n kc v1 v2 (map erase t) = option_map (map erase) (tpairs n kc v1 v2 t).
+Proof.
+  intros n kc v1 v2 t. unfold tpairs. induction t as [|r t IH]; [reflexivity |].
+  cbn [map all_some]. rewrite tpair_erase, IH.
+  destruct (tpair n kc v1 v2 r) as [p|]; cbn [option_map]; [| reflexivity].
+  destruct (all_some (map (tpair n kc v1 v2) t)); cbn [option_map map]; reflexivity.
+Qed.
+
+Lemma prim_sem_erase: forall p vs, prim_sem p (map erase vs) = option_map erase (prim_sem p vs).
 Proof.
   intros p vs. destruct p.
   - (* PUn *) destruct vs as [|a [|b vs]]; try reflexivity. cbn [map prim_sem]. rewrite dec_erase.
@@ -414,6 +445,11 @@ Proof.
       by (rewrite map_map; apply map_ext; intros x; symmetry; apply growg_erase).
     rewrite (sort_dedup_erase row_cmp row_cmp_erase), map_map. ers. rewrite map_map. f_equal. f_equal.
     apply map_ext. intros x. apply grefold_erase.
+  - (* PGroupFoldT *) destruct vs as [|a [|b vs]]; try reflexivity.
+    cbn [map prim_sem]. rewrite tab_rows_erase. destruct (tab_rows a) as [t|]; [| reflexivity]. cbn [option_map].
+    rewrite length_map. destruct (in_range _); [| reflexivity].
+    rewrite tpairs_erase. destruct (tpairs _ _ _ _ t) as [l|]; [| reflexivity]. cbn [option_map].
+    apply gfold_sem_erase.
 Qed.
 
 (** ** Evaluation does not see locations *)

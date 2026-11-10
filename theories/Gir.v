@@ -330,6 +330,28 @@ Definition grefold (c : ctree) (z : value) (r : gv) : gv :=
   | _ => GU
   end.
 
+(** What [PGroupFold] makes of pairs [l] ([PGroupFoldT] shares it). *)
+Definition gfold_sem (c : ctree) (z : value) (l : list gv) : option gv :=
+  let s := sort_dedup pair_cmp l in
+  if forallb kdec1 s then Some (GL (map (grefold c z) (sort_dedup row_cmp (map growg (ggroup s))))) else None.
+
+(** The pair [((k), (x, y))] of a table row of [n] fields: field [kc] the
+    key, fields [v1] and [v2] the value ([PGroupFoldT], the fusion pass's
+    rewrite 7 over the table itself). *)
+Definition tpair (n kc v1 v2 : nat) (r : gv) : option gv :=
+  match r with
+  | GT xs =>
+      if Nat.eqb (length xs) n then
+        match nth_error xs kc, nth_error xs v1, nth_error xs v2 with
+        | Some k, Some x, Some y => Some (GT [GT [k]; GT [x; y]])
+        | _, _, _ => None
+        end
+      else None
+  | _ => None
+  end.
+
+Definition tpairs (n kc v1 v2 : nat) (t : list gv) : option (list gv) := all_some (map (tpair n kc v1 v2) t).
+
 (** ** Primitives *)
 
 (** A piece of text [PAppend] writes, over its arguments (after the
@@ -393,10 +415,14 @@ Inductive prim : Type :=
 | PAppend (ps : list rpiece)
                             (* a string, then the pieces over the other arguments ([render]):
                                the string builder of the fusion pass (GirFuse) *)
-| PGroupFold (ts : list ty) (t : ty) (c : ctree) (z : value).
+| PGroupFold (ts : list ty) (t : ty) (c : ctree) (z : value)
                             (* pairs [(K, v)] (key of type [ts], value of type [t]) to the
                                group code's rows by key, each row's values folded by [c]
                                from [z] ([grefold]): the fusion pass's rewrite 7 *)
+| PGroupFoldT (c : ctree) (z : value) (n kc v1 v2 : nat).
+                            (* [PGroupFold] over the pairs [tpair n kc v1 v2] of a table's
+                               rows, in table order: rewrite 7 over the table itself
+                               (GirFuseTab) *)
 
 Definition raws (l : list gv) : option (list value) :=
   all_some (map (fun g => match g with GRaw v => Some v | _ => None end) l).
@@ -459,6 +485,14 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
   | PGroupFold _ _ c z, [GL l] =>
       let s := sort_dedup pair_cmp l in
       if forallb kdec1 s then Some (GL (map (grefold c z) (sort_dedup row_cmp (map growg (ggroup s))))) else None
+  | PGroupFoldT c z n kc v1 v2, [tg] =>
+      match tab_rows tg with
+      | Some t =>
+          if in_range (Z.of_nat (length t)) then
+            match tpairs n kc v1 v2 t with Some l => gfold_sem c z l | None => None end
+          else None
+      | None => None
+      end
   | _, _ => None
   end.
 
