@@ -9721,81 +9721,6 @@ val tab_prog : gprog -> gprog
 
 val fuse_tab : int -> gprog -> gprog
 
-val is_sub : prim -> bool
-
-val primeq3 : prim -> prim -> bool
-
-val teq3 : ge -> ge -> bool
-
-val blk : ge -> ge -> ge -> ge -> ge -> ge list
-
-val bcond : int -> ge -> ge list -> ge -> bool
-
-val lbody : int -> rpiece list -> ge
-
-val ainner : int -> int -> int -> bool -> bool -> rpiece list -> ge
-
-val around : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
-
-val aloop : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
-
-val kstep : int -> ge
-
-val kchk : int -> ge
-
-val jloop : ge
-
-val rowj : gv -> gv -> ge
-
-val d11t : ty list -> ty list -> int -> int -> gv -> gv -> ge
-
-val gtree3 : ge list -> ge -> ge
-
-val scan19 : int -> ge
-
-val tkt : int -> int -> int -> int -> ge
-
-val a1t : int -> ge
-
-val a2t : ge
-
-val pc10t : int -> ge list -> int -> int -> int -> int -> ge
-
-val gcond10 : int -> ge list -> int -> ge
-
-val ct : int -> int -> int -> int -> int -> ge list -> ge list -> int -> ge
-
-val fresp : gv -> gv -> ge
-
-val ft :
-  int -> Big_int_Z.big_int -> int -> int -> int -> int -> int -> int -> int
-  -> int -> bool -> bool -> rpiece list -> gv -> gv -> ge
-
-val d9par :
-  ge -> (((((int * ty list) * ty) * Big_int_Z.big_int) * ge) * ge) option
-
-val lpar2 :
-  ge -> ((((((((ty list * ty
-  list) * int) * int) * int) * int) * bool) * bool) * rpiece list) option
-
-val gcs3 : ge -> (ge list * ge) option
-
-val d10p : ge -> (((((int * ge list) * int) * int) * int) * int) option
-
-val d10par :
-  ge -> (((((((((((ty list * ty list) * int) * ty
-  list) * ty) * ge) * int) * ge list) * int) * int) * int) * int) option
-
-val d11par : ge -> ((((ty list * ty list) * int) * gv) * gv) option
-
-val lrw : int -> ge -> ge -> ge -> (ge * ge) option
-
-val lscan : int -> ge list -> ge list -> ge -> ge list option
-
-val lines_prog : int -> gprog -> gprog
-
-val fuse_lines : int -> gprog -> gprog
-
 val strcmp_loop : instr list
 
 val word_loop : instr list
@@ -9807,16 +9732,6 @@ val concat_pre : instr list
 val concat_post : instr list
 
 val f_concat : int -> func
-
-val show_loop : instr list
-
-val show_set : instr list
-
-val show_end : instr list
-
-val show_pre : instr list
-
-val f_show : int -> func
 
 val flat_col0 : gty -> bool
 
@@ -9852,6 +9767,104 @@ val pbs_test : int -> gty -> Big_int_Z.big_int -> bool -> instr list
 val f_rbs : gty list -> func
 
 val f_pbs : gty -> gty -> bool -> func
+
+val is_sub : prim -> bool
+
+val primeq3 : prim -> prim -> bool
+
+val teq3 : ge -> ge -> bool
+
+val blk : ge -> ge -> ge -> ge -> ge -> ge list
+
+val bcond : int -> ge -> ge list -> ge -> bool
+
+val lbody : int -> rpiece list -> ge
+
+val ainner : int -> int -> int -> bool -> bool -> rpiece list -> ge
+
+val around : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
+
+val aloop : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
+
+val kstep : int -> ge
+
+val kchk : int -> ge
+
+val aroundF : int -> int -> rpiece list -> ge
+
+val aloopF : int -> int -> rpiece list -> ge
+
+val astep : int -> int -> ge
+
+val achk : int -> int -> ge
+
+val bodyx : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
+
+val jloop : ge
+
+val rowj : gv -> gv -> ge
+
+val d11t : ty list -> ty list -> int -> int -> gv -> gv -> ge
+
+val gtree3 : ge list -> ge -> ge
+
+val scan19 : int -> ge
+
+val tkt : int -> int -> int -> int -> ge
+
+val a1t : int -> ge
+
+val a2t : ge
+
+val pc10t : int -> ge list -> int -> int -> int -> int -> ge
+
+val gcond10 : int -> ge list -> int -> ge
+
+val ct : int -> int -> int -> int -> int -> ge list -> ge list -> int -> ge
+
+val fresp : gv -> gv -> ge
+
+val ft :
+  int -> Big_int_Z.big_int -> int -> int -> int -> int -> int -> ge -> gv ->
+  gv -> ge
+
+val d9par :
+  ge -> (((((int * ty list) * ty) * Big_int_Z.big_int) * ge) * ge) option
+
+val lpar2 :
+  ge -> ((((((((ty list * ty
+  list) * int) * int) * int) * int) * bool) * bool) * rpiece list) option
+
+val gcs3 : ge -> (ge list * ge) option
+
+val d10p : ge -> (((((int * ge list) * int) * int) * int) * int) option
+
+val d10par :
+  ge -> (((((((((((ty list * ty list) * int) * ty
+  list) * ty) * ge) * int) * ge list) * int) * int) * int) * int) option
+
+val d11par : ge -> ((((ty list * ty list) * int) * gv) * gv) option
+
+val lsel :
+  bool -> int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
+
+val lrw : bool -> int -> ge -> ge -> ge -> (ge * ge) option
+
+val lscan : bool -> int -> ge list -> ge list -> ge -> ge list option
+
+val lines_prog : bool -> int -> gprog -> gprog
+
+val fuse_lines : bool -> int -> gprog -> gprog
+
+val show_loop : instr list
+
+val show_set : instr list
+
+val show_end : instr list
+
+val show_pre : instr list
+
+val f_show : int -> func
 
 val cw1 : int -> int -> Big_int_Z.big_int -> Big_int_Z.big_int -> instr list
 

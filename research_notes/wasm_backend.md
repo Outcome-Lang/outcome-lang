@@ -6345,8 +6345,8 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     a cursor in the scan's accumulator; (d) `PGroupFoldT`'s instance
     (item 3, unproved code): a few µs, and its proof against `GroupCore`
     (the sibling `wasm-gproof` piece's method for `f_groupfold`).
-- **Report's lines straight into the response body (eleventh holder =
-  fifth of round 5, 2026-11-09; `theories/GirFuseLines.v`, GIR side
+- **Report's lines straight into the response body (eleventh holder,
+  fusion round 5, 2026-11-09; `theories/GirFuseLines.v`, GIR side
   proved, Print Assumptions closed for every theorem, whole tree builds;
   no new primitive, no Wasm change: the fused code uses `PGroupFoldT`,
   `PAppend`, `PBsearch`, `PGet` and native `OLt`/`OEq`/`OSub`).**
@@ -6416,6 +6416,28 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     chained): every hash equal to the Rust suite's, nothing bails, differs
     or is refused. Friendzi (`fz.sh`, `FZ_NOPROVE=1`): 438/438 both
     settings, through the generated code, equal to `tick`.
+- **The customer lookup without searches when aligned (deliverable 2 of
+  round 5; GirFuseLines.v, proved, closed, whole tree builds).** A merge
+  join proper needs a cursor carried beside the body, i.e. a tuple
+  accumulator, which GIR boxes (a heap block per round, and the body would
+  no longer be at the arena top: every `PAppend` would copy); so the
+  cursor is replaced by a run-time alignment check instead.
+  - `achk cS g10` (one pass, native `OEq`): the customer table has as many
+    rows as the sums and row j's first column equals sum j's key. With
+    `kchk` (keys strictly increasing) that makes the customers strictly
+    increasing, so sum j's searches return exactly j and j + 1
+    (`bs_aligned`, by `GirProof.gbs_spec` and `WasmSearch.gbs_some`), and
+    the body loop takes customer j directly: `aloopF` (per round two
+    `PGet`s, two projections, the `PAppend`; no search, no comparison).
+    `bodyx = if(achk; aloopF; aloop)`.
+  - Lemmas: `aligned`, `bs_aligned`, `jidx`, `get_tab`, `roundF_ok`,
+    `aloopF_go`, `astep_go`, `achk_ok`, and the body interface `bok` (the
+    facts `aloop_go` gives) with `aloop_bok`, `bodyx_bok`, `lsel_bok`;
+    `ft` and `lsem_ok` now take any body `bd` with `bok`. `lsel al`
+    picks `bodyx` when `al` and the searches are the lower/upper pair
+    (`u1 = false`, `u2 = true`), else `aloop`.
+  - Wiring: `fuse_lines al ni`; `OL_WASM_FUSE=1` = `fuse_lines true`,
+    `=ln` = `fuse_lines false` (deliverable 1 alone).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

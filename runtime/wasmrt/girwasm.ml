@@ -161,8 +161,11 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   (* =1 for a step program: [GirFuseLines.fuse_lines] ([fuse_tab]'s stages
      with report's line, lines and response replaced, under a check, by one
      loop appending each line straight onto the response body,
-     [fuse_lines_step_ok]); =tb: [fuse_tab] (the previous =1, A/B) *)
-  let whole p = match ni with Some n -> C.fuse_lines n p | None -> C.fuse_all p in
+     [fuse_lines_step_ok]); =tb: [fuse_tab] (the previous =1, A/B). With
+     [true] the loop takes customer j directly when the customers are
+     aligned with the sums (a run-time check), else the two binary
+     searches; =ln: [fuse_lines false] (always the searches, A/B) *)
+  let whole p = match ni with Some n -> C.fuse_lines true n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -177,6 +180,7 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
   | Some "gf" -> (match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p)
   | Some "tb" -> (match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p)
+  | Some "ln" -> (match ni with Some n -> C.fuse_lines false n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
   (* =pre (diagnostic): [fuse_fold]'s stages before its group points *)
   | Some "pre" -> (match ni with Some n -> C.fold_prog n (C.resp_prog n (C.view_prog n (C.fuse_prog p))) | None -> p)
@@ -257,6 +261,17 @@ let exp_report (ds : C.ge list) : C.ge list =
   let empty = C.XPrim (C.PArr, [ C.XNil ]) in
   List.mapi (fun i d ->
     if i = 11 && exp_has 'R' then empty
+    (* fuse_lines' response (def 11 = if(C; glet(sums; if(kchk; with(..;
+       let(row; let(rid; let(body; row)))); bail)); orig)): 'G' only the
+       sums' array, 'K' the sums and kchk, 'A' the aligned loop without
+       its check (achk) *)
+    else if i = 11 && (exp_has 'G' || exp_has 'K' || exp_has 'A') then
+      (match d with
+       | C.XIf0 (c, C.XGLet (a, C.XIf0 (k, C.XWith (es, C.XLet0 (r1, C.XLet0 (r2, C.XLet0 (C.XIf0 (_, fast, _), fr)))), f)), o) ->
+           if exp_has 'G' then C.XIf0 (c, C.XGLet (a, empty), o)
+           else if exp_has 'K' then C.XIf0 (c, C.XGLet (a, C.XIf0 (k, empty, f)), o)
+           else C.XIf0 (c, C.XGLet (a, C.XIf0 (k, C.XWith (es, C.XLet0 (r1, C.XLet0 (r2, C.XLet0 (fast, fr)))), f)), o)
+       | _ -> prerr_endline "exp_report: definition 11 not fuse_lines' shape"; d)
     else if i = 10 && exp_has 'L' then empty
     else if i = 9 && exp_has 'S' then empty
     else if i = 9 && (exp_has 'P' || exp_has 'Q') then
