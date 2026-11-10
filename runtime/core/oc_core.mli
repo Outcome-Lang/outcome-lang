@@ -9248,11 +9248,13 @@ val keep_tabs :
 
 val fresh_i32s : int -> cst0 -> int list * cst0
 
+val tab_type_ok : (gty * ty list) -> bool
+
+val row_size_ok : ty list -> bool
+
 val cstep0 :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
   ty list list -> cst0 -> (func * cst0) option
-
-val tab_type_ok : (gty * ty list) -> bool
 
 val cload :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> cst0 ->

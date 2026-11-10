@@ -1639,6 +1639,20 @@ Fixpoint fresh_i32s (n : nat) (c : cst) : list nat * cst :=
     kept ([keep_str]). Invariant after a normal return: every byte a
     carried table's rows reference (row buffers and string bytes) lies
     below global 1. *)
+
+(** The carried header must describe rows of the declared state schema. *)
+Definition tab_type_ok (x : gty * list ty) : bool :=
+  match fst x with
+  | YA t | YRef t => gty_eqb t (YT (map ty_gty (snd x)))
+  | _ => false
+  end.
+
+(** A state schema whose row size fits the i32 arithmetic of [keep_tabs]. *)
+Definition row_size_ok (tys : list ty) : bool := N.ltb (msize (YT (map ty_gty tys))) (2 ^ 32)%N.
+
+(** As [cload], the step checks that its next tables are rows of the
+    declared schemas ([tab_type_ok]: the header it writes describes them),
+    and that each schema's row size fits [keep_tabs]' i32 arithmetic. *)
 Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : option (func * cst) :=
   if forallb (forallb flat_col) outs then
     let '(Gi, pro, c0) := in_globals 0 ins (mk_cst [I32] (c_data c00) (c_insts c00)) in
@@ -1648,7 +1662,8 @@ Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : optio
     do '(rt, cm, c2) <- cexp Gs [] (gp_main p) c1;
     match rt with
     | YT ts =>
-        if Nat.eqb (length ts) (length outs + length sts) then
+        if Nat.eqb (length ts) (length outs + length sts) &&
+           forallb tab_type_ok (combine (skipn (length outs) ts) sts) && forallb row_size_ok sts then
           let (kr, c3) := fresh_vt I32 c2 in
           let (kf, c4) := fresh_vt I32 c3 in
           do '(epi, kh, c5) <- rows_epi kr ts outs c4;
@@ -1675,13 +1690,6 @@ Definition cstep (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : optio
     | _ => None
     end
   else None.
-
-(** The carried header must describe rows of the declared state schema. *)
-Definition tab_type_ok (x : gty * list ty) : bool :=
-  match fst x with
-  | YA t | YRef t => gty_eqb t (YT (map ty_gty (snd x)))
-  | _ => false
-  end.
 
 (** [load]: the state relations' facts in; the tables (arrays) into their
     headers; everything allocated is kept (global 1 := global 0). *)
