@@ -10,6 +10,7 @@ tool before running them. It is not distributed with OL.
 | --- | --- |
 | `bench/run.sh`, `bench/suite.sh` | Comparable OL, C, OCaml and Rust workloads |
 | `bench/corpus.sh` | HTTP task references and larger application workloads |
+| [Common apps](../bench/apps/README.md) | Retained inbox, sales, stock, jobs and permissions; native/incremental/Wasm scaling comparisons |
 | `bench/fusionvar/` | Frozen compiler-optimization variants |
 | [Wasm ceiling](../bench/wasmceiling/README.md) | Handwritten Wasm controls |
 | [renderer](../bench/renderer/README.md) | Historical native/browser renderer experiment, pinned source revision |

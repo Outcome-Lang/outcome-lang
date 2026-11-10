@@ -764,7 +764,10 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
           let m' =
             if not (variant 'p') then m'
             else
-              match step_layout k ins sts with
+              (* The module above contains the fused step, so profiling slot
+                 boundaries must be computed from that same program. *)
+              match step_layout { k with C.gk_step =
+                fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts with
               | None -> prerr_endline "wasm prof: no step layout"; m'
               | Some (slots, names) ->
                   let n = List.length m.C.wm_funcs in

@@ -1,8 +1,15 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
+
+; Retained-state application comparisons; independent of the frozen suite.
+(executable
+ (name appbench)
+ (modules appbench appincrprof)
+ (ocamlopt_flags (:standard -O3))
+ (libraries ollang olc unix gir_hook girwasm wasmrt))
 
 ; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
 ; generated code for it (linked whole, so a plugin finds what it uses)

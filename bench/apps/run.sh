@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# From the repository root, after building runtime/bench/appbench.exe.
+# Queue the *measure* command through benchq; never queue check or build.
+set -euo pipefail
+mode="${1:?usage: run.sh check|measure NEW_OUTPUT_DIRECTORY}"
+out="${2:?a new output directory is required}"
+case "$mode" in check|measure) ;; *) echo 'expected check or measure' >&2; exit 2;; esac
+exe="${APPBENCH_EXE:-runtime/_build/default/bench/appbench.exe}"
+[[ -x "$exe" ]] || { echo "Build $exe first" >&2; exit 2; }
+[[ ! -e "$out" ]] || { echo "Output already exists: $out" >&2; exit 2; }
+mkdir -p "$out"
+failed=0
+if [[ "$mode" == check ]]; then
+  ol="${APPBENCH_OL:-runtime/_build/default/bin/ol.exe}"
+  [[ -x "$ol" ]] || { echo "Build $ol for strict fixture checks" >&2; exit 2; }
+  for file in bench/apps/*.ol; do
+    "$ol" check "$file" --strict --fresh >> "$out/proofs.log" 2>&1 || failed=1
+  done
+  cat "$out/proofs.log"
+fi
+if [[ "$mode" == check ]]; then defaults=3; else defaults='10 100'; fi
+read -r -a scales <<< "${APPBENCH_SCALES:-$defaults}"
+read -r -a backends <<< "${APPBENCH_BACKENDS:-native incr wasm wasm-rc}"
+if [[ -n "${APPBENCH_PROFILES:-}" ]]; then
+  read -r -a profiles <<< "$APPBENCH_PROFILES"
+else
+  mapfile -t profiles < <("$exe" --list)
+fi
+limit="${APPBENCH_TIMEOUT:-180}"
+{
+  date -u +'%Y-%m-%dT%H:%M:%SZ'
+  git -c safe.directory="$(pwd)" rev-parse HEAD 2>/dev/null || echo 'git revision unavailable; use source hashes below'
+  git -c safe.directory="$(pwd)" status --short 2>/dev/null || true
+  uname -a
+  ocamlc -version
+  lscpu || true
+  taskset -pc $$ || true
+  printf 'mode=%s scales=%s backends=%s profiles=%s timeout_seconds=%s\n' \
+    "$mode" "${scales[*]}" "${backends[*]}" "${profiles[*]}" "$limit"
+  printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s\n' \
+    "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" \
+    "${OL_WASM_GAP:-unset}" "${OL_WASM_MAX_MEMORY:-unset}"
+  sha256sum "$exe" runtime/bench/appbench.ml bench/apps/*.ol bench/apps/run.sh
+} > "$out/environment.txt"
+printf 'backend\tprofile\tscale\texit_code\tlog\n' > "$out/manifest.tsv"
+for n in "${scales[@]}"; do
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo 'invalid scale' >&2; exit 2; }
+  for profile in "${profiles[@]}"; do
+    [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
+    for backend in "${backends[@]}"; do
+      kind="$backend"; fuse=1; cache=0
+      case "$backend" in
+        native|ref|incr|wasm) ;;
+        wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
+        *) echo "unknown backend: $backend" >&2; exit 2;;
+      esac
+      args=()
+      [[ "$mode" == measure ]] || args+=(--check)
+      log="$backend-$profile-$n.log"
+      echo "Running $backend $profile scale=$n ($mode)"
+      rc=0
+      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" \
+        "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
+      cat "$out/$log"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"
+      [[ "$rc" == 0 ]] || failed=1
+    done
+  done
+done
+python3 bench/apps/summarize.py "$out" | tee "$out/summary.md"
+exit "$failed"

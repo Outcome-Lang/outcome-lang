@@ -5,6 +5,10 @@ not current release benchmarks. [renderer/](renderer/) retains frozen renderer
 experiments; [llm/](llm/) contains language-writability tasks. Fresh runs belong
 in ignored output directories, with their revision and environment recorded.
 
+For small requests against growing retained state, see the
+[common application suite](apps/README.md): inboxes, sales dashboards, stock
+updates, job polling and inherited permissions, with independent native controls.
+
 `app.ol` is a todo list: `GET /` renders every todo as HTML (with escaping), `POST /add`
 adds one. `c/bench.c`, `rust/src/main.rs` and `runtime/bench/native.ml` implement the same
 app by hand. All four produce byte-identical HTML (same FNV-1a hash at every size).

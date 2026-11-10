@@ -1,0 +1,365 @@
+(* bench/apps: small requests against growing, retained application state.
+   Tests/builds run directly; every timed invocation must go through benchq.
+   The native controls deliberately use application-specific indexes. *)
+module C = Oc_core
+let vi n = C.VInt (Zint.z_of_int n)
+let vs s = C.VStr s
+let vb b = C.VBool b
+let fact r xs = Lexer.intern r, xs
+let norm = C.norm
+let fuel = 1_000_000
+let require why = function Some x -> x | None -> failwith why
+let same why a b = if not (C.db_eqb a b) then failwith why
+let read_file path =
+  let ch = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in ch)
+    (fun () -> really_input_string ch (in_channel_length ch))
+
+type action =
+  | Inbox of int | Mark of int * bool
+  | Sales of int | Price of int * int
+  | Adjust of int * int
+  | Poll of int * int | Lease of int * bool
+  | Access of string * string | Grant of string * string * bool
+
+let input rid = function
+  | Inbox u -> [fact "inbox" [rid; vi u]]
+  | Mark (m,b) -> [fact "mark_read" [rid; vi m; vb b]]
+  | Sales u -> [fact "sales" [rid; vi u]]
+  | Price (o,a) -> [fact "set_price" [rid; vi o; vi a]]
+  | Adjust (s,d) -> [fact "adjust" [rid; vi s; vi d]]
+  | Poll (q,t) -> [fact "poll" [rid; vi q; vi t]]
+  | Lease (j,b) -> [fact "set_lease" [rid; vi j; vb b]]
+  | Access (u,d) -> [fact "access" [rid; vs u; vs d]]
+  | Grant (g,d,b) -> [fact "set_grant" [rid; vs g; vs d; vb b]]
+
+type native = { act: C.value -> action -> C.db; snapshot: unit -> C.db }
+type fixture = { app: string; trace: action array; native: unit -> native }
+let ack rid b = [fact "acknowledged" [rid; vb b]]
+let selected n = List.sort_uniq compare [0; n / 2; n - 1]
+let rows n f = List.init n f
+
+let inbox n changing =
+  let size = 32 * n in
+  let trace = if changing then
+      [Mark (1,true); Inbox 0; Mark (1,false); Inbox 0; Mark (size,true)]
+    else List.map (fun u -> Inbox u) (selected n @ [n]) in
+  {app="inbox"; trace=Array.of_list trace; native=(fun () ->
+    let seen = Array.init size (fun i -> i mod 2 = 0) in
+    let bodies = Array.init size (fun i -> Printf.sprintf "Notification %d <review>" i) in
+    let act rid = function
+      | Inbox u -> if u < 0 || u >= n then [] else
+          List.filter_map (fun m -> if seen.(m) then None
+            else Some (fact "item" [rid; vi m; vs bodies.(m)]))
+            (rows 32 (fun k -> 32*u+k)) |> norm
+      | Mark (m,b) -> let ok = m >= 0 && m < size in
+          if ok then seen.(m) <- b; ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun m ->
+        fact "notification" [vi m; vi (m/32); vs bodies.(m)]) @
+      List.filter_map (fun m -> if seen.(m) then Some (fact "receipt" [vi m]) else None)
+        (rows size Fun.id)) in
+    {act; snapshot})}
+
+let amount i = (i mod 7 + 1) * 10
+let sales n changing =
+  let size = 40 * n in
+  let trace = if changing then
+      [Price (0,200); Sales 0; Price (0,amount 0); Sales 0;
+       Price (0,-1); Price (size,10)]
+    else List.map (fun u -> Sales u) (selected n @ [n]) in
+  {app="sales"; trace=Array.of_list trace; native=(fun () ->
+    let prices = Array.init size amount in
+    let totals = Array.init n (fun _ -> Array.make 4 0) in
+    Array.iteri (fun i a -> totals.(i/40).(i mod 4) <- totals.(i/40).(i mod 4) + a) prices;
+    let act rid = function
+      | Sales c -> if c < 0 || c >= n then [] else
+          norm (rows 4 (fun s -> fact "total" [rid; vi s; vi totals.(c).(s)]))
+      | Price (o,a) -> let ok = o >= 0 && o < size && a >= 0 in
+          if ok then begin
+            totals.(o/40).(o mod 4) <- totals.(o/40).(o mod 4) + a - prices.(o);
+            prices.(o) <- a
+          end; ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun i ->
+      fact "purchase" [vi i; vi (i/40); vi (i mod 4); vi prices.(i)])) in
+    {act; snapshot})}
+
+let stock n =
+  let size = 40 * n in
+  let trace = List.concat_map (fun s ->
+    [Adjust (s,-1); Adjust (s,1); Adjust (s,-101); Adjust (s,0)]) (selected size)
+    @ [Adjust (size,1)] in
+  {app="stock"; trace=Array.of_list trace; native=(fun () ->
+    let quantities = Array.make size 100 in
+    let act rid = function
+      | Adjust (s,d) ->
+          let exists = s >= 0 && s < size in
+          let ok = exists && quantities.(s) + d >= 0 in
+          if ok then quantities.(s) <- quantities.(s) + d;
+          [fact "adjusted" [rid; vb ok; vi (if exists then quantities.(s) else -1)]]
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun s -> fact "stock" [vi s; vi quantities.(s)])) in
+    {act; snapshot})}
+
+let jobs n mode =
+  let size = 40 * n in
+  let due j = if j < 32 then 100 else 1_000_000 + j in
+  let trace = match mode with
+    | "jobs-claim" -> [Lease (1,true); Poll (1,1000); Lease (1,false); Poll (1,1000); Lease (size,true)]
+    | _ -> List.map (fun q -> Poll (q, if mode="jobs-idle" then 0 else 1000)) [0;1;2;7;8] in
+  {app="jobs"; trace=Array.of_list trace; native=(fun () ->
+    let leased = Array.init size (fun j -> j < 32 && j mod 4 = 0) in
+    (* Lists sorted by deadline: idle polls stop at the first future job. *)
+    let queues = Array.init 8 (fun q -> rows ((size-1-q)/8+1) (fun k -> q+8*k)) in
+    let act rid = function
+      | Poll (q,t) ->
+          let rec gather = function
+            | [] -> []
+            | j::_ when due j > t -> []
+            | j::js -> if leased.(j) then gather js
+                else fact "ready" [rid; vi j] :: gather js in
+          if q < 0 || q >= 8 then [] else norm (gather queues.(q))
+      | Lease (j,b) -> let ok = j >= 0 && j < size in
+          if ok then leased.(j) <- b; ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun j -> fact "job" [vi j; vi (j mod 8); vi (due j)]) @
+      List.filter_map (fun j -> if leased.(j) then Some (fact "lease" [vi j]) else None)
+        (rows size Fun.id)) in
+    {act; snapshot})}
+
+let group t g = Printf.sprintf "tenant-%d/group-%d" t g
+let user t u = Printf.sprintf "tenant-%d/user-%d" t u
+let document t = Printf.sprintf "tenant-%d/report" t
+let permissions n changing =
+  let trace = if changing then
+      [Grant (group 0 7,document 0,false); Access (user 0 0,document 0);
+       Grant (group 0 7,document 0,true); Access (user 0 0,document 0);
+       Access (user 0 1,document 0)]
+    else List.map (fun t -> Access (user t 0,document t)) (selected n) @
+      [Access (user 0 1,document 0); Access (user 0 0,document n); Access ("missing",document 0)] in
+  {app="permissions"; trace=Array.of_list trace; native=(fun () ->
+    let members = Hashtbl.create (4*n) and parents = Hashtbl.create (8*n)
+    and grants = Hashtbl.create n and denies = Hashtbl.create n in
+    for t = 0 to n-1 do
+      for u = 0 to 3 do Hashtbl.add members (user t u) (group t 0) done;
+      for g = 0 to 7 do Hashtbl.add parents (group t g) (group t (if g=7 then 3 else g+1)) done;
+      Hashtbl.add grants (group t 7,document t) ();
+      Hashtbl.add denies (user t 1,document t) ()
+    done;
+    let act rid = function
+      | Access (u,d) ->
+          let visited = Hashtbl.create 8 in
+          let rec walk = function
+            | [] -> false
+            | g::rest when Hashtbl.mem visited g -> walk rest
+            | g::rest -> Hashtbl.add visited g ();
+                Hashtbl.mem grants (g,d) || walk (Hashtbl.find_all parents g @ rest) in
+          let ok = not (Hashtbl.mem denies (u,d)) && walk (Hashtbl.find_all members u) in
+          [fact "decision" [rid; vb ok]]
+      | Grant (g,d,b) -> if b then Hashtbl.replace grants (g,d) () else Hashtbl.remove grants (g,d);
+          ack rid true
+      | _ -> assert false in
+    let snapshot () = norm (
+      Hashtbl.fold (fun u g xs -> fact "member" [vs u;vs g]::xs) members [] @
+      Hashtbl.fold (fun c g xs -> fact "parent" [vs c;vs g]::xs) parents [] @
+      Hashtbl.fold (fun (g,d) () xs -> fact "grant" [vs g;vs d]::xs) grants [] @
+      Hashtbl.fold (fun (u,d) () xs -> fact "deny" [vs u;vs d]::xs) denies []) in
+    {act; snapshot})}
+
+let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
+  "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke"]
+let fixture name n = match name with
+  | "inbox-read" -> inbox n false | "inbox-change" -> inbox n true
+  | "sales-read" -> sales n false | "sales-change" -> sales n true
+  | "stock-change" -> stock n
+  | "jobs-idle" | "jobs-ready" | "jobs-claim" -> jobs n name
+  | "acl-read" -> permissions n false | "acl-revoke" -> permissions n true
+  | _ -> failwith ("unknown profile: " ^ name)
+
+type engine = {
+  step: C.value -> action -> C.db -> C.db;
+  dump: unit -> C.db;
+  delta: unit -> (C.db * C.db) option;
+}
+exception Refused of string
+let engine backend p initial f =
+  let delta = ref None in
+  match backend with
+  | "native" -> let n = f.native () in
+      {step=(fun rid a _ -> n.act rid a); dump=n.snapshot; delta=(fun () -> None)}
+  | "ref" -> let state = ref initial in
+      {step=(fun _ _ ins -> let s,o = require "reference tick exhausted fuel" (C.tick fuel p !state ins) in
+         state:=s; o); dump=(fun () -> !state); delta=(fun () -> None)}
+  | "incr" -> let state = ref (C.ist_new fuel p initial) in
+      let tick = if Appincrprof.enabled then Appincrprof.step else C.ist_tick in
+      {step=(fun _ _ ins -> let (((s,a),d),o) = require "incremental tick bailed" (tick !state ins) in
+         state:=s; delta:=Some (a,d); o);
+       dump=(fun () -> !state.C.ist_db); delta=(fun () -> !delta)}
+  | "wasm" ->
+      if not Gir_hook.enabled then failwith "wasm requires OL_GEN=1";
+      if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
+      let k = match C.genh_checked fuel p with Some k -> k
+        | None -> raise (Refused "genh_checked does not cover this program") in
+      (match Girwasm.register_carried p k with Ok () -> () | Error e -> raise (Refused e));
+      List.iter (fun (kind,code) ->
+        if Gir_hook.find kind (Obj.repr code) = None then failwith "missing Wasm hook")
+        [Gir_hook.Load,k.C.gk_load; Gir_hook.Step,k.C.gk_step; Gir_hook.Dump,k.C.gk_dump];
+      let tabs = ref (require "Wasm load bailed" (C.genc_load k initial)) in
+      if Gir_hook.carried (List.map Obj.repr !tabs) <> Gir_hook.Native_tabs then
+        failwith "Wasm load returned reference tables";
+      {step=(fun _ _ ins -> let (((t,a),d),o) = require "Wasm tick bailed (no fallback)" (C.genc_tick k !tabs ins) in
+         tabs:=t; delta:=Some (a,d); o);
+       dump=(fun () -> require "Wasm dump bailed" (C.genc_dump k !tabs)); delta=(fun () -> !delta)}
+  | _ -> failwith "backend must be native|ref|incr|wasm"
+
+let measure ticks cycle =
+  let reps = ref 1 in
+  let sample count =
+    let start = Unix.gettimeofday () in
+    for _ = 1 to count do cycle () done;
+    Unix.gettimeofday () -. start in
+  let rec calibrate () =
+    let elapsed = sample !reps in
+    if elapsed < 0.02 && !reps < 1 lsl 20 then (reps := !reps * 2; calibrate ())
+    else elapsed in
+  let elapsed = calibrate () in
+  let count = if elapsed /. float !reps > 0.5 then 3 else 11 in
+  let samples = Array.init count (fun _ -> sample !reps *. 1e6 /. float (!reps * ticks)) in
+  Array.sort compare samples;
+  samples.(count/2), samples.(0), !reps, count
+
+let with_rid rid out = List.map (fun (r,xs) -> match xs with
+  | _::tail -> r,rid::tail | [] -> failwith "output without request ID") out
+
+let run backend name n check_only =
+  let f = fixture name n in
+  let oracle = f.native () in
+  let initial = oracle.snapshot () in
+  Elab.proving := false;
+  let source = Option.value ~default:("bench/apps/"^f.app^".ol") (Sys.getenv_opt "APPBENCH_SOURCE") in
+  (match Sys.getenv_opt "APPBENCH_SOURCE", Appincrprof.enabled with
+   | None,false -> ()
+   | _ -> Printf.printf "APPBENCH_DIAGNOSTIC source=%S incremental_profile=%b reuse_recursive_index=%b\n%!"
+       source Appincrprof.enabled Appincrprof.reuse_indexes);
+  let p = (Elab.compile ~file:source (read_file source)).Elab.prog in
+  let b = engine backend p initial f in
+  let state = ref initial and sequence = ref 0 in
+  let expected = Array.make (Array.length f.trace) [] in
+  let next_id () = incr sequence; vi (2_000_000_000 + !sequence) in
+  (* Two complete cycles check restoration, negative paths, and stale caches.
+     Validate every intermediate state and both delta directions, not just the
+     final state. Dumping is deliberately outside the timed loop. *)
+  for cycle = 1 to 2 do
+    Array.iteri (fun i a ->
+      let rid = next_id () in
+      let ins = input rid a in
+      let want = oracle.act rid a in
+      let s,o = require "reference preflight exhausted fuel" (C.tick fuel p !state ins) in
+      let where = Printf.sprintf "%s cycle=%d step=%d" name cycle i in
+      same (where ^ ": native/reference output") want o;
+      same (where ^ ": native/reference state") (oracle.snapshot ()) s;
+      let got = b.step rid a ins in
+      same (where ^ ": backend output") got want;
+      same (where ^ ": backend state") (b.dump ()) s;
+      (match b.delta () with
+       | None -> ()
+       | Some (adds,dels) ->
+           same (where ^ ": additions") adds (C.fresh s !state);
+           same (where ^ ": deletions") dels (C.fresh !state s));
+      state:=s; expected.(i)<-want) f.trace;
+    same (name ^ ": trace did not restore seed") !state initial
+  done;
+  let cycle () = Array.iteri (fun i a ->
+    let rid = next_id () in
+    let ins = input rid a in
+    let got = b.step rid a ins in
+    same (name ^ ": timed/warm output") got (with_rid rid expected.(i))) f.trace in
+  (* Dumps may flush module caches; warm again after validation. *)
+  cycle ();
+  Appincrprof.reset ();
+  (match Sys.getenv_opt "APPBENCH_LOOP_SECONDS" with
+   | Some seconds when not check_only ->
+       let deadline = Unix.gettimeofday () +. float_of_string seconds in
+       while Unix.gettimeofday () < deadline do cycle () done
+   | _ -> ());
+  let median,minimum,reps,samples = if check_only then (0.,0.,0,0)
+    else measure (Array.length f.trace) cycle in
+  same (name ^ ": final state drift") (b.dump ()) initial;
+  if backend="wasm" && !Girwasm.traps <> 0 then failwith "Wasm trapped";
+  Printf.printf "APPBENCH backend=%s profile=%s scale=%d facts=%d ticks=%d status=%s median_us=%.3f min_us=%.3f reps=%d samples=%d checked_ticks=%d\n%!"
+    backend name n (List.length initial) (Array.length f.trace)
+    (if check_only then "checked" else "ok") median minimum reps samples !sequence;
+  Appincrprof.report ()
+
+(* Untimed invalidation checks for the benchmark-only recursive-index probe.
+   Queries observe the old state during a mutation tick, as normal OL does. *)
+let check_index_cache () =
+  if not (Appincrprof.enabled && Appincrprof.reuse_indexes) then
+    failwith "set APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1";
+  Elab.proving := false;
+  let p = (Elab.compile {|
+input ask(rid: int, root: str)
+input insert(child: str, parent: str)
+input erase(child: str, parent: str)
+state edge(child: str, parent: str) { key child, parent. }
+view reachable(rid: int, node: str)
+reachable(r, x) :- ask(r, x).
+reachable(r, y) :- reachable(r, x), edge(x, y).
+output found(rid: int, node: str)
+found(r, x) :- reachable(r, x).
+next edge(x, y) :- edge(x, y), not erase(x, y).
+next edge(x, y) :- insert(x, y).
+|}).Elab.prog in
+  let seed = norm (List.init 40 (fun t -> fact "edge" [vs (group t 0); vs (group t 1)]) @
+    [fact "edge" [vs (group 0 1); vs (group 0 2)]; fact "edge" [vs (group 0 2); vs (group 0 1)]]) in
+  let edge op a b = fact op [vs (group 0 a);vs (group 0 b)] in
+  let commands = [
+    []; [edge "insert" 2 3]; []; [edge "erase" 0 1]; [];
+    [edge "insert" 0 1]; []; [edge "insert" 0 1]; [];
+    [edge "erase" 2 3; edge "insert" 2 4]; [];
+    List.map (fun (_,xs) -> fact "erase" xs) seed @ [edge "erase" 2 4]; [];
+    List.map (fun (_,xs) -> fact "insert" xs) seed; []] in
+  let ref_state = ref seed and state = ref (C.ist_new fuel p seed) and count = ref 0 in
+  Appincrprof.reset ();
+  for _ = 1 to 4 do
+    List.iter (fun mutations ->
+      incr count;
+      let inputs = norm (fact "ask" [vi !count;vs (group 0 0)] :: mutations) in
+      let next,want = require "cache check reference" (C.tick fuel p !ref_state inputs) in
+      let (((s,a),d),out) = require "cache check prototype" (Appincrprof.step !state inputs) in
+      same "cache check output after graph edit" out want;
+      same "cache check state after graph edit" s.C.ist_db next;
+      same "cache check additions" a (C.fresh next !ref_state);
+      same "cache check deletions" d (C.fresh !ref_state next);
+      ref_state:=next; state:=s) commands
+  done;
+  if !Appincrprof.ticks=0 then failwith "cache check did not reach the instrumented CId path";
+  Printf.printf "INDEX_CACHE_CHECK ticks=%d passed (inserts, deletions, duplicate insert, same-size replacement, cycles, empty graph, restore)\n%!" !count
+
+let () =
+  if Array.length Sys.argv = 2 && Sys.argv.(1)="--list" then
+    List.iter print_endline profiles
+  else if Array.length Sys.argv = 2 && Sys.argv.(1)="--check-index-cache" then
+    check_index_cache ()
+  else begin
+    if Array.length Sys.argv < 4 || Array.length Sys.argv > 5 then begin
+      prerr_endline "usage: appbench native|ref|incr|wasm PROFILE SCALE [--check] (run from repo root)";
+      exit 2
+    end;
+    let backend = Sys.argv.(1) and name = Sys.argv.(2) in
+    try
+      let n = int_of_string Sys.argv.(3) in
+      if n < 1 || n > 100_000 then failwith "scale must be 1..100000";
+      let check_only = Array.length Sys.argv=5 in
+      if check_only && Sys.argv.(4) <> "--check" then failwith "expected --check";
+      run backend name n check_only
+    with
+    | Refused why ->
+        Printf.printf "APPBENCH backend=%s profile=%s scale=%s status=refused reason=%S\n%!" backend name Sys.argv.(3) why;
+        exit 3
+    | e ->
+        Printf.eprintf "APPBENCH backend=%s profile=%s scale=%s status=error reason=%S\n%!"
+          backend name Sys.argv.(3) (Printexc.to_string e);
+        exit 1
+  end

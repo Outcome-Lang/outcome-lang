@@ -1,0 +1,2465 @@
+{
+  "recorded_at_utc": "2026-11-10T19:16:55Z",
+  "base_runtime_revision": "5bb7e55f72c19a4fdadbf8231e3ce64cceb98933",
+  "note": "Diagnostic investigation, not a replacement for the baseline matrix. Benchmark and profiler changes were uncommitted; identify them by hashes.",
+  "environment": "Intel Core i5-13600KF; Docker ol-dev:wasmrt on Windows/WSL2; OCaml 5.3.0+flambda; Linux CPU 3, 6GiB container limit; benchq headless 2 Windows cores (0,1). Other host activity unmeasured.",
+  "image_id": "sha256:805f1f7a3518773a6f9ea8a8787790b806c2b828d8338e1b4dd3d46e0e2289c5",
+  "flags": "OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE=1 OL_WASM_REACH_CACHE=0, plus per-command settings below",
+  "sampling": "Same 20ms adaptive batches and 11 samples as appbench. INCR_PHASE values are means per profiled tick, including calibration; nested phases overlap. Wasm at-exit counters also include preflight/warmup. Instruction counts are estimates, not CPU time.",
+  "sha256": {
+    "runtime/_build/default/bench/appbench.exe": "77ce47eec94407da5294e2c40cab8cbe517085aab34c705d28f14c03139f217b",
+    "runtime/bench/appbench.ml": "667bb18f5fbf44a1411d0c4b87205094f5e35401f5ebdfd7179632870b8fd156",
+    "runtime/bench/appincrprof.ml": "a9ef446ae6a9a2717fb359ebcdb9ba434a165f4521ca711d542625e895606993",
+    "runtime/wasmrt/girwasm.ml": "5b6eb96da4542a140412ce90abda3494d3ff1ffbeac7ca881792b643d8682bf4",
+    "bench/apps/inbox.ol": "894308e7c1e3d097243f13d2d41d9e099f0385ae2f46b02fee642911fb325e4d",
+    "bench/apps/jobs.ol": "1b778a4fbede0995a97113974e734b78a99791ea3bbaa4d66711d28f238361be",
+    "bench/apps/permissions.ol": "ae9748ad04631362a64462e25ca7e8618da03b8b50ad195edff69cbb487f9cda",
+    "bench/apps/sales.ol": "100ada6c25ce10702b26c11785dca1374cc6fa910fb23548c77bdeb05a20f169",
+    "bench/apps/stock.ol": "55f6a82439e1a92b86da23d17dc286072301cc58c04726311f282d3d6be7dbbe",
+    "bench/apps/probes/sales-readonly.ol": "aae6866e3113fc3bafcaf47397edf6418085ef4f4fb160bff97f878fe2d20564",
+    "bench/apps/profile.sh": "d7712a11255986523a2ca43e0c8b80de512e06f38f53e9ae5fa68485fe58910d"
+  },
+  "commands": [
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 runtime/_build/default/bench/appbench.exe incr sales-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 runtime/_build/default/bench/appbench.exe incr sales-change 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 runtime/_build/default/bench/appbench.exe incr stock-change 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 runtime/_build/default/bench/appbench.exe incr acl-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 runtime/_build/default/bench/appbench.exe incr acl-revoke 1000 ",
+    "timeout 180 env OL_WASM_PROF=2 runtime/_build/default/bench/appbench.exe wasm sales-read 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 runtime/_build/default/bench/appbench.exe wasm sales-read 1000 ",
+    "timeout 180 env OL_WASM_PROF=2 runtime/_build/default/bench/appbench.exe wasm sales-change 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 runtime/_build/default/bench/appbench.exe wasm sales-change 1000 ",
+    "timeout 180 env OL_WASM_PROF=2 runtime/_build/default/bench/appbench.exe wasm stock-change 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 runtime/_build/default/bench/appbench.exe wasm stock-change 1000 ",
+    "timeout 180 env OL_WASM_PROF=2 runtime/_build/default/bench/appbench.exe wasm acl-read 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 runtime/_build/default/bench/appbench.exe wasm acl-read 1000 ",
+    "timeout 180 env APPBENCH_LOOP_SECONDS=2 OL_WASM_VARIANT=p runtime/_build/default/bench/appbench.exe wasm sales-read 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 OL_WASM_RECLAIM=67108864 runtime/_build/default/bench/appbench.exe wasm sales-read 1000 ",
+    "timeout 180 env APPBENCH_LOOP_SECONDS=2 OL_WASM_VARIANT=p runtime/_build/default/bench/appbench.exe wasm stock-change 1000 ",
+    "timeout 180 env OL_WASM_PROF=1 OL_WASM_RECLAIM=67108864 runtime/_build/default/bench/appbench.exe wasm stock-change 1000 ",
+    "timeout 180 env APPBENCH_SOURCE=bench/apps/probes/sales-readonly.ol OL_WASM_PROF=1 runtime/_build/default/bench/appbench.exe wasm sales-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=0 runtime/_build/default/bench/appbench.exe incr acl-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=0 runtime/_build/default/bench/appbench.exe incr acl-revoke 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1 runtime/_build/default/bench/appbench.exe incr acl-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1 runtime/_build/default/bench/appbench.exe incr acl-revoke 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1 runtime/_build/default/bench/appbench.exe incr acl-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=1 runtime/_build/default/bench/appbench.exe incr acl-revoke 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=0 runtime/_build/default/bench/appbench.exe incr acl-read 1000 ",
+    "timeout 180 env APPBENCH_PROFILE_INCR=1 APPBENCH_REUSE_RECURSIVE_INDEX=0 runtime/_build/default/bench/appbench.exe incr acl-revoke 1000 "
+  ],
+  "experiments": [
+    {
+      "name": "acl-read-boundary",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 95.904,
+        "min_us": 90.328,
+        "reps": 64,
+        "samples": 11,
+        "checked_ticks": 5004
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm boundary (5004 steps, mean ns per step): base (ctop) 29; inputs (size, hp, write) 337; step call 82361; decode results 307; reclaim check 13291; total outside the step call 13964"
+      ]
+    },
+    {
+      "name": "acl-read-cache0-round1",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 3002.167,
+        "min_us": 2943.734,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 168
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 150,
+          "us_per_tick": 0.315,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 150,
+          "us_per_tick": 0.264,
+          "allocated_bytes_per_tick": 576
+        },
+        "input-clear": {
+          "calls": 150,
+          "us_per_tick": 0.323,
+          "allocated_bytes_per_tick": 344
+        },
+        "next-index": {
+          "calls": 150,
+          "us_per_tick": 0.3,
+          "allocated_bytes_per_tick": 192
+        },
+        "next[deny]/all": {
+          "calls": 150,
+          "us_per_tick": 0.027,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 150,
+          "us_per_tick": 0.645,
+          "allocated_bytes_per_tick": 704
+        },
+        "next[member]/all": {
+          "calls": 150,
+          "us_per_tick": 0.547,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 150,
+          "us_per_tick": 0.033,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 150,
+          "us_per_tick": 0.326,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 450,
+          "us_per_tick": 1.507,
+          "allocated_bytes_per_tick": 891
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 150,
+          "us_per_tick": 3069.994,
+          "allocated_bytes_per_tick": 7511294
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 150,
+          "us_per_tick": 193.766,
+          "allocated_bytes_per_tick": 288224
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 150,
+          "us_per_tick": 2555.501,
+          "allocated_bytes_per_tick": 6913976
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 150,
+          "us_per_tick": 128.449,
+          "allocated_bytes_per_tick": 293040
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 150,
+          "us_per_tick": 8.389,
+          "allocated_bytes_per_tick": 11749
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 150,
+          "us_per_tick": 155.007,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 150,
+          "us_per_tick": 20.916,
+          "allocated_bytes_per_tick": 1328
+        },
+        "stratum-3[permitted]": {
+          "calls": 150,
+          "us_per_tick": 7.242,
+          "allocated_bytes_per_tick": 6223
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 150,
+          "us_per_tick": 0.982,
+          "allocated_bytes_per_tick": 1343
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 150,
+          "us_per_tick": 4.737,
+          "allocated_bytes_per_tick": 3556
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 150,
+          "us_per_tick": 0.224,
+          "allocated_bytes_per_tick": 372
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 150,
+          "us_per_tick": 2.235,
+          "allocated_bytes_per_tick": 3824
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 150,
+          "us_per_tick": 0.207,
+          "allocated_bytes_per_tick": 612
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 150,
+          "us_per_tick": 0.831,
+          "allocated_bytes_per_tick": 1420
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 150,
+          "us_per_tick": 0.253,
+          "allocated_bytes_per_tick": 624
+        },
+        "tick": {
+          "calls": 150,
+          "us_per_tick": 3096.054,
+          "allocated_bytes_per_tick": 7531521
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=150 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-read-cache0-round2",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 3124.416,
+        "min_us": 2915.919,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 168
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 150,
+          "us_per_tick": 0.189,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 150,
+          "us_per_tick": 0.219,
+          "allocated_bytes_per_tick": 576
+        },
+        "input-clear": {
+          "calls": 150,
+          "us_per_tick": 0.356,
+          "allocated_bytes_per_tick": 344
+        },
+        "next-index": {
+          "calls": 150,
+          "us_per_tick": 0.3,
+          "allocated_bytes_per_tick": 192
+        },
+        "next[deny]/all": {
+          "calls": 150,
+          "us_per_tick": 0.027,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 150,
+          "us_per_tick": 0.515,
+          "allocated_bytes_per_tick": 704
+        },
+        "next[member]/all": {
+          "calls": 150,
+          "us_per_tick": 0.505,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 150,
+          "us_per_tick": 0.025,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 150,
+          "us_per_tick": 0.323,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 450,
+          "us_per_tick": 1.486,
+          "allocated_bytes_per_tick": 891
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 150,
+          "us_per_tick": 3110.852,
+          "allocated_bytes_per_tick": 7511294
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 150,
+          "us_per_tick": 199.664,
+          "allocated_bytes_per_tick": 288224
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 150,
+          "us_per_tick": 2591.48,
+          "allocated_bytes_per_tick": 6913976
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 150,
+          "us_per_tick": 126.791,
+          "allocated_bytes_per_tick": 293040
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 150,
+          "us_per_tick": 8.767,
+          "allocated_bytes_per_tick": 11749
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 150,
+          "us_per_tick": 156.802,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 150,
+          "us_per_tick": 20.321,
+          "allocated_bytes_per_tick": 1328
+        },
+        "stratum-3[permitted]": {
+          "calls": 150,
+          "us_per_tick": 6.525,
+          "allocated_bytes_per_tick": 6223
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 150,
+          "us_per_tick": 0.892,
+          "allocated_bytes_per_tick": 1343
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 150,
+          "us_per_tick": 4.263,
+          "allocated_bytes_per_tick": 3556
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 150,
+          "us_per_tick": 0.21,
+          "allocated_bytes_per_tick": 372
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 150,
+          "us_per_tick": 2.125,
+          "allocated_bytes_per_tick": 3824
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 150,
+          "us_per_tick": 0.229,
+          "allocated_bytes_per_tick": 612
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 150,
+          "us_per_tick": 0.709,
+          "allocated_bytes_per_tick": 1420
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 150,
+          "us_per_tick": 0.192,
+          "allocated_bytes_per_tick": 624
+        },
+        "tick": {
+          "calls": 150,
+          "us_per_tick": 3134.621,
+          "allocated_bytes_per_tick": 7531521
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=150 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-read-cache1-round1",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 457.704,
+        "min_us": 408.63,
+        "reps": 8,
+        "samples": 11,
+        "checked_ticks": 636
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 618,
+          "us_per_tick": 0.109,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 618,
+          "us_per_tick": 0.132,
+          "allocated_bytes_per_tick": 576
+        },
+        "input-clear": {
+          "calls": 618,
+          "us_per_tick": 0.147,
+          "allocated_bytes_per_tick": 344
+        },
+        "next-index": {
+          "calls": 618,
+          "us_per_tick": 0.424,
+          "allocated_bytes_per_tick": 192
+        },
+        "next[deny]/all": {
+          "calls": 618,
+          "us_per_tick": 0.021,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 618,
+          "us_per_tick": 0.277,
+          "allocated_bytes_per_tick": 704
+        },
+        "next[member]/all": {
+          "calls": 618,
+          "us_per_tick": 0.333,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 618,
+          "us_per_tick": 0.043,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 618,
+          "us_per_tick": 0.153,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 1854,
+          "us_per_tick": 0.602,
+          "allocated_bytes_per_tick": 891
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 618,
+          "us_per_tick": 431.467,
+          "allocated_bytes_per_tick": 600798
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 618,
+          "us_per_tick": 187.378,
+          "allocated_bytes_per_tick": 288224
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 618,
+          "us_per_tick": 0.029,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 618,
+          "us_per_tick": 92.307,
+          "allocated_bytes_per_tick": 293040
+        },
+        "stratum-1[belongs,belongs]/reuse-index": {
+          "calls": 618,
+          "us_per_tick": 2.099,
+          "allocated_bytes_per_tick": 3112
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 618,
+          "us_per_tick": 6.249,
+          "allocated_bytes_per_tick": 11749
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 618,
+          "us_per_tick": 121.195,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 618,
+          "us_per_tick": 18.512,
+          "allocated_bytes_per_tick": 1328
+        },
+        "stratum-3[permitted]": {
+          "calls": 618,
+          "us_per_tick": 4.829,
+          "allocated_bytes_per_tick": 6223
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 618,
+          "us_per_tick": 0.796,
+          "allocated_bytes_per_tick": 1343
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 618,
+          "us_per_tick": 3.14,
+          "allocated_bytes_per_tick": 3556
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 618,
+          "us_per_tick": 0.12,
+          "allocated_bytes_per_tick": 372
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 618,
+          "us_per_tick": 1.93,
+          "allocated_bytes_per_tick": 3824
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 618,
+          "us_per_tick": 0.154,
+          "allocated_bytes_per_tick": 612
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 618,
+          "us_per_tick": 0.972,
+          "allocated_bytes_per_tick": 1420
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 618,
+          "us_per_tick": 0.169,
+          "allocated_bytes_per_tick": 624
+        },
+        "tick": {
+          "calls": 618,
+          "us_per_tick": 445.157,
+          "allocated_bytes_per_tick": 621023
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=true",
+        "INCR_PROFILE ticks=618 reuse_recursive_index=true (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-read-cache1-round2",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 513.668,
+        "min_us": 410.626,
+        "reps": 8,
+        "samples": 11,
+        "checked_ticks": 636
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 618,
+          "us_per_tick": 0.125,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 618,
+          "us_per_tick": 0.231,
+          "allocated_bytes_per_tick": 576
+        },
+        "input-clear": {
+          "calls": 618,
+          "us_per_tick": 0.149,
+          "allocated_bytes_per_tick": 344
+        },
+        "next-index": {
+          "calls": 618,
+          "us_per_tick": 0.495,
+          "allocated_bytes_per_tick": 192
+        },
+        "next[deny]/all": {
+          "calls": 618,
+          "us_per_tick": 0.037,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 618,
+          "us_per_tick": 0.482,
+          "allocated_bytes_per_tick": 704
+        },
+        "next[member]/all": {
+          "calls": 618,
+          "us_per_tick": 0.341,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 618,
+          "us_per_tick": 0.024,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 618,
+          "us_per_tick": 0.209,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 1854,
+          "us_per_tick": 1.115,
+          "allocated_bytes_per_tick": 891
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 618,
+          "us_per_tick": 555.605,
+          "allocated_bytes_per_tick": 600798
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 618,
+          "us_per_tick": 250.608,
+          "allocated_bytes_per_tick": 288224
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 618,
+          "us_per_tick": 0.021,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 618,
+          "us_per_tick": 116.114,
+          "allocated_bytes_per_tick": 293040
+        },
+        "stratum-1[belongs,belongs]/reuse-index": {
+          "calls": 618,
+          "us_per_tick": 3.402,
+          "allocated_bytes_per_tick": 3112
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 618,
+          "us_per_tick": 8.568,
+          "allocated_bytes_per_tick": 11749
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 618,
+          "us_per_tick": 149.082,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 618,
+          "us_per_tick": 22.238,
+          "allocated_bytes_per_tick": 1328
+        },
+        "stratum-3[permitted]": {
+          "calls": 618,
+          "us_per_tick": 7.402,
+          "allocated_bytes_per_tick": 6223
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 618,
+          "us_per_tick": 1.084,
+          "allocated_bytes_per_tick": 1343
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 618,
+          "us_per_tick": 4.835,
+          "allocated_bytes_per_tick": 3556
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 618,
+          "us_per_tick": 0.137,
+          "allocated_bytes_per_tick": 372
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 618,
+          "us_per_tick": 2.416,
+          "allocated_bytes_per_tick": 3824
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 618,
+          "us_per_tick": 0.205,
+          "allocated_bytes_per_tick": 612
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 618,
+          "us_per_tick": 1.207,
+          "allocated_bytes_per_tick": 1420
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 618,
+          "us_per_tick": 0.208,
+          "allocated_bytes_per_tick": 624
+        },
+        "tick": {
+          "calls": 618,
+          "us_per_tick": 576.857,
+          "allocated_bytes_per_tick": 621023
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=true",
+        "INCR_PROFILE ticks=618 reuse_recursive_index=true (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-read-incr",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 2965.411,
+        "min_us": 2814.511,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 168
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 150,
+          "us_per_tick": 0.305,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 150,
+          "us_per_tick": 0.25,
+          "allocated_bytes_per_tick": 576
+        },
+        "input-clear": {
+          "calls": 150,
+          "us_per_tick": 0.326,
+          "allocated_bytes_per_tick": 344
+        },
+        "next-index": {
+          "calls": 150,
+          "us_per_tick": 0.259,
+          "allocated_bytes_per_tick": 192
+        },
+        "next[deny]/all": {
+          "calls": 150,
+          "us_per_tick": 0.035,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 150,
+          "us_per_tick": 0.601,
+          "allocated_bytes_per_tick": 704
+        },
+        "next[member]/all": {
+          "calls": 150,
+          "us_per_tick": 0.494,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 150,
+          "us_per_tick": 0.025,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 150,
+          "us_per_tick": 0.305,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 450,
+          "us_per_tick": 1.669,
+          "allocated_bytes_per_tick": 891
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 150,
+          "us_per_tick": 2982.008,
+          "allocated_bytes_per_tick": 7511294
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 150,
+          "us_per_tick": 195.88,
+          "allocated_bytes_per_tick": 288224
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 150,
+          "us_per_tick": 2468.489,
+          "allocated_bytes_per_tick": 6913976
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 150,
+          "us_per_tick": 131.281,
+          "allocated_bytes_per_tick": 293040
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 150,
+          "us_per_tick": 7.227,
+          "allocated_bytes_per_tick": 11749
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 150,
+          "us_per_tick": 151.134,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 150,
+          "us_per_tick": 20.758,
+          "allocated_bytes_per_tick": 1328
+        },
+        "stratum-3[permitted]": {
+          "calls": 150,
+          "us_per_tick": 6.307,
+          "allocated_bytes_per_tick": 6223
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 150,
+          "us_per_tick": 0.889,
+          "allocated_bytes_per_tick": 1343
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 150,
+          "us_per_tick": 4.131,
+          "allocated_bytes_per_tick": 3556
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 150,
+          "us_per_tick": 0.164,
+          "allocated_bytes_per_tick": 372
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 150,
+          "us_per_tick": 3.606,
+          "allocated_bytes_per_tick": 3824
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 150,
+          "us_per_tick": 0.242,
+          "allocated_bytes_per_tick": 612
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 150,
+          "us_per_tick": 0.752,
+          "allocated_bytes_per_tick": 1420
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 150,
+          "us_per_tick": 0.248,
+          "allocated_bytes_per_tick": 624
+        },
+        "tick": {
+          "calls": 150,
+          "us_per_tick": 3006.992,
+          "allocated_bytes_per_tick": 7531521
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=150 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-read-reclaims",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "acl-read",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 91.229,
+        "min_us": 87.472,
+        "reps": 64,
+        "samples": 11,
+        "checked_ticks": 5004
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 5004 steps, step 78.9 us (per step, module only), 27 reclaims (2308.9 us each)"
+      ]
+    },
+    {
+      "name": "acl-revoke-cache0-round1",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-revoke",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 5,
+        "status": "ok",
+        "median_us": 3333.092,
+        "min_us": 3003.216,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 140
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 125,
+          "us_per_tick": 4.4,
+          "allocated_bytes_per_tick": 24197
+        },
+        "input-add": {
+          "calls": 125,
+          "us_per_tick": 0.296,
+          "allocated_bytes_per_tick": 653
+        },
+        "input-clear": {
+          "calls": 125,
+          "us_per_tick": 0.406,
+          "allocated_bytes_per_tick": 421
+        },
+        "next-index": {
+          "calls": 125,
+          "us_per_tick": 1.682,
+          "allocated_bytes_per_tick": 502
+        },
+        "next[deny]/all": {
+          "calls": 125,
+          "us_per_tick": 0.036,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 125,
+          "us_per_tick": 10.395,
+          "allocated_bytes_per_tick": 1442
+        },
+        "next[member]/all": {
+          "calls": 125,
+          "us_per_tick": 0.517,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 125,
+          "us_per_tick": 0.046,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 125,
+          "us_per_tick": 0.408,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 575,
+          "us_per_tick": 1.827,
+          "allocated_bytes_per_tick": 1232
+        },
+        "stratum-0[acknowledged]": {
+          "calls": 100,
+          "us_per_tick": 1.236,
+          "allocated_bytes_per_tick": 1572
+        },
+        "stratum-0[acknowledged]/index": {
+          "calls": 100,
+          "us_per_tick": 0.04,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-0[acknowledged]/rules": {
+          "calls": 100,
+          "us_per_tick": 0.187,
+          "allocated_bytes_per_tick": 435
+        },
+        "stratum-0[acknowledged]/store": {
+          "calls": 100,
+          "us_per_tick": 0.099,
+          "allocated_bytes_per_tick": 298
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 125,
+          "us_per_tick": 3223.969,
+          "allocated_bytes_per_tick": 7507582
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 125,
+          "us_per_tick": 208.233,
+          "allocated_bytes_per_tick": 288214
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 125,
+          "us_per_tick": 2658.566,
+          "allocated_bytes_per_tick": 6913787
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 125,
+          "us_per_tick": 146.198,
+          "allocated_bytes_per_tick": 292966
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 125,
+          "us_per_tick": 8.432,
+          "allocated_bytes_per_tick": 8624
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 125,
+          "us_per_tick": 173.685,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 125,
+          "us_per_tick": 20.956,
+          "allocated_bytes_per_tick": 1013
+        },
+        "stratum-2[edited]": {
+          "calls": 100,
+          "us_per_tick": 2.729,
+          "allocated_bytes_per_tick": 1482
+        },
+        "stratum-2[edited]/index": {
+          "calls": 100,
+          "us_per_tick": 0.189,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-2[edited]/rules": {
+          "calls": 100,
+          "us_per_tick": 1.024,
+          "allocated_bytes_per_tick": 480
+        },
+        "stratum-2[edited]/store": {
+          "calls": 100,
+          "us_per_tick": 0.296,
+          "allocated_bytes_per_tick": 259
+        },
+        "stratum-3[permitted]": {
+          "calls": 125,
+          "us_per_tick": 48.676,
+          "allocated_bytes_per_tick": 190484
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 125,
+          "us_per_tick": 45.025,
+          "allocated_bytes_per_tick": 186683
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 125,
+          "us_per_tick": 2.527,
+          "allocated_bytes_per_tick": 2627
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 125,
+          "us_per_tick": 0.141,
+          "allocated_bytes_per_tick": 221
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 125,
+          "us_per_tick": 2.047,
+          "allocated_bytes_per_tick": 3012
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 125,
+          "us_per_tick": 0.206,
+          "allocated_bytes_per_tick": 514
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 125,
+          "us_per_tick": 0.645,
+          "allocated_bytes_per_tick": 1032
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 125,
+          "us_per_tick": 0.107,
+          "allocated_bytes_per_tick": 394
+        },
+        "tick": {
+          "calls": 125,
+          "us_per_tick": 3314.611,
+          "allocated_bytes_per_tick": 7741735
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=125 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-revoke-cache0-round2",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-revoke",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 5,
+        "status": "ok",
+        "median_us": 3027.701,
+        "min_us": 2950.788,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 140
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 125,
+          "us_per_tick": 4.049,
+          "allocated_bytes_per_tick": 24197
+        },
+        "input-add": {
+          "calls": 125,
+          "us_per_tick": 0.29,
+          "allocated_bytes_per_tick": 653
+        },
+        "input-clear": {
+          "calls": 125,
+          "us_per_tick": 0.34,
+          "allocated_bytes_per_tick": 421
+        },
+        "next-index": {
+          "calls": 125,
+          "us_per_tick": 1.44,
+          "allocated_bytes_per_tick": 502
+        },
+        "next[deny]/all": {
+          "calls": 125,
+          "us_per_tick": 0.008,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 125,
+          "us_per_tick": 10.01,
+          "allocated_bytes_per_tick": 1442
+        },
+        "next[member]/all": {
+          "calls": 125,
+          "us_per_tick": 0.406,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 125,
+          "us_per_tick": 0.055,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 125,
+          "us_per_tick": 0.29,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 575,
+          "us_per_tick": 1.625,
+          "allocated_bytes_per_tick": 1232
+        },
+        "stratum-0[acknowledged]": {
+          "calls": 100,
+          "us_per_tick": 1.356,
+          "allocated_bytes_per_tick": 1572
+        },
+        "stratum-0[acknowledged]/index": {
+          "calls": 100,
+          "us_per_tick": 0.023,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-0[acknowledged]/rules": {
+          "calls": 100,
+          "us_per_tick": 0.195,
+          "allocated_bytes_per_tick": 435
+        },
+        "stratum-0[acknowledged]/store": {
+          "calls": 100,
+          "us_per_tick": 0.12,
+          "allocated_bytes_per_tick": 298
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 125,
+          "us_per_tick": 3071.539,
+          "allocated_bytes_per_tick": 7507582
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 125,
+          "us_per_tick": 194.513,
+          "allocated_bytes_per_tick": 288214
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 125,
+          "us_per_tick": 2561.794,
+          "allocated_bytes_per_tick": 6913787
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 125,
+          "us_per_tick": 134.003,
+          "allocated_bytes_per_tick": 292966
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 125,
+          "us_per_tick": 6.516,
+          "allocated_bytes_per_tick": 8624
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 125,
+          "us_per_tick": 148.882,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 125,
+          "us_per_tick": 19.373,
+          "allocated_bytes_per_tick": 1013
+        },
+        "stratum-2[edited]": {
+          "calls": 100,
+          "us_per_tick": 2.226,
+          "allocated_bytes_per_tick": 1482
+        },
+        "stratum-2[edited]/index": {
+          "calls": 100,
+          "us_per_tick": 0.137,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-2[edited]/rules": {
+          "calls": 100,
+          "us_per_tick": 0.854,
+          "allocated_bytes_per_tick": 480
+        },
+        "stratum-2[edited]/store": {
+          "calls": 100,
+          "us_per_tick": 0.278,
+          "allocated_bytes_per_tick": 259
+        },
+        "stratum-3[permitted]": {
+          "calls": 125,
+          "us_per_tick": 45.235,
+          "allocated_bytes_per_tick": 190484
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 125,
+          "us_per_tick": 41.416,
+          "allocated_bytes_per_tick": 186683
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 125,
+          "us_per_tick": 2.722,
+          "allocated_bytes_per_tick": 2627
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 125,
+          "us_per_tick": 0.099,
+          "allocated_bytes_per_tick": 221
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 125,
+          "us_per_tick": 2.251,
+          "allocated_bytes_per_tick": 3012
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 125,
+          "us_per_tick": 0.351,
+          "allocated_bytes_per_tick": 514
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 125,
+          "us_per_tick": 0.53,
+          "allocated_bytes_per_tick": 1032
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 125,
+          "us_per_tick": 0.263,
+          "allocated_bytes_per_tick": 394
+        },
+        "tick": {
+          "calls": 125,
+          "us_per_tick": 3153.559,
+          "allocated_bytes_per_tick": 7741735
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=125 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-revoke-cache1-round1",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-revoke",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 5,
+        "status": "ok",
+        "median_us": 469.077,
+        "min_us": 442.505,
+        "reps": 8,
+        "samples": 11,
+        "checked_ticks": 530
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 515,
+          "us_per_tick": 5.678,
+          "allocated_bytes_per_tick": 24197
+        },
+        "input-add": {
+          "calls": 515,
+          "us_per_tick": 0.171,
+          "allocated_bytes_per_tick": 653
+        },
+        "input-clear": {
+          "calls": 515,
+          "us_per_tick": 0.154,
+          "allocated_bytes_per_tick": 421
+        },
+        "next-index": {
+          "calls": 515,
+          "us_per_tick": 0.171,
+          "allocated_bytes_per_tick": 502
+        },
+        "next[deny]/all": {
+          "calls": 515,
+          "us_per_tick": 0.037,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 515,
+          "us_per_tick": 5.932,
+          "allocated_bytes_per_tick": 1442
+        },
+        "next[member]/all": {
+          "calls": 515,
+          "us_per_tick": 0.095,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 515,
+          "us_per_tick": 0.125,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 515,
+          "us_per_tick": 0.199,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 2369,
+          "us_per_tick": 0.736,
+          "allocated_bytes_per_tick": 1232
+        },
+        "stratum-0[acknowledged]": {
+          "calls": 412,
+          "us_per_tick": 0.658,
+          "allocated_bytes_per_tick": 1571
+        },
+        "stratum-0[acknowledged]/index": {
+          "calls": 412,
+          "us_per_tick": 0.04,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-0[acknowledged]/rules": {
+          "calls": 412,
+          "us_per_tick": 0.108,
+          "allocated_bytes_per_tick": 435
+        },
+        "stratum-0[acknowledged]/store": {
+          "calls": 412,
+          "us_per_tick": 0.062,
+          "allocated_bytes_per_tick": 298
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 515,
+          "us_per_tick": 411.343,
+          "allocated_bytes_per_tick": 597376
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 515,
+          "us_per_tick": 178.345,
+          "allocated_bytes_per_tick": 288214
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 515,
+          "us_per_tick": 0.031,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 515,
+          "us_per_tick": 93.744,
+          "allocated_bytes_per_tick": 292966
+        },
+        "stratum-1[belongs,belongs]/reuse-index": {
+          "calls": 515,
+          "us_per_tick": 1.433,
+          "allocated_bytes_per_tick": 3208
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 515,
+          "us_per_tick": 4.047,
+          "allocated_bytes_per_tick": 8630
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 515,
+          "us_per_tick": 112.797,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 515,
+          "us_per_tick": 17.97,
+          "allocated_bytes_per_tick": 1013
+        },
+        "stratum-2[edited]": {
+          "calls": 412,
+          "us_per_tick": 2.068,
+          "allocated_bytes_per_tick": 1482
+        },
+        "stratum-2[edited]/index": {
+          "calls": 412,
+          "us_per_tick": 0.031,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-2[edited]/rules": {
+          "calls": 412,
+          "us_per_tick": 0.474,
+          "allocated_bytes_per_tick": 480
+        },
+        "stratum-2[edited]/store": {
+          "calls": 412,
+          "us_per_tick": 0.2,
+          "allocated_bytes_per_tick": 259
+        },
+        "stratum-3[permitted]": {
+          "calls": 515,
+          "us_per_tick": 46.311,
+          "allocated_bytes_per_tick": 190483
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 515,
+          "us_per_tick": 43.686,
+          "allocated_bytes_per_tick": 186683
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 515,
+          "us_per_tick": 1.534,
+          "allocated_bytes_per_tick": 2627
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 515,
+          "us_per_tick": 0.09,
+          "allocated_bytes_per_tick": 221
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 515,
+          "us_per_tick": 1.892,
+          "allocated_bytes_per_tick": 3011
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 515,
+          "us_per_tick": 0.152,
+          "allocated_bytes_per_tick": 514
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 515,
+          "us_per_tick": 1.068,
+          "allocated_bytes_per_tick": 1032
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 515,
+          "us_per_tick": 0.086,
+          "allocated_bytes_per_tick": 394
+        },
+        "tick": {
+          "calls": 515,
+          "us_per_tick": 480.705,
+          "allocated_bytes_per_tick": 831527
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=true",
+        "INCR_PROFILE ticks=515 reuse_recursive_index=true (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-revoke-cache1-round2",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-revoke",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 5,
+        "status": "ok",
+        "median_us": 523.424,
+        "min_us": 453.1,
+        "reps": 16,
+        "samples": 11,
+        "checked_ticks": 1050
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 1035,
+          "us_per_tick": 6.259,
+          "allocated_bytes_per_tick": 24197
+        },
+        "input-add": {
+          "calls": 1035,
+          "us_per_tick": 0.193,
+          "allocated_bytes_per_tick": 653
+        },
+        "input-clear": {
+          "calls": 1035,
+          "us_per_tick": 0.179,
+          "allocated_bytes_per_tick": 421
+        },
+        "next-index": {
+          "calls": 1035,
+          "us_per_tick": 0.246,
+          "allocated_bytes_per_tick": 502
+        },
+        "next[deny]/all": {
+          "calls": 1035,
+          "us_per_tick": 0.024,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 1035,
+          "us_per_tick": 6.877,
+          "allocated_bytes_per_tick": 1442
+        },
+        "next[member]/all": {
+          "calls": 1035,
+          "us_per_tick": 0.135,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 1035,
+          "us_per_tick": 0.083,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 1035,
+          "us_per_tick": 0.167,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 4761,
+          "us_per_tick": 1.006,
+          "allocated_bytes_per_tick": 1232
+        },
+        "stratum-0[acknowledged]": {
+          "calls": 828,
+          "us_per_tick": 0.749,
+          "allocated_bytes_per_tick": 1571
+        },
+        "stratum-0[acknowledged]/index": {
+          "calls": 828,
+          "us_per_tick": 0.018,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-0[acknowledged]/rules": {
+          "calls": 828,
+          "us_per_tick": 0.135,
+          "allocated_bytes_per_tick": 435
+        },
+        "stratum-0[acknowledged]/store": {
+          "calls": 828,
+          "us_per_tick": 0.082,
+          "allocated_bytes_per_tick": 298
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 1035,
+          "us_per_tick": 437.174,
+          "allocated_bytes_per_tick": 597376
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 1035,
+          "us_per_tick": 190.632,
+          "allocated_bytes_per_tick": 288214
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 1035,
+          "us_per_tick": 0.024,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 1035,
+          "us_per_tick": 100.476,
+          "allocated_bytes_per_tick": 292966
+        },
+        "stratum-1[belongs,belongs]/reuse-index": {
+          "calls": 1035,
+          "us_per_tick": 1.58,
+          "allocated_bytes_per_tick": 3208
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 1035,
+          "us_per_tick": 4.404,
+          "allocated_bytes_per_tick": 8630
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 1035,
+          "us_per_tick": 118.137,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 1035,
+          "us_per_tick": 18.485,
+          "allocated_bytes_per_tick": 1013
+        },
+        "stratum-2[edited]": {
+          "calls": 828,
+          "us_per_tick": 1.75,
+          "allocated_bytes_per_tick": 1482
+        },
+        "stratum-2[edited]/index": {
+          "calls": 828,
+          "us_per_tick": 0.045,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-2[edited]/rules": {
+          "calls": 828,
+          "us_per_tick": 0.493,
+          "allocated_bytes_per_tick": 480
+        },
+        "stratum-2[edited]/store": {
+          "calls": 828,
+          "us_per_tick": 0.124,
+          "allocated_bytes_per_tick": 259
+        },
+        "stratum-3[permitted]": {
+          "calls": 1035,
+          "us_per_tick": 51.199,
+          "allocated_bytes_per_tick": 190483
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 1035,
+          "us_per_tick": 48.516,
+          "allocated_bytes_per_tick": 186683
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 1035,
+          "us_per_tick": 1.667,
+          "allocated_bytes_per_tick": 2627
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 1035,
+          "us_per_tick": 0.096,
+          "allocated_bytes_per_tick": 221
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 1035,
+          "us_per_tick": 1.705,
+          "allocated_bytes_per_tick": 3011
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 1035,
+          "us_per_tick": 0.169,
+          "allocated_bytes_per_tick": 514
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 1035,
+          "us_per_tick": 0.439,
+          "allocated_bytes_per_tick": 1032
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 1035,
+          "us_per_tick": 0.13,
+          "allocated_bytes_per_tick": 394
+        },
+        "tick": {
+          "calls": 1035,
+          "us_per_tick": 513.727,
+          "allocated_bytes_per_tick": 831527
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=true",
+        "INCR_PROFILE ticks=1035 reuse_recursive_index=true (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "acl-revoke-incr",
+      "metrics": {
+        "backend": "incr",
+        "profile": "acl-revoke",
+        "scale": 1000,
+        "facts": 14000,
+        "ticks": 5,
+        "status": "ok",
+        "median_us": 3278.708,
+        "min_us": 2976.322,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 140
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 125,
+          "us_per_tick": 5.249,
+          "allocated_bytes_per_tick": 24197
+        },
+        "input-add": {
+          "calls": 125,
+          "us_per_tick": 0.33,
+          "allocated_bytes_per_tick": 653
+        },
+        "input-clear": {
+          "calls": 125,
+          "us_per_tick": 0.429,
+          "allocated_bytes_per_tick": 421
+        },
+        "next-index": {
+          "calls": 125,
+          "us_per_tick": 2.605,
+          "allocated_bytes_per_tick": 502
+        },
+        "next[deny]/all": {
+          "calls": 125,
+          "us_per_tick": 0.023,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[grant]/anti": {
+          "calls": 125,
+          "us_per_tick": 10.62,
+          "allocated_bytes_per_tick": 1442
+        },
+        "next[member]/all": {
+          "calls": 125,
+          "us_per_tick": 0.74,
+          "allocated_bytes_per_tick": 360
+        },
+        "next[parent]/all": {
+          "calls": 125,
+          "us_per_tick": 0.008,
+          "allocated_bytes_per_tick": 360
+        },
+        "normalize-results": {
+          "calls": 125,
+          "us_per_tick": 0.351,
+          "allocated_bytes_per_tick": 192
+        },
+        "propagate-dirty": {
+          "calls": 575,
+          "us_per_tick": 1.833,
+          "allocated_bytes_per_tick": 1232
+        },
+        "stratum-0[acknowledged]": {
+          "calls": 100,
+          "us_per_tick": 0.866,
+          "allocated_bytes_per_tick": 1572
+        },
+        "stratum-0[acknowledged]/index": {
+          "calls": 100,
+          "us_per_tick": 0.034,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-0[acknowledged]/rules": {
+          "calls": 100,
+          "us_per_tick": 0.154,
+          "allocated_bytes_per_tick": 435
+        },
+        "stratum-0[acknowledged]/store": {
+          "calls": 100,
+          "us_per_tick": 0.065,
+          "allocated_bytes_per_tick": 298
+        },
+        "stratum-1[belongs,belongs]": {
+          "calls": 125,
+          "us_per_tick": 3165.19,
+          "allocated_bytes_per_tick": 7507582
+        },
+        "stratum-1[belongs,belongs]/assemble-db": {
+          "calls": 125,
+          "us_per_tick": 211.802,
+          "allocated_bytes_per_tick": 288214
+        },
+        "stratum-1[belongs,belongs]/build-index": {
+          "calls": 125,
+          "us_per_tick": 2610.174,
+          "allocated_bytes_per_tick": 6913787
+        },
+        "stratum-1[belongs,belongs]/partition": {
+          "calls": 125,
+          "us_per_tick": 140.753,
+          "allocated_bytes_per_tick": 292966
+        },
+        "stratum-1[belongs,belongs]/rounds": {
+          "calls": 125,
+          "us_per_tick": 6.807,
+          "allocated_bytes_per_tick": 8624
+        },
+        "stratum-1[belongs,belongs]/sorted-check": {
+          "calls": 125,
+          "us_per_tick": 166.109,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-1[belongs,belongs]/store": {
+          "calls": 125,
+          "us_per_tick": 20.885,
+          "allocated_bytes_per_tick": 1013
+        },
+        "stratum-2[edited]": {
+          "calls": 100,
+          "us_per_tick": 3.04,
+          "allocated_bytes_per_tick": 1482
+        },
+        "stratum-2[edited]/index": {
+          "calls": 100,
+          "us_per_tick": 0.097,
+          "allocated_bytes_per_tick": 77
+        },
+        "stratum-2[edited]/rules": {
+          "calls": 100,
+          "us_per_tick": 1.339,
+          "allocated_bytes_per_tick": 480
+        },
+        "stratum-2[edited]/store": {
+          "calls": 100,
+          "us_per_tick": 0.376,
+          "allocated_bytes_per_tick": 259
+        },
+        "stratum-3[permitted]": {
+          "calls": 125,
+          "us_per_tick": 51.268,
+          "allocated_bytes_per_tick": 190484
+        },
+        "stratum-3[permitted]/index": {
+          "calls": 125,
+          "us_per_tick": 47.323,
+          "allocated_bytes_per_tick": 186683
+        },
+        "stratum-3[permitted]/rules": {
+          "calls": 125,
+          "us_per_tick": 2.577,
+          "allocated_bytes_per_tick": 2627
+        },
+        "stratum-3[permitted]/store": {
+          "calls": 125,
+          "us_per_tick": 0.13,
+          "allocated_bytes_per_tick": 221
+        },
+        "stratum-4[decision,decision]": {
+          "calls": 125,
+          "us_per_tick": 2.1,
+          "allocated_bytes_per_tick": 3012
+        },
+        "stratum-4[decision,decision]/index": {
+          "calls": 125,
+          "us_per_tick": 0.185,
+          "allocated_bytes_per_tick": 514
+        },
+        "stratum-4[decision,decision]/rules": {
+          "calls": 125,
+          "us_per_tick": 0.628,
+          "allocated_bytes_per_tick": 1032
+        },
+        "stratum-4[decision,decision]/store": {
+          "calls": 125,
+          "us_per_tick": 0.174,
+          "allocated_bytes_per_tick": 394
+        },
+        "tick": {
+          "calls": 125,
+          "us_per_tick": 3259.924,
+          "allocated_bytes_per_tick": 7741735
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/permissions.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=125 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "sales-change-boundary",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 3798.525,
+        "min_us": 2568.841,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 90
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm boundary (90 steps, mean ns per step): base (ctop) 445; inputs (size, hp, write) 2127; step call 1494948; decode results 2260; reclaim check 2076059; total outside the step call 2080891"
+      ]
+    },
+    {
+      "name": "sales-change-incr",
+      "metrics": {
+        "backend": "incr",
+        "profile": "sales-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 3179.928,
+        "min_us": 2968.907,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 168
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 150,
+          "us_per_tick": 0.289,
+          "allocated_bytes_per_tick": 216
+        },
+        "input-add": {
+          "calls": 150,
+          "us_per_tick": 0.337,
+          "allocated_bytes_per_tick": 544
+        },
+        "input-clear": {
+          "calls": 150,
+          "us_per_tick": 0.443,
+          "allocated_bytes_per_tick": 312
+        },
+        "next-index": {
+          "calls": 150,
+          "us_per_tick": 0.087,
+          "allocated_bytes_per_tick": 160
+        },
+        "next[purchase]/anti": {
+          "calls": 150,
+          "us_per_tick": 554.325,
+          "allocated_bytes_per_tick": 3948676
+        },
+        "normalize-results": {
+          "calls": 150,
+          "us_per_tick": 0.42,
+          "allocated_bytes_per_tick": 216
+        },
+        "propagate-dirty": {
+          "calls": 500,
+          "us_per_tick": 1.101,
+          "allocated_bytes_per_tick": 939
+        },
+        "stratum-0[amounts]": {
+          "calls": 100,
+          "us_per_tick": 152.009,
+          "allocated_bytes_per_tick": 1407110
+        },
+        "stratum-0[amounts]/index": {
+          "calls": 100,
+          "us_per_tick": 0.1,
+          "allocated_bytes_per_tick": 64
+        },
+        "stratum-0[amounts]/rules": {
+          "calls": 100,
+          "us_per_tick": 150.712,
+          "allocated_bytes_per_tick": 1406171
+        },
+        "stratum-0[amounts]/store": {
+          "calls": 100,
+          "us_per_tick": 0.367,
+          "allocated_bytes_per_tick": 304
+        },
+        "stratum-1[revised]": {
+          "calls": 150,
+          "us_per_tick": 2488.496,
+          "allocated_bytes_per_tick": 6188934
+        },
+        "stratum-1[revised]/index": {
+          "calls": 150,
+          "us_per_tick": 2483.794,
+          "allocated_bytes_per_tick": 6186856
+        },
+        "stratum-1[revised]/rules": {
+          "calls": 150,
+          "us_per_tick": 1.834,
+          "allocated_bytes_per_tick": 901
+        },
+        "stratum-1[revised]/store": {
+          "calls": 150,
+          "us_per_tick": 0.172,
+          "allocated_bytes_per_tick": 272
+        },
+        "stratum-2[total]": {
+          "calls": 100,
+          "us_per_tick": 2.292,
+          "allocated_bytes_per_tick": 5795
+        },
+        "stratum-2[total]/index": {
+          "calls": 100,
+          "us_per_tick": 0.056,
+          "allocated_bytes_per_tick": 64
+        },
+        "stratum-2[total]/rules": {
+          "calls": 100,
+          "us_per_tick": 1.195,
+          "allocated_bytes_per_tick": 4920
+        },
+        "stratum-2[total]/store": {
+          "calls": 100,
+          "us_per_tick": 0.572,
+          "allocated_bytes_per_tick": 288
+        },
+        "stratum-3[acknowledged,acknowledged]": {
+          "calls": 150,
+          "us_per_tick": 3.072,
+          "allocated_bytes_per_tick": 3368
+        },
+        "stratum-3[acknowledged,acknowledged]/index": {
+          "calls": 150,
+          "us_per_tick": 0.979,
+          "allocated_bytes_per_tick": 509
+        },
+        "stratum-3[acknowledged,acknowledged]/rules": {
+          "calls": 150,
+          "us_per_tick": 1.318,
+          "allocated_bytes_per_tick": 1211
+        },
+        "stratum-3[acknowledged,acknowledged]/store": {
+          "calls": 150,
+          "us_per_tick": 0.103,
+          "allocated_bytes_per_tick": 456
+        },
+        "tick": {
+          "calls": 150,
+          "us_per_tick": 3212.873,
+          "allocated_bytes_per_tick": 11562004
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/sales.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=150 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "sales-change-reclaims",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 6,
+        "status": "ok",
+        "median_us": 5350.868,
+        "min_us": 4140.139,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 90
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 90 steps, step 2505.9 us (per step, module only), 22 reclaims (12205.5 us each)"
+      ]
+    },
+    {
+      "name": "sales-read-boundary",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 3186.226,
+        "min_us": 3043.86,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 112
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm boundary (112 steps, mean ns per step): base (ctop) 309; inputs (size, hp, write) 1703; step call 1329948; decode results 1284; reclaim check 1942028; total outside the step call 1945323"
+      ]
+    },
+    {
+      "name": "sales-read-incr",
+      "metrics": {
+        "backend": "incr",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 403.188,
+        "min_us": 393.562,
+        "reps": 16,
+        "samples": 11,
+        "checked_ticks": 840
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 828,
+          "us_per_tick": 0.145,
+          "allocated_bytes_per_tick": 168
+        },
+        "input-add": {
+          "calls": 828,
+          "us_per_tick": 0.144,
+          "allocated_bytes_per_tick": 528
+        },
+        "input-clear": {
+          "calls": 828,
+          "us_per_tick": 0.145,
+          "allocated_bytes_per_tick": 296
+        },
+        "next-index": {
+          "calls": 828,
+          "us_per_tick": 0.155,
+          "allocated_bytes_per_tick": 160
+        },
+        "next[purchase]/anti": {
+          "calls": 828,
+          "us_per_tick": 0.335,
+          "allocated_bytes_per_tick": 800
+        },
+        "normalize-results": {
+          "calls": 828,
+          "us_per_tick": 0.14,
+          "allocated_bytes_per_tick": 240
+        },
+        "propagate-dirty": {
+          "calls": 1656,
+          "us_per_tick": 0.505,
+          "allocated_bytes_per_tick": 568
+        },
+        "stratum-0[amounts]": {
+          "calls": 828,
+          "us_per_tick": 402.212,
+          "allocated_bytes_per_tick": 4205372
+        },
+        "stratum-0[amounts]/index": {
+          "calls": 828,
+          "us_per_tick": 0.03,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-0[amounts]/rules": {
+          "calls": 828,
+          "us_per_tick": 400.258,
+          "allocated_bytes_per_tick": 4203796
+        },
+        "stratum-0[amounts]/store": {
+          "calls": 828,
+          "us_per_tick": 0.548,
+          "allocated_bytes_per_tick": 624
+        },
+        "stratum-2[total]": {
+          "calls": 828,
+          "us_per_tick": 1.851,
+          "allocated_bytes_per_tick": 12386
+        },
+        "stratum-2[total]/index": {
+          "calls": 828,
+          "us_per_tick": 0.039,
+          "allocated_bytes_per_tick": 96
+        },
+        "stratum-2[total]/rules": {
+          "calls": 828,
+          "us_per_tick": 1.18,
+          "allocated_bytes_per_tick": 10918
+        },
+        "stratum-2[total]/store": {
+          "calls": 828,
+          "us_per_tick": 0.13,
+          "allocated_bytes_per_tick": 588
+        },
+        "tick": {
+          "calls": 828,
+          "us_per_tick": 409.183,
+          "allocated_bytes_per_tick": 4224486
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/sales.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=828 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "sales-read-instructions",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 3408.611,
+        "min_us": 3033.638,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 656
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (instructions, estimated): 21084458281 in all",
+        "wasm prof:  39.83%     8396933168  step def 11: PArr(PMergeRows(PMergeRows(nil; PSortRows(...)); PSortRows(with([...]; ...))))",
+        "wasm prof:  18.42%     3883602656  prim PMinusRows [vec<(int, int, int, int)>; vec<(int, int, int, int)>]",
+        "wasm prof:  13.76%     2900362304  prim PSortRows [list<(int, int, int, int)>]",
+        "wasm prof:   7.47%     1574400000  prim PBsearchU [arr<(int, int)>; int]",
+        "wasm prof:   7.47%     1574400000  prim PBsearch [arr<(int, int)>; int]",
+        "wasm prof:   6.39%     1346343240  step def 9: glet(PArr(PMergeRows(PToList(...); PSortRows(...))); PArr(PMergeRows(PToList(...); PSortRows(...))))",
+        "wasm prof:   3.28%      692033562  dump",
+        "wasm prof:   1.85%      389410890  prim PArr [list<(int, int, int, int)>]",
+        "wasm prof:   1.53%      323418480  load",
+        "wasm prof:   0.00%         521028  prim PRowEq [(int, int); (int, int)]",
+        "wasm prof:   0.00%         460184  prim PSortRows [list<(int, int, list<(int, int)>)>]",
+        "wasm prof:   0.00%         430238  alloc",
+        "wasm prof:   0.00%         336528  step main",
+        "wasm prof:   0.00%         287328  step epilogue",
+        "wasm prof:   0.00%         208608  prim PSortRows [list<(int, int, int)>]",
+        "wasm prof:   0.00%         164656  prim PArr [list<(int, int)>]",
+        "wasm prof:   0.00%         147600  prim PArr [list<(int, int, int)>]",
+        "wasm prof:   0.00%         120704  step def 10: PArr(PMergeRows(PMergeRows(PToList(...); PSortRows(...)); PSortRows(with([...]; ...))))",
+        "wasm prof:   0.00%         112832  prim PMergeRows [vec<(int, int, list<(int, int)>)>; vec<(int, int, list<(int, int)>)>]",
+        "wasm prof:   0.00%          98400  prim PMergeRows [vec<(int, bool)>; vec<(int, bool)>]",
+        "wasm prof:   0.00%          93152  prim PSortRows [list<(int, bool)>]",
+        "wasm prof:   0.00%          69536  step def 4: PArr(foldr(g4; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          53136  step def 8: PArr(PMergeRows(PToList(g11); PSortRows(with([...]; ...))))",
+        "wasm prof:   0.00%          49200  prim PMergeRows [vec<(int, int, int, int)>; vec<(int, int, int, int)>]",
+        "wasm prof:   0.00%          49200  prim PMergeRows [vec<(int, int)>; vec<(int, int)>]",
+        "wasm prof:   0.00%          49200  prim PMergeRows [vec<(int, int, int)>; vec<(int, int, int)>]",
+        "wasm prof:   0.00%          46576  prim PSortRows [list<(int, int)>]",
+        "wasm prof:   0.00%          37392  step def 0: PArr(foldr(g0; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          37392  step def 1: PArr(foldr(g1; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          37392  step def 5: PArr(foldr(g5; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          37392  step def 3: PArr(foldr(g3; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          37392  step def 6: PArr(foldr(g6; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          32800  step prologue",
+        "wasm prof:   0.00%          17056  prim PArr [vec<(int, bool)>]",
+        "wasm prof:   0.00%          12464  step def 2: matchl(g2; g7; PArr(PMergeRows(PToList(...); foldr(...; ...; ...))))",
+        "wasm prof:   0.00%           2624  step def 7: PArr(nil)",
+        "wasm prof:   0.00%           1312  prim PArr [list<bot>]",
+        "wasm prof:   0.00%           1312  prim PMergeRows [list<bot>; vec<(int, int, int, int)>]",
+        "wasm prof:   0.00%            825  clear",
+        "wasm prof:   0.00%            522  reset"
+      ]
+    },
+    {
+      "name": "sales-read-reclaim64",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 1590.803,
+        "min_us": 1287.177,
+        "reps": 4,
+        "samples": 11,
+        "checked_ticks": 216
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 216 steps, step 1542.1 us (per step, module only), 4 reclaims (8051.9 us each)"
+      ]
+    },
+    {
+      "name": "sales-read-reclaims",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 3580.868,
+        "min_us": 3124.624,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 112
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 112 steps, step 1453.9 us (per step, module only), 28 reclaims (8713.3 us each)"
+      ]
+    },
+    {
+      "name": "sales-readonly",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "sales-read",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 4,
+        "status": "ok",
+        "median_us": 118.34,
+        "min_us": 114.223,
+        "reps": 64,
+        "samples": 11,
+        "checked_ticks": 3336
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/probes/sales-readonly.ol\" incremental_profile=false reuse_recursive_index=false",
+        "wasm prof (carried): 3336 steps, step 118.0 us (per step, module only), 0 reclaims (0.0 us each)"
+      ]
+    },
+    {
+      "name": "stock-change-boundary",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "stock-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 13,
+        "status": "ok",
+        "median_us": 1920.003,
+        "min_us": 1559.918,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 195
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm boundary (195 steps, mean ns per step): base (ctop) 375; inputs (size, hp, write) 1369; step call 885911; decode results 948; reclaim check 1139992; total outside the step call 1142684"
+      ]
+    },
+    {
+      "name": "stock-change-incr",
+      "metrics": {
+        "backend": "incr",
+        "profile": "stock-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 13,
+        "status": "ok",
+        "median_us": 5002.92,
+        "min_us": 4597.462,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 195
+      },
+      "incremental_phases": {
+        "apply-state-delta": {
+          "calls": 156,
+          "us_per_tick": 653.041,
+          "allocated_bytes_per_tick": 1107894
+        },
+        "input-add": {
+          "calls": 156,
+          "us_per_tick": 0.657,
+          "allocated_bytes_per_tick": 528
+        },
+        "input-clear": {
+          "calls": 156,
+          "us_per_tick": 0.61,
+          "allocated_bytes_per_tick": 296
+        },
+        "next-index": {
+          "calls": 156,
+          "us_per_tick": 0.078,
+          "allocated_bytes_per_tick": 144
+        },
+        "next[stock]/anti": {
+          "calls": 156,
+          "us_per_tick": 700.711,
+          "allocated_bytes_per_tick": 1109998
+        },
+        "normalize-results": {
+          "calls": 156,
+          "us_per_tick": 0.547,
+          "allocated_bytes_per_tick": 176
+        },
+        "propagate-dirty": {
+          "calls": 312,
+          "us_per_tick": 0.899,
+          "allocated_bytes_per_tick": 528
+        },
+        "stratum-0[accepted]": {
+          "calls": 156,
+          "us_per_tick": 3532.102,
+          "allocated_bytes_per_tick": 8569163
+        },
+        "stratum-0[accepted]/index": {
+          "calls": 156,
+          "us_per_tick": 3524.371,
+          "allocated_bytes_per_tick": 8566329
+        },
+        "stratum-0[accepted]/rules": {
+          "calls": 156,
+          "us_per_tick": 3.668,
+          "allocated_bytes_per_tick": 1576
+        },
+        "stratum-0[accepted]/store": {
+          "calls": 156,
+          "us_per_tick": 1.272,
+          "allocated_bytes_per_tick": 402
+        },
+        "stratum-1[adjusted,adjusted,adjusted]": {
+          "calls": 156,
+          "us_per_tick": 2.707,
+          "allocated_bytes_per_tick": 5185
+        },
+        "stratum-1[adjusted,adjusted,adjusted]/index": {
+          "calls": 156,
+          "us_per_tick": 0.203,
+          "allocated_bytes_per_tick": 611
+        },
+        "stratum-1[adjusted,adjusted,adjusted]/rules": {
+          "calls": 156,
+          "us_per_tick": 1.207,
+          "allocated_bytes_per_tick": 2758
+        },
+        "stratum-1[adjusted,adjusted,adjusted]/store": {
+          "calls": 156,
+          "us_per_tick": 0.292,
+          "allocated_bytes_per_tick": 576
+        },
+        "tick": {
+          "calls": 156,
+          "us_per_tick": 4902.532,
+          "allocated_bytes_per_tick": 10798291
+        }
+      },
+      "diagnostics": [
+        "APPBENCH_DIAGNOSTIC source=\"bench/apps/stock.ol\" incremental_profile=true reuse_recursive_index=false",
+        "INCR_PROFILE ticks=156 reuse_recursive_index=false (nested phases overlap; instrumentation adds overhead)"
+      ]
+    },
+    {
+      "name": "stock-change-instructions",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "stock-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 13,
+        "status": "ok",
+        "median_us": 1941.993,
+        "min_us": 1827.607,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 1144
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (instructions, estimated): 24700020097 in all",
+        "wasm prof:  32.24%     7962560936  step def 6: PArr(PMergeRows(PMergeRows(nil; PSortRows(...)); PSortRows(with([...]; ...))))",
+        "wasm prof:  18.53%     4576183744  prim PMinusRows [vec<(int, int)>; vec<(int, int)>]",
+        "wasm prof:  14.45%     3569476328  prim PSortRows [list<(int, int)>]",
+        "wasm prof:  10.70%     2642357256  prim PBsearchU [arr<(int, int)>; int]",
+        "wasm prof:  10.70%     2642334552  prim PBsearch [arr<(int, int)>; int]",
+        "wasm prof:   5.07%     1252060722  dump",
+        "wasm prof:   3.66%      903068232  prim PMergeRows [vec<(int, int)>; vec<(int, int)>]",
+        "wasm prof:   2.37%      585577870  prim PArr [list<(int, int)>]",
+        "wasm prof:   2.28%      562552144  load",
+        "wasm prof:   0.00%        1043944  step def 5: PArr(PMergeRows(PMergeRows(PMergeRows(...; ...); PSortRows(...)); PSortRows(with([...]; ...))))",
+        "wasm prof:   0.00%         513728  alloc",
+        "wasm prof:   0.00%         402952  step main",
+        "wasm prof:   0.00%         392216  step epilogue",
+        "wasm prof:   0.00%         377696  step def 4: PArr(PMergeRows(PToList(g5); PSortRows(with([...]; ...))))",
+        "wasm prof:   0.00%         305448  prim PSortRows [list<(int, bool, int)>]",
+        "wasm prof:   0.00%         257400  prim PMergeRows [vec<(int, bool, int)>; vec<(int, bool, int)>]",
+        "wasm prof:   0.00%         219648  prim PArr [list<(int, bool, int)>]",
+        "wasm prof:   0.00%         121264  step def 1: PArr(foldr(g1; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          65208  step def 0: PArr(foldr(g0; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          65208  step def 2: PArr(foldr(g2; nil; cons(PRowEnc(...); v1)))",
+        "wasm prof:   0.00%          36608  step prologue",
+        "wasm prof:   0.00%          21736  step def 3: matchl(g3; g4; PArr(PMergeRows(PToList(...); foldr(...; ...; ...))))",
+        "wasm prof:   0.00%          20592  prim PArr [vec<(int, bool, int)>]",
+        "wasm prof:   0.00%           2288  prim PMergeRows [list<bot>; vec<(int, int)>]",
+        "wasm prof:   0.00%           1435  clear",
+        "wasm prof:   0.00%            942  reset"
+      ]
+    },
+    {
+      "name": "stock-change-reclaim64",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "stock-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 13,
+        "status": "ok",
+        "median_us": 791.036,
+        "min_us": 760.308,
+        "reps": 2,
+        "samples": 11,
+        "checked_ticks": 364
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 364 steps, step 867.9 us (per step, module only), 3 reclaims (3822.0 us each)"
+      ]
+    },
+    {
+      "name": "stock-change-reclaims",
+      "metrics": {
+        "backend": "wasm",
+        "profile": "stock-change",
+        "scale": 1000,
+        "facts": 40000,
+        "ticks": 13,
+        "status": "ok",
+        "median_us": 1853.925,
+        "min_us": 1780.015,
+        "reps": 1,
+        "samples": 11,
+        "checked_ticks": 195
+      },
+      "incremental_phases": {},
+      "diagnostics": [
+        "wasm prof (carried): 195 steps, step 861.3 us (per step, module only), 48 reclaims (4518.5 us each)"
+      ]
+    }
+  ]
+}

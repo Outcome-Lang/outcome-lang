@@ -1,0 +1,133 @@
+# Common application benchmarks
+
+Five small OL applications, ten retained-state traces, and independent
+handwritten OCaml controls. These complement the frozen [original suite](../README.md):
+they ask whether a small request stays inexpensive when **unrelated state grows**.
+The implementations and deterministic seed/trace generators are in
+[appbench.ml](../../runtime/bench/appbench.ml).
+The [initial measured baseline](baseline-2026-11-10.md) includes all three scales.
+The [profiling investigation](investigation-2026-11-10.md) separates table
+replacement/compaction from query work and tests reuse of recursive indexes.
+
+| App | Profiles | State at scale N | What it can expose |
+| --- | --- | --- | --- |
+| [Inbox](inbox.ol) | `inbox-read`, `inbox-change` | 32N notifications + 16N receipts | Secondary-key lookup, anti-joins, sparse read/unread changes |
+| [Sales](sales.ol) | `sales-read`, `sales-change` | 40N purchases | Account grouping, repeated amounts, aggregate invalidation after one price changes |
+| [Stock](stock.ol) | `stock-change` | 40N SKUs | Guarded keyed writes, unchanged-state cost, missing keys and insufficient stock |
+| [Jobs](jobs.ol) | `jobs-idle`, `jobs-ready`, `jobs-claim` | 40N jobs + 8 leases | Deadline/range filtering, empty polling, anti-joins and claim/release changes |
+| [Permissions](permissions.ol) | `acl-read`, `acl-revoke` | 14N facts | String-key recursive joins, cycles, explicit denies, revoke/restore invalidation |
+
+Default measured scales are 10 and 100. Add 1000 for 40,000 purchases/SKUs/jobs,
+48,000 inbox facts, or 14,000 permission facts. N is a population multiplier,
+not the number of rows returned. Reads visit the first, middle and last tenant
+and a missing tenant. Permission IDs are strings on purpose: the current
+two-integer-column reach shortcut does not cover this common shape.
+
+## Traces and controls
+
+- **Inbox reads:** 32 notifications per user, half already read, returning 16
+  rows for an existing user. Changes mark notification 1 read, query, unmark,
+  query again, then reject a missing notification.
+- **Sales:** 40 orders per account, four statuses. Equal amounts on different
+  orders count separately. Changes reprice order 0, read totals, restore its
+  price, read again, then reject negative and missing-order updates.
+- **Stock:** first/middle/last SKU each gets decrement, increment,
+  insufficient-stock rejection, and zero adjustment; one missing SKU request
+  ends the 13-tick trace. State starts at 100 units per SKU.
+- **Jobs:** eight queues. Only the first 32 jobs are due at time 100; all other
+  jobs have deadlines above 1,000,000. Idle polls use time 0, ready polls use
+  1000, visiting queues 0, 1, 2, 7 and missing queue 8. Claim/release affects
+  job 1 with a poll after each change and a missing-job rejection.
+- **Permissions:** four users and eight groups per tenant; a chain ends in a
+  cycle back to group 3. Group 7 grants one document and user 1 is explicitly
+  denied it. Reads include allowed, denied, wrong-document and unknown-user
+  cases. Revocation removes the grant, checks denial, restores it, checks
+  access, then checks the explicit deny still applies.
+
+Every trace restores its exact initial state. Every tick has a new request ID.
+There is no increasing-state POST loop and no repeated identical input that
+lets the incremental path skip a request. Each tick contains one command, so
+the checked input-key contracts of stock and sales hold by construction.
+
+The native controls use per-user buckets, maintained account totals, a stock
+array, deadline-ordered queue lists, and hash-based graph traversal. They
+materialize the same output facts and include the common input construction
+and output comparison. They are **algorithmic targets**, not equivalent
+general-purpose databases: they omit OL's generic state validation, persistent
+representation and delta construction. Ratios to them measure room for
+improvement, not a language-only speed difference. No handwritten SQL/Rust,
+HTTP, disk persistence, rendering or concurrent clients are included.
+
+## Build, check, measure
+
+From the repository root, using the existing `ol-dev:wasmrt` image:
+
+```sh
+# Build and tests run directly, outside benchq.
+bash scripts/wasmrt.sh 'cd runtime && dune build -j2 bench/appbench.exe bin/ol.exe'
+bash bench/apps/docker.sh check scratch/appbench/check-1
+
+# All timed runs on the shared workstation go through benchq.
+# Set CPU affinity appropriate to your Docker host; this is the recorded setup.
+export OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g'
+benchq -Kind headless -Cores 2 -Name common-apps -- \
+  bash bench/apps/docker.sh measure scratch/appbench/run-1
+
+# A larger or narrower follow-up (use a fresh output directory each time).
+export APPBENCH_SCALES='10 100 1000'
+export APPBENCH_PROFILES='sales-read sales-change stock-change'
+benchq -Kind headless -Cores 2 -Name app-scaling -- \
+  bash bench/apps/docker.sh measure scratch/appbench/run-2
+```
+
+`check` freshly proves all five fixtures with `ol check --strict --fresh`, then
+checks all profiles at N=3 without timing. The matrix defaults to `native incr
+wasm wasm-rc`; override `APPBENCH_BACKENDS` to include `ref` (the full reference
+evaluator). `wasm` sets `OL_WASM_FUSE=1` and disables reach caching; `wasm-rc`
+sets `OL_WASM_FUSE=rc OL_WASM_REACH_CACHE=1`, an experimental backend setting.
+Each case runs in a fresh process. Neither Wasm variant silently falls back.
+
+For a local Linux toolchain, replace the Docker adapter with `bash
+bench/apps/run.sh`. `APPBENCH_EXE` and `APPBENCH_OL` can override the two local
+binaries. `APPBENCH_TIMEOUT` defaults to 180 seconds **per case**, including
+its preflight. All matrices continue after a refused/failed/timed-out case,
+record it without a timing, and return a failing exit code.
+
+The new output directory contains raw per-case logs, `manifest.tsv`,
+`environment.txt` (CPU, affinity, toolchain, revision when available, flags,
+source and binary hashes), `results.json`, and `summary.md`. Generated runs
+belong under ignored `scratch/`. Keep curated measurements with their
+environment and hashes when publishing a comparison.
+
+## Validation and timing boundary
+
+Before timing, every step of **two complete cycles** is compared against both
+the full reference evaluator and the independent native implementation:
+outputs, complete next state, and incremental/Wasm additions and deletions.
+The harness then warms another cycle, checks every timed output, and checks
+the final state. Wasm registration and native carried tables are required;
+unsupported compilation, bailouts, traps and mismatches cannot become fast
+successful results. Compilation inside the measurement process skips proof
+search; run the separate strict check first.
+
+Times cover carried **full evaluator ticks**, input construction and exact
+output comparisons. They exclude source compilation, Wasmtime compilation,
+initial loading/index construction, reference preflight and full-state dumps.
+The native control does its own mutable update rather than constructing an OL
+delta. Calibration doubles batches of entire traces until at least 20ms;
+11 samples give median/minimum microseconds per tick (3 samples if one trace
+takes over 0.5s). Allocation and GC during ticks are included.
+
+These are medians of **trace-average batches**, not individual request medians
+or p95/p99 latency. Read traces include misses; mutation traces mix writes,
+reads and rejections. Compare the same profile and scale across backends.
+Use separate latency instrumentation before drawing tail-latency conclusions.
+
+For triage, a useful provisional goal is below 1ms of core CPU per small
+request at N=1000, with little growth as unrelated rows are added. This is a
+performance target for these fixtures, not a production SLA or a CI timing
+assertion. A 10x population increase causing roughly 10x tick time is worth
+investigating even while absolute latency is still small. Very fast native
+controls can make ratios look enormous; consider absolute time and scaling
+together. The suite does not yet cover pagination, broad fan-out, deep graphs,
+skewed/hot tenants, cold starts or memory ceilings.
