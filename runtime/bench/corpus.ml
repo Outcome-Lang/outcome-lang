@@ -2,7 +2,7 @@
    through the server's tick path (Server.run_tick: the incremental tick,
    generated code when registered, OL_GEN=check's comparison with ist_tick,
    the declared outcomes, the commit), from the program's initial state, for
-   bench/corpus.sh (research_notes/wasm_backend.md, "Corpus").
+   bench/corpus.sh (docs/archive/research/wasm_backend.md, "Corpus").
 
    The kind of ticks comes from the environment as for ol run: nothing set
    is the default path; OL_GEN=1 (or check) with OL_GEN_KIND=w registers the

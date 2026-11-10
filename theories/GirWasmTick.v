@@ -1,7 +1,7 @@
 (** * The tick theorem of the GIR-to-WebAssembly compiler
 
     [compile_tick L nt p ins outs] is the module the host runs once per
-    tick (research_notes/wasm_backend.md, "Entry ABI"): the host writes
+    tick (docs/archive/research/wasm_backend.md, "Entry ABI"): the host writes
     [WasmCodec.encode_rels ins facts b] at [b], raises the arena's top past
     it, calls the entry ["tick"] on [b] and decodes the header it returns
     with [WasmCodec.decode_rels outs]. This file proves that a normal

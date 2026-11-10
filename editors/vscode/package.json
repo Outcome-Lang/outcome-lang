@@ -159,7 +159,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: run the runtime's build in the `ol-dev:1` Docker image, like `ol.sh`."
+          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: run the built compiler in the Docker image selected by the checkout's `ol.sh` (normally `ol-dev:par`)."
         },
         "outcomeLang.compiler.root": {
           "type": "string",

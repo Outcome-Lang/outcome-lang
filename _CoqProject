@@ -1,5 +1,5 @@
 -Q theories OC
--Q examples OC.Examples
+-Q tests/rocq OC.Examples
 -Q extraction OC.Extraction
 
 theories/Types.v
@@ -218,9 +218,9 @@ theories/Coordination.v
 theories/CoordinationImpl.v
 theories/DelegationProtocol.v
 theories/DelegationJournal.v
-examples/Examples.v
-examples/ServerProof.v
-examples/ProxyProof.v
+tests/rocq/Examples.v
+tests/rocq/ServerProof.v
+tests/rocq/ProxyProof.v
 extraction/Extract.v
 extraction/ExtractDelegation.v
 extraction/DelegationAssumptions.v

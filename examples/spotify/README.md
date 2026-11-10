@@ -11,8 +11,8 @@ It is not a complete replica of Spotify's desktop app.
 
 ## Run and connect
 
-1. Open **[dist/Spoltify.lnk](dist/Spoltify.lnk)** (the launcher with the app icon),
-   or **[dist/Start-Spoltify.cmd](dist/Start-Spoltify.cmd)**. Use a launcher so
+1. Open **`dist/Spoltify.lnk`** (the generated launcher with the app icon),
+   or **`dist/Start-Spoltify.cmd`**. Use a launcher so
    the local audio player starts and stops with Spoltify. Python and WebView2 must
    remain installed. The current build uses this PC's installed Python path.
 2. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard),
@@ -148,7 +148,7 @@ host and WebView2). It was unsigned in, with no Soloist process or music playing
 The native host alone used 32.21 MiB working set. The reproducible test writes its
 full process breakdown to ignored `preview/memory-idle.json`.
 
-A separate [native-renderer comparison](renderer-benchmark/RESULTS.md) measures
+A separate [native-renderer comparison](../../bench/renderer/RESULTS.md) measures
 the same frozen Spoltify pages through WebView2 and the custom renderer branch.
 It includes reproduction scripts and both working-set and private-byte figures.
 

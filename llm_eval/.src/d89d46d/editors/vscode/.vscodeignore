@@ -1,9 +1,0 @@
-src/**
-test/**
-node_modules/**
-dist/test/**
-dist/probe.js
-**/*.map
-tsconfig.json
-esbuild.mjs
-.vscode/**

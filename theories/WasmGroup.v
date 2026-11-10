@@ -19,7 +19,7 @@
     The Wasm side (open addressing over the key row's words, Fibonacci
     hash, linear probing, a used-slot list, the distinct keys sorted with
     [WasmSortV]'s generic passes) refines [gkeys] and [grp]; see the
-    design note "GroupCore" in research_notes/wasm_backend.md. *)
+    design note "GroupCore" in docs/archive/research/wasm_backend.md. *)
 
 From Stdlib Require Import List Bool Sorting.Sorted.
 From OC Require Import Types Order Rules Expr Gir GirFacts.

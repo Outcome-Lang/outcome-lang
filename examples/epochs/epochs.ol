@@ -273,8 +273,8 @@ response(rid, 405, "text/plain; charset=utf-8", "method not allowed") :-
 
 // ---------- small models writing ol ----------
 
-// One epoch of llm_eval/: a change to the language or its docs, then small models given
-// LANGUAGE.md and three tasks, scored by hidden tests (llm_eval/post_tracker.py posts it).
+// One epoch of bench/llm/: a change to the language or its docs, then small models given
+// docs/language.md and three tasks, scored by hidden tests (bench/llm/post_tracker.py posts it).
 // POST /llm-epoch (n, label) and POST /llm-result (n, model, solve, score, proved, turns,
 // cost, secs): rates in permille, median turns to a proved program in tenths, mean cost
 // per run in thousandths of a dollar, median seconds per run.
@@ -373,12 +373,12 @@ fn llm_page(rs: list<ModelRow>) =
   ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
   ++ "<title>small models · outcome-lang</title><style>" ++ css() ++ "</style></head><body><main>"
   ++ "<header><p class=\"sub\"><a href=\"/\">← optimization epochs</a></p><h1>Small models writing ol</h1>"
-  ++ "<p class=\"sub\">Each epoch changes the language or its docs, then gives small models LANGUAGE.md and three tasks "
+  ++ "<p class=\"sub\">Each epoch changes the language or its docs, then gives small models docs/language.md and three tasks "
   ++ "(bookmarks, polls, and a held-out inventory API), three tries each, scored by hidden tests. "
   ++ "A task is solved when the program proves under <code>ol check --strict</code> and passes every test.</p></header>"
   ++ (if (fold rs from 0 with (r, k) => k + 1) == 0
       then "<div class=\"card\"><div class=\"k\">No results yet</div><div class=\"note\">The first epoch is still running; "
-        ++ "results appear here as each run finishes (llm_eval/post_tracker.py).</div></div>"
+        ++ "results appear here as each run finishes (bench/llm/post_tracker.py).</div></div>"
       else "<h2>Mean hidden-test score</h2><div class=\"legend\">" ++ llm_legend(rs) ++ " · bars numbered by epoch</div>"
         ++ "<div class=\"chart\">" ++ llm_chart(rs, 0) ++ "</div>"
         ++ "<h2>Median turns to a proved program (lower is better; 40 means never)</h2><div class=\"legend\">" ++ llm_legend(rs) ++ "</div>"
@@ -386,7 +386,7 @@ fn llm_page(rs: list<ModelRow>) =
   ++ "<h2>Results</h2><div class=\"scroll\"><table><thead><tr><th>model</th><th>#</th><th>change</th><th>solved</th>"
   ++ "<th>score</th><th>proved</th><th>turns to proved</th><th>cost / run</th><th>time / run</th></tr></thead><tbody>"
   ++ llm_table(rs) ++ "</tbody></table></div>"
-  ++ "<p class=\"foot\">Runs, transcripts and the programs the models wrote are in llm_eval/runs/.</p>"
+  ++ "<p class=\"foot\">Runs, transcripts and the programs the models wrote are in bench/llm/runs/.</p>"
   ++ "</main></body></html>".
 
 response(rid, 200, "text/html; charset=utf-8", llm_page(rs)) :- request(rid, "GET", "/llm"), llm_rows(rid, rs).

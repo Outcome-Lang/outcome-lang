@@ -212,9 +212,64 @@ let sandbox_feedback () =
        "home(rid), page(rid, items)."
        "home(rid), page(rid, items), staff_note(\"the staff room code is 4417\")."]
 
+let access () =
+  let p = load "access/access.ol" in
+  let call path = snd (step p p.Elab.init (request 800 "GET" path [])) in
+  status 200 (call "/access/ada/handbook");
+  status 403 (call "/access/ada/payroll");
+  status 200 (call "/access/grace/payroll");
+  status 403 (call "/access/unknown/handbook");
+  (* A cycle adds no new values; the recursive fixpoint still terminates. *)
+  let cyclic = C.norm (fact "parent" [s "staff"; s "engineering"] :: p.Elab.init) in
+  status 200 (snd (step p cyclic (request 801 "GET" "/access/ada/handbook" [])))
+
+let shipping () =
+  let p = load "shipping/shipping.ol" in
+  let call raw = reply (snd (step p [] (request 810 "GET" "/quote/42" ["grams", raw]))) in
+  require "box quote" (call "750" = (200, "order 42: 350 cents\n"));
+  require "letter quote" (call "100" = (200, "order 42: 100 cents\n"));
+  require "result error is rendered" (call "0" = (200, "order 42: weight must be 1 to 20000 grams\n"));
+  require "malformed integer is rejected at the route" (fst (call "0750") = 400)
+
+let projects () =
+  let p = load "projects/projects.ol" in
+  let state, out = step p [] (request 820 "POST" "/projects" ["name", "Compiler"]) in
+  status 201 out;
+  let state, out = step p state (request 821 "POST" "/projects/820/draft" ["text", "test ownership"]) in
+  status 200 out;
+  require "draft stored under its owner" (rows "draft" state = [[z 820; s "test ownership"]]);
+  let state, _ = step p state (request 822 "POST" "/projects/820/close" []) in
+  require "closing cascades to owned state" (rows "project" state = [] && rows "draft" state = []);
+  let next, out = step p state (request 823 "POST" "/projects/820/draft" ["text", "orphan"]) in
+  status 404 out;
+  require "an absent owner cannot acquire a draft" (rows "draft" next = [])
+
+let migration () =
+  let before = load "migrations/before.ol" in
+  let after = load "migrations/after.ol" in
+  let path = Filename.temp_file "ol_example_migration" ".sqlite" in
+  Sys.remove path;
+  Fun.protect ~finally:(fun () ->
+    List.iter (fun suffix -> try Sys.remove (path ^ suffix) with Sys_error _ -> ()) [""; "-wal"; "-shm"])
+    (fun () ->
+      ignore (Server.load_state before ~db_path:(Some path) ~import:None);
+      let migrated = Server.load_state after ~db_path:(Some path) ~import:None |> Server.db_of in
+      require "stored row acquires a revision" (rows "preference" migrated = [[s "theme"; s "dark"; z 1]]);
+      let reopened = Server.load_state after ~db_path:(Some path) ~import:None |> Server.db_of in
+      require "reopening does not migrate twice" (C.db_eqb migrated reopened))
+
+let digest () =
+  let p = load "digest/digest.ol" in
+  let call value = snd (step p [] (request 830 "POST" "/digest" ["text", value])) in
+  require "SHA-256 published abc vector" (reply (call "abc") =
+    (200, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"));
+  status 400 (call (String.make 4097 'x'))
+
 let () =
   Server.quiet := true;
   List.iter (fun (name, test) -> test (); Printf.printf "examples: %s passed\n%!" name)
     ["todo routes and guide exercise", todo; "money and cart", shop; "session isolation", notes;
      "spatial input contracts", range; "port deadlines", deadlines; "record folds", epochs;
-     "sandbox feedback and private state", sandbox_feedback]
+     "sandbox feedback and private state", sandbox_feedback;
+     "recursive access", access; "nominal shipping quotes", shipping;
+     "owned drafts", projects; "stored schema migration", migration; "bounded digests", digest]

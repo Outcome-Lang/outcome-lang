@@ -1,4 +1,4 @@
-; Bindings to wasmtime's C API (TRUSTED; research_notes/wasm_backend.md).
+; Bindings to wasmtime's C API (TRUSTED; docs/archive/research/wasm_backend.md).
 ; With WASMTIME_DIR set (the ol-dev:wasmrt image: /opt/wasmtime) the stubs
 ; are built against its headers and its static library is linked into every
 ; executable that uses this library; without it (ol-dev:par) they build as

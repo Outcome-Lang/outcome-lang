@@ -1,5 +1,10 @@
 # Benchmark: one todo app, four implementations
 
+The result tables below are historical measurements of the stated workloads,
+not current release benchmarks. [renderer/](renderer/) retains frozen renderer
+experiments; [llm/](llm/) contains language-writability tasks. Fresh runs belong
+in ignored output directories, with their revision and environment recorded.
+
 `app.ol` is a todo list: `GET /` renders every todo as HTML (with escaping), `POST /add`
 adds one. `c/bench.c`, `rust/src/main.rs` and `runtime/bench/native.ml` implement the same
 app by hand. All four produce byte-identical HTML (same FNV-1a hash at every size).
@@ -9,7 +14,7 @@ Keys (2026-11-07): `app.ol` declares `key todo(id).` and `suite/report.ol` decla
 Rust and hand-written Wasm versions already assume them (one row per id, one total per
 customer id). The checker proves them; for `todo` the add rule now also says
 `not todo(rid, _, _)` (a POST whose id is taken adds nothing), which no benchmark request
-meets, so every response is unchanged. The Wasm fusion pass (research_notes/wasm_backend.md,
+meets, so every response is unchanged. The Wasm fusion pass (docs/archive/research/wasm_backend.md,
 "Fusion pass") uses proved keys to drop sorts and deduplication statically.
 
 Only the request handler is timed (no HTTP). Each number is the median of 11 samples of
@@ -79,7 +84,7 @@ the machine.
 
 Proofs for these changes: `show_int_eq` and `escape_eq` (Expr.v); `build_kindex_spec` (was `build_index_spec`),
 `sat_loop_eq`, `sat_split_eq`, `saturate_eq`, `filter_rel_eq`, `norm_spec` (Safety.v).
-The trusted pieces are listed in LANGUAGE.md ("What is trusted").
+The trusted pieces are listed in docs/language.md ("What is trusted").
 
 ## Where the remaining gap is
 
@@ -130,7 +135,7 @@ Timings were taken with other work running on the machine.
 
 ## Incremental ticks
 
-`Incr.itick` (design and proof: [research_notes/incremental_evaluation.md](../research_notes/incremental_evaluation.md))
+`Incr.itick` (design and proof: [docs/archive/research/incremental_evaluation.md](../docs/archive/research/incremental_evaluation.md))
 keeps the state's relation map, its first-key indexes and the previous tick's derived
 facts between ticks, re-runs only the strata that read a relation whose facts changed,
 and computes the next state as a delta (keep rules `next R(..) :- R(..), not d(..)` lose

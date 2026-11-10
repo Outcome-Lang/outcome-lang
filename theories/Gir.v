@@ -10,7 +10,7 @@
     and the caller falls back to the proved interpreter.
 
     What the printer must respect (the trusted part, listed in
-    [research_notes/codegen.md]): each construct prints to the OCaml
+    [docs/archive/research/codegen.md]): each construct prints to the OCaml
     construct with the same meaning, and each primitive to an OCaml function
     computing [prim_sem] (raising [Bail] where it is [None]).
 

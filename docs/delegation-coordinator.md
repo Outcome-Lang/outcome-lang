@@ -54,7 +54,7 @@ operations takes O(n log n).
 `extraction/ExtractDelegation.v` produces `runtime/delegation/delegation_core.ml`.
 Do not edit the extracted file. `extraction/DelegationAssumptions.v` prints the
 assumptions of the public safety theorems; the intended result for every one is
-`Closed under the global context`. `verify-delegation.sh` fails unless every
+`Closed under the global context`. `scripts/verify-delegation.sh` fails unless every
 audited theorem is closed and the committed extraction is byte-identical to a
 fresh one.
 
@@ -195,7 +195,7 @@ the coordinator reconstructs authority from its own grant records.
 The repository's `ol-dev:par` image supplies Rocq and OCaml 5.3. From this worktree:
 
 ```sh
-bash verify-delegation.sh
+bash scripts/verify-delegation.sh
 ```
 
 This builds the proofs and extraction, audits theorem assumptions, then runs the

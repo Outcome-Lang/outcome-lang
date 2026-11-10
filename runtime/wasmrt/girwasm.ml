@@ -1,4 +1,4 @@
-(* The Wasm backend's tick (OL_GEN_KIND=w, research_notes/wasm_backend.md):
+(* The Wasm backend's tick (OL_GEN_KIND=w, docs/archive/research/wasm_backend.md):
    a program's GIR tick ([GirGen.gen]) compiled by the extracted compiler
    ([GirWasm.compile_tick], proved in theories/GirWasmProof.v), encoded by
    the extracted encoder ([WasmSubEncode.encode], trusted), run by wasmtime
@@ -163,7 +163,7 @@ let last_module : (C.wmodule * (C.prim * C.gty list) list) option ref = ref None
 
 (* OL_WASM_FUSE=1: compile the fused program ([GirFuse.fuse_prog], proved:
    when it returns, the original returns the same) instead of the program
-   itself. Opt-in until measured (research_notes/wasm_backend.md, "Fusion
+   itself. Opt-in until measured (docs/archive/research/wasm_backend.md, "Fusion
    pass"). *)
 let fuse0 ?ni (p : C.gprog) : C.gprog =
   (* =1: the whole pass ([GirFuseGroup.fuse_all]: GirFuse's rewrites, then
@@ -835,7 +835,7 @@ let t_reclaim = ref 0.
    the last load (the tables it holds are those the instance holds); any
    other tables, and every call after a trapped step (tables undefined) until
    the next load, give None: a bail, and the server reloads (GirServer's
-   [owns]/reload path). TRUSTED (research_notes/wasm_backend.md): with the
+   [owns]/reload path). TRUSTED (docs/archive/research/wasm_backend.md): with the
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
    them as genh's step does). *)

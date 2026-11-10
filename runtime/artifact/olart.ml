@@ -517,7 +517,7 @@ type app = {
   terminal : t option; (* the program each terminal runs, one instance per terminal *)
   stored : (string * string) list;
       (* [input old_r(...) from stored r]: the input and the relation it reads in its
-         saved shape, to migrate a saved state (LANGUAGE.md, Migrations) *)
+         saved shape, to migrate a saved state (docs/language.md, Migrations) *)
   stored_props : C.props; (* what the program says of those inputs: the saved facts must meet it *)
   stored_keys : (string * int list) list; (* and their keys *)
 }

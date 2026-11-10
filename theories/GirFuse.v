@@ -1,6 +1,6 @@
 (** * The fusion pass: GIR to GIR, for the Wasm backend
 
-    research_notes/wasm_backend.md, "Fusion pass". The pass rewrites the
+    docs/archive/research/wasm_backend.md, "Fusion pass". The pass rewrites the
     GIR program [GirGen] made, so that rendering writes each piece of text
     once, into a string that grows in place ([PAppend], the string
     builder), instead of making a string per piece and copying them.

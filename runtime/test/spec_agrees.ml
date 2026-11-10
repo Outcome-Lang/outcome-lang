@@ -495,7 +495,7 @@ let collect_round (p : Elab.program) =
    A random template over the state it(i: int, t: str, d: bool), printed as
    a page block and compiled; a tick of the compiled program makes the page's
    node, text and attr facts, from which the page is rebuilt as a tree. The
-   reference builds the tree straight from the template, by LANGUAGE.md's
+   reference builds the tree straight from the template, by docs/language.md's
    rules: an element per {for} solution, siblings in template order and
    repeated ones by key, an element's text from its own pieces (runs of white
    space one space, the ends trimmed, white space across a line break left
@@ -577,7 +577,7 @@ and pr_item = function
       let attr (a, v) = " " ^ a ^ match v with AStr s -> "=\"" ^ s ^ "\"" | AExpr e -> "={" ^ pr 0 e ^ "}" | AFlag -> "" in
       "<" ^ tag ^ name ^ String.concat "" (List.map attr attrs) ^ ">" ^ pr_items kids ^ "</" ^ tag ^ ">"
 
-(* the text of an element from its pieces (LANGUAGE.md, "Pages drawn from facts") *)
+(* the text of an element from its pieces (docs/language.md, "Pages drawn from facts") *)
 let text_of env (kids : item list) : string option =
   let rec merge = function Lit a :: Lit b :: r -> merge (Lit (a ^ b) :: r) | x :: r -> x :: merge r | [] -> [] in
   let is_ws c = c = ' ' || c = '\n' || c = '\t' || c = '\r' in

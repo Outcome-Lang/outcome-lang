@@ -1,4 +1,4 @@
-(* Ceiling experiment for compiled evaluation (research_notes/compiled_evaluation.md).
+(* Ceiling experiment for compiled evaluation (docs/archive/research/compiled_evaluation.md).
    Unproved, never used by the server.  usage: ceiling DIR [dump] *)
 
 open Olc [@@warning "-33"]

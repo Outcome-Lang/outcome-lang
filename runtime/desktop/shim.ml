@@ -3,7 +3,7 @@
    host that carry their values: the ticket table, the 4 MB cut, the
    environment scrub. A library of its own, so the self-test
    (Shim_selftest, `ol-desktop --selftest`, runtime/desktop/shim_check.ml)
-   runs them without the windows. Their contracts: LANGUAGE.md, "What is
+   runs them without the windows. Their contracts: docs/language.md, "What is
    trusted", the desktop host. *)
 
 external pty_spawn : string -> string -> string list -> int -> int -> int = "ol_pty_spawn"

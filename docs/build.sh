@@ -11,11 +11,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host_dir="$(pwd -W 2>/dev/null || pwd)"
-MSYS_NO_PATHCONV=1 docker run --rm -e OL_PLAYGROUND=1 -v "$host_dir":/work -w /work/runtime ol-dev:wasm \
+MSYS_NO_PATHCONV=1 docker run --rm -e OL_PLAYGROUND=1 -v "$host_dir":/work -w /work/runtime "${OL_PLAY_IMAGE:-ol-dev:wasm}" \
   opam exec --switch=5.3.0+flambda -- dune build --build-dir=_build_play --display=quiet \
-  ./play/olplay.bc.wasm.js ./play/olplay.bc.js 2>&1 \
-  | grep -v -e 'missing.primitive' -e 'Dummy implementations' -e 'Missing primitives' \
-            -e 'caml_unix_setitimer' -e 'prevent the generation' -e '^$' || true
+  ./play/olplay.bc.wasm.js ./play/olplay.bc.js
 out=runtime/_build_play/default/play
 dest=docs/play
 rm -rf "$dest/olplay.bc.wasm.assets"
