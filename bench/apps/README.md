@@ -12,6 +12,9 @@ The [production optimization results](production-2026-11-10.md) record the
 proved implementation, before/after timings, and remaining regressions.
 The [sparse-write results](sparse-writes-2026-11-10.md) measure production
 first-key index repair, including allocation savings and remaining scans.
+The [persistent-state results](persistent-state-2026-11-10.md) measure removal
+of flat state copies, scan-aware list retention, stock scaling to 100,000 rows,
+and a separate SQLite durable-server benchmark.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Programs without recursive strata use the
@@ -19,8 +22,10 @@ original incremental evaluator directly. Table retention can be disabled for A/B
 with `OL_WASM_RETAIN=0`; it is independent of `OL_WASM_FUSE`. This still computes
 replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
-branches. Its fact lists still need scans, and changed Wasm tables still need
-replacement; constant-time full writes remain future work.
+branches. Keyed tables now use those roots as their state, with row lists and
+whole-state snapshots materialized on demand. Relations with unkeyed scans
+retain strict lists alongside their indexes to preserve tail sharing. Full
+scans, validation and changed Wasm tables still have separate costs.
 
 | App | Profiles | State at scale N | What it can expose |
 | --- | --- | --- | --- |

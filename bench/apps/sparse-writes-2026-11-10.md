@@ -2,6 +2,8 @@
 
 The production incremental interpreter now repairs carried first-key indexes from the tick's existing additions and deletions. A sparse edit to known keys copies the affected search paths and reuses the rest of the tree. This follows the [recursive-index and Wasm retention work](production-2026-11-10.md). The [measurement record](sparse-writes-2026-11-10.json) contains every run, source and executable hashes, commands, profiling output and validation logs.
 
+The subsequent [persistent-state change](persistent-state-2026-11-10.md) removes flat row copies for keyed tables and measures the full SQLite server path separately. The remaining-cost discussion below describes this earlier implementation.
+
 ## Before and after
 
 Incremental interpreter, N=1000, **microseconds per tick**. Each cell is the median of two independently launched run medians; each run has 11 samples of complete trace averages. Run order was before, after, after, before. These are not p95 latencies or timings of only successful writes: the traces include queries, rejected commands and restoration writes.
