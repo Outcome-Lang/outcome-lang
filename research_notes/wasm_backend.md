@@ -1,5 +1,67 @@
 # A proved WebAssembly backend for GIR
 
+## Recovery 2026-11-09 (Codex, `codex/wasm-resume-20261109`)
+
+The Claude conversation **Outcome lang evaluation** stopped at its usage
+limit after integration commit `5972a77`. Its final integration build
+completed successfully after the coordinator stopped. This recovery uses
+that integration commit, not main's older Wasm handoff. Main also has
+independent application/runtime work; it has not been merged here.
+
+All five interrupted pieces have local recovery snapshots in the main
+checkout's `scratch/wasm-recovery/`: `cstep.zip`, `plib2.zip`,
+`gproof.zip`, `cperf.zip`, `reach.zip`, and `manifest.json`. The snapshots
+contain dirty file contents, binary working/index patches, and base
+commits. The manifest records the compiler piece's unfinished merge of
+`e552523` as well. Original worktrees are untouched.
+
+This branch merges cstep's `ffbd15f` (the keep-boundary invariant fix)
+and `5d8d1c0` (table-type and row-size compiler checks), and recovers
+`GirWasmCarriedSuffixTab.v` plus its detailed handoff below. The last
+Claude compile of that file failed at line 1299: `Y is already used`.
+The colliding binder has been renamed. A second failure in the final
+static-data frame argument is fixed by explicitly deriving each byte's
+lower bound from the data segment's start. The statement and its premises
+are unchanged. The recovered proof and `GirWasmCarriedStateful.v` are
+registered in `_CoqProject`; the full Rocq build passes against the
+integration dependencies, and the new module's assumption checks are closed.
+
+New library facts in `GirWasmCarriedStateful.v`, `proved_lib_st_no_insertion` and
+`proved_lib_st_arr_type` discharge the no-insertion instance condition
+and establish that every accepted PArr instance returns an array.
+`step_gst_sound_st_from_prefix` supplies the stateful library's proved
+value and footprint contracts to the suffix assembly. It still takes
+**both** `step_tables_arrays` and `step_prefix_tables` as explicit
+arguments. These are generator/table-shape and allocation-provenance
+obligations; the PArr instance fact alone does not prove them.
+`Print Assumptions` being closed is not evidence that those arguments
+have been supplied. The unconditional stateful theorem and default-on
+review remain unfinished.
+
+The new `runtime/test/wasm_proved_stateful.ml` checks actual generated
+load/step/dump code for integer and string replacement-state programs.
+Both have a state relation and compile using `proved_lib_st` alone;
+neither can pass by being state-free or by selecting a mixed library.
+This is compilation coverage, not the missing provenance proof.
+
+Validation: full Rocq build and assumption checks pass; both stateful
+compilation cases pass; `wasm_carried` passes all 336 ticks (small/zero
+gaps, forced reclamation, generated strings, deletions); `gen_server`
+passes native and Wasmtime agreement, including rollback/reload, 39
+pre-insertion traps and 53 failures after insertion. Runtime checks used
+`ol-dev:wasmrt`, OCaml 5.3.0+flambda and `OL_GEN=check`; the plain
+`ol-dev:par` image skips Wasmtime tests and is not sufficient. Commands
+and the final log are in the main checkout's
+`scratch/wasm-recovery/verify.sh` and `verify.log`. `git diff --check`
+also passes.
+
+Next: finish the generated next-table shape using `cgh_next`/`cg_head`
+and the PArr instance fact, then establish the prefix provenance as
+described in the fourth STEP holder's handoff. Resume plib2's list-column
+comparison/regression work, group instance proofs, the compiler merge,
+and reach from their separate snapshots/worktrees. No new benchmark
+numbers have been measured in this recovery.
+
 # RESUME HERE (written 2026-11-08, end of the first build session)
 
 This is the entry point for continuing the proved WebAssembly backend. Read
@@ -2175,6 +2237,144 @@ loops, beside agent A's `GirWasmSim.v`. Updated at each commit.
   fold-to-cells plus list-to-array fallback.
 
 ### Tick and carried theorems: status
+- STEP obligations (`wasm-cstep`, FOURTH holder, 2026-11-09 evening):
+  item 1 DONE; a compiler check DONE (forced); item 2: the tabled suffix
+  run is PROVED for any library without an insertion instance, modulo ONE
+  named prefix obligation (`step_prefix_tables`, the provenance) and one
+  static fact (`step_tables_arrays`); items 3 and 4 NOT done (plib has not
+  landed; no budget left for item 4).
+  - Item 1 (ffbd15f). `GirWasmCarriedKeepRun.lwf1x g1 b m k tk n := lwf1
+    g1 m k tk n \/ (g1 = b /\ b <= cbuf m k /\ cbuf m k < cend m k tk)`.
+    suffix_bound's low-water conjunct is `lwf1x (si_top q) (N.of_nat
+    (si_base q)) m k tk |rk| /\ lwf2 ...`; KeepRun's oth/tabI/keep_all_wp
+    carry lwf1x; `wrk` carries `(flag 0 -> lwf1)`; move_scan_wp takes
+    lwf1x and gets lwf1 back in the two flag-0 cases (move: the fit test
+    `cap*rs <= b - d` with d >= g1 = b contradicts a nonempty capacity;
+    rows below g1: cbuf < g1 = b <= cbuf). step_gst_sound, step_sound,
+    step_tick_sound, step_gst_sound_proved: statements unchanged.
+  - Compiler check (5d8d1c0, GirWasm.v; minimal; forced by the proof).
+    `cstep`'s existing `if` now also requires `forallb tab_type_ok
+    (combine (skipn |outs| ts) sts)` (exactly cload's check) and `forallb
+    row_size_ok sts` (`msize (YT (map ty_gty tys)) < 2^32`). Why: the
+    theorem claims the next tables are `ctab` at `tab_ty tys`; tabs_out
+    writes the header from whatever array the program computed, and GIR
+    values are untyped, so an array of another element type (nonempty)
+    would make the claim false; and suffix_bound's `msize < 2^32` is not
+    derivable for an empty table of an absurd schema. Programs whose table
+    types mismatch now fall back (a state relation with NO next rule and
+    no copy rule compiles `PArr [XNil]`, type `YA YBot` at a library that
+    has that instance: it now falls back; none of the suite's programs
+    hit it as far as the runtime tests show). cstep_split_code returns
+    both checks (new conjuncts before `fn = ...`); cstep_body_prefix,
+    cstep_main_length, step_generated_plan's pattern updated. Extraction
+    regenerated (oc_core.ml/mli: tab_type_ok moved, row_size_ok new).
+    Runtime: `dune build` and `OL_GEN=check dune test` pass; the
+    gen_server Wasm in-place runs still go through generated code.
+  - Item 2 (theories/GirWasmCarriedSuffixTab.v, registered in
+    _CoqProject after GirWasmCarriedProvedSuffix.v). Section `TabSuffix`
+    over `L`, `library_values`, `library_footprints` and three NAMED
+    hypotheses:
+    * `insertion_none : no_insertion L` (`forall ts ats, pl_inst L
+      (PInsRows ts) ats = None`) -- INSTANCE fact; supplied by proved_lib
+      (`proved_lib_no_insertion`, by reflexivity) and by proved_lib_st if
+      it adds no PInsRows instance. With it, `pinsrows_frame L` and
+      `pinsrows_frameF L` hold vacuously (`ins_frame_none`,
+      `ins_frameF_none`), so step_gst_sound_L has no insertion premise.
+    * `step_tables_arrays : forall q p, step_pre L q -> plan_static L q p
+      -> forallb isYA (cp_tgs p) = true` -- STATIC: every next table is an
+      array (not a carried YRef). Supplied by genh's structure (each
+      non-copy next table is `XGlob gN` with gN's definition
+      `cg_head = XPrim PArr [merge chain]`; needs the invariant `gs_ng s =
+      n + k + length (gs_defs s)` through cg_strata/cgh_next, ~100 lines)
+      plus the library's PArr instances returning `YA _` (an instance
+      fact: `pl_inst L PArr ats = Some (rt, f) -> exists te, rt = YA te`).
+      NOT proved yet for proved_lib_st.
+    * `step_prefix_tables` -- the PREFIX PROVENANCE, stated at the
+      prefix's end with exactly prefix_ready's data (G, vs, ws, hp, s) as
+      `prefix_tables q p G vs ws s hp`: for each table k (`tab_arr`: the
+      k-th table expr is `XGlob i`, `Gs[i] = (YA (tab_ty tk), lk)`, locals
+      lk/lk+1 = (pt, ct), `G[i] = v`): (a) `si_hp q <= pt` and `cap_hi tk
+      pt ct <= hp` (allocated during the step: `mergev_call_origin`-style
+      freshness of the PArr/merge result at the call's hp); (b) for k' <> k
+      the arrays are apart and table k''s value has `fsY [pt, cap_hi)` (no
+      cell or string payload of another table inside array k); (c)
+      `arr_payloads_out`: table k's own rows' string payloads avoid
+      [pt, cap_hi); (d) the outputs `fsYs [pt, cap_hi) (cp_ts p) ws vs`.
+      This is NOT an instance contract: it is what the predecessor called
+      "allocation-order freshness + the payload-only footprint simulation"
+      of the prefix. It is true of the real code (string payloads are
+      never inside an array's row cells) but needs execution provenance.
+    THEOREMS (all in the file):
+    * `step_suffix_save_tab`: EXACTLY the statement of GirWasmCarriedStep's
+      Section hypothesis `step_suffix_save` with `L`. Proof: the run of
+      `cc ++ mk ++ [kr; kf] ++ epi ++ te` (tables' words via `globs_wp`;
+      the record via `mk_record_wf`, a generalisation of LoadClose's
+      mk_record_words to any field whose stored words do not depend on
+      memory (`fb_indep`: all but YT/YRaw; outputs are YL/YV, tables YA);
+      the outputs' code run (1 + |tables|) times on the same state with
+      region pairs (headers, gap) and (headers, array k), conjoined with
+      `wp_forall_cond`; `tabs_out_wp`), then suffix_ready (ir_step,
+      erasure of flat rows `arr_erase`, saved_outputs carried across the
+      header stores by `out_atF_union_write`, ctab) and every suffix_bound
+      conjunct (capacities above the base, apart, ownF via `tab_final` =
+      LoadOwn.load_array_headerF + `tab_final_payloads`, lwf1x via
+      `lwf1_of_gap` or the no-gap alternative, lwf2 vacuous for arrays,
+      outsF with one value list per output via `unrows_inj`, dataF).
+    * `step_gst_sound_L := step_gst_sound L library_values
+      library_footprints (ins_frame_none ..) (ins_frameF_none ..)
+      step_suffix_save_tab`. Print Assumptions inside the Section: L,
+      library_values, library_footprints, insertion_none,
+      step_tables_arrays, step_prefix_tables. After End: Closed under the
+      global context.
+    * Sanity at proved_lib (no table): `proved_lib_no_insertion`,
+      `proved_tables_arrays`, `proved_prefix_tables` (vacuous via
+      proved_step_stateless), `step_gst_sound_proved_tab :=
+      step_gst_sound_L proved_lib ...` -- Closed (a second closed route
+      for the state-free programs; the stateless route is kept).
+    Reusable lemmas: plan_tables_checked, tab_type_ok_nth, row_size_nth,
+    cexp_ins_bot, tables_globs, prologue_frame, prefix_frame_tab (general
+    L: local 0, globals' tail, hp >= si_hp at the prefix end),
+    store_fields_wf, mk_record_wf, wfields_app, offsets_app, wfields_rY,
+    wfields_rmem, fsYs_split, wp_forall_and/wp_forall_cond, unrows_inj,
+    outs_code_offs, out_ok_fb, fsY_ya_rows, flat_row_erase, arr_erase,
+    lwf1_of_gap, tab_final, tab_final_payloads, gevals_globs.
+  - Item 3 NOT done: wasm-plib had not landed on wasm-backend (its
+    WasmLib.v/WasmLibStFoot.v are uncommitted in its worktree). To
+    instantiate at proved_lib_st one needs: `proved_lib_st_ok`,
+    `proved_lib_st_okF` (lib_ok/lib_okF), `no_insertion proved_lib_st`
+    (should be `reflexivity` if it has no PInsRows case), then
+    `step_tables_arrays` (genh structure lemma + "PArr instances return
+    YA") and `step_prefix_tables` (the provenance). The two last ones are
+    NOT plib theorems; they are the remaining proof work. The vm_compute
+    check that todo/report steps compile under proved_lib_st must now
+    also pass the new cstep check (tab_type_ok/row_size_ok).
+  - Item 4 NOT started (plan unchanged from the third holder: restrict
+    the Section's library hypotheses to non-insertion instances, a
+    syntactic no-insertion fact for genh's defs/es, mixed_pinsrows_frame,
+    pins_pre's provenance). Note for it: tables of an insertion are YRef;
+    `lwf2` then needs the low-water word <= count, which counts_pro sets
+    at the step's start (`mark_counts_lowwater`) and pins_post keeps.
+  - Next step for `step_prefix_tables` (the plan I would follow): (1)
+    split `carried_prefix_sim` per definition: defs = pre ++ nexts where
+    each next table def is `XPrim PArr [m]` (genh); run `pre` with
+    cdefs_sim/cdefs_fc as now; for a next def run `m` with sime/simF and
+    the PArr call with an instance freshness contract (result at the
+    call's hp, rows byte copies of the argument's elements: as
+    WasmOrigin.mergev_call_origin / LoadCopy.arr_list_normal_origin);
+    (2) for the region of array k, every later def and every output that
+    does not read global gN_k avoids it by the existing simF applied to
+    an environment where gN_k's entry is replaced by `(YU, lk)`/GU: needs
+    an "irrelevant global" lemma for cexp and geval (induction over ge;
+    cexp uses Gs only at XGlob, XGLet appends); (3) adds_k/dels_k read
+    gN_k only through `PToList`: a dedicated proof with the PToList
+    contract (vector view at the array's (ptr, count), no allocation) and
+    PMinusRows' origin contract (fresh vector, rows copied from the two
+    inputs: payloads inherit (c) and the old table's payloads below g1).
+  - Pitfalls: `destruct (seq ..)` in wp_forall_* lemmas: `auto` closes
+    the conjunction case (an extra `split` errors "No such goal"); Gir
+    and Static both define all_some (use Gir's); GirGen and GirProof both
+    define gevals_app (use GirProof.gevals_app); fsY at YA accepts GA and
+    GRef (use rows_of / fsY_ya_rows); cexps_globs gives `cx = cp_c2 p`.
 - STEP obligations (`wasm-cstep`, third holder), FINAL: **the carried step
   theorem is closed for proved_lib, but proved_lib only compiles
   state-free steps.**

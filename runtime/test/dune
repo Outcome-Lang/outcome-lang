@@ -164,3 +164,10 @@
  (name prims_wasm_agree)
  (modules prims_wasm_agree)
  (libraries oc_core zarith wasmrt))
+
+; The proved stateful library must compile generated programs with tables;
+; a closed theorem over only state-free programs is not enough coverage.
+(test
+ (name wasm_proved_stateful)
+ (modules wasm_proved_stateful)
+ (libraries oc_core ollang olc zarith))
