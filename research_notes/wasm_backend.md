@@ -1,5 +1,75 @@
 # A proved WebAssembly backend for GIR
 
+## Benchmarks 2026-11-10: current recovery branch
+
+Fresh measurements at `3cc17943b8271224ad9592b478631e98766ae14c`, after
+closing the two stateful STEP obligations. These replace the older tables
+below when describing the current branch. The proof completion itself
+did not change executable compiler/runtime code.
+
+Five rounds, rotating the order of OCaml genh, unfused Wasm and fused
+Wasm, through `benchq -Kind headless -Cores 2` and the shared Docker lock.
+Docker ran on Linux CPU 3 in `ol-dev:wasmrt`, OCaml `5.3.0+flambda`.
+The benchmark executable was rebuilt before timing; no builds ran in this
+worktree during measurement. These are local-machine measurements, not
+a controlled cross-machine comparison. Wasm used `OL_INCR=genh`,
+`OL_GEN=1`, `OL_GEN_KIND=w`, `OL_WASM_LIB=mixed`, `OL_WASM_PROF=1` and
+`OL_WASM_FUSE=0` or `1`. In particular, these are mixed-library timings,
+not coverage or performance claims for the proved-only library.
+
+Module-only step time, microseconds, median of five per-run profiler
+means. The standard suite reloads the original state before each tick;
+that reload and host-side input/output handling are outside this column.
+
+| Case | Unfused Wasm | Fused Wasm | Fused range | Unfused / fused |
+|---|---:|---:|---:|---:|
+| todo-get-10 | 2.3 | 0.9 | 0.9-1.0 | 2.6x |
+| todo-get-100 | 18.5 | 4.7 | 4.7-5.6 | 3.9x |
+| todo-get-1000 | 177.9 | 47.2 | 46.4-49.1 | 3.8x |
+| todo-post-1000 | 3.2 | 3.1 | 3.0-3.4 | 1.0x |
+| reach-200 | REFUSED | REFUSED | | |
+| report-300x1500 | REFUSED | REFUSED | | |
+| report variant retaining state (`bench/fusionvar/rk`) | not measured | 19.7 | 18.8-20.9 | |
+
+**Coverage regression:** the standard reach and report cases refuse to
+compile in all five rounds, with fusion both off and on. The old timings
+for those cases are therefore not results for this branch. The retained
+report variant changes the next-state semantics and must stay a separate
+row. The refusal's cause has not been established by this measurement;
+the recovered `5d8d1c0` table-type/row-size checks are a candidate to
+investigate, especially for empty next-state tables. No checks were
+bypassed to obtain a timing.
+
+Full harness tick times, microseconds, median of five runs' sample
+medians. The reload column includes resetting/loading state before every
+tick. Chained Wasm uses `OL_WASM_NORELOAD=1`, keeps state across requests,
+and was measured in a separate five-round pass. No HTTP is included.
+
+| Case | OCaml genh | Fused Wasm, reload | Fused Wasm, chained |
+|---|---:|---:|---:|
+| todo-get-10 | 2.084 | 2.563 | 2.008 |
+| todo-get-100 | 21.635 | 16.516 | 13.770 |
+| todo-get-1000 | 228.256 | 158.936 | 124.186 |
+| todo-post-1000 | 0.577 | 32.421 | 13.828 |
+| reach-200 | 56.747 | REFUSED | not applicable |
+| report-300x1500 | 214.607 | REFUSED | not applicable |
+| report variant retaining state | not measured | 68.843 | not measured |
+
+The chained POST case grows the table on each request (6657 Wasm steps
+per run); its module-only mean is 11.6 us, versus 3.1 us for the fixed
+1000-row reload case. It is not a constant-size 1000-row insertion
+measurement, and adaptive iteration counts differ from native genh.
+All successful runs passed the harness's interpreter agreement and
+response-hash checks; refusals were recorded as failures, not fallback
+timings. There were no reclaims in the Wasm timing runs.
+
+Raw logs, `samples.csv`, `summary.json` and chained results are under the
+main checkout's `scratch/wasm-recovery/bench-3cc1794-20261110/`.
+Reproduction scripts are `scratch/wasm-recovery/bench-3cc1794-{host,linux}.sh`;
+run the host script through the build lock and benchq with arguments
+`1` through `5`, then `chained`. Image ID:
+`sha256:805f1f7a3518773a6f9ea8a8787790b806c2b828d8338e1b4dd3d46e0e2289c5`.
+
 ## Update 2026-11-10: both stateful STEP obligations are closed
 
 `GirWasmCarriedStateShape.proved_st_tables_arrays` proves the generated
