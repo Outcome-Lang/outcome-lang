@@ -6876,9 +6876,13 @@ step agent's `proved_lib_ins`).
 
 ### Checks
 
-- Whole Rocq tree green at 92ffc66 and at 59598d2 (after merging
+- Whole Rocq tree green at 92ffc66, at 59598d2 (after merging
   `wasm-backend` b25e901; `GirWasmCarriedProvedStep.v` and
-  `GirWasmCarriedProvedSuffix.v` build unchanged).
+  `GirWasmCarriedProvedSuffix.v` build unchanged) and at 18753e4 (after
+  merging `wasm-backend` 5f32c0e, fusion round 4: Extract.v list merged,
+  oc_core regenerated; the new unproved `PGroupFoldT` layer is not added
+  under `OL_WASM_LIB=proved`). Everything below was rerun at 18753e4 too
+  (same refusals, hashes, test result), except the corpus and timings.
 - `./wasmrt.sh 'cd runtime && OL_GEN=check dune test'`: passes (default
   library, which now routes through `st_inst`).
 - `bench/fusionvar/check.sh` with `OL_WASM_LIB=proved`: every Wasm run
@@ -6887,7 +6891,7 @@ step agent's `proved_lib_ins`).
   equal to the default path's, nothing refused, wrong or different.
 - Corpus (agreement half of `bench/corpus.sh`: scratchpad
   `plib_corpus.sh`, the same `one.sh` per program with `-e OL_WASM_LIB`
-  passed into the container, no timings), default library: todo, guestbook, notes agree (41/41 events through the Wasm kind under `OL_GEN=check`, fuse 0 and 1, digests equal to the default kind); the remaining programs were still queued on the build lock at this commit (outputs in the scratchpad `wasm-plib/corpus_default/`, see the last commit of this section).
+  passed into the container, no timings), default library: todo, guestbook, notes agree (41/41 events through the Wasm kind under `OL_GEN=check`, fuse 0 and 1, digests equal to the default kind). NOT DONE for the other 16 programs and Friendzi: the run was stopped after 3 programs in ~1.5 h of build-lock contention (rerun `bash bench/corpus.sh OUT` or the scratchpad `plib_corpus.sh` with `LIB=default`, and with `LIB=proved` to list which corpus programs compile under `proved_lib_st`).
 - Measurement: the brief's (todo-get-1000 and report-300x1500 with
   `OL_WASM_LIB=proved` vs default) is not possible yet: neither compiles
   under `proved_lib_st` (collect rows). Measured instead what the change
@@ -6911,7 +6915,7 @@ step agent's `proved_lib_ins`).
   before merging; the bench `merge_arr_fn` walks the cells directly) and
   `f_arr_list` (count pass, then copy) where the bench `arr_fn` was used
   for rows with list columns. `OL_WASM_VARIANT=p` (instruction counts per
-  function) on both settings would say which (queued at this commit). If it is the
+  function) on both settings would say which (one attempt printed nothing; not retried). If it is the
   merge, a direct vector-list merge (cells walked, as `WasmMerge.v`
   began for two lists) avoids the copy; until then `mixed_lib` could
   route `[YV; YL]` merges to the bench instance for speed while
