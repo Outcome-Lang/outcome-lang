@@ -72,9 +72,18 @@ the per-piece status sections hold the details.
   (the handwritten module keeps its tables). Report's own 49.5 by parts:
   `PGroupFoldT` + copy 13-17, per-customer line 19-24 (two binary searches
   8-10), collect + response 15-18; each line materialised three times.
-  Fifth holder (live): one loop writing the lines straight into the body,
-  the customer lookup as a merge join under a run-time sortedness check.
-  The deletion cost is the boundary proposals P1-P3 (lazy delta), item 7.
+  Fifth holder (merged at 942b05f): the lines are written straight into
+  the body (`GirFuseLines.fuse_lines` = `OL_WASM_FUSE=1`, `=tb` the
+  previous one, `=ln` without the alignment check) and the customer lookup
+  skips the binary searches when customers and sums are aligned (run-time
+  check `achk`, `bs_aligned`); 11 theorems closed, no new primitive or
+  instance. report with state kept 35.7 us under heavy load (from 49.5;
+  by parts: `PGroupFoldT` + copy ~19, checks 1-3, loop + row ~5); what
+  remains is the `PGroupFoldT` instance (gproof piece, ~12-14), `PAppend`
+  + decimal inlined (cperf piece, ~1.5), one merged check pass (~0.5-1),
+  the step baseline ~2 (carried piece). For report.ol itself, deleting the
+  whole state every tick (~45 us) still dominates: the boundary proposals
+  P1-P3 (lazy delta), item 7. The fusion worktree is free.
 - Pieces live on 2026-11-09 evening: `wasm-cstep` (close `step_suffix_save`,
   closed `step_gst_sound_proved_library`, then `proved_lib_ins` statement);
   `wasm-plib` (proved `PToList`/`PArr [YL YBot]`/merge-at-nil instances,
