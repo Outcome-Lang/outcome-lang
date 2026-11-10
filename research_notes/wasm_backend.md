@@ -64,8 +64,12 @@ the per-piece status sections hold the details.
   todo, started after the third STEP holder landed: attribution by parts,
   the scan compile case, `PAppend` inlined, then the parked PArith
   constant-leaf + Barrett branch `wasm-simA-parith-wip`; it must not touch
-  `compile_carried`'s wrapper). Worktrees:
-  ../outcome-lang-wasm-{cstep,plib,fuse,gproof,cperf}.
+  `compile_carried`'s wrapper); `wasm-reach` (started on the user's go,
+  2026-11-09 evening: attribution of reach-200's ~50 us, then a closure
+  primitive for the transitive-closure shape of linear recursive rules,
+  GIR rewrite proved as a refinement in GirFuseReach.v, BFS Wasm instance
+  with a seen byte per node, then its proof; handoff section "Reach
+  piece"). Worktrees: ../outcome-lang-wasm-{cstep,plib,fuse,gproof,cperf,reach}.
 - Numbers (module-only step, carried kind, benchq headless 2 cores,
   interleaved medians, other agents' builds running): todo-get-1000 unfused
   190.6, fused 42.3, `fd` 41.5-43.1, handwritten 16.7; report-300x1500
