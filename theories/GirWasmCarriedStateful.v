@@ -1,11 +1,11 @@
 (** * Instance obligations for the stateful carried library
 
     These facts apply to the superset library, without using the
-    state-free impossibility theorem. The generator's table-shape fact
-    and the prefix's allocation provenance remain explicit premises of
-    [step_gst_sound_st_from_prefix]; this is not an unconditional
-    correctness theorem for stateful programs. GirWasmCarriedStateShape
-    supplies the table-shape premise; allocation provenance is still open. *)
+    state-free impossibility theorem. The intermediate assembly
+    [step_gst_sound_st_from_prefix] takes the generator's table-shape fact
+    and the prefix's allocation provenance as explicit premises.
+    GirWasmCarriedStateShape supplies the first; GirWasmCarriedStateOutputs
+    proves the second and assembles [step_gst_sound_proved_st]. *)
 From OC Require Import Gir WasmSub GirWasm WasmLib WasmLibStFoot
   GirWasmCarriedSuffixTab.
 Set Default Timeout 20.

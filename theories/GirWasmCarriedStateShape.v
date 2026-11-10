@@ -280,7 +280,8 @@ Qed.
 
 Print Assumptions proved_st_tables_arrays.
 
-(** Only the prefix provenance obligation remains as an explicit argument. *)
+(** This intermediate assembly takes prefix provenance as an explicit
+    argument. GirWasmCarriedStateOutputs supplies it in the final theorem. *)
 Definition step_gst_sound_st_from_provenance :=
   step_gst_sound_st_from_prefix proved_st_tables_arrays.
 

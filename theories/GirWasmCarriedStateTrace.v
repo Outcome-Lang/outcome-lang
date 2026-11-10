@@ -147,8 +147,8 @@ Proof.
 Qed.
 
 (** The concrete prefix restores freshness, capacity bounds and the
-    table's own string-payload separation. Inter-table/output footprints
-    are separate remaining parts of prefix_tables. *)
+    table's own string-payload separation. GirWasmCarriedStateFoot and
+    GirWasmCarriedStateOutputs supply the inter-table/output footprints. *)
 Theorem proved_st_table_birth : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
@@ -222,3 +222,56 @@ Proof.
 Qed.
 
 Print Assumptions proved_st_prefix_allocations.
+
+(** The actual state at the start of output evaluation. *)
+Theorem step_output_run : forall L q p F s st G,
+  lib_ok alloc L -> step_pre L q -> plan_static L q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  exists sd hd,
+    minv L (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+      (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hd sd /\
+    seq (step (si_module q) (exec F (si_module q))) (cp_ce p) sd [] = ONormal s st.
+Proof.
+  intros L q p F s st G Lib Pre Static Reach Rd.
+  pose proof Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & X2 & Hd & He &
+    Defs & Exps & Mod & Start & B & Y & Flat & Code & DataTail).
+  pose proof Pre as (_ & _ & _ & _ & FlatS & _ & _ & Bound & Gap & _).
+  unfold step_reached in Reach.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Reach) as (s0 & st0 & Ri & Rp).
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (step_input_wp L q p F Pre Static) Ri)
+    as (-> & Ty & Globals & Own & Data & FH & FG).
+  assert (Gap' : si_top q <= N.of_nat (si_base q) <= si_hp q).
+  { split; [exact Gap |]. rewrite Nat2N.inj_add in Bound. lia. }
+  pose proof (proj1 Own) as (hp0 & g10 & tl0 & Eg0 & A0 & Bnd0 & _).
+  rewrite Globals in Eg0. unfold si_globals in Eg0. injection Eg0 as Eh0 Eg10 Etl0.
+  apply N2Z.inj in Eh0, Eg10. subst hp0 g10 tl0.
+  pose proof (carried_prologue_wp L (si_module q) F (si_sts q) (si_rows q) (cp_Gi p)
+    (map raw_rows (si_facts q)) (cp_c0 p) (cp_Gt p) (cp_tp p) (cp_ct p) (cp_ks p)
+    (cp_c p) (cp_cE p) (si_hp q) (si_top q) (N.of_nat (si_base q)) (si_tail q) s0 []
+    Tabs Fresh X Mod Ty Globals Own FlatS Start Data Gap' B Y FH FG) as P0.
+  unfold cp_prefix in Rp.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Rp) as (s1 & st1 & Rpro & Rrest).
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ P0 Rpro) as (-> & G1 & C1 & Pa & Pb & Other).
+  pose proof (proj1 Pa) as Inv1.
+  assert (BG : mbound (List.length (c_locals (cp_c p))) (cp_Gi p ++ cp_Gt p))
+    by exact (proj1 (proj2 (proj2 (proj2 (proj2 (proj2 (proj2 Inv1))))))).
+  assert (Sims : Forall (fun e => forall c t code c',
+    cexp L (heap_base (List.length (si_sts q))) (cp_Gs p) [] e c = Some (t, code, c') ->
+    sim L (heap_base (List.length (si_sts q))) (cp_Gs p) [] e c t code c') (cp_es p)).
+  { apply Forall_forall. intros e InE. apply sim_all_ok; [exact Lib |].
+    exact (proj1 (forallb_forall _ _) He e InE). }
+  destruct (cexps_sim _ _ _ _ _ _ _ _ _ Sims Exps) as [Xout Wout].
+  assert (Ext1 : ext (cp_c1 p) (cp_cE p)) by (eapply ext_trans; eassumption).
+  destruct (cdefs_sim L okA (fun e db H => sim_all_ok L Lib db e H)
+    _ _ _ _ _ _ _ Hd BG Defs) as [_ [_ Wdefs]].
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Rrest) as (sd & std & Rdefs & Routs).
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wdefs (si_module q) F
+    (map raw_rows (si_facts q) ++ tagged (si_rows q)) s1 [] (si_hp q) (cp_cE p) Ext1 Inv1) Rdefs)
+    as (-> & hd & Gd & GD & RGD & ID).
+  assert (EqG : GD = G) by congruence. rewrite EqG in ID.
+  exists sd, hd. auto.
+Qed.
+
+Print Assumptions step_output_run.

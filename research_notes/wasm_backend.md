@@ -1,117 +1,66 @@
 # A proved WebAssembly backend for GIR
 
-## Update 2026-11-10: the stateful table-shape obligation is closed
+## Update 2026-11-10: both stateful STEP obligations are closed
 
-`GirWasmCarriedStateShape.proved_st_tables_arrays` proves the first of
-the two remaining stateful STEP obligations. It follows `cgh_next` back
-to the generated `PArr` definition, carries its type through `cdefs`,
-and uses the compiler's table-type check to exclude bottom and reference
-types. It applies to `proved_lib_st`, with no state-free restriction.
-`step_gst_sound_st_from_provenance` supplies this proof to the existing
-assembly. **Allocation provenance remains an explicit argument.**
+`GirWasmCarriedStateShape.proved_st_tables_arrays` proves the generated
+next-table types, and
+`GirWasmCarriedStateOutputs.proved_st_prefix_tables` proves the complete
+allocation-provenance obligation for the actual compiled prefix.
+`GirWasmCarriedStateOutputs.step_gst_sound_proved_st` supplies both to
+the stateful STEP assembly for `proved_lib_st`. Its type retains the
+ordinary compilation, initial-state, server-state and normally returning
+execution preconditions; it takes no table-shape or allocation-provenance
+proof from the caller and imposes no state-free restriction.
 
-`GirWasmCarriedStateOrigin.v` closes concrete supporting facts for that
-argument: `sortrows_normal_origin` and `mergev_normal_origin` retain the
-actual pre-call memory, allocation top and copied row addresses for any
-normally returning call, without a caller-supplied fuel bound.
-`copied_row_payload_before` and `copied_array_payloads_out` prove that a
-fresh row buffer's string payloads precede that buffer. The source
-descriptor's bounds suffice; tuple padding is not silently assumed to
-be bounded by `rmem`. These facts are proved, but do **not** yet establish
-`step_prefix_tables` for the whole generated prefix.
+The proof follows the existing generated program and concrete execution:
 
-Remaining provenance work: compose row origins through the
-added/removed-row `PMinusRows` calls and the output decoding code, and
-frame the declared outputs against each replacement table.
-Then instantiate `step_gst_sound_st_from_provenance` with the resulting
-proof. The compiler and its accepted fragment have not been changed to
-avoid this obligation. There is no unconditional stateful STEP theorem
-or default-on claim in this update.
+- `GirGenStateScope` and `GirWasmCarriedStateLayout` recover each
+  replacement definition, its common earlier global context, and the
+  generated added/removed-row outputs. `GirWasmGlobalFrame` proves that
+  unused globals do not affect compilation or the relevant footprint.
+- `GirWasmCarriedStateOrigin`, `GirWasmCarriedStateAlloc` and
+  `GirWasmCarriedStateTrace` track actual sort/merge calls and intermediate
+  definition executions. Each replacement table has fresh capacity and
+  row-copy origins whose indirect payloads avoid its own buffer.
+- `GirWasmCarriedStateFoot` proves pairwise separation of table buffers
+  and inter-table value footprints, using the earlier global context at
+  each actual intermediate memory.
+- `GirWasmCarriedRowRelocate`, `GirWasmFootFoldTail`,
+  `GirWasmCarriedDecode`, `GirWasmCarriedOutputOperands` and
+  `GirWasmCarriedDeltaMerge` carry those footprints through both delta
+  operands, the allocating minus call, and the generated row decoder.
+- `GirWasmOutputTrace` composes the actual output executions.
+  `GirWasmCarriedStateOutputs.proved_st_output_footprints` instantiates
+  that composition for declared outputs and both generated delta
+  directions, completing `prefix_tables` and the final STEP theorem.
 
-The scope/frame prerequisites now also have checked proofs:
-`GirWasmGlobalFrame.cexp_globals_below` proves compiler equality under
-changes to unused globals (including loop type inference and flattened
-concatenation), and `cexp_prefix_footprint` frames a protected region using
-only the visible global prefix. `GirGenStateScope` proves scope for
-generated expressions, plans, rules and heads; context bounds through
-both flat and recursive strata; and `cgh_next_replacements`, which
-recovers one distinct generating definition per non-inserting next-table
-result. `replacement_defs_scope` proves these definitions all use the
-same earlier global context. The whole-prefix allocation trace is now
-closed below; the delta-output footprint proof remains open.
+No `Admitted` or new axioms are used. This proof completion adds no
+compiler restrictions, runtime checks or fallback. Production compiler
+and runtime code have not changed since the verified recovery checkpoint.
+Default-on rollout and performance review are separate work.
 
-`GirWasmCarriedStateAlloc.compiled_head_born` now proves the allocation
-certificate for an actual compiled `cg_head ... XNil` returning a
-non-bottom array. The proof follows the generated sort/merge pipeline,
-distinguishes the empty-left identity merge from allocating vector
-merges, and follows the identity `PArr` conversion. It retains a source
-snapshot, agreement below its top, row-byte origins, and fresh buffer
-bounds. `born_vector_payloads` derives exclusion of the table's own row
-buffer from its string payloads. The remaining step is the delta/output
-decoding footprint.
+Validation: the full registered Rocq project builds in `ol-dev:par`.
+`Print Assumptions` reports the final provenance and STEP theorems closed
+under the global context; the printed STEP type also confirms that both
+obligation arguments have been supplied. The proof log is in the main
+checkout's `scratch/wasm-recovery/proofs-check.log`.
 
-`GirWasmCarriedStateLayout.proved_st_replacement_layout` connects those
-facts to the actual carried-step plan, including bounds on every
-old-table delta operand. `GirWasmDefinitionTrace.cdefs_definition_events`
-recovers each definition's actual intermediate execution and its final
-descriptor. `GirWasmCarriedStateTrace.step_definition_events` obtains
-that trace from `step_reached`, through the input/prologue and output
-code. Consequently `proved_st_prefix_allocations` now discharges, for
-every next table in the concrete stateful prefix, entry-top freshness,
-final capacity bounds, and exclusion of its own buffer from string
-payloads.
-
-`GirWasmCarriedStateFoot.proved_st_table_buffers_apart` and
-`proved_st_table_values_apart` now close pairwise capacity separation and
-inter-table value footprints for the concrete prefix. Earlier globals
-are represented below each later table's pointer; later replacement
-definitions use only the common pre-table context. The proof restores
-that context's footprint in each actual intermediate memory before
-applying the existing compiler footprint simulation. **Only the output
-footprints in `prefix_tables` remain open.** The unconditional stateful
-STEP assembly has not yet been instantiated.
-
-The delta-output primitives now also have checked composition lemmas.
-`GirWasmCarriedRowRelocate` proves that copying rows from a protected
-table into a fresh buffer preserves their indirect payload footprints,
-and `mergev_normal_footprint` applies this to concrete merge/minus calls.
-`born_vector_back` restores an allocation certificate at an earlier
-prefix state using its actual descriptor bounds and memory agreement.
-`GirWasmFootFoldTail` isolates the existing vector fold invariant after
-the input expression. `GirWasmCarriedDecode.decode_compile` proves the
-generated decoder's exact code, and `decode_normal_footprint` preserves
-both its semantic value and footprint. Connecting these lemmas to each
-generated delta expression and the complete output execution remains
-open; these helpers do not by themselves close `step_prefix_tables`.
-
-`GirWasmCarriedOutputOperands` now restores the old operand's footprint
-from the common pre-table context and the next operand's row-copy
-certificate from the final prefix state. It checks the exact identity
-table-to-vector conversion and the accepted minus argument types.
-`GirWasmCarriedDeltaMerge.delta_expression_normal_footprint` composes
-both actual operand runs, the allocating minus call, and the generated
-decoder. The complete compiled delta expression now has its semantic
-value and protected-buffer footprint. The remaining integration is to
-instantiate this expression theorem for the generated output list and
-assemble the concrete `step_prefix_tables` theorem.
-
-The stateful coverage test now executes with `OL_WASM_LIB=proved`, as
-well as compiling directly with `proved_lib_st`. All **520 ticks** agree
-with `ist_tick` on outputs, additions, deletions and dumped state. Cases
-include integer and string replacement, two tables sharing strings,
-generated strings, retained rows, empty transitions, zero/9-byte/normal
-gaps, and reclamation after every step. Dune sets `OL_GEN=check` and
-`OL_WASM_LIB=proved` for the test action. A direct invocation must set
-both variables; a build without Wasmtime explicitly skips execution.
-
-Validation in `ol-dev:wasmrt`: the full registered Rocq build and new
-assumption checks pass; the 520 proved-library ticks, all 336 existing
-carried ticks, and the existing server agreement/rollback suites pass.
-The server tests also exercise 39 pre-insertion traps and 53 failures
-after insertion. Logs are in the main checkout's
-`scratch/wasm-recovery/verify.log` and `stateful-runtime.log`.
+The runtime checkpoint was previously verified in `ol-dev:wasmrt`:
+**520 proved-library stateful ticks**, all **336 existing carried ticks**,
+and **7002 server agreement ticks** passed, including 39 pre-insertion
+traps and 53 failures after insertion. The stateful cases cover integer
+and string replacement, two tables sharing strings, generated strings,
+retained rows, empty transitions, zero/9-byte/normal gaps, and reclamation
+after every step. Dune sets `OL_GEN=check` and `OL_WASM_LIB=proved` for
+that test; direct invocation must set both. A build without Wasmtime
+explicitly skips execution. These runtime suites predate the final
+proof-only changes; their logs are `scratch/wasm-recovery/verify.log`
+and `stateful-runtime.log` in the main checkout.
 
 ## Recovery 2026-11-09 (Codex, `codex/wasm-resume-20261109`)
+
+This section records the recovery checkpoint. The update above supersedes
+its open-proof status and earlier runtime coverage counts.
 
 The Claude conversation **Outcome lang evaluation** stopped at its usage
 limit after integration commit `5972a77`. Its final integration build

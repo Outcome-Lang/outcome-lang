@@ -245,3 +245,5 @@ theories/GirWasmFootFoldTail.v
 theories/GirWasmCarriedDecode.v
 theories/GirWasmCarriedOutputOperands.v
 theories/GirWasmCarriedDeltaMerge.v
+theories/GirWasmOutputTrace.v
+theories/GirWasmCarriedStateOutputs.v
