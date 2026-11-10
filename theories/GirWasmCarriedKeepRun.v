@@ -110,12 +110,36 @@ Lemma trk_same_tab : forall X1 X2 j lo' m m' k tk rk,
   (forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) ->
   trk lo' m k tk rk -> same_tab m m' k tk (List.length rk).
 Proof.
-  intros X1 X2 j lo' m m' k tk rk Ne W1 W2 Ag Hd [lo [Lo [T _]]].
+  intros X1 X2 j lo' m m' k tk rk Ne W1 W2 Ag Hd [st [lo [Lo [T _]]]].
   split; [exact Hd |]. intros i o Hi Ho.
   pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W1 T) as C1.
   pose proof (tabF_wk sts hp g1 b m0 _ _ _ _ _ _ _ _ _ Ne (proj2 Lo) W2 T) as C2.
   exact (ctabF_fields_same _ _ _ _ _ _ _ _ _ _ _ _ C1 C2 Ag Hi Ho).
 Qed.
+
+(** Where a table's capacity may lie: inside its initial one, in the
+    block [a, e) of the gap, or nowhere (empty). *)
+Definition plc (a e : N) (m : N -> byte) (k : nat) (tk : list ty) : Prop :=
+  (cbuf m0 k <= cbuf m k /\ cend m k tk <= cend m0 k tk) \/
+  (a <= cbuf m k /\ cend m k tk <= e) \/ cend m k tk <= cbuf m k.
+
+(** A finished table's capacity: initial, or in the gap below [e]. *)
+Definition capF (e : N) (m : N -> byte) (k : nat) (tk : list ty) : Prop := plc g1 e m k tk.
+
+(** The cross-table facts: a table not yet reached ([u <= k]) has no
+    footprint in the gap; a finished one ([k < j]) has its capacity placed
+    below [e]; two finished ones keep their footprints out of each
+    other's capacity, and their capacities apart. *)
+Definition finX (j u : nat) (e : N) (m : N -> byte) : Prop :=
+  (forall k tk rk, (u <= k)%nat -> nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+     ctabF g1 b m hp k tk rk) /\
+  (forall k tk, (k < j)%nat -> nth_error sts k = Some tk -> capF e m k tk) /\
+  (forall k k' tk tk' rk, (k < j)%nat -> (k' < j)%nat -> k <> k' -> nth_error sts k = Some tk ->
+     nth_error sts k' = Some tk' -> nth_error rows k = Some rk ->
+     ctabF (cbuf m k') (cend m k' tk') m hp k tk rk) /\
+  (forall k k' tk tk', (k < j)%nat -> (k' < j)%nat -> k <> k' -> nth_error sts k = Some tk ->
+     nth_error sts k' = Some tk' ->
+     outs (cbuf m k) (cend m k tk) (cbuf m k') (cend m k' tk' - cbuf m k')).
 
 (** Everything but the worked table [j]. *)
 Definition oth (j : nat) (d0 : N) (f : Z) (d : N) (m : N -> byte) : Prop :=
@@ -126,7 +150,7 @@ Definition oth (j : nat) (d0 : N) (f : Z) (d : N) (m : N -> byte) : Prop :=
      nth_error tgs k = Some tg -> lwf1 m k tk (List.length rk) /\ lwf2 m k tk (List.length rk) tg) /\
   (forall k, (j < k)%nat -> (k < List.length sts)%nat ->
      forall x, tab_hdr k <= x < tab_hdr k + 16 -> m x = m0 x) /\
-  outsF m /\ dataF m.
+  outsF m /\ dataF m /\ finX j (S j) d0 m.
 
 Hypothesis Flat : forallb (forallb flat_col) sts = true.
 Hypothesis G1hp : g1 <= hp.
@@ -135,6 +159,41 @@ Hypothesis HBg1 : HB <= g1.
 Lemma flat_nth : forall k tk, nth_error sts k = Some tk -> forallb flat_col tk = true.
 Proof.
   intros k tk Ek. rewrite forallb_forall in Flat. apply Flat. eapply nth_error_In. exact Ek.
+Qed.
+
+(** The cross-table facts survive a keep write in two keep regions of
+    the worked table [j] that keeps every other header. *)
+Lemma finX_step : forall X1 X2 j u d0 e m m',
+  (j < u)%nat -> wk j d0 X1 -> wk j d0 X2 ->
+  agree_union (fst X1) (snd X1) (fst X2) (snd X2) hp m m' ->
+  (forall k, k <> j -> (k < List.length sts)%nat -> forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) ->
+  (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk -> k <> j -> trk d0 m k tk rk) ->
+  finX j u e m -> finX j u e m'.
+Proof.
+  intros X1 X2 j u d0 e m m' Ju W1 W2 Ag Hd T [U [C [P1 P2]]].
+  assert (Kn : forall k tk, nth_error sts k = Some tk -> (k < List.length sts)%nat)
+    by (intros k tk Ek; apply nth_error_Some; congruence).
+  assert (Hm : forall k tk, nth_error sts k = Some tk -> k <> j ->
+    cbuf m' k = cbuf m k /\ cend m' k tk = cend m k tk).
+  { intros k tk Ek Ne.
+    assert (E0 : cbuf m' k = cbuf m k).
+    { unfold cbuf, ldN. f_equal. apply ld_ext. intros x Hx. apply (Hd k Ne (Kn k tk Ek)). lia. }
+    split; [exact E0 |]. unfold cend. rewrite E0. f_equal. f_equal. f_equal.
+    apply ld_ext. intros x Hx. apply (Hd k Ne (Kn k tk Ek)). lia. }
+  assert (Keep : forall k tk rk a c, nth_error sts k = Some tk -> nth_error rows k = Some rk -> k <> j ->
+    ctabF a c m hp k tk rk -> ctabF a c m' hp k tk rk).
+  { intros k tk rk a c Ek Er Ne H.
+    apply (trk_ctabF sts hp g1 b m0 X1 X2 j d0 m m' k tk rk a c (flat_nth k tk Ek) Ne W1 W2 Ag);
+      [intros x Hx; apply (Hd k Ne (Kn k tk Ek)); lia | exact (T k tk rk Ek Er Ne) | exact H]. }
+  split; [| split; [| split]].
+  - intros k tk rk Lk Ek Er. apply (Keep k tk rk g1 b Ek Er ltac:(lia)). exact (U k tk rk Lk Ek Er).
+  - intros k tk Lk Ek. destruct (Hm k tk Ek ltac:(lia)) as [E0 E1].
+    unfold capF, plc. rewrite E0, E1. exact (C k tk Lk Ek).
+  - intros k k' tk tk' rk Lk Lk' Ne Ek Ek' Er. destruct (Hm k' tk' Ek' ltac:(lia)) as [E0 E1].
+    rewrite E0, E1. apply (Keep k tk rk _ _ Ek Er ltac:(lia)). exact (P1 k k' tk tk' rk Lk Lk' Ne Ek Ek' Er).
+  - intros k k' tk tk' Lk Lk' Ne Ek Ek'. destruct (Hm k tk Ek ltac:(lia)) as [E0 E1].
+    destruct (Hm k' tk' Ek' ltac:(lia)) as [E2 E3]. rewrite E0, E1, E2, E3.
+    exact (P2 k k' tk tk' Lk Lk' Ne Ek Ek').
 Qed.
 
 (** A keep write in two keep regions of the worked table [j], keeping
@@ -146,10 +205,10 @@ Lemma oth_step : forall X1 X2 j d0 f f' d d' m m',
   (forall k, k <> j -> (k < List.length sts)%nat -> forall x, tab_hdr k <= x < tab_hdr k + 16 -> m' x = m x) ->
   oth j d0 f d m -> oth j d0 f' d' m'.
 Proof.
-  intros X1 X2 j d0 f f' d d' m m' Gd Le Hf W1 W2 Ag Hd [T [R [L [H0 [O D]]]]].
+  intros X1 X2 j d0 f f' d d' m m' Gd Le Hf W1 W2 Ag Hd [T [R [L [H0 [O [D X]]]]]].
   assert (Kn : forall k tk, nth_error sts k = Some tk -> (k < List.length sts)%nat)
     by (intros k tk Ek; apply nth_error_Some; congruence).
-  split; [| split; [| split; [| split; [| split]]]].
+  split; [| split; [| split; [| split; [| split; [| split]]]]].
   - intros k tk rk Ek Er Ne.
     eapply (trk_step sts hp g1 b m0 X1 X2 j d0 m m' k tk rk (flat_nth k tk Ek) Ne W1 W2 Ag);
       [intros x Hx; apply (Hd k Ne (Kn k tk Ek)); lia | exact (T k tk rk Ek Er Ne)].
@@ -165,6 +224,7 @@ Proof.
   - intros k Lt Kl x Hx. rewrite (Hd k ltac:(lia) Kl x Hx). exact (H0 k Lt Kl x Hx).
   - exact (outsF_step sts outtys rd hp h g1 b m0 X1 X2 j d0 m m' Gd W1 W2 Ag O).
   - exact (dataF_step M sts hp g1 b m0 X1 X2 j d0 m m' Gd G1hp W1 W2 Ag D).
+  - exact (finX_step X1 X2 j (S j) d0 d0 m m' (Nat.lt_succ_diag_r j) W1 W2 Ag Hd T X).
 Qed.
 
 (** Only the flag and the cursor change. *)
@@ -182,6 +242,31 @@ Hypothesis Bnds : g1 <= b /\ b <= hp /\ hp < 2 ^ 32.
 Hypothesis Pos : forall k tk, nth_error sts k = Some tk -> cend m0 k tk <= g1 \/ b <= cbuf m0 k.
 Hypothesis CapH0 : forall k tk, nth_error sts k = Some tk ->
   outs tab_base HB (cbuf m0 k) (cend m0 k tk - cbuf m0 k).
+Hypothesis CapD0 : forall i j ti tj, nth_error sts i = Some ti -> nth_error sts j = Some tj -> i <> j ->
+  outs (cbuf m0 i) (cend m0 i ti) (cbuf m0 j) (cend m0 j tj - cbuf m0 j).
+
+(** Two placed capacities in disjoint gap blocks are apart. *)
+Lemma plc_apart : forall k k' tk tk' m a1 e1 a2 e2,
+  nth_error sts k = Some tk -> nth_error sts k' = Some tk' -> k <> k' ->
+  g1 <= a1 -> e1 <= b -> g1 <= a2 -> e2 <= b -> (e1 <= a2 \/ e2 <= a1) ->
+  plc a1 e1 m k tk -> plc a2 e2 m k' tk' ->
+  outs (cbuf m k) (cend m k tk) (cbuf m k') (cend m k' tk' - cbuf m k').
+Proof.
+  intros k k' tk tk' m a1 e1 a2 e2 Ek Ek' Ne G1 E1 G2 E2 Ap P1 P2 x Lo Hi.
+  pose proof (Pos k tk Ek) as Q1. pose proof (Pos k' tk' Ek') as Q2.
+  destruct P1 as [P1 | [P1 | P1]]; destruct P2 as [P2 | [P2 | P2]]; try lia.
+  pose proof (CapD0 k k' tk tk' Ek Ek' Ne x ltac:(lia) ltac:(lia)). lia.
+Qed.
+
+(** A table about to be worked on, with no footprint in the gap, starts
+    at cursor [d]. *)
+Lemma ownF_begin : forall st lo d m j tj rj, g1 <= d -> d <= b ->
+  ownF st lo m j tj rj -> ctabF g1 b m hp j tj rj -> ownF d d m j tj rj.
+Proof.
+  intros st lo d m j tj rj Gd Db [[Hh [_ [_ Hc]]] P] G. split; [| exact P].
+  split; [exact Hh |]. split; [| split; [| exact Hc]];
+    (eapply ctabF_impl; [| exact G]); intros q k; apply outs_shrink; lia.
+Qed.
 
 (** The table [keep_tabs] works on, started at cursor [d0]: its region [R]
     is its initial capacity, or the gap from [d0] it moved to. [doneP]:
@@ -189,7 +274,7 @@ Hypothesis CapH0 : forall k tk, nth_error sts k = Some tk ->
     cursor while the flag is 0. *)
 Definition wrk (j : nat) (tj : list ty) (rj : list gv) (d0 : N) (R : N * N)
     (doneP : nat -> N -> Prop) (f : Z) (d : N) (m : N -> byte) : Prop :=
-  ownF d m j tj rj /\
+  ownF d0 d m j tj rj /\
   (cend m j tj <= d \/ b <= cbuf m j) /\
   (R = (cbuf m0 j, cend m0 j tj) \/ R = (d0, b)) /\ fst R <= cbuf m j /\ cend m j tj <= snd R /\
   outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j) /\
@@ -225,6 +310,56 @@ Proof.
   refine (conj O (conj C (conj Rf (conj R1 (conj R2 (conj CH (conj _ (conj L1 _)))))))).
   - intros i o Hi Ho Hd F'. rewrite F0 in F'. discriminate.
   - intros F'. rewrite F0 in F'. discriminate.
+Qed.
+
+(** The worked table [j], finished at cursor [d] (started at [d0]), joins
+    the finished tables: its capacity is initial or in [d0, d), its
+    footprints avoid [g1, d0) and the earlier capacities; the earlier
+    tables' footprints avoid [d0, b). *)
+Lemma finX_finish : forall j tj rj d0 R doneP f d m,
+  nth_error sts j = Some tj -> nth_error rows j = Some rj ->
+  g1 <= d0 -> d0 <= d -> d <= b ->
+  wrk j tj rj d0 R doneP f d m ->
+  (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk -> k <> j -> trk d0 m k tk rk) ->
+  finX j (S j) d0 m -> finX (S j) (S j) d m.
+Proof.
+  intros j tj rj d0 R doneP f d m Ej Er Gd0 D0 Db W T [U [C [P1 P2]]].
+  destruct W as ([[Hh [Hg [Hu Hc]]] Pj] & Cg & Rf & R1 & R2 & CH & _).
+  assert (Cj : plc d0 d m j tj).
+  { destruct Rf as [Ef | Ef]; rewrite Ef in R1, R2; cbn [fst snd] in R1, R2.
+    - left. split; [exact R1 | exact R2].
+    - destruct Cg as [Le | Le]; [right; left; split; [exact R1 | exact Le] | right; right; lia]. }
+  assert (Mono : forall k tk, (k < j)%nat -> nth_error sts k = Some tk -> plc g1 d0 m k tk).
+  { intros k tk Lk Ek. exact (C k tk Lk Ek). }
+  split; [| split; [| split]].
+  - intros k tk rk Lk Ek Erk. exact (U k tk rk Lk Ek Erk).
+  - intros k tk Lk Ek. unfold capF. destruct (Nat.eq_dec k j) as [-> | Ne].
+    + rewrite Ej in Ek. injection Ek as <-.
+      destruct Cj as [X | [X | X]]; [left; exact X | right; left; lia | right; right; exact X].
+    + destruct (Mono k tk ltac:(lia) Ek) as [X | [X | X]]; [left; exact X | right; left; lia | right; right; exact X].
+  - intros k k' tk tk' rk Lk Lk' Ne Ek Ek' Erk.
+    destruct (Nat.eq_dec k j) as [-> | Nk]; [| destruct (Nat.eq_dec k' j) as [-> | Nk']].
+    + rewrite Ej in Ek. injection Ek as <-. rewrite Er in Erk. injection Erk as <-.
+      destruct (Mono k' tk' ltac:(lia) Ek') as [X | [X | X]].
+      * eapply ctabF_impl; [| exact (Hc k' tk' Ek' (not_eq_sym Ne))]. intros q n. apply outs_shrink; lia.
+      * eapply ctabF_impl; [| exact Hu]. intros q n. apply outs_shrink; lia.
+      * eapply ctabF_impl; [| exact Hh]. intros q n _ x _ _. lia.
+    + rewrite Ej in Ek'. injection Ek' as <-.
+      destruct (T k tk rk Ek Erk Nk) as [stk [lok [Lo [[Kh [Kg [Ku Kc]]] _]]]].
+      destruct Cj as [X | [X | X]].
+      * eapply ctabF_impl; [| exact (Kc j tj Ej (not_eq_sym Nk))]. intros q n. apply outs_shrink; lia.
+      * eapply ctabF_impl; [| exact Kg]. intros q n. apply outs_shrink; lia.
+      * eapply ctabF_impl; [| exact Kh]. intros q n _ x _ _. lia.
+    + exact (P1 k k' tk tk' rk ltac:(lia) ltac:(lia) Ne Ek Ek' Erk).
+  - intros k k' tk tk' Lk Lk' Ne Ek Ek'.
+    destruct (Nat.eq_dec k j) as [-> | Nk]; [| destruct (Nat.eq_dec k' j) as [-> | Nk']].
+    + rewrite Ej in Ek. injection Ek as <-.
+      exact (plc_apart j k' tj tk' m d0 d g1 d0 Ej Ek' Ne Gd0 Db (N.le_refl g1) ltac:(lia) ltac:(lia)
+        Cj (Mono k' tk' ltac:(lia) Ek')).
+    + rewrite Ej in Ek'. injection Ek' as <-.
+      exact (plc_apart k j tk tj m g1 d0 d0 d Ek Ej Ne (N.le_refl g1) ltac:(lia) Gd0 Db ltac:(lia)
+        (Mono k tk ltac:(lia) Ek) Cj).
+    + exact (P2 k k' tk tk' ltac:(lia) ltac:(lia) Ne Ek Ek').
 Qed.
 
 Lemma flag1 : Z.eqb (wrap I32 1) 0 = false.
@@ -301,8 +436,8 @@ Proof.
   - apply Z.leb_le in En. apply Z.leb_le in Eq.
       set (n := Z.to_N (ld m (F + 4) 4)).
       assert (Fit : d + Z.to_N (ld m (fld m j tj i o + 4) 4) <= b) by (fold F n; lia).
-      destruct (own_patch sts hp g1 b m0 m j tj rj i o d (flat_nth j tj Ej) Jn ltac:(lia) HBg1
-        ltac:(lia) ltac:(lia) Pos CH Cg Own Hi Ho Fit) as (Own' & Hd & EF0 & EF4 & Oth & Ag).
+      destruct (own_patch sts hp g1 b m0 m j tj rj i o d0 d (flat_nth j tj Ej) Jn ltac:(lia) HBg1
+        ltac:(lia) ltac:(lia) Pos CH Cg D0 Own Hi Ho Fit) as (Own' & Hd & EF0 & EF4 & Oth & Ag).
       fold F n in Own', Hd, EF0, EF4, Oth, Ag.
       set (m' := str_patch m F d (ldN m F) n) in *.
       rewrite N2Z.id in Mem. change (Z.to_N (ld m F 4)) with (ldN m F) in Mem. fold n m' in Mem.
@@ -556,14 +691,7 @@ Definition tabI (j : nat) (s : state) : Prop :=
        lwf1 (mem_bytes (s_mem s)) k tk (List.length rk) /\ lwf2 (mem_bytes (s_mem s)) k tk (List.length rk) tg) /\
     (forall k, (j <= k)%nat -> (k < List.length sts)%nat ->
        forall x, tab_hdr k <= x < tab_hdr k + 16 -> mem_bytes (s_mem s) x = m0 x) /\
-    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)).
-
-Lemma ownF_shrink : forall lo d m j tj rj, lo <= d -> ownF lo m j tj rj -> ownF d m j tj rj.
-Proof.
-  intros lo d m j tj rj Le [[Hh [Hg [Hu Hc]]] P]. split; [| exact P].
-  split; [exact Hh |]. split; [| split; [exact Hu | exact Hc]].
-  eapply ctabF_impl; [| exact Hg]. intros q k. apply outs_shrink; lia.
-Qed.
+    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)) /\ finX j j d (mem_bytes (s_mem s)).
 
 (** The worked table, all its rows scanned: on to the next one. *)
 Lemma finish_table : forall j tj rj d0 R f d s,
@@ -577,14 +705,16 @@ Lemma finish_table : forall j tj rj d0 R f d s,
   oth j d0 f d (mem_bytes (s_mem s)) -> tabI (S j) s.
 Proof.
   intros j tj rj d0 R f d s Ej Er Gd0 D0 Db Gl Pg K0 Ks Kd Kf W O.
+  pose proof (finX_finish j tj rj d0 R _ f d (mem_bytes (s_mem s)) Ej Er Gd0 D0 Db W (proj1 O)
+    (proj2 (proj2 (proj2 (proj2 (proj2 (proj2 O))))))) as X.
   destruct W as (Own & Cg & Rf & R1 & R2 & CH & Q & L1 & RC).
-  destruct O as (T & Rt & Lw & H0 & Os & Ds).
+  destruct O as (T & Rt & Lw & H0 & Os & Ds & _).
   split; [exact Gl |]. split; [exact Pg |]. split; [exact K0 |]. split; [exact Ks |].
   exists d, f. split; [lia |]. split; [exact Kd |]. split; [exact Kf |].
-  split; [| split; [| split; [| split; [| split; [exact Os | exact Ds]]]]].
+  split; [| split; [| split; [| split; [| split; [exact Os | split; [exact Ds | exact X]]]]]].
   - intros k tk rk Ek Erk. destruct (Nat.eq_dec k j) as [-> | Ne].
     + rewrite Ej in Ek. injection Ek as <-. rewrite Er in Erk. injection Erk as <-.
-      exists d. split; [lia | exact Own].
+      exists d0, d. split; [lia | exact Own].
     + exact (trk_mono sts hp g1 b m0 d0 d _ k tk rk D0 (T k tk rk Ek Erk Ne)).
   - intros k tk rk Lt Ek Erk. destruct (Nat.eq_dec k j) as [-> | Ne].
     + rewrite Ej in Ek. injection Ek as <-. rewrite Er in Erk. injection Erk as <-.
@@ -695,7 +825,7 @@ Lemma move_scan_wp : forall F j tj rj s st rest P d f lo zp ze zs zl zq,
   s_globals s = G0 -> mem_pages (s_mem s) = pg -> lv s 0 (V32 (Z.of_N b)) ->
   lv s kp (V32 zp) -> lv s ke (V32 ze) -> lv s ks (V32 zs) -> lv s kl (V32 zl) -> lv s kq (V32 zq) ->
   lv s kd (V32 (Z.of_N d)) -> lv s kf (V32 f) ->
-  ownF d (mem_bytes (s_mem s)) j tj rj ->
+  ownF d d (mem_bytes (s_mem s)) j tj rj ->
   cbuf (mem_bytes (s_mem s)) j = cbuf m0 j -> cend (mem_bytes (s_mem s)) j tj = cend m0 j tj ->
   ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
   (forall i o, (i < lo)%nat -> (i < List.length rj)%nat -> In o (str_offs tj) ->
@@ -773,8 +903,8 @@ Proof.
       assert (Fit : d + (cend m j tj - cbuf m j) <= b) by lia.
       assert (CapH : outs tab_base HB (cbuf m j) (cend m j tj - cbuf m j)) by (rewrite Cb0, Ce0; exact (CapH0 j tj Ej)).
       assert (CapG : cend m j tj <= g1 \/ b <= cbuf m j) by (rewrite Cb0, Ce0; exact (Pos j tj Ej)).
-      destruct (own_move sts hp g1 b m0 m j tj rj d (flat_nth j tj Ej) Jn ltac:(lia) HBg1 Gd ltac:(lia)
-        Pos CapH CapG ltac:(lia) Own Fit) as (Own1 & Cb1 & Ce1 & E4 & E12 & Hdr1 & Ag1 & Words).
+      destruct (own_move sts hp g1 b m0 m j tj rj d d (flat_nth j tj Ej) Jn ltac:(lia) HBg1 Gd ltac:(lia)
+        Pos CapH CapG ltac:(lia) (N.le_refl d) Own Fit) as (Own1 & Cb1 & Ce1 & E4 & E12 & Hdr1 & Ag1 & Words).
       set (m1 := moved_bytes m j d (cbuf m j) (msize (tab_ty tj) * N.of_nat (List.length rj))) in *.
       assert (Em : mem_bytes (s_mem s1) = m1).
       { rewrite Mem. unfold m1. rewrite !N2Z.id. f_equal. rewrite Cnt.
@@ -827,10 +957,11 @@ Proof.
   intros F j tj rj tg s st rest P Ej Er Eg I Done.
   assert (Jn : (j < List.length sts)%nat) by (apply nth_error_Some; congruence).
   destruct I as (Gl & Pg & K0 & (zp & ze & zs & zl & zq & Kp & Ke & Ks & Kl & Kq) & d & f & Db & Kd & Kf &
-    T & Rt & Lw & H0 & Os & Ds).
+    T & Rt & Lw & H0 & Os & Ds & U & C & P1 & P2).
   set (m := mem_bytes (s_mem s)) in *.
-  destruct (T j tj rj Ej Er) as [lo0 [Lo0 Own0]].
-  pose proof (ownF_shrink lo0 d m j tj rj ltac:(lia) Own0) as Own.
+  destruct (T j tj rj Ej Er) as [st0 [lo0 [Lo0 Own0]]].
+  pose proof (ownF_begin st0 lo0 d m j tj rj (proj1 Db) (proj2 Db) Own0
+    (U j tj rj (Nat.le_refl _) Ej Er)) as Own.
   destruct (Lw j tj rj tg (Nat.le_refl _) Ej Er Eg) as [L1 L2].
   assert (Hj : forall x, tab_hdr j <= x < tab_hdr j + 16 -> m x = m0 x) by exact (H0 j (Nat.le_refl _) Jn).
   assert (Cb0 : cbuf m j = cbuf m0 j).
@@ -842,7 +973,9 @@ Proof.
     split; [exact Rt |].
     split; [intros k tk rk tg' Lt Ek Erk Eg'; exact (Lw k tk rk tg' ltac:(lia) Ek Erk Eg') |].
     split; [intros k Lt Kn x Hx; exact (H0 k ltac:(lia) Kn x Hx) |].
-    split; [exact Os | exact Ds]. }
+    split; [exact Os |]. split; [exact Ds |].
+    split; [intros k tk rk Lk Ek Erk; exact (U k tk rk ltac:(lia) Ek Erk) |].
+    exact (conj C (conj P1 P2)). }
   assert (Code : (match tg with YA _ => [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] | _ => [] end) =
     if isYA tg then [IConst I32 (Z.of_N (tab_hdr j)); IConst I32 0; IStore I32 None 12] else []) by (destruct tg; reflexivity).
   rewrite Code. destruct (isYA tg) eqn:Ya.
@@ -854,7 +987,7 @@ Proof.
     apply wp_cons. cbn [step exec_basic mkval]. change (wrap I32 0) with 0%Z.
     apply wp_store32; [lia | rewrite N2Z.id; lia |]. rewrite N2Z.id. change (wrap I32 0) with 0%Z.
     fold m.
-    destruct (own_reset sts hp g1 b m0 d m j tj rj (flat_nth j tj Ej) Jn Own)
+    destruct (own_reset sts hp g1 b m0 d d m j tj rj (flat_nth j tj Ej) Jn Own)
       as (Own1 & Cb1 & Ce1 & E4 & E12 & Hdr1 & Ag1).
     set (m1 := write_bytes m (tab_hdr j + 12) (le_bytes 4 0%Z)) in *.
     set (s1 := with_mem s (mk_mem m1 (mem_pages (s_mem s)))).
@@ -900,12 +1033,16 @@ Hypothesis Hlen' : List.length tgs = List.length sts.
 
 Lemma tabI_end : forall j s, (List.length sts <= j)%nat -> tabI j s -> tabI (List.length sts) s.
 Proof.
-  intros j s Le (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds).
+  intros j s Le (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds & U & C & P1 & P2).
   split; [exact Gl |]. split; [exact Pg |]. split; [exact K0 |]. split; [exact Ks |].
   exists d, f. split; [exact Db |]. split; [exact Kd |]. split; [exact Kf |]. split; [exact T |].
   split; [intros k tk rk Lt Ek Er; exact (Rt k tk rk ltac:(lia) Ek Er) |].
   split; [intros k tk rk tg Lk Ek; exfalso; assert (Kn : (k < List.length sts)%nat) by (apply nth_error_Some; congruence); lia |].
-  split; [intros k Lk Kn; lia |]. split; [exact Os | exact Ds].
+  split; [intros k Lk Kn; lia |]. split; [exact Os |]. split; [exact Ds |].
+  split; [intros k tk rk Lk Ek; exfalso; assert (Kn : (k < List.length sts)%nat) by (apply nth_error_Some; congruence); lia |].
+  split; [intros k tk Lk Ek; exact (C k tk ltac:(lia) Ek) |].
+  split; [intros k k' tk tk' rk Lk Lk' Ne Ek Ek' Er; exact (P1 k k' tk tk' rk ltac:(lia) ltac:(lia) Ne Ek Ek' Er) |].
+  intros k k' tk tk' Lk Lk' Ne Ek Ek'. exact (P2 k k' tk tk' ltac:(lia) ltac:(lia) Ne Ek Ek').
 Qed.
 
 (** All of [keep_tabs] from table [j] on. *)
@@ -941,7 +1078,7 @@ Theorem keep_all_wp : forall F s zp ze zs zl zq zd zf,
   s_globals s = G0 -> mem_pages (s_mem s) = pg -> mem_bytes (s_mem s) = m0 ->
   lv s 0 (V32 (Z.of_N b)) -> lv s kp (V32 zp) -> lv s ke (V32 ze) -> lv s ks (V32 zs) ->
   lv s kl (V32 zl) -> lv s kq (V32 zq) -> lv s kd (V32 zd) -> lv s kf (V32 zf) ->
-  (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk -> ownF g1 m0 k tk rk) ->
+  (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk -> ownF g1 g1 m0 k tk rk) ->
   (forall k tk rk tg, nth_error sts k = Some tk -> nth_error rows k = Some rk -> nth_error tgs k = Some tg ->
      lwf1 m0 k tk (List.length rk) /\ lwf2 m0 k tk (List.length rk) tg) ->
   outsF m0 -> dataF m0 ->
@@ -971,11 +1108,14 @@ Proof.
   - unfold s2. split; [rewrite !setl_globals; exact Gl |]. split; [rewrite !setl_mem; exact Pg |].
     split; [klvs |]. split; [exists zp, ze, zs, zl, zq; repeat split; klvs |].
     exists g1, 0%Z. split; [lia |]. split; [klvs |]. split; [klvs |].
-    rewrite !setl_mem, Em. split; [| split; [| split; [| split; [| split; [exact Os | exact Ds]]]]].
-    + intros k tk rk Ek Er. exists g1. split; [lia | exact (Own k tk rk Ek Er)].
+    rewrite !setl_mem, Em.
+    split; [| split; [| split; [| split; [| split; [exact Os | split; [exact Ds |]]]]]].
+    + intros k tk rk Ek Er. exists g1, g1. split; [lia | exact (Own k tk rk Ek Er)].
     + intros k tk rk Lt. lia.
     + intros k tk rk tg _ Ek Er Eg. exact (Lw k tk rk tg Ek Er Eg).
     + intros k _ _ x _. reflexivity.
+    + split; [intros k tk rk _ Ek Er; exact (proj1 (proj2 (proj1 (Own k tk rk Ek Er)))) |].
+      split; [intros k tk Lk; lia |]. split; [intros k k' tk tk' rk Lk; lia |]. intros k k' tk tk' Lk; lia.
   - intros s' I'. apply wp_nil. split; [reflexivity |]. apply wp_nil. split; [reflexivity | exact I'].
 Qed.
 
@@ -989,22 +1129,45 @@ Lemma keep_results : forall s, tabI (List.length sts) s ->
        ctabF tab_base HB (mem_bytes (s_mem s)) hp k tk rk) /\
     (Z.eqb (wrap I32 f) 0 = true -> forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
        ctabF tab_base HB (mem_bytes (s_mem s)) d k tk rk) /\
-    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)).
+    outsF (mem_bytes (s_mem s)) /\ dataF (mem_bytes (s_mem s)) /\
+    (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
+       ins_payloads_out (mem_bytes (s_mem s)) k tk (List.length rk)) /\
+    (forall k tk, nth_error sts k = Some tk -> capF d (mem_bytes (s_mem s)) k tk) /\
+    (forall k k' tk tk' rk lim, k <> k' -> nth_error sts k = Some tk -> nth_error sts k' = Some tk' ->
+       nth_error rows k = Some rk -> (lim = hp \/ (lim = d /\ Z.eqb (wrap I32 f) 0 = true)) ->
+       ctabF (cbuf (mem_bytes (s_mem s)) k') (cend (mem_bytes (s_mem s)) k' tk')
+         (mem_bytes (s_mem s)) lim k tk rk) /\
+    (forall k k' tk tk', k <> k' -> nth_error sts k = Some tk -> nth_error sts k' = Some tk' ->
+       outs (cbuf (mem_bytes (s_mem s)) k) (cend (mem_bytes (s_mem s)) k tk)
+         (cbuf (mem_bytes (s_mem s)) k') (cend (mem_bytes (s_mem s)) k' tk' - cbuf (mem_bytes (s_mem s)) k')).
 Proof.
-  intros s (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds).
+  intros s (Gl & Pg & K0 & Ks & d & f & Db & Kd & Kf & T & Rt & Lw & H0 & Os & Ds & U & C & P1 & P2).
+  assert (Kn : forall k tk, nth_error sts k = Some tk -> (k < List.length sts)%nat)
+    by (intros k tk Ek; apply nth_error_Some; congruence).
   exists d, f. split; [exact Db |]. split; [exact Kd |]. split; [exact Kf |].
   split; [exact Gl |]. split; [exact Pg |].
   assert (Val : forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
     ctabF tab_base HB (mem_bytes (s_mem s)) hp k tk rk).
-  { intros k tk rk Ek Er. destruct (T k tk rk Ek Er) as [lo [_ [[Hh _] _]]]. exact Hh. }
-  split; [exact Val |]. split; [| exact (conj Os Ds)].
-  intros F0 k tk rk Ek Er.
-  assert (Kn : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
-  destruct (Rt k tk rk Kn Ek Er F0) as [Ce Pe].
-  apply (ctabF_lim tab_base HB (mem_bytes (s_mem s)) hp d k tk rk (flat_nth k tk Ek) (Val k tk rk Ek Er)).
-  - unfold heap_base, tab_hdr, tab_base in *. lia.
-  - exact Ce.
-  - intros i o Hi Ho. cbv zeta. exact (Pe i o Hi Ho).
+  { intros k tk rk Ek Er. destruct (T k tk rk Ek Er) as [st [lo [_ [[Hh _] _]]]]. exact Hh. }
+  assert (Lim : Z.eqb (wrap I32 f) 0 = true -> forall a c k tk rk, nth_error sts k = Some tk ->
+    nth_error rows k = Some rk -> ctabF a c (mem_bytes (s_mem s)) hp k tk rk ->
+    ctabF a c (mem_bytes (s_mem s)) d k tk rk).
+  { intros F0 a c k tk rk Ek Er H. pose proof (Kn k tk Ek) as Kk.
+    destruct (Rt k tk rk Kk Ek Er F0) as [Ce Pe].
+    apply (ctabF_lim a c (mem_bytes (s_mem s)) hp d k tk rk (flat_nth k tk Ek) H).
+    - clear Kn. unfold heap_base, tab_hdr, tab_base in *. lia.
+    - exact Ce.
+    - intros i o Hi Ho. cbv zeta. exact (Pe i o Hi Ho). }
+  split; [exact Val |].
+  split; [intros F0 k tk rk Ek Er; exact (Lim F0 _ _ k tk rk Ek Er (Val k tk rk Ek Er)) |].
+  split; [exact Os |]. split; [exact Ds |].
+  split; [intros k tk rk Ek Er; destruct (T k tk rk Ek Er) as [st [lo [_ [_ P]]]]; exact P |].
+  split; [intros k tk Ek; exact (C k tk (Kn k tk Ek) Ek) |].
+  split.
+  - intros k k' tk tk' rk lim Ne Ek Ek' Er [-> | [-> F0]].
+    + exact (P1 k k' tk tk' rk (Kn k tk Ek) (Kn k' tk' Ek') Ne Ek Ek' Er).
+    + exact (Lim F0 _ _ k tk rk Ek Er (P1 k k' tk tk' rk (Kn k tk Ek) (Kn k' tk' Ek') Ne Ek Ek' Er)).
+  - intros k k' tk tk' Ne Ek Ek'. exact (P2 k k' tk tk' (Kn k tk Ek) (Kn k' tk' Ek') Ne Ek Ek').
 Qed.
 
 End KeepRun.

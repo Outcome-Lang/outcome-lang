@@ -165,7 +165,9 @@ Definition suffix_ready q p rd tabs rows h hp s : Prop :=
     [m]: the next tables [rows], the row results [rd] at [h]): local 0 is
     the inputs' base; the keep scratch locals hold i32s and are not local
     0; each next table's capacity lies below global 1 or above the base,
-    outside the headers; each table keeps its footprints outside the
+    outside the headers and apart from every other table's capacity
+    (fresh arrays are allocated apart, a capacity kept in place was apart
+    by the carried invariant); each table keeps its footprints outside the
     headers, the gap and every other capacity, and its self-payload
     separation ([ownF]); low-water facts ([lwf1]/[lwf2]); the outputs
     outside the headers, the gap and every capacity ([outsF]); the static
@@ -185,8 +187,10 @@ Definition suffix_bound q p (rd : list (list (list value))) rows (h hp : N) s : 
      msize (tab_ty tk) < 2 ^ 32 /\
      (cend m k tk <= si_top q \/ N.of_nat (si_base q) <= cbuf m k) /\
      outs tab_base (heap_base (List.length sts)) (cbuf m k) (cend m k tk - cbuf m k)) /\
+  (forall i j ti tj, nth_error sts i = Some ti -> nth_error sts j = Some tj -> i <> j ->
+     outs (cbuf m i) (cend m i ti) (cbuf m j) (cend m j tj - cbuf m j)) /\
   (forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
-     ownF sts hp (si_top q) (N.of_nat (si_base q)) m (si_top q) m k tk rk) /\
+     ownF sts hp (si_top q) (N.of_nat (si_base q)) m (si_top q) (si_top q) m k tk rk) /\
   (forall k tk rk tg, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
      nth_error (cp_tgs p) k = Some tg ->
      lwf1 (si_top q) m k tk (List.length rk) /\ lwf2 (si_top q) m k tk (List.length rk) tg) /\
@@ -458,12 +462,24 @@ Lemma step_keep_facts : forall q p F s rd tabs rows h hp s',
     outsF (si_sts q) (si_outs q) rd hp h (si_top q) (N.of_nat (si_base q)) (mem_bytes (s_mem s))
       (mem_bytes (s_mem s')) /\
     dataF (si_module q) (si_sts q) (si_top q) (mem_bytes (s_mem s)) (mem_bytes (s_mem s')) /\
-    arena (s_globals s) (s_mem s) hp /\ s_globals s = V32 (Z.of_N hp) :: V32 (Z.of_N (si_top q)) :: si_tail q.
+    arena (s_globals s) (s_mem s) hp /\ s_globals s = V32 (Z.of_N hp) :: V32 (Z.of_N (si_top q)) :: si_tail q /\
+    (forall k tk rk, nth_error (si_sts q) k = Some tk -> nth_error rows k = Some rk ->
+       ins_payloads_out (mem_bytes (s_mem s')) k tk (List.length rk)) /\
+    (forall k tk, nth_error (si_sts q) k = Some tk ->
+       capF (si_top q) (mem_bytes (s_mem s)) d (mem_bytes (s_mem s')) k tk) /\
+    (forall k k' tk tk' rk lim, k <> k' -> nth_error (si_sts q) k = Some tk ->
+       nth_error (si_sts q) k' = Some tk' -> nth_error rows k = Some rk ->
+       (lim = hp \/ (lim = d /\ Z.eqb (wrap I32 f) 0 = true)) ->
+       ctabF (cbuf (mem_bytes (s_mem s')) k') (cend (mem_bytes (s_mem s')) k' tk')
+         (mem_bytes (s_mem s')) lim k tk rk) /\
+    (forall k k' tk tk', k <> k' -> nth_error (si_sts q) k = Some tk -> nth_error (si_sts q) k' = Some tk' ->
+       outs (cbuf (mem_bytes (s_mem s')) k) (cend (mem_bytes (s_mem s')) k tk)
+         (cbuf (mem_bytes (s_mem s')) k') (cend (mem_bytes (s_mem s')) k' tk' - cbuf (mem_bytes (s_mem s')) k')).
 Proof.
   intros q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep.
   pose proof (suffix_bound_at q p F s rd tabs rows h hp Pre Static Ready Reach) as Bd.
   destruct Bd as (K0 & N0 & (zp & ze & zs & zl & zq & zd & zf & Kp & Ke & Ks & Kl & Kq & Kd & Kf) &
-    Bh & Tabs & Own & Lw & Os & Ds).
+    Bh & Tabs & CapD & Own & Lw & Os & Ds).
   pose proof Ready as (Ev & Er & Lr & A & Eg & Kh & Sv & Ct).
   pose proof Pre as (_ & _ & _ & [Owned _] & FlatS & _ & _ & Bound & Gap & _).
   destruct (proj1 Owned) as (hp0 & g10 & tl0 & E0 & A0 & [Hbg _] & _).
@@ -484,7 +500,7 @@ Proof.
   set (m0 := mem_bytes (s_mem s)) in *.
   pose proof (keep_all_wp (si_module q) (si_sts q) (cp_tgs p) rows (si_outs q) rd hp h (si_top q)
     (N.of_nat (si_base q)) m0 FlatS ltac:(lia) Hbg Bnds
-    (fun k tk Ek => proj1 (proj2 (Tabs k tk Ek))) (fun k tk Ek => proj2 (proj2 (Tabs k tk Ek)))
+    (fun k tk Ek => proj1 (proj2 (Tabs k tk Ek))) (fun k tk Ek => proj2 (proj2 (Tabs k tk Ek))) CapD
     (cp_kp p) (cp_ke p) (cp_kscan p) (cp_kl p) (cp_kd p) (cp_kf p) (cp_kq p) Nd
     (s_globals s) (mem_pages (s_mem s)) HG1 Hpg (fun k tk Ek => proj1 (Tabs k tk Ek)) Lr Lt'
     F s zp ze zs zl zq zd zf eq_refl eq_refl eq_refl K0 Kp Ke Ks Kl Kq Kd Kf Own Lw Os Ds) as W.
@@ -492,8 +508,11 @@ Proof.
   destruct (keep_results (si_module q) (si_sts q) (cp_tgs p) rows (si_outs q) rd hp h (si_top q)
     (N.of_nat (si_base q)) m0 FlatS ltac:(lia) Hbg Bnds (cp_kp p) (cp_ke p) (cp_kscan p) (cp_kl p) (cp_kd p)
     (cp_kf p) (cp_kq p) (s_globals s) (mem_pages (s_mem s)) Hpg Lr Lt' s' I)
-    as (d & f & Db & Kd' & Kf' & Gl' & Pg' & Val & Ret & Os' & Ds').
-  exists d, f. auto 12.
+    as (d & f & Db & Kd' & Kf' & Gl' & Pg' & Val & Ret & Os' & Ds' & Pay & Cap & P1 & P2).
+  exists d, f. split; [exact Db |]. split; [exact Kd' |]. split; [exact Kf' |]. split; [exact Gl' |].
+  split; [exact Pg' |]. split; [exact Val |]. split; [exact Ret |]. split; [exact Os' |].
+  split; [exact Ds' |]. split; [exact A |]. split; [exact Eg |]. split; [exact Pay |].
+  split; [exact Cap |]. split; [exact P1 | exact P2].
 Qed.
 
 Lemma step_keep_values : forall q p F s rd tabs rows h hp s',
@@ -559,10 +578,13 @@ Proof.
     + exact (Vals j tys rs Ej Er).
 Qed.
 
-(** From cown's disjoint capacities and ins_payloads_out, transported through
-    moves and scans; restores both inter-table and self-payload separation,
-    and the capacities' separation from the static data (caps_apart). *)
-Hypothesis step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
+(** Closed: from the boundary's disjoint capacities and ins_payloads_out,
+    transported through moves and scans (keep_results: every finished
+    table's capacity is its initial one or a block of the gap allocated in
+    cursor order, and every footprint avoids every other capacity);
+    restores both inter-table and self-payload separation, and the
+    capacities' separation from the static data (caps_apart). *)
+Lemma step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
   step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
@@ -571,6 +593,42 @@ Hypothesis step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
   (forall j tys rs, nth_error (si_sts q) j = Some tys -> nth_error rows j = Some rs ->
     ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length rs)) /\
   caps_apart (si_module q) (si_sts q) (mem_bytes (s_mem s')).
+Proof.
+  intros q p F s rd tabs rows h hp s' flag d Pre Static Ready Reach Keep Kf Kd.
+  destruct (step_keep_facts q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
+    as (d0 & f0 & Db & Kd0 & Kf0 & _ & _ & Val & Ret & _ & Ds & _ & _ & Pay & Cap & P1 & P2).
+  unfold lv in Kd, Kd0, Kf, Kf0. rewrite Kd in Kd0. injection Kd0 as Ed. apply N2Z.inj in Ed. subst d0.
+  rewrite Kf in Kf0. injection Kf0 as <-.
+  pose proof Pre as (_ & _ & _ & [Owned _] & _ & _ & _ & Bound & Gap & _).
+  destruct (proj1 Owned) as (hp0 & g10 & tl0 & E0 & _ & [Hbg _] & _).
+  unfold si_globals in E0. injection E0 as E1 E2 _. apply N2Z.inj in E1, E2. subst hp0 g10.
+  pose proof (suffix_bound_at q p F s rd tabs rows h hp Pre Static Ready Reach) as (_ & _ & _ & Bh & Tabs & _).
+  set (m0 := mem_bytes (s_mem s)) in *. set (m := mem_bytes (s_mem s')) in *.
+  assert (Lim : forall k k' tk tk' rk, k <> k' -> nth_error (si_sts q) k = Some tk ->
+    nth_error (si_sts q) k' = Some tk' -> nth_error rows k = Some rk ->
+    ctabF (cbuf m k') (cend m k' tk') m (kept_top flag d hp) k tk rk).
+  { intros k k' tk tk' rk Ne Ek Ek' Er. unfold kept_top.
+    destruct (Z.eqb (wrap I32 flag) 0) eqn:F0.
+    - exact (P1 k k' tk tk' rk d Ne Ek Ek' Er (or_intror (conj eq_refl eq_refl))).
+    - exact (P1 k k' tk tk' rk hp Ne Ek Ek' Er (or_introl eq_refl)). }
+  split; [| split; [exact Pay |]].
+  - split; [| split; [| split]].
+    + intros j tys l Ej El. unfold kept_top. destruct (Z.eqb (wrap I32 flag) 0) eqn:F0.
+      * exact (Ret eq_refl j tys l Ej El).
+      * exact (Val j tys l Ej El).
+    + intros j tys Ej. pose proof (proj2 (proj2 (Tabs j tys Ej))) as H0. cbv zeta in H0. fold m0 in H0.
+      destruct (Cap j tys Ej) as [X | [X | X]]; intros x Lo Hi.
+      * apply (H0 x); lia.
+      * right. lia.
+      * lia.
+    + intros i j ti tj Ei Ej Ne. exact (P2 i j ti tj Ne Ei Ej).
+    + intros i j ti tj l Ei Ej El Ne. exact (Lim j i tj ti l (not_eq_sym Ne) Ej Ei El).
+  - intros j tys dt Ej Hd. unfold dataF in Ds. rewrite Forall_forall in Ds. destruct (Ds dt Hd) as [[Dl _] [_ Oc]].
+    destruct (Cap j tys Ej) as [X | [X | X]].
+    + intros x Lo Hi. destruct (Oc j tys Ej x Lo Hi); lia.
+    + intros x Lo Hi. left. lia.
+    + intros x Lo Hi. lia.
+Qed.
 
 Definition step_result q s st : Prop := exists rd tabs rows h,
   ir_step (gk_step (si_gc q)) (si_facts q) (tagged (si_rows q)) = Some (rd, tabs) /\
