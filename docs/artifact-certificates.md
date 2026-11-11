@@ -213,3 +213,67 @@ proof: run admission in a memory/CPU-limited worker. Library callers supply
 that isolation and an outer deadline themselves. Use separate workers for
 concurrent admissions: both the extracted checker budget and certificate
 evidence routing are process-global.
+
+## Research references and provenance
+
+The implementation's direct specification is the OL compiler and encoder in
+this repository. The equation bodies are derived from `GirGen.v` and
+`GirWasm.v`, the byte matcher is proved against `WasmSubEncode.v`, and carried
+refutations are checked by `Props.refutation_ok`. The papers below document the
+research foundations and related work for this design; citing them does not
+mean that their algorithms or proofs are implemented here. The OL-specific
+acceptance theorem and its precise trust boundary are described above.
+
+### Certificates and untrusted producers
+
+- George C. Necula. **Proof-Carrying Code.** POPL, 1997, pp. 106-119.
+  [Paper](https://homes.cs.washington.edu/~mernst/teaching/6.893/readings/necula-popl97.pdf).
+  The foundational producer/consumer arrangement: an untrusted producer ships
+  evidence that the consumer checks against its own policy. This is the
+  conceptual basis for treating the certificate as evidence rather than trusting
+  a client signature. OL's theorem concerns its stated compiler relation; it
+  does not inherit this paper's machine-code safety results.
+- George C. Necula and Peter Lee. **The Design and Implementation of a
+  Certifying Compiler.** PLDI, 1998, pp. 333-344.
+  [Paper (PostScript)](https://people.eecs.berkeley.edu/~necula/Papers/certcomp_pldi98.ps).
+  Related work on generating optimized code together with checkable evidence.
+  OL generates its own refutation trees and compiler-equation derivations; it
+  does not use the Touchstone compiler or its certification algorithm.
+
+### Translation validation and verified validators
+
+- Amir Pnueli, Michael Siegel and Eli Singerman. **Translation Validation.**
+  TACAS, 1998, LNCS 1384, pp. 151-166.
+  [Publication and abstract](https://weizmann.esploro.exlibrisgroup.com/esploro/outputs/conferenceProceeding/Translation-validation/993262143603596).
+  The per-translation validation approach. OL checks each uploaded artifact
+  using supplied evidence; its current relation is exact equality with the
+  fixed reference compiler's output, not arbitrary semantic equivalence.
+- George C. Necula. **Translation Validation for an Optimizing Compiler.**
+  PLDI, 2000, pp. 83-94.
+  [Paper](https://people.eecs.berkeley.edu/~necula/Papers/tv_pldi00.pdf).
+  Related work on validating optimized compiler results. OL's local equations
+  and typed result tables are not this paper's symbolic-evaluation algorithm.
+- Jean-Baptiste Tristan and Xavier Leroy. **Formal Verification of Translation
+  Validators: A Case Study on Instruction Scheduling Optimizations.** POPL,
+  2008, pp. 17-27. [Paper](https://jtristan.github.io/papers/popl08.pdf).
+  The relevant methodology is proving the validator's acceptance implication,
+  allowing the producer to remain untrusted. OL applies that methodology to its
+  own compiler-equation checker and full-file byte matcher; it does not reuse
+  the paper's instruction-scheduling validator.
+
+### Mechanized compilation and extraction
+
+- Xavier Leroy. **A Formally Verified Compiler Back-end.** Journal of Automated
+  Reasoning 43(4), 2009, pp. 363-446.
+  [Paper and publication details](https://arxiv.org/abs/0902.2137).
+  Background on compiler correctness proved in Coq and on separating individual
+  compiler passes from the overall guarantee. OL does not use CompCert, and its
+  artifact theorem proves equality to OL's reference compiler rather than a new
+  end-to-end semantic-preservation theorem for external WebAssembly engines.
+- Pierre Letouzey. **A New Extraction for Coq.** TYPES 2002, published in
+  LNCS 2646, 2003, pp. 200-219.
+  [Paper](https://www.irif.fr/~letouzey/download/extraction2002.pdf).
+  Background for extracting computational content to functional code. OL uses
+  the toolchain's standard extraction to run the proved checker in OCaml; this
+  citation does not remove extraction, its realizations or the OCaml runtime
+  from the trust assumptions listed above.
