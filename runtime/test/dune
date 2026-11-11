@@ -241,3 +241,8 @@
   (setenv OL_GEN check
    (setenv OL_WASM_LIB proved
     (run %{test})))))
+
+(test
+ (name secondary_index)
+ (modules secondary_index)
+ (libraries oc_core ollang zarith))

@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
 
@@ -75,3 +75,9 @@
  (modules wasmbench)
  (ocamlopt_flags (:standard -O3))
  (libraries wasmrt unix))
+
+(executable
+ (name secondarymem)
+ (modules secondarymem)
+ (ocamlopt_flags (:standard -O3))
+ (libraries oc_core zarith unix))

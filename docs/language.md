@@ -161,6 +161,24 @@ SQLite and paging them in would need to know which facts a tick can read before 
 it, which is what incremental evaluation provides. Until then, the limit is the
 machine's memory.
 
+The incremental interpreter can automatically cache secondary equality indexes
+for repeated reads of state relations. No source annotation is required. It waits
+for nine encounters with unchanged rows, skips tables below 128 rows, and keeps
+an index only when its column has at least four distinct values. It retains at
+most one column per relation and eight relations per evaluator, with a default
+budget of 65,536 indexed row references in total. Rows and values are shared;
+bucket lists and tree nodes still consume additional memory. This is a row
+budget, not a byte or process-memory limit. Retained snapshots and separate
+evaluators can each retain their own caches.
+
+Set `OL_SECONDARY_INDEX_ROWS=0` to disable these indexes in the server, or a
+nonnegative integer to change its row budget. This setting does not change
+results or SQLite persistence. Writes to an indexed relation discard its index;
+repeated reads can rebuild it later. Frequently changed tables therefore stay
+on the scan path. The initial implementation covers one equality column in
+nonrecursive state reads, not composite or range indexes or the generated Wasm
+executor. The browser interpreter uses the default budget per instance.
+
 ## Relations
 
 ```
@@ -3108,6 +3126,7 @@ What happens when something goes wrong, and the limits:
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
 | the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
+| `SecondaryIndex.secondary_same`: physical identity of immutable row lists, then the extracted `facts_eqb` fallback | trusted extraction shortcut; `runtime/test/secondary_index.ml` compares it with structural equality for shared, copied, changed and malformed rows. Bucket construction, lookup, exact scan-result equality and retained-row accounting are proved in `SecondaryIndex.v`; `SecondaryTick.v` connects the cache to the existing incremental tick proof |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |

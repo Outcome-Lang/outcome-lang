@@ -502,7 +502,7 @@ end = struct
   type t = { g : gst; mutable owns : bool (* its tables were given to no in-place tick *) }
   type step = { gs : gstep0; old : t; nw : t }
   let wrap g = { g; owns = true }
-  let make ?(gen = None) f p vs keys s = wrap (gst_new_with !Ol_budget.ids_on f p vs keys s gen)
+  let make ?(gen = None) f p vs keys s = wrap (gst_new_config !Ol_budget.ids_on (Secondary_config.rows ()) f p vs keys s gen)
   let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
   let gen_ticks = ref 0
   let gen_reloads = ref 0

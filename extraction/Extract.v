@@ -87,6 +87,10 @@ Extract Constant str_rewrite =>
    facts ([Platform.v]); [runtime/test/platform_agrees.ml] checks both against
    their list-based definitions. *)
 Extract Constant fact_cmp => "(fun f g -> if f == g then Eq else fact_cmp_def f g)".
+(* Exact equality of immutable row lists, with the same identity shortcut as
+   fact_cmp. The fallback remains the extracted structural equality; tested
+   against it on shared, copied, changed, malformed and duplicate rows. *)
+Extract Constant SecondaryIndex.secondary_same => "(fun a b -> a == b || facts_eqb a b)".
 Extract Constant str_split => "(fun c s -> String.split_on_char c s)".
 Extract Constant url_dec =>
   "(fun plus s ->
@@ -486,7 +490,7 @@ Extraction "runtime/core/oc_core.ml"
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
   json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc simple_esc hex4 utf8_of
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
-  itick iplan_of pst_init pst_db ist_new ist_with ist_tick ist_prog GirRetain.retain_prog
+  itick iplan_of pst_init pst_db ist_new ist_new_secondary GirServer.gst_new_config ist_with ist_tick ist_prog GirRetain.retain_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody fact_cmp_def
   grid_plan_out grid_rexec grid_prepare grid_exec grid_lookup grid_axis grid_cell

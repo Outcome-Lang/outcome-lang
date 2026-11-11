@@ -29,6 +29,42 @@ type 'a compSpecT = compareSpecT
 
 val compSpec2Type : 'a1 -> 'a1 -> comparison -> 'a1 compSpecT
 
+type uint =
+| Nil
+| D0 of uint
+| D1 of uint
+| D2 of uint
+| D3 of uint
+| D4 of uint
+| D5 of uint
+| D6 of uint
+| D7 of uint
+| D8 of uint
+| D9 of uint
+
+type uint0 =
+| Nil0
+| D10 of uint0
+| D11 of uint0
+| D12 of uint0
+| D13 of uint0
+| D14 of uint0
+| D15 of uint0
+| D16 of uint0
+| D17 of uint0
+| D18 of uint0
+| D19 of uint0
+| Da of uint0
+| Db of uint0
+| Dc of uint0
+| Dd of uint0
+| De of uint0
+| Df of uint0
+
+type uint1 =
+| UIntDecimal of uint
+| UIntHexadecimal of uint0
+
 val pred : int -> int
 
 val add : int -> int -> int
@@ -37,9 +73,27 @@ val mul : int -> int -> int
 
 val sub : int -> int -> int
 
+val eqb : int -> int -> bool
+
 val leb : int -> int -> bool
 
 val ltb : int -> int -> bool
+
+val tail_add : int -> int -> int
+
+val tail_addmul : int -> int -> int -> int
+
+val tail_mul : int -> int -> int
+
+val of_uint_acc : uint -> int -> int
+
+val of_uint : uint -> int
+
+val of_hex_uint_acc : uint0 -> int -> int
+
+val of_hex_uint : uint0 -> int
+
+val of_num_uint : uint1 -> int
 
 val divmod : int -> int -> int -> int -> int * int
 
@@ -49,7 +103,7 @@ val modulo : int -> int -> int
 
 val bool_dec : bool -> bool -> bool
 
-val eqb : bool -> bool -> bool
+val eqb0 : bool -> bool -> bool
 
 module type EqLtLe =
  sig
@@ -7103,6 +7157,99 @@ val id_state_rows : rel list -> itab -> imap -> db
 
 val snapshot_rows : rel list -> itab -> imap -> drows
 
+type secondary_map = db VMap.t
+
+val secondary_get : secondary_map -> value -> db
+
+val secondary_build : int -> db -> secondary_map
+
+type secondary_table = { secondary_column : int; secondary_rows : db;
+                         secondary_buckets : secondary_map }
+
+val secondary_make : int -> db -> secondary_table
+
+val secondary_same : db -> db -> bool
+
+type secondary_entry = { se_relation : rel; se_column : int; se_rows : 
+                         db; se_wait : int; se_size : int;
+                         se_table : secondary_table option }
+
+type secondary_cache = secondary_entry list
+
+val secondary_at_least : int -> db -> bool
+
+val secondary_size : int -> db -> int option
+
+val secondary_used : secondary_cache -> int
+
+val secondary_find : rel -> secondary_cache -> secondary_entry option
+
+val secondary_without : rel list -> secondary_cache -> secondary_cache
+
+val secondary_fit : int -> secondary_cache -> secondary_cache
+
+val secondary_store :
+  int -> secondary_entry -> secondary_cache -> secondary_cache
+
+val secondary_fresh : rel -> int -> db -> secondary_entry
+
+val secondary_advance :
+  int -> secondary_cache -> secondary_entry -> secondary_entry
+
+val secondary_checked :
+  int -> db -> secondary_table option -> secondary_table option
+
+val secondary_obtain :
+  int -> rel -> int -> db -> secondary_cache -> secondary_table
+  option * secondary_cache
+
+type secondary_step =
+| SOrd of rstep
+| SIndexed of rel * guard_value * colop list * secondary_table
+
+val secondary_prepare_one :
+  int -> (rel -> bool) -> rstep -> secondary_cache ->
+  secondary_step * secondary_cache
+
+val secondary_prepare :
+  int -> (rel -> bool) -> rstep list -> secondary_cache -> secondary_step
+  list * secondary_cache
+
+val secondary_lookup : guard_value -> secondary_table -> value list -> db
+
+val secondary_exec : secondary_step list -> value list -> value list list
+
+val secondary_run :
+  int -> (rel -> bool) -> rstep list -> secondary_cache -> value list
+  list * secondary_cache
+
+val secondary_rule_wanted : (rel -> bool) -> prule -> bool
+
+val secondary_allowed : icplan -> rel -> bool
+
+val secondary_wanted : icplan -> bool
+
+val secondary_plan_out :
+  int -> (rel -> bool) -> itab -> imap -> iprule -> secondary_cache ->
+  db * secondary_cache
+
+val secondary_outputs :
+  int -> (rel -> bool) -> itab -> imap -> iprule list -> secondary_cache ->
+  db * secondary_cache
+
+val istratum_secondary :
+  int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+  secondary_cache -> ((itab * imap) option * rcache) * secondary_cache
+
+val irun_secondary :
+  int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
+  imap -> rcache -> secondary_cache -> ((itab * imap)
+  option * rcache) * secondary_cache
+
+val citick_go_secondary :
+  int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+  rcache -> secondary_cache -> (id_result option * rcache) * secondary_cache
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
@@ -7110,7 +7257,8 @@ type carry =
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_ids : bool; ist_store : drows; ist_c : 
+             ist_wf : bool; ist_ids : bool; ist_sbudget : int;
+             ist_secondary : secondary_cache; ist_store : drows; ist_c : 
              carry }
 
 val ist_db : ist -> db
@@ -7119,7 +7267,11 @@ val ist_plan : ist -> iplan
 
 val ist_prog : ist -> prog
 
+val ist_new_config : bool -> int -> int -> prog -> db -> ist
+
 val ist_new_with : bool -> int -> prog -> db -> ist
+
+val ist_new_secondary : int -> int -> prog -> db -> ist
 
 val ist_new : int -> prog -> db -> ist
 
@@ -7517,6 +7669,9 @@ val views_of : rel list -> db -> view list option
 val keys_of : key0 list -> db -> key0 list
 
 val cst_new_with : bool -> int -> prog -> rel list -> key0 list -> db -> cst
+
+val cst_new_config :
+  bool -> int -> int -> prog -> rel list -> key0 list -> db -> cst
 
 val cst_new : int -> prog -> rel list -> key0 list -> db -> cst
 
@@ -8861,6 +9016,10 @@ type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
 val gst_new_with :
   bool -> int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
+
+val gst_new_config :
+  bool -> int -> int -> prog -> rel list -> key0 list -> db -> gkind option
+  -> gst
 
 val gst_new :
   int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
