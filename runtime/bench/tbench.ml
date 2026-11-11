@@ -35,6 +35,9 @@
 module C = Oc_core
 
 external now : unit -> float = "tbench_now"
+external cpu : unit -> float = "tbench_cpu"
+external peak_rss : unit -> float = "tbench_peak_rss"
+let process_start = now ()
 let read_file f = In_channel.with_open_bin f In_channel.input_all
 let vint i = C.VInt (Zint.z_of_int i)
 let vstr s = C.VStr s
@@ -224,12 +227,13 @@ let prof_report name pf =
 (* ---------- the app, as the host runs it ---------- *)
 
 let app_file = Sys.argv.(1)
+let () = Desktop_engine.configure app_file
 let app = Olart.decode_app (read_file app_file)
 let a = app.Olart.client
 let declared name = List.mem_assoc name a.Olart.inputs
 let fuel = 100_000
 let state = ref (C.add_facts a.Olart.init [])
-let carried : (C.ist * C.db) option ref = ref None
+let carried : (Desktop_engine.t * C.db) option ref = ref None
 let clock = ref 1_800_000_000_000
 let booted = ref false
 let pending : (string * C.value list) Queue.t = Queue.create ()
@@ -240,7 +244,7 @@ let ist_now () =
   match !carried with
   | Some (i, db) when db == !state -> i
   | _ ->
-      let i = timed "ist_new" (fun () -> C.ist_new fuel a.Olart.prog !state) in
+      let i = timed "ist_new" (fun () -> Desktop_engine.create fuel a.Olart.prog !state) in
       carried := Some (i, !state);
       i
 
@@ -292,8 +296,8 @@ let compute ~boot ?viewer ~commit given =
       | Some (st', out) -> Some (ist_now (), st', out)
       | None -> None
     else
-      match C.ist_tick (ist_now ()) inputs with
-      | Some (((i, _), _), out) -> Some (i, i.C.ist_db, out)
+      match Desktop_engine.tick (ist_now ()) inputs with
+      | Some (((i, _), _), out) -> Some (i, i.Desktop_engine.ist_db, out)
       | None -> None
   in
   let dt = now () -. t0 in
@@ -307,12 +311,12 @@ let compute ~boot ?viewer ~commit given =
        let kind = if commit then "app" else "page" in
        note kind st' out;
        check_against kind a.Olart.prog !state inputs st' out
-   | None -> note "app-out-of-fuel" [] []);
+   | None -> failwith ("app tick failed: " ^ Wasmrt.last_error ()));
   res
 
 (* ---------- terminals ---------- *)
 
-type vterm = { mutable ist : C.ist; mutable st : C.db; mutable trid : int; mutable drawn : string; mutable dirty : bool }
+type vterm = { mutable ist : Desktop_engine.t; mutable st : C.db; mutable trid : int; mutable drawn : string; mutable dirty : bool }
 
 let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
 let term_prof : (vterm * prof) option ref = ref None
@@ -329,22 +333,22 @@ let term_tick (t : vterm) given =
     | Some (st', out) -> note "term" st' out; if st' <> t.st then t.dirty <- true; t.st <- st'
     | None -> failwith "terminal tick ran out of fuel")
   else
-    match C.ist_tick t.ist facts with
+    match Desktop_engine.tick t.ist facts with
     | Some (((i, _), _), out) ->
-        note "term" i.C.ist_db out;
-        check_against "terminal" tp.Olart.prog t.ist.C.ist_db facts i.C.ist_db out;
-        if i.C.ist_db != t.ist.C.ist_db then t.dirty <- true;
+        note "term" i.Desktop_engine.ist_db out;
+        check_against "terminal" tp.Olart.prog t.ist.Desktop_engine.ist_db facts i.Desktop_engine.ist_db out;
+        if i.Desktop_engine.ist_db != t.ist.Desktop_engine.ist_db then t.dirty <- true;
         t.ist <- i
     | None -> failwith "terminal tick ran out of fuel"
 
 let term_page (t : vterm) =
   let inputs = if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else [] in
   let out =
-    if full then match C.tick 100_000 tp.Olart.prog t.st inputs with Some (_, o) -> o | None -> []
+    if full then match C.tick 100_000 tp.Olart.prog t.st inputs with Some (_, o) -> o | None -> failwith "terminal draw failed"
     else
-      match C.ist_tick t.ist inputs with
-      | Some (((i, _), _), o) -> check_against "terminal draw" tp.Olart.prog t.ist.C.ist_db inputs i.C.ist_db o; o
-      | None -> []
+      match Desktop_engine.tick t.ist inputs with
+      | Some (((i, _), _), o) -> check_against "terminal draw" tp.Olart.prog t.ist.Desktop_engine.ist_db inputs i.Desktop_engine.ist_db o; o
+      | None -> failwith "terminal draw failed"
   in
   note "draw" [] out;
   out
@@ -354,7 +358,7 @@ let vterm id =
   | Some t -> t
   | None ->
       let db = C.add_facts tp.Olart.init [] in
-      let t = { ist = C.ist_new 100_000 tp.Olart.prog db; st = db; trid = 0; drawn = ""; dirty = true } in
+      let t = { ist = Desktop_engine.create 100_000 tp.Olart.prog db; st = db; trid = 0; drawn = ""; dirty = true } in
       Hashtbl.replace vterms id t;
       if id = 1001 && flag "TB_TSTRATA" then term_prof := Some (t, prof_new 100_000 tp.Olart.prog db);
       term_tick t [ ("size", [ vint 120; vint 40 ]) ];
@@ -471,7 +475,10 @@ let seed () =
     done;
     add "active" [ vint p; vint ((p * 1000) + 1) ]
   done;
-  add "win" [ vint 1; vint 1 ];
+  let screen = match C.cols a.Olart.prog.C.decls "win" with
+    | Some [_;C.TSum (C.TUnit,C.TInt)] -> C.VInr (vint 1)
+    | _ -> vint 1 in
+  add "win" [ vint 1; screen ];
   let keep = List.filter (fun ((r, _) : C.fact) -> not (List.mem r [ "win"; "active"; "project"; "repo"; "tab" ])) a.Olart.init in
   C.add_facts (List.rev !facts @ keep) []
 
@@ -524,7 +531,10 @@ let gc_run name f =
   phase := name;
   let g0 = Gc.quick_stat () in
   let t0 = now () in
+  let cpu0 = cpu () in
   f ();
+  record "cpu_ms" ((cpu () -. cpu0) *. 1000.);
+  record "peak_rss_MB" (peak_rss () /. 1048576.);
   let dt = now () -. t0 in
   let g1 = Gc.quick_stat () in
   Hashtbl.replace gc_phase name
@@ -682,8 +692,11 @@ let () =
       | _ -> ())
     [ "startup"; "idle"; "switch"; "rerender"; "rerender_diff"; "typing_fill"; "typing"; "burst"; "diff"; "files"; "idle2" ];
   Printf.printf "state facts %d, terminals %d, terminal state facts (tab %d) %d\n" (List.length !state) (Hashtbl.length vterms) tab1
-    (match Hashtbl.find_opt vterms tab1 with Some t -> List.length (if full then t.st else t.ist.C.ist_db) | None -> 0);
+    (match Hashtbl.find_opt vterms tab1 with Some t -> List.length (if full then t.st else t.ist.Desktop_engine.ist_db) | None -> 0);
   if check then Printf.printf "check: %d ticks compared with full ticks, %d differed\n" !checked !mismatches;
   Option.iter close_out digest_oc;
+  Printf.printf "process cpu_ms %.3f peak_rss_MB %.3f wall_ms %.3f\n%!"
+    (cpu () *. 1000.) (peak_rss () /. 1048576.) ((now () -. process_start) *. 1000.);
   (match !app_prof with Some pf -> prof_report "app" pf | None -> ());
-  match !term_prof with Some (_, pf) -> prof_report "term" pf | None -> ()
+  (match !term_prof with Some (_, pf) -> prof_report "term" pf | None -> ());
+  if !mismatches <> 0 then exit 1

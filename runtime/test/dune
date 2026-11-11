@@ -188,6 +188,16 @@
 ; with wasmtime (ol-dev:wasmrt) the bindings: wasm-tools validate on the
 ; modules it emits, facts through an instance's memory, traps as bails, the
 ; module cache. Without wasmtime only the codec part runs.
+(executable
+ (name desktop_wasm_support)
+ (modules desktop_wasm_support)
+ (libraries oc_core olart girwasm wasmrt))
+
+(test
+ (name desktop_wasm_checks)
+ (modules desktop_wasm_checks)
+ (libraries oc_core ollang ol_desktop_engine wasmrt unix))
+
 (test
  (name wasm_codec_agrees)
  (modules wasm_codec_agrees)

@@ -39,7 +39,7 @@
 #define Val_none Val_int(0)
 #endif
 
-static char last_error[512] = "";
+static char last_error[4096] = "";
 
 /* last_error := what ^ msg (truncated) */
 static void set_error(const char *what, const char *msg, size_t len)
@@ -48,9 +48,17 @@ static void set_error(const char *what, const char *msg, size_t len)
   if (w > 200) w = 200;
   memcpy(last_error, what, w);
   size_t room = sizeof(last_error) - 1 - w;
-  if (len > room) len = room;
-  memcpy(last_error + w, msg, len);
-  last_error[w + len] = 0;
+  if (len > room) {
+    /* The cause follows the backtrace: preserve it when the trace is long. */
+    size_t head = room / 2, tail = room - head - 5;
+    memcpy(last_error + w, msg, head);
+    memcpy(last_error + w + head, " ... ", 5);
+    memcpy(last_error + w + head + 5, msg + len - tail, tail);
+    last_error[w + room] = 0;
+  } else {
+    memcpy(last_error + w, msg, len);
+    last_error[w + len] = 0;
+  }
 }
 
 /* a one-field block with tag [tag] holding v: Ok v (0), Error v (1), Some v (0) */
@@ -113,8 +121,12 @@ CAMLprim value ol_wasm_view_sub(value vv, value vp, value vl)
 
 #include <wasmtime.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <pthread.h>
 #include <time.h>
+#endif
 
 /* The process's engine, made once (pthread_once: domains may race), with
    epoch interruption on: a detached thread advances the engine's epoch
@@ -123,16 +135,35 @@ CAMLprim value ol_wasm_view_sub(value vv, value vp, value vl)
    (a bail) instead of hanging the tick. */
 #define EPOCH_MS 10
 static wasm_engine_t *engine = NULL;
+#ifdef _WIN32
+static INIT_ONCE engine_once = INIT_ONCE_STATIC_INIT;
+#else
 static pthread_once_t engine_once = PTHREAD_ONCE_INIT;
+#endif
 
+#ifdef _WIN32
+static DWORD WINAPI epoch_ticker(LPVOID arg)
+#else
 static void *epoch_ticker(void *arg)
+#endif
 {
+#ifndef _WIN32
   struct timespec ts = { 0, EPOCH_MS * 1000000L };
+#endif
+  (void)arg;
   for (;;) {
+#ifdef _WIN32
+    Sleep(EPOCH_MS);
+#else
     nanosleep(&ts, NULL);
+#endif
     wasmtime_engine_increment_epoch(engine);
   }
+#ifdef _WIN32
+  return 0;
+#else
   return NULL;
+#endif
 }
 
 static void make_engine(void)
@@ -141,17 +172,37 @@ static void make_engine(void)
   wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
   wasmtime_config_epoch_interruption_set(cfg, true);
   engine = wasm_engine_new_with_config(cfg); /* takes cfg */
+#ifdef _WIN32
+  HANDLE ticker = CreateThread(NULL, 0, epoch_ticker, NULL, 0, NULL);
+  if (ticker) CloseHandle(ticker);
+  else { wasm_engine_delete(engine); engine = NULL; }
+#else
   pthread_t t;
   pthread_attr_t a;
   pthread_attr_init(&a);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
   pthread_create(&t, &a, epoch_ticker, NULL);
   pthread_attr_destroy(&a);
+#endif
 }
+
+#ifdef _WIN32
+static BOOL CALLBACK make_engine_once(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+  (void)once; (void)parameter; (void)context;
+  make_engine();
+  return engine != NULL;
+}
+#endif
 
 static wasm_engine_t *get_engine(void)
 {
+#ifdef _WIN32
+  if (!InitOnceExecuteOnce(&engine_once, make_engine_once, NULL, NULL))
+    caml_failwith("wasmtime: cannot start epoch timer");
+#else
   pthread_once(&engine_once, make_engine);
+#endif
   return engine;
 }
 
@@ -241,6 +292,19 @@ CAMLprim value ol_wasm_module_deserialize(value bytes)
   wasmtime_error_t *err =
     wasmtime_module_deserialize(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
   if (err != NULL) { take_error("deserialize: ", err); CAMLreturn(result_error_msg()); }
+  m = alloc_module(mod);
+  CAMLreturn(block1(0, m));
+}
+
+/* Load the trusted native cache directly, avoiding an OCaml string and a
+   second copy of the compiled code. Wasmtime can map the file itself. */
+CAMLprim value ol_wasm_module_deserialize_file(value path)
+{
+  CAMLparam1(path);
+  CAMLlocal1(m);
+  wasmtime_module_t *mod = NULL;
+  wasmtime_error_t *err = wasmtime_module_deserialize_file(get_engine(), String_val(path), &mod);
+  if (err != NULL) { take_error("deserialize_file: ", err); CAMLreturn(result_error_msg()); }
   m = alloc_module(mod);
   CAMLreturn(block1(0, m));
 }
@@ -628,6 +692,7 @@ CAMLprim value ol_wasm_version(value unit) { return caml_copy_string("none"); }
 CAMLprim value ol_wasm_module_new(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_module_serialize(value m) { return Val_none; }
 CAMLprim value ol_wasm_module_deserialize(value b) { return unavailable_error(); }
+CAMLprim value ol_wasm_module_deserialize_file(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_instantiate(value m, value x, value t) { return unavailable_error(); }
 CAMLprim value ol_wasm_set_timeout(value i, value t) { return Val_unit; }
 CAMLprim value ol_wasm_mem_view(value i)

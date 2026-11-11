@@ -13,7 +13,7 @@ external version_ : unit -> string = "ol_wasm_version"
 external last_error : unit -> string = "ol_wasm_last_error"
 external module_new : string -> (modl, string) result = "ol_wasm_module_new"
 external module_serialize : modl -> string option = "ol_wasm_module_serialize"
-external module_deserialize : string -> (modl, string) result = "ol_wasm_module_deserialize"
+external module_deserialize_file : string -> (modl, string) result = "ol_wasm_module_deserialize_file"
 external instantiate_ : modl -> int -> int -> (inst, string) result = "ol_wasm_instantiate"
 external set_timeout : inst -> int -> unit = "ol_wasm_set_timeout"
 type view = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
@@ -47,10 +47,6 @@ let instantiate ?(max_memory = default_max_memory) ?(timeout_ms = default_timeou
   instantiate_ m max_memory timeout_ms
 let version = version_ ()
 
-let read_file f =
-  let ic = open_in_bin f in
-  Fun.protect ~finally:(fun () -> close_in ic) (fun () -> really_input_string ic (in_channel_length ic))
-
 (* writes [s] to [f] through a temporary file and a rename, so a reader never
    sees a partial file *)
 let write_file_atomic f s =
@@ -60,14 +56,18 @@ let write_file_atomic f s =
   close_out oc;
   Unix.rename tmp f
 
+let cache_path dir digest =
+  let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed epoch digest\n" ^ digest)) in
+  Filename.concat dir (key ^ ".cwasm")
+let cached path =
+  if Sys.file_exists path then (match module_deserialize_file path with Ok m -> Some m | Error _ -> None)
+  else None
 let compile ?cache_dir bytes =
   match cache_dir with
   | None -> module_new bytes
   | Some dir ->
-      let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed epoch\n" ^ bytes)) in
-      let path = Filename.concat dir (key ^ ".cwasm") in
-      let cached = if Sys.file_exists path then (match module_deserialize (read_file path) with Ok m -> Some m | Error _ -> None) else None in
-      (match cached with
+      let path = cache_path dir (Digest.string bytes) in
+      (match cached path with
        | Some m -> Ok m
        | None -> (
            match module_new bytes with
@@ -81,6 +81,14 @@ let compile ?cache_dir bytes =
                     with Sys_error _ | Unix.Unix_error _ -> () (* no cache, same module *))
                 | None -> ());
                Ok m))
+
+(* Cache hits stream the portable file's digest and map the native image;
+   neither complete artifact needs an OCaml string at application startup. *)
+let compile_file ?cache_dir path =
+  let hit = Option.bind cache_dir (fun dir -> cached (cache_path dir (Digest.file path))) in
+  match hit with
+  | Some m -> Ok m
+  | None -> compile ?cache_dir (In_channel.with_open_bin path In_channel.input_all)
 
 let func i name sg = match func_ i name sg with Ok f -> Ok { i; f } | Error e -> Error e
 
