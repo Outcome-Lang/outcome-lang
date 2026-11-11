@@ -18,10 +18,11 @@ and a separate SQLite durable-server benchmark.
 The [read-performance follow-up](read-performance-2026-11-10.md) compares all
 three interpreter versions and measures filtering unrelated rows before
 allocating their variable bindings.
+The [secondary-index results](secondary-indexes-2026-11-11.md) measure automatic
+equality indexes, including their retained heap, promotion cost and write behavior.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
-unchanged Wasm replacement buffers. Programs without recursive strata use the
-original incremental evaluator directly. Table retention can be disabled for A/B runs
+unchanged Wasm replacement buffers. Table retention can be disabled for A/B runs
 with `OL_WASM_RETAIN=0`; it is independent of `OL_WASM_FUSE`. This still computes
 replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
@@ -29,8 +30,12 @@ branches. Keyed tables now use those roots as their state, with row lists and
 whole-state snapshots materialized on demand. Relations with unkeyed scans
 retain strict lists alongside their indexes to preserve tail sharing. Unkeyed
 scans reject rows using an outer equality or constant before allocating their
-variable bindings. Full scans, validation and changed Wasm tables still have
-separate costs.
+variable bindings. Repeated nonrecursive equality reads of unchanged state can
+automatically acquire a bounded secondary index. `OL_SECONDARY_INDEX_ROWS=0`
+disables that cache; the default permits 65,536 indexed row references across
+at most eight relations per evaluator. Writes to the indexed relation invalidate
+its cache. Composite/range scans, recursive queries, validation and changed
+Wasm tables still have separate costs.
 
 | App | Profiles | State at scale N | What it can expose |
 | --- | --- | --- | --- |
@@ -47,6 +52,15 @@ and a missing tenant. Permission IDs are strings on purpose: the current
 two-integer-column reach shortcut does not cover this common shape.
 
 ## Traces and controls
+
+`APPBENCH_CACHE_DIAGNOSTICS=1` adds per-tick cold/promotion observations and a
+retained-memory measurement after timing. The latter collects the warmed
+evaluator, drops only its secondary cache, then collects again and reports the
+difference in live OCaml heap bytes. It is not RSS or transient peak memory.
+Diagnostic runs warm through at least 32 ticks before timing and should be
+reported separately from normal runs. Run them through `benchq` as usual.
+`APPBENCH_PROFILE_INCR=1` reports whole-tick allocation; secondary-enabled
+evaluators use the actual extracted tick, without the legacy phase breakdown.
 
 - **Inbox reads:** 32 notifications per user, half already read, returning 16
   rows for an existing user. Changes mark notification 1 read, query, unmark,
