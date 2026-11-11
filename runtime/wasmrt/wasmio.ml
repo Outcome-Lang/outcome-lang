@@ -7,6 +7,7 @@
    at an address, 256 outside memory), so [decode_rels_n_encode] applies. *)
 
 module C = Oc_core
+let structured = Structured_codec.structured
 
 (* the instance's memory as the codec's [getb] (the byte at an address, or
    256 outside memory): a view of the memory itself, used at once (before
@@ -19,11 +20,10 @@ let getter (i : Wasmrt.inst) : int -> int =
 (* [write_rels i schemas facts base]: the relations' image (header of
    (ptr, count) pairs, then each relation) written at [base]; its length, or
    None if the codec refuses the facts or the image does not fit memory *)
-let write_rels (i : Wasmrt.inst) (schemas : C.ty list list) (facts : C.value list list list) (base : int) : int option =
+let write_rels i schemas facts base =
   match C.encode_rels_n schemas facts base with
-  | Some s when Wasmrt.write i base s -> Some (String.length s)
+  | Some s when Wasmrt.mem_reserve i (base + String.length s) && Wasmrt.write i base s -> Some (String.length s)
   | _ -> None
-
 (* the relations whose header is at [hdr] (as a module returns its outputs) *)
 let read_rels (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value list list list option =
   let v = Wasmrt.view i in
@@ -94,6 +94,10 @@ let prepare (schemas : C.ty list list) : codec =
   let sz t = match t with C.TInt | C.TStr -> 8 | C.TBool -> 4 | _ -> 0 in
   let up k o = (o + k - 1) / k * k in
   let layout ts =
+    if Structured_codec.structured [ts] then
+      let cols, rs = Structured_codec.layout ts in
+      { cols = Array.of_list cols; rs; flat = false }
+    else
     let rec go off = function [] -> ([], off) | t :: ts -> let o = up (al t) off in let (l, e) = go (o + sz t) ts in ((t, o) :: l, e) in
     let (l, e) = go 0 ts in
     { cols = Array.of_list l; rs = up 8 e; flat = List.for_all flat ts } in
@@ -324,3 +328,40 @@ let rec get_rels (c : codec) v n k h =
    prepared from, at the header [h] *)
 let decode (c : codec) (v : view) (h : int) : C.value list list list option =
   try Some (get_rels c v (Bigarray.Array1.dim v) 0 h) with Refused -> None
+
+(* Structured values use their native GIR layout. Flat schemas continue
+   through the established flat codec and its differential tests. *)
+module Structured = struct
+type nonrec codec = codec
+let prepare = prepare
+let structured = structured
+let schemas c = Array.to_list (Array.map (fun r -> Array.to_list (Array.map fst r.cols)) c)
+let has_structured c = Array.exists (fun r -> not r.flat) c
+let image_size c facts =
+  if has_structured c then
+    match Structured_codec.encode (schemas c) facts 0 with Some s -> String.length s | None -> -1
+  else image_size c facts
+let write_image c v base total facts =
+  if has_structured c then
+    match Structured_codec.encode (schemas c) facts base with
+    | Some s when String.length s = total -> Wasmrt.view_blit v base s
+    | _ -> false
+  else write_image c v base total facts
+let write_view c v base facts =
+  if has_structured c then
+    match Structured_codec.encode (schemas c) facts base with
+    | None -> -1
+    | Some s -> if Wasmrt.view_blit v base s then String.length s else -2
+  else write_view c v base facts
+let decode c v h =
+  if has_structured c then Structured_codec.decode (schemas c) v h else decode c v h
+let write_rels i schemas facts base =
+  let encoded = if Structured_codec.structured schemas then Structured_codec.encode schemas facts base
+    else C.encode_rels_n schemas facts base in
+  match encoded with
+  | Some s when Wasmrt.mem_reserve i (base + String.length s) && Wasmrt.write i base s -> Some (String.length s)
+  | _ -> None
+let read_rels i schemas header =
+  if Structured_codec.structured schemas then Structured_codec.decode schemas (Wasmrt.view i) header
+  else read_rels i schemas header
+end

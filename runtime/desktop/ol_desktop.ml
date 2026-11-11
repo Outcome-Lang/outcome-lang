@@ -305,6 +305,7 @@ let load_app () =
   | Olart.Bad m -> Printf.eprintf "%s: %s\n" app_file m; exit 1
 
 let app = ref (load_app ())
+let () = if not (Array.mem "--package" Sys.argv) then Desktop_engine.configure app_file
 let a () = !app.Olart.client
 
 let os =
@@ -1109,7 +1110,7 @@ let tz_offset () =
    state it carries: ist_tick_spec): the carried state is the one built for
    the current program and state, or a new one (a reload, a restored
    state); a page's tick (render) does not commit what it returns. *)
-let carried : (C.ist * C.prog * C.db) option ref = ref None
+let carried : (Desktop_engine.t * C.prog * C.db) option ref = ref None
 (* OL_DESKTOP_FULL=1: full ticks (C.tick), to compare *)
 let full_ticks = Sys.getenv_opt "OL_DESKTOP_FULL" = Some "1"
 
@@ -1117,7 +1118,7 @@ let ist_now () =
   match !carried with
   | Some (i, p, db) when p == (a ()).Olart.prog && db == !state -> i
   | _ ->
-      let i = C.ist_new fuel (a ()).Olart.prog !state in
+      let i = Desktop_engine.create fuel (a ()).Olart.prog !state in
       carried := Some (i, (a ()).Olart.prog, !state);
       i
 
@@ -1141,8 +1142,8 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     | Some (st', out) -> Some (ist_now (), st', out)
     | None -> None
   else
-    match C.ist_tick (ist_now ()) inputs with
-    | Some (((i, _), _), out) -> Some (i, (C.ist_db i), out)
+    match Desktop_engine.tick (ist_now ()) inputs with
+    | Some (((i, _), _), out) -> Some (i, i.Desktop_engine.ist_db, out)
     | None -> None
 
 (* A window's page: what a tick for it derives, its state and outputs dropped;
@@ -1387,7 +1388,7 @@ let tick ?viewer (given : (string * C.value list) list) =
    again: a draw is a tick of the program, and every wake would otherwise
    draw every terminal) *)
 type vterm = {
-  mutable ist : C.ist;
+  mutable ist : Desktop_engine.t;
   mutable trid : int;
   tbuf : Buffer.t;
   mutable tail : string;
@@ -1419,7 +1420,7 @@ let save_terms () =
               (Olart.to_string
                  (Olart.L
                     [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
-                      Olart.L (List.map Olart.fact_sx (C.ist_db t.ist)) ]))
+                      Olart.L (List.map Olart.fact_sx t.ist.Desktop_engine.ist_db) ]))
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
 
@@ -1468,7 +1469,7 @@ let () =
                    match vs with
                    | [ C.VInt k; C.VStr text; _ ] when r = rel -> Some (Z.to_int k, strip text)
                    | _ -> None)
-                 (C.ist_db t.ist))
+                 t.ist.Desktop_engine.ist_db)
           in
           let all = List.map snd (lines "sb" @ lines "row") in
           let rec drop_blank = function "" :: r -> drop_blank r | l -> l in
@@ -1485,10 +1486,10 @@ let term_tick id (t : vterm) (given : (string * C.value list) list) =
   match Olart.input_error tp.Olart.input_contracts tp.Olart.input_keys facts with
   | Some error -> prerr_endline ("terminal tick refused: " ^ error)
   | None ->
-  match C.ist_tick t.ist facts with
+  match Desktop_engine.tick t.ist facts with
   | None -> prerr_endline "a terminal's tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (((i, _), _), out) ->
-      if (C.ist_db i) != (C.ist_db t.ist) then t.dirty <- true;
+      if i.Desktop_engine.ist_db != t.ist.Desktop_engine.ist_db then t.dirty <- true;
       t.ist <- i;
       (* what the program in it asked for: a title (the latest, at most one a
          second: flush_titles), the bell (at most one a second), progress and
@@ -1532,7 +1533,7 @@ let vterm id =
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t =
-            { ist = C.ist_new term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
+            { ist = Desktop_engine.create term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
           in
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
@@ -1585,7 +1586,7 @@ let term_page (t : vterm) =
       match Olart.input_error tp.Olart.input_contracts tp.Olart.input_keys facts with
       | Some error -> prerr_endline ("terminal render refused: " ^ error); ""
       | None ->
-      match C.ist_tick t.ist facts with
+      match Desktop_engine.tick t.ist facts with
       | None -> ""
       | Some (_, out) ->
           let b = Buffer.create 8192 in
@@ -1940,6 +1941,11 @@ let package out =
   copy host exe;
   (try Unix.chmod exe 0o755 with Unix.Unix_error _ -> ());
   copy app_file (base ^ ".olapp");
+  if Array.mem "--wasm" Sys.argv then begin
+    let dir = base ^ ".olapp.wasm" in
+    Desktop_engine.export dir 100_000 !app.Olart.client.Olart.prog;
+    Option.iter (fun term -> Desktop_engine.export dir 100_000 term.Olart.prog) !app.Olart.terminal
+  end;
   let dir = Filename.dirname host and dest = Filename.dirname exe in
   let same a b = try Unix.realpath a = Unix.realpath b with _ -> false in
   if not (same dir dest) then
@@ -1982,7 +1988,7 @@ let main () =
      fun () ->
        Printf.printf "%s changed: reloading\n%!" app_file;
        (match Olart.decode_app (read_file app_file) with
-        | a' -> app := a'
+        | a' -> Desktop_engine.clear_programs (); app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
        Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);

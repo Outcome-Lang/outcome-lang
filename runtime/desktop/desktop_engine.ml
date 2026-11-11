@@ -1,0 +1,110 @@
+(* One engine per app/terminal, one compiled module per program. Speculative
+   page ticks may be discarded: the next tick reloads its requested snapshot
+   when the instance's state differs. Traps invalidate it, never fall back. *)
+module C = Oc_core
+type mode = Native | Wasm | Check
+let mode = ref (match Sys.getenv_opt "OL_DESKTOP_BACKEND" with
+  | Some "wasm" -> Wasm | Some "check" -> Check
+  | Some "native" | None -> Native
+  | Some x -> failwith ("unknown OL_DESKTOP_BACKEND: " ^ x))
+type blueprint = {
+  inputs : C.rel list; states : C.rel list; outputs : C.rel list;
+  instantiate : unit -> (Girwasm.carried, string) result;
+}
+let programs : (C.prog * int * blueprint) list ref = ref []
+let clear_programs () = programs := []
+let require = function Ok x -> x | Error e -> failwith ("desktop WASM: " ^ e)
+let module_dir = ref (Sys.getenv_opt "OL_DESKTOP_WASM_DIR")
+let key fuel prog = Digest.to_hex (Digest.string (Marshal.to_string (fuel,prog) [Marshal.No_sharing]))
+let module_path dir fuel prog = Filename.concat dir (key fuel prog ^ ".wasm")
+let cache_dir dir = Filename.concat dir (".native-" ^ Sys.os_type)
+let configure app_file =
+  let dir = app_file ^ ".wasm" in
+  if !module_dir = None && Sys.file_exists dir then module_dir := Some dir;
+  if Sys.getenv_opt "OL_DESKTOP_BACKEND" = None && !module_dir <> None then mode := Wasm
+let generate fuel prog = match C.genh_checked fuel prog with
+  | Some k -> k | None -> failwith "desktop WASM: generator refused program"
+let export dir fuel prog =
+  let k = generate fuel prog in
+  let bytes,_,_,_ = require (Girwasm.carried_module prog k) in
+  if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;
+  let m = require (Wasmrt.compile ~cache_dir:(cache_dir dir) bytes) in
+  ignore (require (Wasmrt.instantiate m));
+  let path = module_path dir fuel prog in
+  let temp = path ^ ".tmp" in
+  Out_channel.with_open_bin temp (fun oc -> output_string oc bytes);
+  Unix.rename temp path;
+  Printf.printf "wrote %s (%d bytes)\n%!" path (String.length bytes)
+let load dir fuel prog =
+  (* These are exactly genh's relation lists, without constructing its IR at
+     launch. The filename binds the module to this program and fuel. *)
+  let inputs = C.rsort (List.map (fun d -> d.C.rname) prog.C.decls) in
+  let states = C.states_of prog in
+  let outputs = List.filter (fun r -> C.grole_of prog.C.decls r = Some C.Output) inputs in
+  let schema rs = match Girwasm.schemas prog rs with Some s -> s
+    | None -> failwith "desktop WASM: missing relation schema" in
+  let ins = schema inputs and sts = schema states in
+  let rows = schema outputs @ sts @ sts in
+  if Girwasm.proved_only && Wasmio.Structured.structured rows then
+    failwith "desktop WASM: structured modules require the mixed backend";
+  let compiled = require (Wasmrt.compile_file ~cache_dir:(cache_dir dir) (module_path dir fuel prog)), ins, sts, rows in
+  {inputs;states;outputs;instantiate=(fun () -> Girwasm.instantiate_carried compiled)}
+let warm dir fuel prog = ignore (require ((load dir fuel prog).instantiate ()))
+let prepare fuel prog =
+  match List.find_opt (fun (p,f,_) -> p == prog && f = fuel) !programs with
+  | Some (_,_,b) -> b
+  | None ->
+      let b = match !module_dir with
+        | Some dir -> load dir fuel prog
+        | None ->
+            let k = generate fuel prog in
+            let compiled = require (Girwasm.compile_carried prog k) in
+            { inputs=k.C.gk_rels; states=k.C.gk_states; outputs=k.C.gk_outs;
+              instantiate=(fun () -> Girwasm.instantiate_carried compiled) } in
+      programs := (prog,fuel,b) :: !programs;
+      b
+type context = { plan : blueprint; instance : Girwasm.carried;
+  mutable loaded : C.db option; mutable tables : Obj.t list }
+type t = { ist_db : C.db; prog : C.prog; fuel : int;
+  native : C.ist option; wasm : context option }
+let create fuel prog state =
+  match !mode with
+  | Native -> { ist_db=state; prog; fuel; native=Some (C.ist_new fuel prog state); wasm=None }
+  | Wasm | Check ->
+      let plan = prepare fuel prog in
+      let ctx = {plan; instance=require (plan.instantiate ()); loaded=None; tables=[]} in
+      { ist_db=state; prog; fuel; native=None; wasm=Some ctx }
+let tick t inputs =
+  match t.native, t.wasm with
+  | Some native, _ ->
+      Option.map (fun (((i,a),d),o) ->
+        (({t with native=Some i; ist_db=C.ist_db i},a),d),o) (C.ist_tick native inputs)
+  | _, Some ctx ->
+      if not (C.db_okb t.prog.C.decls inputs) then None else
+      let ready = match ctx.loaded with
+        | Some state when state == t.ist_db || C.db_eqb state t.ist_db -> true
+        | _ ->
+            match ctx.instance.load (C.split_rels ctx.plan.states t.ist_db) with
+            | Some tables -> ctx.tables <- tables; ctx.loaded <- Some t.ist_db; true
+            | None -> false in
+      if not ready then (ctx.loaded <- None; None) else
+      (match ctx.instance.step (C.split_rels ctx.plan.inputs (C.norm inputs)) ctx.tables with
+       | None -> ctx.loaded <- None; None
+       | Some (rows,tables) ->
+           let count = List.length ctx.plan.outputs and states = List.length ctx.plan.states in
+           let take n = List.filteri (fun k _ -> k < n) in
+           let drop n = List.filteri (fun k _ -> k >= n) in
+           let out = C.facts_of ctx.plan.outputs (take count rows) in
+           let adds = C.facts_of ctx.plan.states (take states (drop count rows)) in
+           let dels = C.facts_of ctx.plan.states (drop (count+states) rows) in
+           let state = if adds=[] && dels=[] then t.ist_db else C.apply_delta t.ist_db adds dels in
+           if !mode = Check then begin
+             let actual = Option.map (C.facts_of ctx.plan.states) (ctx.instance.dump tables) in
+             match C.tick t.fuel t.prog t.ist_db inputs, actual with
+             | Some (reference, outputs), Some actual when C.db_eqb reference state &&
+                 C.db_eqb outputs out && C.db_eqb actual state -> ()
+             | _ -> ctx.loaded <- None; failwith "desktop WASM differs from the native reference"
+           end;
+           ctx.tables <- tables; ctx.loaded <- Some state;
+           Some ((({t with ist_db=state},adds),dels),out))
+  | _ -> assert false

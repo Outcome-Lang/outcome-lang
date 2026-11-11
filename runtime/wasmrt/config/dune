@@ -1,0 +1,7 @@
+(executable
+ (name discover)
+ (modules discover))
+
+(executable
+ (name compiler_rewrite)
+ (modules compiler_rewrite))

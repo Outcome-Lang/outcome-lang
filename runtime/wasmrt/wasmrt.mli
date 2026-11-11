@@ -30,6 +30,10 @@ val compile : ?cache_dir:string -> string -> (modl, string) result
     the bytes, and reused by later calls with the same bytes (a file that
     fails to load is compiled again and replaced). *)
 
+val compile_file : ?cache_dir:string -> string -> (modl, string) result
+(** Like [compile], reading a portable Wasm file. Cache hits stream its digest
+    and load the native image directly, avoiding full-file OCaml copies. *)
+
 val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) result
 (** A new instance of the module (no imports), in a store whose linear
     memory may grow to at most [max_memory] bytes (memory.grow past it
