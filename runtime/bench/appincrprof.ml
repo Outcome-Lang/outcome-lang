@@ -1,6 +1,8 @@
 (* Measurement only: phase-labelled copies of the CId tick, istratum, irun
    and saturate_x. Normal appbench uses the extracted ist_tick directly.
-   Appbench's differential preflight also checks this instrumented path. *)
+   Appbench's differential preflight also checks this instrumented path.
+   Secondary-enabled evaluators time the actual ist_tick as a whole; phase
+   breakdowns below apply only when its secondary budget is zero. *)
 module C = Oc_core
 let enabled = Sys.getenv_opt "APPBENCH_PROFILE_INCR" = Some "1"
 (* Diagnostic prototype only: preserve the per-relation indexes already held
@@ -79,7 +81,9 @@ let rec run fuel index plans dirty t m cache = match plans with
             run fuel (index+1) rest dirty' t1 m1 cache
       else run fuel (index+1) rest dirty t m cache
 
-let step i inputs = match i.C.ist_c with
+let step i inputs = if i.C.ist_sbudget > 0 then begin
+  incr ticks; time "tick" (fun () -> C.ist_tick i inputs)
+end else match i.C.ist_c with
   | C.CId (t,m,chd,po,cache) when not C.ivm_enabled && i.C.ist_icp.C.ic_ok &&
       C.db_okb (C.ist_prog i).C.decls inputs && C.itick_ok_ci i.C.ist_cplan inputs ->
       incr ticks;

@@ -39,11 +39,14 @@ theories/Incr.v
 theories/IncrProof.v
 theories/Ivm.v
 theories/Plan.v
+theories/ReadPlan.v
 theories/Grid.v
 theories/GridPlan.v
+theories/SecondaryIndex.v
 theories/IvmTick.v
 theories/IdMap.v
 theories/IncrMemo.v
+theories/SecondaryTick.v
 theories/SparseIndex.v
 theories/IncrState.v
 theories/Carried.v

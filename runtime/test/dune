@@ -59,6 +59,11 @@
  (libraries oc_core zarith ollang))
 
 (test
+ (name read_plan)
+ (modules read_plan)
+ (libraries oc_core zarith))
+
+(test
  (name gir_retain)
  (modules gir_retain)
  (libraries oc_core zarith))
@@ -209,6 +214,16 @@
 ; with wasmtime (ol-dev:wasmrt) the bindings: wasm-tools validate on the
 ; modules it emits, facts through an instance's memory, traps as bails, the
 ; module cache. Without wasmtime only the codec part runs.
+(executable
+ (name desktop_wasm_support)
+ (modules desktop_wasm_support)
+ (libraries oc_core olart girwasm wasmrt))
+
+(test
+ (name desktop_wasm_checks)
+ (modules desktop_wasm_checks)
+ (libraries oc_core ollang ol_desktop_engine wasmrt unix))
+
 (test
  (name wasm_codec_agrees)
  (modules wasm_codec_agrees)
@@ -262,3 +277,24 @@
  (name wasm_match_checks)
  (modules wasm_match_checks)
  (libraries oc_core olcert zarith))
+
+(test
+ (name secondary_index)
+ (modules secondary_index)
+ (libraries oc_core ollang zarith))
+
+(test
+ (name http_pages)
+ (modules http_pages)
+ (libraries oc_core ollang olc zarith))
+
+(test
+ (name instances)
+ (modules instances)
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm)
+ (action (setenv OL_GEN 0 (run %{test}))))
+
+(test
+ (name cost_analysis_cache)
+ (modules cost_analysis_cache)
+ (libraries oc_core ollang zarith))

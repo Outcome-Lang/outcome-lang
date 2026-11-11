@@ -35,7 +35,7 @@ Import ListNotations.
     an index of each relation's facts ([CIx], [Carried.ix_next]), kept from
     the delta, so reading a relation does not scan the state. *)
 Definition ist_after (i : ist) (adds dels : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels)).
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels)).
 
 Lemma ist_after_spec : forall i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
   StronglySorted flt adds -> StronglySorted flt dels ->
@@ -123,6 +123,9 @@ Record gstep : Type := mk_gstep {
 Definition gst_new_with (ids : bool) (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) (mode : option gkind) : gst :=
   mk_gst (cst_new_with ids fuel p viewers keys s) (match mode with Some kd => gmode fuel p kd | None => None end) None.
 
+Definition gst_new_config (ids : bool) (budget fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) (mode : option gkind) : gst :=
+  mk_gst (cst_new_config ids budget fuel p viewers keys s) (match mode with Some kd => gmode fuel p kd | None => None end) None.
+
 Definition gst_new (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) (mode : option gkind) : gst :=
   gst_new_with true fuel p viewers keys s mode.
 
@@ -177,6 +180,36 @@ Definition gst_tick (c : gst) (own : bool) (inputs : db) : option (gstep * db) :
   | None => fallback tt
   end.
 
+(** A compiled-only tick. A missing module, failed load, or trapped step
+    returns [None]; it never invokes [cst_tick]. Hosts must also disable the
+    reference implementations of [ir_load] and [ir_step] at extraction's
+    compiled-code boundary. Successful ticks are exactly [gst_tick]'s. *)
+Definition gst_tick_compiled (c : gst) (own : bool) (inputs : db) : option (gstep * db) :=
+  match gs_mode c with
+  | Some (g, kd) =>
+      match gst_tabs c g own with
+      | Some t =>
+          match genc_tick g (pre kd t) inputs with
+          | Some (t', adds, dels, outs) =>
+              let c' := cst_after (gs_c c) adds dels in
+              Some (mk_gstep c (mk_gst c' (gs_mode c) (Some t')) (mk_step (gs_c c) c' adds dels), outs)
+          | None => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Lemma gst_tick_compiled_agrees : forall c own inputs result,
+  gst_tick_compiled c own inputs = Some result -> gst_tick c own inputs = Some result.
+Proof.
+  intros c own inputs result. unfold gst_tick_compiled, gst_tick.
+  destruct (gs_mode c) as [[g kd]|]; [| discriminate].
+  destruct (gst_tabs c g own) as [t|]; [| discriminate].
+  destruct (genc_tick g (pre kd t) inputs) as [[[[t' adds] dels] outs]|];
+    [auto | discriminate].
+Qed.
+
 (** What the tables stand for. *)
 Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : Prop :=
   match kd with
@@ -206,6 +239,18 @@ Theorem gst_new_with_spec : forall ids fuel p vs keys s mode,
 Proof.
   intros ids fuel p vs keys s mode. destruct (cst_new_with_spec ids fuel p vs keys s) as [O [K [D [P F]]]].
   unfold gst_new_with, gst_ok. cbn [gs_c gs_mode gs_tabs]. rewrite P, F.
+  split; [| auto]. split; [exact O |]. split; [exact K |].
+  destruct mode as [b|]; [| reflexivity].
+  destruct (gmode fuel p b) as [[g kd]|] eqn:E; [| reflexivity].
+  pose proof (gmode_kind _ _ _ _ _ E). subst kd. split; [exact E | discriminate].
+Qed.
+
+Theorem gst_new_config_spec : forall ids budget fuel p vs keys s mode,
+  gst_ok (gst_new_config ids budget fuel p vs keys s mode) /\ cst_db (gs_c (gst_new_config ids budget fuel p vs keys s mode)) = s /\
+  cst_prog (gs_c (gst_new_config ids budget fuel p vs keys s mode)) = p /\ cst_fuel (gs_c (gst_new_config ids budget fuel p vs keys s mode)) = fuel.
+Proof.
+  intros ids budget fuel p vs keys s mode. destruct (cst_new_config_spec ids budget fuel p vs keys s) as [O [K [D [P F]]]].
+  unfold gst_new_config, gst_ok. cbn [gs_c gs_mode gs_tabs]. rewrite P, F.
   split; [| auto]. split; [exact O |]. split; [exact K |].
   destruct mode as [b|]; [| reflexivity].
   destruct (gmode fuel p b) as [[g kd]|] eqn:E; [| reflexivity].
@@ -376,13 +421,15 @@ Qed.
     whatever the caller says of ownership. *)
 Inductive gst_built : gst -> Prop :=
 | gb_new : forall ids fuel p vs keys s mode, gst_built (gst_new_with ids fuel p vs keys s mode)
+| gb_config : forall ids budget fuel p vs keys s mode, gst_built (gst_new_config ids budget fuel p vs keys s mode)
 | gb_set : forall c s, gst_built c -> gst_built (gp_new (gst_set c s))
 | gb_tick : forall c own inputs sp outs, gst_built c -> gst_tick c own inputs = Some (sp, outs) -> gst_built (gp_new sp).
 
 Theorem gst_built_ok : forall c, gst_built c -> gst_ok c.
 Proof.
-  induction 1 as [ids fuel p vs keys s mode | c s _ IH | c own inputs sp outs _ IH Ht].
+  induction 1 as [ids fuel p vs keys s mode | ids budget fuel p vs keys s mode | c s _ IH | c own inputs sp outs _ IH Ht].
   - apply gst_new_with_spec.
+  - apply gst_new_config_spec.
   - apply (gst_set_spec c s IH).
   - pose proof (gst_tick_spec c own inputs IH) as H. rewrite Ht in H. apply H.
 Qed.

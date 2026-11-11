@@ -795,8 +795,8 @@ static void *job_reader(void *p) {
 struct feed { int fd; char *data; size_t len; };
 
 /* A command that exits without reading all its input: the write fails with
-   EPIPE rather than SIGPIPE ending the host (the signal, blocked in this
-   thread, goes with it). */
+   EPIPE rather than SIGPIPE ending the host. Linux directs the signal to
+   this blocked thread; macOS needs F_SETNOSIGPIPE on the input pipe below. */
 static void *job_feeder(void *p) {
   struct feed *f = p;
   sigset_t pipe_sig;
@@ -821,6 +821,15 @@ value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
   size_t ilen = caml_string_length(input);
   int ins[2] = { -1, -1 }, fds[2];
   if (ilen > 0 && pipe_cloexec(ins) != 0) caml_failwith("pipe failed");
+#ifdef F_SETNOSIGPIPE
+  /* Darwin may deliver a pipe's SIGPIPE to another thread in the process.
+     Suppress it on this writer without changing the host's signal handlers
+     or the behavior of child processes' stdout/stderr. */
+  if (ilen > 0 && fcntl(ins[1], F_SETNOSIGPIPE, 1) < 0) {
+    close(ins[0]); close(ins[1]);
+    caml_failwith("cannot suppress input pipe SIGPIPE");
+  }
+#endif
   if (pipe_cloexec(fds) != 0) {
     if (ilen > 0) { close(ins[0]); close(ins[1]); }
     caml_failwith("pipe failed");

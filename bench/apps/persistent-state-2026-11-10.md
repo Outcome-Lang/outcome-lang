@@ -4,6 +4,8 @@ Keyed tables now retain their immutable first-key trees as authoritative in-memo
 
 The [complete measurement record](persistent-state-2026-11-10.json) includes paired runs, diagnostics, source/executable hashes, commands and validation logs. These are evaluator improvements; SQLite server timings are reported separately below.
 
+The subsequent [read-performance follow-up](read-performance-2026-11-10.md) evaluates removing scan overhead while retaining these persistent-write gains.
+
 ## Evaluator comparison
 
 Incremental interpreter at N=1000, **microseconds per tick**. Each value is the median of two independently launched run medians, in before/after/after/before order. Each run has 11 samples averaging a complete application trace. These are not p95 latencies or timings of only successful writes; queries, rejected commands and restoration writes are included.

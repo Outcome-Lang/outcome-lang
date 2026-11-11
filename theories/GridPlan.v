@@ -6,7 +6,7 @@
     of lists, on arbitrary (even malformed or duplicate) source rows. *)
 
 From Stdlib Require Import String List Bool ZArith Lia.
-From OC Require Import Types Order Expr Rules Safety Plan Grid.
+From OC Require Import Types Order Expr Rules Safety Plan ReadPlan Grid.
 Import ListNotations.
 
 Fixpoint grid_outer (n : nat) (e : ctree) : option ctree :=
@@ -398,9 +398,9 @@ Fixpoint grid_wanted (p : list rstep) : bool :=
   | _ :: tail => grid_wanted tail
   end.
 Definition grid_rexec (p : list rstep) (sv : list value) : list (list value) :=
-  if grid_wanted p then grid_exec (grid_prepare p) sv else rexec p sv.
+  if grid_wanted p then grid_exec (grid_prepare p) sv else read_rexec p sv.
 Theorem grid_rexec_eq : forall p sv, grid_rexec p sv = rexec p sv.
-Proof. intros p sv. unfold grid_rexec. destruct (grid_wanted p); [apply grid_exec_eq | reflexivity]. Qed.
+Proof. intros p sv. unfold grid_rexec. destruct (grid_wanted p); [apply grid_exec_eq | apply read_rexec_eq]. Qed.
 
 Definition grid_plan_out (m : rmap) (pr : prule) : db :=
   match pr_copy pr with

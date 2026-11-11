@@ -127,7 +127,8 @@ let codec_round_trips () =
 
 let wasm_tools = "wasm-tools"
 
-let have_wasm_tools () = Sys.command (wasm_tools ^ " --version > /dev/null 2>&1") = 0
+let have_wasm_tools () =
+  Sys.command (wasm_tools ^ " --version > " ^ (if Sys.win32 then "nul" else "/dev/null") ^ " 2>&1") = 0
 
 let tmp = Filename.get_temp_dir_name ()
 
@@ -346,23 +347,44 @@ let traps () =
   done;
   Printf.printf "wasmio: %d relation lists through an instance's memory read back exactly\n%!" !n;
   (* the cache: a second compile of the same bytes loads the artifact *)
-  let dir = Filename.concat tmp (Printf.sprintf "wasm_codec_cache_%d" (Unix.getpid ())) in
+  let dir = Filename.temp_file "wasm_codec_cache_" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
   let bytes = assemble "wasm_codec_cache" trap_module in
   let m1 = ok (Wasmrt.compile ~cache_dir:dir bytes) in
   let files = Sys.readdir dir in
   if Array.length files <> 1 then fail "cache: %d files" (Array.length files);
   let m2 = ok (Wasmrt.compile ~cache_dir:dir bytes) in
+  let portable = Filename.concat tmp "wasm_codec_portable.wasm" in
+  Out_channel.with_open_bin portable (fun oc -> output_string oc bytes);
+  let mf = ok (Wasmrt.compile_file ~cache_dir:dir portable) in
+  if Array.length (Sys.readdir dir) <> 1 then fail "file compile did not reuse the byte compile cache";
   List.iter
     (fun m ->
       let i = ok (Wasmrt.instantiate m) in
       if Wasmrt.call (ok (Wasmrt.func i "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "cached module")
-    [ m1; m2 ];
+    [ m1; m2; mf ];
   (* a corrupt artifact is compiled again *)
   let art = Filename.concat dir files.(0) in
-  let oc = open_out_bin art in
+  (* Cached code may be mapped by a live module. Replace the file atomically,
+     as the cache writer does, instead of truncating its mapped storage. *)
+  let replacement = art ^ ".replacement" in
+  let oc = open_out_bin replacement in
   output_string oc "not an artifact";
   close_out oc;
-  let m3 = ok (Wasmrt.compile ~cache_dir:dir bytes) in
+  let corrupt_dir =
+    try Unix.rename replacement art; dir
+    with Unix.Unix_error (Unix.EACCES, _, _) when Sys.win32 ->
+      (* Windows may lock a mapped executable image against replacement.
+         The cache writer treats this as best effort too. Check recovery in
+         a fresh cache directory while keeping the original module alive. *)
+      let fresh = dir ^ "_corrupt" in
+      Unix.mkdir fresh 0o755;
+      Unix.rename replacement (Filename.concat fresh files.(0));
+      fresh in
+  let existing = ok (Wasmrt.instantiate mf) in
+  if Wasmrt.call (ok (Wasmrt.func existing "add" "ii:i")) [| 3; 4 |] <> Some 7 then fail "mapped module changed after cache replacement";
+  let m3 = ok (Wasmrt.compile ~cache_dir:corrupt_dir bytes) in
   let i3 = ok (Wasmrt.instantiate m3) in
   if Wasmrt.call (ok (Wasmrt.func i3 "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "recompiled module";
   print_endline "wasmrt: the module cache reuses artifacts and recompiles a corrupt one"

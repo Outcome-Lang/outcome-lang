@@ -58,6 +58,42 @@ type 'a compSpecT = compareSpecT
 let compSpec2Type _ _ =
   compareSpec2Type
 
+type uint =
+| Nil
+| D0 of uint
+| D1 of uint
+| D2 of uint
+| D3 of uint
+| D4 of uint
+| D5 of uint
+| D6 of uint
+| D7 of uint
+| D8 of uint
+| D9 of uint
+
+type uint0 =
+| Nil0
+| D10 of uint0
+| D11 of uint0
+| D12 of uint0
+| D13 of uint0
+| D14 of uint0
+| D15 of uint0
+| D16 of uint0
+| D17 of uint0
+| D18 of uint0
+| D19 of uint0
+| Da of uint0
+| Db of uint0
+| Dc of uint0
+| Dd of uint0
+| De of uint0
+| Df of uint0
+
+type uint1 =
+| UIntDecimal of uint
+| UIntHexadecimal of uint0
+
 (** val pred : int -> int **)
 
 let pred = fun n -> Stdlib.max 0 (n-1)
@@ -77,6 +113,22 @@ let rec mul = ( * )
 
 let rec sub = fun n m -> Stdlib.max 0 (n-m)
 
+(** val eqb : int -> int -> bool **)
+
+let rec eqb n0 m =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> true)
+      (fun _ -> false)
+      m)
+    (fun n' ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> false)
+      (fun m' -> eqb n' m')
+      m)
+    n0
+
 (** val leb : int -> int -> bool **)
 
 let rec leb n0 m =
@@ -93,6 +145,249 @@ let rec leb n0 m =
 
 let ltb n0 m =
   leb (Stdlib.Int.succ n0) m
+
+(** val tail_add : int -> int -> int **)
+
+let rec tail_add n0 m =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> m)
+    (fun n1 -> tail_add n1 (Stdlib.Int.succ m))
+    n0
+
+(** val tail_addmul : int -> int -> int -> int **)
+
+let rec tail_addmul r n0 m =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> r)
+    (fun n1 -> tail_addmul (tail_add m r) n1 m)
+    n0
+
+(** val tail_mul : int -> int -> int **)
+
+let tail_mul n0 m =
+  tail_addmul 0 n0 m
+
+(** val of_uint_acc : uint -> int -> int **)
+
+let rec of_uint_acc d acc =
+  match d with
+  | Nil -> acc
+  | D0 d0 ->
+    of_uint_acc d0
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc)
+  | D1 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc))
+  | D2 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc)))
+  | D3 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc))))
+  | D4 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc)))))
+  | D5 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc))))))
+  | D6 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc)))))))
+  | D7 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc))))))))
+  | D8 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc)))))))))
+  | D9 d0 ->
+    of_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) acc))))))))))
+
+(** val of_uint : uint -> int **)
+
+let of_uint d =
+  of_uint_acc d 0
+
+(** val of_hex_uint_acc : uint0 -> int -> int **)
+
+let rec of_hex_uint_acc d acc =
+  match d with
+  | Nil0 -> acc
+  | D10 d0 ->
+    of_hex_uint_acc d0
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)
+  | D11 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))
+  | D12 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))
+  | D13 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))
+  | D14 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))
+  | D15 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))
+  | D16 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))))
+  | D17 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))))
+  | D18 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))))))
+  | D19 d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))))))
+  | Da d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))))))))
+  | Db d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))))))))
+  | Dc d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))))))))))
+  | Dd d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))))))))))
+  | De d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc)))))))))))))))
+  | Df d0 ->
+    of_hex_uint_acc d0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (tail_mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))))))))) acc))))))))))))))))
+
+(** val of_hex_uint : uint0 -> int **)
+
+let of_hex_uint d =
+  of_hex_uint_acc d 0
+
+(** val of_num_uint : uint1 -> int **)
+
+let of_num_uint = function
+| UIntDecimal d0 -> of_uint d0
+| UIntHexadecimal d0 -> of_hex_uint d0
 
 (** val divmod : int -> int -> int -> int -> int * int **)
 
@@ -127,9 +422,9 @@ let modulo x y =
 let bool_dec b1 b2 =
   if b1 then if b2 then true else false else if b2 then false else true
 
-(** val eqb : bool -> bool -> bool **)
+(** val eqb0 : bool -> bool -> bool **)
 
-let eqb b1 b2 =
+let eqb0 b1 b2 =
   if b1 then b2 else if b2 then false else true
 
 module type EqLtLe =
@@ -1286,11 +1581,7 @@ module N =
 
   (** val of_nat : int -> Big_int_Z.big_int **)
 
-  let of_nat n0 =
-    (fun fO fS n -> if n=0 then fO () else fS (n-1))
-      (fun _ -> Big_int_Z.zero_big_int)
-      (fun n' -> (Pos.of_succ_nat n'))
-      n0
+  let of_nat = Big_int_Z.big_int_of_int
 
   (** val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
 
@@ -12362,7 +12653,7 @@ let rec veq_b x y b0 =
            | _ -> ROk (false, b1))
         | VBool p ->
           (match y with
-           | VBool q -> ROk ((eqb p q), b1)
+           | VBool q -> ROk ((eqb0 p q), b1)
            | _ -> ROk (false, b1))
         | VInt p ->
           (match y with
@@ -15339,13 +15630,17 @@ let wdsN x =
 
 (** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
 
-let rec bevalN sg = function
-| BC k0 -> N.of_nat k0
-| BV i -> sg i
-| BAdd (p0, q) -> N.add (bevalN sg p0) (bevalN sg q)
-| BMul (p0, q) -> N.mul (bevalN sg p0) (bevalN sg q)
-| BMax (p0, q) -> N.max (bevalN sg p0) (bevalN sg q)
-| BW p0 -> wdsN (bevalN sg p0)
+let rec bevalN = (fun sg ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let cache = H.create 128 in
+     let rec eval b = match H.find_opt cache b with
+       | Some v -> v
+       | None -> let v = match b with
+           | BC k -> N.of_nat k | BV i -> sg i
+           | BAdd (p,q) -> N.add (eval p) (eval q)
+           | BMul (p,q) -> N.mul (eval p) (eval q)
+           | BMax (p,q) -> N.max (eval p) (eval q)
+           | BW p -> wdsN (eval p) in H.add cache b v; v in eval)
 
 (** val project : int list -> value list -> value option list **)
 
@@ -24178,12 +24473,12 @@ let rec bools_eqb a b0 =
   | x :: a' ->
     (match b0 with
      | [] -> false
-     | y :: b' -> (&&) (eqb x y) (bools_eqb a' b'))
+     | y :: b' -> (&&) (eqb0 x y) (bools_eqb a' b'))
 
 (** val rlab_eqb : rlab -> rlab -> bool **)
 
 let rlab_eqb a b0 =
-  (&&) (eqb a.lrow b0.lrow) (bools_eqb a.lcols b0.lcols)
+  (&&) (eqb0 a.lrow b0.lrow) (bools_eqb a.lcols b0.lcols)
 
 (** val parts_eqb : (value * rlab) list -> (value * rlab) list -> bool **)
 
@@ -24805,7 +25100,7 @@ let rule_src runs1 r =
 
 let differs e d1 d0 a =
   negb
-    (eqb (existsb (matches e (fst a) (snd a)) d1)
+    (eqb0 (existsb (matches e (fst a) (snd a)) d1)
       (existsb (matches e (fst a) (snd a)) d0))
 
 (** val inst_val : pspec -> rule -> env -> value list option **)
@@ -27392,6 +27687,126 @@ let citick_ivm cp po fuel ps inputs =
         | Some p -> Some (p, None)
         | None -> None)
 
+type guard_value =
+| GuardConst of value
+| GuardSlot of int
+
+type scan_guard = (int * guard_value) option
+
+(** val guard_shift : scan_guard -> scan_guard **)
+
+let guard_shift g =
+  option_map (fun pat0 ->
+    let (column, v) = pat0 in ((Stdlib.Int.succ column), v)) g
+
+(** val guard_of : int -> colop list -> scan_guard **)
+
+let rec guard_of bound = function
+| [] -> None
+| c :: rest ->
+  (match c with
+   | OSkip -> guard_shift (guard_of bound rest)
+   | OConst v -> Some (0, (GuardConst v))
+   | OSlot i ->
+     if (<=) bound i
+     then Some (0, (GuardSlot (sub i bound)))
+     else guard_shift (guard_of bound rest)
+   | OBind -> guard_shift (guard_of (Stdlib.Int.succ bound) rest))
+
+(** val guard_prepare :
+    scan_guard -> value list -> (int * value option) option **)
+
+let guard_prepare g sv =
+  option_map (fun pat0 ->
+    let (column, v) = pat0 in
+    (column,
+    (match v with
+     | GuardConst c -> Some c
+     | GuardSlot i -> nth_error sv i)))
+    g
+
+(** val guard_lookup : int -> value -> value list -> bool **)
+
+let rec guard_lookup column expected = function
+| [] -> false
+| actual :: rest ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> value_eqb expected actual)
+     (fun column' -> guard_lookup column' expected rest)
+     column)
+
+(** val guard_test : (int * value option) option -> value list -> bool **)
+
+let guard_test g vs =
+  match g with
+  | Some p ->
+    let (column, o) = p in
+    (match o with
+     | Some expected -> guard_lookup column expected vs
+     | None -> false)
+  | None -> true
+
+(** val scan_guard_for : kref -> colop list -> scan_guard **)
+
+let scan_guard_for k0 os =
+  match k0 with
+  | KNone -> guard_of 0 os
+  | _ -> None
+
+(** val guarded_rexec : rstep list -> value list -> value list list **)
+
+let rec guarded_rexec p sv =
+  match p with
+  | [] -> sv :: []
+  | r0 :: rest ->
+    (match r0 with
+     | RScan (r, e, k0, os) ->
+       let guard = guard_prepare (scan_guard_for k0 os) sv in
+       List.concat_map (fun f ->
+         if (&&)
+              ((fun (a : string) b -> a == b || String.equal a b) (fst f) r)
+              (guard_test guard (snd f))
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> guarded_rexec rest sv'
+               | None -> [])
+         else []) (ecands e sv r k0)
+     | RNot (r, e, k0, os) ->
+       if existsb (matches_c r os sv) (ecands e sv r k0)
+       then []
+       else guarded_rexec rest sv
+     | RLet e ->
+       (match ceval sv e with
+        | Some v -> guarded_rexec rest (v :: sv)
+        | None -> [])
+     | RIf e ->
+       (match ceval sv e with
+        | Some v ->
+          (match v with
+           | VBool b0 -> if b0 then guarded_rexec rest sv else []
+           | _ -> [])
+        | None -> [])
+     | RIn e ->
+       (match ceval sv e with
+        | Some v ->
+          List.concat_map (fun x -> guarded_rexec rest (x :: sv)) (elems v)
+        | None -> []))
+
+(** val read_wanted : rstep list -> bool **)
+
+let read_wanted p =
+  existsb (fun st ->
+    match st with
+    | RScan (_, _, k0, os) ->
+      (match scan_guard_for k0 os with
+       | Some _ -> true
+       | None -> false)
+    | _ -> false) p
+
+(** val read_rexec : rstep list -> value list -> value list list **)
+
+let read_rexec p sv =
+  if read_wanted p then guarded_rexec p sv else rexec p sv
+
 type grid_map = value list VMap.t
 
 (** val grid_get : grid_map -> value -> value list **)
@@ -27855,7 +28270,7 @@ let rec grid_wanted = function
 (** val grid_rexec : rstep list -> value list -> value list list **)
 
 let grid_rexec p sv =
-  if grid_wanted p then grid_exec (grid_prepare p) sv else rexec p sv
+  if grid_wanted p then grid_exec (grid_prepare p) sv else read_rexec p sv
 
 (** val grid_plan_out : rmap -> prule -> db **)
 
@@ -28820,6 +29235,482 @@ let id_state_rows rs t0 m =
 let snapshot_rows rs t0 m =
   lazy (Rows (id_state_rows rs t0 m))
 
+type secondary_map = db VMap.t
+
+(** val secondary_get : secondary_map -> value -> db **)
+
+let secondary_get m v =
+  match VMap.find v m with
+  | Some fs -> fs
+  | None -> []
+
+(** val secondary_build : int -> db -> secondary_map **)
+
+let rec secondary_build column = function
+| [] -> VMap.empty
+| f :: rest ->
+  let m = secondary_build column rest in
+  (match nth_error (snd f) column with
+   | Some v -> VMap.add v (f :: (secondary_get m v)) m
+   | None -> m)
+
+type secondary_table = { secondary_column : int; secondary_rows : db;
+                         secondary_buckets : secondary_map }
+
+(** val secondary_make : int -> db -> secondary_table **)
+
+let secondary_make column fs =
+  { secondary_column = column; secondary_rows = fs; secondary_buckets =
+    (secondary_build column fs) }
+
+(** val secondary_same : db -> db -> bool **)
+
+let secondary_same = (fun a b -> a == b || facts_eqb a b)
+
+type secondary_entry = { se_relation : rel; se_column : int; se_rows : 
+                         db; se_wait : int; se_size : int;
+                         se_table : secondary_table option }
+
+type secondary_cache = secondary_entry list
+
+(** val secondary_at_least : int -> db -> bool **)
+
+let rec secondary_at_least n0 fs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> true)
+    (fun n1 ->
+    match fs with
+    | [] -> false
+    | _ :: rest -> secondary_at_least n1 rest)
+    n0
+
+(** val secondary_size : int -> db -> int option **)
+
+let rec secondary_size limit = function
+| [] -> Some 0
+| _ :: rest ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> None)
+     (fun n0 ->
+     option_map (fun x -> Stdlib.Int.succ x) (secondary_size n0 rest))
+     limit)
+
+(** val secondary_used : secondary_cache -> int **)
+
+let secondary_used cache0 =
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun e n0 -> add e.se_size n0) 0 cache0
+
+(** val secondary_find : rel -> secondary_cache -> secondary_entry option **)
+
+let secondary_find r cache0 =
+  find (fun e ->
+    (fun (a : string) b -> a == b || String.equal a b) r e.se_relation) cache0
+
+(** val secondary_without : rel list -> secondary_cache -> secondary_cache **)
+
+let secondary_without rs cache0 =
+  List.filter (fun e -> negb (mem0 e.se_relation rs)) cache0
+
+(** val secondary_fit : int -> secondary_cache -> secondary_cache **)
+
+let rec secondary_fit budget = function
+| [] -> []
+| e :: rest ->
+  if (<=) e.se_size budget
+  then e :: (secondary_fit (sub budget e.se_size) rest)
+  else secondary_fit budget rest
+
+(** val secondary_store :
+    int -> secondary_entry -> secondary_cache -> secondary_cache **)
+
+let secondary_store budget e cache0 =
+  secondary_fit budget
+    (e :: (firstn (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0)))))))
+            (secondary_without (e.se_relation :: []) cache0)))
+
+(** val secondary_fresh : rel -> int -> db -> secondary_entry **)
+
+let secondary_fresh r column fs =
+  { se_relation = r; se_column = column; se_rows = fs; se_wait =
+    (if secondary_at_least (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ
+          0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+          fs
+     then Stdlib.Int.succ 0
+     else 0);
+    se_size = 0; se_table = None }
+
+(** val secondary_advance :
+    int -> secondary_cache -> secondary_entry -> secondary_entry **)
+
+let secondary_advance budget cache0 e =
+  match e.se_table with
+  | Some _ -> e
+  | None ->
+    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+       (fun _ -> e)
+       (fun _ ->
+       if Nat.ltb e.se_wait (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))
+       then { se_relation = e.se_relation; se_column = e.se_column; se_rows =
+              e.se_rows; se_wait = (Stdlib.Int.succ e.se_wait); se_size = 0;
+              se_table = None }
+       else (match secondary_size
+                     (sub budget
+                       (secondary_used
+                         (secondary_without (e.se_relation :: []) cache0)))
+                     e.se_rows with
+             | Some n0 ->
+               let t0 = secondary_make e.se_column e.se_rows in
+               if (<=) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                    (Stdlib.Int.succ 0))))
+                    (VMap.cardinal t0.secondary_buckets)
+               then { se_relation = e.se_relation; se_column = e.se_column;
+                      se_rows = e.se_rows; se_wait = 0; se_size = n0;
+                      se_table = (Some t0) }
+               else { se_relation = e.se_relation; se_column = e.se_column;
+                      se_rows = e.se_rows; se_wait = 0; se_size = 0;
+                      se_table = None }
+             | None ->
+               { se_relation = e.se_relation; se_column = e.se_column;
+                 se_rows = e.se_rows; se_wait = 0; se_size = 0; se_table =
+                 None }))
+       e.se_wait)
+
+(** val secondary_checked :
+    int -> db -> secondary_table option -> secondary_table option **)
+
+let secondary_checked column fs = function
+| Some t1 ->
+  if (&&) ((=) column t1.secondary_column)
+       (secondary_same fs t1.secondary_rows)
+  then Some t1
+  else None
+| None -> None
+
+(** val secondary_obtain :
+    int -> rel -> int -> db -> secondary_cache -> secondary_table
+    option * secondary_cache **)
+
+let secondary_obtain budget r column fs cache0 =
+  if (=) budget 0
+  then (None, [])
+  else (match secondary_find r cache0 with
+        | Some old ->
+          if (=) column old.se_column
+          then let e =
+                 if secondary_same fs old.se_rows
+                 then secondary_advance budget cache0 old
+                 else secondary_fresh r column fs
+               in
+               ((secondary_checked column fs e.se_table),
+               (secondary_store budget e cache0))
+          else (None, cache0)
+        | None ->
+          let e = secondary_fresh r column fs in
+          (None, (secondary_store budget e cache0)))
+
+type secondary_step =
+| SOrd of rstep
+| SIndexed of rel * guard_value * colop list * secondary_table
+
+(** val secondary_prepare_one :
+    int -> (rel -> bool) -> rstep -> secondary_cache ->
+    secondary_step * secondary_cache **)
+
+let secondary_prepare_one budget allowed st cache0 =
+  match st with
+  | RScan (r, e, k0, os) ->
+    (match e with
+     | Some r0 ->
+       let (fs, _) = r0 in
+       (match k0 with
+        | KNone ->
+          if allowed r
+          then (match guard_of 0 os with
+                | Some p ->
+                  let (column, v) = p in
+                  let (t0, cache') =
+                    secondary_obtain budget r column (rows_force fs) cache0
+                  in
+                  ((match t0 with
+                    | Some t1 -> SIndexed (r, v, os, t1)
+                    | None -> SOrd st),
+                  cache')
+                | None -> ((SOrd st), cache0))
+          else ((SOrd st), cache0)
+        | _ -> ((SOrd st), cache0))
+     | None -> ((SOrd st), cache0))
+  | _ -> ((SOrd st), cache0)
+
+(** val secondary_prepare :
+    int -> (rel -> bool) -> rstep list -> secondary_cache -> secondary_step
+    list * secondary_cache **)
+
+let rec secondary_prepare budget allowed p cache0 =
+  match p with
+  | [] -> ([], cache0)
+  | st :: rest ->
+    let (s, cache1) = secondary_prepare_one budget allowed st cache0 in
+    let (p', cache2) = secondary_prepare budget allowed rest cache1 in
+    ((s :: p'), cache2)
+
+(** val secondary_lookup :
+    guard_value -> secondary_table -> value list -> db **)
+
+let secondary_lookup v t0 sv =
+  match v with
+  | GuardConst v0 -> secondary_get t0.secondary_buckets v0
+  | GuardSlot n0 ->
+    (match nth_error sv n0 with
+     | Some v0 -> secondary_get t0.secondary_buckets v0
+     | None -> [])
+
+(** val secondary_exec :
+    secondary_step list -> value list -> value list list **)
+
+let rec secondary_exec p sv =
+  match p with
+  | [] -> sv :: []
+  | s :: rest ->
+    (match s with
+     | SOrd st ->
+       (match st with
+        | RScan (r, e, k0, os) ->
+          let guard = guard_prepare (scan_guard_for k0 os) sv in
+          List.concat_map (fun f ->
+            if (&&)
+                 ((fun (a : string) b -> a == b || String.equal a b) 
+                   (fst f) r)
+                 (guard_test guard (snd f))
+            then (match exec_cols os sv (snd f) with
+                  | Some sv' -> secondary_exec rest sv'
+                  | None -> [])
+            else []) (ecands e sv r k0)
+        | RNot (r, e, k0, os) ->
+          if existsb (matches_c r os sv) (ecands e sv r k0)
+          then []
+          else secondary_exec rest sv
+        | RLet e ->
+          (match ceval sv e with
+           | Some v -> secondary_exec rest (v :: sv)
+           | None -> [])
+        | RIf e ->
+          (match ceval sv e with
+           | Some v ->
+             (match v with
+              | VBool b0 -> if b0 then secondary_exec rest sv else []
+              | _ -> [])
+           | None -> [])
+        | RIn e ->
+          (match ceval sv e with
+           | Some v ->
+             List.concat_map (fun x -> secondary_exec rest (x :: sv))
+               (elems v)
+           | None -> []))
+     | SIndexed (r, v, os, t0) ->
+       List.concat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> secondary_exec rest sv'
+               | None -> [])
+         else []) (secondary_lookup v t0 sv))
+
+(** val secondary_run :
+    int -> (rel -> bool) -> rstep list -> secondary_cache -> value list
+    list * secondary_cache **)
+
+let secondary_run budget allowed rp cache0 =
+  if (||) ((=) budget 0) (grid_wanted rp)
+  then ((grid_rexec rp []), cache0)
+  else let (p, cache') = secondary_prepare budget allowed rp cache0 in
+       ((if existsb (fun st ->
+              match st with
+              | SOrd _ -> false
+              | SIndexed (_, _, _, _) -> true) p
+         then secondary_exec p []
+         else grid_rexec rp []),
+       cache')
+
+(** val secondary_rule_wanted : (rel -> bool) -> prule -> bool **)
+
+let secondary_rule_wanted allowed pr =
+  match pr.pr_copy with
+  | Some _ -> false
+  | None ->
+    existsb (fun st ->
+      match st with
+      | PScan (r, k0, os) ->
+        (match k0 with
+         | KNone ->
+           (&&) (allowed r)
+             (match guard_of 0 os with
+              | Some _ -> true
+              | None -> false)
+         | _ -> false)
+      | _ -> false) pr.pr_plan
+
+(** val secondary_allowed : icplan -> rel -> bool **)
+
+let secondary_allowed ic r =
+  mem0 r ic.ic_cp.cp_ip.ip_nh
+
+(** val secondary_wanted : icplan -> bool **)
+
+let secondary_wanted ic =
+  existsb (fun isp ->
+    (&&) (negb isp.is_sp.sp_own)
+      (existsb (secondary_rule_wanted (secondary_allowed ic)) isp.is_prs))
+    ic.ic_isps
+
+(** val secondary_plan_out :
+    int -> (rel -> bool) -> itab -> imap -> iprule -> secondary_cache ->
+    db * secondary_cache **)
+
+let secondary_plan_out budget allowed t0 m ipr cache0 =
+  if secondary_rule_wanted allowed ipr.ipr_pr
+  then (match ipr.ipr_pr.pr_copy with
+        | Some _ -> ((plan_out_i t0 m ipr), cache0)
+        | None ->
+          let rp = iresolve t0 m ipr.ipr_steps in
+          if rp_empty rp
+          then ([], cache0)
+          else let (rows0, cache') = secondary_run budget allowed rp cache0 in
+               ((heads_out ipr.ipr_pr rows0), cache'))
+  else ((plan_out_i t0 m ipr), cache0)
+
+(** val secondary_outputs :
+    int -> (rel -> bool) -> itab -> imap -> iprule list -> secondary_cache ->
+    db * secondary_cache **)
+
+let rec secondary_outputs budget allowed t0 m prs cache0 =
+  match prs with
+  | [] -> ([], cache0)
+  | pr :: rest ->
+    let (fs, c1) = secondary_plan_out budget allowed t0 m pr cache0 in
+    let (tail, c2) = secondary_outputs budget allowed t0 m rest c1 in
+    ((List.append fs tail), c2)
+
+(** val istratum_secondary :
+    int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+    secondary_cache -> ((itab * imap) option * rcache) * secondary_cache **)
+
+let istratum_secondary budget allowed fuel isp t0 m k0 cache0 =
+  if isp.is_sp.sp_own
+  then ((istratum_memo fuel isp t0 m k0), cache0)
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> ((None, k0), cache0))
+          (fun _ ->
+          let m1 = iindex_cols isp.is_cix (iindex isp.is_ix m) in
+          let (fs, cache') =
+            secondary_outputs budget allowed t0 m1 isp.is_iprs cache0
+          in
+          (((Some (iadd fs (t0, m1))), k0), cache'))
+          fuel)
+
+(** val irun_secondary :
+    int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
+    imap -> rcache -> secondary_cache -> ((itab * imap)
+    option * rcache) * secondary_cache **)
+
+let rec irun_secondary budget allowed fuel i isps dS t0 m k0 cache0 =
+  match isps with
+  | [] -> (((Some (t0, m)), k0), cache0)
+  | isp :: rest ->
+    if NatSet.mem i dS
+    then let (p, c1) =
+           istratum_secondary budget allowed fuel isp t0
+             (iclear isp.is_heads m) k0 cache0
+         in
+         let (result, k1) = p in
+         (match result with
+          | Some p0 ->
+            let (t1, m1) = p0 in
+            let changed0 =
+              List.filter (fun hr ->
+                negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
+                isp.is_hrd
+            in
+            irun_secondary budget allowed fuel (Stdlib.Int.succ i) rest
+              (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
+              m1 k1 c1
+          | None -> ((None, k1), c1))
+    else irun_secondary budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
+           k0 cache0
+
+(** val citick_go_secondary :
+    int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+    rcache -> secondary_cache -> (id_result option * rcache) * secondary_cache **)
+
+let citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 =
+  if eqb budget 0
+  then ((citick_go_memo ic po fuel t0 m chd inputs k0), [])
+  else let cp = ic.ic_cp in
+       let irs = fact_rels inputs in
+       let (t1, m1) = iadd inputs (t0, m) in
+       let (p, c1) =
+         irun_secondary budget (secondary_allowed ic) fuel 0 ic.ic_isps
+           (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 cache0
+       in
+       let (result, k') = p in
+       (match result with
+        | Some p0 ->
+          let (t2, mf) = p0 in
+          let mi = iindex ic.ic_nix mf in
+          let q =
+            match po with
+            | Some p1 -> skip_qi t2 p1 chd mf
+            | None -> (fun _ -> false)
+          in
+          let (p1, ch0) = next_step_qi q t2 mi ic.ic_icns mi in
+          let (p2, rm) = p1 in
+          let (p3, ad) = p2 in
+          let (t3, m2) = p3 in
+          let adds = norm ad in
+          let dels = norm (List.append [] rm) in
+          (((Some ((((((iclear_n t3 irs m2),
+          (List.append [] (List.append ch0 irs))), adds), dels),
+          (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'),
+          (secondary_without
+            (List.append (fact_rels adds) (List.append (fact_rels dels) irs))
+            c1))
+        | None -> ((None, k'), []))
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
@@ -28827,7 +29718,8 @@ type carry =
 | CIx of rmap
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
-             ist_wf : bool; ist_ids : bool; ist_store : drows; ist_c : 
+             ist_wf : bool; ist_ids : bool; ist_sbudget : int;
+             ist_secondary : secondary_cache; ist_store : drows; ist_c : 
              carry }
 
 (** val ist_db : ist -> db **)
@@ -28845,12 +29737,26 @@ let ist_plan i =
 let ist_prog i =
   (ist_plan i).ip_prog
 
+(** val ist_new_config : bool -> int -> int -> prog -> db -> ist **)
+
+let ist_new_config ids budget fuel p s =
+  let cp = cplan_of p in
+  let ic = icplan_of cp in
+  { ist_cplan = cp; ist_icp = ic; ist_fuel = fuel; ist_wf = (wf_prog p);
+  ist_ids = ids; ist_sbudget =
+  (if (&&) ids (secondary_wanted ic) then budget else 0); ist_secondary = [];
+  ist_store = (lazy (Rows s)); ist_c = CNone0 }
+
 (** val ist_new_with : bool -> int -> prog -> db -> ist **)
 
 let ist_new_with ids fuel p s =
-  let cp = cplan_of p in
-  { ist_cplan = cp; ist_icp = (icplan_of cp); ist_fuel = fuel; ist_wf =
-  (wf_prog p); ist_ids = ids; ist_store = (lazy (Rows s)); ist_c = CNone0 }
+  ist_new_config ids (of_num_uint (UIntDecimal (D6 (D5 (D5 (D3 (D6 Nil)))))))
+    fuel p s
+
+(** val ist_new_secondary : int -> int -> prog -> db -> ist **)
+
+let ist_new_secondary budget fuel p s =
+  ist_new_config true budget fuel p s
 
 (** val ist_new : int -> prog -> db -> ist **)
 
@@ -28861,8 +29767,8 @@ let ist_new fuel p s =
 
 let ist_with i s =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_store = (lazy (Rows s));
-    ist_c = CNone0 }
+    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
+    ist_secondary = []; ist_store = (lazy (Rows s)); ist_c = CNone0 }
 
 (** val ist_carried : ist -> bool **)
 
@@ -28936,24 +29842,27 @@ let ist_tick i inputs =
         | CId (t0, m, chd, po, k0) ->
           if (&&) ((&&) (negb ivm_enabled) i.ist_icp.ic_ok)
                (itick_ok_ci i.ist_cplan inputs)
-          then let (result, k') =
-                 citick_go_memo i.ist_icp po i.ist_fuel t0 m chd inputs k0
+          then let (p, secondary') =
+                 citick_go_secondary i.ist_sbudget i.ist_icp po i.ist_fuel t0
+                   m chd inputs k0 i.ist_secondary
                in
+               let (result, k') = p in
                (match result with
                 | Some i0 ->
-                  let (p, mf) = i0 in
-                  let (p0, outs) = p in
-                  let (p1, dels) = p0 in
-                  let (p2, adds) = p1 in
-                  let (p3, d') = p2 in
-                  let (t', m') = p3 in
+                  let (p0, mf) = i0 in
+                  let (p1, outs) = p0 in
+                  let (p2, dels) = p1 in
+                  let (p3, adds) = p2 in
+                  let (p4, d') = p3 in
+                  let (t', m') = p4 in
                   let mr =
                     repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
                       m adds dels t' m'
                   in
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
-                  i.ist_ids; ist_store =
+                  i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary =
+                  secondary'; ist_store =
                   (state_view i.ist_store
                     (snapshot_rows (ist_plan i).ip_nh t' mr) adds dels);
                   ist_c = (CId (t', mr, d',
@@ -28975,9 +29884,10 @@ let ist_tick i inputs =
                 let (ps', adds) = p3 in
                 Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                 ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
-                i.ist_ids; ist_store =
-                (ready_rows (apply_delta (ist_db i) adds dels)); ist_c =
-                (ist_carry i.ist_ids i.ist_icp ps' p') }, adds), dels), outs)
+                i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary = [];
+                ist_store = (ready_rows (apply_delta (ist_db i) adds dels));
+                ist_c = (ist_carry i.ist_ids i.ist_icp ps' p') }, adds),
+                dels), outs)
               | None -> None)
            | None -> ist_full i inputs))
   else ist_full i inputs
@@ -29024,8 +29934,8 @@ let madd k0 x m =
 (** val mdel :
     ('a1 -> 'a1 -> bool) -> value -> 'a1 -> 'a1 list VMap.t -> 'a1 list VMap.t **)
 
-let mdel eqb0 k0 x m =
-  VMap.add k0 (List.filter (fun y -> negb (eqb0 y x)) (mget m k0)) m
+let mdel eqb1 k0 x m =
+  VMap.add k0 (List.filter (fun y -> negb (eqb1 y x)) (mget m k0)) m
 
 (** val vfact_of : rel -> fact -> (Big_int_Z.big_int * value) option **)
 
@@ -29181,6 +30091,14 @@ let keys_of keys0 s =
 let cst_new_with ids fuel p viewers keys0 s =
   { cs_ist = (ist_new_with ids fuel p s); cs_viewers = viewers; cs_vs =
     (views_of viewers s); cs_keys = keys0; cs_kok = (keys_of keys0 s) }
+
+(** val cst_new_config :
+    bool -> int -> int -> prog -> rel list -> key0 list -> db -> cst **)
+
+let cst_new_config ids budget fuel p viewers keys0 s =
+  { cs_ist = (ist_new_config ids budget fuel p s); cs_viewers = viewers;
+    cs_vs = (views_of viewers s); cs_keys = keys0; cs_kok =
+    (keys_of keys0 s) }
 
 (** val cst_new : int -> prog -> rel list -> key0 list -> db -> cst **)
 
@@ -32997,15 +33915,18 @@ let rec tab_upto cp keys0 lims t0 = function
     cplan -> (rel * int list) list -> ((rel * int) * int) list ->
     (rel * shape list) list **)
 
-let an_tab cp keys0 lims =
-  tab_upto cp keys0 lims [] (List.map fst cp.cp_strata)
+let an_tab = (let cache = ref None in fun cp keys lims ->
+     match !cache with
+     | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+     | _ -> let t = tab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+            cache := Some (cp,keys,lims,t); t)
 
 (** val an_cs :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
     -> shape **)
 
-let an_cs cp keys0 lims r k0 =
-  tcol cp lims (an_tab cp keys0 lims) r k0
+let an_cs cp keys0 lims =
+  let table = an_tab cp keys0 lims in (fun r k0 -> tcol cp lims table r k0)
 
 (** val rdomb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
@@ -33061,8 +33982,12 @@ let rec dtab_upto cp keys0 lims t0 = function
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
     -> bexp **)
 
-let an_dm cp keys0 lims r k0 =
-  tdom cp (dtab_upto cp keys0 lims [] (List.map fst cp.cp_strata)) r k0
+let an_dm = (let cache = ref None in fun cp keys lims ->
+     let t = match !cache with
+       | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+       | _ -> let t = dtab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+              cache := Some (cp,keys,lims,t); t in
+     fun r k -> tdom cp t r k)
 
 (** val an_rbl :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp ->
@@ -36777,7 +37702,8 @@ let tagged rows0 =
 
 let ist_after i adds dels =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_store =
+    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
+    ist_secondary = []; ist_store =
     (ready_rows (apply_delta (ist_db i) adds dels)); ist_c = (CIx
     (ix_next i adds dels)) }
 
@@ -36811,6 +37737,17 @@ type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
 let gst_new_with ids fuel p viewers keys0 s mode =
   { gs_c = (cst_new_with ids fuel p viewers keys0 s); gs_mode =
+    (match mode with
+     | Some kd -> gmode fuel p kd
+     | None -> None);
+    gs_tabs = None }
+
+(** val gst_new_config :
+    bool -> int -> int -> prog -> rel list -> key0 list -> db -> gkind option
+    -> gst **)
+
+let gst_new_config ids budget fuel p viewers keys0 s mode =
+  { gs_c = (cst_new_config ids budget fuel p viewers keys0 s); gs_mode =
     (match mode with
      | Some kd -> gmode fuel p kd
      | None -> None);
@@ -36894,6 +37831,27 @@ let gst_tick c own inputs =
          | None -> fallback ())
       | None -> fallback ())
    | None -> fallback ())
+
+(** val gst_tick_compiled : gst -> bool -> db -> (gstep0 * db) option **)
+
+let gst_tick_compiled c own inputs =
+  match c.gs_mode with
+  | Some p ->
+    let (g, kd) = p in
+    (match gst_tabs c g own with
+     | Some t0 ->
+       (match genc_tick g (pre kd t0) inputs with
+        | Some p0 ->
+          let (p1, outs) = p0 in
+          let (p2, dels) = p1 in
+          let (t', adds) = p2 in
+          let c' = cst_after c.gs_c adds dels in
+          Some ({ gp_old = c; gp_new = { gs_c = c'; gs_mode = c.gs_mode;
+          gs_tabs = (Some t') }; gp_step = { sp_old = c.gs_c; sp_new = c';
+          sp_adds = adds; sp_dels = dels } }, outs)
+        | None -> None)
+     | None -> None)
+  | None -> None
 
 (** val wc_zeros : int -> char list **)
 
@@ -46797,7 +47755,7 @@ let gveq a b0 =
            | GU -> true
            | _ -> false)
   | GB x -> (match b0 with
-             | GB y -> eqb x y
+             | GB y -> eqb0 x y
              | _ -> false)
   | GI x -> (match b0 with
              | GI y -> Z.eqb x y
@@ -46844,7 +47802,7 @@ let primeq p q =
              | _ -> false)
   | PBsearch (n0, u) ->
     (match q with
-     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb u u')
+     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb0 u u')
      | _ -> false)
   | PAppend ps ->
     (match ps with
@@ -47766,7 +48724,7 @@ let primeq2 p q =
              | _ -> false)
   | PBsearch (n0, u) ->
     (match q with
-     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb u u')
+     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb0 u u')
      | _ -> false)
   | PAppend a -> (match q with
                   | PAppend b0 -> rpl_eqb a b0
@@ -50151,7 +51109,7 @@ let gveqr a b0 =
            | GU -> true
            | _ -> false)
   | GB x -> (match b0 with
-             | GB y -> eqb x y
+             | GB y -> eqb0 x y
              | _ -> false)
   | GI x -> (match b0 with
              | GI y -> Z.eqb x y
@@ -50199,7 +51157,7 @@ let primeqr p q =
              | _ -> false)
   | PBsearch (n0, u) ->
     (match q with
-     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb u u')
+     | PBsearch (n', u') -> (&&) ((=) n0 n') (eqb0 u u')
      | _ -> false)
   | _ -> false
 

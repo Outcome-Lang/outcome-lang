@@ -40,6 +40,8 @@ limit="${APPBENCH_TIMEOUT:-180}"
   printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
     "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" \
     "${OL_WASM_GAP:-unset}" "${OL_WASM_MAX_MEMORY:-unset}" "${OL_WASM_RETAIN:-default}"
+  printf 'OL_SECONDARY_INDEX_ROWS=%s APPBENCH_CACHE_DIAGNOSTICS=%s\n' \
+    "${OL_SECONDARY_INDEX_ROWS:-default}" "${APPBENCH_CACHE_DIAGNOSTICS:-unset}"
   sha256sum "$exe" runtime/bench/appbench.ml bench/apps/*.ol bench/apps/run.sh
 } > "$out/environment.txt"
 printf 'backend\tprofile\tscale\texit_code\tlog\n' > "$out/manifest.tsv"

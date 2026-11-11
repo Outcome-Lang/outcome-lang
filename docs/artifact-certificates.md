@@ -179,8 +179,9 @@ The generated code's correctness depends on its input premises. A host must:
   it does **not** transfer the reference evaluator's `CostCheck.sandbox_tick`
   theorem to WASM. Finite-fuel WASM can fail or trap. This certificate does not
   establish the sandbox's no-secret-dependent-rollback property for executing
-  WASM directly. Keep the current checked-WASM/reference comparison or execute
-  the checked core through the existing sandbox evaluator.
+  WASM directly. The existing [Wasm-only sandbox runtime](hosting-runtime.md)
+  uses a separate admission and execution path; it does not consume these
+  certificates or gain additional sandbox guarantees from them.
 
 After admission, a platform may sign its own receipt over the artifact and
 contract hashes, current policy, runtime, limits, tenant and grant context.

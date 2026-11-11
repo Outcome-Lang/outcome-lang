@@ -11,12 +11,17 @@
    OL_WASM_MAX_MEMORY, OL_WASM_TIMEOUT_MS, runtime/wasmrt) and its load,
    step and dump registered with Gir_hook (Girwasm.register_server); the
    server then ticks through it as through 'h' (Server.gen_mode, KH). Without
-   OL_GEN, or without 'w', nothing here runs. *)
+   OL_GEN, or without 'w', nothing here runs outside a sandbox. Sandboxed
+   servers always require Wasm, with fixed sandbox memory and call limits. *)
 
 open Olc [@@warning "-33"]
 
-let register ~fuel (p : Elab.program) =
-  if Gir_hook.enabled && Gir_hook.wasm_wanted then
-    match Girwasm.register_server p.Elab.prog fuel with
-    | Ok () -> Printf.printf "OL_GEN_KIND=w: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!" Wasmrt.version
-    | Error e -> Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e
+let register ?cache_dir ~fuel (p : Elab.program) =
+  if !Elab.sandbox || (Gir_hook.enabled && Gir_hook.wasm_wanted) then
+    match Girwasm.register_server ?cache_dir ~sandbox:!Elab.sandbox p.Elab.prog fuel with
+    | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!"
+        (if !Elab.sandbox then "sandbox Wasm-only" else "OL_GEN_KIND=w") Wasmrt.version
+    | Error e ->
+        if !Elab.sandbox then
+          (Printf.eprintf "sandbox Wasm admission failed: %s\n%!" e; exit 2)
+        else Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e

@@ -39,6 +39,7 @@ __pycache__/
 *.py[cod]
 node_modules/
 _build_*/
+runtime/_build-platform/
 *.olapp
 
 # Benchmark runs are regenerated; curated measurements are committed explicitly.

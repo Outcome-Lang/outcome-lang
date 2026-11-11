@@ -12,6 +12,9 @@
    still checked against the interpreter wherever OL_GEN=check is honoured. *)
 
 module C = Oc_core
+module Generated_codegen = Generated_codegen
+module Local_alloc = Local_alloc
+module Wasmio = Wasmio.Structured
 module Reachcache = Reachcache
 
 let string_of_chars (l : char list) : string =
@@ -124,6 +127,13 @@ let blib : C.prim_lib =
                Some (rt, if reach_cache then Reachcache.wrap eref f else f)
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
+
+let blib : C.prim_lib =
+  if proved_only then blib else
+    { blib with C.pl_inst = (fun p args ->
+        match blib.C.pl_inst p args with
+        | Some _ as found -> found
+        | None -> Desktop_prims.instance p args) }
 
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
@@ -325,7 +335,9 @@ let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty lis
   | Some ins, Some outs -> (
       let logged = ref [] in
       let lib = { blib with C.pl_inst = (fun pr ats -> logged := (pr, ats) :: !logged; blib.C.pl_inst pr ats) } in
-      match C.compile_tick lib 0 (fuse g.C.gc_prog) ins outs with
+      let compile = if not proved_only && Wasmio.structured outs
+        then Structured_codegen.tick else C.compile_tick in
+      match compile lib 0 (fuse g.C.gc_prog) ins outs with
       | None -> Error "the Wasm compiler refuses this program (a type it cannot lay out, or a primitive the library lacks)"
       | Some m -> (
           last_module := Some (m, !logged);
@@ -348,8 +360,8 @@ let tick_fn (i : Wasmrt.inst) (ins : C.ty list list) (outs : C.ty list list) : (
   (* a relation with columns the codec does not handle (products, sums,
      lists) can only be passed empty, as a relation of no columns *)
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
-  let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
-  let passable facts = List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts in
+  let enc_ins = ins in
+  let passable facts = not proved_only || List.for_all2 (fun ts rows -> List.for_all flat_ty ts || rows = []) ins facts in
   let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
   (* OL_WASM_TICK_ONLY=1 (benchmarks of the module alone): after the first
      tick, outputs are not decoded again; the first tick's are returned *)
@@ -760,7 +772,9 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         (match pr with C.PClosure _ -> has_closure := true | _ -> ());
         if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
         blib.C.pl_inst pr ats) } in
-      match C.compile_carried lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
+      let compile = if not proved_only && Wasmio.structured rows
+        then Structured_codegen.carried else C.compile_carried in
+      match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"
@@ -847,10 +861,56 @@ let t_reclaim = ref 0.
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
    them as genh's step does). *)
-let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, string) result =
-  let* bytes, ins, sts, rows = carried_module p k in
-  let* m = Wasmrt.compile bytes in
-  let* i = Wasmrt.instantiate m in
+type carried = {
+  load : C.value list list list -> Obj.t list option;
+  step : C.value list list list -> Obj.t list -> (C.value list list list * Obj.t list) option;
+  dump : Obj.t list -> C.value list list list option;
+  memory : unit -> int;
+}
+
+let compile_carried ?cache_dir p k =
+  (* Cache directories are operator-owned admission artifacts, never uploads.
+     Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
+  let cache_dir = match cache_dir with Some _ -> cache_dir | None -> Sys.getenv_opt "OL_WASM_CACHE" in
+  let generated () = carried_module p k in
+  let cached_module = match cache_dir with
+    | None -> generated ()
+    | Some dir ->
+        let options = List.map (fun n -> n, Sys.getenv_opt n)
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"] in
+        let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
+        let key = sha (Marshal.to_string
+          (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
+        let path = Filename.concat dir (key ^ ".wasm-bundle") in
+        if Sys.file_exists path then
+          (try let ic = open_in_bin path in
+             let encoded = Fun.protect ~finally:(fun () -> close_in ic)
+               (fun () -> let size = in_channel_length ic in
+                 if size > 64 * 1024 * 1024 then failwith "Wasm artifact too large";
+                 really_input_string ic size) in
+             if String.length encoded < 65 || encoded.[64] <> '\n' then failwith "Wasm cache header";
+             let payload = String.sub encoded 65 (String.length encoded - 65) in
+             if sha payload <> String.sub encoded 0 64 then failwith "Wasm cache digest";
+             let value = Marshal.from_string payload 0 in
+             Printf.printf "Wasm cache: emitted module hit\n%!"; Ok value
+           with _ -> Error "invalid operator-owned Wasm cache; rebuild admission")
+        else (match generated () with Error e -> Error e | Ok value ->
+          (try (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+            let tmp = path ^ ".tmp" in
+            let oc = open_out_bin tmp in
+            let payload = Marshal.to_string value [] in
+            Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc (sha payload ^ "\n" ^ payload));
+            Unix.chmod tmp 0o444; Unix.rename tmp path
+           with Sys_error _ | Unix.Unix_error _ -> ());
+          Ok value)
+  in
+  let* bytes, ins, sts, rows = cached_module in
+  let* m = Wasmrt.compile ?cache_dir bytes in
+  Ok (m, ins, sts, rows)
+
+let instantiate_carried ?(sandbox = false) ?(fault = false) (m, ins, sts, rows) =
+  let structured = not proved_only && Wasmio.structured rows in
+  let* i = if sandbox then Wasmrt.instantiate ~max_memory:(128 * 1024 * 1024) ~timeout_ms:100 m else Wasmrt.instantiate m in
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
   let* load = Wasmrt.func i "load" "i:i" in
@@ -864,14 +924,14 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
       (match Wasmrt.global i "reach_cache" with Ok g -> Some g | Error _ -> None)
     else None in
   let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
-  let enc_ins = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) ins in
+  let enc_ins = ins in
   (* the codec's layouts, once *)
   let c_ins = Wasmio.prepare enc_ins and c_sts = Wasmio.prepare sts and c_rows = Wasmio.prepare rows in
   (* a relation with a column the codec cannot carry may be passed only
      empty; when every input relation is flat there is nothing to check *)
   let all_flat = List.for_all (List.for_all flat_ty) ins in
   let nonflat = List.map (fun ts -> not (List.for_all flat_ty ts)) ins in
-  let passable facts = all_flat || List.for_all2 (fun nf rows -> not nf || rows = []) nonflat facts in
+  let passable facts = not proved_only || all_flat || List.for_all2 (fun nf rows -> not nf || rows = []) nonflat facts in
   (* global 1 as the last step left it (read once, after the step, by the
      reclaim check, and used as the next step's base); -1: read it again
      (after a load, a reclaim, a trap) *)
@@ -898,7 +958,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      | None -> ());
     counts.(0), counts.(1), counts.(2)
   in
-  reach_cache_stats := cache_counts;
+  if reach_cache then reach_cache_stats := cache_counts;
   let cache_clear () = match cache_global with
     | None -> ()
     | Some g ->
@@ -952,10 +1012,13 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
      replaced; when it passes the threshold after a step, the tables are
      dumped, cleared and loaded again (the same state, so the same
      markers). Threshold: OL_WASM_RECLAIM bytes, else twice the region
-     after the last load, at least 4 MiB. *)
+     after the last load, at least 4 MiB. Structured steps retain their
+     scratch arena too, so allow four times the live image to amortize
+     copying it instead of reclaiming on nearly every large-state tick. *)
   let fixed_threshold = Option.bind (Sys.getenv_opt "OL_WASM_RECLAIM") int_of_string_opt in
   let bottom = ref 0 and live = ref 0 in
-  let threshold () = match fixed_threshold with Some t -> t | None -> max (4 lsl 20) (2 * !live) in
+  let threshold () = match fixed_threshold with Some t -> t
+    | None -> max (4 lsl 20) ((if structured then 4 else 2) * !live) in
   let prof = Sys.getenv_opt "OL_WASM_PROF" = Some "1" in
   let t_step = ref 0. and n_step = ref 0 in
   if prof && reach_cache then at_exit (fun () ->
@@ -1004,7 +1067,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
         if not ok then valid := false
     | top -> next_base := top
   in
-  Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load) (fun x ->
+  let load_hook x =
     let facts : C.value list list list = Obj.obj x in
     valid := false;
     Obj.repr
@@ -1012,7 +1075,7 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
          let ms = List.mapi (fun j _ -> Gir_hook.wrap (Obj.repr (ref j))) sts in
          marks := ms; valid := true; Some ms
        end
-       else None));
+       else None) in
   (* OL_WASM_PROF=2: the host boundary of each step, phase by phase:
      the base (global 1), the inputs (size, hp and memory, write in place), the step call, decoding the
      row results, the reclaim check; mean ns per step at exit *)
@@ -1109,7 +1172,10 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
            (* OL_WASM_GAP bytes, else twice the carried region after the
               last load (a step that replaces every table moves about that
               much, with the capacity reserved), at least 64 KiB *)
-           let gap = match fixed_gap with Some g -> g | None -> max 65536 (2 * !live) in
+           (* Structured steps retain the whole arena; they never relocate
+              rows into the flat compiler's reserved gap. *)
+           let gap = match fixed_gap with Some g -> g
+             | None -> if structured then 0 else max 65536 (2 * !live) in
            let t = ph_t () in
            let w = write_in ~gap base c_ins facts in
            ph_add 1 t;
@@ -1147,27 +1213,42 @@ let register_carried ?(fault = false) (p : C.prog) (k : C.gcodec) : (unit, strin
                   | None -> valid := false);
                  if !valid then (match out with Some rs -> Some (rs, !marks) | None -> None) else None
          end) in
-  Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
+  let step_hook =
     (if not prof3 then step_hook
      else fun x ->
        let t0 = Unix.gettimeofday () in
        let r = step_hook x in
        p3_all := !p3_all +. (Unix.gettimeofday () -. t0);
        incr p3_n;
-       r);
-  Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump) (fun x ->
+       r) in
+  let dump_hook x =
     let tabs : Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
        else
          match Wasmrt.call reset [||] with
          | None -> None
-         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)));
+         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)) in
+  Ok { load = (fun facts -> Obj.obj (load_hook (Obj.repr facts)));
+       step = (fun facts tabs -> Obj.obj (step_hook (Obj.repr (facts,tabs))));
+       dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
+       memory = (fun () -> Wasmrt.mem_size i) }
+
+let register_carried ?cache_dir ?(sandbox = false) ?fault p k =
+  let* compiled = compile_carried ?cache_dir p k in
+  let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
+  let* instance = instantiate_carried ~sandbox ?fault compiled in
+  Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
+    (fun x -> Obj.repr (instance.load (Obj.obj x)));
+  Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
+    (fun x -> let facts,tabs = Obj.obj x in Obj.repr (instance.step facts tabs));
+  Gir_hook.register Gir_hook.Dump (Obj.repr k.C.gk_dump)
+    (fun x -> Obj.repr (instance.dump (Obj.obj x)));
   Ok ()
 
 (* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
    and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
-let register_server ?fault (p : C.prog) (fuel : int) : (unit, string) result =
+let register_server ?cache_dir ?sandbox ?fault (p : C.prog) (fuel : int) : (unit, string) result =
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"
-  | Some k -> register_carried ?fault p k
+  | Some k -> register_carried ?cache_dir ?sandbox ?fault p k

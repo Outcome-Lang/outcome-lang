@@ -34,7 +34,7 @@
     ([IdMap.citick_go_id_ag]); [ist_ok] keeps that [pstate] as a witness. *)
 
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo SparseIndex.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo SparseIndex SecondaryIndex SecondaryTick.
 Import ListNotations.
 
 (** What stands for the state between ticks. *)
@@ -51,6 +51,8 @@ Record ist : Type := mk_ist {
   ist_fuel : nat;
   ist_wf : bool;               (* [wf_prog] of the plan's program *)
   ist_ids : bool;              (* whether a tick may carry the state on ids ([ist_carry]) *)
+  ist_sbudget : nat;           (* maximum row references in secondary indexes; zero disables *)
+  ist_secondary : secondary_cache;
   ist_store : drows;           (* on-demand view of the current table roots *)
   ist_c : carry                (* roots whose snapshot is [ist_db] *)
 }.
@@ -63,13 +65,20 @@ Definition ist_prog (i : ist) : prog := ip_prog (ist_plan i).
 (** [ids]: whether ticks may carry the state on relation ids; off, every
     tick runs on names, the evaluator a sandbox's tick bound covers
     ([CostCheck.sandbox_tick]). *)
+Definition ist_new_config (ids : bool) (budget fuel : nat) (p : prog) (s : db) : ist :=
+  let cp := cplan_of p in let ic := icplan_of cp in
+  mk_ist cp ic fuel (wf_prog p) ids (if ids && secondary_wanted ic then budget else 0) [] (Rows s) CNone.
+
 Definition ist_new_with (ids : bool) (fuel : nat) (p : prog) (s : db) : ist :=
-  let cp := cplan_of p in mk_ist cp (icplan_of cp) fuel (wf_prog p) ids (Rows s) CNone.
+  ist_new_config ids 65536 fuel p s.
+
+Definition ist_new_secondary (budget fuel : nat) (p : prog) (s : db) : ist :=
+  ist_new_config true budget fuel p s.
 
 Definition ist_new (fuel : nat) (p : prog) (s : db) : ist := ist_new_with true fuel p s.
 
 Definition ist_with (i : ist) (s : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (Rows s) CNone.
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (Rows s) CNone.
 
 (** Whether something is carried. *)
 Definition ist_carried (i : ist) : bool := match ist_c i with CNone => false | _ => true end.
@@ -148,11 +157,12 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
     match ist_c i with
     | CId T M chd Po K =>
         if negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs then
-          let (result, K') := citick_go_memo (ist_icp i) Po (ist_fuel i) T M chd inputs K in
+          let '(result, K', secondary') := citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) in
           match result with
           | Some (T', M', d', adds, dels, outs, Mf) =>
               let Mr := repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds dels T' M' in
               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i)
+                      (ist_sbudget i) secondary'
                       (state_view (ist_store i) (snapshot_rows (ip_nh (ist_plan i)) T' Mr) adds dels)
                       (CId T' Mr d'
                         (match Po with Some _ => Some Mf | None => None end) K'), adds, dels, outs)
@@ -164,7 +174,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
         | Some (ps, Po) =>
             match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
             | Some (ps', adds, dels, outs, P') =>
-                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ready_rows (apply_delta (ist_db i) adds dels))
+                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (ready_rows (apply_delta (ist_db i) adds dels))
                         (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
             | None => None
             end
@@ -204,6 +214,11 @@ Theorem ist_new_with_spec : forall ids fuel p s,
   ist_fuel (ist_new_with ids fuel p s) = fuel /\ ist_db (ist_new_with ids fuel p s) = s /\
   ist_ids (ist_new_with ids fuel p s) = ids.
 Proof. intros ids fuel p s. repeat split. Qed.
+
+Theorem ist_new_config_spec : forall ids budget fuel p s,
+  ist_ok (ist_new_config ids budget fuel p s) /\ ist_prog (ist_new_config ids budget fuel p s) = p /\
+  ist_fuel (ist_new_config ids budget fuel p s) = fuel /\ ist_db (ist_new_config ids budget fuel p s) = s.
+Proof. intros. repeat split. Qed.
 
 Theorem ist_new_spec : forall fuel p s,
   ist_ok (ist_new fuel p s) /\ ist_prog (ist_new fuel p s) = p /\
@@ -311,7 +326,7 @@ Proof.
   assert (Hold : forall ps Po, ghost_ok i ps Po -> db_okb (decls (ist_prog i)) inputs = true ->
     match (match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
            | Some (ps', adds, dels, outs, P') =>
-               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ready_rows (apply_delta (ist_db i) adds dels))
+               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (ready_rows (apply_delta (ist_db i) adds dels))
                        (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
            | None => None
            end) with
@@ -346,8 +361,8 @@ Proof.
     rewrite Hcp in R.
     pose proof (old_step i ps Pg inputs Hok G Hin) as S. unfold citick_ivm in S.
     rewrite <- (itick_ok_ci_eq (ist_cplan i) ps inputs chd Hd), Eok in S.
-    pose proof (citick_go_memo_spec (ist_icp i) Po (ist_fuel i) T M chd inputs K HK) as RM.
-    destruct (citick_go_memo (ist_icp i) Po (ist_fuel i) T M chd inputs K) as [result Knext].
+    pose proof (citick_go_secondary_spec (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) HK) as RM.
+    destruct (citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i)) as [[result Knext] secondary_next].
     cbn [fst snd] in RM. destruct RM as [RE HKnext]. rewrite <- RE in R.
     destruct result as [[[[[[[T' M'] d'] adds] dels] outs] Mf]|];
       destruct (citick_go_ivm (ist_cplan i) Pg (ist_fuel i) ps inputs) as [[[[[ps' adds'] dels'] outs'] mf]|];
@@ -387,6 +402,7 @@ Qed.
 
 Inductive ist_built : ist -> Prop :=
 | ib_new : forall ids fuel p s, ist_built (ist_new_with ids fuel p s)
+| ib_config : forall ids budget fuel p s, ist_built (ist_new_config ids budget fuel p s)
 | ib_with : forall i s, ist_built i -> ist_built (ist_with i s)
 | ib_tick : forall i inputs i' adds dels outs,
     ist_built i -> ist_tick i inputs = Some (i', adds, dels, outs) -> ist_built i'.
@@ -406,8 +422,9 @@ Qed.
 
 Theorem ist_built_ok : forall i, ist_built i -> ist_ok i.
 Proof.
-  induction 1 as [ids fuel p s | i s _ IH | i inputs i' adds dels outs _ IH Ht].
+  induction 1 as [ids fuel p s | ids budget fuel p s | i s _ IH | i inputs i' adds dels outs _ IH Ht].
   - apply ist_new_with_spec.
+  - apply ist_new_config_spec.
   - apply ist_with_spec, IH.
   - pose proof (ist_tick_spec i inputs IH) as H. rewrite Ht in H. apply H.
 Qed.

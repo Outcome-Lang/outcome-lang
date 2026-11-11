@@ -491,6 +491,9 @@ Proof. intros keys s k H. apply filter_In in H. exact H. Qed.
 Definition cst_new_with (ids : bool) (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) : cst :=
   mk_cst (ist_new_with ids fuel p s) viewers (views_of viewers s) keys (keys_of keys s).
 
+Definition cst_new_config (ids : bool) (budget fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) : cst :=
+  mk_cst (ist_new_config ids budget fuel p s) viewers (views_of viewers s) keys (keys_of keys s).
+
 Definition cst_new (fuel : nat) (p : prog) (viewers : list rel) (keys : list key) (s : db) : cst :=
   cst_new_with true fuel p viewers keys s.
 
@@ -616,6 +619,16 @@ Proof.
   split; [split; [exact O | apply views_of_ok] |]. split; [apply keys_of_inv |]. auto.
 Qed.
 
+Theorem cst_new_config_spec : forall ids budget fuel p vs keys s,
+  cst_ok (cst_new_config ids budget fuel p vs keys s) /\ kinv (cst_new_config ids budget fuel p vs keys s) /\
+  cst_db (cst_new_config ids budget fuel p vs keys s) = s /\ cst_prog (cst_new_config ids budget fuel p vs keys s) = p /\
+  cst_fuel (cst_new_config ids budget fuel p vs keys s) = fuel.
+Proof.
+  intros ids budget fuel p vs keys s. destruct (ist_new_config_spec ids budget fuel p s) as [O [P [F D]]].
+  unfold cst_ok, kinv, cst_db, cst_prog, cst_fuel, cst_new_config. cbn [cs_ist cs_vs cs_kok cs_keys]. rewrite D.
+  split; [split; [exact O | apply views_of_ok] |]. split; [apply keys_of_inv |]. auto.
+Qed.
+
 Theorem cst_set_spec : forall c s, cst_ok c -> kinv c ->
   step_ok (cst_set c s) /\ kinv (sp_new (cst_set c s)) /\ sp_old (cst_set c s) = c /\ cst_db (sp_new (cst_set c s)) = s /\
   cst_prog (sp_new (cst_set c s)) = cst_prog c /\ cst_fuel (sp_new (cst_set c s)) = cst_fuel c.
@@ -666,13 +679,15 @@ Qed.
 (** Every carried state these functions build satisfies the invariant. *)
 Inductive cst_built : cst -> Prop :=
 | cb_new : forall ids fuel p vs keys s, cst_built (cst_new_with ids fuel p vs keys s)
+| cb_config : forall ids budget fuel p vs keys s, cst_built (cst_new_config ids budget fuel p vs keys s)
 | cb_set : forall c s, cst_built c -> cst_built (sp_new (cst_set c s))
 | cb_tick : forall c inputs sp outs, cst_built c -> cst_tick c inputs = Some (sp, outs) -> cst_built (sp_new sp).
 
 Theorem cst_built_ok : forall c, cst_built c -> cst_ok c /\ kinv c.
 Proof.
-  induction 1 as [ids fuel p vs keys s | c s _ [IH IK] | c inputs sp outs _ [IH IK] Ht].
+  induction 1 as [ids fuel p vs keys s | ids budget fuel p vs keys s | c s _ [IH IK] | c inputs sp outs _ [IH IK] Ht].
   - split; apply cst_new_with_spec.
+  - split; apply cst_new_config_spec.
   - destruct (cst_set_spec c s IH IK) as [[_ [N _]] [K _]]. auto.
   - pose proof (cst_tick_spec c inputs IH IK) as H. rewrite Ht in H. destruct H as [_ [[_ [N _]] [K _]]]. auto.
 Qed.

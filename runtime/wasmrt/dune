@@ -5,21 +5,8 @@
 ; stubs that report wasmtime unavailable, and nothing else changes.
 (rule
  (targets c_flags.sexp c_library_flags.sexp)
- (enabled_if (<> %{os_type} Win32))
  (deps (env_var WASMTIME_DIR))
- (action
-  (system
-   "d='%{env:WASMTIME_DIR=}'; if [ -n \"$d\" ] && [ -f \"$d/lib/libwasmtime.a\" ]; then echo \"(-DHAVE_WASMTIME -I$d/include)\" > c_flags.sexp; echo \"(-L$d/lib -lwasmtime -lpthread -ldl -lm)\" > c_library_flags.sexp; else echo '()' > c_flags.sexp; echo '()' > c_library_flags.sexp; fi")))
-
-; The optional Wasmtime build above uses a POSIX shell and Unix libraries.
-; Native Windows builds use the existing unavailable-backend stubs.
-(rule
- (targets c_flags.sexp c_library_flags.sexp)
- (enabled_if (= %{os_type} Win32))
- (action
-  (progn
-   (write-file c_flags.sexp "()")
-   (write-file c_library_flags.sexp "()"))))
+ (action (run config/discover.exe)))
 
 (library
  (name wasmrt)
@@ -29,7 +16,7 @@
   (names wasmrt_stubs)
   (flags (:standard (:include c_flags.sexp))))
  (c_library_flags (:include c_library_flags.sexp))
- (libraries unix))
+ (libraries unix digestif.c))
 
 ; wasmrun FILE.wasm --call NAME SIG ARGS... --dump ADDR LEN ...: runs a
 ; module's exports through these bindings (differential tests, debugging)
@@ -42,11 +29,17 @@
 ; (theories/WasmCodec.v, in oc_core)
 (library
  (name wasmio)
- (modules wasmio)
+ (modules wasmio structured_codec)
  (libraries wasmrt oc_core))
 
 ; the Wasm backend's tick: compile (proved), encode, run, through the codec
 (library
  (name girwasm)
- (modules girwasm reachcache)
- (libraries wasmrt wasmio oc_core gir_hook unix))
+ (modules girwasm reachcache desktop_prims structured_codegen generated_codegen local_alloc)
+ (libraries wasmrt wasmio oc_core gir_hook unix digestif.c))
+
+(rule
+ (targets generated_codegen.ml)
+ (deps ../core/oc_core.ml)
+ (action (with-stdout-to %{targets}
+   (run config/compiler_rewrite.exe %{dep:../core/oc_core.ml}))))

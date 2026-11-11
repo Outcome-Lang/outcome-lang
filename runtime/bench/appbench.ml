@@ -181,21 +181,30 @@ type engine = {
   step: C.value -> action -> C.db -> C.db;
   dump: unit -> C.db;
   delta: unit -> (C.db * C.db) option;
+  cache_stats: unit -> int * int * int;
+  drop_indexes: unit -> unit;
 }
+let no_cache () = 0,0,0
+let no_drop () = ()
 exception Refused of string
 let engine backend p initial f =
   let delta = ref None in
   match backend with
   | "native" -> let n = f.native () in
-      {step=(fun rid a _ -> n.act rid a); dump=n.snapshot; delta=(fun () -> None)}
+      {step=(fun rid a _ -> n.act rid a); dump=n.snapshot; delta=(fun () -> None);
+       cache_stats=no_cache; drop_indexes=no_drop}
   | "ref" -> let state = ref initial in
       {step=(fun _ _ ins -> let s,o = require "reference tick exhausted fuel" (C.tick fuel p !state ins) in
-         state:=s; o); dump=(fun () -> !state); delta=(fun () -> None)}
-  | "incr" -> let state = ref (C.ist_new fuel p initial) in
+         state:=s; o); dump=(fun () -> !state); delta=(fun () -> None);
+       cache_stats=no_cache; drop_indexes=no_drop}
+  | "incr" -> let state = ref (C.ist_new_secondary (Secondary_config.rows ()) fuel p initial) in
       let tick = if Appincrprof.enabled then Appincrprof.step else C.ist_tick in
       {step=(fun _ _ ins -> let (((s,a),d),o) = require "incremental tick bailed" (tick !state ins) in
          state:=s; delta:=Some (a,d); o);
-       dump=(fun () -> (C.ist_db !state)); delta=(fun () -> !delta)}
+       dump=(fun () -> (C.ist_db !state)); delta=(fun () -> !delta);
+       cache_stats=(fun () -> let cache=(!state).C.ist_secondary in
+         List.length cache, List.length (List.filter (fun e -> Option.is_some e.C.se_table) cache), C.secondary_used cache);
+       drop_indexes=(fun () -> state:={!state with C.ist_secondary=[]})}
   | "wasm" ->
       if not Gir_hook.enabled then failwith "wasm requires OL_GEN=1";
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
@@ -210,7 +219,8 @@ let engine backend p initial f =
         failwith "Wasm load returned reference tables";
       {step=(fun _ _ ins -> let (((t,a),d),o) = require "Wasm tick bailed (no fallback)" (C.genc_tick k !tabs ins) in
          tabs:=t; delta:=Some (a,d); o);
-       dump=(fun () -> require "Wasm dump bailed" (C.genc_dump k !tabs)); delta=(fun () -> !delta)}
+       dump=(fun () -> require "Wasm dump bailed" (C.genc_dump k !tabs)); delta=(fun () -> !delta);
+       cache_stats=no_cache; drop_indexes=no_drop}
   | _ -> failwith "backend must be native|ref|incr|wasm"
 
 let measure ticks cycle =
@@ -244,6 +254,19 @@ let run backend name n check_only =
        source Appincrprof.enabled Appincrprof.reuse_indexes);
   let p = (Elab.compile ~file:source (read_file source)).Elab.prog in
   let b = engine backend p initial f in
+  let diagnostics = not check_only && Sys.getenv_opt "APPBENCH_CACHE_DIAGNOSTICS" = Some "1" in
+  let cold_count = ref 0 in
+  let step rid a ins =
+    if diagnostics && !cold_count < 32 then begin
+      incr cold_count;
+      let before = Unix.gettimeofday () in
+      let out = b.step rid a ins in
+      let us = (Unix.gettimeofday () -. before) *. 1e6 in
+      let entries,indexes,indexed_rows = b.cache_stats () in
+      Printf.printf "APPBENCH_COLD tick=%d us=%.3f entries=%d indexes=%d indexed_rows=%d\n%!"
+        !cold_count us entries indexes indexed_rows;
+      out
+    end else b.step rid a ins in
   let state = ref initial and sequence = ref 0 in
   let expected = Array.make (Array.length f.trace) [] in
   let next_id () = incr sequence; vi (2_000_000_000 + !sequence) in
@@ -259,7 +282,7 @@ let run backend name n check_only =
       let where = Printf.sprintf "%s cycle=%d step=%d" name cycle i in
       same (where ^ ": native/reference output") want o;
       same (where ^ ": native/reference state") (oracle.snapshot ()) s;
-      let got = b.step rid a ins in
+      let got = step rid a ins in
       same (where ^ ": backend output") got want;
       same (where ^ ": backend state") (b.dump ()) s;
       (match b.delta () with
@@ -273,10 +296,11 @@ let run backend name n check_only =
   let cycle () = Array.iteri (fun i a ->
     let rid = next_id () in
     let ins = input rid a in
-    let got = b.step rid a ins in
+    let got = step rid a ins in
     same (name ^ ": timed/warm output") got (with_rid rid expected.(i))) f.trace in
   (* Dumps may flush module caches; warm again after validation. *)
   cycle ();
+  if diagnostics then while !cold_count < 32 do cycle () done;
   Appincrprof.reset ();
   (match Sys.getenv_opt "APPBENCH_LOOP_SECONDS" with
    | Some seconds when not check_only ->
@@ -290,7 +314,20 @@ let run backend name n check_only =
   Printf.printf "APPBENCH backend=%s profile=%s scale=%d facts=%d ticks=%d status=%s median_us=%.3f min_us=%.3f reps=%d samples=%d checked_ticks=%d\n%!"
     backend name n (List.length initial) (Array.length f.trace)
     (if check_only then "checked" else "ok") median minimum reps samples !sequence;
-  Appincrprof.report ()
+  Appincrprof.report ();
+  if diagnostics then begin
+    let entries,indexes,indexed_rows = b.cache_stats () in
+    Gc.full_major ();
+    let before = (Gc.stat ()).Gc.live_words * (Sys.word_size / 8) in
+    b.drop_indexes ();
+    Gc.full_major ();
+    let after = (Gc.stat ()).Gc.live_words * (Sys.word_size / 8) in
+    (* Keep the evaluator alive across both collections. Payload rows should
+       remain reachable; only the secondary cache has been removed. *)
+    ignore (Sys.opaque_identity (b.cache_stats ()));
+    Printf.printf "APPBENCH_CACHE entries=%d indexes=%d indexed_rows=%d live_bytes=%d without_cache_bytes=%d cache_bytes=%d\n%!"
+      entries indexes indexed_rows before after (before-after)
+  end
 
 (* Untimed invalidation checks for the production recursive-index memo.
    Queries observe the old state during a mutation tick, as normal OL does. *)

@@ -114,6 +114,56 @@ its unit tests also run in the standard runtime suite. The desktop macOS workflo
 builds and tests the host on macOS. A Linux headless test cannot validate native
 Windows/macOS windows, notifications or clipboard behavior.
 
+### Desktop Wasm artifacts
+
+Build `desktop/ol_wasm.exe` and a desktop host linked with Wasmtime. On Windows,
+`scripts/setup-wasmtime-windows.ps1` downloads the pinned C API archive, verifies
+its SHA-256, and generates the MinGW import library. Set `WASMTIME_DIR` to the
+directory it prints and add its `lib` directory to `PATH` before building.
+Without `WASMTIME_DIR`, the existing unavailable-Wasmtime stubs remain available
+for native-only builds.
+
+`ol-desktop APP.olapp --package OUT.exe --wasm` builds portable modules for the
+client and optional terminal program into `OUT.olapp.wasm/`. Package that
+directory and `wasmtime.dll` with the executable. The directory selects Wasm
+automatically. `OL_DESKTOP_BACKEND=native|wasm|check` overrides selection; `check`
+compares every result and carried-state dump with the native reference. A trap
+invalidates the instance and fails the tick; the desktop engine never silently
+falls back to native execution.
+
+The GUI-independent compiler is `ol-wasm APP.olapp [DIRECTORY]`. Use
+`ol-wasm --prepare APP.olapp DIRECTORY` to prepare the native Wasmtime cache on
+another platform without regenerating portable modules. Module filenames bind
+them to the exact program and fuel. `.native-PLATFORM/` is a trusted native-code
+cache, suitable for shipping as part of the application, not for accepting code
+from an untrusted cache directory. Each terminal has its own instance; compiled
+modules are shared. Speculative page ticks can be discarded and restored.
+
+The desktop extension is part of the mixed backend's **tested, trusted surface**.
+It adds structured boundary values (products, sums and lists), `upper`,
+`slice_chars`, heterogeneous sum equality, compiler-local representation
+optimization, function outlining/deduplication and local lifetime allocation.
+These additions are not covered by the existing flat-boundary compiler theorem.
+The extracted core and `OL_WASM_LIB=proved` paths retain their existing contracts.
+`desktop_wasm_checks` compares instructions with the extracted compiler and tests
+local allocation, structured codecs, two independent instances, discarded ticks
+and reclamation against the native evaluator. The established codec, primitive,
+carried-state and proved-only tests remain separate regression gates.
+
+`bench/tbench.exe APP.olapp` can run either desktop backend over identical
+synthetic terminal workloads. It reports process CPU time and peak resident
+memory, including Wasmtime allocations; OCaml heap sizes alone omit them.
+`TB_CHECK=1` compares every tick with the reference and exits nonzero on mismatch.
+These measurements exclude the WebView and child processes.
+
+Structured carried steps retain their scratch arena until reclamation. They
+leave no relocation gap, and reclaim after the arena exceeds four times the
+last loaded live image (at least 4 MiB); flat carried steps keep their existing
+policy. This avoids repeatedly copying large terminal histories on each tick.
+Cached native modules are loaded from files without copying their full image
+through the OCaml heap. Replace cache files atomically; Windows can refuse to
+replace a file while its code is mapped, which the best-effort cache tolerates.
+
 ## Examples and documentation
 
 Add every `.ol` teaching source to [examples/catalog.json](../examples/catalog.json):
