@@ -1,0 +1,3 @@
+(executables
+ (names rules_gen codec_gen)
+ (libraries compiler-libs.common))

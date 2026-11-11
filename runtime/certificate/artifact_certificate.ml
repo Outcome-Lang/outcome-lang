@@ -1,7 +1,7 @@
 (* Independently checked artifact certificates. A certificate is UNTRUSTED
    evidence, never a signature, a cached true, or authority to grant effects.
    The verifier has no dependency on the source compiler or Wasmtime. *)
-module C = Oc_core
+module C = Compiler_check_core
 module S = Cert_codec
 open Olart
 
@@ -49,7 +49,7 @@ let sx_claims = function
 
 (* This digest is the deployer's optional pin for an approved program AND its
    complete contract. It is not a client assertion about original source. *)
-let contract_hash c = hash (to_string (L [S identity; A Cert_backend.profile; claims_sx c]))
+let contract_hash c = hash (to_string (L [S identity; A Cert_profile.profile; claims_sx c]))
 
 let read_bounded path limit =
   let ic = open_in_bin path in
@@ -139,31 +139,27 @@ let check_evidence steps c evidence = with_budget steps (fun () ->
 let verify ?(steps = 1_000_000) ?expected_contract ~artifact ~certificate () = protect (fun () ->
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
   let cert = S.parse certificate in
-  let c, digest, evidence = match cert with
-    | L [A "ol-artifact-certificate-2"; S id; A profile; S digest; claims; evidence] ->
+  let c, digest, evidence, translation = match cert with
+    | L [A "ol-artifact-certificate-3"; S id; A profile; S digest; claims; evidence; translation] ->
         require (id = identity) "certificate checker/backend identity mismatch";
-        require (profile = Cert_backend.profile) "unsupported certificate backend profile";
-        (sx_claims claims, digest, sx_evidence evidence)
+        require (profile = Cert_profile.profile) "unsupported certificate backend profile";
+        (sx_claims claims, digest, sx_evidence evidence, translation)
     | _ -> reject "unsupported or malformed artifact certificate"
   in
   require (String.length digest = 64 && digest = hash artifact) "WASM artifact hash mismatch";
   let contract = contract_hash c in
   Option.iter (fun wanted -> require (wanted = contract) "approved program/contract mismatch") expected_contract;
   check_evidence steps c evidence;
-  let expected, inputs, outputs = match Cert_backend.generate c.program with
-    | Error e -> reject e | Ok result -> result in
-  (* Whole-byte comparison is deliberate: even an added custom section or an
-     unused function is refused. Never accept only a self-reported hash. *)
-  require (artifact = expected) "WASM is not the certified program's exact backend output";
+  let inputs, outputs = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
   { claims = c; bytes = artifact; digest; contract; inputs; outputs })
 
 let issue ?(steps = 1_000_000) c = protect (fun () ->
   (* Typed construction still passes through the upload decoder, including its
      bounds, so the producer cannot issue a certificate this verifier cannot read. *)
   let (), evidence = with_budget steps (fun () -> Ol_proof_hints.collect (fun () -> check_claims c)) in
-  let artifact, _, _ = match Cert_backend.generate c.program with Error e -> reject e | Ok x -> x in
-  let certificate = to_string (L [A "ol-artifact-certificate-2"; S identity;
-    A Cert_backend.profile; S (hash artifact); claims_sx c; evidence_sx evidence]) ^ "\n" in
+  let artifact, translation = Compiler_prover.issue c.program in
+  let certificate = to_string (L [A "ol-artifact-certificate-3"; S identity;
+    A Cert_profile.profile; S (hash artifact); claims_sx c; evidence_sx evidence; translation]) ^ "\n" in
   match verify ~steps ~artifact ~certificate () with
   | Error e -> reject e | Ok checked -> (checked, certificate))
 
@@ -212,9 +208,9 @@ let write ~path (v, certificate) =
   write_atomic (path ^ ".olcert") certificate
 
 let report v = Printf.sprintf
-  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation proofs checked; code generation replayed\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
+  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation and compiler equations checked; complete WASM bytes matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)
   (List.length v.claims.answers) (List.length v.claims.lives)
   (List.length (List.filter (fun (r,_) -> role v.claims.program r = Some C.Input) v.claims.properties))
-  (List.length v.claims.input_keys) Cert_backend.profile Cert_backend.fuel
+  (List.length v.claims.input_keys) Cert_profile.profile Cert_profile.fuel

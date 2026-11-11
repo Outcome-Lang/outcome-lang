@@ -26,16 +26,17 @@ let base : A.claims = {
 }
 let property n = ("result", {C.pvars0 = ["n"]; pbody = C.PfGuard (C.EBin (C.OEq, C.EVar "n", int n))})
 let default_evidence = ref (L [])
-let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-2"; S A.identity;
+let default_translation = ref (L [])
+let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-3"; S A.identity;
   A Cert_backend.profile; S (A.hash artifact); L [
     S.prog_sx c.program; S.seq fact_sx c.initial; S.seq prop_sx c.properties;
     S.seq prop_sx c.next_properties; S.keys_sx c.input_keys; S.keys_sx c.state_keys;
-    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]; !default_evidence])
+    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]; !default_evidence; !default_translation])
 
 let () =
   let original = { base with properties = [property 1] } in
   let v, cert = expect "issue" (A.issue original) in
-  default_evidence := (match S.parse cert with L [_;_;_;_;_;p] -> p | _ -> assert false);
+  (match S.parse cert with L [_;_;_;_;_;p;t] -> default_evidence := p; default_translation := t | _ -> assert false);
   let wasm = A.artifact v in
   let verify ?expected_contract artifact certificate = A.verify ?expected_contract ~artifact ~certificate () in
   ignore (expect "verify" (verify wasm cert));
@@ -52,12 +53,12 @@ let () =
   (* A valid WASM custom section, not just a corrupt byte stream. *)
   let extra = wasm ^ "\000\004\001xhi" in
   refuses "extra section" "hash mismatch" (verify extra cert);
-  refuses "extra section with recomputed digest" "exact backend output" (verify extra (encode extra original));
+  refuses "extra section with recomputed digest" "certified module" (verify extra (encode extra original));
   let other = expect "different program" (Cert_backend.generate {base.program with C.strata = [[rule "result" 2]]}) in
   let other, _, _ = other in
-  refuses "replacement WASM and recomputed hash" "exact backend output" (verify other (encode other original));
+  refuses "replacement WASM and recomputed hash" "certified module" (verify other (encode other original));
   let _, base_cert = expect "base evidence" (A.issue base) in
-  default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p] -> p | _ -> assert false);
+  default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p;_] -> p | _ -> assert false);
   refuses "forged true" "property certificate rejected"
     (verify wasm (encode wasm {base with properties = [property 2]}));
   refuses "forged next property" "next-property certificate rejected"
@@ -98,7 +99,7 @@ let () =
   let replace_header f = match tree with L fields -> to_string (L (List.mapi f fields)) | _ -> assert false in
   let with_evidence p = replace_header (fun i x -> if i = 5 then p else x) in
   refuses "missing proof cannot search" "certificate rejected" (verify wasm (with_evidence (L [])));
-  let k, ps = match tree with L [_;_;_;_;_; L (L [k; L ps] :: _)] -> k, ps | _ -> failwith "no fixture refutations" in
+  let k, ps = match tree with L [_;_;_;_;_; L (L [k; L ps] :: _);_] -> k, ps | _ -> failwith "no fixture refutations" in
   refuses "duplicate proof key" "duplicate refutation query"
     (verify wasm (with_evidence (L [L [k; L ps]; L [k; L ps]])));
   refuses "forged contradiction" "certificate rejected"
@@ -114,6 +115,10 @@ let () =
   refuses "proof budget" "verification budget" (A.verify ~steps:1 ~artifact:wasm ~certificate:cert ());
   refuses "legacy certificate" "malformed" (verify wasm
     (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-1" else x)));
+  refuses "replay-only certificate" "malformed" (verify wasm
+    (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-2" else x)));
+  refuses "missing translation cannot regenerate" "compiler certificate" (verify wasm
+    (replace_header (fun i x -> if i = 6 then L [] else x)));
   refuses "identity" "identity mismatch" (verify wasm (replace_header (fun i x -> if i = 1 then S (String.make 64 '0') else x)));
   refuses "profile" "backend profile" (verify wasm (replace_header (fun i x -> if i = 2 then A "bench" else x)));
   refuses "oversized certificate" "16 MiB" (verify wasm (String.make (S.max_bytes + 1) 'x'));

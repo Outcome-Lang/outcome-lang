@@ -52,7 +52,7 @@ response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
     run([verify, str(wasm)], ok=False, why="hash mismatch")
     cert.write_bytes(original_cert.replace(hashlib.sha256(original).hexdigest().encode(),
                                           hashlib.sha256(smuggled).hexdigest().encode()))
-    run([verify, str(wasm)], ok=False, why="exact backend output")
+    run([verify, str(wasm)], ok=False, why="certified module")
     wasm.write_bytes(original)
     cert.write_bytes(original_cert + b"\n(extra executable)")
     run([verify, str(wasm)], ok=False, why="trailing certificate data")

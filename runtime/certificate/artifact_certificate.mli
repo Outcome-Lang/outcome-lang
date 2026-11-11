@@ -1,7 +1,9 @@
 (** Untrusted, independently checked certificates for exact WASM tick artifacts.
     No source compiler, disk proof cache or Wasmtime is involved in verification.
-    Refutation trees replace case-split search. Code generation is still
-    replayed: this is not yet a compiler proof certificate or succinct proof. *)
+    Refutation trees replace case-split search. Bottom-up compiler equations
+    replace recursive compilation; a streaming matcher checks every WASM byte.
+    The equation adapter/kernel and binary matcher are trusted OCaml code,
+    not a new Rocq-proved translation checker or a succinct proof system. *)
 type claims = {
   program : Oc_core.prog;
   initial : Oc_core.db;

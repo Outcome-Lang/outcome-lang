@@ -1,8 +1,28 @@
 (library
  (name olcert)
  (wrapped false)
- (modules cert_codec cert_backend artifact_identity artifact_certificate)
+ (modules cert_codec compiler_dag compiler_schema compiler_codec compiler_check_core compiler_rules
+          wasm_match compiler_certificate compiler_prover cert_profile artifact_identity artifact_certificate)
  (libraries oc_core olart ol_proof_hints zarith digestif.c unix))
+
+; Only differential tests link the old whole-program backend entry point.
+(library
+ (name cert_reference)
+ (wrapped false)
+ (modules cert_backend)
+ (libraries oc_core olcert))
+
+(rule
+ (targets compiler_rules.ml compiler_check_core.ml)
+ (deps ../core/oc_core.ml)
+ (action (run %{exe:../certificate_tools/rules_gen.exe} %{dep:../core/oc_core.ml}
+              compiler_rules.ml compiler_check_core.ml)))
+
+(rule
+ (target compiler_codec.ml)
+ (deps ../core/oc_core.mli compiler_schema.ml)
+ (action (run %{exe:../certificate_tools/codec_gen.exe} %{dep:../core/oc_core.mli}
+              %{dep:compiler_schema.ml} %{target})))
 
 ; Identity is independent of the build path, executable format and local flags.
 ; It pins the extracted checker, generator, encoder, primitive library and wire
@@ -11,13 +31,18 @@
  (target artifact_identity.ml)
  (deps identity.py ../core/oc_core.ml ../artifact/olart.ml
        ../proof_hints/ol_proof_hints.ml
-       cert_codec.ml cert_backend.ml artifact_certificate.ml)
+       compiler_dag.ml compiler_schema.ml compiler_codec.ml compiler_rules.ml
+       compiler_check_core.ml compiler_certificate.ml wasm_match.ml cert_profile.ml
+       cert_codec.ml artifact_certificate.ml)
  (action
   (with-stdout-to %{target}
    (run python3 %{dep:identity.py} %{dep:../core/oc_core.ml}
+        %{dep:compiler_dag.ml} %{dep:compiler_schema.ml} %{dep:compiler_codec.ml}
+        %{dep:compiler_rules.ml} %{dep:compiler_check_core.ml} %{dep:compiler_certificate.ml}
+        %{dep:wasm_match.ml} %{dep:cert_profile.ml}
         %{dep:../proof_hints/ol_proof_hints.ml}
         %{dep:../artifact/olart.ml} %{dep:cert_codec.ml}
-        %{dep:cert_backend.ml} %{dep:artifact_certificate.ml}))))
+        %{dep:artifact_certificate.ml}))))
 
 (executable
  (name olverify)

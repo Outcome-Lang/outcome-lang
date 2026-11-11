@@ -1,16 +1,11 @@
 (* A fixed backend profile: no environment-dependent experimental rewrites,
    unproved benchmark primitives, imported host code, native blobs or caches.
-   Verification reconstructs the complete module, not just its exports. *)
+   Reference implementation used by differential tests. Admission uses checked
+   compiler equations and a streaming binary matcher instead of this backend. *)
 module C = Oc_core
-let profile = "ol-tick-proved-v1"
-let fuel = 100_000
-
-let schemas p rs =
-  let rec loop = function
-    | [] -> Some []
-    | r :: rs -> (match C.cols p.C.decls r, loop rs with
-        | Some ts, Some rest -> Some (ts :: rest) | _ -> None)
-  in loop rs
+let profile = Cert_profile.profile
+let fuel = Cert_profile.fuel
+let schemas = Cert_profile.schemas
 
 let generate p =
   match C.gen fuel p with

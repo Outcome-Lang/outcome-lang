@@ -3048,9 +3048,13 @@ the state, which storage and replication use as they do any tick's.
 `OUT.wasm.olcert`. `ol verify OUT.wasm` checks the artifact without its source;
 `--expect-contract SHA256` pins an approved program and its claims. Artifact
 generation uses a fixed profile with only proved primitives and no experimental
-rewrites. Verification checks supplied refutation trees instead of repeating
-case-split search, and still reconstructs the exact WASM bytes;
-it does not trust uploaded proof-cache successes or native compiled objects.
+rewrites. Verification checks supplied refutation trees and bottom-up compiler
+equations, then matches every submitted WASM byte against the certified module.
+It does not call the recursive backend or regenerate a binary. The new compiler
+equation adapter and matcher are trusted OCaml code; this is not a succinct proof
+system, and checking these explicit certificates is currently slower than the
+backend on small fixtures. Uploaded proof-cache successes and native compiled
+objects are never evidence.
 See [artifact certificates](artifact-certificates.md) for the format, standalone
 verifier, input premises, verification costs and hosting boundaries.
 

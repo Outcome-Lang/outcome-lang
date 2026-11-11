@@ -99,7 +99,7 @@
 (test
  (name artifact_certificates)
  (modules artifact_certificates)
- (libraries oc_core olart olcert zarith))
+ (libraries oc_core olart olcert cert_reference zarith))
 
 (rule
  (alias runtest)
@@ -252,3 +252,13 @@
  (name refutation_certificates)
  (modules refutation_certificates)
  (libraries oc_core ol_proof_hints zarith))
+
+(test
+ (name compiler_certificates)
+ (modules compiler_certificates)
+ (libraries oc_core olart olcert cert_reference ollang zarith unix))
+
+(test
+ (name wasm_match_checks)
+ (modules wasm_match_checks)
+ (libraries oc_core olcert zarith))
