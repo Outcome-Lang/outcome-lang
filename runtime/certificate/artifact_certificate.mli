@@ -1,6 +1,7 @@
 (** Untrusted, independently checked certificates for exact WASM tick artifacts.
     No source compiler, disk proof cache or Wasmtime is involved in verification.
-    This is a replay certificate, not a signature or a succinct proof. *)
+    Refutation trees replace case-split search. Code generation is still
+    replayed: this is not yet a compiler proof certificate or succinct proof. *)
 type claims = {
   program : Oc_core.prog;
   initial : Oc_core.db;

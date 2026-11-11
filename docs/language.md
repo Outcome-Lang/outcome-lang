@@ -3048,7 +3048,8 @@ the state, which storage and replication use as they do any tick's.
 `OUT.wasm.olcert`. `ol verify OUT.wasm` checks the artifact without its source;
 `--expect-contract SHA256` pins an approved program and its claims. Artifact
 generation uses a fixed profile with only proved primitives and no experimental
-rewrites. Verification reruns core checks and reconstructs the exact WASM bytes;
+rewrites. Verification checks supplied refutation trees instead of repeating
+case-split search, and still reconstructs the exact WASM bytes;
 it does not trust uploaded proof-cache successes or native compiled objects.
 See [artifact certificates](artifact-certificates.md) for the format, standalone
 verifier, input premises, verification costs and hosting boundaries.

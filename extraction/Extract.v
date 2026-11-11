@@ -290,6 +290,22 @@ Extract Constant char_count =>
    sound (see the header of [theories/Cache.v]). *)
 Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
 
+(* The artifact path uses the UNCACHED checkers. Every candidate in RFCheck is
+   checked by refutation_ok, whose soundness is proved for arbitrary evidence.
+   Missing/malformed evidence cannot invoke refute_go. Ordinary compilation
+   keeps RFSearch. Ordinals route candidates, never assert truth. Decode/token
+   helpers are exported before use. *)
+Extract Constant refutation_mode_for =>
+  "(fun _ _ -> match Ol_proof_hints.next () with
+     | Ol_proof_hints.Search -> RFSearch
+     | Ol_proof_hints.Record -> RFRecord
+     | Ol_proof_hints.Check None -> RFCheck []
+     | Ol_proof_hints.Check (Some tokens) -> RFCheck
+         (match read_refutation 4096 tokens with
+            | Some (p, []) -> [p] | _ -> []))".
+Extract Constant record_refutation =>
+  "(fun _ _ p -> Ol_proof_hints.record (refutation_tokens p []); p)".
+
 (* SHA-256, HMAC-SHA256 and PBKDF2-HMAC-SHA256 ([Crypto.v]) as the Int32
    OCaml of runtime/crypto/olcrypto.ml, which runs the same natively and in
    ol.js. The definitions, extracted as they are ([*_ref]), are what
@@ -467,6 +483,7 @@ Extract Constant decode_rels_n =>
 Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
+  refutation_tokens read_refutation
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref

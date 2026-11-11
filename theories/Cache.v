@@ -34,7 +34,13 @@
       [.ol-cache/FILE.proofs] with no integrity check: it is trusted like
       the compiler itself, and anyone who can write it can make the compiler
       accept an obligation that does not hold. Delete the directory (or use
-      [ol check --fresh]) to check everything again. *)
+      [ol check --fresh]) to check everything again.
+
+    Artifact certificate verification uses only the UNCACHED checkers. Its
+    extracted refutation mode checks supplied evidence and can change which
+    searches succeed; the extensional equalities here unfold the ordinary
+    RFSearch definition and are not asserted for that stateful routing mode.
+    Refutation soundness covers every mode and every proposed proof. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Arith.
 From OC Require Import Types Expr Rules Safety Semantics Props Outcomes Protocol Platform Temporal Static Answers.
@@ -125,7 +131,7 @@ Qed.
 
 Lemma refute_ext : forall fuel G G' lits todo, aenv_eq G G' ->
   refute fuel G lits todo = refute fuel G' lits todo.
-Proof. intros. unfold refute. rewrite (refute_go_ext _ _ G G' _ _ H). reflexivity. Qed.
+Proof. intros. unfold refute, refutation_mode_for. rewrite (refute_go_ext _ _ G G' _ _ H). reflexivity. Qed.
 
 (** ** Agreement: two programs that say the same about some relations *)
 

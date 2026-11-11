@@ -118,20 +118,38 @@ let with_budget steps f =
   Ol_budget.steps := steps;
   Fun.protect ~finally:(fun () -> Ol_budget.steps := old) f
 
+let evidence_sx ps = S.seq (S.tup S.num (S.seq S.num)) ps
+let sx_evidence x =
+  let ps = S.list (S.pair S.nat (S.list S.nat)) x in
+  require (List.length ps <= 20_000) "too many refutation queries";
+  let seen = Hashtbl.create (List.length ps) in
+  List.iter (fun (k, tokens) ->
+    require (not (Hashtbl.mem seen k)) "duplicate refutation query";
+    Hashtbl.add seen k ();
+    require (List.for_all (fun t -> t <= 10) tokens) "invalid refutation tag";
+    match C.read_refutation 4096 tokens with
+    | Some (_, []) -> () | _ -> reject "malformed refutation tree") ps;
+  ps
+
+let check_evidence steps c evidence = with_budget steps (fun () ->
+  let count = List.fold_left (fun n (_, p) -> n + List.length p) 0 evidence in
+  require (count <= steps) "refutation evidence exceeds verification budget";
+  Ol_proof_hints.check evidence (fun () -> check_claims c))
+
 let verify ?(steps = 1_000_000) ?expected_contract ~artifact ~certificate () = protect (fun () ->
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
   let cert = S.parse certificate in
-  let c, digest = match cert with
-    | L [A "ol-artifact-certificate-1"; S id; A profile; S digest; claims] ->
+  let c, digest, evidence = match cert with
+    | L [A "ol-artifact-certificate-2"; S id; A profile; S digest; claims; evidence] ->
         require (id = identity) "certificate checker/backend identity mismatch";
         require (profile = Cert_backend.profile) "unsupported certificate backend profile";
-        (sx_claims claims, digest)
+        (sx_claims claims, digest, sx_evidence evidence)
     | _ -> reject "unsupported or malformed artifact certificate"
   in
   require (String.length digest = 64 && digest = hash artifact) "WASM artifact hash mismatch";
   let contract = contract_hash c in
   Option.iter (fun wanted -> require (wanted = contract) "approved program/contract mismatch") expected_contract;
-  with_budget steps (fun () -> check_claims c);
+  check_evidence steps c evidence;
   let expected, inputs, outputs = match Cert_backend.generate c.program with
     | Error e -> reject e | Ok result -> result in
   (* Whole-byte comparison is deliberate: even an added custom section or an
@@ -142,9 +160,10 @@ let verify ?(steps = 1_000_000) ?expected_contract ~artifact ~certificate () = p
 let issue ?(steps = 1_000_000) c = protect (fun () ->
   (* Typed construction still passes through the upload decoder, including its
      bounds, so the producer cannot issue a certificate this verifier cannot read. *)
+  let (), evidence = with_budget steps (fun () -> Ol_proof_hints.collect (fun () -> check_claims c)) in
   let artifact, _, _ = match Cert_backend.generate c.program with Error e -> reject e | Ok x -> x in
-  let certificate = to_string (L [A "ol-artifact-certificate-1"; S identity;
-    A Cert_backend.profile; S (hash artifact); claims_sx c]) ^ "\n" in
+  let certificate = to_string (L [A "ol-artifact-certificate-2"; S identity;
+    A Cert_backend.profile; S (hash artifact); claims_sx c; evidence_sx evidence]) ^ "\n" in
   match verify ~steps ~artifact ~certificate () with
   | Error e -> reject e | Ok checked -> (checked, certificate))
 
@@ -193,7 +212,7 @@ let write ~path (v, certificate) =
   write_atomic (path ^ ".olcert") certificate
 
 let report v = Printf.sprintf
-  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
+  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation proofs checked; code generation replayed\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)
   (List.length v.claims.answers) (List.length v.claims.lives)

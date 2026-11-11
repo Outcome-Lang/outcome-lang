@@ -17685,10 +17685,307 @@ let rec refute_go fuel budget g lits todo =
       budget)
     fuel
 
+type refutation =
+| RFTheory
+| RFFalse
+| RFStep of refutation
+| RFDelay of refutation
+| RFBounds of refutation
+| RFPrune of refutation
+| RFSort of refutation
+| RFLeft of refutation
+| RFRight of refutation
+| RFSmall of refutation
+| RFSplit of refutation * refutation
+
+(** val refutation_ok : aenv -> lit list -> hf list -> refutation -> bool **)
+
+let rec refutation_ok g lits todo = function
+| RFTheory -> theory_full g lits
+| RFFalse -> existsb is_hf todo
+| RFStep q ->
+  (match todo with
+   | [] -> false
+   | h :: rest ->
+     (match h with
+      | HT -> refutation_ok g lits rest q
+      | HL l0 ->
+        (match expand_any g l0 with
+         | Some h1 -> refutation_ok g lits (h1 :: rest) q
+         | None -> refutation_ok g (l0 :: lits) rest q)
+      | HA (a, b0) -> refutation_ok g lits (a :: (b0 :: rest)) q
+      | _ -> false))
+| RFDelay q ->
+  (match todo with
+   | [] -> false
+   | h :: rest ->
+     (match h with
+      | HO (a, b0) ->
+        refutation_ok g lits
+          (List.append (List.filter (fun x -> negb (is_or x)) rest)
+            (List.append (List.filter is_or rest) ((HO (a, b0)) :: [])))
+          q
+      | _ -> false))
+| RFBounds q ->
+  refutation_ok g (List.append (new_bounds g lits todo) lits) todo q
+| RFPrune q -> refutation_ok g lits (List.map (prune g lits) todo) q
+| RFSort q ->
+  refutation_ok g lits
+    (List.append (List.filter (fun x -> negb (is_or x)) todo)
+      (List.filter is_or todo))
+    q
+| RFLeft q ->
+  (match split_comp lits todo with
+   | Some p0 ->
+     let (p1, _) = p0 in let (cl, ct0) = p1 in refutation_ok g cl ct0 q
+   | None -> false)
+| RFRight q ->
+  (match split_comp lits todo with
+   | Some p0 -> let (_, rt) = p0 in refutation_ok g lits rt q
+   | None -> false)
+| RFSmall q -> refutation_ok g lits (pick_small todo) q
+| RFSplit (a, b0) ->
+  (match todo with
+   | [] -> false
+   | h :: rest ->
+     (match h with
+      | HO (x, y) ->
+        (&&) (refutation_ok g lits (x :: rest) a)
+          (refutation_ok g lits (y :: rest) b0)
+      | _ -> false))
+
+(** val produce_refutation :
+    int -> int -> aenv -> lit list -> hf list -> refutation option * int **)
+
+let rec produce_refutation fuel budget g lits todo =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> (None, 0))
+    (fun n0 ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> (None, 0))
+      (fun k0 ->
+      let wrap0 = fun f res0 -> ((option_map f (fst res0)), (snd res0)) in
+      (match todo with
+       | [] -> ((if theory_full g lits then Some RFTheory else None), k0)
+       | h :: rest ->
+         (match h with
+          | HT ->
+            wrap0 (fun x -> RFStep x) (produce_refutation n0 k0 g lits rest)
+          | HF -> ((Some RFFalse), k0)
+          | HL l0 ->
+            wrap0 (fun x -> RFStep x)
+              (match expand_any g l0 with
+               | Some h1 -> produce_refutation n0 k0 g lits (h1 :: rest)
+               | None -> produce_refutation n0 k0 g (l0 :: lits) rest)
+          | HA (a, b0) ->
+            wrap0 (fun x -> RFStep x)
+              (produce_refutation n0 k0 g lits (a :: (b0 :: rest)))
+          | HO (a, b0) ->
+            if existsb (fun x -> negb (is_or x)) rest
+            then wrap0 (fun x -> RFDelay x)
+                   (produce_refutation n0 k0 g lits
+                     (List.append
+                       (List.filter (fun x -> negb (is_or x)) rest)
+                       (List.append (List.filter is_or rest) ((HO (a,
+                         b0)) :: []))))
+            else if theory g lits
+                 then ((Some RFTheory), k0)
+                 else (match new_bounds g lits ((HO (a, b0)) :: rest) with
+                       | [] ->
+                         let ps =
+                           List.map (prune g lits) ((HO (a, b0)) :: rest)
+                         in
+                         if existsb is_hf ps
+                         then ((Some (RFPrune RFFalse)), k0)
+                         else if existsb (fun x -> negb (is_or x)) ps
+                              then wrap0 (fun p -> RFPrune (RFSort p))
+                                     (produce_refutation n0 k0 g lits
+                                       (List.append
+                                         (List.filter (fun x ->
+                                           negb (is_or x)) ps)
+                                         (List.filter is_or ps)))
+                              else (match split_comp lits ps with
+                                    | Some p ->
+                                      let (p0, rt) = p in
+                                      let (cl, ct0) = p0 in
+                                      let (o, k') =
+                                        produce_refutation n0 k0 g cl ct0
+                                      in
+                                      (match o with
+                                       | Some p1 ->
+                                         ((Some (RFPrune (RFLeft p1))), k')
+                                       | None ->
+                                         wrap0 (fun p1 -> RFPrune (RFRight
+                                           p1))
+                                           (produce_refutation n0 k' g lits
+                                             rt))
+                                    | None ->
+                                      (match pick_small ps with
+                                       | [] -> (None, k0)
+                                       | h1 :: rs ->
+                                         (match h1 with
+                                          | HO (x, y) ->
+                                            let (o, k') =
+                                              produce_refutation n0 k0 g lits
+                                                (x :: rs)
+                                            in
+                                            (match o with
+                                             | Some p ->
+                                               wrap0 (fun q -> RFPrune
+                                                 (RFSmall (RFSplit (p, q))))
+                                                 (produce_refutation n0 k' g
+                                                   lits (y :: rs))
+                                             | None -> (None, k'))
+                                          | _ -> (None, k0))))
+                       | l0 :: l1 ->
+                         wrap0 (fun x -> RFBounds x)
+                           (produce_refutation n0 k0 g
+                             (List.append (l0 :: l1) lits) ((HO (a,
+                             b0)) :: rest))))))
+      budget)
+    fuel
+
+(** val refutation_tokens : refutation -> int list -> int list **)
+
+let rec refutation_tokens p tail =
+  match p with
+  | RFTheory -> 0 :: tail
+  | RFFalse -> (Stdlib.Int.succ 0) :: tail
+  | RFStep q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)) :: (refutation_tokens q tail)
+  | RFDelay q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))) :: (refutation_tokens q tail)
+  | RFBounds q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))) :: (refutation_tokens q tail)
+  | RFPrune q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))) :: (refutation_tokens q tail)
+  | RFSort q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: (refutation_tokens q tail)
+  | RFLeft q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))) :: (refutation_tokens q tail)
+  | RFRight q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))) :: (refutation_tokens q tail)
+  | RFSmall q ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))))))) :: (refutation_tokens q tail)
+  | RFSplit (a, b0) ->
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))) :: (refutation_tokens a (refutation_tokens b0 tail))
+
+(** val read_refutation :
+    int -> int list -> (refutation * int list) option **)
+
+let rec read_refutation fuel xs =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n0 ->
+    match xs with
+    | [] -> None
+    | tag1 :: rest ->
+      let unary = fun f ->
+        option_map (fun pc0 -> ((f (fst pc0)), (snd pc0)))
+          (read_refutation n0 rest)
+      in
+      ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+         (fun _ -> Some (RFTheory, rest))
+         (fun n1 ->
+         (fun fO fS n -> if n=0 then fO () else fS (n-1))
+           (fun _ -> Some (RFFalse, rest))
+           (fun n2 ->
+           (fun fO fS n -> if n=0 then fO () else fS (n-1))
+             (fun _ -> unary (fun x -> RFStep x))
+             (fun n3 ->
+             (fun fO fS n -> if n=0 then fO () else fS (n-1))
+               (fun _ -> unary (fun x -> RFDelay x))
+               (fun n4 ->
+               (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                 (fun _ -> unary (fun x -> RFBounds x))
+                 (fun n5 ->
+                 (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                   (fun _ -> unary (fun x -> RFPrune x))
+                   (fun n6 ->
+                   (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                     (fun _ -> unary (fun x -> RFSort x))
+                     (fun n7 ->
+                     (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                       (fun _ -> unary (fun x -> RFLeft x))
+                       (fun n8 ->
+                       (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                         (fun _ -> unary (fun x -> RFRight x))
+                         (fun n9 ->
+                         (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                           (fun _ -> unary (fun x -> RFSmall x))
+                           (fun n10 ->
+                           (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                             (fun _ ->
+                             match read_refutation n0 rest with
+                             | Some p ->
+                               let (a, rest') = p in
+                               option_map (fun pc0 -> ((RFSplit (a,
+                                 (fst pc0))), (snd pc0)))
+                                 (read_refutation n0 rest')
+                             | None -> None)
+                             (fun _ -> None)
+                             n10)
+                           n9)
+                         n8)
+                       n7)
+                     n6)
+                   n5)
+                 n4)
+               n3)
+             n2)
+           n1)
+         tag1))
+    fuel
+
+type refutation_mode =
+| RFSearch
+| RFRecord
+| RFCheck of refutation list
+
+(** val refutation_mode_for : lit list -> hf list -> refutation_mode **)
+
+let refutation_mode_for = (fun _ _ -> match Ol_proof_hints.next () with
+     | Ol_proof_hints.Search -> RFSearch
+     | Ol_proof_hints.Record -> RFRecord
+     | Ol_proof_hints.Check None -> RFCheck []
+     | Ol_proof_hints.Check (Some tokens) -> RFCheck
+         (match read_refutation 4096 tokens with
+            | Some (p, []) -> [p] | _ -> []))
+
+(** val record_refutation :
+    lit list -> hf list -> refutation -> refutation **)
+
+let record_refutation = (fun _ _ p -> Ol_proof_hints.record (refutation_tokens p []); p)
+
 (** val refute : int -> aenv -> lit list -> hf list -> lit list option **)
 
 let refute fuel g lits todo =
-  fst (refute_go fuel fuel g lits todo)
+  match refutation_mode_for lits todo with
+  | RFSearch -> fst (refute_go fuel fuel g lits todo)
+  | RFRecord ->
+    (match fst (produce_refutation fuel fuel g lits todo) with
+     | Some p ->
+       if refutation_ok g lits todo (record_refutation lits todo p)
+       then None
+       else Some (gave_up :: lits)
+     | None -> Some (gave_up :: lits))
+  | RFCheck ps ->
+    if existsb (refutation_ok g lits todo) ps
+    then None
+    else Some (gave_up :: lits)
 
 (** val insts : literal list -> (rel * pat list) list **)
 

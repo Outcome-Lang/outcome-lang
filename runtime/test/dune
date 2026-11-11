@@ -247,3 +247,8 @@
   (setenv OL_GEN check
    (setenv OL_WASM_LIB proved
     (run %{test})))))
+
+(test
+ (name refutation_certificates)
+ (modules refutation_certificates)
+ (libraries oc_core ol_proof_hints zarith))

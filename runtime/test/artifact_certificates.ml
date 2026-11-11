@@ -25,15 +25,17 @@ let base : A.claims = {
   derived_keys = ["result", []]; answers = []; lives = [];
 }
 let property n = ("result", {C.pvars0 = ["n"]; pbody = C.PfGuard (C.EBin (C.OEq, C.EVar "n", int n))})
-let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-1"; S A.identity;
+let default_evidence = ref (L [])
+let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-2"; S A.identity;
   A Cert_backend.profile; S (A.hash artifact); L [
     S.prog_sx c.program; S.seq fact_sx c.initial; S.seq prop_sx c.properties;
     S.seq prop_sx c.next_properties; S.keys_sx c.input_keys; S.keys_sx c.state_keys;
-    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]])
+    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]; !default_evidence])
 
 let () =
   let original = { base with properties = [property 1] } in
   let v, cert = expect "issue" (A.issue original) in
+  default_evidence := (match S.parse cert with L [_;_;_;_;_;p] -> p | _ -> assert false);
   let wasm = A.artifact v in
   let verify ?expected_contract artifact certificate = A.verify ?expected_contract ~artifact ~certificate () in
   ignore (expect "verify" (verify wasm cert));
@@ -54,6 +56,8 @@ let () =
   let other = expect "different program" (Cert_backend.generate {base.program with C.strata = [[rule "result" 2]]}) in
   let other, _, _ = other in
   refuses "replacement WASM and recomputed hash" "exact backend output" (verify other (encode other original));
+  let _, base_cert = expect "base evidence" (A.issue base) in
+  default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p] -> p | _ -> assert false);
   refuses "forged true" "property certificate rejected"
     (verify wasm (encode wasm {base with properties = [property 2]}));
   refuses "forged next property" "next-property certificate rejected"
@@ -80,7 +84,8 @@ let () =
   refuses "forged liveness" "liveness certificate rejected"
     (verify wasm (encode wasm {base with lives = [never]}));
   let assumption = ("request", { C.pvars0 = ["rid"]; pbody = C.PfGuard (C.EBin (C.OLt, int 0, C.EVar "rid")) }) in
-  let premise = expect "input premise" (verify wasm (encode wasm {base with properties = [assumption]})) in
+  let premise, premise_cert = expect "input premise issuance" (A.issue {base with properties = [assumption]}) in
+  let premise = expect "input premise" (verify (A.artifact premise) premise_cert) in
   assert (A.inputs_ok premise ["request", [z 1]]);
   assert (not (A.inputs_ok premise ["request", [z 0]]));
   List.iter (fun (label, bytes) -> match verify wasm bytes with Error _ -> () | Ok _ -> failwith label)
@@ -91,6 +96,24 @@ let () =
      "atom", String.make 5000 'x'; "native serialization", Marshal.to_string base [] ];
   let tree = S.parse cert in
   let replace_header f = match tree with L fields -> to_string (L (List.mapi f fields)) | _ -> assert false in
+  let with_evidence p = replace_header (fun i x -> if i = 5 then p else x) in
+  refuses "missing proof cannot search" "certificate rejected" (verify wasm (with_evidence (L [])));
+  let k, ps = match tree with L [_;_;_;_;_; L (L [k; L ps] :: _)] -> k, ps | _ -> failwith "no fixture refutations" in
+  refuses "duplicate proof key" "duplicate refutation query"
+    (verify wasm (with_evidence (L [L [k; L ps]; L [k; L ps]])));
+  refuses "forged contradiction" "certificate rejected"
+    (verify wasm (with_evidence (L [L [k; L [A "1"]]])));
+  refuses "unknown proof rule" "invalid refutation tag"
+    (verify wasm (with_evidence (L [L [k; L [A "11"]]])));
+  refuses "truncated proof" "malformed refutation tree"
+    (verify wasm (with_evidence (L [L [k; L [A "10"; A "0"]]])));
+  refuses "trailing proof" "malformed refutation tree"
+    (verify wasm (with_evidence (L [L [k; L [A "0"; A "0"]]])));
+  refuses "proof depth" "malformed refutation tree"
+    (verify wasm (with_evidence (L [L [k; L (List.init 4096 (fun _ -> A "2") @ [A "0"])]])));
+  refuses "proof budget" "verification budget" (A.verify ~steps:1 ~artifact:wasm ~certificate:cert ());
+  refuses "legacy certificate" "malformed" (verify wasm
+    (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-1" else x)));
   refuses "identity" "identity mismatch" (verify wasm (replace_header (fun i x -> if i = 1 then S (String.make 64 '0') else x)));
   refuses "profile" "backend profile" (verify wasm (replace_header (fun i x -> if i = 2 then A "bench" else x)));
   refuses "oversized certificate" "16 MiB" (verify wasm (String.make (S.max_bytes + 1) 'x'));
@@ -105,4 +128,5 @@ let () =
   let lcert = C.LSplit (tm, C.LExists (spat, C.LClash (1,2), C.LDone (0,0)),
     C.LDerive (true, 1, ["x", tm], [0], C.LProp (0, C.LCases (0, C.LAlt (C.LContra, C.LNoAlt))))) in
   assert (S.sx_cert (S.parse (to_string (S.cert_sx lcert))) = lcert);
+  ignore (expect "valid request after rejected uploads" (verify wasm cert));
   print_endline "artifact certificates: exact-byte binding, forged claims, premises, pins and hostile decoding checked"

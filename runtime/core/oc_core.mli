@@ -4503,6 +4503,37 @@ val split_comp :
 val refute_go :
   int -> int -> aenv -> lit list -> hf list -> lit list option * int
 
+type refutation =
+| RFTheory
+| RFFalse
+| RFStep of refutation
+| RFDelay of refutation
+| RFBounds of refutation
+| RFPrune of refutation
+| RFSort of refutation
+| RFLeft of refutation
+| RFRight of refutation
+| RFSmall of refutation
+| RFSplit of refutation * refutation
+
+val refutation_ok : aenv -> lit list -> hf list -> refutation -> bool
+
+val produce_refutation :
+  int -> int -> aenv -> lit list -> hf list -> refutation option * int
+
+val refutation_tokens : refutation -> int list -> int list
+
+val read_refutation : int -> int list -> (refutation * int list) option
+
+type refutation_mode =
+| RFSearch
+| RFRecord
+| RFCheck of refutation list
+
+val refutation_mode_for : lit list -> hf list -> refutation_mode
+
+val record_refutation : lit list -> hf list -> refutation -> refutation
+
 val refute : int -> aenv -> lit list -> hf list -> lit list option
 
 val insts : literal list -> (rel * pat list) list

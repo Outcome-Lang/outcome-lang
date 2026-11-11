@@ -2769,8 +2769,185 @@ Fixpoint refute_go (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list
       end
   end.
 
+(** A refutation derivation. The producer may search; the consumer follows only
+    the supplied inference steps. In particular it does not explore a failed
+    independent component or choose which disjunction to prove first. *)
+Inductive refutation : Type :=
+| RFTheory | RFFalse
+| RFStep (p : refutation)
+| RFDelay (p : refutation)
+| RFBounds (p : refutation)
+| RFPrune (p : refutation)
+| RFSort (p : refutation)
+| RFLeft (p : refutation)
+| RFRight (p : refutation)
+| RFSmall (p : refutation)
+| RFSplit (a b : refutation).
+
+Fixpoint refutation_ok (G : aenv) (lits : list lit) (todo : list hf) (p : refutation) : bool :=
+  match p with
+  | RFTheory => theory_full G lits
+  | RFFalse => existsb is_hf todo
+  | RFStep q =>
+      match todo with
+      | HT :: rest => refutation_ok G lits rest q
+      | HL l :: rest => match expand_any G l with
+          | Some h => refutation_ok G lits (h :: rest) q
+          | None => refutation_ok G (l :: lits) rest q end
+      | HA a b :: rest => refutation_ok G lits (a :: b :: rest) q
+      | _ => false end
+  | RFDelay q => match todo with
+      | HO a b :: rest => refutation_ok G lits
+          (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b]) q
+      | _ => false end
+  | RFBounds q => refutation_ok G (new_bounds G lits todo ++ lits) todo q
+  | RFPrune q => refutation_ok G lits (map (prune G lits) todo) q
+  | RFSort q => refutation_ok G lits
+      (filter (fun x => negb (is_or x)) todo ++ filter is_or todo) q
+  | RFLeft q => match split_comp lits todo with
+      | Some (cl, ct, _) => refutation_ok G cl ct q | None => false end
+  | RFRight q => match split_comp lits todo with
+      | Some (_, _, rt) => refutation_ok G lits rt q | None => false end
+  | RFSmall q => refutation_ok G lits (pick_small todo) q
+  | RFSplit a b => match todo with
+      | HO x y :: rest => refutation_ok G lits (x :: rest) a && refutation_ok G lits (y :: rest) b
+      | _ => false end
+  end.
+
+Theorem refutation_ok_sound : forall p G V lits todo,
+  vtyped G V -> refutation_ok G lits todo p = true ->
+  Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
+Proof.
+  induction p as [| |p IH|p IH|p IH|p IH|p IH|p IH|p IH|p IH|a IHa b IHb];
+    intros G V lits todo HV Hp Hl Ht; cbn [refutation_ok] in Hp.
+  - eapply theory_full_sound; eauto.
+  - apply existsb_exists in Hp as [x [Hx Hxfalse]].
+    rewrite Forall_forall in Ht. specialize (Ht x Hx).
+    destruct x; cbn [is_hf] in Hxfalse; try discriminate. exact Ht.
+  - destruct todo as [|h rest]; [discriminate|].
+    inversion Ht as [|? ? Hh Hr]; subst.
+    destruct h as [| |l|x y|x y]; try discriminate.
+    + eapply IH; eauto.
+    + destruct (expand_any G l) as [h|] eqn:E.
+      * eapply IH; eauto. constructor; auto. eapply expand_any_sound; eauto.
+      * eapply IH; eauto.
+    + cbn [hf_holds] in Hh. destruct Hh. eapply IH; eauto.
+  - destruct todo as [|h rest]; [discriminate|].
+    inversion Ht as [|? ? Hh Hr]; subst.
+    destruct h; try discriminate. eapply IH; [exact HV|exact Hp|exact Hl|].
+    rewrite Forall_forall in Hr. apply Forall_app. split;
+      [|apply Forall_app; split; [|constructor; auto]];
+      apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
+  - eapply IH; [exact HV|exact Hp| |exact Ht].
+    apply Forall_app. split; [eapply new_bounds_sound; eauto|exact Hl].
+  - eapply IH; [exact HV|exact Hp|exact Hl|].
+    apply Forall_map. eapply Forall_impl; [|exact Ht].
+    intros h Hh. eapply prune_sound; eauto.
+  - eapply IH; [exact HV|exact Hp|exact Hl|].
+    rewrite Forall_forall in Ht. apply Forall_app. split;
+      apply Forall_forall; intros x Hx; apply filter_In in Hx as [Hx _]; auto.
+  - destruct (split_comp lits todo) as [[[cl ct] rt]|] eqn:E; [|discriminate].
+    destruct (split_comp_sub V _ _ _ _ _ E Hl Ht) as [Hcl [Hct Hrt]]. eapply IH; eauto.
+  - destruct (split_comp lits todo) as [[[cl ct] rt]|] eqn:E; [|discriminate].
+    destruct (split_comp_sub V _ _ _ _ _ E Hl Ht) as [Hcl [Hct Hrt]]. eapply IH; eauto.
+  - eapply IH; [exact HV|exact Hp|exact Hl|].
+    rewrite Forall_forall in Ht |- *. intros x Hx. apply Ht, pick_small_in, Hx.
+  - destruct todo as [|h rest]; [discriminate|].
+    inversion Ht as [|? ? Hh Hr]; subst. destruct h; try discriminate.
+    apply andb_true_iff in Hp as [Ha Hb]. cbn [hf_holds] in Hh.
+    destruct Hh; [eapply IHa|eapply IHb]; eauto.
+Qed.
+
+(** An untrusted producer, following the existing heuristics. Failed branches
+    have no proof object and are absent from the final certificate. *)
+Fixpoint produce_refutation (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list hf)
+  : option refutation * nat :=
+  match fuel, budget with
+  | O, _ | _, O => (None, O)
+  | S n, S k =>
+      let wrap f res := (option_map f (fst res), snd res) in
+      match todo with
+      | [] => (if theory_full G lits then Some RFTheory else None, k)
+      | HT :: rest => wrap RFStep (produce_refutation n k G lits rest)
+      | HF :: _ => (Some RFFalse, k)
+      | HL l :: rest => wrap RFStep (match expand_any G l with
+          | Some h => produce_refutation n k G lits (h :: rest)
+          | None => produce_refutation n k G (l :: lits) rest end)
+      | HA a b :: rest => wrap RFStep (produce_refutation n k G lits (a :: b :: rest))
+      | HO a b :: rest =>
+          if existsb (fun x => negb (is_or x)) rest then wrap RFDelay
+            (produce_refutation n k G lits
+              (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b]))
+          else if theory G lits then (Some RFTheory, k)
+          else match new_bounds G lits (HO a b :: rest) with
+          | (_ :: _) as bs => wrap RFBounds (produce_refutation n k G (bs ++ lits) (HO a b :: rest))
+          | [] =>
+              let ps := map (prune G lits) (HO a b :: rest) in
+              if existsb is_hf ps then (Some (RFPrune RFFalse), k)
+              else if existsb (fun x => negb (is_or x)) ps then
+                wrap (fun p => RFPrune (RFSort p))
+                  (produce_refutation n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps))
+              else match split_comp lits ps with
+              | Some (cl, ct, rt) =>
+                  match produce_refutation n k G cl ct with
+                  | (Some p, k') => (Some (RFPrune (RFLeft p)), k')
+                  | (None, k') => wrap (fun p => RFPrune (RFRight p)) (produce_refutation n k' G lits rt)
+                  end
+              | None => match pick_small ps with
+                  | HO x y :: rs => match produce_refutation n k G lits (x :: rs) with
+                      | (None, k') => (None, k')
+                      | (Some p, k') => wrap (fun q => RFPrune (RFSmall (RFSplit p q)))
+                          (produce_refutation n k' G lits (y :: rs)) end
+                  | _ => (None, k) end
+              end
+          end
+      end
+  end.
+
+(** Flat, typed wire form. Decoding is fuel-bounded and does not read runtime
+    objects. An invalid tree never becomes a successful proof. *)
+Fixpoint refutation_tokens (p : refutation) (tail : list nat) : list nat :=
+  match p with
+  | RFTheory => 0 :: tail | RFFalse => 1 :: tail
+  | RFStep q => 2 :: refutation_tokens q tail | RFDelay q => 3 :: refutation_tokens q tail
+  | RFBounds q => 4 :: refutation_tokens q tail | RFPrune q => 5 :: refutation_tokens q tail
+  | RFSort q => 6 :: refutation_tokens q tail | RFLeft q => 7 :: refutation_tokens q tail
+  | RFRight q => 8 :: refutation_tokens q tail | RFSmall q => 9 :: refutation_tokens q tail
+  | RFSplit a b => 10 :: refutation_tokens a (refutation_tokens b tail)
+  end.
+
+Fixpoint read_refutation (fuel : nat) (xs : list nat) : option (refutation * list nat) :=
+  match fuel, xs with
+  | S n, tag :: rest =>
+      let unary f := option_map (fun pc => (f (fst pc), snd pc)) (read_refutation n rest) in
+      match tag with
+      | 0 => Some (RFTheory, rest) | 1 => Some (RFFalse, rest)
+      | 2 => unary RFStep | 3 => unary RFDelay | 4 => unary RFBounds | 5 => unary RFPrune
+      | 6 => unary RFSort | 7 => unary RFLeft | 8 => unary RFRight | 9 => unary RFSmall
+      | 10 => match read_refutation n rest with
+          | Some (a, rest') => option_map (fun pc => (RFSplit a (fst pc), snd pc)) (read_refutation n rest')
+          | None => None end
+      | _ => None end
+  | _, _ => None
+  end.
+
+Inductive refutation_mode := RFSearch | RFRecord | RFCheck (certs : list refutation).
+
+(** Runtime hooks choose evidence, never truth. [refute_sound] below treats
+    every mode and every proposed certificate, without trusting these hooks.
+    Ordinary compilation uses RFSearch and preserves the original algorithm. *)
+Definition refutation_mode_for (_ : list lit) (_ : list hf) : refutation_mode := RFSearch.
+Definition record_refutation (_ : list lit) (_ : list hf) (p : refutation) : refutation := p.
+
 Definition refute (fuel : nat) (G : aenv) (lits : list lit) (todo : list hf) : option (list lit) :=
-  fst (refute_go fuel fuel G lits todo).
+  match refutation_mode_for lits todo with
+  | RFSearch => fst (refute_go fuel fuel G lits todo)
+  | RFRecord => match fst (produce_refutation fuel fuel G lits todo) with
+      | None => Some (gave_up :: lits)
+      | Some p => if refutation_ok G lits todo (record_refutation lits todo p)
+                  then None else Some (gave_up :: lits) end
+  | RFCheck ps => if existsb (refutation_ok G lits todo) ps then None else Some (gave_up :: lits)
+  end.
 
 Lemma refute_go_sound : forall fuel budget G V lits todo, vtyped G V ->
   fst (refute_go fuel budget G lits todo) = None ->
@@ -2829,7 +3006,16 @@ Qed.
 Theorem refute_sound : forall fuel G V lits todo, vtyped G V ->
   refute fuel G lits todo = None ->
   Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
-Proof. intros fuel G V lits todo HV Hr. eapply refute_go_sound; eauto. Qed.
+Proof.
+  intros fuel G V lits todo HV Hr Hl Ht. unfold refute in Hr.
+  destruct (refutation_mode_for lits todo).
+  - eapply refute_go_sound; eauto.
+  - destruct (fst (produce_refutation fuel fuel G lits todo)) as [p|]; [|discriminate].
+    destruct (refutation_ok G lits todo (record_refutation lits todo p)) eqn:E; [|discriminate].
+    eapply refutation_ok_sound; eauto.
+  - destruct (existsb (refutation_ok G lits todo) certs) eqn:E; [|discriminate].
+    apply existsb_exists in E as [p [Hp Hcheck]]. eapply refutation_ok_sound; eauto.
+Qed.
 
 (** ** Proving a property for one rule *)
 

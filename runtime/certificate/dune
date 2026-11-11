@@ -2,7 +2,7 @@
  (name olcert)
  (wrapped false)
  (modules cert_codec cert_backend artifact_identity artifact_certificate)
- (libraries oc_core olart zarith digestif.c unix))
+ (libraries oc_core olart ol_proof_hints zarith digestif.c unix))
 
 ; Identity is independent of the build path, executable format and local flags.
 ; It pins the extracted checker, generator, encoder, primitive library and wire
@@ -10,10 +10,12 @@
 (rule
  (target artifact_identity.ml)
  (deps identity.py ../core/oc_core.ml ../artifact/olart.ml
+       ../proof_hints/ol_proof_hints.ml
        cert_codec.ml cert_backend.ml artifact_certificate.ml)
  (action
   (with-stdout-to %{target}
    (run python3 %{dep:identity.py} %{dep:../core/oc_core.ml}
+        %{dep:../proof_hints/ol_proof_hints.ml}
         %{dep:../artifact/olart.ml} %{dep:cert_codec.ml}
         %{dep:cert_backend.ml} %{dep:artifact_certificate.ml}))))
 
