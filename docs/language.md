@@ -3042,8 +3042,16 @@ no plugin; `ol run` prints whether the module compiled, and if it did not (a con
 a primitive the compiler does not take yet), ticks run as usual. The state's tables live
 in the module's memory between ticks; each tick writes its input facts into the module,
 runs one step, and reads back only the outputs and the facts added to and removed from
-the state, which storage and replication use as they do any tick's. `ol gen wasm FILE`
-writes a module of the whole tick, for inspection.
+the state, which storage and replication use as they do any tick's.
+
+`ol gen wasm FILE [OUT.wasm]` writes a module of the whole tick and a companion
+`OUT.wasm.olcert`. `ol verify OUT.wasm` checks the artifact without its source;
+`--expect-contract SHA256` pins an approved program and its claims. Artifact
+generation uses a fixed profile with only proved primitives and no experimental
+rewrites. Verification reruns core checks and reconstructs the exact WASM bytes;
+it does not trust uploaded proof-cache successes or native compiled objects.
+See [artifact certificates](artifact-certificates.md) for the format, standalone
+verifier, input premises, verification costs and hosting boundaries.
 
 The repository contains compiler, load/dump, memory-footprint and primitive
 proofs (`theories/GirWasm*.v`, `theories/WasmLib.v`). The running backend uses

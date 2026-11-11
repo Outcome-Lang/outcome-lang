@@ -1,8 +1,8 @@
 (executable
  (name ol)
- (modules ol gents gencode genwasm cloudflare worker_js)
+ (modules ol gents gencode genwasm certify cloudflare worker_js)
  (link_flags (-linkall))
- (libraries ollang olc girprint dynlink unix wasmrt girwasm digestif.c))
+ (libraries ollang olc girprint dynlink unix wasmrt girwasm olcert digestif.c))
 
 ; runtime/cloudflare/worker.js, inside ol (ol build cloudflare writes it out)
 (rule

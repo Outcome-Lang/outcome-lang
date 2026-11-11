@@ -1,0 +1,104 @@
+"""Exercise real production/verification commands across a hostile boundary."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ol, verify = map(lambda p: str(Path(p).resolve()), sys.argv[1:3])
+env = dict(os.environ, OL_PROOF_WORKERS="1", OL_NO_CACHE="1")
+
+
+def run(args, *, ok=True, why=None, extra_env=None):
+    p = subprocess.run(args, env=dict(env, **(extra_env or {})), cwd=folder,
+                       text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       timeout=40)
+    assert (p.returncode == 0) == ok, (args, p.returncode, p.stdout)
+    if why:
+        assert why in p.stdout, (why, p.stdout)
+    return p.stdout
+
+
+with tempfile.TemporaryDirectory(prefix="ol-certificate-") as folder:
+    root = Path(folder)
+    src, wasm = root / "hello.ol", root / "hello.wasm"
+    src.write_text('''input request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: str)
+key response(rid).
+answers request(rid) by response(rid).
+response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
+''')
+    out = run([ol, "gen", "wasm", str(src), str(wasm), "--sandbox", "--strict"])
+    cert = Path(str(wasm) + ".olcert")
+    original, original_cert = wasm.read_bytes(), cert.read_bytes()
+    if shutil.which("wasm-tools"):
+        run(["wasm-tools", "validate", str(wasm)])
+    pin = next(line.split()[1] for line in out.splitlines() if line.startswith("program/contract "))
+    # Files are portable data: no source, imports, local policies or cache needed.
+    src.unlink()
+    run([verify, str(wasm), "--expect-contract", pin], why="verified WASM artifact")
+    run([ol, "verify", str(wasm)], why="verified WASM artifact")
+    run([verify, str(wasm), "--expect-contract", "0" * 64], ok=False, why="contract mismatch")
+    # The same artifact verifies regardless of the runtime's experimental flags.
+    run([verify, str(wasm)], extra_env={"OL_WASM_LIB": "bench", "OL_WASM_VARIANT": "a",
+                                      "OL_WASM_FUSE_EXP": "1"})
+    # Valid custom section; then repair the publicly computable digest too.
+    smuggled = original + b"\x00\x04\x01xhi"
+    wasm.write_bytes(smuggled)
+    if shutil.which("wasm-tools"):
+        run(["wasm-tools", "validate", str(wasm)])
+    run([verify, str(wasm)], ok=False, why="hash mismatch")
+    cert.write_bytes(original_cert.replace(hashlib.sha256(original).hexdigest().encode(),
+                                          hashlib.sha256(smuggled).hexdigest().encode()))
+    run([verify, str(wasm)], ok=False, why="exact backend output")
+    wasm.write_bytes(original)
+    cert.write_bytes(original_cert + b"\n(extra executable)")
+    run([verify, str(wasm)], ok=False, why="trailing certificate data")
+    cert.write_bytes(original_cert)
+    run([verify, str(wasm), "--timeout", "nan"], ok=False, why="timeout")
+    run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
+    run([verify, str(wasm), "--check-budget", "10000001"], ok=False, why="budget")
+    run([ol, "verify", str(wasm), "--sandbox"], ok=False, why="usage:")
+    # Determinism and default sidecar naming, with old successes beside source.
+    src.write_text('''input request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: str)
+key response(rid).
+answers request(rid) by response(rid).
+response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
+''')
+    run([ol, "gen", "wasm", str(src)], extra_env={"OL_WASM_LIB": "bench", "OL_WASM_VARIANT": "a"})
+    assert wasm.read_bytes() == original
+    assert cert.read_bytes() == original_cert
+    # Unproved declared outcomes must not acquire a reassuring certificate.
+    bad = root / "bad.ol"
+    bad.write_text('''input request(rid: int)
+view two(rid: int, n: int)
+two(rid, 1) :- request(rid).
+two(rid, 2) :- request(rid).
+checked key two(rid).
+''')
+    run([ol, "gen", "wasm", str(bad)], ok=False, why="every declared outcome")
+    assert not (root / "bad.wasm").exists()
+    assert not (root / "bad.wasm.olcert").exists()
+    # Carry an actual searched liveness derivation and a next-state property.
+    live = root / "deadline.ol"
+    live.write_text('''input tick(rid: int)
+input time(rid: int, ms: int)
+input clock(rid: int)
+state waiting(id: int, since: int)
+state done(id: int)
+view late(id: int)
+late(id) :- waiting(id, s), clock(r), time(r, t), t >= s + 10.
+next waiting(id, s) :- waiting(id, s), not late(id).
+next done(id) :- late(id).
+next done(id) :- done(id).
+always next waiting(id, s) => waiting(id, s).
+eventually waiting(id, s) => done(id) by s + 10 on clock.
+''')
+    live_wasm = root / "deadline.wasm"
+    run([ol, "gen", "wasm", str(live)], why="1 liveness certificates")
+    live.unlink()
+    run([verify, str(live_wasm)], why="1 next properties")
+print("artifact certificate CLI: portable verification, tampering, recomputed hashes and deterministic issuance checked")

@@ -12,6 +12,8 @@
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
      ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 OL_GEN_KIND=w ol run FILE runs it)
+                                     also writes OUT.wasm.olcert for independent verification
+     ol verify OUT.wasm              verify its certificate without the OL source
      ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
                                       (needs the build tree and ocamlfind)
      ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
@@ -553,6 +555,7 @@ let () =
     exit 2
   end;
   match Array.to_list Sys.argv with
+  | _ :: "verify" :: file :: rest -> Certify.verify file rest
   | _ :: "check" :: file :: rest when List.mem "--estimate" rest ->
       (* what each proof will cost, predicted from the program's shape,
          without running any (Elab.estimate_costs); with the time each took
@@ -662,9 +665,10 @@ let () =
       let p = compile file in
       Gencode.build ~fuel:(Server.fuel ()) ~file ~out p
   | _ :: "gen" :: "wasm" :: file :: rest ->
-      (* scaffolding: the pipeline up to the Wasm compiler, which has not landed *)
+      (* A fixed proved-library profile and an independently checked sidecar. *)
       let p = compile file in
-      Genwasm.build ~fuel:(Server.fuel ()) ~file ~out:(match rest with o :: _ when o.[0] <> '-' -> Some o | _ -> None) p
+      if List.mem "--strict" rest then strict file p;
+      Certify.build ~file ~out:(match rest with o :: _ when o <> "" && o.[0] <> '-' -> Some o | _ -> None) p
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in

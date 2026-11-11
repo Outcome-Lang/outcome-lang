@@ -96,6 +96,17 @@
  (libraries oc_core ollang unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
 
+(test
+ (name artifact_certificates)
+ (modules artifact_certificates)
+ (libraries oc_core olart olcert zarith))
+
+(rule
+ (alias runtest)
+ (deps artifact_certificate_cli.py ../bin/ol.exe ../certificate/olverify.exe)
+ (action (run python3 %{dep:artifact_certificate_cli.py}
+              %{dep:../bin/ol.exe} %{dep:../certificate/olverify.exe})))
+
 ; the crypto operators: digestif against the Rocq definitions and published vectors
 (test
  (name crypto_agrees)
