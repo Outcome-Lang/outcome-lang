@@ -347,7 +347,9 @@ let traps () =
   done;
   Printf.printf "wasmio: %d relation lists through an instance's memory read back exactly\n%!" !n;
   (* the cache: a second compile of the same bytes loads the artifact *)
-  let dir = Filename.concat tmp (Printf.sprintf "wasm_codec_cache_%d" (Unix.getpid ())) in
+  let dir = Filename.temp_file "wasm_codec_cache_" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
   let bytes = assemble "wasm_codec_cache" trap_module in
   let m1 = ok (Wasmrt.compile ~cache_dir:dir bytes) in
   let files = Sys.readdir dir in
