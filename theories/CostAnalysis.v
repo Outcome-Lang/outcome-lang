@@ -731,7 +731,11 @@ Section An.
     | sp :: sps' => tab_upto (map (fun h => (h, map (fun k => hcol (tcol t) sp h k) (seq 0 an_A))) (sp_heads sp) ++ t) sps'
     end.
   Definition an_tab : list (rel * list shape) := tab_upto [] (map fst (cp_strata cp)).
-  Definition an_cs (r : rel) (k : nat) : shape := tcol an_tab r k.
+  (* Share the immutable table across the column lookups of one analysis.
+     Keeping the let outside the lambdas avoids rebuilding it per lookup in
+     the strict extracted runtime; this is definitionally the same function. *)
+  Definition an_cs : rel -> nat -> shape :=
+    let table := an_tab in fun r k => tcol table r k.
 
   Lemma tcol_out : forall sps t x k, (forall sp, In sp sps -> ~ In x (sp_heads sp)) -> tcol (tab_upto t sps) x k = tcol t x k.
   Proof.
@@ -769,7 +773,8 @@ Section An.
     | [] => t
     | sp :: sps' => dtab_upto (map (fun h => (h, map (fun k => hdom (tdom t) sp h k) (seq 0 an_A))) (sp_heads sp) ++ t) sps'
     end.
-  Definition an_dm (r : rel) (k : nat) : bexp := tdom (dtab_upto [] (map fst (cp_strata cp))) r k.
+  Definition an_dm : rel -> nat -> bexp :=
+    let table := dtab_upto [] (map fst (cp_strata cp)) in fun r k => tdom table r k.
 
   Lemma tdom_out : forall sps t x k, (forall sp, In sp sps -> ~ In x (sp_heads sp)) -> tdom (dtab_upto t sps) x k = tdom t x k.
   Proof.

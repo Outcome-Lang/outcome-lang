@@ -4879,7 +4879,17 @@ let expand_routes (decls : decl list) : decl list =
     let declared n = List.exists (function DRel (_, n', _, _) -> n' = n | _ -> false) decls in
     let p0 = match routes with (_, _, _, _, p) :: _ -> p | [] -> { line = 1; col = 1 } in
     List.iter (fun r -> if not (declared r) then error p0 "routes read %s: declare it, with the other HTTP relations the program uses:\n  %s" r (List.assoc r platform_decls)) [ "request"; "segment" ];
-    let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect" ] in
+    let answer_by = List.filter (fun r -> List.exists (function DRel (ROutput, n, _, _) -> n = r | _ -> false) decls) [ "response"; "redirect"; "page_response" ] in
+    (* A required answers over every HTTP request is stronger than the same
+       outcome for each decoded route. Do not re-prove it once per route: that
+       expands the same whole-server case split repeatedly. Checked outcomes do
+       not qualify. Every generated route below reads request(rid,_,_). *)
+    let globally_answered = List.exists (function
+      | DAnswers ("request", "rid", targets, _)
+      | DAnswersElse ("request", "rid", targets, _, _) ->
+          List.sort compare targets = List.sort compare (List.map (fun r -> r, "rid") answer_by)
+      | _ -> false) decls in
+    let answer_by = if globally_answered then [] else answer_by in
     let v p x = { e = EVar x; pos = p } in
     let lit p s = { e = EStr s; pos = p } in
     let int p n = { e = EInt (Z.of_int n); pos = p } in
@@ -4962,7 +4972,8 @@ let expand_routes (decls : decl list) : decl list =
         let conj =
           List.fold_left
             (fun acc l -> { e = EBin ("&&", acc, l); pos = p })
-            { e = ECall ("request", [ rid; lit p meth; wild p ]); pos = p }
+            { e = EBin ("&&", { e = ECall ("route#any", [rid]); pos = p },
+                       { e = ECall ("request", [ rid; lit p meth; wild p ]); pos = p }); pos = p }
             (List.concat (List.mapi (fun i sg -> match sg with RLit s -> [ { e = ECall ("segment", [ rid; int p i; lit p s ]); pos = p } ] | RParam _ -> []) segs))
         in
         DProp
@@ -5090,7 +5101,12 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
   in
   let answered src =
     match List.filter (fun (s, _, _) -> s = src) answers with
-    | [] -> (true, "NOT DECLARED: nothing says it gets a reply")
+    | [] ->
+        (match List.find_opt (fun ((s, _, targets) as a) -> s = "request" &&
+          List.mem a proved_answers && targets <> [] &&
+          List.for_all (fun (r, _) -> List.mem r ["response"; "redirect"; "page_response"]) targets) answers with
+         | Some a -> false, "covered by " ^ answer_text a ^ ": proved"
+         | None -> true, "NOT DECLARED: nothing says it gets a reply")
     | l ->
         ( false,
           String.concat "; "
@@ -6021,7 +6037,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
                 | DMsg (false, true, r, _, _) -> [ r ]
                 | DShare (r, scope, _) -> r :: (match scope with Some (v, _) -> [ v ] | None -> [])
                 | _ -> []) decls
-            @ [ "ws_send"; "response"; "response_header"; "redirect" ]
+            @ [ "ws_send"; "response"; "response_header"; "redirect"; "page_response"; "node"; "text"; "attr" ]
           in
           (incoming, List.filter_map
              (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))

@@ -1,6 +1,6 @@
 (executable
  (name ol)
- (modules ol gents gencode genwasm cloudflare worker_js)
+ (modules ol gents gencode genwasm admitted instance_host cloudflare worker_js)
  (link_flags (-linkall))
  (libraries ollang olc girprint dynlink unix wasmrt girwasm digestif.c))
 

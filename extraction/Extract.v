@@ -54,6 +54,11 @@ From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
 
 Extraction Language OCaml.
+(* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
+   default recursive conversion increments once per unit, making generated
+   page IDs (millions) stall cost analysis. This exact conversion allocates
+   the corresponding binary natural directly. *)
+Extract Constant N.of_nat => "Big_int_Z.big_int_of_int".
 Extraction NoInline ready_rows.
 Extraction NoInline SparseIndex.snapshot_rows.
 (* Pure, closure-local compiler sharing; no global cache or application data. *)
@@ -62,6 +67,39 @@ Extract Constant GirWasm.memo_body =>
      match Hashtbl.find_opt cache key with
      | Some value -> value
      | None -> let value = f key in Hashtbl.add cache key value; value)".
+
+(* Pure cost-analysis tables depend only on the immutable plan, keys and
+   column limits. A single-entry cache avoids rebuilding them for every rule
+   and column. No application facts enter these caches. Differential fixtures
+   compare the results with tab_upto/dtab_upto across changed contexts. *)
+Extract Constant CostAnalysis.an_tab =>
+  "(let cache = ref None in fun cp keys lims ->
+     match !cache with
+     | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+     | _ -> let t = tab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+            cache := Some (cp,keys,lims,t); t)".
+Extract Constant CostAnalysis.an_dm =>
+  "(let cache = ref None in fun cp keys lims ->
+     let t = match !cache with
+       | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+       | _ -> let t = dtab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+              cache := Some (cp,keys,lims,t); t in
+     fun r k -> tdom cp t r k)".
+
+(* A bound is a shared expression DAG. Evaluate each physical node once per
+   immutable symbol environment. No cache survives that evaluation closure. *)
+Extract Constant TickLimit.bevalN =>
+  "(fun sg ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let cache = H.create 128 in
+     let rec eval b = match H.find_opt cache b with
+       | Some v -> v
+       | None -> let v = match b with
+           | BC k -> N.of_nat k | BV i -> sg i
+           | BAdd (p,q) -> N.add (eval p) (eval q)
+           | BMul (p,q) -> N.mul (eval p) (eval q)
+           | BMax (p,q) -> N.max (eval p) (eval q)
+           | BW p -> wdsN (eval p) in H.add cache b v; v in eval)".
 
 (* Same functions as the standard library's "(=)" realizations, specialized to
    strings; a physically equal pair (the common case: relation names are
@@ -469,6 +507,7 @@ Extract Constant decode_rels_n =>
    are. [GirWasmBench.bench_lib] is an UNPROVED primitives library for
    benchmarks only (OL_GEN_KIND=w, opt-in), until WasmPrims lands. *)
 Extraction "runtime/core/oc_core.ml"
+  wdsN
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
@@ -494,11 +533,12 @@ Extraction "runtime/core/oc_core.ml"
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody fact_cmp_def
   grid_plan_out grid_rexec grid_prepare grid_exec grid_lookup grid_axis grid_cell
+  CostAnalysis.tab_upto CostAnalysis.tcol CostAnalysis.dtab_upto CostAnalysis.tdom
   fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
   an_scbs an_nb an_rb an_TB an_srules bevalN
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  genm gst_new gst_new_with gst_set gst_tick retag_ref
+  genm gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
   GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure.

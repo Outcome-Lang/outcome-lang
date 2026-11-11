@@ -146,6 +146,7 @@ let platform_rels =
       (ROutput, [ TyInt; TyInt; TyStr; TyStr ]),
       "response(rid: int, status: int, ctype: str, body: str)" );
     ("redirect", (ROutput, [ TyInt; TyStr ]), "redirect(rid: int, location: str)");
+    ("page_response", (ROutput, [ TyInt; TyInt ]), "page_response(rid: int, status: int)");
     ("header", (RInput, [ TyInt; TyStr; TyStr ]), "header(rid: int, name: str, value: str)");
     ("cookie", (RInput, [ TyInt; TyStr; TyStr ]), "cookie(rid: int, name: str, value: str)");
     ("response_header", (ROutput, [ TyInt; TyStr; TyStr ]), "response_header(rid: int, name: str, value: str)");
@@ -474,10 +475,10 @@ let release fd =
 module Cur : sig
   type t
   type step
-  val make : ?gen:gkind option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
+  val make : ?ids:bool -> ?gen:gkind option -> int -> prog -> rel list -> (rel * int list) list -> db -> t
     (* [gst_new]: [cst_new], with the viewer relations and keys, and the code ([KH]: in place) *)
   val set : t -> db -> step (* [cst_set]: any new state *)
-  val tick : t -> db -> (step * db) option (* [cst_tick]: the step, and the outputs *)
+  val tick : ?compiled_only:bool -> t -> db -> (step * db) option (* the step and outputs; compiled_only forbids evaluator fallback *)
   val prev : step -> t (* the step's state before ([sp_old]) *)
   val next : step -> t (* and after ([sp_new]) *)
   val adds : step -> db (* the facts it gained *)
@@ -502,16 +503,19 @@ end = struct
   type t = { g : gst; mutable owns : bool (* its tables were given to no in-place tick *) }
   type step = { gs : gstep0; old : t; nw : t }
   let wrap g = { g; owns = true }
-  let make ?(gen = None) f p vs keys s = wrap (gst_new_config !Ol_budget.ids_on (Secondary_config.rows ()) f p vs keys s gen)
+  let make ?(ids = !Ol_budget.ids_on) ?(gen = None) f p vs keys s = wrap (gst_new_config ids (Secondary_config.rows ()) f p vs keys s gen)
   let set t s = let gs = gst_set t.g s in { gs; old = t; nw = wrap gs.gp_new }
   let gen_ticks = ref 0
   let gen_reloads = ref 0
-  let tick t inputs =
+  let tick ?(compiled_only = false) t inputs =
     let own = t.owns in
     (match t.g.gs_mode with
      | Some (_, KH) -> if not own then incr gen_reloads; t.owns <- false
      | _ -> ());
-    match gst_tick t.g own inputs with
+    let result = if compiled_only then
+      Gir_hook.with_compiled_only (fun () -> gst_tick_compiled t.g own inputs)
+      else gst_tick t.g own inputs in
+    match result with
     | Some (gs, out) ->
         if gs.gp_new.gs_tabs <> None then incr gen_ticks;
         Some ({ gs; old = t; nw = wrap gs.gp_new }, out)
@@ -568,13 +572,15 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    (runtime/wasmrt/girwasm.ml registers its load, step and dump with
    Gir_hook, as a printed module does), so [GirServer.gst_tick_spec] and the
    [owns] rule are the same as for 'h'. Which code runs
-   only decides speed: every tick is [tick] ([GirServer.gst_tick_spec]). *)
+   only decides speed outside a sandbox ([GirServer.gst_tick_spec]). Sandboxes
+   select KH unconditionally and require a successful compiled-only tick. *)
 let gen_choice : (prog * int * gkind option) option ref = ref None
 
 (* false: no generated code, whatever is linked (for tests) *)
 let gen_on = ref true
 
 let gen_mode f (p : prog) : gkind option =
+  if !Elab.sandbox then Some KH else
   if not !gen_on then None else
   match !gen_choice with
   | Some (q, g, m) when q == p && g = f -> m
@@ -724,6 +730,53 @@ let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 
 
 (* [--tick-limit]: the largest tick bound a sandbox accepts *)
 let tick_limit = ref 1_000_000_000_000
+
+(* Pure, operator-owned admission data. Serialize values rather than closures.
+   The artifact loader binds this plan to the exact compiler/program/limits.
+   Runtime input, stored-state and commit checks still use this same plan. *)
+type sandbox_data = {
+  sd_keys : (rel * int list) list;
+  sd_lims : ((rel * int) * int) list; sd_caps : (rel * int) list;
+  sd_symbols : Big_int_Z.big_int array; sd_w : Big_int_Z.big_int;
+}
+
+let prepare_sandbox p l tick_limit =
+  let refuse message = invalid_arg ("sandbox admission: " ^ message) in
+  let started = Sys.time () in
+  let mark label = if Sys.getenv_opt "OL_BOUND_PROFILE" = Some "1" then
+    Printf.eprintf "sandbox analysis: %s (%.3fs CPU)\n%!" label (Sys.time () -. started) in
+  mark "plan";
+  let cp = cplan_of p.Elab.prog in
+  let keys = List.sort_uniq compare
+    (List.map (fun (r, ks) -> Lexer.intern r, ks) p.Elab.state_keys @ state_keys p) @ input_keys in
+  let lims = column_limits p and caps = caps_of p in
+  let l = { l with st_facts = state_quota p l.st_facts } in
+  if not (an_ok cp keys lims) then refuse "program has no sandbox cost bound";
+  mark "symbols";
+  let n = Big_int_Z.big_int_of_int in
+  let constraints = an_cons cp keys lims caps in
+  mark "solve symbols";
+  let sg = solveN constraints (limitsN cp (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) one_per_event) in
+  mark "constraints";
+  if not (checkN constraints sg) then refuse "invalid sandbox limits";
+  mark "tick bound";
+  let w = sandbox_W cp keys lims sg in
+  mark "complete";
+  if Big_int_Z.gt_big_int w (n tick_limit) then refuse "tick cost exceeds admission budget";
+  { sb_cp=cp; sb_keys=keys; sb_lims=lims; sb_caps=caps; sb_sg=sg; sb_w=w }
+
+let save_sandbox b =
+  {sd_keys=b.sb_keys; sd_lims=b.sb_lims; sd_caps=b.sb_caps;
+   sd_symbols=Array.init (an_n b.sb_cp) b.sb_sg; sd_w=b.sb_w}
+
+let restore_sandbox p b =
+  (* The cheap execution plan contains native closures; reconstruct it from
+     the admitted IR rather than serializing closures/code pointers. *)
+  let cp = cplan_of p.Elab.prog in
+  if Array.length b.sd_symbols <> an_n cp then invalid_arg "invalid admitted sandbox symbols";
+  {sb_cp=cp; sb_keys=b.sd_keys; sb_lims=b.sd_lims; sb_caps=b.sd_caps;
+   sb_sg=(fun i -> if i >= 0 && i < Array.length b.sd_symbols then b.sd_symbols.(i) else Big_int_Z.zero_big_int);
+   sb_w=b.sd_w}
 
 (* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
    (each stratum's bound, each state relation's next step), and what the
@@ -1081,16 +1134,16 @@ let sandbox_cur st =
   if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
   st.cur
 
-let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick (sandbox_cur st) inputs
+let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick ~compiled_only:!Elab.sandbox (sandbox_cur st) inputs
 
-(* OL_GEN=check: every tick through generated code is compared with
+(* Outside a sandbox, OL_GEN=check compares every generated tick with
    [ist_tick] on the same state (the reference does not touch the carried
    state), and the server stops if they differ. *)
 let gen_checking = Sys.getenv_opt "OL_GEN" = Some "check"
 let gen_checked = ref 0
 
 let gen_check st inputs (r : (Cur.step * db) option) =
-  if gen_checking && Cur.gen st.cur <> None then begin
+  if gen_checking && not !Elab.sandbox && Cur.gen st.cur <> None then begin
     let p = Cur.prog st.cur and f = Cur.fuel st.cur in
     let reference = ist_tick (ist_new f p (db_of st)) inputs in
     incr gen_checked;
@@ -1147,7 +1200,7 @@ let gen_check st inputs (r : (Cur.step * db) option) =
 let gen_report () =
   if Gir_hook.enabled then
   Printf.printf "generated code: %d ticks ran through it%s\n%!" !Cur.gen_ticks
-    (if gen_checking then Printf.sprintf ", %d checked against ist_tick" !gen_checked else "")
+    (if gen_checking && not !Elab.sandbox then Printf.sprintf ", %d checked against ist_tick" !gen_checked else "")
 
 let run_tick ?(what = "") st (inputs : db) : outcome =
   let record =
@@ -1161,7 +1214,7 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   let next () =
-    if !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
+    if !Elab.sandbox || !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
   let over_quota b sp = not (commit_okb b.sb_cp b.sb_keys b.sb_lims b.sb_caps b.sb_sg (Cur.db (Cur.next sp)) (Cur.adds sp)) in
@@ -1175,6 +1228,9 @@ let run_tick ?(what = "") st (inputs : db) : outcome =
       failed "This request would take the full evaluator, which a sandbox does not run\n"
   | _ ->
   match next () with
+  | None when !Elab.sandbox ->
+      Printf.eprintf "sandbox Wasm execution failed; the server stops before committing\n%!";
+      exit 1
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (sp, _) when !sbox = None && cap_violations st.program sp <> [] ->
       let errs = cap_violations st.program sp in
@@ -1483,6 +1539,11 @@ let respond rid res : int * (string * string) list * string =
           List.filter_map
             (fun (r, vs) ->
               match (r, vs) with
+              | "page_response", [ _; VInt s ] ->
+                  let status = Zint.int_of_z s in
+                  if status < 100 || status > 599 then Some (500, [], "invalid page status\n")
+                  else (try Some (status, [("Content-Type", "text/html; charset=utf-8")], Page_html.render ~sandbox:!Elab.sandbox out)
+                    with Failure _ | Not_found -> Some (500, [("Content-Type", "text/plain")], "invalid HTTP page\n"))
               | "response", [ _; VInt _; VStr ct; VStr _ ] when not (header_safe ct) ->
                   Some (500, [ ("Content-Type", "text/plain") ], "a content type is one line\n")
               | "redirect", [ _; VStr loc ] when not (header_safe loc) ->
@@ -2132,6 +2193,10 @@ let swap st ~db_path (p : Elab.program) =
 
 (* A remote worker (Remote): computes the ticks of a server's batches. *)
 let serve_worker (p : Elab.program) ~port ~workers =
+  if !Elab.sandbox then begin
+    prerr_endline "sandbox execution requires the Wasm host (ol run or ol instances), not native remote workers";
+    exit 2
+  end;
   Gcconf.apply ();
   let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
   (* the outcomes of a tick on state [before] *)
@@ -2141,7 +2206,7 @@ let serve_worker (p : Elab.program) ~port ~workers =
     if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
     else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
-let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
+let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
@@ -2165,28 +2230,18 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
           recomputed ([IvmTick.ivm_enabled] false) *)
        if not !incr_on then refuse "the program needs incremental ticks (OL_INCR, partitions)";
        if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM=1 maintains strata, which the bound does not cover";
-       (* the bound covers ticks on names through [cst_tick]: no generated
-          code, and no state carried on ids ([IncrState.ist_ids], from
-          [Ol_budget.ids_on] when the state is made) *)
-       gen_on := false;
+       (* Admission retains the reference cost model and state/input quotas.
+          Execution is Wasm-only, with separate memory and call limits; W is
+          not an instruction count or memory bound for the Wasm backend. *)
+       gen_on := true;
        Ol_budget.ids_on := false;
        st.cur <- new_cur (fuel ()) p (db_of st);
-       let cp = cplan_of p.Elab.prog in
-       (* the keys the bound may use: the state's (proved or not), checked
-          on what each tick commits, and the platform's inputs', checked on
-          each tick's inputs *)
-       let keys =
-         List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys
-       in
-       let lims = column_limits p in
-       let caps = caps_of p in
+       if Cur.gen st.cur = None then refuse "the program has no compiled Wasm tick";
+       let b = match admitted_bounds with Some b -> b | None -> prepare_sandbox p l !tick_limit in
+       let cp=b.sb_cp and keys=b.sb_keys and lims=b.sb_lims and caps=b.sb_caps and sg=b.sb_sg and w=b.sb_w in
        let l = { l with st_facts = state_quota p l.st_facts } in
-       if not (an_ok cp keys lims) then refuse "the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)";
        let n = Big_int_Z.big_int_of_int in
-       let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
-       if not (sandbox_ok cp keys lims caps sg) then refuse "the bound's symbols do not meet its constraints";
-       let w = sandbox_W cp keys lims sg in
-       Printf.printf "sandbox: a tick costs at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d\n%!"
+       Printf.printf "sandbox admission: reference-model cost at most %s steps (CostCheck.sandbox_tick), for at most %d input facts, %d state facts, values of size %d, integers of at most %d; execution is Wasm-only\n%!"
          (Big_int_Z.string_of_big_int w) l.in_facts l.st_facts l.vsize l.int_max;
        if Big_int_Z.gt_big_int w (n !tick_limit) then
          refuse (Printf.sprintf "that is more than the tick limit (%d)" !tick_limit);
@@ -2295,7 +2350,7 @@ let serve ?dev ?record ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remo
    | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
          (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KC -> "carried tables")
-         (if gen_checking then ", each checked against ist_tick" else "")
+         (if gen_checking && not !Elab.sandbox then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
   (* A request read whole from its connection (hconns): answered here, or as

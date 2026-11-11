@@ -2573,8 +2573,9 @@ What the proof does not cover:
   outcome fails, when it runs out of fuel, or when its write to storage fails, and the
   first two can depend on data the contract does not list, so whether a request is sent
   can leak it, one bit per tick. Without `--sandbox` the guarantee is about the ticks that
-  commit; `--sandbox` (below) makes sure whether a tick fails cannot depend on anything,
-  and `ol check` says which of the two it proved.
+  commit; `--sandbox` (below) rejects unproved outcomes and stops the server or instance
+  on runtime failure instead of recovering through a rollback. Resource failures and
+  timing remain outside the guarantee, and `ol check` says what it proved.
 
 `examples/egress/ask.ol` is a working example, with a stand-in service (`mock.py`).
 
@@ -2602,10 +2603,11 @@ requests:
 - A tick cannot fail on purpose. If whether a tick is rolled back could depend on a
   secret, so would whether its requests are sent, one bit per tick. So every outcome must
   be proved: no `checked key` or `checked answers`, which are checked while the program
-  runs and roll a tick back when they fail. A tick never runs out of fuel either: it gets
-  as many rounds as it needs, and every tick of a checked program finishes
-  (`Termination.tick_terminates`). Dev mode, which serves a program before it is proved,
-  does not run sandboxed.
+  runs and roll a tick back when they fail. The semantics of a checked program
+  terminate (`Termination.tick_terminates`); sandbox servers execute compiled Wasm
+  with bounded memory and call time. A missing module, failed load or Wasm trap stops
+  the server (or the affected hosted instance) before commit, with no OCaml evaluator
+  fallback. Dev mode, which serves a program before it is proved, does not run sandboxed.
 - Every rule's cost has a polynomial bound (below, `ol check --bounds`): no fold may grow
   its accumulator by more than a fixed amount at each step.
 - Its ticks have a bound on their cost, checked when the server starts (below), and a
@@ -2625,10 +2627,12 @@ facts (`--state-facts N`, default 10000), the size of any value (`--value-size N
 default 65536) and the magnitude of an integer in a column of an input or of the state
 (`--int-max N`). From them and the program, the server computes a number W
 (`CostCheck.sandbox_W`): `CostCheck.sandbox_tick` proves that a tick on inputs and a
-state within the limits costs at most W units on the incremental evaluator the server
-runs (with its compiled plans, readers table and compiled next step; a sandboxed server
-runs no generated code and carries the state on relation names), and leaves a state the
-next tick's bound holds for. A unit is one step of a
+state within the limits costs at most W units on the reference incremental evaluator
+(with its compiled plans, readers table and compiled next step), and leaves a state the
+next tick's bound holds for. Sandbox servers now execute Wasm only; W remains an
+admission bound on the reference cost model, not a measured or proved Wasm resource
+bound. Wasm has separate 128 MiB linear-memory and roughly 100 ms per-call limits.
+A reference-model unit is one step of a
 recursion, or one byte or machine word of a comparison; about 0.3 to 0.6 ns. The costs
 are functions that exist only in the proofs, so ticks run as fast as without a bound.
 The server refuses to start when W is more than `--tick-limit N` (default 10^12), or
@@ -3068,17 +3072,21 @@ proofs (`theories/GirWasm*.v`, `theories/WasmLib.v`). The running backend uses
 `WasmLib.mixed_lib`: proved primitive instances where available, with
 `GirWasmBench.bench_lib` fallbacks elsewhere. The host glue and encoder are
 trusted. These component proofs do not establish an end-to-end theorem for
-every module the mixed backend runs. Use `OL_GEN=check` while evaluating it;
-the experimental backend is not a replacement for the proved reference path.
+every module the mixed backend runs. Outside a sandbox, `OL_GEN=check` compares
+generated results with the reference evaluator. Sandbox servers run Wasm only,
+without that comparison or a reference fallback; see the hosting runtime guide.
 
 What happens when something goes wrong, and the limits:
 
-- A step that traps (an integer past the evaluator's range in an intermediate result, an
+- Outside a sandbox, a step that traps (an integer past the evaluator's range in an intermediate result, an
   allocation past the memory limit, the time limit, any other trap) is a bail: the tick
   runs through the evaluator, and the module's tables count as lost, so the next tick
   loads them again from the state. A rollback (a failed check, a failed commit, dev mode's
   time travel) does the same: the module only steps the tables of the last state it
   loaded, and any other state loads its own.
+- In a sandbox, a trap stops the server or hosted instance before commit. It is never
+  retried through the OCaml evaluator. Sandbox linear memory is capped at 128 MiB and
+  each call has a roughly 100 ms deadline, independently of the following defaults.
 - `OL_WASM_TIMEOUT_MS` (default 5000): a call into the module that runs longer traps.
 - `OL_WASM_MAX_MEMORY` (bytes, default 1 GiB): the module's memory does not grow past it;
   an allocation beyond it traps.
@@ -3137,7 +3145,7 @@ What happens when something goes wrong, and the limits:
 | what a request can depend on (`runtime/lang/egress.ml`) | untrusted; the labeling it infers must pass the verified checker |
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
-| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): the bound computed when the server starts, and the checks of each tick's inputs and the state's growth | proved in Rocq (`theories/CostCheck.v`, `sandbox_tick`: every tick within the limits costs at most W, as the incremental evaluator's costs are counted in `theories/Cost*.v`, and leaves a state within them), extracted to OCaml. Trusted, small: that a sandboxed `Server` constructs states with `IncrState.ist_ids = false` (via `Ol_budget.ids_on` at construction) and turns generated code off, and that the costs, which exist only in the proofs, follow what the evaluator does. The state setting is explicit; there is no assumed global flag |
+| tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): admission and input/state quota checks | proved for the reference incremental evaluator in Rocq (`theories/CostCheck.v`, `sandbox_tick`, with costs in `theories/Cost*.v`), extracted to OCaml. Sandbox execution uses compiled Wasm with no reference comparison or fallback; W remains an admission policy, not a proved Wasm cost or host-memory bound. The Wasm backend and host glue retain their documented trusted boundaries. Successful compiled-only dispatch refines the existing dispatch (`GirServer.gst_tick_compiled_agrees`) |
 | the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |

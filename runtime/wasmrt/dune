@@ -16,7 +16,7 @@
   (names wasmrt_stubs)
   (flags (:standard (:include c_flags.sexp))))
  (c_library_flags (:include c_library_flags.sexp))
- (libraries unix))
+ (libraries unix digestif.c))
 
 ; wasmrun FILE.wasm --call NAME SIG ARGS... --dump ADDR LEN ...: runs a
 ; module's exports through these bindings (differential tests, debugging)
@@ -36,7 +36,7 @@
 (library
  (name girwasm)
  (modules girwasm reachcache desktop_prims structured_codegen generated_codegen local_alloc)
- (libraries wasmrt wasmio oc_core gir_hook unix))
+ (libraries wasmrt wasmio oc_core gir_hook unix digestif.c))
 
 (rule
  (targets generated_codegen.ml)

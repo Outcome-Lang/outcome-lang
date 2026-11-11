@@ -24,6 +24,17 @@ type kind = Exec | Step | Load | Dump
 
 let enabled = match Sys.getenv_opt "OL_GEN" with Some ("1" | "check") -> true | _ -> false
 
+(* Sandboxed execution must never enter the OCaml GIR interpreter. This
+   scope also enables registered code when OL_GEN is unset; sandbox hosts
+   select Wasm explicitly. Like contexts, it belongs to one serial scheduler. *)
+let compiled_only = ref false
+let with_compiled_only f =
+  let saved = !compiled_only in
+  compiled_only := true;
+  Fun.protect f ~finally:(fun () -> compiled_only := saved)
+
+let reference_or_none reference = if !compiled_only then Obj.repr None else reference ()
+
 let table : ((kind * Obj.t) * (Obj.t -> Obj.t)) list ref = ref []
 
 
@@ -36,6 +47,27 @@ let last : (Obj.t * (Obj.t -> Obj.t) option) option array = Array.make 4 None
 
 let slot = function Exec -> 0 | Step -> 1 | Load -> 2 | Dump -> 3
 
+(* A serialized multi-instance host scopes every registration and lookup to
+   one instance. Identical IR must never select another instance's Wasm store.
+   Context switching is stack scoped, including exceptions. It is deliberately
+   NOT a concurrent-domain API: one scheduler owns these calls. *)
+type context = {
+  mutable bindings : ((kind * Obj.t) * (Obj.t -> Obj.t)) list;
+  cached : (Obj.t * (Obj.t -> Obj.t) option) option array;
+  mutable closed : bool;
+}
+let context () = { bindings = []; cached = Array.make 4 None; closed = false }
+let close_context c = c.closed <- true; c.bindings <- []; Array.fill c.cached 0 4 None
+let with_context c f =
+  if c.closed then invalid_arg "closed GIR context";
+  let saved = !table and saved_last = Array.copy last in
+  table := c.bindings;
+  Array.blit c.cached 0 last 0 4;
+  Fun.protect f ~finally:(fun () ->
+    if not c.closed then (c.bindings <- !table; Array.blit last 0 c.cached 0 4);
+    table := saved;
+    Array.blit saved_last 0 last 0 4)
+
 (* a later registration for the same entry point and program wins (the
    Wasm backend registers after a linked module); the cache is cleared *)
 let register (k : kind) (ir : Obj.t) (f : Obj.t -> Obj.t) =
@@ -43,7 +75,7 @@ let register (k : kind) (ir : Obj.t) (f : Obj.t -> Obj.t) =
   Array.fill last 0 4 None
 
 let find (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option =
-  if not enabled then None
+  if not (enabled || !compiled_only) then None
   else
     match last.(slot k) with
     | Some (q, f) when q == p -> f
@@ -80,20 +112,20 @@ let carried (l : Obj.t list) : tabs =
    the entry point's result *)
 let step (p : Obj.t) (ins : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
   match carried tabs with
-  | Gir_tabs -> reference ()
+  | Gir_tabs -> reference_or_none reference
   | Mixed_tabs -> Obj.repr None
   | Native_tabs -> (match find Step p with Some f -> f (Obj.repr (ins, tabs)) | None -> Obj.repr None)
-  | No_tabs -> (match find Step p with Some f -> f (Obj.repr (ins, tabs)) | None -> reference ())
+  | No_tabs -> (match find Step p with Some f -> f (Obj.repr (ins, tabs)) | None -> reference_or_none reference)
 
 let load (p : Obj.t) (ins : Obj.t) (reference : unit -> Obj.t) : Obj.t =
-  match find Load p with Some f -> f ins | None -> reference ()
+  match find Load p with Some f -> f ins | None -> reference_or_none reference
 
 let dump (p : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
   match carried tabs with
-  | Gir_tabs -> reference ()
+  | Gir_tabs -> reference_or_none reference
   | Mixed_tabs -> Obj.repr None
   | Native_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> Obj.repr None)
-  | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference ())
+  | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference_or_none reference)
 
 (* OL_GEN_KIND=w: the Wasm backend (docs/archive/research/wasm_backend.md). Its
    tick registers here as an [Exec] function (runtime/wasmrt/girwasm.ml);

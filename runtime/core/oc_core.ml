@@ -1581,11 +1581,7 @@ module N =
 
   (** val of_nat : int -> Big_int_Z.big_int **)
 
-  let of_nat n0 =
-    (fun fO fS n -> if n=0 then fO () else fS (n-1))
-      (fun _ -> Big_int_Z.zero_big_int)
-      (fun n' -> (Pos.of_succ_nat n'))
-      n0
+  let of_nat = Big_int_Z.big_int_of_int
 
   (** val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
 
@@ -15618,13 +15614,17 @@ let wdsN x =
 
 (** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
 
-let rec bevalN sg = function
-| BC k0 -> N.of_nat k0
-| BV i -> sg i
-| BAdd (p0, q) -> N.add (bevalN sg p0) (bevalN sg q)
-| BMul (p0, q) -> N.mul (bevalN sg p0) (bevalN sg q)
-| BMax (p0, q) -> N.max (bevalN sg p0) (bevalN sg q)
-| BW p0 -> wdsN (bevalN sg p0)
+let rec bevalN = (fun sg ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let cache = H.create 128 in
+     let rec eval b = match H.find_opt cache b with
+       | Some v -> v
+       | None -> let v = match b with
+           | BC k -> N.of_nat k | BV i -> sg i
+           | BAdd (p,q) -> N.add (eval p) (eval q)
+           | BMul (p,q) -> N.mul (eval p) (eval q)
+           | BMax (p,q) -> N.max (eval p) (eval q)
+           | BW p -> wdsN (eval p) in H.add cache b v; v in eval)
 
 (** val project : int list -> value list -> value option list **)
 
@@ -33602,15 +33602,18 @@ let rec tab_upto cp keys0 lims t0 = function
     cplan -> (rel * int list) list -> ((rel * int) * int) list ->
     (rel * shape list) list **)
 
-let an_tab cp keys0 lims =
-  tab_upto cp keys0 lims [] (List.map fst cp.cp_strata)
+let an_tab = (let cache = ref None in fun cp keys lims ->
+     match !cache with
+     | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+     | _ -> let t = tab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+            cache := Some (cp,keys,lims,t); t)
 
 (** val an_cs :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
     -> shape **)
 
-let an_cs cp keys0 lims r k0 =
-  tcol cp lims (an_tab cp keys0 lims) r k0
+let an_cs cp keys0 lims =
+  let table = an_tab cp keys0 lims in (fun r k0 -> tcol cp lims table r k0)
 
 (** val rdomb :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel -> int
@@ -33666,8 +33669,12 @@ let rec dtab_upto cp keys0 lims t0 = function
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> rel -> int
     -> bexp **)
 
-let an_dm cp keys0 lims r k0 =
-  tdom cp (dtab_upto cp keys0 lims [] (List.map fst cp.cp_strata)) r k0
+let an_dm = (let cache = ref None in fun cp keys lims ->
+     let t = match !cache with
+       | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
+       | _ -> let t = dtab_upto cp keys lims [] (List.map fst cp.cp_strata) in
+              cache := Some (cp,keys,lims,t); t in
+     fun r k -> tdom cp t r k)
 
 (** val an_rbl :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> bexp ->
@@ -37511,6 +37518,27 @@ let gst_tick c own inputs =
          | None -> fallback ())
       | None -> fallback ())
    | None -> fallback ())
+
+(** val gst_tick_compiled : gst -> bool -> db -> (gstep0 * db) option **)
+
+let gst_tick_compiled c own inputs =
+  match c.gs_mode with
+  | Some p ->
+    let (g, kd) = p in
+    (match gst_tabs c g own with
+     | Some t0 ->
+       (match genc_tick g (pre kd t0) inputs with
+        | Some p0 ->
+          let (p1, outs) = p0 in
+          let (p2, dels) = p1 in
+          let (t', adds) = p2 in
+          let c' = cst_after c.gs_c adds dels in
+          Some ({ gp_old = c; gp_new = { gs_c = c'; gs_mode = c.gs_mode;
+          gs_tabs = (Some t') }; gp_step = { sp_old = c.gs_c; sp_new = c';
+          sp_adds = adds; sp_dels = dels } }, outs)
+        | None -> None)
+     | None -> None)
+  | None -> None
 
 (** val wc_zeros : int -> char list **)
 

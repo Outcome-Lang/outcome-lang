@@ -553,6 +553,16 @@ let () =
     exit 2
   end;
   match Array.to_list Sys.argv with
+  | _ :: "instances" :: manifest :: rest ->
+      if not (List.mem "--sandbox" rest && List.mem "--strict" rest) then
+        (prerr_endline "ol instances requires --sandbox --strict"; exit 2);
+      let rec arg name fallback = function
+        | k :: v :: _ when k=name -> v | _::xs -> arg name fallback xs | [] -> fallback in
+      (try Instance_host.serve manifest ~port:(int_of_string (arg "--port" "8080" rest))
+        ~bind:(arg "--bind" "127.0.0.1" rest) ~key_file:(arg "--key-file" "" rest)
+        ~idle:(float_of_string (arg "--idle-seconds" "60" rest))
+        ~max_warm:(int_of_string (arg "--max-warm" "8" rest))
+      with Failure msg | Invalid_argument msg | Sys_error msg -> prerr_endline msg; exit 2)
   | _ :: "check" :: file :: rest when List.mem "--estimate" rest ->
       (* what each proof will cost, predicted from the program's shape,
          without running any (Elab.estimate_costs); with the time each took
@@ -584,7 +594,13 @@ let () =
         List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
       end;
       if List.mem "--strict" rest then strict file p;
-      ignore (client_of ~strict_:(List.mem "--strict" rest) file p)
+      let client = client_of ~strict_:(List.mem "--strict" rest) file p in
+      let rec emit = function "--emit-admitted" :: dir :: _ -> Some dir | _ :: r -> emit r | [] -> None in
+      Option.iter (fun dir ->
+        if not !Elab.sandbox || not (List.mem "--strict" rest) then
+          (prerr_endline "--emit-admitted requires --sandbox --strict"; exit 2);
+        Genwasm.register ~cache_dir:dir ~fuel:(Server.fuel ()) p;
+        Admitted.write dir file p client) (emit rest)
   | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
       (* a Worker and Durable Objects that run the program (runtime/cloudflare) *)
       let p = compile file in
@@ -797,13 +813,18 @@ let () =
       in
       Server.serve_worker p ~port:(num "--listen" 9200) ~workers:(num "--workers" (min 8 (Pool.recommended ())))
   | _ :: "run" :: file :: rest ->
-      let p = compile file in
+      let rec artifact = function "--admitted" :: dir :: _ -> Some dir | _ :: r -> artifact r | [] -> None in
+      let cached = match artifact rest with None -> None | Some dir ->
+        if not (List.mem "--strict" rest) then (prerr_endline "--admitted requires --strict"; exit 2);
+        (try Some (Admitted.load dir file) with Failure msg | Sys_error msg -> prerr_endline msg; exit 2) in
+      let p = match cached with Some (p, _, _) -> p | None -> compile file in
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
-      let client = client_of ~strict_:(List.mem "--strict" rest) file p in
+      let client = match cached with Some (_, c, _) -> c | None -> client_of ~strict_:(List.mem "--strict" rest) file p in
+      let admitted_bounds = Option.map (fun (_,_,b) -> b) cached in
       let rec opts port db import = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db import r
         | "--port" :: n :: r -> opts (int_of_string n) db import r
         | "--db" :: f :: r -> opts port (Some f) import r
@@ -829,7 +850,7 @@ let () =
           (arg "--standby" rest)
       in
       (try
-         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
+         (Genwasm.register ?cache_dir:(artifact rest) ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
            ~remote_workers:(match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [])
            ~port ~db_path ~import ~client
            ?record:(record_opt rest) ~dir:(Filename.dirname file))

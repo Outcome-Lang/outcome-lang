@@ -358,6 +358,7 @@ let traps () =
   let portable = Filename.concat tmp "wasm_codec_portable.wasm" in
   Out_channel.with_open_bin portable (fun oc -> output_string oc bytes);
   let mf = ok (Wasmrt.compile_file ~cache_dir:dir portable) in
+  if Array.length (Sys.readdir dir) <> 1 then fail "file compile did not reuse the byte compile cache";
   List.iter
     (fun m ->
       let i = ok (Wasmrt.instantiate m) in

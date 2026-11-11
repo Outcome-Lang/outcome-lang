@@ -256,3 +256,19 @@
  (name secondary_index)
  (modules secondary_index)
  (libraries oc_core ollang zarith))
+
+(test
+ (name http_pages)
+ (modules http_pages)
+ (libraries oc_core ollang olc zarith))
+
+(test
+ (name instances)
+ (modules instances)
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm)
+ (action (setenv OL_GEN 0 (run %{test}))))
+
+(test
+ (name cost_analysis_cache)
+ (modules cost_analysis_cache)
+ (libraries oc_core ollang zarith))

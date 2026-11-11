@@ -9038,6 +9038,8 @@ val pre : gkind -> ctabs -> ctabs
 
 val gst_tick : gst -> bool -> db -> (gstep0 * db) option
 
+val gst_tick_compiled : gst -> bool -> db -> (gstep0 * db) option
+
 val wc_zeros : int -> char list
 
 val b_of : Big_int_Z.big_int -> char

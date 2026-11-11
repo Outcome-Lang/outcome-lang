@@ -180,6 +180,36 @@ Definition gst_tick (c : gst) (own : bool) (inputs : db) : option (gstep * db) :
   | None => fallback tt
   end.
 
+(** A compiled-only tick. A missing module, failed load, or trapped step
+    returns [None]; it never invokes [cst_tick]. Hosts must also disable the
+    reference implementations of [ir_load] and [ir_step] at extraction's
+    compiled-code boundary. Successful ticks are exactly [gst_tick]'s. *)
+Definition gst_tick_compiled (c : gst) (own : bool) (inputs : db) : option (gstep * db) :=
+  match gs_mode c with
+  | Some (g, kd) =>
+      match gst_tabs c g own with
+      | Some t =>
+          match genc_tick g (pre kd t) inputs with
+          | Some (t', adds, dels, outs) =>
+              let c' := cst_after (gs_c c) adds dels in
+              Some (mk_gstep c (mk_gst c' (gs_mode c) (Some t')) (mk_step (gs_c c) c' adds dels), outs)
+          | None => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Lemma gst_tick_compiled_agrees : forall c own inputs result,
+  gst_tick_compiled c own inputs = Some result -> gst_tick c own inputs = Some result.
+Proof.
+  intros c own inputs result. unfold gst_tick_compiled, gst_tick.
+  destruct (gs_mode c) as [[g kd]|]; [| discriminate].
+  destruct (gst_tabs c g own) as [t|]; [| discriminate].
+  destruct (genc_tick g (pre kd t) inputs) as [[[[t' adds] dels] outs]|];
+    [auto | discriminate].
+Qed.
+
 (** What the tables stand for. *)
 Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : Prop :=
   match kd with

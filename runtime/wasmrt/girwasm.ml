@@ -869,13 +869,48 @@ type carried = {
 }
 
 let compile_carried ?cache_dir p k =
-  let* bytes, ins, sts, rows = carried_module p k in
+  (* Cache directories are operator-owned admission artifacts, never uploads.
+     Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
+  let cache_dir = match cache_dir with Some _ -> cache_dir | None -> Sys.getenv_opt "OL_WASM_CACHE" in
+  let generated () = carried_module p k in
+  let cached_module = match cache_dir with
+    | None -> generated ()
+    | Some dir ->
+        let options = List.map (fun n -> n, Sys.getenv_opt n)
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"] in
+        let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
+        let key = sha (Marshal.to_string
+          (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
+        let path = Filename.concat dir (key ^ ".wasm-bundle") in
+        if Sys.file_exists path then
+          (try let ic = open_in_bin path in
+             let encoded = Fun.protect ~finally:(fun () -> close_in ic)
+               (fun () -> let size = in_channel_length ic in
+                 if size > 64 * 1024 * 1024 then failwith "Wasm artifact too large";
+                 really_input_string ic size) in
+             if String.length encoded < 65 || encoded.[64] <> '\n' then failwith "Wasm cache header";
+             let payload = String.sub encoded 65 (String.length encoded - 65) in
+             if sha payload <> String.sub encoded 0 64 then failwith "Wasm cache digest";
+             let value = Marshal.from_string payload 0 in
+             Printf.printf "Wasm cache: emitted module hit\n%!"; Ok value
+           with _ -> Error "invalid operator-owned Wasm cache; rebuild admission")
+        else (match generated () with Error e -> Error e | Ok value ->
+          (try (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
+            let tmp = path ^ ".tmp" in
+            let oc = open_out_bin tmp in
+            let payload = Marshal.to_string value [] in
+            Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc (sha payload ^ "\n" ^ payload));
+            Unix.chmod tmp 0o444; Unix.rename tmp path
+           with Sys_error _ | Unix.Unix_error _ -> ());
+          Ok value)
+  in
+  let* bytes, ins, sts, rows = cached_module in
   let* m = Wasmrt.compile ?cache_dir bytes in
   Ok (m, ins, sts, rows)
 
-let instantiate_carried ?(fault = false) (m, ins, sts, rows) =
+let instantiate_carried ?(sandbox = false) ?(fault = false) (m, ins, sts, rows) =
   let structured = not proved_only && Wasmio.structured rows in
-  let* i = Wasmrt.instantiate m in
+  let* i = if sandbox then Wasmrt.instantiate ~max_memory:(128 * 1024 * 1024) ~timeout_ms:100 m else Wasmrt.instantiate m in
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
   let* load = Wasmrt.func i "load" "i:i" in
@@ -923,7 +958,7 @@ let instantiate_carried ?(fault = false) (m, ins, sts, rows) =
      | None -> ());
     counts.(0), counts.(1), counts.(2)
   in
-  reach_cache_stats := cache_counts;
+  if reach_cache then reach_cache_stats := cache_counts;
   let cache_clear () = match cache_global with
     | None -> ()
     | Some g ->
@@ -1199,9 +1234,10 @@ let instantiate_carried ?(fault = false) (m, ins, sts, rows) =
        dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
        memory = (fun () -> Wasmrt.mem_size i) }
 
-let register_carried ?fault p k =
-  let* compiled = compile_carried p k in
-  let* instance = instantiate_carried ?fault compiled in
+let register_carried ?cache_dir ?(sandbox = false) ?fault p k =
+  let* compiled = compile_carried ?cache_dir p k in
+  let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
+  let* instance = instantiate_carried ~sandbox ?fault compiled in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -1212,7 +1248,7 @@ let register_carried ?fault p k =
 
 (* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
    and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
-let register_server ?fault (p : C.prog) (fuel : int) : (unit, string) result =
+let register_server ?cache_dir ?sandbox ?fault (p : C.prog) (fuel : int) : (unit, string) result =
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"
-  | Some k -> register_carried ?fault p k
+  | Some k -> register_carried ?cache_dir ?sandbox ?fault p k

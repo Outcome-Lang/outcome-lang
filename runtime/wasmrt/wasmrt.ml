@@ -57,8 +57,16 @@ let write_file_atomic f s =
   Unix.rename tmp f
 
 let cache_path dir digest =
-  let key = Digest.to_hex (Digest.string ("wasmtime " ^ version ^ " cranelift speed epoch digest\n" ^ digest)) in
+  let key = Digestif.SHA256.(to_hex (digest_string ("wasmtime " ^ version ^ " cranelift speed epoch sha256\n" ^ digest))) in
   Filename.concat dir (key ^ ".cwasm")
+let bytes_digest bytes = Digestif.SHA256.(to_raw_string (digest_string bytes))
+let file_digest path =
+  In_channel.with_open_bin path (fun ic ->
+    let buffer = Bytes.create 65536 in
+    let rec loop ctx = match input ic buffer 0 (Bytes.length buffer) with
+      | 0 -> Digestif.SHA256.(to_raw_string (get ctx))
+      | n -> loop (Digestif.SHA256.feed_bytes ctx ~off:0 ~len:n buffer) in
+    loop (Digestif.SHA256.init ()))
 let cached path =
   if Sys.file_exists path then (match module_deserialize_file path with Ok m -> Some m | Error _ -> None)
   else None
@@ -66,7 +74,7 @@ let compile ?cache_dir bytes =
   match cache_dir with
   | None -> module_new bytes
   | Some dir ->
-      let path = cache_path dir (Digest.string bytes) in
+      let path = cache_path dir (bytes_digest bytes) in
       (match cached path with
        | Some m -> Ok m
        | None -> (
@@ -85,7 +93,7 @@ let compile ?cache_dir bytes =
 (* Cache hits stream the portable file's digest and map the native image;
    neither complete artifact needs an OCaml string at application startup. *)
 let compile_file ?cache_dir path =
-  let hit = Option.bind cache_dir (fun dir -> cached (cache_path dir (Digest.file path))) in
+  let hit = Option.bind cache_dir (fun dir -> cached (cache_path dir (file_digest path))) in
   match hit with
   | Some m -> Ok m
   | None -> compile ?cache_dir (In_channel.with_open_bin path In_channel.input_all)

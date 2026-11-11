@@ -1794,7 +1794,7 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
       kids
   in
   let counter = ref 0 in
-  let rec walk ?(stack = []) ~inside (parent : expr * expr) keyed conds (kids : titem list) =
+  let rec walk ?(stack = []) ?(scope = 0) ~inside (parent : expr * expr) keyed conds (kids : titem list) =
     List.iter
       (function
         (* a tag with a - is a part when the program has one of that name; with a
@@ -1833,10 +1833,14 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
                       | None -> error p "<%s> needs its parameter %s" name x)
                     params
                 in
-                walk ~stack:(name :: stack) ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
+                walk ~stack:(name :: stack) ~scope:u ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
         | TElem el ->
             let p = el.tpos in
-            let kind = match el.tkind with Some k -> k | None -> Printf.sprintf "%s@%d:%d" el.tag p.line p.col in
+            (* Explicit event names stay stable. #_[key] is an anonymous keyed
+               element; anonymous names include the expansion site so repeated
+               uses of a shared part cannot alias one another's DOM facts. *)
+            let kind = match el.tkind with Some k when k <> "_" -> k | _ ->
+              Printf.sprintf "%s@%d:%d/use%d" el.tag p.line p.col scope in
             if kind = "root" then error p "#root is the page's own name (its elements' parent); give the element another";
             let key, keyed =
               match el.tkey with Some k -> (k, true) | None -> (snd parent, keyed)
@@ -1862,13 +1866,13 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
                 add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
               (List.filter (fun (a, _) -> a <> "order") el.tattrs);
             texts me conds el.kids p el.tsrc;
-            walk ~stack ~inside:true me keyed conds el.kids
-        | TFor (ls, body) -> walk ~stack ~inside parent false (conds @ ls) body
+            walk ~stack ~scope ~inside:true me keyed conds el.kids
+        | TFor (ls, body) -> walk ~stack ~scope ~inside parent false (conds @ ls) body
         (* a {with} draws what it holds at most once, and an {if} does not repeat
            it: a key from above still names it (two elements the key cannot tell
            apart are two facts for one key: the page's key proof refuses them) *)
-        | TWith (ls, body) -> walk ~stack ~inside parent keyed (conds @ ls) body
-        | TIf (e, body) -> walk ~stack ~inside parent keyed (conds @ [ LExpr e ]) body
+        | TWith (ls, body) -> walk ~stack ~scope ~inside parent keyed (conds @ ls) body
+        | TIf (e, body) -> walk ~stack ~scope ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")
