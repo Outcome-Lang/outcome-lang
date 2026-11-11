@@ -5,6 +5,10 @@ not current release benchmarks. [renderer/](renderer/) retains frozen renderer
 experiments; [llm/](llm/) contains language-writability tasks. Fresh runs belong
 in ignored output directories, with their revision and environment recorded.
 
+The [2026-11-11 Rust comparison](rust-comparison-2026-11-11.md) reruns the frozen
+suite after secondary indexes, with interpreter and compiled-Wasm results,
+correctness checks and the full measurement record.
+
 For small requests against growing retained state, see the
 [common application suite](apps/README.md): inboxes, sales dashboards, stock
 updates, job polling and inherited permissions, with independent native controls.

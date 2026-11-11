@@ -1,0 +1,341 @@
+{
+  "revision": "1ec2fc90951cf106b1f69a648d33353316309878",
+  "worktree_status": "",
+  "results": [
+    {
+      "workload": "todo-get-10",
+      "rust_runs_us": [
+        0.402,
+        0.402,
+        0.4
+      ],
+      "rust_us": 0.402,
+      "incr_runs_us": [
+        6.299,
+        5.539,
+        5.619
+      ],
+      "incr_us": 5.619,
+      "wasm_runs_us": [
+        1.959,
+        2.052,
+        2.002
+      ],
+      "wasm_us": 2.002,
+      "response_bytes": "671",
+      "response_fnv": "81b48c5489d81138",
+      "incr_over_rust": 13.977611940298505,
+      "wasm_over_rust": 4.980099502487561
+    },
+    {
+      "workload": "todo-get-100",
+      "rust_runs_us": [
+        3.36,
+        3.287,
+        3.354
+      ],
+      "rust_us": 3.354,
+      "incr_runs_us": [
+        49.297,
+        48.675,
+        49.874
+      ],
+      "incr_us": 49.297,
+      "wasm_runs_us": [
+        12.98,
+        15.264,
+        14.007
+      ],
+      "wasm_us": 14.007,
+      "response_bytes": "6793",
+      "response_fnv": "1b2c615d5c494172",
+      "incr_over_rust": 14.697972570065591,
+      "wasm_over_rust": 4.1762075134168155
+    },
+    {
+      "workload": "todo-get-1000",
+      "rust_runs_us": [
+        32.711,
+        33.917,
+        32.777
+      ],
+      "rust_us": 32.777,
+      "incr_runs_us": [
+        644.982,
+        700.235,
+        660.002
+      ],
+      "incr_us": 660.002,
+      "wasm_runs_us": [
+        128.746,
+        152.379,
+        133.38
+      ],
+      "wasm_us": 133.38,
+      "response_bytes": "69795",
+      "response_fnv": "01519b348c895290",
+      "incr_over_rust": 20.136132043811205,
+      "wasm_over_rust": 4.069316899045062
+    },
+    {
+      "workload": "todo-post-1000",
+      "rust_runs_us": [
+        0.011,
+        0.011,
+        0.011
+      ],
+      "rust_us": 0.011,
+      "incr_runs_us": [
+        65.878,
+        73.217,
+        68.717
+      ],
+      "incr_us": 68.717,
+      "wasm_runs_us": [
+        32.03,
+        32.578,
+        29.922
+      ],
+      "wasm_us": 32.03,
+      "response_bytes": "10",
+      "response_fnv": "3a16827d2bbad5e4",
+      "incr_over_rust": 6247.0,
+      "wasm_over_rust": 2911.818181818182
+    },
+    {
+      "workload": "reach-200",
+      "rust_runs_us": [
+        5.546,
+        5.387,
+        5.489
+      ],
+      "rust_us": 5.489,
+      "incr_runs_us": [
+        222.504,
+        253.618,
+        254.512
+      ],
+      "incr_us": 253.618,
+      "wasm_runs_us": [
+        54.158,
+        67.249,
+        56.058
+      ],
+      "wasm_us": 56.058,
+      "response_bytes": "23",
+      "response_fnv": "6ff19184838e4cdc",
+      "incr_over_rust": 46.20477318272909,
+      "wasm_over_rust": 10.212789214793222
+    },
+    {
+      "workload": "report-300x1500",
+      "rust_runs_us": [
+        23.546,
+        21.67,
+        21.33
+      ],
+      "rust_us": 21.67,
+      "incr_runs_us": [
+        663.28,
+        644.743,
+        716.746
+      ],
+      "incr_us": 663.28,
+      "wasm_runs_us": [
+        138.938,
+        155.002,
+        152.379
+      ],
+      "wasm_us": 152.379,
+      "response_bytes": "3432",
+      "response_fnv": "c19a650576cd9a77",
+      "incr_over_rust": 30.608214120904474,
+      "wasm_over_rust": 7.031795108444854
+    }
+  ],
+  "raw_logs": {
+    "round-1\\todo-get-10-rust.log": "rust-suite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nrust-suite todo-get-10 median_us=0.402 min_us=0.393\n",
+    "round-2\\todo-get-10-rust.log": "rust-suite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nrust-suite todo-get-10 median_us=0.402 min_us=0.381\n",
+    "round-3\\todo-get-10-rust.log": "rust-suite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nrust-suite todo-get-10 median_us=0.400 min_us=0.392\n",
+    "round-1\\todo-get-10-incr.log": "suite todo-get-10 incremental (ist), warm\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=6.299 min_us=5.383\n",
+    "round-2\\todo-get-10-incr.log": "suite todo-get-10 incremental (ist), warm\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=5.539 min_us=5.398\n",
+    "round-3\\todo-get-10-incr.log": "suite todo-get-10 incremental (ist), warm\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=5.619 min_us=5.334\n",
+    "round-1\\todo-get-10-wasm.log": "suite todo-get-10: Wasm carried-state module compiled and registered\nsuite todo-get-10 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=1.959 min_us=1.910\n",
+    "round-2\\todo-get-10-wasm.log": "suite todo-get-10: Wasm carried-state module compiled and registered\nsuite todo-get-10 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=2.052 min_us=1.919\n",
+    "round-3\\todo-get-10-wasm.log": "suite todo-get-10: Wasm carried-state module compiled and registered\nsuite todo-get-10 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10 N=0 median_us=2.002 min_us=1.907\n",
+    "round-1\\todo-get-100-rust.log": "rust-suite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nrust-suite todo-get-100 median_us=3.360 min_us=3.313\n",
+    "round-2\\todo-get-100-rust.log": "rust-suite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nrust-suite todo-get-100 median_us=3.287 min_us=3.242\n",
+    "round-3\\todo-get-100-rust.log": "rust-suite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nrust-suite todo-get-100 median_us=3.354 min_us=3.240\n",
+    "round-1\\todo-get-100-incr.log": "suite todo-get-100 incremental (ist), warm\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=49.297 min_us=46.499\n",
+    "round-2\\todo-get-100-incr.log": "suite todo-get-100 incremental (ist), warm\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=48.675 min_us=46.361\n",
+    "round-3\\todo-get-100-incr.log": "suite todo-get-100 incremental (ist), warm\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=49.874 min_us=47.654\n",
+    "round-1\\todo-get-100-wasm.log": "suite todo-get-100: Wasm carried-state module compiled and registered\nsuite todo-get-100 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=12.980 min_us=12.691\n",
+    "round-2\\todo-get-100-wasm.log": "suite todo-get-100: Wasm carried-state module compiled and registered\nsuite todo-get-100 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=15.264 min_us=12.923\n",
+    "round-3\\todo-get-100-wasm.log": "suite todo-get-100: Wasm carried-state module compiled and registered\nsuite todo-get-100 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100 N=0 median_us=14.007 min_us=12.593\n",
+    "round-1\\todo-get-1000-rust.log": "rust-suite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nrust-suite todo-get-1000 median_us=32.711 min_us=31.777\n",
+    "round-2\\todo-get-1000-rust.log": "rust-suite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nrust-suite todo-get-1000 median_us=33.917 min_us=32.350\n",
+    "round-3\\todo-get-1000-rust.log": "rust-suite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nrust-suite todo-get-1000 median_us=32.777 min_us=32.224\n",
+    "round-1\\todo-get-1000-incr.log": "suite todo-get-1000 incremental (ist), warm\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=644.982 min_us=565.767\n",
+    "round-2\\todo-get-1000-incr.log": "suite todo-get-1000 incremental (ist), warm\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=700.235 min_us=607.252\n",
+    "round-3\\todo-get-1000-incr.log": "suite todo-get-1000 incremental (ist), warm\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=660.002 min_us=593.305\n",
+    "round-1\\todo-get-1000-wasm.log": "suite todo-get-1000: Wasm carried-state module compiled and registered\nsuite todo-get-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=128.746 min_us=111.073\n",
+    "round-2\\todo-get-1000-wasm.log": "suite todo-get-1000: Wasm carried-state module compiled and registered\nsuite todo-get-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=152.379 min_us=111.938\n",
+    "round-3\\todo-get-1000-wasm.log": "suite todo-get-1000: Wasm carried-state module compiled and registered\nsuite todo-get-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000 N=0 median_us=133.380 min_us=116.810\n",
+    "round-1\\todo-post-1000-rust.log": "rust-suite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nrust-suite todo-post-1000 median_us=0.011 min_us=0.011\n",
+    "round-2\\todo-post-1000-rust.log": "rust-suite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nrust-suite todo-post-1000 median_us=0.011 min_us=0.011\n",
+    "round-3\\todo-post-1000-rust.log": "rust-suite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nrust-suite todo-post-1000 median_us=0.011 min_us=0.011\n",
+    "round-1\\todo-post-1000-incr.log": "suite todo-post-1000 incremental (ist), warm\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=65.878 min_us=53.495\n",
+    "round-2\\todo-post-1000-incr.log": "suite todo-post-1000 incremental (ist), warm\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=73.217 min_us=57.004\n",
+    "round-3\\todo-post-1000-incr.log": "suite todo-post-1000 incremental (ist), warm\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=68.717 min_us=52.243\n",
+    "round-1\\todo-post-1000-wasm.log": "suite todo-post-1000: Wasm carried-state module compiled and registered\nsuite todo-post-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=32.030 min_us=29.575\n",
+    "round-2\\todo-post-1000-wasm.log": "suite todo-post-1000: Wasm carried-state module compiled and registered\nsuite todo-post-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=32.578 min_us=29.907\n",
+    "round-3\\todo-post-1000-wasm.log": "suite todo-post-1000: Wasm carried-state module compiled and registered\nsuite todo-post-1000 generated, carried state updated in place (OL_GEN=1)\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000 N=0 median_us=29.922 min_us=29.139\n",
+    "round-1\\reach-200-rust.log": "rust-suite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nrust-suite reach-200 median_us=5.546 min_us=5.441\n",
+    "round-2\\reach-200-rust.log": "rust-suite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nrust-suite reach-200 median_us=5.387 min_us=5.286\n",
+    "round-3\\reach-200-rust.log": "rust-suite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nrust-suite reach-200 median_us=5.489 min_us=5.404\n",
+    "round-1\\reach-200-incr.log": "suite reach-200 incremental (ist), cold\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=222.504 min_us=209.749\n",
+    "round-2\\reach-200-incr.log": "suite reach-200 incremental (ist), cold\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=253.618 min_us=209.361\n",
+    "round-3\\reach-200-incr.log": "suite reach-200 incremental (ist), cold\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=254.512 min_us=220.239\n",
+    "round-1\\reach-200-wasm.log": "suite reach-200: Wasm carried-state module compiled and registered\nsuite reach-200 generated, carried state updated in place (OL_GEN=1)\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=54.158 min_us=52.221\n",
+    "round-2\\reach-200-wasm.log": "suite reach-200: Wasm carried-state module compiled and registered\nsuite reach-200 generated, carried state updated in place (OL_GEN=1)\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=67.249 min_us=58.025\n",
+    "round-3\\reach-200-wasm.log": "suite reach-200: Wasm carried-state module compiled and registered\nsuite reach-200 generated, carried state updated in place (OL_GEN=1)\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200 N=0 median_us=56.058 min_us=53.316\n",
+    "round-1\\report-300x1500-rust.log": "rust-suite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nrust-suite report-300x1500 median_us=23.546 min_us=21.452\n",
+    "round-2\\report-300x1500-rust.log": "rust-suite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nrust-suite report-300x1500 median_us=21.670 min_us=21.227\n",
+    "round-3\\report-300x1500-rust.log": "rust-suite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nrust-suite report-300x1500 median_us=21.330 min_us=21.122\n",
+    "round-1\\report-300x1500-incr.log": "suite report-300x1500 incremental (ist), cold\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=663.280 min_us=589.252\n",
+    "round-2\\report-300x1500-incr.log": "suite report-300x1500 incremental (ist), cold\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=644.743 min_us=571.966\n",
+    "round-3\\report-300x1500-incr.log": "suite report-300x1500 incremental (ist), cold\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=716.746 min_us=607.729\n",
+    "round-1\\report-300x1500-wasm.log": "suite report-300x1500: Wasm carried-state module compiled and registered\nsuite report-300x1500 generated, carried state updated in place (OL_GEN=1)\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=138.938 min_us=127.554\n",
+    "round-2\\report-300x1500-wasm.log": "suite report-300x1500: Wasm carried-state module compiled and registered\nsuite report-300x1500 generated, carried state updated in place (OL_GEN=1)\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=155.002 min_us=127.241\n",
+    "round-3\\report-300x1500-wasm.log": "suite report-300x1500: Wasm carried-state module compiled and registered\nsuite report-300x1500 generated, carried state updated in place (OL_GEN=1)\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500 N=0 median_us=152.379 min_us=124.499\n"
+  },
+  "method": {
+    "statistic": "Median of three independently launched run medians; each run uses 11 adaptive batch samples, target batch duration 2 ms.",
+    "order": [
+      [
+        "rust",
+        "incr",
+        "wasm"
+      ],
+      [
+        "wasm",
+        "incr",
+        "rust"
+      ],
+      [
+        "incr",
+        "rust",
+        "wasm"
+      ]
+    ],
+    "correctness": "All 54 timed cases have identical response length and FNV hash per workload. OL preflight checks against reference; Wasm check mode additionally compares state, delta and outputs. 15 check-only cases passed before timing.",
+    "rust": "Handwritten Rust 1.82.0, release opt-level 3, LTO, one codegen unit. Existing pinned toolchain, not a claim about the latest Rust compiler.",
+    "interpreter": "OL_INCR=ist. Starts each request from a fixed warmed immutable state (cold for reach/report). Includes generic OL evaluation and deltas; not durable server timing.",
+    "wasm": "OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE=1. Default mixed primitive library. Retains state for todo GETs; reloads seed state inside each timed POST/reach/report call. New request IDs; output checked every tick.",
+    "post_warning": "Rust appends then pops one vector element. OL constructs a next state and delta; Wasm timing also reloads all 1000 todos. Not equivalent retained-write work; do not use this row to claim a language speed ratio.",
+    "scope": "Existing frozen todo/reach/report suite. No Rust port of the newer inbox/sales/stock/jobs/ACL apps. No HTTP, SQLite, disk persistence, source compilation or Wasm compilation included.",
+    "environment": "All three executables run in ol-dev:wasmrt on the same Linux CPU 3, 6 GiB limit; benchq headless reserves two Windows cores. Shared workstation, physical core isolation not guaranteed. No own builds/tests overlap timing.",
+    "secondary_index_scope": "The frozen suite is unchanged. Todo GET renders the whole table; reach is recursive and cold; report groups all orders and uses a first-key customer join. These are not the repeated secondary-key account lookups accelerated in the new application suite, which has no Rust ports yet."
+  },
+  "environment_logs": {
+    "round-1\\environment.txt": "2026-11-11T17:19:00Z\n5.3.0\nLinux 991972bc0089 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\npid 7's current affinity list: 3\n069d2d75ddf08779de0bdb185980d6e0aea71f1f06511f7019ceb2cc9a6eaa8c  runtime/_build/default/bench/suite.exe\n74d57698519cab04df304e2bc25a828e29ebe107c8dc58f3bbf3585779d6281b  scratch/rust-compare-20261111-secondary/rust-target/release/suite\n728836574bd3f3828fed59f459348889c2358bad4662691cb987ad658360f990  runtime/core/oc_core.ml\n74cc2da4abff440e1988b3c72099fbb1dbb9f70f32c52af67ade7edf8c704972  runtime/bench/suite.ml\neabaac308eda2787fa24bacce8da211991ca97087bd48a6316f0e36edd9341dc  bench/rust/src/bin/suite.rs\nc83c8c8554546feb08e20243beb082aabe14cf613bc559e45ec484f565195d15  bench/app.ol\n07390a00bfd2dcb2ec4230aa684de5a9892ffa12b647f24b00c359226a3cc7a6  bench/suite/reach.ol\n2e4559ba384c809cdbd3fdfbe9f9eb521b2b585c87f047839367fe417ef43ae8  bench/suite/report.ol\n",
+    "round-2\\environment.txt": "2026-11-11T17:19:06Z\n5.3.0\nLinux 2c0466ba379c 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\npid 7's current affinity list: 3\n069d2d75ddf08779de0bdb185980d6e0aea71f1f06511f7019ceb2cc9a6eaa8c  runtime/_build/default/bench/suite.exe\n74d57698519cab04df304e2bc25a828e29ebe107c8dc58f3bbf3585779d6281b  scratch/rust-compare-20261111-secondary/rust-target/release/suite\n728836574bd3f3828fed59f459348889c2358bad4662691cb987ad658360f990  runtime/core/oc_core.ml\n74cc2da4abff440e1988b3c72099fbb1dbb9f70f32c52af67ade7edf8c704972  runtime/bench/suite.ml\neabaac308eda2787fa24bacce8da211991ca97087bd48a6316f0e36edd9341dc  bench/rust/src/bin/suite.rs\nc83c8c8554546feb08e20243beb082aabe14cf613bc559e45ec484f565195d15  bench/app.ol\n07390a00bfd2dcb2ec4230aa684de5a9892ffa12b647f24b00c359226a3cc7a6  bench/suite/reach.ol\n2e4559ba384c809cdbd3fdfbe9f9eb521b2b585c87f047839367fe417ef43ae8  bench/suite/report.ol\n",
+    "round-3\\environment.txt": "2026-11-11T17:19:13Z\n5.3.0\nLinux bef6ae0c73e0 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux\npid 7's current affinity list: 3\n069d2d75ddf08779de0bdb185980d6e0aea71f1f06511f7019ceb2cc9a6eaa8c  runtime/_build/default/bench/suite.exe\n74d57698519cab04df304e2bc25a828e29ebe107c8dc58f3bbf3585779d6281b  scratch/rust-compare-20261111-secondary/rust-target/release/suite\n728836574bd3f3828fed59f459348889c2358bad4662691cb987ad658360f990  runtime/core/oc_core.ml\n74cc2da4abff440e1988b3c72099fbb1dbb9f70f32c52af67ade7edf8c704972  runtime/bench/suite.ml\neabaac308eda2787fa24bacce8da211991ca97087bd48a6316f0e36edd9341dc  bench/rust/src/bin/suite.rs\nc83c8c8554546feb08e20243beb082aabe14cf613bc559e45ec484f565195d15  bench/app.ol\n07390a00bfd2dcb2ec4230aa684de5a9892ffa12b647f24b00c359226a3cc7a6  bench/suite/reach.ol\n2e4559ba384c809cdbd3fdfbe9f9eb521b2b585c87f047839367fe417ef43ae8  bench/suite/report.ol\n"
+  },
+  "supporting_logs": {
+    "build-ol.log": "",
+    "build-rust.log": "rustc 1.82.0 (f6e511eec 2024-10-15)\nbinary: rustc\ncommit-hash: f6e511eec7342f59a25f7c0534f1dbea00d01b14\ncommit-date: 2024-10-15\nhost: x86_64-unknown-linux-gnu\nrelease: 1.82.0\nLLVM version: 19.1.1\n   Compiling bench v0.1.0 (/work/bench/rust)\n    Finished `release` profile [optimized] target(s) in 4.11s\n",
+    "check.log": "suite todo-get-10 incremental (ist), warm\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10: agreement checks passed (no timing)\nsuite todo-get-100 incremental (ist), warm\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100: agreement checks passed (no timing)\nsuite todo-get-1000 incremental (ist), warm\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000: agreement checks passed (no timing)\nsuite todo-post-1000 incremental (ist), warm\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000: agreement checks passed (no timing)\nsuite reach-200 incremental (ist), cold\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200: agreement checks passed (no timing)\nsuite report-300x1500 incremental (ist), cold\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500: agreement checks passed (no timing)\nsuite todo-get-10: Wasm carried-state module compiled and registered\nsuite todo-get-10 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10: agreement checks passed (no timing)\nsuite todo-get-100: Wasm carried-state module compiled and registered\nsuite todo-get-100 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100: agreement checks passed (no timing)\nsuite todo-get-1000: Wasm carried-state module compiled and registered\nsuite todo-get-1000 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000: agreement checks passed (no timing)\nsuite todo-post-1000: Wasm carried-state module compiled and registered\nsuite todo-post-1000 generated, carried state updated in place (OL_GEN=check)\nsuite todo-post-1000 hash bytes=10 fnv=3a16827d2bbad5e4\nsuite todo-post-1000: agreement checks passed (no timing)\nsuite reach-200: Wasm carried-state module compiled and registered\nsuite reach-200 generated, carried state updated in place (OL_GEN=check)\nsuite reach-200 hash bytes=23 fnv=6ff19184838e4cdc\nsuite reach-200: agreement checks passed (no timing)\nsuite report-300x1500: Wasm carried-state module compiled and registered\nsuite report-300x1500 generated, carried state updated in place (OL_GEN=check)\nsuite report-300x1500 hash bytes=3432 fnv=c19a650576cd9a77\nsuite report-300x1500: agreement checks passed (no timing)\nsuite todo-get-10: Wasm carried-state module compiled and registered\nsuite todo-get-10 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-10 hash bytes=671 fnv=81b48c5489d81138\nsuite todo-get-10: agreement checks passed (no timing)\nsuite todo-get-100: Wasm carried-state module compiled and registered\nsuite todo-get-100 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-100 hash bytes=6793 fnv=1b2c615d5c494172\nsuite todo-get-100: agreement checks passed (no timing)\nsuite todo-get-1000: Wasm carried-state module compiled and registered\nsuite todo-get-1000 generated, carried state updated in place (OL_GEN=check)\nsuite todo-get-1000 hash bytes=69795 fnv=01519b348c895290\nsuite todo-get-1000: agreement checks passed (no timing)\n",
+    "round-1.log": "benchq: running rust-secondary-1 (headless, cores 0,1; waited 0 s)\nbenchq: rust-secondary-1 finished, exit 0, 5 s\n",
+    "round-2.log": "benchq: running rust-secondary-2 (headless, cores 0,1; waited 0 s)\nbenchq: rust-secondary-2 finished, exit 0, 6 s\n",
+    "round-3.log": "benchq: running rust-secondary-3 (headless, cores 0,1; waited 0 s)\nbenchq: rust-secondary-3 finished, exit 0, 6 s\n"
+  },
+  "scripts": {
+    "build.sh": "#!/usr/bin/env bash\nset -euo pipefail\nbash scripts/wasmrt.sh 'cd runtime && dune build -j2 bench/suite.exe' > scratch/rust-compare-20261111-secondary/build-ol.log 2>&1\nMSYS_NO_PATHCONV=1 docker run --rm --init -v \"$(pwd -W)\":/work -w /work rust:1.82-slim bash -c 'rustc -Vv; cargo build --release --manifest-path bench/rust/Cargo.toml --bin suite --target-dir scratch/rust-compare-20261111-secondary/rust-target' > scratch/rust-compare-20261111-secondary/build-rust.log 2>&1\necho BUILD_EXIT=0\n",
+    "check.sh": "#!/usr/bin/env bash\nset -euo pipefail\nbash scripts/wasmrt.sh 'set -euo pipefail; export OL_STD=/work/std OL_SUITE_CHECK_ONLY=1; OL_INCR=ist runtime/_build/default/bench/suite.exe bench; OL_INCR=genh OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=1 runtime/_build/default/bench/suite.exe bench; for name in todo-get-10 todo-get-100 todo-get-1000; do OL_INCR=genh OL_GEN=check OL_GEN_KIND=w OL_WASM_FUSE=1 OL_WASM_NORELOAD=1 runtime/_build/default/bench/suite.exe bench \"$name\"; done' > scratch/rust-compare-20261111-secondary/check.log 2>&1\necho CHECK_EXIT=0\n",
+    "measure.sh": "#!/usr/bin/env bash\nset -euo pipefail\nexport OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g'\ngit rev-parse HEAD > scratch/rust-compare-20261111-secondary/revision.txt\ngit status --short > scratch/rust-compare-20261111-secondary/status.txt\nfor round in 1 2 3; do\n  benchq -Kind headless -Cores 2 -Name \"rust-secondary-$round\" -- bash scripts/wasmrt.sh \"bash scratch/rust-compare-20261111-secondary/measure-inner.sh $round\" > \"scratch/rust-compare-20261111-secondary/round-$round.log\" 2>&1\ndone\necho MEASURE_EXIT=0\n",
+    "measure-inner.sh": "#!/usr/bin/env bash\nset -euo pipefail\nround=\"$1\"\nout=\"scratch/rust-compare-20261111-secondary/round-$round\"\nmkdir \"$out\"\nexport OL_STD=/work/std\nunset OL_SUITE_CHECK_ONLY OL_SUITE_NOCHECK OL_WASM_FUSE_EXP OL_LOOP_SECS\ncase \"$round\" in\n  1) versions='rust incr wasm' ;;\n  2) versions='wasm incr rust' ;;\n  3) versions='incr rust wasm' ;;\nesac\n{\n  date -u +'%Y-%m-%dT%H:%M:%SZ'\n  ocamlc -version\n  uname -a\n  taskset -pc $$\n  sha256sum runtime/_build/default/bench/suite.exe scratch/rust-compare-20261111-secondary/rust-target/release/suite runtime/core/oc_core.ml runtime/bench/suite.ml bench/rust/src/bin/suite.rs bench/app.ol bench/suite/reach.ol bench/suite/report.ol\n} > \"$out/environment.txt\"\nfor name in todo-get-10 todo-get-100 todo-get-1000 todo-post-1000 reach-200 report-300x1500; do\n  for version in $versions; do\n    case \"$version\" in\n      rust) timeout 180 scratch/rust-compare-20261111-secondary/rust-target/release/suite \"$name\" > \"$out/$name-$version.log\" 2>&1 ;;\n      incr) timeout 180 env OL_INCR=ist runtime/_build/default/bench/suite.exe bench \"$name\" > \"$out/$name-$version.log\" 2>&1 ;;\n      wasm)\n        reload=0\n        case \"$name\" in todo-get-*) reload=1 ;; esac\n        timeout 180 env OL_INCR=genh OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE=1 OL_WASM_NORELOAD=\"$reload\" runtime/_build/default/bench/suite.exe bench \"$name\" > \"$out/$name-$version.log\" 2>&1\n        ;;\n    esac\n  done\ndone\n"
+  },
+  "source_sha256": {
+    "runtime/core/oc_core.ml": "728836574bd3f3828fed59f459348889c2358bad4662691cb987ad658360f990",
+    "runtime/bench/suite.ml": "74cc2da4abff440e1988b3c72099fbb1dbb9f70f32c52af67ade7edf8c704972",
+    "runtime/bench/benchlib.ml": "e2401deffb759f93fe3265766cee12f611aa2e658604b18f0a9daf14dcbedc10",
+    "bench/rust/src/bin/suite.rs": "eabaac308eda2787fa24bacce8da211991ca97087bd48a6316f0e36edd9341dc",
+    "bench/rust/Cargo.toml": "a6cfb8185f23d68ace4ebf8d3048a131a25291df0aa2de85173f4e1a26a7c813"
+  },
+  "previous_revision": "cf1c87ed3baff033fd0a1be18190016d4138ca3c",
+  "comparison_to_previous": [
+    {
+      "workload": "todo-get-10",
+      "rust_previous_us": 0.417,
+      "rust_current_us": 0.402,
+      "rust_change_pct": -3.597122302158262,
+      "incr_previous_us": 5.594,
+      "incr_current_us": 5.619,
+      "incr_change_pct": 0.4469074007865448,
+      "wasm_previous_us": 1.964,
+      "wasm_current_us": 2.002,
+      "wasm_change_pct": 1.9348268839103788
+    },
+    {
+      "workload": "todo-get-100",
+      "rust_previous_us": 3.315,
+      "rust_current_us": 3.354,
+      "rust_change_pct": 1.17647058823529,
+      "incr_previous_us": 48.582,
+      "incr_current_us": 49.297,
+      "incr_change_pct": 1.4717385039726638,
+      "wasm_previous_us": 13.891,
+      "wasm_current_us": 14.007,
+      "wasm_change_pct": 0.8350730688935215
+    },
+    {
+      "workload": "todo-get-1000",
+      "rust_previous_us": 32.802,
+      "rust_current_us": 32.777,
+      "rust_change_pct": -0.07621486494725493,
+      "incr_previous_us": 631.273,
+      "incr_current_us": 660.002,
+      "incr_change_pct": 4.550962895609345,
+      "wasm_previous_us": 132.814,
+      "wasm_current_us": 133.38,
+      "wasm_change_pct": 0.4261598927823851
+    },
+    {
+      "workload": "todo-post-1000",
+      "rust_previous_us": 0.011,
+      "rust_current_us": 0.011,
+      "rust_change_pct": 0.0,
+      "incr_previous_us": 69.156,
+      "incr_current_us": 68.717,
+      "incr_change_pct": -0.6347966915379866,
+      "wasm_previous_us": 31.002,
+      "wasm_current_us": 32.03,
+      "wasm_change_pct": 3.3159151022514655
+    },
+    {
+      "workload": "reach-200",
+      "rust_previous_us": 5.808,
+      "rust_current_us": 5.489,
+      "rust_change_pct": -5.492424242424243,
+      "incr_previous_us": 228.494,
+      "incr_current_us": 253.618,
+      "incr_change_pct": 10.995474717060393,
+      "wasm_previous_us": 57.328,
+      "wasm_current_us": 56.058,
+      "wasm_change_pct": -2.2153223555679613
+    },
+    {
+      "workload": "report-300x1500",
+      "rust_previous_us": 22.847,
+      "rust_current_us": 21.67,
+      "rust_change_pct": -5.15166104959075,
+      "incr_previous_us": 626.504,
+      "incr_current_us": 663.28,
+      "incr_change_pct": 5.870034349341746,
+      "wasm_previous_us": 143.439,
+      "wasm_current_us": 152.379,
+      "wasm_change_pct": 6.232614560893479
+    }
+  ]
+}
