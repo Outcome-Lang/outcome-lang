@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     errors = []
+    equations = subprocess.run([sys.executable, str(ROOT / "scripts/compiler-equations.py"), "--check"],
+                               cwd=ROOT, capture_output=True, text=True)
+    if equations.returncode:
+        errors.append(equations.stderr.strip() or "compiler equation source check failed")
     # A bind-mounted worktree has an absolute .git pointer from the host, which
     # may be inaccessible inside Docker. Source archives also lack Git metadata.
     try:

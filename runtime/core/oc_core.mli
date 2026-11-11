@@ -321,6 +321,8 @@ module N :
   val of_nat : int -> Big_int_Z.big_int
 
   val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
+
+  val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end
 
 val seq : int -> int -> int list
@@ -10456,3 +10458,232 @@ val cl_body0 : int -> int -> instr list
 val cl_locals : vt list
 
 val f_closure : bool -> func
+
+type expr_oracle = int -> (int -> int) -> ctree -> ge option
+
+type rule_oracle = cctx -> rule -> ge option
+
+type wasm_oracle =
+  (gty * int) list -> (gty * int) list -> ge -> cst0 -> ((gty * instr
+  list) * cst0) option
+
+val cert_cg_expr : expr_oracle -> int -> (int -> int) -> ctree -> ge option
+
+val cert_cg_ce : expr_oracle -> int -> (int -> int) -> cexpr -> ge option
+
+val cert_cg_plan :
+  expr_oracle -> cctx -> int -> gplan -> (int -> ge option) -> ge option
+
+val cert_cg_rule : expr_oracle -> cctx -> rule -> ge option
+
+val cert_cg_merge :
+  rule_oracle -> (rule -> cctx) -> ty list -> rule list -> ge -> ge option
+
+val cert_cg_head : rule_oracle -> cctx -> rule list -> rel -> ge -> ge option
+
+val cert_cg_heads :
+  rule_oracle -> cctx -> rule list -> rel list -> gstate -> gstate option
+
+val cert_sn_news :
+  rule_oracle -> cctx -> cctx -> rule list -> rel list -> int list -> bool ->
+  ge list option
+
+val cert_cg_rec :
+  rule_oracle -> int -> rule list -> rel list -> gstate -> gstate option
+
+val cert_cg_stratum :
+  rule_oracle -> int -> gstate -> rule list -> gstate option
+
+val cert_cg_strata :
+  rule_oracle -> int -> gstate -> rule list list -> gstate option
+
+val cert_cg_next :
+  rule_oracle -> cctx -> rule list -> rel list -> gstate -> (int * ty list)
+  list -> (gstate * (int * ty list) list) option
+
+val cert_gen : rule_oracle -> int -> prog -> gcode option
+
+val cert_cexps :
+  wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
+  ((gty list * instr list) * cst0) option
+
+val cert_chain :
+  wasm_oracle -> (gty * int) list -> (gty * int) list -> ge -> cst0 -> ((int
+  list * instr list) * cst0) option
+
+val cert_cexp :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> (gty * int) list ->
+  (gty * int) list -> ge -> cst0 -> ((gty * instr list) * cst0) option
+
+val cert_cdefs :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> (gty * int) list -> ge list
+  -> cst0 -> (((gty * int) list * instr list) * cst0) option
+
+val cert_ctick :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list -> ty
+  list list -> (func * cst0) option
+
+val cert_compile_tick :
+  wasm_oracle -> prim_lib -> int -> gprog -> ty list list -> ty list list ->
+  wmodule option
+
+val unop_dec : unop -> unop -> bool
+
+val binop_dec : binop -> binop -> bool
+
+val ctree_dec : ctree -> ctree -> bool
+
+val expr_dec : expr -> expr -> bool
+
+val pat_dec : pat -> pat -> bool
+
+val literal_dec : literal -> literal -> bool
+
+val when_dec : when0 -> when0 -> bool
+
+val rule_dec : rule -> rule -> bool
+
+val cctx_dec : cctx -> cctx -> bool
+
+val gv_dec : gv -> gv -> bool
+
+val rpiece_dec : rpiece -> rpiece -> bool
+
+val prim_dec : prim -> prim -> bool
+
+val ge_dec : ge -> ge -> bool
+
+val gty_dec : gty -> gty -> bool
+
+val vt_dec : vt -> vt -> bool
+
+val wbinop_dec : binop0 -> binop0 -> bool
+
+val relop_dec : relop -> relop -> bool
+
+val packsize_dec : packsize -> packsize -> bool
+
+val sx_dec : sx -> sx -> bool
+
+val pack_dec : (packsize * sx) option -> (packsize * sx) option -> bool
+
+val opt_pack_dec : packsize option -> packsize option -> bool
+
+val bt_dec : blocktype -> blocktype -> bool
+
+val instr_dec : instr -> instr -> bool
+
+val func_dec : func -> func -> bool
+
+val cst_dec : cst0 -> cst0 -> bool
+
+val global_dec : global -> global -> bool
+
+val data_dec : data -> data -> bool
+
+val export_dec : export_desc -> export_desc -> bool
+
+val wmodule_dec : wmodule -> wmodule -> bool
+
+val gprog_dec : gprog -> gprog -> bool
+
+val gcode_dec : gcode -> gcode -> bool
+
+type expr_query = { cq_slots : int; cq_positions : int list; cq_term : ctree }
+
+type wasm_query = { cq_globals : (gty * int) list;
+                    cq_locals : (gty * int) list; cq_expression : ge;
+                    cq_before : cst0 }
+
+type wasm_answer = (gty * instr list) * cst0
+
+val expr_query_dec : expr_query -> expr_query -> bool
+
+val rule_query_dec : (cctx * rule) -> (cctx * rule) -> bool
+
+val wasm_query_dec : wasm_query -> wasm_query -> bool
+
+val wasm_answer_dec : wasm_answer -> wasm_answer -> bool
+
+type compiler_row =
+| ExprRow of expr_query * ge option
+| RuleRow of (cctx * rule) * ge option
+| WasmRow of wasm_query * wasm_answer option
+
+type compiler_table = { ct_expr : (expr_query * ge) list;
+                        ct_rule : ((cctx * rule) * ge) list;
+                        ct_wasm : (wasm_query * wasm_answer) list }
+
+val empty_compiler_table : compiler_table
+
+val certified_lookup :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * 'a2) list -> 'a2 option
+
+val positions : int -> (int -> int) -> int list
+
+val position : int list -> int -> int
+
+val expression_lookup :
+  compiler_table -> int -> (int -> int) -> ctree -> ge option
+
+val rule_lookup : compiler_table -> cctx -> rule -> ge option
+
+val wasm_lookup :
+  compiler_table -> (gty * int) list -> (gty * int) list -> ge -> cst0 ->
+  wasm_answer option
+
+val check_compiler_row :
+  prim_lib -> Big_int_Z.big_int -> compiler_table -> compiler_row ->
+  compiler_table option
+
+val check_compiler_rows :
+  prim_lib -> Big_int_Z.big_int -> compiler_row list -> compiler_table ->
+  compiler_table option
+
+val relation_schemas : prog -> rel list -> ty list list option
+
+val check_compiler_roots :
+  prim_lib -> int -> prog -> compiler_table -> gcode -> wmodule -> bool
+
+val check_compiler :
+  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool
+
+type wire =
+| WBytes of char list
+| WCat of wire * wire
+
+type packet = { packet_wire : wire; packet_length : int }
+
+val bytes_packet : char list -> packet
+
+val cat_packet : packet -> packet -> packet
+
+val sized_packet : packet -> packet
+
+val section_packet : Big_int_Z.big_int -> packet -> packet
+
+val consume_bytes : char list -> char list -> char list option
+
+val consume_wire : wire -> char list -> char list option
+
+val match_packet : packet -> char list -> bool
+
+val lift_packet : char list option -> packet option
+
+val list_packet : ('a1 -> packet option) -> 'a1 list -> packet option
+
+val instruction_packet : instr -> packet option
+
+val code_packet : func -> packet option
+
+val module_packet : wmodule -> packet option
+
+val wasm_bytes_match : wmodule -> char list -> bool
+
+val artifact_translation_check :
+  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> char
+  list -> bool
+
+val artifact_translation_string :
+  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> string
+  -> bool

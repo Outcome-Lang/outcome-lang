@@ -226,6 +226,14 @@ tests/rocq/Examples.v
 tests/rocq/ServerProof.v
 tests/rocq/ProxyProof.v
 extraction/Extract.v
+theories/CompilerEquations.v
+theories/CompilerEquationsProof.v
+theories/CompilerRootProof.v
+theories/CompilerCertificateEq.v
+theories/CompilerCertificate.v
+theories/WasmCertificateBytes.v
+theories/ArtifactTranslation.v
+extraction/ArtifactAssumptions.v
 extraction/ExtractDelegation.v
 extraction/DelegationAssumptions.v
 extraction/ExtractWasmSub.v

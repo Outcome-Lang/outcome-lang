@@ -27,7 +27,7 @@ let base : A.claims = {
 let property n = ("result", {C.pvars0 = ["n"]; pbody = C.PfGuard (C.EBin (C.OEq, C.EVar "n", int n))})
 let default_evidence = ref (L [])
 let default_translation = ref (L [])
-let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-3"; S A.identity;
+let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-4"; S A.identity;
   A Cert_backend.profile; S (A.hash artifact); L [
     S.prog_sx c.program; S.seq fact_sx c.initial; S.seq prop_sx c.properties;
     S.seq prop_sx c.next_properties; S.keys_sx c.input_keys; S.keys_sx c.state_keys;
@@ -117,6 +117,8 @@ let () =
     (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-1" else x)));
   refuses "replay-only certificate" "malformed" (verify wasm
     (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-2" else x)));
+  refuses "unproved-checker certificate" "malformed" (verify wasm
+    (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-3" else x)));
   refuses "missing translation cannot regenerate" "compiler certificate" (verify wasm
     (replace_header (fun i x -> if i = 6 then L [] else x)));
   refuses "identity" "identity mismatch" (verify wasm (replace_header (fun i x -> if i = 1 then S (String.make 64 '0') else x)));

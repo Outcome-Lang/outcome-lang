@@ -63,11 +63,11 @@ Failed search branches are absent. Evidence uses deterministic call ordinals
 and flat numeric tree tags, with no runtime-object serialization. An ordinal
 only selects a candidate: the checker validates it on the actual obligation.
 Missing or invalid evidence fails closed; the verifier never falls back to
-`refute_go`. Duplicate entries, unused entries, and legacy v1/v2 envelopes are
+`refute_go`. Duplicate entries, unused entries, and legacy v1/v2/v3 envelopes are
 rejected. Ordinary compilation outside certificate scopes retains its existing
 search and diagnostics.
 
-## Compiler derivations (version 3)
+## Compiler derivations (version 4)
 
 The producer carries a bottom-up derivation for core-expression and rule
 lowering, and for GIR-expression lowering with its complete type environment,
@@ -77,10 +77,13 @@ root references. Sharing keeps repeated environments and code fragments from
 being duplicated on the wire. It cannot contain closures or native objects.
 
 Each equation is checked using previously validated child results indexed by
-their **complete typed arguments**. Hash tables only accelerate lookup; equality
-compares exact constructor keys and child IDs. A missing or forward dependency
-is an error, never a cached success, a failed-compiler result, or an invitation
-to compile it. Duplicate equations and unused equations/data are rejected.
+their **complete typed arguments**. Structural equality and table lookup are
+proved in Rocq and extracted with the checker. Transport DAG IDs and native
+hashes are not equality evidence. A missing or forward dependency returns failure
+and cannot certify a successful translation; the checker never compiles a
+missing entry. Failed-result rows are rejected. Duplicate equations and unused
+transport data are rejected. Redundant successful equations are permitted within
+the bounds, but every one must independently pass the proved checker.
 The root equations use the actual checked program, fixed fuel and proved
 library. They bind it to the entire certified module, including otherwise
 unreachable functions and data. The streaming matcher consumes each section and
@@ -98,29 +101,57 @@ primitive construction, and assembles expected fragments from certified child
 results. It also constructs proof obligations, normalizes terms and checks
 arithmetic/congruence leaves. The format is not succinct, constant-time, or a
 SNARK. On the nine small differential fixtures, 3.5–11.5 KB of WASM requires
-roughly 94–535 KB of translation evidence. Checking took about 8–170 ms versus
-1–6 ms for the backend alone in the development container (excluding proof
+roughly 94–535 KB of translation evidence. The extracted checker took about
+6–61 ms versus 1–3 ms for the backend alone in the development container (excluding proof
 text parsing and claim checking). These measurements show **no backend-only
 speedup**. Larger apps may hit the explicit certificate limits.
 
-### Trust and soundness boundary
+### Proved acceptance and remaining trust
 
-The equation adapter is generated mechanically from the extracted compiler
-using the OCaml AST. Recursive calls become explicit proof-table queries;
-helpers that transitively invoke those calls receive the same callbacks. By
-induction on accepted rows, each answer equals the corresponding pure compiler
-call: children already have the exact answers, and the parent checks the same
-defining equation. Expression position functions are represented by their first
-`slots` entries; `cg_expr` only observes these entries, including under lifted
-binders. The root equations and binary matcher complete the binding to bytes.
+`ArtifactTranslation.artifact_translation_string_sound` proves:
 
-That is an implementation soundness argument, **not a new Rocq theorem**.
-The AST adapter, typed DAG codec/kernel, position normalization and streaming
-matcher are additional trusted OCaml code. Existing compiler component proofs
-and the Rocq-proved refutation checker remain in place; they do not formally
-verify these new adapters. The matcher also trusts existing scalar/leaf encoder
-helpers. The forgery and differential tests exercise this boundary, but do not
-replace a machine-checked proof of the new checker.
+```text
+artifact_translation_string library fuel program rows gir module bytes = true
+  -> reference_artifact library fuel program = Some (list_byte_of_string bytes)
+```
+
+The theorem and its byte-list form are closed under the global context: they
+introduce no axioms or admitted obligations. They cover the code shipped in the
+verifier through normal Rocq extraction, including structural equality, bounded
+position normalization, successful-row validation, table lookup, both compiler
+roots, and the complete byte matcher. This proves soundness; completeness of the
+producer and global time/memory bounds are not proved. The compiler body equations are refreshed
+by `scripts/compiler-equations.py`; the script is untrusted because Rocq checks
+their correspondence and refinement against the original compiler. Repository
+checks reject stale generated equations.
+
+The relevant proof files are:
+
+- [CompilerEquationsProof.v](../theories/CompilerEquationsProof.v) and
+  [CompilerRootProof.v](../theories/CompilerRootProof.v): successful local and
+  root equations refine the original compiler, including type iteration.
+- [CompilerCertificate.v](../theories/CompilerCertificate.v): lookup and induction
+  over accepted rows connect arbitrary submitted evidence to the reference module.
+- [WasmCertificateBytes.v](../theories/WasmCertificateBytes.v): length-checked
+  concatenation trees consume exactly the reference encoder's bytes. The matcher
+  builds scalar chunks and concatenation nodes, without emitting a second flat
+  binary; the submitted string is converted to a byte list by standard extraction.
+- [ArtifactTranslation.v](../theories/ArtifactTranslation.v): the complete
+  acceptance implication. [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v)
+  prints its assumptions during the normal proof build.
+
+The producer's OCaml AST adapter and the typed transport DAG decoder are outside
+the semantic decision: even arbitrary well-typed rows, roots and modules must
+pass the extracted checker. The native adapter remains responsible for resource
+limits, selecting the fixed library/profile, and passing the actual checked
+program and immutable uploaded bytes to that checker. Standard extraction,
+existing extraction realizations, OCaml, the runtime and hardware remain trusted.
+
+The theorem establishes exact equality with this repository's compiler and
+encoder. It does not prove `WasmSubEncode.encode` correct against the external
+WASM specification or add an end-to-end host-isolation theorem. Existing compiler
+component proofs and their premises still apply; hosting obligations below are
+unchanged. No proof search or recursive compilation is reintroduced on the server.
 
 ## Hosting contract
 

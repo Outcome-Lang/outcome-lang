@@ -1,20 +1,11 @@
-(* A bottom-up derivation of the compiler equations. A row is accepted only
-   after all compiler calls made by its equation resolve to previously checked
-   rows with EXACTLY the same typed arguments. Missing dependencies throw; they
-   are never interpreted as a compiler's None result or regenerated.
-
-   Soundness argument: by induction on row order, every answer equals the
-   corresponding original pure compiler call. Open-recursion equations are
-   mechanically derived from that compiler. The two root equations then bind
-   the actual approved core to GIR and the complete module. Wasm_match checks
-   the binary representation, including all otherwise-unused code and data.
-   This OCaml derivation kernel/adapter, like the binary codec, is trusted code;
-   it is not a new Rocq-proved end-to-end translation validator or a SNARK. *)
+(* Bounded transport adapter for the Rocq-extracted checker. The DAG is only
+   serialization/sharing: acceptance uses proved structural equality and table
+   lookup over typed values, never native node identity as evidence.
+   artifact_translation_string_sound covers the complete admission decision. *)
 module C = Compiler_check_core
 module S = Cert_codec
 module D = Compiler_dag
 module K = Compiler_codec
-module R = Compiler_rules
 module Q = Compiler_schema
 open Olart
 let fail = D.fail
@@ -46,51 +37,23 @@ let verify ~steps ~program ~artifact proof =
   require (List.length rows <= max_rows && List.length rows <= steps) "compiler equation budget";
   let dec = K.decoder pool in K.preload dec;
   let enc = dec.K.enc in
-  let es = Hashtbl.create 128 and rs = Hashtbl.create 128 and ws = Hashtbl.create 128 in
-  let used = ref [] in
-  let dependencies = Array.make (List.length rows) [] in
-  let lookup table key = match Hashtbl.find_opt table key with
-    | Some (answer,index) -> used := index :: !used; answer
-    | None -> fail "missing or forward compiler proof dependency" in
-  let expression slots pos term = lookup es (K.encode_expr_query enc (expr_query slots pos term)) in
-  let rule ctx body = lookup rs (K.encode_rule_query enc (ctx,body)) in
-  let wasm l offset globals locals expression before =
-    check_library l offset;
-    lookup ws (K.encode_wasm_query enc {Q.globals; locals; expression; before}) in
-  let add table key answer i =
-    require (not (Hashtbl.mem table key)) "duplicate compiler equation";
-    Hashtbl.add table key (answer,i) in
-  List.iteri (fun i row_id ->
-    used := [];
-    (match K.decode_row dec row_id with
-     | Q.Expr (q,answer) ->
-         let actual = R.equation_cg_expr expression q.slots (position q) q.term in
-         require (K.encode_expr_result enc actual = K.encode_expr_result enc answer) "forged expression translation";
-         add es (K.encode_expr_query enc q) answer i
-     | Q.Rule ((ctx,body) as q, answer) ->
-         let actual = R.equation_cg_rule expression ctx body in
-         require (K.encode_rule_result enc actual = K.encode_rule_result enc answer) "forged rule translation";
-         add rs (K.encode_rule_query enc q) answer i
-     | Q.Wasm (q,answer) ->
-         let actual = R.equation_cexp0 wasm C.proved_lib_st db q.globals q.locals q.expression q.before in
-         require (K.encode_wasm_result enc actual = K.encode_wasm_result enc answer) "forged WASM translation";
-         add ws (K.encode_wasm_query enc q) answer i);
-    dependencies.(i) <- !used) rows;
-  used := [];
-  let g = match R.equation_gen rule Cert_profile.fuel program with
-    | Some g -> g | None -> fail "invalid certified GIR root" in
-  require (K.encode_gir enc g = gir_id) "GIR root does not match the approved program";
-  let ins, outs = schemas program g in
-  let m = match R.equation_compile_tick wasm C.proved_lib_st 0 g.C.gc_prog ins outs with
-    | Some m -> m | None -> fail "invalid certified WASM root" in
-  require (K.encode_wasm enc m = wasm_id) "WASM root does not match the certified GIR";
-  let reachable = Array.make (Array.length dependencies) false in
-  let pending = ref !used in
-  while !pending <> [] do match !pending with
-    | [] -> () | i :: rest -> pending := rest;
-        if not reachable.(i) then (reachable.(i) <- true; pending := dependencies.(i) @ !pending)
-  done;
-  require (Array.for_all Fun.id reachable) "unused compiler equation";
+  let seen = Hashtbl.create (List.length rows) in
+  let unique kind key =
+    require (not (Hashtbl.mem seen (kind,key))) "duplicate compiler equation";
+    Hashtbl.add seen (kind,key) () in
+  let typed_rows = List.map (fun id -> match K.decode_row dec id with
+    | Q.Expr (q,answer) ->
+        require (q.slots <= 100_000 && List.length q.positions = q.slots)
+          "invalid compiler expression environment";
+        unique 0 (K.encode_expr_query enc q);
+        C.ExprRow ({C.cq_slots=q.slots; cq_positions=q.positions; cq_term=q.term}, answer)
+    | Q.Rule (q,answer) ->
+        unique 1 (K.encode_rule_query enc q); C.RuleRow (q,answer)
+    | Q.Wasm (q,answer) ->
+        unique 2 (K.encode_wasm_query enc q);
+        C.WasmRow ({C.cq_globals=q.globals; cq_locals=q.locals;
+          cq_expression=q.expression; cq_before=q.before}, answer)) rows in
+  let g = K.decode_gir dec gir_id and m = K.decode_wasm dec wasm_id in
   let values = Array.make pool.D.length false in
   let pending = ref (gir_id :: wasm_id :: rows) in
   while !pending <> [] do match !pending with
@@ -99,5 +62,7 @@ let verify ~steps ~program ~artifact proof =
         if not values.(i) then (values.(i) <- true; pending := (D.get pool i).refs @ !pending)
   done;
   require (Array.for_all Fun.id values) "unused compiler value";
-  require (Wasm_match.check m artifact) "WASM bytes do not match the certified module";
+  require (C.artifact_translation_string C.proved_lib_st Cert_profile.fuel
+    program typed_rows g m artifact)
+    "compiler derivation or WASM bytes do not match the certified module";
   g.C.gc_rels, g.C.gc_outs @ g.C.gc_states

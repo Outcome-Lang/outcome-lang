@@ -3050,8 +3050,9 @@ the state, which storage and replication use as they do any tick's.
 generation uses a fixed profile with only proved primitives and no experimental
 rewrites. Verification checks supplied refutation trees and bottom-up compiler
 equations, then matches every submitted WASM byte against the certified module.
-It does not call the recursive backend or regenerate a binary. The new compiler
-equation adapter and matcher are trusted OCaml code; this is not a succinct proof
+It does not call the recursive backend or regenerate a flat binary. The compiler
+certificate checker and byte matcher are extracted from Rocq: acceptance implies
+the reference compiler's exact encoded output. This is not a succinct proof
 system, and checking these explicit certificates is currently slower than the
 backend on small fixtures. Uploaded proof-cache successes and native compiled
 objects are never evidence.

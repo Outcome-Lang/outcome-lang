@@ -140,7 +140,7 @@ let verify ?(steps = 1_000_000) ?expected_contract ~artifact ~certificate () = p
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
   let cert = S.parse certificate in
   let c, digest, evidence, translation = match cert with
-    | L [A "ol-artifact-certificate-3"; S id; A profile; S digest; claims; evidence; translation] ->
+    | L [A "ol-artifact-certificate-4"; S id; A profile; S digest; claims; evidence; translation] ->
         require (id = identity) "certificate checker/backend identity mismatch";
         require (profile = Cert_profile.profile) "unsupported certificate backend profile";
         (sx_claims claims, digest, sx_evidence evidence, translation)
@@ -158,7 +158,7 @@ let issue ?(steps = 1_000_000) c = protect (fun () ->
      bounds, so the producer cannot issue a certificate this verifier cannot read. *)
   let (), evidence = with_budget steps (fun () -> Ol_proof_hints.collect (fun () -> check_claims c)) in
   let artifact, translation = Compiler_prover.issue c.program in
-  let certificate = to_string (L [A "ol-artifact-certificate-3"; S identity;
+  let certificate = to_string (L [A "ol-artifact-certificate-4"; S identity;
     A Cert_profile.profile; S (hash artifact); claims_sx c; evidence_sx evidence; translation]) ^ "\n" in
   match verify ~steps ~artifact ~certificate () with
   | Error e -> reject e | Ok checked -> (checked, certificate))

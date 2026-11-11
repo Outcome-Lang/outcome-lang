@@ -1299,6 +1299,22 @@ module N =
       (fun _ -> x)
       (fun p -> Pos.iter f x p)
       n0
+
+  (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+  let eq_dec n0 m =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ ->
+      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+        (fun _ -> true)
+        (fun _ -> false)
+        m)
+      (fun p ->
+      (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+        (fun _ -> false)
+        (fun p0 -> Coq_Pos.eq_dec p p0)
+        m)
+      n0
  end
 
 (** val seq : int -> int -> int list **)
@@ -55482,3 +55498,2891 @@ let f_closure = function
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         0))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) }
+
+type expr_oracle = int -> (int -> int) -> ctree -> ge option
+
+type rule_oracle = cctx -> rule -> ge option
+
+type wasm_oracle =
+  (gty * int) list -> (gty * int) list -> ge -> cst0 -> ((gty * instr
+  list) * cst0) option
+
+(** val cert_cg_expr :
+    expr_oracle -> int -> (int -> int) -> ctree -> ge option **)
+
+let cert_cg_expr call ns pos = function
+| CVar i -> Some (if Nat.ltb i ns then XVar (pos i) else XBail)
+| CNone -> Some XBail
+| CConst v -> (match enc v with
+               | Some g -> Some (XConst g)
+               | None -> None)
+| CUn (o, a) ->
+  obind (call ns pos a) (fun a' -> Some (XPrim ((PUn o), (a' :: []))))
+| CBin (o, a, b0) ->
+  obind (call ns pos a) (fun a' ->
+    obind (call ns pos b0) (fun b' -> Some
+      (if is_arith o
+       then (match as_arith a' with
+             | Some _ ->
+               XPrim ((PArith (CBin (o, (fst (arith_part a')),
+                 (tshift (length (snd (arith_part a'))) (fst (arith_part b')))))),
+                 (List.append (snd (arith_part a')) (snd (arith_part b'))))
+             | None ->
+               (match as_arith b' with
+                | Some _ ->
+                  XPrim ((PArith (CBin (o, (fst (arith_part a')),
+                    (tshift (length (snd (arith_part a')))
+                      (fst (arith_part b')))))),
+                    (List.append (snd (arith_part a')) (snd (arith_part b'))))
+                | None -> XPrim ((PBin o), (a' :: (b' :: [])))))
+       else XPrim ((PBin o), (a' :: (b' :: []))))))
+| CPair (a, b0) ->
+  obind (call ns pos a) (fun a' ->
+    obind (call ns pos b0) (fun b' -> Some (XTup (a' :: (b' :: [])))))
+| CFst a ->
+  obind (call ns pos a) (fun a' -> Some (XProj ((Stdlib.Int.succ
+    (Stdlib.Int.succ 0)), 0, a')))
+| CSnd a ->
+  obind (call ns pos a) (fun a' -> Some (XProj ((Stdlib.Int.succ
+    (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0), a')))
+| CInl a -> obind (call ns pos a) (fun a' -> Some (XInl a'))
+| CInr a -> obind (call ns pos a) (fun a' -> Some (XInr a'))
+| CCase (a, l0, r) ->
+  obind (call ns pos a) (fun a' ->
+    obind (call (Stdlib.Int.succ ns) (lift pos) l0) (fun l' ->
+      obind (call (Stdlib.Int.succ ns) (lift pos) r) (fun r' -> Some (XCase
+        (a', l', r')))))
+| CIf (c, a, b0) ->
+  obind (call ns pos c) (fun c' ->
+    obind (call ns pos a) (fun a' ->
+      obind (call ns pos b0) (fun b' -> Some (XIf0 (c', a', b')))))
+| CLet (a, b0) ->
+  obind (call ns pos a) (fun a' ->
+    obind (call (Stdlib.Int.succ ns) (lift pos) b0) (fun b' -> Some (XLet0
+      (a', b'))))
+| CNil -> Some XNil
+| CCons (h, t0) ->
+  obind (call ns pos h) (fun h' ->
+    obind (call ns pos t0) (fun t' -> Some (XCons (h', t'))))
+| CFold (l0, i, b0) ->
+  obind (call ns pos l0) (fun l' ->
+    obind (call ns pos i) (fun i' ->
+      obind
+        (call (Stdlib.Int.succ (Stdlib.Int.succ ns)) (lift (lift pos)) b0)
+        (fun b' -> Some (XFoldR (l', i', b')))))
+
+(** val cert_cg_ce :
+    expr_oracle -> int -> (int -> int) -> cexpr -> ge option **)
+
+let cert_cg_ce call ns pos e =
+  call ns pos e.ce_t
+
+(** val cert_cg_plan :
+    expr_oracle -> cctx -> int -> gplan -> (int -> ge option) -> ge option **)
+
+let rec cert_cg_plan call c ns p hd0 =
+  match p with
+  | [] -> hd0 ns
+  | g :: p' ->
+    (match g with
+     | GScan (r, ks, os) ->
+       obind (tabof c r) (fun t0 ->
+         obind (tyof c r) (fun ts ->
+           if negb ((=) (length os) (length ts))
+           then None
+           else obind (cert_cg_plan call c (add ns (nbinds os)) p' hd0)
+                  (fun rest ->
+                  obind
+                    (cg_cols (length ts) 0 0 ns (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      0)))) os (fun nb -> XVar
+                      (add nb (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+                      (fun nb -> XWith (((XVar
+                      (add nb (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: 
+                      (List.append (List.map (fun x -> XVar x) (seq 0 nb))
+                        (List.map (fun j -> XVar
+                          (add
+                            (add nb (Stdlib.Int.succ (Stdlib.Int.succ
+                              (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+                            j))
+                          (seq 0 ns)))),
+                      rest)))
+                    (fun body0 ->
+                    obind (key_code ns ks) (fun kx -> Some (XRange
+                      ((fst (cand_range t0 (length ts) kx)),
+                      (snd (cand_range t0 (length ts) kx)), (XVar 0), (XLet0
+                      ((XPrim (PGet, ((XGlob t0) :: ((XVar 0) :: [])))),
+                      body0)))))))))
+     | GNot (r, ks, os) ->
+       obind (tabof c r) (fun t0 ->
+         obind (tyof c r) (fun ts ->
+           if negb ((=) (length os) (length ts))
+           then None
+           else obind (cert_cg_plan call c ns p' hd0) (fun rest ->
+                  obind
+                    (cg_cols (length ts) 0 0 ns (Stdlib.Int.succ
+                      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      0)))) os (fun nb -> XVar
+                      (add nb (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+                      (fun _ -> XConst (GB true)))
+                    (fun test ->
+                    obind (key_code ns ks) (fun kx -> Some (XIf0 ((XRange
+                      ((fst (cand_range t0 (length ts) kx)),
+                      (snd (cand_range t0 (length ts) kx)), (XConst (GB
+                      false)), (XLet0 ((XPrim (PGet, ((XGlob t0) :: ((XVar
+                      0) :: [])))), test)))), (XVar 0), rest)))))))
+     | GLet e ->
+       obind (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x) e) (fun e' ->
+         obind (cert_cg_plan call c (Stdlib.Int.succ ns) p' hd0) (fun rest ->
+           Some (XWith (((XVar
+           0) :: (e' :: (List.map (fun j -> XVar (Stdlib.Int.succ j))
+                          (seq 0 ns)))),
+           rest))))
+     | GIf e ->
+       obind (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x) e) (fun e' ->
+         obind (cert_cg_plan call c ns p' hd0) (fun rest -> Some (XIf0 (e',
+           rest, (XVar 0)))))
+     | GIn e ->
+       obind (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x) e) (fun e' ->
+         obind (cert_cg_plan call c (Stdlib.Int.succ ns) p' hd0) (fun rest ->
+           Some (XFoldR (e', (XVar 0), (XWith (((XVar (Stdlib.Int.succ
+           0)) :: ((XVar
+           0) :: (List.map (fun j -> XVar
+                   (add j (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                     0)))))
+                   (seq 0 ns)))),
+           rest)))))))
+
+(** val cert_cg_rule : expr_oracle -> cctx -> rule -> ge option **)
+
+let cert_cg_rule call c r =
+  let (p, cx) = gbody sel0 [] r.body in
+  obind (tyof c r.head) (fun ts ->
+    match r.ragg with
+    | Some e ->
+      let nk = length r.head_args in
+      if negb ((=) (Stdlib.Int.succ nk) (length ts))
+      then None
+      else obind
+             (cert_cg_plan call c 0 p (fun ns ->
+               obind
+                 (all_some0
+                   (List.map
+                     (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x))
+                     (List.map (cexp cx) r.head_args)))
+                 (fun ks ->
+                 obind
+                   (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x)
+                     (cexp cx e))
+                   (fun v -> Some (XCons ((XTup ((XTup ks) :: (v :: []))),
+                   (XVar 0)))))))
+             (fun pc0 -> Some (XFoldR
+             ((rows_of_groups nk
+                (group_code (XPrim ((PSortPairs ((firstn nk ts),
+                  (elem_ty (last ts TUnit)))), ((XWith ((XNil :: []),
+                  pc0)) :: []))))),
+             (XVar 0), (XCons ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
+    | None ->
+      if negb ((=) (length r.head_args) (length ts))
+      then None
+      else cert_cg_plan call c 0 p (fun ns ->
+             obind
+               (all_some0
+                 (List.map (cert_cg_ce call ns (fun x -> Stdlib.Int.succ x))
+                   (List.map (cexp cx) r.head_args)))
+               (fun args -> Some (XCons ((XTup args), (XVar 0))))))
+
+(** val cert_cg_merge :
+    rule_oracle -> (rule -> cctx) -> ty list -> rule list -> ge -> ge option **)
+
+let rec cert_cg_merge call ctx0 ts rs base =
+  match rs with
+  | [] -> Some base
+  | r :: rs' ->
+    obind (call (ctx0 r) r) (fun c ->
+      cert_cg_merge call ctx0 ts rs' (XPrim ((PMergeRows ts),
+        (base :: ((XPrim ((PSortRows ts), ((XWith ((XNil :: []),
+        c)) :: []))) :: [])))))
+
+(** val cert_cg_head :
+    rule_oracle -> cctx -> rule list -> rel -> ge -> ge option **)
+
+let cert_cg_head call c rs h base =
+  obind (tyof c h) (fun ts ->
+    obind (cert_cg_merge call (fun _ -> c) ts (rules_of0 rs h) base)
+      (fun m -> Some (XPrim (PArr, ((typed_empty_rows ts m) :: [])))))
+
+(** val cert_cg_heads :
+    rule_oracle -> cctx -> rule list -> rel list -> gstate -> gstate option **)
+
+let rec cert_cg_heads call c0 rs hs s =
+  match hs with
+  | [] -> Some s
+  | h :: hs' ->
+    obind (tabof c0 h) (fun t0 ->
+      obind (cert_cg_head call c0 rs h (XPrim (PToList, ((XGlob t0) :: []))))
+        (fun d ->
+        cert_cg_heads call c0 rs hs' { gs_defs =
+          (List.append s.gs_defs (d :: [])); gs_ng = (Stdlib.Int.succ
+          s.gs_ng); gs_ctx = (set_tab s.gs_ctx h s.gs_ng) }))
+
+(** val cert_sn_news :
+    rule_oracle -> cctx -> cctx -> rule list -> rel list -> int list -> bool
+    -> ge list option **)
+
+let rec cert_sn_news call cl cn0 rs hs tots first =
+  match hs with
+  | [] -> (match tots with
+           | [] -> Some []
+           | _ :: _ -> None)
+  | h :: hs' ->
+    (match tots with
+     | [] -> None
+     | t0 :: tots' ->
+       obind (tyof cn0 h) (fun ts ->
+         let rh =
+           List.filter (fun r -> (||) first (negb (body_frozen rs r)))
+             (rules_of0 rs h)
+         in
+         obind
+           (cert_cg_merge call (fun r ->
+             if first then cn0 else if linear rs r then cl else cn0) ts rh
+             XNil)
+           (fun outs ->
+           obind (cert_sn_news call cl cn0 rs hs' tots' first) (fun rest ->
+             Some ((XPrim ((PMinusRows ts), (outs :: ((XPrim (PToList,
+             ((XGlob t0) :: []))) :: [])))) :: rest)))))
+
+(** val cert_cg_rec :
+    rule_oracle -> int -> rule list -> rel list -> gstate -> gstate option **)
+
+let cert_cg_rec call fuel rs hs s =
+  let k0 = length hs in
+  let ng = s.gs_ng in
+  let c = s.gs_ctx in
+  obind (all_some0 (List.map (tabof c) hs)) (fun tabs ->
+    obind (all_some0 (List.map (tyof c) hs)) (fun tss ->
+      obind (cert_sn_news call c c rs hs tabs true) (fun news1 ->
+        let round1 = lets news1 (round_tup k0 tss tabs) in
+        let tots = seq (Stdlib.Int.succ ng) k0 in
+        let dels = seq (add (Stdlib.Int.succ ng) k0) k0 in
+        obind
+          (cert_sn_news call (own_ctx c hs dels) (own_ctx c hs tots) rs hs
+            tots false)
+          (fun news ->
+          let body0 =
+            xglets (add k0 k0) (add k0 k0) (lets news (round_tup k0 tss tots))
+          in
+          let loop = XWhile ((XConst (GI
+            (Big_int_Z.big_int_of_int (sub fuel (Stdlib.Int.succ 0))))),
+            (XGlob ng), (XProj ((Stdlib.Int.succ (add k0 k0)), 0, (XVar 0))),
+            body0)
+          in
+          let s2 = add_def (add_def s round1) loop in
+          Some
+          (fold_left (fun st hi -> { gs_defs =
+            (List.append st.gs_defs ((XProj ((Stdlib.Int.succ (add k0 k0)),
+              (Stdlib.Int.succ (snd hi)), (XGlob (Stdlib.Int.succ
+              ng)))) :: []));
+            gs_ng = (Stdlib.Int.succ st.gs_ng); gs_ctx =
+            (set_tab st.gs_ctx (fst hi) st.gs_ng) }) (combine hs (seq 0 k0))
+            s2)))))
+
+(** val cert_cg_stratum :
+    rule_oracle -> int -> gstate -> rule list -> gstate option **)
+
+let cert_cg_stratum call fuel s rs =
+  let hs = dedup_rels (List.map (fun r -> r.head) rs) in
+  if reads_own rs
+  then cert_cg_rec call fuel rs hs s
+  else cert_cg_heads call s.gs_ctx rs hs s
+
+(** val cert_cg_strata :
+    rule_oracle -> int -> gstate -> rule list list -> gstate option **)
+
+let rec cert_cg_strata call fuel s = function
+| [] -> Some s
+| rs :: ss' ->
+  obind (cert_cg_stratum call fuel s rs) (fun s' ->
+    cert_cg_strata call fuel s' ss')
+
+(** val cert_cg_next :
+    rule_oracle -> cctx -> rule list -> rel list -> gstate -> (int * ty list)
+    list -> (gstate * (int * ty list) list) option **)
+
+let rec cert_cg_next call c rs hs s acc =
+  match hs with
+  | [] -> Some (s, acc)
+  | h :: hs' ->
+    obind (tyof c h) (fun ts ->
+      obind (cert_cg_head call c rs h XNil) (fun d ->
+        cert_cg_next call c rs hs' (add_def s d)
+          (List.append acc ((s.gs_ng, ts) :: []))))
+
+(** val cert_gen : rule_oracle -> int -> prog -> gcode option **)
+
+let cert_gen call fuel p =
+  let d = p.decls in
+  let r = rsort (List.map (fun r -> r.rname) d) in
+  if negb ((&&) ((&&) (wf_prog p) (rstrict r)) (Nat.ltb 0 fuel))
+  then None
+  else let n0 = length r in
+       obind
+         (all_some0
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
+         (fun tys ->
+         let c0 = { cc_tab = (combine r (seq n0 n0)); cc_ty = tys } in
+         let encs =
+           List.map (fun ir ->
+             match lookup tys (fst ir) with
+             | Some ts ->
+               XPrim (PArr, ((XFoldR ((XGlob (snd ir)), XNil, (XCons ((XPrim
+                 ((PRowEnc ts), ((XVar 0) :: []))), (XVar (Stdlib.Int.succ
+                 0)))))) :: []))
+             | None -> XBail) (combine r (seq 0 n0))
+         in
+         let s0 = { gs_defs = encs; gs_ng = (add n0 n0); gs_ctx = c0 } in
+         obind (cert_cg_strata call fuel s0 p.strata) (fun s1 ->
+           let outs =
+             List.filter (fun r0 ->
+               match grole_of d r0 with
+               | Some r1 -> (match r1 with
+                             | Output -> true
+                             | _ -> false)
+               | None -> false) r
+           in
+           let states =
+             List.filter (fun r0 ->
+               match grole_of d r0 with
+               | Some r1 -> (match r1 with
+                             | State -> true
+                             | _ -> false)
+               | None -> false) r
+           in
+           obind (cert_cg_next call s1.gs_ctx p.next_rules states s1 [])
+             (fun s2n ->
+             let (s2, nexts) = s2n in
+             obind
+               (all_some0
+                 (List.map (fun r0 ->
+                   match tabof s2.gs_ctx r0 with
+                   | Some t0 ->
+                     (match lookup tys r0 with
+                      | Some ts -> Some (t0, ts)
+                      | None -> None)
+                   | None -> None) outs))
+               (fun outt -> Some { gc_prog = { gp_defs = s2.gs_defs;
+               gp_main = (XTup
+               (List.map (fun tt -> dec_table (fst tt) (snd tt))
+                 (List.append outt nexts))) };
+               gc_rels = r; gc_outs = outs; gc_states = states }))))
+
+(** val cert_cexps :
+    wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
+    ((gty list * instr list) * cst0) option **)
+
+let rec cert_cexps call gs rs es c =
+  match es with
+  | [] -> Some (([], []), c)
+  | e :: es' ->
+    (match call gs rs e c with
+     | Some p ->
+       let (p0, c1) = p in
+       let (t0, code0) = p0 in
+       (match cert_cexps call gs rs es' c1 with
+        | Some p1 ->
+          let (p2, c2) = p1 in
+          let (ts, codes) = p2 in
+          Some (((t0 :: ts), (List.append code0 codes)), c2)
+        | None -> None)
+     | None -> None)
+
+(** val cert_chain :
+    wasm_oracle -> (gty * int) list -> (gty * int) list -> ge -> cst0 ->
+    ((int list * instr list) * cst0) option **)
+
+let rec cert_chain call gs rs e c =
+  match e with
+  | XPrim (p, es) ->
+    (match p with
+     | PBin o ->
+       (match o with
+        | OConcat ->
+          (match es with
+           | [] ->
+             (match call gs rs e c with
+              | Some p0 ->
+                let (p1, c1) = p0 in
+                let (t0, code0) = p1 in
+                if gty_eqb t0 YS
+                then let (k0, c2) = fresh0 YS c1 in
+                     Some (((k0 :: []),
+                     (List.append code0
+                       (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+                     c2)
+                else if gty_eqb t0 YBot
+                     then let (k0, c2) = fresh0 YS c1 in
+                          Some (((k0 :: []),
+                          (List.append code0 (IUnreachable :: []))), c2)
+                     else None
+              | None -> None)
+           | x :: l0 ->
+             (match l0 with
+              | [] ->
+                (match call gs rs e c with
+                 | Some p0 ->
+                   let (p1, c1) = p0 in
+                   let (t0, code0) = p1 in
+                   if gty_eqb t0 YS
+                   then let (k0, c2) = fresh0 YS c1 in
+                        Some (((k0 :: []),
+                        (List.append code0
+                          (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+                        c2)
+                   else if gty_eqb t0 YBot
+                        then let (k0, c2) = fresh0 YS c1 in
+                             Some (((k0 :: []),
+                             (List.append code0 (IUnreachable :: []))), c2)
+                        else None
+                 | None -> None)
+              | y :: l1 ->
+                (match l1 with
+                 | [] ->
+                   (match cert_chain call gs rs x c with
+                    | Some p0 ->
+                      let (p1, c1) = p0 in
+                      let (kx, cx) = p1 in
+                      (match cert_chain call gs rs y c1 with
+                       | Some p2 ->
+                         let (p3, c2) = p2 in
+                         let (ky, cy) = p3 in
+                         Some (((List.append kx ky), (List.append cx cy)), c2)
+                       | None -> None)
+                    | None -> None)
+                 | _ :: _ ->
+                   (match call gs rs e c with
+                    | Some p0 ->
+                      let (p1, c1) = p0 in
+                      let (t0, code0) = p1 in
+                      if gty_eqb t0 YS
+                      then let (k0, c2) = fresh0 YS c1 in
+                           Some (((k0 :: []),
+                           (List.append code0
+                             (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ
+                               0))))),
+                           c2)
+                      else if gty_eqb t0 YBot
+                           then let (k0, c2) = fresh0 YS c1 in
+                                Some (((k0 :: []),
+                                (List.append code0 (IUnreachable :: []))), c2)
+                           else None
+                    | None -> None))))
+        | _ ->
+          (match call gs rs e c with
+           | Some p0 ->
+             let (p1, c1) = p0 in
+             let (t0, code0) = p1 in
+             if gty_eqb t0 YS
+             then let (k0, c2) = fresh0 YS c1 in
+                  Some (((k0 :: []),
+                  (List.append code0
+                    (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+                  c2)
+             else if gty_eqb t0 YBot
+                  then let (k0, c2) = fresh0 YS c1 in
+                       Some (((k0 :: []),
+                       (List.append code0 (IUnreachable :: []))), c2)
+                  else None
+           | None -> None))
+     | _ ->
+       (match call gs rs e c with
+        | Some p0 ->
+          let (p1, c1) = p0 in
+          let (t0, code0) = p1 in
+          if gty_eqb t0 YS
+          then let (k0, c2) = fresh0 YS c1 in
+               Some (((k0 :: []),
+               (List.append code0
+                 (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+               c2)
+          else if gty_eqb t0 YBot
+               then let (k0, c2) = fresh0 YS c1 in
+                    Some (((k0 :: []),
+                    (List.append code0 (IUnreachable :: []))), c2)
+               else None
+        | None -> None))
+  | _ ->
+    (match call gs rs e c with
+     | Some p ->
+       let (p0, c1) = p in
+       let (t0, code0) = p0 in
+       if gty_eqb t0 YS
+       then let (k0, c2) = fresh0 YS c1 in
+            Some (((k0 :: []),
+            (List.append code0
+              (set_vars k0 (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+            c2)
+       else if gty_eqb t0 YBot
+            then let (k0, c2) = fresh0 YS c1 in
+                 Some (((k0 :: []),
+                 (List.append code0 (IUnreachable :: []))), c2)
+            else None
+     | None -> None)
+
+(** val cert_cexp :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> (gty * int) list ->
+    (gty * int) list -> ge -> cst0 -> ((gty * instr list) * cst0) option **)
+
+let cert_cexp l0 db0 call gs rs e c =
+  let cexps = cert_cexps call gs rs in
+  (match e with
+   | XVar i ->
+     (match nth_error rs i with
+      | Some p -> let (t0, k0) = p in Some ((t0, (get_vars k0 (nflat t0))), c)
+      | None -> None)
+   | XGlob i ->
+     (match nth_error gs i with
+      | Some p -> let (t0, k0) = p in Some ((t0, (get_vars k0 (nflat t0))), c)
+      | None -> None)
+   | XConst g -> cconst db0 g c
+   | XLet0 (a, b0) ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        let (k0, c2) = fresh0 ta c1 in
+        (match call gs ((ta, k0) :: rs) b0 c2 with
+         | Some p1 ->
+           let (p2, c3) = p1 in
+           let (tb, cb) = p2 in
+           Some ((tb,
+           (List.append ca (List.append (set_vars k0 (nflat ta)) cb))), c3)
+         | None -> None)
+      | None -> None)
+   | XWith (es, b0) ->
+     (match cexps es c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ts, codes) = p0 in
+        let (ks, c2) = fresh_many ts c1 in
+        (match call gs (combine ts ks) b0 c2 with
+         | Some p1 ->
+           let (p2, c3) = p1 in
+           let (tb, cb) = p2 in
+           Some ((tb, (List.append codes (List.append (set_all ts ks) cb))),
+           c3)
+         | None -> None)
+      | None -> None)
+   | XIf0 (e0, a, b0) ->
+     (match call gs rs e0 c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (tc, cc) = p0 in
+        if gty_eqb tc YBot
+        then Some ((YBot, (List.append cc (IUnreachable :: []))), c1)
+        else (match call gs rs a c1 with
+              | Some p1 ->
+                let (p2, c2) = p1 in
+                let (ta, ca) = p2 in
+                (match call gs rs b0 c2 with
+                 | Some p3 ->
+                   let (p4, c3) = p3 in
+                   let (tb, cb) = p4 in
+                   (match jc ta tb with
+                    | Some t0 ->
+                      let (k0, c4) = fresh0 t0 c3 in
+                      if sub0 tc YB
+                      then Some ((t0,
+                             (List.append cc
+                               (List.append ((IIf0 (None,
+                                 (List.append ca
+                                   (List.append (coerce ta t0 k0)
+                                     (set_vars k0 (nflat t0)))),
+                                 (List.append cb
+                                   (List.append (coerce tb t0 k0)
+                                     (set_vars k0 (nflat t0)))))) :: [])
+                                 (get_vars k0 (nflat t0))))),
+                             c4)
+                      else None
+                    | None -> None)
+                 | None -> None)
+              | None -> None)
+      | None -> None)
+   | XTup es ->
+     (match cexps es c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ts, codes) = p0 in
+        let (mk, c2) = mk_record ts c1 in
+        Some (((YT ts), (List.append codes mk)), c2)
+      | None -> None)
+   | XProj (n0, i, a) ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        (match ta with
+         | YBot -> Some ((YBot, (List.append ca (IUnreachable :: []))), c1)
+         | YT ts ->
+           if (=) (length ts) n0
+           then (match nth_error ts i with
+                 | Some ti ->
+                   (match nth_error (offsets Big_int_Z.zero_big_int ts) i with
+                    | Some off ->
+                      let (kp, c2) = fresh_vt I32 c1 in
+                      Some ((ti,
+                      (List.append ca
+                        (List.append ((ILocalSet kp) :: [])
+                          (load_at kp off ti)))),
+                      c2)
+                    | None -> None)
+                 | None -> None)
+           else None
+         | _ -> None)
+      | None -> None)
+   | XInl a ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        let (mk, c2) = mk_sum Big_int_Z.zero_big_int ta c1 in
+        Some (((YSum (ta, YBot)), (List.append ca mk)), c2)
+      | None -> None)
+   | XInr a ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        let (mk, c2) = mk_sum Big_int_Z.unit_big_int ta c1 in
+        Some (((YSum (YBot, ta)), (List.append ca mk)), c2)
+      | None -> None)
+   | XCase (a, l1, r) ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        (match ta with
+         | YBot -> Some ((YBot, (List.append ca (IUnreachable :: []))), c1)
+         | YSum (tl0, tr0) ->
+           let (kp, c2) = fresh_vt I32 c1 in
+           let (kl, c3) = fresh0 tl0 c2 in
+           let (kr, c4) = fresh0 tr0 c3 in
+           (match call gs ((tl0, kl) :: rs) l1 c4 with
+            | Some p1 ->
+              let (p2, c5) = p1 in
+              let (t1, cl) = p2 in
+              (match call gs ((tr0, kr) :: rs) r c5 with
+               | Some p3 ->
+                 let (p4, c6) = p3 in
+                 let (t2, cr) = p4 in
+                 (match jc t1 t2 with
+                  | Some t0 ->
+                    let (k0, c7) = fresh0 t0 c6 in
+                    Some ((t0,
+                    (List.append ca
+                      (List.append ((ILocalSet kp) :: ((ILocalGet
+                        kp) :: ((ILoad (I32, None,
+                        Big_int_Z.zero_big_int)) :: ((IIf0 (None,
+                        (List.append (load_at kp payload tr0)
+                          (List.append (set_vars kr (nflat tr0))
+                            (List.append cr
+                              (List.append (coerce t2 t0 k0)
+                                (set_vars k0 (nflat t0)))))),
+                        (List.append (load_at kp payload tl0)
+                          (List.append (set_vars kl (nflat tl0))
+                            (List.append cl
+                              (List.append (coerce t1 t0 k0)
+                                (set_vars k0 (nflat t0)))))))) :: []))))
+                        (get_vars k0 (nflat t0))))),
+                    c7)
+                  | None -> None)
+               | None -> None)
+            | None -> None)
+         | _ -> None)
+      | None -> None)
+   | XNil ->
+     Some (((YL YBot), ((IConst (I32, Big_int_Z.zero_big_int)) :: [])), c)
+   | XCons (h, t0) ->
+     (match call gs rs h c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (th, ch0) = p0 in
+        (match call gs rs t0 c1 with
+         | Some p1 ->
+           let (p2, c2) = p1 in
+           let (ttl, ct0) = p2 in
+           (match elem ttl with
+            | Some te ->
+              (match join1 th te with
+               | Some te' ->
+                 let (mk, c3) = mk_cell te' c2 in
+                 Some (((YL te'), (List.append ch0 (List.append ct0 mk))), c3)
+               | None -> None)
+            | None -> None)
+         | None -> None)
+      | None -> None)
+   | XFoldR (l1, i, b0) ->
+     (match call gs rs l1 c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (tl0, cl) = p0 in
+        (match tl0 with
+         | YBot -> Some ((YBot, (List.append cl (IUnreachable :: []))), c1)
+         | YL te ->
+           (match call gs rs i c1 with
+            | Some p1 ->
+              let (p2, c2) = p1 in
+              let (ti, ci) = p2 in
+              let (kq, c3) = fresh_vt I32 c2 in
+              let (kb, c4) = fresh_vt I32 c3 in
+              let (kn, c5) = fresh_vt I32 c4 in
+              let (kc0, c6) = fresh_vt I32 c5 in
+              let (ke, c7) = fresh0 te c6 in
+              let body0 =
+                memo_body (fun ta ->
+                  let (ka, c8) = fresh0 ta c7 in
+                  (match call gs ((te, ke) :: ((ta, ka) :: rs)) b0 c8 with
+                   | Some p3 -> Some (p3, ka)
+                   | None -> None))
+              in
+              (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
+                       ti with
+               | Some ta ->
+                 (match body0 ta with
+                  | Some p3 ->
+                    let (p4, ka) = p3 in
+                    let (p5, c9) = p4 in
+                    let (tb, cb) = p5 in
+                    if (&&) (sub0 ti ta) (sub0 tb ta)
+                    then Some ((ta,
+                           (List.append cl
+                             (List.append ((ILocalSet kq) :: [])
+                               (List.append ci
+                                 (List.append (set_vars ka (nflat ta))
+                                   (List.append ((IGlobalGet
+                                     0) :: ((ILocalSet kb) :: ((IConst (I32,
+                                     Big_int_Z.zero_big_int)) :: ((ILocalSet
+                                     kn) :: ((IBlock (None, ((ILoop (None,
+                                     (List.append ((ILocalGet kq) :: ((IEqz
+                                       I32) :: ((IBrIf (Stdlib.Int.succ
+                                       0)) :: [])))
+                                       (List.append
+                                         (alloc_into
+                                           (Big_int_Z.mult_int_big_int 2
+                                           (Big_int_Z.mult_int_big_int 2
+                                           Big_int_Z.unit_big_int)) kc0)
+                                         ((ILocalGet kc0) :: ((ILocalGet
+                                         kq) :: ((IStore (I32, None,
+                                         Big_int_Z.zero_big_int)) :: ((ILocalGet
+                                         kn) :: ((IConst (I32,
+                                         Big_int_Z.unit_big_int)) :: ((IBin
+                                         (I32, BAdd0)) :: ((ILocalSet
+                                         kn) :: ((ILocalGet kq) :: ((ILoad
+                                         (I32, None,
+                                         Big_int_Z.zero_big_int)) :: ((ILocalSet
+                                         kq) :: ((IBr 0) :: []))))))))))))))) :: []))) :: ((IBlock
+                                     (None, ((ILoop (None,
+                                     (List.append ((ILocalGet kn) :: ((IEqz
+                                       I32) :: ((IBrIf (Stdlib.Int.succ
+                                       0)) :: ((ILocalGet kn) :: ((IConst
+                                       (I32,
+                                       Big_int_Z.unit_big_int)) :: ((IBin
+                                       (I32, BSub)) :: ((ILocalSet
+                                       kn) :: ((ILocalGet kb) :: ((ILocalGet
+                                       kn) :: ((IConst (I32,
+                                       (Big_int_Z.mult_int_big_int 2
+                                       (Big_int_Z.mult_int_big_int 2
+                                       Big_int_Z.unit_big_int)))) :: ((IBin
+                                       (I32, BMul0)) :: ((IBin (I32,
+                                       BAdd0)) :: ((ILoad (I32, None,
+                                       Big_int_Z.zero_big_int)) :: ((ILocalSet
+                                       kc0) :: []))))))))))))))
+                                       (List.append (load_at kc0 payload te)
+                                         (List.append
+                                           (set_vars ke (nflat te))
+                                           (List.append cb
+                                             (List.append
+                                               (set_vars ka (nflat ta)) ((IBr
+                                               0) :: [])))))))) :: []))) :: []))))))
+                                     (get_vars ka (nflat ta)))))))),
+                           c9)
+                    else None
+                  | None -> None)
+               | None -> None)
+            | None -> None)
+         | YV te ->
+           let general = fun _ ->
+             match call gs rs i c1 with
+             | Some p1 ->
+               let (p2, c2) = p1 in
+               let (ti, ci) = p2 in
+               let (kp, c3) = fresh_vt I32 c2 in
+               let (kn, c4) = fresh_vt I32 c3 in
+               let (kc0, c5) = fresh_vt I32 c4 in
+               let (ke, c6) = fresh0 te c5 in
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c7) = fresh0 ta c6 in
+                   (match call gs ((te, ke) :: ((ta, ka) :: rs)) b0 c7 with
+                    | Some p3 -> Some (p3, ka)
+                    | None -> None))
+               in
+               (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
+                        ti with
+                | Some ta ->
+                  (match body0 ta with
+                   | Some p3 ->
+                     let (p4, ka) = p3 in
+                     let (p5, c8) = p4 in
+                     let (tb, cb) = p5 in
+                     if (&&) (sub0 ti ta) (sub0 tb ta)
+                     then Some ((ta,
+                            (List.append cl
+                              (List.append ((ILocalSet kn) :: ((ILocalSet
+                                kp) :: []))
+                                (List.append ci
+                                  (List.append (set_vars ka (nflat ta))
+                                    (List.append ((IBlock (None, ((ILoop
+                                      (None,
+                                      (List.append ((ILocalGet kn) :: ((IEqz
+                                        I32) :: ((IBrIf (Stdlib.Int.succ
+                                        0)) :: ((ILocalGet kn) :: ((IConst
+                                        (I32,
+                                        Big_int_Z.unit_big_int)) :: ((IBin
+                                        (I32, BSub)) :: ((ILocalSet
+                                        kn) :: ((ILocalGet kp) :: ((ILocalGet
+                                        kn) :: ((IConst (I32,
+                                        (Z.of_N (msize te)))) :: ((IBin (I32,
+                                        BMul0)) :: ((IBin (I32,
+                                        BAdd0)) :: ((ILocalSet
+                                        kc0) :: [])))))))))))))
+                                        (List.append
+                                          (load_at kc0 Big_int_Z.zero_big_int
+                                            te)
+                                          (List.append
+                                            (set_vars ke (nflat te))
+                                            (List.append cb
+                                              (List.append
+                                                (set_vars ka (nflat ta))
+                                                ((IBr 0) :: [])))))))) :: []))) :: [])
+                                      (get_vars ka (nflat ta)))))))),
+                            c8)
+                     else None
+                   | None -> None)
+                | None -> None)
+             | None -> None
+           in
+           (match i with
+            | XNil ->
+              (match b0 with
+               | XCons (h, t0) ->
+                 (match t0 with
+                  | XVar i0 ->
+                    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                       (fun _ -> general ())
+                       (fun n0 ->
+                       (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                         (fun _ ->
+                         if uses (Stdlib.Int.succ 0) h
+                         then general ()
+                         else let (kp, c2) = fresh_vt I32 c1 in
+                              let (kn, c3) = fresh_vt I32 c2 in
+                              let (ki, c4) = fresh_vt I32 c3 in
+                              let (kd, c5) = fresh_vt I32 c4 in
+                              let (kq, c6) = fresh_vt I32 c5 in
+                              let (kb, c7) = fresh_vt I64 c6 in
+                              let (ke, c8) = fresh0 te c7 in
+                              let (ka, c9) = fresh0 YU c8 in
+                              (match call gs ((te, ke) :: ((YU, ka) :: rs)) h
+                                       c9 with
+                               | Some p1 ->
+                                 let (p2, c10) = p1 in
+                                 let (th, ch0) = p2 in
+                                 let (kv, c11) = fresh0 th c10 in
+                                 let pre0 =
+                                   List.append ((ILocalGet kp) :: ((ILocalGet
+                                     ki) :: ((IConst (I32,
+                                     (Z.of_N (msize te)))) :: ((IBin (I32,
+                                     BMul0)) :: ((IBin (I32,
+                                     BAdd0)) :: ((ILocalSet kq) :: []))))))
+                                     (List.append
+                                       (load_at kq Big_int_Z.zero_big_int te)
+                                       (set_vars ke (nflat te)))
+                                 in
+                                 if negb (is_scalar th)
+                                 then general ()
+                                 else Some (((YV th),
+                                        (List.append cl
+                                          (List.append ((ILocalSet
+                                            kn) :: ((ILocalSet kp) :: []))
+                                            (map_code th kn ki kd kq kv kb
+                                              pre0 ch0)))),
+                                        c11)
+                               | None -> None))
+                         (fun _ -> general ())
+                         n0)
+                       i0)
+                  | _ -> general ())
+               | _ -> general ())
+            | _ -> general ())
+         | _ -> None)
+      | None -> None)
+   | XRange (lo, hi, i, b0) ->
+     (match call gs rs lo c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (tlo, clo) = p0 in
+        (match call gs rs hi c1 with
+         | Some p1 ->
+           let (p2, c2) = p1 in
+           let (thi, chi) = p2 in
+           let general = fun _ ->
+             match call gs rs i c2 with
+             | Some p3 ->
+               let (p4, c3) = p3 in
+               let (ti, ci) = p4 in
+               let (klo, c4) = fresh_vt I64 c3 in
+               let (kk, c5) = fresh_vt I64 c4 in
+               let body0 =
+                 memo_body (fun ta ->
+                   let (ka, c6) = fresh0 ta c5 in
+                   (match call gs ((YI, kk) :: ((ta, ka) :: rs)) b0 c6 with
+                    | Some p5 -> Some (p5, ka)
+                    | None -> None))
+               in
+               (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0))
+                        ti with
+                | Some ta ->
+                  (match body0 ta with
+                   | Some p5 ->
+                     let (p6, ka) = p5 in
+                     let (p7, c7) = p6 in
+                     let (tb, cb) = p7 in
+                     if (&&)
+                          ((&&) ((&&) (sub0 tlo YI) (sub0 thi YI))
+                            (sub0 ti ta))
+                          (sub0 tb ta)
+                     then Some ((ta,
+                            (List.append clo
+                              (List.append ((ILocalSet klo) :: [])
+                                (List.append chi
+                                  (List.append ((ILocalSet kk) :: [])
+                                    (List.append ci
+                                      (List.append (set_vars ka (nflat ta))
+                                        (List.append ((IBlock (None, ((ILoop
+                                          (None,
+                                          (List.append ((ILocalGet
+                                            kk) :: ((ILocalGet klo) :: ((IRel
+                                            (I64, RLeS)) :: ((IBrIf
+                                            (Stdlib.Int.succ
+                                            0)) :: ((ILocalGet
+                                            kk) :: ((IConst (I64,
+                                            Big_int_Z.unit_big_int)) :: ((IBin
+                                            (I64, BSub)) :: ((ILocalSet
+                                            kk) :: []))))))))
+                                            (List.append cb
+                                              (List.append
+                                                (set_vars ka (nflat ta))
+                                                ((IBr 0) :: [])))))) :: []))) :: [])
+                                          (get_vars ka (nflat ta)))))))))),
+                            c7)
+                     else None
+                   | None -> None)
+                | None -> None)
+             | None -> None
+           in
+           (match i with
+            | XNil ->
+              (match b0 with
+               | XCons (h, t0) ->
+                 (match t0 with
+                  | XVar i0 ->
+                    ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                       (fun _ -> general ())
+                       (fun n0 ->
+                       (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                         (fun _ ->
+                         if (||) (uses (Stdlib.Int.succ 0) h)
+                              (negb ((&&) (sub0 tlo YI) (sub0 thi YI)))
+                         then general ()
+                         else let (klo, c3) = fresh_vt I64 c2 in
+                              let (kk, c4) = fresh_vt I64 c3 in
+                              let (kn, c5) = fresh_vt I32 c4 in
+                              let (ki, c6) = fresh_vt I32 c5 in
+                              let (kd, c7) = fresh_vt I32 c6 in
+                              let (kq, c8) = fresh_vt I32 c7 in
+                              let (kb, c9) = fresh_vt I64 c8 in
+                              let (ka, c10) = fresh0 YU c9 in
+                              (match call gs ((YI, kk) :: ((YU, ka) :: rs)) h
+                                       c10 with
+                               | Some p3 ->
+                                 let (p4, c11) = p3 in
+                                 let (th, ch0) = p4 in
+                                 let (kv, c12) = fresh0 th c11 in
+                                 if negb (is_scalar th)
+                                 then general ()
+                                 else Some (((YV th),
+                                        (List.append clo
+                                          (List.append ((ILocalSet
+                                            klo) :: [])
+                                            (List.append chi
+                                              (List.append ((ILocalSet
+                                                kk) :: ((ILocalGet
+                                                kk) :: ((ILocalGet
+                                                klo) :: ((IBin (I64,
+                                                BSub)) :: ((IConst (I64,
+                                                Big_int_Z.zero_big_int)) :: ((ILocalGet
+                                                kk) :: ((ILocalGet
+                                                klo) :: ((IRel (I64,
+                                                RGtS)) :: (ISelect :: ((ILocalTee
+                                                kb) :: ((IConst (I64,
+                                                (Z.pow
+                                                  (Big_int_Z.mult_int_big_int 2
+                                                  Big_int_Z.unit_big_int)
+                                                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                                  Big_int_Z.unit_big_int))))))) :: ((IRel
+                                                (I64, RGeU)) :: ((IIf0 (None,
+                                                (IUnreachable :: []),
+                                                [])) :: ((ILocalGet
+                                                kb) :: (IWrap :: ((ILocalSet
+                                                kn) :: []))))))))))))))))
+                                                (map_code th kn ki kd kq kv
+                                                  kb ((ILocalGet
+                                                  klo) :: ((ILocalGet
+                                                  ki) :: (IExtendU :: ((IBin
+                                                  (I64,
+                                                  BAdd0)) :: ((ILocalSet
+                                                  kk) :: []))))) ch0)))))),
+                                        c12)
+                               | None -> None))
+                         (fun _ -> general ())
+                         n0)
+                       i0)
+                  | _ -> general ())
+               | _ -> general ())
+            | _ -> general ())
+         | None -> None)
+      | None -> None)
+   | XWhile (n0, s, e0, b0) ->
+     (match call gs rs n0 c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (tn, cn0) = p0 in
+        (match call gs rs s c1 with
+         | Some p1 ->
+           let (p2, c2) = p1 in
+           let (ts, cs) = p2 in
+           let (kn, c3) = fresh_vt I64 c2 in
+           let body0 =
+             memo_body (fun ta ->
+               let (ks, c4) = fresh0 ta c3 in
+               (match call gs ((ta, ks) :: rs) e0 c4 with
+                | Some p3 ->
+                  let (p4, c5) = p3 in
+                  (match call gs ((ta, ks) :: rs) b0 c5 with
+                   | Some p5 ->
+                     let (p6, c6) = p5 in
+                     let (tb, cb) = p6 in Some (((tb, (p4, cb)), c6), ks)
+                   | None -> None)
+                | None -> None))
+           in
+           (match acc_fix max_iter (fun t0 -> option_map fst4 (body0 t0)) ts with
+            | Some ta ->
+              (match body0 ta with
+               | Some p3 ->
+                 let (p4, ks) = p3 in
+                 let (p5, c6) = p4 in
+                 let (tb, p6) = p5 in
+                 let (p7, cb) = p6 in
+                 let (tc, cc) = p7 in
+                 if (&&) ((&&) ((&&) (sub0 tn YI) (sub0 ts ta)) (sub0 tb ta))
+                      (sub0 tc YB)
+                 then Some ((ta,
+                        (List.append cn0
+                          (List.append ((ILocalSet kn) :: [])
+                            (List.append cs
+                              (List.append (set_vars ks (nflat ta))
+                                (List.append ((IBlock (None, ((ILoop (None,
+                                  (List.append ((ILocalGet kn) :: ((IConst
+                                    (I64, Big_int_Z.zero_big_int)) :: ((IRel
+                                    (I64, RLeS)) :: ((IIf0 (None,
+                                    (IUnreachable :: []), [])) :: []))))
+                                    (List.append cc
+                                      (List.append ((IEqz I32) :: ((IBrIf
+                                        (Stdlib.Int.succ 0)) :: []))
+                                        (List.append cb
+                                          (List.append
+                                            (set_vars ks (nflat ta))
+                                            ((ILocalGet kn) :: ((IConst (I64,
+                                            Big_int_Z.unit_big_int)) :: ((IBin
+                                            (I64, BSub)) :: ((ILocalSet
+                                            kn) :: ((IBr 0) :: [])))))))))))) :: []))) :: [])
+                                  (get_vars ks (nflat ta)))))))),
+                        c6)
+                 else None
+               | None -> None)
+            | None -> None)
+         | None -> None)
+      | None -> None)
+   | XGLet (a, b0) ->
+     (match call gs rs a c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (ta, ca) = p0 in
+        let (k0, c2) = fresh0 ta c1 in
+        (match call (List.append gs ((ta, k0) :: [])) rs b0 c2 with
+         | Some p1 ->
+           let (p2, c3) = p1 in
+           let (tb, cb) = p2 in
+           Some ((tb,
+           (List.append ca (List.append (set_vars k0 (nflat ta)) cb))), c3)
+         | None -> None)
+      | None -> None)
+   | XMatchL (l1, n0, c0) ->
+     (match call gs rs l1 c with
+      | Some p ->
+        let (p0, c1) = p in
+        let (tl0, cl) = p0 in
+        (match tl0 with
+         | YBot -> Some ((YBot, (List.append cl (IUnreachable :: []))), c1)
+         | YL te ->
+           let (kp, c2) = fresh_vt I32 c1 in
+           let (kh, c3) = fresh0 te c2 in
+           let (kt0, c4) = fresh_vt I32 c3 in
+           (match call gs rs n0 c4 with
+            | Some p1 ->
+              let (p2, c5) = p1 in
+              let (t1, cn0) = p2 in
+              (match call gs ((te, kh) :: (((YL te), kt0) :: rs)) c0 c5 with
+               | Some p3 ->
+                 let (p4, c6) = p3 in
+                 let (t2, cc) = p4 in
+                 (match jc t1 t2 with
+                  | Some t0 ->
+                    let (k0, c7) = fresh0 t0 c6 in
+                    Some ((t0,
+                    (List.append cl
+                      (List.append ((ILocalSet kp) :: ((ILocalGet
+                        kp) :: ((IEqz I32) :: ((IIf0 (None,
+                        (List.append cn0
+                          (List.append (coerce t1 t0 k0)
+                            (set_vars k0 (nflat t0)))),
+                        (List.append (load_at kp payload te)
+                          (List.append (set_vars kh (nflat te))
+                            (List.append ((ILocalGet kp) :: ((ILoad (I32,
+                              None, Big_int_Z.zero_big_int)) :: ((ILocalSet
+                              kt0) :: [])))
+                              (List.append cc
+                                (List.append (coerce t2 t0 k0)
+                                  (set_vars k0 (nflat t0))))))))) :: []))))
+                        (get_vars k0 (nflat t0))))),
+                    c7)
+                  | None -> None)
+               | None -> None)
+            | None -> None)
+         | YV te ->
+           let (kp, c2) = fresh_vt I32 c1 in
+           let (kn, c3) = fresh_vt I32 c2 in
+           let (kh, c4) = fresh0 te c3 in
+           let (kt0, c5) = fresh0 (YV te) c4 in
+           (match call gs rs n0 c5 with
+            | Some p1 ->
+              let (p2, c6) = p1 in
+              let (t1, cn0) = p2 in
+              (match call gs ((te, kh) :: (((YV te), kt0) :: rs)) c0 c6 with
+               | Some p3 ->
+                 let (p4, c7) = p3 in
+                 let (t2, cc) = p4 in
+                 (match jc t1 t2 with
+                  | Some t0 ->
+                    let (k0, c8) = fresh0 t0 c7 in
+                    Some ((t0,
+                    (List.append cl
+                      (List.append ((ILocalSet kn) :: ((ILocalSet
+                        kp) :: ((ILocalGet kn) :: ((IEqz I32) :: ((IIf0
+                        (None,
+                        (List.append cn0
+                          (List.append (coerce t1 t0 k0)
+                            (set_vars k0 (nflat t0)))),
+                        (List.append (load_at kp Big_int_Z.zero_big_int te)
+                          (List.append (set_vars kh (nflat te))
+                            (List.append ((ILocalGet kp) :: ((IConst (I32,
+                              (Z.of_N (msize te)))) :: ((IBin (I32,
+                              BAdd0)) :: ((ILocalSet kt0) :: ((ILocalGet
+                              kn) :: ((IConst (I32,
+                              Big_int_Z.unit_big_int)) :: ((IBin (I32,
+                              BSub)) :: ((ILocalSet (Stdlib.Int.succ
+                              kt0)) :: []))))))))
+                              (List.append cc
+                                (List.append (coerce t2 t0 k0)
+                                  (set_vars k0 (nflat t0))))))))) :: [])))))
+                        (get_vars k0 (nflat t0))))),
+                    c8)
+                  | None -> None)
+               | None -> None)
+            | None -> None)
+         | _ -> None)
+      | None -> None)
+   | XPrim (p, es) ->
+     (match p with
+      | PBin o ->
+        (match o with
+         | OConcat ->
+           (match es with
+            | [] ->
+              (match cexps es c with
+               | Some p0 ->
+                 let (p1, c1) = p0 in
+                 let (ats, codes) = p1 in
+                 (match cprim l0 p ats c1 with
+                  | Some p2 ->
+                    let (p3, c2) = p2 in
+                    let (rt, cp) = p3 in
+                    Some ((rt, (List.append codes cp)), c2)
+                  | None -> None)
+               | None -> None)
+            | a :: l1 ->
+              (match l1 with
+               | [] ->
+                 (match cexps es c with
+                  | Some p0 ->
+                    let (p1, c1) = p0 in
+                    let (ats, codes) = p1 in
+                    (match cprim l0 p ats c1 with
+                     | Some p2 ->
+                       let (p3, c2) = p2 in
+                       let (rt, cp) = p3 in
+                       Some ((rt, (List.append codes cp)), c2)
+                     | None -> None)
+                  | None -> None)
+               | b0 :: l2 ->
+                 (match l2 with
+                  | [] ->
+                    let chain = cert_chain call gs rs in
+                    (match chain a c with
+                     | Some p0 ->
+                       let (p1, c1) = p0 in
+                       let (ks, codes) = p1 in
+                       (match chain b0 c1 with
+                        | Some p2 ->
+                          let (p3, c2) = p2 in
+                          let (ks', codes') = p3 in
+                          if N.ltb (N.of_nat (length (List.append ks ks')))
+                               (N.pow (Big_int_Z.mult_int_big_int 2
+                                 Big_int_Z.unit_big_int)
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 (Big_int_Z.mult_int_big_int 2
+                                 Big_int_Z.unit_big_int))))))
+                          then let (kt0, c3) = fresh_vt I64 c2 in
+                               let (kn, c4) = fresh_vt I32 c3 in
+                               let (kp, c5) = fresh_vt I32 c4 in
+                               let (kd, c6) = fresh_vt I32 c5 in
+                               Some ((YS,
+                               (List.append codes
+                                 (List.append codes'
+                                   (concat_code (List.append ks ks') kt0 kn
+                                     kp kd)))),
+                               c6)
+                          else None
+                        | None -> None)
+                     | None -> None)
+                  | _ :: _ ->
+                    (match cexps es c with
+                     | Some p0 ->
+                       let (p1, c1) = p0 in
+                       let (ats, codes) = p1 in
+                       (match cprim l0 p ats c1 with
+                        | Some p2 ->
+                          let (p3, c2) = p2 in
+                          let (rt, cp) = p3 in
+                          Some ((rt, (List.append codes cp)), c2)
+                        | None -> None)
+                     | None -> None))))
+         | _ ->
+           (match cexps es c with
+            | Some p0 ->
+              let (p1, c1) = p0 in
+              let (ats, codes) = p1 in
+              (match cprim l0 p ats c1 with
+               | Some p2 ->
+                 let (p3, c2) = p2 in
+                 let (rt, cp) = p3 in Some ((rt, (List.append codes cp)), c2)
+               | None -> None)
+            | None -> None))
+      | _ ->
+        (match cexps es c with
+         | Some p0 ->
+           let (p1, c1) = p0 in
+           let (ats, codes) = p1 in
+           (match cprim l0 p ats c1 with
+            | Some p2 ->
+              let (p3, c2) = p2 in
+              let (rt, cp) = p3 in Some ((rt, (List.append codes cp)), c2)
+            | None -> None)
+         | None -> None))
+   | XBail -> Some ((YBot, (IUnreachable :: [])), c))
+
+(** val cert_cdefs :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> (gty * int) list -> ge
+    list -> cst0 -> (((gty * int) list * instr list) * cst0) option **)
+
+let rec cert_cdefs l0 db0 call gs ds c =
+  match ds with
+  | [] -> Some ((gs, []), c)
+  | d :: ds' ->
+    (match call gs [] d c with
+     | Some p ->
+       let (p0, c1) = p in
+       let (t0, code0) = p0 in
+       let (k0, c2) = fresh0 t0 c1 in
+       (match cert_cdefs l0 db0 call (List.append gs ((t0, k0) :: [])) ds' c2 with
+        | Some p1 ->
+          let (p2, c3) = p1 in
+          let (gs', codes) = p2 in
+          Some ((gs',
+          (List.append code0 (List.append (set_vars k0 (nflat t0)) codes))),
+          c3)
+        | None -> None)
+     | None -> None)
+
+(** val cert_ctick :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+    ty list list -> (func * cst0) option **)
+
+let cert_ctick l0 db0 call p ins2 outs =
+  if forallb (forallb flat_col) outs
+  then let (p0, c0) =
+         in_globals 0 ins2 { c_locals = (I32 :: []); c_data = []; c_insts =
+           [] }
+       in
+       let (gs0, pro) = p0 in
+       (match cert_cdefs l0 db0 call gs0 p.gp_defs c0 with
+        | Some p1 ->
+          let (p2, c1) = p1 in
+          let (gs, cd) = p2 in
+          (match call gs [] p.gp_main c1 with
+           | Some p3 ->
+             let (p4, c2) = p3 in
+             let (rt, cm) = p4 in
+             (match rt with
+              | YT ts ->
+                if (&&) ((=) (length ts) (length outs))
+                     (forallb out_ok (combine ts outs))
+                then let (kr, c3) = fresh_vt I32 c2 in
+                     let (kh, c4) = fresh_vt I32 c3 in
+                     let (kq, c5) = fresh_vt I32 c4 in
+                     let (kc0, c6) = fresh_vt I32 c5 in
+                     let (kd, c7) = fresh_vt I32 c6 in
+                     let (ki, c8) = fresh_vt I32 c7 in
+                     let (kn, c9) = fresh_vt I64 c8 in
+                     let (kb, c10) = fresh_vt I64 c9 in
+                     let epi =
+                       List.append ((ILocalSet kr) :: [])
+                         (List.append
+                           (alloc_into
+                             (N.mul (Big_int_Z.mult_int_big_int 2
+                               (Big_int_Z.mult_int_big_int 2
+                               (Big_int_Z.mult_int_big_int 2
+                               Big_int_Z.unit_big_int)))
+                               (N.of_nat (length outs)))
+                             kh)
+                           (List.append
+                             (outs_code kr kh kq kc0 kd ki kn kb 0 ts
+                               (offsets Big_int_Z.zero_big_int ts) outs)
+                             ((ILocalGet kh) :: [])))
+                     in
+                     Some ({ fn_params = (I32 :: []); fn_results =
+                     (I32 :: []); fn_locals =
+                     (skipn (Stdlib.Int.succ 0) c10.c_locals); fn_body =
+                     (List.append pro (List.append cd (List.append cm epi))) },
+                     c10)
+                else None
+              | _ -> None)
+           | None -> None)
+        | None -> None)
+  else None
+
+(** val cert_compile_tick :
+    wasm_oracle -> prim_lib -> int -> gprog -> ty list list -> ty list list
+    -> wmodule option **)
+
+let cert_compile_tick call l0 nt p ins2 outs =
+  let db0 = heap_base nt in
+  (match cert_ctick l0 db0 call p ins2 outs with
+   | Some p0 ->
+     let (f, c) = p0 in
+     let top = round8 (N.add db0 (N.of_nat (length c.c_data))) in
+     let k0 = add (inst_base l0) (length c.c_insts) in
+     Some { wm_funcs =
+     (alloc :: (List.append l0.pl_funcs
+                 (List.append c.c_insts ((reset_func top) :: (f :: [])))));
+     wm_globals = ({ gl_type = I32; gl_mut = true; gl_init =
+     (Z.of_N top) } :: []); wm_mem_min =
+     (N.add (N.div top page_size) Big_int_Z.unit_big_int); wm_mem_max = None;
+     wm_data = ({ d_offset = db0; d_bytes = c.c_data } :: []); wm_exports =
+     ((tick_name, (EFunc (Stdlib.Int.succ k0))) :: ((reset_name, (EFunc
+     k0)) :: ((alloc_name, (EFunc 0)) :: ((hp_name, (EGlobal
+     0)) :: ((mem_name, EMem) :: []))))) }
+   | None -> None)
+
+(** val unop_dec : unop -> unop -> bool **)
+
+let unop_dec a b0 =
+  match a with
+  | ONot -> (match b0 with
+             | ONot -> true
+             | _ -> false)
+  | ONeg -> (match b0 with
+             | ONeg -> true
+             | _ -> false)
+  | OStrLen -> (match b0 with
+                | OStrLen -> true
+                | _ -> false)
+  | OShow -> (match b0 with
+              | OShow -> true
+              | _ -> false)
+  | OEscape -> (match b0 with
+                | OEscape -> true
+                | _ -> false)
+  | OJoin -> (match b0 with
+              | OJoin -> true
+              | _ -> false)
+  | OParseInt -> (match b0 with
+                  | OParseInt -> true
+                  | _ -> false)
+  | OChars -> (match b0 with
+               | OChars -> true
+               | _ -> false)
+  | OLower -> (match b0 with
+               | OLower -> true
+               | _ -> false)
+  | OUpper -> (match b0 with
+               | OUpper -> true
+               | _ -> false)
+  | OSha256 -> (match b0 with
+                | OSha256 -> true
+                | _ -> false)
+  | OCharLen -> (match b0 with
+                 | OCharLen -> true
+                 | _ -> false)
+  | OFromByte -> (match b0 with
+                  | OFromByte -> true
+                  | _ -> false)
+  | ORev -> (match b0 with
+             | ORev -> true
+             | _ -> false)
+
+(** val binop_dec : binop -> binop -> bool **)
+
+let binop_dec a b0 =
+  match a with
+  | OAdd -> (match b0 with
+             | OAdd -> true
+             | _ -> false)
+  | OSub -> (match b0 with
+             | OSub -> true
+             | _ -> false)
+  | OMul -> (match b0 with
+             | OMul -> true
+             | _ -> false)
+  | ODiv -> (match b0 with
+             | ODiv -> true
+             | _ -> false)
+  | OMod -> (match b0 with
+             | OMod -> true
+             | _ -> false)
+  | OLt -> (match b0 with
+            | OLt -> true
+            | _ -> false)
+  | OLe -> (match b0 with
+            | OLe -> true
+            | _ -> false)
+  | OEq -> (match b0 with
+            | OEq -> true
+            | _ -> false)
+  | OAnd -> (match b0 with
+             | OAnd -> true
+             | _ -> false)
+  | OOr -> (match b0 with
+            | OOr -> true
+            | _ -> false)
+  | OConcat -> (match b0 with
+                | OConcat -> true
+                | _ -> false)
+  | OPrefix -> (match b0 with
+                | OPrefix -> true
+                | _ -> false)
+  | OHmac -> (match b0 with
+              | OHmac -> true
+              | _ -> false)
+  | OPwHash -> (match b0 with
+                | OPwHash -> true
+                | _ -> false)
+  | OSlice -> (match b0 with
+               | OSlice -> true
+               | _ -> false)
+  | OByte -> (match b0 with
+              | OByte -> true
+              | _ -> false)
+  | OFind -> (match b0 with
+              | OFind -> true
+              | _ -> false)
+  | OSplit -> (match b0 with
+               | OSplit -> true
+               | _ -> false)
+  | ORepeat -> (match b0 with
+                | ORepeat -> true
+                | _ -> false)
+  | OSliceChars -> (match b0 with
+                    | OSliceChars -> true
+                    | _ -> false)
+
+(** val ctree_dec : ctree -> ctree -> bool **)
+
+let rec ctree_dec c x =
+  match c with
+  | CVar i -> (match x with
+               | CVar i0 -> (=) i i0
+               | _ -> false)
+  | CNone -> (match x with
+              | CNone -> true
+              | _ -> false)
+  | CConst v -> (match x with
+                 | CConst v0 -> value_eq_dec v v0
+                 | _ -> false)
+  | CUn (o, a) ->
+    (match x with
+     | CUn (o0, a0) -> if unop_dec o o0 then ctree_dec a a0 else false
+     | _ -> false)
+  | CBin (o, a, b0) ->
+    (match x with
+     | CBin (o0, a0, b1) ->
+       if binop_dec o o0
+       then if ctree_dec a a0 then ctree_dec b0 b1 else false
+       else false
+     | _ -> false)
+  | CPair (a, b0) ->
+    (match x with
+     | CPair (a0, b1) -> if ctree_dec a a0 then ctree_dec b0 b1 else false
+     | _ -> false)
+  | CFst a -> (match x with
+               | CFst a0 -> ctree_dec a a0
+               | _ -> false)
+  | CSnd a -> (match x with
+               | CSnd a0 -> ctree_dec a a0
+               | _ -> false)
+  | CInl a -> (match x with
+               | CInl a0 -> ctree_dec a a0
+               | _ -> false)
+  | CInr a -> (match x with
+               | CInr a0 -> ctree_dec a a0
+               | _ -> false)
+  | CCase (a, l0, r) ->
+    (match x with
+     | CCase (a0, l1, r0) ->
+       if ctree_dec a a0
+       then if ctree_dec l0 l1 then ctree_dec r r0 else false
+       else false
+     | _ -> false)
+  | CIf (c0, a, b0) ->
+    (match x with
+     | CIf (c1, a0, b1) ->
+       if ctree_dec c0 c1
+       then if ctree_dec a a0 then ctree_dec b0 b1 else false
+       else false
+     | _ -> false)
+  | CLet (a, b0) ->
+    (match x with
+     | CLet (a0, b1) -> if ctree_dec a a0 then ctree_dec b0 b1 else false
+     | _ -> false)
+  | CNil -> (match x with
+             | CNil -> true
+             | _ -> false)
+  | CCons (h, t0) ->
+    (match x with
+     | CCons (h1, t1) -> if ctree_dec h h1 then ctree_dec t0 t1 else false
+     | _ -> false)
+  | CFold (l0, i, b0) ->
+    (match x with
+     | CFold (l1, i0, b1) ->
+       if ctree_dec l0 l1
+       then if ctree_dec i i0 then ctree_dec b0 b1 else false
+       else false
+     | _ -> false)
+
+(** val expr_dec : expr -> expr -> bool **)
+
+let rec expr_dec e x =
+  match e with
+  | EVar x0 -> (match x with
+                | EVar x1 -> String.equal x0 x1
+                | _ -> false)
+  | EConst (v, t0) ->
+    (match x with
+     | EConst (v0, t1) -> if value_eq_dec v v0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | EUn (o, a) ->
+    (match x with
+     | EUn (o0, a0) -> if unop_dec o o0 then expr_dec a a0 else false
+     | _ -> false)
+  | EBin (o, a, b0) ->
+    (match x with
+     | EBin (o0, a0, b1) ->
+       if binop_dec o o0
+       then if expr_dec a a0 then expr_dec b0 b1 else false
+       else false
+     | _ -> false)
+  | EPair (a, b0) ->
+    (match x with
+     | EPair (a0, b1) -> if expr_dec a a0 then expr_dec b0 b1 else false
+     | _ -> false)
+  | EFst a -> (match x with
+               | EFst a0 -> expr_dec a a0
+               | _ -> false)
+  | ESnd a -> (match x with
+               | ESnd a0 -> expr_dec a a0
+               | _ -> false)
+  | EInl (tr0, a) ->
+    (match x with
+     | EInl (tr1, a0) -> if ty_eq_dec tr0 tr1 then expr_dec a a0 else false
+     | _ -> false)
+  | EInr (tl0, a) ->
+    (match x with
+     | EInr (tl1, a0) -> if ty_eq_dec tl0 tl1 then expr_dec a a0 else false
+     | _ -> false)
+  | ECase (a, x0, l0, y, r) ->
+    (match x with
+     | ECase (a0, x1, l1, y0, r0) ->
+       if expr_dec a a0
+       then if String.equal x0 x1
+            then if expr_dec l0 l1
+                 then if String.equal y y0 then expr_dec r r0 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | EIf (c, a, b0) ->
+    (match x with
+     | EIf (c0, a0, b1) ->
+       if expr_dec c c0
+       then if expr_dec a a0 then expr_dec b0 b1 else false
+       else false
+     | _ -> false)
+  | ELet (x0, a, b0) ->
+    (match x with
+     | ELet (x1, a0, b1) ->
+       if String.equal x0 x1
+       then if expr_dec a a0 then expr_dec b0 b1 else false
+       else false
+     | _ -> false)
+  | ENil t0 -> (match x with
+                | ENil t1 -> ty_eq_dec t0 t1
+                | _ -> false)
+  | ECons (h, tl0) ->
+    (match x with
+     | ECons (h1, tl1) -> if expr_dec h h1 then expr_dec tl0 tl1 else false
+     | _ -> false)
+  | EFold (l0, i, x0, acc, b0) ->
+    (match x with
+     | EFold (l1, i0, x1, acc0, b1) ->
+       if expr_dec l0 l1
+       then if expr_dec i i0
+            then if String.equal x0 x1
+                 then if String.equal acc acc0 then expr_dec b0 b1 else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+
+(** val pat_dec : pat -> pat -> bool **)
+
+let pat_dec a b0 =
+  match a with
+  | PVar x -> (match b0 with
+               | PVar x0 -> String.equal x x0
+               | _ -> false)
+  | PWild -> (match b0 with
+              | PWild -> true
+              | _ -> false)
+  | PConst v -> (match b0 with
+                 | PConst v0 -> value_eq_dec v v0
+                 | _ -> false)
+
+(** val literal_dec : literal -> literal -> bool **)
+
+let literal_dec a b0 =
+  match a with
+  | LPos (r, ps) ->
+    (match b0 with
+     | LPos (r0, ps0) ->
+       if String.equal r r0 then list_eq_dec pat_dec ps ps0 else false
+     | _ -> false)
+  | LNeg (r, ps) ->
+    (match b0 with
+     | LNeg (r0, ps0) ->
+       if String.equal r r0 then list_eq_dec pat_dec ps ps0 else false
+     | _ -> false)
+  | LBind (x, e) ->
+    (match b0 with
+     | LBind (x0, e0) -> if String.equal x x0 then expr_dec e e0 else false
+     | _ -> false)
+  | LGuard e -> (match b0 with
+                 | LGuard e0 -> expr_dec e e0
+                 | _ -> false)
+  | LIn (x, e) ->
+    (match b0 with
+     | LIn (x0, e0) -> if String.equal x x0 then expr_dec e e0 else false
+     | _ -> false)
+
+(** val when_dec : when0 -> when0 -> bool **)
+
+let when_dec a b0 =
+  match a with
+  | Now -> (match b0 with
+            | Now -> true
+            | Next -> false)
+  | Next -> (match b0 with
+             | Now -> false
+             | Next -> true)
+
+(** val rule_dec : rule -> rule -> bool **)
+
+let rule_dec a b0 =
+  let { head = head0; head_args = head_args0; rwhen = rwhen0; body = body0;
+    ragg = ragg0 } = a
+  in
+  let { head = head1; head_args = head_args1; rwhen = rwhen1; body = body1;
+    ragg = ragg1 } = b0
+  in
+  if String.equal head0 head1
+  then if list_eq_dec expr_dec head_args0 head_args1
+       then if when_dec rwhen0 rwhen1
+            then if list_eq_dec literal_dec body0 body1
+                 then (match ragg0 with
+                       | Some a0 ->
+                         (match ragg1 with
+                          | Some e -> expr_dec a0 e
+                          | None -> false)
+                       | None ->
+                         (match ragg1 with
+                          | Some _ -> false
+                          | None -> true))
+                 else false
+            else false
+       else false
+  else false
+
+(** val cctx_dec : cctx -> cctx -> bool **)
+
+let cctx_dec a b0 =
+  let { cc_tab = cc_tab0; cc_ty = cc_ty0 } = a in
+  let { cc_tab = cc_tab1; cc_ty = cc_ty1 } = b0 in
+  if list_eq_dec (fun x y ->
+       let (a0, b1) = x in
+       let (r, n0) = y in if String.equal a0 r then (=) b1 n0 else false)
+       cc_tab0 cc_tab1
+  then list_eq_dec (fun x y ->
+         let (a0, b1) = x in
+         let (r, l0) = y in
+         if String.equal a0 r then list_eq_dec ty_eq_dec b1 l0 else false)
+         cc_ty0 cc_ty1
+  else false
+
+(** val gv_dec : gv -> gv -> bool **)
+
+let rec gv_dec a b0 =
+  match a with
+  | GU -> (match b0 with
+           | GU -> true
+           | _ -> false)
+  | GB b1 -> (match b0 with
+              | GB b2 -> bool_dec b1 b2
+              | _ -> false)
+  | GI n0 -> (match b0 with
+              | GI n1 -> Z.eq_dec n0 n1
+              | _ -> false)
+  | GS s -> (match b0 with
+             | GS s0 -> String.equal s s0
+             | _ -> false)
+  | GT1 l0 -> (match b0 with
+               | GT1 l1 -> list_eq_dec gv_dec l0 l1
+               | _ -> false)
+  | GInl a0 -> (match b0 with
+                | GInl a1 -> gv_dec a0 a1
+                | _ -> false)
+  | GInr a0 -> (match b0 with
+                | GInr a1 -> gv_dec a0 a1
+                | _ -> false)
+  | GL0 l0 -> (match b0 with
+               | GL0 l1 -> list_eq_dec gv_dec l0 l1
+               | _ -> false)
+  | GA0 l0 -> (match b0 with
+               | GA0 l1 -> list_eq_dec gv_dec l0 l1
+               | _ -> false)
+  | GRaw v -> (match b0 with
+               | GRaw v0 -> value_eq_dec v v0
+               | _ -> false)
+  | GRef (loc, l0) ->
+    (match b0 with
+     | GRef (loc0, l1) ->
+       if (=) loc loc0 then list_eq_dec gv_dec l0 l1 else false
+     | _ -> false)
+
+(** val rpiece_dec : rpiece -> rpiece -> bool **)
+
+let rpiece_dec a b0 =
+  match a with
+  | RLit s -> (match b0 with
+               | RLit s0 -> String.equal s s0
+               | _ -> false)
+  | RStr a0 -> (match b0 with
+                | RStr a1 -> (=) a0 a1
+                | _ -> false)
+  | RShow a0 -> (match b0 with
+                 | RShow a1 -> (=) a0 a1
+                 | _ -> false)
+  | REsc a0 -> (match b0 with
+                | REsc a1 -> (=) a0 a1
+                | _ -> false)
+  | RIf0 (a0, t0, e) ->
+    (match b0 with
+     | RIf0 (a1, t1, e0) ->
+       if (=) a0 a1
+       then if String.equal t0 t1 then String.equal e e0 else false
+       else false
+     | _ -> false)
+
+(** val prim_dec : prim -> prim -> bool **)
+
+let prim_dec a b0 =
+  match a with
+  | PUn o -> (match b0 with
+              | PUn o0 -> unop_dec o o0
+              | _ -> false)
+  | PBin o -> (match b0 with
+               | PBin o0 -> binop_dec o o0
+               | _ -> false)
+  | PCmp -> (match b0 with
+             | PCmp -> true
+             | _ -> false)
+  | PSortRows ts ->
+    (match b0 with
+     | PSortRows ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PSortPairs (ts, t0) ->
+    (match b0 with
+     | PSortPairs (ts0, t1) ->
+       if list_eq_dec ty_eq_dec ts ts0 then ty_eq_dec t0 t1 else false
+     | _ -> false)
+  | PMergeRows ts ->
+    (match b0 with
+     | PMergeRows ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PMinusRows ts ->
+    (match b0 with
+     | PMinusRows ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PRowEq -> (match b0 with
+               | PRowEq -> true
+               | _ -> false)
+  | PArr -> (match b0 with
+             | PArr -> true
+             | _ -> false)
+  | PToList -> (match b0 with
+                | PToList -> true
+                | _ -> false)
+  | PLen -> (match b0 with
+             | PLen -> true
+             | _ -> false)
+  | PGet -> (match b0 with
+             | PGet -> true
+             | _ -> false)
+  | PRowEnc ts ->
+    (match b0 with
+     | PRowEnc ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PRowDec ts ->
+    (match b0 with
+     | PRowDec ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PInsRows ts ->
+    (match b0 with
+     | PInsRows ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PRowCmp ts ->
+    (match b0 with
+     | PRowCmp ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PBsearch (n0, upper0) ->
+    (match b0 with
+     | PBsearch (n1, upper1) ->
+       if (=) n0 n1 then bool_dec upper0 upper1 else false
+     | _ -> false)
+  | PRBsearch ts ->
+    (match b0 with
+     | PRBsearch ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PTabEq ts ->
+    (match b0 with
+     | PTabEq ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+  | PArith t0 -> (match b0 with
+                  | PArith t1 -> ctree_dec t0 t1
+                  | _ -> false)
+  | PAppend ps ->
+    (match b0 with
+     | PAppend ps0 -> list_eq_dec rpiece_dec ps ps0
+     | _ -> false)
+  | PGroupFold (ts, t0, c, z0) ->
+    (match b0 with
+     | PGroupFold (ts0, t1, c0, z1) ->
+       if list_eq_dec ty_eq_dec ts ts0
+       then if ty_eq_dec t0 t1
+            then if ctree_dec c c0 then value_eq_dec z0 z1 else false
+            else false
+       else false
+     | _ -> false)
+  | PGroupFoldT (c, z0, n0, kc0, v1, v2) ->
+    (match b0 with
+     | PGroupFoldT (c0, z1, n1, kc1, v3, v4) ->
+       if ctree_dec c c0
+       then if value_eq_dec z0 z1
+            then if (=) n0 n1
+                 then if (=) kc0 kc1
+                      then if (=) v1 v3 then (=) v2 v4 else false
+                      else false
+                 else false
+            else false
+       else false
+     | _ -> false)
+  | PClosure ts ->
+    (match b0 with
+     | PClosure ts0 -> list_eq_dec ty_eq_dec ts ts0
+     | _ -> false)
+
+(** val ge_dec : ge -> ge -> bool **)
+
+let rec ge_dec a b0 =
+  match a with
+  | XVar i -> (match b0 with
+               | XVar i0 -> (=) i i0
+               | _ -> false)
+  | XGlob i -> (match b0 with
+                | XGlob i0 -> (=) i i0
+                | _ -> false)
+  | XConst c -> (match b0 with
+                 | XConst c0 -> gv_dec c c0
+                 | _ -> false)
+  | XLet0 (a0, b1) ->
+    (match b0 with
+     | XLet0 (a1, b2) -> if ge_dec a0 a1 then ge_dec b1 b2 else false
+     | _ -> false)
+  | XWith (es, b1) ->
+    (match b0 with
+     | XWith (es0, b2) ->
+       if list_eq_dec ge_dec es es0 then ge_dec b1 b2 else false
+     | _ -> false)
+  | XIf0 (c, a0, b1) ->
+    (match b0 with
+     | XIf0 (c0, a1, b2) ->
+       if ge_dec c c0
+       then if ge_dec a0 a1 then ge_dec b1 b2 else false
+       else false
+     | _ -> false)
+  | XTup es ->
+    (match b0 with
+     | XTup es0 -> list_eq_dec ge_dec es es0
+     | _ -> false)
+  | XProj (n0, i, a0) ->
+    (match b0 with
+     | XProj (n1, i0, a1) ->
+       if (=) n0 n1 then if (=) i i0 then ge_dec a0 a1 else false else false
+     | _ -> false)
+  | XInl a0 -> (match b0 with
+                | XInl a1 -> ge_dec a0 a1
+                | _ -> false)
+  | XInr a0 -> (match b0 with
+                | XInr a1 -> ge_dec a0 a1
+                | _ -> false)
+  | XCase (a0, l0, r) ->
+    (match b0 with
+     | XCase (a1, l1, r0) ->
+       if ge_dec a0 a1
+       then if ge_dec l0 l1 then ge_dec r r0 else false
+       else false
+     | _ -> false)
+  | XNil -> (match b0 with
+             | XNil -> true
+             | _ -> false)
+  | XCons (h, t0) ->
+    (match b0 with
+     | XCons (h1, t1) -> if ge_dec h h1 then ge_dec t0 t1 else false
+     | _ -> false)
+  | XFoldR (l0, i, b1) ->
+    (match b0 with
+     | XFoldR (l1, i0, b2) ->
+       if ge_dec l0 l1
+       then if ge_dec i i0 then ge_dec b1 b2 else false
+       else false
+     | _ -> false)
+  | XRange (lo, hi, i, b1) ->
+    (match b0 with
+     | XRange (lo0, hi0, i0, b2) ->
+       if ge_dec lo lo0
+       then if ge_dec hi hi0
+            then if ge_dec i i0 then ge_dec b1 b2 else false
+            else false
+       else false
+     | _ -> false)
+  | XWhile (n0, s, c, b1) ->
+    (match b0 with
+     | XWhile (n1, s0, c0, b2) ->
+       if ge_dec n0 n1
+       then if ge_dec s s0
+            then if ge_dec c c0 then ge_dec b1 b2 else false
+            else false
+       else false
+     | _ -> false)
+  | XGLet (a0, b1) ->
+    (match b0 with
+     | XGLet (a1, b2) -> if ge_dec a0 a1 then ge_dec b1 b2 else false
+     | _ -> false)
+  | XMatchL (l0, n0, c) ->
+    (match b0 with
+     | XMatchL (l1, n1, c0) ->
+       if ge_dec l0 l1
+       then if ge_dec n0 n1 then ge_dec c c0 else false
+       else false
+     | _ -> false)
+  | XPrim (p, es) ->
+    (match b0 with
+     | XPrim (p0, es0) ->
+       if prim_dec p p0 then list_eq_dec ge_dec es es0 else false
+     | _ -> false)
+  | XBail -> (match b0 with
+              | XBail -> true
+              | _ -> false)
+
+(** val gty_dec : gty -> gty -> bool **)
+
+let rec gty_dec a b0 =
+  match a with
+  | YBot -> (match b0 with
+             | YBot -> true
+             | _ -> false)
+  | YU -> (match b0 with
+           | YU -> true
+           | _ -> false)
+  | YB -> (match b0 with
+           | YB -> true
+           | _ -> false)
+  | YI -> (match b0 with
+           | YI -> true
+           | _ -> false)
+  | YS -> (match b0 with
+           | YS -> true
+           | _ -> false)
+  | YT ts -> (match b0 with
+              | YT ts0 -> list_eq_dec gty_dec ts ts0
+              | _ -> false)
+  | YSum (a0, b1) ->
+    (match b0 with
+     | YSum (a1, b2) -> if gty_dec a0 a1 then gty_dec b1 b2 else false
+     | _ -> false)
+  | YL t0 -> (match b0 with
+              | YL t1 -> gty_dec t0 t1
+              | _ -> false)
+  | YA t0 -> (match b0 with
+              | YA t1 -> gty_dec t0 t1
+              | _ -> false)
+  | YV t0 -> (match b0 with
+              | YV t1 -> gty_dec t0 t1
+              | _ -> false)
+  | YRef t0 -> (match b0 with
+                | YRef t1 -> gty_dec t0 t1
+                | _ -> false)
+  | YRaw tys ->
+    (match b0 with
+     | YRaw tys0 -> list_eq_dec ty_eq_dec tys tys0
+     | _ -> false)
+
+(** val vt_dec : vt -> vt -> bool **)
+
+let vt_dec a b0 =
+  match a with
+  | I32 -> (match b0 with
+            | I32 -> true
+            | I64 -> false)
+  | I64 -> (match b0 with
+            | I32 -> false
+            | I64 -> true)
+
+(** val wbinop_dec : binop0 -> binop0 -> bool **)
+
+let wbinop_dec a b0 =
+  match a with
+  | BAdd0 -> (match b0 with
+              | BAdd0 -> true
+              | _ -> false)
+  | BSub -> (match b0 with
+             | BSub -> true
+             | _ -> false)
+  | BMul0 -> (match b0 with
+              | BMul0 -> true
+              | _ -> false)
+  | BDivS -> (match b0 with
+              | BDivS -> true
+              | _ -> false)
+  | BDivU -> (match b0 with
+              | BDivU -> true
+              | _ -> false)
+  | BRemS -> (match b0 with
+              | BRemS -> true
+              | _ -> false)
+  | BRemU -> (match b0 with
+              | BRemU -> true
+              | _ -> false)
+  | BAnd -> (match b0 with
+             | BAnd -> true
+             | _ -> false)
+  | BOr -> (match b0 with
+            | BOr -> true
+            | _ -> false)
+  | BXor -> (match b0 with
+             | BXor -> true
+             | _ -> false)
+  | BShl -> (match b0 with
+             | BShl -> true
+             | _ -> false)
+  | BShrS -> (match b0 with
+              | BShrS -> true
+              | _ -> false)
+  | BShrU -> (match b0 with
+              | BShrU -> true
+              | _ -> false)
+
+(** val relop_dec : relop -> relop -> bool **)
+
+let relop_dec a b0 =
+  match a with
+  | REq -> (match b0 with
+            | REq -> true
+            | _ -> false)
+  | RNe -> (match b0 with
+            | RNe -> true
+            | _ -> false)
+  | RLtS -> (match b0 with
+             | RLtS -> true
+             | _ -> false)
+  | RLtU -> (match b0 with
+             | RLtU -> true
+             | _ -> false)
+  | RLeS -> (match b0 with
+             | RLeS -> true
+             | _ -> false)
+  | RLeU -> (match b0 with
+             | RLeU -> true
+             | _ -> false)
+  | RGtS -> (match b0 with
+             | RGtS -> true
+             | _ -> false)
+  | RGtU -> (match b0 with
+             | RGtU -> true
+             | _ -> false)
+  | RGeS -> (match b0 with
+             | RGeS -> true
+             | _ -> false)
+  | RGeU -> (match b0 with
+             | RGeU -> true
+             | _ -> false)
+
+(** val packsize_dec : packsize -> packsize -> bool **)
+
+let packsize_dec a b0 =
+  match a with
+  | P8 -> (match b0 with
+           | P8 -> true
+           | _ -> false)
+  | P16 -> (match b0 with
+            | P16 -> true
+            | _ -> false)
+  | P32 -> (match b0 with
+            | P32 -> true
+            | _ -> false)
+
+(** val sx_dec : sx -> sx -> bool **)
+
+let sx_dec a b0 =
+  match a with
+  | SX_S -> (match b0 with
+             | SX_S -> true
+             | SX_U -> false)
+  | SX_U -> (match b0 with
+             | SX_S -> false
+             | SX_U -> true)
+
+(** val pack_dec :
+    (packsize * sx) option -> (packsize * sx) option -> bool **)
+
+let pack_dec a b0 =
+  match a with
+  | Some a0 ->
+    (match b0 with
+     | Some p ->
+       let (a1, b1) = a0 in
+       let (p0, s) = p in if packsize_dec a1 p0 then sx_dec b1 s else false
+     | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val opt_pack_dec : packsize option -> packsize option -> bool **)
+
+let opt_pack_dec a b0 =
+  match a with
+  | Some a0 -> (match b0 with
+                | Some p -> packsize_dec a0 p
+                | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val bt_dec : blocktype -> blocktype -> bool **)
+
+let bt_dec a b0 =
+  match a with
+  | Some a0 -> (match b0 with
+                | Some v -> vt_dec a0 v
+                | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val instr_dec : instr -> instr -> bool **)
+
+let rec instr_dec a b0 =
+  match a with
+  | IConst (t0, z0) ->
+    (match b0 with
+     | IConst (t1, z1) -> if vt_dec t0 t1 then Z.eq_dec z0 z1 else false
+     | _ -> false)
+  | IBin (t0, o) ->
+    (match b0 with
+     | IBin (t1, o0) -> if vt_dec t0 t1 then wbinop_dec o o0 else false
+     | _ -> false)
+  | IRel (t0, o) ->
+    (match b0 with
+     | IRel (t1, o0) -> if vt_dec t0 t1 then relop_dec o o0 else false
+     | _ -> false)
+  | IEqz t0 -> (match b0 with
+                | IEqz t1 -> vt_dec t0 t1
+                | _ -> false)
+  | IWrap -> (match b0 with
+              | IWrap -> true
+              | _ -> false)
+  | IExtendS -> (match b0 with
+                 | IExtendS -> true
+                 | _ -> false)
+  | IExtendU -> (match b0 with
+                 | IExtendU -> true
+                 | _ -> false)
+  | IDrop -> (match b0 with
+              | IDrop -> true
+              | _ -> false)
+  | ISelect -> (match b0 with
+                | ISelect -> true
+                | _ -> false)
+  | INop -> (match b0 with
+             | INop -> true
+             | _ -> false)
+  | ILocalGet n0 -> (match b0 with
+                     | ILocalGet n1 -> (=) n0 n1
+                     | _ -> false)
+  | ILocalSet n0 -> (match b0 with
+                     | ILocalSet n1 -> (=) n0 n1
+                     | _ -> false)
+  | ILocalTee n0 -> (match b0 with
+                     | ILocalTee n1 -> (=) n0 n1
+                     | _ -> false)
+  | IGlobalGet n0 -> (match b0 with
+                      | IGlobalGet n1 -> (=) n0 n1
+                      | _ -> false)
+  | IGlobalSet n0 -> (match b0 with
+                      | IGlobalSet n1 -> (=) n0 n1
+                      | _ -> false)
+  | ILoad (t0, p, off) ->
+    (match b0 with
+     | ILoad (t1, p0, off0) ->
+       if vt_dec t0 t1
+       then if pack_dec p p0 then N.eq_dec off off0 else false
+       else false
+     | _ -> false)
+  | IStore (t0, p, off) ->
+    (match b0 with
+     | IStore (t1, p0, off0) ->
+       if vt_dec t0 t1
+       then if opt_pack_dec p p0 then N.eq_dec off off0 else false
+       else false
+     | _ -> false)
+  | IMemSize -> (match b0 with
+                 | IMemSize -> true
+                 | _ -> false)
+  | IMemGrow -> (match b0 with
+                 | IMemGrow -> true
+                 | _ -> false)
+  | IMemFill -> (match b0 with
+                 | IMemFill -> true
+                 | _ -> false)
+  | IMemCopy -> (match b0 with
+                 | IMemCopy -> true
+                 | _ -> false)
+  | IBlock (bt, body0) ->
+    (match b0 with
+     | IBlock (bt0, body1) ->
+       if bt_dec bt bt0 then list_eq_dec instr_dec body0 body1 else false
+     | _ -> false)
+  | ILoop (bt, body0) ->
+    (match b0 with
+     | ILoop (bt0, body1) ->
+       if bt_dec bt bt0 then list_eq_dec instr_dec body0 body1 else false
+     | _ -> false)
+  | IIf0 (bt, a0, b1) ->
+    (match b0 with
+     | IIf0 (bt0, a1, b2) ->
+       if bt_dec bt bt0
+       then if list_eq_dec instr_dec a0 a1
+            then list_eq_dec instr_dec b1 b2
+            else false
+       else false
+     | _ -> false)
+  | IBr n0 -> (match b0 with
+               | IBr n1 -> (=) n0 n1
+               | _ -> false)
+  | IBrIf n0 -> (match b0 with
+                 | IBrIf n1 -> (=) n0 n1
+                 | _ -> false)
+  | IReturn -> (match b0 with
+                | IReturn -> true
+                | _ -> false)
+  | ICall n0 -> (match b0 with
+                 | ICall n1 -> (=) n0 n1
+                 | _ -> false)
+  | IUnreachable -> (match b0 with
+                     | IUnreachable -> true
+                     | _ -> false)
+
+(** val func_dec : func -> func -> bool **)
+
+let func_dec a b0 =
+  let { fn_params = fn_params0; fn_results = fn_results0; fn_locals =
+    fn_locals0; fn_body = fn_body0 } = a
+  in
+  let { fn_params = fn_params1; fn_results = fn_results1; fn_locals =
+    fn_locals1; fn_body = fn_body1 } = b0
+  in
+  if list_eq_dec vt_dec fn_params0 fn_params1
+  then if list_eq_dec vt_dec fn_results0 fn_results1
+       then if list_eq_dec vt_dec fn_locals0 fn_locals1
+            then list_eq_dec instr_dec fn_body0 fn_body1
+            else false
+       else false
+  else false
+
+(** val cst_dec : cst0 -> cst0 -> bool **)
+
+let cst_dec a b0 =
+  let { c_locals = c_locals0; c_data = c_data0; c_insts = c_insts0 } = a in
+  let { c_locals = c_locals1; c_data = c_data1; c_insts = c_insts1 } = b0 in
+  if list_eq_dec vt_dec c_locals0 c_locals1
+  then if list_eq_dec (=) c_data0 c_data1
+       then list_eq_dec func_dec c_insts0 c_insts1
+       else false
+  else false
+
+(** val global_dec : global -> global -> bool **)
+
+let global_dec a b0 =
+  let { gl_type = gl_type0; gl_mut = gl_mut0; gl_init = gl_init0 } = a in
+  let { gl_type = gl_type1; gl_mut = gl_mut1; gl_init = gl_init1 } = b0 in
+  if vt_dec gl_type0 gl_type1
+  then if bool_dec gl_mut0 gl_mut1 then Z.eq_dec gl_init0 gl_init1 else false
+  else false
+
+(** val data_dec : data -> data -> bool **)
+
+let data_dec a b0 =
+  let { d_offset = d_offset0; d_bytes = d_bytes0 } = a in
+  let { d_offset = d_offset1; d_bytes = d_bytes1 } = b0 in
+  if N.eq_dec d_offset0 d_offset1
+  then list_eq_dec (=) d_bytes0 d_bytes1
+  else false
+
+(** val export_dec : export_desc -> export_desc -> bool **)
+
+let export_dec a b0 =
+  match a with
+  | EFunc n0 -> (match b0 with
+                 | EFunc n1 -> (=) n0 n1
+                 | _ -> false)
+  | EMem -> (match b0 with
+             | EMem -> true
+             | _ -> false)
+  | EGlobal n0 -> (match b0 with
+                   | EGlobal n1 -> (=) n0 n1
+                   | _ -> false)
+
+(** val wmodule_dec : wmodule -> wmodule -> bool **)
+
+let wmodule_dec a b0 =
+  let { wm_funcs = wm_funcs0; wm_globals = wm_globals0; wm_mem_min =
+    wm_mem_min0; wm_mem_max = wm_mem_max0; wm_data = wm_data0; wm_exports =
+    wm_exports0 } = a
+  in
+  let { wm_funcs = wm_funcs1; wm_globals = wm_globals1; wm_mem_min =
+    wm_mem_min1; wm_mem_max = wm_mem_max1; wm_data = wm_data1; wm_exports =
+    wm_exports1 } = b0
+  in
+  if list_eq_dec func_dec wm_funcs0 wm_funcs1
+  then if list_eq_dec global_dec wm_globals0 wm_globals1
+       then if N.eq_dec wm_mem_min0 wm_mem_min1
+            then if match wm_mem_max0 with
+                    | Some a0 ->
+                      (match wm_mem_max1 with
+                       | Some n0 -> N.eq_dec a0 n0
+                       | None -> false)
+                    | None ->
+                      (match wm_mem_max1 with
+                       | Some _ -> false
+                       | None -> true)
+                 then if list_eq_dec data_dec wm_data0 wm_data1
+                      then list_eq_dec (fun x y ->
+                             let (a0, b1) = x in
+                             let (s, e) = y in
+                             if String.equal a0 s
+                             then export_dec b1 e
+                             else false) wm_exports0 wm_exports1
+                      else false
+                 else false
+            else false
+       else false
+  else false
+
+(** val gprog_dec : gprog -> gprog -> bool **)
+
+let gprog_dec a b0 =
+  let { gp_defs = gp_defs0; gp_main = gp_main0 } = a in
+  let { gp_defs = gp_defs1; gp_main = gp_main1 } = b0 in
+  if list_eq_dec ge_dec gp_defs0 gp_defs1
+  then ge_dec gp_main0 gp_main1
+  else false
+
+(** val gcode_dec : gcode -> gcode -> bool **)
+
+let gcode_dec a b0 =
+  let { gc_prog = gc_prog0; gc_rels = gc_rels0; gc_outs = gc_outs0;
+    gc_states = gc_states0 } = a
+  in
+  let { gc_prog = gc_prog1; gc_rels = gc_rels1; gc_outs = gc_outs1;
+    gc_states = gc_states1 } = b0
+  in
+  if gprog_dec gc_prog0 gc_prog1
+  then if list_eq_dec String.equal gc_rels0 gc_rels1
+       then if list_eq_dec String.equal gc_outs0 gc_outs1
+            then list_eq_dec String.equal gc_states0 gc_states1
+            else false
+       else false
+  else false
+
+type expr_query = { cq_slots : int; cq_positions : int list; cq_term : ctree }
+
+type wasm_query = { cq_globals : (gty * int) list;
+                    cq_locals : (gty * int) list; cq_expression : ge;
+                    cq_before : cst0 }
+
+type wasm_answer = (gty * instr list) * cst0
+
+(** val expr_query_dec : expr_query -> expr_query -> bool **)
+
+let expr_query_dec a b0 =
+  let { cq_slots = cq_slots0; cq_positions = cq_positions0; cq_term =
+    cq_term0 } = a
+  in
+  let { cq_slots = cq_slots1; cq_positions = cq_positions1; cq_term =
+    cq_term1 } = b0
+  in
+  if (=) cq_slots0 cq_slots1
+  then if list_eq_dec (=) cq_positions0 cq_positions1
+       then ctree_dec cq_term0 cq_term1
+       else false
+  else false
+
+(** val rule_query_dec : (cctx * rule) -> (cctx * rule) -> bool **)
+
+let rule_query_dec a b0 =
+  let (a0, b1) = a in
+  let (c, r) = b0 in if cctx_dec a0 c then rule_dec b1 r else false
+
+(** val wasm_query_dec : wasm_query -> wasm_query -> bool **)
+
+let wasm_query_dec a b0 =
+  let { cq_globals = cq_globals0; cq_locals = cq_locals0; cq_expression =
+    cq_expression0; cq_before = cq_before0 } = a
+  in
+  let { cq_globals = cq_globals1; cq_locals = cq_locals1; cq_expression =
+    cq_expression1; cq_before = cq_before1 } = b0
+  in
+  if list_eq_dec (fun x y ->
+       let (a0, b1) = x in
+       let (g, n0) = y in if gty_dec a0 g then (=) b1 n0 else false)
+       cq_globals0 cq_globals1
+  then if list_eq_dec (fun x y ->
+            let (a0, b1) = x in
+            let (g, n0) = y in if gty_dec a0 g then (=) b1 n0 else false)
+            cq_locals0 cq_locals1
+       then if ge_dec cq_expression0 cq_expression1
+            then cst_dec cq_before0 cq_before1
+            else false
+       else false
+  else false
+
+(** val wasm_answer_dec : wasm_answer -> wasm_answer -> bool **)
+
+let wasm_answer_dec a b0 =
+  let (a0, b1) = a in
+  let (p, c) = b0 in
+  if let (a1, b2) = a0 in
+     let (g, l0) = p in
+     if gty_dec a1 g then list_eq_dec instr_dec b2 l0 else false
+  then cst_dec b1 c
+  else false
+
+type compiler_row =
+| ExprRow of expr_query * ge option
+| RuleRow of (cctx * rule) * ge option
+| WasmRow of wasm_query * wasm_answer option
+
+type compiler_table = { ct_expr : (expr_query * ge) list;
+                        ct_rule : ((cctx * rule) * ge) list;
+                        ct_wasm : (wasm_query * wasm_answer) list }
+
+(** val empty_compiler_table : compiler_table **)
+
+let empty_compiler_table =
+  { ct_expr = []; ct_rule = []; ct_wasm = [] }
+
+(** val certified_lookup :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * 'a2) list -> 'a2 option **)
+
+let rec certified_lookup eq_dec0 q = function
+| [] -> None
+| p :: rest ->
+  let (k0, v) = p in
+  if eq_dec0 q k0 then Some v else certified_lookup eq_dec0 q rest
+
+(** val positions : int -> (int -> int) -> int list **)
+
+let positions ns pos =
+  List.map pos (seq 0 ns)
+
+(** val position : int list -> int -> int **)
+
+let position ps i =
+  nth i ps 0
+
+(** val expression_lookup :
+    compiler_table -> int -> (int -> int) -> ctree -> ge option **)
+
+let expression_lookup t0 ns pos e =
+  certified_lookup expr_query_dec { cq_slots = ns; cq_positions =
+    (positions ns pos); cq_term = e } t0.ct_expr
+
+(** val rule_lookup : compiler_table -> cctx -> rule -> ge option **)
+
+let rule_lookup t0 c r =
+  certified_lookup rule_query_dec (c, r) t0.ct_rule
+
+(** val wasm_lookup :
+    compiler_table -> (gty * int) list -> (gty * int) list -> ge -> cst0 ->
+    wasm_answer option **)
+
+let wasm_lookup t0 g r e c =
+  certified_lookup wasm_query_dec { cq_globals = g; cq_locals = r;
+    cq_expression = e; cq_before = c } t0.ct_wasm
+
+(** val check_compiler_row :
+    prim_lib -> Big_int_Z.big_int -> compiler_table -> compiler_row ->
+    compiler_table option **)
+
+let check_compiler_row l0 db0 t0 = function
+| ExprRow (q, answer) ->
+  (match answer with
+   | Some x ->
+     if (=) (length q.cq_positions) q.cq_slots
+     then (match cert_cg_expr (expression_lookup t0) q.cq_slots
+                   (position q.cq_positions) q.cq_term with
+           | Some actual ->
+             if ge_dec actual x
+             then Some { ct_expr = ((q, x) :: t0.ct_expr); ct_rule =
+                    t0.ct_rule; ct_wasm = t0.ct_wasm }
+             else None
+           | None -> None)
+     else None
+   | None -> None)
+| RuleRow (q, answer) ->
+  (match answer with
+   | Some x ->
+     (match cert_cg_rule (expression_lookup t0) (fst q) (snd q) with
+      | Some actual ->
+        if ge_dec actual x
+        then Some { ct_expr = t0.ct_expr; ct_rule = ((q, x) :: t0.ct_rule);
+               ct_wasm = t0.ct_wasm }
+        else None
+      | None -> None)
+   | None -> None)
+| WasmRow (q, answer) ->
+  (match answer with
+   | Some x ->
+     (match cert_cexp l0 db0 (wasm_lookup t0) q.cq_globals q.cq_locals
+              q.cq_expression q.cq_before with
+      | Some actual ->
+        if wasm_answer_dec actual x
+        then Some { ct_expr = t0.ct_expr; ct_rule = t0.ct_rule; ct_wasm =
+               ((q, x) :: t0.ct_wasm) }
+        else None
+      | None -> None)
+   | None -> None)
+
+(** val check_compiler_rows :
+    prim_lib -> Big_int_Z.big_int -> compiler_row list -> compiler_table ->
+    compiler_table option **)
+
+let rec check_compiler_rows l0 db0 rows0 t0 =
+  match rows0 with
+  | [] -> Some t0
+  | row :: rest ->
+    (match check_compiler_row l0 db0 t0 row with
+     | Some t' -> check_compiler_rows l0 db0 rest t'
+     | None -> None)
+
+(** val relation_schemas : prog -> rel list -> ty list list option **)
+
+let relation_schemas p rs =
+  all_some0 (List.map (cols p.decls) rs)
+
+(** val check_compiler_roots :
+    prim_lib -> int -> prog -> compiler_table -> gcode -> wmodule -> bool **)
+
+let check_compiler_roots l0 fuel p t0 g m =
+  match cert_gen (rule_lookup t0) fuel p with
+  | Some actual ->
+    if gcode_dec actual g
+    then (match relation_schemas p g.gc_rels with
+          | Some ins2 ->
+            (match relation_schemas p (List.append g.gc_outs g.gc_states) with
+             | Some outs ->
+               (match cert_compile_tick (wasm_lookup t0) l0 0 g.gc_prog ins2
+                        outs with
+                | Some actual0 ->
+                  if wmodule_dec actual0 m then true else false
+                | None -> false)
+             | None -> false)
+          | None -> false)
+    else false
+  | None -> false
+
+(** val check_compiler :
+    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool **)
+
+let check_compiler l0 fuel p rows0 g m =
+  match check_compiler_rows l0 (heap_base 0) rows0 empty_compiler_table with
+  | Some t0 -> check_compiler_roots l0 fuel p t0 g m
+  | None -> false
+
+type wire =
+| WBytes of char list
+| WCat of wire * wire
+
+type packet = { packet_wire : wire; packet_length : int }
+
+(** val bytes_packet : char list -> packet **)
+
+let bytes_packet bs =
+  { packet_wire = (WBytes bs); packet_length = (length bs) }
+
+(** val cat_packet : packet -> packet -> packet **)
+
+let cat_packet a b0 =
+  { packet_wire = (WCat (a.packet_wire, b0.packet_wire)); packet_length =
+    (add a.packet_length b0.packet_length) }
+
+(** val sized_packet : packet -> packet **)
+
+let sized_packet p =
+  cat_packet (bytes_packet (ulebn p.packet_length)) p
+
+(** val section_packet : Big_int_Z.big_int -> packet -> packet **)
+
+let section_packet id p =
+  cat_packet (bytes_packet ((b id) :: [])) (sized_packet p)
+
+(** val consume_bytes : char list -> char list -> char list option **)
+
+let rec consume_bytes expected input =
+  match expected with
+  | [] -> Some input
+  | a :: rest ->
+    (match input with
+     | [] -> None
+     | b0 :: more -> if (=) a b0 then consume_bytes rest more else None)
+
+(** val consume_wire : wire -> char list -> char list option **)
+
+let rec consume_wire w input =
+  match w with
+  | WBytes bs -> consume_bytes bs input
+  | WCat (a, b0) -> obind0 (consume_wire a input) (consume_wire b0)
+
+(** val match_packet : packet -> char list -> bool **)
+
+let match_packet p input =
+  match consume_wire p.packet_wire input with
+  | Some l0 -> (match l0 with
+                | [] -> true
+                | _ :: _ -> false)
+  | None -> false
+
+(** val lift_packet : char list option -> packet option **)
+
+let lift_packet bs =
+  option_map bytes_packet bs
+
+(** val list_packet : ('a1 -> packet option) -> 'a1 list -> packet option **)
+
+let rec list_packet f = function
+| [] -> Some (bytes_packet [])
+| x :: rest ->
+  obind0 (f x) (fun p ->
+    obind0 (list_packet f rest) (fun q -> Some (cat_packet p q)))
+
+(** val instruction_packet : instr -> packet option **)
+
+let rec instruction_packet i = match i with
+| IBlock (bt, is) ->
+  obind0 (list_packet instruction_packet is) (fun p -> Some
+    (cat_packet
+      (bytes_packet
+        ((b (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)) :: (
+        (blocktype_b bt) :: [])))
+      (cat_packet p (bytes_packet (end_b :: [])))))
+| ILoop (bt, is) ->
+  obind0 (list_packet instruction_packet is) (fun p -> Some
+    (cat_packet
+      (bytes_packet
+        ((b
+           ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+           Big_int_Z.unit_big_int)) :: ((blocktype_b bt) :: [])))
+      (cat_packet p (bytes_packet (end_b :: [])))))
+| IIf0 (bt, a, c) ->
+  obind0 (list_packet instruction_packet a) (fun p ->
+    obind0 (list_packet instruction_packet c) (fun q -> Some
+      (cat_packet
+        (bytes_packet
+          ((b (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             Big_int_Z.unit_big_int))) :: ((blocktype_b bt) :: [])))
+        (cat_packet p
+          (cat_packet
+            (match c with
+             | [] -> bytes_packet []
+             | _ :: _ ->
+               cat_packet
+                 (bytes_packet
+                   ((b
+                      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                      (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) :: []))
+                 q)
+            (bytes_packet (end_b :: [])))))))
+| _ -> lift_packet (instr_b i)
+
+(** val code_packet : func -> packet option **)
+
+let code_packet fn =
+  obind0 (list_packet instruction_packet fn.fn_body) (fun p -> Some
+    (sized_packet
+      (cat_packet (bytes_packet (vec local_decl (runs0 fn.fn_locals)))
+        (cat_packet p (bytes_packet (end_b :: []))))))
+
+(** val module_packet : wmodule -> packet option **)
+
+let module_packet m =
+  obind0 (limits_b m.wm_mem_min m.wm_mem_max) (fun lim ->
+    obind0 (list_packet code_packet m.wm_funcs) (fun codes ->
+      obind0 (list_packet (fun d -> lift_packet (data_b d)) m.wm_data)
+        (fun datas -> Some
+        (cat_packet (bytes_packet header)
+          (cat_packet
+            (section_packet Big_int_Z.unit_big_int
+              (bytes_packet (vec functype_b (wm_types m))))
+            (cat_packet
+              (section_packet
+                ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                Big_int_Z.unit_big_int)
+                (bytes_packet (vec ulebn (seq 0 (length m.wm_funcs)))))
+              (cat_packet
+                (section_packet
+                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+                  (bytes_packet (List.append (ulebn (Stdlib.Int.succ 0)) lim)))
+                (cat_packet
+                  (section_packet (Big_int_Z.mult_int_big_int 2
+                    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                    Big_int_Z.unit_big_int))
+                    (bytes_packet (vec global_b m.wm_globals)))
+                  (cat_packet
+                    (section_packet
+                      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                      Big_int_Z.unit_big_int))
+                      (bytes_packet (vec export_b m.wm_exports)))
+                    (cat_packet
+                      (section_packet (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        Big_int_Z.unit_big_int)))
+                        (cat_packet
+                          (bytes_packet (ulebn (length m.wm_funcs))) codes))
+                      (section_packet
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        Big_int_Z.unit_big_int)))
+                        (cat_packet (bytes_packet (ulebn (length m.wm_data)))
+                          datas))))))))))))
+
+(** val wasm_bytes_match : wmodule -> char list -> bool **)
+
+let wasm_bytes_match m input =
+  match module_packet m with
+  | Some p -> match_packet p input
+  | None -> false
+
+(** val artifact_translation_check :
+    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> char
+    list -> bool **)
+
+let artifact_translation_check l0 fuel p rows0 g m bytes =
+  (&&) (check_compiler l0 fuel p rows0 g m) (wasm_bytes_match m bytes)
+
+(** val artifact_translation_string :
+    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule ->
+    string -> bool **)
+
+let artifact_translation_string l0 fuel p rows0 g m bytes =
+  artifact_translation_check l0 fuel p rows0 g m
+    ((fun s -> List.init (String.length s) (fun i -> s.[i])) bytes)

@@ -2,8 +2,9 @@
     No source compiler, disk proof cache or Wasmtime is involved in verification.
     Refutation trees replace case-split search. Bottom-up compiler equations
     replace recursive compilation; a streaming matcher checks every WASM byte.
-    The equation adapter/kernel and binary matcher are trusted OCaml code,
-    not a new Rocq-proved translation checker or a succinct proof system. *)
+    The compiler decision, structural equality, lookup and binary matcher are
+    extracted from Rocq: acceptance implies the reference compiler's exact
+    encoded output. This is not a succinct proof or a host-isolation theorem. *)
 type claims = {
   program : Oc_core.prog;
   initial : Oc_core.db;

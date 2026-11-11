@@ -86,7 +86,14 @@ let () =
   let unused = Q.Expr ({Q.slots=0; positions=[]; term=C.CConst (C.VInt (Big_int_Z.big_int_of_int 7421))},
     Some (C.XConst (C.GI (Big_int_Z.big_int_of_int 7421)))) in
   let _,forged = forge ~append:[unused] Fun.id Fun.id in
-  rejects "unused but correct equation" (fun () -> verify p artifact forged);
+  require (verify p artifact forged = verify p artifact proof)
+    "independently checked redundant evidence changed the result";
+  let missing = match unused with Q.Expr (q,_) -> Q.Expr (q,None) | _ -> assert false in
+  let _,forged = forge ~append:[missing] Fun.id Fun.id in
+  rejects "failed row cannot certify success" (fun () -> verify p artifact forged);
+  let false_row = match unused with Q.Expr (q,_) -> Q.Expr (q,Some C.XBail) | _ -> assert false in
+  let _,forged = forge ~append:[false_row] Fun.id Fun.id in
+  rejects "forged unused equation must also be checked" (fun () -> verify p artifact forged);
   let _,forged = forge ~extra:(fun enc -> ignore (K.encode_row enc unused)) Fun.id Fun.id in
   rejects "unused but well-typed data" (fun () -> verify p artifact forged);
   let _,forged = forge (function
