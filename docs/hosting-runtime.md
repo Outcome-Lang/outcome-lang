@@ -54,6 +54,20 @@ fresh admission. These artifacts are not portable across compiler binaries.
 
 ## Wasm-only sandbox execution
 
+Sandbox checks keep the OCaml collector's free-space reserve at most 30%
+through proof checking, Wasm generation and cost analysis, restoring the
+caller's setting afterwards. Large generated instruction trees are collected
+before entering Wasmtime, whose native allocations do not trigger OCaml GC.
+Wasmtime compiles functions sequentially so admission memory does not scale
+with the host's CPU count. These choices change compilation resources, not
+proof obligations, generated program behavior or admission quotas.
+
+The proof scheduler builds and checks at most 128 obligations per prefetch
+batch. Generated UI keys can involve many thousands of rule pairs; retaining
+all their program slices at once consumed much more memory than checking them.
+Batching preserves verified results, cache isolation and the shared deadline;
+obligations not prefetched are still checked normally when required.
+
 `ol run --sandbox` and `ol instances --sandbox --strict` execute compiled Wasm.
 They require a Wasmtime-enabled runtime; `ol.sh --sandbox` commands select the
 `ol-dev:wasmrt` image by default (an explicit `OL_IMAGE` still takes precedence).
@@ -76,6 +90,16 @@ deadline or host-memory bound. `GirServer.gst_tick_compiled_agrees` proves that
 successful compiled-only dispatch agrees with the existing dispatch. The
 mixed Wasm compiler and host glue retain their documented trusted boundaries;
 removing the runtime comparison does not add an end-to-end compiler proof.
+
+Cost analysis retains list counts and element shapes through character lists,
+enumeration, collection folds and rule iteration. Replacement folds first try
+a checked invariant; other supported folds use conservative growth bounds.
+Byte lookup, byte construction and slicing have proved operator bounds.
+Derived functional dependencies can cap a relation's cardinality only when
+the verified plan checker accepts their certificates. Native memoization
+preserves the extracted bound expressions and separates cache contexts.
+These refinements tighten the reference-cost bound; they do not measure or
+predict Wasm wall-clock time.
 
 ## Multiple sandbox instances
 

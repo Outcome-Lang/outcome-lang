@@ -910,6 +910,10 @@ let compile_carried ?cache_dir p k =
           Ok value)
   in
   let* bytes, ins, sts, rows = cached_module in
+  (* Native compilation allocates outside the OCaml heap and cannot trigger
+     its collector. Release the large, now-dead instruction/encoding trees
+     before both compilers' working sets would overlap. *)
+  if String.length bytes >= 1 lsl 20 then Gc.compact ();
   let* m = Wasmrt.compile ?cache_dir bytes in
   Ok (m, ins, sts, rows)
 

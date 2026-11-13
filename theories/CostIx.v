@@ -325,7 +325,7 @@ Section IBound.
     | LGuard e :: ls' =>
         match ebound n G e with
         | Some (_, ce) =>
-            match ibound G ls' with
+            match ibound (gref G e) ls' with
             | Some (cb, sb) => Some (BAdd (BC 1) (BAdd (BMul (BC QI) ce) cb), sb)
             | None => None
             end
@@ -334,10 +334,10 @@ Section IBound.
     | LIn x e :: ls' =>
         match ebound n G e with
         | Some (s, ce) =>
-            match ibound ((x, SL (flat s)) :: G) ls' with
+            match ibound ((x, each_shape s) :: G) ls' with
             | Some (cb, sb) =>
-                Some (BAdd (BC 2) (BAdd (BMul (BC QI) ce) (BMul (flat s) (BAdd (BC 2) (BAdd cb sb)))),
-                      BMul (flat s) sb)
+                Some (BAdd (BC 2) (BAdd (BMul (BC QI) ce) (BMul (each_count s) (BAdd (BC 2) (BAdd cb sb)))),
+                      BMul (each_count s) sb)
             | None => None
             end
         | None => None
@@ -650,43 +650,43 @@ Section IBoundProof.
           cbn [beval]. split; lia.
         * cbn [beval length]. split; lia.
       + destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
-        destruct (ibound ct sz kz cols A L K MCc n NL R G ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
+        destruct (ibound ct sz kz cols A L K MCc n NL R (gref G e) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
         injection Hb as <- <-. cbn [ebix_c eval_body_ix].
         destruct (ecost_ebound e n G s ce E sg He HG HE) as [Ce _].
         pose proof (icost_le e E NL (QI K NL) ltac:(lia) ltac:(unfold QI; nia)) as Ci.
         assert (QI K NL * ecost E e <= QI K NL * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
-        destruct (IH KS rels srels m E G cb' sb' Hb' HG HE Hm Hnd Hkf Hcf HKL (fun r' Hr' => HKS r' Hr') Hz Hcsf Hr1 Hr2 ltac:(lia) ltac:(lia)
-                    ltac:(intros y Hy; apply Hix; cbn [ix_rels]; exact Hy))
+        destruct (eval E e) as [[| [|] | | | | | | |]|] eqn:Ev; cbn [beval length]; try (split; lia).
+        destruct (IH KS rels srels m E (gref G e) cb' sb' Hb' (gref_fresh n G e HG) (gref_envb G E sg e HE Ev) Hm Hnd Hkf Hcf HKL (fun r' Hr' => HKS r' Hr') Hz Hcsf Hr1 Hr2 ltac:(lia) ltac:(lia)
+                    ltac:(intros y Hy; apply Hix; rewrite gref_names in Hy; cbn [ix_rels]; exact Hy))
           as [I1 I2].
-        cbn [beval]. destruct (eval E e) as [[| [|] | | | | | | |]|]; cbn [length]; split; lia.
+        split; lia.
       + destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
-        destruct (ibound ct sz kz cols A L K MCc n NL R ((x, SL (flat s)) :: G) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
+        destruct (ibound ct sz kz cols A L K MCc n NL R ((x, each_shape s) :: G) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
         injection Hb as <- <-. cbn [ebix_c eval_body_ix].
         destruct (ecost_ebound e n G s ce E sg He HG HE) as [Ce Se].
         pose proof (icost_le e E NL (QI K NL) ltac:(lia) ltac:(unfold QI; nia)) as Ci.
         assert (KC : QI K NL * ecost E e <= QI K NL * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
         destruct (eval E e) as [lv|] eqn:Ev; [| cbn [beval length]; split; lia].
-        pose proof (fits_flat s lv sg (Se lv eq_refl)) as Fl.
+        destruct (each_fits s lv sg (Se lv eq_refl)) as [Fl Fel].
         assert (Hel : forall v, In v (elems lv) ->
           1 + ebix_c rels srels (mk_index m []) [] ls ((x, v) :: E) + length (eval_body_ix rels srels (mk_index m []) [] ls ((x, v) :: E))
             <= 1 + beval sg cb' + beval sg sb' /\
           length (eval_body_ix rels srels (mk_index m []) [] ls ((x, v) :: E)) <= beval sg sb').
         { intros v Hin. pose proof (elems_size lv v Hin) as Sv.
-          destruct (IH KS rels srels m ((x, v) :: E) ((x, SL (flat s)) :: G) cb' sb' Hb'
-                      (gfresh_cons n G x (SL (flat s)) HG (flat_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
-                      (envb_cons G E sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) Hm Hnd Hkf Hcf HKL (fun r' Hr' => HKS r' Hr') Hz Hcsf Hr1 Hr2
+          destruct (IH KS rels srels m ((x, v) :: E) ((x, each_shape s) :: G) cb' sb' Hb'
+                      (gfresh_cons n G x (each_shape s) HG (each_shape_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
+                      (envb_cons G E sg x (each_shape s) v HE ltac:(apply (proj2 (each_fits s lv sg (Se lv eq_refl))); assumption)) Hm Hnd Hkf Hcf HKL (fun r' Hr' => HKS r' Hr') Hz Hcsf Hr1 Hr2
                       ltac:(cbn [length]; lia) ltac:(lia)
                       ltac:(intros y Hy; apply Hix; cbn [ix_rels map fst]; exact Hy)) as [I1 I2].
           split; lia. }
-        pose proof (elems_length lv) as Le.
         assert (S1 : list_sum (map (fun v => 1 + ebix_c rels srels (mk_index m []) [] ls ((x, v) :: E) +
                        length (eval_body_ix rels srels (mk_index m []) [] ls ((x, v) :: E))) (elems lv))
                      <= length (elems lv) * (1 + beval sg cb' + beval sg sb')) by (apply list_sum_mul_le; intros v Hin; apply Hel, Hin).
         assert (S2 : length (flat_map (fun v => eval_body_ix rels srels (mk_index m []) [] ls ((x, v) :: E)) (elems lv))
                      <= length (elems lv) * beval sg sb') by (apply length_flat_map_le; intros v Hin; apply Hel, Hin).
-        assert (length (elems lv) * (1 + beval sg cb' + beval sg sb') <= beval sg (flat s) * (1 + beval sg cb' + beval sg sb'))
+        assert (length (elems lv) * (1 + beval sg cb' + beval sg sb') <= beval sg (each_count s) * (1 + beval sg cb' + beval sg sb'))
           by (apply Nat.mul_le_mono_r; lia).
-        assert (length (elems lv) * beval sg sb' <= beval sg (flat s) * beval sg sb') by (apply Nat.mul_le_mono_r; lia).
+        assert (length (elems lv) * beval sg sb' <= beval sg (each_count s) * beval sg sb') by (apply Nat.mul_le_mono_r; lia).
         cbn [beval]. split; nia.
   Qed.
 
@@ -726,10 +726,10 @@ Section IBoundProof.
         destruct (ecost_ebound e n G s ce E sg He HG HE) as [_ Se].
         destruct (eval E e) as [lv|] eqn:Ev; [| contradiction].
         apply in_flat_map in Hin as [v [Hv Hin]].
-        pose proof (fits_flat s lv sg (Se lv eq_refl)) as Fl. pose proof (elems_size lv v Hv).
-        destruct (IH KS rels srels m ((x, v) :: E) ((x, SL (flat s)) :: G) Gf E' Hg
-                    (gfresh_cons n G x (SL (flat s)) HG (flat_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
-                    (envb_cons G E sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) Hm Hs Hcf Hcsf Hin) as [I1 [I2 I3]].
+        destruct (each_fits s lv sg (Se lv eq_refl)) as [Fl Fel]. pose proof (elems_size lv v Hv).
+        destruct (IH KS rels srels m ((x, v) :: E) ((x, each_shape s) :: G) Gf E' Hg
+                    (gfresh_cons n G x (each_shape s) HG (each_shape_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
+                    (envb_cons G E sg x (each_shape s) v HE ltac:(apply (proj2 (each_fits s lv sg (Se lv eq_refl))); assumption)) Hm Hs Hcf Hcsf Hin) as [I1 [I2 I3]].
         cbn [length] in I3. split; [exact I1 | split; [exact I2 | lia]].
   Qed.
 End IBoundProof.

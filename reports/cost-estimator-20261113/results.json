@@ -1,0 +1,166 @@
+{
+  "date": "2026-11-13",
+  "conclusion": "The tighter proved estimator and optimized chess source pass fresh strict Wasm admission under the unchanged platform limits.",
+  "deployment_status": "Ready on the local OL platform in the admin organization.",
+  "cost": {
+    "final_tick_units": "410532013282",
+    "limit": "1000000000000",
+    "fraction_of_limit": 0.410532013282,
+    "units": "Abstract reference-evaluator work; not Wasm instructions, elapsed time, or heap bytes."
+  },
+  "admission": {
+    "exit": 0,
+    "seconds": 45.093,
+    "memory_limit_mib": 512,
+    "cpus": 1,
+    "source_sha256": "c0a5a3c69a911be4b685e249bf02e66c6cc00a9388f1bd7c3695236abbaeca8c",
+    "compiler_sha256": "a3c1773edb54e98f52e68808c17ae290ca90df39416f246dd7de1e2697caa93d",
+    "image_id": "sha256:3123bb2e0bb34c0846ca5278b7a2be1fcc735931e305e1a4e946e0e66eecbe75",
+    "artifact_volume": "ol-chess-validation-20261113",
+    "admitted": true
+  },
+  "research_watchdog": {
+    "variant": "chess-bounded",
+    "exit": 0,
+    "stopped": null,
+    "peak_rss_kib": 397544,
+    "seconds": 25.577
+  },
+  "validation": {
+    "formal_build": "All 256 Rocq sources built successfully; eight audited theorems closed under the global context.",
+    "theorems": [
+      "Bound.bmax_has_le",
+      "Bound.ebound_sound",
+      "CostKeys.dep_rule_sound",
+      "CostRule.key_lit_spec",
+      "CostPlan.rexec_c_le",
+      "CostIx.ebix_c_le",
+      "CostCheck.sandbox_tick",
+      "CostCheck.sandbox_new"
+    ],
+    "native_gate": "scripts/test.sh --native passed, including 33 OL example sources.",
+    "runtime_after_memory_changes": "dune runtest passed; Wasm/codec/structured compiler, allocation, isolation, persistence, traps and generated/reference comparisons executed.",
+    "sample_bounds": {
+      "cases": 66,
+      "passed": true,
+      "scope": "value size and reference-model work for edge lengths and arbitrary 64-character piece boards; samples are not a soundness proof"
+    },
+    "engine": "109 positions and 245 transitions matched python-chess using both reference and Wasm execution; Wasm used sandbox call limits.",
+    "application": "Admitted Wasm passed ownership, tenant isolation, illegal/stale moves, mate and single Elo settlement, draw agreement, all three bots, casual-rating isolation, HTML escaping and principal-bound tokens.",
+    "optimization_regressions": "Oversized/malformed numeric fields and promotion rejected without mutation; Unicode and cached history labels preserved.",
+    "platform_source_policy": "28 positive/negative fixtures passed.",
+    "strict_proofs": 1172,
+    "proof_cache_hits": 0,
+    "runtime_after_prefetch_change": "Full dune runtest passed, including bounded-prefetch regression and sandbox proof-cache isolation.",
+    "operator_console": "All 12,512 checks passed fresh on the review host and live controller; route facts are explicit on state writes."
+  },
+  "compiler_changes": [
+    "Retain list length and element shape through chars, enumerate, collection folds, rule iteration and indexed plans.",
+    "Try checked replacement invariants and conservative collection-growth bounds before older fallbacks.",
+    "Proved bounds for byte, from_byte, slicing, signed division/remainder, and maximum absorption.",
+    "Infer structural functional dependencies only through certificates rechecked by the verified plan checker.",
+    "Share immutable bound DAGs and memoize context-specific analysis while preserving exact extracted results.",
+    "Compile Wasm functions sequentially, reclaim large temporary IR before native compilation, and lower GC reserve during sandbox admission.",
+    "Bound proof prefetch to batches of 128 obligations; preserve verified results, deduplication and deadlines. Trace the first unproved state key before rechecking dependents."
+  ],
+  "app_changes": [
+    "Constant-time byte lookup for the ASCII chess board.",
+    "Format move numbers once when stored and render history as one escaped text block.",
+    "Aggregate already-keyed alternatives and bot choices without removing their required original keys.",
+    "Bound string lengths before numeric conversion; keep explicit route facts so exclusive updates prove."
+  ],
+  "limits_unchanged": {
+    "source_bytes": 131072,
+    "state_facts": 256,
+    "input_facts": 64,
+    "value_size": 4096,
+    "integer_max": 9007199254740991,
+    "builder_memory_mib": 512,
+    "builder_cpus": 1,
+    "builder_seconds": 60,
+    "seconds_per_proof": 30,
+    "checker_memory_mib": 256
+  },
+  "precision_history": [
+    {
+      "experiment": "Compiler refinements, original app",
+      "tick_units": "52158468666000000000000",
+      "approximate": true
+    },
+    {
+      "experiment": "Cache history labels",
+      "tick_units": "1774459491450397435"
+    },
+    {
+      "experiment": "Aggregate keyed alternatives",
+      "tick_units": "90795184865156"
+    },
+    {
+      "experiment": "Bound numeric form lengths",
+      "tick_units": "1777105303008"
+    },
+    {
+      "experiment": "Flat history text",
+      "tick_units": "414176153202"
+    },
+    {
+      "experiment": "Final app, explicit route proof facts and aggregated bot",
+      "tick_units": "410532013282"
+    }
+  ],
+  "precision_history_note": "Intermediate experiments are cost diagnostics, not admission results; app sources differ. Only the final source has the full strict and Wasm admission evidence above.",
+  "source_revision": "c65bc0c82efb0e3150cdd0a3b69ebaaf5ebf6c5f",
+  "source_is_dirty": true,
+  "changed_source_sha256": {
+    "theories/Bound.v": "a3966dd8319dea2038f44812940dc658f13d75d05ed09b1b98d4bdbf2dc749eb",
+    "theories/CostKeys.v": "6844e64ef5423158baedebe1e605af5486cc984929dd8f8533732c27f54c81d2",
+    "theories/CostRule.v": "23cd365cc4a9d32a562ba0d0caeabb8ce0d9a75ec7b0553abd7eb43488a829e2",
+    "theories/CostPlan.v": "c9debcc8be02923bac1366520642c63d3902e89fdc37765ff52ce51b3074e656",
+    "theories/CostIx.v": "dc0cb5e077fd58fc21d47109b729dad883eebdaee3ea736bd8f15e2687275dbd",
+    "theories/CostAnalysis.v": "0f4ad3f0c1d4869df418e769945b836e5f40000f800f67e9a618bb605624e256",
+    "theories/CostCheck.v": "4584e75dd4afb663ae1f65a5fa7d479cf804053d96ddf4499f8da0655734bfbb",
+    "theories/CostStratum.v": "7d49cd16eda30c784fd6812323c4fe3be4c0212acf8ef9a93a7734154aa553bd",
+    "extraction/Extract.v": "37fac5e706693cb8746576d7dbbcd6e5c2fb06204435a832efe2dc6e3ee6492b",
+    "runtime/test/cost_refinements.ml": "44f1ef2a4acac1772c4d9d236c28cf229fb2f1363d593e44992076b3351d11f0",
+    "runtime/bin/genwasm.ml": "2f697365926f7166f8cd8ebd2a2ecec54395405d8715aca9a9cab1073015636c",
+    "runtime/bin/ol.ml": "744b353fb16329ad5d3a4127482da8663982c84af9be772761314af0f2af0c28",
+    "runtime/wasmrt/girwasm.ml": "5826a573775de53dcc14c02b380068abca9903b389b07179cf5ec728f8a6dc87",
+    "runtime/wasmrt/wasmrt_stubs.c": "93149f2d5b8f17e2e5cd6f8e223e0dc3e39f9822eefc17e518b4abac2bb99246",
+    "runtime/lang/proofcache.ml": "7d97e531b322bcd046b9b93483e330355d6e7cf03aa57f165b72055329a11ce3",
+    "runtime/lang/elab.ml": "cd0114ebca0e76ba90dccc1c2fbccabc71106b4a871967bb54df744e54fc8535",
+    "runtime/test/proof_prefetch.ml": "3ca1607bcc08fb426cd12f0083768a571093c3fc5201421055303d006f49cac5"
+  },
+  "limitations": [
+    "Formal cost soundness does not constitute an end-to-end proof of the mixed Wasm backend or OS sandbox.",
+    "Concurrent platform source edits introduce a newer admission/claim interface; they were not overwritten or activated by this work.",
+    "The control container has a backed-up, tested source/compiler overlay. Chess workers remain pinned to the validated admission image; runtime-version metadata records both compiler digests."
+  ],
+  "deployment": {
+    "id": "adaa2eb44ab92b016958c5c7d8f7bce6",
+    "tenant": "602e96642de7e3e19e56591b8e9656af",
+    "name": "Knight Club",
+    "status": "ready",
+    "url": "http://app-adaa2eb44ab92b016958c5c7d8f7bce6.localhost:8780",
+    "digest": "c0a5a3c69a911be4b685e249bf02e66c6cc00a9388f1bd7c3695236abbaeca8c",
+    "console_url": "http://platform.localhost:8780/apps/adaa2eb44ab92b016958c5c7d8f7bce6",
+    "open_url": "http://platform.localhost:8780/apps/adaa2eb44ab92b016958c5c7d8f7bce6/open",
+    "gateway_verification": "Unauthenticated app GET returns 303 to the platform SSO entry; use the console Open action to establish an app session.",
+    "worker_image": "sha256:3123bb2e0bb34c0846ca5278b7a2be1fcc735931e305e1a4e946e0e66eecbe75"
+  },
+  "operator_token_feature": {
+    "implementation": "OL private management endpoint plus local Docker CLI; existing organization identity and current app.create permission required.",
+    "credential": "One-hour, organization-scoped deployment credential, hash-only platform storage; normal live authorization and revocation apply.",
+    "console_strict_checks": 12512,
+    "reused_proofs": 0,
+    "tests": "Private authentication, public isolation, methods, tenant/subject scope, membership, denies, expiry, hash storage, audit, deployment API acceptance, permission changes and browser revocation passed.",
+    "cli_tests": "Three tests passed: secret output, existing-file preservation, failures and mismatched scope.",
+    "activation": {
+      "ready": true,
+      "controller": "ai-platform-local",
+      "image": "sha256:0295d9c36bd26af5e9e9b19e22ec20bdaa2e43995cd7ab0ce35706ab9dada17e",
+      "compiler_sha256": "9dbd3c475efab01216d73dfbdcd67baecc28d63397e960f073f7a62edb56cf0c",
+      "module_sha256": "59ac54d4be7abb17e899e4495e41cac8b161f3b787aba604a4dd3f37e3bddc52",
+      "backup": "/data/backups/operator-token-20261113-084618"
+    }
+  }
+}

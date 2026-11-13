@@ -22,7 +22,7 @@
 
 From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted ZArith.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Cost Bound Props Incr IncrProof Plan IvmTick IncrState Carried
-  CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule CostStratum CostStrata CostIx CostNext CostIncr.
+  CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule CostKeys CostStratum CostStrata CostIx CostNext CostIncr.
 Import ListNotations.
 Set Default Timeout 120.
 
@@ -142,7 +142,7 @@ Section Fresh.
       eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG | apply (ebound_fresh e n G s c He HG)].
     - eapply IH; [exact Hg | apply gref_fresh, HG].
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG |]. cbn [sfresh]. apply flat_fresh, (ebound_fresh e n G s c He HG).
+      eapply IH; [exact Hg |]. apply gfresh_cons; [exact HG |]. apply each_shape_fresh, (ebound_fresh e n G s c He HG).
   Qed.
 
   Lemma lbound_fresh : forall K ls G cb sb, lbound ct sz kz cols A L K MCc n G ls = Some (cb, sb) -> gfresh n G -> bfresh n sb = true.
@@ -160,11 +160,12 @@ Section Fresh.
       destruct (lbound ct sz kz cols A L K MCc n ((x, s) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
       eapply IH; [exact H' |]. apply gfresh_cons; [exact HG | apply (ebound_fresh e n G s c He HG)].
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      destruct (lbound ct sz kz cols A L K MCc n G ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-. eapply IH; eauto.
+      destruct (lbound ct sz kz cols A L K MCc n (gref G e) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
+      eapply IH; [exact H' | apply gref_fresh, HG].
     - destruct (ebound n G e) as [[s c]|] eqn:He; [| discriminate].
-      destruct (lbound ct sz kz cols A L K MCc n ((x, SL (flat s)) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
-      cbn [bfresh]. pose proof (flat_fresh s n (proj1 (ebound_fresh e n G s c He HG))) as Fs. rewrite Fs.
-      rewrite (IH _ cb' sb' H'); [reflexivity |]. apply gfresh_cons; [exact HG | exact Fs].
+      destruct (lbound ct sz kz cols A L K MCc n ((x, each_shape s) :: G) ls) as [[cb' sb']|] eqn:H'; [| discriminate]. injection Hb as <- <-.
+      cbn [bfresh]. pose proof (each_count_fresh s n (proj1 (ebound_fresh e n G s c He HG))) as Fs. rewrite Fs.
+      rewrite (IH _ cb' sb' H'); [reflexivity |]. apply gfresh_cons; [exact HG | apply each_shape_fresh, (ebound_fresh e n G s c He HG)].
   Qed.
 
   Lemma ebounds_fresh : forall es G hs, ebounds n G es = Some hs -> gfresh n G -> forall p, In p hs -> sfresh n (fst p) = true.
@@ -442,7 +443,8 @@ Section StratB.
     sp_own sp = false ->
     (forall h K, In h (sp_heads sp) -> In K (kz h) ->
        (exists r e, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\ ragg r = Some e /\ K = seq 0 (length (head_args r))) \/
-       (K = [0] /\ forall r', In r' (sp_rules sp) -> head r' = h -> ragg r' = None /\ length (head_args r') = 1)) ->
+       (K = [0] /\ forall r', In r' (sp_rules sp) -> head r' = h -> ragg r' = None /\ length (head_args r') = 1) \/
+       (exists r, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\ dep_rule kz r K = true)) ->
     (forall r, In r (sp_rules sp) -> rbound ct sz kz cols dm A L MCc n lg r = Some (rb r)) ->
     (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg lg) ->
     (forall r, In r (sp_rules sp) ->
@@ -453,7 +455,8 @@ Section StratB.
     logk (beval sg (nfS sp)) <= beval sg lg ->
     (forall h, In h (sp_heads sp) ->
        (beval sg (sumb (map rkB (filter (fun r => String.eqb (head r) h) (sp_rules sp)))) <= beval sg (ct h) \/
-        ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct h))) /\
+        (((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) \/
+          dep_head kz (sp_rules sp) h [] = true) /\ 1 <= beval sg (ct h))) /\
        forall r, In r (sp_rules sp) -> head r = h -> beval sg (rzB r) <= beval sg (sz h)) ->
     (forall r, In r (sp_rules sp) -> forall k v, vsize v <= beval sg (rzB r) ->
        (k < length (head_args r) -> fits sg v (rcol cols n r k)) ->
@@ -469,7 +472,8 @@ Section StratB.
         by (intros r; unfold rkB; destruct (rb r) as [[c k] z]; reflexivity). exact Hnf. }
     assert (Hnew' : forall h, In h (sp_heads sp) ->
        (list_sum (map (fun r => let '(_, k, _) := rb r in beval sg k) (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct h) \/
-        ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct h))) /\
+        (((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) \/
+          dep_head kz (sp_rules sp) h [] = true) /\ 1 <= beval sg (ct h))) /\
        forall r, In r (sp_rules sp) -> head r = h -> (let '(_, _, z) := rb r in beval sg z) <= beval sg (sz h)).
     { intros h Hh. destruct (Hnew h Hh) as [H1 H2]. split.
       - destruct H1 as [H1 | H1]; [left | right; exact H1].
@@ -698,7 +702,21 @@ Section An.
       if forallb (fun ru => negb (String.eqb (head ru) r) || (negb (is_some (ragg ru)) && Nat.eqb (length (head_args ru)) 1)) an_srules
       then [[0]] else []
     else match cols an_D r with Some [_] => [[0]] | _ => [] end.
-  Definition an_kz (r : rel) : list (list nat) := an_ukz r ++ agg_key r ++ ar1_key r.
+  Definition base_keys (r : rel) : list (list nat) := an_ukz r ++ agg_key r ++ ar1_key r.
+  Definition dep_keys_at (t : list (rel * list (list nat))) (r : rel) : list (list nat) :=
+    match find (fun p => String.eqb (fst p) r) t with Some (_, ks) => ks | None => [] end.
+  Fixpoint dep_keys_upto (t : list (rel * list (list nat))) (sps : list splan) : list (rel * list (list nat)) :=
+    match sps with
+    | [] => t
+    | sp :: rest =>
+        let kz := fun r => base_keys r ++ dep_keys_at t r in
+        dep_keys_upto (map (fun h => (h, filter (dep_head kz (sp_rules sp) h) [[]; [0]])) (uniq (sp_heads sp)) ++ t) rest
+    end.
+  Definition an_deptab := dep_keys_upto [] (map fst (cp_strata cp)).
+  Definition dep_keys (r : rel) : list (list nat) :=
+    if mem r (ip_hs an_pl) then dep_keys_at an_deptab r else [].
+  Definition auto_keys (r : rel) : list (list nat) := ar1_key r ++ dep_keys r.
+  Definition an_kz (r : rel) : list (list nat) := an_ukz r ++ agg_key r ++ auto_keys r.
 
   (** A bool or unit column of such a relation: values of size 1. *)
   Definition unit_col (r : rel) (k : nat) : bool :=
@@ -855,7 +873,8 @@ Section An.
   Definition nocol (sp : splan) (h : rel) : bool :=
     forallb (fun r => negb (String.eqb (head r) h) || (negb (is_some (ragg r)) && Nat.eqb (length (head_args r)) 0)) (sp_rules sp).
   Definition hcnt (sp : splan) (h : rel) : bexp :=
-    if nocol sp h then BC 1 else sumb (map (rkB an_rb) (filter (fun r => String.eqb (head r) h) (sp_rules sp))).
+    if nocol sp h || dep_head an_kz (sp_rules sp) h [] then BC 1
+    else sumb (map (rkB an_rb) (filter (fun r => String.eqb (head r) h) (sp_rules sp))).
 
   Definition an_derived : list bcon :=
     flat_map (fun p => let sp := fst p in
@@ -890,6 +909,7 @@ Proof. intros [|[|[|]] [|[|[|]] [|]]]; cbn; congruence. Qed.
     forallb (fun rc => mem (fst rc) an_R && cols01 (snd rc)) (sp_cix sp) &&
     forallb (fun h => negb (existsb (fun k => String.eqb (fst k) h) keys)) (sp_heads sp) &&
     forallb (fun h => mem h (ip_hs an_pl)) (sp_heads sp) &&
+    forallb (fun h => forallb (dep_head an_kz (sp_rules sp) h) (dep_keys h)) (sp_heads sp) &&
     forallb (fun r => rule_okb None r && mem (head r) (sp_heads sp) &&
                       is_some (rbound an_ct an_sz an_kz an_cs an_dm an_A an_L an_MC an_n an_lg r)) (sp_rules sp).
 
@@ -1025,6 +1045,14 @@ Lemma ar1_key_base : forall cp r K, In K (ar1_key cp r) -> ~ In r (ip_hs (an_pl 
 Proof.
   intros cp r K HK Hh. unfold ar1_key in HK. destruct (mem r (ip_hs (an_pl cp))) eqn:E; [apply mem_iff in E; contradiction |].
   destruct (cols (an_D cp) r) as [[|t [|t2 l]]|] eqn:Ec; [destruct HK | | destruct HK | destruct HK]. destruct HK as [<- | []]. eauto.
+Qed.
+
+Lemma auto_keys_base : forall cp keys r K, In K (auto_keys cp keys r) -> ~ In r (ip_hs (an_pl cp)) ->
+  K = [0] /\ exists t, cols (an_D cp) r = Some [t].
+Proof.
+  intros cp keys r K HK Hh. unfold auto_keys, dep_keys in HK.
+  destruct (mem r (ip_hs (an_pl cp))) eqn:E; [apply mem_iff in E; contradiction |].
+  rewrite app_nil_r in HK. exact (ar1_key_base cp r K HK Hh).
 Qed.
 
 Lemma db_arity : forall D d f ts, db_ok D d -> In f d -> cols D (fst f) = Some ts -> length (snd f) = length ts.
@@ -1367,7 +1395,11 @@ Section AnProof2.
       rewrite an_ukz_nil in HK by (match goal with H : forallb (fun h => negb (existsb _ keys)) (sp_heads sp) = true |- _ =>
         rewrite forallb_forall in H; specialize (H h Hh); apply negb_true_iff in H; exact H end).
       cbn [app] in HK. apply in_app_or in HK as [HK | HK].
-      2: { right. assert (Hh' : In h (ip_hs (an_pl cp))).
+      2: { right. unfold auto_keys in HK. apply in_app_or in HK as [HK | HK].
+           2: { right. apply dep_head_spec.
+                match goal with H : forallb (fun h => forallb _ (dep_keys cp keys h)) (sp_heads sp) = true |- _ =>
+                  rewrite forallb_forall in H; specialize (H h Hh); rewrite forallb_forall in H; exact (H K HK) end. }
+           left. assert (Hh' : In h (ip_hs (an_pl cp))).
            { match goal with H : forallb (fun h => mem h (ip_hs _)) (sp_heads sp) = true |- _ =>
                rewrite forallb_forall in H; apply mem_iff, H, Hh end. }
            destruct (ar1_key_head cp h K HK Hh') as [-> Har]. split; [reflexivity |].
@@ -1398,8 +1430,9 @@ Section AnProof2.
       split; [apply cols01_eq, Q2 | apply (an_KS_iff cp), mem_iff, Q1].
     - unfold nfS. rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). apply Hlog. fold (nfS (an_rb cp keys lims) sp). lia.
     - intros h Hh. destruct (an_derived_ok cp keys lims caps sg Hok Hcs sp prs Hin h Hh) as [D1 D2]. split.
-      + unfold hcnt in D1. destruct (nocol sp h) eqn:En.
-        * right. split; [| exact D1]. intros r Hr Eh. unfold nocol in En. rewrite forallb_forall in En. specialize (En r Hr).
+      + unfold hcnt in D1. destruct (nocol sp h || dep_head (an_kz cp keys) (sp_rules sp) h []) eqn:En.
+        * right. split; [| exact D1]. apply orb_true_iff in En as [En | En]; [left | right; exact En].
+          intros r Hr Eh. unfold nocol in En. rewrite forallb_forall in En. specialize (En r Hr).
           rewrite Eh, String.eqb_refl in En. cbn [negb orb] in En. apply andb_true_iff in En as [E1 E2].
           destruct (ragg r); [discriminate |]. split; [reflexivity |]. apply Nat.eqb_eq, length_zero_iff_nil in E2. exact E2.
         * left. rewrite (map_ext _ _ (fun r => proj1 (Ekz r))). exact D1.
@@ -1725,7 +1758,7 @@ Section Final.
           apply in_app_or in HK as [HK | HK].
           { exfalso. apply (proj2 (an_order cp keys lims Hok) r); [rewrite <- Ef; apply (Hst f Hf) | exact (agg_key_head cp keys lims Hok r K HK)]. }
           assert (Hnh : ~ In r (ip_hs pl)) by (rewrite <- Ef; exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf)))).
-          destruct (ar1_key_base cp r K HK Hnh) as [-> [t Ht]].
+          destruct (auto_keys_base cp keys r K HK Hnh) as [-> [t Ht]].
           assert (Hd : db_ok (an_D cp) (ist_db i)) by (rewrite ED; exact Hdbs).
           apply one_col_eq; [congruence | rewrite (db_arity _ _ f [t] Hd Hf ltac:(rewrite Ef; exact Ht)); reflexivity |
                              rewrite (db_arity _ _ g [t] Hd Hg ltac:(rewrite Eg; exact Ht)); reflexivity | exact Hp].
@@ -1766,7 +1799,7 @@ Section Final.
           apply in_app_or in HK as [HK | HK].
           { exfalso. apply (proj2 (an_order cp keys lims Hok) r); [rewrite <- Ef; apply (Hst f Hf) | exact (agg_key_head cp keys lims Hok r K HK)]. }
           assert (Hnh : ~ In r (ip_hs pl)) by (rewrite <- Ef; exact (proj2 (an_order cp keys lims Hok) _ (proj1 (Hst f Hf)))).
-          destruct (ar1_key_base cp r K HK Hnh) as [-> [t Ht]].
+          destruct (auto_keys_base cp keys r K HK Hnh) as [-> [t Ht]].
           assert (Hd : db_ok (an_D cp) (ist_db i)) by (rewrite ED; exact Hdbs).
           apply one_col_eq; [congruence | rewrite (db_arity _ _ f [t] Hd Hf ltac:(rewrite Ef; exact Ht)); reflexivity |
                              rewrite (db_arity _ _ g [t] Hd Hg ltac:(rewrite Eg; exact Ht)); reflexivity | exact Hp].
@@ -1883,7 +1916,7 @@ Section Final.
                   destruct Hf as [Hf | [Hf Ef]]; [| exfalso; exact (Hni f Hf Ef)].
                   destruct Hg as [Hg | [Hg Eg]]; [| exfalso; exact (Hni g Hg Eg)].
                   exact (Hkfp r K f g (in_or_app _ _ _ (or_intror (in_or_app _ _ _ (or_intror HK)))) Hf Hg Hp).
-                - destruct (ar1_key_base cp r K HK Hh) as [-> [t Ht]].
+                - destruct (auto_keys_base cp keys r K HK Hh) as [-> [t Ht]].
                   assert (HdD : db_ok (an_D cp) (ist_db i)) by (rewrite ED; exact Hdbs).
                   assert (HdI : db_ok (an_D cp) inputs) by (rewrite ED; apply db_okb_ok; exact Hdb).
                   assert (Lone : forall x, (In x (rm_get (ps_map ps) (VStr r)) \/ (In x inputs /\ fst x = r)) -> fst x = r /\ length (snd x) = 1).
@@ -2047,7 +2080,7 @@ Section Final.
              apply (Hag r f Hnot) in Hf as [Hf Ef]. apply (Hag r g Hnot) in Hg as [Hg Eg].
              unfold an_kz in HK. apply in_app_or in HK as [HK | HK]; [exact (Hsk' r K f g HK Hf Hg Ef Eg Hp) |].
              apply in_app_or in HK as [HK | HK]; [exfalso; exact (proj2 (an_order cp keys lims Hok) r Hnh (agg_key_head cp keys lims Hok r K HK)) |].
-             destruct (ar1_key_base cp r K HK (proj2 (an_order cp keys lims Hok) r Hnh)) as [-> [t Ht]].
+             destruct (auto_keys_base cp keys r K HK (proj2 (an_order cp keys lims Hok) r Hnh)) as [-> [t Ht]].
              assert (Hd : db_ok (an_D cp) (ist_db i')) by (rewrite ED; exact Hdb').
              apply one_col_eq; [congruence | rewrite (db_arity _ _ f [t] Hd Hf ltac:(rewrite Ef; exact Ht)); reflexivity |
                                 rewrite (db_arity _ _ g [t] Hd Hg ltac:(rewrite Eg; exact Ht)); reflexivity | exact Hp].

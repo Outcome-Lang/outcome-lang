@@ -169,6 +169,10 @@ static void *epoch_ticker(void *arg)
 static void make_engine(void)
 {
   wasm_config_t *cfg = wasm_config_new();
+  /* Compile one function at a time. Admission builders have bounded memory;
+     parallel Cranelift workers multiply their temporary working sets even
+     when the container has only one CPU. Generated code is unchanged. */
+  wasmtime_config_parallel_compilation_set(cfg, false);
   wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
   wasmtime_config_epoch_interruption_set(cfg, true);
   engine = wasm_engine_new_with_config(cfg); /* takes cfg */

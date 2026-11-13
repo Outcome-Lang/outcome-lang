@@ -61,6 +61,13 @@ Extraction Language OCaml.
    page IDs (millions) stall cost analysis. This exact conversion allocates
    the corresponding binary natural directly. *)
 Extract Constant N.of_nat => "Big_int_Z.big_int_of_int".
+(* These Nat aliases are not all covered by ExtrOcamlNatInt. Their unary
+   definitions otherwise recurse once per unit of a bound. Comparison must
+   also avoid computing S n, which can overflow at the machine boundary. *)
+Extract Inlined Constant Nat.max => "Stdlib.max".
+Extract Inlined Constant Nat.min => "Stdlib.min".
+Extract Inlined Constant Nat.ltb => "(fun (a : int) b -> a < b)".
+Extract Constant Bound.simpl_limit => "32767".
 Extraction NoInline ready_rows.
 Extraction NoInline SparseIndex.snapshot_rows.
 (* Pure, closure-local compiler sharing; no global cache or application data. *)
@@ -74,12 +81,120 @@ Extract Constant GirWasm.memo_body =>
    column limits. A single-entry cache avoids rebuilding them for every rule
    and column. No application facts enter these caches. Differential fixtures
    compare the results with tab_upto/dtab_upto across changed contexts. *)
+(* These realizations preserve the exact immutable expression, including
+   unchanged nodes. Each memo belongs to one substitution context. *)
+Extract Constant Bound.memo_eb =>
+  "(fun eb -> let previous = ref None in fun n g ->
+     match !previous with Some (m,h,v) when n = m && (g == h || g = h) -> v
+     | _ -> let v = eb n g in previous := Some (n,g,v); v)".
+Extract Constant Bound.bsubst =>
+  "(fun i q ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let memo = H.create 64 in
+     let rec go p = match H.find_opt memo p with Some v -> v | None ->
+       let v = match p with
+         | BC _ -> p | BV j -> if i = j then q else p
+         | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
+         | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
+         | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
+         | BW a -> let x = go a in if x == a then p else BW x in
+       H.add memo p v; v in go)".
+Extract Constant Bound.msubst =>
+  "(fun n f ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let memo = H.create 64 and count = List.length f in
+     let rec go p = match H.find_opt memo p with Some v -> v | None ->
+       let v = match p with
+         | BC _ -> p | BV i -> if n <= i && i - n < count then List.nth f (i-n) else p
+         | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
+         | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
+         | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
+         | BW a -> let x = go a in if x == a then p else BW x in
+       H.add memo p v; v in go)".
+Extract Constant Bound.bexp_eq_dec =>
+  "(fun a b ->
+     let module H = Hashtbl.Make(struct type t = bexp * bexp
+       let equal (a,b) (c,d) = a == c && b == d let hash = Hashtbl.hash end) in
+     let memo = H.create 32 in
+     let rec eq a b = a == b || match H.find_opt memo (a,b) with Some v -> v | None ->
+       let v = match a,b with
+         | BC x,BC y | BV x,BV y -> x = y
+         | BAdd(a,b),BAdd(c,d) | BMul(a,b),BMul(c,d) | BMax(a,b),BMax(c,d) -> eq a c && eq b d
+         | BW a,BW b -> eq a b | _ -> false in
+       H.add memo (a,b) v; v in eq a b)".
+Extract Constant Bound.bmax_has =>
+  "(fun a root ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let memo = H.create 32 in
+     let rec go b = match H.find_opt memo b with Some v -> v | None ->
+       let v = if bexp_eq_dec a b then true else match a,b with
+         | BC 0,_ -> true | BC x,BC y -> x <= y
+         | _,BMax(l,r) -> go l || go r | _ -> false in
+       H.add memo b v; v in go root)".
+Extract Constant Bound.bsimpl =>
+  "(fun root ->
+     let module H = Hashtbl.Make(struct type t = bexp let equal a b = a == b let hash = Hashtbl.hash end) in
+     let memo = H.create 64 in
+     let rec go p = match H.find_opt memo p with Some v -> v | None ->
+       let v = match p with BC _ | BV _ -> p
+         | BAdd(a,b) -> badd_s (go a) (go b)
+         | BMul(a,b) -> bmul_s (go a) (go b)
+         | BMax(a,b) -> bmax_s (go a) (go b)
+         | BW a -> bword_s (go a) in
+       H.add memo p v; v in go root)".
+(* Nat.log2's unary implementation is unsuitable for machine-sized naturals.
+   This computes exactly S ((log2 k + 1) / 64), including k = 0. *)
+Extract Constant Bound.wds =>
+  "(fun k -> let rec log2 n bits = if n <= 1 then bits else log2 (n lsr 1) (bits + 1) in
+     1 + (log2 k 0 + 1) / 64)".
+
+(* Reuse each rule's fallback cardinality across its columns. The cache is
+   local to a stratum and only demanded for non-copy columns. *)
+Extract Constant CostAnalysis.tab_upto =>
+  "(fun cp keys lims ->
+     let rec go table = function [] -> table | sp::rest ->
+       let columns = tcol cp lims table in
+       let rules = List.map (fun r ->
+         let copied = copy_of r in
+         let heads = lazy (match lgamma columns (an_n cp) [] r.body with
+           | None -> None | Some g -> ebounds (an_n cp) g r.head_args) in
+         let aggregate = lazy (racol (an_ct cp) (an_sz cp) (an_kz cp keys) columns
+           (an_A cp) (an_L cp) (an_MC cp) (an_n cp) r) in
+         r,(fun k -> if k < List.length r.head_args then
+           match copied with Some(x,_) -> columns x k | None ->
+             (match Lazy.force heads with Some hs -> (match List.nth_opt hs k with Some(s,_) -> s | None -> SL(BC 0)) | None -> SL(BC 0))
+           else if k = List.length r.head_args && r.ragg <> None then Lazy.force aggregate
+           else SL(an_sz cp r.head))) sp.sp_rules in
+       let rows = List.map (fun h ->
+         let own = List.filter (fun (r,_) -> String.equal r.head h) rules in
+         h,List.init (an_A cp) (fun k -> joinl (SL(an_sz cp h)) (List.map (fun (_,col) -> col k) own))) sp.sp_heads in
+       go (rows @ table) rest in go)".
+
+Extract Constant CostAnalysis.dtab_upto =>
+  "(fun cp keys lims ->
+     let rec go table = function [] -> table | sp::rest ->
+       let domain = tdom cp table in
+       let rules = List.map (fun r -> r,lazy (
+         snd (fst (rbd (rbound (an_ct cp) (an_sz cp) (an_kz cp keys)
+           (an_cs cp keys lims) domain (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) r))))) sp.sp_rules in
+       let rows = List.map (fun h ->
+         let own = List.filter (fun (r,_) -> String.equal r.head h) rules in
+         h,List.init (an_A cp) (fun k -> sumb (List.map (fun (r,count) ->
+           match csrc r k with Some(x,j) -> domain x j | None -> Lazy.force count) own))) sp.sp_heads in
+       go (rows @ table) rest in go)".
+
 Extract Constant CostAnalysis.an_tab =>
   "(let cache = ref None in fun cp keys lims ->
      match !cache with
      | Some (p,k,l,t) when p == cp && k = keys && l = lims -> t
      | _ -> let t = tab_upto cp keys lims [] (List.map fst cp.cp_strata) in
             cache := Some (cp,keys,lims,t); t)".
+Extract Constant CostAnalysis.an_deptab =>
+  "(let cache = ref None in fun cp keys ->
+     match !cache with
+     | Some (p,k,t) when p == cp && k = keys -> t
+     | _ -> let t = dep_keys_upto cp keys [] (List.map fst cp.cp_strata) in
+            cache := Some (cp,keys,t); t)".
 Extract Constant CostAnalysis.an_dm =>
   "(let cache = ref None in fun cp keys lims ->
      let t = match !cache with
@@ -87,6 +202,35 @@ Extract Constant CostAnalysis.an_dm =>
        | _ -> let t = dtab_upto cp keys lims [] (List.map fst cp.cp_strata) in
               cache := Some (cp,keys,lims,t); t in
      fun r k -> tdom cp t r k)".
+
+(* A rule's bound is requested for counts, row sizes, sort constraints and
+   total work. Reuse the same result within one immutable plan/limits/key
+   context. Retained closures keep their own table; changing context cannot
+   alter them. A hard entry cap prevents retention across arbitrary probes. *)
+Extract Constant CostAnalysis.an_rbl =>
+  "(let module H = Hashtbl.Make(struct type t = bexp * rule
+       let equal (a,r) (b,s) = r == s && bexp_eq_dec a b let hash = Hashtbl.hash end) in
+     let previous = ref None in fun cp keys lims ->
+       let memo = match !previous with
+         | Some(p,k,l,m) when p == cp && k = keys && l = lims -> m
+         | _ -> let m = H.create 128 in previous := Some(cp,keys,lims,m); m in
+       fun lg r -> match H.find_opt memo (lg,r) with Some v -> v | None ->
+         let v = rbd (rbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+           (an_dm cp keys lims) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) lg r) in
+         if H.length memo >= 1024 then H.clear memo;
+         H.replace memo (lg,r) v; v)".
+Extract Constant CostAnalysis.an_nb =>
+  "(let module H = Hashtbl.Make(struct type t = nplan
+       let equal a b = a == b let hash = Hashtbl.hash end) in
+     let previous = ref None in fun cp keys lims ->
+       let memo = match !previous with
+         | Some(p,k,l,m) when p == cp && k = keys && l = lims -> m
+         | _ -> let m = H.create 32 in previous := Some(cp,keys,lims,m); m in
+       fun np -> match H.find_opt memo np with Some v -> v | None ->
+         let v = nbd (dbound (an_ct cp) (an_sz cp) (an_kz cp keys) (an_cs cp keys lims)
+           (an_dm cp keys lims) (an_A cp) (an_L cp) (an_MC cp) (an_n cp) (an_lg cp) np) in
+         if H.length memo >= 256 then H.clear memo;
+         H.replace memo np v; v)".
 
 (* A bound is a shared expression DAG. Evaluate each physical node once per
    immutable symbol environment. No cache survives that evaluation closure. *)
@@ -535,6 +679,10 @@ Extract Constant decode_rels_n =>
    are. [GirWasmBench.bench_lib] is an UNPROVED primitives library for
    benchmarks only (OL_GEN_KIND=w, opt-in), until WasmPrims lands. *)
 Extraction "runtime/core/oc_core.ml"
+  Bound.badd_s Bound.bmul_s Bound.bmax_s Bound.bword_s Bound.wds
+  Bound.memo_eb Bound.bsimpl Bound.bexp_eq_dec Bound.bsubst Bound.msubst
+  CostAnalysis.hcol CostAnalysis.hdom
+  CostAnalysis.nbd
   wdsN
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
@@ -570,6 +718,7 @@ Extraction "runtime/core/oc_core.ml"
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody fact_cmp_def
   grid_plan_out grid_rexec grid_prepare grid_exec grid_lookup grid_axis grid_cell
+  CostAnalysis.dep_keys_upto
   CostAnalysis.tab_upto CostAnalysis.tcol CostAnalysis.dtab_upto CostAnalysis.tdom
   fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
   an_scbs an_nb an_rb an_TB an_srules bevalN

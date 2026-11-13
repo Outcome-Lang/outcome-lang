@@ -207,19 +207,15 @@ module OrderedTypeFacts :
 
 module Nat :
  sig
+  val pred : int -> int
+
   val add : int -> int -> int
 
   val mul : int -> int -> int
 
   val sub : int -> int -> int
 
-  val ltb : int -> int -> bool
-
   val compare : int -> int -> comparison
-
-  val max : int -> int -> int
-
-  val min : int -> int -> int
 
   val pow : int -> int -> int
 
@@ -228,6 +224,10 @@ module Nat :
   val div : int -> int -> int
 
   val modulo : int -> int -> int
+
+  val log2_iter : int -> int -> int -> int -> int
+
+  val log2 : int -> int
 
   val div2 : int -> int
  end
@@ -4070,6 +4070,8 @@ type bexp =
 | BMax of bexp * bexp
 | BW of bexp
 
+val wds : int -> int
+
 val bment : int -> bexp -> bool
 
 val bfresh : int -> bexp -> bool
@@ -4104,6 +4106,10 @@ type shape =
 
 val flat : shape -> bexp
 
+val sfresh : int -> shape -> bool
+
+val bzero : bexp -> bool
+
 val join0 : shape -> shape -> shape
 
 val cshape : shape -> shape -> shape
@@ -4136,9 +4142,27 @@ val iter0 : int -> (bexp list -> bexp list) -> bexp list -> bexp list
 
 val bexp_eq_dec : bexp -> bexp -> bool
 
+val simpl_limit : int
+
+val badd_s : bexp -> bexp -> bexp
+
+val bmul_s : bexp -> bexp -> bexp
+
+val bmax_has : bexp -> bexp -> bool
+
+val bmax_s : bexp -> bexp -> bexp
+
+val bword_s : bexp -> bexp
+
+val bsimpl : bexp -> bexp
+
+val ssimpl : shape -> shape
+
 val bexps_eqb : bexp list -> bexp list -> bool
 
 val fcheck : int -> bexp -> bexp list -> bexp list -> bexp list -> bool
+
+val payload_bound : bexp -> bexp
 
 val ushape : unop -> shape -> shape
 
@@ -4154,12 +4178,51 @@ val fold_v :
   string -> string -> (int -> (string * shape) list -> (shape * bexp) option)
   -> (shape * bexp) option
 
-val splain : shape -> bool
+val istep : int -> bexp list -> bexp list -> bexp list -> bexp list
 
-val fold_all :
+val icheck : int -> bexp list -> bexp list -> bexp list -> bool
+
+val fold_fixed :
+  int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+  string -> string -> (int -> (string * shape) list -> (shape * bexp) option)
+  -> (shape * bexp) option
+
+val memo_eb :
+  (int -> (string * shape) list -> (shape * bexp) option) -> int ->
+  (string * shape) list -> (shape * bexp) option
+
+val collecting : string -> string -> expr -> bool
+
+val empty_shape : shape -> bool
+
+val fold_collect :
+  int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+  string -> string -> expr -> (int -> (string * shape) list -> (shape * bexp)
+  option) -> (shape * bexp) option
+
+val shape_eq_dec : shape -> shape -> bool
+
+val fold_list :
+  int -> (string * shape) list -> bexp -> shape -> bexp -> shape -> bexp ->
+  string -> string -> (int -> (string * shape) list -> (shape * bexp) option)
+  -> (shape * bexp) option
+
+val fold_fallback :
   int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
   string -> (int -> (string * shape) list -> (shape * bexp) option) ->
   (shape * bexp) option
+
+val fold_all :
+  int -> (string * shape) list -> shape -> bexp -> shape -> bexp -> string ->
+  string -> expr -> (int -> (string * shape) list -> (shape * bexp) option)
+  -> (shape * bexp) option
+
+val bound_expr_eq_dec : expr -> expr -> bool
+
+val bound_enum_step : string -> string -> expr
+
+val enum_refine :
+  shape -> shape -> expr -> string -> string -> expr -> shape -> shape
 
 val ebound : int -> (string * shape) list -> expr -> (shape * bexp) option
 
@@ -7027,20 +7090,20 @@ val tids : itab -> rel list -> int list option
 
 val ilook : itab -> imap -> rel -> int option -> rentry option
 
-type istep =
+type istep0 =
 | IScan of rel * int option * kref * colop list
 | INot of rel * int option * kref * colop list
 | ILet of cexpr
 | IIf of cexpr
 | IIn of cexpr
 
-val istep_of : itab -> pstep -> istep
+val istep_of : itab -> pstep -> istep0
 
-type iprule = { ipr_pr : prule; ipr_steps : istep list; ipr_copy : int option }
+type iprule = { ipr_pr : prule; ipr_steps : istep0 list; ipr_copy : int option }
 
 val iprule_of : itab -> prule -> iprule
 
-val iresolve : itab -> imap -> istep list -> rstep list
+val iresolve : itab -> imap -> istep0 list -> rstep list
 
 val plan_out_i : itab -> imap -> iprule -> db
 
@@ -7948,6 +8011,10 @@ val bdepth : expr -> int
 
 val ccost : value list -> cexpr -> int
 
+val each_count : shape -> bexp
+
+val each_shape : shape -> shape
+
 val kval_c : value list -> kref -> int
 
 val kix_cols_c : kindex -> int
@@ -7989,6 +8056,8 @@ val pinned :
   literal list -> bool
 
 val glen : expr -> (string * int) option
+
+val gshape : (string * shape) list -> string -> int -> (string * shape) list
 
 val gref : (string * shape) list -> expr -> (string * shape) list
 
@@ -8143,6 +8212,27 @@ val rsols :
 val racol :
   (rel -> bexp) -> (rel -> bexp) -> (rel -> int list list) -> (rel -> int ->
   shape) -> int -> int -> int -> int -> rule -> shape
+
+val dep_pat : string list -> pat -> bool
+
+val dep_lookup :
+  (rel -> int list list) -> string list -> rel -> pat list -> bool
+
+val dep_pass :
+  (rel -> int list list) -> string list -> literal list -> string list
+
+val dep_close :
+  int -> (rel -> int list list) -> string list -> literal list -> string list
+
+val dep_seed : expr list -> int list -> string list
+
+val dep_plain : literal list -> bool
+
+val dep_one : (rel -> int list list) -> string list -> literal list -> bool
+
+val dep_rule : (rel -> int list list) -> rule -> int list -> bool
+
+val dep_head : (rel -> int list list) -> rule list -> rel -> int list -> bool
 
 val kix_runs_c : kindex -> int
 
@@ -8426,6 +8516,20 @@ val an_ukz : (rel * int list) list -> rel -> int list list
 val agg_key : cplan -> rel -> int list list
 
 val ar1_key : cplan -> rel -> int list list
+
+val base_keys : cplan -> (rel * int list) list -> rel -> int list list
+
+val dep_keys_at : (rel * int list list) list -> rel -> int list list
+
+val dep_keys_upto :
+  cplan -> (rel * int list) list -> (rel * int list list) list -> splan list
+  -> (rel * int list list) list
+
+val an_deptab : cplan -> (rel * int list) list -> (rel * int list list) list
+
+val dep_keys : cplan -> (rel * int list) list -> rel -> int list list
+
+val auto_keys : cplan -> (rel * int list) list -> rel -> int list list
 
 val an_kz : cplan -> (rel * int list) list -> rel -> int list list
 

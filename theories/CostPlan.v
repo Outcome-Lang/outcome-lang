@@ -93,6 +93,32 @@ Proof.
   induction l as [| | | | | | | | h IHh t IHt]; cbn [elems length vsize]; lia.
 Qed.
 
+(** A list's cardinality and its element shape are separate facts. Preserve
+    both through relational iteration; retain the old fallback for values
+    whose analysis has only a total-size bound. *)
+Definition each_count (s : shape) : bexp := match s with SV n _ => n | _ => flat s end.
+Definition each_shape (s : shape) : shape := match s with SV _ e => e | _ => SL (flat s) end.
+Lemma elems_vlist : forall v l, vlist v = Some l -> elems v = l.
+Proof.
+  induction v; intros l H; cbn [vlist] in H; try discriminate.
+  - injection H as <-. reflexivity.
+  - destruct (vlist v2) eqn:E; cbn [option_map] in H; [| discriminate].
+    injection H as <-. cbn [elems]. f_equal. apply IHv2, eq_refl.
+Qed.
+Lemma each_fits : forall s v sg, fits sg v s ->
+  length (elems v) <= beval sg (each_count s) /\
+  forall h, In h (elems v) -> fits sg h (each_shape s).
+Proof.
+  intros s v sg H. pose proof (fits_flat _ _ _ H) as F.
+  destruct s; cbn [each_count each_shape]; try (split; [pose proof (elems_length v); lia | intros h Hi; pose proof (elems_size v h Hi); cbn [fits]; lia]).
+  cbn [fits] in H. destruct (vlist v) as [l|] eqn:E; [| contradiction].
+  rewrite (elems_vlist v l E). exact H.
+Qed.
+Lemma each_count_fresh : forall s n, sfresh n s = true -> bfresh n (each_count s) = true.
+Proof. intros s n H. destruct s; cbn [each_count]; try (apply flat_fresh, H). cbn [sfresh] in H. apply andb_true_iff in H. tauto. Qed.
+Lemma each_shape_fresh : forall s n, sfresh n s = true -> sfresh n (each_shape s) = true.
+Proof. intros s n H. destruct s; cbn [each_shape sfresh]; try (apply flat_fresh, H). cbn [sfresh] in H. apply andb_true_iff in H. tauto. Qed.
+
 (** ** Candidates *)
 
 Lemma kix_find_length : forall key d k, length (kix_find k (build_kindex key d)) <= length d.
@@ -898,8 +924,27 @@ Definition glen (g : expr) : option (string * nat) :=
   | _ => None
   end.
 
+Definition gshape (G : list (string * shape)) (x : string) (c : nat) :=
+  map (fun p => if String.eqb (fst p) x then (fst p, SL (BC (S c))) else p) G.
 Definition gref (G : list (string * shape)) (g : expr) : list (string * shape) :=
-  match glen g with Some (x, c) => (x, SL (BC (S c))) :: G | None => G end.
+  match glen g with Some (x, c) => gshape G x c | None => G end.
+
+Lemma lookup_gshape : forall G x c y,
+  lookup (gshape G x c) y = option_map (fun s => if String.eqb y x then SL (BC (S c)) else s) (lookup G y).
+Proof.
+  induction G as [|[z q] G IH]; intros x c y; [reflexivity |].
+  cbn [gshape map fst lookup]. destruct (String.eqb z x) eqn:Zx; cbn [lookup].
+  - destruct (String.eqb y z) eqn:Yz; [| apply IH].
+    apply String.eqb_eq in Yz. subst y. cbn [option_map]. rewrite Zx. reflexivity.
+  - destruct (String.eqb y z) eqn:Yz; [| apply IH].
+    apply String.eqb_eq in Yz. subst y. cbn [option_map]. rewrite Zx. reflexivity.
+Qed.
+
+Lemma gref_names : forall G g, map fst (gref G g) = map fst G.
+Proof.
+  intros G g. unfold gref. destruct (glen g) as [[x c]|]; [| reflexivity].
+  unfold gshape. rewrite map_map. apply map_ext. intros [y s]. cbn [fst]. destruct (String.eqb y x); reflexivity.
+Qed.
 
 Lemma gref_envb : forall G E sg g, envb G E sg -> eval E g = Some (VBool true) -> envb (gref G g) E sg.
 Proof.
@@ -909,7 +954,9 @@ Proof.
   destruct u; try exact HE. destruct a' as [x | | | | | | | | | | | | | | ]; try exact HE.
   destruct b as [| c t | | | | | | | | | | | | | ]; try exact HE. destruct c; try exact HE.
   destruct (Z.leb 0 z) eqn:Ez; [| exact HE].
-  intros y p Hy. cbn [lookup] in Hy. destruct (String.eqb y x) eqn:Eyx; [| exact (HE y p Hy)].
+  intros y p Hy. rewrite lookup_gshape in Hy.
+  destruct (lookup G y) as [q|] eqn:Ey; cbn [option_map] in Hy; [| discriminate].
+  destruct (String.eqb y x) eqn:Eyx; [| injection Hy as <-; exact (HE y q Ey)].
   injection Hy as <-. apply String.eqb_eq in Eyx. subst y.
   cbn [eval] in Hg. destruct (lookup E x) as [v|] eqn:Ex; [| discriminate].
   exists v. split; [reflexivity |].
@@ -918,7 +965,11 @@ Proof.
 Qed.
 
 Lemma gref_fresh : forall n G g, gfresh n G -> gfresh n (gref G g).
-Proof. intros n G g HG. unfold gref. destruct (glen g) as [[x c]|]; [apply gfresh_cons; [exact HG | reflexivity] | exact HG]. Qed.
+Proof.
+  intros n G g HG. unfold gref. destruct (glen g) as [[x c]|]; [| exact HG].
+  intros y s H. unfold gshape in H. apply in_map_iff in H as [[z q] [E Hin]]. cbn [fst] in E.
+  destruct (String.eqb z x); injection E as <- <-; [reflexivity | apply (HG z q Hin)].
+Qed.
 
 Section Bound.
   (** Bounds on the map's relations, as [bexp]s, and the program's widest
@@ -976,7 +1027,7 @@ Section Bound.
     | LGuard e :: ls' =>
         match ebound n G e with
         | Some (_, ce) =>
-            match lbound G ls' with
+            match lbound (gref G e) ls' with
             | Some (cb, sb) => Some (BAdd (BC 1) (BAdd (BMul (BC K) ce) cb), sb)
             | None => None
             end
@@ -985,10 +1036,10 @@ Section Bound.
     | LIn x e :: ls' =>
         match ebound n G e with
         | Some (s, ce) =>
-            match lbound ((x, SL (flat s)) :: G) ls' with
+            match lbound ((x, each_shape s) :: G) ls' with
             | Some (cb, sb) =>
-                Some (BAdd (BC 2) (BAdd (BMul (BC K) ce) (BMul (flat s) (BAdd (BC 2) (BAdd cb sb)))),
-                      BMul (flat s) sb)
+                Some (BAdd (BC 2) (BAdd (BMul (BC K) ce) (BMul (each_count s) (BAdd (BC 2) (BAdd cb sb)))),
+                      BMul (each_count s) sb)
             | None => None
             end
         | None => None
@@ -1284,20 +1335,22 @@ Section Bound.
           cbn [beval length]. split; lia.
       + (* guard e *)
         destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
-        destruct (lbound G ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
+        destruct (lbound (gref G e) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
         injection Hb as <- <-. cbn [cbody].
         destruct (cbody rels cx ls) as [p cx2] eqn:Hp.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
         destruct (ecost_ebound e n G s ce (combine cx sv) sg He HG HE) as [Ce _].
         pose proof (ccost_cexp e cx sv K Hl ltac:(lia)) as Cc.
-        destruct (IH KS rels cx sv m G cb' sb' Hb' HG HE Hl Hm Hnd Hkf Hcf (fun r' Hr' => HKS r' Hr') Hz Hcsf ltac:(lia)
-                    ltac:(intros y Hy; apply Hix; cbn [ix_rels]; exact Hy)) as [I1 I2].
-        rewrite Hp in I1, I2. cbn [fst] in I1, I2.
         assert (K * ecost (combine cx sv) e <= K * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
-        cbn [beval]. destruct (ceval sv (cexp cx e)) as [[| [|] | | | | | | |]|]; cbn [length]; split; lia.
+        rewrite cexp_correct by exact Hl.
+        destruct (eval (combine cx sv) e) as [[| [|] | | | | | | |]|] eqn:Ev; cbn [beval length]; try (split; lia).
+        destruct (IH KS rels cx sv m (gref G e) cb' sb' Hb' (gref_fresh n G e HG) (gref_envb G _ sg e HE Ev) Hl Hm Hnd Hkf Hcf (fun r' Hr' => HKS r' Hr') Hz Hcsf ltac:(lia)
+                    ltac:(intros y Hy; apply Hix; rewrite gref_names in Hy; cbn [ix_rels]; exact Hy)) as [I1 I2].
+        rewrite Hp in I1, I2. cbn [fst] in I1, I2.
+        split; lia.
       + (* x in e *)
         destruct (ebound n G e) as [[s ce]|] eqn:He; [| discriminate].
-        destruct (lbound ((x, SL (flat s)) :: G) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
+        destruct (lbound ((x, each_shape s) :: G) ls) as [[cb' sb']|] eqn:Hb'; [| discriminate].
         injection Hb as <- <-. cbn [cbody].
         destruct (cbody rels (x :: cx) ls) as [p cx2] eqn:Hp.
         cbn [fst resolve_plan map rexec_c rexec]. fold (resolve_plan m p).
@@ -1306,25 +1359,24 @@ Section Bound.
         assert (KC : K * ecost (combine cx sv) e <= K * beval sg ce) by (apply Nat.mul_le_mono_l; exact Ce).
         rewrite cexp_correct by exact Hl.
         destruct (eval (combine cx sv) e) as [lv|] eqn:Ev; [| cbn [beval length]; split; lia].
-        pose proof (fits_flat s lv sg (Se lv eq_refl)) as Fl.
+        destruct (each_fits s lv sg (Se lv eq_refl)) as [Fl Fel].
         assert (Hel : forall v, In v (elems lv) ->
           1 + rexec_c (resolve_plan m p) (v :: sv) + length (rexec (resolve_plan m p) (v :: sv)) <= 1 + beval sg cb' + beval sg sb' /\
           length (rexec (resolve_plan m p) (v :: sv)) <= beval sg sb').
         { intros v Hin. pose proof (elems_size lv v Hin) as Sv.
-          destruct (IH KS rels (x :: cx) (v :: sv) m ((x, SL (flat s)) :: G) cb' sb' Hb'
-                      (gfresh_cons n G x (SL (flat s)) HG (flat_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
-                      (envb_cons G (combine cx sv) sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) ltac:(cbn; lia) Hm Hnd Hkf Hcf
+          destruct (IH KS rels (x :: cx) (v :: sv) m ((x, each_shape s) :: G) cb' sb' Hb'
+                      (gfresh_cons n G x (each_shape s) HG (each_shape_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
+                      (envb_cons G (combine cx sv) sg x (each_shape s) v HE ltac:(apply (proj2 (each_fits s lv sg (Se lv eq_refl))); assumption)) ltac:(cbn; lia) Hm Hnd Hkf Hcf
                       (fun r' Hr' => HKS r' Hr') Hz Hcsf ltac:(cbn [length]; lia)
                       ltac:(intros y Hy; apply Hix; cbn [ix_rels map fst]; exact Hy)) as [I1 I2].
           rewrite Hp in I1, I2. cbn [fst] in I1, I2. split; lia. }
-        pose proof (elems_length lv) as Le.
         assert (S1 : list_sum (map (fun v => 1 + rexec_c (resolve_plan m p) (v :: sv) + length (rexec (resolve_plan m p) (v :: sv))) (elems lv))
                      <= length (elems lv) * (1 + beval sg cb' + beval sg sb')) by (apply list_sum_mul_le; intros v Hin; apply Hel, Hin).
         assert (S2 : length (flat_map (fun v => rexec (resolve_plan m p) (v :: sv)) (elems lv)) <= length (elems lv) * beval sg sb')
           by (apply length_flat_map_le; intros v Hin; apply Hel, Hin).
-        assert (length (elems lv) * (1 + beval sg cb' + beval sg sb') <= beval sg (flat s) * (1 + beval sg cb' + beval sg sb'))
+        assert (length (elems lv) * (1 + beval sg cb' + beval sg sb') <= beval sg (each_count s) * (1 + beval sg cb' + beval sg sb'))
           by (apply Nat.mul_le_mono_r; lia).
-        assert (length (elems lv) * beval sg sb' <= beval sg (flat s) * beval sg sb') by (apply Nat.mul_le_mono_r; lia).
+        assert (length (elems lv) * beval sg sb' <= beval sg (each_count s) * beval sg sb') by (apply Nat.mul_le_mono_r; lia).
         cbn [beval]. split; nia.
   Qed.
   (** The shapes of the slots at the body's end. *)
@@ -1335,7 +1387,7 @@ Section Bound.
     | LNeg _ _ :: ls' => lgamma G ls'
     | LGuard g :: ls' => lgamma (gref G g) ls'
     | LBind x e :: ls' => match ebound n G e with Some (s, _) => lgamma ((x, s) :: G) ls' | None => None end
-    | LIn x e :: ls' => match ebound n G e with Some (s, _) => lgamma ((x, SL (flat s)) :: G) ls' | None => None end
+    | LIn x e :: ls' => match ebound n G e with Some (s, _) => lgamma ((x, each_shape s) :: G) ls' | None => None end
     end.
 
   Theorem rexec_env : forall ls KS rels cx sv m G Gf sv',
@@ -1385,10 +1437,10 @@ Section Bound.
         destruct (ecost_ebound e n G s ce (combine cx sv) sg He HG HE) as [_ Se].
         destruct (eval (combine cx sv) e) as [lv|] eqn:Ev; [| contradiction].
         apply in_flat_map in Hin as [v [Hv Hin]].
-        pose proof (fits_flat s lv sg (Se lv eq_refl)) as Fl. pose proof (elems_size lv v Hv).
-        pose proof (IH KS rels (x :: cx) (v :: sv) m ((x, SL (flat s)) :: G) Gf sv' Hg
-                      (gfresh_cons n G x (SL (flat s)) HG (flat_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
-                      (envb_cons G (combine cx sv) sg x (SL (flat s)) v HE ltac:(cbn [fits]; lia)) ltac:(cbn; lia) Hm Hcf Hcsf) as HI.
+        destruct (each_fits s lv sg (Se lv eq_refl)) as [Fl Fel]. pose proof (elems_size lv v Hv).
+        pose proof (IH KS rels (x :: cx) (v :: sv) m ((x, each_shape s) :: G) Gf sv' Hg
+                      (gfresh_cons n G x (each_shape s) HG (each_shape_fresh s n (proj1 (ebound_fresh e n G s ce He HG))))
+                      (envb_cons G (combine cx sv) sg x (each_shape s) v HE ltac:(apply (proj2 (each_fits s lv sg (Se lv eq_refl))); assumption)) ltac:(cbn; lia) Hm Hcf Hcsf) as HI.
         rewrite Hp in HI. apply HI, Hin.
   Qed.
 End Bound.

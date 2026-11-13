@@ -6593,7 +6593,13 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
               C.state_keys_ok_c Proofcache.oracle prog props (ki @ ks_state @ kd) [ k ]))
         ks_state
     in
-    if List.length ok = List.length ks_state then (ks_state, kd) else settle_keys ok
+    if List.length ok = List.length ks_state then (ks_state, kd)
+    else begin
+      if trace then
+        List.iter (fun k -> if not (List.mem k ok) then
+          Printf.eprintf "      state key not proved: %s; rechecking dependents\n%!" (key_label k)) ks_state;
+      settle_keys ok
+    end
   in
   let ks_state, kd = if !proving then settle_keys declared_state else ([], []) in
   if !proving && not (timed "verified check of all keys" (fun () ->

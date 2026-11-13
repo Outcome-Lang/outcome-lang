@@ -63,6 +63,7 @@ Definition one_per_event : list rel := ["tick"; "time"; "request"; "boot"; "cloc
     are checked to keep them ([inputs_okb]), so this list too only makes the
     bound tighter. *)
 Definition input_keys : list (rel * list nat) :=
+  map (fun r => (r, [])) one_per_event ++
   [("segment", [0; 1]%nat); ("form", [0; 1]%nat); ("ws_arg", [0; 1]%nat); ("header", [0; 1]%nat); ("cookie", [0; 1]%nat)]%string.
 
 (** The limits: the largest value, the facts of a tick's inputs, the

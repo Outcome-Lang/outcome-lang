@@ -60,6 +60,7 @@ theories/CostExpr.v
 theories/CostPlan.v
 theories/CostAgg.v
 theories/CostRule.v
+theories/CostKeys.v
 theories/CostStratum.v
 theories/CostStrata.v
 theories/CostIx.v

@@ -308,3 +308,13 @@
  (name remote_checks)
  (modules remote_checks)
  (libraries oc_core ollang olc unix))
+
+(test
+ (name cost_refinements)
+ (modules cost_refinements)
+ (libraries oc_core ollang zarith unix))
+
+(test
+ (name proof_prefetch)
+ (modules proof_prefetch)
+ (libraries oc_core ollang zarith unix))

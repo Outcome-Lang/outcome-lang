@@ -625,7 +625,7 @@ let definition ?memo index lib db gs d c =
                if kdeps = [] && fks = [] then None else Some (kt,kdeps,fks)
            | _ -> None) in
     let splice_on = Sys.getenv_opt "OL_WASM_DELTA_SPLICE" <> Some "0" in
-    let outkey, leading, bases = match dplan, Delta_plan.plan d with
+    let outkey, _leading, bases = match dplan, Delta_plan.plan d with
       | Some _, Ok pl -> splice_on && pl.Delta_plan.outkey, splice_on && pl.Delta_plan.leading, pl.Delta_plan.bases
       | _ -> false, false, [] in
     let dplan,compiled = match dplan with

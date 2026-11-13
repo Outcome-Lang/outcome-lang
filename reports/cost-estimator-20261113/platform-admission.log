@@ -1,0 +1,271 @@
+WARNING: likely slow to prove: key attr(kind, key, name) (/package/main.ol:421:2), predicted 0.76 s of CPU; from 237 rules write attr; a rule of 7402 expression nodes (line 459); a rule of 7406 expression nodes (line 459); a rule of 7402 expression nodes (line 395); a rule of 7402 expression nodes (line 395); a rule of 7402 expression nodes (line 395); a rule of 7402 expression nodes (line 395); a rule of 7402 expression nodes (line 395); a rule of 7403 expression nodes (line 395); a rule of 7402 expression nodes (line 459); a rule of 7402 expression nodes (line 459)
+WARNING: likely slow to prove: key node(kind, key) (/package/main.ol:421:2), predicted 0.63 s of CPU; from 215 rules write node; a rule of 7404 expression nodes (line 459); a rule of 7404 expression nodes (line 395); a rule of 7404 expression nodes (line 395); a rule of 7404 expression nodes (line 459)
+WARNING: likely slow to prove: key text(kind, key) (/package/main.ol:421:115), predicted 0.19 s of CPU; from 117 rules write text; a rule of 7401 expression nodes (line 459)
+WARNING: likely slow to prove: key game_meta(id) (/package/main.ol:155:182), predicted < 0.01 s of CPU; from 6 rules write game_meta; 12 not literals; a rule of 7372 expression nodes (line 210)
+WARNING: likely slow to prove: property at line 157 (rule at line 210) (/package/main.ol:157:1), predicted < 0.01 s of CPU; from 6 rules write game_meta; a rule of 7372 expression nodes (line 210)
+WARNING: likely slow to prove: key changed(rid) (/package/main.ol:234:1), predicted < 0.01 s of CPU; from a rule of 8274 expression nodes (line 236)
+WARNING: likely slow to prove: at most one changed per tick (/package/main.ol:234:1), predicted < 0.01 s of CPU; from a rule of 8274 expression nodes (line 236)
+WARNING: likely slow to prove: key ended(rid) (/package/main.ol:241:1), predicted < 0.01 s of CPU; from a rule of 7395 expression nodes (line 243)
+WARNING: likely slow to prove: at most one ended per tick (/package/main.ol:241:1), predicted < 0.01 s of CPU; from a rule of 7395 expression nodes (line 243)
+WARNING: likely slow to prove: key first_history(rid) (/package/main.ol:222:1), predicted < 0.01 s of CPU; from a rule of 8133 expression nodes (line 222)
+WARNING: likely slow to prove: at most one first_history per tick (/package/main.ol:222:1), predicted < 0.01 s of CPU; from a rule of 8133 expression nodes (line 222)
+WARNING: likely slow to prove: key first_result(rid) (/package/main.ol:224:1), predicted < 0.01 s of CPU; from a rule of 8252 expression nodes (line 224)
+WARNING: likely slow to prove: at most one first_result per tick (/package/main.ol:224:1), predicted < 0.01 s of CPU; from a rule of 8252 expression nodes (line 224)
+WARNING: likely slow to prove: key bot_history(rid) (/package/main.ol:232:1), predicted < 0.01 s of CPU; from a rule of 8120 expression nodes (line 232)
+WARNING: likely slow to prove: at most one bot_history per tick (/package/main.ol:232:1), predicted < 0.01 s of CPU; from a rule of 8120 expression nodes (line 232)
+ok: 124 relations, 740 rules in 106 strata (+17 next rules); verified checker accepted
+proved of the platform's inputs (theories/Platform.v):
+       segment(rid, pos, seg) => pos >= 0 && seg != ""
+sandboxed: the network only through those requests; pages may only load from and link to this server
+cost of each rule bounded by a polynomial of degree 4 in the sizes of what it matched (theories/Bound.v); --bounds shows them
+inferred of views, and proved:
+       game(id, tenant, white, black, bot, rated, pos, status, ply, offer, history, log) => white != black && bot <= 3 && ply <= 1024 && 0 <= bot && 0 <= ply
+       identity(rid, tenant, subject) => 0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128
+       authorized(rid, tenant, subject) => 0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128
+       join_game_raw#bad(rid, id) => id != ""
+       move_route_raw#bad(rid, id) => id != ""
+       resign_raw#bad(rid, id) => id != ""
+       draw_action_raw#bad(rid, id) => id != ""
+       claim_draw_raw#bad(rid, id) => id != ""
+       archive_raw#bad(rid, id) => id != ""
+       registered(tenant, subject, name) => 0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128 && name == "New player"
+       page_request_choices(rid, screen) => (((screen == "game") || (screen == "home")) || (screen == "leaderboard")) || (screen == "profile")
+       selected(rid, src) => src <= 63 && 0 <= src
+       answer_response(rid, status, ctype, body) => status == 200 && ctype == "text/css" && body == "\n*{box-sizing:border-box}body{margin:..."
+       renamed(rid, tenant, subject, name) => 0 < len(tenant) && 0 < len(subject) && 1 <= len(name) && len(tenant) <= 128 && len(subject) <= 128 && len(name) <= 32
+       move_route(rid, id, src, dst, promotion, rev) => len(promotion) <= 1
+       created(rid, id, tenant, subject, bot, rated, black) => subject != black && 0 < len(tenant) && 0 < len(subject) && bot <= 3 && 0 <= bot && len(tenant) <= 128 && len(subject) <= 128
+       joined(rid, id, tenant, subject) => 0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128
+       offered(rid, id, subject) => 0 < len(subject) && len(subject) <= 128
+       viewer_choices(rid, tenant, subject, name, rating, games, wins, draws) => (0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128 && name == "New player" && rating == 1200 && games == 0 && wins == 0 && draws == 0) || (0 < len(tenant) && 0 < len(subject) && rating <= 3000 && 0 <= games && 0 <= wins && 0 <= draws && 1 <= len(name) && 100 <= rating && len(tenant) <= 128 && len(subject) <= 128 && len(name) <= 32)
+       csrf#deleted(tenant, subject) => 0 < len(tenant) && 0 < len(subject) && len(tenant) <= 128 && len(subject) <= 128
+       shown_game(rid, id, white, black, bot, rated, pos, status, ply, offer, history, log, selected) => white != black && bot <= 3 && ply <= 1024 && 0 <= bot && 0 <= ply
+       answer_page_response(rid, status) => status == 200
+       opponent_name(rid, color, name, rating) => (((color == 1 && rating == "Practice bot") || (1 <= len(name) && len(name) <= 32 && color == 0)) || (1 <= len(name) && len(name) <= 32 && color == 1)) || (color == 1 && name == "Open seat" && rating == "Invite a friend")
+       settled(id, tenant, white, black, result) => white != black && result != "playing"
+       rating_change(tenant, white, black, result, delta) => white != black && result != "playing"
+       game_count#agg2(xs) => 0 <= (...)
+       game_count(n) => 0 <= n
+       player_count#agg1(xs) => 0 <= (...)
+       player_count(n) => 0 <= n
+proved for every run:
+  134  always identity(r,t,u) => header(r,"x-app-tenant",t) && header(r,"x-app-principal",u).   (1 rule)
+  135  always authorized(r,t,u) => identity(r,t,u) && request(r,"POST",_) && csrf(t,u,_) .   (1 rule)
+  136  always player(t,u,n,r,g,w,d) => r >= 100 && r <= 3000 && len(n) >= 1 && len(n) <= 32 && g >= 0 && w >= 0 && d >= 0.   (5 rules)
+  137  always game(id,t,w,b,bot,rated,p,status,ply,offer,h,log) => w != b && bot >= 0 && bot <= 3 && ply >= 0 && ply <= 1024.   (1 rule)
+  138  always human_move(r,id,t,u,m,p) => authorized(r,t,u) && game(id,t,_,_,_,_,p,"playing",_,_,_,_).   (1 rule)
+  139  always joined(r,id,t,u) => authorized(r,t,u) && game(id,t,_,"",0,_,_,"waiting",_,_,_,_).   (1 rule)
+  140  always settled(id,t,w,b,result) => game(id,t,w,b,0,true,_,"playing",_,_,_,_) && w != b && result != "playing".   (2 rules)
+  157  always game_meta(id,t,w,b,bot,rated,status,ply,offer,h,log) => w!=b && bot>=0 && bot<=3 && ply>=0 && ply<=1024.   (6 rules)
+  158  always position_data(id,b,t,c,e,h) => len(b)==64 && t>=0 && t<=1 && c>=0 && c<=15 && e>=-1 && e<=63 && h>=0 && h<=150.   (3 rules)
+  338  always page_request(rid,screen) => request(rid,"GET",_).   (1 rule)
+  368  always create(rid,bot,rated) => request(rid,"POST",_) && segment(rid,0,"new").   (1 rule)
+  371  always join_game(rid,id,rev) => request(rid,"POST",_) && segment(rid,2,"join").   (1 rule)
+  374  always move_route(rid,id,src,dst,promotion,rev) => request(rid,"POST",_) && segment(rid,2,"move").   (1 rule)
+  377  always resign(rid,id,rev) => request(rid,"POST",_) && segment(rid,2,"resign").   (1 rule)
+  380  always draw_action(rid,id,rev) => request(rid,"POST",_) && segment(rid,2,"draw").   (1 rule)
+  383  always claim_draw(rid,id,rev) => request(rid,"POST",_) && segment(rid,2,"claim").   (1 rule)
+  386  always archive(rid,id,rev) => request(rid,"POST",_) && segment(rid,2,"archive").   (1 rule)
+  172  every home fact is a GET / request (route home)   (1 rule)
+  172  every home#bad fact is a GET / request (route home)   (0 rules)
+  173  every rankings fact is a GET /leaderboard request (route rankings)   (1 rule)
+  173  every rankings#bad fact is a GET /leaderboard request (route rankings)   (0 rules)
+  174  every profile fact is a GET /profile request (route profile)   (1 rule)
+  174  every profile#bad fact is a GET /profile request (route profile)   (0 rules)
+  175  every board_route fact is a GET /g/{id} request (route board_route)   (1 rule)
+  175  every board_route#bad fact is a GET /g/{id} request (route board_route)   (0 rules)
+  176  every stylesheet fact is a GET /style.css request (route stylesheet)   (1 rule)
+  176  every stylesheet#bad fact is a GET /style.css request (route stylesheet)   (0 rules)
+  177  every rename fact is a POST /profile request (route rename)   (1 rule)
+  177  every rename#bad fact is a POST /profile request (route rename)   (1 rule)
+  178  every create_raw fact is a POST /new request (route create_raw)   (1 rule)
+  178  every create_raw#bad fact is a POST /new request (route create_raw)   (2 rules)
+  179  every join_game_raw fact is a POST /g/{id}/join request (route join_game_raw)   (1 rule)
+  179  every join_game_raw#bad fact is a POST /g/{id}/join request (route join_game_raw)   (1 rule)
+  180  every move_route_raw fact is a POST /g/{id}/move request (route move_route_raw)   (1 rule)
+  180  every move_route_raw#bad fact is a POST /g/{id}/move request (route move_route_raw)   (4 rules)
+  181  every resign_raw fact is a POST /g/{id}/resign request (route resign_raw)   (1 rule)
+  181  every resign_raw#bad fact is a POST /g/{id}/resign request (route resign_raw)   (1 rule)
+  182  every draw_action_raw fact is a POST /g/{id}/draw request (route draw_action_raw)   (1 rule)
+  182  every draw_action_raw#bad fact is a POST /g/{id}/draw request (route draw_action_raw)   (1 rule)
+  183  every claim_draw_raw fact is a POST /g/{id}/claim request (route claim_draw_raw)   (1 rule)
+  183  every claim_draw_raw#bad fact is a POST /g/{id}/claim request (route claim_draw_raw)   (1 rule)
+  184  every archive_raw fact is a POST /g/{id}/archive request (route archive_raw)   (1 rule)
+  184  every archive_raw#bad fact is a POST /g/{id}/archive request (route archive_raw)   (1 rule)
+keys and answers:
+       proved: keep player: every player fact whose key no update or delete accepted is carried over (Keep.tick_keeps)
+       proved: keep csrf: every csrf fact whose key no update or delete accepted is carried over (Keep.tick_keeps)
+       proved: keep game_meta: every game_meta fact whose key no update or delete accepted is carried over (Keep.tick_keeps)
+       proved: keep position_data: every position_data fact whose key no update or delete accepted is carried over (Keep.tick_keeps)
+       proved: key player(tenant, subject)
+       proved: key csrf(tenant, subject)
+       proved: key game_meta(id)
+       proved: key position_data(id)
+       proved: key game(id)
+       proved: key identity(rid)
+       proved: key identity()
+       proved: key response_header(rid, name)
+       proved: key authorized(rid)
+       proved: key authorized()
+       proved: key player_count()
+       proved: key home(rid)
+       proved: key home()
+       proved: key rankings(rid)
+       proved: key rankings()
+       proved: key profile(rid)
+       proved: key profile()
+       proved: key board_route(rid)
+       proved: key board_route()
+       proved: key stylesheet(rid)
+       proved: key stylesheet()
+       proved: key rename(rid)
+       proved: key rename()
+       proved: key create_raw(rid)
+       proved: key create_raw()
+       proved: key join_game_raw(rid)
+       proved: key join_game_raw()
+       proved: key move_route_raw(rid)
+       proved: key move_route_raw()
+       proved: key resign_raw(rid)
+       proved: key resign_raw()
+       proved: key draw_action_raw(rid)
+       proved: key draw_action_raw()
+       proved: key claim_draw_raw(rid)
+       proved: key claim_draw_raw()
+       proved: key archive_raw(rid)
+       proved: key archive_raw()
+       proved: key game_count()
+       proved: key registered(tenant, subject)
+       proved: key registered()
+       proved: key page_request_choices(rid)
+       proved: key page_request_choices()
+       proved: key selected(rid)
+       proved: key selected()
+       proved: key answer_response(rid)
+       proved: key renamed(rid)
+       proved: key renamed()
+       proved: key create(rid)
+       proved: key create()
+       proved: key join_game(rid)
+       proved: key join_game()
+       proved: key move_route(rid)
+       proved: key move_route()
+       proved: key resign(rid)
+       proved: key resign()
+       proved: key draw_action(rid)
+       proved: key draw_action()
+       proved: key claim_draw(rid)
+       proved: key claim_draw()
+       proved: key archive(rid)
+       proved: key archive()
+       proved: key selection_choices(rid)
+       proved: key selection_choices()
+       proved: key created(rid)
+       proved: key created()
+       proved: key joined(rid)
+       proved: key joined()
+       proved: key human_move(rid)
+       proved: key human_move()
+       proved: key offered(rid)
+       proved: key offered()
+       proved: key ended(rid)
+       proved: key ended()
+       proved: key archived(rid)
+       proved: key archived()
+       proved: key page_request(rid)
+       proved: key page_request()
+       proved: key first_step(rid)
+       proved: key first_step()
+       proved: key viewer_choices(rid)
+       proved: key viewer_choices()
+       proved: key selection(rid)
+       proved: key selection()
+       proved: key viewer(rid)
+       proved: key viewer()
+       proved: key first_moves_choices(rid)
+       proved: key first_moves_choices()
+       proved: key shell(rid)
+       proved: key shell()
+       proved: key shown_game(rid)
+       proved: key shown_game()
+       proved: key answer_page_response(rid)
+       proved: key opponent_name(rid, color)
+       proved: key first_moves(rid)
+       proved: key first_moves()
+       proved: key page_response(rid)
+       proved: key first_history(rid)
+       proved: key first_history()
+       proved: key current_moves_choices(rid)
+       proved: key current_moves_choices()
+       proved: key first_result(rid)
+       proved: key first_result()
+       proved: key current_moves(rid)
+       proved: key current_moves()
+       proved: key bot_choice(rid)
+       proved: key bot_choice()
+       proved: key shown_moves_choices(rid)
+       proved: key shown_moves_choices()
+       proved: key bot_step(rid)
+       proved: key bot_step()
+       proved: key bot_history(rid)
+       proved: key bot_history()
+       proved: key shown_moves(rid)
+       proved: key shown_moves()
+       proved: key node(kind, key)
+       proved: key attr(kind, key, name)
+       proved: key text(kind, key)
+       proved: key bot_moves_choices(rid)
+       proved: key bot_moves_choices()
+       proved: key bot_moves(rid)
+       proved: key bot_moves()
+       proved: key changed(rid)
+       proved: key changed()
+       proved: key settled(id)
+       proved: key settled()
+       proved: key successful(rid)
+       proved: key successful()
+       proved: key rating_change()
+       proved: key answer_redirect(rid)
+       proved: key redirect(rid)
+       proved: key response(rid)
+       proved: at most one player_count#agg1 fact per tick
+       proved: at most one route#any fact per tick
+       proved: at most one game_count#agg2 fact per tick
+       proved: at most one rename#bad fact per tick
+       proved: at most one create_raw#bad fact per tick
+       proved: at most one join_game_raw#bad fact per tick
+       proved: at most one move_route_raw#bad fact per tick
+       proved: at most one resign_raw#bad fact per tick
+       proved: at most one draw_action_raw#bad fact per tick
+       proved: at most one claim_draw_raw#bad fact per tick
+       proved: at most one archive_raw#bad fact per tick
+       proved: at most one unrouted fact per tick
+       proved: key page_request_grouped(rid)
+       proved: key selection_grouped(rid)
+       proved: at most one csrf#updated fact per tick
+       proved: key viewer_grouped(rid)
+       proved: at most one csrf#deleted fact per tick
+       proved: key first_collected(rid)
+       proved: at most one leaders fact per tick
+       proved: at most one lobby_games fact per tick
+       proved: key first_moves_grouped(rid)
+       proved: key current_collected(rid)
+       proved: key current_moves_grouped(rid)
+       proved: key bot_picks(rid)
+       proved: key shown_moves_grouped(rid)
+       proved: key bot_collected(rid)
+       proved: key bot_moves_grouped(rid)
+       proved: at most one position_data#updated fact per tick
+       proved: at most one home#bad fact per tick
+       proved: at most one rankings#bad fact per tick
+       proved: at most one profile#bad fact per tick
+       proved: at most one board_route#bad fact per tick
+       proved: at most one stylesheet#bad fact per tick
+       proved: at most one game_meta#deleted fact per tick
+       proved: at most one position_data#deleted fact per tick
+       proved: answers request(rid) by response(rid) || redirect(rid) || page_response(rid)
+proofs took 2.1 s of CPU (slowest: verified check of all keys, 0.3 s); 0 proofs reused from earlier compiles, 1172 checked now
+proved across ticks (each new state, against the tick that made it):
+  141  always next player(t,u,n,r,g,w,d) => player(t,u,_,_,_,_,_) || registered(t,u,n).   (5 rules)
+sandbox Wasm-only: ticks run through the Wasm module (wasmtime 37.0.3, tables in place)
+admitted artifact written (operator-owned): /artifact/program.admitted

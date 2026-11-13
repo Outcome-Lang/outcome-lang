@@ -16,7 +16,16 @@
 
 open Olc [@@warning "-33"]
 
+let with_admission_gc f =
+  (* The generated instruction trees are short-lived. Keep GC reserve small
+     while admitting under a container memory cap, then restore the caller's
+     runtime policy. This changes collection frequency, not admission limits. *)
+  let gc = Gc.get () in
+  if !Elab.sandbox then Gc.set { gc with space_overhead = min gc.space_overhead 30 };
+  Fun.protect ~finally:(fun () -> if !Elab.sandbox then Gc.set gc) f
+
 let register ?cache_dir ~fuel (p : Elab.program) =
+  with_admission_gc (fun () ->
   if !Elab.sandbox || (Gir_hook.enabled && Gir_hook.wasm_wanted) then
     match Girwasm.register_server ?cache_dir ~sandbox:!Elab.sandbox p.Elab.prog fuel with
     | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!"
@@ -24,4 +33,4 @@ let register ?cache_dir ~fuel (p : Elab.program) =
     | Error e ->
         if !Elab.sandbox then
           (Printf.eprintf "sandbox Wasm admission failed: %s\n%!" e; exit 2)
-        else Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e
+        else Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e)

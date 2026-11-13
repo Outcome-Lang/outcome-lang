@@ -592,6 +592,7 @@ let () =
         es;
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
+      Genwasm.with_admission_gc (fun () ->
       let p = compile file in
       (* what the verified checker said of each obligation, for --emit-admitted *)
       let server_proofs = Proofcache.snapshot () in
@@ -611,7 +612,7 @@ let () =
         if not !Elab.sandbox || not (List.mem "--strict" rest) then
           (prerr_endline "--emit-admitted requires --sandbox --strict"; exit 2);
         Genwasm.register ~cache_dir:dir ~fuel:(Server.fuel ()) p;
-        Admitted.write dir file p client ~server_proofs ~client_proofs) (emit rest)
+        Admitted.write dir file p client ~server_proofs ~client_proofs) (emit rest))
   | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
       (* a Worker and Durable Objects that run the program (runtime/cloudflare) *)
       let p = compile file in

@@ -71,7 +71,13 @@ Definition pis (y : string) (p : pat) : bool := match p with PVar z => String.eq
 Fixpoint key_lit (ys : list string) (ls : list literal) : option (rel * list pat) :=
   match ls with
   | [] => None
-  | LPos x ps :: ls' => if forallb (fun y => existsb (pis y) ps) ys then Some (x, ps) else key_lit ys ls'
+  | LPos x ps :: ls' =>
+      if forallb (fun y => existsb (pis y) ps) ys then
+        match key_lit ys ls' with
+        | Some (r, qs) => if length qs <=? length ps then Some (r, qs) else Some (x, ps)
+        | None => Some (x, ps)
+        end
+      else key_lit ys ls'
   | _ :: ls' => key_lit ys ls'
   end.
 
@@ -296,7 +302,13 @@ Proof.
   intros ys. induction ls as [|l ls IH]; intros x ps H; cbn [key_lit] in H; [discriminate |].
   destruct l as [r qs | r qs | z e | e | z e]; try (destruct (IH x ps H) as [A B]; split; [right; exact A | exact B]).
   destruct (forallb (fun y => existsb (pis y) qs) ys) eqn:Ef.
-  - injection H as <- <-. split; [left; reflexivity |]. intros y Hy. rewrite forallb_forall in Ef. apply Ef, Hy.
+  - assert (Here : forall x ps, Some (r, qs) = Some (x, ps) ->
+        In (LPos x ps) (LPos r qs :: ls) /\ forall y, In y ys -> existsb (pis y) ps = true).
+    { intros x' ps' Eq. injection Eq as <- <-. split; [left; reflexivity |].
+      intros y Hy. rewrite forallb_forall in Ef. apply Ef, Hy. }
+    destruct (key_lit ys ls) as [[r' qs']|] eqn:Et; [|apply Here, H].
+    destruct (length qs' <=? length qs) eqn:El; [|apply Here, H].
+    destruct (IH x ps H) as [A B]. split; [right; exact A | exact B].
   - destruct (IH x ps H) as [A B]. split; [right; exact A | exact B].
 Qed.
 

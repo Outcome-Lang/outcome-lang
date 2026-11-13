@@ -92,12 +92,13 @@ let holds o = oracle o = Some true
    checks, one after another, then find them known. Building each
    obligation and its key is parallel too; only the cache is touched on the
    calling domain. An obligation not computed before [deadline] is left
-   unknown (checked later, as before). *)
+   unknown (checked later, as before). Keep only a bounded batch of built
+   obligations live: a large generated UI can have hundreds of thousands of
+   rule pairs, each carrying a slice of the program. *)
 let prefetch ?deadline (os : (unit -> C.oblig) list) =
-  let arr = Array.of_list os in
-  if Array.length arr > 1 then begin
+  let seen = Hashtbl.create 64 in
+  let batch arr =
     let built = Par.map ?deadline (fun mk -> let o = mk () in (key o, o)) arr in
-    let seen = Hashtbl.create 64 in
     let todo =
       Array.of_list
         (List.filter_map
@@ -118,7 +119,21 @@ let prefetch ?deadline (os : (unit -> C.oblig) list) =
         | Some b -> remember k (if b then Holds else Fails (!Ol_budget.steps, true))
         | None -> ())
       todo
-  end
+  in
+  let rec take n acc rest =
+    match (n, rest) with
+    | 0, _ | _, [] -> (Array.of_list (List.rev acc), rest)
+    | _, x :: xs -> take (n - 1) (x :: acc) xs
+  in
+  let rec loop = function
+    | [] -> ()
+    | _ when Option.fold ~none:false ~some:(fun t -> Unix.gettimeofday () > t) deadline -> ()
+    | rest ->
+        let arr, rest = take 128 [] rest in
+        batch arr;
+        loop rest
+  in
+  match os with [] | [ _ ] -> () | _ -> loop os
 
 (* Known to hold, without checking it. *)
 let known_true (o : C.oblig) = snd (known o) = Some Holds

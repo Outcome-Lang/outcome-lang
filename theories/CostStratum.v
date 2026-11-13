@@ -9,7 +9,7 @@
 
 From Stdlib Require Import String List Arith Lia Bool Sorting.Sorted Permutation.
 From OC Require Import Types Order Expr Rules Safety Cost Bound Incr IncrProof Plan
-  CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule.
+  CostBase CostMap CostRmap CostExpr CostPlan CostAgg CostRule CostKeys.
 Import ListNotations.
 Set Default Timeout 120.
 
@@ -360,14 +360,22 @@ Proof.
   inversion Nd as [|a' l' Hn _]; subst. apply Hn. left. reflexivity.
 Qed.
 
+Lemma nodup_unique_le1 : forall {X : Type} (l : list X), NoDup l ->
+  (forall a b, In a l -> In b l -> a = b) -> length l <= 1.
+Proof.
+  intros X [|a l] Nd H; [cbn; lia |]. apply (nodup_const_le1 (a :: l) a Nd).
+  intros b Hb. apply H; [exact Hb | left; reflexivity].
+Qed.
+
 Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb lg lgs fuel,
   (forall k, In k KS -> vsize k <= L) ->
   mbd ct sz A L MCc sg KS m -> msorted m -> kfun kz m -> cfits cols sg m -> dfits dm sg m ->
-  (* a head's keys: an aggregate's, when it is the head's only rule *)
+  (* a head's keys: aggregates, singleton columns, or structural dependencies *)
   (forall h K, In h (sp_heads sp) -> In K (kz h) ->
      (exists r e, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\ ragg r = Some e /\ K = seq 0 (length (head_args r))) \/
      (* or a head of one column *)
-     (K = [0] /\ forall r', In r' (sp_rules sp) -> head r' = h -> ragg r' = None /\ length (head_args r') = 1)) -> sp_own sp = false ->
+     (K = [0] /\ forall r', In r' (sp_rules sp) -> head r' = h -> ragg r' = None /\ length (head_args r') = 1) \/
+     (exists r, (forall r', In r' (sp_rules sp) -> head r' = h -> r' = r) /\ dep_rule kz r K = true)) -> sp_own sp = false ->
   (forall h, In h (sp_heads sp) -> rm_get m (VStr h) = []) ->
   (forall r, In r (sp_rules sp) -> rbound ct sz kz cols dm A L MCc n (lg r) r = Some (rb r)) ->
   (forall r, In r (sp_rules sp) -> logk (beval sg (rsols ct sz kz cols A L MCc n r)) <= beval sg (lg r)) ->
@@ -388,7 +396,8 @@ Theorem stratum_le : forall ct sz ct' sz' kz cols dm dm' A L MCc n sg KS sp m rb
   (forall h, In h (sp_heads sp) ->
      (list_sum (map rcnt (filter (fun r => String.eqb (head r) h) (sp_rules sp))) <= beval sg (ct' h) \/
       (* or a head of no columns: one fact at most *)
-      ((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) /\ 1 <= beval sg (ct' h))) /\
+      (((forall r, In r (sp_rules sp) -> head r = h -> ragg r = None /\ head_args r = []) \/
+        dep_head kz (sp_rules sp) h [] = true) /\ 1 <= beval sg (ct' h))) /\
      forall r, In r (sp_rules sp) -> head r = h -> rsz r <= beval sg (sz' h)) ->
   (* a head's column shapes cover what its rules put there *)
   (forall r, In r (sp_rules sp) -> forall k v, vsize v <= rsz r ->
@@ -473,7 +482,17 @@ Proof.
       unfold m1 in Lc at 2. rewrite rm_get_sp_index, (Hempty x Hh) in Lc. cbn [length] in Lc.
       destruct (Hnew x Hh) as [Nc Nz]. split.
       * destruct Nc as [Nc | [Har0 N1]].
-        2: { assert (Hall : forall f, In f (rm_get (rm_add outs m1) (VStr x)) -> f = (x, [])).
+        2: { destruct Har0 as [Har0 | Hdep].
+             2: { destruct (dep_head_spec _ _ _ _ Hdep) as [r [Honly Hdep']].
+                  assert (Fr : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> In f0 (plan_out m1 (compile_rule r))).
+                  { intros f0 Hf0. apply in_rm_add in Hf0; [| exact (rm_wfs_wf _ W1)]. destruct Hf0 as [Hf0 | [Hf0 Ef0]].
+                    - unfold m1 in Hf0. rewrite rm_get_sp_index, (Hempty x Hh) in Hf0. destruct Hf0.
+                    - destruct (Houts f0 Hf0) as [r0 [Hin Hf0']]. destruct (Hpo r0 Hin) as [_ [_ Ho]].
+                      destruct (Ho f0 Hf0') as [Ef' _]. rewrite (Honly r0 Hin ltac:(rewrite <- Ef'; exact Ef0)) in Hf0'. exact Hf0'. }
+                  eapply Nat.le_trans; [apply nodup_unique_le1 | exact N1].
+                  - exact (sorted_nodup _ (proj1 (rm_add_count outs m1 x (msorted_sp_index _ _ Hs x)))).
+                  - intros f g Hf Hg. exact (dep_rule_sound kz r [] m1 f g Hdep' W1 (kfun_sp_index kz sp m Hkf) (Fr f Hf) (Fr g Hg) eq_refl). }
+             assert (Hall : forall f, In f (rm_get (rm_add outs m1) (VStr x)) -> f = (x, [])).
              { intros [fr fvs] Hf. apply in_rm_add in Hf; [| exact (rm_wfs_wf _ W1)]. destruct Hf as [Hf | [Hf Ef]].
                - unfold m1 in Hf. rewrite rm_get_sp_index, (Hempty x Hh) in Hf. destruct Hf.
                - destruct (Houts _ Hf) as [r [Hin Hf']]. destruct (Hpo r Hin) as [_ [_ Ho]].
@@ -513,7 +532,13 @@ Proof.
   - (* keys: the stratum adds facts only to its heads, whose keys are an aggregate's *)
     intros x K f g HK Hf Hg Hp.
     destruct (in_dec string_dec x (sp_heads sp)) as [Hh | Hh].
-    + destruct (Hkh x K Hh HK) as [[r [e [Hfl [Ha EK]]]] | [EK Har]].
+    + destruct (Hkh x K Hh HK) as [[r [e [Hfl [Ha EK]]]] | [[EK Har] | [r [Hfl Hdep]]]].
+      3: { assert (Fr : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> In f0 (plan_out m1 (compile_rule r))).
+           { intros f0 Hf0. apply in_rm_add in Hf0; [| exact (rm_wfs_wf _ W1)]. destruct Hf0 as [Hf0 | [Hf0 Ef0]].
+             - unfold m1 in Hf0. rewrite rm_get_sp_index, (Hempty x Hh) in Hf0. destruct Hf0.
+             - destruct (Houts f0 Hf0) as [r0 [Hin Hf0']]. destruct (Hpo r0 Hin) as [_ [_ Ho]].
+               destruct (Ho f0 Hf0') as [Ef' _]. rewrite (Hfl r0 Hin ltac:(rewrite <- Ef'; exact Ef0)) in Hf0'. exact Hf0'. }
+           exact (dep_rule_sound kz r K m1 f g Hdep W1 (kfun_sp_index kz sp m Hkf) (Fr f Hf) (Fr g Hg) Hp). }
       2: { subst K.
            assert (One : forall f0, In f0 (rm_get (rm_add outs m1) (VStr x)) -> fst f0 = x /\ length (snd f0) = 1).
            { intros f0 Hf0. apply in_rm_add in Hf0; [| exact (rm_wfs_wf _ W1)]. destruct Hf0 as [Hf0 | [Hf0 Ef0]].
