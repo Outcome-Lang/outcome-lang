@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OL runtime paths</title>
+<meta name="description" content="Every way an OL tick can run: the interpreters, the GIR code generator, the OCaml and WebAssembly backends, and the hosts that use them.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap">
+<style>
+:root {
+  --paper: #eef2f5; --sheet: #ffffff; --ink: #1d2433; --muted: #5b6577; --rule: #d3dbe4; --soft: #e3e9ef;
+  --proof: #0e7a6b; --proof-bg: #e0f2ed; --warn: #8a5a00; --warn-bg: #fbf1dc;
+  --kw: #3446a8; --str: #8a4b08; --num: #7a2e8e; --comment: #77839a;
+  --serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #151a21; --sheet: #1b222b; --ink: #dfe6ee; --muted: #97a3b4; --rule: #2e3845; --soft: #232b36;
+    --proof: #4cc2ab; --proof-bg: #15302b; --warn: #e5b45a; --warn-bg: #33291a;
+    --kw: #93a5ff; --str: #e2a76a; --num: #d59ae6; --comment: #7d8899;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #151a21; --sheet: #1b222b; --ink: #dfe6ee; --muted: #97a3b4; --rule: #2e3845; --soft: #232b36;
+  --proof: #4cc2ab; --proof-bg: #15302b; --warn: #e5b45a; --warn-bg: #33291a;
+  --kw: #93a5ff; --str: #e2a76a; --num: #d59ae6; --comment: #7d8899;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--serif); font-size: 18px; line-height: 1.55; }
+.page { max-width: 1100px; margin: 0 auto; padding: 36px 16px 72px; }
+a { color: var(--proof); }
+.kicker { font-family: var(--mono); font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: clamp(34px, 5.5vw, 48px); line-height: 1.08; margin: .15em 0 .3em; font-weight: 600; letter-spacing: -.01em; }
+h2 { font-size: 28px; line-height: 1.2; margin: 60px 0 8px; font-weight: 600; }
+h3 { font-size: 21px; margin: 30px 0 6px; font-weight: 600; }
+p, li { max-width: 48em; }
+.lead { font-size: 20.5px; margin: 0; }
+code { font-family: var(--mono); font-size: .8em; background: var(--soft); padding: .08em .32em; border-radius: 4px; word-break: break-word; }
+pre { font-family: var(--mono); font-size: 13.5px; line-height: 1.55; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; overflow-x: auto; margin: 12px 0; }
+pre code { background: none; padding: 0; font-size: inherit; word-break: normal; }
+.k { color: var(--kw); } .c { color: var(--comment); font-style: italic; } .nn { color: var(--num); } .st { color: var(--str); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 22px 0 0; padding: 0; list-style: none; }
+.toc a { display: inline-block; font-family: var(--mono); font-size: 13px; text-decoration: none; color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; }
+.toc a:hover { border-color: var(--proof); color: var(--proof); }
+.short { margin: 14px 0 0; padding: 0; list-style: none; }
+.short li { padding: 8px 0 8px 26px; border-bottom: 1px solid var(--rule); position: relative; }
+.short li::before { content: "→"; position: absolute; left: 2px; color: var(--proof); font-family: var(--mono); }
+.short li:last-child { border-bottom: 0; }
+figure { margin: 20px 0 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 18px; }
+figcaption { font-size: 16.5px; color: var(--muted); margin-top: 12px; max-width: 54em; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll svg { display: block; min-width: 860px; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 15.5px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--muted); }
+.sw { display: inline-block; width: 22px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 7px; border: 2px solid; }
+.sw.proved { border-color: var(--proof); background: var(--proof-bg); }
+.sw.trusted { border-color: var(--warn); background: var(--warn-bg); border-style: dashed; }
+.sw.checked { border-color: var(--muted); background: var(--sheet); border-style: dotted; }
+.sw.plain { border-color: var(--rule); background: var(--sheet); }
+
+svg text { font-family: var(--serif); fill: var(--ink); }
+svg .bx { fill: var(--sheet); stroke: var(--rule); stroke-width: 1.5; }
+svg .bx.proved { fill: var(--proof-bg); stroke: var(--proof); }
+svg .bx.trusted { fill: var(--warn-bg); stroke: var(--warn); stroke-dasharray: 6 4; }
+svg .bx.checked { fill: var(--sheet); stroke: var(--muted); stroke-dasharray: 2 4; stroke-width: 2; }
+svg .bx.hub { fill: var(--ink); stroke: var(--ink); }
+svg .frame { fill: none; stroke: var(--rule); stroke-width: 1.5; }
+svg .t { font-size: 15.5px; font-weight: 600; }
+svg .s { font-size: 13.5px; fill: var(--muted); }
+svg .m { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+svg .on-hub { fill: var(--sheet); }
+svg .hd { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; fill: var(--muted); }
+svg .ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+svg .ah { fill: var(--muted); }
+svg .seg { stroke: var(--ink); stroke-width: 1.2; }
+svg .seg.a { fill: var(--rule); }
+svg .seg.b { fill: var(--soft); }
+svg .seg.c { fill: var(--sheet); }
+svg .seg.d { fill: url(#hatch); }
+svg .hatch-line { stroke: var(--rule); stroke-width: 2; }
+
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; counter-reset: st; }
+.flow li { counter-increment: st; flex: 1 1 150px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font-size: 15.5px; line-height: 1.4; position: relative; }
+.flow li::before { content: counter(st); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--sheet); font-family: var(--mono); font-size: 12px; margin-right: 6px; vertical-align: 1px; }
+.flow li b { font-weight: 600; }
+.flow .f { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 5px; word-break: break-word; }
+.flow li.proved { border-color: var(--proof); background: var(--proof-bg); }
+.flow li.trusted { border-color: var(--warn); background: var(--warn-bg); border-style: dashed; }
+
+.tbl-wrap { overflow-x: auto; margin: 14px 0 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet); }
+table { border-collapse: collapse; width: 100%; font-size: 16px; line-height: 1.45; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--rule); }
+tr:last-child td { border-bottom: 0; }
+th { font-family: var(--mono); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--paper); }
+td code { white-space: nowrap; }
+td.wrap code { white-space: normal; }
+.tag { display: inline-block; font-family: var(--mono); font-size: 11.5px; border-radius: 5px; padding: 1px 7px; border: 1.5px solid; white-space: nowrap; }
+.tag.proved { color: var(--proof); border-color: var(--proof); background: var(--proof-bg); }
+.tag.trusted { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); border-style: dashed; }
+.tag.checked { color: var(--muted); border-color: var(--muted); border-style: dotted; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 18px 16px; }
+.card h3 { margin: 0 0 4px; font-size: 20px; }
+.card .when { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+.card ul { margin: 6px 0 0; padding-left: 20px; }
+.card li { margin: 4px 0; }
+.card p { margin: 6px 0; }
+.note { background: var(--sheet); border-left: 4px solid var(--proof); border-radius: 0 10px 10px 0; padding: 12px 16px; margin: 16px 0 0; max-width: 54em; }
+.note.trusted { border-left-color: var(--warn); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 820px) { .two { grid-template-columns: 1fr; } }
+footer { margin-top: 56px; color: var(--muted); font-size: 15.5px; border-top: 1px solid var(--rule); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker">outcome-lang · what runs a tick</div>
+  <h1>OL runtime paths</h1>
+  <p class="lead">An OL program reacts to one event at a time. Each reaction is a <em>tick</em>: inputs plus the current state give outputs plus the next state. There are several engines that can run a tick. This page shows each one, how the code generator and its IR work, and which host uses which engine.</p>
+  <ul class="toc" aria-label="On this page">
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#server-tick">One tick in the server</a></li>
+    <li><a href="#interpreters">Interpreters</a></li>
+    <li><a href="#codegen">Code generation</a></li>
+    <li><a href="#gir">The IR (GIR)</a></li>
+    <li><a href="#example">A real example</a></li>
+    <li><a href="#kinds">Kinds of generated code</a></li>
+    <li><a href="#ocaml">OCaml backend</a></li>
+    <li><a href="#wasm">Wasm backend</a></li>
+    <li><a href="#failures">When it fails</a></li>
+    <li><a href="#hosts">Hosts</a></li>
+    <li><a href="#settings">Settings</a></li>
+  </ul>
+</header>
+
+<h2 id="overview">The short version</h2>
+<ul class="short">
+  <li>There is one reference definition of a tick: <code>tick</code> in <code>theories/Rules.v</code>. Every engine is proved to return the same answer.</li>
+  <li><b>Interpreters</b> run the program's rules directly. The default is the <b>incremental evaluator</b>: it keeps work from the last tick and redoes only what changed.</li>
+  <li><b>Code generation</b> first turns the program into <b>GIR</b>, a small IR with native integers, rows and sorted arrays. GIR is then printed as <b>OCaml</b> or compiled to <b>WebAssembly</b>.</li>
+  <li>Engines change speed, never results. If generated code cannot finish a tick, it gives up ("bails") and the evaluator runs that tick instead. In a sandbox there is no fallback: the instance stops before anything is saved.</li>
+  <li>For <code>ol run</code>, generated code is opt-in. <code>--sandbox</code>, <code>ol instances</code> and the headless host always run Wasm.</li>
+</ul>
+
+<figure>
+  <div class="scroll">
+  <svg viewBox="0 0 1000 560" role="img" aria-labelledby="ov-title ov-desc">
+    <title id="ov-title">From source to a running tick</title>
+    <desc id="ov-desc">Source is parsed and elaborated into a core program, which the proved checks accept. The checked program goes to one of two families of engines: interpreters (reference tick, incremental, partition-local, parallel batches) or generated code (OCaml plugin or WebAssembly). Every engine returns what tick returns; then the host commits and runs effects.</desc>
+    <defs>
+      <marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    </defs>
+    <text class="hd" x="20" y="22">COMPILE TIME · ol check, ol run, ol build</text>
+
+    <rect class="bx" x="20" y="34" width="176" height="92" rx="9"/>
+    <text class="t" x="34" y="60">Source</text>
+    <text class="s" x="34" y="80">your .ol files and</text>
+    <text class="s" x="34" y="97">the modules they use</text>
+    <text class="m" x="34" y="115">*.ol · std/</text>
+
+    <rect class="bx checked" x="216" y="34" width="176" height="92" rx="9"/>
+    <text class="t" x="230" y="60">Parse</text>
+    <text class="s" x="230" y="80">text → syntax tree</text>
+    <text class="m" x="230" y="115">lexer.ml · parser.ml</text>
+
+    <rect class="bx checked" x="412" y="34" width="176" height="92" rx="9"/>
+    <text class="t" x="426" y="60">Elaborate</text>
+    <text class="s" x="426" y="80">types, modules, routes,</text>
+    <text class="s" x="426" y="97">pages → rules; strata</text>
+    <text class="m" x="426" y="115">lang/elab.ml</text>
+
+    <rect class="bx" x="608" y="34" width="176" height="92" rx="9"/>
+    <text class="t" x="622" y="60">Core program</text>
+    <text class="s" x="622" y="80">relations, rules,</text>
+    <text class="s" x="622" y="97">strata, next rules</text>
+    <text class="m" x="622" y="115">Rules.prog</text>
+
+    <rect class="bx proved" x="804" y="34" width="176" height="92" rx="9"/>
+    <text class="t" x="818" y="60">Proved checks</text>
+    <text class="s" x="818" y="80">well-formed, properties,</text>
+    <text class="s" x="818" y="97">keys, answers, flow …</text>
+    <text class="m" x="818" y="115">wf_prog, props_ok, …</text>
+
+    <path class="ln" d="M196,80 L214,80" marker-end="url(#ah1)"/>
+    <path class="ln" d="M392,80 L410,80" marker-end="url(#ah1)"/>
+    <path class="ln" d="M588,80 L606,80" marker-end="url(#ah1)"/>
+    <path class="ln" d="M784,80 L802,80" marker-end="url(#ah1)"/>
+
+    <path class="ln" d="M892,126 C892,180 720,193 652,193" marker-end="url(#ah1)"/>
+    <rect class="bx hub" x="350" y="166" width="300" height="56" rx="10"/>
+    <text class="on-hub t" x="500" y="190" text-anchor="middle">Checked program</text>
+    <text class="on-hub" x="500" y="210" text-anchor="middle" style="font-size:13px">the same program goes to every engine</text>
+
+    <path class="ln" d="M450,222 C450,240 255,232 255,248" marker-end="url(#ah1)"/>
+    <path class="ln" d="M550,222 C550,240 745,232 745,248" marker-end="url(#ah1)"/>
+
+    <rect class="frame" x="12" y="250" width="486" height="220" rx="12"/>
+    <text class="hd" x="26" y="270">INTERPRETERS · run the rules directly</text>
+    <rect class="frame" x="502" y="250" width="486" height="220" rx="12"/>
+    <text class="hd" x="516" y="270">GENERATED CODE · compile the program first</text>
+
+    <rect class="bx proved" x="20" y="280" width="230" height="86" rx="8"/>
+    <text class="t" x="32" y="303">Reference tick</text>
+    <text class="s" x="32" y="322">rebuilds everything,</text>
+    <text class="s" x="32" y="338">every tick</text>
+    <text class="m" x="32" y="357">Rules.tick · OL_INCR=0</text>
+
+    <rect class="bx proved" x="260" y="280" width="230" height="86" rx="8"/>
+    <text class="t" x="272" y="303">Incremental (default)</text>
+    <text class="s" x="272" y="322">keeps maps and indexes,</text>
+    <text class="s" x="272" y="338">redoes only what changed</text>
+    <text class="m" x="272" y="357">IncrState.ist_tick</text>
+
+    <rect class="bx proved" x="20" y="376" width="230" height="86" rx="8"/>
+    <text class="t" x="32" y="399">Partition-local</text>
+    <text class="s" x="32" y="418">runs only the partitions</text>
+    <text class="s" x="32" y="434">a tick may touch</text>
+    <text class="m" x="32" y="453">PLocal · OL_PLOCAL=1</text>
+
+    <rect class="bx proved" x="260" y="376" width="230" height="86" rx="8"/>
+    <text class="t" x="272" y="399">Parallel batches</text>
+    <text class="s" x="272" y="418">several ticks at once,</text>
+    <text class="s" x="272" y="434">committed in order</text>
+    <text class="m" x="272" y="453">Parallel.step · --workers N</text>
+
+    <rect class="bx proved" x="510" y="280" width="470" height="86" rx="8"/>
+    <text class="t" x="524" y="303">Generated OCaml</text>
+    <text class="s" x="524" y="322">program → GIR → an OCaml plugin (.cmxs), loaded at start</text>
+    <text class="s" x="524" y="338">tables of the state kept between ticks</text>
+    <text class="m" x="524" y="357">GirServer.gst_tick · OL_GEN=1 · OL_GEN_KIND=h | m | c</text>
+
+    <rect class="bx proved" x="510" y="376" width="470" height="86" rx="8"/>
+    <text class="t" x="524" y="399">Generated WebAssembly</text>
+    <text class="s" x="524" y="418">program → GIR → Wasm, run by wasmtime in the same process</text>
+    <text class="s" x="524" y="434">tables of the state live in the module's memory</text>
+    <text class="m" x="524" y="453">OL_GEN_KIND=w · always under --sandbox · desktop · headless</text>
+
+    <path class="ln" d="M255,470 L255,494" marker-end="url(#ah1)"/>
+    <path class="ln" d="M745,470 L745,494" marker-end="url(#ah1)"/>
+    <rect class="bx" x="20" y="496" width="960" height="52" rx="9"/>
+    <text class="t" x="500" y="518" text-anchor="middle">Same answer as tick: next state and outputs</text>
+    <text class="s" x="500" y="538" text-anchor="middle">then the host checks outcomes, saves the change, and sends replies and messages</text>
+  </svg>
+  </div>
+  <ul class="legend">
+    <li><span class="sw proved"></span>proved in Rocq</li>
+    <li><span class="sw checked"></span>untrusted, but its output is checked by a proved checker</li>
+    <li><span class="sw plain"></span>data</li>
+  </ul>
+  <figcaption>Compile time on top, run time below. The parser and elaborator are not trusted; the proved checks decide whether a program is accepted. The generated-code boxes are proved at the level of the IR and the compiler; the tools that turn them into machine code are trusted (see <a href="#ocaml">OCaml backend</a> and <a href="#wasm">Wasm backend</a>).</figcaption>
+</figure>
+
+<h2 id="server-tick">One tick in the server</h2>
+<p>What <code>ol run</code> does for each event (<code>Server.run_tick</code> in <code>runtime/src/server.ml</code>). The engine is step 4; everything around it is the same for every engine.</p>
+<figure>
+  <ol class="flow">
+    <li class="proved"><b>Event to facts.</b> An HTTP request, socket message, clock tick or boot becomes input facts.<span class="f">Platform.inputs_of</span></li>
+    <li><b>Check the inputs.</b> Input contracts. In a sandbox, also size limits.<span class="f">Olart.input_error · inputs_okb</span></li>
+    <li class="proved"><b>Sandbox only:</b> the tick must take the fast incremental path.<span class="f">CostIncr.fast_path</span></li>
+    <li class="proved"><b>Run the engine.</b> Next state and outputs, plus what the state gained and lost.<span class="f">Cur.tick → GirServer.gst_tick</span></li>
+    <li><b>Check outcomes.</b> Keys and answers not proved ahead are checked now. A failure rolls the tick back.<span class="f">cap_violations · commit_okb</span></li>
+    <li class="trusted"><b>Save the change.</b> Only the added and removed facts go to SQLite.<span class="f">Storage.write_delta</span></li>
+    <li class="trusted"><b>Effects.</b> Replies, socket messages, shared-state updates, port requests. Only after the save.<span class="f">Carried.share_step · ports</span></li>
+  </ol>
+  <figcaption>Green steps are proved, amber steps are trusted host code, white steps are host checks. Because the change is saved before any effect, a failed tick leaves nothing behind.</figcaption>
+</figure>
+
+<h2 id="interpreters">The interpreters</h2>
+<p>These run inside the proved core (extracted to <code>runtime/core/oc_core.ml</code>). They work on OL values as the proofs define them: exact big integers, value trees, sorted lists of facts.</p>
+
+<div class="cards">
+  <div class="card">
+    <h3>Reference tick</h3>
+    <p class="when">Rules.tick · OL_INCR=0, parallel batches</p>
+    <ul>
+      <li>Add the inputs to the state.</li>
+      <li>Run the strata in order. Each runs until no new facts appear. Recursive strata only re-fire on facts new in the last round (semi-naive).</li>
+      <li>Outputs are the facts of output relations. The next state comes from the <code>next</code> rules.</li>
+      <li>Rebuilds every relation map and index every tick.</li>
+      <li>Fuel caps the rounds. <code>Termination.tick_terminates</code> says a checked program never runs out.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Incremental evaluator</h3>
+    <p class="when">IncrState.ist_tick · the default</p>
+    <ul>
+      <li>Keeps between ticks: the relation map (state plus last tick's derived facts), first-key indexes, compiled plans, relation ids.</li>
+      <li>Adds the inputs, works out which relations may have changed, and reruns only strata that read them.</li>
+      <li>Non-recursive strata can be updated from what changed (delete and rederive).</li>
+      <li>Returns the next state as a change: facts added and removed. Storage and replication use just that.</li>
+      <li>Proof: <code>ist_tick_spec</code> (= <code>tick</code>).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Compiled plans</h3>
+    <p class="when">Plan.v · part of the incremental evaluator</p>
+    <p>Not new code: each rule body is prepared once, when the program loads.</p>
+    <ul>
+      <li>Variables become numbered slots instead of names.</li>
+      <li>Each column becomes one action: skip, compare with a constant, compare with a slot, or bind a slot.</li>
+      <li>Each atom gets its access path (full scan or first-key index) up front.</li>
+      <li>Extra speedups: integer range joins through grids, secondary indexes for repeated scans. All proved to return the same rows.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Partition-local</h3>
+    <p class="when">PLocal · OL_PLOCAL=1 (turns incremental off)</p>
+    <ul>
+      <li>For programs with <code>partition</code>: runs a tick on only the partitions it may touch, then splices the result into the state.</li>
+      <li>Proof: <code>pl_tick_correct</code>, given its cache (the cache itself is trusted).</li>
+      <li><code>OL_PLOCAL=check</code> also runs the full tick and stops on a difference.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Parallel batches</h3>
+    <p class="when">Parallel.step · ol run --workers N</p>
+    <ul>
+      <li>Takes waiting events, runs all their ticks at once on the current state, on OCaml 5 domains.</li>
+      <li>Commits a prefix in order: every tick up to the first one that changes the state. The rest run again in the next batch.</li>
+      <li>Proof: <code>commit_serial</code> (the same as running them one by one). With partitions, more can commit.</li>
+      <li>With generated code, ticks run one at a time.</li>
+      <li>Other machines can compute part of each batch (<code>ol worker</code>). Both sides hold a key; every message is authenticated and read only by the proved codec (<code>Codec.v</code>).</li>
+    </ul>
+  </div>
+</div>
+
+<h2 id="codegen">Code generation</h2>
+<p>The interpreters pay for generality: every integer is a big integer, every fact is a list of boxed values, every lookup goes through a map keyed by relation. Generated code skips that. It uses machine integers, rows as tuples, tables as sorted arrays, and binary search for lookups. Each rule becomes loops.</p>
+<p>The pipeline has one proved front half (program → GIR) and two back ends (GIR → OCaml, GIR → Wasm).</p>
+
+<figure>
+  <div class="scroll">
+  <svg viewBox="0 0 1000 500" role="img" aria-labelledby="cg-title cg-desc">
+    <title id="cg-title">The code generation pipeline</title>
+    <desc id="cg-desc">The checked program goes through the proved generator GirGen, which produces a GIR program. From there, the OCaml path prints OCaml, compiles a plugin and registers it with Gir_hook. The WebAssembly path applies proved rewrites, compiles to the Wasm subset with a primitive library, encodes the binary, compiles it with wasmtime and registers load, step and dump with Gir_hook.</desc>
+    <defs>
+      <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    </defs>
+
+    <rect class="bx" x="20" y="24" width="260" height="86" rx="9"/>
+    <text class="t" x="34" y="50">Checked program</text>
+    <text class="s" x="34" y="70">strata, rules, plans</text>
+    <text class="m" x="34" y="96">Rules.prog · Plan.gbody</text>
+
+    <rect class="bx proved" x="370" y="24" width="260" height="86" rx="9"/>
+    <text class="t" x="384" y="50">Generate</text>
+    <text class="s" x="384" y="70">one GIR program per entry</text>
+    <text class="m" x="384" y="88">GirGen: gen · genc · genh · genm</text>
+    <text class="m" x="384" y="103">proof: gen_run_spec and friends</text>
+
+    <rect class="bx" x="720" y="24" width="260" height="86" rx="9"/>
+    <text class="t" x="734" y="50">GIR program</text>
+    <text class="s" x="734" y="70">definitions, then a result</text>
+    <text class="m" x="734" y="96">Gir.gprog · total semantics</text>
+
+    <path class="ln" d="M280,67 L368,67" marker-end="url(#ah2)"/>
+    <path class="ln" d="M630,67 L718,67" marker-end="url(#ah2)"/>
+    <path class="ln" d="M850,110 L850,140 L32,140 L32,355"/>
+    <path class="ln" d="M32,215 L58,215" marker-end="url(#ah2)"/>
+    <path class="ln" d="M32,355 L58,355" marker-end="url(#ah2)"/>
+
+    <text class="hd" x="60" y="168">OCAML PATH · OL_GEN=1 · kinds h, m, c</text>
+    <rect class="bx trusted" x="60" y="178" width="280" height="78" rx="8"/>
+    <text class="t" x="74" y="202">Print OCaml</text>
+    <text class="s" x="74" y="221">one OCaml construct per GIR construct</text>
+    <text class="m" x="74" y="243">gen/girprint.ml · gen/rt.ml</text>
+    <rect class="bx trusted" x="380" y="178" width="280" height="78" rx="8"/>
+    <text class="t" x="394" y="202">Build a plugin</text>
+    <text class="s" x="394" y="221">ocamlopt compiles it to a .cmxs</text>
+    <text class="m" x="394" y="243">ol gen code FILE OUT.cmxs</text>
+    <rect class="bx" x="700" y="178" width="280" height="78" rx="8"/>
+    <text class="t" x="714" y="202">Register</text>
+    <text class="s" x="714" y="221">keyed by the GIR program it came from</text>
+    <text class="m" x="714" y="243">Gir_hook.register · ol run --gen</text>
+    <path class="ln" d="M340,217 L378,217" marker-end="url(#ah2)"/>
+    <path class="ln" d="M660,217 L698,217" marker-end="url(#ah2)"/>
+
+    <text class="hd" x="60" y="300">WEBASSEMBLY PATH · OL_GEN_KIND=w · --sandbox · desktop · headless</text>
+    <rect class="bx proved" x="60" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="72" y="334">Rewrite</text>
+    <text class="s" x="72" y="353">GIR → faster GIR</text>
+    <text class="m" x="72" y="373">GirRetain (on)</text>
+    <text class="m" x="72" y="389">GirFuse* (opt-in)</text>
+    <rect class="bx proved" x="216" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="228" y="334">Compile</text>
+    <text class="s" x="228" y="353">type, lay out, emit</text>
+    <text class="m" x="228" y="373">GirWasm</text>
+    <text class="m" x="228" y="389">compile_carried</text>
+    <rect class="bx" x="372" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="384" y="334">Wasm module</text>
+    <text class="s" x="384" y="353">functions, memory</text>
+    <text class="m" x="384" y="373">WasmSub.v</text>
+    <text class="m" x="384" y="389">(its semantics)</text>
+    <rect class="bx trusted" x="528" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="540" y="334">Encode</text>
+    <text class="s" x="540" y="353">module → bytes</text>
+    <text class="m" x="540" y="373">WasmSubEncode</text>
+    <rect class="bx trusted" x="684" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="696" y="334">wasmtime</text>
+    <text class="s" x="696" y="353">Cranelift, cached</text>
+    <text class="m" x="696" y="373">wasmrt/wasmrt.ml</text>
+    <rect class="bx trusted" x="840" y="310" width="140" height="90" rx="8"/>
+    <text class="t" x="852" y="334">Register</text>
+    <text class="s" x="852" y="353">load · step · dump</text>
+    <text class="m" x="852" y="373">wasmrt/girwasm.ml</text>
+    <path class="ln" d="M200,355 L214,355" marker-end="url(#ah2)"/>
+    <path class="ln" d="M356,355 L370,355" marker-end="url(#ah2)"/>
+    <path class="ln" d="M512,355 L526,355" marker-end="url(#ah2)"/>
+    <path class="ln" d="M668,355 L682,355" marker-end="url(#ah2)"/>
+    <path class="ln" d="M824,355 L838,355" marker-end="url(#ah2)"/>
+
+    <rect class="bx trusted" x="140" y="428" width="380" height="60" rx="8"/>
+    <text class="t" x="154" y="451">Primitive library</text>
+    <text class="s" x="154" y="470">proved where they exist, unproved elsewhere</text>
+    <text class="m" x="390" y="451">WasmLib.mixed_lib</text>
+    <path class="ln" d="M286,428 L286,402" marker-end="url(#ah2)"/>
+  </svg>
+  </div>
+  <ul class="legend">
+    <li><span class="sw proved"></span>proved in Rocq</li>
+    <li><span class="sw trusted"></span>trusted (tested, not proved)</li>
+    <li><span class="sw plain"></span>data</li>
+  </ul>
+  <figcaption>Both paths end in <code>Gir_hook</code>, a table from a GIR program to the native function made from it. When the server asks for that program's step, it gets the native function. If nothing is registered, the GIR semantics itself runs (or, in a sandbox, nothing runs).</figcaption>
+</figure>
+
+<h2 id="gir">The IR: GIR</h2>
+<p>GIR (<code>theories/Gir.v</code>) is a small, first-order, functional language. It was designed so each construct maps to one OCaml construct and to one block of Wasm. Its meaning is a total function, <code>geval</code>, so the generator can be proved against it.</p>
+
+<div class="note">
+  <b>Three rules make GIR easy to prove and easy to compile.</b>
+  (1) No general recursion: every loop runs over a list, over a number range, or for at most a fixed number of rounds. So evaluation always ends.
+  (2) Any step can fail. Failure is called a <b>bail</b> (<code>None</code> in Rocq, <code>raise Rt.Bail</code> in OCaml, a trap in Wasm). It means "give up; let the evaluator do this tick".
+  (3) Integers are machine-sized: within ±2<sup>62</sup>. A result outside that range bails.
+</div>
+
+<h3>Values</h3>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>GIR value</th><th>What it is</th><th>In OCaml</th><th>In Wasm memory</th></tr></thead>
+  <tbody>
+    <tr><td><code>GU</code>, <code>GB b</code></td><td>unit, boolean</td><td><code>()</code>, <code>bool</code></td><td>nothing; i32 0/1</td></tr>
+    <tr><td><code>GI n</code></td><td>integer within ±2<sup>62</sup></td><td><code>int</code></td><td>i64</td></tr>
+    <tr><td><code>GS s</code></td><td>string</td><td><code>string</code></td><td>pointer + length</td></tr>
+    <tr><td><code>GT [..]</code></td><td>tuple; a fact's row</td><td>tuple</td><td>fields inline, in order</td></tr>
+    <tr><td><code>GInl</code>, <code>GInr</code></td><td>one of two cases</td><td>Either</td><td>tag + payload</td></tr>
+    <tr><td><code>GL</code></td><td>list</td><td>list</td><td>linked cells; 0 is empty</td></tr>
+    <tr><td><code>GA</code></td><td>array, never changed</td><td>vector</td><td>pointer + count</td></tr>
+    <tr><td><code>GRaw v</code></td><td>an OL value as the evaluator has it (only at the edges)</td><td><code>Oc_core.value</code></td><td>as its native row</td></tr>
+    <tr><td><code>GRef loc rows</code></td><td>a table that lives between ticks; may be updated in place</td><td>the table itself</td><td>header: pointer, count, capacity</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Expressions</h3>
+<p>Variables are numbered, not named (de Bruijn): <code>XVar 0</code> is the nearest binding.</p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Group</th><th>Constructs</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Names</td><td class="wrap"><code>XVar i</code> · <code>XGlob i</code></td><td>a local; an earlier definition of the program</td></tr>
+    <tr><td>Data</td><td class="wrap"><code>XConst</code> · <code>XTup</code> · <code>XProj</code> · <code>XInl</code> · <code>XInr</code> · <code>XCase</code> · <code>XNil</code> · <code>XCons</code> · <code>XMatchL</code></td><td>build and take apart tuples, cases and lists</td></tr>
+    <tr><td>Binding</td><td class="wrap"><code>XLet</code> · <code>XWith</code> · <code>XGLet</code> · <code>XIf</code></td><td>name a value; set exactly the locals; add a global; branch</td></tr>
+    <tr><td>Loops</td><td class="wrap"><code>XFoldR</code> · <code>XRange</code> · <code>XWhile</code></td><td>fold over a list; fold over <code>lo..hi</code>; repeat at most <i>n</i> rounds, then bail</td></tr>
+    <tr><td>Calls</td><td class="wrap"><code>XPrim p args</code></td><td>a primitive (below)</td></tr>
+    <tr><td>Give up</td><td class="wrap"><code>XBail</code></td><td>bail</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Primitives</h3>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Group</th><th>Primitives</th><th>What they do</th></tr></thead>
+  <tbody>
+    <tr><td>Operators</td><td class="wrap"><code>PUn</code> · <code>PBin</code> · <code>PCmp</code> · <code>PArith</code></td><td>the evaluator's operators on native values. <code>PArith</code> runs nested integer math with exact middle steps; only the result must fit.</td></tr>
+    <tr><td>Tables</td><td class="wrap"><code>PSortRows</code> · <code>PSortPairs</code> · <code>PMergeRows</code> · <code>PMinusRows</code> · <code>PRowEq</code> · <code>PRowCmp</code> · <code>PTabEq</code></td><td>sort and dedupe rows; merge two sorted tables; rows of one not in the other; compare</td></tr>
+    <tr><td>Lookups</td><td class="wrap"><code>PBsearch</code> · <code>PRBsearch</code></td><td>binary search by first column, or by whole row</td></tr>
+    <tr><td>Arrays</td><td class="wrap"><code>PArr</code> · <code>PToList</code> · <code>PLen</code> · <code>PGet</code></td><td>list ↔ array, length, element</td></tr>
+    <tr><td>Edges</td><td class="wrap"><code>PRowEnc</code> · <code>PRowDec</code></td><td>a fact's boxed values ↔ a native row</td></tr>
+    <tr><td>In place</td><td class="wrap"><code>PInsRows</code></td><td>insert new rows into a carried table, in place</td></tr>
+    <tr><td>From the rewrites</td><td class="wrap"><code>PAppend</code> · <code>PGroupFold</code> · <code>PGroupFoldT</code> · <code>PClosure</code></td><td>grow a string in place; fold each group's values; run a transitive closure</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Programs</h3>
+<p>A GIR program (<code>gprog</code>) is a list of definitions and a result. Its inputs are the first globals. Each definition can read the inputs and every definition before it. <code>run_prog</code> evaluates them in order, then the result. If anything bails, the whole run bails.</p>
+
+<h2 id="example">A real example</h2>
+<p>A tiny program. <code>num</code> is state that remembers every number ever added. <code>seen</code> reports the added numbers above 10.</p>
+<pre><code><span class="k">input</span>  add(rid: int, n: int)
+<span class="k">state</span>  num(n: int)
+<span class="k">view</span>   big(n: int)
+<span class="k">output</span> seen(rid: int, n: int)
+
+<span class="k">next</span> num(n) :- num(n).
+<span class="k">next</span> num(n) :- add(_, n).
+big(n) :- num(n), n &gt; <span class="nn">10</span>.
+seen(rid, n) :- add(rid, n), big(n).</code></pre>
+<p><code>ol check --show-core</code> shows the core program the checks accepted. The elaborator inlined the view <code>big</code> into <code>seen</code>:</p>
+<pre><code>big(n) :- num(n), (<span class="nn">10</span> &lt; n).
+seen(rid, n) :- add(rid, n), num(n), (<span class="nn">10</span> &lt; n).
+<span class="k">next</span> num(n) :- num(n).
+<span class="k">next</span> num(n) :- add(_, n).</code></pre>
+
+<h3>The whole-tick program (<code>gen</code>)</h3>
+<p><code>olgen</code> (in <code>runtime/gen/</code>) prints the GIR programs for this file as OCaml. Each line of the printed tick is one GIR definition. In order:</p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Def</th><th>Computes</th><th>GIR it uses</th></tr></thead>
+  <tbody>
+    <tr><td><code>g0–g3</code></td><td>the inputs: facts of <code>add</code>, <code>big</code>, <code>num</code>, <code>seen</code>, as boxed values</td><td>program inputs</td></tr>
+    <tr><td><code>g4–g7</code></td><td>each relation as an array of native rows, e.g. <code>add</code> as <code>(rid, n)</code> pairs</td><td><code>XFoldR</code>, <code>PRowEnc</code>, <code>PArr</code></td></tr>
+    <tr><td><code>g8</code></td><td><code>big</code>: scan <code>num</code>, keep <code>n &gt; 10</code>, sort, dedupe, merge with what was given</td><td><code>XRange</code>, <code>PGet</code>, <code>PBin</code>, <code>PSortRows</code>, <code>PMergeRows</code></td></tr>
+    <tr><td><code>g9</code></td><td><code>seen</code>: for each <code>add</code> row, binary-search <code>num</code> for <code>n</code></td><td><code>XRange</code>, <code>PBsearch</code> ×2, <code>PGet</code>, <code>PSortRows</code></td></tr>
+    <tr><td><code>g10</code></td><td>next <code>num</code>: today's <code>num</code> merged with every added <code>n</code></td><td><code>PSortRows</code>, <code>PMergeRows</code></td></tr>
+    <tr><td>result</td><td>outputs (<code>seen</code>) and next state (<code>num</code>) back as boxed facts</td><td><code>PRowDec</code></td></tr>
+  </tbody>
+</table></div>
+<p>Here is <code>g9</code>, the join. This is the real printed code, simplified: the two loops are written as <code>for_each_index</code> and <code>for_range</code> (the original spells each out as a small recursive function), names are shortened, and line breaks are added.</p>
+<pre><code><span class="c">(* seen(rid, n) :- add(rid, n), num(n), 10 &lt; n *)</span>
+<span class="k">let</span> g9 =
+  for_each_index g4 (<span class="k">fun</span> k acc -&gt;                  <span class="c">(* XRange over add's table *)</span>
+    <span class="k">let</span> (rid, n) = Rt.vget g4 k <span class="k">in</span>
+    <span class="k">let</span> lo = Rt.bsearch (<span class="k">fun</span> f -&gt; compare f n &lt;  <span class="nn">0</span>) g6 <span class="k">in</span>   <span class="c">(* PBsearch: first num row = n *)</span>
+    <span class="k">let</span> hi = Rt.bsearch (<span class="k">fun</span> f -&gt; compare f n &lt;= <span class="nn">0</span>) g6 <span class="k">in</span>   <span class="c">(* just past the last one *)</span>
+    for_range lo hi acc (<span class="k">fun</span> j acc -&gt;
+      <span class="k">if</span> Rt.vget g6 j = n &amp;&amp; Rt.lt <span class="nn">10</span> n <span class="k">then</span> (rid, n) :: acc <span class="k">else</span> acc))
+  |&gt; Rt.sort_dedup compare_pair                    <span class="c">(* PSortRows *)</span>
+  |&gt; Rt.merge compare_pair (Rt.vto_list g7)        <span class="c">(* PMergeRows with seen's given rows *)</span>
+  |&gt; Rt.vec_of_list                                <span class="c">(* PArr: back to a table *)</span></code></pre>
+<p>Note what changed from the interpreter: <code>n</code> is an OCaml <code>int</code>, <code>num</code> is a sorted array, and the lookup is two binary searches instead of a map lookup on boxed values. <code>Rt.lt</code> and the other <code>Rt</code> calls raise <code>Rt.Bail</code> if an integer leaves the native range.</p>
+
+<h3>The same program with state kept in place (<code>genh</code>)</h3>
+<p>In the server, the state's tables are kept between ticks, so the step program gets <code>num</code>'s table from the last tick (<code>t0</code>) instead of rebuilding it. The printed step does this:</p>
+<ol>
+  <li><code>g4</code> = the carried <code>num</code> table, unchanged since the last tick.</li>
+  <li><code>g10</code> = <code>seen</code>, the same join as above, searching <code>num</code>'s carried table.</li>
+  <li><code>g11</code> = the added numbers <code>num</code> does not have yet (one binary search each).</li>
+  <li>Outputs: <code>seen</code>'s rows; the state gained <code>g11</code>; the state lost nothing.</li>
+  <li>New table = <code>Rt.vec_insert g4 g11</code>: <code>PInsRows</code>, an in-place insert into the same table.</li>
+</ol>
+<p>The server never rebuilds <code>num</code> from facts. It gets back just the change (added and removed facts), which is what storage and replication need anyway.</p>
+
+<h2 id="kinds">Kinds of generated code</h2>
+<p>The generator has four entry points. All are proved against <code>tick</code>.</p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Generator</th><th>Carries between ticks</th><th>Proof</th><th>Picked by</th></tr></thead>
+  <tbody>
+    <tr><td><code>gen</code></td><td>nothing; builds every table from facts each tick</td><td><code>GirProof.gen_run_spec</code></td><td><code>ol gen wasm</code>, tests</td></tr>
+    <tr><td><code>genc</code></td><td>one sorted table per state relation; each tick makes new ones</td><td><code>GirCarried.genc_tick_spec</code></td><td><code>OL_GEN_KIND</code> letter <code>c</code></td></tr>
+    <tr><td><code>genh</code></td><td>the same tables, updated in place with <code>PInsRows</code></td><td><code>GirInPlace.genh_tick_spec</code>, <code>GirFrame</code></td><td><code>h</code>; <code>w</code> is this code compiled to Wasm</td></tr>
+    <tr><td><code>genm</code></td><td>also every stratum's results, plus a "may have changed" flag per relation; skips strata whose inputs did not change</td><td><code>GirSkip.genm_tick_spec</code></td><td><code>m</code></td></tr>
+  </tbody>
+</table></div>
+<p>The carried kinds have three GIR programs each: <b>load</b> (facts → tables), <b>step</b> (one tick on the tables) and <b>dump</b> (tables → facts). <code>OL_GEN_KIND</code> lists letters to try in order (default <code>hmc</code>); the server takes the first kind that has registered code for this program (<code>Server.gen_mode</code>).</p>
+<div class="note">
+  <b>How the server holds it.</b> The server's state is a <code>GirServer.gst</code>: the evaluator's carried state plus the generated tables. Each tick, <code>gst_tick</code> runs the step if it has tables (or can load them). If the step bails, the evaluator runs the tick and the tables are dropped; the next tick loads them again from the state. For in-place code, a state hands its tables to at most one tick, so a rolled-back state reloads them. <code>gst_tick_spec</code> proves all of this equals <code>tick</code>.
+</div>
+
+<h2 id="ocaml">The OCaml backend</h2>
+<div class="two">
+  <div>
+    <h3 style="margin-top:8px">How it runs</h3>
+    <ol>
+      <li><code>ol gen code FILE OUT.cmxs</code> prints the GIR programs as an OCaml module and compiles it.</li>
+      <li><code>OL_GEN=1 ol run FILE --gen OUT.cmxs</code> loads it. Loading registers each function with <code>Gir_hook</code>, keyed by the GIR program it was printed from.</li>
+      <li>When the extracted core asks to run that GIR program (<code>ir_step</code>, <code>ir_load</code>, <code>ir_dump</code>, <code>ir_exec</code>), it gets the native function instead of the GIR semantics.</li>
+    </ol>
+  </div>
+  <div>
+    <h3 style="margin-top:8px">What is trusted</h3>
+    <ul>
+      <li>The printer (<code>girprint.ml</code>): each GIR construct prints to the OCaml construct with the same meaning. Locals get fresh names, so nothing shadows.</li>
+      <li>The runtime (<code>rt.ml</code>): one function per primitive, computing what <code>prim_sem</code> says, raising <code>Bail</code> where it has no result.</li>
+      <li><code>runtime/test/gen_agrees.ml</code> checks printed programs against the extracted GIR semantics. <code>OL_GEN=check</code> compares every tick with <code>ist_tick</code>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 id="wasm">The WebAssembly backend</h2>
+<p>Takes the in-place code (<code>genh</code>) and compiles it to a Wasm module that wasmtime runs inside the server's process. The state's tables live in the module's memory between ticks. No plugin and no OCaml compiler are needed at run time.</p>
+
+<h3>Step by step</h3>
+<ol>
+  <li><b>Rewrite.</b> <code>GirRetain</code> (on by default) keeps a table's storage when a replacement equals it. The fusion rewrites (<code>GirFuse*</code>, <code>OL_WASM_FUSE=1</code>) are opt-in: build strings in place, fold per group, move a view into its only reader, run a closure in one primitive. Each rewrite is proved to keep the result.</li>
+  <li><b>Type.</b> GIR has no types, but memory layout needs them. The compiler gives every expression a type (integer, string, tuple, list, array, carried table…). If it cannot, it refuses the program, and ticks run on the evaluator.</li>
+  <li><b>Lay out and emit.</b> Each type has a fixed layout (table above). Loops become Wasm loops; primitives become calls into the primitive library.</li>
+  <li><b>Encode.</b> The module becomes Wasm bytes (<code>WasmSubEncode</code>; trusted).</li>
+  <li><b>Compile.</b> wasmtime compiles it with Cranelift. The native code can be cached on disk (sandbox admission does this).</li>
+  <li><b>Register.</b> <code>girwasm.ml</code> registers the module's load, step and dump with <code>Gir_hook</code>, exactly like a printed OCaml module.</li>
+</ol>
+
+<h3>Memory during a tick</h3>
+<figure>
+  <div class="scroll">
+  <svg viewBox="0 0 1000 250" role="img" aria-labelledby="mem-title mem-desc">
+    <title id="mem-title">The module's linear memory during a step</title>
+    <desc id="mem-desc">From address zero: eight unused bytes, static data, the carried tables up to global 1, a gap for rows the step keeps, this tick's inputs written by the host, then the arena of everything the tick makes up to global 0, then free memory.</desc>
+    <defs>
+      <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" style="fill:var(--sheet)"/><line class="hatch-line" x1="0" y1="0" x2="0" y2="8"/></pattern>
+      <marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    </defs>
+    <text class="hd" x="20" y="22">LOW ADDRESSES</text>
+    <text class="hd" x="980" y="22" text-anchor="end">HIGH ADDRESSES</text>
+
+    <rect class="seg a" x="20" y="70" width="50" height="64"/>
+    <rect class="seg b" x="70" y="70" width="110" height="64"/>
+    <rect class="seg a" x="180" y="70" width="250" height="64"/>
+    <rect class="seg d" x="430" y="70" width="150" height="64"/>
+    <rect class="seg c" x="580" y="70" width="140" height="64"/>
+    <rect class="seg b" x="720" y="70" width="190" height="64"/>
+    <rect class="seg c" x="910" y="70" width="70" height="64" style="stroke-dasharray:4 4"/>
+
+    <text class="m" x="45" y="60" text-anchor="middle">0–8</text>
+    <text class="t" x="125" y="58" text-anchor="middle" style="font-size:14px">static data</text>
+    <text class="t" x="305" y="58" text-anchor="middle" style="font-size:14px">carried tables</text>
+    <text class="t" x="505" y="58" text-anchor="middle" style="font-size:14px">gap</text>
+    <text class="t" x="650" y="58" text-anchor="middle" style="font-size:14px">inputs</text>
+    <text class="t" x="815" y="58" text-anchor="middle" style="font-size:14px">arena</text>
+    <text class="t" x="945" y="58" text-anchor="middle" style="font-size:14px">free</text>
+
+    <text class="s" x="45" y="107" text-anchor="middle" style="font-size:11.5px">unused</text>
+    <text class="s" x="125" y="100" text-anchor="middle">constants</text>
+    <text class="s" x="125" y="117" text-anchor="middle">of the program</text>
+    <text class="s" x="305" y="100" text-anchor="middle">headers, rows and strings</text>
+    <text class="s" x="305" y="117" text-anchor="middle">of every state relation</text>
+    <text class="s" x="505" y="100" text-anchor="middle">room for rows</text>
+    <text class="s" x="505" y="117" text-anchor="middle">the step keeps</text>
+    <text class="s" x="650" y="100" text-anchor="middle">written by the host</text>
+    <text class="s" x="650" y="117" text-anchor="middle">through the codec</text>
+    <text class="s" x="815" y="100" text-anchor="middle">everything the</text>
+    <text class="s" x="815" y="117" text-anchor="middle">step makes</text>
+    <text class="s" x="945" y="107" text-anchor="middle">grows</text>
+
+    <path class="ln" d="M430,134 L430,170"/>
+    <text class="m" x="430" y="186" text-anchor="middle">global 1</text>
+    <text class="s" x="430" y="204" text-anchor="middle">top of what is kept</text>
+    <path class="ln" d="M910,134 L910,170"/>
+    <text class="m" x="910" y="186" text-anchor="middle">global 0</text>
+    <text class="s" x="910" y="204" text-anchor="middle">arena top</text>
+    <path class="ln" d="M590,226 L900,226" marker-end="url(#ah3)" marker-start="url(#ah3)"/>
+    <text class="s" x="745" y="244" text-anchor="middle">reused by the next step</text>
+  </svg>
+  </div>
+  <figcaption>Not to scale. Everything below global 1 is kept between ticks, and nothing there is written except by the in-place insert. A step puts the rows it keeps into the gap; then global 1 moves up past them. The inputs and the arena are reused by the next step (the arena top goes back to global 1). When the kept region passes a threshold (<code>OL_WASM_RECLAIM</code>), the host dumps the tables and loads them again, compact.</figcaption>
+</figure>
+
+<h3>One step</h3>
+<ol>
+  <li>The host writes the tick's input facts into memory past the gap, through the codec (<code>WasmCodec</code>, proved: decoding what was encoded gives the facts back), and raises the arena top past them.</li>
+  <li>The host calls the module's <code>step</code> with the inputs' address. The step reads the carried tables through their headers, computes, inserts new rows in place, and moves rows it keeps into the gap.</li>
+  <li>The step returns the address of a header listing the outputs, the facts the state gained, and the facts it lost. A trap returns -1.</li>
+  <li>The host decodes only those. The tables stay in the module; they are read back out only for a reclaim or a dump.</li>
+</ol>
+
+<h3>Primitive libraries</h3>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Library</th><th>What it is</th><th>Chosen by</th></tr></thead>
+  <tbody>
+    <tr><td><code>mixed_lib</code></td><td>proved instance where one exists; otherwise the unproved bench instance</td><td>default</td></tr>
+    <tr><td><code>proved_lib_st</code></td><td>only proved instances; refuses programs that need others</td><td><code>OL_WASM_LIB=proved</code></td></tr>
+    <tr><td><code>bench_lib</code></td><td>only the unproved instances, for A/B timing</td><td><code>OL_WASM_LIB=bench</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3>What is proved, what is not</h3>
+<div class="two">
+  <div class="note">
+    <b>Proved.</b> The compiler's code for every GIR construct (<code>GirWasmSimAll</code>). The proved primitives (<code>WasmLib</code>). The codec. A whole compiled tick equals <code>tick</code> (<code>compile_tick_tick</code>). For carried tables: load, dump and step (<code>load_sound</code>, <code>dump_sound</code>, <code>step_gst_sound</code>), for a library that meets the stated conditions; the all-proved library is shown to meet them.
+  </div>
+  <div class="note trusted">
+    <b>Trusted.</b> The encoder, wasmtime, the host glue (<code>girwasm.ml</code>). The unproved primitives in the default <code>mixed_lib</code>. Columns with nested types (tuples, sums, lists) go through a tested structured codec, not the proved flat one. So there is no single end-to-end theorem for every module the default backend runs.
+  </div>
+</div>
+
+<h2 id="failures">When it fails</h2>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>What happens</th><th>Outside a sandbox</th><th>In a sandbox</th></tr></thead>
+  <tbody>
+    <tr><td>Generated OCaml bails (integer too big, unexpected shape)</td><td>the evaluator runs this tick; tables rebuilt from the state next tick</td><td>not used</td></tr>
+    <tr><td>Wasm traps (integer overflow, memory limit, time limit)</td><td>the evaluator runs this tick; tables loaded again next tick</td><td>the instance stops before saving; no retry</td></tr>
+    <tr><td>The compiler refuses the program</td><td>all ticks run on the evaluator; <code>ol run</code> says so</td><td>admission fails</td></tr>
+    <tr><td>A tick is rolled back (failed check, failed save, dev time travel)</td><td>generated tables count as lost; reloaded from the state</td><td>tables loaded again from the state; a state-quota failure closes the instance</td></tr>
+    <tr><td><code>OL_GEN=check</code> finds a difference</td><td>prints the first relation that differs and exits</td><td>not available</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="hosts">Hosts: who runs which engine</h2>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Host</th><th>Code</th><th>Engine</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>ol run</code> server</td><td class="wrap"><code>runtime/src/server.ml</code></td><td>incremental; generated code with <code>OL_GEN</code>; Wasm only with <code>--sandbox</code></td><td>HTTP, WebSocket, SQLite; remote tick workers over a keyed link</td></tr>
+    <tr><td><code>ol instances</code></td><td class="wrap"><code>bin/instance_host.ml</code>, <code>src/instance.ml</code></td><td>Wasm only, compiled-only</td><td>many tenants; each instance has its own Wasm store, memory cap and database; code loaded from an admitted directory</td></tr>
+    <tr><td>Browser client</td><td class="wrap"><code>web/olweb.ml</code> → <code>ol.js</code></td><td><code>gst_tick</code>: the same extracted core, compiled by js_of_ocaml</td><td>loads <code>/client.olc</code> and <code>/client.plan</code>; no compiler or checker in the page</td></tr>
+    <tr><td>Docs playground</td><td class="wrap"><code>play/olplay.ml</code></td><td>the full compiler and checkers, then the same run as <code>ol.js</code></td><td>in the browser; proofs under step budgets</td></tr>
+    <tr><td>Cloudflare</td><td class="wrap"><code>web/olserve.ml</code> → <code>olserve.js</code>; <code>cloudflare/worker.js</code></td><td><code>gst_tick</code> in a Durable Object</td><td>the Worker stores each change before sending</td></tr>
+    <tr><td>Desktop apps</td><td class="wrap"><code>desktop/ol_desktop.ml</code>, <code>desktop_engine.ml</code></td><td><code>ist_tick</code> natively; Wasm with <code>OL_DESKTOP_BACKEND=wasm</code> or a built <code>.wasm</code> folder</td><td><code>check</code> mode compares Wasm with <code>tick</code>; a trap invalidates the instance, no fallback</td></tr>
+    <tr><td>Headless host</td><td class="wrap"><code>runtime/headless/</code></td><td>Wasm backend, from an exported bundle</td><td>compares each generated tick's next state and outputs with the reference before releasing effects</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="settings">Settings</h2>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Setting</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>OL_INCR=0</code></td><td>turn off the incremental evaluator; serial ticks use the reference <code>tick</code></td></tr>
+    <tr><td><code>OL_PLOCAL=1</code> / <code>check</code></td><td>partition-local ticks / also run the full tick and stop on a difference</td></tr>
+    <tr><td><code>--workers N</code></td><td>parallel batches on N domains</td></tr>
+    <tr><td><code>--remote-workers H:P,...</code>, <code>--worker-key FILE</code></td><td>also hand part of each batch to <code>ol worker</code> processes holding the same key</td></tr>
+    <tr><td><code>OL_GEN=1</code> / <code>check</code></td><td>use registered generated code / also compare every tick with <code>ist_tick</code></td></tr>
+    <tr><td><code>OL_GEN_KIND</code></td><td>kinds to try, in order (default <code>hmc</code>); <code>w</code> = Wasm</td></tr>
+    <tr><td><code>ol gen code FILE OUT.cmxs</code></td><td>print and build the OCaml plugin; run it with <code>--gen OUT.cmxs</code></td></tr>
+    <tr><td><code>ol gen wasm FILE</code></td><td>write the whole-tick Wasm module, for inspection</td></tr>
+    <tr><td><code>OL_GEN_TRACE=1</code></td><td>say where printed code bailed</td></tr>
+    <tr><td><code>OL_WASM_LIB</code></td><td><code>proved</code> or <code>bench</code> instead of the mixed library</td></tr>
+    <tr><td><code>OL_WASM_FUSE=1</code></td><td>turn on the fusion rewrites (off by default)</td></tr>
+    <tr><td><code>OL_WASM_RETAIN=0</code></td><td>turn off table retention (on by default)</td></tr>
+    <tr><td><code>OL_WASM_TIMEOUT_MS</code>, <code>OL_WASM_MAX_MEMORY</code></td><td>per-call time limit (default 5000 ms) and memory cap (default 1 GiB); a sandbox uses about 100 ms and 128 MiB</td></tr>
+    <tr><td><code>OL_WASM_GAP</code>, <code>OL_WASM_RECLAIM</code></td><td>the gap's size; when to dump and reload the tables compact</td></tr>
+    <tr><td><code>OL_WASM_PROF=1</code></td><td>print step counts, time per step, and reclaims at exit</td></tr>
+    <tr><td><code>OL_DESKTOP_BACKEND</code></td><td><code>native</code>, <code>wasm</code> or <code>check</code> for desktop apps</td></tr>
+  </tbody>
+</table></div>
+
+<footer>
+  Sources: <code>runtime/src/server.ml</code> (tick loop, <code>gen_mode</code>), <code>runtime/girhook/gir_hook.ml</code>, <code>runtime/gen/</code>, <code>runtime/wasmrt/girwasm.ml</code>, <code>theories/Gir.v</code>, <code>GirGen.v</code>, <code>GirServer.v</code>, <code>GirWasm.v</code>. Reference: <a href="language.md#generated-code-opt-in">Generated code</a>, <a href="language.md#what-is-trusted">What is trusted</a>, <a href="hosting-runtime.md">hosting runtime</a>. The companion page <a href="proof-stack.html">OL proof stack</a> shows how the proofs fit together.
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OL proof stack</title>
+<meta name="description" content="How OL's Rocq proofs build on each other, from values and expressions up to the WebAssembly backend.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap">
+<style>
+:root {
+  --paper: #eef2f5; --sheet: #ffffff; --ink: #1d2433; --muted: #5b6577; --rule: #d3dbe4; --soft: #e3e9ef;
+  --proof: #0e7a6b; --proof-bg: #e0f2ed; --warn: #8a5a00; --warn-bg: #fbf1dc;
+  --serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #151a21; --sheet: #1b222b; --ink: #dfe6ee; --muted: #97a3b4; --rule: #2e3845; --soft: #232b36;
+    --proof: #4cc2ab; --proof-bg: #15302b; --warn: #e5b45a; --warn-bg: #33291a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #151a21; --sheet: #1b222b; --ink: #dfe6ee; --muted: #97a3b4; --rule: #2e3845; --soft: #232b36;
+  --proof: #4cc2ab; --proof-bg: #15302b; --warn: #e5b45a; --warn-bg: #33291a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--serif); font-size: 18px; line-height: 1.55; }
+.page { max-width: 1100px; margin: 0 auto; padding: 36px 16px 72px; }
+a { color: var(--proof); }
+.kicker { font-family: var(--mono); font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: clamp(34px, 5.5vw, 48px); line-height: 1.08; margin: .15em 0 .3em; font-weight: 600; letter-spacing: -.01em; }
+h2 { font-size: 28px; line-height: 1.2; margin: 56px 0 8px; font-weight: 600; }
+h3 { font-size: 21px; margin: 0; font-weight: 600; }
+p, li { max-width: 48em; }
+.lead { font-size: 20.5px; margin: 0; }
+code { font-family: var(--mono); font-size: .8em; background: var(--soft); padding: .08em .32em; border-radius: 4px; word-break: break-word; }
+.stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; padding: 0; list-style: none; }
+.stats li { font-family: var(--mono); font-size: 13px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 999px; padding: 5px 12px; }
+.stats b { color: var(--proof); font-weight: 600; }
+.idea { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: idea; }
+.idea li { counter-increment: idea; position: relative; padding: 8px 0 8px 44px; border-bottom: 1px solid var(--rule); }
+.idea li:last-child { border-bottom: 0; }
+.idea li::before { content: counter(idea); position: absolute; left: 0; top: 8px; width: 28px; height: 28px; border-radius: 50%; background: var(--proof); color: var(--sheet); font-family: var(--mono); font-size: 14px; display: grid; place-items: center; }
+figure { margin: 20px 0 0; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 18px; }
+figcaption { font-size: 16.5px; color: var(--muted); margin-top: 12px; max-width: 54em; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll svg { display: block; min-width: 860px; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 15.5px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); }
+.sw { display: inline-block; width: 22px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 7px; border: 2px solid; }
+.sw.proved { border-color: var(--proof); background: var(--proof-bg); }
+.sw.trusted { border-color: var(--warn); background: var(--warn-bg); border-style: dashed; }
+
+/* the diagram */
+svg text { font-family: var(--serif); fill: var(--ink); }
+svg .bx { fill: var(--sheet); stroke: var(--rule); stroke-width: 1.5; }
+svg .bx.proved { fill: var(--proof-bg); stroke: var(--proof); }
+svg .bx.hub { fill: var(--ink); stroke: var(--ink); }
+svg .t { font-size: 15.5px; font-weight: 600; }
+svg .s { font-size: 13.5px; fill: var(--muted); }
+svg .m { font-family: var(--mono); font-size: 11.5px; fill: var(--proof); }
+svg .on-hub { fill: var(--sheet); }
+svg .hd { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; fill: var(--muted); }
+svg .ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+svg .ln.dash { stroke-dasharray: 5 5; }
+svg .ah { fill: var(--muted); }
+
+/* the stack */
+.stack { display: flex; flex-direction: column; gap: 0; margin-top: 18px; }
+.joint { text-align: center; color: var(--muted); font-family: var(--mono); font-size: 12px; line-height: 1; padding: 7px 0; }
+.layer { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 16px 18px 18px; }
+.layer > header, .sub > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 4px; }
+.n { font-family: var(--mono); font-size: 13px; color: var(--sheet); background: var(--proof); border-radius: 6px; padding: 2px 8px; }
+.count { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-left: auto; }
+.adds { color: var(--muted); font-size: 16.5px; margin: 0 0 12px; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; }
+.box { border: 1.5px solid var(--proof); background: var(--proof-bg); border-radius: 8px; padding: 9px 11px 10px; font-size: 16px; line-height: 1.4; }
+.box b { font-weight: 600; }
+.f { font-family: var(--mono); font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 3px; word-break: break-word; }
+.th { font-family: var(--mono); font-size: 11.5px; color: var(--proof); display: block; margin-top: 5px; word-break: break-word; }
+.box.trusted { border-color: var(--warn); background: var(--warn-bg); border-style: dashed; }
+.box.trusted .th { color: var(--warn); }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.sub { border: 1px solid var(--rule); border-radius: 10px; padding: 12px; }
+.sub h3 { font-size: 19px; }
+.sub .boxes { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+@media (max-width: 780px) { .split { grid-template-columns: 1fr; } }
+
+/* the trace */
+.trace { list-style: none; margin: 16px 0 0; padding: 0; }
+.trace li { position: relative; padding: 0 0 18px 34px; max-width: 54em; }
+.trace li::before { content: ""; position: absolute; left: 9px; top: 9px; width: 12px; height: 12px; border-radius: 50%; background: var(--proof); }
+.trace li::after { content: ""; position: absolute; left: 14px; top: 24px; bottom: 0; width: 2px; background: var(--rule); }
+.trace li:last-child::after { display: none; }
+.trace li.trusted::before { background: var(--warn); }
+
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 18px; }
+.card.trusted { border-color: var(--warn); border-style: dashed; }
+.card h3 { font-size: 19px; margin-bottom: 6px; }
+.card ul { margin: 0; padding-left: 20px; }
+.card li { margin: 5px 0; }
+@media (max-width: 780px) { .cols { grid-template-columns: 1fr; } }
+footer { margin-top: 56px; color: var(--muted); font-size: 15.5px; border-top: 1px solid var(--rule); padding-top: 14px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker">outcome-lang · how the proofs fit together</div>
+  <h1>OL proof stack</h1>
+  <p class="lead">OL's guarantees come from Rocq proofs. Each proof builds on the ones below it. This page shows the layers, what each layer adds, and how a promise in your program ends up true in the running server.</p>
+  <ul class="stats" aria-label="Size of the proof tree">
+    <li><b>264</b> Rocq files</li>
+    <li><b>~138,000</b> lines</li>
+    <li><b>0</b> <code>Admitted</code></li>
+    <li><b>0</b> <code>Axiom</code></li>
+    <li>longest import chain: <b>39</b> files</li>
+  </ul>
+</header>
+
+<h2>The one idea</h2>
+<ol class="idea">
+  <li>There is one definition of what a tick does: <code>tick</code> in <code>theories/Rules.v</code>. Everything else is measured against it.</li>
+  <li><code>tick</code> is proved to mean the right thing, to always finish, and to keep types.</li>
+  <li>Every promise checker (properties, keys, answers, deadlines, data flow, cost) is proved to be right <em>about <code>tick</code></em>.</li>
+  <li>Every faster way to run a tick is proved to give <em>the same answer as <code>tick</code></em>.</li>
+  <li>So a promise proved once is true on whichever engine runs your program.</li>
+</ol>
+
+<figure>
+  <div class="scroll">
+  <svg viewBox="0 0 1000 640" role="img" aria-labelledby="spine-title spine-desc">
+    <title id="spine-title">Everything points at tick</title>
+    <desc id="spine-desc">The tick function sits in the middle. Above it, three theorems about tick itself: right meaning, always finishes, types kept. On the left, seven promise checkers proved true on every tick. On the right, six engines proved to give the same answer as tick. Underneath, values, order and expressions.</desc>
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    </defs>
+
+    <!-- top: facts about tick itself -->
+    <rect class="bx proved" x="190" y="16" width="200" height="80" rx="9"/>
+    <text class="t" x="290" y="42" text-anchor="middle">Right meaning</text>
+    <text class="s" x="290" y="62" text-anchor="middle">result = least model</text>
+    <text class="m" x="290" y="82" text-anchor="middle">Semantics.tick_correct</text>
+
+    <rect class="bx proved" x="400" y="16" width="200" height="80" rx="9"/>
+    <text class="t" x="500" y="42" text-anchor="middle">Always finishes</text>
+    <text class="s" x="500" y="62" text-anchor="middle">enough fuel, every tick</text>
+    <text class="m" x="500" y="82" text-anchor="middle">Termination.tick_terminates</text>
+
+    <rect class="bx proved" x="610" y="16" width="200" height="80" rx="9"/>
+    <text class="t" x="710" y="42" text-anchor="middle">Types kept</text>
+    <text class="s" x="710" y="62" text-anchor="middle">well-typed in, well-typed out</text>
+    <text class="m" x="710" y="82" text-anchor="middle">Safety.tick_sound</text>
+
+    <path class="ln" d="M290,96 L455,262" marker-end="url(#ah)"/>
+    <path class="ln" d="M500,96 L500,262" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,96 L545,262" marker-end="url(#ah)"/>
+
+    <!-- center: tick -->
+    <rect class="bx hub" x="400" y="264" width="200" height="98" rx="12"/>
+    <text class="on-hub" x="500" y="302" text-anchor="middle" style="font-family:var(--mono);font-size:28px;font-weight:600">tick</text>
+    <text class="on-hub" x="500" y="326" text-anchor="middle" style="font-family:var(--mono);font-size:12px">theories/Rules.v</text>
+    <text class="on-hub" x="500" y="347" text-anchor="middle" style="font-size:14px">the one definition of a tick</text>
+
+    <!-- left: checkers -->
+    <text class="hd" x="20" y="126">PROMISE CHECKERS</text>
+    <text class="s" x="20" y="143">checker says yes ⇒ true on every tick</text>
+
+    <g>
+      <rect class="bx proved" x="20" y="156" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="176">always</text>
+      <text class="m" x="34" y="194">Props.props_ok</text>
+      <rect class="bx proved" x="20" y="212" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="232">always next</text>
+      <text class="m" x="34" y="250">Temporal.next_ok</text>
+      <rect class="bx proved" x="20" y="268" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="288">keys</text>
+      <text class="m" x="34" y="306">Static.*_keys_ok</text>
+      <rect class="bx proved" x="20" y="324" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="344">every request answered</text>
+      <text class="m" x="34" y="362">Answers.answers_ok</text>
+      <rect class="bx proved" x="20" y="380" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="400">eventually (deadlines)</text>
+      <text class="m" x="34" y="418">Live.lcheck_sound</text>
+      <rect class="bx proved" x="20" y="436" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="456">what outputs may reveal</text>
+      <text class="m" x="34" y="474">Flow.flow_check_sound</text>
+      <rect class="bx proved" x="20" y="492" width="270" height="48" rx="8"/>
+      <text class="t" x="34" y="512">tick cost within the limit</text>
+      <text class="m" x="34" y="530">CostCheck.sandbox_tick</text>
+    </g>
+    <path class="ln" d="M290,180 C350,180 350,284 398,284" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,236 C350,236 350,296 398,296" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,292 C350,292 350,306 398,306" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,348 C350,348 350,316 398,316" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,404 C350,404 350,326 398,326" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,460 C350,460 350,336 398,336" marker-end="url(#ah)"/>
+    <path class="ln" d="M290,516 C350,516 350,346 398,346" marker-end="url(#ah)"/>
+
+    <!-- right: engines -->
+    <text class="hd" x="710" y="126">ENGINES</text>
+    <text class="s" x="710" y="143">proved to give the same answer as tick</text>
+    <g>
+      <rect class="bx proved" x="710" y="156" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="176">incremental (the default)</text>
+      <text class="m" x="724" y="194">IncrState.ist_tick_spec</text>
+      <rect class="bx proved" x="710" y="216" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="236">only the partitions it touches</text>
+      <text class="m" x="724" y="254">PLocal.pl_tick_correct</text>
+      <rect class="bx proved" x="710" y="276" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="296">parallel batch = serial run</text>
+      <text class="m" x="724" y="314">Parallel.commit_serial</text>
+      <rect class="bx proved" x="710" y="336" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="356">generated OCaml code</text>
+      <text class="m" x="724" y="374">GirServer.gst_tick_spec</text>
+      <rect class="bx proved" x="710" y="396" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="416">Wasm, whole tick</text>
+      <text class="m" x="724" y="434">GirWasmTickGen.compile_tick_tick</text>
+      <rect class="bx proved" x="710" y="456" width="270" height="48" rx="8"/>
+      <text class="t" x="724" y="476">Wasm, tables kept in memory</text>
+      <text class="m" x="724" y="494">GirWasmCarriedStep.step_gst_sound</text>
+    </g>
+    <path class="ln" d="M710,180 C650,180 650,286 602,286" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,240 C650,240 650,298 602,298" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,300 C650,300 650,310 602,310" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,360 C650,360 650,322 602,322" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,420 C650,420 650,334 602,334" marker-end="url(#ah)"/>
+    <path class="ln" d="M710,480 C650,480 650,346 602,346" marker-end="url(#ah)"/>
+
+    <!-- bottom: foundations -->
+    <path class="ln dash" d="M500,362 L500,574"/>
+    <rect class="bx proved" x="20" y="576" width="960" height="50" rx="9"/>
+    <text class="t" x="500" y="598" text-anchor="middle">Underneath all of it: values, one total order, expressions</text>
+    <text class="m" x="500" y="616" text-anchor="middle">Types.v · Order.v · Expr.v (eval_sound)</text>
+  </svg>
+  </div>
+  <figcaption>Every arrow points at <code>tick</code>. Left: if a checker says yes, the promise holds on every tick. Right: each engine returns exactly what <code>tick</code> returns. Put together, anything proved on the left is true of whatever runs on the right. (The proofs cover the engines' logic. The tools that turn it into machine code are trusted; see the last section.)</figcaption>
+</figure>
+
+<h2>The stack, layer by layer</h2>
+<p>Top of the page is the top of the stack. Each layer only uses layers below it. Green boxes are proved. The dashed amber box is code that runs but is not proved.</p>
+<ul class="legend">
+  <li><span class="sw proved"></span>proved in Rocq</li>
+  <li><span class="sw trusted"></span>not proved (trusted or tested)</li>
+</ul>
+
+<div class="stack">
+
+  <section class="layer" aria-labelledby="l7">
+    <header><span class="n">7</span><h3 id="l7">Into OCaml</h3><span class="count">8 files</span></header>
+    <p class="adds">Turns the proved definitions into the code the runtime calls, and checks two whole example programs.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">extraction/Extract.v</span><b>The main extraction.</b> Writes <code>runtime/core/oc_core.ml</code>: the checkers, <code>tick</code>, the engines, the code generator, the Wasm compiler.</div>
+      <div class="box"><span class="f">ExtractWasmSub.v</span><b>The Wasm subset's interpreter</b>, so tests can compare it with wasmtime.</div>
+      <div class="box"><span class="f">ExtractDelegation.v · DelegationAssumptions.v</span><b>The delegation service</b> (see the side tower below).</div>
+      <div class="box"><span class="f">ArtifactAssumptions.v</span><b>The certificate theorem's assumptions</b>, printed in every build so they stay visible.</div>
+      <div class="box"><span class="f">tests/rocq/Examples.v · ServerProof.v · ProxyProof.v</span><b>Two worked programs</b>, proved end to end in the core: a server and a proxy.</div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l6">
+    <header><span class="n">6</span><h3 id="l6">WebAssembly backend</h3><span class="count">166 files</span></header>
+    <p class="adds">Compiles the IR from layer 5 to WebAssembly and proves the module computes what the IR computes. This is most of the tree.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">WasmSub · WasmSubTests · WasmSubEncode (3)</span><b>The target.</b> The small part of Wasm the compiler emits, with its meaning. The binary encoder is not proved.<span class="th">tested against wasmtime</span></div>
+      <div class="box"><span class="f">WasmCodec (1)</span><b>Facts in and out of memory.</b> Writes facts as bytes and reads them back.<span class="th">decode_encode, decode_rels_encode</span></div>
+      <div class="box"><span class="f">GirWasm · GirWasmAlloc · GirWasmTests (3)</span><b>The compiler.</b> Gives each IR expression a type, picks its memory layout, emits code.</div>
+      <div class="box"><span class="f">GirWasmProof · Sim · SimAll · Loop* · Cons · Map · … (23)</span><b>Construct by construct.</b> The code for each IR construct does what the IR says.<span class="th">GirWasmSimAll (all constructs)</span></div>
+      <div class="box"><span class="f">GirWasmFoot* and *Foot (20)</span><b>Footprints.</b> A value never reads memory that a later write changes.<span class="th">GirWasmFootAll</span></div>
+      <div class="box"><span class="f">WasmPrims · Merge* · Sort* · Search · Join · Escape · Parse · Group* · WasmLib … (36)</span><b>Primitives.</b> Sorting, merging, searching, strings: each Wasm function proved to compute its meaning.<span class="th">WasmLib.proved_lib</span></div>
+      <div class="box"><span class="f">GirWasmTick · TickOut · TickGen (3)</span><b>A whole tick.</b> Encode the inputs, run the module, decode the outputs: that is <code>tick</code>.<span class="th">compile_tick_tick</span></div>
+      <div class="box"><span class="f">GirWasmCarried* (56) · WasmInsRows* (13)</span><b>Tables kept in Wasm memory</b> between ticks: load, step, dump, and in-place row inserts.<span class="th">load_sound, dump_sound, step_gst_sound</span></div>
+      <div class="box"><span class="f">CompilerEquations* · CompilerRootProof · CompilerCertificate* · WasmCertificateBytes · ArtifactTranslation (7)</span><b>Certificates.</b> A checker that a given Wasm binary is exactly what the compiler and encoder make for a program, whoever produced the binary.<span class="th">artifact_translation_sound</span></div>
+      <div class="box trusted"><span class="f">GirWasmBench (1)</span><b>Unproved primitives.</b> Fill the gaps where no proved primitive exists yet. The default library mixes these with the proved ones.<span class="th">checked by tests and OL_GEN=check</span></div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l5">
+    <header><span class="n">5</span><h3 id="l5">Two branches on the evaluator</h3><span class="count">40 files</span></header>
+    <p class="adds">These two sit side by side. Neither uses the other. Both are proved against the evaluator in layer 4.</p>
+    <div class="split">
+      <div class="sub">
+        <header><h3>Code generator (GIR)</h3><span class="count">21 files</span></header>
+        <p class="adds">A small IR, a generator from programs to it, and proved rewrites.</p>
+        <div class="boxes">
+          <div class="box"><span class="f">Gir · GirFacts</span><b>The IR.</b> Values, expressions, primitives. Its meaning is a total function; "no result" means give up.</div>
+          <div class="box"><span class="f">GirGen · GirProof</span><b>The generator.</b> A program becomes one IR program for a whole tick.<span class="th">gen_run_spec: = tick</span></div>
+          <div class="box"><span class="f">GirCarried</span><b>Keep the state's tables</b> between ticks.<span class="th">genc_tick_spec</span></div>
+          <div class="box"><span class="f">GirInPlace · GirFrame</span><b>Update tables in place.</b> Only the new state holds them after.<span class="th">genh_tick_spec</span></div>
+          <div class="box"><span class="f">GirSkip</span><b>Skip strata</b> whose inputs did not change.<span class="th">genm_tick_spec</span></div>
+          <div class="box"><span class="f">GirServer · GirGenStateScope</span><b>Generated code inside the server</b>, with fallback to the evaluator.<span class="th">gst_tick_spec, gst_tick_compiled_agrees</span></div>
+          <div class="box"><span class="f">GirFuse* (9) · GirRetain · ClosureCore</span><b>Speed rewrites</b> (IR to IR): string builder, fold per group, view inlining, closure. Each keeps the result.<span class="th">fuse_*_ok, retain_step_ok</span></div>
+        </div>
+      </div>
+      <div class="sub">
+        <header><h3>Cost and limits</h3><span class="count">19 files</span></header>
+        <p class="adds">How much work a tick can do, and what a sandbox checks.</p>
+        <div class="boxes">
+          <div class="box"><span class="f">Cost</span><b>Budgeted evaluation</b> gives exactly the plain answer.<span class="th">eval_b_cost</span></div>
+          <div class="box"><span class="f">Bound</span><b>Static bounds:</b> each rule's cost is a polynomial in its input sizes.<span class="th">ebound_sound</span></div>
+          <div class="box"><span class="f">CostSort … CostIncr (13)</span><b>Cost of each part</b> of an incremental tick: sorting, maps, plans, aggregates, strata, next state.</div>
+          <div class="box"><span class="f">CostAnalysis</span><b>One bound W</b> on a whole tick, from the program and the limits.</div>
+          <div class="box"><span class="f">CostCheck · TickLimit · DbSize</span><b>What a sandbox checks</b> at start and on each tick.<span class="th">sandbox_tick</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l4">
+    <header><span class="n">4</span><h3 id="l4">The fast evaluator</h3><span class="count">15 files</span></header>
+    <p class="adds">What actually runs ticks by default. Every trick here changes how much work is done, never the result.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">Incr · IncrProof</span><b>Incremental tick.</b> Keep the relation map between ticks, add the inputs, rerun only what changed, return the next state as a change.<span class="th">itick_spec: = tick</span></div>
+      <div class="box"><span class="f">Ivm · IvmTick</span><b>Delete and rederive.</b> Update a non-recursive stratum from what changed.</div>
+      <div class="box"><span class="f">Plan · ReadPlan</span><b>Compiled rule bodies.</b> Variables become slots, lookups are chosen once.<span class="th">plan_out_eq</span></div>
+      <div class="box"><span class="f">Grid · GridPlan</span><b>Integer range joins</b> through grid buckets.<span class="th">grid_rexec_eq</span></div>
+      <div class="box"><span class="f">IdMap</span><b>Relations by number</b>, not by name.</div>
+      <div class="box"><span class="f">IncrMemo · SecondaryIndex · SecondaryTick · SparseIndex</span><b>Caches and indexes.</b> Bounded, and only ever change the work done.</div>
+      <div class="box"><span class="f">IncrState</span><b>The carried state</b> as one value the server holds.<span class="th">ist_tick_spec: = tick</span></div>
+      <div class="box"><span class="f">Carried</span><b>What the server carries.</b> Each step's added and removed facts are exactly the difference.<span class="th">step_built_ok</span></div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l3">
+    <header><span class="n">3</span><h3 id="l3">The outside world and scheduling</h3><span class="count">11 files</span></header>
+    <p class="adds">How events become facts, how messages go out, and how ticks can run side by side.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">Platform</span><b>Event to facts.</b> An HTTP request, socket message, clock or boot becomes input facts.<span class="th">inputs_of, input_contracts_ok_sound</span></div>
+      <div class="box"><span class="f">Protocol · ShowInj</span><b>Typed messages</b> survive the round trip through text.</div>
+      <div class="box"><span class="f">Json</span><b>JSON replies</b> decode to exactly the declared fields.<span class="th">json_get_spec</span></div>
+      <div class="box"><span class="f">Replica · Share</span><b>Shared state.</b> A client's copy matches the server's. All connections' messages computed at once.<span class="th">replica_correct, share_all_correct</span></div>
+      <div class="box"><span class="f">Codec</span><b>Files and worker messages.</b> The byte format the runtime reads and writes, a decoder that works on any input, and typed conversions.<span class="th">cd_roundtrip, prog_cd, db_cd</span></div>
+      <div class="box"><span class="f">Parallel</span><b>A batch of ticks</b> on one state, then commit a prefix: same as one by one.<span class="th">commit_serial</span></div>
+      <div class="box"><span class="f">Partition · PLocal · Commutation</span><b>Partitions.</b> A tick can run on only the partitions it may touch.<span class="th">pl_tick_correct</span></div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l2">
+    <header><span class="n">2</span><h3 id="l2">Promises</h3><span class="count">10 files</span></header>
+    <p class="adds">The checkers for what a program says about itself. Each "yes" is proved to mean the promise holds on every tick.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">Props</span><b><code>always</code></b> properties.<span class="th">props_ok</span></div>
+      <div class="box"><span class="f">Surface</span><b>What you wrote = what was proved.</b> The translation of written properties keeps their meaning.<span class="th">tr_sprop_ok, tr_key_ok</span></div>
+      <div class="box"><span class="f">Temporal</span><b><code>always next</code></b>: properties of the next state.<span class="th">next_ok</span></div>
+      <div class="box"><span class="f">Outcomes · Static</span><b>Keys</b>, checked each tick or proved before running.<span class="th">state_keys_ok, derived_keys_ok</span></div>
+      <div class="box"><span class="f">Answers</span><b>Every request gets a response.</b><span class="th">answers_ok, tick_answers</span></div>
+      <div class="box"><span class="f">Live</span><b><code>eventually</code></b>: things happen by a deadline.<span class="th">lcheck_sound</span></div>
+      <div class="box"><span class="f">Flow</span><b>Data flow.</b> Public outputs depend only on public data.<span class="th">flow_check_sound</span></div>
+      <div class="box"><span class="f">Keep · Cache</span><b><code>keep R.</code></b> means what it says. Re-used proofs are only re-used when what they read is unchanged.</div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l1">
+    <header><span class="n">1</span><h3 id="l1">The core language</h3><span class="count">5 files</span></header>
+    <p class="adds">Rules, programs, the checker that accepts a program, and the tick itself.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">Rules</span><b>Programs and <code>tick</code>.</b> Strata run in order, each until nothing new appears. Also the checker <code>wf_prog</code>.</div>
+      <div class="box"><span class="f">Safety</span><b>Types are kept.</b> Checked program + well-typed inputs ⇒ well-typed state and outputs.<span class="th">tick_sound</span></div>
+      <div class="box"><span class="f">Semantics</span><b>Right meaning.</b> The result is the least set of facts the rules force. No evaluation order, no fuel.<span class="th">tick_correct</span></div>
+      <div class="box"><span class="f">Termination</span><b>Always finishes.</b> A checked program can only make finitely many facts.<span class="th">tick_terminates</span></div>
+      <div class="box"><span class="f">TreeRows</span><b>Rows out of index trees</b>, in order.</div>
+    </div>
+  </section>
+  <div class="joint" aria-hidden="true">▲ rests on ▼</div>
+
+  <section class="layer" aria-labelledby="l0">
+    <header><span class="n">0</span><h3 id="l0">Foundations</h3><span class="count">4 files</span></header>
+    <p class="adds">Values and expressions. Nothing above can be stated without these.</p>
+    <div class="boxes">
+      <div class="box"><span class="f">Types</span><b>Values and types:</b> int, str, bool, unit, pairs, sums, lists.</div>
+      <div class="box"><span class="f">Order</span><b>One total order</b> on values, so sorted lists and aggregates come out the same every time.</div>
+      <div class="box"><span class="f">Expr</span><b>Expressions.</b> Pure, total, first order. Well-typed in, well-typed out.<span class="th">eval_sound</span></div>
+      <div class="box"><span class="f">Crypto</span><b>SHA-256, HMAC, PBKDF2</b> written as definitions. The fast versions are tested against them.</div>
+    </div>
+  </section>
+</div>
+
+<h3 style="margin-top:28px">Off to the side: the delegation service</h3>
+<p>A separate program with its own proofs and its own extraction. It only borrows expressions, JSON and the message format from the main stack.</p>
+<div class="boxes" style="margin-top:10px">
+  <div class="box"><span class="f">Delegation</span><b>Grants</b> that can only narrow as they are passed on.</div>
+  <div class="box"><span class="f">Coordination</span><b>The coordinator</b> as a simple spec over lists.</div>
+  <div class="box"><span class="f">CoordinationImpl</span><b>The fast version</b> with search trees, proved to match the spec.<span class="th">impl_step_refines</span></div>
+  <div class="box"><span class="f">DelegationProtocol · DelegationJournal</span><b>The wire format and the journal</b> that can be replayed.</div>
+</div>
+
+<h2>How one promise reaches the running server</h2>
+<p>Take <code>answers request(rid) by response(rid)</code>: every request gets a response. Here is the chain from source text to the running process.</p>
+<ol class="trace">
+  <li class="trusted"><b>You write it.</b> The parser and elaborator (<code>runtime/lang/</code>) turn it into a core claim. They are not trusted: <code>ol check --show-core</code> prints what was actually proved.</li>
+  <li><b>The columns are translated right.</b> <code>Surface.v</code> proves the claim's columns mean what the written ones do.</li>
+  <li><b>The checker proves it.</b> <code>Answers.answers_ok</code> says yes. <code>Answers.v</code> proves that yes means every tick's requests have responses (<code>tick_answers</code>). This is a statement about <code>tick</code>.</li>
+  <li><b>The program is accepted.</b> <code>wf_prog</code> (in <code>Rules.v</code>) accepts the core program, so <code>tick</code> is well-defined for it, finishes, and keeps types.</li>
+  <li><b>The server runs a faster engine.</b> By default that is <code>ist_tick</code>. <code>IncrState.ist_tick_spec</code> says it returns exactly what <code>tick</code> returns. So the promise holds for it too.</li>
+  <li><b>Or generated code runs.</b> <code>GirServer.gst_tick_spec</code> says the same for generated OCaml, and for Wasm through <code>step_gst_sound</code>.</li>
+  <li class="trusted"><b>It becomes machine code.</b> Extraction to OCaml, the OCaml compiler, and (for Wasm) the encoder and wasmtime are trusted, not proved.</li>
+</ol>
+
+<h2>What is not proved</h2>
+<p>The full table is <a href="language.md#what-is-trusted">What is trusted</a> in the reference. The short version:</p>
+<div class="cols">
+  <div class="card trusted">
+    <h3>Trusted, tested</h3>
+    <ul>
+      <li>Extraction from Rocq to OCaml, and the OCaml compiler.</li>
+      <li>Fast OCaml stand-ins for proved functions (strings, crypto, comparisons). Each is tested against its proved definition.</li>
+      <li>The IR-to-OCaml printer and its runtime (<code>runtime/gen/girprint.ml</code>, <code>rt.ml</code>).</li>
+      <li>The Wasm binary encoder, wasmtime, and the host glue (<code>runtime/wasmrt/girwasm.ml</code>).</li>
+      <li>The unproved Wasm primitives (<code>GirWasmBench</code>) in the default mixed library.</li>
+      <li>SQLite storage, sockets, the OS clock, ports, the desktop shim, and the remote workers' keyed link (its framing and MACs; the messages themselves are read by the proved codec).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Untrusted, but checked</h3>
+    <ul>
+      <li>The parser, type checker and desugaring (<code>runtime/lang/</code>). Their output must pass the proved checker <code>wf_prog</code>.</li>
+      <li>Lemma guessing, key guessing, data-flow labeling, certificate search. Every guess goes through a proved checker.</li>
+      <li>Counterexamples, suggested fixes, dev tools. They only explain or edit source; the checker still decides.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>
+  Where to look: <code>_CoqProject</code> lists every file in build order. <code>extraction/Extract.v</code> lists what reaches the runtime. <a href="internals.md">internals.md</a> maps files to the runtime. The companion page <a href="runtime-paths.html">OL runtime paths</a> shows what runs.
+  Counts are from this checkout's <code>_CoqProject</code> (2026-11-13).
+</footer>
+
+</div>
+</body>
+</html>
