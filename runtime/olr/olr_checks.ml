@@ -467,4 +467,62 @@ let () =
       ("scrollable list may shrink", ".list { overflow: auto; scrollbar-width: none }", 40);
       ("specified height caps the minimum", ".list { height: 30px }", 40);
       ("maximum height caps the minimum", ".list { max-height: 40px }", 40) ];
+  (* Windowing: the rows of a long list far from what is seen are skipped
+     (no children, no paint), keep the list's extent, come back when
+     scrolled to (after the draw that asks for them), and are hit where
+     they are drawn. *)
+  let win_css = reset ^
+    ".list { width: 300px; height: 100px; overflow: auto; scrollbar-width: none } " ^
+    ".row { height: 20px; background: #00f } .dot { width: 10px; height: 10px; background: #0f0 } " in
+  let win_els n =
+    el "div" "list" ~attrs:[ ("class", "list") ]
+    :: List.concat (List.init n (fun k ->
+         [ el "div" "row" ~parent:"list" ~key:k ~attrs:[ ("class", "row"); ("data-click", "") ];
+           el "div" "dot" ~parent:"row" ~pkey:k ~key:k ~attrs:[ ("class", "dot") ] ])) in
+  let win_run n evs =
+    let p = Lazy.force prog in
+    let st = ref (C.add_facts p.Olart.init []) in
+    let rid = ref 0 and apps = ref [] and out = ref [] in
+    let base = page_facts (win_els n) @ [ ("viewport", [ i 400; i 300 ]) ] in
+    let tick facts =
+      incr rid;
+      let inputs = List.map (fun (nm, vs) -> (Olart.intern nm, i !rid :: vs)) facts in
+      match C.tick 100_000 p.Olart.prog !st inputs with
+      | None -> failwith "out of fuel"
+      | Some (st', o) ->
+          st := st'; out := o;
+          apps := !apps @ List.filter (fun ((r, _) : C.fact) -> r = "app_click") o;
+          List.exists (fun ((r, _) : C.fact) -> r = "again") o in
+    (* as the host: a draw is ticks until none asks for another (at most five) *)
+    let draw facts =
+      let rec go k fs = if tick fs && k < 4 then go (k + 1) base in
+      go 0 facts in
+    draw (("sheet", [ s win_css ]) :: base);
+    List.iter (fun ev -> draw (ev :: base)) evs;
+    (!out, !apps) in
+  let has out color r = List.mem r (fills out color) in
+  let out, _ = win_run 60 [] in
+  check "windowing: a row in view is drawn" (has out blue (0, 0, 30000, 2000)) (show_rects (fills out blue));
+  check "windowing: and its child" (has out green (0, 0, 1000, 1000)) (show_rects (fills out green));
+  check "windowing: a far row is not painted" (not (has out blue (0, 59 * 2000, 30000, 2000))) "row 59 painted";
+  check "windowing: nor its child" (not (has out green (0, 59 * 2000, 1000, 1000))) "row 59's child painted";
+  check "windowing: fewer rows than the list has" (List.length (fills out green) < 60 && List.length (fills out green) >= 5)
+    (string_of_int (List.length (fills out green)));
+  (* the wheel, far past the end: the offset stops at content - room = 200 * 20 - 100 *)
+  let out, _ = win_run 200 [ ("wheel", [ i 50; i 50; i 5000 ]) ] in
+  let off = List.find_map (fun ((r, vs) : C.fact) -> match (r, vs) with
+    | "layer_off", [ C.VStr "list"; _; C.VInt o ] -> Some (Z.to_int o) | _ -> None) out in
+  check "windowing: the list's extent is that of all its rows" (off = Some 390000)
+    (match off with Some o -> string_of_int o | None -> "no offset");
+  check "windowing: the last row is drawn when scrolled to" (has out blue (0, 199 * 2000, 30000, 2000)) (show_rects (fills out blue));
+  check "windowing: with its child" (has out green (0, 199 * 2000, 1000, 1000)) (show_rects (fills out green));
+  check "windowing: still fewer rows than the list has" (List.length (fills out green) < 200) "all rows drawn";
+  (* a click where the last row is on the screen (its top at 3980 - 3900 = 80) *)
+  let _, apps = win_run 200 [ ("wheel", [ i 50; i 50; i 5000 ]); ("mouse", [ i 50; i 90 ]); ("press", [ i 50; i 90 ]); ("release", [ i 50; i 90 ]) ] in
+  check "windowing: a click lands on the row drawn there"
+    (List.exists (fun ((_, vs) : C.fact) -> match vs with [ C.VStr "row"; C.VInt k ] -> Z.to_int k = 199 | _ -> false) apps)
+    (String.concat " " (List.map (fun ((_, vs) : C.fact) -> match vs with [ C.VStr k; C.VInt y ] -> k ^ Z.to_string y | _ -> "?") apps));
+  (* a short list is not windowed: every row is drawn at once *)
+  let out, _ = win_run 10 [] in
+  check "windowing: a short list is drawn whole" (List.length (fills out green) = 10) (string_of_int (List.length (fills out green)));
   if !failures > 0 then (Printf.printf "%d failed\n" !failures; exit 1) else print_endline "all passed"

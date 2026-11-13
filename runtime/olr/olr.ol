@@ -320,7 +320,7 @@ meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pse
   v != "false".
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
 meets(k, y, ri, si, ci, j) :- tcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
-  not has_text(k, y).
+  not has_text(k, y), not skip(k, y).
 
 // :has(one simple selector): the elements with a descendant it matches (of
 // the selectors the sheet has)
@@ -448,7 +448,7 @@ dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j,
   v != "false".
 dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "disabled", _), eattr(k, y, "disabled", _).
 dstatic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "empty", _), not kids(k, y, _),
-  not has_text(k, y).
+  not has_text(k, y), not skip(k, y).
 
 view ddynamic_meets(k: str, y: int, ri: int, si: int, ci: int, j: int)
 ddynamic_meets(k, y, ri, si, ci, j) :- dcand(k, y, ri, si, ci), cc(ri, si, ci, j, _, "pseudo", "hover", _), hov(k, y).
@@ -3769,24 +3769,85 @@ page_in(1) :- pnode(_, _, _, _, _, _, _).
 view glyphs_in(n: int)
 glyphs_in(1) :- glyphs_sent(_).
 glyphs_in(1) :- glyph(_, _, _, _).
+// (the page as the app sent it: pn0, pa0, pt0; what is drawn of it: pn, pa,
+// pt, without what windowing leaves out, below)
+view pn0(k: str, y: int, pk: str, py: int, pos: int, tag: str)
+pn0(k, y, pk, py, pos, t) :- pnode(_, k, y, pk, py, pos, t).
+pn0(k, y, pk, py, pos, t) :- st_pn(k, y, pk, py, pos, t), not page_in(1).
+view pa0(k: str, y: int, n: str, v: str)
+pa0(k, y, n, v) :- pattr(_, k, y, n, v).
+pa0(k, y, n, v) :- st_pa(k, y, n, v), not page_in(1).
+view pt0(k: str, y: int, s: str)
+pt0(k, y, s) :- ptext(_, k, y, s).
+pt0(k, y, s) :- st_pt(k, y, s), not page_in(1).
+
+// ---------- windowing ----------
+//
+// The children of an element with many children (rows of a list, cards of
+// a grid) are drawn in full only near what is seen. One far from it is
+// skipped: it stays an element (so its siblings, the selectors on it and
+// its own box are as they were), but without its text and children, and as
+// tall as it last was (or as its measured siblings are, or a guess). So a
+// list of hundreds of rows costs the cascade, text and layout of the rows
+// in view, and one empty box each for the others.
+//
+// Which rows are skipped is decided from the last draw (state), before the
+// tree: a row seen before is drawn in full if its box was within a margin
+// of what its layers let through; a new row if it is among its parent's
+// first ones. A skipped row that turns out to be near what is seen asks
+// for another draw at once (again), which has it in full.
+fn win_min() = 24.          // children an element has for them to be windowed
+fn win_first() = 16.        // new children drawn in full before any draw says which are seen
+fn win_near() = 24000.      // a skipped row this close to what is seen has rows drawn in full (1/100 px):
+fn win_ahead() = 60000.     // those up to here, so a turn of the wheel seldom needs more
+fn win_far() = 120000.      // a row drawn in full is skipped again beyond this
+fn win_guess() = 3000.      // a skipped row's height when none of its siblings was ever measured
+view wkidn(pk: str, py: int, n: int)
+wkidn(pk, py, count()) :- pn0(_, _, pk, py, _, _).
+view wbig(pk: str, py: int)
+wbig(pk, py) :- wkidn(pk, py, n), n >= win_min().
+view wkl(pk: str, py: int, l: list<(int, str, int)>)
+wkl(pk, py, collect((pos, k, y))) :- pn0(k, y, pk, py, pos, _), wbig(pk, py).
+view wcand(k: str, y: int, pk: str, py: int, i: int)
+wcand(x.1.0, x.1.1, pk, py, i) :- wkl(pk, py, l), (i, x) in enumerate(l).
+view wrow(k: str, y: int)
+wrow(k, y) :- wcand(k, y, _, _, _).
+
+state st_wseen(k: str, y: int)            // a windowed row of the last draw
+state st_wshow(k: str, y: int)            // and near what was seen then
+state st_wpin(k: str, y: int)             // or holding the pointer, the press or the focus
+state st_wh(k: str, y: int, h: int)       // its height when last drawn in full
+state st_west(pk: str, py: int, h: int)   // the tallest row of a parent drawn in full
+
+view skip(k: str, y: int)
+skip(k, y) :- wrow(k, y), st_wseen(k, y), not st_wshow(k, y), not st_wpin(k, y).
+skip(k, y) :- wcand(k, y, _, _, i), not st_wseen(k, y), i >= win_first().
+view skiph(k: str, y: int, h: int)
+skiph(k, y, h) :- skip(k, y), st_wh(k, y, h).
+skiph(k, y, h) :- skip(k, y), not st_wh(k, y, _), wcand(k, y, pk, py, _), st_west(pk, py, h).
+skiph(k, y, win_guess()) :- skip(k, y), not st_wh(k, y, _), wcand(k, y, pk, py, _), not st_west(pk, py, _).
+fn win_style(h: int) =
+  "visibility:hidden;box-sizing:border-box;flex-shrink:0;min-height:0;height:" ++ show(h / 100) ++ "." ++ take("00", 2 - len(show(h % 100))) ++
+  show(h % 100) ++ "px".
+
 view pn(k: str, y: int, pk: str, py: int, pos: int, tag: str)
-pn(k, y, pk, py, pos, t) :- pnode(_, k, y, pk, py, pos, t).
-pn(k, y, pk, py, pos, t) :- st_pn(k, y, pk, py, pos, t), not page_in(1).
+pn(k, y, pk, py, pos, t) :- pn0(k, y, pk, py, pos, t), not skip(pk, py).
 view pa(k: str, y: int, n: str, v: str)
-pa(k, y, n, v) :- pattr(_, k, y, n, v).
-pa(k, y, n, v) :- st_pa(k, y, n, v), not page_in(1).
+pa(k, y, n, v) :- pa0(k, y, n, v), not skip(k, y).
+pa(k, y, n, v) :- pa0(k, y, n, v), skip(k, y), n != "style".
+pa(k, y, "style", v ++ ";" ++ win_style(h)) :- pa0(k, y, "style", v), skiph(k, y, h).
+pa(k, y, "style", win_style(h)) :- skiph(k, y, h), not pa0(k, y, "style", _).
 view pt(k: str, y: int, s: str)
-pt(k, y, s) :- ptext(_, k, y, s).
-pt(k, y, s) :- st_pt(k, y, s), not page_in(1).
+pt(k, y, s) :- pt0(k, y, s), not skip(k, y).
 view gl(f: int, g: str, w: int)
 gl(f, g, w) :- glyph(_, f, g, w).
 gl(f, g, w) :- st_gl(f, g, w), not glyphs_in(1).
 state st_pn(k: str, y: int, pk: str, py: int, pos: int, tag: str)
-next st_pn(k, y, pk, py, pos, t) :- pn(k, y, pk, py, pos, t).
+next st_pn(k, y, pk, py, pos, t) :- pn0(k, y, pk, py, pos, t).
 state st_pa(k: str, y: int, n: str, v: str)
-next st_pa(k, y, n, v) :- pa(k, y, n, v).
+next st_pa(k, y, n, v) :- pa0(k, y, n, v).
 state st_pt(k: str, y: int, s: str)
-next st_pt(k, y, s) :- pt(k, y, s).
+next st_pt(k, y, s) :- pt0(k, y, s).
 state st_gl(f: int, g: str, w: int)
 next st_gl(f, g, w) :- gl(f, g, w).
 input mouse(rid: int, x: int, y: int)              // the pointer moved to (x, y), px
@@ -4131,6 +4192,37 @@ widget_focus(1) :- focused(k, y), widget(k, y).
 again(1) :- wheel(_, _, _, _).
 again(1) :- dwell(_).
 again(1) :- settext(_, _, _, _).
+
+// windowing, after the draw: where each windowed row is against what its
+// layers let through (top, bottom; the band seen), which rows the next draw
+// has in full, and what it knows of their heights
+view wspan(k: str, y: int, t: int, b: int, v0: int, v1: int)
+wspan(k, y, yy, yy + h, 0, vh) :- wrow(k, y), box(k, y, k, 0), geo(k, y, _, yy, _, h), not ldepth(k, y, _), vp(_, vh).
+wspan(k, y, yy - s, yy + h - s, vy0, vy1) :- wrow(k, y), box(k, y, k, 0), geo(k, y, _, yy, _, h), blayer(k, y, lk, ly),
+  lvis(lk, ly, _, vy0, _, vy1), soff(k, y, s).
+view wwant(k: str, y: int)
+wwant(k, y) :- wspan(k, y, t, b, v0, v1), t < v1 + win_near(), b > v0 - win_near().
+view wload(k: str, y: int)
+wload(k, y) :- wspan(k, y, t, b, v0, v1), t < v1 + win_ahead(), b > v0 - win_ahead().
+view wkeep(k: str, y: int)
+wkeep(k, y) :- wspan(k, y, t, b, v0, v1), t < v1 + win_far(), b > v0 - win_far().
+view wtrig(n: int)
+wtrig(1) :- wwant(k, y), skip(k, y).
+next st_wseen(k, y) :- wrow(k, y).
+next st_wshow(k, y) :- wwant(k, y).
+next st_wshow(k, y) :- wload(k, y), wtrig(1).
+next st_wshow(k, y) :- wkeep(k, y), not skip(k, y).
+next st_wpin(a, ay) :- sneed(k, y), selfanc(k, y, a, ay), wrow(a, ay).
+view wfull(k: str, y: int, pk: str, py: int, h: int)
+wfull(k, y, pk, py, h) :- wcand(k, y, pk, py, _), not skip(k, y), box(k, y, k, 0), geo(k, y, _, _, _, h).
+next st_wh(k, y, h) :- wfull(k, y, _, _, h).
+next st_wh(k, y, h) :- skip(k, y), st_wh(k, y, h).
+view wmeas(pk: str, py: int, h: int)
+wmeas(pk, py, max(h)) :- wfull(_, _, pk, py, h).
+next st_west(pk, py, h) :- wmeas(pk, py, h).
+next st_west(pk, py, h) :- st_west(pk, py, h), wbig(pk, py), not wmeas(pk, py, _).
+// a skipped row is near what is seen: drawn again, with it in full
+again(1) :- wtrig(1).
 
 // ---------- dragging ----------
 //
