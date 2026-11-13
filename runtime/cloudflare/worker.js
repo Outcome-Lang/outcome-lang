@@ -19,7 +19,9 @@
 //   declare clock(rid): a deadline is met within a minute, not a second.
 //   With instances, an index object remembers which instances exist.
 // - [to net] requests are made with fetch(), from the contract alone;
-//   secrets are the Worker's secrets (wrangler secret put NAME).
+//   secrets are the Worker's secrets (wrangler secret put NAME). A streamed
+//   reply (reply stream sse / lines) is read one piece at a time: each
+//   piece's tick runs before the next piece is read.
 // - The platform's ports: "%blobs" keeps files in R2 (the BLOBS binding),
 //   outside the state: PUT /__blob?name=... stores a body under a fresh id
 //   and the program learns of it as blob_stored(rid, id, user, name, ctype,
@@ -195,6 +197,129 @@ const encodeMessage = (name, fields) => [name, ...fields.map(encodeField)].join(
 // ---------- the program ----------
 
 const MAX_BODY = 1 << 20; // a reply from the network, and a request's body
+const MAX_STREAMS = 64; // streamed replies open at once
+const STREAM_IDLE = 60000; // a stream that sends nothing for this long (ms) is closed
+// The longest piece of a streamed reply, in bytes; a longer one is cut. It is
+// this small because the verified message decoder (Protocol.dec_field, as
+// js_of_ocaml compiles it) recurses once for each byte of a message, and a
+// JavaScript stack holds only some 9000 such calls: a longer piece would
+// fail its tick. (ol run, on OCaml's stack, takes pieces of a whole value.)
+const STREAM_PIECE = 4096;
+
+// ---------- replies from the network, read with a bound ----------
+
+// At most max bytes of a reply's body, as text; the rest is not read.
+async function readCapped(res, max) {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const parts = [];
+  let n = 0;
+  try {
+    while (n < max) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value.subarray(0, max - n));
+      n += Math.min(value.length, max - n);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return fromUtf8.decode(all);
+}
+
+// The lines of a body, as read() gives it (null at its end), without their
+// line ends, each with whether a line end followed it (false only for what
+// is left when the body ends). A line longer than cap bytes is cut there and
+// the rest of it dropped, so no more than cap bytes and one read are held.
+async function* linesOf(read, cap) {
+  let buf = new Uint8Array(0), skipping = false;
+  for (;;) {
+    const data = await read();
+    if (data === null) {
+      if (buf.length && !skipping) yield [buf, false];
+      return;
+    }
+    if (!data.length) continue;
+    const joined = new Uint8Array(buf.length + data.length);
+    joined.set(buf);
+    joined.set(data, buf.length);
+    buf = joined;
+    for (;;) {
+      const i = buf.indexOf(10);
+      if (i < 0) {
+        if (skipping) buf = new Uint8Array(0);
+        else if (buf.length > cap) {
+          yield [buf.subarray(0, cap), true];
+          buf = new Uint8Array(0);
+          skipping = true;
+        }
+        break;
+      }
+      let line = buf.subarray(0, i);
+      buf = buf.subarray(i + 1);
+      if (skipping) { skipping = false; continue; }
+      if (line.length && line[line.length - 1] === 13) line = line.subarray(0, line.length - 1);
+      yield [line.subarray(0, cap), true];
+    }
+  }
+}
+
+// bytes, at most limit of them, not ending inside a UTF-8 character
+function cutBytes(piece, limit) {
+  if (piece.length <= limit) return piece;
+  let i = limit;
+  while (i > 0 && (piece[i] & 0xc0) === 0x80) i--;
+  return piece.subarray(0, i);
+}
+
+// The pieces of a streamed body, as text: its non-empty lines ("lines"), or
+// the data of its server-sent events ("sse": the data lines of each event,
+// joined by newlines; an event ends at an empty line, and one the body ends
+// inside is dropped). Each is masked, then cut to limit bytes.
+// (runtime/ports/olnet.py's pieces, for ol run, is the same.)
+async function* streamPieces(read, kind, limit, secrets = []) {
+  // lines are held a little past the limit: a secret that starts before it is
+  // masked whole, and the cut can find a character boundary
+  const extra = Math.max(0, ...secrets.map((x) => utf8.encode(x).length));
+  const mask = (bytes) => {
+    let t = fromUtf8.decode(bytes);
+    for (const x of secrets) if (x) t = t.split(x).join("*".repeat(x.length));
+    return utf8.encode(t);
+  };
+  if (kind === "lines") {
+    for await (const [line] of linesOf(read, limit + extra + 4)) {
+      if (line.length) yield fromUtf8.decode(cutBytes(mask(line), limit));
+    }
+    return;
+  }
+  let data = [], size = 0, has = false;
+  const isData = (l) => l.length >= 4 && l[0] === 100 && l[1] === 97 && l[2] === 116 && l[3] === 97 && (l.length === 4 || l[4] === 58);
+  for await (const [line, ended] of linesOf(read, limit + extra + 10)) {
+    if (!ended) return;
+    if (!line.length) {
+      if (has) {
+        const all = new Uint8Array(size);
+        let at = 0;
+        for (const part of data) { all.set(part, at); at += part.length; }
+        yield fromUtf8.decode(cutBytes(all, limit));
+      }
+      data = []; size = 0; has = false;
+    } else if (isData(line)) {
+      let v = line.subarray(Math.min(5, line.length));
+      if (v.length && v[0] === 32) v = v.subarray(1);
+      v = mask(v);
+      if (size <= limit) {
+        if (has) { data.push(utf8.encode("\n")); size += 1; }
+        data.push(v);
+        size += v.length;
+      }
+      has = true;
+    }
+  }
+}
 
 // The relation a stored fact (Olart's s-expression, "(#4:post ...)") is of.
 function relOf(fact) {
@@ -215,6 +340,7 @@ export class OLProgram {
     this.sockets = new Map(); // connection id -> WebSocket
     this.replies = new Map(); // with config.cacheGets: GET target -> reply, until the state changes
     this.pending = new Map(); // rid of a request being answered -> its tick's port facts (blob_send)
+    this.streams = new Map(); // an open streamed reply: its request's message -> { stopped, abort }
     this.name = null; // the instance's name, once a request told it
     this.started = false;
     ctx.blockConcurrencyWhile(async () => this.start());
@@ -477,11 +603,38 @@ export class OLProgram {
   // A [to net] request, built from its contract alone (runtime/ports/olnet.py
   // does the same for ol run); the reply comes back as the event NAME_reply,
   // and its JSON data (reply json(...)) is decoded by the verified decoder.
+  //
+  // A streamed reply (the contract's stream: "sse" or "lines") that is 2xx
+  // comes back piece by piece, as NAME_chunk(fields..., seq, status, piece);
+  // NAME_reply(fields..., status, "") ends it (status 0 and the reason, if it
+  // broke). Each piece's tick runs before the next piece is read, so the
+  // object holds one piece of a stream however long it goes on, and the
+  // service is slowed to the program's pace. NAME_stop(fields...) closes the
+  // stream with those fields; a request with the fields of a stream that is
+  // still open is not made.
   async net(name, text) {
     const c = this.nets[name];
+    if (!c) {
+      // NAME_stop: close that stream (synchronously: a piece's tick that
+      // stops its stream has done so before the next piece is read)
+      const base = name.endsWith("_stop") ? name.slice(0, -5) : "";
+      const st = this.nets[base]?.stream ? this.streams.get(base + text.slice(name.length)) : undefined;
+      if (st) { st.stopped = true; st.abort.abort(); }
+      return;
+    }
     const [, fields] = decodeMessage(text);
     const secrets = [];
     let status = 0, body = "";
+    let st = null;
+    if (c.stream) {
+      if (this.streams.has(text)) return; // already open with these fields
+      if (this.streams.size >= MAX_STREAMS) {
+        this.apply(this.ol.extern(Date.now(), encodeMessage(name + "_reply", [...fields, 0, `too many open streams (${MAX_STREAMS})`])), `${name}_reply`);
+        return;
+      }
+      st = { stopped: false, abort: new AbortController() };
+      this.streams.set(text, st);
+    }
     try {
       const values = c.fields.map((f, i) => [f, fields[i]]).concat(c.fixed);
       const headers = {};
@@ -531,14 +684,60 @@ export class OLProgram {
         send = (u, init) => stub.fetch(u, init);
       }
       // no redirects: a request (and its secret) only ever goes to the contract's URL
-      const res = await send(url, { method: c.method, headers, body: data, redirect: "manual" });
+      const res = await send(url, { method: c.method, headers, body: data, redirect: "manual", signal: st ? st.abort.signal : undefined });
       status = res.status;
-      body = (await res.text()).slice(0, MAX_BODY);
+      if (st && res.ok && res.body) {
+        const reader = res.body.getReader();
+        // a read that waits longer than STREAM_IDLE ends the stream
+        let idle;
+        const read = async () => {
+          const timeout = new Promise((_, no) => { idle = setTimeout(() => no(new Error("no data for " + STREAM_IDLE / 1000 + " s")), STREAM_IDLE); });
+          try {
+            const { done, value } = await Promise.race([reader.read(), timeout]);
+            return done ? null : value;
+          } finally {
+            clearTimeout(idle);
+          }
+        };
+        try {
+          let seq = 0;
+          for await (const piece of streamPieces(read, c.stream, STREAM_PIECE, secrets)) {
+            if (st.stopped) break;
+            // the piece's tick, before anything more is read
+            this.apply(this.ol.extern(Date.now(), encodeMessage(name + "_chunk", [...fields, seq++, status, piece])), `${name}_chunk`);
+            if (st.stopped) break;
+          }
+        } catch (e) {
+          if (!st.stopped) {
+            status = 0;
+            body = "the stream broke: " + String(e && e.message || e);
+          }
+        } finally {
+          reader.cancel().catch(() => {});
+        }
+      } else {
+        // read a little past the cut, so a secret that starts before it is read whole
+        const extra = Math.max(0, ...secrets.map((x) => utf8.encode(x).length));
+        body = await readCapped(res, MAX_BODY + extra);
+      }
     } catch (e) {
-      status = 0;
-      body = String(e && e.message || e);
+      if (!(st && st.stopped && status)) {
+        status = 0;
+        body = st && st.stopped ? "closed before the reply began" : String(e && e.message || e);
+      }
+    } finally {
+      if (st) this.streams.delete(text);
     }
     for (const s of secrets) if (s) body = body.split(s).join("*".repeat(s.length));
-    this.apply(this.ol.extern(Date.now(), encodeMessage(name + "_reply", [...fields, status, body])), `${name}_reply`);
+    // the bound is in bytes, as ol run's is
+    if (utf8.encode(body).length > MAX_BODY) body = fromUtf8.decode(cutBytes(utf8.encode(body), MAX_BODY));
+    const reply = (st, b) => this.apply(this.ol.extern(Date.now(), encodeMessage(name + "_reply", [...fields, st, b])), `${name}_reply`);
+    try {
+      reply(status, body);
+    } catch (e) {
+      // the tick could not take the reply in (a body too large for it):
+      // the program still learns that its request is over
+      reply(0, "the reply could not be read: " + String(e && e.message || e));
+    }
   }
 }

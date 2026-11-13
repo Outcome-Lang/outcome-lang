@@ -592,6 +592,7 @@ type net = {
   nfields : string list;
   nbody : string; (* a body template ("" none) *)
   nblob : string; (* the field whose file is the body ("" none) *)
+  nstream : string; (* a streamed reply's pieces: "sse" or "lines" ("" not streamed) *)
 }
 
 type server = {
@@ -644,11 +645,13 @@ let net_sx (n : net) =
   L [ S n.nname; S n.nmethod; S n.nurl;
       L (List.map (fun (h, parts) -> L [ S h; L (List.map (fun (sec, t) -> L [ A (if sec then "secret" else "text"); S t ]) parts) ]) n.nheaders);
       L (List.map (fun (f, v) -> L [ S f; value_sx v ]) n.nfixed);
-      L (List.map (fun f -> S f) n.nfields); S n.nbody; S n.nblob ]
+      L (List.map (fun f -> S f) n.nfields); S n.nbody; S n.nblob; S n.nstream ]
 
-let sx_net = function
-  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields; S nbody; S nblob ] ->
-      { nname; nmethod; nurl; nbody; nblob;
+let rec sx_net = function
+  (* before streamed replies: no stream *)
+  | L [ nname; nmethod; nurl; hs; fixed; fields; nbody; nblob ] -> sx_net (L [ nname; nmethod; nurl; hs; fixed; fields; nbody; nblob; S "" ])
+  | L [ S nname; S nmethod; S nurl; L hs; L fixed; L fields; S nbody; S nblob; S nstream ] ->
+      { nname; nmethod; nurl; nbody; nblob; nstream;
         nheaders =
           List.map
             (function

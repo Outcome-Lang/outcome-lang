@@ -234,6 +234,15 @@ and net_decl = {
       (* [reply json(text: str, n: int from usage.total, tags: list<str> from labels[])]:
          a 2xx reply's JSON body has these fields, which come in as NAME_data
          (theories/Json.v) *)
+  nstream : string option;
+      (* [reply stream sse] / [reply stream lines]: the reply's body comes in piece by
+         piece, each server-sent event ("sse") or line ("lines") as a NAME_chunk fact
+         on a tick of its own; with [json(...)], a piece that is a JSON object with
+         those fields also comes in as NAME_event (not NAME_data). NAME_reply ends
+         the stream, and the output NAME_stop closes it *)
+  nstop : (net_src * pos) list option;
+      (* [stop when SOURCES]: what may decide whether a stream is closed, besides
+         what the request itself may depend on *)
   npos : pos;
 }
 

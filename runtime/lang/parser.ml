@@ -1007,7 +1007,72 @@ let rec parse_decl s =
         | t -> error (pos s) "expected a string or secret NAME but found %s" (show_token t)
       in
       let meth = ref None and headers = ref [] and froms = ref [] and whn = ref None and reply = ref None in
+      let stream = ref None and stop = ref None in
       let body = ref None and blob = ref None in
+      (* the fields of [json(...)], after its opening parenthesis *)
+      let reply_fields s =
+        (* a path into the body: KEY, then .key or [index] or ["key"];
+           the first key may be a string too ("content-type") *)
+        let path s =
+          let first =
+            match peek s with
+            | IDENT k -> advance s; k
+            | STRING k -> advance s; k
+            | t -> error (pos s) "expected a path into the reply's body (key.key[0]...) but found %s" (show_token t)
+          in
+          let rec more acc =
+            match (peek s, peek2 s) with
+            | FIELD c, _ -> advance s; more (JSKey c :: acc)
+            | SYM ".", IDENT c -> advance s; advance s; more (JSKey c :: acc)
+            | SYM "[", INT n ->
+                advance s;
+                advance s;
+                expect_sym s "]";
+                if Z.sign n < 0 then error (pos s) "an index into a reply's array is 0 or more";
+                more (JSIdx (Z.to_int n) :: acc)
+            | SYM "[", STRING k ->
+                advance s;
+                advance s;
+                expect_sym s "]";
+                more (JSKey k :: acc)
+            | SYM "(", IDENT "json" ->
+                advance s;
+                advance s;
+                expect_sym s ")";
+                more (JSParse :: acc)
+            | _ -> List.rev acc
+          in
+          more [ JSKey first ]
+        in
+        let fs =
+          list_until s
+            (fun s ->
+              let f = ident s in
+              expect_sym s ":";
+              let t = parse_type s in
+              let p = if peek s = KW "from" then (advance s; path s) else [ JSKey f ] in
+              (* PATH[]: a list, each element itself; PATH[] (p, q): each
+                 element a tuple of what the paths find in it *)
+              let parts =
+                if peek s = SYM "[]" || (peek s = SYM "[" && peek2 s = SYM "]") then begin
+                  if peek s = SYM "[]" then advance s else (advance s; advance s);
+                  if peek s = SYM "(" then begin
+                    advance s;
+                    let ps = list_until s path ")" in
+                    expect_sym s ")";
+                    if ps = [] then error (pos s) "a list field's element paths: (key, key.key, ...)";
+                    Some ps
+                  end
+                  else Some [ [] ]
+                end
+                else None
+              in
+              { jname = f; jty = t; jpath = p; jparts = parts })
+            ")"
+        in
+        expect_sym s ")";
+        fs
+      in
       let rec clauses () =
         match (peek s, peek2 s) with
         | SYM ".", _ -> ()
@@ -1023,73 +1088,37 @@ let rec parse_decl s =
             expect_sym s "=";
             headers := (h, sep_by s part "++") :: !headers;
             clauses ()
+        | IDENT "reply", IDENT "stream" ->
+            (* [reply stream sse] or [reply stream lines], then json(...) or nothing *)
+            let rp = pos s in
+            if !reply <> None || !stream <> None then error rp "%s has one reply clause" nname;
+            advance s;
+            advance s;
+            (match peek s with
+             | IDENT (("sse" | "lines") as k) -> advance s; stream := Some k
+             | t ->
+                 error (pos s)
+                   "expected how the stream is cut into pieces, sse (server-sent events) or lines, but found %s"
+                   (show_token t));
+            if peek s = IDENT "json" then begin
+              advance s;
+              expect_sym s "(";
+              reply := Some (reply_fields s, rp)
+            end;
+            clauses ()
+        | IDENT "stop", IDENT "when" ->
+            if !stop <> None then error (pos s) "%s has one stop when clause" nname;
+            advance s;
+            advance s;
+            stop := Some (sep_by s source ",");
+            clauses ()
         | IDENT "reply", IDENT "json" ->
             let rp = pos s in
-            if !reply <> None then error rp "%s has one reply clause" nname;
+            if !reply <> None || !stream <> None then error rp "%s has one reply clause" nname;
             advance s;
             advance s;
             expect_sym s "(";
-            (* a path into the body: KEY, then .key or [index] or ["key"];
-               the first key may be a string too ("content-type") *)
-            let path s =
-              let first =
-                match peek s with
-                | IDENT k -> advance s; k
-                | STRING k -> advance s; k
-                | t -> error (pos s) "expected a path into the reply's body (key.key[0]...) but found %s" (show_token t)
-              in
-              let rec more acc =
-                match (peek s, peek2 s) with
-                | FIELD c, _ -> advance s; more (JSKey c :: acc)
-                | SYM ".", IDENT c -> advance s; advance s; more (JSKey c :: acc)
-                | SYM "[", INT n ->
-                    advance s;
-                    advance s;
-                    expect_sym s "]";
-                    if Z.sign n < 0 then error (pos s) "an index into a reply's array is 0 or more";
-                    more (JSIdx (Z.to_int n) :: acc)
-                | SYM "[", STRING k ->
-                    advance s;
-                    advance s;
-                    expect_sym s "]";
-                    more (JSKey k :: acc)
-                | SYM "(", IDENT "json" ->
-                    advance s;
-                    advance s;
-                    expect_sym s ")";
-                    more (JSParse :: acc)
-                | _ -> List.rev acc
-              in
-              more [ JSKey first ]
-            in
-            let fs =
-              list_until s
-                (fun s ->
-                  let f = ident s in
-                  expect_sym s ":";
-                  let t = parse_type s in
-                  let p = if peek s = KW "from" then (advance s; path s) else [ JSKey f ] in
-                  (* PATH[]: a list, each element itself; PATH[] (p, q): each
-                     element a tuple of what the paths find in it *)
-                  let parts =
-                    if peek s = SYM "[]" || (peek s = SYM "[" && peek2 s = SYM "]") then begin
-                      if peek s = SYM "[]" then advance s else (advance s; advance s);
-                      if peek s = SYM "(" then begin
-                        advance s;
-                        let ps = list_until s path ")" in
-                        expect_sym s ")";
-                        if ps = [] then error (pos s) "a list field's element paths: (key, key.key, ...)";
-                        Some ps
-                      end
-                      else Some [ [] ]
-                    end
-                    else None
-                  in
-                  { jname = f; jty = t; jpath = p; jparts = parts })
-                ")"
-            in
-            expect_sym s ")";
-            reply := Some (fs, rp);
+            reply := Some (reply_fields s, rp);
             clauses ()
         | IDENT "body", STRING t ->
             if !body <> None || !blob <> None then error (pos s) "%s has one body clause" nname;
@@ -1116,7 +1145,7 @@ let rec parse_decl s =
             clauses ()
         | t, _ ->
             error (pos s)
-              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., body \"...\" or body blob FIELD, FIELD from ..., when ..., reply json(...), or the end (.) but found %s"
+              "expected get/post/put/patch/delete \"URL\", header \"Name\" = ..., body \"...\" or body blob FIELD, FIELD from ..., when ..., reply json(...), reply stream sse|lines [json(...)], stop when ..., or the end (.) but found %s"
               (show_token t)
       in
       clauses ();
@@ -1124,7 +1153,7 @@ let rec parse_decl s =
       let nmethod, nurl =
         match !meth with Some mu -> mu | None -> error p "%s needs a method and URL, like post \"https://...\"" nname
       in
-      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nbody = !body; nblob = !blob; nreply = !reply; npos = p }
+      DNet { nname; nfields; nmethod; nurl; nheaders = List.rev !headers; nfrom = List.rev !froms; nwhen = !whn; nbody = !body; nblob = !blob; nreply = !reply; nstream = !stream; nstop = !stop; npos = p }
   | (KW "from" | IDENT "to") as dir when peek2 s = IDENT "client" || peek2 s = IDENT "server" ->
       (* [from client m(x: int, ...)], [to server m(...)], ...: a typed message *)
       advance s;

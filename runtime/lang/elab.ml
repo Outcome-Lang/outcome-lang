@@ -21,6 +21,9 @@ type net_info = {
   net_fields : (string * sty) list;
   net_body : string option; (* a body template, {{field}} holes *)
   net_blob : string option; (* the str field whose file is the body *)
+  net_stream : string option;
+      (* a streamed reply, cut into server-sent events ("sse") or lines ("lines"):
+         each piece comes in as NAME_chunk, and NAME_stop closes the stream *)
 }
 
 (* [--sandbox]: the program may be untrusted, so it may reach the network
@@ -3542,7 +3545,8 @@ let net_elems c rels (net_decls : net_decl list) : Egress.elems =
   List.iter
     (fun n ->
       List.iter (fun (_, srcs, _) -> List.iter src srcs) n.nfrom;
-      Option.iter (List.iter src) n.nwhen)
+      Option.iter (List.iter src) n.nwhen;
+      Option.iter (List.iter src) n.nstop)
     net_decls;
   { Egress.keys = List.map (fun (r, (i, _)) -> (r, i)) !keyed; parts = !parts }
 
@@ -3668,7 +3672,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
     in
     if List.length more = List.length seen then seen else closure more
   in
-  let relevant = closure [ s ] in
+  let stop_rel = s ^ "_stop" in
+  let relevant = closure (s :: (if n.nstream <> None then [ stop_rel ] else [])) in
   let key_name r = match List.assoc_opt r deps.Egress.el.keys with Some k -> col_name r k | None -> "?" in
   let keyed r = List.mem_assoc r deps.Egress.el.keys in
   let elem_syntax r = function
@@ -3777,6 +3782,29 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
             f (suggest (S.elements (S.union allowed extra)))
           :: !problems)
     free;
+  (* Closing a stream is something the service sees, as a request is: whether
+     and when NAME_stop has a fact, and which stream it names, may depend only
+     on what the request itself may depend on (the service was sent that
+     already) and on the [stop when] sources. *)
+  (match (n.nstop, n.nstream) with
+   | Some _, None ->
+       error n.npos "%s has a stop when clause, but its reply is not a stream (reply stream sse, or reply stream lines)" s
+   | _ -> ());
+  let stop_cols = List.init (1 + List.length free) Fun.id in
+  let stop_listed = match n.nstop with Some srcs -> List.map tag srcs | None -> [] in
+  let stop_set =
+    S.union (S.of_list stop_listed) (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)))
+  in
+  if n.nstream <> None then begin
+    let d = List.fold_left (fun acc j -> S.union acc (Egress.col_deps deps stop_rel j)) (Egress.row_deps deps stop_rel) stop_cols in
+    let extra = S.diff (S.union (feedback stop_set) d) (Egress.allowed deps stop_set) in
+    if not (S.is_empty extra) then
+      problems :=
+        Printf.sprintf "whether a stream is closed (%s) can depend on %s\n    (to allow that: stop when %s)" stop_rel
+          (String.concat ", " (List.map explain (S.elements extra)))
+          (suggest (S.elements (S.union (S.of_list stop_listed) (S.diff extra stop_set))))
+        :: !problems
+  end;
   List.iter
     (fun (r, l) ->
       problems :=
@@ -3785,7 +3813,7 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
         :: !problems)
     (List.rev !unnamed_reads);
   if !problems <> [] then begin
-    if has_client_source (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free))) then
+    if has_client_source (S.union (if n.nstream <> None then stop_set else S.empty) (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)))) then
       problems := "client input (an HTTP request or WebSocket event) may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
@@ -3799,20 +3827,29 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   (* the verified verdict: whether a request is sent, each field, the whole request *)
   let all_from = S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)) in
   List.iter
-    (fun (a, js) ->
-      if not (Egress.verified prog init deps a s js) then
-        error n.npos "internal compiler error: the verified checker rejects the contract of %s" s;
+    (fun (a, sink, js) ->
+      if not (Egress.verified prog init deps a sink js) then
+        error n.npos "internal compiler error: the verified checker rejects the contract of %s (%s)" s sink;
       if has_client_source a then
         List.iter
           (fun (r, arity) ->
             if not (Egress.verified prog init deps a r (List.init arity Fun.id)) then
               error n.npos "the verified checker cannot cover client-visible %s with the sources of %s" r s)
           client_visible)
-    (((wset, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), [ 0; j + 1 ])) free)
-     @ [ (all_from, List.init (1 + List.length free) Fun.id) ]);
+    (((wset, s, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), s, [ 0; j + 1 ])) free)
+     @ [ (all_from, s, List.init (1 + List.length free) Fun.id) ]
+     @ if n.nstream <> None then [ (stop_set, stop_rel, stop_cols) ] else []);
   let srcs l = match l with [] -> "nothing" | _ -> String.concat ", " (List.map syntax l) in
   let header_text (h, parts) =
     h ^ " = " ^ String.concat " ++ " (List.map (function NLit t -> Printf.sprintf "%S" t | NSecret k -> "secret " ^ k) parts)
+  in
+  let streamed_text =
+    match n.nstream with
+    | None -> ""
+    | Some k ->
+        Printf.sprintf "; a 2xx reply is a stream: each %s comes in as %s_chunk; closed by %s when %s"
+          (if k = "sse" then "server-sent event" else "line") s stop_rel
+          (match stop_listed with [] -> "what a request may depend on" | l -> srcs l ^ ", and what a request may depend on")
   in
   let report =
     Printf.sprintf "%s: %s %s; %s; sent when %s%s%s" s n.nmethod n.nurl
@@ -3824,9 +3861,12 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
       ^ (match n.nbody with Some _ -> "; body: a template of the fields" | None -> "")
       ^ (match n.nblob with Some f -> "; body: the file " ^ f ^ " names (blobs port)" | None -> ""))
       (match n.nreply with
-       | None -> ""
+       | None -> streamed_text
        | Some (fs, _) ->
-           Printf.sprintf "; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
+           Printf.sprintf
+             (if n.nstream = None then format_of_string "%s; a 2xx reply's JSON %s comes in as %s_data (theories/Json.v)"
+              else format_of_string "%s; the JSON %s of each comes in as %s_event (theories/Json.v)")
+             streamed_text
              (String.concat ", "
                 (List.map
                    (fun jf ->
@@ -3866,7 +3906,7 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
        | None -> error n.npos "the blob body of %s names %s, which is not one of its fields" s f)
    | None -> ());
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free;
-     net_body = n.nbody; net_blob = n.nblob },
+     net_body = n.nbody; net_blob = n.nblob; net_stream = n.nstream },
    report)
 
 (* ---------- partitions ----------
@@ -5447,7 +5487,15 @@ let named_columns (decls : decl list) : (string, string list) Hashtbl.t =
           let free = List.filter_map (fun (f, nf, _) -> match nf with NFree _ -> Some f | NFixed _ -> None) nd.nfields in
           add nd.nname ("rid" :: free);
           add (nd.nname ^ "_reply") (("rid" :: free) @ [ "status"; "body" ]);
-          Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun jf -> jf.jname) fs)) nd.nreply
+          (match nd.nstream with
+           | None ->
+               Option.iter (fun (fs, _) -> add (nd.nname ^ "_data") (("rid" :: free) @ List.map (fun jf -> jf.jname) fs)) nd.nreply
+           | Some _ ->
+               add (nd.nname ^ "_chunk") (("rid" :: free) @ [ "seq"; "status"; "body" ]);
+               add (nd.nname ^ "_stop") ("rid" :: free);
+               Option.iter
+                 (fun (fs, _) -> add (nd.nname ^ "_event") (("rid" :: free) @ ("seq" :: List.map (fun jf -> jf.jname) fs)))
+                 nd.nreply)
       | DRoute (_, segs, form, n, _) ->
           add n ("rid" :: (List.filter_map (function RParam (x, _) -> Some x | RLit _ -> None) segs @ List.map fst form))
       | _ -> ())
@@ -5679,15 +5727,28 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
             (* an outbound request is an output: the tick, then the fields the
                program fills in; its reply comes back on a later tick as the
                input NAME_reply: the tick, the same fields, the status and body *)
-            let reply = n.nname ^ "_reply" and data = n.nname ^ "_data" in
+            (* a streamed reply (reply stream ...) comes in piece by piece: the
+               input NAME_chunk is the tick, the request's fields, the piece's
+               number (from 0), the reply's status and the piece; NAME_reply
+               then ends the stream, and the output NAME_stop (the tick, the
+               fields) closes it. Its JSON data is NAME_event, read from each
+               piece, in place of NAME_data *)
+            let streamed = n.nstream <> None in
+            let reply = n.nname ^ "_reply" and data = n.nname ^ (if streamed then "_event" else "_data") in
+            let chunk = n.nname ^ "_chunk" and stop = n.nname ^ "_stop" in
             List.iter
-              (fun r -> if List.mem_assoc r acc then error n.npos "%s is declared twice" r)
-              ([ n.nname; reply ] @ if n.nreply <> None then [ data ] else []);
+              (fun r ->
+                if List.mem_assoc r acc then
+                  error n.npos "%s is declared twice%s" r
+                    (if r = n.nname then "" else Printf.sprintf " (the request %s declares it)" n.nname))
+              ([ n.nname; reply ] @ (if n.nreply <> None then [ data ] else []) @ if streamed then [ chunk; stop ] else []);
             let free =
               List.filter_map
                 (fun (f, nf, fp) ->
                   if List.mem f [ "rid"; "status"; "body" ] then
                     error fp "a request's fields cannot be called rid, status or body (its reply has those)";
+                  if streamed && f = "seq" then
+                    error fp "a streamed request's fields cannot be called seq (each piece of its reply has that)";
                   match nf with
                   | NFree ((TyInt | TyStr | TyBool) as t) -> Some (f, t)
                   | NFree t -> error fp "a request's fields are int, str or bool; %s is a %s" f (show_sty t)
@@ -5697,6 +5758,13 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
             acc
             @ [ (n.nname, { role = ROutput; cols = ("rid", TyInt) :: free; rpos = n.npos });
                 (reply, { role = RInput; cols = (("rid", TyInt) :: free) @ [ ("status", TyInt); ("body", TyStr) ]; rpos = n.npos }) ]
+            @ (if streamed then
+                 [ (chunk,
+                    { role = RInput;
+                      cols = (("rid", TyInt) :: free) @ [ ("seq", TyInt); ("status", TyInt); ("body", TyStr) ];
+                      rpos = n.npos });
+                   (stop, { role = ROutput; cols = ("rid", TyInt) :: free; rpos = n.npos }) ]
+               else [])
             (* the reply's JSON data, when it has the declared fields: the tick,
                the request's fields, then the reply's *)
             @ (match n.nreply with
@@ -5710,8 +5778,9 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
                 List.iter
                   (fun jf ->
                     let f = jf.jname and t = jf.jty in
-                    if f = "rid" || List.mem_assoc f free then
-                      error rp "the reply's field %s has the name of a column of %s (rid, or a request field)" f data;
+                    if f = "rid" || List.mem_assoc f free || (streamed && f = "seq") then
+                      error rp "the reply's field %s has the name of a column of %s (rid, %sor a request field)" f data
+                        (if streamed then "seq, " else "");
                     match (t, jf.jparts) with
                     | (TyInt | TyStr | TyBool), None -> ()
                     | (TyInt | TyStr | TyBool), Some _ ->
@@ -5731,7 +5800,10 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
                 List.iteri
                   (fun i f -> if List.mem f (List.filteri (fun j _ -> j < i) names) then error rp "the reply names %s twice" f)
                   names;
-                [ (data, { role = RInput; cols = (("rid", TyInt) :: free) @ List.map (fun jf -> (jf.jname, jf.jty)) fs; rpos = rp }) ])
+                [ (data,
+                   { role = RInput;
+                     cols = (("rid", TyInt) :: free) @ (if streamed then [ ("seq", TyInt) ] else []) @ List.map (fun jf -> (jf.jname, jf.jty)) fs;
+                     rpos = rp }) ])
         | DShared (name, cols, p) ->
             if List.mem_assoc name acc then error p "%s is declared twice" name;
             List.iter
@@ -5911,7 +5983,11 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   in
   let ports =
     List.filter_map (function DPort (r, inc, port, p) -> Some (r, inc, port, p) | _ -> None) decls
-    @ List.concat_map (fun n -> [ (n.nname, false, "%net", n.npos); (n.nname ^ "_reply", true, "%net", n.npos) ]) net_decls
+    @ List.concat_map
+        (fun n ->
+          [ (n.nname, false, "%net", n.npos); (n.nname ^ "_reply", true, "%net", n.npos) ]
+          @ if n.nstream <> None then [ (n.nname ^ "_chunk", true, "%net", n.npos); (n.nname ^ "_stop", false, "%net", n.npos) ] else [])
+        net_decls
   in
   List.iter
     (fun (r, inc, port, p) ->
@@ -5945,9 +6021,13 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         | Some (fs, _) ->
             let core_path p = List.map (function JSKey k -> C.JKey k | JSIdx i -> C.JIdx i | JSParse -> C.JParse) p in
             let rec spine = function TyPair (a, b) -> a :: spine b | t -> [ t ] in
+            (* Platform.json_facts reads the body of a fact that ends in a 2xx
+               status and a body, and keeps what comes before them: of a
+               streamed reply that is each piece (NAME_chunk: the fields and
+               the piece's number are kept), of another the whole reply *)
             Some
-              ( n.nname ^ "_reply",
-                ( n.nname ^ "_data",
+              ( n.nname ^ (if n.nstream <> None then "_chunk" else "_reply"),
+                ( n.nname ^ (if n.nstream <> None then "_event" else "_data"),
                   List.map
                     (fun jf ->
                       ( core_path jf.jpath,

@@ -64,6 +64,157 @@ class NetPortChecks(unittest.TestCase):
             net.main()
             self.assertEqual(thread.call_args.kwargs["args"], ("ask", self.contract(), [b"q"], {}))
 
+    # ---------- streamed replies ----------
+
+    def reader(self, data, step=7):
+        chunks = [data[i:i + step] for i in range(0, len(data), step)]
+        return lambda n: chunks.pop(0) if chunks else b""
+
+    def test_lines(self):
+        body = b"one\r\n\ntwo\n" + b"x" * 50 + b"\nlast"
+        self.assertEqual(list(net.pieces(self.reader(body), "lines", 10)), [b"one", b"two", b"x" * 10, b"last"])
+
+    def test_server_sent_events(self):
+        body = (b": a comment\n\ndata: {\"a\":1}\n\nevent: note\nid: 4\ndata: first\ndata:second\n\n"
+                b"retry: 5\n\ndata\n\ndata: [DONE]\r\n\r\ndata: cut off")
+        for step in (1, 3, 4096):
+            self.assertEqual(list(net.pieces(self.reader(body, step), "sse", 100)),
+                             [b'{"a":1}', b"first\nsecond", b"", b"[DONE]"])
+
+    def test_a_long_piece_is_cut_and_masked(self):
+        # the cut is at a character boundary, and a secret is masked before it
+        body = "data: ab\u00e9\u00e9\n\n".encode("utf-8")
+        self.assertEqual(list(net.pieces(self.reader(body), "sse", 3)), [b"ab"])
+        body = b"data: 12345 hush!\n\ndata: " + b"y" * 100000 + b"\n\ndata: after\n\n"
+        self.assertEqual(list(net.pieces(self.reader(body), "sse", 8, [b"hush!"])), [b"12345 **", b"y" * 8, b"after"])
+        # an endless line is never held: one piece, then nothing until its end
+        endless = iter([b"z" * 8192] * 40 + [b"\nnext\n"])
+        self.assertEqual(list(net.pieces(lambda n: next(endless, b""), "lines", 16)), [b"z" * 16, b"next"])
+
+    def response(self, parts):
+        r = Mock(status=200)
+        parts = list(parts)
+        r.read1.side_effect = lambda n: parts.pop(0) if parts else b""
+        return r
+
+    def stream_contract(self):
+        return dict(self.contract(), stream="sse", frame=64)
+
+    def test_one_piece_at_a_time(self):
+        r = self.response([b"data: a\n\n", b"data: b\n\ndata: c\n\n"])
+        sent, acks = [], []
+
+        def send(name, fields):
+            done = net.threading.Event()
+            sent.append((name, fields))
+            acks.append(done)
+            return done
+
+        st, why = net.open_stream("ask", [b"q"])
+        self.assertIsNone(why)
+        # the same fields again: already open, so not made
+        self.assertEqual(net.open_stream("ask", [b"q"]), (None, None))
+        with patch.dict(net.os.environ, {"KEY": "k"}), patch.object(net.opener, "open", return_value=r), \
+                patch.object(net, "send", side_effect=send):
+            t = net.threading.Thread(target=net.stream, args=("ask", self.stream_contract(), [b"q"], st), daemon=True)
+            t.start()
+            for i, piece in enumerate([b"a", b"b", b"c"]):
+                self.wait_for(lambda: len(sent) == i + 1)
+                self.assertEqual(sent[i], ("ask_chunk", [b"q", i, 200, piece]))
+                # nothing more is read or sent until this piece's tick has run
+                net.time.sleep(0.05)
+                self.assertEqual(len(sent), i + 1)
+                acks[i].set()
+            t.join(5)
+        self.assertEqual(sent[3], ("ask_reply", [b"q", 200, b""]))
+        self.assertNotIn(("ask", (b"q",)), net.streams)
+
+    def test_stop_closes_the_stream(self):
+        r = self.response([b"data: a\n\n"] * 50)
+        sent, acks = [], []
+
+        def send(name, fields):
+            done = net.threading.Event()
+            sent.append((name, fields))
+            acks.append(done)
+            return done
+
+        st, _ = net.open_stream("ask", [b"q"])
+        with patch.dict(net.os.environ, {"KEY": "k"}), patch.object(net.opener, "open", return_value=r), \
+                patch.object(net, "send", side_effect=send), patch.object(net, "hang_up") as hang_up:
+            t = net.threading.Thread(target=net.stream, args=("ask", self.stream_contract(), [b"q"], st), daemon=True)
+            t.start()
+            self.wait_for(lambda: len(sent) == 1)
+            # the piece's tick asks to stop: the stop reaches the port before the ack
+            net.stop_stream("ask", [b"q"])
+            hang_up.assert_called_once_with(r)
+            acks[0].set()
+            t.join(5)
+        self.assertEqual(sent, [("ask_chunk", [b"q", 0, 200, b"a"]), ("ask_reply", [b"q", 200, b""])])
+        r.close.assert_called()
+        # a stop for a stream that is not open does nothing
+        net.stop_stream("ask", [b"q"])
+
+    def test_a_reply_that_is_not_2xx_is_not_streamed(self):
+        error = net.urllib.error.HTTPError("https://api.example:8443/ask", 429, "slow down", {}, io.BytesIO(b"too many: k"))
+        st, _ = net.open_stream("ask", [b"q"])
+        with patch.dict(net.os.environ, {"KEY": "k"}), patch.object(net.opener, "open", side_effect=error), \
+                patch.object(net, "send") as send:
+            net.stream("ask", self.stream_contract(), [b"q"], st)
+        self.assertEqual(send.call_args.args, ("ask_reply", [b"q", 429, b"too many: *"]))
+
+    def test_a_broken_stream_ends_with_status_zero(self):
+        r = Mock(status=200)
+        r.read1.side_effect = [b"data: a\n\n", TimeoutError("timed out")]
+        st, _ = net.open_stream("ask", [b"q"])
+        sent = []
+
+        def send(name, fields):
+            sent.append((name, fields))
+            done = net.threading.Event()
+            done.set()
+            return done
+
+        with patch.dict(net.os.environ, {"KEY": "k"}), patch.object(net.opener, "open", return_value=r), \
+                patch.object(net, "send", side_effect=send):
+            net.stream("ask", self.stream_contract(), [b"q"], st)
+        self.assertEqual(sent, [("ask_chunk", [b"q", 0, 200, b"a"]), ("ask_reply", [b"q", 0, b"the stream broke: timed out"])])
+
+    def test_too_many_streams(self):
+        opened = [net.open_stream("ask", [i])[0] for i in range(net.MAX_STREAMS)]
+        self.assertTrue(all(opened))
+        st, why = net.open_stream("ask", [-1])
+        self.assertIsNone(st)
+        self.assertIn("too many open streams", why)
+        net.streams.clear()
+
+    def test_main_acks_stops_and_starts_streams(self):
+        def framed(*msgs):
+            return b"".join(str(len(m)).encode() + b"\n" + m for m in msgs)
+
+        first, second = net.threading.Event(), net.threading.Event()
+        net.unacked.extend([first, second])
+        inp = Mock(buffer=io.BytesIO(framed(b"%ack", b"ask 1:q", b"ask_stop 1:q", b"ask_stop 1:z", b"other 1:q")))
+        with patch.object(net.sys, "argv", ["olnet.py", json.dumps({"ask": self.stream_contract()})]), \
+                patch.object(net.sys, "stdin", inp), patch.object(net.threading, "Thread") as thread, \
+                patch.object(net, "hang_up"):
+            net.main()
+        # one ack releases the oldest message only
+        self.assertTrue(first.is_set())
+        self.assertFalse(second.is_set())
+        net.unacked.clear()
+        self.assertEqual(thread.call_args.kwargs["target"], net.stream)
+        st = thread.call_args.kwargs["args"][3]
+        self.assertTrue(st.stopped.is_set())
+        net.streams.clear()
+
+    def wait_for(self, cond):
+        for _ in range(500):
+            if cond():
+                return
+            net.time.sleep(0.01)
+        self.fail("timed out waiting")
+
     def test_redirects_are_never_followed(self):
         self.assertIsNone(net.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere/"))
 

@@ -211,6 +211,27 @@
           "name": "keyword.control.block.ol"
         },
         {
+          "match": "\\b(reply)\\s+(stream)\\s+(sse|lines)\\b(?:\\s+(json)\\b)?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.reply.ol"
+            },
+            "2": {
+              "name": "keyword.other.reply.ol"
+            },
+            "3": {
+              "name": "storage.modifier.peer.ol"
+            },
+            "4": {
+              "name": "storage.modifier.peer.ol"
+            }
+          }
+        },
+        {
+          "match": "\\b(stop)\\s+(when)\\b",
+          "name": "keyword.other.reply.ol"
+        },
+        {
           "match": "\\b(reply)\\s+(json)\\b",
           "captures": {
             "1": {

@@ -1389,15 +1389,27 @@ class Parser {
     let when = false;
     let body: { template: string } | { blob: Name } | undefined;
     let reply: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number } | undefined;
+    let stream: "sse" | "lines" | undefined;
+    let stop = false;
     for (;;) {
       const t = this.peek();
       const t2 = this.peek2();
       if (this.isSym(".")) break;
-      if (this.isIdent("reply") && this.isIdent("json", t2)) {
-        // [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields
-        if (reply) this.fail(`${name.name} has one reply clause`);
+      if (this.isIdent("reply") && (this.isIdent("json", t2) || this.isIdent("stream", t2))) {
+        // [reply json(text: str, n: int)]: a 2xx reply's JSON body has these fields;
+        // [reply stream sse|lines [json(...)]]: it comes in piece by piece
+        if (reply || stream) this.fail(`${name.name} has one reply clause`);
         this.advance();
         this.advance();
+        if (this.isIdent("stream", t2)) {
+          const k = this.peek();
+          if (k.kind !== "ident" || (k.text !== "sse" && k.text !== "lines"))
+            this.fail(`expected how the stream is cut into pieces, sse (server-sent events) or lines, but found ${showToken(k)}`);
+          stream = k.text as "sse" | "lines";
+          this.advance();
+          if (!this.isIdent("json")) continue;
+          this.advance();
+        }
         this.expectSym("(");
         // Paths follow the runtime parser: keys, indices and embedded JSON.
         const jsonPath = (): void => {
@@ -1456,6 +1468,12 @@ class Parser {
         this.advance();
         this.advance();
         body = t2.kind === "string" ? { template: t2.text } : { blob: this.ident() };
+      } else if (this.isIdent("stop") && this.isIdent("when", t2)) {
+        if (stop) this.fail(`${name.name} has one stop when clause`);
+        stop = true;
+        this.advance();
+        this.advance();
+        this.sepBy(source, ",");
       } else if (this.isIdent("when")) {
         if (when) this.fail(`${name.name} has one when clause`);
         when = true;
@@ -1466,11 +1484,13 @@ class Parser {
         this.advance();
         this.sepBy(source, ",");
       } else
-        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., body "..." or body blob FIELD, FIELD from ..., when ..., reply json(...), or the end (.) but found ${showToken(t)}`);
+        this.fail(`expected get/post/put/patch/delete "URL", header "Name" = ..., body "..." or body blob FIELD, FIELD from ..., when ..., reply json(...), reply stream sse|lines [json(...)], stop when ..., or the end (.) but found ${showToken(t)}`);
     }
     this.endDecl(p);
     if (!meth) throw new ParseError(p, name.end, `${name.name} needs a method and URL, like post "https://..."`);
-    return done({ d: "net", name, fields, sources, method: meth, body, reply });
+    if (stop && !stream)
+      throw new ParseError(p, name.end, `${name.name} has a stop when clause, but its reply is not a stream (reply stream sse, or reply stream lines)`);
+    return done({ d: "net", name, fields, sources, method: meth, body, reply, stream });
   }
 
   atLineStart(t: Token): boolean {

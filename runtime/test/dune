@@ -95,6 +95,12 @@
  (deps net_port_checks.py ../ports/olnet.py)
  (action (run python3 %{dep:net_port_checks.py})))
 
+; a streamed reply end to end: ol run, the net port and a local service
+(rule
+ (alias runtest)
+ (deps net_stream_checks.py ../ports/olnet.py)
+ (action (run python3 %{dep:net_stream_checks.py} %{dep:../bin/ol.exe})))
+
 (test
  (name sandbox_cache)
  (modules sandbox_cache)

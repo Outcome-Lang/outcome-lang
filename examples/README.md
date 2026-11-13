@@ -30,6 +30,7 @@ state from the same current state.
 | [epochs](epochs/epochs.ol) | Sorted records, chronological right folds, record updates | Post benchmark epochs; compare `/status`, `/`, and `/llm` |
 | [ports](ports/words.ol) | Process ports, validated replies, correlation, `eventually` | Receive a count or a deadline outcome ten seconds after posting a note |
 | [egress](egress/ask.ol) | `to net`, data-flow sources, host secrets, JSON replies | Run the local mock; inspect the contract before sending a question |
+| [stream](egress/stream.ol) | `reply stream`, one tick per event, closing a stream (`tell_stop`, `stop when`) | Run the local mock; tell the topic `forever` and watch the program close it |
 | [arena](arena/arena.ol) | Partition groups, typed messages, a 16-slot ring buffer | Send `name`, `open`, `say`; inspect which state each event touches |
 | [voxel](voxel/voxel.ol) + [client](voxel/voxel_client.ol) | Shared state, cross-program properties, widget serialization | Trace one edit from widget event to shared cell |
 | [casefile](casefile/casefile.ol) | Authorized blob access, egress, list enumeration, human decisions | Trace `viewer -> ask -> classify -> finding -> decide` and sensitive-file exclusion |

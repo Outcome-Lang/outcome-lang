@@ -2473,7 +2473,8 @@ namespace, and the request goes to the object named like the program's instance
 (`processor.internal` with `--instances`: one processor per case). The contract is proved
 the same way; what the object does with the request is the object's.
 
-The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB, and every exact copy of a secret in
+The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB (no more of it is read from the network; a reply of
+unknown length comes piece by piece instead, with `reply stream`, below), and every exact copy of a secret in
 it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
 secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
 so only send a secret to an endpoint you trust with it.
@@ -2578,6 +2579,95 @@ What the proof does not cover:
   timing remain outside the guarantee, and `ol check` says what it proved.
 
 `examples/egress/ask.ol` is a working example, with a stand-in service (`mock.py`).
+
+### Streamed replies: `reply stream`
+
+Some services answer a little at a time: a chat completion with `"stream": true`, a log
+that is followed. `reply stream` takes such a reply piece by piece, each piece on a tick
+of its own, so a page can show an answer while it is still coming:
+
+```
+to net ask(id: int, prompt: str)
+  post "https://api.example.com/v1/chat/completions"
+  header "Authorization" = "Bearer " ++ secret KEY
+  body "{\"model\":\"small\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":{{prompt}}}]}"
+  id from request.rid
+  prompt from form.value[key = "q"]
+  when request[path = "/ask"], form[key = "q"], form.value[key = "q"]
+  reply stream sse json(delta: str from choices[0].delta.content)
+  stop when ask_event, ask_event.delta.
+
+upsert answer(id, t ++ d) :- ask_event(_, id, _, _, d), answer(id, t), len(t ++ d) <= 8000.
+ask_stop(rid, id, p)      :- ask_event(rid, id, p, _, d), answer(id, t), len(t ++ d) > 8000.
+add done(id)              :- ask_reply(_, id, _, _, _).
+```
+
+The contract declares these relations (none of them is a keyword: they are named after
+the request, as `ask_reply` and `ask_data` are):
+
+| relation | | columns |
+|---|---|---|
+| `ask` | output | `rid`, the fields: the request |
+| `ask_chunk` | input | `rid`, the fields, `seq`, `status`, `body`: one piece of the reply |
+| `ask_event` | input | `rid`, the fields, `seq`, then the `json(...)` fields: a piece that is that JSON |
+| `ask_reply` | input | `rid`, the fields, `status`, `body`: the end of the stream |
+| `ask_stop` | output | `rid`, the fields: close the stream of the request with these fields |
+
+- **Pieces.** `reply stream sse` cuts the body into server-sent events: a piece is the
+  `data:` lines of one event, joined by newlines (other lines of the event, and comments,
+  are left out; an event the body ends inside is dropped). `reply stream lines` cuts it
+  into its non-empty lines. `seq` counts a stream's pieces from 0, and `status` is the
+  reply's.
+- **JSON.** With `json(...)`, a piece that is a JSON object with the declared fields also
+  gives `ask_event`, in the same tick, read by the same verified decoder as `ask_data`
+  (`Platform.json_facts`). A piece that is not (the `[DONE]` some services end with) gives
+  its `ask_chunk` alone. A streamed reply has no `ask_data`. Without `json(...)` there are
+  only chunks.
+- **The end.** When the stream ends, `ask_reply` comes once, with the reply's status and
+  an empty body, whether the service finished or the program closed it. Status 0 means
+  it broke (the body says why): the service could not be reached, the connection was
+  lost, or nothing came for 60 seconds. A reply that is not 2xx is not streamed: it comes
+  back whole as `ask_reply`, as any other reply does.
+- **One piece, one tick.** The platform holds one piece of a stream at a time. It reads no
+  more of that stream from the network until the piece's tick has run, so the service is
+  slowed to the program's pace (by TCP), and a fast or endless stream costs the platform
+  one piece of memory. A piece is at most a value's size (`--value-size`, or 1 MiB
+  outside a sandbox); a longer one is cut there, at a character boundary, and the rest of
+  it dropped. So every tick of a stream is within the tick bound (below), like any other:
+  a stream of any length is that many small ticks, never a large one.
+- **How long.** Nothing in the contract bounds how long a stream goes on, since a service
+  may not say. The program does: `ask_stop(rid, fields...)` closes the stream of the
+  request with those fields, and its `ask_reply` follows. A stop for a stream that is not
+  open does nothing. Keep what a stream adds to the state bounded, as in the example (a
+  proved `always answer(id, t) => len(t) <= 8000` is what the tick bound counts): a
+  sandboxed server stops when its state would pass its quota.
+- **One stream per request.** A request whose fields are those of a stream that is still
+  open is not made, so give each request a field that tells it apart (its tick, as
+  above). At most 64 streams are open at once; a request beyond that gets `ask_reply`
+  with status 0.
+
+Closing a stream is something the service sees, as a request is. So `ask_stop` is a sink
+of the contract too. Whether and when a stop is made, and which stream it names, may
+depend on what the request itself may depend on (its `when` and `from` sources: the
+service was sent those) and on the sources `stop when` lists, usually the stream's own
+events. `ol check` proves it with the same checker as the request
+(`Flow.flow_check_sound`, for the relation `ask_stop`), and says what a stop depends on
+when the contract does not allow it:
+
+```
+ask.ol:9:1: the contract of ask does not cover what its requests can depend on:
+  whether a stream is closed (ask_stop) can depend on whether there is ask_event, ask_event.delta
+    (to allow that: stop when ask_event, ask_event.delta)
+```
+
+As with requests, timing is outside the proof: how fast a program takes a stream's pieces
+is visible to the service.
+
+`examples/egress/stream.ol` tells a story as it arrives and closes one that never ends
+(with the stand-in service `mock.py`). `runtime/test/net_stream_checks.py` runs it end to
+end: the pieces arrive in order, the service sees the close, and a service that floods
+the stream is held back. `runtime/test/net_port_checks.py` covers how a body is cut into
+pieces, and `runtime/test/egress_checks.ml` the contracts the compiler refuses.
 
 ### Sandboxed programs: `--sandbox`
 
@@ -2971,6 +3061,10 @@ The rest of the platform maps onto Cloudflare like this:
   the 1 MiB cap, secrets taken out of replies. A secret comes from the Worker's secrets
   (`wrangler secret put NAME`), and `ol build` lists the ones the program needs. A reply's
   JSON data (`reply json(...)`) is decoded by the verified decoder, as under `ol run`.
+  A streamed reply (`reply stream`) is read one piece at a time, each piece's tick run
+  before the next is read. A piece is at most 4096 bytes here (a longer one is cut): the
+  verified message decoder, compiled to JavaScript, recurses once per byte of a message,
+  and a JavaScript stack does not hold a long one.
 - **`password_hash`**: the runtime's `node:crypto` PBKDF2 (the `nodejs_compat` flag), about
   100 ms where digestif's OCaml compiled to JavaScript takes seconds. Its results are
   the same bytes.
@@ -3166,7 +3260,7 @@ What happens when something goes wrong, and the limits:
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
 | `olserve.js` (the core as a server on Cloudflare, `runtime/web/olserve.ml`) | the same proved code, compiled by js_of_ocaml: the incremental tick on a carried state (`gst_tick`), the outcome checks (`key_step`, `answers_rows`), the inputs of each event (`inputs_of`, with JSON replies), the shared relations' messages (`share_step`, `snap_step`); trusted, small: wiring them as `runtime/src/server.ml` does, and the reply rules (`Server.respond`, copied) |
-| the Durable Object (`runtime/cloudflare/worker.js`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`), one object per instance (`--instances`), the blobs port (R2: a fresh id per upload, the hash it reports, serving the file `blob_send` names) and the access port | trusted, about 450 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
+| the Durable Object (`runtime/cloudflare/worker.js`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`), one object per instance (`--instances`), the blobs port (R2: a fresh id per upload, the hash it reports, serving the file `blob_send` names) and the access port | trusted, about 700 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
 | the Worker's check of Cloudflare Access assertions (RS256 against the team's published keys, audience, issuer, expiry) and the header `x-ol-user` it sets from it, never from a client | trusted; `runtime/cloudflare/access_test.mjs` runs a built Worker's handler on signed, expired, forged and unsigned assertions |
 | `password_hash` through `node:crypto`'s PBKDF2 on Cloudflare | trusted, like digestif; the same function, which the test vectors pin down |
 | with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |

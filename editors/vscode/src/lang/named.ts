@@ -36,7 +36,11 @@ export function namedColumns(decls: Decl[], known: Iterable<[string, string[]]> 
         const free = d.fields.flatMap((f) => (f.ty ? [f.name.name] : []));
         add(d.name.name, ["rid", ...free]);
         add(`${d.name.name}_reply`, ["rid", ...free, "status", "body"]);
-        if (d.reply) add(`${d.name.name}_data`, ["rid", ...free, ...d.reply.fields.map((f) => f.name.name)]);
+        if (d.stream) {
+          add(`${d.name.name}_chunk`, ["rid", ...free, "seq", "status", "body"]);
+          add(`${d.name.name}_stop`, ["rid", ...free]);
+          if (d.reply) add(`${d.name.name}_event`, ["rid", ...free, "seq", ...d.reply.fields.map((f) => f.name.name)]);
+        } else if (d.reply) add(`${d.name.name}_data`, ["rid", ...free, ...d.reply.fields.map((f) => f.name.name)]);
         break;
       }
       case "route":

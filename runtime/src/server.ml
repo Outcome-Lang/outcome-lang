@@ -1990,7 +1990,8 @@ let server_artifact (p : Elab.program) : Olart.server =
                 (fun (h, parts) -> (h, List.map (function Ast.NLit t -> (false, t) | Ast.NSecret k -> (true, k)) parts))
                 n.Elab.net_headers;
             nfixed = n.Elab.net_fixed; nfields = List.map fst n.Elab.net_fields;
-            nbody = Option.value ~default:"" n.Elab.net_body; nblob = Option.value ~default:"" n.Elab.net_blob })
+            nbody = Option.value ~default:"" n.Elab.net_body; nblob = Option.value ~default:"" n.Elab.net_blob;
+            nstream = Option.value ~default:"" n.Elab.net_stream })
         p.Elab.nets;
     sreport = report; sjsons = p.Elab.jsons; scaps = p.Elab.caps; sports_out = p.Elab.ports_out; sports_in = p.Elab.ports_in;
     sinput_contracts = p.Elab.input_contracts; sinput_keys = p.Elab.input_keys }
@@ -2015,7 +2016,16 @@ let frame text = string_of_int (String.length text) ^ "\n" ^ text
 (* The platform's net port ([to net] requests): runtime/ports/olnet.py,
    given each request's contract. It makes the requests (filling in the
    method, URL, headers, secrets and fixed fields itself) and sends each
-   reply back as NAME_reply. *)
+   reply back as NAME_reply.
+
+   A streamed reply (reply stream sse / lines) comes back one piece at a
+   time, as NAME_chunk messages: the port holds one piece of a stream, and
+   reads no more of it from the network until the server has run that
+   piece's tick. The server says so with "%ack", one for each message the
+   port sent, in the order they were sent (after the tick's own outputs, so
+   a NAME_stop the tick made reaches the port first). A piece is at most
+   [frame] bytes: the size of a value in a sandbox, so its tick is within
+   the tick bound. *)
 let net_command (p : Elab.program) =
   let jstr s =
     let b = Buffer.create (String.length s + 2) in
@@ -2040,13 +2050,15 @@ let net_command (p : Elab.program) =
   let part = function Ast.NLit t -> "[\"text\"," ^ jstr t ^ "]" | Ast.NSecret k -> "[\"secret\"," ^ jstr k ^ "]" in
   let list f l = "[" ^ String.concat "," (List.map f l) ^ "]" in
   let msg (n : Elab.net_info) =
-    Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":%s,\"fixed\":%s,\"fields\":%s,\"body\":%s,\"blob\":%s}" (jstr n.Elab.net_name)
+    Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":%s,\"fixed\":%s,\"fields\":%s,\"body\":%s,\"blob\":%s,\"stream\":%s,\"frame\":%d}" (jstr n.Elab.net_name)
       (jstr n.Elab.net_method) (jstr n.Elab.net_url)
       (list (fun (h, parts) -> "[" ^ jstr h ^ "," ^ list part parts ^ "]") n.Elab.net_headers)
       (list (fun (f, v) -> "[" ^ jstr f ^ "," ^ value v ^ "]") n.Elab.net_fixed)
       (list (fun (f, _) -> jstr f) n.Elab.net_fields)
       (match n.Elab.net_body with Some t -> jstr t | None -> "null")
       (match n.Elab.net_blob with Some f -> jstr f | None -> "null")
+      (match n.Elab.net_stream with Some k -> jstr k | None -> "null")
+      (match !limits with Some l -> max 1 (min l.vsize (1 lsl 20)) | None -> 1 lsl 20)
   in
   let dir =
     match Sys.getenv_opt "OL_PORTS" with
@@ -2700,7 +2712,10 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?replicate_t
                       if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
                                 (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
                       then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname shown;
-                      ws_tick st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
+                      (* the net port waits for this before it reads the next
+                         piece of a streamed reply *)
+                      let ack () = if h.pname = "%net" then try write_all h.to_h (frame "%ack") with _ -> () in
+                      ws_tick ~and_then:ack st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
                         (EvExtern (Zint.z_of_int rid, now_z (), text)))
                     (take_frames h))
         | `Prover -> (

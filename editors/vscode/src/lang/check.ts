@@ -1566,20 +1566,27 @@ class Checker {
       ([...d.head.args, ...(d.head.aggCall ? [d.head.aggCall] : [])].some(namesUnread) ||
         d.body.some((l) => (l.l === "not" ? unread.has(l.rel.name.split(".")[0]) && l.rel.name.includes(".") || l.args.some(namesUnread) : namesUnread(l.e))));
     // an outbound request is an output; its reply comes back as the input NAME_reply,
-    // and with [reply json(...)] its JSON fields as the input NAME_data
+    // and with [reply json(...)] its JSON fields as the input NAME_data. A streamed
+    // reply comes in piece by piece as the input NAME_chunk (its JSON fields as
+    // NAME_event), and the output NAME_stop closes it
     const netRels = decls.flatMap((d): (Decl & { d: "rel" })[] => {
       if (d.d !== "net") return [];
       const free = d.fields.flatMap((f): Column[] => (f.ty ? [{ name: f.name, ty: f.ty }] : []));
       const imp = (c: string, ty: Ty): Column => ({ name: { name: c, start: d.name.start, end: d.name.end }, ty, implicit: true });
       const span = { pos: d.pos, start: d.start, end: d.end };
       const reply = { name: d.name.name + "_reply", start: d.name.start, end: d.name.end };
-      const data = { name: d.name.name + "_data", start: d.name.start, end: d.name.end };
+      const data = { name: d.name.name + (d.stream ? "_event" : "_data"), start: d.name.start, end: d.name.end };
+      const seq = d.stream ? [imp("seq", TInt)] : [];
       const out: (Decl & { d: "rel" })[] = [
         { d: "rel", role: "output", name: d.name, cols: [imp("rid", TInt), ...free], ...span },
         { d: "rel", role: "input", name: reply, cols: [imp("rid", TInt), ...free, imp("status", TInt), imp("body", TStr)], ...span },
       ];
+      if (d.stream)
+        out.push(
+          { d: "rel", role: "input", name: { ...data, name: d.name.name + "_chunk" }, cols: [imp("rid", TInt), ...free, ...seq, imp("status", TInt), imp("body", TStr)], ...span },
+          { d: "rel", role: "output", name: { ...data, name: d.name.name + "_stop" }, cols: [imp("rid", TInt), ...free], ...span });
       if (d.reply)
-        out.push({ d: "rel", role: "input", name: data, cols: [imp("rid", TInt), ...free, ...d.reply.fields.map((f) => ({ name: f.name, ty: f.ty }))], ...span });
+        out.push({ d: "rel", role: "input", name: data, cols: [imp("rid", TInt), ...free, ...seq, ...d.reply.fields.map((f) => ({ name: f.name, ty: f.ty }))], ...span });
       return out;
     });
     for (const d of decls) {
@@ -1588,6 +1595,8 @@ class Checker {
         this.attempt(() => {
           if (["rid", "status", "body"].includes(f.name.name))
             this.fail(f.name.start, f.name, "a request's fields cannot be called rid, status or body (its reply has those)");
+          if (d.stream && f.name.name === "seq")
+            this.fail(f.name.start, f.name, "a streamed request's fields cannot be called seq (each piece of its reply has that)");
           if (f.ty && f.ty.t !== "int" && f.ty.t !== "str" && f.ty.t !== "bool")
             this.fail(f.name.start, f.name, `a request's fields are int, str or bool; ${f.name.name} is a ${showTy(f.ty)}`);
         });
@@ -1611,11 +1620,11 @@ class Checker {
       });
       const reply = d.reply;
       if (!reply) continue;
-      const data = d.name.name + "_data";
+      const data = d.name.name + (d.stream ? "_event" : "_data");
       reply.fields.forEach((f, i) => {
         this.attempt(() => {
-          if (f.name.name === "rid" || d.fields.some((g) => g.ty && g.name.name === f.name.name))
-            this.fail(reply.pos, f.name, `the reply's field ${f.name.name} has the name of a column of ${data} (rid, or a request field)`);
+          if (f.name.name === "rid" || (d.stream && f.name.name === "seq") || d.fields.some((g) => g.ty && g.name.name === f.name.name))
+            this.fail(reply.pos, f.name, `the reply's field ${f.name.name} has the name of a column of ${data} (rid, ${d.stream ? "seq, " : ""}or a request field)`);
           const scalar = (ty: Ty) => ["int", "str", "bool"].includes(ty.t);
           const spine = (ty: Ty): Ty[] => ty.t === "pair" ? [ty.a, ...spine(ty.b)] : [ty];
           if (scalar(f.ty)) {

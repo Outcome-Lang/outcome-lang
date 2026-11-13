@@ -753,6 +753,35 @@ function features(): void {
   ok(firstError(asrc.replace("reply json(answer: str, tokens: int).", "reply json(answer: str) reply json(x: int)."))?.message === "answer has one reply clause", "one reply clause");
   ok(firstError(asrc.replace("answer_data(_, id, _, a, n)", "answer_data(_, id, _, a)"))?.message.startsWith("answer_data has 5 columns"), "NAME_data's columns");
 
+  // to net ... reply stream sse|lines [json(...)]: the reply comes in piece by piece, as
+  // NAME_chunk and NAME_event (no NAME_data), and the output NAME_stop closes it
+  const ssrc = [
+    "input go(rid: int, q: str)",
+    "to net tell(id: int, q: str) post \"https://x\" q from go.q when go",
+    "  reply stream sse json(delta: str from choices[0].delta.content)",
+    "  stop when tell_event, tell_event.delta.",
+    "state kept(id: int, t: str)",
+    "tell(rid, rid, q) :- go(rid, q).",
+    "next kept(id, d) :- tell_event(_, id, _, _, d).",
+    "tell_stop(rid, id, q) :- tell_event(rid, id, q, seq, _), seq > 10.",
+    "next kept(id, b) :- tell_chunk(_, id, _, _, _, b), tell_reply(_, id, _, _, _).",
+    "",
+  ].join("\n");
+  const sa = analyze(ssrc);
+  ok(!firstError(ssrc), `a streamed reply checks: ${firstError(ssrc)?.message}`);
+  const scols = (r: string) => sa.check.rels.get(r)?.cols.map((c) => c.name.name).join();
+  ok(scols("tell_chunk") === "rid,id,q,seq,status,body", `NAME_chunk: ${scols("tell_chunk")}`);
+  ok(scols("tell_event") === "rid,id,q,seq,delta", `NAME_event: ${scols("tell_event")}`);
+  ok(scols("tell_stop") === "rid,id,q" && sa.check.rels.get("tell_stop")?.role === "output", `NAME_stop: ${scols("tell_stop")}`);
+  ok(scols("tell_reply") === "rid,id,q,status,body" && !sa.check.rels.has("tell_data"), "a streamed reply has NAME_reply and no NAME_data");
+  ok(!firstError(ssrc.replace("reply stream sse json(delta: str from choices[0].delta.content)", "reply stream lines").replace("next kept(id, d) :- tell_event(_, id, _, _, d).\n", "").replace("tell_event(rid, id, q, seq, _)", "tell_chunk(rid, id, q, seq, _, _)").replace("tell_event, tell_event.delta", "tell_chunk")),
+    "a stream of lines, without JSON");
+  ok(firstError(ssrc.replace("reply stream sse", "reply stream bytes"))?.message.startsWith("expected how the stream is cut into pieces, sse (server-sent events) or lines"), "a stream's pieces: sse or lines");
+  ok(firstError(ssrc.replace("  reply stream sse json(delta: str from choices[0].delta.content)\n", ""))?.message === "tell has a stop when clause, but its reply is not a stream (reply stream sse, or reply stream lines)", "stop when needs a stream");
+  ok(firstError(ssrc.replace("tell(id: int, q: str)", "tell(seq: int, q: str)"))?.message === "a streamed request's fields cannot be called seq (each piece of its reply has that)", "a streamed request has no field seq");
+  ok(firstError(ssrc.replace("json(delta: str from choices[0].delta.content)", "json(seq: str)"))?.message === "the reply's field seq has the name of a column of tell_event (rid, seq, or a request field)", "a stream's reply fields: names");
+  ok(firstError(ssrc.replace("stop when tell_event, tell_event.delta.", "stop when tell_event stop when tell_event."))?.message === "tell has one stop when clause", "one stop when clause");
+
   // Module instances: use FILE as NAME with ..., qualified names, param, export
   const isrc = readFileSync(fix("instances.ol"), "utf8");
   const ia = analyze(isrc, fix("instances.ol"));

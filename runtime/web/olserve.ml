@@ -86,7 +86,12 @@ let make (a : Olart.server) =
   let last_rid = ref Z.zero_big_int in
   (* open connections, by id: whether they have had their snapshot of the shared state *)
   let conns : (string, Z.big_int * bool ref) Hashtbl.t = Hashtbl.create 16 in
-  let net_names = List.map (fun (n : Olart.net) -> n.Olart.nname) a.Olart.snets in
+  (* a request, and what closes its streamed reply (NAME_stop) *)
+  let net_names =
+    List.concat_map
+      (fun (n : Olart.net) -> n.Olart.nname :: (if n.Olart.nstream = "" then [] else [ n.Olart.nname ^ "_stop" ]))
+      a.Olart.snets
+  in
   (* ids count up from the stored state's last one (Server.next_rid); a new
      state starts at the clock in milliseconds, past any id init facts use *)
   let next_rid now =
@@ -347,7 +352,7 @@ let make (a : Olart.server) =
     ^ String.concat ","
         (List.map
            (fun (n : Olart.net) ->
-             Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":[%s],\"fixed\":[%s],\"fields\":[%s],\"body\":%s,\"blob\":%s}" (jstr n.Olart.nname)
+             Printf.sprintf "%s:{\"method\":%s,\"url\":%s,\"headers\":[%s],\"fixed\":[%s],\"fields\":[%s],\"body\":%s,\"blob\":%s,\"stream\":%s}" (jstr n.Olart.nname)
                (jstr n.Olart.nmethod) (jstr n.Olart.nurl)
                (String.concat ","
                   (List.map
@@ -358,7 +363,8 @@ let make (a : Olart.server) =
                (String.concat "," (List.map (fun (f, v) -> Printf.sprintf "[%s,%s]" (jstr f) (value v)) n.Olart.nfixed))
                (String.concat "," (List.map jstr n.Olart.nfields))
                (if n.Olart.nbody = "" then "null" else jstr n.Olart.nbody)
-               (if n.Olart.nblob = "" then "null" else jstr n.Olart.nblob))
+               (if n.Olart.nblob = "" then "null" else jstr n.Olart.nblob)
+               (if n.Olart.nstream = "" then "null" else jstr n.Olart.nstream))
            a.Olart.snets)
     ^ "}"
   in

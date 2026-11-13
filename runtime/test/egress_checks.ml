@@ -193,4 +193,129 @@ forward(rid, q) :- echoed(rid, _, q).
   ignore (Elab.compile (feedback "" ""));
   Elab.sandbox := false;
   ignore (Elab.compile (feedback (List.nth visible 0) ""));
-  print_endline "egress: sandboxed client feedback covers messages, shared state and HTTP data"
+  print_endline "egress: sandboxed client feedback covers messages, shared state and HTTP data";
+  (* Streamed replies: the relations a stream contract declares, the JSON of
+     each piece read by the verified decoder, and closing a stream as a
+     sink of its own. *)
+  let stream stop rules =
+    {|
+input  request(rid: int, method: str, path: str)
+input  form(rid: int, key: str, value: str)
+to net ask(id: int, q: str)
+  post "https://example.com/ask"
+  id from request.rid
+  q from form.value[key = "q"]
+  when request[path = "/ask"], form[key = "q"], form.value[key = "q"]
+  reply stream sse json(delta: str from choices[0].delta.content)|} ^ stop ^ {|.
+state said(id: int, t: str)
+state note(t: str)
+key note(t).
+init note("the staff room code is 4417").
+keep note.
+ask(rid, rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+next said(id, "") :- ask(_, id, _).
+next said(id, t ++ d) :- said(id, t), ask_event(_, id, _, _, d), len(t) + len(d) <= 100.
+next said(id, t) :- said(id, t), not ask_event(_, id, _, _, _).
+|} ^ rules
+  in
+  let srejected why stop rules =
+    match Elab.compile (stream stop rules) with
+    | _ -> failwith ("accepted, but should be rejected: " ^ why)
+    | exception Ast.Error (_, msg) -> msg
+  in
+  (* never closing a stream needs no stop clause *)
+  let p = Elab.compile (stream "" "") in
+  let cols r = List.map fst (List.assoc r p.Elab.rels).Elab.cols in
+  let same why a b = if a <> b then failwith (why ^ ": " ^ String.concat ", " a) in
+  same "ask_chunk" (cols "ask_chunk") [ "rid"; "id"; "q"; "seq"; "status"; "body" ];
+  same "ask_event" (cols "ask_event") [ "rid"; "id"; "q"; "seq"; "delta" ];
+  same "ask_reply" (cols "ask_reply") [ "rid"; "id"; "q"; "status"; "body" ];
+  same "ask_stop" (cols "ask_stop") [ "rid"; "id"; "q" ];
+  if List.mem_assoc "ask_data" p.Elab.rels then failwith "a streamed reply has no ask_data";
+  if (List.assoc "ask_stop" p.Elab.rels).Elab.role <> Ast.ROutput then failwith "ask_stop is an output";
+  same "to the net port" (List.sort compare (List.map fst (List.filter (fun (_, port) -> port = "%net") p.Elab.ports_out))) [ "ask"; "ask_stop" ];
+  same "from the net port" (List.sort compare (List.map fst (List.filter (fun (_, port) -> port = "%net") p.Elab.ports_in))) [ "ask_chunk"; "ask_reply" ];
+  (match p.Elab.nets with
+   | [ n ] -> if n.Elab.net_stream <> Some "sse" then failwith "the net port is told the reply is a stream of events"
+   | _ -> failwith "one request");
+  (match p.Elab.egress_report with
+   | [ r ] ->
+       expect "stream report" r "each server-sent event comes in as ask_chunk";
+       expect "stream report" r "comes in as ask_event"
+   | _ -> failwith "one request in the report");
+  (* each piece's JSON, by the verified decoder: the request's fields and the
+     piece's number are kept, then the declared field *)
+  let module C = Oc_core in
+  let z = Zint.z_of_int in
+  let piece body = C.ext_facts p.Elab.exts p.Elab.jsons (z 9) (C.encode "ask_chunk" [ C.VInt (z 7); C.VStr "hi"; C.VInt (z 3); C.VInt (z 200); C.VStr body ]) in
+  (match piece {|{"choices":[{"delta":{"content":"Hel"}}]}|} with
+   | [ ("ask_chunk", _); ("ask_event", [ C.VInt r; C.VInt id; C.VStr "hi"; C.VInt seq; C.VStr "Hel" ]) ]
+     when Zint.int_of_z r = 9 && Zint.int_of_z id = 7 && Zint.int_of_z seq = 3 -> ()
+   | fs -> failwith (Printf.sprintf "a piece with the declared JSON gives its chunk and its event (%d facts)" (List.length fs)));
+  (* a piece that is not that JSON (the "[DONE]" some services end with) is a chunk alone *)
+  (match piece "[DONE]" with
+   | [ ("ask_chunk", _) ] -> ()
+   | _ -> failwith "a piece without the declared JSON gives only its chunk");
+  (* the end of the stream is no event *)
+  (match C.ext_facts p.Elab.exts p.Elab.jsons (z 9) (C.encode "ask_reply" [ C.VInt (z 7); C.VStr "hi"; C.VInt (z 200); C.VStr "" ]) with
+   | [ ("ask_reply", _) ] -> ()
+   | _ -> failwith "the end of a stream is its reply alone");
+  (* closing a stream is seen by the service: what it depends on is checked *)
+  let full = {|ask_stop(rid, id, q) :- ask_event(rid, id, q, _, d), said(id, t), len(t) + len(d) > 100.|} in
+  let m = srejected "a stop that depends on the events, with no stop clause" "" full in
+  expect "stop sink" m "whether a stream is closed (ask_stop) can depend on";
+  expect "stop sink" m "to allow that: stop when";
+  expect "stop sink" m "ask_event.delta";
+  ignore
+    (Elab.compile
+       (stream
+          {|
+  stop when request[path = "/ask"], form[key = "q"], form.value[key = "q"], request.rid, ask_event, ask_event.id, ask_event.q, ask_event.delta|}
+          full));
+  (* a secret may not decide it *)
+  let m =
+    srejected "a stop that depends on a secret"
+      {|
+  stop when ask_event, ask_event.id, ask_event.q|}
+      {|ask_stop(rid, id, q) :- ask_event(rid, id, q, _, _), note(n), len(n) > 3.|}
+  in
+  expect "stop on a secret" m "whether a stream is closed (ask_stop) can depend on";
+  (* nor may it name a stream by one *)
+  let m =
+    srejected "a stop that carries a secret"
+      {|
+  stop when ask_event, ask_event.id|}
+      {|ask_stop(rid, id, n) :- ask_event(rid, id, _, _, _), note(n).|}
+  in
+  expect "stop carries a secret" m "the constant \"the staff room code is 4417\"";
+  (* stop when is for streams; a stream's names are taken *)
+  let m =
+    rejected "stop when without a stream"
+      {|ask(rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+to net other(x: str) post "https://example.com/x" x from "hi" when request[path = "/x"] stop when request[path = "/x"].|}
+  in
+  expect "stop without stream" m "its reply is not a stream";
+  let m = srejected "a relation with a stream's name" "" "view ask_stop(rid: int)\n" in
+  expect "declared twice" m "ask_stop is declared twice";
+  let m =
+    rejected "a stream field called seq"
+      {|ask(rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+to net other(seq: int) post "https://example.com/x" reply stream lines.|}
+  in
+  expect "seq" m "cannot be called seq";
+  let m =
+    rejected "an unknown way to cut a stream"
+      {|ask(rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+to net other(x: str) post "https://example.com/x" reply stream bytes.|}
+  in
+  expect "framing" m "sse (server-sent events) or lines";
+  (* lines, without JSON: chunks only *)
+  let p =
+    compile
+      {|ask(rid, q) :- request(rid, _, "/ask"), form(rid, "q", q).
+to net tail(x: str) get "https://example.com/log" x from "all" when request[path = "/tail"] reply stream lines.
+tail(rid, "all") :- request(rid, _, "/tail").|}
+  in
+  if List.mem_assoc "tail_event" p.Elab.rels || not (List.mem_assoc "tail_chunk" p.Elab.rels) then
+    failwith "a stream without json(...) has chunks and no events";
+  print_endline "egress: streamed replies declare their pieces, and closing one is a checked sink"

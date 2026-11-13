@@ -239,6 +239,9 @@ export type Decl =
       body?: { template: string } | { blob: Name };
       /** [reply json(text: str, n: int)]: a 2xx reply's JSON fields, which come in as NAME_data */
       reply?: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number };
+      /** [reply stream sse] / [reply stream lines]: the reply comes in piece by piece, as NAME_chunk
+       *  (and its JSON fields as NAME_event, not NAME_data); the output NAME_stop closes it */
+      stream?: "sse" | "lines";
       pos: number;
       start: number;
       end: number;

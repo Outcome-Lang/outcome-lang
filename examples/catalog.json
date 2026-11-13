@@ -79,6 +79,15 @@
     "sandbox": true
   },
   {
+    "path": "egress/stream.ol",
+    "host": "http",
+    "features": [
+      "network contracts",
+      "streamed replies",
+      "host secrets"
+    ]
+  },
+  {
     "path": "epochs/epochs.ol",
     "host": "http",
     "features": [
