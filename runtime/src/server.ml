@@ -745,25 +745,18 @@ let prepare_sandbox p l tick_limit =
   let started = Sys.time () in
   let mark label = if Sys.getenv_opt "OL_BOUND_PROFILE" = Some "1" then
     Printf.eprintf "sandbox analysis: %s (%.3fs CPU)\n%!" label (Sys.time () -. started) in
-  mark "plan";
-  let cp = cplan_of p.Elab.prog in
-  let keys = List.sort_uniq compare
-    (List.map (fun (r, ks) -> Lexer.intern r, ks) p.Elab.state_keys @ state_keys p) @ input_keys in
-  let lims = column_limits p and caps = caps_of p in
-  let l = { l with st_facts = state_quota p l.st_facts } in
-  if not (an_ok cp keys lims) then refuse "program has no sandbox cost bound";
-  mark "symbols";
-  let n = Big_int_Z.big_int_of_int in
-  let constraints = an_cons cp keys lims caps in
-  mark "solve symbols";
-  let sg = solveN constraints (limitsN cp (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) one_per_event) in
-  mark "constraints";
-  if not (checkN constraints sg) then refuse "invalid sandbox limits";
-  mark "tick bound";
-  let w = sandbox_W cp keys lims sg in
-  mark "complete";
-  if Big_int_Z.gt_big_int w (n tick_limit) then refuse "tick cost exceeds admission budget";
-  { sb_cp=cp; sb_keys=keys; sb_lims=lims; sb_caps=caps; sb_sg=sg; sb_w=w }
+  (* The computation is Olart.Sandbox_budget.prepare, which the certificate
+     verifier shares: a client's checked claim and this admission compute the
+     same bound from the same program, keys, column limits and caps. *)
+  let module B = Olart.Sandbox_budget in
+  match B.prepare ~intern:Lexer.intern ~mark ~prog:p.Elab.prog ~props:p.Elab.props
+          ~state_keys:(List.map (fun (r, ks) -> Lexer.intern r, ks) p.Elab.state_keys @ state_keys p)
+          ~caps:(caps_of p)
+          { B.in_facts = l.in_facts; st_facts = l.st_facts; vsize = l.vsize; int_max = l.int_max } with
+  | Error message -> refuse message
+  | Ok b ->
+      if Big_int_Z.gt_big_int b.B.w (Big_int_Z.big_int_of_int tick_limit) then refuse "tick cost exceeds admission budget";
+      { sb_cp=b.B.cp; sb_keys=b.B.keys; sb_lims=b.B.lims; sb_caps=b.B.caps; sb_sg=b.B.sg; sb_w=b.B.w }
 
 let save_sandbox b =
   {sd_keys=b.sb_keys; sd_lims=b.sb_lims; sd_caps=b.sb_caps;

@@ -1,6 +1,11 @@
 (* ol: the outcome-lang compiler and web runtime.
 
      ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
+     ol check FILE --sandbox --strict --admission [LIMITS] [--memory-mib N]
+                                      everything the HTTP sandbox host requires of FILE (the tick bound
+                                      under the limits, HTTP-only inputs and outputs, a Wasm module that
+                                      starts within the memory ceiling); prints the deployment claim
+                                      (program/contract digest, tick cost, memory) to submit with FILE
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
      ol run FILE [--port N] [--db F.sqlite] [--strict] [--sandbox] [--check-budget N]
@@ -608,11 +613,25 @@ let () =
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let client_proofs = if client = None then [] else Proofcache.snapshot () in
       let rec emit = function "--emit-admitted" :: dir :: _ -> Some dir | _ :: r -> emit r | [] -> None in
-      Option.iter (fun dir ->
+      let admission = List.mem "--admission" rest in
+      if admission || emit rest <> None then begin
         if not !Elab.sandbox || not (List.mem "--strict" rest) then
-          (prerr_endline "--emit-admitted requires --sandbox --strict"; exit 2);
-        Genwasm.register ~cache_dir:dir ~fuel:(Server.fuel ()) p;
-        Admitted.write dir file p client ~server_proofs ~client_proofs) (emit rest))
+          (prerr_endline "--admission and --emit-admitted require --sandbox --strict"; exit 2);
+        (* One definition of "valid for this sandbox": the tick bound, with
+           --admission the profile the HTTP instance host enforces at wake,
+           and any claim a client made after its own check (Certify.admission).
+           A client runs the same command without --emit-admitted. *)
+        let compile memory =
+          match emit rest with
+          | Some dir -> Genwasm.register ~cache_dir:dir ~max_memory:memory ~fuel:(Server.fuel ()) p
+          | None ->
+              if Wasmrt.available then Genwasm.register ~max_memory:memory ~fuel:(Server.fuel ()) p
+              else print_endline "note: this build has no Wasmtime, so the host's Wasm module was not compiled here; the platform compiles it at admission"
+        in
+        let bounds, memory, contract = Certify.admission ~profile:admission ~file ~args:rest ~compile p in
+        (* Nothing is published unless every check and claim above held. *)
+        Option.iter (fun dir -> Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs) (emit rest)
+      end)
   | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
       (* a Worker and Durable Objects that run the program (runtime/cloudflare) *)
       let p = compile file in
@@ -693,7 +712,9 @@ let () =
       (* A fixed proved-library profile and an independently checked sidecar. *)
       let p = compile file in
       if List.mem "--strict" rest then strict file p;
-      Certify.build ~file ~out:(match rest with o :: _ when o <> "" && o.[0] <> '-' -> Some o | _ -> None) p
+      if !Elab.sandbox && not (List.mem "--strict" rest) then
+        (prerr_endline "ol gen wasm --sandbox requires --strict"; exit 2);
+      Certify.build ~file ~args:rest ~out:(match rest with o :: _ when o <> "" && o.[0] <> '-' -> Some o | _ -> None) p
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in
@@ -841,11 +862,12 @@ let () =
       let cached = match artifact rest with None -> None | Some dir ->
         if not (List.mem "--strict" rest) then (prerr_endline "--admitted requires --strict"; exit 2);
         (try Some (Admitted.load dir file) with Failure msg | Sys_error msg -> prerr_endline msg; exit 2) in
-      let p = match cached with Some (p, _, _) -> p | None -> compile file in
+      let p = match cached with Some (p, _, _, _) -> p | None -> compile file in
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
-      let client = match cached with Some (_, c, _) -> c | None -> client_of ~strict_:(List.mem "--strict" rest) file p in
-      let admitted_bounds = Option.map (fun (_,_,b) -> b) cached in
+      let client = match cached with Some (_, c, _, _) -> c | None -> client_of ~strict_:(List.mem "--strict" rest) file p in
+      let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
+      let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
         | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
         | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
@@ -875,7 +897,7 @@ let () =
         | None, _ -> prerr_endline "--remote-workers needs --worker-key FILE (the secret its workers were started with)"; exit 2
       in
       (try
-         (Genwasm.register ?cache_dir:(artifact rest) ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest)
+         (Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest)
            ~remote_workers ?worker_key
            ~port ~db_path ~client
            ?record:(record_opt rest) ~dir:(Filename.dirname file))

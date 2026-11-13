@@ -923,9 +923,13 @@ module Delta_plan = Delta_plan
 let narrow_defs defs = List.map (Structured_codegen.map_ge Structured_codegen.narrow_range) defs
 let debug_poke : (int -> string -> bool) ref = ref (fun _ _ -> false)
 let debug_peek : (int -> int -> string option) ref = ref (fun _ _ -> None)
-let instantiate_carried ?(sandbox = false) ?(fault = false) (m, ins, sts, rows) =
+(* [max_memory]: the sandbox ceiling for this instance, at most the 128 MiB
+   host cap. An admitted budget may lower it; nothing raises it. *)
+let sandbox_memory_cap = 128 * 1024 * 1024
+let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_memory_cap) (m, ins, sts, rows) =
+  let max_memory = max 65536 (min max_memory sandbox_memory_cap) in
   let structured = not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1") in
-  let* i = if sandbox then Wasmrt.instantiate ~max_memory:(128 * 1024 * 1024) ~timeout_ms:100 m else Wasmrt.instantiate m in
+  let* i = if sandbox then Wasmrt.instantiate ~max_memory ~timeout_ms:100 m else Wasmrt.instantiate m in
   debug_poke := (fun at bytes -> Wasmrt.write i at bytes);
   debug_peek := (fun at len -> Wasmrt.read i at len);
   let* reset = Wasmrt.func i "reset" ":i" in
@@ -1251,10 +1255,18 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) (m, ins, sts, rows) 
        dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
        memory = (fun () -> Wasmrt.mem_size i) }
 
-let register_carried ?cache_dir ?(sandbox = false) ?fault p k =
+(* A compiled program that outlives its instances: the in-place code [k] and
+   its native module. A host keeps one per deployment so that waking an
+   evicted instance is an instantiation, not a reload from disk. The module
+   holds code only; every instance made from it has its own store and memory. *)
+let prepare_carried ?cache_dir p k =
   let* compiled = compile_carried ?cache_dir p k in
+  Ok (k, compiled)
+
+(* A new instance of [prepared], registered in the active Gir_hook context. *)
+let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled) =
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
-  let* instance = instantiate_carried ~sandbox ?fault compiled in
+  let* instance = instantiate_carried ~sandbox ?fault ?max_memory compiled in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -1263,9 +1275,18 @@ let register_carried ?cache_dir ?(sandbox = false) ?fault p k =
     (fun x -> Obj.repr (instance.dump (Obj.obj x)));
   Ok ()
 
-(* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
-   and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
-let register_server ?cache_dir ?sandbox ?fault (p : C.prog) (fuel : int) : (unit, string) result =
+let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
+  let* prepared = prepare_carried ?cache_dir p k in
+  register_prepared ?sandbox ?fault ?max_memory prepared
+
+let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"
-  | Some k -> register_carried ?cache_dir ?sandbox ?fault p k
+  | Some k -> prepare_carried ?cache_dir p k
+
+(* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
+   and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
+let register_server ?cache_dir ?sandbox ?fault ?max_memory (p : C.prog) (fuel : int) : (unit, string) result =
+  match C.genh_checked fuel p with
+  | None -> Error "no in-place code for this program (genh_checked)"
+  | Some k -> register_carried ?cache_dir ?sandbox ?fault ?max_memory p k

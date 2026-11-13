@@ -2,13 +2,20 @@
    scheduler serializes instance ticks; no tenant gets an admission interface.
    The operator supplies an immutable manifest and secret key. Every request
    binds deployment AND tenant before loading code. Idle eviction closes only
-   that instance; durable state and compiled artifacts remain on disk.
+   that instance (its Wasm store, memory and database handle); durable state
+   and compiled artifacts remain on disk. The admitted program and its native
+   module stay loaded for the next wake, for at most [max_warm] deployments,
+   and are reloaded when the operator replaces program.admitted.
    Native crashes and OCaml GC are shared: run this host in a bounded worker
    container, separately from the control plane, and shard its failure domain. *)
 open Olc
 open Oc_core
 
+(* What a wake needs that does not change between wakes. [start] makes a new
+   Wasm instance in the active context. *)
+type image = { program:Elab.program; bounds:Server.sbox; stamp:float*int*int; start:unit -> unit }
 type entry = { id:string; tenant:string; source:string; artifact:string; database:string;
+  mutable image:image option;
   mutable live:Instance.t option; mutable used:float; mutable failed:bool; mutable starts:int }
 type connection = { fd:Unix.file_descr; input:Buffer.t; mutable output:string option;
   mutable offset:int; since:float }
@@ -32,7 +39,7 @@ let manifest path =
     | [id;tenant;source;artifact;database] when valid id && valid tenant ->
         List.iter (fun p -> if Filename.is_relative p then failwith "manifest paths must be absolute") [source;artifact;database];
         let database = Filename.concat (Unix.realpath (Filename.dirname database)) (Filename.basename database) in
-        Some {id;tenant;source;artifact;database;live=None;used=0.;failed=false;starts=0}
+        Some {id;tenant;source;artifact;database;image=None;live=None;used=0.;failed=false;starts=0}
     | _ -> failwith "manifest requires deployment, tenant, source, artifact, database (tab separated)") in
   if List.length entries > 64 then failwith "manifest exceeds 64 deployments";
   if List.length (List.sort_uniq String.compare (List.map (fun e -> e.id) entries)) <> List.length entries then
@@ -42,19 +49,49 @@ let manifest path =
   entries
 
 let stop e = Option.iter Instance.close e.live; e.live <- None
+let drop e = stop e; e.image <- None
+let stamp e = let s = Unix.stat (Filename.concat e.artifact "program.admitted") in
+  s.Unix.st_mtime, s.Unix.st_size, s.Unix.st_ino
+(* The admitted program, its cost plan and its native module: compiled from
+   the admitted proofs, checked and deserialized once, then kept across
+   evictions. Admitted.load's source and policy digests are a staleness check
+   on an operator-owned directory; a resident instance never repeated it
+   either. A replaced artifact has another stamp and is loaded again. *)
+let load entries max_warm e =
+  let now = stamp e in
+  match e.image with
+  | Some i when i.stamp = now -> i
+  | _ ->
+    e.image <- None;
+    let rec room () =
+      let loaded = List.filter (fun x -> x.image <> None) entries in
+      if List.length loaded >= max_warm then
+        match List.sort (fun a b -> compare a.used b.used) (List.filter (fun x -> x.live = None) loaded) with
+        | oldest :: _ -> oldest.image <- None; room ()
+        | [] -> () in
+    room ();
+    let p, client, bounds, max_memory = Admitted.load e.artifact e.source in
+    Server.check_platform p;
+    if List.exists (fun name -> List.mem_assoc name p.Elab.rels) ["clock";"ws_open";"ws_msg";"ws_close"] then
+      failwith "clock and socket events are outside the HTTP instance profile";
+    if client <> None then failwith "browser sockets are outside the instance HTTP profile";
+    let prepared = match Girwasm.prepare_server ~cache_dir:e.artifact p.prog max_int with
+      | Ok m -> m | Error _ -> failwith "compiled Wasm could not load" in
+    let start () = match Girwasm.register_prepared ~sandbox:true ~max_memory prepared with
+      | Ok () -> () | Error _ -> failwith "compiled Wasm could not load" in
+    let i = { program=p; bounds; stamp=now; start } in
+    e.image <- Some i; i
 let wake entries max_warm e =
   match e.live with Some i -> i | None ->
   if e.failed then failwith "instance stopped; operator restart required";
+  let began = Unix.gettimeofday () in
   let warm = List.filter (fun e -> e.live <> None) entries in
   if List.length warm >= max_warm then stop (List.hd (List.sort (fun a b -> compare a.used b.used) warm));
-  let p, client, admitted_bounds = Admitted.load e.artifact e.source in
-  Server.check_platform p;
-  if List.exists (fun name -> List.mem_assoc name p.Elab.rels) ["clock";"ws_open";"ws_msg";"ws_close"] then
-    failwith "clock and socket events are outside the HTTP instance profile";
-  if client <> None then failwith "browser sockets are outside the instance HTTP profile";
-  let initialize () = match Girwasm.register_server ~cache_dir:e.artifact ~sandbox:true p.prog max_int with
-    | Ok () -> () | Error _ -> failwith "compiled Wasm could not load" in
-  let instance = Instance.create ~initialize ~db_path:e.database ~admitted_bounds
+  let before = e.image in
+  let image = load entries max_warm e in
+  let reused = match before with Some i -> i == image | None -> false in
+  let p = image.program in
+  let instance = Instance.create ~initialize:image.start ~db_path:e.database ~admitted_bounds:image.bounds
     ~identity:{tenant=e.tenant;deployment=e.id} ~limits:(Option.get !Server.sandbox_limits)
     ~tick_limit:!Server.tick_limit p in
   (* The same boot contract as the standalone host, before any request. *)
@@ -64,7 +101,8 @@ let wake entries max_warm e =
   (match Instance.tick instance ~rid inputs with Error m -> Instance.close instance; failwith m | Ok _ -> ());
   e.live <- Some instance;
   e.starts <- e.starts+1;
-  Printf.printf "instance awake: %s\n%!" e.id;
+  Printf.printf "instance awake: %s (%s, %.0f ms)\n%!" e.id
+    (if reused then "program kept loaded" else "program loaded from disk") ((Unix.gettimeofday () -. began) *. 1000.);
   instance
 
 let serve path ~port ~bind ~key_file ~idle ~max_warm =
@@ -83,11 +121,11 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
       if changed <> !stamp then begin
         let next = manifest path in
         let same a b = (a.id,a.tenant,a.source,a.artifact,a.database) = (b.id,b.tenant,b.source,b.artifact,b.database) in
-        List.iter (fun old -> if not (List.exists (same old) next) then stop old) !entries;
+        List.iter (fun old -> if not (List.exists (same old) next) then drop old) !entries;
         entries := List.map (fun entry -> Option.value ~default:entry (List.find_opt (same entry) !entries)) next;
         stamp := changed
       end
-    with _ -> List.iter stop !entries; entries := [] in
+    with _ -> List.iter drop !entries; entries := [] in
   let connections : connection list ref = ref [] in
   let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.setsockopt socket Unix.SO_REUSEADDR true;
@@ -112,7 +150,7 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
     | None -> error c 404 "deployment unavailable"
     | Some e when r.meth="GET" && r.target="/_ol/instance-status" ->
         reply c (200,["Content-Type","application/json"],Printf.sprintf
-          "{\"resident\":%b,\"failed\":%b,\"starts\":%d,\"pid\":%d}" (e.live<>None) e.failed e.starts (Unix.getpid ()))
+          "{\"resident\":%b,\"failed\":%b,\"starts\":%d,\"pid\":%d,\"loaded\":%b}" (e.live<>None) e.failed e.starts (Unix.getpid ()) (e.image<>None))
     | Some e ->
       try
         let instance = wake !entries max_warm e in
@@ -128,11 +166,18 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
         let inputs = Instance.event_inputs instance event in
         if List.exists (fun (_,vs) -> not (List.for_all text_ok vs)) inputs then error c 400 "invalid UTF-8"
         else (match Instance.tick instance ~rid inputs with
-          | Error _ -> if Instance.stopped instance then (e.failed <- true; stop e); error c 503 "instance unavailable"
+          | Error reason ->
+              if Instance.stopped instance then (Printf.eprintf "instance stopped: %s: %s
+%!" e.id reason; e.failed <- true; drop e);
+              error c 503 "instance unavailable"
           | Ok output -> reply c (Server.respond rid (Server.Committed output)));
         e.used <- Unix.gettimeofday ()
         end
-      with _ -> e.failed <- true; stop e; error c 503 "instance could not start" in
+      with reason ->
+        (* The operator log gets the reason; the client never does. *)
+        Printf.eprintf "instance could not start: %s: %s
+%!" e.id (Printexc.to_string reason);
+        e.failed <- true; drop e; error c 503 "instance could not start" in
   Printf.printf "instance host: %d deployments, at most %d warm, port %d\n%!" (List.length !entries) max_warm port;
   while true do
     reload ();

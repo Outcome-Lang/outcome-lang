@@ -24,10 +24,10 @@ let with_admission_gc f =
   if !Elab.sandbox then Gc.set { gc with space_overhead = min gc.space_overhead 30 };
   Fun.protect ~finally:(fun () -> if !Elab.sandbox then Gc.set gc) f
 
-let register ?cache_dir ~fuel (p : Elab.program) =
+let register ?cache_dir ?max_memory ~fuel (p : Elab.program) =
   with_admission_gc (fun () ->
   if !Elab.sandbox || (Gir_hook.enabled && Gir_hook.wasm_wanted) then
-    match Girwasm.register_server ?cache_dir ~sandbox:!Elab.sandbox p.Elab.prog fuel with
+    match Girwasm.register_server ?cache_dir ?max_memory ~sandbox:!Elab.sandbox p.Elab.prog fuel with
     | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!"
         (if !Elab.sandbox then "sandbox Wasm-only" else "OL_GEN_KIND=w") Wasmrt.version
     | Error e ->

@@ -35,6 +35,17 @@ def require(value, message):
         raise AssertionError(message)
 
 
+def client_check(source, *extra):
+    return subprocess.run([OL,'check',str(source),'--sandbox','--strict','--fresh','--admission',*LIMITS,*extra],env=ENV,capture_output=True,text=True,timeout=60)
+
+
+def client_claim(source, *extra):
+    result = client_check(source, *extra)
+    require(result.returncode == 0, 'Client admission check failed: ' + result.stdout + result.stderr)
+    line = next(l for l in result.stdout.splitlines() if l.startswith('deployment claim: '))
+    return dict(part.split('=', 1) for part in line.split()[2:])
+
+
 with tempfile.TemporaryDirectory(prefix='ol-instance-host-') as temp:
     root = Path(temp)
     manifest = root / 'instances.tsv'
@@ -44,7 +55,14 @@ with tempfile.TemporaryDirectory(prefix='ol-instance-host-') as temp:
         folder.mkdir()
         source, artifact = folder / 'main.ol', folder / 'artifact'
         source.write_text(SOURCE)
-        result = subprocess.run([OL,'check',str(source),'--sandbox','--strict','--fresh','--emit-admitted',str(artifact),*LIMITS],env=ENV,capture_output=True,text=True)
+        claimed = []
+        if name == 'b':
+            # The client's own check before upload, then the operator's admission
+            # holding the upload to exactly that claim and its memory ceiling.
+            claim = client_claim(source, '--memory-mib', '16')
+            claimed = ['--admission','--expect-contract',claim['contract'],'--claim-tick-cost',claim['tick_cost'],'--memory-mib',claim['memory_mib']]
+        result = subprocess.run([OL,'check',str(source),'--sandbox','--strict','--fresh','--emit-admitted',str(artifact),*LIMITS,*claimed],env=ENV,capture_output=True,text=True)
+        require(not claimed or 'admission contract: '+claim['contract'] in result.stdout, 'Admission did not report the claimed contract')
         require(result.returncode == 0, 'Fresh admission failed: ' + result.stdout + result.stderr)
         entries.append('\t'.join([name,'tenant-'+name,str(source),str(artifact),str(folder/'state.sqlite')]))
     # A native page must execute from its admitted cost plan too. Rendering
@@ -62,6 +80,24 @@ page { {with shown(_)}<html><body><ui-title title={"safe <OL>"}/></body></html>{
     result=subprocess.run([OL,'check',str(page/'main.ol'),'--sandbox','--strict','--fresh','--emit-admitted',str(page/'artifact'),*LIMITS],env=ENV,capture_output=True,text=True,timeout=60)
     require(result.returncode==0,'Page admission failed: '+result.stdout+result.stderr)
     entries.append('\t'.join(['page','tenant-page',str(page/'main.ol'),str(page/'artifact'),str(page/'state.sqlite')]))
+    # Stored facts in more than one state relation: a reload must hand the
+    # evaluator the state in its canonical order, whatever order the database
+    # returns its tables in.
+    pair=root/'pair';pair.mkdir()
+    (pair/'main.ol').write_text('''input request(rid: int, method: str, path: str)
+state zeta(owner: str, n: int) { key owner. keep. }
+state alpha(owner: str, n: int) { key owner. keep. }
+limit zeta 4.
+limit alpha 4.
+output response(rid: int, status: int, mime: str, body: str) { key rid. }
+add zeta("z", 1) :- request(_, "POST", "/bump"), not zeta("z", _).
+add alpha("a", 2) :- request(_, "POST", "/bump"), not alpha("a", _).
+response(r, 200, "text/plain", show(x) ++ " " ++ show(y)) :- request(r, "GET", "/"), zeta("z", x), alpha("a", y).
+answers request(rid) by response(rid) else response(rid,204,"text/plain","").
+''')
+    result=subprocess.run([OL,'check',str(pair/'main.ol'),'--sandbox','--strict','--fresh','--admission','--emit-admitted',str(pair/'artifact'),*LIMITS],env=ENV,capture_output=True,text=True,timeout=60)
+    require(result.returncode==0,'Two-relation admission failed: '+result.stdout+result.stderr)
+    entries.append('\t'.join(['pair','tenant-pair',str(pair/'main.ol'),str(pair/'artifact'),str(pair/'state.sqlite')]))
     manifest.write_text('\n'.join(entries))
     token = secrets.token_hex(32)
     (root/'key').write_text(token)
@@ -104,7 +140,25 @@ page { {with shown(_)}<html><body><ui-title title={"safe <OL>"}/></body></html>{
         require(status['failed'] and not status['resident'],'Trapped instance was not stopped')
         require(request('a')==(200,'3'),'Trap stopped or changed a neighbouring instance')
         require(request('a','/secret')==(204,''),'Operator credential reached OL inputs')
+        require(request('pair','/bump','POST')[0]==204 and request('pair')==(200,'1 2'),'Two-relation state was not written')
         time.sleep(2.8)
+        status=json.loads(request('pair','/_ol/instance-status')[1])
+        # Eviction frees the instance but keeps its program and native module
+        # loaded for the next wake.
+        require(not status['resident'] and status['loaded'],'Idle eviction dropped the loaded program: '+json.dumps(status))
+        require(request('pair')==(200,'1 2'),'An instance with facts in two state relations did not reload after eviction')
+        log.flush();log.seek(0)
+        require(log.read().count('instance awake: pair (program kept loaded')==1,'Waking an evicted instance read its program from disk again')
+        # A replaced admitted artifact is read again, never served from memory.
+        admitted=pair/'artifact'/'program.admitted'
+        stamp=admitted.stat()
+        os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns+1_000_000_000))
+        time.sleep(2.8)
+        require(request('pair')==(200,'1 2'),'Instance did not wake after its artifact changed on disk')
+        os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+        log.flush();log.seek(0)
+        require(log.read().count('instance awake: pair (program loaded from disk')==2,'A changed admitted artifact was not loaded again')
+        require(not json.loads(request('pair','/_ol/instance-status')[1])['failed'],'Reloaded two-relation instance is marked failed')
         log.flush();log.seek(0)
         require('instance idle:' in log.read(),'Idle instance was not evicted')
         started = time.perf_counter()
@@ -185,6 +239,41 @@ page { {with shown(_)}<html><body><ui-title title={"safe <OL>"}/></body></html>{
     rejected('sandbox limits changed',['--state-facts','31'])
     corrupted=bytearray(original);corrupted[-1]^=1;admitted.chmod(0o644);admitted.write_bytes(corrupted)
     rejected('corrupt admitted artifact')
-    corrupted=bytearray(original);corrupted[len('OL-ADMITTED-2\n')]=ord('z');admitted.write_bytes(corrupted)
+    corrupted=bytearray(original);corrupted[len('OL-ADMITTED-3\n')]=ord('z');admitted.write_bytes(corrupted)
     rejected('compiler changed')
     print('PASS admission refuses changed source, policy, limits, corrupt payload and compiler ABI before execution')
+
+    # A client's claim is checked, never believed: admission recomputes the
+    # contract and tick bound from the uploaded source and refuses any drift.
+    admitted.write_bytes(original)
+    claim = client_claim(source)
+    require(len(claim['contract']) == 64 and int(claim['tick_cost']) > 0 and claim['memory_mib'] == '128', 'Malformed deployment claim')
+    require(client_claim(source)['contract'] == claim['contract'], 'Deployment claim is not deterministic')
+    def admit(target, *extra):
+        return subprocess.run([OL,'check',str(source),'--sandbox','--strict','--fresh','--admission','--emit-admitted',str(root/target),*LIMITS,*extra],env=ENV,capture_output=True,text=True,timeout=60)
+    def refused(target, expected, *extra):
+        r = admit(target, *extra)
+        require(r.returncode != 0 and expected in r.stdout+r.stderr and not (root/target/'program.admitted').exists(),
+            'Admission accepted a false claim: '+expected+'\n'+r.stdout+r.stderr)
+    ok = admit('claimed', '--expect-contract', claim['contract'], '--claim-tick-cost', claim['tick_cost'])
+    require(ok.returncode == 0 and (root/'claimed/program.admitted').exists(), 'Admission refused a true claim: '+ok.stdout+ok.stderr)
+    refused('wrong-contract', 'certificate mismatch', '--expect-contract', '0'*64)
+    refused('low-cost', 'more than the claimed', '--claim-tick-cost', str(int(claim['tick_cost'])-1))
+    refused('bad-cost', 'whole number', '--claim-tick-cost', '-1')
+    refused('big-memory', 'MiB from 1 to 128', '--memory-mib', '129')
+    # The same claim does not cover other source, or the same rules under another state limit.
+    source.write_text(original_source.replace('n < 100.\nupdate', 'n < 99.\nupdate', 1))
+    refused('other-source', 'certificate mismatch', '--expect-contract', claim['contract'])
+    source.write_text(original_source + 'limit counter 1.\n')
+    require(client_claim(source)['contract'] != claim['contract'], 'A state limit is not part of the contract')
+    refused('other-limit', 'certificate mismatch', '--expect-contract', claim['contract'])
+    # What the instance host would refuse at wake is refused before upload.
+    source.write_text(original_source + 'input clock(rid: int)\n')
+    r = client_check(source)
+    require(r.returncode != 0 and 'outside the HTTP sandbox profile' in r.stdout+r.stderr, 'Client check admitted a clock program')
+    source.write_text(original_source)
+    r = client_check(source, '--tick-limit', '1')
+    require(r.returncode != 0 and 'tick cost exceeds admission budget' in r.stdout+r.stderr, 'Client check ignored the tick limit')
+    plain = subprocess.run([OL,'check',str(source),'--sandbox','--admission',*LIMITS],env=ENV,capture_output=True,text=True,timeout=60)
+    require(plain.returncode == 2, '--admission ran without --strict')
+    print('PASS client claims: contract, tick bound and memory ceiling are recomputed at admission; false or stale claims fail closed')

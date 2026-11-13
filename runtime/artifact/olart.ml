@@ -718,3 +718,115 @@ let rec sx_server = function
   | _ -> raise (Bad "not a compiled server program (ol-server-4)")
 
 let decode_server src = sx_server (of_string src)
+
+(* The sandbox admission budget: one computation shared by the host
+   (Server.prepare_sandbox) and the certificate verifier, so a client's
+   checked claim and the platform's admission cannot disagree about W.
+
+   The proved part is the extracted analysis ([an_ok], [checkN], [sandbox_W];
+   CostCheck.sandbox_tick). The keys, column limits and caps are what the
+   bound assumes of every state it meets: a host MUST check them on stored
+   state and on each commit ([state_okb], [commit_okb]) and the inputs with
+   [inputs_okb]. A certificate that carries a budget does not replace that. *)
+module Sandbox_budget = struct
+  open C
+
+  type limits = { in_facts : int; st_facts : int; vsize : int; int_max : int }
+
+  type plan = {
+    cp : cplan;
+    keys : (rel * int list) list;
+    lims : ((rel * int) * int) list;
+    caps : (rel * int) list;
+    sg : int -> Big_int_Z.big_int;
+    w : Big_int_Z.big_int;
+    state_facts : int; (* the quota used: the limit, or the caps' sum when smaller *)
+  }
+
+  let is_state decls r = role_of decls r = Some State
+
+  (* the state's quota: [n], or less when every state relation has a cap *)
+  let state_quota decls caps n =
+    let states = List.filter_map (fun (d : reldecl) -> if d.rrole = State then Some d.rname else None) decls in
+    if states <> [] && List.for_all (fun r -> List.mem_assoc r caps) states then
+      List.fold_left (fun a r -> let k = List.assoc r caps in if k >= n - a then n else a + k) 0 states
+    else n
+
+  (* Column [k] of a state relation whose proved property says [len(x) <= n]
+     (or [== n], [< n]) of its [k]-th variable, at the top of its
+     conjunctions. Checked again on what each tick commits. *)
+  let column_limits ?(intern = Fun.id) decls (props : props) : ((rel * int) * int) list =
+    let rec conj = function EBin (OAnd, a, b) -> conj a @ conj b | e -> [ e ] in
+    let rec guards = function PfAnd (a, b) -> guards a @ guards b | PfGuard e -> conj e | _ -> [] in
+    (* Bound.v: vsize (VStr s) = 1 + String.length s *)
+    let size_of_len n = n + 1 in
+    let index x vars =
+      let rec go i = function [] -> None | v :: r -> if v = x then Some i else go (i + 1) r in go 0 vars in
+    List.sort_uniq compare
+      (List.concat_map
+         (fun (r, (pr : prop)) ->
+           if not (is_state decls r) then []
+           else
+             List.filter_map
+               (function
+                 | EBin ((OLe | OEq), EUn (OStrLen, EVar x), EConst (VInt z, _))
+                 | EBin (OEq, EConst (VInt z, _), EUn (OStrLen, EVar x))
+                   when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z >= 0
+                        && Big_int_Z.lt_big_int z (Big_int_Z.big_int_of_int max_int) ->
+                     Option.map (fun k -> ((intern r, k), size_of_len (Big_int_Z.int_of_big_int z))) (index x pr.pvars0)
+                 | EBin (OLt, EUn (OStrLen, EVar x), EConst (VInt z, _))
+                   when Big_int_Z.is_int_big_int z && Big_int_Z.sign_big_int z > 0 ->
+                     Option.map (fun k -> ((intern r, k), size_of_len (Big_int_Z.int_of_big_int z - 1))) (index x pr.pvars0)
+                 | _ -> None)
+               (guards pr.pbody))
+         props)
+
+  (* [state_keys]: keys of state relations that hold of every stored state
+     (proved by induction, or checked by the host on each commit). *)
+  let prepare ?(intern = Fun.id) ?(mark = fun (_ : string) -> ()) ~(prog : prog) ~(props : props)
+      ~state_keys ~caps (l : limits) : (plan, string) result =
+    if l.in_facts <= 0 || l.st_facts <= 0 || l.vsize <= 0 || l.int_max <= 0 then Error "invalid sandbox limits"
+    else begin
+      mark "plan";
+      let cp = cplan_of prog in
+      let keys = List.sort_uniq compare state_keys @ input_keys in
+      let lims = column_limits ~intern prog.decls props in
+      let state_facts = state_quota prog.decls caps l.st_facts in
+      if not (an_ok cp keys lims) then Error "program has no sandbox cost bound"
+      else begin
+        mark "symbols";
+        let n = Big_int_Z.big_int_of_int in
+        let constraints = an_cons cp keys lims caps in
+        mark "solve symbols";
+        let sg = solveN constraints (limitsN cp (n l.vsize) (n l.in_facts) (n state_facts) (n l.int_max) one_per_event) in
+        mark "constraints";
+        if not (checkN constraints sg) then Error "invalid sandbox limits"
+        else begin
+          mark "tick bound";
+          let w = sandbox_W cp keys lims sg in
+          mark "complete";
+          Ok { cp; keys; lims; caps; sg; w; state_facts }
+        end
+      end
+    end
+
+  (* The HTTP instance profile, as far as the core program shows it. Every
+     effect is an output, so outputs are a whitelist: ports, network contracts
+     and browser sockets all appear as other outputs. The host feeds a program
+     only HTTP request facts, so an input it never sends is inert (a page
+     declares click, submitted and the like for its browser side); the
+     scheduled and socket events are named, to say plainly they will not come. *)
+  let non_http_inputs = [ "clock"; "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ]
+  let http_outputs = [ "response"; "redirect"; "page_response"; "response_header"; "node"; "text"; "attr" ]
+
+  let http_profile_error (p : prog) : string option =
+    List.find_map
+      (fun (d : reldecl) ->
+        match d.rrole with
+        | Input when List.mem d.rname non_http_inputs ->
+            Some (Printf.sprintf "input %s is outside the HTTP sandbox profile" d.rname)
+        | Output when not (List.mem d.rname http_outputs) ->
+            Some (Printf.sprintf "output %s is outside the HTTP sandbox profile" d.rname)
+        | _ -> None)
+      p.decls
+end

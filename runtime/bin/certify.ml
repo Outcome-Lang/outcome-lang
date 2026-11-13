@@ -1,5 +1,12 @@
 (* Keep source compilation out of the verifier. This adapter only gathers the
-   compiler's proposed claims; Artifact_certificate checks them independently. *)
+   compiler's proposed claims; Artifact_certificate checks them independently.
+
+   With --sandbox it also gathers the sandbox budget (the limits given on the
+   command line, the program's state limits, the tick bound and a memory
+   ceiling) and refuses what the HTTP instance host would refuse at wake, so
+   one client command answers "would this be admitted?". The platform never
+   believes the answer: [admission] recomputes all of it from the source. *)
+open Olc [@@warning "-33"]
 module C = Oc_core
 module A = Artifact_certificate
 
@@ -14,33 +21,151 @@ let claims (p : Elab.program) : A.claims =
     input_keys = cs.Elab.cs_input_keys; state_keys; derived_keys;
     answers = cs.Elab.cs_answers; lives = List.map snd cs.Elab.cs_lives }
 
-let build ~file ~out p =
+let mib = 1024 * 1024
+let rec flag name = function k :: v :: _ when k = name -> Some v | _ :: r -> flag name r | [] -> None
+
+let limits () : A.limits =
+  match !Server.sandbox_limits with
+  | Some l -> { A.in_facts = l.Server.in_facts; st_facts = l.st_facts; vsize = l.vsize; int_max = l.int_max }
+  | None -> failwith "no sandbox limits"
+
+(* a memory ceiling in MiB, 1..128: the host cap is not raised by a claim *)
+let memory_arg name args =
+  match flag name args with
+  | None -> Girwasm.sandbox_memory_cap
+  | Some n -> (
+      match int_of_string_opt n with
+      | Some m when m >= 1 && m * mib <= Girwasm.sandbox_memory_cap -> m * mib
+      | _ -> failwith (Printf.sprintf "%s takes a whole number of MiB from 1 to %d" name (Girwasm.sandbox_memory_cap / mib)))
+
+let big_arg name s =
+  if s <> "" && String.length s <= 40 && String.for_all (fun c -> c >= '0' && c <= '9') s
+  then Big_int_Z.big_int_of_string s
+  else failwith (name ^ " takes a nonnegative whole number")
+
+(* What Instance.create and the instance host refuse when a deployment wakes.
+   Refusing it here makes admission, and a client's check before upload, say
+   no instead of admitting a program that can never start. *)
+let instance_profile (p : Elab.program) =
+  if p.Elab.externs <> [] || p.Elab.widgets <> [] || p.Elab.contracts <> [] || p.Elab.client_file <> None then
+    failwith "native effects, network contracts and browser connections are outside the HTTP sandbox profile";
+  if p.Elab.keys <> [] || p.Elab.answers <> [] || p.Elab.div_report <> [] then
+    failwith "a sandboxed program must pass --strict (every outcome proved, no division that may be by 0)";
+  Option.iter failwith (Olart.Sandbox_budget.http_profile_error p.Elab.prog)
+
+let caps (p : Elab.program) = List.sort compare p.Elab.caps
+
+let show_budget (b : A.budget) contract =
+  (* one line a client can copy into its deployment request; claim= is the
+     three values as the single token a platform form field takes *)
+  let cost = Big_int_Z.string_of_big_int b.A.tick_cost and memory = b.A.memory / mib in
+  Printf.printf "deployment claim: contract=%s tick_cost=%s memory_mib=%d claim=%s:%s:%d\n%!" contract cost memory
+    contract cost memory
+
+let build ~file ~out ~args p =
   let path = Option.value ~default:(Filename.remove_extension file ^ ".wasm") out in
   try
-    match A.issue ~steps:!Ol_budget.steps (claims p) with
+    let c = claims p in
+    let budget =
+      if not !Elab.sandbox then None
+      else begin
+        instance_profile p;
+        Server.check_platform p;
+        let memory = memory_arg "--memory-mib" args in
+        match A.budget_of c ~limits:(limits ()) ~caps:(caps p) ~memory with
+        | Error e -> failwith e
+        | Ok b ->
+            if Big_int_Z.gt_big_int b.A.tick_cost (Big_int_Z.big_int_of_int !Server.tick_limit) then
+              failwith (Printf.sprintf "sandbox budget rejected: tick cost %s is more than the tick limit %d"
+                (Big_int_Z.string_of_big_int b.A.tick_cost) !Server.tick_limit);
+            (* The host runs its own carried-state module, not the certified
+               tick artifact: check that it compiles and starts within the
+               claimed memory, where this build can. *)
+            if Wasmrt.available then (
+              match Girwasm.register_server ~sandbox:true ~max_memory:memory p.Elab.prog max_int with
+              | Ok () -> ()
+              | Error e -> failwith ("the sandbox host cannot run this program within the claimed memory: " ^ e))
+            else
+              print_endline "note: this build has no Wasmtime, so the host's own Wasm module was not compiled here; admission compiles it";
+            Some b
+      end
+    in
+    match A.issue ~steps:!Ol_budget.steps ?budget c with
     | Error e -> Printf.eprintf "ol gen wasm: certificate refused: %s\n%!" e; exit 1
     | Ok ((v, _) as result) ->
         A.write ~path result;
-        Printf.printf "wrote %s (%d bytes) and %s.olcert\n%s%!" path (String.length (A.artifact v)) path (A.report v)
-  with Failure e | Sys_error e -> Printf.eprintf "ol gen wasm: %s\n%!" e; exit 1
+        Printf.printf "wrote %s (%d bytes) and %s.olcert\n%s%!" path (String.length (A.artifact v)) path (A.report v);
+        Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
+  with Failure e | Sys_error e | Invalid_argument e -> Printf.eprintf "ol gen wasm: %s\n%!" e; exit 1
+     | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
+
+(* ol check --sandbox --strict --emit-admitted: the operator's own admission.
+   Everything is computed here from the freshly compiled source. A client's
+   claim (--expect-contract, --claim-tick-cost, --memory-mib) can only
+   make admission fail or lower the memory ceiling; it is never evidence. *)
+let admission ~profile ~file ~args ~compile (p : Elab.program) =
+  try
+    if profile then instance_profile p;
+    Server.check_platform p;
+    let memory = memory_arg "--memory-mib" args in
+    (* The host's Wasm compile is the build's memory peak. Run it before the
+       cost plan and the contract's serialization exist, so they are not live
+       across it: a builder holding both was killed at its 512 MB limit. *)
+    compile memory;
+    Gc.compact ();
+    let bounds = Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit in
+    let budget = { A.limits = limits (); caps = caps p; tick_cost = bounds.Server.sb_w; memory } in
+    let contract = A.contract_hash ~budget (claims p) in
+    (match flag "--expect-contract" args with
+     | Some wanted when wanted <> contract ->
+         failwith (Printf.sprintf
+           "certificate mismatch: this source compiles to program/contract %s, not the claimed %s (the certificate was issued for other source, another compiler revision, or other state limits)"
+           contract wanted)
+     | _ -> ());
+    (match flag "--claim-tick-cost" args with
+     | Some s ->
+         let claimed = big_arg "--claim-tick-cost" s in
+         if Big_int_Z.gt_big_int bounds.Server.sb_w claimed then
+           failwith (Printf.sprintf "certificate mismatch: the admitted tick bound is %s, more than the claimed %s"
+             (Big_int_Z.string_of_big_int bounds.Server.sb_w) s)
+     | None -> ());
+    Printf.printf "admission contract: %s\nadmission budget: tick cost at most %s reference steps (limit %d); memory ceiling %d MiB\n%!"
+      contract (Big_int_Z.string_of_big_int bounds.Server.sb_w) !Server.tick_limit (memory / mib);
+    show_budget budget contract;
+    (bounds, memory, contract)
+  with Failure e | Invalid_argument e -> Printf.eprintf "%s: sandbox admission refused: %s\n%!" file e; exit 1
+     | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
+
+let usage = "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--check-budget N] [--timeout SECONDS] [--sandbox [--input-facts N] [--state-facts N] [--value-size N] [--int-max N] [--tick-limit N] [--memory-limit-mib N]]"
 
 let verify file args =
-  let rec options cert pin timeout = function
-    | [] -> cert, pin, timeout
-    | "--cert" :: f :: xs -> options f pin timeout xs
-    | "--expect-contract" :: h :: xs -> options cert (Some h) timeout xs
+  let rec options cert pin timeout sandbox = function
+    | [] -> cert, pin, timeout, sandbox
+    | "--cert" :: f :: xs -> options f pin timeout sandbox xs
+    | "--expect-contract" :: h :: xs -> options cert (Some h) timeout sandbox xs
     | "--timeout" :: n :: xs ->
         (match float_of_string_opt n with
-         | Some x when Float.is_finite x && x > 0. && x <= 300. -> options cert pin x xs
+         | Some x when Float.is_finite x && x > 0. && x <= 300. -> options cert pin x sandbox xs
          | _ -> failwith "--timeout must be greater than 0 and at most 300 seconds")
-    | "--check-budget" :: _ :: xs -> options cert pin timeout xs
-    | _ -> failwith "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--check-budget N] [--timeout SECONDS]"
+    | "--check-budget" :: _ :: xs -> options cert pin timeout sandbox xs
+    | "--sandbox" :: xs -> options cert pin timeout true xs
+    (* the limits themselves are read by ol's own argument scan *)
+    | ("--input-facts" | "--state-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--memory-limit-mib") :: _ :: xs ->
+        options cert pin timeout sandbox xs
+    | _ -> failwith usage
   in
   try
-    let certificate, pin, timeout = options (file ^ ".olcert") None 30. args in
+    let certificate, pin, timeout, sandbox = options (file ^ ".olcert") None 30. false args in
+    (* The verifying party's profile, from its own command line. *)
+    let policy =
+      if not sandbox then None
+      else Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit;
+                  memory_limit = memory_arg "--memory-limit-mib" args } in
     Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> prerr_endline "ol verify: verification deadline exceeded"; exit 1));
     ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = timeout });
-    match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ~artifact:file ~certificate () with
-    | Ok v -> print_string (A.report v)
+    match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ?policy ~artifact:file ~certificate () with
+    | Ok v ->
+        print_string (A.report v);
+        if sandbox then Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
     | Error e -> Printf.eprintf "ol verify: %s\n%!" e; exit 1
   with Failure e -> Printf.eprintf "ol verify: %s\n%!" e; exit 1

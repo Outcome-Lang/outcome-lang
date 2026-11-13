@@ -17,8 +17,26 @@ type claims = {
   lives : C.live list;
 }
 
+type limits = Sandbox_budget.limits = { in_facts : int; st_facts : int; vsize : int; int_max : int }
+
+(* A sandbox budget is a CLAIM the verifier recomputes; like every other part
+   of a certificate it is untrusted evidence. [caps] are the program's state
+   limits ([limit r n.]): the bound assumes them, so a host must enforce them
+   on every commit. [memory] is a requested ceiling for the instance's linear
+   memory in bytes; a host enforces it, the verifier only bounds it. *)
+type budget = {
+  limits : limits;
+  caps : (C.rel * int) list;
+  tick_cost : Big_int_Z.big_int;
+  memory : int;
+}
+
+(* What the verifying party admits: its own limits, never the upload's. *)
+type policy = { p_limits : limits; tick_limit : Big_int_Z.big_int; memory_limit : int }
+
 type verified = {
   claims : claims;
+  budget : budget option;
   bytes : string;
   digest : string;
   contract : string;
@@ -47,9 +65,36 @@ let sx_claims = function
       derived_keys = S.sx_keys dk; answers = S.sx_answers ans; lives = S.list S.sx_live lives }
   | _ -> S.fail "expected certificate claims"
 
-(* This digest is the deployer's optional pin for an approved program AND its
-   complete contract. It is not a client assertion about original source. *)
-let contract_hash c = hash (to_string (L [S identity; A Cert_profile.profile; claims_sx c]))
+let page = 65536
+let max_memory = 4 * 1024 * 1024 * 1024
+let big = function
+  | A s when String.length s > 0 && String.length s <= 40 && String.for_all (fun c -> c >= '0' && c <= '9') s
+             && (String.length s = 1 || s.[0] <> '0') -> Big_int_Z.big_int_of_string s
+  | _ -> S.fail "expected a canonical nonnegative integer"
+let small x = let z = big x in
+  if Big_int_Z.is_int_big_int z then Big_int_Z.int_of_big_int z else S.fail "certificate integer limit"
+let big_sx z = A (Big_int_Z.string_of_big_int z)
+let int_sx n = A (string_of_int n)
+let caps_sx caps = S.seq (S.tup name int_sx) caps
+let budget_sx = function
+  | None -> A "unbudgeted"
+  | Some b -> L [A "sandbox-http-1";
+      L [int_sx b.limits.in_facts; int_sx b.limits.st_facts; int_sx b.limits.vsize; int_sx b.limits.int_max];
+      caps_sx b.caps; big_sx b.tick_cost; int_sx b.memory]
+let sx_budget = function
+  | A "unbudgeted" -> None
+  | L [A "sandbox-http-1"; L [i; s; v; m]; caps; w; memory] ->
+      let caps = S.list (S.pair sx_name small) caps in
+      require (List.length caps <= 4096) "too many state limits";
+      Some { limits = { in_facts = small i; st_facts = small s; vsize = small v; int_max = small m };
+             caps; tick_cost = big w; memory = small memory }
+  | _ -> S.fail "expected a sandbox budget"
+
+(* This digest is the pin for an approved program AND its complete contract.
+   The state limits a budget assumes are part of that contract; the limits
+   profile, tick cost and memory are compared separately, by value. *)
+let contract_hash ?budget c = hash (to_string (L ([S identity; A Cert_profile.profile; claims_sx c]
+  @ match budget with None -> [] | Some b -> [A "caps"; caps_sx (List.sort compare b.caps)])))
 
 let read_bounded path limit =
   let ic = open_in_bin path in
@@ -136,38 +181,85 @@ let check_evidence steps c evidence = with_budget steps (fun () ->
   require (count <= steps) "refutation evidence exceeds verification budget";
   Ol_proof_hints.check evidence (fun () -> check_claims c))
 
-let verify ?(steps = 1_000_000) ?expected_contract ~artifact ~certificate () = protect (fun () ->
+(* The budget is recomputed, never believed: the cost analysis is the same
+   deterministic extracted computation the sandbox host runs at admission
+   (Olart.Sandbox_budget.prepare), over the certificate's own checked program,
+   properties and state keys. Run after [check_claims]: it needs a well-formed
+   program whose properties were proved. It is not free; callers keep the
+   outer deadline and memory limit that the rest of verification needs. *)
+let check_budget c b =
+  let p = c.program in
+  require (b.limits.in_facts > 0 && b.limits.st_facts > 0 && b.limits.vsize > 0 && b.limits.int_max > 0)
+    "invalid sandbox limits";
+  require (List.for_all (fun (r, n) -> role p r = Some C.State && n >= 0) b.caps &&
+           List.length (List.sort_uniq compare (List.map fst b.caps)) = List.length b.caps)
+    "invalid state limit claim";
+  require (b.memory > 0 && b.memory mod page = 0 && b.memory <= max_memory)
+    "sandbox memory claim must be whole 64 KiB pages, at most 4 GiB";
+  Option.iter reject (Sandbox_budget.http_profile_error p);
+  match Sandbox_budget.prepare ~prog:p ~props:c.properties ~state_keys:c.state_keys ~caps:b.caps b.limits with
+  | Error e -> reject ("sandbox budget rejected: " ^ e)
+  | Ok plan ->
+      require (Big_int_Z.le_big_int plan.Sandbox_budget.w b.tick_cost)
+        "claimed tick cost is below the checked bound";
+      require (C.state_okb plan.cp plan.keys plan.lims plan.caps plan.sg c.initial)
+        "initial state exceeds the sandbox quota";
+      plan
+
+let check_policy policy budget =
+  match policy, budget with
+  | None, _ -> ()
+  | Some _, None -> reject "certificate carries no sandbox budget"
+  | Some pol, Some b ->
+      require (b.limits = pol.p_limits) "sandbox limits differ from the admission profile";
+      require (Big_int_Z.le_big_int b.tick_cost pol.tick_limit) "claimed tick cost exceeds the admission tick limit";
+      require (b.memory <= pol.memory_limit) "claimed memory exceeds the admission memory limit"
+
+(* The exact bound for [c] under [limits]: what an issuer claims. *)
+let budget_of c ~limits ~caps ~memory = protect (fun () ->
+  let draft = { limits; caps; tick_cost = Big_int_Z.zero_big_int; memory } in
+  match Sandbox_budget.prepare ~prog:c.program ~props:c.properties ~state_keys:c.state_keys ~caps limits with
+  | Error e -> reject ("sandbox budget rejected: " ^ e)
+  | Ok plan -> { draft with tick_cost = plan.Sandbox_budget.w })
+
+let version = "ol-artifact-certificate-5"
+
+let verify ?(steps = 1_000_000) ?expected_contract ?policy ~artifact ~certificate () = protect (fun () ->
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
   let cert = S.parse certificate in
-  let c, digest, evidence, translation = match cert with
-    | L [A "ol-artifact-certificate-4"; S id; A profile; S digest; claims; evidence; translation] ->
+  let c, digest, evidence, translation, budget = match cert with
+    | L [A v; S id; A profile; S digest; claims; evidence; translation; budget] when v = version ->
         require (id = identity) "certificate checker/backend identity mismatch";
         require (profile = Cert_profile.profile) "unsupported certificate backend profile";
-        (sx_claims claims, digest, sx_evidence evidence, translation)
+        (sx_claims claims, digest, sx_evidence evidence, translation, sx_budget budget)
     | _ -> reject "unsupported or malformed artifact certificate"
   in
   require (String.length digest = 64 && digest = hash artifact) "WASM artifact hash mismatch";
-  let contract = contract_hash c in
+  let contract = contract_hash ?budget c in
   Option.iter (fun wanted -> require (wanted = contract) "approved program/contract mismatch") expected_contract;
+  (* Cheap refusals first: the verifier's own limits are not the upload's. *)
+  check_policy policy budget;
   check_evidence steps c evidence;
   let inputs, outputs = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
-  { claims = c; bytes = artifact; digest; contract; inputs; outputs })
+  Option.iter (fun b -> ignore (check_budget c b)) budget;
+  { claims = c; budget; bytes = artifact; digest; contract; inputs; outputs })
 
-let issue ?(steps = 1_000_000) c = protect (fun () ->
+let issue ?(steps = 1_000_000) ?budget c = protect (fun () ->
   (* Typed construction still passes through the upload decoder, including its
      bounds, so the producer cannot issue a certificate this verifier cannot read. *)
   let (), evidence = with_budget steps (fun () -> Ol_proof_hints.collect (fun () -> check_claims c)) in
   let artifact, translation = Compiler_prover.issue c.program in
-  let certificate = to_string (L [A "ol-artifact-certificate-4"; S identity;
-    A Cert_profile.profile; S (hash artifact); claims_sx c; evidence_sx evidence; translation]) ^ "\n" in
+  let certificate = to_string (L [A version; S identity;
+    A Cert_profile.profile; S (hash artifact); claims_sx c; evidence_sx evidence; translation;
+    budget_sx budget]) ^ "\n" in
   match verify ~steps ~artifact ~certificate () with
   | Error e -> reject e | Ok checked -> (checked, certificate))
 
-let verify_files ?steps ?expected_contract ~artifact ~certificate () =
+let verify_files ?steps ?expected_contract ?policy ~artifact ~certificate () =
   match protect (fun () -> read_bounded artifact max_artifact_bytes,
                            read_bounded certificate S.max_bytes) with
   | Error e -> Error e
-  | Ok (artifact, certificate) -> verify ?steps ?expected_contract ~artifact ~certificate ()
+  | Ok (artifact, certificate) -> verify ?steps ?expected_contract ?policy ~artifact ~certificate ()
 
 let artifact v = v.bytes
 let artifact_hash v = v.digest
@@ -177,6 +269,7 @@ let initial v = v.claims.initial
 let input_relations v = v.inputs
 let output_relations v = v.outputs
 let claims v = v.claims
+let budget v = v.budget
 
 (* The host must satisfy these premises on EVERY invocation. A proof about
    constrained inputs is not authority to drop those constraints at runtime. *)
@@ -207,7 +300,17 @@ let write ~path (v, certificate) =
   write_atomic path v.bytes;
   write_atomic (path ^ ".olcert") certificate
 
-let report v = Printf.sprintf
+let budget_report = function
+  | None -> "no sandbox budget: resource admission is entirely separate
+"
+  | Some b -> Printf.sprintf
+      "sandbox budget checked: tick cost at most %s reference steps; memory %d bytes; for %d input facts, %d state facts, values of size %d, integers of at most %d; %d state limits
+HTTP-only profile; the host must still enforce these limits on every input and commit
+"
+      (Big_int_Z.string_of_big_int b.tick_cost) b.memory b.limits.in_facts b.limits.st_facts b.limits.vsize
+      b.limits.int_max (List.length b.caps)
+
+let report v = (fun main -> main ^ budget_report v.budget) @@ Printf.sprintf
   "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation and compiler equations checked; complete WASM bytes matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)

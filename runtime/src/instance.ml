@@ -42,6 +42,12 @@ let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit
     | None -> None, p.init, Server.first_rid (), false
     | Some path -> let s, facts, rid, fresh = Storage.open_db path p in
         Some s, (if fresh then p.init else facts), (if fresh then Server.first_rid () else rid), fresh in
+    (* The proofs and the incremental path are about a sorted state
+       (Termination.tick_state_sorted; CostIncr.ist_start refuses any other).
+       The database returns facts table by table, so put them in that order,
+       as Server.load_state does. Without this an instance holding facts in
+       more than one relation could never wake again. *)
+    let facts = add_facts facts [] in
   try
     if not (List.for_all (has_role p.prog.decls State) facts) ||
        not (db_okb p.prog.decls facts && inv_check p.props facts facts) ||

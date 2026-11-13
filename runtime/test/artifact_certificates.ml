@@ -27,16 +27,16 @@ let base : A.claims = {
 let property n = ("result", {C.pvars0 = ["n"]; pbody = C.PfGuard (C.EBin (C.OEq, C.EVar "n", int n))})
 let default_evidence = ref (L [])
 let default_translation = ref (L [])
-let encode artifact (c : A.claims) = to_string (L [A "ol-artifact-certificate-4"; S A.identity;
+let encode ?(budget = A "unbudgeted") artifact (c : A.claims) = to_string (L [A A.version; S A.identity;
   A Cert_backend.profile; S (A.hash artifact); L [
     S.prog_sx c.program; S.seq fact_sx c.initial; S.seq prop_sx c.properties;
     S.seq prop_sx c.next_properties; S.keys_sx c.input_keys; S.keys_sx c.state_keys;
-    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]; !default_evidence; !default_translation])
+    S.keys_sx c.derived_keys; S.answers_sx c.answers; S.seq S.live_sx c.lives]; !default_evidence; !default_translation; budget])
 
 let () =
   let original = { base with properties = [property 1] } in
   let v, cert = expect "issue" (A.issue original) in
-  (match S.parse cert with L [_;_;_;_;_;p;t] -> default_evidence := p; default_translation := t | _ -> assert false);
+  (match S.parse cert with L [_;_;_;_;_;p;t;_] -> default_evidence := p; default_translation := t | _ -> assert false);
   let wasm = A.artifact v in
   let verify ?expected_contract artifact certificate = A.verify ?expected_contract ~artifact ~certificate () in
   ignore (expect "verify" (verify wasm cert));
@@ -58,7 +58,7 @@ let () =
   let other, _, _ = other in
   refuses "replacement WASM and recomputed hash" "certified module" (verify other (encode other original));
   let _, base_cert = expect "base evidence" (A.issue base) in
-  default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p;_] -> p | _ -> assert false);
+  default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p;_;_] -> p | _ -> assert false);
   refuses "forged true" "property certificate rejected"
     (verify wasm (encode wasm {base with properties = [property 2]}));
   refuses "forged next property" "next-property certificate rejected"
@@ -99,7 +99,7 @@ let () =
   let replace_header f = match tree with L fields -> to_string (L (List.mapi f fields)) | _ -> assert false in
   let with_evidence p = replace_header (fun i x -> if i = 5 then p else x) in
   refuses "missing proof cannot search" "certificate rejected" (verify wasm (with_evidence (L [])));
-  let k, ps = match tree with L [_;_;_;_;_; L (L [k; L ps] :: _);_] -> k, ps | _ -> failwith "no fixture refutations" in
+  let k, ps = match tree with L [_;_;_;_;_; L (L [k; L ps] :: _);_;_] -> k, ps | _ -> failwith "no fixture refutations" in
   refuses "duplicate proof key" "duplicate refutation query"
     (verify wasm (with_evidence (L [L [k; L ps]; L [k; L ps]])));
   refuses "forged contradiction" "certificate rejected"
@@ -115,6 +115,8 @@ let () =
   refuses "proof budget" "verification budget" (A.verify ~steps:1 ~artifact:wasm ~certificate:cert ());
   refuses "legacy certificate" "malformed" (verify wasm
     (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-1" else x)));
+  refuses "pre-budget certificate" "malformed" (verify wasm
+    (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-4" else x)));
   refuses "replay-only certificate" "malformed" (verify wasm
     (replace_header (fun i x -> if i = 0 then A "ol-artifact-certificate-2" else x)));
   refuses "unproved-checker certificate" "malformed" (verify wasm
@@ -136,4 +138,55 @@ let () =
     C.LDerive (true, 1, ["x", tm], [0], C.LProp (0, C.LCases (0, C.LAlt (C.LContra, C.LNoAlt))))) in
   assert (S.sx_cert (S.parse (to_string (S.cert_sx lcert))) = lcert);
   ignore (expect "valid request after rejected uploads" (verify wasm cert));
+  (* Sandbox budgets: a claim the verifier recomputes, against ITS limits. *)
+  let http = { base with
+    program = { base.program with
+      C.decls = [decl "request" C.Input; decl "response" C.Output; decl "saved" C.State];
+      strata = [[rule "response" 1]] };
+    derived_keys = ["response", []] } in
+  let limits = { A.in_facts = 64; st_facts = 256; vsize = 4096; int_max = 1 lsl 40 } in
+  let mib = 1024 * 1024 in
+  let budget = expect "budget" (A.budget_of http ~limits ~caps:["saved", 4] ~memory:(8 * mib)) in
+  let bv, bcert = expect "issue with budget" (A.issue ~budget http) in
+  let bwasm = A.artifact bv in
+  assert (A.budget bv = Some budget);
+  (* the state limits a bound assumes are part of the pinned contract *)
+  assert (A.program_hash bv <> A.contract_hash http);
+  assert (A.program_hash bv = A.contract_hash ~budget http);
+  assert (A.program_hash bv <> A.contract_hash ~budget:{ budget with caps = ["saved", 5] } http);
+  let policy = { A.p_limits = limits; tick_limit = budget.tick_cost; memory_limit = 8 * mib } in
+  let sandboxed ?(policy = policy) artifact certificate = A.verify ~policy ~artifact ~certificate () in
+  ignore (expect "budget fits the verifier's profile" (sandboxed bwasm bcert));
+  refuses "no budget under a sandbox policy" "no sandbox budget" (sandboxed wasm cert);
+  refuses "other limits" "limits differ"
+    (sandboxed ~policy:{ policy with p_limits = { limits with st_facts = 255 } } bwasm bcert);
+  refuses "tick limit" "exceeds the admission tick limit"
+    (sandboxed ~policy:{ policy with tick_limit = Big_int_Z.pred_big_int budget.tick_cost } bwasm bcert);
+  refuses "memory limit" "exceeds the admission memory limit"
+    (sandboxed ~policy:{ policy with memory_limit = 4 * mib } bwasm bcert);
+  let rebudget f = match S.parse bcert with
+    | L fields -> to_string (L (List.mapi (fun i x -> if i = 7 then f x else x) fields)) | _ -> assert false in
+  let field k v = function L xs -> L (List.mapi (fun i x -> if i = k then v else x) xs) | _ -> assert false in
+  (* a smaller claim than the checked bound is refused even without a policy *)
+  refuses "understated tick cost" "below the checked bound" (verify bwasm
+    (rebudget (field 3 (A (Big_int_Z.string_of_big_int (Big_int_Z.pred_big_int budget.tick_cost))))));
+  ignore (expect "overstated tick cost is only a looser claim" (verify bwasm
+    (rebudget (field 3 (A (Big_int_Z.string_of_big_int (Big_int_Z.succ_big_int budget.tick_cost)))))));
+  refuses "partial memory page" "64 KiB" (verify bwasm (rebudget (field 4 (A "65537"))));
+  refuses "zero memory" "64 KiB" (verify bwasm (rebudget (field 4 (A "0"))));
+  refuses "noncanonical number" "canonical" (verify bwasm (rebudget (field 4 (A "065536"))));
+  refuses "limit on an input" "invalid state limit"
+    (verify bwasm (rebudget (field 2 (L [L [S "request"; A "4"]]))));
+  refuses "duplicate limit" "invalid state limit"
+    (verify bwasm (rebudget (field 2 (L [L [S "saved"; A "4"]; L [S "saved"; A "5"]]))));
+  (* dropping a state limit changes the contract a deployment pinned *)
+  refuses "dropped state limit under a pin" "program/contract mismatch"
+    (A.verify ~expected_contract:(A.program_hash bv) ~artifact:bwasm ~certificate:(rebudget (field 2 (L []))) ());
+  refuses "initial state over its limit" "initial state exceeds"
+    (verify bwasm (rebudget (field 2 (L [L [S "saved"; A "0"]]))));
+  refuses "unknown budget profile" "sandbox budget" (verify bwasm (rebudget (field 0 (A "sandbox-any"))));
+  (* the HTTP-only profile is read off the core program, whatever the issuer did *)
+  refuses "non-HTTP output" "outside the HTTP sandbox profile" (A.issue ~budget base);
+  let clocked = { http with program = { http.program with C.decls = decl "clock" C.Input :: http.program.C.decls } } in
+  refuses "clock input" "outside the HTTP sandbox profile" (A.issue ~budget clocked);
   print_endline "artifact certificates: exact-byte binding, forged claims, premises, pins and hostile decoding checked"

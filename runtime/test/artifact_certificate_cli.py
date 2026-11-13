@@ -60,7 +60,14 @@ response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
     run([verify, str(wasm), "--timeout", "nan"], ok=False, why="timeout")
     run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
     run([verify, str(wasm), "--check-budget", "10000001"], ok=False, why="budget")
-    run([ol, "verify", str(wasm), "--sandbox"], ok=False, why="usage:")
+    # Issued with --sandbox: the budget is checked against the VERIFIER's limits.
+    claim = run([ol, "verify", str(wasm), "--sandbox"], why="sandbox budget checked")
+    assert "deployment claim: contract=" + pin in claim, claim
+    run([verify, str(wasm), "--sandbox"], why="deployment claim: contract=" + pin)
+    run([verify, str(wasm), "--sandbox", "--tick-limit", "1"], ok=False, why="exceeds the admission tick limit")
+    run([ol, "verify", str(wasm), "--sandbox", "--state-facts", "9"], ok=False, why="limits differ")
+    run([verify, str(wasm), "--sandbox", "--memory-limit-mib", "64"], ok=False, why="exceeds the admission memory limit")
+    run([ol, "verify", str(wasm), "--unknown"], ok=False, why="usage:")
     # Determinism and default sidecar naming, with old successes beside source.
     src.write_text('''input request(rid: int, method: str, path: str)
 output response(rid: int, status: int, ctype: str, body: str)
@@ -68,9 +75,15 @@ key response(rid).
 answers request(rid) by response(rid).
 response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
 ''')
-    run([ol, "gen", "wasm", str(src)], extra_env={"OL_WASM_LIB": "bench", "OL_WASM_VARIANT": "a"})
+    run([ol, "gen", "wasm", str(src), "--sandbox", "--strict"])
     assert wasm.read_bytes() == original
     assert cert.read_bytes() == original_cert
+    # The certified module ignores the runtime's experimental settings; a
+    # certificate without a budget is a different certificate for the same bytes.
+    run([ol, "gen", "wasm", str(src)], extra_env={"OL_WASM_LIB": "bench", "OL_WASM_VARIANT": "a"})
+    assert wasm.read_bytes() == original
+    assert cert.read_bytes() != original_cert
+    run([verify, str(wasm), "--sandbox"], ok=False, why="no sandbox budget")
     # Unproved declared outcomes must not acquire a reassuring certificate.
     bad = root / "bad.ol"
     bad.write_text('''input request(rid: int)
@@ -99,6 +112,9 @@ eventually waiting(id, s) => done(id) by s + 10 on clock.
 ''')
     live_wasm = root / "deadline.wasm"
     run([ol, "gen", "wasm", str(live)], why="1 liveness certificates")
+    # No --sandbox at issuance: no budget, so no sandbox admission by certificate.
+    run([verify, str(live_wasm), "--sandbox"], ok=False, why="no sandbox budget")
+    run([ol, "gen", "wasm", str(live), "--sandbox", "--strict"], ok=False, why="outside the HTTP sandbox profile")
     live.unlink()
     run([verify, str(live_wasm)], why="1 next properties")
 print("artifact certificate CLI: portable verification, tampering, recomputed hashes and deterministic issuance checked")

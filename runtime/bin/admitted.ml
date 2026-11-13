@@ -25,7 +25,7 @@ let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let file_hash f = hash (read f)
 let compiler_digest = lazy (file_hash Sys.executable_name)
 let compiler () = Lazy.force compiler_digest
-let magic = "OL-ADMITTED-2\n"
+let magic = "OL-ADMITTED-3\n"
 let limit = 256 * 1024 * 1024
 
 let rec policies dir =
@@ -89,6 +89,10 @@ type manifest = {
   m_proofs : (Digest.t * Proofcache.res) list; m_produced : string;
   m_client : ((Digest.t * Proofcache.res) list * string) option;
   m_bounds : Server.sandbox_data;
+  (* The admitted budget: this deployment's linear-memory ceiling in bytes (the
+     claim the builder checked, at most the host cap), and the program/contract
+     digest a client certificate pins. Both were computed by the builder. *)
+  m_memory : int; m_contract : string;
 }
 
 let manifest_cd m =
@@ -96,25 +100,25 @@ let manifest_cd m =
   node 0 [str m.m_compiler; str m.m_entry; str m.m_profile;
           list (pair str str) m.m_dependencies; list (pair str str) m.m_policies;
           proofs_cd m.m_proofs; str m.m_produced; opt (pair proofs_cd str) m.m_client;
-          bounds_cd m.m_bounds]
+          bounds_cd m.m_bounds; int m.m_memory; str m.m_contract]
 
 let manifest_of_cd t =
   let open Cdio in
   match get_node 0 t with
-  | [compiler; entry; profile; deps; pols; proofs; produced; client; bounds] ->
+  | [compiler; entry; profile; deps; pols; proofs; produced; client; bounds; memory; contract] ->
       { m_compiler = get_str compiler; m_entry = get_str entry; m_profile = get_str profile;
         m_dependencies = get_list (get_pair get_str get_str) deps;
         m_policies = get_list (get_pair get_str get_str) pols;
         m_proofs = proofs_of_cd proofs; m_produced = get_str produced;
         m_client = get_opt (get_pair proofs_of_cd get_str) client;
-        m_bounds = bounds_of_cd bounds }
-  | _ -> bad "an admission manifest has nine parts"
+        m_bounds = bounds_of_cd bounds; m_memory = get_int memory; m_contract = get_str contract }
+  | _ -> bad "an admission manifest has eleven parts"
 
 (* ---------- writing ---------- *)
 
 (* [server_proofs] and [client_proofs]: Proofcache.snapshot after compiling
    each (ol check, before anything else is compiled). *)
-let write dir file p client ~server_proofs ~client_proofs =
+let write ?bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs =
   if not !Elab.sandbox then failwith "admitted artifacts require --sandbox --strict";
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let entry = Unix.realpath file in
@@ -125,7 +129,9 @@ let write dir file p client ~server_proofs ~client_proofs =
     m_policies = policies (Filename.dirname entry);
     m_proofs = server_proofs; m_produced = produced p;
     m_client = Option.map (fun c -> (client_proofs, produced c)) client;
-    m_bounds = Server.save_sandbox (Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit)} in
+    m_bounds = Server.save_sandbox (match bounds with Some b -> b | None ->
+      Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit);
+    m_memory = memory; m_contract = contract} in
   let payload = Cdio.to_string (manifest_cd m) in
   let path = Filename.concat dir "program.admitted" in
   Cdio.write_file ~perm:0o444 path (magic ^ compiler () ^ "\n" ^ hash payload ^ "\n" ^ payload);
@@ -183,4 +189,6 @@ let load dir file =
     | _ -> failwith "admitted artifact: the program's client changed; rebuild"
   in
   Printf.printf "admitted artifact loaded: admission proofs reused from operator build\n%!";
-  program, client, Server.restore_sandbox program m.m_bounds
+  if m.m_memory < 65536 || m.m_memory > Girwasm.sandbox_memory_cap then
+    failwith "invalid admitted memory budget";
+  program, client, Server.restore_sandbox program m.m_bounds, m.m_memory

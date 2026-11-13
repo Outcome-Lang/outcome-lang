@@ -52,6 +52,32 @@ deployment is a fresh isolated admission builder, then an immutable artifact
 volume mounted read-only in workers. A cache mismatch fails closed and requires
 fresh admission. These artifacts are not portable across compiler binaries.
 
+### Checking before upload, and claims
+
+`ol check FILE --sandbox --strict --admission [LIMITS] [--memory-mib N]` is the
+whole admission without writing an artifact: the tick bound under the limits,
+the HTTP instance profile the host enforces at wake (no ports, network
+contracts, browser clients, clock or socket events; only HTTP reply outputs),
+and a host Wasm module that starts within the memory ceiling. Plain
+`ol check --sandbox --strict` proves the outcomes but does **not** apply the
+tick limit or the instance profile. On success it prints
+
+```text
+deployment claim: contract=<sha256> tick_cost=<W> memory_mib=<N> claim=<sha256>:<W>:<N>
+```
+
+A client submits that claim with its source. The operator's builder adds
+`--admission --expect-contract SHA --claim-tick-cost W --memory-mib N` to its
+own `--emit-admitted` command. Admission recomputes the program/contract digest
+and the tick bound from the uploaded source and fails with `certificate
+mismatch` when the digest differs or the bound is above the claim; nothing in a
+claim is used as evidence. The memory ceiling (1–128 MiB, never above the host
+cap) is recorded in the admitted artifact, and both `ol run --admitted` and
+`ol instances` instantiate that deployment's Wasm store with it. The digest is
+the one `ol gen wasm --sandbox` certificates carry
+([artifact certificates](artifact-certificates.md)). Admitted artifacts are now
+`OL-ADMITTED-3`; earlier ones require fresh admission.
+
 ## Wasm-only sandbox execution
 
 Sandbox checks keep the OCaml collector's free-space reserve at most 30%
@@ -132,7 +158,14 @@ The default bind is loopback. `--bind 0.0.0.0` is for a private worker network,
 never an unauthenticated public endpoint. Packages, artifacts and configuration
 must be read-only; state is separately writable. No source compilation occurs
 inside the instance host. Idle/LRU eviction releases the instance and closes its
-database; the next request reloads cached code and durable state. The private
+database; the next request reads durable state again. The evicted deployment's
+admitted program, cost plan and native module stay loaded, so that wake only
+instantiates the module and runs the boot tick. At most `--max-warm`
+deployments are loaded at once, resident or not, and the least recently used
+idle one is unloaded first. A terminal failure or a removed manifest entry
+unloads at once, and a replaced `program.admitted` (another modification time,
+size or inode) is loaded and checked again at the next wake. The status reply
+says whether a deployment is `loaded`. The private
 `/_ol/instance-status` and HEAD `/_ol/instance-ready` paths support the operator;
 the public gateway must reserve them.
 

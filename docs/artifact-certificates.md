@@ -192,6 +192,64 @@ Accept raw WASM through an ordinary validating engine API only. Wasmtime's
 serialized native cache and the admission manifest remain trusted
 operator-only formats. They are never certificate payloads.
 
+## Sandbox budgets (version 5)
+
+`ol gen wasm app.ol app.wasm --sandbox --strict [LIMITS] [--memory-mib N]` adds a
+sandbox budget to the certificate: the limits it was issued for (`--input-facts`,
+`--state-facts`, `--value-size`, `--int-max`), the program's state limits
+(`limit r n.`), a claimed bound on a tick's reference cost (W) and a memory
+ceiling. `--sandbox` now requires `--strict` here, and issuance refuses what the
+HTTP instance host refuses: ports, network contracts, browser clients, clock and
+socket events, a tick bound above `--tick-limit`, and (in a build with Wasmtime)
+a host module that does not start within the memory ceiling.
+
+```sh
+ol verify app.wasm --sandbox --state-facts 256 --input-facts 64 --value-size 4096 \
+  --int-max 9007199254740991 --tick-limit 1000000000000 --memory-limit-mib 128
+```
+
+`--sandbox` makes the verifier require a budget and hold it to **the verifier's**
+limits; the certificate's own limits are a claim like everything else in it.
+Verification refuses a certificate with no budget, other limits, a claimed tick
+cost above the tick limit or a memory ceiling above the memory limit. Whether or
+not `--sandbox` is given, a budget that is present is recomputed: the same
+extracted analysis the sandbox host runs at admission
+(`Olart.Sandbox_budget.prepare`: `an_ok`, `checkN`, `sandbox_W`) runs over the
+certificate's checked program, proved properties and state keys, and a claimed
+cost below the result is refused. A larger claim is accepted; it is only looser.
+The core program must stay inside the HTTP profile (its outputs are a whitelist
+of the HTTP reply relations; clock and socket inputs are refused), and the
+initial state must fit the quota. Success prints one line to submit:
+
+```text
+deployment claim: contract=<sha256> tick_cost=<W> memory_mib=<N> claim=<sha256>:<W>:<N>
+```
+
+With a budget, the program/contract digest also covers the state limits, since
+the bound assumes them: dropping a `limit` changes the digest a deployment pinned.
+A certificate issued without `--sandbox` carries `unbudgeted` and keeps its old
+digest. Version 4 envelopes are rejected.
+
+What this does **not** establish:
+
+- The tick-cost check composes extracted, proved functions in OCaml; that
+  composition is the same glue `Server.prepare_sandbox` already was, not a new
+  Rocq theorem. `CostCheck.sandbox_tick` is still about the reference evaluator.
+- The memory figure is a ceiling the host enforces on the instance's linear
+  memory (a program that outgrows it traps and is stopped). It is not a proved
+  bound on what the program uses.
+- Division by zero is refused by `--strict` at issuance and is not re-derived
+  from the core by the verifier. In WASM such a division traps.
+- A host still checks every input batch and every commit against the limits.
+  The sandbox host runs its own carried-state module, compiled from source at
+  admission; it does not load the certified tick artifact.
+
+`ol check app.ol --sandbox --strict --admission [LIMITS] [--memory-mib N]` runs
+the same admission from source and prints the same claim line without issuing a
+certificate. Use it for programs the certificate cannot cover: the fixed proved
+library has no page primitives, and programs importing `std/json.ol` exceed the
+compiler-evidence node limit below (the platform's 1.5 KB skill example does).
+
 ## Admission resource limits
 
 Certificates are capped at 16 MiB, depth 128, 500,000 syntax nodes, and bounded
