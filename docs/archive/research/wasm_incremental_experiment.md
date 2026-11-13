@@ -68,6 +68,24 @@ projects, medians of 3 rounds on 2 cores, taken under some load.
 All 305 ticks of the final configuration match the reference evaluator, as do
 two shorter traces. Compiling the renderer takes about 120 s and 5 GB.
 
+## The renderer on this branch
+
+`runtime/olr` now holds the renderer (with row windowing), built by this
+tree's `ol build` (strict). Eight divisions that the checker could not show
+to have a nonzero divisor were rewritten as `div0`/`mod0`, which give what
+`/` and `%` give for 0. Replaying the same 305-tick trace with the switches
+above (2 cores, medians of 3 rounds):
+
+| | Incremental evaluator | Wasm, all switches |
+|---|---|---|
+| Whole trace | 13,374 ms | 1,376 ms |
+| Median tick | 28.7 ms | 1.3 ms |
+| First tick | 563 ms | 134 ms |
+
+Every tick of the Wasm run matches the full reference tick
+(`olr_wasm_bench check`), and `olr_checks` passes. The trace itself is not
+in the repository.
+
 ## Not done
 
 - Nothing is proved. `Delta_plan`'s conditions are the statement a proof

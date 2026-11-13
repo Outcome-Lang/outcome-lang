@@ -1,0 +1,19 @@
+; olr: a renderer of pages drawn from facts, written in ol (olr.ol, proved by
+; ol build). olrwasm/olr_wasm_bench replays recorded ticks through it.
+; Proving it takes about 7 minutes and 3 GB, so it is built only with OLR=1.
+
+; the renderer, compiled and proved
+(rule
+ (enabled_if (= %{env:OLR=0} 1))
+ (targets olr.olc)
+ (deps olr.ol css.ol values.ol style.ol layout.ol)
+ (action
+  (run %{exe:../bin/ol.exe} build olr.ol olr.olc)))
+
+; the renderer on small pages, against what a browser draws for them
+(test
+ (name olr_checks)
+ (enabled_if (= %{env:OLR=0} 1))
+ (modules olr_checks)
+ (libraries oc_core olart zarith)
+ (action (run %{test} %{dep:olr.olc})))
