@@ -102,6 +102,14 @@ let start c = {c with data_base=List.length c.c_data;data_count=0;pending_data=[
 let finish c = {c with c_data=c.c_data @ List.concat (List.rev c.pending_data);
   c_insts=c.c_insts @ List.rev c.pending_insts; pending_data=[];pending_insts=[];data_count=0;inst_count=0}
 |};
+  let body =
+    (* scratch experiment: a variable of the empty type has no code; make its
+       (dead) use valid Wasm, as XProj/XCase/XIf0 already do for YBot *)
+    let pat = "Some ((t0, (get_vars k0 (nflat t0))), c)" in
+    let rep = "Some ((t0, (if gty_eqb t0 YBot then IUnreachable :: [] else get_vars k0 (nflat t0))), c)" in
+    let parts = Str.split_delim (Str.regexp_string pat) body in
+    if List.length parts <> 3 then failwith "compiler extraction changed: variable cases";
+    String.concat rep parts in
   print_string body;
   print_string {|
 let cexp0 lib db gs rs e c = Option.map (fun (r,c) -> r,finish c) (cexp0 lib db gs rs e (start c))

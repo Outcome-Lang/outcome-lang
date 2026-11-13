@@ -1,0 +1,5 @@
+(executable
+ (name olr_wasm_bench)
+ (foreign_stubs (language c) (names tbench_clock))
+ (ocamlopt_flags (:standard -O3))
+ (libraries oc_core olart ol_desktop_engine girwasm wasmrt zarith unix))

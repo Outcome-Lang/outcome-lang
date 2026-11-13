@@ -772,7 +772,7 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         (match pr with C.PClosure _ -> has_closure := true | _ -> ());
         if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
         blib.C.pl_inst pr ats) } in
-      let compile = if not proved_only && Wasmio.structured rows
+      let compile = if not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1")
         then Structured_codegen.carried else C.compile_carried in
       match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
@@ -913,9 +913,17 @@ let compile_carried ?cache_dir p k =
   let* m = Wasmrt.compile ?cache_dir bytes in
   Ok (m, ins, sts, rows)
 
+(* for the experiment's bench driver (runtime/olrwasm): the keyed-evaluation
+   analysis, and reads and writes of the last carried instance's memory *)
+module Delta_plan = Delta_plan
+let narrow_defs defs = List.map (Structured_codegen.map_ge Structured_codegen.narrow_range) defs
+let debug_poke : (int -> string -> bool) ref = ref (fun _ _ -> false)
+let debug_peek : (int -> int -> string option) ref = ref (fun _ _ -> None)
 let instantiate_carried ?(sandbox = false) ?(fault = false) (m, ins, sts, rows) =
-  let structured = not proved_only && Wasmio.structured rows in
+  let structured = not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1") in
   let* i = if sandbox then Wasmrt.instantiate ~max_memory:(128 * 1024 * 1024) ~timeout_ms:100 m else Wasmrt.instantiate m in
+  debug_poke := (fun at bytes -> Wasmrt.write i at bytes);
+  debug_peek := (fun at len -> Wasmrt.read i at len);
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
   let* load = Wasmrt.func i "load" "i:i" in
