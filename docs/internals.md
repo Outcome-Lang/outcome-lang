@@ -38,6 +38,7 @@ Paths below are repository-relative. `_CoqProject` is the complete build list.
 | `theories/Static.v`, `Answers.v`, `Temporal.v`, `Live.v` | Keys, coverage, across-tick properties and deadline certificates |
 | `theories/Keep.v` | Retention reasoning for keyed state mutations |
 | `theories/Platform.v`, `Protocol.v`, `Json.v`, `Flow.v` | Input contracts, typed messages, JSON replies and outbound dependencies |
+| `theories/Codec.v` | The byte format of the runtime's files and worker messages, its total decoder and typed conversions; `cd_roundtrip`, `prog_cd`, `db_cd` |
 | `theories/Replica.v`, `Parallel.v`, `Partition.v`, `PLocal.v`, `Commutation.v` | Shared-state copies, serial-equivalent scheduling and locality |
 | `theories/Cache.v`, `Plan.v`, `Incr*.v`, `Carried.v`, `Ivm*.v`, `Grid*.v` | Proof caching, evaluation plans, carried state, incremental maintenance and range access |
 | `theories/Bound.v`, `Cost*.v`, `TickLimit.v`, `DbSize.v` | Symbolic resource bounds and checked host limits |

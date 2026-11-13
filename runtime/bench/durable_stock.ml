@@ -22,7 +22,7 @@ let () =
   let store,_,_,_ = Storage.open_db path p in
   Storage.write_all store seed ~last_rid:1;
   stage "server-init";
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.cur <- Server.new_cur (Server.fuel ()) p seed;
   stage "warmup";
   st.Server.store <- Some store; st.Server.nfacts <- n;

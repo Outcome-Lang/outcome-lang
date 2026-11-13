@@ -185,6 +185,6 @@ page { {with shown(_)}<html><body><ui-title title={"safe <OL>"}/></body></html>{
     rejected('sandbox limits changed',['--state-facts','31'])
     corrupted=bytearray(original);corrupted[-1]^=1;admitted.chmod(0o644);admitted.write_bytes(corrupted)
     rejected('corrupt admitted artifact')
-    corrupted=bytearray(original);corrupted[len('OL-ADMITTED-1\n')]=ord('z');admitted.write_bytes(corrupted)
+    corrupted=bytearray(original);corrupted[len('OL-ADMITTED-2\n')]=ord('z');admitted.write_bytes(corrupted)
     rejected('compiler changed')
     print('PASS admission refuses changed source, policy, limits, corrupt payload and compiler ABI before execution')

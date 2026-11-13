@@ -50,7 +50,7 @@ let () =
   let total = ref 0. and timed = ref 0 and failed = ref 0 and events = ref 0 in
   let digest = ref "" and kind = ref "none" in
   for rep = 1 to reps do
-    let st = Server.load_state p ~db_path:None ~import:None in
+    let st = Server.load_state p ~db_path:None in
     kind := (match Server.Cur.gen st.Server.cur with Some KH -> "h (in place)" | Some KM -> "m" | Some KC -> "c" | None -> "default");
     let outs = Buffer.create 4096 in
     List.iter

@@ -28,7 +28,7 @@ Full syntax and limits are in the [reference](language.md).
 | Schema migrations | [before](../examples/migrations/before.ol), [after](../examples/migrations/after.ol) | [stored migrations](../runtime/test/migrate_checks.ml) |
 | Partitions and parallel ticks | [arena](../examples/arena/arena.ol) | [parallel host](../runtime/test/par_agrees.ml) |
 | Desktop, headless and Cloudflare hosts | [Spoltify](../examples/spotify/spoltify.ol), [echo](../examples/headless/echo.ol), [casefile](../examples/casefile/casefile.ol) | [headless effects](../runtime/headless/checks.ml), [desktop shim](../runtime/desktop/shim_check.ml) |
-| Replay, failover, generated native/Wasm code | [todo](../examples/todo/todo.ol) as host workload | [failover](../runtime/test/failover_check.ml), [generation](../runtime/test/gen_server.ml), [Wasm](../runtime/test/wasm_carried.ml) |
+| Replay, remote workers, generated native/Wasm code | [todo](../examples/todo/todo.ol) as host workload | [remote workers](../runtime/test/remote_checks.ml), [generation](../runtime/test/gen_server.ml), [Wasm](../runtime/test/wasm_carried.ml) |
 
 HTTP examples run with `bash ol.sh run PATH --port 8787 --db NAME.sqlite`
 (publish the port with `OL_DOCKER_FLAGS="-p 8787:8787"`). Programs with custom

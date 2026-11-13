@@ -133,6 +133,17 @@ let record (o : C.oblig) (r : res) = remember (key o) r
 
 let header () = "ol proof cache 2 " ^ Lazy.force build_id
 
+(* What this compile used and what the verified checker said of each: the
+   proofs an admission artifact keeps (runtime/bin/admitted.ml). *)
+let snapshot () : (Digest.t * res) list =
+  Hashtbl.fold (fun k () acc -> match Hashtbl.find_opt memo k with Some r -> (k, r) :: acc | None -> acc) used []
+
+(* Set while loading an admission artifact: the results its admission
+   compile recorded, from the operator-owned artifact (never from a file
+   beside the program), installed by [start] even in a sandbox. The keys
+   include this build's identity, so another build's results never match. *)
+let admitted : (Digest.t * res) list option ref = ref None
+
 (* Starts the cache for the program in [file]: [fresh] skips what earlier
    compiles found on disk. [sandbox] also discards in-memory results from
    earlier compiles (which may have come from disk) and disables proof files.
@@ -143,6 +154,7 @@ let start ?(sandbox = false) ~fresh (file : string) =
   Hashtbl.reset from_disk;
   hits := 0;
   proved := 0;
+  Option.iter (List.iter (fun (k, r) -> Hashtbl.replace memo k r; Hashtbl.replace from_disk k ())) !admitted;
   if disabled || sandbox then path := None
   else begin
     let dir = Filename.concat (Filename.dirname file) ".ol-cache" in

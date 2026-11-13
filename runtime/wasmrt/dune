@@ -36,7 +36,7 @@
 (library
  (name girwasm)
  (modules girwasm reachcache desktop_prims structured_codegen generated_codegen local_alloc)
- (libraries wasmrt wasmio oc_core gir_hook unix digestif.c))
+ (libraries wasmrt wasmio oc_core olcodec gir_hook unix digestif.c))
 
 (rule
  (targets generated_codegen.ml)

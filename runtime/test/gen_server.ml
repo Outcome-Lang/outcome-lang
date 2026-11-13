@@ -27,7 +27,7 @@ let failed_n = ref 0 and putback_n = ref 0
 let run gen p evs =
   Server.gen_on := gen;
   Server.gen_choice := None;
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := None;
   if gen && Server.Cur.gen st.Server.cur = None then failwith "gen_server: no generated code for the program";

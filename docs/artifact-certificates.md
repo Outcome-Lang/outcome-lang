@@ -189,7 +189,7 @@ That receipt is a separate platform operation; this change neither distributes
 a signing secret to clients nor treats a client signature as proof of safety.
 
 Accept raw WASM through an ordinary validating engine API only. Wasmtime's
-serialized native cache and OCaml `Marshal` artifacts remain trusted
+serialized native cache and the admission manifest remain trusted
 operator-only formats. They are never certificate payloads.
 
 ## Admission resource limits

@@ -1,7 +1,7 @@
 (* Tick workers on other machines.
 
-     ol worker app.ol --listen 9200 [--workers N]            (on each worker machine)
-     ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200
+     ol worker app.ol --worker-key KEY [--listen [HOST:]PORT] [--workers N]   (each worker)
+     ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200 --worker-key KEY
 
    A batch of ticks (Server.drain_some) is computed by the server's own
    domains and by its remote workers: each worker gets the state the batch
@@ -16,8 +16,21 @@
    again. The state stays on the server (the sequencer): workers spread the
    work of computing ticks, not the state.
 
-   The server refuses a worker running a different program (by a digest of
-   the compiled core). This is part of the trusted platform. *)
+   The link (TRUSTED, small; this file):
+   - Both sides hold the same secret, KEY. A connection starts with each side
+     sending a fresh 32-byte nonce; the session key is HMAC-SHA256(KEY,
+     both nonces). Every message after that is a frame: its length (8 hex
+     digits, at most [max_frame] bytes), the message, and HMAC-SHA256 of the
+     session key over the direction, a sequence number and the message,
+     checked in constant time before anything reads the message. A peer
+     without KEY cannot get a frame accepted; a frame cannot be replayed,
+     reordered or reflected. The link is authenticated, not encrypted: run
+     it on a network where seeing the state is acceptable.
+   - Messages are trees of the proved codec (Cdio; Codec.db_cd for facts),
+     never Marshal, so a frame's bytes are only ever read by extracted code.
+   - A worker listens on loopback unless it is given a host.
+   - The server refuses a worker running a different program (by a digest of
+     the compiled core's encoding). *)
 
 open Oc_core
 
@@ -26,45 +39,160 @@ type result = (db option * (db * db) option) option
 type request = Batch of (db * db) * int * db list (* the changes, the size of the state after them, the inputs *)
 type reply = Results of result list | Lost of string
 
-let program_id (p : Elab.program) = Digest.to_hex (Digest.string (Marshal.to_string p.Elab.prog []))
+(* ---------- the program, the key and the address ---------- *)
 
-let send oc v =
-  Marshal.to_channel oc v [];
-  flush oc
+let sha_hex s = Digestif.SHA256.(to_hex (digest_string s))
+
+let program_id (p : Elab.program) = sha_hex (Cdio.to_string (prog_to_cd p.Elab.prog))
+
+(* The shared secret: a file's contents, without surrounding blanks. *)
+let read_key path : (string, string) Stdlib.result =
+  match Cdio.read_file ~limit:4096 path with
+  | exception (Sys_error msg | Cdio.Bad msg) -> Error ("worker key: " ^ msg)
+  | s ->
+      let k = String.trim s in
+      if String.length k < 16 then Error ("worker key " ^ path ^ ": use at least 16 bytes of secret")
+      else Ok k
+
+(* "PORT" (loopback) or "HOST:PORT". *)
+let parse_listen (s : string) : (string * int, string) Stdlib.result =
+  let host, port =
+    match String.rindex_opt s ':' with
+    | Some i -> (String.sub s 0 i, String.sub s (i + 1) (String.length s - i - 1))
+    | None -> ("127.0.0.1", s)
+  in
+  match int_of_string_opt port with
+  | Some n when n >= 1 && n <= 65535 && host <> "" -> Ok (host, n)
+  | _ -> Error ("--listen takes PORT or HOST:PORT, not " ^ s)
+
+(* ---------- the authenticated link ---------- *)
+
+let max_frame = 1 lsl 30
+
+type link = { ic : in_channel; oc : out_channel; session : string; mine : char; theirs : char;
+              mutable sent : int; mutable received : int }
+
+let urandom = lazy (open_in_bin "/dev/urandom")
+let nonce () = really_input_string (Lazy.force urandom) 32
+
+let hmac key msg = Digestif.SHA256.hmac_string ~key msg
+
+let mac l dir seq payload =
+  Digestif.SHA256.to_raw_string (hmac l.session (Printf.sprintf "%c%016x" dir seq ^ payload))
+
+let hello = "OLW2"
+
+(* Exchanges nonces and derives the session key. [listener] is the worker. *)
+let open_link ~key ~listener ic oc =
+  let mine = nonce () in
+  output_string oc (hello ^ mine);
+  flush oc;
+  let head = really_input_string ic (String.length hello) in
+  if head <> hello then failwith "not an ol worker link";
+  let theirs = really_input_string ic 32 in
+  let server_nonce, worker_nonce = if listener then (theirs, mine) else (mine, theirs) in
+  let session = Digestif.SHA256.to_raw_string (hmac key ("ol worker session" ^ server_nonce ^ worker_nonce)) in
+  { ic; oc; session; mine = (if listener then 'W' else 'S'); theirs = (if listener then 'S' else 'W');
+    sent = 0; received = 0 }
+
+let send l (t : cdtree) =
+  let payload = Cdio.to_string t in
+  if String.length payload > max_frame then failwith "message too large";
+  output_string l.oc (Printf.sprintf "%08x" (String.length payload));
+  output_string l.oc payload;
+  output_string l.oc (mac l l.mine l.sent payload);
+  l.sent <- l.sent + 1;
+  flush l.oc
+
+(* The next message; [Failure] on a frame whose MAC does not check (a peer
+   without the key, or a changed frame), before its bytes are decoded. The
+   first frames of a connection come before the peer has shown it holds the
+   key, so they are read with a small [limit]. *)
+let receive ?(limit = max_frame) l : cdtree =
+  let len =
+    match int_of_string_opt ("0x" ^ really_input_string l.ic 8) with
+    | Some n when n >= 0 && n <= limit -> n
+    | _ -> failwith "bad frame length"
+  in
+  let payload = really_input_string l.ic len in
+  let got = really_input_string l.ic 32 in
+  let expected = mac l l.theirs l.received payload in
+  if not (Digestif.SHA256.equal (Digestif.SHA256.of_raw_string got) (Digestif.SHA256.of_raw_string expected)) then
+    failwith "a frame failed its MAC (wrong key, or changed in transit)";
+  l.received <- l.received + 1;
+  match Cdio.of_string payload with Some t -> t | None -> failwith "corrupt message"
+
+(* ---------- messages, in the proved codec ---------- *)
+
+let db = db_to_cd
+let get_db = Cdio.proved "facts" db_of_cd
+let delta = Cdio.pair db db
+let get_delta = Cdio.get_pair get_db get_db
+
+let request_cd (Batch (d, size, inputs)) = Cdio.(node 0 [ delta d; int size; list db inputs ])
+
+let request_of_cd t =
+  match Cdio.get_node 0 t with
+  | [ d; size; inputs ] -> Batch (get_delta d, Cdio.get_int size, Cdio.get_list get_db inputs)
+  | _ -> Cdio.bad "a batch has three parts"
+
+let result_cd : result -> cdtree = Cdio.(opt (pair (opt db) (opt delta)))
+let result_of_cd : cdtree -> result = Cdio.(get_opt (get_pair (get_opt get_db) (get_opt get_delta)))
+
+let reply_cd = function
+  | Results rs -> Cdio.(node 0 [ list result_cd rs ])
+  | Lost why -> Cdio.(node 1 [ str why ])
+
+let reply_of_cd (t : cdtree) : reply =
+  match t with
+  | CdNode (tag, [ rs ]) when Cdio.is_tag 0 tag -> Results (Cdio.get_list result_of_cd rs)
+  | CdNode (tag, [ why ]) when Cdio.is_tag 1 tag -> Lost (Cdio.get_str why)
+  | _ -> Cdio.bad "a reply is results or a reason"
+
+(* the state after a batch's changes: the proved [IncrState.apply_delta]
+   ([apply_delta_spec]: from the old state, the facts the new one gained and
+   lost give the new one), on sorted lists ([add_facts]) *)
+let apply (state : db) (dels, adds) = apply_delta state (add_facts adds []) (add_facts dels [])
+
+let addr_of host = try Unix.inet_addr_of_string host with Failure _ -> (Unix.gethostbyname host).Unix.h_addr_list.(0)
 
 (* ---------- the server's side ---------- *)
 
-type worker = { name : string; ic : in_channel; oc : out_channel; cap : int; mutable known : db; mutable alive : bool }
+type worker = { name : string; link : link; cap : int; mutable known : db; mutable alive : bool }
 
 let workers : worker list ref = ref []
 
 let capacity () = List.fold_left (fun n w -> if w.alive then n + w.cap else n) 0 !workers
 
-let connect (p : Elab.program) (targets : string list) =
+let connect ~key (p : Elab.program) (targets : string list) =
   List.iter
     (fun target ->
-      let host, port =
-        match String.rindex_opt target ':' with
-        | Some i -> (String.sub target 0 i, int_of_string (String.sub target (i + 1) (String.length target - i - 1)))
-        | None -> ("127.0.0.1", int_of_string target)
-      in
       match
-        let addr = (Unix.gethostbyname host).Unix.h_addr_list.(0) in
-        let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+        let host, port =
+          match String.rindex_opt target ':' with
+          | Some i -> (String.sub target 0 i, int_of_string (String.sub target (i + 1) (String.length target - i - 1)))
+          | None -> ("127.0.0.1", int_of_string target)
+        in
+        let addr = addr_of host in
+        let sock = Unix.socket (Unix.domain_of_sockaddr (Unix.ADDR_INET (addr, port))) Unix.SOCK_STREAM 0 in
         Unix.setsockopt sock Unix.TCP_NODELAY true;
         Unix.connect sock (Unix.ADDR_INET (addr, port));
         let ic = Unix.in_channel_of_descr sock and oc = Unix.out_channel_of_descr sock in
-        output_string oc (program_id p ^ "\n");
-        flush oc;
-        match String.split_on_char ' ' (input_line ic) with
-        | [ "ok"; n ] -> { name = target; ic; oc; cap = int_of_string n; known = []; alive = true }
+        let link = open_link ~key ~listener:false ic oc in
+        send link (Cdio.node 0 [ Cdio.str (program_id p) ]);
+        match receive ~limit:4096 link with
+        | CdNode (tag, [ n ]) when Cdio.is_tag 0 tag ->
+            let cap = Cdio.get_int n in
+            if cap < 1 || cap > 4096 then failwith "it offers an impossible number of ticks";
+            { name = target; link; cap; known = []; alive = true }
         | _ -> failwith "it runs a different program"
       with
       | w ->
           workers := !workers @ [ w ];
           Printf.printf "remote worker %s: computes %d ticks of each batch\n%!" target w.cap
       | exception e ->
-          Printf.printf "no remote worker at %s (%s)\n%!" target (match e with Failure m -> m | e -> Printexc.to_string e))
+          Printf.printf "no remote worker at %s (%s)\n%!" target
+            (match e with Failure m | Cdio.Bad m -> m | End_of_file -> "it closed the connection: a different key?" | e -> Printexc.to_string e))
     targets
 
 let lose w why =
@@ -84,7 +212,7 @@ let dispatch (s : db) (inputs : db array) (first : int) : (worker * int * int) l
         else
           let k = min w.cap (n - i) in
           let dels, adds = Storage.diff w.known s in
-          (match send w.oc (Batch ((dels, adds), List.length s, Array.to_list (Array.sub inputs i k))) with
+          (match send w.link (request_cd (Batch ((dels, adds), List.length s, Array.to_list (Array.sub inputs i k)))) with
            | () -> w.known <- s
            | exception e -> lose w (Printexc.to_string e));
           if w.alive then (w, i, k) :: go (i + k) rest else go i rest
@@ -95,59 +223,68 @@ let dispatch (s : db) (inputs : db array) (first : int) : (worker * int * int) l
 let collect (jobs : (worker * int * int) list) (results : 'a option array) (wrap : result -> 'a option) =
   List.iter
     (fun (w, i, k) ->
-      match (Marshal.from_channel w.ic : reply) with
+      match reply_of_cd (receive w.link) with
       | Results rs when List.length rs = k -> List.iteri (fun j r -> results.(i + j) <- wrap r) rs
       | Results _ -> lose w "it answered for another number of ticks"
       | Lost why -> w.known <- []; lose w why
-      | exception e -> lose w (Printexc.to_string e))
+      | exception e -> lose w (match e with Failure m | Cdio.Bad m -> m | e -> Printexc.to_string e))
     jobs
 
 (* ---------- the worker's side ---------- *)
 
 (* [step state inputs]: the tick's [step_d] on [state], or [None] if it
-   raised. Serves one server at a time, until it goes. *)
-let serve_worker (p : Elab.program) ~port ~(pool : Pool.t option) ~(step : db -> db -> result) =
-  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+   raised. Serves one server at a time, until it goes. A connection that does
+   not complete the keyed handshake within a few seconds is closed. *)
+let serve_worker (p : Elab.program) ~host ~port ~key ~(pool : Pool.t option) ~(step : db -> db -> result) =
+  let addr = addr_of host in
+  let sock = Unix.socket (Unix.domain_of_sockaddr (Unix.ADDR_INET (addr, port))) Unix.SOCK_STREAM 0 in
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
-  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
+  Unix.bind sock (Unix.ADDR_INET (addr, port));
   Unix.listen sock 4;
   let cap = match pool with Some pl -> Pool.size pl | None -> 1 in
-  Printf.printf "worker: waiting for a server on port %d (%d ticks at once)\n%!" port cap;
+  let id = program_id p in
+  Printf.printf "worker: waiting for a server on %s:%d (%d ticks at once)\n%!" host port cap;
   while true do
     let fd, _ = Unix.accept sock in
     Unix.setsockopt fd Unix.TCP_NODELAY true;
+    Unix.setsockopt_float fd Unix.SO_RCVTIMEO 10.;
     let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
-    (match input_line ic with
-     | id when id = program_id p ->
-         output_string oc (Printf.sprintf "ok %d\n" cap);
-         flush oc;
-         Printf.printf "worker: a server connected\n%!";
-         let state = ref [] and batches = ref 0 in
-         (try
-            while true do
-              match (Marshal.from_channel ic : request) with
-              | Batch ((dels, adds), size, inputs) ->
-                  state := Replication.apply !state (dels, adds);
-                  if List.length !state <> size then begin
-                    state := [];
-                    send oc (Lost "its copy of the state does not match the server's")
-                  end
-                  else begin
-                    let inputs = Array.of_list inputs in
-                    let out = Array.make (Array.length inputs) None in
-                    let s = !state in
-                    (match pool with
-                     | Some pl -> Pool.run pl (Array.length inputs) (fun i -> out.(i) <- step s inputs.(i))
-                     | None -> Array.iteri (fun i inp -> out.(i) <- step s inp) inputs);
-                    incr batches;
-                    send oc (Results (Array.to_list out))
-                  end
-            done
-          with End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ -> ());
-         Printf.printf "worker: the server went away after %d batches\n%!" !batches
-     | _ ->
-         output_string oc "a different program\n";
-         flush oc
-     | exception (End_of_file | Sys_error _ | Unix.Unix_error _) -> ());
+    (match
+       let link = open_link ~key ~listener:true ic oc in
+       (match receive ~limit:4096 link with
+        | CdNode (tag, [ pid ]) when Cdio.is_tag 0 tag && Cdio.get_str pid = id -> ()
+        | _ ->
+            send link (Cdio.node 1 [ Cdio.str "a different program" ]);
+            failwith "a server of a different program");
+       Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.;
+       send link (Cdio.node 0 [ Cdio.int cap ]);
+       Printf.printf "worker: a server connected\n%!";
+       let state = ref [] and batches = ref 0 in
+       (try
+          while true do
+            match request_of_cd (receive link) with
+            | Batch ((dels, adds), size, inputs) ->
+                state := apply !state (dels, adds);
+                if List.length !state <> size then begin
+                  state := [];
+                  send link (reply_cd (Lost "its copy of the state does not match the server's"))
+                end
+                else begin
+                  let inputs = Array.of_list inputs in
+                  let out = Array.make (Array.length inputs) None in
+                  let s = !state in
+                  (match pool with
+                   | Some pl -> Pool.run pl (Array.length inputs) (fun i -> out.(i) <- step s inputs.(i))
+                   | None -> Array.iteri (fun i inp -> out.(i) <- step s inp) inputs);
+                  incr batches;
+                  send link (reply_cd (Results (Array.to_list out)))
+                end
+          done
+        with End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ | Cdio.Bad _ -> ());
+       Printf.printf "worker: the server went away after %d batches\n%!" !batches
+     with
+     | () -> ()
+     | exception (End_of_file | Sys_error _ | Unix.Unix_error _ | Failure _ | Cdio.Bad _) ->
+         Printf.printf "worker: refused a connection (no key, or another program)\n%!");
     try Unix.close fd with _ -> ()
   done

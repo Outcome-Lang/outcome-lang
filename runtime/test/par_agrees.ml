@@ -76,7 +76,7 @@ let event rid tag = function
    so [next_rid] counts up from there). *)
 let drain_all pool kinds =
   let p = Lazy.force program in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := pool;
   let out = ref [] in
@@ -193,7 +193,7 @@ let over_http ol =
   (* the same events, one tick at a time, in rid order *)
   let p = Lazy.force program in
   let r = Devtools.load_recording log in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   Server.set_db st (add_facts r.Devtools.start []);
   Server.pool := None;
   let replies = Hashtbl.create 1024 in
@@ -298,7 +298,7 @@ type rev = Make of string | Enter of int * string | Add of int * string | Clock 
    outputs (or why it failed), and the final state. *)
 let drain_rooms pool evs =
   let p = Lazy.force rooms in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := pool;
   let out = ref [] in
@@ -388,7 +388,7 @@ type aev = Name of int * string | Open of string | Say of int * string * string 
 
 let drain_arena pool evs =
   let p = Lazy.force arena in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := pool;
   let out = ref [] in
@@ -533,7 +533,7 @@ let rooms_over_ws ol =
   (* the same events, one tick at a time, in rid order *)
   let p = Lazy.force rooms in
   let r = Devtools.load_recording log in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   Server.set_db st (add_facts r.Devtools.start []);
   Server.pool := None;
   let sent = Hashtbl.create 1024 in
@@ -603,7 +603,7 @@ type hev = Get of string | Post of string * string | Clear of string | Count | C
 
 let drain_http_rooms pool evs =
   let p = Lazy.force http_rooms in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := pool;
   let out = ref [] in

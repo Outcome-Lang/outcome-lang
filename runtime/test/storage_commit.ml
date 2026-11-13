@@ -12,7 +12,7 @@ let fact n = (Lexer.intern "number", [VInt (Zint.z_of_int n)])
 let run ~fail_commit ~raise_body =
   let p = Elab.compile "state number(n: int)\nkey number(n).\nkeep number.\n" in
   let path = Filename.temp_file "ol_commit" ".sqlite" in
-  let st = Server.load_state p ~db_path:(Some path) ~import:None in
+  let st = Server.load_state p ~db_path:(Some path) in
   let store = Option.get st.Server.store in
   Storage.exec store.db "PRAGMA foreign_keys=ON";
   Storage.exec store.db "CREATE TABLE commit_parent (id INTEGER PRIMARY KEY)";
@@ -72,7 +72,7 @@ next cell(k, v) :- cell(k, v), not put(k, _).
 next cell(k, v) :- put(k, v).
 |} in
   let path = Filename.temp_file "ol_persistent_commit" ".sqlite" in
-  let st = Server.load_state p ~db_path:(Some path) ~import:None in
+  let st = Server.load_state p ~db_path:(Some path) in
   Server.gen_on := false;
   let value n = VInt (Zint.z_of_int n) in
   let cell k v = (Lexer.intern "cell", [value k;value v]) in
@@ -105,7 +105,7 @@ let process_recovery () =
     match Unix.fork () with
     | 0 ->
         (try
-          let st = Server.load_state p ~db_path:(Some path) ~import:None in
+          let st = Server.load_state p ~db_path:(Some path) in
           st.Server.last_rid <- 1;
           ensure (Server.commit st ([fact 1], []) = Server.Committed []) "first tick failed";
           Storage.begin_group (Option.get st.Server.store);

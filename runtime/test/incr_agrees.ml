@@ -185,7 +185,7 @@ let carried = ref 0 and failed_carried = ref 0
 
 let run incr p evs =
   Server.incr_on := incr;
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   st.Server.last_rid <- 10_000_000_000_000;
   Server.pool := None;
   let out = ref [] in

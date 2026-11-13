@@ -80,7 +80,7 @@ git diff --check
 ```
 
 The runtime suite includes compiler rejection cases, reference-versus-optimized
-agreement, HTTP, storage, replication, input contracts, host effects and terminal
+agreement, HTTP, storage, the codec, remote workers, input contracts, host effects and terminal
 conformance. Tests requiring Wasmtime report their skips in the ordinary image.
 Compiler changes should also run the interactive and editor suites:
 

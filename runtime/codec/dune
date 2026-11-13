@@ -1,0 +1,6 @@
+; Reading and writing the proved codec's trees (theories/Codec.v); see cdio.ml.
+(library
+ (name olcodec)
+ (wrapped false)
+ (modules cdio)
+ (libraries oc_core zarith))

@@ -8,10 +8,12 @@ let integer=function C.VInt n->Big_int_Z.int_of_big_int n|_->invalid_arg "expect
 type executable={key:string;instance:Wasmrt.inst;tick:C.value list list list->C.value list list list option}
 type t={bundle:Bundle.t;directory:string;mutable active:executable option;
         mutable state:C.db;mutable rid:int;mutable steps:int;mutable memory_peak:int}
+(* Read through the proved codec (Bundle.of_cd); a bundle from an older
+   exporter is refused: export it again. *)
 let load path : Bundle.t=
   let bytes=Common.read_file ~limit:16777216 path in
-  Common.check(String.starts_with ~prefix:"OLHEADLESS2\n"bytes)"unsupported headless bundle";
-  Marshal.from_string bytes 12
+  try Bundle.of_cd (Cdio.parse ~magic:Bundle.magic ~what:"headless bundle" bytes)
+  with Cdio.Bad msg -> failwith ("unsupported headless bundle ("^msg^"); export it again")
 let create path =
   let bundle=load path in
   {bundle;directory=Filename.dirname path;active=None;state=C.add_facts bundle.initial [];rid=0;steps=0;memory_peak=0}

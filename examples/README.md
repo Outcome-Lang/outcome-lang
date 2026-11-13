@@ -112,7 +112,7 @@ opam exec -- dune exec test/requirements_checks.exe
 The first checks routes, rejected batches, escaping, ownership, money, deadlines,
 record ordering, and the guide's rename exercise. The second deliberately breaks
 examples and requires their proofs to reject the mistakes. Existing generated-code,
-partition, failover, and desktop tests also exercise these programs; see
+partition, and desktop tests also exercise these programs; see
 [runtime/test/dune](../runtime/test/dune).
 
 ## Patterns to reuse

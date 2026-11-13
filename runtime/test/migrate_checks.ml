@@ -48,16 +48,16 @@ let () =
   let path = Filename.temp_file "ol_migrate" ".sqlite" in
   Sys.remove path;
   let p1 = compile "v1.ol" v1 in
-  ignore (Olc.Server.load_state p1 ~db_path:(Some path) ~import:None);
+  ignore (Olc.Server.load_state p1 ~db_path:(Some path));
   let p2 = compile "v2.ol" v2 in
-  let st = Olc.Server.load_state p2 ~db_path:(Some path) ~import:None in
+  let st = Olc.Server.load_state p2 ~db_path:(Some path) in
   let items = List.sort compare (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of st)) in
   let z n = VInt (Zint.z_of_int n) in
   let want = [ ("item", [ z 1; VStr "one"; z 5 ]); ("item", [ z 2; VStr "two"; z 5 ]); ("item", [ z 3; VStr "three"; z 5 ]) ] in
   if items <> want then fail "items after migrating: %s" (String.concat " " (List.map Zint.show_fact items));
   if not (List.mem ("note", [ VStr "kept as it is" ]) (Olc.Server.db_of st)) then fail "the unchanged relation was not kept";
   (* opening it again: nothing more to migrate, and the same state *)
-  let st' = Olc.Server.load_state p2 ~db_path:(Some path) ~import:None in
+  let st' = Olc.Server.load_state p2 ~db_path:(Some path) in
   if List.sort compare (Olc.Server.db_of st') <> List.sort compare (Olc.Server.db_of st) then fail "reopening changed the state";
   print_endline "migrate: a new column with a default, every fact kept, the other relations as they were";
   (* a migration that breaks a property does not compile *)
@@ -68,7 +68,7 @@ let () =
   (* a changed relation nothing reads is refused, and the database is left as it was *)
   let path2 = Filename.temp_file "ol_migrate" ".sqlite" in
   Sys.remove path2;
-  ignore (Olc.Server.load_state p1 ~db_path:(Some path2) ~import:None);
+  ignore (Olc.Server.load_state p1 ~db_path:(Some path2));
   let no_input =
     compile "v4.ol"
       {|input tick(rid: int)
@@ -80,8 +80,8 @@ next note(t) :- note(t).
 next note(t) :- old_note(t).
 |}
   in
-  expect_exit "a changed table no input reads" (fun () -> ignore (Olc.Server.load_state no_input ~db_path:(Some path2) ~import:None));
-  let again = Olc.Server.load_state p1 ~db_path:(Some path2) ~import:None in
+  expect_exit "a changed table no input reads" (fun () -> ignore (Olc.Server.load_state no_input ~db_path:(Some path2)));
+  let again = Olc.Server.load_state p1 ~db_path:(Some path2) in
   if List.length (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of again)) <> 3 then fail "a refused migration changed the database";
   print_endline "migrate: a changed table that no input reads is refused, and the database is left as it was";
   (* stored facts that break what the program says of them are refused *)
@@ -98,8 +98,8 @@ next item(id, t) :- item(id, t).
 next note(t) :- note(t).
 |}
   in
-  ignore (Olc.Server.load_state loose ~db_path:(Some path3) ~import:None);
+  ignore (Olc.Server.load_state loose ~db_path:(Some path3));
   expect_exit "stored facts that break the old input's properties" (fun () ->
-      ignore (Olc.Server.load_state p2 ~db_path:(Some path3) ~import:None));
+      ignore (Olc.Server.load_state p2 ~db_path:(Some path3)));
   print_endline "migrate: stored facts that break what the program says of them are refused";
   List.iter (fun f -> try Sys.remove f with _ -> ()) [ path; path2; path3 ]

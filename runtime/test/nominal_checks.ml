@@ -91,8 +91,8 @@ next fig(n, s) :- fig(n, s).
 |}
     with Ast.Error (pos, m) -> fail "stored: %s: %s" (Ast.show_pos pos) m
   in
-  let first = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
-  let again = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
+  let first = Olc.Server.load_state stored ~db_path:(Some path) in
+  let again = Olc.Server.load_state stored ~db_path:(Some path) in
   Sys.remove path;
   if List.sort compare (Olc.Server.db_of first) <> List.sort compare (Olc.Server.db_of again) then fail "newtype and enum-with-values columns change when stored";
   if List.length (Olc.Server.db_of again) <> 3 then fail "stored facts lost";

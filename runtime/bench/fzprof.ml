@@ -71,7 +71,7 @@ let () =
     (match Girwasm.register_server p.Elab.prog (Server.fuel ()) with
      | Ok () -> Printf.printf "OL_GEN_KIND=w: Wasm module registered\n%!"
      | Error e -> Printf.printf "OL_GEN_KIND=w: not compiled (%s)\n%!" e);
-  let st = Server.load_state p ~db_path ~import:None in
+  let st = Server.load_state p ~db_path in
   if Sys.getenv_opt "FZ_GEN" <> None || wasm then
     Printf.printf "generated code: %s\n%!"
       (match Server.Cur.gen st.Server.cur with Some KH -> "in place" | Some KM -> "strata skipped" | Some KC -> "carried tables" | None -> "none for this program");

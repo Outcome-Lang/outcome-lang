@@ -188,32 +188,54 @@ type recording = { start : db; last_rid : int; events : (int * event) list }
 
 let recorder : (out_channel * string) option ref = ref None
 
+(* A recording file: [recording_magic], then records of the proved codec
+   (Cdio.output_record): first the starting state and the last tick id,
+   then one per event (its tick id and the event). Facts and events are
+   decoded by the extracted, proved decoders (Codec.db_cd, Codec.event_cd). *)
+let recording_magic = "ol recording 3\n"
+
+(* a recording holds whole states: allow large records, never more than the file *)
+let record_limit = 1 lsl 30
+
 let start_recording path (state : db) last_rid =
   let oc = open_out_bin path in
-  Marshal.to_channel oc ("ol recording 2", state, last_rid) [];
+  output_string oc recording_magic;
+  Cdio.output_record oc (Cdio.node 0 [ db_to_cd state; Cdio.int last_rid ]);
   flush oc;
   recorder := Some (oc, path)
 
 let record_event rid (ev : event) =
   match !recorder with
   | Some (oc, _) ->
-      Marshal.to_channel oc (rid, ev) [];
+      Cdio.output_record oc (Cdio.node 0 [ Cdio.int rid; event_to_cd ev ]);
       flush oc
   | None -> ()
 
 let load_recording path : recording =
   let ic = open_in_bin path in
-  let tag, start, last_rid = (Marshal.from_channel ic : string * db * int) in
-  if tag = "ol recording 1" then failwith (path ^ " was recorded by an older ol (its HTTP events have no headers); record it again");
-  if tag <> "ol recording 2" then failwith (path ^ " is not an ol recording");
-  let events = ref [] in
-  (try
-     while true do
-       events := (Marshal.from_channel ic : int * event) :: !events
-     done
-   with End_of_file | Failure _ -> ());
-  close_in ic;
-  { start; last_rid; events = List.rev !events }
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
+      let n = String.length recording_magic in
+      let head = try really_input_string ic n with End_of_file -> "" in
+      if head <> recording_magic then
+        failwith (path ^ " is not a recording of this version of ol (record it again)");
+      try
+        let start, last_rid =
+          match Cdio.input_record ~limit:record_limit ic with
+          | Some t -> (match Cdio.get_node 0 t with
+              | [ s; r ] -> (Cdio.proved "facts" db_of_cd s, Cdio.get_int r)
+              | _ -> Cdio.bad "a recording starts with a state and a tick id")
+          | None -> Cdio.bad "an empty recording"
+        in
+        (* a recording cut short (the server stopped while writing) ends at its last whole event *)
+        let rec events acc =
+          match Cdio.input_record ~limit:record_limit ic with
+          | Some t -> (match Cdio.get_node 0 t with
+              | [ rid; ev ] -> events ((Cdio.get_int rid, Cdio.proved "an event" event_of_cd ev) :: acc)
+              | _ -> Cdio.bad "a recorded event is a tick id and an event")
+          | None -> List.rev acc
+        in
+        { start; last_rid; events = events [] }
+      with Cdio.Bad msg -> failwith (path ^ ": " ^ msg))
 
 (* ---------- the page ---------- *)
 

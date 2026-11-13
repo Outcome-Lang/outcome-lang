@@ -881,26 +881,31 @@ let compile_carried ?cache_dir p k =
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
-        let path = Filename.concat dir (key ^ ".wasm-bundle") in
+        (* The emitted module and its schemas, in the proved codec (Cdio:
+           Codec.cd_roundtrip, Codec.schemas_cd), after a digest that
+           detects corruption. *)
+        let path = Filename.concat dir (key ^ ".wasm-cd") in
+        let to_cd (bytes, ins, sts, rows) =
+          Cdio.node 0 [Cdio.str bytes; C.schemas_to_cd ins; C.schemas_to_cd sts; C.schemas_to_cd rows] in
+        let of_cd t = Cdio.(match get_node 0 t with
+          | [bytes; ins; sts; rows] ->
+              let schemas = proved "column types" C.schemas_of_cd in
+              (get_str bytes, schemas ins, schemas sts, schemas rows)
+          | _ -> bad "a cached module has four parts") in
         if Sys.file_exists path then
-          (try let ic = open_in_bin path in
-             let encoded = Fun.protect ~finally:(fun () -> close_in ic)
-               (fun () -> let size = in_channel_length ic in
-                 if size > 64 * 1024 * 1024 then failwith "Wasm artifact too large";
-                 really_input_string ic size) in
+          (try
+             let encoded = Cdio.read_file ~limit:(64 * 1024 * 1024) path in
              if String.length encoded < 65 || encoded.[64] <> '\n' then failwith "Wasm cache header";
              let payload = String.sub encoded 65 (String.length encoded - 65) in
              if sha payload <> String.sub encoded 0 64 then failwith "Wasm cache digest";
-             let value = Marshal.from_string payload 0 in
-             Printf.printf "Wasm cache: emitted module hit\n%!"; Ok value
+             match Cdio.of_string payload with
+             | Some t -> let value = of_cd t in Printf.printf "Wasm cache: emitted module hit\n%!"; Ok value
+             | None -> failwith "Wasm cache payload"
            with _ -> Error "invalid operator-owned Wasm cache; rebuild admission")
         else (match generated () with Error e -> Error e | Ok value ->
           (try (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST,_,_) -> ());
-            let tmp = path ^ ".tmp" in
-            let oc = open_out_bin tmp in
-            let payload = Marshal.to_string value [] in
-            Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc (sha payload ^ "\n" ^ payload));
-            Unix.chmod tmp 0o444; Unix.rename tmp path
+            let payload = Cdio.to_string (to_cd value) in
+            Cdio.write_file ~perm:0o444 path (sha payload ^ "\n" ^ payload)
            with Sys_error _ | Unix.Unix_error _ -> ());
           Ok value)
   in

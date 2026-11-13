@@ -27,7 +27,7 @@ let () =
   Printf.printf "%s: %d messages, partitioned: %s\n%!" file (List.length msgs)
     (if p.Elab.pspec = [] then "no" else String.concat ", " (List.map fst p.Elab.pspec));
   let fresh () =
-    let st = Server.load_state p ~db_path:None ~import:None in
+    let st = Server.load_state p ~db_path:None in
     st.Server.last_rid <- 10_000_000_000_000;
     st
   in

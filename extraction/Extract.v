@@ -53,6 +53,7 @@ From Stdlib Require Import ZArith String List.
 From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure.
 From OC Require ArtifactTranslation.
+From OC Require Codec.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -300,6 +301,16 @@ Extract Constant pstr =>
 Extract Inlined Constant String.length => "String.length".
 Extract Inlined Constant Z.of_nat => "Big_int_Z.big_int_of_int".
 Extract Constant digit_of => "(fun c -> if c >= '0' && c <= '9' then Some (Char.code c - 48) else None)".
+
+(* Codec: one byte and a run of bytes of a string, as OCaml's bounds-checked
+   [String.get] and [String.sub] ([Codec.cd_str_at], [Codec.cd_str_sub]: Rocq's
+   [String.get] and [substring], which walk the string). The [_ref] copies
+   keep the definitions; [runtime/test/codec_checks.ml] compares the two on
+   random strings and positions, in and out of range. *)
+Extract Inlined Constant Codec.cd_str_at =>
+  "(fun i s -> if 0 <= i && i < String.length s then Some (String.get s i) else None)".
+Extract Inlined Constant Codec.cd_str_sub =>
+  "(fun i n s -> let l = String.length s in if i < 0 || n <= 0 || i >= l then """" else String.sub s i (min n (l - i)))".
 
 (* UTF-8 ([Expr.utf8_valid], [Expr.char_count]) as OCaml's own string
    functions; [runtime/test/platform_agrees.ml] checks both against the
@@ -549,6 +560,11 @@ Extraction "runtime/core/oc_core.ml"
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l
   json_get json_get_at jget json_paths shape_val shape_ty tuple_ty tuple_val list_val jparse json_enc simple_esc hex4 utf8_of
+  Codec.cd_bytes Codec.cd_decode Codec.cd_string_reader Codec.cd_str_at_ref Codec.cd_str_sub_ref
+  Codec.value_to_cd Codec.value_of_cd Codec.ty_to_cd Codec.ty_of_cd Codec.tys_to_cd Codec.tys_of_cd
+  Codec.schemas_to_cd Codec.schemas_of_cd Codec.fact_to_cd Codec.fact_of_cd Codec.db_to_cd Codec.db_of_cd
+  Codec.prog_to_cd Codec.prog_of_cd Codec.props_to_cd Codec.props_of_cd Codec.schema_to_cd Codec.schema_of_cd
+  Codec.event_to_cd Codec.event_of_cd
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_new_secondary GirServer.gst_new_config ist_with ist_tick ist_prog GirRetain.retain_prog
   cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows

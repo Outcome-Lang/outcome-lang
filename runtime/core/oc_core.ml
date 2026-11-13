@@ -59344,3 +59344,1567 @@ let artifact_translation_check l0 fuel p rows0 g m bytes =
 let artifact_translation_string l0 fuel p rows0 g m bytes =
   artifact_translation_check l0 fuel p rows0 g m
     ((fun s -> List.init (String.length s) (fun i -> s.[i])) bytes)
+
+type cdtree =
+| CdStr of string
+| CdInt of Big_int_Z.big_int
+| CdNode of Big_int_Z.big_int * cdtree list
+
+type cd_reader = { cd_len : int; cd_get : (int -> char option);
+                   cd_sub : (int -> int -> string option) }
+
+(** val rd_digits : cd_reader -> int -> int -> int list * int **)
+
+let rec rd_digits r fuel i =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> ([], i))
+    (fun f ->
+    match r.cd_get i with
+    | Some c ->
+      (match digit_of c with
+       | Some d ->
+         let (ds, j) = rd_digits r f (Stdlib.Int.succ i) in ((d :: ds), j)
+       | None -> ([], i))
+    | None -> ([], i))
+    fuel
+
+(** val rd_nat :
+    cd_reader -> int -> int -> (Big_int_Z.big_int * int) option **)
+
+let rd_nat r fuel i =
+  let (ds, j) = rd_digits r fuel i in
+  if canon_bs ds then Some ((big_val ds), j) else None
+
+(** val rd_int :
+    cd_reader -> int -> int -> (Big_int_Z.big_int * int) option **)
+
+let rd_int r fuel i =
+  match r.cd_get i with
+  | Some c ->
+    if Char.equal c '-'
+    then (match rd_nat r fuel (Stdlib.Int.succ i) with
+          | Some p ->
+            let (z0, j) = p in
+            if Z.eqb z0 Big_int_Z.zero_big_int
+            then None
+            else Some ((Z.opp z0), j)
+          | None -> None)
+    else rd_nat r fuel i
+  | None -> None
+
+(** val rd_count : cd_reader -> int -> int -> (int * int) option **)
+
+let rd_count r fuel i =
+  match rd_int r fuel i with
+  | Some p ->
+    let (z0, j) = p in
+    if (&&) (Z.leb Big_int_Z.zero_big_int z0)
+         (Z.leb z0 (Big_int_Z.big_int_of_int r.cd_len))
+    then Some ((Z.to_nat z0), j)
+    else None
+  | None -> None
+
+(** val cd_expect : cd_reader -> int -> char -> bool **)
+
+let cd_expect r i c =
+  match r.cd_get i with
+  | Some d -> Char.equal d c
+  | None -> false
+
+(** val dec_kids :
+    (int -> (cdtree * int) option) -> int -> int -> cdtree list -> (cdtree
+    list * int) option **)
+
+let rec dec_kids d m p acc =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> Some ((rev_append acc []), p))
+    (fun m' ->
+    match d p with
+    | Some p0 -> let (t0, p') = p0 in dec_kids d m' p' (t0 :: acc)
+    | None -> None)
+    m
+
+(** val cd_dec : cd_reader -> int -> int -> (cdtree * int) option **)
+
+let rec cd_dec r fuel i =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun f ->
+    match r.cd_get i with
+    | Some c ->
+      if Char.equal c 's'
+      then (match rd_count r f (Stdlib.Int.succ i) with
+            | Some p ->
+              let (k0, j) = p in
+              if cd_expect r j ':'
+              then (match r.cd_sub (Stdlib.Int.succ j) k0 with
+                    | Some s -> Some ((CdStr s), (add (Stdlib.Int.succ j) k0))
+                    | None -> None)
+              else None
+            | None -> None)
+      else if Char.equal c 'i'
+           then (match rd_int r f (Stdlib.Int.succ i) with
+                 | Some p ->
+                   let (z0, j) = p in
+                   if cd_expect r j ';'
+                   then Some ((CdInt z0), (Stdlib.Int.succ j))
+                   else None
+                 | None -> None)
+           else if Char.equal c 'n'
+                then (match rd_int r f (Stdlib.Int.succ i) with
+                      | Some p ->
+                        let (tag1, j) = p in
+                        if cd_expect r j ':'
+                        then (match rd_count r f (Stdlib.Int.succ j) with
+                              | Some p0 ->
+                                let (m, j2) = p0 in
+                                if cd_expect r j2 ':'
+                                then (match dec_kids (cd_dec r f) m
+                                              (Stdlib.Int.succ j2) [] with
+                                      | Some p1 ->
+                                        let (ks, p2) = p1 in
+                                        Some ((CdNode (tag1, ks)), p2)
+                                      | None -> None)
+                                else None
+                              | None -> None)
+                        else None
+                      | None -> None)
+                else None
+    | None -> None)
+    fuel
+
+(** val cd_decode : cd_reader -> cdtree option **)
+
+let cd_decode r =
+  match cd_dec r (Stdlib.Int.succ r.cd_len) 0 with
+  | Some p -> let (t0, j) = p in if (=) j r.cd_len then Some t0 else None
+  | None -> None
+
+(** val cd_str_at_ref : int -> string -> char option **)
+
+let cd_str_at_ref i s =
+  nth_error ((fun s -> List.init (String.length s) (fun i -> s.[i])) s) i
+
+(** val cd_str_sub_ref : int -> int -> string -> string **)
+
+let cd_str_sub_ref i n0 s =
+  (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+    (firstn n0
+      (skipn i ((fun s -> List.init (String.length s) (fun i -> s.[i])) s)))
+
+(** val cd_string_reader : string -> cd_reader **)
+
+let cd_string_reader s =
+  { cd_len = (String.length s); cd_get = (fun i ->
+    (fun i s -> if 0 <= i && i < String.length s then Some (String.get s i) else None)
+      i s);
+    cd_sub = (fun i n0 ->
+    if (<=) (add i n0) (String.length s)
+    then Some
+           ((fun i n s -> let l = String.length s in if i < 0 || n <= 0 || i >= l then "" else String.sub s i (min n (l - i)))
+             i n0 s)
+    else None) }
+
+(** val cd_chunks : cdtree -> string list -> string list **)
+
+let rec cd_chunks t0 acc =
+  match t0 with
+  | CdStr s ->
+    ((^) "s"
+      ((^) (show_int (Big_int_Z.big_int_of_int (String.length s))) ":")) :: (s :: acc)
+  | CdInt z0 -> ((^) "i" ((^) (show_int z0) ";")) :: acc
+  | CdNode (tag1, kids) ->
+    ((^) "n"
+      ((^) (show_int tag1)
+        ((^) ":"
+          ((^) (show_int (Big_int_Z.big_int_of_int (length kids))) ":")))) :: (
+      let rec go = function
+      | [] -> acc
+      | k0 :: r -> cd_chunks k0 (go r)
+      in go kids)
+
+(** val cd_bytes : cdtree -> string **)
+
+let cd_bytes t0 =
+  String.concat "" (cd_chunks t0 [])
+
+(** val t_bool : bool -> cdtree **)
+
+let t_bool b0 =
+  CdInt (if b0 then Big_int_Z.unit_big_int else Big_int_Z.zero_big_int)
+
+(** val o_bool : cdtree -> bool option **)
+
+let o_bool = function
+| CdInt z0 ->
+  if Z.eqb z0 Big_int_Z.unit_big_int
+  then Some true
+  else if Z.eqb z0 Big_int_Z.zero_big_int then Some false else None
+| _ -> None
+
+(** val o_str : cdtree -> string option **)
+
+let o_str = function
+| CdStr s -> Some s
+| _ -> None
+
+(** val o_int : cdtree -> Big_int_Z.big_int option **)
+
+let o_int = function
+| CdInt z0 -> Some z0
+| _ -> None
+
+(** val t_nat : int -> cdtree **)
+
+let t_nat n0 =
+  CdInt (Big_int_Z.big_int_of_int n0)
+
+(** val o_nat : cdtree -> int option **)
+
+let o_nat = function
+| CdInt z0 ->
+  if Z.leb Big_int_Z.zero_big_int z0 then Some (Z.to_nat z0) else None
+| _ -> None
+
+(** val t_list : ('a1 -> cdtree) -> 'a1 list -> cdtree **)
+
+let t_list f l0 =
+  CdNode (Big_int_Z.zero_big_int, (List.map f l0))
+
+(** val o_all :
+    (cdtree -> 'a1 option) -> cdtree list -> 'a1 list -> 'a1 list option **)
+
+let rec o_all g l0 acc =
+  match l0 with
+  | [] -> Some (rev_append acc [])
+  | t0 :: r -> (match g t0 with
+                | Some x -> o_all g r (x :: acc)
+                | None -> None)
+
+(** val o_list : (cdtree -> 'a1 option) -> cdtree -> 'a1 list option **)
+
+let o_list g = function
+| CdNode (tag1, ks) ->
+  if Z.eqb tag1 Big_int_Z.zero_big_int then o_all g ks [] else None
+| _ -> None
+
+(** val t_pair :
+    ('a1 -> cdtree) -> ('a2 -> cdtree) -> ('a1 * 'a2) -> cdtree **)
+
+let t_pair f g p =
+  CdNode (Big_int_Z.zero_big_int, ((f (fst p)) :: ((g (snd p)) :: [])))
+
+(** val o_pair :
+    (cdtree -> 'a1 option) -> (cdtree -> 'a2 option) -> cdtree -> ('a1 * 'a2)
+    option **)
+
+let o_pair f g = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 Big_int_Z.zero_big_int
+           then (match f a with
+                 | Some x ->
+                   (match g b0 with
+                    | Some y -> Some (x, y)
+                    | None -> None)
+                 | None -> None)
+           else None
+         | _ :: _ -> None)))
+| _ -> None
+
+(** val t_opt0 : ('a1 -> cdtree) -> 'a1 option -> cdtree **)
+
+let t_opt0 f = function
+| Some x -> CdNode (Big_int_Z.unit_big_int, ((f x) :: []))
+| None -> CdNode (Big_int_Z.zero_big_int, [])
+
+(** val o_opt : (cdtree -> 'a1 option) -> cdtree -> 'a1 option option **)
+
+let o_opt g = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> if Z.eqb tag1 Big_int_Z.zero_big_int then Some None else None
+   | a :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.unit_big_int
+        then (match g a with
+              | Some x -> Some (Some x)
+              | None -> None)
+        else None
+      | _ :: _ -> None))
+| _ -> None
+
+(** val enum_of : 'a1 list -> cdtree -> 'a1 option **)
+
+let enum_of all = function
+| CdInt z0 ->
+  if (&&) (Z.leb Big_int_Z.zero_big_int z0)
+       (Z.ltb z0 (Big_int_Z.big_int_of_int (length all)))
+  then nth_error all (Z.to_nat z0)
+  else None
+| _ -> None
+
+(** val ty_to_cd : ty -> cdtree **)
+
+let rec ty_to_cd = function
+| TUnit -> CdNode (Big_int_Z.zero_big_int, [])
+| TBool -> CdNode (Big_int_Z.unit_big_int, [])
+| TInt -> CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int), [])
+| TStr ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int), [])
+| TProd (a, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)), ((ty_to_cd a) :: ((ty_to_cd b0) :: [])))
+| TSum (a, b0) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)),
+    ((ty_to_cd a) :: ((ty_to_cd b0) :: [])))
+| TList a ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), ((ty_to_cd a) :: []))
+
+(** val ty_of_cd : cdtree -> ty option **)
+
+let rec ty_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] ->
+     if Z.eqb tag1 Big_int_Z.zero_big_int
+     then Some TUnit
+     else if Z.eqb tag1 Big_int_Z.unit_big_int
+          then Some TBool
+          else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                    Big_int_Z.unit_big_int)
+               then Some TInt
+               else if Z.eqb tag1
+                         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                         Big_int_Z.unit_big_int)
+                    then Some TStr
+                    else None
+   | a :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+             Big_int_Z.unit_big_int))
+        then (match ty_of_cd a with
+              | Some x -> Some (TList x)
+              | None -> None)
+        else None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+           then (match ty_of_cd a with
+                 | Some x ->
+                   (match ty_of_cd b0 with
+                    | Some y -> Some (TProd (x, y))
+                    | None -> None)
+                 | None -> None)
+           else if Z.eqb tag1
+                     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+                then (match ty_of_cd a with
+                      | Some x ->
+                        (match ty_of_cd b0 with
+                         | Some y -> Some (TSum (x, y))
+                         | None -> None)
+                      | None -> None)
+                else None
+         | _ :: _ -> None)))
+| _ -> None
+
+(** val value_to_cd : value -> cdtree **)
+
+let rec value_to_cd = function
+| VUnit -> CdNode (Big_int_Z.zero_big_int, [])
+| VBool b0 -> CdNode (Big_int_Z.unit_big_int, ((t_bool b0) :: []))
+| VInt z0 -> CdInt z0
+| VStr s -> CdStr s
+| VPair (a, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)), ((value_to_cd a) :: ((value_to_cd b0) :: [])))
+| VInl a ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)),
+    ((value_to_cd a) :: []))
+| VInr a ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), ((value_to_cd a) :: []))
+| VNil ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), [])
+| VCons (h, t0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))),
+    ((value_to_cd h) :: ((value_to_cd t0) :: [])))
+
+(** val value_of_cd : cdtree -> value option **)
+
+let rec value_of_cd = function
+| CdStr s -> Some (VStr s)
+| CdInt z0 -> Some (VInt z0)
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] ->
+     if Z.eqb tag1 Big_int_Z.zero_big_int
+     then Some VUnit
+     else if Z.eqb tag1
+               ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+               ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+               Big_int_Z.unit_big_int))
+          then Some VNil
+          else None
+   | a :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.unit_big_int
+        then (match o_bool a with
+              | Some b0 -> Some (VBool b0)
+              | None -> None)
+        else if Z.eqb tag1
+                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+             then (match value_of_cd a with
+                   | Some x -> Some (VInl x)
+                   | None -> None)
+             else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                       ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                       Big_int_Z.unit_big_int))
+                  then (match value_of_cd a with
+                        | Some x -> Some (VInr x)
+                        | None -> None)
+                  else None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+           then (match value_of_cd a with
+                 | Some x ->
+                   (match value_of_cd b0 with
+                    | Some y -> Some (VPair (x, y))
+                    | None -> None)
+                 | None -> None)
+           else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2
+                     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+                then (match value_of_cd a with
+                      | Some x ->
+                        (match value_of_cd b0 with
+                         | Some y -> Some (VCons (x, y))
+                         | None -> None)
+                      | None -> None)
+                else None
+         | _ :: _ -> None)))
+
+(** val tys_to_cd : ty list -> cdtree **)
+
+let tys_to_cd l0 =
+  t_list ty_to_cd l0
+
+(** val tys_of_cd : cdtree -> ty list option **)
+
+let tys_of_cd t0 =
+  o_list ty_of_cd t0
+
+(** val schemas_to_cd : ty list list -> cdtree **)
+
+let schemas_to_cd l0 =
+  t_list tys_to_cd l0
+
+(** val schemas_of_cd : cdtree -> ty list list option **)
+
+let schemas_of_cd t0 =
+  o_list tys_of_cd t0
+
+(** val fact_to_cd : fact -> cdtree **)
+
+let fact_to_cd f =
+  t_pair (fun x -> CdStr x) (t_list value_to_cd) f
+
+(** val fact_of_cd : cdtree -> fact option **)
+
+let fact_of_cd t0 =
+  o_pair o_str (o_list value_of_cd) t0
+
+(** val db_to_cd : db -> cdtree **)
+
+let db_to_cd d =
+  t_list fact_to_cd d
+
+(** val db_of_cd : cdtree -> db option **)
+
+let db_of_cd t0 =
+  o_list fact_of_cd t0
+
+(** val unops : unop list **)
+
+let unops =
+  ONot :: (ONeg :: (OStrLen :: (OShow :: (OEscape :: (OJoin :: (OParseInt :: (OChars :: (OLower :: (OUpper :: (OSha256 :: (OCharLen :: (OFromByte :: (ORev :: [])))))))))))))
+
+(** val unop_code : unop -> Big_int_Z.big_int **)
+
+let unop_code = function
+| ONot -> Big_int_Z.zero_big_int
+| ONeg -> Big_int_Z.unit_big_int
+| OStrLen -> (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+| OShow ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)
+| OEscape ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))
+| OJoin ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+| OParseInt ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))
+| OChars ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))
+| OLower ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OUpper ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))
+| OSha256 ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OCharLen ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OFromByte ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+| ORev ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+
+(** val binops : binop list **)
+
+let binops =
+  OAdd :: (OSub :: (OMul :: (ODiv :: (OMod :: (OLt :: (OLe :: (OEq :: (OAnd :: (OOr :: (OConcat :: (OPrefix :: (OHmac :: (OPwHash :: (OSlice :: (OByte :: (OFind :: (OSplit :: (ORepeat :: (OSliceChars :: [])))))))))))))))))))
+
+(** val binop_code : binop -> Big_int_Z.big_int **)
+
+let binop_code = function
+| OAdd -> Big_int_Z.zero_big_int
+| OSub -> Big_int_Z.unit_big_int
+| OMul -> (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+| ODiv ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)
+| OMod ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))
+| OLt ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+| OLe ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))
+| OEq ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))
+| OAnd ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OOr ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))
+| OConcat ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OPrefix ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+| OHmac ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+| OPwHash ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+| OSlice ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+| OByte ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))
+| OFind ->
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))
+| OSplit ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))
+| ORepeat ->
+  (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))
+| OSliceChars ->
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))
+
+(** val expr_to_cd : expr -> cdtree **)
+
+let rec expr_to_cd = function
+| EVar x -> CdNode (Big_int_Z.zero_big_int, ((CdStr x) :: []))
+| EConst (v, t0) ->
+  CdNode (Big_int_Z.unit_big_int, ((value_to_cd v) :: ((ty_to_cd t0) :: [])))
+| EUn (o, a) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int), ((CdInt
+    (unop_code o)) :: ((expr_to_cd a) :: [])))
+| EBin (o, a, b0) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int), ((CdInt
+    (binop_code o)) :: ((expr_to_cd a) :: ((expr_to_cd b0) :: []))))
+| EPair (a, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)), ((expr_to_cd a) :: ((expr_to_cd b0) :: [])))
+| EFst a ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)),
+    ((expr_to_cd a) :: []))
+| ESnd a ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), ((expr_to_cd a) :: []))
+| EInl (t0, a) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), ((ty_to_cd t0) :: ((expr_to_cd a) :: [])))
+| EInr (t0, a) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))),
+    ((ty_to_cd t0) :: ((expr_to_cd a) :: [])))
+| ECase (a, x, l0, y, r) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))), ((expr_to_cd a) :: ((CdStr
+    x) :: ((expr_to_cd l0) :: ((CdStr y) :: ((expr_to_cd r) :: []))))))
+| EIf (c, a, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))),
+    ((expr_to_cd c) :: ((expr_to_cd a) :: ((expr_to_cd b0) :: []))))
+| ELet (x, a, b0) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))), ((CdStr
+    x) :: ((expr_to_cd a) :: ((expr_to_cd b0) :: []))))
+| ENil t0 ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))), ((ty_to_cd t0) :: []))
+| ECons (h, t0) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))), ((expr_to_cd h) :: ((expr_to_cd t0) :: [])))
+| EFold (l0, i, x, acc, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int))), ((expr_to_cd l0) :: ((expr_to_cd i) :: ((CdStr
+    x) :: ((CdStr acc) :: ((expr_to_cd b0) :: []))))))
+
+(** val expr_of_cd : cdtree -> expr option **)
+
+let rec expr_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | k1 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.zero_big_int
+        then (match o_str k1 with
+              | Some x -> Some (EVar x)
+              | None -> None)
+        else if Z.eqb tag1
+                  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+             then (match expr_of_cd k1 with
+                   | Some a -> Some (EFst a)
+                   | None -> None)
+             else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                       ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                       Big_int_Z.unit_big_int))
+                  then (match expr_of_cd k1 with
+                        | Some a -> Some (ESnd a)
+                        | None -> None)
+                  else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                            (Big_int_Z.mult_int_big_int 2
+                            ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                            Big_int_Z.unit_big_int)))
+                       then (match ty_of_cd k1 with
+                             | Some u -> Some (ENil u)
+                             | None -> None)
+                       else None
+      | k2 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 Big_int_Z.unit_big_int
+           then (match value_of_cd k1 with
+                 | Some v ->
+                   (match ty_of_cd k2 with
+                    | Some u -> Some (EConst (v, u))
+                    | None -> None)
+                 | None -> None)
+           else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                     Big_int_Z.unit_big_int)
+                then (match enum_of unops k1 with
+                      | Some o ->
+                        (match expr_of_cd k2 with
+                         | Some a -> Some (EUn (o, a))
+                         | None -> None)
+                      | None -> None)
+                else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                          (Big_int_Z.mult_int_big_int 2
+                          Big_int_Z.unit_big_int))
+                     then (match expr_of_cd k1 with
+                           | Some a ->
+                             (match expr_of_cd k2 with
+                              | Some b0 -> Some (EPair (a, b0))
+                              | None -> None)
+                           | None -> None)
+                     else if Z.eqb tag1
+                               ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                               ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                               Big_int_Z.unit_big_int))
+                          then (match ty_of_cd k1 with
+                                | Some u ->
+                                  (match expr_of_cd k2 with
+                                   | Some a -> Some (EInl (u, a))
+                                   | None -> None)
+                                | None -> None)
+                          else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                                    (Big_int_Z.mult_int_big_int 2
+                                    (Big_int_Z.mult_int_big_int 2
+                                    Big_int_Z.unit_big_int)))
+                               then (match ty_of_cd k1 with
+                                     | Some u ->
+                                       (match expr_of_cd k2 with
+                                        | Some a -> Some (EInr (u, a))
+                                        | None -> None)
+                                     | None -> None)
+                               else if Z.eqb tag1
+                                         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                         (Big_int_Z.mult_int_big_int 2
+                                         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                                         Big_int_Z.unit_big_int)))
+                                    then (match expr_of_cd k1 with
+                                          | Some a ->
+                                            (match expr_of_cd k2 with
+                                             | Some b0 -> Some (ECons (a, b0))
+                                             | None -> None)
+                                          | None -> None)
+                                    else None
+         | k3 :: l2 ->
+           (match l2 with
+            | [] ->
+              if Z.eqb tag1
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   Big_int_Z.unit_big_int)
+              then (match enum_of binops k1 with
+                    | Some o ->
+                      (match expr_of_cd k2 with
+                       | Some a ->
+                         (match expr_of_cd k3 with
+                          | Some b0 -> Some (EBin (o, a, b0))
+                          | None -> None)
+                       | None -> None)
+                    | None -> None)
+              else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2
+                        Big_int_Z.unit_big_int)))
+                   then (match expr_of_cd k1 with
+                         | Some c ->
+                           (match expr_of_cd k2 with
+                            | Some a ->
+                              (match expr_of_cd k3 with
+                               | Some b0 -> Some (EIf (c, a, b0))
+                               | None -> None)
+                            | None -> None)
+                         | None -> None)
+                   else if Z.eqb tag1
+                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                             (Big_int_Z.mult_int_big_int 2
+                             Big_int_Z.unit_big_int)))
+                        then (match o_str k1 with
+                              | Some x ->
+                                (match expr_of_cd k2 with
+                                 | Some a ->
+                                   (match expr_of_cd k3 with
+                                    | Some b0 -> Some (ELet (x, a, b0))
+                                    | None -> None)
+                                 | None -> None)
+                              | None -> None)
+                        else None
+            | k4 :: l3 ->
+              (match l3 with
+               | [] -> None
+               | k5 :: l4 ->
+                 (match l4 with
+                  | [] ->
+                    if Z.eqb tag1
+                         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                         (Big_int_Z.mult_int_big_int 2
+                         (Big_int_Z.mult_int_big_int 2
+                         Big_int_Z.unit_big_int)))
+                    then (match expr_of_cd k1 with
+                          | Some a ->
+                            (match o_str k2 with
+                             | Some x ->
+                               (match expr_of_cd k3 with
+                                | Some l5 ->
+                                  (match o_str k4 with
+                                   | Some y ->
+                                     (match expr_of_cd k5 with
+                                      | Some r ->
+                                        Some (ECase (a, x, l5, y, r))
+                                      | None -> None)
+                                   | None -> None)
+                                | None -> None)
+                             | None -> None)
+                          | None -> None)
+                    else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                              Big_int_Z.unit_big_int)))
+                         then (match expr_of_cd k1 with
+                               | Some l5 ->
+                                 (match expr_of_cd k2 with
+                                  | Some i ->
+                                    (match o_str k3 with
+                                     | Some x ->
+                                       (match o_str k4 with
+                                        | Some acc ->
+                                          (match expr_of_cd k5 with
+                                           | Some b0 ->
+                                             Some (EFold (l5, i, x, acc, b0))
+                                           | None -> None)
+                                        | None -> None)
+                                     | None -> None)
+                                  | None -> None)
+                               | None -> None)
+                         else None
+                  | _ :: _ -> None))))))
+| _ -> None
+
+(** val pat_to_cd : pat -> cdtree **)
+
+let pat_to_cd = function
+| PVar x -> CdNode (Big_int_Z.zero_big_int, ((CdStr x) :: []))
+| PWild -> CdNode (Big_int_Z.unit_big_int, [])
+| PConst v ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int),
+    ((value_to_cd v) :: []))
+
+(** val pat_of_cd : cdtree -> pat option **)
+
+let pat_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> if Z.eqb tag1 Big_int_Z.unit_big_int then Some PWild else None
+   | k0 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.zero_big_int
+        then (match o_str k0 with
+              | Some x -> Some (PVar x)
+              | None -> None)
+        else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                  Big_int_Z.unit_big_int)
+             then (match value_of_cd k0 with
+                   | Some v -> Some (PConst v)
+                   | None -> None)
+             else None
+      | _ :: _ -> None))
+| _ -> None
+
+(** val literal_to_cd : literal -> cdtree **)
+
+let literal_to_cd = function
+| LPos (r, ps) ->
+  CdNode (Big_int_Z.zero_big_int, ((CdStr
+    r) :: ((t_list pat_to_cd ps) :: [])))
+| LNeg (r, ps) ->
+  CdNode (Big_int_Z.unit_big_int, ((CdStr
+    r) :: ((t_list pat_to_cd ps) :: [])))
+| LBind (x, e) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int), ((CdStr
+    x) :: ((expr_to_cd e) :: [])))
+| LGuard e ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int), ((expr_to_cd e) :: []))
+| LIn (x, e) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)), ((CdStr x) :: ((expr_to_cd e) :: [])))
+
+(** val literal_of_cd : cdtree -> literal option **)
+
+let literal_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | k1 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1
+             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+             Big_int_Z.unit_big_int)
+        then (match expr_of_cd k1 with
+              | Some e -> Some (LGuard e)
+              | None -> None)
+        else None
+      | k2 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 Big_int_Z.zero_big_int
+           then (match o_str k1 with
+                 | Some r ->
+                   (match o_list pat_of_cd k2 with
+                    | Some ps -> Some (LPos (r, ps))
+                    | None -> None)
+                 | None -> None)
+           else if Z.eqb tag1 Big_int_Z.unit_big_int
+                then (match o_str k1 with
+                      | Some r ->
+                        (match o_list pat_of_cd k2 with
+                         | Some ps -> Some (LNeg (r, ps))
+                         | None -> None)
+                      | None -> None)
+                else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                          Big_int_Z.unit_big_int)
+                     then (match o_str k1 with
+                           | Some x ->
+                             (match expr_of_cd k2 with
+                              | Some e -> Some (LBind (x, e))
+                              | None -> None)
+                           | None -> None)
+                     else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                               (Big_int_Z.mult_int_big_int 2
+                               Big_int_Z.unit_big_int))
+                          then (match o_str k1 with
+                                | Some x ->
+                                  (match expr_of_cd k2 with
+                                   | Some e -> Some (LIn (x, e))
+                                   | None -> None)
+                                | None -> None)
+                          else None
+         | _ :: _ -> None)))
+| _ -> None
+
+(** val when_to_cd : when0 -> cdtree **)
+
+let when_to_cd w =
+  CdInt
+    (match w with
+     | Now -> Big_int_Z.zero_big_int
+     | Next -> Big_int_Z.unit_big_int)
+
+(** val when_of_cd : cdtree -> when0 option **)
+
+let when_of_cd t0 =
+  enum_of (Now :: (Next :: [])) t0
+
+(** val rule_to_cd : rule -> cdtree **)
+
+let rule_to_cd r =
+  CdNode (Big_int_Z.zero_big_int, ((CdStr
+    r.head) :: ((t_list expr_to_cd r.head_args) :: ((when_to_cd r.rwhen) :: (
+    (t_list literal_to_cd r.body) :: ((t_opt0 expr_to_cd r.ragg) :: []))))))
+
+(** val rule_of_cd : cdtree -> rule option **)
+
+let rule_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] -> None
+         | c :: l2 ->
+           (match l2 with
+            | [] -> None
+            | d :: l3 ->
+              (match l3 with
+               | [] -> None
+               | e :: l4 ->
+                 (match l4 with
+                  | [] ->
+                    if Z.eqb tag1 Big_int_Z.zero_big_int
+                    then (match o_str a with
+                          | Some h ->
+                            (match o_list expr_of_cd b0 with
+                             | Some args ->
+                               (match when_of_cd c with
+                                | Some w ->
+                                  (match o_list literal_of_cd d with
+                                   | Some bd ->
+                                     (match o_opt expr_of_cd e with
+                                      | Some ag ->
+                                        Some { head = h; head_args = args;
+                                          rwhen = w; body = bd; ragg = ag }
+                                      | None -> None)
+                                   | None -> None)
+                                | None -> None)
+                             | None -> None)
+                          | None -> None)
+                    else None
+                  | _ :: _ -> None))))))
+| _ -> None
+
+(** val rules_to_cd : rule list -> cdtree **)
+
+let rules_to_cd l0 =
+  t_list rule_to_cd l0
+
+(** val rules_of_cd : cdtree -> rule list option **)
+
+let rules_of_cd t0 =
+  o_list rule_of_cd t0
+
+(** val role_to_cd : role -> cdtree **)
+
+let role_to_cd r =
+  CdInt
+    (match r with
+     | Input -> Big_int_Z.zero_big_int
+     | State -> Big_int_Z.unit_big_int
+     | Derived -> (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+     | Output ->
+       ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+         Big_int_Z.unit_big_int))
+
+(** val role_of_cd : cdtree -> role option **)
+
+let role_of_cd t0 =
+  enum_of (Input :: (State :: (Derived :: (Output :: [])))) t0
+
+(** val reldecl_to_cd : reldecl -> cdtree **)
+
+let reldecl_to_cd d =
+  CdNode (Big_int_Z.zero_big_int, ((CdStr
+    d.rname) :: ((tys_to_cd d.rcols) :: ((role_to_cd d.rrole) :: []))))
+
+(** val reldecl_of_cd : cdtree -> reldecl option **)
+
+let reldecl_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] -> None
+         | c :: l2 ->
+           (match l2 with
+            | [] ->
+              if Z.eqb tag1 Big_int_Z.zero_big_int
+              then (match o_str a with
+                    | Some n0 ->
+                      (match tys_of_cd b0 with
+                       | Some ts ->
+                         (match role_of_cd c with
+                          | Some r ->
+                            Some { rname = n0; rcols = ts; rrole = r }
+                          | None -> None)
+                       | None -> None)
+                    | None -> None)
+              else None
+            | _ :: _ -> None))))
+| _ -> None
+
+(** val prog_to_cd : prog -> cdtree **)
+
+let prog_to_cd p =
+  CdNode (Big_int_Z.zero_big_int,
+    ((t_list reldecl_to_cd p.decls) :: ((t_list rules_to_cd p.strata) :: (
+    (rules_to_cd p.next_rules) :: []))))
+
+(** val prog_of_cd : cdtree -> prog option **)
+
+let prog_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] -> None
+         | c :: l2 ->
+           (match l2 with
+            | [] ->
+              if Z.eqb tag1 Big_int_Z.zero_big_int
+              then (match o_list reldecl_of_cd a with
+                    | Some ds ->
+                      (match o_list rules_of_cd b0 with
+                       | Some ss ->
+                         (match rules_of_cd c with
+                          | Some ns ->
+                            Some { decls = ds; strata = ss; next_rules = ns }
+                          | None -> None)
+                       | None -> None)
+                    | None -> None)
+              else None
+            | _ :: _ -> None))))
+| _ -> None
+
+(** val pf_to_cd : pf -> cdtree **)
+
+let rec pf_to_cd = function
+| PfGuard e -> CdNode (Big_int_Z.zero_big_int, ((expr_to_cd e) :: []))
+| PfAtom (r, ps) ->
+  CdNode (Big_int_Z.unit_big_int, ((CdStr
+    r) :: ((t_list pat_to_cd ps) :: [])))
+| PfAnd (a, b0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int),
+    ((pf_to_cd a) :: ((pf_to_cd b0) :: [])))
+| PfOr (a, b0) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int), ((pf_to_cd a) :: ((pf_to_cd b0) :: [])))
+
+(** val pf_of_cd : cdtree -> pf option **)
+
+let rec pf_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | k1 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.zero_big_int
+        then (match expr_of_cd k1 with
+              | Some e -> Some (PfGuard e)
+              | None -> None)
+        else None
+      | k2 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 Big_int_Z.unit_big_int
+           then (match o_str k1 with
+                 | Some r ->
+                   (match o_list pat_of_cd k2 with
+                    | Some ps -> Some (PfAtom (r, ps))
+                    | None -> None)
+                 | None -> None)
+           else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                     Big_int_Z.unit_big_int)
+                then (match pf_of_cd k1 with
+                      | Some a ->
+                        (match pf_of_cd k2 with
+                         | Some b0 -> Some (PfAnd (a, b0))
+                         | None -> None)
+                      | None -> None)
+                else if Z.eqb tag1
+                          ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                          Big_int_Z.unit_big_int)
+                     then (match pf_of_cd k1 with
+                           | Some a ->
+                             (match pf_of_cd k2 with
+                              | Some b0 -> Some (PfOr (a, b0))
+                              | None -> None)
+                           | None -> None)
+                     else None
+         | _ :: _ -> None)))
+| _ -> None
+
+(** val prop_to_cd : prop -> cdtree **)
+
+let prop_to_cd p =
+  CdNode (Big_int_Z.zero_big_int,
+    ((t_list (fun x -> CdStr x) p.pvars0) :: ((pf_to_cd p.pbody) :: [])))
+
+(** val prop_of_cd : cdtree -> prop option **)
+
+let prop_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] ->
+           if Z.eqb tag1 Big_int_Z.zero_big_int
+           then (match o_list o_str a with
+                 | Some vs ->
+                   (match pf_of_cd b0 with
+                    | Some f -> Some { pvars0 = vs; pbody = f }
+                    | None -> None)
+                 | None -> None)
+           else None
+         | _ :: _ -> None)))
+| _ -> None
+
+(** val props_to_cd : props -> cdtree **)
+
+let props_to_cd i =
+  t_list (t_pair (fun x -> CdStr x) prop_to_cd) i
+
+(** val props_of_cd : cdtree -> props option **)
+
+let props_of_cd t0 =
+  o_list (o_pair o_str prop_of_cd) t0
+
+(** val jstep_to_cd : jstep -> cdtree **)
+
+let jstep_to_cd = function
+| JKey k0 -> CdNode (Big_int_Z.zero_big_int, ((CdStr k0) :: []))
+| JIdx i -> CdNode (Big_int_Z.unit_big_int, ((t_nat i) :: []))
+| JParse -> CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int), [])
+
+(** val jstep_of_cd : cdtree -> jstep option **)
+
+let jstep_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] ->
+     if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+     then Some JParse
+     else None
+   | k0 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.zero_big_int
+        then (match o_str k0 with
+              | Some s -> Some (JKey s)
+              | None -> None)
+        else if Z.eqb tag1 Big_int_Z.unit_big_int
+             then (match o_nat k0 with
+                   | Some i -> Some (JIdx i)
+                   | None -> None)
+             else None
+      | _ :: _ -> None))
+| _ -> None
+
+(** val jpath_to_cd : jpath -> cdtree **)
+
+let jpath_to_cd p =
+  t_list jstep_to_cd p
+
+(** val jpath_of_cd : cdtree -> jpath option **)
+
+let jpath_of_cd t0 =
+  o_list jstep_of_cd t0
+
+(** val jshape_to_cd : jshape -> cdtree **)
+
+let jshape_to_cd = function
+| JScalar t0 -> CdNode (Big_int_Z.zero_big_int, ((ty_to_cd t0) :: []))
+| JList parts ->
+  CdNode (Big_int_Z.unit_big_int,
+    ((t_list (t_pair jpath_to_cd ty_to_cd) parts) :: []))
+
+(** val jshape_of_cd : cdtree -> jshape option **)
+
+let jshape_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | k0 :: l0 ->
+     (match l0 with
+      | [] ->
+        if Z.eqb tag1 Big_int_Z.zero_big_int
+        then (match ty_of_cd k0 with
+              | Some u -> Some (JScalar u)
+              | None -> None)
+        else if Z.eqb tag1 Big_int_Z.unit_big_int
+             then (match o_list (o_pair jpath_of_cd ty_of_cd) k0 with
+                   | Some ps -> Some (JList ps)
+                   | None -> None)
+             else None
+      | _ :: _ -> None))
+| _ -> None
+
+(** val named_tys_to_cd : (string * ty list) list -> cdtree **)
+
+let named_tys_to_cd l0 =
+  t_list (t_pair (fun x -> CdStr x) tys_to_cd) l0
+
+(** val named_tys_of_cd : cdtree -> (string * ty list) list option **)
+
+let named_tys_of_cd t0 =
+  o_list (o_pair o_str tys_of_cd) t0
+
+(** val json_spec_to_cd :
+    (string * (string * (jpath * jshape) list)) -> cdtree **)
+
+let json_spec_to_cd j =
+  t_pair (fun x -> CdStr x)
+    (t_pair (fun x -> CdStr x) (t_list (t_pair jpath_to_cd jshape_to_cd))) j
+
+(** val json_spec_of_cd :
+    cdtree -> (string * (string * (jpath * jshape) list)) option **)
+
+let json_spec_of_cd t0 =
+  o_pair o_str (o_pair o_str (o_list (o_pair jpath_of_cd jshape_of_cd))) t0
+
+(** val schema_to_cd : schema -> cdtree **)
+
+let schema_to_cd s =
+  CdNode (Big_int_Z.zero_big_int,
+    ((named_tys_to_cd s.msgs) :: ((named_tys_to_cd s.exts) :: ((props_to_cd
+                                                                 s.contract) :: (
+    (t_list json_spec_to_cd s.jsons) :: [])))))
+
+(** val schema_of_cd : cdtree -> schema option **)
+
+let schema_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] -> None
+         | c :: l2 ->
+           (match l2 with
+            | [] -> None
+            | d :: l3 ->
+              (match l3 with
+               | [] ->
+                 if Z.eqb tag1 Big_int_Z.zero_big_int
+                 then (match named_tys_of_cd a with
+                       | Some m ->
+                         (match named_tys_of_cd b0 with
+                          | Some e ->
+                            (match props_of_cd c with
+                             | Some k0 ->
+                               (match o_list json_spec_of_cd d with
+                                | Some j ->
+                                  Some { msgs = m; exts = e; contract = k0;
+                                    jsons = j }
+                                | None -> None)
+                             | None -> None)
+                          | None -> None)
+                       | None -> None)
+                 else None
+               | _ :: _ -> None)))))
+| _ -> None
+
+(** val hdrs_to_cd : (string * string) list -> cdtree **)
+
+let hdrs_to_cd h =
+  t_list (t_pair (fun x -> CdStr x) (fun x -> CdStr x)) h
+
+(** val hdrs_of_cd : cdtree -> (string * string) list option **)
+
+let hdrs_of_cd t0 =
+  o_list (o_pair o_str o_str) t0
+
+(** val event_to_cd : event -> cdtree **)
+
+let event_to_cd = function
+| EvHttp (rid, tm0, meth, target, ctype, bdy, hdrs, rnd) ->
+  CdNode (Big_int_Z.zero_big_int, ((CdInt rid) :: ((CdInt tm0) :: ((CdStr
+    meth) :: ((CdStr target) :: ((CdStr ctype) :: ((CdStr
+    bdy) :: ((hdrs_to_cd hdrs) :: ((CdStr rnd) :: [])))))))))
+| EvBoot (rid, tm0) ->
+  CdNode (Big_int_Z.unit_big_int, ((CdInt rid) :: ((CdInt tm0) :: [])))
+| EvClock (rid, tm0) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int), ((CdInt
+    rid) :: ((CdInt tm0) :: [])))
+| EvWsOpen (rid, tm0, conn) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int), ((CdInt rid) :: ((CdInt tm0) :: ((CdInt
+    conn) :: []))))
+| EvWsMsg (rid, tm0, conn, text) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)), ((CdInt rid) :: ((CdInt tm0) :: ((CdInt
+    conn) :: ((CdStr text) :: [])))))
+| EvWsClose (rid, tm0, conn) ->
+  CdNode (((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)), ((CdInt
+    rid) :: ((CdInt tm0) :: ((CdInt conn) :: []))))
+| EvExtern (rid, tm0, text) ->
+  CdNode ((Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)), ((CdInt rid) :: ((CdInt tm0) :: ((CdStr
+    text) :: []))))
+
+(** val event_of_cd : cdtree -> event option **)
+
+let event_of_cd = function
+| CdNode (tag1, kids) ->
+  (match kids with
+   | [] -> None
+   | a :: l0 ->
+     (match l0 with
+      | [] -> None
+      | b0 :: l1 ->
+        (match l1 with
+         | [] ->
+           (match o_int a with
+            | Some rid ->
+              (match o_int b0 with
+               | Some tm0 ->
+                 if Z.eqb tag1 Big_int_Z.unit_big_int
+                 then Some (EvBoot (rid, tm0))
+                 else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                           Big_int_Z.unit_big_int)
+                      then Some (EvClock (rid, tm0))
+                      else None
+               | None -> None)
+            | None -> None)
+         | c :: l2 ->
+           (match l2 with
+            | [] ->
+              if Z.eqb tag1
+                   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                   Big_int_Z.unit_big_int)
+              then (match o_int a with
+                    | Some rid ->
+                      (match o_int b0 with
+                       | Some tm0 ->
+                         (match o_int c with
+                          | Some conn -> Some (EvWsOpen (rid, tm0, conn))
+                          | None -> None)
+                       | None -> None)
+                    | None -> None)
+              else if Z.eqb tag1
+                        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+                   then (match o_int a with
+                         | Some rid ->
+                           (match o_int b0 with
+                            | Some tm0 ->
+                              (match o_int c with
+                               | Some conn ->
+                                 Some (EvWsClose (rid, tm0, conn))
+                               | None -> None)
+                            | None -> None)
+                         | None -> None)
+                   else if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                             ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+                             Big_int_Z.unit_big_int))
+                        then (match o_int a with
+                              | Some rid ->
+                                (match o_int b0 with
+                                 | Some tm0 ->
+                                   (match o_str c with
+                                    | Some text ->
+                                      Some (EvExtern (rid, tm0, text))
+                                    | None -> None)
+                                 | None -> None)
+                              | None -> None)
+                        else None
+            | d :: l3 ->
+              (match l3 with
+               | [] ->
+                 if Z.eqb tag1 (Big_int_Z.mult_int_big_int 2
+                      (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))
+                 then (match o_int a with
+                       | Some rid ->
+                         (match o_int b0 with
+                          | Some tm0 ->
+                            (match o_int c with
+                             | Some conn ->
+                               (match o_str d with
+                                | Some text ->
+                                  Some (EvWsMsg (rid, tm0, conn, text))
+                                | None -> None)
+                             | None -> None)
+                          | None -> None)
+                       | None -> None)
+                 else None
+               | e :: l4 ->
+                 (match l4 with
+                  | [] -> None
+                  | f :: l5 ->
+                    (match l5 with
+                     | [] -> None
+                     | g :: l6 ->
+                       (match l6 with
+                        | [] -> None
+                        | h :: l7 ->
+                          (match l7 with
+                           | [] ->
+                             if Z.eqb tag1 Big_int_Z.zero_big_int
+                             then (match o_int a with
+                                   | Some rid ->
+                                     (match o_int b0 with
+                                      | Some tm0 ->
+                                        (match o_str c with
+                                         | Some meth ->
+                                           (match o_str d with
+                                            | Some target ->
+                                              (match o_str e with
+                                               | Some ctype ->
+                                                 (match o_str f with
+                                                  | Some bdy ->
+                                                    (match hdrs_of_cd g with
+                                                     | Some hdrs ->
+                                                       (match o_str h with
+                                                        | Some rnd ->
+                                                          Some (EvHttp (rid,
+                                                            tm0, meth,
+                                                            target, ctype,
+                                                            bdy, hdrs, rnd))
+                                                        | None -> None)
+                                                     | None -> None)
+                                                  | None -> None)
+                                               | None -> None)
+                                            | None -> None)
+                                         | None -> None)
+                                      | None -> None)
+                                   | None -> None)
+                             else None
+                           | _ :: _ -> None)))))))))
+| _ -> None

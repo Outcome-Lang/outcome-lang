@@ -2,7 +2,9 @@
    compiler can then eliminate private code that is unreachable at runtime. *)
 open Parsetree
 let roots = ["inputs_of"; "encode"; "tick"; "add_facts"; "db_eqb"; "cols";
-             "encode_rels_n"; "decode_rels_n"; "input_contracts_ok"; "input_ok"]
+             "encode_rels_n"; "decode_rels_n"; "input_contracts_ok"; "input_ok";
+             "cd_bytes"; "cd_decode"; "cd_string_reader"; "prog_of_cd"; "db_of_cd";
+             "schema_of_cd"; "props_of_cd"]
 let rec first = function
   | Longident.Lident s -> s
   | Longident.Ldot (l, _) -> first l

@@ -130,7 +130,7 @@ let range () =
   require "circle includes its edge but excludes the box corner" (List.sort compare (rows "nearby" out) = [[z 400; z 1]; [z 400; z 2]]);
   let next, _ = step p p.Elab.init (event 401 "move" [z 3; z 0; z 1] @ [fact "erase" [z 401; z 3]]) in
   require "documented move-over-erase policy" (List.mem [z 3; z 0; z 1] (rows "point" next));
-  let host = Server.load_state p ~db_path:None ~import:None in
+  let host = Server.load_state p ~db_path:None in
   let before = Server.db_of host in
   List.iter (fun bad ->
     (match Server.run_tick host bad with Server.Failed _ -> () | _ -> fail "invalid input batch was accepted");
@@ -252,10 +252,10 @@ let migration () =
   Fun.protect ~finally:(fun () ->
     List.iter (fun suffix -> try Sys.remove (path ^ suffix) with Sys_error _ -> ()) [""; "-wal"; "-shm"])
     (fun () ->
-      ignore (Server.load_state before ~db_path:(Some path) ~import:None);
-      let migrated = Server.load_state after ~db_path:(Some path) ~import:None |> Server.db_of in
+      ignore (Server.load_state before ~db_path:(Some path));
+      let migrated = Server.load_state after ~db_path:(Some path) |> Server.db_of in
       require "stored row acquires a revision" (rows "preference" migrated = [[s "theme"; s "dark"; z 1]]);
-      let reopened = Server.load_state after ~db_path:(Some path) ~import:None |> Server.db_of in
+      let reopened = Server.load_state after ~db_path:(Some path) |> Server.db_of in
       require "reopening does not migrate twice" (C.db_eqb migrated reopened))
 
 let digest () =

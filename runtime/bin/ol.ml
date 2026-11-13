@@ -3,7 +3,7 @@
      ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
                    [--check-budget N] [--proof-secs S]
                                       compile and run the verified checker
-     ol run FILE [--port N] [--db F.sqlite [--import OLD.state]] [--strict] [--sandbox] [--check-budget N]
+     ol run FILE [--port N] [--db F.sqlite] [--strict] [--sandbox] [--check-budget N]
                                       serve FILE over HTTP; state persists in SQLite
      ol run FILE --dev [...]          serve FILE at once, unproved, and prove it in the
                                       background; reload when FILE (or its client) changes;
@@ -23,6 +23,11 @@
                                       (runtime/desktop: ol-desktop OUT.olapp)
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
+     ol run FILE ... --remote-workers HOST:PORT,... --worker-key KEY
+                                      also hand ticks of each batch to remote workers
+     ol worker FILE --worker-key KEY [--listen [HOST:]PORT] [--workers N]
+                                      compute ticks for a server of FILE (loopback unless
+                                      HOST is given); only a server holding KEY gets in
      ol replay FILE LOG [--against OLD.ol]
                                       run LOG's events through FILE again (and OLD.ol, comparing)
 
@@ -588,6 +593,8 @@ let () =
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
       let p = compile file in
+      (* what the verified checker said of each obligation, for --emit-admitted *)
+      let server_proofs = Proofcache.snapshot () in
       summary ~cache:!cache_note p;
       cost_report file p;
       if List.mem "--show-core" rest then show_core p;
@@ -598,12 +605,13 @@ let () =
       end;
       if List.mem "--strict" rest then strict file p;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
+      let client_proofs = if client = None then [] else Proofcache.snapshot () in
       let rec emit = function "--emit-admitted" :: dir :: _ -> Some dir | _ :: r -> emit r | [] -> None in
       Option.iter (fun dir ->
         if not !Elab.sandbox || not (List.mem "--strict" rest) then
           (prerr_endline "--emit-admitted requires --sandbox --strict"; exit 2);
         Genwasm.register ~cache_dir:dir ~fuel:(Server.fuel ()) p;
-        Admitted.write dir file p client) (emit rest)
+        Admitted.write dir file p client ~server_proofs ~client_proofs) (emit rest)
   | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
       (* a Worker and Durable Objects that run the program (runtime/cloudflare) *)
       let p = compile file in
@@ -787,27 +795,28 @@ let () =
            | Some cp, Some c -> List.map (Filename.concat (Filename.dirname cp)) c.Elab.widgets
            | _ -> [])
       in
-      let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db import r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db import r
-        | "--port" :: n :: r -> opts (int_of_string n) db import r
-        | "--db" :: f :: r -> opts port (Some f) import r
-        | "--import" :: f :: r -> opts port db (Some f) r
-        | "--record" :: _ :: r -> opts port db import r
-        | "--workers" :: _ :: r -> opts port db import r
-        | [] -> (port, db, import)
+      let rec opts port db = function
+        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db r
+        | "--port" :: n :: r -> opts (int_of_string n) db r
+        | "--db" :: f :: r -> opts port (Some f) r
+        | "--record" :: _ :: r -> opts port db r
+        | "--workers" :: _ :: r -> opts port db r
+        | [] -> (port, db)
         | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
       in
-      let port, db_path, import = opts 8080 None None rest in
+      let port, db_path = opts 8080 None rest in
       Printf.printf "dev mode: running %s unproved (keys, answers and properties are checked on every tick until it is proved)\n%!" file;
       (try
-         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~port ~db_path ~import ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~port ~db_path ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
            ~dev:{ Server.files; main = file; recompile = quick; reprove })
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ :: "worker" :: file :: rest ->
-      (* a remote worker for servers of this program (Remote) *)
+      (* a remote worker for servers of this program (Remote): it listens on
+         --listen [HOST:]PORT (loopback unless a host is given) and serves
+         only a server that proves it holds the --worker-key *)
       let p = compile file in
       let rec arg name = function x :: v :: _ when x = name -> Some v | _ :: r -> arg name r | [] -> None in
       let num name dflt =
@@ -815,7 +824,17 @@ let () =
         | None -> dflt
         | Some v -> (match int_of_string_opt v with Some k when k >= 1 -> k | _ -> Printf.eprintf "%s takes a positive number\n" name; exit 2)
       in
-      Server.serve_worker p ~port:(num "--listen" 9200) ~workers:(num "--workers" (min 8 (Pool.recommended ())))
+      let host, port =
+        match Remote.parse_listen (Option.value (arg "--listen" rest) ~default:"9200") with
+        | Ok hp -> hp
+        | Error msg -> prerr_endline msg; exit 2
+      in
+      let key =
+        match arg "--worker-key" rest with
+        | Some f -> (match Remote.read_key f with Ok k -> k | Error msg -> prerr_endline msg; exit 2)
+        | None -> prerr_endline "ol worker needs --worker-key FILE (a shared secret the server holds too)"; exit 2
+      in
+      Server.serve_worker p ~host ~port ~key ~workers:(num "--workers" (min 8 (Pool.recommended ())))
   | _ :: "run" :: file :: rest ->
       let rec artifact = function "--admitted" :: dir :: _ -> Some dir | _ :: r -> artifact r | [] -> None in
       let cached = match artifact rest with None -> None | Some dir ->
@@ -826,19 +845,18 @@ let () =
       if List.mem "--strict" rest then strict file p;
       let client = match cached with Some (_, c, _) -> c | None -> client_of ~strict_:(List.mem "--strict" rest) file p in
       let admitted_bounds = Option.map (fun (_,_,b) -> b) cached in
-      let rec opts port db import = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db import r
-        | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--replicate-to" | "--standby" | "--remote-workers" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
-            opts port db import r
-        | "--port" :: n :: r -> opts (int_of_string n) db import r
-        | "--db" :: f :: r -> opts port (Some f) import r
-        | "--import" :: f :: r -> opts port db (Some f) r
-        | "--record" :: _ :: r -> opts port db import r
-        | "--workers" :: _ :: r -> opts port db import r
-        | [] -> (port, db, import)
+      let rec opts port db = function
+        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
+        | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+            opts port db r
+        | "--port" :: n :: r -> opts (int_of_string n) db r
+        | "--db" :: f :: r -> opts port (Some f) r
+        | "--record" :: _ :: r -> opts port db r
+        | "--workers" :: _ :: r -> opts port db r
+        | [] -> (port, db)
         | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
       in
-      let port, db_path, import = opts 8080 None None rest in
+      let port, db_path = opts 8080 None rest in
       let rec workers = function
         | "--workers" :: n :: _ -> (
             match int_of_string_opt n with
@@ -848,19 +866,21 @@ let () =
         | [] -> min 8 (Pool.recommended ())
       in
       let rec arg name = function x :: v :: _ when x = name -> Some v | _ :: r -> arg name r | [] -> None in
-      let standby =
-        Option.map
-          (fun n -> match int_of_string_opt n with Some k -> k | None -> Printf.eprintf "--standby takes a port\n"; exit 2)
-          (arg "--standby" rest)
+      let remote_workers = match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [] in
+      let worker_key =
+        match arg "--worker-key" rest, remote_workers with
+        | Some f, _ -> (match Remote.read_key f with Ok k -> Some k | Error msg -> prerr_endline msg; exit 2)
+        | None, [] -> None
+        | None, _ -> prerr_endline "--remote-workers needs --worker-key FILE (the secret its workers were started with)"; exit 2
       in
       (try
-         (Genwasm.register ?cache_dir:(artifact rest) ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest) ?replicate_to:(arg "--replicate-to" rest) ?standby
-           ~remote_workers:(match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [])
-           ~port ~db_path ~import ~client
+         (Genwasm.register ?cache_dir:(artifact rest) ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest)
+           ~remote_workers ?worker_key
+           ~port ~db_path ~client
            ?record:(record_opt rest) ~dir:(Filename.dirname file))
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite [--import OLD.state]] [--standby PORT | --replicate-to HOST:PORT] [--record LOG] [--workers N] [--remote-workers HOST:PORT,...] [--gen OUT.cmxs] | ol worker FILE [--listen PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite] [--record LOG] [--workers N] [--remote-workers HOST:PORT,... --worker-key FILE] [--gen OUT.cmxs] | ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2

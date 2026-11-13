@@ -115,8 +115,8 @@ init did(1, Toggle, "<b>one</b>"). init did(2, Delete, "<i>two</i>").
 next did(i, a, h) :- did(i, a, h).
 |}
   in
-  let first = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
-  let again = Olc.Server.load_state stored ~db_path:(Some path) ~import:None in
+  let first = Olc.Server.load_state stored ~db_path:(Some path) in
+  let again = Olc.Server.load_state stored ~db_path:(Some path) in
   Sys.remove path;
   if List.sort compare (Olc.Server.db_of first) <> List.sort compare (Olc.Server.db_of again) then fail "enum and html columns change when stored";
   print_endline "types: enum and html columns read back from SQLite as they were stored"

@@ -27,10 +27,17 @@ let () =
   Printf.printf "%s: %d messages, partitioned: %s\n%!" file (List.length msgs)
     (if p.Elab.pspec = [] then "no" else String.concat ", " (List.map fst p.Elab.pspec));
   let pl = Pool.create 4 in
-  (* OL_REMOTE=host:port,...: the parallel runs also use remote workers (Remote) *)
-  (match Sys.getenv_opt "OL_REMOTE" with Some l -> Remote.connect p (String.split_on_char ',' l) | None -> ());
+  (* OL_REMOTE=host:port,... with OL_REMOTE_KEY=FILE (the workers' --worker-key):
+     the parallel runs also use remote workers (Remote) *)
+  (match Sys.getenv_opt "OL_REMOTE", Sys.getenv_opt "OL_REMOTE_KEY" with
+   | Some l, Some kf ->
+       (match Remote.read_key kf with
+        | Ok key -> Remote.connect ~key p (String.split_on_char ',' l)
+        | Error msg -> prerr_endline msg; exit 2)
+   | Some _, None -> prerr_endline "OL_REMOTE needs OL_REMOTE_KEY=FILE (the workers' --worker-key)"; exit 2
+   | None, _ -> ());
   let fresh () =
-    let st = Server.load_state p ~db_path:None ~import:None in
+    let st = Server.load_state p ~db_path:None in
     st.Server.last_rid <- 10_000_000_000_000;
     st
   in

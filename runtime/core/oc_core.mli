@@ -10872,3 +10872,183 @@ val artifact_translation_check :
 val artifact_translation_string :
   prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> string
   -> bool
+
+type cdtree =
+| CdStr of string
+| CdInt of Big_int_Z.big_int
+| CdNode of Big_int_Z.big_int * cdtree list
+
+type cd_reader = { cd_len : int; cd_get : (int -> char option);
+                   cd_sub : (int -> int -> string option) }
+
+val rd_digits : cd_reader -> int -> int -> int list * int
+
+val rd_nat : cd_reader -> int -> int -> (Big_int_Z.big_int * int) option
+
+val rd_int : cd_reader -> int -> int -> (Big_int_Z.big_int * int) option
+
+val rd_count : cd_reader -> int -> int -> (int * int) option
+
+val cd_expect : cd_reader -> int -> char -> bool
+
+val dec_kids :
+  (int -> (cdtree * int) option) -> int -> int -> cdtree list -> (cdtree
+  list * int) option
+
+val cd_dec : cd_reader -> int -> int -> (cdtree * int) option
+
+val cd_decode : cd_reader -> cdtree option
+
+val cd_str_at_ref : int -> string -> char option
+
+val cd_str_sub_ref : int -> int -> string -> string
+
+val cd_string_reader : string -> cd_reader
+
+val cd_chunks : cdtree -> string list -> string list
+
+val cd_bytes : cdtree -> string
+
+val t_bool : bool -> cdtree
+
+val o_bool : cdtree -> bool option
+
+val o_str : cdtree -> string option
+
+val o_int : cdtree -> Big_int_Z.big_int option
+
+val t_nat : int -> cdtree
+
+val o_nat : cdtree -> int option
+
+val t_list : ('a1 -> cdtree) -> 'a1 list -> cdtree
+
+val o_all :
+  (cdtree -> 'a1 option) -> cdtree list -> 'a1 list -> 'a1 list option
+
+val o_list : (cdtree -> 'a1 option) -> cdtree -> 'a1 list option
+
+val t_pair : ('a1 -> cdtree) -> ('a2 -> cdtree) -> ('a1 * 'a2) -> cdtree
+
+val o_pair :
+  (cdtree -> 'a1 option) -> (cdtree -> 'a2 option) -> cdtree -> ('a1 * 'a2)
+  option
+
+val t_opt0 : ('a1 -> cdtree) -> 'a1 option -> cdtree
+
+val o_opt : (cdtree -> 'a1 option) -> cdtree -> 'a1 option option
+
+val enum_of : 'a1 list -> cdtree -> 'a1 option
+
+val ty_to_cd : ty -> cdtree
+
+val ty_of_cd : cdtree -> ty option
+
+val value_to_cd : value -> cdtree
+
+val value_of_cd : cdtree -> value option
+
+val tys_to_cd : ty list -> cdtree
+
+val tys_of_cd : cdtree -> ty list option
+
+val schemas_to_cd : ty list list -> cdtree
+
+val schemas_of_cd : cdtree -> ty list list option
+
+val fact_to_cd : fact -> cdtree
+
+val fact_of_cd : cdtree -> fact option
+
+val db_to_cd : db -> cdtree
+
+val db_of_cd : cdtree -> db option
+
+val unops : unop list
+
+val unop_code : unop -> Big_int_Z.big_int
+
+val binops : binop list
+
+val binop_code : binop -> Big_int_Z.big_int
+
+val expr_to_cd : expr -> cdtree
+
+val expr_of_cd : cdtree -> expr option
+
+val pat_to_cd : pat -> cdtree
+
+val pat_of_cd : cdtree -> pat option
+
+val literal_to_cd : literal -> cdtree
+
+val literal_of_cd : cdtree -> literal option
+
+val when_to_cd : when0 -> cdtree
+
+val when_of_cd : cdtree -> when0 option
+
+val rule_to_cd : rule -> cdtree
+
+val rule_of_cd : cdtree -> rule option
+
+val rules_to_cd : rule list -> cdtree
+
+val rules_of_cd : cdtree -> rule list option
+
+val role_to_cd : role -> cdtree
+
+val role_of_cd : cdtree -> role option
+
+val reldecl_to_cd : reldecl -> cdtree
+
+val reldecl_of_cd : cdtree -> reldecl option
+
+val prog_to_cd : prog -> cdtree
+
+val prog_of_cd : cdtree -> prog option
+
+val pf_to_cd : pf -> cdtree
+
+val pf_of_cd : cdtree -> pf option
+
+val prop_to_cd : prop -> cdtree
+
+val prop_of_cd : cdtree -> prop option
+
+val props_to_cd : props -> cdtree
+
+val props_of_cd : cdtree -> props option
+
+val jstep_to_cd : jstep -> cdtree
+
+val jstep_of_cd : cdtree -> jstep option
+
+val jpath_to_cd : jpath -> cdtree
+
+val jpath_of_cd : cdtree -> jpath option
+
+val jshape_to_cd : jshape -> cdtree
+
+val jshape_of_cd : cdtree -> jshape option
+
+val named_tys_to_cd : (string * ty list) list -> cdtree
+
+val named_tys_of_cd : cdtree -> (string * ty list) list option
+
+val json_spec_to_cd : (string * (string * (jpath * jshape) list)) -> cdtree
+
+val json_spec_of_cd :
+  cdtree -> (string * (string * (jpath * jshape) list)) option
+
+val schema_to_cd : schema -> cdtree
+
+val schema_of_cd : cdtree -> schema option
+
+val hdrs_to_cd : (string * string) list -> cdtree
+
+val hdrs_of_cd : cdtree -> (string * string) list option
+
+val event_to_cd : event -> cdtree
+
+val event_of_cd : cdtree -> event option

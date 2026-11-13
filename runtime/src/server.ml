@@ -1877,11 +1877,11 @@ let migrate (p : Elab.program) path =
 
 (* [tick] works on a strictly sorted state and keeps it so
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
-let load_state (p : Elab.program) ~db_path ~import =
+let load_state (p : Elab.program) ~db_path =
   let mk db last_rid store =
     (* The proofs cover runs that start from a state of state facts only
        (Static.reach_keys, Live: as the compiler checks of init facts); a
-       stored or imported state has to be one too. *)
+       stored state has to be one too. *)
     let not_state = List.filter (fun f -> not (has_role p.Elab.prog.decls State f)) db in
     if not_state <> [] then begin
       Printf.eprintf "the stored state has facts of relations that are not state in this program; %d fact%s, e.g.:\n"
@@ -1920,19 +1920,9 @@ let load_state (p : Elab.program) ~db_path ~import =
       migrate p path;
       let store, stored, last_rid, fresh = Storage.open_db path p in
       if fresh then begin
-        (* A new database starts from the program's init facts, or from an
-           older snapshot file being imported. *)
-        let facts, last_rid =
-          match import with
-          | Some f ->
-              let ic = open_in_bin f in
-              let (db, last_rid) : db * int = Marshal.from_channel ic in
-              close_in ic;
-              Printf.printf "imported %d state facts from %s\n" (List.length db) f;
-              (db, last_rid)
-          | None -> (p.Elab.init, first_rid ())
-        in
-        let st = mk facts last_rid (Some store) in
+        (* A new database starts from the program's init facts. *)
+        let st = mk p.Elab.init (first_rid ()) (Some store) in
+        let last_rid = st.last_rid in
         Storage.write_all store (db_of st) ~last_rid;
         Printf.printf "created %s (%d state facts)\n" path (List.length (db_of st));
         st
@@ -2204,7 +2194,7 @@ let swap st ~db_path (p : Elab.program) =
   st.nfacts <- List.length db
 
 (* A remote worker (Remote): computes the ticks of a server's batches. *)
-let serve_worker (p : Elab.program) ~port ~workers =
+let serve_worker (p : Elab.program) ~host ~port ~key ~workers =
   if !Elab.sandbox then begin
     prerr_endline "sandbox execution requires the Wasm host (ol run or ol instances), not native remote workers";
     exit 2
@@ -2214,27 +2204,18 @@ let serve_worker (p : Elab.program) ~port ~workers =
   (* the outcomes of a tick on state [before] *)
   let ok before inputs state' out = violations p ~before inputs state' out = [] in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  Remote.serve_worker p ~port ~pool ~step:(fun s inp ->
+  Remote.serve_worker p ~host ~port ~key ~pool ~step:(fun s inp ->
     if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
     else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
-let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?replicate_to ?standby ?(remote_workers = []) (p : Elab.program) ~port ~db_path ~import ~client =
+let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_workers = []) ?worker_key (p : Elab.program) ~port ~db_path ~client =
   Gcconf.apply ();
   check_platform p;
   let st =
-    try load_state p ~db_path ~import
+    try load_state p ~db_path
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  (* a standby keeps the primary's state until the primary is gone, then
-     serves from it (Replication) *)
-  (match standby with
-   | Some sport ->
-       let db, rid = Replication.serve_standby p ~port:sport ~store:st.store (db_of st) st.last_rid in
-       set_db st db;
-       st.last_rid <- rid
-   | None -> ());
-  (match replicate_to with Some target -> Replication.connect p target (db_of st) st.last_rid | None -> ());
   (match !sandbox_limits with
    | Some l when !Elab.sandbox ->
        let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
@@ -2273,7 +2254,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?replicate_t
   if (workers > 1 || remote_workers <> []) && dev = None && !limits = None && Cur.gen st.cur = None then begin
     if Pool.available then begin
       pool := Some (Pool.create workers);
-      Remote.connect p remote_workers;
+      Option.iter (fun key -> Remote.connect ~key p remote_workers) worker_key;
       Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers
         (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial");
       Sys.set_signal Sys.sigterm

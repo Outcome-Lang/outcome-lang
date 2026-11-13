@@ -108,7 +108,7 @@ next cell(x) :- ev(_, 8, x, _, _, _).
 let step_phase () =
   Random.init 13;
   let p = Elab.compile ~file:"share_step.ol" step_src in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   let texts = Server.step_texts st in
   let ev = Lexer.intern "ev" in
   let n = 20_000 and msgs = ref 0 and sets = ref 0 and unsorted = ref 0 and ticks = ref 0 and broken = ref 0 in
@@ -164,7 +164,7 @@ let step_phase () =
 let () =
   Random.init 11;
   let p = Elab.compile ~file:"share.ol" src in
-  let st = Server.load_state p ~db_path:None ~import:None in
+  let st = Server.load_state p ~db_path:None in
   let share = Server.share_texts st in
   let n = 20_000 and unsorted = ref 0 and msgs = ref 0 in
   for k = 1 to n do

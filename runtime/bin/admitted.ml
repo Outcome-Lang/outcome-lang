@@ -1,9 +1,21 @@
 (* Operator-owned admission artifacts. NEVER load a tenant-uploaded artifact.
    The platform builder writes this directory and mounts it read-only in workers.
-   A digest detects corruption, not malicious replacement by its owner. Admission
-   remains a fresh strict sandbox compile. Its computed sandbox cost plan is
-   cached too; each loaded tick still checks input, state and commit quotas. *)
+   A digest detects corruption, not malicious replacement by its owner.
+
+   [program.admitted] is a manifest in the proved codec (Cdio; Codec.v), not
+   a serialized program: the compiler and limits it was made for, the source
+   and policy files with their digests, the result of every proof obligation
+   the admission compile asked the verified checker (keyed by this build's
+   identity, as the proof cache keys them), a digest of what that compile
+   produced, and the sandbox's cost data. Loading compiles the source again
+   with every obligation answered from those results (Proofcache.admitted),
+   so nothing is proved twice; the compile must produce exactly what
+   admission produced (the digest), or loading fails closed. No program
+   value is ever decoded from the file. Each loaded tick still checks input,
+   state and commit quotas. *)
 open Olc
+
+module C = Oc_core
 
 let read f =
   let ic = open_in_bin f in
@@ -13,7 +25,8 @@ let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let file_hash f = hash (read f)
 let compiler_digest = lazy (file_hash Sys.executable_name)
 let compiler () = Lazy.force compiler_digest
-let magic = "OL-ADMITTED-1\n"
+let magic = "OL-ADMITTED-2\n"
+let limit = 256 * 1024 * 1024
 
 let rec policies dir =
   let p = Filename.concat dir "codestyles.ol" in
@@ -21,56 +34,153 @@ let rec policies dir =
   let parent = Filename.dirname dir in
   if parent = dir then here else here @ policies parent
 
-let profile () = Marshal.to_string
-  (!Server.sandbox_limits, !Server.tick_limit, Option.value ~default:[] !Elab.secret_grants) []
+(* the sandbox limits and secret grants this artifact is for *)
+let profile () =
+  let open Cdio in
+  let lim (l : Server.limits) =
+    node 0 [int l.in_facts; int l.st_facts; int l.width; int l.vsize; int l.int_max; int l.name] in
+  hash (to_string (node 0 [opt lim !Server.sandbox_limits; int !Server.tick_limit;
+                           list (pair str str) (Option.value ~default:[] !Elab.secret_grants)]))
 
-type image = {
-  compiler : string; entry : string; profile : string;
-  dependencies : (string * string) list; policies : (string * string) list;
-  program : Elab.program; client : Elab.program option;
-  bounds : Server.sandbox_data;
+(* What a compile produced that a run depends on: the core program, the
+   proved properties, and the keys and answers checked at run time. *)
+let produced (p : Elab.program) =
+  let open Cdio in
+  let keys = list (pair str (list int)) in
+  hash (to_string (node 0 [
+    C.prog_to_cd p.Elab.prog; C.props_to_cd p.Elab.props; keys p.Elab.keys; keys p.Elab.state_keys;
+    list (fun (r, k, outs) -> node 0 [str r; int k; list (pair str int) outs]) p.Elab.answers;
+    list (pair str int) p.Elab.caps ]))
+
+(* ---------- the manifest ---------- *)
+
+let proofs_cd (l : (Digest.t * Proofcache.res) list) =
+  Cdio.(list (fun (k, r) -> match r with
+    | Proofcache.Holds -> node 0 [str (Digest.to_hex k)]
+    | Proofcache.Fails (b, gave) -> node 1 [str (Digest.to_hex k); int b; bool gave]) l)
+
+let proofs_of_cd t : (Digest.t * Proofcache.res) list =
+  let digest t = match Digest.from_hex (Cdio.get_str t) with
+    | k -> k | exception Invalid_argument _ -> Cdio.bad "a proof key" in
+  Cdio.get_list (function
+    | C.CdNode (tag, [k]) when Cdio.is_tag 0 tag -> (digest k, Proofcache.Holds)
+    | C.CdNode (tag, [k; b; g]) when Cdio.is_tag 1 tag ->
+        (digest k, Proofcache.Fails (Cdio.get_int b, Cdio.get_bool g))
+    | _ -> Cdio.bad "a proof result") t
+
+let bounds_cd (b : Server.sandbox_data) =
+  let open Cdio in
+  node 0 [list (pair str (list int)) b.Server.sd_keys; list (pair (pair str int) int) b.Server.sd_lims;
+          list (pair str int) b.Server.sd_caps; list big (Array.to_list b.Server.sd_symbols); big b.Server.sd_w]
+
+let bounds_of_cd t : Server.sandbox_data =
+  let open Cdio in
+  match get_node 0 t with
+  | [keys; lims; caps; symbols; w] ->
+      { Server.sd_keys = get_list (get_pair get_str (get_list get_int)) keys;
+        sd_lims = get_list (get_pair (get_pair get_str get_int) get_int) lims;
+        sd_caps = get_list (get_pair get_str get_int) caps;
+        sd_symbols = Array.of_list (get_list get_big symbols); sd_w = get_big w }
+  | _ -> bad "sandbox data has five parts"
+
+type manifest = {
+  m_compiler : string; m_entry : string; m_profile : string;
+  m_dependencies : (string * string) list; m_policies : (string * string) list;
+  m_proofs : (Digest.t * Proofcache.res) list; m_produced : string;
+  m_client : ((Digest.t * Proofcache.res) list * string) option;
+  m_bounds : Server.sandbox_data;
 }
 
-let write dir file p client =
+let manifest_cd m =
+  let open Cdio in
+  node 0 [str m.m_compiler; str m.m_entry; str m.m_profile;
+          list (pair str str) m.m_dependencies; list (pair str str) m.m_policies;
+          proofs_cd m.m_proofs; str m.m_produced; opt (pair proofs_cd str) m.m_client;
+          bounds_cd m.m_bounds]
+
+let manifest_of_cd t =
+  let open Cdio in
+  match get_node 0 t with
+  | [compiler; entry; profile; deps; pols; proofs; produced; client; bounds] ->
+      { m_compiler = get_str compiler; m_entry = get_str entry; m_profile = get_str profile;
+        m_dependencies = get_list (get_pair get_str get_str) deps;
+        m_policies = get_list (get_pair get_str get_str) pols;
+        m_proofs = proofs_of_cd proofs; m_produced = get_str produced;
+        m_client = get_opt (get_pair proofs_of_cd get_str) client;
+        m_bounds = bounds_of_cd bounds }
+  | _ -> bad "an admission manifest has nine parts"
+
+(* ---------- writing ---------- *)
+
+(* [server_proofs] and [client_proofs]: Proofcache.snapshot after compiling
+   each (ol check, before anything else is compiled). *)
+let write dir file p client ~server_proofs ~client_proofs =
   if not !Elab.sandbox then failwith "admitted artifacts require --sandbox --strict";
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let entry = Unix.realpath file in
   let dependencies = List.sort_uniq String.compare
     (entry :: List.map Unix.realpath !Elab.modules_used) in
-  let image = {compiler = compiler (); entry; profile = profile ();
-    dependencies = List.map (fun f -> f, file_hash f) dependencies;
-    policies = policies (Filename.dirname entry); program = p; client;
-    bounds = Server.save_sandbox (Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit)} in
-  let payload = Marshal.to_string image [] in
+  let m = {m_compiler = compiler (); m_entry = entry; m_profile = profile ();
+    m_dependencies = List.map (fun f -> f, file_hash f) dependencies;
+    m_policies = policies (Filename.dirname entry);
+    m_proofs = server_proofs; m_produced = produced p;
+    m_client = Option.map (fun c -> (client_proofs, produced c)) client;
+    m_bounds = Server.save_sandbox (Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit)} in
+  let payload = Cdio.to_string (manifest_cd m) in
   let path = Filename.concat dir "program.admitted" in
-  let tmp = path ^ ".tmp" in
-  let oc = open_out_bin tmp in
-  Fun.protect ~finally:(fun () -> close_out oc)
-    (fun () -> output_string oc (magic ^ compiler () ^ "\n" ^ hash payload ^ "\n" ^ payload));
-  Unix.chmod tmp 0o444;
-  Unix.rename tmp path;
+  Cdio.write_file ~perm:0o444 path (magic ^ compiler () ^ "\n" ^ hash payload ^ "\n" ^ payload);
   Printf.printf "admitted artifact written (operator-owned): %s\n%!" path
+
+(* ---------- loading ---------- *)
+
+(* Compiles [f] with every proof obligation answered from [proofs]. *)
+let compile_with proofs f =
+  Proofcache.admitted := Some proofs;
+  Fun.protect ~finally:(fun () -> Proofcache.admitted := None) (fun () ->
+      Proofcache.start ~sandbox:true ~fresh:true f;
+      let p =
+        try Elab.compile ~file:f (read f)
+        with Ast.Error (pos, msg) -> failwith (Ast.where f pos ^ ": " ^ Ast.readable msg)
+      in
+      Proofcache.finish ();
+      p)
 
 let load dir file =
   if not !Elab.sandbox then failwith "--admitted requires --sandbox --strict";
-  let bytes = read (Filename.concat dir "program.admitted") in
+  let bytes = Cdio.read_file ~limit (Filename.concat dir "program.admitted") in
   let n = String.length magic in
   if String.length bytes < n + 130 || String.sub bytes 0 n <> magic
      || bytes.[n + 64] <> '\n' || bytes.[n + 129] <> '\n' then
-    failwith "invalid admitted artifact header";
-  (* Check the ABI identity before decoding a value of this compiler's types. *)
+    failwith "invalid admitted artifact header (written by another version of ol? rebuild)";
   if String.sub bytes n 64 <> compiler () then failwith "admitted artifact compiler changed; rebuild";
   let payload = String.sub bytes (n + 130) (String.length bytes - n - 130) in
   if hash payload <> String.sub bytes (n + 65) 64 then failwith "corrupt admitted artifact";
-  (* The directory is a trusted operator input, like the compiler executable. *)
-  let image : image = Marshal.from_string payload 0 in
-  if image.compiler <> compiler () then failwith "admitted artifact compiler changed; rebuild";
-  if image.entry <> Unix.realpath file || image.profile <> profile () then
+  (* The directory is a trusted operator input, like the compiler executable;
+     its bytes are still only read by the proved decoder. *)
+  let m = match Cdio.of_string payload with
+    | Some t -> (try manifest_of_cd t with Cdio.Bad msg -> failwith ("corrupt admitted artifact: " ^ msg))
+    | None -> failwith "corrupt admitted artifact" in
+  if m.m_compiler <> compiler () then failwith "admitted artifact compiler changed; rebuild";
+  if m.m_entry <> Unix.realpath file || m.m_profile <> profile () then
     failwith "admitted artifact entry or sandbox limits changed; rebuild";
-  if image.policies <> policies (Filename.dirname image.entry) ||
-     List.exists (fun (f, h) -> not (Sys.file_exists f) || file_hash f <> h) image.dependencies then
+  if m.m_policies <> policies (Filename.dirname m.m_entry) ||
+     List.exists (fun (f, h) -> not (Sys.file_exists f) || file_hash f <> h) m.m_dependencies then
     failwith "admitted artifact source, dependency or policy changed; rebuild";
-  if image.program.externs <> [] || image.program.widgets <> [] then
+  let program = compile_with m.m_proofs file in
+  if produced program <> m.m_produced then
+    failwith "admitted artifact: the program compiled differently from its admission; rebuild";
+  if program.externs <> [] || program.widgets <> [] then
     failwith "invalid sandbox admission capabilities";
-  Printf.printf "admitted artifact loaded: fresh admission proofs reused from operator build\n%!";
-  image.program, image.client, Server.restore_sandbox image.program image.bounds
+  let client =
+    match program.Elab.client_file, m.m_client with
+    | None, None -> None
+    | Some (f, _), Some (proofs, digest) ->
+        let c = compile_with proofs (Filename.concat (Filename.dirname file) f) in
+        if produced c <> digest then
+          failwith "admitted artifact: the client compiled differently from its admission; rebuild";
+        if fst (Elab.check_pair program c) <> [] then failwith "admitted artifact: the client no longer fits its server";
+        Some c
+    | _ -> failwith "admitted artifact: the program's client changed; rebuild"
+  in
+  Printf.printf "admitted artifact loaded: admission proofs reused from operator build\n%!";
+  program, client, Server.restore_sandbox program m.m_bounds

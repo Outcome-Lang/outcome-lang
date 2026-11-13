@@ -146,8 +146,7 @@ read-only filesystems, or when another machine opens the database while the serv
 (such as the Windows side of a Docker Desktop bind mount, where WAL's shared-memory index
 is not coherent). `OL_SQLITE_MODE=walnormal` skips the sync at commit: a process crash
 still loses nothing, but a power or OS crash can lose the last acknowledged ticks.
-A new database starts from the program's `init` facts (or
-from an old snapshot with `--import FILE.state`). A database written for a different
+A new database starts from the program's `init` facts. A database written for a different
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
 
@@ -2110,35 +2109,6 @@ HTTP and WebSocket connections, and the state's size. `OL_LOG=json` writes the l
 one JSON object per tick (`{"tick":2,"kind":"http","what":"POST /login","status":303,"ms":0.171,...}`)
 instead of a line of text.
 
-### A standby: replication and failover
-
-A second server can keep a copy of the stored state and take over when the first one
-is gone:
-
-```
-ol run app.ol --db standby.sqlite --standby 9100 --port 8081
-ol run app.ol --db app.sqlite --replicate-to otherhost:9100 --port 8080
-```
-
-When the primary connects, it sends its whole state. After that it sends the changes of
-every commit: one tick's, or a whole batch's under group commit (the facts deleted and
-added, as `Storage.write` stores them). It then waits until the standby says it has
-stored them, and only then does anything those ticks send go out: replies, messages,
-port output. So every tick whose reply anyone has seen is in the standby's database too.
-Killing the primary loses no tick that was answered. `runtime/test/failover_check.ml`
-kills a primary in the middle of traffic and checks this.
-
-The standby applies the changes. It does not run the ticks again, so time, random
-numbers and outbound requests stay the primary's. When the primary's connection ends,
-the standby starts serving on its `--port` from the state it has, with a `boot` tick
-first, as after any restart. Clients have to be pointed at it: there is no shared
-address and no election between servers. The standby refuses a primary whose state
-relations differ from its own. If the standby goes away, the primary prints that and
-goes on alone, without a copy.
-
-Each commit waits one round trip to the standby, and the standby's own synced write.
-Group commit amortizes this the way it amortizes the primary's sync.
-
 ### Migrations: when the state changes shape
 
 A database is written for the shape of the program's state relations, and a program
@@ -2872,8 +2842,8 @@ keeps every batch as wide as the workers); this only changes speed, never result
 ### Workers on other machines
 
 ```
-ol worker app.ol --listen 9200 --workers 8                      # on each worker machine
-ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200
+ol worker app.ol --worker-key key.txt --listen 0.0.0.0:9200 --workers 8   # on each worker machine
+ol run app.ol --workers 4 --remote-workers hostA:9200,hostB:9200 --worker-key key.txt
 ```
 
 A batch can also be computed partly on other machines. Each remote worker keeps a copy
@@ -2887,12 +2857,22 @@ the size of the server's state, and refuses a server running another program (by
 digest of the compiled core). A worker that fails or goes away only means its ticks run
 again here.
 
+Both sides hold the same secret (`--worker-key FILE`, at least 16 bytes; both commands
+require it). A connection starts with a fresh nonce from each side, and every message
+after that carries an HMAC-SHA256 under a key derived from the secret and both nonces,
+with its direction and a sequence number, checked before the message is read. A peer
+without the secret is refused, and a message cannot be changed, replayed or reordered.
+The link is authenticated, not encrypted: run it on a network where the state may be
+seen. Messages are in the proved codec of `theories/Codec.v`, never OCaml serialization.
+`--listen PORT` listens on the loopback interface only; give a host (`0.0.0.0:9200`) to
+listen on the network.
+
 This spreads the work of computing ticks, not the state: the server holds the state
 and orders every tick, like a sequencer. Splitting the state itself across machines (a
 shard per group of partitions, which needs local ticks on disjoint partitions to be
 proved to commute) is not done. Remote workers pay off when ticks are expensive
 compared to a round trip and the size of a batch's changes. `parcheck` takes
-`OL_REMOTE=host:port`: run against a worker in another container, its parallel runs of
+`OL_REMOTE=host:port` with `OL_REMOTE_KEY=FILE`: run against a worker in another container, its parallel runs of
 `bench/rooms.ol` agree with serial ones.
 
 ### Partitions
@@ -3224,7 +3204,8 @@ What happens when something goes wrong, and the limits:
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
 | the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates (parts and `{with}` included: `runtime/test/part_checks.ml` compares a page with parts to the page written out) | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
-| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage, replication to a standby (`runtime/src/replication.ml`) | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets; `failover_check.ml` kills a primary and finds every answered tick on its standby) |
+| extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets) |
+| files and worker messages: headless bundles, the Wasm cache, dev recordings, the admission manifest, remote workers' batches (`Codec.cd_decode` and the conversions of facts, programs, properties, schemas, events and column types) | proved in Rocq (`theories/Codec.v`: `cd_roundtrip`, decoding the bytes of a tree gives it back; `prog_cd`, `db_cd`, `schema_cd`, `props_cd`, `event_cd`; the decoder is total and checks every count and length against the input's size), extracted to OCaml. Trusted, small: OCaml's bounds-checked `String.get` and `String.sub` as its two string accessors (`runtime/test/codec_checks.ml` compares them with their definitions and fuzzes the decoder), building and taking apart trees (`runtime/codec/cdio.ml`), and the remote workers' keyed link (`runtime/src/remote.ml`: nonces, HMAC-SHA256 per frame, a frame size limit; `remote_checks.ml`) |
 | the bits of `random(rid, hex)` (`/dev/urandom`), and which headers a reply may add (`Server.program_header`) | trusted; `runtime/test/egress_checks.ml` tests the header rules, sandboxed and not |
 | `str_split` as `String.split_on_char`, `url_dec` as a buffer loop | trusted; checked against their list-based definitions on 200k strings (`platform_agrees.ml`) |
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |

@@ -61,7 +61,7 @@ add accepted(path) :- request(_,_,path).
 output response(rid:int, status:int, ctype:str, body:str)
 response(r,200,"text/plain",password_hash(path,"salt")) :- request(r,_,path).
 |} in
-  let st = Olc.Server.load_state guarded ~db_path:None ~import:None in
+  let st = Olc.Server.load_state guarded ~db_path:None in
   let evaluated = ref 0 in
   Olcrypto.pbkdf2_host := Some (fun _ _ _ -> incr evaluated; String.make 64 'a');
   let bad = [("tick", [z 10]); ("request", [z 10; VStr "POST"; VStr "/bad"])] in

@@ -1,7 +1,7 @@
 (* Server.load_state: a starting state holds state facts only (the proofs
    assume it of the state a run starts from, as the compiler checks of init
-   facts). An imported snapshot with a well-typed fact of an input relation
-   is refused, one of state facts is taken as it is. *)
+   facts). A starting state with a well-typed fact of an input relation is
+   refused. *)
 
 open Oc_core
 
@@ -27,25 +27,11 @@ let expect_exit what f =
 let () =
   let p = Elab.compile ~file:"load.ol" src in
   let z n = VInt (Zint.z_of_int n) in
-  let snap facts =
-    let f = Filename.temp_file "ol_load" ".snap" in
-    let oc = open_out_bin f in
-    Marshal.to_channel oc ((facts, 1000) : db * int) [];
-    close_out oc;
-    f
-  in
-  let fresh () =
-    let f = Filename.temp_file "ol_load" ".sqlite" in
-    Sys.remove f;
-    f
-  in
-  let good = snap [ ("item", [ z 7; VStr "seven" ]) ] and bad = snap [ ("item", [ z 7; VStr "seven" ]); ("tick", [ z 5 ]) ] in
-  let path1 = fresh () and path2 = fresh () in
-  let st = Olc.Server.load_state p ~db_path:(Some path1) ~import:(Some good) in
-  if Olc.Server.db_of st <> [ ("item", [ z 7; VStr "seven" ]) ] then fail "an imported state of state facts was not taken as it is";
-  expect_exit "an imported state with a fact of an input relation" (fun () ->
-      ignore (Olc.Server.load_state p ~db_path:(Some path2) ~import:(Some bad)));
+  let path = Filename.temp_file "ol_load" ".sqlite" in
+  Sys.remove path;
+  let st = Olc.Server.load_state p ~db_path:(Some path) in
+  if Olc.Server.db_of st <> [ ("item", [ z 1; VStr "one" ]) ] then fail "a new database did not start from the init facts";
   expect_exit "a starting state with a fact of an input relation" (fun () ->
-      ignore (Olc.Server.load_state { p with Elab.init = ("tick", [ z 5 ]) :: p.Elab.init } ~db_path:None ~import:None));
-  print_endline "load: a stored or imported state with facts of relations that are not state is refused";
-  List.iter (fun f -> try Sys.remove f with _ -> ()) [ path1; path2; good; bad ]
+      ignore (Olc.Server.load_state { p with Elab.init = ("tick", [ z 5 ]) :: p.Elab.init } ~db_path:None));
+  print_endline "load: a starting state with facts of relations that are not state is refused";
+  try Sys.remove path with _ -> ()

@@ -2,7 +2,7 @@
  (name olc)
  (modules :standard \ pool_ocaml5 pool_ocaml4)
  (foreign_stubs (language c) (names ol_ioset))
- (libraries ollang oc_core olart unix sqlite3))
+ (libraries ollang oc_core olart olcodec digestif unix sqlite3))
 
 ; Worker domains for parallel ticks need OCaml 5; with OCaml 4 the server
 ; runs every tick on the main thread, as before.

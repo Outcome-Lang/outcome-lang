@@ -152,14 +152,6 @@
  (modules migrate_checks)
  (libraries oc_core ollang olc unix))
 
-; a primary and its standby: killing the primary loses no answered tick
-(test
- (name failover_check)
- (modules failover_check)
- (enabled_if (>= %{ocaml_version} 5.0))
- (build_if (>= %{ocaml_version} 5.0))
- (libraries unix)
- (action (run %{test} %{dep:../bin/ol.exe})))
 
 ; std/term.ol against xterm.js: the screens it ends with, case by case, as
 ; the goldens in term_conf/cases say (term_conf/xterm_dump.js made them)
@@ -304,3 +296,15 @@
  (name cost_analysis_cache)
  (modules cost_analysis_cache)
  (libraries oc_core ollang zarith))
+
+; the proved codec as extracted: realized accessors, round trips, any input
+(test
+ (name codec_checks)
+ (modules codec_checks)
+ (libraries oc_core ollang zarith))
+
+; remote tick workers: the keyed link refuses others, serves the key holder
+(test
+ (name remote_checks)
+ (modules remote_checks)
+ (libraries oc_core ollang olc unix))

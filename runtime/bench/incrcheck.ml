@@ -47,7 +47,7 @@ let () =
   let ticks = ref 0 and full = ref 0 and bad = ref 0 and changed = ref 0 and fallback = ref 0 in
   for run = 1 to runs do
     Random.init ((seed * 1000) + run);
-    let st = Server.load_state p ~db_path:None ~import:None in
+    let st = Server.load_state p ~db_path:None in
     Server.set_db st (add_facts (seed_state file) (Server.db_of st));
     st.Server.last_rid <- 10_000_000_000_000;
     let ps = ref (pst_init (Server.db_of st)) in

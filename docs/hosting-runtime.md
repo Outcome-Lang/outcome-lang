@@ -23,10 +23,19 @@ enable this optimization.
 
 `ol check FILE --sandbox --strict --fresh --emit-admitted DIRECTORY` writes a
 freshly checked server program. `ol run FILE --sandbox --strict --admitted
-DIRECTORY` loads it without parsing and proving the source again. Supply exactly
-the same sandbox limits and secret grants to both commands. Loading verifies the
-compiler identity before decoding, the artifact digest, source and imported
-dependency digests, policy ancestry, entry path and limit profile. Runtime input,
+DIRECTORY` loads it without proving the source again. Supply exactly the same
+sandbox limits and secret grants to both commands. Loading verifies the compiler
+identity before decoding, the artifact digest, source and imported dependency
+digests, policy ancestry, entry path and limit profile.
+
+`program.admitted` is a manifest in the proved codec (`theories/Codec.v`), not a
+serialized program: what admission was for, the result of every proof obligation
+the admission compile asked the verified checker (keyed by this compiler's
+identity, as the proof cache keys them), a digest of what that compile produced,
+and the cost data below. Loading parses and elaborates the source again with every
+obligation answered from those results, so nothing is proved twice, and fails
+closed unless the compile produces exactly what admission produced. No program
+value is decoded from the file. Runtime input,
 state, response and storage enforcement still runs. Admission also computes and
 checks the reference evaluator's cost plan against the tick budget. Its finite
 symbol assignment, keys and limits are saved as plain data; native closures are
@@ -34,8 +43,9 @@ never serialized. A cold load rebuilds the cheap plan structure and binds those
 symbols without repeating static cost analysis. The executable identity and
 limit checks cover this cache just like the program and Wasm artifacts.
 
-**The directory is trusted operator input, like the compiler executable.** It
-contains OCaml serialization and potentially Wasmtime native code. The digest
+**The directory is trusted operator input, like the compiler executable.** Its
+proof results are trusted as a proof cache is, and it holds Wasmtime's compiled
+native code, which Wasmtime loads without checking it. The digest
 detects corruption; it is not a signature proving who wrote the artifact. Never
 accept uploaded artifacts or let a tenant write this directory. The intended
 deployment is a fresh isolated admission builder, then an immutable artifact

@@ -437,8 +437,8 @@ let in_group = ref false
 
 (* Called with the changes of each synced commit (one tick's, or a whole
    group's: deleted and inserted facts, in order) and the last tick id, once
-   it is synced and before anything its ticks send goes out: a standby
-   (Replication) has them before anyone sees their effects. *)
+   it is synced and before anything its ticks send goes out (for tests and
+   benchmarks that watch commits). *)
 let on_commit : ((db * db) list -> int -> unit) ref = ref (fun _ _ -> ())
 
 (* the changes of the group so far, newest first, and its last tick id *)

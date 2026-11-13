@@ -23,6 +23,7 @@ theories/Protocol.v
 theories/ShowInj.v
 theories/Json.v
 theories/Platform.v
+theories/Codec.v
 theories/Replica.v
 theories/Temporal.v
 theories/Static.v

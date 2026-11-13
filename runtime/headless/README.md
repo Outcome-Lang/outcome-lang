@@ -83,9 +83,10 @@ process groups are cleaned up. Filesystem compare-and-swap checks prevent common
 lost updates but are not a proof of atomicity against hostile filesystem races.
 
 The OCaml runtime, extracted evaluator, Wasmtime and C bindings, JSON parser,
-SQLite, curl, operating system, and compiled artifacts are trusted. Bundles use
-OCaml Marshal and compiled caches use Wasmtime serialization: load only trusted
-build artifacts and keep caches outside model-writable workspaces.
+SQLite, curl, operating system, and compiled artifacts are trusted. Bundles are
+read by the proved codec (theories/Codec.v), but compiled caches use Wasmtime
+serialization: load only trusted build artifacts and keep caches outside
+model-writable workspaces.
 
 There is no Python runtime or custom Rust host. Wasmtime itself is an upstream
 dependency; building its C API may require its own Rust toolchain.

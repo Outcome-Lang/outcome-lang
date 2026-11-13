@@ -31,7 +31,7 @@ let () =
   Gcconf.apply ();
   Server.quiet := true;
   let p = Elab.compile ~file (read file) in
-  let st = Server.load_state p ~db_path ~import:None in
+  let st = Server.load_state p ~db_path in
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
