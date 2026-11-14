@@ -72,8 +72,13 @@ let max_frame = 1 lsl 30
 type link = { ic : in_channel; oc : out_channel; session : string; mine : char; theirs : char;
               mutable sent : int; mutable received : int }
 
+(* [n] bytes from the operating system's random source: /dev/urandom, or on
+   Windows the system's generator (ol_ioset.c) *)
+external win_random : int -> string = "ol_os_random"
+
 let urandom = lazy (open_in_bin "/dev/urandom")
-let nonce () = really_input_string (Lazy.force urandom) 32
+let os_random n = if Sys.win32 then win_random n else really_input_string (Lazy.force urandom) n
+let nonce () = os_random 32
 
 let hmac key msg = Digestif.SHA256.hmac_string ~key msg
 

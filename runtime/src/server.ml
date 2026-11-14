@@ -25,24 +25,75 @@ module Io = struct
   let dirty : (Unix.file_descr, unit) Hashtbl.t = Hashtbl.create 64
   let touch fd = Hashtbl.replace dirty fd ()
 
+  (* Windows has no epoll: there the set is [cur] alone, and a wait is a
+     select over it (see [wait]). [pipes]: the descriptors in it that are not
+     sockets (a port's pipe). *)
+  let pipes : (Unix.file_descr, unit) Hashtbl.t = Hashtbl.create 8
+
   let set ?(force = false) fd want =
     let old = Option.value ~default:0 (Hashtbl.find_opt cur fd) in
     if force || old <> want then begin
-      set_ (Lazy.force ep) fd want;
+      if not Sys.win32 then set_ (Lazy.force ep) fd want
+      else if want = 0 then Hashtbl.remove pipes fd
+      else if (try (Unix.fstat fd).Unix.st_kind <> Unix.S_SOCK with _ -> false) then Hashtbl.replace pipes fd ();
       if want = 0 then Hashtbl.remove cur fd else Hashtbl.replace cur fd want
     end
 
   (* before closing [fd]: the kernel drops it from the set, and so must [cur],
      since the number comes back as another descriptor *)
   let forget fd =
-    (try set_ (Lazy.force ep) fd 0 with _ -> ());
+    if not Sys.win32 then (try set_ (Lazy.force ep) fd 0 with _ -> ());
+    Hashtbl.remove pipes fd;
     Hashtbl.remove cur fd;
     Hashtbl.remove dirty fd
 
+  (* The wait on Windows, with Unix.select. It costs time in the number of
+     descriptors on every wait, which is fine for a server on a developer's
+     machine. Sockets and pipes are asked about apart: one select over both
+     sometimes never reports a pipe that has something to read. So while a
+     pipe is in the set, the wait for the sockets is cut into slices of 20 ms
+     with a look at the pipes between them. A socket in error is in select's
+     third set, and is reported readable (a read says what happened). *)
+  let wait_win timeout_ms : (Unix.file_descr * int) list =
+    let pick bit keep = Hashtbl.fold (fun fd w acc -> if w land bit <> 0 && keep fd then fd :: acc else acc) cur [] in
+    let is_pipe fd = Hashtbl.mem pipes fd in
+    let rp = pick 1 is_pipe and rs = pick 1 (fun fd -> not (is_pipe fd)) and ws = pick 2 (fun fd -> not (is_pipe fd)) in
+    let select r w e t = try Unix.select r w e t with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
+    let until = if timeout_ms < 0 then infinity else Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.) in
+    let rec go () =
+      let pr = if rp = [] then [] else (let r, _, _ = select rp [] [] 0. in r) in
+      let left = until -. Unix.gettimeofday () in
+      let t =
+        if pr <> [] || left <= 0. then 0.
+        else if rp <> [] then Float.min left 0.02
+        else if left = infinity then -1.
+        else left
+      in
+      let r, w, e = if rs = [] && ws = [] then (if t > 0. then Unix.sleepf t; ([], [], [])) else select rs ws rs t in
+      if pr = [] && r = [] && w = [] && e = [] && left > 0. then go ()
+      else begin
+        let flags = Hashtbl.create 16 in
+        let add bit fd = Hashtbl.replace flags fd (bit lor Option.value ~default:0 (Hashtbl.find_opt flags fd)) in
+        List.iter (add 1) pr;
+        List.iter (add 1) r;
+        List.iter (add 1) e;
+        List.iter (add 2) w;
+        Hashtbl.fold (fun fd f acc -> (fd, f) :: acc) flags []
+      end
+    in
+    go ()
+
   (* the ready descriptors; a file_descr is an int on Unix, as the stub has it *)
   let wait ~max timeout_ms : (Unix.file_descr * int) list =
-    let a = wait_ (Lazy.force ep) max timeout_ms in
-    List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
+    if Sys.win32 then wait_win timeout_ms
+    else
+      let a = wait_ (Lazy.force ep) max timeout_ms in
+      List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
+
+  (* a write to a connection the other end closed is an error to handle, not a
+     signal that ends the server (Windows has no SIGPIPE: there it is always
+     the error) *)
+  let ignore_sigpipe () = if not Sys.win32 then Sys.set_signal Sys.sigpipe Sys.Signal_ignore
 end
 
 (* ---------- what the server is doing: metrics and logs ----------
@@ -1579,10 +1630,8 @@ let respond rid res : int * (string * string) list * string =
 (* 128 bits from the operating system's random source, as hex: an HTTP
    request's random(rid, hex) fact, for session tokens. Part of the event, so
    a recording replays the same bits. *)
-let urandom = lazy (open_in_bin "/dev/urandom")
-
 let random_hex () =
-  let b = really_input_string (Lazy.force urandom) 16 in
+  let b = Remote.os_random 16 in
   String.concat "" (List.init 16 (fun i -> Printf.sprintf "%02x" (Char.code b.[i])))
 
 (* An HTTP request is one tick; its reply is sent once the tick is committed. *)
@@ -2053,13 +2102,11 @@ let net_command (p : Elab.program) =
   (* in a sandbox, the secrets the operator gave, each for its host: the port
      checks them too *)
   let grants =
-    if not !Elab.sandbox then ""
+    if not !Elab.sandbox then []
     else
-      " "
-      ^ Filename.quote
-          ("{" ^ String.concat "," (List.map (fun (k, h) -> jstr k ^ ":" ^ jstr (String.lowercase_ascii h)) (Option.value ~default:[] !Elab.secret_grants)) ^ "}")
+      [ "{" ^ String.concat "," (List.map (fun (k, h) -> jstr k ^ ":" ^ jstr (String.lowercase_ascii h)) (Option.value ~default:[] !Elab.secret_grants)) ^ "}" ]
   in
-  "python3 " ^ Filename.quote (Filename.concat dir "olnet.py") ^ " " ^ Filename.quote ("{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}") ^ grants
+  [ Filename.concat dir "olnet.py"; "{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}" ] @ grants
 
 let start_ports (p : Elab.program) ~dir =
   (* the platform's other ports ("%blobs", "%access") are provided by the
@@ -2078,9 +2125,24 @@ let start_ports (p : Elab.program) ~dir =
         let in_r, in_w = Unix.pipe ~cloexec:true () in
         let out_r, out_w = Unix.pipe ~cloexec:true () in
         let shown = if name = "%net" then "the net port (" ^ String.concat ", " (List.map (fun n -> n.Elab.net_name) p.Elab.nets) ^ ")" else cmd in
-        let cmd = if name = "%net" then net_command p else cmd in
+        (* a port's command runs in the program's directory: by sh, or on
+           Windows by cmd.exe; the net port is Python given its arguments as
+           they are (OL_PYTHON names the interpreter: python3, or python on
+           Windows) *)
+        let python = match Sys.getenv_opt "OL_PYTHON" with Some x -> x | None -> if Sys.win32 then "python" else "python3" in
         let pid =
-          Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
+          if Sys.win32 then begin
+            let here = Sys.getcwd () in
+            Sys.chdir dir;
+            Fun.protect
+              ~finally:(fun () -> Sys.chdir here)
+              (fun () ->
+                if name = "%net" then Unix.create_process python (Array.of_list (python :: net_command p)) in_r out_w Unix.stderr
+                else Unix.create_process "cmd.exe" [| "cmd.exe"; "/d"; "/c"; cmd |] in_r out_w Unix.stderr)
+          end
+          else
+            let cmd = if name = "%net" then String.concat " " (python :: List.map Filename.quote (net_command p)) else cmd in
+            Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
         in
         Unix.close in_r;
         Unix.close out_w;
@@ -2196,7 +2258,7 @@ let serve_worker (p : Elab.program) ~host ~port ~key ~workers =
   let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
   (* the outcomes of a tick on state [before] *)
   let ok before inputs state' out = violations p ~before inputs state' out = [] in
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Io.ignore_sigpipe ();
   Remote.serve_worker p ~host ~port ~key ~pool ~step:(fun s inp ->
     if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
     else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
@@ -2208,7 +2270,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
     try load_state p ~db_path
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Io.ignore_sigpipe ();
   (match !sandbox_limits with
    | Some l when !Elab.sandbox ->
        let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
@@ -2509,6 +2571,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
   let mtimes () = match dev with Some d -> List.map (fun f -> try (Unix.stat f).Unix.st_mtime with _ -> 0.) (d.files ()) | None -> [] in
   let seen = ref (mtimes ()) in
   let prover : (int * Unix.file_descr * Buffer.t) option ref = ref None in
+  let prover_file : string option ref = ref None (* Windows: the prover's output, when it could not be removed while open *) in
   let start_prover () =
     match dev with
     | None -> ()
@@ -2520,19 +2583,35 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
              Io.forget fd;
              Unix.close fd
          | None -> ());
-        let r, w = Unix.pipe ~cloexec:true () in
+        (* what the prover prints comes through a pipe the loop waits on; on
+           Windows through a file, read once the prover has exited (dev_poll
+           asks whether it has): the end of a pipe is not always seen there *)
+        let r, w =
+          if Sys.win32 then begin
+            let f = Filename.temp_file "ol-dev" ".log" in
+            let w = Unix.openfile f [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC; Unix.O_SHARE_DELETE ] 0o600 in
+            let r = Unix.openfile f [ Unix.O_RDONLY; Unix.O_CLOEXEC; Unix.O_SHARE_DELETE ] 0 in
+            (try Sys.remove f with _ -> prover_file := Some f);
+            (r, w)
+          end
+          else Unix.pipe ~cloexec:true ()
+        in
         let pid = Unix.create_process Sys.executable_name [| Sys.executable_name; "check"; d.main |] Unix.stdin w w in
         Unix.close w;
         prover := Some (pid, r, Buffer.create 4096);
-        Io.touch r;
+        if not Sys.win32 then Io.touch r;
         Printf.printf "dev: proving in the background...\n%!";
         set_status "proving" ""
   in
-  let finish_prover pid fd buf =
+  let finish_prover ?code pid fd buf =
     Io.forget fd;
     Unix.close fd;
     prover := None;
-    let code = match Unix.waitpid [] pid with _, Unix.WEXITED c -> c | _ -> 1 | exception _ -> 1 in
+    let code =
+      match code with
+      | Some c -> c
+      | None -> ( match Unix.waitpid [] pid with _, Unix.WEXITED c -> c | _ -> 1 | exception _ -> 1)
+    in
     let out = Buffer.contents buf in
     if code = 0 then begin
       Printf.printf "dev: proved.\n%!";
@@ -2551,6 +2630,24 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
     match dev with
     | None -> ()
     | Some d ->
+        (* Windows: has the prover exited? then what it printed is in its file *)
+        (match !prover with
+         | Some (pid, fd, buf) when Sys.win32 -> (
+             match Unix.waitpid [ Unix.WNOHANG ] pid with
+             | 0, _ -> ()
+             | _, status ->
+                 let chunk = Bytes.create 65536 in
+                 let rec all () =
+                   match Unix.read fd chunk 0 65536 with
+                   | 0 | (exception _) -> ()
+                   | k -> Buffer.add_subbytes buf chunk 0 k; all ()
+                 in
+                 all ();
+                 finish_prover ~code:(match status with Unix.WEXITED c -> c | _ -> 1) pid fd buf;
+                 Option.iter (fun f -> try Sys.remove f with _ -> ()) !prover_file;
+                 prover_file := None
+             | exception _ -> finish_prover ~code:1 pid fd buf)
+         | _ -> ());
         let now = mtimes () in
         if now <> !seen then begin
           seen := now;

@@ -93,3 +93,29 @@ value ol_ioset_set(value ep, value fd, value want) { (void)ep; (void)fd; (void)w
 value ol_ioset_wait(value ep, value max, value timeout) { (void)ep; (void)max; (void)timeout; return caml_alloc(0, 0); }
 
 #endif
+
+/* ol_os_random n: n bytes from the system's random generator, on Windows
+   (elsewhere the server reads /dev/urandom). */
+#ifdef _WIN32
+#include <windows.h>
+#include <string.h>
+#include <caml/alloc.h>
+/* RtlGenRandom, as advapi32 exports it */
+BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length);
+
+value ol_os_random(value n)
+{
+  CAMLparam1(n);
+  CAMLlocal1(res);
+  int len = Int_val(n);
+  if (len < 0 || len > 4096) caml_invalid_argument("ol_os_random");
+  unsigned char buf[4096];
+  if (!SystemFunction036(buf, (ULONG)len)) caml_failwith("the system's random generator failed");
+  res = caml_alloc_string(len);
+  memcpy(Bytes_val(res), buf, len);
+  SecureZeroMemory(buf, sizeof buf);
+  CAMLreturn(res);
+}
+#else
+value ol_os_random(value n) { (void)n; caml_failwith("ol_os_random is for Windows"); }
+#endif
