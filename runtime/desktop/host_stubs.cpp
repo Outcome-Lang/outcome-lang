@@ -33,6 +33,13 @@ void ol_push_event(int kind, int h, const char *data, size_t len, int code);
 void ol_set_wake(void (*f)(void));
 }
 
+#include <chrono>
+
+// a steady clock in seconds, for timings (the traces)
+extern "C" value ol_clock(value) {
+  return caml_copy_double(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 #ifdef _WIN32
 #include <shlobj.h>
 #include <cstdio>
@@ -263,6 +270,8 @@ struct pick_req {
 static HWND msg_hwnd = nullptr;
 static const UINT MSG_WAKE = WM_APP + 1, MSG_PICK = WM_APP + 2, MSG_FREE = WM_APP + 3;
 static void pick_now(pick_req *r);
+static const UINT_PTR CLOCK_TIMER = 9; // --native: the pages' clock, every second
+static void native_clock();
 static void raise_hwnd(HWND hwnd);
 
 // A window torn off (opened at the mouse while its button is down) follows
@@ -307,6 +316,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_TIMER:
     if (wp == FOLLOW_TIMER) follow_step();
+    if (wp == CLOCK_TIMER) native_clock();
     return 0;
   }
   return DefWindowProcW(h, m, wp, lp);
@@ -1212,3 +1222,27 @@ extern "C" value ol_wv_run(value unit) {
 
 // the event queue wakes the windows' loop (pty_stubs.c)
 static int wake_registered = (ol_set_wake(ol_wake), 0);
+
+// ---------- windows drawn by olr (ol-desktop --native) ----------
+#ifdef _WIN32
+#include "olr_win.cpp"
+#else
+static value native_only() { caml_failwith("--native draws windows on Windows only, so far"); return Val_unit; }
+extern "C" value ol_nw_measure(value, value) { return Val_int(500); }
+extern "C" value ol_nw_create(value, value, value) { return native_only(); }
+extern "C" value ol_nw_size(value) { return native_only(); }
+extern "C" value ol_nw_paint(value, value) { return native_only(); }
+extern "C" value ol_nw_cursor(value, value) { return Val_unit; }
+extern "C" value ol_nw_set_title(value, value) { return Val_unit; }
+extern "C" value ol_nw_close(value) { return Val_unit; }
+extern "C" value ol_nw_raise(value) { return Val_unit; }
+extern "C" value ol_nw_window(value, value) { return Val_unit; }
+extern "C" value ol_nw_quit(value u) { return u; }
+extern "C" value ol_nw_set_clipboard(value) { return Val_unit; }
+extern "C" value ol_nw_regions(value, value) { return Val_unit; }
+extern "C" value ol_nw_anim(value, value) { return Val_unit; }
+extern "C" value ol_nw_popup(value, value, value, value) { return Val_unit; }
+extern "C" value ol_nw_screenshot(value, value, value, value) { return native_only(); }
+extern "C" value ol_nw_web(value, value, value, value) { return Val_unit; }
+extern "C" value ol_nw_web_keep(value, value) { return Val_unit; }
+#endif

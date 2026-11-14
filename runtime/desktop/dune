@@ -3,15 +3,30 @@
 ; Windows, WebKit on macOS, WebKitGTK 4.1 on Linux). Build it with
 ;   OL_DESKTOP=1 dune build desktop/ol_desktop.exe
 
+(library
+ (name olglyphs)
+ (modules glyph_cache))
+
+(library
+ (name olnative_term)
+ (modules terminal_page)
+ (libraries oc_core))
+
+(test
+ (name terminal_page_checks)
+ (modules terminal_page_checks)
+ (libraries olnative_term oc_core ollang olc))
+
 (executable
  (name ol_desktop)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
- (modules ol_desktop assets)
- (libraries oc_core olart ol_shim ol_page_cache ol_desktop_engine zarith unix threads.posix)
+ (modules ol_desktop assets vt)
+ (libraries oc_core olart ol_shim ol_page_cache ol_desktop_engine olglyphs olnative_term olnui zarith unix threads.posix)
  (foreign_stubs
   (language cxx)
   (names host_stubs)
   (include_dirs vendor)
+  (extra_deps olr_win.cpp)
   (flags (:standard (:include cxx_flags.sexp))))
  (link_flags (:include link_flags.sexp)))
 
@@ -69,7 +84,7 @@
  (modules shim_check)
  (libraries ol_shim))
 
-; the page's scripts, built in: the host's bridge and the renderer
+; the page's scripts, built in: the host's bridge and the renderer; and
 (rule
  (targets assets.ml)
  (deps oldesk.js ../web/ol-dom.js)

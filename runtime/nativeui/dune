@@ -1,0 +1,24 @@
+; Nui: a page of typed tags laid out and turned into a display list (no HTML,
+; no web view). Used by olui (below) and by the desktop host.
+(library
+ (name olnui)
+ (wrapped false)
+ (modules nui)
+ (libraries oc_core zarith))
+
+; olui: a window that draws a page of typed tags itself (Direct2D and
+; DirectWrite, through the desktop host's window code). Windows only so far,
+; and not part of the default build:
+;   OL_DESKTOP=1 dune build nativeui/olui.exe
+(executable
+ (name olui)
+ (enabled_if (= %{env:OL_DESKTOP=0} 1))
+ (modules olui)
+ (libraries oc_core ollang olnui ol_shim zarith unix threads.posix)
+ (foreign_stubs
+  (language cxx)
+  (names olui_stubs)
+  (include_dirs ../desktop ../desktop/vendor)
+  (extra_deps ../desktop/host_stubs.cpp ../desktop/olr_win.cpp)
+  (flags (:standard (:include ../desktop/cxx_flags.sexp))))
+ (link_flags (:include ../desktop/link_flags.sexp)))

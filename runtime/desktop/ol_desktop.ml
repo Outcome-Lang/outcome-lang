@@ -7,6 +7,13 @@
                                                 Windows), and the app beside it as OUT.olapp
      ol-desktop APP.olapp --package OUT.app     a Mac app (a bundle, with its icon)
      ... --host FILE                            package that host (one built for another OS)
+     ol-desktop APP.olapp --native [...]        its windows drawn by olr, the renderer
+                                                written in ol (runtime/olr), not by the web
+                                                view (Windows so far; OL_NATIVE=1 too)
+     ol-desktop APP.olapp --screenshot OUT.png [--size WxH] [--events "click X Y;move X Y;type TEXT;key K;dwell;..."]
+                                                its first window drawn by olr into a PNG,
+                                                headless, after the events (nothing saved,
+                                                started or sent)
 
    An app is a page drawn from facts (like a client program), compiled and
    proved by `ol build`. This host runs its ticks on the verified core
@@ -36,6 +43,14 @@
      changes it, and checked against the app's proved properties and keys of
      state when it is loaded (a state the app cannot have made, say by an
      older version, is set aside and the app starts from its initial facts).
+
+   With --native, olr (runtime/olr/olr.ol, built in) draws the pages instead:
+   the host hands it each window's page facts and stylesheet, the pointer and
+   keyboard, and glyph widths; it draws the display list olr derives
+   (olr_win.cpp, Direct2D and DirectWrite), and hands the app the events olr
+   reports (clicks, submissions, fields' text, keys). JavaScript widgets do
+   not run there: terminals (<ol-term pty=ID>) are drawn by the host from a
+   screen it keeps for each process (vt.ml), in the box olr gives them.
 
    Trusted, like the server's I/O: the host gives each tick at most one event
    (the keys Elab.desktop_keys assumes), and one host fact. *)
@@ -74,6 +89,44 @@ external attach_console : unit -> unit = "ol_attach_console"
 let () = attach_console ()
 
 open Ol_shim.Shim
+
+(* windows drawn by olr instead of the web view (olr_win.cpp; --native) *)
+external nw_create : int -> string -> bool -> unit = "ol_nw_create"
+external nw_size : int -> int * int = "ol_nw_size"
+external nw_paint : int -> string -> unit = "ol_nw_paint"
+external nw_measure : int -> string -> int = "ol_nw_measure"
+external nw_cursor : int -> string -> unit = "ol_nw_cursor"
+external nw_set_title : int -> string -> unit = "ol_nw_set_title"
+external nw_close : int -> unit = "ol_nw_close"
+external nw_raise : int -> unit = "ol_nw_raise"
+external nw_window : int -> string -> unit = "ol_nw_window"
+external nw_quit : unit -> unit = "ol_nw_quit"
+external nw_set_clipboard : string -> unit = "ol_nw_set_clipboard"
+external nw_screenshot : string -> int -> int -> string -> bool = "ol_nw_screenshot"
+external nw_regions : int -> string -> unit = "ol_nw_regions"
+external nw_anim : int -> int -> unit = "ol_nw_anim"
+external nw_popup : int -> int -> int -> string -> unit = "ol_nw_popup"
+external nw_web : int -> string -> string -> string -> unit = "ol_nw_web"
+external nw_web_keep : int -> string -> unit = "ol_nw_web_keep"
+
+(* --native (or OL_NATIVE=1): the app's windows are drawn by olr, the
+   renderer written in ol (runtime/olr), not by the OS's web view; browser
+   windows stay web views *)
+let native =
+  Array.exists (fun a -> a = "--native" || a = "--screenshot") Sys.argv || Sys.getenv_opt "OL_NATIVE" = Some "1"
+
+(* The major GC works through the whole heap (every relation of each
+   window's renderer) each cycle; letting it run less often (space_overhead
+   400, not 120) took a fifth off olr's ticks without a larger peak heap. *)
+(* (that is for olr, the renderer written in ol: OLR_OLC; Nui keeps little, and the default suits it) *)
+let () = if native && Sys.getenv_opt "OLR_OLC" <> None then Gc.set { (Gc.get ()) with Gc.space_overhead = 400 }
+
+let app_window wid = wid < 1_000_000_000_000_000
+let wv_close wid = if native && app_window wid then nw_close wid else wv_close wid
+let wv_raise wid = if native && app_window wid then nw_raise wid else wv_raise wid
+let wv_set_title wid t = if native && app_window wid then nw_set_title wid t else wv_set_title wid t
+let wv_window wid a = if native && app_window wid then nw_window wid a else wv_window wid a
+let wv_quit () = if native then nw_quit () else wv_quit ()
 
 (* `ol-desktop --selftest`: the natives, round trip, without a window
    (Shim_selftest); --shim-helper is what its checks run *)
@@ -280,7 +333,7 @@ let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt 
    command line's words *)
 let positionals =
   let rec values = function
-    | ("--data" | "--package" | "--host" | "--show" | "--render-json") :: _ :: r -> values r
+    | ("--data" | "--package" | "--host" | "--show" | "--render-json" | "--screenshot" | "--size" | "--events") :: _ :: r -> values r
     | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
@@ -578,6 +631,8 @@ let utf8_fix s =
 
 let vstr s = C.VStr (utf8_fix s)
 let now () = Unix.gettimeofday ()
+external pclock : unit -> float = "ol_clock"
+let t_started = now ()
 let trace = Sys.getenv_opt "OL_DESKTOP_TRACE" <> None
 
 (* when the host started, for the trace's timings *)
@@ -642,6 +697,10 @@ let printed_since_snap : (int, unit) Hashtbl.t = Hashtbl.create 8
 
 let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes)
 
+(* --native: each process's screen (see "--native: terminals" below) *)
+let vts : (int, Vt.t) Hashtbl.t = Hashtbl.create 8
+let terms_dirty = ref false
+
 let page_data id bytes =
   let q, n =
     match Hashtbl.find_opt hist id with
@@ -655,8 +714,23 @@ let page_data id bytes =
   Hashtbl.replace printed_since_snap id ();
   n := !n + String.length bytes;
   while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
-  let js = data_js id bytes in
-  Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
+  if native then begin
+    (* OL_VT_LOG=FILE (tests): what the processes print, as it comes *)
+    (match Sys.getenv_opt "OL_VT_LOG" with
+     | Some f -> Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o644 f (fun oc -> output_string oc bytes)
+     | None -> ());
+    (match Hashtbl.find_opt vts id with
+     | Some v -> Vt.feed v bytes
+     | None ->
+         let c, r = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
+         let v = Vt.create c r in
+         Hashtbl.replace vts id v;
+         Vt.feed v bytes);
+    terms_dirty := true
+  end
+  else
+    let js = data_js id bytes in
+    Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
 
 (* What each terminal printed, kept across runs: saved in the data directory
    when the app quits (and every minute), and shown again, above a line,
@@ -1061,11 +1135,17 @@ let page () =
 let unpaged : int list ref = ref []
 
 let open_window wid title =
+  if native then begin
+    Hashtbl.replace windows wid { wid; wtitle = title; primed = true; sent = ""; page_cache = Page_cache.create () };
+    nw_create wid title !started
+  end
+  else begin
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid)
     [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
   Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create () };
   unpaged := wid :: !unpaged
+  end
 
 let page_windows () =
   let ws = List.rev !unpaged in
@@ -1146,6 +1226,1061 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
     | Some (((i, _), _), out) -> Some (i, i.Desktop_engine.ist_db, out)
     | None -> None
 
+(* ---------- --native: terminals ----------
+
+   A page in the web view draws a terminal with a widget (term.js, with
+   xterm.js). Drawn by olr, a terminal is part of the page: each process's
+   screen is kept here (Vt), and drawn into the <ol-term pty=ID> element as
+   rows of runs of text, each run an element with its colors; olr lays them
+   out and paints them like any other. The renderer reports the element's
+   size (the process's terminal is resized to fit) and what is typed while it
+   has the focus (written to the process). *)
+
+let vt_of id =
+  match Hashtbl.find_opt vts id with
+  | Some v -> v
+  | None ->
+      let v = let c, r = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in Vt.create c r in
+      Hashtbl.replace vts id v;
+      (* OL_VT_DEMO (tests): what a terminal shows before its process prints *)
+      (match Sys.getenv_opt "OL_VT_DEMO" with
+       | Some s -> Vt.feed v (String.concat "\r\n" (String.split_on_char '|' s))
+       | None -> ());
+      v
+
+let term_fs = 13 (* px *)
+let term_lh = 17
+let term_pad_x = 10
+let term_pad_y = 6
+
+(* a monospace cell's width, in 1/100 px *)
+let cell_w = lazy (nw_measure 2 "M" * term_fs / 10)
+
+(* term.js's themes: the palette, the text and the background *)
+let dark =
+  ( [| 0x1b2028; 0xf2777a; 0x99cc99; 0xffcc66; 0x6699cc; 0xcc99cc; 0x66cccc; 0xd3d0c8;
+       0x5c6370; 0xff8f91; 0xb5e3a8; 0xffd98a; 0x8fb8e8; 0xe0b3e0; 0x8fe3e3; 0xf2f0ec |],
+    0xd6dbe4, 0x0e1116 )
+
+let light =
+  ( [| 0x1f2430; 0xc8323c; 0x2e8a4a; 0xa86f0c; 0x2f63b4; 0x9a44a8; 0x1f8790; 0x8a909c;
+       0x5c6370; 0xe0454f; 0x3aa35c; 0xc4841a; 0x4479cc; 0xb25cc0; 0x2aa1ab; 0xb8bdc7 |],
+    0x1f2430, 0xfbfbfc )
+
+(* the terminals drawn in the light theme (their element's theme="light") *)
+let light_terms : (int, unit) Hashtbl.t = Hashtbl.create 4
+
+(* a color of terminal id's screen as #rrggbb (-1, 256, 257: the defaults) *)
+let rgb ?(id = 0) c ~fg =
+  let palette, term_fg, term_bg = if Hashtbl.mem light_terms id then light else dark in
+  let v =
+    if c < 0 || c = 256 || c = 257 then (if (fg && c <> 256) || c = 257 then term_fg else term_bg)
+    else if c >= 0x1000000 then c - 0x1000000
+    else if c < 16 then palette.(c)
+    else if c < 232 then
+      let c = c - 16 in
+      let lv x = if x = 0 then 0 else 55 + (x * 40) in
+      (lv (c / 36) lsl 16) lor (lv (c / 6 mod 6) lsl 8) lor lv (c mod 6)
+    else
+      let g = 8 + ((c - 232) * 10) in
+      (g lsl 16) lor (g lsl 8) lor g
+  in
+  Printf.sprintf "#%06x" v
+
+(* each terminal's selection: where the pointer went down and where it is,
+   in cells of the rows shown *)
+let selections : (int, (int * int) * (int * int)) Hashtbl.t = Hashtbl.create 4
+
+let ordered ((c0, r0), (c1, r1)) = if r0 < r1 || (r0 = r1 && c0 <= c1) then ((c0, r0), (c1, r1)) else ((c1, r1), (c0, r0))
+
+(* the selected text, a line per row *)
+let selected_text id =
+  match Hashtbl.find_opt selections id with
+  | None -> ""
+  | Some sel ->
+      let (c0, r0), (c1, r1) = ordered sel in
+      let rows = Vt.shown_rows (vt_of id) in
+      let line r a b =
+        let row = rows.(r) in
+        let buf = Buffer.create 80 in
+        for c = max 0 a to min (Array.length row - 1) b do Buffer.add_string buf row.(c).Vt.ch done;
+        let s = Buffer.contents buf in
+        let n = ref (String.length s) in
+        while !n > 0 && s.[!n - 1] = ' ' do decr n done;
+        String.sub s 0 !n
+      in
+      String.concat "\r\n"
+        (List.init (max 0 (min (Array.length rows - 1) r1 - r0 + 1)) (fun k ->
+             let r = r0 + k in
+             line r (if r = r0 then c0 else 0) (if r = r1 then c1 else max_int)))
+
+(* A terminal's screen as display-list operations (as display_list makes
+   them: (z, layer), line), drawn in the box the renderer gave its element:
+   backgrounds, runs of text, the cursor. *)
+let term_ops id ~z ~x ~y ~clip:(c0, c1, c2, c3) =
+  let v = vt_of id in
+  let cw = Lazy.force cell_w in
+  let x0 = x + (term_pad_x * 100) and y0 = y + (term_pad_y * 100) and lh = term_lh * 100 in
+  (* the box's own padding box clips it too *)
+  let clip = Printf.sprintf "%d %d %d %d" (max c0 x) (max c1 y) c2 c3 in
+  let col = ref 0 and ops = ref [] in
+  let color c ~fg = 0xFF000000 lor int_of_string ("0x" ^ String.sub (rgb ~id c ~fg) 1 6) in
+  List.iteri
+    (fun r runs ->
+      col := 0;
+      List.iter
+        (fun (text, fg, bg, bold) ->
+          let n = Vt.glyph_count text in
+          let rx = x0 + (!col * cw) and ry = y0 + (r * lh) in
+          if bg <> -1 then
+            ops := ((z, 3), Printf.sprintf "F %d %d %d %d %d 0 %s" rx ry (n * cw) lh (color bg ~fg:false) clip) :: !ops;
+          if String.trim text <> "" then
+            ops :=
+              ( (z, 4),
+                Printf.sprintf "T %d %d %d %d %d %d 0 %s %d:%s" rx ry lh (if bold then 3 else 2) (term_fs * 100)
+                  (color fg ~fg:true) clip (String.length text) text )
+              :: !ops;
+          col := !col + n)
+        runs)
+    (Vt.runs v);
+  (match Vt.cursor v with
+   | Some (cx, cy) ->
+       ops := ((z, 6), Printf.sprintf "F %d %d %d %d %d 0 %s" (x0 + (cx * cw)) (y0 + (cy * lh)) cw lh 0x8Cf5c06f clip) :: !ops
+   | None -> ());
+  (match Hashtbl.find_opt selections id with
+   | Some sel when fst sel <> snd sel ->
+       let (c0, r0), (c1, r1) = ordered sel in
+       for r = r0 to r1 do
+         let a = if r = r0 then c0 else 0 and b = if r = r1 then c1 else v.Vt.cols - 1 in
+         ops := ((z, 5), Printf.sprintf "F %d %d %d %d %d 0 %s" (x0 + (a * cw)) (y0 + (r * lh)) ((b - a + 1) * cw) lh 0x662f6a9b clip) :: !ops
+       done
+   | _ -> ());
+  !ops
+
+(* every terminal on a page: (kind, key) -> process id *)
+let terms_in page =
+  let tags = Hashtbl.create 16 in
+  List.iter
+    (function
+      | "pnode", [ C.VStr k; C.VInt y; _; _; _; C.VStr t ] when t = "ol-term" -> Hashtbl.replace tags (k, y) ()
+      | _ -> ())
+    page;
+  List.filter_map
+    (function
+      | "pattr", [ C.VStr k; C.VInt y; C.VStr "pty"; C.VStr v ] when Hashtbl.mem tags (k, y) -> (
+          match int_of_string_opt v with Some id -> Some ((k, y), id) | None -> None)
+      | _ -> None)
+    page
+
+(* The OL terminal program is defined below the app renderer. These hooks
+   embed its page and deliver widget inputs without a second emulator. *)
+module Terminal_page = Olnative_term.Terminal_page
+let native_term_page : (int -> C.fact list) ref = ref (fun _ -> [])
+let native_term_event : (int -> (string * C.value list) list -> unit) ref = ref (fun _ _ -> ())
+let native_terms_revision = ref 0
+let program_terms page = if !app.Olart.terminal = None then [] else Terminal_page.mounts page
+let embed_terms page =
+  match program_terms page with
+  | [] -> page
+  | ts -> page @ List.concat_map (fun ((_, id) as mount) -> Terminal_page.embed mount (!native_term_page id)) ts
+
+(* the terminals' boxes, each drawn by the host, with what the element shows
+   behind it *)
+let mark_light page ts =
+  List.iter
+    (fun ((k, y), id) ->
+      if List.mem ("pattr", [ C.VStr k; C.VInt y; C.VStr "theme"; C.VStr "light" ]) page then Hashtbl.replace light_terms id ()
+      else Hashtbl.remove light_terms id)
+    ts
+
+let term_styles ts =
+  List.map
+    (fun ((k, y), id) ->
+      ( "pattr",
+        [ C.VStr k; C.VInt y; vstr "style";
+          vstr (Printf.sprintf "background-color: %s; color: %s" (rgb ~id (-1) ~fg:false) (rgb ~id (-1) ~fg:true)) ] ))
+    ts
+
+let with_terms page =
+  let ts = terms_in page in
+  mark_light page ts;
+  embed_terms page @ term_styles ts
+
+(* each window's renderer page, by the app's page it came from: the same
+   list while neither it nor its terminals' colours change *)
+let page_memo = Hashtbl.create 4
+
+(* what the renderer said of the terminals: their sizes, and what was typed into them *)
+(* a window is being resized (between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE),
+   and the terminal sizes its processes get when it ends *)
+let sizing = ref false
+let held_sizes : (int, int * int) Hashtbl.t = Hashtbl.create 4
+
+let term_focus : (int, int option) Hashtbl.t = Hashtbl.create 4
+let term_cells : (int, int * int) Hashtbl.t = Hashtbl.create 8
+let term_widths : (int, int) Hashtbl.t = Hashtbl.create 4
+let term_wheels : ((int * int), int) Hashtbl.t = Hashtbl.create 8
+
+let program_term_outputs ?(pasting = false) wid page out event =
+  let ts = program_terms page in
+  let id_of k y = List.assoc_opt (k, y) ts in
+  let emit id name args = !native_term_event id [name, args] in
+  let focus = List.find_map (function
+    | "widget_focused", [C.VStr k; C.VInt y] -> id_of k y | _ -> None) out in
+  let old = Option.value ~default:None (Hashtbl.find_opt term_focus wid) in
+  if old <> focus then begin
+    Option.iter (fun id -> emit id "focus" [C.VBool false]) old;
+    Option.iter (fun id -> emit id "focus" [C.VBool true]) focus;
+    Hashtbl.replace term_focus wid focus
+  end;
+  List.iter (function
+    | "widget_cell", [C.VStr k; C.VInt y; C.VInt font; C.VInt size; C.VInt lh; C.VInt w; C.VInt h] ->
+        Option.iter (fun id ->
+          let font = Z.to_int font in
+          let advance = match Hashtbl.find_opt term_widths font with
+            | Some w -> w
+            | None -> let w = nw_measure font "M" in Hashtbl.replace term_widths font w; w in
+          let cw = max 1 (advance * Z.to_int size / 1000) in
+          let lh = max 1 (Z.to_int lh) in
+          Hashtbl.replace term_cells id (cw, lh);
+          let cols = max 2 (Z.to_int w / cw) and rows = max 1 (Z.to_int h / lh) in
+          if Hashtbl.find_opt sizes id <> Some (cols, rows) then begin
+            Hashtbl.replace sizes id (cols, rows);
+            emit id "size" [vint cols; vint rows];
+            if !sizing then Hashtbl.replace held_sizes id (cols, rows)
+            else match Hashtbl.find_opt procs id with Some p when p.alive -> pty_resize p.h cols rows | _ -> ()
+          end) (id_of k y)
+    | "widget_typed", [C.VStr k; C.VInt y; C.VStr text] ->
+        Option.iter (fun id ->
+          if pasting then emit id "paste" [vstr text]
+          else emit id "key" [vstr ""; vint 0; vstr text]) (id_of k y)
+    | "widget_key", [C.VStr k; C.VInt y; C.VStr combo] ->
+        Option.iter (fun id ->
+          if combo = "mod+v" || combo = "mod+shift+v" || combo = "shift+insert" then
+            emit id "paste" [vstr (clipboard_text ())]
+          else emit id "key" (Terminal_page.key combo)) (id_of k y)
+    | "widget_wheel", [C.VStr k; C.VInt y; C.VInt dy] ->
+        Option.iter (fun id ->
+          let cw, lh = Option.value ~default:(800, 1600) (Hashtbl.find_opt term_cells id) in
+          let point = List.find_map (function "wheel", [C.VInt x; C.VInt y; _] -> Some (Z.to_int x * 100, Z.to_int y * 100) | _ -> None) event in
+          let origin = List.find_map (function
+            | "widget_geo", [C.VStr k'; C.VInt y'; _; C.VInt x; C.VInt yy; _; _; _; _; _; _] when k = k' && Z.equal y y' -> Some (Z.to_int x, Z.to_int yy)
+            | _ -> None) out in
+          let col, row = match point, origin with Some (x,y), Some (x0,y0) -> max 0 ((x-x0)/cw), max 0 ((y-y0)/lh) | _ -> 0,0 in
+          let d = Z.to_int dy in
+          let old = Option.value ~default:0 (Hashtbl.find_opt term_wheels (wid,id)) in
+          let old = if (old > 0 && d > 0) || (old < 0 && d < 0) then 0 else old in
+          let delta = old - d * 100 and unit = max 1 (lh * 3 / 2) in
+          let lines = delta / unit in
+          Hashtbl.replace term_wheels (wid,id) (delta mod unit);
+          if lines <> 0 then emit id "wheel" [vint lines; vint col; vint row]) (id_of k y)
+    | _ -> ()) out
+
+let term_outputs page out =
+  let ts = terms_in page in
+  let id_of k y = List.assoc_opt (k, y) ts in
+  let proc id = match Hashtbl.find_opt procs id with Some p when p.alive -> Some p | _ -> None in
+  List.iter
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "widget_geo", [ C.VStr k; C.VInt y; _; _; _; C.VInt w; C.VInt h; _; _; _; _ ] -> (
+          match id_of k y with
+          | Some id ->
+              let cw = max 1 (Lazy.force cell_w) in
+              let cols = max 2 ((Z.to_int w - (2 * term_pad_x * 100)) / cw) in
+              let rows = max 1 ((Z.to_int h - (2 * term_pad_y * 100)) / (term_lh * 100)) in
+              let v = vt_of id in
+              if cols <> v.Vt.cols || rows <> v.Vt.rows then begin
+                Vt.resize v cols rows;
+                Hashtbl.replace sizes id (cols, rows);
+                (* while a window is being resized the process waits: each
+                   size would have it draw its screen again *)
+                if !sizing then Hashtbl.replace held_sizes id (cols, rows)
+                else match proc id with Some p -> pty_resize p.h cols rows | None -> ()
+              end
+          | None -> ())
+      | "widget_typed", [ C.VStr k; C.VInt y; C.VStr s ] -> (
+          (match id_of k y with Some id -> (vt_of id).Vt.back <- 0; Hashtbl.remove selections id | None -> ());
+          match Option.bind (id_of k y) proc with
+          | Some p -> p.last_input <- now (); pty_write p.h s
+          | None -> ())
+      | "widget_pointer", [ C.VStr k; C.VInt y; C.VInt phase; C.VInt px; C.VInt py ] -> (
+          match id_of k y with
+          | Some id ->
+              let v = vt_of id in
+              let cw = max 1 (Lazy.force cell_w) in
+              let cell =
+                ( max 0 (min (v.Vt.cols - 1) ((Z.to_int px - (term_pad_x * 100)) / cw)),
+                  max 0 (min (v.Vt.rows - 1) ((Z.to_int py - (term_pad_y * 100)) / (term_lh * 100))) )
+              in
+              (match (Z.to_int phase, Hashtbl.find_opt selections id) with
+               | 0, _ -> Hashtbl.replace selections id (cell, cell)
+               | _, Some (a, _) -> Hashtbl.replace selections id (a, cell)
+               | _, None -> ());
+              (match Hashtbl.find_opt selections id with
+               | Some (a, b) when Z.to_int phase = 2 && a = b -> Hashtbl.remove selections id
+               | _ -> ());
+              terms_dirty := true
+          | None -> ())
+      | "widget_wheel", [ C.VStr k; C.VInt y; C.VInt dy ] -> (
+          match id_of k y with
+          | Some id ->
+              let d = Z.to_int dy in
+              Vt.scroll_back (vt_of id) (if d > 0 then - max 1 (d / 16) else if d < 0 then max 1 (- d / 16) else 0);
+              terms_dirty := true
+          | None -> ())
+      | "widget_key", [ C.VStr k; C.VInt y; C.VStr "mod+c" ] when (match id_of k y with Some id -> Hashtbl.mem selections id | None -> false) -> (
+          (* Ctrl+C with a selection copies it (and sends nothing) *)
+          match id_of k y with
+          | Some id ->
+              nw_set_clipboard (selected_text id);
+              Hashtbl.remove selections id;
+              terms_dirty := true
+          | None -> ())
+      | "widget_key", [ C.VStr k; C.VInt y; C.VStr combo ] -> (
+          match id_of k y with
+          | Some id -> (
+              match (proc id, Vt.key_bytes (vt_of id) combo) with
+              | Some p, Some b -> p.last_input <- now (); pty_write p.h b
+              | _ -> ())
+          | None -> ())
+      | _ -> ())
+    out
+
+(* ---------- --native: pages drawn by olr ----------
+
+   Each window has its own copy of the renderer (its own pointer, focus,
+   scroll offsets and typed text), run with incremental ticks. A window's
+   tick gives it the app's page for that window, the page shell's stylesheet
+   (on its first tick), the window's size, every glyph width measured so far
+   and at most one event; it gives back a display list, glyphs to measure
+   (measured, then it runs again), and events for the app. *)
+
+(* the compiled renderer (ol build olr.ol olr.olc): OLR_OLC, or olr.olc beside
+   the program *)
+let olr =
+  lazy
+    (let path =
+       match Sys.getenv_opt "OLR_OLC" with
+       | Some p -> p
+       | None -> Filename.concat (Filename.dirname Sys.executable_name) "olr.olc"
+     in
+     Olart.decode (read_file path))
+
+(* The renderer's engine is chosen apart from the app's: OLR_BACKEND (native:
+   the incremental evaluator; wasm; check: wasm, each tick compared with the
+   reference tick), and OLR_WASM_DIR, a directory of modules compiled ahead
+   (ol_wasm). Desktop_engine reads its mode and directory when it is called. *)
+let olr_mode =
+  match Sys.getenv_opt "OLR_BACKEND" with
+  | Some "wasm" -> Desktop_engine.Wasm
+  | Some "check" -> Desktop_engine.Check
+  | Some "native" | None -> Desktop_engine.Native
+  | Some x -> failwith ("unknown OLR_BACKEND: " ^ x)
+
+let with_olr_engine f =
+  let m = !Desktop_engine.mode and dir = !Desktop_engine.module_dir in
+  Desktop_engine.mode := olr_mode;
+  Desktop_engine.module_dir := Sys.getenv_opt "OLR_WASM_DIR";
+  Fun.protect ~finally:(fun () -> Desktop_engine.mode := m; Desktop_engine.module_dir := dir) f
+
+(* the page shell's stylesheets, in order *)
+let shell_css () =
+  let p = !app.Olart.page in
+  let low = String.lowercase_ascii p in
+  let b = Buffer.create 4096 in
+  let find sub i =
+    let n = String.length sub in
+    let rec go i = if i + n > String.length low then -1 else if String.sub low i n = sub then i else go (i + 1) in
+    go i
+  in
+  let rec go i =
+    match find "<style" i with
+    | -1 -> ()
+    | j -> (
+        match String.index_from_opt low j '>' with
+        | None -> ()
+        | Some e -> (
+            match find "</style" (e + 1) with
+            | -1 -> ()
+            | k ->
+                Buffer.add_string b (String.sub p (e + 1) (k - e - 1));
+                Buffer.add_char b '\n';
+                go k))
+  in
+  go 0;
+  Buffer.contents b
+
+type rwin = {
+  mutable engine : Desktop_engine.t option;
+  mutable fresh : bool;
+  mutable maxd : bool;
+  mutable sent_page : (string * C.value list) list option; (* the page it last got *)
+  mutable sent_glyphs : int; (* how many glyph widths it last got *)
+  mutable again_due : bool; (* its hover is to be settled by another draw *)
+}
+
+let rwins : (int, rwin) Hashtbl.t = Hashtbl.create 4
+
+let rwin_of wid =
+  match Hashtbl.find_opt rwins wid with
+  | Some r -> r
+  | None ->
+      let r = { engine = None; fresh = true; maxd = false; sent_page = None; sent_glyphs = -1; again_due = false } in
+      Hashtbl.replace rwins wid r;
+      r
+
+(* glyph widths (1/1000 em) by font and glyph, as the host measured them *)
+let glyph_cache = Olglyphs.Glyph_cache.create nw_measure
+let glyph_w = Olglyphs.Glyph_cache.widths glyph_cache
+
+(* Glyphs measured, in each of the renderer's four fonts, before it asks for
+   them: printable ASCII, the other characters of the page's text and
+   attributes, and the characters and escapes of the shell's stylesheet
+   (icons as CSS content, "\E921", kept as written). A page is then laid out
+   once, with its widths, not again when they come. *)
+let measure_all g = Olglyphs.Glyph_cache.premeasure glyph_cache g
+
+let ascii_measured = ref false
+let css_scanned = ref ""
+
+let premeasured = ref []
+
+let premeasure ~css page =
+  (* a page already scanned has nothing new *)
+  if page != !premeasured then begin
+  premeasured := page;
+  if not !ascii_measured then begin
+    ascii_measured := true;
+    for c = 32 to 126 do measure_all (String.make 1 (Char.chr c)) done
+  end;
+  (* each character (UTF-8 sequence) past ASCII, as olr's glyphs splits text *)
+  let scan s =
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n do
+      let c = Char.code s.[!i] in
+      let len = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < 0xF0 then 3 else 4 in
+      if c >= 0x80 && !i + len <= n then measure_all (String.sub s !i len);
+      i := !i + len
+    done
+  in
+  List.iter
+    (fun (r, vs) ->
+      match (r, vs) with
+      | "ptext", [ _; _; C.VStr s ] | "pattr", [ _; _; _; C.VStr s ] -> scan s
+      | _ -> ())
+    page;
+  if css != !css_scanned then begin
+    css_scanned := css;
+    scan css;
+    let hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') in
+    let n = String.length css in
+    String.iteri
+      (fun i c ->
+        if c = '\\' then begin
+          let j = ref (i + 1) in
+          while !j < n && !j - i <= 6 && hex css.[!j] do incr j done;
+          if !j > i + 1 then measure_all (String.sub css i (!j - i))
+        end)
+      css
+  end
+  end
+
+let rtrace = Sys.getenv_opt "OL_NATIVE_TRACE" <> None
+
+(* the app's page for a window, as the renderer's inputs *)
+let page_facts out =
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match r with "node" -> Some ("pnode", vs) | "text" -> Some ("ptext", vs) | "attr" -> Some ("pattr", vs) | _ -> None)
+    out
+
+(* One draw of a window: renderer ticks until it has every glyph it needs
+   and its hover and focus have settled (at most five); the last one's
+   outputs, and the app's events from all of them. *)
+
+(* the clock olr's animations run by (ms since the start). OL_ANIM_MS (for
+   screenshots): a fixed time, a whole number of the page's cycles (17.6 s:
+   1.1 s and 1.6 s) further each draw, so one-off animations are over and
+   repeating ones are where that time puts them *)
+let anim_epoch = pclock ()
+let anim_fixed = Option.bind (Sys.getenv_opt "OL_ANIM_MS") int_of_string_opt
+let anim_draws = ref 0
+let anim_now () =
+  match anim_fixed with
+  | Some t -> t + (!anim_draws * 176000)
+  | None -> int_of_float ((pclock () -. anim_epoch) *. 1000.)
+
+let olr_draw ?(defer = false) wid ~size ~page ~event =
+  let rw = rwin_of wid in
+  let t0 = pclock () in
+  let prog = (Lazy.force olr).Olart.prog in
+  if rtrace && rw.fresh then Printf.printf "olr decoded: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
+  let measure_needs out =
+    List.iter
+      (fun ((r, vs) : C.fact) ->
+        match (r, vs) with
+        | "need_glyph", [ C.VInt f; C.VStr g ] ->
+            let f = Z.to_int f in
+            Olglyphs.Glyph_cache.need glyph_cache f g
+        | _ -> ())
+      out
+  in
+  let t0 = pclock () in
+  let css = if rw.fresh then shell_css () else !css_scanned in
+  premeasure ~css page;
+  if rtrace then Printf.printf "olr glyphs measured: %.1f ms (%d)\n%!" ((pclock () -. t0) *. 1000.) (Hashtbl.length glyph_w);
+  let rec go n ev acc =
+    let r = vint (next_rid ()) in
+    let w, h = size in
+    let facts =
+      (if rw.fresh then [ ("sheet", [ vstr css ]) ] else [])
+      @ [ ("viewport", [ vint w; vint h ]); ("anow", [ vint (incr anim_draws; anim_now ()) ]) ]
+      @ (if rw.maxd then [ ("maximized", []) ] else [])
+      (* the glyph widths and the page when they changed (olr keeps the last ones) *)
+      @ (if Hashtbl.length glyph_w = rw.sent_glyphs then []
+         else begin
+           rw.sent_glyphs <- Hashtbl.length glyph_w;
+           ("glyphs_sent", []) :: Hashtbl.fold (fun (f, g) gw l -> ("glyph", [ vint f; vstr g; vint gw ]) :: l) glyph_w []
+         end)
+      @ (if (match rw.sent_page with Some p -> p == page || p = page | None -> false) then []
+         else begin
+           rw.sent_page <- Some page;
+           ("page_sent", []) :: page
+         end)
+      @ ev
+    in
+    let inputs = List.map (fun (nm, vs) -> (Olart.intern nm, r :: vs)) facts in
+    (* OL_NATIVE_DUMP=FILE: each tick's facts, as olr_tool reads them *)
+    (match Sys.getenv_opt "OL_NATIVE_DUMP" with
+     | Some f ->
+         let oc = open_out_gen [ Open_append; Open_creat; Open_binary ] 0o644 f in
+         output_string oc
+           ("(" ^ String.concat "
+" (List.map (fun (nm, vs) -> Olart.to_string (Olart.L (Olart.A nm :: List.map Olart.value_sx vs))) facts) ^ ")
+");
+         close_out oc
+     | None -> ());
+    let t0 = pclock () in
+    let gc0 = if rtrace then Some (Gc.quick_stat ()) else None in
+    let res =
+      with_olr_engine (fun () ->
+          let e =
+            match rw.engine with
+            | Some e -> e
+            | None -> Desktop_engine.create fuel prog (C.add_facts (Lazy.force olr).Olart.init [])
+          in
+          match Desktop_engine.tick e inputs with
+          | Some (((e', _), _), out) ->
+              rw.engine <- Some e';
+              Some out
+          | None -> None)
+    in
+    match res with
+    | None ->
+        prerr_endline "olr: a tick did not reach a fixpoint";
+        (acc, [])
+    | Some out ->
+        rw.fresh <- false;
+        if rtrace then
+          Printf.printf "olr tick (window %d): %.1f ms, %d outputs%s\n%!" wid ((pclock () -. t0) *. 1000.) (List.length out)
+            (match gc0 with
+             | Some g0 ->
+                 let g1 = Gc.quick_stat () in
+                 Printf.sprintf " (gc: %d major, %d minor, heap %d MB)" (g1.Gc.major_collections - g0.Gc.major_collections)
+                   (g1.Gc.minor_collections - g0.Gc.minor_collections) (g1.Gc.heap_words * 8 / 1048576)
+             | None -> "");
+        let mine ((r, _) : C.fact) =
+          (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
+          || r = "widget_wheel" || r = "widget_pointer"
+        in
+        let acc = acc @ List.filter mine out in
+        let needs = List.exists (fun ((r, _) : C.fact) -> r = "need_glyph") out in
+        let again = List.exists (fun ((r, _) : C.fact) -> r = "again") out in
+        if needs then measure_needs out;
+        if rtrace && (needs || again) then
+          Printf.printf "  again:%s\n%!"
+            (String.concat ""
+               (List.filter_map
+                  (fun ((r, vs) : C.fact) ->
+                    match (r, vs) with
+                    | "need_glyph", [ C.VInt f; C.VStr g ] -> Some (Printf.sprintf " glyph %s %S" (Z.to_string f) g)
+                    | "again", _ -> Some " again"
+                    | _ -> None)
+                  out));
+        (* ~defer: drawn as it is, hover settled by the next draw *)
+        if (needs || (again && not defer)) && n < 4 then go (n + 1) [] acc
+        else begin
+          rw.again_due <- defer && again && not needs;
+          (acc, out)
+        end
+  in
+  go 0 event []
+
+(* ---------- --native: pages of typed tags, drawn by Nui ----------
+
+   A page written in typed tags (<Row>, <Label>, <Terminal>: Uitags) is laid
+   out and painted by Nui (runtime/nativeui), with no HTML or CSS and no
+   renderer program. It reports what olr does (the app's events, where the
+   terminals are, the cursor), so the rest of this file is the same for both.
+   OLR_OLC names olr's compiled program: with it set, olr draws instead. *)
+let use_nui = Sys.getenv_opt "OLR_OLC" = None
+let nuis : (int, Nui.t) Hashtbl.t = Hashtbl.create 4
+let nui_ops : (int, string list) Hashtbl.t = Hashtbl.create 4
+let nui_settled = ref false
+
+let nui_of wid =
+  match Hashtbl.find_opt nuis wid with
+  | Some u -> u
+  | None ->
+      let u = Nui.create ~measure:nw_measure in
+      u.Nui.set_clipboard <- nw_set_clipboard;
+      (* A terminal's screen, from its program's page (std/term.ol): a row is
+         the element trow[y], and holds its runs of text, tsp[y * 1000 + k],
+         each with its style. A run starts where the ones before it end. Kept
+         while the page is the same list. *)
+      let last : (int, C.fact list * (int * int * string * string) list) Hashtbl.t = Hashtbl.create 4 in
+      u.Nui.term_spans <-
+        (fun id ->
+          let pg = !native_term_page id in
+          match Hashtbl.find_opt last id with
+          | Some (pg0, spans) when pg0 == pg -> spans
+          | _ ->
+              let texts = Hashtbl.create 64 and styles = Hashtbl.create 64 in
+              List.iter
+                (function
+                  | "text", [ C.VStr "tsp"; C.VInt k; C.VStr t ] -> Hashtbl.replace texts (Z.to_int k) t
+                  | "attr", [ C.VStr "tsp"; C.VInt k; C.VStr "style"; C.VStr st ] -> Hashtbl.replace styles (Z.to_int k) st
+                  | _ -> ())
+                pg;
+              let keys = List.sort compare (Hashtbl.fold (fun k _ acc -> k :: acc) texts []) in
+              let glyphs t = let n = ref 0 in String.iter (fun c -> if Char.code c land 0xc0 <> 0x80 then incr n) t; !n in
+              let row = ref (-1) and col = ref 0 in
+              let spans =
+                List.map
+                  (fun k ->
+                    let y = k / 1000 in
+                    if y <> !row then (row := y; col := 0);
+                    let t = Hashtbl.find texts k in
+                    let at = !col in
+                    col := !col + glyphs t;
+                    (y, at, t, Option.value ~default:"" (Hashtbl.find_opt styles k)))
+                  keys
+              in
+              if Sys.getenv_opt "OL_NUI_TERM_TRACE" <> None then
+                Printf.printf "terminal %d: %d facts, %d runs%s
+%!" id (List.length pg) (List.length spans)
+                  (match List.find_opt (fun (_, _, t, _) -> String.trim t <> "") spans with
+                   | Some (y, c, t, st) -> Printf.sprintf "; first: row %d col %d %S style %S" y c t st
+                   | None -> "; all blank");
+              Hashtbl.replace last id (pg, spans);
+              spans);
+      Hashtbl.replace nuis wid u;
+      u
+
+let nui_draw ?(pasting = false) ?(set_text = []) wid ~size ~page ~event =
+  let u = nui_of wid in
+  let i = function C.VInt z -> Z.to_int z | _ -> 0 in
+  let events =
+    List.filter_map
+      (fun ((name, vs) : string * C.value list) ->
+        match (name, vs) with
+        | "mouse", [ x; y ] -> Some (Nui.Move (i x, i y))
+        | "press", [ x; y ] -> Some (Nui.Press (i x, i y))
+        | "release", [ x; y ] -> Some (Nui.Release (i x, i y))
+        | "dblpress", [ x; y ] -> Some (Nui.Double (i x, i y))
+        | "wheel", [ x; y; d ] -> Some (Nui.Wheel (i x, i y, i d))
+        | "leave", [] -> Some Nui.Leave
+        | "typed", [ C.VStr t ] -> Some (if pasting then Nui.Paste t else Nui.Typed t)
+        | "keypress", [ C.VStr k ] -> Some (Nui.Key k)
+        | "select_pick", [ C.VStr k; C.VInt y; C.VStr v ] -> Some (Nui.Pick (k, Z.to_string y, v))
+        | _ -> None)
+      event
+  in
+  (* (the page first: a field the app sets may be new on it) *)
+  if set_text <> [] then begin
+    Nui.set_page u page;
+    List.iter
+      (function
+        | C.VStr k :: C.VInt key :: C.VStr v :: rest ->
+            let a, b = match rest with [ C.VInt a; C.VInt b ] -> (Z.to_int a, Z.to_int b) | _ -> (String.length v, String.length v) in
+            Nui.set_text u k (Z.to_string key) v a b
+        | _ -> ())
+      set_text
+  end;
+  u.Nui.now <- anim_now ();
+  let ops, out = Nui.draw u ~size ~page ~events in
+  if rtrace then begin
+    let g = if Sys.getenv_opt "OL_NUI_LIVE" <> None then Gc.stat () else Gc.quick_stat () in
+    if Sys.getenv_opt "OL_NUI_LIVE" <> None then Printf.printf "live %d MB; " (g.Gc.live_words * 8 / 1048576);
+    Printf.printf "nui: %d page facts, %d operations; OCaml heap %d MB (top %d MB), %d major collections
+%!" (List.length page) (List.length ops)
+      (g.Gc.heap_words * 8 / 1048576) (g.Gc.top_heap_words * 8 / 1048576) g.Gc.major_collections
+  end;
+  Hashtbl.replace nui_ops wid ops;
+  (* once the first page is drawn: what starting took (reading the app, its first ticks) is given back *)
+  if not !nui_settled then begin
+    nui_settled := true;
+    Gc.compact ()
+  end;
+  (* each <Web> on the page: the system's web view in its box (hidden while something lies over the window:
+     a dialog, a menu); those the page no longer has are closed. Not for a picture (no window). *)
+  if Hashtbl.mem windows wid then begin
+    let covered = List.exists (fun ((n : Nui.node), _) -> Nui.on_top n) u.Nui.painted in
+    let webs =
+      List.filter_map
+        (function
+          | "web_geo", [ C.VStr k; C.VInt key; x; y; w; h; C.VStr src ] ->
+              let id = k ^ ":" ^ Z.to_string key in
+              let low = String.lowercase_ascii src in
+              let ok = String.length low > 7 && (String.sub low 0 7 = "http://" || String.sub low 0 8 = "https://") in
+              if ok then begin
+                nw_web wid id (if covered then "0 0 0 0" else Printf.sprintf "%d %d %d %d" (i x) (i y) (i w) (i h)) src;
+                Some id
+              end
+              else None
+          | _ -> None)
+        out
+    in
+    nw_web_keep wid (String.concat "
+" webs)
+  end;
+  let mine ((r, _) : C.fact) =
+    (String.length r > 4 && String.sub r 0 4 = "app_") || r = "win_action" || r = "widget_typed" || r = "widget_key"
+    || r = "widget_wheel" || r = "widget_pointer"
+  in
+  (List.filter mine out, out)
+
+let nui_display wid = List.mapi (fun k line -> ((Z.of_int k, 0), line)) (Option.value ~default:[] (Hashtbl.find_opt nui_ops wid))
+
+(* a display list, as olr_win.cpp reads it: operations in paint order *)
+(* The renderer's layers (what scrolling boxes hold): each one's clip, in
+   the layer it is in, and its offset; and the layer of what each box paints
+   (by its z). An op of a layer is moved by the offsets of its layer and
+   those around it, and clipped to what they let through on the screen. *)
+type layers = {
+  lmove : (string * Z.t) -> int;                       (* how far up a layer is moved *)
+  lclip : (string * Z.t) -> (int * int * int * int) option;  (* its clip on the screen; None: not shown *)
+  zlay : Z.t -> string * Z.t;                         (* the layer of a box's ops *)
+}
+
+let layers_of out =
+  let rects = Hashtbl.create 8 and offs = Hashtbl.create 8 and zl = Hashtbl.create 64 in
+  let i = function C.VInt z -> Z.to_int z | _ -> 0 in
+  List.iter
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "layer", [ C.VStr lk; C.VInt ly; C.VStr pk; C.VInt py; x0; y0; x1; y1 ] ->
+          Hashtbl.replace rects (lk, ly) ((pk, py), (i x0, i y0, i x1, i y1))
+      | "layer_off", [ C.VStr lk; C.VInt ly; dy ] -> Hashtbl.replace offs (lk, ly) (i dy)
+      | "zlayer", [ C.VInt z; C.VStr lk; C.VInt ly ] -> Hashtbl.replace zl z (lk, ly)
+      | _ -> ())
+    out;
+  let root = ("", Z.zero) in
+  let rec lmove l =
+    if l = root then 0
+    else
+      match Hashtbl.find_opt rects l with
+      | Some (p, _) -> (match Hashtbl.find_opt offs l with Some d -> d | None -> 0) + lmove p
+      | None -> 0
+  in
+  let rec lclip l =
+    if l = root then Some (min_int / 2, min_int / 2, max_int / 2, max_int / 2)
+    else
+      match Hashtbl.find_opt rects l with
+      | None -> None
+      | Some (p, (x0, y0, x1, y1)) -> (
+          match lclip p with
+          | None -> None
+          | Some (a0, b0, a1, b1) ->
+              let d = lmove p in
+              Some (max x0 a0, max (y0 - d) b0, min x1 a1, min (y1 - d) b1))
+  in
+  let zlay z = match Hashtbl.find_opt zl (Z.shift_left (Z.shift_right z 2) 2) with Some l -> l | None -> root in
+  { lmove; lclip; zlay }
+
+(* an op's place and clip, moved into its layer on the screen (None: not shown) *)
+let in_layer ly z ~y ~clip:(c0, c1, c2, c3) =
+  let l = ly.zlay z in
+  match ly.lclip l with
+  | None -> None
+  | Some (a0, b0, a1, b1) ->
+      let d = ly.lmove l in
+      let c = (max c0 a0, max (c1 - d) b0, min c2 a1, min (c3 - d) b1) in
+      let c0, c1, c2, c3 = c in
+      if c0 >= c2 || c1 >= c3 then None else Some (y - d, c)
+
+let display_ops ?ly out =
+  let ly = match ly with Some ly -> ly | None -> layers_of out in
+  let i = function C.VInt z -> Z.to_int z | C.VBool b -> if b then 1 else 0 | _ -> 0 in
+  let s = string_of_int in
+  (* the text runs drawn in grayscale (olr's gray_text), by paint order *)
+  let gray = Hashtbl.create 16 in
+  List.iter (fun ((r, vs) : C.fact) -> match (r, vs) with "gray_text", [ C.VInt z ] -> Hashtbl.replace gray z () | _ -> ()) out;
+  let ops =
+    List.filter_map
+      (fun ((r, vs) : C.fact) ->
+        match (r, vs) with
+        | "fill", [ C.VInt z; x; y; w; h; color; rad; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 0), String.concat " " ("F" :: List.map s [ i x; y; i w; i h; i color; i rad; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "gfill", [ C.VInt z; x; y; w; h; rad; kind; a; gx; gy; C.VStr st; o; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some
+                  ( (z, 0),
+                    Printf.sprintf "G %s %d:%s"
+                      (String.concat " " (List.map s [ i x; y; i w; i h; i rad; i kind; i a; i gx; i gy; i o; c0; c1; c2; c3 ]))
+                      (String.length st) st )
+            | None -> None)
+        | "backdrop", [ C.VInt z; x; y; w; h; rad; blur; c0; c1; c2; c3 ] -> (
+            (* (before the box's own background: it draws over the blur) *)
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, -1), String.concat " " ("K" :: List.map s [ i x; y; i w; i h; i rad; i blur; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "bshadow", [ C.VInt z; x; y; w; h; rad; blur; color; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 0), String.concat " " ("B" :: List.map s [ i x; y; i w; i h; i rad; i blur; i color; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "icon", [ C.VInt z; x; y; w; h; color; C.VStr src; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some
+                  ( (z, 0),
+                    Printf.sprintf "I %s %d:%s"
+                      (String.concat " " (List.map s [ i x; y; i w; i h; i color; c0; c1; c2; c3 ]))
+                      (String.length src) src )
+            | None -> None)
+        | "dstroke", [ C.VInt z; x; y; w; h; width; color; rad; st; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 1), String.concat " " ("D" :: List.map s [ i x; y; i w; i h; i width; i color; i rad; i st; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "stroke", [ C.VInt z; x; y; w; h; width; color; rad; c0; c1; c2; c3 ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                Some ((z, 1), String.concat " " ("S" :: List.map s [ i x; y; i w; i h; i width; i color; i rad; c0; c1; c2; c3 ]))
+            | None -> None)
+        | "text_run", [ C.VInt z; x; y; lh; C.VStr t; font; size; color; esc; c0; c1; c2; c3; ls ] -> (
+            match in_layer ly z ~y:(i y) ~clip:(i c0, i c1, i c2, i c3) with
+            | Some (y, (c0, c1, c2, c3)) ->
+                (* U: a run with letter spacing, or in grayscale *)
+                let g = Hashtbl.mem gray z in
+                let sp = if i ls = 0 && not g then "" else " " ^ s (i ls) ^ (if g then " 1" else " 0") in
+                Some
+                  ( (z, 2),
+                    Printf.sprintf "%s %s%s %d:%s" (if sp = "" then "T" else "U")
+                      (String.concat " " (List.map s [ i x; y; i lh; i font; i size; i color; i esc; c0; c1; c2; c3 ]))
+                      sp (String.length t) t )
+            | None -> None)
+        | _ -> None)
+      out
+  in
+  List.stable_sort (fun (a, _) (b, _) -> compare a b) ops
+
+let cursor_of out =
+  match List.find_map (fun ((r, vs) : C.fact) -> match (r, vs) with "cursor", [ C.VStr c ] -> Some c | _ -> None) out with
+  | Some c -> c
+  | None -> "default"
+
+(* what each window shows: the renderer's display list, and its terminals
+   (process id, paint order, where, clip) *)
+let shown : (int, ((Z.t * int) * string) list * (int * Z.t * int * int * (int * int * int * int)) list) Hashtbl.t =
+  Hashtbl.create 4
+
+(* the terminals the renderer placed on a page *)
+let placed_terms ?ts ?ly page rout =
+  let ts = match ts with Some ts -> ts | None -> terms_in page in
+  let ly = match ly with Some ly -> ly | None -> layers_of rout in
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; C.VInt w; C.VInt h; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
+        -> (
+          let x = Z.to_int x and yy = Z.to_int yy in
+          match List.assoc_opt (k, y) ts with
+          | Some id -> (
+              let clip = (Z.to_int c0, Z.to_int c1, min (Z.to_int c2) (x + Z.to_int w), min (Z.to_int c3) (yy + Z.to_int h)) in
+              match in_layer ly z ~y:yy ~clip with
+              | Some (yy, clip) -> Some (id, z, x, yy, clip)
+              | None -> None)
+          | None -> None)
+      | _ -> None)
+    rout
+
+(* Widgets other than terminals draw with JavaScript, which runs only in the
+   web view: their boxes say so *)
+let widget_notes ?(ts = []) page rout =
+  let tag_of k y =
+    List.find_map
+      (function "pnode", [ C.VStr k'; C.VInt y'; _; _; _; C.VStr t ] when k' = k && Z.equal y' y -> Some t | _ -> None)
+      page
+  in
+  List.filter_map
+    (fun ((r, vs) : C.fact) ->
+      match (r, vs) with
+      | "widget_geo", [ C.VStr k; C.VInt y; C.VInt z; C.VInt x; C.VInt yy; C.VInt w; C.VInt h; C.VInt c0; C.VInt c1; C.VInt c2; C.VInt c3 ]
+        when Z.to_int w > 4000 && Z.to_int h > 3000 && not (List.mem_assoc (k, y) ts) -> (
+          match tag_of k y with
+          | Some t when t <> "ol-term" ->
+              let msg = Printf.sprintf "<%s> is drawn by a script, which runs in the web view: open the app without --native to see it" t in
+              Some
+                ( (z, 3),
+                  Printf.sprintf "T %d %d 2000 0 1250 %d 0 %s %s %s %s %d:%s" (Z.to_int x + 2000) (Z.to_int yy + 1600) 0x99808898
+                    (Z.to_string c0) (Z.to_string c1) (Z.to_string c2) (Z.to_string c3) (String.length msg) msg )
+          | _ -> None)
+      | _ -> None)
+    rout
+
+(* the display list with each terminal's screen in its place *)
+let compose (ops, terms) =
+  let tops =
+    List.concat_map
+      (fun (id, z, x, y, clip) -> List.map (fun ((_, layer), l) -> ((z, layer), l)) (term_ops id ~z:0 ~x ~y ~clip))
+      terms
+  in
+  String.concat "\n" (List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare a b) (ops @ tops)))
+
+let paint wid =
+  match Hashtbl.find_opt shown wid with
+  | Some sh ->
+      let t0 = pclock () in
+      let l = compose sh in
+      let t1 = pclock () in
+      (* OL_NATIVE_DLIST=FILE (tests): the last display list drawn *)
+      (match Sys.getenv_opt "OL_NATIVE_DLIST" with
+       | Some f -> Out_channel.with_open_bin f (fun oc -> output_string oc l)
+       | None -> ());
+      (* OL_NATIVE_PNG=FILE (tests): the last frame drawn, as a PNG *)
+      (match Sys.getenv_opt "OL_NATIVE_PNG" with
+       | Some f -> let w, h = nw_size wid in ignore (nw_screenshot l w h f)
+       | None -> ());
+      nw_paint wid l;
+      if rtrace then
+        Printf.printf "  compose %.1f ms (%d bytes), draw %.1f ms\n%!" ((t1 -. t0) *. 1000.) (String.length l)
+          ((pclock () -. t1) *. 1000.)
+  | None -> ()
+
+(* the terminals printed: each window shows them again, as they are now *)
+let repaint_terms () = Hashtbl.iter (fun wid _ -> paint wid) shown
+
+(* draw window w, after an event (or none: the app's page changed); the
+   app's events that gives *)
+(* the title bar's regions, as olr_win.cpp reads them: "D x y w h" where the
+   window moves, "N x y w h" where it does not after all *)
+let regions_of out =
+  String.concat "
+"
+    (List.filter_map
+       (fun ((r, vs) : C.fact) ->
+         let nums () = List.map (function C.VInt z -> Z.to_string z | _ -> "0") vs in
+         match r with
+         | "drag_area" -> Some (String.concat " " ("D" :: nums ()))
+         | "no_drag" -> Some (String.concat " " ("N" :: nums ()))
+         | _ -> None)
+       out)
+
+(* each window's page, kept while the app's program and state stay the same:
+   a pointer move or a resize changes neither, only what olr draws *)
+let page_cache = Hashtbl.create 4
+
+let window_page wid =
+  match Hashtbl.find_opt page_cache wid with
+  | Some (a0, s0, out) when a0 == !app && s0 == !state -> Some out
+  | _ -> (
+      match compute ~boot:false ~viewer:wid [] with
+      | None -> None
+      | Some (_, _, out) ->
+          Hashtbl.replace page_cache wid (!app, !state, out);
+          Some out)
+
+let last_rout : (int, C.fact list) Hashtbl.t = Hashtbl.create 4
+
+let rec native_render ?(depth = 0) ?(pasting = false) ?(event = []) ?(set_text = []) (w : win) =
+  let t0 = pclock () in
+  match window_page w.wid with
+  | None -> []
+  | Some out ->
+      if rtrace then Printf.printf "page: %.1f ms\n%!" ((pclock () -. t0) *. 1000.);
+      let st = List.filter_map (function k :: key :: v :: _ -> Some ("settext", [ k; key; v ]) | _ -> None) set_text in
+      let page, ts, tpage =
+        match Hashtbl.find_opt page_memo w.wid with
+        | Some (o, revision, page, ts, sty, tpage) when o == out && revision = !native_terms_revision ->
+            let sty' = term_styles ts in
+            if sty' = sty then (page, ts, tpage)
+            else begin
+              let tpage = embed_terms page @ sty' in
+              Hashtbl.replace page_memo w.wid (out, !native_terms_revision, page, ts, sty', tpage);
+              (page, ts, tpage)
+            end
+        | _ ->
+            let page = page_facts out in
+            let ts = terms_in page in
+            mark_light page ts;
+            let sty = term_styles ts in
+            let tpage = embed_terms page @ sty in
+            Hashtbl.replace page_memo w.wid (out, !native_terms_revision, page, ts, sty, tpage);
+            (page, ts, tpage)
+      in
+      let terms_revision = !native_terms_revision in
+      let tq = pclock () in
+      let app_evs, rout =
+        if use_nui then nui_draw ~pasting ~set_text w.wid ~size:(nw_size w.wid) ~page ~event
+        else olr_draw ~defer:true w.wid ~size:(nw_size w.wid) ~page:tpage ~event:(st @ event)
+      in
+      let ta = pclock () in
+      term_outputs page (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") rout @ app_evs);
+      let widget_state = List.filter (fun (r, _) -> r = "widget_geo" || r = "widget_cell" || r = "widget_focused") rout in
+      program_term_outputs ~pasting w.wid page (widget_state @ app_evs) event;
+      Hashtbl.replace last_rout w.wid rout;
+      let tb = pclock () in
+      let ly = layers_of rout in
+      let dops = if use_nui then nui_display w.wid else display_ops ~ly rout in
+      let tc = pclock () in
+      let wn = if use_nui then [] else widget_notes ~ts:(ts @ program_terms page) page rout in
+      let td = pclock () in
+      let pt = if use_nui then [] else placed_terms ~ts ~ly page rout in
+      let te = pclock () in
+      Hashtbl.replace shown w.wid (dops @ wn, pt);
+      let rg = regions_of rout in
+      let tf = pclock () in
+      nw_regions w.wid rg;
+      let t1 = pclock () in
+      if rtrace then
+        Printf.printf "  host: before %.2f, draw %.2f, terms %.2f, ops %.2f, notes %.2f, placed %.2f, regions %.2f + %.2f ms
+%!" ((tq -. t0) *. 1000.)
+          ((ta -. tq) *. 1000.) ((tb -. ta) *. 1000.) ((tc -. tb) *. 1000.) ((td -. tc) *. 1000.) ((te -. td) *. 1000.)
+          ((tf -. te) *. 1000.) ((t1 -. tf) *. 1000.);
+      paint w.wid;
+      if rtrace then Printf.printf "paint: %.1f ms, total %.1f ms (%.0f ms since start)\n%!" ((pclock () -. t1) *. 1000.) ((pclock () -. t0) *. 1000.) ((now () -. t_started) *. 1000.);
+      nw_cursor w.wid (cursor_of rout);
+      (* a select's menu, where the pointer came up (not for background runs: a
+         menu waits for a pick) *)
+      if Sys.getenv_opt "OL_DESKTOP_BACKGROUND" = None then
+        List.iter
+          (fun ((r, vs) : C.fact) ->
+            match (r, vs) with
+            | "select_menu", [ C.VInt x; C.VInt y; C.VStr items ] -> nw_popup w.wid (Z.to_int x) (Z.to_int y) items
+            | _ -> ())
+          rout;
+      (* an animation's next frame: the window draws again then *)
+      nw_anim w.wid
+        (List.fold_left
+           (fun acc ((r, vs) : C.fact) ->
+             match (r, vs) with "anim_wake", [ C.VInt t ] -> max 1 (Z.to_int t - anim_now ()) | _ -> acc)
+           (-1) rout);
+      let rw = rwin_of w.wid in
+      if (rw.again_due || terms_revision <> !native_terms_revision) && depth < 4 then begin
+        rw.again_due <- false;
+        app_evs @ native_render ~depth:(depth + 1) w
+      end
+      else app_evs
+
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
    the field has it). *)
@@ -1182,7 +2317,8 @@ let () =
 let check_page_cache = Sys.getenv_opt "OL_DESKTOP_PAGE_CACHE" = Some "check"
 
 let render ?(set_text = []) (w : win) =
-  if w.primed then
+  if native then ignore (native_render ~set_text w)
+  else if w.primed then
     match Page_cache.resolve ~check:check_page_cache w.page_cache
       ~prog:(a ()).Olart.prog ~state:!state
       ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
@@ -1277,8 +2413,7 @@ let reconcile_windows out =
 let tick ?viewer (given : (string * C.value list) list) =
   let t0 = Unix.gettimeofday () in
   Fun.protect ~finally:(fun () ->
-      if trace then Printf.printf "tick %s: %.1f ms (with the pages)
-%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.))
+      if trace then Printf.printf "tick %s: %.1f ms (with the pages)\n%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.))
   @@ fun () ->
   match compute ~boot:(not !booted) ?viewer given with
   | None -> prerr_endline "a tick did not reach a fixpoint within the fuel bound (rolled back)"
@@ -1393,6 +2528,7 @@ type vterm = {
   tbuf : Buffer.t;
   mutable tail : string;
   mutable drawn : string;
+  mutable page : C.fact list;
   mutable dirty : bool;
 }
 
@@ -1533,7 +2669,7 @@ let vterm id =
           let saved = load_term tp id in
           let db = match saved with Some db -> db | None -> C.add_facts tp.Olart.init [] in
           let t =
-            { ist = Desktop_engine.create term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; dirty = true }
+            { ist = Desktop_engine.create term_fuel tp.Olart.prog db; trid = 0; tbuf = Buffer.create 4096; tail = ""; drawn = ""; page = []; dirty = true }
           in
           Hashtbl.replace vterms id t;
           (* what it showed before goes to its scrollback: the new process starts on a clear screen;
@@ -1574,21 +2710,24 @@ let term_feed id data =
   | Some t -> Buffer.add_string t.tbuf data
   | None -> ()
 
-(* a terminal's page, as JSON for olhost._term *)
+(* A terminal's HTML facts, shared by the web view and native renderer. *)
 let term_page (t : vterm) =
   match !app.Olart.terminal with
-  | None -> ""
+  | None -> None
   | Some tp -> (
       (* incrementally, from its carried state (IncrState.ist_tick_spec: the
          same outputs as a full tick); a draw changes nothing, so the carried
          state stays as it was *)
       let facts = if term_declared "draw" then [ fact "draw" [ vint 0 ] ] else [] in
       match Olart.input_error tp.Olart.input_contracts tp.Olart.input_keys facts with
-      | Some error -> prerr_endline ("terminal render refused: " ^ error); ""
+      | Some error -> prerr_endline ("terminal render refused: " ^ error); None
       | None ->
       match Desktop_engine.tick t.ist facts with
-      | None -> ""
+      | None -> None
       | Some (_, out) ->
+          Some (List.filter (fun (r, _) -> List.mem r page_rels) out))
+
+let term_json out =
           let b = Buffer.create 8192 in
           Buffer.add_char b '{';
           List.iteri
@@ -1606,9 +2745,29 @@ let term_page (t : vterm) =
               Buffer.add_char b ']')
             page_rels;
           Buffer.add_char b '}';
-          Buffer.contents b)
+          Buffer.contents b
 
 let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
+
+let refresh_term id (t : vterm) =
+  if t.dirty then begin
+    t.dirty <- false;
+    match term_page t with
+    | None -> ()
+    | Some page when page = t.page -> ()
+    | Some page ->
+        t.page <- page;
+        if native then begin
+          incr native_terms_revision;
+          terms_dirty := true
+        end else begin
+          t.drawn <- term_json page;
+          Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id t.drawn)) windows
+        end
+  end
+
+let () = native_term_page := fun id ->
+  match vterm id with Some t -> refresh_term id t; t.page | None -> []
 
 (* what came for each terminal since the last wake, a tick each; then each
    page that changed, to every window *)
@@ -1623,14 +2782,13 @@ let flush_terms () =
         t.tail <- String.sub s cut (String.length s - cut);
         if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
       end;
-      let page = if t.dirty then (t.dirty <- false; incr drew; term_page t) else "" in
-      if page <> "" && page <> t.drawn then begin
-        if trace && t.drawn = "" then
+      if t.dirty then begin
+        incr drew;
+        if trace && t.page = [] then
           (match Hashtbl.find_opt born id with
            | Some b -> Printf.printf "[%d ms] %d drawn first, %d ms after it started\n%!" (since boot_time) id (since b)
            | None -> ());
-        t.drawn <- page;
-        Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
+        refresh_term id t
       end)
     vterms;
   if trace && !drew > 0 then
@@ -1642,9 +2800,13 @@ let () = prime_terms := fun w -> Hashtbl.iter (fun id (t : vterm) -> if t.drawn 
 let term_event id given =
   match vterm id with
   | Some t ->
+      if List.exists (fun (name, _) -> name = "key" || name = "paste") given then
+        (match Hashtbl.find_opt procs id with Some p -> p.last_input <- now () | None -> ());
       term_tick id t given;
       flush_terms ()
   | None -> ()
+
+let () = native_term_event := term_event
 
 let pumping = ref false
 
@@ -1688,7 +2850,14 @@ let record id data =
 
 (* what the processes and windows did since the last wake *)
 
-let rec on_wake () = drain (); pump ()
+let rec on_wake () =
+  drain ();
+  pump ();
+  (* --native: terminals that printed are drawn again *)
+  if native && !terms_dirty then begin
+    terms_dirty := false;
+    if !app.Olart.terminal <> None then render_all () else repaint_terms ()
+  end
 
 and drain () =
   let evs = pty_poll () in
@@ -1850,6 +3019,140 @@ let on_call wid name id req =
    with Bad_json -> prerr_endline ("ol-desktop: a malformed call from the page: " ^ name));
   wv_return wid id 0 ""
 
+(* ---------- --native: events in a window ----------
+
+   What the pointer and keyboard do in a window goes to its renderer, which
+   says what the app hears of it: a click, a form submitted (with its
+   fields), a field's text, a key the page asked for. *)
+
+let renderer_event kind a b c s =
+  match kind with
+  | 1 -> [ ("mouse", [ vint a; vint b ]) ]
+  | 2 -> [ ("press", [ vint a; vint b ]) ]
+  | 3 -> [ ("release", [ vint a; vint b ]) ]
+  | 4 -> [ ("wheel", [ vint a; vint b; vint c ]) ]
+  | 5 -> [ ("leave", []) ]
+  | 6 | 15 -> [ ("typed", [ vstr s ]) ]
+  | 7 -> [ ("keypress", [ vstr s ]) ]
+  | 9 -> [ ("dblpress", [ vint a; vint b ]) ]
+  | 10 -> [ ("dwell", []) ]
+  (* 13: an animation's next frame (a draw, nothing more) *)
+  | 14 -> (
+      (* an option picked from a select's menu: "KIND\tKEY\tVALUE" *)
+      match String.split_on_char '\t' s with
+      | k :: key :: v -> (
+          match int_of_string_opt key with
+          | Some y -> [ ("select_pick", [ vstr k; vint y; vstr (String.concat "\t" v) ]) ]
+          | None -> [])
+      | _ -> [])
+  | _ -> []
+
+(* the app's events among what the renderer reported, each one tick *)
+let app_events evs =
+  let one name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name then Some vs else None) evs in
+  (match one "app_click" with vs :: _ -> [ [ ("click", vs) ] ] | [] -> [])
+  @ (match one "app_submitted" with
+     | vs :: _ -> [ ("submitted", vs) :: List.map (fun f -> ("field", f)) (one "app_field") ]
+     | [] -> [])
+  (* (a key a field listens for comes with the field's text, in one tick) *)
+  @ (match (one "app_edited", one "app_keydown") with vs :: _, [] -> [ [ ("edited", vs) ] ] | _ -> [])
+  @ (match one "app_dropped" with vs :: _ -> [ [ ("dropped", vs) ] ] | [] -> [])
+  @ (match one "app_dragged_out" with vs :: _ -> [ [ ("dragged_out", vs) ] ] | [] -> [])
+  @ match one "app_keydown" with
+    | vs :: _ -> [ ("keydown", vs) :: (match one "app_edited" with e :: _ -> [ ("edited", e) ] | [] -> []) ]
+    | [] -> []
+
+let native_event wid kind a b c s =
+  match Hashtbl.find_opt windows wid with
+  | None -> ()
+  | Some w ->
+      if kind = 11 then sizing := true
+      else if kind = 12 then begin
+        sizing := false;
+        Hashtbl.iter (fun id (cols, rows) -> match Hashtbl.find_opt procs id with
+          | Some p when p.alive -> pty_resize p.h cols rows
+          | _ -> ()) held_sizes;
+        Hashtbl.reset held_sizes
+      end
+      else begin
+      drain ();
+      flush_titles ();
+      if kind = 8 then (rwin_of wid).maxd <- c = 1;
+      let evs = native_render ~pasting:(kind = 15) ~event:(renderer_event kind a b c s) w in
+      List.iter
+        (fun ((r, vs) : C.fact) ->
+          match (r, vs) with
+          | "app_open_url", [ C.VStr u ] -> open_web u
+          | "win_action", [ C.VStr act ] -> nw_window wid act
+          | _ -> ())
+        evs;
+      List.iter (fun given -> tick ~viewer:wid given) (app_events evs);
+      pump ()
+      end
+
+(* --screenshot OUT.png [--size WxH] [--events "press 10 20;release 10 20"]:
+   the first window's page drawn by olr into a PNG, after the events (their
+   ticks change the app's state in memory only: nothing is saved, started
+   or sent); no window opens *)
+let screenshot out =
+  let w, h = match opt "--size" args with Some sz -> Scanf.sscanf sz "%dx%d" (fun a b -> (a, b)) | None -> (1280, 800) in
+  let wid =
+    match compute ~boot:false [] with
+    | Some (_, _, o) -> (match rows_of o "window" with [ C.VInt id; _ ] :: _ -> Z.to_int id | _ -> 0)
+    | None -> 0
+  in
+  let page () = match compute ~boot:false ~viewer:wid [] with Some (_, _, o) -> with_terms (page_facts o) | None -> [] in
+  let draw ev = if use_nui then nui_draw wid ~size:(w, h) ~page:(page ()) ~event:ev else olr_draw wid ~size:(w, h) ~page:(page ()) ~event:ev in
+  ignore (draw []);
+  let evs = match opt "--events" args with Some e -> String.split_on_char ';' e | None -> [] in
+  List.iter
+    (fun e ->
+      let ws = List.filter (( <> ) "") (String.split_on_char ' ' (String.trim e)) in
+      let n i = match List.nth_opt ws i with Some x -> int_of_string x | None -> 0 in
+      let str i = match List.nth_opt ws i with Some x -> x | None -> "" in
+      let ev =
+        match str 0 with
+        | "move" -> renderer_event 1 (n 1) (n 2) 0 ""
+        | "press" -> renderer_event 2 (n 1) (n 2) 0 ""
+        | "release" -> renderer_event 3 (n 1) (n 2) 0 ""
+        | "click" -> renderer_event 2 (n 1) (n 2) 0 ""
+        | "wheel" -> renderer_event 4 (n 1) (n 2) (n 3) ""
+        | "type" -> renderer_event 6 0 0 0 (String.concat " " (List.tl ws))
+        | "key" -> renderer_event 7 0 0 0 (str 1)
+        | "dwell" -> renderer_event 10 0 0 0 ""
+        | _ -> []
+      in
+      let evs, _ = draw ev in
+      let evs = if str 0 = "click" then evs @ fst (draw (renderer_event 3 (n 1) (n 2) 0 "")) else evs in
+      List.iter
+        (fun ((r, vs) : C.fact) ->
+          match (r, vs) with
+          | "win_action", [ C.VStr a ] -> Printf.printf "window: %s\n%!" a
+          | "app_open_url", [ C.VStr u ] -> Printf.printf "open: %s\n%!" u
+          | _ -> ())
+        evs;
+      List.iter
+        (fun given ->
+          Printf.printf "app: %s\n%!" (String.concat ", " (List.map fst given));
+          match compute ~boot:false ~viewer:wid given with
+          | Some (i, st', _) -> state := st'; carried := Some (i, (a ()).Olart.prog, st')
+          | None -> ())
+        (app_events evs))
+    evs;
+  let pg = page () in
+  let _, o = draw [] in
+  term_outputs pg (List.filter (fun ((r, _) : C.fact) -> r = "widget_geo") o);
+  let revision = !native_terms_revision in
+  program_term_outputs wid pg o [];
+  let pg, o = if revision = !native_terms_revision then pg, o else
+    let pg = page () in pg, snd (draw []) in
+  let picture =
+    if use_nui then String.concat "\n" (Option.value ~default:[] (Hashtbl.find_opt nui_ops wid))
+    else compose (display_ops o @ widget_notes ~ts:(terms_in pg @ program_terms pg) pg o, placed_terms pg o)
+  in
+  if nw_screenshot picture w h out then Printf.printf "wrote %s (%dx%d)\n%!" out w h
+  else (prerr_endline "could not write the screenshot"; exit 1)
+
 (* OCaml is entered from the windows' loop, and from loops that run inside
    calls OCaml makes (a new window waits for its web view in one): a call or
    wake that comes while OCaml runs waits until it is done *)
@@ -1972,10 +3275,10 @@ let package out =
   end;
   if icon <> "" && os = "windows" && Filename.check_suffix exe ".exe" && not (stamp_icon exe icon) then
     prerr_endline "could not set the program's icon";
-  Printf.printf "wrote %s
-%!" (if bundle then out else exe ^ " and " ^ base ^ ".olapp")
+  Printf.printf "wrote %s\n%!" (if bundle then out else exe ^ " and " ^ base ^ ".olapp")
 
 let main () =
+  (match opt "--screenshot" args with Some out -> screenshot out; exit 0 | None -> ());
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
   (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
   let has sub s =
@@ -1991,7 +3294,12 @@ let main () =
         | a' -> Desktop_engine.clear_programs (); app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);
+       if native then begin
+         (* new renderers: the stylesheet may be new *)
+         Hashtbl.reset rwins;
+         render_all ()
+       end
+       else Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->
@@ -2000,6 +3308,7 @@ let main () =
           guarded (fun () -> on_call wid name id req)
       | None -> ());
   Callback.register "ol_wv_wake" (fun () -> guarded on_wake);
+  Callback.register "ol_nw_event" (fun wid kind a b c s -> guarded (fun () -> native_event wid kind a b c s));
   Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
   Printf.printf "state in %s\n%!" data_dir;
   load_scrollback ();
@@ -2009,6 +3318,67 @@ let main () =
      them; otherwise the one window opens here) *)
   guarded (fun () -> tick []);
   if Hashtbl.length windows = 0 then guarded open_initial_windows;
+  (* --native: no page asks for the first tick (ol-dom.js does, as it loads),
+     nor for one every second: the host does *)
+  if native then begin
+    (* OL_NATIVE_BENCH=FILE (benchmarks): one step of the file per clock tick,
+       on the first window, through the same path as the OS's events:
+       "click KIND KEY", "move KIND KEY", "wheel KIND KEY DY", "type TEXT",
+       "key K", "wait"; an element's place from its box in the last draw;
+       "clickat X Y", "moveat X Y" at a place, px *)
+    let bench_steps = ref (match Sys.getenv_opt "OL_NATIVE_BENCH" with
+      | Some f -> List.filter (fun l -> String.trim l <> "") (String.split_on_char '\n' (In_channel.with_open_bin f In_channel.input_all))
+      | None -> []) in
+    let bench_step () =
+      match !bench_steps with
+      | [] -> ()
+      | st :: rest ->
+          bench_steps := rest;
+          let wid = match Hashtbl.fold (fun k _ acc -> k :: acc) windows [] with w :: _ -> w | [] -> 0 in
+          let ws = List.filter (( <> ) "") (String.split_on_char ' ' (String.trim st)) in
+          let at kind key =
+            let out = Option.value ~default:[] (Hashtbl.find_opt last_rout wid) in
+            List.find_map (fun ((r, vs) : C.fact) -> match r, vs with
+              | "elgeo", [ C.VStr b; C.VInt y; C.VInt x; C.VInt yy; C.VInt w; C.VInt h ] when b = kind && Z.to_int y = key ->
+                  Some ((Z.to_int x + Z.to_int w / 2) / 100, (Z.to_int yy + Z.to_int h / 2) / 100)
+              | _ -> None) out
+          in
+          let n i = int_of_string (List.nth ws i) in
+          Printf.printf "bench step: %s\n%!" st;
+          let t0 = now () in
+          (match ws with
+           | [ "click"; k; key ] -> (match at k (int_of_string key) with
+               | Some (x, y) -> native_event wid 2 x y 0 ""; native_event wid 3 x y 0 ""
+               | None -> Printf.printf "bench: no %s %s\n%!" k key)
+           | [ "move"; k; key ] -> (match at k (int_of_string key) with
+               | Some (x, y) -> native_event wid 1 x y 0 ""
+               | None -> Printf.printf "bench: no %s %s\n%!" k key)
+           | [ "wheel"; k; key; _ ] -> (match at k (int_of_string key) with
+               | Some (x, y) -> native_event wid 4 x y (n 3) ""
+               | None -> Printf.printf "bench: no %s %s\n%!" k key)
+           | [ "clickat"; _; _ ] -> native_event wid 2 (n 1) (n 2) 0 ""; native_event wid 3 (n 1) (n 2) 0 ""
+           | [ "moveat"; _; _ ] -> native_event wid 1 (n 1) (n 2) 0 ""
+           | "type" :: rest -> native_event wid 6 0 0 0 (String.concat " " rest)
+           | [ "key"; k ] -> native_event wid 7 0 0 0 k
+           | _ -> ());
+          Printf.printf "bench done: %.1f ms\n%!" ((now () -. t0) *. 1000.)
+    in
+    Callback.register "ol_nw_clock" (fun () ->
+        guarded (fun () ->
+            bench_step ();
+            (* --watch: a rebuilt app is loaded (a page's tick checks, in the web view) *)
+            (if flag "--watch" then
+               let m = try (Unix.stat app_file).Unix.st_mtime with Unix.Unix_error _ -> !app_mtime in
+               if m <> !app_mtime then begin
+                 app_mtime := m;
+                 !reload ()
+               end);
+            drain ();
+            flush_titles ();
+            tick [];
+            pump ()));
+    guarded pump
+  end;
   started := true;
   wv_run ();
   (* Include the last bytes already buffered before the window closed. *)
