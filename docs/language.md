@@ -1907,6 +1907,119 @@ A client may state a key of its copy of shared state (`key todo(id).` next to
 proves the same key of its state. `examples/todo_live` is a todo list built this way:
 the server shares `todo`, and two open pages see each other's changes at once.
 
+
+#### Typed tags
+
+A tag that starts with a capital letter is one of a closed set of typed tags. Each has
+its own attributes, and each attribute has a type; a tag in lower case is still the HTML
+element of that name, with any attributes, and the two mix freely.
+
+```
+part session-row(s: int) {
+  {with session(s, name, cwd, st)}
+    <Row #row[s] gap=8 pad=6 align=center click>
+      <Dot #dot[s] color={if st == "live" then "ok" else "muted"}/>
+      <Column #who[s] grow=1>
+        <Label #name[s] weight=bold truncate>{name}</Label>
+        <Label #cwd[s] size=12 color=muted truncate>{cwd}</Label>
+      </Column>
+    </Row>
+  {/with}
+}
+
+page {
+  <Column height=fill>
+    <List row-height=44 grow=1>
+      {for session(s, ..)}<session-row s={s}/>{/for}
+    </List>
+  </Column>
+}
+```
+
+| Tag | Draws | Its attributes |
+| --- | --- | --- |
+| `Row`, `Column` | its elements side by side, or one under another | `gap`, `align` (start, center, end, stretch, baseline), `justify` (start, center, end, between, around), `wrap` |
+| `Grid` | its elements in columns | `columns`, `min-column`, `gap`, `align` |
+| `Scroll` | its elements, scrolling when they do not fit | `axis` (both, y, x) |
+| `List` | rows one under another, scrolling | `row-height`, `gap` |
+| `Box` | its elements, as a block | |
+| `Form` | a form (its submission is `submitted`), as a column | `row`, and those of `Column` |
+| `Label` | text | `size`, `weight` (normal, medium, bold), `tone` (a colour), `align` (start, center, end), `mono`, `italic`, `nowrap`, `pre`, `truncate` |
+| `Link` | a link | `href` (needed), and those of `Label` |
+| `Button` | a button (a click on it is `click`) | `kind` (normal, primary, danger, plain), `disabled`, `name`, `value`, `autofocus`, and those of `Label` |
+| `Field` | a one-line text field | `name`, `value`, `placeholder`, `type` (text, password, number, search, email, url, tel), `max-length`, `autocomplete` (off, on), `disabled`, `readonly`, `required`, `autofocus`, `edit`, `keys`, `size`, `mono` |
+| `Image` | an image | `src` and `alt` (both needed), `fit` (cover, contain, fill) |
+| `Spacer` | the room left over, or `size` pixels | `size` |
+| `Divider` | a line | `vertical` |
+| `Dot` | a small filled circle, in its `color` | `size` |
+
+Every typed tag also takes `grow`, `shrink`, `width`, `height`, `min-width`, `max-width`,
+`min-height`, `max-height`, `pad`, `pad-x`, `pad-y`, `bg`, `color`, `border`, `radius`,
+`self` (start, center, end, stretch), `title`, `label` (what a screen reader says),
+`class`, `hidden` and `click` (a click on the element is `click(kind, key)`), and the
+page's own `#name[key]` and `order={...}`.
+
+- A **number** is whole, in pixels where it is a size: `gap=8`, or `gap={e}` for an `int`
+  the program computes. `width` and `height` also take `fill`.
+- A **word** is one of the attribute's: `align=center`, or `align={e}` for a `str` the
+  program computes. Where the compiler can read the words `e` ends in (the ends of its
+  `if`s and `match`es, and of the functions it calls), one that is not the attribute's is
+  an error; a word it cannot read that turns out to be none of them draws no style.
+- A **colour** is a name (`text`, `muted`, `accent`, `danger`, `ok`, `warn`, `surface`,
+  `raised`, `line`, `on-accent`, `none`), computed like a word, or `#rgb`, `#rrggbb` or
+  `#rrggbbaa` written out. The page that holds the program gives a name its colour with
+  the CSS variable `--ol-NAME` (`:root{--ol-accent:#2f6f4f}`); each has a default.
+- A **flag** is written or left out: `truncate`, `wrap`, `click`. `disabled`, `readonly`,
+  `required` and `hidden` also take a `bool`: `disabled={n == 0}`.
+- A **text** is `"..."` or `{...}`, as on an HTML element: `placeholder`, `title`, `href`.
+- A value with no spaces needs no quotes (`gap=8`, `class=card`), on HTML elements too.
+- `Row`, `Column`, `Grid`, `Scroll`, `List`, `Box` and `Form` hold elements, not text:
+  text goes in a `Label`. `Field`, `Image`, `Spacer`, `Divider` and `Dot` hold nothing
+  and need no closing tag.
+- `<List row-height=44>` makes every row 44 pixels tall (a number written out), and the
+  browser lays out and paints only the rows in view. Its rows are typed tags. The
+  program still derives a fact for every row.
+- An unknown typed tag, an unknown attribute, an attribute given twice and a value of the
+  wrong type are compile errors, with the nearest name when there is one.
+
+It is only notation: each typed element is written as an HTML element (`div`, `span`,
+`button`, `input`, `form`, `a`, `img`) with one `style` attribute made from a fixed table
+(`runtime/lang/uitags.ml`), so the page needs no stylesheet for it, and it is the same
+`node`, `text` and `attr` facts with the same proved keys. Nothing the program computes
+is written into a style as text: a number goes through `show`, and a word picks one of
+the table's texts. What the tags do not cover (a hover colour, an animation) is still
+HTML and CSS: give the element a `class`, or write that element in lower case.
+`examples/tags` is `examples/todo_live` written this way. Pages rendered over HTTP
+without a client refuse every `style` attribute, so typed tags are for pages a client
+program draws.
+
+##### Drawn without a web view
+
+A desktop app's page in typed tags can be drawn by the host itself, with no web view,
+HTML or CSS: `ol-desktop APP.olapp --native` (Windows so far), for an app compiled with
+`OL_UI=native`, which keeps each typed element as it is (the `node` fact's tag is `Row`,
+`Label`, ...; each attribute is an `attr` fact of its own name). `runtime/nativeui/nui.ml`
+lays the page out (a flexbox of its own), measures text, and makes a display list;
+`olui PAGE.ol` shows a page that keeps its own state the same way. A tag in lower case
+is then only a box with its text.
+
+For that host the vocabulary is larger. Tags: `Theme` (names colours: `<Theme accent=#f5c06f
+line=#1f2633/>`; a colour attribute then takes those names), `Overlay` (laid over what holds
+it: `top`, `right`, `bottom`, `left`, `inset`; `above`: over the whole window), `Modal` (over
+the whole window, with a `scrim`), `Icon` (`src`: an SVG as a data URL, drawn in the text's
+colour), `Area`, `Select` with `Option`s, `Terminal` (`pty`), `Web` (`src`: the system's web
+view, placed in the element's box). Attributes of every tag: `pad-left` and the other sides,
+`border-top` and the other sides, `border-width`, `dashed`, `radius-top`, `shadow`, `opacity`,
+`width-percent`, `height-percent`, `max-width-percent`, `max-height-percent`, `cursor`,
+`keys`, `focusable`, `autofocus`, `window` (drag, min, max, close), `drag`, `drag-label`,
+`drag-hint`, `drop`, and, drawn only by that host: `hover-bg`, `hover-color`,
+`hover-border`, `hover-group` with `reveal`, `bg-to` with `bg-angle`, `glow`, `ring`,
+`pulse`, `blink`, `scroll-to`. Text: `upper`, `spacing`, `line-height`, `lines`,
+`truncate-start`, `underline`, `strike`, `gap`, and `weight` as a number. A `Button` in a
+`Form` sends it only with `submit`. `examples/kit` uses most of these. None of this is
+proved: the typed tags are notation the compiler writes out, and the native host is trusted
+code, as the web view and `ol-dom.js` are.
+
 #### Grids and boards
 
 A board (chess, go, a seating plan) is a few facts and two folds
@@ -3202,7 +3315,7 @@ What happens when something goes wrong, and the limits:
 | the checker's step budget (`refute_fuel`), read from `--check-budget` | trusted realization of a constant; harmless, since every soundness theorem holds for any budget |
 | compiler (parser, types, strata) | untrusted for safety: its output must pass the verified checker. For meaning, the proofs are about its translation of the program's outcomes, which `ol check --show-core` prints |
 | translating properties and the columns of keys and `answers` (`Surface.tr_sprop`, `Surface.tr_cols`) | proved in Rocq (`theories/Surface.v`): `tr_eval` (a translated expression, function calls inlined, has the value the surface expression has), `tr_sprop_ok` (a translated property holds of a fact exactly when the property as written does), `tr_key_ok`; extracted to OCaml |
-| the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates (parts and `{with}` included: `runtime/test/part_checks.ml` compares a page with parts to the page written out) | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
+| the surface tree of a property (`Elab.surf`: the parsed text with operators as written and calls not inlined), the parser, and the translation of `eventually`, `share` and page templates (parts and `{with}` included: `runtime/test/part_checks.ml` compares a page with parts to the page written out; typed tags: `runtime/test/ui_checks.ml` compares a page of them to the page written out as HTML) | trusted; `runtime/test/spec_agrees.ml` checks them against a reference semantics on random programs: properties (`always`, `always next`), keys, `answers`, `share ... to viewer by`, `collect` and page templates |
 | platform input facts (`inputs_of`) and their properties | proved in Rocq (`theories/Platform.v`), extracted to OCaml |
 | extraction, OCaml runtime, HTTP and WebSocket I/O (sockets, headers, framing, keep-alive, limits; the epoll loop, `runtime/src/ol_ioset.c`), SQLite storage | trusted (`runtime/test/ws_agrees.ml` checks the handshake and framing; `par_agrees.ml` runs requests and messages over real sockets) |
 | files and worker messages: headless bundles, the Wasm cache, dev recordings, the admission manifest, remote workers' batches (`Codec.cd_decode` and the conversions of facts, programs, properties, schemas, events and column types) | proved in Rocq (`theories/Codec.v`: `cd_roundtrip`, decoding the bytes of a tree gives it back; `prog_cd`, `db_cd`, `schema_cd`, `props_cd`, `event_cd`; the decoder is total and checks every count and length against the input's size), extracted to OCaml. Trusted, small: OCaml's bounds-checked `String.get` and `String.sub` as its two string accessors (`runtime/test/codec_checks.ml` compares them with their definitions and fuzzes the decoder), building and taking apart trees (`runtime/codec/cdio.ml`), and the remote workers' keyed link (`runtime/src/remote.ml`: nonces, HMAC-SHA256 per frame, a frame size limit; `remote_checks.ml`) |

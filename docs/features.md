@@ -20,6 +20,7 @@ Full syntax and limits are in the [reference](language.md).
 | Promises, foreign outcomes and deadline liveness | [ports](../examples/ports/words.ol) | [promise effects](../runtime/test/route_checks.ml), [outcome blocks](../runtime/test/block_checks.ml), [liveness/fuzzing](../runtime/test/fuzz_checks.ml) |
 | Routes, forms, status replies, cookies and sessions | [notes](../examples/notes/notes.ol), [server template](../examples/notes/server.ol) | [routes](../runtime/test/route_checks.ml) |
 | Typed HTML, page templates, parts and `{with}` | [live todo](../examples/todo_live/todo_live_client.ol), [Spoltify](../examples/spotify/spoltify.ol) | [parts](../runtime/test/part_checks.ml) |
+| Typed tags (`<Row gap=8>`, `<List row-height=44>`) | [typed-tag todo](../examples/tags/tags_client.ol) | [typed tags](../runtime/test/ui_checks.ml) |
 | WebSockets, typed messages, shared/scoped state and widgets | [arena](../examples/arena/arena.ol), [pad](../examples/pad/pad.ol), [voxel](../examples/voxel/voxel.ol) | [sharing](../runtime/test/share_agrees.ml) |
 | Modules, instances and source policies | [guestbook](../examples/guestbook/guestbook.ol), [codestyles](../examples/codestyles/main.ol) | [modules](../runtime/test/module_checks.ml), [source policies](../runtime/test/codestyles_checks.ml) |
 | Network contracts, secret grants and sandbox bounds | [egress](../examples/egress/ask.ol), [delegation](../examples/delegation/client_a.ol) | [egress](../runtime/test/egress_checks.ml), [limits](../runtime/test/limit_checks.ml) |

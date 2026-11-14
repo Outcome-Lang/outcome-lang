@@ -5599,9 +5599,22 @@ let expand_pages (decls : decl list) : decl list =
   let is_var x = x <> "_" && not (List.mem x globals) in
   let table = List.map (fun (n, (ps, body, _)) -> (n, (List.map fst ps, body))) parts in
   let widgets = List.exists (function DWidget _ -> true | _ -> false) decls in
+  (* the colours the program names, with <Theme NAME=#hex/> anywhere in its pages and parts *)
+  let rec themes (items : titem list) =
+    List.concat_map
+      (function
+        | TElem el -> (if el.tag = "Theme" then List.map fst el.tattrs else []) @ themes el.kids
+        | TFor (_, b) | TWith (_, b) | TIf (_, b) -> themes b
+        | TText _ | TTextExpr _ -> [])
+      items
+  in
+  Uitags.extra_colors :=
+    List.sort_uniq compare (List.concat_map (function DPage (items, _) | DPart (_, _, items, _) -> themes items | _ -> []) decls);
+  (* a function's body, for a typed tag's computed words (Uitags) *)
+  let fn_body f = List.find_map (function DFn (n, _, b, _) when n = f -> Some b | _ -> None) decls in
   List.concat_map
     (function
-      | DPage (items, p) -> Parser.template_rules ~parts:table ~widgets ~is_var p items
+      | DPage (items, p) -> Parser.template_rules ~parts:table ~widgets ~is_var ~fn_body p items
       | DPart _ -> []
       | d -> [ d ])
     decls

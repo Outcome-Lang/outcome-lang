@@ -271,6 +271,48 @@
     ]
   },
   {
+    "path": "gallery/gallery.ol",
+    "host": "browser",
+    "features": [
+      "typed tags",
+      "page parts",
+      "client state"
+    ],
+    "companions": [
+      "gallery/gallery_client.ol"
+    ]
+  },
+  {
+    "path": "kit/kit_client.ol",
+    "host": "native",
+    "features": [
+      "typed tags",
+      "theme",
+      "dialog",
+      "text fields"
+    ]
+  },
+  {
+    "path": "kit/web_client.ol",
+    "host": "native",
+    "features": [
+      "typed tags",
+      "embedded web page"
+    ]
+  },
+  {
+    "path": "tags/tags.ol",
+    "host": "browser",
+    "features": [
+      "typed tags",
+      "page parts",
+      "shared state"
+    ],
+    "companions": [
+      "tags/tags_client.ol"
+    ]
+  },
+  {
     "path": "voxel/voxel.ol",
     "host": "browser",
     "features": [

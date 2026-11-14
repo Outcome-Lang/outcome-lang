@@ -1602,7 +1602,7 @@ let parse_template (raw : string) (base : pos) : titem list =
         let p = here () in
         adv ();
         adv ();
-        let t = String.lowercase_ascii (name ()) in
+        let t = Uitags.tag_name (name ()) in
         skip_ws ();
         if peekc 0 <> Some '>' then error (here ()) "expected > after </%s" t;
         adv ();
@@ -1664,7 +1664,7 @@ let parse_template (raw : string) (base : pos) : titem list =
     let p = here () in
     let start = !i in
     adv ();
-    let tag = String.lowercase_ascii (name ()) in
+    let tag = Uitags.tag_name (name ()) in
     let kind = ref None and key = ref None and attrs = ref [] in
     let rec attributes () =
       skip_ws ();
@@ -1699,7 +1699,19 @@ let parse_template (raw : string) (base : pos) : titem list =
              | Some '{' ->
                  let t, tp = delimited '{' '}' in
                  attrs := (a, TExpr (expr_of t tp)) :: !attrs
-             | _ -> error (here ()) "expected \"...\" or {...} after %s=" a
+             (* a bare value: gap=8, color=muted, bg=#1f2328 *)
+             | Some ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '#' | '-') ->
+                 let start = !i in
+                 while
+                   !i < n
+                   && (not (String.contains " 
+	>" raw.[!i]))
+                   && not (raw.[!i] = '/' && peekc 1 = Some '>')
+                 do
+                   adv ()
+                 done;
+                 attrs := (a, TStr (String.sub raw start (!i - start))) :: !attrs
+             | _ -> error (here ()) "expected a value, \"...\" or {...} after %s=" a
            end
            else attrs := (a, TFlag) :: !attrs);
           attributes ()
@@ -1707,7 +1719,7 @@ let parse_template (raw : string) (base : pos) : titem list =
     in
     let self_closed = attributes () in
     let src = String.sub raw start (!i - start) in
-    let kids = if self_closed || List.mem tag void_tags then [] else items ("</" ^ tag ^ ">") in
+    let kids = if self_closed || List.mem tag void_tags || Uitags.void tag then [] else items ("</" ^ tag ^ ">") in
     { tag; tkind = !kind; tkey = !key; tattrs = List.rev !attrs; kids; tpos = p; tsrc = src }
   in
   items ""
@@ -1765,9 +1777,11 @@ let rec rename_item rn (t : titem) : titem =
 (* The rules of a page: its tree, with each part a tag like <changes-tab p={p}/>
    stands for written out in its place. [parts]: each part's parameters and
    tree. *)
-let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) -> true) (base : pos) (top : titem list) :
-    decl list =
+let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) -> true)
+    ?(fn_body = fun (_ : string) -> (None : expr option)) (base : pos) (top : titem list) : decl list =
   let uses = ref 0 in
+  let typed = ref 0 in
+  let fresh () = incr typed; "ui'" ^ string_of_int !typed in
   let rules = ref [] in
   let add rel args conds (p : pos) src =
     Hashtbl.replace spans (p.line, p.col) src;
@@ -1823,7 +1837,8 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
       kids
   in
   let counter = ref 0 in
-  let rec walk ?(stack = []) ?(scope = 0) ~inside (parent : expr * expr) keyed conds (kids : titem list) =
+  (* [row]: the style a typed element here takes as a row of its <List> *)
+  let rec walk ?(stack = []) ?(scope = 0) ?(row = "") ~inside (parent : expr * expr) keyed conds (kids : titem list) =
     List.iter
       (function
         (* a tag with a - is a part when the program has one of that name; with a
@@ -1862,9 +1877,16 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
                       | None -> error p "<%s> needs its parameter %s" name x)
                     params
                 in
-                walk ~stack:(name :: stack) ~scope:u ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
+                walk ~stack:(name :: stack) ~scope:u ~row ~inside parent keyed (conds @ binds) (List.map (rename_item rn) body))
         | TElem el ->
             let p = el.tpos in
+            (* a typed tag (<Row gap=8>) as the HTML element that draws it *)
+            let el, rows =
+              if Uitags.is_typed el.tag then Uitags.lower ~fn_body ~fresh ~row el
+              else if row <> "" then
+                error p "a row of a <List row-height=...> is a typed tag (it takes the row's height): put <%s> in a <Box>" el.tag
+              else (el, "")
+            in
             (* Explicit event names stay stable. #_[key] is an anonymous keyed
                element; anonymous names include the expansion site so repeated
                uses of a shared part cannot alias one another's DOM facts. *)
@@ -1895,13 +1917,13 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
                 add "attr" [ fst me; key; str a p; ve ] conds p el.tsrc)
               (List.filter (fun (a, _) -> a <> "order") el.tattrs);
             texts me conds el.kids p el.tsrc;
-            walk ~stack ~scope ~inside:true me keyed conds el.kids
-        | TFor (ls, body) -> walk ~stack ~scope ~inside parent false (conds @ ls) body
+            walk ~stack ~scope ~row:rows ~inside:true me keyed conds el.kids
+        | TFor (ls, body) -> walk ~stack ~scope ~row ~inside parent false (conds @ ls) body
         (* a {with} draws what it holds at most once, and an {if} does not repeat
            it: a key from above still names it (two elements the key cannot tell
            apart are two facts for one key: the page's key proof refuses them) *)
-        | TWith (ls, body) -> walk ~stack ~scope ~inside parent keyed (conds @ ls) body
-        | TIf (e, body) -> walk ~stack ~scope ~inside parent keyed (conds @ [ LExpr e ]) body
+        | TWith (ls, body) -> walk ~stack ~scope ~row ~inside parent keyed (conds @ ls) body
+        | TIf (e, body) -> walk ~stack ~scope ~row ~inside parent keyed (conds @ [ LExpr e ]) body
         (* an element's text is its text fact (see texts) *)
         | TText s -> if (not inside) && String.trim s <> "" then error base "text outside an element: %s" (String.trim s)
         | TTextExpr e -> if not inside then error e.pos "text outside an element")

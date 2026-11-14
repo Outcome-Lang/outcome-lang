@@ -23,6 +23,9 @@ state from the same current state.
 | [guestbook](guestbook/guestbook.ol) | Module instances, relation remapping, combined admission | Sign four times with one name; examine each rate limiter's decision |
 | [notes/notes](notes/notes.ol) | Session joins, visibility/deletion proofs, `always next` | Sign in as two names; verify their notes stay separate |
 | [todo_live](todo_live/todo_live.ol) + [client](todo_live/todo_live_client.ol) | Typed messages, `share`/`shared`, event blocks, counts, page facts | Open two tabs; mutate in one and watch the other |
+| [tags](tags/tags.ol) + [client](tags/tags_client.ol) | The live todo's page in typed tags: no stylesheet, attributes with types | Misspell an attribute or give `gap` a word, and read the error |
+| [gallery](gallery/gallery.ol) + [client](gallery/gallery_client.ol) | Typed tags at work: a board, a 160-row list with filters, a counter; all state in the client | Move a card, filter the hosts, pick a colour |
+| [kit](kit/kit_client.ol), [a web page in the window](kit/web_client.ol) | Typed tags drawn by the native host (`olui`): a theme, a dialog, fields, overlays, hover states | `olui examples/kit/kit_client.ol` (Windows, `OL_DESKTOP=1 dune build nativeui/olui.exe`) |
 | [pad](pad/pad.ol) + [client](pad/pad_client.ol) | A small widget boundary: OL owns state, a canvas draws pixels | Draw in two tabs, wipe; trace ordered strokes into a widget attribute |
 | [grid](grid/board.ol) | Composite keys, refined coordinates, records | POST `/place/1/8`, repeat for 409, then `/place/9/8` for 404 |
 | [range](range/nearby.ol) | Checked input keys/conditions, grid joins, circular filtering | Feed search/move/erase facts; reject a negative radius or conflicting moves |
