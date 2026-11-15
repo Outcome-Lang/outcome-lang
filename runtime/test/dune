@@ -32,8 +32,8 @@
  (libraries oc_core zarith))
 
 (tests
- (names cost_agrees bytes_agrees str_cmp_agrees fact_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks formula_checks block_checks named_checks opaque_checks part_checks case_checks)
- (modules cost_agrees bytes_agrees str_cmp_agrees fact_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks formula_checks block_checks named_checks opaque_checks part_checks case_checks)
+ (names cost_agrees bytes_agrees str_cmp_agrees fact_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks formula_checks block_checks named_checks opaque_checks part_checks case_checks cex_checks)
+ (modules cost_agrees bytes_agrees str_cmp_agrees fact_cmp_agrees show_int_agrees ceq_agrees escape_agrees ws_agrees platform_agrees egress_checks spec_agrees types_agrees aggregates_agree json_agrees module_checks share_agrees incr_agrees in_agrees plocal_reload checked_outcomes mutation_checks own_checks nominal_checks arith_checks route_checks requirements_checks term_wheel_checks term_status_checks fuzz_checks limit_checks formula_checks block_checks named_checks opaque_checks part_checks case_checks cex_checks)
 
  (libraries oc_core zarith unix ollang olc digestif.c))
 
@@ -111,6 +111,12 @@
  (name artifact_certificates)
  (modules artifact_certificates)
  (libraries oc_core olart olcert cert_reference zarith))
+
+; ol check --fix and --fix --stopgap on real files
+(rule
+ (alias runtest)
+ (deps fix_cli.py ../bin/ol.exe)
+ (action (run python3 %{dep:fix_cli.py} %{dep:../bin/ol.exe})))
 
 (rule
  (alias runtest)

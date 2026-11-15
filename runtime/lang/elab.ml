@@ -1739,7 +1739,7 @@ let hint ?(outcome = "") (parts : string list) : string =
         (String.concat "; " ps)
         (if outcome = "" then "." else Printf.sprintf ", or mark it `checked %s`." outcome)
 
-let explain_failure ?(example = "") ?(fix = "") c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list) =
+let explain_failure ?(example = "") ?(fix = "") ?(stopgap = "") c (d : prop_decl) (r : C.rule) (rp : pos) (lits : C.lit list) =
   let name = atom_name c r in
   let shown =
     List.fold_left
@@ -1757,7 +1757,7 @@ let explain_failure ?(example = "") ?(fix = "") c (d : prop_decl) (r : C.rule) (
   let case = if example <> "" then example else "\n  and nothing rules out a case where:\n    " ^ String.concat "\n    " shown ^ "\n" in
   error d.ppos
     "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s%s%s  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).%s"
-    d.ptext rp.line r.C.head rule_text case fix
+    d.ptext rp.line r.C.head rule_text case (fix ^ stopgap)
     (let parts = opaque_parts ~col [ (r, rp) ] lits in
      if example <> "" && parts = [] then "" else hint parts ^ inference_note ())
 
@@ -2113,11 +2113,11 @@ let show_literal = function
   | C.LIn (x, e) -> clean x ^ " in " ^ pp_expr [] e
 
 (* Records a fix for the rule at [rp] and says what it is. *)
-let fix_text (rp : pos) (lits : C.literal list) (why : string) : string =
+let fix_text ?(record = true) (rp : pos) (lits : C.literal list) (why : string) : string =
   let text = String.concat ", " (List.map show_literal lits) in
   (match Hashtbl.find_opt rule_ends (rp.line, rp.col) with
-   | Some dot -> if not (List.mem (dot, ", " ^ text) !fixes) then fixes := !fixes @ [ (dot, ", " ^ text) ]
-   | None -> ());
+   | Some dot when record -> if not (List.mem (dot, ", " ^ text) !fixes) then fixes := !fixes @ [ (dot, ", " ^ text) ]
+   | _ -> ());
   Printf.sprintf "  Suggested fix (%s; `ol check --fix` applies it):\n    line %d: add `%s`\n" why rp.line text
 
 (* the relations [r] reads, directly or through the views it reads *)
@@ -2287,6 +2287,88 @@ let prop_fix cdecls props (r : C.rule) (g : C.ctx) (pr : C.prop) : C.literal opt
           | Some g' when C.prove_prop cdecls props r' g' pr = None -> Some lit
           | _ -> None)
         (cs @ all))
+
+(* --stopgap: also suggest an input contract that rules a failing case out.
+   Off by default: it is a patch for a running program (it changes no rule
+   or state, only which events are accepted), not the fix, and a default
+   that offered it would invite the cheapest edit that compiles. *)
+let stopgap = ref false
+
+(* An input contract under which rule [r] keeps property [pr]: the failing
+   part of the property, as a condition on the columns of one input fact
+   the rule reads, guarded by the rule's own conditions on that fact (so it
+   rejects only events the rule fires on with a fact that breaks it). The
+   verified checker must prove the property with it: input contracts are
+   premises of the proofs (input_contracts_ok_sound). The input relation
+   and the contract's text. *)
+let prop_stopgap cdecls props ~(cols_of : string -> string list) (r : C.rule) (pr : C.prop) : (string * string) option =
+  let m = List.combine pr.C.pvars0 r.C.head_args in
+  let full = !Ol_budget.steps in
+  Ol_budget.steps := min full 20_000;
+  Fun.protect ~finally:(fun () -> Ol_budget.steps := full) (fun () ->
+      let binds = List.filter_map (function C.LBind (x, e) -> Some (x, e) | _ -> None) r.C.body in
+      (* through [x = e] to what the facts give *)
+      let rec inline k e = if k = 0 then e else inline (k - 1) (subst binds e) in
+      let inputs =
+        List.filter_map
+          (function C.LPos (rel, ps) when C.role_of cdecls rel = Some C.Input -> Some (rel, ps) | _ -> None)
+          r.C.body
+      in
+      let cs = guard_conjuncts pr.C.pbody in
+      let all = match cs with [] | [ _ ] -> [] | c :: rest -> [ List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) c rest ] in
+      let conj = function [] -> None | g :: gs -> Some (List.fold_left (fun a b -> C.EBin (C.OAnd, a, b)) g gs) in
+      List.find_map
+        (fun c ->
+          let c = inline 4 (subst m c) in
+          List.find_map
+            (fun (rel, ps) ->
+              let names = cols_of rel in
+              let tys = match C.cols cdecls rel with Some ts -> ts | None -> [] in
+              if List.length names <> List.length ps || List.length tys <> List.length ps then None
+              else
+                (* the fact's variables, as its columns' names (the first column of each) *)
+                let ren =
+                  List.fold_left
+                    (fun acc (p, n) -> match p with C.PVar x when not (List.mem_assoc x acc) -> acc @ [ (x, n) ] | _ -> acc)
+                    [] (List.combine ps names)
+                in
+                let over e = fv e <> [] && List.for_all (fun x -> List.mem_assoc x ren) (fv e) in
+                if not (over c) then None
+                else
+                  let cols e = subst (List.map (fun (x, n) -> (x, C.EVar n)) ren) e in
+                  let own =
+                    List.filter_map
+                      (function C.LGuard g -> let g = inline 4 g in if over g then Some (cols g) else None | _ -> None)
+                      r.C.body
+                    @ List.concat
+                        (List.map2
+                           (fun (p, n) t -> match p with C.PConst v -> [ C.EBin (C.OEq, C.EVar n, C.EConst (v, t)) ] | _ -> [])
+                           (List.combine ps names) tys)
+                  in
+                  let cond = match conj own with None -> cols c | Some g -> C.EBin (C.OOr, C.EUn (C.ONot, g), cols c) in
+                  let contract = (rel, { C.pvars0 = names; pbody = C.PfGuard cond }) in
+                  if not (C.prop_wf cdecls contract && C.pf_pure (snd contract).C.pbody) then None
+                  else
+                    match C.check_body cdecls [] r.C.body with
+                    | Some g when C.prove_prop cdecls (props @ [ contract ]) r g pr = None ->
+                        let used = List.filter (fun n -> List.mem n (fv cond)) names in
+                        Some (rel, Printf.sprintf "checked %s(%s) => %s." rel (String.concat ", " used) (pp_expr [] cond))
+                    | _ -> None)
+            inputs)
+        (cs @ all))
+
+(* The stopgap's message, recorded for `ol check --fix --stopgap`: a
+   top-level line before the declaration at [at]. *)
+let stopgap_text (at : pos) (rel, text) =
+  let pos = { line = at.line; col = 1 } in
+  if not (List.mem (pos, text ^ "\n") !fixes) then fixes := !fixes @ [ (pos, text ^ "\n") ];
+  Printf.sprintf
+    "  Stopgap (with it, the checker proves the property for this rule; `ol check --fix --stopgap` adds it):\n\
+    \    line %d: add `%s`\n\
+    \  An input contract: the host rejects every event whose %s fact breaks it, before any rule runs.\n\
+    \  It changes no rule or state, only which events are accepted, so it can patch a running\n\
+    \  program; then fix the rule or state what it reads, and remove it.\n"
+    at.line text rel
 
 (* ---------- programs ---------- *)
 
@@ -6225,6 +6307,49 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         error d.ppos "a port's contract can only be about the message's own columns (it is checked on entry)")
     contract_decls;
   let contracts = List.map snd contract_decls in
+  (* --stopgap: input contracts that rule a failing case out (not in a
+     sandbox, which takes none) *)
+  let cols_of rel = match List.assoc_opt rel rels with Some ri -> List.map fst ri.cols | None -> [] in
+  let rel_pos rel = match List.assoc_opt rel rels with Some ri -> ri.rpos | None -> { line = 1; col = 1 } in
+  let stopgap_for f = if !stopgap && not !sandbox then Option.join (within f) else None in
+  let no_stopgap () =
+    if !stopgap && not !sandbox then
+      "  No stopgap: no condition on one input fact this rule reads lets the checker prove it.\n"
+    else ""
+  in
+  (* what counterexamples run (Cex, untrusted): the program, its initial
+     state, and the events the platform makes input facts of; a trace shown
+     is confirmed by the verified tick *)
+  let cex_world =
+    lazy
+      (let msgs =
+         List.filter_map
+           (function DMsg (true, _, name, fields, _) -> Some (name, List.map (fun (_, t) -> core_ty t) fields) | _ -> None)
+           decls
+       in
+       let schema = { C.msgs; exts; contract = contracts; jsons } in
+       let base_rel r = match List.assoc_opt r rels with Some ri -> ri.role = RInput || ri.role = RState | None -> false in
+       {
+         Cexrun.info =
+           {
+             Cexrun.decls = cdecls;
+             strata;
+             next_rules = prog.C.next_rules;
+             keys = List.filter (fun (r, _) -> base_rel r) (keys @ C.platform_keys schema);
+           };
+         schema;
+         init;
+         boots = List.exists (fun (d : C.reldecl) -> d.C.rname = "boot" && d.C.rrole = C.Input) cdecls;
+         fire = None;
+         host =
+           List.exists
+             (fun (d : C.reldecl) ->
+               d.C.rrole = C.Input
+               && (not (List.mem d.C.rname C.platform_names))
+               && not (List.mem_assoc d.C.rname msgs))
+             cdecls;
+       })
+  in
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ contracts @ input_contracts @ List.map snd imports @ List.map snd elaborated in
@@ -6324,16 +6449,19 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
                       Option.value ~default:""
                         (Option.join
                            (within (fun () ->
-                                Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
+                                Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line) ~world:(Lazy.force cex_world)
                                   ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
                                   (rel, pr) r lits)))
                     in
+                    let gap = stopgap_for (fun () -> prop_stopgap cdecls props ~cols_of r pr) in
                     let fix =
                       match Option.join (within (fun () -> prop_fix cdecls props r g pr)) with
-                      | Some lit -> fix_text rp [ lit ] "with it, the checker proves the property for this rule"
+                      | Some lit ->
+                          fix_text ~record:(gap = None) rp [ lit ] "with it, the checker proves the property for this rule"
                       | None -> ""
                     in
-                    explain_failure ~example ~fix c d r rp lits))
+                    let stopgap = match gap with Some s -> stopgap_text (rel_pos rel) s | None -> no_stopgap () in
+                    explain_failure ~example ~fix ~stopgap c d r rp lits))
           writers;
         (d, List.length writers))
       elaborated
@@ -6383,16 +6511,19 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
                 | Some lits ->
                     let example =
                       Option.value ~default:""
-                        (Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line)
+                        (Cex.prop_example ~decls:cdecls ~line_of:(fun _ -> rp.line) ~world:(Lazy.force cex_world)
                            ~valid:(fun d -> C.inv_check (pure_props props) (C.norm d) d)
                            (rel, pr) r lits)
                     in
+                    let gap = stopgap_for (fun () -> prop_stopgap cdecls props ~cols_of r pr) in
                     let fix =
                       match prop_fix cdecls props r g pr with
-                      | Some lit -> fix_text rp [ lit ] "with it, the checker proves the property for this rule"
+                      | Some lit ->
+                          fix_text ~record:(gap = None) rp [ lit ] "with it, the checker proves the property for this rule"
                       | None -> ""
                     in
-                    explain_failure ~example ~fix c d r rp lits))
+                    let stopgap = match gap with Some s -> stopgap_text (rel_pos rel) s | None -> no_stopgap () in
+                    explain_failure ~example ~fix ~stopgap c d r rp lits))
           writers;
         (d, List.length writers))
       nexts
@@ -6693,7 +6824,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         | Some (r1, p1, r2, p2, lits) ->
             let example =
               match
-                Cex.key_example ~decls:cdecls ~strata ~next_rules:prog.C.next_rules
+                Cex.key_example ~decls:cdecls ~strata ~next_rules:prog.C.next_rules ~world:(Lazy.force cex_world)
                   ~is_base:(fun x -> match role_of_rel x with Some (RInput | RState) -> true | _ -> false)
                   ~line_of ~valid r ks r1 r2 lits
               with
@@ -6827,12 +6958,22 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
     Printf.sprintf "answers %s(%s) by %s" src (col src k)
       (String.concat " || " (List.map (fun (t, kt) -> Printf.sprintf "%s(%s)" t (col t kt)) targets))
   in
-  let answer_example =
-    Cex.answer_example ~decls:cdecls ~strata
-      ~is_base:(fun x -> match role_of_rel x with Some (RInput | RState) -> true | _ -> false)
-      ~valid:(fun d ->
-        let d' = C.norm d in
-        List.for_all (fun (x, xs) -> C.key_check d' x xs) (ki @ ks_state @ kd) && C.inv_check (pure_props props) d' d)
+  (* searched once per case: the report and the error both say why *)
+  let answer_examples = Hashtbl.create 4 in
+  let answer_example src k targets qs lits =
+    match Hashtbl.find_opt answer_examples (src, k, targets, qs, lits) with
+    | Some e -> e
+    | None ->
+        let e =
+          Cex.answer_example ~decls:cdecls ~strata ~world:(Lazy.force cex_world)
+            ~is_base:(fun x -> match role_of_rel x with Some (RInput | RState) -> true | _ -> false)
+            ~valid:(fun d ->
+              let d' = C.norm d in
+              List.for_all (fun (x, xs) -> C.key_check d' x xs) (ki @ ks_state @ kd) && C.inv_check (pure_props props) d' d)
+            src k targets qs lits
+        in
+        Hashtbl.replace answer_examples (src, k, targets, qs, lits) e;
+        e
   in
   (* why an answer is not proved: a case of the request no rule answers *)
   let answer_why ((src, k, targets) as a) =

@@ -2060,6 +2060,39 @@ so: then it is a bug unless the program can never reach that state. When it does
 the case needs views to be as the example shows, which the program may never make: state
 a property of those views.
 
+The search for the facts solves linear integer conditions (equalities exactly, by
+elimination, then the bounds the inequalities leave), works back through `++`, `len`,
+`int(...)`, `lower` and `upper`, and tries values of every type: pairs, enums and lists
+too. When the case reads views, the compiler works back to input and state facts a whole
+tick makes those views from, through as many levels of rules as it takes (an aggregate's
+list by finding that many different solutions of its body), and shows those facts
+instead, with the views they make.
+
+**Traces.** When the case needs state, the compiler also looks for events that get there
+from the program's initial state. It tries the events that make the state facts the case
+needs (working back through the next rules that make them) and the events each rule
+reacts to. A trace is shown only after every tick of it has run on the verified tick, on
+the input facts the platform makes of each event (`Platform.inputs_of`), from the initial
+facts, with a `boot` tick first if the program declares `boot`. So it is a run the
+program can really have, and the failure in its last tick is a bug:
+
+```
+  It happens: the program gets there from its initial state with these events (found by the
+  compiler, and confirmed by running each tick of them with the verified tick):
+    1. tick 1001: POST /add, form title=a
+    2. tick 1002: POST /bump/1001
+    3. tick 1003: POST /bump/1001
+    4. tick 1004: GET /
+  In the last tick, the rule at line 13 makes hot(1001, 2), which breaks it: a bug.
+```
+
+Tick ids start above every number in the initial facts, as the runtime's do, and an event
+names what an earlier one made by that tick's id. The search is shrunk to the events the
+failure needs. It is bounded (`OL_CEX_SECS` seconds per failure, 2 by default;
+`OL_CEX_DEBUG=1` prints what it tried), so a message without a trace means none was
+found, not that none exists. Like the facts, a trace is untrusted: it only explains a
+failure the verified checker has already reported.
+
 **Suggested fixes** are found by trying small edits (`not` the fact one rule reacts to in
 the other rule; `not R(key, _)` in a rule that creates `R` facts; the failing part of a
 property as a condition) and keeping one only if the verified checker proves the failing
@@ -2067,6 +2100,28 @@ case with it. `ol check FILE --fix` applies them to the file and checks again, u
 passes or has nothing more to suggest. A fix is still an edit to read: it can make a rule
 fire less often than intended (`n + 10 <= 100` keeps scores in bounds by not adding to
 high ones).
+
+**Stopgaps: `--stopgap`.** A running program that does something it should not can be
+patched before the real fix is worked out. `ol check FILE --stopgap` also suggests, for a
+failing property, an input contract that rules the case out. It takes the failing part of
+the property as a condition on the columns of one input fact the rule reads, guarded by
+the rule's own conditions on that fact, so it rejects only the events the rule would turn
+into a fact that breaks the property:
+
+```
+  Stopgap (with it, the checker proves the property for this rule; `ol check --fix --stopgap` adds it):
+    line 2: add `checked ev(a, b) => !(500 < a && 2000 < b && (a + b) == 3337) || (((a * 3) + b) < 4000).`
+```
+
+It is suggested only when the verified checker proves the property with it (input
+contracts are premises of the proofs), and `ol check FILE --fix --stopgap` adds it in
+place of the rule fix. It changes no rule or state, only which events are accepted: the
+host rejects a whole event that breaks it before any rule runs. When the case needs state
+or more than one input fact, no condition on one input rules it out, and the message says
+so. A stopgap hides the bug rather than fixing it, which is why it is off by default:
+without the flag, the suggestions are only fixes to the rules. Fix the rule or state a
+property of what it reads, then remove the stopgap. A sandboxed program takes no input
+contracts, so it gets no stopgaps.
 
 ### What was proved: `--show-core`
 

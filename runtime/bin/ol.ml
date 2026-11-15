@@ -1,6 +1,6 @@
 (* ol: the outcome-lang compiler and web runtime.
 
-     ol check FILE [--strict] [--fix] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
+     ol check FILE [--strict] [--fix] [--stopgap] [--fresh] [--sandbox] [--deterministic] [--show-core] [--report] [--bounds] [--tick-bound]
      ol check FILE --sandbox --strict --admission [LIMITS] [--memory-mib N]
                                       everything the HTTP sandbox host requires of FILE (the tick bound
                                       under the limits, HTTP-only inputs and outputs, a Wasm module that
@@ -95,6 +95,10 @@ let read_file f =
    verified checker) and compile again, until it compiles or has none *)
 let fix = Array.exists (( = ) "--fix") Sys.argv
 
+(* --stopgap: also suggest input contracts that rule a failing case out
+   (Elab.stopgap); with --fix, apply those instead of the rule fixes *)
+let () = if Array.exists (( = ) "--stopgap") Sys.argv then Elab.stopgap := true
+
 let apply_fixes file (fixes : (Ast.pos * string) list) =
   let src = read_file file in
   let starts = ref [ 0 ] in
@@ -115,7 +119,8 @@ let apply_fixes file (fixes : (Ast.pos * string) list) =
   close_out oc;
   List.iter
     (fun ((p : Ast.pos), text) ->
-      Printf.printf "%s:%d: fixed: added `%s`\n%!" file p.line (String.sub text 2 (String.length text - 2)))
+      let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in
+      Printf.printf "%s:%d: fixed: added `%s`\n%!" file p.line shown)
     (List.rev sorted)
 
 let fresh = Array.exists (( = ) "--fresh") Sys.argv
@@ -144,7 +149,10 @@ let rec compile ?(round = 1) file =
         file !Elab.check_mb !Elab.doing;
       exit 1
   | Ast.Error (p, msg) ->
-    let own = List.filter (fun ((q : Ast.pos), _) -> Ast.file_of q = None) !Elab.fixes in
+    (* the file's own fixes (Elab.compile names its positions file 0), not a module's *)
+    let own =
+      List.filter (fun ((q : Ast.pos), _) -> match Ast.file_of q with None -> true | Some f -> f = file) !Elab.fixes
+    in
     if fix && own <> [] && round <= 20 then begin
       apply_fixes file own;
       compile ~round:(round + 1) file
@@ -830,7 +838,7 @@ let () =
            | _ -> [])
       in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
         | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db r
         | "--port" :: n :: r -> opts (int_of_string n) db r
         | "--db" :: f :: r -> opts port (Some f) r
@@ -881,7 +889,7 @@ let () =
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
         | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (int_of_string n) db r
@@ -917,5 +925,5 @@ let () =
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite] [--record LOG] [--workers N] [--remote-workers HOST:PORT,... --worker-key FILE] [--gen OUT.cmxs] | ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_endline "usage: ol check FILE [--strict] [--fix] [--stopgap] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite] [--record LOG] [--workers N] [--remote-workers HOST:PORT,... --worker-key FILE] [--gen OUT.cmxs] | ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
       exit 2
