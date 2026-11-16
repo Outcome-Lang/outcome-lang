@@ -1,0 +1,1094 @@
+(** * Aggregates kept up to date: the counting core
+
+    [Elab.expand_aggregates] writes [count()], [sum(e)], [min(e)] and
+    [max(e)] as a collect rule [A(gs.., collect(t)) :- P(ps), rest.] (one
+    tuple per body solution) and a rule folding each group's list. That
+    meaning is the specification here: nothing in this file changes what a
+    program computes.
+
+    For a collect rule whose body is one positive atom followed by
+    negations, guards and bindings ([ashape]), every fact of [P] gives at
+    most one solution, hence at most one (group, value) pair ([pair_at]).
+    A group store ([gmap]) keeps, for every pair, how many facts give it
+    ([gcount_of]), and per group the set of values present with the
+    summaries a fold needs (how many, their sum, how many are not
+    integers). A change of the database is applied by removing the pairs
+    of the facts that may have lost or changed theirs and adding the pairs
+    of the facts that may have gained or changed theirs ([patch_groups],
+    [patch_groups_ok]): only those facts are evaluated, so a one-row change
+    costs a few map operations whatever the size of the relation.
+
+    [render_a] lists the collect rule's facts from a store, and is exactly
+    the rule's output on the database the store counts ([render_a_iff]). *)
+
+From Stdlib Require Import List String Bool ZArith Lia Permutation Sorting.Sorted SetoidList Orders.
+From OC Require Import Types Order Expr Rules Safety.
+Import ListNotations.
+Open Scope list_scope.
+
+(** ** The shape: one positive atom, then negations, guards and bindings *)
+
+Record ashape := mk_ashape {
+  sh_rel : rel;
+  sh_pats : list pat;
+  sh_rest : list literal;
+  sh_args : list expr;       (* the group columns *)
+  sh_val : expr              (* the collected value *)
+}.
+
+(** Whether an atom is matched by some fact: the database's answer, or one
+    computed through an index ([AggTick]). *)
+Definition oracle : Type := env -> rel -> list pat -> bool.
+
+Definition db_oracle (D : db) : oracle := fun E r ps => existsb (matches E r ps) D.
+
+Definition rest_lit_ok (l : literal) : bool :=
+  match l with LNeg _ _ | LGuard _ | LBind _ _ => true | _ => false end.
+
+Fixpoint rest_eval (o : oracle) (ls : list literal) (E : env) : option env :=
+  match ls with
+  | [] => Some E
+  | LNeg r ps :: ls' => if o E r ps then None else rest_eval o ls' E
+  | LBind x e :: ls' => match eval E e with Some v => rest_eval o ls' ((x, v) :: E) | None => None end
+  | LGuard e :: ls' => match eval E e with Some (VBool true) => rest_eval o ls' E | _ => None end
+  | _ :: _ => None
+  end.
+
+Definition opt_list {A : Type} (o : option A) : list A := match o with Some x => [x] | None => [] end.
+
+Lemma rest_eval_body : forall D ls E, forallb rest_lit_ok ls = true ->
+  eval_body D ls E = opt_list (rest_eval (db_oracle D) ls E).
+Proof.
+  intros D ls. induction ls as [|l ls IH]; intros E H; [reflexivity |].
+  cbn [forallb] in H. apply andb_true_iff in H as [Hl H].
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [rest_lit_ok] in Hl; try discriminate;
+    cbn [eval_body rest_eval]; unfold db_oracle.
+  - destruct (existsb (matches E r ps) D); [reflexivity | apply IH, H].
+  - destruct (eval E e); [apply IH, H | reflexivity].
+  - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH, H | reflexivity].
+Qed.
+
+(** Two oracles that agree on the negated atoms evaluate the rest alike. *)
+Lemma rest_eval_ext : forall o1 o2 ls E,
+  (forall E' r ps, In (LNeg r ps) ls -> o1 E' r ps = o2 E' r ps) ->
+  rest_eval o1 ls E = rest_eval o2 ls E.
+Proof.
+  intros o1 o2 ls. induction ls as [|l ls IH]; intros E H; [reflexivity |].
+  assert (H' : forall E' r ps, In (LNeg r ps) ls -> o1 E' r ps = o2 E' r ps) by (intros; apply H; right; assumption).
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [rest_eval]; try reflexivity.
+  - rewrite (H E r ps (or_introl eq_refl)). destruct (o2 E r ps); [reflexivity | apply IH, H'].
+  - destruct (eval E e); [apply IH, H' | reflexivity].
+  - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH, H' | reflexivity].
+Qed.
+
+(** The pair one fact gives: its group key and value. *)
+Definition pair_at (o : oracle) (sh : ashape) (f : fact) : option (list value * value) :=
+  if String.eqb (fst f) (sh_rel sh) then
+    match match_pats [] (sh_pats sh) (snd f) with
+    | Some E0 =>
+        match rest_eval o (sh_rest sh) E0 with
+        | Some E =>
+            match eval_exprs E (sh_args sh), eval E (sh_val sh) with
+            | Some k, Some v => Some (k, v)
+            | _, _ => None
+            end
+        | None => None
+        end
+    | None => None
+    end
+  else None.
+
+Definition shape_of (r : rule) : option ashape :=
+  match ragg r, body r with
+  | Some e, LPos x ps :: rest => if forallb rest_lit_ok rest then Some (mk_ashape x ps rest (head_args r) e) else None
+  | _, _ => None
+  end.
+
+Lemma shape_of_spec : forall r sh, shape_of r = Some sh ->
+  ragg r = Some (sh_val sh) /\ body r = LPos (sh_rel sh) (sh_pats sh) :: sh_rest sh /\
+  head_args r = sh_args sh /\ forallb rest_lit_ok (sh_rest sh) = true.
+Proof.
+  intros r sh H. unfold shape_of in H.
+  destruct (ragg r) as [e|] eqn:Ea; [| discriminate].
+  destruct (body r) as [|[x ps | | | |] rest] eqn:Eb; try discriminate.
+  destruct (forallb rest_lit_ok rest) eqn:Er; [| discriminate].
+  injection H as <-. cbn. auto.
+Qed.
+
+Lemma pair_at_some : forall o sh (f : fact) k v, pair_at o sh f = Some (k, v) <->
+  fst f = sh_rel sh /\ exists E0 E, match_pats [] (sh_pats sh) (snd f) = Some E0 /\
+    rest_eval o (sh_rest sh) E0 = Some E /\ eval_exprs E (sh_args sh) = Some k /\ eval E (sh_val sh) = Some v.
+Proof.
+  intros o sh f k v. unfold pair_at. split.
+  - intros H. destruct (String.eqb (fst f) (sh_rel sh)) eqn:Er; [| discriminate].
+    destruct (match_pats [] (sh_pats sh) (snd f)) as [E0|] eqn:Em; [| discriminate].
+    destruct (rest_eval o (sh_rest sh) E0) as [E1|] eqn:Ee; [| discriminate].
+    destruct (eval_exprs E1 (sh_args sh)) as [k'|] eqn:Ek; [| discriminate].
+    destruct (eval E1 (sh_val sh)) as [v'|] eqn:Ev; [| discriminate].
+    injection H as <- <-. split; [apply String.eqb_eq, Er |]. exists E0, E1. auto.
+  - intros [Hr [E0 [E [Hm [He [Hk Hv]]]]]]. rewrite (proj2 (String.eqb_eq _ _) Hr), Hm, He, Hk, Hv. reflexivity.
+Qed.
+
+(** A collect rule of this shape pairs exactly what its facts give. *)
+Lemma agg_pairs_shape : forall D r sh k v, shape_of r = Some sh ->
+  (In (k, v) (agg_pairs D r (sh_val sh)) <-> exists f, In f D /\ pair_at (db_oracle D) sh f = Some (k, v)).
+Proof.
+  intros D r sh k v Hs. destruct (shape_of_spec r sh Hs) as [_ [Hb [Ha Hr]]].
+  rewrite in_agg_pairs, Hb, Ha. cbn [eval_body]. split.
+  - intros [E [HE [Hk Hv]]]. apply in_flat_map in HE as [f [Hf HE]]. exists f. split; [exact Hf |].
+    cbv beta in HE.
+    destruct (String.eqb (fst f) (sh_rel sh)) eqn:Er; [| destruct HE].
+    destruct (match_pats [] (sh_pats sh) (snd f)) as [E0|] eqn:Em; [| destruct HE].
+    rewrite (rest_eval_body D _ E0 Hr) in HE.
+    destruct (rest_eval (db_oracle D) (sh_rest sh) E0) as [E1|] eqn:Ee; [| destruct HE].
+    destruct HE as [HE | []]. subst E1.
+    apply pair_at_some. split; [apply String.eqb_eq, Er |]. exists E0, E. auto.
+  - intros [f [Hf Hp]]. apply pair_at_some in Hp as [Hr0 [E0 [E1 [Em [Ee [Ek Ev]]]]]].
+    exists E1. split; [| split; [exact Ek | exact Ev]].
+    apply in_flat_map. exists f. split; [exact Hf |].
+    assert (G : forall g : fact, fst g = sh_rel sh -> match_pats [] (sh_pats sh) (snd g) = Some E0 ->
+       In E1 (if String.eqb (fst g) (sh_rel sh) then
+                match match_pats [] (sh_pats sh) (snd g) with Some E' => eval_body D (sh_rest sh) E' | None => [] end
+              else [])).
+    { intros g Hg Hmg. rewrite (proj2 (String.eqb_eq _ _) Hg), Hmg, (rest_eval_body D _ E0 Hr), Ee. left. reflexivity. }
+    exact (G f Hr0 Em).
+Qed.
+
+Lemma pair_at_rel : forall o sh f k v, pair_at o sh f = Some (k, v) -> fst f = sh_rel sh.
+Proof.
+  intros o sh f k v H. unfold pair_at in H. destruct (String.eqb (fst f) (sh_rel sh)) eqn:E; [| discriminate].
+  apply String.eqb_eq, E.
+Qed.
+
+(** ** Counting the facts that give a pair *)
+
+Definition kv_is (k : list value) (v : value) (p : option (list value * value)) : bool :=
+  match p with Some (k', v') => vals_eqb k' k && value_eqb v' v | None => false end.
+
+Lemma kv_is_iff : forall k v p, kv_is k v p = true <-> p = Some (k, v).
+Proof.
+  intros k v [[k' v']|]; cbn; [| split; discriminate].
+  rewrite andb_true_iff, vals_eqb_iff. split.
+  - intros [-> H]. apply value_eqb_eq in H. subst. reflexivity.
+  - intros E. injection E as -> ->. split; [reflexivity |]. unfold value_eqb.
+    destruct (value_eq_dec v v); congruence.
+Qed.
+
+Definition ccount (o : oracle) (sh : ashape) (L : list fact) (k : list value) (v : value) : nat :=
+  length (filter (fun f => kv_is k v (pair_at o sh f)) L).
+
+Lemma ccount_app : forall o sh L1 L2 k v, ccount o sh (L1 ++ L2) k v = ccount o sh L1 k v + ccount o sh L2 k v.
+Proof. intros. unfold ccount. rewrite filter_app, length_app. reflexivity. Qed.
+
+Lemma filter_perm : forall {A : Type} (p : A -> bool) l1 l2, Permutation l1 l2 -> Permutation (filter p l1) (filter p l2).
+Proof.
+  intros A p l1 l2 H. induction H as [| x l1 l2 _ IH | x y l | l1 l2 l3 _ IH1 _ IH2]; cbn [filter].
+  - constructor.
+  - destruct (p x); [constructor; exact IH | exact IH].
+  - destruct (p x), (p y); first [apply perm_swap | apply perm_skip, Permutation_refl | apply Permutation_refl].
+  - exact (perm_trans IH1 IH2).
+Qed.
+
+Lemma ccount_perm : forall o sh L1 L2 k v, Permutation L1 L2 -> ccount o sh L1 k v = ccount o sh L2 k v.
+Proof. intros. unfold ccount. apply Permutation_length, filter_perm. assumption. Qed.
+
+Lemma ccount_ext : forall o1 o2 sh L k v, (forall f, In f L -> pair_at o1 sh f = pair_at o2 sh f) ->
+  ccount o1 sh L k v = ccount o2 sh L k v.
+Proof.
+  intros o1 o2 sh L k v H. unfold ccount. f_equal. apply filter_ext_in. intros f Hf. rewrite (H f Hf). reflexivity.
+Qed.
+
+Lemma ccount_pos : forall o sh L k v, 0 < ccount o sh L k v <-> exists f, In f L /\ pair_at o sh f = Some (k, v).
+Proof.
+  intros o sh L k v. unfold ccount. split.
+  - intros H. destruct (filter (fun f => kv_is k v (pair_at o sh f)) L) as [|f l] eqn:E; [cbn in H; lia |].
+    assert (Hf : In f (filter (fun f => kv_is k v (pair_at o sh f)) L)) by (rewrite E; left; reflexivity).
+    apply filter_In in Hf as [Hf Hk]. exists f. split; [exact Hf | apply kv_is_iff, Hk].
+  - intros [f [Hf Hp]]. assert (Hin : In f (filter (fun f => kv_is k v (pair_at o sh f)) L)).
+    { apply filter_In. split; [exact Hf | apply kv_is_iff, Hp]. }
+    destruct (filter _ L); [destruct Hin | cbn; lia].
+Qed.
+
+Lemma filter_filter_local : forall {A : Type} (p q : A -> bool) l, filter p (filter q l) = filter (fun x => q x && p x) l.
+Proof.
+  intros A p q l. induction l as [|x l IH]; [reflexivity |]. cbn [filter].
+  destruct (q x); cbn [andb filter]; [destruct (p x); [f_equal |]; exact IH | exact IH].
+Qed.
+
+(** Facts of other relations give nothing. *)
+Lemma ccount_rel : forall o sh L k v,
+  ccount o sh L k v = ccount o sh (filter (fun f : fact => String.eqb (fst f) (sh_rel sh)) L) k v.
+Proof.
+  intros o sh L k v. unfold ccount. rewrite filter_filter_local.
+  f_equal. apply filter_ext. intros f. cbv beta. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
+  - rewrite (proj2 (String.eqb_eq _ _) (pair_at_rel o sh f k0 v0 Ep)). reflexivity.
+  - destruct (String.eqb (fst f) (sh_rel sh)); reflexivity.
+Qed.
+
+Lemma value_eqb_refl_local : forall v, value_eqb v v = true.
+Proof. intros v. unfold value_eqb. destruct (value_eq_dec v v); congruence. Qed.
+
+Lemma value_eqb_neq_local : forall v w, v <> w -> value_eqb v w = false.
+Proof. intros v w N. unfold value_eqb. destruct (value_eq_dec v w); congruence. Qed.
+
+(** ** Group stores *)
+
+(** The integer a fold reads from a collected value: the value, or its
+    first part when the value is a tuple of the value and the body's
+    variables. *)
+Definition fval (proj : bool) (v : value) : option Z :=
+  match (if proj then match v with VPair a _ => Some a | _ => None end else Some v) with
+  | Some (VInt z) => Some z
+  | _ => None
+  end.
+
+Definition zval (proj : bool) (v : value) : Z := match fval proj v with Some z => z | None => 0%Z end.
+Definition isbad (proj : bool) (v : value) : bool := match fval proj v with Some _ => false | None => true end.
+
+Record grp := mk_grp {
+  g_set : ValueSet.t;        (* the values some fact gives *)
+  g_more : VMap.t nat;       (* a value given by c + 1 facts, c >= 1: c *)
+  g_n : nat;                 (* how many values *)
+  g_sum : Z;                 (* the sum of their integers *)
+  g_bad : nat                (* how many have no integer *)
+}.
+
+Definition g_empty : grp := mk_grp ValueSet.empty (VMap.empty nat) 0 0%Z 0.
+
+Definition gcount (g : grp) (v : value) : nat :=
+  if ValueSet.mem v (g_set g) then S (match VMap.find v (g_more g) with Some c => c | None => 0 end) else 0.
+
+Definition sumz (l : list Z) : Z := fold_right Z.add 0%Z l.
+
+Definition g_wf (proj : bool) (g : grp) : Prop :=
+  (forall v c, VMap.find v (g_more g) = Some c -> ValueSet.In v (g_set g) /\ 0 < c) /\
+  g_n g = length (ValueSet.elements (g_set g)) /\
+  g_bad g = length (filter (isbad proj) (ValueSet.elements (g_set g))) /\
+  g_sum g = sumz (map (zval proj) (ValueSet.elements (g_set g))).
+
+Definition ginc (proj : bool) (g : grp) (v : value) : grp :=
+  if ValueSet.mem v (g_set g) then
+    mk_grp (g_set g) (VMap.add v (S (match VMap.find v (g_more g) with Some c => c | None => 0 end)) (g_more g))
+      (g_n g) (g_sum g) (g_bad g)
+  else
+    mk_grp (ValueSet.add v (g_set g)) (g_more g) (S (g_n g)) (g_sum g + zval proj v)%Z
+      (if isbad proj v then S (g_bad g) else g_bad g).
+
+Definition gdec (proj : bool) (g : grp) (v : value) : grp :=
+  match VMap.find v (g_more g) with
+  | Some (S (S c)) => mk_grp (g_set g) (VMap.add v (S c) (g_more g)) (g_n g) (g_sum g) (g_bad g)
+  | Some _ => mk_grp (g_set g) (VMap.remove v (g_more g)) (g_n g) (g_sum g) (g_bad g)
+  | None =>
+      if ValueSet.mem v (g_set g) then
+        mk_grp (ValueSet.remove v (g_set g)) (g_more g) (pred (g_n g)) (g_sum g - zval proj v)%Z
+          (if isbad proj v then pred (g_bad g) else g_bad g)
+      else g
+  end.
+
+(** *** The elements of a value set *)
+
+Lemma vs_elements_in : forall s x, In x (ValueSet.elements s) <-> ValueSet.In x s.
+Proof.
+  intros s x. rewrite <- ValueSet.elements_spec1, InA_alt. split.
+  - intros H. exists x. split; [reflexivity | exact H].
+  - intros [y [E H]]. unfold ValueOT.eq in E. subst y. exact H.
+Qed.
+
+Lemma vs_elements_nodup : forall s, NoDup (ValueSet.elements s).
+Proof.
+  intros s. pose proof (ValueSet.elements_spec2w s) as H. induction H as [|x l Hx _ IH]; constructor; [| exact IH].
+  intros Hin. apply Hx. apply InA_alt. exists x. split; [reflexivity | exact Hin].
+Qed.
+
+Lemma vs_elements_sorted : forall s, StronglySorted vlt (ValueSet.elements s).
+Proof.
+  intros s. apply Sorted_StronglySorted; [intros a b c; apply value_cmp_trans |].
+  exact (ValueSet.elements_spec2 s).
+Qed.
+
+Lemma vs_mem_iff : forall v s, ValueSet.mem v s = true <-> ValueSet.In v s.
+Proof. intros v s. apply ValueSet.mem_spec. Qed.
+
+Lemma vs_mem_empty : forall v, ValueSet.mem v ValueSet.empty = false.
+Proof.
+  intros v. destruct (ValueSet.mem v ValueSet.empty) eqn:M; [| reflexivity].
+  apply vs_mem_iff in M. destruct (ValueSet.empty_spec M).
+Qed.
+
+Lemma vs_mem_add_other : forall v w s, v <> w -> ValueSet.mem w (ValueSet.add v s) = ValueSet.mem w s.
+Proof.
+  intros v w s N. apply Bool.eq_iff_eq_true. rewrite !vs_mem_iff, ValueSet.add_spec. unfold ValueOT.eq.
+  split; [intros [E | H]; [congruence | exact H] | intros H; right; exact H].
+Qed.
+
+Lemma vs_mem_remove_other : forall v w s, v <> w -> ValueSet.mem w (ValueSet.remove v s) = ValueSet.mem w s.
+Proof.
+  intros v w s N. apply Bool.eq_iff_eq_true. rewrite !vs_mem_iff, ValueSet.remove_spec. unfold ValueOT.eq.
+  split; [intros [H _]; exact H | intros H; split; [exact H | congruence]].
+Qed.
+
+Lemma vs_mem_add_same : forall v s, ValueSet.mem v (ValueSet.add v s) = true.
+Proof. intros v s. apply vs_mem_iff, ValueSet.add_spec. left. reflexivity. Qed.
+
+Lemma vs_mem_remove_same : forall v s, ValueSet.mem v (ValueSet.remove v s) = false.
+Proof.
+  intros v s. destruct (ValueSet.mem v (ValueSet.remove v s)) eqn:E; [| reflexivity].
+  apply vs_mem_iff, ValueSet.remove_spec in E as [_ N]. exfalso. apply N. reflexivity.
+Qed.
+
+Lemma vs_add_perm : forall v s, ~ ValueSet.In v s ->
+  Permutation (ValueSet.elements (ValueSet.add v s)) (v :: ValueSet.elements s).
+Proof.
+  intros v s Hn. apply NoDup_Permutation; [apply vs_elements_nodup | |].
+  - constructor; [rewrite vs_elements_in; exact Hn | apply vs_elements_nodup].
+  - intros x. cbn [In]. rewrite !vs_elements_in, ValueSet.add_spec. unfold ValueOT.eq.
+    split; intros [H | H]; auto.
+Qed.
+
+Lemma vs_remove_perm : forall v s, ValueSet.In v s ->
+  Permutation (ValueSet.elements s) (v :: ValueSet.elements (ValueSet.remove v s)).
+Proof.
+  intros v s Hv. apply NoDup_Permutation; [apply vs_elements_nodup | |].
+  - constructor; [rewrite vs_elements_in, ValueSet.remove_spec; intros [_ N]; apply N; reflexivity | apply vs_elements_nodup].
+  - intros x. cbn [In]. rewrite !vs_elements_in, ValueSet.remove_spec. unfold ValueOT.eq. split.
+    + intros H. destruct (value_eq_dec v x) as [E | N]; [left; exact E | right; split; [exact H | congruence]].
+    + intros [<- | [H _]]; [exact Hv | exact H].
+Qed.
+
+Lemma sumz_perm : forall l1 l2, Permutation l1 l2 -> sumz l1 = sumz l2.
+Proof. intros l1 l2 H. unfold sumz. induction H as [| x l l' _ IH | x y l | l l' l'' _ IH1 _ IH2]; cbn [fold_right]; lia. Qed.
+
+Lemma summaries_perm : forall proj l1 l2, Permutation l1 l2 ->
+  length l1 = length l2 /\ length (filter (isbad proj) l1) = length (filter (isbad proj) l2) /\
+  sumz (map (zval proj) l1) = sumz (map (zval proj) l2).
+Proof.
+  intros proj l1 l2 H. split; [apply Permutation_length, H |].
+  split; [apply Permutation_length, filter_perm, H | apply sumz_perm, Permutation_map, H].
+Qed.
+
+(** *** One fact more or less *)
+
+Lemma vs_elements_empty : ValueSet.elements ValueSet.empty = [].
+Proof.
+  destruct (ValueSet.elements ValueSet.empty) as [|x l] eqn:H; [reflexivity |].
+  exfalso. assert (Hx : In x (ValueSet.elements ValueSet.empty)) by (rewrite H; left; reflexivity).
+  apply vs_elements_in in Hx. exact (ValueSet.empty_spec Hx).
+Qed.
+
+Lemma g_empty_wf : forall proj, g_wf proj g_empty.
+Proof.
+  intros proj. unfold g_wf, g_empty. cbn [g_more g_set g_n g_bad g_sum].
+  rewrite vs_elements_empty. split; [| repeat split].
+  intros v c Hc. rewrite VMapF.empty_o in Hc. discriminate.
+Qed.
+
+Lemma gcount_pos : forall g v, 0 < gcount g v <-> ValueSet.In v (g_set g).
+Proof.
+  intros g v. unfold gcount. destruct (ValueSet.mem v (g_set g)) eqn:E.
+  - split; [intros _; apply vs_mem_iff, E | lia].
+  - split; [lia | intros H; apply vs_mem_iff in H; congruence].
+Qed.
+
+Lemma gcount_inc : forall proj g v w, g_wf proj g ->
+  gcount (ginc proj g v) w = gcount g w + (if value_eqb v w then 1 else 0).
+Proof.
+  intros proj g v w [Hm _]. unfold ginc.
+  destruct (ValueSet.mem v (g_set g)) eqn:Ev; unfold gcount; cbn [g_set g_more].
+  - destruct (value_eq_dec v w) as [<- | N].
+    + rewrite Ev, VMapF.add_eq_o by reflexivity. rewrite (value_eqb_refl_local v). lia.
+    + rewrite VMapF.add_neq_o by exact N. rewrite (value_eqb_neq_local v w N). lia.
+  - destruct (value_eq_dec v w) as [<- | N].
+    + rewrite vs_mem_add_same, Ev, (value_eqb_refl_local v).
+      destruct (VMap.find v (g_more g)) as [c|] eqn:F; [| lia].
+      exfalso. destruct (Hm v c F) as [Hin _]. apply vs_mem_iff in Hin. congruence.
+    + rewrite (vs_mem_add_other v w _ N), (value_eqb_neq_local v w N). lia.
+Qed.
+
+Lemma gcount_dec : forall proj g v w, g_wf proj g ->
+  gcount (gdec proj g v) w = gcount g w - (if value_eqb v w then 1 else 0).
+Proof.
+  intros proj g v w [Hm _]. unfold gdec.
+  destruct (VMap.find v (g_more g)) as [c|] eqn:F.
+  - destruct (Hm v c F) as [Hin Hc]. apply vs_mem_iff in Hin.
+    destruct c as [|[|c]]; [lia | |]; unfold gcount; cbn [g_set g_more].
+    + destruct (value_eq_dec v w) as [<- | N].
+      * rewrite Hin, VMapF.remove_eq_o by reflexivity. rewrite F, (value_eqb_refl_local v). lia.
+      * rewrite VMapF.remove_neq_o by exact N. rewrite (value_eqb_neq_local v w N). lia.
+    + destruct (value_eq_dec v w) as [<- | N].
+      * rewrite Hin, VMapF.add_eq_o by reflexivity. rewrite F, (value_eqb_refl_local v). lia.
+      * rewrite VMapF.add_neq_o by exact N. rewrite (value_eqb_neq_local v w N). lia.
+  - destruct (ValueSet.mem v (g_set g)) eqn:Ev.
+    + unfold gcount; cbn [g_set g_more]. destruct (value_eq_dec v w) as [<- | N].
+      * rewrite vs_mem_remove_same, Ev, F, (value_eqb_refl_local v). lia.
+      * rewrite (vs_mem_remove_other v w _ N), (value_eqb_neq_local v w N). lia.
+    + destruct (value_eq_dec v w) as [<- | N].
+      * unfold gcount. rewrite Ev, (value_eqb_refl_local v). reflexivity.
+      * rewrite (value_eqb_neq_local v w N). lia.
+Qed.
+
+Lemma ginc_wf : forall proj g v, g_wf proj g -> g_wf proj (ginc proj g v) /\ ValueSet.In v (g_set (ginc proj g v)).
+Proof.
+  intros proj g v W. pose proof W as [Hm [Hn [Hb Hs]]]. unfold ginc, g_wf.
+  destruct (ValueSet.mem v (g_set g)) eqn:Ev; cbn [g_set g_more g_n g_bad g_sum].
+  - split; [| apply vs_mem_iff, Ev]. split; [| split; [exact Hn | split; assumption]].
+    intros w c Hc. rewrite VMapF.add_o in Hc. destruct (VMap.E.eq_dec v w) as [E | N].
+    + change (v = w) in E. subst w. injection Hc as <-. split; [apply vs_mem_iff, Ev | lia].
+    + exact (Hm w c Hc).
+  - assert (Hv : ~ ValueSet.In v (g_set g)) by (intros H; apply vs_mem_iff in H; congruence).
+    pose proof (vs_add_perm v _ Hv) as P. destruct (summaries_perm proj _ _ P) as [P1 [P2 P3]].
+    split; [| apply ValueSet.add_spec; left; reflexivity].
+    split; [| split; [| split]].
+    + intros w c Hc. destruct (Hm w c Hc) as [Hw Hc0]. split; [apply ValueSet.add_spec; right; exact Hw | exact Hc0].
+    + rewrite (Permutation_length P). cbn [length]. rewrite Hn. reflexivity.
+    + rewrite P2. cbn [filter]. destruct (isbad proj v); cbn [length]; rewrite Hb; reflexivity.
+    + rewrite P3. cbn [map]. unfold sumz at 1. cbn [fold_right]. fold (sumz (map (zval proj) (ValueSet.elements (g_set g)))).
+      rewrite Hs. lia.
+Qed.
+
+Lemma gdec_wf : forall proj g v, g_wf proj g -> g_wf proj (gdec proj g v).
+Proof.
+  intros proj g v W. pose proof W as [Hm [Hn [Hb Hs]]]. unfold gdec, g_wf.
+  destruct (VMap.find v (g_more g)) as [c|] eqn:F.
+  - destruct (Hm v c F) as [Hin Hc]. destruct c as [|[|c]]; [lia | |]; cbn [g_set g_more g_n g_bad g_sum].
+    + split; [| split; [exact Hn | split; assumption]].
+      intros w c' Hc'. rewrite VMapF.remove_o in Hc'. destruct (VMap.E.eq_dec v w); [discriminate | exact (Hm w c' Hc')].
+    + split; [| split; [exact Hn | split; assumption]].
+      intros w c' Hc'. rewrite VMapF.add_o in Hc'. destruct (VMap.E.eq_dec v w) as [E | N].
+      * change (v = w) in E. subst w. injection Hc' as <-. split; [exact Hin | lia].
+      * exact (Hm w c' Hc').
+  - destruct (ValueSet.mem v (g_set g)) eqn:Ev; [| exact W]. cbn [g_set g_more g_n g_bad g_sum].
+    apply vs_mem_iff in Ev.
+    pose proof (vs_remove_perm v _ Ev) as P. destruct (summaries_perm proj _ _ P) as [P1 [P2 P3]].
+    split; [| split; [| split]].
+    + intros w c Hc. destruct (Hm w c Hc) as [Hw Hc0]. split; [| exact Hc0].
+      apply ValueSet.remove_spec. split; [exact Hw |]. unfold ValueOT.eq. intros E. subst w. congruence.
+    + rewrite Hn, (Permutation_length P). reflexivity.
+    + rewrite Hb, P2. cbn [filter]. destruct (isbad proj v); cbn [length]; reflexivity.
+    + rewrite Hs, P3. cbn [map]. unfold sumz at 1. cbn [fold_right]. fold (sumz (map (zval proj) (ValueSet.elements (ValueSet.remove v (g_set g))))). lia.
+Qed.
+
+(** *** Groups by key *)
+
+Definition gmap := VMap.t grp.
+
+Definition gfind (G : gmap) (k : list value) : grp :=
+  match VMap.find (list_to_value k) G with Some g => g | None => g_empty end.
+
+Definition gcount_of (G : gmap) (k : list value) (v : value) : nat := gcount (gfind G k) v.
+
+Definition minc (proj : bool) (G : gmap) (k : list value) (v : value) : gmap :=
+  VMap.add (list_to_value k) (ginc proj (gfind G k) v) G.
+
+Definition mdec (proj : bool) (G : gmap) (k : list value) (v : value) : gmap :=
+  match VMap.find (list_to_value k) G with
+  | Some g =>
+      let g' := gdec proj g v in
+      if ValueSet.is_empty (g_set g') then VMap.remove (list_to_value k) G else VMap.add (list_to_value k) g' G
+  | None => G
+  end.
+
+(** Every group is well formed and has a value; its key is a list. *)
+Definition gmap_wf (proj : bool) (G : gmap) : Prop :=
+  forall kv g, VMap.find kv G = Some g ->
+    g_wf proj g /\ (exists v, ValueSet.In v (g_set g)) /\ kv = list_to_value (elems kv).
+
+Lemma elems_list_to_value : forall k, elems (list_to_value k) = k.
+Proof. induction k as [|x k IH]; cbn; [reflexivity | rewrite IH; reflexivity]. Qed.
+
+Lemma gmap_empty_wf : forall proj, gmap_wf proj (VMap.empty grp).
+Proof. intros proj kv g H. rewrite VMapF.empty_o in H. discriminate. Qed.
+
+Lemma gfind_wf : forall proj G k, gmap_wf proj G -> g_wf proj (gfind G k).
+Proof.
+  intros proj G k W. unfold gfind.
+  destruct (VMap.find (list_to_value k) G) as [g|] eqn:E; [exact (proj1 (W _ _ E)) | apply g_empty_wf].
+Qed.
+
+Lemma gfind_add : forall G k k' g, gfind (VMap.add (list_to_value k) g G) k' = if vals_eqb k k' then g else gfind G k'.
+Proof.
+  intros G k k' g. unfold gfind. rewrite VMapF.add_o.
+  destruct (VMap.E.eq_dec (list_to_value k) (list_to_value k')) as [E | N]; destruct (vals_eqb k k') eqn:B.
+  - reflexivity.
+  - change (list_to_value k = list_to_value k') in E. apply list_to_value_inj in E. subst k'.
+    rewrite (proj2 (vals_eqb_iff k k) eq_refl) in B. discriminate.
+  - apply vals_eqb_iff in B. subst k'. exfalso. apply N. reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma gfind_remove : forall G k k', gfind (VMap.remove (list_to_value k) G) k' = if vals_eqb k k' then g_empty else gfind G k'.
+Proof.
+  intros G k k'. unfold gfind. rewrite VMapF.remove_o.
+  destruct (VMap.E.eq_dec (list_to_value k) (list_to_value k')) as [E | N]; destruct (vals_eqb k k') eqn:B.
+  - reflexivity.
+  - change (list_to_value k = list_to_value k') in E. apply list_to_value_inj in E. subst k'.
+    rewrite (proj2 (vals_eqb_iff k k) eq_refl) in B. discriminate.
+  - apply vals_eqb_iff in B. subst k'. exfalso. apply N. reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma gcount_empty : forall v, gcount g_empty v = 0.
+Proof. intros v. unfold gcount. cbn [g_set g_empty]. rewrite vs_mem_empty. reflexivity. Qed.
+
+Definition kv_hit (k : list value) (v : value) (k' : list value) (v' : value) : nat :=
+  if vals_eqb k k' && value_eqb v v' then 1 else 0.
+
+Lemma minc_count : forall proj G k v k' v', gmap_wf proj G ->
+  gcount_of (minc proj G k v) k' v' = gcount_of G k' v' + kv_hit k v k' v'.
+Proof.
+  intros proj G k v k' v' W. unfold gcount_of, minc, kv_hit. rewrite gfind_add.
+  destruct (vals_eqb k k') eqn:B; cbn [andb].
+  - apply vals_eqb_iff in B. subst k'. apply gcount_inc, gfind_wf, W.
+  - lia.
+Qed.
+
+Lemma mdec_count : forall proj G k v k' v', gmap_wf proj G ->
+  gcount_of (mdec proj G k v) k' v' = gcount_of G k' v' - kv_hit k v k' v'.
+Proof.
+  intros proj G k v k' v' W. unfold gcount_of, mdec, kv_hit.
+  destruct (VMap.find (list_to_value k) G) as [g|] eqn:F.
+  - assert (Hg : gfind G k = g) by (unfold gfind; rewrite F; reflexivity).
+    assert (Wg : g_wf proj g) by exact (proj1 (W _ _ F)).
+    destruct (ValueSet.is_empty (g_set (gdec proj g v))) eqn:Em.
+    + rewrite gfind_remove. destruct (vals_eqb k k') eqn:B; cbn [andb]; [| lia].
+      apply vals_eqb_iff in B. subst k'. rewrite Hg, gcount_empty.
+      rewrite <- (gcount_dec proj g v v' Wg).
+      apply ValueSet.is_empty_spec in Em.
+      unfold gcount. destruct (ValueSet.mem v' (g_set (gdec proj g v))) eqn:M2; [| reflexivity].
+      apply vs_mem_iff in M2. exfalso. exact (Em _ M2).
+    + rewrite gfind_add. destruct (vals_eqb k k') eqn:B; cbn [andb]; [| lia].
+      apply vals_eqb_iff in B. subst k'. rewrite Hg. apply gcount_dec, Wg.
+  - assert (Hg : gfind G k = g_empty) by (unfold gfind; rewrite F; reflexivity).
+    destruct (vals_eqb k k') eqn:B; cbn [andb]; [| lia].
+    apply vals_eqb_iff in B. subst k'. rewrite Hg, gcount_empty. reflexivity.
+Qed.
+
+Lemma minc_wf : forall proj G k v, gmap_wf proj G -> gmap_wf proj (minc proj G k v).
+Proof.
+  intros proj G k v W kv g H. unfold minc in H. rewrite VMapF.add_o in H.
+  destruct (VMap.E.eq_dec (list_to_value k) kv) as [E | N].
+  - change (list_to_value k = kv) in E. subst kv. injection H as <-.
+    destruct (ginc_wf proj (gfind G k) v (gfind_wf proj G k W)) as [Wg Hv].
+    split; [exact Wg |]. split; [exists v; exact Hv |]. rewrite elems_list_to_value. reflexivity.
+  - exact (W kv g H).
+Qed.
+
+Lemma mdec_wf : forall proj G k v, gmap_wf proj G -> gmap_wf proj (mdec proj G k v).
+Proof.
+  intros proj G k v W kv g H. unfold mdec in H.
+  destruct (VMap.find (list_to_value k) G) as [g0|] eqn:F; [| exact (W kv g H)].
+  destruct (ValueSet.is_empty (g_set (gdec proj g0 v))) eqn:Em.
+  - rewrite VMapF.remove_o in H. destruct (VMap.E.eq_dec (list_to_value k) kv); [discriminate | exact (W kv g H)].
+  - rewrite VMapF.add_o in H. destruct (VMap.E.eq_dec (list_to_value k) kv) as [E | N]; [| exact (W kv g H)].
+    change (list_to_value k = kv) in E. subst kv. injection H as <-.
+    split; [apply gdec_wf, (proj1 (W _ _ F)) |]. split; [| rewrite elems_list_to_value; reflexivity].
+    destruct (ValueSet.elements (g_set (gdec proj g0 v))) as [|x l] eqn:El.
+    + exfalso. assert (Hemp : ValueSet.Empty (g_set (gdec proj g0 v))).
+      { intros x Hx. apply vs_elements_in in Hx. rewrite El in Hx. destruct Hx. }
+      apply ValueSet.is_empty_spec in Hemp. congruence.
+    + exists x. apply vs_elements_in. rewrite El. left. reflexivity.
+Qed.
+
+(** *** Many facts *)
+
+Definition gstep (o : oracle) (sh : ashape) (proj : bool) (add : bool) (G : gmap) (f : fact) : gmap :=
+  match pair_at o sh f with
+  | Some (k, v) => if add then minc proj G k v else mdec proj G k v
+  | None => G
+  end.
+
+Definition gadd (o : oracle) (sh : ashape) (proj : bool) (G : gmap) (L : list fact) : gmap :=
+  fold_left (gstep o sh proj true) L G.
+
+Definition gsub (o : oracle) (sh : ashape) (proj : bool) (G : gmap) (L : list fact) : gmap :=
+  fold_left (gstep o sh proj false) L G.
+
+Lemma ccount_cons : forall o sh f L k v,
+  ccount o sh (f :: L) k v = (if kv_is k v (pair_at o sh f) then 1 else 0) + ccount o sh L k v.
+Proof. intros. unfold ccount. cbn [filter]. destruct (kv_is k v (pair_at o sh f)); reflexivity. Qed.
+
+Lemma kv_is_hit : forall k0 v0 k v, kv_is k v (Some (k0, v0)) = vals_eqb k0 k && value_eqb v0 v.
+Proof. reflexivity. Qed.
+
+Lemma gadd_count : forall o sh proj L G, gmap_wf proj G ->
+  gmap_wf proj (gadd o sh proj G L) /\
+  forall k v, gcount_of (gadd o sh proj G L) k v = gcount_of G k v + ccount o sh L k v.
+Proof.
+  intros o sh proj L. induction L as [|f L IH]; intros G W.
+  - split; [exact W | intros k v; unfold ccount; cbn; lia].
+  - unfold gadd. cbn [fold_left]. fold (gadd o sh proj (gstep o sh proj true G f) L).
+    assert (W1 : gmap_wf proj (gstep o sh proj true G f)).
+    { unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [apply minc_wf, W | exact W]. }
+    destruct (IH _ W1) as [W2 H2]. split; [exact W2 |]. intros k v. rewrite H2, ccount_cons.
+    unfold gstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
+    + rewrite (minc_count proj G k0 v0 k v W), kv_is_hit. unfold kv_hit. lia.
+    + cbn [kv_is]. lia.
+Qed.
+
+Lemma gsub_count : forall o sh proj L G, gmap_wf proj G ->
+  (forall k v, ccount o sh L k v <= gcount_of G k v) ->
+  gmap_wf proj (gsub o sh proj G L) /\
+  forall k v, gcount_of (gsub o sh proj G L) k v = gcount_of G k v - ccount o sh L k v.
+Proof.
+  intros o sh proj L. induction L as [|f L IH]; intros G W Hle.
+  - split; [exact W | intros k v; unfold ccount; cbn; lia].
+  - unfold gsub. cbn [fold_left]. fold (gsub o sh proj (gstep o sh proj false G f) L).
+    assert (W1 : gmap_wf proj (gstep o sh proj false G f)).
+    { unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [apply mdec_wf, W | exact W]. }
+    assert (C1 : forall k v, gcount_of (gstep o sh proj false G f) k v =
+                             gcount_of G k v - (if kv_is k v (pair_at o sh f) then 1 else 0)).
+    { intros k v. unfold gstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
+      - rewrite (mdec_count proj G k0 v0 k v W), kv_is_hit. reflexivity.
+      - cbn [kv_is]. lia. }
+    assert (Hle1 : forall k v, ccount o sh L k v <= gcount_of (gstep o sh proj false G f) k v).
+    { intros k v. rewrite C1. specialize (Hle k v). rewrite ccount_cons in Hle. lia. }
+    destruct (IH _ W1 Hle1) as [W2 H2]. split; [exact W2 |]. intros k v.
+    rewrite H2, C1. specialize (Hle k v). rewrite ccount_cons in Hle |- *. lia.
+Qed.
+
+(** ** A change, by the facts it may touch
+
+    [L1] and [L2] are a relation's facts before and after; [C1] and [C2]
+    are the facts whose pairs may differ (with the facts that left or
+    came), [U] the rest, whose pairs are the same before and after. *)
+Theorem patch_groups_ok : forall o1 o2 sh proj G L1 L2 C1 C2 U,
+  gmap_wf proj G -> (forall k v, gcount_of G k v = ccount o1 sh L1 k v) ->
+  Permutation L1 (C1 ++ U) -> Permutation L2 (C2 ++ U) ->
+  (forall f, In f U -> pair_at o1 sh f = pair_at o2 sh f) ->
+  gmap_wf proj (gadd o2 sh proj (gsub o1 sh proj G C1) C2) /\
+  forall k v, gcount_of (gadd o2 sh proj (gsub o1 sh proj G C1) C2) k v = ccount o2 sh L2 k v.
+Proof.
+  intros o1 o2 sh proj G L1 L2 C1 C2 U W HG P1 P2 HU.
+  assert (Hle : forall k v, ccount o1 sh C1 k v <= gcount_of G k v).
+  { intros k v. rewrite HG, (ccount_perm o1 sh _ _ k v P1), ccount_app. lia. }
+  destruct (gsub_count o1 sh proj C1 G W Hle) as [W1 H1].
+  destruct (gadd_count o2 sh proj C2 _ W1) as [W2 H2].
+  split; [exact W2 |]. intros k v. rewrite H2, H1, HG.
+  rewrite (ccount_perm o1 sh _ _ k v P1), (ccount_perm o2 sh _ _ k v P2), !ccount_app.
+  rewrite (ccount_ext o1 o2 sh U k v HU). lia.
+Qed.
+
+(** A store counted from scratch. *)
+Lemma build_groups_ok : forall o sh proj L,
+  gmap_wf proj (gadd o sh proj (VMap.empty grp) L) /\
+  forall k v, gcount_of (gadd o sh proj (VMap.empty grp) L) k v = ccount o sh L k v.
+Proof.
+  intros o sh proj L. destruct (gadd_count o sh proj L (VMap.empty grp) (gmap_empty_wf proj)) as [W H].
+  split; [exact W |]. intros k v. rewrite H. unfold gcount_of, gfind. rewrite VMapF.empty_o, gcount_empty. reflexivity.
+Qed.
+
+(** ** The collect rule's facts from a store *)
+
+Lemma eval_exprs_length_local : forall E es vs, eval_exprs E es = Some vs -> length vs = length es.
+Proof.
+  intros E. induction es as [|e es IH]; intros vs H; cbn in H.
+  - injection H as <-. reflexivity.
+  - destruct (eval E e); [| discriminate]. destruct (eval_exprs E es) as [vs1|] eqn:Hs; [| discriminate].
+    injection H as <-. cbn. f_equal. apply IH. reflexivity.
+Qed.
+
+Definition render_a (A : rel) (G : gmap) : db :=
+  map (fun kg : value * grp => (A, elems (fst kg) ++ [list_to_value (ValueSet.elements (g_set (snd kg)))]))
+    (VMap.elements G).
+
+Lemma vmap_in_elements : forall {e : Type} (m : VMap.t e) k x, In (k, x) (VMap.elements m) <-> VMap.find k m = Some x.
+Proof.
+  intros e m k x. rewrite <- VMapF.find_mapsto_iff, VMapF.elements_mapsto_iff, InA_alt. split.
+  - intros H. exists (k, x). split; [split; reflexivity | exact H].
+  - intros [[k' x'] [[E1 E2] H]]. cbn in E1, E2. change (k = k') in E1. subst. exact H.
+Qed.
+
+Lemma agg_key_iff : forall D r sh proj G k v, shape_of r = Some sh -> gmap_wf proj G ->
+  (forall k v, gcount_of G k v = ccount (db_oracle D) sh D k v) ->
+  (In (k, v) (agg_pairs D r (sh_val sh)) <-> ValueSet.In v (g_set (gfind G k))).
+Proof.
+  intros D r sh proj G k v Hs W HG.
+  rewrite (agg_pairs_shape D r sh k v Hs), <- gcount_pos. fold (gcount_of G k v). rewrite HG, ccount_pos. reflexivity.
+Qed.
+
+(** The store's facts are the collect rule's output on the database it counts. *)
+Theorem render_a_iff : forall D r sh proj G f, shape_of r = Some sh -> gmap_wf proj G ->
+  (forall k v, gcount_of G k v = ccount (db_oracle D) sh D k v) ->
+  (In f (render_a (head r) G) <-> In f (apply_agg D r (sh_val sh))).
+Proof.
+  intros D r sh proj G f Hs W HG. rewrite in_apply_agg. unfold render_a. rewrite in_map_iff.
+  assert (Grp : forall k g, VMap.find (list_to_value k) G = Some g ->
+     ValueSet.elements (g_set g) = group (agg_pairs D r (sh_val sh)) k).
+  { intros k g F. apply sorted_unique; [apply vs_elements_sorted | unfold group; apply canon_sorted |].
+    intros w. rewrite vs_elements_in, in_group, (agg_key_iff D r sh proj G k w Hs W HG). unfold gfind. rewrite F. reflexivity. }
+  split.
+  - intros [[kv g] [Ef Hin]]. cbn [fst snd] in Ef. apply vmap_in_elements in Hin.
+    destruct (W kv g Hin) as [_ [[v Hv] Ekv]].
+    rewrite Ekv in Hin. exists (elems kv). split.
+    + apply in_map_iff. exists (elems kv, v). split; [reflexivity |].
+      apply (agg_key_iff D r sh proj G _ v Hs W HG). unfold gfind. rewrite Hin. exact Hv.
+    + rewrite <- Ef, (Grp _ g Hin). reflexivity.
+  - intros [k [Hk Ef]]. apply in_map_iff in Hk as [[k1 v] [Ek Hkv]]. cbn [fst] in Ek. subst k1.
+    apply (agg_key_iff D r sh proj G k v Hs W HG) in Hkv. unfold gfind in Hkv.
+    destruct (VMap.find (list_to_value k) G) as [g|] eqn:F.
+    + exists (list_to_value k, g). cbn [fst snd]. split.
+      * rewrite elems_list_to_value, Ef, (Grp k g F). reflexivity.
+      * apply vmap_in_elements, F.
+    + cbn [g_empty g_set] in Hkv. destruct (ValueSet.empty_spec Hkv).
+Qed.
+
+(** Every group key a store holds has the group columns' length. *)
+Lemma gmap_key_length : forall D sh proj G kv g, gmap_wf proj G ->
+  (forall k v, gcount_of G k v = ccount (db_oracle D) sh D k v) ->
+  VMap.find kv G = Some g -> length (elems kv) = length (sh_args sh).
+Proof.
+  intros D sh proj G kv g W HG F. destruct (W kv g F) as [_ [[v Hv] Ekv]].
+  assert (Hc : 0 < gcount_of G (elems kv) v).
+  { unfold gcount_of, gfind. rewrite <- Ekv, F. apply gcount_pos, Hv. }
+  rewrite HG in Hc. apply ccount_pos in Hc as [f [_ Hp]].
+  apply pair_at_some in Hp as [_ [E0 [E [_ [_ [Hk _]]]]]].
+  exact (eval_exprs_length_local E _ _ Hk).
+Qed.
+
+(** ** The folds [Elab.expand_aggregates] writes, read off a group
+
+    [count()] folds [%a + 1] from 0, [sum(e)] folds [%a + %x.0] (or
+    [%a + %x]) from 0, and [min]/[max] fold a pair (seen one yet, the best
+    so far) and take its second part. Each is recognised by its shape
+    ([recognize_fold]) and computed from the group's summaries
+    ([fold_res]); [fold_eval] shows that is what evaluating the fold over
+    the group's sorted list of values gives. *)
+
+Inductive fkind : Type :=
+| FCount (init step : Z)
+| FSum (init : Z) (proj : bool)
+| FMin (proj : bool)
+| FMax (proj : bool).
+
+Definition fk_proj (fk : fkind) : bool :=
+  match fk with FCount _ _ => false | FSum _ p | FMin p | FMax p => p end.
+
+Definition fv_expr (proj : bool) (x : string) : expr := if proj then EFst (EVar x) else EVar x.
+
+Definition fold_res (fk : fkind) (g : grp) : option Z :=
+  match fk with
+  | FCount i c => Some (i + c * Z.of_nat (g_n g))%Z
+  | FSum i p => if Nat.eqb (g_bad g) 0 then Some (i + g_sum g)%Z else None
+  | FMin p => if Nat.eqb (g_bad g) 0 then match ValueSet.min_elt (g_set g) with Some x => fval p x | None => None end else None
+  | FMax p => if Nat.eqb (g_bad g) 0 then match ValueSet.max_elt (g_set g) with Some x => fval p x | None => None end else None
+  end.
+
+(** *** Folds over a list value *)
+
+Fixpoint foldv (E : env) (x a : string) (b : expr) (vi : value) (v : value) : option value :=
+  match v with
+  | VNil => Some vi
+  | VCons h t => match foldv E x a b vi t with Some va => eval ((x, h) :: (a, va) :: E) b | None => None end
+  | _ => None
+  end.
+
+Lemma eval_fold : forall E l i x a b,
+  eval E (EFold l i x a b) = match eval E l, eval E i with Some vl, Some vi => foldv E x a b vi vl | _, _ => None end.
+Proof.
+  intros E l i x a b. cbn [eval]. destruct (eval E l) as [vl|]; [| reflexivity]. destruct (eval E i) as [vi|]; [| reflexivity].
+  induction vl; try reflexivity. cbn [foldv]. rewrite <- IHvl2. reflexivity.
+Qed.
+
+Lemma lookup_two : forall (E : env) x a (h va : value), x <> a ->
+  lookup ((x, h) :: (a, va) :: E) x = Some h /\ lookup ((x, h) :: (a, va) :: E) a = Some va.
+Proof.
+  intros E x a h va N. cbn [lookup]. rewrite String.eqb_refl. split; [reflexivity |].
+  destruct (String.eqb a x) eqn:E1; [apply String.eqb_eq in E1; congruence |]. rewrite String.eqb_refl. reflexivity.
+Qed.
+
+Lemma eval_fv : forall E p x h, lookup E x = Some h ->
+  match eval E (fv_expr p x) with Some (VInt z) => Some z | _ => None end = fval p h.
+Proof.
+  intros E p x h H. unfold fv_expr, fval. destruct p; cbn [eval]; rewrite H; [| reflexivity].
+  destruct h; reflexivity.
+Qed.
+
+Lemma fv_good : forall p h z, fval p h = Some z -> forall E x, lookup E x = Some h -> eval E (fv_expr p x) = Some (VInt z).
+Proof.
+  intros p h z Hf E x Hx. unfold fv_expr. unfold fval in Hf. destruct p; cbn [eval]; rewrite Hx.
+  - destruct h as [| | | | a b | | | |]; try discriminate. destruct a; try discriminate. injection Hf as ->. reflexivity.
+  - destruct h; try discriminate. injection Hf as ->. reflexivity.
+Qed.
+
+Lemma fv_bad_int : forall p h, fval p h = None -> forall E x, lookup E x = Some h ->
+  forall w, eval E (fv_expr p x) <> Some (VInt w).
+Proof.
+  intros p h Hf E x Hx w He. pose proof (eval_fv E p x h Hx) as G. rewrite He, Hf in G. discriminate.
+Qed.
+
+Lemma foldv_count : forall E x a i c t l, x <> a ->
+  foldv E x a (EBin OAdd (EVar a) (EConst (VInt c) t)) (VInt i) (list_to_value l) =
+  Some (VInt (i + c * Z.of_nat (length l)))%Z.
+Proof.
+  intros E x a i c t l N. induction l as [|h l IH]; cbn [list_to_value foldv].
+  - cbn [length]. f_equal. f_equal. lia.
+  - rewrite IH. cbn [eval]. destruct (lookup_two E x a h (VInt (i + c * Z.of_nat (length l)))%Z N) as [_ Ha].
+    rewrite Ha. cbn [eval_binop length]. f_equal. f_equal. lia.
+Qed.
+
+Lemma foldv_sum : forall E x a i p l, x <> a ->
+  foldv E x a (EBin OAdd (EVar a) (fv_expr p x)) (VInt i) (list_to_value l) =
+  if Nat.eqb (length (filter (isbad p) l)) 0 then Some (VInt (i + sumz (map (zval p) l)))%Z else None.
+Proof.
+  intros E x a i p l N. induction l as [|h l IH]; cbn [list_to_value foldv].
+  - cbn. f_equal. f_equal. lia.
+  - rewrite IH. destruct (Nat.eqb (length (filter (isbad p) l)) 0) eqn:Hl.
+    + cbn [eval]. destruct (lookup_two E x a h (VInt (i + sumz (map (zval p) l)))%Z N) as [Hx Ha]. rewrite Ha.
+      cbn [filter map].
+      destruct (fval p h) as [z|] eqn:Hf.
+      * assert (Bh : isbad p h = false) by (unfold isbad; rewrite Hf; reflexivity).
+        assert (Zh : zval p h = z) by (unfold zval; rewrite Hf; reflexivity).
+        rewrite Bh, Hl, Zh, (fv_good p h z Hf _ x Hx). cbn [eval_binop]. unfold sumz. cbn [fold_right].
+        f_equal. f_equal. lia.
+      * assert (Bh : isbad p h = true) by (unfold isbad; rewrite Hf; reflexivity).
+        rewrite Bh. cbn [length Nat.eqb].
+        destruct (eval ((x, h) :: (a, VInt (i + sumz (map (zval p) l))%Z) :: E) (fv_expr p x)) as [w|] eqn:Ew;
+          [| reflexivity].
+        destruct w; try reflexivity. exfalso. exact (fv_bad_int p h Hf _ x Hx _ Ew).
+    + cbn [filter]. destruct (isbad p h); cbn [length]; [reflexivity |]. rewrite Hl. reflexivity.
+Qed.
+
+(** The minimum and maximum of a list of integers, as the folds compute them. *)
+Fixpoint zext (mx : bool) (l : list Z) : Z :=
+  match l with
+  | [] => 0%Z
+  | [z] => z
+  | z :: l' => if mx then Z.max z (zext mx l') else Z.min z (zext mx l')
+  end.
+
+Lemma zext_cons2 : forall mx z w l,
+  zext mx (z :: w :: l) = if mx then Z.max z (zext mx (w :: l)) else Z.min z (zext mx (w :: l)).
+Proof. reflexivity. Qed.
+
+Definition mm_body (mx : bool) (p : bool) (x a : string) (bt : ty) : expr :=
+  EPair (EConst (VBool true) bt)
+        (EIf (EBin OOr (EUn ONot (EFst (EVar a)))
+                       (if mx then EBin OLt (ESnd (EVar a)) (fv_expr p x) else EBin OLt (fv_expr p x) (ESnd (EVar a))))
+             (fv_expr p x) (ESnd (EVar a))).
+
+Lemma mm_step : forall mx p E x a bt h s b, x <> a ->
+  eval ((x, h) :: (a, VPair (VBool s) (VInt b)) :: E) (mm_body mx p x a bt) =
+  match fval p h with
+  | Some z => Some (VPair (VBool true) (VInt (if s then (if mx then Z.max z b else Z.min z b) else z)))
+  | None => None
+  end.
+Proof.
+  intros mx p E x a bt h s b N. destruct (lookup_two E x a h (VPair (VBool s) (VInt b)) N) as [Hx Ha].
+  unfold mm_body. destruct (fval p h) as [z|] eqn:Hf.
+  - pose proof (fv_good p h z Hf _ x Hx) as Hv.
+    destruct mx; cbn [eval]; rewrite Ha, Hv; simpl; destruct s; simpl.
+    + destruct (Z.ltb_spec b z); simpl; f_equal; f_equal; f_equal; lia.
+    + reflexivity.
+    + destruct (Z.ltb_spec z b); simpl; f_equal; f_equal; f_equal; lia.
+    + reflexivity.
+  - destruct (eval ((x, h) :: (a, VPair (VBool s) (VInt b)) :: E) (fv_expr p x)) as [w|] eqn:Ew.
+    + destruct w; try (exfalso; exact (fv_bad_int p h Hf _ x Hx _ Ew));
+        destruct mx; cbn [eval]; rewrite Ha, Ew; simpl; reflexivity.
+    + destruct mx; cbn [eval]; rewrite Ha, Ew; simpl; reflexivity.
+Qed.
+
+Lemma foldv_mm : forall mx p E x a z0 bt l, x <> a ->
+  foldv E x a (mm_body mx p x a bt) (VPair (VBool false) (VInt z0)) (list_to_value l) =
+  if Nat.eqb (length (filter (isbad p) l)) 0 then
+    Some (match l with
+          | [] => VPair (VBool false) (VInt z0)
+          | _ :: _ => VPair (VBool true) (VInt (zext mx (map (zval p) l)))
+          end)
+  else None.
+Proof.
+  intros mx p E x a z0 bt l N. induction l as [|h l IH]; [reflexivity |].
+  cbn [list_to_value foldv]. rewrite IH. clear IH.
+  destruct (Nat.eqb (length (filter (isbad p) l)) 0) eqn:Hl.
+  - assert (Hs : exists s bb, (match l with
+                               | [] => VPair (VBool false) (VInt z0)
+                               | _ :: _ => VPair (VBool true) (VInt (zext mx (map (zval p) l)))
+                               end) = VPair (VBool s) (VInt bb) /\
+                  (if s then (l <> [] /\ bb = zext mx (map (zval p) l)) else l = [])).
+    { destruct l as [|v l]; [exists false, z0; split; reflexivity |].
+      exists true, (zext mx (map (zval p) (v :: l))). split; [reflexivity |]. split; [discriminate | reflexivity]. }
+    destruct Hs as [s [bb [Es Hs]]]. rewrite Es, mm_step by exact N.
+    cbn [filter map].
+    destruct (fval p h) as [z|] eqn:Hf.
+    2: { assert (Bh : isbad p h = true) by (unfold isbad; rewrite Hf; reflexivity). rewrite Bh. reflexivity. }
+    assert (Bh : isbad p h = false) by (unfold isbad; rewrite Hf; reflexivity).
+    assert (Zh : zval p h = z) by (unfold zval; rewrite Hf; reflexivity).
+    rewrite Bh, Hl, Zh.
+    destruct s.
+    + destruct Hs as [Hn ->]. destruct l as [|v l]; [contradiction |]. cbn [map]. rewrite zext_cons2. destruct mx; reflexivity.
+    + subst l. reflexivity.
+  - cbn [filter]. destruct (isbad p h); cbn [length]; [reflexivity |]. rewrite Hl. reflexivity.
+Qed.
+
+(** The extreme of a list is the extreme element's integer. *)
+Lemma zext_in : forall mx l, l <> [] -> In (zext mx l) l.
+Proof.
+  intros mx l. induction l as [|z l IH]; intros H; [contradiction |].
+  destruct l as [|w l]; [left; reflexivity |]. rewrite zext_cons2.
+  assert (Hin : In (zext mx (w :: l)) (w :: l)) by (apply IH; discriminate).
+  destruct mx; [destruct (Z.max_spec z (zext true (w :: l))) as [[_ E] | [_ E]] |
+                destruct (Z.min_spec z (zext false (w :: l))) as [[_ E] | [_ E]]];
+    rewrite E; [right; exact Hin | left; reflexivity | left; reflexivity | right; exact Hin].
+Qed.
+
+Lemma zext_bound : forall (mx : bool) (l : list Z) (y : Z), In y l -> if mx then (y <= zext mx l)%Z else (zext mx l <= y)%Z.
+Proof.
+  intros mx l. induction l as [|z l IH]; intros y H; [destruct H |].
+  destruct l as [|w l].
+  - destruct H as [<- | []]. cbn. destruct mx; lia.
+  - rewrite zext_cons2. destruct H as [<- | H].
+    + destruct mx; lia.
+    + specialize (IH y H). destruct mx; lia.
+Qed.
+
+Lemma zext_unique : forall (mx : bool) (l : list Z) (z : Z), In z l -> (forall y, In y l -> if mx then (y <= z)%Z else (z <= y)%Z) -> zext mx l = z.
+Proof.
+  intros mx l z Hz Hb. assert (Hn : l <> []) by (intros E; subst; destruct Hz).
+  pose proof (zext_in mx l Hn) as Hi. pose proof (zext_bound mx l z Hz) as B1. pose proof (Hb _ Hi) as B2.
+  destruct mx; lia.
+Qed.
+
+(** A collected value's integer does not decrease along the value order. *)
+Lemma fval_mono : forall p x y zx zy, fval p x = Some zx -> fval p y = Some zy -> value_cmp x y <> Gt -> (zx <= zy)%Z.
+Proof.
+  intros p x y zx zy Hx Hy H. unfold fval in Hx, Hy. destruct p.
+  - destruct x as [| | | | x1 x2 | | | |]; try discriminate. destruct x1; try discriminate. injection Hx as ->.
+    destruct y as [| | | | y1 y2 | | | |]; try discriminate. destruct y1; try discriminate. injection Hy as ->.
+    cbn [value_cmp] in H. destruct (Z.compare_spec zx zy); [lia | lia |]. exfalso. apply H. reflexivity.
+  - destruct x; try discriminate. injection Hx as ->. destruct y; try discriminate. injection Hy as ->.
+    cbn [value_cmp] in H. destruct (Z.compare_spec zx zy); [lia | lia | contradiction].
+Qed.
+
+Lemma all_good : forall (p : bool) (l : list value), Nat.eqb (length (filter (isbad p) l)) 0 = true -> forall v, In v l -> exists z, fval p v = Some z.
+Proof.
+  intros p l H v Hv. apply Nat.eqb_eq, length_zero_iff_nil in H.
+  destruct (fval p v) as [z|] eqn:E; [exists z; reflexivity |].
+  exfalso. assert (Hin : In v (filter (isbad p) l)) by (apply filter_In; split; [exact Hv | unfold isbad; rewrite E; reflexivity]).
+  rewrite H in Hin. destruct Hin.
+Qed.
+
+Lemma extreme_elt : forall (mx p : bool) (s : ValueSet.t) (x : value), (forall v, ValueSet.In v s -> exists z, fval p v = Some z) ->
+  (if mx then ValueSet.max_elt s else ValueSet.min_elt s) = Some x ->
+  zext mx (map (zval p) (ValueSet.elements s)) = zval p x /\ exists z, fval p x = Some z.
+Proof.
+  intros mx p s x Hg He.
+  assert (Hx : ValueSet.In x s) by (destruct mx; [apply ValueSet.max_elt_spec1 | apply ValueSet.min_elt_spec1]; exact He).
+  destruct (Hg x Hx) as [zx Ezx]. split; [| exists zx; exact Ezx].
+  apply zext_unique.
+  - apply in_map_iff. exists x. split; [reflexivity | apply vs_elements_in, Hx].
+  - intros y Hy. apply in_map_iff in Hy as [w [<- Hw]]. apply vs_elements_in in Hw.
+    destruct (Hg w Hw) as [zw Ezw]. unfold zval. rewrite Ezx, Ezw.
+    destruct mx.
+    + apply (fval_mono p w x zw zx Ezw Ezx). intros G.
+      apply (ValueSet.max_elt_spec2 He Hw). unfold ValueOT.lt, vlt. rewrite value_cmp_antisym, G. reflexivity.
+    + apply (fval_mono p x w zx zw Ezx Ezw). intros G.
+      apply (ValueSet.min_elt_spec2 He Hw). unfold ValueOT.lt, vlt. rewrite value_cmp_antisym, G. reflexivity.
+Qed.
+
+(** *** Recognising the folds *)
+
+Definition a_unop_eq_dec : forall a b : unop, {a = b} + {a <> b}.
+Proof. decide equality. Defined.
+
+Definition a_binop_eq_dec : forall a b : binop, {a = b} + {a <> b}.
+Proof. decide equality. Defined.
+
+Definition a_expr_eq_dec : forall a b : expr, {a = b} + {a <> b}.
+Proof.
+  decide equality; first [apply value_eq_dec | apply ty_eq_dec | apply string_dec
+                          | apply a_unop_eq_dec | apply a_binop_eq_dec].
+Defined.
+
+Definition expr_eqb (a b : expr) : bool := if a_expr_eq_dec a b then true else false.
+
+Lemma expr_eqb_eq : forall a b, expr_eqb a b = true -> a = b.
+Proof. intros a b. unfold expr_eqb. destruct (a_expr_eq_dec a b); congruence. Qed.
+
+Definition recognize_fold (xs : string) (fe : expr) : option fkind :=
+  match fe with
+  | EFold (EVar l) (EConst (VInt i) _) x a b =>
+      if String.eqb l xs && negb (String.eqb x a) then
+        match b with
+        | EBin OAdd (EVar a') (EConst (VInt c) _) => if String.eqb a' a then Some (FCount i c) else None
+        | _ =>
+            if expr_eqb b (EBin OAdd (EVar a) (fv_expr true x)) then Some (FSum i true)
+            else if expr_eqb b (EBin OAdd (EVar a) (fv_expr false x)) then Some (FSum i false)
+            else None
+        end
+      else None
+  | ESnd (EFold (EVar l) (EPair (EConst (VBool false) _) (EConst (VInt _) _)) x a b) =>
+      if String.eqb l xs && negb (String.eqb x a) then
+        match b with
+        | EPair (EConst (VBool true) bt) _ =>
+            if expr_eqb b (mm_body false false x a bt) then Some (FMin false)
+            else if expr_eqb b (mm_body false true x a bt) then Some (FMin true)
+            else if expr_eqb b (mm_body true false x a bt) then Some (FMax false)
+            else if expr_eqb b (mm_body true true x a bt) then Some (FMax true)
+            else None
+        | _ => None
+        end
+      else None
+  | _ => None
+  end.
+
+Lemma recognize_fold_inv : forall xs fe fk, recognize_fold xs fe = Some fk ->
+  (exists i c t1 t2 x a, fe = EFold (EVar xs) (EConst (VInt i) t1) x a (EBin OAdd (EVar a) (EConst (VInt c) t2)) /\
+     x <> a /\ fk = FCount i c) \/
+  (exists i t1 x a p, fe = EFold (EVar xs) (EConst (VInt i) t1) x a (EBin OAdd (EVar a) (fv_expr p x)) /\
+     x <> a /\ fk = FSum i p) \/
+  (exists mx p z0 t1 t2 bt x a,
+     fe = ESnd (EFold (EVar xs) (EPair (EConst (VBool false) t1) (EConst (VInt z0) t2)) x a (mm_body mx p x a bt)) /\
+     x <> a /\ fk = (if mx then FMax p else FMin p)).
+Proof.
+  intros xs fe fk H. unfold recognize_fold in H.
+  repeat match type of H with
+  | context [match ?e with _ => _ end] => destruct e eqn:?; try discriminate
+  end;
+  repeat match goal with
+  | E : (_ && _) = true |- _ => apply andb_true_iff in E as [? ?]
+  | E : negb _ = true |- _ => apply negb_true_iff in E
+  | E : String.eqb _ _ = true |- _ => apply String.eqb_eq in E; subst
+  | E : String.eqb _ _ = false |- _ => apply String.eqb_neq in E
+  | E : expr_eqb _ _ = true |- _ => apply expr_eqb_eq in E; rewrite E; clear E
+  | E : Some _ = Some _ |- _ => injection E as <-
+  end;
+  first [ left; do 6 eexists; split; [reflexivity | split; [assumption | reflexivity]]
+        | right; left; do 5 eexists; split; [reflexivity | split; [assumption | reflexivity]]
+        | right; right; do 8 eexists; split; [reflexivity | split; [assumption | reflexivity]] ].
+Qed.
+
+Lemma eval_snd_fold : forall E l i x a b,
+  eval E (ESnd (EFold l i x a b)) = match eval E (EFold l i x a b) with Some (VPair _ v) => Some v | _ => None end.
+Proof. reflexivity. Qed.
+
+(** A recognised fold over a group's sorted values is computed from its
+    summaries. *)
+Theorem fold_eval : forall xs fe fk E g, recognize_fold xs fe = Some fk -> g_wf (fk_proj fk) g ->
+  (exists v, ValueSet.In v (g_set g)) ->
+  lookup E xs = Some (list_to_value (ValueSet.elements (g_set g))) ->
+  eval E fe = option_map VInt (fold_res fk g).
+Proof.
+  intros xs fe fk E g Hr W [v0 Hv0] Hl. pose proof W as [_ [Hn [Hb Hs]]].
+  destruct (recognize_fold_inv xs fe fk Hr) as
+    [[i [c [t1 [t2 [x [a [-> [N ->]]]]]]]] | [[i [t1 [x [a [p [-> [N ->]]]]]]] | [mx [p [z0 [t1 [t2 [bt [x [a [-> [N ->]]]]]]]]]]]].
+  - rewrite eval_fold. cbn [eval]. rewrite Hl. rewrite foldv_count by exact N.
+    cbn [fold_res option_map]. rewrite Hn. reflexivity.
+  - rewrite eval_fold. cbn [eval]. rewrite Hl. rewrite foldv_sum by exact N. cbn [fk_proj] in Hb, Hs.
+    cbn [fold_res]. rewrite <- Hb, <- Hs. destruct (Nat.eqb (g_bad g) 0); reflexivity.
+  - rewrite eval_snd_fold, eval_fold. cbn [eval]. rewrite Hl. rewrite foldv_mm by exact N.
+    assert (Fk : fk_proj (if mx then FMax p else FMin p) = p) by (destruct mx; reflexivity). rewrite Fk in Hb.
+    assert (Ne : ValueSet.elements (g_set g) <> []).
+    { intros E0. apply vs_elements_in in Hv0. rewrite E0 in Hv0. destruct Hv0. }
+    assert (Fr : fold_res (if mx then FMax p else FMin p) g =
+                 if Nat.eqb (g_bad g) 0 then
+                   match (if mx then ValueSet.max_elt (g_set g) else ValueSet.min_elt (g_set g)) with
+                   | Some x0 => fval p x0 | None => None end
+                 else None) by (destruct mx; reflexivity).
+    rewrite Fr, <- Hb. destruct (Nat.eqb (g_bad g) 0) eqn:Hz; [| reflexivity].
+    assert (Hg : forall v, ValueSet.In v (g_set g) -> exists z, fval p v = Some z).
+    { intros v Hv. apply (all_good p (ValueSet.elements (g_set g))); [rewrite <- Hb; exact Hz | apply vs_elements_in, Hv]. }
+    destruct (if mx then ValueSet.max_elt (g_set g) else ValueSet.min_elt (g_set g)) as [xm|] eqn:Em.
+    + destruct (extreme_elt mx p (g_set g) xm Hg Em) as [Ez [zx Ezx]].
+      destruct (ValueSet.elements (g_set g)) as [|e1 el] eqn:El; [contradiction |].
+      cbn [option_map]. rewrite Ez. unfold zval. rewrite Ezx. reflexivity.
+    + exfalso. assert (Emp : ValueSet.Empty (g_set g)) by (destruct mx; [apply ValueSet.max_elt_spec3 | apply ValueSet.min_elt_spec3]; exact Em).
+      exact (Emp _ Hv0).
+Qed.
