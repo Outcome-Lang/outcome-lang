@@ -63,6 +63,9 @@ Proof.
     f_equal. f_equal. cbn [fupd]. destruct (Nat.eqb_spec i (S i + k)); [lia | reflexivity].
 Qed.
 
+Lemma enc_ext : forall f g, (forall j, f j = g j) -> enc f = enc g.
+Proof. intros f g H. unfold enc. apply encs_ext. intros j _. apply H. Qed.
+
 Lemma getE : forall f k, (k < 33)%nat -> nth_error (enc f) k = Some (vat (slot k) (f k)).
 Proof. intros f k H. unfold enc. rewrite encs_nth by exact H. reflexivity. Qed.
 
@@ -154,6 +157,14 @@ Proof.
   - rewrite Z.mod_small by lia. destruct (Z.ltb_spec n (2 ^ (64 - 1))); lia.
 Qed.
 
+Lemma w64_eqb : forall x y, - 2 ^ 63 <= x < 2 ^ 63 -> - 2 ^ 63 <= y < 2 ^ 63 ->
+  (wrap I64 x =? wrap I64 y) = (x =? y).
+Proof.
+  intros x y Hx Hy. rewrite <- (sgn64 x Hx) at 2. rewrite <- (sgn64 y Hy) at 2.
+  destruct (Z.eqb_spec (wrap I64 x) (wrap I64 y)) as [E|E]; [rewrite E; symmetry; apply Z.eqb_refl |].
+  symmetry. apply Z.eqb_neq. intros E'. apply E. rewrite (sgn64 x Hx), (sgn64 y Hy) in E'. subst. reflexivity.
+Qed.
+
 Lemma w64_sub : forall a b, wrap I64 (wrap I64 a - wrap I64 b) = wrap I64 (a - b).
 Proof. intros. rewrite wrap_sub_l, wrap_sub_r. reflexivity. Qed.
 
@@ -222,6 +233,10 @@ Lemma wpx_brifb : forall oof M run n rest s (c : bool) st P B,
   (c = false -> wpx oof M run rest s st P B) -> (c = true -> B n s st) ->
   wpx oof M run (IBrIf n :: rest) s (V32 (if c then 1 else 0) :: st) P B.
 Proof. intros. apply wpx_brif. destruct c; cbn; auto. Qed.
+
+Lemma wpx_step : forall oof M run i rest s st s1 st1 P B,
+  step M run i s st = ONormal s1 st1 -> wpx oof M run rest s1 st1 P B -> wpx oof M run (i :: rest) s st P B.
+Proof. intros oof M run i rest s st s1 st1 P B E H. apply wpx_cons. rewrite E. exact H. Qed.
 
 (** The end of a branch, back in the enclosing sequence. *)
 Lemma bpost_nil : forall oof M run rest st P B s, wpx oof M run rest s st P B -> bpost oof M run rest st P B s [].
@@ -374,14 +389,17 @@ Ltac wsimp1 :=
     | match goal with H : wrap _ _ = _ |- _ => rewrite H end
     | match goal with H : ?f ?k = _ |- context [?f ?k] => is_var f; rewrite H end
     | match goal with H : ld ?m ?a ?k = _ |- context [ld ?m ?a ?k] => rewrite H end
+    | match goal with A : agree ?f0 ?f ?ks |- context [?f ?k] =>
+        rewrite (A k) by (let H := fresh in intro H; cbn in H; lia) end
     | match goal with |- context [wrap I32 ?x] => rewrite (w32 x) by lia end
-    | match goal with |- context [signed I64 (wrap I64 ?x)] => rewrite (sgn64 x) by lia end ].
+    | match goal with |- context [signed I64 (wrap I64 ?x)] => rewrite (sgn64 x) by lia end
+    | match goal with |- context [wrap I64 ?x =? wrap I64 ?y] => rewrite (w64_eqb x y) by lia end ].
 
 Ltac sxc :=
   cbn [step exec_basic as_t eval_rel eval_bin bool_val typeof vt_eqb mkval nth_error
        block_out bt_arity with_locals with_mem s_locals s_mem s_globals List.app
        Nat.eqb Nat.leb Datatypes.length firstn fupd vat slot nth clq_locals width];
-  unfold with_locals, with_mem; cbn [s_locals s_mem s_globals].
+  unfold with_locals, with_mem, bool_val; cbn [s_locals s_mem s_globals].
 
 Ltac mside := cbn [s_mem]; rewrite ?wr_size, ?fl_size; repeat wsimp1; lia.
 
@@ -397,7 +415,7 @@ Ltac sx := repeat (progress (sxc; cst; locs; repeat wsimp1; repeat ldst)).
     [br], a trap, or a plain instruction). *)
 Ltac stp :=
   lazymatch goal with
-  | |- wpx _ _ _ [] _ [] (bpost _ _ _ _ _ _ _) _ => apply wpx_nil; intros _; sxc
+  | |- wpx _ _ _ [] _ [] (bpost _ _ _ _ _ _ _) _ => apply wpx_nil; intros _
   | |- wpx _ _ _ [] _ _ _ _ => apply wpx_nil
   | |- wpx _ _ _ (IIf None _ _ :: _) _ _ _ _ => first [apply wpx_ifb; intros ? | apply wpx_if; intros ?]
   | |- wpx _ _ _ (IBrIf _ :: _) _ _ _ _ => first [apply wpx_brifb; intros ? | apply wpx_brif]
@@ -405,7 +423,7 @@ Ltac stp :=
   | |- wpx _ _ _ (IBr _ :: _) _ _ _ _ => apply wpx_br
   | |- wpx _ _ _ (ICall _ :: _) _ _ _ _ => fail "a call"
   | |- wpx _ _ _ (IBlock _ _ :: _) _ _ _ _ => fail "a block"
-  | |- wpx _ _ _ (_ :: _) _ _ _ _ => apply wpx_cons; sx
+  | |- wpx _ _ _ (_ :: _) _ _ _ _ => eapply wpx_step; [sx; reflexivity |]
   end.
 
 Ltac stps := repeat stp.
@@ -454,12 +472,16 @@ Definition r64 (z : Z) : Prop := - 2 ^ 63 <= z < 2 ^ 63.
 
 Lemma mm_ok : forall M F P g m f y lo hi rest st Q B,
   f kY = wrap I64 y -> f kLo = wrap I64 lo -> f kHi = wrap I64 hi -> r64 y -> r64 lo -> r64 hi ->
-  (forall f', f' kLo = wrap I64 (Z.min lo y) -> f' kHi = wrap I64 (Z.max hi y) -> agree f f' [kLo; kHi] ->
-     wpx False M (exec F M) rest (mk_state (P ++ enc f') g m) st Q B) ->
+  wpx False M (exec F M) rest
+    (mk_state (P ++ enc (fupd (fupd f kLo (wrap I64 (Z.min lo y))) kHi (wrap I64 (Z.max hi y)))) g m) st Q B ->
   wpx False M (exec F M) (clq_mm (length P) ++ rest) (mk_state (P ++ enc f) g m) st Q B.
 Proof.
   intros M F P g m f y lo hi rest st Q B Hy Hl Hh Ry Rl Rh K. unfold r64 in *.
-  unfold clq_mm. cbn [app]. stps; bools; apply K; cbn [fupd Nat.eqb]; rewrite ?Hl, ?Hh;
-    first [f_equal; lia | agr].
+  unfold clq_mm. cbn [app]. stps; bools;
+    match goal with |- wpx _ _ _ _ (mk_state (P ++ enc ?f1) g m) _ _ _ =>
+      replace (enc f1) with (enc (fupd (fupd f kLo (wrap I64 (Z.min lo y))) kHi (wrap I64 (Z.max hi y)))); [exact K |]
+    end;
+    apply enc_ext; intros j; cbn [fupd];
+    destruct (Nat.eqb_spec j kHi); destruct (Nat.eqb_spec j kLo); subst; rewrite ?Hl, ?Hh; try reflexivity; f_equal; lia.
 Qed.
 
