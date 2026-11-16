@@ -135,11 +135,17 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with Some rt -> Some (rt, C.f_groupfold z) | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
-(* PGroupFoldT (rewrite 7 over the table itself, GirFuseTab, OL_WASM_FUSE=1):
-   the bench library's instance for a table of three integer fields, the
-   value fields the other two in order (GirFuseTab.tchoose), the integer sum
-   (WasmTabFold.f_tabfold: a sortedness check, then hash grouping over the
-   table, UNPROVED). Not added under OL_WASM_LIB=proved (or proved_ins). *)
+(* PGroupFoldT (rewrite 7 over the table itself, GirFuseTab, OL_WASM_FUSE=1)
+   for a table of three integer fields, the value fields the other two in
+   order (GirFuseTab.tchoose), the integer sum. The mixed library takes the
+   proved dense instance (WasmTabFoldP.f_tabfold_p, from WasmLib.st_inst as
+   OL_WASM_LIB=proved does: a slot per key value, a trap where the keys are
+   sparse, then the interpreter runs the step); on report-kept-300x1500 it
+   measured the same as the bench one (the same instructions). A/B only:
+   OL_WASM_TABFOLD=dense takes WasmTabFoldDense.f_tabfold_dense (hashing
+   where the keys are sparse, UNPROVED), =old WasmTabFold.f_tabfold (hash
+   grouping and a heapsort, UNPROVED). Never under OL_WASM_LIB=proved (or
+   proved_ins). *)
 let blib : C.prim_lib =
   if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
@@ -148,12 +154,8 @@ let blib : C.prim_lib =
         when (kc, v1, v2) = (0, 1, 2) || (kc, v1, v2) = (1, 0, 2) || (kc, v1, v2) = (2, 0, 1) ->
           (match C.prim_rt pr ats with
            | Some rt ->
-               (* dense keys without hashing or sorting (WasmTabFoldDense, UNPROVED
-                  like f_tabfold, which OL_WASM_TABFOLD=old selects for A/B);
-                  OL_WASM_TABFOLD=p: the proved dense instance
-                  (WasmTabFoldP.f_tabfold_p, a trap where the keys are sparse) *)
                let f = match Sys.getenv_opt "OL_WASM_TABFOLD" with
-                 | Some "old" -> C.f_tabfold | Some "p" -> C.f_tabfold_p | _ -> C.f_tabfold_dense in
+                 | Some "old" -> C.f_tabfold | Some "dense" -> C.f_tabfold_dense | _ -> C.f_tabfold_p in
                Some (rt, f z kc v2 (match t with C.YRef _ -> true | _ -> false))
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
