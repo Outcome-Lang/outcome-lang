@@ -47,7 +47,7 @@ its own frame contract (`pinsrows_frame`/`pinsrows_frameF`) and never
   `proved_lib_ins` is closed (`load_genh_ready_ins`).
   `extraction/WasmBackendAssumptions.v` prints them.
 
-**Left (#147 step 2): `suffix_save_obligation proved_lib_ins`.** The
+**Left (#147 step 2, ticket #224; #222 waits on it): `suffix_save_obligation proved_lib_ins`.** The
 suffix `cc ++ mk ++ [kr; kf] ++ epi ++ te` where `cc` now contains, for a
 copy-rule state k, `PInsRows ts [XGlob (nr + k); XGlob gI]`: push
 `V32 (tab_hdr k)` and the inserted list's words, `ICall` f_insrows
@@ -76,7 +76,11 @@ only through `tables_globs`/`cexp_ins_bot`):
    `StronglySorted` old (crep) and ins, and `prim_sem` success
    (`gsorted` and disjointness: the semantic layer,
    `GirInPlace.cgh_next_ok`/`next_entry_h`, since `prim_sem (PInsRows)`
-   checks both), the count bounds (`2 (|old|+|ins|) msize < 2^32` from
+   checks both; `next_entry_h` assumes the entry evaluates, so success
+   itself comes from the copy case's `not_in_ok` result, the rows of the
+   merge not in the table, in order, with `merge_rows_ok`'s sortedness;
+   the step runs on `GRef` tables, related to `GA` by GirFrame's
+   `erase`), the count bounds (`2 (|old|+|ins|) msize < 2^32` from
    the memory limit). Plus: every output, every array table and every
    later insertion's list avoid header k and capacity k (so they survive
    insertion k's writes, `same_below_except`).
