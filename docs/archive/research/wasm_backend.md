@@ -285,11 +285,36 @@ between launches) carry no code change. Interpreter paths on reach-200
 (suite, medians of three): the reference tick 640 -> 443 us, generated
 OCaml (`OL_INCR=genh`) 111 -> 82 us, `OL_INCR=ist` 558 -> 532 us.
 
-Whether OL passes Node (5.2 us on 2026-11-10, quiet machine) is not settled
-by these runs: the new retained tick is 2.3x faster than the baseline's
-under the same load, which would put it near 4.8 us on the quiet machine,
-but that is an extrapolation. Logs: `scratch/reach/r2`-`r4`, `s1`-`s3` and
-`c1` in the `speed-reach` worktree.
+After that, the step call was 3.0 us of a 5.3 us retained tick, and
+writing the inputs 1.9 us (`OL_WASM_PROF=2`): reach's inputs include the
+`found` view's `list<int>` column, so every tick went through
+`Structured_codec.encode` (a zeroed 4 KiB buffer, every layout recomputed,
+an intermediate string) for four flat facts. `Wasmio.Structured` now takes
+the flat writer when no relation with a structured column has facts (the
+same bytes; `wasm_codec_agrees` checks it against the structured encoder).
+Six more launches (`scratch/reach/k1`-`k6`, still loaded; median of the
+per-launch minimums, baseline `=rc` -> before the codec change -> after):
+one source 13.7 -> 5.6 -> 3.6 us, eight 13.1 -> 5.6 -> 3.6, 32 sources
+13.9 -> 6.7 -> 4.4; the memo 2.4, 2.4, 5.3. todo-get-10 also gains
+(4.7 -> 2.7 us by the same statistic): its inputs include a view with a
+list column too.
+
+Node, in the same benchq session, interleaved, each run in its own
+container on CPU 3 (`scratch/reach/n1`; Node 24 in `node:24-bookworm-slim`
+running `bench/jsref/suite.mjs reach-200`, OL with `OL_WASM_FUSE=rc`,
+responses checked on both sides): Node 6.57, 6.91, 6.32 us (min 4.55); OL
+`reachcachebench single` 3.88, 3.70, 6.05 us (min 3.42), the suite's
+retained mode 4.45, 4.48, 3.91 us; with `OL_WASM_REACH_CACHE=1` 2.3-2.8 us.
+OL's tick includes encoding the request's facts, checking and indexing the
+400 edges, the search, the count and sum, the response string and decoding
+it; Node's times its `reach(adj)` over a prebuilt adjacency list. So on
+reach-200 with the graph kept, OL's Wasm path passes Node by about 1.7x
+(medians) without the memo, under `OL_WASM_FUSE=rc`, with the closure
+instance unproved. After merging `perf/speed` at 518b160 (`scratch/reach/n2`,
+same method): OL 4.21, 4.69, 3.88 us (min 3.70), the suite's retained mode
+4.22, 4.90, 4.10, the memo 2.5-3.3; Node was disturbed in that session
+(38.7, 38.3, 11.1 us). Logs: `scratch/reach/r2`-`r7`, `s1`-`s3`, `c1`,
+`k1`-`k6`, `n1` and `n2` in the `speed-reach` worktree.
 
 ## Fix 2026-11-10: empty replacement tables compile
 
