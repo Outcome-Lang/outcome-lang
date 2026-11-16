@@ -107,6 +107,7 @@ theories/WasmClosureSetup.v
 theories/WasmClosureBfs.v
 theories/WasmClosureSearch.v
 theories/WasmClosureGroup.v
+theories/WasmClosureKeys.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
