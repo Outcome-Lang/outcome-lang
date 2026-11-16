@@ -103,6 +103,12 @@ theories/WasmGroupV.v
 theories/WasmGroupFold.v
 theories/WasmTabFold.v
 theories/WasmTabFoldDense.v
+theories/WasmTabFoldPV.v
+theories/WasmTabFoldP.v
+theories/WasmTabFoldPCheck.v
+theories/WasmTabFoldPScan.v
+theories/WasmTabFoldPEmit.v
+theories/WasmTabFoldPCall.v
 theories/WasmClosure.v
 theories/WasmClosure2.v
 theories/WasmLib.v
@@ -144,6 +150,7 @@ theories/WasmAppendPRun.v
 theories/WasmAppendPShow.v
 theories/WasmAppendPCall.v
 theories/WasmPrimCmp.v
+theories/WasmPrimCmpRow.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v

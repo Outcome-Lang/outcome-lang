@@ -7458,6 +7458,24 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   `PInsRows` (separate contract, `WasmInsRowsRun`). `OL_WASM_DIAG=1` now
   analyzes the fused step; for report it lists `PGroupFoldT` (#218) and
   five more instances (#219).
+- **#218/#219, PGroupFoldT and two more proved (2026-11-16, branch
+  `speed/groupfold`).** `WasmTabFoldP.f_tabfold_p` is
+  `f_tabfold_dense`'s dense path (order check, density test, zeroed
+  slots, backward scan, emit) with a trap where that one hashes (sparse
+  keys or 2^24 rows) and the empty list for no rows. Proved:
+  `WasmTabFoldPCall.tabfold_inst`/`tabfold_instF` (array view and carried
+  header), closed; the value level is `WasmTabFoldPV.tfp_sem` (on a
+  strictly sorted table, `sort_dedup pair_cmp` only sorts and each key's
+  rows are in table order), the loops are in `WasmTabFoldPCheck`,
+  `WasmTabFoldPScan`, `WasmTabFoldPEmit`. Also `WasmPrimCmpRow`
+  (`PCmp` on two-column rows is `PRowCmp`, so `f_rowcmpL`) and
+  `WasmPrimArrPtr.ptr_tree` admitting sum fields (`PArr` on
+  `list<(int, sum(int, unit))>`). All three are in `WasmLib.st_inst`;
+  the mixed library now takes `f_tabfold_p` too (`OL_WASM_TABFOLD=dense`
+  / `=old` for A/B; on report-kept-300x1500 the two measured the same
+  within a very noisy shared machine). Under `OL_WASM_LIB=proved` the
+  fused report steps now lack only `PGroupFold` (#232), and
+  report-kept also the in-place `PInsRows` (`proved_ins`).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

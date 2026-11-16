@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -770,6 +770,10 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   (* the fusion pass's string builder ([WasmAppendPCall.append_inst]) *)
   | PAppend ps, YS :: ats => match WasmAppendP.f_append_p ps ats with Some f => Some (YS, f) | None => None end
   | PCmp, [YI; YI] => Some (YI, WasmPrimCmp.f_cmp_ii)
+  (* two pairs: the row comparison ([WasmPrimCmpRow.cmp_pair_inst]) *)
+  | PCmp, [YT [ta; tb]; YT b] => if cmp_row [ta; tb] b then Some (YI, f_rowcmpL [ta; tb]) else None
+  (* the fusion pass's group fold over a table, dense keys only ([WasmTabFoldPCall.tabfold_inst]) *)
+  | PGroupFoldT _ _ _ _ _ _, _ => WasmTabFoldPCall.tabfold_st p ats
   | _, _ => None
   end.
 
@@ -785,6 +789,7 @@ Proof.
   repeat match type of H with
   | match ?x with _ => _ end = Some _ => let E := fresh "E" in destruct x eqn:E; try discriminate H
   end;
+  try exact (WasmTabFoldPCall.tabfold_st_ok _ _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
@@ -811,7 +816,8 @@ Proof.
         | apply rowcmpL_inst; [reflexivity | assumption]
         | apply roweqL_inst; [reflexivity | assumption]
         | apply WasmAppendPCall.append_inst; assumption
-        | apply WasmPrimCmp.cmp_ii_inst ].
+        | apply WasmPrimCmp.cmp_ii_inst
+        | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption] ].
 Qed.
 
 Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.
