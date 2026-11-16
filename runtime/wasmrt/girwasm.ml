@@ -56,7 +56,7 @@ let theorem_profile =
   && Sys.getenv_opt "OL_WASM_RETAIN" <> Some "1"
   && Sys.getenv_opt "OL_WASM_VARIANT" = None
   && Sys.getenv_opt "OL_WASM_FUSE_EXP" = None
-let reach_cache = not proved_only && Sys.getenv_opt "OL_WASM_FUSE" = Some "rc" && Reachcache.enabled ()
+let reach_cache = not proved_only && (match Sys.getenv_opt "OL_WASM_FUSE" with Some ("rc" | "rc0") -> true | _ -> false) && Reachcache.enabled ()
 
 (* Diagnostic counters of the last registered instance: hits, misses,
    exact graph changes. Loads/reclaims clear entries but retain counters. *)
@@ -163,7 +163,10 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with
            | Some rt ->
                let eref = e = C.YRef r2 in
-               let f = C.f_closure eref in
+               (* [WasmClosure2.f_closure2]: the same search with one pass
+                  over the edges per call instead of four; OL_WASM_CLOSURE=1:
+                  [WasmClosure.f_closure] (A/B). Both unproved. *)
+               let f = if Sys.getenv_opt "OL_WASM_CLOSURE" = Some "1" then C.f_closure eref else C.f_closure2 eref in
                Some (rt, if reach_cache then Reachcache.wrap eref f else f)
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
@@ -252,7 +255,15 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
   | Some "vw" -> (match ni with Some n -> C.fuse_view n p | None -> C.fuse_all p)
   | Some "rs" -> (match ni with Some n -> C.fuse_resp n p | None -> C.fuse_all p)
   | Some "gf" -> (match ni with Some n -> C.fuse_fold n p | None -> C.fuse_all p)
-  | Some "rc" -> (match ni with Some n -> C.fuse_reach n p | None -> C.fuse_all p)
+  (* =rc: [GirFuseCount.fuse_count] ([fuse_lines true]'s stages with the
+     count-and-sum pass over a collected column before the group points,
+     then the reach pass, [fuse_count_step_ok]); =rc0: [fuse_reach] alone
+     (the previous =rc, A/B) *)
+  | Some "rc" -> (match ni with Some n -> C.fuse_count n p | None -> C.fuse_all p)
+  | Some "rc0" -> (match ni with Some n -> C.fuse_reach n p | None -> C.fuse_all p)
+  (* =ct: [GirFuseCount.fuse_lines_count] (=rc without the reach pass: no
+     [PClosure], so no unproved closure instance) *)
+  | Some "ct" -> (match ni with Some n -> C.fuse_lines_count n p | None -> C.fuse_all p)
   | Some "tb" -> (match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p)
   | Some "ln" -> (match ni with Some n -> C.fuse_lines false n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
@@ -932,7 +943,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in

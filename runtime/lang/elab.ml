@@ -7379,6 +7379,27 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
       (function DShared (n, cols, _) -> Some (n, List.map (fun (_, t) -> core_ty t) cols) | _ -> None)
       decls
   in
+  (* The program handed on (to run, to generated code, to certificates) is
+     the checked one with each scan filtered by a printed key, as in
+     [todo(id, t), s == show(id)], turned into a keyed lookup
+     ([id = parse_int(s), s == show(id), todo(id, t)]): theories/ShowKey.v,
+     [key_checked_tick] (the same ticks) and [key_checked_wf]. Every check
+     above was made on the rules as written; what follows is read off the
+     rules that run, which keep their source positions. A program the pass
+     does not change is handed on as it is. OL_SHOWKEY=0 turns it off. *)
+  let prog, rules =
+    if Sys.getenv_opt "OL_SHOWKEY" = Some "0" then (prog, rules)
+    else
+      let keyed = C.key_prog_checked prog in
+      if keyed == prog then (prog, rules)
+      else begin
+        let changed = ref [] in
+        let note (r : C.rule) (r' : C.rule) = if r != r' then changed := (r, r') :: !changed in
+        List.iter2 (List.iter2 note) prog.C.strata keyed.C.strata;
+        List.iter2 note prog.C.next_rules keyed.C.next_rules;
+        (keyed, List.map (fun (r, at) -> ((match List.assq_opt r !changed with Some r' -> r' | None -> r), at)) rules)
+      end
+  in
   let pspec, part_report = partitioning decls rels rules prog in
   let core_spec =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;

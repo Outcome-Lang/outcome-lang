@@ -134,7 +134,7 @@ exception Refused
    codec refuses the facts or the image does not fit the view (the bytes of
    [base, base + total) are then unspecified, nothing outside them is
    written). *)
-let write_image (c : codec) (v : view) (base : int) (total : int) (facts : C.value list list list) : bool =
+let write_image ?(empty_ok = false) (c : codec) (v : view) (base : int) (total : int) (facts : C.value list list list) : bool =
   let n = Bigarray.Array1.dim v in
   if total < 0 || base < 0 || base + total > n || total land 7 <> 0 then false
   else begin
@@ -174,7 +174,7 @@ let write_image (c : codec) (v : view) (base : int) (total : int) (facts : C.val
         | rows :: facts ->
             if k >= Array.length c then raise Refused;
             let l = c.(k) in
-            if not l.flat then raise Refused;
+            if not l.flat && not (empty_ok && rows = []) then raise Refused;
             let start = base + !pos in
             let cnt = List.length rows in
             if l.rs = 0 && cnt > 1 then raise Refused;
@@ -237,13 +237,13 @@ let rec put_rows v n (l : rlay) r rows sp =
 
 (* the relations from [k] on, relation [k]'s image at [base + pos]; the
    image's length *)
-let rec put_rels (c : codec) v n base k pos facts =
+let rec put_rels ~empty_ok (c : codec) v n base k pos facts =
   match facts with
   | [] -> if k <> Array.length c then raise Refused else pos
   | rows :: facts ->
       if k >= Array.length c then raise Refused;
       let l = Array.unsafe_get c k in
-      if not l.flat then raise Refused;
+      if not l.flat && not (empty_ok && rows = []) then raise Refused;
       let start = base + pos in
       let cnt = List.length rows in
       if l.rs = 0 && cnt > 1 then raise Refused;
@@ -258,7 +258,7 @@ let rec put_rels (c : codec) v n base k pos facts =
       if base + pos >= lim || cnt >= lim then raise Refused;
       set32 v (base + 8 * k) (Int32.of_int start);
       set32 v (base + 8 * k + 4) (Int32.of_int cnt);
-      put_rels c v n base (k + 1) pos facts
+      put_rels ~empty_ok c v n base (k + 1) pos facts
 
 (* [write_view c v base facts]: [write_image] in one pass, without the size
    first: [encode_rels_n]'s image written at [base], each relation's rows
@@ -267,12 +267,12 @@ let rec put_rels (c : codec) v n base k pos facts =
    image does not fit the view (nothing is written outside it; the bytes
    from [base] to the view's end are then unspecified, and the caller makes
    room and uses [image_size] and [write_image]). *)
-let write_view (c : codec) (v : view) (base : int) (facts : C.value list list list) : int =
+let write_view ?(empty_ok = false) (c : codec) (v : view) (base : int) (facts : C.value list list list) : int =
   let n = Bigarray.Array1.dim v in
   try
     if base < 0 then raise Refused;
     if base + 8 * Array.length c > n then raise Room;
-    put_rels c v n base 0 (8 * Array.length c) facts
+    put_rels ~empty_ok c v n base 0 (8 * Array.length c) facts
   with Refused -> -1 | Room -> -2
 
 (* ---- decoding ---- *)
@@ -337,22 +337,37 @@ let prepare = prepare
 let structured = structured
 let schemas c = Array.to_list (Array.map (fun r -> Array.to_list (Array.map fst r.cols)) c)
 let has_structured c = Array.exists (fun r -> not r.flat) c
+(* Whether a relation with a structured column has facts. When none has,
+   the flat writer (which builds no intermediate string) writes
+   Structured_codec.encode's image byte for byte: both lay out a flat
+   relation alike (its rows at its 8-aligned start, its strings after them
+   at absolute addresses, zero padding to 8), and an empty relation alike
+   whatever its columns (its header: that start and count 0).
+   wasm_codec_agrees checks it. A tick's inputs usually have no facts for
+   views with list columns, which every tick otherwise paid for. *)
+let rows_structured (c : codec) facts =
+  let rec go k = function
+    | [] -> false
+    | rows :: facts -> (k < Array.length c && not c.(k).flat && rows <> []) || go (k + 1) facts in
+  go 0 facts
 let image_size c facts =
-  if has_structured c then
+  if has_structured c && rows_structured c facts then
     match Structured_codec.encode (schemas c) facts 0 with Some s -> String.length s | None -> -1
   else image_size c facts
 let write_image c v base total facts =
-  if has_structured c then
+  if has_structured c && rows_structured c facts then
     match Structured_codec.encode (schemas c) facts base with
     | Some s when String.length s = total -> Wasmrt.view_blit v base s
     | _ -> false
-  else write_image c v base total facts
+  else write_image ~empty_ok:true c v base total facts
 let write_view c v base facts =
-  if has_structured c then
+  if has_structured c && rows_structured c facts then
     match Structured_codec.encode (schemas c) facts base with
     | None -> -1
     | Some s -> if Wasmrt.view_blit v base s then String.length s else -2
-  else write_view c v base facts
+  else write_view ~empty_ok:true c v base facts
+(* the structured encoder itself, for the differential test *)
+let reference_encode = Structured_codec.encode
 let decode c v h =
   if has_structured c then Structured_codec.decode (schemas c) v h else decode c v h
 let write_rels i schemas facts base =

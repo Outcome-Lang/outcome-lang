@@ -217,6 +217,105 @@ Raw logs, all per-run values (`samples.csv`) and aggregate values
 (`summary.json`) are in the main checkout's
 `scratch/wasm-recovery/bench-reach-cb62732-20261110T172754Z/`.
 
+### Keyed seed, counted response, one-pass closure (2026-11-16, `speed/reach`)
+
+An instruction-count profile of the retained reach tick
+(`OL_WASM_VARIANT=p`, reach-200, one source) put a third of the module's
+work in the closure; the rest was the seed rule (a `show` and a string
+comparison per edge per request) and the response (a pair, a cell and a
+group tuple per reached node, a sort, the group code, then two folds).
+Three changes, each with an A/B switch:
+
+- `ShowKey` (proved; on in the elaborator, `OL_SHOWKEY=0` turns it off):
+  `R(x, ps), s == show(x)` becomes `x = parse_int(s), s == show(x),
+  R(x, ps)`, so the scan is a keyed lookup (the interpreter's first-key
+  index, the generated binary search). `parse_show`: `parse_int` inverts
+  `show_int`, so only the canonical decimal form matches ("01", "-0", "+1"
+  match nothing, as before). `key_tick`: the rewritten program's ticks are
+  the program's for every program, state and input; `key_prog_checked`
+  keeps it only when it changes a rule and the result is `wf_prog`, and
+  leaves rules that read their own stratum alone unless they already
+  created values. It helps every backend, the interpreter included.
+- `GirFuseCount` (proved refinement; `OL_WASM_FUSE=rc`, and `=ct` without
+  the reach pass): a view collected only to be counted and summed is read
+  from its table: a backward pass checks the rows are strictly increasing
+  integer pairs (else a bail), then per group a binary search for its
+  start, the count as a difference, the sum by a loop, and the response
+  row. `crw_ok`, `fuse_count_ok`, `fuse_count_step_ok`. `=rc0` is the
+  previous `=rc`.
+- `WasmClosure2.f_closure2` (UNPROVED; the closure instance under `=rc`,
+  `OL_WASM_CLOSURE=1` selects `WasmClosure.f_closure`): one pass over the
+  edges (order check, id range, runs) instead of four. Like the old
+  instance it is excluded from `OL_WASM_LIB=proved`.
+
+`ClosureSet` proves the value level of the BFS (`cl_go_is_depth`: the
+result is the sorted list of the table's rows and the reached rows, and the
+fuel needed is the deepest level plus two, whatever order the search visits
+nodes in). The machine-code proof of `f_closure2` (an `inst_ok`/`inst_okF`
+instance) and a sparse-id representation remain open (tickets #201,
+#202); #203 is the quiet-machine comparison with Node.
+
+Wasm instructions per retained tick (reach-200, one source,
+`OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed
+sequence's length): `=rc` 235K before; 145K with the keyed seed alone
+(`=rc0`); 106K adding the count pass (`OL_WASM_CLOSURE=1`); 85K with all
+three (closure 51K, count pass 26K, the rest 8K). Default fusion (`=1`):
+734K before, 664K with the keyed seed. `=ct` (proved code only, no
+closure): 605K.
+
+Timings: benchq headless, two cores, Docker pinned to CPU 3, three
+launches alternating the baseline binary (`perf/speed` at 59d9955) and
+the new one, every response checked. The machine was heavily loaded by
+other builds: the baseline's `=rc` retained tick measured 24.9 us here
+against 11.0 us on 2026-11-10, so read the ratios, not the absolutes.
+Microseconds; median of the three launches' medians (min over all samples
+in brackets); module is `OL_WASM_PROF=1`'s mean step time.
+
+| Workload | Baseline `=rc` | New `=rc` | New `=rc` + memo | Baseline `=1` | New `=1` |
+|---|---:|---:|---:|---:|---:|
+| retained, one source | 24.9 (15.0), module 18.5 | 10.9 (5.7), module 6.5 | 8.4 (7.0) | 83.8 | 58.2 |
+| retained, eight sources | 27.0 (19.2), module 22.0 | 9.5 (6.9), module 6.0 | 8.8 (6.3) | 76.0 | 75.0 |
+| retained, 32 sources | 22.8 (14.7), module 18.9 | 12.1 (8.1), module 7.5 | 16.2 (10.7) | 90.5 | 79.6 |
+| suite reach-200, cold (reload per tick) | 78.2 | 54.2 | | | |
+| suite reach-200, retained (`OL_SUITE_RETAIN=1`) | | 12.8 (7.9) | 10.2 (6.8) | | |
+
+The todo and report programs' modules are byte-identical between the two
+binaries (`OL_WASM_SAVE`), so their suite timings (which swung up to 2x
+between launches) carry no code change. Interpreter paths on reach-200
+(suite, medians of three): the reference tick 640 -> 443 us, generated
+OCaml (`OL_INCR=genh`) 111 -> 82 us, `OL_INCR=ist` 558 -> 532 us.
+
+After that, the step call was 3.0 us of a 5.3 us retained tick, and
+writing the inputs 1.9 us (`OL_WASM_PROF=2`): reach's inputs include the
+`found` view's `list<int>` column, so every tick went through
+`Structured_codec.encode` (a zeroed 4 KiB buffer, every layout recomputed,
+an intermediate string) for four flat facts. `Wasmio.Structured` now takes
+the flat writer when no relation with a structured column has facts (the
+same bytes; `wasm_codec_agrees` checks it against the structured encoder).
+Six more launches (`scratch/reach/k1`-`k6`, still loaded; median of the
+per-launch minimums, baseline `=rc` -> before the codec change -> after):
+one source 13.7 -> 5.6 -> 3.6 us, eight 13.1 -> 5.6 -> 3.6, 32 sources
+13.9 -> 6.7 -> 4.4; the memo 2.4, 2.4, 5.3. todo-get-10 also gains
+(4.7 -> 2.7 us by the same statistic): its inputs include a view with a
+list column too.
+
+Node, in the same benchq session, interleaved, each run in its own
+container on CPU 3 (`scratch/reach/n1`; Node 24 in `node:24-bookworm-slim`
+running `bench/jsref/suite.mjs reach-200`, OL with `OL_WASM_FUSE=rc`,
+responses checked on both sides): Node 6.57, 6.91, 6.32 us (min 4.55); OL
+`reachcachebench single` 3.88, 3.70, 6.05 us (min 3.42), the suite's
+retained mode 4.45, 4.48, 3.91 us; with `OL_WASM_REACH_CACHE=1` 2.3-2.8 us.
+OL's tick includes encoding the request's facts, checking and indexing the
+400 edges, the search, the count and sum, the response string and decoding
+it; Node's times its `reach(adj)` over a prebuilt adjacency list. So on
+reach-200 with the graph kept, OL's Wasm path passes Node by about 1.7x
+(medians) without the memo, under `OL_WASM_FUSE=rc`, with the closure
+instance unproved. After merging `perf/speed` at 518b160 (`scratch/reach/n2`,
+same method): OL 4.21, 4.69, 3.88 us (min 3.70), the suite's retained mode
+4.22, 4.90, 4.10, the memo 2.5-3.3; Node was disturbed in that session
+(38.7, 38.3, 11.1 us). Logs: `scratch/reach/r2`-`r7`, `s1`-`s3`, `c1`,
+`k1`-`k6`, `n1` and `n2` in the `speed-reach` worktree.
+
 ## Fix 2026-11-10: empty replacement tables compile
 
 Commit `a77607a` restores the standard reach and report benchmarks.
