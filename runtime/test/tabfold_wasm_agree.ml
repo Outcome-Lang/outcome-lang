@@ -1,7 +1,10 @@
-(* Differential check of PGroupFoldT's two bench-library instances (neither
-   is proved): WasmTabFold.f_tabfold (hash grouping, heapsort) and
+(* Differential check of PGroupFoldT's instances: the two bench-library
+   ones (not proved), WasmTabFold.f_tabfold (hash grouping, heapsort) and
    WasmTabFoldDense.f_tabfold_dense (a slot per key value when the keys are
-   dense, else the same hash grouping), each through wasmtime against
+   dense, else the same hash grouping), and the proved
+   WasmTabFoldP.f_tabfold_p (the dense path; a trap where the keys are not
+   dense, which is then the only outcome accepted; also called through a
+   carried table's header), each through wasmtime against
    Gir.prim_sem on strictly sorted tables of three integers: each key field,
    dense and sparse keys, spans on both sides of the dense threshold, sums
    that leave GIR's integer range (the group's mark), the extreme keys.
@@ -43,7 +46,21 @@ let read_list inst p =
       go (rd32 cell 0) ((rd64 cell 8, v) :: acc) (n + 1) in
   go p [] 0
 
-let run_case name inst hp f zinit (kc, v1, v2) (rows : (int * int * int) list) =
+(* the keys' span is below 4 n + 16 (the dense slots' condition), or no row *)
+let dense kc rows =
+  let key (a, b, c) = match kc with 0 -> a | 1 -> b | _ -> c in
+  match rows with
+  | [] -> true
+  | r :: _ ->
+      let ks = List.map key rows in
+      let mn = List.fold_left min (key r) ks and mx = List.fold_left max (key r) ks in
+      let n = List.length rows in
+      n < 1 lsl 24 &&
+      Big_int_Z.lt_big_int (Big_int_Z.sub_big_int (z mx) (z mn)) (z (4 * n + 16))
+
+let hdr_at = 2048
+
+let run_case ?(may_trap = false) ?hf name inst hp f zinit (kc, v1, v2) (rows : (int * int * int) list) =
   incr checks;
   let rows = List.sort_uniq compare rows in
   let n = List.length rows in
@@ -59,11 +76,22 @@ let run_case name inst hp f zinit (kc, v1, v2) (rows : (int * int * int) list) =
           | GT1 [ GI k; GInr GU ] -> (Big_int_Z.int_of_big_int k, None)
           | _ -> failwith (name ^ ": prim_sem's rows have another shape")) l
     | _ -> failwith (name ^ ": prim_sem refuses a sorted integer table") in
-  match Wasmrt.call f [| rows_at; n |] with
-  | None -> failwith (Printf.sprintf "%s: the instance trapped on key field %d of %s" name kc (show_rows rows))
-  | Some p ->
-      if read_list inst p <> expected then
-        failwith (Printf.sprintf "%s: key field %d, rows %s: the groups differ from prim_sem's" name kc (show_rows rows))
+  let check = function
+    | None when may_trap && not (dense kc rows) -> ()
+    | None -> failwith (Printf.sprintf "%s: the instance trapped on key field %d of %s" name kc (show_rows rows))
+    | Some p ->
+        if read_list inst p <> expected then
+          failwith (Printf.sprintf "%s: key field %d, rows %s: the groups differ from prim_sem's" name kc (show_rows rows)) in
+  check (Wasmrt.call f [| rows_at; n |]);
+  match hf with
+  | None -> ()
+  | Some hf ->
+      (* the same table through a carried table's header (rows' address, count, capacity) *)
+      let w32 v = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int v); Bytes.to_string b in
+      assert (Wasmrt.write inst hdr_at (w32 rows_at ^ w32 n ^ w32 n));
+      assert (Wasmrt.global_set inst hp hp0);
+      incr checks;
+      check (Wasmrt.call hf [| hdr_at |])
 
 let big = 1 lsl 61
 
@@ -71,16 +99,21 @@ let () =
   if not Wasmrt.available then print_endline "tabfold_wasm_agree: wasmtime not available, skipped"
   else begin
     Random.init 115;
-    List.iter (fun (iname, mk) ->
+    List.iter (fun (iname, mk, may_trap) ->
       List.iter (fun (kc, v1, v2) ->
         List.iter (fun zinit ->
           let name = Printf.sprintf "%s (key field %d, from %d)" iname kc zinit in
-          let bytes = match encode0 (module_of (mk (z zinit) kc v2 false)) with
+          let m = module_of (mk (z zinit) kc v2 false) in
+          (* the proved instance also for a carried table: function 2, the header its parameter *)
+          let m = if may_trap then { m with wm_funcs = m.wm_funcs @ [ mk (z zinit) kc v2 true ];
+                                            wm_exports = m.wm_exports @ [ ("h", EFunc 2) ] } else m in
+          let bytes = match encode0 m with
             | Some b -> string_of_chars b | None -> failwith (name ^ ": the encoder refuses") in
           let inst = get (Wasmrt.instantiate (get (Wasmrt.compile bytes))) in
           let hp = get (Wasmrt.global inst "hp") in
           let f = get (Wasmrt.func inst "f" "ii:i") in
-          let run = run_case name inst hp f zinit (kc, v1, v2) in
+          let hf = if may_trap then Some (get (Wasmrt.func inst "h" "i:i")) else None in
+          let run = run_case ~may_trap ?hf name inst hp f zinit (kc, v1, v2) in
           (* a row with key [k] and the two other fields [a], [b] *)
           let row k a b = match kc with 0 -> (k, a, b) | 1 -> (a, k, b) | _ -> (a, b, k) in
           run []; run [ row 7 1 2 ]; run [ row min_int 0 5; row max_int 1 6 ];

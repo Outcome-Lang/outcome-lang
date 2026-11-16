@@ -149,8 +149,11 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with
            | Some rt ->
                (* dense keys without hashing or sorting (WasmTabFoldDense, UNPROVED
-                  like f_tabfold, which OL_WASM_TABFOLD=old selects for A/B) *)
-               let f = if Sys.getenv_opt "OL_WASM_TABFOLD" = Some "old" then C.f_tabfold else C.f_tabfold_dense in
+                  like f_tabfold, which OL_WASM_TABFOLD=old selects for A/B);
+                  OL_WASM_TABFOLD=p: the proved dense instance
+                  (WasmTabFoldP.f_tabfold_p, a trap where the keys are sparse) *)
+               let f = match Sys.getenv_opt "OL_WASM_TABFOLD" with
+                 | Some "old" -> C.f_tabfold | Some "p" -> C.f_tabfold_p | _ -> C.f_tabfold_dense in
                Some (rt, f z kc v2 (match t with C.YRef _ -> true | _ -> false))
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
