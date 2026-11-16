@@ -270,3 +270,7 @@ theories/GirWasmCarriedOutputOperands.v
 theories/GirWasmCarriedDeltaMerge.v
 theories/GirWasmOutputTrace.v
 theories/GirWasmCarriedStateOutputs.v
+theories/GirWasmEntry.v
+theories/GirWasmCarriedHost.v
+theories/GirWasmEndToEnd.v
+extraction/WasmBackendAssumptions.v

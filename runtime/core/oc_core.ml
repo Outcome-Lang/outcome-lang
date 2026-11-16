@@ -54095,6 +54095,250 @@ let arr_ptr_ready te =
         Big_int_Z.unit_big_int))))
       Big_int_Z.zero_big_int)
 
+(** val scal : gty -> bool **)
+
+let scal = function
+| YU -> true
+| YB -> true
+| YI -> true
+| _ -> false
+
+(** val lelem : gty -> bool **)
+
+let lelem te = match te with
+| YT ts ->
+  (match ts with
+   | [] -> scal te
+   | a :: l0 ->
+     (match l0 with
+      | [] -> scal te
+      | b0 :: l1 ->
+        (match l1 with
+         | [] -> (&&) (scal a) (scal b0)
+         | _ :: _ -> scal te)))
+| _ -> scal te
+
+(** val cmp_col : gty -> bool **)
+
+let cmp_col t0 = match t0 with
+| YL te -> lelem te
+| _ -> flat_col0 t0
+
+(** val cmp_row : gty list -> gty list -> bool **)
+
+let cmp_row a b0 =
+  (&&) (gty_eqb (YT a) (YT b0)) (forallb cmp_col a)
+
+(** val eblk : int -> int -> int -> int -> gty -> instr **)
+
+let eblk kstr ka kb kt0 te =
+  IBlock ((Some I64),
+    (List.append (ccols0 kstr ka kb kt0 (vcols te) payload) ((IConst (I64,
+      Big_int_Z.zero_big_int)) :: [])))
+
+(** val lbody0 : int -> int -> int -> int -> gty -> instr list **)
+
+let lbody0 kstr ka kb kt0 te =
+  (ILocalGet ka) :: ((IEqz I32) :: ((IIf0 (None, ((ILocalGet kb) :: ((IEqz
+    I32) :: ((IIf0 (None, ((IConst (I64, Big_int_Z.zero_big_int)) :: ((IBr
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: [])),
+    [])) :: ((IConst (I64, (Big_int_Z.minus_big_int
+    Big_int_Z.unit_big_int))) :: ((IBr (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: []))))), [])) :: ((ILocalGet kb) :: ((IEqz I32) :: ((IIf0 (None,
+    ((IConst (I64, Big_int_Z.unit_big_int)) :: ((IBr (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))) :: [])),
+    [])) :: ((eblk kstr ka kb kt0 te) :: (IWrap :: ((ILocalTee kt0) :: ((IIf0
+    (None, ((ILocalGet kt0) :: (IExtendS :: ((IBr (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))) :: []))), [])) :: ((ILocalGet ka) :: ((ILoad (I32,
+    None, Big_int_Z.zero_big_int)) :: ((ILocalSet ka) :: ((ILocalGet
+    kb) :: ((ILoad (I32, None, Big_int_Z.zero_big_int)) :: ((ILocalSet
+    kb) :: ((IBr 0) :: []))))))))))))))))
+
+(** val lblk :
+    int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr **)
+
+let lblk kstr ka kb kt0 te o =
+  IBlock ((Some I64), ((ILocalGet ka) :: ((ILoad (I32, None,
+    o)) :: ((ILocalSet ka) :: ((ILocalGet kb) :: ((ILoad (I32, None,
+    o)) :: ((ILocalSet kb) :: ((ILoop (None,
+    (lbody0 kstr ka kb kt0 te))) :: (IUnreachable :: [])))))))))
+
+(** val lcol :
+    int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list **)
+
+let lcol kstr ka kb kt0 te o =
+  (ILocalGet ka) :: ((ILocalGet
+    kb) :: ((lblk kstr ka kb kt0 te o) :: (IWrap :: ((ILocalSet
+    kt0) :: ((ILocalSet kb) :: ((ILocalSet ka) :: ((ILocalGet kt0) :: ((IIf0
+    (None, ((ILocalGet kt0) :: (IExtendS :: ((IBr (Stdlib.Int.succ
+    0)) :: []))), [])) :: []))))))))
+
+(** val ccolL :
+    int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list **)
+
+let ccolL kstr ka kb kt0 t0 o =
+  match t0 with
+  | YL te -> lcol kstr ka kb kt0 te o
+  | _ -> ccol kstr ka kb kt0 t0 o
+
+(** val ccolsL :
+    int -> int -> int -> int -> gty list -> Big_int_Z.big_int -> instr list **)
+
+let rec ccolsL kstr ka kb kt0 ts off =
+  match ts with
+  | [] -> []
+  | t0 :: ts' ->
+    List.append (ccolL kstr ka kb kt0 t0 (up (galign t0) off))
+      (ccolsL kstr ka kb kt0 ts' (N.add (up (galign t0) off) (msize t0)))
+
+(** val cmpbL : int -> int -> int -> int -> gty list -> instr **)
+
+let cmpbL kstr ka kb kt0 ts =
+  IBlock ((Some I64),
+    (List.append (ccolsL kstr ka kb kt0 ts Big_int_Z.zero_big_int) ((IConst
+      (I64, Big_int_Z.zero_big_int)) :: [])))
+
+(** val f_sortrowsL : gty list -> func **)
+
+let f_sortrowsL ts =
+  f_sortv (YT ts)
+    (cmpbL (Stdlib.Int.succ 0) 0 (Stdlib.Int.succ (Stdlib.Int.succ 0))
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))) ts)
+
+(** val sortl_ready : gty list -> bool **)
+
+let sortl_ready ts =
+  (&&)
+    ((&&) (forallb cmp_col ts) (N.ltb Big_int_Z.zero_big_int (msize (YT ts))))
+    (N.ltb (msize (YT ts))
+      (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        Big_int_Z.unit_big_int))))))
+
+(** val f_rowcmpL : gty list -> func **)
+
+let f_rowcmpL ts =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I64 :: []); fn_locals =
+    (I32 :: []); fn_body =
+    ((cmpbL (Stdlib.Int.succ 0) 0 (Stdlib.Int.succ 0) (Stdlib.Int.succ
+       (Stdlib.Int.succ 0)) ts) :: []) }
+
+(** val f_roweqL : gty list -> func **)
+
+let f_roweqL ts =
+  { fn_params = (I32 :: (I32 :: [])); fn_results = (I32 :: []); fn_locals =
+    (I32 :: []); fn_body =
+    ((cmpbL (Stdlib.Int.succ 0) 0 (Stdlib.Int.succ 0) (Stdlib.Int.succ
+       (Stdlib.Int.succ 0)) ts) :: ((IEqz
+    I64) :: [])) }
+
+(** val mgL : bool -> gty list -> instr list **)
+
+let mgL minus ts =
+  List.append (mv_pre (Z.of_N (msize (YT ts)))) ((IBlock (None, ((ILoop
+    (None,
+    (mvg (Z.of_N (msize (YT ts)))
+      (cmpbL (Stdlib.Int.succ 0) 0 (Stdlib.Int.succ (Stdlib.Int.succ 0))
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))) ts)
+      minus))) :: []))) :: (List.append (mtail minus) ((ILocalGet
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             0))))) :: ((ILocalGet (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             0)))))) :: ((ILocalGet (Stdlib.Int.succ
+                             (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ 0))))) :: ((IBin (I32,
+                             BSub)) :: ((IConst (I32,
+                             (Z.of_N (msize (YT ts))))) :: ((IBin (I32,
+                             BDivU)) :: []))))))))
+
+(** val f_mergevvL : bool -> gty list -> func **)
+
+let f_mergevvL minus ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals =
+    (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: (I64 :: (I64 :: (I32 :: (I32 :: (I32 :: (I32 :: (I32 :: []))))))))))));
+    fn_body = (mgL minus ts) }
+
+(** val f_mergevlL : bool -> gty list -> func **)
+
+let f_mergevlL minus ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = ml_locals; fn_body =
+    (List.append ((ILocalGet 0) :: ((ILocalSet (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))) :: ((ILocalGet
+      (Stdlib.Int.succ 0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))) :: ((ILocalGet
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((ILocalSet 0) :: []))))))
+      (List.append (l2a (Z.of_N (msize (YT ts))))
+        (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))) :: ((ILocalSet 0) :: ((ILocalGet
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))))))))) :: ((ILocalSet (Stdlib.Int.succ 0)) :: ((ILocalGet
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+          0))) :: [])))))) (mgL minus ts)))) }
+
+(** val f_mergelvL : bool -> gty list -> func **)
+
+let f_mergelvL minus ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: []))); fn_results =
+    (I32 :: (I32 :: [])); fn_locals = ml_locals; fn_body =
+    (List.append ((ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+      0))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))))))))))) :: []))))
+      (List.append (l2a (Z.of_N (msize (YT ts))))
+        (List.append ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((ILocalSet
+          0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))) :: ((ILocalSet (Stdlib.Int.succ
+          0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))) :: ((ILocalSet (Stdlib.Int.succ
+          (Stdlib.Int.succ 0))) :: ((ILocalGet (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))))))))) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))) :: [])))))))) (mgL minus ts)))) }
+
+(** val mll_ready : gty list -> gty list -> bool **)
+
+let mll_ready a b0 =
+  (&&)
+    ((&&) ((&&) (gty_eqb (YT a) (YT b0)) (forallb cmp_col a))
+      (N.ltb Big_int_Z.zero_big_int (msize (YT a))))
+    (N.ltb (msize (YT a))
+      (N.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+        Big_int_Z.unit_big_int))))))
+
 (** val f_rowcmp_g : gty list -> func **)
 
 let f_rowcmp_g ts =
@@ -54562,6 +54806,13 @@ let st_inst p ats =
              (match l0 with
               | [] -> Some ((YV (YT (List.map ty_gty ts))), f_nil_vec)
               | _ :: _ -> None)
+           | YT a ->
+             (match l0 with
+              | [] ->
+                if sortl_ready a
+                then Some ((YV (YT a)), (f_sortrowsL a))
+                else None
+              | _ :: _ -> None)
            | _ -> None)
         | _ -> None))
   | PMergeRows _ ->
@@ -54604,7 +54855,9 @@ let st_inst p ats =
                        | [] ->
                          if ml_ready a b0
                          then Some ((YV (YT a)), (f_mergelv false a))
-                         else None
+                         else if mll_ready a b0
+                              then Some ((YV (YT a)), (f_mergelvL false a))
+                              else None
                        | _ :: _ -> None)
                     | _ -> None)
                  | _ -> None))
@@ -54691,6 +54944,18 @@ let st_inst p ats =
                        | [] ->
                          if ml_ready a b0
                          then Some ((YV (YT a)), (f_mergevl false a))
+                         else if mll_ready a b0
+                              then Some ((YV (YT a)), (f_mergevlL false a))
+                              else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | YV t1 ->
+                   (match t1 with
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if mll_ready a b0
+                         then Some ((YV (YT a)), (f_mergevvL false a))
                          else None
                        | _ :: _ -> None)
                     | _ -> None)
@@ -54801,7 +55066,9 @@ let st_inst p ats =
                        | [] ->
                          if ml_ready a b0
                          then Some ((YV (YT a)), (f_mergelv true a))
-                         else None
+                         else if mll_ready a b0
+                              then Some ((YV (YT a)), (f_mergelvL true a))
+                              else None
                        | _ :: _ -> None)
                     | _ -> None)
                  | _ -> None))
@@ -54888,6 +55155,18 @@ let st_inst p ats =
                        | [] ->
                          if ml_ready a b0
                          then Some ((YV (YT a)), (f_mergevl true a))
+                         else if mll_ready a b0
+                              then Some ((YV (YT a)), (f_mergevlL true a))
+                              else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | YV t1 ->
+                   (match t1 with
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if mll_ready a b0
+                         then Some ((YV (YT a)), (f_mergevvL true a))
                          else None
                        | _ :: _ -> None)
                     | _ -> None)
@@ -54958,6 +55237,23 @@ let st_inst p ats =
                     | _ -> None)
                  | _ -> None)))
         | _ -> None))
+  | PRowEq ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YT a ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | YT b0 ->
+                (match l1 with
+                 | [] ->
+                   if cmp_row a b0 then Some (YB, (f_roweqL a)) else None
+                 | _ :: _ -> None)
+              | _ -> None))
+        | _ -> None))
   | PArr ->
     (match ats with
      | [] -> None
@@ -54986,6 +55282,23 @@ let st_inst p ats =
           (match l0 with
            | [] -> Some ((YV te), f_tolist)
            | _ :: _ -> None)
+        | _ -> None))
+  | PRowCmp _ ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YT a ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | YT b0 ->
+                (match l1 with
+                 | [] ->
+                   if cmp_row a b0 then Some (YI, (f_rowcmpL a)) else None
+                 | _ :: _ -> None)
+              | _ -> None))
         | _ -> None))
   | _ -> None
 
@@ -55514,9 +55827,9 @@ let ebody kts vt0 =
   (I32, krow)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet (Stdlib.Int.succ
   0)) :: ((IBr 0) :: []))))))))))))))))))
 
-(** val eblk : gty list -> gty -> instr **)
+(** val eblk0 : gty list -> gty -> instr **)
 
-let eblk kts vt0 =
+let eblk0 kts vt0 =
   IBlock (None, ((ILoop (None, (ebody kts vt0))) :: []))
 
 (** val esetup : gty list -> gty -> instr list **)
@@ -55652,7 +55965,7 @@ let gphase kts vt0 =
       (List.append (ksetup kts)
         (List.append ((ksortblk kts) :: [])
           (List.append (esetup kts vt0)
-            (List.append ((eblk kts vt0) :: [])
+            (List.append ((eblk0 kts vt0) :: [])
               (List.append (fsetup kts vt0) (fsort kts vt0)))))))
 
 (** val g_alloc : gty list -> gty -> instr list **)
@@ -60015,6 +60328,36 @@ let check_compiler l0 fuel p rows0 g m =
   match check_compiler_rows l0 (heap_base 0) rows0 empty_compiler_table with
   | Some t0 -> check_compiler_roots l0 fuel p t0 g m
   | None -> false
+
+type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
+                      wp_ins : ty list list; wp_sts : ty list list;
+                      wp_outs : ty list list; wp_module : wmodule }
+
+(** val wasm_compile : int -> prog -> wasm_program option **)
+
+let wasm_compile fuel p =
+  match genh_checked fuel p with
+  | Some k0 ->
+    (match relation_schemas p k0.gk_rels with
+     | Some ins2 ->
+       (match relation_schemas p k0.gk_states with
+        | Some sts ->
+          (match relation_schemas p k0.gk_outs with
+           | Some outs ->
+             if forallb (forallb flat_col) sts
+             then (match compile_carried proved_lib_st k0.gk_step k0.gk_load
+                           k0.gk_dump ins2 sts
+                           (List.append outs (List.append sts sts)) with
+                   | Some m ->
+                     Some { wp_fuel = fuel; wp_prog = p; wp_code = k0;
+                       wp_ins = ins2; wp_sts = sts; wp_outs = outs;
+                       wp_module = m }
+                   | None -> None)
+             else None
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | None -> None
 
 type wire =
 | WBytes of char list

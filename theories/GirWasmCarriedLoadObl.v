@@ -803,8 +803,68 @@ Proof.
   - exact Run.
 Qed.
 
+(** The same for any library whose list-PArr instance on a table's row
+    type is the proved [f_arr_list] ([schema_ok] says for which schemas:
+    all of them at proved_lib, the flat ones at proved_lib_st). *)
+Definition arr_list_instances (L : prim_lib) (schema_ok : list ty -> Prop) : Prop :=
+  forall its rt f, schema_ok its ->
+    pl_inst L PArr [YL (tab_ty its)] = Some (rt, f) ->
+    arr_list_ready (tab_ty its) = true /\ rt = YA (tab_ty its) /\ f = f_arr_list (tab_ty its).
+
+Theorem load_enc_array_normal_lib : forall L schema_ok, arr_list_instances L schema_ok ->
+  forall db Gs Rs i tys its loc c rt code c'
+    M F cE s st hp a b m0 hp0 p rows sf stf,
+  schema_ok its ->
+  nth_error Gs i = Some (YV (YRaw its), loc) ->
+  cexp L db Gs Rs (XPrim PArr [GirGen.enc_rows i tys]) c = Some (rt, code, c') ->
+  ext c' cE -> mod_ok L M cE ->
+  map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+  hp0 <= hp -> same_below hp0 m0 (mem_bytes (s_mem s)) ->
+  (0 <= p < 2 ^ 32)%Z ->
+  Z.to_N p + msize (tab_ty tys) * N.of_nat (List.length rows) <= hp0 ->
+  (Z.of_nat (List.length rows) < 2 ^ 32)%Z ->
+  elems (rY a b m0 hp0 (tab_ty tys)) (msize (tab_ty tys)) (Z.to_N p) rows ->
+  lv s loc (V32 p) -> lv s (S loc) (V32 (Z.of_nat (List.length rows))) ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  tys = its /\ rt = YA (tab_ty tys) /\
+  exists call_top hp' ptr cnt,
+    hp <= call_top /\ call_top <= Z.to_N ptr /\
+    Z.to_N ptr + msize (tab_ty tys) * Z.to_N cnt <= hp' /\
+    map typeof (s_locals sf) = c_locals cE /\
+    grown (List.length (c_locals c)) hp s hp' sf /\
+    stf = V32 cnt :: V32 ptr :: st /\
+    rflat (mem_bytes (s_mem sf)) hp' (YA (tab_ty tys)) [V32 ptr; V32 cnt] (GA rows) /\
+    elems (RowOrigin.good (origin := rY a b m0 hp0 (tab_ty tys))
+      (tab_ty tys) m0 hp0 (mem_bytes (s_mem sf))) (msize (tab_ty tys)) (Z.to_N ptr) rows.
+Proof.
+  intros L schema_ok HL db Gs Rs i tys its loc c rt code c' M F cE s st hp a b m0 hp0 p rows sf stf
+    Ok Gi Comp Ext Mod Types Arena Grow Same Prng Bound Count Sources P Cnt Run.
+  rewrite cexp_prim in Comp by discriminate. cbn [cexps] in Comp.
+  destruct (cexp L db Gs Rs (GirGen.enc_rows i tys) c)
+    as [[[tl cl] cc]|] eqn:Enc; cbn [GirGen.obind] in Comp; [| discriminate].
+  destruct (load_rows_compile_inv L db Gs Rs i tys its loc c tl cl cc Gi Enc)
+    as (-> & -> & -> & ->).
+  unfold cprim, cprim0, lib_call in Comp.
+  cbn [reads_tables existsb gty_eqb andb] in Comp.
+  destruct (pl_inst L PArr [YL (tab_ty its)]) as [[rt0 f0]|] eqn:Inst; [| discriminate].
+  destruct (HL its rt0 f0 Ok Inst) as (Ready & -> & ->).
+  cbn [GirGen.obind] in Comp. injection Comp as <- <- <-.
+  rewrite ?app_nil_r in Run.
+  split; [reflexivity |]. split; [reflexivity |].
+  eapply load_rows_array_normal; try eassumption.
+  - eapply ext_trans; [| exact Ext]. unfold add_inst. apply ext_inst.
+  - exact (mod_ok_alloc _ _ _ Mod).
+  - exact (mod_ok_inst L M _ (f_arr_list (tab_ty its)) cE Mod Ext).
+  - exact Run.
+Qed.
+
+Lemma proved_arr_list_instances : arr_list_instances proved_lib (fun _ => True).
+Proof. intros its rt f _ Inst. exact (proved_arr_list_instance_inv _ _ _ Inst). Qed.
+
 Print Assumptions load_rows_array_normal.
 Print Assumptions load_enc_array_normal.
+Print Assumptions load_enc_array_normal_lib.
+Print Assumptions proved_arr_list_instances.
 
 Print Assumptions proved_arr_list_instance.
 Print Assumptions proved_arr_list_instance_inv.
