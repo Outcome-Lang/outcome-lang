@@ -35,6 +35,18 @@ let () =
   for _ = 1 to sources do tick () done;
   if Sys.getenv_opt "OL_SUITE_CHECK_ONLY" = Some "1" then
     for _ = 1 to 32 do tick () done
-  else Benchlib.measure "wasm" ("reach-retained-" ^ mode) n tick;
+  else begin
+    Benchlib.measure "wasm" ("reach-retained-" ^ mode) n tick;
+    (* OL_BENCH_CPU=N: N more ticks by the process's CPU time (Sys.time),
+       which other processes' load on the machine does not stretch as it
+       does the wall-clock samples above *)
+    match Option.bind (Sys.getenv_opt "OL_BENCH_CPU") int_of_string_opt with
+    | Some reps when reps > 0 ->
+        let t0 = Sys.time () in
+        for _ = 1 to reps do tick () done;
+        Printf.printf "wasm reach-retained-%s cpu_us=%.3f (%d ticks, process CPU time)\n%!" mode
+          ((Sys.time () -. t0) /. float reps *. 1e6) reps
+    | _ -> ()
+  end;
   let h,m,c = !Girwasm.reach_cache_stats () in
   Printf.printf "reach cache: ticks=%d hits=%d misses=%d graph_changes=%d\n%!" !count h m c

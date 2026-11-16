@@ -17,8 +17,8 @@ let rows_bytes rows =
                            Bytes.set_int64_le b (16*i+8) (Int64.of_int n)) rows;
   Bytes.to_string b
 
-let primitive cached eref =
-  let f = C.f_closure eref in
+let primitive v2 cached eref =
+  let f = if v2 then C.f_closure2 eref else C.f_closure eref in
   let f = if cached then Girwasm.Reachcache.wrap eref f else f in
   let args = List.concat_map (fun o -> [C.ILocalGet 0; load o]) [0;4;8;12] @
     (if eref then [C.ILocalGet 0; i32 16; C.IBin (C.I32, C.BAdd0)]
@@ -102,7 +102,7 @@ let primitive cached eref =
     check t d e (if trial mod 3 = 0 then r 8 else 100);
     if trial mod 4 = 0 then check (List.map (fun (k,n)->k+10,n) t) (List.map (fun (k,n)->k+10,n) d) e 100
   done;
-  Printf.printf "wasm_reach: %d primitive cases, cached=%b eref=%b agree\n%!" !count cached eref
+  Printf.printf "wasm_reach: %d primitive cases, closure=%d cached=%b eref=%b agree\n%!" !count (if v2 then 2 else 1) cached eref
 
 let source = "input query(rid: int, node: int)\n\
  input add(src: int, dst: int)\ninput drop(src: int, dst: int)\n\
@@ -209,6 +209,67 @@ let other_schema () =
   assert (C.db_eqb a b);
   print_endline "wasm_reach: unsupported schema keeps the original recursive loop"
 
+(* bench/suite/reach.ol with its graph kept: the seed rule's scan filtered by
+   a printed key (ShowKey: a keyed lookup), the closure, and the response's
+   count and sum of the collected nodes (GirFuseCount: one pass over the
+   reach table). Each tick against the reference tick: one request, two
+   requests in a tick (two keys), sources with no edge, strings that are
+   not an integer's canonical form, and a changed graph. *)
+let collected () =
+  let src = {|input request(rid: int, method: str, path: str)
+input segment(rid: int, pos: int, seg: str)
+input add(src: int, dst: int)
+output response(rid: int, status: int, ctype: str, body: str)
+state edge(src: int, dst: int)
+next edge(x, y) :- edge(x, y).
+next edge(x, y) :- add(x, y).
+view reach(rid: int, n: int)
+reach(rid, y) :- request(rid, "GET", _), segment(rid, 0, "reach"), segment(rid, 1, s), edge(x, y), s == show(x).
+reach(rid, z) :- reach(rid, y), edge(y, z).
+view found(rid: int, ns: list<int>)
+found(rid, collect(n)) :- reach(rid, n).
+response(rid, 200, "text/plain", "reachable=" ++ show(fold ns from 0 with (n, k) => k + 1) ++ " sum=" ++ show(fold ns from 0 with (n, s) => s + n)) :- found(rid, ns).
+|} in
+  let p = (Elab.compile src).Elab.prog in
+  (* the seed rule is a keyed lookup unless the pass is off (OL_SHOWKEY=0) *)
+  assert ((Sys.getenv_opt "OL_SHOWKEY" = Some "0") <>
+          List.exists (fun (r : C.rule) -> List.exists (function C.LBind (_, C.EUn (C.OParseInt, _)) -> true | _ -> false) r.C.body)
+            (List.concat p.C.strata));
+  let k = some "collected genh" (C.genh_checked 10000 p) in
+  let ni = List.length k.C.gk_rels + List.length k.C.gk_states in
+  assert (C.fuse_count ni k.C.gk_step <> C.fuse_reach ni k.C.gk_step);
+  get (Girwasm.register_carried p k);
+  let edge (x,y) = "edge", [vi x;vi y] in
+  let n = 40 in
+  let initial = C.add_facts (List.concat (List.init n (fun j -> let i = j+1 in
+    (if i<n then [edge (i,i+1)] else []) @ [edge (i,(i*7 mod n)+1)])) @ [edge (-3,5); edge (100,100); edge (200,201)]) [] in
+  let state = ref initial and tabs = ref (some "collected load" (C.genc_load k initial)) and count = ref 0 and answered = ref 0 in
+  let tick ?(extra=[]) segs =
+    let ins = C.add_facts (List.concat_map (fun s ->
+      incr count;
+      let rid = vi (5000 + !count) in
+      ["request",[rid;C.VStr "GET";C.VStr ("/reach/"^s)]; "segment",[rid;vi 0;C.VStr "reach"];
+       "segment",[rid;vi 1;C.VStr s]; "tick",[rid]]) segs @ extra) [] in
+    let expected,outs = some "collected reference" (C.tick 10000 p !state ins) in
+    let (((t,a),d),o) = some "collected Wasm tick" (C.genc_tick k !tabs ins) in
+    let actual = some "collected dump" (C.genc_dump k t) in
+    if not (C.db_eqb expected actual && C.db_eqb outs o &&
+      C.db_eqb a (C.fresh expected !state) && C.db_eqb d (C.fresh !state expected)) then
+      failwith (Printf.sprintf "collected reach tick %d (%s) differs" !count (String.concat "," segs));
+    answered := !answered + List.length o;
+    state := expected; tabs := t
+  in
+  List.iter (fun s -> tick [s]) ["1";"2";"40";"-3";"100";"200";"201";"7";"01";"";"x";"-0";"41";"1"];
+  assert (!answered = 8);
+  (* several requests in one tick: several keys in the closure and the pass *)
+  tick ["1";"200";"3"]; tick ["5";"x";"-3"];
+  assert (!answered = 13);
+  tick ~extra:["add",[vi 201;vi 1]] ["200"];
+  tick ["200"]; tick ["201"];
+  tick ~extra:["add",[vi 41;vi 41]] ["41"];
+  tick ["41"];
+  Printf.printf "wasm_reach: %d collected reach ticks agree (keyed seed, count and sum in one pass)\n%!" !count
+
 let () =
   if not Wasmrt.available then print_endline "wasm_reach: skipped (Wasmtime unavailable)"
   else if Array.length Sys.argv > 1 && Sys.argv.(1) = "--proved-guard" then begin
@@ -218,7 +279,8 @@ let () =
     print_endline "wasm_reach: experimental primitives excluded from proved-only library"
   end
   else begin
-    List.iter (fun cached -> List.iter (primitive cached) [false;true]) [false;true];
+    List.iter (fun v2 -> List.iter (fun cached -> List.iter (primitive v2 cached) [false;true]) [false;true]) [false;true];
     ticks ();
-    other_schema ()
+    other_schema ();
+    collected ()
   end

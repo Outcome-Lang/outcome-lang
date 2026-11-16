@@ -10255,6 +10255,10 @@ val pmerge : int -> ge -> ge option
 
 val emv : int list -> ge -> (ge * ge) option
 
+val lo0 : ge -> bool
+
+val rixp : ge -> ge -> ge
+
 val psub : bool -> ge -> int -> int list -> ge -> ge option
 
 val lsi : ge
@@ -11203,6 +11207,182 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_outs : ty list list; wp_module : wmodule }
 
 val wasm_compile : int -> prog -> wasm_program option
+
+val show_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val k01 : Big_int_Z.big_int
+
+val nz_flags : int -> instr list
+
+val esc_flags : int -> int -> instr list
+
+val esc_entity : int -> int -> instr list
+
+val esc_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val copy_str : int -> int -> int -> int -> instr list
+
+val f_append_fast : rpiece list -> gty list -> func option
+
+val lmin : int
+
+val lmax : int
+
+val lend : int
+
+val lprev : int
+
+val tfd_check : int -> instr list
+
+val tfd_cond : instr list
+
+val tfd_setup : instr list
+
+val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfd_emit : instr list
+
+val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
+
+val as_var : expr -> string option
+
+val as_show : expr -> string option
+
+val show_guard : string -> expr -> string option
+
+val smem : string -> string list -> bool
+
+val lit_binds0 : literal -> string list
+
+val key_pat :
+  string list -> literal list -> (((((rel * string) * pat
+  list) * expr) * string) * literal list) option
+
+val key_body : int -> string list -> literal list -> literal list
+
+val key_any : int -> string list -> literal list -> bool
+
+val key_rule : rule -> rule
+
+val key_hit : rule -> bool
+
+val reads_any : rel list -> rule -> bool
+
+val key_in : rel list -> rule -> rule
+
+val key_prog : prog -> prog
+
+val key_hits : prog -> bool
+
+val key_prog_checked : prog -> prog
+
+val r1b : int -> ge -> ge
+
+val cpair : ge
+
+val cpairs : int -> ge
+
+val cnt_step : ge
+
+val sum_step : ge
+
+val cntF : Big_int_Z.big_int -> ge
+
+val sumF : Big_int_Z.big_int -> ge
+
+val crow :
+  gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  ge
+
+val tlen : int -> ge
+
+val tget0 : int -> ge -> ge
+
+val cf_isint : ge -> ge
+
+val slast : int -> ge
+
+val sstep : int -> ge
+
+val strictx : int -> ge
+
+val c2cond : ge
+
+val c2cnt : Big_int_Z.big_int -> ge
+
+val c2sumb : int -> ge
+
+val c2sum : int -> Big_int_Z.big_int -> ge
+
+val c2body :
+  int -> gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> ge
+
+val c2loop :
+  int -> gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> ge
+
+val cfast :
+  ty list -> ty list -> int -> int -> gv -> gv -> gv -> rpiece list ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> ge
+
+val cpar :
+  ge -> ((((((((ty list * ty list) * int) * gv) * gv) * gv) * rpiece
+  list) * Big_int_Z.big_int) * Big_int_Z.big_int) option
+
+val ctab : ge -> int option
+
+val crw : int -> ge -> ge option
+
+val cdefs0 : int -> ge list -> ge list
+
+val count_prog : int -> gprog -> gprog
+
+val fuse_lines_count : int -> gprog -> gprog
+
+val fuse_count : int -> gprog -> gprog
+
+val clq_max64 : Big_int_Z.big_int
+
+val clq_min64 : Big_int_Z.big_int
+
+val clq_rowa : int -> int -> instr list
+
+val clq_incr : int -> instr list
+
+val clq_fori : int -> int -> instr list -> instr list
+
+val clq_mm : int -> instr list
+
+val clq_scan : int -> int -> int -> instr list
+
+val clq_epre : int -> instr list
+
+val clq_runp : int -> int -> instr list
+
+val clq_epass : int -> instr list
+
+val clq_setup : int -> instr list
+
+val clq_push : int -> instr list
+
+val clq_bound : int -> Big_int_Z.big_int -> instr list
+
+val clq_bfs : int -> instr list
+
+val clq_emit : int -> instr list
+
+val clq_group : int -> instr list
+
+val clq_body : int -> int -> instr list
+
+val clq_locals : vt list
+
+val f_closure2 : bool -> func
 
 type wire =
 | WBytes of char list
