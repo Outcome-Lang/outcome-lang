@@ -180,8 +180,9 @@ asked for it, and the scan then visits only the rows within the bound. That
 ordering refers to each indexed row once more, outside the row budget's count;
 a write drops it, and each drop doubles the reads needed before it is built
 again. Recursive rules read each relation through a retained first-key index
-of its rows (at most 64 relations, lists of 16 rows or more, within the same
-row budget), reused for as long as the relation's rows are unchanged.
+of its rows (at most 64 relations, within the same row budget; a relation under
+16 rows is kept only while its rows stay unchanged), reused for as long as the
+relation's rows are unchanged.
 
 Set `OL_SECONDARY_INDEX_ROWS=0` to disable these indexes in the server, or a
 nonnegative integer to change its row budget. This setting does not change

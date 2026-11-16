@@ -405,10 +405,11 @@ Proof. intros p. unfold rpart_indexed. destruct (rp_ix p); repeat split. Qed.
 
     At most [rec_limit] entries and [budget] row references in all; an entry
     that does not fit is used for its tick and not kept. A list under
-    [rec_small] rows is kept the first time its relation is seen and not
-    again once it has changed: checking it costs less than storing it (a
-    request's own input relation changes every tick), and one that never
-    changes is then found. *)
+    [rec_small] rows is kept the first time its relation is seen; when it
+    has changed it is not kept, and the relation's old part is dropped
+    (it would only hold stale rows): checking a small list costs less than
+    storing it (a request's own input relation changes every tick), and one
+    that stops changing is kept again. *)
 Definition rec_cache := list (nat * rpart).
 Definition rec_limit : nat := 64.
 Definition rec_small : nat := 16.
@@ -430,7 +431,7 @@ Definition rpart_fresh (budget : nat) (R : rec_cache) (i : nat) (r : rel) (fs : 
   match rpart_make r fs want with
   | Some p =>
       (Some p, if secondary_at_least rec_small fs || (negb seen && secondary_at_least 1 fs)
-               then rec_store budget i p R else R)
+               then rec_store budget i p R else if seen then rec_without i R else R)
   | None => (None, R)
   end.
 
@@ -491,13 +492,24 @@ Proof.
   split; [| exact U]. cbn [List.length] in L. rewrite length_firstn in L. unfold rec_limit in *. lia.
 Qed.
 
+Lemma rec_without_bounded : forall budget i R, rec_bounded budget R -> rec_bounded budget (rec_without i R).
+Proof.
+  intros budget i R [L U]. unfold rec_without.
+  assert (A : forall (p : nat * rpart -> bool) R0, List.length (filter p R0) <= List.length R0 /\
+                         rec_used (filter p R0) <= rec_used R0).
+  { intros p R0. induction R0 as [|e R0 [IH1 IH2]]; [cbn; lia |]. cbn [filter].
+    change (rec_used (e :: R0)) with (rp_size (snd e) + rec_used R0).
+    destruct (p e); cbn [List.length]; [change (rec_used (e :: filter p R0)) with (rp_size (snd e) + rec_used (filter p R0)) |]; lia. }
+  destruct (A (fun e => negb (Nat.eqb (fst e) i)) R) as [A1 A2]. split; lia.
+Qed.
+
 Theorem rpart_get_bounded : forall budget R i r fs want,
   rec_bounded budget R -> rec_bounded budget (snd (rpart_get budget R i r fs want)).
 Proof.
   intros budget R i r fs want H.
   assert (F : forall seen, rec_bounded budget (snd (rpart_fresh budget R i r fs want seen))).
   { intros seen. unfold rpart_fresh. destruct (rpart_make r fs want); [| exact H]. cbn [snd].
-    destruct (_ || _); [apply rec_store_bounded | exact H]. }
+    destruct (_ || _); [apply rec_store_bounded |]. destruct seen; [apply rec_without_bounded, H | exact H]. }
   unfold rpart_get. destruct (rec_find i R) as [[j q]|]; [| apply F].
   destruct (String.eqb r (rp_rel q) && secondary_same fs (rp_rows q)); [| apply F].
   destruct (want && _); cbn [snd]; [apply rec_store_bounded | exact H].

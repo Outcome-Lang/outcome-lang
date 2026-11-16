@@ -1,4 +1,6 @@
-(* Production carried-cache reuse, invalidation, restore and fuel behavior. *)
+(* Production carried-cache reuse, invalidation, restore and fuel behavior.
+   Recursive strata read retained per-relation parts (RecIndex, ist_rec);
+   the whole-list memo (IncrMemo) is still checked for fuel behavior. *)
 module C = Oc_core
 let v n = C.VInt (Z.of_int n)
 let f r xs = r, List.map v xs
@@ -18,7 +20,7 @@ next edge(a, b) :- edge(a, b), not drop(a, b).
 next edge(a, b) :- put(a, b).
 |}
 let cache i = match i.C.ist_c with C.CId (_,_,_,_,k) -> k | _ -> C.RMap.empty
-let entry i = C.RMap.find (C.VStr "edge") (cache i)
+let entry i = List.find_opt (fun (_,q) -> q.C.rp_rel = "edge") i.C.ist_rec
 let () =
   let p = (Elab.compile source).Elab.prog in
   let seed = C.norm [f "edge" [0;1]; f "edge" [1;2]; f "edge" [2;1]; f "edge" [8;9]] in
@@ -35,7 +37,7 @@ let () =
   let _,before = require (entry !carried) in
   step [];
   let _,after = require (entry !carried) in
-  check "unchanged index is physically reused" (before == after);
+  check "unchanged part is physically reused" (before == after);
   let events = [
     [f "put" [2;3]]; []; [f "drop" [0;1]]; []; [f "put" [0;1]]; [];
     [f "put" [0;1]]; []; [f "drop" [2;3];f "put" [2;4]]; []] in
@@ -51,7 +53,7 @@ let () =
     let got,_ = C.saturate_memo fuel recursive db k in
     check "fuel and failure behavior" (got=C.saturate_x fuel recursive db)) [0;1;2;3;10];
   carried := C.ist_with !carried seed; reference := seed;
-  check "restore clears cache" (C.RMap.is_empty (cache !carried));
+  check "restore clears cache" (C.RMap.is_empty (cache !carried) && (!carried).C.ist_rec = []);
   step []; step [];
   (* Two independently carried databases must not share stale entries. *)
   let other = C.ist_new 100 p [f "edge" [0;99]] in

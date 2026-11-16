@@ -162,7 +162,7 @@ let recursive_parts () =
        let _,c1 = C.rpart_get 65536 [] 3 "r" small false in
        check (List.length c1 = 1) "small part not kept when first seen";
        let _,c2 = C.rpart_get 65536 c1 3 "r" (List.tl small) false in
-       check (c2 == c1) "changed small part stored again";
+       check (c2 = []) "changed small part kept its stale entry";
        check (snd (C.rpart_get 65536 [] 3 "r" [] false) = []) "empty part kept"
    | None,_ -> failwith "secondary_index: sorted part refused");
   let cache = ref [] in

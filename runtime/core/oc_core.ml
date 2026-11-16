@@ -30511,7 +30511,7 @@ let rpart_fresh budget r i r0 fs want seen =
       (if (||) (secondary_at_least rec_small fs)
             ((&&) (negb seen) (secondary_at_least (Stdlib.Int.succ 0) fs))
        then rec_store budget i p r
-       else r))
+       else if seen then rec_without i r else r))
   | None -> (None, r)
 
 (** val rpart_get :
