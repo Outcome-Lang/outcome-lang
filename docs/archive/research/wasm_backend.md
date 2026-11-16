@@ -684,7 +684,7 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    hypothesis.
 2. FUSION: done for the todo render and report's computation (2026-11-16,
    "Twelfth holder" in "Implementation status (fusion piece)"): full tick
-   todo-get-1000 ~44 us loaded, report-kept ~17; what is left there is
+   todo-get-1000 ~40 us loaded, report-kept ~15; what is left there is
    proving the `PAppend`/`PGroupFoldT` instances and report.ol's per-tick
    deletion of its whole state.
 3. PRIMITIVES: PInsRows nonempty insertion paths (round 9 closed the empty
@@ -7180,30 +7180,49 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     step, decoding the results, the response check; flags of
     bench/rust-comparison-2026-11-11; benchq headless 2 cores, Docker on
     CPU 3; a SHARED, LOADED machine: other agents' builds and test runs
-    throughout, the baseline's todo-get-1000 ran at 150-230 us here
-    against 133 us in the quiet 2026-11-11 record; medians of the
-    per-launch medians, launches alternating the baseline binary
-    (perf/speed 59d9955) and this branch's (f145d66); every timed
-    response checked; scripts `scratch/fusion/fusion_ab*.sh` in the
-    branch's worktree; the rows come from three A/B runs of 3, 7 and 15
-    launches, the noisiest workloads given the most), us:
+    throughout, the baseline's todo-get-1000 ran at 120-230 us here
+    against 133 us in the quiet 2026-11-11 record), us, medians of 5
+    launches rotating the order of: the baseline binary (perf/speed
+    59d9955), this branch after merging perf/speed 518b160 (3068e31) with
+    every new path switched off (`OL_WASM_APPEND=old OL_WASM_TABFOLD=old
+    OL_WASM_OUT_REUSE=0 OL_WASM_EMPTY_FAST=0 OL_SUITE_HASH_EACH=1`: 518b160
+    plus only the proved LIGHT/rixp change) and as it is; every timed
+    response checked; ratios are the median of the per-launch ratios:
 
-    | workload | baseline | this branch | ratio (paired, per launch) | launches |
-    |---|---|---|---|---|
-    | todo-get-10 | 7.73 | 2.83 | 0.33 | 3 |
-    | todo-get-100 | 26.8 | 6.56 | 0.22 | 3 |
-    | todo-get-1000 | 186.4 | **43.6** | 0.23 | 7 |
-    | todo-post-1000 | 47.7 | 40.7 | 0.84 | 15 |
-    | reach-200 | 73.9 | 75.5 | 0.97 | 15 |
-    | report-300x1500 | 363 | 360 | 0.99 | 3 |
-    | report-kept-300x1500 | 35.1 (all new paths off) | **16.8** | 0.49 | 7 |
+    | workload | baseline | all new off | this branch | / baseline | / all off |
+    |---|---|---|---|---|---|
+    | todo-get-10 | 5.49 | 5.76 | 2.70 | 0.49 | 0.44 |
+    | todo-get-100 | 19.4 | 23.4 | 4.56 | 0.23 | 0.22 |
+    | todo-get-1000 | 196.9 | 169.4 | **39.5** | 0.22 | 0.24 |
+    | todo-post-1000 | 50.2 | 48.7 | 44.3 | 0.87 | 1.01 |
+    | reach-200 | 85.7 | 83.8 | 82.9 | 0.97 | 0.99 |
+    | report-300x1500 | 252 | 243 | 180 | 0.78 | 0.82 |
+    | report-kept-300x1500 | (cannot run it) | 37.6 | **14.6** | | 0.44 |
 
+    Before the merge (f145d66, separate runs of 3, 7 and 15 launches) the
+    same picture: todo-get-1000 43.6 against 186.4, report-kept 16.8
+    against 35.1, todo-post-1000 0.84 and reach-200 0.97 of the baseline.
     Module-only step (`OL_WASM_PROF=1`, means): todo-get-1000 34 us (43.7
     with the old `PAppend` instance; the hand-built `fd` target was 37-42),
     report-kept 17.4 (26.1 with the old group fold). Without the result
     reuse (`OL_WASM_OUT_REUSE=0`) todo-get-1000's tick is 83 us in the same
     runs: copying the 70 kB page out and collecting it costs ~40 us on this
     machine, more than the module's step.
+  - *Checked* (after merging perf/speed 518b160, commit 3068e31): the
+    whole Rocq tree builds, Print Assumptions closed for `lt_step`,
+    `lsi_ok`, `rixp_eval`, `psub_ok`, `fuse_resp_ok`/`_step_ok`,
+    `fuse_lines_ok`/`_step_ok` (and the end-to-end theorems of
+    WasmBackendAssumptions.v); `check.sh` (six suite workloads, default
+    and Wasm carried kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`,
+    reload and chained): every hash equal; report-kept on every path;
+    Friendzi 438/438 both settings through the generated code; the corpus
+    (bench/corpus/one.sh, 17 programs with recorded events): every event
+    through the generated Wasm code, checked, digests equal to the default
+    kind, with fusion off and on, none failed or trapped (the printed
+    OCaml kind could not be checked: `ol gen code` fails on perf/speed
+    already, #212); append_wasm_agree, tabfold_wasm_agree,
+    wasm_codec_agrees, prims_wasm_agree pass; `dune runtest` passes in
+    ol-dev:wasmrt.
   - *Why report-300x1500 stays far from 20 us*: report.ol has no next
     rules, so each tick deletes all 1,800 state facts; the carried step
     returns them as its delta (decoded on the host every tick) and the
