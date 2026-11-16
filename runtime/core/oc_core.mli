@@ -10562,6 +10562,47 @@ val ptr_tree : gty -> bool
 
 val arr_ptr_ready : gty -> bool
 
+val scal : gty -> bool
+
+val lelem : gty -> bool
+
+val cmp_col : gty -> bool
+
+val cmp_row : gty list -> gty list -> bool
+
+val eblk : int -> int -> int -> int -> gty -> instr
+
+val lbody0 : int -> int -> int -> int -> gty -> instr list
+
+val lblk : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr
+
+val lcol : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val ccolL : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val ccolsL :
+  int -> int -> int -> int -> gty list -> Big_int_Z.big_int -> instr list
+
+val cmpbL : int -> int -> int -> int -> gty list -> instr
+
+val f_sortrowsL : gty list -> func
+
+val sortl_ready : gty list -> bool
+
+val f_rowcmpL : gty list -> func
+
+val f_roweqL : gty list -> func
+
+val mgL : bool -> gty list -> instr list
+
+val f_mergevvL : bool -> gty list -> func
+
+val f_mergevlL : bool -> gty list -> func
+
+val f_mergelvL : bool -> gty list -> func
+
+val mll_ready : gty list -> gty list -> bool
+
 val f_rowcmp_g : gty list -> func
 
 val f_roweq_g : gty list -> func
@@ -10628,7 +10669,7 @@ val wblk : gty list -> gty -> instr
 
 val ebody : gty list -> gty -> instr list
 
-val eblk : gty list -> gty -> instr
+val eblk0 : gty list -> gty -> instr
 
 val esetup : gty list -> gty -> instr list
 
@@ -10751,46 +10792,6 @@ val cl_body0 : int -> int -> instr list
 val cl_locals : vt list
 
 val f_closure : bool -> func
-
-val show_fast :
-  int -> int -> int -> int -> int -> int -> int -> int -> instr list
-
-val k01 : Big_int_Z.big_int
-
-val nz_flags : int -> instr list
-
-val esc_flags : int -> int -> instr list
-
-val esc_entity : int -> int -> instr list
-
-val esc_fast :
-  int -> int -> int -> int -> int -> int -> int -> int -> instr list
-
-val copy_str : int -> int -> int -> int -> instr list
-
-val f_append_fast : rpiece list -> gty list -> func option
-
-val lmin : int
-
-val lmax : int
-
-val lend : int
-
-val lprev : int
-
-val tfd_check : int -> instr list
-
-val tfd_cond : instr list
-
-val tfd_setup : instr list
-
-val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
-
-val tfd_emit : instr list
-
-val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
-
-val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
 type expr_oracle = int -> (int -> int) -> ctree -> ge option
 
@@ -10980,6 +10981,52 @@ val check_compiler_roots :
 
 val check_compiler :
   prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool
+
+type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
+                      wp_ins : ty list list; wp_sts : ty list list;
+                      wp_outs : ty list list; wp_module : wmodule }
+
+val wasm_compile : int -> prog -> wasm_program option
+
+val show_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val k01 : Big_int_Z.big_int
+
+val nz_flags : int -> instr list
+
+val esc_flags : int -> int -> instr list
+
+val esc_entity : int -> int -> instr list
+
+val esc_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val copy_str : int -> int -> int -> int -> instr list
+
+val f_append_fast : rpiece list -> gty list -> func option
+
+val lmin : int
+
+val lmax : int
+
+val lend : int
+
+val lprev : int
+
+val tfd_check : int -> instr list
+
+val tfd_cond : instr list
+
+val tfd_setup : instr list
+
+val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfd_emit : instr list
+
+val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
 type wire =
 | WBytes of char list

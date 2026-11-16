@@ -65,11 +65,47 @@ of that translation; it does not prove the entire parser and desugaring pipeline
 implements the user's intended meaning. `ol check --show-core` exposes the
 translation, and agreement tests cover surface semantics and optimized paths.
 
-Native generated evaluation is opt-in. The Wasm backend is experimental:
-it has compiler, memory and primitive proofs, but the runtime uses
-`WasmLib.mixed_lib`, which falls back to benchmark primitives for unsupported
-proved instances. The whole running backend therefore has no blanket end-to-end
-proof. `OL_GEN=check` compares generated ticks with the reference evaluator.
+Native generated evaluation is opt-in. The Wasm backend is opt-in too
+(`OL_GEN_KIND=w`) and has two profiles.
+
+The proved profile (`OL_WASM_LIB=proved`, no fusion) compiles with
+`GirWasmEntry.wasm_compile`: the in-place generator's step, load and dump
+programs and `GirWasm.compile_carried` at the proved primitive library
+`WasmLib.proved_lib_st`, with no rewrite in between. For every program that
+function accepts, `theories/GirWasmEndToEnd.v` proves that a normally returning
+`load` on the image of a state leaves an instance that holds the state
+(`wasm_load_sound`, from a fresh instance by `wasm_fresh`), and that a normally
+returning `step` on such an instance, called on the image of a tick's inputs,
+leaves an instance that holds `tick`'s next state and rows that decode to
+`tick`'s outputs and to the facts the state gained and lost
+(`wasm_step_sound`; `wasm_run_sound` for any number of ticks, `wasm_step_gst`
+for the server's carried state). `extraction/WasmBackendAssumptions.v` prints
+the statements and `Print Assumptions` in every build. The theorems say
+nothing about a call that traps or does not return, and the profile refuses
+what it cannot prove: a state relation with a pure copy rule
+(`next R(x) :- R(x)`, which the generator compiles to an in-place insertion
+whose step proof is open), an output or state column that is not an integer,
+string, boolean or unit, and a primitive instance the proved library lacks
+(today most often a `collect` view whose elements hold a string or a nested
+tuple: its rows are sorted and merged by a comparison proved only for lists of
+integers, booleans and pairs of them). Of the 29 programs
+`runtime/bench/wasmcover.exe` was run on (the suite, `bench/apps`, the example
+corpus, Friendzi) the profile accepts six. Refused programs run on the
+evaluator.
+
+The default profile is not covered by those theorems. It uses
+`WasmLib.mixed_lib`, which falls back to unproved benchmark primitives where
+no proved instance exists, the fusion rewrites with their unproved primitive
+instances when `OL_WASM_FUSE` asks for them, the retain rewrite, and an OCaml
+adapter for rows with structured columns. The default running backend
+therefore has no blanket end-to-end proof.
+
+Trusted in both profiles: the binary encoder (`WasmSubEncode.encode`),
+Wasmtime agreeing with the `WasmSub` semantics the proofs use, and the host
+glue (`runtime/wasmrt`: writing the input image, setting the arena top,
+calling the exports in order, decoding the result, discarding the instance's
+tables after a trap). `OL_GEN=check` compares generated ticks with the
+reference evaluator.
 The headless host additionally compares next state and outputs before effects;
 its specialization passes and external effects remain trusted/tested.
 

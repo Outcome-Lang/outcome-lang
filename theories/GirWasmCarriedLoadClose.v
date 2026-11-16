@@ -13,7 +13,7 @@ From Stdlib Require Import ZArith NArith List Bool Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPlace
   WasmSub WasmCodec GirWasm GirWasmProof GirWasmSim
-  GirWasmFoot GirWasmSimAll GirWasmFootAll GirWasmCarried GirWasmCarriedHdr
+  GirWasmFoot GirWasmSimAll GirWasmLibFoot GirWasmFootAll GirWasmCarried GirWasmCarriedHdr
   GirWasmCarriedImg GirWasmCarriedLoad
   GirWasmCarriedLib GirWasmCarriedIns GirWasmCarriedInsFoot
   GirWasmCarriedLoadOwn GirWasmCarriedLoadTrace GirWasmCarriedLoadCopy
@@ -39,22 +39,35 @@ Proof.
   exists s1, st1. auto.
 Qed.
 
+Section LoadLibrary.
+(** The library, and the state schemas whose list-PArr instance is the
+    proved [f_arr_list] (all of them at proved_lib; the flat ones, which
+    are the only ones [load_pre] admits, at proved_lib_st). *)
+Variable Lb : prim_lib.
+Variable schema_ok : list ty -> Prop.
+Hypothesis L_values : lib_ok alloc Lb.
+Hypothesis L_footprints : lib_okF alloc Lb.
+Hypothesis L_arr_list : arr_list_instances Lb schema_ok.
+Hypothesis schema_ok_flat : forall its, forallb GirWasm.flat_col its = true -> schema_ok its.
+
 (** ** One generated definition: its static shape *)
 
 Lemma load_enc_array_compile : forall db Gs Rs i tys its loc c rt code c',
+  schema_ok its ->
   nth_error Gs i = Some (YV (YRaw its), loc) ->
-  cexp proved_lib db Gs Rs (XPrim PArr [GirGen.enc_rows i tys]) c = Some (rt, code, c') ->
+  cexp Lb db Gs Rs (XPrim PArr [GirGen.enc_rows i tys]) c = Some (rt, code, c') ->
   tys = its /\ rt = YA (tab_ty tys) /\ ext c c'.
 Proof.
-  intros db Gs Rs i tys its loc c rt code c' Gi Comp.
+  intros db Gs Rs i tys its loc c rt code c' Ok Gi Comp.
   rewrite cexp_prim in Comp by discriminate. cbn [cexps] in Comp.
-  destruct (cexp proved_lib db Gs Rs (GirGen.enc_rows i tys) c)
+  destruct (cexp Lb db Gs Rs (GirGen.enc_rows i tys) c)
     as [[[tl cl] cc]|] eqn:Enc; cbn [GirGen.obind] in Comp; [| discriminate].
-  destruct (load_rows_compile_inv proved_lib db Gs Rs i tys its loc c tl cl cc Gi Enc)
+  destruct (load_rows_compile_inv Lb db Gs Rs i tys its loc c tl cl cc Gi Enc)
     as (-> & -> & -> & ->).
   unfold cprim, cprim0, lib_call in Comp.
-  cbn [reads_tables existsb gty_eqb andb proved_lib pl_inst proved_inst] in Comp.
-  destruct (arr_list_ready (tab_ty its)) eqn:Ready; [| discriminate].
+  cbn [reads_tables existsb gty_eqb andb] in Comp.
+  destruct (pl_inst Lb PArr [YL (tab_ty its)]) as [[rt0 f0]|] eqn:Inst; [| discriminate].
+  destruct (L_arr_list its rt0 f0 Ok Inst) as (Ready & -> & ->).
   cbn [GirGen.obind] in Comp. injection Comp as <- <- <-.
   split; [reflexivity |]. split; [reflexivity |].
   eapply ext_trans; [| apply ext_inst].
@@ -64,29 +77,30 @@ Proof.
 Qed.
 
 Lemma load_defs_static : forall db jts Gs c Gs' code c',
-  cdefs proved_lib db Gs (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) jts) c =
+  cdefs Lb db Gs (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) jts) c =
     Some (Gs', code, c') ->
-  (forall jt, In jt jts -> exists its loc, nth_error Gs (fst jt) = Some (YV (YRaw its), loc)) ->
+  (forall jt, In jt jts -> exists its loc,
+     nth_error Gs (fst jt) = Some (YV (YRaw its), loc) /\ schema_ok its) ->
   ext c c'.
 Proof.
   intros db jts. induction jts as [|jt rest IH]; intros Gs c Gs' code c' Comp Hin.
   - cbn in Comp. injection Comp as <- <- <-. apply ext_refl.
   - cbn [map cdefs] in Comp.
-    destruct (cexp proved_lib db Gs [] (XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) c)
+    destruct (cexp Lb db Gs [] (XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) c)
       as [[[t cd] c1]|] eqn:E1; [| discriminate].
     unfold fresh in Comp. cbn [fst snd] in Comp.
-    destruct (cdefs proved_lib db (Gs ++ [(t, List.length (c_locals c1))])
+    destruct (cdefs Lb db (Gs ++ [(t, List.length (c_locals c1))])
       (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) rest)
       (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))) as [[[Gs2 codes] c3]|] eqn:E2;
       [| discriminate].
     injection Comp as <- <- <-.
-    destruct (Hin jt (or_introl eq_refl)) as (its & loc & Gj).
-    destruct (load_enc_array_compile db Gs [] (fst jt) (snd jt) its loc c t cd c1 Gj E1)
+    destruct (Hin jt (or_introl eq_refl)) as (its & loc & Gj & Ok).
+    destruct (load_enc_array_compile db Gs [] (fst jt) (snd jt) its loc c t cd c1 Ok Gj E1)
       as (_ & _ & X1).
     eapply ext_trans; [exact X1 |]. eapply ext_trans; [apply ext_fresh |].
     eapply IH; [exact E2 |].
-    intros jt' In'. destruct (Hin jt' (or_intror In')) as (its' & loc' & Gj').
-    exists its', loc'. rewrite nth_error_app1; [exact Gj' |].
+    intros jt' In'. destruct (Hin jt' (or_intror In')) as (its' & loc' & Gj' & Ok').
+    exists its', loc'. split; [| exact Ok']. rewrite nth_error_app1; [exact Gj' |].
     apply nth_error_Some. congruence.
 Qed.
 
@@ -143,11 +157,12 @@ Print Assumptions load_defs_static.
     allocation: each lies below the next one's start. *)
 Lemma load_defs_run : forall a b m0 hp0 (sts : list (list ty)) (FACTS : list (list (list value)))
     db jts Gs c Gs' code c' M F cE s st sf stf hp,
-  cdefs proved_lib db Gs (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) jts) c =
+  cdefs Lb db Gs (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) jts) c =
     Some (Gs', code, c') ->
-  ext c' cE -> mod_ok proved_lib M cE ->
+  ext c' cE -> mod_ok Lb M cE ->
   map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
   hp0 <= hp -> same_below hp0 m0 (mem_bytes (s_mem s)) ->
+  (forall j its, nth_error sts j = Some its -> schema_ok its) ->
   (forall jt, In jt jts -> exists its loc facts,
      nth_error Gs (fst jt) = Some (YV (YRaw its), loc) /\ (S loc < List.length (c_locals c))%nat /\
      nth_error sts (fst jt) = Some its /\ nth_error FACTS (fst jt) = Some facts /\
@@ -167,7 +182,7 @@ Lemma load_defs_run : forall a b m0 hp0 (sts : list (list ty)) (FACTS : list (li
 Proof.
   intros a b m0 hp0 sts FACTS db jts.
   induction jts as [|[j tys] rest IH];
-    intros Gs c Gs' code c' M F cE s st sf stf hp Comp Ext Mod Types Arena Grow0 Same0 Hin Run.
+    intros Gs c Gs' code c' M F cE s st sf stf hp Comp Ext Mod Types Arena Grow0 Same0 SOk Hin Run.
   - cbn in Comp. injection Comp as <- <- <-. cbn in Run. injection Run as <- <-.
     split; [reflexivity |].
     exists hp, [], (fun _ => 0%Z), (fun _ => 0%Z), (fun _ => 0%nat), (fun _ => []).
@@ -176,24 +191,26 @@ Proof.
     split; [intros [|d] jt E; discriminate |].
     intros d1 d2 jt1 _ L2. cbn in L2. lia.
   - cbn [map cdefs] in Comp.
-    destruct (cexp proved_lib db Gs [] (XPrim PArr [GirGen.enc_rows (fst (j, tys)) (snd (j, tys))]) c)
+    destruct (cexp Lb db Gs [] (XPrim PArr [GirGen.enc_rows (fst (j, tys)) (snd (j, tys))]) c)
       as [[[t cd] c1]|] eqn:E1; [| discriminate].
     unfold fresh in Comp. cbn [fst snd] in Comp, E1.
-    destruct (cdefs proved_lib db (Gs ++ [(t, List.length (c_locals c1))])
+    destruct (cdefs Lb db (Gs ++ [(t, List.length (c_locals c1))])
       (map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)]) rest)
       (mk_cst (c_locals c1 ++ flat t) (c_data c1) (c_insts c1))) as [[[Gs2 codes] c3]|] eqn:E2;
       [| discriminate].
     injection Comp as <- <- <-.
     destruct (Hin (j, tys) (or_introl eq_refl)) as (its & loc & facts & Gj & Loc & Stj & Fj & Host).
     cbn [fst] in Gj, Stj, Fj.
-    destruct (load_enc_array_compile db Gs [] j tys its loc c t cd c1 Gj E1) as (<- & -> & X1).
+    pose proof (SOk j its Stj) as OkJ.
+    destruct (load_enc_array_compile db Gs [] j tys its loc c t cd c1 OkJ Gj E1) as (<- & -> & X1).
     set (k := List.length (c_locals c1)) in *.
     set (c2 := mk_cst (c_locals c1 ++ flat (YA (tab_ty tys))) (c_data c1) (c_insts c1)) in *.
     assert (X12 : ext c1 c2) by apply ext_fresh.
     assert (X23 : ext c2 c3).
     { eapply load_defs_static; [exact E2 |].
-      intros jt' In'. destruct (Hin jt' (or_intror In')) as (its' & loc' & facts' & Gj' & _).
-      exists its', loc'. rewrite nth_error_app1; [exact Gj' |]. apply nth_error_Some. congruence. }
+      intros jt' In'. destruct (Hin jt' (or_intror In')) as (its' & loc' & facts' & Gj' & _ & Stj' & _).
+      exists its', loc'. split; [| exact (SOk _ _ Stj')].
+      rewrite nth_error_app1; [exact Gj' |]. apply nth_error_Some. congruence. }
     assert (He2 : ext c2 cE) by (eapply ext_trans; [exact X23 | exact Ext]).
     assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
     assert (L01 : (List.length (c_locals c) <= k)%nat) by exact (ext_length _ _ X1).
@@ -207,8 +224,8 @@ Proof.
     (* the definition's code *)
     destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & Run1 & Run23).
     destruct (cl_run_app _ _ _ _ _ _ _ _ Run23) as (s2 & st2 & Run2 & Run3).
-    destruct (load_enc_array_normal db Gs [] j tys tys loc c (YA (tab_ty tys)) cd c1
-      M F cE s st hp a b m0 hp0 p rows s1 st1 Gj E1 He1 Mod Types Arena Grow0 Same0
+    destruct (load_enc_array_normal_lib Lb schema_ok L_arr_list db Gs [] j tys tys loc c (YA (tab_ty tys)) cd c1
+      M F cE s st hp a b m0 hp0 p rows s1 st1 OkJ Gj E1 He1 Mod Types Arena Grow0 Same0
       Prng Bound Count Sources P Cnt Run1)
       as (_ & _ & call_top & hp1 & ptr & cnt & Top1 & Fresh1 & End1 & T1 & G1 & -> & V1 & C1).
     pose proof G1 as (Fr1 & Tl1 & A1 & Mo1).
@@ -244,7 +261,7 @@ Proof.
       - cbn [s2 s_locals with_locals]. rewrite O2 by lia. apply Fr1. lia.
       - cbn [s2 s_locals with_locals]. rewrite O2 by lia. apply Fr1. lia. }
     destruct (IH (Gs ++ [(YA (tab_ty tys), k)]) c2 Gs2 codes c3 M F cE s2 st sf stf hp1
-      E2 Ext Mod Types2 Arena2 Grow2 Same2 Hin2 Run3)
+      E2 Ext Mod Types2 Arena2 Grow2 Same2 SOk Hin2 Run3)
       as (-> & hpf & D' & ptr' & cnt' & kl' & rws' & -> & LD' & G3 & T3 & Slots & Order).
     pose proof G3 as (Fr3 & Tl3 & A3 & Mo3).
     split; [reflexivity |].
@@ -581,7 +598,7 @@ Qed.
 
 Lemma load_main_run : forall db Gs gl c ts cm c2 M F cE s st sf stf hp
     (kl : nat -> nat) (ptr cnt : nat -> Z) (rws : nat -> list gv),
-  cexp proved_lib db Gs [] (XTup (map XGlob gl)) c = Some (YT ts, cm, c2) ->
+  cexp Lb db Gs [] (XTup (map XGlob gl)) c = Some (YT ts, cm, c2) ->
   ext c2 cE -> nth_error (wm_funcs M) 0 = Some alloc ->
   map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
   (forall d g, nth_error gl d = Some g -> exists te, nth_error Gs g = Some (YA te, kl d) /\
@@ -598,7 +615,7 @@ Lemma load_main_run : forall db Gs gl c ts cm c2 M F cE s st sf stf hp
 Proof.
   intros db Gs gl c ts cm c2 M F cE s st sf stf hp kl ptr cnt rws Comp Ext Alloc Types Arena Glob Run.
   rewrite cexp_tup in Comp.
-  destruct (cexps proved_lib db Gs [] (map XGlob gl) c) as [[[ts1 codes] c1]|] eqn:Es;
+  destruct (cexps Lb db Gs [] (map XGlob gl) c) as [[[ts1 codes] c1]|] eqn:Es;
     [| discriminate].
   cbn beta iota in Comp.
   destruct (mk_record ts1 c1) as [mk c2'] eqn:Em. injection Comp as -> <- <-.
@@ -719,14 +736,15 @@ Proof.
   intros x Hx. apply Same. rewrite Ec, <- nat_N_Z, N2Z.id. lia.
 Qed.
 
-Theorem load_exec_proved : forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+Theorem load_exec_lib : forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
     (stys : list (list ty)),
+  (forall j its, nth_error sts j = Some its -> schema_ok its) ->
   gp_defs pld = map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)])
     (combine (List.seq 0 (List.length stys)) stys) ->
   gp_main pld = XTup (map XGlob (List.seq (List.length stys) (List.length stys))) ->
   forallb okA (gp_defs pld) = true -> okA (gp_main pld) = true ->
   forallb okA (gp_defs pdm) = true -> okA (gp_main pdm) = true ->
-  compile_carried proved_lib pst pld pdm ins sts outs = Some M ->
+  compile_carried Lb pst pld pdm ins sts outs = Some M ->
   find_export load_name (wm_exports M) = Some (EFunc k) ->
   arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
   Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
@@ -746,18 +764,18 @@ Theorem load_exec_proved : forall pst pld pdm ins sts outs M facts b img F hp z1
        Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j)).
 Proof.
   intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys
-    Hdefs Hmain Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
-  pose proof proved_sime_f as HP.
-  assert (HPs : forall e db, okA e = true -> sime proved_lib db e) by (intros e db H; exact (proj1 (HP e db H))).
+    SOk Hdefs Hmain Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  pose proof (fun e db He => sime_f_all Lb db e L_values L_footprints He) as HP.
+  assert (HPs : forall e db, okA e = true -> sime Lb db e) by (intros e db H; exact (proj1 (HP e db H))).
   set (g := V32 (Z.of_N hp) :: V32 z1 :: g'') in *.
   destruct (compile_carried_inv _ _ _ _ _ _ _ _ Hc)
     as (fs & c1' & fl & c2' & fd & c3' & _ & Ecl & Ecd & Ef_M & _ & Ed_M & _ & _ & Ek & _ & _).
-  assert (Ek' : (inst_base proved_lib + List.length (c_insts c3') + 2)%nat = k)
+  assert (Ek' : (inst_base Lb + List.length (c_insts c3') + 2)%nat = k)
     by (rewrite Ek in Hk; injection Hk as E; rewrite <- E; reflexivity).
   set (nt := List.length sts) in *. set (db := heap_base nt) in *.
-  destruct (cload_inv proved_lib db pld sts c1' fl c2' Ecl)
+  destruct (cload_inv Lb db pld sts c1' fl c2' Ecl)
     as (Gi & pro & c0 & Gs & cd & c1 & ts & cm & c2 & te & Ein & E1 & E2 & Lts & Tts & Ete & Ec & Ef).
-  destruct (cdump_grows proved_lib okA HPs db pdm sts c2' fd c3' Hdd Hmd Ecd) as [[dx Edx] [[ix Eix] Fo]].
+  destruct (cdump_grows Lb okA HPs db pdm sts c2' fd c3' Hdd Hmd Ecd) as [[dx Edx] [[ix Eix] Fo]].
   set (kr := List.length (c_locals c2)) in *.
   destruct (in_globals_static _ _ _ _ _ _ Ein) as [Ec0 [LG0 NG0]].
   set (n0 := List.length (c_locals c0)).
@@ -767,12 +785,12 @@ Proof.
     destruct (nth_error sts j) as [tys|] eqn:Et; [| apply nth_error_None in Et; lia].
     rewrite (NG0 j tys Et) in Ej. injection Ej as <-. unfold n0. rewrite Ec0. cbn. unfold nflat. cbn.
     rewrite repeat_length. lia. }
-  destruct (cdefs_sim proved_lib okA HPs _ _ _ _ _ _ _ Hd B0 E1) as [B1 [X1 W1]].
+  destruct (cdefs_sim Lb okA HPs _ _ _ _ _ _ _ Hd B0 E1) as [B1 [X1 W1]].
   destruct (HPs _ db Hmn _ _ _ _ _ _ E2) as [X2 W2].
   (* the main's shape: K tables, the K globals after the inputs *)
   set (K := List.length stys) in *.
   assert (E2' := E2). rewrite Hmain, cexp_tup in E2'.
-  destruct (cexps proved_lib db Gs [] (map XGlob (List.seq K K)) c1) as [[[ts1 codes1] c11]|] eqn:Es1;
+  destruct (cexps Lb db Gs [] (map XGlob (List.seq K K)) c1) as [[[ts1 codes1] c11]|] eqn:Es1;
     [| discriminate].
   cbn beta iota in E2'. destruct (mk_record ts1 c11) as [mk1 c12] eqn:Em1. injection E2' as -> _ _.
   destruct (cexps_globs _ _ _ _ _ _ _ _ _ Es1) as (_ & LtsK & _).
@@ -783,7 +801,7 @@ Proof.
   assert (X13 : ext c1 cE) by (eapply ext_trans; [exact X2 | exact X3]).
   assert (X03 : ext c0 cE) by (eapply ext_trans; [exact X1 | exact X13]).
   assert (Eent : nth_error (wm_funcs M) k = Some fl) by (rewrite <- Ek', Ef_M; apply funcs_at; reflexivity).
-  assert (Hmo : mod_ok proved_lib M cE).
+  assert (Hmo : mod_ok Lb M cE).
   { exists (ix ++ [reset_carried; clear_func (ctop sts c3'); fl; fs; fd]). rewrite Ef_M, Eix, <- !app_assoc. reflexivity. }
   rewrite Ed_M in Hdat. pose proof (Forall_inv Hdat) as Dd. cbn [d_offset d_bytes] in Dd.
   assert (Hdo : data_ok db (c_data cE) (mem_bytes m) hp)
@@ -857,7 +875,7 @@ Proof.
         cbn [fst snd]. unfold nflat. cbn [flat List.length].
         assert (Ej' : nth_error hs j = Some (Z.of_nat (fst pcn), Z.of_nat (snd pcn))) by (unfold hs; rewrite nth_error_map, Ejn; reflexivity).
         pose proof (S1 j _ Ej') as Es. cbn [c_locals List.length] in Es. exact Es. }
-      assert (Hi1 : minv proved_lib db M cE Gi [] G0 [] n0 hp s1).
+      assert (Hi1 : minv Lb db M cE Gi [] G0 [] n0 hp s1).
       { split; [exact Hmo |]. split; [cbn; rewrite T1; exact T0 |]. split; [exact A |]. split; [exact Hdo |].
         split; [| split; [constructor |]; split; [exact B0 | constructor]].
         apply Forall2_nth_intro; [unfold G0; rewrite length_map; lia |].
@@ -909,7 +927,7 @@ Proof.
       intros s2 st2 [[-> [hp1 [Gr1 [G' [Ed Hi2]]]]] Run1].
       assert (E1' := E1). rewrite Hdefs in E1'.
       destruct (load_defs_run tab_base db (mem_bytes m) hp sts facts db jts Gi c0 Gs cd c1 M F cE s1 [] s2 []
-        hp E1' X13 Hmo ltac:(cbn; rewrite T1; exact T0) A (N.le_refl _) (fun _ _ => eq_refl) Hosts Run1)
+        hp E1' X13 Hmo ltac:(cbn; rewrite T1; exact T0) A (N.le_refl _) (fun _ _ => eq_refl) SOk Hosts Run1)
         as (_ & hpf & D & ptr & cnt & kl & rws & EGs & LD & Grf & T2 & Slots & Order).
       assert (Ehp : hpf = hp1) by exact (arena_top_eq _ _ _ _ (proj1 (proj2 (proj2 Grf))) (proj1 (proj2 (proj2 Gr1)))).
       subst hpf.
@@ -1043,7 +1061,7 @@ Proof.
   cbn [List.length Nat.eqb] in Hi. injection Hi as <- <-. exact Hpost.
 Qed.
 
-Print Assumptions load_exec_proved.
+Print Assumptions load_exec_lib.
 
 (** ** The GIR side: the rows the load program builds *)
 
@@ -1117,11 +1135,11 @@ Proof.
   rewrite Eg in Eg'. injection Eg' as <-. f_equal. exact (IH _ Hr').
 Qed.
 
-(** ** The two load obligations, for proved_lib *)
+(** ** The two load obligations, for the library *)
 
 (** The actual load's descriptors, as the trace's [p]/[c] name them. *)
-Lemma load_trace_descriptors : forall q F s st rows top m3 p c,
-  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+Lemma load_trace_descriptors_lib : forall q F s st rows top m3 p c,
+  load_pre Lb q -> load_trace q F s st rows top m3 p c ->
   (forall j tys l, nth_error (li_sts q) j = Some tys -> nth_error rows j = Some l ->
      li_hp q <= Z.to_N (p j) /\ Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) <= top /\
      c j = Z.of_nat (List.length l) /\
@@ -1140,10 +1158,13 @@ Proof.
     (combine (List.seq 0 (List.length stys)) stys)) by (rewrite Hload, Lst; reflexivity).
   assert (Hmain : gp_main (gk_load (li_gc q)) = XTup (map XGlob (List.seq (List.length stys) (List.length stys))))
     by (rewrite Hload, Lst; reflexivity).
-  destruct (load_exec_proved (gk_step (li_gc q)) (gk_load (li_gc q)) (gk_dump (li_gc q)) (li_ins q) (li_sts q)
+  assert (SOk : forall j its, nth_error (li_sts q) j = Some its -> schema_ok its).
+  { intros j its Ej. apply schema_ok_flat.
+    exact (proj1 (forallb_forall _ _) Flat its (nth_error_In _ _ Ej)). }
+  destruct (load_exec_lib (gk_step (li_gc q)) (gk_load (li_gc q)) (gk_dump (li_gc q)) (li_ins q) (li_sts q)
     (li_outs q) (li_module q) (split_rels (gk_states (li_gc q)) (li_state q)) (li_base q) (li_image q) F
     (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st stys
-    Hdefs Hmain Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
+    SOk Hdefs Hmain Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
     as (top' & ptr & cnt & rws & Top' & PerJ & Order).
   assert (Etop : top' = top).
   { rewrite Top in Top'. injection Top' as E. apply N2Z.inj. symmetry. exact E. }
@@ -1173,13 +1194,13 @@ Proof.
 Qed.
 
 (** The two named obligations of [GirWasmCarriedLoadReady.load_genh_ready],
-    exactly as stated there, for the concrete library proved_lib. *)
-Theorem load_copy_provenance_proved : forall q F s st rows top m3 p c,
-  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+    exactly as stated there, for the library [Lb]. *)
+Theorem load_copy_provenance_lib : forall q F s st rows top m3 p c,
+  load_pre Lb q -> load_trace q F s st rows top m3 p c ->
   load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
 Proof.
   intros q F s st rows top m3 p c Pre Trace.
-  destruct (load_trace_descriptors q F s st rows top m3 p c Pre Trace) as [Each _].
+  destruct (load_trace_descriptors_lib q F s st rows top m3 p c Pre Trace) as [Each _].
   pose proof Pre as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Bound & Base & _).
   pose proof Trace as (_ & _ & _ & _ & _ & _ & _ & _ & Ag & Arrays & _).
   intros j tys l Ej El.
@@ -1194,18 +1215,92 @@ Proof.
     lia.
 Qed.
 
-Theorem load_buffer_separation_proved : forall q F s st rows top m3 p c,
-  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+Theorem load_buffer_separation_lib : forall q F s st rows top m3 p c,
+  load_pre Lb q -> load_trace q F s st rows top m3 p c ->
   load_buffers_separate (li_sts q) p c.
 Proof.
   intros q F s st rows top m3 p c Pre Trace.
-  destruct (load_trace_descriptors q F s st rows top m3 p c Pre Trace) as [_ Order].
+  destruct (load_trace_descriptors_lib q F s st rows top m3 p c Pre Trace) as [_ Order].
   apply (load_fresh_intervals_separate (li_sts q) p c (fun j => Z.to_N (p j))
     (fun j => match nth_error (li_sts q) j with
               | Some tys => Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) | None => 0 end)).
   - intros j tys Ej. rewrite Ej. lia.
   - intros i j ti tj Ei Ej Lt. rewrite Ei.
     exact (Order i j ti Lt (nth_error_Some_length' _ _ _ Ej) Ei).
+Qed.
+
+(** [load_genh_ready] with both obligations discharged for [Lb]: the
+    executable load establishes the recurrent carried invariant. *)
+Definition load_genh_ready_lib :=
+  load_genh_ready Lb L_values L_footprints
+    load_copy_provenance_lib load_buffer_separation_lib.
+
+End LoadLibrary.
+
+(** ** The concrete library proved_lib (statements as before) *)
+
+Definition proved_schema_ok (_ : list ty) : Prop := True.
+
+Lemma load_trace_descriptors : forall q F s st rows top m3 p c,
+  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+  (forall j tys l, nth_error (li_sts q) j = Some tys -> nth_error rows j = Some l ->
+     li_hp q <= Z.to_N (p j) /\ Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) <= top /\
+     c j = Z.of_nat (List.length l) /\
+     elems (RowOrigin.good
+       (origin := rY tab_base (heap_base (List.length (li_sts q))) (mem_bytes (li_mem q)) (li_hp q) (tab_ty tys))
+       (tab_ty tys) (mem_bytes (li_mem q)) (li_hp q) (mem_bytes (s_mem s))) (msize (tab_ty tys)) (Z.to_N (p j)) l) /\
+  (forall i j ti, (i < j)%nat -> (j < List.length (li_sts q))%nat -> nth_error (li_sts q) i = Some ti ->
+     Z.to_N (p i) + msize (tab_ty ti) * Z.to_N (c i) <= Z.to_N (p j)).
+Proof.
+  exact (load_trace_descriptors_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+    proved_arr_list_instances (fun _ _ => I)).
+Qed.
+
+Theorem load_exec_proved : forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st
+    (stys : list (list ty)),
+  gp_defs pld = map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)])
+    (combine (List.seq 0 (List.length stys)) stys) ->
+  gp_main pld = XTup (map XGlob (List.seq (List.length stys) (List.length stys))) ->
+  forallb okA (gp_defs pld) = true -> okA (gp_main pld) = true ->
+  forallb okA (gp_defs pdm) = true -> okA (gp_main pdm) = true ->
+  compile_carried proved_lib pst pld pdm ins sts outs = Some M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts facts b = Some img -> wc_agrees (getm m) b img ->
+  N.of_nat (b + List.length img) <= hp -> heap_base (List.length sts) <= N.of_nat b ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
+  exists top (ptr cnt : nat -> Z) (rws : nat -> list gv),
+    nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+    (forall j tys, nth_error sts j = Some tys ->
+       nth_error stys j = Some tys /\
+       ldN (mem_bytes (s_mem s)) (tab_hdr j) = Z.to_N (ptr j) /\
+       ld (mem_bytes (s_mem s)) (tab_hdr j + 4) 4 = cnt j /\
+       exists fs, nth_error facts j = Some fs /\
+         load_final tab_base (heap_base (List.length sts)) (mem_bytes m) hp (mem_bytes (s_mem s))
+           top hp tys fs (ptr j) (cnt j) (rws j)) /\
+    (forall i j ti, (i < j)%nat -> (j < List.length sts)%nat -> nth_error sts i = Some ti ->
+       Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j)).
+Proof.
+  intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys.
+  apply (load_exec_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+    proved_arr_list_instances). intros j its _. exact I.
+Qed.
+
+Theorem load_copy_provenance_proved : forall q F s st rows top m3 p c,
+  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+  load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
+Proof.
+  exact (load_copy_provenance_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+    proved_arr_list_instances (fun _ _ => I)).
+Qed.
+
+Theorem load_buffer_separation_proved : forall q F s st rows top m3 p c,
+  load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
+  load_buffers_separate (li_sts q) p c.
+Proof.
+  exact (load_buffer_separation_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+    proved_arr_list_instances (fun _ _ => I)).
 Qed.
 
 (** [load_genh_ready] with both obligations discharged: the executable load
@@ -1216,6 +1311,7 @@ Definition load_genh_ready_proved :=
     load_copy_provenance_proved load_buffer_separation_proved.
 
 Check load_genh_ready_proved.
+Print Assumptions load_genh_ready_lib.
 Print Assumptions load_trace_descriptors.
 Print Assumptions load_copy_provenance_proved.
 Print Assumptions load_buffer_separation_proved.
