@@ -10,6 +10,7 @@
   const HIST_MAX = 2 * 1024 * 1024; // bytes of output kept per process, replayed to a new view
   const hist = new Map(); // pty id -> { chunks: Uint8Array[], size }
   const subs = new Map(); // pty id -> Set of callbacks
+  const asked = new Set(); // the pty ids whose output this page asked the host for
   const texts = new Map(); // pipe id -> the text its command printed
   const watchers = new Map(); // pipe id -> Set of callbacks
   const decode = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
@@ -51,9 +52,13 @@
     pty: {
       // cb(Uint8Array) for everything the process printed so far, then for each new chunk;
       // returns a function that stops it
+      // (the host sends a process's output only to the pages that attach to
+      // it: the first attach asks for it, and what was printed so far comes
+      // then, as its first chunk)
       attach(id, cb) {
         if (!subs.has(id)) subs.set(id, new Set());
         subs.get(id).add(cb);
+        if (!asked.has(id)) { asked.add(id); __ol_pty_attach(id); }
         for (const c of (hist.get(id) || { chunks: [] }).chunks) cb(c);
         return () => { const s = subs.get(id); if (s) s.delete(cb); };
       },
@@ -100,7 +105,27 @@
     sized.set(el, key);
     __ol_term(+el.dataset.term, "size", cols, rows);
   };
-  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => { for (const e of entries) measure(e.target); }) : null;
+  // What this window shows: the terminals whose element can be seen (it has a
+  // size, and it and what it is in are not hidden), and whether the window
+  // itself can be (not minimized, not a hidden document). The host is told
+  // when that changes: it draws a terminal only while a window shows it, and
+  // a window's page only while the window can be seen; what comes to show is
+  // drawn then.
+  let minimized = false, shownKey = null;
+  const seen = el => el.isConnected && el.offsetWidth > 0 && el.offsetHeight > 0 && getComputedStyle(el).visibility !== "hidden";
+  const reportShown = () => {
+    const visible = !minimized && !document.hidden;
+    const ids = [];
+    if (visible) for (const el of document.querySelectorAll("[data-term]")) { const id = +el.dataset.term; if (seen(el) && !ids.includes(id)) ids.push(id); }
+    ids.sort((a, b) => a - b);
+    const key = visible + ":" + ids.join(",");
+    if (key === shownKey) return;
+    shownKey = key;
+    __ol_term(0, "shown", ids, visible);
+  };
+  host._minimized = m => { minimized = !!m; reportShown(); };
+  document.addEventListener("visibilitychange", reportShown);
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => { for (const e of entries) measure(e.target); reportShown(); }) : null;
   // after each page: the terminal elements it drew, filled and watched
   host.rendered = () => {
     for (const el of document.querySelectorAll("[data-term]")) {
@@ -108,6 +133,7 @@
       if (observer && !el._olObserved) { el._olObserved = true; observer.observe(el); }
       if (!sized.has(el)) measure(el);
     }
+    reportShown();
   };
   const termOf = t => t && t.closest ? t.closest("[data-term]") : null;
   document.addEventListener("keydown", e => {

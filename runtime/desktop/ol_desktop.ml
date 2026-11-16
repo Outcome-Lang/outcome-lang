@@ -626,7 +626,20 @@ let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
 
 (* ---------- windows ---------- *)
 
-type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *); mutable sent : string; page_cache : Page_cache.t }
+(* shown: the terminals its page says it shows (None: it has not said yet,
+   so all of them); hidden: the page says the window cannot be seen
+   (minimized, say); stale: its page was not drawn while it was hidden.
+   Only what a window shows is drawn: see flush_terms and render. *)
+type win = {
+  wid : int;
+  mutable wtitle : string;
+  mutable primed : bool; (* its page has what was printed *)
+  mutable sent : string;
+  page_cache : Page_cache.t;
+  mutable shown : int list option;
+  mutable hidden : bool;
+  mutable stale : bool;
+}
 
 let windows : (int, win) Hashtbl.t = Hashtbl.create 4
 let legacy = ref false (* the app has no window facts: one window, 0, titled by window_title *)
@@ -642,6 +655,12 @@ let printed_since_snap : (int, unit) Hashtbl.t = Hashtbl.create 8
 
 let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes)
 
+(* the processes whose output a window's page asked for (olhost.pty.attach):
+   (window, process). Output goes to those pages only: an app whose terminals
+   are drawn by a terminal program has no use for the bytes in its pages, and
+   every chunk of every process was encoded, sent and kept there. *)
+let attached : (int * int, unit) Hashtbl.t = Hashtbl.create 8
+
 let page_data id bytes =
   let q, n =
     match Hashtbl.find_opt hist id with
@@ -655,8 +674,10 @@ let page_data id bytes =
   Hashtbl.replace printed_since_snap id ();
   n := !n + String.length bytes;
   while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
-  let js = data_js id bytes in
-  Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
+  if Hashtbl.length attached > 0 then begin
+    let js = lazy (data_js id bytes) in
+    Hashtbl.iter (fun _ w -> if Hashtbl.mem attached (w.wid, id) then wv_eval w.wid (Lazy.force js)) windows
+  end
 
 (* What each terminal printed, kept across runs: saved in the data directory
    when the app quits (and every minute), and shown again, above a line,
@@ -720,9 +741,6 @@ let prime (w : win) =
     w.primed <- true;
     if trace then Printf.printf "[%d ms] window %d's page runs\n%!" (since boot_time) w.wid;
     !prime_terms w;
-    Hashtbl.iter
-      (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
-      hist;
     Hashtbl.iter (fun id s -> wv_eval w.wid (text_js id s)) texts
   end
 
@@ -1063,8 +1081,9 @@ let unpaged : int list ref = ref []
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
   List.iter (wv_bind wid)
-    [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
-  Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create () };
+    [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_pty_attach"; "__ol_window"; "__ol_open"; "__ol_term" ];
+  Hashtbl.replace windows wid
+    { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create (); shown = None; hidden = false; stale = false };
   unpaged := wid :: !unpaged
 
 let page_windows () =
@@ -1181,8 +1200,14 @@ let () =
 
 let check_page_cache = Sys.getenv_opt "OL_DESKTOP_PAGE_CACHE" = Some "check"
 
+(* A window that cannot be seen is not drawn (a text a tick sets is still
+   delivered): it is drawn when it shows again (the page says so, __ol_term
+   "shown"). OL_DESKTOP_BACKGROUND keeps its off-screen window drawn. *)
+let always_drawn = Sys.getenv_opt "OL_DESKTOP_BACKGROUND" <> None
+
 let render ?(set_text = []) (w : win) =
-  if w.primed then
+  if w.primed && w.hidden && set_text = [] && not always_drawn then w.stale <- true
+  else if w.primed then
     match Page_cache.resolve ~check:check_page_cache w.page_cache
       ~prog:(a ()).Olart.prog ~state:!state
       ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
@@ -1194,6 +1219,7 @@ let render ?(set_text = []) (w : win) =
         if page <> w.sent || set_text <> [] then begin
           let js = "olhost._result(" ^ (if set_text = [] then page else render_json ~set_text out) ^ ")" in
           w.sent <- page;
+          w.stale <- false;
           wv_eval w.wid js
         end
 
@@ -1610,8 +1636,19 @@ let term_page (t : vterm) =
 
 let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
 
-(* what came for each terminal since the last wake, a tick each; then each
-   page that changed, to every window *)
+(* a terminal some window shows: one in a window whose page has not said
+   what it shows counts as shown *)
+let term_shown id =
+  Hashtbl.fold
+    (fun _ (w : win) acc ->
+      acc || (w.primed && ((not w.hidden) || always_drawn) && match w.shown with None -> true | Some ids -> List.mem id ids))
+    windows false
+
+(* what came for each terminal since the last wake, a tick each; then the page
+   of each one that changed and that a window shows, to every window. One
+   that no window shows stays dirty: it is drawn when it comes to show (a
+   draw is a tick of its program and a page sent, and a process that prints
+   all the time would cost both all the time, unseen). *)
 let flush_terms () =
   let t0 = now () and drew = ref 0 in
   Hashtbl.iter
@@ -1623,7 +1660,7 @@ let flush_terms () =
         t.tail <- String.sub s cut (String.length s - cut);
         if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
       end;
-      let page = if t.dirty then (t.dirty <- false; incr drew; term_page t) else "" in
+      let page = if t.dirty && term_shown id then (t.dirty <- false; incr drew; term_page t) else "" in
       if page <> "" && page <> t.drawn then begin
         if trace && t.drawn = "" then
           (match Hashtbl.find_opt born id with
@@ -1825,6 +1862,19 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines; JNum col; JNum row ] ->
          term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines); vint (int_of_float col); vint (int_of_float row) ]) ]
      | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]
+     (* what the window shows now: its terminals that can be seen, and whether
+        the window itself can. What came to show is drawn at once. *)
+     | "__ol_term", JArr [ JNum _; JStr "shown"; JArr ids; JBool seen ] -> (
+         match Hashtbl.find_opt windows wid with
+         | Some w ->
+             w.shown <- Some (List.filter_map (function JNum i -> Some (int_of_float i) | _ -> None) ids);
+             w.hidden <- not seen;
+             if trace then
+               Printf.printf "[%d ms] window %d shows %d of %d terminals%s\n%!" (since boot_time) wid (List.length ids) (Hashtbl.length vterms)
+                 (if seen then "" else ", and cannot be seen itself");
+             if seen && w.stale then render w;
+             flush_terms ()
+         | None -> ())
      | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
          let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in
          if cols >= 2 && rows >= 1 then begin
@@ -1832,6 +1882,15 @@ let on_call wid name id req =
            term_event id [ ("size", [ vint cols; vint rows ]) ];
            match Hashtbl.find_opt procs id with
            | Some p when p.alive -> pty_resize p.h cols rows
+           | _ -> ()
+         end
+     (* a page wants a process's output: what it printed so far, then each chunk *)
+     | "__ol_pty_attach", JArr [ JNum id ] ->
+         let id = int_of_float id in
+         if not (Hashtbl.mem attached (wid, id)) then begin
+           Hashtbl.replace attached (wid, id) ();
+           match Hashtbl.find_opt hist id with
+           | Some (q, _) when not (Queue.is_empty q) -> wv_eval wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q))))
            | _ -> ()
          end
      | "__ol_pty_snapshot", JArr [ JNum id; JStr text ] ->
@@ -1991,7 +2050,12 @@ let main () =
         | a' -> Desktop_engine.clear_programs (); app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);
+       Hashtbl.reset attached;
+       Hashtbl.iter
+         (fun _ w ->
+           w.primed <- false; w.sent <- ""; w.shown <- None; w.hidden <- false; w.stale <- false;
+           Page_cache.clear w.page_cache; wv_set_html w.wid (page ()))
+         windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->
