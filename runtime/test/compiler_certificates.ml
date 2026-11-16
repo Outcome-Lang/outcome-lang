@@ -31,6 +31,8 @@ let () =
     "recursive", "input edge(a: int, b: int)\nview reach(a: int, b: int)\noutput out(a: int, b: int)\nreach(a, b) :- edge(a, b).\nreach(a, c) :- reach(a, b), edge(b, c).\nout(a, b) :- reach(a, b).\n";
     "strings", "input req(s: str)\noutput out(s: str)\nout(\"a\" ++ s ++ \"z\") :- req(s).\n";
     "fold", "input req(n: int)\noutput out(n: int)\nout(fold [n, n + 1] from 0 with (x, a) => a + x) :- req(n).\n";
+    (* compiles under the proved library since collect rows are sorted and grouped there (#157) *)
+    "aggregate", "input line(id: int, n: int)\noutput total(id: int, n: int)\ntotal(i, sum(n)) :- line(i, n).\n";
   ] in
   let fixtures = List.map (fun (name,source) ->
     let p = compile source in
@@ -46,8 +48,9 @@ let () =
     Printf.printf "compiler certificates: %s: %d-byte WASM, %d-byte proof; backend %.3fs, check %.3fs\n%!"
       name (String.length artifact) (String.length serialized) original_time (Unix.gettimeofday () -. start);
     p,artifact,proof) sources in
-  let unsupported = compile "input line(id: int, n: int)\noutput total(id: int, n: int)\ntotal(i, sum(n)) :- line(i, n).\n" in
-  require (Result.is_error (Cert_backend.generate unsupported)) "aggregate fixture requires an unsupported primitive";
+  (* the Wasm compiler refuses a state relation with a list column by design *)
+  let unsupported = compile "input req(n: int)\nstate saved(ns: list<int>)\noutput out(n: int)\nnext saved([n]) :- req(n).\nout(n) :- req(n).\n" in
+  require (Result.is_error (Cert_backend.generate unsupported)) "a state relation with a list column must be refused";
   rejects "unsupported primitive in producer" (fun () -> Compiler_prover.issue unsupported);
   let p,artifact,proof = List.hd fixtures in
   let nodes,rows,g,m = fields proof in
