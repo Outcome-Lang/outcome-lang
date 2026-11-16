@@ -190,7 +190,27 @@ Section Main.
         assert (Post : forall f5, agree fa f5 [kMaxlv] -> f5 kMaxlv = Z.of_nat (Nat.max mlv lv) ->
           wpx o MM run REST (mk_state (P ++ enc f5) gg mm) st0 QQ BB) end.
       { intros f5 Ag5 Fml5.
-        all: admit. }
+        set (L := nodes tz ti ct ++ W).
+        assert (RL : forall z, In z L -> lo <= z < lo + R).
+        { intros z Hz. apply in_app_or in Hz as [Hz|Hz]; [apply nodes_in in Hz as [j [Hj [Hl <-]]]; apply Rt, Hl | apply (proj2 Wf4), Hz]. }
+        assert (NL : NoDup L) by exact (proj1 Wf4).
+        assert (LL : length L = (ct + length W)%nat) by (unfold L; rewrite length_app, LT; reflexivity).
+        pose proof Kp4 as [Sb4 [K4 Pg4]].
+        assert (Har4 : arena (V32 (Z.of_N (top out)) :: g') m4 (top out)) by (apply (WasmMerge.arena_pages _ m); [exact Har | exact Pg4]).
+        unfold emit_pre. cbn [app]. do 3 stp.
+        apply wpx_alloc; [exact H0 | lia | exact Har4 | lia |].
+        intros m5 Har5 Sb5. pose proof (WasmMerge.arena_facts _ _ _ Har5) as [Hsz5 [_ H325]]. unfold top in Hsz5, H325.
+        do 7 stp.
+        assert (Ro5 : rows_at (mem_bytes m5) oa out).
+        { apply (rows_at_frame (mem_bytes m)); [exact Ro | lia |]. intros x Hx. rewrite Sb5 by (unfold top; lia).
+          apply K4. lia. }
+        assert (Se5 : seen_at lo R sa (mem_bytes m5) L).
+        { apply (seen_frame lo R sa) with (m := mem_bytes m4); [lia | lia | exact Se4 |]. intros x Hx. apply Sb5. unfold top; lia. }
+        (* TODO (#201 continuation): emit_loop_ok with (m0 := m5), fb the locals above (kP = top out,
+           kOutn = |out| + |L|, kI = 0); then IBr 0 and KL at (ti + ct, di + cdl, out ++ blk lo k L (Z.to_nat R),
+           max mlv lv) by key_step (bl := blk ..., blk_sorted, blk_in), blk_all for the new top, and the agrees.
+           A draft is in the commit message's file scratch note. *)
+        admit. }
       stp.
       + bools. do 3 stp. apply Post; [agr | fget].
       + bools. stp. apply Post; [agr | fget].
