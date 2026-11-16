@@ -4,6 +4,108 @@
 > at the time it was written; it is not the current language specification
 > or an active task list. See [the language reference](../../language.md).
 
+## End-to-end theorem for the proved profile (2026-11-16, branch `speed/e2e`)
+
+This section records the state after ticket #97's first pass; it supersedes
+"no blanket end-to-end proof" for the proved profile only.
+
+**What is proved.** `GirWasmEntry.wasm_compile fuel p` is the proved
+profile's compiler: `genh_checked`, the declared column types,
+`compile_carried` at `WasmLib.proved_lib_st`, no rewrite of the step.
+`theories/GirWasmEndToEnd.v`, all closed under the global context
+(`extraction/WasmBackendAssumptions.v` prints them in every build):
+
+- `wasm_fresh`: `WasmSub.instantiate` of the module gives a loadable
+  instance (`loadable_at`: arena inside the memory, static data intact).
+- `wasm_load_sound`: a normal return of `load` on the image of a state,
+  written at or above the static data, gives `holds W s`.
+- `wasm_step_sound`: from `holds W s`, after any `host_writes` (bytes at or
+  above global 1, global 0 anywhere at or above it), a normal return of
+  `step` on the image of the inputs gives `tick fuel p s inputs = Some (s',
+  outputs)`, `holds W s'`, and any rows the host decodes at the returned
+  header are `outputs`, `fresh s' s` and `fresh s s'` by relation.
+- `wasm_run_sound`: the same for a list of ticks; `wasm_step_gst`: the
+  step as `GirServer.gst_tick`'s in-place branch.
+
+`holds W s g m` is `crep` of some rows with `carried_ready` on the
+instance. Pieces added for the composition: the load theorem generic in
+the library (`GirWasmCarriedLoadClose.load_genh_ready_lib`; it was closed
+for `proved_lib` only, which compiles no stateful step);
+`GirWasmCarriedHost.carried_ready_host` (the host's writes keep the
+invariant; `step_pre` states it on the memory that already holds the
+inputs); the list-column sort/merge/compare instances of the unmerged
+`wasm-plib2` branch (5eb56ce), with the carried step proof's instance
+inversions given a flatness hypothesis that `step_pre` supplies.
+
+**Runtime.** `OL_WASM_LIB=proved` with `OL_WASM_FUSE` unset is the proved
+profile: `Girwasm.prepare_server` calls the extracted `wasm_compile`, and
+the retain rewrite is off under it (it is not in the theorem).
+`runtime/bench/wasmcover.exe FILE...` says which programs compile under
+`proved`, `proved` plus insertion, and `mixed`, and which instances are
+missing.
+
+**What it does not cover** (tickets): a state relation with a pure copy
+rule (in-place insertion, #147: the suffix proof for `YRef` tables); fusion
+and retain (#148); a trapped step followed by a reload in the same
+instance, the reclaim's dump and reload, and the `ctop` export (#149,
+host glue); the default `mixed_lib` with its bench fallbacks and the
+structured-row adapter. Trusted as before: `WasmSubEncode.encode`,
+Wasmtime against `WasmSub`, the codec realizations, the `ir_step` hooks.
+
+**Coverage** (`wasmcover` on 29 programs: the suite, `bench/apps`, the
+example corpus, the five `bench/llm` references, Friendzi; all 29 compile
+under `mixed`). Accepted by the proved profile: `bench/suite/reach.ol`,
+`bench/apps/sales.ol`, `bench/apps/stock.ol`, `examples/range/nearby.ol`,
+`examples/todo_live/todo_live.ol`, `examples/voxel/voxel.ol` (6). With
+`PInsRows` added (`proved_ins`, no theorem): also `bench/apps/inbox.ol`,
+`jobs.ol`, `permissions.ol` (9). What the others miss, by how many
+programs ask for it:
+
+- `PSortRows`/`PMergeRows` on a collect view's rows whose list elements hold
+  a string or a nested tuple (19 programs, `bench/app.ol` and
+  `bench/suite/report.ol` among them; `WasmRowsList.lelem` takes scalars
+  without strings and pairs of them: the kernels' comparison fuel bound,
+  #157), and `PSortPairs` with a nested tuple value (6);
+- `PInsRows` (11; #147);
+- `join` of the empty list (7), `chars` (4), `lower`, list equality at the
+  empty list, rows of no columns, `byte`/`slice`/`find`/`repeat`/`split`/
+  `rev` (one program each; #158).
+
+Before this branch `proved_lib_st` compiled none of the suite and the load
+theorem covered no stateful program.
+
+**Measured** (2026-11-16, `runtime/bench/suite.ml`, medians of three
+benchq rounds, headless 2 cores, container pinned to CPU 3, order rotated;
+the machine was running several Rocq and dune builds, so absolute times
+are about three times the quiet-machine ones in
+`bench/rust-comparison-2026-11-11.md`; every timed tick's response hash
+was checked). Microseconds per tick. `incr` is the default interpreter
+(`OL_INCR=ist`); the Wasm columns are `OL_INCR=genh OL_GEN=1
+OL_GEN_KIND=w`, todo GET chained (`OL_WASM_NORELOAD=1`), the others
+reloading; `fused` is `OL_WASM_FUSE=1` with `mixed_lib`; `unfused` is
+`OL_WASM_FUSE=0 OL_WASM_RETAIN=0`; `proved` is `unfused` with
+`OL_WASM_LIB=proved` (the theorem's module); `guarded` is `unfused`,
+`mixed_lib`, on the todo app with its copy rule given a guard literal
+(`next todo(id, t, d) :- todo(id, t, d), not never(id).`), so the table is
+replaced each tick instead of inserted into.
+
+| workload | incr | mixed fused | mixed unfused | proved | mixed unfused, guarded copy |
+|---|---:|---:|---:|---:|---:|
+| todo-get-10 | 9.4 | 8.0 | 10.8 | refused | 12.7 |
+| todo-get-100 | 108.0 | 28.9 | 46.3 | refused | 48.3 |
+| todo-get-1000 | 2162.2 | 224.0 | 456.0 | refused | 494.2 |
+| todo-post-1000 | 208.9 | 87.1 | 67.0 | refused | 115.8 |
+| reach-200 | 547.5 | 154.8 | 121.8 | 122.9 | (same program) 126.1 |
+| report-300x1500 | 1681.9 | 301.7 | 583.2 | refused | (same program) 553.5 |
+
+So where the proved profile compiles (reach) it costs nothing against the
+mixed library without fusion (122.9 against 121.8, inside the noise) and is
+4.5 times faster than the interpreter; unfused Wasm is 3.5 to 4.7 times
+faster than the interpreter on the large workloads, which is what the
+proved profile would give todo and report once #157 and #147 are closed.
+Replacing the todo table instead of inserting into it costs 8% on
+todo-get-1000 and 73% on todo-post-1000.
+
 ## Reach closure and bounded memoization (2026-11-10)
 
 `OL_WASM_FUSE=rc` composes the existing `fuse_lines` pass with the recovered

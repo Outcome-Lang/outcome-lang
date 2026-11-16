@@ -3211,11 +3211,27 @@ See [artifact certificates](artifact-certificates.md) for the format, standalone
 verifier, input premises, verification costs and hosting boundaries.
 
 The repository contains compiler, load/dump, memory-footprint and primitive
-proofs (`theories/GirWasm*.v`, `theories/WasmLib.v`). The running backend uses
-`WasmLib.mixed_lib`: proved primitive instances where available, with
-`GirWasmBench.bench_lib` fallbacks elsewhere. The host glue and encoder are
-trusted. These component proofs do not establish an end-to-end theorem for
-every module the mixed backend runs. Outside a sandbox, `OL_GEN=check` compares
+proofs (`theories/GirWasm*.v`, `theories/WasmLib.v`). By default the running
+backend uses `WasmLib.mixed_lib`: proved primitive instances where available,
+with `GirWasmBench.bench_lib` fallbacks elsewhere, and the component proofs do
+not establish an end-to-end theorem for every module that mixed backend runs.
+
+`OL_WASM_LIB=proved` (with `OL_WASM_FUSE` unset) selects the proved profile
+instead. Its module comes from `GirWasmEntry.wasm_compile`: the in-place
+generator's programs compiled with the proved library `WasmLib.proved_lib_st`
+only. For every program that function accepts, `theories/GirWasmEndToEnd.v`
+proves that a `load` that returns leaves the module holding the loaded state,
+and that a `step` that returns leaves it holding `tick`'s next state, with rows
+that decode to `tick`'s outputs and to the facts added to and removed from the
+state (`wasm_load_sound`, `wasm_step_sound`, `wasm_run_sound`,
+`wasm_step_gst`). The profile refuses, and the evaluator then runs, a program
+with a state relation that has a pure copy rule (`next R(x) :- R(x).`; a copy
+rule with any other literal in its body is accepted), with an output or state
+column that is not an integer, string, boolean or unit, or with a built-in the
+proved library has no instance for (most often a `collect` whose elements hold
+a string or a nested tuple). In both profiles the binary encoder,
+wasmtime and the host glue are trusted, and a step that traps is not covered by
+any theorem. Outside a sandbox, `OL_GEN=check` compares
 generated results with the reference evaluator. Sandbox servers run Wasm only,
 without that comparison or a reference fallback; see the hosting runtime guide.
 
@@ -3306,6 +3322,7 @@ What happens when something goes wrong, and the limits:
 | integer grid range joins on the carried relation-id path | proved in Rocq (`GridPlan.grid_rexec_eq`, exact list equality; integrated through `IdMap.plan_out_i_ag`), extracted directly to OCaml without a new trusted realization; see Integer range joins above |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
 | with `OL_GEN_KIND=w` only (opt-in): the WebAssembly module and mixed primitives (`WasmLib.mixed_lib`), wasmtime 37.0.3, and the host glue (`runtime/wasmrt/girwasm.ml`: a step or dump runs only on the tables of the last load and never after a trap; the reclaim loads the same facts again) | experimental mixed backend: component proofs exist, but unproved primitive fallbacks and host glue remain trusted and tested; `runtime/test/wasm_carried.ml` compares the module's tables with the evaluator fact by fact after every tick, `gen_server.ml` runs servers through it with rollbacks and traps, and `OL_GEN=check` checks every tick of a run |
+| with `OL_GEN_KIND=w OL_WASM_LIB=proved` only (opt-in): the WebAssembly module of the proved profile (`GirWasmEntry.wasm_compile`: `genh_checked`, `compile_carried` at `WasmLib.proved_lib_st`, no fusion or other rewrite) | proved in Rocq (`theories/GirWasmEndToEnd.v`, closed under the global context; `extraction/WasmBackendAssumptions.v` prints the statements in every build): for every program `wasm_compile` accepts, a `load` that returns normally leaves an instance holding the state (`wasm_load_sound`, from instantiation by `wasm_fresh`), and a `step` that returns normally, after the host wrote the inputs' image at or above the carried region's top, leaves an instance holding `tick`'s next state and rows that decode to `tick`'s outputs, added and removed facts (`wasm_step_sound`, `wasm_run_sound`, `wasm_step_gst`). Not proved: anything about a call that traps or does not return; programs the profile refuses (a pure copy rule on a state relation, non-flat output or state columns, built-ins without a proved instance) run on the evaluator. Trusted: the binary encoder (`WasmSubEncode.encode`), wasmtime 37.0.3 agreeing with `WasmSub`'s semantics (`runtime/test/wasmsub_agrees.ml`), the codec's fast realizations (`wasm_codec_agrees.ml`), the `ir_step`/`ir_load`/`ir_dump` hooks that put the module in place of the GIR semantics, and the host glue (`runtime/wasmrt/girwasm.ml`: the image written at or above global 1 and the arena top set past it, a step only on the tables of the last load and never after a trap, the `ctop` export added to the module, the reclaim that dumps and loads the same facts again) |
 | the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic
