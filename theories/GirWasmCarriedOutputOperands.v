@@ -90,7 +90,7 @@ Proof.
   injection Call as <- <-. exact (arr_id_normal _ _ _ _ _ _ _ _ _ Fn C).
 Qed.
 
-Print Assumptions tolist_global_normal.
+Timeout 300 Print Assumptions tolist_global_normal.
 
 Lemma proved_minus_vectors : forall tys ta tb rt f,
   pl_inst proved_lib_st (PMinusRows tys) [YV ta; YV tb] = Some (rt, f) ->
@@ -123,7 +123,7 @@ Proof.
     apply N.ltb_lt in Pos, Small32. rewrite Pos, Small32 in Ready. discriminate Ready.
 Qed.
 
-Print Assumptions proved_minus_vectors.
+Timeout 300 Print Assumptions proved_minus_vectors.
 
 Lemma framed_global_value : forall L db M cE Gs G Rs rho ci hp s sf i t k v,
   minv L db M cE Gs Rs G rho (List.length (c_locals ci)) hp s ->
@@ -167,7 +167,7 @@ Proof.
   rewrite firstn_skipn in W. exact W.
 Qed.
 
-Print Assumptions scoped_operand_footprint.
+Timeout 300 Print Assumptions scoped_operand_footprint.
 
 Theorem next_operand_copy : forall db Gs G i te k c t code c' M F cE s st hp se ste sf hpf a b p cnt rows,
   nth_error Gs i = Some (YA te, k) -> nth_error G i = Some (GA rows) ->
@@ -200,7 +200,7 @@ Proof.
   exact (table_copy_certificate_back _ _ _ _ _ _ _ _ _ _ Inline (proj1 Mo) R Cert).
 Qed.
 
-Print Assumptions next_operand_copy.
+Timeout 300 Print Assumptions next_operand_copy.
 
 Theorem old_operand_copy : forall db Gs G i c t code c' M F cE s st hp se ste sf hpf n a b,
   globals_below n (XPrim PToList [XGlob i]) = true -> (n <= List.length Gs)%nat ->
@@ -238,7 +238,7 @@ Proof.
   exact (vector_relocatable_from_foot _ _ _ _ _ _ _ _ Inline Foot).
 Qed.
 
-Print Assumptions old_operand_copy.
+Timeout 300 Print Assumptions old_operand_copy.
 
 Theorem delta_operand_copy : forall db Gs G next old te kn p cnt rows i c t code c' M F cE
     s st hp se ste sf hpf n a b,
@@ -278,7 +278,7 @@ Proof.
       Scope Visible Comp Ext Inv Mo Frame Order Bound Data Prior Run).
 Qed.
 
-Print Assumptions delta_operand_copy.
+Timeout 300 Print Assumptions delta_operand_copy.
 
 Lemma operand_copy_result_at : forall G e c cE s hp se st ste t a b he te p cnt rows,
   (map typeof (s_locals se) = c_locals cE /\
@@ -320,4 +320,4 @@ Proof.
   destruct (proved_minus_vectors _ _ _ _ _ Inst) as (ts & _ & _ & T & _). right. eauto.
 Qed.
 
-Print Assumptions minus_tolist_type.
+Timeout 300 Print Assumptions minus_tolist_type.

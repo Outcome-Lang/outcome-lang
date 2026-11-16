@@ -270,11 +270,16 @@ Section Pass.
     assert (Nb : (pb =? eb) = false) by (apply Z.eqb_neq; nia).
     assert (Ia : in_bounds mk (Z.to_N pa) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
     assert (Ib : in_bounds mk (Z.to_N pb) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz; nia]).
-    assert (Id : in_bounds mk (Z.to_N d) (Z.to_N sz) = true) by (apply inb_true; [exact Pg | unfold sz, d in *; nia]).
+    (* Linear once d >= 0: the products are the ones Hd1, Hmem and Htop
+       bound. Unfolding d for nia here took 20 to 60 s. *)
+    assert (Szp : 0 < sz) by (unfold sz; lia).
+    assert (D0 : 0 <= d) by (unfold d; pose proof (Zle_0_nat (List.length pre)); nia).
+    assert (Id : in_bounds mk (Z.to_N d) (Z.to_N sz) = true)
+      by (apply inb_true; [exact Pg | clear - Hd1 Hmem Szp D0; lia]).
     assert (Bd : (Z.to_N d + Z.to_N sz <= mem_size mk)%N) by (apply N.leb_le; exact Id).
     assert (Ba : (Z.to_N pa + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ia).
     assert (Bb : (Z.to_N pb + 0 + Z.to_N sz <= mem_size mk)%N) by (rewrite N.add_0_r; apply N.leb_le; exact Ib).
-    assert (Rd : 0 <= d < 2 ^ 32) by (unfold d in *; nia).
+    assert (Rd : 0 <= d < 2 ^ 32) by (clear - Hd1 Htop Szp D0; lia).
     pose proof (proj1 Rx) as Rrx. pose proof (proj1 Ry) as Rry.
     destruct x as [| | | | xs | | | | | |]; cbn [rmem] in Rrx; try contradiction.
     destruct y as [| | | | ys | | | | | |]; cbn [rmem] in Rry; try contradiction.
@@ -617,5 +622,5 @@ Proof.
   cbn [s_locals s_globals s_mem tl]. exact E.
 Qed.
 End Sources.
-Print Assumptions mergev_run_origin.
+Timeout 300 Print Assumptions mergev_run_origin.
 End MergeOrigin.

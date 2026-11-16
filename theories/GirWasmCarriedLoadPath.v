@@ -114,10 +114,10 @@ Example enc_array_proved_int : exists code c',
   Some (YA (YT [YI]), code, c').
 Proof. eexists. eexists. vm_compute. reflexivity. Qed.
 
-Print Assumptions enc_array_proved_int.
-Print Assumptions acc_fix_list.
-Print Assumptions enc_rows_list.
-Print Assumptions enc_array_no_arr_list_none.
-Print Assumptions enc_array_no_input.
-Print Assumptions cload_genh_no_arr_list_no_states.
-Print Assumptions compile_carried_genh_no_arr_list_no_states.
+Timeout 300 Print Assumptions enc_array_proved_int.
+Timeout 300 Print Assumptions acc_fix_list.
+Timeout 300 Print Assumptions enc_rows_list.
+Timeout 300 Print Assumptions enc_array_no_arr_list_none.
+Timeout 300 Print Assumptions enc_array_no_input.
+Timeout 300 Print Assumptions cload_genh_no_arr_list_no_states.
+Timeout 300 Print Assumptions compile_carried_genh_no_arr_list_no_states.

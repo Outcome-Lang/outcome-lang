@@ -54,30 +54,29 @@ Wasmtime against `WasmSub`, the codec realizations, the `ir_step` hooks.
 
 **Coverage** (`wasmcover` on 29 programs: the suite, `bench/apps`, the
 example corpus, the five `bench/llm` references, Friendzi; all 29 compile
-under `mixed`). Accepted by the proved profile: `bench/suite/reach.ol`,
-`bench/apps/sales.ol`, `bench/apps/stock.ol`, `examples/range/nearby.ol`,
-`examples/todo_live/todo_live.ol`, `examples/voxel/voxel.ol` (6). With
-`PInsRows` added (`proved_ins`, no theorem): also `bench/apps/inbox.ol`,
-`jobs.ol`, `permissions.ol` (9). What the others miss, by how many
+under `mixed`). Accepted by the proved profile (13): `bench/suite/reach.ol`,
+`bench/suite/report.ol`, `bench/apps/sales.ol`, `bench/apps/stock.ol`,
+`examples/notes/notes.ol` and `server.ol`, `examples/range/nearby.ol`,
+`examples/todo_live/todo_live.ol`, `examples/voxel/voxel.ol`, and the
+`bench/llm` references bookmarks, inventory, reservations and tickets. With
+`PInsRows` added (`proved_ins`, no theorem) 10 more (23): `bench/app.ol`,
+`bench/fusionvar/rk/suite/report.ol`, `bench/apps/inbox.ol`, `jobs.ol`,
+`permissions.ol`, `examples/guestbook`, `arena`, `ports/words.ol`,
+`grid/board.ol`, `bench/llm` polls. What the others miss, by how many
 programs ask for it:
 
-- `PSortRows`/`PMergeRows` on a collect view's rows whose list elements hold
-  a string or a nested tuple (19 programs, `bench/app.ol` and
-  `bench/suite/report.ol` among them; `WasmRowsList.lelem` takes scalars
-  without strings and pairs of them: the kernels' comparison fuel bound,
-  #157), and `PSortPairs` with a nested tuple value (6);
 - `PInsRows` (11; #147);
-- `join` of the empty list (7; the instance is proved in
-  `WasmPrimJoinNil` but not yet in `proved_lib_st`, see below), `chars`
-  (4), `lower`, list equality at the empty list, rows of no columns,
+- `chars` (4), `lower`, list equality and collect rows at the untyped empty
+  list (`list<bot>`), rows of no columns,
   `byte`/`slice`/`find`/`repeat`/`split`/`rev` (one program each; #158).
 
-`GirWasmCarriedStateful.v` line 53 (`Print Assumptions
-step_gst_sound_st_from_prefix`) takes 19.9 s of its file's 20 s default
-timeout on this machine under load (measured with `Time`); it times out in
-loaded parallel builds even at the current library, and adding the
-`join` case to `st_inst` made it time out on every try. A library change
-needs that print moved out of the timed file or made cheaper first.
+Collect rows whose list elements hold strings or right-nested tuples of
+flat columns, and `PSortPairs` with such a value, are proved (#157): the
+sort and merge kernels take the comparison fuel as a parameter
+(`WasmCmpFuel`; `WasmRowsList.cfL` is about twice the memory limit, since
+an element's string comparison runs inside the cell loop), and
+`WasmPairs.vcode` compares a nested value field by field at its offsets.
+`join` of the empty list is in `proved_lib_st` (`WasmPrimJoinNil`).
 
 Before this branch `proved_lib_st` compiled none of the suite and the load
 theorem covered no stateful program.
@@ -113,6 +112,16 @@ faster than the interpreter on the large workloads, which is what the
 proved profile would give todo and report once #157 and #147 are closed.
 Replacing the todo table instead of inserting into it costs 8% on
 todo-get-1000 and 73% on todo-post-1000.
+
+After #157 (same setup, heavier load: times about twice the table's) the
+proved profile compiles report-300x1500 (same response hash as the
+evaluator), and `mixed_lib` now takes the proved list-row instances where
+it used bench fallbacks. Paired runs of the binary before and after,
+alternating, 20 pairs each, default library unfused: after/before median
+ratio 0.98 on report-300x1500, 0.96 on todo-get-1000, 1.02 on
+todo-post-1000, all inside the noise; fastest runs 396 against 377 µs,
+299 against 298 µs and 36 against 38 µs. The proved profile's fastest
+report run was 274 µs against the mixed library's 278 µs in the same rounds.
 
 ## Reach closure and bounded memoization (2026-11-10)
 

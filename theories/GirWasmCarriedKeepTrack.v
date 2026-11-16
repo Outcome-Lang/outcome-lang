@@ -405,11 +405,11 @@ Qed.
 
 End KeepTrack.
 
-Print Assumptions own_reset.
-Print Assumptions own_move.
-Print Assumptions own_patch.
-Print Assumptions str_offs_disjoint.
-Print Assumptions fld_apart.
-Print Assumptions ctabF_fields_same.
-Print Assumptions payloads_transfer.
-Print Assumptions trk_step.
+Timeout 300 Print Assumptions own_reset.
+Timeout 300 Print Assumptions own_move.
+Timeout 300 Print Assumptions own_patch.
+Timeout 300 Print Assumptions str_offs_disjoint.
+Timeout 300 Print Assumptions fld_apart.
+Timeout 300 Print Assumptions ctabF_fields_same.
+Timeout 300 Print Assumptions payloads_transfer.
+Timeout 300 Print Assumptions trk_step.

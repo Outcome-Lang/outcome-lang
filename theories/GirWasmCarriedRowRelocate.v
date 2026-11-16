@@ -86,8 +86,8 @@ Proof.
   - exact Copy.
 Qed.
 
-Print Assumptions born_vector_relocatable.
-Print Assumptions copied_vector_footprint.
+Timeout 300 Print Assumptions born_vector_relocatable.
+Timeout 300 Print Assumptions copied_vector_footprint.
 
 Theorem mergev_normal_footprint : forall M minus ts k s st hp pa ca a pb cb b F sf stf lo hi,
   nth_error (wm_funcs M) 1 = Some f_strcmp ->
@@ -122,7 +122,7 @@ Proof.
   - rewrite N2Z.id. exact Copies.
 Qed.
 
-Print Assumptions mergev_normal_footprint.
+Timeout 300 Print Assumptions mergev_normal_footprint.
 
 Lemma vector_relocatable_from_foot : forall a b m hp t p cnt rows,
   inline_tree t = true -> fsY a b m hp (YV t) [V32 p; V32 cnt] (GL rows) ->
@@ -169,7 +169,7 @@ Proof.
     rewrite <- Same by lia. exact (Copy z Hz Hsrc).
 Qed.
 
-Print Assumptions born_vector_back.
+Timeout 300 Print Assumptions born_vector_back.
 
 Lemma fields_foot_back : forall ts a b m hp m' hp',
   Forall (fun t => forall p v, rmem m hp t p v -> rY a b m' hp' t p v -> rY a b m hp t p v) ts ->
@@ -212,7 +212,7 @@ Proof.
   - exact (elems_nth _ _ _ _ _ _ Foot E).
 Qed.
 
-Print Assumptions vector_foot_back.
+Timeout 300 Print Assumptions vector_foot_back.
 
 Definition table_copy_certificate a b m hp t p cnt rows : Prop :=
   fsY a b m hp (YV t) [V32 p; V32 cnt] (GL rows) \/
@@ -231,4 +231,4 @@ Proof.
     exact (born_vector_back _ _ _ _ _ _ _ _ _ Value Same Birth).
 Qed.
 
-Print Assumptions table_copy_certificate_back.
+Timeout 300 Print Assumptions table_copy_certificate_back.

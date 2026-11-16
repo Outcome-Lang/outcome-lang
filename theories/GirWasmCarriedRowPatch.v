@@ -445,14 +445,14 @@ Proof.
   intros o Ho. exact (Hp i o Hi Ho).
 Qed.
 
-Print Assumptions ctabF_lim.
-Print Assumptions elems_impl_at.
-Print Assumptions ctabF_payload_outs.
-Print Assumptions ctabF_patch.
-Print Assumptions rY_impl.
-Print Assumptions ctabF_impl.
-Print Assumptions flds_impl_at.
-Print Assumptions offsets_disjoint.
-Print Assumptions rY_field_frame.
-Print Assumptions rY_row_frame.
-Print Assumptions rY_row_patch.
+Timeout 300 Print Assumptions ctabF_lim.
+Timeout 300 Print Assumptions elems_impl_at.
+Timeout 300 Print Assumptions ctabF_payload_outs.
+Timeout 300 Print Assumptions ctabF_patch.
+Timeout 300 Print Assumptions rY_impl.
+Timeout 300 Print Assumptions ctabF_impl.
+Timeout 300 Print Assumptions flds_impl_at.
+Timeout 300 Print Assumptions offsets_disjoint.
+Timeout 300 Print Assumptions rY_field_frame.
+Timeout 300 Print Assumptions rY_row_frame.
+Timeout 300 Print Assumptions rY_row_patch.

@@ -237,7 +237,7 @@ Proof.
     rewrite geval_range, Elo, Ehi, Ei. exact Er.
 Qed.
 
-Print Assumptions range_gen_simF.
+Timeout 300 Print Assumptions range_gen_simF.
 
 Lemma while_gen_simF : forall L db Gs Rs en e0 ec eb c c1 c2 c4 c5 c6 tn ts ta tc tb cn cs cc cb kn ks,
   kn = length (c_locals c2) -> ks = S kn ->
@@ -353,7 +353,7 @@ Proof.
     cbn [while_go]. rewrite Ec. reflexivity.
 Qed.
 
-Print Assumptions while_gen_simF.
+Timeout 300 Print Assumptions while_gen_simF.
 
 Lemma wp_load_atF : forall M run kp p off t v s st rest (P : state -> list val -> Prop) lim a b,
   lv s kp (V32 p) -> 0 <= p < 2 ^ 32 -> (Z.to_N p + off < 2 ^ 32)%N -> (lim <= mem_size (s_mem s))%N ->
@@ -371,7 +371,7 @@ Proof.
   - exact HQ.
 Qed.
 
-Print Assumptions wp_load_atF.
+Timeout 300 Print Assumptions wp_load_atF.
 
 Lemma foldv_gen_simF : forall L db Gs Rs el ei eb c c1 c2 c7 c8 te ti ta tb cl ci cb kp kn kc ke ka,
   kp = length (c_locals c2) -> kn = S kp -> kc = S kn -> ke = S kc -> ka = (ke + nflat te)%nat ->
@@ -534,4 +534,4 @@ Proof.
     rewrite geval_foldr, El, Ei. rewrite Nat.sub_diag in Ef. exact Ef.
 Qed.
 
-Print Assumptions foldv_gen_simF.
+Timeout 300 Print Assumptions foldv_gen_simF.

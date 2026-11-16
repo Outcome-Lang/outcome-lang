@@ -24,7 +24,8 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm GirWasmProof GirWasmFoot
   GirWasmFootCons GirWasmLibFoot WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV WasmSortCall WasmCopy
-  WasmRowOrigin WasmRowFoot WasmArrList WasmPairs WasmPrimMergeL WasmPrimArrPtr WasmRowsList WasmPrimSortL.
+  WasmRowOrigin WasmRowFoot WasmArrList WasmPairs WasmPrimMergeL WasmPrimArrPtr WasmRowsList WasmPrimSortL
+  WasmCmpFuel.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -87,7 +88,7 @@ Section MGL.
     arena (V32 (Z.of_N hp) :: g') mk hp -> (hp0 <= hp)%N -> same_below hp0 m0 (mem_bytes mk) ->
     0 <= pa -> pa + Z.of_nat (List.length a) * sz <= Z.of_N hp -> elems (G m0 hp0 (mem_bytes mk)) szN (Z.to_N pa) a ->
     0 <= pb -> pb + Z.of_nat (List.length b) * sz <= Z.of_N hp -> elems (G m0 hp0 (mem_bytes mk)) szN (Z.to_N pb) b ->
-    (List.length a + List.length b + big + 4 < F)%nat ->
+    (List.length a + List.length b + big + big + 4 < F)%nat ->
     seq (step M (exec F M)) (mgL minus ts)
       (mk_state (SL pa (Z.of_nat (List.length a)) pb (Z.of_nat (List.length b)) v4 v5 v6 v7 kt r tot Y eX sg c u)
         (V32 (Z.of_N hp) :: g') mk) [] = OTrap \/
@@ -105,6 +106,7 @@ Section MGL.
     intros F g' mk hp m0 hp0 pa a pb b v4 v5 v6 v7 kt r tot Y eX sg c u Har Hh0 Sb0 Pa Ia Ra Pb Ib Rb HF.
     pose proof (arena_facts _ _ _ Har) as [Hle [H8 H32]].
     pose proof (big_gt hp H32) as Bh.
+    assert (Bh2 : (cfL (Z.to_N (Z.of_N hp)) < big + big)%nat) by (rewrite N2Z.id; exact (cfL_bounded hp H32)).
     set (ca := Z.of_nat (List.length a)) in *. set (cb := Z.of_nat (List.length b)) in *.
     assert (Hs0 : 0 < sz) by (unfold sz; lia).
     assert (Hs1 : sz < 2 ^ 31) by (unfold sz; lia).
@@ -265,7 +267,7 @@ Section CallL.
     elems origin szN (Z.to_N pa) a ->
     0 <= pb < 2 ^ 32 -> arr (rmem (mem_bytes m) hp (YT ts)) szN hp (Z.to_N pb) (Z.of_nat (List.length b)) b ->
     elems origin szN (Z.to_N pb) b ->
-    (List.length a + List.length b + big + 10 <= F)%nat ->
+    (List.length a + List.length b + big + big + 10 <= F)%nat ->
     step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m)
       (V32 (Z.of_nat (List.length b)) :: V32 pb :: V32 (Z.of_nat (List.length a)) :: V32 pa :: st) = OTrap \/
     exists m' hp' p cnt,
@@ -311,7 +313,7 @@ Section CallL.
     elems origin szN (Z.to_N pa) a ->
     0 <= pl < 2 ^ 32 -> cells (rmem (mem_bytes m) hp (YT ts)) (mem_bytes m) hp (Z.to_N pl) l ->
     cells origin (mem_bytes m) hp (Z.to_N pl) l ->
-    (List.length a + List.length l + big + 10 <= F)%nat ->
+    (List.length a + List.length l + big + big + 10 <= F)%nat ->
     step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m)
       (V32 pl :: V32 (Z.of_nat (List.length a)) :: V32 pa :: st) = OTrap \/
     exists m' hp' p cnt,
@@ -371,7 +373,7 @@ Section CallL.
     cells origin (mem_bytes m) hp (Z.to_N pl) l ->
     0 <= pb < 2 ^ 32 -> arr (rmem (mem_bytes m) hp (YT ts)) szN hp (Z.to_N pb) (Z.of_nat (List.length b)) b ->
     elems origin szN (Z.to_N pb) b ->
-    (List.length l + List.length b + big + 10 <= F)%nat ->
+    (List.length l + List.length b + big + big + 10 <= F)%nat ->
     step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m)
       (V32 (Z.of_nat (List.length b)) :: V32 pb :: V32 pl :: st) = OTrap \/
     exists m' hp' p cnt,
@@ -427,6 +429,10 @@ End CallL.
 
 (** ** The instances *)
 
+(** The fuel of a merge of rows with list columns: the comparison's
+    ([WasmRowsList.cfL]) is about twice the limit. *)
+Definition mlL_fuel (a b : list gv) : nat := (List.length a + List.length b + big + big + 10)%nat.
+
 Theorem mergevvL_inst : forall L minus ts n, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb cmp_col ts = true ->
   (0 < msize (YT ts))%N -> (msize (YT ts) < 2 ^ 31)%N ->
   inst_ok GirWasm.alloc L (mv_prim minus n) [YV (YT ts); YV (YT ts)] (YV (YT ts)) (f_mergevvL minus ts).
@@ -446,12 +452,12 @@ Proof.
   pose proof (fun F HF => vvL_run (origin := rmem (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
                 k locs g' m hp pa a pb b st F Hk Har Pa Aa Ea Pb Ab Eb HF) as E.
   cbn [rev List.app]. split.
-  - apply call_spec_fuel with (N := ml_fuel a b). intros F HF.
+  - apply call_spec_fuel with (N := mlL_fuel a b). intros F HF.
     destruct (E F HF) as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [R _]]]]]]]]]]; [rewrite Et; exact I |].
     rewrite Eo. cbn [call_spec]. exists (GL (gm minus a b)), hp', [V32 p; V32 cnt].
     cbn [s_locals s_globals s_mem tl rev List.app]. auto 10.
-  - intros v _. exists (ml_fuel a b).
-    destruct (E (ml_fuel a b) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
+  - intros v _. exists (mlL_fuel a b).
+    destruct (E (mlL_fuel a b) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
 Qed.
 
 Theorem mergevlL_inst : forall L minus ts n, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb cmp_col ts = true ->
@@ -472,12 +478,12 @@ Proof.
   pose proof (fun F HF => vlL_run (origin := rmem (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
                 k locs g' m hp pa a pl l st F Hk Har Pa Aa Ea Hpl Hc Hc HF) as E.
   cbn [rev List.app]. split.
-  - apply call_spec_fuel with (N := ml_fuel a l). intros F HF.
+  - apply call_spec_fuel with (N := mlL_fuel a l). intros F HF.
     destruct (E F HF) as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [R _]]]]]]]]]]; [rewrite Et; exact I |].
     rewrite Eo. cbn [call_spec]. exists (GL (gm minus a l)), hp', [V32 p; V32 cnt].
     cbn [s_locals s_globals s_mem tl rev List.app]. auto 10.
-  - intros v _. exists (ml_fuel a l).
-    destruct (E (ml_fuel a l) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
+  - intros v _. exists (mlL_fuel a l).
+    destruct (E (mlL_fuel a l) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
 Qed.
 
 Theorem mergelvL_inst : forall L minus ts n, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb cmp_col ts = true ->
@@ -498,12 +504,12 @@ Proof.
   pose proof (fun F HF => lvL_run (origin := rmem (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
                 k locs g' m hp pl l pb b st F Hk Har Hpl Hc Hc Pb Ab Eb HF) as E.
   cbn [rev List.app]. split.
-  - apply call_spec_fuel with (N := ml_fuel l b). intros F HF.
+  - apply call_spec_fuel with (N := mlL_fuel l b). intros F HF.
     destruct (E F HF) as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [R _]]]]]]]]]]; [rewrite Et; exact I |].
     rewrite Eo. cbn [call_spec]. exists (GL (gm minus l b)), hp', [V32 p; V32 cnt].
     cbn [s_locals s_globals s_mem tl rev List.app]. auto 10.
-  - intros v _. exists (ml_fuel l b).
-    destruct (E (ml_fuel l b) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
+  - intros v _. exists (mlL_fuel l b).
+    destruct (E (mlL_fuel l b) (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
 Qed.
 
 Theorem mergevvL_instF : forall L minus ts n, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb cmp_col ts = true ->
@@ -524,7 +530,7 @@ Proof.
   pose proof Aa as [[Ca _] _]. subst ca.
   pose proof Ab as [[Cb _] _]. subst cb.
   cbn [rev List.app].
-  apply call_specF_fuel with (N := ml_fuel a b). intros F HF.
+  apply call_specF_fuel with (N := mlL_fuel a b). intros F HF.
   destruct (vvL_run (origin := rY a0 b0 (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
               k locs g' m hp pa a pb b st F Hk Har Pa Aa EaF Pb Ab EbF HF)
     as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [Rf [Hp Rc]]]]]]]]]]]; [rewrite Et; exact I |].
@@ -554,7 +560,7 @@ Proof.
   pose proof Har as Har0. destruct Har0 as [g' [Eg _]]. cbn [s_globals s_mem s_locals] in *. subst g.
   pose proof Aa as [[Ca _] _]. subst ca.
   cbn [rev List.app].
-  apply call_specF_fuel with (N := ml_fuel a l). intros F HF.
+  apply call_specF_fuel with (N := mlL_fuel a l). intros F HF.
   destruct (vlL_run (origin := rY a0 b0 (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
               k locs g' m hp pa a pl l st F Hk Har Pa Aa EaF Hpl Hc HcF HF)
     as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [Rf [Hp Rc]]]]]]]]]]]; [rewrite Et; exact I |].
@@ -584,7 +590,7 @@ Proof.
   pose proof Har as Har0. destruct Har0 as [g' [Eg _]]. cbn [s_globals s_mem s_locals] in *. subst g.
   pose proof Ab as [[Cb _] _]. subst cb.
   cbn [rev List.app].
-  apply call_specF_fuel with (N := ml_fuel l b). intros F HF.
+  apply call_specF_fuel with (N := mlL_fuel l b). intros F HF.
   destruct (lvL_run (origin := rY a0 b0 (mem_bytes m) hp (YT ts)) M ts minus Hstr H0 Hts Hsz Hszb
               k locs g' m hp pl l pb b st F Hk Har Hpl Hc HcF Pb Ab EbF HF)
     as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb [Rf [Hp Rc]]]]]]]]]]]; [rewrite Et; exact I |].

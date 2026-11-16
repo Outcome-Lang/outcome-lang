@@ -156,6 +156,6 @@ Proof.
       exists src. split; [exact R |]. split; [exact Origin |]. intros i Hi _. apply Copy; exact Hi.
 Qed.
 
-Print Assumptions copied_array_payloads_out.
-Print Assumptions sortrows_normal_origin.
-Print Assumptions mergev_normal_origin.
+Timeout 300 Print Assumptions copied_array_payloads_out.
+Timeout 300 Print Assumptions sortrows_normal_origin.
+Timeout 300 Print Assumptions mergev_normal_origin.

@@ -79,7 +79,7 @@ Proof.
     apply outs_above. exact (array_capacity_bound _ _ _ _ _ _ R).
 Qed.
 
-Print Assumptions proved_st_table_buffers_apart.
+Timeout 300 Print Assumptions proved_st_table_buffers_apart.
 
 (** Reconstruct a footprint for a visible prefix of globals from their
     final representation below the protected array. The actual execution
@@ -176,7 +176,7 @@ Proof.
   subst hp1. rewrite Slice. eapply fsY_mono; [exact Memory | exact Foot].
 Qed.
 
-Print Assumptions definition_event_avoids.
+Timeout 300 Print Assumptions definition_event_avoids.
 
 Theorem proved_st_table_values_apart : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
@@ -237,4 +237,4 @@ Proof.
     + intros i0 t0 k0 v0 Hi Et Ev. exact (Prior i i0 t0 k0 v0 Ei ltac:(lia) Et Ev).
 Qed.
 
-Print Assumptions proved_st_table_values_apart.
+Timeout 300 Print Assumptions proved_st_table_values_apart.

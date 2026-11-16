@@ -224,7 +224,7 @@ Proof.
   discriminate.
 Qed.
 
-Print Assumptions genh_encs.
-Print Assumptions cdefs_nth.
-Print Assumptions cexp_state_enc_none.
-Print Assumptions proved_step_stateless.
+Timeout 300 Print Assumptions genh_encs.
+Timeout 300 Print Assumptions cdefs_nth.
+Timeout 300 Print Assumptions cexp_state_enc_none.
+Timeout 300 Print Assumptions proved_step_stateless.

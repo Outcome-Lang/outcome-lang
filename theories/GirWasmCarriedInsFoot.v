@@ -142,12 +142,12 @@ Definition pinsrows_frameF (L : prim_lib) : Prop :=
       pins_foot_post (mem_bytes (s_mem s)) hp j tys tl ws old ins (mem_bytes (s_mem s')) hp' /\
       ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length (gmerge row_cmp old ins)).
 
-Print Assumptions alias_old_table.
-Print Assumptions alias_new_table.
-Print Assumptions alias_old_foot.
-Print Assumptions alias_old_owned.
-Print Assumptions alias_pre.
-Print Assumptions alias_post.
-Print Assumptions alias_new_not_foot.
-Print Assumptions pins_post_need_footprint.
-Print Assumptions alias_keep_tab_no_repair.
+Timeout 300 Print Assumptions alias_old_table.
+Timeout 300 Print Assumptions alias_new_table.
+Timeout 300 Print Assumptions alias_old_foot.
+Timeout 300 Print Assumptions alias_old_owned.
+Timeout 300 Print Assumptions alias_pre.
+Timeout 300 Print Assumptions alias_post.
+Timeout 300 Print Assumptions alias_new_not_foot.
+Timeout 300 Print Assumptions pins_post_need_footprint.
+Timeout 300 Print Assumptions alias_keep_tab_no_repair.

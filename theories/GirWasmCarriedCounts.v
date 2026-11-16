@@ -144,9 +144,9 @@ Proof.
     + exact W.
 Qed.
 
-Print Assumptions mark_counts_header.
-Print Assumptions mark_counts_lowwater.
-Print Assumptions counts_pro_wp.
+Timeout 300 Print Assumptions mark_counts_header.
+Timeout 300 Print Assumptions mark_counts_lowwater.
+Timeout 300 Print Assumptions counts_pro_wp.
 
 (** The old [ctab] bound alone permits a row to overlap a fourth word.
     This is why the step proof also needs a layout invariant. Here the
@@ -166,7 +166,7 @@ Example counts_need_layout :
   ~ ctab (mark_count 0 overlapping_row) 40 0 [TInt] [GT [GI 7]].
 Proof. vm_compute. intuition discriminate. Qed.
 
-Print Assumptions counts_need_layout.
+Timeout 300 Print Assumptions counts_need_layout.
 
 Lemma cinv_counts_need_layout : forall M, wm_data M = [] ->
   cinv M [[TInt]] [[GT [GI 7]]] [V32 40; V32 40] (mk_mem overlapping_row 1) /\
@@ -186,15 +186,15 @@ Proof.
     exact (proj2 counts_need_layout (Htabs 0%nat [TInt] [GT [GI 7]] eq_refl eq_refl)).
 Qed.
 
-Print Assumptions cinv_counts_need_layout.
-Print Assumptions mark_count_out.
-Print Assumptions mark_count_lowwater.
-Print Assumptions mark_count_header.
-Print Assumptions mark_counts_out.
-Print Assumptions counts_state_mem.
-Print Assumptions counts_state_globals.
-Print Assumptions counts_state_pages.
-Print Assumptions count_state_typed.
+Timeout 300 Print Assumptions cinv_counts_need_layout.
+Timeout 300 Print Assumptions mark_count_out.
+Timeout 300 Print Assumptions mark_count_lowwater.
+Timeout 300 Print Assumptions mark_count_header.
+Timeout 300 Print Assumptions mark_counts_out.
+Timeout 300 Print Assumptions counts_state_mem.
+Timeout 300 Print Assumptions counts_state_globals.
+Timeout 300 Print Assumptions counts_state_pages.
+Timeout 300 Print Assumptions count_state_typed.
 
 (** The saved local is the count in the original memory. Distinctness
     matters: a repeated local would retain the last table's count. *)
@@ -235,5 +235,5 @@ Proof.
     + symmetry. apply ld_ext. intros q Hq. apply mark_count_header with (i := (S j + i)%nat). lia.
 Qed.
 
-Print Assumptions counts_state_local_other.
-Print Assumptions counts_state_local.
+Timeout 300 Print Assumptions counts_state_local_other.
+Timeout 300 Print Assumptions counts_state_local.

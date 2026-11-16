@@ -160,7 +160,7 @@ Proof.
     J Flat U32 Hdr Db Bh Src H G).
 Qed.
 
-Print Assumptions moved_ctabF.
-Print Assumptions moved_ctab_values.
-Print Assumptions move_tab_state_values.
-Print Assumptions move_tab_values_wp.
+Timeout 300 Print Assumptions moved_ctabF.
+Timeout 300 Print Assumptions moved_ctab_values.
+Timeout 300 Print Assumptions move_tab_state_values.
+Timeout 300 Print Assumptions move_tab_values_wp.

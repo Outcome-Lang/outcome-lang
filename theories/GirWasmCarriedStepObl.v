@@ -130,9 +130,9 @@ Proof.
       rewrite ?okA_vars, ?andb_true_r; repeat rewrite andb_true_iff; auto.
 Qed.
 
-Print Assumptions cg_expr_okA.
-Print Assumptions cg_cols_okA.
-Print Assumptions cg_plan_okA.
+Timeout 300 Print Assumptions cg_expr_okA.
+Timeout 300 Print Assumptions cg_cols_okA.
+Timeout 300 Print Assumptions cg_plan_okA.
 
 Lemma cg_rule_okA : forall C r e, cg_rule C r = Some e -> okA e = true.
 Proof.
@@ -270,7 +270,7 @@ Proof.
     destruct (reads_own rs); [eapply cg_rec_okA | eapply cg_heads_okA]; eauto.
 Qed.
 
-Print Assumptions cg_strata_okA.
+Timeout 300 Print Assumptions cg_strata_okA.
 
 Definition next_okA (x : ge * (ge * ge)) := okA (fst x) && okA (fst (snd x)) && okA (snd (snd x)).
 
@@ -352,8 +352,8 @@ Proof.
   destruct (_ && _); [| discriminate]. injection H as <-. exact (genh_okA _ _ _ E).
 Qed.
 
-Print Assumptions genh_okA.
-Print Assumptions genh_checked_okA.
+Timeout 300 Print Assumptions genh_okA.
+Timeout 300 Print Assumptions genh_checked_okA.
 
 From OC Require Import GirWasmTick GirWasmTickOut GirWasmFoot GirWasmCarried
   GirWasmCarriedTail GirWasmCarriedPrefix GirWasmCarriedEntry GirWasmCarriedLoad.
@@ -468,7 +468,7 @@ Proof.
   f_equal. rewrite <- !app_assoc. reflexivity.
 Qed.
 
-Print Assumptions cstep_split_code.
+Timeout 300 Print Assumptions cstep_split_code.
 
 Lemma cload_static_growth : forall L, lib_ok alloc L -> forall db pr sts c00 fn cE,
   forallb okA (gp_defs pr) = true -> okA (gp_main pr) = true ->
@@ -514,10 +514,10 @@ Proof.
     exists (ds ++ dt). rewrite Dt, Ds, app_assoc. left. reflexivity.
 Qed.
 
-Print Assumptions cdefs_ext_okA.
-Print Assumptions cexps_ext_okA.
-Print Assumptions cload_static_growth.
-Print Assumptions compile_carried_step_context.
+Timeout 300 Print Assumptions cdefs_ext_okA.
+Timeout 300 Print Assumptions cexps_ext_okA.
+Timeout 300 Print Assumptions cload_static_growth.
+Timeout 300 Print Assumptions compile_carried_step_context.
 
 Lemma fresh_vt_ext : forall t c k c', fresh_vt t c = (k, c') -> ext c c'.
 Proof. intros t c k c' H. unfold fresh_vt in H. injection H as <- <-. apply ext_fresh. Qed.
@@ -549,9 +549,9 @@ Proof.
   - reflexivity.
 Qed.
 
-Print Assumptions fresh_vt_ext.
-Print Assumptions rows_epi_ext.
-Print Assumptions in_globals_plan_static.
+Timeout 300 Print Assumptions fresh_vt_ext.
+Timeout 300 Print Assumptions rows_epi_ext.
+Timeout 300 Print Assumptions in_globals_plan_static.
 
 Lemma cstep_main_length : forall L db pr ins sts outs es fn cE,
   gp_main pr = XTup es ->
@@ -573,4 +573,4 @@ Proof.
   apply Nat.eqb_eq in Len. rewrite <- (cexps_length _ _ _ _ _ _ _ _ _ Ex). exact Len.
 Qed.
 
-Print Assumptions cstep_main_length.
+Timeout 300 Print Assumptions cstep_main_length.

@@ -437,7 +437,7 @@ Proof.
         apply read_bytes_ext. intros x Hx. apply Mem5. lia.
 Qed.
 
-Print Assumptions proved_step_suffix_save.
+Timeout 300 Print Assumptions proved_step_suffix_save.
 
 (** ** The closed theorem *)
 
@@ -445,7 +445,7 @@ Print Assumptions proved_step_suffix_save.
 Definition step_gst_sound_proved :=
   step_gst_sound_proved_library proved_step_suffix_save.
 
-Print Assumptions step_gst_sound_proved.
+Timeout 300 Print Assumptions step_gst_sound_proved.
 
-Print Assumptions encoded_input_local0_wp.
-Print Assumptions proved_prefix_frame.
+Timeout 300 Print Assumptions encoded_input_local0_wp.
+Timeout 300 Print Assumptions proved_prefix_frame.

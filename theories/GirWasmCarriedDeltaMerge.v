@@ -127,7 +127,7 @@ Proof.
   rewrite Words, V. exact Foot.
 Qed.
 
-Print Assumptions delta_merge_normal_footprint.
+Timeout 300 Print Assumptions delta_merge_normal_footprint.
 
 Theorem delta_expression_normal_footprint : forall db Gs G next old te kn p cnt rows i1 i2 tys c rt code c'
     M F cE s st hp se ste he sf hpf n a b,
@@ -210,4 +210,4 @@ Proof.
   split; [exact Ty |]. split; [exact Gr |]. exists v, words. auto.
 Qed.
 
-Print Assumptions delta_expression_normal_footprint.
+Timeout 300 Print Assumptions delta_expression_normal_footprint.

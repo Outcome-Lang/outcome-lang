@@ -234,16 +234,16 @@ Proof.
   exact (fsY_rflat _ _ _ _ _ _ _ (proj1 (fsY_union _ _ _ _ _ _ _ _ _ _ Yf Ag H))).
 Qed.
 
-Print Assumptions agree_union_swap.
-Print Assumptions ld_union.
-Print Assumptions str_at_union.
-Print Assumptions elems_zipF.
-Print Assumptions arr_zipF.
-Print Assumptions cells_union_left.
-Print Assumptions rty_union_left.
-Print Assumptions fldsty_union_left.
-Print Assumptions raw_row_uniqueF.
-Print Assumptions rY_union_left.
-Print Assumptions fsY_union_left.
-Print Assumptions fsY_union.
-Print Assumptions fsY_union_rflat.
+Timeout 300 Print Assumptions agree_union_swap.
+Timeout 300 Print Assumptions ld_union.
+Timeout 300 Print Assumptions str_at_union.
+Timeout 300 Print Assumptions elems_zipF.
+Timeout 300 Print Assumptions arr_zipF.
+Timeout 300 Print Assumptions cells_union_left.
+Timeout 300 Print Assumptions rty_union_left.
+Timeout 300 Print Assumptions fldsty_union_left.
+Timeout 300 Print Assumptions raw_row_uniqueF.
+Timeout 300 Print Assumptions rY_union_left.
+Timeout 300 Print Assumptions fsY_union_left.
+Timeout 300 Print Assumptions fsY_union.
+Timeout 300 Print Assumptions fsY_union_rflat.

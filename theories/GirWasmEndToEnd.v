@@ -419,11 +419,11 @@ Proof.
   exists sp, outputs. auto.
 Qed.
 
-Print Assumptions proved_lib_st_arr_list.
-Print Assumptions load_genh_ready_st.
-Print Assumptions step_tick_sound_st.
-Print Assumptions wasm_fresh.
-Print Assumptions wasm_load_sound.
-Print Assumptions wasm_step_sound.
-Print Assumptions wasm_run_sound.
-Print Assumptions wasm_step_gst.
+Timeout 300 Print Assumptions proved_lib_st_arr_list.
+Timeout 300 Print Assumptions load_genh_ready_st.
+Timeout 300 Print Assumptions step_tick_sound_st.
+Timeout 300 Print Assumptions wasm_fresh.
+Timeout 300 Print Assumptions wasm_load_sound.
+Timeout 300 Print Assumptions wasm_step_sound.
+Timeout 300 Print Assumptions wasm_run_sound.
+Timeout 300 Print Assumptions wasm_step_gst.

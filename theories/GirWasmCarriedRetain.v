@@ -90,6 +90,6 @@ Proof.
       Nd Ks Kl Kd Kf Low Bound U32 R Field Old).
 Qed.
 
-Print Assumptions string_bound_shrink.
-Print Assumptions keep_str_retained_value.
-Print Assumptions keep_str_retained_wp.
+Timeout 300 Print Assumptions string_bound_shrink.
+Timeout 300 Print Assumptions keep_str_retained_value.
+Timeout 300 Print Assumptions keep_str_retained_wp.

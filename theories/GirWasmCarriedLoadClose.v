@@ -145,8 +145,8 @@ Proof.
   split; [lia |]. split; [lia |]. auto.
 Qed.
 
-Print Assumptions load_enc_array_compile.
-Print Assumptions load_defs_static.
+Timeout 300 Print Assumptions load_enc_array_compile.
+Timeout 300 Print Assumptions load_defs_static.
 
 (** ** The generated definitions, executed
 
@@ -303,7 +303,7 @@ Proof.
         exact (Order d1 d2 jt1 ltac:(lia) ltac:(lia) Ejt).
 Qed.
 
-Print Assumptions load_defs_run.
+Timeout 300 Print Assumptions load_defs_run.
 
 (** ** The result record, byte by byte
 
@@ -554,9 +554,9 @@ Proof.
     + split; [intros x Hx; cbn [s_mem with_mem]; rewrite Ho' by lia; apply Sb2, Hx | lia].
 Qed.
 
-Print Assumptions set_all_ids.
-Print Assumptions store_fields_words.
-Print Assumptions mk_record_words.
+Timeout 300 Print Assumptions set_all_ids.
+Timeout 300 Print Assumptions store_fields_words.
+Timeout 300 Print Assumptions mk_record_words.
 
 (** ** The generated main: the tuple of the definitions' globals *)
 
@@ -696,7 +696,7 @@ Proof.
   exists off. auto.
 Qed.
 
-Print Assumptions load_main_run.
+Timeout 300 Print Assumptions load_main_run.
 
 (** ** The whole load function *)
 
@@ -1061,7 +1061,7 @@ Proof.
   cbn [List.length Nat.eqb] in Hi. injection Hi as <- <-. exact Hpost.
 Qed.
 
-Print Assumptions load_exec_lib.
+Timeout 300 Print Assumptions load_exec_lib.
 
 (** ** The GIR side: the rows the load program builds *)
 
@@ -1311,8 +1311,8 @@ Definition load_genh_ready_proved :=
     load_copy_provenance_proved load_buffer_separation_proved.
 
 Check load_genh_ready_proved.
-Print Assumptions load_genh_ready_lib.
-Print Assumptions load_trace_descriptors.
-Print Assumptions load_copy_provenance_proved.
-Print Assumptions load_buffer_separation_proved.
-Print Assumptions load_genh_ready_proved.
+Timeout 300 Print Assumptions load_genh_ready_lib.
+Timeout 300 Print Assumptions load_trace_descriptors.
+Timeout 300 Print Assumptions load_copy_provenance_proved.
+Timeout 300 Print Assumptions load_buffer_separation_proved.
+Timeout 300 Print Assumptions load_genh_ready_proved.

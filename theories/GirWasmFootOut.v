@@ -121,10 +121,10 @@ Proof.
   apply H; [exact HL | intros; reflexivity].
 Qed.
 
-Print Assumptions out_atF_out_at.
-Print Assumptions out_atF_union_write.
-Print Assumptions oinvF_frame.
-Print Assumptions oinvF_snoc.
-Print Assumptions oinvF_oinv.
-Print Assumptions oinvF_empty.
-Print Assumptions oinvF_output.
+Timeout 300 Print Assumptions out_atF_out_at.
+Timeout 300 Print Assumptions out_atF_union_write.
+Timeout 300 Print Assumptions oinvF_frame.
+Timeout 300 Print Assumptions oinvF_snoc.
+Timeout 300 Print Assumptions oinvF_oinv.
+Timeout 300 Print Assumptions oinvF_empty.
+Timeout 300 Print Assumptions oinvF_output.

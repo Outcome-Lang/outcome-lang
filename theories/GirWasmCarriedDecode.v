@@ -79,7 +79,7 @@ Proof.
   rewrite ?Nat.add_1_r. reflexivity.
 Qed.
 
-Print Assumptions decode_compile.
+Timeout 300 Print Assumptions decode_compile.
 
 Theorem decode_tail_footprint : forall L db tys c M F cE s st hp a b rows ws,
   lib_ok alloc L -> lib_okF alloc L ->
@@ -125,7 +125,7 @@ Proof.
   split; [exact Ty |]. exists hpf. split; [exact Gr |]. exists v, words. auto.
 Qed.
 
-Print Assumptions decode_tail_footprint.
+Timeout 300 Print Assumptions decode_tail_footprint.
 
 Lemma decode_fold_globals : forall tys rows G rho acc,
   foldr_go G rho (decode_body tys) acc rows = foldr_go [] [] (decode_body tys) acc rows.
@@ -166,7 +166,7 @@ Proof.
   rewrite decode_fold_globals. exact Ev.
 Qed.
 
-Print Assumptions decode_normal_footprint.
+Timeout 300 Print Assumptions decode_normal_footprint.
 
 Lemma decode_input_type : forall L db Gs Rs tys ts e c cl c1 t code c',
   cexp L db Gs Rs e c = Some (YV (YT ts), cl, c1) ->
@@ -183,7 +183,7 @@ Proof.
   apply gty_eqb_eq in Eq. congruence.
 Qed.
 
-Print Assumptions decode_input_type.
+Timeout 300 Print Assumptions decode_input_type.
 
 Lemma decode_bot : forall L db Gs Rs tys e c cl c1,
   cexp L db Gs Rs e c = Some (YBot, cl, c1) ->

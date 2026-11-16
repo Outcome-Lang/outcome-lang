@@ -95,8 +95,8 @@ Proof.
   rewrite B12, L. reflexivity.
 Qed.
 
-Print Assumptions pins_header_words.
-Print Assumptions pins_header_out.
-Print Assumptions pins_header_frame.
-Print Assumptions pins_header_buffer.
-Print Assumptions pins_header_run.
+Timeout 300 Print Assumptions pins_header_words.
+Timeout 300 Print Assumptions pins_header_out.
+Timeout 300 Print Assumptions pins_header_frame.
+Timeout 300 Print Assumptions pins_header_buffer.
+Timeout 300 Print Assumptions pins_header_run.

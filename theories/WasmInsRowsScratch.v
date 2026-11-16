@@ -106,4 +106,4 @@ Proof.
   - unfold ins_result_copies. rewrite Mf, Pw. exact ResultCopies.
 Qed.
 
-Print Assumptions pins_scratch_post.
+Timeout 300 Print Assumptions pins_scratch_post.

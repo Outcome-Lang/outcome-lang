@@ -126,12 +126,12 @@ Proof.
   apply (str_patch_string _ hp); try exact R; unfold inb in *; try lia.
 Qed.
 
-Print Assumptions oinvF_saved_outputs.
-Print Assumptions saved_outputs_decode.
-Print Assumptions saved_outputs_frame.
-Print Assumptions keep_str_union_frame.
-Print Assumptions keep_fields_union_frame.
-Print Assumptions keep_str_value.
+Timeout 300 Print Assumptions oinvF_saved_outputs.
+Timeout 300 Print Assumptions saved_outputs_decode.
+Timeout 300 Print Assumptions saved_outputs_frame.
+Timeout 300 Print Assumptions keep_str_union_frame.
+Timeout 300 Print Assumptions keep_fields_union_frame.
+Timeout 300 Print Assumptions keep_str_value.
 
 Lemma local32_setl_other : forall s k i v w,
   lv s k w -> i <> k -> local32 (setl s k v) i = local32 s i.
@@ -212,8 +212,8 @@ Proof.
     eapply saved_outputs_decode; [exact Outx | exact Flat].
 Qed.
 
-Print Assumptions local32_setl_other.
-Print Assumptions keep_tab_outputs_sound.
+Timeout 300 Print Assumptions local32_setl_other.
+Timeout 300 Print Assumptions keep_tab_outputs_sound.
 
 (** Operational value theorem for the patched string, using the actual
     keep_str instruction sequence rather than an assumed transition. *)
@@ -240,4 +240,4 @@ Proof.
     exact (keep_str_value ks kl kd kf o p d input g1 s hp txt Db Bound U32 R Dis).
 Qed.
 
-Print Assumptions keep_str_value_wp.
+Timeout 300 Print Assumptions keep_str_value_wp.

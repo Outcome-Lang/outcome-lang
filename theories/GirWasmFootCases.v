@@ -57,7 +57,7 @@ Proof.
   - exact S4.
 Qed.
 
-Print Assumptions while_simF.
+Timeout 300 Print Assumptions while_simF.
 
 Ltac range_generalF L db Gs Rs c2 IHi IHb Slo Shi Flo Fhi E2 Hc :=
   cbv beta iota zeta in Hc;
@@ -168,7 +168,7 @@ Proof.
              | (cbn; rewrite ?app_nil_r; reflexivity) ].
 Timeout 180 Qed.
 
-Print Assumptions range_simF.
+Timeout 300 Print Assumptions range_simF.
 
 (** [XFoldR] over an input array, every shape. *)
 Theorem foldv_simF : forall L db el ei eb,
@@ -206,7 +206,7 @@ Proof.
              | (cbn; rewrite ?app_nil_r; reflexivity) ].
 Timeout 180 Qed.
 
-Print Assumptions foldv_simF.
+Timeout 300 Print Assumptions foldv_simF.
 
 
 Theorem foldl_simF : forall L db el ei eb,
@@ -242,7 +242,7 @@ Proof.
   | exact S1 | exact S2 ].
 Qed.
 
-Print Assumptions foldl_simF.
+Timeout 300 Print Assumptions foldl_simF.
 
 
 Theorem foldr_bot_simF : forall L db el ei eb,
@@ -257,5 +257,5 @@ Proof.
   intros s1 st1 [_ [hp1 [_ [v [ws [_ [_ R]]]]]]]. exfalso. exact (fsY_bot _ _ _ _ _ _ R).
 Qed.
 
-Print Assumptions foldr_bot_simF.
-Print Assumptions hd_simF_sim.
+Timeout 300 Print Assumptions foldr_bot_simF.
+Timeout 300 Print Assumptions hd_simF_sim.

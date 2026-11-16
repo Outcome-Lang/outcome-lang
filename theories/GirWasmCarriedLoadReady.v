@@ -139,7 +139,7 @@ Proof.
   exists rows, top. auto 8.
 Qed.
 
-Print Assumptions load_genh_ready.
+Timeout 300 Print Assumptions load_genh_ready.
 End LoadAssembly.
-Print Assumptions load_ready_certificate.
-Print Assumptions load_genh_ready.
+Timeout 300 Print Assumptions load_ready_certificate.
+Timeout 300 Print Assumptions load_genh_ready.

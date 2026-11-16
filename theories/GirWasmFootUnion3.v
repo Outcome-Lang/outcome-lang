@@ -244,10 +244,10 @@ Proof.
   - exact (ctabF_union3 a b c d c d m m' lim j tys l Y Ag Hd H J J).
 Qed.
 
-Print Assumptions cells_union3.
-Print Assumptions rty_union3.
-Print Assumptions fldsty_union3.
-Print Assumptions rY_union3.
-Print Assumptions fsY_union3.
-Print Assumptions ctabF_union3.
-Print Assumptions ctabF_union_both.
+Timeout 300 Print Assumptions cells_union3.
+Timeout 300 Print Assumptions rty_union3.
+Timeout 300 Print Assumptions fldsty_union3.
+Timeout 300 Print Assumptions rY_union3.
+Timeout 300 Print Assumptions fsY_union3.
+Timeout 300 Print Assumptions ctabF_union3.
+Timeout 300 Print Assumptions ctabF_union_both.

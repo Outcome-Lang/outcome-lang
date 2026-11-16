@@ -315,7 +315,9 @@ Proof.
     assert (length (runs (ksort ps)) * (3 + KZ + 6 * (VZ + 1) * Lg) <= n * (3 + KZ + 6 * (VZ + 1) * Lg)) by (apply Nat.mul_le_mono_r; exact RL).
     assert (X1 : n * (1 + KZ) <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.
     assert (X2 : n + 1 + Lg * ((2 * n + 1) * (KZ + 1) + 1) + 1 <= 4 * (KZ + VZ + 2) * Lg * (n + 1)) by nia.
-    assert (X3 : (n + 1) * (KZ + 1) <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.
+    (* One monotone step: nia over the whole context took about 57 s. *)
+    assert (X3 : (n + 1) * (KZ + 1) <= (KZ + VZ + 2) * Lg * (n + 1)).
+    { rewrite (Nat.mul_comm (n + 1) (KZ + 1)). apply Nat.mul_le_mono_r. clear - Lg2. nia. }
     assert (X4 : n * (3 + KZ + 6 * (VZ + 1) * Lg) + (6 * (VZ + 1) * Lg + 1) * n <= 13 * (KZ + VZ + 2) * Lg * (n + 1))
       by (clearbody n Lg; clear - Lg2; nia).
     assert (X5 : 1 <= (KZ + VZ + 2) * Lg * (n + 1)) by nia.

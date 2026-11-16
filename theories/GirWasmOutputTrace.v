@@ -60,4 +60,4 @@ Proof.
       eapply fsY_mono; [exact (proj2 (proj2 (proj2 Gr2))) | exact Foot].
 Qed.
 
-Print Assumptions cexps_future_footprint.
+Timeout 300 Print Assumptions cexps_future_footprint.
