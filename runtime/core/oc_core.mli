@@ -7253,6 +7253,58 @@ val id_state_rows : rel list -> itab -> imap -> db
 
 val snapshot_rows : rel list -> itab -> imap -> drows
 
+val okey : colop list -> int -> fact -> Big_int_Z.big_int option
+
+module ZFOrder :
+ sig
+  type t = Big_int_Z.big_int * fact
+
+  val leb : t -> t -> bool
+ end
+
+module ZFSort :
+ sig
+  val merge :
+    (Big_int_Z.big_int * fact) list -> (Big_int_Z.big_int * fact) list ->
+    (Big_int_Z.big_int * fact) list
+
+  val merge_list_to_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list -> (Big_int_Z.big_int * fact) list option list
+
+  val merge_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list
+
+  val iter_merge :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list -> (Big_int_Z.big_int * fact) list
+
+  val sort :
+    (Big_int_Z.big_int * fact) list -> (Big_int_Z.big_int * fact) list
+
+  val flatten_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list
+ end
+
+val okeyed : colop list -> int -> db -> (Big_int_Z.big_int * fact) list
+
+val obuild : colop list -> int -> db -> (Big_int_Z.big_int * fact) list
+
+val take_le : Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db
+
+val orows : Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db
+
+type order_map = (Big_int_Z.big_int * fact) list VMap.t
+
+type order_table = { ot_column : int; ot_rows : db; ot_os : colop list;
+                     ot_slot : int; ot_map : order_map }
+
+val order_make : int -> db -> colop list -> int -> db VMap.t -> order_table
+
+val colops_eqb : colop list -> colop list -> bool
+
 type secondary_map = db VMap.t
 
 val secondary_get : secondary_map -> value -> db
@@ -7260,7 +7312,8 @@ val secondary_get : secondary_map -> value -> db
 val secondary_build : int -> db -> secondary_map
 
 type secondary_table = { secondary_column : int; secondary_rows : db;
-                         secondary_buckets : secondary_map }
+                         secondary_buckets : secondary_map;
+                         secondary_sorted : bool }
 
 val secondary_make : int -> db -> secondary_table
 
@@ -7268,7 +7321,9 @@ val secondary_same : db -> db -> bool
 
 type secondary_entry = { se_relation : rel; se_column : int; se_rows : 
                          db; se_wait : int; se_size : int;
-                         se_table : secondary_table option }
+                         se_table : secondary_table option;
+                         se_order : order_table option; se_owait : int;
+                         se_oneed : int }
 
 type secondary_cache = secondary_entry list
 
@@ -7302,9 +7357,27 @@ val secondary_obtain :
 type secondary_step =
 | SOrd of rstep
 | SIndexed of rel * guard_value * colop list * secondary_table
+| SRanged of rel * guard_value * colop list * secondary_table * grid_half
+   * order_table
 
 val secondary_prepare_one :
   int -> (rel -> bool) -> rstep -> secondary_cache ->
+  secondary_step * secondary_cache
+
+val range_hint : colop list -> rstep list -> grid_half option
+
+val order_checked :
+  secondary_table -> colop list -> grid_half -> order_table -> bool
+
+val entry_with_order :
+  secondary_entry -> order_table option -> int -> secondary_entry
+
+val secondary_order :
+  int -> rel -> secondary_table -> colop list -> grid_half -> secondary_cache
+  -> order_table option * secondary_cache
+
+val secondary_ranged :
+  int -> rstep list -> secondary_step -> secondary_cache ->
   secondary_step * secondary_cache
 
 val secondary_prepare :
@@ -7313,17 +7386,81 @@ val secondary_prepare :
 
 val secondary_lookup : guard_value -> secondary_table -> value list -> db
 
+val guard_key : guard_value -> value list -> value option
+
+val ranged_lookup :
+  guard_value -> secondary_table -> grid_half -> order_table -> value list ->
+  db
+
 val secondary_exec : secondary_step list -> value list -> value list list
 
 val secondary_run :
   int -> (rel -> bool) -> rstep list -> secondary_cache -> value list
   list * secondary_cache
 
+val contrib_o : index -> db option -> db -> srule -> db option
+
+val sat_own : int -> index -> srule list -> db option -> db -> db option
+
+val part_okb : rel -> db -> bool
+
+type rpart = { rp_rel : rel; rp_rows : db; rp_ix : kindex option;
+               rp_size : int }
+
+val rp_index : rpart -> kindex
+
+val rpart_make : rel -> db -> bool -> rpart option
+
+val rpart_indexed : rpart -> rpart
+
+type rec_cache = (int * rpart) list
+
+val rec_limit : int
+
+val rec_small : int
+
+val rec_find : int -> rec_cache -> (int * rpart) option
+
+val rec_without : int -> rec_cache -> rec_cache
+
+val rec_fit : int -> rec_cache -> rec_cache
+
+val rec_store : int -> int -> rpart -> rec_cache -> rec_cache
+
+val rpart_fresh :
+  int -> rec_cache -> int -> rel -> db -> bool -> bool -> rpart
+  option * rec_cache
+
+val rpart_get :
+  int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache
+
+val rec_entry : rel list -> rpart -> rentry
+
+val rec_keep : rel list -> rpart -> bool
+
+val rec_index : rel list -> rel list -> rpart list -> index
+
+val rec_parts :
+  int -> rel list -> imap -> (rel * int) list -> rec_cache -> rpart list
+  option * rec_cache
+
+val rels_inc : rel list -> bool
+
+val rels_eqb : rel list -> rel list -> bool
+
+val rec_static : isplan -> srule list -> bool
+
+val istratum_rec :
+  int -> int -> isplan -> itab -> imap -> rec_cache -> (itab * imap) option
+  option * rec_cache
+
 val secondary_rule_wanted : (rel -> bool) -> prule -> bool
 
 val secondary_allowed : icplan -> rel -> bool
 
 val secondary_wanted : icplan -> bool
+
+val rec_wanted : icplan -> bool
 
 val secondary_plan_out :
   int -> (rel -> bool) -> itab -> imap -> iprule -> secondary_cache ->
@@ -7335,16 +7472,54 @@ val secondary_outputs :
 
 val istratum_secondary :
   int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
-  secondary_cache -> ((itab * imap) option * rcache) * secondary_cache
+  secondary_cache -> rec_cache -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
 
 val irun_secondary :
   int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
-  imap -> rcache -> secondary_cache -> ((itab * imap)
-  option * rcache) * secondary_cache
+  imap -> rcache -> secondary_cache -> rec_cache -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
 
 val citick_go_secondary :
   int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
-  rcache -> secondary_cache -> (id_result option * rcache) * secondary_cache
+  rcache -> secondary_cache -> rec_cache -> ((id_result
+  option * rcache) * secondary_cache) * rec_cache
+
+val rows_del : fact -> db -> db
+
+val rows_add : fact -> db -> db
+
+val bucket_set : value -> db -> secondary_map -> secondary_map
+
+val patch_step :
+  bool -> int -> (secondary_map * int) -> fact -> (secondary_map * int) option
+
+val patch_steps :
+  bool -> int -> db -> (secondary_map * int) -> (secondary_map * int) option
+
+val apply_rows : db -> db -> db -> db
+
+val patch_all :
+  int -> db -> db -> (secondary_map * int) -> (secondary_map * int) option
+
+val patch_ready : secondary_table -> db -> db -> bool
+
+val table_patch_with :
+  secondary_table -> int -> db -> db -> (secondary_map * int) option ->
+  (secondary_table * int) option
+
+val table_patch :
+  secondary_table -> int -> db -> db -> (secondary_table * int) option
+
+val iset_rows : int -> db -> imap -> imap
+
+val spatch_entry :
+  rel list -> itab -> imap -> itab -> db -> db -> (imap * secondary_cache) ->
+  secondary_entry -> imap * secondary_cache
+
+val spatch :
+  rel list -> int -> itab -> imap -> itab -> db -> db -> imap ->
+  secondary_cache -> imap * secondary_cache
 
 type carry =
 | CNone0
@@ -7354,8 +7529,8 @@ type carry =
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
-             ist_secondary : secondary_cache; ist_store : drows; ist_c : 
-             carry }
+             ist_secondary : secondary_cache; ist_rec : rec_cache;
+             ist_store : drows; ist_c : carry }
 
 val ist_db : ist -> db
 
@@ -10506,6 +10681,49 @@ val cl_body : instr list
 
 val f_charlen : func
 
+val div_fast : int -> instr list
+
+val div_slow : int -> instr list
+
+val pw : int -> Big_int_Z.big_int -> Big_int_Z.big_int list
+
+val cnt_code : int -> int -> instr list
+
+val dig_body : int -> int -> int -> instr list -> instr list
+
+val dig_code :
+  int -> int -> int -> int -> int -> int -> instr list -> instr list
+
+val show_p : int -> int -> int -> int -> int -> int -> instr list
+
+val esc_test : int -> instr list
+
+val esc_ent : int -> int -> instr list
+
+val esc_put1 : int -> int -> instr list
+
+val esc_lbody : int -> int -> int -> int -> instr list
+
+val esc_p : int -> int -> int -> int -> instr list
+
+val ap_locals : vt list
+
+val ap_piece : int -> (int -> int) -> rpiece -> instr list
+
+val ap_dyn : (int -> int) -> rpiece -> instr list
+
+val ap_lits : rpiece list -> Big_int_Z.big_int
+
+val ap_pre : int -> (int -> int) -> rpiece list -> instr list
+
+val ap_post : int -> instr list
+
+val ap_body : int -> (int -> int) -> rpiece list -> instr list
+
+val ap_ok : gty list -> rpiece list -> bool
+
+val f_append_p : rpiece list -> gty list -> func option
+
 val inline_tree : gty -> bool
 
 val f_arr_list : gty -> func
@@ -11028,48 +11246,141 @@ val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
 
 val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
-val div_fast : int -> instr list
+val as_var : expr -> string option
 
-val div_slow : int -> instr list
+val as_show : expr -> string option
 
-val pw : int -> Big_int_Z.big_int -> Big_int_Z.big_int list
+val show_guard : string -> expr -> string option
 
-val cnt_code : int -> int -> instr list
+val smem : string -> string list -> bool
 
-val dig_body : int -> int -> int -> instr list -> instr list
+val lit_binds0 : literal -> string list
 
-val dig_code :
-  int -> int -> int -> int -> int -> int -> instr list -> instr list
+val key_pat :
+  string list -> literal list -> (((((rel * string) * pat
+  list) * expr) * string) * literal list) option
 
-val show_p : int -> int -> int -> int -> int -> int -> instr list
+val key_body : int -> string list -> literal list -> literal list
 
-val esc_test : int -> instr list
+val key_any : int -> string list -> literal list -> bool
 
-val esc_ent : int -> int -> instr list
+val key_rule : rule -> rule
 
-val esc_put1 : int -> int -> instr list
+val key_hit : rule -> bool
 
-val esc_lbody : int -> int -> int -> int -> instr list
+val reads_any : rel list -> rule -> bool
 
-val esc_p : int -> int -> int -> int -> instr list
+val key_in : rel list -> rule -> rule
 
-val ap_locals : vt list
+val key_prog : prog -> prog
 
-val ap_piece : int -> (int -> int) -> rpiece -> instr list
+val key_hits : prog -> bool
 
-val ap_dyn : (int -> int) -> rpiece -> instr list
+val key_prog_checked : prog -> prog
 
-val ap_lits : rpiece list -> Big_int_Z.big_int
+val r1b : int -> ge -> ge
 
-val ap_pre : int -> (int -> int) -> rpiece list -> instr list
+val cpair : ge
 
-val ap_post : int -> instr list
+val cpairs : int -> ge
 
-val ap_body : int -> (int -> int) -> rpiece list -> instr list
+val cnt_step : ge
 
-val ap_ok : gty list -> rpiece list -> bool
+val sum_step : ge
 
-val f_append_p : rpiece list -> gty list -> func option
+val cntF : Big_int_Z.big_int -> ge
+
+val sumF : Big_int_Z.big_int -> ge
+
+val crow :
+  gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  ge
+
+val tlen : int -> ge
+
+val tget0 : int -> ge -> ge
+
+val cf_isint : ge -> ge
+
+val slast : int -> ge
+
+val sstep : int -> ge
+
+val strictx : int -> ge
+
+val c2cond : ge
+
+val c2cnt : Big_int_Z.big_int -> ge
+
+val c2sumb : int -> ge
+
+val c2sum : int -> Big_int_Z.big_int -> ge
+
+val c2body :
+  int -> gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> ge
+
+val c2loop :
+  int -> gv -> gv -> gv -> rpiece list -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> ge
+
+val cfast :
+  ty list -> ty list -> int -> int -> gv -> gv -> gv -> rpiece list ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> ge
+
+val cpar :
+  ge -> ((((((((ty list * ty list) * int) * gv) * gv) * gv) * rpiece
+  list) * Big_int_Z.big_int) * Big_int_Z.big_int) option
+
+val ctab : ge -> int option
+
+val crw : int -> ge -> ge option
+
+val cdefs0 : int -> ge list -> ge list
+
+val count_prog : int -> gprog -> gprog
+
+val fuse_lines_count : int -> gprog -> gprog
+
+val fuse_count : int -> gprog -> gprog
+
+val clq_max64 : Big_int_Z.big_int
+
+val clq_min64 : Big_int_Z.big_int
+
+val clq_rowa : int -> int -> instr list
+
+val clq_incr : int -> instr list
+
+val clq_fori : int -> int -> instr list -> instr list
+
+val clq_mm : int -> instr list
+
+val clq_scan : int -> int -> int -> instr list
+
+val clq_epre : int -> instr list
+
+val clq_runp : int -> int -> instr list
+
+val clq_epass : int -> instr list
+
+val clq_setup : int -> instr list
+
+val clq_push : int -> instr list
+
+val clq_bound : int -> Big_int_Z.big_int -> instr list
+
+val clq_bfs : int -> instr list
+
+val clq_emit : int -> instr list
+
+val clq_group : int -> instr list
+
+val clq_body : int -> int -> instr list
+
+val clq_locals : vt list
+
+val f_closure2 : bool -> func
 
 type wire =
 | WBytes of char list
