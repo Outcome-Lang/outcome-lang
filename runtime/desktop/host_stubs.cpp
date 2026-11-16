@@ -353,6 +353,11 @@ static LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT
       PostMessageW(msg_hwnd, MSG_FREE, 0, (LPARAM)w);
     }
   }
+  // a minimized window shows nothing: its page tells the host, which stops
+  // drawing it and its terminals until it is restored (olhost._minimized)
+  if (msg == WM_SIZE)
+    if (webview_t w = win_of(wid))
+      webview_eval(w, wp == SIZE_MINIMIZED ? "olhost._minimized(true)" : "olhost._minimized(false)");
   // the page's title bar shows whether it is maximized (olhost.maximized)
   if (msg == WM_SIZE && frameless)
     if (webview_t w = win_of(wid))

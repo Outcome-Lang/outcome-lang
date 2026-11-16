@@ -10,7 +10,11 @@
 // Windows, /bin/sh -c elsewhere), kills it when the fact goes away, and
 // never restarts one that exited while its fact stayed. A process sees the
 // environment variable OL_PTY=id. A widget shows its terminal (the host's
-// olhost.pty API carries the bytes, which never pass through ticks).
+// olhost.pty API carries the bytes, which never pass through ticks; a page
+// is sent a process's bytes from when a widget of it attaches to it).
+// The host draws only what a window shows: a terminal drawn by a terminal
+// program while its element can be seen, a window's page while the window
+// can be (not minimized); what comes to show is drawn then.
 //
 // What happens in a terminal comes back as events, one per tick:
 //   pty_output(rid, id)              it printed something not caused by typing
