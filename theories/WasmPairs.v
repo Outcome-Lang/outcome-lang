@@ -1,10 +1,11 @@
 (** * WasmPairs: [PSortPairs] by the natural merge sort of [WasmSortV]
 
     The pairs [GT [GT k; v]] of a key row [k] (flat columns [kts]) and a
-    flat value [v] (type [vt]) lie inline as [YT [YT kts; vt]]: the key
-    record at offset 0, the value after it. [pcmpb] compares two pairs as
-    [Gir.pair_cmp] does: the key columns ([WasmRows.ccols] from offset 0),
-    then the value; the first column that differs leaves the block. The
+    value [v] (type [vt]: a flat column or a right-nested tuple of them,
+    [flat_val]) lie inline as [YT [YT kts; vt]]: the key record at offset
+    0, the value after it. [pcmpb] compares two pairs as [Gir.pair_cmp]
+    does: the key columns ([WasmRows.ccols] from offset 0), then the
+    value ([vcode]); the first column that differs leaves the block. The
     sort is [WasmSortV.f_sortv] on that comparison block ([sortpairs_inst]).
 
     Not yet the hash grouping the coordinator asked for (hash of the key
@@ -20,15 +21,28 @@ Import ListNotations.
 
 Local Open Scope Z_scope.
 
-(** The value's columns: a flat value is one column; a pair of flat
-    columns ([YT [a; b]], an ol pair) its two, compared in order (as
-    [value_cmp] compares [VPair]s). The value record lies at offset
-    [msize (YT kts)] (a multiple of 8), so its columns' offsets from the
-    pair are [ccols]'s from there. *)
-Definition vcols (vt : gty) : list gty := match vt with YT vs => vs | _ => [vt] end.
+(** The value: a flat column, or an ol pair [YT [a; b]] of a flat column
+    [a] and such a value [b] (a tuple of more columns nests to the right,
+    [(a, (b, (c, d)))]). The pair [GT [x1; x2]] lies inline: [x1] at the
+    value's address, [x2] at [up (galign b) (msize a)] after it. *)
+Fixpoint flat_val (vt : gty) : bool :=
+  match vt with
+  | YT [a; b] => flat_col a && flat_val b
+  | _ => flat_col vt
+  end.
 
+(** Compares two values at offset [o] from the addresses in [ka] and
+    [kb] as [value_cmp] does: the first column, then the rest (a
+    [VPair]'s order); the first column that differs leaves the block. *)
+Fixpoint vcode (kstr ka kb kt : nat) (vt : gty) (o : N) : list instr :=
+  match vt with
+  | YT [a; b] => ccol kstr ka kb kt a o ++ vcode kstr ka kb kt b (o + up (galign b) (msize a))
+  | _ => ccol kstr ka kb kt vt o
+  end.
+
+(** The key columns from offset 0, then the value at its field offset. *)
 Definition pcmpb (kstr ka kb kt : nat) (kts : list gty) (vt : gty) : instr :=
-  IBlock (Some I64) (ccols kstr ka kb kt kts 0 ++ ccols kstr ka kb kt (vcols vt) (up 8 0 + msize (YT kts)) ++ [IConst I64 0]).
+  IBlock (Some I64) (ccols kstr ka kb kt kts 0 ++ vcode kstr ka kb kt vt (up (galign vt) (up 8 0 + msize (YT kts))) ++ [IConst I64 0]).
 
 (** ** The pair order *)
 
@@ -93,98 +107,67 @@ Proof.
   - rewrite (vals_cmp_trans' _ _ _ C12 C23). reflexivity.
 Qed.
 
-(** ** Values: one flat column, or a pair of flat columns *)
+(** ** Values *)
 
-Definition flat_val (vt : gty) : bool :=
-  match vt with YT [a; b] => flat_col a && flat_col b | _ => flat_col vt end.
-
-Lemma vcols_flat : forall vt, flat_val vt = true -> forallb flat_col (vcols vt) = true.
+Lemma flat_val_ind (P : gty -> Prop) :
+  (forall t, flat_col t = true -> P t) ->
+  (forall a b, flat_col a = true -> flat_val b = true -> P b -> P (YT [a; b])) ->
+  forall vt, flat_val vt = true -> P vt.
 Proof.
-  intros vt H. destruct vt as [| | | | | ts | | | | | |]; try (cbn in H |- *; first [reflexivity | discriminate H]).
-  destruct ts as [|a [|b [|]]]; try discriminate H. cbn [vcols forallb]. cbn [flat_val] in H.
-  destruct (flat_col a), (flat_col b); try discriminate H; reflexivity.
+  intros Hf Hp. fix IH 1. intros vt Hv.
+  destruct vt as [| | | | | ts | | | | | |]; try (apply Hf; exact Hv).
+  destruct ts as [|a [|b [|c ts]]]; try (apply Hf; exact Hv).
+  cbn [flat_val] in Hv. apply andb_true_iff in Hv as [Ha Hb]. exact (Hp a b Ha Hb (IH b Hb)).
 Qed.
 
-Lemma up_add_mul : forall k s o, (k <> 0)%N -> (s mod k = 0)%N -> up k (s + o) = (s + up k o)%N.
+Lemma up_zero : forall k, (1 <= k)%N -> up k 0 = 0%N.
+Proof. intros k Hk. unfold up. rewrite N.add_0_l, N.div_small by lia. reflexivity. Qed.
+
+Lemma rmem_pair : forall m lim a b p x, rmem m lim (YT [a; b]) p x ->
+  exists x1 x2, x = GT [x1; x2] /\ rmem m lim a p x1 /\ rmem m lim b (p + up (galign b) (msize a)) x2.
 Proof.
-  intros k s o Hk Hs. unfold up. pose proof (N.div_mod s k Hk) as Ds. rewrite Hs, N.add_0_r in Ds.
-  rewrite Ds at 1. replace (k * (s / k) + o + (k - 1))%N with (s / k * k + (o + (k - 1)))%N by lia.
-  rewrite N.div_add_l by exact Hk. rewrite N.mul_add_distr_r. lia.
+  intros m lim a b p x H. destruct x as [| | | | l | | | | | |]; cbn [rmem] in H; try contradiction.
+  destruct l as [|x1 [|x2 [|]]]; cbn [flds] in H; try (exfalso; tauto).
+  destruct H as [H1 [H2 _]]. rewrite (up_zero _ (galign_pos a)), N.add_0_r in H1.
+  rewrite (up_zero _ (galign_pos a)), N.add_0_l in H2. exists x1, x2. auto.
 Qed.
 
-Lemma galign_8 : forall t s, (s mod 8 = 0)%N -> (s mod galign t = 0)%N.
+Lemma rmem_pair_intro : forall m lim a b p x1 x2,
+  rmem m lim a p x1 -> rmem m lim b (p + up (galign b) (msize a)) x2 -> rmem m lim (YT [a; b]) p (GT [x1; x2]).
 Proof.
-  intros t s H. destruct t; cbn [galign]; try exact H; try apply N.mod_1_r.
-  all: pose proof (N.div_mod s 8 ltac:(lia)) as D; rewrite H, N.add_0_r in D; rewrite D;
-    replace (8 * (s / 8))%N with ((s / 8 * 2) * 4)%N by lia; apply N.Div0.mod_mul.
-Qed.
-
-Lemma flds_shift : forall (R : gty -> N -> gv -> Prop) ts b s off l, (s mod 8 = 0)%N ->
-  flds R ts (b + s) off l -> flds R ts b (s + off) l.
-Proof.
-  intros R ts. induction ts as [|t ts IH]; intros b s off l Hs H; destruct l as [|x l]; try exact H.
-  cbn [flds] in H |- *. destruct H as [H1 H2].
-  rewrite (up_add_mul (galign t) s off ltac:(pose proof (WasmMerge.galign_pos t); lia) (galign_8 t s Hs)). split.
-  - rewrite N.add_assoc. exact H1.
-  - rewrite <- N.add_assoc. apply IH; [exact Hs | exact H2].
-Qed.
-
-(** How the value decodes against its columns' decodings. *)
-Definition vform (vt : gty) (u : list value) (w : value) : Prop :=
-  match vt with YT _ => exists d1 d2, u = [d1; d2] /\ w = VPair d1 d2 | _ => u = [w] end.
-
-Lemma vform_cmp : forall vt u w u' w', vform vt u w -> vform vt u' w' -> vals_cmp u u' = value_cmp w w'.
-Proof.
-  intros vt u w u' w' H H'. destruct vt; cbn [vform] in H, H';
-    try (subst; cbn [vals_cmp]; destruct (value_cmp w w'); reflexivity).
-  destruct H as [d1 [d2 [-> ->]]]. destruct H' as [e1 [e2 [-> ->]]]. cbn [vals_cmp value_cmp].
-  destruct (value_cmp d1 e1); [destruct (value_cmp d2 e2) | |]; reflexivity.
-Qed.
-
-Lemma val_flds : forall m lim vt b s x, flat_val vt = true -> (s mod 8 = 0)%N ->
-  rmem m lim vt (b + up (galign vt) s)%N x ->
-  exists xs u w, flds (rmem m lim) (vcols vt) b s xs /\ decs xs = Some u /\ dec x = Some w /\ vform vt u w.
-Proof.
-  intros m lim vt b s x Hv Hs H. destruct vt as [| | | | | ts | | | | | |]; try discriminate Hv;
-    try (destruct (rmem_dec _ _ _ _ _ Hv H) as [w Dw];
-         exists [x], [w], w; split; [split; [exact H | exact I] |];
-         split; [unfold decs; cbn [map all_some]; rewrite Dw; reflexivity |]; split; [exact Dw | reflexivity]).
-  destruct ts as [|a [|c [|]]]; try discriminate Hv.
-  cbn [rmem] in H. destruct x as [| | | | xs | | | | | |]; try contradiction.
-  cbn [galign] in H.
-  replace (up 8 s) with s in H by (pose proof (up_add_mul 8 s 0 ltac:(lia) Hs) as U; rewrite N.add_0_r in U; rewrite U; change (up 8 0) with 0%N; lia).
-  apply (flds_shift _ _ b s 0 xs Hs) in H. rewrite N.add_0_r in H.
-  assert (Hac : forallb flat_col [a; c] = true) by (cbn [forallb]; cbn [flat_val] in Hv; destruct (flat_col a), (flat_col c); try discriminate Hv; reflexivity).
-  destruct (flds_decs _ _ _ _ _ _ Hac H) as [u Du].
-  destruct xs as [|x1 [|x2 [|]]]; cbn [flds] in H; try (exfalso; tauto).
-  unfold decs in Du. cbn [map all_some] in Du.
-  destruct (dec x1) as [d1 |] eqn:E1; [| discriminate]. destruct (dec x2) as [d2 |] eqn:E2; [| discriminate].
-  injection Du as <-. exists [x1; x2], [d1; d2], (VPair d1 d2).
-  split; [exact H |]. split; [unfold decs; cbn [map all_some]; rewrite E1, E2; reflexivity |].
-  split; [cbn [dec]; rewrite E1, E2; reflexivity |]. exists d1, d2. auto.
+  intros m lim a b p x1 x2 H1 H2. cbn [rmem flds].
+  rewrite (up_zero _ (galign_pos a)), N.add_0_r, N.add_0_l. exact (conj H1 (conj H2 I)).
 Qed.
 
 Lemma val_dec : forall m lim vt a x, flat_val vt = true -> rmem m lim vt a x -> exists w, dec x = Some w.
 Proof.
-  intros m lim vt a x Hv H. destruct vt as [| | | | | ts | | | | | |]; try discriminate Hv; try exact (rmem_dec _ _ _ _ _ Hv H).
-  destruct ts as [|t1 [|t2 [|]]]; try discriminate Hv.
-  assert (Hac : forallb flat_col [t1; t2] = true) by (cbn [forallb]; cbn [flat_val] in Hv; destruct (flat_col t1), (flat_col t2); try discriminate Hv; reflexivity).
-  cbn [rmem] in H. destruct x as [| | | | xs | | | | | |]; try contradiction.
-  destruct (flds_decs _ _ _ _ _ _ Hac H) as [u Du].
-  destruct xs as [|x1 [|x2 [|]]]; cbn [flds] in H; try (exfalso; tauto).
-  unfold decs in Du. cbn [map all_some] in Du.
-  destruct (dec x1) as [d1 |] eqn:E1; [| discriminate]. destruct (dec x2) as [d2 |] eqn:E2; [| discriminate].
-  exists (VPair d1 d2). cbn [dec]. rewrite E1, E2. reflexivity.
+  intros m lim vt a x Hv. revert a x.
+  refine (flat_val_ind (fun vt => forall a x, rmem m lim vt a x -> exists w, dec x = Some w) _ _ vt Hv).
+  - intros t Ht a x H. exact (rmem_dec _ _ _ _ _ Ht H).
+  - intros t1 t2 H1 _ IH a x H. destruct (rmem_pair _ _ _ _ _ _ H) as [x1 [x2 [-> [Hx1 Hx2]]]].
+    destruct (rmem_dec _ _ _ _ _ H1 Hx1) as [d1 E1]. destruct (IH _ _ Hx2) as [d2 E2].
+    exists (VPair d1 d2). cbn [dec]. rewrite E1, E2. reflexivity.
 Qed.
 
 Lemma val_reloc : forall m0 m1 hp lim1, same_below hp m0 m1 -> (hp <= lim1)%N -> forall t src dst x, flat_val t = true ->
   rmem m0 hp t src x -> (forall j, (j < msize t)%N -> (src + j < hp)%N -> m1 (dst + j)%N = m0 (src + j)%N) ->
   (dst + msize t <= lim1)%N -> rmem m1 lim1 t dst x.
 Proof.
-  intros m0 m1 hp lim1 Hs Hl t src dst x Hv.
-  destruct t as [| | | | | ts | | | | | |]; try discriminate Hv; try exact (field_reloc m0 m1 hp lim1 Hs Hl _ src dst x Hv).
-  destruct ts as [|a [|b [|]]]; try discriminate Hv.
-  apply (row_reloc m0 m1 hp lim1 Hs Hl [a; b] src dst x). cbn [forallb]. cbn [flat_val] in Hv. destruct (flat_col a), (flat_col b); try discriminate Hv; reflexivity.
+  intros m0 m1 hp lim1 Hs Hl t src dst x Hv. revert src dst x.
+  refine (flat_val_ind (fun t => forall src dst x, rmem m0 hp t src x ->
+    (forall j, (j < msize t)%N -> (src + j < hp)%N -> m1 (dst + j)%N = m0 (src + j)%N) ->
+    (dst + msize t <= lim1)%N -> rmem m1 lim1 t dst x) _ _ t Hv).
+  - intros t' Ht src dst x. exact (field_reloc m0 m1 hp lim1 Hs Hl t' src dst x Ht).
+  - intros a b Ha _ IH src dst x H Hb Hd.
+    destruct (rmem_pair _ _ _ _ _ _ H) as [x1 [x2 [-> [H1 H2]]]].
+    pose proof (msize_YT_fend [a; b]) as Fe. cbn [fend fold_left] in Fe.
+    pose proof (up_ge (galign b) (up (galign a) 0 + msize a) (galign_pos b)) as U.
+    rewrite (up_zero _ (galign_pos a)), N.add_0_l in Fe, U.
+    apply rmem_pair_intro.
+    + apply (field_reloc m0 m1 hp lim1 Hs Hl a src dst x1 Ha H1); [| lia].
+      intros j Hj Hh. apply Hb; [lia | exact Hh].
+    + apply (IH _ _ x2 H2); [| lia].
+      intros j Hj Hh. rewrite <- !N.add_assoc. apply Hb; [lia | rewrite N.add_assoc; exact Hh].
 Qed.
 
 (** ** The comparison block *)
@@ -209,6 +192,41 @@ Section PCmp.
     - exists z. eapply nth_upd_eq. exact C.
   Qed.
 
+  Lemma vcode_spec : forall vt, flat_val vt = true -> forall o L x y, lok ka kb kt pa pb L ->
+    rmem (mem_bytes m) lim vt (Z.to_N pa + o) x -> rmem (mem_bytes m) lim vt (Z.to_N pb + o) y ->
+    exists u w, dec x = Some u /\ dec y = Some w /\
+      cout kt m gs L (value_cmp u w) (seq (step M (exec (S F) M)) (vcode kstr ka kb kt vt o) (mk_state L gs m) []).
+  Proof.
+    refine (flat_val_ind _ _ _).
+    - intros t Ht o L x y HL Hx Hy.
+      destruct (ccol_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 HF t o L x y HL Ht Hx Hy)
+        as [u [w [Du [Dw C]]]].
+      exists u, w. split; [exact Du | split; [exact Dw |]].
+      destruct t; try discriminate Ht; exact C.
+    - intros a b Ha Hb IH o L x y HL Hx Hy.
+      destruct (rmem_pair _ _ _ _ _ _ Hx) as [x1 [x2 [-> [Hx1 Hx2]]]].
+      destruct (rmem_pair _ _ _ _ _ _ Hy) as [y1 [y2 [-> [Hy1 Hy2]]]].
+      rewrite <- N.add_assoc in Hx2, Hy2.
+      destruct (ccol_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 HF a o L x1 y1 HL Ha Hx1 Hy1)
+        as [u1 [w1 [Du1 [Dw1 C1]]]].
+      cbn [vcode]. rewrite seq_app.
+      destruct (value_cmp u1 w1) eqn:E1; cbn [cout] in C1; destruct C1 as [z E]; rewrite E.
+      + destruct (IH _ (upd L kt (V32 z)) x2 y2 (lok_upd' L z HL) Hx2 Hy2) as [u2 [w2 [Du2 [Dw2 C2]]]].
+        exists (VPair u1 u2), (VPair w1 w2). cbn [dec]. rewrite Du1, Du2, Dw1, Dw2.
+        split; [reflexivity | split; [reflexivity |]].
+        cbn [value_cmp]. rewrite E1.
+        destruct (value_cmp u2 w2); cbn [cout] in C2 |- *; destruct C2 as [z' E']; rewrite E', upd_upd;
+          eexists; reflexivity.
+      + destruct (val_dec _ _ _ _ _ Hb Hx2) as [u2 Du2]. destruct (val_dec _ _ _ _ _ Hb Hy2) as [w2 Dw2].
+        exists (VPair u1 u2), (VPair w1 w2). cbn [dec]. rewrite Du1, Du2, Dw1, Dw2.
+        split; [reflexivity | split; [reflexivity |]].
+        cbn [value_cmp]. rewrite E1. cbn [cout seq]. eexists. reflexivity.
+      + destruct (val_dec _ _ _ _ _ Hb Hx2) as [u2 Du2]. destruct (val_dec _ _ _ _ _ Hb Hy2) as [w2 Dw2].
+        exists (VPair u1 u2), (VPair w1 w2). cbn [dec]. rewrite Du1, Du2, Dw1, Dw2.
+        split; [reflexivity | split; [reflexivity |]].
+        cbn [value_cmp]. rewrite E1. cbn [cout seq]. eexists. reflexivity.
+  Qed.
+
   Lemma pcmpb_spec : forall kts vt L x y st, lok ka kb kt pa pb L -> forallb flat_col kts = true -> flat_val vt = true ->
     rmem (mem_bytes m) lim (YT [YT kts; vt]) (Z.to_N pa) x -> rmem (mem_bytes m) lim (YT [YT kts; vt]) (Z.to_N pb) y ->
     good_pair x /\ good_pair y /\
@@ -225,10 +243,8 @@ Section PCmp.
     destruct y1 as [| | | | k2 | | | | | |]; cbn [rmem] in Hy1; try contradiction.
     change (up (galign (YT kts)) 0) with 0%N in Hx1, Hy1. rewrite N.add_0_r in Hx1, Hy1.
     change (up (galign (YT kts)) 0) with (up 8 0) in Hx2, Hy2.
-    assert (S8 : ((up 8 0 + msize (YT kts)) mod 8 = 0)%N) by (change (up 8 0) with 0%N; rewrite N.add_0_l; apply WasmCopy.msize_YT_mod8).
-    destruct (val_flds _ _ vt _ _ x2 Hv S8 Hx2) as [xs [u2 [a2 [Hx2' [Du2 [Ea2 Vx]]]]]].
-    destruct (val_flds _ _ vt _ _ y2 Hv S8 Hy2) as [ys [w2 [b2 [Hy2' [Dw2 [Eb2 Vy]]]]]].
-    pose proof (vcols_flat vt Hv) as Hv'.
+    destruct (val_dec _ _ vt _ x2 Hv Hx2) as [a2 Ea2].
+    destruct (val_dec _ _ vt _ y2 Hv Hy2) as [b2 Eb2].
     destruct (ccols_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 HF kts 0 L k1 k2 HL Hk Hx1 Hy1)
       as [u [w [Du [Dw C1]]]].
     split; [exists k1, x2, u, a2; auto |]. split; [exists k2, y2, w, b2; auto |].
@@ -236,11 +252,9 @@ Section PCmp.
     unfold pcmpb. rewrite step_block0, seq_app.
     destruct (vals_cmp u w) eqn:E1; cbn [cout] in C1; destruct C1 as [z E]; rewrite E.
     - rewrite seq_app.
-      destruct (ccols_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 HF (vcols vt) _ (upd L kt (V32 z)) xs ys
-                  (lok_upd' L z HL) Hv' Hx2' Hy2') as [u3 [w3 [Du3 [Dw3 C2]]]].
-      rewrite Du2 in Du3. rewrite Dw2 in Dw3. injection Du3 as <-. injection Dw3 as <-.
-      rewrite <- (vform_cmp vt u2 a2 w2 b2 Vx Vy).
-      destruct (vals_cmp u2 w2); cbn [cout] in C2; destruct C2 as [z' E']; rewrite E', upd_upd;
+      destruct (vcode_spec vt Hv _ (upd L kt (V32 z)) x2 y2 (lok_upd' L z HL) Hx2 Hy2) as [u3 [w3 [Du3 [Dw3 C2]]]].
+      rewrite Ea2 in Du3. rewrite Eb2 in Dw3. injection Du3 as <-. injection Dw3 as <-.
+      destruct (value_cmp a2 b2); cbn [cout] in C2; destruct C2 as [z' E']; rewrite E', upd_upd;
         cbn [seq step exec_basic mkval block_out bt_arity Datatypes.length Nat.eqb Nat.leb firstn List.app];
         exists z'; reflexivity.
     - cbn [block_out bt_arity Datatypes.length Nat.leb firstn List.app]. exists z. reflexivity.

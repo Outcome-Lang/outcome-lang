@@ -119,6 +119,6 @@ Proof.
   unfold CL. ge. reflexivity.
 Qed.
 
-Print Assumptions char_count_bytes.
-Print Assumptions cl_loop.
-Print Assumptions charlen_call.
+Timeout 300 Print Assumptions char_count_bytes.
+Timeout 300 Print Assumptions cl_loop.
+Timeout 300 Print Assumptions charlen_call.

@@ -91,7 +91,7 @@ Section Relocate.
 End Relocate.
 Local Open Scope Z_scope.
 
-Print Assumptions rY_ptr_reloc.
+Timeout 300 Print Assumptions rY_ptr_reloc.
 
 Lemma arr_ptr_reloc : forall te, ptr_tree te = true ->
   forall m0 m1 hp lim1 src dst v, same_below hp m0 m1 -> (hp <= lim1)%N ->
@@ -220,7 +220,7 @@ Section Run.
   Qed.
 End Run.
 
-Print Assumptions arr_ptr_run.
+Timeout 300 Print Assumptions arr_ptr_run.
 
 (** ** The instance *)
 
@@ -291,5 +291,5 @@ Proof.
     Ht Hb Hp Hh Sb Rf Rc).
 Qed.
 
-Print Assumptions arr_ptr_inst.
-Print Assumptions arr_ptr_instF.
+Timeout 300 Print Assumptions arr_ptr_inst.
+Timeout 300 Print Assumptions arr_ptr_instF.

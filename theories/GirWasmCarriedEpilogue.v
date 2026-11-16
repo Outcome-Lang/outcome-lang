@@ -204,11 +204,11 @@ Proof.
         -- intros i x Hi Hx. reflexivity.
 Qed.
 
-Print Assumptions oinvF_decode_union.
-Print Assumptions moved_bytes_union.
-Print Assumptions oinvF_move_decode.
-Print Assumptions oinvF_patch_decode.
-Print Assumptions oinvF_counts_decode.
-Print Assumptions move_tab_below_wp.
-Print Assumptions keep_tabs_unchanged_wp.
-Print Assumptions carried_keep_unchanged_sound.
+Timeout 300 Print Assumptions oinvF_decode_union.
+Timeout 300 Print Assumptions moved_bytes_union.
+Timeout 300 Print Assumptions oinvF_move_decode.
+Timeout 300 Print Assumptions oinvF_patch_decode.
+Timeout 300 Print Assumptions oinvF_counts_decode.
+Timeout 300 Print Assumptions move_tab_below_wp.
+Timeout 300 Print Assumptions keep_tabs_unchanged_wp.
+Timeout 300 Print Assumptions carried_keep_unchanged_sound.

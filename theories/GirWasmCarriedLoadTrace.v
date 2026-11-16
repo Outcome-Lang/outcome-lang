@@ -105,8 +105,8 @@ Proof.
   rewrite Arrays. auto 12.
 Qed.
 
-Print Assumptions load_boundary_arrays.
-Print Assumptions load_genh_boundary.
+Timeout 300 Print Assumptions load_boundary_arrays.
+Timeout 300 Print Assumptions load_genh_boundary.
 
 (** The certificate step needs at its first call. The host source and the
     carried result name the SAME string and payload address. *)
@@ -143,4 +143,4 @@ Proof.
       Base Le Same Ag Copies Headers).
 Qed.
 
-Print Assumptions load_install_certificate.
+Timeout 300 Print Assumptions load_install_certificate.

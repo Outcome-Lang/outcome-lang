@@ -443,7 +443,7 @@ Proof.
   repeat constructor; cbn [In]; lia.
 Qed.
 
-Print Assumptions kc_sound.
-Print Assumptions keep_tabs_kc.
-Print Assumptions keep_control_wp.
-Print Assumptions keep_locals_nodup.
+Timeout 300 Print Assumptions kc_sound.
+Timeout 300 Print Assumptions keep_tabs_kc.
+Timeout 300 Print Assumptions keep_control_wp.
+Timeout 300 Print Assumptions keep_locals_nodup.

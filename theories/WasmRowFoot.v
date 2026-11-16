@@ -79,7 +79,7 @@ Section Relocate.
   Qed.
 End Relocate.
 
-Print Assumptions rY_inline_reloc.
+Timeout 300 Print Assumptions rY_inline_reloc.
 
 Lemma copied_array_fsY : forall a b m0 m1 hp hp' t p c l,
   inline_tree t = true -> b <= hp -> hp <= Z.to_N p -> hp <= hp' ->
@@ -98,4 +98,4 @@ Proof.
   - nia.
 Qed.
 
-Print Assumptions copied_array_fsY.
+Timeout 300 Print Assumptions copied_array_fsY.

@@ -53837,29 +53837,9 @@ let f_sortrows ts =
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0)))))))) ts)
 
-(** val vcols : gty -> gty list **)
-
-let vcols vt0 = match vt0 with
-| YT vs -> vs
-| _ -> vt0 :: []
-
-(** val pcmpb : int -> int -> int -> int -> gty list -> gty -> instr **)
-
-let pcmpb kstr ka kb kt0 kts vt0 =
-  IBlock ((Some I64),
-    (List.append (ccols0 kstr ka kb kt0 kts Big_int_Z.zero_big_int)
-      (List.append
-        (ccols0 kstr ka kb kt0 (vcols vt0)
-          (N.add
-            (up (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-              (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
-              Big_int_Z.zero_big_int)
-            (msize (YT kts))))
-        ((IConst (I64, Big_int_Z.zero_big_int)) :: []))))
-
 (** val flat_val : gty -> bool **)
 
-let flat_val vt0 = match vt0 with
+let rec flat_val vt0 = match vt0 with
 | YT ts ->
   (match ts with
    | [] -> flat_col0 vt0
@@ -53868,9 +53848,43 @@ let flat_val vt0 = match vt0 with
       | [] -> flat_col0 vt0
       | b0 :: l1 ->
         (match l1 with
-         | [] -> (&&) (flat_col0 a) (flat_col0 b0)
+         | [] -> (&&) (flat_col0 a) (flat_val b0)
          | _ :: _ -> flat_col0 vt0)))
 | _ -> flat_col0 vt0
+
+(** val vcode :
+    int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list **)
+
+let rec vcode kstr ka kb kt0 vt0 o =
+  match vt0 with
+  | YT ts ->
+    (match ts with
+     | [] -> ccol kstr ka kb kt0 vt0 o
+     | a :: l0 ->
+       (match l0 with
+        | [] -> ccol kstr ka kb kt0 vt0 o
+        | b0 :: l1 ->
+          (match l1 with
+           | [] ->
+             List.append (ccol kstr ka kb kt0 a o)
+               (vcode kstr ka kb kt0 b0 (N.add o (up (galign b0) (msize a))))
+           | _ :: _ -> ccol kstr ka kb kt0 vt0 o)))
+  | _ -> ccol kstr ka kb kt0 vt0 o
+
+(** val pcmpb : int -> int -> int -> int -> gty list -> gty -> instr **)
+
+let pcmpb kstr ka kb kt0 kts vt0 =
+  IBlock ((Some I64),
+    (List.append (ccols0 kstr ka kb kt0 kts Big_int_Z.zero_big_int)
+      (List.append
+        (vcode kstr ka kb kt0 vt0
+          (up (galign vt0)
+            (N.add
+              (up (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+                Big_int_Z.zero_big_int)
+              (msize (YT kts)))))
+        ((IConst (I64, Big_int_Z.zero_big_int)) :: []))))
 
 (** val f_sortpairs : gty list -> gty -> func **)
 
@@ -55325,28 +55339,10 @@ let arr_ptr_ready te =
         Big_int_Z.unit_big_int))))
       Big_int_Z.zero_big_int)
 
-(** val scal : gty -> bool **)
-
-let scal = function
-| YU -> true
-| YB -> true
-| YI -> true
-| _ -> false
-
 (** val lelem : gty -> bool **)
 
-let lelem te = match te with
-| YT ts ->
-  (match ts with
-   | [] -> scal te
-   | a :: l0 ->
-     (match l0 with
-      | [] -> scal te
-      | b0 :: l1 ->
-        (match l1 with
-         | [] -> (&&) (scal a) (scal b0)
-         | _ :: _ -> scal te)))
-| _ -> scal te
+let lelem =
+  flat_val
 
 (** val cmp_col : gty -> bool **)
 
@@ -55363,7 +55359,7 @@ let cmp_row a b0 =
 
 let eblk kstr ka kb kt0 te =
   IBlock ((Some I64),
-    (List.append (ccols0 kstr ka kb kt0 (vcols te) payload) ((IConst (I64,
+    (List.append (vcode kstr ka kb kt0 te payload) ((IConst (I64,
       Big_int_Z.zero_big_int)) :: [])))
 
 (** val lbody0 : int -> int -> int -> int -> gty -> instr list **)
@@ -56025,6 +56021,22 @@ let proved_lib =
 
 let st_inst p ats =
   match p with
+  | PUn o ->
+    (match o with
+     | OJoin ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YL t0 ->
+             (match t0 with
+              | YBot ->
+                (match l0 with
+                 | [] -> Some (YS, f_nil_arr)
+                 | _ :: _ -> None)
+              | _ -> None)
+           | _ -> None))
+     | _ -> None)
   | PCmp ->
     (match ats with
      | [] -> None

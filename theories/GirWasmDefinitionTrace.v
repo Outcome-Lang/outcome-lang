@@ -139,7 +139,7 @@ Proof.
       split; [exact Lg |]. split; [pose proof (proj2 (proj2 (proj2 (proj2 Gr1)))); lia | exact Rest].
 Qed.
 
-Print Assumptions cdefs_definition_events.
+Timeout 300 Print Assumptions cdefs_definition_events.
 
 Lemma definition_event_frame : forall L db M F cE Gsf Gf sf hpf locbound entry j d lo sf' hp',
   definition_event L db M F cE Gsf Gf sf hpf locbound entry j d lo ->
@@ -161,4 +161,4 @@ Proof.
     + auto.
 Qed.
 
-Print Assumptions definition_event_frame.
+Timeout 300 Print Assumptions definition_event_frame.

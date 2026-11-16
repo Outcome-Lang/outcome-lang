@@ -21,7 +21,7 @@ From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena Wa
 From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
-From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL.
+From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -738,6 +738,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PToList, [YA te] => Some (YV te, f_tolist)
   | PSortRows ts, [YL YBot] => Some (YV (YT (map ty_gty ts)), f_nil_vec)
   | PArr, [YL YBot] => Some (YA YBot, f_nil_arr)
+  (* [join] of the untyped empty list: the empty string ([WasmPrimJoinNil]) *)
+  | PUn OJoin, [YL YBot] => Some (YS, f_nil_arr)
   | PArr, [YL te] => if arr_ptr_ready te then Some (YA te, f_arr_list te) else None
   | PMergeRows _, [YL YBot; YV t] => Some (YV t, f_nil_l false)
   | PMinusRows _, [YL YBot; YV t] => Some (YV t, f_nil_l true)
@@ -789,7 +791,8 @@ Proof.
   repeat match goal with E : mll_ready _ _ = true |- _ => apply mll_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : sortl_ready _ = true |- _ => apply sortl_ready_spec in E as [? [? ?]] end;
   repeat match goal with E : cmp_row _ _ = true |- _ => apply cmp_row_eq in E as [-> ?] end;
-  first [ apply tolist_inst | apply nil_sort_inst | apply nil_arr_inst | apply arr_ptr_inst; assumption
+  first [ apply tolist_inst | apply nil_sort_inst | apply nil_arr_inst | apply joinnil_inst
+        | apply arr_ptr_inst; assumption
         | apply (nil_l_inst _ false) | apply (nil_l_inst _ true)
         | apply (nil_r_inst _ false) | apply (nil_r_inst _ true)
         | apply (nil_ll_inst _ false) | apply (nil_ll_inst _ true)

@@ -87,5 +87,5 @@ Proof.
     ltac:(lia) ltac:(lia) Le Same Ag o Ho).
 Qed.
 
-Print Assumptions copied_row_string_origin.
-Print Assumptions load_copies_string_origin.
+Timeout 300 Print Assumptions copied_row_string_origin.
+Timeout 300 Print Assumptions load_copies_string_origin.

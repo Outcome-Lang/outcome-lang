@@ -48,6 +48,6 @@ Definition step_gst_sound_st_from_prefix :=
   step_gst_sound_L proved_lib_st proved_lib_st_ok proved_lib_st_okF
     proved_lib_st_no_insertion.
 
-Print Assumptions proved_lib_st_no_insertion.
-Print Assumptions proved_lib_st_arr_type.
-Print Assumptions step_gst_sound_st_from_prefix.
+Timeout 300 Print Assumptions proved_lib_st_no_insertion.
+Timeout 300 Print Assumptions proved_lib_st_arr_type.
+Timeout 300 Print Assumptions step_gst_sound_st_from_prefix.

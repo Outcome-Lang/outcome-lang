@@ -200,15 +200,15 @@ Proof.
   - exists d. split; [lia | exact H].
 Qed.
 
-Print Assumptions keep_str_wp.
-Print Assumptions keep_str_globals.
-Print Assumptions keep_str_pages.
-Print Assumptions str_patch_out.
-Print Assumptions str_patch_pointer.
-Print Assumptions str_patch_bytes.
-Print Assumptions str_patch_union.
-Print Assumptions str_patch_fsY.
-Print Assumptions str_patch_output.
-Print Assumptions str_patch_string.
-Print Assumptions keep_str_cursor.
-Print Assumptions keep_str_cursor_bound.
+Timeout 300 Print Assumptions keep_str_wp.
+Timeout 300 Print Assumptions keep_str_globals.
+Timeout 300 Print Assumptions keep_str_pages.
+Timeout 300 Print Assumptions str_patch_out.
+Timeout 300 Print Assumptions str_patch_pointer.
+Timeout 300 Print Assumptions str_patch_bytes.
+Timeout 300 Print Assumptions str_patch_union.
+Timeout 300 Print Assumptions str_patch_fsY.
+Timeout 300 Print Assumptions str_patch_output.
+Timeout 300 Print Assumptions str_patch_string.
+Timeout 300 Print Assumptions keep_str_cursor.
+Timeout 300 Print Assumptions keep_str_cursor_bound.

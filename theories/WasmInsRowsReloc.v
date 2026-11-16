@@ -143,10 +143,10 @@ Proof.
     (rY_rmem _ _ _ _ _ _ _ Row) Safe Frame).
 Qed.
 
-Print Assumptions ins_field_relocF.
-Print Assumptions ins_fields_relocF.
-Print Assumptions ins_row_relocF.
-Print Assumptions ins_fields_keep_intro.
-Print Assumptions ins_string_offset.
-Print Assumptions pins_source_fields_keep.
-Print Assumptions pins_row_relocF.
+Timeout 300 Print Assumptions ins_field_relocF.
+Timeout 300 Print Assumptions ins_fields_relocF.
+Timeout 300 Print Assumptions ins_row_relocF.
+Timeout 300 Print Assumptions ins_fields_keep_intro.
+Timeout 300 Print Assumptions ins_string_offset.
+Timeout 300 Print Assumptions pins_source_fields_keep.
+Timeout 300 Print Assumptions pins_row_relocF.

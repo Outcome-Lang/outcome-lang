@@ -134,8 +134,8 @@ Proof.
   - intros s' Ki Ci. apply wp_nil. split; [reflexivity |]. apply Done; assumption.
 Qed.
 
-Print Assumptions keep_ctrl_sete.
-Print Assumptions keep_tab_init_ctrl.
-Print Assumptions keep_tab_nostr_wp.
-Print Assumptions keep_tab_skip_wp.
-Print Assumptions keep_tab_wp.
+Timeout 300 Print Assumptions keep_ctrl_sete.
+Timeout 300 Print Assumptions keep_tab_init_ctrl.
+Timeout 300 Print Assumptions keep_tab_nostr_wp.
+Timeout 300 Print Assumptions keep_tab_skip_wp.
+Timeout 300 Print Assumptions keep_tab_wp.

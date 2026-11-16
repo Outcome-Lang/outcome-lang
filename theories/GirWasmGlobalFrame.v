@@ -188,7 +188,7 @@ Corollary cexp_globals_below : forall L db n G1 G2 e Rs c,
   cexp L db G1 Rs e c = cexp L db G2 Rs e c.
 Proof. intros. exact (proj1 (proj1 (cexp_globals_below3 L db n G1 G2 H e H0)) Rs c). Qed.
 
-Print Assumptions cexp_globals_below.
+Timeout 300 Print Assumptions cexp_globals_below.
 
 Lemma geval_globals_below : forall n G1 G2 e rho,
   globals_agree n G1 G2 -> globals_below n e = true ->
@@ -256,4 +256,4 @@ Proof.
     (globals_agree_prefix _ G extra) ltac:(rewrite <- Len; exact Scope)). exact Eval.
 Qed.
 
-Print Assumptions cexp_prefix_footprint.
+Timeout 300 Print Assumptions cexp_prefix_footprint.

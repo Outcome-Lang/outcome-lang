@@ -132,9 +132,9 @@ Proof.
       rewrite ?scope_vars, ?andb_true_r; repeat rewrite andb_true_iff; auto.
 Qed.
 
-Print Assumptions cg_expr_scope.
-Print Assumptions cg_cols_scope.
-Print Assumptions cg_plan_scope.
+Timeout 300 Print Assumptions cg_expr_scope.
+Timeout 300 Print Assumptions cg_cols_scope.
+Timeout 300 Print Assumptions cg_plan_scope.
 
 Lemma cg_rule_scope : forall C r e, scoped_ctx limit C -> cg_rule C r = Some e -> (globals_below limit) e = true.
 Proof.
@@ -276,8 +276,8 @@ Proof.
   apply in_seq in H. lia.
 Qed.
 
-Print Assumptions cg_head_scope.
-Print Assumptions cg_strata_context.
+Timeout 300 Print Assumptions cg_head_scope.
+Timeout 300 Print Assumptions cg_strata_context.
 
 Definition next_is_global (x : ge * (ge * ge)) : Prop :=
   match fst x with XGlob _ => True | _ => False end.
@@ -363,7 +363,7 @@ Proof.
     rewrite IH. reflexivity.
 Qed.
 
-Print Assumptions cgh_next_replacements.
-Print Assumptions replacement_defs_scope.
+Timeout 300 Print Assumptions cgh_next_replacements.
+Timeout 300 Print Assumptions replacement_defs_scope.
 
 

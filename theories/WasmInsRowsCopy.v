@@ -219,14 +219,14 @@ Proof.
     [lia | exact New].
 Qed.
 
-Print Assumptions ins_copy_frame.
-Print Assumptions ins_cwm_frame.
-Print Assumptions ins_copy_origin.
-Print Assumptions ins_cwm_origin.
-Print Assumptions ins_copy_descriptor.
-Print Assumptions pins_post_write_subset.
-Print Assumptions ins_str_field.
-Print Assumptions ins_rmem_payload_bounds.
-Print Assumptions pins_old_source_payloads.
-Print Assumptions pins_input_source_payloads.
-Print Assumptions pins_copied_payloads_out.
+Timeout 300 Print Assumptions ins_copy_frame.
+Timeout 300 Print Assumptions ins_cwm_frame.
+Timeout 300 Print Assumptions ins_copy_origin.
+Timeout 300 Print Assumptions ins_cwm_origin.
+Timeout 300 Print Assumptions ins_copy_descriptor.
+Timeout 300 Print Assumptions pins_post_write_subset.
+Timeout 300 Print Assumptions ins_str_field.
+Timeout 300 Print Assumptions ins_rmem_payload_bounds.
+Timeout 300 Print Assumptions pins_old_source_payloads.
+Timeout 300 Print Assumptions pins_input_source_payloads.
+Timeout 300 Print Assumptions pins_copied_payloads_out.

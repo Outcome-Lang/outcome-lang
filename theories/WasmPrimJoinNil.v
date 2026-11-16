@@ -5,14 +5,9 @@
     value is the empty list ([WasmPrimNil.rflat_nil]). [join] of it is the
     empty string: the instance returns the string (0, 0), with no
     allocation ([f_nil_arr]'s code: two zero words), proved for values
-    ([joinnil_inst]) and footprints ([joinnil_instF]). The mixed library
-    still answers [PUn OJoin] on [YL YBot] with the unproved
-    [GirWasmBench.join_fn]: adding this case to [WasmLib.st_inst] is one
-    line in [st_inst] and one in each of [st_inst_ok] and [st_inst_okF],
-    but it made [GirWasmCarriedStateful]'s [Print Assumptions] of the
-    stateful step assembly exceed its file's 20 s timeout (it takes 19.9 s
-    already), so it waits until that print is moved or made cheaper
-    (docs/archive/research/wasm_backend.md, the 2026-11-16 section).
+    ([joinnil_inst]) and footprints ([joinnil_instF]); [WasmLib.st_inst]
+    answers it, so [proved_lib_st] and [mixed_lib] no longer use the
+    unproved [GirWasmBench.join_fn] for it.
 
     This file depends on Stdlib, [WasmSub], [GirWasm], [GirWasmFoot],
     [GirWasmLibFoot], [WasmPrimToList] (its call tactics) and

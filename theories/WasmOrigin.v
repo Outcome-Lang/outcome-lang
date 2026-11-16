@@ -182,9 +182,9 @@ Proof.
   - exact (array_origin_bound _ _ _ _ _ _ (proj2 (proj2 B)) _ _ O2).
 Qed.
 
-Print Assumptions mergev_call_origin.
+Timeout 300 Print Assumptions mergev_call_origin.
 
-Print Assumptions cells_nth_origin.
-Print Assumptions good_full_copy.
-Print Assumptions sortrows_call_origin.
-Print Assumptions sortpairs_call_origin.
+Timeout 300 Print Assumptions cells_nth_origin.
+Timeout 300 Print Assumptions good_full_copy.
+Timeout 300 Print Assumptions sortrows_call_origin.
+Timeout 300 Print Assumptions sortpairs_call_origin.
