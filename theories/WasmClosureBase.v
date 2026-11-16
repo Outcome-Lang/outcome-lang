@@ -192,6 +192,9 @@ Proof. intros [] []; reflexivity. Qed.
 Lemma land01 : forall (a c : bool), Z.land (if a then 1 else 0) (if c then 1 else 0) = if a && c then 1 else 0.
 Proof. intros [] []; reflexivity. Qed.
 
+Lemma eqz01 : forall (c : bool), ((if c then 1 else 0) =? 0) = negb c.
+Proof. intros []; reflexivity. Qed.
+
 Lemma shl2 : forall z, Z.shiftl z 2 = z * 4.
 Proof. intros. rewrite Z.shiftl_mul_pow2 by lia. reflexivity. Qed.
 Lemma shl3 : forall z, Z.shiftl z 3 = z * 8.
@@ -396,6 +399,7 @@ Ltac wsimp1 :=
     | rewrite bool01
     | rewrite lor01
     | rewrite land01
+    | rewrite eqz01
     | rewrite shl2 | rewrite shl3 | rewrite shl4
     | match goal with H : wrap _ _ = _ |- _ => rewrite H end
     | match goal with H : ?f ?k = _ |- context [?f ?k] => is_var f; rewrite H end
