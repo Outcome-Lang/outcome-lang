@@ -10210,6 +10210,10 @@ val pmerge : int -> ge -> ge option
 
 val emv : int list -> ge -> (ge * ge) option
 
+val lo0 : ge -> bool
+
+val rixp : ge -> ge -> ge
+
 val psub : bool -> ge -> int -> int list -> ge -> ge option
 
 val lsi : ge
@@ -11158,6 +11162,46 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_outs : ty list list; wp_module : wmodule }
 
 val wasm_compile : int -> prog -> wasm_program option
+
+val show_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val k01 : Big_int_Z.big_int
+
+val nz_flags : int -> instr list
+
+val esc_flags : int -> int -> instr list
+
+val esc_entity : int -> int -> instr list
+
+val esc_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val copy_str : int -> int -> int -> int -> instr list
+
+val f_append_fast : rpiece list -> gty list -> func option
+
+val lmin : int
+
+val lmax : int
+
+val lend : int
+
+val lprev : int
+
+val tfd_check : int -> instr list
+
+val tfd_cond : instr list
+
+val tfd_setup : instr list
+
+val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfd_emit : instr list
+
+val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
 val as_var : expr -> string option
 
