@@ -219,7 +219,7 @@ Section Del.
     - rewrite <- B. apply GirWasmProof.ld_ext. intros x Hx. apply K. lia.
   Qed.
 
-  Variables (k : Z) (fb : nat -> Z) (di : nat).
+  Variables (k : Z) (fb : nat -> Z) (di : nat) (m00 : mem).
   Hypothesis Fb : fb kQ = qa /\ fb kLo = wrap I64 lo /\ fb kKey = wrap I64 k /\ fb kDi = Z.of_nat di /\ fb kQt = 0.
   Hypothesis Hdi : (di <= length rows)%nat.
   Hypothesis Rk : - 2 ^ 63 <= k < 2 ^ 63.
@@ -230,19 +230,21 @@ Section Del.
     exists f m, s = mk_state (P ++ enc f) g m /\ agree fb f del_ks /\ (di + c <= length rows)%nat /\
       f kDi = Z.of_nat (di + c) /\ f kQt = Z.of_nat c /\
       (forall i, (di <= i < di + c)%nat -> fst (rnth rows i) = k) /\
-      q_at qa (mem_bytes m) (map (fun z => z - lo) (nodes rows di c)) /\ keep m1 mb pg R sa qa dc m.
+      q_at qa (mem_bytes m) (map (fun z => z - lo) (nodes rows di c)) /\ keep m1 mb pg R sa qa dc m /\
+      same_below (Z.to_N qa) (mem_bytes m00) (mem_bytes m).
 
   Definition DQ (s : state) : Prop :=
     exists f m c, s = mk_state (P ++ enc f) g m /\ agree fb f del_ks /\ (di + c <= length rows)%nat /\
       f kDi = Z.of_nat (di + c) /\ f kQt = Z.of_nat c /\
       (forall i, (di <= i < di + c)%nat -> fst (rnth rows i) = k) /\
       ((di + c)%nat = length rows \/ fst (rnth rows (di + c)) <> k) /\
-      q_at qa (mem_bytes m) (map (fun z => z - lo) (nodes rows di c)) /\ keep m1 mb pg R sa qa dc m.
+      q_at qa (mem_bytes m) (map (fun z => z - lo) (nodes rows di c)) /\ keep m1 mb pg R sa qa dc m /\
+      same_below (Z.to_N qa) (mem_bytes m00) (mem_bytes m).
 
   Lemma del_body_ok : forall F c s, DI c s ->
     wpx False M (exec F M) (del_body (length P)) s [] (lnormal DQ) (lbc DI DQ (length rows - di) c).
   Proof.
-    intros F c s [f [m [-> [Ag [Hc [Fdi [Fq [Hk [Qa Kp]]]]]]]]].
+    intros F c s [f [m [-> [Ag [Hc [Fdi [Fq [Hk [Qa [Kp S0]]]]]]]]]].
     destruct Fb as [Fqa [Flo [Fk [Fdi0 Fq0]]]].
     pose proof (keep_size m1 mb pg R sa qa dc Hsz m Kp) as Hm.
     unfold del_body. cbn [app].
@@ -259,25 +261,26 @@ Section Del.
         split.
         * rewrite nodes_S by lia. replace (di + c)%nat with i by lia. rewrite map_app. cbn [map].
           apply (q_push R sa qa); [lia | lia | lia | exact Qa | lia | rewrite length_map, nodes_len; lia].
-        * apply keep_wr'; [exact Hsz | exact Kp | lia | rewrite GirWasmProof.le_bytes_length; lia].
+        * split; [apply keep_wr'; [exact Hsz | exact Kp | lia | rewrite GirWasmProof.le_bytes_length; lia] |].
+          apply same_below_wr; [exact S0 | lia].
       + bools. cbn [lbc]. eexists _, m, c. split; [reflexivity |]. split; [unfold del_ks; agr |]. split; [lia |].
         split; [fget |]. split; [fget |]. split; [intros j Hj; apply Hk; lia |]. split; [right; subst i; exact H0 |].
-        split; [exact Qa | exact Kp].
+        split; [exact Qa | split; [exact Kp | exact S0]].
     - bools. cbn [lbc]. exists f, m, c. split; [reflexivity |]. split; [exact Ag |]. split; [lia |].
       split; [exact Fdi |]. split; [exact Fq |]. split; [exact Hk |]. split; [left; lia |].
-      split; [exact Qa | exact Kp].
+      split; [exact Qa | split; [exact Kp | exact S0]].
   Qed.
 
-  Lemma del_ok : forall F m rest st Q B, (length rows - di <= F)%nat -> keep m1 mb pg R sa qa dc m ->
+  Lemma del_ok : forall F rest st Q B, (length rows - di <= F)%nat -> keep m1 mb pg R sa qa dc m00 ->
     (forall s', DQ s' -> wpx False M (exec F M) rest s' st Q B) ->
-    wpx False M (exec F M) (IBlock None [ILoop None (del_body (length P))] :: rest) (mk_state (P ++ enc fb) g m) st Q B.
+    wpx False M (exec F M) (IBlock None [ILoop None (del_body (length P))] :: rest) (mk_state (P ++ enc fb) g m00) st Q B.
   Proof.
-    intros F m rest st Q B HF Kp K. destruct Fb as [Fqa [Flo [Fk [Fdi0 Fq0]]]].
+    intros F rest st Q B HF Kp K. destruct Fb as [Fqa [Flo [Fk [Fdi0 Fq0]]]].
     eapply (wpx_loop_total_count M _ DI DQ 0 (length rows - di) F 0); [| | lia | exact K].
     - intros F' j' s' _ HI. apply del_body_ok. exact HI.
-    - exists fb, m. split; [reflexivity |]. split; [intros ? ?; reflexivity |]. split; [lia |].
+    - exists fb, m00. split; [reflexivity |]. split; [intros ? ?; reflexivity |]. split; [lia |].
       split; [rewrite Nat.add_0_r; exact Fdi0 |]. split; [exact Fq0 |]. split; [intros i Hi; lia |].
-      split; [intros p Hp; cbn in Hp; lia | exact Kp].
+      split; [intros p Hp; cbn in Hp; lia | split; [exact Kp | intros x _; reflexivity]].
   Qed.
 End Del.
 
