@@ -21,6 +21,8 @@ three interpreter versions and measures filtering unrelated rows before
 allocating their variable bindings.
 The [secondary-index results](secondary-indexes-2026-11-11.md) measure automatic
 equality indexes, including their retained heap, promotion cost and write behavior.
+The [shapes record](shapes-2026-11-16.md) measures aggregates, a newest-20 page,
+join body order and Friendzi at 1k/10k/100k rows on incr and Wasm.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Table retention can be disabled for A/B runs
