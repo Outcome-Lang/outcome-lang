@@ -43,6 +43,7 @@ theories/Plan.v
 theories/ReadPlan.v
 theories/Grid.v
 theories/GridPlan.v
+theories/SecondaryOrder.v
 theories/SecondaryIndex.v
 theories/IvmTick.v
 theories/IdMap.v

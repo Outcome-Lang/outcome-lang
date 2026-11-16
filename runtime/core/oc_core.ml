@@ -29849,6 +29849,96 @@ let id_state_rows rs t0 m =
 let snapshot_rows rs t0 m =
   lazy (Rows (id_state_rows rs t0 m))
 
+(** val okey : colop list -> int -> fact -> Big_int_Z.big_int option **)
+
+let okey os slot f =
+  match grid_binds os (snd f) with
+  | Some pre0 ->
+    (match nth_error pre0 slot with
+     | Some v -> (match v with
+                  | VInt z0 -> Some z0
+                  | _ -> None)
+     | None -> None)
+  | None -> None
+
+module ZFOrder =
+ struct
+  type t = Big_int_Z.big_int * fact
+
+  (** val leb : t -> t -> bool **)
+
+  let leb a b0 =
+    Z.leb (fst a) (fst b0)
+ end
+
+module ZFSort = Sort(ZFOrder)
+
+(** val okeyed :
+    colop list -> int -> db -> (Big_int_Z.big_int * fact) list **)
+
+let okeyed os slot b0 =
+  List.concat_map (fun f ->
+    match okey os slot f with
+    | Some z0 -> (z0, f) :: []
+    | None -> []) b0
+
+(** val obuild :
+    colop list -> int -> db -> (Big_int_Z.big_int * fact) list **)
+
+let obuild os slot b0 =
+  ZFSort.sort (okeyed os slot b0)
+
+(** val take_le :
+    Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db **)
+
+let rec take_le hi = function
+| [] -> []
+| zf :: l' -> if Z.leb (fst zf) hi then (snd zf) :: (take_le hi l') else []
+
+(** val orows : Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db **)
+
+let orows hi l0 =
+  norm (take_le hi l0)
+
+type order_map = (Big_int_Z.big_int * fact) list VMap.t
+
+type order_table = { ot_column : int; ot_rows : db; ot_os : colop list;
+                     ot_slot : int; ot_map : order_map }
+
+(** val order_make :
+    int -> db -> colop list -> int -> db VMap.t -> order_table **)
+
+let order_make column rows0 os slot buckets =
+  { ot_column = column; ot_rows = rows0; ot_os = os; ot_slot = slot; ot_map =
+    (VMap.map (obuild os slot) buckets) }
+
+(** val colops_eqb : colop list -> colop list -> bool **)
+
+let rec colops_eqb a b0 =
+  match a with
+  | [] -> (match b0 with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b0 with
+     | [] -> false
+     | y :: b' ->
+       (match x with
+        | OSkip -> (match y with
+                    | OSkip -> colops_eqb a' b'
+                    | _ -> false)
+        | OConst v ->
+          (match y with
+           | OConst w -> (&&) (value_eqb v w) (colops_eqb a' b')
+           | _ -> false)
+        | OSlot i ->
+          (match y with
+           | OSlot j -> (&&) ((=) i j) (colops_eqb a' b')
+           | _ -> false)
+        | OBind -> (match y with
+                    | OBind -> colops_eqb a' b'
+                    | _ -> false)))
+
 type secondary_map = db VMap.t
 
 (** val secondary_get : secondary_map -> value -> db **)
@@ -29884,7 +29974,9 @@ let secondary_same = (fun a b -> a == b || facts_eqb a b)
 
 type secondary_entry = { se_relation : rel; se_column : int; se_rows : 
                          db; se_wait : int; se_size : int;
-                         se_table : secondary_table option }
+                         se_table : secondary_table option;
+                         se_order : order_table option; se_owait : int;
+                         se_oneed : int }
 
 type secondary_cache = secondary_entry list
 
@@ -29987,7 +30079,10 @@ let secondary_fresh r column fs =
           fs
      then Stdlib.Int.succ 0
      else 0);
-    se_size = 0; se_table = None }
+    se_size = 0; se_table = None; se_order = None; se_owait = 0; se_oneed =
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))) }
 
 (** val secondary_advance :
     int -> secondary_cache -> secondary_entry -> secondary_entry **)
@@ -30005,7 +30100,8 @@ let secondary_advance budget cache0 e =
             (Stdlib.Int.succ 0))))))))
        then { se_relation = e.se_relation; se_column = e.se_column; se_rows =
               e.se_rows; se_wait = (Stdlib.Int.succ e.se_wait); se_size = 0;
-              se_table = None }
+              se_table = None; se_order = None; se_owait = 0; se_oneed =
+              e.se_oneed }
        else (match secondary_size
                      (sub budget
                        (secondary_used
@@ -30018,14 +30114,16 @@ let secondary_advance budget cache0 e =
                     (VMap.cardinal t0.secondary_buckets)
                then { se_relation = e.se_relation; se_column = e.se_column;
                       se_rows = e.se_rows; se_wait = 0; se_size = n0;
-                      se_table = (Some t0) }
+                      se_table = (Some t0); se_order = None; se_owait = 0;
+                      se_oneed = e.se_oneed }
                else { se_relation = e.se_relation; se_column = e.se_column;
                       se_rows = e.se_rows; se_wait = 0; se_size = 0;
-                      se_table = None }
+                      se_table = None; se_order = None; se_owait = 0;
+                      se_oneed = e.se_oneed }
              | None ->
                { se_relation = e.se_relation; se_column = e.se_column;
                  se_rows = e.se_rows; se_wait = 0; se_size = 0; se_table =
-                 None }))
+                 None; se_order = None; se_owait = 0; se_oneed = e.se_oneed }))
        e.se_wait)
 
 (** val secondary_checked :
@@ -30064,6 +30162,8 @@ let secondary_obtain budget r column fs cache0 =
 type secondary_step =
 | SOrd of rstep
 | SIndexed of rel * guard_value * colop list * secondary_table
+| SRanged of rel * guard_value * colop list * secondary_table * grid_half
+   * order_table
 
 (** val secondary_prepare_one :
     int -> (rel -> bool) -> rstep -> secondary_cache ->
@@ -30094,6 +30194,78 @@ let secondary_prepare_one budget allowed st cache0 =
      | None -> ((SOrd st), cache0))
   | _ -> ((SOrd st), cache0)
 
+(** val range_hint : colop list -> rstep list -> grid_half option **)
+
+let range_hint os = function
+| [] -> None
+| r :: _ ->
+  (match r with
+   | RIf e -> grid_upper (grid_nbinds os) e.ce_t
+   | _ -> None)
+
+(** val order_checked :
+    secondary_table -> colop list -> grid_half -> order_table -> bool **)
+
+let order_checked t0 os h o =
+  (&&)
+    ((&&)
+      ((&&) ((=) o.ot_column t0.secondary_column)
+        (secondary_same o.ot_rows t0.secondary_rows))
+      (colops_eqb o.ot_os os))
+    ((=) o.ot_slot h.gh_slot)
+
+(** val entry_with_order :
+    secondary_entry -> order_table option -> int -> secondary_entry **)
+
+let entry_with_order e o waited =
+  { se_relation = e.se_relation; se_column = e.se_column; se_rows =
+    e.se_rows; se_wait = e.se_wait; se_size = e.se_size; se_table =
+    e.se_table; se_order = o; se_owait = waited; se_oneed = e.se_oneed }
+
+(** val secondary_order :
+    int -> rel -> secondary_table -> colop list -> grid_half ->
+    secondary_cache -> order_table option * secondary_cache **)
+
+let secondary_order budget r t0 os h cache0 =
+  if t0.secondary_sorted
+  then (match secondary_find r cache0 with
+        | Some e ->
+          (match e.se_order with
+           | Some o ->
+             ((if order_checked t0 os h o then Some o else None), cache0)
+           | None ->
+             if (<=) e.se_oneed (Stdlib.Int.succ e.se_owait)
+             then let o =
+                    order_make t0.secondary_column t0.secondary_rows os
+                      h.gh_slot t0.secondary_buckets
+                  in
+                  ((Some o),
+                  (secondary_store budget (entry_with_order e (Some o) 0)
+                    cache0))
+             else (None,
+                    (secondary_store budget
+                      (entry_with_order e None (Stdlib.Int.succ e.se_owait))
+                      cache0)))
+        | None -> (None, cache0))
+  else (None, cache0)
+
+(** val secondary_ranged :
+    int -> rstep list -> secondary_step -> secondary_cache ->
+    secondary_step * secondary_cache **)
+
+let secondary_ranged budget rest s cache0 =
+  match s with
+  | SIndexed (r, v, os, t0) ->
+    (match range_hint os rest with
+     | Some h ->
+       let (oo, cache') = secondary_order budget r t0 os h cache0 in
+       ((match oo with
+         | Some o -> SRanged (r, v, os, t0, h, o)
+         | None -> s),
+       cache')
+     | None -> (s, cache0))
+  | _ -> (s, cache0)
+
 (** val secondary_prepare :
     int -> (rel -> bool) -> rstep list -> secondary_cache -> secondary_step
     list * secondary_cache **)
@@ -30102,9 +30274,10 @@ let rec secondary_prepare budget allowed p cache0 =
   match p with
   | [] -> ([], cache0)
   | st :: rest ->
-    let (s, cache1) = secondary_prepare_one budget allowed st cache0 in
-    let (p', cache2) = secondary_prepare budget allowed rest cache1 in
-    ((s :: p'), cache2)
+    let (s0, cache1) = secondary_prepare_one budget allowed st cache0 in
+    let (s, cache2) = secondary_ranged budget rest s0 cache1 in
+    let (p', cache3) = secondary_prepare budget allowed rest cache2 in
+    ((s :: p'), cache3)
 
 (** val secondary_lookup :
     guard_value -> secondary_table -> value list -> db **)
@@ -30116,6 +30289,28 @@ let secondary_lookup v t0 sv =
     (match nth_error sv n0 with
      | Some v0 -> secondary_get t0.secondary_buckets v0
      | None -> [])
+
+(** val guard_key : guard_value -> value list -> value option **)
+
+let guard_key v sv =
+  match v with
+  | GuardConst c -> Some c
+  | GuardSlot n0 -> nth_error sv n0
+
+(** val ranged_lookup :
+    guard_value -> secondary_table -> grid_half -> order_table -> value list
+    -> db **)
+
+let ranged_lookup v t0 h o sv =
+  match guard_key v sv with
+  | Some key1 ->
+    (match VMap.find key1 o.ot_map with
+     | Some l0 ->
+       (match grid_high h sv with
+        | Some hi -> orows hi l0
+        | None -> [])
+     | None -> secondary_get t0.secondary_buckets key1)
+  | None -> []
 
 (** val secondary_exec :
     secondary_step list -> value list -> value list list **)
@@ -30165,7 +30360,14 @@ let rec secondary_exec p sv =
          then (match exec_cols os sv (snd f) with
                | Some sv' -> secondary_exec rest sv'
                | None -> [])
-         else []) (secondary_lookup v t0 sv))
+         else []) (secondary_lookup v t0 sv)
+     | SRanged (r, v, os, t0, h, o) ->
+       List.concat_map (fun f ->
+         if (fun (a : string) b -> a == b || String.equal a b) (fst f) r
+         then (match exec_cols os sv (snd f) with
+               | Some sv' -> secondary_exec rest sv'
+               | None -> [])
+         else []) (ranged_lookup v t0 h o sv))
 
 (** val secondary_run :
     int -> (rel -> bool) -> rstep list -> secondary_cache -> value list
@@ -30175,10 +30377,9 @@ let secondary_run budget allowed rp cache0 =
   if (||) ((=) budget 0) (grid_wanted rp)
   then ((grid_rexec rp []), cache0)
   else let (p, cache') = secondary_prepare budget allowed rp cache0 in
-       ((if existsb (fun st ->
-              match st with
-              | SOrd _ -> false
-              | SIndexed (_, _, _, _) -> true) p
+       ((if existsb (fun st -> match st with
+                               | SOrd _ -> false
+                               | _ -> true) p
          then secondary_exec p []
          else grid_rexec rp []),
        cache')
@@ -30300,13 +30501,17 @@ let rec_store budget i p r =
     p) :: (firstn (sub rec_limit (Stdlib.Int.succ 0)) (rec_without i r)))
 
 (** val rpart_fresh :
-    int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache **)
+    int -> rec_cache -> int -> rel -> db -> bool -> bool -> rpart
+    option * rec_cache **)
 
-let rpart_fresh budget r i r0 fs want =
+let rpart_fresh budget r i r0 fs want seen =
   match rpart_make r0 fs want with
   | Some p ->
     ((Some p),
-      (if secondary_at_least rec_small fs then rec_store budget i p r else r))
+      (if (||) (secondary_at_least rec_small fs)
+            ((&&) (negb seen) (secondary_at_least (Stdlib.Int.succ 0) fs))
+       then rec_store budget i p r
+       else r))
   | None -> (None, r)
 
 (** val rpart_get :
@@ -30324,8 +30529,8 @@ let rpart_get budget r i r0 fs want =
          then let p' = rpart_indexed p in
               ((Some p'), (rec_store budget i p' r))
          else ((Some p), r)
-    else rpart_fresh budget r i r0 fs want
-  | None -> rpart_fresh budget r i r0 fs want
+    else rpart_fresh budget r i r0 fs want true
+  | None -> rpart_fresh budget r i r0 fs want false
 
 (** val rec_entry : rel list -> rpart -> rentry **)
 
@@ -30365,11 +30570,32 @@ let rec rec_parts budget rels m pairs r =
        ((option_map (fun x -> p0 :: x) ops), r2)
      | None -> (None, r1))
 
-(** val nodupb : rel list -> bool **)
+(** val rels_inc : rel list -> bool **)
 
-let rec nodupb = function
+let rec rels_inc = function
 | [] -> true
-| x :: l' -> (&&) (negb (mem0 x l')) (nodupb l')
+| x :: t0 ->
+  (match t0 with
+   | [] -> true
+   | y :: _ ->
+     (match (fun (a : string) b -> if a == b then Eq else let c = compare a b in if c < 0 then Lt else if c > 0 then Gt else Eq)
+              x y with
+      | Lt -> rels_inc t0
+      | _ -> false))
+
+(** val rels_eqb : rel list -> rel list -> bool **)
+
+let rec rels_eqb a b0 =
+  match a with
+  | [] -> (match b0 with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b0 with
+     | [] -> false
+     | y :: b' ->
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) x y)
+         (rels_eqb a' b'))
 
 (** val rec_static : isplan -> srule list -> bool **)
 
@@ -30380,8 +30606,8 @@ let rec_static isp srs =
       ((&&)
         ((&&) ((&&) sp.sp_own (reads_own sp.sp_rules))
           ((=) (length sp.sp_all) (length isp.is_all)))
-        (nodupb sp.sp_all))
-      (forallb (fun h -> mem0 h (heads sp.sp_rules)) sp.sp_heads))
+        (rels_inc sp.sp_all))
+      (rels_eqb sp.sp_heads (heads sp.sp_rules)))
     (forallb (fun s -> s.sr_lean) srs)
 
 (** val istratum_rec :
@@ -30709,7 +30935,16 @@ let spatch_entry nh oldT oldM t0 adds dels st e =
                            ((iset_rows i t'.secondary_rows m),
                              ({ se_relation = r; se_column = e.se_column;
                              se_rows = t'.secondary_rows; se_wait = 0;
-                             se_size = size'; se_table = (Some t') } :: acc))
+                             se_size = size'; se_table = (Some t');
+                             se_order = None; se_owait = 0; se_oneed =
+                             (match e.se_order with
+                              | Some _ ->
+                                Stdlib.min
+                                  (mul (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                                    e.se_oneed)
+                                  (of_num_uint (UIntDecimal (D1 (D0 (D4 (D8
+                                    (D5 (D7 (D6 Nil)))))))))
+                              | None -> e.se_oneed) } :: acc))
                          | None -> (m, acc))
                       | None -> (m, acc))
                 else (m, acc)
@@ -30718,8 +30953,8 @@ let spatch_entry nh oldT oldM t0 adds dels st e =
                    (fun _ -> (m, acc))
                    (fun _ -> (m, ({ se_relation = r; se_column = e.se_column;
                    se_rows = (ientry_facts (ifind t0 m r)); se_wait =
-                   e.se_wait; se_size = 0; se_table =
-                   None } :: acc)))
+                   e.se_wait; se_size = 0; se_table = None; se_order = None;
+                   se_owait = 0; se_oneed = e.se_oneed } :: acc)))
                    e.se_wait))
         else (m, acc))
    | _ :: _ ->
@@ -30755,7 +30990,16 @@ let spatch_entry nh oldT oldM t0 adds dels st e =
                         ((iset_rows i t'.secondary_rows m), ({ se_relation =
                           r; se_column = e.se_column; se_rows =
                           t'.secondary_rows; se_wait = 0; se_size = size';
-                          se_table = (Some t') } :: acc))
+                          se_table = (Some t'); se_order = None; se_owait =
+                          0; se_oneed =
+                          (match e.se_order with
+                           | Some _ ->
+                             Stdlib.min
+                               (mul (Stdlib.Int.succ (Stdlib.Int.succ 0))
+                                 e.se_oneed)
+                               (of_num_uint (UIntDecimal (D1 (D0 (D4 (D8 (D5
+                                 (D7 (D6 Nil)))))))))
+                           | None -> e.se_oneed) } :: acc))
                       | None -> (m, acc))
                    | None -> (m, acc))
              else (m, acc)
@@ -30764,7 +31008,8 @@ let spatch_entry nh oldT oldM t0 adds dels st e =
                 (fun _ -> (m, acc))
                 (fun _ -> (m, ({ se_relation = r; se_column = e.se_column;
                 se_rows = (ientry_facts (ifind t0 m r)); se_wait = e.se_wait;
-                se_size = 0; se_table = None } :: acc)))
+                se_size = 0; se_table = None; se_order = None; se_owait = 0;
+                se_oneed = e.se_oneed } :: acc)))
                 e.se_wait))
      else (m, acc))
 
@@ -31450,15 +31695,15 @@ let rec all_evars = function
    | EVar x -> option_map (fun x0 -> x :: x0) (all_evars es')
    | _ -> None)
 
-(** val nodupb0 : string list -> bool **)
+(** val nodupb : string list -> bool **)
 
-let rec nodupb0 = function
+let rec nodupb = function
 | [] -> true
 | x :: xs' ->
   (&&)
     (negb
       (existsb ((fun (a : string) b -> a == b || String.equal a b) x) xs'))
-    (nodupb0 xs')
+    (nodupb xs')
 
 (** val strs_eqb : string list -> string list -> bool **)
 
@@ -31496,7 +31741,7 @@ let keep_vars r =
                 | Some xs ->
                   (match all_evars r.head_args with
                    | Some ys ->
-                     if (&&) ((&&) (strs_eqb xs ys) (nodupb0 xs))
+                     if (&&) ((&&) (strs_eqb xs ys) (nodupb xs))
                           (forallb is_neg0 negs)
                      then Some xs
                      else None

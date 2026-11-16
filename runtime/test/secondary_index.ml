@@ -158,7 +158,12 @@ let recursive_parts () =
         | Some q', cache' -> check (q'.C.rp_rows == List.tl rows && rec_used cache' = 39) "changed rows did not replace the part"
         | None,_ -> failwith "secondary_index: changed part refused");
        check (snd (C.rpart_get 39 [] 3 "r" rows false) = []) "part over budget kept";
-       check (snd (C.rpart_get 65536 [] 3 "r" (List.filteri (fun k _ -> k < 15) rows) false) = []) "small part kept"
+       let small = List.filteri (fun k _ -> k < 15) rows in
+       let _,c1 = C.rpart_get 65536 [] 3 "r" small false in
+       check (List.length c1 = 1) "small part not kept when first seen";
+       let _,c2 = C.rpart_get 65536 c1 3 "r" (List.tl small) false in
+       check (c2 == c1) "changed small part stored again";
+       check (snd (C.rpart_get 65536 [] 3 "r" [] false) = []) "empty part kept"
    | None,_ -> failwith "secondary_index: sorted part refused");
   let cache = ref [] in
   for j = 0 to 99 do
@@ -167,6 +172,88 @@ let recursive_parts () =
   done;
   check (List.length !cache = C.rec_limit) "part cache did not fill to its entry limit";
   Printf.printf "secondary_index: recursive parts agree through inserts, deletes, replacements, empty and restored graphs, negation, 300 random writes, forks, restore, fuel, and budgets 65536/64/0\n"
+
+(* A range guard right after an indexed scan reads the bucket through its
+   rows ordered by the guarded column (SecondaryOrder). Every answer is the
+   reference evaluator's; the order appears only after enough range reads,
+   is dropped by a write, and then waits twice as long. *)
+let ordered_source strict = Printf.sprintf {|
+input poll(rid: int, queue: int, now: int)
+input put(jid: int, queue: int, due: int)
+input erase(jid: int)
+state job(jid: int, queue: int, due: int) { key jid. }
+output ready(rid: int, jid: int)
+ready(r, j) :- poll(r, q, now), job(j, q, due), due %s now.
+next job(j, q, d) :- job(j, q, d), not put(j, _, _), not erase(j).
+next job(j, q, d) :- put(j, q, d).
+|} (if strict then "<" else "<=")
+let ordered_buckets () =
+  Elab.proving := false;
+  let entry i = List.find_opt (fun e -> e.C.se_relation = "job") i.C.ist_secondary in
+  let ordered i = match entry i with Some e -> e.C.se_order <> None | None -> false in
+  let need i = match entry i with Some e -> e.C.se_oneed | None -> -1 in
+  let ticks = ref 0 in
+  List.iter (fun strict ->
+    let p = (Elab.compile (ordered_source strict)).Elab.prog in
+    let seed = C.norm (List.init 512 (fun k -> f "job" [k;k mod 8;(k * 37) mod 1000])) in
+    let reference = ref seed and state = ref (C.ist_new_secondary 4096 1000 p seed) and rid = ref 0 in
+    let apply muts =
+      incr rid; incr ticks;
+      let ins = C.norm muts in
+      let before = !reference in
+      let next,want = require (C.tick 1000 p before ins) in
+      let s,a,d,out = step !state ins in
+      check (out=want && C.ist_db s=next) "ordered bucket: tick/state agreement";
+      check (a=C.fresh next before && d=C.fresh before next) "ordered bucket: exact delta";
+      accounted 4096 s.C.ist_secondary;
+      reference:=next; state:=s in
+    let poll q now = apply [f "poll" [!rid+1;q;now]] in
+    for j = 0 to 11 do poll (j mod 9) (j * 90) done;
+    check (has_index !state) "range program did not promote its equality index";
+    check (not (ordered !state)) "buckets ordered before enough range reads";
+    for j = 0 to 9 do poll (j mod 9) (j * 111) done;
+    check (ordered !state) "buckets were not ordered for the range guard";
+    check (need !state = 8) "first order should need eight range reads";
+    (* every bound: below all, at a due value, between, above all; a missing queue *)
+    List.iter (fun now -> for q = 0 to 8 do poll q now done) [-5;0;1;36;37;38;500;999;1000;1001;1_000_000];
+    let snapshot = !state and snapshot_ref = !reference in
+    (* a write drops the order; the equality index follows the write *)
+    apply [f "put" [3;3;0]; f "poll" [900001;3;10]];
+    check (has_index !state && not (ordered !state)) "write should keep the index and drop the order";
+    check (need !state = 16) "a dropped order should double its wait";
+    for j = 0 to 9 do poll 3 (j * 100) done;
+    check (not (ordered !state)) "order rebuilt before its doubled wait";
+    for j = 0 to 9 do poll (j mod 8) (j * 100) done;
+    check (ordered !state) "order not rebuilt after its doubled wait";
+    List.iter (fun muts -> apply muts; for q = 0 to 8 do poll q 400 done)
+      [[f "erase" [3]]; [f "put" [9000;2;5]]; [f "put" [9000;2;995]]; [f "erase" [9000]; f "put" [9001;2;5]]; []];
+    (* a fork still answers for its own state through its own order *)
+    let _,_,_,old = step snapshot [f "poll" [900002;3;400]] in
+    let _,want = require (C.tick 1000 p snapshot_ref [f "poll" [900002;3;400]]) in
+    check (old=want) "ordered bucket: fork";
+    for _ = 1 to 400 do
+      match pick 8 with
+      | 0 -> apply [f "put" [pick 600;pick 9;pick 1100]]
+      | 1 -> apply [f "erase" [pick 600]]
+      | 2 -> apply [f "poll" [!rid+1;pick 9;pick 1100]; f "put" [pick 600;pick 9;pick 1100]]
+      | _ -> poll (pick 9) (pick 1200 - 50)
+    done;
+    let restored = C.ist_with !state seed in
+    check (restored.C.ist_secondary=[]) "ordered bucket: restore retained cache";
+    let _,_,_,out = step restored [f "poll" [900003;1;500]] in
+    let _,want = require (C.tick 1000 p seed [f "poll" [900003;1;500]]) in
+    check (out=want) "ordered bucket: restore output") [false;true];
+  (* the ordered list itself *)
+  for _ = 1 to 2000 do
+    let os = [C.OBind;C.OSlot 0;C.OBind] in
+    let bucket = C.norm (List.init (pick 30) (fun _ ->
+      "r",(if pick 12=0 then [v (pick 20)] else [v (pick 20);v 7;(if pick 10=0 then C.VStr "x" else v (pick 15 - 3))]))) in
+    let l = C.obuild os 0 bucket in
+    let hi = Z.of_int (pick 20 - 4) in
+    check (C.orows hi l = List.filter (fun (_,xs) -> match xs with [_;_;C.VInt z] -> Z.leq z hi | _ -> false) bucket)
+      "ordered rows are the bucket's rows within the bound"
+  done;
+  Printf.printf "secondary_index: ordered buckets agree for <= and < guards over %d ticks (bounds, writes, doubled wait, forks, restore) and 2000 ordered lists\n" !ticks
 
 let () =
   (* Random buckets include malformed rows, mixed value types, duplicate
@@ -328,4 +415,5 @@ let () =
     check (try ignore (Secondary_config.rows ()); false with Invalid_argument _ -> true) "invalid budget accepted")
     ["-1";"junk";"999999999999999999999999999999999"];
   Printf.printf "secondary_index: 8000 bucket/identity/nested-plan cases; bounded admission, reuse, mutations, forks, restore, fuel, and rejected key candidate agree\n";
-  recursive_parts ()
+  recursive_parts ();
+  ordered_buckets ()

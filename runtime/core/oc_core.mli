@@ -7253,6 +7253,58 @@ val id_state_rows : rel list -> itab -> imap -> db
 
 val snapshot_rows : rel list -> itab -> imap -> drows
 
+val okey : colop list -> int -> fact -> Big_int_Z.big_int option
+
+module ZFOrder :
+ sig
+  type t = Big_int_Z.big_int * fact
+
+  val leb : t -> t -> bool
+ end
+
+module ZFSort :
+ sig
+  val merge :
+    (Big_int_Z.big_int * fact) list -> (Big_int_Z.big_int * fact) list ->
+    (Big_int_Z.big_int * fact) list
+
+  val merge_list_to_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list -> (Big_int_Z.big_int * fact) list option list
+
+  val merge_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list
+
+  val iter_merge :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list -> (Big_int_Z.big_int * fact) list
+
+  val sort :
+    (Big_int_Z.big_int * fact) list -> (Big_int_Z.big_int * fact) list
+
+  val flatten_stack :
+    (Big_int_Z.big_int * fact) list option list -> (Big_int_Z.big_int * fact)
+    list
+ end
+
+val okeyed : colop list -> int -> db -> (Big_int_Z.big_int * fact) list
+
+val obuild : colop list -> int -> db -> (Big_int_Z.big_int * fact) list
+
+val take_le : Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db
+
+val orows : Big_int_Z.big_int -> (Big_int_Z.big_int * fact) list -> db
+
+type order_map = (Big_int_Z.big_int * fact) list VMap.t
+
+type order_table = { ot_column : int; ot_rows : db; ot_os : colop list;
+                     ot_slot : int; ot_map : order_map }
+
+val order_make : int -> db -> colop list -> int -> db VMap.t -> order_table
+
+val colops_eqb : colop list -> colop list -> bool
+
 type secondary_map = db VMap.t
 
 val secondary_get : secondary_map -> value -> db
@@ -7269,7 +7321,9 @@ val secondary_same : db -> db -> bool
 
 type secondary_entry = { se_relation : rel; se_column : int; se_rows : 
                          db; se_wait : int; se_size : int;
-                         se_table : secondary_table option }
+                         se_table : secondary_table option;
+                         se_order : order_table option; se_owait : int;
+                         se_oneed : int }
 
 type secondary_cache = secondary_entry list
 
@@ -7303,9 +7357,27 @@ val secondary_obtain :
 type secondary_step =
 | SOrd of rstep
 | SIndexed of rel * guard_value * colop list * secondary_table
+| SRanged of rel * guard_value * colop list * secondary_table * grid_half
+   * order_table
 
 val secondary_prepare_one :
   int -> (rel -> bool) -> rstep -> secondary_cache ->
+  secondary_step * secondary_cache
+
+val range_hint : colop list -> rstep list -> grid_half option
+
+val order_checked :
+  secondary_table -> colop list -> grid_half -> order_table -> bool
+
+val entry_with_order :
+  secondary_entry -> order_table option -> int -> secondary_entry
+
+val secondary_order :
+  int -> rel -> secondary_table -> colop list -> grid_half -> secondary_cache
+  -> order_table option * secondary_cache
+
+val secondary_ranged :
+  int -> rstep list -> secondary_step -> secondary_cache ->
   secondary_step * secondary_cache
 
 val secondary_prepare :
@@ -7313,6 +7385,12 @@ val secondary_prepare :
   list * secondary_cache
 
 val secondary_lookup : guard_value -> secondary_table -> value list -> db
+
+val guard_key : guard_value -> value list -> value option
+
+val ranged_lookup :
+  guard_value -> secondary_table -> grid_half -> order_table -> value list ->
+  db
 
 val secondary_exec : secondary_step list -> value list -> value list list
 
@@ -7350,7 +7428,8 @@ val rec_fit : int -> rec_cache -> rec_cache
 val rec_store : int -> int -> rpart -> rec_cache -> rec_cache
 
 val rpart_fresh :
-  int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache
+  int -> rec_cache -> int -> rel -> db -> bool -> bool -> rpart
+  option * rec_cache
 
 val rpart_get :
   int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache
@@ -7365,7 +7444,9 @@ val rec_parts :
   int -> rel list -> imap -> (rel * int) list -> rec_cache -> rpart list
   option * rec_cache
 
-val nodupb : rel list -> bool
+val rels_inc : rel list -> bool
+
+val rels_eqb : rel list -> rel list -> bool
 
 val rec_static : isplan -> srule list -> bool
 
@@ -7925,7 +8006,7 @@ val all_pvars : pat list -> string list option
 
 val all_evars : expr list -> string list option
 
-val nodupb0 : string list -> bool
+val nodupb : string list -> bool
 
 val strs_eqb : string list -> string list -> bool
 

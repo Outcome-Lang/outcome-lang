@@ -404,9 +404,11 @@ Proof. intros p. unfold rpart_indexed. destruct (rp_ix p); repeat split. Qed.
 (** *** The cache: parts by relation id, newest first
 
     At most [rec_limit] entries and [budget] row references in all; an entry
-    that does not fit is used for its tick and not kept. Small lists are
-    never kept: checking them again costs less than storing them (a
-    request's own input relation changes every tick). *)
+    that does not fit is used for its tick and not kept. A list under
+    [rec_small] rows is kept the first time its relation is seen and not
+    again once it has changed: checking it costs less than storing it (a
+    request's own input relation changes every tick), and one that never
+    changes is then found. *)
 Definition rec_cache := list (nat * rpart).
 Definition rec_limit : nat := 64.
 Definition rec_small : nat := 16.
@@ -423,10 +425,12 @@ Fixpoint rec_fit (budget : nat) (R : rec_cache) : rec_cache :=
 Definition rec_store (budget i : nat) (p : rpart) (R : rec_cache) : rec_cache :=
   rec_fit budget ((i, p) :: firstn (rec_limit - 1) (rec_without i R)).
 
-Definition rpart_fresh (budget : nat) (R : rec_cache) (i : nat) (r : rel) (fs : db) (want : bool)
+Definition rpart_fresh (budget : nat) (R : rec_cache) (i : nat) (r : rel) (fs : db) (want seen : bool)
   : option rpart * rec_cache :=
   match rpart_make r fs want with
-  | Some p => (Some p, if secondary_at_least rec_small fs then rec_store budget i p R else R)
+  | Some p =>
+      (Some p, if secondary_at_least rec_small fs || (negb seen && secondary_at_least 1 fs)
+               then rec_store budget i p R else R)
   | None => (None, R)
   end.
 
@@ -440,14 +444,14 @@ Definition rpart_get (budget : nat) (R : rec_cache) (i : nat) (r : rel) (fs : db
         if want && match rp_ix p with None => true | Some _ => false end
         then let p' := rpart_indexed p in (Some p', rec_store budget i p' R)
         else (Some p, R)
-      else rpart_fresh budget R i r fs want
-  | None => rpart_fresh budget R i r fs want
+      else rpart_fresh budget R i r fs want true
+  | None => rpart_fresh budget R i r fs want false
   end.
 
-Lemma rpart_fresh_spec : forall budget R i r fs want p R',
-  rpart_fresh budget R i r fs want = (Some p, R') -> rp_rel p = r /\ rp_rows p = fs.
+Lemma rpart_fresh_spec : forall budget R i r fs want seen p R',
+  rpart_fresh budget R i r fs want seen = (Some p, R') -> rp_rel p = r /\ rp_rows p = fs.
 Proof.
-  intros budget R i r fs want p R' E. unfold rpart_fresh in E.
+  intros budget R i r fs want seen p R' E. unfold rpart_fresh in E.
   destruct (rpart_make r fs want) as [q|] eqn:Em; [| discriminate]. injection E as <- _.
   exact (rpart_make_spec r fs want q Em).
 Qed.
@@ -456,9 +460,9 @@ Theorem rpart_get_spec : forall budget R i r fs want p R',
   rpart_get budget R i r fs want = (Some p, R') -> rp_rel p = r /\ rp_rows p = fs.
 Proof.
   intros budget R i r fs want p R' E. unfold rpart_get in E.
-  destruct (rec_find i R) as [[j q]|]; [| exact (rpart_fresh_spec _ _ _ _ _ _ _ _ E)].
+  destruct (rec_find i R) as [[j q]|]; [| exact (rpart_fresh_spec _ _ _ _ _ _ _ _ _ E)].
   destruct (String.eqb r (rp_rel q) && secondary_same fs (rp_rows q)) eqn:B;
-    [| exact (rpart_fresh_spec _ _ _ _ _ _ _ _ E)].
+    [| exact (rpart_fresh_spec _ _ _ _ _ _ _ _ _ E)].
   apply andb_true_iff in B as [Br Bf]. apply String.eqb_eq in Br. apply secondary_same_eq in Bf.
   destruct (want && _).
   - injection E as <- _. destruct (rpart_indexed_spec q) as [A [B _]]. rewrite A, B. auto.
@@ -491,11 +495,11 @@ Theorem rpart_get_bounded : forall budget R i r fs want,
   rec_bounded budget R -> rec_bounded budget (snd (rpart_get budget R i r fs want)).
 Proof.
   intros budget R i r fs want H.
-  assert (F : rec_bounded budget (snd (rpart_fresh budget R i r fs want))).
-  { unfold rpart_fresh. destruct (rpart_make r fs want); [| exact H]. cbn [snd].
-    destruct (secondary_at_least rec_small fs); [apply rec_store_bounded | exact H]. }
-  unfold rpart_get. destruct (rec_find i R) as [[j q]|]; [| exact F].
-  destruct (String.eqb r (rp_rel q) && secondary_same fs (rp_rows q)); [| exact F].
+  assert (F : forall seen, rec_bounded budget (snd (rpart_fresh budget R i r fs want seen))).
+  { intros seen. unfold rpart_fresh. destruct (rpart_make r fs want); [| exact H]. cbn [snd].
+    destruct (_ || _); [apply rec_store_bounded | exact H]. }
+  unfold rpart_get. destruct (rec_find i R) as [[j q]|]; [| apply F].
+  destruct (String.eqb r (rp_rel q) && secondary_same fs (rp_rows q)); [| apply F].
   destruct (want && _); cbn [snd]; [apply rec_store_bounded | exact H].
 Qed.
 
@@ -651,14 +655,36 @@ Proof.
   pose proof (IH R1 B) as B2. destruct (rec_parts budget rels M pairs R1) as [ops R2]. exact B2.
 Qed.
 
-Fixpoint nodupb (l : list rel) : bool :=
-  match l with [] => true | x :: l' => negb (mem x l') && nodupb l' end.
+(** Strictly increasing names ([Incr.sort_rels] lists a stratum's relations
+    so): no repeats, checked in one pass. *)
+Fixpoint rels_inc (l : list rel) : bool :=
+  match l with
+  | x :: ((y :: _) as t) => match str_cmp x y with Lt => rels_inc t | _ => false end
+  | _ => true
+  end.
 
-Lemma nodupb_ok : forall l, nodupb l = true -> NoDup l.
+Lemma rels_inc_ok : forall l, rels_inc l = true -> NoDup l.
 Proof.
-  induction l as [|x l IH]; intros H; [constructor |]. cbn [nodupb] in H.
-  apply andb_true_iff in H as [Hx Hl]. constructor; [| apply IH, Hl].
-  intros I. apply mem_In in I. rewrite I in Hx. discriminate.
+  intros l H.
+  assert (S : StronglySorted (fun a b => str_cmp a b = Lt) l).
+  { apply Sorted_StronglySorted; [intros a b c; apply str_cmp_trans |].
+    induction l as [|x l IH]; [constructor |]. destruct l as [|y l]; [repeat constructor |].
+    cbn [rels_inc] in H. destruct (str_cmp x y) eqn:E; try discriminate. constructor; [apply IH, H | constructor; exact E]. }
+  clear H. induction S as [|x l S IH F]; constructor; [| exact IH].
+  intros I. rewrite Forall_forall in F. specialize (F x I). rewrite str_cmp_refl in F. discriminate.
+Qed.
+
+Fixpoint rels_eqb (a b : list rel) : bool :=
+  match a, b with
+  | [], [] => true
+  | x :: a', y :: b' => String.eqb x y && rels_eqb a' b'
+  | _, _ => false
+  end.
+
+Lemma rels_eqb_eq : forall a b, rels_eqb a b = true -> a = b.
+Proof.
+  induction a as [|x a IH]; intros [|y b] H; try reflexivity; try discriminate.
+  cbn [rels_eqb] in H. apply andb_true_iff in H as [E H]. apply String.eqb_eq in E. subst. f_equal. apply IH, H.
 Qed.
 
 Local Lemma combine_fst : forall {A B} (a : list A) (b : list B), List.length a = List.length b -> map fst (combine a b) = a.
@@ -690,7 +716,7 @@ Qed.
 Definition rec_static (isp : isplan) (srs : list srule) : bool :=
   let sp := is_sp isp in
   sp_own sp && reads_own (sp_rules sp) && Nat.eqb (List.length (sp_all sp)) (List.length (is_all isp))
-  && nodupb (sp_all sp) && forallb (fun h => mem h (heads (sp_rules sp))) (sp_heads sp)
+  && rels_inc (sp_all sp) && rels_eqb (sp_heads sp) (heads (sp_rules sp))
   && forallb sr_lean srs.
 
 (** [None]: this path does not apply (the caller saturates as before). *)
@@ -725,7 +751,8 @@ Proof.
   unfold rec_static in St. fold sp in St. fold rs in St.
   apply andb_true_iff in St as [St Hlean]. apply andb_true_iff in St as [St Hheads].
   apply andb_true_iff in St as [St Hnd]. apply andb_true_iff in St as [St Hlen].
-  apply andb_true_iff in St as [Hown Hreads]. apply Nat.eqb_eq in Hlen. apply nodupb_ok in Hnd.
+  apply andb_true_iff in St as [Hown Hreads]. apply Nat.eqb_eq in Hlen. apply rels_inc_ok in Hnd.
+  apply rels_eqb_eq in Hheads.
   destruct (rec_parts budget rels M (combine (sp_all sp) (is_all isp)) R) as [[ps|] R1] eqn:P; [| discriminate].
   injection E as <- _.
   destruct (rec_parts_spec _ _ _ _ _ _ _ P) as [Hn Hr].
@@ -750,8 +777,7 @@ Proof.
   - apply sorted_filter. unfold d. apply norm_spec.
   - intros f If. apply filter_In in If as [_ Hf].
     unfold frozen_rel in Hf. apply negb_true_iff in Hf.
-    destruct (mem (fst f) (sp_heads sp)) eqn:Mh; [| reflexivity].
-    apply mem_In in Mh. rewrite forallb_forall in Hheads. rewrite (Hheads _ Mh) in Hf. discriminate.
+    rewrite Hheads. exact Hf.
 Qed.
 
 Theorem istratum_rec_bounded : forall budget fuel isp T M R,

@@ -366,14 +366,15 @@ Definition spatch_entry (nh : list rel) (oldT : itab) (oldM : imap) (T : itab) (
               match table_patch t (se_size e) ra rd, tid T r with
               | Some (t', size'), Some i =>
                   (iset_rows i (secondary_rows t') M,
-                   mk_secondary_entry r (se_column e) (secondary_rows t') 0 size' (Some t') :: acc)
+                   mk_secondary_entry r (se_column e) (secondary_rows t') 0 size' (Some t') None 0
+                     (match se_order e with Some _ => Nat.min (2 * se_oneed e) 1048576 | None => se_oneed e end) :: acc)
               | _, _ => (M, acc)
               end
             else (M, acc)
         | None =>
             match se_wait e with
             | 0 => (M, acc)
-            | S _ => (M, mk_secondary_entry r (se_column e) (ientry_facts (ifind T M r)) (se_wait e) 0 None :: acc)
+            | S _ => (M, mk_secondary_entry r (se_column e) (ientry_facts (ifind T M r)) (se_wait e) 0 None None 0 (se_oneed e) :: acc)
             end
         end
       else (M, acc)
