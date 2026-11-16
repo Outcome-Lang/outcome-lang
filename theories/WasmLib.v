@@ -21,6 +21,7 @@ From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena Wa
 From OC Require GirWasmProof GirWasmBench.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
+From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL.
 Import ListNotations.
 
 Local Open Scope Z_scope.
@@ -724,7 +725,10 @@ Print Assumptions proved_lib_ok.
     vector and a list), and [cg_head] builds from the untyped empty list
     ([PArr], [PMergeRows], [PMinusRows] with a [YL YBot] argument).
     [st_inst] has those instances and typed empty sorts, each proved ([WasmPrimToList],
-    [WasmPrimNil], [WasmPrimMergeL]); [proved_lib_st] answers
+    [WasmPrimNil], [WasmPrimMergeL], [PArr] on rows with list columns
+    [WasmPrimArrPtr]), and the sort, merges and comparisons of rows
+    with list columns (a [collect] view's rows: [WasmRowsList.cmpbL],
+    [WasmPrimSortL], [WasmPrimMergeLL]); [proved_lib_st] answers
     [proved_inst] first, then [st_inst]. [proved_inst] itself is
     unchanged ([GirWasmCarriedProvedStep] relies on its refusals).
     [proved_lib_st_ok] is its [lib_ok]; the footprint companion is
@@ -743,10 +747,24 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PMinusRows _, [YL YBot; YL t] => Some (YL t, f_nil_ll true)
   | PMergeRows _, [YL t; YL YBot] => Some (YL t, f_nil_rl)
   | PMinusRows _, [YL t; YL YBot] => Some (YL t, f_nil_rl)
-  | PMergeRows _, [YV (YT a); YL (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergevl false a) else None
-  | PMinusRows _, [YV (YT a); YL (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergevl true a) else None
-  | PMergeRows _, [YL (YT a); YV (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergelv false a) else None
-  | PMinusRows _, [YL (YT a); YV (YT b)] => if ml_ready a b then Some (YV (YT a), f_mergelv true a) else None
+  | PMergeRows _, [YV (YT a); YL (YT b)] =>
+      if ml_ready a b then Some (YV (YT a), f_mergevl false a)
+      else if mll_ready a b then Some (YV (YT a), f_mergevlL false a) else None
+  | PMinusRows _, [YV (YT a); YL (YT b)] =>
+      if ml_ready a b then Some (YV (YT a), f_mergevl true a)
+      else if mll_ready a b then Some (YV (YT a), f_mergevlL true a) else None
+  | PMergeRows _, [YL (YT a); YV (YT b)] =>
+      if ml_ready a b then Some (YV (YT a), f_mergelv false a)
+      else if mll_ready a b then Some (YV (YT a), f_mergelvL false a) else None
+  | PMinusRows _, [YL (YT a); YV (YT b)] =>
+      if ml_ready a b then Some (YV (YT a), f_mergelv true a)
+      else if mll_ready a b then Some (YV (YT a), f_mergelvL true a) else None
+  (* rows with list columns ([WasmRowsList.cmpbL]; [proved_inst] refuses them) *)
+  | PSortRows _, [YL (YT a)] => if sortl_ready a then Some (YV (YT a), f_sortrowsL a) else None
+  | PMergeRows _, [YV (YT a); YV (YT b)] => if mll_ready a b then Some (YV (YT a), f_mergevvL false a) else None
+  | PMinusRows _, [YV (YT a); YV (YT b)] => if mll_ready a b then Some (YV (YT a), f_mergevvL true a) else None
+  | PRowCmp _, [YT a; YT b] => if cmp_row a b then Some (YI, f_rowcmpL a) else None
+  | PRowEq, [YT a; YT b] => if cmp_row a b then Some (YB, f_roweqL a) else None
   | _, _ => None
   end.
 
@@ -765,6 +783,9 @@ Proof.
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
+  repeat match goal with E : mll_ready _ _ = true |- _ => apply mll_ready_spec in E as [-> [? [? ?]]] end;
+  repeat match goal with E : sortl_ready _ = true |- _ => apply sortl_ready_spec in E as [? [? ?]] end;
+  repeat match goal with E : cmp_row _ _ = true |- _ => apply cmp_row_eq in E as [-> ?] end;
   first [ apply tolist_inst | apply nil_sort_inst | apply nil_arr_inst | apply arr_ptr_inst; assumption
         | apply (nil_l_inst _ false) | apply (nil_l_inst _ true)
         | apply (nil_r_inst _ false) | apply (nil_r_inst _ true)
@@ -773,7 +794,16 @@ Proof.
         | apply (mergevl_inst _ false); [reflexivity | assumption | assumption | assumption]
         | apply (mergevl_inst _ true); [reflexivity | assumption | assumption | assumption]
         | apply (mergelv_inst _ false); [reflexivity | assumption | assumption | assumption]
-        | apply (mergelv_inst _ true); [reflexivity | assumption | assumption | assumption] ].
+        | apply (mergelv_inst _ true); [reflexivity | assumption | assumption | assumption]
+        | apply (mergevlL_inst _ false); [reflexivity | assumption | assumption | assumption]
+        | apply (mergevlL_inst _ true); [reflexivity | assumption | assumption | assumption]
+        | apply (mergelvL_inst _ false); [reflexivity | assumption | assumption | assumption]
+        | apply (mergelvL_inst _ true); [reflexivity | assumption | assumption | assumption]
+        | apply sortrowsL_inst; [reflexivity | assumption | assumption | assumption]
+        | apply (mergevvL_inst _ false); [reflexivity | assumption | assumption | assumption]
+        | apply (mergevvL_inst _ true); [reflexivity | assumption | assumption | assumption]
+        | apply rowcmpL_inst; [reflexivity | assumption]
+        | apply roweqL_inst; [reflexivity | assumption] ].
 Qed.
 
 Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.

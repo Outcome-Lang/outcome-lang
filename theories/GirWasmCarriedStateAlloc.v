@@ -5,7 +5,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirFrame
   WasmSub GirWasm GirWasmProof GirWasmFrag GirWasmMem GirWasmSim GirWasmCons
   GirWasmSimAll GirWasmPrimAll GirWasmWrites GirWasmFoot
   WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV WasmSortCall WasmRowOrigin WasmOrigin
-  WasmLib WasmLibStFoot WasmPrimNil
+  WasmLib WasmLibStFoot WasmPrimNil WasmPrimSortL WasmPrimMergeLL
   GirWasmCarried GirWasmCarriedLoadCopy GirWasmCarriedLoadClose
   GirWasmCarriedStepObl GirWasmCarriedStateOrigin.
 Import GirWasm GirWasmProof.
@@ -32,12 +32,21 @@ Proof.
   exists src. split; [exact R |]. split; [exact I | exact Copy].
 Qed.
 
+Lemma tab_ty_flat_cols : forall tys, forallb GirWasm.flat_col tys = true ->
+  forallb WasmRows.flat_col (map ty_gty tys) = true.
+Proof.
+  intros tys F. rewrite forallb_forall in F |- *. intros t Hin.
+  apply in_map_iff in Hin as [u [<- Hin]]. specialize (F u Hin).
+  destruct u; try discriminate; reflexivity.
+Qed.
+
 Lemma proved_st_sort_inst : forall ts t rt f,
   pl_inst proved_lib_st (PSortRows ts) [t] = Some (rt, f) ->
   exists a, rt = YV (YT a) /\
     ((t = YL YBot /\ a = map ty_gty ts /\ f = f_nil_vec) \/
      (t = YL (YT a) /\ f = f_sortrows a /\ forallb WasmRows.flat_col a = true /\
-      0 < msize (YT a) /\ msize (YT a) < 2 ^ 31)).
+      0 < msize (YT a) /\ msize (YT a) < 2 ^ 31) \/
+     (t = YL (YT a) /\ forallb WasmRows.flat_col a = false)).
 Proof.
   intros ts t rt f H. change (proved_inst_st (PSortRows ts) [t] = Some (rt, f)) in H.
   unfold proved_inst_st in H.
@@ -47,9 +56,18 @@ Proof.
     destruct (forallb WasmRows.flat_col a && (0 <? msize (YT a)) && (msize (YT a) <? 2 ^ 31)) eqn:Ready;
       [| discriminate]. injection E as <- <-.
     apply andb_true_iff in Ready as [R Small]. apply andb_true_iff in R as [Flat Pos].
-    apply N.ltb_lt in Pos, Small. exists a. split; [reflexivity | right; auto].
-  - unfold st_inst in H. destruct t; try discriminate. destruct t; try discriminate.
-    injection H as <- <-. exists (map ty_gty ts). split; [reflexivity | left; auto].
+    apply N.ltb_lt in Pos, Small. exists a. split; [reflexivity | right; left; auto].
+  - unfold st_inst in H. destruct t; try discriminate.
+    destruct t as [| | | | |a|a b|te|te|te|te|tys]; try discriminate.
+    + injection H as <- <-. exists (map ty_gty ts). split; [reflexivity | left; auto].
+    + (* a row with a list column: the flat instance refused it *)
+      cbv beta iota in H.
+      destruct (sortl_ready a) eqn:Ready; [| discriminate]. injection H as <- <-.
+      exists a. split; [reflexivity |]. right. right. split; [reflexivity |].
+      apply sortl_ready_spec in Ready as (_ & Pos & Small).
+      destruct (forallb WasmRows.flat_col a) eqn:Flat; [| reflexivity].
+      unfold proved_inst in E. rewrite Flat in E.
+      apply N.ltb_lt in Pos, Small. rewrite Pos, Small in E. discriminate E.
 Qed.
 
 Lemma sortrows_compile_inv : forall db Gs Rs ts e c rt code c',
@@ -62,7 +80,8 @@ Lemma sortrows_compile_inv : forall db Gs Rs ts e c rt code c',
     c' = add_inst f ci /\
     ((ti = YL YBot /\ a = map ty_gty ts /\ f = f_nil_vec) \/
      (ti = YL (YT a) /\ f = f_sortrows a /\ forallb WasmRows.flat_col a = true /\
-      0 < msize (YT a) /\ msize (YT a) < 2 ^ 31)).
+      0 < msize (YT a) /\ msize (YT a) < 2 ^ 31) \/
+     (ti = YL (YT a) /\ forallb WasmRows.flat_col a = false)).
 Proof.
   intros db Gs Rs ts e c rt code c' Comp NotBot.
   rewrite cexp_prim_gen in Comp by (intros a b [E _]; discriminate E).
@@ -95,6 +114,7 @@ Qed.
 Theorem compiled_sortrows_born : forall db Gs Rs ts e c rt code c'
     M F cE G rho s st hp sf stf,
   okA e = true -> rt <> YBot ->
+  (forall a, rt = YV (YT a) -> forallb WasmRows.flat_col a = true) ->
   cexp proved_lib_st db Gs Rs (XPrim (PSortRows ts) [e]) c = Some (rt, code, c') ->
   ext c' cE ->
   minv proved_lib_st db M cE Gs Rs G rho (List.length (c_locals c)) hp s ->
@@ -106,9 +126,15 @@ Theorem compiled_sortrows_born : forall db Gs Rs ts e c rt code c'
     born_vector hp (mem_bytes (s_mem sf)) hp' rt ws v.
 Proof.
   intros db Gs Rs ts e c rt code c' M F cE G rho s st hp sf stf
-    Good NotBot Comp Ext Inv Run.
+    Good NotBot FlatRt Comp Ext Inv Run.
   destruct (sortrows_compile_inv _ _ _ _ _ _ _ _ _ Comp NotBot)
-    as (a & ti & f & ce & ci & Ec & -> & -> & -> & Cases).
+    as (a & ti & f & ce & ci & Ec & -> & -> & -> & Cases0).
+  assert (Cases : (ti = YL YBot /\ a = map ty_gty ts /\ f = f_nil_vec) \/
+     (ti = YL (YT a) /\ f = f_sortrows a /\ forallb WasmRows.flat_col a = true /\
+      0 < msize (YT a) /\ msize (YT a) < 2 ^ 31)).
+  { destruct Cases0 as [C | [C | [_ NotFlat]]]; [left; exact C | right; exact C |].
+    rewrite (FlatRt a eq_refl) in NotFlat. discriminate NotFlat. }
+  clear Cases0.
   pose proof (sim_all_ok proved_lib_st proved_lib_st_ok db e Good _ _ _ _ _ _ Ec)
     as [X W].
   assert (Exti : ext ci cE) by (eapply ext_trans; [apply ext_inst | exact Ext]).
@@ -212,7 +238,8 @@ Lemma proved_st_merge_vector_inst : forall ts ta a rt f,
   rt = YV (YT a) /\
   ((ta = YL YBot /\ f = f_nil_l false) \/
    (ta = YV (YT a) /\ f = f_mergev false a /\
-    forallb WasmRows.flat_col a = true /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 32)).
+    forallb WasmRows.flat_col a = true /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 32) \/
+   (ta = YV (YT a) /\ forallb WasmRows.flat_col a = false)).
 Proof.
   intros ts ta a rt f [-> | [b ->]] H.
   - change (proved_inst_st (PMergeRows ts) [YL YBot; YV (YT a)] = Some (rt, f)) in H.
@@ -220,11 +247,19 @@ Proof.
     injection H as <- <-. auto.
   - change (proved_inst_st (PMergeRows ts) [YV (YT b); YV (YT a)] = Some (rt, f)) in H.
     unfold proved_inst_st, proved_inst, st_inst in H.
-    destruct (flat_row b a && (0 <? msize (YT b)) && (msize (YT b) <? 2 ^ 32)) eqn:Ready;
-      [| discriminate]. injection H as <- <-.
-    apply andb_true_iff in Ready as [R Small]. apply andb_true_iff in R as [Row Pos].
-    destruct (flat_row_eq _ _ Row) as [-> Flat]. apply N.ltb_lt in Pos, Small.
-    split; [reflexivity |]. right. repeat split; auto.
+    destruct (flat_row b a && (0 <? msize (YT b)) && (msize (YT b) <? 2 ^ 32)) eqn:Ready.
+    + injection H as <- <-.
+      apply andb_true_iff in Ready as [R Small]. apply andb_true_iff in R as [Row Pos].
+      destruct (flat_row_eq _ _ Row) as [-> Flat]. apply N.ltb_lt in Pos, Small.
+      split; [reflexivity |]. right. left. repeat split; auto.
+    + (* rows with a list column: the flat instance refused them *)
+      destruct (mll_ready b a) eqn:Ready2; [| discriminate]. injection H as <- <-.
+      apply mll_ready_spec in Ready2 as (-> & _ & Pos & Small).
+      split; [reflexivity |]. right. right. split; [reflexivity |].
+      destruct (forallb WasmRows.flat_col b) eqn:Flat; [| reflexivity].
+      unfold flat_row in Ready. rewrite GirWasmProof.gty_eqb_refl, Flat in Ready.
+      assert (Small32 : msize (YT b) < 2 ^ 32) by lia.
+      apply N.ltb_lt in Pos, Small32. rewrite Pos, Small32 in Ready. discriminate Ready.
 Qed.
 
 Inductive replacement_pipeline (ts : list ty) : ge -> Prop :=
@@ -295,6 +330,7 @@ Theorem compiled_pipeline_born : forall ts e,
   replacement_pipeline ts e ->
   forall db Gs Rs c te code c' M F cE G rho s st hp sf stf,
   cexp proved_lib_st db Gs Rs e c = Some (YV te, code, c') ->
+  (forall a, te = YT a -> forallb WasmRows.flat_col a = true) ->
   ext c' cE ->
   minv proved_lib_st db M cE Gs Rs G rho (List.length (c_locals c)) hp s ->
   seq (step M (exec F M)) code s st = ONormal sf stf ->
@@ -304,7 +340,9 @@ Theorem compiled_pipeline_born : forall ts e,
     rflat (mem_bytes (s_mem sf)) hp' (YV te) ws v /\
     born_vector hp (mem_bytes (s_mem sf)) hp' (YV te) ws v.
 Proof.
-  intros ts e Pipeline db Gs Rs c te code c' M F cE G rho s st hp sf stf Comp Ext Inv Run.
+  intros ts e Pipeline db Gs Rs c te code c' M F cE G rho s st hp sf stf Comp FlatTe Ext Inv Run.
+  assert (FlatV : forall a, YV te = YV (YT a) -> forallb WasmRows.flat_col a = true)
+    by (intros a0 E0; injection E0 as E0; exact (FlatTe a0 E0)).
   pose proof (replacement_pipeline_okA _ _ Pipeline) as GoodAll.
   destruct (sim_all_ok proved_lib_st proved_lib_st_ok db e GoodAll _ _ _ _ _ _ Comp) as [X W].
   destruct (cl_wp_run _ _ _ _ _ _ _ _ (W M F G rho s st hp cE Ext Inv) Run)
@@ -313,7 +351,7 @@ Proof.
   split; [exact Ev |]. split; [exact Stack |]. split; [exact Value |].
   destruct Pipeline as [| |base e Base Good]; [discriminate Comp | |].
   { destruct (compiled_sortrows_born db Gs Rs ts XNil c (YV te) code c' M F cE G rho s st hp sf stf
-      eq_refl ltac:(discriminate) Comp Ext Inv Run)
+      eq_refl ltac:(discriminate) FlatV Comp Ext Inv Run)
       as (_ & hp0 & Gr0 & v0 & ws0 & Ev0 & Stack0 & Value0 & Birth).
     assert (Hhp : hp0 = hpf) by (eapply GirWasmFootSim.arena_top;
       [exact (proj1 (proj2 (proj2 Gr0))) | exact (proj1 (proj2 (proj2 Gr)))]).
@@ -325,7 +363,16 @@ Proof.
   destruct (sortrows_compile_inv _ _ _ _ _ _ _ _ _ Eb Tb)
     as (a & ti & fn & ce & ci & Ee & Ebt & _). subst tb.
   destruct (proved_st_merge_vector_inst _ _ _ _ _ (replacement_pipeline_type _ _ Base _ _ _ _ _ _ _ Ea Ta) Inst)
-    as [Ert Cases]. injection Ert as Ete. subst te.
+    as [Ert Cases0]. injection Ert as Ete. subst te.
+  assert (FlatA : forallb WasmRows.flat_col a = true) by exact (FlatTe a eq_refl).
+  assert (FlatSort : forall a0, YV (YT a) = YV (YT a0) -> forallb WasmRows.flat_col a0 = true)
+    by (intros a0 E0; injection E0 as <-; exact FlatA).
+  assert (Cases : (ta = YL YBot /\ f = f_nil_l false) \/
+    (ta = YV (YT a) /\ f = f_mergev false a /\
+     forallb WasmRows.flat_col a = true /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 32)).
+  { destruct Cases0 as [C | [C | [_ NotFlat]]]; [left; exact C | right; exact C |].
+    rewrite FlatA in NotFlat. discriminate NotFlat. }
+  clear Cases0.
   assert (GoodSort : okA (XPrim (PSortRows ts) [e]) = true)
     by (cbn [okA prim_okA2 prim_okA forallb]; rewrite Good; reflexivity).
   destruct (sim_all_ok proved_lib_st proved_lib_st_ok db base
@@ -342,7 +389,7 @@ Proof.
   assert (Inv1 : minv proved_lib_st db M cE Gs Rs G rho (List.length (c_locals c1)) hp1 s1)
     by (eapply minv_after; [exact Inv | exact (ext_length _ _ Xa) | exact Ty1 | exact Gr1]).
   destruct (compiled_sortrows_born _ _ _ _ _ _ _ _ _ M F cE G rho s1 st1 hp1 s2 st2
-    Good Tb Eb Ext2 Inv1 Run2)
+    Good Tb FlatSort Eb Ext2 Inv1 Run2)
     as (Ty2 & hp2 & Gr2 & vb & wb & Evb & Stack2 & Rvb & Birth2).
   pose proof (minv_mod _ _ _ _ _ _ _ _ _ _ _ Inv) as Mod.
   pose proof (mod_ok_inst _ _ _ _ _ Mod Ext) as Fn.
@@ -441,6 +488,7 @@ Qed.
 Theorem compiled_head_born : forall C rs h e db Gs Rs c te code c'
     M F cE G rho s st hp sf stf,
   cg_head C rs h XNil = Some e -> te <> YBot ->
+  (forall a, te = YT a -> forallb WasmRows.flat_col a = true) ->
   cexp proved_lib_st db Gs Rs e c = Some (YA te, code, c') ->
   ext c' cE ->
   minv proved_lib_st db M cE Gs Rs G rho (List.length (c_locals c)) hp s ->
@@ -453,7 +501,7 @@ Theorem compiled_head_born : forall C rs h e db Gs Rs c te code c'
     born_vector hp (mem_bytes (s_mem sf)) hp' (YV te) [V32 p; V32 cnt] (GL rows).
 Proof.
   intros C rs h e db Gs Rs c te code c' M F cE G rho s st hp sf stf
-    Head NotBot Comp Ext Inv Run.
+    Head NotBot FlatTe Comp Ext Inv Run.
   unfold cg_head in Head. destruct (tyof C h) as [ts|]; [| discriminate].
   cbn [obind] in Head. destruct (cg_merge (fun _ => C) ts (rules_of rs h) XNil) as [body|] eqn:Merge;
     [| discriminate]. cbn [obind] in Head. injection Head as <-.
@@ -464,7 +512,7 @@ Proof.
     as (ce & ci & Ec & -> & ->).
   assert (Exti : ext ci cE) by (eapply ext_trans; [apply ext_inst | exact Ext]).
   destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R2).
-  destruct (compiled_pipeline_born _ _ Pipeline _ _ _ _ _ _ _ M F cE G rho s st hp s1 st1 Ec Exti Inv R1)
+  destruct (compiled_pipeline_born _ _ Pipeline _ _ _ _ _ _ _ M F cE G rho s st hp s1 st1 Ec FlatTe Exti Inv R1)
     as (Ty & hp1 & Gr & v & ws & Ev & Stack & Value & Birth).
   destruct (rflat_YV_ws _ _ _ _ _ Value) as (p & cnt & rows & -> & ->).
   assert (Call : step M (exec F M)

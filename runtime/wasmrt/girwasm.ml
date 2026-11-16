@@ -45,6 +45,17 @@ let variant c = match Sys.getenv_opt "OL_WASM_VARIANT" with Some v -> String.con
    (measurement) adds mixed_lib's in-place insertion (PInsRows, proved
    under its separate frame contract, WasmInsRowsRun) to it. *)
 let proved_only = match Sys.getenv_opt "OL_WASM_LIB" with Some ("proved" | "proved_ins") -> true | _ -> false
+
+(* The proved profile: OL_WASM_LIB=proved with no rewrite of the step asked
+   for (no fusion, no retain rewrite, no measurement variant). Its module is
+   [GirWasmEntry.wasm_compile]'s, the one GirWasmEndToEnd's theorems are
+   about ([wasm_load_sound], [wasm_step_sound]). *)
+let theorem_profile =
+  Sys.getenv_opt "OL_WASM_LIB" = Some "proved"
+  && (match Sys.getenv_opt "OL_WASM_FUSE" with None | Some "0" -> true | _ -> false)
+  && Sys.getenv_opt "OL_WASM_RETAIN" <> Some "1"
+  && Sys.getenv_opt "OL_WASM_VARIANT" = None
+  && Sys.getenv_opt "OL_WASM_FUSE_EXP" = None
 let reach_cache = not proved_only && Sys.getenv_opt "OL_WASM_FUSE" = Some "rc" && Reachcache.enabled ()
 
 (* Diagnostic counters of the last registered instance: hits, misses,
@@ -67,6 +78,35 @@ let blib : C.prim_lib =
           match pr, ats with
           | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
           | _ -> (match C.proved_inst pr ats with Some r -> Some r | None -> C.bench_inst pr ats)) }
+  (* measurement only: mixed_lib with the WasmLib.st_inst families named by
+     the letters after "st:" answered by the bench library instead (t
+     PToList, n the typed-nil PArr/merges, v the vector-list merges, p PArr
+     on rows with list columns, s PSortRows / m vector-vector merges / c
+     row comparisons on rows with list columns), to attribute the default
+     path's cost *)
+  | Some s when String.length s >= 3 && String.sub s 0 3 = "st:" ->
+      let has c = String.contains (String.sub s 3 (String.length s - 3)) c in
+      let routed (pr : C.prim) (ats : C.gty list) = match pr, ats with
+        | C.PToList, _ -> has 't'
+        | C.PArr, [ C.YL C.YBot ] -> has 'n'
+        | C.PArr, _ -> has 'p'
+        | (C.PMergeRows _ | C.PMinusRows _), ([ C.YL C.YBot; _ ] | [ _; C.YL C.YBot ]) -> has 'n'
+        | (C.PMergeRows _ | C.PMinusRows _), [ C.YV _; C.YV _ ] -> has 'm'
+        | (C.PMergeRows _ | C.PMinusRows _), _ -> has 'v'
+        | C.PSortRows _, _ -> has 's'
+        | (C.PRowCmp _ | C.PRowEq), _ -> has 'c'
+        | _ -> false
+      in
+      { C.mixed_lib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
+          | _ ->
+              (match C.proved_inst pr ats with
+               | Some r -> Some r
+               | None ->
+                   (match C.st_inst pr ats with
+                    | Some r when not (routed pr ats) -> Some r
+                    | _ -> C.bench_inst pr ats))) }
   | _ -> C.mixed_lib
 
 (* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance
@@ -323,8 +363,11 @@ let fuse ?ni (p : C.gprog) : C.gprog =
   let p = fuse0 ?ni p in
   (* Proven [GirRetain.retain_step_ok]: an unchanged replacement can keep
      the old row buffer. =0 is an A/B diagnostic, independent of fusion. *)
+  (* Not under OL_WASM_LIB=proved unless asked for (OL_WASM_RETAIN=1): the
+     carried step theorem is about the generator's step as it is. *)
   let p = match ni, Sys.getenv_opt "OL_WASM_RETAIN" with
-    | Some n, (None | Some "1") -> C.retain_prog n p
+    | Some n, Some "1" -> C.retain_prog n p
+    | Some n, None when Sys.getenv_opt "OL_WASM_LIB" <> Some "proved" -> C.retain_prog n p
     | _ -> p in
   if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
   else { C.gp_defs = exp_report (exp_app (List.map exp_rw p.C.gp_defs)); C.gp_main = exp_rw p.C.gp_main }
@@ -868,16 +911,28 @@ type carried = {
   memory : unit -> int;
 }
 
-let compile_carried ?cache_dir p k =
+(* The proved profile's module bytes, from the extracted entry point's
+   result itself. The only host-side change is the "ctop" export (global 1):
+   the record below is [GirWasmExport.add_export m ("ctop", EGlobal 1)],
+   whose instantiation and invocations are [m]'s
+   ([instantiate_add_export], [invoke_add_export]). *)
+let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
+  let m = w.C.wp_module in
+  let m' = { m with C.wm_exports = m.C.wm_exports @ [ ("ctop", C.EGlobal 1) ] } in
+  match C.encode0 m' with
+  | Some bytes -> Ok (string_of_chars bytes, w.C.wp_ins, w.C.wp_sts, w.C.wp_outs @ w.C.wp_sts @ w.C.wp_sts)
+  | None -> Error "the encoder refuses the module"
+
+let compile_carried ?cache_dir ?theorem p k =
   (* Cache directories are operator-owned admission artifacts, never uploads.
      Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
   let cache_dir = match cache_dir with Some _ -> cache_dir | None -> Sys.getenv_opt "OL_WASM_CACHE" in
-  let generated () = carried_module p k in
+  let generated () = match theorem with Some w -> theorem_module w | None -> carried_module p k in
   let cached_module = match cache_dir with
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1259,8 +1314,8 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
    its native module. A host keeps one per deployment so that waking an
    evicted instance is an instantiation, not a reload from disk. The module
    holds code only; every instance made from it has its own store and memory. *)
-let prepare_carried ?cache_dir p k =
-  let* compiled = compile_carried ?cache_dir p k in
+let prepare_carried ?cache_dir ?theorem p k =
+  let* compiled = compile_carried ?cache_dir ?theorem p k in
   Ok (k, compiled)
 
 (* A new instance of [prepared], registered in the active Gir_hook context. *)
@@ -1280,6 +1335,12 @@ let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
   register_prepared ?sandbox ?fault ?max_memory prepared
 
 let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
+  if theorem_profile then
+    (* the proved profile: [GirWasmEntry.wasm_compile], nothing else *)
+    match C.wasm_compile fuel p with
+    | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
+    | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"
   | Some k -> prepare_carried ?cache_dir p k
@@ -1287,6 +1348,5 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
 (* For the server (ol run, fzprof): [genh_checked]'s code at [fuel] compiled
    and registered, so Server.gen_mode's 'w' finds it as 'h' would. *)
 let register_server ?cache_dir ?sandbox ?fault ?max_memory (p : C.prog) (fuel : int) : (unit, string) result =
-  match C.genh_checked fuel p with
-  | None -> Error "no in-place code for this program (genh_checked)"
-  | Some k -> register_carried ?cache_dir ?sandbox ?fault ?max_memory p k
+  let* prepared = prepare_server ?cache_dir p fuel in
+  register_prepared ?sandbox ?fault ?max_memory prepared

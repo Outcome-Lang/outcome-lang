@@ -182,6 +182,10 @@ Proof.
         as (rj & Vj & Cert).
       destruct TabJ as (StJ & ij & kj & Ej' & SlotJ & SliceJ & ValJ).
       assert (Ieq : ij = i) by congruence. subst ij. rewrite Vj in ValJ.
+      assert (FlatTj : forall ts, tab_ty tj = YT ts -> forallb WasmRows.flat_col ts = true).
+      { intros ts0 Ets. pose proof Pre as (_ & _ & _ & _ & FlatAll & _).
+        rewrite forallb_forall in FlatAll. specialize (FlatAll tj (nth_error_In _ _ StJ)).
+        unfold tab_ty in Ets. injection Ets as <-. exact (tab_ty_flat_cols tj FlatAll). }
       assert (OldScope : globals_below n (XPrim PToList [XGlob old]) = true).
       { cbn [globals_below gok forallb]. rewrite (proj2 (Nat.ltb_lt old n) OldBefore). reflexivity. }
       destruct Cases as [-> | ->];
@@ -192,7 +196,7 @@ Proof.
         destruct (delta_expression_normal_footprint (heap_base (List.length (si_sts q))) (cp_Gs p) G i old
           (tab_ty tj) kj pj cj rj ix iy tys ci t body cf (si_module q) F (cp_cE p)
           sb stb hb se ste he s hp n (Z.to_N pt) (cap_hi tk pt ct)
-          ltac:(auto) ltac:(auto) SlotJ ValJ SliceJ Cert OldScope Visible Compile Ext InvB
+          ltac:(auto) ltac:(auto) ltac:(auto) FlatTj SlotJ ValJ SliceJ Cert OldScope Visible Compile Ext InvB
           Ar Future Locals Order Bound Data Prior0 Run) as (Ty & Grow & vx & wx & Evx & Stx & Fx)
         end;
         split; [exact Ty |]; exists he; split; [exact Grow |]; exists vx, wx; auto.

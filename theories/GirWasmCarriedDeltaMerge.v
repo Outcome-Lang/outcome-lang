@@ -13,7 +13,8 @@ Set Default Timeout 60.
 
 Theorem delta_merge_normal_footprint : forall db Gs G next old te kn p cnt rows i1 i2 tys c rt code c'
     M F cE s st hp se ste he sf hpf n a b,
-  (i1 = next \/ i1 = old) -> (i2 = next \/ i2 = old) ->
+  (i1 = next \/ i1 = old) -> (i2 = next \/ i2 = old) -> (i1 = next \/ i2 = next) ->
+  (forall ts, te = YT ts -> forallb WasmRows.flat_col ts = true) ->
   nth_error Gs next = Some (YA te, kn) -> nth_error G next = Some (GA rows) ->
   lslice (s_locals sf) kn 2 = [V32 p; V32 cnt] ->
   table_copy_certificate a b (mem_bytes (s_mem sf)) hpf te p cnt rows ->
@@ -34,7 +35,7 @@ Theorem delta_merge_normal_footprint : forall db Gs G next old te kn p cnt rows 
     ste = rev words ++ st /\ fsY a b (mem_bytes (s_mem se)) he rt words v.
 Proof.
   intros db Gs G next old te kn p cnt rows i1 i2 tys c rt code c' M F cE s st hp se ste he sf hpf n a b
-    Which1 Which2 Slot Val Slice Cert Scope Visible Comp Ext Inv ArenaEnd Future FutureLocals Order Bound Data Prior Run.
+    Which1 Which2 OneNext FlatTe Slot Val Slice Cert Scope Visible Comp Ext Inv ArenaEnd Future FutureLocals Order Bound Data Prior Run.
   destruct (sim_all_ok proved_lib_st proved_lib_st_ok db
     (XPrim (PMinusRows tys) [XPrim PToList [XGlob i1]; XPrim PToList [XGlob i2]])
     eq_refl _ _ _ _ _ _ Comp) as [X W].
@@ -48,7 +49,15 @@ Proof.
   destruct (cexp_tolist_type _ _ _ _ _ _ _ _ Ea) as [Bot | [eta Eta]]; [contradiction |].
   destruct (cexp_tolist_type _ _ _ _ _ _ _ _ Eb) as [Bot | [etb Etb]]; [contradiction |].
   subst ta tb.
-  destruct (proved_minus_vectors _ _ _ _ _ Inst) as (ts & Eeta & Eetb & Ert & Ef & Flat & Pos & Small).
+  destruct (proved_minus_vectors _ _ _ _ _ Inst) as (ts & Eeta & Eetb & Ert & Cases).
+  assert (FlatTs : forallb WasmRows.flat_col ts = true).
+  { apply FlatTe. destruct OneNext as [E1 | E2].
+    - subst i1. rewrite (tolist_global_compile db Gs [] next te kn c Slot) in Ea.
+      injection Ea as Et _ _. congruence.
+    - subst i2. rewrite (tolist_global_compile db Gs [] next te kn c1 Slot) in Eb.
+      injection Eb as Et _ _. congruence. }
+  destruct Cases as [(Ef & Flat & Pos & Small) | NotFlat];
+    [| rewrite FlatTs in NotFlat; discriminate NotFlat].
   subst eta etb rt f code c'.
   assert (Inline : inline_tree (YT ts) = true).
   { cbn [inline_tree]. rewrite forallb_forall in Flat |- *. intros t InT.
@@ -122,7 +131,8 @@ Print Assumptions delta_merge_normal_footprint.
 
 Theorem delta_expression_normal_footprint : forall db Gs G next old te kn p cnt rows i1 i2 tys c rt code c'
     M F cE s st hp se ste he sf hpf n a b,
-  (i1 = next \/ i1 = old) -> (i2 = next \/ i2 = old) ->
+  (i1 = next \/ i1 = old) -> (i2 = next \/ i2 = old) -> (i1 = next \/ i2 = next) ->
+  (forall ts, te = YT ts -> forallb WasmRows.flat_col ts = true) ->
   nth_error Gs next = Some (YA te, kn) -> nth_error G next = Some (GA rows) ->
   lslice (s_locals sf) kn 2 = [V32 p; V32 cnt] ->
   table_copy_certificate a b (mem_bytes (s_mem sf)) hpf te p cnt rows ->
@@ -144,7 +154,7 @@ Theorem delta_expression_normal_footprint : forall db Gs G next old te kn p cnt 
     ste = rev words ++ st /\ fsY a b (mem_bytes (s_mem se)) he rt words v.
 Proof.
   intros db Gs G next old te kn p cnt rows i1 i2 tys c rt code c' M F cE s st hp se ste he sf hpf n a b
-    Which1 Which2 Slot Val Slice Cert Scope Visible Comp Ext Inv ArenaEnd Future FutureLocals Order Bound Data Prior Run.
+    Which1 Which2 OneNext FlatTe Slot Val Slice Cert Scope Visible Comp Ext Inv ArenaEnd Future FutureLocals Order Bound Data Prior Run.
   destruct (sim_all_ok proved_lib_st proved_lib_st_ok db
     (dec_rows (XPrim (PMinusRows tys) [XPrim PToList [XGlob i1]; XPrim PToList [XGlob i2]]) tys)
     eq_refl _ _ _ _ _ _ Comp) as [X W].
@@ -185,7 +195,7 @@ Proof.
   { eapply frame_trans; [exact (proj1 GrD) |]. eapply frame_mono;
       [exact (ext_length _ _ (decode_tail_ext tys cM)) | exact FutureLocals]. }
   destruct (delta_merge_normal_footprint db Gs G next old te kn p cnt rows i1 i2 tys c _ cm cM M F cE
-    s st hp sm stm hpM sf hpf n a b Which1 Which2 Slot Val Slice Cert Scope Visible Cm ExtM Inv
+    s st hp sm stm hpM sf hpf n a b Which1 Which2 OneNext FlatTe Slot Val Slice Cert Scope Visible Cm ExtM Inv
     (proj1 (proj2 (proj2 GrM))) FutureM FrameM Order Bound Data Prior RunM)
     as (TyF & GrF & vf & wf & EvalF & StackF & FootF).
   assert (Vf : vf = GL rm) by congruence. subst vf.
