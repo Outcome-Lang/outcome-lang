@@ -10863,6 +10863,14 @@ val f_rowcmpL : gty list -> func
 
 val f_roweqL : gty list -> func
 
+val gout_ty : gty
+
+val gfe_body : instr list
+
+val f_gfold_e : func
+
+val gfold_st : prim -> gty list -> (gty * func) option
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list

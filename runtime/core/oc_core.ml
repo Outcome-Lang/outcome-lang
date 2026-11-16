@@ -56183,6 +56183,118 @@ let f_roweqL ts =
        (Stdlib.Int.succ 0)) ts) :: ((IEqz
     I64) :: [])) }
 
+(** val gout_ty : gty **)
+
+let gout_ty =
+  YL (YT (YI :: ((YSum (YI, YU)) :: [])))
+
+(** val gfe_body : instr list **)
+
+let gfe_body =
+  (ILocalGet 0) :: ((IEqz I32) :: ((IIf0 ((Some I32), ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: []), (IUnreachable :: []))) :: []))
+
+(** val f_gfold_e : func **)
+
+let f_gfold_e =
+  { fn_params = (I32 :: []); fn_results = (I32 :: []); fn_locals = [];
+    fn_body = gfe_body }
+
+(** val gfold_st : prim -> gty list -> (gty * func) option **)
+
+let gfold_st p ats =
+  match p with
+  | PGroupFold (_, _, c, z0) ->
+    (match c with
+     | CBin (o, a, b0) ->
+       (match o with
+        | OAdd ->
+          (match a with
+           | CVar i ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> None)
+                (fun n0 ->
+                (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                  (fun _ ->
+                  match b0 with
+                  | CSnd a0 ->
+                    (match a0 with
+                     | CVar i0 ->
+                       ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                          (fun _ ->
+                          match z0 with
+                          | VInt _ ->
+                            (match ats with
+                             | [] -> None
+                             | g :: l0 ->
+                               (match g with
+                                | YL t0 ->
+                                  (match t0 with
+                                   | YT ts0 ->
+                                     (match ts0 with
+                                      | [] -> None
+                                      | g0 :: l1 ->
+                                        (match g0 with
+                                         | YT ts1 ->
+                                           (match ts1 with
+                                            | [] -> None
+                                            | g1 :: l2 ->
+                                              (match g1 with
+                                               | YI ->
+                                                 (match l2 with
+                                                  | [] ->
+                                                    (match l1 with
+                                                     | [] -> None
+                                                     | g2 :: l3 ->
+                                                       (match g2 with
+                                                        | YT ts2 ->
+                                                          (match ts2 with
+                                                           | [] -> None
+                                                           | g3 :: l4 ->
+                                                             (match g3 with
+                                                              | YI ->
+                                                                (match l4 with
+                                                                 | [] -> None
+                                                                 | g4 :: l5 ->
+                                                                   (match g4 with
+                                                                    | YI ->
+                                                                    (match l5 with
+                                                                    | [] ->
+                                                                    (match l3 with
+                                                                    | [] ->
+                                                                    (match l0 with
+                                                                    | [] ->
+                                                                    Some
+                                                                    (gout_ty,
+                                                                    f_gfold_e)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ :: _ ->
+                                                                    None)
+                                                                    | _ ->
+                                                                    None))
+                                                              | _ -> None))
+                                                        | _ -> None))
+                                                  | _ :: _ -> None)
+                                               | _ -> None))
+                                         | _ -> None))
+                                   | _ -> None)
+                                | _ -> None))
+                          | _ -> None)
+                          (fun _ -> None)
+                          i0)
+                     | _ -> None)
+                  | _ -> None)
+                  (fun _ -> None)
+                  n0)
+                i)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
+
 (** val ins_list_setup : Big_int_Z.big_int -> instr list **)
 
 let ins_list_setup sz0 =
@@ -57646,6 +57758,7 @@ let st_inst p ats =
            | Some f -> Some (YS, f)
            | None -> None)
         | _ -> None))
+  | PGroupFold (_, _, _, _) -> gfold_st p ats
   | PGroupFoldT (_, _, _, _, _, _) -> tabfold_st p ats
   | _ -> None
 
