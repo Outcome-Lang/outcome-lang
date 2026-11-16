@@ -4,7 +4,7 @@ From OC Require Import Types Gir WasmSub GirWasm GirWasmProof GirWasmFrag GirWas
   GirWasmSim GirWasmSimAll GirWasmPrimAll GirWasmFoot GirWasmFootSim GirWasmFootAll GirWasmCons
   GirWasmWrites GirWasmGlobalFrame GirWasmDefinitionTrace GirWasmCarriedStateAlloc GirWasmCarriedStateFoot
   GirWasmCarriedLoadClose GirWasmCarriedRowRelocate WasmLib WasmPrimToList WasmLibStFoot
-  WasmMergeV WasmMerge WasmRows WasmRowFoot WasmPrimNil GirWasmLoopSim.
+  WasmMergeV WasmMerge WasmRows WasmRowFoot WasmPrimNil WasmPrimMergeLL GirWasmLoopSim.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 30.
@@ -94,19 +94,33 @@ Print Assumptions tolist_global_normal.
 
 Lemma proved_minus_vectors : forall tys ta tb rt f,
   pl_inst proved_lib_st (PMinusRows tys) [YV ta; YV tb] = Some (rt, f) ->
-  exists ts, ta = YT ts /\ tb = YT ts /\ rt = YV (YT ts) /\ f = f_mergev true ts /\
-    forallb WasmRows.flat_col ts = true /\ 0 < msize (YT ts) /\ msize (YT ts) < 2 ^ 32.
+  exists ts, ta = YT ts /\ tb = YT ts /\ rt = YV (YT ts) /\
+    ((f = f_mergev true ts /\
+      forallb WasmRows.flat_col ts = true /\ 0 < msize (YT ts) /\ msize (YT ts) < 2 ^ 32) \/
+     forallb WasmRows.flat_col ts = false).
 Proof.
   intros tys ta tb rt f H.
   change (proved_inst_st (PMinusRows tys) [YV ta; YV tb] = Some (rt, f)) in H.
   destruct ta; try discriminate; destruct tb; try discriminate.
   unfold proved_inst_st, proved_inst, st_inst in H.
   match type of H with context [flat_row ?a ?b] =>
-    destruct (flat_row a b && (0 <? msize (YT a)) && (msize (YT a) <? 2 ^ 32)) eqn:Ready; [| discriminate] end.
-  injection H as <- <-.
-  apply andb_true_iff in Ready as [Ready Small]. apply andb_true_iff in Ready as [Row Pos].
-  destruct (flat_row_eq _ _ Row) as [-> Flat]. apply N.ltb_lt in Pos, Small.
-  eexists. repeat split; eauto.
+    destruct (flat_row a b && (0 <? msize (YT a)) && (msize (YT a) <? 2 ^ 32)) eqn:Ready end.
+  - injection H as <- <-.
+    apply andb_true_iff in Ready as [Ready Small]. apply andb_true_iff in Ready as [Row Pos].
+    destruct (flat_row_eq _ _ Row) as [-> Flat]. apply N.ltb_lt in Pos, Small.
+    eexists. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+    left. repeat split; eauto.
+  - (* rows with a list column: the flat instance refused them *)
+    match type of H with context [mll_ready ?a ?b] =>
+      destruct (mll_ready a b) eqn:Ready2; [| discriminate] end.
+    injection H as <- <-. apply mll_ready_spec in Ready2 as (-> & _ & Pos & Small).
+    eexists. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. right.
+    match goal with |- forallb _ ?l = false =>
+      destruct (forallb WasmRows.flat_col l) eqn:Flat; [| reflexivity] end.
+    unfold flat_row in Ready. rewrite gty_eqb_refl, Flat in Ready.
+    match type of Small with (msize ?t < _) =>
+      assert (Small32 : msize t < 2 ^ 32) by lia end.
+    apply N.ltb_lt in Pos, Small32. rewrite Pos, Small32 in Ready. discriminate Ready.
 Qed.
 
 Print Assumptions proved_minus_vectors.
