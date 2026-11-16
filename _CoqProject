@@ -46,6 +46,7 @@ theories/GridPlan.v
 theories/SecondaryOrder.v
 theories/SecondaryIndex.v
 theories/IvmTick.v
+theories/NextOrder.v
 theories/IdMap.v
 theories/IncrMemo.v
 theories/RecIndex.v

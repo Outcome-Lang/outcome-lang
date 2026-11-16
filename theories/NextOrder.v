@@ -1,0 +1,226 @@
+(** * The literal order of compiled next rules
+
+    A next rule that keeps no facts ([Incr.np_gens], and a keep rule's
+    candidate rules [Incr.cand_rules]) is compiled once per program and
+    evaluated on every tick that changes what it reads. Compiled in body
+    order, [next purchase(o, c, s, a) :- purchase(o, c, s, _), revised(o, a)]
+    scans every purchase and probes the request's one [revised] row for each;
+    read [revised] first, it looks the one purchase up by its first key.
+
+    [ord_rule] picks such an order: greedily, the cheapest literal that can
+    run next ([ord_score]: a ready filter, then a first-key lookup of an
+    indexed relation, then a scan of a relation that is not state, then a
+    scan of state), and keeps it only when it scans fewer state relations
+    without a key ([ord_scans]) and the declarations type both orders
+    ([check_rule]). The order is a performance choice only: on any relation
+    map that is well formed ([rm_wf]) and has each relation's facts under its
+    name ([keyed]), a rule and its reordered form give the same facts
+    ([ord_rule_iff]), because the meaning of a typed rule does not depend on
+    the order of its body ([Semantics.apply_rule_iff], [consequence_body]).
+    Outputs that are normalized are therefore equal lists ([ord_out_norm]). *)
+
+From Stdlib Require Import String List Bool Arith Lia Sorting.Sorted Sorting.Permutation SetoidList.
+From OC Require Import Types Order Expr Rules Safety Semantics Incr IncrProof Plan IvmTick.
+Import ListNotations.
+
+(** ** Choosing an order *)
+
+(** The variables an expression reads, apart from those it binds itself. *)
+Fixpoint ord_reads (bd : list string) (e : expr) : list string :=
+  match e with
+  | EVar x => if mem x bd then [] else [x]
+  | EConst _ _ | ENil _ => []
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => ord_reads bd a
+  | EBin _ a b | EPair a b | ECons a b => ord_reads bd a ++ ord_reads bd b
+  | ECase a x l y r => ord_reads bd a ++ ord_reads (x :: bd) l ++ ord_reads (y :: bd) r
+  | EIf c a b => ord_reads bd c ++ ord_reads bd a ++ ord_reads bd b
+  | ELet x a b => ord_reads bd a ++ ord_reads (x :: bd) b
+  | EFold l i x acc b => ord_reads bd l ++ ord_reads bd i ++ ord_reads (x :: acc :: bd) b
+  end.
+
+Definition ord_ready (xs B : list string) : bool := forallb (fun x => mem x B) xs.
+
+Definition ord_state (D : list reldecl) (r : rel) : bool :=
+  match find_decl D r with Some d => match rrole d with State => true | _ => false end | None => false end.
+
+(** What running a literal next costs, roughly, with the variables [B]
+    bound ([None]: it cannot run yet). [ixr]: the relations with a first-key
+    index in the map the rules read. *)
+Definition ord_score (D : list reldecl) (ixr : list rel) (B : list string) (l : literal) : option nat :=
+  match l with
+  | LPos r ps => Some (if first_bound B ps && mem r ixr then 1 else if ord_state D r then 3 else 2)
+  | LNeg _ ps => if ord_ready (pat_vars ps) B then Some 0 else None
+  | LGuard e | LBind _ e => if ord_ready (ord_reads [] e) B then Some 0 else None
+  | LIn _ e => if ord_ready (ord_reads [] e) B then Some 2 else None
+  end.
+
+Definition ord_binds (B : list string) (l : literal) : list string :=
+  match l with
+  | LPos _ ps => pat_vars ps ++ B
+  | LBind x _ | LIn x _ => x :: B
+  | _ => B
+  end.
+
+(** The position of the first literal of least score. *)
+Fixpoint ord_best (D : list reldecl) (ixr : list rel) (B : list string) (i : nat) (ls : list literal)
+    (acc : option (nat * nat)) : option (nat * nat) :=
+  match ls with
+  | [] => acc
+  | l :: ls' =>
+      let acc' := match ord_score D ixr B l, acc with
+                  | Some s, Some (_, s0) => if Nat.ltb s s0 then Some (i, s) else acc
+                  | Some s, None => Some (i, s)
+                  | None, _ => acc
+                  end in
+      ord_best D ixr B (S i) ls' acc'
+  end.
+
+Fixpoint remove_at {A} (i : nat) (l : list A) : list A :=
+  match i, l with
+  | _, [] => []
+  | O, _ :: t => t
+  | S j, h :: t => h :: remove_at j t
+  end.
+
+Fixpoint ord_go (fuel : nat) (D : list reldecl) (ixr : list rel) (B : list string) (ls : list literal) : list literal :=
+  match fuel with
+  | O => ls
+  | S n =>
+      match ord_best D ixr B 0 ls None with
+      | Some (i, _) =>
+          match nth_error ls i with
+          | Some l => l :: ord_go n D ixr (ord_binds B l) (remove_at i ls)
+          | None => ls
+          end
+      | None => ls
+      end
+  end.
+
+Definition ord_body (D : list reldecl) (ixr : list rel) (ls : list literal) : list literal :=
+  ord_go (length ls) D ixr [] ls.
+
+(** The state relations a body scans without a first key. *)
+Fixpoint ord_scans (D : list reldecl) (ixr : list rel) (B : list string) (ls : list literal) : nat :=
+  match ls with
+  | [] => 0
+  | l :: ls' =>
+      match l with
+      | LPos r ps => if ord_state D r && negb (first_bound B ps && mem r ixr) then 1 else 0
+      | _ => 0
+      end + ord_scans D ixr (ord_binds B l) ls'
+  end.
+
+Definition ord_with (r : rule) (bs : list literal) : rule := mkRuleA (head r) (head_args r) (rwhen r) bs (ragg r).
+
+(** The rule with its body reordered, when that scans less state and both
+    orders type. *)
+Definition ord_rule (D : list reldecl) (ixr : list rel) (r : rule) : rule :=
+  let bs := ord_body D ixr (body r) in
+  if Nat.ltb (ord_scans D ixr [] bs) (ord_scans D ixr [] (body r)) && check_rule D r && check_rule D (ord_with r bs)
+  then ord_with r bs else r.
+
+(** ** The order is a permutation *)
+
+Lemma remove_at_perm : forall {A} i (l : list A) x, nth_error l i = Some x -> Permutation l (x :: remove_at i l).
+Proof.
+  intros A. induction i as [|i IH]; intros [|h t] x H; cbn in H; try discriminate.
+  - injection H as ->. reflexivity.
+  - cbn [remove_at]. apply IH in H. eapply perm_trans; [apply perm_skip, H |]. apply perm_swap.
+Qed.
+
+Lemma ord_go_perm : forall fuel D ixr B ls, Permutation ls (ord_go fuel D ixr B ls).
+Proof.
+  induction fuel as [|n IH]; intros D ixr B ls; cbn [ord_go]; [reflexivity |].
+  destruct (ord_best D ixr B 0 ls None) as [[i s]|]; [| reflexivity].
+  destruct (nth_error ls i) as [l|] eqn:E; [| reflexivity].
+  eapply perm_trans; [apply (remove_at_perm i ls l E) |]. apply perm_skip, IH.
+Qed.
+
+Lemma ord_body_perm : forall D ixr ls, Permutation ls (ord_body D ixr ls).
+Proof. intros. apply ord_go_perm. Qed.
+
+(** ** The meaning of a rule does not depend on its body's order *)
+
+Lemma forall_perm : forall {A} (P : A -> Prop) l l', Permutation l l' -> (Forall P l <-> Forall P l').
+Proof.
+  intros A P l l' H. rewrite !Forall_forall. split; intros F x Hx; apply F.
+  - apply (Permutation_in x (Permutation_sym H) Hx).
+  - apply (Permutation_in x H Hx).
+Qed.
+
+Lemma consequence_body : forall P r bs, Permutation (body r) bs ->
+  forall f, consequence P r f <-> consequence P (ord_with r bs) f.
+Proof.
+  intros P r bs Hp f. unfold consequence, ord_with. cbn [ragg head head_args body].
+  assert (Hb : forall s, Forall (holds P s) (body r) <-> Forall (holds P s) bs) by (intros s; apply forall_perm, Hp).
+  destruct (ragg r) as [e|].
+  - assert (G : forall k v, agg_group P r e k v <-> agg_group P (mkRuleA (head r) (head_args r) (rwhen r) bs (Some e)) e k v).
+    { intros k v. unfold agg_group. cbn [body head_args]. split; intros [s [H1 H2]]; exists s; (split; [apply Hb, H1 | exact H2]). }
+    unfold agg_consequence. cbn [head]. split.
+    + intros [k [l [[v Hv] [Hs [Hl Hf]]]]]. exists k, l. split; [exists v; apply G, Hv |].
+      split; [exact Hs |]. split; [intros w; rewrite Hl; apply G | exact Hf].
+    + intros [k [l [[v Hv] [Hs [Hl Hf]]]]]. exists k, l. split; [exists v; apply G, Hv |].
+      split; [exact Hs |]. split; [intros w; rewrite Hl; symmetry; apply G | exact Hf].
+  - unfold plain_consequence. cbn [body head head_args].
+    split; intros [s [vs [H1 H2]]]; exists s, vs; (split; [apply Hb, H1 | exact H2]).
+Qed.
+
+(** ** A map as a database *)
+
+(** The relations a map has entries for. *)
+Definition map_rels (m : rmap) : list rel :=
+  flat_map (fun kv : value * rentry => match fst kv with VStr r => [r] | _ => [] end) (RMap.elements m).
+
+Lemma findA_some : forall {B} (f : value -> bool) (l : list (value * B)) e,
+  findA f l = Some e -> exists k, In (k, e) l /\ f k = true.
+Proof.
+  intros B f. induction l as [|[k b] l IH]; intros e H; cbn in H; [discriminate |].
+  destruct (f k) eqn:E.
+  - injection H as <-. exists k. split; [left; reflexivity | exact E].
+  - destruct (IH e H) as [k' [I F]]. exists k'. split; [right; exact I | exact F].
+Qed.
+
+Lemma map_rels_in : forall m r e, RMap.find (VStr r) m = Some e -> In r (map_rels m).
+Proof.
+  intros m r e H. rewrite RMapF.elements_o in H. apply findA_some in H as [k [I F]].
+  unfold RMapF.eqb in F. destruct (RMap.E.eq_dec (VStr r) k) as [Q|]; [| discriminate].
+  unfold RMap.E.eq, RelKeyOTF.eq in Q. subst k.
+  unfold map_rels. apply in_flat_map. exists (VStr r, e). split; [exact I | left; reflexivity].
+Qed.
+
+Lemma rm_ok_self : forall m, rm_wf m -> keyed m -> rm_ok m (db_of m (map_rels m)).
+Proof.
+  intros m W K. apply agree_rm_ok; [exact W |]. intros r f _. rewrite db_of_in. split.
+  - intros H. split; [| apply (K r f H)]. exists r. split; [| exact H].
+    unfold rm_get in H. destruct (RMap.find (VStr r) m) as [e|] eqn:E; [| destruct H].
+    exact (map_rels_in m r e E).
+  - intros [[x [_ H]] Hr]. pose proof (K x f H) as Hx. rewrite <- Hr, Hx. exact H.
+Qed.
+
+(** ** Reordered rules compute the same facts *)
+
+Theorem ord_rule_iff : forall D ixr r m f, rm_wf m -> keyed m ->
+  In f (flat_out m (ord_rule D ixr r)) <-> In f (flat_out m r).
+Proof.
+  intros D ixr r m f W K. unfold ord_rule. cbv zeta.
+  destruct (Nat.ltb _ _ && check_rule D r && check_rule D (ord_with r (ord_body D ixr (body r)))) eqn:E; [| reflexivity].
+  apply andb_true_iff in E as [E C2]. apply andb_true_iff in E as [_ C1].
+  assert (Hm : rm_ok m (db_of m (map_rels m))) by (apply rm_ok_self; assumption).
+  rewrite !(flat_out_iff m _ _ f Hm), !rule_out_iff.
+  rewrite (apply_rule_iff D _ _ f C2), (apply_rule_iff D _ _ f C1).
+  symmetry. apply consequence_body, ord_body_perm.
+Qed.
+
+Theorem ord_out_norm : forall D ixr m rs, rm_wf m -> keyed m ->
+  norm (flat_map (plan_out m) (map (fun r => compile_rule (ord_rule D ixr r)) rs)) =
+  norm (flat_map (plan_out m) (map compile_rule rs)).
+Proof.
+  intros D ixr m rs W K. apply fsorted_unique; [apply norm_spec | apply norm_spec |].
+  intros f. rewrite !(proj1 (norm_spec _)), !flat_map_map, !in_flat_map. split.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite plan_out_eq in Hf |- *. apply (ord_rule_iff D ixr r m f W K), Hf.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite plan_out_eq in Hf |- *. apply (ord_rule_iff D ixr r m f W K), Hf.
+Qed.
+
+Print Assumptions ord_out_norm.

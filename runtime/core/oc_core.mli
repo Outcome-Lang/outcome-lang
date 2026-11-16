@@ -6731,6 +6731,35 @@ val grid_rexec : rstep list -> value list -> value list list
 
 val grid_plan_out : rmap -> prule -> db
 
+val ord_reads : string list -> expr -> string list
+
+val ord_ready : string list -> string list -> bool
+
+val ord_state : reldecl list -> rel -> bool
+
+val ord_score :
+  reldecl list -> rel list -> string list -> literal -> int option
+
+val ord_binds : string list -> literal -> string list
+
+val ord_best :
+  reldecl list -> rel list -> string list -> int -> literal list ->
+  (int * int) option -> (int * int) option
+
+val remove_at : int -> 'a1 list -> 'a1 list
+
+val ord_go :
+  int -> reldecl list -> rel list -> string list -> literal list -> literal
+  list
+
+val ord_body : reldecl list -> rel list -> literal list -> literal list
+
+val ord_scans : reldecl list -> rel list -> string list -> literal list -> int
+
+val ord_with : rule -> literal list -> rule
+
+val ord_rule : reldecl list -> rel list -> rule -> rule
+
 module NatOTF :
  sig
   type t = int
@@ -7147,7 +7176,11 @@ type icnplan = { icn_cn : cnplan; icn_id : int option;
                              list)) * (rel * int option) list) list;
                  icn_reads : (rel * int option) list }
 
-val icnplan_of : itab -> cnplan -> icnplan
+val ord_prs : reldecl list -> rel list -> rule list -> prule list
+
+val icnplan_of : reldecl list -> rel list -> itab -> cnplan -> icnplan
+
+val icn_of : cplan -> itab -> cnplan -> icnplan
 
 val rel_delta_i : itab -> imap -> icnplan -> db * db
 
@@ -7479,6 +7512,18 @@ val irun_secondary :
   int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
   imap -> rcache -> secondary_cache -> rec_cache -> (((itab * imap)
   option * rcache) * secondary_cache) * rec_cache
+
+val sorted_known : secondary_cache -> rel -> db -> bool
+
+val norm_known : secondary_cache -> rel -> db -> db
+
+val next_one_k :
+  secondary_cache -> imap -> ((((itab * imap) * db) * db) * rel list) ->
+  icnplan -> (((itab * imap) * db) * db) * rel list
+
+val next_step_qk :
+  secondary_cache -> (icnplan -> bool) -> itab -> imap -> icnplan list ->
+  imap -> (((itab * imap) * db) * db) * rel list
 
 val citick_go_secondary :
   int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->

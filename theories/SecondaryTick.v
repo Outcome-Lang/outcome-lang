@@ -6,7 +6,7 @@
     ([SecondaryPatch.spatch], in [IncrState.ist_tick]). Nonrecursive reads of state relations use it;
     recursive strata run on retained per-relation parts ([RecIndex]) when
     their plan allows, else through the recursive memo as before. *)
-From Stdlib Require Import List String Bool Lia.
+From Stdlib Require Import List String Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan ReadPlan GridPlan IvmTick IdMap IncrMemo SecondaryIndex RecIndex.
 Import ListNotations.
 
@@ -148,6 +148,68 @@ Proof.
   destruct result as [[T1 M1]|]; [apply IH, B | exact B].
 Qed.
 
+(** ** The next step, normalizing only lists not known sorted
+
+    [IdMap.next_one_i] merges a changed relation's delta into the relation's
+    list in the tick's map after normalizing that list ([norm]), which walks
+    all of it. A secondary table kept for the relation may certify that this
+    very list is strictly sorted ([SecondaryIndex.secondary_sorted_ok]); then
+    normalizing it changes nothing ([norm_known_eq]) and is skipped. The cache
+    needs no invariant: a table proves what it says of its own rows, and the
+    list is compared with them ([secondary_same]: physically identical in the
+    extracted code, else structurally equal). *)
+Definition sorted_known (cache : secondary_cache) (r : rel) (fs : db) : bool :=
+  existsb (fun e => String.eqb r (se_relation e) &&
+             match se_table e with
+             | Some t => secondary_sorted t && secondary_same fs (secondary_rows t)
+             | None => false
+             end) cache.
+
+Lemma sorted_known_ok : forall cache r fs, sorted_known cache r fs = true -> StronglySorted flt fs.
+Proof.
+  intros cache r fs H. apply existsb_exists in H as [e [_ H]].
+  apply andb_true_iff in H as [_ H]. destruct (se_table e) as [t|]; [| discriminate].
+  apply andb_true_iff in H as [Hs Hr]. apply secondary_same_eq in Hr. subst fs. exact (secondary_sorted_ok t Hs).
+Qed.
+
+Definition norm_known (cache : secondary_cache) (r : rel) (fs : db) : db :=
+  if sorted_known cache r fs then fs else norm fs.
+
+Lemma norm_known_eq : forall cache r fs, norm_known cache r fs = norm fs.
+Proof.
+  intros cache r fs. unfold norm_known. destruct (sorted_known cache r fs) eqn:E; [| reflexivity].
+  symmetry. apply norm_sorted_id, (sorted_known_ok cache r fs E).
+Qed.
+
+Definition next_one_k (cache : secondary_cache) (M : imap) (st : itab * imap * db * db * list rel) (icn : icnplan)
+    : itab * imap * db * db * list rel :=
+  let '(T, A, ad, rm, ch) := st in
+  let (a, r) := rel_delta_i T M icn in
+  if nonempty a || nonempty r then
+    let x := np_rel (cn_np (icn_cn icn)) in
+    let e := (Rows (fst (merge a (fresh (norm_known cache x (ientry_facts (ilook T M x (icn_id icn)))) r))), None) in
+    let (T', A') := match icn_id icn with Some i => (T, iset_id A i e) | None => iset T A x e end in
+    (T', A', a ++ ad, r ++ rm, x :: ch)
+  else (T, A, ad, rm, ch).
+
+Lemma next_one_k_eq : forall cache M st icn, next_one_k cache M st icn = next_one_i M st icn.
+Proof.
+  intros cache M [[[[T A] ad] rm] ch] icn. unfold next_one_k, next_one_i.
+  destruct (rel_delta_i T M icn) as [a r]. destruct (nonempty a || nonempty r); [| reflexivity].
+  cbv zeta. rewrite norm_known_eq. reflexivity.
+Qed.
+
+Definition next_step_qk (cache : secondary_cache) (q : icnplan -> bool) (T : itab) (M : imap) (icns : list icnplan) (A : imap)
+    : itab * imap * db * db * list rel :=
+  fold_left (fun st icn => if q icn then st else next_one_k cache M st icn) icns (T, A, [], [], []).
+
+Lemma next_step_qk_eq : forall cache q T M icns A, next_step_qk cache q T M icns A = next_step_qi q T M icns A.
+Proof.
+  intros cache q T M icns A. unfold next_step_qk, next_step_qi. generalize (T, A, @nil fact, @nil fact, @nil rel) as st.
+  induction icns as [|icn icns IH]; intros st; [reflexivity |]. cbn [fold_left].
+  rewrite next_one_k_eq. apply IH.
+Qed.
+
 Definition citick_go_secondary (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
   (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (cache : secondary_cache) (R : rec_cache)
   : ((option id_result * rcache) * secondary_cache) * rec_cache :=
@@ -161,7 +223,7 @@ Definition citick_go_secondary (budget : nat) (ic : icplan) (Po : option imap) (
   | Some (T2,Mf) =>
       let Mi := iindex (ic_nix ic) Mf in
       let q := match Po with Some P => skip_qi T2 P chd Mf | None => fun _ => false end in
-      let '(T3,M2,ad,rm,ch) := next_step_qi q T2 Mi (ic_icns ic) Mi in
+      let '(T3,M2,ad,rm,ch) := next_step_qk c1 q T2 Mi (ic_icns ic) Mi in
       let (T4,M3) := iclear_n T3 irs M2 in
       let adds := norm ad in let dels := norm ([] ++ rm) in
       ((Some (T4,M3,[] ++ ch ++ irs,adds,dels,norm (flat_map (iget Mf) (ic_outs ic)),Mf), K'),
@@ -180,6 +242,7 @@ Proof.
     (ds_of (cp_rd (ic_cp ic)) (rs_of (fact_rels inputs ++ chd))) T1 M1 K cache R H) as E.
   destruct (irun_secondary _ _ _ _ _ _ _ _ _ _ _) as [[[result K'] c1] R']. cbn [fst snd] in E.
   destruct E as [<- HK]. destruct result as [[T2 Mf]|]; [| split; [reflexivity | exact HK]].
+  cbv zeta. rewrite next_step_qk_eq.
   destruct (next_step_qi _ _ _ _ _) as [[[[T3 M2] ad] rm] ch]. destruct (iclear_n _ _ _) as [T4 M3].
   split; [reflexivity | exact HK].
 Qed.
@@ -196,7 +259,7 @@ Proof.
     (ds_of (cp_rd (ic_cp ic)) (rs_of (fact_rels inputs ++ chd))) T1 M1 K cache R H) as B.
   destruct (irun_secondary _ _ _ _ _ _ _ _ _ _ _) as [[[result K'] c1] R']. cbn [snd] in B.
   destruct result as [[T2 Mf]|]; [| exact H0].
-  destruct (next_step_qi _ _ _ _ _) as [[[[T3 M2] ad] rm] ch]. destruct (iclear_n _ _ _) as [T4 M3]. exact B.
+  destruct (next_step_qk _ _ _ _ _ _) as [[[[T3 M2] ad] rm] ch]. destruct (iclear_n _ _ _) as [T4 M3]. exact B.
 Qed.
 
 Print Assumptions citick_go_secondary_spec.

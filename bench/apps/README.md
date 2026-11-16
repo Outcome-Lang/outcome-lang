@@ -38,7 +38,12 @@ rows edits the index of the relation it changes instead of dropping it
 (`theories/SecondaryPatch.v`), a one-sided integer guard right after an indexed
 scan reads the bucket in that column's order (`theories/SecondaryOrder.v`), and
 recursive strata run on retained per-relation first-key indexes
-(`theories/RecIndex.v`); the same variable disables all three. Larger writes,
+(`theories/RecIndex.v`); the same variable disables all three. On relation
+ids, a next rule whose key a later literal binds reads that literal first and
+looks the state row up by key (`theories/NextOrder.v`: sales'
+`purchase(o, c, s, _), revised(o, a)` reads `revised`), and a written relation
+whose list a sorted secondary table already holds is not normalized again
+(`SecondaryTick.norm_known`). Larger writes,
 composite and two-sided range scans outside the grid path, validation and
 changed Wasm tables still have separate costs.
 

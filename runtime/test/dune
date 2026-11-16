@@ -324,3 +324,8 @@
  (name proof_prefetch)
  (modules proof_prefetch)
  (libraries oc_core ollang zarith unix))
+
+(test
+ (name next_order)
+ (modules next_order)
+ (libraries oc_core ollang zarith))

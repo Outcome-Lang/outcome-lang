@@ -28895,6 +28895,161 @@ let grid_plan_out m pr =
     let rp = resolve_plan m pr.pr_plan in
     if rp_empty rp then [] else heads_out pr (grid_rexec rp [])
 
+(** val ord_reads : string list -> expr -> string list **)
+
+let rec ord_reads bd = function
+| EVar x -> if mem0 x bd then [] else x :: []
+| EUn (_, a) -> ord_reads bd a
+| EBin (_, a, b0) -> List.append (ord_reads bd a) (ord_reads bd b0)
+| EPair (a, b0) -> List.append (ord_reads bd a) (ord_reads bd b0)
+| EFst a -> ord_reads bd a
+| ESnd a -> ord_reads bd a
+| EInl (_, a) -> ord_reads bd a
+| EInr (_, a) -> ord_reads bd a
+| ECase (a, x, l0, y, r) ->
+  List.append (ord_reads bd a)
+    (List.append (ord_reads (x :: bd) l0) (ord_reads (y :: bd) r))
+| EIf (c, a, b0) ->
+  List.append (ord_reads bd c)
+    (List.append (ord_reads bd a) (ord_reads bd b0))
+| ELet (x, a, b0) -> List.append (ord_reads bd a) (ord_reads (x :: bd) b0)
+| ECons (a, b0) -> List.append (ord_reads bd a) (ord_reads bd b0)
+| EFold (l0, i, x, acc, b0) ->
+  List.append (ord_reads bd l0)
+    (List.append (ord_reads bd i) (ord_reads (x :: (acc :: bd)) b0))
+| _ -> []
+
+(** val ord_ready : string list -> string list -> bool **)
+
+let ord_ready xs b0 =
+  forallb (fun x -> mem0 x b0) xs
+
+(** val ord_state : reldecl list -> rel -> bool **)
+
+let ord_state d r =
+  match find_decl d r with
+  | Some d0 -> (match d0.rrole with
+                | State -> true
+                | _ -> false)
+  | None -> false
+
+(** val ord_score :
+    reldecl list -> rel list -> string list -> literal -> int option **)
+
+let ord_score d ixr b0 = function
+| LPos (r, ps) ->
+  Some
+    (if (&&) (first_bound b0 ps) (mem0 r ixr)
+     then Stdlib.Int.succ 0
+     else if ord_state d r
+          then Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+          else Stdlib.Int.succ (Stdlib.Int.succ 0))
+| LNeg (_, ps) -> if ord_ready (pat_vars ps) b0 then Some 0 else None
+| LBind (_, e) -> if ord_ready (ord_reads [] e) b0 then Some 0 else None
+| LGuard e -> if ord_ready (ord_reads [] e) b0 then Some 0 else None
+| LIn (_, e) ->
+  if ord_ready (ord_reads [] e) b0
+  then Some (Stdlib.Int.succ (Stdlib.Int.succ 0))
+  else None
+
+(** val ord_binds : string list -> literal -> string list **)
+
+let ord_binds b0 = function
+| LPos (_, ps) -> List.append (pat_vars ps) b0
+| LBind (x, _) -> x :: b0
+| LIn (x, _) -> x :: b0
+| _ -> b0
+
+(** val ord_best :
+    reldecl list -> rel list -> string list -> int -> literal list ->
+    (int * int) option -> (int * int) option **)
+
+let rec ord_best d ixr b0 i ls0 acc =
+  match ls0 with
+  | [] -> acc
+  | l0 :: ls' ->
+    let acc' =
+      match ord_score d ixr b0 l0 with
+      | Some s ->
+        (match acc with
+         | Some p ->
+           let (_, s0) = p in
+           if (fun (a : int) b -> a < b) s s0 then Some (i, s) else acc
+         | None -> Some (i, s))
+      | None -> acc
+    in
+    ord_best d ixr b0 (Stdlib.Int.succ i) ls' acc'
+
+(** val remove_at : int -> 'a1 list -> 'a1 list **)
+
+let rec remove_at i l0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> match l0 with
+              | [] -> []
+              | _ :: t0 -> t0)
+    (fun j -> match l0 with
+              | [] -> []
+              | h :: t0 -> h :: (remove_at j t0))
+    i
+
+(** val ord_go :
+    int -> reldecl list -> rel list -> string list -> literal list -> literal
+    list **)
+
+let rec ord_go fuel d ixr b0 ls0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> ls0)
+    (fun n0 ->
+    match ord_best d ixr b0 0 ls0 None with
+    | Some p ->
+      let (i, _) = p in
+      (match nth_error ls0 i with
+       | Some l0 ->
+         l0 :: (ord_go n0 d ixr (ord_binds b0 l0) (remove_at i ls0))
+       | None -> ls0)
+    | None -> ls0)
+    fuel
+
+(** val ord_body :
+    reldecl list -> rel list -> literal list -> literal list **)
+
+let ord_body d ixr ls0 =
+  ord_go (length ls0) d ixr [] ls0
+
+(** val ord_scans :
+    reldecl list -> rel list -> string list -> literal list -> int **)
+
+let rec ord_scans d ixr b0 = function
+| [] -> 0
+| l0 :: ls' ->
+  add
+    (match l0 with
+     | LPos (r, ps) ->
+       if (&&) (ord_state d r) (negb ((&&) (first_bound b0 ps) (mem0 r ixr)))
+       then Stdlib.Int.succ 0
+       else 0
+     | _ -> 0)
+    (ord_scans d ixr (ord_binds b0 l0) ls')
+
+(** val ord_with : rule -> literal list -> rule **)
+
+let ord_with r bs =
+  { head = r.head; head_args = r.head_args; rwhen = r.rwhen; body = bs;
+    ragg = r.ragg }
+
+(** val ord_rule : reldecl list -> rel list -> rule -> rule **)
+
+let ord_rule d ixr r =
+  let bs = ord_body d ixr r.body in
+  if (&&)
+       ((&&)
+         ((fun (a : int) b -> a < b) (ord_scans d ixr [] bs)
+           (ord_scans d ixr [] r.body))
+         (check_rule d r))
+       (check_rule d (ord_with r bs))
+  then ord_with r bs
+  else r
+
 module NatOTF =
  struct
   type t = int
@@ -29279,14 +29434,30 @@ type icnplan = { icn_cn : cnplan; icn_id : int option;
                              list)) * (rel * int option) list) list;
                  icn_reads : (rel * int option) list }
 
-(** val icnplan_of : itab -> cnplan -> icnplan **)
+(** val ord_prs : reldecl list -> rel list -> rule list -> prule list **)
 
-let icnplan_of t0 cn0 =
-  { icn_cn = cn0; icn_id = (tid t0 cn0.cn_np.np_rel); icn_gens =
-    (List.map (iprule_of t0) cn0.cn_gens); icn_cands =
-    (List.map (iprule_of t0) cn0.cn_cands); icn_keeps =
-    (List.map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn0.cn_keeps);
-    icn_reads = (ids_of t0 (np_reads cn0.cn_np)) }
+let ord_prs d ixr rs =
+  List.map (fun r -> compile_rule (ord_rule d ixr r)) rs
+
+(** val icnplan_of : reldecl list -> rel list -> itab -> cnplan -> icnplan **)
+
+let icnplan_of d ixr t0 cn0 =
+  let np = cn0.cn_np in
+  { icn_cn = cn0; icn_id = (tid t0 np.np_rel); icn_gens =
+  (List.map (iprule_of t0) (ord_prs d ixr np.np_gens)); icn_cands =
+  (List.map (iprule_of t0)
+    (match np.np_mode with
+     | KAll -> []
+     | KAnti cs -> ord_prs d ixr cs
+     | KScan -> []));
+  icn_keeps =
+  (List.map (fun x -> (x, (ids_of t0 (snd (fst x))))) cn0.cn_keeps);
+  icn_reads = (ids_of t0 (np_reads np)) }
+
+(** val icn_of : cplan -> itab -> cnplan -> icnplan **)
+
+let icn_of cp t0 =
+  icnplan_of cp.cp_ip.ip_prog.decls cp.cp_ip.ip_nix t0
 
 (** val rel_delta_i : itab -> imap -> icnplan -> db * db **)
 
@@ -29425,7 +29596,7 @@ let icplan_of cp =
         (match oouts with
          | Some outs ->
            { ic_cp = cp; ic_T0 = t0; ic_isps = isps; ic_icns =
-             (List.map (icnplan_of t0) cp.cp_next); ic_nix = ix; ic_outs =
+             (List.map (icn_of cp t0) cp.cp_next); ic_nix = ix; ic_outs =
              outs; ic_ok = nok }
          | None ->
            { ic_cp = cp; ic_T0 = t0; ic_isps = []; ic_icns = []; ic_nix = [];
@@ -30759,6 +30930,57 @@ let rec irun_secondary budget allowed fuel i isps dS t0 m k0 cache0 r =
     else irun_secondary budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
            k0 cache0 r
 
+(** val sorted_known : secondary_cache -> rel -> db -> bool **)
+
+let sorted_known cache0 r fs =
+  existsb (fun e ->
+    (&&) ((fun (a : string) b -> a == b || String.equal a b) r e.se_relation)
+      (match e.se_table with
+       | Some t0 ->
+         (&&) t0.secondary_sorted (secondary_same fs t0.secondary_rows)
+       | None -> false))
+    cache0
+
+(** val norm_known : secondary_cache -> rel -> db -> db **)
+
+let norm_known cache0 r fs =
+  if sorted_known cache0 r fs then fs else norm fs
+
+(** val next_one_k :
+    secondary_cache -> imap -> ((((itab * imap) * db) * db) * rel list) ->
+    icnplan -> (((itab * imap) * db) * db) * rel list **)
+
+let next_one_k cache0 m st icn =
+  let (p, ch0) = st in
+  let (p0, rm) = p in
+  let (p1, ad) = p0 in
+  let (t0, a) = p1 in
+  let (a0, r) = rel_delta_i t0 m icn in
+  if (||) (nonempty0 a0) (nonempty0 r)
+  then let x = icn.icn_cn.cn_np.np_rel in
+       let e =
+         ((lazy (Rows (fst
+                        (merge0 a0
+                          (fresh
+                            (norm_known cache0 x
+                              (ientry_facts (ilook t0 m x icn.icn_id)))
+                            r))))),
+         None)
+       in
+       ((((match icn.icn_id with
+           | Some i -> (t0, (iset_id a i e))
+           | None -> iset t0 a x e),
+       (List.append a0 ad)), (List.append r rm)), (x :: ch0))
+  else ((((t0, a), ad), rm), ch0)
+
+(** val next_step_qk :
+    secondary_cache -> (icnplan -> bool) -> itab -> imap -> icnplan list ->
+    imap -> (((itab * imap) * db) * db) * rel list **)
+
+let next_step_qk cache0 q t0 m icns a =
+  fold_left (fun st icn -> if q icn then st else next_one_k cache0 m st icn)
+    icns ((((t0, a), []), []), [])
+
 (** val citick_go_secondary :
     int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
     rcache -> secondary_cache -> rec_cache -> ((id_result
@@ -30785,7 +31007,7 @@ let citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 r =
             | Some p2 -> skip_qi t2 p2 chd mf
             | None -> (fun _ -> false)
           in
-          let (p2, ch0) = next_step_qi q t2 mi ic.ic_icns mi in
+          let (p2, ch0) = next_step_qk c1 q t2 mi ic.ic_icns mi in
           let (p3, rm) = p2 in
           let (p4, ad) = p3 in
           let (t3, m2) = p4 in

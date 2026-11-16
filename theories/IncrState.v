@@ -359,7 +359,9 @@ Proof.
     assert (Hcp : ic_cp (ist_icp i) = ist_cplan i) by (rewrite Hi; apply icplan_of_cp).
     assert (Hrd : cp_rd (ic_cp (ist_icp i)) = readers_of (cp_strata (ic_cp (ist_icp i)))).
     { rewrite Hcp, Hp. reflexivity. }
-    pose proof (citick_go_id_ag (ist_icp i) Po Pg (ist_fuel i) T M ps chd inputs Hoff Hic Hrd Hd Ht Hx HA Hb HP) as R.
+    assert (Hcpp : ic_cp (ist_icp i) = cplan_of (ist_prog i)) by (rewrite Hcp; exact Hp).
+    pose proof (citick_go_id_ag (ist_prog i) (ist_icp i) Po Pg (ist_fuel i) T M ps chd inputs Hoff Hic Hcpp Hrd Hd
+                  (proj1 (proj2 (proj1 (proj2 (proj2 G))))) (proj1 (proj2 (proj2 (proj2 G)))) Ht Hx HA Hb HP) as R.
     rewrite Hcp in R.
     pose proof (old_step i ps Pg inputs Hok G Hin) as S. unfold citick_ivm in S.
     rewrite <- (itick_ok_ci_eq (ist_cplan i) ps inputs chd Hd), Eok in S.
