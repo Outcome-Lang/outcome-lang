@@ -7,9 +7,12 @@
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation
-proved_lib_ins` missed four things, found while starting step 2. The
-obligation as it stood was false; one cause is fixed here, the others are
-open (tickets named in the #224 report).
+proved_lib_ins` missed three things, found while starting step 2. The
+obligation as it stood was false (1, fixed); the frame contract lacked
+the rows' origins (3, fixed); payload provenance through table views (2)
+needs new footprint machinery and is open, as is the suffix run (5); the
+semantic half of the insertions (4) is proved. Tickets are named in the
+#224 report.
 
 1. **Fixed: the low-water fact `lwf2` was false for insertion tables.**
    `suffix_bound` asked every string of every row below a table's fourth
@@ -60,21 +63,37 @@ open (tickets named in the #224 report).
    expressions (`XGlob`/`XVar` of a tainted entry; `XLet`, `XWith`, `XIf`,
    `XRange`, `XFoldR`, `XWhile`, `XGLet` under a tainted environment; the
    table reads; `XProj`); (iii) the facts per insertion table at the
-   prefix's end. Separately, the array tables' provenance (`prefix_tables`)
+   prefix's end. Item 3 also needs that no string of `gI` straddles global
+   1, which no region avoidance expresses (carried strings may end at it,
+   the image may start at it); so the payload half of the taint simulation
+   is best stated for any predicate on payload ranges closed under
+   sub-ranges (avoiding `C_j`; ending at or below global 1 or starting at or
+   above it), true of the carried rows, the static data, the input image
+   and fresh memory. Separately, the array tables' provenance (`prefix_tables`)
    is proved only for all-array layouts (`proved_st_replacement_layout`);
    the mixed layout (not_in definitions between replacement definitions,
    outputs `dec_rows (XGlob gI)` and `XNil`) needs its own layout lemma.
-3. **Open, small: `lwf1` of an in-place table when there is no gap.** With
-   global 1 equal to the base, `lwf1x` needs `lwf1` (no string of the merged
-   table straddles global 1) for a buffer below global 1. `pins_post` and
-   `pins_foot_post` give only the merged value and region footprints, and no
-   region excludes straddling. `WasmInsRowsRun.f_insrows_frame` already
-   proves `ins_result_copies` (each merged row is a copy of an old row or of
-   an inserted row at its source); adding it to `pinsrows_frameF` (its
-   definitions moved before `GirWasmCarriedInsFoot`) lets the suffix carry
-   `lwf1` from the old rows and the inserted rows (whose strings come from
-   the image, fresh memory, static data or carried payloads: provenance, 2).
-4. **Open: the suffix run itself** (step 3 below), on top of 2 and 3.
+3. **Contract fixed: `lwf1` of an in-place table when there is no gap.**
+   With global 1 equal to the base, `lwf1x` needs `lwf1` (no string of the
+   merged table straddles global 1) for a buffer below global 1. `pins_post`
+   and `pins_foot_post` give only the merged value and region footprints,
+   and no region excludes straddling. `WasmInsRowsRun.f_insrows_frame`
+   already proved `ins_result_copies` (each merged row is a byte copy of an
+   old row or of an inserted row at its source); `pinsrows_frameF` now
+   carries it (definitions moved to `GirWasmCarriedInsCopy`), so the suffix
+   can carry `lwf1` from the old rows (their strings end at or below global
+   1) and the inserted rows (whose strings come from the image, fresh
+   memory, static data or carried payloads: that is provenance, 2).
+4. **Semantic half done: every insertion evaluates.**
+   `GirInPlaceIns.genh_ins_eval_tagged`: for a step genh generates, on
+   carried tables that stand for a state, once the step's definitions have
+   evaluated (on the `GRef` tables the Wasm step runs on), each insertion's
+   inserted list is strictly sorted and has no row of the carried table, so
+   `prim_sem (PInsRows _)` succeeds (the copy case of `cgh_next_ok`, which
+   only describes a next table that evaluates, on its own; then
+   `run_defs_erase`). That is `pins_pre`'s `prim_sem` and order conjuncts
+   and `ir_step`'s success at the insertion tables.
+5. **Open: the suffix run itself** (step 3 below), on top of 2.
 
 ## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
 

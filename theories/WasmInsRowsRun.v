@@ -309,9 +309,10 @@ Proof.
   destruct (f_insrows_frame tys tl M k F s st hp j ws old ins s' st'
     (lib_prefix_alloc _ _ Prefix)
     (lib_prefix_funcs mixed_lib M 0 f_strcmp Prefix eq_refl) Hk Ar Pre Run)
-    as [Stack [Post Copies]]. split.
+    as [Stack [Post Copies]]. split; [| split].
   - exact (pins_origin_foot_post _ _ _ _ _ _ _ _ _ _ Pre Post Ar' Copies).
   - exact (pins_origin_payloads_out _ _ _ _ _ _ _ _ _ Pre Post Copies).
+  - exact Copies.
 Qed.
 
 Timeout 300 Print Assumptions mixed_f_insrows_selected.

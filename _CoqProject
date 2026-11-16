@@ -189,6 +189,7 @@ theories/GirWasmCarriedLoadTrace.v
 theories/GirWasmCarriedLoadPath.v
 theories/GirWasmCarriedScan.v
 theories/GirWasmCarriedTab.v
+theories/GirWasmCarriedInsCopy.v
 theories/GirWasmCarriedInsFoot.v
 theories/WasmInsRows.v
 theories/WasmInsRowsCopy.v
@@ -229,6 +230,7 @@ theories/GirGen.v
 theories/GirProof.v
 theories/GirCarried.v
 theories/GirInPlace.v
+theories/GirInPlaceIns.v
 theories/GirFrame.v
 theories/GirFuse.v
 theories/GirFuseGroup.v
@@ -277,6 +279,7 @@ theories/GirWasmCarriedSuffixTab.v
 theories/GirWasmCarriedStateful.v
 theories/GirWasmCarriedStateShape.v
 theories/GirWasmCarriedInsShape.v
+theories/GirWasmCarriedInsSem.v
 theories/GirWasmCarriedStateOrigin.v
 theories/GirWasmGlobalFrame.v
 theories/GirGenStateScope.v
