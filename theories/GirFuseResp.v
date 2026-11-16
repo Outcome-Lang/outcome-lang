@@ -179,6 +179,15 @@ Proof.
   intros E. injection E as <- <-. apply vars_eq_ok in V. subst. reflexivity.
 Qed.
 
+(** [GirFuse.rix] (the index a turned-around scan reads in round [t]:
+    [(hi - 1) - (t - lo)]) with one checked subtraction fewer when the scan
+    starts at the constant 0, as every scan of a whole table does:
+    [(hi - 1) - t]. *)
+Definition lo0 (lo : ge) : bool := match lo with XConst (GI 0) => true | _ => false end.
+
+Definition rixp (lo hi : ge) : ge :=
+  if lo0 lo then XPrim (PBin OSub) [XPrim (PBin OSub) [sh2 hi; XConst (GI 1)]; XVar 0] else rix lo hi.
+
 (** [m = true]: each emission's string ([b], written from [""]) appended to
     the page at local [k] ([pmerge]), its first field [a] evaluated (bound)
     on the way. [m = false]: the step [c] (row at local 0, accumulator at
@@ -209,7 +218,7 @@ Fixpoint psub (m : bool) (c : ge) (k : nat) (kc : list nat) (e : ge) {struct e} 
   | XRange lo hi (XVar i) b =>
       if Nat.eqb i k && negb (uses k lo) && negb (uses k hi) && negb (uses (S (S k)) b) then
         match psub m c 1 (map (fun i => S (S i)) kc) b with
-        | Some b' => Some (XRange lo hi (XVar k) (XLet (rix lo hi) (ren (up S) b')))
+        | Some b' => Some (XRange lo hi (XVar k) (XLet (rixp lo hi) (ren (up S) b')))
         | None => None
         end
       else None
@@ -220,6 +229,20 @@ Lemma rix_uses : forall lo hi i, uses i lo = false -> uses i hi = false -> uses 
 Proof.
   intros lo hi i Ul Uh. unfold rix, sh2. cbn [uses existsb].
   rewrite !ren_uses; [reflexivity | |]; intros j Hj; injection Hj as ->; assumption.
+Qed.
+
+Lemma lo0_ok : forall lo, lo0 lo = true -> lo = XConst (GI 0).
+Proof.
+  intros lo H. destruct lo; cbn in H; try discriminate.
+  match goal with g : gv |- _ => destruct g; try discriminate end.
+  match goal with z : Z |- _ => destruct z; try discriminate end. reflexivity.
+Qed.
+
+Lemma rixp_uses : forall lo hi i, uses i lo = false -> uses i hi = false -> uses (S (S i)) (rixp lo hi) = false.
+Proof.
+  intros lo hi i Ul Uh. unfold rixp. destruct (lo0 lo); [| exact (rix_uses lo hi i Ul Uh)].
+  unfold sh2. cbn [uses existsb].
+  rewrite ren_uses; [reflexivity |]; intros j Hj; injection Hj as ->; assumption.
 Qed.
 
 Lemma psub_uses : forall m c e k kc e', psub m c k kc e = Some e' ->
@@ -264,7 +287,7 @@ Proof.
     cbn [uses] in U. apply orb_true_iff in U as [U | U].
     + destruct (uses i lo) eqn:Ul; [left; left; left; reflexivity |].
       destruct (uses i hi) eqn:Uh; [left; left; right; reflexivity |].
-      rewrite (rix_uses lo hi i Ul Uh) in U. discriminate.
+      rewrite (rixp_uses lo hi i Ul Uh) in U. discriminate.
     + right. destruct (uses (S (S i)) b') eqn:Ub'.
       * exact (IHb 1 _ b' Eb (S (S i)) ltac:(lia) Ub').
       * rewrite (ren_uses b' (up S) (S (S (S i)))) in U; [discriminate |].
@@ -302,6 +325,20 @@ Proof.
   apply sub_inv in V1. subst v1.
   destruct (prim_sem (PBin OSub) [GI t; GI nl]) as [v2|] eqn:V2; [| discriminate].
   apply sub_inv in V2. subst v2. apply sub_inv in Er. exact Er.
+Qed.
+
+Lemma rixp_eval : forall G rho lo hi nl nh t x vr,
+  geval G rho lo = Some (GI nl) -> geval G rho hi = Some (GI nh) ->
+  geval G (GI t :: x :: rho) (rixp lo hi) = Some vr -> vr = GI ((nh - 1) - (t - nl)).
+Proof.
+  intros G rho lo hi nl nh t x vr Elo Ehi Er. unfold rixp in Er.
+  destruct (lo0 lo) eqn:L; [| exact (rix_eval G rho lo hi nl nh t x vr Elo Ehi Er)].
+  apply lo0_ok in L. subst lo. rewrite geval_const in Elo. injection Elo as <-.
+  rewrite geval_prim in Er. cbn [gevals] in Er.
+  rewrite !geval_prim in Er. cbn [gevals geval nth_error] in Er.
+  rewrite !sh2_eval, Ehi in Er. cbv beta iota in Er.
+  destruct (prim_sem (PBin OSub) [GI nh; GI 1]) as [v1|] eqn:V1; [| discriminate].
+  apply sub_inv in V1. subst v1. apply sub_inv in Er. subst vr. f_equal. lia.
 Qed.
 
 (** A value's string's length (its second field). *)
@@ -417,14 +454,14 @@ Proof.
     remember (Z.to_nat (nh - nl)) as n eqn:Hn.
     (* one round of a turned-around loop: the original's round at index [nl + m] *)
     assert (RB : forall (bb : ge) aa m x r0, uses (S (S (length pre))) bb = false ->
-      geval G (GI (nh - Z.of_nat (S m)) :: x :: pre ++ aa :: post) (XLet (rix lo hi) (ren (up S) bb)) = Some r0 ->
+      geval G (GI (nh - Z.of_nat (S m)) :: x :: pre ++ aa :: post) (XLet (rixp lo hi) (ren (up S) bb)) = Some r0 ->
       geval G (GI (nl + Z.of_nat m) :: x :: pre ++ GL [] :: post) bb = Some r0).
     { intros bb aa m x r0 Ub Hm.
-      destruct (geval G (GI (nh - Z.of_nat (S m)) :: x :: pre ++ aa :: post) (rix lo hi)) as [vr|] eqn:Er;
+      destruct (geval G (GI (nh - Z.of_nat (S m)) :: x :: pre ++ aa :: post) (rixp lo hi)) as [vr|] eqn:Er;
         [| rewrite (let_none _ _ _ _ Er) in Hm; discriminate].
       assert (Elo' : geval G (pre ++ aa :: post) lo = Some (GI nl)) by (rewrite (geval_upd G lo pre post aa (GL []) C2); exact Elo).
       assert (Ehi' : geval G (pre ++ aa :: post) hi = Some (GI nh)) by (rewrite (geval_upd G hi pre post aa (GL []) C3); exact Ehi).
-      pose proof (rix_eval G _ lo hi nl nh _ x vr Elo' Ehi' Er) as ->.
+      pose proof (rixp_eval G _ lo hi nl nh _ x vr Elo' Ehi' Er) as ->.
       rewrite (let_some _ _ _ _ _ Er) in Hm.
       rewrite (geval_ren bb (up S) G (GI (nh - 1 - (nh - Z.of_nat (S m) - nl)) :: x :: pre ++ aa :: post)) in Hm
         by (intros [|i] _; reflexivity).
@@ -434,8 +471,8 @@ Proof.
     assert (HK' : forall x bb, gevals G ([GI x] ++ bb :: pre ++ GL [] :: post) (map XVar (map (fun i => S (S i)) kc)) = KK)
       by (intros x bb; cbn [app]; rewrite gevals_vars_SS; apply HK).
     assert (RF : forall m r1 r2,
-      range_go G (pre ++ a1 :: post) (XLet (rix lo hi) (ren (up S) b1)) nh a1 m = Some r1 ->
-      range_go G (pre ++ a2 :: post) (XLet (rix lo hi) (ren (up S) b2)) nh a2 m = Some r2 ->
+      range_go G (pre ++ a1 :: post) (XLet (rixp lo hi) (ren (up S) b1)) nh a1 m = Some r1 ->
+      range_go G (pre ++ a2 :: post) (XLet (rixp lo hi) (ren (up S) b2)) nh a2 m = Some r2 ->
       exists Vs, length Vs = m /\
         (forall j, j < m -> forall K, (nth j Vs [] = [] \/ KK = Some K) -> forall l l',
            geval G (GI (nl + Z.of_nat j) :: GL l' :: pre ++ GL l :: post) b = Some (GL (map (pk K) (nth j Vs []) ++ l'))) /\
@@ -445,8 +482,8 @@ Proof.
       - cbn in Hm1, Hm2. injection Hm1 as <-. injection Hm2 as <-. exists [].
         split; [reflexivity | split; [intros; lia | split; [reflexivity | split; [reflexivity | constructor]]]].
       - cbn [range_go] in Hm1, Hm2.
-        destruct (range_go G (pre ++ a1 :: post) (XLet (rix lo hi) (ren (up S) b1)) nh a1 m) as [x1|] eqn:Ex1; [| discriminate].
-        destruct (range_go G (pre ++ a2 :: post) (XLet (rix lo hi) (ren (up S) b2)) nh a2 m) as [x2|] eqn:Ex2; [| discriminate].
+        destruct (range_go G (pre ++ a1 :: post) (XLet (rixp lo hi) (ren (up S) b1)) nh a1 m) as [x1|] eqn:Ex1; [| discriminate].
+        destruct (range_go G (pre ++ a2 :: post) (XLet (rixp lo hi) (ren (up S) b2)) nh a2 m) as [x2|] eqn:Ex2; [| discriminate].
         destruct (IHm x1 x2 eq_refl eq_refl) as [Vs [LV [PV [F1 [F2 FN]]]]].
         pose proof (RB b1 a1 m x1 q1 U1 Hm1) as R1. pose proof (RB b2 a2 m x2 q2 U2 Hm2) as R2.
         destruct (IHb 1 _ b1 b2 Eb1 Eb2 G [GI (nl + Z.of_nat m)] (pre ++ GL [] :: post) KK x1 x2 q1 q2 eq_refl
@@ -495,11 +532,13 @@ Print Assumptions psub_ok.
     local 0, accumulator at 1):
     - [lsi], when the first fields are integers: the accumulator is the
       last one, started at a constant below them all ([Gir.int_min]; a
-      first field equal to it bails). No allocation.
+      first field equal to it bails), each next one above it by the native
+      integer comparison ([PBin OLt], which the Wasm compiler emits inline:
+      [lt_step]). No allocation, no call.
     - [lsg], for any first fields: [GInl GU] before the first value (which
       must decode: [PRowEq] of it with itself), then [GInr last]. *)
 Definition lsi : ge :=
-  XIf (XPrim (PBin OEq) [XPrim PCmp [XVar 1; XVar 0]; XConst (GI (-1))]) (XVar 0) XBail.
+  XIf (XPrim (PBin OLt) [XVar 1; XVar 0]) (XVar 0) XBail.
 
 Definition lsg : ge :=
   XCase (XVar 1)
@@ -543,12 +582,33 @@ Proof.
   split; [reflexivity | split; [reflexivity | split; [exact (pcmp_lt a b Ez) | split; [exact (pcmp_dec2 a b _ Ez) | exact H]]]].
 Qed.
 
+(** One checked step on integers: [x < v] (the native comparison: no call)
+    then [k]. [PBin OLt] returns only on two integers, where it is
+    [value_cmp]'s [Lt]. *)
+Lemma lt_step : forall G rho x v k r,
+  geval G rho (XIf (XPrim (PBin OLt) [x; v]) k XBail) = Some r ->
+  exists a b, geval G rho x = Some a /\ geval G rho v = Some b /\ gcmp a b = Lt /\ (exists u, dec b = Some u) /\
+    geval G rho k = Some r.
+Proof.
+  intros G rho x v k r H. rewrite geval_if, geval_prim in H. cbn [gevals] in H.
+  destruct (geval G rho x) as [a|]; [| discriminate]. destruct (geval G rho v) as [b|]; [| discriminate].
+  cbv beta iota in H.
+  destruct (prim_sem (PBin OLt) [a; b]) as [[| [] | | | | | | | | |]|] eqn:E; cbv beta iota in H; try discriminate.
+  all: try (rewrite geval_bail in H; discriminate).
+  exists a, b. cbn [prim_sem] in E. unfold gcmp.
+  destruct (dec a) as [u|]; [| discriminate]. destruct (dec b) as [w|]; [| discriminate].
+  split; [reflexivity | split; [reflexivity |]].
+  destruct u; destruct w; cbn in E; try discriminate.
+  split; [| split; [eexists; reflexivity | exact H]].
+  injection E as E. apply Z.ltb_lt in E. cbn. apply Z.compare_lt_iff. exact E.
+Qed.
+
 Lemma lsi_ok : forall G ids z r, foldlc G lsi ids z = Some r ->
   gsorted gcmp (z :: ids) = true /\ Forall (fun v => exists u, dec v = Some u) ids.
 Proof.
   intros G ids. induction ids as [|v ids IH]; intros z r H; cbn [foldlc] in H; [split; [reflexivity | constructor] |].
   destruct (geval G [v; z] lsi) as [a'|] eqn:E; [| discriminate].
-  destruct (cmp_step _ _ _ _ _ _ E) as [a [b [Ha [Hb [C [D Hk]]]]]].
+  destruct (lt_step _ _ _ _ _ _ E) as [a [b [Ha [Hb [C [D Hk]]]]]].
   cbn in Ha, Hb, Hk. injection Ha as <-. injection Hb as <-. injection Hk as <-.
   destruct (IH v r H) as [S F]. split; [rewrite gsorted_cons2, C; exact S | constructor; [exact D | exact F]].
 Qed.

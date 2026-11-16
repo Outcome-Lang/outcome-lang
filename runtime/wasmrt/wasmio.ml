@@ -7,6 +7,8 @@
    at an address, 256 outside memory), so [decode_rels_n_encode] applies. *)
 
 module C = Oc_core
+(* the structured layout's reference encoder, for runtime/test/wasm_codec_agrees.ml *)
+module Structured_codec = Structured_codec
 let structured = Structured_codec.structured
 
 (* the instance's memory as the codec's [getb] (the byte at an address, or
@@ -279,7 +281,28 @@ let write_view ?(empty_ok = false) (c : codec) (v : view) (base : int) (facts : 
 
 let u32 (v : view) n a = if a >= 0 && a + 4 <= n then Int32.to_int (get32 v a) land 0xffffffff else raise Refused
 
-let get_str (v : view) n p k =
+(* Long strings kept from one decode to the next ([decode_reusing], the
+   carried step's results): a string of [reuse_min] bytes or more whose
+   bytes are those of a string the previous decode returned is returned as
+   that same string instead of a new copy. The facts decoded are the same
+   values either way (strings are immutable); what is saved is the
+   allocation, which for a long string is made in the major heap and paid
+   for in collector work (about a third of a nanosecond a byte in the
+   suite's process: some 20 us of each 70 kB page). A handler asked for the
+   same page again answers with the same bytes, and then the copy is a
+   comparison. At most [reuse_max] strings and [reuse_cap] bytes are kept. *)
+type reuse = { mutable last : string list; mutable cur : string list; mutable kept : int; mutable bytes : int }
+let reuse () : reuse = { last = []; cur = []; kept = 0; bytes = 0 }
+let reuse_min = 1024
+let reuse_max = 16
+let reuse_cap = 8 lsl 20
+
+let rec find_reused (v : view) p k (l : string list) : string =
+  match l with
+  | [] -> Wasmrt.view_sub v p k
+  | s :: rest -> if String.length s = k && Wasmrt.view_eq v p s then s else find_reused v p k rest
+
+let get_str (rc : reuse option) (v : view) n p k =
   if k = 0 then C.VStr ""
   else if p < 0 || p + k > n then raise Refused
   else if k <= 32 then begin
@@ -287,9 +310,17 @@ let get_str (v : view) n p k =
     for j = 0 to k - 1 do Bytes.unsafe_set s j (Bigarray.Array1.unsafe_get v (p + j)) done;
     C.VStr (Bytes.unsafe_to_string s)
   end
-  else C.VStr (Wasmrt.view_sub v p k)
+  else
+    match rc with
+    | Some r when k >= reuse_min ->
+        let s = find_reused v p k r.last in
+        if r.kept < reuse_max && r.bytes + k <= reuse_cap then begin
+          r.cur <- s :: r.cur; r.kept <- r.kept + 1; r.bytes <- r.bytes + k
+        end;
+        C.VStr s
+    | _ -> C.VStr (Wasmrt.view_sub v p k)
 
-let get_field (v : view) n t a =
+let get_field rc (v : view) n t a =
   match t with
   | C.TInt ->
       if a < 0 || a + 8 > n then raise Refused;
@@ -297,22 +328,23 @@ let get_field (v : view) n t a =
       if Int64.compare x (Int64.of_int min_int) >= 0 && Int64.compare x (Int64.of_int max_int) <= 0
       then C.VInt (Big_int_Z.big_int_of_int (Int64.to_int x)) else raise Refused
   | C.TBool -> let u = u32 v n a in if u = 0 then C.VBool false else if u = 1 then C.VBool true else raise Refused
-  | C.TStr -> let p = u32 v n a in let k = u32 v n (a + 4) in get_str v n p k
+  | C.TStr -> let p = u32 v n a in let k = u32 v n (a + 4) in get_str rc v n p k
   | C.TUnit -> C.VUnit
   | _ -> raise Refused
 
-let rec get_cols v n (lc : (C.ty * int) array) a k =
+let rec get_cols rc v n (lc : (C.ty * int) array) a k =
   if k >= Array.length lc then []
   else
     let (t, o) = Array.unsafe_get lc k in
-    let x = get_field v n t (a + o) in
-    x :: get_cols v n lc a (k + 1)
+    let x = get_field rc v n t (a + o) in
+    x :: get_cols rc v n lc a (k + 1)
 
 (* rows [0 .. r] of a relation at [p], from the last down (a count past the
    memory fails at once), onto [acc] *)
-let rec get_rows v n (l : rlay) p r acc = if r < 0 then acc else get_rows v n l p (r - 1) (get_cols v n l.cols (p + r * l.rs) 0 :: acc)
+let rec get_rows rc v n (l : rlay) p r acc =
+  if r < 0 then acc else get_rows rc v n l p (r - 1) (get_cols rc v n l.cols (p + r * l.rs) 0 :: acc)
 
-let rec get_rels (c : codec) v n k h =
+let rec get_rels rc (c : codec) v n k h =
   if k >= Array.length c then []
   else
     let p = u32 v n h in
@@ -320,14 +352,22 @@ let rec get_rels (c : codec) v n k h =
     let l = Array.unsafe_get c k in
     if not l.flat then raise Refused;
     if l.rs = 0 && cnt > 1 then raise Refused;
-    let r = get_rows v n l p (cnt - 1) [] in
-    r :: get_rels c v n (k + 1) (h + 8)
+    let r = get_rows rc v n l p (cnt - 1) [] in
+    r :: get_rels rc c v n (k + 1) (h + 8)
 
 (* [decode c v h]: [decode_rels_n] on the view (its [getb], [getw] and
    [gets] all read [v], with the same bounds), for the schemas [c] was
    prepared from, at the header [h] *)
 let decode (c : codec) (v : view) (h : int) : C.value list list list option =
-  try Some (get_rels c v (Bigarray.Array1.dim v) 0 h) with Refused -> None
+  try Some (get_rels None c v (Bigarray.Array1.dim v) 0 h) with Refused -> None
+
+(* [decode], its long strings shared with those the previous call with [r]
+   returned where the bytes are the same *)
+let decode_reusing (r : reuse) (c : codec) (v : view) (h : int) : C.value list list list option =
+  r.cur <- []; r.kept <- 0; r.bytes <- 0;
+  match get_rels (Some r) c v (Bigarray.Array1.dim v) 0 h with
+  | rows -> r.last <- r.cur; r.cur <- []; Some rows
+  | exception Refused -> r.last <- []; r.cur <- []; None
 
 (* Structured values use their native GIR layout. Flat schemas continue
    through the established flat codec and its differential tests. *)
@@ -345,11 +385,13 @@ let has_structured c = Array.exists (fun r -> not r.flat) c
    whatever its columns (its header: that start and count 0).
    wasm_codec_agrees checks it. A tick's inputs usually have no facts for
    views with list columns, which every tick otherwise paid for. *)
+(* OL_WASM_EMPTY_FAST=0: always through Structured_codec, as before (A/B) *)
+let empty_fast = Sys.getenv_opt "OL_WASM_EMPTY_FAST" <> Some "0"
 let rows_structured (c : codec) facts =
   let rec go k = function
     | [] -> false
     | rows :: facts -> (k < Array.length c && not c.(k).flat && rows <> []) || go (k + 1) facts in
-  go 0 facts
+  (not empty_fast) || go 0 facts
 let image_size c facts =
   if has_structured c && rows_structured c facts then
     match Structured_codec.encode (schemas c) facts 0 with Some s -> String.length s | None -> -1
@@ -370,6 +412,10 @@ let write_view c v base facts =
 let reference_encode = Structured_codec.encode
 let decode c v h =
   if has_structured c then Structured_codec.decode (schemas c) v h else decode c v h
+type nonrec reuse = reuse
+let reuse = reuse
+let decode_reusing r c v h =
+  if has_structured c then Structured_codec.decode (schemas c) v h else decode_reusing r c v h
 let write_rels i schemas facts base =
   let encoded = if Structured_codec.structured schemas then Structured_codec.encode schemas facts base
     else C.encode_rels_n schemas facts base in

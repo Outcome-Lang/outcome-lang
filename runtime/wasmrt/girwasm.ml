@@ -147,8 +147,25 @@ let blib : C.prim_lib =
       | C.PGroupFoldT (_, C.VInt z, 3, kc, v1, v2), [ (C.YRef (C.YT [ C.YI; C.YI; C.YI ]) | C.YA (C.YT [ C.YI; C.YI; C.YI ])) as t ]
         when (kc, v1, v2) = (0, 1, 2) || (kc, v1, v2) = (1, 0, 2) || (kc, v1, v2) = (2, 0, 1) ->
           (match C.prim_rt pr ats with
-           | Some rt -> Some (rt, C.f_tabfold z kc v2 (match t with C.YRef _ -> true | _ -> false))
+           | Some rt ->
+               (* dense keys without hashing or sorting (WasmTabFoldDense, UNPROVED
+                  like f_tabfold, which OL_WASM_TABFOLD=old selects for A/B) *)
+               let f = if Sys.getenv_opt "OL_WASM_TABFOLD" = Some "old" then C.f_tabfold else C.f_tabfold_dense in
+               Some (rt, f z kc v2 (match t with C.YRef _ -> true | _ -> false))
            | None -> None)
+      | _ -> blib.C.pl_inst pr ats) }
+
+(* PAppend (the fusion pass's string builder): the tuned bench instance
+   (WasmAppendFast.f_append_fast: decimals without division, a one-test
+   escape loop, no allocator call when extending in place; UNPROVED, like
+   GirWasmBench.append_fn, which OL_WASM_APPEND=old selects for A/B). Not
+   under OL_WASM_LIB=proved (or proved_ins), nor under OL_WASM_LIB=bench. *)
+let blib : C.prim_lib =
+  if proved_only || Sys.getenv_opt "OL_WASM_LIB" = Some "bench" || Sys.getenv_opt "OL_WASM_APPEND" = Some "old" then blib else
+  { blib with C.pl_inst = (fun pr ats ->
+      match pr, ats with
+      | C.PAppend ps, C.YS :: ats' ->
+          (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
       | _ -> blib.C.pl_inst pr ats) }
 
 (* The reach rewrite is proved; its BFS implementation is experimental.
@@ -943,7 +960,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1073,6 +1090,16 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
      or grow (move) the memory; decoding copies every string, so nothing
      returned refers to the memory afterwards. *)
   let decode (c : Wasmio.codec) h = Wasmio.decode c (mem ()) (h land 0xffffffff) in
+  (* a step's row results: a long string whose bytes are those of the
+     previous step's (the same page asked for again) is returned as that
+     same string, not copied again (Wasmio.decode_reusing).
+     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). Not under
+     OL_WASM_LIB=proved (or proved_ins): the proved profile's host decoding
+     stays the plain one docs/internals.md lists as trusted. *)
+  let out_reuse = if proved_only || Sys.getenv_opt "OL_WASM_OUT_REUSE" = Some "0" then None else Some (Wasmio.reuse ()) in
+  let decode_rows h = match out_reuse with
+    | Some r -> Wasmio.decode_reusing r c_rows (mem ()) (h land 0xffffffff)
+    | None -> decode c_rows h in
   (* the image of [facts] at [base + gap], written straight into the
      memory: its size first, then the arena top (global 0, "hp", from
      [base], the arena's bottom after reset) raised past the gap and the
@@ -1287,7 +1314,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
                    | Some o -> o
                    | None ->
                        let t = ph_t () in
-                       let o = decode c_rows h in
+                       let o = decode_rows h in
                        ph_add 3 t;
                        if prof && o = None then
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
