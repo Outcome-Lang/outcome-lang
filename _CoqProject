@@ -221,6 +221,7 @@ theories/GirFuseLines.v
 theories/GirFuseReach.v
 theories/ClosureCore.v
 theories/ClosureSet.v
+theories/ShowKey.v
 theories/GirSkip.v
 theories/GirServer.v
 theories/WasmCodec.v
