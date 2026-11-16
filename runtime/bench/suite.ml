@@ -61,7 +61,32 @@ let expected =
      programs, whose responses differ): no response is checked against these *)
   [ ("todo-get-10", (671, 0x81b48c5489d81138L)); ("todo-get-100", (6793, 0x1b2c615d5c494172L));
     ("todo-get-1000", (69795, 0x01519b348c895290L)); ("todo-post-1000", (10, 0x3a16827d2bbad5e4L));
-    ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L)) ]
+    ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L));
+    (* the same report from a program that keeps its tables (bench/suite/report_kept.ol) *)
+    ("report-kept-300x1500", (3432, 0xc19a650576cd9a77L)) ]
+
+(* A timed Wasm tick's response is checked every time: the first against the
+   Rust suite's length and FNV hash, each later one byte for byte against
+   that verified response (equal bytes, so the same length and hash). Hashing
+   every response again cost about a nanosecond a byte (some 70 us of
+   todo-get-1000's tick), which no other harness of the suite (Rust,
+   JavaScript, Python, the interpreter's) has inside its timed loop.
+   OL_SUITE_HASH_EACH=1 hashes every response, as before. *)
+let hash_each = Sys.getenv_opt "OL_SUITE_HASH_EACH" = Some "1"
+
+let response_check name =
+  let verified = ref None in
+  fun o ->
+    match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
+    | None, _ -> ()
+    | Some _, Some b when (match !verified with Some v -> (not hash_each) && String.equal v b | None -> false) -> ()
+    | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> verified := Some b
+    | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response")
+
+(* The programs whose state survives a tick (every state relation has a next
+   rule keeping it), so that OL_WASM_NORELOAD=1 can chain their ticks. *)
+let keeps_state name =
+  (String.length name > 5 && String.sub name 0 5 = "todo-") || name = "report-kept-300x1500"
 
 let run name file state inputs =
   let p = Elab.compile (read_file file) in
@@ -106,8 +131,8 @@ let run name file state inputs =
          each later tick runs on the state as it is, with a new request id
          (so todo-post adds a new item every tick, as a server would). *)
       let n = ref 0 in
-      if wasm_kind && Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1"
-         && String.length name > 5 && String.sub name 0 5 = "todo-" then begin
+      let check = response_check name in
+      if wasm_kind && Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1" && keeps_state name then begin
         (* OL_WASM_NORELOAD=1: the timed ticks chain on the module's tables
            without reloading (todo-post inserts a row in place every tick),
            each response checked; with OL_GEN=check each tick is also
@@ -132,10 +157,7 @@ let run name file state inputs =
                        && (match C.genc_dump k t' with Some s -> C.db_eqb s (C.ist_db i') | None -> false) -> ist := i'
                 | _ -> failwith (Printf.sprintf "suite %s: chained Wasm tick %d differs from ist_tick" name !n)
               end;
-              (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
-               | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
-               | None, _ -> ()
-               | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
+              check o;
               tabs := t';
               Some o
       end
@@ -154,10 +176,7 @@ let run name file state inputs =
               match C.genc_tick k tabs ins with
               | None -> failwith "Wasm step bailed"
               | Some (_, o) ->
-                  (match List.assoc_opt name (if Sys.getenv_opt "OL_SUITE_NOCHECK" = Some "1" then [] else expected), body_of o with
-                   | Some (bytes, hash), Some b when bytes = String.length b && hash = fnv b -> ()
-                   | None, _ -> ()
-                   | _ -> failwith ("suite " ^ name ^ ": a timed Wasm tick gave a wrong response"));
+                  check o;
                   Some o)
       else
       fun () ->
@@ -304,4 +323,18 @@ let () =
           (rel "order", [ vint o; vint ((o * 13 mod c) + 1); vint ((o * 37 mod 100) + 1) ]))
     in
     run "report-300x1500" (dir ^ "/suite/report.ol") (customers @ orders) (get "/report")
+  end;
+  (* The same report and data from a program whose state survives the tick
+     (next rules for customer and order), as the Rust, JavaScript and Python
+     versions keep their tables between requests; named only, not part of a
+     run of everything, so existing whole-suite scripts see the six. *)
+  if only = Some "report-kept-300x1500" then begin
+    let c = 300 and m = 1500 in
+    let customers = List.init c (fun k -> (rel "customer", [ vint (k + 1); vstr ("cust" ^ string_of_int (k + 1)) ])) in
+    let orders =
+      List.init m (fun k ->
+          let o = k + 1 in
+          (rel "order", [ vint o; vint ((o * 13 mod c) + 1); vint ((o * 37 mod 100) + 1) ]))
+    in
+    run "report-kept-300x1500" (dir ^ "/suite/report_kept.ol") (customers @ orders) (get "/report")
   end
