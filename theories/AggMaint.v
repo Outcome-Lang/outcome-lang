@@ -1299,3 +1299,273 @@ Proof.
   - intros [E [[] _]].
   - intros [].
 Qed.
+
+(** ** A tick's delta, applied to a store
+
+    The state goes from [s] to [s'] with the facts [adds] added and [dels]
+    removed. A fact of [P] may change its pair only if it came, left, or is
+    matched by some negated atom at a changed fact ([crit]): those are
+    the candidates. The facts of [P] the negated atoms' changes may touch
+    are found through an index ([L], [AggTick]); every other fact keeps its
+    pair ([unaffected]). *)
+
+Definition negs (ls : list literal) : list (rel * list pat) :=
+  flat_map (fun l => match l with LNeg r ps => [(r, ps)] | _ => [] end) ls.
+
+Lemma in_negs : forall ls r ps, In (r, ps) (negs ls) <-> In (LNeg r ps) ls.
+Proof.
+  intros ls r ps. unfold negs. rewrite in_flat_map. split.
+  - intros [l [Hl H]]. destruct l as [| r0 ps0 | | |]; try (destruct H; fail). destruct H as [E | []]. injection E as -> ->. exact Hl.
+  - intros H. exists (LNeg r ps). split; [exact H | left; reflexivity].
+Qed.
+
+(** Bindings in the rest name no variable of the positive atom. *)
+Definition lets_fresh (ps : list pat) (ls : list literal) : bool :=
+  forallb (fun l => match l with LBind x _ => negb (existsb (String.eqb x) (pat_vars ps)) | _ => true end) ls.
+
+Definition hits (Ef : env) (dl : db) (nn : rel * list pat) : bool :=
+  existsb (fun g : fact => String.eqb (fst g) (fst nn) &&
+             match match_pats Ef (snd nn) (snd g) with Some _ => true | None => false end) dl.
+
+Definition crit (sh : ashape) (dl : db) (f : fact) : bool :=
+  match match_pats [] (sh_pats sh) (snd f) with
+  | Some Ef => existsb (hits Ef dl) (negs (sh_rest sh))
+  | None => false
+  end.
+
+Definition fin (f : fact) (l : db) : bool := existsb (fact_eqb f) l.
+
+Lemma fin_iff : forall f l, fin f l = true <-> In f l.
+Proof.
+  intros f l. unfold fin. rewrite existsb_exists. split.
+  - intros [g [Hg E]]. unfold fact_eqb in E. destruct (fact_eq_dec f g); [subst; exact Hg | discriminate].
+  - intros H. exists f. split; [exact H |]. unfold fact_eqb. destruct (fact_eq_dec f f); congruence.
+Qed.
+
+Definition rrows (r : rel) (l : db) : db := filter (fun f : fact => String.eqb (fst f) r) l.
+
+Lemma rrows_in : forall r l f, In f (rrows r l) <-> In f l /\ fst f = r.
+Proof. intros r l f. unfold rrows. rewrite filter_In, String.eqb_eq. reflexivity. Qed.
+
+(** *** Matching against a larger environment *)
+
+Lemma match_pats_weaken : forall ps vs E1 E2 E2',
+  match_pats E2 ps vs = Some E2' -> (forall y v, lookup E1 y = Some v -> lookup E2 y = Some v) ->
+  exists E1', match_pats E1 ps vs = Some E1' /\ (forall y v, lookup E1' y = Some v -> lookup E2' y = Some v).
+Proof.
+  induction ps as [|p ps IH]; intros vs E1 E2 E2' H Hx.
+  - destruct vs; [| discriminate]. injection H as <-. exists E1. split; [reflexivity | exact Hx].
+  - destruct vs as [|v vs]; [destruct p; discriminate |]. destruct p as [x | | c]; cbn [match_pats] in H |- *.
+    + destruct (lookup E2 x) as [v2|] eqn:L2.
+      * destruct (value_eqb v2 v) eqn:Ev; [| discriminate]. apply value_eqb_eq in Ev. subst v2.
+        destruct (lookup E1 x) as [v1|] eqn:L1.
+        -- rewrite (Hx x v1 L1) in L2. injection L2 as ->. rewrite value_eqb_refl_local. exact (IH vs E1 E2 E2' H Hx).
+        -- apply (IH vs ((x, v) :: E1) E2 E2' H). intros y w Hy. cbn [lookup] in Hy.
+           destruct (String.eqb y x) eqn:Ey; [apply String.eqb_eq in Ey; subst y; injection Hy as <-; exact L2 | exact (Hx y w Hy)].
+      * destruct (lookup E1 x) as [v1|] eqn:L1; [rewrite (Hx x v1 L1) in L2; discriminate |].
+        apply (IH vs ((x, v) :: E1) ((x, v) :: E2) E2' H). intros y w Hy. cbn [lookup] in Hy |- *.
+        destruct (String.eqb y x); [exact Hy | exact (Hx y w Hy)].
+    + exact (IH vs E1 E2 E2' H Hx).
+    + destruct (value_eqb c v); [exact (IH vs E1 E2 E2' H Hx) | discriminate].
+Qed.
+
+Lemma match_pats_dom : forall ps vs E0 E y v, match_pats E0 ps vs = Some E -> lookup E y = Some v ->
+  lookup E0 y = Some v \/ In y (pat_vars ps).
+Proof.
+  induction ps as [|p ps IH]; intros vs E0 E y v H Hy.
+  - destruct vs; [| discriminate]. injection H as <-. left. exact Hy.
+  - destruct vs as [|w vs]; [destruct p; discriminate |]. destruct p as [x | | c]; cbn [match_pats pat_vars] in H |- *.
+    + destruct (lookup E0 x) as [w0|].
+      * destruct (value_eqb w0 w); [| discriminate]. destruct (IH vs E0 E y v H Hy) as [L | L]; [left; exact L | right; right; exact L].
+      * destruct (IH vs ((x, w) :: E0) E y v H Hy) as [L | L]; [| right; right; exact L].
+        cbn [lookup] in L. destruct (String.eqb y x) eqn:Ey; [apply String.eqb_eq in Ey; right; left; symmetry; exact Ey | left; exact L].
+    + exact (IH vs E0 E y v H Hy).
+    + destruct (value_eqb c w); [exact (IH vs E0 E y v H Hy) | discriminate].
+Qed.
+
+(** A fact no changed fact can reach through a negated atom keeps its pair. *)
+Lemma rest_same : forall sh (s s' dl : db) Ef ls E,
+  (forall g, ~ In g dl -> (In g s <-> In g s')) ->
+  (forall y v, lookup Ef y = Some v -> In y (pat_vars (sh_pats sh))) ->
+  (forall y v, lookup Ef y = Some v -> lookup E y = Some v) ->
+  (forall r ps, In (LNeg r ps) ls -> In (r, ps) (negs (sh_rest sh))) ->
+  lets_fresh (sh_pats sh) ls = true ->
+  existsb (hits Ef dl) (negs (sh_rest sh)) = false ->
+  rest_eval (db_oracle s) ls E = rest_eval (db_oracle s') ls E.
+Proof.
+  intros sh s s' dl Ef ls. induction ls as [|l ls IH]; intros E Hd Hdom Hx Hn Hf Hc; [reflexivity |].
+  cbn [lets_fresh forallb] in Hf. apply andb_true_iff in Hf as [Hl Hf].
+  assert (Hn' : forall r ps, In (LNeg r ps) ls -> In (r, ps) (negs (sh_rest sh))) by (intros; apply Hn; right; assumption).
+  destruct l as [r ps | r ps | x e | e | x e]; cbn [rest_eval]; try reflexivity.
+  - unfold db_oracle.
+    assert (Hrp : In (r, ps) (negs (sh_rest sh))) by (apply Hn; left; reflexivity).
+    assert (Hno : forall g, In g dl -> matches E r ps g = false).
+    { intros g Hg. destruct (matches E r ps g) eqn:M; [| reflexivity]. exfalso.
+      unfold matches in M. apply andb_true_iff in M as [Mr Mm].
+      destruct (match_pats E ps (snd g)) as [E2|] eqn:Me; [| discriminate].
+      destruct (match_pats_weaken ps (snd g) Ef E E2 Me Hx) as [E1 [Hm1 _]].
+      assert (Hh : hits Ef dl (r, ps) = true).
+      { unfold hits. apply existsb_exists. exists g. split; [exact Hg |]. cbn [fst snd]. rewrite Mr, Hm1. reflexivity. }
+      assert (existsb (hits Ef dl) (negs (sh_rest sh)) = true) by (apply existsb_exists; exists (r, ps); split; assumption).
+      congruence. }
+    assert (Heq : existsb (matches E r ps) s = existsb (matches E r ps) s').
+    { apply Bool.eq_iff_eq_true. rewrite !existsb_exists. split; intros [g [Hg Hm]]; exists g; split; try exact Hm.
+      - destruct (in_dec fact_eq_dec g dl) as [Hi | Hi]; [rewrite (Hno g Hi) in Hm; discriminate | apply (Hd g Hi), Hg].
+      - destruct (in_dec fact_eq_dec g dl) as [Hi | Hi]; [rewrite (Hno g Hi) in Hm; discriminate | apply (Hd g Hi), Hg]. }
+    rewrite Heq. destruct (existsb (matches E r ps) s'); [reflexivity |]. apply IH; assumption.
+  - destruct (eval E e) as [v|]; [| reflexivity]. apply IH; try assumption.
+    intros y w Hy. cbn [lookup]. destruct (String.eqb y x) eqn:Ey; [| exact (Hx y w Hy)].
+    apply String.eqb_eq in Ey. subst y. exfalso. apply negb_true_iff in Hl.
+    assert (existsb (String.eqb x) (pat_vars (sh_pats sh)) = true) by
+      (apply existsb_exists; exists x; split; [exact (Hdom x w Hy) | apply String.eqb_refl]).
+    congruence.
+  - destruct (eval E e) as [[]|]; try reflexivity. destruct b; [apply IH; assumption | reflexivity].
+Qed.
+
+Lemma lets_fresh_tail : forall ps ls, lets_fresh ps ls = true -> forall l, In l ls -> lets_fresh ps [l] = true.
+Proof.
+  intros ps ls H l Hl. unfold lets_fresh in *. rewrite forallb_forall in H. cbn [forallb]. rewrite (H l Hl). reflexivity.
+Qed.
+
+Lemma unaffected : forall sh (s s' dl : db) f,
+  (forall g, ~ In g dl -> (In g s <-> In g s')) ->
+  lets_fresh (sh_pats sh) (sh_rest sh) = true -> crit sh dl f = false ->
+  pair_at (db_oracle s) sh f = pair_at (db_oracle s') sh f.
+Proof.
+  intros sh s s' dl f Hd Hf Hc. unfold pair_at.
+  destruct (String.eqb (fst f) (sh_rel sh)); [| reflexivity].
+  unfold crit in Hc. destruct (match_pats [] (sh_pats sh) (snd f)) as [Ef|] eqn:Em; [| reflexivity].
+  rewrite (rest_same sh s s' dl Ef (sh_rest sh) Ef Hd).
+  - reflexivity.
+  - intros y v Hy. destruct (match_pats_dom _ _ _ _ y v Em Hy) as [L | L]; [discriminate | exact L].
+  - auto.
+  - intros r ps H. apply in_negs, H.
+  - exact Hf.
+  - exact Hc.
+Qed.
+
+(** *** The candidates, and the patch *)
+
+Definition cands_old (sh : ashape) (adds dels L : db) : db :=
+  norm (rrows (sh_rel sh) dels ++ filter (fun f => crit sh (dels ++ adds) f && negb (fin f adds)) L).
+
+Definition cands_new (sh : ashape) (adds dels L : db) : db :=
+  norm (rrows (sh_rel sh) adds ++ filter (crit sh (dels ++ adds)) L).
+
+Definition patch_db (o1 o2 : oracle) (sh : ashape) (proj : bool) (G : gmap) (adds dels L : db) : gmap :=
+  gadd o2 sh proj (gsub o1 sh proj G (cands_old sh adds dels L)) (cands_new sh adds dels L).
+
+Lemma ss_nodup : forall l, StronglySorted flt l -> NoDup l.
+Proof.
+  induction l as [|x l IH]; intros S; [constructor |]. inversion S as [|y l0 S0 F]; subst.
+  constructor; [| apply IH, S0]. intros Hin. rewrite Forall_forall in F. exact (flt_irrefl x (F x Hin)).
+Qed.
+
+Lemma gstep_ext : forall o1 o2 sh proj add L G, (forall f, pair_at o1 sh f = pair_at o2 sh f) ->
+  fold_left (gstep o1 sh proj add) L G = fold_left (gstep o2 sh proj add) L G.
+Proof.
+  intros o1 o2 sh proj add L. induction L as [|f L IH]; intros G H; [reflexivity |]. cbn [fold_left].
+  replace (gstep o1 sh proj add G f) with (gstep o2 sh proj add G f) by (unfold gstep; rewrite (H f); reflexivity).
+  apply IH, H.
+Qed.
+
+Lemma pair_at_oracle : forall o1 o2 sh f,
+  (forall E r ps, In (r, ps) (negs (sh_rest sh)) -> o1 E r ps = o2 E r ps) ->
+  pair_at o1 sh f = pair_at o2 sh f.
+Proof.
+  intros o1 o2 sh f H. unfold pair_at. destruct (String.eqb (fst f) (sh_rel sh)); [| reflexivity].
+  destruct (match_pats [] (sh_pats sh) (snd f)) as [E0|]; [| reflexivity].
+  rewrite (rest_eval_ext o1 o2 (sh_rest sh) E0); [reflexivity |]. intros E' r ps Hl. apply H, in_negs, Hl.
+Qed.
+
+Lemma filter_nodup : forall {A : Type} (p : A -> bool) l, NoDup l -> NoDup (filter p l).
+Proof.
+  intros A p l H. induction H as [|x l Hx _ IH]; cbn [filter]; [constructor |].
+  destruct (p x); [constructor; [rewrite filter_In; intros [Hin _]; contradiction | exact IH] | exact IH].
+Qed.
+
+Theorem patch_db_ok : forall o1 o2 sh proj G s s' adds dels L,
+  StronglySorted flt s -> StronglySorted flt s' ->
+  adds = fresh s' s -> dels = fresh s s' ->
+  lets_fresh (sh_pats sh) (sh_rest sh) = true ->
+  (forall E r ps, In (r, ps) (negs (sh_rest sh)) -> o1 E r ps = db_oracle s E r ps) ->
+  (forall E r ps, In (r, ps) (negs (sh_rest sh)) -> o2 E r ps = db_oracle s' E r ps) ->
+  (forall f, In f L -> In f s' /\ fst f = sh_rel sh) ->
+  (forall f, In f s' -> fst f = sh_rel sh -> crit sh (dels ++ adds) f = true -> In f L) ->
+  gmap_wf proj G -> (forall k v, gcount_of G k v = ccount (db_oracle s) sh s k v) ->
+  gmap_wf proj (patch_db o1 o2 sh proj G adds dels L) /\
+  forall k v, gcount_of (patch_db o1 o2 sh proj G adds dels L) k v = ccount (db_oracle s') sh s' k v.
+Proof.
+  intros o1 o2 sh proj G s s' adds dels L Ss Ss' Ea Ed Hf H1 H2 Ls Lc W HG.
+  assert (Ia : forall f, In f adds <-> In f s' /\ ~ In f s) by (intros f; subst adds; apply fresh_iff; assumption).
+  assert (Id : forall f, In f dels <-> In f s /\ ~ In f s') by (intros f; subst dels; apply fresh_iff; assumption).
+  set (P := sh_rel sh) in *. set (dl := dels ++ adds).
+  set (Co := cands_old sh adds dels L). set (Cn := cands_new sh adds dels L).
+  set (Ps := rrows P s). set (Ps' := rrows P s').
+  set (U := filter (fun f => negb (fin f Co)) Ps).
+  assert (ICo : forall f, In f Co <-> (In f dels /\ fst f = P) \/ (In f L /\ crit sh dl f = true /\ ~ In f adds)).
+  { intros f. unfold Co, cands_old. rewrite (proj1 (norm_spec _)), in_app_iff, rrows_in, filter_In, andb_true_iff,
+      negb_true_iff. fold dl. split.
+    - intros [H | [H [Hc Hn]]]; [left; exact H | right; split; [exact H | split; [exact Hc |]]].
+      intros Ha. apply fin_iff in Ha. congruence.
+    - intros [H | [H [Hc Hn]]]; [left; exact H | right; split; [exact H | split; [exact Hc |]]].
+      destruct (fin f adds) eqn:E; [apply fin_iff in E; contradiction | reflexivity]. }
+  assert (ICn : forall f, In f Cn <-> (In f adds /\ fst f = P) \/ (In f L /\ crit sh dl f = true)).
+  { intros f. unfold Cn, cands_new. rewrite (proj1 (norm_spec _)), in_app_iff, rrows_in, filter_In. fold dl. tauto. }
+  assert (NCo : NoDup Co) by (apply ss_nodup, norm_spec).
+  assert (NCn : NoDup Cn) by (apply ss_nodup, norm_spec).
+  assert (NPs : NoDup Ps) by (apply filter_nodup, ss_nodup, Ss).
+  assert (NPs' : NoDup Ps') by (apply filter_nodup, ss_nodup, Ss').
+  assert (IU : forall f, In f U <-> In f Ps /\ ~ In f Co).
+  { intros f. unfold U. rewrite filter_In, negb_true_iff. split.
+    - intros [H E]. split; [exact H | intros C; apply fin_iff in C; congruence].
+    - intros [H C]. split; [exact H |]. destruct (fin f Co) eqn:E; [apply fin_iff in E; contradiction | reflexivity]. }
+  assert (NU : NoDup U) by (apply filter_nodup, NPs).
+  (* a fact of the old relation that is not a candidate is in the new state, and not critical *)
+  assert (Keep : forall f, In f U -> In f s' /\ crit sh dl f = false).
+  { intros f Hu. apply IU in Hu as [Hp Hc]. unfold Ps in Hp. apply rrows_in in Hp as [Hs Hr].
+    assert (Hs' : In f s') by (destruct (in_dec fact_eq_dec f s') as [H | H]; [exact H | exfalso; apply Hc, ICo; left; split; [apply Id; split; assumption | exact Hr]]).
+    split; [exact Hs' |]. destruct (crit sh dl f) eqn:C; [| reflexivity]. exfalso. apply Hc, ICo. right.
+    split; [apply Lc; assumption |]. split; [exact C |]. intros Ha. apply Ia in Ha as [_ N]. contradiction. }
+  assert (P1 : Permutation Ps (Co ++ U)).
+  { apply NoDup_Permutation; [exact NPs | apply NoDup_app; [exact NCo | exact NU |] |].
+    - intros f H1' H2'. apply IU in H2' as [_ C]. contradiction.
+    - intros f. rewrite in_app_iff, IU. split.
+      + intros H. destruct (in_dec fact_eq_dec f Co); [left; assumption | right; split; assumption].
+      + intros [H | [H _]]; [| exact H]. apply ICo in H as [[Hd Hr] | [Hl [_ Hn]]]; unfold Ps; apply rrows_in.
+        * split; [apply Id, Hd | exact Hr].
+        * destruct (Ls f Hl) as [Hs' Hr]. split; [| exact Hr].
+          destruct (in_dec fact_eq_dec f s) as [Hs | Hs]; [exact Hs | exfalso; apply Hn, Ia; split; assumption]. }
+  assert (P2 : Permutation Ps' (Cn ++ U)).
+  { apply NoDup_Permutation; [exact NPs' | apply NoDup_app; [exact NCn | exact NU |] |].
+    - intros f H1' H2'. pose proof (Keep f H2') as [_ Cf]. apply IU in H2' as [Hp Hc]. unfold Ps in Hp. apply rrows_in in Hp as [Hs Hr].
+      apply ICn in H1' as [[Ha _] | [Hl Cr]].
+      + apply Ia in Ha as [_ N]. contradiction.
+      + congruence.
+    - intros f. rewrite in_app_iff, IU, ICn. unfold Ps, Ps'. rewrite !rrows_in. split.
+      + intros [Hs' Hr]. destruct (in_dec fact_eq_dec f s) as [Hs | Hs].
+        * destruct (crit sh dl f) eqn:C.
+          -- left. right. split; [apply Lc; assumption | first [exact C | reflexivity]].
+          -- right. split; [split; assumption |]. intros Hc. apply ICo in Hc as [[Hd _] | [_ [Cr _]]].
+             ++ apply Id in Hd as [_ N]. contradiction.
+             ++ congruence.
+        * left. left. split; [apply Ia; split; assumption | exact Hr].
+      + intros [[[Ha Hr] | [Hl _]] | [[Hs Hr] Hc]].
+        * split; [apply Ia, Ha | exact Hr].
+        * apply Ls, Hl.
+        * split; [| exact Hr]. destruct (in_dec fact_eq_dec f s') as [H | H]; [exact H |].
+          exfalso. apply Hc, ICo. left. split; [apply Id; split; assumption | exact Hr]. }
+  assert (HU : forall f, In f U -> pair_at (db_oracle s) sh f = pair_at (db_oracle s') sh f).
+  { intros f Hu. destruct (Keep f Hu) as [_ C]. apply (unaffected sh s s' dl f); [| exact Hf | exact C].
+    intros g Hg. split; intros H.
+    - destruct (in_dec fact_eq_dec g s') as [H' | H']; [exact H' |]. exfalso. apply Hg. apply in_app_iff. left. apply Id. split; assumption.
+    - destruct (in_dec fact_eq_dec g s) as [H' | H']; [exact H' |]. exfalso. apply Hg. apply in_app_iff. right. apply Ia. split; assumption. }
+  assert (E1 : forall f, pair_at o1 sh f = pair_at (db_oracle s) sh f) by (intros f; apply pair_at_oracle, H1).
+  assert (E2 : forall f, pair_at o2 sh f = pair_at (db_oracle s') sh f) by (intros f; apply pair_at_oracle, H2).
+  assert (HG' : forall k v, gcount_of G k v = ccount (db_oracle s) sh Ps k v) by (intros k v; rewrite HG; apply ccount_rel).
+  destruct (patch_groups_ok (db_oracle s) (db_oracle s') sh proj G Ps Ps' Co Cn U W HG' P1 P2 HU) as [W' H'].
+  unfold patch_db. fold Co Cn. unfold gadd, gsub.
+  rewrite (gstep_ext o1 (db_oracle s) sh proj false Co G E1), (gstep_ext o2 (db_oracle s') sh proj true Cn _ E2).
+  fold (gsub (db_oracle s) sh proj G Co). fold (gadd (db_oracle s') sh proj (gsub (db_oracle s) sh proj G Co) Cn).
+  split; [exact W' |]. intros k v. rewrite H'. symmetry. apply ccount_rel.
+Qed.
