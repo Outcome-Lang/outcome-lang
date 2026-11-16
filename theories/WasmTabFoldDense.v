@@ -28,7 +28,8 @@
     runtime/wasmrt/girwasm.ml for the mixed library only.
 
     Locals: [WasmTabFold]'s (0 the rows, 1 their count, 2 .. 19), then 20
-    the least key and 21 the greatest (i64). Dense slots are 16 bytes: the
+    the least key and 21 the greatest (i64), 22 the rows' end (i32), 23 the
+    previous row's first field (i64). Dense slots are 16 bytes: the
     sum, then a flag word (0 empty, 1 summing, 2 failed), zeroed. *)
 
 From Stdlib Require Import ZArith NArith List.
@@ -40,23 +41,38 @@ Local Open Scope Z_scope.
 Definition lmin := 20%nat. Definition lmax := 21%nat.
 
 (** The rows strictly increasing (a trap otherwise), and the least and the
-    greatest key. With no row the two locals stay 0 and are not used. *)
+    greatest key, in one pass with a row pointer: the previous row's first
+    field is kept in a local, so a row whose first field is above it (the
+    usual case: the first field is the table's key) costs one load and one
+    comparison; otherwise the full lexicographic comparison. With no row
+    the two locals stay 0 and are not used. The rows' end is left in
+    [lend] for the scan. *)
+Definition lend := 22%nat. Definition lprev := 23%nat.
+
 Definition tfd_check (kc : nat) : list instr :=
   [ILocalGet 1; IEqz I32;
    IIf None []
-     [ILocalGet 0; ILoad I64 None (N.of_nat (8 * kc)); ILocalSet lmin; ILocalGet lmin; ILocalSet lmax;
-      IConst I32 1; ILocalSet li;
+     [ILocalGet 0; ILocalSet lrow;
+      ILocalGet 0; ILocalGet 1; IConst I32 24; IBin I32 BMul; IBin I32 BAdd; ILocalSet lend;
+      ILocalGet lrow; ILoad I64 None (N.of_nat (8 * kc)); ILocalSet lmin; ILocalGet lmin; ILocalSet lmax;
+      ILocalGet lrow; ILoad I64 None 0; ILocalSet lprev;
+      ILocalGet lrow; IConst I32 24; IBin I32 BAdd; ILocalSet lrow;
       IBlock None [ILoop None
-        ([ILocalGet li; ILocalGet 1; IRel I32 RGeU; IBrIf 1;
-          ILocalGet 0; ILocalGet li; IConst I32 1; IBin I32 BSub; IConst I32 24; IBin I32 BMul; IBin I32 BAdd;
-          ILocalSet lrow;
-          IBlock None (tf_field 0 ++ tf_field 8 ++
-            [ILocalGet lrow; ILoad I64 None 16; ILocalGet lrow; ILoad I64 None 40; IRel I64 RLtS; IBrIf 0;
-             IUnreachable]);
-          ILocalGet lrow; ILoad I64 None (N.of_nat (24 + 8 * kc)); ILocalSet lkey;
-          ILocalGet lkey; ILocalGet lmin; ILocalGet lkey; ILocalGet lmin; IRel I64 RLtS; ISelect; ILocalSet lmin;
-          ILocalGet lkey; ILocalGet lmax; ILocalGet lkey; ILocalGet lmax; IRel I64 RGtS; ISelect; ILocalSet lmax;
-          ILocalGet li; IConst I32 1; IBin I32 BAdd; ILocalSet li; IBr 0])]]].
+        [ILocalGet lrow; ILocalGet lend; IRel I32 RGeU; IBrIf 1;
+         ILocalGet lrow; ILoad I64 None 0; ILocalSet lx;
+         IBlock None
+           [ILocalGet lprev; ILocalGet lx; IRel I64 RLtS; IBrIf 0;
+            ILocalGet lprev; ILocalGet lx; IRel I64 RNe; IIf None [IUnreachable] [];
+            ILocalGet lrow; IConst I32 24; IBin I32 BSub; ILocalSet lj;
+            ILocalGet lj; ILoad I64 None 8; ILocalGet lrow; ILoad I64 None 8; IRel I64 RLtS; IBrIf 0;
+            ILocalGet lj; ILoad I64 None 8; ILocalGet lrow; ILoad I64 None 8; IRel I64 RNe; IIf None [IUnreachable] [];
+            ILocalGet lj; ILoad I64 None 16; ILocalGet lrow; ILoad I64 None 16; IRel I64 RLtS; IBrIf 0;
+            IUnreachable];
+         ILocalGet lx; ILocalSet lprev;
+         ILocalGet lrow; ILoad I64 None (N.of_nat (8 * kc)); ILocalSet lkey;
+         ILocalGet lkey; ILocalGet lmin; ILocalGet lkey; ILocalGet lmin; IRel I64 RLtS; ISelect; ILocalSet lmin;
+         ILocalGet lkey; ILocalGet lmax; ILocalGet lkey; ILocalGet lmax; IRel I64 RGtS; ISelect; ILocalSet lmax;
+         ILocalGet lrow; IConst I32 24; IBin I32 BAdd; ILocalSet lrow; IBr 0]]]].
 
 (** Whether the dense slots are used: some row, fewer than 2^24 rows, and a
     span of keys (unsigned, so a wrapped difference is large) below
@@ -76,24 +92,25 @@ Definition tfd_setup : list instr :=
    IConst I32 0; ILocalSet lm].
 
 (** The backward scan: each row's field added to its key's slot, as
-    [WasmTabFold.tf_scan] adds it to the key's hash slot. *)
+    [WasmTabFold.tf_scan] adds it to the key's hash slot; a row pointer
+    from the rows' end ([lend]) down, the slot's flag kept in [lh]. *)
 Definition tfd_scan (z : Z) (kc v2 : nat) : list instr :=
   let z0 := if in_range z then z else 0 in
   let f0 := if in_range z then 1 else 2 in
-  [ILocalGet 1; ILocalSet li;
+  [ILocalGet lend; ILocalSet lrow;
    IBlock None [ILoop None
-     [ILocalGet li; IEqz I32; IBrIf 1;
-      ILocalGet li; IConst I32 1; IBin I32 BSub; ILocalSet li;
-      ILocalGet 0; ILocalGet li; IConst I32 24; IBin I32 BMul; IBin I32 BAdd; ILocalSet lrow;
+     [ILocalGet lrow; ILocalGet 0; IRel I32 RLeU; IBrIf 1;
+      ILocalGet lrow; IConst I32 24; IBin I32 BSub; ILocalSet lrow;
       ILocalGet lT; ILocalGet lrow; ILoad I64 None (N.of_nat (8 * kc)); ILocalGet lmin; IBin I64 BSub; IWrap;
-      IConst I32 4; IBin I32 BShl; IBin I32 BAdd; ILocalSet ls;
-      ILocalGet ls; ILoad I32 None 8; IEqz I32;
+      IConst I32 4; IBin I32 BShl; IBin I32 BAdd; ILocalTee ls;
+      ILoad I32 None 8; ILocalTee lh; IEqz I32;
       IIf None
         [ILocalGet ls; IConst I64 z0; IStore I64 None 0;
          ILocalGet ls; IConst I32 f0; IStore I32 None 8;
+         IConst I32 f0; ILocalSet lh;
          ILocalGet lm; IConst I32 1; IBin I32 BAdd; ILocalSet lm]
         [];
-      ILocalGet ls; ILoad I32 None 8; IConst I32 1; IRel I32 REq;
+      ILocalGet lh; IConst I32 1; IRel I32 REq;
       IIf None
         [ILocalGet ls; ILoad I64 None 0; ILocalGet lrow; ILoad I64 None (N.of_nat (8 * v2)); IBin I64 BAdd;
          ILocalTee lx; IConst I64 (2 ^ 62); IBin I64 BAdd; IConst I64 63; IBin I64 BShrU; IEqz I64;
@@ -132,6 +149,6 @@ Definition tfd_body (z : Z) (kc v2 : nat) : list instr :=
 (** For a carried table (its header the one parameter) or an array view (ptr, count). *)
 Definition f_tabfold_dense (z : Z) (kc v2 : nat) (byref : bool) : func :=
   if byref then
-    mk_func [I32] [I32] (I32 :: tf_locals ++ [I64; I64])
+    mk_func [I32] [I32] (I32 :: tf_locals ++ [I64; I64; I32; I64])
       ([ILocalGet 0; ILoad I32 None 4; ILocalSet 1; ILocalGet 0; ILoad I32 None 0; ILocalSet 0] ++ tfd_body z kc v2)
-  else mk_func [I32; I32] [I32] (tf_locals ++ [I64; I64]) (tfd_body z kc v2).
+  else mk_func [I32; I32] [I32] (tf_locals ++ [I64; I64; I32; I64]) (tfd_body z kc v2).

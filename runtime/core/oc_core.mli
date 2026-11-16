@@ -10774,6 +10774,10 @@ val lmin : int
 
 val lmax : int
 
+val lend : int
+
+val lprev : int
+
 val tfd_check : int -> instr list
 
 val tfd_cond : instr list

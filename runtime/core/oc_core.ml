@@ -58044,60 +58044,95 @@ let lmax =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0))))))))))))))))))))
 
+(** val lend : int **)
+
+let lend =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))))))))
+
+(** val lprev : int **)
+
+let lprev =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))))))))
+
 (** val tfd_check : int -> instr list **)
 
 let tfd_check kc0 =
   (ILocalGet (Stdlib.Int.succ 0)) :: ((IEqz I32) :: ((IIf0 (None, [],
-    ((ILocalGet 0) :: ((ILoad (I64, None,
+    ((ILocalGet 0) :: ((ILocalSet lrow0) :: ((ILocalGet 0) :: ((ILocalGet
+    (Stdlib.Int.succ 0)) :: ((IConst (I32, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BMul0)) :: ((IBin (I32,
+    BAdd0)) :: ((ILocalSet lend) :: ((ILocalGet lrow0) :: ((ILoad (I64, None,
     (N.of_nat
       (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ 0)))))))) kc0)))) :: ((ILocalSet
-    lmin) :: ((ILocalGet lmin) :: ((ILocalSet lmax) :: ((IConst (I32,
-    Big_int_Z.unit_big_int)) :: ((ILocalSet li) :: ((IBlock (None, ((ILoop
-    (None, ((ILocalGet li) :: ((ILocalGet (Stdlib.Int.succ 0)) :: ((IRel
-    (I32, RGeU)) :: ((IBrIf (Stdlib.Int.succ 0)) :: ((ILocalGet
-    0) :: ((ILocalGet li) :: ((IConst (I32,
-    Big_int_Z.unit_big_int)) :: ((IBin (I32, BSub)) :: ((IConst (I32,
+    lmin) :: ((ILocalGet lmin) :: ((ILocalSet lmax) :: ((ILocalGet
+    lrow0) :: ((ILoad (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalSet
+    lprev) :: ((ILocalGet lrow0) :: ((IConst (I32,
     (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
     (Big_int_Z.mult_int_big_int 2
     ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BMul0)) :: ((IBin (I32,
-    BAdd0)) :: ((ILocalSet lrow0) :: ((IBlock (None,
-    (List.append (tf_field Big_int_Z.zero_big_int)
-      (List.append
-        (tf_field (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-          (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))
-        ((ILocalGet lrow0) :: ((ILoad (I64, None,
-        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-        Big_int_Z.unit_big_int)))))) :: ((ILocalGet lrow0) :: ((ILoad (I64,
-        None, (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-        (Big_int_Z.mult_int_big_int 2
-        ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))) :: ((IRel
-        (I64, RLtS)) :: ((IBrIf 0) :: (IUnreachable :: []))))))))))) :: ((ILocalGet
-    lrow0) :: ((ILoad (I64, None,
+    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
+    lrow0) :: ((IBlock (None, ((ILoop (None, ((ILocalGet
+    lrow0) :: ((ILocalGet lend) :: ((IRel (I32, RGeU)) :: ((IBrIf
+    (Stdlib.Int.succ 0)) :: ((ILocalGet lrow0) :: ((ILoad (I64, None,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet lx) :: ((IBlock (None,
+    ((ILocalGet lprev) :: ((ILocalGet lx) :: ((IRel (I64, RLtS)) :: ((IBrIf
+    0) :: ((ILocalGet lprev) :: ((ILocalGet lx) :: ((IRel (I64,
+    RNe)) :: ((IIf0 (None, (IUnreachable :: []), [])) :: ((ILocalGet
+    lrow0) :: ((IConst (I32, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BSub)) :: ((ILocalSet
+    lj) :: ((ILocalGet lj) :: ((ILoad (I64, None,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((ILocalGet
+    lrow0) :: ((ILoad (I64, None, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))) :: ((IRel (I64, RLtS)) :: ((IBrIf
+    0) :: ((ILocalGet lj) :: ((ILoad (I64, None,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((ILocalGet
+    lrow0) :: ((ILoad (I64, None, (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int))))) :: ((IRel (I64, RNe)) :: ((IIf0 (None,
+    (IUnreachable :: []), [])) :: ((ILocalGet lj) :: ((ILoad (I64, None,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))))) :: ((ILocalGet lrow0) :: ((ILoad (I64, None,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))))) :: ((IRel (I64, RLtS)) :: ((IBrIf
+    0) :: (IUnreachable :: []))))))))))))))))))))))))))))))))) :: ((ILocalGet
+    lx) :: ((ILocalSet lprev) :: ((ILocalGet lrow0) :: ((ILoad (I64, None,
     (N.of_nat
-      (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-        (Stdlib.Int.succ 0))))))))))))))))))))))))
-        (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ 0)))))))) kc0))))) :: ((ILocalSet
+        (Stdlib.Int.succ 0)))))))) kc0)))) :: ((ILocalSet
     lkey) :: ((ILocalGet lkey) :: ((ILocalGet lmin) :: ((ILocalGet
     lkey) :: ((ILocalGet lmin) :: ((IRel (I64,
     RLtS)) :: (ISelect :: ((ILocalSet lmin) :: ((ILocalGet
     lkey) :: ((ILocalGet lmax) :: ((ILocalGet lkey) :: ((ILocalGet
     lmax) :: ((IRel (I64, RGtS)) :: (ISelect :: ((ILocalSet
-    lmax) :: ((ILocalGet li) :: ((IConst (I32,
-    Big_int_Z.unit_big_int)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
-    li) :: ((IBr
-    0) :: []))))))))))))))))))))))))))))))))))))) :: []))) :: [])))))))))) :: []))
+    lmax) :: ((ILocalGet lrow0) :: ((IConst (I32,
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2
+    ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
+    lrow0) :: ((IBr
+    0) :: [])))))))))))))))))))))))))))))))))) :: []))) :: []))))))))))))))))))))))) :: []))
 
 (** val tfd_cond : instr list **)
 
@@ -58150,16 +58185,14 @@ let tfd_scan z0 kc0 v2 =
     then Big_int_Z.unit_big_int
     else (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
   in
-  (ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalSet li) :: ((IBlock (None,
-  ((ILoop (None, ((ILocalGet li) :: ((IEqz I32) :: ((IBrIf (Stdlib.Int.succ
-  0)) :: ((ILocalGet li) :: ((IConst (I32, Big_int_Z.unit_big_int)) :: ((IBin
-  (I32, BSub)) :: ((ILocalSet li) :: ((ILocalGet 0) :: ((ILocalGet
-  li) :: ((IConst (I32, (Big_int_Z.mult_int_big_int 2
+  (ILocalGet lend) :: ((ILocalSet lrow0) :: ((IBlock (None, ((ILoop (None,
+  ((ILocalGet lrow0) :: ((ILocalGet 0) :: ((IRel (I32, RLeU)) :: ((IBrIf
+  (Stdlib.Int.succ 0)) :: ((ILocalGet lrow0) :: ((IConst (I32,
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+  (Big_int_Z.mult_int_big_int 2
   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-  Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BMul0)) :: ((IBin (I32,
-  BAdd0)) :: ((ILocalSet lrow0) :: ((ILocalGet lT) :: ((ILocalGet
-  lrow0) :: ((ILoad (I64, None,
+  Big_int_Z.unit_big_int)))))) :: ((IBin (I32, BSub)) :: ((ILocalSet
+  lrow0) :: ((ILocalGet lT) :: ((ILocalGet lrow0) :: ((ILoad (I64, None,
   (N.of_nat
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -58167,18 +58200,17 @@ let tfd_scan z0 kc0 v2 =
   lmin) :: ((IBin (I64, BSub)) :: (IWrap :: ((IConst (I32,
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
   Big_int_Z.unit_big_int)))) :: ((IBin (I32, BShl)) :: ((IBin (I32,
-  BAdd0)) :: ((ILocalSet ls) :: ((ILocalGet ls) :: ((ILoad (I32, None,
+  BAdd0)) :: ((ILocalTee ls) :: ((ILoad (I32, None,
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IEqz
-  I32) :: ((IIf0 (None, ((ILocalGet ls) :: ((IConst (I64, z1)) :: ((IStore
-  (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalGet ls) :: ((IConst (I32,
-  f0)) :: ((IStore (I32, None, (Big_int_Z.mult_int_big_int 2
-  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-  Big_int_Z.unit_big_int))))) :: ((ILocalGet lm) :: ((IConst (I32,
-  Big_int_Z.unit_big_int)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
-  lm) :: [])))))))))), [])) :: ((ILocalGet ls) :: ((ILoad (I32, None,
+  (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((ILocalTee
+  lh) :: ((IEqz I32) :: ((IIf0 (None, ((ILocalGet ls) :: ((IConst (I64,
+  z1)) :: ((IStore (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalGet
+  ls) :: ((IConst (I32, f0)) :: ((IStore (I32, None,
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))) :: ((IConst (I32,
+  f0)) :: ((ILocalSet lh) :: ((ILocalGet lm) :: ((IConst (I32,
+  Big_int_Z.unit_big_int)) :: ((IBin (I32, BAdd0)) :: ((ILocalSet
+  lm) :: [])))))))))))), [])) :: ((ILocalGet lh) :: ((IConst (I32,
   Big_int_Z.unit_big_int)) :: ((IRel (I32, REq)) :: ((IIf0 (None, ((ILocalGet
   ls) :: ((ILoad (I64, None, Big_int_Z.zero_big_int)) :: ((ILocalGet
   lrow0) :: ((ILoad (I64, None,
@@ -58207,7 +58239,7 @@ let tfd_scan z0 kc0 v2 =
   None, (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
   (Big_int_Z.mult_int_big_int 2
   Big_int_Z.unit_big_int))))) :: []))))) :: [])))))))))))), [])) :: ((IBr
-  0) :: []))))))))))))))))))))))))))))))))))) :: []))) :: []))
+  0) :: []))))))))))))))))))))))))))))) :: []))) :: []))
 
 (** val tfd_emit : instr list **)
 
@@ -58274,7 +58306,8 @@ let tfd_body z0 kc0 v2 =
 let f_tabfold_dense z0 kc0 v2 = function
 | true ->
   { fn_params = (I32 :: []); fn_results = (I32 :: []); fn_locals =
-    (I32 :: (List.append tf_locals (I64 :: (I64 :: [])))); fn_body =
+    (I32 :: (List.append tf_locals (I64 :: (I64 :: (I32 :: (I64 :: []))))));
+    fn_body =
     (List.append ((ILocalGet 0) :: ((ILoad (I32, None,
       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
       Big_int_Z.unit_big_int)))) :: ((ILocalSet (Stdlib.Int.succ
@@ -58283,7 +58316,7 @@ let f_tabfold_dense z0 kc0 v2 = function
       (tfd_body z0 kc0 v2)) }
 | false ->
   { fn_params = (I32 :: (I32 :: [])); fn_results = (I32 :: []); fn_locals =
-    (List.append tf_locals (I64 :: (I64 :: []))); fn_body =
+    (List.append tf_locals (I64 :: (I64 :: (I32 :: (I64 :: []))))); fn_body =
     (tfd_body z0 kc0 v2) }
 
 type expr_oracle = int -> (int -> int) -> ctree -> ge option

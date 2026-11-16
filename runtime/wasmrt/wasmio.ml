@@ -394,10 +394,13 @@ let flat_of (c : codec) : codec =
   | _ ->
       let f = Array.map (fun r -> if r.flat then r else { cols = [||]; rs = 0; flat = true }) c in
       flat_memo := Some (c, f); f
-let rec structured_empty (c : codec) k (facts : C.value list list list) =
+let rec structured_empty_go (c : codec) k (facts : C.value list list list) =
   match facts with
   | [] -> true
-  | rows :: rest -> (k >= Array.length c || (Array.unsafe_get c k).flat || rows = []) && structured_empty c (k + 1) rest
+  | rows :: rest -> (k >= Array.length c || (Array.unsafe_get c k).flat || rows = []) && structured_empty_go c (k + 1) rest
+(* OL_WASM_EMPTY_FAST=0: always through Structured_codec, as before (A/B) *)
+let empty_fast = Sys.getenv_opt "OL_WASM_EMPTY_FAST" <> Some "0"
+let structured_empty c k facts = empty_fast && structured_empty_go c k facts
 let image_size c facts =
   if has_structured c then
     if structured_empty c 0 facts then image_size (flat_of c) facts else
