@@ -50,6 +50,7 @@ theories/IncrMemo.v
 theories/RecIndex.v
 theories/SecondaryTick.v
 theories/SparseIndex.v
+theories/SecondaryPatch.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v

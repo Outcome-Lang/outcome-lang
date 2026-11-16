@@ -235,12 +235,73 @@ let () =
   let original_table = (List.hd snapshot.C.ist_secondary).C.se_table in
   apply [f "ask" [999]];
   check ((List.hd (!state).C.ist_secondary).C.se_table = original_table) "miss dropped index";
+  (* A sparse write is followed row by row (SecondaryPatch): the index stays,
+     and its rows are the relation's own list after the write. *)
+  let shares_rows i = match i.C.ist_c, i.C.ist_secondary with
+    | C.CId (t,m,_,_,_), e :: _ -> (match C.tid t "item", e.C.se_table with
+        | Some id, Some table -> table.C.secondary_rows == C.iget m id
+        | _ -> false)
+    | _ -> false in
   apply [f "ask" [0]; f "put" [0;1;200]];
-  check (not (has_index !state)) "write failed to invalidate";
+  check (has_index !state) "sparse write dropped the index";
+  check (shares_rows !state) "patched index does not share the relation's rows";
   apply [f "ask" [0]]; apply [f "ask" [1]];
-  List.iter (fun ins -> apply ins; for j=0 to 12 do apply [f "ask" [j mod 17]] done)
+  List.iter (fun ins -> apply ins;
+      check (has_index !state) "sparse write dropped the index";
+      check (shares_rows !state) "patched rows are not the relation's";
+      for j=0 to 12 do apply [f "ask" [j mod 17]] done)
     [[f "erase" [1]]; [f "put" [300;15;10]]; [f "put" [2;2;201]];
-     [f "put" [2;2;201];f "put" [2;2;201]]; [f "erase" [999]]; []];
+     [f "put" [2;2;201];f "put" [2;2;201]]; [f "erase" [999]]; [];
+     [f "erase" [300]; f "put" [301;15;10]]; [f "put" [1;1;100]]];
+  (* A bulk rewrite is not followed row by row: the index is dropped, and
+     found again by later reads. *)
+  apply (List.init 80 (fun k -> f "put" [k;k mod 16;300]));
+  check (not (has_index !state)) "bulk write kept a row-by-row patch";
+  for j=0 to 15 do apply [f "ask" [j mod 17]] done;
+  check (has_index !state) "index not rebuilt after a bulk write";
+  (* A relation written between reads is still promoted, and then follows. *)
+  let busy = ref (C.ist_new_secondary 512 1000 p seed) and busy_ref = ref seed in
+  let bapply ins =
+    let next,want = require (C.tick 1000 p !busy_ref ins) in
+    let s,a,d,out = step !busy ins in
+    check (out=want && C.ist_db s=next) "written relation: tick/state agreement";
+    check (a=C.fresh next !busy_ref && d=C.fresh !busy_ref next) "written relation: exact delta";
+    accounted 512 s.C.ist_secondary; busy_ref:=next; busy:=s in
+  for j=0 to 19 do
+    bapply [f "ask" [j mod 17]]; bapply [f "put" [j;j mod 16;500+j]]; bapply [f "ask" [j mod 16]]
+  done;
+  check (has_index !busy) "relation written between reads was never promoted";
+  (* An index that outgrows its budget is dropped, not kept over it. *)
+  let tight = ref (C.ist_new_secondary 256 1000 p seed) and tight_ref = ref seed in
+  let tapply ins =
+    let next,want = require (C.tick 1000 p !tight_ref ins) in
+    let s,_,_,out = step !tight ins in
+    check (out=want && C.ist_db s=next) "tight budget: tick/state agreement";
+    accounted 256 s.C.ist_secondary; tight_ref:=next; tight:=s in
+  for j=0 to 15 do tapply [f "ask" [j mod 17]] done;
+  check (has_index !tight) "exact budget did not admit";
+  tapply [f "put" [300;15;10]];
+  check (not (has_index !tight)) "index grew past its budget";
+  tapply [f "ask" [15]];
+  (* The patch itself, against a table built from the new rows. *)
+  for _ = 1 to 3000 do
+    let row () = "r",[v (pick 30);v (pick 4)] in
+    let rows = C.norm (List.init (pick 40) (fun _ -> row ())) in
+    let adds = C.norm (List.init (pick 4) (fun _ -> row ())) in
+    let dels = C.norm (List.init (pick 4) (fun _ -> row ())) in
+    match C.table_patch (C.secondary_make 1 rows) (List.length rows) adds dels with
+    | None -> failwith "secondary_index: sorted table refused a patch"
+    | Some (t',size) ->
+        let rows' = C.norm (adds @ List.filter (fun x -> not (List.mem x dels)) rows) in
+        check (t'.C.secondary_rows = rows' && size = List.length rows' && t'.C.secondary_sorted) "patched rows and count";
+        for key = 0 to 4 do
+          check (C.secondary_get t'.C.secondary_buckets (v key) =
+            List.filter (fun (_,xs) -> C.guard_lookup 1 (v key) xs) rows') "patched bucket order/duplicates"
+        done
+  done;
+  check (C.table_patch (C.secondary_make 1 [("r",[v 2;v 0]);("r",[v 1;v 0])]) 2 [] [] = None) "unsorted table patched";
+  check (C.table_patch (C.secondary_make 1 [("r",[v 1;v 1])]) 1 [("r",[v 2])] [] = None) "row without the indexed column patched";
+  check (C.table_patch (C.secondary_make 1 [("r",[v 1;v 1])]) 1 [("r",[v 3;v 0]);("r",[v 2;v 0])] [] = None) "unsorted delta patched";
   let _,_,_,oldout = step snapshot [f "ask" [0]] in
   let _,wantold = require (C.tick 1000 p seed [f "ask" [0]]) in
   check (oldout=wantold && C.ist_db snapshot=seed) "fork modified old snapshot";

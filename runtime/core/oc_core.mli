@@ -7260,7 +7260,8 @@ val secondary_get : secondary_map -> value -> db
 val secondary_build : int -> db -> secondary_map
 
 type secondary_table = { secondary_column : int; secondary_rows : db;
-                         secondary_buckets : secondary_map }
+                         secondary_buckets : secondary_map;
+                         secondary_sorted : bool }
 
 val secondary_make : int -> db -> secondary_table
 
@@ -7402,6 +7403,42 @@ val citick_go_secondary :
   int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
   rcache -> secondary_cache -> rec_cache -> ((id_result
   option * rcache) * secondary_cache) * rec_cache
+
+val rows_del : fact -> db -> db
+
+val rows_add : fact -> db -> db
+
+val bucket_set : value -> db -> secondary_map -> secondary_map
+
+val patch_step :
+  bool -> int -> (secondary_map * int) -> fact -> (secondary_map * int) option
+
+val patch_steps :
+  bool -> int -> db -> (secondary_map * int) -> (secondary_map * int) option
+
+val apply_rows : db -> db -> db -> db
+
+val patch_all :
+  int -> db -> db -> (secondary_map * int) -> (secondary_map * int) option
+
+val patch_ready : secondary_table -> db -> db -> bool
+
+val table_patch_with :
+  secondary_table -> int -> db -> db -> (secondary_map * int) option ->
+  (secondary_table * int) option
+
+val table_patch :
+  secondary_table -> int -> db -> db -> (secondary_table * int) option
+
+val iset_rows : int -> db -> imap -> imap
+
+val spatch_entry :
+  rel list -> itab -> imap -> itab -> db -> db -> (imap * secondary_cache) ->
+  secondary_entry -> imap * secondary_cache
+
+val spatch :
+  rel list -> int -> itab -> imap -> itab -> db -> db -> imap ->
+  secondary_cache -> imap * secondary_cache
 
 type carry =
 | CNone0

@@ -1,8 +1,9 @@
 (** * Secondary indexes carried separately from the evaluator's state
 
     The data/state maps and recursive memo have exactly the old results.
-    Secondary metadata is immutable, bounded and discarded on restore or
-    writes to its relation. Nonrecursive reads of state relations use it;
+    Secondary metadata is immutable, bounded and discarded on restore; after
+    a tick that writes its relation it is patched or dropped
+    ([SecondaryPatch.spatch], in [IncrState.ist_tick]). Nonrecursive reads of state relations use it;
     recursive strata run on retained per-relation parts ([RecIndex]) when
     their plan allows, else through the recursive memo as before. *)
 From Stdlib Require Import List String Bool Lia.
@@ -164,7 +165,7 @@ Definition citick_go_secondary (budget : nat) (ic : icplan) (Po : option imap) (
       let (T4,M3) := iclear_n T3 irs M2 in
       let adds := norm ad in let dels := norm ([] ++ rm) in
       ((Some (T4,M3,[] ++ ch ++ irs,adds,dels,norm (flat_map (iget Mf) (ic_outs ic)),Mf), K'),
-       secondary_without (fact_rels adds ++ fact_rels dels ++ irs) c1, R')
+       secondary_without irs c1, R')
   | None => ((None, K'), [], [])
   end.
 

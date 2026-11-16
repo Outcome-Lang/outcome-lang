@@ -29869,13 +29869,14 @@ let rec secondary_build column = function
    | None -> m)
 
 type secondary_table = { secondary_column : int; secondary_rows : db;
-                         secondary_buckets : secondary_map }
+                         secondary_buckets : secondary_map;
+                         secondary_sorted : bool }
 
 (** val secondary_make : int -> db -> secondary_table **)
 
 let secondary_make column fs =
   { secondary_column = column; secondary_rows = fs; secondary_buckets =
-    (secondary_build column fs) }
+    (secondary_build column fs); secondary_sorted = (sorted_b fs) }
 
 (** val secondary_same : db -> db -> bool **)
 
@@ -30567,11 +30568,231 @@ let citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 r =
           ((((Some ((((((iclear_n t3 irs m2),
           (List.append [] (List.append ch0 irs))), adds), dels),
           (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'),
-          (secondary_without
-            (List.append (fact_rels adds) (List.append (fact_rels dels) irs))
-            c1)),
-          r')
+          (secondary_without irs c1)), r')
         | None -> (((None, k'), []), []))
+
+(** val rows_del : fact -> db -> db **)
+
+let rows_del f x =
+  fresh x (f :: [])
+
+(** val rows_add : fact -> db -> db **)
+
+let rows_add f x =
+  fst (merge0 (f :: []) x)
+
+(** val bucket_set : value -> db -> secondary_map -> secondary_map **)
+
+let bucket_set v b0 b1 =
+  match b0 with
+  | [] -> VMap.remove v b1
+  | _ :: _ -> VMap.add v b0 b1
+
+(** val patch_step :
+    bool -> int -> (secondary_map * int) -> fact -> (secondary_map * int)
+    option **)
+
+let patch_step add1 column st f =
+  match nth_error (snd f) column with
+  | Some v ->
+    let b0 = secondary_get (fst st) v in
+    let b' = if add1 then rows_add f b0 else rows_del f b0 in
+    Some ((bucket_set v b' (fst st)),
+    (sub (add (snd st) (length b')) (length b0)))
+  | None -> None
+
+(** val patch_steps :
+    bool -> int -> db -> (secondary_map * int) -> (secondary_map * int) option **)
+
+let rec patch_steps add1 column fs st =
+  match fs with
+  | [] -> Some st
+  | f :: rest ->
+    (match patch_step add1 column st f with
+     | Some st' -> patch_steps add1 column rest st'
+     | None -> None)
+
+(** val apply_rows : db -> db -> db -> db **)
+
+let apply_rows x adds dels =
+  fst (merge0 adds (fresh x dels))
+
+(** val patch_all :
+    int -> db -> db -> (secondary_map * int) -> (secondary_map * int) option **)
+
+let patch_all column adds dels st =
+  match patch_steps false column dels st with
+  | Some st1 -> patch_steps true column adds st1
+  | None -> None
+
+(** val patch_ready : secondary_table -> db -> db -> bool **)
+
+let patch_ready t0 adds dels =
+  (&&) ((&&) t0.secondary_sorted (sorted_b adds)) (sorted_b dels)
+
+(** val table_patch_with :
+    secondary_table -> int -> db -> db -> (secondary_map * int) option ->
+    (secondary_table * int) option **)
+
+let table_patch_with t0 _ adds dels = function
+| Some st' ->
+  Some ({ secondary_column = t0.secondary_column; secondary_rows =
+    (apply_rows t0.secondary_rows adds dels); secondary_buckets = (fst st');
+    secondary_sorted = true }, (snd st'))
+| None -> None
+
+(** val table_patch :
+    secondary_table -> int -> db -> db -> (secondary_table * int) option **)
+
+let table_patch t0 size0 adds dels =
+  if bool_dec (patch_ready t0 adds dels) true
+  then table_patch_with t0 size0 adds dels
+         (patch_all t0.secondary_column adds dels (t0.secondary_buckets,
+           size0))
+  else None
+
+(** val iset_rows : int -> db -> imap -> imap **)
+
+let iset_rows i l0 m =
+  match NMap.find i m with
+  | Some en -> NMap.add i ((ready_rows l0), (snd en)) m
+  | None -> m
+
+(** val spatch_entry :
+    rel list -> itab -> imap -> itab -> db -> db -> (imap * secondary_cache)
+    -> secondary_entry -> imap * secondary_cache **)
+
+let spatch_entry nh oldT oldM t0 adds dels st e =
+  let (m, acc) = st in
+  let r = e.se_relation in
+  let ra = rel_rows r adds in
+  let rd = rel_rows r dels in
+  (match ra with
+   | [] ->
+     (match rd with
+      | [] -> (m, (e :: acc))
+      | _ :: _ ->
+        if small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+             (Stdlib.Int.succ
+             0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+             ra rd
+        then (match e.se_table with
+              | Some t1 ->
+                if (&&) (mem0 r nh)
+                     (secondary_same (ientry_facts (ifind oldT oldM r))
+                       t1.secondary_rows)
+                then (match table_patch t1 e.se_size ra rd with
+                      | Some p ->
+                        let (t', size') = p in
+                        (match tid t0 r with
+                         | Some i ->
+                           ((iset_rows i t'.secondary_rows m),
+                             ({ se_relation = r; se_column = e.se_column;
+                             se_rows = t'.secondary_rows; se_wait = 0;
+                             se_size = size'; se_table = (Some t') } :: acc))
+                         | None -> (m, acc))
+                      | None -> (m, acc))
+                else (m, acc)
+              | None ->
+                ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                   (fun _ -> (m, acc))
+                   (fun _ -> (m, ({ se_relation = r; se_column = e.se_column;
+                   se_rows = (ientry_facts (ifind t0 m r)); se_wait =
+                   e.se_wait; se_size = 0; se_table =
+                   None } :: acc)))
+                   e.se_wait))
+        else (m, acc))
+   | _ :: _ ->
+     if small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ
+          0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+          ra rd
+     then (match e.se_table with
+           | Some t1 ->
+             if (&&) (mem0 r nh)
+                  (secondary_same (ientry_facts (ifind oldT oldM r))
+                    t1.secondary_rows)
+             then (match table_patch t1 e.se_size ra rd with
+                   | Some p ->
+                     let (t', size') = p in
+                     (match tid t0 r with
+                      | Some i ->
+                        ((iset_rows i t'.secondary_rows m), ({ se_relation =
+                          r; se_column = e.se_column; se_rows =
+                          t'.secondary_rows; se_wait = 0; se_size = size';
+                          se_table = (Some t') } :: acc))
+                      | None -> (m, acc))
+                   | None -> (m, acc))
+             else (m, acc)
+           | None ->
+             ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> (m, acc))
+                (fun _ -> (m, ({ se_relation = r; se_column = e.se_column;
+                se_rows = (ientry_facts (ifind t0 m r)); se_wait = e.se_wait;
+                se_size = 0; se_table = None } :: acc)))
+                e.se_wait))
+     else (m, acc))
+
+(** val spatch :
+    rel list -> int -> itab -> imap -> itab -> db -> db -> imap ->
+    secondary_cache -> imap * secondary_cache **)
+
+let spatch nh budget oldT oldM t0 adds dels m cache0 =
+  match adds with
+  | [] ->
+    (match dels with
+     | [] -> (m, cache0)
+     | _ :: _ ->
+       (match cache0 with
+        | [] -> (m, cache0)
+        | _ :: _ ->
+          let (m', acc) =
+            fold_left (spatch_entry nh oldT oldM t0 adds dels) cache0 (m, [])
+          in
+          (m', (secondary_fit budget (rev acc)))))
+  | _ :: _ ->
+    (match cache0 with
+     | [] -> (m, cache0)
+     | _ :: _ ->
+       let (m', acc) =
+         fold_left (spatch_entry nh oldT oldM t0 adds dels) cache0 (m, [])
+       in
+       (m', (secondary_fit budget (rev acc))))
 
 type carry =
 | CNone0
@@ -30724,13 +30945,17 @@ let ist_tick i inputs =
                     repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
                       m adds dels t' m'
                   in
+                  let (ms, secondary2) =
+                    spatch (ist_plan i).ip_nh i.ist_sbudget t0 m t' adds dels
+                      mr secondary'
+                  in
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                   i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary =
-                  secondary'; ist_rec = rec'; ist_store =
+                  secondary2; ist_rec = rec'; ist_store =
                   (state_view i.ist_store
-                    (snapshot_rows (ist_plan i).ip_nh t' mr) adds dels);
-                  ist_c = (CId (t', mr, d',
+                    (snapshot_rows (ist_plan i).ip_nh t' ms) adds dels);
+                  ist_c = (CId (t', ms, d',
                   (match po with
                    | Some _ -> Some mf
                    | None -> None),

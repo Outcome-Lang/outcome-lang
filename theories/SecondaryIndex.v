@@ -5,7 +5,7 @@
     never the result of a scan. Only repeated scans of unchanged, sufficiently
     large state relations are promoted. One column per relation, at most eight
     relations, and a caller-supplied total indexed-row budget bound retention. *)
-From Stdlib Require Import List String Bool Arith Lia.
+From Stdlib Require Import List String Bool Arith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Incr IncrProof Plan ReadPlan GridPlan.
 Import ListNotations.
 Open Scope list_scope.
@@ -41,15 +41,20 @@ Proof.
       * fold (secondary_get (secondary_build column fs) v). apply IH.
 Qed.
 
+(** [secondary_sorted]: whether the rows were found strictly sorted when the
+    table was built; a sorted table can follow sparse writes ([SecondaryPatch]). *)
 Record secondary_table := mk_secondary_table {
   secondary_column : nat;
   secondary_rows : db;
   secondary_buckets : secondary_map;
+  secondary_sorted : bool;
   secondary_correct : forall v, secondary_get secondary_buckets v =
-    filter (fun f => guard_lookup secondary_column v (snd f)) secondary_rows
+    filter (fun f => guard_lookup secondary_column v (snd f)) secondary_rows;
+  secondary_sorted_ok : secondary_sorted = true -> StronglySorted flt secondary_rows
 }.
 Definition secondary_make (column : nat) (fs : db) : secondary_table :=
-  mk_secondary_table column fs (secondary_build column fs) (secondary_build_correct column fs).
+  mk_secondary_table column fs (secondary_build column fs) (sorted_b fs)
+    (secondary_build_correct column fs) (sorted_b_sorted fs).
 
 (** The extraction shortcut checks physical identity before this exact
     structural equality. False negatives would merely miss reuse; unlike a
