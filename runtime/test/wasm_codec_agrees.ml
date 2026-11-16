@@ -276,6 +276,58 @@ let realizations_agree () =
   done;
   Printf.printf "wasm codec: native encode agrees with the extracted definition on %d inputs, native decode on %d memories; through a view (Wasmio.write_image, write_view, decode) on %d inputs and %d memories\n%!" rounds !n rounds !nv
 
+(* Wasmio.Structured (the codec the Wasm host uses) on relations with
+   structured columns (lists, pairs, sums): when no such relation has
+   facts it takes the flat writer, otherwise the structured encoder; either
+   way image_size, write_image and write_view give Structured_codec's image
+   byte for byte (and refuse what it refuses), padding included, nothing
+   written outside the image. *)
+let structured_agree () =
+  let s_tys = [| TList TInt; TProd (TInt, TStr); TSum (TInt, TUnit); TList TStr |] in
+  let rec sval t =
+    if Random.int 300 = 0 then VStr "wrong type" else
+    match t with
+    | TList te -> List.fold_left (fun acc _ -> VCons (sval te, acc)) VNil (List.init (Random.int 4) Fun.id)
+    | TSum (a, b) -> if Random.bool () then VInl (sval a) else VInr (sval b)
+    | TProd (a, b) -> VPair (sval a, sval b)
+    | t -> rand_val t in
+  let n = ref 0 and fast = ref 0 in
+  for _ = 1 to rounds / 4 do
+    let rels = List.init (1 + Random.int 5) (fun _ ->
+      let structured = Random.int 3 = 0 in
+      let ts = List.init (Random.int 4 + (if structured then 0 else 1)) (fun _ -> rand_ty ()) in
+      let ts = if structured then ts @ [ s_tys.(Random.int (Array.length s_tys)) ] else ts in
+      let rows = if structured && Random.int 3 > 0 then [] else List.init (Random.int 4) (fun _ -> List.map sval ts) in
+      (ts, rows)) in
+    let schemas = List.map fst rels and facts = List.map snd rels in
+    let c = Wasmio.Structured.prepare schemas in
+    let base = 8 * Random.int 64 in
+    let want = Wasmio.Structured.reference_encode schemas facts base in
+    if Wasmio.Structured.has_structured c && not (Wasmio.Structured.rows_structured c facts) then incr fast;
+    incr n;
+    let sz = Wasmio.Structured.image_size c facts in
+    (match want with
+     | Some img -> if sz <> String.length img then fail "Structured.image_size: %d, not %d" sz (String.length img)
+     | None -> if sz >= 0 && Wasmio.Structured.rows_structured c facts then fail "Structured.image_size accepted a refused image");
+    let check what r vlen v junk =
+      match want with
+      | Some img when r ->
+          for k = 0 to vlen - 1 do
+            let w = if k >= base && k < base + String.length img then img.[k - base] else junk.[k] in
+            if v.{k} <> w then fail "Structured.%s: byte %d differs" what k
+          done
+      | Some _ -> fail "Structured.%s refused an image the encoder makes" what
+      | None -> if r then fail "Structured.%s accepted what the encoder refuses" what in
+    let vlen = base + max sz 0 + Random.int 64 in
+    let junk = String.init vlen (fun _ -> Char.chr (Random.int 256)) in
+    let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout vlen in
+    String.iteri (fun k ch -> v.{k} <- ch) junk;
+    check "write_view" (Wasmio.Structured.write_view c v base facts >= 0) vlen v junk;
+    String.iteri (fun k ch -> v.{k} <- ch) junk;
+    check "write_image" (sz >= 0 && Wasmio.Structured.write_image c v base sz facts) vlen v junk
+  done;
+  Printf.printf "wasm codec: Wasmio.Structured agrees with the structured encoder on %d inputs (%d through the flat writer, structured relations empty)\n%!" !n !fast
+
 let traps () =
   let m = ok (Wasmrt.compile (assemble "wasm_codec_traps" trap_module)) in
   let i = ok (Wasmrt.instantiate m) in
@@ -418,11 +470,100 @@ let codec_bench () =
   Printf.printf "wasm codec bench: 1000 rows (int, str, bool), %d bytes: extracted encode %.1f us, decode %.1f us; native encode %.1f us, decode %.1f us (best of 5)%s"
     (String.length img) te td ten tdn "\n"
 
+(* Wasmio.Structured's writers against Structured_codec.encode: the same
+   image byte for byte, in particular through the flat fast path taken when
+   every relation with structured columns is passed without rows (a step's
+   view inputs), and the same refusals. *)
+let empty_structured_agree () =
+  let module W = Wasmio.Structured in
+  let structured_tys = [| TList TInt; TProd (TInt, TStr); TList (TProd (TInt, TStr)); TSum (TInt, TUnit) |] in
+  let fast = ref 0 in
+  for _ = 1 to 3000 do
+    let rels = List.init (1 + Random.int 6) (fun _ ->
+      if Random.int 3 = 0 then
+        (List.init (1 + Random.int 3) (fun _ -> if Random.bool () then structured_tys.(Random.int 4) else flat_tys.(Random.int 4)), [])
+      else rand_rel ()) in
+    let schemas = List.map fst rels and facts = List.map snd rels in
+    if Wasmio.structured schemas then begin
+      if List.for_all (fun (ts, rows) -> List.for_all flat ts || rows = []) rels then incr fast;
+      let base = 8 * Random.int 64 in
+      let c = W.prepare schemas in
+      let want = Wasmio.Structured_codec.encode schemas facts base in
+      let n = base + 64 + (match want with Some img -> String.length img | None -> 4096) in
+      let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout n in
+      let same what img =
+        for k = 0 to String.length img - 1 do
+          if v.{base + k} <> img.[k] then fail "Wasmio.Structured.%s: byte %d differs from Structured_codec.encode" what k
+        done;
+        for k = 0 to n - 1 do
+          if (k < base || k >= base + String.length img) && v.{k} <> 'ª' then fail "Wasmio.Structured.%s wrote outside the image" what
+        done in
+      Bigarray.Array1.fill v 'ª';
+      let r = W.write_view c v base facts in
+      (match want with
+       | None -> if r >= 0 then fail "Wasmio.Structured.write_view accepted what Structured_codec.encode refuses"
+       | Some img ->
+           if r <> String.length img then fail "Wasmio.Structured.write_view: %d, not the image's %d bytes" r (String.length img);
+           same "write_view" img;
+           if W.image_size c facts <> String.length img then fail "Wasmio.Structured.image_size <> the image's length";
+           Bigarray.Array1.fill v 'ª';
+           if not (W.write_image c v base (String.length img) facts) then fail "Wasmio.Structured.write_image refused";
+           same "write_image" img)
+    end
+  done;
+  Printf.printf "wasm codec: structured writers agree with Structured_codec.encode (%d images through the empty-view fast path)
+%!" !fast
+
+(* Wasmio.decode_reusing against Wasmio.decode: the same facts on every
+   call, whatever the previous call decoded; a long string whose bytes did
+   not change is the previous call's own string. *)
+let reuse_agrees () =
+  let long () = String.init (Wasmio.reuse_min + Random.int 3000) (fun _ -> alphabet.[Random.int (String.length alphabet)]) in
+  let shared = ref 0 and calls = ref 0 in
+  for _ = 1 to 300 do
+    let schemas = [ [ TInt; TStr ]; [ TStr; TBool; TStr ] ] in
+    let c = Wasmio.prepare schemas in
+    let r = Wasmio.reuse () in
+    let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout (1 lsl 16) in
+    let facts = ref [ List.init (Random.int 4) (fun k -> [ VInt (z k); VStr (if Random.bool () then long () else rand_str ()) ]);
+                      List.init (Random.int 3) (fun _ -> [ VStr (long ()); VBool (Random.bool ()); VStr (rand_str ()) ]) ] in
+    let prev = ref None in
+    for step = 1 to 6 do
+      (* every third step changes the last byte of some long strings *)
+      if step mod 3 = 0 then
+        facts := List.map (List.map (List.map (fun x -> match x with
+          | VStr s when String.length s >= Wasmio.reuse_min && Random.int 3 = 0 ->
+              VStr (String.mapi (fun i ch -> if i = String.length s - 1 then (if ch = 'a' then 'b' else 'a') else ch) s)
+          | x -> x))) !facts;
+      Bigarray.Array1.fill v '\x55';
+      let base = 8 * Random.int 64 in
+      if Wasmio.write_view c v base !facts < 0 then fail "reuse: the image was refused";
+      let plain = Wasmio.decode c v base and got = Wasmio.decode_reusing r c v base in
+      incr calls;
+      if plain <> Some !facts || got <> plain then fail "Wasmio.decode_reusing disagrees with Wasmio.decode";
+      let longs rows = List.concat_map (List.concat_map (List.filter_map (function
+        | VStr s when String.length s >= Wasmio.reuse_min -> Some s | _ -> None))) rows in
+      (match !prev, got with
+       | Some old_rows, Some new_rows ->
+           List.iter (fun s ->
+             match List.find_opt (fun o -> o = s) (longs old_rows) with
+             | Some _ -> if List.exists (fun o -> o == s) (longs old_rows) then incr shared
+                         else fail "Wasmio.decode_reusing copied a long string it had"
+             | None -> ()) (longs new_rows)
+       | _ -> ());
+      prev := got
+    done
+  done;
+  Printf.printf "wasm codec: decode_reusing agrees with decode on %d decodes (%d long strings shared)\n%!" !calls !shared
+
 let () =
   Random.init 7;
   if Sys.getenv_opt "WASM_CODEC_BENCH" = Some "1" then (codec_bench (); exit 0);
   codec_round_trips ();
   realizations_agree ();
+  structured_agree ();
+  empty_structured_agree ();
+  reuse_agrees ();
   if not Wasmrt.available then print_endline "wasmrt: built without wasmtime, instance checks skipped"
   else if not (have_wasm_tools ()) then print_endline "wasmrt: wasm-tools not found, instance checks skipped"
   else (traps (); limits ())

@@ -5,8 +5,8 @@
     never the result of a scan. Only repeated scans of unchanged, sufficiently
     large state relations are promoted. One column per relation, at most eight
     relations, and a caller-supplied total indexed-row budget bound retention. *)
-From Stdlib Require Import List String Bool Arith Lia.
-From OC Require Import Types Order Expr Rules Safety Semantics Incr IncrProof Plan ReadPlan GridPlan.
+From Stdlib Require Import List String Bool Arith Lia Sorting.Sorted.
+From OC Require Import Types Order Expr Rules Safety Semantics Incr IncrProof Plan ReadPlan GridPlan SecondaryOrder.
 Import ListNotations.
 Open Scope list_scope.
 
@@ -41,15 +41,20 @@ Proof.
       * fold (secondary_get (secondary_build column fs) v). apply IH.
 Qed.
 
+(** [secondary_sorted]: whether the rows were found strictly sorted when the
+    table was built; a sorted table can follow sparse writes ([SecondaryPatch]). *)
 Record secondary_table := mk_secondary_table {
   secondary_column : nat;
   secondary_rows : db;
   secondary_buckets : secondary_map;
+  secondary_sorted : bool;
   secondary_correct : forall v, secondary_get secondary_buckets v =
-    filter (fun f => guard_lookup secondary_column v (snd f)) secondary_rows
+    filter (fun f => guard_lookup secondary_column v (snd f)) secondary_rows;
+  secondary_sorted_ok : secondary_sorted = true -> StronglySorted flt secondary_rows
 }.
 Definition secondary_make (column : nat) (fs : db) : secondary_table :=
-  mk_secondary_table column fs (secondary_build column fs) (secondary_build_correct column fs).
+  mk_secondary_table column fs (secondary_build column fs) (sorted_b fs)
+    (secondary_build_correct column fs) (sorted_b_sorted fs).
 
 (** The extraction shortcut checks physical identity before this exact
     structural equality. False negatives would merely miss reuse; unlike a
@@ -58,13 +63,21 @@ Definition secondary_same (a b : db) : bool := facts_eqb a b.
 Lemma secondary_same_eq : forall a b, secondary_same a b = true -> a = b.
 Proof. exact facts_eqb_eq. Qed.
 
+(** [se_order]: the table's buckets ordered for a range guard
+    ([SecondaryOrder]); [se_owait] counts the range reads seen without one,
+    and it is built at [se_oneed] of them (which doubles each time a write
+    drops an order, so a relation written between reads stops paying for
+    orders it cannot keep). *)
 Record secondary_entry := mk_secondary_entry {
   se_relation : rel;
   se_column : nat;
   se_rows : db;
   se_wait : nat;
   se_size : nat;
-  se_table : option secondary_table
+  se_table : option secondary_table;
+  se_order : option order_table;
+  se_owait : nat;
+  se_oneed : nat
 }.
 Definition secondary_cache := list secondary_entry.
 
@@ -93,22 +106,22 @@ Definition secondary_store (budget : nat) (e : secondary_entry) (cache : seconda
   secondary_fit budget (e :: firstn 7 (secondary_without [se_relation e] cache)).
 
 Definition secondary_fresh (r : rel) (column : nat) (fs : db) : secondary_entry :=
-  mk_secondary_entry r column fs (if secondary_at_least 128 fs then 1 else 0) 0 None.
+  mk_secondary_entry r column fs (if secondary_at_least 128 fs then 1 else 0) 0 None None 0 8.
 
 Definition secondary_advance (budget : nat) (cache : secondary_cache) (e : secondary_entry) : secondary_entry :=
   match se_table e, se_wait e with
   | Some _, _ | _, 0 => e
   | None, S _ =>
       if se_wait e <? 8 then
-        mk_secondary_entry (se_relation e) (se_column e) (se_rows e) (S (se_wait e)) 0 None
+        mk_secondary_entry (se_relation e) (se_column e) (se_rows e) (S (se_wait e)) 0 None None 0 (se_oneed e)
       else
         match secondary_size (budget - secondary_used (secondary_without [se_relation e] cache)) (se_rows e) with
         | Some n =>
             let t := secondary_make (se_column e) (se_rows e) in
             if 4 <=? VMap.cardinal (secondary_buckets t) then
-              mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 n (Some t)
-            else mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 0 None
-        | None => mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 0 None
+              mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 n (Some t) None 0 (se_oneed e)
+            else mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 0 None None 0 (se_oneed e)
+        | None => mk_secondary_entry (se_relation e) (se_column e) (se_rows e) 0 0 None None 0 (se_oneed e)
         end
   end.
 
@@ -153,15 +166,33 @@ Qed.
 
 Inductive secondary_step :=
 | SOrd (st : rstep)
-| SIndexed (r : rel) (v : guard_value) (os : list colop) (t : secondary_table).
+| SIndexed (r : rel) (v : guard_value) (os : list colop) (t : secondary_table)
+(* an indexed scan whose next step is an upper bound [h] on a column it binds *)
+| SRanged (r : rel) (v : guard_value) (os : list colop) (t : secondary_table) (h : grid_half) (o : order_table).
+
+Definition indexed_ok (r : rel) (v : guard_value) (os : list colop) (t : secondary_table) (st : rstep) : Prop :=
+  exists e, st = RScan r e KNone os /\ guard_of 0 os = Some (secondary_column t, v) /\
+    secondary_rows t = match e with Some (fs, _) => rows_force fs | None => [] end.
 
 Definition secondary_step_ok (s : secondary_step) (st : rstep) : Prop :=
   match s with
   | SOrd x => x = st
-  | SIndexed r v os t => exists e,
-      st = RScan r e KNone os /\ guard_of 0 os = Some (secondary_column t, v) /\
-      secondary_rows t = match e with Some (fs, _) => rows_force fs | None => [] end
+  | SIndexed r v os t => indexed_ok r v os t st
+  | SRanged _ _ _ _ _ _ => False
   end.
+
+Definition ranged_ok (r : rel) (v : guard_value) (os : list colop) (t : secondary_table) (h : grid_half)
+    (o : order_table) (st next : rstep) : Prop :=
+  indexed_ok r v os t st /\ secondary_sorted t = true /\
+  ot_column o = secondary_column t /\ ot_rows o = secondary_rows t /\ ot_os o = os /\ ot_slot o = gh_slot h /\
+  exists e', next = RIf e' /\ grid_upper (grid_nbinds os) (ce_t e') = Some h.
+
+Inductive secondary_steps_ok : list secondary_step -> list rstep -> Prop :=
+| sso_nil : secondary_steps_ok [] []
+| sso_step : forall s st p rp, secondary_step_ok s st -> secondary_steps_ok p rp ->
+    secondary_steps_ok (s :: p) (st :: rp)
+| sso_ranged : forall r v os t h o st next p rp, ranged_ok r v os t h o st next ->
+    secondary_steps_ok p (next :: rp) -> secondary_steps_ok (SRanged r v os t h o :: p) (st :: next :: rp).
 
 Definition secondary_prepare_one (budget : nat) (allowed : rel -> bool) (st : rstep) (cache : secondary_cache)
   : secondary_step * secondary_cache :=
@@ -188,29 +219,136 @@ Proof.
   exists (Some (fs,ix)). repeat split; auto. rewrite C. exact G.
 Qed.
 
+(** *** The ordered buckets of a table, when a range guard follows its scan *)
+
+Definition range_hint (os : list colop) (rest : list rstep) : option grid_half :=
+  match rest with RIf e :: _ => grid_upper (grid_nbinds os) (ce_t e) | _ => None end.
+
+Lemma table_buckets : forall t key b, VMap.find key (secondary_buckets t) = Some b ->
+  b = filter (fun f => guard_lookup (secondary_column t) key (snd f)) (secondary_rows t).
+Proof. intros t key b E. rewrite <- (secondary_correct t key). unfold secondary_get. rewrite E. reflexivity. Qed.
+
+Definition order_checked (t : secondary_table) (os : list colop) (h : grid_half) (o : order_table) : bool :=
+  Nat.eqb (ot_column o) (secondary_column t) && secondary_same (ot_rows o) (secondary_rows t)
+  && colops_eqb (ot_os o) os && Nat.eqb (ot_slot o) (gh_slot h).
+
+Definition order_fits (t : secondary_table) (os : list colop) (h : grid_half) (o : order_table) : Prop :=
+  ot_column o = secondary_column t /\ ot_rows o = secondary_rows t /\ ot_os o = os /\ ot_slot o = gh_slot h.
+
+Lemma order_checked_ok : forall t os h o, order_checked t os h o = true -> order_fits t os h o.
+Proof.
+  intros t os h o H. unfold order_checked in H.
+  apply andb_true_iff in H as [H Hs]. apply andb_true_iff in H as [H Ho]. apply andb_true_iff in H as [Hc Hr].
+  split; [apply Nat.eqb_eq, Hc |]. split; [apply secondary_same_eq, Hr |].
+  split; [apply colops_eqb_eq, Ho | apply Nat.eqb_eq, Hs].
+Qed.
+
+Definition entry_with_order (e : secondary_entry) (o : option order_table) (waited : nat) : secondary_entry :=
+  mk_secondary_entry (se_relation e) (se_column e) (se_rows e) (se_wait e) (se_size e) (se_table e) o waited (se_oneed e).
+
+(** The order of sorted table [t] for the bound [h]: the retained one when it
+    is of this table and guard, else built once enough range reads have
+    asked for it. Any other entry state leaves the scan to its bucket. *)
+Definition secondary_order (budget : nat) (r : rel) (t : secondary_table) (os : list colop) (h : grid_half)
+    (cache : secondary_cache) : option order_table * secondary_cache :=
+  if secondary_sorted t then
+    match secondary_find r cache with
+    | Some e =>
+        match se_order e with
+        | Some o => (if order_checked t os h o then Some o else None, cache)
+        | None =>
+            if se_oneed e <=? S (se_owait e) then
+              let o := order_make (secondary_column t) (secondary_rows t) os (gh_slot h) (secondary_buckets t)
+                         (table_buckets t) in
+              (Some o, secondary_store budget (entry_with_order e (Some o) 0) cache)
+            else (None, secondary_store budget (entry_with_order e None (S (se_owait e))) cache)
+        end
+    | None => (None, cache)
+    end
+  else (None, cache).
+
+Lemma secondary_order_ok : forall budget r t os h cache o cache',
+  secondary_order budget r t os h cache = (Some o, cache') -> secondary_sorted t = true /\ order_fits t os h o.
+Proof.
+  intros budget r t os h cache o cache' E. unfold secondary_order in E.
+  destruct (secondary_sorted t) eqn:Hsorted; [| discriminate]. split; [reflexivity |].
+  destruct (secondary_find r cache) as [e|]; [| discriminate].
+  destruct (se_order e) as [o'|].
+  - destruct (order_checked t os h o') eqn:C; [| discriminate]. injection E as <- _. apply order_checked_ok, C.
+  - destruct (se_oneed e <=? S (se_owait e)); [| discriminate]. injection E as <- _. repeat split.
+Qed.
+
+Definition secondary_ranged (budget : nat) (rest : list rstep) (s : secondary_step) (cache : secondary_cache)
+  : secondary_step * secondary_cache :=
+  match s with
+  | SIndexed r v os t =>
+      match range_hint os rest with
+      | Some h =>
+          let (oo, cache') := secondary_order budget r t os h cache in
+          (match oo with Some o => SRanged r v os t h o | None => s end, cache')
+      | None => (s, cache)
+      end
+  | _ => (s, cache)
+  end.
+
 Fixpoint secondary_prepare (budget : nat) (allowed : rel -> bool) (p : list rstep) (cache : secondary_cache)
   : list secondary_step * secondary_cache :=
   match p with
   | [] => ([], cache)
   | st :: rest =>
-      let (s, cache1) := secondary_prepare_one budget allowed st cache in
+      let (s0, cache0) := secondary_prepare_one budget allowed st cache in
+      let (s, cache1) := secondary_ranged budget rest s0 cache0 in
       let (p', cache2) := secondary_prepare budget allowed rest cache1 in (s :: p', cache2)
   end.
 
 Lemma secondary_prepare_ok : forall p budget allowed cache,
-  Forall2 secondary_step_ok (fst (secondary_prepare budget allowed p cache)) p.
+  secondary_steps_ok (fst (secondary_prepare budget allowed p cache)) p.
 Proof.
   induction p as [|st p IH]; intros budget allowed cache; [constructor |].
   cbn [secondary_prepare]. pose proof (secondary_prepare_one_ok budget allowed st cache) as H.
-  destruct (secondary_prepare_one budget allowed st cache) as [s c1]. cbn [fst] in H.
-  pose proof (IH budget allowed c1) as Hp.
-  destruct (secondary_prepare budget allowed p c1) as [p' c2]. cbn [fst] in *. constructor; assumption.
+  destruct (secondary_prepare_one budget allowed st cache) as [s0 c0]. cbn [fst] in H.
+  assert (R : forall c1, secondary_steps_ok (fst (secondary_prepare budget allowed p c1)) p ->
+            secondary_steps_ok (s0 :: fst (secondary_prepare budget allowed p c1)) (st :: p))
+    by (intros c1 Hp; constructor; assumption).
+  unfold secondary_ranged. destruct s0 as [x|r v os t|r v os t h o];
+    try (specialize (R c0 (IH budget allowed c0)); destruct (secondary_prepare budget allowed p c0) as [p' c2]; exact R).
+  destruct (range_hint os p) as [h|] eqn:Hh;
+    [| specialize (R c0 (IH budget allowed c0)); destruct (secondary_prepare budget allowed p c0) as [p' c2]; exact R].
+  destruct (secondary_order budget r t os h c0) as [[o|] c1] eqn:Eo;
+    [| specialize (R c1 (IH budget allowed c1)); destruct (secondary_prepare budget allowed p c1) as [p' c2]; exact R].
+  destruct (secondary_order_ok _ _ _ _ _ _ _ _ Eo) as [Hs [Hc [Hr [Ho Hl]]]].
+  unfold range_hint in Hh. destruct p as [|next rp]; [discriminate |].
+  destruct next as [| |e'|e'|e']; try discriminate.
+  pose proof (IH budget allowed c1) as Hp. destruct (secondary_prepare budget allowed (RIf e' :: rp) c1) as [p' c2].
+  cbn [fst] in *. apply sso_ranged; [| exact Hp].
+  split; [exact H |]. split; [exact Hs |]. split; [exact Hc |]. split; [exact Hr |]. split; [exact Ho |].
+  split; [exact Hl |]. exists e'. split; [reflexivity | exact Hh].
 Qed.
 
 Definition secondary_lookup (v : guard_value) (t : secondary_table) (sv : list value) : db :=
   match v with
   | GuardConst v => secondary_get (secondary_buckets t) v
   | GuardSlot n => match nth_error sv n with Some v => secondary_get (secondary_buckets t) v | None => [] end
+  end.
+
+Definition guard_key (v : guard_value) (sv : list value) : option value :=
+  match v with GuardConst c => Some c | GuardSlot n => nth_error sv n end.
+
+Lemma secondary_lookup_key : forall v t sv,
+  secondary_lookup v t sv = match guard_key v sv with Some key => secondary_get (secondary_buckets t) key | None => [] end.
+Proof. intros [c|n] t sv; reflexivity. Qed.
+
+(** The rows of the bucket that can pass the bound, in the bucket's order;
+    the whole bucket when it has no ordered list. *)
+Definition ranged_lookup (v : guard_value) (t : secondary_table) (h : grid_half) (o : order_table)
+    (sv : list value) : db :=
+  match guard_key v sv with
+  | Some key =>
+      match VMap.find key (ot_map o) with
+      | Some L => match grid_high h sv with Some hi => orows hi L | None => [] end
+      | None => secondary_get (secondary_buckets t) key
+      end
+  | None => []
   end.
 
 Lemma secondary_lookup_filter : forall v t sv,
@@ -229,6 +367,10 @@ Fixpoint secondary_exec (p : list secondary_step) (sv : list value) : list (list
       flat_map (fun f => if String.eqb (fst f) r then
         match exec_cols os sv (snd f) with Some sv' => secondary_exec rest sv' | None => [] end
         else []) (secondary_lookup v t sv)
+  | SRanged r v os t h o :: rest =>
+      flat_map (fun f => if String.eqb (fst f) r then
+        match exec_cols os sv (snd f) with Some sv' => secondary_exec rest sv' | None => [] end
+        else []) (ranged_lookup v t h o sv)
   | SOrd st :: rest =>
       match st with
       | RScan r e k os =>
@@ -251,12 +393,55 @@ Proof.
   rewrite (H f E). cbn. exact IH.
 Qed.
 
-Theorem secondary_exec_eq : forall p rp, Forall2 secondary_step_ok p rp ->
+Lemma indexed_exec_eq : forall r v os t st p rp, indexed_ok r v os t st ->
+  (forall sv, secondary_exec p sv = rexec rp sv) ->
+  forall sv, secondary_exec (SIndexed r v os t :: p) sv = rexec (st :: rp) sv.
+Proof.
+  intros r v os t st p rp [e [-> [G F]]] IH sv. cbn [secondary_exec rexec ecands kval].
+  rewrite secondary_lookup_filter, <- G, F.
+  rewrite secondary_filter_flat.
+  + apply flat_map_ext. intros [rr vs]. cbn [fst snd]. destruct (String.eqb rr r); [| reflexivity].
+    destruct (exec_cols os sv vs); [apply IH | reflexivity].
+  + intros [rr vs] B. cbn [fst snd] in *. destruct (String.eqb rr r); [| reflexivity].
+    destruct (exec_cols os sv vs) as [out|] eqn:E; [| reflexivity].
+    pose proof (guard_of_necessary os [] sv vs out E) as P. cbn [List.length app] in P. congruence.
+Qed.
+
+Lemma flat_map_dead : forall {A B} (g : A -> list B) l, (forall x, g x = []) -> flat_map g l = [].
+Proof. intros A B g l H. induction l as [|x l IH]; [reflexivity |]. cbn [flat_map]. rewrite H, IH. reflexivity. Qed.
+
+(** The ordered list leaves out only rows the guard after the scan drops. *)
+Lemma ranged_exec_eq : forall r v os t h o st next p rp, ranged_ok r v os t h o st next ->
+  (forall sv, secondary_exec p sv = rexec (next :: rp) sv) ->
+  forall sv, secondary_exec (SRanged r v os t h o :: p) sv = rexec (st :: next :: rp) sv.
+Proof.
+  intros r v os t h o st next p rp [Hi [Hs [Hc [Hr [Ho [Hl [e' [-> Gu]]]]]]]] IH sv.
+  rewrite <- (indexed_exec_eq r v os t st p (RIf e' :: rp) Hi IH sv).
+  cbn [secondary_exec]. unfold ranged_lookup. rewrite secondary_lookup_key.
+  destruct (guard_key v sv) as [key|]; [| reflexivity].
+  destruct (VMap.find key (ot_map o)) as [L|] eqn:Fo; [| reflexivity].
+  pose proof (ot_ok o key L Fo) as V. rewrite Ho, Hl, Hc, Hr, <- (secondary_correct t key) in V.
+  assert (Sb : StronglySorted flt (secondary_get (secondary_buckets t) key))
+    by (rewrite (secondary_correct t key); apply sorted_filter, (secondary_sorted_ok t Hs)).
+  assert (Dead : forall f : fact,
+            match grid_high h sv with Some hi => okeep os (gh_slot h) hi f | None => false end = false ->
+            (if String.eqb (fst f) r
+             then match exec_cols os sv (snd f) with Some sv' => secondary_exec p sv' | None => [] end
+             else []) = []).
+  { intros f D. destruct (String.eqb (fst f) r); [| reflexivity].
+    pose proof (upper_dead os e' h sv f (rexec rp) Gu D) as U.
+    destruct (exec_cols os sv (snd f)) as [sv'|]; [| reflexivity]. rewrite IH. exact U. }
+  destruct (grid_high h sv) as [hi|].
+  - rewrite (orows_filter os (gh_slot h) _ L hi V Sb). apply secondary_filter_flat. intros f K. apply Dead, K.
+  - cbn [flat_map]. symmetry. apply flat_map_dead. intros f. apply Dead. reflexivity.
+Qed.
+
+Theorem secondary_exec_eq : forall p rp, secondary_steps_ok p rp ->
   forall sv, secondary_exec p sv = rexec rp sv.
 Proof.
-  intros p rp H. induction H as [|s st p rp Hs Hp IH]; intros sv; [reflexivity |].
-  destruct s as [st'|r v os t].
-  - cbn [secondary_step_ok] in Hs. subst st'. destruct st as [r e k os|r e k os|e|e|e]; cbn [secondary_exec rexec].
+  intros p rp H. induction H as [|s st p rp Hs Hp IH|r v os t h o st next p rp Hr Hp IH]; intros sv; [reflexivity | |].
+  - destruct s as [st'|r v os t|r v os t h o]; [| apply indexed_exec_eq; assumption | contradiction].
+    cbn [secondary_step_ok] in Hs. subst st'. destruct st as [r e k os|r e k os|e|e|e]; cbn [secondary_exec rexec].
     + apply flat_map_ext. intros [rr vs]. cbn [fst snd].
       destruct (String.eqb rr r); cbn; [| reflexivity]. destruct (exec_cols os sv vs) as [sv'|] eqn:E.
       * rewrite (scan_guard_necessary k os sv vs sv' E). apply IH.
@@ -265,21 +450,14 @@ Proof.
     + destruct (ceval sv e); [apply IH | reflexivity].
     + destruct (ceval sv e) as [[]|]; try reflexivity. destruct b; [apply IH | reflexivity].
     + destruct (ceval sv e); [| reflexivity]. apply flat_map_ext. intros w. apply IH.
-  - destruct Hs as [e [-> [G F]]]. cbn [secondary_exec rexec ecands kval].
-    rewrite secondary_lookup_filter, <- G, F.
-    rewrite secondary_filter_flat.
-    + apply flat_map_ext. intros [rr vs]. cbn [fst snd]. destruct (String.eqb rr r); [| reflexivity].
-      destruct (exec_cols os sv vs); [apply IH | reflexivity].
-    + intros [rr vs] B. cbn [fst snd] in *. destruct (String.eqb rr r); [| reflexivity].
-      destruct (exec_cols os sv vs) as [out|] eqn:E; [| reflexivity].
-      pose proof (guard_of_necessary os [] sv vs out E) as P. cbn [List.length app] in P. congruence.
+  - apply (ranged_exec_eq r v os t h o st next p rp Hr IH).
 Qed.
 
 Definition secondary_run (budget : nat) (allowed : rel -> bool) (rp : list rstep) (cache : secondary_cache)
   : list (list value) * secondary_cache :=
   if Nat.eqb budget 0 || grid_wanted rp then (grid_rexec rp [], cache) else
   let (p, cache') := secondary_prepare budget allowed rp cache in
-  (if existsb (fun st => match st with SIndexed _ _ _ _ => true | _ => false end) p
+  (if existsb (fun st => match st with SOrd _ => false | _ => true end) p
    then secondary_exec p [] else grid_rexec rp [], cache').
 
 Theorem secondary_run_eq : forall budget allowed rp cache,
@@ -340,7 +518,7 @@ Proof. reflexivity. Qed.
 Lemma secondary_advance_accounted : forall budget cache e, secondary_accounted e ->
   secondary_accounted (secondary_advance budget cache e).
 Proof.
-  intros budget cache [r c fs wait size [t|]] H; cbn [secondary_advance se_table se_wait]; [exact H |].
+  intros budget cache [r c fs wait size [t|] oo ow on] H; cbn [secondary_advance se_table se_wait]; [exact H |].
   destruct wait; [exact H |]. destruct (S wait <? 8); [reflexivity |].
   destruct (secondary_size _ _) as [n|] eqn:E; [| reflexivity].
   destruct (4 <=? _); [| reflexivity]. cbn [secondary_accounted secondary_make secondary_rows se_size se_table].
@@ -387,13 +565,35 @@ Proof.
   destruct (secondary_obtain budget r column fs cache) as [t cache']. exact B.
 Qed.
 
+Lemma secondary_order_bounded : forall budget r t os h cache, secondary_bounded budget cache ->
+  secondary_bounded budget (snd (secondary_order budget r t os h cache)).
+Proof.
+  intros budget r t os h cache H. unfold secondary_order. destruct (secondary_sorted t); [| exact H].
+  destruct (secondary_find r cache) as [e|] eqn:E; [| exact H].
+  assert (A : secondary_accounted e).
+  { unfold secondary_find in E. apply find_some in E as [I _]. eapply Forall_forall; [apply H | exact I]. }
+  destruct (se_order e); [exact H |].
+  destruct (se_oneed e <=? S (se_owait e)); cbn [snd]; apply secondary_store_bounded; try apply H; exact A.
+Qed.
+
+Lemma secondary_ranged_bounded : forall budget rest s cache, secondary_bounded budget cache ->
+  secondary_bounded budget (snd (secondary_ranged budget rest s cache)).
+Proof.
+  intros budget rest s cache H. unfold secondary_ranged. destruct s as [x|r v os t|r v os t h o]; try exact H.
+  destruct (range_hint os rest) as [h|]; [| exact H].
+  pose proof (secondary_order_bounded budget r t os h cache H) as B.
+  destruct (secondary_order budget r t os h cache) as [oo c]. exact B.
+Qed.
+
 Lemma secondary_prepare_bounded : forall rp budget allowed cache,
   secondary_bounded budget cache -> secondary_bounded budget (snd (secondary_prepare budget allowed rp cache)).
 Proof.
   induction rp as [|st rp IH]; intros budget allowed cache H; [exact H |].
   cbn [secondary_prepare]. pose proof (secondary_prepare_one_bounded budget allowed st cache H) as B.
-  destruct (secondary_prepare_one budget allowed st cache) as [s c1].
-  pose proof (IH budget allowed c1 B) as R.
+  destruct (secondary_prepare_one budget allowed st cache) as [s0 c0].
+  pose proof (secondary_ranged_bounded budget rp s0 c0 B) as B1.
+  destruct (secondary_ranged budget rp s0 c0) as [s c1].
+  pose proof (IH budget allowed c1 B1) as R.
   destruct (secondary_prepare budget allowed rp c1) as [p' c2]. exact R.
 Qed.
 

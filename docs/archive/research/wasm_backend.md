@@ -226,6 +226,105 @@ Raw logs, all per-run values (`samples.csv`) and aggregate values
 (`summary.json`) are in the main checkout's
 `scratch/wasm-recovery/bench-reach-cb62732-20261110T172754Z/`.
 
+### Keyed seed, counted response, one-pass closure (2026-11-16, `speed/reach`)
+
+An instruction-count profile of the retained reach tick
+(`OL_WASM_VARIANT=p`, reach-200, one source) put a third of the module's
+work in the closure; the rest was the seed rule (a `show` and a string
+comparison per edge per request) and the response (a pair, a cell and a
+group tuple per reached node, a sort, the group code, then two folds).
+Three changes, each with an A/B switch:
+
+- `ShowKey` (proved; on in the elaborator, `OL_SHOWKEY=0` turns it off):
+  `R(x, ps), s == show(x)` becomes `x = parse_int(s), s == show(x),
+  R(x, ps)`, so the scan is a keyed lookup (the interpreter's first-key
+  index, the generated binary search). `parse_show`: `parse_int` inverts
+  `show_int`, so only the canonical decimal form matches ("01", "-0", "+1"
+  match nothing, as before). `key_tick`: the rewritten program's ticks are
+  the program's for every program, state and input; `key_prog_checked`
+  keeps it only when it changes a rule and the result is `wf_prog`, and
+  leaves rules that read their own stratum alone unless they already
+  created values. It helps every backend, the interpreter included.
+- `GirFuseCount` (proved refinement; `OL_WASM_FUSE=rc`, and `=ct` without
+  the reach pass): a view collected only to be counted and summed is read
+  from its table: a backward pass checks the rows are strictly increasing
+  integer pairs (else a bail), then per group a binary search for its
+  start, the count as a difference, the sum by a loop, and the response
+  row. `crw_ok`, `fuse_count_ok`, `fuse_count_step_ok`. `=rc0` is the
+  previous `=rc`.
+- `WasmClosure2.f_closure2` (UNPROVED; the closure instance under `=rc`,
+  `OL_WASM_CLOSURE=1` selects `WasmClosure.f_closure`): one pass over the
+  edges (order check, id range, runs) instead of four. Like the old
+  instance it is excluded from `OL_WASM_LIB=proved`.
+
+`ClosureSet` proves the value level of the BFS (`cl_go_is_depth`: the
+result is the sorted list of the table's rows and the reached rows, and the
+fuel needed is the deepest level plus two, whatever order the search visits
+nodes in). The machine-code proof of `f_closure2` (an `inst_ok`/`inst_okF`
+instance) and a sparse-id representation remain open (tickets #201,
+#202); #203 is the quiet-machine comparison with Node.
+
+Wasm instructions per retained tick (reach-200, one source,
+`OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed
+sequence's length): `=rc` 235K before; 145K with the keyed seed alone
+(`=rc0`); 106K adding the count pass (`OL_WASM_CLOSURE=1`); 85K with all
+three (closure 51K, count pass 26K, the rest 8K). Default fusion (`=1`):
+734K before, 664K with the keyed seed. `=ct` (proved code only, no
+closure): 605K.
+
+Timings: benchq headless, two cores, Docker pinned to CPU 3, three
+launches alternating the baseline binary (`perf/speed` at 59d9955) and
+the new one, every response checked. The machine was heavily loaded by
+other builds: the baseline's `=rc` retained tick measured 24.9 us here
+against 11.0 us on 2026-11-10, so read the ratios, not the absolutes.
+Microseconds; median of the three launches' medians (min over all samples
+in brackets); module is `OL_WASM_PROF=1`'s mean step time.
+
+| Workload | Baseline `=rc` | New `=rc` | New `=rc` + memo | Baseline `=1` | New `=1` |
+|---|---:|---:|---:|---:|---:|
+| retained, one source | 24.9 (15.0), module 18.5 | 10.9 (5.7), module 6.5 | 8.4 (7.0) | 83.8 | 58.2 |
+| retained, eight sources | 27.0 (19.2), module 22.0 | 9.5 (6.9), module 6.0 | 8.8 (6.3) | 76.0 | 75.0 |
+| retained, 32 sources | 22.8 (14.7), module 18.9 | 12.1 (8.1), module 7.5 | 16.2 (10.7) | 90.5 | 79.6 |
+| suite reach-200, cold (reload per tick) | 78.2 | 54.2 | | | |
+| suite reach-200, retained (`OL_SUITE_RETAIN=1`) | | 12.8 (7.9) | 10.2 (6.8) | | |
+
+The todo and report programs' modules are byte-identical between the two
+binaries (`OL_WASM_SAVE`), so their suite timings (which swung up to 2x
+between launches) carry no code change. Interpreter paths on reach-200
+(suite, medians of three): the reference tick 640 -> 443 us, generated
+OCaml (`OL_INCR=genh`) 111 -> 82 us, `OL_INCR=ist` 558 -> 532 us.
+
+After that, the step call was 3.0 us of a 5.3 us retained tick, and
+writing the inputs 1.9 us (`OL_WASM_PROF=2`): reach's inputs include the
+`found` view's `list<int>` column, so every tick went through
+`Structured_codec.encode` (a zeroed 4 KiB buffer, every layout recomputed,
+an intermediate string) for four flat facts. `Wasmio.Structured` now takes
+the flat writer when no relation with a structured column has facts (the
+same bytes; `wasm_codec_agrees` checks it against the structured encoder).
+Six more launches (`scratch/reach/k1`-`k6`, still loaded; median of the
+per-launch minimums, baseline `=rc` -> before the codec change -> after):
+one source 13.7 -> 5.6 -> 3.6 us, eight 13.1 -> 5.6 -> 3.6, 32 sources
+13.9 -> 6.7 -> 4.4; the memo 2.4, 2.4, 5.3. todo-get-10 also gains
+(4.7 -> 2.7 us by the same statistic): its inputs include a view with a
+list column too.
+
+Node, in the same benchq session, interleaved, each run in its own
+container on CPU 3 (`scratch/reach/n1`; Node 24 in `node:24-bookworm-slim`
+running `bench/jsref/suite.mjs reach-200`, OL with `OL_WASM_FUSE=rc`,
+responses checked on both sides): Node 6.57, 6.91, 6.32 us (min 4.55); OL
+`reachcachebench single` 3.88, 3.70, 6.05 us (min 3.42), the suite's
+retained mode 4.45, 4.48, 3.91 us; with `OL_WASM_REACH_CACHE=1` 2.3-2.8 us.
+OL's tick includes encoding the request's facts, checking and indexing the
+400 edges, the search, the count and sum, the response string and decoding
+it; Node's times its `reach(adj)` over a prebuilt adjacency list. So on
+reach-200 with the graph kept, OL's Wasm path passes Node by about 1.7x
+(medians) without the memo, under `OL_WASM_FUSE=rc`, with the closure
+instance unproved. After merging `perf/speed` at 518b160 (`scratch/reach/n2`,
+same method): OL 4.21, 4.69, 3.88 us (min 3.70), the suite's retained mode
+4.22, 4.90, 4.10, the memo 2.5-3.3; Node was disturbed in that session
+(38.7, 38.3, 11.1 us). Logs: `scratch/reach/r2`-`r7`, `s1`-`s3`, `c1`,
+`k1`-`k6`, `n1` and `n2` in the `speed-reach` worktree.
+
 ## Fix 2026-11-10: empty replacement tables compile
 
 Commit `a77607a` restores the standard reach and report benchmarks.
@@ -691,8 +790,11 @@ ms, genh 610, genm 192, w 705 before the proved library and mod_form
    into GirServer's gst form; PInsRows
    proved (frame proposal in the primitives section) closes the last
    hypothesis.
-2. FUSION parts (iii)-(iv) then rewrite 7 ("Implementation status (fusion
-   piece)"): todo-get-1000 toward 37 us, report toward 10.
+2. FUSION: done for the todo render and report's computation (2026-11-16,
+   "Twelfth holder" in "Implementation status (fusion piece)"): full tick
+   todo-get-1000 ~40 us loaded, report-kept ~15; what is left there is
+   proving the `PAppend`/`PGroupFoldT` instances and report.ol's per-tick
+   deletion of its whole state.
 3. PRIMITIVES: PInsRows nonempty insertion paths (round 9 closed the empty
    paths and value/frame prerequisites); accessors; GroupCore Wasm side
    + PSortPairs through it. Escape/join/parse/prefix/charlen are bridged.
@@ -7148,6 +7250,100 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   instance emitting the array (item 1; with the `wasm-gproof` piece,
   whose file it is); (c) the merged check pass (item 3, small, here);
   (d) `PAppend` inlining (item 2, `wasm-cperf`).
+- **Twelfth holder (2026-11-16, branch `speed/fusion` off `perf/speed`;
+  tickets #114, #115).** Where the time went at the start (the perf/speed
+  baseline binary, `OL_WASM_VARIANT=p`, todo-get-1000): 70% of the fused
+  step's instructions were `PAppend`'s bench instance, 22% the step's own
+  page loop; report: half `PGroupFoldT`'s heapsort. The full tick (the
+  suite's `median_us`) was dominated by the host, not the module: the
+  harness hashed every 70 kB response (~70 us) and the step's results
+  were copied out into a fresh major-heap string each tick (~20 us plus
+  collector work). Parts (iii)-(iv) were already in `OL_WASM_FUSE=1`
+  (`fuse_resp`'s light table builds the page straight from the emissions;
+  `GirFuseView.view_prog` is wired): the ticket's "not wired" was stale.
+  - *Proved (GirFuseResp.v, closed)*: LIGHT's integer step `lsi` uses the
+    native `PBin OLt` (`lt_step`) instead of a `PCmp` call; the page
+    scan's reversed index `rixp` drops a checked subtraction when the scan
+    starts at 0 (`rixp_eval`, `rixp_uses`). `fuse_resp`/`fuse_lines`'
+    statements unchanged.
+  - *Bench instances (UNPROVED, mixed library only, as the ones they
+    replace)*: `WasmAppendFast.f_append_fast` (decimals without division,
+    escape eight bytes at a time, short pieces without `memory.copy`, no
+    allocator call when extending in place; `OL_WASM_APPEND=old` for the
+    old one) and `WasmTabFoldDense.f_tabfold_dense` (a slot per key value
+    when the keys span < 4n+16: no hash, no sort; one pass with a row
+    pointer for the order check; `OL_WASM_TABFOLD=old`). Tests:
+    `runtime/test/append_wasm_agree.ml`, `tabfold_wasm_agree.ml`, both
+    instances of each against `prim_sem`.
+  - *Host boundary (trusted glue)*: an empty structured view input is
+    written by the flat codec in one pass (`OL_WASM_EMPTY_FAST=0` for the
+    old path); `Wasmio.decode_reusing` returns a long result string whose
+    bytes equal the previous step's as that same string
+    (`OL_WASM_OUT_REUSE=0`). `wasm_codec_agrees` checks both.
+  - *Harness*: `suite.ml` checks every timed Wasm response by bytes
+    against the hash-verified first one (`OL_SUITE_HASH_EACH=1`: hash
+    each); `report-kept-300x1500` (`bench/suite/report_kept.ol`: report.ol
+    with next rules keeping its tables, as Rust/JS/Python do).
+  - *Measured* (suite `median_us`, the full tick: input encoding, the
+    step, decoding the results, the response check; flags of
+    bench/rust-comparison-2026-11-11; benchq headless 2 cores, Docker on
+    CPU 3; a SHARED, LOADED machine: other agents' builds and test runs
+    throughout, the baseline's todo-get-1000 ran at 120-230 us here
+    against 133 us in the quiet 2026-11-11 record), us, medians of 5
+    launches rotating the order of: the baseline binary (perf/speed
+    59d9955), this branch after merging perf/speed 518b160 (3068e31) with
+    every new path switched off (`OL_WASM_APPEND=old OL_WASM_TABFOLD=old
+    OL_WASM_OUT_REUSE=0 OL_WASM_EMPTY_FAST=0 OL_SUITE_HASH_EACH=1`: 518b160
+    plus only the proved LIGHT/rixp change) and as it is; every timed
+    response checked; ratios are the median of the per-launch ratios:
+
+    | workload | baseline | all new off | this branch | / baseline | / all off |
+    |---|---|---|---|---|---|
+    | todo-get-10 | 5.49 | 5.76 | 2.70 | 0.49 | 0.44 |
+    | todo-get-100 | 19.4 | 23.4 | 4.56 | 0.23 | 0.22 |
+    | todo-get-1000 | 196.9 | 169.4 | **39.5** | 0.22 | 0.24 |
+    | todo-post-1000 | 50.2 | 48.7 | 44.3 | 0.87 | 1.01 |
+    | reach-200 | 85.7 | 83.8 | 82.9 | 0.97 | 0.99 |
+    | report-300x1500 | 252 | 243 | 180 | 0.78 | 0.82 |
+    | report-kept-300x1500 | (cannot run it) | 37.6 | **14.6** | | 0.44 |
+
+    Before the merge (f145d66, separate runs of 3, 7 and 15 launches) the
+    same picture: todo-get-1000 43.6 against 186.4, report-kept 16.8
+    against 35.1, todo-post-1000 0.84 and reach-200 0.97 of the baseline.
+    Module-only step (`OL_WASM_PROF=1`, means): todo-get-1000 34 us (43.7
+    with the old `PAppend` instance; the hand-built `fd` target was 37-42),
+    report-kept 17.4 (26.1 with the old group fold). Without the result
+    reuse (`OL_WASM_OUT_REUSE=0`) todo-get-1000's tick is 83 us in the same
+    runs: copying the 70 kB page out and collecting it costs ~40 us on this
+    machine, more than the module's step.
+  - *Checked* (after merging perf/speed 518b160, commit 3068e31): the
+    whole Rocq tree builds, Print Assumptions closed for `lt_step`,
+    `lsi_ok`, `rixp_eval`, `psub_ok`, `fuse_resp_ok`/`_step_ok`,
+    `fuse_lines_ok`/`_step_ok` (and the end-to-end theorems of
+    WasmBackendAssumptions.v); `check.sh` (six suite workloads, default
+    and Wasm carried kind with `OL_WASM_FUSE=0` and `=1`, `OL_GEN=check`,
+    reload and chained): every hash equal; report-kept on every path;
+    Friendzi 438/438 both settings through the generated code; the corpus
+    (bench/corpus/one.sh, 17 programs with recorded events): every event
+    through the generated Wasm code, checked, digests equal to the default
+    kind, with fusion off and on, none failed or trapped (the printed
+    OCaml kind could not be checked: `ol gen code` fails on perf/speed
+    already, #212); append_wasm_agree, tabfold_wasm_agree,
+    wasm_codec_agrees, prims_wasm_agree pass; `dune runtest` passes in
+    ol-dev:wasmrt.
+  - *Why report-300x1500 stays far from 20 us*: report.ol has no next
+    rules, so each tick deletes all 1,800 state facts; the carried step
+    returns them as its delta (decoded on the host every tick) and the
+    suite reloads them before every tick. Those are the deletion
+    semantics, not fusion; report-kept (the same response from kept
+    tables) is the comparable workload.
+  - *What the generated OCaml kinds and the interpreter get*: nothing; the
+    fusion pass, the instances and the boundary are the Wasm path's only.
+  - *Next* (tickets): the merged `kchk`/`achk` pass, ~1.5 us of
+    report-kept (#194); proving the two instances, since neither primitive
+    has a proved instance and `OL_WASM_LIB=proved` refuses the fused todo
+    and report steps, before this round as after it (#195); report.ol's
+    per-tick deletion of its whole state (#196).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

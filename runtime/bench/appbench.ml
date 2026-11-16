@@ -182,9 +182,11 @@ type engine = {
   dump: unit -> C.db;
   delta: unit -> (C.db * C.db) option;
   cache_stats: unit -> int * int * int;
+  rec_stats: unit -> int * int;
   drop_indexes: unit -> unit;
 }
 let no_cache () = 0,0,0
+let no_rec () = 0,0
 let no_drop () = ()
 exception Refused of string
 let engine backend p initial f =
@@ -192,11 +194,11 @@ let engine backend p initial f =
   match backend with
   | "native" -> let n = f.native () in
       {step=(fun rid a _ -> n.act rid a); dump=n.snapshot; delta=(fun () -> None);
-       cache_stats=no_cache; drop_indexes=no_drop}
+       cache_stats=no_cache; rec_stats=no_rec; drop_indexes=no_drop}
   | "ref" -> let state = ref initial in
       {step=(fun _ _ ins -> let s,o = require "reference tick exhausted fuel" (C.tick fuel p !state ins) in
          state:=s; o); dump=(fun () -> !state); delta=(fun () -> None);
-       cache_stats=no_cache; drop_indexes=no_drop}
+       cache_stats=no_cache; rec_stats=no_rec; drop_indexes=no_drop}
   | "incr" -> let state = ref (C.ist_new_secondary (Secondary_config.rows ()) fuel p initial) in
       let tick = if Appincrprof.enabled then Appincrprof.step else C.ist_tick in
       {step=(fun _ _ ins -> let (((s,a),d),o) = require "incremental tick bailed" (tick !state ins) in
@@ -204,7 +206,8 @@ let engine backend p initial f =
        dump=(fun () -> (C.ist_db !state)); delta=(fun () -> !delta);
        cache_stats=(fun () -> let cache=(!state).C.ist_secondary in
          List.length cache, List.length (List.filter (fun e -> Option.is_some e.C.se_table) cache), C.secondary_used cache);
-       drop_indexes=(fun () -> state:={!state with C.ist_secondary=[]})}
+       rec_stats=(fun () -> let parts=(!state).C.ist_rec in List.length parts, List.fold_left (fun n (_,q) -> n + q.C.rp_size) 0 parts);
+       drop_indexes=(fun () -> state:={!state with C.ist_secondary=[]; C.ist_rec=[]})}
   | "wasm" ->
       if not Gir_hook.enabled then failwith "wasm requires OL_GEN=1";
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
@@ -220,7 +223,7 @@ let engine backend p initial f =
       {step=(fun _ _ ins -> let (((t,a),d),o) = require "Wasm tick bailed (no fallback)" (C.genc_tick k !tabs ins) in
          tabs:=t; delta:=Some (a,d); o);
        dump=(fun () -> require "Wasm dump bailed" (C.genc_dump k !tabs)); delta=(fun () -> !delta);
-       cache_stats=no_cache; drop_indexes=no_drop}
+       cache_stats=no_cache; rec_stats=no_rec; drop_indexes=no_drop}
   | _ -> failwith "backend must be native|ref|incr|wasm"
 
 let measure ticks cycle =
@@ -263,8 +266,9 @@ let run backend name n check_only =
       let out = b.step rid a ins in
       let us = (Unix.gettimeofday () -. before) *. 1e6 in
       let entries,indexes,indexed_rows = b.cache_stats () in
-      Printf.printf "APPBENCH_COLD tick=%d us=%.3f entries=%d indexes=%d indexed_rows=%d\n%!"
-        !cold_count us entries indexes indexed_rows;
+      let parts,part_rows = b.rec_stats () in
+      Printf.printf "APPBENCH_COLD tick=%d us=%.3f entries=%d indexes=%d indexed_rows=%d recursive_parts=%d recursive_rows=%d\n%!"
+        !cold_count us entries indexes indexed_rows parts part_rows;
       out
     end else b.step rid a ins in
   let state = ref initial and sequence = ref 0 in
@@ -317,6 +321,7 @@ let run backend name n check_only =
   Appincrprof.report ();
   if diagnostics then begin
     let entries,indexes,indexed_rows = b.cache_stats () in
+    let parts,part_rows = b.rec_stats () in
     Gc.full_major ();
     let before = (Gc.stat ()).Gc.live_words * (Sys.word_size / 8) in
     b.drop_indexes ();
@@ -325,8 +330,8 @@ let run backend name n check_only =
     (* Keep the evaluator alive across both collections. Payload rows should
        remain reachable; only the secondary cache has been removed. *)
     ignore (Sys.opaque_identity (b.cache_stats ()));
-    Printf.printf "APPBENCH_CACHE entries=%d indexes=%d indexed_rows=%d live_bytes=%d without_cache_bytes=%d cache_bytes=%d\n%!"
-      entries indexes indexed_rows before after (before-after)
+    Printf.printf "APPBENCH_CACHE entries=%d indexes=%d indexed_rows=%d recursive_parts=%d recursive_rows=%d live_bytes=%d without_cache_bytes=%d cache_bytes=%d\n%!"
+      entries indexes indexed_rows parts part_rows before after (before-after)
   end
 
 (* Untimed invalidation checks for the production recursive-index memo.
@@ -369,9 +374,9 @@ next edge(x, y) :- insert(x, y).
       same "cache check deletions" d (C.fresh !ref_state next);
       ref_state:=next; state:=s) commands
   done;
-  (match (!state).C.ist_c with
-   | C.CId (_,_,_,_,cache) when not (C.RMap.is_empty cache) -> ()
-   | _ -> failwith "cache check did not retain a production recursive index");
+  (* The edge relation is retained as a part ([RecIndex]); the older
+     whole-list memo stays empty when every recursive stratum takes that path. *)
+  if (!state).C.ist_rec = [] then failwith "cache check did not retain a production recursive part";
   Printf.printf "INDEX_CACHE_CHECK ticks=%d passed (inserts, deletions, duplicate insert, same-size replacement, cycles, empty graph, restore)\n%!" !count
 
 let () =

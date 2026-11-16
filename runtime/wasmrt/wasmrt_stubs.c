@@ -117,6 +117,17 @@ CAMLprim value ol_wasm_view_sub(value vv, value vp, value vl)
   CAMLreturn(s);
 }
 
+/* view -> pos -> string -> bool: whether the bytes of [pos, pos+len(s)) of
+   the view are the string's (false when that range is not inside it). */
+CAMLprim value ol_wasm_view_eq(value vv, value vp, value s)
+{
+  intnat p = Long_val(vp);
+  uintnat n = (uintnat) Caml_ba_array_val(vv)->dim[0];
+  size_t l = caml_string_length(s);
+  if (p < 0 || (uintnat) p > n || l > n - (uintnat) p) return Val_false;
+  return Val_bool(memcmp((uint8_t *) Caml_ba_data_val(vv) + p, String_val(s), l) == 0);
+}
+
 #ifdef HAVE_WASMTIME
 
 #include <wasmtime.h>

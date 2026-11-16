@@ -110,3 +110,7 @@ val view_blit : view -> int -> string -> bool
 val view_sub : view -> int -> int -> string
 (** [view_sub v pos len]: a copy of [pos, pos+len) of a byte view (""
     when out of range: callers check the range first). *)
+
+val view_eq : view -> int -> string -> bool
+(** [view_eq v pos s]: whether the bytes at [pos] of a byte view are
+    [s]'s (false when [s] would not fit there). *)

@@ -34,7 +34,7 @@
     ([IdMap.citick_go_id_ag]); [ist_ok] keeps that [pstate] as a witness. *)
 
 From Stdlib Require Import String List Bool Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo SparseIndex SecondaryIndex SecondaryTick.
+From OC Require Import Types Order Expr Rules Safety Props Incr IncrProof Plan IvmTick IdMap IncrMemo SparseIndex SecondaryIndex RecIndex SecondaryTick SecondaryPatch.
 Import ListNotations.
 
 (** What stands for the state between ticks. *)
@@ -53,6 +53,7 @@ Record ist : Type := mk_ist {
   ist_ids : bool;              (* whether a tick may carry the state on ids ([ist_carry]) *)
   ist_sbudget : nat;           (* maximum row references in secondary indexes; zero disables *)
   ist_secondary : secondary_cache;
+  ist_rec : rec_cache;         (* retained parts of the relations recursive strata read ([RecIndex]) *)
   ist_store : drows;           (* on-demand view of the current table roots *)
   ist_c : carry                (* roots whose snapshot is [ist_db] *)
 }.
@@ -67,7 +68,7 @@ Definition ist_prog (i : ist) : prog := ip_prog (ist_plan i).
     ([CostCheck.sandbox_tick]). *)
 Definition ist_new_config (ids : bool) (budget fuel : nat) (p : prog) (s : db) : ist :=
   let cp := cplan_of p in let ic := icplan_of cp in
-  mk_ist cp ic fuel (wf_prog p) ids (if ids && secondary_wanted ic then budget else 0) [] (Rows s) CNone.
+  mk_ist cp ic fuel (wf_prog p) ids (if ids && (secondary_wanted ic || rec_wanted ic) then budget else 0) [] [] (Rows s) CNone.
 
 Definition ist_new_with (ids : bool) (fuel : nat) (p : prog) (s : db) : ist :=
   ist_new_config ids 65536 fuel p s.
@@ -78,7 +79,7 @@ Definition ist_new_secondary (budget fuel : nat) (p : prog) (s : db) : ist :=
 Definition ist_new (fuel : nat) (p : prog) (s : db) : ist := ist_new_with true fuel p s.
 
 Definition ist_with (i : ist) (s : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (Rows s) CNone.
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (Rows s) CNone.
 
 (** Whether something is carried. *)
 Definition ist_carried (i : ist) : bool := match ist_c i with CNone => false | _ => true end.
@@ -157,14 +158,15 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
     match ist_c i with
     | CId T M chd Po K =>
         if negb ivm_enabled && ic_ok (ist_icp i) && itick_ok_ci (ist_cplan i) inputs then
-          let '(result, K', secondary') := citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) in
+          let '(result, K', secondary', rec') := citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) (ist_rec i) in
           match result with
           | Some (T', M', d', adds, dels, outs, Mf) =>
               let Mr := repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds dels T' M' in
+              let (Ms, secondary2) := spatch (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds dels Mr secondary' in
               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i)
-                      (ist_sbudget i) secondary'
-                      (state_view (ist_store i) (snapshot_rows (ip_nh (ist_plan i)) T' Mr) adds dels)
-                      (CId T' Mr d'
+                      (ist_sbudget i) secondary2 rec'
+                      (state_view (ist_store i) (snapshot_rows (ip_nh (ist_plan i)) T' Ms) adds dels)
+                      (CId T' Ms d'
                         (match Po with Some _ => Some Mf | None => None end) K'), adds, dels, outs)
           | None => None
           end
@@ -174,7 +176,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
         | Some (ps, Po) =>
             match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
             | Some (ps', adds, dels, outs, P') =>
-                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (ready_rows (apply_delta (ist_db i) adds dels))
+                Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ready_rows (apply_delta (ist_db i) adds dels))
                         (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
             | None => None
             end
@@ -326,7 +328,7 @@ Proof.
   assert (Hold : forall ps Po, ghost_ok i ps Po -> db_okb (decls (ist_prog i)) inputs = true ->
     match (match citick_ivm (ist_cplan i) Po (ist_fuel i) ps inputs with
            | Some (ps', adds, dels, outs, P') =>
-               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] (ready_rows (apply_delta (ist_db i) adds dels))
+               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ready_rows (apply_delta (ist_db i) adds dels))
                        (ist_carry (ist_ids i) (ist_icp i) ps' P'), adds, dels, outs)
            | None => None
            end) with
@@ -361,8 +363,8 @@ Proof.
     rewrite Hcp in R.
     pose proof (old_step i ps Pg inputs Hok G Hin) as S. unfold citick_ivm in S.
     rewrite <- (itick_ok_ci_eq (ist_cplan i) ps inputs chd Hd), Eok in S.
-    pose proof (citick_go_secondary_spec (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) HK) as RM.
-    destruct (citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i)) as [[result Knext] secondary_next].
+    pose proof (citick_go_secondary_spec (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) (ist_rec i) HK) as RM.
+    destruct (citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) (ist_rec i)) as [[[result Knext] secondary_next] rec_next].
     cbn [fst snd] in RM. destruct RM as [RE HKnext]. rewrite <- RE in R.
     destruct result as [[[[[[[T' M'] d'] adds] dels] outs] Mf]|];
       destruct (citick_go_ivm (ist_cplan i) Pg (ist_fuel i) ps inputs) as [[[[[ps' adds'] dels'] outs'] mf]|];
@@ -378,23 +380,37 @@ Proof.
         (apply_delta (ist_db i) adds' dels') T M adds' dels' (proj1 (proj2 (proj2 G))) Hps' HA Ha Hdl). }
     destruct (repair_ps_ok (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' (ist_fuel i) (ist_prog i) ps'
       (apply_delta (ist_db i) adds' dels') _ HSrc Hps' K' HP' HDelta) as [Hpr [Kr HPr]].
-    assert (D : id_state_rows (ip_nh (ist_plan i)) T' (repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M') =
-                apply_delta (ist_db i) adds' dels').
+    set (psr := repair_ps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' ps') in *.
+    assert (HDr : map_delta (ip_nh (ist_plan i)) T M (ps_map psr) adds' dels').
+    { destruct (repair_rmaps_spec (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' (ps_map ps')
+        HSrc (proj1 (proj2 Hps')) HDelta) as [_ [F _]].
+      intros r Hr f. unfold psr, repair_ps. cbn [ps_map]. rewrite F. exact (HDelta r Hr f). }
+    assert (Hdr : ps_dirty psr = Some d') by exact Hd'.
+    destruct (spatch_ok (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds' dels'
+      (repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next
+      (ist_fuel i) (ist_prog i) psr (apply_delta (ist_db i) adds' dels') _ Ht' HAr Hbr Hpr Kr HPr HDr)
+      as [ms [HAs [Hbs [Hps_s [Ks HPs]]]]].
+    rewrite Hdr in Hps_s, HPs.
+    revert HAs Hbs.
+    destruct (spatch (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds' dels'
+      (repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next) as [Ms secondary2].
+    cbn [fst]. intros HAs Hbs.
+    assert (D : id_state_rows (ip_nh (ist_plan i)) T' Ms = apply_delta (ist_db i) adds' dels').
     { replace (ip_nh (ist_plan i)) with (ip_nh (iplan_of (ist_prog i))) at 1
         by (unfold ist_plan; rewrite Hp; reflexivity).
-      eapply id_state_rows_spec; [exact Hpr | exact Hd' | exact HAr]. }
+      eapply (id_state_rows_spec _ _ (mk_pst ms (Some d'))); [exact Hps_s | reflexivity | exact HAs]. }
     unfold snapshot_rows. rewrite D. unfold ist_db at 1. rewrite state_view_eq.
     cbn [ist_db ist_prog ist_plan ist_cplan ist_fuel]. split; [exact Htk |].
     split; [| split; [reflexivity | split; [reflexivity | split; assumption]]].
     unfold ist_ok. cbn [ist_cplan ist_icp ist_wf ist_c]. unfold ist_prog, ist_plan in *. cbn [ist_cplan].
     split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
-    split; [exact HKnext |]. exists (repair_ps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' ps'), (match Pg, ps_dirty ps with None, Some _ => None | _, _ => Some mf end).
+    split; [exact HKnext |]. exists (mk_pst ms (Some d')), (match Pg, ps_dirty ps with None, Some _ => None | _, _ => Some mf end).
     rewrite Hd. split.
     + unfold ghost_ok, ist_prog, ist_plan. cbn [ist_cplan ist_db ist_fuel].
-      split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hpr |]. split; [exact Kr |].
-      rewrite Hd in HPr. exact HPr.
-    + split; [exact Hd' |]. split; [exact Hoff |]. split; [exact Hic |]. split; [exact Ht' |]. split; [exact Hx' |].
-      split; [exact HAr |]. split; [exact Hbr |].
+      split; [exact (proj1 G) |]. split; [exact Hdb' |]. split; [exact Hps_s |]. split; [exact Ks |].
+      rewrite Hd in HPs. exact HPs.
+    + split; [reflexivity |]. split; [exact Hoff |]. split; [exact Hic |]. split; [exact Ht' |]. split; [exact Hx' |].
+      split; [exact HAs |]. split; [exact Hbs |].
       destruct Po as [P|]; destruct Pg as [Pr|]; cbn [pag] in HP |- *; try contradiction; [split; assumption | exact I].
 Qed.
 
