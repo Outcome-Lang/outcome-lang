@@ -86,12 +86,11 @@ what it cannot prove: a state relation with a pure copy rule
 (`next R(x) :- R(x)`, which the generator compiles to an in-place insertion
 whose step proof is open), an output or state column that is not an integer,
 string, boolean or unit, and a primitive instance the proved library lacks
-(today most often a `collect` view whose elements hold a string or a nested
-tuple: its rows are sorted and merged by a comparison proved only for lists of
-integers, booleans and pairs of them). Of the 29 programs
+(`chars`, `lower`, a few other string built-ins, rows of no columns, lists
+whose element type is unknown). Of the 29 programs
 `runtime/bench/wasmcover.exe` was run on (the suite, `bench/apps`, the example
-corpus, Friendzi) the profile accepts six. Refused programs run on the
-evaluator.
+corpus, Friendzi) the profile accepts 13; 10 more need only the in-place
+insertion. Refused programs run on the evaluator.
 
 The default profile is not covered by those theorems. It uses
 `WasmLib.mixed_lib`, which falls back to unproved benchmark primitives where

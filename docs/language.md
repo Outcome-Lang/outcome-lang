@@ -3228,8 +3228,7 @@ state (`wasm_load_sound`, `wasm_step_sound`, `wasm_run_sound`,
 with a state relation that has a pure copy rule (`next R(x) :- R(x).`; a copy
 rule with any other literal in its body is accepted), with an output or state
 column that is not an integer, string, boolean or unit, or with a built-in the
-proved library has no instance for (most often a `collect` whose elements hold
-a string or a nested tuple). In both profiles the binary encoder,
+proved library has no instance for (most often `chars`). In both profiles the binary encoder,
 wasmtime and the host glue are trusted, and a step that traps is not covered by
 any theorem. Outside a sandbox, `OL_GEN=check` compares
 generated results with the reference evaluator. Sandbox servers run Wasm only,

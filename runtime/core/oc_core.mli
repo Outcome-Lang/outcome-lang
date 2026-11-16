@@ -10438,11 +10438,11 @@ val f_sortv : gty -> instr -> func
 
 val f_sortrows : gty list -> func
 
-val vcols : gty -> gty list
+val flat_val : gty -> bool
+
+val vcode : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
 
 val pcmpb : int -> int -> int -> int -> gty list -> gty -> instr
-
-val flat_val : gty -> bool
 
 val f_sortpairs : gty list -> gty -> func
 

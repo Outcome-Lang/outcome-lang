@@ -5,8 +5,8 @@
     [WasmSortCall.f_sortrows] and [WasmLib.f_rowcmp_g]/[f_roweq_g] compare
     flat columns only ([WasmRows.cmpb]); the functions here are the same
     code with [WasmRowsList.cmpbL], which also compares list columns of
-    [lelem] elements (integers, booleans, strings, units and pairs of
-    them), so the same kernel proofs apply
+    [lelem] elements (integers, booleans, strings, units and right-nested
+    tuples of them), so the same kernel proofs apply
     ([WasmSortCall.sortv_run], [WasmRowOrigin.RowOrigin.sortv_run]) with
     [rowsL_cmp] as the comparison hypothesis, [cfL] as the comparison
     fuel (a list of strings calls the string comparison inside the cell

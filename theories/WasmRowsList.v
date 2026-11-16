@@ -16,9 +16,9 @@
     the scratch local [kt], so [cmpbL] meets the sort and merge kernels'
     comparison hypothesis ([WasmSortV]'s [Hcmp]) as [cmpb] does.
 
-    Elements are flat values or pairs of them ([lelem], [WasmPairs.flat_val]):
-    each element pair is compared by [WasmRows.ccols] from the cell's
-    payload, a string through [f_strcmp]. Element [i]'s string comparison
+    Elements are flat columns or right-nested tuples of them ([lelem],
+    [WasmPairs.flat_val]): two elements are compared by [WasmPairs.vcode]
+    from the cells' payloads, a string through [f_strcmp]. Element [i]'s string comparison
     runs [i] loop iterations deep, and a string is at most the memory
     limit long, as is the list ([cells_len_le]): the block needs fuel
     [cfL lim + 1], about twice the limit ([rowsL_cmp]), which the sort and
@@ -41,7 +41,8 @@ Local Open Scope Z_scope.
 (** Scalars compared without a call. *)
 Definition scal (t : gty) : bool := match t with YI | YB | YU => true | _ => false end.
 
-(** List elements: a scalar, or a pair of scalars (an ol pair). *)
+(** List elements: a flat column, or a flat column paired with such an
+    element ([WasmPairs.flat_val]). *)
 Definition lelem (te : gty) : bool := flat_val te.
 
 (** Columns [cmpbL] compares: flat ones and lists of [lelem] elements. *)
@@ -74,7 +75,7 @@ Proof. intros te H. exact H. Qed.
     loop inside the column's result block: [IBr 2] from an [IIf] leaves
     that block. *)
 Definition eblk (kstr ka kb kt : nat) (te : gty) : instr :=
-  IBlock (Some I64) (ccols kstr ka kb kt (vcols te) payload ++ [IConst I64 0]).
+  IBlock (Some I64) (vcode kstr ka kb kt te payload ++ [IConst I64 0]).
 
 Definition lbody (kstr ka kb kt : nat) (te : gty) : list instr :=
   [ILocalGet ka; IEqz I32;
@@ -256,9 +257,6 @@ Proof.
   rewrite IH by lia. reflexivity.
 Qed.
 
-Lemma up_galign8 : forall t, up (galign t) payload = payload.
-Proof. intros t. destruct t; reflexivity. Qed.
-
 (** ** One element pair (a string through [f_strcmp]: fuel above the limit) *)
 
 Section Elem.
@@ -278,19 +276,14 @@ Section Elem.
   Proof.
     intros F1 c1 c2 m gs lim L x y st te HF1 P1 P2 Hl H32 HL Hte Hx Hy.
     pose proof (lelem_flat_val te Hte) as Hv.
-    rewrite <- (up_galign8 te) in Hx, Hy.
-    destruct (val_flds _ _ te (Z.to_N c1) payload x Hv eq_refl Hx) as [xs [u0 [a0 [Fx [Du0 [Ea0 Vx]]]]]].
-    destruct (val_flds _ _ te (Z.to_N c2) payload y Hv eq_refl Hy) as [ys [w0 [b0 [Fy [Dw0 [Eb0 Vy]]]]]].
-    destruct (ccols_spec M kstr ka kb kt (S (N.to_nat lim)) Hstr Hat Hbt c1 c2 m gs lim P1 P2 Hl H32 ltac:(lia)
-                (vcols te) payload L xs ys HL (vcols_flat te Hv) Fx Fy) as [u [w [Du [Dw C]]]].
-    rewrite Du0 in Du. injection Du as <-. rewrite Dw0 in Dw. injection Dw as <-.
+    destruct (vcode_spec M kstr ka kb kt (S (N.to_nat lim)) Hstr Hat Hbt c1 c2 m gs lim P1 P2 Hl H32 ltac:(lia)
+                te Hv payload L x y HL Hx Hy) as [a0 [b0 [Ea0 [Eb0 C]]]].
     exists a0, b0.
     assert (E : exists z, step M (exec (S (S (N.to_nat lim))) M) (eblk kstr ka kb kt te) (mk_state L gs m) st =
-      ONormal (mk_state (upd L kt (V32 z)) gs m) (V64 (wrap I64 (cmp_int (vals_cmp u0 w0))) :: st)).
+      ONormal (mk_state (upd L kt (V32 z)) gs m) (V64 (wrap I64 (cmp_int (value_cmp a0 b0))) :: st)).
     { unfold eblk. rewrite step_block0, seq_app.
-      destruct (vals_cmp u0 w0); cbn [cout] in C; destruct C as [z E]; rewrite E; exists z; reflexivity. }
+      destruct (value_cmp a0 b0); cbn [cout] in C; destruct C as [z E]; rewrite E; exists z; reflexivity. }
     destruct E as [z E]. exists z. split; [exact Ea0 | split; [exact Eb0 |]].
-    rewrite <- (vform_cmp te u0 a0 w0 b0 Vx Vy).
     rewrite (step_mono (S (S (N.to_nat lim))) F1) by (lia || (rewrite E; discriminate)).
     exact E.
   Qed.
