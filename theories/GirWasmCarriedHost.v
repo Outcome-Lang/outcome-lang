@@ -104,4 +104,4 @@ Proof.
   - exact (caps_apart_same M sts rows _ _ g1 Same Len Tabs Apart).
 Qed.
 
-Print Assumptions carried_ready_host.
+Timeout 300 Print Assumptions carried_ready_host.

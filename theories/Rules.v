@@ -417,12 +417,29 @@ Fixpoint ixt_mk (fuel n : nat) (l : list (value * list fact)) : ixt * list (valu
       end
   end.
 
-(** Runs of adjacent facts with equal keys. *)
-Fixpoint key_runs (key : fact -> value) (d : db) : list (value * list fact) :=
+(** *** Loops for long lists
+
+    The functions below that walk a list as long as a relation are written
+    as loops (each recursive call the last thing done, to itself): the
+    browser runs the extracted code as JavaScript (ol.js), whose stack holds
+    about ten thousand calls, and a recursion as deep as its list overflows
+    it from about ten thousand facts. Each is proved equal to the plain
+    recursive definition it replaces ([key_runs_eq], [merge_eq],
+    [fresh_eq], [norm_eq], [length_tr_eq]). *)
+
+(** [length], counted in a loop. *)
+Definition length_tr {A : Type} (l : list A) : nat := fold_left (fun n _ => S n) l 0.
+
+Lemma length_tr_eq : forall A (l : list A), length_tr l = length l.
+Proof. intros A l. unfold length_tr. apply fold_left_S_0. Qed.
+
+(** Runs of adjacent facts with equal keys, by plain recursion: what
+    [key_runs] computes. *)
+Fixpoint key_runs_ref (key : fact -> value) (d : db) : list (value * list fact) :=
   match d with
   | [] => []
   | f :: d' =>
-      match key_runs key d' with
+      match key_runs_ref key d' with
       | (k, fs) :: rs =>
           match value_cmp (key f) k with
           | Eq => (k, f :: fs) :: rs
@@ -431,6 +448,47 @@ Fixpoint key_runs (key : fact -> value) (d : db) : list (value * list fact) :=
       | [] => [(key f, [f])]
       end
   end.
+
+(** A fact put in front of the runs of the facts after it. *)
+Definition kr_step (key : fact -> value) (rs : list (value * list fact)) (f : fact) : list (value * list fact) :=
+  match rs with
+  | (k, fs) :: rs' =>
+      match value_cmp (key f) k with
+      | Eq => (k, f :: fs) :: rs'
+      | _ => (key f, [f]) :: rs
+      end
+  | [] => [(key f, [f])]
+  end.
+
+(** Runs of adjacent facts with equal keys, built from the last fact back:
+    a reversal and a fold, both loops. *)
+Definition key_runs (key : fact -> value) (d : db) : list (value * list fact) :=
+  fold_left (kr_step key) (rev_append d []) [].
+
+Lemma key_runs_eq : forall key d, key_runs key d = key_runs_ref key d.
+Proof.
+  intros key d. unfold key_runs. rewrite <- rev_alt.
+  induction d as [|f d IH]; [reflexivity |].
+  cbn [rev]. rewrite fold_left_app, IH. cbn [fold_left key_runs_ref].
+  unfold kr_step. destruct (key_runs_ref key d) as [|[k fs] rs]; reflexivity.
+Qed.
+
+Lemma key_runs_nil : forall key, key_runs key [] = [].
+Proof. reflexivity. Qed.
+
+Lemma key_runs_cons : forall key f d,
+  key_runs key (f :: d) =
+  match key_runs key d with
+  | (k, fs) :: rs =>
+      match value_cmp (key f) k with
+      | Eq => (k, f :: fs) :: rs
+      | _ => (key f, [f]) :: (k, fs) :: rs
+      end
+  | [] => [(key f, [f])]
+  end.
+Proof. intros key f d. rewrite !key_runs_eq. reflexivity. Qed.
+
+Arguments key_runs : simpl never.
 
 Fixpoint keys_sorted (l : list (value * list fact)) : bool :=
   match l with
@@ -448,9 +506,16 @@ Inductive kindex : Type :=
 Definition build_kindex (key : fact -> value) (d : db) : kindex :=
   let rs := key_runs key d in
   if keys_sorted rs then
-    let n := length rs in
+    let n := length_tr rs in
     let (t, rest) := ixt_mk n n rs in IxTree t rest
   else IxRuns rs.
+
+(** [build_kindex], as it reads with [length]. *)
+Lemma build_kindex_eq : forall key d, build_kindex key d =
+  if keys_sorted (key_runs key d) then
+    let (t, rest) := ixt_mk (length (key_runs key d)) (length (key_runs key d)) (key_runs key d) in IxTree t rest
+  else IxRuns (key_runs key d).
+Proof. intros key d. unfold build_kindex. cbv zeta. rewrite length_tr_eq. reflexivity. Qed.
 
 Fixpoint kix_find (k : value) (ix : kindex) : list fact :=
   match ix with
@@ -545,8 +610,8 @@ Fixpoint ixt_size (t : ixt) : nat :=
 (** How many runs a first-key index has. *)
 Fixpoint kix_runs (ix : kindex) : nat :=
   match ix with
-  | IxTree t rest => ixt_size t + length rest
-  | IxRuns l => length l
+  | IxTree t rest => ixt_size t + length_tr rest
+  | IxRuns l => length_tr l
   | IxCols b _ => kix_runs b
   end.
 
@@ -559,7 +624,7 @@ Fixpoint kix_runs (ix : kindex) : nat :=
     counting on every stratum and the building on every change, Friendzi's
     ticks about 30% slower. Measured on olr and Friendzi: six costs Friendzi
     about 15%, ten about 1%, sixteen about 1% but olr gains less.) *)
-Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (10 * kix_runs ix) (length fs).
+Definition cols_pay (fs : list fact) (ix : kindex) : bool := Nat.ltb (10 * kix_runs ix) (length_tr fs).
 
 (** A relation's index, with its index by [cs] when that pays. *)
 Definition cols_entry (cs : list nat) (fs : list fact) (ix : kindex) : kindex :=
@@ -982,14 +1047,123 @@ End FactOrder.
 
 Module FactSort := Sort FactOrder.
 
+(** *** [FactSort.sort] in loops
+
+    The same merge sort ([fact_sort_eq]): its stack of pending merges is as
+    deep as the logarithm of the list's length; its merge ([smerge]) is a
+    loop, putting the facts it passes onto an accumulator in reverse. *)
+
+(** Passes the facts of [l2] that go before [a] (onto [acc], in reverse);
+    then [l2] has none left ([SmDone]) or the rest starts with one that goes
+    after [a] ([SmNext]). *)
+Inductive sm_res : Type :=
+| SmDone (acc : db)
+| SmNext (acc : db) (l2 : db).
+
+Fixpoint sm_step (a : fact) (acc l2 : db) : sm_res :=
+  match l2 with
+  | [] => SmDone acc
+  | b :: l2' => if FactOrder.leb a b then SmNext acc l2 else sm_step a (b :: acc) l2'
+  end.
+
+Fixpoint smerge_go (acc l1 l2 : db) : db :=
+  match l1 with
+  | [] => rev_append acc l2
+  | a :: l1' =>
+      match sm_step a acc l2 with
+      | SmDone acc' => rev_append acc' l1
+      | SmNext acc' l2' => smerge_go (a :: acc') l1' l2'
+      end
+  end.
+
+Definition smerge (l1 l2 : db) : db := smerge_go [] l1 l2.
+
+Fixpoint smerge_list_to_stack (stack : list (option db)) (l : db) : list (option db) :=
+  match stack with
+  | [] => [Some l]
+  | None :: stack' => Some l :: stack'
+  | Some l' :: stack' => None :: smerge_list_to_stack stack' (smerge l' l)
+  end.
+
+Fixpoint smerge_stack (stack : list (option db)) : db :=
+  match stack with
+  | [] => []
+  | None :: stack' => smerge_stack stack'
+  | Some l :: stack' => smerge l (smerge_stack stack')
+  end.
+
+Fixpoint siter_merge (stack : list (option db)) (l : db) : db :=
+  match l with
+  | [] => smerge_stack stack
+  | a :: l' => siter_merge (smerge_list_to_stack stack [a]) l'
+  end.
+
+Definition fact_sort (l : db) : db := siter_merge [] l.
+
+Lemma fs_merge_nil_l : forall l2, FactSort.merge [] l2 = l2.
+Proof. intros [|b l2]; reflexivity. Qed.
+
+Lemma smerge_go_spec : forall l1 acc l2, smerge_go acc l1 l2 = rev_append acc (FactSort.merge l1 l2).
+Proof.
+  induction l1 as [|a l1 IH1]; intros acc l2.
+  - cbn [smerge_go]. rewrite fs_merge_nil_l. reflexivity.
+  - revert acc. induction l2 as [|b l2 IH2]; intros acc; [reflexivity |].
+    assert (Hl : smerge_go acc (a :: l1) (b :: l2) =
+                 if FactOrder.leb a b then smerge_go (a :: acc) l1 (b :: l2) else smerge_go (b :: acc) (a :: l1) l2).
+    { cbn [smerge_go sm_step]. destruct (FactOrder.leb a b); reflexivity. }
+    rewrite Hl.
+    change (FactSort.merge (a :: l1) (b :: l2)) with
+      (if FactOrder.leb a b then a :: FactSort.merge l1 (b :: l2) else b :: FactSort.merge (a :: l1) l2).
+    destruct (FactOrder.leb a b).
+    + exact (IH1 (a :: acc) (b :: l2)).
+    + exact (IH2 (b :: acc)).
+Qed.
+
+Lemma smerge_eq : forall l1 l2, smerge l1 l2 = FactSort.merge l1 l2.
+Proof. intros l1 l2. unfold smerge. rewrite smerge_go_spec. reflexivity. Qed.
+
+Lemma fact_sort_eq : forall l, fact_sort l = FactSort.sort l.
+Proof.
+  assert (Hl : forall stack l, smerge_list_to_stack stack l = FactSort.merge_list_to_stack stack l).
+  { induction stack as [|[l'|] stack IH]; intros l; cbn [smerge_list_to_stack FactSort.merge_list_to_stack];
+      rewrite ?IH, ?smerge_eq; reflexivity. }
+  assert (Hs : forall stack, smerge_stack stack = FactSort.merge_stack stack).
+  { induction stack as [|[l'|] stack IH]; cbn [smerge_stack FactSort.merge_stack]; rewrite ?IH, ?smerge_eq; reflexivity. }
+  assert (Hi : forall l stack, siter_merge stack l = FactSort.iter_merge stack l).
+  { induction l as [|a l IH]; intros stack; cbn [siter_merge FactSort.iter_merge]; [apply Hs |]. rewrite Hl. apply IH. }
+  intros l. apply Hi.
+Qed.
+
+(** [dedup] (adjacent duplicates dropped), in a loop. *)
+Fixpoint dedup_go (acc l : db) : db :=
+  match l with
+  | x :: ((y :: _) as t) => match fact_cmp x y with Eq => dedup_go acc t | _ => dedup_go (x :: acc) t end
+  | _ => rev_append acc l
+  end.
+
+Lemma dedup_go_spec : forall l acc, dedup_go acc l = rev_append acc (dedup fact fact_cmp l).
+Proof.
+  induction l as [|x l IH]; intros acc; [reflexivity |].
+  destruct l as [|y l]; [reflexivity |].
+  change (dedup_go acc (x :: y :: l)) with
+    (match fact_cmp x y with Eq => dedup_go acc (y :: l) | _ => dedup_go (x :: acc) (y :: l) end).
+  change (dedup fact fact_cmp (x :: y :: l)) with
+    (match fact_cmp x y with Eq => dedup fact fact_cmp (y :: l) | _ => x :: dedup fact fact_cmp (y :: l) end).
+  destruct (fact_cmp x y); rewrite IH; reflexivity.
+Qed.
+
 (** Strictly sorted form of a list: free when it already is; otherwise merge
     sort, then drop adjacent duplicates. *)
 Definition norm (fs : db) : db :=
-  if sorted_b fs then fs else dedup fact fact_cmp (FactSort.sort fs).
+  if sorted_b fs then fs else dedup_go [] (fact_sort fs).
+
+Lemma norm_eq : forall fs, norm fs = if sorted_b fs then fs else dedup fact fact_cmp (FactSort.sort fs).
+Proof. intros fs. unfold norm. rewrite dedup_go_spec, fact_sort_eq. reflexivity. Qed.
 
 (** Merges [a] into [b], dropping facts of [a] already present; also says
-    whether anything was added. Linear when both are sorted. *)
-Fixpoint merge (a : db) : db -> db * bool :=
+    whether anything was added. Linear when both are sorted. By plain
+    recursion: what [merge] computes ([merge_eq]). *)
+Fixpoint merge_ref (a : db) : db -> db * bool :=
   match a with
   | [] => fun b => (b, false)
   | x :: a' =>
@@ -998,17 +1172,86 @@ Fixpoint merge (a : db) : db -> db * bool :=
         | [] => (a, true)
         | y :: b' =>
             match fact_cmp x y with
-            | Lt => let (m, _) := merge a' b in (x :: m, true)
-            | Eq => let (m, ch) := merge a' b' in (x :: m, ch)
+            | Lt => let (m, _) := merge_ref a' b in (x :: m, true)
+            | Eq => let (m, ch) := merge_ref a' b' in (x :: m, ch)
             | Gt => let (m, ch) := merge_b b' in (y :: m, ch)
             end
         end
   end.
 
+(** Passes the facts of [b] that go before [x] (onto [acc], in reverse);
+    then [x] is new ([MgAdd]: the rest of [b] starts after it), is the next
+    fact of [b] ([MgSame]: the rest after it), or [b] has none left
+    ([MgDone]). *)
+Inductive mg_res : Type :=
+| MgDone (acc : db)
+| MgAdd (acc : db) (b : db)
+| MgSame (acc : db) (b : db).
+
+Fixpoint mg_step (x : fact) (acc b : db) : mg_res :=
+  match b with
+  | [] => MgDone acc
+  | y :: b' =>
+      match fact_cmp x y with
+      | Lt => MgAdd acc b
+      | Eq => MgSame acc b'
+      | Gt => mg_step x (y :: acc) b'
+      end
+  end.
+
+(** [merge] in loops: the merged facts so far onto [acc] in reverse, and
+    whether one of [a] was new in [ch]; what is left of either list once
+    the other has none left is laid after them as it is. *)
+Fixpoint merge_go (acc : db) (ch : bool) (a b : db) : db * bool :=
+  match a with
+  | [] => (rev_append acc b, ch)
+  | x :: a' =>
+      match mg_step x acc b with
+      | MgDone acc' => (rev_append acc' a, true)
+      | MgAdd acc' b' => merge_go (x :: acc') true a' b'
+      | MgSame acc' b' => merge_go (x :: acc') ch a' b'
+      end
+  end.
+
+Definition merge (a b : db) : db * bool := merge_go [] false a b.
+
+Lemma merge_go_spec : forall a acc ch b,
+  merge_go acc ch a b = (rev_append acc (fst (merge_ref a b)), orb ch (snd (merge_ref a b))).
+Proof.
+  induction a as [|x a IHa]; intros acc ch b.
+  - cbn [merge_go merge_ref fst snd]. rewrite Bool.orb_false_r. reflexivity.
+  - revert acc. induction b as [|y b IHb]; intros acc.
+    + cbn [merge_go mg_step merge_ref fst snd]. rewrite Bool.orb_true_r. reflexivity.
+    + assert (Hl : merge_go acc ch (x :: a) (y :: b) =
+                   match fact_cmp x y with
+                   | Lt => merge_go (x :: acc) true a (y :: b)
+                   | Eq => merge_go (x :: acc) ch a b
+                   | Gt => merge_go (y :: acc) ch (x :: a) b
+                   end).
+      { cbn [merge_go mg_step]. destruct (fact_cmp x y); reflexivity. }
+      rewrite Hl.
+      change (merge_ref (x :: a) (y :: b)) with
+        (match fact_cmp x y with
+         | Lt => let (m, _) := merge_ref a (y :: b) in (x :: m, true)
+         | Eq => let (m, c) := merge_ref a b in (x :: m, c)
+         | Gt => let (m, c) := merge_ref (x :: a) b in (y :: m, c)
+         end).
+      destruct (fact_cmp x y).
+      * rewrite IHa. destruct (merge_ref a b) as [m c]. reflexivity.
+      * rewrite IHa. destruct (merge_ref a (y :: b)) as [m c]. cbn [fst snd]. rewrite Bool.orb_true_r. reflexivity.
+      * rewrite IHb. destruct (merge_ref (x :: a) b) as [m c]. reflexivity.
+Qed.
+
+Lemma merge_eq : forall a b, merge a b = merge_ref a b.
+Proof. intros a b. unfold merge. rewrite merge_go_spec. destruct (merge_ref a b). reflexivity. Qed.
+
+Arguments merge : simpl never.
+
 Definition add_facts (fs : db) (d : db) : db := fst (merge (norm fs) d).
 
-(** The facts of [a] missing from [b]; linear when both are sorted. *)
-Fixpoint fresh (a : db) : db -> db :=
+(** The facts of [a] missing from [b]; linear when both are sorted. By
+    plain recursion: what [fresh] computes ([fresh_eq]). *)
+Fixpoint fresh_ref (a : db) : db -> db :=
   match a with
   | [] => fun _ => []
   | x :: a' =>
@@ -1017,12 +1260,70 @@ Fixpoint fresh (a : db) : db -> db :=
         | [] => a
         | y :: b' =>
             match fact_cmp x y with
-            | Lt => x :: fresh a' b
-            | Eq => fresh a' b'
+            | Lt => x :: fresh_ref a' b
+            | Eq => fresh_ref a' b'
             | Gt => fresh_b b'
             end
         end
   end.
+
+(** Passes the facts of [b] that go before [x]; then [x] is missing from
+    [b] ([FrKeep]: the rest of [b] starts after it), is the next fact of [b]
+    ([FrDrop]: the rest after it), or [b] has none left ([FrDone]). *)
+Inductive fr_res : Type :=
+| FrDone
+| FrKeep (b : db)
+| FrDrop (b : db).
+
+Fixpoint fr_step (x : fact) (b : db) : fr_res :=
+  match b with
+  | [] => FrDone
+  | y :: b' =>
+      match fact_cmp x y with
+      | Lt => FrKeep b
+      | Eq => FrDrop b'
+      | Gt => fr_step x b'
+      end
+  end.
+
+(** [fresh] in loops: the facts kept so far onto [acc] in reverse; once [b]
+    has none left, the rest of [a] is laid after them as it is. *)
+Fixpoint fresh_go (acc a b : db) : db :=
+  match a with
+  | [] => rev_append acc []
+  | x :: a' =>
+      match fr_step x b with
+      | FrDone => rev_append acc a
+      | FrKeep b' => fresh_go (x :: acc) a' b'
+      | FrDrop b' => fresh_go acc a' b'
+      end
+  end.
+
+Definition fresh (a b : db) : db := fresh_go [] a b.
+
+Lemma fresh_go_spec : forall a acc b, fresh_go acc a b = rev_append acc (fresh_ref a b).
+Proof.
+  induction a as [|x a IHa]; intros acc b; [reflexivity |].
+  revert acc. induction b as [|y b IHb]; intros acc; [reflexivity |].
+  assert (Hl : fresh_go acc (x :: a) (y :: b) =
+               match fact_cmp x y with
+               | Lt => fresh_go (x :: acc) a (y :: b) | Eq => fresh_go acc a b | Gt => fresh_go acc (x :: a) b
+               end).
+  { cbn [fresh_go fr_step]. destruct (fact_cmp x y); reflexivity. }
+  rewrite Hl.
+  change (fresh_ref (x :: a) (y :: b)) with
+    (match fact_cmp x y with
+     | Lt => x :: fresh_ref a (y :: b) | Eq => fresh_ref a b | Gt => fresh_ref (x :: a) b end).
+  destruct (fact_cmp x y).
+  - rewrite IHa. reflexivity.
+  - rewrite IHa. reflexivity.
+  - apply IHb.
+Qed.
+
+Lemma fresh_eq : forall a b, fresh a b = fresh_ref a b.
+Proof. intros a b. unfold fresh. apply fresh_go_spec. Qed.
+
+Arguments fresh : simpl never.
 
 (** Applies each rule of [rs] to [src] and adds the results to [acc], one rule
     at a time (so each rule's already-sorted output merges linearly); also

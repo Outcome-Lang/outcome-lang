@@ -231,10 +231,9 @@ Qed.
 
 Lemma fresh_length_le : forall a b, length (fresh a b) <= length a.
 Proof.
-  induction a as [|x a IHa]; intros b; [simpl; lia |].
-  induction b as [|y b IHb]; [simpl; lia |].
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end).
+  induction a as [|x a IHa]; intros b; [rewrite fresh_nil_l; simpl; lia |].
+  induction b as [|y b IHb]; [rewrite fresh_cons_nil; simpl; lia |].
+  rewrite fresh_cons_cons.
   destruct (fact_cmp x y).
   - specialize (IHa b). cbn [length]. lia.
   - specialize (IHa (y :: b)). cbn [length]. lia.

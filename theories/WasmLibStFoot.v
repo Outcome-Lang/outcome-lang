@@ -11,7 +11,8 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibFoot.
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
-From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL.
+From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
+From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp.
 Import ListNotations.
 
 Theorem st_inst_okF : forall p ats rt f, st_inst p ats = Some (rt, f) ->
@@ -27,7 +28,8 @@ Proof.
   repeat match goal with E : mll_ready _ _ = true |- _ => apply mll_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : sortl_ready _ = true |- _ => apply sortl_ready_spec in E as [? [? ?]] end;
   repeat match goal with E : cmp_row _ _ = true |- _ => apply cmp_row_eq in E as [-> ?] end;
-  first [ apply tolist_instF | apply nil_sort_instF | apply nil_arr_instF | apply arr_ptr_instF; assumption
+  first [ apply tolist_instF | apply nil_sort_instF | apply nil_arr_instF | apply joinnil_instF
+        | apply arr_ptr_instF; assumption
         | apply (nil_l_instF _ false) | apply (nil_l_instF _ true)
         | apply (nil_r_instF _ false) | apply (nil_r_instF _ true)
         | apply (nil_ll_instF _ false) | apply (nil_ll_instF _ true)
@@ -44,7 +46,9 @@ Proof.
         | apply (mergevvL_instF _ false); [reflexivity | assumption | assumption | assumption]
         | apply (mergevvL_instF _ true); [reflexivity | assumption | assumption | assumption]
         | apply rowcmpL_instF
-        | apply roweqL_instF ].
+        | apply roweqL_instF
+        | apply WasmAppendPCall.append_instF; assumption
+        | apply WasmPrimCmp.cmp_ii_instF ].
 Qed.
 
 Theorem proved_lib_st_okF : lib_okF GirWasm.alloc proved_lib_st.

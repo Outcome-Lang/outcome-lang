@@ -54,6 +54,6 @@ Corollary cinv_keep_all : forall M sts rows hp g1 tail m,
   cinv M sts rows (V32 (Z.of_N hp) :: V32 (Z.of_N hp) :: tail) m.
 Proof. intros. eapply cinv_keep_top; eauto. lia. Qed.
 
-Print Assumptions keep_finish_wp.
-Print Assumptions cinv_keep_top.
-Print Assumptions cinv_keep_all.
+Timeout 300 Print Assumptions keep_finish_wp.
+Timeout 300 Print Assumptions cinv_keep_top.
+Timeout 300 Print Assumptions cinv_keep_all.

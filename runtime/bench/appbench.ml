@@ -21,7 +21,10 @@ type action =
   | Adjust of int * int
   | Poll of int * int | Lease of int * bool
   | Access of string * string | Grant of string * string * bool
+  | Tally | Close of int * bool | Stats of int | Amount of int * int
+  | Page of int | Publish of int | Retract of int | Lookup of int
 
+let title p = Printf.sprintf "Post %d" p
 let input rid = function
   | Inbox u -> [fact "inbox" [rid; vi u]]
   | Mark (m,b) -> [fact "mark_read" [rid; vi m; vb b]]
@@ -32,6 +35,14 @@ let input rid = function
   | Lease (j,b) -> [fact "set_lease" [rid; vi j; vb b]]
   | Access (u,d) -> [fact "access" [rid; vs u; vs d]]
   | Grant (g,d,b) -> [fact "set_grant" [rid; vs g; vs d; vb b]]
+  | Tally -> [fact "tally" [rid]]
+  | Close (o,b) -> [fact "set_closed" [rid; vi o; vb b]]
+  | Stats c -> [fact "stats" [rid; vi c]]
+  | Amount (o,a) -> [fact "set_amount" [rid; vi o; vi a]]
+  | Page g -> [fact "page" [rid; vi g]]
+  | Publish p -> [fact "publish" [rid; vi p; vi (10*p); vs (title p)]]
+  | Retract p -> [fact "retract" [rid; vi p]]
+  | Lookup c -> [fact "lookup" [rid; vi c]]
 
 type native = { act: C.value -> action -> C.db; snapshot: unit -> C.db }
 type fixture = { app: string; trace: action array; native: unit -> native }
@@ -167,9 +178,111 @@ let permissions n changing =
       Hashtbl.fold (fun (u,d) () xs -> fact "deny" [vs u;vs d]::xs) denies []) in
     {act; snapshot})}
 
+(* The shapes real programs use (2026-11-16): 100N rows each, so scales
+   10/100/1000 are 1k/10k/100k rows. *)
+
+(* A global count() and sum() of the open lines; one line opens or closes. *)
+let tally n changing =
+  let size = 100 * n in
+  let trace = if changing then [Close (1,true); Tally; Close (1,false); Tally; Close (size,true)]
+    else [Tally; Tally; Tally; Tally] in
+  {app="tally"; trace=Array.of_list trace; native=(fun () ->
+    let closed = Array.init size (fun i -> i mod 10 = 0) in
+    let count = ref 0 and total = ref 0 in
+    Array.iteri (fun i c -> if not c then (incr count; total := !total + amount i)) closed;
+    let act rid = function
+      | Tally -> [fact "counted" [rid; vi !count; vi !total]]
+      | Close (o,b) -> let ok = o >= 0 && o < size in
+          if ok && closed.(o) <> b then begin
+            let d = if b then -1 else 1 in
+            count := !count + d; total := !total + d * amount o; closed.(o) <- b
+          end; ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun i -> fact "line" [vi i; vi (i mod n); vi (amount i)]) @
+      List.filter_map (fun i -> if closed.(i) then Some (fact "closed" [vi i]) else None) (rows size Fun.id)) in
+    {act; snapshot})}
+
+(* count/sum/min/max per account, kept for every account (N accounts of
+   100 lines); one amount changes. *)
+let ledger n changing =
+  let size = 100 * n in
+  let trace = if changing then
+      [Amount (0,1000); Stats 0; Amount (0,amount 0); Stats 0; Amount (0,-1); Amount (size,10)]
+    else List.map (fun c -> Stats c) (selected n @ [n]) in
+  {app="ledger"; trace=Array.of_list trace; native=(fun () ->
+    let prices = Array.init size amount in
+    let totals = Array.make n 0 in
+    Array.iteri (fun i a -> totals.(i mod n) <- totals.(i mod n) + a) prices;
+    let act rid = function
+      | Stats c -> if c < 0 || c >= n then [] else begin
+          (* min/max from the account's own 100 lines: O(group) *)
+          let lo = ref max_int and hi = ref min_int in
+          for k = 0 to 99 do let a = prices.(c + k*n) in
+            if a < !lo then lo := a; if a > !hi then hi := a done;
+          [fact "figures" [rid; vi 100; vi totals.(c); vi !lo; vi !hi]] end
+      | Amount (o,a) -> let ok = o >= 0 && o < size && a >= 0 in
+          if ok then begin
+            totals.(o mod n) <- totals.(o mod n) + a - prices.(o); prices.(o) <- a
+          end; ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (rows size (fun i -> fact "line" [vi i; vi (i mod n); vi prices.(i)])) in
+    {act; snapshot})}
+
+(* Pages of 20 posts, newest first; the newest post comes and goes. *)
+module Recent = Map.Make (struct type t = int * int let compare = compare end)
+let feed n changing =
+  let size = 100 * n in
+  let trace = if changing then [Publish size; Page 0; Retract size; Page 0; Retract size; Publish 0]
+    else [Page 0; Page 1; Page 2; Page (size / 20)] in
+  {app="feed"; trace=Array.of_list trace; native=(fun () ->
+    (* an ordered index on (-at, pid): a page reads 20g+20 entries *)
+    let posts = ref (List.fold_left (fun m p -> Recent.add (-10*p, p) (title p) m) Recent.empty (rows size Fun.id)) in
+    let present = Hashtbl.create size in
+    for p = 0 to size - 1 do Hashtbl.replace present p () done;
+    let act rid = function
+      | Page g -> if g < 0 || 20 * g >= Hashtbl.length present then [] else
+          Recent.to_seq !posts |> Seq.drop (20*g) |> Seq.take 20
+          |> Seq.mapi (fun k ((_,p),s) -> fact "entry" [rid; vi (20*g+k); vi p; vs s])
+          |> List.of_seq |> norm
+      | Publish p -> let ok = not (Hashtbl.mem present p) in
+          if ok then (Hashtbl.replace present p (); posts := Recent.add (-10*p, p) (title p) !posts);
+          ack rid ok
+      | Retract p -> let ok = Hashtbl.mem present p in
+          if ok then (Hashtbl.remove present p; posts := Recent.remove (-10*p, p) !posts);
+          ack rid ok
+      | _ -> assert false in
+    let snapshot () = norm (Recent.fold (fun (t,p) s xs -> fact "post" [vi p; vi (-t); vs s] :: xs) !posts []) in
+    {act; snapshot})}
+
+(* One customer's purchases with product names (10N customers with 10
+   purchases each, 100 products), the same join in a good and a bad order. *)
+let join n good =
+  let customers = 10 * n and size = 100 * n in
+  let cid o = o mod customers and pid o = 7 * o mod 100 in
+  let name k = Printf.sprintf "Product %d" k in
+  {app=(if good then "join_good" else "join_bad");
+   trace=Array.of_list (List.map (fun c -> Lookup c) (selected customers @ [customers]));
+   native=(fun () ->
+    let bought = Array.make customers [] in
+    for o = size - 1 downto 0 do bought.(cid o) <- o :: bought.(cid o) done;
+    let act rid = function
+      | Lookup c -> if c < 0 || c >= customers then [] else
+          norm (List.map (fun o -> fact "bought" [rid; vi o; vs (name (pid o))]) bought.(c))
+      | _ -> assert false in
+    let snapshot () = norm (rows customers (fun c -> fact "customer" [vi c; vi (c mod 4)]) @
+      rows size (fun o -> fact "purchase" [vi o; vi (cid o); vi (pid o)]) @
+      rows 100 (fun k -> fact "product" [vi k; vs (name k)])) in
+    {act; snapshot})}
+
 let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
-  "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke"]
+  "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke";
+  "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "feed-read"; "feed-change";
+  "join-good"; "join-bad"]
 let fixture name n = match name with
+  | "tally-read" -> tally n false | "tally-change" -> tally n true
+  | "ledger-read" -> ledger n false | "ledger-change" -> ledger n true
+  | "feed-read" -> feed n false | "feed-change" -> feed n true
+  | "join-good" -> join n true | "join-bad" -> join n false
   | "inbox-read" -> inbox n false | "inbox-change" -> inbox n true
   | "sales-read" -> sales n false | "sales-change" -> sales n true
   | "stock-change" -> stock n
@@ -211,9 +324,17 @@ let engine backend p initial f =
   | "wasm" ->
       if not Gir_hook.enabled then failwith "wasm requires OL_GEN=1";
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
-      let k = match C.genh_checked fuel p with Some k -> k
-        | None -> raise (Refused "genh_checked does not cover this program") in
-      (match Girwasm.register_carried p k with Ok () -> () | Error e -> raise (Refused e));
+      (* OL_WASM_LIB=proved with no fusion (run.sh's wasm-proved): the
+         module of GirWasmEntry.wasm_compile, as the server's proved profile *)
+      let k, prepared = if Girwasm.theorem_profile then
+          (match C.wasm_compile fuel p with
+           | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
+           | None -> raise (Refused "the proved Wasm profile refuses this program"))
+        else match C.genh_checked fuel p with
+          | Some k -> k, Girwasm.prepare_carried p k
+          | None -> raise (Refused "genh_checked does not cover this program") in
+      (match Result.bind prepared (fun x -> Girwasm.register_prepared x) with
+       | Ok () -> () | Error e -> raise (Refused e));
       List.iter (fun (kind,code) ->
         if Gir_hook.find kind (Obj.repr code) = None then failwith "missing Wasm hook")
         [Gir_hook.Load,k.C.gk_load; Gir_hook.Step,k.C.gk_step; Gir_hook.Dump,k.C.gk_dump];
@@ -313,6 +434,26 @@ let run backend name n check_only =
    | _ -> ());
   let median,minimum,reps,samples = if check_only then (0.,0.,0,0)
     else measure (Array.length f.trace) cycle in
+  (* APPBENCH_TICK_US=1: after the batches, each trace position timed on its
+     own (median of 11 cycles, 3 when a cycle takes over 0.5s), to tell a
+     one-row-change tick from the reads around it. Outputs still checked. *)
+  if not check_only && Sys.getenv_opt "APPBENCH_TICK_US" = Some "1" then begin
+    let len = Array.length f.trace in
+    let count = if median *. float len > 500_000. then 3 else 11 in
+    let times = Array.make_matrix len count 0. in
+    for c = 0 to count - 1 do
+      Array.iteri (fun i a ->
+        let rid = next_id () in
+        let ins = input rid a in
+        let start = Unix.gettimeofday () in
+        let got = step rid a ins in
+        times.(i).(c) <- (Unix.gettimeofday () -. start) *. 1e6;
+        same (name ^ ": per-tick output") got (with_rid rid expected.(i))) f.trace
+    done;
+    let middle a = let a = Array.copy a in Array.sort compare a; a.(Array.length a / 2) in
+    Printf.printf "APPBENCH_TICKS backend=%s profile=%s scale=%d samples=%d us=%s\n%!" backend name n count
+      (String.concat "," (Array.to_list (Array.map (fun a -> Printf.sprintf "%.3f" (middle a)) times)))
+  end;
   same (name ^ ": final state drift") (b.dump ()) initial;
   if backend="wasm" && !Girwasm.traps <> 0 then failwith "Wasm trapped";
   Printf.printf "APPBENCH backend=%s profile=%s scale=%d facts=%d ticks=%d status=%s median_us=%.3f min_us=%.3f reps=%d samples=%d checked_ticks=%d\n%!"

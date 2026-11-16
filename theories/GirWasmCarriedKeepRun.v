@@ -1203,5 +1203,5 @@ Qed.
 
 End KeepRun.
 
-Print Assumptions keep_all_wp.
-Print Assumptions keep_results.
+Timeout 300 Print Assumptions keep_all_wp.
+Timeout 300 Print Assumptions keep_results.

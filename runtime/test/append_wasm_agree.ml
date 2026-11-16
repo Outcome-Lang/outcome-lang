@@ -1,5 +1,6 @@
-(* Differential check of PAppend's two bench-library instances (neither is
-   proved): GirWasmBench.append_fn and the tuned WasmAppendFast.f_append_fast,
+(* Differential check of PAppend's three instances: the two of the bench library (not
+   proved), GirWasmBench.append_fn and the tuned WasmAppendFast.f_append_fast, and
+   the proved WasmAppendP.f_append_p (WasmAppendPCall.append_inst),
    each through wasmtime against Gir.prim_sem (PAppend ps) on the pieces the
    suite's fused programs use and on random arguments. Checked per call: the
    result's bytes; that an accumulator ending at the arena top is extended in
@@ -90,7 +91,7 @@ let check_pieces name (ps : rpiece list) (ats : gty list) (gen : int -> arg list
       let acc = String.init (Random.int 40) (fun _ -> Char.chr (Random.int 256)) in
       both acc (gen k)
     done)
-    [ ("append_fn", append_fn); ("f_append_fast", f_append_fast) ]
+    [ ("append_fn", append_fn); ("f_append_fast", f_append_fast); ("f_append_p", f_append_p) ]
 
 let rand_int () =
   match Random.int 6 with
@@ -126,5 +127,5 @@ let () =
       (fun _ -> []) [ [] ];
     check_pieces "escape twice" [ REsc 0; RLit "|"; REsc 0; RShow 1; RShow 1 ] [ YS; YI ]
       (fun _ -> [ AS (rand_str ()); AI (rand_int ()) ]) [];
-    Printf.printf "append_wasm_agree: %d PAppend calls of both bench instances agree with prim_sem\n" !checks
+    Printf.printf "append_wasm_agree: %d PAppend calls of the three instances agree with prim_sem\n" !checks
   end

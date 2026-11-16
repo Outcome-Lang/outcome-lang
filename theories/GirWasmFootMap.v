@@ -208,7 +208,7 @@ Proof.
     eapply elems_scalar_aboveF; [exact Sc | exact (proj1 (proj2 Hi0)) | exact Elsf].
 Qed.
 
-Print Assumptions map_loopF.
+Timeout 300 Print Assumptions map_loopF.
 
 Lemma range_map_genF : forall L db Gs Rs lo hi h c c1 c2 c10 c11 c12 tlo thi th clo chi ch klo kk kn ki kd kq kb ka kv,
   klo = length (c_locals c2) -> kk = S klo -> kn = S kk -> ki = S kn -> kd = S ki -> kq = S kd -> kb = S kq ->
@@ -327,7 +327,7 @@ Proof.
   unfold N in *. rewrite (range_go_map G rho h lo' hi' vs U Lvs Gvs _ (le_n _)), Nat.sub_diag. reflexivity.
 Qed.
 
-Print Assumptions range_map_genF.
+Timeout 300 Print Assumptions range_map_genF.
 
 (** ** [XFoldR]'s map over an input array, from its pieces *)
 
@@ -445,6 +445,6 @@ Proof.
   apply (foldr_go_map G rho h xs vs U Lvs Gvs).
 Qed.
 
-Print Assumptions foldv_map_genF.
-Print Assumptions elems_scalar_aboveF.
-Print Assumptions gfl_YU.
+Timeout 300 Print Assumptions foldv_map_genF.
+Timeout 300 Print Assumptions elems_scalar_aboveF.
+Timeout 300 Print Assumptions gfl_YU.

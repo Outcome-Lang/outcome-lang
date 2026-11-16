@@ -58,7 +58,7 @@ Definition load_genh_boundary_proved :=
 (** All library premises are supplied. The seven step execution premises
     remain explicit arguments; this is not unconditional step correctness. *)
 Definition step_gst_sound_proved_library :=
-  step_gst_sound proved_lib proved_lib_ok proved_lib_okF
+  step_gst_sound proved_lib (GirWasmLibCongr.lib_ok_ni_of _ _ proved_lib_ok) (GirWasmLibCongr.lib_okF_ni_of _ _ proved_lib_okF)
     proved_pinsrows_frame proved_pinsrows_frameF.
 
 (** The list invariant includes the complete inline extent, including
@@ -151,8 +151,8 @@ Proof.
       exact (read_sh _ _ _ _ _ Bytes).
 Qed.
 
-Print Assumptions load_cells_origin_frame.
-Print Assumptions blk_row_origin_wp.
+Timeout 300 Print Assumptions load_cells_origin_frame.
+Timeout 300 Print Assumptions blk_row_origin_wp.
 
 Theorem mk_cell_row_origin_wp : forall tys c mk c',
   mk_cell (tab_ty tys) c = (mk, c') ->
@@ -282,8 +282,8 @@ Proof.
     Cells Grow Same).
 Qed.
 
-Print Assumptions mk_cell_row_origin_wp.
-Print Assumptions mk_cell_host_cells_wp.
+Timeout 300 Print Assumptions mk_cell_row_origin_wp.
+Timeout 300 Print Assumptions mk_cell_host_cells_wp.
 
 (** The emitted reverse loop, after the input descriptor and nil
     accumulator have been installed. The body is precisely the raw-row
@@ -430,7 +430,7 @@ Proof.
     split; [exact Qrng |]. rewrite Nat.sub_diag in Cells. exact Cells.
 Qed.
 
-Print Assumptions load_rows_loop_origin.
+Timeout 300 Print Assumptions load_rows_loop_origin.
 
 Definition load_rows_cbody (c : cst) :=
   mk_cst (c_locals c ++ [I32; I32; I32; I32; I32]) (c_data c) (c_insts c).
@@ -535,11 +535,11 @@ Proof.
     discriminate.
 Qed.
 
-Print Assumptions load_join_self.
-Print Assumptions load_raw_tuple_size.
-Print Assumptions load_rows_compile.
-Print Assumptions load_rows_compile_mismatch.
-Print Assumptions load_rows_compile_inv.
+Timeout 300 Print Assumptions load_join_self.
+Timeout 300 Print Assumptions load_raw_tuple_size.
+Timeout 300 Print Assumptions load_rows_compile.
+Timeout 300 Print Assumptions load_rows_compile_mismatch.
+Timeout 300 Print Assumptions load_rows_compile_inv.
 
 (** The compiler's whole enc_rows fragment, including descriptor setup
     and the nil accumulator, now carries the host-origin invariant. *)
@@ -617,7 +617,7 @@ Proof.
   - eapply lv_setl_same. exact Ka.
 Qed.
 
-Print Assumptions load_rows_code_origin_wp.
+Timeout 300 Print Assumptions load_rows_code_origin_wp.
 
 Lemma load_cell_origin_value : forall a b m0 hp0 t m hp dst v,
   WasmRowFoot.inline_tree t = true -> hp0 <= hp -> same_below hp0 m0 m ->
@@ -695,10 +695,10 @@ Proof.
     + constructor; [exists gs; auto | exact Encoded].
 Qed.
 
-Print Assumptions load_cell_origin_value.
-Print Assumptions load_cells_origin_values.
-Print Assumptions load_arr_list_call.
-Print Assumptions load_raw_array_sources.
+Timeout 300 Print Assumptions load_cell_origin_value.
+Timeout 300 Print Assumptions load_cells_origin_values.
+Timeout 300 Print Assumptions load_arr_list_call.
+Timeout 300 Print Assumptions load_raw_array_sources.
 
 Theorem load_rows_array_normal : forall tys loc c M F cE s st hp
     a b m0 hp0 p rows k sf stf,
@@ -861,18 +861,18 @@ Qed.
 Lemma proved_arr_list_instances : arr_list_instances proved_lib (fun _ => True).
 Proof. intros its rt f _ Inst. exact (proved_arr_list_instance_inv _ _ _ Inst). Qed.
 
-Print Assumptions load_rows_array_normal.
-Print Assumptions load_enc_array_normal.
-Print Assumptions load_enc_array_normal_lib.
-Print Assumptions proved_arr_list_instances.
+Timeout 300 Print Assumptions load_rows_array_normal.
+Timeout 300 Print Assumptions load_enc_array_normal.
+Timeout 300 Print Assumptions load_enc_array_normal_lib.
+Timeout 300 Print Assumptions proved_arr_list_instances.
 
-Print Assumptions proved_arr_list_instance.
-Print Assumptions proved_arr_list_instance_inv.
-Print Assumptions proved_pinsrows_frame.
-Print Assumptions proved_pinsrows_frameF.
-Print Assumptions load_genh_sound_proved.
-Print Assumptions load_sound_foot_proved.
-Print Assumptions load_sound_boundary_proved.
-Print Assumptions load_genh_boundary_proved.
-Print Assumptions dump_sound_proved.
-Print Assumptions step_gst_sound_proved_library.
+Timeout 300 Print Assumptions proved_arr_list_instance.
+Timeout 300 Print Assumptions proved_arr_list_instance_inv.
+Timeout 300 Print Assumptions proved_pinsrows_frame.
+Timeout 300 Print Assumptions proved_pinsrows_frameF.
+Timeout 300 Print Assumptions load_genh_sound_proved.
+Timeout 300 Print Assumptions load_sound_foot_proved.
+Timeout 300 Print Assumptions load_sound_boundary_proved.
+Timeout 300 Print Assumptions load_genh_boundary_proved.
+Timeout 300 Print Assumptions dump_sound_proved.
+Timeout 300 Print Assumptions step_gst_sound_proved_library.

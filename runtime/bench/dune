@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem wasmcover)
+ (modules :standard \ browser_state parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem wasmcover)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
 
@@ -88,3 +88,9 @@
  (modules secondarymem)
  (ocamlopt_flags (:standard -O3))
  (libraries oc_core zarith unix))
+
+; browser clients with large states, for bench/browser/state.mjs
+(executable
+ (name browser_state)
+ (modules browser_state)
+ (libraries ollang olart oc_core zarith))

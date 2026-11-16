@@ -226,4 +226,4 @@ Proof.
     rewrite geval_foldr, El, Ei. rewrite Nat.sub_diag in Ef. exact Ef.
 Qed.
 
-Print Assumptions foldl_gen_simF.
+Timeout 300 Print Assumptions foldl_gen_simF.

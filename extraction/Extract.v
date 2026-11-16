@@ -51,7 +51,7 @@
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZBigInt ExtrOcamlNativeString.
 From Stdlib Require Import ZArith String List.
 From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirServer WasmCodec.
-From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure GirWasmEntry WasmAppendFast WasmTabFoldDense.
+From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure GirWasmEntry WasmAppendFast WasmTabFoldDense WasmAppendP.
 From OC Require ShowKey GirFuseCount WasmClosure2.
 From OC Require ArtifactTranslation.
 From OC Require Codec.
@@ -695,7 +695,7 @@ Extraction "runtime/core/oc_core.ml"
   inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
-  snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
+  snapshot_texts sync_texts scoped apply_text apply_set replica_set FactSet.empty FactSet.elements add_name del_name import_rule wire_ok mkRule
   rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case
@@ -729,4 +729,4 @@ Extraction "runtime/core/oc_core.ml"
   genm gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
-  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense.
+  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p.

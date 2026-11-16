@@ -89,7 +89,7 @@ Proof.
   - eapply outs_sub; [| | exact Out]; fold sz; lia.
 Qed.
 
-Print Assumptions moved_ctabF_gen.
+Timeout 300 Print Assumptions moved_ctabF_gen.
 
 Section KeepMem.
 Variables (M : wmodule) (sts : list (list ty)) (outtys : list (list ty))
@@ -230,6 +230,6 @@ Qed.
 
 End KeepMem.
 
-Print Assumptions tabF_step.
-Print Assumptions outF_step.
-Print Assumptions dataF_step.
+Timeout 300 Print Assumptions tabF_step.
+Timeout 300 Print Assumptions outF_step.
+Timeout 300 Print Assumptions dataF_step.

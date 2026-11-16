@@ -134,7 +134,7 @@ Proof.
     rewrite Tabs. symmetry. rewrite <- Main, <- Tabs. rewrite !app_assoc. reflexivity.
 Qed.
 
-Print Assumptions genh_replacement_layout.
+Timeout 300 Print Assumptions genh_replacement_layout.
 
 Theorem proved_st_replacement_layout : forall q p,
   GirWasmCarriedStep.step_pre WasmLib.proved_lib_st q ->
@@ -182,4 +182,4 @@ Proof.
   exists C, n, earlier, ds, xs, outs. split; [exact D |]. split; [rewrite LG; exact N | exact Rest].
 Qed.
 
-Print Assumptions proved_st_replacement_layout.
+Timeout 300 Print Assumptions proved_st_replacement_layout.

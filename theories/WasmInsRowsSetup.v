@@ -94,4 +94,4 @@ Section ListSetup.
   Qed.
 End ListSetup.
 
-Print Assumptions ins_list_setup_run.
+Timeout 300 Print Assumptions ins_list_setup_run.

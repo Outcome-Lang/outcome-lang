@@ -374,34 +374,50 @@ type plan = { p_art : t; p_iplan : C.iplan; p_wf : bool }
    closure, a float or a custom block (a big integer) is refused, and an int
    beyond 32 bits too, as the browser's ints are 32 bits. The reader makes
    the same blocks back (Obj.new_block), so, like Marshal, it is only as
-   right as the type it is read at: the plan's, written by the same code. *)
+   right as the type it is read at: the plan's, written by the same code.
+
+   Both walk a block's last field in a loop, not by a recursive call: a
+   list's tail is its last field, so a list of any length (the initial facts
+   of a large state) takes no stack (a JavaScript stack holds about ten
+   thousand calls). The bytes are the same in the same order. *)
 let bin_write (v : Obj.t) : string =
   let b = Buffer.create (1 lsl 20) in
   let strings : (string, int) Hashtbl.t = Hashtbl.create 4096 in
   let nstr = ref 0 in
   let rec varint n = if n < 128 then Buffer.add_char b (Char.chr n) else (Buffer.add_char b (Char.chr (n land 127 lor 128)); varint (n lsr 7)) in
   let rec go (o : Obj.t) =
-    if Obj.is_int o then begin
-      let n : int = Obj.obj o in
-      if n > 0x7fffffff || n < -0x80000000 then failwith "an int beyond 32 bits";
-      Buffer.add_char b 'i';
-      varint (if n >= 0 then n lsl 1 else ((-n) lsl 1) - 1)
-    end
-    else
-      let t = Obj.tag o in
-      if t = Obj.string_tag then begin
-        let s : string = Obj.obj o in
-        match Hashtbl.find_opt strings s with
-        | Some k -> Buffer.add_char b 'r'; varint k
-        | None ->
-            Hashtbl.add strings s !nstr; incr nstr;
-            Buffer.add_char b 's'; varint (String.length s); Buffer.add_string b s
+    let o = ref o and fin = ref false in
+    while not !fin do
+      let x = !o in
+      if Obj.is_int x then begin
+        let n : int = Obj.obj x in
+        if n > 0x7fffffff || n < -0x80000000 then failwith "an int beyond 32 bits";
+        Buffer.add_char b 'i';
+        varint (if n >= 0 then n lsl 1 else ((-n) lsl 1) - 1);
+        fin := true
       end
-      else if t < Obj.no_scan_tag then begin
-        Buffer.add_char b 'b'; varint t; varint (Obj.size o);
-        for i = 0 to Obj.size o - 1 do go (Obj.field o i) done
-      end
-      else failwith (Printf.sprintf "a block of tag %d (a float, a custom block or a closure)" t)
+      else
+        let t = Obj.tag x in
+        if t = Obj.string_tag then begin
+          let s : string = Obj.obj x in
+          (match Hashtbl.find_opt strings s with
+           | Some k -> Buffer.add_char b 'r'; varint k
+           | None ->
+               Hashtbl.add strings s !nstr; incr nstr;
+               Buffer.add_char b 's'; varint (String.length s); Buffer.add_string b s);
+          fin := true
+        end
+        else if t < Obj.no_scan_tag then begin
+          let n = Obj.size x in
+          Buffer.add_char b 'b'; varint t; varint n;
+          if n = 0 then fin := true
+          else begin
+            for i = 0 to n - 2 do go (Obj.field x i) done;
+            o := Obj.field x (n - 1)
+          end
+        end
+        else failwith (Printf.sprintf "a block of tag %d (a float, a custom block or a closure)" t)
+    done
   in
   go v;
   Buffer.contents b
@@ -411,7 +427,8 @@ let bin_read (s : string) : Obj.t =
   let strings = ref (Array.make 4096 "") and nstr = ref 0 in
   let byte () = let c = Char.code s.[!pos] in incr pos; c in
   let rec varint shift acc = let c = byte () in let acc = acc lor ((c land 127) lsl shift) in if c < 128 then acc else varint (shift + 7) acc in
-  let rec go () =
+  (* a value that is not a block *)
+  let leaf () =
     match s.[!pos] with
     | 'i' -> incr pos; let z = varint 0 0 in Obj.repr (if z land 1 = 0 then z lsr 1 else - ((z + 1) lsr 1))
     | 's' ->
@@ -423,14 +440,33 @@ let bin_read (s : string) : Obj.t =
         !strings.(!nstr) <- str; incr nstr;
         Obj.repr str
     | 'r' -> incr pos; Obj.repr !strings.(varint 0 0)
-    | 'b' ->
+    | c -> failwith (Printf.sprintf "a bad code %C at %d" c !pos)
+  in
+  (* each value goes into field [!slot] of [!into]; a block's fields but its
+     last are read by recursive calls, its last by the loop *)
+  let rec go () =
+    let holder = Obj.new_block 0 1 in
+    let into = ref holder and slot = ref 0 and fin = ref false in
+    while not !fin do
+      if s.[!pos] = 'b' then begin
         incr pos;
         let t = varint 0 0 in
         let n = varint 0 0 in
         let o = Obj.new_block t n in
-        for i = 0 to n - 1 do Obj.set_field o i (go ()) done;
-        o
-    | c -> failwith (Printf.sprintf "a bad code %C at %d" c !pos)
+        Obj.set_field !into !slot o;
+        if n = 0 then fin := true
+        else begin
+          for i = 0 to n - 2 do Obj.set_field o i (go ()) done;
+          into := o;
+          slot := n - 1
+        end
+      end
+      else begin
+        Obj.set_field !into !slot (leaf ());
+        fin := true
+      end
+    done;
+    Obj.field holder 0
   in
   go ()
 

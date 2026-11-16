@@ -19,7 +19,7 @@
       compiler derived from the server's ([rule_props_ok] on [import_rule])
       holds of every fact of the copy too. *)
 
-From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
+From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted SetoidList.
 From OC Require Import Types Expr Rules Safety Semantics Termination Props Protocol Platform.
 Import ListNotations.
 Open Scope list_scope.
@@ -294,6 +294,85 @@ Proof.
   exact (proj2 (reach_ev_props fuel p S U init stn Hwf Hok HU Hdb Hinit Hrn) _ Hin).
 Qed.
 
+(** ** The copy as a set
+
+    [apply_text] looks a row up in the copy, and removes one, by a pass over
+    it: filling a copy of [n] rows one message at a time costs [n^2] steps.
+    The browser (ol.js) keeps its copy as a set of facts of [r] instead
+    ([FactSet], a red-black tree): [apply_set] takes it, message by message,
+    to the same rows as [apply_text] ([apply_set_spec], [replica_set_spec]),
+    in [log n] steps each; and [FactSet.elements] lists them strictly sorted
+    ([set_rows]), as a tick takes its facts, with no sort. *)
+
+Definition apply_set (r : rel) (ts : list ty) (s : FactSet.t) (t : string) : FactSet.t :=
+  match decode [(add_name r, ts); (del_name r, ts)] t with
+  | Some (n, vs) => if String.eqb n (add_name r) then FactSet.add (r, vs) s else FactSet.remove (r, vs) s
+  | None => s
+  end.
+
+Definition replica_set (r : rel) (ts : list ty) (texts : list string) : FactSet.t :=
+  fold_left (apply_set r ts) texts FactSet.empty.
+
+(** A set stands for a copy when it holds just the copy's rows, as facts of [r]. *)
+Definition set_copy (r : rel) (s : FactSet.t) (rho : list (list value)) : Prop :=
+  forall f, FactSet.In f s <-> fst f = r /\ In (snd f) rho.
+
+Theorem apply_set_spec : forall r ts s rho t,
+  set_copy r s rho -> set_copy r (apply_set r ts s t) (apply_text r ts rho t).
+Proof.
+  intros r ts s rho t H [r' vs]. unfold apply_set, apply_text. cbn [fst snd].
+  destruct (decode [(add_name r, ts); (del_name r, ts)] t) as [[n ws]|]; [| apply (H (r', vs))].
+  destruct (String.eqb n (add_name r)).
+  - rewrite FactSet.add_spec. change ((r', vs) = (r, ws) \/ FactSet.In (r', vs) s <-> r' = r /\ In vs (if vals_in ws rho then rho else ws :: rho)).
+    rewrite (H (r', vs)). cbn [fst snd]. destruct (vals_in ws rho) eqn:E.
+    + apply vals_in_iff in E. split; [| tauto].
+      intros [Heq | Hin]; [injection Heq as -> ->; auto | exact Hin].
+    + cbn [In]. split.
+      * intros [Heq | [-> Hin]]; [injection Heq as -> ->; auto | auto].
+      * intros [-> [-> | Hin]]; auto.
+  - rewrite FactSet.remove_spec. change (FactSet.In (r', vs) s /\ (r', vs) <> (r, ws) <-> r' = r /\ In vs (filter (fun w => negb (vals_eqb w ws)) rho)).
+    rewrite (H (r', vs)), filter_In. cbn [fst snd]. rewrite Bool.negb_true_iff. split.
+    + intros [[-> Hin] Hne]. split; [reflexivity |]. split; [exact Hin |].
+      destruct (vals_eqb vs ws) eqn:E; [| reflexivity]. exfalso. apply Hne. apply vals_eqb_iff in E. rewrite E. reflexivity.
+    + intros [-> [Hin Hne]]. split; [auto |]. intros Heq. apply (f_equal snd) in Heq. cbn [snd] in Heq. subst ws.
+      rewrite (proj2 (vals_eqb_iff vs vs) eq_refl) in Hne. discriminate.
+Qed.
+
+Theorem replica_set_spec : forall r ts texts, set_copy r (replica_set r ts texts) (replica r ts texts).
+Proof.
+  intros r ts texts. unfold replica_set, replica.
+  assert (G : forall texts s rho, set_copy r s rho ->
+            set_copy r (fold_left (apply_set r ts) texts s) (fold_left (apply_text r ts) texts rho)).
+  { induction texts0 as [|t texts0 IH]; intros s rho H; [exact H |]. apply IH, apply_set_spec, H. }
+  apply G. intros f. split; [intros Hf; exfalso; exact (FactSet.empty_spec Hf) | intros [_ []]].
+Qed.
+
+(** The facts of a set that stands for a copy: the copy's rows, as facts of
+    [r], strictly sorted. *)
+Theorem set_rows : forall r s rho, set_copy r s rho ->
+  (forall f, In f (FactSet.elements s) <-> fst f = r /\ In (snd f) rho) /\ StronglySorted flt (FactSet.elements s).
+Proof.
+  intros r s rho H. split.
+  - intros f. rewrite <- (H f), <- FactSet.elements_spec1, InA_alt. split.
+    + intros Hf. exists f. split; [reflexivity | exact Hf].
+    + intros [y [E Hy]]. change (f = y) in E. subst y. exact Hy.
+  - apply Sorted_StronglySorted; [intros a b c; apply flt_trans | apply FactSet.elements_spec2].
+Qed.
+
+(** So a client that fills its copy as a set, from the messages of
+    [replica_correct], holds exactly the server's facts of [r]. *)
+Corollary replica_set_correct : forall fuel p S st0 r ts evs stn texts,
+  wf_prog p = true -> db_ok (decls p) st0 ->
+  cols (decls p) r = Some ts -> wire_ok r ts = true ->
+  client_texts r fuel p S st0 evs = Some (stn, texts) ->
+  forall f, In f (FactSet.elements (replica_set r ts (snapshot_texts r st0 ++ texts))) <-> In f stn /\ fst f = r.
+Proof.
+  intros fuel p S st0 r ts evs stn texts Hwf Hst0 Hc Hw Hct [r' vs].
+  rewrite (proj1 (set_rows r _ _ (replica_set_spec r ts (snapshot_texts r st0 ++ texts)))). cbn [fst snd].
+  rewrite (replica_correct fuel p S st0 r ts evs stn texts Hwf Hst0 Hc Hw Hct vs).
+  split; [intros [-> H]; auto | intros [H ->]; auto].
+Qed.
+
 (** ** Shared by scope
 
     [share player to viewer by lobby.]: connection [c] is sent only the
@@ -508,9 +587,7 @@ Proof.
   induction a as [|x a IHa]; intros b Sa; [constructor |].
   inversion Sa as [|x' a' Sa' Fa]; subst. rewrite Forall_forall in Fa.
   induction b as [|y b IHb]; [exact Sa |].
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with
-     | Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end).
+  rewrite fresh_cons_cons.
   destruct (fact_cmp x y).
   - apply IHa, Sa'.
   - constructor; [apply IHa, Sa' |]. apply Forall_forall. intros z Hz. apply Fa. eapply fresh_incl. exact Hz.

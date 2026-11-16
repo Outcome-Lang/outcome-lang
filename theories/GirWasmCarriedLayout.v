@@ -123,11 +123,11 @@ Proof.
   split; [exact Hc' | rewrite Em; exact Hf].
 Qed.
 
-Print Assumptions ctabF_ctab.
-Print Assumptions ctabF_mono.
-Print Assumptions ctabF_write.
-Print Assumptions mark_counts_agree.
-Print Assumptions cfoot_counts.
-Print Assumptions cinv_counts.
-Print Assumptions cfoot_mono.
-Print Assumptions cfoot_reset.
+Timeout 300 Print Assumptions ctabF_ctab.
+Timeout 300 Print Assumptions ctabF_mono.
+Timeout 300 Print Assumptions ctabF_write.
+Timeout 300 Print Assumptions mark_counts_agree.
+Timeout 300 Print Assumptions cfoot_counts.
+Timeout 300 Print Assumptions cinv_counts.
+Timeout 300 Print Assumptions cfoot_mono.
+Timeout 300 Print Assumptions cfoot_reset.

@@ -35,9 +35,7 @@ Proof.
   induction a as [|x a IHa]; intros b Ha; [constructor |].
   inversion Ha as [|x' a' Hx Ha']; subst.
   induction b as [|y b IHb]; [exact Ha |].
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with
-     | Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end).
+  rewrite fresh_cons_cons.
   destruct (fact_cmp x y).
   - apply IHa. exact Ha'.
   - constructor; [| apply IHa; exact Ha']. intros H. apply Hx. eapply fresh_incl. exact H.

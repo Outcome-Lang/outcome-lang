@@ -175,17 +175,19 @@ Proof.
   intros t Hin. apply flat_col_inline. exact (proj1 (forallb_forall _ _) H t Hin).
 Qed.
 
+Lemma inline_val : forall vt, flat_val vt = true -> inline_tree vt = true.
+Proof.
+  refine (flat_val_ind _ _ _).
+  - intros t Ht. exact (flat_col_inline t Ht).
+  - intros a b Ha _ IH. cbn [inline_tree forallb]. rewrite (flat_col_inline a Ha), IH. reflexivity.
+Qed.
+
 Lemma inline_pair : forall kts vt, forallb flat_col kts = true -> flat_val vt = true ->
   inline_tree (YT [YT kts; vt]) = true.
 Proof.
   intros kts vt Hk Hv. pose proof (inline_row kts Hk) as Hkt.
   change (forallb inline_tree kts = true) in Hkt.
-  cbn [inline_tree forallb]. rewrite Hkt.
-  assert (V : inline_tree vt = true).
-  { destruct vt as [| | | | | ts | | | | | |]; try (cbn in Hv |- *; first [reflexivity | discriminate Hv]).
-    destruct ts as [|x [|y [|]]]; try discriminate Hv.
-    apply inline_row. cbn [forallb]. rewrite andb_true_r. exact Hv. }
-  rewrite V. reflexivity.
+  cbn [inline_tree forallb]. rewrite Hkt, (inline_val vt Hv). reflexivity.
 Qed.
 
 Theorem sortrows_instF : forall L ts n, nth_error (pl_funcs L) 0 = Some f_strcmp ->

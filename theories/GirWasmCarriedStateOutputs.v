@@ -213,7 +213,7 @@ Proof.
   subst ws0. exact Foot.
 Qed.
 
-Print Assumptions proved_st_output_footprints.
+Timeout 300 Print Assumptions proved_st_output_footprints.
 
 (** Every part of the original provenance obligation, for the actual
     compiled prefix. No table-shape or provenance premise is added. *)
@@ -243,6 +243,6 @@ Qed.
 Definition step_gst_sound_proved_st :=
   step_gst_sound_st_from_provenance proved_st_prefix_tables.
 
-Print Assumptions proved_st_prefix_tables.
-Print Assumptions step_gst_sound_proved_st.
+Timeout 300 Print Assumptions proved_st_prefix_tables.
+Timeout 300 Print Assumptions step_gst_sound_proved_st.
 Check step_gst_sound_proved_st.

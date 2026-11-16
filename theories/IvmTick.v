@@ -69,7 +69,7 @@ Proof. intros l H. unfold norm. rewrite (sorted_sorted_b l H). reflexivity. Qed.
 Lemma key_runs_sorted : forall key d k fs, StronglySorted flt d -> In (k, fs) (key_runs key d) -> StronglySorted flt fs.
 Proof.
   intros key. induction d as [|f d IH]; intros k fs Hs Hin; [destruct Hin |].
-  apply StronglySorted_inv in Hs as [Hs Hf]. cbn [key_runs] in Hin.
+  apply StronglySorted_inv in Hs as [Hs Hf]. rewrite key_runs_cons in Hin.
   destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R.
   - destruct Hin as [Hin | []]. injection Hin as _ <-. repeat constructor.
   - assert (H0 : StronglySorted flt fs0) by (apply (IH k0 fs0 Hs); left; reflexivity).
@@ -131,15 +131,8 @@ Lemma key_runs_one : forall h f l, (forall g, In g (f :: l) -> fst g = h) ->
   key_runs rel_key (f :: l) = [(VStr h, f :: l)].
 Proof.
   intros h f l. revert f. induction l as [|g l IH]; intros f H.
-  - cbn. unfold rel_key. rewrite (H f (or_introl eq_refl)). reflexivity.
-  - change (key_runs rel_key (f :: g :: l)) with
-      (match key_runs rel_key (g :: l) with
-       | (k, fs) :: rs => match value_cmp (rel_key f) k with
-                          | Eq => (k, f :: fs) :: rs
-                          | _ => (rel_key f, [f]) :: (k, fs) :: rs
-                          end
-       | [] => [(rel_key f, [f])]
-       end).
+  - change (key_runs rel_key [f]) with [(rel_key f, [f])]. unfold rel_key. rewrite (H f (or_introl eq_refl)). reflexivity.
+  - rewrite key_runs_cons.
     rewrite (IH g (fun x Hx => H x (or_intror Hx))).
     unfold rel_key. rewrite (H f (or_introl eq_refl)), value_cmp_refl. reflexivity.
 Qed.

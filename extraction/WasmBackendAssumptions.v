@@ -21,3 +21,19 @@ Check invoke_add_export.
 Print Assumptions invoke_add_export.
 Print Assumptions instantiate_add_export.
 Print Assumptions find_export_add.
+(* The insertion library (theories/GirWasmEndToEndIns.v, #147): the same
+   theorems for [wasm_compile_ins], each with the one premise left open,
+   [suffix_save_obligation proved_lib_ins] (the step's suffix with carried
+   tables inserted into in place); "Closed" here means nothing else. *)
+From OC Require Import GirWasmCarriedInsStep GirWasmEndToEndIns.
+Check wasm_step_sound_ins.
+Print Assumptions proved_lib_ins_ok.
+Print Assumptions proved_lib_ins_okF.
+Print Assumptions ins_pinsrows_frame.
+Print Assumptions ins_pinsrows_frameF.
+Print Assumptions load_genh_ready_ins.
+Print Assumptions wasm_fresh_ins.
+Print Assumptions wasm_load_sound_ins.
+Print Assumptions wasm_step_sound_ins.
+Print Assumptions wasm_run_sound_ins.
+Print Assumptions wasm_step_gst_ins.

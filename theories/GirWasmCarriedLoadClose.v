@@ -19,7 +19,8 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPl
   GirWasmCarriedLoadOwn GirWasmCarriedLoadTrace GirWasmCarriedLoadCopy
   GirWasmCarriedLoadReady GirWasmCarriedStep GirWasmFrag GirWasmMem GirWasmCons
   GirWasmLoop GirWasmLoopSim GirWasmTick GirWasmTickOut
-  WasmRowOrigin WasmArrList WasmLib WasmLibFoot GirWasmWrites GirProof GirWasmCarriedLoadObl.
+  WasmRowOrigin WasmArrList WasmLib WasmLibFoot GirWasmWrites GirProof GirWasmCarriedLoadObl
+  GirWasmLibCongr GirWasmNoIns.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -45,8 +46,8 @@ Section LoadLibrary.
     are the only ones [load_pre] admits, at proved_lib_st). *)
 Variable Lb : prim_lib.
 Variable schema_ok : list ty -> Prop.
-Hypothesis L_values : lib_ok alloc Lb.
-Hypothesis L_footprints : lib_okF alloc Lb.
+Hypothesis L_values : lib_ok_ni alloc Lb.
+Hypothesis L_footprints : lib_okF_ni alloc Lb.
 Hypothesis L_arr_list : arr_list_instances Lb schema_ok.
 Hypothesis schema_ok_flat : forall its, forallb GirWasm.flat_col its = true -> schema_ok its.
 
@@ -145,8 +146,8 @@ Proof.
   split; [lia |]. split; [lia |]. auto.
 Qed.
 
-Print Assumptions load_enc_array_compile.
-Print Assumptions load_defs_static.
+Timeout 300 Print Assumptions load_enc_array_compile.
+Timeout 300 Print Assumptions load_defs_static.
 
 (** ** The generated definitions, executed
 
@@ -303,7 +304,7 @@ Proof.
         exact (Order d1 d2 jt1 ltac:(lia) ltac:(lia) Ejt).
 Qed.
 
-Print Assumptions load_defs_run.
+Timeout 300 Print Assumptions load_defs_run.
 
 (** ** The result record, byte by byte
 
@@ -554,9 +555,9 @@ Proof.
     + split; [intros x Hx; cbn [s_mem with_mem]; rewrite Ho' by lia; apply Sb2, Hx | lia].
 Qed.
 
-Print Assumptions set_all_ids.
-Print Assumptions store_fields_words.
-Print Assumptions mk_record_words.
+Timeout 300 Print Assumptions set_all_ids.
+Timeout 300 Print Assumptions store_fields_words.
+Timeout 300 Print Assumptions mk_record_words.
 
 (** ** The generated main: the tuple of the definitions' globals *)
 
@@ -696,7 +697,7 @@ Proof.
   exists off. auto.
 Qed.
 
-Print Assumptions load_main_run.
+Timeout 300 Print Assumptions load_main_run.
 
 (** ** The whole load function *)
 
@@ -744,6 +745,7 @@ Theorem load_exec_lib : forall pst pld pdm ins sts outs M facts b img F hp z1 g'
   gp_main pld = XTup (map XGlob (List.seq (List.length stys) (List.length stys))) ->
   forallb okA (gp_defs pld) = true -> okA (gp_main pld) = true ->
   forallb okA (gp_defs pdm) = true -> okA (gp_main pdm) = true ->
+  (prog_no_ins pdm = true \/ forall ts ats, pl_inst Lb (PInsRows ts) ats = None) ->
   compile_carried Lb pst pld pdm ins sts outs = Some M ->
   find_export load_name (wm_exports M) = Some (EFunc k) ->
   arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
@@ -764,9 +766,10 @@ Theorem load_exec_lib : forall pst pld pdm ins sts outs M facts b img F hp z1 g'
        Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j)).
 Proof.
   intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys
-    SOk Hdefs Hmain Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
-  pose proof (fun e db He => sime_f_all Lb db e L_values L_footprints He) as HP.
-  assert (HPs : forall e db, okA e = true -> sime Lb db e) by (intros e db H; exact (proj1 (HP e db H))).
+    SOk Hdefs Hmain Hd Hmn Hdd Hmd Hnd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  pose proof (fun e db He => sime_f_ni Lb db e L_values L_footprints He) as HP.
+  assert (HPs : forall e db, okN e = true -> sime Lb db e) by (intros e db H; exact (proj1 (HP e db H))).
+  destruct (load_shape_no_ins stys) as [NLd NLm]. rewrite <- Hdefs in NLd. rewrite <- Hmain in NLm.
   set (g := V32 (Z.of_N hp) :: V32 z1 :: g'') in *.
   destruct (compile_carried_inv _ _ _ _ _ _ _ _ Hc)
     as (fs & c1' & fl & c2' & fd & c3' & _ & Ecl & Ecd & Ef_M & _ & Ed_M & _ & _ & Ek & _ & _).
@@ -775,7 +778,14 @@ Proof.
   set (nt := List.length sts) in *. set (db := heap_base nt) in *.
   destruct (cload_inv Lb db pld sts c1' fl c2' Ecl)
     as (Gi & pro & c0 & Gs & cd & c1 & ts & cm & c2 & te & Ein & E1 & E2 & Lts & Tts & Ete & Ec & Ef).
-  destruct (cdump_grows Lb okA HPs db pdm sts c2' fd c3' Hdd Hmd Ecd) as [[dx Edx] [[ix Eix] Fo]].
+  assert (Dump : (exists d, c_data c3' = c_data c2' ++ d) /\ (exists d, c_insts c3' = c_insts c2' ++ d) /\
+    forallb (forallb flat_col) sts = true).
+  { destruct Hnd as [Nd | None].
+    - unfold prog_no_ins in Nd. apply andb_true_iff in Nd as [Ndd Ndm].
+      exact (cdump_grows Lb okN HPs db pdm sts c2' fd c3' (forallb_okN _ Hdd Ndd) (okN_intro _ Hmd Ndm) Ecd).
+    - exact (cdump_grows Lb okA (fun e db H => sim_all_ok Lb (lib_ok_ni_none _ _ L_values None) db e H)
+        db pdm sts c2' fd c3' Hdd Hmd Ecd). }
+  destruct Dump as [[dx Edx] [[ix Eix] Fo]].
   set (kr := List.length (c_locals c2)) in *.
   destruct (in_globals_static _ _ _ _ _ _ Ein) as [Ec0 [LG0 NG0]].
   set (n0 := List.length (c_locals c0)).
@@ -785,8 +795,8 @@ Proof.
     destruct (nth_error sts j) as [tys|] eqn:Et; [| apply nth_error_None in Et; lia].
     rewrite (NG0 j tys Et) in Ej. injection Ej as <-. unfold n0. rewrite Ec0. cbn. unfold nflat. cbn.
     rewrite repeat_length. lia. }
-  destruct (cdefs_sim Lb okA HPs _ _ _ _ _ _ _ Hd B0 E1) as [B1 [X1 W1]].
-  destruct (HPs _ db Hmn _ _ _ _ _ _ E2) as [X2 W2].
+  destruct (cdefs_sim Lb okN HPs _ _ _ _ _ _ _ (forallb_okN _ Hd NLd) B0 E1) as [B1 [X1 W1]].
+  destruct (HPs _ db (okN_intro _ Hmn NLm) _ _ _ _ _ _ E2) as [X2 W2].
   (* the main's shape: K tables, the K globals after the inputs *)
   set (K := List.length stys) in *.
   assert (E2' := E2). rewrite Hmain, cexp_tup in E2'.
@@ -1061,7 +1071,7 @@ Proof.
   cbn [List.length Nat.eqb] in Hi. injection Hi as <- <-. exact Hpost.
 Qed.
 
-Print Assumptions load_exec_lib.
+Timeout 300 Print Assumptions load_exec_lib.
 
 (** ** The GIR side: the rows the load program builds *)
 
@@ -1164,7 +1174,8 @@ Proof.
   destruct (load_exec_lib (gk_step (li_gc q)) (gk_load (li_gc q)) (gk_dump (li_gc q)) (li_ins q) (li_sts q)
     (li_outs q) (li_module q) (split_rels (gk_states (li_gc q)) (li_state q)) (li_base q) (li_image q) F
     (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st stys
-    SOk Hdefs Hmain Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
+    SOk Hdefs Hmain Hd Hm Hdd Hmd (or_introl (proj2 (proj2 (proj2 (genh_no_ins _ _ _ Gen)))))
+    Comp Export A Data Enc Agree Bound Base Run)
     as (top' & ptr & cnt & rws & Top' & PerJ & Order).
   assert (Etop : top' = top).
   { rewrite Top in Top'. injection Top' as E. apply N2Z.inj. symmetry. exact E. }
@@ -1252,7 +1263,7 @@ Lemma load_trace_descriptors : forall q F s st rows top m3 p c,
   (forall i j ti, (i < j)%nat -> (j < List.length (li_sts q))%nat -> nth_error (li_sts q) i = Some ti ->
      Z.to_N (p i) + msize (tab_ty ti) * Z.to_N (c i) <= Z.to_N (p j)).
 Proof.
-  exact (load_trace_descriptors_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+  exact (load_trace_descriptors_lib proved_lib proved_schema_ok (lib_ok_ni_of _ _ proved_lib_ok) (lib_okF_ni_of _ _ proved_lib_okF)
     proved_arr_list_instances (fun _ _ => I)).
 Qed.
 
@@ -1282,16 +1293,17 @@ Theorem load_exec_proved : forall pst pld pdm ins sts outs M facts b img F hp z1
     (forall i j ti, (i < j)%nat -> (j < List.length sts)%nat -> nth_error sts i = Some ti ->
        Z.to_N (ptr i) + msize (tab_ty ti) * Z.to_N (cnt i) <= Z.to_N (ptr j)).
 Proof.
-  intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys.
-  apply (load_exec_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
-    proved_arr_list_instances). intros j its _. exact I.
+  intros pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys Hdefs Hmain Hd Hm Hdd Hmd.
+  exact (load_exec_lib proved_lib proved_schema_ok (lib_ok_ni_of _ _ proved_lib_ok) (lib_okF_ni_of _ _ proved_lib_okF)
+    proved_arr_list_instances pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st stys
+    (fun _ _ _ => I) Hdefs Hmain Hd Hm Hdd Hmd (or_intror (fun _ _ => eq_refl))).
 Qed.
 
 Theorem load_copy_provenance_proved : forall q F s st rows top m3 p c,
   load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
   load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
 Proof.
-  exact (load_copy_provenance_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+  exact (load_copy_provenance_lib proved_lib proved_schema_ok (lib_ok_ni_of _ _ proved_lib_ok) (lib_okF_ni_of _ _ proved_lib_okF)
     proved_arr_list_instances (fun _ _ => I)).
 Qed.
 
@@ -1299,7 +1311,7 @@ Theorem load_buffer_separation_proved : forall q F s st rows top m3 p c,
   load_pre proved_lib q -> load_trace q F s st rows top m3 p c ->
   load_buffers_separate (li_sts q) p c.
 Proof.
-  exact (load_buffer_separation_lib proved_lib proved_schema_ok proved_lib_ok proved_lib_okF
+  exact (load_buffer_separation_lib proved_lib proved_schema_ok (lib_ok_ni_of _ _ proved_lib_ok) (lib_okF_ni_of _ _ proved_lib_okF)
     proved_arr_list_instances (fun _ _ => I)).
 Qed.
 
@@ -1307,12 +1319,12 @@ Qed.
     establishes the recurrent carried invariant, for proved_lib, with no
     remaining premise. *)
 Definition load_genh_ready_proved :=
-  load_genh_ready proved_lib proved_lib_ok proved_lib_okF
+  load_genh_ready proved_lib (lib_ok_ni_of _ _ proved_lib_ok) (lib_okF_ni_of _ _ proved_lib_okF)
     load_copy_provenance_proved load_buffer_separation_proved.
 
 Check load_genh_ready_proved.
-Print Assumptions load_genh_ready_lib.
-Print Assumptions load_trace_descriptors.
-Print Assumptions load_copy_provenance_proved.
-Print Assumptions load_buffer_separation_proved.
-Print Assumptions load_genh_ready_proved.
+Timeout 300 Print Assumptions load_genh_ready_lib.
+Timeout 300 Print Assumptions load_trace_descriptors.
+Timeout 300 Print Assumptions load_copy_provenance_proved.
+Timeout 300 Print Assumptions load_buffer_separation_proved.
+Timeout 300 Print Assumptions load_genh_ready_proved.

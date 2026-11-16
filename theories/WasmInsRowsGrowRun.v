@@ -91,6 +91,6 @@ Proof.
     unfold SL in Stores. rewrite Stores. right. exists mk. auto.
 Qed.
 
-Print Assumptions ins_grow_stores_run.
-Print Assumptions ins_choose_run.
-Print Assumptions ins_grow_run.
+Timeout 300 Print Assumptions ins_grow_stores_run.
+Timeout 300 Print Assumptions ins_choose_run.
+Timeout 300 Print Assumptions ins_grow_run.

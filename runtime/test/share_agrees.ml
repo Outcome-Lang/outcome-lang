@@ -161,6 +161,40 @@ let step_phase () =
     "share_step: %d steps (%d ticks, %d states set, %d unsorted, %d breaking a key), %d messages, all agree with each connection's scoped sync and key checks\n"
     n !ticks !sets !unsorted !broken !msgs
 
+(* The browser's copy as a set (Replica.apply_set, ol.js) against the copy
+   as a list (Replica.apply_text): after every message the same rows, and the
+   set's facts strictly sorted; messages of other relations and malformed
+   ones change neither. *)
+let copy_phase () =
+  let r = Lexer.intern "cell" and ts = [ TInt; TStr ] in
+  let rows set = List.map snd (FactSet.elements set) in
+  let sorted l = List.sort_uniq compare l in
+  let n = 200 and msgs = ref 0 in
+  for k = 1 to n do
+    let rho = ref [] and set = ref FactSet.empty in
+    for _ = 1 to Random.int 400 do
+      let vs = [ VInt (z (Random.int 60)); VStr (pick names) ] in
+      let text =
+        match Random.int 10 with
+        | 0 -> encode "+note" vs
+        | 1 -> "+cell 1"
+        | 2 | 3 | 4 -> encode (del_name r) vs
+        | _ -> encode (add_name r) vs
+      in
+      incr msgs;
+      rho := apply_text r ts !rho text;
+      set := apply_set r ts !set text;
+      let got = rows !set in
+      if sorted !rho <> sorted got || List.length got <> List.length (sorted got)
+         || FactSet.elements !set <> norm (FactSet.elements !set)
+         || List.exists (fun (r', _) -> r' <> r) (FactSet.elements !set) then begin
+        Printf.printf "case %d: the copy as a set differs from apply_text after %S\n" k text;
+        exit 1
+      end
+    done
+  done;
+  Printf.printf "copy: %d random copies, %d messages: apply_set holds apply_text's rows, strictly sorted\n" n !msgs
+
 let () =
   Random.init 11;
   let p = Elab.compile ~file:"share.ol" src in
@@ -194,4 +228,5 @@ let () =
   done;
   Printf.printf "share: %d random ticks (%d with unsorted states), %d messages, all agree with each connection's scoped sync\n"
     n !unsorted !msgs;
-  step_phase ()
+  step_phase ();
+  copy_phase ()

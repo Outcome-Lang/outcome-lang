@@ -76,6 +76,7 @@ theories/WasmSub.v
 theories/WasmSubTests.v
 theories/WasmSubEncode.v
 theories/WasmPrims.v
+theories/WasmCmpFuel.v
 theories/WasmCopy.v
 theories/WasmPrimsSearch.v
 theories/WasmArena.v
@@ -131,6 +132,7 @@ theories/WasmRowsList.v
 theories/WasmPrimSortL.v
 theories/WasmPrimMergeLL.v
 theories/WasmLibStFoot.v
+theories/WasmLibIns.v
 theories/WasmRowFoot.v
 theories/GirWasmPrimFoot.v
 theories/GirWasmConcatFoot.v
@@ -146,6 +148,11 @@ theories/GirWasmWrites.v
 theories/GirWasmArith.v
 theories/GirWasmBench.v
 theories/WasmAppendFast.v
+theories/WasmAppendP.v
+theories/WasmAppendPRun.v
+theories/WasmAppendPShow.v
+theories/WasmAppendPCall.v
+theories/WasmPrimCmp.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v
@@ -212,7 +219,10 @@ theories/GirWasmCarriedEntry.v
 theories/GirWasmCarriedEpilogue.v
 theories/GirWasmCarriedMoveValue.v
 theories/GirWasmCarriedScanValue.v
+theories/GirWasmLibCongr.v
+theories/GirWasmNoIns.v
 theories/GirWasmCarriedStep.v
+theories/GirWasmCarriedInsStep.v
 theories/GirWasmCarriedInput.v
 theories/GirWasmCarriedLoadReady.v
 theories/GirWasmCarriedLoadCopy.v
@@ -275,6 +285,7 @@ theories/GirWasmCarriedProvedSuffix.v
 theories/GirWasmCarriedSuffixTab.v
 theories/GirWasmCarriedStateful.v
 theories/GirWasmCarriedStateShape.v
+theories/GirWasmCarriedInsShape.v
 theories/GirWasmCarriedStateOrigin.v
 theories/GirWasmGlobalFrame.v
 theories/GirGenStateScope.v
@@ -291,7 +302,9 @@ theories/GirWasmCarriedDeltaMerge.v
 theories/GirWasmOutputTrace.v
 theories/GirWasmCarriedStateOutputs.v
 theories/GirWasmEntry.v
+theories/GirWasmEntryIns.v
 theories/GirWasmExport.v
 theories/GirWasmCarriedHost.v
 theories/GirWasmEndToEnd.v
+theories/GirWasmEndToEndIns.v
 extraction/WasmBackendAssumptions.v

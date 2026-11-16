@@ -195,11 +195,11 @@ Proof.
   repeat destruct (Z.leb _ _); reflexivity.
 Qed.
 
-Print Assumptions move_tab_wp.
-Print Assumptions move_tab_globals.
-Print Assumptions move_tab_pages.
-Print Assumptions moved_bytes_out.
-Print Assumptions moved_bytes_rows.
-Print Assumptions moved_bytes_header.
-Print Assumptions move_tab_cursor.
-Print Assumptions move_tab_state_mem.
+Timeout 300 Print Assumptions move_tab_wp.
+Timeout 300 Print Assumptions move_tab_globals.
+Timeout 300 Print Assumptions move_tab_pages.
+Timeout 300 Print Assumptions moved_bytes_out.
+Timeout 300 Print Assumptions moved_bytes_rows.
+Timeout 300 Print Assumptions moved_bytes_header.
+Timeout 300 Print Assumptions move_tab_cursor.
+Timeout 300 Print Assumptions move_tab_state_mem.
