@@ -30182,6 +30182,240 @@ let secondary_run budget allowed rp cache0 =
          else grid_rexec rp []),
        cache')
 
+(** val contrib_o : index -> db option -> db -> srule -> db option **)
+
+let contrib_o ix delta own s =
+  match delta with
+  | Some dl ->
+    if s.sr_frozen
+    then None
+    else Some (xout ix (if s.sr_linear then dl else own) s.sr_x)
+  | None -> Some (xout ix own s.sr_x)
+
+(** val sat_own :
+    int -> index -> srule list -> db option -> db -> db option **)
+
+let rec sat_own fuel ix srs delta own =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun n0 ->
+    let (p, nd) =
+      fold_left (sn_stepx (contrib_o ix delta own)) srs ((own, false), [])
+    in
+    let (own', ch0) = p in
+    if ch0 then sat_own n0 ix srs (Some nd) own' else Some own)
+    fuel
+
+(** val part_okb : rel -> db -> bool **)
+
+let part_okb r fs =
+  (&&) (sorted_b fs)
+    (forallb (fun f ->
+      (fun (a : string) b -> a == b || String.equal a b) (fst f) r) fs)
+
+type rpart = { rp_rel : rel; rp_rows : db; rp_ix : kindex option;
+               rp_size : int }
+
+(** val rp_index : rpart -> kindex **)
+
+let rp_index p =
+  match p.rp_ix with
+  | Some ix -> ix
+  | None -> build_kindex first_key p.rp_rows
+
+(** val rpart_make : rel -> db -> bool -> rpart option **)
+
+let rpart_make r fs want =
+  if bool_dec (part_okb r fs) true
+  then Some { rp_rel = r; rp_rows = fs; rp_ix =
+         (if want then Some (build_kindex first_key fs) else None); rp_size =
+         (length fs) }
+  else None
+
+(** val rpart_indexed : rpart -> rpart **)
+
+let rpart_indexed p =
+  match p.rp_ix with
+  | Some _ -> p
+  | None ->
+    { rp_rel = p.rp_rel; rp_rows = p.rp_rows; rp_ix = (Some
+      (build_kindex first_key p.rp_rows)); rp_size = p.rp_size }
+
+type rec_cache = (int * rpart) list
+
+(** val rec_limit : int **)
+
+let rec_limit =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+(** val rec_small : int **)
+
+let rec_small =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))
+
+(** val rec_find : int -> rec_cache -> (int * rpart) option **)
+
+let rec_find i r =
+  find (fun e -> (=) (fst e) i) r
+
+(** val rec_without : int -> rec_cache -> rec_cache **)
+
+let rec_without i r =
+  List.filter (fun e -> negb ((=) (fst e) i)) r
+
+(** val rec_fit : int -> rec_cache -> rec_cache **)
+
+let rec rec_fit budget = function
+| [] -> []
+| e :: rest ->
+  if (<=) (snd e).rp_size budget
+  then e :: (rec_fit (sub budget (snd e).rp_size) rest)
+  else rec_fit budget rest
+
+(** val rec_store : int -> int -> rpart -> rec_cache -> rec_cache **)
+
+let rec_store budget i p r =
+  rec_fit budget ((i,
+    p) :: (firstn (sub rec_limit (Stdlib.Int.succ 0)) (rec_without i r)))
+
+(** val rpart_fresh :
+    int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache **)
+
+let rpart_fresh budget r i r0 fs want =
+  match rpart_make r0 fs want with
+  | Some p ->
+    ((Some p),
+      (if secondary_at_least rec_small fs then rec_store budget i p r else r))
+  | None -> (None, r)
+
+(** val rpart_get :
+    int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache **)
+
+let rpart_get budget r i r0 fs want =
+  match rec_find i r with
+  | Some p0 ->
+    let (_, p) = p0 in
+    if (&&) ((fun (a : string) b -> a == b || String.equal a b) r0 p.rp_rel)
+         (secondary_same fs p.rp_rows)
+    then if (&&) want (match p.rp_ix with
+                       | Some _ -> false
+                       | None -> true)
+         then let p' = rpart_indexed p in
+              ((Some p'), (rec_store budget i p' r))
+         else ((Some p), r)
+    else rpart_fresh budget r i r0 fs want
+  | None -> rpart_fresh budget r i r0 fs want
+
+(** val rec_entry : rel list -> rpart -> rentry **)
+
+let rec_entry rels p =
+  ((lazy (Rows p.rp_rows)),
+    (if mem0 p.rp_rel rels then Some (rp_index p) else None))
+
+(** val rec_keep : rel list -> rpart -> bool **)
+
+let rec_keep srels p =
+  (&&) (mem0 p.rp_rel srels)
+    (match p.rp_rows with
+     | [] -> false
+     | _ :: _ -> true)
+
+(** val rec_index : rel list -> rel list -> rpart list -> index **)
+
+let rec_index rels srels ps =
+  { ix_map =
+    (fold_left (fun m p -> RMap.add (VStr p.rp_rel) (rec_entry rels p) m)
+      (List.filter (rec_keep srels) ps) RMap.empty);
+    ix_srels = srels }
+
+(** val rec_parts :
+    int -> rel list -> imap -> (rel * int) list -> rec_cache -> rpart list
+    option * rec_cache **)
+
+let rec rec_parts budget rels m pairs r =
+  match pairs with
+  | [] -> ((Some []), r)
+  | p :: rest ->
+    let (r0, i) = p in
+    let (op, r1) = rpart_get budget r i r0 (iget m i) (mem0 r0 rels) in
+    (match op with
+     | Some p0 ->
+       let (ops, r2) = rec_parts budget rels m rest r1 in
+       ((option_map (fun x -> p0 :: x) ops), r2)
+     | None -> (None, r1))
+
+(** val nodupb : rel list -> bool **)
+
+let rec nodupb = function
+| [] -> true
+| x :: l' -> (&&) (negb (mem0 x l')) (nodupb l')
+
+(** val rec_static : isplan -> srule list -> bool **)
+
+let rec_static isp srs =
+  let sp = isp.is_sp in
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&) ((&&) sp.sp_own (reads_own sp.sp_rules))
+          ((=) (length sp.sp_all) (length isp.is_all)))
+        (nodupb sp.sp_all))
+      (forallb (fun h -> mem0 h (heads sp.sp_rules)) sp.sp_heads))
+    (forallb (fun s -> s.sr_lean) srs)
+
+(** val istratum_rec :
+    int -> int -> isplan -> itab -> imap -> rec_cache -> (itab * imap) option
+    option * rec_cache **)
+
+let istratum_rec budget fuel isp t0 m r =
+  let sp = isp.is_sp in
+  let rs = sp.sp_rules in
+  let rels = stratum_ix_rels rs in
+  let srels = stratum_rd_rels rs in
+  let srs = List.map (scompile rs rels srels) rs in
+  if rec_static isp srs
+  then let (ops, r') =
+         rec_parts budget rels m (combine sp.sp_all isp.is_all) r
+       in
+       (match ops with
+        | Some ps ->
+          let own =
+            norm
+              (List.concat_map (fun r0 -> r0.rp_rows)
+                (List.filter (fun p -> negb (frozen_rel rs p.rp_rel)) ps))
+          in
+          ((Some
+          (match sat_own fuel (rec_index rels srels ps) srs None own with
+           | Some o ->
+             Some
+               (iadd
+                 (filter_rel (fun x -> mem0 x sp.sp_heads) (fun _ -> true) o)
+                 (t0, m))
+           | None -> None)),
+          r')
+        | None -> (None, r'))
+  else (None, r)
+
 (** val secondary_rule_wanted : (rel -> bool) -> prule -> bool **)
 
 let secondary_rule_wanted allowed pr =
@@ -30213,6 +30447,11 @@ let secondary_wanted ic =
       (existsb (secondary_rule_wanted (secondary_allowed ic)) isp.is_prs))
     ic.ic_isps
 
+(** val rec_wanted : icplan -> bool **)
+
+let rec_wanted ic =
+  existsb (fun isp -> isp.is_sp.sp_own) ic.ic_isps
+
 (** val secondary_plan_out :
     int -> (rel -> bool) -> itab -> imap -> iprule -> secondary_cache ->
     db * secondary_cache **)
@@ -30243,39 +30482,44 @@ let rec secondary_outputs budget allowed t0 m prs cache0 =
 
 (** val istratum_secondary :
     int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
-    secondary_cache -> ((itab * imap) option * rcache) * secondary_cache **)
+    secondary_cache -> rec_cache -> (((itab * imap)
+    option * rcache) * secondary_cache) * rec_cache **)
 
-let istratum_secondary budget allowed fuel isp t0 m k0 cache0 =
+let istratum_secondary budget allowed fuel isp t0 m k0 cache0 r =
   if isp.is_sp.sp_own
-  then ((istratum_memo fuel isp t0 m k0), cache0)
+  then let (fast, r') = istratum_rec budget fuel isp t0 m r in
+       (match fast with
+        | Some result -> (((result, k0), cache0), r')
+        | None -> (((istratum_memo fuel isp t0 m k0), cache0), r'))
   else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
-          (fun _ -> ((None, k0), cache0))
+          (fun _ -> (((None, k0), cache0), r))
           (fun _ ->
           let m1 = iindex_cols isp.is_cix (iindex isp.is_ix m) in
           let (fs, cache') =
             secondary_outputs budget allowed t0 m1 isp.is_iprs cache0
           in
-          (((Some (iadd fs (t0, m1))), k0), cache'))
+          ((((Some (iadd fs (t0, m1))), k0), cache'), r))
           fuel)
 
 (** val irun_secondary :
     int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
-    imap -> rcache -> secondary_cache -> ((itab * imap)
-    option * rcache) * secondary_cache **)
+    imap -> rcache -> secondary_cache -> rec_cache -> (((itab * imap)
+    option * rcache) * secondary_cache) * rec_cache **)
 
-let rec irun_secondary budget allowed fuel i isps dS t0 m k0 cache0 =
+let rec irun_secondary budget allowed fuel i isps dS t0 m k0 cache0 r =
   match isps with
-  | [] -> (((Some (t0, m)), k0), cache0)
+  | [] -> ((((Some (t0, m)), k0), cache0), r)
   | isp :: rest ->
     if NatSet.mem i dS
-    then let (p, c1) =
+    then let (p, r1) =
            istratum_secondary budget allowed fuel isp t0
-             (iclear isp.is_heads m) k0 cache0
+             (iclear isp.is_heads m) k0 cache0 r
          in
-         let (result, k1) = p in
+         let (p0, c1) = p in
+         let (result, k1) = p0 in
          (match result with
-          | Some p0 ->
-            let (t1, m1) = p0 in
+          | Some p1 ->
+            let (t1, m1) = p1 in
             let changed0 =
               List.filter (fun hr ->
                 negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
@@ -30283,48 +30527,51 @@ let rec irun_secondary budget allowed fuel i isps dS t0 m k0 cache0 =
             in
             irun_secondary budget allowed fuel (Stdlib.Int.succ i) rest
               (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
-              m1 k1 c1
-          | None -> ((None, k1), c1))
+              m1 k1 c1 r1
+          | None -> (((None, k1), c1), r1))
     else irun_secondary budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
-           k0 cache0
+           k0 cache0 r
 
 (** val citick_go_secondary :
     int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
-    rcache -> secondary_cache -> (id_result option * rcache) * secondary_cache **)
+    rcache -> secondary_cache -> rec_cache -> ((id_result
+    option * rcache) * secondary_cache) * rec_cache **)
 
-let citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 =
+let citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 r =
   if eqb budget 0
-  then ((citick_go_memo ic po fuel t0 m chd inputs k0), [])
+  then (((citick_go_memo ic po fuel t0 m chd inputs k0), []), [])
   else let cp = ic.ic_cp in
        let irs = fact_rels inputs in
        let (t1, m1) = iadd inputs (t0, m) in
-       let (p, c1) =
+       let (p, r') =
          irun_secondary budget (secondary_allowed ic) fuel 0 ic.ic_isps
-           (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 cache0
+           (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 cache0 r
        in
-       let (result, k') = p in
+       let (p0, c1) = p in
+       let (result, k') = p0 in
        (match result with
-        | Some p0 ->
-          let (t2, mf) = p0 in
+        | Some p1 ->
+          let (t2, mf) = p1 in
           let mi = iindex ic.ic_nix mf in
           let q =
             match po with
-            | Some p1 -> skip_qi t2 p1 chd mf
+            | Some p2 -> skip_qi t2 p2 chd mf
             | None -> (fun _ -> false)
           in
-          let (p1, ch0) = next_step_qi q t2 mi ic.ic_icns mi in
-          let (p2, rm) = p1 in
-          let (p3, ad) = p2 in
-          let (t3, m2) = p3 in
+          let (p2, ch0) = next_step_qi q t2 mi ic.ic_icns mi in
+          let (p3, rm) = p2 in
+          let (p4, ad) = p3 in
+          let (t3, m2) = p4 in
           let adds = norm ad in
           let dels = norm (List.append [] rm) in
-          (((Some ((((((iclear_n t3 irs m2),
+          ((((Some ((((((iclear_n t3 irs m2),
           (List.append [] (List.append ch0 irs))), adds), dels),
           (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'),
           (secondary_without
             (List.append (fact_rels adds) (List.append (fact_rels dels) irs))
-            c1))
-        | None -> ((None, k'), []))
+            c1)),
+          r')
+        | None -> (((None, k'), []), []))
 
 type carry =
 | CNone0
@@ -30334,8 +30581,8 @@ type carry =
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
-             ist_secondary : secondary_cache; ist_store : drows; ist_c : 
-             carry }
+             ist_secondary : secondary_cache; ist_rec : rec_cache;
+             ist_store : drows; ist_c : carry }
 
 (** val ist_db : ist -> db **)
 
@@ -30359,8 +30606,9 @@ let ist_new_config ids budget fuel p s =
   let ic = icplan_of cp in
   { ist_cplan = cp; ist_icp = ic; ist_fuel = fuel; ist_wf = (wf_prog p);
   ist_ids = ids; ist_sbudget =
-  (if (&&) ids (secondary_wanted ic) then budget else 0); ist_secondary = [];
-  ist_store = (lazy (Rows s)); ist_c = CNone0 }
+  (if (&&) ids ((||) (secondary_wanted ic) (rec_wanted ic)) then budget else 0);
+  ist_secondary = []; ist_rec = []; ist_store = (lazy (Rows s)); ist_c =
+  CNone0 }
 
 (** val ist_new_with : bool -> int -> prog -> db -> ist **)
 
@@ -30383,7 +30631,8 @@ let ist_new fuel p s =
 let ist_with i s =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
     ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
-    ist_secondary = []; ist_store = (lazy (Rows s)); ist_c = CNone0 }
+    ist_secondary = []; ist_rec = []; ist_store = (lazy (Rows s)); ist_c =
+    CNone0 }
 
 (** val ist_carried : ist -> bool **)
 
@@ -30457,19 +30706,20 @@ let ist_tick i inputs =
         | CId (t0, m, chd, po, k0) ->
           if (&&) ((&&) (negb ivm_enabled) i.ist_icp.ic_ok)
                (itick_ok_ci i.ist_cplan inputs)
-          then let (p, secondary') =
+          then let (p, rec') =
                  citick_go_secondary i.ist_sbudget i.ist_icp po i.ist_fuel t0
-                   m chd inputs k0 i.ist_secondary
+                   m chd inputs k0 i.ist_secondary i.ist_rec
                in
-               let (result, k') = p in
+               let (p0, secondary') = p in
+               let (result, k') = p0 in
                (match result with
                 | Some i0 ->
-                  let (p0, mf) = i0 in
-                  let (p1, outs) = p0 in
-                  let (p2, dels) = p1 in
-                  let (p3, adds) = p2 in
-                  let (p4, d') = p3 in
-                  let (t', m') = p4 in
+                  let (p1, mf) = i0 in
+                  let (p2, outs) = p1 in
+                  let (p3, dels) = p2 in
+                  let (p4, adds) = p3 in
+                  let (p5, d') = p4 in
+                  let (t', m') = p5 in
                   let mr =
                     repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
                       m adds dels t' m'
@@ -30477,7 +30727,7 @@ let ist_tick i inputs =
                   Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                   ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                   i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary =
-                  secondary'; ist_store =
+                  secondary'; ist_rec = rec'; ist_store =
                   (state_view i.ist_store
                     (snapshot_rows (ist_plan i).ip_nh t' mr) adds dels);
                   ist_c = (CId (t', mr, d',
@@ -30500,9 +30750,9 @@ let ist_tick i inputs =
                 Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                 ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                 i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary = [];
-                ist_store = (ready_rows (apply_delta (ist_db i) adds dels));
-                ist_c = (ist_carry i.ist_ids i.ist_icp ps' p') }, adds),
-                dels), outs)
+                ist_rec = []; ist_store =
+                (ready_rows (apply_delta (ist_db i) adds dels)); ist_c =
+                (ist_carry i.ist_ids i.ist_icp ps' p') }, adds), dels), outs)
               | None -> None)
            | None -> ist_full i inputs))
   else ist_full i inputs
@@ -30975,15 +31225,15 @@ let rec all_evars = function
    | EVar x -> option_map (fun x0 -> x :: x0) (all_evars es')
    | _ -> None)
 
-(** val nodupb : string list -> bool **)
+(** val nodupb0 : string list -> bool **)
 
-let rec nodupb = function
+let rec nodupb0 = function
 | [] -> true
 | x :: xs' ->
   (&&)
     (negb
       (existsb ((fun (a : string) b -> a == b || String.equal a b) x) xs'))
-    (nodupb xs')
+    (nodupb0 xs')
 
 (** val strs_eqb : string list -> string list -> bool **)
 
@@ -31021,7 +31271,7 @@ let keep_vars r =
                 | Some xs ->
                   (match all_evars r.head_args with
                    | Some ys ->
-                     if (&&) ((&&) (strs_eqb xs ys) (nodupb xs))
+                     if (&&) ((&&) (strs_eqb xs ys) (nodupb0 xs))
                           (forallb is_neg0 negs)
                      then Some xs
                      else None
@@ -38543,7 +38793,7 @@ let tagged rows0 =
 let ist_after i adds dels =
   { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
     ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
-    ist_secondary = []; ist_store =
+    ist_secondary = []; ist_rec = []; ist_store =
     (ready_rows (apply_delta (ist_db i) adds dels)); ist_c = (CIx
     (ix_next i adds dels)) }
 

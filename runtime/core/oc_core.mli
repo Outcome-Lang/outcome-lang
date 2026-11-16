@@ -7319,11 +7319,66 @@ val secondary_run :
   int -> (rel -> bool) -> rstep list -> secondary_cache -> value list
   list * secondary_cache
 
+val contrib_o : index -> db option -> db -> srule -> db option
+
+val sat_own : int -> index -> srule list -> db option -> db -> db option
+
+val part_okb : rel -> db -> bool
+
+type rpart = { rp_rel : rel; rp_rows : db; rp_ix : kindex option;
+               rp_size : int }
+
+val rp_index : rpart -> kindex
+
+val rpart_make : rel -> db -> bool -> rpart option
+
+val rpart_indexed : rpart -> rpart
+
+type rec_cache = (int * rpart) list
+
+val rec_limit : int
+
+val rec_small : int
+
+val rec_find : int -> rec_cache -> (int * rpart) option
+
+val rec_without : int -> rec_cache -> rec_cache
+
+val rec_fit : int -> rec_cache -> rec_cache
+
+val rec_store : int -> int -> rpart -> rec_cache -> rec_cache
+
+val rpart_fresh :
+  int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache
+
+val rpart_get :
+  int -> rec_cache -> int -> rel -> db -> bool -> rpart option * rec_cache
+
+val rec_entry : rel list -> rpart -> rentry
+
+val rec_keep : rel list -> rpart -> bool
+
+val rec_index : rel list -> rel list -> rpart list -> index
+
+val rec_parts :
+  int -> rel list -> imap -> (rel * int) list -> rec_cache -> rpart list
+  option * rec_cache
+
+val nodupb : rel list -> bool
+
+val rec_static : isplan -> srule list -> bool
+
+val istratum_rec :
+  int -> int -> isplan -> itab -> imap -> rec_cache -> (itab * imap) option
+  option * rec_cache
+
 val secondary_rule_wanted : (rel -> bool) -> prule -> bool
 
 val secondary_allowed : icplan -> rel -> bool
 
 val secondary_wanted : icplan -> bool
+
+val rec_wanted : icplan -> bool
 
 val secondary_plan_out :
   int -> (rel -> bool) -> itab -> imap -> iprule -> secondary_cache ->
@@ -7335,16 +7390,18 @@ val secondary_outputs :
 
 val istratum_secondary :
   int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
-  secondary_cache -> ((itab * imap) option * rcache) * secondary_cache
+  secondary_cache -> rec_cache -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
 
 val irun_secondary :
   int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
-  imap -> rcache -> secondary_cache -> ((itab * imap)
-  option * rcache) * secondary_cache
+  imap -> rcache -> secondary_cache -> rec_cache -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
 
 val citick_go_secondary :
   int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
-  rcache -> secondary_cache -> (id_result option * rcache) * secondary_cache
+  rcache -> secondary_cache -> rec_cache -> ((id_result
+  option * rcache) * secondary_cache) * rec_cache
 
 type carry =
 | CNone0
@@ -7354,8 +7411,8 @@ type carry =
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
-             ist_secondary : secondary_cache; ist_store : drows; ist_c : 
-             carry }
+             ist_secondary : secondary_cache; ist_rec : rec_cache;
+             ist_store : drows; ist_c : carry }
 
 val ist_db : ist -> db
 
@@ -7831,7 +7888,7 @@ val all_pvars : pat list -> string list option
 
 val all_evars : expr list -> string list option
 
-val nodupb : string list -> bool
+val nodupb0 : string list -> bool
 
 val strs_eqb : string list -> string list -> bool
 

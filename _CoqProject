@@ -47,6 +47,7 @@ theories/SecondaryIndex.v
 theories/IvmTick.v
 theories/IdMap.v
 theories/IncrMemo.v
+theories/RecIndex.v
 theories/SecondaryTick.v
 theories/SparseIndex.v
 theories/IncrState.v
