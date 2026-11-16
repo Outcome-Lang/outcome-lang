@@ -850,7 +850,9 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         then Structured_codegen.carried else C.compile_carried in
       match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
-          if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
+          (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
+          if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
+            diag_carried { k with C.gk_step = fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"
       | Some m -> (
           let m' = variants m in
