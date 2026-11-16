@@ -43,12 +43,16 @@ theories/Plan.v
 theories/ReadPlan.v
 theories/Grid.v
 theories/GridPlan.v
+theories/SecondaryOrder.v
 theories/SecondaryIndex.v
 theories/IvmTick.v
+theories/NextOrder.v
 theories/IdMap.v
 theories/IncrMemo.v
+theories/RecIndex.v
 theories/SecondaryTick.v
 theories/SparseIndex.v
+theories/SecondaryPatch.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
@@ -97,6 +101,7 @@ theories/WasmGroup.v
 theories/WasmGroupV.v
 theories/WasmGroupFold.v
 theories/WasmTabFold.v
+theories/WasmTabFoldDense.v
 theories/WasmClosure.v
 theories/WasmClosure2.v
 theories/WasmClosureBase.v
@@ -140,6 +145,7 @@ theories/GirWasmPrim.v
 theories/GirWasmWrites.v
 theories/GirWasmArith.v
 theories/GirWasmBench.v
+theories/WasmAppendFast.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v

@@ -32,6 +32,7 @@ external mem_reserve : inst -> int -> bool = "ol_wasm_mem_reserve" [@@noalloc]
 external view_ok : inst -> view -> bool = "ol_wasm_view_ok" [@@noalloc]
 external view_blit : view -> int -> string -> bool = "ol_wasm_view_blit" [@@noalloc]
 external view_sub : view -> int -> int -> string = "ol_wasm_view_sub"
+external view_eq : view -> int -> string -> bool = "ol_wasm_view_eq" [@@noalloc]
 external write : inst -> int -> string -> bool = "ol_wasm_mem_write" [@@noalloc]
 
 let available = available_ ()

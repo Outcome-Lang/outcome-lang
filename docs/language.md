@@ -170,6 +170,20 @@ bucket lists and tree nodes still consume additional memory. This is a row
 budget, not a byte or process-memory limit. Retained snapshots and separate
 evaluators can each retain their own caches.
 
+A tick that adds or removes at most 64 rows of an indexed relation edits the
+index instead of dropping it, and the count of encounters carries across such
+writes; a larger write drops the index. When the step right after an indexed
+scan is a guard that bounds an integer column of the scanned relation from
+above by a value known before the scan (`due <= now`, `due < now`), the index
+also lists each bucket's rows in that column's order once eight such reads have
+asked for it, and the scan then visits only the rows within the bound. That
+ordering refers to each indexed row once more, outside the row budget's count;
+a write drops it, and each drop doubles the reads needed before it is built
+again. Recursive rules read each relation through a retained first-key index
+of its rows (at most 64 relations, within the same row budget; a relation under
+16 rows is kept only while its rows stay unchanged), reused for as long as the
+relation's rows are unchanged.
+
 Set `OL_SECONDARY_INDEX_ROWS=0` to disable these indexes in the server, or a
 nonnegative integer to change its row budget. This setting does not change
 results or SQLite persistence. Writes to an indexed relation discard its index;
@@ -3294,7 +3308,7 @@ What happens when something goes wrong, and the limits:
 | `str_rewrite` (behind `escape`) as a buffer loop | trusted; `escape` checked against the list-based `escape_ref` on 200k strings (`escape_agrees.ml`) |
 | the byte-string built-ins (`Expr.str_slice`, `str_slice_chars`, `str_byte`, `str_of_byte`, `str_find`, `str_splits`, `str_repeat`) as OCaml string operations (`String.sub`, a search loop, `Bytes.blit_string`); `repeat` raises `Out_of_memory` where its result would exceed OCaml's largest string | trusted; checked against their list-based definitions (`slice_l`, `cslice_l`, `byte_l`, `of_byte_l`, `find_l`, `split_l`, `repeat_l`) on 200k random strings with multi-byte, stray and truncated UTF-8 and positions far out of range, and `from_byte` on -300..300 and huge numbers (`bytes_agrees.ml`); `spec_agrees.ml` also checks the surface names against a reference written from the documentation. `rev` is extracted as proved (`Expr.rev_val`) |
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
-| `SecondaryIndex.secondary_same`: physical identity of immutable row lists, then the extracted `facts_eqb` fallback | trusted extraction shortcut; `runtime/test/secondary_index.ml` compares it with structural equality for shared, copied, changed and malformed rows. Bucket construction, lookup, exact scan-result equality and retained-row accounting are proved in `SecondaryIndex.v`; `SecondaryTick.v` connects the cache to the existing incremental tick proof |
+| `SecondaryIndex.secondary_same`: physical identity of immutable row lists, then the extracted `facts_eqb` fallback (also what `RecIndex`, `SecondaryPatch`, the ordered buckets and the next step's sorted-list check `SecondaryTick.sorted_known` use to recognize unchanged rows) | trusted extraction shortcut; `runtime/test/secondary_index.ml` compares it with structural equality for shared, copied, changed and malformed rows. Bucket construction, lookup, exact scan-result equality and retained-row accounting are proved in `SecondaryIndex.v`; `SecondaryTick.v` connects the cache to the existing incremental tick proof |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
 | the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |

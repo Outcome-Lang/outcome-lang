@@ -19,7 +19,7 @@
 From Stdlib Require Import String List Bool Lia Setoid.
 From Stdlib Require FMapAVL FMapFacts Orders.
 From Stdlib Require Import SetoidList.
-From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan IvmTick GridPlan.
+From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan IvmTick GridPlan NextOrder.
 Import ListNotations.
 
 (** ** Maps over [nat] *)
@@ -971,9 +971,22 @@ Record icnplan : Type := mk_icnplan {
   icn_reads : list (rel * option nat)                          (* [np_reads], with ids *)
 }.
 
-Definition icnplan_of (T0 : itab) (cn : cnplan) : icnplan :=
-  mk_icnplan cn (tid T0 (np_rel (cn_np cn))) (map (iprule_of T0) (cn_gens cn)) (map (iprule_of T0) (cn_cands cn))
-    (map (fun x => (x, ids_of T0 (snd (fst x)))) (cn_keeps cn)) (ids_of T0 (np_reads (cn_np cn))).
+(** The generator and candidate rules are compiled again, each with its
+    body in [NextOrder.ord_rule]'s order for the declarations [D] and the
+    relations [ixr] the next step indexes: the same facts, as a set, on the
+    tick's map ([rel_delta_i_eq]). *)
+Definition ord_prs (D : list reldecl) (ixr : list rel) (rs : list rule) : list prule :=
+  map (fun r => compile_rule (ord_rule D ixr r)) rs.
+
+Definition icnplan_of (D : list reldecl) (ixr : list rel) (T0 : itab) (cn : cnplan) : icnplan :=
+  let np := cn_np cn in
+  mk_icnplan cn (tid T0 (np_rel np)) (map (iprule_of T0) (ord_prs D ixr (np_gens np)))
+    (map (iprule_of T0) (match np_mode np with KAnti cs => ord_prs D ixr cs | _ => [] end))
+    (map (fun x => (x, ids_of T0 (snd (fst x)))) (cn_keeps cn)) (ids_of T0 (np_reads np)).
+
+(** A plan's own order: its program's declarations and next-step indexes. *)
+Definition icn_of (cp : cplan) (T0 : itab) : cnplan -> icnplan :=
+  icnplan_of (decls (ip_prog (cp_ip cp))) (ip_nix (cp_ip cp)) T0.
 
 Definition rel_delta_i (T : itab) (M : imap) (icn : icnplan) : db * db :=
   let np := cn_np (icn_cn icn) in
@@ -988,25 +1001,29 @@ Definition rel_delta_i (T : itab) (M : imap) (icn : icnplan) : db * db :=
     end in
   (added, removed).
 
-Lemma rel_delta_i_eq : forall T0 T M m cn, tab_ext T0 T -> iag T M m ->
-  rel_delta_i T M (icnplan_of T0 cn) = rel_delta_c m cn.
+Lemma rel_delta_i_eq : forall D ixr T0 T M m np, tab_ext T0 T -> iag T M m -> rm_wf m -> keyed m ->
+  rel_delta_i T M (icnplan_of D ixr T0 (cnplan_of np)) = rel_delta_c m (cnplan_of np).
 Proof.
-  intros T0 T M m cn Hx HA. unfold rel_delta_i, rel_delta_c, icnplan_of. cbn [icn_cn icn_id icn_gens icn_cands icn_keeps].
+  intros D ixr T0 T M m np Hx HA W K.
   assert (Hp : forall prs, flat_map (plan_out_i T M) (map (iprule_of T0) prs) = flat_map (plan_out m) prs).
   { intros prs. rewrite flat_map_map. apply flat_map_ext. intros pr. apply (plan_out_i_ag T0); assumption. }
-  rewrite !Hp.
-  assert (Ha : forall f, in_imap T M (np_rel (cn_np cn)) (tid T0 (np_rel (cn_np cn))) f = in_rmap m f)
+  assert (Ho : forall rs, norm (flat_map (plan_out_i T M) (map (iprule_of T0) (ord_prs D ixr rs))) =
+                          norm (flat_map (plan_out m) (map compile_rule rs)))
+    by (intros rs; rewrite Hp; apply ord_out_norm; assumption).
+  assert (Ha : forall f, in_imap T M (np_rel np) (tid T0 (np_rel np)) f = in_rmap m f)
     by (intros f; apply (in_imap_eq T0); assumption).
-  assert (Hl : forall f, existsb (fun x => keep_holds_i T M (snd x) (fst (fst (fst x))) (snd (fst (fst x))) f (snd (fst x)))
-                           (map (fun x => (x, ids_of T0 (snd (fst x)))) (cn_keeps cn)) =
-                         existsb (fun x => keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) (cn_keeps cn)).
-  { intros f. induction (cn_keeps cn) as [|[[ixr br] k] ks IH]; [reflexivity |]. cbn [map existsb fst snd].
-    rewrite IH, (keep_holds_i_eq T0 T M m ixr br f k Hx HA). reflexivity. }
-  replace (filter (fun f => negb (in_imap T M (np_rel (cn_np cn)) (tid T0 (np_rel (cn_np cn))) f)) _)
-    with (filter (fun f => negb (in_rmap m f)) (norm (flat_map (plan_out m) (cn_gens cn))))
+  assert (Hl : forall ks f, existsb (fun x => keep_holds_i T M (snd x) (fst (fst (fst x))) (snd (fst (fst x))) f (snd (fst x)))
+                              (map (fun x => (x, ids_of T0 (snd (fst x)))) ks) =
+                            existsb (fun x => keep_holds_x (fst (fst x)) (snd (fst x)) m f (snd x)) ks).
+  { intros ks f. induction ks as [|[[ixr' br] k] ks IH]; [reflexivity |]. cbn [map existsb fst snd].
+    rewrite IH, (keep_holds_i_eq T0 T M m ixr' br f k Hx HA). reflexivity. }
+  unfold rel_delta_i, rel_delta_c, icnplan_of, cnplan_of. cbn [icn_cn icn_id icn_gens icn_cands icn_keeps cn_np cn_gens cn_cands cn_keeps].
+  rewrite Ho.
+  replace (filter (fun f => negb (in_imap T M (np_rel np) (tid T0 (np_rel np)) f)) _)
+    with (filter (fun f => negb (in_rmap m f)) (norm (flat_map (plan_out m) (map compile_rule (np_gens np)))))
     by (apply filter_ext; intros f; rewrite Ha; reflexivity).
-  f_equal. destruct (np_mode (cn_np cn)); [reflexivity | |].
-  - f_equal. apply filter_ext. intros f. rewrite Hl. reflexivity.
+  f_equal. destruct (np_mode np) as [| cs |]; cbv beta iota; [reflexivity | |].
+  - rewrite Ho. f_equal. apply filter_ext. intros f. rewrite Hl. reflexivity.
   - unfold rfacts, rm_get. rewrite (ilook_ag T0 T M m _ Hx HA). f_equal. apply filter_ext. intros f. rewrite Hl. reflexivity.
 Qed.
 
@@ -1030,10 +1047,10 @@ Definition skip_qi (T : itab) (P : imap) (chp : list rel) (M : imap) (icn : icnp
   | _ => false
   end.
 
-Lemma skip_qi_eq : forall T0 T P Pr M m chp cn, tab_ext T0 T -> iag T P Pr -> iag T M m ->
-  skip_qi T P chp M (icnplan_of T0 cn) = skip_q Pr chp m (cn_np cn).
+Lemma skip_qi_eq : forall D ixr T0 T P Pr M m chp cn, tab_ext T0 T -> iag T P Pr -> iag T M m ->
+  skip_qi T P chp M (icnplan_of D ixr T0 cn) = skip_q Pr chp m (cn_np cn).
 Proof.
-  intros T0 T P Pr M m chp cn Hx HP HM. unfold skip_qi, skip_q, icnplan_of. cbn [icn_cn icn_reads].
+  intros D ixr T0 T P Pr M m chp cn Hx HP HM. unfold skip_qi, skip_q, icnplan_of. cbn [icn_cn icn_reads].
   destruct (np_mode (cn_np cn)); [reflexivity | reflexivity |]. f_equal.
   unfold ids_of. induction (np_reads (cn_np cn)) as [|y ys IH]; [reflexivity |]. cbn [map forallb fst snd].
   rewrite IH. unfold rm_get. rewrite (ilook_ag T0 T M m y Hx HM), (ilook_ag T0 T P Pr y Hx HP). reflexivity.
@@ -1044,43 +1061,44 @@ Definition next_step_qi (q : icnplan -> bool) (T : itab) (M : imap) (icns : list
     : itab * imap * db * db * list rel :=
   fold_left (fun st icn => if q icn then st else next_one_i M st icn) icns (T, A, [], [], []).
 
-Lemma next_one_i_ag : forall T0 T M m A acc ad rm ch cn i, tab_ok T -> tab_ext T0 T -> iag T M m -> iag T A acc ->
-  tid T0 (np_rel (cn_np cn)) = Some i ->
-  match next_one_i M (T, A, ad, rm, ch) (icnplan_of T0 cn), next_one_c m (acc, ad, rm, ch) cn with
+Lemma next_one_i_ag : forall D ixr T0 T M m A acc ad rm ch np i, tab_ok T -> tab_ext T0 T -> iag T M m ->
+  rm_wf m -> keyed m -> iag T A acc -> tid T0 (np_rel np) = Some i ->
+  match next_one_i M (T, A, ad, rm, ch) (icnplan_of D ixr T0 (cnplan_of np)), next_one_c m (acc, ad, rm, ch) (cnplan_of np) with
   | (T', A', ad', rm', ch'), (acc', ad'', rm'', ch'') => T' = T /\ iag T A' acc' /\ ad' = ad'' /\ rm' = rm'' /\ ch' = ch''
   end.
 Proof.
-  intros T0 T M m A acc ad rm ch cn i Ht Hx HM HA Hi. unfold next_one_i, next_one_c.
-  rewrite (rel_delta_i_eq T0 T M m cn Hx HM). destruct (rel_delta_c m cn) as [a r].
+  intros D ixr T0 T M m A acc ad rm ch np i Ht Hx HM W K HA Hi. unfold next_one_i, next_one_c.
+  rewrite (rel_delta_i_eq D ixr T0 T M m np Hx HM W K). destruct (rel_delta_c m (cnplan_of np)) as [a r].
   destruct (nonempty a || nonempty r); [| auto].
-  unfold icnplan_of. cbn [icn_id icn_cn]. unfold rfacts, rm_get. rewrite (ilook_ag T0 T M m _ Hx HM). rewrite Hi.
+  unfold icnplan_of. cbn [icn_id icn_cn cn_np cnplan_of]. unfold rfacts, rm_get. rewrite (ilook_ag T0 T M m _ Hx HM). rewrite Hi.
   split; [reflexivity |]. split; [| auto]. unfold rm_set. apply (iset_id_ag T A acc); [exact Ht | exact HA | apply Hx, Hi].
 Qed.
 
-Lemma next_step_qi_ag : forall T0 T M m A acc qi q cns, tab_ok T -> tab_ext T0 T -> iag T M m -> iag T A acc ->
-  (forall cn, In cn cns -> exists i, tid T0 (np_rel (cn_np cn)) = Some i) ->
-  (forall cn, In cn cns -> qi (icnplan_of T0 cn) = q (cn_np cn)) ->
-  match next_step_qi qi T M (map (icnplan_of T0) cns) A, next_step_qc q m cns acc with
+Lemma next_step_qi_ag : forall D ixr T0 T M m A acc qi q nps, tab_ok T -> tab_ext T0 T -> iag T M m ->
+  rm_wf m -> keyed m -> iag T A acc ->
+  (forall np, In np nps -> exists i, tid T0 (np_rel np) = Some i) ->
+  (forall np, In np nps -> qi (icnplan_of D ixr T0 (cnplan_of np)) = q np) ->
+  match next_step_qi qi T M (map (icnplan_of D ixr T0) (map cnplan_of nps)) A, next_step_qc q m (map cnplan_of nps) acc with
   | (T', A', ad', rm', ch'), (acc', ad'', rm'', ch'') => T' = T /\ iag T A' acc' /\ ad' = ad'' /\ rm' = rm'' /\ ch' = ch''
   end.
 Proof.
-  intros T0 T M m A acc qi q cns Ht Hx HM HA Hid Hq. unfold next_step_qi, next_step_qc.
-  assert (G : forall cns A acc ad rm ch, iag T A acc ->
-             (forall cn, In cn cns -> exists i, tid T0 (np_rel (cn_np cn)) = Some i) ->
-             (forall cn, In cn cns -> qi (icnplan_of T0 cn) = q (cn_np cn)) ->
-             match fold_left (fun st icn => if qi icn then st else next_one_i M st icn) (map (icnplan_of T0) cns) (T, A, ad, rm, ch),
-                   fold_left (fun st cn => if q (cn_np cn) then st else next_one_c m st cn) cns (acc, ad, rm, ch) with
+  intros D ixr T0 T M m A acc qi q nps Ht Hx HM W K HA Hid Hq. unfold next_step_qi, next_step_qc.
+  assert (G : forall nps A acc ad rm ch, iag T A acc ->
+             (forall np, In np nps -> exists i, tid T0 (np_rel np) = Some i) ->
+             (forall np, In np nps -> qi (icnplan_of D ixr T0 (cnplan_of np)) = q np) ->
+             match fold_left (fun st icn => if qi icn then st else next_one_i M st icn) (map (icnplan_of D ixr T0) (map cnplan_of nps)) (T, A, ad, rm, ch),
+                   fold_left (fun st cn => if q (cn_np cn) then st else next_one_c m st cn) (map cnplan_of nps) (acc, ad, rm, ch) with
              | (T', A', ad', rm', ch'), (acc', ad'', rm'', ch'') => T' = T /\ iag T A' acc' /\ ad' = ad'' /\ rm' = rm'' /\ ch' = ch''
              end).
-  { clear A acc HA Hid Hq cns. induction cns as [|cn cns IH]; intros A acc ad rm ch HA Hid Hq; [cbn; auto |].
-    cbn [map fold_left]. rewrite (Hq cn (or_introl eq_refl)).
-    assert (Hid' : forall c, In c cns -> exists i, tid T0 (np_rel (cn_np c)) = Some i) by (intros c Hc; apply Hid; right; exact Hc).
-    assert (Hq' : forall c, In c cns -> qi (icnplan_of T0 c) = q (cn_np c)) by (intros c Hc; apply Hq; right; exact Hc).
-    destruct (q (cn_np cn)); [apply IH; assumption |].
-    destruct (Hid cn (or_introl eq_refl)) as [i Hi].
-    pose proof (next_one_i_ag T0 T M m A acc ad rm ch cn i Ht Hx HM HA Hi) as N.
-    destruct (next_one_i M (T, A, ad, rm, ch) (icnplan_of T0 cn)) as [[[[T1 A1] ad1] rm1] ch1].
-    destruct (next_one_c m (acc, ad, rm, ch) cn) as [[[acc1 ad1'] rm1'] ch1'].
+  { clear A acc HA Hid Hq nps. induction nps as [|np nps IH]; intros A acc ad rm ch HA Hid Hq; [cbn; auto |].
+    cbn [map fold_left]. rewrite (Hq np (or_introl eq_refl)). change (cn_np (cnplan_of np)) with np.
+    assert (Hid' : forall c, In c nps -> exists i, tid T0 (np_rel c) = Some i) by (intros c Hc; apply Hid; right; exact Hc).
+    assert (Hq' : forall c, In c nps -> qi (icnplan_of D ixr T0 (cnplan_of c)) = q c) by (intros c Hc; apply Hq; right; exact Hc).
+    destruct (q np); [apply IH; assumption |].
+    destruct (Hid np (or_introl eq_refl)) as [i Hi].
+    pose proof (next_one_i_ag D ixr T0 T M m A acc ad rm ch np i Ht Hx HM W K HA Hi) as N.
+    destruct (next_one_i M (T, A, ad, rm, ch) (icnplan_of D ixr T0 (cnplan_of np))) as [[[[T1 A1] ad1] rm1] ch1].
+    destruct (next_one_c m (acc, ad, rm, ch) (cnplan_of np)) as [[[acc1 ad1'] rm1'] ch1'].
     destruct N as [-> [HA1 [-> [-> ->]]]]. apply IH; assumption. }
   apply G; assumption.
 Qed.
@@ -1158,14 +1176,14 @@ Definition icplan_of (cp : cplan) : icplan :=
   let oouts := tids T0 (ip_outs (cp_ip cp)) in
   let nok := forallb (fun cn => match tid T0 (np_rel (cn_np cn)) with Some _ => true | None => false end) (cp_next cp) in
   match oisps, oix, oouts with
-  | Some isps, Some ix, Some outs => mk_icplan cp T0 isps (map (icnplan_of T0) (cp_next cp)) ix outs nok
+  | Some isps, Some ix, Some outs => mk_icplan cp T0 isps (map (icn_of cp T0) (cp_next cp)) ix outs nok
   | _, _, _ => mk_icplan cp T0 [] [] [] [] false
   end.
 
 Definition icplan_ok (ic : icplan) : Prop :=
   tab_ok (ic_T0 ic) /\
   Forall2 (fun spr isp => isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) spr = Some isp) (cp_strata (ic_cp ic)) (ic_isps ic) /\
-  ic_icns ic = map (icnplan_of (ic_T0 ic)) (cp_next (ic_cp ic)) /\
+  ic_icns ic = map (icn_of (ic_cp ic) (ic_T0 ic)) (cp_next (ic_cp ic)) /\
   (forall cn, In cn (cp_next (ic_cp ic)) -> exists i, tid (ic_T0 ic) (np_rel (cn_np cn)) = Some i) /\
   tids (ic_T0 ic) (ip_nix (cp_ip (ic_cp ic))) = Some (ic_nix ic) /\
   tids (ic_T0 ic) (ip_outs (cp_ip (ic_cp ic))) = Some (ic_outs ic).
@@ -1223,19 +1241,20 @@ Definition pag (T : itab) (Po : option imap) (Pg : option rmap) : Prop :=
   | _, _ => False
   end.
 
-Lemma next_one_i_bnd : forall T0 T M A ad rm ch cn i, ibnd T A -> tid T0 (np_rel (cn_np cn)) = Some i -> i < it_next T ->
-  fst (fst (fst (fst (next_one_i M (T, A, ad, rm, ch) (icnplan_of T0 cn))))) = T /\
-  ibnd T (snd (fst (fst (fst (next_one_i M (T, A, ad, rm, ch) (icnplan_of T0 cn)))))).
+Lemma next_one_i_bnd : forall D ixr T0 T M A ad rm ch cn i, ibnd T A -> tid T0 (np_rel (cn_np cn)) = Some i -> i < it_next T ->
+  fst (fst (fst (fst (next_one_i M (T, A, ad, rm, ch) (icnplan_of D ixr T0 cn))))) = T /\
+  ibnd T (snd (fst (fst (fst (next_one_i M (T, A, ad, rm, ch) (icnplan_of D ixr T0 cn)))))).
 Proof.
-  intros T0 T M A ad rm ch cn i Hb Hi Lt. unfold next_one_i.
-  destruct (rel_delta_i T M (icnplan_of T0 cn)) as [a r]. destruct (nonempty a || nonempty r); [| split; [reflexivity | exact Hb]].
-  assert (Ei : icn_id (icnplan_of T0 cn) = Some i) by exact Hi. rewrite Ei. cbn [fst snd]. split; [reflexivity |]. apply iset_id_bnd; assumption.
+  intros D ixr T0 T M A ad rm ch cn i Hb Hi Lt. unfold next_one_i.
+  destruct (rel_delta_i T M (icnplan_of D ixr T0 cn)) as [a r]. destruct (nonempty a || nonempty r); [| split; [reflexivity | exact Hb]].
+  assert (Ei : icn_id (icnplan_of D ixr T0 cn) = Some i) by exact Hi. rewrite Ei. cbn [fst snd]. split; [reflexivity |]. apply iset_id_bnd; assumption.
 Qed.
 
 (** After the strata: the next step, clearing the inputs, the outputs. *)
 Lemma tail_ag : forall ic T2 Mf mf irs qi qo ps,
-  icplan_ok ic -> tab_ok T2 -> tab_ext (ic_T0 ic) T2 -> iag T2 Mf mf -> ibnd T2 Mf ->
-  (forall cn, In cn (cp_next (ic_cp ic)) -> qi (icnplan_of (ic_T0 ic) cn) = qo (cn_np cn)) ->
+  icplan_ok ic -> cp_next (ic_cp ic) = map cnplan_of (ip_next (cp_ip (ic_cp ic))) ->
+  tab_ok T2 -> tab_ext (ic_T0 ic) T2 -> iag T2 Mf mf -> ibnd T2 Mf -> rm_wf mf -> keyed mf ->
+  (forall cn, In cn (cp_next (ic_cp ic)) -> qi (icn_of (ic_cp ic) (ic_T0 ic) cn) = qo (cn_np cn)) ->
   match (let Mi := iindex (ic_nix ic) Mf in
          let '(T3, M2, ad, rm, ch) := next_step_qi qi T2 Mi (ic_icns ic) Mi in
          let (T4, M3) := iclear_n T3 irs M2 in
@@ -1252,13 +1271,21 @@ Lemma tail_ag : forall ic T2 Mf mf irs qi qo ps,
   | _, _ => False
   end.
 Proof.
-  intros ic T2 Mf mf irs qi qo ps [HT0 [Hsp [Hcn [Hnid [Hnix Houts]]]]] Ht HX HA Hb Hq. cbv zeta.
+  intros ic T2 Mf mf irs qi qo ps [HT0 [Hsp [Hcn [Hnid [Hnix Houts]]]]] Hnx Ht HX HA Hb Wf Kf Hq. cbv zeta.
   assert (HAi : iag T2 (iindex (ic_nix ic) Mf) (rm_index (ip_nix (cp_ip (ic_cp ic))) mf))
     by (apply (iindex_ag T2 Mf mf); [exact Ht | exact HA | exact (tids_ext _ T2 _ _ HX Hnix)]).
   assert (Hbi : ibnd T2 (iindex (ic_nix ic) Mf)) by (apply iindex_bnd; assumption).
+  assert (Wi : rm_wf (rm_index (ip_nix (cp_ip (ic_cp ic))) mf)) by (apply rm_wf_index, Wf).
+  assert (Ki : keyed (rm_index (ip_nix (cp_ip (ic_cp ic))) mf)) by (apply keyed_index, Kf).
+  assert (Hnid' : forall np, In np (ip_next (cp_ip (ic_cp ic))) -> exists i, tid (ic_T0 ic) (np_rel np) = Some i).
+  { intros np Hnp. apply (Hnid (cnplan_of np)). rewrite Hnx. apply in_map, Hnp. }
+  assert (Hq' : forall np, In np (ip_next (cp_ip (ic_cp ic))) -> qi (icn_of (ic_cp ic) (ic_T0 ic) (cnplan_of np)) = qo np).
+  { intros np Hnp. apply (Hq (cnplan_of np)). rewrite Hnx. apply in_map, Hnp. }
   rewrite Hcn.
-  pose proof (next_step_qi_ag (ic_T0 ic) T2 _ _ _ _ qi qo (cp_next (ic_cp ic)) Ht HX HAi HAi Hnid Hq) as N.
-  destruct (next_step_qi qi T2 (iindex (ic_nix ic) Mf) (map (icnplan_of (ic_T0 ic)) (cp_next (ic_cp ic))) (iindex (ic_nix ic) Mf))
+  pose proof (next_step_qi_ag (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nix (cp_ip (ic_cp ic))) (ic_T0 ic) T2 _ _ _ _ qi qo
+                (ip_next (cp_ip (ic_cp ic))) Ht HX HAi Wi Ki HAi Hnid' Hq') as N.
+  rewrite <- Hnx in N. fold (icn_of (ic_cp ic) (ic_T0 ic)) in N.
+  destruct (next_step_qi qi T2 (iindex (ic_nix ic) Mf) (map (icn_of (ic_cp ic) (ic_T0 ic)) (cp_next (ic_cp ic))) (iindex (ic_nix ic) Mf))
     as [[[[T3 M2] ad] rm] ch] eqn:En.
   destruct (next_step_qc qo (rm_index (ip_nix (cp_ip (ic_cp ic))) mf) (cp_next (ic_cp ic)) (rm_index (ip_nix (cp_ip (ic_cp ic))) mf))
     as [[[m2 ad'] rm'] ch'].
@@ -1268,15 +1295,16 @@ Proof.
   { assert (G : forall cns A st, ibnd T2 A -> (forall cn, In cn cns -> exists i, tid (ic_T0 ic) (np_rel (cn_np cn)) = Some i) ->
                fst (fst (fst (fst st))) = T2 -> ibnd T2 (snd (fst (fst (fst st)))) ->
                let r := fold_left (fun st icn => if qi icn then st else next_one_i (iindex (ic_nix ic) Mf) st icn)
-                                  (map (icnplan_of (ic_T0 ic)) cns) st in
+                                  (map (icn_of (ic_cp ic) (ic_T0 ic)) cns) st in
                fst (fst (fst (fst r))) = T2 /\ ibnd T2 (snd (fst (fst (fst r))))).
     { intros cns. induction cns as [|cn cns IH]; intros A [[[[Ts As] a1] r1] c1] HbA Hid Hs HbS; cbn [fst snd] in *.
       - split; assumption.
-      - cbn [map fold_left]. destruct (qi (icnplan_of (ic_T0 ic) cn)).
+      - cbn [map fold_left]. destruct (qi (icn_of (ic_cp ic) (ic_T0 ic) cn)).
         + apply (IH A); [exact HbA | intros c Hc; apply Hid; right; exact Hc | exact Hs | exact HbS].
         + destruct (Hid cn (or_introl eq_refl)) as [i Hi]. subst Ts.
           assert (Lt : i < it_next T2) by (destruct Ht as [_ Hlt]; apply (Hlt (np_rel (cn_np cn)) i), HX, Hi).
-          pose proof (next_one_i_bnd (ic_T0 ic) T2 (iindex (ic_nix ic) Mf) As a1 r1 c1 cn i HbS Hi Lt) as [E1 B1].
+          pose proof (next_one_i_bnd (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nix (cp_ip (ic_cp ic))) (ic_T0 ic) T2
+                        (iindex (ic_nix ic) Mf) As a1 r1 c1 cn i HbS Hi Lt) as [E1 B1].
           apply (IH A); [exact HbA | intros c Hc; apply Hid; right; exact Hc | exact E1 | exact B1]. }
     unfold next_step_qi in En.
     pose proof (G (cp_next (ic_cp ic)) (iindex (ic_nix ic) Mf) (T2, iindex (ic_nix ic) Mf, [], [], []) Hbi Hnid eq_refl Hbi) as [_ B].
@@ -1299,9 +1327,9 @@ Proof.
   destruct (stratum_mp fuel sp prs (rm_clear (sp_heads sp) m)); [apply IH, Hoff | reflexivity].
 Qed.
 
-Theorem citick_go_id_ag : forall ic Po Pg fuel T M ps chd inputs,
-  ivm_enabled = false -> icplan_ok ic -> cp_rd (ic_cp ic) = readers_of (cp_strata (ic_cp ic)) ->
-  ps_dirty ps = Some chd ->
+Theorem citick_go_id_ag : forall p ic Po Pg fuel T M ps chd inputs,
+  ivm_enabled = false -> icplan_ok ic -> ic_cp ic = cplan_of p -> cp_rd (ic_cp ic) = readers_of (cp_strata (ic_cp ic)) ->
+  ps_dirty ps = Some chd -> rm_wf (ps_map ps) -> keyed (ps_map ps) ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M (ps_map ps) -> ibnd T M -> pag T Po Pg ->
   match citick_go_id ic Po fuel T M chd inputs, citick_go_ivm (ic_cp ic) Pg fuel ps inputs with
   | Some (T', M', d', ad, rm, outs, Mf), Some (ps', ad', rm', outs', mf) =>
@@ -1311,7 +1339,7 @@ Theorem citick_go_id_ag : forall ic Po Pg fuel T M ps chd inputs,
   | _, _ => False
   end.
 Proof.
-  intros ic Po Pg fuel T M ps chd inputs Hoff Hok Hrd Hd Ht Hx HA Hb HP.
+  intros p ic Po Pg fuel T M ps chd inputs Hoff Hok Hcp Hrd Hd Wps Kps Ht Hx HA Hb HP.
   pose proof Hok as [HT0 [Hsp [Hcn [Hnid [Hnix Houts]]]]].
   unfold citick_go_id, citick_go_ivm.
   assert (Hj : junk_of (cp_ip (ic_cp ic)) ps = []) by (unfold junk_of; rewrite Hd; reflexivity).
@@ -1330,6 +1358,13 @@ Proof.
   { intros Pr. destruct Pg as [P|].
     - apply run_ivm_r_P, Hoff.
     - rewrite (run_cp_ivm_off fuel sps D Pr m [] Hoff), <- (run_strata_ivm_r_top fuel sps D Pr m []). rewrite <- Hrd. reflexivity. }
+  (* the strata's final map is well formed and keyed *)
+  assert (WK : forall mf, run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m [] = Some mf -> rm_wf mf /\ keyed mf).
+  { intros mf E. rewrite <- (Hrun (RMap.empty rentry)) in E.
+    assert (Ec : run_strata_cp fuel (cp_strata (cplan_of p)) (Some D) m = Some mf).
+    { rewrite <- Hcp. fold sps. destruct Pg as [P|]; [| exact E].
+      rewrite (run_cp_ivm_off fuel sps D P m [] Hoff), <- (run_strata_ivm_r_top fuel sps D P m []). rewrite <- Hrd. exact E. }
+    exact (run_keyed fuel (strata p) (Some D) m mf (rm_wf_add inputs (ps_map ps) Wps) (keyed_add inputs (ps_map ps) Wps Kps) Ec). }
   replace (match Pg, Some D with
            | Some P, Some D0 => run_strata_ivm_r fuel rd 0 sps (ds_of rd D0) D0 P m []
            | _, _ => run_strata_cp fuel sps (Some D) m
@@ -1338,14 +1373,16 @@ Proof.
   pose proof (irun_ag (ic_T0 ic) rd fuel sps (ic_isps ic) Hoff Hsp 0 (ds_of rd D) D (RMap.empty rentry) T1 M1 m [] Ht1 Hx1' HA1) as R.
   pose proof (irun_grow (ic_T0 ic) rd fuel sps (ic_isps ic) Hsp 0 (ds_of rd D) T1 M1 Ht1 Hx1' B1) as RG.
   destruct (irun fuel 0 (ic_isps ic) (ds_of rd D) T1 M1) as [[T2 Mf]|];
-    destruct (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m []) as [mf|]; try contradiction; [| exact I].
+    destruct (run_strata_ivm_r fuel rd 0 sps (ds_of rd D) D (RMap.empty rentry) m []) as [mf|] eqn:Er; try contradiction; [| exact I].
   destruct R as [Ht2 [Hx2 HA2]]. destruct RG as [_ [G2 B2]].
+  destruct (WK mf eq_refl) as [Wf Kf].
   assert (HX2 : tab_ext (ic_T0 ic) T2) by exact (tab_ext_trans _ _ _ Hx1' Hx2).
+  assert (Hnx : cp_next (ic_cp ic) = map cnplan_of (ip_next (cp_ip (ic_cp ic)))) by (rewrite Hcp; reflexivity).
   apply tail_ag; try assumption.
   intros cn Hcn'. destruct Po as [P|]; destruct Pg as [Pr|]; cbn [pag] in HP; try contradiction.
   - unfold nskip. rewrite Hd. destruct HP as [HPa HPb].
     destruct (iag_grow T T1 P Pr HPa HPb G1) as [HPa1 HPb1]. destruct (iag_grow T1 T2 P Pr HPa1 HPb1 G2) as [HPa2 _].
-    apply (skip_qi_eq (ic_T0 ic) T2 P Pr Mf mf chd cn HX2 HPa2 HA2).
+    apply (skip_qi_eq _ _ (ic_T0 ic) T2 P Pr Mf mf chd cn HX2 HPa2 HA2).
   - reflexivity.
 Qed.
 
