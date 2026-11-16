@@ -79,7 +79,7 @@ Qed.
 (** The executable load establishes the carried invariant, for the
     library the proved profile compiles with. *)
 Definition load_genh_ready_st :=
-  load_genh_ready_lib proved_lib_st flat_schema proved_lib_st_ok proved_lib_st_okF
+  load_genh_ready_lib proved_lib_st flat_schema (GirWasmLibCongr.lib_ok_ni_of _ _ proved_lib_st_ok) (GirWasmLibCongr.lib_okF_ni_of _ _ proved_lib_st_okF)
     proved_lib_st_arr_list (fun its H => H).
 
 (** ** The proved library's step *)
@@ -89,7 +89,7 @@ Definition proved_st_suffix_save :=
     proved_lib_st_no_insertion proved_st_tables_arrays proved_st_prefix_tables.
 
 Definition step_tick_sound_st :=
-  step_tick_sound proved_lib_st proved_lib_st_ok proved_lib_st_okF
+  step_tick_sound proved_lib_st (GirWasmLibCongr.lib_ok_ni_of _ _ proved_lib_st_ok) (GirWasmLibCongr.lib_okF_ni_of _ _ proved_lib_st_okF)
     (ins_frame_none proved_lib_st proved_lib_st_no_insertion)
     (ins_frameF_none proved_lib_st proved_lib_st_no_insertion)
     proved_st_suffix_save.

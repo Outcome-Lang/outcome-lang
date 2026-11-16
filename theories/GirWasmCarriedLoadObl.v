@@ -58,7 +58,7 @@ Definition load_genh_boundary_proved :=
 (** All library premises are supplied. The seven step execution premises
     remain explicit arguments; this is not unconditional step correctness. *)
 Definition step_gst_sound_proved_library :=
-  step_gst_sound proved_lib proved_lib_ok proved_lib_okF
+  step_gst_sound proved_lib (GirWasmLibCongr.lib_ok_ni_of _ _ proved_lib_ok) (GirWasmLibCongr.lib_okF_ni_of _ _ proved_lib_okF)
     proved_pinsrows_frame proved_pinsrows_frameF.
 
 (** The list invariant includes the complete inline extent, including

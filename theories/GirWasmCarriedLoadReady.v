@@ -7,7 +7,7 @@ From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPlace
   WasmSub WasmCodec GirWasm GirWasmProof GirWasmSim GirWasmFoot GirWasmTick
   GirWasmSimAll GirWasmLibFoot GirWasmFootAll GirWasmCarried GirWasmCarriedOwn
-  GirWasmCarriedLoadOwn GirWasmCarriedLoadTrace GirWasmCarriedStep.
+  GirWasmCarriedLoadOwn GirWasmCarriedLoadTrace GirWasmCarriedStep GirWasmLibCongr GirWasmNoIns.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -90,8 +90,8 @@ Qed.
 
 Section LoadAssembly.
 Variable L : prim_lib.
-Hypothesis load_library_values : lib_ok alloc L.
-Hypothesis load_library_footprints : lib_okF alloc L.
+Hypothesis load_library_values : lib_ok_ni alloc L.
+Hypothesis load_library_footprints : lib_okF_ni alloc L.
 
 (** From a list-PArr copy/freshness instance and enc_rows origin transport;
     a pl_inst equation or lib_ok/lib_okF alone does not imply this. *)
@@ -116,10 +116,14 @@ Theorem load_genh_ready : forall q F s st, load_pre L q ->
 Proof.
   intros q F s st Pre Run.
   pose proof Pre as (Gen & Sorted & State & Hd & Hm & Hdd & Hmd & Comp & Export & A & Data & Enc & Agree & Bound & Base & Flat).
-  destruct (load_genh_boundary L okA (fun e db He => sime_f_all L db e load_library_values load_library_footprints He)
+  (* the load and dump apply no insertion: the simulations at [L] hold for them *)
+  destruct (genh_no_ins _ _ _ Gen) as (_ & _ & NL & ND).
+  unfold prog_no_ins in NL, ND. apply andb_true_iff in NL as [NLd NLm]. apply andb_true_iff in ND as [NDd NDm].
+  destruct (load_genh_boundary L okN (fun e db He => sime_f_ni L db e load_library_values load_library_footprints He)
     (li_fuel q) (li_prog q) (li_gc q) (li_ins q) (li_sts q) (li_outs q) (li_module q)
     (li_state q) (li_base q) (li_image q) F (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st
-    Gen Sorted State Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
+    Gen Sorted State (forallb_okN _ Hd NLd) (okN_intro _ Hm NLm) (forallb_okN _ Hdd NDd) (okN_intro _ Hmd NDm)
+    Comp Export A Data Enc Agree Bound Base Run)
     as (rows & top & m3 & p & c & Load & Rep & Stack & C & Top & Le & Same & Ag & Arrays & Headers).
   assert (Trace : load_trace q F s st rows top m3 p c) by (unfold load_trace; auto 12).
   pose proof (load_copy_provenance q F s st rows top m3 p c Pre Trace) as Copies.
