@@ -286,5 +286,39 @@ Proof.
   unfold cadd' in Ep. rewrite Ep in Ev. injection Ev as <-. exact Fs.
 Qed.
 
+(** ** For the library: [PGroupFoldT] of the integer sum over a table of three integer
+    fields, its value fields the other two in order ([tfp_ok]). *)
+Definition tabfold_st (p : prim) (ats : list gty) : option (gty * func) :=
+  match p, ats with
+  | PGroupFoldT (CBin OAdd (CVar 1) (CSnd (CVar 0))) (VInt z) 3 kc v1 v2, [YA (YT [YI; YI; YI])] =>
+      if tfp_ok kc v1 v2 then Some (YL (YT [YI; YSum YI YU]), f_tabfold_p z kc v2 false) else None
+  | PGroupFoldT (CBin OAdd (CVar 1) (CSnd (CVar 0))) (VInt z) 3 kc v1 v2, [YRef (YT [YI; YI; YI])] =>
+      if tfp_ok kc v1 v2 then Some (YL (YT [YI; YSum YI YU]), f_tabfold_p z kc v2 true) else None
+  | _, _ => None
+  end.
+
+Ltac tabfold_cases H :=
+  unfold tabfold_st in H;
+  repeat match type of H with
+  | match ?x with _ => _ end = Some _ => let E := fresh "E" in destruct x eqn:E; try discriminate H
+  end;
+  injection H as <- <-.
+
+Theorem tabfold_st_ok : forall L p ats rt f, tabfold_st p ats = Some (rt, f) -> inst_ok GirWasm.alloc L p ats rt f.
+Proof.
+  intros L p ats rt f H. tabfold_cases H.
+  - apply (tabfold_inst L _ _ _ _ false); assumption.
+  - apply (tabfold_inst L _ _ _ _ true); assumption.
+Qed.
+
+Theorem tabfold_st_okF : forall L p ats rt f, tabfold_st p ats = Some (rt, f) -> inst_okF GirWasm.alloc L p ats rt f.
+Proof.
+  intros L p ats rt f H. tabfold_cases H.
+  - apply (tabfold_instF L _ _ _ _ false); assumption.
+  - apply (tabfold_instF L _ _ _ _ true); assumption.
+Qed.
+
 Print Assumptions tabfold_inst.
 Print Assumptions tabfold_instF.
+Print Assumptions tabfold_st_ok.
+Print Assumptions tabfold_st_okF.
