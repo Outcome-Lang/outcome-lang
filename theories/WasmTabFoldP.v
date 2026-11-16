@@ -255,7 +255,7 @@ Ltac tf_red := repeat (progress (
        block_out bt_arity with_locals with_mem with_globals mkval s_locals s_mem s_globals
        Nat.eqb Nat.leb negb Datatypes.length firstn andb fst snd List.app TL nth_error set_val mem_bytes mem_pages
        li lcap lT lF lU lm lrow lkey lh ls lx lout lmem lj lc lt lk2 lr lmin lmax lend lprev];
-  try unfold with_locals, with_mem, with_globals;
+  try unfold with_locals, with_mem, with_globals, WasmSub.bool_val;
   rewrite ?wrapw, ?sub64, ?add64, ?wsub_l, ?wsub_r, ?wadd_l, ?wadd_r, ?wadd_m, ?wmul_l, ?shl32_4, ?shl64_2, ?ld_unf;
   repeat match goal with
   | |- context [exec_load ?s (V32 ?a :: ?st) I64 None ?off] => rewrite (load64 s a st off) by tf_side

@@ -127,6 +127,18 @@ Proof.
     destruct (krows kc rows (key kc r)); lia.
 Qed.
 
+Lemma slot_frame : forall T m m' j st,
+    (forall x, (Z.to_N (T + Z.of_nat j * 16) <= x < Z.to_N (T + Z.of_nat j * 16) + 12)%N -> m' x = m x) ->
+    slot_ok m T j st -> slot_ok m' T j st.
+  Proof.
+    intros T m m' j st H S.
+    assert (L8 : ld m' (Z.to_N (T + Z.of_nat j * 16) + 8) 4 = ld m (Z.to_N (T + Z.of_nat j * 16) + 8) 4)
+      by (apply GirWasmProof.ld_ext; intros x Hx; apply H; cbn [N.of_nat Pos.of_succ_nat] in Hx; lia).
+    assert (L0 : ld m' (Z.to_N (T + Z.of_nat j * 16) + 0) 8 = ld m (Z.to_N (T + Z.of_nat j * 16) + 0) 8)
+      by (apply GirWasmProof.ld_ext; intros x Hx; apply H; cbn [N.of_nat Pos.of_succ_nat] in Hx; lia).
+    destruct st as [[s|]|]; cbn [slot_ok] in *; rewrite ?L8, ?L0; exact S.
+  Qed.
+
 Lemma In_skipn_ : forall {A} (l : list A) i x, In x (skipn i l) -> In x l.
 Proof.
   intros A l. induction l as [|y l IH]; intros [|i] x H; cbn [skipn In] in H.
@@ -155,17 +167,6 @@ Section Scan.
     mem_pages mi = mem_pages m0 /\ (forall x, (x < Z.to_N T)%N -> mem_bytes mi x = mem_bytes m0 x) /\
     forall j, (j < cap)%nat -> slot_ok (mem_bytes mi) T j (sst z kc v2 (skipn i R) (mn + Z.of_nat j)).
 
-  Lemma slot_frame : forall m m' j st,
-    (forall x, (Z.to_N (T + Z.of_nat j * 16) <= x < Z.to_N (T + Z.of_nat j * 16) + 12)%N -> m' x = m x) ->
-    slot_ok m T j st -> slot_ok m' T j st.
-  Proof.
-    intros m m' j st H S.
-    assert (L8 : ld m' (Z.to_N (T + Z.of_nat j * 16) + 8) 4 = ld m (Z.to_N (T + Z.of_nat j * 16) + 8) 4)
-      by (apply GirWasmProof.ld_ext; intros x Hx; apply H; cbn [N.of_nat Pos.of_succ_nat] in Hx; lia).
-    assert (L0 : ld m' (Z.to_N (T + Z.of_nat j * 16) + 0) 8 = ld m (Z.to_N (T + Z.of_nat j * 16) + 0) 8)
-      by (apply GirWasmProof.ld_ext; intros x Hx; apply H; cbn [N.of_nat Pos.of_succ_nat] in Hx; lia).
-    destruct st as [[s|]|]; cbn [slot_ok] in *; rewrite ?L8, ?L0; exact S.
-  Qed.
 
   Lemma inv_step : forall mi mi' i r st',
     nth_error R i = Some r -> scan_inv mi (S i) -> mem_pages mi' = mem_pages mi ->
@@ -182,7 +183,7 @@ Section Scan.
     - intros j Hj. destruct (Nat.eq_dec j (Z.to_nat (key kc r - mn))) as [->|Ne].
       + replace (mn + Z.of_nat (Z.to_nat (key kc r - mn))) with (key kc r) by lia. rewrite <- Est. exact Hsl.
       + rewrite (skipn_nth_cons R i r Er). rewrite sst_other by lia.
-        apply (slot_frame (mem_bytes mi)); [| apply Sl; exact Hj].
+        apply (slot_frame T (mem_bytes mi)); [| apply Sl; exact Hj].
         intros x Hx. apply Hout. lia.
   Qed.
 
