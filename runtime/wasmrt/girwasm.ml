@@ -1024,6 +1024,14 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
      or grow (move) the memory; decoding copies every string, so nothing
      returned refers to the memory afterwards. *)
   let decode (c : Wasmio.codec) h = Wasmio.decode c (mem ()) (h land 0xffffffff) in
+  (* a step's row results: a long string whose bytes are those of the
+     previous step's (the same page asked for again) is returned as that
+     same string, not copied again (Wasmio.decode_reusing).
+     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). *)
+  let out_reuse = if Sys.getenv_opt "OL_WASM_OUT_REUSE" = Some "0" then None else Some (Wasmio.reuse ()) in
+  let decode_rows h = match out_reuse with
+    | Some r -> Wasmio.decode_reusing r c_rows (mem ()) (h land 0xffffffff)
+    | None -> decode c_rows h in
   (* the image of [facts] at [base + gap], written straight into the
      memory: its size first, then the arena top (global 0, "hp", from
      [base], the arena's bottom after reset) raised past the gap and the
@@ -1238,7 +1246,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
                    | Some o -> o
                    | None ->
                        let t = ph_t () in
-                       let o = decode c_rows h in
+                       let o = decode_rows h in
                        ph_add 3 t;
                        if prof && o = None then
                          Printf.eprintf "wasm step: outputs at %d not decoded (memory %d bytes)
