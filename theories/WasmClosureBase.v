@@ -396,6 +396,10 @@ Ltac wsimp1 :=
     | rewrite w64_add
     | rewrite w32_sub
     | rewrite w32_add
+    | rewrite wrap_sub_r
+    | rewrite wrap_add_r
+    | rewrite wrap_sub_l
+    | rewrite wrap_add_l
     | rewrite bool01
     | rewrite lor01
     | rewrite land01
@@ -426,6 +430,9 @@ Ltac ldst :=
     | rewrite inb_ok by mside ].
 
 Ltac sx := repeat (progress (sxc; cst; locs; repeat wsimp1; repeat ldst)).
+
+(** A local's value through the sets and the [agree]s. *)
+Ltac fget := repeat (progress (cbn [fupd Nat.eqb]; repeat wsimp1)); try reflexivity; try lia.
 
 (** One instruction (a branch's end, an [if], a [br_if] on a test, a
     [br], a trap, or a plain instruction). *)
@@ -470,7 +477,8 @@ Ltac agr :=
     end;
     first [reflexivity
           | match goal with A : agree _ ?f _ |- context [?f j] =>
-              rewrite A; [| let Hk := fresh in intros Hk; apply Hj; cbn in Hk |- *; tauto] end]).
+              rewrite A; [| let Hk := fresh in intros Hk; apply Hj; cbn in Hk |- *; tauto] end
+          | match goal with H : wrap _ _ = _ |- _ => rewrite H end]).
 
 Lemma same_below_wr : forall T m0 m a bs, same_below T m0 (mem_bytes m) -> (T <= a)%N ->
   same_below T m0 (mem_bytes (wr m a bs)).
