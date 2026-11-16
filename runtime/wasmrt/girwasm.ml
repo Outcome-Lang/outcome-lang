@@ -155,18 +155,29 @@ let blib : C.prim_lib =
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
-(* PAppend (the fusion pass's string builder): the tuned bench instance
-   (WasmAppendFast.f_append_fast: decimals without division, a one-test
-   escape loop, no allocator call when extending in place; UNPROVED, like
-   GirWasmBench.append_fn, which OL_WASM_APPEND=old selects for A/B). Not
-   under OL_WASM_LIB=proved (or proved_ins), nor under OL_WASM_LIB=bench. *)
+(* PAppend (the fusion pass's string builder): the mixed library answers it
+   with the proved instance (WasmAppendP.f_append_p, from WasmLib.st_inst,
+   as OL_WASM_LIB=proved does). A/B only: OL_WASM_APPEND=fast takes the
+   tuned bench instance (WasmAppendFast.f_append_fast: an eight-byte escape
+   loop, short copies inline; UNPROVED; on todo-get-1000 the proved one's
+   tick is ~4% slower, its module step ~15%), OL_WASM_APPEND=old
+   GirWasmBench.append_fn. Never under OL_WASM_LIB=proved (or proved_ins),
+   nor under OL_WASM_LIB=bench. *)
 let blib : C.prim_lib =
-  if proved_only || Sys.getenv_opt "OL_WASM_LIB" = Some "bench" || Sys.getenv_opt "OL_WASM_APPEND" = Some "old" then blib else
-  { blib with C.pl_inst = (fun pr ats ->
-      match pr, ats with
-      | C.PAppend ps, C.YS :: ats' ->
-          (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
-      | _ -> blib.C.pl_inst pr ats) }
+  if proved_only || Sys.getenv_opt "OL_WASM_LIB" = Some "bench" then blib else
+  match Sys.getenv_opt "OL_WASM_APPEND" with
+  | Some "fast" ->
+      { blib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PAppend ps, C.YS :: ats' ->
+              (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
+          | _ -> blib.C.pl_inst pr ats) }
+  | Some "old" ->
+      { blib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PAppend _, C.YS :: _ -> C.bench_inst pr ats
+          | _ -> blib.C.pl_inst pr ats) }
+  | _ -> blib
 
 (* The reach rewrite is proved; its BFS implementation is experimental.
    Keep it out of the proved-only library, including proved_ins. *)
@@ -847,7 +858,9 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         then Structured_codegen.carried else C.compile_carried in
       match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
-          if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then diag_carried k ins sts rows;
+          (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
+          if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
+            diag_carried { k with C.gk_step = fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts rows;
           Error "the Wasm compiler refuses this program's carried-state code"
       | Some m -> (
           let m' = variants m in

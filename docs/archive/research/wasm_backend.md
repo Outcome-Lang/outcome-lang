@@ -7344,6 +7344,24 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
     has a proved instance and `OL_WASM_LIB=proved` refuses the fused todo
     and report steps, before this round as after it (#195); report.ol's
     per-tick deletion of its whole state (#196).
+- **#195, PAppend proved (2026-11-16, branch `speed/append`).**
+  `WasmAppendP.f_append_p` is `f_append_fast` with a byte-at-a-time
+  escape (one test per byte) and `memory.copy` for every string piece;
+  same reservation, in-place extension, constant-store literals and
+  division-free decimals below 2^31 (`magic_div`; an i64 division above).
+  Proved: `WasmAppendPCall.append_inst` (`inst_ok`) and `append_instF`
+  (`inst_okF`), closed; pieces in `WasmAppendPRun`/`WasmAppendPShow`
+  (locals as `P ++ SL ...`, the `ap_red` tactic, writes as `wrote`). Also
+  `WasmPrimCmp.cmp_ii_inst` (`PCmp` on two integers). Both are in
+  `WasmLib.st_inst`, so `OL_WASM_LIB=proved` has them, and the mixed
+  library now runs `f_append_p` too (`OL_WASM_APPEND=fast` for the bench
+  one: todo-get-1000 tick +4%, module step +15%, medians of 5 launches,
+  shared machine; `=old` for `append_fn`). With them, the fused todo
+  step compiles and agrees (`OL_GEN=check`, todo-get-10/100/1000) under
+  `OL_WASM_LIB=proved_ins`; plain `proved` lacks only the in-place
+  `PInsRows` (separate contract, `WasmInsRowsRun`). `OL_WASM_DIAG=1` now
+  analyzes the fused step; for report it lists `PGroupFoldT` (#218) and
+  five more instances (#219).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
