@@ -264,6 +264,13 @@
  (modules tabfold_wasm_agree)
  (libraries oc_core zarith wasmrt))
 
+; PGroupFold's proved instance (WasmGroupFoldP.f_gfold_p) through wasmtime
+; against prim_sem; skipped without wasmtime.
+(test
+ (name gfold_wasm_agree)
+ (modules gfold_wasm_agree)
+ (libraries oc_core zarith wasmrt))
+
 ; Experimental reach closure and memo against the reference evaluator.
 (test
  (name wasm_reach)
