@@ -67,9 +67,17 @@ programs ask for it:
   without strings and pairs of them: the kernels' comparison fuel bound,
   #157), and `PSortPairs` with a nested tuple value (6);
 - `PInsRows` (11; #147);
-- `join` of the empty list (7), `chars` (4), `lower`, list equality at the
-  empty list, rows of no columns, `byte`/`slice`/`find`/`repeat`/`split`/
-  `rev` (one program each; #158).
+- `join` of the empty list (7; the instance is proved in
+  `WasmPrimJoinNil` but not yet in `proved_lib_st`, see below), `chars`
+  (4), `lower`, list equality at the empty list, rows of no columns,
+  `byte`/`slice`/`find`/`repeat`/`split`/`rev` (one program each; #158).
+
+`GirWasmCarriedStateful.v` line 53 (`Print Assumptions
+step_gst_sound_st_from_prefix`) takes 19.9 s of its file's 20 s default
+timeout on this machine under load (measured with `Time`); it times out in
+loaded parallel builds even at the current library, and adding the
+`join` case to `st_inst` made it time out on every try. A library change
+needs that print moved out of the timed file or made cheaper first.
 
 Before this branch `proved_lib_st` compiled none of the suite and the load
 theorem covered no stateful program.

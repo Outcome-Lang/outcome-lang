@@ -109,6 +109,7 @@ theories/GirWasmLibFoot.v
 theories/WasmLibFoot.v
 theories/WasmPrimToList.v
 theories/WasmPrimNil.v
+theories/WasmPrimJoinNil.v
 theories/WasmPrimMergeL.v
 theories/WasmPrimArrPtr.v
 theories/WasmRowsList.v
