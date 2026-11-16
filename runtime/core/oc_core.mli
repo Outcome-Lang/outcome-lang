@@ -10558,8 +10558,6 @@ val ptr_tree : gty -> bool
 
 val arr_ptr_ready : gty -> bool
 
-val scal : gty -> bool
-
 val lelem : gty -> bool
 
 val cmp_col : gty -> bool

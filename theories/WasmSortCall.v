@@ -15,7 +15,8 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV WasmCopy.
+From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV WasmCopy
+  WasmCmpFuel.
 From OC Require GirWasmProof GirProof.
 Import ListNotations.
 
@@ -55,11 +56,17 @@ Lemma big_gt : forall x : N, (x < 2 ^ 32)%N -> (N.to_nat x < big)%nat.
 Proof. intros x H. unfold big. apply Nat.compare_lt_iff. rewrite <- N2Nat.inj_compare. apply N.compare_lt_iff. exact H. Qed.
 Global Opaque big.
 
+Global Instance cf_bounded_to_nat : cf_bounded N.to_nat big := big_gt.
+Global Instance cf_bounded_to_nat_eta : cf_bounded (fun l => N.to_nat l) big := big_gt.
+
 (** ** The count and sortedness pass *)
 
 Section Ph1.
   Variables (M : wmodule) (te : gty) (cmpi : instr) (cmp : gv -> gv -> comparison).
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  (** The comparison's fuel: [cf lim + 1] ([N.to_nat] for flat rows; more
+      when a list column's elements hold strings). *)
+  Context {cf : N -> nat}.
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (cf lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -77,7 +84,7 @@ Section Ph1.
 
   Lemma ph1_loop : forall rr F pa p pb n X d ea eb kt r tot Y eX prev c (ub : bool) o,
     cells (rmem (mem_bytes m) hp te) (mem_bytes m) hp c rr -> prevok o n prev -> 0 <= n < 2 ^ 32 ->
-    (List.length rr + N.to_nat hp + 2 < F)%nat ->
+    (List.length rr + cf hp + 2 < F)%nat ->
     step M (exec F M) (ILoop None (ph1_body cmpi))
       (mk_state (SL pa p pb n X d ea eb kt r tot Y eX prev (Z.of_N c) (if ub then 1 else 0)) gs m) [] = OTrap \/
     exists pa' pb' kt' prev' n' (ub' : bool),
@@ -297,7 +304,10 @@ Section Call.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
   Hypothesis Hm8 : (szN mod 8 = 0)%N.
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  (** The comparison's fuel ([WasmCmpFuel]): [N.to_nat] and [big] for flat
+      rows, found by class resolution at the existing uses. *)
+  Context {cf : N -> nat} `{Hcfm : cf_mono cf} {B : nat} `{Hcfb : cf_bounded cf B}.
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (cf lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -333,7 +343,7 @@ Section Call.
     nth_error (wm_funcs M) 0 = Some GirWasm.alloc -> nth_error (wm_funcs M) k = Some (f_sortv te cmpi) ->
     arena (V32 (Z.of_N hp) :: g') m hp -> 0 <= pl < 2 ^ 32 ->
     cells (rmem (mem_bytes m) hp te) (mem_bytes m) hp (Z.to_N pl) l ->
-    (2 * List.length l + big + 40 <= F)%nat ->
+    (2 * List.length l + B + 40 <= F)%nat ->
     step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m) (V32 pl :: st) = OTrap \/
     exists m' hp' p cnt,
       step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m) (V32 pl :: st) =
@@ -346,7 +356,7 @@ Section Call.
     pose (c0 := Z.to_N pl). assert (Epl : pl = Z.of_N c0) by (unfold c0; lia). clearbody c0. subst pl.
     rewrite N2Z.id in Hc.
     pose proof (cells_P _ _ _ _ Hc) as Pl.
-    pose proof (big_gt hp H32) as Bh.
+    pose proof (cf_bound hp H32) as Bh.
     destruct F as [|F]; [lia |].
     unfold f_sortv in Hk. cbn [step]. rewrite Hk.
     cbn [fn_params fn_results fn_locals fn_body Datatypes.length Nat.leb firstn rev
@@ -400,7 +410,7 @@ Section Call.
       assert (Wd2 : wrap I32 d2 = d2) by (apply wrap_small; unfold t in *; rewrite Ed2; unfold sz in *; nia).
       gq. unfold ph3. gq. unfold ph3blk. rewrite step_block, seq1.
       pose proof (desc_le cmp l) as Dl.
-      pose proof (big_gt T H32') as BT.
+      pose proof (cf_bound T H32') as BT.
       assert (HYT : d2 + Z.of_nat (List.length l) * sz <= Z.of_N T)
         by (rewrite Ed2; unfold T, t; rewrite <- Hn1'; unfold sz in *; lia).
       destruct (outer_loop M te cmpi cmp Hsz Hszb Hm8 Hcmp Hreloc (mem_bytes m) hp (V32 (Z.of_N T) :: g') (mem_pages m') T HT H32' ltac:(unfold T; lia)

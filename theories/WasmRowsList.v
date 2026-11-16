@@ -16,16 +16,13 @@
     the scratch local [kt], so [cmpbL] meets the sort and merge kernels'
     comparison hypothesis ([WasmSortV]'s [Hcmp]) as [cmpb] does.
 
-    Elements are scalars without strings ([YI], [YB], [YU]) or pairs of
-    them ([lelem]): each element pair is compared by [WasmRows.ccols]
-    from the cell's payload, code without calls or loops, so at any fuel
-    ([eblk_spec], through [noloop_step]). Strings inside list elements
-    are not covered: the kernels give the comparison block fuel above
-    the memory limit only ([N.to_nat lim + 1 < F]), and element [i]'s
-    string comparison runs [i] loop iterations deep, which that bound
-    does not cover (cells and string bytes may overlap in memory as far
-    as [rmem] says). The cursor loop itself needs at most the list's
-    length in fuel, below the limit ([cells_len_le]).
+    Elements are flat values or pairs of them ([lelem], [WasmPairs.flat_val]):
+    each element pair is compared by [WasmRows.ccols] from the cell's
+    payload, a string through [f_strcmp]. Element [i]'s string comparison
+    runs [i] loop iterations deep, and a string is at most the memory
+    limit long, as is the list ([cells_len_le]): the block needs fuel
+    [cfL lim + 1], about twice the limit ([rowsL_cmp]), which the sort and
+    merge kernels take as their comparison fuel ([WasmSortV]'s [cf]).
 
     This file depends on Stdlib, the language's theories, [WasmSub],
     [GirWasm] and the flat comparison ([WasmRows], [WasmPairs]). *)
@@ -45,8 +42,7 @@ Local Open Scope Z_scope.
 Definition scal (t : gty) : bool := match t with YI | YB | YU => true | _ => false end.
 
 (** List elements: a scalar, or a pair of scalars (an ol pair). *)
-Definition lelem (te : gty) : bool :=
-  match te with YT [a; b] => scal a && scal b | _ => scal te end.
+Definition lelem (te : gty) : bool := flat_val te.
 
 (** Columns [cmpbL] compares: flat ones and lists of [lelem] elements. *)
 Definition cmp_col (t : gty) : bool :=
@@ -68,18 +64,7 @@ Lemma scal_flat : forall t, scal t = true -> flat_col t = true.
 Proof. intros t H. destruct t; try discriminate; reflexivity. Qed.
 
 Lemma lelem_flat_val : forall te, lelem te = true -> flat_val te = true.
-Proof.
-  intros te H. destruct te as [| | | | | ts | | | | | |]; try discriminate H; try reflexivity.
-  destruct ts as [|a [|b [|]]]; try discriminate H. cbn [lelem] in H. cbn [flat_val].
-  apply andb_true_iff in H as [Ha Hb]. rewrite (scal_flat a Ha), (scal_flat b Hb). reflexivity.
-Qed.
-
-Lemma lelem_vcols : forall te, lelem te = true -> forallb scal (vcols te) = true.
-Proof.
-  intros te H. destruct te as [| | | | | ts | | | | | |]; try discriminate H; try reflexivity.
-  destruct ts as [|a [|b [|]]]; try discriminate H. cbn [lelem] in H. cbn [vcols forallb].
-  rewrite andb_true_r. exact H.
-Qed.
+Proof. intros te H. exact H. Qed.
 
 (** ** The code *)
 
@@ -186,11 +171,6 @@ Proof.
   destruct t; try discriminate Ht; reflexivity.
 Qed.
 
-Lemma eblk_noloop : forall kstr ka kb kt te, lelem te = true -> noloop (eblk kstr ka kb kt te) = true.
-Proof.
-  intros kstr ka kb kt te H. cbn [eblk noloop]. rewrite forallb_app, ccols_noloop by exact (lelem_vcols te H).
-  reflexivity.
-Qed.
 
 (** ** A list's cells are at most [lim] (distinct nonzero addresses below it) *)
 
@@ -279,7 +259,7 @@ Qed.
 Lemma up_galign8 : forall t, up (galign t) payload = payload.
 Proof. intros t. destruct t; reflexivity. Qed.
 
-(** ** One element pair, at any fuel *)
+(** ** One element pair (a string through [f_strcmp]: fuel above the limit) *)
 
 Section Elem.
   Variables (M : wmodule) (kstr ka kb kt : nat).
@@ -288,6 +268,7 @@ Section Elem.
   Hypothesis Hbt : kb <> kt.
 
   Lemma eblk_spec : forall F1 c1 c2 m gs lim L x y st te,
+    (N.to_nat lim + 1 < F1)%nat ->
     0 <= c1 < 2 ^ 32 -> 0 <= c2 < 2 ^ 32 -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     lok ka kb kt c1 c2 L -> lelem te = true ->
     rmem (mem_bytes m) lim te (Z.to_N c1 + payload) x -> rmem (mem_bytes m) lim te (Z.to_N c2 + payload) y ->
@@ -295,7 +276,7 @@ Section Elem.
       step M (exec F1 M) (eblk kstr ka kb kt te) (mk_state L gs m) st =
       ONormal (mk_state (upd L kt (V32 z)) gs m) (V64 (wrap I64 (cmp_int (value_cmp u w))) :: st).
   Proof.
-    intros F1 c1 c2 m gs lim L x y st te P1 P2 Hl H32 HL Hte Hx Hy.
+    intros F1 c1 c2 m gs lim L x y st te HF1 P1 P2 Hl H32 HL Hte Hx Hy.
     pose proof (lelem_flat_val te Hte) as Hv.
     rewrite <- (up_galign8 te) in Hx, Hy.
     destruct (val_flds _ _ te (Z.to_N c1) payload x Hv eq_refl Hx) as [xs [u0 [a0 [Fx [Du0 [Ea0 Vx]]]]]].
@@ -310,7 +291,7 @@ Section Elem.
       destruct (vals_cmp u0 w0); cbn [cout] in C; destruct C as [z E]; rewrite E; exists z; reflexivity. }
     destruct E as [z E]. exists z. split; [exact Ea0 | split; [exact Eb0 |]].
     rewrite <- (vform_cmp te u0 a0 w0 b0 Vx Vy).
-    rewrite (noloop_step M (exec F1 M) (exec (S (S (N.to_nat lim))) M) _ (eblk_noloop kstr ka kb kt te Hte)).
+    rewrite (step_mono (S (S (N.to_nat lim))) F1) by (lia || (rewrite E; discriminate)).
     exact E.
   Qed.
 End Elem.
@@ -330,6 +311,10 @@ Proof.
   rewrite read_bytes_length in B. change (8 * Z.of_nat 4) with 32 in B. lia.
 Qed.
 
+(** The comparison's fuel ([F] in [cmpbL_spec] runs at [S F]): the cursor
+    loop's iterations (at most the limit) plus a string comparison's. *)
+Definition cfL (lim : N) : nat := N.to_nat lim + N.to_nat lim + 1.
+
 Section CmpL.
   Variables (M : wmodule) (kstr ka kb kt : nat) (F : nat).
   Hypothesis Hstr : nth_error (wm_funcs M) kstr = Some f_strcmp.
@@ -341,7 +326,7 @@ Section CmpL.
   Hypothesis Hpb : 0 <= pb < 2 ^ 32.
   Hypothesis Hlim : (lim <= mem_size m)%N.
   Hypothesis H32 : (lim < 2 ^ 32)%N.
-  Hypothesis HF : (N.to_nat lim < F)%nat.
+  Hypothesis HF : (cfL lim < F)%nat.
 
   Let mb := mem_bytes m.
 
@@ -436,7 +421,7 @@ Section CmpL.
       repeat match goal with H : (_ =? _) = false |- _ => rewrite H end)).
 
     Lemma lloop : forall l1 l2 c1 c2 z F1,
-      (List.length l1 < F1)%nat ->
+      (List.length l1 + N.to_nat lim + 1 < F1)%nat ->
       0 <= c1 < 2 ^ 32 -> 0 <= c2 < 2 ^ 32 ->
       cells (rmem mb lim te) mb lim (Z.to_N c1) l1 -> cells (rmem mb lim te) mb lim (Z.to_N c2) l2 ->
       exists u w, dec (GL l1) = Some u /\ dec (GL l2) = Some w /\
@@ -468,7 +453,8 @@ Section CmpL.
         + destruct C2 as [N2 [B2 [Hy R2]]].
           assert (Q2 : (c2 =? 0) = false) by (apply Z.eqb_neq; lia).
           assert (W2 : wrap I32 c2 = c2) by (apply wrap_small; lia).
-          destruct (eblk_spec M kstr ka kb kt Hstr Hat Hbt F1 c1 c2 m gs lim (lst c1 c2 z) x y [] te P1 P2 Hlim H32
+          destruct (eblk_spec M kstr ka kb kt Hstr Hat Hbt F1 c1 c2 m gs lim (lst c1 c2 z) x y [] te
+                      ltac:(cbn [List.length] in HF1; lia) P1 P2 Hlim H32
                       (lst_lok c1 c2 z) Hte Hx Hy) as [ex [ey [z1 [Ex [Ey Eb]]]]].
           rewrite lst_set_t in Eb.
           destruct (cells_dec mb lim te Hte r _ R1) as [ur Dr].
@@ -524,7 +510,7 @@ Section CmpL.
       assert (Cx' : cells (rmem mb lim te) mb lim (Z.to_N h1) l1) by exact Cx.
       assert (Cy' : cells (rmem mb lim te) mb lim (Z.to_N h2) l2) by exact Cy.
       pose proof (cells_len_le _ _ _ _ _ Cx') as Len.
-      destruct (lloop l1 l2 h1 h2 x0 (S F) ltac:(lia) R1 R2 Cx' Cy') as [u [w [Du [Dw [a [b [z' Eloop]]]]]]].
+      destruct (lloop l1 l2 h1 h2 x0 (S F) ltac:(unfold cfL in HF; lia) R1 R2 Cx' Cy') as [u [w [Du [Dw [a [b [z' Eloop]]]]]]].
       exists u, w. split; [exact Du | split; [exact Dw |]].
       assert (Wa : wrap I32 pa = pa) by (apply wrap_small; lia).
       assert (Wb : wrap I32 pb = pb) by (apply wrap_small; lia).
@@ -574,7 +560,8 @@ Section CmpL.
     5: { destruct HL as [La [Lb [x0 Lt]]]. exact (lcol_run te L x0 Ht La Lb Lt _ x y Hx Hy). }
     all: match goal with |- context [ccolL _ _ _ _ ?t _] =>
            assert (Hf : forallb flat_col [t] = true) by reflexivity end.
-    all: destruct (ccols_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 HF _ off L [x] [y] HL Hf
+    all: destruct (ccols_spec M kstr ka kb kt F Hstr Hat Hbt pa pb m gs lim Hpa Hpb Hlim H32 ltac:(unfold cfL in HF; lia)
+                    _ off L [x] [y] HL Hf
                     (conj Hx I) (conj Hy I)) as [u1 [w1 [Du [Dw C]]]].
     all: unfold decs in Du, Dw; cbn [map all_some] in Du, Dw.
     all: destruct (dec x) as [u0 |] eqn:Ex; [| discriminate Du]; destruct (dec y) as [w0 |] eqn:Ey; [| discriminate Dw].
@@ -697,7 +684,7 @@ Section RowsL.
   Hypothesis Hts : forallb cmp_col ts = true.
 
   Lemma rowsL_cmp : forall M, nth_error (wm_funcs M) 1 = Some f_strcmp ->
-    forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+    forall F m lim L gs st pa pb x y, (cfL lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim (YT ts) (Z.to_N pa) x -> rmem (mem_bytes m) lim (YT ts) (Z.to_N pb) y ->

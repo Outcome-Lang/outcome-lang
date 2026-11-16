@@ -23,11 +23,13 @@
 
 From Stdlib Require Import ZArith NArith List Bool String Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmCopy.
+From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge WasmMergeV WasmCopy
+  WasmCmpFuel.
 From OC Require GirWasmProof.
 Import ListNotations.
 
 Local Open Scope Z_scope.
+
 
 (** ** The model: natural merge passes *)
 
@@ -477,7 +479,10 @@ Section MergeG.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
   Hypothesis Hm8 : (szN mod 8 = 0)%N.
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  (** The comparison's fuel: [cf lim + 1] ([N.to_nat] for flat rows; more
+      when a list column's elements hold strings). *)
+  Context {cf : N -> nat} `{Hcfm : cf_mono cf}.
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (cf lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -577,7 +582,7 @@ Section MergeG.
     replace (Z.to_N sz) with szN by (unfold sz; lia); reflexivity.
 
   Lemma iterg : forall mk x ar y br pre pa pb kt r F,
-    MINV mk (x :: ar) (y :: br) pre pa pb -> (N.to_nat (Z.to_N out) + 1 < F)%nat ->
+    MINV mk (x :: ar) (y :: br) pre pa pb -> (cf (Z.to_N out) + 1 < F)%nat ->
     exists mk' ar' br' pre' pa' pb' kt' r',
       seq (step M (exec F M)) (mvg sz cmpi minus)
         (mk_state (mgl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
@@ -705,7 +710,7 @@ Section MergeG.
   Qed.
 
   Lemma loopg : forall n mk ar br pre pa pb kt r F, MINV mk ar br pre pa pb ->
-    (List.length ar + List.length br <= n)%nat -> (n + N.to_nat (Z.to_N out) + 1 < F)%nat ->
+    (List.length ar + List.length br <= n)%nat -> (n + cf (Z.to_N out) + 1 < F)%nat ->
     exists mk' ar' br' pre' pa' pb' kt' r',
       step M (exec F M) (ILoop None (mvg sz cmpi minus))
         (mk_state (mgl pa pb (out + Z.of_nat (List.length pre) * sz) kt r) gs mk) [] =
@@ -797,7 +802,7 @@ Section MergeG.
 
   (** The whole merge: the loop, then the tails. *)
   Lemma mergeg : forall F mk pa pb kt r, MINV mk a b [] pa pb ->
-    (List.length a + List.length b + N.to_nat (Z.to_N out) + 2 < F)%nat ->
+    (List.length a + List.length b + cf (Z.to_N out) + 2 < F)%nat ->
     exists mk' pa' pb' kt' r',
       seq (step M (exec F M)) (IBlock None [ILoop None (mvg sz cmpi minus)] :: mtail minus)
         (mk_state (mgl pa pb out kt r) gs mk) [] =
@@ -850,7 +855,10 @@ Section SortG.
   Hypothesis Hsz : (0 < szN)%N.
   Hypothesis Hszb : (szN < 2 ^ 31)%N.
   Hypothesis Hm8 : (szN mod 8 = 0)%N.
-  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (N.to_nat lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
+  (** The comparison's fuel: [cf lim + 1] ([N.to_nat] for flat rows; more
+      when a list column's elements hold strings). *)
+  Context {cf : N -> nat} `{Hcfm : cf_mono cf}.
+  Hypothesis Hcmp : forall F m lim L gs st pa pb x y, (cf lim + 1 < F)%nat -> (lim <= mem_size m)%N -> (lim < 2 ^ 32)%N ->
     0 <= pa < 2 ^ 32 -> 0 <= pb < 2 ^ 32 ->
     nth_error L 0 = Some (V32 pa) -> nth_error L 2 = Some (V32 pb) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     rmem (mem_bytes m) lim te (Z.to_N pa) x -> rmem (mem_bytes m) lim te (Z.to_N pb) y ->
@@ -870,7 +878,7 @@ Section SortG.
   Lemma cmp_adj : forall F mk X pre x y rest L,
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: y :: rest) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: y :: rest)) * sz <= Z.of_N T ->
-    (N.to_nat T + 1 < F)%nat ->
+    (cf T + 1 < F)%nat ->
     nth_error L 0 = Some (V32 (X + Z.of_nat (List.length pre) * sz)) ->
     nth_error L 2 = Some (V32 (X + Z.of_nat (S (List.length pre)) * sz)) -> (exists x0, nth_error L 8 = Some (V32 x0)) ->
     exists z, step M (exec F M) cmpi (mk_state L gs mk) [] =
@@ -904,7 +912,7 @@ Section SortG.
   Lemma scan6_loop : forall rr F mk pre x X pa p pb n d eb kt r tot Y sg c u,
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: rr) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: rr)) * sz <= Z.of_N T ->
-    (List.length rr + N.to_nat T < F)%nat ->
+    (List.length rr + cf T < F)%nat ->
     exists pa' pb' kt',
       step M (exec F M) (ILoop None (scan sz cmpi 6))
         (mk_state (SL pa p pb n X d (X + Z.of_nat (S (List.length pre)) * sz) eb kt r tot Y
@@ -953,7 +961,7 @@ Section SortG.
   Lemma scan7_loop : forall rr F mk pre x X pa p pb n d ea kt r tot Y sg c u,
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: rr) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> X + Z.of_nat (List.length (pre ++ x :: rr)) * sz <= Z.of_N T ->
-    (List.length rr + N.to_nat T < F)%nat ->
+    (List.length rr + cf T < F)%nat ->
     exists pa' pb' kt',
       step M (exec F M) (ILoop None (scan sz cmpi 7))
         (mk_state (SL pa p pb n X d ea (X + Z.of_nat (S (List.length pre)) * sz) kt r tot Y
@@ -1003,7 +1011,7 @@ Section SortG.
     q = X + Z.of_nat (S (List.length pre)) * sz -> eX = X + Z.of_nat (List.length (pre ++ x :: rr)) * sz ->
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: rr) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> eX <= Z.of_N T ->
-    (List.length rr + N.to_nat T < F)%nat ->
+    (List.length rr + cf T < F)%nat ->
     exists pa' pb' kt',
       step M (exec F M) (scanblk sz cmpi 6) (mk_state (SL pa p pb n X d q eb kt r tot Y eX sg c u) gs mk) [] =
       ONormal (mk_state (SL pa' p pb' n X d (X + Z.of_nat (S (List.length pre) + runlen cmp x rr) * sz) eb kt' r tot Y
@@ -1018,7 +1026,7 @@ Section SortG.
     q = X + Z.of_nat (S (List.length pre)) * sz -> eX = X + Z.of_nat (List.length (pre ++ x :: rr)) * sz ->
     elems (G (mem_bytes mk)) szN (Z.to_N X) (pre ++ x :: rr) -> same_below hp0 m0 (mem_bytes mk) ->
     mem_pages mk = pg -> Z.of_N hp0 <= X -> eX <= Z.of_N T ->
-    (List.length rr + N.to_nat T < F)%nat ->
+    (List.length rr + cf T < F)%nat ->
     exists pa' pb' kt',
       step M (exec F M) (scanblk sz cmpi 7) (mk_state (SL pa p pb n X d ea q kt r tot Y eX sg c u) gs mk) [] =
       ONormal (mk_state (SL pa' p pb' n X d ea (X + Z.of_nat (S (List.length pre) + runlen cmp x rr) * sz) kt' r tot Y
@@ -1080,7 +1088,7 @@ Section SortG.
     Z.of_N hp0 <= X -> (List.length (dn ++ rem) <= nmax)%nat -> Y = X + Z.of_nat nmax * sz ->
     Y + Z.of_nat nmax * sz <= Z.of_N T -> (List.length outp <= List.length dn)%nat ->
     0 <= sg <= Z.of_nat (List.length dn) ->
-    (k + N.to_nat T + 5 < F)%nat ->
+    (k + cf T + 5 < F)%nat ->
     p = X + Z.of_nat (List.length dn) * sz -> d = Y + Z.of_nat (List.length outp) * sz ->
     eX = X + Z.of_nat (List.length (dn ++ rem)) * sz ->
     exists mk' pa' p' pb' ea' eb' kt' r' d' sg',
@@ -1240,7 +1248,8 @@ Section SortG.
                   [V64 tot; V32 Y; V32 eX; V32 sg; V32 c; V32 u] gs pg (mem_bytes mk)
                   ltac:(lia) ltac:(lia) ltac:(subst d; zl) ltac:(rewrite ?ofs_eq, EA, EB; subst d; zl)
                   ltac:(rewrite ?ofs_eq, EA, EB; subst d; zl)
-                  F mk p q1 kt2 r HI ltac:(rewrite EA, EB; subst d; lia))
+                  F mk p q1 kt2 r HI ltac:(rewrite EA, EB;
+                    pose proof (cf_mono_le (Z.to_N d) T ltac:(subst d; zl)); subst d; lia))
         as [mk2 [pa3 [pb3 [kt3 [r3 [E3 [R3 [Sb3 [Sf3 Pg3]]]]]]]]].
       unfold mgl in E3. cbn [List.app] in E3. change (Z.of_N (msize te)) with sz in E3. rewrite ofs_eq in E3. unfold SL in E3 |- *. rewrite E3. cbn [seq].
       set (d2 := d + ofs (List.length (gmc cmp false A B))) in *.
@@ -1301,7 +1310,7 @@ Section SortG.
     elems (G (mem_bytes mk)) szN (Z.to_N X) lX -> same_below hp0 m0 (mem_bytes mk) -> mem_pages mk = pg ->
     Z.of_N hp0 <= X -> (List.length lX <= nmax)%nat -> Y = X + Z.of_nat nmax * sz ->
     Y + Z.of_nat nmax * sz <= Z.of_N T -> eX = X + Z.of_nat (List.length lX) * sz ->
-    (k + List.length lX + N.to_nat T + 10 < F)%nat ->
+    (k + List.length lX + cf T + 10 < F)%nat ->
     exists mk' R pa' p' pb' d' ea' eb' kt' r' eX',
       step M (exec F M) (ILoop None (outer_body sz cmpi))
         (mk_state (SL pa p pb n X d ea eb kt r tot Y eX sg c u) gs mk) [] =

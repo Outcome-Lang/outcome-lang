@@ -54095,28 +54095,10 @@ let arr_ptr_ready te =
         Big_int_Z.unit_big_int))))
       Big_int_Z.zero_big_int)
 
-(** val scal : gty -> bool **)
-
-let scal = function
-| YU -> true
-| YB -> true
-| YI -> true
-| _ -> false
-
 (** val lelem : gty -> bool **)
 
-let lelem te = match te with
-| YT ts ->
-  (match ts with
-   | [] -> scal te
-   | a :: l0 ->
-     (match l0 with
-      | [] -> scal te
-      | b0 :: l1 ->
-        (match l1 with
-         | [] -> (&&) (scal a) (scal b0)
-         | _ :: _ -> scal te)))
-| _ -> scal te
+let lelem =
+  flat_val
 
 (** val cmp_col : gty -> bool **)
 

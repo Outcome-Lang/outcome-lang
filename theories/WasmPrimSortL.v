@@ -5,9 +5,12 @@
     [WasmSortCall.f_sortrows] and [WasmLib.f_rowcmp_g]/[f_roweq_g] compare
     flat columns only ([WasmRows.cmpb]); the functions here are the same
     code with [WasmRowsList.cmpbL], which also compares list columns of
-    [lelem] elements, so the same kernel proofs apply
+    [lelem] elements (integers, booleans, strings, units and pairs of
+    them), so the same kernel proofs apply
     ([WasmSortCall.sortv_run], [WasmRowOrigin.RowOrigin.sortv_run]) with
-    [rowsL_cmp] as the comparison hypothesis and [rowsL_reloc] as the
+    [rowsL_cmp] as the comparison hypothesis, [cfL] as the comparison
+    fuel (a list of strings calls the string comparison inside the cell
+    loop, about twice a flat row's fuel; see [WasmCmpFuel]) and [rowsL_reloc] as the
     relocation (a list field's pointer is copied, its cells stay below
     the arena top the call starts with). The footprint companions use
     [WasmPrimArrPtr.copied_array_fsY_ptr] for the sorted copy.
@@ -18,7 +21,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims GirWasm WasmBridge WasmRows WasmMerge
-  WasmMergeV WasmSortV WasmSortCall WasmCopy WasmPairs WasmRowsList.
+  WasmMergeV WasmSortV WasmSortCall WasmCopy WasmPairs WasmRowsList WasmCmpFuel.
 From OC Require Import GirWasmFoot GirWasmLibFoot WasmRowOrigin WasmRowFoot WasmPrimArrPtr.
 From OC Require GirWasmProof GirProof.
 Import ListNotations.
@@ -33,6 +36,15 @@ Proof.
   intros ts H. cbn [ptr_tree]. apply forallb_forall. intros t Ht.
   apply cmp_col_ptr. exact (proj1 (forallb_forall _ _) H t Ht).
 Qed.
+
+(** ** The comparison fuel of rows with list columns ([WasmRowsList.cfL]) *)
+
+Global Instance cf_mono_cfL : cf_mono cfL.
+Proof. intros a b H. unfold cfL. lia. Qed.
+
+(** Not an instance ([WasmCmpFuel]): the calls below pass it by name. *)
+Lemma cfL_bounded : cf_bounded cfL (big + big).
+Proof. intros l H. pose proof (big_gt l H). unfold cfL. lia. Qed.
 
 (** ** [PSortRows] *)
 
@@ -62,7 +74,7 @@ Proof.
   rewrite Hps.
   destruct s as [locs g m].
   pose proof Har as Har0. destruct Har0 as [g' [Eg _]]. cbn [s_globals s_mem s_locals] in *. subst g.
-  assert (E : forall F, (2 * List.length l + big + 40 <= F)%nat ->
+  assert (E : forall F, (2 * List.length l + (big + big) + 40 <= F)%nat ->
     step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m) (V32 pl :: st) = OTrap \/
     exists m' hp' p cnt,
       step M (exec F M) (ICall k) (mk_state locs (V32 (Z.of_N hp) :: g') m) (V32 pl :: st) =
@@ -70,17 +82,17 @@ Proof.
       arena (V32 (Z.of_N hp') :: g') m' hp' /\ (hp <= hp')%N /\ same_below hp (mem_bytes m) (mem_bytes m') /\
       rflat (mem_bytes m') hp' (YV (YT ts)) [V32 p; V32 cnt] (GL (sort_dedup row_cmp l))).
   { intros F HF.
-    exact (sortv_run M (YT ts) (cmpbL 1 0 2 8 ts) row_cmp Hsz Hszb (msize_YT_mod8 ts) (rowsL_cmp ts Hts M Hstr)
+    exact (sortv_run (Hcfb := cfL_bounded) M (YT ts) (cmpbL 1 0 2 8 ts) row_cmp Hsz Hszb (msize_YT_mod8 ts) (rowsL_cmp ts Hts M Hstr)
              (rowsL_reloc ts Hts)
              good_row GirProof.row_cmp_heq GirProof.row_cmp_hrefl GirProof.row_cmp_hanti GirProof.row_cmp_htrans
              (rowsL_good ts Hts) k locs g' m hp pl l st F H0 Hk Har Hpl Hc HF). }
   cbn [rev List.app].
   split.
-  - apply call_spec_fuel with (N := (2 * List.length l + big + 40)%nat). intros F HF.
+  - apply call_spec_fuel with (N := (2 * List.length l + (big + big) + 40)%nat). intros F HF.
     destruct (E F HF) as [Et | [m' [hp' [p [cnt [Eo [Ar [Hh [Sb R]]]]]]]]]; [rewrite Et; exact I |].
     rewrite Eo. cbn [call_spec]. exists (GL (sort_dedup row_cmp l)), hp', [V32 p; V32 cnt].
     cbn [s_locals s_globals s_mem tl rev List.app]. auto 10.
-  - intros v _. exists (2 * List.length l + big + 40)%nat.
+  - intros v _. exists (2 * List.length l + (big + big) + 40)%nat.
     destruct (E _ (le_n _)) as [Et | [m' [hp' [p [cnt [Eo _]]]]]]; [rewrite Et | rewrite Eo]; discriminate.
 Qed.
 
@@ -101,8 +113,8 @@ Proof.
   pose proof Har as Har0. destruct Har0 as [g' [Eg _]].
   cbn [s_globals s_mem s_locals] in *. subst g.
   cbn [rev List.app].
-  apply call_specF_fuel with (N := (2 * List.length l + big + 40)%nat). intros F HF.
-  destruct (RowOrigin.sortv_run (origin := rY a0 b0 (mem_bytes m) hp (YT ts))
+  apply call_specF_fuel with (N := (2 * List.length l + (big + big) + 40)%nat). intros F HF.
+  destruct (RowOrigin.sortv_run (Hcfb := cfL_bounded) (origin := rY a0 b0 (mem_bytes m) hp (YT ts))
       M (YT ts) (cmpbL 1 0 2 8 ts) row_cmp Hsz Hszb (WasmCopy.msize_YT_mod8 _)
       (rowsL_cmp ts Hts M Hstr) (rowsL_reloc ts Hts)
        good_row GirProof.row_cmp_heq GirProof.row_cmp_hrefl GirProof.row_cmp_hanti GirProof.row_cmp_htrans
@@ -154,7 +166,7 @@ Section RowCallL.
     0 <= pa < 2 ^ 32 -> flds (rmem (mem_bytes (s_mem s)) hp) ts (Z.to_N pa) 0 x ->
     0 <= pb < 2 ^ 32 -> flds (rmem (mem_bytes (s_mem s)) hp) ts (Z.to_N pb) 0 y ->
     exists u w, decs x = Some u /\ decs y = Some w /\
-      forall F, (N.to_nat hp + 3 <= F)%nat ->
+      forall F, (cfL hp + 3 <= F)%nat ->
       step M (exec F M) (ICall k) s (V32 pb :: V32 pa :: st) =
       ONormal (mk_state (s_locals s) (s_globals s) (s_mem s))
         ((if iseq then V32 (if vals_eqb u w then 1 else 0) else V64 (wrap I64 (cmp_int (vals_cmp u w)))) :: st).
@@ -165,7 +177,7 @@ Section RowCallL.
     destruct s as [locs gs m]. cbn [s_globals s_mem s_locals] in *.
     assert (Hlok : lok 0 1 2 pa pb [V32 pa; V32 pb; V32 0])
       by (split; [reflexivity | split; [reflexivity | eexists; reflexivity]]).
-    destruct (cmpbL_spec M 1 0 1 2 (N.to_nat hp + 1) Hstr ltac:(lia) ltac:(lia) ltac:(lia) pa pb m gs hp Pa Pb Hle H32
+    destruct (cmpbL_spec M 1 0 1 2 (cfL hp + 1) Hstr ltac:(lia) ltac:(lia) ltac:(lia) pa pb m gs hp Pa Pb Hle H32
                 ltac:(lia) ts _ x y [] Hlok Hts Fx Fy) as [u [w [z0 [Du [Dw _]]]]].
     exists u, w. split; [exact Du | split; [exact Dw |]].
     intros F HF. destruct F as [|[|F]]; try lia.
@@ -192,10 +204,10 @@ Proof.
   change (prim_sem (PRowCmp n) [GT x; GT y])
     with (match decs x, decs y with Some u, Some w => Some (GI (cmp_int (vals_cmp u w))) | _, _ => None end).
   rewrite Du, Dw. split.
-  - apply call_spec_fuel with (N := (N.to_nat hp + 3)%nat). intros F HF. rewrite E by exact HF.
+  - apply call_spec_fuel with (N := (cfL hp + 3)%nat). intros F HF. rewrite E by exact HF.
     apply (call_spec_sameL s st hp YI _ [V64 (wrap I64 (cmp_int (vals_cmp u w)))] Har).
     cbn [rflat]. split; [apply cmp_int_range | reflexivity].
-  - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
+  - intros v _. exists (cfL hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
 
 Theorem roweqL_inst : forall L ts, nth_error (pl_funcs L) 0 = Some f_strcmp -> forallb cmp_col ts = true ->
@@ -211,10 +223,10 @@ Proof.
   change (prim_sem PRowEq [GT x; GT y])
     with (match decs x, decs y with Some u, Some w => Some (GB (vals_eqb u w)) | _, _ => None end).
   rewrite Du, Dw. split.
-  - apply call_spec_fuel with (N := (N.to_nat hp + 3)%nat). intros F HF. rewrite E by exact HF.
+  - apply call_spec_fuel with (N := (cfL hp + 3)%nat). intros F HF. rewrite E by exact HF.
     apply (call_spec_sameL s st hp YB _ [V32 (if vals_eqb u w then 1 else 0)] Har).
     cbn [rflat]. reflexivity.
-  - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
+  - intros v _. exists (cfL hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
 
 Theorem rowcmpL_instF : forall L ts n, inst_okF GirWasm.alloc L (PRowCmp n) [YT ts; YT ts] YI (f_rowcmpL ts).

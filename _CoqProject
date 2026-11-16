@@ -72,6 +72,7 @@ theories/WasmSub.v
 theories/WasmSubTests.v
 theories/WasmSubEncode.v
 theories/WasmPrims.v
+theories/WasmCmpFuel.v
 theories/WasmCopy.v
 theories/WasmPrimsSearch.v
 theories/WasmArena.v
