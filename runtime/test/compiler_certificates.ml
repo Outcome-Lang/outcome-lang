@@ -46,8 +46,10 @@ let () =
     Printf.printf "compiler certificates: %s: %d-byte WASM, %d-byte proof; backend %.3fs, check %.3fs\n%!"
       name (String.length artifact) (String.length serialized) original_time (Unix.gettimeofday () -. start);
     p,artifact,proof) sources in
-  let unsupported = compile "input line(id: int, n: int)\noutput total(id: int, n: int)\ntotal(i, sum(n)) :- line(i, n).\n" in
-  require (Result.is_error (Cert_backend.generate unsupported)) "aggregate fixture requires an unsupported primitive";
+  (* lower() has no proved instance (an aggregate did not either, until the
+     proved library gained PCmp on pairs and PArr on rows with sum fields) *)
+  let unsupported = compile "input req(s: str)\noutput out(s: str)\nout(lower(s)) :- req(s).\n" in
+  require (Result.is_error (Cert_backend.generate unsupported)) "lower() fixture requires an unsupported primitive";
   rejects "unsupported primitive in producer" (fun () -> Compiler_prover.issue unsupported);
   let p,artifact,proof = List.hd fixtures in
   let nodes,rows,g,m = fields proof in

@@ -136,6 +136,6 @@ let () =
               | _ -> fun () -> if Random.int 3 = 0 then big + Random.int 1000 else if Random.int 2 = 0 then - big else Random.int 100 in
             run (List.init n (fun i -> row (keys ()) i (vals ())))
           done) [ 0; 5 ]) [ (0, 1, 2); (1, 0, 2); (2, 0, 1) ])
-      [ ("f_tabfold", f_tabfold); ("f_tabfold_dense", f_tabfold_dense) ];
-    Printf.printf "tabfold_wasm_agree: %d PGroupFoldT tables through both bench instances agree with prim_sem\n" !checks
+      [ ("f_tabfold", f_tabfold, false); ("f_tabfold_dense", f_tabfold_dense, false); ("f_tabfold_p", f_tabfold_p, true) ];
+    Printf.printf "tabfold_wasm_agree: %d PGroupFoldT tables through the three instances agree with prim_sem (the proved one trapping only on sparse keys)\n" !checks
   end
