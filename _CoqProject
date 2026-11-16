@@ -108,6 +108,7 @@ theories/WasmTabFoldPCheck.v
 theories/WasmTabFoldPScan.v
 theories/WasmTabFoldPEmit.v
 theories/WasmTabFoldPCall.v
+theories/WasmGroupFoldPCall.v
 theories/WasmClosure.v
 theories/WasmClosure2.v
 theories/WasmLib.v
