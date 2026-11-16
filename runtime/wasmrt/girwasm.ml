@@ -67,6 +67,35 @@ let blib : C.prim_lib =
           match pr, ats with
           | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
           | _ -> (match C.proved_inst pr ats with Some r -> Some r | None -> C.bench_inst pr ats)) }
+  (* measurement only: mixed_lib with the WasmLib.st_inst families named by
+     the letters after "st:" answered by the bench library instead (t
+     PToList, n the typed-nil PArr/merges, v the vector-list merges, p PArr
+     on rows with list columns, s PSortRows / m vector-vector merges / c
+     row comparisons on rows with list columns), to attribute the default
+     path's cost *)
+  | Some s when String.length s >= 3 && String.sub s 0 3 = "st:" ->
+      let has c = String.contains (String.sub s 3 (String.length s - 3)) c in
+      let routed (pr : C.prim) (ats : C.gty list) = match pr, ats with
+        | C.PToList, _ -> has 't'
+        | C.PArr, [ C.YL C.YBot ] -> has 'n'
+        | C.PArr, _ -> has 'p'
+        | (C.PMergeRows _ | C.PMinusRows _), ([ C.YL C.YBot; _ ] | [ _; C.YL C.YBot ]) -> has 'n'
+        | (C.PMergeRows _ | C.PMinusRows _), [ C.YV _; C.YV _ ] -> has 'm'
+        | (C.PMergeRows _ | C.PMinusRows _), _ -> has 'v'
+        | C.PSortRows _, _ -> has 's'
+        | (C.PRowCmp _ | C.PRowEq), _ -> has 'c'
+        | _ -> false
+      in
+      { C.mixed_lib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PInsRows _, [ C.YRef _; (C.YL _ | C.YV _) ] -> C.mixed_lib.C.pl_inst pr ats
+          | _ ->
+              (match C.proved_inst pr ats with
+               | Some r -> Some r
+               | None ->
+                   (match C.st_inst pr ats with
+                    | Some r when not (routed pr ats) -> Some r
+                    | _ -> C.bench_inst pr ats))) }
   | _ -> C.mixed_lib
 
 (* OL_WASM_GROUP=1 (measurement only, UNPROVED until WasmGroupV's instance
