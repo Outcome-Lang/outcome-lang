@@ -63,8 +63,18 @@ let expected =
     ("todo-get-1000", (69795, 0x01519b348c895290L)); ("todo-post-1000", (10, 0x3a16827d2bbad5e4L));
     ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L)) ]
 
-let run name file state inputs =
-  let p = Elab.compile (read_file file) in
+(* OL_SUITE_RETAIN=1 (reach-200 on the Wasm path): the graph is kept between
+   requests, as bench/jsref and bench/rust keep their adjacency lists (the
+   program gets [keep], a next rule that copies its state), and the timed
+   ticks chain on the module's tables without reloading, each with a new
+   request id and its response checked. Without it reach-200 reloads its
+   state inside every timed tick (the cold measurement). *)
+let retain = Sys.getenv_opt "OL_SUITE_RETAIN" = Some "1"
+
+let run ?(keep = "") name file state inputs =
+  let keep = if retain then keep else "" in
+  let p = Elab.compile (read_file file ^ keep) in
+  if keep <> "" then Printf.printf "suite %s: state retained between ticks (OL_SUITE_RETAIN=1)\n%!" name;
   let state = C.add_facts state [] in
   (* one tick: its outputs, and whether it is the same as the full tick *)
   let tick =
@@ -106,8 +116,8 @@ let run name file state inputs =
          each later tick runs on the state as it is, with a new request id
          (so todo-post adds a new item every tick, as a server would). *)
       let n = ref 0 in
-      if wasm_kind && Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1"
-         && String.length name > 5 && String.sub name 0 5 = "todo-" then begin
+      if wasm_kind && (keep <> "" || (Sys.getenv_opt "OL_WASM_NORELOAD" = Some "1"
+         && String.length name > 5 && String.sub name 0 5 = "todo-")) then begin
         (* OL_WASM_NORELOAD=1: the timed ticks chain on the module's tables
            without reloading (todo-post inserts a row in place every tick),
            each response checked; with OL_GEN=check each tick is also
@@ -292,7 +302,7 @@ let () =
              (if i < n then [ (rel "edge", [ vint i; vint (i + 1) ]) ] else [])
              @ [ (rel "edge", [ vint i; vint ((i * 7 mod n) + 1) ]) ]))
     in
-    run "reach-200" (dir ^ "/suite/reach.ol") edges
+    run ~keep:"\nnext edge(x, y) :- edge(x, y).\n" "reach-200" (dir ^ "/suite/reach.ol") edges
       (get "/reach/1" @ [ (rel "segment", [ rid; vint 0; vstr "reach" ]); (rel "segment", [ rid; vint 1; vstr "1" ]) ])
   end;
   if want "report-300x1500" then begin
