@@ -156,20 +156,28 @@ let blib : C.prim_lib =
       | _ -> blib.C.pl_inst pr ats) }
 
 (* PAppend (the fusion pass's string builder): the mixed library answers it
-   with the proved instance (WasmAppendP.f_append_p, from WasmLib.st_inst;
-   also under OL_WASM_LIB=proved); here the tuned bench instance replaces it
-   (WasmAppendFast.f_append_fast: decimals without division, an eight-byte
-   escape loop, short copies inline; UNPROVED). A/B: OL_WASM_APPEND=p keeps
-   the proved instance, OL_WASM_APPEND=old takes GirWasmBench.append_fn.
-   Not under OL_WASM_LIB=proved (or proved_ins), nor under OL_WASM_LIB=bench. *)
+   with the proved instance (WasmAppendP.f_append_p, from WasmLib.st_inst,
+   as OL_WASM_LIB=proved does). A/B only: OL_WASM_APPEND=fast takes the
+   tuned bench instance (WasmAppendFast.f_append_fast: an eight-byte escape
+   loop, short copies inline; UNPROVED; on todo-get-1000 the proved one's
+   tick is ~4% slower, its module step ~15%), OL_WASM_APPEND=old
+   GirWasmBench.append_fn. Never under OL_WASM_LIB=proved (or proved_ins),
+   nor under OL_WASM_LIB=bench. *)
 let blib : C.prim_lib =
-  if proved_only || Sys.getenv_opt "OL_WASM_LIB" = Some "bench" || Sys.getenv_opt "OL_WASM_APPEND" = Some "p" then blib else
-  { blib with C.pl_inst = (fun pr ats ->
-      match pr, ats with
-      | C.PAppend _, C.YS :: _ when Sys.getenv_opt "OL_WASM_APPEND" = Some "old" -> C.bench_inst pr ats
-      | C.PAppend ps, C.YS :: ats' ->
-          (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
-      | _ -> blib.C.pl_inst pr ats) }
+  if proved_only || Sys.getenv_opt "OL_WASM_LIB" = Some "bench" then blib else
+  match Sys.getenv_opt "OL_WASM_APPEND" with
+  | Some "fast" ->
+      { blib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PAppend ps, C.YS :: ats' ->
+              (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
+          | _ -> blib.C.pl_inst pr ats) }
+  | Some "old" ->
+      { blib with C.pl_inst = (fun pr ats ->
+          match pr, ats with
+          | C.PAppend _, C.YS :: _ -> C.bench_inst pr ats
+          | _ -> blib.C.pl_inst pr ats) }
+  | _ -> blib
 
 (* The reach rewrite is proved; its BFS implementation is experimental.
    Keep it out of the proved-only library, including proved_ins. *)
