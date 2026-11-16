@@ -182,6 +182,6 @@ Corollary dneed_not_ready :
   ~ carried_ready dneed_module [[TStr]] [dneed_rows] [V32 80; V32 80] (mk_mem dneed_old 1).
 Proof. intros H. exact (dneed_not_apart (proj2 (proj2 H))). Qed.
 
-Print Assumptions carried_ready_need_data_apart.
-Print Assumptions dneed_not_apart.
-Print Assumptions dneed_not_ready.
+Timeout 300 Print Assumptions carried_ready_need_data_apart.
+Timeout 300 Print Assumptions dneed_not_apart.
+Timeout 300 Print Assumptions dneed_not_ready.

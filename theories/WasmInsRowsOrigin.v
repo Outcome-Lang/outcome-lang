@@ -136,8 +136,8 @@ Proof.
   - eapply outs_sub; [| | exact Dest]; nia.
 Qed.
 
-Print Assumptions ins_input_rY.
-Print Assumptions ins_origin_rY.
-Print Assumptions ins_origin_safe.
-Print Assumptions pins_origin_payloads_out.
-Print Assumptions pins_origin_foot_post.
+Timeout 300 Print Assumptions ins_input_rY.
+Timeout 300 Print Assumptions ins_origin_rY.
+Timeout 300 Print Assumptions ins_origin_safe.
+Timeout 300 Print Assumptions pins_origin_payloads_out.
+Timeout 300 Print Assumptions pins_origin_foot_post.

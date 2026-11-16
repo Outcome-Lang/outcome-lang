@@ -216,12 +216,12 @@ Proof.
   - right. pose proof (Order j i tj ti Ej Ei Gt). lia.
 Qed.
 
-Print Assumptions load_origin_compose.
-Print Assumptions load_raw_row_origin.
-Print Assumptions load_origin_frame.
-Print Assumptions store_row_origin_wp.
-Print Assumptions arr_list_normal_origin.
-Print Assumptions mixed_arr_list_instance.
-Print Assumptions load_array_copy_frame.
-Print Assumptions arr_list_host_origin.
-Print Assumptions load_fresh_intervals_separate.
+Timeout 300 Print Assumptions load_origin_compose.
+Timeout 300 Print Assumptions load_raw_row_origin.
+Timeout 300 Print Assumptions load_origin_frame.
+Timeout 300 Print Assumptions store_row_origin_wp.
+Timeout 300 Print Assumptions arr_list_normal_origin.
+Timeout 300 Print Assumptions mixed_arr_list_instance.
+Timeout 300 Print Assumptions load_array_copy_frame.
+Timeout 300 Print Assumptions arr_list_host_origin.
+Timeout 300 Print Assumptions load_fresh_intervals_separate.

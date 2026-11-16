@@ -70,11 +70,11 @@ Proof.
   repeat split; try reflexivity; try lia.
 Qed.
 
-Print Assumptions pins_post_nil.
-Print Assumptions ins_frame_union.
-Print Assumptions ty_gty_yfree.
-Print Assumptions tab_ty_yfree.
-Print Assumptions pins_inputs_frame.
+Timeout 300 Print Assumptions pins_post_nil.
+Timeout 300 Print Assumptions ins_frame_union.
+Timeout 300 Print Assumptions ty_gty_yfree.
+Timeout 300 Print Assumptions tab_ty_yfree.
+Timeout 300 Print Assumptions pins_inputs_frame.
 
 (** This is the code installed by [bench_inst], with arbitrary row type
     and comparator-generated scratch locals. No library hypothesis is
@@ -131,8 +131,8 @@ Proof.
   split; [exact Est |]. apply pins_post_nil; assumption.
 Qed.
 
-Print Assumptions ins_fn_empty_v_normal.
-Print Assumptions pinsrows_empty_v.
+Timeout 300 Print Assumptions ins_fn_empty_v_normal.
+Timeout 300 Print Assumptions pinsrows_empty_v.
 
 Lemma ins_fn_empty_l_normal : forall te M k F s st h s' st',
   nth_error (wm_funcs M) k = Some (ins_fn (YL te) te) ->
@@ -198,9 +198,9 @@ Proof.
   - eapply pinsrows_empty_v; eassumption.
 Qed.
 
-Print Assumptions ins_fn_empty_l_normal.
-Print Assumptions pinsrows_empty_l.
-Print Assumptions pinsrows_empty.
+Timeout 300 Print Assumptions ins_fn_empty_l_normal.
+Timeout 300 Print Assumptions pinsrows_empty_l.
+Timeout 300 Print Assumptions pinsrows_empty.
 
 Lemma elems_rows_good : forall ts m hp p l,
   forallb WasmRows.flat_col ts = true ->
@@ -288,12 +288,12 @@ Proof.
   exact (pins_pre_apart _ _ _ _ _ _ _ _ H).
 Qed.
 
-Print Assumptions elems_rows_good.
-Print Assumptions pins_pre_good_rows.
-Print Assumptions pins_result_sorted.
-Print Assumptions pins_pre_apart.
-Print Assumptions gmerge_length_apart.
-Print Assumptions pins_result_length.
+Timeout 300 Print Assumptions elems_rows_good.
+Timeout 300 Print Assumptions pins_pre_good_rows.
+Timeout 300 Print Assumptions pins_result_sorted.
+Timeout 300 Print Assumptions pins_pre_apart.
+Timeout 300 Print Assumptions gmerge_length_apart.
+Timeout 300 Print Assumptions pins_result_length.
 
 Lemma bench_ins_fn_selected : forall tys tl f,
   (tl = YL (tab_ty tys) \/ tl = YV (tab_ty tys)) ->
@@ -330,9 +330,9 @@ Proof.
   subst f. eapply pinsrows_empty; eassumption.
 Qed.
 
-Print Assumptions bench_ins_fn_selected.
-Print Assumptions bench_lib_ins_fn_selected.
-Print Assumptions bench_pinsrows_empty.
+Timeout 300 Print Assumptions bench_ins_fn_selected.
+Timeout 300 Print Assumptions bench_lib_ins_fn_selected.
+Timeout 300 Print Assumptions bench_pinsrows_empty.
 
 Lemma pinsrows_empty_state : forall tys tl M k F s st hp j ws old s' st',
   nth_error (wm_funcs M) k = Some (ins_fn tl (tab_ty tys)) ->
@@ -378,5 +378,5 @@ Proof.
     exact Payloads.
 Qed.
 
-Print Assumptions pinsrows_empty_state.
-Print Assumptions bench_pinsrows_emptyF.
+Timeout 300 Print Assumptions pinsrows_empty_state.
+Timeout 300 Print Assumptions bench_pinsrows_emptyF.

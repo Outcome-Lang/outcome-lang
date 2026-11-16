@@ -92,6 +92,6 @@ Proof.
       (Z.to_N ((ca + cb) * sz))) (mem_pages m)) [] Hm H32 ltac:(lia) ltac:(lia)).
 Qed.
 
-Print Assumptions ins_load_run.
-Print Assumptions ins_guard_run.
-Print Assumptions ins_back_run.
+Timeout 300 Print Assumptions ins_load_run.
+Timeout 300 Print Assumptions ins_guard_run.
+Timeout 300 Print Assumptions ins_back_run.

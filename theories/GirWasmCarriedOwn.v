@@ -236,16 +236,16 @@ Proof.
     exact (cown_counts sts rows _ g1 ks L Flat O).
 Qed.
 
-Print Assumptions ctab_header_bound.
-Print Assumptions ctab_buffer_bound.
-Print Assumptions cbuf_same.
-Print Assumptions cend_same.
-Print Assumptions cown_mono.
-Print Assumptions cinv_owned_write.
-Print Assumptions cinv_owned_reset.
-Print Assumptions cinv_owned_keep_all.
-Print Assumptions ctabF_union_write.
-Print Assumptions tab_ty_yfree.
-Print Assumptions pins_post_other_table.
-Print Assumptions cown_counts.
-Print Assumptions cinv_owned_counts.
+Timeout 300 Print Assumptions ctab_header_bound.
+Timeout 300 Print Assumptions ctab_buffer_bound.
+Timeout 300 Print Assumptions cbuf_same.
+Timeout 300 Print Assumptions cend_same.
+Timeout 300 Print Assumptions cown_mono.
+Timeout 300 Print Assumptions cinv_owned_write.
+Timeout 300 Print Assumptions cinv_owned_reset.
+Timeout 300 Print Assumptions cinv_owned_keep_all.
+Timeout 300 Print Assumptions ctabF_union_write.
+Timeout 300 Print Assumptions tab_ty_yfree.
+Timeout 300 Print Assumptions pins_post_other_table.
+Timeout 300 Print Assumptions cown_counts.
+Timeout 300 Print Assumptions cinv_owned_counts.

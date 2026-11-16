@@ -502,13 +502,13 @@ Proof.
   exists tabs. auto.
 Qed.
 
-Print Assumptions ctabF_arr.
-Print Assumptions ctabF_ref.
-Print Assumptions ctab_arr.
-Print Assumptions ctab_ref.
-Print Assumptions load_sound_foot.
-Print Assumptions load_sound_boundary.
-Print Assumptions load_sound.
-Print Assumptions tab_type_ok_spec.
-Print Assumptions load_types_nth.
-Print Assumptions cload_inv.
+Timeout 300 Print Assumptions ctabF_arr.
+Timeout 300 Print Assumptions ctabF_ref.
+Timeout 300 Print Assumptions ctab_arr.
+Timeout 300 Print Assumptions ctab_ref.
+Timeout 300 Print Assumptions load_sound_foot.
+Timeout 300 Print Assumptions load_sound_boundary.
+Timeout 300 Print Assumptions load_sound.
+Timeout 300 Print Assumptions tab_type_ok_spec.
+Timeout 300 Print Assumptions load_types_nth.
+Timeout 300 Print Assumptions cload_inv.

@@ -54795,6 +54795,22 @@ let proved_lib =
 
 let st_inst p ats =
   match p with
+  | PUn o ->
+    (match o with
+     | OJoin ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YL t0 ->
+             (match t0 with
+              | YBot ->
+                (match l0 with
+                 | [] -> Some (YS, f_nil_arr)
+                 | _ :: _ -> None)
+              | _ -> None)
+           | _ -> None))
+     | _ -> None)
   | PSortRows ts ->
     (match ats with
      | [] -> None

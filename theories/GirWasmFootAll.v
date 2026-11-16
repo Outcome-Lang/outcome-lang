@@ -17,6 +17,19 @@ Definition hd_okF (L : prim_lib) (db : N) (e : ge) : Prop :=
 Lemma hd_okF_sim : forall L db b, hd_okF L db b -> hd_simF L db b.
 Proof. intros L db b H h tl ->. exact H. Qed.
 
+(** The fold's list operand compiles to [YBot], a list or a vector; the
+    other cases are refused. A lemma of its own: discharging the refused
+    cases inside [fold_simF] made that Qed take 31 s (3.8 s here). *)
+Lemma cexp_foldr_tl : forall L db Gs Rs el ei eb c t code c' tl cl c1,
+  cexp L db Gs Rs (XFoldR el ei eb) c = Some (t, code, c') ->
+  cexp L db Gs Rs el c = Some (tl, cl, c1) ->
+  tl = YBot \/ (exists te, tl = YL te) \/ (exists te, tl = YV te).
+Proof.
+  intros L db Gs Rs el ei eb c t code c' tl cl c1 Hc El.
+  cbn [cexp] in Hc. rewrite El in Hc.
+  destruct tl; eauto; discriminate.
+Qed.
+
 Lemma fold_simF : forall L db el ei eb,
   sime_f L db el -> sime_f L db ei -> sime_f L db eb -> hd_simF L db eb ->
   sime_f L db (XFoldR el ei eb).
@@ -26,8 +39,7 @@ Proof.
   intros Gs Rs c t code c' Hc. apply full_simF.
   destruct (cexp L db Gs Rs el c) as [[[tl cl] c1]|] eqn:El;
     [| cbn [cexp] in Hc; rewrite El in Hc; discriminate].
-  destruct tl as [| | | | |xs|a1 a2|te|x|te|x|xs];
-    try (cbn [cexp] in Hc; rewrite El in Hc; discriminate).
+  destruct (cexp_foldr_tl _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hc El) as [-> | [[te ->] | [te ->]]].
   - eapply foldr_bot_simF; [exact IHl | exact El | exact Hc].
   - eapply foldl_simF; [exact IHl | exact IHi | exact IHb | exact El | exact Hc].
   - eapply foldv_simF; [exact IHl | exact IHi | exact IHb | exact Hd | exact El | exact Hc].
@@ -127,9 +139,9 @@ Theorem sime_f_all : forall L db e,
   lib_ok alloc L -> lib_okF alloc L -> okA e = true -> sime_f L db e.
 Proof. intros L db e Hlib HlibF H. exact (proj1 (proj1 (sime_f_all3 L Hlib HlibF db e H))). Qed.
 
-Print Assumptions hd_okF_sim.
-Print Assumptions fold_simF.
-Print Assumptions mk3F.
-Print Assumptions all_sime_f.
-Print Assumptions sime_f_all3.
-Print Assumptions sime_f_all.
+Timeout 300 Print Assumptions hd_okF_sim.
+Timeout 300 Print Assumptions fold_simF.
+Timeout 300 Print Assumptions mk3F.
+Timeout 300 Print Assumptions all_sime_f.
+Timeout 300 Print Assumptions sime_f_all3.
+Timeout 300 Print Assumptions sime_f_all.

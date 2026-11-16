@@ -121,8 +121,8 @@ Proof.
   exact (Done s' Post).
 Qed.
 
-Print Assumptions cgh_next_tail.
-Print Assumptions genh_step_parts.
-Print Assumptions genh_checked_step_parts.
-Print Assumptions call_no_escape.
-Print Assumptions pins_call_wp.
+Timeout 300 Print Assumptions cgh_next_tail.
+Timeout 300 Print Assumptions genh_step_parts.
+Timeout 300 Print Assumptions genh_checked_step_parts.
+Timeout 300 Print Assumptions call_no_escape.
+Timeout 300 Print Assumptions pins_call_wp.

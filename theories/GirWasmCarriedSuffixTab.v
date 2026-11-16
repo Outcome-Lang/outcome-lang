@@ -664,13 +664,13 @@ Proof.
   - rewrite E8 in Hc. unfold cap_hi in P. lia.
 Qed.
 
-Print Assumptions plan_tables_checked.
-Print Assumptions tables_globs.
-Print Assumptions mk_record_wf.
-Print Assumptions wfields_rY.
-Print Assumptions fsYs_split.
-Print Assumptions prologue_frame.
-Print Assumptions prefix_frame_tab.
+Timeout 300 Print Assumptions plan_tables_checked.
+Timeout 300 Print Assumptions tables_globs.
+Timeout 300 Print Assumptions mk_record_wf.
+Timeout 300 Print Assumptions wfields_rY.
+Timeout 300 Print Assumptions fsYs_split.
+Timeout 300 Print Assumptions prologue_frame.
+Timeout 300 Print Assumptions prefix_frame_tab.
 
 (** ** [step_suffix_save] with tables, for a library without insertion *)
 
@@ -1322,7 +1322,7 @@ Proof.
         - intros k tk Ek x Lx Hx. destruct (TabG k tk Ek) as (v & _ & Lo & _). left. lia. }
 Qed.
 
-Print Assumptions step_suffix_save_tab.
+Timeout 300 Print Assumptions step_suffix_save_tab.
 
 (** [step_gst_sound] for [L], every premise of the assembly supplied: the
     insertion contracts hold vacuously ([insertion_none]). *)
@@ -1330,12 +1330,12 @@ Definition step_gst_sound_L :=
   step_gst_sound L library_values library_footprints (ins_frame_none L insertion_none)
     (ins_frameF_none L insertion_none) step_suffix_save_tab.
 
-Print Assumptions step_gst_sound_L.
+Timeout 300 Print Assumptions step_gst_sound_L.
 
 End TabSuffix.
 
-Print Assumptions step_suffix_save_tab.
-Print Assumptions step_gst_sound_L.
+Timeout 300 Print Assumptions step_suffix_save_tab.
+Timeout 300 Print Assumptions step_gst_sound_L.
 
 (** ** Sanity: at [proved_lib] (whose steps have no table) the named
     hypotheses hold, so the general theorem closes there too. *)
@@ -1368,5 +1368,5 @@ Definition step_gst_sound_proved_tab :=
   step_gst_sound_L proved_lib proved_lib_ok proved_lib_okF proved_lib_no_insertion
     proved_tables_arrays proved_prefix_tables.
 
-Print Assumptions proved_lib_no_insertion.
-Print Assumptions step_gst_sound_proved_tab.
+Timeout 300 Print Assumptions proved_lib_no_insertion.
+Timeout 300 Print Assumptions step_gst_sound_proved_tab.

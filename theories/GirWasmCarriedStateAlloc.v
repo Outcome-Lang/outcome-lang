@@ -97,8 +97,8 @@ Proof.
     exists a, t, f, ce, ci. rewrite app_nil_r. repeat split; auto.
 Qed.
 
-Print Assumptions proved_st_sort_inst.
-Print Assumptions sortrows_compile_inv.
+Timeout 300 Print Assumptions proved_st_sort_inst.
+Timeout 300 Print Assumptions sortrows_compile_inv.
 
 Lemma nil_vec_normal : forall M k s st hp F sf stf,
   nth_error (wm_funcs M) k = Some f_nil_vec -> arena (s_globals s) (s_mem s) hp ->
@@ -195,7 +195,7 @@ Proof.
   exact (elems_nth' _ _ _ _ _ _ Copies E).
 Qed.
 
-Print Assumptions compiled_sortrows_born.
+Timeout 300 Print Assumptions compiled_sortrows_born.
 
 Lemma merge_compile_inv : forall L db Gs Rs minus ts a b c rt code c',
   cexp L db Gs Rs (XPrim (mv_prim minus ts) [a; b]) c = Some (rt, code, c') ->
@@ -305,7 +305,7 @@ Proof.
     right; eauto.
 Qed.
 
-Print Assumptions replacement_pipeline_type.
+Timeout 300 Print Assumptions replacement_pipeline_type.
 
 Lemma born_vector_lower : forall lo lo' m hp t ws v,
   lo' <= lo -> born_vector lo m hp t ws v -> born_vector lo' m hp t ws v.
@@ -441,7 +441,7 @@ Proof.
     exact (elems_nth' _ _ _ _ _ _ Copies E).
 Qed.
 
-Print Assumptions compiled_pipeline_born.
+Timeout 300 Print Assumptions compiled_pipeline_born.
 
 Lemma pipeline_array_compile_inv : forall ts e db Gs Rs c te code c',
   replacement_pipeline ts e -> te <> YBot ->
@@ -541,8 +541,8 @@ Proof.
     [exact Fresh | exact Copies].
 Qed.
 
-Print Assumptions compiled_head_born.
-Print Assumptions born_vector_payloads.
+Timeout 300 Print Assumptions compiled_head_born.
+Timeout 300 Print Assumptions born_vector_payloads.
 
 Lemma born_vector_frame : forall lo m hp t ws v m' hp',
   rflat m hp t ws v -> born_vector lo m hp t ws v ->
@@ -558,4 +558,4 @@ Proof.
   intros x Hx. rewrite Same by lia. exact (OriginSame x Hx).
 Qed.
 
-Print Assumptions born_vector_frame.
+Timeout 300 Print Assumptions born_vector_frame.

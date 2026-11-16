@@ -68,7 +68,7 @@ Proof.
       exact (proj1 (mono_trans _ _ _ _ _ _ (proj2 (proj2 (proj2 Gr1))) Memory)).
 Qed.
 
-Print Assumptions definition_event_head.
+Timeout 300 Print Assumptions definition_event_head.
 
 (** Recover the definition trace from the actual input/prologue/prefix
     execution, and frame it through the compiled output expressions. *)
@@ -133,7 +133,7 @@ Proof.
   eapply definition_event_frame; [exact (Events j d Ej) | exact GrOut].
 Qed.
 
-Print Assumptions step_definition_events.
+Timeout 300 Print Assumptions step_definition_events.
 
 Lemma replacement_defs_nth : forall C rs start ds xs,
   replacement_defs C rs start ds xs ->
@@ -207,7 +207,7 @@ Proof.
   exact (Prior i0 t0 k0 v0 ltac:(lia) Es Ev0).
 Qed.
 
-Print Assumptions proved_st_table_birth.
+Timeout 300 Print Assumptions proved_st_table_birth.
 
 Theorem proved_st_prefix_allocations : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
@@ -226,7 +226,7 @@ Proof.
   exact (born_vector_payloads tk _ _ _ _ _ _ Birth).
 Qed.
 
-Print Assumptions proved_st_prefix_allocations.
+Timeout 300 Print Assumptions proved_st_prefix_allocations.
 
 (** The actual state at the start of output evaluation. *)
 Theorem step_output_run : forall L q p F s st G,
@@ -279,4 +279,4 @@ Proof.
   exists sd, hd. auto.
 Qed.
 
-Print Assumptions step_output_run.
+Timeout 300 Print Assumptions step_output_run.

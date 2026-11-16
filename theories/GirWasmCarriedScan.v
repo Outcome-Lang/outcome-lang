@@ -207,13 +207,13 @@ Proof.
   - intros s' [Kf Cf]. apply Done; assumption.
 Qed.
 
-Print Assumptions local32_lv.
-Print Assumptions keep_str_ctrl.
-Print Assumptions keep_fields_ctrl.
-Print Assumptions keep_fields_pages.
-Print Assumptions keep_fields_globals.
-Print Assumptions keep_fields_wp.
-Print Assumptions keep_ctrl_setp.
-Print Assumptions offsets_field_end.
-Print Assumptions str_offs_bound.
-Print Assumptions keep_scan_wp.
+Timeout 300 Print Assumptions local32_lv.
+Timeout 300 Print Assumptions keep_str_ctrl.
+Timeout 300 Print Assumptions keep_fields_ctrl.
+Timeout 300 Print Assumptions keep_fields_pages.
+Timeout 300 Print Assumptions keep_fields_globals.
+Timeout 300 Print Assumptions keep_fields_wp.
+Timeout 300 Print Assumptions keep_ctrl_setp.
+Timeout 300 Print Assumptions offsets_field_end.
+Timeout 300 Print Assumptions str_offs_bound.
+Timeout 300 Print Assumptions keep_scan_wp.

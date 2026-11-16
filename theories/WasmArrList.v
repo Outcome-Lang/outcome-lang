@@ -156,7 +156,7 @@ Section Run.
   Qed.
 End Run.
 
-Print Assumptions arr_list_run.
+Timeout 300 Print Assumptions arr_list_run.
 
 Theorem arr_list_inst : forall L te,
   inline_tree te = true -> (0 < msize te)%N -> (msize te < 2 ^ 31)%N ->
@@ -216,9 +216,9 @@ Proof.
     Ht Hb Hp Hh Sb Rf Rc).
 Qed.
 
-Print Assumptions arr_list_inst.
-Print Assumptions arr_list_instF.
-Print Assumptions arr_list_ready_spec.
-Print Assumptions arr_count_cmp.
-Print Assumptions arr_uns.
-Print Assumptions arr_inline_reloc.
+Timeout 300 Print Assumptions arr_list_inst.
+Timeout 300 Print Assumptions arr_list_instF.
+Timeout 300 Print Assumptions arr_list_ready_spec.
+Timeout 300 Print Assumptions arr_count_cmp.
+Timeout 300 Print Assumptions arr_uns.
+Timeout 300 Print Assumptions arr_inline_reloc.

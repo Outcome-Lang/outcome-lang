@@ -140,4 +140,4 @@ Section Merge.
   Qed.
 End Merge.
 
-Print Assumptions ins_merge_scratch.
+Timeout 300 Print Assumptions ins_merge_scratch.

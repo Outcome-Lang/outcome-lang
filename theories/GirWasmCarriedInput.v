@@ -68,4 +68,4 @@ Proof.
     rewrite Es. exact (proj2 (Reps j tys rs pcn Et Er Ep)).
 Qed.
 
-Print Assumptions encoded_input_wp.
+Timeout 300 Print Assumptions encoded_input_wp.

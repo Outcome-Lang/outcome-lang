@@ -77,12 +77,12 @@ Proof.
     [exact H | eapply rflat_ref_ctab; exact R | exact Sb].
 Qed.
 
-Print Assumptions proved_sime_f.
-Print Assumptions load_genh_sound_proved.
-Print Assumptions load_sound_foot_proved.
-Print Assumptions dump_sound_proved.
-Print Assumptions proved_lib_no_ins.
-Print Assumptions ctab_count.
-Print Assumptions rflat_ref_ctab.
-Print Assumptions ctab_same_below_length.
-Print Assumptions call_spec_ref_length.
+Timeout 300 Print Assumptions proved_sime_f.
+Timeout 300 Print Assumptions load_genh_sound_proved.
+Timeout 300 Print Assumptions load_sound_foot_proved.
+Timeout 300 Print Assumptions dump_sound_proved.
+Timeout 300 Print Assumptions proved_lib_no_ins.
+Timeout 300 Print Assumptions ctab_count.
+Timeout 300 Print Assumptions rflat_ref_ctab.
+Timeout 300 Print Assumptions ctab_same_below_length.
+Timeout 300 Print Assumptions call_spec_ref_length.

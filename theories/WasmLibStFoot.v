@@ -11,7 +11,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibFoot.
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
-From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL.
+From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
 Import ListNotations.
 
 Theorem st_inst_okF : forall p ats rt f, st_inst p ats = Some (rt, f) ->
@@ -27,7 +27,8 @@ Proof.
   repeat match goal with E : mll_ready _ _ = true |- _ => apply mll_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : sortl_ready _ = true |- _ => apply sortl_ready_spec in E as [? [? ?]] end;
   repeat match goal with E : cmp_row _ _ = true |- _ => apply cmp_row_eq in E as [-> ?] end;
-  first [ apply tolist_instF | apply nil_sort_instF | apply nil_arr_instF | apply arr_ptr_instF; assumption
+  first [ apply tolist_instF | apply nil_sort_instF | apply nil_arr_instF | apply joinnil_instF
+        | apply arr_ptr_instF; assumption
         | apply (nil_l_instF _ false) | apply (nil_l_instF _ true)
         | apply (nil_r_instF _ false) | apply (nil_r_instF _ true)
         | apply (nil_ll_instF _ false) | apply (nil_ll_instF _ true)

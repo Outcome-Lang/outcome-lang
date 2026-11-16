@@ -123,7 +123,7 @@ Proof.
   - rewrite Forall_map. exact Src.
 Qed.
 
-Print Assumptions genh_next_sources.
+Timeout 300 Print Assumptions genh_next_sources.
 
 Lemma cdefs_prefix : forall L db ds Gs c Gs' code c',
   cdefs L db Gs ds c = Some (Gs', code, c') -> exists more, Gs' = Gs ++ more.
@@ -278,11 +278,11 @@ Proof.
     pose proof (cexp_ins_bot _ _ _ _ _ _ _ _ _ _ proved_lib_st_no_insertion Ece) as Bot. discriminate.
 Qed.
 
-Print Assumptions proved_st_tables_arrays.
+Timeout 300 Print Assumptions proved_st_tables_arrays.
 
 (** This intermediate assembly takes prefix provenance as an explicit
     argument. GirWasmCarriedStateOutputs supplies it in the final theorem. *)
 Definition step_gst_sound_st_from_provenance :=
   step_gst_sound_st_from_prefix proved_st_tables_arrays.
 
-Print Assumptions step_gst_sound_st_from_provenance.
+Timeout 300 Print Assumptions step_gst_sound_st_from_provenance.

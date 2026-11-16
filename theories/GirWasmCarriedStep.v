@@ -266,7 +266,7 @@ Proof.
   unfold entry_ready. rewrite Mem, GlobalsOut. auto 8.
 Qed.
 
-Print Assumptions step_input_wp.
+Timeout 300 Print Assumptions step_input_wp.
 
 Section Assembly.
 Variable L : prim_lib.
@@ -763,14 +763,14 @@ Proof.
   rewrite Fuel, Prog. auto.
 Qed.
 
-Print Assumptions step_sound.
-Print Assumptions step_tick_sound.
-Print Assumptions step_gst_sound.
+Timeout 300 Print Assumptions step_sound.
+Timeout 300 Print Assumptions step_tick_sound.
+Timeout 300 Print Assumptions step_gst_sound.
 End Assembly.
-Print Assumptions wp_record_run.
-Print Assumptions step_generated_plan.
-Print Assumptions step_entry_setup.
-Print Assumptions step_prefix_wp.
-Print Assumptions step_sound.
-Print Assumptions step_tick_sound.
-Print Assumptions step_gst_sound.
+Timeout 300 Print Assumptions wp_record_run.
+Timeout 300 Print Assumptions step_generated_plan.
+Timeout 300 Print Assumptions step_entry_setup.
+Timeout 300 Print Assumptions step_prefix_wp.
+Timeout 300 Print Assumptions step_sound.
+Timeout 300 Print Assumptions step_tick_sound.
+Timeout 300 Print Assumptions step_gst_sound.

@@ -430,6 +430,6 @@ Proof.
       intros s' hp' rows Hi' Er T' Kr' Kh' G' Le' Fr'. apply (Cont s' hp' rows Hi' Er); auto. rewrite T'. exact Tl.
 Qed.
 
-Print Assumptions outvF_wp.
-Print Assumptions outlF_wp.
-Print Assumptions outs_codeF_wp.
+Timeout 300 Print Assumptions outvF_wp.
+Timeout 300 Print Assumptions outlF_wp.
+Timeout 300 Print Assumptions outs_codeF_wp.

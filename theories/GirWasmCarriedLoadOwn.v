@@ -140,11 +140,11 @@ Proof.
   split; [auto | auto].
 Qed.
 
-Print Assumptions fields_reloc_out.
-Print Assumptions rY_inline_reloc_out.
-Print Assumptions copied_array_fsY_out.
-Print Assumptions tab_ty_inline.
-Print Assumptions load_array_headerF.
+Timeout 300 Print Assumptions fields_reloc_out.
+Timeout 300 Print Assumptions rY_inline_reloc_out.
+Timeout 300 Print Assumptions copied_array_fsY_out.
+Timeout 300 Print Assumptions tab_ty_inline.
+Timeout 300 Print Assumptions load_array_headerF.
 
 (** A trace certificate before the final header stores: every result row
     is a byte copy of a header-safe row in the original input snapshot.
@@ -266,9 +266,9 @@ Proof.
     Same Ag Copies Separate Headers).
 Qed.
 
-Print Assumptions load_headers_meta.
-Print Assumptions load_copies_cown.
-Print Assumptions cinv_owned_load_copies.
+Timeout 300 Print Assumptions load_headers_meta.
+Timeout 300 Print Assumptions load_copies_cown.
+Timeout 300 Print Assumptions cinv_owned_load_copies.
 
 (** The insertion precondition also excludes a table's OWN capacity from
     its string payloads.  cown intentionally does not imply that fact.
@@ -342,6 +342,6 @@ Proof.
   - lia.
 Qed.
 
-Print Assumptions row_string_field.
-Print Assumptions copied_row_payloads.
-Print Assumptions load_copies_payloads.
+Timeout 300 Print Assumptions row_string_field.
+Timeout 300 Print Assumptions copied_row_payloads.
+Timeout 300 Print Assumptions load_copies_payloads.

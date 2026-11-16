@@ -110,6 +110,6 @@ Proof.
   - unfold ins_result_copies. rewrite Mf, Pw. exact ResultCopies.
 Qed.
 
-Print Assumptions pins_grow_words.
-Print Assumptions pins_grow_out.
-Print Assumptions pins_grow_post.
+Timeout 300 Print Assumptions pins_grow_words.
+Timeout 300 Print Assumptions pins_grow_out.
+Timeout 300 Print Assumptions pins_grow_post.

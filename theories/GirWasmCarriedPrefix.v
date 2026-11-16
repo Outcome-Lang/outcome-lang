@@ -187,9 +187,9 @@ Proof.
   exact (cinv_owned_grown M sts rows _ hp s hp2 s2 C (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi) Gr).
 Qed.
 
-Print Assumptions tab_fenv_at.
-Print Assumptions carried_live_fenv.
-Print Assumptions cinv_owned_grown.
-Print Assumptions cexps_app_inv.
-Print Assumptions cexps_simF2.
-Print Assumptions carried_prefix_sim.
+Timeout 300 Print Assumptions tab_fenv_at.
+Timeout 300 Print Assumptions carried_live_fenv.
+Timeout 300 Print Assumptions cinv_owned_grown.
+Timeout 300 Print Assumptions cexps_app_inv.
+Timeout 300 Print Assumptions cexps_simF2.
+Timeout 300 Print Assumptions carried_prefix_sim.

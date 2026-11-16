@@ -88,11 +88,11 @@ Proof.
   - induction Both; constructor; [exact (proj2 H) | exact IHBoth].
 Qed.
 
-Print Assumptions fresh_i32s_static.
-Print Assumptions counts_state_types.
-Print Assumptions counts_state_frame.
-Print Assumptions fenv_menv.
-Print Assumptions counts_input_fenv.
+Timeout 300 Print Assumptions fresh_i32s_static.
+Timeout 300 Print Assumptions counts_state_types.
+Timeout 300 Print Assumptions counts_state_frame.
+Timeout 300 Print Assumptions fenv_menv.
+Timeout 300 Print Assumptions counts_input_fenv.
 
 Theorem carried_prologue_wp : forall L M F sts rows Gi G c0 Gt pro ct ks c cE
     hp g1 gap tail s st,
@@ -216,7 +216,7 @@ Proof.
     apply mark_counts_lowwater. exact Hj.
 Qed.
 
-Print Assumptions carried_prologue_wp.
+Timeout 300 Print Assumptions carried_prologue_wp.
 
 (** Execute the generated table/count prologue and immediately feed its
     postcondition to carried_prefix_sim. No fpre or minv is assumed at the
@@ -264,7 +264,7 @@ Proof.
   exists hp', G', vs, ws. auto 10.
 Qed.
 
-Print Assumptions carried_prologue_prefix_wp.
+Timeout 300 Print Assumptions carried_prologue_prefix_wp.
 
 (** Recover an actual prefix boundary from a normal exported invocation.
     The suffix may return or branch out of the function; the prefix may
@@ -293,7 +293,7 @@ Proof.
   exists f, s1, st1. split; [reflexivity |]. split; [exact E |]. auto.
 Qed.
 
-Print Assumptions invoke_prefix_normal.
+Timeout 300 Print Assumptions invoke_prefix_normal.
 
 Lemma cstep_body_prefix : forall L db p ins sts outs c00 fn cE,
   cstep L db p ins sts outs c00 = Some (fn, cE) ->
@@ -326,4 +326,4 @@ Proof.
   eexists. repeat split; try eassumption; reflexivity.
 Qed.
 
-Print Assumptions cstep_body_prefix.
+Timeout 300 Print Assumptions cstep_body_prefix.

@@ -109,6 +109,6 @@ Proof.
     eapply Forall_impl; [| exact K1]. intros k Hk. cbn beta in Hk |- *. lia.
 Qed.
 
-Print Assumptions strs_liftF.
-Print Assumptions chain_leafF.
-Print Assumptions chain_nodeF.
+Timeout 300 Print Assumptions strs_liftF.
+Timeout 300 Print Assumptions chain_leafF.
+Timeout 300 Print Assumptions chain_nodeF.

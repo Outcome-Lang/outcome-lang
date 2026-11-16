@@ -186,4 +186,4 @@ Proof.
     exists vi. split; [exact Ei |]. rewrite Nat.sub_diag in Ef. exact Ef.
 Qed.
 
-Print Assumptions foldv_tail_simF.
+Timeout 300 Print Assumptions foldv_tail_simF.

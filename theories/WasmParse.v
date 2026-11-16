@@ -263,6 +263,6 @@ Section ParseCall.
   Qed.
 End ParseCall.
 
-Print Assumptions parse_int_bytes.
-Print Assumptions parse_call.
+Timeout 300 Print Assumptions parse_int_bytes.
+Timeout 300 Print Assumptions parse_call.
 

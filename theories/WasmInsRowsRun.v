@@ -172,9 +172,9 @@ Proof.
       ltac:(lia) Same2 FitN Copies).
 Qed.
 
-Print Assumptions cells_index_intro.
-Print Assumptions ins_old_good.
-Print Assumptions ins_after_setup.
+Timeout 300 Print Assumptions cells_index_intro.
+Timeout 300 Print Assumptions ins_old_good.
+Timeout 300 Print Assumptions ins_after_setup.
 
 Theorem f_insrows_frame : forall tys tl M k F s st hp j ws old ins s' st',
   nth_error (wm_funcs M) 0 = Some GirWasm.alloc ->
@@ -270,7 +270,7 @@ Proof.
       injection RunBig as <- <-. split; [reflexivity |]. exact (conj Post Copies).
 Qed.
 
-Print Assumptions f_insrows_frame.
+Timeout 300 Print Assumptions f_insrows_frame.
 
 Lemma mixed_f_insrows_selected : forall tys tl fn,
   (tl = YL (tab_ty tys) \/ tl = YV (tab_ty tys)) ->
@@ -314,8 +314,8 @@ Proof.
   - exact (pins_origin_payloads_out _ _ _ _ _ _ _ _ _ Pre Post Copies).
 Qed.
 
-Print Assumptions mixed_f_insrows_selected.
-Print Assumptions mixed_f_insrows_list.
-Print Assumptions mixed_f_insrows_vec.
-Print Assumptions mixed_pinsrows_frame.
-Print Assumptions mixed_pinsrows_frameF.
+Timeout 300 Print Assumptions mixed_f_insrows_selected.
+Timeout 300 Print Assumptions mixed_f_insrows_list.
+Timeout 300 Print Assumptions mixed_f_insrows_vec.
+Timeout 300 Print Assumptions mixed_pinsrows_frame.
+Timeout 300 Print Assumptions mixed_pinsrows_frameF.
