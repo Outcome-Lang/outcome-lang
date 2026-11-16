@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL.
@@ -765,6 +765,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PMinusRows _, [YV (YT a); YV (YT b)] => if mll_ready a b then Some (YV (YT a), f_mergevvL true a) else None
   | PRowCmp _, [YT a; YT b] => if cmp_row a b then Some (YI, f_rowcmpL a) else None
   | PRowEq, [YT a; YT b] => if cmp_row a b then Some (YB, f_roweqL a) else None
+  (* the fusion pass's string builder ([WasmAppendPCall.append_inst]) *)
+  | PAppend ps, YS :: ats => match WasmAppendP.f_append_p ps ats with Some f => Some (YS, f) | None => None end
   | _, _ => None
   end.
 
@@ -803,7 +805,8 @@ Proof.
         | apply (mergevvL_inst _ false); [reflexivity | assumption | assumption | assumption]
         | apply (mergevvL_inst _ true); [reflexivity | assumption | assumption | assumption]
         | apply rowcmpL_inst; [reflexivity | assumption]
-        | apply roweqL_inst; [reflexivity | assumption] ].
+        | apply roweqL_inst; [reflexivity | assumption]
+        | apply WasmAppendPCall.append_inst; assumption ].
 Qed.
 
 Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.
