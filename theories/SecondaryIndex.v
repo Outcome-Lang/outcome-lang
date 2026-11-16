@@ -14,31 +14,52 @@ Definition secondary_map := VMap.t db.
 Definition secondary_get (m : secondary_map) (v : value) : db :=
   match VMap.find v m with Some fs => fs | None => [] end.
 
-Fixpoint secondary_build (column : nat) (fs : db) : secondary_map :=
+(** The buckets of [fs] by [column], by plain recursion: what
+    [secondary_build] computes ([secondary_build_eq]). *)
+Fixpoint secondary_build_ref (column : nat) (fs : db) : secondary_map :=
   match fs with
   | [] => VMap.empty _
   | f :: rest =>
-      let m := secondary_build column rest in
+      let m := secondary_build_ref column rest in
       match nth_error (snd f) column with
       | Some v => VMap.add v (f :: secondary_get m v) m
       | None => m
       end
   end.
 
+Definition secondary_build_step (column : nat) (m : secondary_map) (f : fact) : secondary_map :=
+  match nth_error (snd f) column with
+  | Some v => VMap.add v (f :: secondary_get m v) m
+  | None => m
+  end.
+
+(** The buckets, built from the last row back in loops (a reversal and a
+    fold), so a relation of any size takes no stack (ol.js: Rules.v, "Loops
+    for long lists"). *)
+Definition secondary_build (column : nat) (fs : db) : secondary_map :=
+  fold_left (secondary_build_step column) (rev_append fs []) (VMap.empty _).
+
+Lemma secondary_build_eq : forall column fs, secondary_build column fs = secondary_build_ref column fs.
+Proof.
+  intros column fs. unfold secondary_build. rewrite <- rev_alt.
+  induction fs as [|f fs IH]; [reflexivity |].
+  cbn [rev]. rewrite fold_left_app, IH. reflexivity.
+Qed.
+
 Theorem secondary_build_correct : forall column fs v,
   secondary_get (secondary_build column fs) v =
   filter (fun f => guard_lookup column v (snd f)) fs.
 Proof.
-  intros column fs. induction fs as [|f fs IH]; intros v.
-  - unfold secondary_get. cbn [secondary_build filter]. rewrite VMapF.empty_o. reflexivity.
-  - cbn [secondary_build filter]. rewrite guard_lookup_eq.
+  intros column fs. rewrite secondary_build_eq. induction fs as [|f fs IH]; intros v.
+  - unfold secondary_get. cbn [secondary_build_ref filter]. rewrite VMapF.empty_o. reflexivity.
+  - cbn [secondary_build_ref filter]. rewrite guard_lookup_eq.
     destruct (nth_error (snd f) column) as [w|] eqn:E; [| apply IH].
     unfold secondary_get at 1. rewrite VMapF.add_o.
     destruct (ValueOTF.eq_dec w v) as [Eq|Ne].
     + change (w = v) in Eq. subst w. rewrite value_eqb_refl. cbn. f_equal. apply IH.
     + change (w <> v) in Ne. destruct (value_eqb v w) eqn:B.
       * apply value_eqb_eq in B. congruence.
-      * fold (secondary_get (secondary_build column fs) v). apply IH.
+      * fold (secondary_get (secondary_build_ref column fs) v). apply IH.
 Qed.
 
 (** [secondary_sorted]: whether the rows were found strictly sorted when the
@@ -83,12 +104,34 @@ Definition secondary_cache := list secondary_entry.
 
 Fixpoint secondary_at_least (n : nat) (fs : db) : bool :=
   match n, fs with 0, _ => true | S n, _ :: rest => secondary_at_least n rest | _, _ => false end.
-Fixpoint secondary_size (limit : nat) (fs : db) : option nat :=
+(** [Some] of the length of [fs] when it is at most [limit], by plain
+    recursion: what [secondary_size] computes ([secondary_size_eq]). *)
+Fixpoint secondary_size_ref (limit : nat) (fs : db) : option nat :=
   match fs, limit with
   | [], _ => Some 0
-  | _ :: rest, S n => option_map S (secondary_size n rest)
+  | _ :: rest, S n => option_map S (secondary_size_ref n rest)
   | _, _ => None
   end.
+
+(** The same, counted in a loop. *)
+Fixpoint secondary_size_go (acc limit : nat) (fs : db) : option nat :=
+  match fs, limit with
+  | [], _ => Some acc
+  | _ :: rest, S n => secondary_size_go (S acc) n rest
+  | _, _ => None
+  end.
+
+Definition secondary_size (limit : nat) (fs : db) : option nat := secondary_size_go 0 limit fs.
+
+Lemma secondary_size_eq : forall limit fs, secondary_size limit fs = secondary_size_ref limit fs.
+Proof.
+  assert (G : forall fs acc limit, secondary_size_go acc limit fs = option_map (Nat.add acc) (secondary_size_ref limit fs)).
+  { induction fs as [|f fs IH]; intros acc limit.
+    - destruct limit; cbn; rewrite Nat.add_0_r; reflexivity.
+    - destruct limit as [|n]; [reflexivity |]. cbn [secondary_size_go secondary_size_ref]. rewrite IH.
+      destruct (secondary_size_ref n fs) as [k|]; [| reflexivity]. cbn. f_equal. lia. }
+  intros limit fs. unfold secondary_size. rewrite G. destruct (secondary_size_ref limit fs); reflexivity.
+Qed.
 Definition secondary_used (cache : secondary_cache) : nat :=
   fold_right (fun e n => se_size e + n) 0 cache.
 
@@ -482,11 +525,12 @@ Definition secondary_bounded (budget : nat) (cache : secondary_cache) : Prop :=
 Lemma secondary_size_ok : forall fs limit n, secondary_size limit fs = Some n ->
   n = List.length fs /\ n <= limit.
 Proof.
+  intros fs limit n E. rewrite secondary_size_eq in E. revert limit n E.
   induction fs as [|f fs IH]; intros limit n E.
-  - destruct limit; cbn [secondary_size] in E; injection E as <-; cbn; lia.
+  - destruct limit; cbn [secondary_size_ref] in E; injection E as <-; cbn; lia.
   -
-  destruct limit; [discriminate |]. cbn [secondary_size option_map] in E.
-  destruct (secondary_size limit fs) as [k|] eqn:K; [| discriminate]. injection E as <-.
+  destruct limit; [discriminate |]. cbn [secondary_size_ref option_map] in E.
+  destruct (secondary_size_ref limit fs) as [k|] eqn:K; [| discriminate]. injection E as <-.
   destruct (IH _ _ K). cbn. lia.
 Qed.
 

@@ -116,7 +116,7 @@ Proof. intros. unfold run_facts. rewrite map_app, list_sum_app. reflexivity. Qed
 
 Lemma key_runs_concat : forall key d, concat (map snd (key_runs key d)) = d.
 Proof.
-  intros key. induction d as [|f d IH]; [reflexivity |]. cbn [key_runs].
+  intros key. induction d as [|f d IH]; [reflexivity |]. rewrite key_runs_cons.
   destruct (key_runs key d) as [|[k fs] rs] eqn:E; cbn [map concat] in *.
   - rewrite <- IH. reflexivity.
   - destruct (value_cmp (key f) k); cbn [map concat snd]; rewrite <- IH; reflexivity.
@@ -131,7 +131,7 @@ Qed.
 
 Lemma key_runs_length : forall key d, length (key_runs key d) <= length d.
 Proof.
-  intros key. induction d as [|f d IH]; [simpl; lia |]. cbn [key_runs].
+  intros key. induction d as [|f d IH]; [rewrite key_runs_nil; simpl; lia |]. rewrite key_runs_cons.
   destruct (key_runs key d) as [|[k fs] rs]; cbn [length] in *; [lia |].
   destruct (value_cmp (key f) k); cbn [length]; lia.
 Qed.
@@ -139,7 +139,7 @@ Qed.
 Lemma kix_find_c_le : forall key d k,
   kix_find_c k (build_kindex key d) <= 3 * (length d + 1) * (vsize k + 2).
 Proof.
-  intros key d k. unfold build_kindex.
+  intros key d k. rewrite build_kindex_eq.
   pose proof (key_runs_length key d) as Lr. pose proof (run_facts_key_runs key d) as Rf.
   destruct (keys_sorted (key_runs key d)).
   - pose proof (ixt_mk_inorder (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as Hin.
@@ -208,7 +208,7 @@ Qed.
 Lemma key_runs_nonempty : forall key d k fs, In (k, fs) (key_runs key d) -> fs <> [].
 Proof.
   intros key. induction d as [|g d IH]; intros k fs Hin; [contradiction |].
-  cbn [key_runs] in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
+  rewrite key_runs_cons in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
   - destruct Hin as [Hin | []]. injection Hin as _ <-. discriminate.
   - destruct (value_cmp (key g) k0).
     + destruct Hin as [Hin | Hin]; [injection Hin as _ <-; discriminate | apply (IH k fs); right; exact Hin].
@@ -525,7 +525,7 @@ Lemma key_runs_rel_sorted : forall d, StronglySorted flt d -> StronglySorted klt
 Proof.
   induction d as [|f d IH]; intros Sd; [constructor |].
   inversion Sd as [|f' d' Sd' Fd]; subst. rewrite Forall_forall in Fd. specialize (IH Sd').
-  cbn [key_runs]. destruct (key_runs rel_key d) as [|[k fs] rs] eqn:E.
+  rewrite key_runs_cons. destruct (key_runs rel_key d) as [|[k fs] rs] eqn:E.
   - repeat constructor.
   - assert (Hk : value_cmp (rel_key f) k <> Gt).
     { destruct (key_runs_keys rel_key d k fs ltac:(rewrite E; left; reflexivity)) as [g [_ [Hg Eg]]].

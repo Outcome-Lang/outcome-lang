@@ -98,6 +98,35 @@ response(r,200,"text/plain",password_hash(path,"salt")) :- request(r,_,path).
   (match Olart.bin_read ("OLP3" ^ Olart.bin_write (Obj.repr current)) with
    | _ -> failwith "an old plan reader must reject new input premises"
    | exception Failure _ -> ());
+  (* client.plan's writer and reader walk a block's last field (a list's
+     tail) in a loop, for ol.js's stack: the bytes are those of the plain
+     recursive writer, and a plan with a large state reads back equal. *)
+  let rec_write (v : Obj.t) : string =
+    let b = Buffer.create 4096 and strings = Hashtbl.create 64 and nstr = ref 0 in
+    let rec varint n = if n < 128 then Buffer.add_char b (Char.chr n) else (Buffer.add_char b (Char.chr (n land 127 lor 128)); varint (n lsr 7)) in
+    let rec go (o : Obj.t) =
+      if Obj.is_int o then begin
+        let n : int = Obj.obj o in
+        Buffer.add_char b 'i'; varint (if n >= 0 then n lsl 1 else ((-n) lsl 1) - 1)
+      end
+      else if Obj.tag o = Obj.string_tag then begin
+        let s : string = Obj.obj o in
+        match Hashtbl.find_opt strings s with
+        | Some k -> Buffer.add_char b 'r'; varint k
+        | None -> Hashtbl.add strings s !nstr; incr nstr; Buffer.add_char b 's'; varint (String.length s); Buffer.add_string b s
+      end
+      else begin
+        Buffer.add_char b 'b'; varint (Obj.tag o); varint (Obj.size o);
+        for i = 0 to Obj.size o - 1 do go (Obj.field o i) done
+      end
+    in
+    go v; Buffer.contents b
+  in
+  let with_init n = { current with Olart.p_art = { art with Olart.init = List.init n (fun k -> ("item", [ z k; VStr (string_of_int (k mod 97)) ])) } } in
+  List.iter (fun p -> assert (rec_write (Obj.repr p) = Olart.bin_write (Obj.repr p))) [ current; with_init 20_000 ];
+  (match Olart.plan_read "large" ("OLP3" ^ Olart.bin_write (Obj.repr (with_init 300_000))) with
+   | Ok plan -> assert (plan = with_init 300_000)
+   | Error error -> failwith error);
   (match Olart.client_sx legacy with
    | Olart.L (_ :: fields) ->
        let old = Olart.L (Olart.A "ol-client-2" :: List.filteri (fun i _ -> i < 11) fields) in

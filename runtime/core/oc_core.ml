@@ -13620,18 +13620,28 @@ let rec ixt_mk fuel n0 l0 =
       n0)
     fuel
 
+(** val length_tr : 'a1 list -> int **)
+
+let length_tr l0 =
+  fold_left (fun n0 _ -> Stdlib.Int.succ n0) l0 0
+
+(** val kr_step :
+    (fact -> value) -> (value * fact list) list -> fact -> (value * fact
+    list) list **)
+
+let kr_step key1 rs f =
+  match rs with
+  | [] -> ((key1 f), (f :: [])) :: []
+  | p :: rs' ->
+    let (k0, fs) = p in
+    (match value_cmp (key1 f) k0 with
+     | Eq -> (k0, (f :: fs)) :: rs'
+     | _ -> ((key1 f), (f :: [])) :: rs)
+
 (** val key_runs : (fact -> value) -> db -> (value * fact list) list **)
 
-let rec key_runs key1 = function
-| [] -> []
-| f :: d' ->
-  (match key_runs key1 d' with
-   | [] -> ((key1 f), (f :: [])) :: []
-   | p :: rs ->
-     let (k0, fs) = p in
-     (match value_cmp (key1 f) k0 with
-      | Eq -> (k0, (f :: fs)) :: rs
-      | _ -> ((key1 f), (f :: [])) :: ((k0, fs) :: rs)))
+let key_runs key1 d =
+  fold_left (kr_step key1) (rev_append d []) []
 
 (** val keys_sorted : (value * fact list) list -> bool **)
 
@@ -13657,7 +13667,7 @@ type kindex =
 let build_kindex key1 d =
   let rs = key_runs key1 d in
   if keys_sorted rs
-  then let n0 = length rs in
+  then let n0 = length_tr rs in
        let (t0, rest) = ixt_mk n0 n0 rs in IxTree (t0, rest)
   else IxRuns rs
 
@@ -13775,8 +13785,8 @@ let rec ixt_size = function
 (** val kix_runs : kindex -> int **)
 
 let rec kix_runs = function
-| IxTree (t0, rest) -> add (ixt_size t0) (length rest)
-| IxRuns l0 -> length l0
+| IxTree (t0, rest) -> add (ixt_size t0) (length_tr rest)
+| IxRuns l0 -> length_tr l0
 | IxCols (b0, _) -> kix_runs b0
 
 (** val cols_pay : fact list -> kindex -> bool **)
@@ -13786,7 +13796,7 @@ let cols_pay fs ix =
     (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (kix_runs ix))
-    (length fs)
+    (length_tr fs)
 
 (** val cols_entry : int list -> fact list -> kindex -> kindex **)
 
@@ -14226,6 +14236,23 @@ let fact_cmp_def f g =
 
 let fact_cmp = (fun f g -> if f == g then Eq else fact_cmp_def f g)
 
+module FactOT =
+ struct
+  type t = fact
+
+  (** val compare : fact -> fact -> comparison **)
+
+  let compare =
+    fact_cmp
+
+  (** val eq_dec : fact -> fact -> bool **)
+
+  let eq_dec =
+    fact_eq_dec
+ end
+
+module FactSet = Make(FactOT)
+
 (** val sorted_b : db -> bool **)
 
 let rec sorted_b = function
@@ -14249,43 +14276,145 @@ module FactOrder =
 
 module FactSort = Sort(FactOrder)
 
+type sm_res =
+| SmDone of db
+| SmNext of db * db
+
+(** val sm_step : fact -> db -> db -> sm_res **)
+
+let rec sm_step a acc l2 = match l2 with
+| [] -> SmDone acc
+| b0 :: l2' ->
+  if FactOrder.leb a b0 then SmNext (acc, l2) else sm_step a (b0 :: acc) l2'
+
+(** val smerge_go : db -> db -> db -> db **)
+
+let rec smerge_go acc l1 l2 =
+  match l1 with
+  | [] -> rev_append acc l2
+  | a :: l1' ->
+    (match sm_step a acc l2 with
+     | SmDone acc' -> rev_append acc' l1
+     | SmNext (acc', l2') -> smerge_go (a :: acc') l1' l2')
+
+(** val smerge : db -> db -> db **)
+
+let smerge l1 l2 =
+  smerge_go [] l1 l2
+
+(** val smerge_list_to_stack : db option list -> db -> db option list **)
+
+let rec smerge_list_to_stack stack l0 =
+  match stack with
+  | [] -> (Some l0) :: []
+  | o :: stack' ->
+    (match o with
+     | Some l' -> None :: (smerge_list_to_stack stack' (smerge l' l0))
+     | None -> (Some l0) :: stack')
+
+(** val smerge_stack : db option list -> db **)
+
+let rec smerge_stack = function
+| [] -> []
+| o :: stack' ->
+  (match o with
+   | Some l0 -> smerge l0 (smerge_stack stack')
+   | None -> smerge_stack stack')
+
+(** val siter_merge : db option list -> db -> db **)
+
+let rec siter_merge stack = function
+| [] -> smerge_stack stack
+| a :: l' -> siter_merge (smerge_list_to_stack stack (a :: [])) l'
+
+(** val fact_sort : db -> db **)
+
+let fact_sort l0 =
+  siter_merge [] l0
+
+(** val dedup_go : db -> db -> db **)
+
+let rec dedup_go acc l0 = match l0 with
+| [] -> rev_append acc l0
+| x :: t0 ->
+  (match t0 with
+   | [] -> rev_append acc l0
+   | y :: _ ->
+     (match fact_cmp x y with
+      | Eq -> dedup_go acc t0
+      | _ -> dedup_go (x :: acc) t0))
+
 (** val norm : db -> db **)
 
 let norm fs =
-  if sorted_b fs then fs else dedup fact_cmp (FactSort.sort fs)
+  if sorted_b fs then fs else dedup_go [] (fact_sort fs)
+
+type mg_res =
+| MgDone of db
+| MgAdd of db * db
+| MgSame of db * db
+
+(** val mg_step : fact -> db -> db -> mg_res **)
+
+let rec mg_step x acc b0 = match b0 with
+| [] -> MgDone acc
+| y :: b' ->
+  (match fact_cmp x y with
+   | Eq -> MgSame (acc, b')
+   | Lt -> MgAdd (acc, b0)
+   | Gt -> mg_step x (y :: acc) b')
+
+(** val merge_go : db -> bool -> db -> db -> db * bool **)
+
+let rec merge_go acc ch0 a b0 =
+  match a with
+  | [] -> ((rev_append acc b0), ch0)
+  | x :: a' ->
+    (match mg_step x acc b0 with
+     | MgDone acc' -> ((rev_append acc' a), true)
+     | MgAdd (acc', b') -> merge_go (x :: acc') true a' b'
+     | MgSame (acc', b') -> merge_go (x :: acc') ch0 a' b')
 
 (** val merge0 : db -> db -> db * bool **)
 
-let rec merge0 a = match a with
-| [] -> (fun b0 -> (b0, false))
-| x :: a' ->
-  let rec merge_b b0 = match b0 with
-  | [] -> (a, true)
-  | y :: b' ->
-    (match fact_cmp x y with
-     | Eq -> let (m, ch0) = merge0 a' b' in ((x :: m), ch0)
-     | Lt -> let (m, _) = merge0 a' b0 in ((x :: m), true)
-     | Gt -> let (m, ch0) = merge_b b' in ((y :: m), ch0))
-  in merge_b
+let merge0 a b0 =
+  merge_go [] false a b0
 
 (** val add_facts : db -> db -> db **)
 
 let add_facts fs d =
   fst (merge0 (norm fs) d)
 
+type fr_res =
+| FrDone
+| FrKeep of db
+| FrDrop of db
+
+(** val fr_step : fact -> db -> fr_res **)
+
+let rec fr_step x b0 = match b0 with
+| [] -> FrDone
+| y :: b' ->
+  (match fact_cmp x y with
+   | Eq -> FrDrop b'
+   | Lt -> FrKeep b0
+   | Gt -> fr_step x b')
+
+(** val fresh_go : db -> db -> db -> db **)
+
+let rec fresh_go acc a b0 =
+  match a with
+  | [] -> rev_append acc []
+  | x :: a' ->
+    (match fr_step x b0 with
+     | FrDone -> rev_append acc a
+     | FrKeep b' -> fresh_go (x :: acc) a' b'
+     | FrDrop b' -> fresh_go acc a' b')
+
 (** val fresh : db -> db -> db **)
 
-let rec fresh a = match a with
-| [] -> (fun _ -> [])
-| x :: a' ->
-  let rec fresh_b b0 = match b0 with
-  | [] -> a
-  | y :: b' ->
-    (match fact_cmp x y with
-     | Eq -> fresh a' b'
-     | Lt -> x :: (fresh a' b0)
-     | Gt -> fresh_b b')
-  in fresh_b
+let fresh a b0 =
+  fresh_go [] a b0
 
 (** val pvars : pat list -> string list option **)
 
@@ -22168,6 +22297,22 @@ let apply_text r ts rho t0 =
 let wire_ok r ts =
   (&&) ((&&) (forallb wire_ty ts) (name_ok (add_name r)))
     (name_ok (del_name r))
+
+(** val apply_set : rel -> ty list -> FactSet.t -> string -> FactSet.t **)
+
+let apply_set r ts s t0 =
+  match decode (((add_name r), ts) :: (((del_name r), ts) :: [])) t0 with
+  | Some p ->
+    let (n0, vs) = p in
+    if (fun (a : string) b -> a == b || String.equal a b) n0 (add_name r)
+    then FactSet.add (r, vs) s
+    else FactSet.remove (r, vs) s
+  | None -> s
+
+(** val replica_set : rel -> ty list -> string list -> FactSet.t **)
+
+let replica_set r ts texts =
+  fold_left (apply_set r ts) texts FactSet.empty
 
 (** val scope_vals : rel -> Big_int_Z.big_int -> db -> value list **)
 
@@ -30119,15 +30264,18 @@ let secondary_get m v =
   | Some fs -> fs
   | None -> []
 
+(** val secondary_build_step :
+    int -> secondary_map -> fact -> secondary_map **)
+
+let secondary_build_step column m f =
+  match nth_error (snd f) column with
+  | Some v -> VMap.add v (f :: (secondary_get m v)) m
+  | None -> m
+
 (** val secondary_build : int -> db -> secondary_map **)
 
-let rec secondary_build column = function
-| [] -> VMap.empty
-| f :: rest ->
-  let m = secondary_build column rest in
-  (match nth_error (snd f) column with
-   | Some v -> VMap.add v (f :: (secondary_get m v)) m
-   | None -> m)
+let secondary_build column fs =
+  fold_left (secondary_build_step column) (rev_append fs []) VMap.empty
 
 type secondary_table = { secondary_column : int; secondary_rows : db;
                          secondary_buckets : secondary_map;
@@ -30162,16 +30310,20 @@ let rec secondary_at_least n0 fs =
     | _ :: rest -> secondary_at_least n1 rest)
     n0
 
-(** val secondary_size : int -> db -> int option **)
+(** val secondary_size_go : int -> int -> db -> int option **)
 
-let rec secondary_size limit = function
-| [] -> Some 0
+let rec secondary_size_go acc limit = function
+| [] -> Some acc
 | _ :: rest ->
   ((fun fO fS n -> if n=0 then fO () else fS (n-1))
      (fun _ -> None)
-     (fun n0 ->
-     option_map (fun x -> Stdlib.Int.succ x) (secondary_size n0 rest))
+     (fun n0 -> secondary_size_go (Stdlib.Int.succ acc) n0 rest)
      limit)
+
+(** val secondary_size : int -> db -> int option **)
+
+let secondary_size limit fs =
+  secondary_size_go 0 limit fs
 
 (** val secondary_used : secondary_cache -> int **)
 

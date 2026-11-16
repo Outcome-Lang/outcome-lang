@@ -2006,6 +2006,10 @@ events:
   server's current `cell` facts.
 - **`replica_props`:** every fact of the copy satisfies the server's proved properties
   of `cell`.
+- **`replica_set_correct`:** `ol.js` keeps the copy as a set of facts (`apply_set`, a
+  red-black tree) and holds the same rows: each message costs `log n` steps, and a tick
+  gets the copy's facts already sorted, so filling a copy of `n` rows costs about
+  `n log n`, not `n^2`.
 
 So a client may state properties of its copy:
 

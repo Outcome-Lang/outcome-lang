@@ -151,7 +151,7 @@ Qed.
 Local Lemma runs_nonempty : forall key d k fs, In (k, fs) (key_runs key d) -> fs <> [].
 Proof.
   intros key. induction d as [|g d IH]; intros k fs Hin; [contradiction |].
-  cbn [key_runs] in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
+  rewrite key_runs_cons in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
   - destruct Hin as [Hin | []]. injection Hin as _ <-. discriminate.
   - destruct (value_cmp (key g) k0).
     + destruct Hin as [Hin | Hin]; [injection Hin as _ <-; discriminate | apply (IH k fs); right; exact Hin].
@@ -170,7 +170,7 @@ Local Lemma runs_rel_sorted : forall d, StronglySorted flt d -> StronglySorted k
 Proof.
   induction d as [|f d IH]; intros Sd; [constructor |].
   inversion Sd as [|f' d' Sd' Fd]; subst. rewrite Forall_forall in Fd. specialize (IH Sd').
-  cbn [key_runs]. destruct (key_runs rel_key d) as [|[k fs] rs] eqn:E.
+  rewrite key_runs_cons. destruct (key_runs rel_key d) as [|[k fs] rs] eqn:E.
   - repeat constructor.
   - assert (Hk : value_cmp (rel_key f) k <> Gt).
     { destruct (runs_keys rel_key d k fs ltac:(rewrite E; left; reflexivity)) as [g [_ [Hg Eg]]].
@@ -212,7 +212,7 @@ Lemma runs_slice : forall d r fs, NoDup (map fst (key_runs rel_key d)) ->
   In (VStr r, fs) (key_runs rel_key d) -> fs = slice r d.
 Proof.
   induction d as [|f d IH]; intros r fs N I; [contradiction |].
-  cbn [key_runs] in N, I. destruct (key_runs rel_key d) as [|[k0 fs0] rs] eqn:E.
+  rewrite key_runs_cons in N, I. destruct (key_runs rel_key d) as [|[k0 fs0] rs] eqn:E.
   - destruct I as [I | []]. unfold rel_key in I. injection I as <- <-.
     unfold slice. cbn [filter]. rewrite String.eqb_refl. f_equal. symmetry. apply (runs_absent d (fst f)).
     rewrite E. intros [].

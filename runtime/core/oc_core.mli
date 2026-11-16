@@ -3786,6 +3786,12 @@ val runs_find : value -> (value * fact list) list -> fact list
 val ixt_mk :
   int -> int -> (value * fact list) list -> ixt * (value * fact list) list
 
+val length_tr : 'a1 list -> int
+
+val kr_step :
+  (fact -> value) -> (value * fact list) list -> fact -> (value * fact list)
+  list
+
 val key_runs : (fact -> value) -> db -> (value * fact list) list
 
 val keys_sorted : (value * fact list) list -> bool
@@ -3920,6 +3926,315 @@ val fact_cmp_def : fact -> fact -> comparison
 
 val fact_cmp : fact -> fact -> comparison
 
+module FactOT :
+ sig
+  type t = fact
+
+  val compare : fact -> fact -> comparison
+
+  val eq_dec : fact -> fact -> bool
+ end
+
+module FactSet :
+ sig
+  module Raw :
+   sig
+    type elt = fact
+
+    type tree =
+    | Leaf
+    | Node of Color.t * tree * fact * tree
+
+    val empty : tree
+
+    val is_empty : tree -> bool
+
+    val mem : fact -> tree -> bool
+
+    val min_elt : tree -> elt option
+
+    val max_elt : tree -> elt option
+
+    val choose : tree -> elt option
+
+    val fold : (elt -> 'a1 -> 'a1) -> tree -> 'a1 -> 'a1
+
+    val elements_aux : fact list -> tree -> fact list
+
+    val elements : tree -> fact list
+
+    val rev_elements_aux : fact list -> tree -> fact list
+
+    val rev_elements : tree -> fact list
+
+    val cardinal : tree -> int
+
+    val maxdepth : tree -> int
+
+    val mindepth : tree -> int
+
+    val for_all : (elt -> bool) -> tree -> bool
+
+    val exists_ : (elt -> bool) -> tree -> bool
+
+    type enumeration =
+    | End
+    | More of elt * tree * enumeration
+
+    val cons : tree -> enumeration -> enumeration
+
+    val compare_more :
+      fact -> (enumeration -> comparison) -> enumeration -> comparison
+
+    val compare_cont :
+      tree -> (enumeration -> comparison) -> enumeration -> comparison
+
+    val compare_end : enumeration -> comparison
+
+    val compare : tree -> tree -> comparison
+
+    val equal : tree -> tree -> bool
+
+    val subsetl : (tree -> bool) -> fact -> tree -> bool
+
+    val subsetr : (tree -> bool) -> fact -> tree -> bool
+
+    val subset : tree -> tree -> bool
+
+    type t = tree
+
+    val singleton : elt -> tree
+
+    val makeBlack : tree -> tree
+
+    val makeRed : tree -> tree
+
+    val lbal : tree -> fact -> tree -> tree
+
+    val rbal : tree -> fact -> tree -> tree
+
+    val rbal' : tree -> fact -> tree -> tree
+
+    val lbalS : tree -> fact -> tree -> tree
+
+    val rbalS : tree -> fact -> tree -> tree
+
+    val ins : fact -> tree -> tree
+
+    val add : fact -> tree -> tree
+
+    val append : tree -> tree -> tree
+
+    val del : fact -> tree -> tree
+
+    val remove : fact -> tree -> tree
+
+    val delmin : tree -> elt -> tree -> elt * tree
+
+    val remove_min : tree -> (elt * tree) option
+
+    val bogus : tree * elt list
+
+    val treeify_zero : elt list -> tree * elt list
+
+    val treeify_one : elt list -> tree * elt list
+
+    val treeify_cont :
+      (elt list -> tree * elt list) -> (elt list -> tree * elt list) -> elt
+      list -> tree * elt list
+
+    val treeify_aux : bool -> Big_int_Z.big_int -> elt list -> tree * elt list
+
+    val plength_aux : elt list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+    val plength : elt list -> Big_int_Z.big_int
+
+    val treeify : elt list -> tree
+
+    val filter_aux : (elt -> bool) -> tree -> fact list -> fact list
+
+    val filter : (elt -> bool) -> t -> t
+
+    val partition_aux :
+      (elt -> bool) -> tree -> fact list -> fact list -> fact list * fact list
+
+    val partition : (elt -> bool) -> t -> t * t
+
+    val union_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_union : tree -> tree -> tree
+
+    val inter_list : fact list -> elt list -> elt list -> elt list
+
+    val linear_inter : tree -> tree -> tree
+
+    val diff_list : elt list -> elt list -> elt list -> elt list
+
+    val linear_diff : tree -> tree -> tree
+
+    val skip_red : tree -> tree
+
+    val skip_black : tree -> tree
+
+    val compare_height : tree -> tree -> tree -> tree -> comparison
+
+    val union : t -> t -> t
+
+    val diff : t -> t -> t
+
+    val inter : t -> t -> t
+
+    val ltb_tree : fact -> tree -> bool
+
+    val gtb_tree : fact -> tree -> bool
+
+    val isok : tree -> bool
+
+    module MX :
+     sig
+      module OrderTac :
+       sig
+        module OTF :
+         sig
+          type t = fact
+
+          val compare : fact -> fact -> comparison
+
+          val eq_dec : fact -> fact -> bool
+         end
+
+        module TO :
+         sig
+          type t = fact
+
+          val compare : fact -> fact -> comparison
+
+          val eq_dec : fact -> fact -> bool
+         end
+       end
+
+      val eq_dec : fact -> fact -> bool
+
+      val lt_dec : fact -> fact -> bool
+
+      val eqb : fact -> fact -> bool
+     end
+
+    module L :
+     sig
+      module MO :
+       sig
+        module OrderTac :
+         sig
+          module OTF :
+           sig
+            type t = fact
+
+            val compare : fact -> fact -> comparison
+
+            val eq_dec : fact -> fact -> bool
+           end
+
+          module TO :
+           sig
+            type t = fact
+
+            val compare : fact -> fact -> comparison
+
+            val eq_dec : fact -> fact -> bool
+           end
+         end
+
+        val eq_dec : fact -> fact -> bool
+
+        val lt_dec : fact -> fact -> bool
+
+        val eqb : fact -> fact -> bool
+       end
+     end
+
+    val flatten_e : enumeration -> elt list
+
+    val rcase : (tree -> fact -> tree -> 'a1) -> (tree -> 'a1) -> tree -> 'a1
+
+    val rrcase :
+      (tree -> fact -> tree -> fact -> tree -> 'a1) -> (tree -> 'a1) -> tree
+      -> 'a1
+
+    val rrcase' :
+      (tree -> fact -> tree -> fact -> tree -> 'a1) -> (tree -> 'a1) -> tree
+      -> 'a1
+   end
+
+  module E :
+   sig
+    type t = fact
+
+    val compare : fact -> fact -> comparison
+
+    val eq_dec : fact -> fact -> bool
+   end
+
+  type elt = fact
+
+  type t_ = Raw.t
+    (* singleton inductive, whose constructor was Mkt *)
+
+  val this : t_ -> Raw.t
+
+  type t = t_
+
+  val mem : elt -> t -> bool
+
+  val add : elt -> t -> t
+
+  val remove : elt -> t -> t
+
+  val singleton : elt -> t
+
+  val union : t -> t -> t
+
+  val inter : t -> t -> t
+
+  val diff : t -> t -> t
+
+  val equal : t -> t -> bool
+
+  val subset : t -> t -> bool
+
+  val empty : t
+
+  val is_empty : t -> bool
+
+  val elements : t -> elt list
+
+  val choose : t -> elt option
+
+  val fold : (elt -> 'a1 -> 'a1) -> t -> 'a1 -> 'a1
+
+  val cardinal : t -> int
+
+  val filter : (elt -> bool) -> t -> t
+
+  val for_all : (elt -> bool) -> t -> bool
+
+  val exists_ : (elt -> bool) -> t -> bool
+
+  val partition : (elt -> bool) -> t -> t * t
+
+  val eq_dec : t -> t -> bool
+
+  val compare : t -> t -> comparison
+
+  val min_elt : t -> elt option
+
+  val max_elt : t -> elt option
+
+  val mk_opt_t : (elt * Raw.t) option -> (elt * t) option
+
+  val remove_min : t_ -> (elt * t) option
+ end
+
 val sorted_b : db -> bool
 
 module FactOrder :
@@ -3945,11 +4260,49 @@ module FactSort :
   val flatten_stack : fact list option list -> fact list
  end
 
+type sm_res =
+| SmDone of db
+| SmNext of db * db
+
+val sm_step : fact -> db -> db -> sm_res
+
+val smerge_go : db -> db -> db -> db
+
+val smerge : db -> db -> db
+
+val smerge_list_to_stack : db option list -> db -> db option list
+
+val smerge_stack : db option list -> db
+
+val siter_merge : db option list -> db -> db
+
+val fact_sort : db -> db
+
+val dedup_go : db -> db -> db
+
 val norm : db -> db
+
+type mg_res =
+| MgDone of db
+| MgAdd of db * db
+| MgSame of db * db
+
+val mg_step : fact -> db -> db -> mg_res
+
+val merge_go : db -> bool -> db -> db -> db * bool
 
 val merge0 : db -> db -> db * bool
 
 val add_facts : db -> db -> db
+
+type fr_res =
+| FrDone
+| FrKeep of db
+| FrDrop of db
+
+val fr_step : fact -> db -> fr_res
+
+val fresh_go : db -> db -> db -> db
 
 val fresh : db -> db -> db
 
@@ -5099,6 +5452,10 @@ val apply_text :
   rel -> ty list -> value list list -> string -> value list list
 
 val wire_ok : rel -> ty list -> bool
+
+val apply_set : rel -> ty list -> FactSet.t -> string -> FactSet.t
+
+val replica_set : rel -> ty list -> string list -> FactSet.t
 
 val scope_vals : rel -> Big_int_Z.big_int -> db -> value list
 
@@ -7342,6 +7699,8 @@ type secondary_map = db VMap.t
 
 val secondary_get : secondary_map -> value -> db
 
+val secondary_build_step : int -> secondary_map -> fact -> secondary_map
+
 val secondary_build : int -> db -> secondary_map
 
 type secondary_table = { secondary_column : int; secondary_rows : db;
@@ -7361,6 +7720,8 @@ type secondary_entry = { se_relation : rel; se_column : int; se_rows :
 type secondary_cache = secondary_entry list
 
 val secondary_at_least : int -> db -> bool
+
+val secondary_size_go : int -> int -> db -> int option
 
 val secondary_size : int -> db -> int option
 

@@ -123,7 +123,7 @@ Proof. intros s n H. destruct s; cbn [each_shape sfresh]; try (apply flat_fresh,
 
 Lemma kix_find_length : forall key d k, length (kix_find k (build_kindex key d)) <= length d.
 Proof.
-  intros key d k. unfold build_kindex. rewrite <- (run_facts_key_runs key d).
+  intros key d k. rewrite build_kindex_eq. rewrite <- (run_facts_key_runs key d).
   assert (R : forall l, length (runs_find k l) <= run_facts l).
   { induction l as [|[k' fs] l IH]; cbn [runs_find]; [cbn; lia |]. unfold run_facts in *. cbn [map].
     rewrite lsum_cons. cbn [snd]. destruct (value_cmp k k'); [rewrite length_app; lia | lia | lia]. }
@@ -161,7 +161,7 @@ Qed.
 Lemma kix_find_c_le' : forall key d k V, (forall f, In f d -> vsize (key f) <= V) ->
   kix_find_c k (build_kindex key d) <= 3 * (length d + 1) * (V + 2).
 Proof.
-  intros key d k V Hd. unfold build_kindex.
+  intros key d k V Hd. rewrite build_kindex_eq.
   assert (Hk : forall k' fs, In (k', fs) (key_runs key d) -> vsize k' <= V).
   { intros k' fs Hin. destruct (key_runs_keys key d k' fs Hin) as [g [_ [Hg Eg]]]. rewrite <- Eg. apply Hd, Hg. }
   pose proof (key_runs_length key d) as Lr. pose proof (run_facts_key_runs key d) as Rf.
@@ -301,7 +301,7 @@ Qed.
 
 Lemma kix_find_runs : forall key d k, kix_find k (build_kindex key d) = runs_find k (key_runs key d).
 Proof.
-  intros key d k. unfold build_kindex. destruct (keys_sorted (key_runs key d)) eqn:Hs; [| reflexivity].
+  intros key d k. rewrite build_kindex_eq. destruct (keys_sorted (key_runs key d)) eqn:Hs; [| reflexivity].
   pose proof (ixt_mk_inorder (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as Hin.
   pose proof (keys_sorted_ok _ Hs) as S.
   destruct (ixt_mk (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as [t rest].

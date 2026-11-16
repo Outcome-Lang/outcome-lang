@@ -16,9 +16,10 @@
      prog.inputs()                         // the names of the program's inputs
 
    A client's copies of shared server state ([shared cell(...)]) are kept
-   here by Replica.apply_text: [receive] applies [+cell ...] / [-cell ...]
-   messages and returns them as { synced: { cell: { add, del } } } without a
-   tick; every tick sees the copy as the input relation [cell].
+   here as sets of facts by Replica.apply_set (the rows Replica.apply_text
+   keeps, in log n steps a message): [receive] applies [+cell ...] /
+   [-cell ...] messages and returns them as { synced: { cell: { add, del } } }
+   without a tick; every tick sees the copy as the input relation [cell].
 
    Rows leave out the tick id (the first column of every input and output,
    except the page's node, text and attr facts, which have none).
@@ -113,10 +114,27 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   let cur = ref cur0 in
   let state_db () = C.cst_db !cur.C.gs_c in
   let rid = ref first_rid in
-  (* the copies of shared server state *)
-  let copies = List.map (fun (r, ts) -> (r, ts, ref [])) a.Olart.shared in
+  (* the copies of shared server state: each a set of its relation's facts
+     (Replica.apply_set_spec: the rows apply_text keeps), and all their facts,
+     strictly sorted (Replica.set_rows), listed again only after a change *)
+  let copies = List.map (fun (r, ts) -> (Olart.intern r, ts, ref C.FactSet.empty)) a.Olart.shared in
+  let copied = ref (Some []) in
   let copy_facts () =
-    List.concat_map (fun (r, _, rho) -> List.map (fun vs -> (Olart.intern r, vs)) !rho) copies
+    match !copied with
+    | Some fs -> fs
+    | None ->
+        let fs = List.fold_left (fun acc (_, _, s) -> fst (C.merge0 (C.FactSet.elements !s) acc)) [] copies in
+        copied := Some fs;
+        fs
+  in
+  (* The input checks read the page's facts only, unless a contract or key
+     names a copied relation: then (never, for a compiled client) the copies'
+     facts are checked too. Either way the same as checking all of them. *)
+  let checks_copies =
+    List.exists
+      (fun (r, _) ->
+        List.mem_assoc r a.Olart.input_contracts || List.mem_assoc r a.Olart.input_keys || List.mem_assoc r input_keys)
+      a.Olart.shared
   in
   (* The [checked] outcomes, as the server checks them (Server.violations_gen,
      olserve.ml): keys and answers of state relations from the step
@@ -173,14 +191,19 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
      [tick] on the current state, computed incrementally); a tick that
      breaks a [checked] outcome is refused (an exception naming it), and
      the state stays as it was *)
-  let run (facts : C.db) : Js.Unsafe.any =
-    (match Olart.input_error a.Olart.input_contracts a.Olart.input_keys facts with
+  let run (page : C.db) : Js.Unsafe.any =
+    (* with the copies' facts: merged into the page's, sorted, so the tick
+       does not sort the copies again (a tick's inputs are a set: the same
+       tick as for [page @ copies]) *)
+    let facts = match copy_facts () with [] -> page | copy -> C.add_facts page copy in
+    let checked = if checks_copies then facts else page in
+    (match Olart.input_error a.Olart.input_contracts a.Olart.input_keys checked with
      | Some error -> fail ("tick refused: " ^ error) | None -> ());
     (* Direct tick/receive calls can bypass the DOM event bridge. Validate
        their input keys before evaluation, state changes, or outbound effects. *)
     List.iter
       (fun (name, ks) ->
-        if not (C.key_check facts name ks) then
+        if not (C.key_check checked name ks) then
           fail (if ks = [] then Printf.sprintf "tick refused: %s allows at most one fact per tick" name
                 else Printf.sprintf "tick refused: two %s facts share an input key" name))
       input_keys;
@@ -232,7 +255,7 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   let tick_fact r = if List.mem_assoc "tick" a.Olart.inputs then [ (Olart.intern "tick", [ r ]) ] else [] in
   let tick (given : Js.Unsafe.any) =
     let r = next_rid () in
-    run (tick_fact r @ inputs_of r given @ copy_facts ())
+    run (tick_fact r @ inputs_of r given)
   in
   let synced r sign vs =
     let entry = Js.Unsafe.obj [| (sign, rows_to_js [ vs ]) |] in
@@ -245,10 +268,11 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
     let text = Js.to_string text in
     let sync =
       List.find_map
-        (fun (r, ts, rho) ->
+        (fun (r, ts, s) ->
           match C.decode [ (C.add_name r, ts); (C.del_name r, ts) ] text with
           | Some (n, vs) ->
-              rho := C.apply_text r ts !rho text;
+              s := C.apply_set r ts !s text;
+              copied := None;
               Some (synced r (if n = C.add_name r then "add" else "del") vs)
           | None -> None)
         copies
@@ -260,14 +284,14 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
         (* the page's inputs of this moment (its clock, storage) come along *)
         let env = tick_fact r @ (match Js.Optdef.to_option given with Some g -> inputs_of r g | None -> []) in
         match C.decode a.Olart.msgs_in text with
-        | Some (name, vs) -> run ((Olart.intern name, r :: vs) :: (env @ copy_facts ()))
-        | None -> run (env @ copy_facts ()))
+        | Some (name, vs) -> run ((Olart.intern name, r :: vs) :: env)
+        | None -> run env)
   in
-  let reset () = List.iter (fun (_, _, rho) -> rho := []) copies in
+  let reset () = List.iter (fun (_, _, s) -> s := C.FactSet.empty) copies; copied := Some [] in
   let state_of (name : Js.js_string Js.t) =
     let name = Js.to_string name in
     match List.find_opt (fun (r, _, _) -> r = name) copies with
-    | Some (_, _, rho) -> rows_to_js !rho
+    | Some (_, _, s) -> rows_to_js (List.map snd (C.FactSet.elements !s))
     | None ->
         rows_to_js
           (List.filter_map
