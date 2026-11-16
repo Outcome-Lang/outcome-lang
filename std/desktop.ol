@@ -15,6 +15,11 @@
 // The host draws only what a window shows: a terminal drawn by a terminal
 // program while its element can be seen, a window's page while the window
 // can be (not minimized); what comes to show is drawn then.
+// A packaged app's own folder is at the end of PATH for what it starts, so
+// `APP cli WORDS...` (the command line: below) is found by the app's name.
+// Its words go to the app as they are; `--json FIELD...` stands for the
+// values those fields have in the JSON object on its input, and such a call
+// (an agent's hook) prints nothing and ends well whatever the answer.
 //
 // What happens in a terminal comes back as events, one per tick:
 //   pty_output(rid, id)              it printed something not caused by typing
