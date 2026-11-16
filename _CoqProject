@@ -102,6 +102,7 @@ theories/WasmClosure2.v
 theories/WasmClosureBase.v
 theories/WasmClosureRows.v
 theories/WasmClosureScan.v
+theories/WasmClosureRuns.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v

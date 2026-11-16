@@ -165,6 +165,12 @@ Proof.
   symmetry. apply Z.eqb_neq. intros E'. apply E. rewrite (sgn64 x Hx), (sgn64 y Hy) in E'. subst. reflexivity.
 Qed.
 
+Lemma w64_nonneg : forall x, - 2 ^ 63 <= x < 2 ^ 63 -> wrap I64 x < 2 ^ 63 -> 0 <= x.
+Proof.
+  intros x H W. destruct (Z_lt_le_dec x 0) as [N|N]; [| exact N]. exfalso.
+  unfold wrap, modulus, width in W. rewrite <- (Z_mod_plus_full x 1) in W. rewrite Z.mod_small in W by lia. lia.
+Qed.
+
 Lemma w64_sub : forall a b, wrap I64 (wrap I64 a - wrap I64 b) = wrap I64 (a - b).
 Proof. intros. rewrite wrap_sub_l, wrap_sub_r. reflexivity. Qed.
 
@@ -351,6 +357,7 @@ Lemma slot_eq : forall k, slot k = nth k clq_locals I32.
 Proof. reflexivity. Qed.
 
 Ltac cst :=
+  try change (byte_of_Z 0) with x00;
   repeat match goal with
   | |- context [wrap ?t ?c] =>
       lazymatch c with
@@ -393,12 +400,13 @@ Ltac wsimp1 :=
         rewrite (A k) by (let H := fresh in intro H; cbn in H; lia) end
     | match goal with |- context [wrap I32 ?x] => rewrite (w32 x) by lia end
     | match goal with |- context [signed I64 (wrap I64 ?x)] => rewrite (sgn64 x) by lia end
-    | match goal with |- context [wrap I64 ?x =? wrap I64 ?y] => rewrite (w64_eqb x y) by lia end ].
+    | match goal with |- context [wrap I64 ?x =? wrap I64 ?y] => rewrite (w64_eqb x y) by lia end
+    | match goal with |- context [wrap I64 ?x] => rewrite (w64 x) by lia end ].
 
 Ltac sxc :=
   cbn [step exec_basic as_t eval_rel eval_bin bool_val typeof vt_eqb mkval nth_error
        block_out bt_arity with_locals with_mem s_locals s_mem s_globals List.app
-       Nat.eqb Nat.leb Datatypes.length firstn fupd vat slot nth clq_locals width];
+       Nat.eqb Nat.leb Datatypes.length fupd vat slot nth clq_locals width];
   unfold with_locals, with_mem, bool_val; cbn [s_locals s_mem s_globals].
 
 Ltac mside := cbn [s_mem]; rewrite ?wr_size, ?fl_size; repeat wsimp1; lia.
@@ -444,15 +452,21 @@ Ltac bools :=
   | H : (_ && _) = false |- _ => apply andb_false_iff in H
   end.
 
-(** [agree] goals, by the locals set. *)
+(** [agree] goals, by the locals set, through the [agree] hypotheses. *)
 Ltac agr :=
   let j := fresh "j" in let Hj := fresh "Hj" in
-  intros j Hj; cbn [fupd];
-  repeat match goal with
-  | |- context [Nat.eqb j ?k] => destruct (Nat.eqb_spec j k) as [->|?]; [exfalso; apply Hj; cbn; tauto |]
-  end;
-  try reflexivity;
-  try match goal with A : agree _ _ _ |- _ => rewrite A; [reflexivity | intros Hk; apply Hj; cbn in Hk |- *; tauto] end.
+  intros j Hj;
+  repeat (cbn [fupd];
+    repeat match goal with
+    | |- context [Nat.eqb j ?k] => destruct (Nat.eqb_spec j k) as [->|?]; [exfalso; apply Hj; cbn; tauto |]
+    end;
+    first [reflexivity
+          | match goal with A : agree _ ?f _ |- context [?f j] =>
+              rewrite A; [| let Hk := fresh in intros Hk; apply Hj; cbn in Hk |- *; tauto] end]).
+
+Lemma same_below_wr : forall T m0 m a bs, same_below T m0 (mem_bytes m) -> (T <= a)%N ->
+  same_below T m0 (mem_bytes (wr m a bs)).
+Proof. intros T m0 m a bs S H x Hx. rewrite byte_wr_out by lia. apply S, Hx. Qed.
 
 (** ** Local numbering: [f k] is local [b + k] *)
 

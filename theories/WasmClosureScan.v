@@ -50,6 +50,24 @@ Lemma scan_split : forall b p n, clq_scan b p n =
       [IConst I32 1; ILocalSet (b + 2); IBlock None [ILoop None (scan_body b n)]])].
 Proof. reflexivity. Qed.
 
+Lemma rmin : forall rows lo j, Forall rinr rows -> r64 lo -> (j <= length rows)%nat -> r64 (mins lo (firstn j rows)).
+Proof.
+  intros rows lo j RI Rlo Hj. unfold r64 in *. pose proof (mins_le (firstn j rows) lo).
+  destruct (mins_cases (firstn j rows) lo) as [E | [r [Hr E]]]; rewrite E; [lia |].
+  apply In_nth with (d := (0, 0)) in Hr as [k [Hk Ek]]. rewrite length_firstn in Hk.
+  rewrite nth_firstn in Ek. destruct (Nat.ltb_spec k j); [| lia].
+  pose proof (rinr_b rows k RI ltac:(lia)) as [_ B]. unfold rnth in B. rewrite Ek in B. lia.
+Qed.
+
+Lemma rmax : forall rows hi j, Forall rinr rows -> r64 hi -> (j <= length rows)%nat -> r64 (maxs hi (firstn j rows)).
+Proof.
+  intros rows hi j RI Rhi Hj. unfold r64 in *. pose proof (maxs_ge (firstn j rows) hi).
+  destruct (maxs_cases (firstn j rows) hi) as [E | [r [Hr E]]]; rewrite E; [lia |].
+  apply In_nth with (d := (0, 0)) in Hr as [k [Hk Ek]]. rewrite length_firstn in Hk.
+  rewrite nth_firstn in Ek. destruct (Nat.ltb_spec k j); [| lia].
+  pose proof (rinr_b rows k RI ltac:(lia)) as [_ B]. unfold rnth in B. rewrite Ek in B. lia.
+Qed.
+
 Section Scan.
   Variables (M : wmodule) (P : list val) (g : list val) (m : mem).
   Variables (p n : nat) (pv : Z) (rows : list (Z * Z)).
@@ -81,30 +99,12 @@ Section Scan.
     exists f, s = mk_state (P ++ enc f) g m /\ agree f0 f scan_ks /\
       f kLo = wrap I64 (mins lo rows) /\ f kHi = wrap I64 (maxs hi rows) /\ Sorted plt rows.
 
-  Lemma rmin : forall lo j, r64 lo -> (j <= length rows)%nat -> r64 (mins lo (firstn j rows)).
-  Proof.
-    intros lo j Rlo Hj. unfold r64 in *. pose proof (mins_le (firstn j rows) lo).
-    destruct (mins_cases (firstn j rows) lo) as [E | [r [Hr E]]]; rewrite E; [lia |].
-    apply In_nth with (d := (0, 0)) in Hr as [k [Hk Ek]]. rewrite length_firstn in Hk.
-    rewrite nth_firstn in Ek. destruct (Nat.ltb_spec k j); [| lia].
-    pose proof (rinr_b rows k RI ltac:(lia)) as [_ B]. unfold rnth in B. rewrite Ek in B. lia.
-  Qed.
-
-  Lemma rmax : forall hi j, r64 hi -> (j <= length rows)%nat -> r64 (maxs hi (firstn j rows)).
-  Proof.
-    intros hi j Rhi Hj. unfold r64 in *. pose proof (maxs_ge (firstn j rows) hi).
-    destruct (maxs_cases (firstn j rows) hi) as [E | [r [Hr E]]]; rewrite E; [lia |].
-    apply In_nth with (d := (0, 0)) in Hr as [k [Hk Ek]]. rewrite length_firstn in Hk.
-    rewrite nth_firstn in Ek. destruct (Nat.ltb_spec k j); [| lia].
-    pose proof (rinr_b rows k RI ltac:(lia)) as [_ B]. unfold rnth in B. rewrite Ek in B. lia.
-  Qed.
-
   Lemma scan_body_ok : forall F f0 lo hi j s, r64 lo -> r64 hi -> SI f0 lo hi j s ->
     wpx False M (exec F M) (scan_body (length P) n) s [] (lnormal (SQ f0 lo hi)) (lbc (SI f0 lo hi) (SQ f0 lo hi) (length rows) j).
   Proof.
     intros F f0 lo hi j s Rlo Rhi [f [-> [Ag [Hj [Fi [Fp [Fx [Fy [Flo [Fhi So]]]]]]]]]].
     pose proof (rinr_b rows j RI ltac:(lia)) as [Bx By].
-    pose proof (rmin lo (S j) Rlo Hj) as Rmin. pose proof (rmax hi (S j) Rhi Hj) as Rmax.
+    pose proof (rmin rows lo (S j) RI Rlo Hj) as Rmin. pose proof (rmax rows hi (S j) RI Rhi Hj) as Rmax.
     unfold r64 in *.
     unfold scan_body. cbn [app].
     do 4 stp.
