@@ -54918,6 +54918,15 @@ let f_append_p ps ats =
        (ap_body np pa ps) }
   else None
 
+(** val f_cmp_ii : func **)
+
+let f_cmp_ii =
+  { fn_params = (I64 :: (I64 :: [])); fn_results = (I64 :: []); fn_locals =
+    []; fn_body = ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ
+    0)) :: ((IRel (I64, RGtS)) :: ((ILocalGet 0) :: ((ILocalGet
+    (Stdlib.Int.succ 0)) :: ((IRel (I64, RLtS)) :: ((IBin (I32,
+    BSub)) :: (IExtendS :: [])))))))) }
+
 (** val inline_tree : gty -> bool **)
 
 let rec inline_tree = function
@@ -56016,6 +56025,22 @@ let proved_lib =
 
 let st_inst p ats =
   match p with
+  | PCmp ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YI ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | YI ->
+                (match l1 with
+                 | [] -> Some (YI, f_cmp_ii)
+                 | _ :: _ -> None)
+              | _ -> None))
+        | _ -> None))
   | PSortRows ts ->
     (match ats with
      | [] -> None

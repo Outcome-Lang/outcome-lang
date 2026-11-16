@@ -10724,6 +10724,8 @@ val ap_ok : gty list -> rpiece list -> bool
 
 val f_append_p : rpiece list -> gty list -> func option
 
+val f_cmp_ii : func
+
 val inline_tree : gty -> bool
 
 val f_arr_list : gty -> func
