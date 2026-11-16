@@ -98,6 +98,7 @@ theories/WasmGroupV.v
 theories/WasmGroupFold.v
 theories/WasmTabFold.v
 theories/WasmClosure.v
+theories/WasmClosure2.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
