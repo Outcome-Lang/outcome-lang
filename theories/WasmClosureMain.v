@@ -84,6 +84,17 @@ Definition key_body (b : nat) : list instr :=
   [ILocalGet (b + 11); ILocalGet 1; IRel I32 RGeU; ILocalGet (b + 12); ILocalGet 3; IRel I32 RGeU; IBin I32 BAnd; IBrIf 1] ++
   clq_group b ++ [IBr 0].
 
+(** After the setup: the result's start, the key loop, the fuel check, the result's two words. *)
+Definition main_code (b fl : nat) : list instr :=
+  [IGlobalGet 0; ILocalSet (b + 20); IConst I32 0; ILocalSet (b + 21); IConst I32 0; ILocalSet (b + 18);
+   IConst I32 0; ILocalSet (b + 11); IConst I32 0; ILocalSet (b + 12);
+   IBlock None [ILoop None (key_body b)];
+   ILocalGet fl; ILocalGet (b + 18); IExtendU; IConst I64 2; IBin I64 BAdd; IRel I64 RLtS; IIf None [IUnreachable] [];
+   ILocalGet (b + 20); ILocalGet (b + 21)].
+
+Lemma body_split : forall b fl, clq_body b fl = clq_setup b ++ main_code b fl.
+Proof. reflexivity. Qed.
+
 Definition main_ks : list nat := [kTi; kDi; kOut; kOutn; kMaxlv; kKey; kX; kCnt; kLv; kQh; kQt; kLend; kZ; kP; kJ; kJend; kI].
 
 Section Main.
@@ -206,17 +217,103 @@ Section Main.
           apply K4. lia. }
         assert (Se5 : seen_at lo R sa (mem_bytes m5) L).
         { apply (seen_frame lo R sa) with (m := mem_bytes m4); [lia | lia | exact Se4 |]. intros x Hx. apply Sb5. unfold top; lia. }
-        (* TODO (#201 continuation): emit_loop_ok with (m0 := m5), fb the locals above (kP = top out,
-           kOutn = |out| + |L|, kI = 0); then IBr 0 and KL at (ti + ct, di + cdl, out ++ blk lo k L (Z.to_nat R),
-           max mlv lv) by key_step (bl := blk ..., blk_sorted, blk_in), blk_all for the new top, and the agrees.
-           A draft is in the commit message's file scratch note. *)
-        admit. }
+        (* the emit loop: the key's rows after [out], at the top *)
+        assert (Eoa : oa = qa + 4 * (R + Z.of_nat (length dz))) by reflexivity.
+        assert (HtL : oa + 16 * Z.of_nat (length out + length L) < 2 ^ 32) by (rewrite Eoa, LL; lia).
+        assert (HmL : (Z.to_N (oa + 16 * Z.of_nat (length out + length L)) <= mem_size m5)%N) by (rewrite Eoa, LL; lia).
+        pose proof (blk_all lo R oa k L (length out) RL NL HtL) as BA.
+        set (bl := blk lo k L (Z.to_nat R)) in *.
+        assert (Lo' : length (out ++ bl) = (length out + length L)%nat) by (rewrite length_app, BA; reflexivity).
+        assert (Et5 : (top out + Z.to_N (Z.of_nat (ct + length W) * 16))%N = top (out ++ bl))
+          by (unfold top; rewrite Lo', LL; lia).
+        rewrite Et5 in Har5 |- *.
+        match goal with |- wpx _ _ _ _ (mk_state (P ++ enc ?fe) ?gg _) _ _ _ =>
+          assert (Fb : fe kSeen = sa /\ fe kLo = wrap I64 lo /\ fe kKey = wrap I64 k /\ fe kR = R /\
+                       fe kP = oa + 16 * Z.of_nat (length out))
+            by (repeat split; fget; rewrite Eoa; unfold top; lia);
+          assert (Fi : fe kI = 0) by fget;
+          refine (emit_loop_ok M P gg lo R sa oa k L (length out) fe ltac:(lia) ltac:(lia) ltac:(lia) RL ltac:(lia) HtL Fb
+                    m5 F m5 out _ [] _ _ ltac:(lia) Fi Ro5 eq_refl Se5 (fun x _ => eq_refl) HmL eq_refl _)
+        end.
+        intros s6 [f6 [m6 [-> [Ag6 [Ro6 [Se6 [Sb6 Pg6]]]]]]].
+        assert (Bd : forall i, (i < length dz)%nat -> fst (rnth dz i) < clq_max64)
+          by (intros i Hi; pose proof (WasmClosureScan.rinr_b dz i ID Hi) as [B _]; unfold clq_max64; lia).
+        assert (Ib : forall a b, In (a, b) bl <-> a = k /\ In b (nodes tz ti ct ++ W)).
+        { intros a b. unfold bl. rewrite (blk_in lo oa k L (length out) HtL). fold L. split.
+          - intros [-> [_ Hb]]. split; [reflexivity | exact Hb].
+          - intros [-> Hb]. split; [reflexivity |]. split; [pose proof (RL b Hb); lia | exact Hb]. }
+        assert (Sbl : StronglySorted plt bl)
+          by (apply Sorted_StronglySorted; [exact plt_trans | apply (blk_sorted lo oa k L (length out) HtL)]).
+        pose proof (key_step tz dz ez St Sd ti di out mlv KI More Bd ct cdl (conj Hct (conj Hk2 Hex2))
+                      (conj Hcd (conj Hk3 Hex3)) W lv bl HW DW Sbl Ib) as KI'.
+        stp. cbn [lbi].
+        exists (length tz - (ti + ct) + (length dz - (di + cdl)))%nat. split; [lia |].
+        exists f6, m6, (out ++ bl), (Nat.max mlv lv), (ti + ct)%nat, (di + cdl)%nat.
+        split; [reflexivity |].
+        split; [unfold main_ks, emit_ks, outer_ks, del_ks, tab_ks, key_ks in *; agr |].
+        unfold main_ks, emit_ks, outer_ks, del_ks, tab_ks, key_ks in *.
+        split; [reflexivity |].
+        split; [fget |]. split; [fget |]. split; [fget |].
+        split; [fget; rewrite Lo', LL; lia |]. split; [fget |].
+        split; [apply (WasmMerge.arena_pages _ m5); [exact Har5 | exact Pg6] |].
+        split.
+        { apply (same_below_trans _ _ (mem_bytes m5)); [| exact Sb6].
+          apply (same_below_trans _ _ (mem_bytes m4)); [exact Sb4 |].
+          apply (same_below_le _ (top out)); [unfold top; lia | exact Sb5]. }
+        split; [exact Se6 |]. split; [exact Ro6 |]. split; [exact KI' |]. lia. }
       stp.
       + bools. do 3 stp. apply Post; [agr | fget].
       + bools. stp. apply Post; [agr | fget].
-  Admitted.
-  Lemma dummy : True. Proof. exact I. Qed.
-  Lemma dummy2 : True. Proof.
-    exact I.
+    - (* no key left: the loop ends *)
+      bools. cbn [lbi].
+      assert (Et : ti = length tz) by lia. assert (Ed : di = length dz) by lia. subst ti di.
+      exists f, m, out, mlv. split; [reflexivity |]. split; [exact Ag |]. split; [exact Fo |]. split; [exact Fon |].
+      split; [exact Fml |]. split; [exact Har |]. split; [exact Sb |]. split; [exact Ro |]. split; [exact KI | exact Hml].
+  Qed.
+
+  Lemma keys_ok : forall F mu s rest st Q B, (KB + mu <= F)%nat -> KL mu s ->
+    (forall s', KQ s' -> wpx False M (exec F M) rest s' st Q B) ->
+    wpx False M (exec F M) (IBlock None [ILoop None (key_body (length P))] :: rest) s st Q B.
+  Proof.
+    intros F mu s rest st Q B HF HL K.
+    apply (wpx_loop_total_idx M (key_body (length P)) KL KQ KB F mu s st rest Q B); [| exact HL | exact HF | exact K].
+    intros F' m' s' HK HI. apply key_body_ok; assumption.
+  Qed.
+
+  (** After the setup: the key loop, the fuel check, the result's two words. *)
+  Definition MQ (fn : Z) (s : state) (st : list val) : Prop :=
+    exists out mlv, st = [V32 (Z.of_nat (length out)); V32 oa] /\ s_globals s = V32 (Z.of_N (top out)) :: g' /\
+      arena (s_globals s) (s_mem s) (top out) /\ same_below (Z.to_N sa) (mem_bytes m1) (mem_bytes (s_mem s)) /\
+      rows_at (mem_bytes (s_mem s)) oa out /\ KINV tz dz ez (length tz) (length dz) out mlv /\ Z.of_nat mlv + 2 <= fn.
+
+  Lemma main_ok : forall F fl fn, (KB + (length tz + length dz) <= F)%nat ->
+    nth_error P fl = Some (V64 (wrap I64 fn)) -> - 2 ^ 63 <= fn < 2 ^ 63 ->
+    arena (V32 (Z.of_N (top [])) :: g') m1 (top []) -> seen_at lo R sa (mem_bytes m1) [] ->
+    wpx False M (exec F M) (main_code (length P) fl) (mk_state (P ++ enc f0) (V32 (Z.of_N (top [])) :: g') m1) []
+      (MQ fn) (fun _ _ _ => False).
+  Proof.
+    intros F fl fn HF Hfl Hfn Har Se0.
+    pose proof F0 as [Flo [FR [Fsa [Fqa [Fra [Fr1 [Foff Fep]]]]]]].
+    assert (Eoa : oa = qa + 4 * (R + Z.of_nat (length dz))) by reflexivity.
+    pose proof (WasmMerge.arena_facts _ _ _ Har) as [Hsz [H8 H32]].
+    unfold main_code. do 10 stp.
+    apply (keys_ok F (length tz - 0 + (length dz - 0))); [lia | |].
+    - eexists _, m1, [], 0%nat, 0%nat, 0%nat. split; [reflexivity |].
+      split; [unfold main_ks; agr |]. split; [reflexivity |].
+      split; [fget |]. split; [fget |]. split; [fget; rewrite Eoa; unfold top; cbn [length Z.of_nat]; lia |].
+      split; [fget |]. split; [fget |].
+      split; [exact Har |]. split; [intros x _; reflexivity |]. split; [exact Se0 |].
+      split; [intros i Hi; cbn in Hi; lia |]. split; [apply kinv_init | lia].
+    - intros s' [f [m [out [mlv [-> [Ag [Fo [Fon [Fml [Har' [Sb [Ro [KI Hml]]]]]]]]]]]]].
+      pose proof (WasmMerge.arena_facts _ _ _ Har') as [_ [_ H32']]. unfold top in H32'.
+      do 6 stp. stp.
+      + stp.
+      + bools. stp. do 2 stp. apply wpx_nil.
+        exists out, mlv. split; [reflexivity |]. split; [reflexivity |]. split; [exact Har' |].
+        split; [exact Sb |]. split; [exact Ro |]. split; [exact KI | lia].
   Qed.
 End Main.
+
+Print Assumptions key_body_ok.
+Print Assumptions main_ok.
+
