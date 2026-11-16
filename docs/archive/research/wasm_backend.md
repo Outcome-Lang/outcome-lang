@@ -47,8 +47,8 @@ missing.
 **What it does not cover** (tickets): a state relation with a pure copy
 rule (in-place insertion, #147: the suffix proof for `YRef` tables); fusion
 and retain (#148); a trapped step followed by a reload in the same
-instance, the reclaim's dump and reload, and the `ctop` export (#149,
-host glue); the default `mixed_lib` with its bench fallbacks and the
+instance and the reclaim's dump and reload (#149, host glue; the `ctop`
+export the host adds is covered: `GirWasmExport.invoke_add_export`); the default `mixed_lib` with its bench fallbacks and the
 structured-row adapter. Trusted as before: `WasmSubEncode.encode`,
 Wasmtime against `WasmSub`, the codec realizations, the `ir_step` hooks.
 

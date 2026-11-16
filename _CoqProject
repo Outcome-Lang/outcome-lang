@@ -271,6 +271,7 @@ theories/GirWasmCarriedDeltaMerge.v
 theories/GirWasmOutputTrace.v
 theories/GirWasmCarriedStateOutputs.v
 theories/GirWasmEntry.v
+theories/GirWasmExport.v
 theories/GirWasmCarriedHost.v
 theories/GirWasmEndToEnd.v
 extraction/WasmBackendAssumptions.v

@@ -3,7 +3,7 @@
     assumptions are visible: each command should print "Closed under the
     global context". The statements are printed too, so that a hypothesis
     added to one of them shows in the build log. *)
-From OC Require Import GirWasmCarriedHost GirWasmEndToEnd.
+From OC Require Import GirWasmCarriedHost GirWasmEndToEnd GirWasmExport.
 
 Check wasm_fresh.
 Check wasm_load_sound.
@@ -16,3 +16,8 @@ Print Assumptions wasm_load_sound.
 Print Assumptions wasm_step_sound.
 Print Assumptions wasm_run_sound.
 Print Assumptions wasm_step_gst.
+(* the export the host adds to the module changes no invocation *)
+Check invoke_add_export.
+Print Assumptions invoke_add_export.
+Print Assumptions instantiate_add_export.
+Print Assumptions find_export_add.
