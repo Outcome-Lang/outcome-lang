@@ -31,8 +31,20 @@ let check name source =
         name (List.length sts);
       p, k
 
-let run name p k state events =
-  (match Girwasm.register_carried p k with
+(* [server]: registered as the server does (Girwasm.register_server), which
+   under OL_WASM_LIB=proved is the extracted GirWasmEntry.wasm_compile; its
+   code must be the [k] the ticks below run through. *)
+let run ?(server = false) name p k state events =
+  (if server then begin
+     if not Girwasm.theorem_profile then failwith (name ^ ": not the proved profile");
+     (match C.wasm_compile 100000 p with
+      | Some w when w.C.wp_code = k -> ()
+      | Some _ -> failwith (name ^ ": wasm_compile's code is not genh_checked's")
+      | None -> failwith (name ^ ": wasm_compile refused"));
+     match Girwasm.register_server p 100000 with
+     | Ok () -> () | Error e -> failwith (name ^ ": " ^ e)
+   end else
+   match Girwasm.register_carried p k with
    | Ok () -> () | Error e -> failwith (name ^ ": " ^ e));
   let state = C.add_facts state [] in
   let tables = ref (match C.genc_load k state with
@@ -87,6 +99,22 @@ let () =
      next t(i, s) :- t(i, s), not del(i).\n\
      next t(i, s) :- add(i, s).\n\
      out(i, s) :- t(i, s).\n" in
+  (* a collect view: its rows have a list column, which the sort, merge and
+     comparison instances for rows with list columns compile (WasmRowsList,
+     WasmPrimSortL, WasmPrimMergeLL: elements without strings) *)
+  let pc, kc = check "collect view over a table"
+    "input ask(rid: int)
+     input add(id: int, title: str)
+     input del(id: int)
+     state t(id: int, title: str)
+     output count(rid: int, n: int, total: int)
+     view all(rid: int, ids: list<int>)
+     all(r, collect(i)) :- ask(r), t(i, s).
+     count(r, fold ids from 0 with (x, k) => k + 1,
+           fold ids from 0 with (x, k) => k + x) :- all(r, ids).
+     next t(i, s) :- t(i, s), not del(i).
+     next t(i, s) :- add(i, s).
+" in
   if not Wasmrt.available then
     print_endline "wasm_proved_stateful: Wasmtime unavailable; execution checks skipped"
   else begin
@@ -99,6 +127,11 @@ let () =
       [("add", [vi (n mod 7); vs title]); ("add", [vi ((n + 3) mod 7); vs title])]) in
     let deletions = List.init 40 (fun n -> if n mod 3 = 0 then
       [("del", [vi (n mod 7)])] else [("add", [vi (n mod 7); vs (string_of_int n)])]) in
+    let collects = List.init 40 (fun n ->
+      (if n mod 2 = 0 then [("ask", [vi (1000 + n)])] else [])
+      @ (if n mod 5 = 0 then [("del", [vi (n mod 7)])]
+         else [("add", [vi (n mod 7); vs (String.make (1 + n mod 9) 'y')])])
+      @ (if n mod 6 = 1 then [("ask", [vi (2000 + n)])] else [])) in
     let empty_events = [[("pulse", [vi 1])]; []; [("pulse", [vi 2])]; []] in
     let empty_state = [("t", [vi 99; vs "seed"]); ("u", [vi 7])] in
     List.iter (fun gap ->
@@ -107,7 +140,11 @@ let () =
       run ("integer, gap " ^ gap) pi ki [("t", [vi 99])] integers;
       run ("string, gap " ^ gap) ps ks [("t", [vi 99; vs "seed"])] strings;
       run ("two tables, gap " ^ gap) pm km [] strings;
-      run ("deletions, gap " ^ gap) pd kd [] deletions)
+      run ("deletions, gap " ^ gap) pd kd [] deletions;
+      run ("collect view, gap " ^ gap) pc kc [("t", [vi 99; vs "seed"])] collects;
+      run ~server:true ("collect view through wasm_compile, gap " ^ gap) pc kc
+        [("t", [vi 99; vs "seed"])] collects;
+      run ~server:true ("deletions through wasm_compile, gap " ^ gap) pd kd [] deletions)
       ["0"; "9"; "65536"];
     Unix.putenv "OL_WASM_RECLAIM" "0";
     let before = !Girwasm.reclaims in

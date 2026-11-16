@@ -12,6 +12,7 @@ Set Default Timeout 30.
 Theorem definition_event_head : forall db M F cE Gsf Gf sf hpf locbound entry j d lo C rs h te k,
   definition_event proved_lib_st db M F cE Gsf Gf sf hpf locbound entry j d lo ->
   cg_head C rs h XNil = Some d -> te <> YBot ->
+  (forall a, te = YT a -> forallb WasmRows.flat_col a = true) ->
   nth_error Gsf (entry + j) = Some (YA te, k) ->
   exists p cnt rows,
     lslice (s_locals sf) k 2 = [V32 p; V32 cnt] /\
@@ -27,13 +28,13 @@ Proof.
   intros db M F cE Gsf Gf sf hpf locbound entry j d lo C rs h te k
     (Gsb & Gb & Gsa & Ga & ci & rt & body & cb & kl & sb & se & hb & he & ws & v &
       EGs & EG & LGs & LG & Lower & Compile & Ext & Inv & Run & Gr & Eval & Value &
-      Memory & Locals & Slice & StartBound & SlotBound) Head NotBot Slot.
+      Memory & Locals & Slice & StartBound & SlotBound) Head NotBot FlatTe Slot.
   assert (Index : (entry + j)%nat = List.length Gsb) by lia.
   rewrite EGs, Index, nth_error_app2, Nat.sub_diag in Slot by lia.
   cbn [nth_error] in Slot. injection Slot as Ert Ekl. subst rt k.
   assert (Run' : seq (step M (exec F M)) body sb [] = ONormal se (rev ws)) by exact Run.
   destruct (compiled_head_born C rs h d db Gsb [] ci te body cb M F cE Gb [] sb [] hb se (rev ws)
-    Head NotBot Compile Ext Inv Run')
+    Head NotBot FlatTe Compile Ext Inv Run')
     as (Ty & hp1 & Gr1 & rows & p & cnt & Eval1 & Stack1 & Value1 & Birth).
   assert (Htop : he = hp1).
   { eapply arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact (proj1 (proj2 (proj2 Gr1)))]. }
@@ -187,8 +188,12 @@ Proof.
     (List.length (cp_Gi p ++ cp_Gt p) + (List.length earlier + k)) = Some (YA (tab_ty tk), kl)).
   { replace (List.length (cp_Gi p ++ cp_Gt p) + (List.length earlier + k))%nat with (n + k)%nat by lia.
     exact Tyi. }
+  assert (FlatTk : forall a, tab_ty tk = YT a -> forallb WasmRows.flat_col a = true).
+  { intros a Ea. pose proof Pre as (_ & _ & _ & _ & FlatAll & _).
+    rewrite forallb_forall in FlatAll. specialize (FlatAll tk (nth_error_In _ _ St)).
+    unfold tab_ty in Ea. injection Ea as <-. exact (tab_ty_flat_cols tk FlatAll). }
   destruct (definition_event_head _ _ _ _ _ _ _ _ _ _ _ _ _ C (next_rules (si_prog q)) h (tab_ty tk) kl
-    Event Head ltac:(discriminate) Slot)
+    Event Head ltac:(discriminate) FlatTk Slot)
     as (pt0 & cnt0 & rows & Slice0 & Val0 & Value & Birth & DataBound & Prior).
   rewrite Slice in Slice0. injection Slice0 as Ep Ec.
   subst pt0 cnt0.
