@@ -15,7 +15,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried
   GirWasmCarriedEntry GirWasmCarriedFinish GirWasmCarriedScanValue
   GirWasmCarriedInput GirWasmCarriedLoad GirWasmCarriedStepObl
   GirWasmCarriedKeepCtl GirWasmCarriedLayout GirWasmCarriedKeepMem GirWasmCarriedKeepTrack
-  GirWasmCarriedKeepRun Carried GirServer.
+  GirWasmCarriedKeepRun Carried GirServer GirWasmLibCongr GirWasmNoIns.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -268,10 +268,43 @@ Qed.
 
 Timeout 300 Print Assumptions step_input_wp.
 
+(** The prefix (the step's definitions and its row results) applies no
+    in-place insertion: the generator puts [PInsRows] only in the next
+    tables ([GirWasmNoIns.genh_checked_no_ins]). *)
+Lemma plan_no_ins : forall L q p, step_pre L q -> plan_static L q p ->
+  forallb no_ins (gp_defs (gk_step (si_gc q))) = true /\ forallb no_ins (cp_es p) = true.
+Proof.
+  intros L q p Pre Static.
+  pose proof Pre as (Gen & _ & _ & [Owned _] & _ & _ & _ & _ & _ & state & inputs & Rep & _).
+  pose proof Static as (_ & _ & _ & _ & Main & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & _).
+  destruct Code as (_ & _ & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
+    Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Ltc & _).
+  destruct (genh_checked_no_ins _ _ _ Gen) as (Defs & _ & _).
+  split; [exact Defs |].
+  assert (States : gk_states (si_gc q) = states_of (si_prog q)).
+  { unfold genh_checked in Gen.
+    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
+    destruct (_ && _); [| discriminate]. injection Gen as <-.
+    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
+  assert (Lt : List.length (cp_tables p) = List.length (gk_states (si_gc q))).
+  { rewrite <- (cexps_length _ _ _ _ _ _ _ _ _ Ec), Ltc.
+    pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
+    destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
+    rewrite States. lia. }
+  exact (genh_checked_es_no_ins _ _ _ _ _ Gen Main Lt).
+Qed.
+
+Timeout 300 Print Assumptions plan_no_ins.
+
+(** The library hypotheses are stated for every instance but an in-place
+    insertion's ([lib_ok_ni]): an insertion instance meets its own frame
+    contract ([insertion_frame]), never [inst_ok], and the simulations of
+    the prefix only meet other instances ([plan_no_ins]). A library without
+    insertion supplies them from [lib_ok]/[lib_okF] ([lib_ok_ni_of]). *)
 Section Assembly.
 Variable L : prim_lib.
-Hypothesis library_values : lib_ok alloc L.
-Hypothesis library_footprints : lib_okF alloc L.
+Hypothesis library_values : lib_ok_ni alloc L.
+Hypothesis library_footprints : lib_okF_ni alloc L.
 Hypothesis insertion_frame : pinsrows_frame L.
 Hypothesis insertion_footprints : pinsrows_frameF L.
 
@@ -306,10 +339,13 @@ Proof.
       kl & c9 & kd & c10 & kq & Ei & Et & Ek & Ed & Ee & Ec & Em & E3 & E4 & E5 & Ete &
       E6 & E7 & E8 & E9 & E10 & E11 & Lts & Ltc & Flat & _ & _ & Fn).
   destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
+  destruct (genh_checked_no_ins _ _ _ Gen) as (DefsN & _ & LoadN & DumpN).
+  pose proof (genh_checked_es_no_ins _ _ _ es tables Gen Main Lt) as EsN.
+  pose proof (lib_ok_ni_lib _ _ library_values) as Lib0.
   rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
   apply andb_true_iff in MainA as [EsA TablesA].
   assert (X2 : ext c2 cE).
-  { eapply ext_trans; [exact (cexps_ext_okA L library_values _ _ _ _ _ _ _ _ TablesA Ec) |].
+  { eapply ext_trans; [exact (tables_ext L _ _ _ _ _ _ _ _ Tail Ec) |].
     eapply ext_trans; [exact (proj1 (GirWasmCons.mk_record_ok _ _ _ _ Em)) |].
     eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E3) |].
     eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E4) |].
@@ -321,10 +357,12 @@ Proof.
     eapply ext_trans; [exact (fresh_vt_ext _ _ _ _ E10) |].
     exact (fresh_vt_ext _ _ _ _ E11). }
   assert (X : ext c cE).
-  { eapply ext_trans; [exact (cdefs_ext_okA L library_values _ _ _ _ _ _ _ DefsA Ed) |].
-    eapply ext_trans; [exact (cexps_ext_okA L library_values _ _ _ _ _ _ _ _ EsA Ee) | exact X2]. }
-  destruct (compile_carried_step_context L library_values _ _ _ _ _ _ _ _ _ _
-    LoadD LoadM DumpD DumpM Comp Export Step) as [FnAt [Mod [Data DataTail]]].
+  { eapply ext_trans; [exact (cdefs_ext_okA (no_ins_lib L) Lib0 _ _ _ _ _ _ _ DefsA
+      (eq_trans (eq_sym (cdefs_lib_congr L (no_ins_lib L) _ _ _ _ (no_ins_lib_agree L) DefsN)) Ed)) |].
+    eapply ext_trans; [exact (cexps_ext_okA (no_ins_lib L) Lib0 _ _ _ _ _ _ _ _ EsA
+      (eq_trans (eq_sym (cexps_lib_congr L (no_ins_lib L) _ _ _ _ _ (no_ins_lib_agree L) EsN)) Ee)) | exact X2]. }
+  destruct (compile_carried_step_context_ni L library_values _ _ _ _ _ _ _ _ _ _
+    LoadD LoadM DumpD DumpM LoadN DumpN Comp Export Step) as [FnAt [Mod [Data DataTail]]].
   destruct (in_globals_plan_static _ _ _ _ Ei) as [B Y].
   set (p := {| cp_fn := fn; cp_Gi := Gi; cp_ip := ip; cp_c0 := c0;
     cp_Gt := Gt; cp_tp := tp; cp_ct := ct; cp_ks := ks; cp_c := c; cp_cE := cE;
@@ -367,19 +405,25 @@ Lemma step_prefix_wp : forall q p F s st,
   wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
 Proof.
   intros q p F s st Pre Static (-> & Ty & Globals & Own & Data & FH & FG).
+  destruct (plan_no_ins L q p Pre Static) as [DefsN EsN].
   destruct Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & X2 & Hd & He & Defs & Exps & Mod & Start & B & Y & Flat & Code & DataTail).
   pose proof Pre as (_ & _ & _ & _ & FlatS & _ & _ & Bound & Gap & Semantic).
   assert (Gap' : si_top q <= N.of_nat (si_base q) <= si_hp q).
   { split; [exact Gap |]. rewrite Nat2N.inj_add in Bound. lia. }
-  eapply wp_mono; [| exact (carried_prologue_prefix_wp L (si_module q) F
+  (* the prefix applies no insertion: it compiles as at [no_ins_lib L] *)
+  pose proof (eq_trans (eq_sym (cdefs_lib_congr L (no_ins_lib L) _ _ _ _ (no_ins_lib_agree L) DefsN)) Defs) as Defs0.
+  pose proof (eq_trans (eq_sym (cexps_lib_congr L (no_ins_lib L) _ _ _ _ _ (no_ins_lib_agree L) EsN)) Exps) as Exps0.
+  eapply wp_mono; [| exact (carried_prologue_prefix_wp (no_ins_lib L) (si_module q) F
     (si_sts q) (si_rows q) (cp_Gi p) (map raw_rows (si_facts q)) (cp_c0 p)
     (cp_Gt p) (cp_tp p) (cp_ct p) (cp_ks p) (cp_c p) (cp_cE p)
     (gp_defs (gk_step (si_gc q))) (cp_es p) (cp_Gs p) (cp_cd p) (cp_c1 p)
     (cp_ts p) (cp_ce p) (cp_c2 p) (si_hp q) (si_top q) (N.of_nat (si_base q))
-    (si_tail q) s [] Tabs Fresh X X2 library_values library_footprints Hd He Defs Exps
+    (si_tail q) s [] Tabs Fresh X X2 (lib_ok_ni_lib _ _ library_values)
+    (lib_okF_ni_lib _ _ library_footprints) Hd He Defs0 Exps0
     Mod Ty Globals Own FlatS Start Data Gap' B Y FH FG)].
   intros s' st' (hp & G & vs & ws & Rd & Re & Stack & Inv & F1 & F2 & R1 & R2 & C).
-  exists hp, G, vs, ws. rewrite app_nil_r in Stack. auto 10.
+  exists hp, G, vs, ws. rewrite app_nil_r in Stack.
+  split; [exact Rd |]. split; [exact Re |]. split; [exact Stack |]. split; [exact Inv |]. auto 10.
 Qed.
 
 (** From genh_checked_step_parts, pins_call_wp under the two named

@@ -4,6 +4,102 @@
 > at the time it was written; it is not the current language specification
 > or an active task list. See [the language reference](../../language.md).
 
+## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
+
+**Done (#221).** The carried step's assembly and the load now hold for a
+library with the in-place insertion instance, whose `PInsRows` case meets
+its own frame contract (`pinsrows_frame`/`pinsrows_frameF`) and never
+`inst_ok` (`call_spec_ref_length`).
+
+- `theories/GirWasmLibCongr.v`: `no_ins e` (no `PInsRows` node);
+  `cexp_lib_congr` (two libraries with the same functions whose instances
+  agree off insertion compile every insertion-free expression to the same
+  code; `cexps`/`cdefs`/`cload`/`cdump` versions); `no_ins_lib L` (L with
+  the insertion instances removed); `lib_ok_ni`/`lib_okF_ni` (the
+  contracts for every instance but an insertion's) and `lib_ok_ni_lib`
+  (they give `lib_ok`/`lib_okF` of `no_ins_lib L`).
+- `theories/GirWasmNoIns.v`: `genh_no_ins` (genh's step definitions, every
+  main-tuple field but the last k, and the load and dump apply no
+  insertion; same proof shape as `genh_okA`); `tables_ext` (next-table
+  expressions extend the compile state at any library);
+  `compile_carried_step_context_ni`; `sime_f_ni` (the footprint
+  simulation at L for insertion-free `okA` expressions, through the
+  congruence: the simulations read L only through `pl_funcs`).
+- `GirWasmCarriedStep`'s Section now assumes `lib_ok_ni`/`lib_okF_ni`
+  (weaker; `lib_ok_ni_of` supplies them from `lib_ok`); `plan_no_ins`;
+  `step_generated_plan`/`step_prefix_wp` go through `no_ins_lib L`.
+  `GirWasmCarriedLoadReady`/`LoadClose` likewise (`load_exec_lib` takes
+  "the dump applies no insertion, or the library has no insertion
+  instance", which genh's dump and `proved_lib` meet).
+- `theories/WasmLibIns.v`: `proved_lib_ins` = `proved_lib_st` plus
+  `PInsRows` on `[YRef (YT ts); YL t | YV t]` with `t = YT ts` exactly
+  (`f_insrows`; other types refused, since the frame contract is stated
+  for the table's row type). `GirWasmCarriedInsStep.v`:
+  `proved_lib_ins_ok/okF`, `ins_pinsrows_frame/F` (from
+  `WasmInsRowsRun.f_insrows_frame`), and `step_tick_sound_ins`,
+  `step_gst_sound_ins`: the assembly at `proved_lib_ins` with ONLY
+  `step_suffix_save` open (Print Assumptions closed).
+- `theories/GirWasmEntryIns.v` (`wasm_compile_ins`) and
+  `theories/GirWasmEndToEndIns.v`: `wasm_fresh_ins`,
+  `wasm_load_sound_ins`, `wasm_step_sound_ins`, `wasm_run_sound_ins`,
+  `wasm_step_gst_ins` in a Section whose one hypothesis is
+  `suffix_save_ins : suffix_save_obligation proved_lib_ins`. The load at
+  `proved_lib_ins` is closed (`load_genh_ready_ins`).
+  `extraction/WasmBackendAssumptions.v` prints them.
+
+**Left (#147 step 2, ticket #224; #222 waits on it): `suffix_save_obligation proved_lib_ins`.** The
+suffix `cc ++ mk ++ [kr; kf] ++ epi ++ te` where `cc` now contains, for a
+copy-rule state k, `PInsRows ts [XGlob (nr + k); XGlob gI]`: push
+`V32 (tab_hdr k)` and the inserted list's words, `ICall` f_insrows
+(`GirWasmCarriedTail.pins_call_wp`), leaving `V32 (tab_hdr k)`; the record
+field is that pointer (`fb_indep (YRef _) = true`); `tab_out` for `YRef`
+only checks the pointer and sets kf. Plan (mirrors
+`GirWasmCarriedSuffixTab`, whose array-only proof needs `no_insertion`
+only through `tables_globs`/`cexp_ins_bot`):
+1. Static (DONE, `GirWasmCarriedInsShape.ins_tables_shape`, closed): each
+   next table j is `arr_table` (`XGlob i`, `Gs[i] = (YA (tab_ty tk), k)`,
+   typed `YA`) or `ins_table` (`PInsRows ts [XGlob (|ins| + j); XGlob
+   gI]`, the carried global typed `YRef (tab_ty tk)`, `Gs[gI] = (tl, kI)`
+   with `tl = YL`/`YV (tab_ty tk)`, and the instance equation selecting
+   `f_insrows tl`; typed `YRef`), from `genh_next_sources`, `frame_ok`,
+   `tab_type_ok` and `ins_inst_inv`.
+2. Provenance at the prefix's end (as `prefix_tables`, which
+   `GirWasmCarriedStateOutputs.proved_st_prefix_tables` proves for arrays
+   at `proved_lib_st`; restate at `proved_lib_ins`, the prefix is the same
+   code by `cexp_lib_congr`): for each insertion table k, `pins_pre`:
+   `fsY2 (tab_hdr k) (tab_hdr k + 16) (cbuf k) (cend k)` of the inserted
+   list (its cells and rows are fresh arena memory above `si_hp`; its
+   string payloads may lie in the carried region but never in a capacity
+   or a header: the payload-only provenance), `ins_payloads_out` and the
+   capacity's placement from `carried_ready` (the prefix writes nothing
+   below `si_hp`), the low-water word `<= |old|` from `counts_pro`,
+   `StronglySorted` old (crep) and ins, and `prim_sem` success
+   (`gsorted` and disjointness: the semantic layer,
+   `GirInPlace.cgh_next_ok`/`next_entry_h`, since `prim_sem (PInsRows)`
+   checks both; `next_entry_h` assumes the entry evaluates, so success
+   itself comes from the copy case's `not_in_ok` result, the rows of the
+   merge not in the table, in order, with `merge_rows_ok`'s sortedness;
+   the step runs on `GRef` tables, related to `GA` by GirFrame's
+   `erase`), the count bounds (`2 (|old|+|ins|) msize < 2^32` from
+   the memory limit). Plus: every output, every array table and every
+   later insertion's list avoid header k and capacity k (so they survive
+   insertion k's writes, `same_below_except`).
+3. The run: thread `pins_post` through the insertions in order (later
+   insertions' `pins_pre` transported across earlier ones: disjoint
+   headers/capacities, `same_below_except`), then `SuffixTab`'s record /
+   `rows_epi` / `tabs_out` argument with a `YRef` case in `TabK`/`TabF`/
+   `TabG`: `ctab` from `pins_post`, footprints from
+   `pinsrows_frameF`'s `pins_foot_post` (regions: headers, gap, every
+   other capacity), `ins_payloads_out` from `pinsrows_frameF`;
+   `suffix_bound`: capacity kept in place (below `si_top`, apart by
+   `carried_ready`) or a fresh buffer at or above the call's `hp`; `lwf2`
+   from `counts_pro`'s low-water marks and `pins_post`'s count bound.
+4. Then: instantiate `GirWasmEndToEndIns`, make `wasm_compile` (or
+   girwasm.ml under `OL_WASM_LIB=proved`) use `proved_lib_ins`, export
+   `wasm_compile_ins` in `extraction/Extract.v`, rerun wasmcover (expect
+   23/29), `wasm_proved_stateful` and `gen_server` with `OL_GEN=check`,
+   docs.
+
 ## End-to-end theorem for the proved profile (2026-11-16, branch `speed/e2e`)
 
 This section records the state after ticket #97's first pass; it supersedes

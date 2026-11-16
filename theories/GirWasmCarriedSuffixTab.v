@@ -1327,7 +1327,7 @@ Timeout 300 Print Assumptions step_suffix_save_tab.
 (** [step_gst_sound] for [L], every premise of the assembly supplied: the
     insertion contracts hold vacuously ([insertion_none]). *)
 Definition step_gst_sound_L :=
-  step_gst_sound L library_values library_footprints (ins_frame_none L insertion_none)
+  step_gst_sound L (GirWasmLibCongr.lib_ok_ni_of _ _ library_values) (GirWasmLibCongr.lib_okF_ni_of _ _ library_footprints) (ins_frame_none L insertion_none)
     (ins_frameF_none L insertion_none) step_suffix_save_tab.
 
 Timeout 300 Print Assumptions step_gst_sound_L.
