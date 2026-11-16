@@ -97,6 +97,7 @@ theories/WasmGroup.v
 theories/WasmGroupV.v
 theories/WasmGroupFold.v
 theories/WasmTabFold.v
+theories/WasmTabFoldDense.v
 theories/WasmClosure.v
 theories/WasmLib.v
 theories/Gir.v
@@ -126,6 +127,7 @@ theories/GirWasmPrim.v
 theories/GirWasmWrites.v
 theories/GirWasmArith.v
 theories/GirWasmBench.v
+theories/WasmAppendFast.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v

@@ -248,6 +248,22 @@
  (modules prims_wasm_agree)
  (libraries oc_core zarith wasmrt))
 
+; PAppend's two bench-library instances (GirWasmBench.append_fn and the tuned
+; WasmAppendFast.f_append_fast, neither proved) through wasmtime against
+; prim_sem; skipped without wasmtime.
+(test
+ (name append_wasm_agree)
+ (modules append_wasm_agree)
+ (libraries oc_core zarith wasmrt))
+
+; PGroupFoldT's two bench-library instances (WasmTabFold.f_tabfold and
+; WasmTabFoldDense.f_tabfold_dense, neither proved) through wasmtime against
+; prim_sem; skipped without wasmtime.
+(test
+ (name tabfold_wasm_agree)
+ (modules tabfold_wasm_agree)
+ (libraries oc_core zarith wasmrt))
+
 ; Experimental reach closure and memo against the reference evaluator.
 (test
  (name wasm_reach)

@@ -10035,6 +10035,10 @@ val pmerge : int -> ge -> ge option
 
 val emv : int list -> ge -> (ge * ge) option
 
+val lo0 : ge -> bool
+
+val rixp : ge -> ge -> ge
+
 val psub : bool -> ge -> int -> int list -> ge -> ge option
 
 val lsi : ge
@@ -10747,6 +10751,42 @@ val cl_body0 : int -> int -> instr list
 val cl_locals : vt list
 
 val f_closure : bool -> func
+
+val show_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val k01 : Big_int_Z.big_int
+
+val nz_flags : int -> instr list
+
+val esc_flags : int -> int -> instr list
+
+val esc_entity : int -> int -> instr list
+
+val esc_fast :
+  int -> int -> int -> int -> int -> int -> int -> int -> instr list
+
+val copy_str : int -> int -> int -> int -> instr list
+
+val f_append_fast : rpiece list -> gty list -> func option
+
+val lmin : int
+
+val lmax : int
+
+val tfd_check : int -> instr list
+
+val tfd_cond : instr list
+
+val tfd_setup : instr list
+
+val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfd_emit : instr list
+
+val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
 type expr_oracle = int -> (int -> int) -> ctree -> ge option
 
