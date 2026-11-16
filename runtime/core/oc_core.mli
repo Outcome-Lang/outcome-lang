@@ -11028,6 +11028,49 @@ val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
 
 val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
 
+val div_fast : int -> instr list
+
+val div_slow : int -> instr list
+
+val pw : int -> Big_int_Z.big_int -> Big_int_Z.big_int list
+
+val cnt_code : int -> int -> instr list
+
+val dig_body : int -> int -> int -> instr list -> instr list
+
+val dig_code :
+  int -> int -> int -> int -> int -> int -> instr list -> instr list
+
+val show_p : int -> int -> int -> int -> int -> int -> instr list
+
+val esc_test : int -> instr list
+
+val esc_ent : int -> int -> instr list
+
+val esc_put1 : int -> int -> instr list
+
+val esc_lbody : int -> int -> int -> int -> instr list
+
+val esc_p : int -> int -> int -> int -> instr list
+
+val ap_locals : vt list
+
+val ap_piece : int -> (int -> int) -> rpiece -> instr list
+
+val ap_dyn : (int -> int) -> rpiece -> instr list
+
+val ap_lits : rpiece list -> Big_int_Z.big_int
+
+val ap_pre : int -> (int -> int) -> rpiece list -> instr list
+
+val ap_post : int -> instr list
+
+val ap_body : int -> (int -> int) -> rpiece list -> instr list
+
+val ap_ok : gty list -> rpiece list -> bool
+
+val f_append_p : rpiece list -> gty list -> func option
+
 type wire =
 | WBytes of char list
 | WCat of wire * wire

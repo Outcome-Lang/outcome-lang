@@ -165,7 +165,9 @@ let blib : C.prim_lib =
   { blib with C.pl_inst = (fun pr ats ->
       match pr, ats with
       | C.PAppend ps, C.YS :: ats' ->
-          (match C.f_append_fast ps ats' with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
+          (* OL_WASM_APPEND=p (A/B): WasmAppendP.f_append_p, the proved instance *)
+          let f = if Sys.getenv_opt "OL_WASM_APPEND" = Some "p" then C.f_append_p ps ats' else C.f_append_fast ps ats' in
+          (match f with Some f -> Some (C.YS, f) | None -> blib.C.pl_inst pr ats)
       | _ -> blib.C.pl_inst pr ats) }
 
 (* The reach rewrite is proved; its BFS implementation is experimental.

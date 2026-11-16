@@ -132,6 +132,8 @@ theories/GirWasmWrites.v
 theories/GirWasmArith.v
 theories/GirWasmBench.v
 theories/WasmAppendFast.v
+theories/WasmAppendP.v
+theories/WasmAppendPRun.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v
