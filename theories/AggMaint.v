@@ -1092,3 +1092,210 @@ Proof.
     + exfalso. assert (Emp : ValueSet.Empty (g_set g)) by (destruct mx; [apply ValueSet.max_elt_spec3 | apply ValueSet.min_elt_spec3]; exact Em).
       exact (Emp _ Hv0).
 Qed.
+
+(** ** The fold rule, from a store
+
+    [h(gs.., fold(%xs ...)) :- A(gs.., %xs).], and for a [count()] or
+    [sum(...)] with no group columns also [h(0) :- not A(_).]: their output
+    on a database whose [A] facts are a store's ([render_a]) is read off the
+    store's summaries ([render_f], [frule_iff], [zrule_iff]). *)
+
+Definition split_last {A : Type} (l : list A) : option (list A * A) :=
+  match rev l with x :: r => Some (rev r, x) | [] => None end.
+
+Lemma split_last_spec : forall {A : Type} (l : list A) a x, split_last l = Some (a, x) -> l = a ++ [x].
+Proof.
+  intros A l a x H. unfold split_last in H. destruct (rev l) as [|y r] eqn:E; [discriminate |].
+  injection H as <- <-. rewrite <- (rev_involutive l), E. reflexivity.
+Qed.
+
+Definition recog_frule (A : rel) (n : nat) (r : rule) : option (rel * fkind) :=
+  match ragg r, body r with
+  | None, [LPos x ps] =>
+      if String.eqb x A then
+        match pvars ps, split_last (head_args r) with
+        | Some names, Some (hs, fe) =>
+            match split_last names with
+            | Some (gs, xs) =>
+                if distinct names && Nat.eqb (length gs) n then
+                  match evars hs with
+                  | Some gs' =>
+                      if list_eq_dec string_dec gs' gs then
+                        match recognize_fold xs fe with Some fk => Some (head r, fk) | None => None end
+                      else None
+                  | None => None
+                  end
+                else None
+            | None => None
+            end
+        | _, _ => None
+        end
+      else None
+  | _, _ => None
+  end.
+
+Lemma recog_frule_spec : forall A n r h fk, recog_frule A n r = Some (h, fk) ->
+  exists gs xs fe, ragg r = None /\ body r = [LPos A (map PVar (gs ++ [xs]))] /\
+    head_args r = map EVar gs ++ [fe] /\ distinct (gs ++ [xs]) = true /\ length gs = n /\
+    recognize_fold xs fe = Some fk /\ h = head r.
+Proof.
+  intros A n r h fk H. unfold recog_frule in H.
+  destruct (ragg r) eqn:Ea; [discriminate |].
+  destruct (body r) as [|[x ps | | | |] [|]] eqn:Eb; try discriminate.
+  destruct (String.eqb x A) eqn:Ex; [| discriminate]. apply String.eqb_eq in Ex. subst x.
+  destruct (pvars ps) as [names|] eqn:Ep; [| discriminate].
+  destruct (split_last (head_args r)) as [[hs fe]|] eqn:Eh; [| discriminate].
+  destruct (split_last names) as [[gs xs]|] eqn:En; [| discriminate].
+  destruct (distinct names && Nat.eqb (length gs) n) eqn:Ed; [| discriminate].
+  apply andb_true_iff in Ed as [Ed El]. apply Nat.eqb_eq in El.
+  destruct (evars hs) as [gs'|] eqn:Ev; [| discriminate].
+  destruct (list_eq_dec string_dec gs' gs) as [<- |]; [| discriminate].
+  destruct (recognize_fold xs fe) as [fk'|] eqn:Ef; [| discriminate]. injection H as <- <-.
+  apply split_last_spec in Eh. apply split_last_spec in En. subst names.
+  exists gs', xs, fe. rewrite (pvars_map _ _ Ep). split; [reflexivity |]. split; [reflexivity |].
+  split; [rewrite Eh, (evars_map _ _ Ev); reflexivity |]. auto.
+Qed.
+
+Lemma distinct_nodup : forall xs, distinct xs = true -> NoDup xs.
+Proof.
+  induction xs as [|x xs IH]; intros H; [constructor |]. cbn [distinct] in H.
+  apply andb_true_iff in H as [Hn H]. constructor; [| apply IH, H].
+  intros Hin. apply negb_true_iff in Hn. assert (existsb (String.eqb x) xs = true) by (apply existsb_exists; exists x; split; [exact Hin | apply String.eqb_refl]).
+  congruence.
+Qed.
+
+Lemma mp_vars : forall names vs E0, NoDup names -> length names = length vs ->
+  (forall x, In x names -> lookup E0 x = None) ->
+  exists E, match_pats E0 (map PVar names) vs = Some E /\
+    (forall x v, lookup E0 x = Some v -> lookup E x = Some v) /\ eval_exprs E (map EVar names) = Some vs.
+Proof.
+  induction names as [|x names IH]; intros vs E0 Nd Hl Hf.
+  - destruct vs; [| discriminate]. exists E0. split; [reflexivity |]. split; [auto | reflexivity].
+  - destruct vs as [|v vs]; [discriminate |]. cbn [length] in Hl. injection Hl as Hl.
+    inversion Nd as [|x0 l0 Hx Nd0]; subst x0 l0.
+    cbn [map match_pats]. rewrite (Hf x (or_introl eq_refl)).
+    assert (Hf' : forall y, In y names -> lookup ((x, v) :: E0) y = None).
+    { intros y Hy. cbn [lookup]. destruct (String.eqb y x) eqn:E; [apply String.eqb_eq in E; subst; contradiction |].
+      apply Hf. right. exact Hy. }
+    destruct (IH vs ((x, v) :: E0) Nd0 Hl Hf') as [E [Hm [Hext He]]].
+    exists E. split; [exact Hm |]. split.
+    + intros y w Hy. apply Hext. cbn [lookup]. destruct (String.eqb y x) eqn:Eyx; [| exact Hy].
+      apply String.eqb_eq in Eyx. subst y. rewrite (Hf x (or_introl eq_refl)) in Hy. discriminate.
+    + cbn [map eval_exprs eval]. rewrite He. rewrite (Hext x v); [reflexivity |]. cbn [lookup]. rewrite String.eqb_refl. reflexivity.
+Qed.
+
+Lemma eval_exprs_app : forall E es1 es2, eval_exprs E (es1 ++ es2) =
+  match eval_exprs E es1, eval_exprs E es2 with Some a, Some b => Some (a ++ b) | _, _ => None end.
+Proof.
+  intros E es1 es2. induction es1 as [|e es1 IH]; cbn [app eval_exprs].
+  - destruct (eval_exprs E es2); reflexivity.
+  - rewrite IH. destruct (eval E e); [| reflexivity]. destruct (eval_exprs E es1); [| reflexivity].
+    destruct (eval_exprs E es2); reflexivity.
+Qed.
+
+Definition render_f (h : rel) (fk : fkind) (G : gmap) : db :=
+  flat_map (fun kg : value * grp =>
+    match fold_res fk (snd kg) with Some z => [(h, elems (fst kg) ++ [VInt z])] | None => [] end) (VMap.elements G).
+
+(** The [A] facts of [d] are those of the store [G]. *)
+Definition a_facts (A : rel) (G : gmap) (d : db) : Prop :=
+  forall g, In g d /\ fst g = A <-> In g (render_a A G).
+
+Theorem frule_iff : forall A n r h fk G d, recog_frule A n r = Some (h, fk) -> gmap_wf (fk_proj fk) G ->
+  (forall kv g, VMap.find kv G = Some g -> length (elems kv) = n) -> a_facts A G d ->
+  forall f, In f (apply_rule d r) <-> In f (render_f h fk G).
+Proof.
+  intros A n r h fk G d Hr W Hlen Ha f.
+  destruct (recog_frule_spec A n r h fk Hr) as [gs [xs [fe [Eag [Eb [Eh [Ed [El [Ef ->]]]]]]]]].
+  rewrite (plain_rule_iff d r f Eag), Eb, Eh. cbn [eval_body]. unfold render_f. rewrite in_flat_map.
+  assert (Nd : NoDup (gs ++ [xs])) by (apply distinct_nodup, Ed).
+  (* the environment one store fact gives *)
+  assert (Env : forall kv g, VMap.find kv G = Some g ->
+    exists E, match_pats [] (map PVar (gs ++ [xs])) (elems kv ++ [list_to_value (ValueSet.elements (g_set g))]) = Some E /\
+      eval_exprs E (map EVar gs) = Some (elems kv) /\ lookup E xs = Some (list_to_value (ValueSet.elements (g_set g)))).
+  { intros kv g F. destruct (mp_vars (gs ++ [xs]) (elems kv ++ [list_to_value (ValueSet.elements (g_set g))]) [] Nd)
+      as [E [Hm [_ He]]]; [rewrite !length_app, (Hlen kv g F), El; reflexivity | intros; reflexivity |].
+    exists E. split; [exact Hm |]. rewrite map_app, eval_exprs_app in He.
+    destruct (eval_exprs E (map EVar gs)) as [k1|] eqn:E1; [| discriminate].
+    cbn [map eval_exprs eval] in He. destruct (lookup E xs) as [l1|] eqn:E2; [| discriminate].
+    injection He as He. apply app_inj_tail in He as [-> ->]. split; reflexivity. }
+  split.
+  - intros [E [HE Hf]]. apply in_flat_map in HE as [g0 [Hg0 HE]].
+    match type of HE with context [String.eqb ?a ?b] => destruct (String.eqb a b) eqn:Er end; [| destruct HE].
+    apply String.eqb_eq in Er.
+    destruct (match_pats [] (map PVar (gs ++ [xs])) (snd g0)) as [E1|] eqn:Em; [| destruct HE].
+    destruct HE as [<- | []].
+    assert (Hin : In g0 (render_a A G)) by (apply Ha; split; [exact Hg0 | exact Er]).
+    unfold render_a in Hin. apply in_map_iff in Hin as [[kv g] [Eg Hkg]]. cbn [fst snd] in Eg.
+    apply vmap_in_elements in Hkg. subst g0. cbn [snd] in Em.
+    destruct (Env kv g Hkg) as [E2 [Hm2 [Hk2 Hx2]]]. rewrite Hm2 in Em. injection Em as <-.
+    destruct (W kv g Hkg) as [Wg [Hne _]].
+    exists (kv, g). split; [apply vmap_in_elements, Hkg |]. cbn [fst snd].
+    rewrite eval_exprs_app, Hk2 in Hf. cbn [eval_exprs] in Hf. rewrite (fold_eval xs fe fk E2 g Ef Wg Hne Hx2) in Hf.
+    destruct (fold_res fk g) as [z|]; cbn [option_map] in Hf; [| destruct Hf]. exact Hf.
+  - intros [[kv g] [Hkg Hf]]. cbn [fst snd] in Hf. apply vmap_in_elements in Hkg.
+    destruct (W kv g Hkg) as [Wg [Hne _]]. destruct (Env kv g Hkg) as [E2 [Hm2 [Hk2 Hx2]]].
+    exists E2. split.
+    + apply in_flat_map. exists (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))]). split.
+      * refine (proj1 (proj2 (Ha (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))])) _)).
+        unfold render_a. apply in_map_iff. exists (kv, g). split; [reflexivity |]. apply vmap_in_elements, Hkg.
+      * assert (G0 : forall g0 : fact, g0 = (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))]) ->
+          In E2 (if String.eqb (fst g0) A then
+                   match match_pats [] (map PVar (gs ++ [xs])) (snd g0) with Some E' => [E'] | None => [] end
+                 else [])).
+        { intros g0 ->. cbn [fst snd]. rewrite String.eqb_refl, Hm2. left. reflexivity. }
+        apply G0. reflexivity.
+    + rewrite eval_exprs_app, Hk2. cbn [eval_exprs]. rewrite (fold_eval xs fe fk E2 g Ef Wg Hne Hx2).
+      destruct (fold_res fk g) as [z|]; [| destruct Hf]. exact Hf.
+Qed.
+
+Definition recog_zero (A : rel) (r : rule) : option value :=
+  match ragg r with
+  | Some _ => None
+  | None =>
+      match body r with
+      | [LNeg x [PWild]] =>
+          match head_args r with
+          | [EConst c _] => if String.eqb x A then Some c else None
+          | _ => None
+          end
+      | _ => None
+      end
+  end.
+
+Definition zero_out (h : rel) (c : value) (G : gmap) : db :=
+  match VMap.elements G with [] => [(h, [c])] | _ => [] end.
+
+Theorem zrule_iff : forall A r c G d, recog_zero A r = Some c ->
+  (forall kv g, VMap.find kv G = Some g -> length (elems kv) = 0) -> a_facts A G d ->
+  forall f, In f (apply_rule d r) <-> In f (zero_out (head r) c G).
+Proof.
+  intros A r c G d Hz Hlen Ha f. unfold recog_zero in Hz.
+  destruct (ragg r) eqn:Eag; [discriminate |].
+  destruct (body r) as [|l ls] eqn:Eb; [discriminate |].
+  destruct l as [| x ps | | |]; try discriminate.
+  destruct ps as [|p ps]; [discriminate |]. destruct p; try discriminate.
+  destruct ps; [| discriminate]. destruct ls; [| discriminate].
+  destruct (head_args r) as [|e es] eqn:Eh; [discriminate |].
+  destruct e as [| c0 t | | | | | | | | | | | | |]; try discriminate. destruct es; [| discriminate].
+  destruct (String.eqb x A) eqn:Ex; [| discriminate]. apply String.eqb_eq in Ex. subst x. injection Hz as <-.
+  rewrite (plain_rule_iff d r f Eag), Eb, Eh. cbn [eval_body eval_exprs eval].
+  assert (Hex : existsb (matches [] A [PWild]) d = negb (match VMap.elements G with [] => true | _ => false end)).
+  { apply Bool.eq_iff_eq_true. rewrite existsb_exists. split.
+    - intros [g0 [Hg0 Hm]]. unfold matches in Hm. apply andb_true_iff in Hm as [Hr Hm]. apply String.eqb_eq in Hr.
+      assert (Hin : In g0 (render_a A G)) by (apply Ha; split; assumption).
+      unfold render_a in Hin. destruct (VMap.elements G); [destruct Hin | reflexivity].
+    - intros Hne. destruct (VMap.elements G) as [|[kv g] els] eqn:Els; [discriminate |].
+      assert (Hkg : VMap.find kv G = Some g) by (apply vmap_in_elements; rewrite Els; left; reflexivity).
+      exists (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))]). split.
+      + refine (proj1 (proj2 (Ha (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))])) _)).
+        unfold render_a. rewrite Els. left. reflexivity.
+      + unfold matches. cbn [fst snd]. rewrite String.eqb_refl. cbn [andb].
+        destruct (elems kv) as [|e0 l0] eqn:Ek; [reflexivity |].
+        pose proof (Hlen kv g Hkg) as L. rewrite Ek in L. discriminate. }
+  rewrite Hex. unfold zero_out. destruct (VMap.elements G); cbn [negb]; split.
+  - intros [E [[<- | []] Hf]]. exact Hf.
+  - intros Hf. exists []. split; [left; reflexivity | exact Hf].
+  - intros [E [[] _]].
+  - intros [].
+Qed.
