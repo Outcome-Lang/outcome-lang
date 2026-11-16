@@ -1,6 +1,6 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem)
+ (modules :standard \ parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem wasmcover)
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
 
@@ -25,6 +25,13 @@
  (ocamlopt_flags (:standard -O3))
  (link_flags (-linkall))
  (libraries ollang olc unix girrt gir_hook dynlink girwasm))
+
+; Which programs the carried Wasm compiler accepts under the proved library
+; alone, with in-place insertion added, and under the default mixed library
+(executable
+ (name wasmcover)
+ (modules wasmcover)
+ (libraries ollang olc unix gir_hook girwasm))
 
 ; bench/corpus.sh: a recording (ol run --record) replayed through the
 ; server's tick path in one kind; CORPUS_GEN=PLUGIN.cmxs loads printed code
