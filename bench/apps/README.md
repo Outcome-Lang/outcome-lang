@@ -1,7 +1,8 @@
 # Common application benchmarks
 
-Five small OL applications, ten retained-state traces, and independent
-handwritten OCaml controls. These complement the frozen [original suite](../README.md):
+Five small OL applications, four programs for shapes real programs use
+(aggregates, a newest-20 page, join body order), eighteen retained-state
+traces, and independent handwritten OCaml controls. These complement the frozen [original suite](../README.md):
 they ask whether a small request stays inexpensive when **unrelated state grows**.
 The implementations and deterministic seed/trace generators are in
 [appbench.ml](../../runtime/bench/appbench.ml).
@@ -54,9 +55,14 @@ changed Wasm tables still have separate costs.
 | [Stock](stock.ol) | `stock-change` | 40N SKUs | Guarded keyed writes, unchanged-state cost, missing keys and insufficient stock |
 | [Jobs](jobs.ol) | `jobs-idle`, `jobs-ready`, `jobs-claim` | 40N jobs + 8 leases | Deadline/range filtering, empty polling, anti-joins and claim/release changes |
 | [Permissions](permissions.ol) | `acl-read`, `acl-revoke` | 14N facts | String-key recursive joins, cycles, explicit denies, revoke/restore invalidation |
+| [Tally](tally.ol) | `tally-read`, `tally-change` | 100N lines + 10N closed | A global `count()` and `sum()` (collect of a tuple per solution, then a fold) after one line opens or closes |
+| [Ledger](ledger.ol) | `ledger-read`, `ledger-change` | 100N lines, N accounts | `count`/`sum`/`min`/`max` per account kept for every account; one amount changes |
+| [Feed](feed.ol) | `feed-read`, `feed-change` | 100N posts | A newest-20 page: `collect` of every post, then `enumerate` positions `20g..20g+19`; the newest post comes and goes |
+| [Join](join_good.ol) | `join-good`, `join-bad` | 10N customers, 100N purchases, 100 products | The same three-way join with the selective input literal first ([join_good](join_good.ol)) or last ([join_bad](join_bad.ol)) |
 
 Default measured scales are 10 and 100. Add 1000 for 40,000 purchases/SKUs/jobs,
-48,000 inbox facts, or 14,000 permission facts. N is a population multiplier,
+48,000 inbox facts, or 14,000 permission facts (and 100,000 rows in the
+tally, ledger, feed and join tables). N is a population multiplier,
 not the number of rows returned. Reads visit the first, middle and last tenant
 and a missing tenant. Permission IDs are strings on purpose: the current
 two-integer-column reach shortcut does not cover this common shape.
@@ -90,6 +96,21 @@ evaluators use the actual extracted tick, without the legacy phase breakdown.
   denied it. Reads include allowed, denied, wrong-document and unknown-user
   cases. Revocation removes the grant, checks denial, restores it, checks
   access, then checks the explicit deny still applies.
+- **Tally:** every tenth line starts closed. Reads ask for the open count and
+  total four times; changes close line 1, read, reopen it, read, then reject
+  a missing line.
+- **Ledger:** line `i` belongs to account `i mod N` (100 lines each). Reads
+  visit the first, middle and last account and a missing one; changes set
+  line 0 to a new maximum, read, restore it, read, then reject a negative and
+  a missing-line update. The native control keeps totals and scans the
+  account's 100 lines for min/max.
+- **Feed:** post `p` has time `10p`. Reads fetch pages 0, 1, 2 and one past
+  the end; changes publish a newer post, read page 0, retract it, read page
+  0, then reject a second retraction and a duplicate publish. The native
+  control is an ordered map read from the front.
+- **Join:** purchase `o` belongs to customer `o mod 10N` and product
+  `7o mod 100`. Reads visit the first, middle and last customer and a missing
+  one (10 rows each). The two programs differ only in their body order.
 
 Every trace restores its exact initial state. Every tick has a new request ID.
 There is no increasing-state POST loop and no repeated identical input that
@@ -132,7 +153,13 @@ checks all profiles at N=3 without timing. The matrix defaults to `native incr
 wasm wasm-rc`; override `APPBENCH_BACKENDS` to include `ref` (the full reference
 evaluator). `wasm` sets `OL_WASM_FUSE=1` and disables reach caching; `wasm-rc`
 sets `OL_WASM_FUSE=rc OL_WASM_REACH_CACHE=1`, an experimental backend setting.
-Each case runs in a fresh process. Neither Wasm variant silently falls back.
+`wasm-proved` sets `OL_WASM_LIB=proved OL_WASM_FUSE=0`: the module of
+`GirWasmEntry.wasm_compile` that `GirWasmEndToEnd`'s theorems cover; it refuses
+programs with a pure copy rule (a `keep` with no update or delete, as in tally
+and join). Each case runs in a fresh process. No Wasm variant silently falls back.
+`APPBENCH_TICK_US=1` also times each trace position on its own after the
+batches (median of 11 cycles, outputs checked) and prints `APPBENCH_TICKS`, to
+separate a one-row-change tick from the reads around it.
 
 For a local Linux toolchain, replace the Docker adapter with `bash
 bench/apps/run.sh`. `APPBENCH_EXE` and `APPBENCH_OL` can override the two local
@@ -184,5 +211,5 @@ performance target for these fixtures, not a production SLA or a CI timing
 assertion. A 10x population increase causing roughly 10x tick time is worth
 investigating even while absolute latency is still small. Very fast native
 controls can make ratios look enormous; consider absolute time and scaling
-together. The suite does not yet cover pagination, broad fan-out, deep graphs,
+together. The suite covers one pagination shape (feed) but not yet broad fan-out, deep graphs,
 skewed/hot tenants, cold starts or memory ceilings.

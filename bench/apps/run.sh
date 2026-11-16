@@ -40,8 +40,8 @@ limit="${APPBENCH_TIMEOUT:-180}"
   printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
     "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" \
     "${OL_WASM_GAP:-unset}" "${OL_WASM_MAX_MEMORY:-unset}" "${OL_WASM_RETAIN:-default}"
-  printf 'OL_SECONDARY_INDEX_ROWS=%s APPBENCH_CACHE_DIAGNOSTICS=%s\n' \
-    "${OL_SECONDARY_INDEX_ROWS:-default}" "${APPBENCH_CACHE_DIAGNOSTICS:-unset}"
+  printf 'OL_SECONDARY_INDEX_ROWS=%s APPBENCH_CACHE_DIAGNOSTICS=%s APPBENCH_TICK_US=%s\n' \
+    "${OL_SECONDARY_INDEX_ROWS:-default}" "${APPBENCH_CACHE_DIAGNOSTICS:-unset}" "${APPBENCH_TICK_US:-unset}"
   sha256sum "$exe" runtime/bench/appbench.ml bench/apps/*.ol bench/apps/run.sh
 } > "$out/environment.txt"
 printf 'backend\tprofile\tscale\texit_code\tlog\n' > "$out/manifest.tsv"
@@ -50,10 +50,12 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
+        # the proved profile: WasmLib.proved_lib_st, no fusion (GirWasmEndToEnd)
+        wasm-proved) kind=wasm; fuse=0; lib=proved ;;
         *) echo "unknown backend: $backend" >&2; exit 2;;
       esac
       args=()
@@ -62,7 +64,7 @@ for n in "${scales[@]}"; do
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
       timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" \
-        "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
+        ${lib:+OL_WASM_LIB="$lib"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"
       [[ "$rc" == 0 ]] || failed=1
