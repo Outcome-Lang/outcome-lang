@@ -84,7 +84,7 @@ Section Emit.
   Hypothesis Hmn : in_range mn = true.
   Hypothesis HT : 0 <= T.
   Hypothesis HTm : T + 16 * Z.of_nat cap <= mem0.
-  Hypothesis Hm32 : mem0 + 40 * Z.of_nat cap < 2 ^ 32.
+  Hypothesis Hm32 : mem0 + 40 * Z.of_nat (length (kfrom kc R mn cap 0)) < 2 ^ 32.
   Hypothesis Hms : mem0 + 40 * Z.of_nat (length (kfrom kc R mn cap 0)) <= Z.of_N (mem_size me).
   Hypothesis Hb : (b <= Z.to_N mem0)%N.
   Hypothesis Hslots : forall j, (j < cap)%nat -> slot_ok (mem_bytes me) T j (sst z kc v2 R (mn + Z.of_nat j)).
@@ -254,7 +254,7 @@ Proof. intros kc R mn cap. unfold kfrom, zrange. rewrite Nat.sub_diag. reflexivi
 Lemma emit_run : forall M F kc v2 z R mn T cap g1 ms hp1 a b ptr' n vi vr vk vh vs vx vout vmem vj vmx vend vprev,
   nth_error (wm_funcs M) 0 = Some GirWasm.alloc ->
   arena g1 ms (Z.to_N hp1) -> Forall rok R -> (kc < 3)%nat -> in_range mn = true -> 0 <= T ->
-  T + 16 * Z.of_nat cap <= hp1 -> hp1 + 40 * Z.of_nat cap < 2 ^ 32 -> (b <= Z.to_N hp1)%N ->
+  T + 16 * Z.of_nat cap <= hp1 -> 40 * Z.of_nat (length (keys kc mn cap R)) < 2 ^ 31 -> (b <= Z.to_N hp1)%N ->
   (forall j, (j < cap)%nat -> slot_ok (mem_bytes ms) T j (sst z kc v2 R (mn + Z.of_nat j))) ->
   (cap < F)%nat ->
   let o := seq (step M (exec F M)) tfd_emit
@@ -289,7 +289,7 @@ Proof.
   { split; [reflexivity |]. split; [intros; reflexivity |]. split; [rewrite kfrom_end; cbn; lia |].
     rewrite kfrom_end. cbn [map]. split; [lia |]. split; reflexivity. }
   pose proof Har' as [g2 [Eg2 [Hle2 [H82 [H322 Hpg2]]]]].
-  destruct (emit_loop M kc v2 z R mn T hp1 cap gl' me a b Hok Hkc Hmn HT HTm H32
+  destruct (emit_loop M kc v2 z R mn T hp1 cap gl' me a b Hok Hkc Hmn HT HTm ltac:(rewrite kfrom_keys; fold lm; lia)
               ltac:(rewrite kfrom_keys; fold lm; lia) Hb Hs2 cap ptr' n (Z.of_nat cap) (Z.of_nat lm) vr vk vh vs vx 0 hp1
               vj vmx vend vprev me F (le_n cap) Inv HF) as [vh' [vs' [mf [outf [memf [E [Pg' [Sb' [Em' Cs']]]]]]]]].
   rewrite <- HL in E.
