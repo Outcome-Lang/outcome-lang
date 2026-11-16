@@ -462,4 +462,90 @@ Section Emit.
       apply (seen_ext lo R sa _ _ _ Se). intros z. rewrite filter_In, Z.leb_le. split; [| intros []].
       intros [Hz Hc']. pose proof (RL z Hz). lia.
   Qed.
+
+  Lemma emit_loop_ok : forall F m out rest st Q B, (Z.to_nat R <= F)%nat -> fb kI = 0 ->
+    rows_at (mem_bytes m) oa out -> length out = nout -> seen_at lo R sa (mem_bytes m) L ->
+    same_below (Z.to_N sa) (mem_bytes m0) (mem_bytes m) ->
+    (Z.to_N (oa + 16 * Z.of_nat (nout + length L)) <= mem_size m)%N -> mem_pages m = mem_pages m0 ->
+    (forall s', EQ2 out s' -> wpx False M (exec F M) rest s' st Q B) ->
+    wpx False M (exec F M) (IBlock None [ILoop None (emit_body (length P))] :: rest) (mk_state (P ++ enc fb) g m) st Q B.
+  Proof.
+    intros F m out rest st Q B HF Fi Ra Lo Se Sb Hm Pg K.
+    destruct Fb as [Fsa [Flo [Fk [FR Fp0]]]].
+    eapply (wpx_loop_total_count M _ (EI2 out) (EQ2 out) 0 (Z.to_nat R) F 0); [| | lia | exact K].
+    - intros F' j' s' _ HI. apply emit_body_ok. exact HI.
+    - exists fb, m. split; [reflexivity |]. split; [intros ? ?; reflexivity |]. split; [lia |].
+      split; [exact Fi |]. split; [cbn; rewrite Nat.add_0_r; exact Fp0 |].
+      split; [cbn; rewrite app_nil_r; exact Ra |]. split; [exact Lo |].
+      split; [apply (seen_ext lo R sa _ _ _ Se); intros z; rewrite filter_In, Z.leb_le;
+              split; [intros Hz; split; [exact Hz | pose proof (RL z Hz); lia] | intros [Hz _]; exact Hz] |].
+      split; [exact Sb |]. split; [exact Hm | exact Pg].
+  Qed.
 End Emit.
+
+(** ** The key: the least of the next rows' first columns *)
+
+Definition kmin (tz dz : list (Z * Z)) (ti di : nat) : Z :=
+  let k0 := if Nat.ltb ti (length tz) then fst (rnth tz ti) else clq_max64 in
+  if Nat.ltb di (length dz) && (fst (rnth dz di) <? k0) then fst (rnth dz di) else k0.
+
+Definition key_ks : list nat := [kKey; kX; kCnt; kLv; kQh; kQt].
+
+Section Key.
+  Variables (M : wmodule) (P : list val) (g : list val) (m : mem) (tz dz : list (Z * Z)) (tp dp : Z).
+  Hypothesis H0 : nth_error P 0 = Some (V32 tp).
+  Hypothesis H1 : nth_error P 1 = Some (V32 (Z.of_nat (length tz))).
+  Hypothesis H2 : nth_error P 2 = Some (V32 dp).
+  Hypothesis H3 : nth_error P 3 = Some (V32 (Z.of_nat (length dz))).
+  Hypothesis Htp : 0 <= tp. Hypothesis Hdp : 0 <= dp.
+  Hypothesis Htz : (Z.to_N tp + 16 * N.of_nat (length tz) <= mem_size m)%N.
+  Hypothesis Hdz : (Z.to_N dp + 16 * N.of_nat (length dz) <= mem_size m)%N.
+  Hypothesis Ht32 : tp + 16 * Z.of_nat (length tz) < 2 ^ 32.
+  Hypothesis Hd32 : dp + 16 * Z.of_nat (length dz) < 2 ^ 32.
+  Hypothesis RT : rows_at (mem_bytes m) tp tz.
+  Hypothesis RD : rows_at (mem_bytes m) dp dz.
+  Hypothesis IT : Forall rinr tz.
+  Hypothesis ID : Forall rinr dz.
+
+  Lemma key_ok : forall F f ti di rest st Q B, f kTi = Z.of_nat ti -> f kDi = Z.of_nat di ->
+    (ti <= length tz)%nat -> (di <= length dz)%nat ->
+    (forall f', agree f f' key_ks -> f' kKey = wrap I64 (kmin tz dz ti di) -> f' kCnt = 0 -> f' kLv = 0 ->
+       f' kQh = 0 -> f' kQt = 0 -> wpx False M (exec F M) rest (mk_state (P ++ enc f') g m) st Q B) ->
+    wpx False M (exec F M) (key_code (length P) ++ rest) (mk_state (P ++ enc f) g m) st Q B.
+  Proof.
+    intros F f ti di rest st Q B Fti Fdi Hti Hdi K.
+    unfold key_code. cbn [app]. do 3 stp.
+    match goal with |- wpx ?o ?MM ?run (IIf None _ _ :: ?REST) (mk_state (P ++ enc _) ?gg ?mm) (_ :: ?st0) ?QQ ?BB =>
+      assert (Post : forall f1 k0, agree f f1 [kKey] -> f1 kKey = wrap I64 k0 ->
+        k0 = (if Nat.ltb ti (length tz) then fst (rnth tz ti) else clq_max64) ->
+        wpx o MM run REST (mk_state (P ++ enc f1) gg mm) st0 QQ BB) end.
+    { intros f1 k0 Ag1 F1 E0.
+      assert (R0 : - 2 ^ 63 <= k0 < 2 ^ 63).
+      { rewrite E0. destruct (Nat.ltb_spec ti (length tz)); [| unfold clq_max64; lia].
+        pose proof (rinr_b tz ti IT ltac:(lia)) as [A _]. lia. }
+      do 3 stp.
+      match goal with |- wpx ?o ?MM ?run (IIf None _ _ :: ?REST) (mk_state (P ++ enc _) ?gg ?mm) (_ :: ?st0) ?QQ ?BB =>
+        assert (Post2 : forall f2, agree f1 f2 [kKey; kX] -> f2 kKey = wrap I64 (kmin tz dz ti di) ->
+          wpx o MM run REST (mk_state (P ++ enc f2) gg mm) st0 QQ BB) end.
+      { intros f2 Ag2 F2. do 8 stp. apply K; [unfold key_ks; agr | fget | fget | fget | fget | fget]. }
+      stp.
+      - bools. pose proof (rinr_b dz di ID ltac:(lia)) as [A _].
+        assert (L0 : ld (mem_bytes m) (Z.to_N (dp + Z.of_nat di * 16) + 0) 8 = wrap I64 (fst (rnth dz di)))
+          by (apply (proj1 (RD di ltac:(lia)))).
+        do 11 stp. stp.
+        + bools. do 3 stp. apply Post2; [agr | fget]. unfold kmin. cbn zeta. rewrite <- E0.
+          rewrite (proj2 (Nat.ltb_lt di (length dz))) by lia. rewrite (proj2 (Z.ltb_lt _ _)) by lia. reflexivity.
+        + bools. do 2 stp. apply Post2; [agr | fget]. unfold kmin. cbn zeta. rewrite <- E0.
+          rewrite (proj2 (Nat.ltb_lt di (length dz))) by lia. rewrite (proj2 (Z.ltb_ge _ _)) by lia. reflexivity.
+      - bools. stp. apply Post2; [agr | fget]. unfold kmin. cbn zeta. rewrite <- E0.
+        rewrite (proj2 (Nat.ltb_ge di (length dz))) by lia. reflexivity. }
+    stp.
+    - bools. pose proof (rinr_b tz ti IT ltac:(lia)) as [A _].
+      assert (L0 : ld (mem_bytes m) (Z.to_N (tp + Z.of_nat ti * 16) + 0) 8 = wrap I64 (fst (rnth tz ti)))
+        by (apply (proj1 (RT ti ltac:(lia)))).
+      do 8 stp. apply (Post _ (fst (rnth tz ti))); [agr | fget |].
+      rewrite (proj2 (Nat.ltb_lt ti (length tz))) by lia. reflexivity.
+    - bools. do 3 stp. apply (Post _ clq_max64); [agr | fget |].
+      rewrite (proj2 (Nat.ltb_ge ti (length tz))) by lia. reflexivity.
+  Qed.
+End Key.
