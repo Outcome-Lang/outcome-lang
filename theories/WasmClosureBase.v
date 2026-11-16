@@ -371,9 +371,13 @@ Ltac cst :=
   end.
 
 (** Reads and writes of locals. *)
+Lemma nth0 : forall (x : val) l, nth_error (x :: l) 0 = Some x.
+Proof. reflexivity. Qed.
+
 Ltac locs :=
   repeat first
-    [ rewrite getL0
+    [ rewrite nth0
+    | rewrite getL0
     | rewrite setL0
     | rewrite getL by lia
     | rewrite setL32 by (first [lia | reflexivity])
@@ -404,7 +408,7 @@ Ltac wsimp1 :=
     | match goal with |- context [wrap I64 ?x] => rewrite (w64 x) by lia end ].
 
 Ltac sxc :=
-  cbn [step exec_basic as_t eval_rel eval_bin bool_val typeof vt_eqb mkval nth_error
+  cbn [step exec_basic as_t eval_rel eval_bin bool_val typeof vt_eqb mkval
        block_out bt_arity with_locals with_mem s_locals s_mem s_globals List.app
        Nat.eqb Nat.leb Datatypes.length fupd vat slot nth clq_locals width];
   unfold with_locals, with_mem, bool_val; cbn [s_locals s_mem s_globals].
