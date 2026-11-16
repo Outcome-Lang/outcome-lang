@@ -191,7 +191,7 @@ Proof.
   intros key.
   assert (Hkeys : forall d k fs f, In (k, fs) (key_runs key d) -> In f fs -> key f = k /\ In f d).
   { induction d as [|g d IH]; intros k fs f Hk Hf; [contradiction |].
-    cbn [key_runs] in Hk. revert Hk.
+    rewrite key_runs_cons in Hk. revert Hk.
     destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
     - intros [Hk | []]. injection Hk as <- <-. destruct Hf as [<- | []]. simpl. auto.
     - destruct (value_cmp (key g) k0) eqn:E; intros Hk; simpl in Hk.
@@ -206,7 +206,7 @@ Proof.
         * injection Hk as <- <-. destruct Hf as [<- | []]. simpl. auto.
         * destruct (IH k fs f Hk Hf). simpl. auto. }
   assert (Hall : forall d f, In f d -> exists fs, In (key f, fs) (key_runs key d) /\ In f fs).
-  { induction d as [|g d IH]; intros f Hf; [contradiction |]. cbn [key_runs].
+  { induction d as [|g d IH]; intros f Hf; [contradiction |]. rewrite key_runs_cons.
     destruct (key_runs key d) as [|[k0 fs0] rs] eqn:R; rewrite ?R in IH.
     - destruct Hf as [-> | Hf]; [exists [f]; simpl; auto |]. destruct (IH f Hf) as [fs [[] _]].
     - destruct (value_cmp (key g) k0) eqn:E.
@@ -239,7 +239,7 @@ Qed.
 Lemma build_kindex_spec : forall key d k f,
   In f (kix_find k (build_kindex key d)) <-> In f d /\ key f = k.
 Proof.
-  intros key d k f. rewrite <- key_runs_spec. unfold build_kindex.
+  intros key d k f. rewrite <- key_runs_spec. rewrite build_kindex_eq.
   destruct (keys_sorted (key_runs key d)) eqn:Hs; [| apply runs_find_spec].
   pose proof (ixt_mk_inorder (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as Hin.
   destruct (ixt_mk (length (key_runs key d)) (length (key_runs key d)) (key_runs key d)) as [t rest].
@@ -1081,13 +1081,22 @@ Proof. reflexivity. Qed.
 Lemma merge_cons_nil : forall x a, merge (x :: a) [] = (x :: a, true).
 Proof. reflexivity. Qed.
 
+Lemma fresh_nil_l : forall b, fresh [] b = [].
+Proof. reflexivity. Qed.
+
+Lemma fresh_cons_nil : forall x a, fresh (x :: a) [] = x :: a.
+Proof. reflexivity. Qed.
+
+Lemma fresh_cons_cons : forall x a y b,
+  fresh (x :: a) (y :: b) =
+  match fact_cmp x y with Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end.
+Proof. intros x a y b. rewrite !fresh_eq. reflexivity. Qed.
+
 Lemma fresh_incl : forall a b f, In f (fresh a b) -> In f a.
 Proof.
-  induction a as [|x a IHa]; intros b f; [simpl; tauto |].
-  induction b as [|y b IHb]; [simpl; tauto |].
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with
-     | Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end).
+  induction a as [|x a IHa]; intros b f; [rewrite fresh_nil_l; simpl; tauto |].
+  induction b as [|y b IHb]; [rewrite fresh_cons_nil; simpl; tauto |].
+  rewrite fresh_cons_cons.
   destruct (fact_cmp x y); intros H.
   - right. eapply IHa. exact H.
   - destruct H as [H | H]; [left; exact H | right; eapply IHa; exact H].
@@ -1098,10 +1107,8 @@ Qed.
 Lemma fresh_complete : forall a b f, In f a -> ~ In f b -> In f (fresh a b).
 Proof.
   induction a as [|x a IHa]; intros b f; [simpl; tauto |].
-  induction b as [|y b IHb]; [simpl; tauto |].
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with
-     | Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end).
+  induction b as [|y b IHb]; [rewrite fresh_cons_nil; simpl; tauto |].
+  rewrite fresh_cons_cons.
   intros Hf Hn. destruct (fact_cmp x y) eqn:E.
   - apply fact_cmp_eq in E. subst y. destruct Hf as [Hf | Hf].
     + exfalso. apply Hn. left. exact Hf.
@@ -1117,7 +1124,7 @@ Lemma merge_cons_cons : forall x a y b,
   | Eq => let (m, ch) := merge a b in (x :: m, ch)
   | Gt => let (m, ch) := merge (x :: a) b in (y :: m, ch)
   end.
-Proof. reflexivity. Qed.
+Proof. intros x a y b. rewrite !merge_eq. reflexivity. Qed.
 
 (** What [merge] keeps, when it reports "nothing new", and how it grows. *)
 Lemma merge_spec : forall a b,
@@ -1212,7 +1219,7 @@ Qed.
 Lemma norm_spec : forall fs,
   (forall f, In f (norm fs) <-> In f fs) /\ StronglySorted flt (norm fs).
 Proof.
-  intros fs. unfold norm. destruct (sorted_b fs) eqn:Hs.
+  intros fs. rewrite norm_eq. destruct (sorted_b fs) eqn:Hs.
   - split; [tauto | apply sorted_b_sorted; auto].
   - split.
     + intros f. rewrite (dedup_in fact fact_cmp fact_cmp_eq). split; apply Permutation_in;
@@ -2077,9 +2084,7 @@ Proof.
   inversion Sa as [|x' a' Sa' Fa]; subst. rewrite Forall_forall in Fa.
   induction b as [|y b IHb]; [intros [] |].
   inversion Sb as [|y' b' Sb' Fb]; subst. rewrite Forall_forall in Fb.
-  change (fresh (x :: a) (y :: b)) with
-    (match fact_cmp x y with
-     | Lt => x :: fresh a (y :: b) | Eq => fresh a b | Gt => fresh (x :: a) b end) in Hf.
+  rewrite fresh_cons_cons in Hf.
   destruct (fact_cmp x y) eqn:E.
   - apply fact_cmp_eq in E. subst y.
     pose proof (fresh_incl _ _ _ Hf) as Ha.

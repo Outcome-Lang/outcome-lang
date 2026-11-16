@@ -745,7 +745,7 @@ Lemma fresh_sorted : forall a b, StronglySorted flt a -> StronglySorted flt (fre
 Proof.
   induction a as [|x a IH]; intros b Sa; [constructor |].
   inversion Sa as [|x' a' Sa' Fa]; subst.
-  induction b as [|y b IHb]; cbn [fresh]; [exact Sa |].
+  induction b as [|y b IHb]; [rewrite fresh_cons_nil; exact Sa | rewrite fresh_cons_cons].
   destruct (fact_cmp x y).
   - apply IH, Sa'.
   - constructor; [apply IH, Sa' |]. apply Forall_forall. intros z Hz. apply fresh_incl in Hz.

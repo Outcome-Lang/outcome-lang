@@ -695,7 +695,7 @@ Extraction "runtime/core/oc_core.ml"
   inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props
   encode decode wire_ty platform_names digit_of_ref
   sha256_hex_ref hmac_hex_ref pbkdf2_hex_ref pw_iterations
-  snapshot_texts sync_texts scoped apply_text add_name del_name import_rule wire_ok mkRule
+  snapshot_texts sync_texts scoped apply_text apply_set replica_set FactSet.empty FactSet.elements add_name del_name import_rule wire_ok mkRule
   rel_prep conn_scope conn_sync rows_of sorted_b share_all
   next_ok next_wf
   key_rules_ok key_pair derived_keys_ok state_keys_ok platform_keys role_of answer_ok answers_ok answer_case

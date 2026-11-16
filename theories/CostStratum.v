@@ -47,7 +47,7 @@ Lemma key_runs_sorted : forall key d, StronglySorted flt d ->
 Proof.
   intros key. induction d as [|f d IH]; intros Sd k fs Hin; [contradiction |].
   inversion Sd as [|f' d' Sd' Fd]; subst. rewrite Forall_forall in Fd.
-  cbn [key_runs] in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
+  rewrite key_runs_cons in Hin. destruct (key_runs key d) as [|[k0 fs0] rs] eqn:E.
   - destruct Hin as [Hin | []]. injection Hin as _ <-. repeat constructor.
   - destruct (value_cmp (key f) k0).
     + destruct Hin as [Hin | Hin].
@@ -154,7 +154,7 @@ Proof. induction t as [|l IHl k fs r IHr]; cbn [ixt_size inorder]; [reflexivity 
 
 Lemma kix_runs_c_build : forall key fs, kix_runs_c (build_kindex key fs) <= 2 + length fs.
 Proof.
-  intros key fs. unfold build_kindex. pose proof (key_runs_length key fs) as Lr.
+  intros key fs. rewrite build_kindex_eq. pose proof (key_runs_length key fs) as Lr.
   destruct (keys_sorted (key_runs key fs)); [| cbn [kix_runs_c]; lia].
   pose proof (ixt_mk_inorder (length (key_runs key fs)) (length (key_runs key fs)) (key_runs key fs)) as Hin.
   destruct (ixt_mk (length (key_runs key fs)) (length (key_runs key fs)) (key_runs key fs)) as [t rest].
