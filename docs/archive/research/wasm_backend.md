@@ -255,6 +255,16 @@ nodes in). The machine-code proof of `f_closure2` (an `inst_ok`/`inst_okF`
 instance) and a sparse-id representation remain open (tickets #201,
 #202); #203 is the quiet-machine comparison with Node.
 
+Status of the machine-code proof (2026-11-16, branch speed/closure): the
+pieces are proved in `theories/WasmClosure*.v` (scans, edge range and run
+index, setup tail, the edge, queue and level loops of the search with
+marked = `creach` and depth bounded by the levels, the marking, queueing,
+key choice and emit loops, and the key loop's value-level invariant
+`WasmClosureKeys.KINV`/`key_step`). Left (ticket #223): the emit step of
+`WasmClosureMain.key_body_ok`, the key loop, the end of `clq_body`, the
+composition of the setup, `closure_inst`/`closure_instF`, and the library
+registration. `f_closure2` itself is unchanged.
+
 Wasm instructions per retained tick (reach-200, one source,
 `OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed
 sequence's length): `=rc` 235K before; 145K with the keyed seed alone
