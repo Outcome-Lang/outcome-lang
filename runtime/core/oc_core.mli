@@ -11132,6 +11132,44 @@ val f_append_p : rpiece list -> gty list -> func option
 
 val f_cmp_ii : func
 
+val clq_max64 : Big_int_Z.big_int
+
+val clq_min64 : Big_int_Z.big_int
+
+val clq_rowa : int -> int -> instr list
+
+val clq_incr : int -> instr list
+
+val clq_fori : int -> int -> instr list -> instr list
+
+val clq_mm : int -> instr list
+
+val clq_scan : int -> int -> int -> instr list
+
+val clq_epre : int -> instr list
+
+val clq_runp : int -> int -> instr list
+
+val clq_epass : int -> instr list
+
+val clq_setup : int -> instr list
+
+val clq_push : int -> instr list
+
+val clq_bound : int -> Big_int_Z.big_int -> instr list
+
+val clq_bfs : int -> instr list
+
+val clq_emit : int -> instr list
+
+val clq_group : int -> instr list
+
+val clq_body : int -> int -> instr list
+
+val clq_locals : vt list
+
+val f_closure2 : bool -> func
+
 val inline_tree : gty -> bool
 
 val f_arr_list : gty -> func
@@ -11749,44 +11787,6 @@ val count_prog : int -> gprog -> gprog
 val fuse_lines_count : int -> gprog -> gprog
 
 val fuse_count : int -> gprog -> gprog
-
-val clq_max64 : Big_int_Z.big_int
-
-val clq_min64 : Big_int_Z.big_int
-
-val clq_rowa : int -> int -> instr list
-
-val clq_incr : int -> instr list
-
-val clq_fori : int -> int -> instr list -> instr list
-
-val clq_mm : int -> instr list
-
-val clq_scan : int -> int -> int -> instr list
-
-val clq_epre : int -> instr list
-
-val clq_runp : int -> int -> instr list
-
-val clq_epass : int -> instr list
-
-val clq_setup : int -> instr list
-
-val clq_push : int -> instr list
-
-val clq_bound : int -> Big_int_Z.big_int -> instr list
-
-val clq_bfs : int -> instr list
-
-val clq_emit : int -> instr list
-
-val clq_group : int -> instr list
-
-val clq_body : int -> int -> instr list
-
-val clq_locals : vt list
-
-val f_closure2 : bool -> func
 
 type wire =
 | WBytes of char list
