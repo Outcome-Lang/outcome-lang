@@ -7117,6 +7117,29 @@ val ord_with : rule -> literal list -> rule
 
 val ord_rule : reldecl list -> rel list -> rule -> rule
 
+val ord_input : reldecl list -> rel -> bool
+
+val any_bound : string list -> pat list -> bool
+
+val sord_score :
+  reldecl list -> rel list -> rel list -> string list -> literal -> int option
+
+val sbest :
+  (string list -> literal -> int option) -> string list -> int -> literal
+  list -> (int * int) option -> (int * int) option
+
+val sgo :
+  (string list -> literal -> int option) -> int -> string list -> literal
+  list -> literal list
+
+val sord_slow :
+  reldecl list -> rel list -> rel list -> string list -> literal list -> int
+
+val sord_body :
+  reldecl list -> rel list -> rel list -> literal list -> literal list
+
+val sord_rule : reldecl list -> rel list -> rel list -> rule -> rule
+
 module NatOTF :
  sig
   type t = int
@@ -7497,7 +7520,13 @@ type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
                 is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
-val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
+val sp_ixr : rel list -> splan -> rel list
+
+val sp_prs : reldecl list -> rel list -> splan -> prule list -> prule list
+
+val isplan_of :
+  reldecl list -> rel list -> itab -> rdmap -> (splan * prule list) -> isplan
+  option
 
 val istratum : int -> isplan -> itab -> imap -> (itab * imap) option
 

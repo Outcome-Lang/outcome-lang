@@ -345,3 +345,8 @@
  (name next_order)
  (modules next_order)
  (libraries oc_core ollang zarith))
+
+(test
+ (name stratum_order)
+ (modules stratum_order)
+ (libraries oc_core ollang zarith))

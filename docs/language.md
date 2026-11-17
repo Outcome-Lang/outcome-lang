@@ -160,6 +160,20 @@ SQLite and paging them in would need to know which facts a tick can read before 
 it, which is what incremental evaluation provides. Until then, the limit is the
 machine's memory.
 
+The incremental interpreter reads the literals of a rule in an order of its own
+when the written order would scan a relation it can look up instead: in
+`bought(r, o, n) :- purchase(o, c, p), product(p, n), customer(c, _), lookup(r, c)`
+it reads the request `lookup` first, then `customer` by its key and `purchase` by
+the customer column, rather than every purchase for each request. It moves a
+literal only when the new order reads fewer relations by a scan (an input, a
+first-key lookup of an indexed relation and a lookup of a state relation by a
+bound column count as cheap), needs no index the rule's stratum does not build,
+and type-checks; the order never changes a rule's facts (`NextOrder.sord_rule_iff`).
+Next rules and view, output and response rules outside recursion are reordered
+on every tick but the first after a start or restore; recursive rules, the
+first tick, sandboxes (which run on relation names) and the WebAssembly backend
+read bodies as written.
+
 The incremental interpreter can automatically cache secondary equality indexes
 for repeated reads of state relations. No source annotation is required. It waits
 for nine encounters with unchanged rows, skips tables below 128 rows, and keeps
