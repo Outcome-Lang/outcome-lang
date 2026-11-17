@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -774,6 +774,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PCmp, [YT [ta; tb]; YT b] => if cmp_row [ta; tb] b then Some (YI, f_rowcmpL [ta; tb]) else None
   (* the fusion pass's group fold over a table, dense keys only ([WasmTabFoldPCall.tabfold_inst]) *)
   | PGroupFoldT _ _ _ _ _ _, _ => WasmTabFoldPCall.tabfold_st p ats
+  (* the fusion pass's group fold over pairs [((k), (a, b))] ([WasmGroupFoldPCall.gfold_st]) *)
+  | PGroupFold _ _ _ _, _ => WasmGroupFoldPCall.gfold_st p ats
   | _, _ => None
   end.
 
@@ -790,6 +792,7 @@ Proof.
   | match ?x with _ => _ end = Some _ => let E := fresh "E" in destruct x eqn:E; try discriminate H
   end;
   try exact (WasmTabFoldPCall.tabfold_st_ok _ _ _ _ _ H);
+  try exact (WasmGroupFoldPCall.gfold_st_ok proved_lib_st _ _ _ _ eq_refl H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;

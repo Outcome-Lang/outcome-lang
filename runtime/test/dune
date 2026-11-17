@@ -264,6 +264,25 @@
  (modules tabfold_wasm_agree)
  (libraries oc_core zarith wasmrt))
 
+; PGroupFold's proved instance (WasmGroupFoldP.f_gfold_p) through wasmtime
+; against prim_sem; skipped without wasmtime.
+(test
+ (name gfold_wasm_agree)
+ (modules gfold_wasm_agree)
+ (libraries oc_core zarith wasmrt))
+
+; The fused report steps through Wasm under the proved library on ticks that
+; reach their PGroupFold (several requests, another path, none) and on ticks
+; that do not, against ist_tick; skipped without wasmtime.
+(test
+ (name report_fuse_wasm)
+ (modules report_fuse_wasm)
+ (libraries oc_core ollang gir_hook girwasm wasmrt zarith)
+ (action
+  (progn
+   (setenv OL_WASM_LIB proved (setenv OL_WASM_FUSE 1 (run %{test} ../../../../bench/suite/report.ol)))
+   (setenv OL_WASM_LIB proved_ins (setenv OL_WASM_FUSE 1 (run %{test} ../../../../bench/suite/report_kept.ol))))))
+
 ; Experimental reach closure and memo against the reference evaluator.
 (test
  (name wasm_reach)

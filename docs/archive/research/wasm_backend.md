@@ -7567,6 +7567,21 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   within a very noisy shared machine). Under `OL_WASM_LIB=proved` the
   fused report steps now lack only `PGroupFold` (#232), and
   report-kept also the in-place `PInsRows` (`proved_ins`).
+- **#232, PGroupFold proved (2026-11-16, branch `speed/pgroupfold`).**
+  `WasmGroupFoldP.f_gfold_p` (in `WasmLib.st_inst` through
+  `WasmGroupFoldPCall.gfold_st`) is `PGroupFold` of the integer sum over
+  any `list<((int), (int, int))>`: `f_sortv`'s body inline (an instance
+  cannot call another; `WasmGroupFoldPSort.sortv_body` is `sortv_run` for
+  the body run in place), one allocation of 40 bytes per sorted row, a
+  scan from the last row down (current key, its sum, a range flag; a cell
+  where the key changes, `WasmTabFoldPEmit`'s layout). Proved:
+  `gfold_inst`/`gfold_instF`, closed; value level
+  `WasmGroupFoldPV.gfold_pairs`. Report's fused step reaches it only in
+  step definition 9 when the one-request check fails (no request, another
+  path, several requests): no suite tick does. With it the fused report
+  steps compile under `OL_WASM_LIB=proved` (report-300x1500) and
+  `proved_ins` (report-kept-300x1500) and agree with `OL_GEN=check`. The
+  mixed library still takes the bench `f_groupfold` (girwasm.ml).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

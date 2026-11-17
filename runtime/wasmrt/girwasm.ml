@@ -124,14 +124,16 @@ let blib : C.prim_lib =
 
 (* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1): the bench
    library's instance for one integer key, (int, int) values and the integer
-   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). Not added
-   under OL_WASM_LIB=proved (or proved_ins), which stay proved instances
-   only. *)
+   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). Under
+   OL_WASM_LIB=proved (or proved_ins) the proved WasmGroupFoldP.f_gfold_p
+   answers it instead (WasmLib.st_inst: the merge sort, then a backward
+   scan); OL_WASM_GFOLD=p (A/B) takes that one in the mixed library too. *)
 let blib : C.prim_lib =
   if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
       match pr, ats with
-      | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ] ->
+      | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ]
+        when Sys.getenv_opt "OL_WASM_GFOLD" <> Some "p" ->
           (match C.prim_rt pr ats with Some rt -> Some (rt, C.f_groupfold z) | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
@@ -978,7 +980,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
