@@ -231,7 +231,10 @@ let blib : C.prim_lib =
    comparison; [WasmRowsList.cmpbL] for rows with list columns, as
    [f_rowcmpL]). Parameters 0 pa, 1 na, 2 pb, 3 nb; locals 4 the index,
    5 and 6 the rows' addresses, 7 scratch. An array of the empty type has
-   no rows: then the counts decide. *)
+   no rows: then the counts decide. Two views of the same rows (a skipped
+   stratum's head against its cached table: GirSkip.head_flag compares
+   them on every tick) are equal at once, as [tabs_eqb] of a table with
+   itself is ([GirSkip.tabs_eqb_refl]), without reading the rows. *)
 let f_tabeq_rows (cmp : int -> int -> int -> int -> C.gty list -> C.instr) (ts : C.gty list) : C.func =
   let z n = Big_int_Z.big_int_of_int n in
   let rs = C.msize (C.YT ts) in
@@ -239,6 +242,7 @@ let f_tabeq_rows (cmp : int -> int -> int -> int -> C.gty list -> C.instr) (ts :
   { C.fn_params = [C.I32; C.I32; C.I32; C.I32]; C.fn_results = [C.I32]; C.fn_locals = [C.I32; C.I32; C.I32; C.I32];
     C.fn_body =
       [C.ILocalGet 1; C.ILocalGet 3; C.IRel (C.I32, C.RNe); C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
+       C.ILocalGet 0; C.ILocalGet 2; C.IRel (C.I32, C.REq); C.IIf0 (None, [C.IConst (C.I32, z 1); C.IReturn], []);
        C.IConst (C.I32, z 0); C.ILocalSet 4;
        C.IBlock (None, [C.ILoop (None,
          [C.ILocalGet 4; C.ILocalGet 1; C.IRel (C.I32, C.RGeU); C.IBrIf 1]
