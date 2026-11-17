@@ -228,10 +228,11 @@ let blib : C.prim_lib =
    whether two arrays of flat rows hold the same rows in order. Equal
    counts, then each pair of rows by the row comparison [WasmRows.cmpb]
    (as [WasmLib.f_rowcmp_g]; function 1 is the library's string
-   comparison). Parameters 0 pa, 1 na, 2 pb, 3 nb; locals 4 the index,
+   comparison; [WasmRowsList.cmpbL] for rows with list columns, as
+   [f_rowcmpL]). Parameters 0 pa, 1 na, 2 pb, 3 nb; locals 4 the index,
    5 and 6 the rows' addresses, 7 scratch. An array of the empty type has
    no rows: then the counts decide. *)
-let f_tabeq_flat (ts : C.gty list) : C.func =
+let f_tabeq_rows (cmp : int -> int -> int -> int -> C.gty list -> C.instr) (ts : C.gty list) : C.func =
   let z n = Big_int_Z.big_int_of_int n in
   let rs = C.msize (C.YT ts) in
   let addr base = [C.ILocalGet base; C.ILocalGet 4; C.IConst (C.I32, rs); C.IBin (C.I32, C.BMul0); C.IBin (C.I32, C.BAdd0)] in
@@ -242,7 +243,7 @@ let f_tabeq_flat (ts : C.gty list) : C.func =
        C.IBlock (None, [C.ILoop (None,
          [C.ILocalGet 4; C.ILocalGet 1; C.IRel (C.I32, C.RGeU); C.IBrIf 1]
          @ addr 0 @ [C.ILocalSet 5] @ addr 2 @ [C.ILocalSet 6]
-         @ [C.cmpb 1 5 6 7 ts; C.IEqz C.I64; C.IEqz C.I32; C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
+         @ [cmp 1 5 6 7 ts; C.IEqz C.I64; C.IEqz C.I32; C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
             C.ILocalGet 4; C.IConst (C.I32, z 1); C.IBin (C.I32, C.BAdd0); C.ILocalSet 4; C.IBr 0])]);
        C.IConst (C.I32, z 1)] }
 
@@ -259,7 +260,8 @@ let blib : C.prim_lib =
         | Some _ as found -> found
         | None ->
             match p, args with
-            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when a = b && List.for_all flat_gty a -> Some (C.YB, f_tabeq_flat a)
+            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when a = b && List.for_all flat_gty a -> Some (C.YB, f_tabeq_rows C.cmpb a)
+            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when C.cmp_row a b -> Some (C.YB, f_tabeq_rows C.cmpbL a)
             | C.PTabEq _, ([C.YA C.YBot; C.YA _] | [C.YA _; C.YA C.YBot]) -> Some (C.YB, f_tabeq_counts)
             | _ -> None) }
 
@@ -902,7 +904,12 @@ let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
 let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
-      let rows = outs @ sts @ sts in
+      (* each carried table's added and removed rows: a table with a list
+         column is one of genw's cache tables, which add and remove none,
+         so its rows are given no columns (the compiler's row results are flat) *)
+      let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
+      let rsts = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) sts in
+      let rows = outs @ rsts @ rsts in
       if Sys.getenv_opt "OL_WASM_DIAG" = Some "2" then begin
         (* the step program's shape: each definition and the main, shallowly *)
         List.iteri (fun i d -> Printf.eprintf "diag step def %d: %s
@@ -919,7 +926,9 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
         blib.C.pl_inst pr ats) } in
       let compile = if not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1")
-        then Structured_codegen.carried else if keep_view then C.compile_carried_v else C.compile_carried in
+        then Structured_codegen.carried
+        else if keep_view then (fun lib st ld dm ins sts rows -> C.compile_carried_v lib st ld dm ins sts rsts rows)
+        else C.compile_carried in
       match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
@@ -1224,6 +1233,11 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
   let last_rows = ref None in
   (* clear, then the tables built from [facts]; the carried region's size
      after it is the live size *)
+  (* set by a load: the next step runs every stratum of genw's code (its
+     caches are not from a tick) and may keep its whole arena (a cache table
+     with a list column); that step's carried size becomes the live size,
+     instead of reclaiming at once and loading again *)
+  let fresh_load = ref false in
   let load_facts facts =
     cache_clear ();
     match Wasmrt.call clear [||] with
@@ -1231,7 +1245,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
-            | Some top -> bottom := base; live := top - base; next_base := -1; cache_reserve top
+            | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; cache_reserve top
             | None -> false)
         | _ -> false)
     | None -> false
@@ -1244,6 +1258,8 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     next_base := -1;
     match Wasmrt.global_get i ctop with
     | -1 -> valid := false
+    | top when !fresh_load ->
+        fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in
         let ok =

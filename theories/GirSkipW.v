@@ -56,10 +56,25 @@ Definition wnames (n : nat) : list rel := map (fun j => tildes (S j)) (seq 0 n).
 (** Columns a carried table can have without making the module structured. *)
 Definition flat_ty (t : ty) : bool := match t with TInt | TBool | TStr | TUnit => true | _ => false end.
 
-(** A stratum whose heads' tables are carried: every head has flat columns. *)
+(** List columns the host can carry: lists of flat values or of
+    right-nested pairs of them (an aggregate's collected tuples). *)
+Fixpoint elem_ok (t : ty) : bool := match t with TProd a b => flat_ty a && elem_ok b | _ => flat_ty t end.
+Definition cache_ty (t : ty) : bool := match t with TList te => elem_ok te | _ => flat_ty t end.
+
+Definition heads_ok (D : list reldecl) (ok : ty -> bool) (rs : list rule) : bool :=
+  forallb (fun h => match cols D h with Some ts => forallb ok ts | None => false end) (dedup_rels (map head rs)).
+
+(** Whether a stratum reads an input relation (it runs whenever requests come). *)
+Definition reads_input (D : list reldecl) (rs : list rule) : bool :=
+  existsb (fun x => match grole_of D x with Some Input => true | _ => false end) (stratum_rels rs).
+
+(** A stratum whose heads' tables are carried: every head has flat columns,
+    or carriable list columns and the stratum reads no input (a table with a
+    list column costs the host more to keep, and a stratum that reads an
+    input runs whenever requests come). Which strata are cached decides
+    speed only. *)
 Definition cacheable (D : list reldecl) (rs : list rule) : bool :=
-  forallb (fun h => match cols D h with Some ts => forallb flat_ty ts | None => false end)
-    (dedup_rels (map head rs)).
+  heads_ok D flat_ty rs || (heads_ok D cache_ty rs && negb (reads_input D rs)).
 
 (** A stratum that runs on every tick (its heads are not carried): its
     dirty flag as [skip_stratum] computes it, its code, and each head
@@ -145,7 +160,10 @@ Definition genw (fuel : nat) (p : prog) : option gcodec :=
                        ++ (map (fun x => XGlob (snd x)) nexts ++ nils (S m))
                        ++ (map (fun x => XGlob (fst (fst x))) nexts
                            ++ map XGlob hT ++ [one_row (oflags ++ [gtrue])]))) in
-  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 (k + m)) (stys ++ htys)))
+  (* the state tables from their facts; the head tables empty, typed, not
+     read from the (empty) inputs the host gives for them *)
+  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys)
+                        ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys)
                        (XTup (map XGlob (seq nc (k + m)) ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])])) in
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys) ++ nils (S m))) in
   Some (mk_gcodec step load dump R outs K).
@@ -406,8 +424,8 @@ Lemma genw_shape : forall fuel p g, genw fuel p = Some g ->
     gk_states g = states_of p ++ wnames (S (length (wheads p))) /\
     rstrict (states_of p ++ wnames (S (length (wheads p)))) = true /\
     rstrict (rsort (map rname (decls p))) = true /\
-    gk_load g = mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)])
-                                (combine (seq 0 (length (states_of p) + length (wheads p))) (stys ++ htys)))
+    gk_load g = mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 (length (states_of p))) stys)
+                          ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys)
                          (XTup (map XGlob (seq (length (states_of p) + length (wheads p) + 1)
                                                (length (states_of p) + length (wheads p)))
                                 ++ [one_row (map (fun _ => gtrue) (rsort (map rname (decls p))) ++ [gfalse])])).
@@ -460,8 +478,8 @@ Proof.
   assert (LGin : length Gin = k + m + 1) by (unfold Gin; rewrite !length_map; exact LK).
   destruct (run_defs Gin _) as [G'|] eqn:HG'; [| discriminate].
   destruct (run_defs_nth _ Gin G' HG') as [vs [-> [Lvs Hvs]]].
-  rewrite length_map, length_combine, length_seq, length_app, Lst, Lht in Lvs.
-  replace (Init.Nat.min (k + m) (k + m)) with (k + m) in Lvs by lia.
+  rewrite length_app, !length_map, length_combine, length_seq, Lst, Lht in Lvs.
+  replace (Init.Nat.min k k) with k in Lvs by lia.
   rewrite geval_tup in Hl.
   set (L := map XGlob (seq (k + m + 1) (k + m)) ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])]) in Hl.
   destruct (gevals (Gin ++ vs) [] L) as [tv|] eqn:Hev; [| discriminate].
@@ -475,9 +493,9 @@ Proof.
     intros j h Hj. fold states in Hj. assert (Hjk : j < k) by (apply nth_error_Some_length' in Hj; exact Hj).
     destruct (all_some_nth (lookup tys) states stys j h Hstys Hj) as [ts [Hts Hsj]].
     destruct (Hvs j (XPrim PArr [enc_rows j ts])) as [v [Hv Gv]].
-    { rewrite nth_error_map. rewrite (nth_error_combine' (seq 0 (k + m)) (stys ++ htys) j j ts); [reflexivity | |].
-      - rewrite nth_error_seq' by lia. reflexivity.
-      - rewrite nth_error_app1 by lia. exact Hsj. }
+    { rewrite nth_error_app1 by (rewrite length_map, length_combine, length_seq, Lst; lia).
+      rewrite nth_error_map. rewrite (nth_error_combine' (seq 0 k) stys j j ts); [reflexivity | | exact Hsj].
+      rewrite nth_error_seq' by lia. reflexivity. }
     assert (HKj : nth_error K j = Some h) by (unfold K; rewrite nth_error_app1 by lia; exact Hj).
     assert (HGi : nth_error (Gin ++ firstn j vs) j = Some (raw_rows (rel_args h s))).
     { rewrite nth_error_app1 by lia. unfold Gin. rewrite !nth_error_map, HKj. reflexivity. }

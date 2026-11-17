@@ -42,12 +42,20 @@ proofs) and changes only the frame around them:
   `XIf true (XGlob c) (PArr [XNil])` (in Wasm a `YA` view of the header,
   `coerce`; in GIR the carried value), and genm's code gets the views where
   it had the carried globals, so both branches of its tuples are arrays;
-- a stratum is cached only when all its heads have flat columns (a list
-  column would make the module structured, and the flat epilogue does not
-  keep list cells); the others run every tick but flag their heads with the
-  stratum's dirty flag (`plain_stratum`: a stratum whose relations kept
-  their facts computes the same heads, `saturate_ref_frame`), so their
-  readers are still skipped;
+- a stratum is cached when its heads have flat columns, or columns that
+  are lists of flat values or of right-nested pairs of them and it reads
+  no input (an aggregate's collect, `h#aggN(..., xs)`, which every
+  aggregate expands to; first measured without this, tally and ledger
+  reads stayed O(rows) because those collects ran every tick); the others
+  run every tick but flag their heads with the stratum's dirty flag
+  (`plain_stratum`: a stratum whose relations kept their facts computes the
+  same heads, `saturate_ref_frame`), so their readers are still skipped.
+  A cache table with a list column has its added/removed rows given no
+  columns (they are always empty; the row results stay flat), and when the
+  step rewrites it the epilogue keeps the whole arena (`deep_keep`: the
+  flat epilogue copies strings, not list cells); the host takes the carried
+  size after the first step following a load as the live size, so that
+  step's kept arena does not trigger a reclaim (and another load) at once;
 - the load builds every table from its input rows (`PArr [enc_rows i ts]`,
   correctly typed; the host passes no rows for the cache tables) and the
   flags row all set, not from a tick: after a load or a reclaim the first

@@ -9720,6 +9720,14 @@ val wnames : int -> rel list
 
 val flat_ty : ty -> bool
 
+val elem_ok0 : ty -> bool
+
+val cache_ty : ty -> bool
+
+val heads_ok : reldecl list -> (ty -> bool) -> rule list -> bool
+
+val reads_input : reldecl list -> rule list -> bool
+
 val cacheable : reldecl list -> rule list -> bool
 
 val plain_stratum : int -> mstate -> rule list -> mstate option
@@ -11645,6 +11653,8 @@ val counts_pro_v : int -> int list -> int list -> instr list
 
 val keep_low : int -> int -> instr list
 
+val deep_keep : int -> int -> instr list
+
 val keep_tabs_v :
   int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
   list -> ty list list -> instr list
@@ -11655,7 +11665,7 @@ val cstep_v :
 
 val compile_carried_v :
   prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
-  list list -> wmodule option
+  list list -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list

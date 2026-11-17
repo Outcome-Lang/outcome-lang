@@ -39648,13 +39648,41 @@ let flat_ty = function
 | TList _ -> false
 | _ -> true
 
+(** val elem_ok0 : ty -> bool **)
+
+let rec elem_ok0 t0 = match t0 with
+| TProd (a, b0) -> (&&) (flat_ty a) (elem_ok0 b0)
+| _ -> flat_ty t0
+
+(** val cache_ty : ty -> bool **)
+
+let cache_ty t0 = match t0 with
+| TList te -> elem_ok0 te
+| _ -> flat_ty t0
+
+(** val heads_ok : reldecl list -> (ty -> bool) -> rule list -> bool **)
+
+let heads_ok d ok rs =
+  forallb (fun h ->
+    match cols d h with
+    | Some ts -> forallb ok ts
+    | None -> false) (dedup_rels (List.map (fun r -> r.head) rs))
+
+(** val reads_input : reldecl list -> rule list -> bool **)
+
+let reads_input d rs =
+  existsb (fun x ->
+    match grole_of d x with
+    | Some r -> (match r with
+                 | Input -> true
+                 | _ -> false)
+    | None -> false) (stratum_rels rs)
+
 (** val cacheable : reldecl list -> rule list -> bool **)
 
 let cacheable d rs =
-  forallb (fun h ->
-    match cols d h with
-    | Some ts -> forallb flat_ty ts
-    | None -> false) (dedup_rels (List.map (fun r -> r.head) rs))
+  (||) (heads_ok d flat_ty rs)
+    ((&&) (heads_ok d cache_ty rs) (negb (reads_input d rs)))
 
 (** val plain_stratum : int -> mstate -> rule list -> mstate option **)
 
@@ -39843,10 +39871,13 @@ let genw fuel p =
                                            (List.append oflags (gtrue :: []))) :: []))))))) }
                             in
                             let load = { gp_defs =
-                              (List.map (fun jt -> XPrim (PArr,
-                                ((enc_rows (fst jt) (snd jt)) :: [])))
-                                (combine (seq 0 (add k0 m))
-                                  (List.append stys htys)));
+                              (List.append
+                                (List.map (fun jt -> XPrim (PArr,
+                                  ((enc_rows (fst jt) (snd jt)) :: [])))
+                                  (combine (seq 0 k0) stys))
+                                (List.map (fun ts -> XPrim (PArr, ((XPrim
+                                  ((PSortRows ts), (XNil :: []))) :: [])))
+                                  htys));
                               gp_main = (XTup
                               (List.append
                                 (List.map (fun x -> XGlob x)
@@ -62315,6 +62346,18 @@ let keep_low j kp0 =
   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
   Big_int_Z.unit_big_int))))) :: [])))))) :: []))))))))))
 
+(** val deep_keep : int -> int -> instr list **)
+
+let deep_keep j kf =
+  let h = Z.of_N (tab_hdr j) in
+  (IConst (I32, h)) :: ((ILoad (I32, None, (Big_int_Z.mult_int_big_int 2
+  (Big_int_Z.mult_int_big_int 2
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+  Big_int_Z.unit_big_int))))) :: ((IConst (I32, h)) :: ((ILoad (I32, None,
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+  Big_int_Z.unit_big_int)))) :: ((IRel (I32, RLtU)) :: ((IIf0 (None, ((IConst
+  (I32, Big_int_Z.unit_big_int)) :: ((ILocalSet kf) :: [])), [])) :: [])))))
+
 (** val keep_tabs_v :
     int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
     list -> ty list list -> instr list **)
@@ -62332,10 +62375,12 @@ let rec keep_tabs_v kp ke ks kl kd kf kq j kps tgs sts =
           List.append (match t0 with
                        | YA _ -> keep_low j kp0
                        | _ -> [])
-            (List.append (move_tab kp kq kd kf j tys)
-              (List.append (keep_tab kp ke ks kl kd kf j tys)
-                (keep_tabs_v kp ke ks kl kd kf kq (Stdlib.Int.succ j) kps'
-                  tgs' sts')))))
+            (List.append
+              (if forallb flat_col tys then [] else deep_keep j kf)
+              (List.append (move_tab kp kq kd kf j tys)
+                (List.append (keep_tab kp ke ks kl kd kf j tys)
+                  (keep_tabs_v kp ke ks kl kd kf kq (Stdlib.Int.succ j) kps'
+                    tgs' sts'))))))
 
 (** val cstep_v :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
@@ -62430,9 +62475,9 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
 
 (** val compile_carried_v :
     prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
-    list list -> wmodule option **)
+    list list -> ty list list -> wmodule option **)
 
-let compile_carried_v l0 step0 load dump ins2 sts outs =
+let compile_carried_v l0 step0 load dump ins2 sts dsts outs =
   let k0 = length sts in
   let db0 = heap_base k0 in
   (match cstep_v l0 db0 step0 ins2 sts outs { c_locals = []; c_data = [];
@@ -62442,7 +62487,7 @@ let compile_carried_v l0 step0 load dump ins2 sts outs =
      (match cload l0 db0 load sts c1 with
       | Some p0 ->
         let (fl, c2) = p0 in
-        (match cdump l0 db0 dump sts c2 with
+        (match cdump l0 db0 dump dsts c2 with
          | Some p1 ->
            let (fd, c3) = p1 in
            let top = round8 (N.add db0 (N.of_nat (length c3.c_data))) in

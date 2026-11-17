@@ -47,11 +47,21 @@ Definition keep_low (j kp0 : nat) : list instr :=
    IIf None [IConst I32 h; IConst I32 0; IStore I32 None 12]
             [IConst I32 h; IConst I32 h; ILoad I32 None 4; IStore I32 None 12]].
 
-(** As [keep_tabs], with [keep_low] for array results. *)
+(** A table with a list column: when its rows are not the step-start rows
+    (the low-water word below the count), the whole arena is kept ([kf]
+    := 1), since [keep_tab] copies strings but not list cells. *)
+Definition deep_keep (j kf : nat) : list instr :=
+  let h := Z.of_N (tab_hdr j) in
+  [IConst I32 h; ILoad I32 None 12; IConst I32 h; ILoad I32 None 4; IRel I32 RLtU;
+   IIf None [IConst I32 1; ILocalSet kf] []].
+
+(** As [keep_tabs], with [keep_low] for array results and [deep_keep] for
+    tables with a list column. *)
 Fixpoint keep_tabs_v (kp ke ks kl kd kf kq : nat) (j : nat) (kps : list nat) (tgs : list gty) (sts : list (list ty)) : list instr :=
   match tgs, sts, kps with
   | t :: tgs', tys :: sts', kp0 :: kps' =>
       (match t with YA _ => keep_low j kp0 | _ => [] end) ++
+      (if forallb flat_col tys then [] else deep_keep j kf) ++
       move_tab kp kq kd kf j tys ++ keep_tab kp ke ks kl kd kf j tys ++ keep_tabs_v kp ke ks kl kd kf kq (S j) kps' tgs' sts'
   | _, _, _ => []
   end.
@@ -93,13 +103,14 @@ Definition cstep_v (L : prim_lib) (db : N) (p : gprog) (ins sts outs : list (lis
     end
   else None.
 
-(** [GirWasm.compile_carried] with [cstep_v]. *)
-Definition compile_carried_v (L : prim_lib) (step load dump : gprog) (ins sts outs : list (list ty)) : option wmodule :=
+(** [GirWasm.compile_carried] with [cstep_v]; [dsts]: the dump's row
+    schemas (a carried table the dump gives no rows for may have any). *)
+Definition compile_carried_v (L : prim_lib) (step load dump : gprog) (ins sts dsts outs : list (list ty)) : option wmodule :=
   let k := List.length sts in
   let db := heap_base k in
   do '(fs, c1) <- cstep_v L db step ins sts outs (mk_cst [] [] []);
   do '(fl, c2) <- cload L db load sts c1;
-  do '(fd, c3) <- cdump L db dump sts c2;
+  do '(fd, c3) <- cdump L db dump dsts c2;
   let top := round8 (db + N.of_nat (List.length (c_data c3))) in
   let b := (inst_base L + List.length (c_insts c3))%nat in
   Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c3 ++ [reset_carried; clear_func top; fl; fs; fd])
