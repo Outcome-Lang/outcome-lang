@@ -7963,7 +7963,7 @@ val minc : bool -> gmap -> value list -> value -> gmap
 
 val mdec : bool -> gmap -> value list -> value -> gmap
 
-val gstep0 : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap
+val agstep : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap
 
 val gadd : oracle -> ashape -> bool -> gmap -> fact list -> gmap
 
@@ -9916,7 +9916,7 @@ val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
 
-type gstep1 = { gp_old : gst; gp_new : gst; gp_step : cstep }
+type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
 val gst_new_with :
   bool -> int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
@@ -9928,7 +9928,7 @@ val gst_new_config :
 val gst_new :
   int -> prog -> rel list -> key0 list -> db -> gkind option -> gst
 
-val gst_set : gst -> db -> gstep1
+val gst_set : gst -> db -> gstep0
 
 val loadable : prog -> db -> bool
 
@@ -9940,9 +9940,9 @@ val retag : ctabs -> ctabs
 
 val pre : gkind -> ctabs -> ctabs
 
-val gst_tick : gst -> bool -> db -> (gstep1 * db) option
+val gst_tick : gst -> bool -> db -> (gstep0 * db) option
 
-val gst_tick_compiled : gst -> bool -> db -> (gstep1 * db) option
+val gst_tick_compiled : gst -> bool -> db -> (gstep0 * db) option
 
 val wc_zeros : int -> char list
 

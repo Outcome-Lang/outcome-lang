@@ -591,17 +591,17 @@ Qed.
 
 (** *** Many facts *)
 
-Definition gstep (o : oracle) (sh : ashape) (proj : bool) (add : bool) (G : gmap) (f : fact) : gmap :=
+Definition agstep (o : oracle) (sh : ashape) (proj : bool) (add : bool) (G : gmap) (f : fact) : gmap :=
   match pair_at o sh f with
   | Some (k, v) => if add then minc proj G k v else mdec proj G k v
   | None => G
   end.
 
 Definition gadd (o : oracle) (sh : ashape) (proj : bool) (G : gmap) (L : list fact) : gmap :=
-  fold_left (gstep o sh proj true) L G.
+  fold_left (agstep o sh proj true) L G.
 
 Definition gsub (o : oracle) (sh : ashape) (proj : bool) (G : gmap) (L : list fact) : gmap :=
-  fold_left (gstep o sh proj false) L G.
+  fold_left (agstep o sh proj false) L G.
 
 Lemma ccount_cons : forall o sh f L k v,
   ccount o sh (f :: L) k v = (if kv_is k v (pair_at o sh f) then 1 else 0) + ccount o sh L k v.
@@ -616,11 +616,11 @@ Lemma gadd_count : forall o sh proj L G, gmap_wf proj G ->
 Proof.
   intros o sh proj L. induction L as [|f L IH]; intros G W.
   - split; [exact W | intros k v; unfold ccount; cbn; lia].
-  - unfold gadd. cbn [fold_left]. fold (gadd o sh proj (gstep o sh proj true G f) L).
-    assert (W1 : gmap_wf proj (gstep o sh proj true G f)).
-    { unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [apply minc_wf, W | exact W]. }
+  - unfold gadd. cbn [fold_left]. fold (gadd o sh proj (agstep o sh proj true G f) L).
+    assert (W1 : gmap_wf proj (agstep o sh proj true G f)).
+    { unfold agstep. destruct (pair_at o sh f) as [[k v]|]; [apply minc_wf, W | exact W]. }
     destruct (IH _ W1) as [W2 H2]. split; [exact W2 |]. intros k v. rewrite H2, ccount_cons.
-    unfold gstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
+    unfold agstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
     + rewrite (minc_count proj G k0 v0 k v W), kv_is_hit. unfold kv_hit. lia.
     + cbn [kv_is]. lia.
 Qed.
@@ -632,15 +632,15 @@ Lemma gsub_count : forall o sh proj L G, gmap_wf proj G ->
 Proof.
   intros o sh proj L. induction L as [|f L IH]; intros G W Hle.
   - split; [exact W | intros k v; unfold ccount; cbn; lia].
-  - unfold gsub. cbn [fold_left]. fold (gsub o sh proj (gstep o sh proj false G f) L).
-    assert (W1 : gmap_wf proj (gstep o sh proj false G f)).
-    { unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [apply mdec_wf, W | exact W]. }
-    assert (C1 : forall k v, gcount_of (gstep o sh proj false G f) k v =
+  - unfold gsub. cbn [fold_left]. fold (gsub o sh proj (agstep o sh proj false G f) L).
+    assert (W1 : gmap_wf proj (agstep o sh proj false G f)).
+    { unfold agstep. destruct (pair_at o sh f) as [[k v]|]; [apply mdec_wf, W | exact W]. }
+    assert (C1 : forall k v, gcount_of (agstep o sh proj false G f) k v =
                              gcount_of G k v - (if kv_is k v (pair_at o sh f) then 1 else 0)).
-    { intros k v. unfold gstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
+    { intros k v. unfold agstep. destruct (pair_at o sh f) as [[k0 v0]|] eqn:Ep.
       - rewrite (mdec_count proj G k0 v0 k v W), kv_is_hit. reflexivity.
       - cbn [kv_is]. lia. }
-    assert (Hle1 : forall k v, ccount o sh L k v <= gcount_of (gstep o sh proj false G f) k v).
+    assert (Hle1 : forall k v, ccount o sh L k v <= gcount_of (agstep o sh proj false G f) k v).
     { intros k v. rewrite C1. specialize (Hle k v). rewrite ccount_cons in Hle. lia. }
     destruct (IH _ W1 Hle1) as [W2 H2]. split; [exact W2 |]. intros k v.
     rewrite H2, C1. specialize (Hle k v). rewrite ccount_cons in Hle |- *. lia.
@@ -1463,10 +1463,10 @@ Proof.
 Qed.
 
 Lemma gstep_ext : forall o1 o2 sh proj add L G, (forall f, pair_at o1 sh f = pair_at o2 sh f) ->
-  fold_left (gstep o1 sh proj add) L G = fold_left (gstep o2 sh proj add) L G.
+  fold_left (agstep o1 sh proj add) L G = fold_left (agstep o2 sh proj add) L G.
 Proof.
   intros o1 o2 sh proj add L. induction L as [|f L IH]; intros G H; [reflexivity |]. cbn [fold_left].
-  replace (gstep o1 sh proj add G f) with (gstep o2 sh proj add G f) by (unfold gstep; rewrite (H f); reflexivity).
+  replace (agstep o1 sh proj add G f) with (agstep o2 sh proj add G f) by (unfold agstep; rewrite (H f); reflexivity).
   apply IH, H.
 Qed.
 
@@ -1633,10 +1633,10 @@ Proof.
     rewrite E1. exact (H _ g0 f F0 Ef).
 Qed.
 
-Lemma gsteps_afacts : forall A o sh proj add L G, afacts_ok A G -> afacts_ok A (fold_left (gstep o sh proj add) L G).
+Lemma gsteps_afacts : forall A o sh proj add L G, afacts_ok A G -> afacts_ok A (fold_left (agstep o sh proj add) L G).
 Proof.
   intros A o sh proj add L. induction L as [|f L IH]; intros G H; [exact H |]. cbn [fold_left]. apply IH.
-  unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [| exact H].
+  unfold agstep. destruct (pair_at o sh f) as [[k v]|]; [| exact H].
   destruct add; [apply minc_afacts, H | apply mdec_afacts, H].
 Qed.
 

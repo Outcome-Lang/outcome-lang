@@ -31588,9 +31588,9 @@ let mdec proj g k0 v =
     else VMap.add (list_to_value k0) g' g
   | None -> g
 
-(** val gstep0 : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap **)
+(** val agstep : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap **)
 
-let gstep0 o sh proj add1 g f =
+let agstep o sh proj add1 g f =
   match pair_at o sh f with
   | Some p ->
     let (k0, v) = p in if add1 then minc proj g k0 v else mdec proj g k0 v
@@ -31599,12 +31599,12 @@ let gstep0 o sh proj add1 g f =
 (** val gadd : oracle -> ashape -> bool -> gmap -> fact list -> gmap **)
 
 let gadd o sh proj g l0 =
-  fold_left (gstep0 o sh proj true) l0 g
+  fold_left (agstep o sh proj true) l0 g
 
 (** val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap **)
 
 let gsub o sh proj g l0 =
-  fold_left (gstep0 o sh proj false) l0 g
+  fold_left (agstep o sh proj false) l0 g
 
 type fkind =
 | FCount of Big_int_Z.big_int * Big_int_Z.big_int
@@ -40871,7 +40871,7 @@ let gmode fuel p = function
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
 
-type gstep1 = { gp_old : gst; gp_new : gst; gp_step : cstep }
+type gstep0 = { gp_old : gst; gp_new : gst; gp_step : cstep }
 
 (** val gst_new_with :
     bool -> int -> prog -> rel list -> key0 list -> db -> gkind option -> gst **)
@@ -40900,7 +40900,7 @@ let gst_new_config ids budget fuel p viewers keys0 s mode =
 let gst_new fuel p viewers keys0 s mode =
   gst_new_with true fuel p viewers keys0 s mode
 
-(** val gst_set : gst -> db -> gstep1 **)
+(** val gst_set : gst -> db -> gstep0 **)
 
 let gst_set c s =
   let sp = cst_set c.gs_c s in
@@ -40944,7 +40944,7 @@ let pre kd t0 =
   | KH -> retag t0
   | _ -> t0
 
-(** val gst_tick : gst -> bool -> db -> (gstep1 * db) option **)
+(** val gst_tick : gst -> bool -> db -> (gstep0 * db) option **)
 
 let gst_tick c own inputs =
   let fallback = fun _ ->
@@ -40973,7 +40973,7 @@ let gst_tick c own inputs =
       | None -> fallback ())
    | None -> fallback ())
 
-(** val gst_tick_compiled : gst -> bool -> db -> (gstep1 * db) option **)
+(** val gst_tick_compiled : gst -> bool -> db -> (gstep0 * db) option **)
 
 let gst_tick_compiled c own inputs =
   match c.gs_mode with
