@@ -466,6 +466,15 @@ comparison with Node. Proofs in these files check membership of local
 numbers by computation (`in_b`, `incl_b`): `tauto` in their large
 contexts runs for many minutes.
 
+Reach-200 with the graph kept (`OL_WASM_FUSE=rc`, 2026-11-17, shared
+machine, medians of three alternating benchq launches, every response
+checked): `OL_WASM_LIB=proved` still refuses it, for one instance only,
+`PInsRows` on `[ref<(int, int)>; list<(int, int)>]` (the in-place insertion
+of the kept edges, proved under its own frame contract, #221/#224);
+`OL_WASM_LIB=proved_ins` (proved instances only, that insertion included)
+runs it as fast as the mixed library: 3.60 against 3.48 us a request
+(reachcachebench single), 3.73 against 3.83 us (suite, `OL_SUITE_RETAIN=1`).
+
 Wasm instructions per retained tick (reach-200, one source,
 `OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed
 sequence's length): `=rc` 235K before; 145K with the keyed seed alone
