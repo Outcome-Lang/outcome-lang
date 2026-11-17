@@ -7927,6 +7927,174 @@ val spatch :
   rel list -> int -> itab -> imap -> itab -> db -> db -> imap ->
   secondary_cache -> imap * secondary_cache
 
+val split_last : 'a1 list -> ('a1 list * 'a1) option
+
+val noslot : colop list -> bool
+
+val last_bind : colop list -> bool
+
+val inner_only : int -> ctree -> bool
+
+val outer_args : int -> cexpr list -> ctree list option
+
+val tevals : value list -> ctree list -> value list option
+
+val inner_pres : rel -> colop list -> db -> value list list
+
+val inner_vals : rel -> colop list -> ctree -> db -> value list
+
+val inner_vals_c : rel -> colop list -> cexpr -> db -> value list
+
+type dnat = __dnat Lazy.t
+and __dnat =
+| DNat of int
+
+val dforce : dnat -> int
+
+val vlen : int -> value -> int
+
+type coll = { co_rel : rel; co_os : colop list; co_t : ctree; co_rows : 
+              db; co_val : value; co_len : dnat; co_sorted : bool }
+
+val coll_make : rel -> colop list -> cexpr -> db -> coll
+
+val coll_rows : coll -> db -> coll
+
+val tk_unop_dec : unop -> unop -> bool
+
+val tk_binop_dec : binop -> binop -> bool
+
+val ctree_eq_dec : ctree -> ctree -> bool
+
+val ctree_eqb : ctree -> ctree -> bool
+
+val coll_key : rel -> colop list -> ctree -> coll -> bool
+
+type dcoll = __dcoll Lazy.t
+and __dcoll =
+| DColl of coll
+
+val dc_force : dcoll -> coll
+
+type centry = (rel * int) * dcoll
+
+val centry_key : rel -> colop list -> ctree -> centry -> bool
+
+val coll_store :
+  rel -> colop list -> ctree -> coll -> centry list -> centry list
+
+val coll_obtain :
+  rel -> colop list -> cexpr -> db -> centry list -> coll * centry list
+
+val entry_rows : rentry option -> db
+
+type wentry = { we_rel : rel; we_rows : db; we_co : coll }
+
+val wentry_one : rel -> value list -> coll -> db * wentry
+
+val we_has : wentry -> fact -> bool
+
+val collect_fast :
+  centry list -> rel list -> prule -> rstep list -> ((db * centry
+  list) * wentry option) option
+
+val count_body : ctree
+
+val pairs_body : ctree
+
+val enum_tree : ctree
+
+val vskip : int -> value -> value
+
+val venum_win :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> value ->
+  value list
+
+val win_read : Big_int_Z.big_int -> Big_int_Z.big_int -> coll -> value list
+
+val is_fst_of : int -> ctree -> bool
+
+val half_at : int -> grid_half option -> grid_half option
+
+val wb_go :
+  rstep list -> int -> int -> int option -> grid_half option -> grid_half
+  option -> grid_half option * grid_half option
+
+val win_elems : grid_half -> grid_half -> coll -> value list -> value list
+
+type tstep =
+| TOrd of rstep
+| TWin of rel * rentry option * kref * colop list * wentry * cexpr
+   * grid_half * grid_half
+
+val tw_exec : tstep list -> value list -> value list list
+
+val we_find : rel -> wentry list -> wentry option
+
+val tw_prepare : wentry list -> rstep list -> tstep list * bool
+
+val window_fast : wentry list -> prule -> rstep list -> db option
+
+type tk_cache = { tk_heads : rel list; tk_colls : centry list;
+                  tk_wins : wentry list }
+
+val tk_reset : tk_cache -> tk_cache
+
+val collect_wanted : tk_cache -> prule -> bool
+
+val topk_plan_out :
+  int -> (rel -> bool) -> itab -> imap -> iprule -> tk_cache ->
+  secondary_cache -> (db * tk_cache) * secondary_cache
+
+val topk_outputs :
+  int -> (rel -> bool) -> itab -> imap -> iprule list -> tk_cache ->
+  secondary_cache -> (db * tk_cache) * secondary_cache
+
+val istratum_topk :
+  int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache -> tk_cache
+  -> secondary_cache -> rec_cache -> ((((itab * imap)
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val irun_topk :
+  int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
+  imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
+  ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val citick_go_topk :
+  int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+  rcache -> tk_cache -> secondary_cache -> rec_cache -> (((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val vins : value -> value -> value
+
+val vdel : value -> value -> value
+
+val vins_all : value list -> value -> value
+
+val vdel_all : value list -> value -> value
+
+val noskip : colop list -> bool
+
+val recov : ctree -> int -> (value -> value option) option
+
+val inj_ok : colop list -> ctree -> bool
+
+val patch_ready0 : coll -> db -> db -> bool
+
+val coll_patch_with : coll -> db -> db -> coll
+
+val coll_patch : coll -> db -> db -> coll option
+
+val coll_follow : db -> db -> centry -> centry list
+
+val tk_patch : db -> db -> tk_cache -> tk_cache
+
+val enum_heads : pplan -> rel list
+
+val topk_heads : icplan -> rel list
+
+val tk_init : icplan -> tk_cache
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
@@ -7936,7 +8104,7 @@ type carry =
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
              ist_secondary : secondary_cache; ist_rec : rec_cache;
-             ist_store : drows; ist_c : carry }
+             ist_topk : tk_cache; ist_store : drows; ist_c : carry }
 
 val ist_db : ist -> db
 

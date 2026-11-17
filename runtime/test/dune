@@ -364,3 +364,8 @@
  (name next_order)
  (modules next_order)
  (libraries oc_core ollang zarith))
+
+(test
+ (name topk_pages)
+ (modules topk_pages)
+ (libraries oc_core ollang zarith))
