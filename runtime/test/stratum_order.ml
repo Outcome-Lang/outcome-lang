@@ -2,7 +2,7 @@
    reordered (NextOrder.sord_rule, IdMap.sp_prs): an input read last is read
    first, then relations are looked up by its keys. Reordering is proved to
    give the same facts; here every tick of programs with inputs read last,
-   negations, guards, bindings, an aggregate, views and writes agrees with
+   negations, guards, an aggregate, views and writes agrees with
    the reference evaluator, with and without secondary indexes. The plans
    take the expected orders (and orders that would scan an unindexed
    relation in a loop are refused), every stratum rule's reordered form
@@ -36,8 +36,10 @@ next purchase(o, c, p) :- purchase(o, c, p), not dropped(o).
 next purchase(o, c, p) :- buy(_, o, c, p).
 |}
 
-(* Inputs read last behind negations, guards, a binding and an aggregate;
-   a view read by first key; rules whose order must stay. *)
+(* Inputs read last behind negations, guards and an aggregate;
+   a view read by first key; rules whose order must stay (a view of two
+   rules stays a view; a view of one rule is inlined into its readers, so
+   [near] reads [item] by its bound column). *)
 let items = {|
 input ask(rid: int, k: int)
 input put(rid: int, k: int, n: int, t: str)
@@ -50,8 +52,13 @@ output doubled(rid: int, k: int, n: int)
 output tags(rid: int, ts: list<str>)
 output pairs(rid: int, k: int, b: int)
 output wide(rid: int, a: int, b: int)
+output near(rid: int, k: int, b: int)
 view score(k: int, n: int)
 score(k, n) :- item(k, n, _), n > 0.
+score(k, 0) :- frozen(k).
+view pos(k: int, n: int)
+pos(k, n) :- item(k, n, _), n > 0.
+near(r, k, b) :- pos(k, b), near_to(r, b).
 seen(r, k, n, t) :- item(k, n, t), not frozen(k), n >= 0, ask(r, k).
 doubled(r, k, n2) :- item(k, n, _), n2 = n + n, score(k, _), ask(r, k).
 tags(r, collect(t)) :- item(k, _, t), ask(r, k).
@@ -73,6 +80,10 @@ let first_reads (i : C.ist) rel =
   List.map (fun pr -> match pr.C.pr_plan with
     | C.PScan (r,_,_) :: _ -> r | C.PNot (r,_,_) :: _ -> "not " ^ r | _ :: _ -> "other" | [] -> "copy")
     (List.filter (fun pr -> pr.C.pr_head = rel) isp.C.is_prs)
+
+let expect_first (i : C.ist) rel want msg =
+  let got = first_reads i rel in
+  if got <> want then failwith (Printf.sprintf "stratum_order: %s (got [%s], wanted [%s])" msg (String.concat "; " got) (String.concat "; " want))
 
 let rec value = function
   | C.TInt -> v (pick 6 - 1)
@@ -131,7 +142,7 @@ let () =
     | 4 -> [f "drop" [t; pick 360]]
     | _ -> [] in
   let st,reference = agree "join" p seed gen 600 65536 in
-  check (first_reads st "bought" = ["lookup"]) "join: the request should be read first";
+  expect_first st "bought" ["lookup"] "join: the request should be read first";
   (* Lookups only: the reordered join reads purchase by its bound customer
      column, so a secondary table is promoted for it. *)
   let st =
@@ -170,11 +181,12 @@ bought(r, o, n) :- lookup(r, c), customer(c, _), purchase(o, c, p), product(p, n
       | 2 -> [f "near_to" [t; pick 7]]
       | _ -> [f "ask" [t; k ()]])) in
   let st,_ = agree "items" p seed gen 800 65536 in
-  check (first_reads st "seen" = ["ask"]) "items: seen should read ask first";
-  check (first_reads st "doubled" = ["ask"]) "items: doubled should read ask first";
-  check (first_reads st "tags" = ["ask"]) "items: the aggregate should read ask first";
-  check (first_reads st "pairs" = ["score"]) "items: pairs would look score up by an unindexed column: keep";
-  check (first_reads st "wide" = ["score"]) "items: wide would look an unindexed view up by key: keep";
+  expect_first st "seen" ["ask"] "items: seen should read ask first";
+  expect_first st "doubled" ["ask"] "items: doubled should read ask first";
+  expect_first st "tags" ["ask"] "items: the aggregate should read ask first";
+  expect_first st "pairs" ["score"] "items: pairs would look score up by an unindexed column: keep";
+  expect_first st "wide" ["score"] "items: wide would look an unindexed view up by key: keep";
+  expect_first st "near" ["near_to"] "items: near (an inlined view) should read near_to first";
   ignore (agree "items (no secondary)" p seed gen 400 0);
-  check (same_facts "items" p = ["doubled"; "seen"; "tags"]) "items: exactly seen, doubled and tags should move";
-  Printf.printf "stratum_order: reordered stratum rules agree with the reference over 2120 ticks (inputs read last, negation, guards, a binding, an aggregate, views, writes) and random maps; loops over unindexed relations are refused; the reordered join promotes a secondary index\n"
+  check (same_facts "items" p = ["doubled"; "near"; "seen"; "tags"]) "items: exactly seen, doubled, tags and near should move";
+  Printf.printf "stratum_order: reordered stratum rules agree with the reference over 2120 ticks (inputs read last, negation, guards, an aggregate, views kept and inlined, writes) and random maps; loops over unindexed relations are refused; the reordered join promotes a secondary index\n"
