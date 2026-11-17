@@ -179,10 +179,18 @@ for repeated reads of state relations. No source annotation is required. It wait
 for nine encounters with unchanged rows, skips tables below 128 rows, and keeps
 an index only when its column has at least four distinct values. It retains at
 most one column per relation and eight relations per evaluator, with a default
-budget of 65,536 indexed row references in total. Rows and values are shared;
-bucket lists and tree nodes still consume additional memory. This is a row
-budget, not a byte or process-memory limit. Retained snapshots and separate
-evaluators can each retain their own caches.
+budget of 1,048,576 indexed row references in total. An index refers to each
+row of its relation once, so the budget only matters for a relation of more
+than about a million rows; below it, the indexes cost a fraction of the state:
+rows and values are shared, and the bucket lists and tree nodes take about 24
+bytes per indexed row when the column has few distinct values and 72 bytes when
+every value is distinct, against about 130 to 200 bytes for the fact itself (an
+index of a million purchases by customer holds 27.5 MiB beside 307 MiB of live heap).
+Building an index is a one-time pause on the tenth encounter: 37 ms for 100,000
+rows and 0.46 s for a million in `bench/apps/join_good.ol`
+(`bench/apps/secondary-budget-2026-11-16.md`). This is a row budget, not a byte
+or process-memory limit. Retained snapshots and separate evaluators can each
+retain their own caches.
 
 A tick that adds or removes at most 64 rows of an indexed relation edits the
 index instead of dropping it, and the count of encounters carries across such
@@ -199,12 +207,14 @@ of its rows (at most 64 relations, within the same row budget; a relation under
 relation's rows are unchanged.
 
 Set `OL_SECONDARY_INDEX_ROWS=0` to disable these indexes in the server, or a
-nonnegative integer to change its row budget. This setting does not change
+nonnegative integer to change its row budget (lower it when many evaluators
+share a machine with large states, or when a pause of half a second to build an
+index of a million rows matters more than the reads it speeds up). This setting does not change
 results or SQLite persistence. Writes to an indexed relation discard its index;
 repeated reads can rebuild it later. Frequently changed tables therefore stay
 on the scan path. The initial implementation covers one equality column in
 nonrecursive state reads, not composite or range indexes or the generated Wasm
-executor. The browser interpreter uses the default budget per instance.
+executor. The browser interpreter keeps a budget of 65,536 per instance.
 
 ## Relations
 
