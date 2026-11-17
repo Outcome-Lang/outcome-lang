@@ -118,7 +118,9 @@ let run ?(keep = "") name file state inputs =
       fun () -> Option.map snd (C.ist_tick i inputs)
     end
     else if incr_genh then begin
-      let k = match C.genh_checked fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
+      (* OL_WASM_SKIP=1 with the Wasm kind: GirSkipW.genw's code (strata skipping) *)
+      let gen = if wasm_kind && Girwasm.skip_on then C.genw else C.genh_checked in
+      let k = match gen fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
       if wasm_kind then
         (match Girwasm.register_carried p.Elab.prog k with
          | Ok () -> Printf.printf "suite %s: Wasm carried-state module compiled and registered

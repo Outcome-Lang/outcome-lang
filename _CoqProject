@@ -108,6 +108,7 @@ theories/WasmClosure2.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
+theories/GirWasmKeepView.v
 theories/GirWasmAlloc.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v
@@ -245,6 +246,7 @@ theories/ClosureSet.v
 theories/ShowKey.v
 theories/GirFuseCount.v
 theories/GirSkip.v
+theories/GirSkipW.v
 theories/GirServer.v
 theories/WasmCodec.v
 theories/Coordination.v

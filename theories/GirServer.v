@@ -26,7 +26,7 @@
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes IncrProof IncrState Carried.
-From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip.
+From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip GirSkipW.
 Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
@@ -96,15 +96,17 @@ Qed.
 (** ** The carried state with generated code *)
 
 (** The code a server runs ticks through: [genc] ([KC]), [genh_checked]
-    (in place, [KH]), or [GirSkip.genm] (strata skipped when what they
-    depend on did not change, [KM]). *)
-Inductive gkind : Type := KC | KH | KM.
+    (in place, [KH]), [GirSkip.genm] (strata skipped when what they
+    depend on did not change, [KM]), or [GirSkipW.genw] (genm's skipping
+    with only tables carried, the shape the Wasm backend compiles, [KW]). *)
+Inductive gkind : Type := KC | KH | KM | KW.
 
 Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) :=
   match kd with
   | KC => option_map (fun g => (g, KC)) (genc fuel p)
   | KH => option_map (fun g => (g, KH)) (genh_checked fuel p)
   | KM => option_map (fun g => (g, KM)) (genm fuel p)
+  | KW => option_map (fun g => (g, KW)) (genw fuel p)
   end.
 
 Record gst : Type := mk_gst {
@@ -216,6 +218,7 @@ Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : 
   | KC => crep p t s
   | KH => crep p (map erase t) s
   | KM => crepm fuel p t s
+  | KW => crepw fuel p t s
   end.
 
 Definition gst_ok (c : gst) : Prop :=
@@ -229,7 +232,7 @@ Definition gst_ok (c : gst) : Prop :=
 Lemma gmode_kind : forall fuel p kd g kd', gmode fuel p kd = Some (g, kd') -> kd' = kd.
 Proof.
   intros fuel p kd g kd' E. destruct kd; cbn in E;
-    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p)];
+    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genw fuel p)];
     cbn in E; try discriminate; injection E as _ <-; reflexivity.
 Qed.
 
@@ -302,11 +305,13 @@ Proof.
     pose proof (genh_load_spec _ _ _ _ _ Eh' So Sr H) as Hc. cbn. rewrite (crep_erase _ _ _ Hc). exact Hc.
   - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
     exact (genm_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (genw fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (genw_load_spec _ _ _ _ _ Eh So Sr H).
 Qed.
 
 (** What the tables stand for is sorted. *)
 Lemma kind_sorted : forall fuel p kd t s, gtabs_ok fuel p kd t s -> StronglySorted flt s.
-Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H)]. Qed.
+Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H) | exact (crepw_sorted _ _ _ _ H)]. Qed.
 
 (** The tables a tick starts from stand for the state. *)
 Lemma gst_tabs_ok : forall c g kd own t, gst_ok c -> gs_mode c = Some (g, kd) -> gst_tabs c g own = Some t ->
@@ -349,6 +354,8 @@ Proof.
     eauto.
   - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
     exact (genm_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
+  - destruct (genw fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (genw_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
 Qed.
 
 Theorem gst_tick_spec : forall c own inputs, gst_ok c ->
