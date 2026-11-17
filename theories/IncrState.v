@@ -151,6 +151,16 @@ Definition itick_ok_ci (cp : cplan) (inputs : db) : bool :=
 Lemma itick_ok_ci_eq : forall cp ps inputs ch, ps_dirty ps = Some ch -> itick_ok_ci cp inputs = itick_ok_c cp ps inputs.
 Proof. intros cp ps inputs ch H. unfold itick_ok_ci, itick_ok_c. rewrite H, andb_true_r. reflexivity. Qed.
 
+(** The relations that keep a strict row list beside their first-key index
+    after a write ([SparseIndex.repair_entry]): none. A written relation's
+    rows are listed from its patched index when a rule first reads them, so
+    a write of a few rows costs the index's patch, not a pass over the
+    relation: merging a write into a strict list, kept for the relations a
+    rule scans ([SparseIndex.scan_rows]), walked the whole list on every
+    write tick (#235). Both choices are proved ([repair_maps_ag], [repair_ps_ok]
+    take any). *)
+Definition strict_rows (_ : rel) : bool := false.
+
 (** One reaction: the next carried state, the facts the state gained and
     lost, and the outputs. *)
 Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
@@ -161,7 +171,7 @@ Definition ist_tick (i : ist) (inputs : db) : option (ist * db * db * db) :=
           let '(result, K', secondary', rec') := citick_go_secondary (ist_sbudget i) (ist_icp i) Po (ist_fuel i) T M chd inputs K (ist_secondary i) (ist_rec i) in
           match result with
           | Some (T', M', d', adds, dels, outs, Mf) =>
-              let Mr := repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds dels T' M' in
+              let Mr := repair_maps strict_rows (ip_nh (ist_plan i)) T M adds dels T' M' in
               let (Ms, secondary2) := spatch (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds dels Mr secondary' in
               Some (mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i)
                       (ist_sbudget i) secondary2 rec'
@@ -375,27 +385,27 @@ Proof.
     destruct S as [Htk [Hdb' [Hps' [K' [HP' [Ha Hdl]]]]]].
     assert (HSrc : source_ok T M).
     { apply (source_ok_ag T M (ps_map ps) HA). exact (proj1 (proj2 (proj1 (proj2 (proj2 G))))). }
-    destruct (repair_maps_ag (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M' (ps_map ps') Ht' HA' Hb') as [HAr Hbr].
+    destruct (repair_maps_ag strict_rows (ip_nh (ist_plan i)) T M adds' dels' T' M' (ps_map ps') Ht' HA' Hb') as [HAr Hbr].
     assert (HDelta : map_delta (ip_nh (ist_plan i)) T M (ps_map ps') adds' dels').
     { replace (ist_plan i) with (iplan_of (ist_prog i)) by (unfold ist_plan; rewrite Hp; reflexivity).
       exact (carried_map_delta (ist_fuel i) (ist_prog i) ps ps' (ist_db i)
         (apply_delta (ist_db i) adds' dels') T M adds' dels' (proj1 (proj2 (proj2 G))) Hps' HA Ha Hdl). }
-    destruct (repair_ps_ok (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' (ist_fuel i) (ist_prog i) ps'
+    destruct (repair_ps_ok strict_rows (ip_nh (ist_plan i)) T M adds' dels' (ist_fuel i) (ist_prog i) ps'
       (apply_delta (ist_db i) adds' dels') _ HSrc Hps' K' HP' HDelta) as [Hpr [Kr HPr]].
-    set (psr := repair_ps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' ps') in *.
+    set (psr := repair_ps strict_rows (ip_nh (ist_plan i)) T M adds' dels' ps') in *.
     assert (HDr : map_delta (ip_nh (ist_plan i)) T M (ps_map psr) adds' dels').
-    { destruct (repair_rmaps_spec (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' (ps_map ps')
+    { destruct (repair_rmaps_spec strict_rows (ip_nh (ist_plan i)) T M adds' dels' (ps_map ps')
         HSrc (proj1 (proj2 Hps')) HDelta) as [_ [F _]].
       intros r Hr f. unfold psr, repair_ps. cbn [ps_map]. rewrite F. exact (HDelta r Hr f). }
     assert (Hdr : ps_dirty psr = Some d') by exact Hd'.
     destruct (spatch_ok (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds' dels'
-      (repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next
+      (repair_maps strict_rows (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next
       (ist_fuel i) (ist_prog i) psr (apply_delta (ist_db i) adds' dels') _ Ht' HAr Hbr Hpr Kr HPr HDr)
       as [ms [HAs [Hbs [Hps_s [Ks HPs]]]]].
     rewrite Hdr in Hps_s, HPs.
     revert HAs Hbs.
     destruct (spatch (ip_nh (ist_plan i)) (ist_sbudget i) T M T' adds' dels'
-      (repair_maps (scan_rows (ist_cplan i)) (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next) as [Ms secondary2].
+      (repair_maps strict_rows (ip_nh (ist_plan i)) T M adds' dels' T' M') secondary_next) as [Ms secondary2].
     cbn [fst]. intros HAs Hbs.
     assert (D : id_state_rows (ip_nh (ist_plan i)) T' Ms = apply_delta (ist_db i) adds' dels').
     { replace (ip_nh (ist_plan i)) with (ip_nh (iplan_of (ist_prog i))) at 1

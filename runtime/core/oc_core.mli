@@ -7657,10 +7657,6 @@ val rel_rows : rel -> db -> (string * value list) list
 
 val needs_index_repair : rel -> rentry -> db -> db -> bool
 
-val prule_scans : rel -> prule -> bool
-
-val scan_rows : cplan -> rel -> bool
-
 val repair_one :
   (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap
 
@@ -7996,6 +7992,8 @@ val state_view : drows -> drows -> db -> db -> drows
 val ist_carry : bool -> icplan -> pstate -> rmap option -> carry
 
 val itick_ok_ci : cplan -> db -> bool
+
+val strict_rows : rel -> bool
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 

@@ -30224,38 +30224,6 @@ let needs_index_repair r e adds dels =
        (existsb (fun f ->
          (fun (a : string) b -> a == b || String.equal a b) (fst f) r) dels))
 
-(** val prule_scans : rel -> prule -> bool **)
-
-let prule_scans r pr =
-  match pr.pr_copy with
-  | Some p ->
-    let (x, _) = p in (fun (a : string) b -> a == b || String.equal a b) r x
-  | None ->
-    existsb (fun st ->
-      match st with
-      | PScan (x, k0, _) ->
-        (match k0 with
-         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
-         | _ -> false)
-      | PNot (x, k0, _) ->
-        (match k0 with
-         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
-         | _ -> false)
-      | _ -> false) pr.pr_plan
-
-(** val scan_rows : cplan -> rel -> bool **)
-
-let scan_rows cp r =
-  (||) (existsb (fun spr -> existsb (prule_scans r) (snd spr)) cp.cp_strata)
-    (existsb (fun cn0 ->
-      (||) (existsb (prule_scans r) (List.append cn0.cn_gens cn0.cn_cands))
-        (match cn0.cn_np.np_mode with
-         | KScan ->
-           (fun (a : string) b -> a == b || String.equal a b) r
-             cn0.cn_np.np_rel
-         | _ -> false))
-      cp.cp_next)
-
 (** val repair_one :
     (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap **)
 
@@ -31667,6 +31635,11 @@ let itick_ok_ci cp inputs =
   (&&) cp.cp_ip.ip_ok
     (negb (existsb (fun r -> rs_mem r cp.cp_hset) (fact_rels inputs)))
 
+(** val strict_rows : rel -> bool **)
+
+let strict_rows _ =
+  false
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
@@ -31690,8 +31663,8 @@ let ist_tick i inputs =
                   let (p5, d') = p4 in
                   let (t', m') = p5 in
                   let mr =
-                    repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
-                      m adds dels t' m'
+                    repair_maps strict_rows (ist_plan i).ip_nh t0 m adds dels
+                      t' m'
                   in
                   let (ms, secondary2) =
                     spatch (ist_plan i).ip_nh i.ist_sbudget t0 m t' adds dels
