@@ -550,17 +550,41 @@ Three changes, each with an A/B switch:
   start, the count as a difference, the sum by a loop, and the response
   row. `crw_ok`, `fuse_count_ok`, `fuse_count_step_ok`. `=rc0` is the
   previous `=rc`.
-- `WasmClosure2.f_closure2` (UNPROVED; the closure instance under `=rc`,
-  `OL_WASM_CLOSURE=1` selects `WasmClosure.f_closure`): one pass over the
-  edges (order check, id range, runs) instead of four. Like the old
-  instance it is excluded from `OL_WASM_LIB=proved`.
+- `WasmClosure2.f_closure2` (proved: `WasmClosureInst.closure_inst` and
+  `closure_instF`, the edges an array or a carried table; the closure
+  instance under `=rc`, `OL_WASM_CLOSURE=1` selects the unproved
+  `WasmClosure.f_closure`): one pass over the edges (order check, id range,
+  runs) instead of four. It is `WasmLib.st_inst`'s `PClosure` instance, so
+  `OL_WASM_LIB=proved` has it; the bounded memo (`Reachcache.wrap`,
+  `OL_WASM_REACH_CACHE=1`) stays outside the proved library.
 
 `ClosureSet` proves the value level of the BFS (`cl_go_is_depth`: the
 result is the sorted list of the table's rows and the reached rows, and the
 fuel needed is the deepest level plus two, whatever order the search visits
-nodes in). The machine-code proof of `f_closure2` (an `inst_ok`/`inst_okF`
-instance) and a sparse-id representation remain open (tickets #201,
-#202); #203 is the quiet-machine comparison with Node.
+nodes in). The machine-code proof of `f_closure2` is done (#201, #223,
+2026-11-16; `f_closure2` itself unchanged): `theories/WasmClosure*.v`
+prove the scans, the edge range and run index, the setup
+(`WasmClosureSetupAll.setup_ok`), the search (edge, queue and level
+loops: marked = `creach`, depth bounded by the levels), the marking,
+queueing, key choice and emit loops, the key loop (`WasmClosureMain`:
+`key_body_ok`, `keys_ok`, `main_ok`, the emitted keys contiguous at the
+arena top, with the value-level invariant `WasmClosureKeys.KINV`), and the
+instance (`WasmClosureInst`: the result is `cl_go`'s by
+`ClosureSet.cl_go_is_depth`, fresh above the arena top). Open: a
+sparse-id representation (#202), the fused reach step under
+`GirWasmEndToEnd`'s theorem profile (#240), and #203, the quiet-machine
+comparison with Node. Proofs in these files check membership of local
+numbers by computation (`in_b`, `incl_b`): `tauto` in their large
+contexts runs for many minutes.
+
+Reach-200 with the graph kept (`OL_WASM_FUSE=rc`, 2026-11-17, shared
+machine, medians of three alternating benchq launches, every response
+checked): `OL_WASM_LIB=proved` still refuses it, for one instance only,
+`PInsRows` on `[ref<(int, int)>; list<(int, int)>]` (the in-place insertion
+of the kept edges, proved under its own frame contract, #221/#224);
+`OL_WASM_LIB=proved_ins` (proved instances only, that insertion included)
+runs it as fast as the mixed library: 3.60 against 3.48 us a request
+(reachcachebench single), 3.73 against 3.83 us (suite, `OL_SUITE_RETAIN=1`).
 
 Wasm instructions per retained tick (reach-200, one source,
 `OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed

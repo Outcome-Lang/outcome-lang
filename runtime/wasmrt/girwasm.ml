@@ -206,8 +206,12 @@ let blib : C.prim_lib =
           | _ -> blib.C.pl_inst pr ats) }
   | _ -> blib
 
-(* The reach rewrite is proved; its BFS implementation is experimental.
-   Keep it out of the proved-only library, including proved_ins. *)
+(* The reach rewrite is proved, and so is its BFS instance
+   [WasmClosure2.f_closure2] (WasmClosureInst: inst_ok and inst_okF), which
+   WasmLib.st_inst answers for PClosure: the proved-only library (and
+   proved_ins) has it from there, unwrapped. Outside the proved-only library
+   only: the bounded memo (Reachcache.wrap, unproved) and
+   OL_WASM_CLOSURE=1's [WasmClosure.f_closure] (unproved, A/B). *)
 let blib : C.prim_lib =
   if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
@@ -218,9 +222,9 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with
            | Some rt ->
                let eref = e = C.YRef r2 in
-               (* [WasmClosure2.f_closure2]: the same search with one pass
-                  over the edges per call instead of four; OL_WASM_CLOSURE=1:
-                  [WasmClosure.f_closure] (A/B). Both unproved. *)
+               (* [WasmClosure2.f_closure2] (proved): the same search with
+                  one pass over the edges per call instead of four;
+                  OL_WASM_CLOSURE=1: [WasmClosure.f_closure] (A/B, unproved). *)
                let f = if Sys.getenv_opt "OL_WASM_CLOSURE" = Some "1" then C.f_closure eref else C.f_closure2 eref in
                Some (rt, if reach_cache then Reachcache.wrap eref f else f)
            | None -> None)
