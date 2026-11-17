@@ -70,11 +70,29 @@ reach, the flags row rebuilt, and the epilogue's O(1) per carried table
 **Epilogue.** An unchanged table comes back as a `YA` view of its own
 carried rows. `cstep`'s epilogue sets the low-water word of every `YA`
 result to 0, so `keep_tab` walks every row of a table with a string column
-(O(rows) reads, no copies). Planned change (`cstep_v`, first as an opt-in
-copy of `cstep`): save each header's row pointer at the step's start and
-keep the low-water word for a `YA` result whose pointer is the saved one
-and whose count is at most the low-water word (those rows were not written
-in the step, so their strings are below global 1 already), else 0 as now.
+(O(rows) reads, no copies). `GirWasmKeepView.compile_carried_v` (opt-in
+copy of `compile_carried`, UNPROVED, on with `OL_WASM_SKIP=1`) saves each
+header's row pointer at the step's start and keeps the low-water word for
+a `YA` result whose pointer is the saved one and whose count is at most
+the word (those rows were not written in the step, so their strings are
+below global 1 already), else 0 as before; `deep_keep` keeps the arena for
+a rewritten table with a list column. The `PTabEq` instance answers at
+once for two views of the same rows (`head_flag` compares every cached
+head with itself when its stratum is skipped).
+
+**Status (2026-11-17, `speed/wasmincr` 0b7e58c).** Built and measured
+([bench/apps/wasm-skip-2026-11-16.md](../../../bench/apps/wasm-skip-2026-11-16.md)):
+on the skip path the four no-change ticks (tally read, ledger read, a
+rejected feed command, join-good's unknown customer) cost 1-3 us at 1k,
+10k and 100k rows (genh's code: up to 58 ms at 100k); a rejected retract
+right after a page grows 1.2 to 16.9 us (incr 4.1 to 14.8). Friendzi:
+0.94 times incr at 10 lobbies, 1.17 times at 50 (genh's code: 1.46 and
+2.13); string comparison is half the instructions there and an event's
+stratum still runs for every lobby. Proved and closed: `genw_load_spec`,
+`genw_tick_spec`, `plain_stratum_ok`, `wstrata_ok`, `GirServer` with `KW`;
+`GirWasmEndToEnd` unchanged and closed. Not proved (tickets): the Wasm
+composition for genw (#257), the `PTabEq` instance (#258), the keep-view
+epilogue (#259). Equality lookups (#117's second half) not started.
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
