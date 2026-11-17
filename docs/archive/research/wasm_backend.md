@@ -4,6 +4,97 @@
 > at the time it was written; it is not the current language specification
 > or an active task list. See [the language reference](../../language.md).
 
+## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
+
+Read this before the section below: its plan for `suffix_save_obligation
+proved_lib_ins` missed three things, found while starting step 2. The
+obligation as it stood was false (1, fixed); the frame contract lacked
+the rows' origins (3, fixed); payload provenance through table views (2)
+needs new footprint machinery and is open, as is the suffix run (5); the
+semantic half of the insertions (4) is proved. Tickets are named in the
+#224 report.
+
+1. **Fixed: the low-water fact `lwf2` was false for insertion tables.**
+   `suffix_bound` asked every string of every row below a table's fourth
+   header word to start strictly below global 1. That fails (a) after a
+   grown insertion: f_insrows's grow path publishes the merge in a fresh
+   buffer and leaves the fourth word at the old count
+   (`WasmInsRowsCode.ins_grow_stores`, "low-water stays unchanged"), so rows
+   below it may be inserted rows whose strings are in the input image (at or
+   above the base, so at or above global 1); (b) for an empty string whose
+   pointer is global 1 itself: `keep_str` moves an empty string to the
+   cursor without advancing it, so an empty string moved last points at the
+   next step's global 1. The keep needs neither: it moves a buffer at or
+   above global 1 and zeroes the word (or keeps the whole arena), and it only
+   skips the rows below the word, which is safe when their strings end at or
+   below global 1. `GirWasmCarriedKeepRun.lwf2` now reads: when the buffer is
+   below global 1, each such string starts below global 1 or ends at or
+   below it (`move_scan_wp` takes that; array tables are unaffected). For an
+   in-place insertion it follows from the old rows (`pins_post` keeps the
+   rows below the new word, and `ctab` at global 1 bounds their strings); a
+   grown buffer is above global 1, so nothing is asked.
+2. **Open, the main gap: payload provenance through table views.**
+   `pins_pre` needs the inserted list `gI` (and `suffix_bound` needs every
+   output and array table) to avoid insertion table j's capacity
+   `C_j = [cbuf, cend)`, string payloads included. The region footprint
+   simulation (`simF`/`sime_f`, `GirWasmFoot*`) cannot give that: its
+   environment premise `fenv a b` covers every global, and with
+   `(a, b) = C_j` it fails at the carried global `nr + j` (its rows are in
+   `C_j`) and at the relation's current-table definition, genh's
+   `XMatchL (XGlob i) (XGlob c) (XPrim PArr [...])`, which for a relation
+   with no input rows is the carried table coerced to a `YA` view
+   (`GirWasm.coerce`) of the rows in `C_j`. Rule bodies scan that view
+   (`cg_plan`'s `GScan`/`GNot`: an `XRange` over it, `PGet` rows pointing
+   into `C_j`, `XProj` of their columns) and `not_in`'s `mem_row` reads the
+   carried global; in the todo app `items` and the POST rule's
+   `not todo(rid, _, _)` do. A region footprint cannot tell "reads the rows"
+   from "points a string at them", and `inst_okF` says nothing when an
+   argument is such a view, so no choice of region helps (everything avoids
+   the unused part of `C_j`; nothing that reads the table avoids the used
+   part). Needed: a footprint that tracks taint. Environment entries that
+   alias `C_j` (rows in `C_j`, payloads outside it, as `row_relocatable`)
+   are allowed only as arguments of the table reads genh emits (`PLen`,
+   `PGet`, `PBsearch`, `PRBsearch`, `PRowCmp`, `PToList`, `XProj` of a
+   `PGet` row, the coerce of `XMatchL`); every other value is clean (`fsY`
+   against `C_j`). Plan: (i) congruence of `cexp`/`geval`/`minv` under
+   replacing unused environment entries by `(YU, GU)`, so clean subterms
+   reuse `sime_f`; (ii) a static taint check the compiler runs (refusing
+   otherwise), and the taint simulation by induction over checked
+   expressions (`XGlob`/`XVar` of a tainted entry; `XLet`, `XWith`, `XIf`,
+   `XRange`, `XFoldR`, `XWhile`, `XGLet` under a tainted environment; the
+   table reads; `XProj`); (iii) the facts per insertion table at the
+   prefix's end. Item 3 also needs that no string of `gI` straddles global
+   1, which no region avoidance expresses (carried strings may end at it,
+   the image may start at it); so the payload half of the taint simulation
+   is best stated for any predicate on payload ranges closed under
+   sub-ranges (avoiding `C_j`; ending at or below global 1 or starting at or
+   above it), true of the carried rows, the static data, the input image
+   and fresh memory. Separately, the array tables' provenance (`prefix_tables`)
+   is proved only for all-array layouts (`proved_st_replacement_layout`);
+   the mixed layout (not_in definitions between replacement definitions,
+   outputs `dec_rows (XGlob gI)` and `XNil`) needs its own layout lemma.
+3. **Contract fixed: `lwf1` of an in-place table when there is no gap.**
+   With global 1 equal to the base, `lwf1x` needs `lwf1` (no string of the
+   merged table straddles global 1) for a buffer below global 1. `pins_post`
+   and `pins_foot_post` give only the merged value and region footprints,
+   and no region excludes straddling. `WasmInsRowsRun.f_insrows_frame`
+   already proved `ins_result_copies` (each merged row is a byte copy of an
+   old row or of an inserted row at its source); `pinsrows_frameF` now
+   carries it (definitions moved to `GirWasmCarriedInsCopy`), so the suffix
+   can carry `lwf1` from the old rows (their strings end at or below global
+   1) and the inserted rows (whose strings come from the image, fresh
+   memory, static data or carried payloads: that is provenance, 2).
+4. **Semantic half done: every insertion evaluates.**
+   `GirInPlaceIns.genh_ins_eval_tagged`: for a step genh generates, on
+   carried tables that stand for a state, once the step's definitions have
+   evaluated (on the `GRef` tables the Wasm step runs on), each insertion's
+   inserted list is strictly sorted and has no row of the carried table, so
+   `prim_sem (PInsRows _)` succeeds (the copy case of `cgh_next_ok`, which
+   only describes a next table that evaluates, on its own; then
+   `run_defs_erase`). That is `pins_pre`'s `prim_sem` and order conjuncts
+   and `ir_step`'s success at the insertion tables.
+5. **Open: the suffix run itself** (step 3 below), on top of 2.
+
 ## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
 
 **Done (#221).** The carried step's assembly and the load now hold for a
@@ -7473,6 +7564,24 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   `PInsRows` (separate contract, `WasmInsRowsRun`). `OL_WASM_DIAG=1` now
   analyzes the fused step; for report it lists `PGroupFoldT` (#218) and
   five more instances (#219).
+- **#218/#219, PGroupFoldT and two more proved (2026-11-16, branch
+  `speed/groupfold`).** `WasmTabFoldP.f_tabfold_p` is
+  `f_tabfold_dense`'s dense path (order check, density test, zeroed
+  slots, backward scan, emit) with a trap where that one hashes (sparse
+  keys or 2^24 rows) and the empty list for no rows. Proved:
+  `WasmTabFoldPCall.tabfold_inst`/`tabfold_instF` (array view and carried
+  header), closed; the value level is `WasmTabFoldPV.tfp_sem` (on a
+  strictly sorted table, `sort_dedup pair_cmp` only sorts and each key's
+  rows are in table order), the loops are in `WasmTabFoldPCheck`,
+  `WasmTabFoldPScan`, `WasmTabFoldPEmit`. Also `WasmPrimCmpRow`
+  (`PCmp` on two-column rows is `PRowCmp`, so `f_rowcmpL`) and
+  `WasmPrimArrPtr.ptr_tree` admitting sum fields (`PArr` on
+  `list<(int, sum(int, unit))>`). All three are in `WasmLib.st_inst`;
+  the mixed library now takes `f_tabfold_p` too (`OL_WASM_TABFOLD=dense`
+  / `=old` for A/B; on report-kept-300x1500 the two measured the same
+  within a very noisy shared machine). Under `OL_WASM_LIB=proved` the
+  fused report steps now lack only `PGroupFold` (#232), and
+  report-kept also the in-place `PInsRows` (`proved_ins`).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition

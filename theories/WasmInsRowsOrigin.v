@@ -2,29 +2,19 @@
 
     An origin is either an indexed old row or an indexed inserted row
     at its original array/cell address. The execution proof must retain
-    these witnesses through [RowOrigin.good]; it is not supplied here. *)
+    these witnesses through [RowOrigin.good]; it is not supplied here.
+    The origins themselves ([ins_input_address], [ins_origin],
+    [ins_result_copies]) are in [GirWasmCarriedInsCopy], which
+    [pinsrows_frameF] reads. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmProof GirWasmFoot
   GirWasmFoldL GirWasmCarried GirWasmCarriedLayout GirWasmCarriedOwn
   GirWasmCarriedIns GirWasmCarriedInsFoot WasmRows WasmMergeV WasmRowOrigin
   WasmInsRowsCopy WasmInsRowsReloc.
+From OC Require Export GirWasmCarriedInsCopy.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
-
-Definition ins_input_address (m : N -> Byte.byte) (tys : list ty)
-    (tl : gty) (ws : list val) (i : nat) (src : N) : Prop :=
-  match tl, ws with
-  | YL _, [V32 p] => src = cptr m (Z.to_N p) i + payload
-  | YV _, [V32 p; V32 _] => src = Z.to_N p + msize (tab_ty tys) * N.of_nat i
-  | _, _ => False
-  end.
-
-Definition ins_origin (m : N -> Byte.byte) (j : nat) (tys : list ty)
-    (tl : gty) (ws : list val) (old ins : list gv) (src : N) (v : gv) : Prop :=
-  (exists i, nth_error old i = Some v /\
-    src = ldN m (tab_hdr j) + msize (tab_ty tys) * N.of_nat i) \/
-  (exists i, nth_error ins i = Some v /\ ins_input_address m tys tl ws i src).
 
 Lemma ins_input_rY : forall a b m hp tys tl ws ins i src v,
   (tl = YL (tab_ty tys) \/ tl = YV (tab_ty tys)) ->
@@ -68,12 +58,6 @@ Proof.
     + exact (ins_input_rY _ _ _ _ _ _ _ _ _ _ _ Tl Header Ei Addr).
     + exact (ins_input_rY _ _ _ _ _ _ _ _ _ _ _ Tl Buffer Ei Addr).
 Qed.
-
-Definition ins_result_copies (m m' : N -> Byte.byte) (hp : N) (j : nat)
-    (tys : list ty) (tl : gty) (ws : list val) (old ins : list gv) : Prop :=
-  elems (RowOrigin.good (origin := ins_origin m j tys tl ws old ins)
-    (tab_ty tys) m hp m') (msize (tab_ty tys)) (ldN m' (tab_hdr j))
-    (gmerge row_cmp old ins).
 
 Theorem pins_origin_payloads_out : forall s hp j tys tl ws old ins s',
   pins_pre (mem_bytes (s_mem s)) hp j tys tl ws old ins ->

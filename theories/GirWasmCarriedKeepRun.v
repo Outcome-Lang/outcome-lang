@@ -83,10 +83,18 @@ Definition lwf1 (m : N -> byte) (k : nat) (tk : list ty) (n : nat) : Prop :=
 Definition lwf1x (m : N -> byte) (k : nat) (tk : list ty) (n : nat) : Prop :=
   lwf1 m k tk n \/ (g1 = b /\ b <= cbuf m k /\ cbuf m k < cend m k tk).
 
-(** A carried table's low-water word: rows below it start below global 1. *)
+(** A carried table's low-water word: when its buffer is below global 1,
+    the strings of the rows below it start below global 1 or end there.
+    (An empty string's pointer may be global 1 itself: a keep that moves
+    an empty string last leaves it at its final cursor, the next step's
+    global 1.) A buffer at or above global 1, one an insertion outgrew,
+    needs nothing: the keep moves it and resets the word, or keeps the
+    whole arena; its rows below the word need not be the old rows (the
+    grown buffer holds the merge, and the insertion leaves the word). *)
 Definition lwf2 (m : N -> byte) (k : nat) (tk : list ty) (n : nat) (tg : gty) : Prop :=
   isYA tg = false -> exists lo, ld m (tab_hdr k + 12) 4 = Z.of_nat lo /\ (lo <= n)%nat /\
-    forall i o, (i < lo)%nat -> In o (str_offs tk) -> pstart m k tk i o < g1.
+    (cbuf m k < g1 -> forall i o, (i < lo)%nat -> In o (str_offs tk) ->
+       pstart m k tk i o < g1 \/ pend m k tk i o <= g1).
 
 Lemma retk_transfer : forall f f' d d' m m' k tk n,
   (Z.eqb (wrap I32 f') 0 = true -> Z.eqb (wrap I32 f) 0 = true) -> d <= d' ->
@@ -114,9 +122,10 @@ Qed.
 Lemma lwf2_transfer : forall m m' k tk n tg, same_tab m m' k tk n -> lwf2 m k tk n tg -> lwf2 m' k tk n tg.
 Proof.
   intros m m' k tk n tg S L Y. destruct (L Y) as [lo [El [Le Lb]]].
-  destruct (same_tab_meta _ _ _ _ _ S) as [_ [_ [E12 Ep]]].
+  destruct (same_tab_meta _ _ _ _ _ S) as [E0 [_ [E12 Ep]]].
   exists lo. split; [rewrite E12; exact El |]. split; [exact Le |].
-  intros i o Hi Ho. destruct (Ep i o ltac:(lia) Ho) as [Es _]. rewrite Es. exact (Lb i o Hi Ho).
+  intros Cb i o Hi Ho. rewrite E0 in Cb. destruct (Ep i o ltac:(lia) Ho) as [Es Ee]. rewrite Es, Ee.
+  exact (Lb Cb i o Hi Ho).
 Qed.
 
 (** A tracked table's header and fields survive a keep write it avoids. *)
@@ -856,8 +865,9 @@ Lemma move_scan_wp : forall F j tj rj s st rest P d f lo zp ze zs zl zq,
   ownF d d (mem_bytes (s_mem s)) j tj rj ->
   cbuf (mem_bytes (s_mem s)) j = cbuf m0 j -> cend (mem_bytes (s_mem s)) j tj = cend m0 j tj ->
   ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = Z.of_nat lo ->
-  (forall i o, (i < lo)%nat -> (i < List.length rj)%nat -> In o (str_offs tj) ->
-     pstart (mem_bytes (s_mem s)) j tj i o < g1) ->
+  (cbuf (mem_bytes (s_mem s)) j < g1 ->
+   forall i o, (i < lo)%nat -> (i < List.length rj)%nat -> In o (str_offs tj) ->
+     pstart (mem_bytes (s_mem s)) j tj i o < g1 \/ pend (mem_bytes (s_mem s)) j tj i o <= g1) ->
   lwf1x (mem_bytes (s_mem s)) j tj (List.length rj) ->
   oth j d f d (mem_bytes (s_mem s)) ->
   (forall s', tabI (S j) s' -> wp M (exec F M) rest s' st P) ->
@@ -917,13 +927,14 @@ Proof.
     rewrite Ep in Mem, Cur, Flg.
     assert (Unmoved : forall f', (Z.eqb (wrap I32 f') 0 = true -> cend m j tj <= d) ->
       (Z.eqb (wrap I32 f') 0 = true -> lwf1 m j tj (List.length rj)) ->
+      (Z.eqb (wrap I32 f') 0 = true -> cbuf m j < g1) ->
       wrk j tj rj d (cbuf m0 j, cend m0 j tj) (fun i _ => (i < lo)%nat) f' d m).
-    { intros f' RC L1'. split; [exact Own |].
+    { intros f' RC L1' CL. split; [exact Own |].
       split; [rewrite Cb0, Ce0; destruct (Pos j tj Ej); [left; lia | right; assumption] |].
       split; [left; reflexivity |]. cbn [fst snd]. rewrite Cb0, Ce0.
       split; [lia |]. split; [lia |]. split; [exact (CapH0 j tj Ej) |].
       split; [| split; [exact L1' | rewrite <- Ce0; exact RC]].
-      intros i o Hi Ho Lt _. left. exact (Low i o Lt Hi Ho). }
+      intros i o Hi Ho Lt F0. destruct (Low (CL F0) i o Lt Hi Ho) as [Lw0 | Lw0]; [left; exact Lw0 | right; lia]. }
     destruct (Z.leb (Z.of_N g1) (Z.of_N (cbuf m j))) eqn:Eg;
       [destruct (Z.leb (ld m (tab_hdr j + 8) 4 * Z.of_N (msize (YT (map ty_gty tj)))) (Z.of_N b - Z.of_N d)) eqn:Ef |];
       cbn [andb negb] in Mem, Cur, Flg.
@@ -971,6 +982,7 @@ Proof.
       * rewrite Em. apply Unmoved.
         -- intros _. rewrite Ce0. rewrite Cb0 in Eg. destruct (Pos j tj Ej); lia.
         -- intros _. destruct L1 as [L1 | [E1 [Lb Lc]]]; [exact L1 | exfalso; lia].
+        -- intros _. lia.
       * rewrite Em. exact O.
 Qed.
 
@@ -1043,7 +1055,7 @@ Proof.
     + cbn [s1 with_mem s_mem mem_bytes]. rewrite Cb1. exact Cb0.
     + cbn [s1 with_mem s_mem mem_bytes]. rewrite Ce1. exact Ce0.
     + exact E12.
-    + intros i o Lt. lia.
+    + intros _ i o Lt. lia.
     + exact (lwf1x_words m m1 j tj _ Fields Cb1 Ce1 L1).
     + apply (oth_step (tab_base, HB) (tab_base, HB) j d f f d d m m1 (proj1 Db) (N.le_refl _) (fun x => x)).
       * left. reflexivity.
@@ -1056,7 +1068,7 @@ Proof.
     destruct (L2 Ya) as [lo [El [Le Lb]]].
     cbn [app]. apply (move_scan_wp F j tj rj s st rest P d f lo zp ze zs zl zq Ej Er Jn (proj1 Db) (proj2 Db)
       Gl Pg K0 Kp Ke Ks Kl Kq Kd Kf Own Cb0 Ce0 El); [| exact L1 | exact O | exact Done].
-    intros i o Lt _ Ho. exact (Lb i o Lt Ho).
+    intros Cb i o Lt _ Ho. exact (Lb Cb i o Lt Ho).
 Qed.
 
 Hypothesis Hlen : List.length rows = List.length sts.

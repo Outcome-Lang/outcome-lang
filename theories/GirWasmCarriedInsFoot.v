@@ -9,7 +9,7 @@ From Stdlib Require Import ZArith NArith List Bool Lia String Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmProof GirWasmFoot
   GirWasmFootUnion GirWasmCarried GirWasmCarriedLayout GirWasmCarriedHdr
-  GirWasmCarriedIns GirWasmCarriedOwn.
+  GirWasmCarriedIns GirWasmCarriedOwn GirWasmCarriedInsCopy.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 20.
@@ -130,8 +130,13 @@ Definition pins_foot_post (m : N -> byte) (hp : N) (j : nat) (tys : list ty)
     ctabF a b m' hp' j tys (gmerge row_cmp old ins).
 
 (** Companion of [pinsrows_frame], analogous to [lib_okF]. It additionally
-    keeps a table's own string payloads out of its new writable capacity.
-    The next insertion needs that fact in its [pins_pre]. *)
+    keeps a table's own string payloads out of its new writable capacity
+    (the next insertion needs that fact in its [pins_pre]), and says where
+    each merged row comes from ([ins_result_copies]: a byte copy of an old
+    row or of an inserted row). Region footprints cannot say that no
+    string of the merged table straddles global 1 (the keep's [lwf1] when
+    there is no gap); the rows' origins carry it from the old and the
+    inserted rows. *)
 Definition pinsrows_frameF (L : prim_lib) : Prop :=
   forall tys tl f M k F s st hp j ws old ins s' st',
     pl_inst L (PInsRows tys) [YRef (tab_ty tys); tl] = Some (YRef (tab_ty tys), f) ->
@@ -140,7 +145,8 @@ Definition pinsrows_frameF (L : prim_lib) : Prop :=
     step M (exec F M) (ICall k) s (rev (V32 (Z.of_N (tab_hdr j)) :: ws) ++ st) = ONormal s' st' ->
     forall hp', arena (s_globals s') (s_mem s') hp' ->
       pins_foot_post (mem_bytes (s_mem s)) hp j tys tl ws old ins (mem_bytes (s_mem s')) hp' /\
-      ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length (gmerge row_cmp old ins)).
+      ins_payloads_out (mem_bytes (s_mem s')) j tys (List.length (gmerge row_cmp old ins)) /\
+      ins_result_copies (mem_bytes (s_mem s)) (mem_bytes (s_mem s')) hp j tys tl ws old ins.
 
 Timeout 300 Print Assumptions alias_old_table.
 Timeout 300 Print Assumptions alias_new_table.

@@ -11132,49 +11132,142 @@ val f_append_p : rpiece list -> gty list -> func option
 
 val f_cmp_ii : func
 
-val clq_max64 : Big_int_Z.big_int
+val tf_hconst : Big_int_Z.big_int
 
-val clq_min64 : Big_int_Z.big_int
+val li : int
 
-val clq_rowa : int -> int -> instr list
+val lcap : int
 
-val clq_incr : int -> instr list
+val lT : int
 
-val clq_fori : int -> int -> instr list -> instr list
+val lF : int
 
-val clq_mm : int -> instr list
+val lU : int
 
-val clq_scan : int -> int -> int -> instr list
+val lm : int
 
-val clq_epre : int -> instr list
+val lrow0 : int
 
-val clq_runp : int -> int -> instr list
+val lkey : int
 
-val clq_epass : int -> instr list
+val lh : int
 
-val clq_setup : int -> instr list
+val ls : int
 
-val clq_push : int -> instr list
+val lx : int
 
-val clq_bound : int -> Big_int_Z.big_int -> instr list
+val lout : int
 
-val clq_bfs : int -> instr list
+val lmem : int
 
-val clq_emit : int -> instr list
+val lj : int
 
-val clq_group : int -> instr list
+val lc : int
 
-val clq_body : int -> int -> instr list
+val lt : int
 
-val clq_locals : vt list
+val lr : int
 
-val f_closure2 : bool -> func
+val tf_locals : vt list
+
+val tf_field : Big_int_Z.big_int -> instr list
+
+val tf_check : instr list
+
+val tf_setup : instr list
+
+val slot_of0 : int -> instr list
+
+val flag_of0 : int -> instr list
+
+val tf_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val uaddr : int -> instr list
+
+val ukey : int -> Big_int_Z.big_int -> instr list
+
+val tf_sift : instr
+
+val tf_sort : instr list
+
+val tf_emit : instr list
+
+val tf_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold : Big_int_Z.big_int -> int -> int -> bool -> func
+
+val lmin : int
+
+val lmax : int
+
+val lend : int
+
+val lprev : int
+
+val tfd_check : int -> instr list
+
+val tfd_cond : instr list
+
+val tfd_setup : instr list
+
+val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfd_emit : instr list
+
+val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
+
+val tfp_ok : int -> int -> int -> bool
+
+val tfp_body : Big_int_Z.big_int -> int -> int -> instr list
+
+val tfp_pro : instr list
+
+val tfp_locals : vt list
+
+val f_tabfold_p : Big_int_Z.big_int -> int -> int -> bool -> func
+
+val tabfold_st : prim -> gty list -> (gty * func) option
+
+val lelem : gty -> bool
+
+val cmp_col : gty -> bool
+
+val cmp_row : gty list -> gty list -> bool
+
+val eblk : int -> int -> int -> int -> gty -> instr
+
+val lbody0 : int -> int -> int -> int -> gty -> instr list
+
+val lblk : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr
+
+val lcol : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val ccolL : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
+
+val ccolsL :
+  int -> int -> int -> int -> gty list -> Big_int_Z.big_int -> instr list
+
+val cmpbL : int -> int -> int -> int -> gty list -> instr
 
 val inline_tree : gty -> bool
 
 val f_arr_list : gty -> func
 
 val arr_list_ready : gty -> bool
+
+val ptr_tree : gty -> bool
+
+val arr_ptr_ready : gty -> bool
+
+val f_sortrowsL : gty list -> func
+
+val sortl_ready : gty list -> bool
+
+val f_rowcmpL : gty list -> func
+
+val f_roweqL : gty list -> func
 
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
@@ -11221,39 +11314,6 @@ val f_mergevl : bool -> gty list -> func
 val f_mergelv : bool -> gty list -> func
 
 val ml_ready : gty list -> gty list -> bool
-
-val ptr_tree : gty -> bool
-
-val arr_ptr_ready : gty -> bool
-
-val lelem : gty -> bool
-
-val cmp_col : gty -> bool
-
-val cmp_row : gty list -> gty list -> bool
-
-val eblk : int -> int -> int -> int -> gty -> instr
-
-val lbody0 : int -> int -> int -> int -> gty -> instr list
-
-val lblk : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr
-
-val lcol : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
-
-val ccolL : int -> int -> int -> int -> gty -> Big_int_Z.big_int -> instr list
-
-val ccolsL :
-  int -> int -> int -> int -> gty list -> Big_int_Z.big_int -> instr list
-
-val cmpbL : int -> int -> int -> int -> gty list -> instr
-
-val f_sortrowsL : gty list -> func
-
-val sortl_ready : gty list -> bool
-
-val f_rowcmpL : gty list -> func
-
-val f_roweqL : gty list -> func
 
 val mgL : bool -> gty list -> instr list
 
@@ -11358,70 +11418,6 @@ val gf_emit : Big_int_Z.big_int -> instr list
 val gf_groups : instr list
 
 val f_groupfold : Big_int_Z.big_int -> func
-
-val tf_hconst : Big_int_Z.big_int
-
-val li : int
-
-val lcap : int
-
-val lT : int
-
-val lF : int
-
-val lU : int
-
-val lm : int
-
-val lrow0 : int
-
-val lkey : int
-
-val lh : int
-
-val ls : int
-
-val lx : int
-
-val lout : int
-
-val lmem : int
-
-val lj : int
-
-val lc : int
-
-val lt : int
-
-val lr : int
-
-val tf_locals : vt list
-
-val tf_field : Big_int_Z.big_int -> instr list
-
-val tf_check : instr list
-
-val tf_setup : instr list
-
-val slot_of0 : int -> instr list
-
-val flag_of0 : int -> instr list
-
-val tf_scan : Big_int_Z.big_int -> int -> int -> instr list
-
-val uaddr : int -> instr list
-
-val ukey : int -> Big_int_Z.big_int -> instr list
-
-val tf_sift : instr
-
-val tf_sort : instr list
-
-val tf_emit : instr list
-
-val tf_body : Big_int_Z.big_int -> int -> int -> instr list
-
-val f_tabfold : Big_int_Z.big_int -> int -> int -> bool -> func
 
 val cl_max64 : Big_int_Z.big_int
 
@@ -11668,28 +11664,6 @@ val copy_str : int -> int -> int -> int -> instr list
 
 val f_append_fast : rpiece list -> gty list -> func option
 
-val lmin : int
-
-val lmax : int
-
-val lend : int
-
-val lprev : int
-
-val tfd_check : int -> instr list
-
-val tfd_cond : instr list
-
-val tfd_setup : instr list
-
-val tfd_scan : Big_int_Z.big_int -> int -> int -> instr list
-
-val tfd_emit : instr list
-
-val tfd_body : Big_int_Z.big_int -> int -> int -> instr list
-
-val f_tabfold_dense : Big_int_Z.big_int -> int -> int -> bool -> func
-
 val as_var : expr -> string option
 
 val as_show : expr -> string option
@@ -11787,6 +11761,44 @@ val count_prog : int -> gprog -> gprog
 val fuse_lines_count : int -> gprog -> gprog
 
 val fuse_count : int -> gprog -> gprog
+
+val clq_max64 : Big_int_Z.big_int
+
+val clq_min64 : Big_int_Z.big_int
+
+val clq_rowa : int -> int -> instr list
+
+val clq_incr : int -> instr list
+
+val clq_fori : int -> int -> instr list -> instr list
+
+val clq_mm : int -> instr list
+
+val clq_scan : int -> int -> int -> instr list
+
+val clq_epre : int -> instr list
+
+val clq_runp : int -> int -> instr list
+
+val clq_epass : int -> instr list
+
+val clq_setup : int -> instr list
+
+val clq_push : int -> instr list
+
+val clq_bound : int -> Big_int_Z.big_int -> instr list
+
+val clq_bfs : int -> instr list
+
+val clq_emit : int -> instr list
+
+val clq_group : int -> instr list
+
+val clq_body : int -> int -> instr list
+
+val clq_locals : vt list
+
+val f_closure2 : bool -> func
 
 type wire =
 | WBytes of char list
