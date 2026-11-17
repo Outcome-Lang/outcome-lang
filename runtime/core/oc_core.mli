@@ -9664,6 +9664,8 @@ val genh_checked : int -> prog -> gcodec option
 
 val states_of : prog -> rel list
 
+val enc_c : (rel * ty list) list -> (rel * int) list -> (rel * int) -> ge
+
 val glets : ge list -> ge -> ge
 
 val gtrue : ge
@@ -9712,6 +9714,42 @@ val skip_next :
 
 val genm : int -> prog -> gcodec option
 
+val tildes : int -> string
+
+val wnames : int -> rel list
+
+val flat_ty : ty -> bool
+
+val elem_ok0 : ty -> bool
+
+val cache_ty : ty -> bool
+
+val heads_ok : reldecl list -> (ty -> bool) -> rule list -> bool
+
+val reads_input : reldecl list -> rule list -> bool
+
+val agg_rel : rel -> bool
+
+val cacheable : reldecl list -> rule list -> bool
+
+val plain_stratum : int -> mstate -> rule list -> mstate option
+
+val wstratum : int -> reldecl list -> mstate -> rule list -> mstate option
+
+val wstrata : int -> reldecl list -> mstate -> rule list list -> mstate option
+
+val wheads : prog -> rel list
+
+val view0 : int -> ge
+
+val one_row : ge list -> ge
+
+val nils : int -> ge list
+
+val genw : int -> prog -> gcodec option
+
+val genw_sts : prog -> ty list list option
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -9724,6 +9762,7 @@ type gkind =
 | KC
 | KH
 | KM
+| KW
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 
@@ -11671,6 +11710,24 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_outs : ty list list; wp_module : wmodule }
 
 val wasm_compile : int -> prog -> wasm_program option
+
+val counts_pro_v : int -> int list -> int list -> instr list
+
+val keep_low : int -> int -> instr list
+
+val deep_keep : int -> int -> instr list
+
+val keep_tabs_v :
+  int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
+  list -> ty list list -> instr list
+
+val cstep_v :
+  prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
+  ty list list -> cst0 -> (func * cst0) option
+
+val compile_carried_v :
+  prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
+  list list -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list
