@@ -122,18 +122,20 @@ let blib : C.prim_lib =
         | _, _, r -> r) }
   else blib
 
-(* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1): the bench
-   library's instance for one integer key, (int, int) values and the integer
-   sum (WasmGroupFold.f_groupfold: hash grouping, NOT proved). Under
-   OL_WASM_LIB=proved (or proved_ins) the proved WasmGroupFoldP.f_gfold_p
-   answers it instead (WasmLib.st_inst: the merge sort, then a backward
-   scan); OL_WASM_GFOLD=p (A/B) takes that one in the mixed library too. *)
+(* PGroupFold (the fusion pass's rewrite 7, OL_WASM_FUSE=1) for one integer
+   key, (int, int) values and the integer sum: the mixed library takes the
+   proved WasmGroupFoldP.f_gfold_p (WasmLib.st_inst: the merge sort, then a
+   backward scan), as OL_WASM_LIB=proved does. On report-multi-300x1500
+   (2 and 4 report requests in a tick, the only suite case that reaches it)
+   it measured 7-11% slower in the module step than the bench one (#256).
+   A/B only: OL_WASM_GFOLD=bench takes WasmGroupFold.f_groupfold (hash
+   grouping, NOT proved). Never under OL_WASM_LIB=proved (or proved_ins). *)
 let blib : C.prim_lib =
   if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
       match pr, ats with
       | C.PGroupFold (_, _, _, C.VInt z), [ C.YL (C.YT [ C.YT [ C.YI ]; C.YT [ C.YI; C.YI ] ]) ]
-        when Sys.getenv_opt "OL_WASM_GFOLD" <> Some "p" ->
+        when Sys.getenv_opt "OL_WASM_GFOLD" = Some "bench" ->
           (match C.prim_rt pr ats with Some rt -> Some (rt, C.f_groupfold z) | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
