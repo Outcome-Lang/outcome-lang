@@ -63,7 +63,9 @@ let expected =
     ("todo-get-1000", (69795, 0x01519b348c895290L)); ("todo-post-1000", (10, 0x3a16827d2bbad5e4L));
     ("reach-200", (23, 0x6ff19184838e4cdcL)); ("report-300x1500", (3432, 0xc19a650576cd9a77L));
     (* the same report from a program that keeps its tables (bench/suite/report_kept.ol) *)
-    ("report-kept-300x1500", (3432, 0xc19a650576cd9a77L)) ]
+    ("report-kept-300x1500", (3432, 0xc19a650576cd9a77L));
+    (* the same report asked by several requests in one tick (each gets it) *)
+    ("report-multi-300x1500", (3432, 0xc19a650576cd9a77L)) ]
 
 (* A timed Wasm tick's response is checked every time: the first against the
    Rust suite's length and FNV hash, each later one byte for byte against
@@ -347,4 +349,22 @@ let () =
           (rel "order", [ vint o; vint ((o * 13 mod c) + 1); vint ((o * 37 mod 100) + 1) ]))
     in
     run "report-kept-300x1500" (dir ^ "/suite/report_kept.ol") (customers @ orders) (get "/report")
+  end;
+  (* report.ol with OL_SUITE_REQS (default 2) GET /report requests in one tick:
+     the fused step's one-request check fails, so its group fold of the
+     orders runs (PGroupFold over every request's copy of the pairs; step
+     definition 9), as on a server that batches requests. Every request
+     gets the same response; the first is checked. Named only. *)
+  if only = Some "report-multi-300x1500" then begin
+    let c = 300 and m = 1500 in
+    let customers = List.init c (fun k -> (rel "customer", [ vint (k + 1); vstr ("cust" ^ string_of_int (k + 1)) ])) in
+    let orders =
+      List.init m (fun k ->
+          let o = k + 1 in
+          (rel "order", [ vint o; vint ((o * 13 mod c) + 1); vint ((o * 37 mod 100) + 1) ]))
+    in
+    let k = match Sys.getenv_opt "OL_SUITE_REQS" with Some s -> int_of_string s | None -> 2 in
+    let extra = List.concat (List.init (k - 1) (fun j ->
+      let r = vint (2_100_000_000 + j) in [ (rel "request", [ r; vstr "GET"; vstr "/report" ]); (rel "tick", [ r ]) ])) in
+    run "report-multi-300x1500" (dir ^ "/suite/report.ol") (customers @ orders) (get "/report" @ extra)
   end

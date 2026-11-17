@@ -7581,7 +7581,10 @@ and 6 with `PAppend`, then 3-4, then 7, then the bounds-check proposal.
   path, several requests): no suite tick does. With it the fused report
   steps compile under `OL_WASM_LIB=proved` (report-300x1500) and
   `proved_ins` (report-kept-300x1500) and agree with `OL_GEN=check`. The
-  mixed library still takes the bench `f_groupfold` (girwasm.ml).
+  mixed library takes `f_gfold_p` too (#256: on report-multi-300x1500, 2
+  and 4 report requests a tick, its module step measured 7-11% slower
+  than the bench `f_groupfold`, which `OL_WASM_GFOLD=bench` keeps for
+  A/B).
 - **Next (handoff, second holder)**: rewrite 3 is not started (the second holder stopped
   at this commit boundary for context). How to continue:
   - 3-4 with run-time checks instead of `facts_ok`: the fused definition
