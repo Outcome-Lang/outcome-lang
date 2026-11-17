@@ -672,3 +672,164 @@ Proof.
     split; [intros H; split; [exact H |] | intros [H _]; exact H].
     unfold a_out, render_a in H. apply in_map_iff in H as [kg [<- _]]. reflexivity.
 Qed.
+
+(** *** One stratum through the cache *)
+
+Lemma aserve_ok : forall cf ic s0 ss isp i T M m s AC served,
+  icplan_ok ic -> StronglySorted flt s -> nth_error (ic_isps ic) i = Some isp ->
+  isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+  strata_sep (s0 :: ss) (nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> agree_on (fun x => In x (nh_of ic)) m s ->
+  agg_ok ic AC s -> served_ok AC served m (s0 :: ss) ->
+  let r := aserve cf ic i isp T (iclear (is_heads isp) M) AC served in
+  agg_ok ic (snd r) s /\
+  match fst r with
+  | Some (fs, M1, served1) =>
+      M1 = sp_ix_of isp (iclear (is_heads isp) M) /\
+      (forall f, In f fs <-> In f (flat_map (plan_out_i T M1) (is_iprs isp))) /\
+      ((served1 = served /\ ac_entries (snd r) = ac_entries AC) \/
+       (served1 = i :: served /\ (exists st, arecog ic i = Some st) /\
+        forall e, In e (ac_entries (snd r)) -> In e (ac_entries AC) \/ as_pos (ae_st e) = i))
+  | None => ac_entries (snd r) = ac_entries AC
+  end.
+Proof.
+  intros cf ic s0 ss isp i T M m s AC served Hic Ss Hn Hi Hsep Ht Hx HA W Ag HAC HS r. unfold r, aserve.
+  destruct (find_a i (ac_entries AC)) as [e|] eqn:Fa.
+  - destruct (find_a_spec i _ e Fa) as [He Hp]. cbn [fst snd]. split; [exact HAC |].
+    split; [reflexivity |]. split.
+    + intros f. exact (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag (HAC e He) Hp f).
+    + right. split; [reflexivity |]. split; [exists (ae_st e); rewrite <- Hp; exact (proj1 (HAC e He)) |].
+      intros e' He'. left. exact He'.
+  - destruct (mem_nat i (cf_hints cf)).
+    + destruct (mem_nat i (ac_refused AC)); [cbn; split; [exact HAC | reflexivity] |].
+      destruct (arecog ic i) as [st|] eqn:Ea; [| cbn; split; [exact HAC | reflexivity]].
+      destruct (abuild (cf_budget cf) (aused (ac_entries AC)) st T (sp_ix_of isp (iclear (is_heads isp) M))) as [e|] eqn:Eb.
+      * destruct (abuild_ok ic s0 ss isp i T M m s st _ _ e Hic Hn Hi Hsep Ss Ht Hx HA W Ag Ea Eb) as [Oe Pe].
+        cbn [fst snd ac_entries]. split.
+        -- intros e' [<- | He']; [exact Oe | exact (HAC e' He')].
+        -- split; [reflexivity |]. split.
+           ++ intros f. exact (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag Oe Pe f).
+           ++ right. split; [reflexivity |]. split; [exists st; first [exact Ea | reflexivity] |].
+              intros e' [<- | He']; [right; exact Pe | left; exact He'].
+      * cbn [fst snd ac_entries]. split; [exact HAC | reflexivity].
+    + destruct (find_fe i (ac_entries AC)) as [e|] eqn:Ff; [| cbn; split; [exact HAC | reflexivity]].
+      destruct (find_fe_spec i _ e Ff) as [He [fs0 [Hf0 Hp0]]]. rewrite Hf0.
+      destruct (mem_nat (as_pos (ae_st e)) served) eqn:Ms; [| cbn; split; [exact HAC | reflexivity]].
+      apply mem_nat_iff in Ms. destruct (HS e He Ms) as [HnA HrA].
+      cbn [fst snd]. split; [exact HAC |]. split; [reflexivity |]. split.
+      * intros f. exact (f_serve_set ic s0 ss isp i T M m s e fs0 Hic Hn Hi Ht Hx HA W (HAC e He) Hf0 Hp0 HnA HrA f).
+      * left. split; reflexivity.
+Qed.
+
+Lemma served_ok_skip : forall AC served m s0 ss, served_ok AC served m (s0 :: ss) -> served_ok AC served m ss.
+Proof.
+  intros AC served m s0 ss H e He Hp. destruct (H e He Hp) as [N R]. split; [| exact R].
+  intros Hin. apply N. cbn [flat_map]. apply in_app_iff. right. exact Hin.
+Qed.
+
+(** ** The run with the cache is the run *)
+
+Theorem irun_agg_eq : forall ic cf budget allowed fuel s ss isps i DS T M m K cache R AC served,
+  icplan_ok ic -> StronglySorted flt s ->
+  Forall2 (fun s0 isp => isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp) ss isps ->
+  (forall k, nth_error isps k = nth_error (ic_isps ic) (i + k)) ->
+  strata_sep ss (nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m ->
+  agree_on (fun x => In x (nh_of ic)) m s ->
+  rcache_ok K -> agg_ok ic AC s -> served_ok AC served m ss ->
+  fst (fst (fst (fst (irun_agg cf ic budget allowed fuel i isps DS T M K cache R AC served)))) = irun fuel i isps DS T M /\
+  rcache_ok (snd (fst (fst (fst (irun_agg cf ic budget allowed fuel i isps DS T M K cache R AC served))))) /\
+  agg_ok ic (snd (irun_agg cf ic budget allowed fuel i isps DS T M K cache R AC served)) s.
+Proof.
+  intros ic cf budget allowed fuel s ss isps i DS T M m K cache R AC served Hic Ss H.
+  revert i DS T M m K cache R AC served.
+  induction H as [|s0 isp ss isps Hi H IH]; intros i DS T M m K cache R AC served Hpos Hsep Ht Hx HA W Kd Ag HK HAC HS.
+  { cbn. auto. }
+  assert (Hn : nth_error (ic_isps ic) i = Some isp).
+  { pose proof (Hpos 0) as H0. rewrite Nat.add_0_r in H0. cbn in H0. rewrite <- H0. reflexivity. }
+  assert (Hpos' : forall k, nth_error isps k = nth_error (ic_isps ic) (S i + k)).
+  { intros k. pose proof (Hpos (S k)) as H0. cbn [nth_error] in H0. rewrite H0. f_equal. lia. }
+  destruct (strata_sep_cons s0 ss _ Hsep) as [Hh [Hrd Hsep']].
+  destruct (isplan_of_spec _ _ _ _ isp Hi) as [Esp [_ [_ [Eh _]]]].
+  cbn [irun_agg irun]. destruct (NatSet.mem i DS) eqn:Hm.
+  2: { apply (IH (S i) DS T M m); try assumption. apply (served_ok_skip AC served m s0 ss HS). }
+  set (M0 := iclear (is_heads isp) M).
+  assert (HA0 : iag T M0 (rm_clear (heads s0) m)).
+  { apply (iclear_ag T M m (heads s0)); [exact Ht | exact HA |]. exact (tids_ext _ T _ _ Hx Eh). }
+  (* what any evaluation of this stratum leaves *)
+  assert (Step : forall T1 M2, istratum fuel isp T M0 = Some (T1, M2) ->
+    exists m1, stratum_m fuel (splan_of s0) (rm_clear (heads s0) m) = Some m1 /\
+      tab_ok T1 /\ tab_ext T T1 /\ iag T1 M2 m1 /\ rm_wf m1 /\ keyed m1 /\
+      (forall x, ~ In x (heads s0) -> forall f, In f (rm_get m1 (VStr x)) <-> In f (rm_get m (VStr x)))).
+  { intros T1 M2 E. pose proof (istratum_ag fuel _ _ _ _ isp T M0 _ Hi Ht Hx HA0) as G. rewrite E in G.
+    change (map compile_rule s0) with (map compile_rule (sp_rules (splan_of s0))) in G.
+    rewrite stratum_mp_eq in G.
+    destruct (stratum_m fuel (splan_of s0) (rm_clear (heads s0) m)) as [m1|] eqn:Es; [| contradiction].
+    destruct G as [Ht1 [Hx1 HA1]]. destruct (stratum_step fuel s0 m m1 W Kd Es) as [W1 [K1 [F1 _]]].
+    exists m1. auto 8. }
+  assert (Agn : forall m1, (forall x, ~ In x (heads s0) -> forall f, In f (rm_get m1 (VStr x)) <-> In f (rm_get m (VStr x))) ->
+    agree_on (fun x => In x (nh_of ic)) m1 s).
+  { intros m1 F1 x f Hx0. rewrite (F1 x). - exact (Ag x f Hx0). - intros Hxh. exact (proj2 (Hh x Hxh) Hx0). }
+  (* the stratum from the cache, or as before *)
+  destruct (sp_own (is_sp isp)) eqn:Ho.
+  { (* recursive: as before *)
+    cbn zeta. destruct (istratum_secondary budget allowed fuel isp T M0 K cache R) as [[[result K1] c1] R1] eqn:Es2.
+    destruct (istratum_secondary_eq budget allowed fuel isp T M0 K cache R HK) as [E1 HK1]. rewrite Es2 in E1, HK1.
+    cbn [fst snd] in E1, HK1. rewrite <- E1.
+    destruct result as [[T1 M2]|]; [| cbn; auto].
+    destruct (Step T1 M2 (eq_sym E1)) as [m1 [_ [Ht1 [Hx1 [HA1 [W1 [K1' F1]]]]]]].
+    apply (IH (S i) _ T1 M2 m1); try assumption; [exact (tab_ext_trans _ _ _ Hx Hx1) | exact (Agn m1 F1) |].
+    intros e He Hp. destruct (HS e He Hp) as [N R0]. split; [intros Hin; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin |].
+    intros f. rewrite F1; [exact (R0 f) |]. intros Hin. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin. }
+  destruct fuel as [|f0].
+  { (* no fuel: the evaluator stops *)
+    cbn zeta. destruct (istratum_secondary budget allowed 0 isp T M0 K cache R) as [[[result K1] c1] R1] eqn:Es2.
+    destruct (istratum_secondary_eq budget allowed 0 isp T M0 K cache R HK) as [E1 HK1]. rewrite Es2 in E1, HK1.
+    cbn [fst snd] in E1, HK1. rewrite <- E1. unfold istratum in E1. rewrite Ho in E1. rewrite E1. cbn. auto. }
+  pose proof (aserve_ok cf ic s0 ss isp i T M m s AC served Hic Ss Hn Hi Hsep Ht Hx HA W Ag HAC HS) as Sv.
+  cbv zeta in Sv. fold M0 in Sv.
+  destruct (aserve cf ic i isp T M0 AC served) as [sv AC1] eqn:Ea. cbn [fst snd] in Sv. destruct Sv as [HAC1 Sv].
+  destruct sv as [[[fs M1] served1]|].
+  - (* served *)
+    destruct Sv as [-> [Hfs Hsv]].
+    assert (Ei : istratum (S f0) isp T M0 = Some (iadd fs (T, sp_ix_of isp M0))).
+    { rewrite (istratum_plain f0 isp T M0 Ho). f_equal. symmetry. apply iadd_set, Hfs. }
+    rewrite Ei. destruct (iadd fs (T, sp_ix_of isp M0)) as [T1 M2] eqn:Eadd.
+    destruct (Step T1 M2 Ei) as [m1 [Es [Ht1 [Hx1 [HA1 [W1 [K1' F1]]]]]]].
+    apply (IH (S i) _ T1 M2 m1); try assumption; [exact (tab_ext_trans _ _ _ Hx Hx1) | exact (Agn m1 F1) |].
+    (* the served collect relations *)
+    assert (Hrows : forall h g, In h (heads s0) ->
+      (In g (rm_get m1 (VStr h)) <-> In g fs /\ fst g = h)).
+    { intros h g Hh0. assert (Ho' : reads_own s0 = false) by (rewrite Esp in Ho; exact Ho).
+      rewrite (stratum_head_rows f0 s0 m m1 Ho' W Es h g Hh0).
+      rewrite <- (plan_outs_flat _ _ s0 isp T M m Hi Ht Hx HA). fold M0. rewrite <- Hfs. reflexivity. }
+    intros e He Hp. destruct Hsv as [[-> Ee] | [-> [[st Hst] Hin]]].
+    + rewrite Ee in He. destruct (HS e He Hp) as [N R0].
+      split; [intros Hin'; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin' |].
+      intros f. rewrite F1; [exact (R0 f) |]. intros Hin'. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin'.
+    + destruct (Nat.eq_dec (as_pos (ae_st e)) i) as [Epi | Npi].
+      * (* served here *)
+        destruct (HAC1 e He) as [Ha0 _]. rewrite Epi in Ha0.
+        destruct (a_stratum_rules ic _ _ s0 isp i _ eq_refl Hn Hi Ha0) as [Es0 _].
+        assert (HhA : In (as_head (ae_st e)) (heads s0)) by (rewrite Es0; left; reflexivity).
+        split; [exact (proj1 (Hh _ HhA)) |].
+        intros f. rewrite (Hrows _ f HhA).
+        pose proof (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag (HAC1 e He) Epi f) as AS. fold M0 in AS.
+        rewrite (Hfs f), <- AS.
+        split; [intros [H0 _]; exact H0 | intros H0; split; [exact H0 |]].
+        unfold a_out, render_a in H0. apply in_map_iff in H0 as [kg [<- _]]. reflexivity.
+      * destruct (Hin e He) as [He0 | Epi]; [| contradiction].
+        destruct Hp as [Epi | Hp]; [congruence |]. destruct (HS e He0 Hp) as [N R0].
+        split; [intros Hin'; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin' |].
+        intros f. rewrite F1; [exact (R0 f) |]. intros Hin'. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin'.
+  - (* not served: as before *)
+    destruct (istratum_secondary budget allowed (S f0) isp T M0 K cache R) as [[[result K1] c1] R1] eqn:Es2.
+    destruct (istratum_secondary_eq budget allowed (S f0) isp T M0 K cache R HK) as [E1 HK1]. rewrite Es2 in E1, HK1.
+    cbn [fst snd] in E1, HK1. rewrite <- E1.
+    destruct result as [[T1 M2]|]; [| cbn; split; [reflexivity |]; split; [exact HK1 |]; intros e He; apply HAC1, He].
+    destruct (Step T1 M2 (eq_sym E1)) as [m1 [_ [Ht1 [Hx1 [HA1 [W1 [K1' F1]]]]]]].
+    apply (IH (S i) _ T1 M2 m1); try assumption; [exact (tab_ext_trans _ _ _ Hx Hx1) | exact (Agn m1 F1) |].
+    intros e He Hp. rewrite Sv in He. destruct (HS e He Hp) as [N R0].
+    split; [intros Hin; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin |].
+    intros f. rewrite F1; [exact (R0 f) |]. intros Hin. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin.
+Qed.
