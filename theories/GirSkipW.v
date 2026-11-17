@@ -68,13 +68,21 @@ Definition heads_ok (D : list reldecl) (ok : ty -> bool) (rs : list rule) : bool
 Definition reads_input (D : list reldecl) (rs : list rule) : bool :=
   existsb (fun x => match grole_of D x with Some Input => true | _ => false end) (stratum_rels rs).
 
+(** The collect relation an aggregate expands to ([h#aggN], a name no
+    program can declare). *)
+Definition agg_rel (h : rel) : bool :=
+  existsb (fun c => Ascii.eqb c (Ascii.Ascii true true false false false true false false)) (list_ascii_of_string h).
+
 (** A stratum whose heads' tables are carried: every head has flat columns,
-    or carriable list columns and the stratum reads no input (a table with a
-    list column costs the host more to keep, and a stratum that reads an
-    input runs whenever requests come). Which strata are cached decides
-    speed only. *)
+    or it is an aggregate's collect over the state (carriable list columns,
+    no input read). A table with a list column costs the host its whole
+    arena whenever it is rewritten (measured on Friendzi, whose own
+    collects change on most events: 226 reclaims in 1,378 events), while an
+    aggregate's collect over a large state is what a read would otherwise
+    recompute. Which strata are cached decides speed only. *)
 Definition cacheable (D : list reldecl) (rs : list rule) : bool :=
-  heads_ok D flat_ty rs || (heads_ok D cache_ty rs && negb (reads_input D rs)).
+  heads_ok D flat_ty rs ||
+  (heads_ok D cache_ty rs && negb (reads_input D rs) && forallb agg_rel (dedup_rels (map head rs))).
 
 (** A stratum that runs on every tick (its heads are not carried): its
     dirty flag as [skip_stratum] computes it, its code, and each head

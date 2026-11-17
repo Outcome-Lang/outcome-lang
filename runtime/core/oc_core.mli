@@ -9728,6 +9728,8 @@ val heads_ok : reldecl list -> (ty -> bool) -> rule list -> bool
 
 val reads_input : reldecl list -> rule list -> bool
 
+val agg_rel : rel -> bool
+
 val cacheable : reldecl list -> rule list -> bool
 
 val plain_stratum : int -> mstate -> rule list -> mstate option

@@ -912,7 +912,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
          column is one of genw's cache tables, which add and remove none,
          so its rows are given no columns (the compiler's row results are flat) *)
       let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
-      let rsts = List.map (fun ts -> if List.for_all flat_ty ts then ts else []) sts in
+      let pseudo (r : C.rel) = String.length r > 0 && r.[0] = '~' in
+      let rsts = List.map2 (fun r ts -> if pseudo r && not (List.for_all flat_ty ts) then [] else ts) k.C.gk_states sts in
       let rows = outs @ rsts @ rsts in
       if Sys.getenv_opt "OL_WASM_DIAG" = Some "2" then begin
         (* the step program's shape: each definition and the main, shallowly *)
@@ -1262,7 +1263,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     next_base := -1;
     match Wasmrt.global_get i ctop with
     | -1 -> valid := false
-    | top when !fresh_load ->
+    | top when !fresh_load && skip_on ->
         fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in

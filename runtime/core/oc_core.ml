@@ -39678,11 +39678,18 @@ let reads_input d rs =
                  | _ -> false)
     | None -> false) (stratum_rels rs)
 
+(** val agg_rel : rel -> bool **)
+
+let agg_rel h =
+  existsb (fun c -> (=) c '#')
+    ((fun s -> List.init (String.length s) (fun i -> s.[i])) h)
+
 (** val cacheable : reldecl list -> rule list -> bool **)
 
 let cacheable d rs =
   (||) (heads_ok d flat_ty rs)
-    ((&&) (heads_ok d cache_ty rs) (negb (reads_input d rs)))
+    ((&&) ((&&) (heads_ok d cache_ty rs) (negb (reads_input d rs)))
+      (forallb agg_rel (dedup_rels (List.map (fun r -> r.head) rs))))
 
 (** val plain_stratum : int -> mstate -> rule list -> mstate option **)
 
