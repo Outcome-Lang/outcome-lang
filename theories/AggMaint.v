@@ -250,10 +250,11 @@ Record grp := mk_grp {
   g_more : VMap.t nat;       (* a value given by c + 1 facts, c >= 1: c *)
   g_n : nat;                 (* how many values *)
   g_sum : Z;                 (* the sum of their integers *)
-  g_bad : nat                (* how many have no integer *)
+  g_bad : nat;               (* how many have no integer *)
+  g_fact : option fact       (* the group's collect fact, once listed ([render_c]) *)
 }.
 
-Definition g_empty : grp := mk_grp ValueSet.empty (VMap.empty nat) 0 0%Z 0.
+Definition g_empty : grp := mk_grp ValueSet.empty (VMap.empty nat) 0 0%Z 0 None.
 
 Definition gcount (g : grp) (v : value) : nat :=
   if ValueSet.mem v (g_set g) then S (match VMap.find v (g_more g) with Some c => c | None => 0 end) else 0.
@@ -269,19 +270,19 @@ Definition g_wf (proj : bool) (g : grp) : Prop :=
 Definition ginc (proj : bool) (g : grp) (v : value) : grp :=
   if ValueSet.mem v (g_set g) then
     mk_grp (g_set g) (VMap.add v (S (match VMap.find v (g_more g) with Some c => c | None => 0 end)) (g_more g))
-      (g_n g) (g_sum g) (g_bad g)
+      (g_n g) (g_sum g) (g_bad g) (g_fact g)
   else
     mk_grp (ValueSet.add v (g_set g)) (g_more g) (S (g_n g)) (g_sum g + zval proj v)%Z
-      (if isbad proj v then S (g_bad g) else g_bad g).
+      (if isbad proj v then S (g_bad g) else g_bad g) None.
 
 Definition gdec (proj : bool) (g : grp) (v : value) : grp :=
   match VMap.find v (g_more g) with
-  | Some (S (S c)) => mk_grp (g_set g) (VMap.add v (S c) (g_more g)) (g_n g) (g_sum g) (g_bad g)
-  | Some _ => mk_grp (g_set g) (VMap.remove v (g_more g)) (g_n g) (g_sum g) (g_bad g)
+  | Some (S (S c)) => mk_grp (g_set g) (VMap.add v (S c) (g_more g)) (g_n g) (g_sum g) (g_bad g) (g_fact g)
+  | Some _ => mk_grp (g_set g) (VMap.remove v (g_more g)) (g_n g) (g_sum g) (g_bad g) (g_fact g)
   | None =>
       if ValueSet.mem v (g_set g) then
         mk_grp (ValueSet.remove v (g_set g)) (g_more g) (pred (g_n g)) (g_sum g - zval proj v)%Z
-          (if isbad proj v then pred (g_bad g) else g_bad g)
+          (if isbad proj v then pred (g_bad g) else g_bad g) None
       else g
   end.
 
@@ -429,7 +430,7 @@ Qed.
 Lemma ginc_wf : forall proj g v, g_wf proj g -> g_wf proj (ginc proj g v) /\ ValueSet.In v (g_set (ginc proj g v)).
 Proof.
   intros proj g v W. pose proof W as [Hm [Hn [Hb Hs]]]. unfold ginc, g_wf.
-  destruct (ValueSet.mem v (g_set g)) eqn:Ev; cbn [g_set g_more g_n g_bad g_sum].
+  destruct (ValueSet.mem v (g_set g)) eqn:Ev; cbn [g_set g_more g_n g_bad g_sum g_fact].
   - split; [| apply vs_mem_iff, Ev]. split; [| split; [exact Hn | split; assumption]].
     intros w c Hc. rewrite VMapF.add_o in Hc. destruct (VMap.E.eq_dec v w) as [E | N].
     + change (v = w) in E. subst w. injection Hc as <-. split; [apply vs_mem_iff, Ev | lia].
@@ -449,14 +450,14 @@ Lemma gdec_wf : forall proj g v, g_wf proj g -> g_wf proj (gdec proj g v).
 Proof.
   intros proj g v W. pose proof W as [Hm [Hn [Hb Hs]]]. unfold gdec, g_wf.
   destruct (VMap.find v (g_more g)) as [c|] eqn:F.
-  - destruct (Hm v c F) as [Hin Hc]. destruct c as [|[|c]]; [lia | |]; cbn [g_set g_more g_n g_bad g_sum].
+  - destruct (Hm v c F) as [Hin Hc]. destruct c as [|[|c]]; [lia | |]; cbn [g_set g_more g_n g_bad g_sum g_fact].
     + split; [| split; [exact Hn | split; assumption]].
       intros w c' Hc'. rewrite VMapF.remove_o in Hc'. destruct (VMap.E.eq_dec v w); [discriminate | exact (Hm w c' Hc')].
     + split; [| split; [exact Hn | split; assumption]].
       intros w c' Hc'. rewrite VMapF.add_o in Hc'. destruct (VMap.E.eq_dec v w) as [E | N].
       * change (v = w) in E. subst w. injection Hc' as <-. split; [exact Hin | lia].
       * exact (Hm w c' Hc').
-  - destruct (ValueSet.mem v (g_set g)) eqn:Ev; [| exact W]. cbn [g_set g_more g_n g_bad g_sum].
+  - destruct (ValueSet.mem v (g_set g)) eqn:Ev; [| exact W]. cbn [g_set g_more g_n g_bad g_sum g_fact].
     apply vs_mem_iff in Ev.
     pose proof (vs_remove_perm v _ Ev) as P. destruct (summaries_perm proj _ _ P) as [P1 [P2 P3]].
     split; [| split; [| split]].
@@ -1568,4 +1569,121 @@ Proof.
   rewrite (gstep_ext o1 (db_oracle s) sh proj false Co G E1), (gstep_ext o2 (db_oracle s') sh proj true Cn _ E2).
   fold (gsub (db_oracle s) sh proj G Co). fold (gadd (db_oracle s') sh proj (gsub (db_oracle s) sh proj G Co) Cn).
   split; [exact W' |]. intros k v. rewrite H'. symmetry. apply ccount_rel.
+Qed.
+
+(** ** Listing a store, reusing each unchanged group's fact
+
+    [render_a] builds every group's list of values. A group remembers the
+    fact it was last listed as ([g_fact]), forgotten whenever its values
+    change ([ginc], [gdec]); [render_c] reuses it, so listing a store after
+    a small change builds only the changed groups' lists, and the unchanged
+    groups' facts are the very same values as before (the comparison with
+    the previous tick's facts sees them as equal at once). *)
+
+Definition afacts_ok (A : rel) (G : gmap) : Prop :=
+  forall kv g f, VMap.find kv G = Some g -> g_fact g = Some f ->
+    f = (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))]).
+
+Definition render_c (A : rel) (G : gmap) : db :=
+  map (fun kg : value * grp =>
+         match g_fact (snd kg) with
+         | Some f => f
+         | None => (A, elems (fst kg) ++ [list_to_value (ValueSet.elements (g_set (snd kg)))])
+         end) (VMap.elements G).
+
+Lemma render_c_eq : forall A G, afacts_ok A G -> render_c A G = render_a A G.
+Proof.
+  intros A G H. unfold render_c, render_a. apply map_ext_in. intros [kv g] Hin. cbn [fst snd].
+  apply vmap_in_elements in Hin. destruct (g_fact g) as [f|] eqn:E; [exact (H kv g f Hin E) | reflexivity].
+Qed.
+
+Lemma ginc_fact : forall proj g v,
+  g_fact (ginc proj g v) = None \/ (g_fact (ginc proj g v) = g_fact g /\ g_set (ginc proj g v) = g_set g).
+Proof. intros proj g v. unfold ginc. destruct (ValueSet.mem v (g_set g)); cbn; auto. Qed.
+
+Lemma gdec_fact : forall proj g v,
+  g_fact (gdec proj g v) = None \/ (g_fact (gdec proj g v) = g_fact g /\ g_set (gdec proj g v) = g_set g).
+Proof.
+  intros proj g v. unfold gdec. destruct (VMap.find v (g_more g)) as [[|[|c]]|]; cbn; auto.
+  destruct (ValueSet.mem v (g_set g)); cbn; auto.
+Qed.
+
+Lemma afacts_empty : forall A, afacts_ok A (VMap.empty grp).
+Proof. intros A kv g f H. rewrite VMapF.empty_o in H. discriminate. Qed.
+
+Lemma minc_afacts : forall A proj G k v, afacts_ok A G -> afacts_ok A (minc proj G k v).
+Proof.
+  intros A proj G k v H kv g f F Ef. unfold minc in F. rewrite VMapF.add_o in F.
+  destruct (VMap.E.eq_dec (list_to_value k) kv) as [E | N]; [| exact (H kv g f F Ef)].
+  change (list_to_value k = kv) in E. subst kv. injection F as <-.
+  destruct (ginc_fact proj (gfind G k) v) as [E0 | [E0 E1]]; rewrite E0 in Ef; [discriminate |].
+  rewrite E1. unfold gfind in Ef |- *. destruct (VMap.find (list_to_value k) G) as [g0|] eqn:F0; [| discriminate].
+  exact (H _ g0 f F0 Ef).
+Qed.
+
+Lemma mdec_afacts : forall A proj G k v, afacts_ok A G -> afacts_ok A (mdec proj G k v).
+Proof.
+  intros A proj G k v H kv g f F Ef. unfold mdec in F.
+  destruct (VMap.find (list_to_value k) G) as [g0|] eqn:F0; [| exact (H kv g f F Ef)].
+  destruct (ValueSet.is_empty (g_set (gdec proj g0 v))).
+  - rewrite VMapF.remove_o in F. destruct (VMap.E.eq_dec (list_to_value k) kv); [discriminate | exact (H kv g f F Ef)].
+  - rewrite VMapF.add_o in F. destruct (VMap.E.eq_dec (list_to_value k) kv) as [E | N]; [| exact (H kv g f F Ef)].
+    change (list_to_value k = kv) in E. subst kv. injection F as <-.
+    destruct (gdec_fact proj g0 v) as [E0 | [E0 E1]]; rewrite E0 in Ef; [discriminate |].
+    rewrite E1. exact (H _ g0 f F0 Ef).
+Qed.
+
+Lemma gsteps_afacts : forall A o sh proj add L G, afacts_ok A G -> afacts_ok A (fold_left (gstep o sh proj add) L G).
+Proof.
+  intros A o sh proj add L. induction L as [|f L IH]; intros G H; [exact H |]. cbn [fold_left]. apply IH.
+  unfold gstep. destruct (pair_at o sh f) as [[k v]|]; [| exact H].
+  destruct add; [apply minc_afacts, H | apply mdec_afacts, H].
+Qed.
+
+Lemma patch_db_afacts : forall A o1 o2 sh proj G adds dels L, afacts_ok A G ->
+  afacts_ok A (patch_db o1 o2 sh proj G adds dels L).
+Proof. intros. unfold patch_db, gadd, gsub. apply gsteps_afacts, gsteps_afacts. assumption. Qed.
+
+(** Every group's fact, listed now. *)
+Definition gset_fact (g : grp) (f : fact) : grp := mk_grp (g_set g) (g_more g) (g_n g) (g_sum g) (g_bad g) (Some f).
+
+Definition grefresh (A : rel) (G : gmap) : gmap :=
+  VMap.mapi (fun kv g => match g_fact g with
+                         | Some _ => g
+                         | None => gset_fact g (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))])
+                         end) G.
+
+Lemma grefresh_find : forall A G kv, VMap.find kv (grefresh A G) =
+  option_map (fun g => match g_fact g with
+                       | Some _ => g
+                       | None => gset_fact g (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g))])
+                       end) (VMap.find kv G).
+Proof.
+  intros A G kv. unfold grefresh. apply VMapF.mapi_o. intros x y e E. change (x = y) in E. subst. reflexivity.
+Qed.
+
+Lemma grefresh_ok : forall A proj G, gmap_wf proj G -> afacts_ok A G ->
+  gmap_wf proj (grefresh A G) /\ afacts_ok A (grefresh A G) /\
+  forall k v, gcount_of (grefresh A G) k v = gcount_of G k v.
+Proof.
+  intros A proj G W H.
+  assert (Same : forall kv g, VMap.find kv (grefresh A G) = Some g ->
+            exists g0, VMap.find kv G = Some g0 /\ g_set g = g_set g0 /\ g_more g = g_more g0 /\
+              g_n g = g_n g0 /\ g_sum g = g_sum g0 /\ g_bad g = g_bad g0 /\
+              (g_fact g0 = None -> g_fact g = Some (A, elems kv ++ [list_to_value (ValueSet.elements (g_set g0))])) /\
+              (forall f, g_fact g0 = Some f -> g_fact g = Some f)).
+  { intros kv g F. rewrite grefresh_find in F. destruct (VMap.find kv G) as [g0|] eqn:F0; [| discriminate].
+    cbn [option_map] in F. injection F as <-. exists g0. split; [reflexivity |].
+    destruct (g_fact g0) as [f0|] eqn:Ef; cbn; repeat split; try reflexivity; intros; congruence. }
+  split; [| split].
+  - intros kv g F. destruct (Same kv g F) as [g0 [F0 [E1 [E2 [E3 [E4 [E5 _]]]]]]].
+    destruct (W kv g0 F0) as [Wg [Hv Ek]]. split; [| split; [rewrite E1; exact Hv | exact Ek]].
+    destruct Wg as [Wm [Wn [Wb Ws]]]. unfold g_wf. rewrite E1, E2, E3, E4, E5. exact (conj Wm (conj Wn (conj Wb Ws))).
+  - intros kv g f F Ef. destruct (Same kv g F) as [g0 [F0 [E1 [_ [_ [_ [_ [Hnone Hsome]]]]]]]].
+    rewrite E1. destruct (g_fact g0) as [f0|] eqn:E0.
+    + rewrite (Hsome f0 eq_refl) in Ef. injection Ef as <-. exact (H kv g0 f0 F0 E0).
+    + rewrite (Hnone eq_refl) in Ef. injection Ef as <-. reflexivity.
+  - intros k v. unfold gcount_of, gfind. rewrite grefresh_find.
+    destruct (VMap.find (list_to_value k) G) as [g0|]; [| reflexivity]. cbn [option_map].
+    destruct (g_fact g0); reflexivity.
 Qed.

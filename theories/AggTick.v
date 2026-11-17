@@ -302,7 +302,13 @@ Definition find_a (i : nat) (es : list aentry) : option aentry := find (fun e =>
 Definition find_fe (j : nat) (es : list aentry) : option aentry :=
   find (fun e => match as_f (ae_st e) with Some fs => Nat.eqb (fs_pos fs) j | None => false end) es.
 
-Definition a_out (e : aentry) : db := render_a (as_head (ae_st e)) (ae_groups e).
+Definition a_out (e : aentry) : db := render_c (as_head (ae_st e)) (ae_groups e).
+
+(** A store with every group's fact listed ([AggMaint.grefresh]). *)
+Definition arefresh (e : aentry) : aentry := mk_aentry (ae_st e) (grefresh (as_head (ae_st e)) (ae_groups e)) (ae_size e).
+
+Definition areplace (i : nat) (es : list aentry) : list aentry :=
+  map (fun x => if Nat.eqb (as_pos (ae_st x)) i then arefresh x else x) es.
 
 Definition f_out (fs : fstatic) (e : aentry) : db :=
   render_f (fs_head fs) (fs_kind fs) (ae_groups e) ++
@@ -322,7 +328,7 @@ Definition sp_ix_of (isp : isplan) (M0 : imap) : imap := iindex_cols (is_cix isp
 Definition aserve (cf : aconf) (ic : icplan) (i : nat) (isp : isplan) (T : itab) (M0 : imap) (AC : acache)
     (served : list nat) : option (db * imap * list nat) * acache :=
   match find_a i (ac_entries AC) with
-  | Some e => (Some (a_out e, sp_ix_of isp M0, i :: served), AC)
+  | Some e => (Some (a_out (arefresh e), sp_ix_of isp M0, i :: served), mk_acache (areplace i (ac_entries AC)) (ac_refused AC))
   | None =>
       if mem_nat i (cf_hints cf) then
         if mem_nat i (ac_refused AC) then (None, AC) else
@@ -330,7 +336,7 @@ Definition aserve (cf : aconf) (ic : icplan) (i : nat) (isp : isplan) (T : itab)
         | Some st =>
             let M1 := sp_ix_of isp M0 in
             match abuild (cf_budget cf) (aused (ac_entries AC)) st T M1 with
-            | Some e => (Some (a_out e, M1, i :: served), mk_acache (e :: ac_entries AC) (ac_refused AC))
+            | Some e => (Some (a_out (arefresh e), M1, i :: served), mk_acache (arefresh e :: ac_entries AC) (ac_refused AC))
             | None => (None, mk_acache (ac_entries AC) (i :: ac_refused AC))
             end
         | None => (None, AC)
@@ -379,7 +385,27 @@ Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bo
 
 Definition entry_ok (ic : icplan) (s : db) (e : aentry) : Prop :=
   arecog ic (as_pos (ae_st e)) = Some (ae_st e) /\ gmap_wf (as_proj (ae_st e)) (ae_groups e) /\
-  forall k v, gcount_of (ae_groups e) k v = ccount (db_oracle s) (as_sh (ae_st e)) s k v.
+  (forall k v, gcount_of (ae_groups e) k v = ccount (db_oracle s) (as_sh (ae_st e)) s k v) /\
+  afacts_ok (as_head (ae_st e)) (ae_groups e).
+
+Lemma a_out_eq : forall ic s e, entry_ok ic s e -> a_out e = render_a (as_head (ae_st e)) (ae_groups e).
+Proof. intros ic s e [_ [_ [_ Hf]]]. apply render_c_eq, Hf. Qed.
+
+Lemma arefresh_ok : forall ic s e, entry_ok ic s e -> entry_ok ic s (arefresh e) /\ ae_st (arefresh e) = ae_st e.
+Proof.
+  intros ic s e [Ha [Wg [Hc Hf]]]. destruct (grefresh_ok (as_head (ae_st e)) _ _ Wg Hf) as [W' [F' C']].
+  split; [| reflexivity]. unfold entry_ok, arefresh. cbn [ae_st ae_groups].
+  split; [exact Ha |]. split; [exact W' |]. split; [intros k v; rewrite C'; apply Hc | exact F'].
+Qed.
+
+Lemma areplace_in : forall i es x, In x (areplace i es) ->
+  In x es \/ exists y, In y es /\ x = arefresh y /\ as_pos (ae_st y) = i.
+Proof.
+  intros i es x H. unfold areplace in H. apply in_map_iff in H as [y [Ey Hy]].
+  destruct (Nat.eqb (as_pos (ae_st y)) i) eqn:E.
+  - right. exists y. split; [exact Hy |]. split; [symmetry; exact Ey | apply Nat.eqb_eq, E].
+  - left. subst x. exact Hy.
+Qed.
 
 Definition agg_ok (ic : icplan) (AC : acache) (s : db) : Prop := forall e, In e (ac_entries AC) -> entry_ok ic s e.
 
@@ -538,14 +564,14 @@ Lemma a_serve_set : forall ic s0 ss isp i T M m s e,
   entry_ok ic s e -> as_pos (ae_st e) = i ->
   forall f, In f (a_out e) <-> In f (flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp)).
 Proof.
-  intros ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag [Ha [Wg Hc]] Hp f.
+  intros ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag [Ha [Wg [Hc Hfa]]] Hp f.
   rewrite Hp in Ha. destruct (a_stratum_rules ic _ _ s0 isp i _ eq_refl Hn Hi Ha) as [Es0 _].
   destruct (arecog_spec ic i _ Ha) as [_ [_ [_ [_ [_ [Hs [Hok _]]]]]]].
   destruct (shape_ok_nh ic _ Hok) as [_ [HP HN]].
   destruct (strata_sep_cons s0 ss _ Hsep) as [Hh _].
   rewrite (stratum_out_iff (ic_T0 ic) (cp_rd (ic_cp ic)) s0 isp T M m s Hi Ht Hx HA W).
   - rewrite Es0. cbn [flat_map]. rewrite app_nil_r. unfold apply_rule. rewrite (proj1 (shape_of_spec _ _ Hs)).
-    unfold a_out, as_head. exact (render_a_iff s _ _ _ _ f Hs Wg Hc).
+    unfold a_out. rewrite (render_c_eq _ _ Hfa). unfold as_head. exact (render_a_iff s _ _ _ _ f Hs Wg Hc).
   - intros r x g Hr Hxr. rewrite Es0 in Hr. destruct Hr as [<- | []].
     assert (Hnh : In x (nh_of ic)).
     { destruct (body_rels_shape _ _ x Hs Hxr) as [-> | [ns Hns]]; [exact HP | exact (HN x ns Hns)]. }
@@ -591,6 +617,7 @@ Proof.
   set (rows := norm (iget M1 (as_pid st))).
   destruct (build_groups_ok (ioracle T M1) (as_sh st) (as_proj st) rows) as [Wg Hg].
   split; [rewrite Hp; exact Ha |]. split; [exact Wg |].
+  split; [| unfold gadd; apply gsteps_afacts, afacts_empty].
   intros k v. rewrite Hg.
   assert (Eo : forall f, pair_at (ioracle T M1) (as_sh st) f = pair_at (db_oracle s) (as_sh st) f).
   { intros f. apply pair_at_oracle. intros E r ps Hrp. apply (ioracle_ok T M1 m1 s E r ps HA1 W1), A1, (HN r ps Hrp). }
@@ -627,7 +654,7 @@ Lemma f_serve_set : forall ic s0 ss isp i T M m s e fs,
   (forall f, In f (rm_get m (VStr (as_head (ae_st e)))) <-> In f (a_out e)) ->
   forall f, In f (f_out fs e) <-> In f (flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp)).
 Proof.
-  intros ic s0 ss isp i T M m s e fs Hic Hn Hi Ht Hx HA W [Ha [Wg Hc]] Hf Hfp HnA HrA f.
+  intros ic s0 ss isp i T M m s e fs Hic Hn Hi Ht Hx HA W [Ha [Wg [Hc Hfa]]] Hf Hfp HnA HrA f.
   set (st := ae_st e) in *. set (A := as_head st) in *. set (G := ae_groups e) in *.
   destruct (arecog_spec ic _ st Ha) as [_ [_ [_ [_ [_ [Hs [_ [_ Hff]]]]]]]].
   rewrite Hf in Hff. symmetry in Hff.
@@ -635,9 +662,10 @@ Proof.
   rewrite Hfp in Hpk. subst k. rewrite Hn in Hk. injection Hk as <-.
   destruct (isplan_of_spec _ _ _ _ isp Hi) as [Esp _]. rewrite Esp in Hrec. cbn [sp_rules splan_of] in Hrec.
   change (as_head st) with A in Hrec.
+  assert (Eout : a_out e = render_a A G) by (unfold a_out; fold st A G; apply render_c_eq, Hfa).
   set (d := a_out e).
   assert (Had : a_facts A G d).
-  { intros g. unfold d, a_out. fold st A G. split; [intros [H _]; exact H |].
+  { intros g. unfold d. rewrite Eout. split; [intros [H _]; exact H |].
     intros H. split; [exact H |]. unfold render_a in H. apply in_map_iff in H as [kg [<- _]]. reflexivity. }
   assert (Wp : gmap_wf (fk_proj (fs_kind fs)) G) by (unfold as_proj in Wg; fold st in Wg; rewrite Hf in Wg; exact Wg).
   assert (Hlen : forall kv g, VMap.find kv G = Some g -> List.length (elems kv) = List.length (sh_args (as_sh st))).
@@ -670,7 +698,7 @@ Proof.
         rewrite (recog_zero_body _ _ _ EZ) in Hxr. cbn [body_rels] in Hxr. destruct Hxr as [-> | []]. reflexivity. }
     subst x. split; [intros Hin; apply HnA, in_flat_map; exists s0; split; [left; reflexivity | exact Hin] |]. rewrite HrA. unfold d.
     split; [intros H; split; [exact H |] | intros [H _]; exact H].
-    unfold a_out, render_a in H. apply in_map_iff in H as [kg [<- _]]. reflexivity.
+    rewrite Eout in H. unfold render_a in H. apply in_map_iff in H as [kg [<- _]]. reflexivity.
 Qed.
 
 (** *** One stratum through the cache *)
@@ -695,20 +723,26 @@ Lemma aserve_ok : forall cf ic s0 ss isp i T M m s AC served,
 Proof.
   intros cf ic s0 ss isp i T M m s AC served Hic Ss Hn Hi Hsep Ht Hx HA W Ag HAC HS r. unfold r, aserve.
   destruct (find_a i (ac_entries AC)) as [e|] eqn:Fa.
-  - destruct (find_a_spec i _ e Fa) as [He Hp]. cbn [fst snd]. split; [exact HAC |].
-    split; [reflexivity |]. split.
-    + intros f. exact (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag (HAC e He) Hp f).
-    + right. split; [reflexivity |]. split; [exists (ae_st e); rewrite <- Hp; exact (proj1 (HAC e He)) |].
-      intros e' He'. left. exact He'.
+  - destruct (find_a_spec i _ e Fa) as [He Hp]. destruct (arefresh_ok ic s e (HAC e He)) as [Oe' Se'].
+    cbn [fst snd ac_entries]. split.
+    + intros x Hx0. apply areplace_in in Hx0 as [Hx0 | [y [Hy [-> _]]]];
+        [exact (HAC x Hx0) | exact (proj1 (arefresh_ok ic s y (HAC y Hy)))].
+    + split; [reflexivity |]. split.
+      * intros f. refine (a_serve_set ic s0 ss isp i T M m s (arefresh e) Hic Hn Hi Hsep Ht Hx HA W Ag Oe' _ f).
+        rewrite Se'. exact Hp.
+      * right. split; [reflexivity |]. split; [exists (ae_st e); rewrite <- Hp; exact (proj1 (HAC e He)) |].
+        intros e' He'. apply areplace_in in He' as [He' | [y [_ [-> Hy]]]]; [left; exact He' | right; exact Hy].
   - destruct (mem_nat i (cf_hints cf)).
     + destruct (mem_nat i (ac_refused AC)); [cbn; split; [exact HAC | reflexivity] |].
       destruct (arecog ic i) as [st|] eqn:Ea; [| cbn; split; [exact HAC | reflexivity]].
       destruct (abuild (cf_budget cf) (aused (ac_entries AC)) st T (sp_ix_of isp (iclear (is_heads isp) M))) as [e|] eqn:Eb.
-      * destruct (abuild_ok ic s0 ss isp i T M m s st _ _ e Hic Hn Hi Hsep Ss Ht Hx HA W Ag Ea Eb) as [Oe Pe].
+      * destruct (abuild_ok ic s0 ss isp i T M m s st _ _ e Hic Hn Hi Hsep Ss Ht Hx HA W Ag Ea Eb) as [Oe0 Pe0].
+        destruct (arefresh_ok ic s e Oe0) as [Oe Se].
+        assert (Pe : as_pos (ae_st (arefresh e)) = i) by (rewrite Se; exact Pe0).
         cbn [fst snd ac_entries]. split.
         -- intros e' [<- | He']; [exact Oe | exact (HAC e' He')].
         -- split; [reflexivity |]. split.
-           ++ intros f. exact (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag Oe Pe f).
+           ++ intros f. exact (a_serve_set ic s0 ss isp i T M m s (arefresh e) Hic Hn Hi Hsep Ht Hx HA W Ag Oe Pe f).
            ++ right. split; [reflexivity |]. split; [exists st; first [exact Ea | reflexivity] |].
               intros e' [<- | He']; [right; exact Pe | left; exact He'].
       * cbn [fst snd ac_entries]. split; [exact HAC | reflexivity].
@@ -817,7 +851,7 @@ Proof.
         pose proof (a_serve_set ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag (HAC1 e He) Epi f) as AS. fold M0 in AS.
         rewrite (Hfs f), <- AS.
         split; [intros [H0 _]; exact H0 | intros H0; split; [exact H0 |]].
-        unfold a_out, render_a in H0. apply in_map_iff in H0 as [kg [<- _]]. reflexivity.
+        rewrite (a_out_eq ic s e (HAC1 e He)) in H0. unfold render_a in H0. apply in_map_iff in H0 as [kg [<- _]]. reflexivity.
       * destruct (Hin e He) as [He0 | Epi]; [| contradiction].
         destruct Hp as [Epi | Hp]; [congruence |]. destruct (HS e He0 Hp) as [N R0].
         split; [intros Hin'; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin' |].
@@ -969,7 +1003,7 @@ Theorem apatch_ok : forall cf ic AC s s' T M m adds dels,
 Proof.
   intros cf ic AC s s' T M m adds dels HAC Ss Ss' Ea Ed HA W Ag.
   assert (Gen : forall e, In e (ac_entries AC) -> entry_ok ic s' (apatch_entry T M adds dels e)).
-  { intros e He. destruct (HAC e He) as [Ha [Wg Hc]].
+  { intros e He. destruct (HAC e He) as [Ha [Wg [Hc Hfa]]].
     destruct (arecog_spec ic _ _ Ha) as [_ [_ [_ [_ [_ [Hs [Hok _]]]]]]].
     destruct (shape_ok_nh ic _ Hok) as [Hlf [HP HN]].
     assert (AgP : agree_on (fun x => x = sh_rel (as_sh (ae_st e))) m s') by (intros x f Hx0; subst x; apply Ag, HP).
@@ -983,7 +1017,8 @@ Proof.
     - exact Lc.
     - exact Wg.
     - exact Hc.
-    - unfold entry_ok, apatch_entry. cbn [ae_st ae_groups]. split; [exact Ha |]. split; [exact W' | exact C']. }
+    - unfold entry_ok, apatch_entry. cbn [ae_st ae_groups]. split; [exact Ha |]. split; [exact W' |].
+      split; [exact C' | apply patch_db_afacts, Hfa]. }
   unfold apatch. destruct adds as [|a0 adds0], dels as [|d0 dels0].
   - rewrite (fresh_nil_same s s' Ss Ss' (eq_sym Ea) (eq_sym Ed)) in HAC. exact HAC.
   - intros e He. cbn [ac_entries] in He. apply afit_in, in_map_iff in He as [e0 [<- He0]]. exact (Gen e0 He0).

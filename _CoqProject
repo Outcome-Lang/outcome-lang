@@ -53,6 +53,8 @@ theories/RecIndex.v
 theories/SecondaryTick.v
 theories/SparseIndex.v
 theories/SecondaryPatch.v
+theories/AggMaint.v
+theories/AggTick.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v

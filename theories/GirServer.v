@@ -35,7 +35,8 @@ Import ListNotations.
     an index of each relation's facts ([CIx], [Carried.ix_next]), kept from
     the delta, so reading a relation does not scan the state. *)
 Definition ist_after (i : ist) (adds dels : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels)).
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels))
+    (ist_aconf i) AggTick.acache_empty.
 
 Lemma ist_after_spec : forall i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
   StronglySorted flt adds -> StronglySorted flt dels ->
