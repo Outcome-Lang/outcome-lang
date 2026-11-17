@@ -31,7 +31,10 @@ replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
 branches. Keyed tables now use those roots as their state, with row lists and
 whole-state snapshots materialized on demand. Relations with unkeyed scans
-retain strict lists alongside their indexes to preserve tail sharing. Unkeyed
+also list their rows from the patched index when a rule first reads them
+(until 2026-11-16 they kept a strict list, merged on every write: a one-row
+write to ledger's line or feed's post then cost 1.2 ms and 6.2 ms at 100,000
+rows, now 10 us and 4 us; #235, `IncrState.strict_rows`). Unkeyed
 scans reject rows using an outer equality or constant before allocating their
 variable bindings. Repeated nonrecursive equality reads of unchanged state can
 automatically acquire a bounded secondary index. `OL_SECONDARY_INDEX_ROWS=0`
