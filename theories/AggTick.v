@@ -833,3 +833,160 @@ Proof.
     split; [intros Hin; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin |].
     intros f. rewrite F1; [exact (R0 f) |]. intros Hin. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin.
 Qed.
+
+(** ** A tick on ids, with the cache *)
+
+Definition citick_go_agg (cf : aconf) (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
+  (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (cache : secondary_cache) (R : rec_cache) (AC : acache)
+  : ((option id_result * rcache) * secondary_cache) * rec_cache * acache :=
+  match cf_hints cf with
+  | [] => (citick_go_secondary budget ic Po fuel T M chd inputs K cache R, AC)
+  | _ :: _ =>
+      let cp := ic_cp ic in
+      let irs := fact_rels inputs in
+      let (T1, M1) := iadd inputs (T, M) in
+      let '(result, K', c1, R', AC') := irun_agg cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic)
+        (ds_of (cp_rd cp) (rs_of (irs ++ chd))) T1 M1 K cache R AC [] in
+      match result with
+      | Some (T2, Mf) =>
+          let Mi := iindex (ic_nix ic) Mf in
+          let q := match Po with Some P => skip_qi T2 P chd Mf | None => fun _ => false end in
+          let '(T3, M2, ad, rm, ch) := next_step_qk c1 q T2 Mi (ic_icns ic) Mi in
+          let (T4, M3) := iclear_n T3 irs M2 in
+          let adds := norm ad in let dels := norm ([] ++ rm) in
+          ((Some (T4, M3, [] ++ ch ++ irs, adds, dels, norm (flat_map (iget Mf) (ic_outs ic)), Mf), K'),
+           secondary_without irs c1, R', AC')
+      | None => ((None, K'), [], [], AC')
+      end
+  end.
+
+Lemma forall2_map_l : forall {A B C : Type} (f : A -> B) (P : B -> C -> Prop) l1 l2,
+  Forall2 P (map f l1) l2 -> Forall2 (fun a c => P (f a) c) l1 l2.
+Proof.
+  intros A B C f P l1. induction l1 as [|a l1 IH]; intros l2 H; cbn in H.
+  - inversion H. constructor.
+  - inversion H as [| x y l l' Hxy Hr]; subst. constructor; [exact Hxy | apply IH, Hr].
+Qed.
+
+Lemma strata_forall2 : forall ic p, icplan_ok ic -> ic_cp ic = cplan_of p ->
+  Forall2 (fun s0 isp => isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp)
+    (strata p) (ic_isps ic).
+Proof.
+  intros ic p Hic Hcp. pose proof Hic as [_ [F _]].
+  assert (Ec : cp_strata (ic_cp ic) = map (fun s0 => (splan_of s0, map compile_rule s0)) (strata p)).
+  { rewrite Hcp. unfold cplan_of, plans_of. cbn [cp_strata iplan_of ip_strata]. rewrite map_map. reflexivity. }
+  rewrite Ec in F. exact (forall2_map_l _ _ _ _ F).
+Qed.
+
+Theorem citick_go_agg_spec : forall cf budget ic Po fuel T M chd inputs K cache R AC p m s,
+  icplan_ok ic -> ic_cp ic = cplan_of p -> StronglySorted flt s ->
+  strata_sep (strata p) (nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (nh_of ic)) m s ->
+  (forall x, In x (fact_rels inputs) -> ~ In x (nh_of ic)) ->
+  rcache_ok K -> agg_ok ic AC s ->
+  fst (fst (fst (fst (citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC)))) = citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst (citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC))))) /\
+  agg_ok ic (snd (citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC)) s.
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin HK HAC.
+  unfold citick_go_agg. destruct (cf_hints cf) as [|h0 hs].
+  { cbn [fst snd]. destruct (citick_go_secondary_spec budget ic Po fuel T M chd inputs K cache R HK) as [E1 E2].
+    split; [exact E1 |]. split; [exact E2 | exact HAC]. }
+  unfold citick_go_id.
+  destruct (iadd_ag inputs T M m Ht HA) as [Ht1 [Hx1 HA1]].
+  destruct (iadd inputs (T, M)) as [T1 M1] eqn:Eadd. cbn [fst snd] in Ht1, Hx1, HA1.
+  set (m1 := rm_add inputs m) in *.
+  assert (W1 : rm_wf m1) by (apply rm_wf_add, W).
+  assert (K1 : keyed m1) by (apply keyed_add; assumption).
+  assert (Ag1 : agree_on (fun x => In x (nh_of ic)) m1 s).
+  { intros x f Hx0. unfold m1. rewrite (in_rm_add inputs m x f W), (Ag x f Hx0). split; [| tauto].
+    intros [H0 | [Hf Hr]]; [exact H0 |]. exfalso. apply (Hin x); [| exact Hx0].
+    unfold fact_rels. apply uniq_iff, in_map_iff. exists f. split; assumption. }
+  destruct (irun_agg_eq ic cf budget (secondary_allowed ic) fuel s (strata p) (ic_isps ic) 0
+              (ds_of (cp_rd (ic_cp ic)) (rs_of (fact_rels inputs ++ chd))) T1 M1 m1 K cache R AC []
+              Hic Ss (strata_forall2 ic p Hic Hcp) (fun k => eq_refl) Hsep Ht1 (tab_ext_trans _ _ _ Hx Hx1) HA1 W1 K1 Ag1
+              HK HAC (fun e _ Hp => match Hp with end)) as [E1 [HK' HAC']].
+  destruct (irun_agg cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic) _ T1 M1 K cache R AC []) as [[[[result K'] c1] R'] AC'].
+  cbn [fst snd] in E1, HK', HAC'. rewrite <- E1.
+  destruct result as [[T2 Mf]|]; [| cbn [fst snd]; split; [reflexivity | split; assumption]].
+  cbv zeta. rewrite next_step_qk_eq.
+  destruct (next_step_qi _ _ _ _ _) as [[[[T3 M2] ad] rm] ch]. destruct (iclear_n _ _ _) as [T4 M3].
+  cbn [fst snd]. split; [reflexivity | split; assumption].
+Qed.
+
+(** ** The cache after the tick's delta *)
+
+Definition apatch_entry (T : itab) (M : imap) (adds dels : db) (e : aentry) : aentry :=
+  let st := ae_st e in
+  let sh := as_sh st in
+  mk_aentry st
+    (patch_db (ioracle_old T M adds dels) (ioracle T M) sh (as_proj st) (ae_groups e) adds dels
+       (acands T M sh (dels ++ adds)))
+    (ae_size e + List.length (rrows (sh_rel sh) adds) - List.length (rrows (sh_rel sh) dels)).
+
+(** Stores are kept while their sizes fit the budget. *)
+Fixpoint afit (budget : nat) (es : list aentry) : list aentry :=
+  match es with
+  | [] => []
+  | e :: rest => if Nat.leb (ae_size e) budget then e :: afit (budget - ae_size e) rest else afit budget rest
+  end.
+
+Lemma afit_in : forall budget es e, In e (afit budget es) -> In e es.
+Proof.
+  intros budget es. revert budget. induction es as [|e0 es IH]; intros budget e H; [destruct H |].
+  cbn [afit] in H. destruct (Nat.leb (ae_size e0) budget).
+  - destruct H as [<- | H]; [left; reflexivity | right; exact (IH _ e H)].
+  - right. exact (IH _ e H).
+Qed.
+
+Lemma afit_bounded : forall budget es, aused (afit budget es) <= budget.
+Proof.
+  intros budget es. revert budget. induction es as [|e0 es IH]; intros budget; cbn [afit aused fold_right]; [lia |].
+  destruct (Nat.leb (ae_size e0) budget) eqn:E; [| apply IH]. apply Nat.leb_le in E.
+  cbn [aused fold_right]. fold (aused (afit (budget - ae_size e0) es)). specialize (IH (budget - ae_size e0)). lia.
+Qed.
+
+Definition apatch (cf : aconf) (T : itab) (M : imap) (adds dels : db) (AC : acache) : acache :=
+  match adds, dels with
+  | [], [] => AC
+  | _, _ => mk_acache (afit (cf_budget cf) (map (apatch_entry T M adds dels) (ac_entries AC))) (ac_refused AC)
+  end.
+
+Lemma fresh_nil_same : forall s s', StronglySorted flt s -> StronglySorted flt s' -> fresh s' s = [] -> fresh s s' = [] -> s = s'.
+Proof.
+  intros s s' Ss Ss' Ea Ed. apply fsorted_unique; [exact Ss | exact Ss' |]. intros f. split; intros H.
+  - destruct (in_dec fact_eq_dec f s') as [H' | H']; [exact H' |].
+    assert (In f (fresh s s')) by (apply fresh_iff; [exact Ss | exact Ss' | split; assumption]). rewrite Ed in H0. destruct H0.
+  - destruct (in_dec fact_eq_dec f s) as [H' | H']; [exact H' |].
+    assert (In f (fresh s' s)) by (apply fresh_iff; [exact Ss' | exact Ss | split; assumption]). rewrite Ea in H0. destruct H0.
+Qed.
+
+Theorem apatch_ok : forall cf ic AC s s' T M m adds dels,
+  agg_ok ic AC s -> StronglySorted flt s -> StronglySorted flt s' ->
+  adds = fresh s' s -> dels = fresh s s' ->
+  iag T M m -> rm_wf m -> agree_on (fun x => In x (nh_of ic)) m s' ->
+  agg_ok ic (apatch cf T M adds dels AC) s'.
+Proof.
+  intros cf ic AC s s' T M m adds dels HAC Ss Ss' Ea Ed HA W Ag.
+  assert (Gen : forall e, In e (ac_entries AC) -> entry_ok ic s' (apatch_entry T M adds dels e)).
+  { intros e He. destruct (HAC e He) as [Ha [Wg Hc]].
+    destruct (arecog_spec ic _ _ Ha) as [_ [_ [_ [_ [_ [Hs [Hok _]]]]]]].
+    destruct (shape_ok_nh ic _ Hok) as [Hlf [HP HN]].
+    assert (AgP : agree_on (fun x => x = sh_rel (as_sh (ae_st e))) m s') by (intros x f Hx0; subst x; apply Ag, HP).
+    destruct (acands_ok T M m s' (as_sh (ae_st e)) (dels ++ adds) HA W AgP) as [Ls Lc].
+    destruct (patch_db_ok (ioracle_old T M adds dels) (ioracle T M) (as_sh (ae_st e)) (as_proj (ae_st e)) (ae_groups e)
+                s s' adds dels (acands T M (as_sh (ae_st e)) (dels ++ adds)) Ss Ss' Ea Ed Hlf) as [W' C'].
+    - intros E r ps Hrp. apply (ioracle_old_ok T M m s s' adds dels E r ps HA W); try assumption.
+      intros x f Hx0. subst x. apply Ag, (HN r ps Hrp).
+    - intros E r ps Hrp. apply (ioracle_ok T M m s' E r ps HA W). intros x f Hx0. subst x. apply Ag, (HN r ps Hrp).
+    - exact Ls.
+    - exact Lc.
+    - exact Wg.
+    - exact Hc.
+    - unfold entry_ok, apatch_entry. cbn [ae_st ae_groups]. split; [exact Ha |]. split; [exact W' | exact C']. }
+  unfold apatch. destruct adds as [|a0 adds0], dels as [|d0 dels0].
+  - rewrite (fresh_nil_same s s' Ss Ss' (eq_sym Ea) (eq_sym Ed)) in HAC. exact HAC.
+  - intros e He. cbn [ac_entries] in He. apply afit_in, in_map_iff in He as [e0 [<- He0]]. exact (Gen e0 He0).
+  - intros e He. cbn [ac_entries] in He. apply afit_in, in_map_iff in He as [e0 [<- He0]]. exact (Gen e0 He0).
+  - intros e He. cbn [ac_entries] in He. apply afit_in, in_map_iff in He as [e0 [<- He0]]. exact (Gen e0 He0).
+Qed.
