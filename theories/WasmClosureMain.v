@@ -49,6 +49,12 @@ Qed.
 
 Print Assumptions nodes_nodup.
 
+(** The arena top after a block of [c] rows ([N] arithmetic kept out of
+    the large contexts below, where [lia] on it ran out of memory). *)
+Lemma top_add : forall A n c, 0 <= A ->
+  (Z.to_N (A + 16 * Z.of_nat n) + Z.to_N (Z.of_nat c * 16))%N = Z.to_N (A + 16 * Z.of_nat (n + c)).
+Proof. intros A n c H. lia. Qed.
+
 Lemma rows_sb : forall m1 m p rows T, rows_at (mem_bytes m1) p rows -> same_below T (mem_bytes m1) (mem_bytes m) -> 0 <= p ->
   (Z.to_N p + 16 * N.of_nat (length rows) <= T)%N -> rows_at (mem_bytes m) p rows.
 Proof. intros m1 m p rows T R S Hp H. apply (rows_at_frame _ _ _ _ R Hp). intros x Hx. apply S. lia. Qed.
@@ -225,7 +231,7 @@ Section Main.
         set (bl := blk lo k L (Z.to_nat R)) in *.
         assert (Lo' : length (out ++ bl) = (length out + length L)%nat) by (rewrite length_app, BA; reflexivity).
         assert (Et5 : (top out + Z.to_N (Z.of_nat (ct + length W) * 16))%N = top (out ++ bl))
-          by (unfold top; rewrite Lo', LL; lia).
+          by (unfold top; rewrite Lo', LL; apply top_add; lia).
         rewrite Et5 in Har5 |- *.
         match goal with |- wpx _ _ _ _ (mk_state (P ++ enc ?fe) ?gg _) _ _ _ =>
           assert (Fb : fe kSeen = sa /\ fe kLo = wrap I64 lo /\ fe kKey = wrap I64 k /\ fe kR = R /\
