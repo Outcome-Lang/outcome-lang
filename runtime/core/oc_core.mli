@@ -7927,6 +7927,191 @@ val spatch :
   rel list -> int -> itab -> imap -> itab -> db -> db -> imap ->
   secondary_cache -> imap * secondary_cache
 
+type ashape = { sh_rel : rel; sh_pats : pat list; sh_rest : literal list;
+                sh_args : expr list; sh_val : expr }
+
+type oracle = env -> rel -> pat list -> bool
+
+val rest_lit_ok : literal -> bool
+
+val rest_eval : oracle -> literal list -> env -> env option
+
+val pair_at : oracle -> ashape -> fact -> (value list * value) option
+
+val shape_of0 : rule -> ashape option
+
+val fval : bool -> value -> Big_int_Z.big_int option
+
+val zval : bool -> value -> Big_int_Z.big_int
+
+val isbad : bool -> value -> bool
+
+type grp = { g_set : ValueSet.t; g_more : int VMap.t; g_n : int;
+             g_sum : Big_int_Z.big_int; g_bad : int; g_fact : fact option }
+
+val g_empty : grp
+
+val ginc : bool -> grp -> value -> grp
+
+val gdec : bool -> grp -> value -> grp
+
+type gmap = grp VMap.t
+
+val gfind : gmap -> value list -> grp
+
+val minc : bool -> gmap -> value list -> value -> gmap
+
+val mdec : bool -> gmap -> value list -> value -> gmap
+
+val agstep : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap
+
+val gadd : oracle -> ashape -> bool -> gmap -> fact list -> gmap
+
+val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap
+
+type fkind =
+| FCount of Big_int_Z.big_int * Big_int_Z.big_int
+| FSum of Big_int_Z.big_int * bool
+| FMin of bool
+| FMax of bool
+
+val fk_proj : fkind -> bool
+
+val fv_expr : bool -> string -> expr
+
+val fold_res : fkind -> grp -> Big_int_Z.big_int option
+
+val mm_body : bool -> bool -> string -> string -> ty -> expr
+
+val a_unop_eq_dec : unop -> unop -> bool
+
+val a_binop_eq_dec : binop -> binop -> bool
+
+val a_expr_eq_dec : expr -> expr -> bool
+
+val expr_eqb : expr -> expr -> bool
+
+val recognize_fold : string -> expr -> fkind option
+
+val split_last : 'a1 list -> ('a1 list * 'a1) option
+
+val recog_frule : rel -> int -> rule -> (rel * fkind) option
+
+val render_f : rel -> fkind -> gmap -> db
+
+val recog_zero : rel -> rule -> value option
+
+val zero_out : rel -> value -> gmap -> db
+
+val negs : literal list -> (rel * pat list) list
+
+val lets_fresh : pat list -> literal list -> bool
+
+val hits : env -> db -> (rel * pat list) -> bool
+
+val crit : ashape -> db -> fact -> bool
+
+val fin : fact -> db -> bool
+
+val rrows : rel -> db -> db
+
+val cands_old : ashape -> db -> db -> db -> db
+
+val cands_new : ashape -> db -> db -> db -> db
+
+val patch_db :
+  oracle -> oracle -> ashape -> bool -> gmap -> db -> db -> db -> gmap
+
+val render_c : rel -> gmap -> db
+
+val gset_fact : grp -> fact -> grp
+
+val grefresh : rel -> gmap -> gmap
+
+type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
+                 fs_kind : fkind; fs_zero : value option }
+
+type astatic = { as_pos : int; as_rule : rule; as_sh : ashape; as_pid : 
+                 int; as_f : fstatic option }
+
+val as_head : astatic -> rel
+
+val as_proj : astatic -> bool
+
+val recog_fstratum :
+  rel -> int -> rule list -> ((rel * fkind) * value option) option
+
+val find_f : rel -> int -> int -> isplan list -> fstatic option
+
+val nh_of : icplan -> rel list
+
+val shape_ok : icplan -> ashape -> bool
+
+val arecog : icplan -> int -> astatic option
+
+val aplan_of : icplan -> int list
+
+val ecands0 : rentry option -> env -> rel -> pat list -> fact list
+
+val icands : itab -> imap -> env -> rel -> pat list -> fact list
+
+val ioracle : itab -> imap -> oracle
+
+val ioracle_old : itab -> imap -> db -> db -> oracle
+
+val acands : itab -> imap -> ashape -> db -> fact list
+
+type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int }
+
+type acache = { ac_entries : aentry list; ac_refused : int list }
+
+val acache_empty : acache
+
+type aconf = { cf_hints : int list; cf_budget : int }
+
+val aconf_of : icplan -> int -> aconf
+
+val aused : aentry list -> int
+
+val mem_nat : int -> int list -> bool
+
+val find_a : int -> aentry list -> aentry option
+
+val find_fe : int -> aentry list -> aentry option
+
+val a_out : aentry -> db
+
+val arefresh : aentry -> aentry
+
+val areplace : int -> aentry list -> aentry list
+
+val f_out : fstatic -> aentry -> db
+
+val abuild : int -> int -> astatic -> itab -> imap -> aentry option
+
+val sp_ix_of : isplan -> imap -> imap
+
+val aserve :
+  aconf -> icplan -> int -> isplan -> itab -> imap -> acache -> int list ->
+  ((db * imap) * int list) option * acache
+
+val irun_agg :
+  aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
+  NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
+  acache -> int list -> ((((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache) * acache
+
+val citick_go_agg :
+  aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
+  db -> rcache -> secondary_cache -> rec_cache -> acache -> (((id_result
+  option * rcache) * secondary_cache) * rec_cache) * acache
+
+val apatch_entry : itab -> imap -> db -> db -> aentry -> aentry
+
+val afit : int -> aentry list -> aentry list
+
+val apatch : aconf -> itab -> imap -> db -> db -> acache -> acache
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
@@ -7936,7 +8121,8 @@ type carry =
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
              ist_secondary : secondary_cache; ist_rec : rec_cache;
-             ist_store : drows; ist_c : carry }
+             ist_store : drows; ist_c : carry; ist_aconf : aconf;
+             ist_agg : acache }
 
 val ist_db : ist -> db
 
@@ -10615,7 +10801,7 @@ val vgood : int list -> ge -> bool
 
 val gp : int -> ty list -> int list -> int -> ge -> ge option
 
-val gsub : int -> ty list -> int list -> bool -> int -> ge -> ge option
+val gsub0 : int -> ty list -> int list -> bool -> int -> ge -> ge option
 
 val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
 
