@@ -133,6 +133,7 @@ theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmKeepView.v
+theories/GirWasmKeepViewRun.v
 theories/GirWasmAlloc.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v

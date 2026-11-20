@@ -12053,11 +12053,13 @@ val counts_pro_v : int -> int list -> int list -> instr list
 
 val keep_low : int -> int -> instr list
 
+val keep_lows : int -> int list -> gty list -> instr list
+
 val deep_keep : int -> int -> instr list
 
-val keep_tabs_v :
-  int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
-  list -> ty list list -> instr list
+val deep_keeps : int -> int -> ty list list -> instr list
+
+val no_ya : gty -> gty
 
 val cstep_v :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->

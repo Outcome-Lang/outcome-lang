@@ -66129,6 +66129,19 @@ let keep_low j kp0 =
   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
   Big_int_Z.unit_big_int))))) :: [])))))) :: []))))))))))
 
+(** val keep_lows : int -> int list -> gty list -> instr list **)
+
+let rec keep_lows j kps = function
+| [] -> []
+| t0 :: tgs' ->
+  (match kps with
+   | [] -> []
+   | kp0 :: kps' ->
+     List.append (match t0 with
+                  | YA _ -> keep_low j kp0
+                  | _ -> [])
+       (keep_lows (Stdlib.Int.succ j) kps' tgs'))
+
 (** val deep_keep : int -> int -> instr list **)
 
 let deep_keep j kf =
@@ -66141,29 +66154,19 @@ let deep_keep j kf =
   Big_int_Z.unit_big_int)))) :: ((IRel (I32, RLtU)) :: ((IIf0 (None, ((IConst
   (I32, Big_int_Z.unit_big_int)) :: ((ILocalSet kf) :: [])), [])) :: [])))))
 
-(** val keep_tabs_v :
-    int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
-    list -> ty list list -> instr list **)
+(** val deep_keeps : int -> int -> ty list list -> instr list **)
 
-let rec keep_tabs_v kp ke ks kl kd kf kq j kps tgs sts =
-  match tgs with
-  | [] -> []
-  | t0 :: tgs' ->
-    (match sts with
-     | [] -> []
-     | tys :: sts' ->
-       (match kps with
-        | [] -> []
-        | kp0 :: kps' ->
-          List.append (match t0 with
-                       | YA _ -> keep_low j kp0
-                       | _ -> [])
-            (List.append
-              (if forallb flat_col tys then [] else deep_keep j kf)
-              (List.append (move_tab kp kq kd kf j tys)
-                (List.append (keep_tab kp ke ks kl kd kf j tys)
-                  (keep_tabs_v kp ke ks kl kd kf kq (Stdlib.Int.succ j) kps'
-                    tgs' sts'))))))
+let rec deep_keeps j kf = function
+| [] -> []
+| tys :: sts' ->
+  List.append (if forallb flat_col tys then [] else deep_keep j kf)
+    (deep_keeps (Stdlib.Int.succ j) kf sts')
+
+(** val no_ya : gty -> gty **)
+
+let no_ya t0 = match t0 with
+| YA x -> YRef x
+| _ -> t0
 
 (** val cstep_v :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
@@ -66178,8 +66181,7 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
        let (gi, pro) = p0 in
        let (p1, c0') = tab_globals 0 sts c0 in
        let (gtab, pro') = p1 in
-       let (kcs, c0a) = fresh_i32s (length sts) c0' in
-       let (kps, c0'') = fresh_i32s (length sts) c0a in
+       let (kcs, c0'') = fresh_i32s (length sts) c0' in
        (match cdefs l0 db0 (List.append gi gtab) p.gp_defs c0'' with
         | Some p2 ->
           let (p3, c1) = p2 in
@@ -66211,6 +66213,8 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                            let (kl, c9) = fresh_vt I32 c8 in
                            let (kd, c10) = fresh_vt I32 c9 in
                            let (kq, c11) = fresh_vt I32 c10 in
+                           let (kps, c12) = fresh_i32s (length sts) c11 in
+                           let tgs = skipn (length outs) ts in
                            let keep = (IGlobalGet (Stdlib.Int.succ
                              0)) :: ((ILocalSet kd) :: ((IConst (I32,
                              Big_int_Z.zero_big_int)) :: ((ILocalSet
@@ -66220,13 +66224,14 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                              Big_int_Z.unit_big_int)) :: ((ILocalSet
                              kf) :: [])), [])) :: ((ILocalGet kf) :: ((IEqz
                              I32) :: ((IIf0 (None,
-                             (keep_tabs_v kp ke ks kl kd kf kq 0 kps
-                               (skipn (length outs) ts) sts),
+                             (List.append (deep_keeps 0 kf sts)
+                               (keep_tabs kp ke ks kl kd kf kq 0
+                                 (List.map no_ya tgs) sts)),
                              [])) :: []))))))))))
                            in
                            Some ({ fn_params = (I32 :: []); fn_results =
                            (I32 :: []); fn_locals =
-                           (skipn (Stdlib.Int.succ 0) c11.c_locals);
+                           (skipn (Stdlib.Int.succ 0) c12.c_locals);
                            fn_body =
                            (List.append pro
                              (List.append pro'
@@ -66239,15 +66244,18 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                                        kf) :: [])))
                                        (List.append epi
                                          (List.append te
-                                           (List.append keep ((ILocalGet
-                                             kf) :: ((IIf0 (None,
-                                             ((IGlobalGet 0) :: ((IGlobalSet
-                                             (Stdlib.Int.succ 0)) :: [])),
-                                             ((ILocalGet kd) :: ((IGlobalSet
-                                             (Stdlib.Int.succ
-                                             0)) :: [])))) :: ((ILocalGet
-                                             kh) :: [])))))))))))) },
-                           c11)
+                                           (List.append (keep_lows 0 kps tgs)
+                                             (List.append keep ((ILocalGet
+                                               kf) :: ((IIf0 (None,
+                                               ((IGlobalGet
+                                               0) :: ((IGlobalSet
+                                               (Stdlib.Int.succ 0)) :: [])),
+                                               ((ILocalGet
+                                               kd) :: ((IGlobalSet
+                                               (Stdlib.Int.succ
+                                               0)) :: [])))) :: ((ILocalGet
+                                               kh) :: []))))))))))))) },
+                           c12)
                          | None -> None)
                       | None -> None)
                 else None

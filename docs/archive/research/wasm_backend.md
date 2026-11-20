@@ -162,14 +162,18 @@ reach, the flags row rebuilt, and the epilogue's O(1) per carried table
 carried rows. `cstep`'s epilogue sets the low-water word of every `YA`
 result to 0, so `keep_tab` walks every row of a table with a string column
 (O(rows) reads, no copies). `GirWasmKeepView.compile_carried_v` (opt-in
-copy of `compile_carried`, UNPROVED, on with `OL_WASM_SKIP=1`) saves each
-header's row pointer at the step's start and keeps the low-water word for
-a `YA` result whose pointer is the saved one and whose count is at most
-the word (those rows were not written in the step, so their strings are
-below global 1 already), else 0 as before; `deep_keep` keeps the arena for
-a rewritten table with a list column. The `PTabEq` instance answers at
-once for two views of the same rows (`head_flag` compares every cached
-head with itself when its stratum is skipped).
+copy of `compile_carried`, on with `OL_WASM_SKIP=1`; its epilogue run is
+proved, its step theorem not yet: see the status below) saves each
+header's row pointer at the step's start (into locals allocated after
+every other, so the rest of the code is `cstep`'s) and, before the keep
+(`keep_lows`), sets the low-water word of a `YA` result whose pointer is
+the saved one and whose count is at most the word to its count (those
+rows were not written in the step, so their strings are below global 1
+already), else to 0 as before; the keep is then `cstep`'s on the result
+types with no array left (`map no_ya`), after `deep_keep`, which keeps the
+arena for a rewritten table with a list column. The `PTabEq` instance
+answers at once for two views of the same rows (`head_flag` compares
+every cached head with itself when its stratum is skipped).
 
 **Status (2026-11-17, `speed/wasmincr` 0b7e58c).** Built and measured
 ([bench/apps/wasm-skip-2026-11-16.md](../../../bench/apps/wasm-skip-2026-11-16.md)):
@@ -185,6 +189,60 @@ stratum still runs for every lobby. Proved and closed: `genw_load_spec`,
 composition for genw (#257), the `PTabEq` instance (#258), the keep-view
 epilogue (#259). Equality lookups (#117's second half) not started.
 
+**Status (2026-11-20, `speed/wasmproof`).** Tickets #258 and #259 (its
+epilogue part), and the plan for the rest:
+- #258 done: `WasmPrimTabEq` proves the `PTabEq` instances
+  (`tabeq_rows_inst` for rows of `cmp_row` columns, `tabeq_counts_inst_l`/
+  `_r` when one side is `YA YBot`, `tabeq_st_ok`/`tabeq_st_okF`), in
+  `WasmLib.st_inst`, so in `mixed_lib`, `proved_lib_st` and `proved_ins`;
+  the unproved OCaml instance in `girwasm.ml` is gone (same code: the
+  skip path's modules are byte for byte the same). The answer for two
+  views of the same rows is proved by running the comparison block twice
+  from one state (`same_addr_row`), not by a decoding uniqueness lemma.
+- #259, epilogue proved: `cstep_v` now allocates the saved-pointer locals
+  after every other local (so its prefix and suffix code is `cstep`'s)
+  and decides every array result's low-water word before the keep
+  (`keep_lows`), which is then `cstep`'s keep on `map no_ya` of the result
+  types. `GirWasmKeepViewRun.keep_view_wp`: from `keep_all_wp`'s
+  boundary plus `lwfY` (an array result whose header has the saved row
+  pointer and a count at most the word has strings that start below
+  global 1 or end there) and the saved pointers in their locals, the
+  whole epilogue gives `keep_all_wp`'s postcondition `tabI` at
+  `lows_mem m0` (`m0` but the decided words, `lows_out`); on flat schemas.
+  `counts_pro_v_wp`/`counts_state_v_saved`: the prologue, and the saved
+  locals hold each header's step-start row pointer. Closed.
+- #259, not done (the step assembly): (a) `lwfY` at the suffix's end:
+  the rows at a table's step-start buffer below its low-water word are
+  unchanged since the start (the prefix writes below global 1 only
+  headers and, with insertion, its own capacity, lowering the word), and
+  the carried invariant bounds their strings by global 1; (b) a plan for
+  `cstep_v` built from `cstep`'s (`plan_code`: the same `cd`, `cm`, `epi`,
+  `te`, `kp`..`kq`; `kps` after `kq`), the prefix lemmas run on states with
+  the extra locals (no compiled code reads a local past its own cst), and
+  `step_keep_facts` through `keep_view_wp` + `keep_results` at
+  `lows_mem m0` (the outputs, data and capacity facts move back to `m0`:
+  only header words differ).
+- #257 (the genw composition), plan, in order: (1) abstract
+  `GirWasmCarriedStep.step_pre`/`plan_static` from `genh_checked` to the
+  shape facts the proof reads (`refree_prog`, `frame_ok`, the main
+  expression `XTup (es ++ tables)` with `carried_tail_expr` tables, `okA`,
+  the table-shape fact of `GirWasmCarriedStateShape`, and the GIR tick
+  theorem as a parameter: `cgh`'s for genh, `genw_tick_spec`/`crepw` for
+  genw); (2) genw's shape: carried values are the k state tables, m head
+  caches and the flags table, all with empty adds/dels; each read through
+  a view `XIf true (XGlob c) (PArr [XNil])` (a `YA` view in Wasm), which
+  the suffix may return unchanged, so the suffix must give `lwfY` (part
+  (a) above) instead of `lwf2`'s nothing for `YA`; `XGLet` and `PTabEq`
+  (now `inst_okF`) in the footprint fragment (`simF`); (3) caches with
+  list columns: `keep_all_wp` is for flat schemas; first state the theorem
+  for programs whose carried schemas (caches included) are flat, then
+  extend the keep for `deep_keep` (its table sets the flag: the whole
+  arena is kept); (4) `wasm_compile_w` (genwx, `compile_carried_v
+  proved_lib_st`) and `wasm_step_sound_w`/`wasm_load_sound_w` like
+  `GirWasmEndToEnd`'s. Flipping `OL_WASM_SKIP` needs (4) closed for the
+  library the skip path uses, like the default path's
+  `GirWasmEndToEnd` (owner's call, #118).
+
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
   theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,
@@ -199,7 +257,9 @@ epilogue (#259). Equality lookups (#117's second half) not started.
   stated for `genh_checked`; they need the generator abstracted to its
   shape facts, then genw's shape: views of carried tables as `YA` results
   in the suffix, `XGLet` and `PTabEq` in the footprint fragment), the
-  `PTabEq` instance's contract, and `cstep_v`'s epilogue.
+  `PTabEq` instance's contract (proved 2026-11-20, #258), and `cstep_v`'s
+  epilogue (its run proved 2026-11-20, `keep_view_wp`; the step assembly
+  open, #259).
 
 **Equality lookups (#117 second half, 2026-11-19, branch `speed/wasmeq`).**
 A join on a non-first column scanned (join-good: 117 us at 100k on the
