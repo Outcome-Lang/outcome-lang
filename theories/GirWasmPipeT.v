@@ -933,3 +933,58 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions tup_first_run.
+
+(** A projection of a record global's array field: the field's words. *)
+Theorem proj_glob_run : forall L db Gs Rs n i g ts kg c te code c' M F cE G rho s st hp sf stf,
+  nth_error Gs g = Some (YT ts, kg) ->
+  cexp L db Gs Rs (XProj n i (XGlob g)) c = Some (YA te, code, c') -> ext c' cE ->
+  minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists prec off, lslice (s_locals s) kg 1 = [V32 prec] /\ nth_error ts i = Some (YA te) /\
+    nth_error (offsets 0 ts) i = Some off /\ s_mem sf = s_mem s /\
+    stf = rev [V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + off) 4);
+               V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + (off + 4)) 4)] ++ st.
+Proof.
+  intros L db Gs Rs n i g ts kg c te code c' M F cE G rho s st hp sf stf Eg Comp Ext Inv Run.
+  cbn [cexp] in Comp. rewrite Eg in Comp. cbn [obind] in Comp.
+  destruct (Nat.eqb (length ts) n) eqn:Ln; [| discriminate].
+  destruct (nth_error ts i) as [ti|] eqn:Ei; [| discriminate].
+  destruct (nth_error (offsets 0 ts) i) as [off|] eqn:Eo; [| discriminate].
+  unfold fresh_vt in Comp. cbn [obind] in Comp. injection Comp as -> <- <-.
+  pose proof Inv as (_ & Ty & Ar & _ & Env & _ & BG & _).
+  destruct (menv_nth _ _ _ _ _ _ _ Env Eg) as (vg & Evg & Rg). unfold gloc in Rg. cbn [fst snd] in Rg.
+  change (nflat (YT ts)) with 1%nat in Rg.
+  destruct (lslice (s_locals s) kg 1) as [|[prec|prec] [|]] eqn:Sl; destruct vg; cbn [rflat] in Rg; try contradiction.
+  destruct Rg as [Pp Fl].
+  destruct (flds_nth _ _ _ _ _ _ _ _ Fl Ei Eo) as (x & Ex & Rx).
+  assert (Ib : Z.to_N prec + off + 8 <= hp)
+    by (destruct x; cbn [rmem] in Rx; try contradiction; destruct Rx as [Ib _]; unfold inb in Ib; exact Ib).
+  pose proof (arena_facts _ _ _ Ar) as (Hm & _ & _).
+  exists prec, off. split; [reflexivity |]. split; [reflexivity |]. split; [first [reflexivity | exact Eo] |].
+  assert (Kg : (kg + 1 <= length (s_locals s))%nat).
+  { unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+    change (nflat (YT ts)) with 1%nat in B0.
+    destruct Ext as [[extra Ex'] _]. cbn [c_locals] in Ex'.
+    rewrite <- (length_map typeof (s_locals s)), Ty, Ex', !length_app. cbn [List.length]. lia. }
+  set (kp := length (c_locals c)).
+  assert (Tk : nth_error (map typeof (s_locals s)) kp = Some I32).
+  { rewrite Ty. destruct Ext as [[extra Ex'] _]. cbn [c_locals] in Ex'. rewrite Ex'. unfold kp.
+    rewrite <- app_assoc, nth_error_app2 by lia. rewrite Nat.sub_diag. reflexivity. }
+  rewrite nth_error_map in Tk. destruct (nth_error (s_locals s) kp) as [w0|] eqn:E0; [| discriminate].
+  injection Tk as T0.
+  assert (Kl : (kp < length (s_locals s))%nat) by (apply nth_error_Some; congruence).
+  assert (W : wp M (exec F M) (get_vars kg (nflat (YT ts)) ++ [ILocalSet kp] ++ load_at kp off (YA te)) s st
+    (fun s0 st0 => s_mem s0 = s_mem s /\
+       st0 = rev [V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + off) 4);
+                  V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + (off + 4)) 4)] ++ st)).
+  { apply wp_get_vars; [exact Kg |]. change (nflat (YT ts)) with 1%nat. rewrite Sl. cbn [rev app load_at].
+    apply wp_lset with (w := w0); [exact E0 | rewrite T0; reflexivity |].
+    apply wp_lget with (w := V32 prec); [cbn [with_locals s_locals]; apply nth_error_lset1_same; exact Kl |].
+    apply wp_load32; [exact Pp | cbn [with_locals s_mem]; lia |].
+    apply wp_lget with (w := V32 prec); [cbn [with_locals s_locals]; apply nth_error_lset1_same; exact Kl |].
+    apply wp_load32; [exact Pp | cbn [with_locals s_mem]; lia |].
+    apply wp_nil. cbn [with_locals s_mem]. split; reflexivity. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ W Run) as [Ms Out]. split; [exact Ms | exact Out].
+Qed.
+
+Timeout 300 Print Assumptions proj_glob_run.
