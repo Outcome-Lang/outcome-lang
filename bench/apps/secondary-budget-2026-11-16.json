@@ -1,0 +1,727 @@
+{
+ "ticket": 236,
+ "date": "2026-11-16",
+ "source": "speed/joinorder (after c3a4f06), runtime/lang/secondary_config.ml default 1048576",
+ "binary_sha256": {
+  "appbench": "8822dd3b8ed2ffddc38066e933d52da7692bad995e99c23c8dbc082c932e8c14",
+  "secondarymem": "6573ce8baf720402a76a714ada5083a297779e3e8abbaf720012701f7159d6ff"
+ },
+ "machine": "i5-13600KF, Docker Desktop WSL2, container pinned to Linux CPU 3 (--cpuset-cpus=3 --memory=6g), shared with other agents' benchmarks and builds",
+ "join_good": [
+  {
+   "budget": 65536,
+   "launch": 1,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.115,
+   "min_us": 2.095,
+   "per_position_us": [
+    2.146,
+    1.907,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 1,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.272,
+   "min_us": 2.228,
+   "per_position_us": [
+    2.861,
+    2.146,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 1,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 816.442,
+   "min_us": 723.682,
+   "per_position_us": [
+    1064.062,
+    1019.955,
+    1130.104,
+    8.821
+   ],
+   "checked_ticks": 468
+  },
+  {
+   "budget": 65536,
+   "launch": 2,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.142,
+   "min_us": 2.095,
+   "per_position_us": [
+    1.907,
+    1.907,
+    2.861,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 2,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.264,
+   "min_us": 2.202,
+   "per_position_us": [
+    2.146,
+    1.907,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 2,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 735.536,
+   "min_us": 691.153,
+   "per_position_us": [
+    1124.144,
+    1222.134,
+    1010.895,
+    7.153
+   ],
+   "checked_ticks": 468
+  },
+  {
+   "budget": 65536,
+   "launch": 3,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.127,
+   "min_us": 2.089,
+   "per_position_us": [
+    1.907,
+    2.146,
+    1.907,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 3,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.27,
+   "min_us": 2.22,
+   "per_position_us": [
+    1.907,
+    1.907,
+    1.907,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 65536,
+   "launch": 3,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 777.811,
+   "min_us": 738.032,
+   "per_position_us": [
+    943.899,
+    909.805,
+    926.018,
+    5.96
+   ],
+   "checked_ticks": 468
+  },
+  {
+   "budget": 1048576,
+   "launch": 1,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.139,
+   "min_us": 2.092,
+   "per_position_us": [
+    1.907,
+    1.907,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 1,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.291,
+   "min_us": 2.248,
+   "per_position_us": [
+    2.146,
+    1.907,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 1,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 2.405,
+   "min_us": 2.288,
+   "per_position_us": [
+    2.146,
+    2.146,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 2,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.169,
+   "min_us": 2.125,
+   "per_position_us": [
+    2.146,
+    1.907,
+    1.907,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 2,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.27,
+   "min_us": 2.23,
+   "per_position_us": [
+    1.907,
+    1.907,
+    1.907,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 2,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 2.384,
+   "min_us": 2.28,
+   "per_position_us": [
+    3.099,
+    2.146,
+    3.099,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 3,
+   "scale": 10,
+   "facts": 1200,
+   "status": "ok",
+   "median_us": 2.155,
+   "min_us": 2.09,
+   "per_position_us": [
+    2.146,
+    1.907,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 106548
+  },
+  {
+   "budget": 1048576,
+   "launch": 3,
+   "scale": 100,
+   "facts": 11100,
+   "status": "ok",
+   "median_us": 2.331,
+   "min_us": 2.278,
+   "per_position_us": [
+    2.146,
+    2.861,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  },
+  {
+   "budget": 1048576,
+   "launch": 3,
+   "scale": 1000,
+   "facts": 110100,
+   "status": "ok",
+   "median_us": 2.35,
+   "min_us": 2.304,
+   "per_position_us": [
+    2.146,
+    2.146,
+    2.146,
+    0.954
+   ],
+   "checked_ticks": 213044
+  }
+ ],
+ "cache_diagnostics": [
+  {
+   "scale": 1000,
+   "facts": 110100,
+   "median_us": 2.315,
+   "cache": {
+    "indexed_rows": 100000,
+    "live_bytes": 35233880,
+    "without_cache_bytes": 32353720,
+    "cache_bytes": 2880160
+   },
+   "cold_ticks": [
+    {
+     "tick": 1,
+     "us": 32992.125,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 2,
+     "us": 1295.09,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 3,
+     "us": 1018.047,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 4,
+     "us": 20.981,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 5,
+     "us": 1041.889,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 6,
+     "us": 1073.122,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 7,
+     "us": 1116.991,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 8,
+     "us": 24.08,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 9,
+     "us": 1034.021,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 10,
+     "us": 37039.042,
+     "indexes": 1,
+     "indexed_rows": 100000
+    },
+    {
+     "tick": 11,
+     "us": 25.034,
+     "indexes": 1,
+     "indexed_rows": 100000
+    },
+    {
+     "tick": 12,
+     "us": 2.861,
+     "indexes": 1,
+     "indexed_rows": 100000
+    }
+   ]
+  },
+  {
+   "scale": 10000,
+   "facts": 1100100,
+   "median_us": 2.315,
+   "cache": {
+    "indexed_rows": 1000000,
+    "live_bytes": 350593880,
+    "without_cache_bytes": 321793720,
+    "cache_bytes": 28800160
+   },
+   "cold_ticks": [
+    {
+     "tick": 1,
+     "us": 300916.91,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 2,
+     "us": 11023.045,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 3,
+     "us": 10524.035,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 4,
+     "us": 23.842,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 5,
+     "us": 12653.112,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 6,
+     "us": 10486.126,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 7,
+     "us": 12744.904,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 8,
+     "us": 27.895,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 9,
+     "us": 11445.045,
+     "indexes": 0,
+     "indexed_rows": 0
+    },
+    {
+     "tick": 10,
+     "us": 455807.924,
+     "indexes": 1,
+     "indexed_rows": 1000000
+    },
+    {
+     "tick": 11,
+     "us": 27.895,
+     "indexes": 1,
+     "indexed_rows": 1000000
+    },
+    {
+     "tick": 12,
+     "us": 2.861,
+     "indexes": 1,
+     "indexed_rows": 1000000
+    }
+   ]
+  }
+ ],
+ "secondarymem": [
+  {
+   "launch": "1",
+   "rows": 100000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 8234.024,
+   "build_allocated_bytes": 24000784,
+   "live_bytes": 15310712,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2400352
+  },
+  {
+   "launch": "1",
+   "rows": 100000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 27983.904,
+   "build_allocated_bytes": 57669520,
+   "live_bytes": 15358520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2448160
+  },
+  {
+   "launch": "1",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 44675.112,
+   "build_allocated_bytes": 102507568,
+   "live_bytes": 20110520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 7200160
+  },
+  {
+   "launch": "1",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 65536,
+   "indexed": 0,
+   "build_us": 174.046,
+   "build_allocated_bytes": 616,
+   "live_bytes": 12910464,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 104
+  },
+  {
+   "launch": "1",
+   "rows": 1000000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 91529.131,
+   "build_allocated_bytes": 240000784,
+   "live_bytes": 152110712,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24000352
+  },
+  {
+   "launch": "1",
+   "rows": 1000000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 285080.91,
+   "build_allocated_bytes": 575551120,
+   "live_bytes": 152158520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24048160
+  },
+  {
+   "launch": "1",
+   "rows": 1000000,
+   "distinct": 1000000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 527414.083,
+   "build_allocated_bytes": 1181667088,
+   "live_bytes": 200110520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 72000160
+  },
+  {
+   "launch": "2",
+   "rows": 100000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 7739.067,
+   "build_allocated_bytes": 24000784,
+   "live_bytes": 15310712,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2400352
+  },
+  {
+   "launch": "2",
+   "rows": 100000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 28220.892,
+   "build_allocated_bytes": 57669520,
+   "live_bytes": 15358520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2448160
+  },
+  {
+   "launch": "2",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 45993.805,
+   "build_allocated_bytes": 102507568,
+   "live_bytes": 20110520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 7200160
+  },
+  {
+   "launch": "2",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 65536,
+   "indexed": 0,
+   "build_us": 304.937,
+   "build_allocated_bytes": 616,
+   "live_bytes": 12910464,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 104
+  },
+  {
+   "launch": "2",
+   "rows": 1000000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 85371.971,
+   "build_allocated_bytes": 240000784,
+   "live_bytes": 152110712,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24000352
+  },
+  {
+   "launch": "2",
+   "rows": 1000000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 288101.912,
+   "build_allocated_bytes": 575551120,
+   "live_bytes": 152158520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24048160
+  },
+  {
+   "launch": "2",
+   "rows": 1000000,
+   "distinct": 1000000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 533380.985,
+   "build_allocated_bytes": 1181667088,
+   "live_bytes": 200110520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 72000160
+  },
+  {
+   "launch": "3",
+   "rows": 100000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 8707.047,
+   "build_allocated_bytes": 24000784,
+   "live_bytes": 15310712,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2400352
+  },
+  {
+   "launch": "3",
+   "rows": 100000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 30966.043,
+   "build_allocated_bytes": 57669520,
+   "live_bytes": 15358520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 2448160
+  },
+  {
+   "launch": "3",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 1048576,
+   "indexed": 100000,
+   "build_us": 48213.005,
+   "build_allocated_bytes": 102507568,
+   "live_bytes": 20110520,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 7200160
+  },
+  {
+   "launch": "3",
+   "rows": 100000,
+   "distinct": 100000,
+   "budget": 65536,
+   "indexed": 0,
+   "build_us": 483.99,
+   "build_allocated_bytes": 616,
+   "live_bytes": 12910464,
+   "without_cache_bytes": 12910360,
+   "cache_bytes": 104
+  },
+  {
+   "launch": "3",
+   "rows": 1000000,
+   "distinct": 4,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 85418.94,
+   "build_allocated_bytes": 240000784,
+   "live_bytes": 152110712,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24000352
+  },
+  {
+   "launch": "3",
+   "rows": 1000000,
+   "distinct": 1000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 285221.1,
+   "build_allocated_bytes": 575551120,
+   "live_bytes": 152158520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 24048160
+  },
+  {
+   "launch": "3",
+   "rows": 1000000,
+   "distinct": 1000000,
+   "budget": 1048576,
+   "indexed": 1000000,
+   "build_us": 663511.992,
+   "build_allocated_bytes": 1181667088,
+   "live_bytes": 200110520,
+   "without_cache_bytes": 128110360,
+   "cache_bytes": 72000160
+  }
+ ],
+ "commands": "#!/usr/bin/env bash\n# Ticket #236: join-good with the old budget (65,536) and the new default (2^20),\n# alternating, the same binary; then secondary-index memory and build time.\nset -u\ncd C:/Users/dagga/Documents/code/messin/outcome-lang-speed-join\nexport OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g' APPBENCH_SCALES='10 100 1000' APPBENCH_BACKENDS='incr' APPBENCH_TIMEOUT=900 APPBENCH_TICK_US=1 APPBENCH_PROFILES='join-good' APPBENCH_EXE=scratch/joinorder/b236/bin/appbench.exe\nfor i in 1 2 3; do\n  OL_SECONDARY_INDEX_ROWS=65536 benchq -Kind headless -Cores 2 -Name \"b236-old-$i\" -- bash bench/apps/docker.sh measure scratch/joinorder/m236-old-$i > scratch/joinorder/m236-old-$i.log 2>&1; echo \"old $i exit=$?\"\n  benchq -Kind headless -Cores 2 -Name \"b236-new-$i\" -- bash bench/apps/docker.sh measure scratch/joinorder/m236-new-$i > scratch/joinorder/m236-new-$i.log 2>&1; echo \"new $i exit=$?\"\ndone\n# retained memory of the cache in the app, with the default budget, at 100k and 1M purchases\nAPPBENCH_SCALES='1000 10000' APPBENCH_CACHE_DIAGNOSTICS=1 benchq -Kind headless -Cores 2 -Name \"b236-diag\" -- bash bench/apps/docker.sh measure scratch/joinorder/m236-diag > scratch/joinorder/m236-diag.log 2>&1; echo \"diag exit=$?\"\nhost=\"$(pwd -W)\"\nfor i in 1 2 3; do\n  benchq -Kind headless -Cores 2 -Name \"b236-mem-$i\" -- bash -c \"MSYS_NO_PATHCONV=1 docker run --rm --cpuset-cpus=3 --memory=6g --memory-swap=6g -v '$host':/work -w /work ol-dev:wasmrt bash -c 'for c in \\\"100000 4 1048576\\\" \\\"100000 1000 1048576\\\" \\\"100000 100000 1048576\\\" \\\"100000 100000 65536\\\" \\\"1000000 4 1048576\\\" \\\"1000000 1000 1048576\\\" \\\"1000000 1000000 1048576\\\"; do ./scratch/joinorder/b236/bin/secondarymem.exe \\$c; done'\" > scratch/joinorder/mem236-$i.txt 2>&1; echo \"mem $i exit=$?\"\ndone\n"
+}
