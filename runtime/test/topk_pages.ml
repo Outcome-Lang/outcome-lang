@@ -2,7 +2,9 @@
    of enumerate positions) agree with the reference evaluator on every tick:
    windows at the start, middle and end of the list and past it, a negative
    page, an empty feed, ties and duplicates in the collected values, several
-   pages in one tick, and posts changing between pages. *)
+   pages in one tick, and posts changing between pages. A list of a state
+   relation whose value determines the row is kept without its rows (and
+   patched by writes, its length counted); others with them. *)
 module C = Oc_core
 let check b msg = if not b then failwith ("topk_pages: " ^ msg)
 let require = function Some x -> x | None -> failwith "topk_pages: tick bailed"
@@ -47,9 +49,31 @@ next post(p, t, s) :- post(p, t, s), not retract(_, p).
 
 let step i ins = let (((st,a),d),o) = require (C.ist_tick i ins) in st,a,d,o
 
-let colls i = List.map (fun ((_, _), d) -> match Lazy.force d with C.DColl c -> c) (i.C.ist_topk).C.tk_colls
+(* the kept lists of state relations (no rows) and the others (with rows) *)
+let tk_lists i =
+  let tk = i.C.ist_topk in
+  List.map (fun ((_, _), d) -> match Lazy.force d with C.DScoll c -> c.C.sc_kl.C.kl_val) tk.C.tk_state,
+  List.map (fun ((_, _), d) -> match Lazy.force d with C.DColl c -> c.C.co_val) tk.C.tk_colls
 
-let run name source pages patched =
+let colls i = let a, b = tk_lists i in a @ b
+
+(* oldest first: a newest post goes to the end of the list, and pages near
+   and past the end read the length the writes counted *)
+let oldest = {|
+input page(rid: int, number: int)
+input publish(rid: int, pid: int, at: int, title: str)
+input retract(rid: int, pid: int)
+output entry(rid: int, rank: int, pid: int, title: str)
+state post(pid: int, at: int, title: str) { key pid. }
+view oldest(rid: int, rows: list<(int, int, str)>)
+oldest(r, collect((t, p, s))) :- page(r, _), post(p, t, s).
+entry(r, k, p, s) :- page(r, g), oldest(r, xs), (k, o, p, s) in enumerate(xs),
+  k >= 5 * g, k < 5 * g + 5.
+next post(p, t, s) :- publish(_, p, t, s), not post(p, _, _).
+next post(p, t, s) :- post(p, t, s), not retract(_, p).
+|}
+
+let run name source pages patched stated =
   Elab.proving := false;
   let p = (Elab.compile source).Elab.prog in
   check ((C.tk_init (C.icplan_of (C.cplan_of p))).C.tk_heads <> []) (name ^ ": no enumerated collect recognized");
@@ -65,8 +89,10 @@ let run name source pages patched =
     check (out = want) (name ^ ": outputs differ from the reference");
     check (C.ist_db st = next) (name ^ ": next state differs from the reference");
     check (a = C.fresh next before && d = C.fresh before next) (name ^ ": delta");
-    check (List.length (colls st) <= 4) (name ^ ": kept lists");
-    if colls st <> [] then used := true;
+    let sl, cl = tk_lists st in
+    check (List.length sl <= 4 && List.length cl <= 4) (name ^ ": kept lists");
+    check (stated || sl = []) (name ^ ": a list kept without rows whose value does not determine the row");
+    if (if stated then sl else cl) <> [] then used := true;
     reference := next; state := st in
   let page g = apply ["page", [v !rid; v g]] in
   let publish pid at = apply ["publish", [v !rid; v pid; v at; s (Printf.sprintf "t%d" pid)]] in
@@ -74,11 +100,14 @@ let run name source pages patched =
   (* windows at the start, middle and end, past the end, a negative page *)
   List.iter page pages;
   check !used (name ^ ": the kept collect was never used");
+  (* writes between pages near the end and past it *)
+  publish 600 5; page 9; page 8; retract 600; page 9; page 8; publish 601 200000; page 9; page 10;
+  publish 602 (-5); publish 603 7; page 0; page 9; retract 0; retract 44; page 9; page 8; retract 601; page 0;
   (* an unchanged feed reuses the kept list *)
   let before = colls !state in
   page 0;
   (match before, colls !state with
-   | c :: _, d :: _ -> check (c.C.co_val == d.C.co_val) (name ^ ": unchanged rows rebuilt the list")
+   | c :: _, d :: _ -> check (c == d) (name ^ ": unchanged rows rebuilt the list")
    | _ -> check false (name ^ ": list not kept"));
   (* a newest post: a list whose value determines the row follows the
      write (one new cell in front of the same list); otherwise the next page
@@ -87,7 +116,7 @@ let run name source pages patched =
   publish 500 100000;
   (match before, colls !state with
    | c :: _, d :: _ when patched ->
-       check (match d.C.co_val with C.VCons (_, rest) -> rest == c.C.co_val | _ -> false) (name ^ ": write did not patch the list")
+       check (match d with C.VCons (_, rest) -> rest == c | _ -> false) (name ^ ": write did not patch the list")
    | _ when not patched -> ()
    | _ -> check false (name ^ ": kept list after a write"));
   page 0; page 0; retract 500;
@@ -115,6 +144,7 @@ let run name source pages patched =
   state := restored; page 0; page 0
 
 let () =
-  run "feed" feed [0; 1; 2; 3; 4; -1] true;
-  run "times" times [0; 5; 13; 14; 15; 40; -2] false;
+  run "feed" feed [0; 1; 2; 3; 4; -1] true true;
+  run "times" times [0; 5; 13; 14; 15; 40; -2] false false;
+  run "oldest" oldest [0; 1; 8; 9; 10; -1] false true;
   print_endline "topk_pages: ok"
