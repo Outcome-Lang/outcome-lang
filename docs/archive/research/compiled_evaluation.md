@@ -298,9 +298,14 @@ Corollary gplan_out_flat : forall m d r f, rm_ok m d ->
 
 `rm_source` (first-key index, then a filter on every known column) is the
 reference instance; a carried multi-column index needs only `source_ok`.
-Join reordering is not covered yet: for a reordered body, `E'` would agree
-with some solution on every variable (all head evaluation reads), which
-needs a permutation argument over well-formed bodies. That is enough downstream:
+Join reordering is covered through the declarative semantics instead: a
+typed rule's facts are its `consequence`s (`Semantics.apply_rule_iff`),
+which do not depend on the body's order, so any typed permutation of the body
+gives the same facts on a well-formed keyed map (`NextOrder.perm_rule_iff`).
+Next rules on ids run in `ord_rule`'s order (`IdMap.icnplan_of`), and
+nonrecursive strata on ids in `sord_rule`'s (`IdMap.sp_prs`, `istratum_ag`);
+the names path, the cost model and the Wasm backend still run bodies as
+written. That is enough downstream:
 rule outputs are normalized (`norm`) before they reach a relation map
 (`rm_add`), so set-equal outputs give equal maps (`Safety.norm_ext`), and
 aggregation goes through `canon`, which is set-based (`Safety.canon_ext`).

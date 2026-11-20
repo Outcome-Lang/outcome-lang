@@ -224,3 +224,192 @@ Proof.
 Qed.
 
 Print Assumptions ord_out_norm.
+
+(** * The literal order of compiled stratum rules
+
+    A view or output rule (a nonrecursive stratum's, run on relation ids by
+    [IdMap.istratum]) is compiled once per program and evaluated whenever
+    its stratum is dirty. Written big relation first,
+    [bought(r, o, n) :- purchase(o, c, p), product(p, n), customer(c, _), lookup(r, c)]
+    scans every purchase for each request; with the request read first,
+    [customer] is looked up by its key and [purchase] by its bound customer
+    column (through a secondary index, [SecondaryIndex], as a relation the
+    next rules define).
+
+    [sord_rule] picks such an order greedily ([sord_score]: a ready filter,
+    a first-key lookup of an indexed relation, a scan of an input, a lookup
+    of a next-rule relation by some bound column, any other scan), and keeps
+    it only when fewer of its positive literals read a relation slowly
+    ([sord_slow]: neither an input, nor through a first-key index, nor a
+    next-rule relation with a bound column), every relation the new order
+    looks up by first key is indexed ([ix_rels] within [ixr]: a first-key
+    lookup without an index scans), and both orders type. As for next
+    rules, the order is a performance choice only: on a well-formed keyed
+    map the reordered rule gives the same facts ([sord_rule_iff]), proved
+    for any permutation of a typed rule's body ([perm_rule_iff]). *)
+
+Definition ord_input (D : list reldecl) (r : rel) : bool :=
+  match find_decl D r with Some d => match rrole d with Input => true | _ => false end | None => false end.
+
+(** Some pattern of the atom is known before it is matched. *)
+Definition any_bound (B : list string) (ps : list pat) : bool :=
+  existsb (fun p => match p with PVar x => mem x B | PConst _ => true | PWild => false end) ps.
+
+(** [nh]: the relations next rules define (secondary indexes serve those);
+    [ixr]: the relations with a first-key index when the rule runs. *)
+Definition sord_score (D : list reldecl) (nh ixr : list rel) (B : list string) (l : literal) : option nat :=
+  match l with
+  | LPos r ps => Some (if first_bound B ps && mem r ixr then 1
+                       else if ord_input D r then 2
+                       else if mem r nh && any_bound B ps then 3 else 4)
+  | _ => ord_score D ixr B l
+  end.
+
+(** [ord_best] and [ord_go] for any score. *)
+Fixpoint sbest (sc : list string -> literal -> option nat) (B : list string) (i : nat) (ls : list literal)
+    (acc : option (nat * nat)) : option (nat * nat) :=
+  match ls with
+  | [] => acc
+  | l :: ls' =>
+      let acc' := match sc B l, acc with
+                  | Some s, Some (_, s0) => if Nat.ltb s s0 then Some (i, s) else acc
+                  | Some s, None => Some (i, s)
+                  | None, _ => acc
+                  end in
+      sbest sc B (S i) ls' acc'
+  end.
+
+Fixpoint sgo (sc : list string -> literal -> option nat) (fuel : nat) (B : list string) (ls : list literal) : list literal :=
+  match fuel with
+  | O => ls
+  | S n =>
+      match sbest sc B 0 ls None with
+      | Some (i, _) =>
+          match nth_error ls i with
+          | Some l => l :: sgo sc n (ord_binds B l) (remove_at i ls)
+          | None => ls
+          end
+      | None => ls
+      end
+  end.
+
+(** The positive literals a body reads slowly. *)
+Fixpoint sord_slow (D : list reldecl) (nh ixr : list rel) (B : list string) (ls : list literal) : nat :=
+  match ls with
+  | [] => 0
+  | l :: ls' =>
+      match l with
+      | LPos r ps =>
+          if (first_bound B ps && mem r ixr) || ord_input D r || (mem r nh && any_bound B ps) then 0 else 1
+      | _ => 0
+      end + sord_slow D nh ixr (ord_binds B l) ls'
+  end.
+
+Definition sord_body (D : list reldecl) (nh ixr : list rel) (ls : list literal) : list literal :=
+  sgo (sord_score D nh ixr) (length ls) [] ls.
+
+Definition sord_rule (D : list reldecl) (nh ixr : list rel) (r : rule) : rule :=
+  let bs := sord_body D nh ixr (body r) in
+  if Nat.ltb (sord_slow D nh ixr [] bs) (sord_slow D nh ixr [] (body r))
+     && forallb (fun x => mem x ixr) (ix_rels [] bs)
+     && check_rule D r && check_rule D (ord_with r bs)
+  then ord_with r bs else r.
+
+Lemma sgo_perm : forall sc fuel B ls, Permutation ls (sgo sc fuel B ls).
+Proof.
+  intros sc. induction fuel as [|n IH]; intros B ls; cbn [sgo]; [reflexivity |].
+  destruct (sbest sc B 0 ls None) as [[i s]|]; [| reflexivity].
+  destruct (nth_error ls i) as [l|] eqn:E; [| reflexivity].
+  eapply perm_trans; [apply (remove_at_perm i ls l E) |]. apply perm_skip, IH.
+Qed.
+
+(** Any typed reordering of a typed rule's body gives the same facts. *)
+Lemma perm_rule_iff : forall D r bs m f, rm_wf m -> keyed m -> Permutation (body r) bs ->
+  check_rule D r = true -> check_rule D (ord_with r bs) = true ->
+  (In f (flat_out m (ord_with r bs)) <-> In f (flat_out m r)).
+Proof.
+  intros D r bs m f W K Hp C1 C2.
+  assert (Hm : rm_ok m (db_of m (map_rels m))) by (apply rm_ok_self; assumption).
+  rewrite !(flat_out_iff m _ _ f Hm), !rule_out_iff.
+  rewrite (apply_rule_iff D _ _ f C2), (apply_rule_iff D _ _ f C1).
+  symmetry. apply consequence_body, Hp.
+Qed.
+
+Theorem sord_rule_iff : forall D nh ixr r m f, rm_wf m -> keyed m ->
+  In f (flat_out m (sord_rule D nh ixr r)) <-> In f (flat_out m r).
+Proof.
+  intros D nh ixr r m f W K. unfold sord_rule. cbv zeta.
+  match goal with |- context [if ?c then _ else _] => destruct c eqn:E end; [| reflexivity].
+  apply andb_true_iff in E as [E C2]. apply andb_true_iff in E as [_ C1].
+  apply (perm_rule_iff D); [exact W | exact K | unfold sord_body; apply sgo_perm | exact C1 | exact C2].
+Qed.
+
+Theorem sord_out_norm : forall D nh ixr m rs, rm_wf m -> keyed m ->
+  norm (flat_map (plan_out m) (map (fun r => compile_rule (sord_rule D nh ixr r)) rs)) =
+  norm (flat_map (plan_out m) (map compile_rule rs)).
+Proof.
+  intros D nh ixr m rs W K. apply fsorted_unique; [apply norm_spec | apply norm_spec |].
+  intros f. rewrite !(proj1 (norm_spec _)), !flat_map_map, !in_flat_map. split.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite plan_out_eq in Hf |- *. apply (sord_rule_iff D nh ixr r m f W K), Hf.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite plan_out_eq in Hf |- *. apply (sord_rule_iff D nh ixr r m f W K), Hf.
+Qed.
+
+Print Assumptions sord_out_norm.
+
+(** ** What a reordered rule keeps
+
+    Its head, the relations its body reads, and its facts over any
+    database: for the set-level arguments of code that runs the reordered
+    rules beside other evaluators ([AggTick]). *)
+
+Lemma sord_rule_cases : forall D nh ixr r, sord_rule D nh ixr r = r \/
+  exists bs, sord_rule D nh ixr r = ord_with r bs /\ Permutation (body r) bs /\
+             check_rule D r = true /\ check_rule D (ord_with r bs) = true.
+Proof.
+  intros D nh ixr r. unfold sord_rule. cbv zeta.
+  match goal with |- context [if ?c then _ else _] => destruct c eqn:E end; [| left; reflexivity].
+  right. apply andb_true_iff in E as [E C2]. apply andb_true_iff in E as [_ C1].
+  exists (sord_body D nh ixr (body r)). split; [reflexivity |].
+  split; [unfold sord_body; apply sgo_perm |]. split; assumption.
+Qed.
+
+Lemma body_rels_iff : forall ls x, In x (body_rels ls) <->
+  exists l, In l ls /\ match l with LPos y _ | LNeg y _ => y = x | _ => False end.
+Proof.
+  induction ls as [|l ls IH]; intros x.
+  - cbn [body_rels In]. split; [intros [] | intros [l [[] _]]].
+  - destruct l as [y ps | y ps | z e | e | z e]; cbn [body_rels In]; rewrite ?IH.
+    + split.
+      * intros [E | [l [Hl Hx]]]; [exists (LPos y ps); split; [left; reflexivity | exact E] | exists l; split; [right; exact Hl | exact Hx]].
+      * intros [l [[<- | Hl] Hx]]; [left; exact Hx | right; exists l; split; [exact Hl | exact Hx]].
+    + split.
+      * intros [E | [l [Hl Hx]]]; [exists (LNeg y ps); split; [left; reflexivity | exact E] | exists l; split; [right; exact Hl | exact Hx]].
+      * intros [l [[<- | Hl] Hx]]; [left; exact Hx | right; exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+Qed.
+
+Lemma body_rels_perm : forall l l', Permutation l l' -> forall x, In x (body_rels l) <-> In x (body_rels l').
+Proof.
+  intros l l' P x. rewrite !body_rels_iff. split; intros [y [Hy Hx]]; exists y; (split; [| exact Hx]).
+  - exact (Permutation_in y P Hy).
+  - exact (Permutation_in y (Permutation_sym P) Hy).
+Qed.
+
+Lemma sord_rule_parts : forall D nh ixr r,
+  head (sord_rule D nh ixr r) = head r /\
+  (forall x, In x (body_rels (body (sord_rule D nh ixr r))) <-> In x (body_rels (body r))) /\
+  (forall d f, In f (apply_rule d (sord_rule D nh ixr r)) <-> In f (apply_rule d r)).
+Proof.
+  intros D nh ixr r. destruct (sord_rule_cases D nh ixr r) as [-> | [bs [-> [P [C1 C2]]]]].
+  - split; [reflexivity |]. split; intros; reflexivity.
+  - split; [reflexivity |]. split.
+    + intros x. cbn [body ord_with]. symmetry. apply body_rels_perm, P.
+    + intros d f. rewrite (apply_rule_iff D _ _ f C2), (apply_rule_iff D _ _ f C1). symmetry. apply consequence_body, P.
+Qed.

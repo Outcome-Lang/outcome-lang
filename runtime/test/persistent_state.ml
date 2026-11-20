@@ -80,13 +80,13 @@ let () =
     check "general/composite key checker" (C.key_inc_x [f "stock" [17;101]] sp.C.sp_new.C.cs_ist "stock" ks =
       C.key_inc [f "stock" [17;101]] (C.cst_db sp.C.sp_new) "stock" ks)) [[0;1];[1];[]];
   (* A scan-capable program may still receive only point writes for a long
-     time. Its retained list must be strict, so this cannot build a history
-     of deferred merges while waiting for the first scan. *)
+     time. Its rows are listed from the patched index when first read
+     (IncrState.strict_rows), so this cannot build a history of deferred
+     merges while waiting for the first scan, and no write forces them. *)
   let scanp = (Elab.compile (source ^ "\ninput list_all(dummy: int)\nfound(k, q) :- list_all(_), stock(k, q).\n")).Elab.prog in
   let small = C.norm (List.init 64 (fun k -> f "stock" [k;100])) in
   let start,_,_,_ = step (C.ist_new 100 scanp small) [f "ask" [0]] in
   let current = ref start and history = Weak.create 200 in
-  check "scan was not recognized" (C.scan_rows start.C.ist_cplan "stock");
   for j = 0 to 199 do
     Weak.set history j (Some (rows !current));
     let after,_,_,_ = step !current [f "adjust" [17;1]] in
@@ -95,6 +95,7 @@ let () =
   Gc.full_major ();
   let live_scan = Array.fold_left (fun n x -> n + if x then 1 else 0) 0 (Array.init 200 (Weak.check history)) in
   check "scan table retained deferred update history" (live_scan <= 2);
+  check "point writes forced the scanned rows" (not (Lazy.is_val (rows !current)));
   let _,_,_,out = step !current [f "list_all" [0]] in
   check "scan after point writes" (out = C.norm (List.init 64 (fun k -> f "found" [k;if k=17 then 300 else 100])));
   Printf.printf "persistent_state: 2000 keyed writes keep rows deferred; %d retained snapshots, forks and read-only sharing verified\n" live

@@ -197,10 +197,12 @@ Definition needs_index_repair (r : rel) (e : rentry) (adds dels : db) : bool :=
                       existsb (fun f => String.eqb (fst f) r) dels
   | _ => false end.
 
-(** Keep a strict list alongside the root for relations whose compiled rules
-    scan without a first key. Updating that list can share its unchanged tail;
-    rebuilding it from a tree on every following scan would lose that sharing.
-    This is a performance choice only: either representation is proved below. *)
+(** The relations whose compiled rules scan without a first key. A strict
+    list kept alongside the root for them shares its unchanged tail, but
+    merging a write into it walks the list up to the last changed row, on
+    every write tick; [IncrState.ist_tick] keeps none and lists rows from the
+    root when they are read ([IncrState.strict_rows], #235). This is a
+    performance choice only: either representation is proved below. *)
 Definition prule_scans (r : rel) (pr : prule) : bool :=
   match pr_copy pr with
   | Some (x, _) => String.eqb r x
