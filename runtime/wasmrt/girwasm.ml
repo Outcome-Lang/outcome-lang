@@ -1465,6 +1465,15 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
           let moved a b = List.fold_left2 (fun n (r : C.rule) (r' : C.rule) -> if r.C.body == r'.C.body then n else n + 1) 0 a b in
           Printf.eprintf "wasm order: %d rules reordered\n%!"
             (moved (List.concat p.C.strata) (List.concat q.C.strata) + moved p.C.next_rules q.C.next_rules);
+          let pat = function C.PVar x -> x | C.PWild -> "_" | C.PConst _ -> "c" in
+          let lit = function
+            | C.LPos (r, ps) -> Printf.sprintf "%s(%s)" r (String.concat "," (List.map pat ps))
+            | C.LNeg (r, ps) -> Printf.sprintf "not %s(%s)" r (String.concat "," (List.map pat ps))
+            | C.LBind (x, _) -> x ^ " = _" | C.LGuard _ -> "guard" | C.LIn (x, _) -> x ^ " in _" in
+          let body b = String.concat ", " (List.map lit b) in
+          List.iter2 (fun (r : C.rule) (r' : C.rule) -> if r.C.body != r'.C.body then
+            Printf.eprintf "wasm order: %s%s :- %s\n  now :- %s\n%!" (if r.C.rwhen = C.Next then "next " else "") r.C.head (body r.C.body) (body r'.C.body))
+            (List.concat p.C.strata @ p.C.next_rules) (List.concat q.C.strata @ q.C.next_rules);
           List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
             Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls
         end;
