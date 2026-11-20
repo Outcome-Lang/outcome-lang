@@ -32828,6 +32828,13 @@ let coll_make r os ce fs =
   { co_rel = r; co_os = os; co_t = ce.ce_t; co_rows = fs; co_val = v;
   co_len = (lazy (DNat (vlen 0 v))); co_sorted = (sorted_b fs) }
 
+type klist = { kl_val : value; kl_len : dnat }
+
+(** val coll_kl : coll -> klist **)
+
+let coll_kl c =
+  { kl_val = c.co_val; kl_len = c.co_len }
+
 (** val coll_rows : coll -> db -> coll **)
 
 let coll_rows c fs =
@@ -33076,19 +33083,73 @@ let coll_obtain r os ce fs cs =
   | None ->
     let c' = coll_make r os ce fs in (c', (coll_store r os ce.ce_t c' cs))
 
+(** val noskip : colop list -> bool **)
+
+let rec noskip = function
+| [] -> true
+| c :: os' -> (match c with
+               | OSkip -> false
+               | _ -> noskip os')
+
+(** val recov : ctree -> int -> (value -> value option) option **)
+
+let rec recov t0 i =
+  match t0 with
+  | CVar j -> if (=) i j then Some (fun y -> Some y) else None
+  | CBin (o, a0, a) ->
+    (match o with
+     | OSub ->
+       (match a0 with
+        | CConst v ->
+          (match v with
+           | VInt c ->
+             (match recov a i with
+              | Some g ->
+                Some (fun y ->
+                  match y with
+                  | VInt z1 -> g (VInt (Z.sub c z1))
+                  | _ -> None)
+              | None -> None)
+           | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | CPair (a, b0) ->
+    (match recov a i with
+     | Some g ->
+       Some (fun y -> match y with
+                      | VPair (ya, _) -> g ya
+                      | _ -> None)
+     | None ->
+       (match recov b0 i with
+        | Some g ->
+          Some (fun y -> match y with
+                         | VPair (_, yb) -> g yb
+                         | _ -> None)
+        | None -> None))
+  | _ -> None
+
+(** val inj_ok : colop list -> ctree -> bool **)
+
+let inj_ok os t0 =
+  (&&) ((&&) (noslot os) (noskip os))
+    (forallb (fun i -> match recov t0 i with
+                       | Some _ -> true
+                       | None -> false)
+      (seq 0 (grid_nbinds os)))
+
 (** val entry_rows : rentry option -> db **)
 
 let entry_rows = function
 | Some r -> let (d, _) = r in rows_force d
 | None -> []
 
-type wentry = { we_rel : rel; we_rows : db; we_co : coll }
+type wentry = { we_rel : rel; we_rows : db; we_co : klist }
 
-(** val wentry_one : rel -> value list -> coll -> db * wentry **)
+(** val wentry_one : rel -> value list -> klist -> db * wentry **)
 
-let wentry_one h k0 c =
-  let fs = (h, (List.append k0 (c.co_val :: []))) :: [] in
-  (fs, { we_rel = h; we_rows = fs; we_co = c })
+let wentry_one h k0 x =
+  let fs = (h, (List.append k0 (x.kl_val :: []))) :: [] in
+  (fs, { we_rel = h; we_rows = fs; we_co = x })
 
 (** val we_has : wentry -> fact -> bool **)
 
@@ -33097,11 +33158,174 @@ let we_has w f =
                     | Eq -> true
                     | _ -> false) w.we_rows
 
-(** val collect_fast :
-    centry list -> rel list -> prule -> rstep list -> ((db * centry
-    list) * wentry option) option **)
+type scoll = { sc_rel : rel; sc_os : colop list; sc_t : ctree; sc_kl : klist }
 
-let collect_fast cs heads0 pr rp =
+type dscoll = __dscoll Lazy.t
+and __dscoll =
+| DScoll of scoll
+
+(** val ds_force : dscoll -> scoll **)
+
+let ds_force d =
+  let DScoll c = Lazy.force d in c
+
+type sentry = (rel * int) * dscoll
+
+(** val skey : rel -> colop list -> ctree -> sentry -> bool **)
+
+let skey r os t0 e =
+  (&&)
+    ((&&)
+      ((fun (a : string) b -> a == b || String.equal a b) (fst (fst e)) r)
+      (colops_eqb (ds_force (snd e)).sc_os os))
+    (ctree_eqb (ds_force (snd e)).sc_t t0)
+
+(** val sc_store :
+    rel -> colop list -> ctree -> scoll -> sentry list -> sentry list **)
+
+let sc_store r os t0 sc ss =
+  ((r, 0),
+    (lazy (DScoll sc))) :: (firstn (Stdlib.Int.succ (Stdlib.Int.succ
+                             (Stdlib.Int.succ 0)))
+                             (List.filter (fun e -> negb (skey r os t0 e)) ss))
+
+(** val scoll_make : rel -> colop list -> cexpr -> db -> scoll **)
+
+let scoll_make r os ce fs =
+  let v = list_to_value (canon (inner_vals_c r os ce fs)) in
+  { sc_rel = r; sc_os = os; sc_t = ce.ce_t; sc_kl = { kl_val = v; kl_len =
+  (lazy (DNat (vlen 0 v))) } }
+
+(** val scoll_obtain :
+    rel -> colop list -> cexpr -> rentry option -> sentry list ->
+    (scoll * sentry list) option **)
+
+let scoll_obtain r os ce e ss =
+  match find (skey r os ce.ce_t) ss with
+  | Some x ->
+    let sc = ds_force (snd x) in Some (sc, (sc_store r os ce.ce_t sc ss))
+  | None ->
+    if inj_ok os ce.ce_t
+    then let sc = scoll_make r os ce (entry_rows e) in
+         Some (sc, (sc_store r os ce.ce_t sc ss))
+    else None
+
+(** val collect_out :
+    rel -> rstep list -> ctree list -> klist -> (db * wentry option) option **)
+
+let collect_out h outer ts x =
+  match x.kl_val with
+  | VUnit ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VBool _ ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VInt _ ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VStr _ ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VPair (_, _) ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VInl _ ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VInr _ ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+  | VNil -> Some ([], None)
+  | VCons (_, _) ->
+    let k0 =
+      List.concat_map (fun o ->
+        match tevals o ts with
+        | Some k0 -> k0 :: []
+        | None -> []) (grid_rexec outer [])
+    in
+    (match k0 with
+     | [] -> Some ([], None)
+     | k1 :: _ ->
+       if forallb (fun k2 -> vals_eqb k2 k1) k0
+       then let (out, w) = wentry_one h k1 x in Some (out, (Some w))
+       else None)
+
+(** val collect_fast :
+    rel list -> centry list -> sentry list -> rel list -> prule -> rstep list
+    -> (((db * centry list) * sentry list) * wentry option) option **)
+
+let collect_fast nh cs ss heads0 pr rp =
   match pr.pr_agg with
   | Some ce ->
     if mem0 pr.pr_head heads0
@@ -33116,139 +33340,28 @@ let collect_fast cs heads0 pr rp =
                   then (match outer_args (grid_nbinds os) pr.pr_args with
                         | Some ts ->
                           if rp_empty rp
-                          then Some (([], cs), None)
-                          else let fs = entry_rows e in
-                               let (c, cs') = coll_obtain r os ce fs cs in
-                               (match c.co_val with
-                                | VUnit ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
+                          then Some ((([], cs), ss), None)
+                          else (match if mem0 r nh
+                                      then scoll_obtain r os ce e ss
+                                      else None with
+                                | Some p0 ->
+                                  let (sc, ss') = p0 in
+                                  (match collect_out pr.pr_head outer ts
+                                           sc.sc_kl with
+                                   | Some p1 ->
+                                     let (out, w) = p1 in
+                                     Some (((out, cs), ss'), w)
+                                   | None -> None)
+                                | None ->
+                                  let (c, cs') =
+                                    coll_obtain r os ce (entry_rows e) cs
                                   in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VBool _ ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VInt _ ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VStr _ ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VPair (_, _) ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VInl _ ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VInr _ ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None)
-                                | VNil -> Some (([], cs'), None)
-                                | VCons (_, _) ->
-                                  let k1 =
-                                    List.concat_map (fun o ->
-                                      match tevals o ts with
-                                      | Some k1 -> k1 :: []
-                                      | None -> []) (grid_rexec outer [])
-                                  in
-                                  (match k1 with
-                                   | [] -> Some (([], cs'), None)
-                                   | k2 :: _ ->
-                                     if forallb (fun k3 -> vals_eqb k3 k2) k1
-                                     then let (out, w) =
-                                            wentry_one pr.pr_head k2 c
-                                          in
-                                          Some ((out, cs'), (Some w))
-                                     else None))
+                                  (match collect_out pr.pr_head outer ts
+                                           (coll_kl c) with
+                                   | Some p0 ->
+                                     let (out, w) = p0 in
+                                     Some (((out, cs'), ss), w)
+                                   | None -> None))
                         | None -> None)
                   else None
                 | _ -> None)
@@ -33303,13 +33416,13 @@ let rec venum_win lo hi k0 = function
 | _ -> []
 
 (** val win_read :
-    Big_int_Z.big_int -> Big_int_Z.big_int -> coll -> value list **)
+    Big_int_Z.big_int -> Big_int_Z.big_int -> klist -> value list **)
 
 let win_read lo hi c =
   let a = Z.to_nat lo in
-  if (<=) (dforce c.co_len) a
+  if (<=) (dforce c.kl_len) a
   then []
-  else venum_win lo hi (Big_int_Z.big_int_of_int a) (vskip a c.co_val)
+  else venum_win lo hi (Big_int_Z.big_int_of_int a) (vskip a c.kl_val)
 
 (** val is_fst_of : int -> ctree -> bool **)
 
@@ -33354,7 +33467,7 @@ let rec wb_go rest nb el ks lo hi =
      | _ -> (lo, hi))
 
 (** val win_elems :
-    grid_half -> grid_half -> coll -> value list -> value list **)
+    grid_half -> grid_half -> klist -> value list -> value list **)
 
 let win_elems hl hu c sv =
   match grid_low hl sv with
@@ -33475,12 +33588,12 @@ let window_fast wins pr rp =
     else None
 
 type tk_cache = { tk_heads : rel list; tk_colls : centry list;
-                  tk_wins : wentry list }
+                  tk_wins : wentry list; tk_state : sentry list }
 
 (** val tk_reset : tk_cache -> tk_cache **)
 
 let tk_reset tk =
-  { tk_heads = tk.tk_heads; tk_colls = []; tk_wins = [] }
+  { tk_heads = tk.tk_heads; tk_colls = []; tk_wins = []; tk_state = [] }
 
 (** val collect_wanted : tk_cache -> prule -> bool **)
 
@@ -33490,10 +33603,10 @@ let collect_wanted tk pr =
   | None -> false
 
 (** val topk_plan_out :
-    int -> (rel -> bool) -> itab -> imap -> iprule -> tk_cache ->
+    int -> (rel -> bool) -> rel list -> itab -> imap -> iprule -> tk_cache ->
     secondary_cache -> (db * tk_cache) * secondary_cache **)
 
-let topk_plan_out budget allowed t0 m ipr tk cache0 =
+let topk_plan_out budget allowed nh t0 m ipr tk cache0 =
   let ordinary = fun _ ->
     let (fs, c') = secondary_plan_out budget allowed t0 m ipr cache0 in
     ((fs, tk), c')
@@ -33502,16 +33615,17 @@ let topk_plan_out budget allowed t0 m ipr tk cache0 =
    | Some _ -> ordinary ()
    | None ->
      if collect_wanted tk ipr.ipr_pr
-     then (match collect_fast tk.tk_colls tk.tk_heads ipr.ipr_pr
-                   (iresolve t0 m ipr.ipr_steps) with
+     then (match collect_fast nh tk.tk_colls tk.tk_state tk.tk_heads
+                   ipr.ipr_pr (iresolve t0 m ipr.ipr_steps) with
            | Some p ->
              let (p0, w) = p in
-             let (fs, cs) = p0 in
+             let (p1, ss) = p0 in
+             let (fs, cs) = p1 in
              ((fs, { tk_heads = tk.tk_heads; tk_colls = cs; tk_wins =
              (match w with
               | Some w0 -> w0 :: tk.tk_wins
-              | None -> tk.tk_wins) }),
-             cache0)
+              | None -> tk.tk_wins);
+             tk_state = ss }), cache0)
            | None -> ordinary ())
      else (match tk.tk_wins with
            | [] -> ordinary ()
@@ -33522,24 +33636,24 @@ let topk_plan_out budget allowed t0 m ipr tk cache0 =
               | None -> ordinary ())))
 
 (** val topk_outputs :
-    int -> (rel -> bool) -> itab -> imap -> iprule list -> tk_cache ->
-    secondary_cache -> (db * tk_cache) * secondary_cache **)
+    int -> (rel -> bool) -> rel list -> itab -> imap -> iprule list ->
+    tk_cache -> secondary_cache -> (db * tk_cache) * secondary_cache **)
 
-let rec topk_outputs budget allowed t0 m prs tk cache0 =
+let rec topk_outputs budget allowed nh t0 m prs tk cache0 =
   match prs with
   | [] -> (([], tk), cache0)
   | pr :: rest ->
-    let (p, c1) = topk_plan_out budget allowed t0 m pr tk cache0 in
+    let (p, c1) = topk_plan_out budget allowed nh t0 m pr tk cache0 in
     let (fs, tk1) = p in
-    let (p0, c2) = topk_outputs budget allowed t0 m rest tk1 c1 in
+    let (p0, c2) = topk_outputs budget allowed nh t0 m rest tk1 c1 in
     let (tail, tk2) = p0 in (((List.append fs tail), tk2), c2)
 
 (** val istratum_topk :
-    int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
-    tk_cache -> secondary_cache -> rec_cache -> ((((itab * imap)
+    int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap ->
+    rcache -> tk_cache -> secondary_cache -> rec_cache -> ((((itab * imap)
     option * rcache) * tk_cache) * secondary_cache) * rec_cache **)
 
-let istratum_topk budget allowed fuel isp t0 m k0 tk cache0 r =
+let istratum_topk budget allowed nh fuel isp t0 m k0 tk cache0 r =
   if isp.is_sp.sp_own
   then let (p, r') =
          istratum_secondary budget allowed fuel isp t0 m k0 cache0 r
@@ -33550,26 +33664,26 @@ let istratum_topk budget allowed fuel isp t0 m k0 tk cache0 r =
           (fun _ ->
           let m1 = iindex_cols isp.is_cix (iindex isp.is_ix m) in
           let (p, cache') =
-            topk_outputs budget allowed t0 m1 isp.is_iprs tk cache0
+            topk_outputs budget allowed nh t0 m1 isp.is_iprs tk cache0
           in
           let (fs, tk') = p in
           (((((Some (iadd fs (t0, m1))), k0), tk'), cache'), r))
           fuel)
 
 (** val irun_topk :
-    int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
-    imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
+    int -> (rel -> bool) -> rel list -> int -> int -> isplan list -> NatSet.t
+    -> itab -> imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
     ((((itab * imap)
     option * rcache) * tk_cache) * secondary_cache) * rec_cache **)
 
-let rec irun_topk budget allowed fuel i isps dS t0 m k0 tk cache0 r =
+let rec irun_topk budget allowed nh fuel i isps dS t0 m k0 tk cache0 r =
   match isps with
   | [] -> (((((Some (t0, m)), k0), tk), cache0), r)
   | isp :: rest ->
     if NatSet.mem i dS
     then let (p, r1) =
-           istratum_topk budget allowed fuel isp t0 (iclear isp.is_heads m)
-             k0 tk cache0 r
+           istratum_topk budget allowed nh fuel isp t0
+             (iclear isp.is_heads m) k0 tk cache0 r
          in
          let (p0, c1) = p in
          let (p1, tk1) = p0 in
@@ -33582,12 +33696,12 @@ let rec irun_topk budget allowed fuel i isps dS t0 m k0 tk cache0 r =
                 negb (facts_eqb (iget m (fst hr)) (iget m1 (fst hr))))
                 isp.is_hrd
             in
-            irun_topk budget allowed fuel (Stdlib.Int.succ i) rest
+            irun_topk budget allowed nh fuel (Stdlib.Int.succ i) rest
               (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
               m1 k1 tk1 c1 r1
           | None -> ((((None, k1), tk1), c1), r1))
-    else irun_topk budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m k0 tk
-           cache0 r
+    else irun_topk budget allowed nh fuel (Stdlib.Int.succ i) rest dS t0 m k0
+           tk cache0 r
 
 (** val citick_go_topk :
     int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
@@ -33606,7 +33720,7 @@ let citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r =
     let irs = fact_rels inputs in
     let (t1, m1) = iadd inputs (t0, m) in
     let (p, r') =
-      irun_topk budget (secondary_allowed ic) fuel 0 ic.ic_isps
+      irun_topk budget (secondary_allowed ic) (nh_of ic) fuel 0 ic.ic_isps
         (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 tk cache0 r
     in
     let (p0, c1) = p in
@@ -33630,8 +33744,8 @@ let citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r =
        (((((Some ((((((iclear_n t3 irs m2),
        (List.append [] (List.append ch0 irs))), adds), dels),
        (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'),
-       { tk_heads = tk1.tk_heads; tk_colls = tk1.tk_colls; tk_wins = [] }),
-       (secondary_without irs c1)), r')
+       { tk_heads = tk1.tk_heads; tk_colls = tk1.tk_colls; tk_wins = [];
+       tk_state = tk1.tk_state }), (secondary_without irs c1)), r')
      | None -> ((((None, k'), (tk_reset tk1)), []), []))
 
 (** val vins : value -> value -> value **)
@@ -33663,60 +33777,6 @@ let vins_all xs v =
 
 let vdel_all xs v =
   fold_left (fun v0 x -> vdel x v0) xs v
-
-(** val noskip : colop list -> bool **)
-
-let rec noskip = function
-| [] -> true
-| c :: os' -> (match c with
-               | OSkip -> false
-               | _ -> noskip os')
-
-(** val recov : ctree -> int -> (value -> value option) option **)
-
-let rec recov t0 i =
-  match t0 with
-  | CVar j -> if (=) i j then Some (fun y -> Some y) else None
-  | CBin (o, a0, a) ->
-    (match o with
-     | OSub ->
-       (match a0 with
-        | CConst v ->
-          (match v with
-           | VInt c ->
-             (match recov a i with
-              | Some g ->
-                Some (fun y ->
-                  match y with
-                  | VInt z1 -> g (VInt (Z.sub c z1))
-                  | _ -> None)
-              | None -> None)
-           | _ -> None)
-        | _ -> None)
-     | _ -> None)
-  | CPair (a, b0) ->
-    (match recov a i with
-     | Some g ->
-       Some (fun y -> match y with
-                      | VPair (ya, _) -> g ya
-                      | _ -> None)
-     | None ->
-       (match recov b0 i with
-        | Some g ->
-          Some (fun y -> match y with
-                         | VPair (_, yb) -> g yb
-                         | _ -> None)
-        | None -> None))
-  | _ -> None
-
-(** val inj_ok : colop list -> ctree -> bool **)
-
-let inj_ok os t0 =
-  (&&) ((&&) (noslot os) (noskip os))
-    (forallb (fun i -> match recov t0 i with
-                       | Some _ -> true
-                       | None -> false)
-      (seq 0 (grid_nbinds os)))
 
 (** val patch_ready0 : coll -> db -> db -> bool **)
 
@@ -33824,6 +33884,132 @@ let coll_follow adds dels e = match e with
                           | None -> c)))) :: []
      else [])
 
+(** val vins_c : value -> value -> value * bool **)
+
+let rec vins_c x v = match v with
+| VCons (h, t0) ->
+  (match value_cmp x h with
+   | Eq -> (v, false)
+   | Lt -> ((VCons (x, v)), true)
+   | Gt -> let (t', b0) = vins_c x t0 in ((VCons (h, t')), b0))
+| _ -> ((VCons (x, VNil)), true)
+
+(** val vdel_c : value -> value -> value * bool **)
+
+let rec vdel_c x v = match v with
+| VCons (h, t0) ->
+  (match value_cmp x h with
+   | Eq -> (t0, true)
+   | Lt -> (v, false)
+   | Gt -> let (t', b0) = vdel_c x t0 in ((VCons (h, t')), b0))
+| _ -> (v, false)
+
+(** val vins_n : (value * int) -> value -> value * int **)
+
+let vins_n st x =
+  let (v', b0) = vins_c x (fst st) in
+  (v', (if b0 then Stdlib.Int.succ (snd st) else snd st))
+
+(** val vdel_n : (value * int) -> value -> value * int **)
+
+let vdel_n st x =
+  let (v', b0) = vdel_c x (fst st) in
+  (v', (if b0 then pred (snd st) else snd st))
+
+(** val vpatch : value list -> value list -> value -> int -> value * int **)
+
+let vpatch xs ys v n0 =
+  fold_left vins_n xs (fold_left vdel_n ys (v, n0))
+
+(** val kl_patch : value list -> value list -> klist -> klist **)
+
+let kl_patch xs ys x =
+  let p = vpatch xs ys x.kl_val (dforce x.kl_len) in
+  { kl_val = (fst p); kl_len = (lazy (DNat (snd p))) }
+
+(** val scoll_patch : scoll -> db -> db -> scoll **)
+
+let scoll_patch sc ra rd =
+  { sc_rel = sc.sc_rel; sc_os = sc.sc_os; sc_t = sc.sc_t; sc_kl =
+    (kl_patch (inner_vals sc.sc_rel sc.sc_os sc.sc_t ra)
+      (inner_vals sc.sc_rel sc.sc_os sc.sc_t rd) sc.sc_kl) }
+
+(** val sc_follow : db -> db -> sentry -> sentry list **)
+
+let sc_follow adds dels e = match e with
+| (p, d) ->
+  let (r, n0) = p in
+  let ra = rel_rows r adds in
+  let rd = rel_rows r dels in
+  (match ra with
+   | [] ->
+     (match rd with
+      | [] -> e :: []
+      | _ :: _ ->
+        if (&&)
+             ((fun (a : int) b -> a < b) n0 (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
+             (small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+               (Stdlib.Int.succ
+               0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+               ra rd)
+        then ((r, (Stdlib.Int.succ n0)),
+               (lazy (DScoll (scoll_patch (ds_force d) ra rd)))) :: []
+        else [])
+   | _ :: _ ->
+     if (&&)
+          ((fun (a : int) b -> a < b) n0 (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
+          (small_delta (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ
+            0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+            ra rd)
+     then ((r, (Stdlib.Int.succ n0)),
+            (lazy (DScoll (scoll_patch (ds_force d) ra rd)))) :: []
+     else [])
+
 (** val tk_patch : db -> db -> tk_cache -> tk_cache **)
 
 let tk_patch adds dels tk =
@@ -33834,11 +34020,13 @@ let tk_patch adds dels tk =
      | _ :: _ ->
        { tk_heads = tk.tk_heads; tk_colls =
          (List.concat_map (coll_follow adds dels) tk.tk_colls); tk_wins =
-         tk.tk_wins })
+         tk.tk_wins; tk_state =
+         (List.concat_map (sc_follow adds dels) tk.tk_state) })
   | _ :: _ ->
     { tk_heads = tk.tk_heads; tk_colls =
       (List.concat_map (coll_follow adds dels) tk.tk_colls); tk_wins =
-      tk.tk_wins }
+      tk.tk_wins; tk_state =
+      (List.concat_map (sc_follow adds dels) tk.tk_state) }
 
 (** val enum_heads : pplan -> rel list **)
 
@@ -33874,7 +34062,7 @@ let topk_heads ic =
 (** val tk_init : icplan -> tk_cache **)
 
 let tk_init ic =
-  { tk_heads = (topk_heads ic); tk_colls = []; tk_wins = [] }
+  { tk_heads = (topk_heads ic); tk_colls = []; tk_wins = []; tk_state = [] }
 
 (** val citick_go_pages :
     aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
@@ -34097,7 +34285,7 @@ let ist_tick i inputs =
                 Some ((({ ist_cplan = i.ist_cplan; ist_icp = i.ist_icp;
                 ist_fuel = i.ist_fuel; ist_wf = i.ist_wf; ist_ids =
                 i.ist_ids; ist_sbudget = i.ist_sbudget; ist_secondary = [];
-                ist_rec = []; ist_topk = i.ist_topk; ist_store =
+                ist_rec = []; ist_topk = (tk_reset i.ist_topk); ist_store =
                 (ready_rows (apply_delta (ist_db i) adds dels)); ist_c =
                 (ist_carry i.ist_ids i.ist_icp ps' p'); ist_aconf =
                 i.ist_aconf; ist_agg = acache_empty }, adds), dels), outs)
