@@ -68,6 +68,15 @@ let theorem_profile =
    (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
+(* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDeltaOrder.gendo]'s code (GirDelta.gendx
+   on the program with next rules that read this tick's inputs first) instead of
+   genwx's: each delta state carried as a base and two overlays (added and
+   removed rows), read and updated through them (docs/archive/research/
+   wasm_backend.md, "Compiled incremental maintenance", step 3). Opt-in as
+   genw is: the GIR theorems are GirDelta's and GirDeltaOrder's, the Wasm composition (#257) is
+   not proved for it. *)
+let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
+
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
    word, so its strings are not checked again. Its step theorem is proved
@@ -923,7 +932,13 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
    [GirSkipW.genw]'s code (its cache tables are named by strings of '~',
    [GirSkipW.wnames]) [GirSkipW.genw_sts]. *)
 let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
-  if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then C.genw_sts p
+  if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then
+    (* genw's tables, or [GirDelta.gend]'s (genw's, then each delta state's
+       two overlays): the one with a schema per carried table *)
+    let n = List.length k.C.gk_states in
+    match C.genw_sts p with
+    | Some l when List.length l = n -> Some l
+    | _ -> (match C.gend_sts p with Some l when List.length l = n -> Some l | _ -> None)
   else schemas p k.C.gk_states
 
 (* OL_WASM_RECLAIM_DROP=1 (UNPROVED; GirSkipW.genw's code only): when a
@@ -1149,7 +1164,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_RECLAIM_MODE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1671,6 +1686,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if delta_on then
+    match C.gendo fuel p with
+    | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
+    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
   else if skip_on then
     match C.genwo fuel p with
     | None -> Error "no strata-skipping code for this program (GirOrder.genwo)"

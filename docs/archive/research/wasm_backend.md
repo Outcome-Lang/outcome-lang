@@ -773,6 +773,168 @@ unfused: 438 of 438 ticks through the module, each equal to `tick`).
 Scripts: `scratch/fuseproof/` (`ab_fuse.sh`, `ab_fuse.py`, `fz_bench.sh`,
 `fz_run.sh`, `fzsum.py`, `fz_instr.sh`, `app_diag.sh`, `phase.sh`).
 
+### Status of step 3, `gend` (2026-11-20, branch `speed/gend`)
+
+Built as designed (representation C): `theories/GirDeltaSub.v` (the reads)
+and `theories/GirDelta.v` (the generator and its proofs), opt-in as
+`OL_WASM_DELTA=1` with `OL_WASM_SKIP=1` (backends `wasm-delta`,
+`wasm-delta-fused`; `wasm-delta-ord` adds the unproved static body order,
+measurement only).
+
+- Reads: `dsub D` rewrites code written against a table into code over
+  its base and overlays. A scan (whole table or first-column window)
+  whose body does not read the row's index becomes `ocore`: the overlay
+  rows in the window, merged, are events; each event's place in the base
+  is a `PRBsearch`; the base is scanned in index ranges between them, a
+  removed row skipped, an added row run once. The rows reach the body in
+  the table's order, so no permutation argument is needed. Any other read
+  merges the table (`mat`). `dsub_ok`: under `orel` (each entry's base,
+  overlays and `oinv` where the plain code has the table), when the
+  rewritten code returns, the plain code returns the same value; the core
+  is `segs_window` (the scan's rows are the window of `oview B P M`).
+  Closed.
+- Next state: `cgd_one` is cgk_one's code up to the removed rows
+  (through `dsub`), then the added rows by `omem` (membership through the
+  overlays), then `P' = (P \ R) ∪ (A \ M)`, `M' = (M ∪ (R \ P)) \ A`, the
+  base as it is, and a compaction when `(|P|+|M|)² > 4|B| + 4096`. With
+  input facts of the relation it is cgk_one's next table with empty
+  overlays. `cgd_block` proves it from `cgk_one_ok` on a run of the plain
+  code in the plain globals (`ovl_update` is the set algebra).
+  `dnext_ok`: all states, delta and plain. Closed.
+- Frame: `gend` is genw's frame (flags row as the last definition, every
+  carried table a global, as genw since bcf26d8), carried tables genw's
+  then each delta state's `P`, `M`. `crepd` is genw's `crepw` on `mview`
+  (each delta state's table replaced by `oview B P M`) plus `oinv`.
+  `gend_load_spec`: closed.
+- Decision kept: no new Wasm instance or memory predicate was needed; the
+  overlays are flat tables; every primitive gend emits already has an
+  instance (`docker.sh check` passes all 18 profiles on `wasm-delta` and
+  `wasm-delta-fused`).
+
+Done in the second session (same branch):
+- The tick: `gend_tick_spec` (GirDelta.v) is genw_tick_spec's proof with
+  a ghost. After the step's prefix, `gupd Dov` replaces each overlaid
+  table by the table its base and overlays stand for: each delta state's
+  tick table (at `n + nc + i`) and its carried view (at `gv0 + j`).
+  `gupd_orel` gives `orel` from the carried `oinv` and the tick's
+  overlays (empty, with the whole table's length checked, when the inputs
+  have facts of the relation). The strata run on the ghost (`dsub_defs`,
+  `wstrata_ok`), the next state on the real globals (`dnext_ok`). The
+  step's tuple reads only tables no entry overlays: a stratum sets its
+  heads' tables at fresh globals (`wstrata_fresh`), so an output's or a
+  cached head's table is never a base. `dnext_ops` and `novs_nth` place
+  each delta state's next overlays among the carried tables.
+  `gendx_load_spec` and `gendx_tick_spec` restate both on the program
+  with equality indexes. Closed.
+- Reads: `ocore` scans the base's window directly when both overlay
+  windows are empty (`owin_empty`: each window's two bounds are equal),
+  and between the events otherwise (`ocore_ev`); `ocore_ok` covers both,
+  so `dsub_ok` is unchanged.
+- Next state: a block that removed and added no row returns the tick's
+  overlays themselves, not fresh copies (`cgd_upd`; `cgd_block` reproved).
+- Body order (`theories/GirDeltaOrder.v`): `iord_rule` is `sord_rule`'s
+  greedy order with one more cheap scan, a relation each of whose rules
+  reads an input or such a relation (`inp_rels`: it has facts only on a
+  tick with inputs). It reorders a rule only when fewer relations are
+  read slowly and both orders type, so it is a `GirOrder.perm_rw`
+  (`iord_perm_rw`). sales' and ledger's `next r(o, ...) :- r(o, ...),
+  revised(o, a)` then read `revised` first and look `r` up by key.
+  `iord_prog` applies it to genwo's program (`ord_prog`, which keeps
+  that rule as it is); `tick_iord_prog` is `tick_map_rules` then
+  `tick_ord_prog`. `gendo = gendx ∘ iord_prog`, with `gendo_load_spec`
+  and `gendo_tick_spec`.
+- Server: `GirServer` kind `KD` (`gmode` = gendo, `gtabs_ok` = `crepd` on
+  `gendo_prog p`, `pre_in` = `ix_strip`); `gst_tick_spec` is unchanged and
+  closed. server.ml picks KD for `OL_GEN_KIND=w` with `OL_WASM_SKIP=1
+  OL_WASM_DELTA=1`; girwasm.ml and appbench compile gendo's code.
+
+Measured (N=1000, `APPBENCH_TICK_US=1`, per-position medians of 11
+cycles, then the median of 3 benchq launches with the backend order
+alternating, `speed_pin.sh`, outputs checked against the reference
+evaluator; shared machine), wasm-skip -> wasm-delta, us:
+
+| Tick | wasm-skip | wasm-delta |
+|---|---:|---:|
+| stock writes (positions 0-12) | 2.1-5,715 (writes 176-5,715) | 1.0-1.9 |
+| inbox marks | 25.0, 28.8 | 1.9, 1.9 |
+| feed publish, retract | 1,355, 1,688 | 3.1, 31.0 |
+| feed pages | 23,919, 24,832 | 22,677, 23,948 |
+| feed last two ticks | 23.8, 3.1 | 26.0, 6.9 |
+| sales price writes | 651, 13,149 | 319, 313 |
+| sales reads after a write | 260, 380 | 273, 262 |
+| tally-change reads | 69,855, 72,205 | 84,897, 82,314 |
+| ledger-change reads | 112,653, 112,188 | 106,338, 106,821 |
+| inbox-read | 3.8, 4.1, 3.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+
+Trace averages: stock 987 -> 2.1, inbox-change 157 -> 3.4, sales-change
+1,340 -> 196, feed-change 12,364 -> 7,796, tally-change 47,017 -> 52,722.
+
+Measured again after the second session (binary 8b89346; wasm-skip is now
+genwo, wasm-delta gendo; both with the in-module reclaim; the same
+method, `scratch/gend2/bench5.sh`, `summ5.sh`; the machine was loaded,
+and the appbench check and the Friendzi run of this branch ran during the
+launches), us per tick, position by position:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 77, 61, 2.9, 2.1, 88, 102, 2.1, 1.9, 133, 192, 4.1, 2.1, 1.9 | 2.1, 2.9, 1.9, 1.9, 1.9, 2.9, 1.9, 1.9, 2.1, 2.9, 2.1, 1.9, 1.9 |
+| sales-change (writes at 0, 2) | 794, 332, 687, 323, 3.1, 1.9 | 2.1, 56, 3.1, 46, 1.9, 1.0 |
+| inbox-change | 29.1, 6.0, 30.0, 6.0, 2.1 | 1.9, 5.0, 1.9, 5.0, 1.2 |
+| inbox-read | 3.8, 4.1, 4.1, 1.2 | 4.1, 4.1, 3.1, 1.0 |
+| feed-change | 1,424, 30,122, 1,979, 30,286, 24.8, 3.1 | 3.1, 27,797, 31.9, 28,283, 26.0, 5.0 |
+| tally-change | 54.8, 103,377, 49,944, 92,246, 51,231 | 26.9, 80,297, 42,890, 81,368, 46,669 |
+| ledger-change | 1,598, 122,351, 89,759, 135,183, 93,331, 35.0 | 6.9, 124,763, 83,058, 123,913, 85,019, 32.2 |
+
+- Sales price writes: 2.1 and 3.1 us (the reorder); its reads after a
+  write, 56 and 46 us, are the amounts collect scanning every purchase by
+  account (no index on a relation that changes, step 6).
+- Tally's reads are now under wasm-skip (80,297 against 103,377): the
+  empty-window scan.
+- Still slower than wasm-skip: feed's last two ticks (26.0 against 24.8,
+  5.0 against 3.1: a step that changes nothing still carries two more
+  tables per delta state), inbox-read's first read (4.1 against 3.8) and
+  ledger's first read (124,763 against 122,351, within this run's noise).
+- Reclaims on wasm-delta (`OL_WASM_PROF=1`, one launch per mode,
+  `scratch/gend2/rc.sh`): stock 3 in 173,225 steps, all in the module, 118
+  us each (host mode: 5, 7,882 us each); inbox 5 in 133,185 steps, 15,878
+  us each, all by dump and load (string columns); tally 52 in 130 steps,
+  45,228 us each, and ledger 36 in 108 steps, 60,467 us each, all by dump
+  and load (genw's list-column caches); sales and feed none.
+
+Final run, binary d3872ea (after the size guard below; the machine less
+loaded than above), same method, us:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 56, 47, 2.1, 1.9, 67, 68, 1.9, 1.2, 90, 126, 2.1, 1.9, 1.0 | 2.1, 2.9, 1.2, 1.9, 1.9, 2.1, 1.0, 1.2, 1.9, 2.1, 1.0, 1.2, 1.0 |
+| sales-change | 588, 310, 564, 311, 2.1, 1.9 | 1.9, 88, 4.1, 55, 1.9, 1.9 |
+| inbox-change | 21.9, 6.2, 24.8, 6.0, 2.1 | 1.9, 5.0, 1.9, 4.1, 1.2 |
+| inbox-read | 4.1, 4.1, 4.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+| feed-change | 1,056, 23,990, 1,315, 23,693, 16.0, 3.1 | 3.1, 23,345, 20.0, 23,858, 17.2, 4.1 |
+| tally-change | 44.1, 73,965, 42,921, 72,986, 43,999 | 17.9, 78,804, 46,532, 82,479, 46,056 |
+| ledger-change | 1,585, 103,393, 72,571, 105,178, 71,049, 20.0 | 6.9, 95,928, 64,340, 94,118, 65,756, 22.2 |
+
+Here tally's reads are 6-13% slower than wasm-skip again (the run above
+had wasm-skip under more load): a probe whose windows are empty still
+makes four searches on the overlays (#307). Feed's last two ticks are
+about 1 us slower (#306).
+
+Friendzi: the extracted `dsub` rewrote a scan's body once per use, which
+is exponential in the nesting of scans, and `oscan` repeats its body, so
+gendo's code for Friendzi never finished. d3872ea rewrites the body once
+and reads a body longer than `ocap` (300) over the merged table, but the
+module is still too large: wasmtime refuses it ("WebAssembly translation
+error", `fzprof friendzi.ol 2 2 1`, about 7 minutes) and the server falls
+back, so the Friendzi agreement run does not exercise gend (#304: a scan
+form with the body once).
+
+Not done: the Wasm composition for gend's code (#257 states its step
+against genw's frame; gend's step has the same frame plus the overlays,
+so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
+nothing pays for the extra carried tables (feed's last tick); maintained
+indexes on delta states (step 6: sales' reads after a write); aggregate
+stores (step 4 of the design: tally and ledger reads).
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation

@@ -50,7 +50,7 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
@@ -69,6 +69,11 @@ for n in "${scales[@]}"; do
         wasm-skip-fused-noix) kind=wasm; fuse=1; skip=1; ix=0 ;;
         # indexes on every flat state relation, also ones the program changes
         wasm-skip-ixall) kind=wasm; fuse=0; skip=1; ix=all ;;
+        # GirDeltaOrder.gendo's code (speed/gend): delta states as a base and
+        # two overlays, on genwo's program with next rules that read this
+        # tick's inputs first; unfused / fused
+        wasm-delta) kind=wasm; fuse=0; skip=1; delta=1 ;;
+        wasm-delta-fused) kind=wasm; fuse=1; skip=1; delta=1 ;;
         *) echo "unknown backend: $backend" >&2; exit 2;;
       esac
       args=()
@@ -76,7 +81,7 @@ for n in "${scales[@]}"; do
       log="$backend-$profile-$n.log"
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
-      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} \
+      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} OL_WASM_DELTA="$delta" \
         ${lib:+OL_WASM_LIB="$lib"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"
