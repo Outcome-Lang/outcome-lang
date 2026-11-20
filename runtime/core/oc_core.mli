@@ -10507,6 +10507,10 @@ val at_b : int -> ty list -> ge
 
 val oev : ovl -> ge -> ge
 
+val ocore_ev : ovl -> int option -> ge -> ge
+
+val owin_empty : ovl -> int option -> ge
+
 val ocore : ovl -> int option -> ge -> ge
 
 val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
@@ -10572,6 +10576,7 @@ type gkind =
 | KH
 | KM
 | KW
+| KD
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 

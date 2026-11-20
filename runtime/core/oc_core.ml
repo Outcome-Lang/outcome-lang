@@ -44967,9 +44967,9 @@ let oev o body0 =
     body0))) :: ((XVar
   0) :: []))))))
 
-(** val ocore : ovl -> int option -> ge -> ge **)
+(** val ocore_ev : ovl -> int option -> ge -> ge **)
 
-let ocore o kd body0 =
+let ocore_ev o kd body0 =
   XLet0 ((XFoldR ((oevents o kd), (XTup ((XVar
     0) :: ((obnd kd o.ov_b true 0) :: []))), (oev o body0))),
     (seg o.ov_b (obnd kd o.ov_b false (Stdlib.Int.succ 0)) (XProj
@@ -44980,6 +44980,26 @@ let ocore o kd body0 =
           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
           0)))))
         body0)))
+
+(** val owin_empty : ovl -> int option -> ge **)
+
+let owin_empty o kd =
+  XIf0 ((XPrim ((PBin OEq),
+    ((obnd kd o.ov_p false 0) :: ((obnd kd o.ov_p true 0) :: [])))), (XPrim
+    ((PBin OEq),
+    ((obnd kd o.ov_m false 0) :: ((obnd kd o.ov_m true 0) :: [])))), (XConst
+    (GB false)))
+
+(** val ocore : ovl -> int option -> ge -> ge **)
+
+let ocore o kd body0 =
+  XIf0 ((owin_empty o kd),
+    (seg o.ov_b (obnd kd o.ov_b false 0) (obnd kd o.ov_b true 0) (XVar 0)
+      (ren
+        (shf (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+        body0)),
+    (ocore_ev o kd body0))
 
 (** val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge **)
 
@@ -45272,9 +45292,12 @@ let cgd_upd o ts i g =
   ((XPrim ((PMergeRows ts), ((XPrim (PToList, ((XGlob
   mm0) :: []))) :: ((XPrim ((PMinusRows ts), ((XGlob gR) :: ((XPrim (PToList,
   ((XGlob pp) :: []))) :: [])))) :: [])))) :: ((XGlob
-  gA) :: [])))) :: ((XPrim (PArr, ((XGlob gPl) :: []))) :: ((XPrim (PArr,
-  ((XGlob gMl) :: []))) :: ((compact_test b0 gPa gMa) :: ((XMatchL ((XGlob
-  i), (XIf0 ((XGlob gcp), (XPrim (PArr, ((XPrim ((PMergeRows ts), ((XPrim
+  gA) :: [])))) :: ((XMatchL ((XGlob gR), (XMatchL ((XGlob gA), (XGlob pp),
+  (XPrim (PArr, ((XGlob gPl) :: []))))), (XPrim (PArr, ((XGlob
+  gPl) :: []))))) :: ((XMatchL ((XGlob gR), (XMatchL ((XGlob gA), (XGlob
+  mm0), (XPrim (PArr, ((XGlob gMl) :: []))))), (XPrim (PArr, ((XGlob
+  gMl) :: []))))) :: ((compact_test b0 gPa gMa) :: ((XMatchL ((XGlob i),
+  (XIf0 ((XGlob gcp), (XPrim (PArr, ((XPrim ((PMergeRows ts), ((XPrim
   ((PMinusRows ts), ((XPrim (PToList, ((XGlob b0) :: []))) :: ((XGlob
   gMl) :: [])))) :: ((XGlob gPl) :: [])))) :: []))), (XGlob b0))),
   (cgd_full b0 g ts))) :: ((XMatchL ((XGlob i), (XIf0 ((XGlob gcp),
@@ -45876,6 +45899,7 @@ type gkind =
 | KH
 | KM
 | KW
+| KD
 
 (** val gmode : int -> prog -> gkind -> (gcodec * gkind) option **)
 
@@ -45884,6 +45908,7 @@ let gmode fuel p = function
 | KH -> option_map (fun g -> (g, KH)) (genh_checked fuel p)
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
 | KW -> option_map (fun g -> (g, KW)) (genwx fuel p)
+| KD -> option_map (fun g -> (g, KD)) (gendx fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
@@ -45966,6 +45991,7 @@ let pre kd t0 =
 let pre_in kd inputs =
   match kd with
   | KW -> ix_strip inputs
+  | KD -> ix_strip inputs
   | _ -> inputs
 
 (** val gst_tick : gst -> bool -> db -> (gstep0 * db) option **)

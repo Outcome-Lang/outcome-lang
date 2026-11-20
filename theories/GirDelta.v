@@ -84,8 +84,9 @@ Definition cgd_upd (o : ovl) (ts : list ty) (i g : nat) : list ge :=
    XPrim (PMinusRows ts) [XPrim (PMergeRows ts) [XPrim PToList [XGlob mm];
                                                  XPrim (PMinusRows ts) [XGlob gR; XPrim PToList [XGlob pp]]];
                           XGlob gA];
-   XPrim PArr [XGlob gPl];
-   XPrim PArr [XGlob gMl];
+   (* no row removed or added: the tick's overlays themselves, not copies *)
+   XMatchL (XGlob gR) (XMatchL (XGlob gA) (XGlob pp) (XPrim PArr [XGlob gPl])) (XPrim PArr [XGlob gPl]);
+   XMatchL (XGlob gR) (XMatchL (XGlob gA) (XGlob mm) (XPrim PArr [XGlob gMl])) (XPrim PArr [XGlob gMl]);
    compact_test b gPa gMa;
    XMatchL (XGlob i)
      (XIf (XGlob gcp) (XPrim PArr [XPrim (PMergeRows ts) [XPrim (PMinusRows ts) [XPrim PToList [XGlob b]; XGlob gMl];
@@ -614,6 +615,13 @@ Lemma arr_mm_ok : forall G rho b m p B M P ts, nth_error G b = Some (GA B) -> nt
   geval G rho (XPrim PArr [XPrim (PMergeRows ts) [XPrim (PMinusRows ts) [XPrim PToList [XGlob b]; XGlob m]; XGlob p]]) = Some (GA (oview B P M)).
 Proof. intros G rho b m p B M P ts Hb Hm Hp. repeat (rewrite geval_prim; cbn [gevals]). cbn [geval]. rewrite Hb, Hm, Hp. reflexivity. Qed.
 
+Lemma matchl_glob : forall G rho x l a b v, nth_error G x = Some (GL l) -> geval G rho (XMatchL (XGlob x) a b) = Some v ->
+  (l = [] /\ geval G rho a = Some v) \/ (exists h t, l = h :: t /\ geval G (h :: GL t :: rho) b = Some v).
+Proof.
+  intros G rho x l a b v Hx H. rewrite geval_matchl in H. cbn [geval] in H. rewrite Hx in H.
+  destruct l as [|h t]; [left | right; exists h, t]; auto.
+Qed.
+
 Lemma raw_nil_cases : forall ivs, raw_rows ivs = GL [] <-> ivs = [].
 Proof. intros [|v ivs]; cbn; split; intros H; try reflexivity; discriminate. Qed.
 
@@ -768,11 +776,25 @@ Proof.
   assert (S12 : S (S (S (S (S (S (S (S (S (S (S (S g))))))))))) = g + 6 + 6) by lia.
   assert (S13 : S (S (S (S (S (S (S (S (S (S (S (S (S g)))))))))))) = g + 6 + 7) by lia.
   assert (EPa' : vPa = GA lPl).
-  { rewrite geval_prim in EPa. cbn [gevals geval] in EPa. rewrite S6, (QL [GL lPl; GL lMl] 0) in EPa. cbn in EPa. injection EPa as <-. reflexivity. }
+  { assert (Arr : forall rho, geval (G5d ++ GL lA :: [GL lPl; GL lMl]) rho (XPrim PArr [XGlob (S (S (S (S (S (S g))))))]) = Some (GA lPl)).
+    { intros rho. rewrite geval_prim. cbn [gevals geval]. rewrite S6, (QL [GL lPl; GL lMl] 0). reflexivity. }
+    destruct (matchl_glob _ _ _ _ _ _ _ (QR [GL lPl; GL lMl]) EPa) as [[ER E'] | [h0 [t0 [_ E']]]].
+    - destruct (matchl_glob _ _ _ _ _ _ _ (QA [GL lPl; GL lMl]) E') as [[EA0 E''] | [h1 [t1 [_ E'']]]].
+      + cbn [geval] in E''. rewrite (Q _ _ LP0 HP0 _) in E''. injection E'' as <-.
+        unfold lPl. rewrite ER, EA0, gminus_nil_r. cbn [gminus]. rewrite gmerge_nil_r. reflexivity.
+      + rewrite Arr in E''. injection E'' as <-. reflexivity.
+    - rewrite Arr in E'. injection E' as <-. reflexivity. }
   subst vPa.
   rewrite <- !app_assoc in Hg. cbn [app] in Hg. step_def Hg vMa EMa.
   assert (EMa' : vMa = GA lMl).
-  { rewrite geval_prim in EMa. cbn [gevals geval] in EMa. rewrite S7, (QL [GL lPl; GL lMl; GA lPl] 1) in EMa. cbn in EMa. injection EMa as <-. reflexivity. }
+  { assert (Arr : forall rho, geval (G5d ++ GL lA :: [GL lPl; GL lMl; GA lPl]) rho (XPrim PArr [XGlob (S (S (S (S (S (S (S g)))))))]) = Some (GA lMl)).
+    { intros rho. rewrite geval_prim. cbn [gevals geval]. rewrite S7, (QL [GL lPl; GL lMl; GA lPl] 1). reflexivity. }
+    destruct (matchl_glob _ _ _ _ _ _ _ (QR [GL lPl; GL lMl; GA lPl]) EMa) as [[ER E'] | [h0 [t0 [_ E']]]].
+    - destruct (matchl_glob _ _ _ _ _ _ _ (QA [GL lPl; GL lMl; GA lPl]) E') as [[EA0 E''] | [h1 [t1 [_ E'']]]].
+      + cbn [geval] in E''. rewrite (Q _ _ LM0 HM0 _) in E''. injection E'' as <-.
+        unfold lMl. rewrite ER, EA0. cbn [gminus]. rewrite gmerge_nil_r, gminus_nil_r. reflexivity.
+      + rewrite Arr in E''. injection E'' as <-. reflexivity.
+    - rewrite Arr in E'. injection E' as <-. reflexivity. }
   subst vMa.
   rewrite <- !app_assoc in Hg. cbn [app] in Hg. step_def Hg vcp Ecp.
   destruct (compact_gb _ _ _ _ _ _ Ecp) as [cpb ->].
