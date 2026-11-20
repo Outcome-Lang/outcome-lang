@@ -433,12 +433,12 @@ Lemma istratum_plain : forall f isp T M0, sp_own (is_sp isp) = false ->
   istratum (S f) isp T M0 = Some (iadd (flat_map (plan_out_i T (sp_ix_of isp M0)) (is_iprs isp)) (T, sp_ix_of isp M0)).
 Proof. intros f isp T M0 H. unfold istratum. rewrite H. reflexivity. Qed.
 
-Lemma sp_ix_ag : forall T0 rd sp prs isp T M m, isplan_of T0 rd (sp, prs) = Some isp ->
+Lemma sp_ix_ag : forall Dl nh T0 rd sp prs isp T M m, isplan_of Dl nh T0 rd (sp, prs) = Some isp ->
   tab_ok T -> tab_ext T0 T -> iag T M m ->
   iag T (sp_ix_of isp (iclear (is_heads isp) M)) (sp_index sp (rm_clear (sp_heads sp) m)).
 Proof.
-  intros T0 rd sp prs isp T M m Hi Ht Hx HA.
-  destruct (isplan_of_spec T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
+  intros Dl nh T0 rd sp prs isp T M m Hi Ht Hx HA.
+  destruct (isplan_of_spec Dl nh T0 rd sp prs isp Hi) as [Esp [Eprs [Eip [Eh [Eix [Eall [Ehrd Ecix]]]]]]].
   assert (HA0 : iag T (iclear (is_heads isp) M) (rm_clear (sp_heads sp) m))
     by (apply (iclear_ag T M m (sp_heads sp)); [exact Ht | exact HA | exact (tids_ext T0 T _ _ Hx Eh)]).
   assert (HA1 : iag T (iindex (is_ix isp) (iclear (is_heads isp) M)) (rm_index (sp_ix sp) (rm_clear (sp_heads sp) m)))
@@ -492,31 +492,33 @@ Proof. exact ss_nodup. Qed.
 
 (** *** A stratum's output, as its rules' meaning *)
 
-Lemma stratum_out_iff : forall T0 rd s0 isp T M m d,
-  isplan_of T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
+Lemma stratum_out_iff : forall Dl nh T0 rd s0 isp T M m d,
+  isplan_of Dl nh T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
   tab_ok T -> tab_ext T0 T -> iag T M m -> rm_wf m ->
   (forall r x f, In r s0 -> In x (body_rels (body r)) -> ~ In x (heads s0) /\ (In f (rm_get m (VStr x)) <-> In f d /\ fst f = x)) ->
   forall f, In f (flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp)) <->
             In f (flat_map (apply_rule d) s0).
 Proof.
-  intros T0 rd s0 isp T M m d Hi Ht Hx HA W Hd f.
-  destruct (isplan_of_spec T0 rd _ _ isp Hi) as [Esp [Eprs [Eip _]]].
-  pose proof (sp_ix_ag T0 rd _ _ isp T M m Hi Ht Hx HA) as HA1.
+  intros Dl nh T0 rd s0 isp T M m d Hi Ht Hx HA W Hd f.
+  destruct (isplan_of_spec Dl nh T0 rd _ _ isp Hi) as [Esp [Eprs [Eip _]]].
+  change (map compile_rule s0) with (map compile_rule (sp_rules (splan_of s0))) in Eip.
+  rewrite sp_prs_ord in Eip. cbn [sp_rules splan_of] in Eip.
+  pose proof (sp_ix_ag Dl nh T0 rd _ _ isp T M m Hi Ht Hx HA) as HA1.
   set (m1 := sp_index (splan_of s0) (rm_clear (sp_heads (splan_of s0)) m)) in *.
   assert (W1 : rm_wf m1) by (apply rm_wf_sp_index, rm_wf_clear, W).
+  (* a rule as it runs on ids reads the same relations and has the same facts *)
+  assert (G : forall r, In r s0 -> (In f (flat_out m1 (sp_ord Dl nh (splan_of s0) r)) <-> In f (apply_rule d r))).
+  { intros r Hr. destruct (sp_ord_parts Dl nh (splan_of s0) r) as [_ [Rb Ra]].
+    rewrite <- (Ra d f), <- rule_out_iff. apply (flat_out_agree m1 d _ f W1).
+    intros x g Hxr. unfold rule_rels in Hxr. apply Rb in Hxr.
+    unfold m1. rewrite rm_get_sp_index, rm_get_clear. cbn [sp_heads splan_of].
+    destruct (Hd r x g Hr Hxr) as [Nh Hg].
+    destruct (mem x (heads s0)) eqn:Em; [apply mem_In in Em; contradiction | exact Hg]. }
   rewrite Eip, flat_map_map, flat_map_map, !in_flat_map. split.
   - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
-    rewrite (plan_out_i_ag T0 T _ m1 _ Hx HA1), plan_out_eq in Hf.
-    apply rule_out_iff. apply (flat_out_agree m1 d r f W1); [| exact Hf].
-    intros x g Hxr. unfold m1. rewrite rm_get_sp_index, rm_get_clear. cbn [sp_heads splan_of].
-    destruct (Hd r x g Hr Hxr) as [Nh Hg].
-    destruct (mem x (heads s0)) eqn:Em; [apply mem_In in Em; contradiction | exact Hg].
+    rewrite (plan_out_i_ag T0 T _ m1 _ Hx HA1), plan_out_eq in Hf. apply (G r Hr), Hf.
   - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
-    rewrite (plan_out_i_ag T0 T _ m1 _ Hx HA1), plan_out_eq.
-    apply rule_out_iff in Hf. apply (flat_out_agree m1 d r f W1); [| exact Hf].
-    intros x g Hxr. unfold m1. rewrite rm_get_sp_index, rm_get_clear. cbn [sp_heads splan_of].
-    destruct (Hd r x g Hr Hxr) as [Nh Hg].
-    destruct (mem x (heads s0)) eqn:Em; [apply mem_In in Em; contradiction | exact Hg].
+    rewrite (plan_out_i_ag T0 T _ m1 _ Hx HA1), plan_out_eq. apply (G r Hr), Hf.
 Qed.
 
 (** The facts of a stratum's head after it is evaluated: its output's. *)
@@ -532,44 +534,52 @@ Proof.
   cbn [sp_rules splan_of]. split; [intros [[] | H]; exact H | intros H; right; exact H].
 Qed.
 
-Lemma plan_outs_flat : forall T0 rd s0 isp T M m, isplan_of T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
-  tab_ok T -> tab_ext T0 T -> iag T M m ->
-  flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp) =
-  flat_map (flat_out (sp_index (splan_of s0) (rm_clear (heads s0) m))) s0.
+Lemma plan_outs_iff : forall Dl nh T0 rd s0 isp T M m, isplan_of Dl nh T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
+  tab_ok T -> tab_ext T0 T -> iag T M m -> rm_wf m -> keyed m ->
+  forall f, In f (flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp)) <->
+            In f (flat_map (flat_out (sp_index (splan_of s0) (rm_clear (heads s0) m))) s0).
 Proof.
-  intros T0 rd s0 isp T M m Hi Ht Hx HA.
-  destruct (isplan_of_spec T0 rd _ _ isp Hi) as [Esp [Eprs [Eip _]]].
-  pose proof (sp_ix_ag T0 rd _ _ isp T M m Hi Ht Hx HA) as HA1. cbn [sp_heads splan_of] in HA1.
-  rewrite Eip, flat_map_map, flat_map_map. apply flat_map_ext. intros r.
-  rewrite (plan_out_i_ag T0 T _ _ _ Hx HA1), plan_out_eq. reflexivity.
+  intros Dl nh T0 rd s0 isp T M m Hi Ht Hx HA W K f.
+  destruct (isplan_of_spec Dl nh T0 rd _ _ isp Hi) as [Esp [Eprs [Eip _]]].
+  change (map compile_rule s0) with (map compile_rule (sp_rules (splan_of s0))) in Eip.
+  rewrite sp_prs_ord in Eip. cbn [sp_rules splan_of] in Eip.
+  pose proof (sp_ix_ag Dl nh T0 rd _ _ isp T M m Hi Ht Hx HA) as HA1.
+  change (sp_heads (splan_of s0)) with (heads s0) in HA1.
+  assert (W1 : rm_wf (sp_index (splan_of s0) (rm_clear (heads s0) m))) by (apply rm_wf_sp_index, rm_wf_clear, W).
+  assert (K1 : keyed (sp_index (splan_of s0) (rm_clear (heads s0) m))) by (apply keyed_sp_index, keyed_clear, K).
+  rewrite Eip, flat_map_map, flat_map_map, !in_flat_map. split.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite (plan_out_i_ag T0 T _ _ _ Hx HA1), plan_out_eq in Hf. apply (sp_ord_flat_iff Dl nh (splan_of s0) r _ f W1 K1), Hf.
+  - intros [r [Hr Hf]]. exists r. split; [exact Hr |].
+    rewrite (plan_out_i_ag T0 T _ _ _ Hx HA1), plan_out_eq. apply (sp_ord_flat_iff Dl nh (splan_of s0) r _ f W1 K1), Hf.
 Qed.
 
 (** *** A collect stratum *)
 
-Lemma a_stratum_rules : forall ic T0 rd s0 isp i st, ic_T0 ic = T0 ->
-  nth_error (ic_isps ic) i = Some isp -> isplan_of T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
+Lemma a_stratum_rules : forall ic Dl nh T0 rd s0 isp i st, ic_T0 ic = T0 ->
+  nth_error (ic_isps ic) i = Some isp -> isplan_of Dl nh T0 rd (splan_of s0, map compile_rule s0) = Some isp ->
   arecog ic i = Some st -> s0 = [as_rule st] /\ reads_own s0 = false.
 Proof.
-  intros ic T0 rd s0 isp i st E0 Hn Hi Ha. destruct (arecog_spec ic i st Ha) as [_ [isp' [Hn' [Ho [Hr _]]]]].
+  intros ic Dl nh T0 rd s0 isp i st E0 Hn Hi Ha. destruct (arecog_spec ic i st Ha) as [_ [isp' [Hn' [Ho [Hr _]]]]].
   rewrite Hn in Hn'. injection Hn' as <-.
-  destruct (isplan_of_spec T0 rd _ _ isp Hi) as [Esp _]. rewrite Esp in Ho, Hr. cbn [sp_own sp_rules splan_of] in Ho, Hr.
+  destruct (isplan_of_spec Dl nh T0 rd _ _ isp Hi) as [Esp _]. rewrite Esp in Ho, Hr. cbn [sp_own sp_rules splan_of] in Ho, Hr.
   split; [exact Hr | exact Ho].
 Qed.
 
 Lemma a_serve_set : forall ic s0 ss isp i T M m s e,
   icplan_ok ic -> nth_error (ic_isps ic) i = Some isp ->
-  isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+  isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
   strata_sep (s0 :: ss) (nh_of ic) = true ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> agree_on (fun x => In x (nh_of ic)) m s ->
   entry_ok ic s e -> as_pos (ae_st e) = i ->
   forall f, In f (a_out e) <-> In f (flat_map (plan_out_i T (sp_ix_of isp (iclear (is_heads isp) M))) (is_iprs isp)).
 Proof.
   intros ic s0 ss isp i T M m s e Hic Hn Hi Hsep Ht Hx HA W Ag [Ha [Wg [Hc Hfa]]] Hp f.
-  rewrite Hp in Ha. destruct (a_stratum_rules ic _ _ s0 isp i _ eq_refl Hn Hi Ha) as [Es0 _].
+  rewrite Hp in Ha. destruct (a_stratum_rules ic _ _ _ _ s0 isp i _ eq_refl Hn Hi Ha) as [Es0 _].
   destruct (arecog_spec ic i _ Ha) as [_ [_ [_ [_ [_ [Hs [Hok _]]]]]]].
   destruct (shape_ok_nh ic _ Hok) as [_ [HP HN]].
   destruct (strata_sep_cons s0 ss _ Hsep) as [Hh _].
-  rewrite (stratum_out_iff (ic_T0 ic) (cp_rd (ic_cp ic)) s0 isp T M m s Hi Ht Hx HA W).
+  rewrite (stratum_out_iff _ _ (ic_T0 ic) (cp_rd (ic_cp ic)) s0 isp T M m s Hi Ht Hx HA W).
   - rewrite Es0. cbn [flat_map]. rewrite app_nil_r. unfold apply_rule. rewrite (proj1 (shape_of_spec _ _ Hs)).
     unfold a_out. rewrite (render_c_eq _ _ Hfa). unfold as_head. exact (render_a_iff s _ _ _ _ f Hs Wg Hc).
   - intros r x g Hr Hxr. rewrite Es0 in Hr. destruct Hr as [<- | []].
@@ -590,7 +600,7 @@ Qed.
 
 Lemma abuild_ok : forall ic s0 ss isp i T M m s st budget used e,
   icplan_ok ic -> nth_error (ic_isps ic) i = Some isp ->
-  isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+  isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
   strata_sep (s0 :: ss) (nh_of ic) = true -> StronglySorted flt s ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> agree_on (fun x => In x (nh_of ic)) m s ->
   arecog ic i = Some st ->
@@ -601,9 +611,9 @@ Proof.
   destruct (arecog_spec ic i st Ha) as [Hp [_ [_ [_ [_ [Hs [Hok [Hpid _]]]]]]]].
   destruct (shape_ok_nh ic _ Hok) as [_ [HP HN]].
   destruct (strata_sep_cons s0 ss _ Hsep) as [Hh _].
-  destruct (a_stratum_rules ic _ _ s0 isp i st eq_refl Hn Hi Ha) as [Es0 _].
-  destruct (isplan_of_spec _ _ _ _ isp Hi) as [Esp _].
-  pose proof (sp_ix_ag _ _ _ _ isp T M m Hi Ht Hx HA) as HA1. cbn [sp_heads splan_of] in HA1.
+  destruct (a_stratum_rules ic _ _ _ _ s0 isp i st eq_refl Hn Hi Ha) as [Es0 _].
+  destruct (isplan_of_spec _ _ _ _ _ _ isp Hi) as [Esp _].
+  pose proof (sp_ix_ag _ _ _ _ _ _ isp T M m Hi Ht Hx HA) as HA1. cbn [sp_heads splan_of] in HA1.
   set (M1 := sp_ix_of isp (iclear (is_heads isp) M)) in *.
   set (m1 := sp_index (splan_of s0) (rm_clear (heads s0) m)) in *.
   assert (W1 : rm_wf m1) by (apply rm_wf_sp_index, rm_wf_clear, W).
@@ -647,7 +657,7 @@ Qed.
 
 Lemma f_serve_set : forall ic s0 ss isp i T M m s e fs,
   icplan_ok ic -> nth_error (ic_isps ic) i = Some isp ->
-  isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+  isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m ->
   entry_ok ic s e -> as_f (ae_st e) = Some fs -> fs_pos fs = i ->
   ~ In (as_head (ae_st e)) (flat_map heads (s0 :: ss)) ->
@@ -660,7 +670,7 @@ Proof.
   rewrite Hf in Hff. symmetry in Hff.
   destruct (find_f_spec _ _ _ 0 fs Hff) as [k [ispF [Hk [Hpk [HoF [HrF Hrec]]]]]]. cbn in Hpk.
   rewrite Hfp in Hpk. subst k. rewrite Hn in Hk. injection Hk as <-.
-  destruct (isplan_of_spec _ _ _ _ isp Hi) as [Esp _]. rewrite Esp in Hrec. cbn [sp_rules splan_of] in Hrec.
+  destruct (isplan_of_spec _ _ _ _ _ _ isp Hi) as [Esp _]. rewrite Esp in Hrec. cbn [sp_rules splan_of] in Hrec.
   change (as_head st) with A in Hrec.
   assert (Eout : a_out e = render_a A G) by (unfold a_out; fold st A G; apply render_c_eq, Hfa).
   set (d := a_out e).
@@ -670,7 +680,7 @@ Proof.
   assert (Wp : gmap_wf (fk_proj (fs_kind fs)) G) by (unfold as_proj in Wg; fold st in Wg; rewrite Hf in Wg; exact Wg).
   assert (Hlen : forall kv g, VMap.find kv G = Some g -> List.length (elems kv) = List.length (sh_args (as_sh st))).
   { intros kv g F. exact (gmap_key_length s _ _ G kv g Wg Hc F). }
-  rewrite (stratum_out_iff (ic_T0 ic) (cp_rd (ic_cp ic)) s0 isp T M m d Hi Ht Hx HA W).
+  rewrite (stratum_out_iff _ _ (ic_T0 ic) (cp_rd (ic_cp ic)) s0 isp T M m d Hi Ht Hx HA W).
   - unfold f_out. fold st G. unfold recog_fstratum in Hrec.
     destruct s0 as [|rF [|rZ [|]]]; try discriminate; cbn [flat_map]; rewrite ?app_nil_r.
     + destruct (recog_frule A (List.length (sh_args (as_sh st))) rF) as [[h fk]|] eqn:EF; [| discriminate]. injection Hrec as -> -> Ez.
@@ -705,7 +715,7 @@ Qed.
 
 Lemma aserve_ok : forall cf ic s0 ss isp i T M m s AC served,
   icplan_ok ic -> StronglySorted flt s -> nth_error (ic_isps ic) i = Some isp ->
-  isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+  isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
   strata_sep (s0 :: ss) (nh_of ic) = true ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> agree_on (fun x => In x (nh_of ic)) m s ->
   agg_ok ic AC s -> served_ok AC served m (s0 :: ss) ->
@@ -765,7 +775,7 @@ Qed.
 
 Theorem irun_agg_eq : forall ic cf budget allowed fuel s ss isps i DS T M m K cache R AC served,
   icplan_ok ic -> StronglySorted flt s ->
-  Forall2 (fun s0 isp => isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp) ss isps ->
+  Forall2 (fun s0 isp => isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp) ss isps ->
   (forall k, nth_error isps k = nth_error (ic_isps ic) (i + k)) ->
   strata_sep ss (nh_of ic) = true ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m ->
@@ -784,7 +794,7 @@ Proof.
   assert (Hpos' : forall k, nth_error isps k = nth_error (ic_isps ic) (S i + k)).
   { intros k. pose proof (Hpos (S k)) as H0. cbn [nth_error] in H0. rewrite H0. f_equal. lia. }
   destruct (strata_sep_cons s0 ss _ Hsep) as [Hh [Hrd Hsep']].
-  destruct (isplan_of_spec _ _ _ _ isp Hi) as [Esp [_ [_ [Eh _]]]].
+  destruct (isplan_of_spec _ _ _ _ _ _ isp Hi) as [Esp [_ [_ [Eh _]]]].
   cbn [irun_agg irun]. destruct (NatSet.mem i DS) eqn:Hm.
   2: { apply (IH (S i) DS T M m); try assumption. apply (served_ok_skip AC served m s0 ss HS). }
   set (M0 := iclear (is_heads isp) M).
@@ -795,7 +805,7 @@ Proof.
     exists m1, stratum_m fuel (splan_of s0) (rm_clear (heads s0) m) = Some m1 /\
       tab_ok T1 /\ tab_ext T T1 /\ iag T1 M2 m1 /\ rm_wf m1 /\ keyed m1 /\
       (forall x, ~ In x (heads s0) -> forall f, In f (rm_get m1 (VStr x)) <-> In f (rm_get m (VStr x)))).
-  { intros T1 M2 E. pose proof (istratum_ag fuel _ _ _ _ isp T M0 _ Hi Ht Hx HA0) as G. rewrite E in G.
+  { intros T1 M2 E. pose proof (istratum_ag fuel _ _ _ _ _ _ isp T M0 _ Hi eq_refl (rm_wf_clear _ _ W) (keyed_clear _ _ Kd) Ht Hx HA0) as G. rewrite E in G.
     change (map compile_rule s0) with (map compile_rule (sp_rules (splan_of s0))) in G.
     rewrite stratum_mp_eq in G.
     destruct (stratum_m fuel (splan_of s0) (rm_clear (heads s0) m)) as [m1|] eqn:Es; [| contradiction].
@@ -836,7 +846,7 @@ Proof.
       (In g (rm_get m1 (VStr h)) <-> In g fs /\ fst g = h)).
     { intros h g Hh0. assert (Ho' : reads_own s0 = false) by (rewrite Esp in Ho; exact Ho).
       rewrite (stratum_head_rows f0 s0 m m1 Ho' W Es h g Hh0).
-      rewrite <- (plan_outs_flat _ _ s0 isp T M m Hi Ht Hx HA). fold M0. rewrite <- Hfs. reflexivity. }
+      rewrite <- (plan_outs_iff _ _ _ _ s0 isp T M m Hi Ht Hx HA W Kd g). fold M0. rewrite <- Hfs. reflexivity. }
     intros e He Hp. destruct Hsv as [[-> Ee] | [-> [[st Hst] Hin]]].
     + rewrite Ee in He. destruct (HS e He Hp) as [N R0].
       split; [intros Hin'; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin' |].
@@ -844,7 +854,7 @@ Proof.
     + destruct (Nat.eq_dec (as_pos (ae_st e)) i) as [Epi | Npi].
       * (* served here *)
         destruct (HAC1 e He) as [Ha0 _]. rewrite Epi in Ha0.
-        destruct (a_stratum_rules ic _ _ s0 isp i _ eq_refl Hn Hi Ha0) as [Es0 _].
+        destruct (a_stratum_rules ic _ _ _ _ s0 isp i _ eq_refl Hn Hi Ha0) as [Es0 _].
         assert (HhA : In (as_head (ae_st e)) (heads s0)) by (rewrite Es0; left; reflexivity).
         split; [exact (proj1 (Hh _ HhA)) |].
         intros f. rewrite (Hrows _ f HhA).
@@ -903,7 +913,7 @@ Proof.
 Qed.
 
 Lemma strata_forall2 : forall ic p, icplan_ok ic -> ic_cp ic = cplan_of p ->
-  Forall2 (fun s0 isp => isplan_of (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp)
+  Forall2 (fun s0 isp => isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp)
     (strata p) (ic_isps ic).
 Proof.
   intros ic p Hic Hcp. pose proof Hic as [_ [F _]].

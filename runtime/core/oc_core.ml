@@ -29195,6 +29195,115 @@ let ord_rule d ixr r =
   then ord_with r bs
   else r
 
+(** val ord_input : reldecl list -> rel -> bool **)
+
+let ord_input d r =
+  match find_decl d r with
+  | Some d0 -> (match d0.rrole with
+                | Input -> true
+                | _ -> false)
+  | None -> false
+
+(** val any_bound : string list -> pat list -> bool **)
+
+let any_bound b0 ps =
+  existsb (fun p ->
+    match p with
+    | PVar x -> mem0 x b0
+    | PWild -> false
+    | PConst _ -> true) ps
+
+(** val sord_score :
+    reldecl list -> rel list -> rel list -> string list -> literal -> int
+    option **)
+
+let sord_score d nh ixr b0 l0 = match l0 with
+| LPos (r, ps) ->
+  Some
+    (if (&&) (first_bound b0 ps) (mem0 r ixr)
+     then Stdlib.Int.succ 0
+     else if ord_input d r
+          then Stdlib.Int.succ (Stdlib.Int.succ 0)
+          else if (&&) (mem0 r nh) (any_bound b0 ps)
+               then Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+               else Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                      (Stdlib.Int.succ 0))))
+| _ -> ord_score d ixr b0 l0
+
+(** val sbest :
+    (string list -> literal -> int option) -> string list -> int -> literal
+    list -> (int * int) option -> (int * int) option **)
+
+let rec sbest sc b0 i ls0 acc =
+  match ls0 with
+  | [] -> acc
+  | l0 :: ls' ->
+    let acc' =
+      match sc b0 l0 with
+      | Some s ->
+        (match acc with
+         | Some p ->
+           let (_, s0) = p in
+           if (fun (a : int) b -> a < b) s s0 then Some (i, s) else acc
+         | None -> Some (i, s))
+      | None -> acc
+    in
+    sbest sc b0 (Stdlib.Int.succ i) ls' acc'
+
+(** val sgo :
+    (string list -> literal -> int option) -> int -> string list -> literal
+    list -> literal list **)
+
+let rec sgo sc fuel b0 ls0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> ls0)
+    (fun n0 ->
+    match sbest sc b0 0 ls0 None with
+    | Some p ->
+      let (i, _) = p in
+      (match nth_error ls0 i with
+       | Some l0 -> l0 :: (sgo sc n0 (ord_binds b0 l0) (remove_at i ls0))
+       | None -> ls0)
+    | None -> ls0)
+    fuel
+
+(** val sord_slow :
+    reldecl list -> rel list -> rel list -> string list -> literal list -> int **)
+
+let rec sord_slow d nh ixr b0 = function
+| [] -> 0
+| l0 :: ls' ->
+  add
+    (match l0 with
+     | LPos (r, ps) ->
+       if (||) ((||) ((&&) (first_bound b0 ps) (mem0 r ixr)) (ord_input d r))
+            ((&&) (mem0 r nh) (any_bound b0 ps))
+       then 0
+       else Stdlib.Int.succ 0
+     | _ -> 0)
+    (sord_slow d nh ixr (ord_binds b0 l0) ls')
+
+(** val sord_body :
+    reldecl list -> rel list -> rel list -> literal list -> literal list **)
+
+let sord_body d nh ixr ls0 =
+  sgo (sord_score d nh ixr) (length ls0) [] ls0
+
+(** val sord_rule : reldecl list -> rel list -> rel list -> rule -> rule **)
+
+let sord_rule d nh ixr r =
+  let bs = sord_body d nh ixr r.body in
+  if (&&)
+       ((&&)
+         ((&&)
+           ((fun (a : int) b -> a < b) (sord_slow d nh ixr [] bs)
+             (sord_slow d nh ixr [] r.body))
+           (forallb (fun x -> mem0 x ixr) (ix_rels [] bs)))
+         (check_rule d r))
+       (check_rule d (ord_with r bs))
+  then ord_with r bs
+  else r
+
 module NatOTF =
  struct
   type t = int
@@ -29403,9 +29512,25 @@ type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
                 is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
-(** val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option **)
+(** val sp_ixr : rel list -> splan -> rel list **)
 
-let isplan_of t0 rd = function
+let sp_ixr nh sp =
+  List.append sp.sp_ix (List.append (List.map fst sp.sp_cix) nh)
+
+(** val sp_prs :
+    reldecl list -> rel list -> splan -> prule list -> prule list **)
+
+let sp_prs d nh sp prs =
+  if sp.sp_own
+  then prs
+  else List.map (fun r -> compile_rule (sord_rule d nh (sp_ixr nh sp) r))
+         sp.sp_rules
+
+(** val isplan_of :
+    reldecl list -> rel list -> itab -> rdmap -> (splan * prule list) ->
+    isplan option **)
+
+let isplan_of d nh t0 rd = function
 | (sp, prs) ->
   (match tids t0 sp.sp_heads with
    | Some hs ->
@@ -29415,9 +29540,9 @@ let isplan_of t0 rd = function
          | Some al ->
            (match tcix t0 sp.sp_cix with
             | Some cix ->
-              Some { is_sp = sp; is_prs = prs; is_iprs =
-                (List.map (iprule_of t0) prs); is_heads = hs; is_ix = ix;
-                is_all = al; is_hrd =
+              Some { is_sp = sp; is_prs = (sp_prs d nh sp prs); is_iprs =
+                (List.map (iprule_of t0) (sp_prs d nh sp prs)); is_heads =
+                hs; is_ix = ix; is_all = al; is_hrd =
                 (List.map (fun h ->
                   ((match tid t0 h with
                     | Some i -> i
@@ -29725,7 +29850,11 @@ let cp_rels cp =
 
 let icplan_of cp =
   let t0 = tab_of (cp_rels cp) in
-  let oisps = osequence (List.map (isplan_of t0 cp.cp_rd) cp.cp_strata) in
+  let oisps =
+    osequence
+      (List.map (isplan_of cp.cp_ip.ip_prog.decls cp.cp_ip.ip_nh t0 cp.cp_rd)
+        cp.cp_strata)
+  in
   let oix = tids t0 cp.cp_ip.ip_nix in
   let oouts = tids t0 cp.cp_ip.ip_outs in
   let nok =
@@ -30094,38 +30223,6 @@ let needs_index_repair r e adds dels =
          (fun (a : string) b -> a == b || String.equal a b) (fst f) r) adds)
        (existsb (fun f ->
          (fun (a : string) b -> a == b || String.equal a b) (fst f) r) dels))
-
-(** val prule_scans : rel -> prule -> bool **)
-
-let prule_scans r pr =
-  match pr.pr_copy with
-  | Some p ->
-    let (x, _) = p in (fun (a : string) b -> a == b || String.equal a b) r x
-  | None ->
-    existsb (fun st ->
-      match st with
-      | PScan (x, k0, _) ->
-        (match k0 with
-         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
-         | _ -> false)
-      | PNot (x, k0, _) ->
-        (match k0 with
-         | KNone -> (fun (a : string) b -> a == b || String.equal a b) r x
-         | _ -> false)
-      | _ -> false) pr.pr_plan
-
-(** val scan_rows : cplan -> rel -> bool **)
-
-let scan_rows cp r =
-  (||) (existsb (fun spr -> existsb (prule_scans r) (snd spr)) cp.cp_strata)
-    (existsb (fun cn0 ->
-      (||) (existsb (prule_scans r) (List.append cn0.cn_gens cn0.cn_cands))
-        (match cn0.cn_np.np_mode with
-         | KScan ->
-           (fun (a : string) b -> a == b || String.equal a b) r
-             cn0.cn_np.np_rel
-         | _ -> false))
-      cp.cp_next)
 
 (** val repair_one :
     (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap **)
@@ -32740,6 +32837,11 @@ let itick_ok_ci cp inputs =
   (&&) cp.cp_ip.ip_ok
     (negb (existsb (fun r -> rs_mem r cp.cp_hset) (fact_rels inputs)))
 
+(** val strict_rows : rel -> bool **)
+
+let strict_rows _ =
+  false
+
 (** val ist_tick : ist -> db -> (((ist * db) * db) * db) option **)
 
 let ist_tick i inputs =
@@ -32765,8 +32867,8 @@ let ist_tick i inputs =
                   let (p6, d') = p5 in
                   let (t', m') = p6 in
                   let mr =
-                    repair_maps (scan_rows i.ist_cplan) (ist_plan i).ip_nh t0
-                      m adds dels t' m'
+                    repair_maps strict_rows (ist_plan i).ip_nh t0 m adds dels
+                      t' m'
                   in
                   let (ms, secondary2) =
                     spatch (ist_plan i).ip_nh i.ist_sbudget t0 m t' adds dels

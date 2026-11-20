@@ -34,12 +34,17 @@ replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
 branches. Keyed tables now use those roots as their state, with row lists and
 whole-state snapshots materialized on demand. Relations with unkeyed scans
-retain strict lists alongside their indexes to preserve tail sharing. Unkeyed
+also list their rows from the patched index when a rule first reads them
+(until 2026-11-16 they kept a strict list, merged on every write: a one-row
+write to ledger's line or feed's post then cost 1.2 ms and 6.2 ms at 100,000
+rows, now 10 us and 4 us; #235, `IncrState.strict_rows`). Unkeyed
 scans reject rows using an outer equality or constant before allocating their
 variable bindings. Repeated nonrecursive equality reads of unchanged state can
 automatically acquire a bounded secondary index. `OL_SECONDARY_INDEX_ROWS=0`
-disables that cache; the default permits 65,536 indexed row references across
-at most eight relations per evaluator. Since 2026-11-16 a write of at most 64
+disables that cache; the default permits 1,048,576 indexed row references
+across at most eight relations per evaluator (65,536 before 2026-11-16, which
+dropped the index of a 100,000-row relation:
+[secondary-budget-2026-11-16.md](secondary-budget-2026-11-16.md)). Since 2026-11-16 a write of at most 64
 rows edits the index of the relation it changes instead of dropping it
 (`theories/SecondaryPatch.v`), a one-sided integer guard right after an indexed
 scan reads the bucket in that column's order (`theories/SecondaryOrder.v`), and
@@ -47,7 +52,10 @@ recursive strata run on retained per-relation first-key indexes
 (`theories/RecIndex.v`); the same variable disables all three. On relation
 ids, a next rule whose key a later literal binds reads that literal first and
 looks the state row up by key (`theories/NextOrder.v`: sales'
-`purchase(o, c, s, _), revised(o, a)` reads `revised`), and a written relation
+`purchase(o, c, s, _), revised(o, a)` reads `revised`), a view or output rule
+outside recursion reads its input and key lookups before a scan when that scans
+less (`NextOrder.sord_rule`, since 2026-11-16: join-bad reads its request first
+and costs what join-good does), and a written relation
 whose list a sorted secondary table already holds is not normalized again
 (`SecondaryTick.norm_known`). Larger writes,
 composite and two-sided range scans outside the grid path, validation and

@@ -7117,6 +7117,29 @@ val ord_with : rule -> literal list -> rule
 
 val ord_rule : reldecl list -> rel list -> rule -> rule
 
+val ord_input : reldecl list -> rel -> bool
+
+val any_bound : string list -> pat list -> bool
+
+val sord_score :
+  reldecl list -> rel list -> rel list -> string list -> literal -> int option
+
+val sbest :
+  (string list -> literal -> int option) -> string list -> int -> literal
+  list -> (int * int) option -> (int * int) option
+
+val sgo :
+  (string list -> literal -> int option) -> int -> string list -> literal
+  list -> literal list
+
+val sord_slow :
+  reldecl list -> rel list -> rel list -> string list -> literal list -> int
+
+val sord_body :
+  reldecl list -> rel list -> rel list -> literal list -> literal list
+
+val sord_rule : reldecl list -> rel list -> rel list -> rule -> rule
+
 module NatOTF :
  sig
   type t = int
@@ -7497,7 +7520,13 @@ type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
                 is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
-val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
+val sp_ixr : rel list -> splan -> rel list
+
+val sp_prs : reldecl list -> rel list -> splan -> prule list -> prule list
+
+val isplan_of :
+  reldecl list -> rel list -> itab -> rdmap -> (splan * prule list) -> isplan
+  option
 
 val istratum : int -> isplan -> itab -> imap -> (itab * imap) option
 
@@ -7627,10 +7656,6 @@ val repair_entry : bool -> rentry option -> rentry -> db -> db -> rentry
 val rel_rows : rel -> db -> (string * value list) list
 
 val needs_index_repair : rel -> rentry -> db -> db -> bool
-
-val prule_scans : rel -> prule -> bool
-
-val scan_rows : cplan -> rel -> bool
 
 val repair_one :
   (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap
@@ -8153,6 +8178,8 @@ val state_view : drows -> drows -> db -> db -> drows
 val ist_carry : bool -> icplan -> pstate -> rmap option -> carry
 
 val itick_ok_ci : cplan -> db -> bool
+
+val strict_rows : rel -> bool
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 
