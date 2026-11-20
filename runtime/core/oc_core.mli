@@ -8146,7 +8146,11 @@ val fo : fstatic -> gmap -> db
 
 val fo_nil : fstatic -> gmap -> bool
 
+val a_put_rows : itab -> imap -> rel -> gmap -> db -> itab * imap
+
 val a_put : itab -> imap -> rel -> gmap -> itab * imap
+
+val f_put_rows : itab -> imap -> fstatic -> gmap -> db -> itab * imap
 
 val f_put : itab -> imap -> fstatic -> gmap -> itab * imap
 

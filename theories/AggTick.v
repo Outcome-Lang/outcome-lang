@@ -393,18 +393,24 @@ Proof.
 Qed.
 
 (** A served stratum's head, put in the map as [iadd] would, its rows
-    listed only when read. *)
+    listed only when read. The head's old rows ([old], the cleared entry's)
+    are read before: the deferred list then holds the store, not the map
+    (a list never read would otherwise keep every earlier map alive). *)
+Definition a_put_rows (T : itab) (M1 : imap) (A : rel) (G : gmap) (old : db) : itab * imap :=
+  iset T M1 A (Rows (fst (merge (norm (render_c A G)) old)), None).
+
 Definition a_put (T : itab) (M1 : imap) (A : rel) (G : gmap) : itab * imap :=
-  if VMap.is_empty G then (T, M1)
-  else iset T M1 A (Rows (fst (merge (norm (render_c A G)) (ientry_facts (ifind T M1 A)))), None).
+  if VMap.is_empty G then (T, M1) else a_put_rows T M1 A G (ientry_facts (ifind T M1 A)).
+
+Definition f_put_rows (T : itab) (M1 : imap) (fs : fstatic) (G : gmap) (old : db) : itab * imap :=
+  iset T M1 (fs_head fs) (Rows (fst (merge (norm (fo fs G)) old)), None).
 
 Definition f_put (T : itab) (M1 : imap) (fs : fstatic) (G : gmap) : itab * imap :=
-  if fo_nil fs G then (T, M1)
-  else iset T M1 (fs_head fs) (Rows (fst (merge (norm (fo fs G)) (ientry_facts (ifind T M1 (fs_head fs))))), None).
+  if fo_nil fs G then (T, M1) else f_put_rows T M1 fs G (ientry_facts (ifind T M1 (fs_head fs))).
 
 Lemma a_put_eq : forall T M1 A G, afacts_ok A G -> a_put T M1 A G = iadd (render_c A G) (T, M1).
 Proof.
-  intros T M1 A G Hf. unfold a_put. rewrite (render_c_eq A G Hf).
+  intros T M1 A G Hf. unfold a_put, a_put_rows. rewrite (render_c_eq A G Hf).
   destruct (VMap.is_empty G) eqn:E.
   - apply (render_a_nil A G) in E. rewrite E. reflexivity.
   - rewrite (iadd_one (render_a A G) A T M1); [reflexivity | |].
@@ -414,7 +420,7 @@ Qed.
 
 Lemma f_put_eq : forall T M1 fs G, f_put T M1 fs G = iadd (fo fs G) (T, M1).
 Proof.
-  intros T M1 fs G. unfold f_put. destruct (fo_nil fs G) eqn:E.
+  intros T M1 fs G. unfold f_put, f_put_rows. destruct (fo_nil fs G) eqn:E.
   - apply fo_nil_iff in E. rewrite E. reflexivity.
   - rewrite (iadd_one (fo fs G) (fs_head fs) T M1); [reflexivity | | apply fo_rel].
     intros C. apply fo_nil_iff in C. congruence.
@@ -432,7 +438,7 @@ Qed.
 Lemma iget_a_put : forall T M1 A G a j, tid T A = Some a -> iget M1 a = [] -> afacts_ok A G ->
   iget (snd (a_put T M1 A G)) j = if Nat.eqb j a then norm (render_a A G) else iget M1 j.
 Proof.
-  intros T M1 A G a j Ha H0 Hf. unfold a_put.
+  intros T M1 A G a j Ha H0 Hf. unfold a_put, a_put_rows.
   destruct (VMap.is_empty G) eqn:E.
   - cbn [snd]. destruct (Nat.eqb j a) eqn:Ej; [| reflexivity]. apply Nat.eqb_eq in Ej. subst j.
     rewrite H0. apply (render_a_nil A G) in E. rewrite E. reflexivity.
@@ -444,7 +450,7 @@ Qed.
 Lemma iget_f_put : forall T M1 fs G a j, tid T (fs_head fs) = Some a -> iget M1 a = [] ->
   iget (snd (f_put T M1 fs G)) j = if Nat.eqb j a then norm (fo fs G) else iget M1 j.
 Proof.
-  intros T M1 fs G a j Ha H0. unfold f_put.
+  intros T M1 fs G a j Ha H0. unfold f_put, f_put_rows.
   destruct (fo_nil fs G) eqn:E.
   - cbn [snd]. destruct (Nat.eqb j a) eqn:Ej; [| reflexivity]. apply Nat.eqb_eq in Ej. subst j.
     rewrite H0. apply fo_nil_iff in E. rewrite E. reflexivity.

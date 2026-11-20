@@ -32642,27 +32642,30 @@ let fo_nil fs g =
                | _ :: _ -> false)
   | None -> negb (rsome fs.fs_kind (VMap.this g))
 
+(** val a_put_rows : itab -> imap -> rel -> gmap -> db -> itab * imap **)
+
+let a_put_rows t0 m1 a g old =
+  iset t0 m1 a ((lazy (Rows (fst (merge0 (norm (render_c a g)) old)))), None)
+
 (** val a_put : itab -> imap -> rel -> gmap -> itab * imap **)
 
 let a_put t0 m1 a g =
   if VMap.is_empty g
   then (t0, m1)
-  else iset t0 m1 a
-         ((lazy (Rows (fst
-                        (merge0 (norm (render_c a g))
-                          (ientry_facts (ifind t0 m1 a)))))),
-         None)
+  else a_put_rows t0 m1 a g (ientry_facts (ifind t0 m1 a))
+
+(** val f_put_rows : itab -> imap -> fstatic -> gmap -> db -> itab * imap **)
+
+let f_put_rows t0 m1 fs g old =
+  iset t0 m1 fs.fs_head ((lazy (Rows (fst (merge0 (norm (fo fs g)) old)))),
+    None)
 
 (** val f_put : itab -> imap -> fstatic -> gmap -> itab * imap **)
 
 let f_put t0 m1 fs g =
   if fo_nil fs g
   then (t0, m1)
-  else iset t0 m1 fs.fs_head
-         ((lazy (Rows (fst
-                        (merge0 (norm (fo fs g))
-                          (ientry_facts (ifind t0 m1 fs.fs_head)))))),
-         None)
+  else f_put_rows t0 m1 fs g (ientry_facts (ifind t0 m1 fs.fs_head))
 
 (** val a_eq : aentry -> imap -> imap -> int -> bool **)
 
