@@ -378,7 +378,25 @@ let engine backend p initial f =
           (* OL_WASM_SKIP=1: GirIndex.genwx's code (strata skipping, equality
              indexes on relations the program never changes); OL_WASM_IX=0:
              GirSkipW.genw's on the program as written; OL_WASM_IX=all:
-             indexes on every flat state relation (GirIndex.genwx_by true) *)
+             indexes on every flat state relation (GirIndex.genwx_by true).
+             OL_WASM_ORDER=1 (UNPROVED prototype, appbench only, speed/wasmivm):
+             every rule body first put in NextOrder.sord_rule's static order
+             (every carried table answers a first-column binary search, so
+             every relation counts as indexed; next-rule relations are the
+             states), then the indexes chosen on that order. No theorem
+             covers genwx on the reordered program yet (sord_rule_iff is
+             stated for incr's maps); the harness still checks every tick
+             against the reference evaluator on the program as written. *)
+          let p = if Sys.getenv_opt "OL_WASM_ORDER" <> Some "1" then p else begin
+            let d = p.C.decls in
+            let all = List.map (fun (x : C.reldecl) -> x.C.rname) d in
+            let nh = List.sort_uniq compare (List.map (fun (r : C.rule) -> r.C.head) p.C.next_rules) in
+            let changed = ref 0 in
+            let ord (r : C.rule) = let r' = C.sord_rule d nh all r in if r'.C.body != r.C.body then incr changed; r' in
+            let q = { p with C.strata = List.map (List.map ord) p.C.strata; C.next_rules = List.map ord p.C.next_rules } in
+            Printf.printf "APPBENCH_ORDER reordered_rules=%d (UNPROVED prototype)\n%!" !changed;
+            q
+          end in
           (match Sys.getenv_opt "OL_WASM_IX" with
            | Some "0" ->
              (match C.genw fuel p with

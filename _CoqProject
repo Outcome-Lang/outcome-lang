@@ -330,6 +330,8 @@ theories/GirWasmCarriedDeltaMerge.v
 theories/GirWasmOutputTrace.v
 theories/GirWasmCarriedStateOutputs.v
 theories/GirWasmEntry.v
+theories/GirWasmReclaim.v
+theories/GirWasmReclaimFuncs.v
 theories/GirWasmEntryIns.v
 theories/GirWasmExport.v
 theories/GirWasmCarriedHost.v
@@ -343,4 +345,7 @@ theories/GirWasmSkipWStep.v
 theories/GirWasmSkipWTables.v
 theories/GirWasmEndToEndW.v
 theories/GirWasmEndToEndIns.v
+theories/GirWasmReclaimRun.v
+theories/GirWasmReclaimSound.v
+theories/GirWasmEndToEndReclaim.v
 extraction/WasmBackendAssumptions.v
