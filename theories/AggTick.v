@@ -627,7 +627,54 @@ Proof.
   destruct (sp_own (is_sp isp)); [reflexivity |]. destruct fuel; [reflexivity |]. rewrite (iindex_h_eq hint _ M H). reflexivity.
 Qed.
 
-Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bool) (fuel i : nat) (isps : list isplan)
+(** How a stratum no store serves is run: with the first-key indexes the
+    stores hold ([ahint]), and a cache of the runner's own ([X], carried
+    along the strata). [run_sec] is [istratum_secondary_h], with none;
+    [TopK.run_topk] keeps the lists of pages in it. *)
+Definition srun (X : Type) : Type :=
+  nat -> isplan -> itab -> imap -> rcache -> X -> secondary_cache -> rec_cache -> (nat -> option kindex) ->
+  (((option (itab * imap) * rcache) * X) * secondary_cache) * rec_cache.
+
+Definition run_sec (budget : nat) (allowed : rel -> bool) : srun unit :=
+  fun fuel isp T M K u cache R hint =>
+    let '(res, c', R') := istratum_secondary_h budget allowed fuel isp T M K cache R hint in (res, u, c', R').
+
+Fixpoint irun_agg (X : Type) (run : srun X) (cf : aconf) (ic : icplan) (fuel i : nat) (isps : list isplan)
+  (DS : NatSet.t) (T : itab) (M : imap) (K : rcache) (x : X) (cache : secondary_cache) (R : rec_cache) (AC : acache)
+  (served : list nat)
+  : ((((option (itab * imap) * rcache) * X) * secondary_cache) * rec_cache) * acache :=
+  match isps with
+  | [] => ((Some (T, M), K), x, cache, R, AC)
+  | isp :: rest =>
+      if NatSet.mem i DS then
+        let M0 := iclear (is_heads isp) M in
+        let (sv, AC1) := (if sp_own (is_sp isp) then (None, AC) else
+                          match fuel with O => (None, AC) | S _ => aserve cf ic i isp T M M0 AC served end) in
+        match sv with
+        | Some (st2, heq, served1) =>
+            let (T1, M2) := st2 in
+            let changed := filter (fun hr => negb (heq (fst hr))) (is_hrd isp) in
+            irun_agg X run cf ic fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+              T1 M2 K x cache R AC1 served1
+        | None =>
+            let '(result, K1, x1, c1, R1) := run fuel isp T M0 K x cache R (ahint (ac_entries AC1) (is_heads isp)) in
+            match result with
+            | Some (T1, M2) =>
+                let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
+                irun_agg X run cf ic fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+                  T1 M2 K1 x1 c1 R1 (ainval (is_heads isp) AC1) served
+            | None => ((None, K1), x1, c1, R1, AC1)
+            end
+        end
+      else irun_agg X run cf ic fuel (S i) rest DS T M K x cache R AC served
+  end.
+
+Arguments irun_agg {X} run cf ic fuel i isps DS T M K x cache R AC served.
+
+(** [irun_agg] with [run_sec], written out: the tick of a program with no
+    pages runs this ([irun_agg_sec_run]), which builds no tuples to carry a
+    cache it does not have (the generic loop cost ledger's reads 4%). *)
+Fixpoint irun_agg_sec (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bool) (fuel i : nat) (isps : list isplan)
   (DS : NatSet.t) (T : itab) (M : imap) (K : rcache) (cache : secondary_cache) (R : rec_cache) (AC : acache) (served : list nat)
   : ((option (itab * imap) * rcache) * secondary_cache) * rec_cache * acache :=
   match isps with
@@ -641,7 +688,7 @@ Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bo
         | Some (st2, heq, served1) =>
             let (T1, M2) := st2 in
             let changed := filter (fun hr => negb (heq (fst hr))) (is_hrd isp) in
-            irun_agg cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+            irun_agg_sec cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
               T1 M2 K cache R AC1 served1
         | None =>
             let '(result, K1, c1, R1) := istratum_secondary_h budget allowed fuel isp T M0 K cache R
@@ -649,13 +696,31 @@ Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bo
             match result with
             | Some (T1, M2) =>
                 let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
-                irun_agg cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+                irun_agg_sec cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
                   T1 M2 K1 c1 R1 (ainval (is_heads isp) AC1) served
             | None => ((None, K1), c1, R1, AC1)
             end
         end
-      else irun_agg cf ic budget allowed fuel (S i) rest DS T M K cache R AC served
+      else irun_agg_sec cf ic budget allowed fuel (S i) rest DS T M K cache R AC served
   end.
+
+Lemma irun_agg_sec_run : forall cf ic budget allowed fuel i isps DS T M K cache R AC served,
+  irun_agg_sec cf ic budget allowed fuel i isps DS T M K cache R AC served =
+  let '(res, K', _, c', R', AC') := irun_agg (run_sec budget allowed) cf ic fuel i isps DS T M K tt cache R AC served in
+  (res, K', c', R', AC').
+Proof.
+  intros cf ic budget allowed fuel i isps. revert i.
+  induction isps as [|isp rest IH]; intros i DS T M K cache R AC served; [reflexivity |].
+  cbn [irun_agg_sec irun_agg]. destruct (NatSet.mem i DS); [| apply IH].
+  destruct (if sp_own (is_sp isp) then (None, AC) else
+            match fuel with O => (None, AC) | S _ => aserve cf ic i isp T M (iclear (is_heads isp) M) AC served end)
+    as [sv AC1].
+  destruct sv as [[[[T1 M2] heq] served1]|]; [apply IH |].
+  unfold run_sec.
+  destruct (istratum_secondary_h budget allowed fuel isp T (iclear (is_heads isp) M) K cache R (ahint (ac_entries AC1) (is_heads isp)))
+    as [[[result K1] c1] R1].
+  destruct result as [[T1 M2]|]; [apply IH | reflexivity].
+Qed.
 
 (** ** What the cache stands for *)
 
@@ -1325,24 +1390,50 @@ Qed.
 
 (** ** The run with the cache is the run *)
 
-Theorem irun_agg_eq : forall ic cf budget allowed fuel s ss isps i DS T M m K cache R AC served,
+(** What [irun_agg] needs of its runner: on a stratum of the program, with
+    the map holding the state [s]'s facts of the state relations and indexes
+    the stratum would build, the stratum's result as [istratum], a memo
+    [rcache_ok] keeps, and its own cache standing for [s] ([P]) after as
+    before. *)
+Definition run_ok {X : Type} (ic : icplan) (P : X -> db -> Prop) (run : srun X) : Prop :=
+  forall fuel s0 isp T M m K x cache R hint s,
+    isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
+    tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m ->
+    (forall y, In y (heads s0) -> ~ In y (nh_of ic)) -> agree_on (fun y => In y (nh_of ic)) m s ->
+    rcache_ok K -> P x s -> hint_ok hint (iclear (is_heads isp) M) ->
+    fst (fst (fst (fst (run fuel isp T (iclear (is_heads isp) M) K x cache R hint)))) = istratum fuel isp T (iclear (is_heads isp) M) /\
+    rcache_ok (snd (fst (fst (fst (run fuel isp T (iclear (is_heads isp) M) K x cache R hint))))) /\
+    P (snd (fst (fst (run fuel isp T (iclear (is_heads isp) M) K x cache R hint)))) s.
+
+Lemma run_sec_ok : forall ic budget allowed, run_ok ic (fun _ _ => True) (run_sec budget allowed).
+Proof.
+  intros ic budget allowed fuel s0 isp T M m K x cache R hint s _ _ _ _ _ _ _ HK _ Hh. unfold run_sec.
+  rewrite (istratum_secondary_h_eq budget allowed fuel isp T _ K cache R hint Hh).
+  destruct (istratum_secondary_eq budget allowed fuel isp T (iclear (is_heads isp) M) K cache R HK) as [E1 E2].
+  destruct (istratum_secondary budget allowed fuel isp T (iclear (is_heads isp) M) K cache R) as [[[res K'] c'] R'].
+  cbn [fst snd] in E1, E2 |- *. split; [exact E1 | split; [exact E2 | exact I]].
+Qed.
+
+Theorem irun_agg_eq : forall X (run : srun X) (P : X -> db -> Prop) ic cf fuel s ss isps i DS T M m K x cache R AC served,
+  run_ok ic P run ->
   icplan_ok ic -> StronglySorted flt s ->
   Forall2 (fun s0 isp => isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp) ss isps ->
   (forall k, nth_error isps k = nth_error (ic_isps ic) (i + k)) ->
   strata_sep ss (nh_of ic) = true ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m ->
-  agree_on (fun x => In x (nh_of ic)) m s ->
-  rcache_ok K -> agg_ok ic AC s -> sync_all M AC -> served_ok AC served m ss ->
-  let r := irun_agg cf ic budget allowed fuel i isps DS T M K cache R AC served in
-  fst (fst (fst (fst r))) = irun fuel i isps DS T M /\
-  rcache_ok (snd (fst (fst (fst r)))) /\
+  agree_on (fun y => In y (nh_of ic)) m s ->
+  rcache_ok K -> P x s -> agg_ok ic AC s -> sync_all M AC -> served_ok AC served m ss ->
+  let r := irun_agg run cf ic fuel i isps DS T M K x cache R AC served in
+  fst (fst (fst (fst (fst r)))) = irun fuel i isps DS T M /\
+  rcache_ok (snd (fst (fst (fst (fst r))))) /\
+  P (snd (fst (fst (fst r)))) s /\
   agg_ok ic (snd r) s /\
-  match fst (fst (fst (fst r))) with Some (T', Mf) => tab_ok T' /\ tab_ext (ic_T0 ic) T' /\ sync_all Mf (snd r) | None => True end.
+  match fst (fst (fst (fst (fst r)))) with Some (T', Mf) => tab_ok T' /\ tab_ext (ic_T0 ic) T' /\ sync_all Mf (snd r) | None => True end.
 Proof.
-  intros ic cf budget allowed fuel s ss isps i DS T M m K cache R AC served Hic Ss H.
-  revert i DS T M m K cache R AC served.
-  induction H as [|s0 isp ss isps Hi H IH]; intros i DS T M m K cache R AC served Hpos Hsep Ht Hx HA W Kd Ag HK HAC HSy HS.
-  { cbn. split; [reflexivity | split; [exact HK | split; [exact HAC | split; [exact Ht | split; [exact Hx | exact HSy]]]]]. }
+  intros X run P ic cf fuel s ss isps i DS T M m K xc cache R AC served Hrun Hic Ss H.
+  revert i DS T M m K xc cache R AC served.
+  induction H as [|s0 isp ss isps Hi H IH]; intros i DS T M m K xc cache R AC served Hpos Hsep Ht Hx HA W Kd Ag HK HP HAC HSy HS.
+  { cbn. split; [reflexivity | split; [exact HK | split; [exact HP | split; [exact HAC | split; [exact Ht | split; [exact Hx | exact HSy]]]]]]. }
   assert (Hn : nth_error (ic_isps ic) i = Some isp).
   { pose proof (Hpos 0) as H0. rewrite Nat.add_0_r in H0. cbn in H0. rewrite <- H0. reflexivity. }
   assert (Hpos' : forall k, nth_error isps k = nth_error (ic_isps ic) (S i + k)).
@@ -1408,28 +1499,29 @@ Proof.
     unfold iget. rewrite Fmq. reflexivity. }
   (* a stratum evaluated as before *)
   assert (Plain : forall AC1, agg_ok ic AC1 s -> sync_all M AC1 -> served_ok AC1 served m (s0 :: ss) ->
-    let r := let '(result, K1, c1, R1) := istratum_secondary_h budget allowed fuel isp T M0 K cache R
-                                             (ahint (ac_entries AC1) (is_heads isp)) in
+    let r := let '(result, K1, x1, c1, R1) := run fuel isp T M0 K xc cache R (ahint (ac_entries AC1) (is_heads isp)) in
              match result with
              | Some (T1, M2) =>
                  let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
-                 irun_agg cf ic budget allowed fuel (S i) isps (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
-                   T1 M2 K1 c1 R1 (ainval (is_heads isp) AC1) served
-             | None => ((None, K1), c1, R1, AC1)
+                 irun_agg run cf ic fuel (S i) isps (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+                   T1 M2 K1 x1 c1 R1 (ainval (is_heads isp) AC1) served
+             | None => ((None, K1), x1, c1, R1, AC1)
              end in
-    fst (fst (fst (fst r))) = match istratum fuel isp T M0 with
+    fst (fst (fst (fst (fst r)))) = match istratum fuel isp T M0 with
                               | Some (T1, M1) => irun fuel (S i) isps (fold_left (fun ds hr => ds_addl (snd hr) ds)
                                    (filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M1 (fst hr)))) (is_hrd isp)) DS) T1 M1
                               | None => None
                               end /\
-    rcache_ok (snd (fst (fst (fst r)))) /\ agg_ok ic (snd r) s /\
-    match fst (fst (fst (fst r))) with Some (T', Mf) => tab_ok T' /\ tab_ext (ic_T0 ic) T' /\ sync_all Mf (snd r) | None => True end).
+    rcache_ok (snd (fst (fst (fst (fst r))))) /\ P (snd (fst (fst (fst r)))) s /\ agg_ok ic (snd r) s /\
+    match fst (fst (fst (fst (fst r)))) with Some (T', Mf) => tab_ok T' /\ tab_ext (ic_T0 ic) T' /\ sync_all Mf (snd r) | None => True end).
   { intros AC1 HAC1 HSy1 HS1. cbv zeta.
-    rewrite (istratum_secondary_h_eq budget allowed fuel isp T M0 K cache R _ (Hints AC1 HSy1)).
-    destruct (istratum_secondary_eq budget allowed fuel isp T M0 K cache R HK) as [E1 HK1].
-    destruct (istratum_secondary budget allowed fuel isp T M0 K cache R) as [[[result K1] c1] R1].
-    cbn [fst snd] in E1, HK1. rewrite <- E1. cbv beta iota.
-    destruct result as [[T1 M2]|]; [| cbn; split; [reflexivity |]; split; [exact HK1 |]; split; [exact HAC1 | exact I]].
+    destruct (Hrun fuel s0 isp T M m K xc cache R (ahint (ac_entries AC1) (is_heads isp)) s Hi Ht Hx HA W
+                (fun y Hy => proj2 (Hh y Hy)) Ag HK HP (Hints AC1 HSy1)) as [E1 [HK1 HP1]].
+    fold M0 in E1, HK1, HP1.
+    destruct (run fuel isp T M0 K xc cache R (ahint (ac_entries AC1) (is_heads isp))) as [[[[result K1] x1] c1] R1].
+    cbn [fst snd] in E1, HK1, HP1. rewrite <- E1. cbv beta iota.
+    destruct result as [[T1 M2]|];
+      [| cbn; split; [reflexivity |]; split; [exact HK1 |]; split; [exact HP1 |]; split; [exact HAC1 | exact I]].
     destruct (Step T1 M2 (eq_sym E1)) as [m1 [Es [Ht1 [Hx1 [HA1 [W1 [K1' F1]]]]]]].
     apply (IH (S i) _ T1 M2 m1); try assumption; [exact (tab_ext_trans _ _ _ Hx Hx1) | exact (Agn m1 F1) | | |].
     - exact (agg_ok_core ic AC1 (ainval (is_heads isp) AC1) s HAC1 (proj1 (ainval_spec (is_heads isp) M AC1 HSy1))).
@@ -1495,6 +1587,29 @@ Qed.
 
 (** ** A tick on ids, with the cache *)
 
+(** The tick with the stores, the strata they do not serve run by [run]
+    with its own cache [x]. *)
+Definition citick_go_aggx {X : Type} (run : srun X) (cf : aconf) (ic : icplan) (Po : option imap) (fuel : nat)
+  (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (x : X) (cache : secondary_cache) (R : rec_cache)
+  (AC : acache)
+  : ((((option id_result * rcache) * X) * secondary_cache) * rec_cache) * acache :=
+  let cp := ic_cp ic in
+  let irs := fact_rels inputs in
+  let (T1, M1) := iadd inputs (T, M) in
+  let '(result, K', x1, c1, R', AC') := irun_agg run cf ic fuel 0 (ic_isps ic)
+    (ds_of (cp_rd cp) (rs_of (irs ++ chd))) T1 M1 K x cache R AC [] in
+  match result with
+  | Some (T2, Mf) =>
+      let Mi := iindex (ic_nix ic) Mf in
+      let q := match Po with Some P => skip_qi T2 P chd Mf | None => fun _ => false end in
+      let '(T3, M2, ad, rm, ch) := next_step_qk c1 q T2 Mi (ic_icns ic) Mi in
+      let (T4, M3) := iclear_n T3 irs M2 in
+      let adds := norm ad in let dels := norm ([] ++ rm) in
+      ((Some (T4, M3, [] ++ ch ++ irs, adds, dels, norm (flat_map (iget Mf) (ic_outs ic)), Mf), K'),
+       x1, secondary_without irs c1, R', AC')
+  | None => ((None, K'), x1, [], [], AC')
+  end.
+
 Definition citick_go_agg (cf : aconf) (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
   (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (cache : secondary_cache) (R : rec_cache) (AC : acache)
   : ((option id_result * rcache) * secondary_cache) * rec_cache * acache :=
@@ -1504,7 +1619,7 @@ Definition citick_go_agg (cf : aconf) (budget : nat) (ic : icplan) (Po : option 
       let cp := ic_cp ic in
       let irs := fact_rels inputs in
       let (T1, M1) := iadd inputs (T, M) in
-      let '(result, K', c1, R', AC') := irun_agg cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic)
+      let '(result, K', c1, R', AC') := irun_agg_sec cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic)
         (ds_of (cp_rd cp) (rs_of (irs ++ chd))) T1 M1 K cache R AC [] in
       match result with
       | Some (T2, Mf) =>
@@ -1518,6 +1633,23 @@ Definition citick_go_agg (cf : aconf) (budget : nat) (ic : icplan) (Po : option 
       | None => ((None, K'), [], [], AC')
       end
   end.
+
+(** It is [citick_go_aggx] with [run_sec]. *)
+Lemma citick_go_agg_run : forall cf budget ic Po fuel T M chd inputs K cache R AC, cf_hints cf <> [] ->
+  citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC =
+  let '(res, K', _, c', R', AC') :=
+    citick_go_aggx (run_sec budget (secondary_allowed ic)) cf ic Po fuel T M chd inputs K tt cache R AC in
+  ((res, K'), c', R', AC').
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K cache R AC Hh. unfold citick_go_agg, citick_go_aggx.
+  destruct (cf_hints cf) as [|h0 hs]; [contradiction |]. cbv zeta.
+  destruct (iadd inputs (T, M)) as [T1 M1]. rewrite irun_agg_sec_run.
+  destruct (irun_agg (run_sec budget (secondary_allowed ic)) cf ic fuel 0 (ic_isps ic) _ T1 M1 K tt cache R AC [])
+    as [[[[[result K'] u] c1] R'] AC'].
+  destruct result as [[T2 Mf]|]; [| reflexivity].
+  destruct (next_step_qk c1 _ T2 _ (ic_icns ic) _) as [[[[T3 M2] ad] rm] ch].
+  destruct (iclear_n T3 (fact_rels inputs) M2). reflexivity.
+Qed.
 
 Lemma forall2_map_l : forall {A B C : Type} (f : A -> B) (P : B -> C -> Prop) l1 l2,
   Forall2 P (map f l1) l2 -> Forall2 (fun a c => P (f a) c) l1 l2.
@@ -1553,26 +1685,23 @@ Proof.
   split; [exact Ny |]. intros E. apply Ny. destruct HT0 as [Hinj _]. exact (Hinj _ _ j E Hy).
 Qed.
 
-Theorem citick_go_agg_spec : forall cf budget ic Po fuel T M chd inputs K cache R AC p m s,
+Theorem citick_go_aggx_spec : forall X (run : srun X) (P : X -> db -> Prop) cf ic Po fuel T M chd inputs K x cache R AC p m s,
+  run_ok ic P run ->
   icplan_ok ic -> ic_cp ic = cplan_of p -> StronglySorted flt s ->
   strata_sep (strata p) (nh_of ic) = true ->
-  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (nh_of ic)) m s ->
-  (forall x, In x (fact_rels inputs) -> ~ In x (nh_of ic)) ->
-  (forall x, In x (fact_rels inputs) -> rs_mem x (cp_hset (ic_cp ic)) = false) ->
-  rcache_ok K -> agg_ok ic AC s -> sync_all M AC ->
-  let r := citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC in
-  fst (fst (fst (fst r))) = citick_go_id ic Po fuel T M chd inputs /\
-  rcache_ok (snd (fst (fst (fst r)))) /\
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun y => In y (nh_of ic)) m s ->
+  (forall y, In y (fact_rels inputs) -> ~ In y (nh_of ic)) ->
+  (forall y, In y (fact_rels inputs) -> rs_mem y (cp_hset (ic_cp ic)) = false) ->
+  rcache_ok K -> P x s -> agg_ok ic AC s -> sync_all M AC ->
+  let r := citick_go_aggx run cf ic Po fuel T M chd inputs K x cache R AC in
+  fst (fst (fst (fst (fst r)))) = citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst (fst r))))) /\
+  P (snd (fst (fst (fst r)))) s /\
   agg_ok ic (snd r) s /\
-  match fst (fst (fst (fst r))) with Some (_, M', _, _, _, _, _) => sync_all M' (snd r) | None => True end.
+  match fst (fst (fst (fst (fst r)))) with Some (_, M', _, _, _, _, _) => sync_all M' (snd r) | None => True end.
 Proof.
-  intros cf budget ic Po fuel T M chd inputs K cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy r.
-  unfold r, citick_go_agg. destruct (cf_hints cf) as [|h0 hs].
-  { cbn [fst snd]. destruct (citick_go_secondary_spec budget ic Po fuel T M chd inputs K cache R HK) as [E1 E2].
-    split; [exact E1 |]. split; [exact E2 |]. split; [apply agg_ok_empty |].
-    destruct (fst (fst (fst (citick_go_secondary _ _ _ _ _ _ _ _ _ _ _)))) as [[[[[[[? ?] ?] ?] ?] ?] ?]|];
-      [apply sync_all_empty | exact I]. }
-  unfold citick_go_id.
+  intros X run P cf ic Po fuel T M chd inputs K xc cache R AC p m s Hrun Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HP HAC HSy r.
+  unfold r, citick_go_aggx, citick_go_id.
   destruct (iadd_ag inputs T M m Ht HA) as [Ht1 [Hx1 HA1]].
   destruct (iadd inputs (T, M)) as [T1 M1] eqn:Eadd. cbn [fst snd] in Ht1, Hx1, HA1.
   set (m1 := rm_add inputs m) in *.
@@ -1590,13 +1719,15 @@ Proof.
     unfold m1. apply rm_get_add_other. intros f Hf E. subst y.
     assert (Hr : In (fst f) (fact_rels inputs)) by (unfold fact_rels; apply uniq_iff, in_map, Hf).
     unfold hd_ok in Ok. apply andb_true_iff in Ok as [Ok _]. rewrite (Hset _ Hr) in Ok. discriminate. }
-  pose proof (irun_agg_eq ic cf budget (secondary_allowed ic) fuel s (strata p) (ic_isps ic) 0
-              (ds_of (cp_rd (ic_cp ic)) (rs_of (fact_rels inputs ++ chd))) T1 M1 m1 K cache R AC []
-              Hic Ss (strata_forall2 ic p Hic Hcp) (fun k => eq_refl) Hsep Ht1 Hx1' HA1 W1 K1 Ag1
-              HK HAC HSy1 (fun e _ Hp => match Hp with end)) as RR. cbv zeta in RR. destruct RR as [E1 [HK' [HAC' HS']]].
-  destruct (irun_agg cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic) _ T1 M1 K cache R AC []) as [[[[result K'] c1] R'] AC'].
-  cbn [fst snd] in E1, HK', HAC', HS'. rewrite <- E1.
-  destruct result as [[T2 Mf]|]; [| cbn [fst snd]; split; [reflexivity | split; [exact HK' | split; [exact HAC' | exact I]]]].
+  pose proof (irun_agg_eq X run P ic cf fuel s (strata p) (ic_isps ic) 0
+              (ds_of (cp_rd (ic_cp ic)) (rs_of (fact_rels inputs ++ chd))) T1 M1 m1 K xc cache R AC []
+              Hrun Hic Ss (strata_forall2 ic p Hic Hcp) (fun k => eq_refl) Hsep Ht1 Hx1' HA1 W1 K1 Ag1
+              HK HP HAC HSy1 (fun e _ Hp => match Hp with end)) as RR. cbv zeta in RR.
+  destruct RR as [E1 [HK' [HP' [HAC' HS']]]].
+  destruct (irun_agg run cf ic fuel 0 (ic_isps ic) _ T1 M1 K xc cache R AC []) as [[[[[result K'] x1] c1] R'] AC'].
+  cbn [fst snd] in E1, HK', HP', HAC', HS'. rewrite <- E1.
+  destruct result as [[T2 Mf]|];
+    [| cbn [fst snd]; split; [reflexivity | split; [exact HK' | split; [exact HP' | split; [exact HAC' | exact I]]]]].
   destruct HS' as [Ht2 [Hx2 HSf]].
   cbv zeta. rewrite next_step_qk_eq.
   set (q := match Po with Some P => skip_qi T2 P chd Mf | None => fun _ => false end).
@@ -1616,8 +1747,38 @@ Proof.
   destruct (next_step_qi q T2 (iindex (ic_nix ic) Mf) (ic_icns ic) (iindex (ic_nix ic) Mf)) as [[[[T3 M2] ad] rm] ch].
   cbn [fst snd] in Tail.
   destruct (iclear_n T3 (fact_rels inputs) M2) as [T4 M3] eqn:Ecl. cbn [fst snd] in Tail |- *.
-  split; [reflexivity |]. split; [exact HK' |]. split; [exact HAC' |].
+  split; [reflexivity |]. split; [exact HK' |]. split; [exact HP' |]. split; [exact HAC' |].
   exact (sync_all_frame ic s Mf M3 AC' HAC' HSf Tail).
+Qed.
+
+Theorem citick_go_agg_spec : forall cf budget ic Po fuel T M chd inputs K cache R AC p m s,
+  icplan_ok ic -> ic_cp ic = cplan_of p -> StronglySorted flt s ->
+  strata_sep (strata p) (nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (nh_of ic)) m s ->
+  (forall x, In x (fact_rels inputs) -> ~ In x (nh_of ic)) ->
+  (forall x, In x (fact_rels inputs) -> rs_mem x (cp_hset (ic_cp ic)) = false) ->
+  rcache_ok K -> agg_ok ic AC s -> sync_all M AC ->
+  let r := citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC in
+  fst (fst (fst (fst r))) = citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst r)))) /\
+  agg_ok ic (snd r) s /\
+  match fst (fst (fst (fst r))) with Some (_, M', _, _, _, _, _) => sync_all M' (snd r) | None => True end.
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy r.
+  unfold r. destruct (cf_hints cf) as [|h0 hs] eqn:Eh.
+  { unfold citick_go_agg. rewrite Eh. cbn [fst snd].
+    destruct (citick_go_secondary_spec budget ic Po fuel T M chd inputs K cache R HK) as [E1 E2].
+    split; [exact E1 |]. split; [exact E2 |]. split; [apply agg_ok_empty |].
+    destruct (fst (fst (fst (citick_go_secondary _ _ _ _ _ _ _ _ _ _ _)))) as [[[[[[[? ?] ?] ?] ?] ?] ?]|];
+      [apply sync_all_empty | exact I]. }
+  rewrite (citick_go_agg_run cf budget ic Po fuel T M chd inputs K cache R AC ltac:(rewrite Eh; discriminate)).
+  pose proof (citick_go_aggx_spec unit (run_sec budget (secondary_allowed ic)) (fun _ _ => True) cf ic Po fuel T M chd inputs
+                K tt cache R AC p m s (run_sec_ok ic budget (secondary_allowed ic)) Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset
+                HK I HAC HSy) as S. cbv zeta in S.
+  destruct (citick_go_aggx (run_sec budget (secondary_allowed ic)) cf ic Po fuel T M chd inputs K tt cache R AC)
+    as [[[[[res K'] u] c'] R'] AC'].
+  cbn [fst snd] in S |- *. destruct S as [S1 [S2 [_ [S3 S4]]]].
+  split; [exact S1 | split; [exact S2 | split; [exact S3 | exact S4]]].
 Qed.
 
 (** ** The cache after the tick's delta *)

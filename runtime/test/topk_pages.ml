@@ -4,7 +4,9 @@
    page, an empty feed, ties and duplicates in the collected values, several
    pages in one tick, and posts changing between pages. A list of a state
    relation whose value determines the row is kept without its rows (and
-   patched by writes, its length counted); others with them. *)
+   patched by writes, its length counted); others with them. A program with
+   count, sum and max views beside the page runs both: the views from the
+   aggregate stores, the pages from the kept lists. *)
 module C = Oc_core
 let check b msg = if not b then failwith ("topk_pages: " ^ msg)
 let require = function Some x -> x | None -> failwith "topk_pages: tick bailed"
@@ -47,6 +49,22 @@ next post(p, t, s) :- publish(_, p, t, s), not post(p, _, _).
 next post(p, t, s) :- post(p, t, s), not retract(_, p).
 |}
 
+(* the feed with aggregates beside the page (count, sum and max over the
+   posts, one looked up by group): the aggregate stores serve them on the
+   same ticks as the kept lists serve the pages (TopK.citick_go_aggtk) *)
+let counted = feed ^ {|
+output counts(rid: int, at: int, n: int)
+output top(rid: int, at: int, total: int)
+view per_time(at: int, n: int)
+per_time(t, count()) :- post(_, t, _).
+view newest_at(at: int)
+newest_at(max(t)) :- post(_, t, _).
+view total_at(t: int)
+total_at(sum(t)) :- post(_, t, _).
+counts(r, t, n) :- page(r, g), t = 10 * g, per_time(t, n).
+top(r, t, s) :- page(r, _), newest_at(t), total_at(s).
+|}
+
 let step i ins = let (((st,a),d),o) = require (C.ist_tick i ins) in st,a,d,o
 
 (* the kept lists of state relations (no rows) and the others (with rows) *)
@@ -73,13 +91,15 @@ next post(p, t, s) :- publish(_, p, t, s), not post(p, _, _).
 next post(p, t, s) :- post(p, t, s), not retract(_, p).
 |}
 
-let run name source pages patched stated =
+let run ?(stores = false) name source pages patched stated =
   Elab.proving := false;
   let p = (Elab.compile source).Elab.prog in
   check ((C.tk_init (C.icplan_of (C.cplan_of p))).C.tk_heads <> []) (name ^ ": no enumerated collect recognized");
   let post pid at = "post", [v pid; v at; s (Printf.sprintf "t%d" pid)] in
   let seed = C.norm (List.init 45 (fun k -> post k (10 * (k mod 15)))) in
   let reference = ref seed and state = ref (C.ist_new 1000 p seed) and rid = ref 0 and used = ref false in
+  (* stores that served their stratum (their head's rows listed from them) *)
+  let served = ref 0 in
   let apply ins =
     incr rid;
     let ins = C.norm ins in
@@ -93,6 +113,7 @@ let run name source pages patched stated =
     check (List.length sl <= 4 && List.length cl <= 4) (name ^ ": kept lists");
     check (stated || sl = []) (name ^ ": a list kept without rows whose value does not determine the row");
     if (if stated then sl else cl) <> [] then used := true;
+    List.iter (fun e -> if e.C.ae_async <> None then incr served) st.C.ist_agg.C.ac_entries;
     reference := next; state := st in
   let page g = apply ["page", [v !rid; v g]] in
   let publish pid at = apply ["publish", [v !rid; v pid; v at; s (Printf.sprintf "t%d" pid)]] in
@@ -141,10 +162,12 @@ let run name source pages patched stated =
   (* a restored state starts with nothing kept and still agrees *)
   let restored = C.ist_with !state !reference in
   check (colls restored = []) (name ^ ": restore kept lists");
-  state := restored; page 0; page 0
+  state := restored; page 0; page 0;
+  if stores && !served = 0 then failwith ("topk_pages: " ^ name ^ ": the aggregate stores never served a stratum")
 
 let () =
   run "feed" feed [0; 1; 2; 3; 4; -1] true true;
   run "times" times [0; 5; 13; 14; 15; 40; -2] false false;
   run "oldest" oldest [0; 1; 8; 9; 10; -1] false true;
+  run ~stores:true "counted" counted [0; 1; 2; 3; 4; -1] true true;
   print_endline "topk_pages: ok"

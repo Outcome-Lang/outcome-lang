@@ -32886,13 +32886,72 @@ let istratum_secondary_h budget allowed fuel isp t0 m k0 cache0 r hint =
           ((((Some (iadd fs (t0, m1))), k0), cache'), r))
           fuel)
 
+type 'x srun =
+  int -> isplan -> itab -> imap -> rcache -> 'x -> secondary_cache ->
+  rec_cache -> (int -> kindex option) -> ((((itab * imap)
+  option * rcache) * 'x) * secondary_cache) * rec_cache
+
 (** val irun_agg :
+    'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
+    itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache
+    -> int list -> (((((itab * imap)
+    option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache **)
+
+let rec irun_agg run cf ic fuel i isps dS t0 m k0 x cache0 r aC served =
+  match isps with
+  | [] -> ((((((Some (t0, m)), k0), x), cache0), r), aC)
+  | isp :: rest ->
+    if NatSet.mem i dS
+    then let m0 = iclear isp.is_heads m in
+         let (sv, aC1) =
+           if isp.is_sp.sp_own
+           then (None, aC)
+           else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                   (fun _ -> (None, aC))
+                   (fun _ -> aserve cf ic i isp t0 m m0 aC served)
+                   fuel)
+         in
+         (match sv with
+          | Some p ->
+            let (p0, served1) = p in
+            let (st2, heq) = p0 in
+            let (t1, m2) = st2 in
+            let changed0 =
+              List.filter (fun hr -> negb (heq (fst hr))) isp.is_hrd
+            in
+            irun_agg run cf ic fuel (Stdlib.Int.succ i) rest
+              (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
+              m2 k0 x cache0 r aC1 served1
+          | None ->
+            let (p, r1) =
+              run fuel isp t0 m0 k0 x cache0 r
+                (ahint aC1.ac_entries isp.is_heads)
+            in
+            let (p0, c1) = p in
+            let (p1, x1) = p0 in
+            let (result, k1) = p1 in
+            (match result with
+             | Some p2 ->
+               let (t1, m2) = p2 in
+               let changed0 =
+                 List.filter (fun hr ->
+                   negb (facts_eqb (iget m (fst hr)) (iget m2 (fst hr))))
+                   isp.is_hrd
+               in
+               irun_agg run cf ic fuel (Stdlib.Int.succ i) rest
+                 (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
+                 t1 m2 k1 x1 c1 r1 (ainval isp.is_heads aC1) served
+             | None -> (((((None, k1), x1), c1), r1), aC1)))
+    else irun_agg run cf ic fuel (Stdlib.Int.succ i) rest dS t0 m k0 x cache0
+           r aC served
+
+(** val irun_agg_sec :
     aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
     NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
     acache -> int list -> ((((itab * imap)
     option * rcache) * secondary_cache) * rec_cache) * acache **)
 
-let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served =
+let rec irun_agg_sec cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served =
   match isps with
   | [] -> (((((Some (t0, m)), k0), cache0), r), aC)
   | isp :: rest ->
@@ -32914,7 +32973,7 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
             let changed0 =
               List.filter (fun hr -> negb (heq (fst hr))) isp.is_hrd
             in
-            irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
+            irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i) rest
               (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
               m2 k0 cache0 r aC1 served1
           | None ->
@@ -32932,12 +32991,52 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
                    negb (facts_eqb (iget m (fst hr)) (iget m2 (fst hr))))
                    isp.is_hrd
                in
-               irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
+               irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i)
+                 rest
                  (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
                  t1 m2 k1 c1 r1 (ainval isp.is_heads aC1) served
              | None -> ((((None, k1), c1), r1), aC1)))
-    else irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
-           k0 cache0 r aC served
+    else irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS
+           t0 m k0 cache0 r aC served
+
+(** val citick_go_aggx :
+    'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
+    list -> db -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+    ((((id_result
+    option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache **)
+
+let citick_go_aggx run cf ic po fuel t0 m chd inputs k0 x cache0 r aC =
+  let cp = ic.ic_cp in
+  let irs = fact_rels inputs in
+  let (t1, m1) = iadd inputs (t0, m) in
+  let (p, aC') =
+    irun_agg run cf ic fuel 0 ic.ic_isps
+      (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 x cache0 r aC []
+  in
+  let (p0, r') = p in
+  let (p1, c1) = p0 in
+  let (p2, x1) = p1 in
+  let (result, k') = p2 in
+  (match result with
+   | Some p3 ->
+     let (t2, mf) = p3 in
+     let mi = iindex ic.ic_nix mf in
+     let q =
+       match po with
+       | Some p4 -> skip_qi t2 p4 chd mf
+       | None -> (fun _ -> false)
+     in
+     let (p4, ch0) = next_step_qk c1 q t2 mi ic.ic_icns mi in
+     let (p5, rm) = p4 in
+     let (p6, ad) = p5 in
+     let (t3, m2) = p6 in
+     let adds = norm ad in
+     let dels = norm (List.append [] rm) in
+     ((((((Some ((((((iclear_n t3 irs m2),
+     (List.append [] (List.append ch0 irs))), adds), dels),
+     (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'), x1),
+     (secondary_without irs c1)), r'), aC')
+   | None -> (((((None, k'), x1), []), []), aC'))
 
 (** val citick_go_agg :
     aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
@@ -32954,7 +33053,7 @@ let citick_go_agg cf budget ic po fuel t0 m chd inputs k0 cache0 r aC =
     let irs = fact_rels inputs in
     let (t1, m1) = iadd inputs (t0, m) in
     let (p, aC') =
-      irun_agg cf ic budget (secondary_allowed ic) fuel 0 ic.ic_isps
+      irun_agg_sec cf ic budget (secondary_allowed ic) fuel 0 ic.ic_isps
         (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 cache0 r aC []
     in
     let (p0, r') = p in
@@ -34448,6 +34547,55 @@ let topk_heads ic =
 let tk_init ic =
   { tk_heads = (topk_heads ic); tk_colls = []; tk_wins = []; tk_state = [] }
 
+(** val istratum_topk_h :
+    int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap ->
+    rcache -> tk_cache -> secondary_cache -> rec_cache -> (int -> kindex
+    option) -> ((((itab * imap)
+    option * rcache) * tk_cache) * secondary_cache) * rec_cache **)
+
+let istratum_topk_h budget allowed nh fuel isp t0 m k0 tk cache0 r hint =
+  if isp.is_sp.sp_own
+  then let (p, r') =
+         istratum_secondary budget allowed fuel isp t0 m k0 cache0 r
+       in
+       let (res0, c') = p in (((res0, tk), c'), r')
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> ((((None, k0), tk), cache0), r))
+          (fun _ ->
+          let m1 = iindex_cols isp.is_cix (iindex_h hint isp.is_ix m) in
+          let (p, cache') =
+            topk_outputs budget allowed nh t0 m1 isp.is_iprs tk cache0
+          in
+          let (fs, tk') = p in
+          (((((Some (iadd fs (t0, m1))), k0), tk'), cache'), r))
+          fuel)
+
+(** val run_topk : int -> (rel -> bool) -> rel list -> tk_cache srun **)
+
+let run_topk =
+  istratum_topk_h
+
+(** val citick_go_aggtk :
+    aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
+    -> db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+    ((((id_result
+    option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache **)
+
+let citick_go_aggtk cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC =
+  let (p, aC') =
+    citick_go_aggx (run_topk budget (secondary_allowed ic) (nh_of ic)) cf ic
+      po fuel t0 m chd inputs k0 tk cache0 r aC
+  in
+  let (p0, r') = p in
+  let (p1, c') = p0 in
+  let (p2, tk1) = p1 in
+  let (res0, k') = p2 in
+  (match res0 with
+   | Some _ ->
+     (((((res0, k'), { tk_heads = tk1.tk_heads; tk_colls = tk1.tk_colls;
+       tk_wins = []; tk_state = tk1.tk_state }), c'), r'), aC')
+   | None -> (((((res0, k'), (tk_reset tk1)), c'), r'), aC'))
+
 (** val citick_go_pages :
     aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
     -> db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
@@ -34462,8 +34610,12 @@ let citick_go_pages cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC =
     in
     let (p0, r') = p in let (p1, c') = p0 in ((((p1, tk), c'), r'), aC')
   | _ :: _ ->
-    ((citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r),
-      acache_empty)
+    (match cf.cf_hints with
+     | [] ->
+       ((citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r),
+         acache_empty)
+     | _ :: _ ->
+       citick_go_aggtk cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC)
 
 type carry =
 | CNone0
