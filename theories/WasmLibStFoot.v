@@ -12,7 +12,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibFoot.
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
-From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall.
+From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosureInst.
 Import ListNotations.
 
 Theorem st_inst_okF : forall p ats rt f, st_inst p ats = Some (rt, f) ->
@@ -51,7 +51,8 @@ Proof.
         | apply roweqL_instF
         | apply WasmAppendPCall.append_instF; assumption
         | apply WasmPrimCmp.cmp_ii_instF
-        | apply WasmPrimCmpRow.cmp_pair_instF ].
+        | apply WasmPrimCmpRow.cmp_pair_instF
+        | apply WasmClosureInst.closure_instF_arr | apply WasmClosureInst.closure_instF_ref ].
 Qed.
 
 Theorem proved_lib_st_okF : lib_okF GirWasm.alloc proved_lib_st.

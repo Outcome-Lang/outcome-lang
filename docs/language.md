@@ -660,6 +660,16 @@ group-less count, or that a sum equals some other sum, is not proved. When a res
 depends on one, answer the empty case with its own rule. `runtime/test/aggregates_agree.ml`
 compares the four aggregates with direct counts over the matching facts on random data.
 
+Between ticks, the incremental evaluator keeps such an aggregate up to date instead of
+recomputing it (`theories/AggMaint.v`, `AggTick.v`): when the collect's body is one atom
+of a state relation followed by negations of state relations, guards and `x = e`
+bindings, a store counts, for every group and value, the facts that give it, with each
+group's count, sum and extremes. A tick's writes change only the groups they touch
+(removing and adding the pairs of the facts that came, left, or are reached through a
+negated atom), and the collect and fold strata are then answered from the store. That is
+proved to give exactly the facts the evaluation would; any other aggregate is evaluated as
+before. The stores hold at most 16 times `OL_SECONDARY_INDEX_ROWS` values in all.
+
 **Pages.** There is no `limit`: a page is a window of positions of a collected list,
 read with `enumerate` (below) and two guards on the position:
 
@@ -685,7 +695,8 @@ Both are proved to give exactly the facts of the ordinary evaluation (`TopK.v`,
 `topk_plan_out_eq`); `runtime/test/topk_pages.ml` compares them with the reference
 evaluator on pages at the start, middle and end, past the end, with ties and duplicates.
 Other shapes (a window bound on one side only, the enumerated list built some other way,
-several groups in one tick) are evaluated as written.
+several groups in one tick) are evaluated as written. A program with such a page does not
+also keep its aggregates in stores (the two are not combined yet): they are evaluated as written.
 
 ### Recursion and strata
 

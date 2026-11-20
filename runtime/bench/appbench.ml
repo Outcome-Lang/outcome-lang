@@ -330,6 +330,11 @@ let engine backend p initial f =
           (match C.wasm_compile fuel p with
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
            | None -> raise (Refused "the proved Wasm profile refuses this program"))
+        else if Girwasm.skip_on then
+          (* OL_WASM_SKIP=1: GirSkipW.genw's code (strata skipping) *)
+          (match C.genw fuel p with
+           | Some k -> k, Girwasm.prepare_carried p k
+           | None -> raise (Refused "genw does not cover this program"))
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in

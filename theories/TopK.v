@@ -37,6 +37,7 @@
     calls it for programs without such a rule. *)
 From Stdlib Require Import List String Bool ZArith Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan ReadPlan GridPlan IvmTick IdMap IncrMemo SecondaryOrder SecondaryIndex RecIndex SecondaryTick SparseIndex SecondaryPatch.
+From OC Require AggMaint AggTick.
 Import ListNotations.
 Open Scope list_scope.
 
@@ -1472,3 +1473,47 @@ Definition tk_init (ic : icplan) : tk_cache := mk_tk (topk_heads ic) [] [].
 
 Print Assumptions topk_plan_out_eq.
 Print Assumptions citick_go_topk_spec.
+
+(** ** With the aggregate stores
+
+    A program with an enumerated collect ([tk_heads]) runs the tick here;
+    any other runs [AggTick.citick_go_agg], which serves aggregate strata
+    from group stores. The two caches are not combined: on the first kind
+    the stores are left empty, which they stand for trivially. *)
+Definition citick_go_pages (cf : AggTick.aconf) (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
+  (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (tk : tk_cache) (cache : secondary_cache)
+  (R : rec_cache) (AC : AggTick.acache)
+  : ((((option id_result * rcache) * tk_cache) * secondary_cache) * rec_cache) * AggTick.acache :=
+  match tk_heads tk with
+  | [] =>
+      let '(res, K', c', R', AC') := AggTick.citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC in
+      (res, K', tk, c', R', AC')
+  | _ :: _ =>
+      let '(res, K', tk', c', R') := citick_go_topk budget ic Po fuel T M chd inputs K tk cache R in
+      (res, K', tk', c', R', AggTick.acache_empty)
+  end.
+
+Theorem citick_go_pages_spec : forall cf budget ic Po fuel T M chd inputs K tk cache R AC p m s,
+  icplan_ok ic -> ic_cp ic = cplan_of p -> StronglySorted flt s ->
+  strata_sep (strata p) (AggTick.nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (AggTick.nh_of ic)) m s ->
+  (forall x, In x (fact_rels inputs) -> ~ In x (AggTick.nh_of ic)) ->
+  rcache_ok K -> AggTick.agg_ok ic AC s ->
+  fst (fst (fst (fst (fst (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC))))) =
+    citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst (fst (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC)))))) /\
+  AggTick.agg_ok ic (snd (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC)) s.
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K tk cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin HK HAC.
+  unfold citick_go_pages. destruct (tk_heads tk) as [|h0 hs].
+  - pose proof (AggTick.citick_go_agg_spec cf budget ic Po fuel T M chd inputs K cache R AC p m s
+                  Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin HK HAC) as S.
+    destruct (AggTick.citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC) as [[[[res K'] c'] R'] AC'].
+    exact S.
+  - pose proof (citick_go_topk_spec budget ic Po fuel T M chd inputs K tk cache R HK) as S.
+    destruct (citick_go_topk budget ic Po fuel T M chd inputs K tk cache R) as [[[[res K'] tk'] c'] R'].
+    cbn [fst snd] in S |- *. destruct S as [S1 S2]. split; [exact S1 | split; [exact S2 |]].
+    intros e He. destruct He.
+Qed.
+
+Print Assumptions citick_go_pages_spec.

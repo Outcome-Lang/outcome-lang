@@ -51,7 +51,7 @@ let () =
   let digest = ref "" and kind = ref "none" in
   for rep = 1 to reps do
     let st = Server.load_state p ~db_path:None in
-    kind := (match Server.Cur.gen st.Server.cur with Some KH -> "h (in place)" | Some KM -> "m" | Some KC -> "c" | None -> "default");
+    kind := (match Server.Cur.gen st.Server.cur with Some KH -> "h (in place)" | Some KM -> "m" | Some KW -> "w (skipping)" | Some KC -> "c" | None -> "default");
     let outs = Buffer.create 4096 in
     List.iter
       (fun (rid, ev) ->

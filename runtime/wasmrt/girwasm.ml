@@ -56,6 +56,24 @@ let theorem_profile =
   && Sys.getenv_opt "OL_WASM_RETAIN" <> Some "1"
   && Sys.getenv_opt "OL_WASM_VARIANT" = None
   && Sys.getenv_opt "OL_WASM_FUSE_EXP" = None
+(* OL_WASM_SKIP=1: compile [GirSkipW.genw]'s code (strata skipped when
+   what they read did not change; every carried value a table) instead of
+   [genh_checked]'s. UNPROVED composition: genw's code refines [tick]
+   (GirSkipW.genw_tick_spec), and the compiler is the proved one, but the
+   carried-step theorem (GirWasmCarriedStep, GirWasmEndToEnd) is stated for
+   genh_checked's code only. Not under OL_WASM_LIB=proved. *)
+let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
+
+(* The step epilogue of [GirWasmKeepView.compile_carried_v] (UNPROVED,
+   opt-in): an array result that is its table's own untouched rows keeps
+   its low-water word, so its strings are not checked again. On with
+   OL_WASM_SKIP=1 (genw returns unchanged tables as such views), or with
+   OL_WASM_KEEPVIEW=1; OL_WASM_KEEPVIEW=0 turns it off. *)
+let keep_view = match Sys.getenv_opt "OL_WASM_KEEPVIEW" with
+  | Some "1" -> not proved_only
+  | Some "0" -> false
+  | _ -> skip_on
+
 let reach_cache = not proved_only && (match Sys.getenv_opt "OL_WASM_FUSE" with Some ("rc" | "rc0") -> true | _ -> false) && Reachcache.enabled ()
 
 (* Diagnostic counters of the last registered instance: hits, misses,
@@ -188,8 +206,12 @@ let blib : C.prim_lib =
           | _ -> blib.C.pl_inst pr ats) }
   | _ -> blib
 
-(* The reach rewrite is proved; its BFS implementation is experimental.
-   Keep it out of the proved-only library, including proved_ins. *)
+(* The reach rewrite is proved, and so is its BFS instance
+   [WasmClosure2.f_closure2] (WasmClosureInst: inst_ok and inst_okF), which
+   WasmLib.st_inst answers for PClosure: the proved-only library (and
+   proved_ins) has it from there, unwrapped. Outside the proved-only library
+   only: the bounded memo (Reachcache.wrap, unproved) and
+   OL_WASM_CLOSURE=1's [WasmClosure.f_closure] (unproved, A/B). *)
 let blib : C.prim_lib =
   if proved_only then blib else
   { blib with C.pl_inst = (fun pr ats ->
@@ -200,9 +222,9 @@ let blib : C.prim_lib =
           (match C.prim_rt pr ats with
            | Some rt ->
                let eref = e = C.YRef r2 in
-               (* [WasmClosure2.f_closure2]: the same search with one pass
-                  over the edges per call instead of four; OL_WASM_CLOSURE=1:
-                  [WasmClosure.f_closure] (A/B). Both unproved. *)
+               (* [WasmClosure2.f_closure2] (proved): the same search with
+                  one pass over the edges per call instead of four;
+                  OL_WASM_CLOSURE=1: [WasmClosure.f_closure] (A/B, unproved). *)
                let f = if Sys.getenv_opt "OL_WASM_CLOSURE" = Some "1" then C.f_closure eref else C.f_closure2 eref in
                Some (rt, if reach_cache then Reachcache.wrap eref f else f)
            | None -> None)
@@ -214,6 +236,51 @@ let blib : C.prim_lib =
         match blib.C.pl_inst p args with
         | Some _ as found -> found
         | None -> Desktop_prims.instance p args) }
+
+(* [PTabEq] (UNPROVED instance, used by [GirSkipW.genw]'s head flags):
+   whether two arrays of flat rows hold the same rows in order. Equal
+   counts, then each pair of rows by the row comparison [WasmRows.cmpb]
+   (as [WasmLib.f_rowcmp_g]; function 1 is the library's string
+   comparison; [WasmRowsList.cmpbL] for rows with list columns, as
+   [f_rowcmpL]). Parameters 0 pa, 1 na, 2 pb, 3 nb; locals 4 the index,
+   5 and 6 the rows' addresses, 7 scratch. An array of the empty type has
+   no rows: then the counts decide. Two views of the same rows (a skipped
+   stratum's head against its cached table: GirSkip.head_flag compares
+   them on every tick) are equal at once, as [tabs_eqb] of a table with
+   itself is ([GirSkip.tabs_eqb_refl]), without reading the rows. *)
+let f_tabeq_rows (cmp : int -> int -> int -> int -> C.gty list -> C.instr) (ts : C.gty list) : C.func =
+  let z n = Big_int_Z.big_int_of_int n in
+  let rs = C.msize (C.YT ts) in
+  let addr base = [C.ILocalGet base; C.ILocalGet 4; C.IConst (C.I32, rs); C.IBin (C.I32, C.BMul0); C.IBin (C.I32, C.BAdd0)] in
+  { C.fn_params = [C.I32; C.I32; C.I32; C.I32]; C.fn_results = [C.I32]; C.fn_locals = [C.I32; C.I32; C.I32; C.I32];
+    C.fn_body =
+      [C.ILocalGet 1; C.ILocalGet 3; C.IRel (C.I32, C.RNe); C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
+       C.ILocalGet 0; C.ILocalGet 2; C.IRel (C.I32, C.REq); C.IIf0 (None, [C.IConst (C.I32, z 1); C.IReturn], []);
+       C.IConst (C.I32, z 0); C.ILocalSet 4;
+       C.IBlock (None, [C.ILoop (None,
+         [C.ILocalGet 4; C.ILocalGet 1; C.IRel (C.I32, C.RGeU); C.IBrIf 1]
+         @ addr 0 @ [C.ILocalSet 5] @ addr 2 @ [C.ILocalSet 6]
+         @ [cmp 1 5 6 7 ts; C.IEqz C.I64; C.IEqz C.I32; C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
+            C.ILocalGet 4; C.IConst (C.I32, z 1); C.IBin (C.I32, C.BAdd0); C.ILocalSet 4; C.IBr 0])]);
+       C.IConst (C.I32, z 1)] }
+
+let f_tabeq_counts : C.func =
+  { C.fn_params = [C.I32; C.I32; C.I32; C.I32]; C.fn_results = [C.I32]; C.fn_locals = [];
+    C.fn_body = [C.ILocalGet 1; C.ILocalGet 3; C.IRel (C.I32, C.REq)] }
+
+let flat_gty (t : C.gty) = match t with C.YI | C.YS | C.YB | C.YU -> true | _ -> false
+
+let blib : C.prim_lib =
+  if proved_only then blib else
+    { blib with C.pl_inst = (fun p args ->
+        match blib.C.pl_inst p args with
+        | Some _ as found -> found
+        | None ->
+            match p, args with
+            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when a = b && List.for_all flat_gty a -> Some (C.YB, f_tabeq_rows C.cmpb a)
+            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when C.cmp_row a b -> Some (C.YB, f_tabeq_rows C.cmpbL a)
+            | C.PTabEq _, ([C.YA C.YBot; C.YA _] | [C.YA _; C.YA C.YBot]) -> Some (C.YB, f_tabeq_counts)
+            | _ -> None) }
 
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =
@@ -843,11 +910,24 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
   in
   go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
 
+(* The carried tables' column types: the state relations', or for
+   [GirSkipW.genw]'s code (its cache tables are named by strings of '~',
+   [GirSkipW.wnames]) [GirSkipW.genw_sts]. *)
+let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
+  if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then C.genw_sts p
+  else schemas p k.C.gk_states
+
 (* the module of a gcodec's three programs *)
 let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
-  match schemas p k.C.gk_rels, schemas p k.C.gk_states, schemas p k.C.gk_outs with
+  match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
-      let rows = outs @ sts @ sts in
+      (* each carried table's added and removed rows: a table with a list
+         column is one of genw's cache tables, which add and remove none,
+         so its rows are given no columns (the compiler's row results are flat) *)
+      let flat_ty (t : C.ty) = match t with C.TInt | C.TBool | C.TStr | C.TUnit -> true | _ -> false in
+      let pseudo (r : C.rel) = String.length r > 0 && r.[0] = '~' in
+      let rsts = List.map2 (fun r ts -> if pseudo r && not (List.for_all flat_ty ts) then [] else ts) k.C.gk_states sts in
+      let rows = outs @ rsts @ rsts in
       if Sys.getenv_opt "OL_WASM_DIAG" = Some "2" then begin
         (* the step program's shape: each definition and the main, shallowly *)
         List.iteri (fun i d -> Printf.eprintf "diag step def %d: %s
@@ -864,7 +944,9 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
         blib.C.pl_inst pr ats) } in
       let compile = if not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1")
-        then Structured_codegen.carried else C.compile_carried in
+        then Structured_codegen.carried
+        else if keep_view then (fun lib st ld dm ins sts rows -> C.compile_carried_v lib st ld dm ins sts rsts rows)
+        else C.compile_carried in
       match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
@@ -982,7 +1064,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1169,6 +1251,11 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
   let last_rows = ref None in
   (* clear, then the tables built from [facts]; the carried region's size
      after it is the live size *)
+  (* set by a load: the next step runs every stratum of genw's code (its
+     caches are not from a tick) and may keep its whole arena (a cache table
+     with a list column); that step's carried size becomes the live size,
+     instead of reclaiming at once and loading again *)
+  let fresh_load = ref false in
   let load_facts facts =
     cache_clear ();
     match Wasmrt.call clear [||] with
@@ -1176,7 +1263,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         match write_in base c_sts facts with
         | Some at when Wasmrt.call load [| at |] <> None -> (
             match Wasmrt.call reset [||] with
-            | Some top -> bottom := base; live := top - base; next_base := -1; cache_reserve top
+            | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; cache_reserve top
             | None -> false)
         | _ -> false)
     | None -> false
@@ -1189,6 +1276,8 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     next_base := -1;
     match Wasmrt.global_get i ctop with
     | -1 -> valid := false
+    | top when !fresh_load && skip_on ->
+        fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in
         let ok =
@@ -1400,6 +1489,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if skip_on then
+    match C.genw fuel p with
+    | None -> Error "no strata-skipping code for this program (GirSkipW.genw)"
+    | Some k -> prepare_carried ?cache_dir p k
   else
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"

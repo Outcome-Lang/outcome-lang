@@ -284,12 +284,21 @@
    (setenv OL_WASM_LIB proved_ins (setenv OL_WASM_FUSE 1 (run %{test} ../../../../bench/suite/report_kept.ol))))))
 
 ; Experimental reach closure and memo against the reference evaluator.
+; The reach closure (proved, WasmClosureInst) and its memo (unproved)
+; against the reference evaluator.
 (test
  (name wasm_reach)
  (modules wasm_reach)
  (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm)
  (action (setenv OL_GEN check
           (setenv OL_WASM_FUSE rc (setenv OL_WASM_REACH_CACHE 1 (run %{test}))))))
+
+; The proved-only library has the proved closure, for both edge layouts,
+; and not the memo.
+(rule
+ (alias runtest)
+ (action (setenv OL_WASM_LIB proved
+          (setenv OL_WASM_FUSE rc (setenv OL_WASM_REACH_CACHE 1 (run %{exe:wasm_reach.exe} --proved-guard))))))
 
 ; The proved stateful library must compile generated programs with tables;
 ; a closed theorem over only state-free programs is not enough coverage.

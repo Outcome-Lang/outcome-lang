@@ -94,6 +94,117 @@ semantic half of the insertions (4) is proved. Tickets are named in the
    `run_defs_erase`). That is `pins_pre`'s `prim_sem` and order conjuncts
    and `ir_step`'s success at the insertion tables.
 5. **Open: the suffix run itself** (step 3 below), on top of 2.
+## Strata skipping on the Wasm step (2026-11-16, branch `speed/wasmincr`, #237/#117)
+
+**Problem.** The Wasm step compiles `genh_checked`'s code, which runs every
+stratum and rebuilds every state table without a copy rule on every tick,
+and the epilogue then moves each rebuilt table into the gap (O(table)
+copies, and the carried region grows by the whole table: feed's 13
+reclaims). So a tick that changes nothing costs O(state)
+(`bench/apps/shapes-2026-11-16.md`: tally read 45 ms, ledger read 86 ms,
+rejected feed command 7.9 ms at 100k rows; incr 1-16 us).
+
+**Target.** A tick costs its inputs plus the strata they reach, as on incr:
+a tick that changes nothing costs O(inputs + relations + carried tables),
+independent of the rows.
+
+**Design: `GirSkipW.genw`, genm's skipping in a carried shape the Wasm
+compiler takes.** genm (`GirSkip`, proved: `genm_tick_spec`) already skips
+a stratum whose relations' flags are clear and keeps the next table of a
+state relation whose next rules read nothing flagged. It cannot be compiled
+by `compile_carried` as it stands: its carried values include `n + 1`
+booleans (the compiler carries only tables), its skip branches return the
+carried tables (`YRef`) in a tuple whose other branch has arrays (`join`
+refuses `YA`/`YRef` inside a tuple; `jc` coerces only at the top of a
+branch), its load returns `PArr [XNil]` (type `YA YBot`, not the declared
+row type `tab_type_ok` wants), and `PTabEq` has no library instance.
+`genw` keeps genm's stratum and next-state code (`skip_strata` /
+`skip_stratum` / `skip_next` / `cgk_one`, reused unchanged with their
+proofs) and changes only the frame around them:
+- every carried value is a table: the k state tables, the m tables of the
+  cached heads, and one flags table holding a single row of `n + 1`
+  booleans (each relation's flag, then "the head tables are from a tick");
+  the codec's `gk_states` lists them as relations (`%h.<head>`, `%flags`,
+  names no program can declare), so `genc_load`/`genc_tick`/the host see
+  `k + m + 1` ordinary carried tables whose added and removed rows are
+  always empty (`XNil`), and the dump gives no facts for them;
+- each carried table is first read through a view definition
+  `XIf true (XGlob c) (PArr [XNil])` (in Wasm a `YA` view of the header,
+  `coerce`; in GIR the carried value), and genm's code gets the views where
+  it had the carried globals, so both branches of its tuples are arrays;
+- a stratum is cached when its heads have flat columns, or columns that
+  are lists of flat values or of right-nested pairs of them and it reads
+  no input (an aggregate's collect, `h#aggN(..., xs)`, which every
+  aggregate expands to; first measured without this, tally and ledger
+  reads stayed O(rows) because those collects ran every tick); the others
+  run every tick but flag their heads with the stratum's dirty flag
+  (`plain_stratum`: a stratum whose relations kept their facts computes the
+  same heads, `saturate_ref_frame`), so their readers are still skipped.
+  A cache table with a list column has its added/removed rows given no
+  columns (they are always empty; the row results stay flat), and when the
+  step rewrites it the epilogue keeps the whole arena (`deep_keep`: the
+  flat epilogue copies strings, not list cells); the host takes the carried
+  size after the first step following a load as the live size, so that
+  step's kept arena does not trigger a reclaim (and another load) at once;
+- the load builds every table from its input rows (`PArr [enc_rows i ts]`,
+  correctly typed; the host passes no rows for the cache tables) and the
+  flags row all set, not from a tick: after a load or a reclaim the first
+  tick runs every stratum;
+- `PTabEq` (does a recomputed head equal the cached one; stops change
+  cascading) gets an instance in the default library.
+The cost of a tick that changes nothing: n flag reads from one row, one
+`any_flag` per stratum and per state relation, the strata the inputs
+reach, the flags row rebuilt, and the epilogue's O(1) per carried table
+(see the next point for string tables).
+
+**Epilogue.** An unchanged table comes back as a `YA` view of its own
+carried rows. `cstep`'s epilogue sets the low-water word of every `YA`
+result to 0, so `keep_tab` walks every row of a table with a string column
+(O(rows) reads, no copies). `GirWasmKeepView.compile_carried_v` (opt-in
+copy of `compile_carried`, UNPROVED, on with `OL_WASM_SKIP=1`) saves each
+header's row pointer at the step's start and keeps the low-water word for
+a `YA` result whose pointer is the saved one and whose count is at most
+the word (those rows were not written in the step, so their strings are
+below global 1 already), else 0 as before; `deep_keep` keeps the arena for
+a rewritten table with a list column. The `PTabEq` instance answers at
+once for two views of the same rows (`head_flag` compares every cached
+head with itself when its stratum is skipped).
+
+**Status (2026-11-17, `speed/wasmincr` 0b7e58c).** Built and measured
+([bench/apps/wasm-skip-2026-11-16.md](../../../bench/apps/wasm-skip-2026-11-16.md)):
+on the skip path the four no-change ticks (tally read, ledger read, a
+rejected feed command, join-good's unknown customer) cost 1-3 us at 1k,
+10k and 100k rows (genh's code: up to 58 ms at 100k); a rejected retract
+right after a page grows 1.2 to 16.9 us (incr 4.1 to 14.8). Friendzi:
+0.94 times incr at 10 lobbies, 1.17 times at 50 (genh's code: 1.46 and
+2.13); string comparison is half the instructions there and an event's
+stratum still runs for every lobby. Proved and closed: `genw_load_spec`,
+`genw_tick_spec`, `plain_stratum_ok`, `wstrata_ok`, `GirServer` with `KW`;
+`GirWasmEndToEnd` unchanged and closed. Not proved (tickets): the Wasm
+composition for genw (#257), the `PTabEq` instance (#258), the keep-view
+epilogue (#259). Equality lookups (#117's second half) not started.
+
+**Proof plan.**
+- Stays inside existing theorems: genm's per-stratum and next-state
+  theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,
+  `cgk_one_ok`), the compiler (`compile_carried` unchanged), the library
+  instances, `GirWasmEndToEnd` (untouched: the proved profile still
+  compiles `genh_checked`).
+- New, proved in this branch: `GirSkipW.genw_load_spec`/`genw_tick_spec`
+  (genw's code refines `tick`, invariant `crepw`), `plain_stratum_ok`, and
+  the server kind `KW` (`GirServer.gst_tick_spec` covers it).
+- New and NOT proved yet (opt-in, `OL_WASM_SKIP=1`): that the Wasm module
+  of genw's code computes `genc_tick` (`GirWasmCarriedStep` and the load are
+  stated for `genh_checked`; they need the generator abstracted to its
+  shape facts, then genw's shape: views of carried tables as `YA` results
+  in the suffix, `XGLet` and `PTabEq` in the footprint fragment), the
+  `PTabEq` instance's contract, and `cstep_v`'s epilogue.
+
+**Then (#117 second half): equality lookups.** A join on a non-first
+column scans (join-good: 347 us at 100k). Carry, per (relation, column)
+the planner asks for, a permutation table sorted by that column (a cached
+head of the stratum that reads it, rebuilt only when the relation changes)
+and let `cg_rule` use `PBsearch` on it; same proof shape as a cached head.
 
 ## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
 
@@ -439,17 +550,41 @@ Three changes, each with an A/B switch:
   start, the count as a difference, the sum by a loop, and the response
   row. `crw_ok`, `fuse_count_ok`, `fuse_count_step_ok`. `=rc0` is the
   previous `=rc`.
-- `WasmClosure2.f_closure2` (UNPROVED; the closure instance under `=rc`,
-  `OL_WASM_CLOSURE=1` selects `WasmClosure.f_closure`): one pass over the
-  edges (order check, id range, runs) instead of four. Like the old
-  instance it is excluded from `OL_WASM_LIB=proved`.
+- `WasmClosure2.f_closure2` (proved: `WasmClosureInst.closure_inst` and
+  `closure_instF`, the edges an array or a carried table; the closure
+  instance under `=rc`, `OL_WASM_CLOSURE=1` selects the unproved
+  `WasmClosure.f_closure`): one pass over the edges (order check, id range,
+  runs) instead of four. It is `WasmLib.st_inst`'s `PClosure` instance, so
+  `OL_WASM_LIB=proved` has it; the bounded memo (`Reachcache.wrap`,
+  `OL_WASM_REACH_CACHE=1`) stays outside the proved library.
 
 `ClosureSet` proves the value level of the BFS (`cl_go_is_depth`: the
 result is the sorted list of the table's rows and the reached rows, and the
 fuel needed is the deepest level plus two, whatever order the search visits
-nodes in). The machine-code proof of `f_closure2` (an `inst_ok`/`inst_okF`
-instance) and a sparse-id representation remain open (tickets #201,
-#202); #203 is the quiet-machine comparison with Node.
+nodes in). The machine-code proof of `f_closure2` is done (#201, #223,
+2026-11-16; `f_closure2` itself unchanged): `theories/WasmClosure*.v`
+prove the scans, the edge range and run index, the setup
+(`WasmClosureSetupAll.setup_ok`), the search (edge, queue and level
+loops: marked = `creach`, depth bounded by the levels), the marking,
+queueing, key choice and emit loops, the key loop (`WasmClosureMain`:
+`key_body_ok`, `keys_ok`, `main_ok`, the emitted keys contiguous at the
+arena top, with the value-level invariant `WasmClosureKeys.KINV`), and the
+instance (`WasmClosureInst`: the result is `cl_go`'s by
+`ClosureSet.cl_go_is_depth`, fresh above the arena top). Open: a
+sparse-id representation (#202), the fused reach step under
+`GirWasmEndToEnd`'s theorem profile (#240), and #203, the quiet-machine
+comparison with Node. Proofs in these files check membership of local
+numbers by computation (`in_b`, `incl_b`): `tauto` in their large
+contexts runs for many minutes.
+
+Reach-200 with the graph kept (`OL_WASM_FUSE=rc`, 2026-11-17, shared
+machine, medians of three alternating benchq launches, every response
+checked): `OL_WASM_LIB=proved` still refuses it, for one instance only,
+`PInsRows` on `[ref<(int, int)>; list<(int, int)>]` (the in-place insertion
+of the kept edges, proved under its own frame contract, #221/#224);
+`OL_WASM_LIB=proved_ins` (proved instances only, that insertion included)
+runs it as fast as the mixed library: 3.60 against 3.48 us a request
+(reachcachebench single), 3.73 against 3.83 us (suite, `OL_SUITE_RETAIN=1`).
 
 Wasm instructions per retained tick (reach-200, one source,
 `OL_WASM_VARIANT=p` over 33 ticks, an estimate that counts each executed

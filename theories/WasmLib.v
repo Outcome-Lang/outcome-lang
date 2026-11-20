@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -776,6 +776,12 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PGroupFoldT _ _ _ _ _ _, _ => WasmTabFoldPCall.tabfold_st p ats
   (* the fusion pass's group fold over pairs [((k), (a, b))] ([WasmGroupFoldPCall.gfold_st]) *)
   | PGroupFold _ _ _ _, _ => WasmGroupFoldPCall.gfold_st p ats
+  (* the reach pass's closure on rows of two integers, by breadth-first
+     search ([WasmClosureInst]), the edges an array or a carried table *)
+  | PClosure _, [YA (YT [YI; YI]); YA (YT [YI; YI]); YA (YT [YI; YI]); YI] =>
+      Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 false)
+  | PClosure _, [YA (YT [YI; YI]); YA (YT [YI; YI]); YRef (YT [YI; YI]); YI] =>
+      Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 true)
   | _, _ => None
   end.
 
@@ -820,7 +826,8 @@ Proof.
         | apply roweqL_inst; [reflexivity | assumption]
         | apply WasmAppendPCall.append_inst; assumption
         | apply WasmPrimCmp.cmp_ii_inst
-        | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption] ].
+        | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption]
+        | apply WasmClosureInst.closure_inst_arr | apply WasmClosureInst.closure_inst_ref ].
 Qed.
 
 Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.
