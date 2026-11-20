@@ -499,4 +499,132 @@ Proof.
   rewrite (lslice_frame _ _ _ _ _ Fr1 B0).
   eapply rflat_mono; [| exact Rg]. destruct Mo1 as [Sb _]. split; [exact Sb | lia].
 Qed.
+
+(** ** Where a next table's array comes from *)
+
+(** Table [k]'s array at the end ([pt], [ct]): its carried rows (the
+    header's at the end), or born during some definition's run. *)
+Definition tout (k : nat) (tk : list ty) (pt ct : Z) : Prop :=
+  (Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4)
+  \/ exists j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+       dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v /\
+       born_in (Z.to_N pt) (cap_hi tk pt ct) h1 h2 (mem_bytes (s_mem s2)) t ws v.
+
+Lemma dev_parts : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  cexp proved_lib_st db Gs1 [] d c1 = Some (t, cd, c2) /\ ext c2 cE /\
+  minv proved_lib_st db M cE Gs1 [] G1 [] (List.length (c_locals c1)) h1 s1 /\
+  seq (step M (exec F M)) cd s1 [] = ONormal s2 (rev ws) /\
+  grown (List.length (c_locals c1)) h1 s1 h2 s2 /\ geval G1 [] d = Some v /\
+  rflat (mem_bytes (s_mem s2)) h2 t ws v /\ grown (List.length (c_locals c0)) h0 s0 h1 s1.
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v
+    (ds1 & ds2 & code1 & ls3 & code2 & Eds & Lj & E1 & R1 & RD1 & Inv1 & Gr1 & Ed & X2 & R2 & Ty2 & Gr2 &
+     Ev & Rv & T3 & F3 & S3 & E2 & R3).
+  auto 10.
+Qed.
+
+(** A global before definition [j]: its slot at [j]'s start is its slot at the end. *)
+Lemma dev_slot : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  forall g tg kg, nth_error Gs1 g = Some (tg, kg) ->
+  lslice (s_locals s1) kg (nflat tg) = lslice (s_locals sd) kg (nflat tg).
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v Dev g tg kg Eg.
+  destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & _ & _ & _ & _ & _ & _ & _ & Fr1 & _).
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & Inv1 & _).
+  pose proof Inv1 as (_ & _ & _ & _ & _ & _ & BG & _).
+  unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+  symmetry. exact (lslice_frame _ _ _ _ _ Fr1 B0).
+Qed.
+
+Lemma dev_mem1 : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  forall x, x < h1 -> mem_bytes (s_mem s1) x = mem_bytes (s_mem sd) x.
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v Dev x Hx.
+  destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & _ & _ & _ & _ & _ & _ & [Sb _] & _).
+  symmetry. exact (Sb x Hx).
+Qed.
+
+Lemma dev_mem2 : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  forall x, x < h2 -> mem_bytes (s_mem s2) x = mem_bytes (s_mem sd) x.
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v Dev x Hx.
+  destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & _ & _ & _ & _ & _ & [Sb _] & _).
+  symmetry. exact (Sb x Hx).
+Qed.
+
+(** Global [g] of [Gs0]: its type in any definition's globals. *)
+Lemma dev_gs0 : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  forall g, (g < List.length Gs0)%nat -> nth_error Gs1 g = nth_error Gs0 g.
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v
+    (ds1 & ds2 & code1 & ls3 & code2 & Eds & Lj & E1 & _) g Hg.
+  destruct (cdefs_prefix _ _ _ _ _ _ _ _ E1) as [more ->]. rewrite nth_error_app1 by lia. reflexivity.
+Qed.
+
+(** Global [g] before definition [j]: its type there is its type at the end. *)
+Lemma dev_gsf : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
+  forall g, (g < List.length Gs0 + j)%nat -> nth_error Gs1 g = nth_error Gsf g.
+Proof.
+  intros j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v Dev g Hg.
+  destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (LGs1 & _ & _ & _ & [more ->] & _).
+  rewrite nth_error_app1 by lia. reflexivity.
+Qed.
+
+(** A table pipeline's words over a carried table: born, or its header's. *)
+Theorem enc_tout : forall T tk kT dT gk kk k pt ct,
+  (List.length Gs0 <= T)%nat -> nth_error ds (T - List.length Gs0) = Some dT -> tsf [gk] dT ->
+  (gk < List.length Gs0)%nat -> nth_error Gs0 gk = Some (YRef (tab_ty tk), kk) ->
+  nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
+  forallb flat_col tk = true ->
+  nth_error Gsf T = Some (YA (tab_ty tk), kT) -> lslice (s_locals sd) kT 2 = [V32 pt; V32 ct] ->
+  tout k tk pt ct.
+Proof.
+  intros T tk kT dT gk kk k pt ct LT EdT Pt Lgk Egk Slot Hdr Fl ET WT.
+  set (jT := (T - List.length Gs0)%nat) in *.
+  destruct (dev_exists jT dT EdT) as (Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Dev).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (LGs1 & _ & EGs & _ & _ & _ & Ws & _ & _ & _ & _ & L01 & _).
+  replace (List.length Gs0 + jT)%nat with T in EGs by (unfold jT; lia).
+  rewrite ET in EGs. injection EGs as <- EkT. subst kT.
+  change (nflat (YA (tab_ty tk))) with 2%nat in Ws. rewrite WT in Ws. subst ws.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (Comp1 & X2 & Inv1 & Run1 & Gr1 & Ev & Rv & Gr01).
+  assert (Ty : gtyped Gs1 (map ty_gty tk) [gk]).
+  { intros g [<- | []]. exists (YRef (tab_ty tk)), kk. rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev gk Lgk).
+    split; [exact Egk | right; reflexivity]. }
+  destruct (tsf_prov db [gk] dT Pt Gs1 [] c1 (map ty_gty tk) (YA (tab_ty tk)) cd c2 M F cE G1 [] s1 [] h1 s2
+    (rev [V32 pt; V32 ct]) (tab_ty_flat_cols' _ Fl) Ty Comp1 X2 Inv1 Run1)
+    as (hp' & v' & ws' & Gr' & St' & Ev' & Rv' & TP).
+  rewrite app_nil_r in St'. apply (f_equal (@rev val)) in St'. rewrite !rev_involutive in St'. subst ws'.
+  rewrite Ev in Ev'. injection Ev' as <-.
+  assert (Eh : hp' = h2) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr1)))]).
+  subst hp'.
+  cbn [tprov tab_ty] in TP.
+  destruct TP as [Born | (g & [<- | []] & [(t' & k' & Eg & Ew) | (te & k' & p & Eg & Ep & Ew)])].
+  - right. exists jT, dT, Gs1, c1, G1, s1, h1, (YA (tab_ty tk)), cd, c2, s2, h2, [V32 pt; V32 ct], v.
+    split; [exact Dev |].
+    exact (born_in_vector _ _ _ _ _ _ _ (tab_ty_flat_cols' _ Fl) Born Rv).
+  - rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev gk Lgk), Egk in Eg. injection Eg as <- <-.
+    change (nflat (YRef (tab_ty tk))) with 1%nat in Ew.
+    assert (L : List.length [V32 pt; V32 ct] = List.length (lslice (s_locals s1) kk 1)) by (rewrite Ew; reflexivity).
+    unfold lslice in L. rewrite length_firstn in L. cbn [List.length] in L.
+    pose proof (Nat.le_min_l 1 (List.length (skipn kk (s_locals s1)))). lia.
+  - rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev gk Lgk), Egk in Eg. injection Eg as _ <-.
+    (* the carried global's slot: its header *)
+    pose proof Inv0 as (_ & _ & _ & _ & _ & _ & BG0 & _).
+    unfold mbound in BG0. rewrite Forall_forall in BG0. pose proof (BG0 _ (nth_error_In _ _ Egk)) as B0. cbn [fst snd] in B0.
+    change (nflat (YRef (tab_ty tk))) with 1%nat in B0.
+    destruct Gr01 as (Fr01 & _ & _ & [_ Le01]).
+    rewrite (lslice_frame _ _ _ _ _ Fr01 B0), (lslice_one _ _ _ Slot) in Ep. injection Ep as <-.
+    rewrite N2Z.id in Ew. injection Ew as Ept Ect.
+    left. split.
+    + rewrite Ept. unfold ldN. f_equal. apply ld_ext. intros x Hx.
+      apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev). lia.
+    + rewrite Ect. apply ld_ext. intros x Hx. apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev). lia.
+Qed.
 End Outer.
+Timeout 300 Print Assumptions enc_tout.
