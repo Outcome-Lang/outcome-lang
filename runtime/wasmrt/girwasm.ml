@@ -1557,12 +1557,79 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
    holds code only; every instance made from it has its own store and memory. *)
 let prepare_carried ?cache_dir ?theorem p k =
   let* compiled = compile_carried ?cache_dir ?theorem p k in
-  Ok (k, compiled)
+  Ok (k, compiled, None)
+
+(* OL_WASM_SYMBOLS=1, on top of OL_WASM_SKIP=1 (W8; opt-in, UNPROVED end
+   to end until #257's open step obligation closes: theories/SymbolsWasm.v
+   states it relative to that obligation). The columns that
+   [Symbols.sym_cols] finds the program reading only by equality carry
+   integers: the module is genwx's code of the renamed program
+   ([SymbolsGir.gens]: [Symbols.sym_prog] with the host's [Wasmsym.sg]),
+   registered under the program's own genwx code, so the server and the
+   reference paths are unchanged; the hooks rename each tick's inputs and
+   the loaded state on the way in, and the step's and the dump's rows back,
+   each slot sorted again ([SymbolsGir.gens_tick_spec],
+   [SymbolsWasm.wasm_run_sound_sym]). OL_WASM_SYMBOLS_DIAG=1 prints the
+   columns. *)
+let symbols_on = skip_on && Sys.getenv_opt "OL_WASM_SYMBOLS" = Some "1"
+
+type symbols = { sy_tab : Wasmsym.t; sy_cols : (string * int) list; sy_k : C.gcodec }
+
+(* OL_WASM_SYMBOLS_DIAG=2: [Symbols.refine]'s rounds, each rule's reasons
+   ([Symbols.rule_bad]: the columns it makes the analysis give up) *)
+let symbols_diag (p : C.prog) =
+  let rules = List.concat p.C.strata @ p.C.next_rules in
+  let col (r, i) = Printf.sprintf "%s.%d" r i in
+  let rec go n cs =
+    let bad = List.concat_map (fun (r : C.rule) ->
+      match C.rule_bad cs r with
+      | [] -> []
+      | b -> Printf.eprintf "wasm symbols round %d: a rule of %s gives up %s
+" n r.C.head (String.concat " " (List.map col b)); b) rules in
+    if bad <> [] && n < 1000 then go (n + 1) (List.filter (fun c -> not (List.mem c bad)) cs) in
+  go 0 (C.str_cols p)
+
+let prepare_symbols ?cache_dir (p : C.prog) (fuel : int) =
+  match C.genwx fuel p with
+  | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"
+  | Some k ->
+      let tab = Wasmsym.create () in
+      match C.gens (Wasmsym.sg tab) fuel p with
+      | Some ((cols, ps), ks) when cols <> [] ->
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
+            Printf.eprintf "wasm symbols: %d columns: %s
+%!" (List.length cols)
+              (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
+          if ks.C.gk_rels <> k.C.gk_rels || ks.C.gk_states <> k.C.gk_states || ks.C.gk_outs <> k.C.gk_outs then
+            Error "symbols: the renamed program's code has other relations"
+          else
+            let* compiled = compile_carried ?cache_dir (C.ix_prog ps) ks in
+            Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k })
+      | _ ->
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
+          prepare_carried ?cache_dir (C.ix_prog p) k
+
+(* the instance seen through the renaming: inputs and loaded states
+   renamed, rows renamed back, each slot sorted again *)
+let symbols_carried (s : symbols) (c : carried) : carried =
+  let k = s.sy_k in
+  let ins = Wasmsym.slots s.sy_tab s.sy_cols k.C.gk_rels
+  and sts = Wasmsym.slots s.sy_tab s.sy_cols k.C.gk_states
+  and rows = Wasmsym.slots s.sy_tab s.sy_cols (k.C.gk_outs @ k.C.gk_states @ k.C.gk_states) in
+  let guard f x = try f x with Invalid_argument _ -> None in
+  { load = guard (fun facts -> c.load (sts facts));
+    step = (fun facts tabs -> guard (fun facts ->
+      match c.step (ins facts) tabs with Some (rs, ms) -> Some (rows rs, ms) | None -> None) facts);
+    dump = (fun tabs -> match c.dump tabs with Some rs -> guard (fun rs -> Some (sts rs)) rs | None -> None);
+    memory = c.memory }
 
 (* A new instance of [prepared], registered in the active Gir_hook context. *)
-let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled) =
+let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, sym) =
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
   let* instance = instantiate_carried ~sandbox ?fault ?max_memory compiled in
+  let instance = match sym with None -> instance | Some s -> symbols_carried s instance in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -1581,6 +1648,7 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if symbols_on then prepare_symbols ?cache_dir p fuel
   else if skip_on then
     match C.genwx fuel p with
     | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"

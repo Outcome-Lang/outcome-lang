@@ -55,6 +55,7 @@ From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseV
 From OC Require ShowKey GirFuseCount WasmClosure2.
 From OC Require ArtifactTranslation.
 From OC Require Codec.
+From OC Require Symbols SymbolsGir.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -727,6 +728,7 @@ Extraction "runtime/core/oc_core.ml"
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
+  Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
   GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p.

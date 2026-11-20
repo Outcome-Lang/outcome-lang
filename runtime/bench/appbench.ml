@@ -398,6 +398,12 @@ let engine backend p initial f =
             q
           end in
           (match Sys.getenv_opt "OL_WASM_IX" with
+           | _ when Girwasm.symbols_on ->
+             (* OL_WASM_SYMBOLS=1: the renamed program's module under the
+                program's own genwx code (Girwasm.prepare_symbols) *)
+             (match C.genwx fuel p with
+              | Some k -> k, Girwasm.prepare_symbols p fuel
+              | None -> raise (Refused "genwx does not cover this program"))
            | Some "0" ->
              (match C.genw fuel p with
               | Some k -> k, Girwasm.prepare_carried p k
