@@ -10531,6 +10531,10 @@ val ocore : ovl -> int option -> ge -> ge
 
 val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
 
+val gsize : ge -> int
+
+val ocap : int
+
 val dsub : ovl list -> ge -> ge
 
 val omem : ovl -> ge

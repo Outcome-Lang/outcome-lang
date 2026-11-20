@@ -119,6 +119,23 @@ Definition oscan (o : ovl) (kd : option nat) (kl kh i body : ge) : ge :=
 
 (** ** The rewrite *)
 
+(** Expression size: for the induction, and the scans' size guard. *)
+Fixpoint gsize (e : ge) : nat :=
+  match e with
+  | XVar _ | XGlob _ | XConst _ | XNil | XBail => 1
+  | XLet a b | XCons a b | XGLet a b => S (gsize a + gsize b)
+  | XWith es b => S (list_sum (map gsize es) + gsize b)
+  | XIf a b c | XCase a b c | XFoldR a b c | XMatchL a b c => S (gsize a + gsize b + gsize c)
+  | XTup es | XPrim _ es => S (list_sum (map gsize es))
+  | XProj _ _ a | XInl a | XInr a => S (gsize a)
+  | XRange a b c d | XWhile a b c d => S (gsize a + gsize b + gsize c + gsize d)
+  end.
+
+(** A scan's body longer than this is read over the merged table ([mat])
+    instead: [oscan] repeats its body, so nested scans would grow the
+    code exponentially. *)
+Definition ocap : nat := 300.
+
 Fixpoint dsub (D : list ovl) (e : ge) {struct e} : ge :=
   match e with
   | XGlob i => match ovl_of D i with Some o => mat o | None => e end
@@ -134,23 +151,26 @@ Fixpoint dsub (D : list ovl) (e : ge) {struct e} : ge :=
   | XCons a b => XCons (dsub D a) (dsub D b)
   | XFoldR l i b => XFoldR (dsub D l) (dsub D i) (dsub D b)
   | XRange lo hi i b =>
-      let dflt := XRange (dsub D lo) (dsub D hi) (dsub D i) (dsub D b) in
       match b with
       | XLet (XPrim PGet [XGlob t; XVar O]) body =>
+          (* the body rewritten once: the extracted code would otherwise
+             rewrite it again for each use, exponentially in the nesting *)
+          let db := dsub D body in
           match ovl_of D t with
           | Some o =>
-              if GirFuse.uses 1 body || GirFuse.uses 1 (dsub D body) then dflt else
+              let dflt := XRange (dsub D lo) (dsub D hi) (dsub D i) (XLet (XPrim PGet [mat o; XVar O]) db) in
+              if GirFuse.uses 1 body || GirFuse.uses 1 db || Nat.ltb ocap (gsize db) then dflt else
               match lo, hi with
               | XConst (GI Z0), XPrim PLen [XGlob t'] =>
-                  if Nat.eqb t t' then oscan o None (XConst GU) (XConst GU) (dsub D i) (dsub D body) else dflt
+                  if Nat.eqb t t' then oscan o None (XConst GU) (XConst GU) (dsub D i) db else dflt
               | XLet kl (XPrim (PBsearch n false) [XGlob t1; XVar O]), XLet kh (XPrim (PBsearch _ true) [XGlob t2; XVar O]) =>
-                  if Nat.eqb t t1 && Nat.eqb t t2 then oscan o (Some n) (dsub D kl) (dsub D kh) (dsub D i) (dsub D body)
+                  if Nat.eqb t t1 && Nat.eqb t t2 then oscan o (Some n) (dsub D kl) (dsub D kh) (dsub D i) db
                   else dflt
               | _, _ => dflt
               end
-          | None => dflt
+          | None => XRange (dsub D lo) (dsub D hi) (dsub D i) (XLet (XPrim PGet [XGlob t; XVar O]) db)
           end
-      | _ => dflt
+      | _ => XRange (dsub D lo) (dsub D hi) (dsub D i) (dsub D b)
       end
   | XWhile n s c b => XWhile (dsub D n) (dsub D s) (dsub D c) (dsub D b)
   | XGLet a b => XGLet (dsub D a) (dsub D b)
@@ -1054,19 +1074,6 @@ Proof.
     rewrite (in_range_le _ _ R Lr). reflexivity.
 Qed.
 
-(** ** Expression size, for the induction *)
-
-Fixpoint gsize (e : ge) : nat :=
-  match e with
-  | XVar _ | XGlob _ | XConst _ | XNil | XBail => 1
-  | XLet a b | XCons a b | XGLet a b => S (gsize a + gsize b)
-  | XWith es b => S (list_sum (map gsize es) + gsize b)
-  | XIf a b c | XCase a b c | XFoldR a b c | XMatchL a b c => S (gsize a + gsize b + gsize c)
-  | XTup es | XPrim _ es => S (list_sum (map gsize es))
-  | XProj _ _ a | XInl a | XInr a => S (gsize a)
-  | XRange a b c d | XWhile a b c d => S (gsize a + gsize b + gsize c + gsize d)
-  end.
-
 Lemma gsize_in : forall es e, In e es -> gsize e <= list_sum (map gsize es).
 Proof.
   induction es as [|x es IH]; intros e H; [destruct H |].
@@ -1095,10 +1102,11 @@ Proof.
   destruct e2 as [z | | | | | | | | | | | | | | | | | | | ]; try (left; reflexivity).
   destruct z; [| left; reflexivity].
   destruct es; [| left; reflexivity].
-  cbn [dsub].
+  cbn [dsub]. cbn [map dsub].
   destruct (ovl_of D t) as [o|] eqn:Eo; [| left; reflexivity].
   destruct (GirFuse.uses 1 body) eqn:Eu1; [left; reflexivity |].
   destruct (GirFuse.uses 1 (dsub D body)) eqn:Eu2; [left; reflexivity |]. cbn [orb].
+  destruct (Nat.ltb ocap (gsize (dsub D body))); [left; reflexivity |].
   destruct lo as [ | | c | kl lo2 | | | | | | | | | | | | | | | | ]; try (left; reflexivity).
   - (* the whole table *)
     destruct c as [ | | z | | | | | | | | ]; try (left; reflexivity). destruct z as [|zp|zn]; try (left; reflexivity).

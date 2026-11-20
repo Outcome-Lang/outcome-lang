@@ -45052,6 +45052,113 @@ let oscan o kd kl kh i body0 =
     ((ren (shf 0 (Stdlib.Int.succ (Stdlib.Int.succ 0))) i),
     (ocore o kd body0))))))
 
+(** val gsize : ge -> int **)
+
+let rec gsize = function
+| XLet0 (a, b0) -> Stdlib.Int.succ (add (gsize a) (gsize b0))
+| XWith (es, b0) ->
+  Stdlib.Int.succ (add (list_sum (List.map gsize es)) (gsize b0))
+| XIf0 (a, b0, c) ->
+  Stdlib.Int.succ (add (add (gsize a) (gsize b0)) (gsize c))
+| XTup es -> Stdlib.Int.succ (list_sum (List.map gsize es))
+| XProj (_, _, a) -> Stdlib.Int.succ (gsize a)
+| XInl a -> Stdlib.Int.succ (gsize a)
+| XInr a -> Stdlib.Int.succ (gsize a)
+| XCase (a, b0, c) ->
+  Stdlib.Int.succ (add (add (gsize a) (gsize b0)) (gsize c))
+| XCons (a, b0) -> Stdlib.Int.succ (add (gsize a) (gsize b0))
+| XFoldR (a, b0, c) ->
+  Stdlib.Int.succ (add (add (gsize a) (gsize b0)) (gsize c))
+| XRange (a, b0, c, d) ->
+  Stdlib.Int.succ (add (add (add (gsize a) (gsize b0)) (gsize c)) (gsize d))
+| XWhile (a, b0, c, d) ->
+  Stdlib.Int.succ (add (add (add (gsize a) (gsize b0)) (gsize c)) (gsize d))
+| XGLet (a, b0) -> Stdlib.Int.succ (add (gsize a) (gsize b0))
+| XMatchL (a, b0, c) ->
+  Stdlib.Int.succ (add (add (gsize a) (gsize b0)) (gsize c))
+| XPrim (_, es) -> Stdlib.Int.succ (list_sum (List.map gsize es))
+| _ -> Stdlib.Int.succ 0
+
+(** val ocap : int **)
+
+let ocap =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
 (** val dsub : ovl list -> ge -> ge **)
 
 let rec dsub d e = match e with
@@ -45069,7 +45176,6 @@ let rec dsub d e = match e with
 | XCons (a, b0) -> XCons ((dsub d a), (dsub d b0))
 | XFoldR (l0, i, b0) -> XFoldR ((dsub d l0), (dsub d i), (dsub d b0))
 | XRange (lo, hi, i, b0) ->
-  let dflt = XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0)) in
   (match b0 with
    | XLet0 (a, body0) ->
      (match a with
@@ -45077,12 +45183,13 @@ let rec dsub d e = match e with
         (match p with
          | PGet ->
            (match es with
-            | [] -> dflt
+            | [] -> XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0))
             | g :: l0 ->
               (match g with
                | XGlob t0 ->
                  (match l0 with
-                  | [] -> dflt
+                  | [] ->
+                    XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0))
                   | g0 :: l1 ->
                     (match g0 with
                      | XVar i0 ->
@@ -45090,10 +45197,18 @@ let rec dsub d e = match e with
                           (fun _ ->
                           match l1 with
                           | [] ->
+                            let db0 = dsub d body0 in
                             (match ovl_of d t0 with
                              | Some o ->
-                               if (||) (uses (Stdlib.Int.succ 0) body0)
-                                    (uses (Stdlib.Int.succ 0) (dsub d body0))
+                               let dflt = XRange ((dsub d lo), (dsub d hi),
+                                 (dsub d i), (XLet0 ((XPrim (PGet,
+                                 ((mat o) :: ((XVar 0) :: [])))), db0)))
+                               in
+                               if (||)
+                                    ((||) (uses (Stdlib.Int.succ 0) body0)
+                                      (uses (Stdlib.Int.succ 0) db0))
+                                    ((fun (a : int) b -> a < b) ocap
+                                      (gsize db0))
                                then dflt
                                else (match lo with
                                      | XConst c ->
@@ -45119,8 +45234,7 @@ let rec dsub d e = match e with
                                                                   (XConst GU)
                                                                   (XConst GU)
                                                                   (dsub d i)
-                                                                  (dsub d
-                                                                    body0)
+                                                                  db0
                                                            else dflt
                                                          | _ :: _ -> dflt)
                                                       | _ -> dflt))
@@ -45192,8 +45306,7 @@ let rec dsub d e = match e with
                                                                     (dsub d
                                                                     kh)
                                                                     (dsub d i)
-                                                                    (dsub d
-                                                                    body0)
+                                                                    db0
                                                                     else dflt
                                                                     | _ :: _ ->
                                                                     dflt)
@@ -45221,15 +45334,24 @@ let rec dsub d e = match e with
                                            | _ -> dflt)
                                         | _ -> dflt)
                                      | _ -> dflt)
-                             | None -> dflt)
-                          | _ :: _ -> dflt)
-                          (fun _ -> dflt)
+                             | None ->
+                               XRange ((dsub d lo), (dsub d hi), (dsub d i),
+                                 (XLet0 ((XPrim (PGet, ((XGlob t0) :: ((XVar
+                                 0) :: [])))), db0))))
+                          | _ :: _ ->
+                            XRange ((dsub d lo), (dsub d hi), (dsub d i),
+                              (dsub d b0)))
+                          (fun _ -> XRange ((dsub d lo), (dsub d hi),
+                          (dsub d i), (dsub d b0)))
                           i0)
-                     | _ -> dflt))
-               | _ -> dflt))
-         | _ -> dflt)
-      | _ -> dflt)
-   | _ -> dflt)
+                     | _ ->
+                       XRange ((dsub d lo), (dsub d hi), (dsub d i),
+                         (dsub d b0))))
+               | _ ->
+                 XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0))))
+         | _ -> XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0)))
+      | _ -> XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0)))
+   | _ -> XRange ((dsub d lo), (dsub d hi), (dsub d i), (dsub d b0)))
 | XWhile (n0, s, c, b0) ->
   XWhile ((dsub d n0), (dsub d s), (dsub d c), (dsub d b0))
 | XGLet (a, b0) -> XGLet ((dsub d a), (dsub d b0))
