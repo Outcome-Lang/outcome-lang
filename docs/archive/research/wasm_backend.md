@@ -162,9 +162,9 @@ reach, the flags row rebuilt, and the epilogue's O(1) per carried table
 carried rows. `cstep`'s epilogue sets the low-water word of every `YA`
 result to 0, so `keep_tab` walks every row of a table with a string column
 (O(rows) reads, no copies). `GirWasmKeepView.compile_carried_v` (opt-in
-copy of `compile_carried`, on with `OL_WASM_SKIP=1`; its epilogue run is
-proved, its step theorem not yet: see the status below) saves each
-header's row pointer at the step's start (into locals allocated after
+copy of `compile_carried`, on with `OL_WASM_SKIP=1`; its step theorem is
+proved for genh's code, not yet for genw's: see the status below) saves each
+header's row pointer first thing in the step (into locals allocated after
 every other, so the rest of the code is `cstep`'s) and, before the keep
 (`keep_lows`), sets the low-water word of a `YA` result whose pointer is
 the saved one and whose count is at most the word to its count (those
@@ -189,8 +189,8 @@ stratum still runs for every lobby. Proved and closed: `genw_load_spec`,
 composition for genw (#257), the `PTabEq` instance (#258), the keep-view
 epilogue (#259). Equality lookups (#117's second half) not started.
 
-**Status (2026-11-20, `speed/wasmproof`).** Tickets #258 and #259 (its
-epilogue part), and the plan for the rest:
+**Status (2026-11-20, `speed/wasmproof`).** Tickets #258 and #259 done;
+#257 (the genw composition) not started beyond the plan below:
 - #258 done: `WasmPrimTabEq` proves the `PTabEq` instances
   (`tabeq_rows_inst` for rows of `cmp_row` columns, `tabeq_counts_inst_l`/
   `_r` when one side is `YA YBot`, `tabeq_st_ok`/`tabeq_st_okF`), in
@@ -199,49 +199,75 @@ epilogue part), and the plan for the rest:
   skip path's modules are byte for byte the same). The answer for two
   views of the same rows is proved by running the comparison block twice
   from one state (`same_addr_row`), not by a decoding uniqueness lemma.
-- #259, epilogue proved: `cstep_v` now allocates the saved-pointer locals
-  after every other local (so its prefix and suffix code is `cstep`'s)
-  and decides every array result's low-water word before the keep
-  (`keep_lows`), which is then `cstep`'s keep on `map no_ya` of the result
-  types. `GirWasmKeepViewRun.keep_view_wp`: from `keep_all_wp`'s
-  boundary plus `lwfY` (an array result whose header has the saved row
-  pointer and a count at most the word has strings that start below
-  global 1 or end there) and the saved pointers in their locals, the
-  whole epilogue gives `keep_all_wp`'s postcondition `tabI` at
-  `lows_mem m0` (`m0` but the decided words, `lows_out`); on flat schemas.
-  `counts_pro_v_wp`/`counts_state_v_saved`: the prologue, and the saved
-  locals hold each header's step-start row pointer. Closed.
-- #259, not done (the step assembly): (a) `lwfY` at the suffix's end:
-  the rows at a table's step-start buffer below its low-water word are
-  unchanged since the start (the prefix writes below global 1 only
-  headers and, with insertion, its own capacity, lowering the word), and
-  the carried invariant bounds their strings by global 1; (b) a plan for
-  `cstep_v` built from `cstep`'s (`plan_code`: the same `cd`, `cm`, `epi`,
-  `te`, `kp`..`kq`; `kps` after `kq`), the prefix lemmas run on states with
-  the extra locals (no compiled code reads a local past its own cst), and
-  `step_keep_facts` through `keep_view_wp` + `keep_results` at
-  `lows_mem m0` (the outputs, data and capacity facts move back to `m0`:
-  only header words differ).
-- #257 (the genw composition), plan, in order: (1) abstract
-  `GirWasmCarriedStep.step_pre`/`plan_static` from `genh_checked` to the
-  shape facts the proof reads (`refree_prog`, `frame_ok`, the main
-  expression `XTup (es ++ tables)` with `carried_tail_expr` tables, `okA`,
-  the table-shape fact of `GirWasmCarriedStateShape`, and the GIR tick
-  theorem as a parameter: `cgh`'s for genh, `genw_tick_spec`/`crepw` for
-  genw); (2) genw's shape: carried values are the k state tables, m head
-  caches and the flags table, all with empty adds/dels; each read through
-  a view `XIf true (XGlob c) (PArr [XNil])` (a `YA` view in Wasm), which
-  the suffix may return unchanged, so the suffix must give `lwfY` (part
-  (a) above) instead of `lwf2`'s nothing for `YA`; `XGLet` and `PTabEq`
-  (now `inst_okF`) in the footprint fragment (`simF`); (3) caches with
-  list columns: `keep_all_wp` is for flat schemas; first state the theorem
-  for programs whose carried schemas (caches included) are flat, then
-  extend the keep for `deep_keep` (its table sets the flag: the whole
-  arena is kept); (4) `wasm_compile_w` (genwx, `compile_carried_v
-  proved_lib_st`) and `wasm_step_sound_w`/`wasm_load_sound_w` like
-  `GirWasmEndToEnd`'s. Flipping `OL_WASM_SKIP` needs (4) closed for the
-  library the skip path uses, like the default path's
-  `GirWasmEndToEnd` (owner's call, #118).
+- #259 done: the step theorem for `compile_carried_v`, closed at the
+  proved library on genh's code and flat schemas:
+  `GirWasmEndToEndV.step_tick_sound_st_v`/`step_gst_sound_st_v` (the
+  analogues of `GirWasmEndToEnd.step_tick_sound_st` and
+  `step_gst_sound_proved_st`), and `wasm_step_sound_v`/`wasm_run_sound_v`/
+  `wasm_step_gst_v` for `wasm_compile_v` (`wasm_compile` with
+  `compile_carried_v`, the dump on the carried schemas). How:
+  - code: `cstep_v`'s saved-pointer loads moved from the prologue
+    (`counts_pro_v`) to the function's first instructions (`saves`), the
+    locals still after `kq`; from the input code to the row results the
+    function is `cstep`'s, instruction for instruction and local for local.
+  - `GirWasmCarriedStep` covers both compilers: the step input names one
+    (`si_v`; `step_pre` has `compile_var`, `plan_code` `cstep_var` and
+    `fresh_kq` for the locals after `kq`, `plan_static` the body
+    `save_code ++ ip ++ prefix ++ suffix ++ cp_epi`), and `step_reached`
+    runs from `entry_state` (the call's locals after the saves). The input,
+    prefix, suffix and provenance theorems are shared unchanged in their
+    statements; `step_sound`/`step_tick_sound`/`step_gst_sound` (cstep's
+    keep) take `si_v q = false`.
+  - `GirWasmCarriedStepV`: the saved locals survive to the epilogue (the
+    code before it writes only locals up to `kq`: `plan_wbelow`,
+    `kps_kept`); the step's frame (below `si_hp` and outside the headers
+    no byte changes, each header's fourth word ends as its step-start
+    count: `prefix_mem_frame` from the run, the suffix's part a Section
+    hypothesis); (a) `lwfY_of_frame`: `lwfY` from that frame and the
+    carried invariant at the step's start; (b) `step_keep_facts_v`
+    through `keep_view_wp` and `keep_results` at `lows_mem m0`, the facts
+    moved back to `m0` (`lows_cbuf`/`lows_cend`); `step_sound_v`,
+    `step_tick_sound_v`, `step_gst_sound_v`. The Section hypothesis
+    (`step_suffix_save_v`: the suffix's boundary and `suffix_frame`) is
+    `GirWasmCarriedSuffixTab.step_suffix_save_tab_fr` at the proved
+    library (`tabs_out_w12_wp`: the table headers' code writes their first
+    three words only).
+  - Excluded: the load of the `compile_carried_v` module (its `load` is
+    `cload`'s, as `compile_carried`'s, but `GirWasmCarriedLoad`/`LoadClose`
+    and `load_pre` are stated for `compile_carried`: generalize them like
+    `step_pre`, with `compile_var`); list-column caches (`deep_keeps` is
+    empty on flat schemas only); genw's code (#257).
+- #257 (the genw composition), what is left, in order. Step (1) of the
+  earlier plan (abstract `step_pre` from `genh_checked`) is not useful on
+  its own: genw's step does not have genh's shape, so the suffix theorem
+  must change first.
+  1. genw's main is `XTup (outs ++ adds ++ dels ++ tables)` with the
+     tables `map XGlob nexts ++ map XGlob hT ++ [one_row flags]`: the
+     flags table is a `PArr` built in the suffix, not `carried_tail_expr`
+     (`tables_globs` refuses it), and a next table may be `XGlob` of a
+     view `XIf true (XGlob c) (PArr [XNil])` of the carried table at its
+     own index, whose rows are the carried buffer, not an array allocated
+     in the step (`prefix_tables` fails: `si_hp <= pt`). So
+     `step_suffix_save_tab_fr` needs a version whose tables are either a
+     fresh array (as now), a view of their own carried table (rows and
+     buffer unchanged: their footprints and the capacity facts come from
+     the carried invariant and the frame, `ownF`/`lwf1x` from the start
+     state), or the flags row (one fresh row, flat). The keep side is done
+     (`lwfY` covers the views).
+  2. the prefix fragment: genw's definitions use `XGLet` (in `okA`) and
+     `PTabEq` (an `inst_okF` instance since #258); check `okA` and
+     `no_ins` on genw's defs (`genh_checked_okA`/`_no_ins` analogues), and
+     the provenance facts of `GirWasmCarriedState*` (genh-specific) for
+     genw's fresh tables.
+  3. then abstract `step_pre`'s generator to those shape facts, with the
+     GIR tick theorem as a parameter (`genh_inplace_spec` for genh,
+     `genwx_tick_spec`/`crepw` for genw), as planned.
+  4. caches with list columns: extend the keep for `deep_keep` (its table
+     sets the flag: the whole arena is kept).
+  5. `wasm_compile_w` (genwx, `compile_carried_v proved_lib_st`) with
+     `wasm_step_sound_w` and `wasm_load_sound_w` (after the load
+     generalization above). Flipping `OL_WASM_SKIP` needs this closed for
+     the library the skip path uses (owner's call, #118).
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
@@ -258,8 +284,8 @@ epilogue part), and the plan for the rest:
   shape facts, then genw's shape: views of carried tables as `YA` results
   in the suffix, `XGLet` and `PTabEq` in the footprint fragment), the
   `PTabEq` instance's contract (proved 2026-11-20, #258), and `cstep_v`'s
-  epilogue (its run proved 2026-11-20, `keep_view_wp`; the step assembly
-  open, #259).
+  epilogue (its run proved 2026-11-20, `keep_view_wp`; its step theorem
+  for genh's code proved 2026-11-20, `GirWasmEndToEndV`, #259).
 
 **Equality lookups (#117 second half, 2026-11-19, branch `speed/wasmeq`).**
 A join on a non-first column scanned (join-good: 117 us at 100k on the
