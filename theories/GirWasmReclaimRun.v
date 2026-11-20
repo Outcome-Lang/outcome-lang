@@ -502,3 +502,8 @@ Proof.
 Qed.
 
 End Copy.
+
+Timeout 300 Print Assumptions copy_table_wp.
+Timeout 300 Print Assumptions copy_tabs_wp.
+Timeout 300 Print Assumptions cM_move.
+Timeout 300 Print Assumptions ctabF_word.

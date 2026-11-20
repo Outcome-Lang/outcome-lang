@@ -1175,6 +1175,11 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     match Wasmrt.func i "reclaim" ":i" with
     | Ok f -> Some (f, false)
     | Error _ -> (match Wasmrt.func i "reclaim_drop" ":i" with Ok f -> Some (f, true) | Error _ -> None) in
+  (* each carried table's row size, when the reclaim moves its rows (word
+     columns only: the copy 1 room is the sum of capacity times row size) *)
+  let reclaim_rows = List.map (fun tys ->
+    if List.for_all C.word_col tys then Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))))
+    else None) sts in
   let* hp = Wasmrt.global i "hp" in
   let* ctop = Wasmrt.global i "ctop" in
   (* The optional export exists only when the module actually contains a
@@ -1341,7 +1346,17 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         let in_module = match reclaim_fn with
           | None -> `Fallback
           | Some (f, _) ->
-              let room = max 65536 (top - !bottom + 65536) in
+              (* what copy 1 moves: each moved table's capacity (the reclaim
+                 takes word columns only, so rows are all it copies), read
+                 from the headers; a table the drop variant empties moves
+                 nothing *)
+              let need = List.fold_left (fun (acc, j) sz ->
+                (match sz with
+                 | None -> acc
+                 | Some sz -> (match Wasmrt.read i (8 + 16 * j + 8) 4 with
+                     | Some b -> acc + sz * (Int32.to_int (String.get_int32_le b 0) land 0xffffffff)
+                     | None -> max_int / 4)), j + 1) (0, 0) reclaim_rows |> fst in
+              let room = 65536 + min need (max_int / 4) in
               if top + room >= 0xffffffff || not (Wasmrt.mem_reserve i (top + room)) || not (Wasmrt.global_set i hp (top + room))
               then `Fallback
               else match Wasmrt.call f [||] with
