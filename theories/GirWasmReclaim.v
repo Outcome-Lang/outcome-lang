@@ -23,11 +23,12 @@
     it returns the new top, which is never 0.
 
     [add_reclaim] appends the function to a carried module and exports it
-    as ["reclaim"]. It accepts carried schemas of integer, boolean and unit
-    columns only ([word_col]: what the proof covers; a list column's cells
-    would not move at all) and a module whose every call is to one of its
-    own functions ([calls_ok]), so that the appended function changes no
-    other function's behaviour (GirWasmReclaimFuncs.invoke_add_func).
+    as ["reclaim"]. It accepts carried schemas of flat columns only
+    ([flat_col]: integers, booleans, strings and units, what the proof
+    covers; a list column's cells would not move at all) and a module
+    whose every call is to one of its own functions ([calls_ok]), so that
+    the appended function changes no other function's behaviour
+    (GirWasmReclaimFuncs.invoke_add_func).
 
     Definitions only (extracted); the theorems are in GirWasmReclaim*.v. *)
 From Stdlib Require Import ZArith NArith List Bool String.
@@ -104,11 +105,10 @@ Definition reclaim_func (T : N) (sts : list (list ty)) : func :=
 
 (** ** The module with it *)
 
-(** The columns [reclaim_func] is proved for: integers, booleans and units
-    (rows without a pointer, whose bytes move as they are). The code
-    itself is the keep's and also moves strings, but that is not proved
-    yet (docs/archive/research/wasm_backend.md, "In-module reclaim"). *)
-Definition word_col (t : ty) : bool := match t with TInt | TBool | TUnit => true | _ => false end.
+(** The columns [reclaim_func] is proved for are [GirWasm.flat_col]:
+    integers, booleans and units, whose bytes move with their row, and
+    strings, whose payloads the keep code copies after the rows
+    (GirWasmReclaimRun.cM_str). *)
 
 (** [M] with [f] appended and exported as [name]. *)
 Definition add_func (M : wmodule) (name : string) (f : func) : wmodule :=
@@ -132,7 +132,7 @@ Definition add_reclaim (M : wmodule) (sts : list (list ty)) : option wmodule :=
   | g0 :: _ =>
       let T := Z.to_N (gl_init g0) in
       let hb := heap_base (List.length sts) in
-      if forallb (forallb word_col) sts && forallb row_size_ok sts && calls_ok M &&
+      if forallb (forallb flat_col) sts && forallb row_size_ok sts && calls_ok M &&
          (0 <=? gl_init g0) && (gl_init g0 <? 2 ^ 32) && N.leb hb T && data_within M hb T &&
          no_export reclaim_name M
       then Some (add_func M reclaim_name (reclaim_func T sts))

@@ -465,35 +465,46 @@ gap's start to the move threshold (global 1). The reclaim needs threshold
 0 and a gap elsewhere, so it has its own invariant, `cM`.
 
 The runtime uses the reclaim by default (`OL_WASM_RECLAIM_MODE=host` for
-the old path). It applies only when every carried table has int, bool and
-unit columns (`word_col`). Strings are the same code but unproved: the scan
-part (`keep_str` with `ctabF_patch`) is left as a follow-up. genw's
-list-column caches (tally, ledger) fall back to dump and load, unless
-`OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
-those caches and sets the flags row as genw's load does, so the next step
-recomputes, as after a host reload.
+the old path). It applies when every carried table has flat columns
+(`flat_col`: int, bool, string, unit; strings since branch
+`speed/reclaimstr`, below). genw's list-column caches (tally, ledger) fall
+back to dump and load, unless `OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path
+only). That prologue empties those caches and sets the flags row as genw's
+load does, so the next step recomputes, as after a host reload.
 
-To prove strings (then `add_reclaim` takes `flat_col`), extend `cM` with
-one fact per string field of each table. The field's payload is either
-"copied", lying in `[D, d)` outside every capacity, or "old", with the
-field's two words and payload as at the copy's start. The old payloads
-avoid `[D, b)`, the headers and every initial capacity: that is
-`carried_ready`'s `cown` and `ins_payloads_out`, and for copy 2, copy 1's
-result. The frame below `D` then holds outside the initial capacities
-only, because `keep_tab` patches a kept table's fields in place. The data
-segments lie outside every capacity (`caps_apart`), so they still survive.
+#### Strings (2026-11-20, branch `speed/reclaimstr`)
 
-The scan is `GirWasmCarriedTab.keep_tab_wp` with a row invariant. Each
-`keep_str_state` step is `GirWasmCarriedRowPatch.ctabF_patch`, when there
-is room, or the flag. Its `Pay` premise follows from the placement facts:
-copied payloads lie below the cursor, old ones apart from `[D, b)` and the
-table's capacity. `ctabF_word` becomes a `ctabF_flat` that also needs
-every payload outside the region. One edge case: when the destination is
-empty (`D = b`, copy 2 with `T` equal to the old top), a zero-length
-payload may be "copied" to a cursor inside a kept table's rows. That
-breaks `ctabF_patch`'s premise that the new payload lies outside the rows.
-Either show that this case cannot arise or handle empty strings
-separately. Expect about as much again as `GirWasmReclaimRun`.
+`add_reclaim` takes `flat_col` schemas; the reclaim function is the same
+code. Proved, closed under the global context, no new trust
+(`add_reclaim_sound`, `wasm_reclaim_sound`, `wasm_run_sound_r`):
+
+- `GirWasmReclaimRun.cM` has payload facts (`pays`): every payload lies
+  apart from every capacity, and is either copied (`inside D d`) or where
+  the copy's `OP` puts it (outside the destination), and not yet scanned
+  while the flag is 0. `OP` is `p + n <= G` for copy 1 and
+  `G <= p /\ p + n <= d1` for copy 2: that is what bounds an old payload
+  below the new top, a zero-length one's pointer included.
+- `cM_str` is one `keep_str` that fits: `ctabF_patch` for the scanned
+  table, `ctabF_union3` for the others, whose footprints avoid the
+  scanned capacity and the free gap (`ctabF_flat`: a flat table's
+  footprint is its capacity and its payloads). The scan is
+  `GirWasmCarriedTab.keep_tab_wp` with the row invariant `rowK`
+  (`str_step`, `fields_step`, `scan_wp`).
+- The frame is now every byte outside the headers, the destination and
+  the initial capacities, because `keep_tab` patches a kept table's
+  fields in place; the data segments lie outside all three.
+- The empty-destination case does not arise: the copy assumes each
+  initial capacity lies wholly below the destination or wholly above it
+  (`Pos0`, true of both copies), so the cursor is never inside a kept
+  table's rows, even for an empty string.
+- `GirWasmReclaimSound.ready_of` rebuilds `carried_ready` from these:
+  `ctabF_lim` with the payload ends, `cown`'s cross-table footprints by
+  `ctabF_flat`, and `ins_payloads_out` from the payloads' separation
+  from the capacities.
+
+The host's copy-1 room (`girwasm.ml`, `maybe_reclaim`) adds every
+string's bytes, read from each table's row buffer in one read, to the
+capacities.
 
 Measured at N=1000. Each row is the median of three alternating benchq
 launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,

@@ -2,7 +2,7 @@
 
     [wasm_compile_r] is [GirWasmEntry.wasm_compile] with
     [GirWasmReclaim.add_reclaim] applied to its module (when that accepts
-    it: carried schemas of integer, boolean and unit columns; otherwise the
+    it: carried schemas of flat columns, strings included; otherwise the
     module as it was). This is what the runtime runs for the proved profile
     with OL_WASM_RECLAIM_MODE=module (runtime/wasmrt/girwasm.ml,
     [theorem_module]).

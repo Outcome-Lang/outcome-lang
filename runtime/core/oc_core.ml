@@ -68355,14 +68355,6 @@ let reclaim_func t0 sts =
       0))))))))))));
     fn_body = (reclaim_body t0 sts) }
 
-(** val word_col : ty -> bool **)
-
-let word_col = function
-| TUnit -> true
-| TBool -> true
-| TInt -> true
-| _ -> false
-
 (** val add_func : wmodule -> string -> func -> wmodule **)
 
 let add_func m name0 f =
@@ -68401,7 +68393,7 @@ let add_reclaim m sts =
              ((&&)
                ((&&)
                  ((&&)
-                   ((&&) (forallb (forallb word_col) sts)
+                   ((&&) (forallb (forallb flat_col) sts)
                      (forallb row_size_ok sts))
                    (calls_ok m))
                  (Z.leb Big_int_Z.zero_big_int g0.gl_init))
