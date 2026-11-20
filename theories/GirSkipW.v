@@ -161,18 +161,22 @@ Definition genw (fuel : nat) (p : prog) : option gcodec :=
                                | None => nonempty_in (snd ir)
                                end) ridx in
   (* the outputs; each carried table's added rows, then its removed rows
-     (none for the cache tables); the next carried tables *)
-  let step := mk_gprog (gs_defs s2)
+     (none for the cache tables); the next carried tables, each a global
+     (the flags row is the last definition: the Wasm step's tables are
+     then read from globals, as [GirWasmCarriedStep.plan_static] has them) *)
+  let step := mk_gprog (gs_defs s2 ++ [one_row (oflags ++ [gtrue])])
                 (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt
                        ++ (map (fun x => XGlob (snd (fst x))) nexts ++ nils (S m))
                        ++ (map (fun x => XGlob (snd x)) nexts ++ nils (S m))
                        ++ (map (fun x => XGlob (fst (fst x))) nexts
-                           ++ map XGlob hT ++ [one_row (oflags ++ [gtrue])]))) in
+                           ++ map XGlob hT ++ [XGlob (gs_ng s2)]))) in
   (* the state tables from their facts; the head tables empty, typed, not
-     read from the (empty) inputs the host gives for them *)
+     read from the (empty) inputs the host gives for them; the flags row;
+     each a definition, the tables the globals in order *)
   let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys)
-                        ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys)
-                       (XTup (map XGlob (seq nc (k + m)) ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])])) in
+                        ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys
+                        ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])])
+                       (XTup (map XGlob (seq nc nc))) in
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys) ++ nils (S m))) in
   Some (mk_gcodec step load dump R outs K).
 
@@ -433,10 +437,10 @@ Lemma genw_shape : forall fuel p g, genw fuel p = Some g ->
     rstrict (states_of p ++ wnames (S (length (wheads p)))) = true /\
     rstrict (rsort (map rname (decls p))) = true /\
     gk_load g = mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 (length (states_of p))) stys)
-                          ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys)
+                          ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys
+                          ++ [one_row (map (fun _ => gtrue) (rsort (map rname (decls p))) ++ [gfalse])])
                          (XTup (map XGlob (seq (length (states_of p) + length (wheads p) + 1)
-                                               (length (states_of p) + length (wheads p)))
-                                ++ [one_row (map (fun _ => gtrue) (rsort (map rname (decls p))) ++ [gfalse])])).
+                                               (length (states_of p) + length (wheads p) + 1)))).
 Proof.
   intros fuel p g Hg. unfold genw in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:Hok;
@@ -486,14 +490,15 @@ Proof.
   assert (LGin : length Gin = k + m + 1) by (unfold Gin; rewrite !length_map; exact LK).
   destruct (run_defs Gin _) as [G'|] eqn:HG'; [| discriminate].
   destruct (run_defs_nth _ Gin G' HG') as [vs [-> [Lvs Hvs]]].
-  rewrite length_app, !length_map, length_combine, length_seq, Lst, Lht in Lvs.
-  replace (Init.Nat.min k k) with k in Lvs by lia.
+  assert (LA : length (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys)) = k)
+    by (rewrite length_map, length_combine, length_seq, Lst; lia).
+  rewrite !length_app, LA, length_map, Lht in Lvs. cbn [length] in Lvs.
   rewrite geval_tup in Hl.
-  set (L := map XGlob (seq (k + m + 1) (k + m)) ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])]) in Hl.
+  set (L := map XGlob (seq (k + m + 1) (k + m + 1))) in Hl.
   destruct (gevals (Gin ++ vs) [] L) as [tv|] eqn:Hev; [| discriminate].
   injection Hl as <-.
   assert (Ltv : length tv = k + m + 1).
-  { rewrite (gevals_length _ _ _ _ Hev). unfold L. rewrite length_app, length_map, length_seq. cbn. lia. }
+  { rewrite (gevals_length _ _ _ _ Hev). unfold L. rewrite length_map, length_seq. reflexivity. }
   assert (Hnth : forall x e, nth_error L x = Some e -> exists v, nth_error tv x = Some v /\ geval (Gin ++ vs) [] e = Some v).
   { intros x e Hx. destruct (gevals_nth _ [] L tv x e Hev Hx) as [v [Hv Gv]]. eauto. }
   split; [exact Ltv |]. split.
@@ -510,20 +515,25 @@ Proof.
     destruct (enc_def_ok _ j ts (rel_args h s) v HGi Gv) as [gs [-> [Hgs Hl']]].
     exists gs, ts. split.
     + destruct (Hnth j (XGlob (k + m + 1 + j))) as [w [Hw Gw]].
-      { unfold L. rewrite nth_error_app1 by (rewrite length_map, length_seq; lia).
-        rewrite nth_error_map, nth_error_seq' by lia. reflexivity. }
+      { unfold L. rewrite nth_error_map, nth_error_seq' by lia. reflexivity. }
       cbn [geval] in Gw. rewrite nth_error_app2 in Gw by lia. replace (k + m + 1 + j - length Gin) with j in Gw by lia.
       rewrite Hv in Gw. injection Gw as <-. rewrite nth_error_firstn.
       destruct (Nat.ltb j _) eqn:E; [exact Hw | apply PeanoNat.Nat.ltb_ge in E; unfold k, states in Hjk; lia].
     + split; [| auto]. rewrite <- (lookup_tys (decls p) _ tys Htys h); [exact Hts |].
       apply nth_error_In in Hj. unfold states, states_of in Hj. apply filter_In in Hj as [Hj _]. exact Hj.
   - exists (map (fun _ => true) R), false. split; [| split; [rewrite length_map; reflexivity | discriminate]].
-    destruct (Hnth (k + m) (one_row (map (fun _ => gtrue) R ++ [gfalse]))) as [w [Hw Gw]].
-    { unfold L. rewrite nth_error_app2 by (rewrite length_map, length_seq; lia).
-      rewrite length_map, length_seq, PeanoNat.Nat.sub_diag. reflexivity. }
-    rewrite (one_row_ok _ _ (map GB (map (fun _ => true) R) ++ [GB false])) in Gw.
-    + injection Gw as <-. exact Hw.
-    + rewrite GirProof.gevals_app, gevals_trues. reflexivity.
+    destruct (Hnth (k + m) (XGlob (k + m + 1 + (k + m)))) as [w [Hw Gw]].
+    { unfold L. rewrite nth_error_map, nth_error_seq' by lia. reflexivity. }
+    destruct (Hvs (k + m) (one_row (map (fun _ => gtrue) R ++ [gfalse]))) as [v [Hv Gv]].
+    { rewrite nth_error_app2, LA by (rewrite LA; lia). replace (k + m - k) with m by lia.
+      rewrite nth_error_app2 by (rewrite length_map, Lht; lia).
+      rewrite length_map, Lht, PeanoNat.Nat.sub_diag. reflexivity. }
+    rewrite (one_row_ok _ _ (map GB (map (fun _ => true) R) ++ [GB false])) in Gv
+      by (rewrite GirProof.gevals_app, gevals_trues; reflexivity).
+    injection Gv as <-.
+    cbn [geval] in Gw. rewrite nth_error_app2 in Gw by lia.
+    replace (k + m + 1 + (k + m) - length Gin) with (k + m) in Gw by lia.
+    rewrite Hv in Gw. injection Gw as <-. exact Hw.
 Qed.
 
 (** ** A tick *)
@@ -623,6 +633,9 @@ Proof.
   destruct (run_defs G1a bflags) as [G1b|] eqn:HG1b; [| discriminate].
   destruct (run_defs G1b ds1) as [G2|] eqn:HG2; [| discriminate].
   destruct (run_defs G2 ds2) as [Gf|] eqn:HGf; [| discriminate].
+  (* the flags row, the last definition *)
+  cbn [run_defs] in Hr.
+  match type of Hr with context [geval Gf [] ?d] => destruct (geval Gf [] d) as [vf|] eqn:Hvf; [| discriminate] end.
   (* the carried values, as inputs *)
   assert (Ht_in : forall x v, nth_error t x = Some v -> nth_error Gin (n + x) = Some v).
   { intros x v Hx. unfold Gin. rewrite nth_error_app2, LGr0 by lia. replace (n + x - n) with x by lia. exact Hx. }
@@ -831,12 +844,12 @@ Proof.
                             | Some (_, ga, gl) => gor (nonempty_in (snd ir))
                                                     (gor (XMatchL (XGlob ga) gfalse gtrue) (XMatchL (XGlob gl) gfalse gtrue))
                             | None => nonempty_in (snd ir)
-                            end) ridx) in Hr.
+                            end) ridx) in Hvf.
   set (L1 := map (fun tt => dec_table (fst tt) (snd tt)) outt) in Hr.
   set (L2 := map (fun x => XGlob (snd (fst x))) tl ++ nils (S m)) in Hr.
   set (L3 := map (fun x => XGlob (snd x)) tl ++ nils (S m)) in Hr.
-  set (L4 := map (fun x => XGlob (fst (fst x))) tl ++ map XGlob hT ++ [one_row (L6 ++ [gtrue])]) in Hr.
-  destruct (gevals Gf [] (L1 ++ L2 ++ L3 ++ L4)) as [res|] eqn:Hev; [| discriminate].
+  set (L4 := map (fun x => XGlob (fst (fst x))) tl ++ map XGlob hT ++ [XGlob (gs_ng s2)]) in Hr.
+  destruct (gevals (Gf ++ [vf]) [] (L1 ++ L2 ++ L3 ++ L4)) as [res|] eqn:Hev; [| discriminate].
   cbv beta iota zeta in Hr.
   destruct (all_some (map unrows (firstn (length res - length t) res))) as [rows|] eqn:Hrows; [| discriminate].
   cbv beta iota zeta in Hr. injection Hr as Htabs' Ha Hdl Houts.
@@ -854,15 +867,15 @@ Proof.
   assert (Lnr : length res - length t = no + nc + nc) by (rewrite Lres, Lt; lia).
   rewrite Lnr in Hrows, Htabs'.
   assert (Hcomp : forall x e, nth_error (L1 ++ L2 ++ L3 ++ L4) x = Some e ->
-            exists v, nth_error res x = Some v /\ geval Gf [] e = Some v).
-  { intros x e Hx. destruct (gevals_nth Gf [] _ res x e Hev Hx) as [v [Hv Gv]]. eauto. }
+            exists v, nth_error res x = Some v /\ geval (Gf ++ [vf]) [] e = Some v).
+  { intros x e Hx. destruct (gevals_nth (Gf ++ [vf]) [] _ res x e Hev Hx) as [v [Hv Gv]]. eauto. }
   assert (Hrowx : forall x v vr, x < no + nc + nc -> nth_error res x = Some v -> v = raw_rows vr -> nth_error rows x = Some vr).
   { intros x v vr Hx Hv ->. assert (Hf : nth_error (firstn (no + nc + nc) res) x = Some (raw_rows vr)).
     { rewrite nth_error_firstn. rewrite (proj2 (PeanoNat.Nat.ltb_lt x (no + nc + nc)) Hx). exact Hv. }
     destruct (all_some_nth unrows _ rows x _ Hrows Hf) as [y [Hy Ny]]. rewrite unrows_raw in Hy. injection Hy as <-. exact Ny. }
   assert (Htab : forall x v, nth_error res (no + nc + nc + x) = Some v -> nth_error t' x = Some v).
   { intros x v Hx. rewrite <- Htabs', nth_error_skipn. exact Hx. }
-  assert (Hat : forall z e, nth_error L4 z = Some e -> exists v, nth_error t' z = Some v /\ geval Gf [] e = Some v).
+  assert (Hat : forall z e, nth_error L4 z = Some e -> exists v, nth_error t' z = Some v /\ geval (Gf ++ [vf]) [] e = Some v).
   { intros z e Hz. destruct (Hcomp (no + nc + nc + z) e) as [v [Hv Gv]].
     { rewrite nth_error_app2 by lia. replace (no + nc + nc + z - length L1) with (nc + nc + z) by lia.
       rewrite nth_error_app2 by lia. replace (nc + nc + z - length L2) with (nc + z) by lia.
@@ -878,10 +891,10 @@ Proof.
     destruct (tabof (gs_ctx s2) r) as [T'|] eqn:ET; [| discriminate].
     destruct (lookup tys r) as [ts'|]; [| discriminate]. injection ETt as -> ->.
     rewrite Hctx2 in ET. destruct (Htf r T ET) as [gT [HgT [gs [-> Hgs]]]].
-    assert (HgTf : nth_error Gf T = Some (GA gs)) by (rewrite HG3; apply nth_error_app_l, HgT).
+    assert (HgTf : nth_error (Gf ++ [vf]) T = Some (GA gs)) by (apply nth_error_app_l; rewrite HG3; apply nth_error_app_l, HgT).
     destruct (Hcomp i (dec_table T ts)) as [v [Hv' Gv]].
     { rewrite nth_error_app1 by lia. unfold L1. rewrite nth_error_map, Nt. reflexivity. }
-    destruct (dec_table_ok Gf T ts gs v HgTf Gv) as [vss' [-> Hvss]].
+    destruct (dec_table_ok (Gf ++ [vf]) T ts gs v HgTf Gv) as [vss' [-> Hvss]].
     rewrite (Hrowx i _ vss' ltac:(lia) Hv' eq_refl) in Hv. injection Hv as <-. rewrite Hgs in Hvss. injection Hvss as <-.
     split; [apply slice_sorted, Sdf |]. intros vs. apply in_slice. }
   (* the deltas, and the next tables *)
@@ -905,7 +918,7 @@ Proof.
       { rewrite nth_error_app2 by lia. replace (no + j - length L1) with j by lia.
         rewrite nth_error_app1 by lia. unfold L2. rewrite nth_error_app1 by (rewrite length_map; lia).
         rewrite nth_error_map, He. reflexivity. }
-      cbn [geval] in Gv. rewrite Hva in Gv. injection Gv as <-.
+      cbn [geval] in Gv. rewrite (nth_error_app_l _ _ _ _ Hva) in Gv. injection Gv as <-.
       split; [exact (Hrowx (no + j) _ va ltac:(lia) Hv eq_refl) |]. split; [exact Sva |].
       intros vs. rewrite Iva, Iovs, in_rel_args. reflexivity.
     - exists vd. split; [exact Hvd |].
@@ -914,7 +927,7 @@ Proof.
         rewrite nth_error_app2 by lia. replace (nc + j - length L2) with j by lia.
         rewrite nth_error_app1 by lia. unfold L3. rewrite nth_error_app1 by (rewrite length_map; lia).
         rewrite nth_error_map, He. reflexivity. }
-      cbn [geval] in Gv. rewrite Hvd in Gv. injection Gv as <-.
+      cbn [geval] in Gv. rewrite (nth_error_app_l _ _ _ _ Hvd) in Gv. injection Gv as <-.
       split; [exact (Hrowx (no + nc + j) _ vd ltac:(lia) Hv eq_refl) |]. split; [exact Svd |].
       intros vs. rewrite Ivd, Iovs, in_rel_args. reflexivity. }
   (* the cache tables add and remove nothing *)
@@ -985,7 +998,7 @@ Proof.
       - try change (length (states_of p)) with k. rewrite nth_error_firstn, (proj2 (PeanoNat.Nat.ltb_lt j k) Hjk).
         destruct (Hat j (XGlob gN)) as [v [Hv Gv]].
         { unfold L4. rewrite nth_error_app1 by (rewrite length_map; lia). rewrite nth_error_map, He. reflexivity. }
-        cbn [geval] in Gv. rewrite HN in Gv. injection Gv as <-. exact Hv.
+        cbn [geval] in Gv. rewrite (nth_error_app_l _ _ _ _ HN) in Gv. injection Gv as <-. exact Hv.
       - split; [exact Hts |]. rewrite <- Eovs. auto. }
     (* the flags it leaves *)
     assert (HGinf : forall x v, nth_error Gin x = Some v -> nth_error Gf x = Some v).
@@ -1034,12 +1047,17 @@ Proof.
       assert (Eq' : q' = q) by (injection Hq' as Hq'; lia). subst q'. cbn [fst snd].
       destruct (Hoflag q x Hxq) as [b [Eb Pb]]. exists b. split; [exact Eb |].
       intros x' Hx'. pose proof (eq_trans (eq_sym Hx') Hxq) as Ex. injection Ex as ->. exact Pb. }
-    destruct (Hat (k + m) (one_row (L6 ++ [gtrue]))) as [v [Hv Gv]].
+    destruct (Hat (k + m) (XGlob (gs_ng s2))) as [v [Hv Gv]].
     { unfold L4. rewrite nth_error_app2 by (rewrite length_map; lia). rewrite length_map, Ltl'.
       rewrite nth_error_app2 by (rewrite length_map; lia). rewrite length_map, LhT.
       replace (k + m - k - m) with 0 by lia. reflexivity. }
-    rewrite (one_row_ok Gf (L6 ++ [gtrue]) (map GB obs ++ [GB true])) in Gv
+    rewrite (one_row_ok Gf (L6 ++ [gtrue]) (map GB obs ++ [GB true])) in Hvf
       by (rewrite GirProof.gevals_app, Eobs; reflexivity).
+    injection Hvf as <-.
+    assert (LGf : length Gf = gs_ng s2).
+    { destruct (run_defs_nth ds2 G2 Gf HGf) as [vs2 [EGf [Lvs2 _]]]. rewrite EGf, length_app, Lvs2, LG2, Hng2.
+      reflexivity. }
+    cbn [geval] in Gv. rewrite <- LGf, nth_error_app2, PeanoNat.Nat.sub_diag in Gv by lia. cbn in Gv.
     injection Gv as <-.
     exists obs, true. split; [exact Hv |].
     split; [rewrite Lobs; unfold L6, ridx; rewrite length_map, length_combine, length_seq; apply PeanoNat.Nat.min_id |].
@@ -1054,7 +1072,7 @@ Proof.
       { unfold L4. rewrite nth_error_app2 by (rewrite length_map; lia). rewrite length_map, Ltl'.
         replace (k + i - k) with i by lia. rewrite nth_error_app1 by (rewrite length_map; lia).
         rewrite nth_error_map, NT. reflexivity. }
-      cbn [geval] in Gv'. rewrite HG3, (nth_error_app_l _ _ _ _ Hg) in Gv'. injection Gv' as <-.
+      cbn [geval] in Gv'. rewrite HG3, (nth_error_app_l _ _ _ _ (nth_error_app_l _ _ _ _ Hg)) in Gv'. injection Gv' as <-.
       exists g. split; [exact Hv' | exact Hrep]. }
     split.
     { intros q x Hq Hff. exact (Pobs q false Hff x Hq eq_refl). }
