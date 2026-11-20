@@ -7992,8 +7992,6 @@ val agstep : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap
 
 val gadd : oracle -> ashape -> bool -> gmap -> fact list -> gmap
 
-val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap
-
 type fkind =
 | FCount of Big_int_Z.big_int * Big_int_Z.big_int
 | FSum of Big_int_Z.big_int * bool
@@ -8058,7 +8056,25 @@ val f_same : fkind -> gmap -> gmap -> value list -> bool
 
 val rsome : fkind -> grp VMap.Raw.tree -> bool
 
-val pkeys : oracle -> ashape -> db -> value list
+val agstep_k :
+  oracle -> ashape -> bool -> bool -> (gmap * value list) -> fact ->
+  gmap * value list
+
+val rvmap :
+  (value -> fact list -> fact list) -> (value * fact list) list ->
+  (value * fact list) list
+
+val ixt_set : value -> fact list -> ixt -> ixt
+
+val kset : value -> fact list -> kindex -> kindex
+
+val gfact : rel -> value -> Big_int_Z.big_int -> fact
+
+val kstep : rel -> fkind -> gmap -> kindex -> value -> kindex
+
+val kpatch : rel -> fkind -> gmap -> value list -> kindex -> kindex
+
+val pres_same : fkind -> gmap -> gmap -> value list -> bool
 
 type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
                  fs_kind : fkind; fs_zero : value option; fs_hid : int }
@@ -8144,6 +8160,10 @@ val e_seta : int list -> aentry -> aentry
 
 val e_seth : int list -> kindex option -> aentry -> aentry
 
+val hix :
+  fstatic -> int -> ((gmap * value list) * kindex option) option -> gmap ->
+  kindex option
+
 val abuild : int -> int -> astatic -> itab -> imap -> aentry option
 
 val sp_ix_of : isplan -> imap -> imap
@@ -8151,6 +8171,17 @@ val sp_ix_of : isplan -> imap -> imap
 val aserve :
   aconf -> icplan -> int -> isplan -> itab -> imap -> imap -> acache -> int
   list -> (((itab * imap) * (int -> bool)) * int list) option * acache
+
+val ahint : aentry list -> int list -> int -> kindex option
+
+val iindex1_h : (int -> kindex option) -> imap -> int -> imap
+
+val iindex_h : (int -> kindex option) -> int list -> imap -> imap
+
+val istratum_secondary_h :
+  int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+  secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
 
 val irun_agg :
   aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
@@ -10867,7 +10898,7 @@ val vgood : int list -> ge -> bool
 
 val gp : int -> ty list -> int list -> int -> ge -> ge option
 
-val gsub0 : int -> ty list -> int list -> bool -> int -> ge -> ge option
+val gsub : int -> ty list -> int list -> bool -> int -> ge -> ge option
 
 val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
 
@@ -11116,7 +11147,7 @@ val around : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
 
 val aloop : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
 
-val kstep : int -> ge
+val kstep0 : int -> ge
 
 val kchk : int -> ge
 

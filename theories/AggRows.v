@@ -338,6 +338,26 @@ Proof.
     destruct (ValueSet.is_empty _); [rewrite VMapF.remove_neq_o | rewrite VMapF.add_neq_o]; first [reflexivity | exact Hk].
 Qed.
 
+(** One pass that applies a change and lists the group keys it touches. *)
+Definition agstep_k (o : oracle) (sh : ashape) (proj add : bool) (st : gmap * list value) (f : fact) : gmap * list value :=
+  match pair_at o sh f with
+  | Some (k, v) => (if add then minc proj (fst st) k v else mdec proj (fst st) k v, list_to_value k :: snd st)
+  | None => st
+  end.
+
+Lemma gsteps_k : forall o sh proj add L G ks,
+  fold_left (agstep_k o sh proj add) L (G, ks) = (fold_left (agstep o sh proj add) L G, rev (pkeys o sh L) ++ ks).
+Proof.
+  intros o sh proj add L. induction L as [|f L IH]; intros G ks; [reflexivity |].
+  cbn [fold_left].
+  assert (E1 : agstep_k o sh proj add (G, ks) f = (agstep o sh proj add G f, rev (pkeys o sh [f]) ++ ks)).
+  { unfold agstep_k, agstep, pkeys. cbn [flat_map fst snd]. destruct (pair_at o sh f) as [[k v]|]; reflexivity. }
+  rewrite E1, IH. f_equal. unfold pkeys at 3. cbn [flat_map]. fold (pkeys o sh L).
+  replace (match pair_at o sh f with Some (k, _) => [list_to_value k] | None => [] end ++ pkeys o sh L)
+    with (pkeys o sh [f] ++ pkeys o sh L) by (unfold pkeys; cbn [flat_map]; rewrite app_nil_r; reflexivity).
+  rewrite rev_app_distr, app_assoc. reflexivity.
+Qed.
+
 Lemma patch_db_other : forall o1 o2 sh proj G adds dels L kv,
   ~ In kv (pkeys o1 sh (cands_old sh adds dels L) ++ pkeys o2 sh (cands_new sh adds dels L)) ->
   VMap.find kv (patch_db o1 o2 sh proj G adds dels L) = VMap.find kv G.

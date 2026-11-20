@@ -690,9 +690,15 @@ of a state relation followed by negations of state relations, guards and `x = e`
 bindings, a store counts, for every group and value, the facts that give it, with each
 group's count, sum and extremes. A tick's writes change only the groups they touch
 (removing and adding the pairs of the facts that came, left, or are reached through a
-negated atom), and the collect and fold strata are then answered from the store. That is
-proved to give exactly the facts the evaluation would; any other aggregate is evaluated as
-before. The stores hold at most 16 times `OL_SECONDARY_INDEX_ROWS` values in all.
+negated atom), and the collect and fold strata are then answered from the store. Their
+answers are not listed either: the collect and fold relations' rows are built only when a
+rule scans them, whether they changed is read off the groups the writes touched since they
+were last listed, and a fold relation with one group column keeps its first-key index,
+patched in place, for the rules that look it up by group (`AggRows.v`, `AggIndex.v`). A
+read after a one-row change then costs a few map operations whatever the number or size of
+the groups. That is proved to give exactly the facts the evaluation would; any other
+aggregate is evaluated as before. The stores hold at most 16 times
+`OL_SECONDARY_INDEX_ROWS` values in all.
 
 ### Recursion and strata
 

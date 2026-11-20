@@ -55,6 +55,7 @@ theories/SparseIndex.v
 theories/SecondaryPatch.v
 theories/AggMaint.v
 theories/AggRows.v
+theories/AggIndex.v
 theories/AggTick.v
 theories/IncrState.v
 theories/Carried.v

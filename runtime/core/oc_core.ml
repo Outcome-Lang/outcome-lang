@@ -31698,11 +31698,6 @@ let agstep o sh proj add1 g f =
 let gadd o sh proj g l0 =
   fold_left (agstep o sh proj true) l0 g
 
-(** val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap **)
-
-let gsub o sh proj g l0 =
-  fold_left (agstep o sh proj false) l0 g
-
 type fkind =
 | FCount of Big_int_Z.big_int * Big_int_Z.big_int
 | FSum of Big_int_Z.big_int * bool
@@ -32316,13 +32311,80 @@ let rec rsome fk = function
    | Some _ -> true
    | None -> (||) (rsome fk l0) (rsome fk r))
 
-(** val pkeys : oracle -> ashape -> db -> value list **)
+(** val agstep_k :
+    oracle -> ashape -> bool -> bool -> (gmap * value list) -> fact ->
+    gmap * value list **)
 
-let pkeys o sh l0 =
-  List.concat_map (fun f ->
-    match pair_at o sh f with
-    | Some p -> let (k0, _) = p in (list_to_value k0) :: []
-    | None -> []) l0
+let agstep_k o sh proj add1 st f =
+  match pair_at o sh f with
+  | Some p ->
+    let (k0, v) = p in
+    ((if add1 then minc proj (fst st) k0 v else mdec proj (fst st) k0 v),
+    ((list_to_value k0) :: (snd st)))
+  | None -> st
+
+(** val rvmap :
+    (value -> fact list -> fact list) -> (value * fact list) list ->
+    (value * fact list) list **)
+
+let rvmap f l0 =
+  List.map (fun kf -> ((fst kf), (f (fst kf) (snd kf)))) l0
+
+(** val ixt_set : value -> fact list -> ixt -> ixt **)
+
+let rec ixt_set k0 fs = function
+| IxLeaf -> IxLeaf
+| IxNode (l0, k', fs', r) ->
+  (match value_cmp k0 k' with
+   | Eq -> IxNode (l0, k', fs, r)
+   | Lt -> IxNode ((ixt_set k0 fs l0), k', fs', r)
+   | Gt -> IxNode (l0, k', fs', (ixt_set k0 fs r)))
+
+(** val kset : value -> fact list -> kindex -> kindex **)
+
+let kset k0 fs ix = match ix with
+| IxTree (t0, rest) ->
+  IxTree ((ixt_set k0 fs t0),
+    (rvmap (fun k' fs' -> if value_eqb k' k0 then fs else fs') rest))
+| _ -> ix
+
+(** val gfact : rel -> value -> Big_int_Z.big_int -> fact **)
+
+let gfact h c z1 =
+  (h, (c :: ((VInt z1) :: [])))
+
+(** val kstep : rel -> fkind -> gmap -> kindex -> value -> kindex **)
+
+let kstep h fk g ix kv =
+  match elems kv with
+  | [] -> ix
+  | c :: l0 ->
+    (match l0 with
+     | [] ->
+       (match fres fk (VMap.find kv g) with
+        | Some z1 -> kset (VPair ((VStr h), c)) ((gfact h c z1) :: []) ix
+        | None -> ix)
+     | _ :: _ -> ix)
+
+(** val kpatch : rel -> fkind -> gmap -> value list -> kindex -> kindex **)
+
+let kpatch h fk g keys0 ix =
+  fold_left (kstep h fk g) keys0 ix
+
+(** val pres_same : fkind -> gmap -> gmap -> value list -> bool **)
+
+let pres_same fk g g0 keys0 =
+  forallb (fun kv ->
+    match fres fk (VMap.find kv g) with
+    | Some _ ->
+      (match fres fk (VMap.find kv g0) with
+       | Some _ -> true
+       | None -> false)
+    | None ->
+      (match fres fk (VMap.find kv g0) with
+       | Some _ -> false
+       | None -> true))
+    keys0
 
 type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
                  fs_kind : fkind; fs_zero : value option; fs_hid : int }
@@ -32646,6 +32708,34 @@ let e_seth js ox e =
   { ae_st = e.ae_st; ae_groups = e.ae_groups; ae_size = e.ae_size; ae_async =
     (e_inval js e).ae_async; ae_hsync = (Some ((e.ae_groups, []), ox)) }
 
+(** val hix :
+    fstatic -> int -> ((gmap * value list) * kindex option) option -> gmap ->
+    kindex option **)
+
+let hix fs n0 y g =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> Some (build_kindex first_key (norm (fo fs g))))
+    (fun n1 ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ ->
+      match fs.fs_zero with
+      | Some _ -> Some (build_kindex first_key (norm (fo fs g)))
+      | None ->
+        (match y with
+         | Some p ->
+           let (p0, o) = p in
+           let (g0, keys0) = p0 in
+           (match o with
+            | Some ki ->
+              if pres_same fs.fs_kind g0 g keys0
+              then Some (kpatch fs.fs_head fs.fs_kind g keys0 ki)
+              else Some (build_kindex first_key (norm (fo fs g)))
+            | None -> Some (build_kindex first_key (norm (fo fs g))))
+         | None -> Some (build_kindex first_key (norm (fo fs g)))))
+      (fun _ -> None)
+      n1)
+    n0
+
 (** val abuild : int -> int -> astatic -> itab -> imap -> aentry option **)
 
 let abuild budget used st t0 m =
@@ -32700,14 +32790,76 @@ let aserve cf ic i isp t0 m m0 aC served =
                if mem_nat e.ae_st.as_pos served
                then let js = fs.fs_hid :: isp.is_heads in
                     let st2 = f_put t0 (sp_ix_of isp m0) fs e.ae_groups in
+                    let ox =
+                      hix fs (length e.ae_st.as_sh.sh_args) e.ae_hsync
+                        e.ae_groups
+                    in
                     ((Some ((st2, (h_eq fs e m (snd st2))), served)),
                     { ac_entries =
-                    (aupd (sel_f i) (e_seth js None) (e_inval js)
-                      aC.ac_entries);
+                    (aupd (sel_f i) (e_seth js ox) (e_inval js) aC.ac_entries);
                     ac_refused = aC.ac_refused })
                else (None, aC)
              | None -> (None, aC))
           | None -> (None, aC))
+
+(** val ahint : aentry list -> int list -> int -> kindex option **)
+
+let rec ahint es js i =
+  match es with
+  | [] -> None
+  | e :: rest ->
+    (match e.ae_st.as_f with
+     | Some fs ->
+       (match e.ae_hsync with
+        | Some p ->
+          let (_, o) = p in
+          (match o with
+           | Some ki ->
+             if (&&) ((=) fs.fs_hid i) (negb (mem_nat i js))
+             then Some ki
+             else ahint rest js i
+           | None -> ahint rest js i)
+        | None -> ahint rest js i)
+     | None -> ahint rest js i)
+
+(** val iindex1_h : (int -> kindex option) -> imap -> int -> imap **)
+
+let iindex1_h hint m i =
+  match NMap.find i m with
+  | Some r ->
+    let (fs, o) = r in
+    (match o with
+     | Some _ -> m
+     | None ->
+       NMap.add i (fs, (Some
+         (match hint i with
+          | Some ki -> ki
+          | None -> build_kindex first_key (rows_force fs))))
+         m)
+  | None -> m
+
+(** val iindex_h : (int -> kindex option) -> int list -> imap -> imap **)
+
+let iindex_h hint is m =
+  fold_left (iindex1_h hint) is m
+
+(** val istratum_secondary_h :
+    int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+    secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
+    option * rcache) * secondary_cache) * rec_cache **)
+
+let istratum_secondary_h budget allowed fuel isp t0 m k0 cache0 r hint =
+  if isp.is_sp.sp_own
+  then istratum_secondary budget allowed fuel isp t0 m k0 cache0 r
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> (((None, k0), cache0), r))
+          (fun _ ->
+          let m1 = iindex_cols isp.is_cix (iindex_h hint isp.is_ix m) in
+          let (fs, cache') =
+            secondary_outputs budget allowed t0 m1 isp.is_iprs cache0
+          in
+          ((((Some (iadd fs (t0, m1))), k0), cache'), r))
+          fuel)
 
 (** val irun_agg :
     aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
@@ -32742,7 +32894,8 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
               m2 k0 cache0 r aC1 served1
           | None ->
             let (p, r1) =
-              istratum_secondary budget allowed fuel isp t0 m0 k0 cache0 r
+              istratum_secondary_h budget allowed fuel isp t0 m0 k0 cache0 r
+                (ahint aC1.ac_entries isp.is_heads)
             in
             let (p0, c1) = p in
             let (result, k1) = p0 in
@@ -32873,10 +33026,11 @@ let apatch_entry t0 m adds dels e =
   let l0 = acands t0 m sh (List.append dels adds) in
   let co = cands_old sh adds dels l0 in
   let cn0 = cands_new sh adds dels l0 in
-  let ks = List.append (pkeys o1 sh co) (pkeys o2 sh cn0) in
-  { ae_st = st; ae_groups =
-  (gadd o2 sh (as_proj st) (gsub o1 sh (as_proj st) e.ae_groups co) cn0);
-  ae_size =
+  let (g2, ks) =
+    fold_left (agstep_k o2 sh (as_proj st) true) cn0
+      (fold_left (agstep_k o1 sh (as_proj st) false) co (e.ae_groups, []))
+  in
+  { ae_st = st; ae_groups = g2; ae_size =
   (sub (add e.ae_size (length (rrows sh.sh_rel adds)))
     (length (rrows sh.sh_rel dels)));
   ae_async = (sync_add ks e.ae_async); ae_hsync = (hsync_add ks e.ae_hsync) }
@@ -50963,10 +51117,10 @@ let gp nk _ tg k0 e =
         | _ :: _ -> None))
   | None -> None
 
-(** val gsub0 :
+(** val gsub :
     int -> ty list -> int list -> bool -> int -> ge -> ge option **)
 
-let rec gsub0 nk ts tg top k0 e =
+let rec gsub nk ts tg top k0 e =
   match gp nk ts tg k0 e with
   | Some e' -> Some e'
   | None ->
@@ -50975,22 +51129,22 @@ let rec gsub0 nk ts tg top k0 e =
      | XLet0 (a, b0) ->
        if uses0 k0 a
        then None
-       else (match gsub0 nk ts ((tag0 tg a) :: tg) top (Stdlib.Int.succ k0) b0 with
+       else (match gsub nk ts ((tag0 tg a) :: tg) top (Stdlib.Int.succ k0) b0 with
              | Some b' -> Some (XLet0 (a, b'))
              | None -> None)
      | XWith (es, b0) ->
        (match wpos k0 es with
         | Some j ->
-          (match gsub0 nk ts (List.map (tag0 tg) es) top j b0 with
+          (match gsub nk ts (List.map (tag0 tg) es) top j b0 with
            | Some b' -> Some (XWith (es, b'))
            | None -> None)
         | None -> None)
      | XIf0 (a, b0, d) ->
        if uses0 k0 a
        then None
-       else (match gsub0 nk ts tg top k0 b0 with
+       else (match gsub nk ts tg top k0 b0 with
              | Some b' ->
-               (match gsub0 nk ts tg top k0 d with
+               (match gsub nk ts tg top k0 d with
                 | Some d' -> Some (XIf0 (a, b', d'))
                 | None -> None)
              | None -> None)
@@ -51001,7 +51155,7 @@ let rec gsub0 nk ts tg top k0 e =
                ((&&) ((&&) ((=) i k0) (negb (uses0 k0 lo)))
                  (negb (uses0 k0 hi)))
                (negb (uses0 (Stdlib.Int.succ (Stdlib.Int.succ k0)) b0))
-          then (match gsub0 nk ts
+          then (match gsub nk ts
                         ((if top
                           then Stdlib.Int.succ 0
                           else Stdlib.Int.succ (Stdlib.Int.succ
@@ -51064,7 +51218,7 @@ let grw e =
     let (p2, pc0) = p1 in
     let (ts, _) = p2 in
     if (&&) (peq gb gbody0) (peq mb (mbody (length ts)))
-    then (match gsub0 (length ts) ts [] true 0 pc0 with
+    then (match gsub (length ts) ts [] true 0 pc0 with
           | Some pc' -> Some (XWith ((XNil :: []), pc'))
           | None -> None)
     else None
@@ -53897,9 +54051,9 @@ let aloop cS g10 n1 n2 u1 u2 ps =
   XRange ((XConst (GI Big_int_Z.zero_big_int)), (XPrim (PLen, ((XGlob
     cS) :: []))), (XConst (GS "")), (around cS g10 n1 n2 u1 u2 ps))
 
-(** val kstep : int -> ge **)
+(** val kstep0 : int -> ge **)
 
-let kstep cS =
+let kstep0 cS =
   XIf0 ((XPrim ((PBin OLt), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)),
     0, (XPrim (PGet, ((XGlob cS) :: ((XPrim ((PBin OSub), ((XVar
     0) :: ((XConst (GI
@@ -53911,7 +54065,7 @@ let kstep cS =
 
 let kchk cS =
   XRange ((XConst (GI Big_int_Z.unit_big_int)), (XPrim (PLen, ((XGlob
-    cS) :: []))), (XConst (GB true)), (kstep cS))
+    cS) :: []))), (XConst (GB true)), (kstep0 cS))
 
 (** val aroundF : int -> int -> rpiece list -> ge **)
 

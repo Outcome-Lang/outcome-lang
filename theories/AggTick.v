@@ -10,11 +10,22 @@
     Every served stratum gives exactly the facts the evaluator would
     ([irun_agg_eq]: the run is the same as [IdMap.irun]); the stores count
     the current state ([agg_ok], carried in [IncrState.id_ok]). A store is
-    built the first time its stratum is evaluated, within a row budget. *)
+    built the first time its stratum is evaluated, within a row budget.
+
+    Nothing a served stratum answers is listed until a rule reads it: the
+    head's entry holds deferred rows ([a_put], [f_put]), and whether its
+    facts changed is read off the store and the snapshot the map's rows were
+    listed from, at the group keys the deltas touched since ([a_eq], [h_eq];
+    the snapshots are [sync_all], kept by every step of the tick). A fold
+    head with one group column keeps its first-key index, patched at the
+    touched groups ([hix], [AggIndex.kpatch_ok]), and the strata that look
+    it up by group take it instead of building it ([ahint],
+    [istratum_secondary_h]): a read after a one-row change costs a few map
+    operations whatever the number or size of the groups. *)
 
 From Stdlib Require Import List String Bool Arith Lia ZArith Permutation Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Incr IncrProof Plan Ivm IvmTick IdMap IncrMemo
-  SecondaryIndex RecIndex SecondaryTick AggMaint AggRows.
+  SecondaryIndex RecIndex SecondaryTick AggMaint AggRows AggIndex.
 Import ListNotations.
 Open Scope list_scope.
 
@@ -474,6 +485,21 @@ Definition e_seta (js : list nat) (e : aentry) : aentry :=
 Definition e_seth (js : list nat) (ox : option kindex) (e : aentry) : aentry :=
   mk_aentry (ae_st e) (ae_groups e) (ae_size e) (ae_async (e_inval js e)) (Some (ae_groups e, [], ox)).
 
+(** The new rows' first-key index, when it pays to keep one: patched from
+    the old where the same groups give facts ([AggIndex.kpatch_ok]). *)
+Definition hix (fs : fstatic) (n : nat) (y : option (gmap * list value * option kindex)) (G : gmap) : option kindex :=
+  match n with
+  | 0 => Some (build_kindex first_key (norm (fo fs G)))
+  | 1 =>
+      match fs_zero fs, y with
+      | None, Some (g, keys, Some ki) =>
+          if pres_same (fs_kind fs) g G keys then Some (kpatch (fs_head fs) (fs_kind fs) G keys ki)
+          else Some (build_kindex first_key (norm (fo fs G)))
+      | _, _ => Some (build_kindex first_key (norm (fo fs G)))
+      end
+  | _ => None
+  end.
+
 Definition abuild (budget used : nat) (st : astatic) (T : itab) (M : imap) : option aentry :=
   let rows := norm (iget M (as_pid st)) in
   match secondary_size (budget - used) rows with
@@ -519,14 +545,72 @@ Definition aserve (cf : aconf) (ic : icplan) (i : nat) (isp : isplan) (T : itab)
                 if mem_nat (as_pos (ae_st e)) served then
                   let js := fs_hid fs :: is_heads isp in
                   let st2 := f_put T (sp_ix_of isp M0) fs (ae_groups e) in
+                  let ox := hix fs (List.length (sh_args (as_sh (ae_st e)))) (ae_hsync e) (ae_groups e) in
                   (Some (st2, h_eq fs e M (snd st2), served),
-                   mk_acache (aupd (sel_f i) (e_seth js None) (e_inval js) (ac_entries AC)) (ac_refused AC))
+                   mk_acache (aupd (sel_f i) (e_seth js ox) (e_inval js) (ac_entries AC)) (ac_refused AC))
                 else (None, AC)
             | None => (None, AC)
             end
         | None => (None, AC)
         end
   end.
+
+(** The first-key indexes the stores hold of their fold heads, by id (not
+    of the heads [js] the stratum about to run defines). *)
+Fixpoint ahint (es : list aentry) (js : list nat) (i : nat) : option kindex :=
+  match es with
+  | [] => None
+  | e :: rest =>
+      match as_f (ae_st e), ae_hsync e with
+      | Some fs, Some (_, _, Some ki) => if Nat.eqb (fs_hid fs) i && negb (mem_nat i js) then Some ki else ahint rest js i
+      | _, _ => ahint rest js i
+      end
+  end.
+
+Definition iindex1_h (hint : nat -> option kindex) (M : imap) (i : nat) : imap :=
+  match NMap.find i M with
+  | Some (fs, None) => NMap.add i (fs, Some (match hint i with Some ki => ki | None => build_kindex first_key fs end)) M
+  | _ => M
+  end.
+
+Definition iindex_h (hint : nat -> option kindex) (is : list nat) (M : imap) : imap := fold_left (iindex1_h hint) is M.
+
+Definition hint_ok (hint : nat -> option kindex) (M : imap) : Prop :=
+  forall i ki fs, hint i = Some ki -> NMap.find i M = Some (fs, None) -> ki = build_kindex first_key fs.
+
+Lemma iindex_h_eq : forall hint is M, hint_ok hint M -> iindex_h hint is M = iindex is M.
+Proof.
+  intros hint is. unfold iindex_h, iindex. induction is as [|i is IH]; intros M H; [reflexivity |].
+  cbn [fold_left].
+  assert (E : iindex1_h hint M i = iindex1 M i).
+  { unfold iindex1_h, iindex1. destruct (NMap.find i M) as [[fs [ki|]]|] eqn:F; try reflexivity.
+    destruct (hint i) as [ki|] eqn:Hi; [| reflexivity]. rewrite (H i ki fs Hi F). reflexivity. }
+  rewrite E. apply IH. intros j ki fs Hj F. unfold iindex1 in F.
+  destruct (NMap.find i M) as [[fs0 [ki0|]]|] eqn:Fi; try exact (H j ki fs Hj F).
+  destruct (Nat.eq_dec i j) as [<- | N].
+  - rewrite NMapF.add_eq_o in F by reflexivity. discriminate.
+  - rewrite NMapF.add_neq_o in F by exact N. exact (H j ki fs Hj F).
+Qed.
+
+Definition istratum_secondary_h (budget : nat) (allowed : rel -> bool) (fuel : nat) (isp : isplan)
+  (T : itab) (M : imap) (K : rcache) (cache : secondary_cache) (R : rec_cache) (hint : nat -> option kindex)
+  : ((option (itab * imap) * rcache) * secondary_cache) * rec_cache :=
+  if sp_own (is_sp isp) then istratum_secondary budget allowed fuel isp T M K cache R
+  else
+  match fuel with
+  | 0 => ((None, K), cache, R)
+  | S _ =>
+      let M1 := iindex_cols (is_cix isp) (iindex_h hint (is_ix isp) M) in
+      let (fs, cache') := secondary_outputs budget allowed T M1 (is_iprs isp) cache in
+      ((Some (iadd fs (T,M1)), K), cache', R)
+  end.
+
+Lemma istratum_secondary_h_eq : forall budget allowed fuel isp T M K cache R hint, hint_ok hint M ->
+  istratum_secondary_h budget allowed fuel isp T M K cache R hint = istratum_secondary budget allowed fuel isp T M K cache R.
+Proof.
+  intros budget allowed fuel isp T M K cache R hint H. unfold istratum_secondary_h, istratum_secondary.
+  destruct (sp_own (is_sp isp)); [reflexivity |]. destruct fuel; [reflexivity |]. rewrite (iindex_h_eq hint _ M H). reflexivity.
+Qed.
 
 Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bool) (fuel i : nat) (isps : list isplan)
   (DS : NatSet.t) (T : itab) (M : imap) (K : rcache) (cache : secondary_cache) (R : rec_cache) (AC : acache) (served : list nat)
@@ -545,7 +629,8 @@ Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bo
             irun_agg cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
               T1 M2 K cache R AC1 served1
         | None =>
-            let '(result, K1, c1, R1) := istratum_secondary budget allowed fuel isp T M0 K cache R in
+            let '(result, K1, c1, R1) := istratum_secondary_h budget allowed fuel isp T M0 K cache R
+                                             (ahint (ac_entries AC1) (is_heads isp)) in
             match result with
             | Some (T1, M2) =>
                 let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
@@ -572,6 +657,7 @@ Definition sync_ok (M : imap) (e : aentry) : Prop :=
   (forall g keys ox, ae_hsync e = Some (g, keys, ox) ->
      exists fs, as_f (ae_st e) = Some fs /\ gmap_wf (as_proj (ae_st e)) g /\
        (forall kv, ~ In kv keys -> VMap.find kv g = VMap.find kv (ae_groups e)) /\
+       (forall kv x, VMap.find kv g = Some x -> List.length (elems kv) = List.length (sh_args (as_sh (ae_st e)))) /\
        iget M (fs_hid fs) = norm (fo fs g) /\
        (forall ki, ox = Some ki -> ki = build_kindex first_key (iget M (fs_hid fs)))).
 
@@ -598,9 +684,9 @@ Proof.
   intros M M' e [Ha Hh] Hj. unfold sync_ids in Hj. split.
   - intros g keys E. destruct (Ha g keys E) as [W [U R]]. split; [exact W |]. split; [exact U |].
     rewrite Hj; [exact R |]. rewrite E. left. reflexivity.
-  - intros g keys ox E. destruct (Hh g keys ox E) as [fs [Ef [W [U [R I]]]]].
+  - intros g keys ox E. destruct (Hh g keys ox E) as [fs [Ef [W [U [Kl [R I]]]]]].
     assert (Hk : iget M' (fs_hid fs) = iget M (fs_hid fs)) by (apply Hj; rewrite Ef, E; apply in_or_app; right; left; reflexivity).
-    exists fs. split; [exact Ef |]. split; [exact W |]. split; [exact U |]. rewrite Hk. split; [exact R | exact I].
+    exists fs. split; [exact Ef |]. split; [exact W |]. split; [exact U |]. split; [exact Kl |]. rewrite Hk. split; [exact R | exact I].
 Qed.
 
 Lemma mem_nat_iff : forall i l, mem_nat i l = true <-> In i l.
@@ -1014,6 +1100,21 @@ Proof.
   apply (sync_frame M M2 _ S). intros j Hj. apply F, (I j Hj).
 Qed.
 
+Lemma hix_ok : forall ic s e fs ki M, entry_ok ic s e -> sync_ok M e -> as_f (ae_st e) = Some fs ->
+  hix fs (List.length (sh_args (as_sh (ae_st e)))) (ae_hsync e) (ae_groups e) = Some ki ->
+  ki = build_kindex first_key (norm (fo fs (ae_groups e))).
+Proof.
+  intros ic s e fs ki M [_ [Wg [Hc _]]] [_ Hh] Hf E. unfold hix in E.
+  destruct (List.length (sh_args (as_sh (ae_st e)))) as [|[|n]] eqn:Ln; [injection E as <-; reflexivity | | discriminate].
+  destruct (fs_zero fs) eqn:Ez; [injection E as <-; reflexivity |].
+  destruct (ae_hsync e) as [[[g keys] [ki0|]]|] eqn:Ey; try (injection E as <-; reflexivity).
+  destruct (pres_same (fs_kind fs) g (ae_groups e) keys) eqn:Ep; [| injection E as <-; reflexivity].
+  injection E as <-. destruct (Hh g keys (Some ki0) eq_refl) as [fs1 [Ef1 [Wy [Uy [Ky [Ry Iy]]]]]].
+  rewrite Hf in Ef1. injection Ef1 as <-. rewrite (Iy ki0 eq_refl), Ry. unfold fo. rewrite Ez, !app_nil_r.
+  apply (kpatch_ok _ _ (as_proj (ae_st e))); try assumption.
+  all: intros kv x Fx; first [rewrite (Ky kv x Fx); exact Ln | rewrite (gmap_key_length s _ _ _ kv x Wg Hc Fx); exact Ln].
+Qed.
+
 Lemma aserve_ok : forall cf ic s0 ss isp i T M m s AC served,
   icplan_ok ic -> StronglySorted flt s -> nth_error (ic_isps ic) i = Some isp ->
   isplan_of (decls (ip_prog (cp_ip (ic_cp ic)))) (ip_nh (cp_ip (ic_cp ic))) (ic_T0 ic) (cp_rd (ic_cp ic)) (splan_of s0, map compile_rule s0) = Some isp ->
@@ -1124,8 +1225,8 @@ Proof.
       assert (F : forall j, ~ In j js -> iget (snd st2) j = iget M j).
       { apply (serve_frame isp M _ (fs_hid fs0) js Hin eq_refl). intros j Nj. rewrite G.
         apply Nat.eqb_neq in Nj. rewrite Nj. reflexivity. }
-      assert (Cin : forall x, In x (aupd (sel_f i) (e_seth js None) (e_inval js) (ac_entries AC)) ->
-                 (x = e_seth js None e) \/ (exists e0, In e0 (ac_entries AC) /\ x = e_inval js e0)).
+      assert (Cin : forall x, In x (aupd (sel_f i) (e_seth js (hix fs0 (List.length (sh_args (as_sh (ae_st e)))) (ae_hsync e) (ae_groups e))) (e_inval js) (ac_entries AC)) ->
+                 (x = e_seth js (hix fs0 (List.length (sh_args (as_sh (ae_st e)))) (ae_hsync e) (ae_groups e)) e) \/ (exists e0, In e0 (ac_entries AC) /\ x = e_inval js e0)).
       { intros x Hx0. destruct (aupd_in _ _ _ _ x Hx0) as [[e1 [F1 ->]] | R0]; [left | right; exact R0].
         unfold find_fe in Ff. rewrite Ff in F1. injection F1 as <-. reflexivity. }
       cbn [fst snd ac_entries]. split.
@@ -1139,7 +1240,7 @@ Proof.
         { intros j. unfold h_eq. destruct (Nat.eqb j (fs_hid fs0)) eqn:Ej; [| reflexivity].
           destruct (fs_zero fs0) eqn:Ez; [reflexivity |].
           destruct (ae_hsync e) as [[[g keys] ox]|] eqn:Ey; [| reflexivity].
-          destruct (proj2 (HSy e He) g keys ox Ey) as [fs1 [Ef1 [Wy [Uy [Ry _]]]]].
+          destruct (proj2 (HSy e He) g keys ox Ey) as [fs1 [Ef1 [Wy [Uy [_ [Ry _]]]]]].
           rewrite Hf0 in Ef1. injection Ef1 as <-. apply Nat.eqb_eq in Ej. subst j.
           rewrite Ry, G, Nat.eqb_refl. unfold fo. rewrite Ez, !app_nil_r.
           apply (f_same_ok _ _ (as_proj (ae_st e))); assumption. }
@@ -1149,7 +1250,9 @@ Proof.
           - intros g keys E. exact (Hy g keys E).
           - intros g keys ox E. cbn [e_seth ae_hsync ae_st ae_groups] in E |- *. injection E as <- <- <-.
             exists fs0. split; [exact Hf0 |]. split; [exact Wg |]. split; [intros; reflexivity |].
-            rewrite G, Nat.eqb_refl. split; [reflexivity | intros ki C; discriminate]. }
+            split; [intros kv x Fx; exact (gmap_key_length s _ _ _ kv x Wg Hc Fx) |].
+            rewrite G, Nat.eqb_refl. split; [reflexivity |]. intros ki Ek.
+            exact (hix_ok ic s e fs0 ki M (HAC e He) (HSy e He) Hf0 Ek). }
         left. split; [reflexivity |]. intros x Hx0. destruct (Cin x Hx0) as [-> | [e0 [He0 ->]]].
         -- exists e. split; [exact He | split; reflexivity].
         -- exists e0. split; [exact He0 | split; reflexivity].
@@ -1241,9 +1344,36 @@ Proof.
     rewrite (iget_ag T1 M2 m1 y j HA1 (Hx1 _ _ (Hx _ _ Hy))), (iget_ag T M m y j HA (Hx _ _ Hy)).
     rewrite (stratum_m_other fuel s0 _ m1 y (keyed_clear _ _ Kd) Es Ny), rm_get_clear.
     destruct (mem y (heads s0)) eqn:E; [apply mem_iff in E; contradiction | reflexivity]. }
+  (* the indexes the stores hold are those the stratum would build *)
+  assert (Hints : forall AC1, sync_all M AC1 -> hint_ok (ahint (ac_entries AC1) (is_heads isp)) M0).
+  { intros AC1 HSy1 j ki fs Hjq Fq.
+    assert (Gq : forall es, (forall e, In e es -> sync_ok M e) -> ahint es (is_heads isp) j = Some ki ->
+                 exists e fs0 g keys, In e es /\ as_f (ae_st e) = Some fs0 /\ fs_hid fs0 = j /\ ~ In j (is_heads isp) /\
+                   ae_hsync e = Some (g, keys, Some ki)).
+    { induction es as [|e es IHes]; intros Hsq Haq; [discriminate |].
+      assert (Restq : ahint es (is_heads isp) j = Some ki -> exists e0 fs0 g keys, In e0 (e :: es) /\ as_f (ae_st e0) = Some fs0 /\
+                       fs_hid fs0 = j /\ ~ In j (is_heads isp) /\ ae_hsync e0 = Some (g, keys, Some ki)).
+      { intros H0q. destruct (IHes (fun x Hx => Hsq x (or_intror Hx)) H0q) as [e0 [fs0 [g [keys [He0q Rrq]]]]].
+        exists e0, fs0, g, keys. split; [right; exact He0q | exact Rrq]. }
+      cbn [ahint] in Haq. destruct (as_f (ae_st e)) as [fs0|] eqn:Efq; [| exact (Restq Haq)].
+      destruct (ae_hsync e) as [[[g keys] [ki0|]]|] eqn:Eyq; try exact (Restq Haq).
+      destruct (Nat.eqb (fs_hid fs0) j && negb (mem_nat j (is_heads isp))) eqn:Ebq; [| exact (Restq Haq)].
+      injection Haq as <-. apply andb_true_iff in Ebq as [E1q E2q]. apply Nat.eqb_eq in E1q. apply negb_true_iff in E2q.
+      exists e, fs0, g, keys. split; [left; reflexivity |]. split; [exact Efq |]. split; [exact E1q |].
+      split; [intros C; apply mem_nat_iff in C; congruence | exact Eyq]. }
+    destruct (Gq (ac_entries AC1) HSy1 Hjq) as [e [fs0 [g [keys [Heq [Efq [Ehq [Njq Eyq]]]]]]]].
+    destruct (proj2 (HSy1 e Heq) g keys (Some ki) Eyq) as [fs1q [Ef1q [_ [_ [_ [_ Ikq]]]]]].
+    rewrite Efq in Ef1q. injection Ef1q as <-. rewrite (Ikq ki eq_refl), Ehq.
+    assert (Genq : forall l M1, ~ In j l -> NMap.find j (fold_left (fun M i => iset_id M i (Rows [], None)) l M1) = NMap.find j M1).
+    { induction l as [|i0 l IHl]; intros M1 Nl; [reflexivity |]. cbn [fold_left].
+      rewrite IHl by (intros C; apply Nl; right; exact C). unfold iset_id. rewrite NMapF.add_neq_o; [reflexivity |].
+      intros E. apply Nl. left. exact E. }
+    assert (Fmq : NMap.find j M = Some (fs, None)) by (rewrite <- Fq; unfold M0, iclear; symmetry; apply Genq, Njq).
+    unfold iget. rewrite Fmq. reflexivity. }
   (* a stratum evaluated as before *)
   assert (Plain : forall AC1, agg_ok ic AC1 s -> sync_all M AC1 -> served_ok AC1 served m (s0 :: ss) ->
-    let r := let '(result, K1, c1, R1) := istratum_secondary budget allowed fuel isp T M0 K cache R in
+    let r := let '(result, K1, c1, R1) := istratum_secondary_h budget allowed fuel isp T M0 K cache R
+                                             (ahint (ac_entries AC1) (is_heads isp)) in
              match result with
              | Some (T1, M2) =>
                  let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
@@ -1259,6 +1389,7 @@ Proof.
     rcache_ok (snd (fst (fst (fst r)))) /\ agg_ok ic (snd r) s /\
     match fst (fst (fst (fst r))) with Some (T', Mf) => tab_ok T' /\ tab_ext (ic_T0 ic) T' /\ sync_all Mf (snd r) | None => True end).
   { intros AC1 HAC1 HSy1 HS1. cbv zeta.
+    rewrite (istratum_secondary_h_eq budget allowed fuel isp T M0 K cache R _ (Hints AC1 HSy1)).
     destruct (istratum_secondary_eq budget allowed fuel isp T M0 K cache R HK) as [E1 HK1].
     destruct (istratum_secondary budget allowed fuel isp T M0 K cache R) as [[[result K1] c1] R1].
     cbn [fst snd] in E1, HK1. rewrite <- E1. cbv beta iota.
@@ -1471,16 +1602,33 @@ Definition apatch_entry (T : itab) (M : imap) (adds dels : db) (e : aentry) : ae
   let L := acands T M sh (dels ++ adds) in
   let Co := cands_old sh adds dels L in
   let Cn := cands_new sh adds dels L in
-  let ks := pkeys o1 sh Co ++ pkeys o2 sh Cn in
-  mk_aentry st (gadd o2 sh (as_proj st) (gsub o1 sh (as_proj st) (ae_groups e) Co) Cn)
+  let (G1, k1) := fold_left (agstep_k o1 sh (as_proj st) false) Co (ae_groups e, []) in
+  let (G2, ks) := fold_left (agstep_k o2 sh (as_proj st) true) Cn (G1, k1) in
+  mk_aentry st G2
     (ae_size e + List.length (rrows (sh_rel sh) adds) - List.length (rrows (sh_rel sh) dels))
     (sync_add ks (ae_async e)) (hsync_add ks (ae_hsync e)).
+
+(** The keys the pass lists. *)
+Definition apatch_keys (T : itab) (M : imap) (adds dels : db) (e : aentry) : list value :=
+  let sh := as_sh (ae_st e) in let L := acands T M sh (dels ++ adds) in
+  rev (pkeys (ioracle T M) sh (cands_new sh adds dels L)) ++ (rev (pkeys (ioracle_old T M adds dels) sh (cands_old sh adds dels L)) ++ []).
+
+Lemma apatch_entry_eq : forall T M adds dels e, apatch_entry T M adds dels e =
+  mk_aentry (ae_st e)
+    (patch_db (ioracle_old T M adds dels) (ioracle T M) (as_sh (ae_st e)) (as_proj (ae_st e)) (ae_groups e) adds dels
+      (acands T M (as_sh (ae_st e)) (dels ++ adds)))
+    (ae_size e + List.length (rrows (sh_rel (as_sh (ae_st e))) adds) - List.length (rrows (sh_rel (as_sh (ae_st e))) dels))
+    (sync_add (apatch_keys T M adds dels e) (ae_async e)) (hsync_add (apatch_keys T M adds dels e) (ae_hsync e)).
+Proof.
+  intros T M adds dels e. unfold apatch_entry, apatch_keys, patch_db, gadd, gsub. cbv zeta.
+  rewrite gsteps_k, gsteps_k. reflexivity.
+Qed.
 
 Lemma apatch_entry_groups : forall T M adds dels e,
   ae_groups (apatch_entry T M adds dels e) =
   patch_db (ioracle_old T M adds dels) (ioracle T M) (as_sh (ae_st e)) (as_proj (ae_st e)) (ae_groups e) adds dels
     (acands T M (as_sh (ae_st e)) (dels ++ adds)).
-Proof. reflexivity. Qed.
+Proof. intros. rewrite apatch_entry_eq. reflexivity. Qed.
 
 (** Stores are kept while their sizes fit the budget. *)
 Fixpoint afit (budget : nat) (es : list aentry) : list aentry :=
@@ -1541,7 +1689,7 @@ Proof.
     - exact Lc.
     - exact Wg.
     - exact Hc.
-    - unfold entry_ok. rewrite apatch_entry_groups. cbn [ae_st apatch_entry]. split; [exact Ha |]. split; [exact W' |].
+    - unfold entry_ok. rewrite apatch_entry_groups. rewrite apatch_entry_eq. cbn [ae_st]. split; [exact Ha |]. split; [exact W' |].
       split; [exact C' | apply patch_db_afacts, Hfa]. }
   unfold apatch. destruct adds as [|a0 adds0], dels as [|d0 dels0].
   - rewrite (fresh_nil_same s s' Ss Ss' (eq_sym Ea) (eq_sym Ed)) in HAC. exact HAC.
@@ -1557,24 +1705,24 @@ Proof.
   intros cf T M M' adds dels AC HS.
   assert (Gen : forall e, In e (ac_entries AC) -> sync_ok M' (apatch_entry T M adds dels e)).
   { intros e He. destruct (HS e He) as [Ha Hh].
-    set (ks := pkeys (ioracle_old T M adds dels) (as_sh (ae_st e))
-                 (cands_old (as_sh (ae_st e)) adds dels (acands T M (as_sh (ae_st e)) (dels ++ adds))) ++
-               pkeys (ioracle T M) (as_sh (ae_st e))
-                 (cands_new (as_sh (ae_st e)) adds dels (acands T M (as_sh (ae_st e)) (dels ++ adds)))).
-    assert (U : forall kv, ~ In kv ks -> VMap.find kv (ae_groups (apatch_entry T M adds dels e)) = VMap.find kv (ae_groups e)).
-    { intros kv Hk. rewrite apatch_entry_groups. apply patch_db_other, Hk. }
+    set (ks := apatch_keys T M adds dels e).
+    assert (U : forall kv, ~ In kv ks -> VMap.find kv (patch_db (ioracle_old T M adds dels) (ioracle T M) (as_sh (ae_st e))
+               (as_proj (ae_st e)) (ae_groups e) adds dels (acands T M (as_sh (ae_st e)) (dels ++ adds))) = VMap.find kv (ae_groups e)).
+    { intros kv Hk. apply patch_db_other. intros C. apply Hk. unfold ks, apatch_keys.
+      rewrite app_nil_r, !in_app_iff, <- !in_rev. apply in_app_iff in C. tauto. }
+    rewrite apatch_entry_eq. fold ks.
     split.
-    - intros g keys E. cbn [apatch_entry ae_async ae_st] in E |- *. unfold sync_add in E.
+    - intros g keys E. cbn [ae_async ae_st ae_groups] in E |- *. unfold sync_add in E.
       destruct (ae_async e) as [[g0 keys0]|] eqn:Ey; [| discriminate].
       destruct (Nat.leb (List.length keys0) 64); [| discriminate]. injection E as <- <-.
       destruct (Ha g0 keys0 eq_refl) as [Wy [Uy Ry]]. split; [exact Wy |]. split; [| exact Ry].
       intros kv Hk. rewrite in_app_iff in Hk. fold ks in Hk. rewrite U by (intros C; apply Hk; left; exact C).
       apply Uy. intros C. apply Hk. right. exact C.
-    - intros g keys ox E. cbn [apatch_entry ae_hsync ae_st] in E |- *. unfold hsync_add in E.
+    - intros g keys ox E. cbn [ae_hsync ae_st ae_groups] in E |- *. unfold hsync_add in E.
       destruct (ae_hsync e) as [[[g0 keys0] ox0]|] eqn:Ey; [| discriminate].
       destruct (Nat.leb (List.length keys0) 64); [| discriminate]. injection E as <- <- <-.
-      destruct (Hh g0 keys0 ox0 eq_refl) as [fs [Ef [Wy [Uy [Ry Iy]]]]].
-      exists fs. split; [exact Ef |]. split; [exact Wy |]. split; [| split; [exact Ry | exact Iy]].
+      destruct (Hh g0 keys0 ox0 eq_refl) as [fs [Ef [Wy [Uy [Ky [Ry Iy]]]]]].
+      exists fs. split; [exact Ef |]. split; [exact Wy |]. split; [| split; [exact Ky | split; [exact Ry | exact Iy]]].
       intros kv Hk. rewrite in_app_iff in Hk. fold ks in Hk. rewrite U by (intros C; apply Hk; left; exact C).
       apply Uy. intros C. apply Hk. right. exact C. }
   unfold apatch. destruct adds as [|a0 adds0], dels as [|d0 dels0]; [exact HS | | |];
