@@ -926,4 +926,275 @@ Proof.
       split; [exact Sva |]. split; [exact Iva |]. split; [exact Svd | exact Ivd].
 Qed.
 
-Print Assumptions cgd_block.
+
+(** ** Every state relation's next tables *)
+
+(** What a [dnext] entry gives: the next rows ([ovs]); the deltas; the next
+    table, or (a delta state) the next base and overlays. *)
+Definition dentry (rs : list rule) (d : db) (G' : list gv) (h : rel) (ts : list ty) (cvs : list (list value))
+    (e : nat * nat * nat * option (nat * nat)) : Prop :=
+  let '(gN, ga, gl, op) := e in
+  exists ovs, StronglySorted rlt ovs /\ Forall (fun vs => length vs = length ts) ovs /\
+    (forall vs, In vs ovs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r)) /\
+    (exists va, nth_error G' ga = Some (raw_rows va) /\ StronglySorted rlt va /\ forall vs, In vs va <-> In vs ovs /\ ~ In vs cvs) /\
+    (exists vd, nth_error G' gl = Some (raw_rows vd) /\ StronglySorted rlt vd /\ forall vs, In vs vd <-> In vs cvs /\ ~ In vs ovs) /\
+    match op with
+    | None => exists ol, nth_error G' gN = Some (GA ol) /\ all_some (map row_args ol) = Some ovs
+    | Some (gp, gm) => exists B P M, nth_error G' gN = Some (GA B) /\ nth_error G' gp = Some (GA P) /\
+        nth_error G' gm = Some (GA M) /\ oinv B P M /\ all_some (map row_args (oview B P M)) = Some ovs
+    end.
+
+(** A state relation's rows when nothing its next rules read changed. *)
+Lemma unchanged_next : forall F rs h G d vb b0 cvs,
+  (vb = true -> exists dfp, synced G F d dfp /\
+     forall vs, In vs cvs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out dfp r)) ->
+  vb = true -> b0 = false ->
+  (b0 = false -> forall x, In x (next_reads rs h) -> exists f, lookup F x = Some f /\ nth_error G f = Some (GB false)) ->
+  forall vs, In vs cvs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r).
+Proof.
+  intros F rs h G d vb b0 cvs Hpre Evb Eb0 Fb0. destruct (Hpre Evb) as [dfp [Hsy Hcv]].
+  assert (Hsame : forall r, In r (rules_of rs h) -> same_on (rule_rels r) d dfp).
+  { intros r Hr x ws Hx. destruct (Fb0 Eb0 x (next_reads_in rs h r x Hr Hx)) as [f [Hf' Gf']].
+    exact (Hsy x f Hf' Gf' x ws eq_refl). }
+  intros vs. rewrite Hcv. split; intros [r [Hr Hf]]; exists r; split; try exact Hr;
+    apply rule_out_iff; apply rule_out_iff in Hf.
+  - exact (proj2 (apply_rule_same d dfp r (h, vs) (Hsame r Hr)) Hf).
+  - exact (proj1 (apply_rule_same d dfp r (h, vs) (Hsame r Hr)) Hf).
+Qed.
+
+Lemma orel_app_list : forall D Gd Gm l, orel D Gd Gm -> orel D (Gd ++ l) (Gm ++ l).
+Proof.
+  intros D Gd Gm l. revert Gd Gm. induction l as [|v l IHl]; intros Gd Gm Hr; [rewrite !app_nil_r; exact Hr |].
+  replace (Gd ++ v :: l) with ((Gd ++ [v]) ++ l) by (rewrite <- app_assoc; reflexivity).
+  replace (Gm ++ v :: l) with ((Gm ++ [v]) ++ l) by (rewrite <- app_assoc; reflexivity).
+  apply IHl, orel_app, Hr.
+Qed.
+
+Lemma tup5_projs : forall G g a b c e f, nth_error G g = Some (GT [a; b; c; e; f]) ->
+  run_defs G (proj_defs 5 g) = Some (G ++ [a; b; c; e; f]).
+Proof. intros. apply proj_defs_ok; [assumption | reflexivity]. Qed.
+
+Lemma tup3_projs : forall G g a b c, nth_error G g = Some (GT [a; b; c]) ->
+  run_defs G (proj_defs 3 g) = Some (G ++ [a; b; c]).
+Proof. intros. apply proj_defs_ok; [assumption | reflexivity]. Qed.
+
+Theorem dnext_ok : forall C gvalid F rs D hs od s acc s' nexts,
+  dnext C gvalid F rs D hs od s acc = Some (s', nexts) ->
+  exists ds tl, gs_defs s' = gs_defs s ++ ds /\ gs_ng s' = gs_ng s + length ds /\ gs_ctx s' = gs_ctx s /\
+    nexts = acc ++ tl /\ length tl = length hs /\
+    forall Gd Gm d vb, orel D Gd Gm -> length Gd = gs_ng s -> tabs_ok Gm C d -> arity_ok C d -> StronglySorted flt d ->
+      flags_ok Gd F -> nth_error Gd gvalid = Some (GB vb) ->
+      forall Gd', run_defs Gd ds = Some Gd' ->
+      forall j h c i ts cs cvs ivs, nth_error hs j = Some (h, (c, i)) -> tyof C h = Some ts ->
+        nth_error Gm c = Some (GA cs) -> all_some (map row_args cs) = Some cvs -> StronglySorted rlt cvs ->
+        Forall (fun vs => length vs = length ts) cvs ->
+        nth_error Gd i = Some (raw_rows ivs) -> ovl_of D i = None -> (forall vs, In (h, vs) d <-> In vs cvs \/ In vs ivs) ->
+        (vb = true -> exists dfp, synced Gd F d dfp /\
+           forall vs, In vs cvs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out dfp r)) ->
+        (forall o cp cm, lookup od h = Some (o, (cp, cm)) ->
+           ovl_of D (ov_b o) = Some o /\ (exists oc, ovl_of D c = Some oc /\ ov_p oc = cp /\ ov_m oc = cm) /\
+           (ivs <> [] -> nth_error Gd (ov_p o) = Some (GA []) /\ nth_error Gd (ov_m o) = Some (GA []))) ->
+        (lookup od h = None -> ovl_of D c = None) ->
+        exists e, nth_error tl j = Some e /\ dentry rs d Gd' h ts cvs e.
+Proof.
+  intros C gvalid F rs D hs od. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Hc; cbn [dnext] in Hc.
+  - injection Hc as <- <-. exists [], []. rewrite !app_nil_r, PeanoNat.Nat.add_0_r. repeat split; auto.
+    intros Gd Gm d vb _ _ _ _ _ _ _ Gd' _ j h c i ts cs cvs ivs Hj. destruct j; discriminate.
+  - set (dn := XIf (XGlob gvalid) (any_flag F (next_reads rs h)) gtrue) in Hc.
+    set (s1 := add_def s dn) in Hc.
+    destruct (lookup od h) as [[o [cp cm]]|] eqn:Hod.
+    + (* a delta state *)
+      destruct (cgd_one C rs D h o c cp cm i s1) as [[s2 [[[[gB' gP'] gM'] ad] dl]]|] eqn:Hs2; cbn [obind] in Hc; [| discriminate].
+      set (ds0 := skipn (length (gs_defs s1)) (gs_defs s2)) in Hc.
+      set (blk := XIf (XGlob (gs_ng s)) (glets ds0 (XTup [XGlob gB'; XGlob gP'; XGlob gM'; ad; dl]))
+                      (XTup [XGlob c; XGlob cp; XGlob cm; XNil; XNil])) in Hc.
+      set (ent := (S (S (gs_ng s)), S (S (S (S (S (gs_ng s))))), S (S (S (S (S (S (gs_ng s)))))),
+                   Some (S (S (S (gs_ng s))), S (S (S (S (gs_ng s))))))) in Hc.
+      change (dnext C gvalid F rs D hs od (mk_gstate (((gs_defs s ++ [dn]) ++ [blk]) ++ proj_defs 5 (S (gs_ng s))) (S (S (gs_ng s)) + 5) (gs_ctx s))
+                (acc ++ [ent]) = Some (s', nexts)) in Hc.
+      destruct (IH _ _ s' nexts Hc) as [ds [tl [Hds [Hng [Hctx [Hn [Ltl Hsem]]]]]]].
+      cbn [gs_defs gs_ng gs_ctx] in Hds, Hng, Hctx.
+      exists ([dn; blk] ++ proj_defs 5 (S (gs_ng s)) ++ ds), (ent :: tl).
+      split; [rewrite Hds, <- !app_assoc; reflexivity |].
+      split; [rewrite Hng; unfold proj_defs; rewrite !length_app; cbn [length seq map]; lia |]. split; [exact Hctx |].
+      split; [rewrite Hn, <- app_assoc; reflexivity |]. split; [cbn; lia |].
+      intros Gd Gm d vb Hr LGd Ht Ha Sd Hfl Hvb Gd' HG' j h' c' i' ts' cs cvs ivs Hj Hts' HGc Hcs Scvs Lcvs HGi Hoi Hdh Hpre Hodf Hodn.
+      rewrite run_defs_app in HG'. cbn [run_defs] in HG'.
+      destruct (any_flag_ok Gd [] F (next_reads rs h) Hfl) as [b0 [Eb0 [Fb0 _]]].
+      set (bd := if vb then b0 else true).
+      assert (Ed : geval Gd [] dn = Some (GB bd)).
+      { unfold dn. rewrite geval_if. replace (geval Gd [] (XGlob gvalid)) with (Some (GB vb)) by (symmetry; exact Hvb).
+        unfold bd. destruct vb; [exact Eb0 | reflexivity]. }
+      rewrite Ed in HG'.
+      set (Gd1 := Gd ++ [GB bd]) in *. set (Gm1 := Gm ++ [GB bd]).
+      assert (HGd1 : forall x v, nth_error Gd x = Some v -> nth_error Gd1 x = Some v) by (intros x v Hx; unfold Gd1; apply nth_error_app_l, Hx).
+      assert (LGd1' : length Gd1 = S (gs_ng s)) by (unfold Gd1; rewrite length_app, LGd; cbn; lia).
+      assert (Hr1 : orel D Gd1 Gm1) by exact (orel_app D Gd Gm (GB bd) Hr).
+      pose proof Hr as [LG _].
+      assert (LGd1 : length Gd1 = gs_ng s1) by (unfold Gd1, s1, add_def; rewrite length_app, LGd; cbn; lia).
+      assert (HG1 : nth_error Gd1 (gs_ng s) = Some (GB bd)) by (unfold Gd1; rewrite nth_error_app2, LGd, PeanoNat.Nat.sub_diag by lia; reflexivity).
+      destruct (geval Gd1 [] blk) as [vblk|] eqn:Eblk; cbv beta iota in HG'; [| discriminate].
+      set (Gd2 := Gd1 ++ [vblk]) in *.
+      destruct j as [|j]; cbn in Hj.
+      * injection Hj as <- <- <-.
+        destruct (Hodf o cp cm Hod) as [Hob [[oc [Hoc [Ecp Ecm]]] Hinp]].
+        assert (Hblk : exists B' P' M' va vd ovs, vblk = GT [GA B'; GA P'; GA M'; raw_rows va; raw_rows vd] /\ oinv B' P' M' /\
+                  all_some (map row_args (oview B' P' M')) = Some ovs /\ StronglySorted rlt ovs /\
+                  Forall (fun vs => length vs = length ts') ovs /\
+                  (forall vs, In vs ovs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r)) /\
+                  StronglySorted rlt va /\ (forall vs, In vs va <-> In vs ovs /\ ~ In vs cvs) /\
+                  StronglySorted rlt vd /\ (forall vs, In vs vd <-> In vs cvs /\ ~ In vs ovs)).
+        { unfold blk in Eblk. rewrite geval_if in Eblk. replace (geval Gd1 [] (XGlob (gs_ng s))) with (Some (GB bd)) in Eblk by (symmetry; exact HG1).
+          destruct bd eqn:Ebd.
+          - (* the relation's next code *)
+            subst cp cm.
+            exact (cgd_block C rs D h o c i s1 s2 gB' gP' gM' ad dl ts' Gd1 Gm1 d cs cvs ivs vblk oc Hs2 Hts' Hr1 LGd1
+                     (tabs_ok_app Gm _ C d Ht) Ha Sd Hob Hoc Hoi (nth_error_app_l _ _ _ _ HGc) Hcs Scvs
+                     (nth_error_app_l _ _ _ _ HGi) Hdh
+                     (fun N => let '(conj A B) := Hinp N in conj (nth_error_app_l _ _ _ _ A) (nth_error_app_l _ _ _ _ B)) Eblk).
+          - (* nothing it reads changed: the carried base and overlays *)
+            assert (Evb : vb = true) by (unfold bd in Ebd; destruct vb; [reflexivity | discriminate]).
+            assert (Eb0' : b0 = false) by (unfold bd in Ebd; rewrite Evb in Ebd; exact Ebd).
+            pose proof Hr as [_ [_ Hs]]. destruct (Hs c oc Hoc) as [Bc [Pc [Mc [HBc [HPc [HMc [HFc Hc0]]]]]]].
+            rewrite HGc in HFc. injection HFc as Ecs. subst cp cm.
+            rewrite geval_tup in Eblk. cbn [gevals geval] in Eblk.
+            rewrite (HGd1 _ _ HBc), (HGd1 _ _ HPc), (HGd1 _ _ HMc) in Eblk.
+            injection Eblk as <-.
+            exists Bc, Pc, Mc, [], [], cvs. split; [reflexivity |]. split; [exact Hc0 |]. split; [rewrite <- Ecs; exact Hcs |].
+            split; [exact Scvs |]. split; [exact Lcvs |].
+            split; [exact (unchanged_next F rs h Gd d vb b0 cvs Hpre Evb Eb0' Fb0) |].
+            split; [constructor |]. split; [intros vs; split; [intros [] | intros [A B]; contradiction] |].
+            split; [constructor | intros vs; split; [intros [] | intros [A B]; contradiction]]. }
+        destruct Hblk as [B' [P' [M' [va [vd [ovs [-> [Hoi' [Hod' [So [Lo [Io [Sva [Iva [Svd Ivd]]]]]]]]]]]]]]].
+        rewrite run_defs_app, (tup5_projs Gd2 (S (gs_ng s)) _ _ _ _ _ ltac:(unfold Gd2; rewrite nth_error_app2, LGd1', PeanoNat.Nat.sub_diag by lia; reflexivity)) in HG'.
+        destruct (run_defs_prefix ds _ _ HG') as [Gr HGr].
+        assert (LG2 : length Gd2 = S (S (gs_ng s))) by (unfold Gd2; rewrite length_app, LGd1; unfold s1, add_def; cbn; lia).
+        assert (Hat : forall k v, nth_error [GA B'; GA P'; GA M'; raw_rows va; raw_rows vd] k = Some v -> nth_error Gd' (S (S (gs_ng s)) + k) = Some v).
+        { intros k v Hk. rewrite HGr. apply nth_error_app_l. rewrite nth_error_app2, LG2 by lia.
+          replace (S (S (gs_ng s)) + k - S (S (gs_ng s))) with k by lia. exact Hk. }
+        exists ent. split; [reflexivity |]. unfold ent, dentry. exists ovs.
+        split; [exact So |]. split; [exact Lo |]. split; [exact Io |].
+        split; [exists va; split; [replace (S (S (S (S (S (gs_ng s)))))) with (S (S (gs_ng s)) + 3) by lia; exact (Hat 3 _ eq_refl) | auto] |].
+        split; [exists vd; split; [replace (S (S (S (S (S (S (gs_ng s))))))) with (S (S (gs_ng s)) + 4) by lia; exact (Hat 4 _ eq_refl) | auto] |].
+        exists B', P', M'. split; [replace (S (S (gs_ng s))) with (S (S (gs_ng s)) + 0) by lia; exact (Hat 0 _ eq_refl) |].
+        split; [replace (S (S (S (gs_ng s)))) with (S (S (gs_ng s)) + 1) by lia; exact (Hat 1 _ eq_refl) |].
+        split; [replace (S (S (S (S (gs_ng s))))) with (S (S (gs_ng s)) + 2) by lia; exact (Hat 2 _ eq_refl) |].
+        split; [exact Hoi' | exact Hod'].
+      * (* the later relations *)
+        rewrite run_defs_app in HG'.
+        destruct (run_defs Gd2 (proj_defs 5 (S (gs_ng s)))) as [Gd3|] eqn:HG3; [| discriminate].
+        destruct (run_defs_prefix _ _ _ HG3) as [G4 EG3].
+        set (Gm3 := ((Gm ++ [GB bd]) ++ [vblk]) ++ G4).
+        assert (Hr3 : orel D Gd3 Gm3).
+        { rewrite EG3. unfold Gd2, Gd1, Gm3. apply orel_app_list, orel_app, orel_app, Hr. }
+        assert (LG3 : length Gd3 = S (S (gs_ng s)) + 5)
+          by (rewrite (run_defs_length _ _ _ HG3); unfold Gd2, Gd1, proj_defs; rewrite !length_app, LGd, length_map, length_seq; cbn; lia).
+        assert (Hpref : forall x v, nth_error Gd x = Some v -> nth_error Gd3 x = Some v).
+        { intros x v Hx. rewrite EG3. unfold Gd2, Gd1. apply nth_error_app_l, nth_error_app_l, nth_error_app_l, Hx. }
+        assert (Hprefm : forall x v, nth_error Gm x = Some v -> nth_error Gm3 x = Some v).
+        { intros x v Hx. unfold Gm3. apply nth_error_app_l, nth_error_app_l, nth_error_app_l, Hx. }
+        refine (Hsem Gd3 Gm3 d vb Hr3 LG3 (fun r T ET => match Ht r T ET with ex_intro _ g (conj Hg Hr0) => ex_intro _ g (conj (Hprefm _ _ Hg) Hr0) end)
+                  Ha Sd _ (Hpref _ _ Hvb) Gd' HG' j h' c' i' ts' cs cvs ivs Hj Hts' (Hprefm _ _ HGc) Hcs Scvs Lcvs (Hpref _ _ HGi) Hoi Hdh _ _ Hodn).
+        -- intros x f Hf. destruct (Hfl x f Hf) as [b Hb]. exists b. exact (Hpref _ _ Hb).
+        -- intros Evb. destruct (Hpre Evb) as [dfp [Hsy Hcv]]. exists dfp. split; [| exact Hcv].
+           intros x f Hf Hff. apply (Hsy x f Hf). destruct (Hfl x f Hf) as [b Hb]. rewrite (Hpref _ _ Hb) in Hff. congruence.
+        -- intros o' cp' cm' Ho'. destruct (Hodf o' cp' cm' Ho') as [A [B E]]. split; [exact A |]. split; [exact B |].
+           intros N. destruct (E N) as [E1 E2]. split; [exact (Hpref _ _ E1) | exact (Hpref _ _ E2)].
+    + (* a plain state relation: skip_next's block, through the overlays *)
+      destruct (cgk_one C rs h c i s1) as [[s2 [|[gN [ad dl]] [|]]]|] eqn:Hs2; cbn [obind] in Hc; try discriminate.
+      set (ds0 := skipn (length (gs_defs s1)) (gs_defs s2)) in Hc.
+      set (pblk := XIf (XGlob (gs_ng s)) (glets ds0 (XTup [XGlob gN; ad; dl])) (XTup [XGlob c; XNil; XNil])) in Hc.
+      set (ent := (S (S (gs_ng s)), S (S (S (gs_ng s))), S (S (S (S (gs_ng s)))), @None (nat * nat))) in Hc.
+      change (dnext C gvalid F rs D hs od (mk_gstate (((gs_defs s ++ [dn]) ++ [dsub D pblk]) ++ proj_defs 3 (S (gs_ng s))) (S (S (gs_ng s)) + 3) (gs_ctx s))
+                (acc ++ [ent]) = Some (s', nexts)) in Hc.
+      destruct (IH _ _ s' nexts Hc) as [ds [tl [Hds [Hng [Hctx [Hn [Ltl Hsem]]]]]]].
+      cbn [gs_defs gs_ng gs_ctx] in Hds, Hng, Hctx.
+      exists ([dn; dsub D pblk] ++ proj_defs 3 (S (gs_ng s)) ++ ds), (ent :: tl).
+      split; [rewrite Hds, <- !app_assoc; reflexivity |].
+      split; [rewrite Hng; unfold proj_defs; rewrite !length_app; cbn [length seq map]; lia |]. split; [exact Hctx |].
+      split; [rewrite Hn, <- app_assoc; reflexivity |]. split; [cbn; lia |].
+      destruct (cgk_one_ok C rs h c i s1 s2 [(gN, (ad, dl))] Hs2) as [ds' [tl' [Hds' [Hng' [Hctx' [Hn' [Ltl' Hsem']]]]]]].
+      cbn [app] in Hn'. subst tl'.
+      assert (Eds : ds0 = ds') by (unfold ds0; rewrite Hds'; apply skipn_defs).
+      intros Gd Gm d vb Hr LGd Ht Ha Sd Hfl Hvb Gd' HG' j h' c' i' ts' cs cvs ivs Hj Hts' HGc Hcs Scvs Lcvs HGi Hoi Hdh Hpre Hodf Hodn.
+      rewrite run_defs_app in HG'. cbn [run_defs] in HG'.
+      destruct (any_flag_ok Gd [] F (next_reads rs h) Hfl) as [b0 [Eb0 [Fb0 _]]].
+      set (bd := if vb then b0 else true).
+      assert (Ed : geval Gd [] dn = Some (GB bd)).
+      { unfold dn. rewrite geval_if. replace (geval Gd [] (XGlob gvalid)) with (Some (GB vb)) by (symmetry; exact Hvb).
+        unfold bd. destruct vb; [exact Eb0 | reflexivity]. }
+      rewrite Ed in HG'.
+      set (Gd1 := Gd ++ [GB bd]) in *. set (Gm1 := Gm ++ [GB bd]).
+      assert (Hr1 : orel D Gd1 Gm1) by exact (orel_app D Gd Gm (GB bd) Hr).
+      pose proof Hr as [LG _].
+      assert (LGd1' : length Gd1 = S (gs_ng s)) by (unfold Gd1; rewrite length_app, LGd; cbn; lia).
+      assert (LGm1 : length Gm1 = gs_ng s1) by (unfold Gm1, s1, add_def; rewrite length_app, <- LG, LGd; cbn; lia).
+      assert (HGm1 : nth_error Gm1 (gs_ng s) = Some (GB bd)) by (unfold Gm1; rewrite nth_error_app2, <- LG, LGd, PeanoNat.Nat.sub_diag by lia; reflexivity).
+      destruct (geval Gd1 [] (dsub D pblk)) as [vblk|] eqn:Eblk; cbv beta iota in HG'; [| discriminate].
+      pose proof (dsub_ok D Gd1 Gm1 [] pblk vblk Hr1 Eblk) as Eblkm.
+      set (Gd2 := Gd1 ++ [vblk]) in *.
+      destruct j as [|j]; cbn in Hj.
+      * injection Hj as <- <- <-.
+        assert (HGc1 : nth_error Gm1 c = Some (GA cs)) by (unfold Gm1; apply nth_error_app_l, HGc).
+        assert (HGim : nth_error Gm i = Some (raw_rows ivs)) by (rewrite <- (orel_same D Gd Gm i Hr Hoi); exact HGi).
+        assert (Hblk : exists ol ovs va vd, vblk = GT [GA ol; raw_rows va; raw_rows vd] /\
+                  all_some (map row_args ol) = Some ovs /\ StronglySorted rlt ovs /\ Forall (fun vs => length vs = length ts') ovs /\
+                  (forall vs, In vs ovs <-> exists r, In r (rules_of rs h) /\ In (h, vs) (rule_out d r)) /\
+                  StronglySorted rlt va /\ (forall vs, In vs va <-> In vs ovs /\ ~ In vs cvs) /\
+                  StronglySorted rlt vd /\ (forall vs, In vs vd <-> In vs cvs /\ ~ In vs ovs)).
+        { unfold pblk in Eblkm. rewrite geval_if in Eblkm. replace (geval Gm1 [] (XGlob (gs_ng s))) with (Some (GB bd)) in Eblkm by (symmetry; exact HGm1).
+          destruct bd eqn:Ebd.
+          - rewrite glets_ok, Eds in Eblkm. destruct (run_defs Gm1 ds') as [G1'|] eqn:HG1'; [| discriminate].
+            destruct (Hsem' Gm1 d LGm1 (tabs_ok_app Gm _ C d Ht) Ha Sd G1' HG1'
+                        G1' (ex_intro _ [] (eq_sym (app_nil_r G1'))) 0 h c i ts' cs cvs ivs eq_refl Hts'
+                        HGc1 Hcs Scvs (nth_error_app_l _ _ _ _ HGim) Hdh)
+              as [e [He [ol [ovs [HN [Hol [So [Lo [Io [Hadd Hrem]]]]]]]]]].
+            cbn in He. injection He as <-. cbn [fst snd] in *.
+            rewrite geval_tup in Eblkm. cbn [gevals geval] in Eblkm. rewrite HN in Eblkm.
+            destruct (geval G1' [] ad) as [va0|] eqn:Ea; [| discriminate]. destruct (geval G1' [] dl) as [vd0|] eqn:Edl; [| discriminate].
+            injection Eblkm as <-.
+            destruct (Hadd va0 eq_refl) as [va [-> [Sva Iva]]]. destruct (Hrem vd0 eq_refl) as [vd [-> [Svd Ivd]]].
+            exists ol, ovs, va, vd. split; [reflexivity |]. split; [exact Hol |]. split; [exact So |]. split; [exact Lo |].
+            split; [exact Io |]. split; [exact Sva |]. split; [exact Iva |]. split; [exact Svd | exact Ivd].
+          - assert (Evb : vb = true) by (unfold bd in Ebd; destruct vb; [reflexivity | discriminate]).
+            assert (Eb0' : b0 = false) by (unfold bd in Ebd; rewrite Evb in Ebd; exact Ebd).
+            rewrite geval_tup in Eblkm. cbn [gevals geval] in Eblkm. rewrite HGc1 in Eblkm.
+            injection Eblkm as <-.
+            exists cs, cvs, [], []. split; [reflexivity |]. split; [exact Hcs |]. split; [exact Scvs |]. split; [exact Lcvs |].
+            split; [exact (unchanged_next F rs h Gd d vb b0 cvs Hpre Evb Eb0' Fb0) |].
+            split; [constructor |]. split; [intros vs; split; [intros [] | intros [A B]; contradiction] |].
+            split; [constructor | intros vs; split; [intros [] | intros [A B]; contradiction]]. }
+        destruct Hblk as [ol [ovs [va [vd [-> [Hol [So [Lo [Io [Sva [Iva [Svd Ivd]]]]]]]]]]]].
+        rewrite run_defs_app, (tup3_projs Gd2 (S (gs_ng s)) _ _ _ ltac:(unfold Gd2; rewrite nth_error_app2, LGd1', PeanoNat.Nat.sub_diag by lia; reflexivity)) in HG'.
+        destruct (run_defs_prefix ds _ _ HG') as [Gr HGr].
+        assert (LG2 : length Gd2 = S (S (gs_ng s))) by (unfold Gd2; rewrite length_app, LGd1'; cbn; lia).
+        assert (Hat : forall k v, nth_error [GA ol; raw_rows va; raw_rows vd] k = Some v -> nth_error Gd' (S (S (gs_ng s)) + k) = Some v).
+        { intros k v Hk. rewrite HGr. apply nth_error_app_l. rewrite nth_error_app2, LG2 by lia.
+          replace (S (S (gs_ng s)) + k - S (S (gs_ng s))) with k by lia. exact Hk. }
+        exists ent. split; [reflexivity |]. unfold ent, dentry. exists ovs.
+        split; [exact So |]. split; [exact Lo |]. split; [exact Io |].
+        split; [exists va; split; [replace (S (S (S (gs_ng s)))) with (S (S (gs_ng s)) + 1) by lia; exact (Hat 1 _ eq_refl) | auto] |].
+        split; [exists vd; split; [replace (S (S (S (S (gs_ng s))))) with (S (S (gs_ng s)) + 2) by lia; exact (Hat 2 _ eq_refl) | auto] |].
+        exists ol. split; [replace (S (S (gs_ng s))) with (S (S (gs_ng s)) + 0) by lia; exact (Hat 0 _ eq_refl) | exact Hol].
+      * rewrite run_defs_app in HG'.
+        destruct (run_defs Gd2 (proj_defs 3 (S (gs_ng s)))) as [Gd3|] eqn:HG3; [| discriminate].
+        destruct (run_defs_prefix _ _ _ HG3) as [G4 EG3].
+        set (Gm3 := ((Gm ++ [GB bd]) ++ [vblk]) ++ G4).
+        assert (Hr3 : orel D Gd3 Gm3).
+        { rewrite EG3. unfold Gd2, Gd1, Gm3. apply orel_app_list, orel_app, orel_app, Hr. }
+        assert (LG3 : length Gd3 = S (S (gs_ng s)) + 3)
+          by (rewrite (run_defs_length _ _ _ HG3); unfold Gd2, Gd1, proj_defs; rewrite !length_app, LGd, length_map, length_seq; cbn; lia).
+        assert (Hpref : forall x v, nth_error Gd x = Some v -> nth_error Gd3 x = Some v).
+        { intros x v Hx. rewrite EG3. unfold Gd2, Gd1. apply nth_error_app_l, nth_error_app_l, nth_error_app_l, Hx. }
+        assert (Hprefm : forall x v, nth_error Gm x = Some v -> nth_error Gm3 x = Some v).
+        { intros x v Hx. unfold Gm3. apply nth_error_app_l, nth_error_app_l, nth_error_app_l, Hx. }
+        refine (Hsem Gd3 Gm3 d vb Hr3 LG3 (fun r T ET => match Ht r T ET with ex_intro _ g (conj Hg Hr0) => ex_intro _ g (conj (Hprefm _ _ Hg) Hr0) end)
+                  Ha Sd _ (Hpref _ _ Hvb) Gd' HG' j h' c' i' ts' cs cvs ivs Hj Hts' (Hprefm _ _ HGc) Hcs Scvs Lcvs (Hpref _ _ HGi) Hoi Hdh _ _ Hodn).
+        -- intros x f Hf. destruct (Hfl x f Hf) as [b Hb]. exists b. exact (Hpref _ _ Hb).
+        -- intros Evb. destruct (Hpre Evb) as [dfp [Hsy Hcv]]. exists dfp. split; [| exact Hcv].
+           intros x f Hf Hff. apply (Hsy x f Hf). destruct (Hfl x f Hf) as [b Hb]. rewrite (Hpref _ _ Hb) in Hff. congruence.
+        -- intros o' cp' cm' Ho'. destruct (Hodf o' cp' cm' Ho') as [A [B E]]. split; [exact A |]. split; [exact B |].
+           intros N. destruct (E N) as [E1 E2]. split; [exact (Hpref _ _ E1) | exact (Hpref _ _ E2)].
+Qed.
+
+Print Assumptions dnext_ok.
