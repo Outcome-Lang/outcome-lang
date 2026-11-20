@@ -333,6 +333,7 @@ theories/GirWasmCarriedHost.v
 theories/GirWasmEndToEnd.v
 theories/GirWasmCarriedStepV.v
 theories/GirWasmCarriedSuffixView.v
+theories/GirWasmSkipWShape.v
 theories/GirWasmEndToEndV.v
 theories/GirWasmEndToEndIns.v
 extraction/WasmBackendAssumptions.v
