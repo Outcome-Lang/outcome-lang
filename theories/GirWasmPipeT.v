@@ -13,7 +13,7 @@ From OC Require Import Types Order Expr Plan Gir GirGen
   GirWasmCarried GirWasmCarriedLoadClose GirWasmCarriedLoadX GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc
   GirWasmPrimAll GirWasmFootSim GirWasmBirth GirWasmPipe.
 From OC Require GirWasmCarriedStep.
-From OC Require Import GirWasmAlloc.
+From OC Require Import GirWasmAlloc GirWasmCarriedLoadObl.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -140,7 +140,7 @@ Definition brun (L : prim_lib) db M F cE Gs Rs G rho (e : ge) (t1 t : gty) (n0 :
     minv L db M cE Gs Rs G rho (length (c_locals ci)) hp1 s1 /\
     grown n0 hp0 s0 hp1 s1 /\
     seq (step M (exec F M)) cb s1 [] = ONormal s3 (rev ws3) /\
-    s_mem sf = s_mem s3 /\ stf = rev (cwords t1 t (mem_bytes (s_mem s3)) ws3) ++ st.
+    s_mem sf = s_mem s3 /\ s_globals sf = s_globals s3 /\ stf = rev (cwords t1 t (mem_bytes (s_mem s3)) ws3) ++ st.
 
 Local Open Scope Z_scope.
 Theorem matchl_branch_run : forall L, lib_ok alloc L ->
@@ -237,7 +237,7 @@ Proof.
       exists c4, cn, c5, s1', hp1, s3, ws3.
       split; [exact En |]. split; [exact He5 |]. split; [exact Hi5 |].
       split; [eapply grown_trans; [exact L01 | exact Gr1 | exact Gl1] |].
-      split; [exact Rn3 |]. split; [reflexivity | reflexivity].
+      split; [exact Rn3 |]. split; [reflexivity |]. split; [reflexivity | reflexivity].
     + (* x :: r *)
       destruct Hcl as [_ [Hin [Hx Hr]]]. unfold inb, payload in Hin.
       apply wp_app. eapply load_at_wp; [exact Ekp' | lia | exact Hx | exact Hm1 | exact H321 |].
@@ -278,7 +278,7 @@ Proof.
       { eapply grown_trans; [exact L01 | exact Gr1 |]. eapply grown_trans; [apply le_n | exact Gl1 |].
         apply grown_locals; [exact A1 |]. intros i Hi'. unfold ls3. rewrite nth_error_lset1_other by (exact Hk3 || lia).
         apply O2. lia. }
-      split; [exact Rc3 |]. split; [reflexivity | reflexivity].
+      split; [exact Rc3 |]. split; [reflexivity |]. split; [reflexivity | reflexivity].
   - (* an array *)
     destruct (fresh_vt I32 c1) as [kp c2] eqn:F2.
     destruct (fresh_vt I32 c2) as [kn c3] eqn:F3.
@@ -366,7 +366,7 @@ Proof.
       exists c5, cn, c6, s1', hp1, s3, ws3.
       split; [exact En |]. split; [exact He6 |]. split; [exact Hi6 |].
       split; [eapply grown_trans; [exact L01 | exact Gr1 | exact Gl1] |].
-      split; [exact Rn3 |]. split; [reflexivity | reflexivity].
+      split; [exact Rn3 |]. split; [reflexivity |]. split; [reflexivity | reflexivity].
     + (* x :: r *)
       replace (Z.of_nat (S (length r)) =? 0) with false by (symmetry; apply Z.eqb_neq; lia).
       cbn [Z.eqb Pos.eqb].
@@ -428,8 +428,306 @@ Proof.
       split.
       { eapply grown_trans; [exact L01 | exact Gr1 |]. eapply grown_trans; [apply le_n | exact Gl1 |].
         apply grown_locals; [exact A1 |]. intros i Hi'. rewrite O3 by lia. apply O2. lia. }
-      split; [exact Rc3 |]. split; [reflexivity | reflexivity].
+      split; [exact Rc3 |]. split; [reflexivity |]. split; [reflexivity | reflexivity].
 Qed.
 
 Timeout 300 Print Assumptions matchl_branch_run.
 Local Open Scope N_scope.
+
+(** ** Sort-free table pipelines and their types *)
+
+(** A vector whose rows come from named tables (no sort decides its type). *)
+Inductive vsf : list nat -> ge -> Prop :=
+| vsf_tolist : forall g, vsf [g] (XPrim PToList [XGlob g])
+| vsf_merge : forall gs minus ts a b, vsf gs a -> okA b = true -> vsf gs (XPrim (mv_prim minus ts) [a; b]).
+
+Inductive tsf : list nat -> ge -> Prop :=
+| tsf_glob : forall g, tsf [g] (XGlob g)
+| tsf_arr : forall gs e, vsf gs e -> tsf gs (XPrim PArr [e])
+| tsf_matchl : forall gs1 gs2 l n c, okA l = true -> tsf gs1 n -> tsf gs2 c -> tsf (gs1 ++ gs2) (XMatchL l n c).
+
+Lemma vsf_vpipe : forall gs e, vsf gs e -> vpipe gs e.
+Proof. intros gs e P. induction P; constructor; assumption. Qed.
+
+Lemma tsf_okA : forall gs e, tsf gs e -> okA e = true.
+Proof.
+  intros gs e P. induction P.
+  - reflexivity.
+  - cbn [okA prim_okA2 prim_okA forallb]. rewrite (vpipe_okA _ _ (vsf_vpipe _ _ H)). reflexivity.
+  - cbn [okA]. rewrite H, IHP1, IHP2. reflexivity.
+Qed.
+
+(** The globals named are tables of rows [YT a]. *)
+Definition gtyped (Gs : list (gty * nat)) (a : list gty) (gs : list nat) : Prop :=
+  forall g, In g gs -> exists t k, nth_error Gs g = Some (t, k) /\ (t = YA (YT a) \/ t = YRef (YT a)).
+
+Lemma gtyped_app : forall Gs a gs1 gs2, gtyped Gs a (gs1 ++ gs2) -> gtyped Gs a gs1 /\ gtyped Gs a gs2.
+Proof. intros Gs a gs1 gs2 H. split; intros g Hg; apply H; apply in_or_app; auto. Qed.
+
+Lemma vsf_ty : forall db gs e, vsf gs e -> forall Gs Rs c a t code c', gtyped Gs a gs ->
+  cexp proved_lib_st db Gs Rs e c = Some (t, code, c') -> t = YBot \/ t = YV (YT a).
+Proof.
+  intros db gs e P. induction P as [g | gs minus ts ea eb Pa IH Gb]; intros Gs Rs c a t code c' Ty Comp.
+  - destruct (Ty g (or_introl eq_refl)) as (tg & kg & Eg & Etg).
+    rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+    cbn [cexps cexp] in Comp. rewrite Eg in Comp. cbn [obind] in Comp.
+    unfold cprim in Comp. cbn [reads_tables andb existsb orb] in Comp.
+    destruct Etg as [-> | ->]; cbn [is_ref] in Comp.
+    + unfold cprim0 in Comp. cbn [existsb gty_eqb orb] in Comp. unfold lib_call in Comp.
+      destruct (pl_inst proved_lib_st PToList [YA (YT a)]) as [[rt f]|] eqn:I; [| discriminate].
+      destruct (tolist_inst _ _ _ I) as (x & Ex & -> & _). injection Ex as <-. injection Comp as <- _ _. right; reflexivity.
+    + destruct (view_args [YRef (YT a)] c) as [vc c1]. unfold cprim0 in Comp. cbn [map as_arr existsb gty_eqb orb] in Comp.
+      unfold lib_call in Comp.
+      destruct (pl_inst proved_lib_st PToList [YA (YT a)]) as [[rt f]|] eqn:I; [| discriminate].
+      destruct (tolist_inst _ _ _ I) as (x & Ex & -> & _). injection Ex as <-. injection Comp as <- _ _. right; reflexivity.
+  - destruct (gty_eqb t YBot) eqn:Bt; [left; exact (GirWasmProof.gty_eqb_eq _ _ Bt) |].
+    assert (NB : t <> YBot) by (intros ->; discriminate Bt).
+    destruct (merge_compile_inv _ _ _ _ _ _ _ _ _ _ _ _ Comp NB)
+      as (ta & tb & ca & cb & c1 & c2 & f & Ea & Eb & Ta & Tb & Inst & _ & _).
+    destruct (IH _ _ _ _ _ _ _ Ty Ea) as [-> | ->]; [contradiction |].
+    right. exact (merge_vec_rt _ _ _ _ _ _ Inst).
+Qed.
+
+Lemma jc_tab : forall a t1 t2 t, forallb WasmRows.flat_col a = true ->
+  (t1 = YBot \/ t1 = YA (YT a) \/ t1 = YRef (YT a)) -> (t2 = YBot \/ t2 = YA (YT a) \/ t2 = YRef (YT a)) ->
+  jc t1 t2 = Some t -> t = YBot \/ t = YA (YT a) \/ t = YRef (YT a).
+Proof.
+  intros a t1 t2 t Fl H1 H2 J.
+  pose proof (load_join_self (YT a)) as Jaa.
+  destruct H1 as [-> | [-> | ->]]; destruct H2 as [-> | [-> | ->]]; cbn [jc join] in J;
+    try (injection J as <-; auto; fail).
+  - cbn [join] in Jaa. rewrite Jaa in J. injection J as <-. auto.
+  - cbn [join] in Jaa. rewrite Jaa in J. injection J as <-. auto.
+  - cbn [join] in Jaa. rewrite Jaa in J. injection J as <-. auto.
+  - rewrite GirWasmProof.gty_eqb_refl in J. injection J as <-. auto.
+Qed.
+
+Lemma tsf_ty : forall db gs e, tsf gs e -> forall Gs Rs c a t code c', forallb WasmRows.flat_col a = true -> gtyped Gs a gs ->
+  cexp proved_lib_st db Gs Rs e c = Some (t, code, c') -> t = YBot \/ t = YA (YT a) \/ t = YRef (YT a).
+Proof.
+  intros db gs e P. induction P as [g | gs e Pv | gs1 gs2 l n cc Gl Pn IHn Pc IHc]; intros Gs Rs c a t code c' Fl Ty Comp.
+  - destruct (Ty g (or_introl eq_refl)) as (tg & kg & Eg & Etg).
+    cbn [cexp] in Comp. rewrite Eg in Comp. injection Comp as <- _ _. destruct Etg as [-> | ->]; auto.
+  - rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+    cbn [cexps] in Comp.
+    destruct (cexp proved_lib_st db Gs Rs e c) as [[[te ce] ci]|] eqn:Ee; [| discriminate].
+    cbn beta iota in Comp.
+    destruct (vsf_ty _ _ _ Pv _ _ _ _ _ _ _ Ty Ee) as [-> | ->].
+    + unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp.
+      injection Comp as <- _ _. left; reflexivity.
+    + unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp. unfold lib_call in Comp.
+      change (pl_inst proved_lib_st PArr [YV (YT a)]) with (proved_inst_st PArr [YV (YT a)]) in Comp.
+      unfold proved_inst_st, proved_inst in Comp. injection Comp as <- _ _. right; left; reflexivity.
+  - apply gtyped_app in Ty as [Ty1 Ty2].
+    cbn [cexp] in Comp.
+    destruct (cexp proved_lib_st db Gs Rs l c) as [[[tl cl] c1]|] eqn:E1; [| discriminate].
+    destruct tl as [| | | | |xs|a1 a2|te|x|te|x|xs]; try discriminate.
+    + injection Comp as <- _ _. left; reflexivity.
+    + destruct (fresh_vt I32 c1) as [kp c2]. destruct (fresh te c2) as [kh c3]. destruct (fresh_vt I32 c3) as [kt c4].
+      destruct (cexp proved_lib_st db Gs Rs n c4) as [[[t1 cn] c5]|] eqn:En; [| discriminate].
+      destruct (cexp proved_lib_st db Gs ((te, kh) :: (YL te, kt) :: Rs) cc c5) as [[[t2 ccd] c6]|] eqn:Ec; [| discriminate].
+      destruct (jc t1 t2) as [t0|] eqn:J; [| discriminate].
+      destruct (fresh t0 c6) as [k c7]. injection Comp as <- _ _.
+      exact (jc_tab _ _ _ _ Fl (IHn _ _ _ _ _ _ _ Fl Ty1 En) (IHc _ _ _ _ _ _ _ Fl Ty2 Ec) J).
+    + destruct (fresh_vt I32 c1) as [kp c2]. destruct (fresh_vt I32 c2) as [kn c3].
+      destruct (fresh te c3) as [kh c4]. destruct (fresh (YV te) c4) as [kt c5].
+      destruct (cexp proved_lib_st db Gs Rs n c5) as [[[t1 cn] c6]|] eqn:En; [| discriminate].
+      destruct (cexp proved_lib_st db Gs ((te, kh) :: (YV te, kt) :: Rs) cc c6) as [[[t2 ccd] c7]|] eqn:Ec; [| discriminate].
+      destruct (jc t1 t2) as [t0|] eqn:J; [| discriminate].
+      destruct (fresh t0 c7) as [k c8]. injection Comp as <- _ _.
+      exact (jc_tab _ _ _ _ Fl (IHn _ _ _ _ _ _ _ Fl Ty1 En) (IHc _ _ _ _ _ _ _ Fl Ty2 Ec) J).
+Qed.
+
+Timeout 300 Print Assumptions tsf_ty.
+
+(** ** Provenance of a table pipeline's result *)
+
+Definition tprov (lo : N) (m0 : N -> byte) (ls0 : list val) (Gs : list (gty * nat)) (gs : list nat)
+    (m : N -> byte) (hp : N) (t : gty) (ws : list val) (v : gv) : Prop :=
+  match t with
+  | YA te => dprov lo m0 ls0 Gs gs m hp te ws v
+  | YRef te => exists g k, In g gs /\ nth_error Gs g = Some (YRef te, k) /\ ws = lslice ls0 k 1
+  | _ => True
+  end.
+
+(** From a later start (a branch's) back to the pipeline's start. *)
+Lemma tprov_back : forall lo lo1 m0 m1 ls0 ls1 Gs G gs m hp t ws v n,
+  lo <= lo1 -> frame n ls0 ls1 -> mbound n Gs -> same_below lo m0 m1 ->
+  menv m0 lo ls0 Gs G ->
+  tprov lo1 m1 ls1 Gs gs m hp t ws v -> tprov lo m0 ls0 Gs gs m hp t ws v.
+Proof.
+  intros lo lo1 m0 m1 ls0 ls1 Gs G gs m hp t ws v n Le Fr B Sb Env H.
+  assert (Sl : forall g t' k, nth_error Gs g = Some (t', k) -> lslice ls1 k (nflat t') = lslice ls0 k (nflat t')).
+  { intros g t' k E. apply (lslice_frame n). exact Fr.
+    unfold mbound in B. rewrite Forall_forall in B. exact (B _ (nth_error_In _ _ E)). }
+  destruct t; cbn [tprov] in H |- *; try exact I.
+  - destruct H as [Bv | (g & Hg & [(t' & k & E & Ew) | (te & k & p & E & Ep & Ew)])].
+    + left. exact (born_vector_lower _ _ _ _ _ _ _ Le Bv).
+    + right. exists g. split; [exact Hg |]. left. exists t', k. split; [exact E |]. rewrite Ew. exact (Sl _ _ _ E).
+    + right. exists g. split; [exact Hg |]. right. exists te, k, p. split; [exact E |].
+      pose proof (Sl _ _ _ E) as Sk. change (nflat (YRef te)) with 1%nat in Sk. rewrite Sk in Ep.
+      split; [exact Ep |]. rewrite Ew.
+      destruct (menv_nth _ _ _ _ _ _ _ Env E) as (vg & _ & Rg). unfold gloc in Rg. cbn [fst snd] in Rg.
+      change (nflat (YRef te)) with 1%nat in Rg. rewrite Ep in Rg.
+      destruct vg; cbn [rflat] in Rg; try contradiction.
+      destruct Rg as [Pp Hd]. unfold hdr in Hd. destruct Hd as (_ & Ib & _). unfold inb in Ib.
+      f_equal; [| f_equal]; f_equal; apply ld_shift; intros i Hi; apply Sb; lia.
+  - destruct H as (g & k & Hg & E & Ew). exists g, k. split; [exact Hg |]. split; [exact E |].
+    rewrite Ew. exact (Sl _ _ _ E).
+Qed.
+
+Lemma dprov_vrows : forall lo m0 ls0 Gs gs m hp te ws v v', vrows v = vrows v' ->
+  dprov lo m0 ls0 Gs gs m hp te ws v -> dprov lo m0 ls0 Gs gs m hp te ws v'.
+Proof. intros lo m0 ls0 Gs gs m hp te ws v v' E H. unfold dprov in *. rewrite <- E. exact H. Qed.
+
+Lemma glob_words : forall M F Gs g t k s st sf stf, nth_error Gs g = Some (t, k) ->
+  (k + nflat t <= length (s_locals s))%nat ->
+  seq (step M (exec F M)) (get_vars k (nflat t)) s st = ONormal sf stf ->
+  sf = s /\ stf = rev (lslice (s_locals s) k (nflat t)) ++ st.
+Proof.
+  intros M F Gs g t k s st sf stf E Kl Run.
+  assert (W : wp M (exec F M) (get_vars k (nflat t)) s st
+    (fun s0 st0 => s0 = s /\ st0 = rev (lslice (s_locals s) k (nflat t)) ++ st))
+    by (rewrite <- (app_nil_r (get_vars _ _)); apply wp_get_vars; [exact Kl | apply wp_nil; auto]).
+  exact (cl_wp_run _ _ _ _ _ _ _ _ W Run).
+Qed.
+
+Theorem tsf_prov : forall db gs e, tsf gs e ->
+  forall Gs Rs c a t code c' M F cE G rho s st hp sf stf,
+  forallb WasmRows.flat_col a = true -> gtyped Gs a gs ->
+  cexp proved_lib_st db Gs Rs e c = Some (t, code, c') -> ext c' cE ->
+  minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists hp' v ws, grown (length (c_locals c)) hp s hp' sf /\ stf = rev ws ++ st /\ geval G rho e = Some v /\
+    rflat (mem_bytes (s_mem sf)) hp' t ws v /\
+    tprov hp (mem_bytes (s_mem s)) (s_locals s) Gs gs (mem_bytes (s_mem sf)) hp' t ws v.
+Proof.
+  intros db gs e P. induction P as [g | gs e Pv | gs1 gs2 l n cc Gl Pn IHn Pc IHc];
+    intros Gs Rs c a t code c' M F cE G rho s st hp sf stf Fl Ty Comp Ext Inv Run.
+  - (* a global *)
+    destruct (sim_run proved_lib_st proved_lib_st_ok db (XGlob g) Gs Rs c t code c' M F cE G rho s st hp sf stf
+      eq_refl Comp Ext Inv Run) as (_ & hp' & v & ws & Gr & Stack & Ev & Rv).
+    exists hp', v, ws. do 4 (split; [assumption |]).
+    destruct (Ty g (or_introl eq_refl)) as (tg & kg & Eg & Etg).
+    cbn [cexp] in Comp. rewrite Eg in Comp. injection Comp as <- <- <-.
+    pose proof Inv as (_ & TyS & _ & _ & _ & _ & BG & _).
+    assert (Kg : (kg + nflat tg <= length (s_locals s))%nat).
+    { unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+      pose proof (ext_length _ _ Ext) as Lc. rewrite <- (length_map typeof (s_locals s)), TyS. lia. }
+    destruct (glob_words _ _ _ _ _ _ _ _ _ _ Eg Kg Run) as [-> Out].
+    rewrite Stack in Out. apply rev_words in Out.
+    destruct Etg as [-> | ->]; cbn [tprov].
+    + right. exists g. split; [left; reflexivity |]. left. exists (YA (YT a)), kg. split; [exact Eg | exact Out].
+    + exists g, kg. split; [left; reflexivity |]. split; [exact Eg | exact Out].
+  - (* an array of a vector pipeline *)
+    pose proof (tsf_okA _ _ (tsf_arr _ _ Pv)) as Good.
+    destruct (sim_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ M F cE G rho s st hp sf stf
+      Good Comp Ext Inv Run) as (_ & hp' & v & ws & Gr & Stack & Ev & Rv).
+    exists hp', v, ws. do 4 (split; [assumption |]).
+    pose proof Comp as Comp0.
+    rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+    cbn [cexps] in Comp.
+    destruct (cexp proved_lib_st db Gs Rs e c) as [[[te ce] ci]|] eqn:Ee; [| discriminate].
+    cbn beta iota in Comp.
+    destruct (vsf_ty _ _ _ Pv _ _ _ _ _ _ _ Ty Ee) as [-> | ->].
+    { unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp.
+      injection Comp as <- _ _. exact I. }
+    unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp. unfold lib_call in Comp.
+    change (pl_inst proved_lib_st PArr [YV (YT a)]) with (proved_inst_st PArr [YV (YT a)]) in Comp.
+    unfold proved_inst_st, proved_inst in Comp. injection Comp as <- <- <-.
+    cbn [tprov].
+    pose proof Inv as (Mod & _).
+    assert (Exti : ext ci cE) by (eapply ext_trans; [apply ext_inst | exact Ext]).
+    rewrite app_nil_r in Run.
+    destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R2).
+    destruct (vpipe_prov _ _ _ (vsf_vpipe _ _ Pv) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (flat_flatish _ Fl) Ee Exti Inv R1)
+      as (_ & hp1 & v1 & ws1 & Gr1 & St1 & Ev1 & Rv1 & D1).
+    apply seq1_call in R2.
+    destruct (rflat_YV_ws _ _ _ _ _ Rv1) as (p & cnt & l & -> & ->).
+    rewrite St1 in R2.
+    destruct (arr_id_normal _ _ _ _ _ _ _ _ _ (mod_ok_inst _ _ _ _ _ Mod Ext) R2) as [-> Out].
+    assert (Eh : hp' = hp1) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact (proj1 (proj2 (proj2 Gr1)))]).
+    subst hp'. rewrite Stack in Out. apply rev_words in Out. subst ws.
+    rewrite geval_prim in Ev. cbn [gevals] in Ev. rewrite Ev1 in Ev. cbn [prim_sem] in Ev. injection Ev as <-.
+    eapply dprov_vrows; [| exact D1]. reflexivity.
+  - (* a match on a list *)
+    pose proof (tsf_ty _ _ _ (tsf_matchl _ _ _ _ _ Gl Pn Pc) _ _ _ _ _ _ _ Fl Ty Comp) as Tt.
+    apply gtyped_app in Ty as [Ty1 Ty2].
+    pose proof (tsf_okA _ _ Pn) as Gn. pose proof (tsf_okA _ _ Pc) as Gc.
+    assert (Good : okA (XMatchL l n cc) = true) by (cbn [okA]; rewrite Gl, Gn, Gc; reflexivity).
+    destruct (sim_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ M F cE G rho s st hp sf stf
+      Good Comp Ext Inv Run) as (_ & hp' & v & ws & Gr & Stack & Ev & Rv).
+    exists hp', v, ws. do 4 (split; [assumption |]).
+    destruct (matchl_branch_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ _ _ M F cE G rho s st hp sf stf
+      Gl Gn Gc Comp Ext Inv Run) as (vl & t1 & t2 & Evl & Jt & Br).
+    pose proof Inv as (_ & _ & _ & _ & Env & _ & BG & _).
+    (* the branch's provenance, at the match's start *)
+    assert (Fin : forall tx ty gsb s1 hp1 s3 hp3 ws3 v3 n1,
+      (jc tx ty = Some t \/ jc ty tx = Some t) -> incl gsb (gs1 ++ gs2) ->
+      grown (length (c_locals c)) hp s hp1 s1 -> grown n1 hp1 s1 hp3 s3 ->
+      rflat (mem_bytes (s_mem s3)) hp3 tx ws3 v3 ->
+      tprov hp1 (mem_bytes (s_mem s1)) (s_locals s1) Gs gsb (mem_bytes (s_mem s3)) hp3 tx ws3 v3 ->
+      (tx = YBot \/ tx = YA (YT a) \/ tx = YRef (YT a)) ->
+      s_mem sf = s_mem s3 -> s_globals sf = s_globals s3 -> ws = cwords tx t (mem_bytes (s_mem s3)) ws3 -> v = v3 ->
+      tprov hp (mem_bytes (s_mem s)) (s_locals s) Gs (gs1 ++ gs2) (mem_bytes (s_mem sf)) hp' t ws v).
+    { intros tx ty gsb s1 hp1 s3 hp3 ws3 v3 n1 J Inc Gr1 Gr3 Rx TP Etx Ms Gs3 Ew Ev3.
+      assert (Eh : hp' = hp3).
+      { eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) |].
+        rewrite Gs3, Ms. exact (proj1 (proj2 (proj2 Gr3))). }
+      subst hp' v. rewrite Ms.
+      destruct Gr1 as (Fr1 & _ & _ & [Sb1 Le1]). destruct Gr3 as (_ & _ & _ & [Sb3 Le3]).
+      assert (Sb : same_below hp (mem_bytes (s_mem s)) (mem_bytes (s_mem s3))).
+      { intros x Hx. rewrite Sb3 by lia. exact (Sb1 x Hx). }
+      destruct Etx as [-> | [-> | ->]]; [exfalso; exact (rflat_bot _ _ _ _ Rx) | |].
+      - assert (Et : t = YA (YT a)).
+        { destruct Tt as [-> | [-> | ->]]; [| reflexivity |];
+            destruct J as [J | J]; destruct ty; cbn [jc join] in J; try discriminate J;
+            repeat match type of J with
+            | option_map _ ?x = Some _ => destruct x; cbn [option_map] in J; try discriminate J
+            | (if ?x then _ else _) = Some _ => destruct x; try discriminate J
+            end. }
+        subst t. cbn [cwords] in Ew. subst ws.
+        cbn [tprov] in TP |- *.
+        apply (dprov_incl _ _ _ _ gsb); [exact Inc |].
+        exact (tprov_back hp hp1 _ _ _ _ Gs G gsb _ hp3 (YA (YT a)) ws3 v3 _ Le1 Fr1 BG Sb1 Env TP).
+      - destruct Tt as [-> | [-> | ->]].
+        + exact I.
+        + (* the carried table read through its header *)
+          cbn [cwords] in Ew. cbn [tprov] in TP |- *.
+          destruct TP as (g & k & Hg & Eg & Ews3).
+          destruct (menv_nth _ _ _ _ _ _ _ Env Eg) as (vg & _ & Rg). unfold gloc in Rg. cbn [fst snd] in Rg.
+          pose proof (lslice_frame (length (c_locals c)) (s_locals s) (s_locals s1) k (nflat (YRef (YT a))) Fr1) as Sk.
+          assert (Kb : (k + nflat (YRef (YT a)) <= length (c_locals c))%nat).
+          { unfold mbound in BG. rewrite Forall_forall in BG. exact (BG _ (nth_error_In _ _ Eg)). }
+          specialize (Sk Kb). change (nflat (YRef (YT a))) with 1%nat in Sk, Rg.
+          destruct (lslice (s_locals s) k 1) as [|[p|p] [|]] eqn:Sl; destruct vg; cbn [rflat] in Rg; try contradiction.
+          destruct Rg as [Pp Hd]. unfold hdr in Hd. destruct Hd as (_ & Ib & _). unfold inb in Ib.
+          right. exists g. split; [exact (Inc g Hg) |]. right. exists (YT a), k, p.
+          split; [exact Eg |]. split; [exact Sl |].
+          rewrite Ew, Ews3, Sk. cbn [cwords].
+          f_equal; [| f_equal]; f_equal; apply ld_shift; intros i Hi; apply Sb; lia.
+        + cbn [cwords] in Ew. subst ws. cbn [tprov] in TP |- *.
+          destruct TP as (g & k & Hg & Eg & Ews3). exists g, k. split; [exact (Inc g Hg) |]. split; [exact Eg |].
+          rewrite Ews3. apply (lslice_frame (length (c_locals c))); [exact Fr1 |].
+          unfold mbound in BG. rewrite Forall_forall in BG. exact (BG _ (nth_error_In _ _ Eg)). }
+    destruct Br as [[-> (ci & cb & co & s1 & hp1 & s3 & ws3 & Ecn & Xco & Inv1 & Gr1 & Rn & Ms & Gs3 & Stk)]
+                  | (x & r & te & tl & kh & kt & -> & Htl & (ci & cb & co & s1 & hp1 & s3 & ws3 & Ecn & Xco & Inv1 & Gr1 & Rn & Ms & Gs3 & Stk))].
+    + destruct (IHn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Fl Ty1 Ecn Xco Inv1 Rn)
+        as (hp3 & v3 & ws3' & Gr3 & St3 & Ev3 & Rv3 & TP3).
+      rewrite app_nil_r in St3. apply (f_equal (@rev val)) in St3. rewrite !rev_involutive in St3. subst ws3'.
+      pose proof (tsf_ty _ _ _ Pn _ _ _ _ _ _ _ Fl Ty1 Ecn) as Tt1.
+      rewrite Stack in Stk. apply rev_words in Stk.
+      assert (Ev' : v = v3).
+      { cbn [geval] in Ev. rewrite Evl in Ev. rewrite Ev3 in Ev. injection Ev as <-. reflexivity. }
+      exact (Fin t1 t2 gs1 s1 hp1 s3 hp3 ws3 v3 _ (or_introl Jt) (incl_appl _ (incl_refl _)) Gr1 Gr3 Rv3 TP3 Tt1 Ms Gs3 Stk Ev').
+    + destruct (IHc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Fl Ty2 Ecn Xco Inv1 Rn)
+        as (hp3 & v3 & ws3' & Gr3 & St3 & Ev3 & Rv3 & TP3).
+      rewrite app_nil_r in St3. apply (f_equal (@rev val)) in St3. rewrite !rev_involutive in St3. subst ws3'.
+      pose proof (tsf_ty _ _ _ Pc _ _ _ _ _ _ _ Fl Ty2 Ecn) as Tt2.
+      rewrite Stack in Stk. apply rev_words in Stk.
+      assert (Ev' : v = v3).
+      { cbn [geval] in Ev. rewrite Evl in Ev. rewrite Ev3 in Ev. injection Ev as <-. reflexivity. }
+      exact (Fin t2 t1 gs2 s1 hp1 s3 hp3 ws3 v3 _ (or_intror Jt) (incl_appr _ (incl_refl _)) Gr1 Gr3 Rv3 TP3 Tt2 Ms Gs3 Stk Ev').
+Qed.
+
+Timeout 300 Print Assumptions tsf_prov.
