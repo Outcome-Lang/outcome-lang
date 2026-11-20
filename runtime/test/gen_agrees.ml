@@ -96,6 +96,13 @@ let check file =
   let src = really_input_string ic (in_channel_length ic) in
   close_in ic;
   let p = (Elab.compile ~file src).Elab.prog in
+  (* the skip path's step holds no carried table in its constants, so
+     GirSkipWTagged.genwx_checked (the proved composition's generator)
+     accepts what genwx gives *)
+  (match genwx fuel p with
+   | Some k when not (refree_prog k.gk_step) -> failwith (file ^ ": genwx's step holds a carried table in a constant")
+   | Some _ -> Printf.printf "gen: %s: genwx's step holds no carried table in a constant\n%!" file
+   | None -> Printf.printf "gen: %s: genwx does not cover it\n%!" file);
   let g = match gen fuel p with Some g -> g | None -> failwith (file ^ ": the generator does not cover it") in
   let f =
     match Gir_hook.lookup Gir_hook.Exec (Obj.repr g.gc_prog) with

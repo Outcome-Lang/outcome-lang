@@ -65,7 +65,7 @@ Proof.
     rewrite (Outside 0%nat) by (left; cbn; lia). reflexivity.
 Qed.
 
-Lemma input_local0 : forall L q p F, step_pre L q -> plan_static L q p ->
+Lemma input_local0 {gen rep} : forall L q p F, step_pre_by gen rep L q -> plan_static L q p ->
   wp (si_module q) (exec F (si_module q)) (cp_ip p) (entry_state q p)
     [] (fun s _ => lv s 0 (V32 (Z.of_nat (si_base q)))).
 Proof.
