@@ -368,6 +368,7 @@ theories/GirWasmSkipWOut.v
 theories/GirWasmBirth.v
 theories/GirWasmPipe.v
 theories/GirWasmPipeT.v
+theories/GirWasmPipeV.v
 theories/GirWasmEndToEndW.v
 theories/GirWasmCarriedLoadX.v
 theories/GirWasmSkipWLoad.v
