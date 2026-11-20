@@ -362,6 +362,9 @@ theories/GirWasmRFootAll.v
 theories/WasmLibRFoot.v
 theories/WasmLibStRFoot.v
 theories/GirWasmEndToEndW.v
+theories/GirWasmCarriedLoadX.v
+theories/GirWasmSkipWLoad.v
+theories/GirWasmEndToEndWLoad.v
 theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v
