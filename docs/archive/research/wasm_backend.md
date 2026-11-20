@@ -1005,6 +1005,58 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     its check passes), and the fused variant (`wasm-skip-fused`) is not
     covered at all.
 
+- #257 progress, load (2026-11-20, `speed/wasmload` after 7543389; all
+  closed, `Print Assumptions` of every theorem below):
+  - (e) done. The load proofs read a module only through
+    `GirWasmCarriedLoad.load_shape` (its load and dump as `cload`/`cdump`
+    compile them, its functions, data and load export);
+    `compile_carried_load_shape` and `GirWasmCarriedLoadReady.compile_var_load_shape`
+    (the keep-view module's load is `cload`'s too). Stated for the shape:
+    `load_sound_boundary_sh`, `load_genh_boundary_sh`, `load_exec_lib`
+    (the old `compile_carried` statements are wrappers).
+    `load_pre_by gen v L q` (generator, compiler variant `compile_var`);
+    `load_pre := load_pre_by genh false`; `load_genh_ready` takes the
+    variant, `load_genh_ready_lib_v v` (`load_genh_ready_lib` is `false`).
+  - `GirWasmEndToEndV.wasm_load_sound_v`: `wasm_load_sound` for
+    `wasm_compile_v` (genh's code, keep-view module, `proved_lib_st`).
+  - genw's load: after the state tables' `PArr [enc_rows j tys]` it
+    builds tables from nothing (`GirWasmCarriedLoadX.xdef`): a cached
+    head's, empty (`XDHead`: `f_nil_vec`, an empty vector at the arena's
+    top, then `f_arr_id`), and the flags row (`XDRow`: `f_arr_list` of a
+    one-cell list; the list is run through the expression simulation in
+    the empty environment, `cexp_xrow_closed`). `load_exec_x` is
+    `load_exec_lib` for that shape (each header a fresh array below the
+    final top, in allocation order: `load_xdef_run`, `load_xdefs_run`).
+    It repeats `load_exec_lib`'s whole-function argument rather than
+    making genh's the `xs = []` instance, so that LoadClose and its 24
+    dependents did not change again; merging the two is a cleanup.
+  - Ownership (`GirWasmSkipWLoad`): the flags row is no byte copy of the
+    host's rows, so `load_copies` does not hold; `load_copies_x` allows a
+    table of scalar columns instead (no payload to alias: its rows'
+    footprint is its array's, `scalar_array_fsY`), and
+    `load_copies_x_cown`/`load_copies_x_payloads`/`load_ready_certificate_x`
+    give `carried_ready` from it. `genw_load_x` (genw's load in the
+    `load_exec_x` shape, `genwx_sts` = state, head and flags schemas),
+    `load_prog_rows_x` (the GIR rows), `load_genw_ready` (a normal return
+    of the load gives `crepwr`, from `genwx_load_spec` and ref-free rows,
+    and `carried_ready`). `loaded_strings` (genh's extra load output) is
+    not proved for genw; nothing reads it.
+  - `GirWasmEndToEndWLoad`: `wasm_load_sound_w` (`wasm_compile_w`,
+    closed); `wasm_run_w` (each tick's inputs encoded `ix_strip`ped, as
+    `wasm_step_sound_w` has them), `wasm_run_sound_w` and
+    `wasm_load_run_sound_w` (a load, then any number of ticks agree with
+    `tick`), closed but for the Section hypothesis `step_prefix_tables_w`
+    (an explicit argument, as for `wasm_step_sound_w`).
+  - Stopping point: the skip path's load and its composition with the
+    step are done; what is left for `OL_WASM_SKIP` is (c)
+    `step_prefix_tables_w` (taint provenance, speed/wasmproof) and (f)
+    `deep_keep`, then the runtime/fusion items above. Generated code is
+    unchanged: proof only (no runtime, extraction or bench diff; the
+    extraction build.sh regenerates is identical), and the skip path's
+    saved modules (`OL_GEN_KIND=w OL_WASM_SKIP=1 OL_WASM_IX=1`, fused and
+    not) are byte-identical to those of the verified speed/wasmproof
+    build (36 of 36 compared).
+
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
   theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,

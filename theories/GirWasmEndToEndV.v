@@ -14,9 +14,11 @@
     [proved_st_prefix_tables], as GirWasmEndToEnd composes
     [step_tick_sound]. [holds] and [host_writes] are GirWasmEndToEnd's.
 
-    Not here: the load of this module (its [load] function is [cload]'s,
-    the same as [compile_carried]'s, but GirWasmCarriedLoadClose is stated
-    for [compile_carried]); genw's code (#257). *)
+    The load: [wasm_load_sound_v], from
+    [GirWasmCarriedLoadClose.load_genh_ready_lib_v] at the keep-view
+    variant (its [load] is [cload]'s, as [compile_carried]'s: the load
+    proofs read the module through [GirWasmCarriedLoad.load_shape]).
+    genw's code is GirWasmEndToEndW's (#257). *)
 From Stdlib Require Import ZArith NArith List Bool Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPlace GirFrame
@@ -25,7 +27,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPl
   GirWasmCarriedSuffixTab GirWasmCarriedStateful GirWasmCarriedStateShape
   GirWasmCarriedStateOutputs GirWasmCarriedHost
   WasmLib WasmLibStFoot Carried GirServer CompilerCertificate GirWasmEntry GirWasmEndToEnd
-  GirWasmKeepView GirWasmCarriedStepV.
+  GirWasmKeepView GirWasmCarriedStepV GirWasmCarriedLoadReady GirWasmCarriedLoadClose GirWasmLibCongr.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 60.
@@ -62,6 +64,46 @@ Proof.
   destruct (compile_carried_v proved_lib_st (gk_step k) (gk_load k) (gk_dump k) ins sts sts (outs ++ sts ++ sts))
     as [M|] eqn:Comp; [| discriminate].
   injection H as <-. cbn. repeat split; assumption || reflexivity.
+Qed.
+
+(** ** The proved library's load *)
+
+Definition load_genh_ready_st_v :=
+  load_genh_ready_lib_v proved_lib_st flat_schema (lib_ok_ni_of _ _ proved_lib_st_ok) (lib_okF_ni_of _ _ proved_lib_st_okF)
+    proved_lib_st_arr_list (fun its H => H) true.
+
+(** [GirWasmEndToEnd.wasm_load_sound] for [wasm_compile_v]. *)
+Theorem wasm_load_sound_v : forall fuel p W s g m lim hp base img k F sf st,
+  wasm_compile_v fuel p = Some W ->
+  StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  loadable_at W g m lim -> nth_error g 0 = Some (V32 (Z.of_N hp)) ->
+  find_export load_name (wm_exports (wp_module W)) = Some (EFunc k) ->
+  encode_rels (wp_sts W) (split_rels (gk_states (wp_code W)) s) base = Some img ->
+  wc_agrees (getm m) base img ->
+  lim <= N.of_nat base -> N.of_nat (base + List.length img) <= hp ->
+  invoke F (wp_module W) k [V32 (Z.of_nat base)] g m = ONormal sf st ->
+  st = [V32 0] /\ holds W s (s_globals sf) (s_mem sf).
+Proof.
+  intros fuel p W s g m lim hp base img k F sf st Comp Sorted States Loadable G0 Export Enc Agree Gap Bound Run.
+  destruct (wasm_compile_v_inv _ _ _ Comp) as (Ef & Ep & Gen & Flat & Module).
+  destruct Loadable as (hp0 & z1 & tail & -> & A & Le & Base & Data0).
+  cbn in G0. injection G0 as E0. apply N2Z.inj in E0. subst hp0.
+  assert (Data : Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data (wp_module W))).
+  { eapply Forall_impl; [| exact Data0]. intros d Hd.
+    exact (data_ok_mono _ _ _ _ lim hp (conj (fun x _ => eq_refl) Le) Hd). }
+  assert (Genh : genh fuel p = Some (wp_code W)).
+  { unfold genh_checked in Gen. destruct (genh fuel p) as [g'|]; [| discriminate].
+    destruct (_ && _); [| discriminate]. exact Gen. }
+  destruct (genh_okA _ _ _ Genh) as (_ & _ & Ld & Lm & Dd & Dm).
+  set (q := Build_load_input fuel p (wp_code W) (wp_ins W) (wp_sts W) (wp_rows W) (wp_module W)
+    s base img hp z1 tail m k).
+  assert (Base' : heap_base (List.length (wp_sts W)) <= N.of_nat base) by lia.
+  assert (Pre : load_pre_by genh true proved_lib_st q).
+  { unfold load_pre_by, compile_var. cbn [q li_fuel li_prog li_gc li_ins li_sts li_outs li_module li_state li_base
+      li_image li_hp li_z1 li_tail li_mem li_entry]. unfold li_globals.
+    cbn [li_hp li_z1 li_tail]. auto 20. }
+  destruct (load_genh_ready_st_v q F sf st Pre Run) as (rows & top & Load & Rep & Stack & Ready & _).
+  split; [exact Stack |]. exists rows. rewrite Ep. split; [exact Rep | exact Ready].
 Qed.
 
 (** ** The proved library's step *)
@@ -195,6 +237,8 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions wasm_compile_v_inv.
+Timeout 300 Print Assumptions load_genh_ready_st_v.
+Timeout 300 Print Assumptions wasm_load_sound_v.
 Timeout 300 Print Assumptions step_tick_sound_st_v.
 Timeout 300 Print Assumptions step_gst_sound_st_v.
 Timeout 300 Print Assumptions wasm_step_sound_v.

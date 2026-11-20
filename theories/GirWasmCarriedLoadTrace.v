@@ -63,6 +63,48 @@ Qed.
 (** A genh load returns GA at every slot. Consequently the array branch
     above applies to its actual execution, even though cload also accepts
     YRef results for other load programs. *)
+Theorem load_genh_boundary_sh : forall L (P : ge -> bool),
+  (forall e db, P e = true -> sime_f L db e) ->
+  forall fuel pr gc sts M state b img F hp z1 tail m k s st,
+  genh fuel pr = Some gc -> StronglySorted flt state ->
+  (forall f, In f state -> In (fst f) (states_of pr)) ->
+  forallb P (gp_defs (gk_load gc)) = true -> P (gp_main (gk_load gc)) = true ->
+  forallb P (gp_defs (gk_dump gc)) = true -> P (gp_main (gk_dump gc)) = true ->
+  load_shape L (gk_load gc) (gk_dump gc) sts M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: tail) m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts (split_rels (gk_states gc) state) b = Some img ->
+  wc_agrees (getm m) b img -> N.of_nat (b + List.length img) <= hp ->
+  heap_base (List.length sts) <= N.of_nat b ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: tail) m = ONormal s st ->
+  exists rows top m3 p c,
+    genc_load gc state = Some (map GA rows) /\ crep pr (map GA rows) state /\ st = [V32 0] /\
+    cinv M sts rows (s_globals s) (s_mem s) /\
+    nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+    hp <= top /\ same_below hp (mem_bytes m) m3 /\
+    agree_out tab_base (heap_base (List.length sts)) top m3 (mem_bytes (s_mem s)) /\
+    load_arrays sts rows m3 top p c /\ load_headers sts (mem_bytes (s_mem s)) p c.
+Proof.
+  intros L P Sim fuel pr gc sts M state b img F hp z1 tail m k s st
+    Gen Sorted State Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run.
+  destruct (load_sound_boundary_sh L P Sim (gk_load gc) (gk_dump gc)
+    sts M (split_rels (gk_states gc) state) b img F hp z1 tail m k s st
+    Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
+    as (tabs & Eval & Stack & Len & C & top & Top & Foot & Trace).
+  assert (Load : genc_load gc state = Some tabs).
+  { unfold genc_load, ir_load, ir_load_ref.
+    change (map raw_rows (split_rels (gk_states gc) state)) with
+      (map raw_rel (split_rels (gk_states gc) state)). rewrite Eval. reflexivity. }
+  pose proof (genh_load_spec fuel pr gc state tabs Gen Sorted State Load) as Rep.
+  pose proof (crep_rows_of pr tabs state Rep) as Arrays.
+  rewrite <- Arrays in Trace.
+  destruct (load_boundary_arrays sts (map rows_of tabs) _ _ _ _ Trace)
+    as (m3 & p & c & Le & Same & Ag & Arr & Headers).
+  exists (map rows_of tabs), top, m3, p, c.
+  rewrite Arrays. auto 12.
+Qed.
+
 Theorem load_genh_boundary : forall L (P : ge -> bool),
   (forall e db, P e = true -> sime_f L db e) ->
   forall fuel pr gc ins sts outs M state b img F hp z1 tail m k s st,
@@ -87,25 +129,13 @@ Theorem load_genh_boundary : forall L (P : ge -> bool),
     load_arrays sts rows m3 top p c /\ load_headers sts (mem_bytes (s_mem s)) p c.
 Proof.
   intros L P Sim fuel pr gc ins sts outs M state b img F hp z1 tail m k s st
-    Gen Sorted State Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run.
-  destruct (load_sound_boundary L P Sim (gk_step gc) (gk_load gc) (gk_dump gc)
-    ins sts outs M (split_rels (gk_states gc) state) b img F hp z1 tail m k s st
-    Hd Hm Hdd Hmd Comp Export A Data Enc Agree Bound Base Run)
-    as (tabs & Eval & Stack & Len & C & top & Top & Foot & Trace).
-  assert (Load : genc_load gc state = Some tabs).
-  { unfold genc_load, ir_load, ir_load_ref.
-    change (map raw_rows (split_rels (gk_states gc) state)) with
-      (map raw_rel (split_rels (gk_states gc) state)). rewrite Eval. reflexivity. }
-  pose proof (genh_load_spec fuel pr gc state tabs Gen Sorted State Load) as Rep.
-  pose proof (crep_rows_of pr tabs state Rep) as Arrays.
-  rewrite <- Arrays in Trace.
-  destruct (load_boundary_arrays sts (map rows_of tabs) _ _ _ _ Trace)
-    as (m3 & p & c & Le & Same & Ag & Arr & Headers).
-  exists (map rows_of tabs), top, m3, p, c.
-  rewrite Arrays. auto 12.
+    Gen Sorted State Hd Hm Hdd Hmd Comp.
+  exact (load_genh_boundary_sh L P Sim fuel pr gc sts M state b img F hp z1 tail m k s st
+    Gen Sorted State Hd Hm Hdd Hmd (compile_carried_load_shape _ _ _ _ _ _ _ _ Comp)).
 Qed.
 
 Timeout 300 Print Assumptions load_boundary_arrays.
+Timeout 300 Print Assumptions load_genh_boundary_sh.
 Timeout 300 Print Assumptions load_genh_boundary.
 
 (** The certificate step needs at its first call. The host source and the
