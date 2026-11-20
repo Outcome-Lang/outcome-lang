@@ -1086,6 +1086,106 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     not) are byte-identical to those of the verified speed/wasmproof
     build (36 of 36 compared).
 
+- #257 progress, part 5 (2026-11-20, `speed/wasmproof` after 95f27e8,
+  with perf/speed 6598b13 and speed/wasmload b1fe8af merged; all closed;
+  `step_prefix_tables_w` is still the explicit hypothesis of
+  GirWasmEndToEndW and GirWasmEndToEndWLoad, now reduced to the
+  definitions):
+  - (a) done. `WasmLibStRAll.proved_lib_st_okR : lib_okR alloc
+    proved_lib_st` (closed), by `proved_inst_st`'s cases:
+    `proved_lib_okR_st` (the `proved_inst` half) and `st_inst_okR` (the
+    `st_inst` half, given `proved_inst`'s refusal). Scalar results by
+    `inst_okR_scalar`; transparent arguments by `inst_okR_of_F` with the
+    `inst_okF` of `proved_lib_st_okF`, the side conditions from the gates
+    (`tr_inline`, `tr_flat_val`, `tr_cmp_col`; a list-column merge or
+    vector merge that `st_inst` answers has a column that is not flat:
+    `ml_nonflat` from `ml_ready`'s refusal, `vv_nonflat` from
+    `proved_inst`'s); the identity-like instances and the copying merges
+    from WasmLibStRFoot; `PArr` of a list of `ptr_tree` rows needs no
+    refusal: `arr_ptr_instR`, the rows relocated by `rR_ptr_reloc` (the
+    `rR` version of `rY_ptr_reloc`, `copied_array_fsR_ptr`); the string
+    builder and the table group fold read their arguments only through
+    `rflat` (`append_instR`, `tabfold_instR`, `tabfold_st_okR`);
+    `gfold_st_okR` (transparent argument), `tabeq_st_okR` (a boolean);
+    the closure's string-free result (`inst_okR_rflat_only`,
+    `rflat_only_arr`).
+  - (c), the generic half, done: `GirWasmSkipWProv` (closed).
+    `cdefs_simR` (`fpreR` kept across definitions: the `fsR` companion of
+    `cdefs_sim`), `fsR_tab_fsY` (an `fsR` table of flat rows whose rows lie
+    outside the region is `fsY`), `fsR_tab_payloads` (an `fsR` table
+    against its own capacity has `arr_payloads_out`),
+    `step_output_run_by` (`step_output_run` for any generator: the
+    definitions end in `sd`, top `hd`, and the outputs' code runs from
+    there), `prefix_tables_v_of_prov`, and for genw
+    `step_prefix_tables_w_of_prov`: `step_prefix_tables_w` follows from
+    `defs_prov_w q p G sd hd s` at the end of the definitions, which is
+    (H1) `forallb transparent (cp_ts p)` (the outputs' types), (H2) for
+    each next table `k` (`tab_arr`, descriptor `pt, ct`) `defs_prov`:
+    `tab_src q k pt ct` and `fpreR` against `[pt, cap_hi tk pt ct)` at
+    `sd` (the definitions' whole environment `fsR` against the table's
+    capacity, the capacity below `hd`, the static data outside it), and
+    (H3) the next tables' arrays pairwise apart. The rest of
+    `prefix_tables_v` (other tables' values `fsY`, own payloads, outputs)
+    is derived.
+  - Next, in order (the open part is all in H1 to H3):
+    1. H1: genw's outputs are `dec_table` (`XRange` of `XCons`),
+       `dec_rows` (`XFoldR` of `XCons`), `XNil`, and the add and delete
+       globals (projections of a state's stratum tuple, `XIf` of
+       `XTup [XGlob gN; ad; dl]` and `XTup [XGlob c; XNil; XNil]`): show
+       by `cexp` inversion that their types are lists (`YL (YRaw _)`,
+       `YL YBot`). `rows_epi`'s `out_ok` alone also allows
+       `YV (YRaw _)`, which is not transparent.
+    2. H2 for a view (`pt < si_hp`): `cdefs_simR` from `fpreR` at the
+       start of the definitions, against `[cbuf k, cbuf k + size * count)`.
+       The start needs the inputs and carried globals `fsR` against it:
+       carried `j <> k` from `cown`'s `ctabF`; carried `k` has flat rows
+       (exempt) and its payloads outside by `ins_payloads_out`; the
+       inputs need a fact that they lie in the image at or above `base`
+       (`carried_prologue_wp` gives them only outside
+       `[tab_base, heap_base)` and `[g1, gap)`). The prologue rewrites
+       each header's word at +12 (the count copy), not +0/+4, so
+       `tab_src`'s step-start pointer and count are still the header's.
+       The `tab_src` half (that `pt < si_hp` only for the view of carried
+       `k`) needs the descriptor chain below.
+    3. H2 for a fresh table: the births. Values before a birth are below
+       it (rflat at a top at most `pt`: `fsR_below`, `fsR_mono`); values
+       after it by `cdefs_simR`; the straddling definition by its chain to
+       the birth call, as genh's `compiled_pipeline_born` /
+       `born_vector` (GirWasmCarriedStateAlloc) do for merge chains. The
+       chains in genw's code (top-level definition, then down to the
+       call):
+       - `enc_c` (a state's current table): `XMatchL` to `PArr` of
+         `PMergeRows [PToList c; enc_rows]` (`f_mergevl`); a non-state's
+         `PArr [enc_rows]` (`f_arr_list`).
+       - a state's next table (`skip_next`'s stratum definition):
+         `XIf (XGlob gd) (glets ds (XTup [XGlob gN; ad; dl])) views`, `gN`
+         the last definition of `ds`: the enc table `T` (born earlier),
+         `cgk_one`'s `XMatchL`s to `full`
+         (`PArr [PMergeRows [PMinusRows [PToList T; gR]; gG]]`),
+         `cgc_next`'s `XMatchL` to `PArr [PMergeRows [PToList T; gA]]`,
+         or `cg_head` (a `cg_merge` chain under `PArr`; no rules:
+         `typed_empty_rows`, `f_nil_vec`, empty).
+       - a cached head (`skip_stratum`'s definition):
+         `XIf (XGlob gd) (glets ds run) (XTup views)`, `ds` from
+         `cg_heads` (`cg_head` from `PToList` of the enc table) or
+         `cg_rec` (`round1` and the `XWhile` loop's `round_tup` merges:
+         the loop invariant that the state's arrays are disjoint fresh
+         blocks with older payloads).
+       - the flags row `one_row`: string-free rows, so `fsR` against any
+         region (`rflat_only_arr`); a top-level definition.
+       Each straddler: its value `fsR` against the born capacity (rows
+       byte copies of rows below the call's top: the merges' origin run
+       lemmas with `origin := rmem`), the glets' earlier definitions
+       below, the tuple's other components by `sime_r_all`.
+    4. H3: two births are different allocations; a fresh array is at or
+       above `si_hp`, above every carried capacity; two views by `cown`.
+    5. Then replace the Section hypothesis by
+       `step_prefix_tables_w_of_prov` in GirWasmEndToEndW and
+       GirWasmEndToEndWLoad, so that `wasm_step_sound_w`,
+       `wasm_run_sound_w` and `wasm_load_run_sound_w` close.
+  - Proof only: no generated code, runtime or extraction change (the
+    extraction build.sh regenerates is identical).
+
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
   theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,
