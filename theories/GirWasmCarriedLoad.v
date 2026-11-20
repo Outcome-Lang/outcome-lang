@@ -205,6 +205,29 @@ Proof.
   split; [eapply ctabF_ctab; exact F | exact R].
 Qed.
 
+(** What the load proofs read of a carried module: its [load] and [dump]
+    functions as [cload]/[cdump] compile them after some step function, its
+    functions, its data and its load export. [compile_carried] gives it
+    ([compile_carried_load_shape]), and so does the keep-view variant
+    [GirWasmKeepView.compile_carried_v] with the dump on the carried schemas
+    (GirWasmCarriedLoadReady), whose [load] is [cload]'s too. *)
+Definition load_shape (L : prim_lib) (load dump : gprog) (sts : list (list ty)) (M : wmodule) : Prop :=
+  exists fs c1 fl c2 fd c3,
+    cload L (heap_base (length sts)) load sts c1 = Some (fl, c2) /\
+    cdump L (heap_base (length sts)) dump sts c2 = Some (fd, c3) /\
+    wm_funcs M = alloc :: pl_funcs L ++ c_insts c3 ++ [reset_carried; clear_func (ctop sts c3); fl; fs; fd] /\
+    wm_data M = [mk_data (heap_base (length sts)) (c_data c3)] /\
+    find_export load_name (wm_exports M) = Some (EFunc (inst_base L + length (c_insts c3) + 2)).
+
+Lemma compile_carried_load_shape : forall L step load dump ins sts outs M,
+  compile_carried L step load dump ins sts outs = Some M -> load_shape L load dump sts M.
+Proof.
+  intros L step load dump ins sts outs M Hc.
+  destruct (compile_carried_inv _ _ _ _ _ _ _ _ Hc)
+    as (fs & c1 & fl & c2 & fd & c3 & _ & Ecl & Ecd & Ef & _ & Ed & _ & _ & Ek & _ & _).
+  exists fs, c1, fl, c2, fd, c3. auto.
+Qed.
+
 (** [load]: from the state facts' image at [b] (above the headers), a
     normal return builds the tables GIR's load program computes, and keeps
     them ([cinv], global 1 at the arena's top). *)
@@ -218,11 +241,11 @@ Definition load_boundary (sts : list (list ty)) (tabs : list gv)
     flds (rY tab_base (heap_base (length sts)) m3 top) ts p 0 tabs /\
     tabs_eff m3 mf p 0 ts (offsets 0 ts).
 
-Theorem load_sound_boundary : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
-  forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
+Theorem load_sound_boundary_sh : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+  forall pld pdm sts M facts b img F hp z1 g'' m k s st,
   forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
   forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
-  compile_carried L pst pld pdm ins sts outs = Some M ->
+  load_shape L pld pdm sts M ->
   find_export load_name (wm_exports M) = Some (EFunc k) ->
   arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
   Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
@@ -235,11 +258,10 @@ Theorem load_sound_boundary : forall L (P : ge -> bool), (forall e db, P e = tru
       cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top /\
       load_boundary sts tabs (mem_bytes m) (mem_bytes (s_mem s)) hp top.
 Proof.
-  intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
+  intros L P HP pld pdm sts M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc Hk A Hdat He Hag Hb Hbb Hi.
   assert (HPs : forall e db, P e = true -> sime L db e) by (intros e db H; exact (proj1 (HP e db H))).
   set (g := V32 (Z.of_N hp) :: V32 z1 :: g'') in *.
-  destruct (compile_carried_inv _ _ _ _ _ _ _ _ Hc)
-    as (fs & c1' & fl & c2' & fd & c3' & _ & Ecl & Ecd & Ef_M & _ & Ed_M & _ & _ & Ek & _ & _).
+  destruct Hc as (fs & c1' & fl & c2' & fd & c3' & Ecl & Ecd & Ef_M & Ed_M & Ek).
   rewrite Ek in Hk. injection Hk as Ek'.
   set (nt := length sts) in *. set (db := heap_base nt) in *.
   destruct (cload_inv L db pld sts c1' fl c2' Ecl)
@@ -457,6 +479,28 @@ Proof.
   cbn [length Nat.eqb] in Hi. injection Hi as <- <-. exists tabs. cbn [s_mem s_globals app]. auto.
 Qed.
 
+Theorem load_sound_boundary : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
+  forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
+  forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
+  forallb P (gp_defs pdm) = true -> P (gp_main pdm) = true ->
+  compile_carried L pst pld pdm ins sts outs = Some M ->
+  find_export load_name (wm_exports M) = Some (EFunc k) ->
+  arena (V32 (Z.of_N hp) :: V32 z1 :: g'') m hp ->
+  Forall (fun d => data_ok (d_offset d) (d_bytes d) (mem_bytes m) hp) (wm_data M) ->
+  encode_rels sts facts b = Some img -> wc_agrees (getm m) b img -> (N.of_nat (b + length img) <= hp)%N ->
+  (heap_base (length sts) <= N.of_nat b)%N ->
+  invoke F M k [V32 (Z.of_nat b)] (V32 (Z.of_N hp) :: V32 z1 :: g'') m = ONormal s st ->
+  exists tabs, run_prog pld (map raw_rel facts) = Some (GT tabs) /\ st = [V32 0] /\ length tabs = length sts /\
+    cinv M sts (map rows_of tabs) (s_globals s) (s_mem s) /\
+    exists top, nth_error (s_globals s) 1 = Some (V32 (Z.of_N top)) /\
+      cfoot sts (map rows_of tabs) (mem_bytes (s_mem s)) top /\
+      load_boundary sts tabs (mem_bytes m) (mem_bytes (s_mem s)) hp top.
+Proof.
+  intros L P HP pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd Hc.
+  exact (load_sound_boundary_sh L P HP pld pdm sts M facts b img F hp z1 g'' m k s st Hd Hmn Hdd Hmd
+    (compile_carried_load_shape _ _ _ _ _ _ _ _ Hc)).
+Qed.
+
 Theorem load_sound_foot : forall L (P : ge -> bool), (forall e db, P e = true -> sime_f L db e) ->
   forall pst pld pdm ins sts outs M facts b img F hp z1 g'' m k s st,
   forallb P (gp_defs pld) = true -> P (gp_main pld) = true ->
@@ -508,6 +552,8 @@ Timeout 300 Print Assumptions ctab_arr.
 Timeout 300 Print Assumptions ctab_ref.
 Timeout 300 Print Assumptions load_sound_foot.
 Timeout 300 Print Assumptions load_sound_boundary.
+Timeout 300 Print Assumptions load_sound_boundary_sh.
+Timeout 300 Print Assumptions compile_carried_load_shape.
 Timeout 300 Print Assumptions load_sound.
 Timeout 300 Print Assumptions tab_type_ok_spec.
 Timeout 300 Print Assumptions load_types_nth.
