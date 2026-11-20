@@ -346,6 +346,13 @@ let no_cache () = 0,0,0
 let no_rec () = 0,0
 let no_drop () = ()
 exception Refused of string
+(* OL_WASM_ORDER=0: the skip path on the rule bodies as written (for A/B) *)
+let wasm_order = Sys.getenv_opt "OL_WASM_ORDER" <> Some "0"
+(* the rules GirOrder.ord_prog puts in another order *)
+let reordered p =
+  let q = C.ord_prog p in
+  let moved a b = List.fold_left2 (fun n (r : C.rule) (r' : C.rule) -> if r.C.body == r'.C.body then n else n + 1) 0 a b in
+  moved (List.concat p.C.strata) (List.concat q.C.strata) + moved p.C.next_rules q.C.next_rules
 let engine backend p initial f =
   let delta = ref None in
   match backend with
@@ -375,28 +382,14 @@ let engine backend p initial f =
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
            | None -> raise (Refused "the proved Wasm profile refuses this program"))
         else if Girwasm.skip_on then
-          (* OL_WASM_SKIP=1: GirIndex.genwx's code (strata skipping, equality
-             indexes on relations the program never changes); OL_WASM_IX=0:
-             GirSkipW.genw's on the program as written; OL_WASM_IX=all:
-             indexes on every flat state relation (GirIndex.genwx_by true).
-             OL_WASM_ORDER=1 (UNPROVED prototype, appbench only, speed/wasmivm):
-             every rule body first put in NextOrder.sord_rule's static order
-             (every carried table answers a first-column binary search, so
-             every relation counts as indexed; next-rule relations are the
-             states), then the indexes chosen on that order. No theorem
-             covers genwx on the reordered program yet (sord_rule_iff is
-             stated for incr's maps); the harness still checks every tick
-             against the reference evaluator on the program as written. *)
-          let p = if Sys.getenv_opt "OL_WASM_ORDER" <> Some "1" then p else begin
-            let d = p.C.decls in
-            let all = List.map (fun (x : C.reldecl) -> x.C.rname) d in
-            let nh = List.sort_uniq compare (List.map (fun (r : C.rule) -> r.C.head) p.C.next_rules) in
-            let changed = ref 0 in
-            let ord (r : C.rule) = let r' = C.sord_rule d nh all r in if r'.C.body != r.C.body then incr changed; r' in
-            let q = { p with C.strata = List.map (List.map ord) p.C.strata; C.next_rules = List.map ord p.C.next_rules } in
-            Printf.printf "APPBENCH_ORDER reordered_rules=%d (UNPROVED prototype)\n%!" !changed;
-            q
-          end in
+          (* OL_WASM_SKIP=1: GirOrder.genwo's code, the server's KW (rule
+             bodies in NextOrder.sord_rule's static order, then strata
+             skipping and equality indexes on relations the program never
+             changes; GirOrder.genwo_tick_spec). OL_WASM_ORDER=0:
+             GirIndex.genwx's, on the bodies as written. OL_WASM_IX=0:
+             GirSkipW.genw's on the program as written. OL_WASM_IX=all:
+             indexes on every flat state relation (GirOrder.genwo_by true,
+             or GirIndex.genwx_by true with OL_WASM_ORDER=0). *)
           (match Sys.getenv_opt "OL_WASM_IX" with
            | _ when Girwasm.symbols_on ->
              (* OL_WASM_SYMBOLS=1: the renamed program's module under the
@@ -409,9 +402,15 @@ let engine backend p initial f =
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "genw does not cover this program"))
            | ix -> let all = ix = Some "all" in
-             match C.genwx_by all fuel p with
-             | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
-             | None -> raise (Refused "genwx does not cover this program"))
+             if wasm_order then begin
+               Printf.printf "APPBENCH_ORDER reordered_rules=%d\n%!" (reordered p);
+               match C.genwo_by all fuel p with
+               | Some k -> Girwasm.proved_cover_diag fuel p k; k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
+               | None -> raise (Refused "genwo does not cover this program")
+             end else
+               match C.genwx_by all fuel p with
+               | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
+               | None -> raise (Refused "genwx does not cover this program"))
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in
@@ -463,7 +462,7 @@ let run backend name n check_only =
   if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
     List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
       Printf.printf "APPBENCH_INDEX %s\n%!" d.C.rname)
-      (C.ix_prog_by (Sys.getenv_opt "OL_WASM_IX" = Some "all") p).C.decls;
+      (C.ix_prog_by (Sys.getenv_opt "OL_WASM_IX" = Some "all") (if wasm_order then C.ord_prog p else p)).C.decls;
   let b = engine backend p initial f in
   let diagnostics = not check_only && Sys.getenv_opt "APPBENCH_CACHE_DIAGNOSTICS" = Some "1" in
   let cold_count = ref 0 in

@@ -10356,6 +10356,22 @@ val genwx : int -> prog -> gcodec option
 
 val genwx_sts : prog -> ty list list option
 
+val map_rules : (rule -> rule) -> prog -> prog
+
+val ord_ixable : prog -> rel list
+
+val ord_rr : prog -> rule -> rule
+
+val ord_prog : prog -> prog
+
+val genwo_by : bool -> int -> prog -> gcodec option
+
+val genwo_sts_by : bool -> prog -> ty list list option
+
+val genwo : int -> prog -> gcodec option
+
+val genwo_sts : prog -> ty list list option
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -11779,6 +11795,12 @@ val ap_ok : gty list -> rpiece list -> bool
 
 val f_append_p : rpiece list -> gty list -> func option
 
+val prim_okA : prim -> bool
+
+val prim_okA2 : prim -> ge list -> bool
+
+val okA : ge -> bool
+
 val f_cmp_ii : func
 
 val tf_hconst : Big_int_Z.big_int
@@ -12893,3 +12915,43 @@ val sym_cols : prog -> col list
 
 val gens :
   (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
+
+val ins_prim : prim -> bool
+
+val no_ins : ge -> bool
+
+val okN : ge -> bool
+
+val genwx_checked : int -> prog -> gcodec option
+
+val wasm_compile_w : int -> prog -> wasm_program option
+
+val fuse_ni : gcodec -> int
+
+val fuse_gc : gcodec -> gcodec
+
+val view_of : ge -> int option
+
+val arr_of : ge -> ge option
+
+val proj_of : ge -> ((int * int) * int) option
+
+val iftup_of : ge -> ((ge * ge) * ge list) option
+
+val glob_of : ge -> int option
+
+val view_slot_b : int -> ge list -> int -> bool
+
+val array_slot_b : int -> ge list -> int -> bool
+
+val proj_slot_b : int -> ge list -> int -> bool
+
+val tab_slot_b : int -> ge list -> int -> bool
+
+val main_split : ge -> int -> (ge list * int list) option
+
+val fshape_ok : gcodec -> bool
+
+val genwxf_checked : int -> prog -> gcodec option
+
+val wasm_compile_wf : int -> prog -> wasm_program option

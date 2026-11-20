@@ -574,9 +574,10 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    Gir_hook, as a printed module does), so [GirServer.gst_tick_spec] and the
    [owns] rule are the same as for 'h'. With OL_WASM_SKIP=1 (UNPROVED
    composition: the Wasm module of genw's code is not covered by a theorem
-   yet) 'w' is [GirIndex.genwx]'s code ([GirSkipW.genw] on the program with
-   equality indexes, [KW]: strata skipped when what they read did not change,
-   every carried value a table). Which code runs
+   yet) 'w' is [GirOrder.genwo]'s code ([GirSkipW.genw] on the program with
+   its rule bodies in static order and equality indexes, [KW]: strata
+   skipped when what they read did not change, every carried value a
+   table). Which code runs
    only decides speed outside a sandbox ([GirServer.gst_tick_spec]). Sandboxes
    select KH unconditionally and require a successful compiled-only tick. *)
 let gen_choice : (prog * int * gkind option) option ref = ref None
@@ -602,7 +603,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
-            | 'w' when wasm_skip -> Option.map (fun k -> (k, KW)) (genwx f p)
+            | 'w' when wasm_skip -> Option.map (fun k -> (k, KW)) (genwo f p)
             | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | _ -> None
           in
