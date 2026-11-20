@@ -50,15 +50,21 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
         # the proved profile: WasmLib.proved_lib_st, no fusion (GirWasmEndToEnd)
         wasm-proved) kind=wasm; fuse=0; lib=proved ;;
-        # GirSkipW.genw's code (strata skipping; UNPROVED composition), unfused / fused
+        # GirIndex.genwx's code (strata skipping and equality indexes;
+        # UNPROVED composition), unfused / fused
         wasm-skip) kind=wasm; fuse=0; skip=1 ;;
         wasm-skip-fused) kind=wasm; fuse=1; skip=1 ;;
+        # the same without the indexes (GirSkipW.genw on the program as written)
+        wasm-skip-noix) kind=wasm; fuse=0; skip=1; ix=0 ;;
+        wasm-skip-fused-noix) kind=wasm; fuse=1; skip=1; ix=0 ;;
+        # indexes on every flat state relation, also ones the program changes
+        wasm-skip-ixall) kind=wasm; fuse=0; skip=1; ix=all ;;
         *) echo "unknown backend: $backend" >&2; exit 2;;
       esac
       args=()
@@ -66,7 +72,7 @@ for n in "${scales[@]}"; do
       log="$backend-$profile-$n.log"
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
-      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" \
+      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" \
         ${lib:+OL_WASM_LIB="$lib"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"

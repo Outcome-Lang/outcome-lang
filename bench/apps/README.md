@@ -23,6 +23,9 @@ The [secondary-index results](secondary-indexes-2026-11-11.md) measure automatic
 equality indexes, including their retained heap, promotion cost and write behavior.
 The [shapes record](shapes-2026-11-16.md) measures aggregates, a newest-20 page,
 join body order and Friendzi at 1k/10k/100k rows on incr and Wasm.
+The [Wasm strata-skipping record](wasm-skip-2026-11-16.md) and the
+[equality-index record](wasm-eq-2026-11-19.md) measure the opt-in skip path
+(`OL_WASM_SKIP=1`) and its proved equality indexes.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Table retention can be disabled for A/B runs

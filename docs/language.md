@@ -700,6 +700,34 @@ the groups. That is proved to give exactly the facts the evaluation would; any o
 aggregate is evaluated as before. The stores hold at most 16 times
 `OL_SECONDARY_INDEX_ROWS` values in all.
 
+**Pages.** There is no `limit`: a page is a window of positions of a collected list,
+read with `enumerate` (below) and two guards on the position:
+
+```
+view newest(rid: int, rows: list<(int, int, str)>)
+newest(r, collect((0 - t, p, s))) :- page(r, _), post(p, t, s).
+entry(r, k, p, s) :- page(r, g), newest(r, xs), (k, o, p, s) in enumerate(xs),
+  k >= 20 * g, k < 20 * g + 20.
+```
+
+The meaning is the one above: the whole sorted list, then the positions `20g` to
+`20g + 19`. The incremental evaluator computes the same facts without sorting the posts
+on each page when two things hold. The collected expression reads only the last atom of
+the body (`post`), and the group columns only the literals before it (`page`), so every
+group gets the same list: it is kept for that relation's rows and reused while they are
+unchanged. And the list is read only where it is enumerated with a lower and an upper
+bound on the position (`<` or `<=`, by an expression of values bound before the list):
+only the positions inside the bounds are read, and none when the page starts past the
+end. When the collected value determines the row (every column of the atom is a
+variable or a constant, and each variable can be read back from the value, as from
+`(0 - t, p, s)`), a write to the relation patches the kept list instead of dropping it.
+Both are proved to give exactly the facts of the ordinary evaluation (`TopK.v`,
+`topk_plan_out_eq`); `runtime/test/topk_pages.ml` compares them with the reference
+evaluator on pages at the start, middle and end, past the end, with ties and duplicates.
+Other shapes (a window bound on one side only, the enumerated list built some other way,
+several groups in one tick) are evaluated as written. A program with such a page does not
+also keep its aggregates in stores (the two are not combined yet): they are evaluated as written.
+
 ### Recursion and strata
 
 Rules may be recursive (reachability, role hierarchies), and the compiler orders them

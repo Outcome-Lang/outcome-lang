@@ -331,10 +331,19 @@ let engine backend p initial f =
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
            | None -> raise (Refused "the proved Wasm profile refuses this program"))
         else if Girwasm.skip_on then
-          (* OL_WASM_SKIP=1: GirSkipW.genw's code (strata skipping) *)
-          (match C.genw fuel p with
-           | Some k -> k, Girwasm.prepare_carried p k
-           | None -> raise (Refused "genw does not cover this program"))
+          (* OL_WASM_SKIP=1: GirIndex.genwx's code (strata skipping, equality
+             indexes on relations the program never changes); OL_WASM_IX=0:
+             GirSkipW.genw's on the program as written; OL_WASM_IX=all:
+             indexes on every flat state relation (GirIndex.genwx_by true) *)
+          (match Sys.getenv_opt "OL_WASM_IX" with
+           | Some "0" ->
+             (match C.genw fuel p with
+              | Some k -> k, Girwasm.prepare_carried p k
+              | None -> raise (Refused "genw does not cover this program"))
+           | ix -> let all = ix = Some "all" in
+             match C.genwx_by all fuel p with
+             | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
+             | None -> raise (Refused "genwx does not cover this program"))
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in
@@ -382,6 +391,11 @@ let run backend name n check_only =
    | _ -> Printf.printf "APPBENCH_DIAGNOSTIC source=%S incremental_profile=%b reuse_recursive_index=%b\n%!"
        source Appincrprof.enabled Appincrprof.reuse_indexes);
   let p = (Elab.compile ~file:source (read_file source)).Elab.prog in
+  (* OL_WASM_IX_DIAG=1: the equality indexes GirIndex.ix_prog adds *)
+  if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
+    List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
+      Printf.printf "APPBENCH_INDEX %s\n%!" d.C.rname)
+      (C.ix_prog_by (Sys.getenv_opt "OL_WASM_IX" = Some "all") p).C.decls;
   let b = engine backend p initial f in
   let diagnostics = not check_only && Sys.getenv_opt "APPBENCH_CACHE_DIAGNOSTICS" = Some "1" in
   let cold_count = ref 0 in
