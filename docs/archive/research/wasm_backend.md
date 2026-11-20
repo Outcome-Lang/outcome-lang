@@ -605,7 +605,7 @@ compose to `fuse_lines true` on every program checked):
 |---|---:|---|---|---|
 | inbox, sales, stock, jobs, acl, feed, join-good, join-bad (14 profiles) | 27-74 | none | yes, byte for byte | compiles |
 | tally, ledger, blog (6 profiles) | 72-92 | none | yes, byte for byte | refuses: 2-4 of 10-13 carried schemas are list-column caches |
-| Friendzi | 932 | 2: def 603 (chain/join), def 511 (group point) | no | refuses: the compiler at `proved_lib_st` (a construct, not a missing instance) |
+| Friendzi | 932 | 2: def 603 (chain/join), def 511 (group point) | no | refuses: the compiler at `proved_lib_st` (three instances missing, and one `glet` refused; below) |
 
 `GirRetain.retain_prog` (applied after fusion off the proved profile)
 rewrites nothing on any of them.
@@ -701,13 +701,25 @@ stated over a boolean check of the wrappers that `fshape_ok` can include.
 That is the one change asked of #257 for the two to close together.
 
 To flip the default to fused later: close `step_prefix_tables_wf` (above),
-cover Friendzi on the proved path (find the construct `compile_carried_v`
-refuses at `proved_lib_st`: `OL_WASM_LIB=proved_ins OL_WASM_SKIP=1
-OL_WASM_RETAIN=0 OL_WASM_DIAG=1 fzprof`), and have the runtime compile
+cover Friendzi on the proved path (`OL_WASM_LIB=proved_ins OL_WASM_SKIP=1
+OL_WASM_RETAIN=0 OL_WASM_DIAG=1 fzprof friendzi.ol 2 8 1`, unfused: the
+proved library lacks `PUn chars [str]`, `PBin eq [list<bot>; list<bot>]`
+and `PBin eq [list<str>; list<bot>]`, and step definition 443, a skipped
+stratum `if(g711; glet(PArr(PMergeRows(PToList(g312); PSortRows(...)));
+tup(g712)); tup(g452))`, is refused at its `glet` even with every
+primitive typed by `prim_rt`), and have the runtime compile
 `wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
 genwo: one line in `genwxf_checked`). Both `wasm_compile_w` and
 `wasm_compile_wf` are extracted, so `OL_WASM_FUSE_DIAG=1` reports per
 program whether the proved compositions compile it and why not.
+
+Checked (`scratch/fuseproof/phase.sh`, at c4c4af6): the Rocq build with
+the extraction regenerated (additions only), dune `@check` and the whole
+runtime, `dune runtest`, the skip modules of all 20 profiles (fused =
+unfused for 20 of 20), `bench/apps/docker.sh check` on `wasm-skip` and
+`wasm-skip-fused` (40 of 40 checked), and Friendzi agreement
+(`OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2`, fused and
+unfused: 438 of 438 ticks through the module, each equal to `tick`).
 
 Scripts: `scratch/fuseproof/` (`ab_fuse.sh`, `ab_fuse.py`, `fz_bench.sh`,
 `fz_run.sh`, `fzsum.py`, `fz_instr.sh`, `app_diag.sh`, `phase.sh`).
