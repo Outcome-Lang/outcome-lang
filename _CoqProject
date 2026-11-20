@@ -337,5 +337,6 @@ theories/GirWasmSkipWShape.v
 theories/GirWasmEndToEndV.v
 theories/GirSkipWTagged.v
 theories/GirWasmSkipWStep.v
+theories/GirWasmSkipWTables.v
 theories/GirWasmEndToEndIns.v
 extraction/WasmBackendAssumptions.v
