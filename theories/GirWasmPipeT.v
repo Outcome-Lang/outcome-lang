@@ -731,3 +731,107 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions tsf_prov.
+
+(** ** [PArr] of a vector pipeline, or of a list of rows *)
+
+Theorem arrv_prov : forall db gs e Gs Rs c a code c' M F cE G rho s st hp sf stf,
+  vpipe gs e -> flatish a = true ->
+  cexp proved_lib_st db Gs Rs (XPrim PArr [e]) c = Some (YA (YT a), code, c') -> ext c' cE ->
+  minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists hp' v ws, grown (length (c_locals c)) hp s hp' sf /\ stf = rev ws ++ st /\ geval G rho (XPrim PArr [e]) = Some v /\
+    rflat (mem_bytes (s_mem sf)) hp' (YA (YT a)) ws v /\
+    dprov hp (mem_bytes (s_mem s)) (s_locals s) Gs gs (mem_bytes (s_mem sf)) hp' (YT a) ws v.
+Proof.
+  intros db gs e Gs Rs c a code c' M F cE G rho s st hp sf stf Pv Fi Comp Ext Inv Run.
+  assert (Good : okA (XPrim PArr [e]) = true)
+    by (cbn [okA prim_okA2 prim_okA forallb]; rewrite (vpipe_okA _ _ Pv); reflexivity).
+  destruct (sim_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ M F cE G rho s st hp sf stf
+    Good Comp Ext Inv Run) as (_ & hp' & v & ws & Gr & Stack & Ev & Rv).
+  exists hp', v, ws. do 4 (split; [assumption |]).
+  rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+  cbn [cexps] in Comp.
+  destruct (cexp proved_lib_st db Gs Rs e c) as [[[te ce] ci]|] eqn:Ee; [| discriminate].
+  cbn beta iota in Comp.
+  destruct (vpipe_type _ _ _ Pv _ _ _ _ _ _ Ee) as [-> | [x ->]].
+  { unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp. injection Comp as Et _ _. discriminate Et. }
+  unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp. unfold lib_call in Comp.
+  change (pl_inst proved_lib_st PArr [YV x]) with (proved_inst_st PArr [YV x]) in Comp.
+  unfold proved_inst_st, proved_inst in Comp. injection Comp as Ex <- <-. subst x.
+  pose proof Inv as (Mod & _).
+  assert (Exti : ext ci cE) by (eapply ext_trans; [apply ext_inst | exact Ext]).
+  rewrite app_nil_r in Run.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R2).
+  destruct (vpipe_prov _ _ _ Pv _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Fi Ee Exti Inv R1)
+    as (_ & hp1 & v1 & ws1 & Gr1 & St1 & Ev1 & Rv1 & D1).
+  apply seq1_call in R2.
+  destruct (rflat_YV_ws _ _ _ _ _ Rv1) as (p & cnt & l & -> & ->).
+  rewrite St1 in R2.
+  destruct (arr_id_normal _ _ _ _ _ _ _ _ _ (mod_ok_inst _ _ _ _ _ Mod Ext) R2) as [-> Out].
+  assert (Eh : hp' = hp1) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact (proj1 (proj2 (proj2 Gr1)))]).
+  subst hp'. rewrite Stack in Out. apply rev_words in Out. subst ws.
+  rewrite geval_prim in Ev. cbn [gevals] in Ev. rewrite Ev1 in Ev. cbn [prim_sem] in Ev. injection Ev as <-.
+  eapply dprov_vrows; [| exact D1]. reflexivity.
+Qed.
+
+Lemma flat_inline : forall a, forallb WasmRows.flat_col a = true -> inline_tree (YT a) = true.
+Proof.
+  intros a H. cbn [inline_tree]. rewrite forallb_forall in H |- *. intros t Ht.
+  apply flat_col_inline. exact (H t Ht).
+Qed.
+
+(** [PArr] of a list of flat rows: a fresh array, its rows copies of the list's. *)
+Theorem arrl_born : forall db e Gs Rs c a ce ci code c' M F cE G rho s st hp sf stf,
+  okA e = true -> forallb WasmRows.flat_col a = true ->
+  cexp proved_lib_st db Gs Rs e c = Some (YL (YT a), ce, ci) ->
+  cexp proved_lib_st db Gs Rs (XPrim PArr [e]) c = Some (YA (YT a), code, c') -> ext c' cE ->
+  minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists hp' v ws, grown (length (c_locals c)) hp s hp' sf /\ stf = rev ws ++ st /\ geval G rho (XPrim PArr [e]) = Some v /\
+    rflat (mem_bytes (s_mem sf)) hp' (YA (YT a)) ws v /\
+    born_vector hp (mem_bytes (s_mem sf)) hp' (YV (YT a)) ws (GL (vrows v)).
+Proof.
+  intros db e Gs Rs c a ce ci code c' M F cE G rho s st hp sf stf Ge Fl Ee Comp Ext Inv Run.
+  assert (Good : okA (XPrim PArr [e]) = true) by (cbn [okA prim_okA2 prim_okA forallb]; rewrite Ge; reflexivity).
+  destruct (sim_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ M F cE G rho s st hp sf stf
+    Good Comp Ext Inv Run) as (_ & hp' & v & ws & Gr & Stack & Ev & Rv).
+  exists hp', v, ws. do 4 (split; [assumption |]).
+  rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+  cbn [cexps] in Comp. rewrite Ee in Comp. cbn beta iota in Comp.
+  unfold cprim, cprim0 in Comp. cbn [reads_tables andb existsb gty_eqb orb] in Comp. unfold lib_call in Comp.
+  destruct (pl_inst proved_lib_st PArr [YL (YT a)]) as [[rt f]|] eqn:Inst; [| discriminate].
+  injection Comp as -> <- <-.
+  (* the instance: [f_arr_list] at the rows' size *)
+  assert (Sizes : f = f_arr_list (YT a) /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 31 /\ msize (YT a) mod 8 = 0).
+  { change (proved_inst_st PArr [YL (YT a)] = Some (YA (YT a), f)) in Inst.
+    unfold proved_inst_st in Inst. destruct (proved_inst PArr [YL (YT a)]) as [[r0 f0]|] eqn:E0.
+    - injection Inst; intros; subst. cbn [proved_inst] in E0.
+      destruct (arr_list_ready (YT a)) eqn:R; [| discriminate].
+      injection E0; intros; subst. apply arr_list_ready_spec in R as (_ & P & B & D). auto.
+    - cbn [st_inst] in Inst. destruct (arr_ptr_ready (YT a)) eqn:R; [| discriminate].
+      injection Inst; intros; subst. apply arr_ptr_ready_spec in R as (_ & P & B & D). auto. }
+  destruct Sizes as (-> & Pos & Sm & M8).
+  pose proof Inv as (Mod & _).
+  assert (Exti : ext ci cE) by (eapply ext_trans; [apply ext_inst | exact Ext]).
+  rewrite app_nil_r in Run.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R2).
+  destruct (sim_run proved_lib_st proved_lib_st_ok db _ _ _ _ _ _ _ M F cE G rho s st hp s1 st1 Ge Ee Exti Inv R1)
+    as (_ & hp1 & v1 & ws1 & Gr1 & St1 & Ev1 & Rv1).
+  apply seq1_call in R2.
+  destruct (rflat_YL_ws _ _ _ _ _ Rv1) as (pl & l & -> & ->).
+  rewrite St1 in R2. cbn [rev app] in R2.
+  destruct (arr_list_normal_origin M (YT a) _ s1 st hp1 pl l F sf stf (flat_inline _ Fl) Pos Sm M8
+    (mod_ok_alloc _ _ _ Mod) (mod_ok_inst _ _ _ _ _ Mod Ext) (proj1 (proj2 (proj2 Gr1))) Rv1 R2)
+    as (hp3 & p & cnt & Loc & Glo & Out & Ar3 & Le3 & Same3 & Res3 & Fresh3 & Cap3 & Copies).
+  assert (Eh : hp' = hp3) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact Ar3]).
+  subst hp3. rewrite Stack in Out. change (V32 cnt :: V32 p :: st) with (rev [V32 p; V32 cnt] ++ st) in Out.
+  apply rev_words in Out. subst ws.
+  rewrite geval_prim in Ev. cbn [gevals] in Ev. rewrite Ev1 in Ev. cbn [prim_sem] in Ev. injection Ev as <-.
+  exists (YT a), p, cnt, l, (mem_bytes (s_mem s1)), hp1. cbn [vrows].
+  do 3 (split; [reflexivity |]).
+  pose proof (proj2 (proj2 (proj2 (proj2 Gr1)))) as Le1.
+  split; [lia |]. split; [exact Cap3 |]. split; [exact Fresh3 |]. split; [exact Same3 | exact Copies].
+Qed.
+
+Timeout 300 Print Assumptions arrv_prov.
+Timeout 300 Print Assumptions arrl_born.
