@@ -684,6 +684,45 @@ evaluator; shared machine), wasm-skip -> wasm-delta, us:
 Trace averages: stock 987 -> 2.1, inbox-change 157 -> 3.4, sales-change
 1,340 -> 196, feed-change 12,364 -> 7,796, tally-change 47,017 -> 52,722.
 
+Measured again after the second session (binary 8b89346; wasm-skip is now
+genwo, wasm-delta gendo; both with the in-module reclaim; the same
+method, `scratch/gend2/bench5.sh`, `summ5.sh`; the machine was loaded,
+and the appbench check and the Friendzi run of this branch ran during the
+launches), us per tick, position by position:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 77, 61, 2.9, 2.1, 88, 102, 2.1, 1.9, 133, 192, 4.1, 2.1, 1.9 | 2.1, 2.9, 1.9, 1.9, 1.9, 2.9, 1.9, 1.9, 2.1, 2.9, 2.1, 1.9, 1.9 |
+| sales-change (writes at 0, 2) | 794, 332, 687, 323, 3.1, 1.9 | 2.1, 56, 3.1, 46, 1.9, 1.0 |
+| inbox-change | 29.1, 6.0, 30.0, 6.0, 2.1 | 1.9, 5.0, 1.9, 5.0, 1.2 |
+| inbox-read | 3.8, 4.1, 4.1, 1.2 | 4.1, 4.1, 3.1, 1.0 |
+| feed-change | 1,424, 30,122, 1,979, 30,286, 24.8, 3.1 | 3.1, 27,797, 31.9, 28,283, 26.0, 5.0 |
+| tally-change | 54.8, 103,377, 49,944, 92,246, 51,231 | 26.9, 80,297, 42,890, 81,368, 46,669 |
+| ledger-change | 1,598, 122,351, 89,759, 135,183, 93,331, 35.0 | 6.9, 124,763, 83,058, 123,913, 85,019, 32.2 |
+
+- Sales price writes: 2.1 and 3.1 us (the reorder); its reads after a
+  write, 56 and 46 us, are the amounts collect scanning every purchase by
+  account (no index on a relation that changes, step 6).
+- Tally's reads are now under wasm-skip (80,297 against 103,377): the
+  empty-window scan.
+- Still slower than wasm-skip: feed's last two ticks (26.0 against 24.8,
+  5.0 against 3.1: a step that changes nothing still carries two more
+  tables per delta state), inbox-read's first read (4.1 against 3.8) and
+  ledger's first read (124,763 against 122,351, within this run's noise).
+- Reclaims on wasm-delta (`OL_WASM_PROF=1`, one launch per mode,
+  `scratch/gend2/rc.sh`): stock 3 in 173,225 steps, all in the module, 118
+  us each (host mode: 5, 7,882 us each); inbox 5 in 133,185 steps, 15,878
+  us each, all by dump and load (string columns); tally 52 in 130 steps,
+  45,228 us each, and ledger 36 in 108 steps, 60,467 us each, all by dump
+  and load (genw's list-column caches); sales and feed none.
+
+Not done: the Wasm composition for gend's code (#257 states its step
+against genw's frame; gend's step has the same frame plus the overlays,
+so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
+nothing pays for the extra carried tables (feed's last tick); maintained
+indexes on delta states (step 6: sales' reads after a write); aggregate
+stores (step 4 of the design: tally and ledger reads).
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation
