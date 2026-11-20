@@ -72,6 +72,9 @@ for n in "${scales[@]}"; do
         # overlays, on genwx's frame; unfused / fused
         wasm-delta) kind=wasm; fuse=0; skip=1; delta=1 ;;
         wasm-delta-fused) kind=wasm; fuse=1; skip=1; delta=1 ;;
+        # UNPROVED composition, measurement only: gend on the program in
+        # NextOrder.sord_rule's static body order (wasm-skip-ord's prototype)
+        wasm-delta-ord) kind=wasm; fuse=0; skip=1; delta=1; ord=1 ;;
         *) echo "unknown backend: $backend" >&2; exit 2;;
       esac
       args=()
