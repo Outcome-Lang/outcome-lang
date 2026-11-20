@@ -15,7 +15,7 @@ From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Plan Gir GirGen
   WasmSub GirWasm GirWasmProof GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmCons GirWasmFoot GirWasmWrites
   WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV WasmSortCall WasmRowOrigin WasmOrigin WasmRowFoot WasmArrList
-  WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimMergeLL WasmRowsList WasmLib WasmLibStFoot
+  WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimMergeLL WasmPrimSortL WasmRowsList WasmLib WasmLibStFoot
   GirWasmCarried GirWasmCarriedLoadClose GirWasmCarriedLoadX GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc
   GirWasmPrimAll GirWasmFootSim.
 Import GirWasm GirWasmProof.
@@ -193,6 +193,95 @@ Proof.
          apply N.ltb_lt in Pos; assert (Sm' : (msize (YT a) <? 2 ^ 32)%N = true) by (apply N.ltb_lt; lia);
          rewrite Pos, Sm' in R; discriminate R ]).
 Qed.
+
+(** Row types of flat columns, some possibly still bottom (a branch's
+    type before it is joined with the other's). *)
+Definition is_bot (t : gty) : bool := match t with YBot => true | _ => false end.
+Definition flatish (a : list gty) : bool := forallb (fun t => WasmRows.flat_col t || is_bot t) a.
+
+Lemma flat_flatish : forall a, forallb WasmRows.flat_col a = true -> flatish a = true.
+Proof.
+  intros a H. unfold flatish. rewrite forallb_forall in H |- *. intros t Ht. rewrite (H t Ht). reflexivity.
+Qed.
+
+Lemma flatish_cmp_flat : forall a, flatish a = true -> forallb cmp_col a = true -> forallb WasmRows.flat_col a = true.
+Proof.
+  intros a H C. unfold flatish in H. rewrite forallb_forall in H, C |- *. intros t Ht.
+  specialize (H t Ht). specialize (C t Ht). destruct t; cbn in H, C |- *; try reflexivity; discriminate.
+Qed.
+
+Lemma merge_vec_inst_flatish : forall minus ts a tb rt f,
+  pl_inst proved_lib_st (mv_prim minus ts) [YV (YT a); tb] = Some (rt, f) ->
+  flatish a = true ->
+  rt = YV (YT a) /\
+  ((forallb WasmRows.flat_col a = true /\
+      tb = YV (YT a) /\ f = f_mergev minus a /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 32) \/
+   (forallb WasmRows.flat_col a = true /\
+      tb = YL (YT a) /\ f = f_mergevl minus a /\ 0 < msize (YT a) /\ msize (YT a) < 2 ^ 31) \/
+   (tb = YL YBot /\ f = f_nil_r)).
+Proof.
+  intros minus ts a tb rt f H Fi.
+  destruct (forallb WasmRows.flat_col a) eqn:Fl.
+  - destruct (merge_vec_inst_flat _ _ _ _ _ _ H Fl) as [Er C]. split; [exact Er |].
+    destruct C as [C | [C | C]]; [left | right; left | right; right]; auto.
+  - change (proved_inst_st (mv_prim minus ts) [YV (YT a); tb] = Some (rt, f)) in H.
+    unfold proved_inst_st in H.
+    assert (NoFr : forall b, WasmLib.flat_row a b = false).
+    { intros b. unfold WasmLib.flat_row. rewrite Fl, andb_false_r. reflexivity. }
+    destruct tb as [| | | | | | |t|t|t|t|]; try (destruct minus; discriminate H).
+    + destruct minus; cbn [mv_prim proved_inst st_inst] in H;
+        destruct t as [| | | | |b| | | | | |]; try discriminate H;
+        try (injection H as <- <-; split; [reflexivity | right; right; split; reflexivity]).
+      all: destruct (ml_ready a b) eqn:Ml;
+        [ apply ml_ready_spec in Ml as (-> & Fl' & _); rewrite Fl in Fl'; discriminate Fl' |].
+      all: destruct (mll_ready a b) eqn:Mll; try discriminate H;
+        apply mll_ready_spec in Mll as (-> & Cm & _); rewrite (flatish_cmp_flat _ Fi Cm) in Fl; discriminate Fl.
+    + destruct t as [| | | | |b| | | | | |];
+        try (destruct minus; cbn [mv_prim proved_inst st_inst] in H; discriminate H).
+      destruct minus; cbn [mv_prim proved_inst st_inst] in H; rewrite NoFr in H; cbn [andb] in H;
+        (destruct (mll_ready a b) eqn:Mll; [| discriminate H]);
+        apply mll_ready_spec in Mll as (-> & Cm & _); rewrite (flatish_cmp_flat _ Fi Cm) in Fl; discriminate Fl.
+Qed.
+
+Timeout 300 Print Assumptions merge_vec_inst_flatish.
+
+Lemma ty_gty_flatish : forall ts, flatish (map ty_gty ts) = true -> forallb WasmRows.flat_col (map ty_gty ts) = true.
+Proof.
+  intros ts H. unfold flatish in H. rewrite forallb_forall in H |- *. intros t Ht.
+  pose proof (H t Ht) as Hf. apply in_map_iff in Ht as [u [<- _]].
+  destruct u; cbn in Hf |- *; try reflexivity; discriminate.
+Qed.
+
+Lemma sort_compile_flat : forall db Gs Rs ts e c a code c',
+  cexp proved_lib_st db Gs Rs (XPrim (PSortRows ts) [e]) c = Some (YV (YT a), code, c') ->
+  flatish a = true -> forallb WasmRows.flat_col a = true.
+Proof.
+  intros db Gs Rs ts e c a code c' Comp Fi.
+  rewrite cexp_prim_gen in Comp by (intros x y [E _]; discriminate E).
+  cbn [cexps] in Comp.
+  destruct (cexp proved_lib_st db Gs Rs e c) as [[[t ce] ci]|]; [| discriminate].
+  cbn beta iota in Comp. unfold cprim, cprim0 in Comp. cbn [reads_tables andb] in Comp.
+  destruct (existsb (gty_eqb YBot) [t]); [injection Comp as Et _ _; discriminate Et |].
+  unfold lib_call in Comp.
+  destruct (pl_inst proved_lib_st (PSortRows ts) [t]) as [[r f]|] eqn:Inst; [| discriminate].
+  injection Comp as -> _ _.
+  change (proved_inst_st (PSortRows ts) [t] = Some (YV (YT a), f)) in Inst.
+  unfold proved_inst_st in Inst.
+  destruct (proved_inst (PSortRows ts) [t]) as [[r0 f0]|] eqn:E.
+  - injection Inst as -> ->. unfold proved_inst in E.
+    destruct t; try discriminate. destruct t as [| | | | |b| | | | | |]; try discriminate.
+    destruct (forallb WasmRows.flat_col b && (0 <? msize (YT b))%N && (msize (YT b) <? 2 ^ 31)%N) eqn:R; [| discriminate].
+    injection E as Eb _. subst.
+    repeat rewrite andb_true_iff in R. tauto.
+  - unfold st_inst in Inst. destruct t; try discriminate.
+    destruct t as [| | | | |b| | | | | |]; try discriminate.
+    + injection Inst as Ea _. subst. exact (ty_gty_flatish _ Fi).
+    + destruct (sortl_ready b) eqn:Ready; [| discriminate].
+      injection Inst as Ea _. subst.
+      apply sortl_ready_spec in Ready as (Cm & _). exact (flatish_cmp_flat _ Fi Cm).
+Qed.
+
+Timeout 300 Print Assumptions sort_compile_flat.
 
 (** ** Instances of [proved_lib_st] on vectors *)
 
@@ -429,7 +518,7 @@ Qed.
 
 Theorem vpipe_prov : forall db gs e, vpipe gs e ->
   forall Gs Rs c a code c' M F cE G rho s st hp sf stf,
-  forallb WasmRows.flat_col a = true ->
+  flatish a = true ->
   cexp proved_lib_st db Gs Rs e c = Some (YV (YT a), code, c') -> ext c' cE ->
   minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
   seq (step M (exec F M)) code s st = ONormal sf stf ->
@@ -516,7 +605,7 @@ Proof.
       as (ta & tb & ca & cb & c1 & c2 & f & Ea & Eb & Ta & Tb & Inst & -> & ->).
     destruct (vpipe_type _ _ _ Pa _ _ _ _ _ _ Ea) as [-> | [x ->]]; [contradiction |].
     pose proof (merge_vec_rt _ _ _ _ _ _ Inst) as Ex. injection Ex as <-.
-    destruct (merge_vec_inst_flat _ _ _ _ _ _ Inst Fl) as [_ Cases].
+    destruct (merge_vec_inst_flatish _ _ _ _ _ _ Inst Fl) as [_ Cases].
     pose proof Inv as (Mod & _).
     destruct (lib_funcs_st _ _ Mod) as [Str Alc].
     pose proof (mod_ok_inst _ _ _ _ _ Mod Ext) as Fn.
@@ -542,14 +631,14 @@ Proof.
     assert (Ar2 : arena (s_globals s2) (s_mem s2) hpb) by exact (proj1 (proj2 (proj2 Grb))).
     assert (Ra2 : rflat (mem_bytes (s_mem s2)) hpb (YV (YT a)) [V32 pa; V32 (Z.of_nat (List.length la))] (GL la))
       by (eapply rflat_mono; [exact Mo12 | exact Rva]).
-    destruct Cases as [(-> & -> & Pos & Sm) | [(-> & -> & Pos & Sm) | (-> & ->)]].
+    destruct Cases as [(Fl1 & -> & -> & Pos & Sm) | [(Fl1 & -> & -> & Pos & Sm) | (-> & ->)]].
     + (* a fresh merge of two vectors *)
       destruct (rflat_YV' _ _ _ _ _ Rvb) as (pb & cb0 & lb & -> & -> & _ & _).
       rewrite St1 in St2. subst st2.
       replace (rev [V32 pb; V32 cb0] ++ rev [V32 pa; V32 (Z.of_nat (List.length la))] ++ st)
         with (rev ([V32 pa; V32 (Z.of_nat (List.length la))] ++ [V32 pb; V32 cb0]) ++ st) in R3
         by (rewrite rev_app_distr, <- app_assoc; reflexivity).
-      destruct (mergev_normal_origin M minus a _ s2 st hpb pa _ la pb cb0 lb F sf stf Str Alc Fn Fl Pos Sm Ar2 Ra2 Rvb R3)
+      destruct (mergev_normal_origin M minus a _ s2 st hpb pa _ la pb cb0 lb F sf stf Str Alc Fn Fl1 Pos Sm Ar2 Ra2 Rvb R3)
         as (hp3 & cnt & Loc & Glo & Out & Ar3 & Le3 & Same3 & Res3 & Cap3 & Copies).
       assert (Eh : hp' = hp3) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact Ar3]). subst hp3.
       rewrite Stack in Out. apply rev_words in Out. subst ws.
@@ -562,7 +651,7 @@ Proof.
     + (* a fresh merge of a vector and a list *)
       destruct (rflat_YL_ws _ _ _ _ _ Rvb) as (pl & lb & -> & ->).
       rewrite St1 in St2. subst st2. cbn [rev app] in R3.
-      destruct (mergevl_normal_origin M minus a _ s2 st hpb pa la pl lb F sf stf Str Alc Fn Fl Pos Sm Ar2 Ra2 Rvb R3)
+      destruct (mergevl_normal_origin M minus a _ s2 st hpb pa la pl lb F sf stf Str Alc Fn Fl1 Pos Sm Ar2 Ra2 Rvb R3)
         as (hp3 & p & cnt & Loc & Glo & Out & Ar3 & Le3 & Same3 & Res3 & Fresh3 & Cap3 & Copies).
       assert (Eh : hp' = hp3) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr))) | exact Ar3]). subst hp3.
       rewrite Stack in Out. change (V32 cnt :: V32 p :: st) with (rev [V32 p; V32 cnt] ++ st) in Out.
@@ -617,7 +706,7 @@ Proof.
   - (* a sort *)
     pose proof (vpipe_okA _ _ (vp_sort ts e Ge)) as Good.
     destruct (compiled_sortrows_born db Gs Rs ts e c (YV (YT a)) code c' M F cE G rho s st hp sf stf Ge ltac:(discriminate)
-      ltac:(intros a0 E0; injection E0 as <-; exact Fl) Comp Ext Inv Run)
+      ltac:(intros a0 E0; injection E0 as <-; exact (sort_compile_flat _ _ _ _ _ _ _ _ _ Comp Fl)) Comp Ext Inv Run)
       as (TyF & hp' & Gr & v & ws & Ev & Stack & Rv & Born).
     split; [exact TyF |]. exists hp', v, ws. do 4 (split; [assumption |]).
     left. destruct (rflat_YV_ws _ _ _ _ _ Rv) as (p & c0 & l & -> & ->). exact Born.
