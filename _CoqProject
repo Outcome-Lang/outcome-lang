@@ -342,5 +342,8 @@ theories/GirSkipWTagged.v
 theories/GirWasmSkipWStep.v
 theories/GirWasmSkipWTables.v
 theories/GirWasmEndToEndW.v
+theories/GirWasmCarriedLoadX.v
+theories/GirWasmSkipWLoad.v
+theories/GirWasmEndToEndWLoad.v
 theories/GirWasmEndToEndIns.v
 extraction/WasmBackendAssumptions.v
