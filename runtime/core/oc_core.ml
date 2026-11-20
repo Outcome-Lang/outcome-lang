@@ -31491,18 +31491,18 @@ let fval proj v =
         | VInt _ -> None
         | VStr _ -> None
         | VPair (a, _) -> (match a with
-                           | VInt z0 -> Some z0
+                           | VInt z1 -> Some z1
                            | _ -> None)
         | _ -> None)
   else (match v with
-        | VInt z0 -> Some z0
+        | VInt z1 -> Some z1
         | _ -> None)
 
 (** val zval : bool -> value -> Big_int_Z.big_int **)
 
 let zval proj v =
   match fval proj v with
-  | Some z0 -> z0
+  | Some z1 -> z1
   | None -> Big_int_Z.zero_big_int
 
 (** val isbad : bool -> value -> bool **)
@@ -32046,7 +32046,7 @@ let recog_frule a n0 r =
 let render_f h fk g =
   List.concat_map (fun kg ->
     match fold_res fk (snd kg) with
-    | Some z0 -> (h, (List.append (elems (fst kg)) ((VInt z0) :: []))) :: []
+    | Some z1 -> (h, (List.append (elems (fst kg)) ((VInt z1) :: []))) :: []
     | None -> []) (VMap.elements g)
 
 (** val recog_zero : rel -> rule -> value option **)
@@ -32250,10 +32250,10 @@ let rec find_f a n0 j = function
          then None
          else recog_fstratum a n0 isp.is_sp.sp_rules with
    | Some p ->
-     let (p0, z0) = p in
+     let (p0, z1) = p in
      let (h, fk) = p0 in
      Some { fs_pos = j; fs_rules = isp.is_sp.sp_rules; fs_head = h; fs_kind =
-     fk; fs_zero = z0 }
+     fk; fs_zero = z1 }
    | None -> find_f a n0 (Stdlib.Int.succ j) rest)
 
 (** val nh_of : icplan -> rel list **)
@@ -58107,9 +58107,9 @@ let gstart z1 =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))) :: []))))))
 
-(** val gadd : instr list **)
+(** val gadd0 : instr list **)
 
-let gadd =
+let gadd0 =
   (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -58234,7 +58234,7 @@ let gloop z1 =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))) :: ((IRel (I64, RNe)) :: ((IIf0 (None,
     (List.append gemit (gstart z1)), [])) :: [])))))))))))))
-    (List.append gadd ((IBr 0) :: []))
+    (List.append gadd0 ((IBr 0) :: []))
 
 (** val gf_pre : instr list **)
 
@@ -58286,7 +58286,7 @@ let gf_pre =
 let gf_code z1 =
   List.append gf_pre
     (List.append (gstart z1)
-      (List.append gadd
+      (List.append gadd0
         (List.append ((IBlock (None, ((ILoop (None,
           (gloop z1))) :: []))) :: [])
           (List.append gemit ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ

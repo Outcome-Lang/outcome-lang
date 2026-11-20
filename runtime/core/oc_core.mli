@@ -11502,7 +11502,7 @@ val okz : Big_int_Z.big_int -> Big_int_Z.big_int
 
 val gstart : Big_int_Z.big_int -> instr list
 
-val gadd : instr list
+val gadd0 : instr list
 
 val gemit : instr list
 
