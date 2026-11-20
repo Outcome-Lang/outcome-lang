@@ -399,7 +399,7 @@ let engine backend p initial f =
              if wasm_order then begin
                Printf.printf "APPBENCH_ORDER reordered_rules=%d\n%!" (reordered p);
                match C.genwo_by all fuel p with
-               | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
+               | Some k -> Girwasm.proved_cover_diag fuel p k; k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
                | None -> raise (Refused "genwo does not cover this program")
              end else
                match C.genwx_by all fuel p with

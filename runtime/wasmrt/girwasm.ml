@@ -611,6 +611,35 @@ let rec ge_str (d : int) (e : C.ge) : string =
   | C.XPrim (p, es) -> prim_str p ^ "(" ^ String.concat "; " (List.map s es) ^ ")"
   | C.XBail -> "bail"
 
+(* OL_WASM_FUSE_DIAG=1 (diagnostic, changes no code): for a step program of
+   [ni] inputs, which step definitions each stage of [fuse_lines true]
+   rewrites ([GirFuseLines.fuse_lines]: fuse_prog, view_prog, resp_prog,
+   fold_prog, lines_prog, gz_prog, tab_prog, in that order), and which
+   [GirRetain.retain_prog] (applied after the pass off the proved
+   profile) rewrites; =2 also prints the rewritten definitions *)
+let fuse_diag (ni : int) (p : C.gprog) : unit =
+  let stages = [ ("chain/join", C.fuse_prog); ("view", C.view_prog ni); ("resp", C.resp_prog ni);
+                 ("fold", C.fold_prog ni); ("lines", C.lines_prog true ni); ("group", C.gz_prog);
+                 ("tab", C.tab_prog) ] in
+  let changed (a : C.gprog) (b : C.gprog) =
+    if List.length a.C.gp_defs <> List.length b.C.gp_defs then None
+    else Some (List.concat (List.mapi (fun i (x, y) -> if x = y then [] else [ i ])
+                              (List.combine a.C.gp_defs b.C.gp_defs))) in
+  let show nm a b =
+    match changed a b with
+    | None -> Printf.eprintf "fuse diag: %s: the number of definitions changed\n" nm
+    | Some l ->
+        Printf.eprintf "fuse diag: %s: %d of %d definitions rewritten [%s]%s\n" nm (List.length l)
+          (List.length a.C.gp_defs) (String.concat " " (List.map string_of_int l))
+          (if a.C.gp_main = b.C.gp_main then "" else ", main rewritten");
+        if Sys.getenv_opt "OL_WASM_FUSE_DIAG" = Some "2" then
+          List.iter (fun i -> Printf.eprintf "fuse diag:   %s def %d: %s\n" nm i (ge_str 12 (List.nth b.C.gp_defs i))) l in
+  let last = List.fold_left (fun a (nm, f) -> let b = f a in show nm a b; b) p stages in
+  Printf.eprintf "fuse diag: the stages compose to fuse_lines true: %b\n" (last = C.fuse_lines true ni p);
+  show "retain (unfused)" p (C.retain_prog ni p);
+  show "retain (after fusion)" last (C.retain_prog ni last);
+  flush stderr
+
 (* every primitive instance asked for, with whether the bench library has it *)
 let diag (p : C.prog) (g : C.gcode) : unit =
   let asked = ref [] in
@@ -963,6 +992,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
       end;
       if Sys.getenv_opt "OL_WASM_FUSE_DUMP" <> None then
         List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step).C.gp_defs;
+      if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then
+        fuse_diag (List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step;
       let logged = ref [] in
       let has_closure = ref false in
       let lib = { blib with C.pl_inst = (fun pr ats ->
@@ -1578,6 +1609,40 @@ let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
   let* prepared = prepare_carried ?cache_dir p k in
   register_prepared ?sandbox ?fault ?max_memory prepared
 
+(* OL_WASM_FUSE_DIAG (diagnostic, changes no code): whether the proved
+   compositions cover program [p] at the proved library:
+   [GirWasmEndToEndW.wasm_compile_w] (genwx's code, unfused),
+   [GirWasmSkipWFused.wasm_compile_wf] (the same fused, with its shape check
+   [genwxf_checked]), and the shape check [fshape_ok] on [k] fused, the
+   code the skip path runs (genwo's) *)
+let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
+  if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then begin
+    (* why [wasm_compile_w] (or [_wf], with [g] its code) refuses *)
+    let why (g : C.gcodec option) =
+      match g with
+      | None -> "no code"
+      | Some g ->
+          match C.relation_schemas (C.ix_prog p) g.C.gk_rels, C.genwx_sts p, C.relation_schemas (C.ix_prog p) g.C.gk_outs with
+          | Some ins, Some sts, Some outs ->
+              let deep = List.length (List.filter (fun ts -> not (List.for_all C.flat_col ts)) sts) in
+              if deep > 0 then Printf.sprintf "%d of %d carried schemas not flat (list-column caches)" deep (List.length sts)
+              else if C.compile_carried_v C.proved_lib_st g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) = None
+              then "the compiler at proved_lib_st refuses" else "?"
+          | _ -> "no schemas" in
+    let w = C.wasm_compile_w fuel p and wf = C.wasm_compile_wf fuel p in
+    Printf.eprintf "fuse diag: wasm_compile_w %s; genwxf_checked %s; wasm_compile_wf %s; fshape_ok of the skip path's code fused %b
+%!"
+      (if w = None then "refuses (" ^ why (C.genwx_checked fuel p) ^ ")" else "compiles")
+      (if C.genwxf_checked fuel p = None then "refuses" else "passes")
+      (if wf = None then "refuses (" ^ why (C.genwxf_checked fuel p) ^ ")" else "compiles")
+      (C.fshape_ok (C.fuse_gc k));
+    (match w, wf with
+     | Some a, Some b ->
+         Printf.eprintf "fuse diag: the fused module is the unfused one: %b
+%!" (a.C.wp_module = b.C.wp_module)
+     | _ -> ())
+  end
+
 let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   if theorem_profile then
     (* the proved profile: [GirWasmEntry.wasm_compile], nothing else *)
@@ -1588,6 +1653,7 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.genwo fuel p with
     | None -> Error "no strata-skipping code for this program (GirOrder.genwo)"
     | Some k ->
+        proved_cover_diag fuel p k;
         let q = C.ord_prog p in
         let p' = C.ix_prog q in
         (* OL_WASM_IX_DIAG=1: the rules GirOrder.ord_prog reordered and the
