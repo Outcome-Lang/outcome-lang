@@ -801,7 +801,7 @@ Proof.
   set (sp := mk_gstep c (mk_gst (cst_after (gs_c c) adds dels) (gs_mode c) (Some tabs))
     (mk_step (gs_c c) (cst_after (gs_c c) adds dels) adds dels)).
   assert (E : gst_tick c own inputs = Some (sp, outputs)).
-  { unfold gst_tick, sp. rewrite Mode, Tabs, Tick. reflexivity. }
+  { unfold gst_tick, sp. rewrite Mode, Tabs. cbn [pre_in]. rewrite Tick. reflexivity. }
   pose proof (gst_tick_spec c own inputs Ok) as H. rewrite E in H.
   destruct H as (T & Step & Next & Rest'). exists sp, outputs.
   rewrite Fuel, Prog. auto.

@@ -7,7 +7,8 @@
     purchase).
 
     [ix_prog] rewrites the program: for such an atom on a state relation [r]
-    with flat columns, known column [c], it declares a derived relation
+    with flat columns that the program never changes ([ix_static]; with
+    [ix_prog_by true], any), known column [c], it declares a derived relation
     [!r.c] (a name no program declares: the lexer has no ['!'] in names)
     holding [r]'s rows with column [c] moved first, computed by one rule
     [!r.c(x_c, x_0, ...) :- r(x_0, ..., x_n)] in a stratum of its own before
@@ -106,27 +107,36 @@ Definition ix_with (S : list ixspec) (p : prog) : prog :=
 Definition ix_name (r : rel) (c : nat) : rel :=
   String "!"%char (String.append r (String "."%char (show_int (Z.of_nat c)))).
 
-(** A state relation with flat columns (so its index is a cached head). *)
-Definition ix_cand (D : list reldecl) (r : rel) : option (list ty) :=
+(** A relation the program never changes: each of its next rules copies it
+    ([keep]). Its index is built once after a load; an index on a relation
+    that changes is rebuilt on every tick after a change (O(rows log
+    rows)), which [ix_specs_by true] allows. *)
+Definition ix_static (p : prog) (r : rel) : bool :=
+  forallb (fun rl => negb (String.eqb (head rl) r) ||
+                     match copy_of rl with Some (x, _) => String.eqb x r | None => false end) (next_rules p).
+
+(** A state relation with flat columns (so its index is a cached head),
+    that [ok] admits. *)
+Definition ix_cand (D : list reldecl) (ok : rel -> bool) (r : rel) : option (list ty) :=
   match find_decl D r with
-  | Some d => if role_eqb (rrole d) State && forallb flat_ty (rcols d) then Some (rcols d) else None
+  | Some d => if role_eqb (rrole d) State && forallb flat_ty (rcols d) && ok r then Some (rcols d) else None
   | None => None
   end.
 
-Definition ix_atom_spec (D : list reldecl) (bv : list string) (r : rel) (ps : list pat) : list ixspec :=
-  match ix_col bv ps, ix_cand D r with
+Definition ix_atom_spec (D : list reldecl) (ok : rel -> bool) (bv : list string) (r : rel) (ps : list pat) : list ixspec :=
+  match ix_col bv ps, ix_cand D ok r with
   | Some c, Some ts => if Nat.eqb (length ps) (length ts) then [mk_ixspec r c ts (ix_name r c)] else []
   | _, _ => []
   end.
 
-Fixpoint ix_body_specs (D : list reldecl) (bv : list string) (ls : list literal) : list ixspec :=
+Fixpoint ix_body_specs (D : list reldecl) (ok : rel -> bool) (bv : list string) (ls : list literal) : list ixspec :=
   match ls with
   | [] => []
-  | LPos r ps :: ls' => ix_atom_spec D bv r ps ++ ix_body_specs D (pat_vars ps ++ bv) ls'
-  | LNeg r ps :: ls' => ix_atom_spec D bv r ps ++ ix_body_specs D bv ls'
-  | LBind x _ :: ls' => ix_body_specs D (x :: bv) ls'
-  | LGuard _ :: ls' => ix_body_specs D bv ls'
-  | LIn x _ :: ls' => ix_body_specs D (x :: bv) ls'
+  | LPos r ps :: ls' => ix_atom_spec D ok bv r ps ++ ix_body_specs D ok (pat_vars ps ++ bv) ls'
+  | LNeg r ps :: ls' => ix_atom_spec D ok bv r ps ++ ix_body_specs D ok bv ls'
+  | LBind x _ :: ls' => ix_body_specs D ok (x :: bv) ls'
+  | LGuard _ :: ls' => ix_body_specs D ok bv ls'
+  | LIn x _ :: ls' => ix_body_specs D ok (x :: bv) ls'
   end.
 
 Fixpoint ix_dedup_specs (l : list ixspec) : list ixspec :=
@@ -135,8 +145,11 @@ Fixpoint ix_dedup_specs (l : list ixspec) : list ixspec :=
   | sp :: l' => let r := ix_dedup_specs l' in if existsb (fun q => String.eqb (ixs_x q) (ixs_x sp)) r then r else sp :: r
   end.
 
-Definition ix_specs (p : prog) : list ixspec :=
-  ix_dedup_specs (flat_map (fun r => ix_body_specs (decls p) [] (body r)) (concat (strata p) ++ next_rules p)).
+(** The indexes the program's atoms ask for: on relations it never
+    changes, or ([all]) on any flat state relation. *)
+Definition ix_specs_by (all : bool) (p : prog) : list ixspec :=
+  ix_dedup_specs (flat_map (fun r => ix_body_specs (decls p) (fun x => all || ix_static p x) [] (body r))
+                           (concat (strata p) ++ next_rules p)).
 
 (** No declared relation, rule head or relation a rule reads is named like
     an index. *)
@@ -151,9 +164,14 @@ Definition ix_spec_ok_b (S : list ixspec) (p : prog) : bool :=
   forallb (fun sp => ixname (ixs_x sp) && negb (ixname (ixs_r sp)) && distinct (ix_vars (ixs_n sp)) &&
                      forallb (fun r => negb (String.eqb (head r) (ixs_r sp))) (concat (strata p))) S.
 
-Definition ix_sel (p : prog) : list ixspec := let S := ix_specs p in if ix_spec_ok_b S p then S else [].
+Definition ix_sel_by (all : bool) (p : prog) : list ixspec :=
+  let S := ix_specs_by all p in if ix_spec_ok_b S p then S else [].
 
-Definition ix_prog (p : prog) : prog := ix_with (ix_sel p) p.
+Definition ix_prog_by (all : bool) (p : prog) : prog := ix_with (ix_sel_by all p) p.
+
+(** The rewrite the server and the skip path use: indexes on relations the
+    program never changes. *)
+Definition ix_prog (p : prog) : prog := ix_prog_by false p.
 
 (** ** Lists *)
 
@@ -806,35 +824,35 @@ Proof.
   apply negb_true_iff, H, Hd.
 Qed.
 
-Lemma ix_sel_ok : forall p, ix_hyg p = true -> ix_spec_ok_b (ix_sel p) p = true.
+Lemma ix_sel_ok : forall all p, ix_hyg p = true -> ix_spec_ok_b (ix_sel_by all p) p = true.
 Proof.
-  intros p H. unfold ix_sel. destruct (ix_spec_ok_b (ix_specs p) p) eqn:E; [exact E |].
+  intros all p H. unfold ix_sel_by. destruct (ix_spec_ok_b (ix_specs_by all p) p) eqn:E; [exact E |].
   unfold ix_spec_ok_b. rewrite H. reflexivity.
 Qed.
 
 (** The headline: the rewritten program's tick is the program's. *)
-Theorem tick_ix_prog : forall fuel p s i, 0 < fuel -> ix_hyg p = true ->
+Theorem tick_ix_prog_by : forall all fuel p s i, 0 < fuel -> ix_hyg p = true ->
   StronglySorted flt s -> (forall f, In f s -> ixname (fst f) = false) ->
-  tick fuel (ix_prog p) s (ix_strip i) = tick fuel p s i.
-Proof. intros fuel p s i Hf Hh Ss Hs. apply tick_ix_with; auto. apply ix_sel_ok, Hh. Qed.
+  tick fuel (ix_prog_by all p) s (ix_strip i) = tick fuel p s i.
+Proof. intros all fuel p s i Hf Hh Ss Hs. apply tick_ix_with; auto. apply ix_sel_ok, Hh. Qed.
 
 (** ** The skipping code of the rewritten program *)
 
-Definition genwx (fuel : nat) (p : prog) : option gcodec := if ix_hyg p then genw fuel (ix_prog p) else None.
+Definition genwx_by (all : bool) (fuel : nat) (p : prog) : option gcodec := if ix_hyg p then genw fuel (ix_prog_by all p) else None.
 
 (** The carried tables' column types, for the host. *)
-Definition genwx_sts (p : prog) : option (list (list ty)) := genw_sts (ix_prog p).
+Definition genwx_sts_by (all : bool) (p : prog) : option (list (list ty)) := genw_sts (ix_prog_by all p).
 
-Lemma states_ix : forall p x, ix_hyg p = true -> (In x (states_of (ix_prog p)) <-> In x (states_of p)).
+Lemma states_ix : forall all p x, ix_hyg p = true -> (In x (states_of (ix_prog_by all p)) <-> In x (states_of p)).
 Proof.
-  intros p x Hh. pose proof (ix_hyg_decls p Hh) as HD.
-  assert (HS : forall sp, In sp (ix_sel p) -> ixname (ixs_x sp) = true).
-  { intros sp Hsp. destruct (ix_spec_ok_spec _ p (ix_sel_ok p Hh)) as [[_ Hs] _]. apply (Hs sp Hsp). }
-  unfold states_of, ix_prog, ix_with. cbn [decls]. rewrite !filter_In, !rsort_in, map_app, in_app_iff.
-  unfold grole_of. rewrite (find_decl_ix (decls p) (ix_sel p) x HD HS).
+  intros all p x Hh. pose proof (ix_hyg_decls p Hh) as HD.
+  assert (HS : forall sp, In sp (ix_sel_by all p) -> ixname (ixs_x sp) = true).
+  { intros sp Hsp. destruct (ix_spec_ok_spec _ p (ix_sel_ok all p Hh)) as [[_ Hs] _]. apply (Hs sp Hsp). }
+  unfold states_of, ix_prog_by, ix_with. cbn [decls]. rewrite !filter_In, !rsort_in, map_app, in_app_iff.
+  unfold grole_of. rewrite (find_decl_ix (decls p) (ix_sel_by all p) x HD HS).
   destruct (ixname x) eqn:Ix.
   - split.
-    + intros [_ C]. destruct (find_decl (map ix_decl (ix_sel p)) x) as [d|] eqn:E; [| discriminate].
+    + intros [_ C]. destruct (find_decl (map ix_decl (ix_sel_by all p)) x) as [d|] eqn:E; [| discriminate].
       destruct (ix_find_decl_name _ _ d E) as [_ I]. apply in_map_iff in I as [sp [<- _]]. discriminate.
     + intros [Hx C]. apply in_map_iff in Hx as [d [<- Hd]]. rewrite (HD d Hd) in Ix. discriminate.
   - split.
@@ -844,9 +862,9 @@ Proof.
     + intros [Hx C]. split; [left; exact Hx | exact C].
 Qed.
 
-Lemma states_ix_name : forall p x, ix_hyg p = true -> In x (states_of (ix_prog p)) -> ixname x = false.
+Lemma states_ix_name : forall all p x, ix_hyg p = true -> In x (states_of (ix_prog_by all p)) -> ixname x = false.
 Proof.
-  intros p x Hh Hx. apply (states_ix p x Hh) in Hx. unfold states_of in Hx. apply filter_In in Hx as [Hx _].
+  intros all p x Hh Hx. apply (states_ix all p x Hh) in Hx. unfold states_of in Hx. apply filter_In in Hx as [Hx _].
   apply rsort_in, in_map_iff in Hx as [d [<- Hd]]. exact (ix_hyg_decls p Hh d Hd).
 Qed.
 
@@ -858,14 +876,43 @@ Proof.
   apply andb_true_iff in E as [E _]. apply andb_true_iff in E as [_ E]. apply PeanoNat.Nat.ltb_lt. exact E.
 Qed.
 
+Theorem genwx_by_load_spec : forall all fuel p g s t,
+  genwx_by all fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> crepw fuel (ix_prog_by all p) t s.
+Proof.
+  intros all fuel p g s t Hg Ss Hsr Hl. unfold genwx_by in Hg. destruct (ix_hyg p) eqn:Hh; [| discriminate].
+  apply (genw_load_spec fuel (ix_prog_by all p) g s t Hg Ss); [| exact Hl].
+  intros f Hf. apply (proj2 (states_ix all p (fst f) Hh)). exact (Hsr f Hf).
+Qed.
+
+(** A tick of [genwx]'s code on the inputs without index facts: the
+    program's tick on the inputs. *)
+Theorem genwx_by_tick_spec : forall all fuel p g t s inputs t' adds dels outs,
+  genwx_by all fuel p = Some g -> crepw fuel (ix_prog_by all p) t s ->
+  genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ crepw fuel (ix_prog_by all p) t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+Proof.
+  intros all fuel p g t s inputs t' adds dels outs Hg Hc Hr. unfold genwx_by in Hg. destruct (ix_hyg p) eqn:Hh; [| discriminate].
+  destruct (genw_tick_spec fuel (ix_prog_by all p) g t s (ix_strip inputs) t' adds dels outs Hg Hc Hr) as [s' [Ht Rest]].
+  exists s'. split; [| exact Rest].
+  rewrite <- (tick_ix_prog_by all fuel p s inputs (genw_fuel_pos _ _ _ Hg) Hh (crepw_sorted _ _ _ _ Hc)); [exact Ht |].
+  intros f Hf. destruct Hc as [_ [[_ [_ [Hsr _]]] _]]. exact (states_ix_name all p (fst f) Hh (Hsr f Hf)).
+Qed.
+
+(** The default: indexes on relations the program never changes. *)
+Definition genwx (fuel : nat) (p : prog) : option gcodec := genwx_by false fuel p.
+Definition genwx_sts (p : prog) : option (list (list ty)) := genwx_sts_by false p.
+
+(** The headline: the rewritten program's tick is the program's. *)
+Theorem tick_ix_prog : forall fuel p s i, 0 < fuel -> ix_hyg p = true ->
+  StronglySorted flt s -> (forall f, In f s -> ixname (fst f) = false) ->
+  tick fuel (ix_prog p) s (ix_strip i) = tick fuel p s i.
+Proof. intros. apply tick_ix_prog_by; assumption. Qed.
+
 Theorem genwx_load_spec : forall fuel p g s t,
   genwx fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
   genc_load g s = Some t -> crepw fuel (ix_prog p) t s.
-Proof.
-  intros fuel p g s t Hg Ss Hsr Hl. unfold genwx in Hg. destruct (ix_hyg p) eqn:Hh; [| discriminate].
-  apply (genw_load_spec fuel (ix_prog p) g s t Hg Ss); [| exact Hl].
-  intros f Hf. apply (proj2 (states_ix p (fst f) Hh)). exact (Hsr f Hf).
-Qed.
+Proof. intros fuel p. exact (genwx_by_load_spec false fuel p). Qed.
 
 (** A tick of [genwx]'s code on the inputs without index facts: the
     program's tick on the inputs. *)
@@ -873,10 +920,4 @@ Theorem genwx_tick_spec : forall fuel p g t s inputs t' adds dels outs,
   genwx fuel p = Some g -> crepw fuel (ix_prog p) t s ->
   genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
   exists s', tick fuel p s inputs = Some (s', outs) /\ crepw fuel (ix_prog p) t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
-Proof.
-  intros fuel p g t s inputs t' adds dels outs Hg Hc Hr. unfold genwx in Hg. destruct (ix_hyg p) eqn:Hh; [| discriminate].
-  destruct (genw_tick_spec fuel (ix_prog p) g t s (ix_strip inputs) t' adds dels outs Hg Hc Hr) as [s' [Ht Rest]].
-  exists s'. split; [| exact Rest].
-  rewrite <- (tick_ix_prog fuel p s inputs (genw_fuel_pos _ _ _ Hg) Hh (crepw_sorted _ _ _ _ Hc)); [exact Ht |].
-  intros f Hf. destruct Hc as [_ [[_ [_ [Hsr _]]] _]]. exact (states_ix_name p (fst f) Hh (Hsr f Hf)).
-Qed.
+Proof. intros fuel p. exact (genwx_by_tick_spec false fuel p). Qed.

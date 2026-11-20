@@ -1490,9 +1490,15 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
   else if skip_on then
-    match C.genw fuel p with
-    | None -> Error "no strata-skipping code for this program (GirSkipW.genw)"
-    | Some k -> prepare_carried ?cache_dir p k
+    match C.genwx fuel p with
+    | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"
+    | Some k ->
+        let p' = C.ix_prog p in
+        (* OL_WASM_IX_DIAG=1: the equality indexes GirIndex.ix_prog added *)
+        if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
+          List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
+            Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls;
+        prepare_carried ?cache_dir p' k
   else
   match C.genh_checked fuel p with
   | None -> Error "no in-place code for this program (genh_checked)"

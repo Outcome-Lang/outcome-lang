@@ -41123,6 +41123,277 @@ let genw_sts p =
             (length (rsort (List.map (fun r -> r.rname) d))))) :: []))
    | None -> None)
 
+(** val ixname : rel -> bool **)
+
+let ixname x =
+  (* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+    (fun _ -> false)
+    (fun c _ -> (=) c '!')
+    x
+
+(** val ix_strip : db -> db **)
+
+let ix_strip i =
+  List.filter (fun f -> negb (ixname (fst f))) i
+
+type ixspec = { ixs_r : rel; ixs_c : int; ixs_ts : ty list; ixs_x : rel }
+
+(** val ixs_n : ixspec -> int **)
+
+let ixs_n sp =
+  length sp.ixs_ts
+
+(** val ixperm : int -> 'a1 list -> 'a1 list **)
+
+let ixperm c l0 =
+  match nth_error l0 c with
+  | Some a -> a :: (List.append (firstn c l0) (skipn (Stdlib.Int.succ c) l0))
+  | None -> l0
+
+(** val ix_vars : int -> string list **)
+
+let ix_vars n0 =
+  List.map (fun j ->
+    (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('x', (show_int (Big_int_Z.big_int_of_int j)))) (seq 0 n0)
+
+(** val ix_rule : ixspec -> rule **)
+
+let ix_rule sp =
+  mkRule sp.ixs_x
+    (List.map (fun x -> EVar x) (ixperm sp.ixs_c (ix_vars (ixs_n sp)))) Now
+    ((LPos (sp.ixs_r,
+    (List.map (fun x -> PVar x) (ix_vars (ixs_n sp))))) :: [])
+
+(** val ix_decl : ixspec -> reldecl **)
+
+let ix_decl sp =
+  { rname = sp.ixs_x; rcols = (ixperm sp.ixs_c sp.ixs_ts); rrole = Derived }
+
+(** val ixknown : string list -> pat -> bool **)
+
+let ixknown bv = function
+| PVar x -> mem0 x bv
+| PWild -> false
+| PConst _ -> true
+
+(** val ix_first_known : string list -> int -> pat list -> int option **)
+
+let rec ix_first_known bv i = function
+| [] -> None
+| p :: ps' ->
+  if ixknown bv p then Some i else ix_first_known bv (Stdlib.Int.succ i) ps'
+
+(** val ix_col : string list -> pat list -> int option **)
+
+let ix_col bv = function
+| [] -> None
+| p0 :: ps' ->
+  if ixknown bv p0 then None else ix_first_known bv (Stdlib.Int.succ 0) ps'
+
+(** val ix_lookup : ixspec list -> rel -> int -> int -> ixspec option **)
+
+let ix_lookup s r c n0 =
+  find (fun sp ->
+    (&&)
+      ((&&) ((fun (a : string) b -> a == b || String.equal a b) sp.ixs_r r)
+        ((=) sp.ixs_c c))
+      ((=) (ixs_n sp) n0))
+    s
+
+(** val ix_atom :
+    ixspec list -> string list -> rel -> pat list -> rel * pat list **)
+
+let ix_atom s bv r ps =
+  match ix_col bv ps with
+  | Some c ->
+    (match ix_lookup s r c (length ps) with
+     | Some sp -> (sp.ixs_x, (ixperm c ps))
+     | None -> (r, ps))
+  | None -> (r, ps)
+
+(** val ix_body :
+    ixspec list -> string list -> literal list -> literal list **)
+
+let rec ix_body s bv = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     let (x, qs) = ix_atom s bv r ps in
+     (LPos (x, qs)) :: (ix_body s (List.append (pat_vars ps) bv) ls')
+   | LNeg (r, ps) ->
+     let (x, qs) = ix_atom s bv r ps in (LNeg (x, qs)) :: (ix_body s bv ls')
+   | LBind (x, e) -> (LBind (x, e)) :: (ix_body s (x :: bv) ls')
+   | LGuard e -> (LGuard e) :: (ix_body s bv ls')
+   | LIn (x, e) -> (LIn (x, e)) :: (ix_body s (x :: bv) ls'))
+
+(** val ix_rr : ixspec list -> rule -> rule **)
+
+let ix_rr s r =
+  { head = r.head; head_args = r.head_args; rwhen = r.rwhen; body =
+    (ix_body s [] r.body); ragg = r.ragg }
+
+(** val ix_with : ixspec list -> prog -> prog **)
+
+let ix_with s p =
+  { decls = (List.append p.decls (List.map ix_decl s)); strata =
+    (List.append (List.map (fun sp -> (ix_rule sp) :: []) s)
+      (List.map (List.map (ix_rr s)) p.strata));
+    next_rules = (List.map (ix_rr s) p.next_rules) }
+
+(** val ix_name : rel -> int -> rel **)
+
+let ix_name r c =
+  (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('!',
+    ((^) r
+      ((* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+      ('.', (show_int (Big_int_Z.big_int_of_int c))))))
+
+(** val ix_static : prog -> rel -> bool **)
+
+let ix_static p r =
+  forallb (fun rl ->
+    (||)
+      (negb ((fun (a : string) b -> a == b || String.equal a b) rl.head r))
+      (match copy_of rl with
+       | Some p0 ->
+         let (x, _) = p0 in
+         (fun (a : string) b -> a == b || String.equal a b) x r
+       | None -> false))
+    p.next_rules
+
+(** val ix_cand : reldecl list -> (rel -> bool) -> rel -> ty list option **)
+
+let ix_cand d ok r =
+  match find_decl d r with
+  | Some d0 ->
+    if (&&) ((&&) (role_eqb d0.rrole State) (forallb flat_ty d0.rcols)) (ok r)
+    then Some d0.rcols
+    else None
+  | None -> None
+
+(** val ix_atom_spec :
+    reldecl list -> (rel -> bool) -> string list -> rel -> pat list -> ixspec
+    list **)
+
+let ix_atom_spec d ok bv r ps =
+  match ix_col bv ps with
+  | Some c ->
+    (match ix_cand d ok r with
+     | Some ts ->
+       if (=) (length ps) (length ts)
+       then { ixs_r = r; ixs_c = c; ixs_ts = ts; ixs_x = (ix_name r c) } :: []
+       else []
+     | None -> [])
+  | None -> []
+
+(** val ix_body_specs :
+    reldecl list -> (rel -> bool) -> string list -> literal list -> ixspec
+    list **)
+
+let rec ix_body_specs d ok bv = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LPos (r, ps) ->
+     List.append (ix_atom_spec d ok bv r ps)
+       (ix_body_specs d ok (List.append (pat_vars ps) bv) ls')
+   | LNeg (r, ps) ->
+     List.append (ix_atom_spec d ok bv r ps) (ix_body_specs d ok bv ls')
+   | LBind (x, _) -> ix_body_specs d ok (x :: bv) ls'
+   | LGuard _ -> ix_body_specs d ok bv ls'
+   | LIn (x, _) -> ix_body_specs d ok (x :: bv) ls')
+
+(** val ix_dedup_specs : ixspec list -> ixspec list **)
+
+let rec ix_dedup_specs = function
+| [] -> []
+| sp :: l' ->
+  let r = ix_dedup_specs l' in
+  if existsb (fun q ->
+       (fun (a : string) b -> a == b || String.equal a b) q.ixs_x sp.ixs_x) r
+  then r
+  else sp :: r
+
+(** val ix_specs_by : bool -> prog -> ixspec list **)
+
+let ix_specs_by all p =
+  ix_dedup_specs
+    (List.concat_map (fun r ->
+      ix_body_specs p.decls (fun x -> (||) all (ix_static p x)) [] r.body)
+      (List.append (List.concat p.strata) p.next_rules))
+
+(** val ix_hyg : prog -> bool **)
+
+let ix_hyg p =
+  (&&) (forallb (fun d -> negb (ixname d.rname)) p.decls)
+    (forallb (fun r ->
+      (&&) (negb (ixname r.head))
+        (forallb (fun y -> negb (ixname y)) (body_rels r.body)))
+      (List.append (List.concat p.strata) p.next_rules))
+
+(** val ix_spec_ok_b : ixspec list -> prog -> bool **)
+
+let ix_spec_ok_b s p =
+  (&&) ((&&) (ix_hyg p) (distinct (List.map (fun i -> i.ixs_x) s)))
+    (forallb (fun sp ->
+      (&&)
+        ((&&) ((&&) (ixname sp.ixs_x) (negb (ixname sp.ixs_r)))
+          (distinct (ix_vars (ixs_n sp))))
+        (forallb (fun r ->
+          negb
+            ((fun (a : string) b -> a == b || String.equal a b) r.head
+              sp.ixs_r))
+          (List.concat p.strata)))
+      s)
+
+(** val ix_sel_by : bool -> prog -> ixspec list **)
+
+let ix_sel_by all p =
+  let s = ix_specs_by all p in if ix_spec_ok_b s p then s else []
+
+(** val ix_prog_by : bool -> prog -> prog **)
+
+let ix_prog_by all p =
+  ix_with (ix_sel_by all p) p
+
+(** val ix_prog : prog -> prog **)
+
+let ix_prog p =
+  ix_prog_by false p
+
+(** val genwx_by : bool -> int -> prog -> gcodec option **)
+
+let genwx_by all fuel p =
+  if ix_hyg p then genw fuel (ix_prog_by all p) else None
+
+(** val genwx_sts_by : bool -> prog -> ty list list option **)
+
+let genwx_sts_by all p =
+  genw_sts (ix_prog_by all p)
+
+(** val genwx : int -> prog -> gcodec option **)
+
+let genwx fuel p =
+  genwx_by false fuel p
+
+(** val genwx_sts : prog -> ty list list option **)
+
+let genwx_sts p =
+  genwx_sts_by false p
+
 (** val erase : gv -> gv **)
 
 let rec erase g =
@@ -41175,7 +41446,7 @@ let gmode fuel p = function
 | KC -> option_map (fun g -> (g, KC)) (genc fuel p)
 | KH -> option_map (fun g -> (g, KH)) (genh_checked fuel p)
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
-| KW -> option_map (fun g -> (g, KW)) (genw fuel p)
+| KW -> option_map (fun g -> (g, KW)) (genwx fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
@@ -41253,6 +41524,13 @@ let pre kd t0 =
   | KH -> retag t0
   | _ -> t0
 
+(** val pre_in : gkind -> db -> db **)
+
+let pre_in kd inputs =
+  match kd with
+  | KW -> ix_strip inputs
+  | _ -> inputs
+
 (** val gst_tick : gst -> bool -> db -> (gstep0 * db) option **)
 
 let gst_tick c own inputs =
@@ -41269,7 +41547,7 @@ let gst_tick c own inputs =
      let (g, kd) = p in
      (match gst_tabs c g own with
       | Some t0 ->
-        (match genc_tick g (pre kd t0) inputs with
+        (match genc_tick g (pre kd t0) (pre_in kd inputs) with
          | Some p0 ->
            let (p1, outs) = p0 in
            let (p2, dels) = p1 in
@@ -41290,7 +41568,7 @@ let gst_tick_compiled c own inputs =
     let (g, kd) = p in
     (match gst_tabs c g own with
      | Some t0 ->
-       (match genc_tick g (pre kd t0) inputs with
+       (match genc_tick g (pre kd t0) (pre_in kd inputs) with
         | Some p0 ->
           let (p1, outs) = p0 in
           let (p2, dels) = p1 in

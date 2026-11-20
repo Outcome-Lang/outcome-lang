@@ -200,11 +200,37 @@ epilogue (#259). Equality lookups (#117's second half) not started.
   in the suffix, `XGLet` and `PTabEq` in the footprint fragment), the
   `PTabEq` instance's contract, and `cstep_v`'s epilogue.
 
-**Then (#117 second half): equality lookups.** A join on a non-first
-column scans (join-good: 347 us at 100k). Carry, per (relation, column)
-the planner asks for, a permutation table sorted by that column (a cached
-head of the stratum that reads it, rebuilt only when the relation changes)
-and let `cg_rule` use `PBsearch` on it; same proof shape as a cached head.
+**Equality lookups (#117 second half, 2026-11-19, branch `speed/wasmeq`).**
+A join on a non-first column scanned (join-good: 117 us at 100k on the
+skip path). Done as a program rewrite, not a code-generator change, so no
+generator or Wasm proof is touched: `GirIndex.ix_prog` gives an atom
+whose first column is not known when it is reached but another column
+`c` is (a constant or a variable bound earlier), on a state relation `r`
+with flat columns that the program never changes (`ix_static`: its next
+rules only copy it; `ix_prog_by true` drops that condition, and
+`OL_WASM_IX=all` measures it), a derived relation `!r.c` (`'!'` is not a name
+character) holding `r`'s rows with column `c` first, computed by one rule
+`!r.c(x_c, x_0, ...) :- r(x_0, ...)` in its own stratum before every
+other, and reads the atom from it with its patterns permuted (`ixperm`).
+The moved pattern is known, so the atom binds the same variables in the
+same order; `sel0` then finds the rows by binary search. On genw's code
+each index is a cached head (flat columns), so it is rebuilt (scan, sort)
+only on a tick after `r` changed. Next rules are rewritten too.
+- Proved, closed: `tick_ix_prog` (the rewritten program's tick, on the
+  inputs without facts named like an index (`ix_strip`), is the
+  program's; the core is `ix_body_iff`: same solutions, as a set, from a
+  database with the index facts), `genwx_load_spec`/`genwx_tick_spec`
+  (`genwx = genw` on the rewritten program). `GirServer`'s `KW` is
+  `genwx` and strips such facts from a tick's inputs (`pre_in`), so
+  `gst_tick_spec` stays unconditional.
+- Not proved (unchanged): the Wasm module of genw's code (#257, #258,
+  #259), so all of it stays behind `OL_WASM_SKIP=1`.
+- Cost: an index is rebuilt in O(rows log rows) on a tick after its
+  relation changed, where a maintained index would cost the change; that
+  is why the default indexes only relations the program never changes
+  (sales' purchases, which price writes change, get none). Maintaining
+  an index from the relation's delta needs the delta carried into the
+  next tick (a change to genw's frame and its proof).
 
 ## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
 
