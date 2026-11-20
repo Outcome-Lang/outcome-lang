@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -782,6 +782,9 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
       Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 false)
   | PClosure _, [YA (YT [YI; YI]); YA (YT [YI; YI]); YRef (YT [YI; YI]); YI] =>
       Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 true)
+  (* whether two tables hold the same rows, for the skip path's head flags
+     ([WasmPrimTabEq.tabeq_st]: rows of [cmp_col] columns, or an empty-typed side) *)
+  | PTabEq _, _ => WasmPrimTabEq.tabeq_st p ats
   | _, _ => None
   end.
 
@@ -799,6 +802,7 @@ Proof.
   end;
   try exact (WasmTabFoldPCall.tabfold_st_ok _ _ _ _ _ H);
   try exact (WasmGroupFoldPCall.gfold_st_ok proved_lib_st _ _ _ _ eq_refl H);
+  try exact (WasmPrimTabEq.tabeq_st_ok proved_lib_st _ _ _ _ eq_refl H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;

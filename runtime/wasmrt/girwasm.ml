@@ -64,9 +64,12 @@ let theorem_profile =
    genh_checked's code only. Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
-(* The step epilogue of [GirWasmKeepView.compile_carried_v] (UNPROVED,
-   opt-in): an array result that is its table's own untouched rows keeps
-   its low-water word, so its strings are not checked again. On with
+(* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
+   array result that is its table's own untouched rows keeps its low-water
+   word, so its strings are not checked again. Its epilogue run is proved
+   (GirWasmKeepViewRun.keep_view_wp: cstep's keep postcondition, given the
+   step-start fact for such rows); the step theorem for it is not (#259's
+   assembly, #257), so it stays opt-in. On with
    OL_WASM_SKIP=1 (genw returns unchanged tables as such views), or with
    OL_WASM_KEEPVIEW=1; OL_WASM_KEEPVIEW=0 turns it off. *)
 let keep_view = match Sys.getenv_opt "OL_WASM_KEEPVIEW" with
@@ -237,50 +240,9 @@ let blib : C.prim_lib =
         | Some _ as found -> found
         | None -> Desktop_prims.instance p args) }
 
-(* [PTabEq] (UNPROVED instance, used by [GirSkipW.genw]'s head flags):
-   whether two arrays of flat rows hold the same rows in order. Equal
-   counts, then each pair of rows by the row comparison [WasmRows.cmpb]
-   (as [WasmLib.f_rowcmp_g]; function 1 is the library's string
-   comparison; [WasmRowsList.cmpbL] for rows with list columns, as
-   [f_rowcmpL]). Parameters 0 pa, 1 na, 2 pb, 3 nb; locals 4 the index,
-   5 and 6 the rows' addresses, 7 scratch. An array of the empty type has
-   no rows: then the counts decide. Two views of the same rows (a skipped
-   stratum's head against its cached table: GirSkip.head_flag compares
-   them on every tick) are equal at once, as [tabs_eqb] of a table with
-   itself is ([GirSkip.tabs_eqb_refl]), without reading the rows. *)
-let f_tabeq_rows (cmp : int -> int -> int -> int -> C.gty list -> C.instr) (ts : C.gty list) : C.func =
-  let z n = Big_int_Z.big_int_of_int n in
-  let rs = C.msize (C.YT ts) in
-  let addr base = [C.ILocalGet base; C.ILocalGet 4; C.IConst (C.I32, rs); C.IBin (C.I32, C.BMul0); C.IBin (C.I32, C.BAdd0)] in
-  { C.fn_params = [C.I32; C.I32; C.I32; C.I32]; C.fn_results = [C.I32]; C.fn_locals = [C.I32; C.I32; C.I32; C.I32];
-    C.fn_body =
-      [C.ILocalGet 1; C.ILocalGet 3; C.IRel (C.I32, C.RNe); C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
-       C.ILocalGet 0; C.ILocalGet 2; C.IRel (C.I32, C.REq); C.IIf0 (None, [C.IConst (C.I32, z 1); C.IReturn], []);
-       C.IConst (C.I32, z 0); C.ILocalSet 4;
-       C.IBlock (None, [C.ILoop (None,
-         [C.ILocalGet 4; C.ILocalGet 1; C.IRel (C.I32, C.RGeU); C.IBrIf 1]
-         @ addr 0 @ [C.ILocalSet 5] @ addr 2 @ [C.ILocalSet 6]
-         @ [cmp 1 5 6 7 ts; C.IEqz C.I64; C.IEqz C.I32; C.IIf0 (None, [C.IConst (C.I32, z 0); C.IReturn], []);
-            C.ILocalGet 4; C.IConst (C.I32, z 1); C.IBin (C.I32, C.BAdd0); C.ILocalSet 4; C.IBr 0])]);
-       C.IConst (C.I32, z 1)] }
-
-let f_tabeq_counts : C.func =
-  { C.fn_params = [C.I32; C.I32; C.I32; C.I32]; C.fn_results = [C.I32]; C.fn_locals = [];
-    C.fn_body = [C.ILocalGet 1; C.ILocalGet 3; C.IRel (C.I32, C.REq)] }
-
-let flat_gty (t : C.gty) = match t with C.YI | C.YS | C.YB | C.YU -> true | _ -> false
-
-let blib : C.prim_lib =
-  if proved_only then blib else
-    { blib with C.pl_inst = (fun p args ->
-        match blib.C.pl_inst p args with
-        | Some _ as found -> found
-        | None ->
-            match p, args with
-            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when a = b && List.for_all flat_gty a -> Some (C.YB, f_tabeq_rows C.cmpb a)
-            | C.PTabEq _, [C.YA (C.YT a); C.YA (C.YT b)] when C.cmp_row a b -> Some (C.YB, f_tabeq_rows C.cmpbL a)
-            | C.PTabEq _, ([C.YA C.YBot; C.YA _] | [C.YA _; C.YA C.YBot]) -> Some (C.YB, f_tabeq_counts)
-            | _ -> None) }
+(* [PTabEq] ([GirSkipW.genw]'s head flags) is answered by the libraries
+   themselves: WasmLib.st_inst's entry WasmPrimTabEq.tabeq_st, proved
+   (inst_ok and inst_okF), in mixed_lib and the proved-only libraries. *)
 
 let inline_alloc (m : C.wmodule) : C.wmodule =
   let rec tr t (is : C.instr list) : C.instr list =

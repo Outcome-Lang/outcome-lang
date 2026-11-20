@@ -1,4 +1,4 @@
-(** * A step epilogue that keeps an unchanged array result's rows (UNPROVED, opt-in)
+(** * A step epilogue that keeps an unchanged array result's rows (opt-in)
 
     [GirWasm.cstep]'s epilogue sets the low-water word of every array result
     ([YA]) to 0, so [keep_tab] checks the strings of every row: a carried
@@ -7,15 +7,24 @@
     O(rows) per tick when it has a string column.
 
     [cstep_v] also saves each header's row pointer at the step's start
-    ([counts_pro_v]), and keeps the low-water word of an array result whose
-    pointer is the saved one and whose count is at most that word
-    ([keep_tabs_v]): those rows are the table's rows at the step's start
-    and nothing in the step wrote them (the prefix writes below global 1
-    only through an in-place insertion, into its own table's capacity,
-    which lowers that table's word), so their strings lie below global 1
-    already. Any other array result gets 0, as in [cstep].
+    ([counts_pro_v], into fresh locals [kps] allocated after every other
+    local, so the rest of the code is [cstep]'s), and before the keep
+    decides every array result's low-water word ([keep_lows], [keep_low]):
+    the count, when the header's row pointer is the saved one and its count
+    is at most the word (those rows are the table's rows at the step's
+    start, which nothing in the step wrote: the prefix writes below global
+    1 only through an in-place insertion, into its own table's capacity,
+    which lowers that table's word), else 0 as [cstep] does. The keep is
+    then [cstep]'s, on the result types with no array left
+    ([map no_ya]: no further reset), after [deep_keep] for each table with
+    a list column (empty on flat schemas).
 
-    Definitions only: no theorem covers [compile_carried_v] yet. It is used
+    Proved (GirWasmKeepViewRun): on flat schemas the low-water decisions
+    leave the keep's precondition ([GirWasmCarriedKeepRun.keep_all_wp]),
+    given the step-start fact for an array result on its own rows
+    ([lwfY]), so the keep code gives [cstep]'s postcondition. Not yet
+    proved: that the prefix gives [lwfY], and the step theorem's assembly
+    for [cstep_v] (docs/archive/research/wasm_backend.md, "Status"). Used
     only when the host asks for it (runtime/wasmrt/girwasm.ml, with
     OL_WASM_SKIP=1). *)
 From Stdlib Require Import ZArith NArith List Bool.
@@ -37,15 +46,23 @@ Fixpoint counts_pro_v (j : nat) (kcs kps : list nat) : list instr :=
   | _, _ => []
   end.
 
-(** An array result's low-water word: kept when the header (as [tab_out]
-    wrote it) has the saved row pointer [kp0] and a count at most the word,
-    else 0. *)
+(** An array result's low-water word: its count when the header (as
+    [tab_out] wrote it) has the saved row pointer [kp0] and a count at
+    most the word, else 0. *)
 Definition keep_low (j kp0 : nat) : list instr :=
   let h := Z.of_N (tab_hdr j) in
   [IConst I32 h; ILoad I32 None 0; ILocalGet kp0; IRel I32 RNe;
    IConst I32 h; ILoad I32 None 4; IConst I32 h; ILoad I32 None 12; IRel I32 RGtU; IBin I32 BOr;
    IIf None [IConst I32 h; IConst I32 0; IStore I32 None 12]
             [IConst I32 h; IConst I32 h; ILoad I32 None 4; IStore I32 None 12]].
+
+(** Every array result's low-water word, before the keep. *)
+Fixpoint keep_lows (j : nat) (kps : list nat) (tgs : list gty) : list instr :=
+  match tgs, kps with
+  | t :: tgs', kp0 :: kps' =>
+      (match t with YA _ => keep_low j kp0 | _ => [] end) ++ keep_lows (S j) kps' tgs'
+  | _, _ => []
+  end.
 
 (** A table with a list column: when its rows are not the step-start rows
     (the low-water word below the count), the whole arena is kept ([kf]
@@ -55,24 +72,21 @@ Definition deep_keep (j kf : nat) : list instr :=
   [IConst I32 h; ILoad I32 None 12; IConst I32 h; ILoad I32 None 4; IRel I32 RLtU;
    IIf None [IConst I32 1; ILocalSet kf] []].
 
-(** As [keep_tabs], with [keep_low] for array results and [deep_keep] for
-    tables with a list column. *)
-Fixpoint keep_tabs_v (kp ke ks kl kd kf kq : nat) (j : nat) (kps : list nat) (tgs : list gty) (sts : list (list ty)) : list instr :=
-  match tgs, sts, kps with
-  | t :: tgs', tys :: sts', kp0 :: kps' =>
-      (match t with YA _ => keep_low j kp0 | _ => [] end) ++
-      (if forallb flat_col tys then [] else deep_keep j kf) ++
-      move_tab kp kq kd kf j tys ++ keep_tab kp ke ks kl kd kf j tys ++ keep_tabs_v kp ke ks kl kd kf kq (S j) kps' tgs' sts'
-  | _, _, _ => []
+Fixpoint deep_keeps (j kf : nat) (sts : list (list ty)) : list instr :=
+  match sts with
+  | tys :: sts' => (if forallb flat_col tys then [] else deep_keep j kf) ++ deep_keeps (S j) kf sts'
+  | [] => []
   end.
 
-(** [GirWasm.cstep] with [counts_pro_v] and [keep_tabs_v]. *)
+(** A result type with its low-water word decided: no reset in [keep_tabs]. *)
+Definition no_ya (t : gty) : gty := match t with YA x => YRef x | _ => t end.
+
+(** [GirWasm.cstep] with [counts_pro_v], [keep_lows] and [deep_keeps]. *)
 Definition cstep_v (L : prim_lib) (db : N) (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : option (func * cst) :=
   if forallb (forallb flat_col) outs then
     let '(Gi, pro, c0) := in_globals 0 ins (mk_cst [I32] (c_data c00) (c_insts c00)) in
     let '(Gtab, pro', c0') := tab_globals 0 sts c0 in
-    let (kcs, c0a) := fresh_i32s (length sts) c0' in
-    let (kps, c0'') := fresh_i32s (length sts) c0a in
+    let (kcs, c0'') := fresh_i32s (length sts) c0' in
     do '(Gs, cd, c1) <- cdefs L db (Gi ++ Gtab) (gp_defs p) c0'';
     do '(rt, cm, c2) <- cexp L db Gs [] (gp_main p) c1;
     match rt with
@@ -89,15 +103,17 @@ Definition cstep_v (L : prim_lib) (db : N) (p : gprog) (ins sts outs : list (lis
           let (kl, c9) := fresh_vt I32 c8 in
           let (kd, c10) := fresh_vt I32 c9 in
           let (kq, c11) := fresh_vt I32 c10 in
+          let (kps, c12) := fresh_i32s (length sts) c11 in
+          let tgs := skipn (length outs) ts in
           let keep :=
             [IGlobalGet 1; ILocalSet kd; IConst I32 0; ILocalSet kf;
              IGlobalGet 1; ILocalGet 0; IRel I32 RGtU; IIf None [IConst I32 1; ILocalSet kf] [];
              ILocalGet kf; IEqz I32;
-             IIf None (keep_tabs_v kp ke ks kl kd kf kq 0 kps (skipn (length outs) ts) sts) []] in
-          Some (mk_func [I32] [I32] (skipn 1 (c_locals c11))
+             IIf None (deep_keeps 0 kf sts ++ keep_tabs kp ke ks kl kd kf kq 0 (map no_ya tgs) sts) []] in
+          Some (mk_func [I32] [I32] (skipn 1 (c_locals c12))
                   (pro ++ pro' ++ counts_pro_v 0 kcs kps ++ cd ++ cm ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++
-                   epi ++ te ++ keep ++
-                   [ILocalGet kf; IIf None [IGlobalGet 0; IGlobalSet 1] [ILocalGet kd; IGlobalSet 1]; ILocalGet kh]), c11)
+                   epi ++ te ++ keep_lows 0 kps tgs ++ keep ++
+                   [ILocalGet kf; IIf None [IGlobalGet 0; IGlobalSet 1] [ILocalGet kd; IGlobalSet 1]; ILocalGet kh]), c12)
         else None
     | _ => None
     end

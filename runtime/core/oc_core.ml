@@ -61146,6 +61146,191 @@ let f_closure2 = function
         0))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) }
 
+(** val tq_addr : Big_int_Z.big_int -> int -> instr list **)
+
+let tq_addr rs base =
+  (ILocalGet base) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((IConst (I32, rs)) :: ((IBin
+    (I32, BMul0)) :: ((IBin (I32, BAdd0)) :: []))))
+
+(** val tq_test : instr list **)
+
+let tq_test =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) :: ((ILocalGet (Stdlib.Int.succ 0)) :: ((IRel
+    (I32, RGeU)) :: ((IBrIf (Stdlib.Int.succ 0)) :: [])))
+
+(** val tq_rows : Big_int_Z.big_int -> instr list **)
+
+let tq_rows rs =
+  List.append (tq_addr rs 0)
+    (List.append ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: [])
+      (List.append (tq_addr rs (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+        ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: [])))
+
+(** val tq_post : instr list **)
+
+let tq_post =
+  (IEqz I64) :: ((IEqz I32) :: ((IIf0 (None, ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: (IReturn :: [])), [])) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: ((IConst (I32, Big_int_Z.unit_big_int)) :: ((IBin (I32,
+    BAdd0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) :: ((IBr 0) :: [])))))))
+
+(** val tq_body : gty list -> instr list **)
+
+let tq_body ts =
+  List.append tq_test
+    (List.append (tq_rows (Z.of_N (msize (YT ts))))
+      ((cmpbL (Stdlib.Int.succ 0) (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) ts) :: tq_post))
+
+(** val tq_head : instr list **)
+
+let tq_head =
+  (ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((IRel (I32, RNe)) :: ((IIf0
+    (None, ((IConst (I32, Big_int_Z.zero_big_int)) :: (IReturn :: [])),
+    [])) :: ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((IRel (I32, REq)) :: ((IIf0 (None, ((IConst (I32,
+    Big_int_Z.unit_big_int)) :: (IReturn :: [])), [])) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: [])))))))))
+
+(** val f_tabeq_rows : gty list -> func **)
+
+let f_tabeq_rows ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: []); fn_locals = (I32 :: (I32 :: (I32 :: (I32 :: []))));
+    fn_body =
+    (List.append tq_head ((IBlock (None, ((ILoop (None,
+      (tq_body ts))) :: []))) :: ((IConst (I32,
+      Big_int_Z.unit_big_int)) :: []))) }
+
+(** val f_tabeq_counts : func **)
+
+let f_tabeq_counts =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: []); fn_locals = []; fn_body = ((ILocalGet (Stdlib.Int.succ
+    0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((IRel (I32, REq)) :: []))) }
+
+(** val tabeq_st : prim -> gty list -> (gty * func) option **)
+
+let tabeq_st p ats =
+  match p with
+  | PTabEq _ ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YA t0 ->
+          (match t0 with
+           | YBot ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA _ ->
+                   (match l1 with
+                    | [] -> Some (YB, f_tabeq_counts)
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if cmp_row a b0
+                         then Some (YB, (f_tabeq_rows a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | _ -> None))
+  | _ -> None
+
 (** val ins_list_setup : Big_int_Z.big_int -> instr list **)
 
 let ins_list_setup sz0 =
@@ -62599,6 +62784,7 @@ let st_inst p ats =
                  | _ :: _ -> None)
               | _ -> None))
         | _ -> None))
+  | PTabEq _ -> tabeq_st p ats
   | PAppend ps ->
     (match ats with
      | [] -> None
@@ -67326,6 +67512,19 @@ let keep_low j kp0 =
   ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
   Big_int_Z.unit_big_int))))) :: [])))))) :: []))))))))))
 
+(** val keep_lows : int -> int list -> gty list -> instr list **)
+
+let rec keep_lows j kps = function
+| [] -> []
+| t0 :: tgs' ->
+  (match kps with
+   | [] -> []
+   | kp0 :: kps' ->
+     List.append (match t0 with
+                  | YA _ -> keep_low j kp0
+                  | _ -> [])
+       (keep_lows (Stdlib.Int.succ j) kps' tgs'))
+
 (** val deep_keep : int -> int -> instr list **)
 
 let deep_keep j kf =
@@ -67338,29 +67537,19 @@ let deep_keep j kf =
   Big_int_Z.unit_big_int)))) :: ((IRel (I32, RLtU)) :: ((IIf0 (None, ((IConst
   (I32, Big_int_Z.unit_big_int)) :: ((ILocalSet kf) :: [])), [])) :: [])))))
 
-(** val keep_tabs_v :
-    int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
-    list -> ty list list -> instr list **)
+(** val deep_keeps : int -> int -> ty list list -> instr list **)
 
-let rec keep_tabs_v kp ke ks kl kd kf kq j kps tgs sts =
-  match tgs with
-  | [] -> []
-  | t0 :: tgs' ->
-    (match sts with
-     | [] -> []
-     | tys :: sts' ->
-       (match kps with
-        | [] -> []
-        | kp0 :: kps' ->
-          List.append (match t0 with
-                       | YA _ -> keep_low j kp0
-                       | _ -> [])
-            (List.append
-              (if forallb flat_col tys then [] else deep_keep j kf)
-              (List.append (move_tab kp kq kd kf j tys)
-                (List.append (keep_tab kp ke ks kl kd kf j tys)
-                  (keep_tabs_v kp ke ks kl kd kf kq (Stdlib.Int.succ j) kps'
-                    tgs' sts'))))))
+let rec deep_keeps j kf = function
+| [] -> []
+| tys :: sts' ->
+  List.append (if forallb flat_col tys then [] else deep_keep j kf)
+    (deep_keeps (Stdlib.Int.succ j) kf sts')
+
+(** val no_ya : gty -> gty **)
+
+let no_ya t0 = match t0 with
+| YA x -> YRef x
+| _ -> t0
 
 (** val cstep_v :
     prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
@@ -67375,8 +67564,7 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
        let (gi, pro) = p0 in
        let (p1, c0') = tab_globals 0 sts c0 in
        let (gtab, pro') = p1 in
-       let (kcs, c0a) = fresh_i32s (length sts) c0' in
-       let (kps, c0'') = fresh_i32s (length sts) c0a in
+       let (kcs, c0'') = fresh_i32s (length sts) c0' in
        (match cdefs l0 db0 (List.append gi gtab) p.gp_defs c0'' with
         | Some p2 ->
           let (p3, c1) = p2 in
@@ -67408,6 +67596,8 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                            let (kl, c9) = fresh_vt I32 c8 in
                            let (kd, c10) = fresh_vt I32 c9 in
                            let (kq, c11) = fresh_vt I32 c10 in
+                           let (kps, c12) = fresh_i32s (length sts) c11 in
+                           let tgs = skipn (length outs) ts in
                            let keep = (IGlobalGet (Stdlib.Int.succ
                              0)) :: ((ILocalSet kd) :: ((IConst (I32,
                              Big_int_Z.zero_big_int)) :: ((ILocalSet
@@ -67417,13 +67607,14 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                              Big_int_Z.unit_big_int)) :: ((ILocalSet
                              kf) :: [])), [])) :: ((ILocalGet kf) :: ((IEqz
                              I32) :: ((IIf0 (None,
-                             (keep_tabs_v kp ke ks kl kd kf kq 0 kps
-                               (skipn (length outs) ts) sts),
+                             (List.append (deep_keeps 0 kf sts)
+                               (keep_tabs kp ke ks kl kd kf kq 0
+                                 (List.map no_ya tgs) sts)),
                              [])) :: []))))))))))
                            in
                            Some ({ fn_params = (I32 :: []); fn_results =
                            (I32 :: []); fn_locals =
-                           (skipn (Stdlib.Int.succ 0) c11.c_locals);
+                           (skipn (Stdlib.Int.succ 0) c12.c_locals);
                            fn_body =
                            (List.append pro
                              (List.append pro'
@@ -67436,15 +67627,18 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                                        kf) :: [])))
                                        (List.append epi
                                          (List.append te
-                                           (List.append keep ((ILocalGet
-                                             kf) :: ((IIf0 (None,
-                                             ((IGlobalGet 0) :: ((IGlobalSet
-                                             (Stdlib.Int.succ 0)) :: [])),
-                                             ((ILocalGet kd) :: ((IGlobalSet
-                                             (Stdlib.Int.succ
-                                             0)) :: [])))) :: ((ILocalGet
-                                             kh) :: [])))))))))))) },
-                           c11)
+                                           (List.append (keep_lows 0 kps tgs)
+                                             (List.append keep ((ILocalGet
+                                               kf) :: ((IIf0 (None,
+                                               ((IGlobalGet
+                                               0) :: ((IGlobalSet
+                                               (Stdlib.Int.succ 0)) :: [])),
+                                               ((ILocalGet
+                                               kd) :: ((IGlobalSet
+                                               (Stdlib.Int.succ
+                                               0)) :: [])))) :: ((ILocalGet
+                                               kh) :: []))))))))))))) },
+                           c12)
                          | None -> None)
                       | None -> None)
                 else None

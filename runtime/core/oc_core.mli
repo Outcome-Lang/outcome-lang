@@ -11872,6 +11872,24 @@ val clq_locals : vt list
 
 val f_closure2 : bool -> func
 
+val tq_addr : Big_int_Z.big_int -> int -> instr list
+
+val tq_test : instr list
+
+val tq_rows : Big_int_Z.big_int -> instr list
+
+val tq_post : instr list
+
+val tq_body : gty list -> instr list
+
+val tq_head : instr list
+
+val f_tabeq_rows : gty list -> func
+
+val f_tabeq_counts : func
+
+val tabeq_st : prim -> gty list -> (gty * func) option
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list
@@ -12253,11 +12271,13 @@ val counts_pro_v : int -> int list -> int list -> instr list
 
 val keep_low : int -> int -> instr list
 
+val keep_lows : int -> int list -> gty list -> instr list
+
 val deep_keep : int -> int -> instr list
 
-val keep_tabs_v :
-  int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
-  list -> ty list list -> instr list
+val deep_keeps : int -> int -> ty list list -> instr list
+
+val no_ya : gty -> gty
 
 val cstep_v :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
