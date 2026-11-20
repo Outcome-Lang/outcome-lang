@@ -46,6 +46,15 @@
 //                                    returns dropped); code -1: it
 //                                    could not be started, and out says why
 //
+//   exec_batch(rid, id, cmd, cwd)    the same as exec, for many commands at a
+//                                    time (a git status for each worktree):
+//                                    what ended since the last tick comes
+//                                    back in one tick, not one tick for each
+//   exec_batch_done(rid, id, code, out)  one fact for each such command that
+//                                    ended (several in a tick, each with its
+//                                    own id: the key); code and out as
+//                                    exec_done's. Not exec_done: that stays
+//                                    one per tick, for exec and exec_input
 //   exec_input(rid, id, cmd, cwd, stdin)  the same, with stdin as its standard
 //                                    input (a commit message for git commit -F -)
 //   pipe(rid, id, cmd, cwd)          run cmd, and give what it prints (at most
@@ -171,6 +180,8 @@ input  pty_progress(rid: int, id: int, phase: int, pct: int)
 
 output exec(rid: int, id: int, cmd: str, cwd: str)
 input  exec_done(rid: int, id: int, code: int, out: str)
+output exec_batch(rid: int, id: int, cmd: str, cwd: str)
+input  exec_batch_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)

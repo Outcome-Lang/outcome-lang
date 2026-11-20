@@ -228,6 +228,17 @@ let checks () =
             let code, _ = exec_wait "exec" (run [ "exit"; string_of_int n ]) in
             check (Printf.sprintf "exit %d came back as %d" n code) (code = n))
           [ 3; 255 ] );
+    ( "exec: 40 commands started at once all end, each with its own output (the app starts a git status for each worktree)",
+      fun () ->
+        let jobs = List.init 40 (fun i -> let input = Printf.sprintf "job %d
+" i in (input, exec_spawn (run [ "cat" ]) "" [] input)) in
+        check "every job has its own handle" (List.length (List.sort_uniq compare (List.map snd jobs)) = 40);
+        List.iter
+          (fun (input, h) ->
+            let code, d = wait_event ~secs:30. "exec" ev_exec h in
+            check (Printf.sprintf "exit code %d" code) (code = 0);
+            check (Printf.sprintf "%s came back as %s" (show input) (show d)) (d = input))
+          jobs );
     ( "exec: 1 MB of UTF-8 input back through cat",
       fun () ->
         let input = String.concat "" (List.init 40_000 (fun i -> Printf.sprintf "%06d %s\n" i utf8_line)) in
@@ -271,7 +282,7 @@ let checks () =
         (match exec_spawn (if windows then "Z:\\no\\such\\program.exe" else "/no/such/program") "" [] "" with
          | h ->
              let code, _ = wait_event "exec" ev_exec h in
-             check (Printf.sprintf "exit code %d, not 127" code) ((not windows) && code = 127)
+             check (Printf.sprintf "exit code %d (127 on POSIX; on Windows the thread that starts it reports -1)" code) (if windows then code = -1 else code = 127)
          | exception Failure _ -> check "Windows refuses at once" windows);
         let refused f = match f () with _ -> false | exception Failure _ -> true in
         check "exec of a NUL command" (refused (fun () -> exec_spawn (run [ "exit"; "0" ] ^ "\000 x") "" [] ""));

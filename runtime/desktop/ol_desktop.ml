@@ -890,15 +890,20 @@ let spawn id cmd asked =
 (* commands run to completion: job handle -> the app's id for it, and
    whether what it prints goes to the pages (pipe) rather than to a tick *)
 let jobs : (int, int * bool) Hashtbl.t = Hashtbl.create 8
+(* the jobs (by handle) the app started with exec_batch: their ends are
+   exec_batch_done facts, all of them waiting in one tick *)
+let batched : (int, unit) Hashtbl.t = Hashtbl.create 8
 
-let exec ?(input = "") ?(to_page = false) id cmd cwd =
+let exec_cmds : (int, string) Hashtbl.t = Hashtbl.create 64
+let exec ?(input = "") ?(to_page = false) ?(batch = false) id cmd cwd =
+  if trace then Hashtbl.replace exec_cmds id (Printf.sprintf "%s [%s]" (if String.length cmd > 70 then String.sub cmd 0 70 else cmd) (Filename.basename cwd));
   let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
   (* git status takes no index lock beside the agents' own git commands *)
   match exec_spawn cmd cwd [ "GIT_OPTIONAL_LOCKS=0"; "GIT_TERMINAL_PROMPT=0"; "OL_EXEC=" ^ string_of_int id ] input with
-  | h -> Hashtbl.replace jobs h (id, to_page)
+  | h -> Hashtbl.replace jobs h (id, to_page); if batch then Hashtbl.replace batched h ()
   | exception Failure m ->
       if to_page then Queue.add ("piped", [ vint id; vint (-1) ]) pending
-      else Queue.add ("exec_done", [ vint id; vint (-1); vstr m ]) pending
+      else Queue.add ((if batch then "exec_batch_done" else "exec_done"), [ vint id; vint (-1); vstr m ]) pending
 
 let kill (p : proc) =
   Hashtbl.remove procs p.id;
@@ -1182,6 +1187,10 @@ let open_window wid title =
     { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create (); shown = None; hidden = false; stale = false };
   unpaged := wid :: !unpaged
 
+(* the state is written at most every 2 s (and when the app quits): a save is
+   the whole state, tens to hundreds of ms, and busy ticks come many a second *)
+let save_dirty = ref false and last_save = ref 0.
+let tm_compute = ref 0. and tm_save = ref 0. and tm_pages = ref 0. and tm_spawn = ref 0. and tm_rec = ref 0.
 let page_windows () =
   let ws = List.rev !unpaged in
   unpaged := [];
@@ -1399,10 +1408,20 @@ let reconcile_windows out =
 let tick ?viewer (given : (string * C.value list) list) =
   let t0 = Unix.gettimeofday () in
   Fun.protect ~finally:(fun () ->
-      if trace then Printf.printf "tick %s: %.1f ms (with the pages)
-%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.))
+      if trace then begin
+        Printf.printf "tick %s: %.1f ms (with the pages)
+%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.);
+        Printf.printf "  parts: compute %.1f save %.1f recon %.1f spawn %.1f render %.1f
+%!" !tm_compute !tm_save !tm_rec !tm_spawn !tm_pages;
+        List.iter (fun (k, args) -> if k = "exec_done" || k = "exec_batch_done" then match args with
+          | C.VInt id :: _ :: C.VStr txt :: _ -> let id = Z.to_int id in Printf.printf "  exec %d %dB: %s
+%!" id (String.length txt) (try Hashtbl.find exec_cmds id with Not_found -> "?")
+          | _ -> ()) given
+      end)
   @@ fun () ->
-  match compute ~boot:(not !booted) ?viewer given with
+  let tc0 = Unix.gettimeofday () in
+  tm_compute := 0.; tm_save := 0.; tm_pages := 0.; tm_spawn := 0.; tm_rec := 0.;
+  match (let r = compute ~boot:(not !booted) ?viewer given in tm_compute := (Unix.gettimeofday () -. tc0) *. 1000.; r) with
   | None -> prerr_endline "a tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (i, st', out) ->
       booted := true;
@@ -1410,8 +1429,14 @@ let tick ?viewer (given : (string * C.value list) list) =
       let changed = st' <> !state in
       state := st';
       carried := Some (i, (a ()).Olart.prog, st');
-      if changed then save_state ();
+      if changed then save_dirty := true;
+      if !save_dirty && now () -. !last_save >= 2.0 then begin
+        let ts = Unix.gettimeofday () in
+        save_dirty := false; last_save := ts; save_state ();
+        tm_save := (Unix.gettimeofday () -. ts) *. 1000.
+      end;
       let rows = rows_of out in
+      let tr0 = Unix.gettimeofday () in
       reconcile
         (List.filter_map
            (function
@@ -1431,6 +1456,8 @@ let tick ?viewer (given : (string * C.value list) list) =
           | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (ticket key) !app.Olart.app_name
           | _ -> ())
         (rows "notify");
+      tm_rec := (Unix.gettimeofday () -. tr0) *. 1000.;
+      let tx0 = Unix.gettimeofday () in
       List.iter
         (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec id cmd cwd) (small id) | _ -> ())
         (rows "exec");
@@ -1440,10 +1467,14 @@ let tick ?viewer (given : (string * C.value list) list) =
           | _ -> ())
         (rows "exec_input");
       List.iter
+        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec ~batch:true id cmd cwd) (small id) | _ -> ())
+        (rows "exec_batch");
+      List.iter
         (function
           | [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec ~to_page:true id cmd cwd) (small id)
           | _ -> ())
         (rows "pipe");
+      tm_spawn := (Unix.gettimeofday () -. tx0) *. 1000.;
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
        | [ _; C.VInt key; C.VStr t ] :: _ ->
@@ -1494,7 +1525,9 @@ let tick ?viewer (given : (string * C.value list) list) =
       reconcile_windows out;
       reconcile_browsers out;
       List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
-      render_all ~set_text:(rows "set_text") ()
+      let tp0 = Unix.gettimeofday () in
+      render_all ~set_text:(rows "set_text") ();
+      tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
 
 (* ---------- terminals drawn by an OL program ----------
 
@@ -1794,6 +1827,20 @@ let pump () =
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
           cli_answered := false;
+          if name = "exec_batch_done" then begin
+            (* every batched command that ended since, in this one tick: a
+               tick costs the same however little it carries; one fact an id *)
+            let id_of = function C.VInt i :: _ -> i | _ -> Z.zero in
+            let rec more acc ids =
+              match Queue.peek_opt pending with
+              | Some ("exec_batch_done", v) when not (List.exists (Z.equal (id_of v)) ids) ->
+                  ignore (Queue.pop pending);
+                  more ((name, v) :: acc) (id_of v :: ids)
+              | _ -> List.rev acc
+            in
+            tick (more [ (name, vs) ] [ id_of vs ])
+          end
+          else
           tick [ (name, vs) ];
           match (name, vs) with
           | "cli", C.VInt conn :: _ when not !cli_answered -> cli_reply (Z.to_int conn) "error: unknown command (try: terminol cli help)\n"
@@ -1925,7 +1972,8 @@ and handle_event (kind, h, code, data) =
         match Hashtbl.find_opt jobs h with
         | Some (id, false) ->
             Hashtbl.remove jobs h;
-            Queue.add ("exec_done", [ vint id; vint code; vstr (exec_text data) ]) pending
+            let name = if Hashtbl.mem batched h then (Hashtbl.remove batched h; "exec_batch_done") else "exec_done" in
+            Queue.add (name, [ vint id; vint code; vstr (exec_text data) ]) pending
         | Some (id, true) ->
             Hashtbl.remove jobs h;
             let text = exec_text data in
