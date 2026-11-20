@@ -101,7 +101,8 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
            let ist =
              { C.ist_cplan = cp; ist_icp = ic; ist_fuel = fuel; ist_wf = p.Olart.p_wf; ist_ids = true;
                ist_sbudget = (if C.secondary_wanted ic || C.rec_wanted ic then 65536 else 0); ist_secondary = []; ist_rec = [];
-               ist_store = lazy (C.Rows s0); ist_c = C.CNone0 }
+               ist_store = lazy (C.Rows s0); ist_c = C.CNone0;
+               ist_aconf = C.aconf_of ic (16 * 65536); ist_agg = C.acache_empty }
            in
            { C.gs_c = { C.cs_ist = ist; cs_viewers = []; cs_vs = C.views_of [] s0; cs_keys = state_keys; cs_kok = C.keys_of state_keys s0 };
              gs_mode = None; gs_tabs = None }
