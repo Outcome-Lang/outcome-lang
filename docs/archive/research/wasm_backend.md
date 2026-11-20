@@ -524,35 +524,84 @@ gap's start to the move threshold (global 1). The reclaim needs threshold
 0 and a gap elsewhere, so it has its own invariant, `cM`.
 
 The runtime uses the reclaim by default (`OL_WASM_RECLAIM_MODE=host` for
-the old path). It applies only when every carried table has int, bool and
-unit columns (`word_col`). Strings are the same code but unproved: the scan
-part (`keep_str` with `ctabF_patch`) is left as a follow-up. genw's
-list-column caches (tally, ledger) fall back to dump and load, unless
-`OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
-those caches and sets the flags row as genw's load does, so the next step
-recomputes, as after a host reload.
+the old path). It applies when every carried table has flat columns
+(`flat_col`: int, bool, string, unit; strings since branch
+`speed/reclaimstr`, below). genw's list-column caches (tally, ledger) fall
+back to dump and load, unless `OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path
+only). That prologue empties those caches and sets the flags row as genw's
+load does, so the next step recomputes, as after a host reload.
 
-To prove strings (then `add_reclaim` takes `flat_col`), extend `cM` with
-one fact per string field of each table. The field's payload is either
-"copied", lying in `[D, d)` outside every capacity, or "old", with the
-field's two words and payload as at the copy's start. The old payloads
-avoid `[D, b)`, the headers and every initial capacity: that is
-`carried_ready`'s `cown` and `ins_payloads_out`, and for copy 2, copy 1's
-result. The frame below `D` then holds outside the initial capacities
-only, because `keep_tab` patches a kept table's fields in place. The data
-segments lie outside every capacity (`caps_apart`), so they still survive.
+#### Strings (2026-11-20, branch `speed/reclaimstr`)
 
-The scan is `GirWasmCarriedTab.keep_tab_wp` with a row invariant. Each
-`keep_str_state` step is `GirWasmCarriedRowPatch.ctabF_patch`, when there
-is room, or the flag. Its `Pay` premise follows from the placement facts:
-copied payloads lie below the cursor, old ones apart from `[D, b)` and the
-table's capacity. `ctabF_word` becomes a `ctabF_flat` that also needs
-every payload outside the region. One edge case: when the destination is
-empty (`D = b`, copy 2 with `T` equal to the old top), a zero-length
-payload may be "copied" to a cursor inside a kept table's rows. That
-breaks `ctabF_patch`'s premise that the new payload lies outside the rows.
-Either show that this case cannot arise or handle empty strings
-separately. Expect about as much again as `GirWasmReclaimRun`.
+`add_reclaim` takes `flat_col` schemas; the reclaim function is the same
+code. Proved, closed under the global context, no new trust
+(`add_reclaim_sound`, `wasm_reclaim_sound`, `wasm_run_sound_r`):
+
+- `GirWasmReclaimRun.cM` has payload facts (`pays`): every payload lies
+  apart from every capacity, and is either copied (`inside D d`) or where
+  the copy's `OP` puts it (outside the destination), and not yet scanned
+  while the flag is 0. `OP` is `p + n <= G` for copy 1 and
+  `G <= p /\ p + n <= d1` for copy 2: that is what bounds an old payload
+  below the new top, a zero-length one's pointer included.
+- `cM_str` is one `keep_str` that fits: `ctabF_patch` for the scanned
+  table, `ctabF_union3` for the others, whose footprints avoid the
+  scanned capacity and the free gap (`ctabF_flat`: a flat table's
+  footprint is its capacity and its payloads). The scan is
+  `GirWasmCarriedTab.keep_tab_wp` with the row invariant `rowK`
+  (`str_step`, `fields_step`, `scan_wp`).
+- The frame is now every byte outside the headers, the destination and
+  the initial capacities, because `keep_tab` patches a kept table's
+  fields in place; the data segments lie outside all three.
+- The empty-destination case does not arise: the copy assumes each
+  initial capacity lies wholly below the destination or wholly above it
+  (`Pos0`, true of both copies), so the cursor is never inside a kept
+  table's rows, even for an empty string.
+- `GirWasmReclaimSound.ready_of` rebuilds `carried_ready` from these:
+  `ctabF_lim` with the payload ends, `cown`'s cross-table footprints by
+  `ctabF_flat`, and `ins_payloads_out` from the payloads' separation
+  from the capacities.
+
+The host's copy-1 room (`girwasm.ml`, `maybe_reclaim`) adds every
+string's bytes to the capacities, summed in place over each row buffer
+(`Wasmrt.mem_sum32`). Copying the rows out to OCaml first cost about as
+much as the reclaim (inbox 1.4 of 2.8 ms, feed 3.6 of 6.1 ms; one launch
+each). `OL_WASM_PROF=1` splits each in-module reclaim into the room and
+the call.
+
+Measured at N=1000, binary 6d55aba, baseline the same binary with
+`OL_WASM_RECLAIM_MODE=host`. Each row is the median of three alternating
+benchq launches (`-Kind headless -Cores 2`, the container pinned by
+`speed_pin.sh` to the core benchq gave), with outputs checked by appbench
+(`scratch/reclaimstr/ab.sh`, `bench_driver.sh`, `summarize.py`); the
+machine was shared, with other agents' builds and tests running.
+Columns: trace average per tick in us, reclaims in steps, us per reclaim
+(before and after), then the in-module reclaim's room and call in us.
+
+| Path | Profile | Per tick | Reclaims | Each | Room + call |
+|---|---|---:|---|---:|---:|
+| skip (`wasm-skip`) | inbox-change | 146 to 42.0 | 23/2,145 to 123/8,385 | 10,214 to 1,704 | 187 + 1,516 |
+| skip | feed-change | 12,865 to 9,476 | 12/156 to 24/156 | 29,643 to 2,433 | 96 + 2,335 |
+| default (`wasm`) | inbox-change | 540 to 502 | 7/585 to 11/585 | 12,060 to 909 | 24 + 882 |
+| default | feed-change | 18,041 to 15,337 | 13/156 to 25/156 | 32,668 to 2,552 | 172 + 2,378 |
+
+The call is now the floor: two copies, each one `keep_str` step with a
+`memory.copy` per string. feed carries 100,000 posts with a title each,
+so a reclaim copies 200,000 strings: about 10 ns a string, plus the row
+buffers. Halving it needs one copy per reclaim; under 1 ms for feed also
+needs a cheaper string copy than a `memory.copy` call each (#301: one
+copy per reclaim, by a proved scan that finds whether everything lies
+above room for a single downward copy; #302: a cheaper string copy).
+Reclaims also dominate inbox-change's skip trace (123 of them, 1.7 ms
+each, over 8,385 steps of 17.6 us), so the threshold (#289) matters as
+much.
+
+Friendzi (20 lobbies, 438 ticks, wasm-skip, `scratch/reclaimstr/fz_check.sh`)
+agrees with `tick` fused and unfused. At the default threshold that run
+never reclaims; with a reclaim after every step (`OL_WASM_RECLAIM=1`) all
+437 reclaims ran in the module, about 42 us each, and it still agrees.
+The forced-reclaim smoke run over every appbench profile
+(`scratch/reclaimstr/smoke2.sh`) checks every tick; at scale 3 a few calls
+return 0 (copy 2 does not fit below the old top) and fall back.
 
 Measured at N=1000. Each row is the median of three alternating benchq
 launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,
@@ -582,8 +631,8 @@ Notes:
   often (ledger: 25 against 13).
 - tally and ledger still recompute every stratum after a drop reclaim, as
   after a load. Most of their tick is the aggregate recompute (step 4).
-- inbox, feed and Friendzi carry strings, so they fall back to dump and
-  load until strings are proved.
+- inbox, feed and Friendzi carry strings: they reclaim in the module
+  since branch `speed/reclaimstr` (above).
 - An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
   same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
   274.

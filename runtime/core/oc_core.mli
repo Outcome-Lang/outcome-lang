@@ -12455,8 +12455,6 @@ val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
 
 val reclaim_func : Big_int_Z.big_int -> ty list list -> func
 
-val word_col : ty -> bool
-
 val add_func : wmodule -> string -> func -> wmodule
 
 val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool

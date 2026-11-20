@@ -85,9 +85,10 @@ let reach_cache = not proved_only && (match Sys.getenv_opt "OL_WASM_FUSE" with S
 
 (* The in-module reclaim (the default; OL_WASM_RECLAIM_MODE=host turns it
    off, for A/B): the carried module gets [GirWasmReclaim.add_reclaim]'s
-   "reclaim" function (carried schemas of integer, boolean and unit
-   columns), and the host calls it instead of dumping, decoding and loading
-   the tables when the carried region passes its threshold; the dump and
+   "reclaim" function (carried schemas of flat columns: integers,
+   booleans, strings, units), and the host calls it instead of dumping,
+   decoding and loading the tables when the carried region passes its
+   threshold; the dump and
    load remain the fallback (the module has no such function, the memory
    cannot hold copy 1, or the function returns 0). Proved:
    GirWasmReclaimSound.add_reclaim_sound (the tables kept, for any module
@@ -927,18 +928,18 @@ let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
 
 (* OL_WASM_RECLAIM_DROP=1 (UNPROVED; GirSkipW.genw's code only): when a
    cache table (named by '~') has a column [GirWasmReclaim.add_reclaim]
-   does not take (a collect's list column, a string), the reclaim function
+   does not take (a collect's list column), the reclaim function
    for the schemas with those tables' columns removed, after a prologue
    that does to the carried tables what genw's load does: each such cache
    table emptied (count and capacity 0), and the flags row (the last table:
    one boolean per relation, then whether the cached heads are from a tick)
    set as the load sets it (every relation's flag set, the last bit clear),
    so that the next step runs every stratum, as after the host's dump and
-   load. The state tables must all have integer, boolean or unit columns.
+   load. The state tables must all have flat columns.
    Exported as "reclaim_drop", so that the host knows the next step
    recomputes (as after a load). *)
 let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list) : C.wmodule option =
-  let word = List.for_all C.word_col in
+  let word = List.for_all C.flat_col in
   let cache (r : C.rel) = String.length r > 0 && r.[0] = '~' in
   let n = List.length sts in
   if Sys.getenv_opt "OL_WASM_RECLAIM_DROP" <> Some "1" || n = 0 || List.length names <> n then None
@@ -1055,8 +1056,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
              computes the same. Host-side until compile_carried exports it
              itself (proposed to the compiler piece). *)
           (* the in-module reclaim (unless OL_WASM_RECLAIM_MODE=host)
-             ([GirWasmReclaim.add_reclaim]: carried schemas of integer,
-             boolean and unit columns, proved: GirWasmReclaimSound).
+             ([GirWasmReclaim.add_reclaim]: carried schemas of flat columns,
+             strings included, proved: GirWasmReclaimSound).
              OL_WASM_RECLAIM_DROP=1 (UNPROVED, genw's code only): when only
              cache tables (named by '~') have other columns, the reclaim
              first does what a load does to them (genw_reclaim_drop), so
@@ -1101,6 +1102,9 @@ let t_reclaim = ref 0.
    then ran) *)
 let module_reclaims = ref 0
 let module_reclaim_fallbacks = ref 0
+
+(* the in-module reclaims' time: the host's room computation, then the call *)
+let t_reclaim_room = ref 0. and t_reclaim_call = ref 0.
 
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
    tables live in the instance; the host holds one marker per table, fresh
@@ -1210,10 +1214,13 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     match Wasmrt.func i "reclaim" ":i" with
     | Ok f -> Some (f, false)
     | Error _ -> (match Wasmrt.func i "reclaim_drop" ":i" with Ok f -> Some (f, true) | Error _ -> None) in
-  (* each carried table's row size, when the reclaim moves its rows (word
-     columns only: the copy 1 room is the sum of capacity times row size) *)
+  (* each carried table's row size and the offsets of its strings' length
+     words, when the reclaim moves its rows (flat columns only): copy 1
+     moves every table's capacity and every string of its rows *)
   let reclaim_rows = List.map (fun tys ->
-    if List.for_all C.word_col tys then Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))))
+    if List.for_all C.flat_col tys then
+      Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))),
+            Array.of_list (List.map (fun o -> Big_int_Z.int_of_big_int o + 4) (C.str_offs tys)))
     else None) sts in
   let* hp = Wasmrt.global i "hp" in
   let* ctop = Wasmrt.global i "ctop" in
@@ -1334,9 +1341,10 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     let h, m, c = cache_counts () in
     Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back)\n"
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back; in the module %.1f us room, %.1f us call each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6)
-      !module_reclaims !module_reclaim_fallbacks);
+      !module_reclaims !module_reclaim_fallbacks
+      (!t_reclaim_room /. float (max 1 !module_reclaims) *. 1e6) (!t_reclaim_call /. float (max 1 !module_reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   if variant 'p' then at_exit (fun () -> !carried_prof i);
@@ -1381,20 +1389,34 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         let in_module = match reclaim_fn with
           | None -> `Fallback
           | Some (f, _) ->
-              (* what copy 1 moves: each moved table's capacity (the reclaim
-                 takes word columns only, so rows are all it copies), read
-                 from the headers; a table the drop variant empties moves
-                 nothing *)
+              (* what copy 1 moves: each table's capacity, read from its
+                 header, and the bytes of every string of its rows (each
+                 string is copied, a shared one once per row), summed in
+                 place over its row buffer ([Wasmrt.mem_sum32]: copying the
+                 rows out cost about as much as the reclaim); a table the
+                 drop variant empties moves nothing. Too little room only
+                 makes copy 1 stop and the function return 0. *)
+              let big = max_int / 4 in
+              let add a b = if a < 0 || b < 0 || a >= big || b >= big then big else a + b in
+              let u32 s o = Int32.to_int (String.get_int32_le s o) land 0xffffffff in
               let need = List.fold_left (fun (acc, j) sz ->
                 (match sz with
                  | None -> acc
-                 | Some sz -> (match Wasmrt.read i (8 + 16 * j + 8) 4 with
-                     | Some b -> acc + sz * (Int32.to_int (String.get_int32_le b 0) land 0xffffffff)
-                     | None -> max_int / 4)), j + 1) (0, 0) reclaim_rows |> fst in
+                 | Some (rs, offs) -> (match Wasmrt.read i (8 + 16 * j) 12 with
+                     | None -> big
+                     | Some h ->
+                         let buf = u32 h 0 and cnt = u32 h 4 and cap = u32 h 8 in
+                         let strs = Wasmrt.mem_sum32 i buf cnt rs offs in
+                         add acc (add (rs * cap) strs))), j + 1) (0, 0) reclaim_rows |> fst in
               let room = 65536 + min need (max_int / 4) in
-              if top + room >= 0xffffffff || not (Wasmrt.mem_reserve i (top + room)) || not (Wasmrt.global_set i hp (top + room))
-              then `Fallback
-              else match Wasmrt.call f [||] with
+              let ok_room = top + room < 0xffffffff && Wasmrt.mem_reserve i (top + room) && Wasmrt.global_set i hp (top + room) in
+              let t1 = Unix.gettimeofday () in
+              t_reclaim_room := !t_reclaim_room +. (t1 -. t0);
+              if not ok_room then `Fallback
+              else
+                let r = Wasmrt.call f [||] in
+                t_reclaim_call := !t_reclaim_call +. (Unix.gettimeofday () -. t1);
+                match r with
                 | None -> `Trap
                 | Some r when r land 0xffffffff <> 0 -> `Done (r land 0xffffffff)
                 | Some _ -> incr module_reclaim_fallbacks; `Fallback in
