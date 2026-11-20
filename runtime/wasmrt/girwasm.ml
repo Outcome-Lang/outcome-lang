@@ -57,9 +57,11 @@ let theorem_profile =
   && Sys.getenv_opt "OL_WASM_VARIANT" = None
   && Sys.getenv_opt "OL_WASM_FUSE_EXP" = None
 (* OL_WASM_SKIP=1: compile [GirSkipW.genw]'s code (strata skipped when
-   what they read did not change; every carried value a table) instead of
-   [genh_checked]'s. UNPROVED composition: genw's code refines [tick]
-   (GirSkipW.genw_tick_spec), and the compiler is the proved one, but the
+   what they read did not change; every carried value a table), on the
+   program with its rule bodies in static order and equality indexes
+   ([GirOrder.genwo]), instead of [genh_checked]'s. UNPROVED composition:
+   genwo's code refines [tick] (GirOrder.genwo_tick_spec, from
+   GirSkipW.genw_tick_spec), and the compiler is the proved one, but the
    carried-step theorem (GirWasmCarriedStep, GirWasmEndToEnd) is stated for
    genh_checked's code only. Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
@@ -1452,14 +1454,20 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
   else if skip_on then
-    match C.genwx fuel p with
-    | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"
+    match C.genwo fuel p with
+    | None -> Error "no strata-skipping code for this program (GirOrder.genwo)"
     | Some k ->
-        let p' = C.ix_prog p in
-        (* OL_WASM_IX_DIAG=1: the equality indexes GirIndex.ix_prog added *)
-        if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
+        let q = C.ord_prog p in
+        let p' = C.ix_prog q in
+        (* OL_WASM_IX_DIAG=1: the rules GirOrder.ord_prog reordered and the
+           equality indexes GirIndex.ix_prog added *)
+        if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then begin
+          let moved a b = List.fold_left2 (fun n (r : C.rule) (r' : C.rule) -> if r.C.body == r'.C.body then n else n + 1) 0 a b in
+          Printf.eprintf "wasm order: %d rules reordered\n%!"
+            (moved (List.concat p.C.strata) (List.concat q.C.strata) + moved p.C.next_rules q.C.next_rules);
           List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
-            Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls;
+            Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls
+        end;
         prepare_carried ?cache_dir p' k
   else
   match C.genh_checked fuel p with
