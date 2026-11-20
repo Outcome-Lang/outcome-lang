@@ -8044,20 +8044,27 @@ val cands_old : ashape -> db -> db -> db -> db
 
 val cands_new : ashape -> db -> db -> db -> db
 
-val patch_db :
-  oracle -> oracle -> ashape -> bool -> gmap -> db -> db -> db -> gmap
-
 val render_c : rel -> gmap -> db
 
-val gset_fact : grp -> fact -> grp
+val gsame : grp option -> grp option -> bool
 
-val grefresh : rel -> gmap -> gmap
+val a_same : gmap -> gmap -> value list -> bool
+
+val fres : fkind -> grp option -> Big_int_Z.big_int option
+
+val oz_eqb : Big_int_Z.big_int option -> Big_int_Z.big_int option -> bool
+
+val f_same : fkind -> gmap -> gmap -> value list -> bool
+
+val rsome : fkind -> grp VMap.Raw.tree -> bool
+
+val pkeys : oracle -> ashape -> db -> value list
 
 type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
-                 fs_kind : fkind; fs_zero : value option }
+                 fs_kind : fkind; fs_zero : value option; fs_hid : int }
 
 type astatic = { as_pos : int; as_rule : rule; as_sh : ashape; as_pid : 
-                 int; as_f : fstatic option }
+                 int; as_aid : int; as_f : fstatic option }
 
 val as_head : astatic -> rel
 
@@ -8066,9 +8073,14 @@ val as_proj : astatic -> bool
 val recog_fstratum :
   rel -> int -> rule list -> ((rel * fkind) * value option) option
 
-val find_f : rel -> int -> int -> isplan list -> fstatic option
-
 val nh_of : icplan -> rel list
+
+val hd_ok : icplan -> rel -> bool
+
+val hid_of : icplan -> rel -> int option
+
+val find_f :
+  (rel -> int option) -> rel -> int -> int -> isplan list -> fstatic option
 
 val shape_ok : icplan -> ashape -> bool
 
@@ -8086,7 +8098,9 @@ val ioracle_old : itab -> imap -> db -> db -> oracle
 
 val acands : itab -> imap -> ashape -> db -> fact list
 
-type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int }
+type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int;
+                ae_async : (gmap * value list) option;
+                ae_hsync : ((gmap * value list) * kindex option) option }
 
 type acache = { ac_entries : aentry list; ac_refused : int list }
 
@@ -8100,25 +8114,43 @@ val aused : aentry list -> int
 
 val mem_nat : int -> int list -> bool
 
+val sel_a : int -> aentry -> bool
+
+val sel_f : int -> aentry -> bool
+
 val find_a : int -> aentry list -> aentry option
 
 val find_fe : int -> aentry list -> aentry option
 
-val a_out : aentry -> db
+val aupd :
+  (aentry -> bool) -> (aentry -> aentry) -> (aentry -> aentry) -> aentry list
+  -> aentry list
 
-val arefresh : aentry -> aentry
+val fo : fstatic -> gmap -> db
 
-val areplace : int -> aentry list -> aentry list
+val fo_nil : fstatic -> gmap -> bool
 
-val f_out : fstatic -> aentry -> db
+val a_put : itab -> imap -> rel -> gmap -> itab * imap
+
+val f_put : itab -> imap -> fstatic -> gmap -> itab * imap
+
+val a_eq : aentry -> imap -> imap -> int -> bool
+
+val h_eq : fstatic -> aentry -> imap -> imap -> int -> bool
+
+val e_inval : int list -> aentry -> aentry
+
+val e_seta : int list -> aentry -> aentry
+
+val e_seth : int list -> kindex option -> aentry -> aentry
 
 val abuild : int -> int -> astatic -> itab -> imap -> aentry option
 
 val sp_ix_of : isplan -> imap -> imap
 
 val aserve :
-  aconf -> icplan -> int -> isplan -> itab -> imap -> acache -> int list ->
-  ((db * imap) * int list) option * acache
+  aconf -> icplan -> int -> isplan -> itab -> imap -> imap -> acache -> int
+  list -> (((itab * imap) * (int -> bool)) * int list) option * acache
 
 val irun_agg :
   aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
@@ -8130,6 +8162,13 @@ val citick_go_agg :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
   db -> rcache -> secondary_cache -> rec_cache -> acache -> (((id_result
   option * rcache) * secondary_cache) * rec_cache) * acache
+
+val sync_add :
+  value list -> (gmap * value list) option -> (gmap * value list) option
+
+val hsync_add :
+  value list -> ((gmap * value list) * kindex option) option ->
+  ((gmap * value list) * kindex option) option
 
 val apatch_entry : itab -> imap -> db -> db -> aentry -> aentry
 
