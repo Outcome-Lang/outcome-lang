@@ -503,8 +503,46 @@ code. Proved, closed under the global context, no new trust
   from the capacities.
 
 The host's copy-1 room (`girwasm.ml`, `maybe_reclaim`) adds every
-string's bytes, read from each table's row buffer in one read, to the
-capacities.
+string's bytes to the capacities, summed in place over each row buffer
+(`Wasmrt.mem_sum32`). Copying the rows out to OCaml first cost about as
+much as the reclaim (inbox 1.4 of 2.8 ms, feed 3.6 of 6.1 ms; one launch
+each). `OL_WASM_PROF=1` splits each in-module reclaim into the room and
+the call.
+
+Measured at N=1000, binary 6d55aba, baseline the same binary with
+`OL_WASM_RECLAIM_MODE=host`. Each row is the median of three alternating
+benchq launches (`-Kind headless -Cores 2`, the container pinned by
+`speed_pin.sh` to the core benchq gave), with outputs checked by appbench
+(`scratch/reclaimstr/ab.sh`, `bench_driver.sh`, `summarize.py`); the
+machine was shared, with other agents' builds and tests running.
+Columns: trace average per tick in us, reclaims in steps, us per reclaim
+(before and after), then the in-module reclaim's room and call in us.
+
+| Path | Profile | Per tick | Reclaims | Each | Room + call |
+|---|---|---:|---|---:|---:|
+| skip (`wasm-skip`) | inbox-change | 146 to 42.0 | 23/2,145 to 123/8,385 | 10,214 to 1,704 | 187 + 1,516 |
+| skip | feed-change | 12,865 to 9,476 | 12/156 to 24/156 | 29,643 to 2,433 | 96 + 2,335 |
+| default (`wasm`) | inbox-change | 540 to 502 | 7/585 to 11/585 | 12,060 to 909 | 24 + 882 |
+| default | feed-change | 18,041 to 15,337 | 13/156 to 25/156 | 32,668 to 2,552 | 172 + 2,378 |
+
+The call is now the floor: two copies, each one `keep_str` step with a
+`memory.copy` per string. feed carries 100,000 posts with a title each,
+so a reclaim copies 200,000 strings: about 10 ns a string, plus the row
+buffers. Halving it needs one copy per reclaim; under 1 ms for feed also
+needs a cheaper string copy than a `memory.copy` call each (#301: one
+copy per reclaim, by a proved scan that finds whether everything lies
+above room for a single downward copy; #302: a cheaper string copy).
+Reclaims also dominate inbox-change's skip trace (123 of them, 1.7 ms
+each, over 8,385 steps of 17.6 us), so the threshold (#289) matters as
+much.
+
+Friendzi (20 lobbies, 438 ticks, wasm-skip, `scratch/reclaimstr/fz_check.sh`)
+agrees with `tick` fused and unfused. At the default threshold that run
+never reclaims; with a reclaim after every step (`OL_WASM_RECLAIM=1`) all
+437 reclaims ran in the module, about 42 us each, and it still agrees.
+The forced-reclaim smoke run over every appbench profile
+(`scratch/reclaimstr/smoke2.sh`) checks every tick; at scale 3 a few calls
+return 0 (copy 2 does not fit below the old top) and fall back.
 
 Measured at N=1000. Each row is the median of three alternating benchq
 launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,
@@ -534,8 +572,8 @@ Notes:
   often (ledger: 25 against 13).
 - tally and ledger still recompute every stratum after a drop reclaim, as
   after a load. Most of their tick is the aggregate recompute (step 4).
-- inbox, feed and Friendzi carry strings, so they fall back to dump and
-  load until strings are proved.
+- inbox, feed and Friendzi carry strings: they reclaim in the module
+  since branch `speed/reclaimstr` (above).
 - An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
   same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
   274.
