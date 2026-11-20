@@ -30,6 +30,106 @@ Qed.
 Lemma frame_trans : forall n n' l1 l2 l3, (n <= n')%nat -> frame n l1 l2 -> frame n' l2 l3 -> frame n l1 l3.
 Proof. intros n n' l1 l2 l3 L F1 F2 i Hi. rewrite F2 by lia. apply F1. lia. Qed.
 
+
+(** [glets_birth] with the body's run and where the definition's words are then. *)
+Theorem glets_split : forall L, lib_ok alloc L -> lib_okR alloc L ->
+  forall ds1 d ds2 body db Gs c t code c' M F cE G s hp sf ws,
+  forallb okA (ds1 ++ d :: ds2) = true -> okA body = true ->
+  cexp L db Gs [] (glets (ds1 ++ d :: ds2) body) c = Some (t, code, c') -> ext c' cE ->
+  minv L db M cE Gs [] G [] (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s [] = ONormal sf (rev ws) ->
+  exists Gs1 code1 c1 G1 s1 h1 td cd c2 s2 h2 wsd vd Gs' c1' cb G' sb hb,
+    cdefs L db Gs ds1 c = Some (Gs1, code1, c1) /\
+    run_defs G ds1 = Some G1 /\
+    minv L db M cE Gs1 [] G1 [] (length (c_locals c1)) h1 s1 /\
+    grown (length (c_locals c)) hp s h1 s1 /\
+    cexp L db Gs1 [] d c1 = Some (td, cd, c2) /\ ext c2 cE /\
+    seq (step M (exec F M)) cd s1 [] = ONormal s2 (rev wsd) /\
+    grown (length (c_locals c1)) h1 s1 h2 s2 /\
+    geval G1 [] d = Some vd /\ rflat (mem_bytes (s_mem s2)) h2 td wsd vd /\
+    cexp L db Gs' [] body c1' = Some (t, cb, c') /\
+    seq (step M (exec F M)) cb sb [] = ONormal sf (rev ws) /\
+    run_defs G (ds1 ++ d :: ds2) = Some G' /\
+    minv L db M cE Gs' [] G' [] (length (c_locals c1')) hb sb /\
+    grown (length (c_locals c)) hp s hb sb /\
+    List.length Gs1 = (List.length Gs + List.length ds1)%nat /\
+    (exists more, Gs1 = Gs ++ more) /\ (exists more, Gs' = Gs1 ++ more) /\
+    nth_error Gs' (List.length Gs1) = Some (td, length (c_locals c2)) /\
+    lslice (s_locals sb) (length (c_locals c2)) (nflat td) = wsd /\
+    mono (mem_bytes (s_mem s2)) (mem_bytes (s_mem sb)) h2 hb /\
+    frame (length (c_locals c1)) (s_locals s1) (s_locals sb) /\
+    forall a b, outs a b db (N.of_nat (length (c_data cE))) -> born_in a b h1 h2 (mem_bytes (s_mem s2)) td wsd vd ->
+      forall hpf v, arena (s_globals sf) (s_mem sf) hpf -> geval G [] (glets (ds1 ++ d :: ds2) body) = Some v ->
+        rflat (mem_bytes (s_mem sf)) hpf t ws v -> b <= hpf /\ fsR a b (mem_bytes (s_mem sf)) hpf t ws v.
+Proof.
+  intros L Lib LibR ds1 d ds2 body db Gs c t code c' M F cE G s hp sf ws Gd Gb Comp Ext Inv Run.
+  destruct (glets_birth L Lib LibR ds1 d ds2 body db Gs c t code c' M F cE G s hp sf ws Gd Gb Comp Ext Inv Run)
+    as (Gs1 & code1 & c1 & G1 & s1 & h1 & td & cd & c2 & s2 & h2 & wsd & vd &
+        E1 & R1 & RD1 & Inv1 & Gr1 & Edd & X2 & R2 & Gr2 & Evd & Rvd & Birth).
+  destruct (glets_run L Lib _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Gd Gb Comp Ext Inv Run)
+    as (Gs' & cdc & c1' & cb & G' & s1' & h1' & Ed & Eb & Rd & RD & Inv1' & Gr1' & Rb).
+  destruct (sim_all_ok L Lib db body Gb _ _ _ _ _ _ Eb) as [Xb Wb].
+  assert (Ext1' : ext c1' cE) by (eapply ext_trans; eassumption).
+  destruct (cdefs_split_run L Lib ds1 d ds2 db Gs c Gs' cdc c1' M F cE G s hp s1' Gd Ed Ext1' Inv Rd)
+    as (Gs1x & code1x & c1x & G1x & s1x & h1x & tdx & cdx & c2x & s2x & h2x & wsdx & vdx & ls3 & code2 &
+        E1x & R1x & RD1x & Inv1x & Gr1x & Eddx & X2x & R2x & Ty2 & Gr2x & Evdx & Rvdx & T3 & F3 & S3 & E2 & R3).
+  rewrite E1 in E1x. injection E1x as <- <- <-.
+  rewrite R1 in R1x. injection R1x as <-.
+  rewrite RD1 in RD1x. injection RD1x as <-.
+  rewrite Edd in Eddx. injection Eddx as <- <- <-.
+  rewrite R2 in R2x. injection R2x as <- Ew. apply (f_equal (@rev val)) in Ew. rewrite !rev_involutive in Ew. subst wsdx.
+  assert (Eh1 : h1x = h1) by (eapply GirWasmFootSim.arena_top; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1x) |
+     exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1)]).
+  subst h1x.
+  assert (Eh2 : h2x = h2) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr2x))) | exact (proj1 (proj2 (proj2 Gr2)))]).
+  subst h2x.
+  rewrite Evd in Evdx. injection Evdx as <-.
+  rewrite forallb_app in Gd. apply andb_true_iff in Gd as [Good1 Gd2]. cbn [forallb] in Gd2.
+  apply andb_true_iff in Gd2 as [Goodd Good2].
+  destruct (sim_all_ok L Lib db d Goodd _ _ _ _ _ _ Edd) as [X12 _].
+  pose proof (ext_length _ _ X12) as L12.
+  assert (BG1 : mbound (length (c_locals c1)) Gs1) by exact (proj1 (proj2 (proj2 (proj2 (proj2 (proj2 (proj2 Inv1))))))).
+  assert (BG2 : mbound (length (c_locals (mk_cst (c_locals c2 ++ flat td) (c_data c2) (c_insts c2))))
+                       (Gs1 ++ [(td, length (c_locals c2))])).
+  { cbn. rewrite length_app. apply mbound_app; [eapply mbound_mono; [| exact BG1]; lia |
+      constructor; [cbn; unfold nflat; lia | constructor]]. }
+  destruct (cdefs_sim L okA (fun e db H => sim_all_ok L Lib db e H) _ _ _ _ _ _ _ Good2 BG2 E2) as [_ [X3 W3]].
+  assert (Inv2 : minv L db M cE Gs1 [] G1 [] (length (c_locals c2)) h2 s2)
+    by (eapply minv_after; [exact Inv1 | exact L12 | exact Ty2 | exact Gr2]).
+  assert (Inv3 : minv L db M cE (Gs1 ++ [(td, length (c_locals c2))]) [] (G1 ++ [vd]) []
+     (length (c_locals (mk_cst (c_locals c2 ++ flat td) (c_data c2) (c_insts c2)))) h2 (with_locals s2 ls3)).
+  { replace (length (c_locals (mk_cst (c_locals c2 ++ flat td) (c_data c2) (c_insts c2))))
+      with (length (c_locals c2) + nflat td)%nat by (cbn; rewrite length_app; reflexivity).
+    eapply minv_bindg'; [exact Inv2 | lia | exact T3 | exact F3 |]. unfold gloc. rewrite S3. exact Rvd. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (W3 M F (G1 ++ [vd]) (with_locals s2 ls3) [] h2 cE Ext1' Inv3) R3)
+    as (_ & hpf & Gr3 & Gf' & _ & InvF').
+  assert (Eh : hpf = h1') by (eapply GirWasmFootSim.arena_top; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ InvF') |
+     exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1')]).
+  subst hpf.
+  destruct Gr3 as (Fr3 & _ & _ & Mo3). cbn [with_locals s_locals s_mem] in Fr3, Mo3.
+  destruct Gr2 as (Fr2 & T2' & A2' & Mo2).
+  destruct (cdefs_prefix _ _ _ _ _ _ _ _ E1) as [m1 Em1].
+  destruct (cdefs_prefix _ _ _ _ _ _ _ _ E2) as [m2 Em2].
+  assert (LGs1 : List.length Gs1 = (List.length Gs + List.length ds1)%nat).
+  { rewrite (cdefs_len _ _ _ _ _ _ _ _ E1). reflexivity. }
+  exists Gs1, code1, c1, G1, s1, h1, td, cd, c2, s2, h2, wsd, vd, Gs', c1', cb, G', s1', h1'.
+  do 10 (split; [assumption |]).
+  split; [exact Eb |]. split; [exact Rb |]. split; [exact RD |]. split; [exact Inv1' |]. split; [exact Gr1' |].
+  split; [exact LGs1 |]. split; [exists m1; exact Em1 |].
+  split; [exists ((td, length (c_locals c2)) :: m2); rewrite Em2, <- app_assoc; reflexivity |].
+  split; [rewrite Em2, <- app_assoc, nth_error_app2, Nat.sub_diag by lia; reflexivity |].
+  split.
+  { rewrite <- S3. apply (lslice_frame (length (c_locals (mk_cst (c_locals c2 ++ flat td) (c_data c2) (c_insts c2))))).
+    - exact Fr3.
+    - cbn [c_locals]. rewrite length_app. unfold nflat. lia. }
+  split; [exact Mo3 |].
+  split.
+  { eapply frame_trans; [exact L12 | exact Fr2 |].
+    eapply frame_trans; [| exact F3 | exact Fr3]. cbn. rewrite length_app. lia. }
+  exact Birth.
+Qed.
+
+Timeout 300 Print Assumptions glets_split.
 Section Outer.
 Variables (db : N) (M : wmodule) (F : nat) (cE : cst) (ds : list ge) (Gs0 : list (gty * nat)) (G0 : list gv)
   (c0 : cst) (Gsf : list (gty * nat)) (code : list instr) (cf : cst) (s0 sd : state) (h0 hd : N) (Gf : list gv).
