@@ -202,7 +202,7 @@ Timeout 300 Print Assumptions kps_kept.
 
 (** ** The prefix's frame *)
 
-Lemma input_mem : forall L q p F, step_pre L q -> plan_static L q p ->
+Lemma input_mem {gen rep} : forall L q p F, step_pre_by gen rep L q -> plan_static L q p ->
   wp (si_module q) (exec F (si_module q)) (cp_ip p) (entry_state q p)
     [] (fun s _ => s_mem s = si_mem q).
 Proof.
@@ -279,8 +279,8 @@ Qed.
 Definition frame_out (q : step_input) (x : N) : Prop :=
   x < tab_base \/ heap_base (List.length (si_sts q)) <= x.
 
-Lemma prefix_mem_frame : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
-  step_pre L q -> plan_static L q p -> step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+Lemma prefix_mem_frame {gen rep} : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
+  step_pre_by gen rep L q -> plan_static L q p -> step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   (forall x, x < si_hp q -> frame_out q x -> mem_bytes (s_mem s) x = mem_bytes (si_mem q) x) /\
   (forall j, (j < List.length (si_sts q))%nat ->
      ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4 = ld (mem_bytes (si_mem q)) (tab_hdr j + 4) 4).
@@ -400,10 +400,18 @@ Section AssemblyV.
 Variable L : prim_lib.
 Hypothesis library_values : lib_ok alloc L.
 Hypothesis library_footprints : lib_okF alloc L.
+(** The generator ([GirWasmCarriedStep.step_pre_by]): its code has a
+    plan ([GirWasmCarriedStep.step_generated_plan_of] from the code's
+    shape), and its prefix applies no insertion. *)
+Variable gen : nat -> prog -> option gcodec.
+Variable rep : nat -> prog -> ctabs -> db -> Prop.
+Hypothesis gen_plan : forall q, step_pre_by gen rep L q -> exists p, plan_static L q p.
+Hypothesis gen_ni : forall q p, step_pre_by gen rep L q -> plan_static L q p -> plan_ni q p.
 (** The suffix: [step_suffix_save]'s boundary and the suffix's frame.
     Closed at the proved library by
-    [GirWasmCarriedSuffixTab.step_suffix_save_tab_fr]. *)
-Hypothesis step_suffix_save_v : forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+    [GirWasmCarriedSuffixTab.step_suffix_save_tab_fr] (genh's code) and
+    [GirWasmCarriedSuffixView.step_suffix_save_view_fr]. *)
+Hypothesis step_suffix_save_v : forall q p F s st, step_pre_by gen rep L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     (st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
@@ -415,7 +423,7 @@ Let LniF := lib_okF_ni_of alloc L library_footprints.
 (** The suffix's end, pinned by its run: [suffix_bound] and the whole
     step's frame. *)
 Lemma suffix_at_v : forall q p F s rd tabs rows h hp,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   suffix_bound q p rd rows h hp s /\
   (forall x, x < si_hp q -> frame_out q x -> mem_bytes (s_mem s) x = mem_bytes (si_mem q) x) /\
@@ -432,7 +440,8 @@ Proof.
         ld (mem_bytes (s_mem s')) (tab_hdr j + 12) 4 = ld (mem_bytes (si_mem q)) (tab_hdr j + 4) 4))).
   { apply wp_app. eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_input_wp L q p F Pre Static))].
     intros s0 st0 [InputRun Ready0]. apply wp_app.
-    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp L Lni LniF q p F s0 st0 Pre Static Ready0))].
+    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _
+      (step_prefix_wp_by L Lni LniF q p F s0 st0 Pre Static (gen_ni q p Pre Static) Ready0))].
     intros s1 st1 [PrefixRun Prefix].
     assert (Reached : step_reached q p F (cp_ip p ++ cp_prefix p) s1 st1).
     { unfold step_reached. rewrite seq_app, InputRun. exact PrefixRun. }
@@ -454,7 +463,7 @@ Qed.
 
 (** [lwfY] for every table where the suffix ends. *)
 Lemma suffix_lwfY : forall q p F s rd tabs rows h hp,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   forall k tk rk tg, nth_error (si_sts q) k = Some tk -> nth_error rows k = Some rk ->
     nth_error (cp_tgs p) k = Some tg ->
@@ -479,7 +488,7 @@ Qed.
     the suffix's end: [keep_view_wp], read through [keep_results]; the
     facts [step_keep_facts] gives for [cstep]'s keep. *)
 Lemma step_keep_facts_v : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s [] =
     ONormal s' [] ->
@@ -578,7 +587,7 @@ Qed.
 (** The epilogue's control: [keep_lows] writes memory only, then
     [cstep]'s keep code on the result types with no array left. *)
 Lemma step_keep_control_v : forall q p F s rd tabs rows h hp,
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   wp (si_module q) (exec F (si_module q)) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s []
     (keep_control q p h hp).
@@ -620,7 +629,7 @@ Proof.
 Qed.
 
 Lemma step_keep_values_v : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s [] =
     ONormal s' [] ->
@@ -634,7 +643,7 @@ Proof.
 Qed.
 
 Lemma step_keep_outputs_v : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s [] =
     ONormal s' [] ->
@@ -651,7 +660,7 @@ Proof.
 Qed.
 
 Lemma step_retained_bound_v : forall q p F s rd tabs rows h hp s' flag d,
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s [] =
     ONormal s' [] ->
@@ -686,7 +695,7 @@ Proof.
 Qed.
 
 Lemma step_keep_ownership_v : forall q p F s rd tabs rows h hp s' flag d,
-  step_pre L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+  step_pre_by gen rep L q -> si_v q = true -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p) s [] =
     ONormal s' [] ->
@@ -733,12 +742,13 @@ Proof.
 Qed.
 
 (** The keep-view variant's step: [step_sound]'s statement. *)
-Theorem step_sound_v : forall q F s st, step_pre L q -> si_v q = true ->
+Theorem step_sound_v : forall q F s st, step_pre_by gen rep L q -> si_v q = true ->
   invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
     (si_globals q) (si_mem q) = ONormal s st -> step_result q s st.
 Proof.
   intros q F s st Pre V Run.
-  destruct (step_entry_setup L Lni q Pre) as [p [Static Input]].
+  destruct (gen_plan q Pre) as [p Static].
+  pose proof (fun F => step_input_wp L q p F Pre Static) as Input.
   pose proof Static as (Fn & Params & Results & Body0 & Other).
   assert (Body : fn_body (cp_fn p) = save_code q p ++ cp_ip p ++ cp_prefix p ++ cp_suffix p ++
     keep_lows 0 (cp_kps q p) (cp_tgs p) ++ cp_keep_v q p ++ cp_finish p).
@@ -760,7 +770,8 @@ Proof.
       (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q))) with (entry_state q p).
     apply wp_app. eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (Input f))].
     intros s0 st0 [InputRun Ready]. apply wp_app.
-    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp L Lni LniF q p f s0 st0 Pre Static Ready))].
+    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _
+      (step_prefix_wp_by L Lni LniF q p f s0 st0 Pre Static (gen_ni q p Pre Static) Ready))].
     intros s1 st1 [PrefixRun Prefix]. apply wp_app.
     assert (Reached : step_reached q p f (cp_ip p ++ cp_prefix p) s1 st1).
     { unfold step_reached. rewrite seq_app, InputRun. exact PrefixRun. }
@@ -808,6 +819,30 @@ Proof.
   exists rd, tabs, rows, h. auto.
 Qed.
 
+End AssemblyV.
+
+(** ** On genh's code *)
+
+Section AssemblyVH.
+Variable L : prim_lib.
+Hypothesis library_values : lib_ok alloc L.
+Hypothesis library_footprints : lib_okF alloc L.
+Hypothesis step_suffix_save_v : forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
+    (st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
+      suffix_bound q p rd rows h hp s') /\ suffix_frame q s s').
+
+Let Lni := lib_ok_ni_of alloc L library_values.
+
+Lemma step_sound_vh : forall q F s st, step_pre L q -> si_v q = true ->
+  invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
+    (si_globals q) (si_mem q) = ONormal s st -> step_result q s st.
+Proof.
+  exact (step_sound_v L library_values library_footprints genh_checked (fun _ => crep)
+    (step_generated_plan L Lni) (plan_no_ins L) step_suffix_save_v).
+Qed.
+
 Theorem step_tick_sound_v : forall q F s st state inputs,
   step_pre L q -> si_v q = true -> crep (si_prog q) (map GA (si_rows q)) state ->
   si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs) ->
@@ -829,7 +864,7 @@ Theorem step_tick_sound_v : forall q F s st state inputs,
       (skipn (List.length (gk_outs (si_gc q)) + List.length (gk_states (si_gc q))) rd).
 Proof.
   intros q F s st state inputs Pre V Rep Facts Run.
-  destruct (step_sound_v q F s st Pre V Run) as (rd & tabs & rows & h & Eval & Erase & Stack & Ready & Decode).
+  destruct (step_sound_vh q F s st Pre V Run) as (rd & tabs & rows & h & Eval & Erase & Stack & Ready & Decode).
   set (adds := facts_of (gk_states (si_gc q))
     (firstn (List.length (gk_states (si_gc q))) (skipn (List.length (gk_outs (si_gc q))) rd))).
   set (dels := facts_of (gk_states (si_gc q))
@@ -857,7 +892,7 @@ Theorem step_gst_sound_v : forall q F s st c own t inputs,
       Some (cst_db (gs_c (gp_new sp)), outputs).
 Proof.
   intros q F s st c own t inputs Pre V Ok Mode Tabs Tag Fuel Prog Facts Run.
-  pose proof (step_sound_v q F s st Pre V Run) as Result. split; [exact Result |].
+  pose proof (step_sound_vh q F s st Pre V Run) as Result. split; [exact Result |].
   destruct Result as (rd & tabs & rows & h & Eval & Rest).
   assert (Tick : exists adds dels outputs,
     genc_tick (si_gc q) (pre KH t) inputs = Some (tabs, adds, dels, outputs)).
@@ -872,7 +907,7 @@ Proof.
   rewrite Fuel, Prog. auto.
 Qed.
 
-End AssemblyV.
+End AssemblyVH.
 
 Timeout 300 Print Assumptions suffix_at_v.
 Timeout 300 Print Assumptions step_keep_facts_v.

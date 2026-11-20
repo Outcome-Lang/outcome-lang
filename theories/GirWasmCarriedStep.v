@@ -65,8 +65,14 @@ Definition carried_ready M sts rows g m :=
     ins_payloads_out (mem_bytes m) j tys (List.length rs)) /\
   caps_apart M sts (mem_bytes m).
 
-Definition step_pre L q : Prop :=
-  genh_checked (si_fuel q) (si_prog q) = Some (si_gc q) /\
+(** A step's precondition, for the code a generator [gen] makes, with
+    [rep fuel prog] what the carried tables stand for. The theorems about
+    the input code, the prefix, the suffix and the keep read neither the
+    first conjunct nor the last; a generator's own facts (its plan,
+    [step_generated_plan_of]; its GIR tick theorem) read them. *)
+Definition step_pre_by (gen : nat -> prog -> option gcodec) (rep : nat -> prog -> ctabs -> db -> Prop)
+    L q : Prop :=
+  gen (si_fuel q) (si_prog q) = Some (si_gc q) /\
   compile_var (si_v q) L (gk_step (si_gc q)) (gk_load (si_gc q)) (gk_dump (si_gc q))
     (si_ins q) (si_sts q) (si_outs q) = Some (si_module q) /\
   find_export step_name (wm_exports (si_module q)) = Some (EFunc (si_entry q)) /\
@@ -76,8 +82,11 @@ Definition step_pre L q : Prop :=
   wc_agrees (getm (si_mem q)) (si_base q) (si_image q) /\
   N.of_nat (si_base q + List.length (si_image q)) <= si_hp q /\
   si_top q <= N.of_nat (si_base q) /\
-  exists state inputs, crep (si_prog q) (map GA (si_rows q)) state /\
+  exists state inputs, rep (si_fuel q) (si_prog q) (map GA (si_rows q)) state /\
     si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs).
+
+(** genh's: the same conjunction, so positional destructs still work. *)
+Definition step_pre L q : Prop := step_pre_by genh_checked (fun _ => crep) L q.
 
 Record carried_step_plan := {
   cp_fn : func; cp_Gi : list (gty * nat); cp_ip : list instr; cp_c0 : GirWasm.cst;
@@ -364,7 +373,7 @@ Proof. intros q p. unfold entry_state. rewrite saved_state_globals, saved_state_
 (** The executable part of step_entry_setup is now closed: initialize both
     protected input environments from the host image and the entry locals
     (the call's, after the saves of the keep-view variant). *)
-Theorem step_input_wp : forall L q p F, step_pre L q -> plan_static L q p ->
+Theorem step_input_wp {gen rep} : forall L q p F, step_pre_by gen rep L q -> plan_static L q p ->
   wp (si_module q) (exec F (si_module q)) (cp_ip p) (entry_state q p) [] (entry_ready q p).
 Proof.
   intros L q p F Pre Static.
@@ -406,10 +415,14 @@ Qed.
 Timeout 300 Print Assumptions step_input_wp.
 
 (** The prefix (the step's definitions and its row results) applies no
-    in-place insertion: the generator puts [PInsRows] only in the next
-    tables ([GirWasmNoIns.genh_checked_no_ins]). *)
-Lemma plan_no_ins : forall L q p, step_pre L q -> plan_static L q p ->
+    in-place insertion: what the prefix simulation needs of a generator's
+    code besides [plan_static]. *)
+Definition plan_ni q p : Prop :=
   forallb no_ins (gp_defs (gk_step (si_gc q))) = true /\ forallb no_ins (cp_es p) = true.
+
+(** genh puts [PInsRows] only in the next tables
+    ([GirWasmNoIns.genh_checked_no_ins]). *)
+Lemma plan_no_ins : forall L q p, step_pre L q -> plan_static L q p -> plan_ni q p.
 Proof.
   intros L q p Pre Static.
   pose proof Pre as (Gen & _ & _ & [Owned _] & _ & _ & _ & _ & _ & state & inputs & Rep & _).
@@ -548,24 +561,22 @@ Hypothesis insertion_footprints : pinsrows_frameF L.
 
 (** From cstep_body_prefix, cexps_app_inv, generated okA, and ext/mod_ok
     plus static-data prefix lemmas. No execution/environment premise. *)
-Lemma step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+(** Any generator's plan, from the shape of its code: the main is the
+    outputs [es] then one carried-table expression per carried table, the
+    definitions and the outputs are in the fragment ([okA]) and apply no
+    insertion, and so are the load and the dump. *)
+Lemma step_generated_plan_of {gen rep} : forall q es tables, step_pre_by gen rep L q ->
+  gp_main (gk_step (si_gc q)) = XTup (es ++ tables) -> Forall carried_tail_expr tables ->
+  List.length tables = List.length (si_sts q) ->
+  forallb okA (gp_defs (gk_step (si_gc q))) = true -> forallb okA es = true ->
+  forallb okA (gp_defs (gk_load (si_gc q))) = true -> okA (gp_main (gk_load (si_gc q))) = true ->
+  forallb okA (gp_defs (gk_dump (si_gc q))) = true -> okA (gp_main (gk_dump (si_gc q))) = true ->
+  forallb no_ins (gp_defs (gk_step (si_gc q))) = true -> forallb no_ins es = true ->
+  prog_no_ins (gk_load (si_gc q)) = true -> prog_no_ins (gk_dump (si_gc q)) = true ->
+  exists p, plan_static L q p /\ cp_es p = es /\ cp_tables p = tables.
 Proof.
-  intros q Pre.
-  pose proof Pre as (Gen & Comp & Export & [Owned Self] & FlatS & Enc & Agree & Bound & Gap & state & inputs & Rep & Facts).
-  destruct (genh_checked_step_parts _ _ _ Gen)
-    as (outputs & adds & dels & tables & Main0 & Tail & Lt & La & Ld).
-  set (es := outputs ++ adds ++ dels).
-  assert (Main : gp_main (gk_step (si_gc q)) = XTup (es ++ tables)).
-  { unfold es. rewrite <- !app_assoc. exact Main0. }
-  assert (States : gk_states (si_gc q) = states_of (si_prog q)).
-  { unfold genh_checked in Gen.
-    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
-    destruct (_ && _); [| discriminate]. injection Gen as <-.
-    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
-  assert (Ltables : List.length tables = List.length (si_sts q)).
-  { pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
-    destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
-    rewrite Lt, States. lia. }
+  intros q es tables Pre Main Tail Ltables DefsA EsA LoadD LoadM DumpD DumpM DefsN EsN LoadN DumpN.
+  pose proof Pre as (_ & Comp & Export & [Owned Self] & FlatS & Enc & Agree & Bound & Gap & _).
   destruct (compile_var_cstep _ _ _ _ _ _ _ _ _ Comp) as (fn & cE & Step).
   assert (Les : List.length es = List.length (si_outs q)).
   { pose proof (cstep_var_main_length _ _ _ _ _ _ _ _ _ _ Main Step) as Len.
@@ -575,12 +586,7 @@ Proof.
       mk & cr & kr & c3 & kf & c4 & epi & kh & c5 & te & kp & c6 & ke & c7 & kscan & c8 &
       kl & c9 & kd & c10 & kq & Ei & Et & Ek & Ed & Ee & Ec & Em & E3 & E4 & E5 & Ete &
       E6 & E7 & E8 & E9 & E10 & E11 & Lts & Ltc & Flat & _ & _ & Fpar & Fres & Fbody).
-  destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
-  destruct (genh_checked_no_ins _ _ _ Gen) as (DefsN & _ & LoadN & DumpN).
-  pose proof (genh_checked_es_no_ins _ _ _ es tables Gen Main Lt) as EsN.
   pose proof (lib_ok_ni_lib _ _ library_values) as Lib0.
-  rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
-  apply andb_true_iff in MainA as [EsA TablesA].
   assert (X2 : ext c2 cE).
   { eapply ext_trans; [exact (tables_ext L _ _ _ _ _ _ _ _ Tail Ec) |].
     eapply ext_trans; [exact (proj1 (GirWasmCons.mk_record_ok _ _ _ _ Em)) |].
@@ -613,7 +619,7 @@ Proof.
     split; [exact Step |]. split; [exact Ei |].
     exists tc, cc, cx, mk, cr, kr, c3, c4, epi, c5, te, c6, c7, c8, c9, c10.
     repeat split; try assumption; reflexivity. }
-  exists p. unfold plan_static. cbn [p].
+  exists p. split; [| split; reflexivity]. unfold plan_static. cbn [p].
   split; [exact FnAt |].
   split; [exact Fpar |].
   split; [exact Fres |].
@@ -629,6 +635,33 @@ Proof.
     split; [exact Code | exact DataTail].
 Qed.
 
+Lemma step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+Proof.
+  intros q Pre.
+  pose proof Pre as (Gen & Comp & Export & [Owned Self] & FlatS & Enc & Agree & Bound & Gap & state & inputs & Rep & Facts).
+  destruct (genh_checked_step_parts _ _ _ Gen)
+    as (outputs & adds & dels & tables & Main0 & Tail & Lt & La & Ld).
+  set (es := outputs ++ adds ++ dels).
+  assert (Main : gp_main (gk_step (si_gc q)) = XTup (es ++ tables)).
+  { unfold es. rewrite <- !app_assoc. exact Main0. }
+  assert (States : gk_states (si_gc q) = states_of (si_prog q)).
+  { unfold genh_checked in Gen.
+    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
+    destruct (_ && _); [| discriminate]. injection Gen as <-.
+    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
+  assert (Ltables : List.length tables = List.length (si_sts q)).
+  { pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
+    destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
+    rewrite Lt, States. lia. }
+  destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
+  destruct (genh_checked_no_ins _ _ _ Gen) as (DefsN & _ & LoadN & DumpN).
+  pose proof (genh_checked_es_no_ins _ _ _ es tables Gen Main Lt) as EsN.
+  rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
+  apply andb_true_iff in MainA as [EsA TablesA].
+  destruct (step_generated_plan_of q es tables Pre Main Tail Ltables DefsA EsA LoadD LoadM DumpD DumpM
+    DefsN EsN LoadN DumpN) as (p & Static & _). exists p. exact Static.
+Qed.
+
 Lemma step_entry_setup : forall q, step_pre L q -> exists p,
   plan_static L q p /\ forall F, wp (si_module q) (exec F (si_module q)) (cp_ip p)
     (entry_state q p) [] (entry_ready q p).
@@ -637,12 +670,13 @@ Proof.
   exists p. split; [exact Static |]. intros F. exact (step_input_wp L q p F Pre Static).
 Qed.
 
-Lemma step_prefix_wp : forall q p F s st,
-  step_pre L q -> plan_static L q p -> entry_ready q p s st ->
+(** The prefix, for any generator whose step's definitions and outputs
+    apply no insertion ([plan_ni]). *)
+Lemma step_prefix_wp_by {gen rep} : forall q p F s st,
+  step_pre_by gen rep L q -> plan_static L q p -> plan_ni q p -> entry_ready q p s st ->
   wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
 Proof.
-  intros q p F s st Pre Static (-> & Ty & Globals & Own & Data & FH & FG).
-  destruct (plan_no_ins L q p Pre Static) as [DefsN EsN].
+  intros q p F s st Pre Static [DefsN EsN] (-> & Ty & Globals & Own & Data & FH & FG).
   destruct Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & X2 & Hd & He & Defs & Exps & Mod & Start & B & Y & Flat & Code & DataTail).
   pose proof Pre as (_ & _ & _ & _ & FlatS & _ & _ & Bound & Gap & Semantic).
   assert (Gap' : si_top q <= N.of_nat (si_base q) <= si_hp q).
@@ -661,6 +695,14 @@ Proof.
   intros s' st' (hp & G & vs & ws & Rd & Re & Stack & Inv & F1 & F2 & R1 & R2 & C).
   exists hp, G, vs, ws. rewrite app_nil_r in Stack.
   split; [exact Rd |]. split; [exact Re |]. split; [exact Stack |]. split; [exact Inv |]. auto 10.
+Qed.
+
+Lemma step_prefix_wp : forall q p F s st,
+  step_pre L q -> plan_static L q p -> entry_ready q p s st ->
+  wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
+Proof.
+  intros q p F s st Pre Static Ready.
+  exact (step_prefix_wp_by q p F s st Pre Static (plan_no_ins L q p Pre Static) Ready).
 Qed.
 
 (** From genh_checked_step_parts, pins_call_wp under the two named

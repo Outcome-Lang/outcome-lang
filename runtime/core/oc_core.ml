@@ -32886,13 +32886,72 @@ let istratum_secondary_h budget allowed fuel isp t0 m k0 cache0 r hint =
           ((((Some (iadd fs (t0, m1))), k0), cache'), r))
           fuel)
 
+type 'x srun =
+  int -> isplan -> itab -> imap -> rcache -> 'x -> secondary_cache ->
+  rec_cache -> (int -> kindex option) -> ((((itab * imap)
+  option * rcache) * 'x) * secondary_cache) * rec_cache
+
 (** val irun_agg :
+    'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
+    itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache
+    -> int list -> (((((itab * imap)
+    option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache **)
+
+let rec irun_agg run cf ic fuel i isps dS t0 m k0 x cache0 r aC served =
+  match isps with
+  | [] -> ((((((Some (t0, m)), k0), x), cache0), r), aC)
+  | isp :: rest ->
+    if NatSet.mem i dS
+    then let m0 = iclear isp.is_heads m in
+         let (sv, aC1) =
+           if isp.is_sp.sp_own
+           then (None, aC)
+           else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                   (fun _ -> (None, aC))
+                   (fun _ -> aserve cf ic i isp t0 m m0 aC served)
+                   fuel)
+         in
+         (match sv with
+          | Some p ->
+            let (p0, served1) = p in
+            let (st2, heq) = p0 in
+            let (t1, m2) = st2 in
+            let changed0 =
+              List.filter (fun hr -> negb (heq (fst hr))) isp.is_hrd
+            in
+            irun_agg run cf ic fuel (Stdlib.Int.succ i) rest
+              (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
+              m2 k0 x cache0 r aC1 served1
+          | None ->
+            let (p, r1) =
+              run fuel isp t0 m0 k0 x cache0 r
+                (ahint aC1.ac_entries isp.is_heads)
+            in
+            let (p0, c1) = p in
+            let (p1, x1) = p0 in
+            let (result, k1) = p1 in
+            (match result with
+             | Some p2 ->
+               let (t1, m2) = p2 in
+               let changed0 =
+                 List.filter (fun hr ->
+                   negb (facts_eqb (iget m (fst hr)) (iget m2 (fst hr))))
+                   isp.is_hrd
+               in
+               irun_agg run cf ic fuel (Stdlib.Int.succ i) rest
+                 (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
+                 t1 m2 k1 x1 c1 r1 (ainval isp.is_heads aC1) served
+             | None -> (((((None, k1), x1), c1), r1), aC1)))
+    else irun_agg run cf ic fuel (Stdlib.Int.succ i) rest dS t0 m k0 x cache0
+           r aC served
+
+(** val irun_agg_sec :
     aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
     NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
     acache -> int list -> ((((itab * imap)
     option * rcache) * secondary_cache) * rec_cache) * acache **)
 
-let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served =
+let rec irun_agg_sec cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served =
   match isps with
   | [] -> (((((Some (t0, m)), k0), cache0), r), aC)
   | isp :: rest ->
@@ -32914,7 +32973,7 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
             let changed0 =
               List.filter (fun hr -> negb (heq (fst hr))) isp.is_hrd
             in
-            irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
+            irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i) rest
               (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
               m2 k0 cache0 r aC1 served1
           | None ->
@@ -32932,12 +32991,52 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
                    negb (facts_eqb (iget m (fst hr)) (iget m2 (fst hr))))
                    isp.is_hrd
                in
-               irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
+               irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i)
+                 rest
                  (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
                  t1 m2 k1 c1 r1 (ainval isp.is_heads aC1) served
              | None -> ((((None, k1), c1), r1), aC1)))
-    else irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
-           k0 cache0 r aC served
+    else irun_agg_sec cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS
+           t0 m k0 cache0 r aC served
+
+(** val citick_go_aggx :
+    'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
+    list -> db -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+    ((((id_result
+    option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache **)
+
+let citick_go_aggx run cf ic po fuel t0 m chd inputs k0 x cache0 r aC =
+  let cp = ic.ic_cp in
+  let irs = fact_rels inputs in
+  let (t1, m1) = iadd inputs (t0, m) in
+  let (p, aC') =
+    irun_agg run cf ic fuel 0 ic.ic_isps
+      (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 x cache0 r aC []
+  in
+  let (p0, r') = p in
+  let (p1, c1) = p0 in
+  let (p2, x1) = p1 in
+  let (result, k') = p2 in
+  (match result with
+   | Some p3 ->
+     let (t2, mf) = p3 in
+     let mi = iindex ic.ic_nix mf in
+     let q =
+       match po with
+       | Some p4 -> skip_qi t2 p4 chd mf
+       | None -> (fun _ -> false)
+     in
+     let (p4, ch0) = next_step_qk c1 q t2 mi ic.ic_icns mi in
+     let (p5, rm) = p4 in
+     let (p6, ad) = p5 in
+     let (t3, m2) = p6 in
+     let adds = norm ad in
+     let dels = norm (List.append [] rm) in
+     ((((((Some ((((((iclear_n t3 irs m2),
+     (List.append [] (List.append ch0 irs))), adds), dels),
+     (norm (List.concat_map (iget mf) ic.ic_outs))), mf)), k'), x1),
+     (secondary_without irs c1)), r'), aC')
+   | None -> (((((None, k'), x1), []), []), aC'))
 
 (** val citick_go_agg :
     aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
@@ -32954,7 +33053,7 @@ let citick_go_agg cf budget ic po fuel t0 m chd inputs k0 cache0 r aC =
     let irs = fact_rels inputs in
     let (t1, m1) = iadd inputs (t0, m) in
     let (p, aC') =
-      irun_agg cf ic budget (secondary_allowed ic) fuel 0 ic.ic_isps
+      irun_agg_sec cf ic budget (secondary_allowed ic) fuel 0 ic.ic_isps
         (ds_of cp.cp_rd (rs_of (List.append irs chd))) t1 m1 k0 cache0 r aC []
     in
     let (p0, r') = p in
@@ -34448,6 +34547,55 @@ let topk_heads ic =
 let tk_init ic =
   { tk_heads = (topk_heads ic); tk_colls = []; tk_wins = []; tk_state = [] }
 
+(** val istratum_topk_h :
+    int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap ->
+    rcache -> tk_cache -> secondary_cache -> rec_cache -> (int -> kindex
+    option) -> ((((itab * imap)
+    option * rcache) * tk_cache) * secondary_cache) * rec_cache **)
+
+let istratum_topk_h budget allowed nh fuel isp t0 m k0 tk cache0 r hint =
+  if isp.is_sp.sp_own
+  then let (p, r') =
+         istratum_secondary budget allowed fuel isp t0 m k0 cache0 r
+       in
+       let (res0, c') = p in (((res0, tk), c'), r')
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> ((((None, k0), tk), cache0), r))
+          (fun _ ->
+          let m1 = iindex_cols isp.is_cix (iindex_h hint isp.is_ix m) in
+          let (p, cache') =
+            topk_outputs budget allowed nh t0 m1 isp.is_iprs tk cache0
+          in
+          let (fs, tk') = p in
+          (((((Some (iadd fs (t0, m1))), k0), tk'), cache'), r))
+          fuel)
+
+(** val run_topk : int -> (rel -> bool) -> rel list -> tk_cache srun **)
+
+let run_topk =
+  istratum_topk_h
+
+(** val citick_go_aggtk :
+    aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
+    -> db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+    ((((id_result
+    option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache **)
+
+let citick_go_aggtk cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC =
+  let (p, aC') =
+    citick_go_aggx (run_topk budget (secondary_allowed ic) (nh_of ic)) cf ic
+      po fuel t0 m chd inputs k0 tk cache0 r aC
+  in
+  let (p0, r') = p in
+  let (p1, c') = p0 in
+  let (p2, tk1) = p1 in
+  let (res0, k') = p2 in
+  (match res0 with
+   | Some _ ->
+     (((((res0, k'), { tk_heads = tk1.tk_heads; tk_colls = tk1.tk_colls;
+       tk_wins = []; tk_state = tk1.tk_state }), c'), r'), aC')
+   | None -> (((((res0, k'), (tk_reset tk1)), c'), r'), aC'))
+
 (** val citick_go_pages :
     aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list
     -> db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
@@ -34462,8 +34610,12 @@ let citick_go_pages cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC =
     in
     let (p0, r') = p in let (p1, c') = p0 in ((((p1, tk), c'), r'), aC')
   | _ :: _ ->
-    ((citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r),
-      acache_empty)
+    (match cf.cf_hints with
+     | [] ->
+       ((citick_go_topk budget ic po fuel t0 m chd inputs k0 tk cache0 r),
+         acache_empty)
+     | _ :: _ ->
+       citick_go_aggtk cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC)
 
 type carry =
 | CNone0
@@ -44269,6 +44421,17 @@ type functype = vt list * vt list
 
 let wm_types m =
   List.map (fun f -> (f.fn_params, f.fn_results)) m.wm_funcs
+
+(** val find_export :
+    string -> (string * export_desc) list -> export_desc option **)
+
+let rec find_export name0 = function
+| [] -> None
+| p :: r ->
+  let (n0, d) = p in
+  if (fun (a : string) b -> a == b || String.equal a b) n0 name0
+  then Some d
+  else find_export name0 r
 
 (** val b : Big_int_Z.big_int -> char **)
 
@@ -68105,6 +68268,199 @@ let compile_carried_v l0 step0 load dump ins2 sts dsts outs =
          | None -> None)
       | None -> None)
    | None -> None)
+
+(** val reclaim_name : string **)
+
+let reclaim_name =
+  "reclaim"
+
+(** val calls_below : int -> instr -> bool **)
+
+let rec calls_below n0 = function
+| IBlock (_, b0) -> forallb (calls_below n0) b0
+| ILoop (_, b0) -> forallb (calls_below n0) b0
+| IIf0 (_, a, b0) ->
+  (&&) (forallb (calls_below n0) a) (forallb (calls_below n0) b0)
+| ICall k0 -> (fun (a : int) b -> a < b) k0 n0
+| _ -> true
+
+(** val calls_ok : wmodule -> bool **)
+
+let calls_ok m =
+  forallb (fun f -> forallb (calls_below (length m.wm_funcs)) f.fn_body)
+    m.wm_funcs
+
+(** val rc_p : int **)
+
+let rc_p =
+  Stdlib.Int.succ 0
+
+(** val rc_e : int **)
+
+let rc_e =
+  Stdlib.Int.succ (Stdlib.Int.succ 0)
+
+(** val rc_s : int **)
+
+let rc_s =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+
+(** val rc_l : int **)
+
+let rc_l =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+
+(** val rc_d : int **)
+
+let rc_d =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))
+
+(** val rc_f : int **)
+
+let rc_f =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+
+(** val rc_q : int **)
+
+let rc_q =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+
+(** val rc_g : int **)
+
+let rc_g =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+
+(** val rc_t : int **)
+
+let rc_t =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+
+(** val rc_r : int **)
+
+let rc_r =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
+
+(** val rc_tgs : ty list list -> gty list **)
+
+let rc_tgs sts =
+  List.map (fun tys -> YA (YT (List.map ty_gty tys))) sts
+
+(** val copy_all : ty list list -> instr list **)
+
+let copy_all sts =
+  keep_tabs rc_p rc_e rc_s rc_l rc_d rc_f rc_q 0 (rc_tgs sts) sts
+
+(** val copy_back : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let copy_back t0 sts =
+  (IConst (I32, (Z.of_N t0))) :: ((ILocalGet rc_g) :: ((IRel (I32,
+    RLeU)) :: ((IIf0 (None, ((ILocalGet rc_d) :: ((ILocalGet rc_g) :: ((IBin
+    (I32, BSub)) :: ((ILocalGet rc_g) :: ((IConst (I32,
+    (Z.of_N t0))) :: ((IBin (I32, BSub)) :: ((IRel (I32, RLeU)) :: ((IIf0
+    (None,
+    (List.append ((ILocalGet rc_g) :: ((ILocalSet 0) :: ((IConst (I32,
+      (Z.of_N t0))) :: ((ILocalSet rc_d) :: []))))
+      (List.append (copy_all sts) ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0
+        (None, ((ILocalGet rc_d) :: ((ILocalSet rc_r) :: ((ILocalGet
+        rc_d) :: ((ILocalSet rc_t) :: [])))), [])) :: []))))),
+    [])) :: [])))))))), [])) :: [])))
+
+(** val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let reclaim_body t0 sts =
+  List.append ((IGlobalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
+    rc_g) :: ((IGlobalGet 0) :: ((ILocalSet 0) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((IGlobalSet (Stdlib.Int.succ
+    0)) :: ((ILocalGet rc_g) :: ((ILocalSet rc_d) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet rc_f) :: []))))))))))
+    (List.append (copy_all sts) ((ILocalGet rc_d) :: ((ILocalSet
+      rc_t) :: ((IConst (I32, Big_int_Z.zero_big_int)) :: ((ILocalSet
+      rc_r) :: ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0 (None,
+      (copy_back t0 sts), [])) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      (Stdlib.Int.succ 0)) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      0) :: ((ILocalGet rc_r) :: [])))))))))))))
+
+(** val reclaim_func : Big_int_Z.big_int -> ty list list -> func **)
+
+let reclaim_func t0 sts =
+  { fn_params = []; fn_results = (I32 :: []); fn_locals =
+    (repeat I32 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))));
+    fn_body = (reclaim_body t0 sts) }
+
+(** val word_col : ty -> bool **)
+
+let word_col = function
+| TUnit -> true
+| TBool -> true
+| TInt -> true
+| _ -> false
+
+(** val add_func : wmodule -> string -> func -> wmodule **)
+
+let add_func m name0 f =
+  { wm_funcs = (List.append m.wm_funcs (f :: [])); wm_globals = m.wm_globals;
+    wm_mem_min = m.wm_mem_min; wm_mem_max = m.wm_mem_max; wm_data =
+    m.wm_data; wm_exports =
+    (List.append m.wm_exports ((name0, (EFunc (length m.wm_funcs))) :: [])) }
+
+(** val data_within :
+    wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+let data_within m lo hi =
+  forallb (fun d ->
+    (&&) (N.leb lo d.d_offset)
+      (N.leb (N.add d.d_offset (N.of_nat (length d.d_bytes))) hi))
+    m.wm_data
+
+(** val no_export : string -> wmodule -> bool **)
+
+let no_export name0 m =
+  match find_export name0 m.wm_exports with
+  | Some _ -> false
+  | None -> true
+
+(** val add_reclaim : wmodule -> ty list list -> wmodule option **)
+
+let add_reclaim m sts =
+  match m.wm_globals with
+  | [] -> None
+  | g0 :: _ ->
+    let t0 = Z.to_N g0.gl_init in
+    let hb = heap_base (length sts) in
+    if (&&)
+         ((&&)
+           ((&&)
+             ((&&)
+               ((&&)
+                 ((&&)
+                   ((&&) (forallb (forallb word_col) sts)
+                     (forallb row_size_ok sts))
+                   (calls_ok m))
+                 (Z.leb Big_int_Z.zero_big_int g0.gl_init))
+               (Z.ltb g0.gl_init
+                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))
+             (N.leb hb t0))
+           (data_within m hb t0))
+         (no_export reclaim_name m)
+    then Some (add_func m reclaim_name (reclaim_func t0 sts))
+    else None
 
 (** val show_fast :
     int -> int -> int -> int -> int -> int -> int -> int -> instr list **)

@@ -8191,11 +8191,28 @@ val istratum_secondary_h :
   secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
   option * rcache) * secondary_cache) * rec_cache
 
+type 'x srun =
+  int -> isplan -> itab -> imap -> rcache -> 'x -> secondary_cache ->
+  rec_cache -> (int -> kindex option) -> ((((itab * imap)
+  option * rcache) * 'x) * secondary_cache) * rec_cache
+
 val irun_agg :
+  'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
+  itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  int list -> (((((itab * imap)
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
+
+val irun_agg_sec :
   aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
   NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
   acache -> int list -> ((((itab * imap)
   option * rcache) * secondary_cache) * rec_cache) * acache
+
+val citick_go_aggx :
+  'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
+  list -> db -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
 
 val citick_go_agg :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
@@ -8426,6 +8443,19 @@ val enum_heads : pplan -> rel list
 val topk_heads : icplan -> rel list
 
 val tk_init : icplan -> tk_cache
+
+val istratum_topk_h :
+  int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap -> rcache
+  -> tk_cache -> secondary_cache -> rec_cache -> (int -> kindex option) ->
+  ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val run_topk : int -> (rel -> bool) -> rel list -> tk_cache srun
+
+val citick_go_aggtk :
+  aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
+  db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache
 
 val citick_go_pages :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
@@ -10591,6 +10621,8 @@ type functype = vt list * vt list
 
 val wm_types : wmodule -> functype list
 
+val find_export : string -> (string * export_desc) list -> export_desc option
+
 val b : Big_int_Z.big_int -> char
 
 val uleb_aux : int -> Big_int_Z.big_int -> char list
@@ -12380,6 +12412,52 @@ val cstep_v :
 val compile_carried_v :
   prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
   list list -> ty list list -> wmodule option
+
+val reclaim_name : string
+
+val calls_below : int -> instr -> bool
+
+val calls_ok : wmodule -> bool
+
+val rc_p : int
+
+val rc_e : int
+
+val rc_s : int
+
+val rc_l : int
+
+val rc_d : int
+
+val rc_f : int
+
+val rc_q : int
+
+val rc_g : int
+
+val rc_t : int
+
+val rc_r : int
+
+val rc_tgs : ty list list -> gty list
+
+val copy_all : ty list list -> instr list
+
+val copy_back : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_func : Big_int_Z.big_int -> ty list list -> func
+
+val word_col : ty -> bool
+
+val add_func : wmodule -> string -> func -> wmodule
+
+val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val no_export : string -> wmodule -> bool
+
+val add_reclaim : wmodule -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list

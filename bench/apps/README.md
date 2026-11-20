@@ -1,8 +1,8 @@
 # Common application benchmarks
 
-Five small OL applications, four programs for shapes real programs use
-(aggregates, a newest-20 page, join body order), eighteen retained-state
-traces, and independent handwritten OCaml controls. These complement the frozen [original suite](../README.md):
+Five small OL applications, five programs for shapes real programs use
+(aggregates, a newest-20 page, both in one program, join body order), twenty
+retained-state traces, and independent handwritten OCaml controls. These complement the frozen [original suite](../README.md):
 they ask whether a small request stays inexpensive when **unrelated state grows**.
 The implementations and deterministic seed/trace generators are in
 [appbench.ml](../../runtime/bench/appbench.ml).
@@ -73,11 +73,12 @@ changed Wasm tables still have separate costs.
 | [Tally](tally.ol) | `tally-read`, `tally-change` | 100N lines + 10N closed | A global `count()` and `sum()` (collect of a tuple per solution, then a fold) after one line opens or closes |
 | [Ledger](ledger.ol) | `ledger-read`, `ledger-change` | 100N lines, N accounts | `count`/`sum`/`min`/`max` per account kept for every account; one amount changes |
 | [Feed](feed.ol) | `feed-read`, `feed-change` | 100N posts | A newest-20 page: `collect` of every post, then `enumerate` positions `20g..20g+19`; the newest post comes and goes |
+| [Blog](blog.ol) | `blog-read`, `blog-change` | 100N posts, N authors | The feed's newest-20 page beside `count()` and `max()` per author over every post, in one program; the newest post comes and goes |
 | [Join](join_good.ol) | `join-good`, `join-bad` | 10N customers, 100N purchases, 100 products | The same three-way join with the selective input literal first ([join_good](join_good.ol)) or last ([join_bad](join_bad.ol)) |
 
 Default measured scales are 10 and 100. Add 1000 for 40,000 purchases/SKUs/jobs,
 48,000 inbox facts, or 14,000 permission facts (and 100,000 rows in the
-tally, ledger, feed and join tables). N is a population multiplier,
+tally, ledger, feed, blog and join tables). N is a population multiplier,
 not the number of rows returned. Reads visit the first, middle and last tenant
 and a missing tenant. Permission IDs are strings on purpose: the current
 two-integer-column reach shortcut does not cover this common shape.
@@ -123,6 +124,13 @@ evaluators use the actual extracted tick, without the legacy phase breakdown.
   the end; changes publish a newer post, read page 0, retract it, read page
   0, then reject a second retraction and a duplicate publish. The native
   control is an ordered map read from the front.
+- **Blog:** post `p` has time `10p` and author `p mod N` (100 posts each).
+  Reads alternate pages 0, 1, 2 and one past the end with the post count and
+  latest time of the first, middle and last author and a missing one; changes
+  publish a newer post by author 0, read page 0, then author 0, retract it,
+  read author 0, then page 0, then reject a second retraction and a duplicate
+  publish. The native control keeps the feed's ordered map and a set of times
+  per author.
 - **Join:** purchase `o` belongs to customer `o mod 10N` and product
   `7o mod 100`. Reads visit the first, middle and last customer and a missing
   one (10 rows each). The two programs differ only in their body order.

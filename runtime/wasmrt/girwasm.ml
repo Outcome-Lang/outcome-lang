@@ -61,9 +61,11 @@ let theorem_profile =
    program with its rule bodies in static order and equality indexes
    ([GirOrder.genwo]), instead of [genh_checked]'s. UNPROVED composition:
    genwo's code refines [tick] (GirOrder.genwo_tick_spec, from
-   GirSkipW.genw_tick_spec), and the compiler is the proved one, but the
-   carried-step theorem (GirWasmCarriedStep, GirWasmEndToEnd) is stated for
-   genh_checked's code only. Not under OL_WASM_LIB=proved. *)
+   GirSkipW.genw_tick_spec), and the compiler is the proved one; the step
+   theorem for genw's code (GirWasmEndToEndW.wasm_step_sound_w, flat
+   schemas) still takes the prefix's provenance as a hypothesis, is stated
+   for genwx (genwo is genwx on [ord_prog p]), and the load is not proved
+   (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
@@ -80,6 +82,19 @@ let keep_view = match Sys.getenv_opt "OL_WASM_KEEPVIEW" with
   | _ -> skip_on
 
 let reach_cache = not proved_only && (match Sys.getenv_opt "OL_WASM_FUSE" with Some ("rc" | "rc0") -> true | _ -> false) && Reachcache.enabled ()
+
+(* The in-module reclaim (the default; OL_WASM_RECLAIM_MODE=host turns it
+   off, for A/B): the carried module gets [GirWasmReclaim.add_reclaim]'s
+   "reclaim" function (carried schemas of integer, boolean and unit
+   columns), and the host calls it instead of dumping, decoding and loading
+   the tables when the carried region passes its threshold; the dump and
+   load remain the fallback (the module has no such function, the memory
+   cannot hold copy 1, or the function returns 0). Proved:
+   GirWasmReclaimSound.add_reclaim_sound (the tables kept, for any module
+   [add_reclaim] accepts) and GirWasmEndToEndReclaim (the proved profile's
+   run with reclaims). Not with the reach cache, whose reserved block lies
+   inside the carried region. *)
+let module_reclaim = Sys.getenv_opt "OL_WASM_RECLAIM_MODE" <> Some "host" && not reach_cache
 
 (* Diagnostic counters of the last registered instance: hits, misses,
    exact graph changes. Loads/reclaims clear entries but retain counters. *)
@@ -881,6 +896,53 @@ let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
   if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then C.genw_sts p
   else schemas p k.C.gk_states
 
+(* OL_WASM_RECLAIM_DROP=1 (UNPROVED; GirSkipW.genw's code only): when a
+   cache table (named by '~') has a column [GirWasmReclaim.add_reclaim]
+   does not take (a collect's list column, a string), the reclaim function
+   for the schemas with those tables' columns removed, after a prologue
+   that does to the carried tables what genw's load does: each such cache
+   table emptied (count and capacity 0), and the flags row (the last table:
+   one boolean per relation, then whether the cached heads are from a tick)
+   set as the load sets it (every relation's flag set, the last bit clear),
+   so that the next step runs every stratum, as after the host's dump and
+   load. The state tables must all have integer, boolean or unit columns.
+   Exported as "reclaim_drop", so that the host knows the next step
+   recomputes (as after a load). *)
+let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list) : C.wmodule option =
+  let word = List.for_all C.word_col in
+  let cache (r : C.rel) = String.length r > 0 && r.[0] = '~' in
+  let n = List.length sts in
+  if Sys.getenv_opt "OL_WASM_RECLAIM_DROP" <> Some "1" || n = 0 || List.length names <> n then None
+  else if not (List.for_all2 (fun r tys -> cache r || word tys) names sts) then None
+  else
+    let flags = n - 1 in
+    let flag_tys = List.nth sts flags in
+    if not (cache (List.nth names flags)) || flag_tys = [] || not (List.for_all (fun t -> t = C.TBool) flag_tys) then None
+    else
+      let sts' = List.map (fun tys -> if word tys then tys else []) sts in
+      match C.add_reclaim m sts' with
+      | None -> None
+      | Some r ->
+          let big = Big_int_Z.big_int_of_int in
+          let i32 x = C.IConst (C.I32, big x) in
+          let hdr j = 8 + 16 * j in (* GirWasm.tab_hdr *)
+          let empty = List.concat (List.mapi (fun j tys ->
+            if word tys then []
+            else [ i32 (hdr j); i32 0; C.IStore (C.I32, None, big 4);
+                   i32 (hdr j); i32 0; C.IStore (C.I32, None, big 8) ]) sts) in
+          let nf = List.length flag_tys in
+          let row = List.concat (List.init nf (fun i ->
+            [ i32 (hdr flags); C.ILoad (C.I32, None, Big_int_Z.zero_big_int);
+              i32 (if i = nf - 1 then 0 else 1); C.IStore (C.I32, None, big (4 * i)) ])) in
+          (* only when the flags table has its row *)
+          let set_flags = [ i32 (hdr flags); C.ILoad (C.I32, None, big 4); C.IIf0 (None, row, []) ] in
+          let fs = r.C.wm_funcs in
+          let nfs = List.length fs in
+          let fs' = List.mapi (fun i (f : C.func) ->
+            if i = nfs - 1 then { f with C.fn_body = empty @ set_flags @ f.C.fn_body } else f) fs in
+          let exports = List.map (fun (nm, d) -> if nm = C.reclaim_name then ("reclaim_drop", d) else (nm, d)) r.C.wm_exports in
+          Some { r with C.wm_funcs = fs'; C.wm_exports = exports }
+
 (* the module of a gcodec's three programs *)
 let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
@@ -961,6 +1023,19 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
              the step's base). An export changes no code: the module
              computes the same. Host-side until compile_carried exports it
              itself (proposed to the compiler piece). *)
+          (* the in-module reclaim (unless OL_WASM_RECLAIM_MODE=host)
+             ([GirWasmReclaim.add_reclaim]: carried schemas of integer,
+             boolean and unit columns, proved: GirWasmReclaimSound).
+             OL_WASM_RECLAIM_DROP=1 (UNPROVED, genw's code only): when only
+             cache tables (named by '~') have other columns, the reclaim
+             first does what a load does to them (genw_reclaim_drop), so
+             that [add_reclaim] accepts the rest *)
+          let m' =
+            if module_reclaim && not (not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1"))
+            then (match C.add_reclaim m' sts with
+                  | Some r -> r
+                  | None -> (match genw_reclaim_drop m' k.C.gk_states sts with Some r -> r | None -> m'))
+            else m' in
           let m' = { m' with C.wm_exports = m'.C.wm_exports @ [ ("ctop", C.EGlobal 1) ] } in
           let m' = if not (reach_cache && !has_closure) then m' else begin
             assert (List.length m'.C.wm_globals = 2);
@@ -990,6 +1065,12 @@ let traps = ref 0
 let traps_after_insert = ref 0
 let t_reclaim = ref 0.
 
+(* of those, done by the module's own reclaim (the default),
+   and the module's calls that left the region as it was (the dump and load
+   then ran) *)
+let module_reclaims = ref 0
+let module_reclaim_fallbacks = ref 0
+
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
    tables live in the instance; the host holds one marker per table, fresh
    at every load. A step or dump runs only when it is handed the markers of
@@ -1008,12 +1089,17 @@ type carried = {
 }
 
 (* The proved profile's module bytes, from the extracted entry point's
-   result itself. The only host-side change is the "ctop" export (global 1):
-   the record below is [GirWasmExport.add_export m ("ctop", EGlobal 1)],
-   whose instantiation and invocations are [m]'s
+   result itself: [GirWasmEndToEndReclaim.with_reclaim]'s module (the
+   reclaim function appended, unless OL_WASM_RECLAIM_MODE=host), with the
+   "ctop" export (global 1) added: [GirWasmExport.add_export m ("ctop",
+   EGlobal 1)], whose instantiation and invocations are [m]'s
    ([instantiate_add_export], [invoke_add_export]). *)
 let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   let m = w.C.wp_module in
+  (* the in-module reclaim: [GirWasmReclaim.add_reclaim]'s module
+     (the reclaim function appended; every other function's invocations
+     unchanged, GirWasmReclaimFuncs) *)
+  let m = if module_reclaim then (match C.add_reclaim m w.C.wp_sts with Some r -> r | None -> m) else m in
   let m' = { m with C.wm_exports = m.C.wm_exports @ [ ("ctop", C.EGlobal 1) ] } in
   match C.encode0 m' with
   | Some bytes -> Ok (string_of_chars bytes, w.C.wp_ins, w.C.wp_sts, w.C.wp_outs @ w.C.wp_sts @ w.C.wp_sts)
@@ -1028,7 +1114,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_RECLAIM_MODE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1088,6 +1174,16 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
   let* load = Wasmrt.func i "load" "i:i" in
   let* step = Wasmrt.func i "step" "i:i" in
   let* dump = Wasmrt.func i "dump" ":i" in
+  (* the in-module reclaim, when the module has one (unless OL_WASM_RECLAIM_MODE=host) *)
+  let reclaim_fn = if not module_reclaim then None else
+    match Wasmrt.func i "reclaim" ":i" with
+    | Ok f -> Some (f, false)
+    | Error _ -> (match Wasmrt.func i "reclaim_drop" ":i" with Ok f -> Some (f, true) | Error _ -> None) in
+  (* each carried table's row size, when the reclaim moves its rows (word
+     columns only: the copy 1 room is the sum of capacity times row size) *)
+  let reclaim_rows = List.map (fun tys ->
+    if List.for_all C.word_col tys then Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))))
+    else None) sts in
   let* hp = Wasmrt.global i "hp" in
   let* ctop = Wasmrt.global i "ctop" in
   (* The optional export exists only when the module actually contains a
@@ -1207,8 +1303,9 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     let h, m, c = cache_counts () in
     Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each)\n"
-      !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6));
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back)\n"
+      !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6)
+      !module_reclaims !module_reclaim_fallbacks);
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   if variant 'p' then at_exit (fun () -> !carried_prof i);
@@ -1244,12 +1341,46 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in
-        let ok =
-          (* the arena emptied first, as [reset] would *)
-          Wasmrt.global_set i hp top &&
-          match Wasmrt.call dump [||] with
-          | Some h -> (match decode c_sts h with Some facts -> load_facts facts | None -> false)
-          | None -> false
+        (* in the module: the arena from the carried top up to [top + room]
+           is copy 1's destination (global 0, the memory grown to hold it);
+           a positive result is the new carried top (global 1 and 0 both
+           set to it), 0 that the tables stayed valid but the region did not
+           shrink, so the dump and load below run as before; a trap leaves
+           no valid tables *)
+        let in_module = match reclaim_fn with
+          | None -> `Fallback
+          | Some (f, _) ->
+              (* what copy 1 moves: each moved table's capacity (the reclaim
+                 takes word columns only, so rows are all it copies), read
+                 from the headers; a table the drop variant empties moves
+                 nothing *)
+              let need = List.fold_left (fun (acc, j) sz ->
+                (match sz with
+                 | None -> acc
+                 | Some sz -> (match Wasmrt.read i (8 + 16 * j + 8) 4 with
+                     | Some b -> acc + sz * (Int32.to_int (String.get_int32_le b 0) land 0xffffffff)
+                     | None -> max_int / 4)), j + 1) (0, 0) reclaim_rows |> fst in
+              let room = 65536 + min need (max_int / 4) in
+              if top + room >= 0xffffffff || not (Wasmrt.mem_reserve i (top + room)) || not (Wasmrt.global_set i hp (top + room))
+              then `Fallback
+              else match Wasmrt.call f [||] with
+                | None -> `Trap
+                | Some r when r land 0xffffffff <> 0 -> `Done (r land 0xffffffff)
+                | Some _ -> incr module_reclaim_fallbacks; `Fallback in
+        let ok = match in_module with
+          | `Done t ->
+              incr module_reclaims; live := t - !bottom; next_base := t;
+              (* a reclaim that emptied genw's caches: the next step runs
+                 every stratum, as after a load *)
+              (match reclaim_fn with Some (_, true) -> fresh_load := true | _ -> ());
+              true
+          | `Trap -> false
+          | `Fallback ->
+              (* the arena emptied first, as [reset] would *)
+              (match Wasmrt.global_get i ctop with -1 -> false | top -> Wasmrt.global_set i hp top) &&
+              match Wasmrt.call dump [||] with
+              | Some h -> (match decode c_sts h with Some facts -> load_facts facts | None -> false)
+              | None -> false
         in
         incr reclaims;
         t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
