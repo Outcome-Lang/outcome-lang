@@ -231,6 +231,12 @@ only on a tick after `r` changed. Next rules are rewritten too.
   (sales' purchases, which price writes change, get none). Maintaining
   an index from the relation's delta needs the delta carried into the
   next tick (a change to genw's frame and its proof).
+- Measured ([bench/apps/wasm-eq-2026-11-19.md](../../../bench/apps/wasm-eq-2026-11-19.md)):
+  join-good's lookup 1.9-3.1 us at 1k, 10k and 100k purchases (was 3, 13,
+  120 us; incr 2-3 us, and 1.4-4.9 ms at 100k); inbox reads 3-4 us at
+  100k-row scale (was 41-44); jobs polls 8-10 us (was 47-53; incr 1-2:
+  each queue's jobs are still checked against the deadline). Friendzi
+  gets no index.
 
 ## In-place insertion: library congruence and the remaining suffix (2026-11-16, branch `speed/insert`, #221/#147)
 
