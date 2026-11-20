@@ -311,12 +311,13 @@ genwx's code:
   lemma (folding `XIf false a b` to `b` preserves `geval`) and the host's
   dispatch (`genc_tick` of the trigger = `genc_tick` of the general step
   when the other inputs are empty).
-- **symbols** (later): a string column used only by equality (joins,
-  negation, keys: never `<`, min/max, ordered collect or string
-  functions) is interned to an i32 at the host boundary, so its rows are
-  fixed-width and compare by integer. It needs a new semantic theorem:
-  `tick` commutes with an injective renaming of such columns, up to
-  sorting. The carried order is then by symbol, and the dump sorts back.
+- **symbols** (built opt-in, W8; see "Step 8 started: symbols" below): a
+  string column used only by equality (joins, negation, keys: never `<`,
+  min/max, ordered collect or string functions) is carried as an integer:
+  packed when at most 7 bytes, else from the host's table. The semantic
+  theorem is proved (`Symbols.sym_tick`: `tick` commutes with the
+  renaming, up to sorting). The carried order is then by symbol, and the
+  host sorts each slot back.
 
 Index selection and fixed layouts follow the same route. The compiler
 knows every access path statically (after body order), so it can choose a
@@ -528,6 +529,147 @@ Notes:
 - An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
   same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
   274.
+
+### Step 8 started: symbols (2026-11-20, branch `speed/symbols`, W8)
+
+String columns the program reads only by equality are carried as
+integers. Opt-in: `OL_WASM_SYMBOLS=1` on top of `OL_WASM_SKIP=1`
+(`OL_WASM_SYMBOLS_DIAG=1` prints the columns, `=2` the analysis's rounds).
+It stays opt-in until #257's step obligation (`step_prefix_tables_w`) closes.
+
+**The renaming.** `sg` is any involution on values (`sg (sg v) = v`) that
+maps each string of at most 7 bytes to its `pack`: its bytes plus one as
+base-257 digits, the first the lowest, so at least 0 and below 2^57
+(`sg_short`). An involution, not a host table, because the theorem needs
+both directions (the renamed program's consequences pulled back), and an
+involution makes the image of a set its preimage. Short strings are packed
+because a program may compute a string into a symbol column (Friendzi's
+lobby code is `code_of(mix(rid, c))`, guarded by `len(l) == 5`), and the
+module can compute `pack` itself (`pk_e`: 7 `OByte`s, no new primitive). A
+string of 8 bytes or more cannot be packed into an `i64` injectively, so
+the host's table (`Wasmsym`) gives it `-(1 + index)`. It only grows, so
+each answer it gave is the final table's. A rule may therefore put a
+computed string into a symbol column only when it proves the string short.
+`sg_pack` (`sg_pack_inv`, `sg_pack_short`, `sym_tick_pack`) shows the
+hypotheses can be met. The host's `sg` is `sg_pack` with the table's
+strings swapped with the negative integers. That it is an involution is
+trusted glue.
+
+**The analysis (`Symbols.sym_cols`).** It starts from every `TStr` column
+and gives columns up until each rule is `rule_ok` (a greatest fixpoint,
+`refine`, at most one round per column). The result is then checked
+(`sym_ok`), with no columns as the fallback, so `sym_cols_ok` holds of
+every program. A rule's symbol variables are those at a symbol column of a
+body atom. Each must sit only at symbol columns. It may appear in an
+expression only as one side of `=` against another symbol variable or a
+constant (`sym_eq`; the constant is renamed). It may be bound by `x = y`
+or `x = constant`. No binder may share its name. An aggregate's value
+column is never a symbol. A symbol column in a head takes a symbol
+variable, a constant, or a variable the body bounds to at most 7 bytes by a
+guard (`len(x) == k`, `<= k`, `< k`, with k at most 7). The last is
+allowed only in a rule that already creates values (`generative`), so the
+stratification check is unchanged. It is rewritten to `pk_e x`.
+`sym_prog sg C p` renames the constants, packs those heads, and makes those
+columns' declared types `TInt`.
+
+**Theorems (all "Closed under the global context").**
+- `Symbols.consequence_ren`: a rule's consequences over a set, renamed
+  (`rnf`), are the renamed rule's consequences over the renamed set.
+- `Symbols.tick_ren`: from corresponding sorted states, the renamed
+  program's tick succeeds exactly when the program's does (at the same
+  fuel: rounds correspond one to one, `saturate_ref_ren`), with
+  corresponding next state and outputs.
+- `Symbols.sym_tick` (headline): `tick` commutes with the renaming up to
+  sorting, both ways: `s2' = norm (map rnf s')`, `o2 = norm (map rnf o)`,
+  and back.
+- `Symbols.sym_cols_ok`: the analysis is sound.
+- `SymbolsGir.gens_tick_spec` / `gens_load_spec`: `genwx_tick_spec` and
+  `genwx_load_spec` for the program, through genwx's code of the renamed
+  program and a host that renames inputs and renames results back
+  (`norm (map rnf ...)`).
+- `SymbolsWasm.wasm_run_sound_sym` / `wasm_load_run_sound_sym`:
+  `wasm_run_sound_w` / `wasm_load_run_sound_w` for the renamed program's
+  module, with the same open premise `step_prefix_tables_w` (a Section
+  hypothesis): any number of ticks, renamed back, agree with the program's
+  `tick` (`ticks_agree_sym`).
+
+**The host.** `Girwasm.prepare_symbols` compiles genwx's code of
+`sym_prog sg (sym_cols p) p` (through `SymbolsGir.gens`, which checks
+`wf_prog` of both programs). It registers that module under the program's
+own genwx code, so `GirServer`, appbench and the reference paths are
+unchanged. `symbols_carried` renames each tick's input slots and the loaded
+state on the way in, and the step's and the dump's rows back, each slot
+sorted again (`Wasmsym.slots`, trusted glue equal to `norm (map rnf
+...)` slot by slot). The module's own reclaim (dump and load inside the
+instance) stays in the renamed space. Coupling with the reclaim work: a
+symbol column is a word column (8 bytes, no string payload), so the
+in-module reclaim moves those rows by copy 1. Interned strings are not in
+the arena at all.
+
+**Measured (2026-11-20, shared machine: other agents' builds and
+benchmarks ran throughout, so the timings are noisy; the instruction
+counts are not).** Friendzi, `fzprof friendzi.ol L 8 2`, skip path
+unfused (`OL_WASM_VARIANT=p`, `OL_WASM_PROF=1`, one launch each through
+`benchq -Kind headless -Cores 2` and `speed_pin.sh`):
+
+| | 10 lobbies off | 10 lobbies on | 50 lobbies off | 50 lobbies on |
+|---|---:|---:|---:|---:|
+| Wasm instructions | 136.7 M | 82.9 M | 2,350 M | 1,155 M |
+| `f1` (string compare) | 38.9% | 2.9% | 49.4% | 2.1% |
+| module step (us) | 170 (median of 3) | 139 (median of 3) | 473 | 266 |
+
+String-keyed binary searches became integer ones (`PBsearch [arr<(int,
+...)>; int]`). What is left at 50 lobbies is the next-state table rebuilds
+(`PArr(PMergeRows(...))`, about 20%), grouping (`PSortPairs`, 7.5%) and
+the binary searches (about 20%): delta states and per-lobby strata (steps
+3 and 7).
+
+Mean tick per event, same-launch ratio to incr. Six launches in two sets
+of three, backend order rotated (`scratch/symbols/fz_run.sh`,
+`fzparse.py`). `skip` and `skipf` are without symbols, `syms` and `symfs`
+with them:
+
+| | skip | skipf | syms | symfs |
+|---|---:|---:|---:|---:|
+| 10 lobbies, launches 1-3 | 1.03 | 1.26 | 1.26 | 1.22 |
+| 10 lobbies, launches 4-6 | 1.27 | 1.84 | 1.01 | 1.13 |
+| 10 lobbies, all six | 1.14 | 1.51 | 1.14 | 1.18 |
+| 50 lobbies, launches 1-3 | 1.54 | 1.26 | 1.03 | 1.02 |
+| 50 lobbies, launches 4-6 | 1.08 | 1.12 | 0.80 | 0.92 |
+| 50 lobbies, all six | 1.37 | 1.19 | 0.97 | 0.99 |
+
+The individual ratios ranged from 0.6 to 3.3 under the load. At 50
+lobbies symbols took the skip path from above incr to about incr in every
+launch. At 10 lobbies the module step is 18% shorter, but the launches
+cannot tell the end-to-end tick apart from the skip path's. Agreement:
+`OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2` with
+`OL_WASM_SYMBOLS=1`, unfused and fused: 438 of 438 ticks equal each,
+nothing differs. 138 columns are symbols, among them the lobby code, which
+the program computes with a length guard.
+
+appbench, N=1000, `wasm-skip` without and with symbols (two launches each,
+alternating; outputs checked before timing): acl-read 7.3 / 9.1 to 3.7 /
+3.1 us, acl-revoke 13.7 / 17.1 to 6.1 / 4.3 (incr 7.5-10.3), inbox-change
+152 / 130 to 18.3 / 14.4 (incr 4.1-4.4), inbox-read 4.9 / 4.5 to 4.0 /
+4.0, join-good 4.5 / 2.0 to 2.5 / 2.3. join-bad did not change (body
+order). `APPBENCH_BACKENDS='wasm-skip wasm-skip-fused' OL_WASM_SYMBOLS=1
+bash bench/apps/docker.sh check` passes, all 20 profiles. acl (15
+columns), inbox (2) and join (2) use symbols; the other apps have none.
+
+**Open (next steps, in order):**
+- The host glue is trusted: `Wasmsym.sg` is an involution, and
+  `Wasmsym.slots` is `norm (map rnf ...)` slot by slot. Extracting the
+  slot renaming from Rocq would leave only the table trusted.
+- The table only grows. Every distinct string of 8 bytes or more seen at a
+  symbol column stays, and Friendzi's `ws_msg.text` is one. Rebuilding the
+  table at a reclaim would bound it: dump and decode, then a new table with
+  the program's constants interned again in the same order, so the
+  module's constants keep their ids, then encode and load.
+- Composition with `GirServer`: the symbols module is registered under the
+  program's own genwx code, so `gst_tick_spec` covers it only through the
+  hook. A `KS` kind would carry the renamed tables in the proved dispatch.
+- End to end it waits on #257's `step_prefix_tables_w`, as
+  `wasm_run_sound_w` does.
 
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
