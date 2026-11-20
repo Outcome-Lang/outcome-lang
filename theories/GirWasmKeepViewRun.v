@@ -460,160 +460,87 @@ End View.
 Print Assumptions keep_low_wp.
 Print Assumptions keep_view_wp.
 
-(** ** The prologue: counts and saved row pointers *)
+(** ** The saved row pointers ([saves], the step's first code) *)
 
-(** [counts_pro_v]'s state: [counts_pro]'s ([GirWasmCarriedCounts]), and
-    each table's row pointer at the step's start in its [kps] local. *)
-Fixpoint counts_state_v (j : nat) (ks kps : list nat) (s : state) : state :=
-  match ks, kps with
-  | k :: ks', kp0 :: kps' =>
-      counts_state_v (S j) ks' kps'
-        (setl (count_state j k s) kp0 (V32 (ld (mem_bytes (s_mem s)) (tab_hdr j) 4)))
-  | _, _ => s
+(** [saves]'s state: each [kps] local holds its table's row pointer (word
+    0 of its header) in the memory [m] the saves read. *)
+Fixpoint saved_state (m : N -> byte) (j : nat) (kps : list nat) (s : state) : state :=
+  match kps with
+  | kp :: r => saved_state m (S j) r (setl s kp (V32 (ld m (tab_hdr j) 4)))
+  | [] => s
   end.
 
-Lemma counts_pro_v_wp : forall ks kps j M run rest s st Q,
-  List.length kps = List.length ks -> NoDup (ks ++ kps) ->
-  (tab_hdr (j + List.length ks) <= mem_size (s_mem s))%N ->
-  (tab_hdr (j + List.length ks) < 2 ^ 32)%N ->
-  (forall k, In k (ks ++ kps) -> exists z, lv s k (V32 z)) ->
-  wp M run rest (counts_state_v j ks kps s) st Q ->
-  wp M run (counts_pro_v j ks kps ++ rest) s st Q.
+Lemma saved_state_mem : forall m kps j s, s_mem (saved_state m j kps s) = s_mem s.
+Proof. intros m kps. induction kps as [|k r IH]; intros j s; [reflexivity |]. cbn [saved_state]. rewrite IH. reflexivity. Qed.
+
+Lemma saved_state_globals : forall m kps j s, s_globals (saved_state m j kps s) = s_globals s.
+Proof. intros m kps. induction kps as [|k r IH]; intros j s; [reflexivity |]. cbn [saved_state]. rewrite IH. reflexivity. Qed.
+
+Lemma saved_typed : forall s kps k v, (forall k', In k' kps -> exists z, lv s k' (V32 z)) ->
+  (exists z, lv s k (V32 z)) -> forall k', In k' kps -> exists z, lv (setl s k (V32 v)) k' (V32 z).
 Proof.
-  induction ks as [|k ks IH]; intros kps j M run rest s st Q Lk Nd Hb H32 Hks W.
-  - destruct kps; [exact W | discriminate].
-  - destruct kps as [|kp0 kps]; [discriminate |]. injection Lk as Lk.
-    destruct (Hks k (or_introl eq_refl)) as [z K].
-    destruct (Hks kp0 (or_intror (in_or_app ks (kp0 :: kps) kp0 (or_intror (in_eq kp0 kps))))) as [z0 K0].
-    assert (Nk : ~ In k (ks ++ kp0 :: kps)) by (inversion Nd; assumption).
-    assert (Nd1 : NoDup (ks ++ kp0 :: kps)) by (inversion Nd; assumption).
-    assert (Np : ~ In kp0 (ks ++ kps)).
-    { intros I. apply (NoDup_remove_2 ks kps kp0 Nd1). exact I. }
-    assert (Nd2 : NoDup (ks ++ kps)) by exact (NoDup_remove_1 ks kps kp0 Nd1).
-    assert (Ne : kp0 <> k) by (intros ->; apply Nk; apply in_or_app; right; left; reflexivity).
-    assert (Hj : (tab_hdr j + 16 <= mem_size (s_mem s))%N).
-    { unfold tab_hdr, tab_base in *. cbn [List.length] in Hb. lia. }
-    assert (Rj : (0 <= Z.of_N (tab_hdr j) < 2 ^ 32)%Z).
-    { unfold tab_hdr, tab_base in *. cbn [List.length] in H32. lia. }
-    cbn [counts_pro_v app].
-    apply wp_cons. cbn [step exec_basic mkval]. rewrite (GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; exact Rj).
-    apply wp_load32; [exact Rj | rewrite N2Z.id; lia |]. rewrite N2Z.id.
-    apply (wp_lset' M run k _ s st Q (V32 (ld (mem_bytes (s_mem s)) (tab_hdr j + 4) 4)) (V32 z) K eq_refl).
-    apply wp_cons. cbn [step exec_basic mkval]. rewrite (GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; exact Rj).
-    apply wp_lget with (w := V32 (ld (mem_bytes (s_mem s)) (tab_hdr j + 4) 4)).
-    + eapply lv_setl_same. exact K.
-    + apply wp_store32; [exact Rj | rewrite N2Z.id, setl_mem; lia |].
-      rewrite N2Z.id, wrap32_ld, setl_mem.
-      change (wp M run (IConst I32 (Z.of_N (tab_hdr j)) :: ILoad I32 None 0 :: ILocalSet kp0 :: counts_pro_v (S j) ks kps ++ rest) (count_state j k s) st Q).
-      cbn [counts_state_v] in W.
-      assert (Ld0 : ld (mem_bytes (s_mem (count_state j k s))) (tab_hdr j) 4 = ld (mem_bytes (s_mem s)) (tab_hdr j) 4).
-      { apply ld_ext. intros x Hx. cbn [count_state with_mem s_mem mem_bytes]. apply mark_count_out. lia. }
-      assert (L1 : forall i u, i <> k -> lv s i u -> lv (count_state j k s) i u).
-      { intros i u Ni Li. exact (lv_setl_other s k _ (V32 z) i u K Ni Li). }
-      assert (Ms1 : mem_size (s_mem (count_state j k s)) = mem_size (s_mem s)) by reflexivity.
-      revert W Ld0 L1 Ms1. generalize (count_state j k s) as s1. intros s1 W Ld0 L1 Ms1.
-      apply wp_cons. cbn [step exec_basic mkval]. rewrite (GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; exact Rj).
-      apply wp_load32; [exact Rj | rewrite N2Z.id, Ms1; lia |]. rewrite N2Z.id, N.add_0_r, Ld0.
-      apply (wp_lset' M run kp0 _ s1 st Q (V32 (ld (mem_bytes (s_mem s)) (tab_hdr j) 4)) (V32 z0) (L1 kp0 _ Ne K0) eq_refl).
-      apply (IH kps (S j) M run rest _ st Q Lk Nd2).
-      * rewrite setl_mem, Ms1.
-        replace (S j + List.length ks)%nat with (j + List.length (k :: ks))%nat by (cbn [List.length]; lia). exact Hb.
-      * replace (S j + List.length ks)%nat with (j + List.length (k :: ks))%nat by (cbn [List.length]; lia). exact H32.
-      * intros i Hi.
-        assert (Nik : i <> k) by (intros ->; apply Nk; apply in_or_app;
-          apply in_app_or in Hi; destruct Hi as [Hi | Hi]; [left; exact Hi | right; right; exact Hi]).
-        assert (Nip : i <> kp0) by (intros ->; apply Np; exact Hi).
-        assert (Hi' : In i (k :: ks ++ kp0 :: kps)).
-        { right. apply in_or_app. apply in_app_or in Hi. destruct Hi as [Hi | Hi]; [left; exact Hi | right; right; exact Hi]. }
-        destruct (Hks i Hi') as [u Lu]. exists u.
-        exact (lv_setl_other s1 kp0 _ (V32 z0) i _ (L1 kp0 _ Ne K0) Nip (L1 i _ Nik Lu)).
-      * exact W.
+  intros s kps k v H [z0 K] k' Hk'. destruct (Nat.eq_dec k' k) as [-> | Ne].
+  - exists v. exact (lv_setl_same _ _ _ _ K).
+  - destruct (H k' Hk') as [z Z]. exists z. exact (lv_setl_other _ _ _ _ _ _ K Ne Z).
 Qed.
 
-Lemma counts_state_v_mem : forall ks kps j s, List.length kps = List.length ks ->
-  mem_bytes (s_mem (counts_state_v j ks kps s)) = mark_counts j (List.length ks) (mem_bytes (s_mem s)).
+Lemma saved_state_types : forall m kps j s, (forall k, In k kps -> exists z, lv s k (V32 z)) ->
+  map typeof (s_locals (saved_state m j kps s)) = map typeof (s_locals s).
 Proof.
-  induction ks as [|k ks IH]; intros [|kp0 kps] j s Lk; try discriminate; [reflexivity |].
-  injection Lk as Lk. cbn [counts_state_v List.length mark_counts]. rewrite IH by exact Lk.
-  rewrite setl_mem. reflexivity.
+  intros m kps. induction kps as [|k r IH]; intros j s H; [reflexivity |]. cbn [saved_state].
+  destruct (H k (or_introl eq_refl)) as [z K].
+  rewrite IH.
+  - exact (typeof_setl s k (V32 (ld m (tab_hdr j) 4)) (V32 z) K eq_refl).
+  - exact (saved_typed s r k _ (fun k' Hk => H k' (or_intror Hk)) (ex_intro _ z K)).
 Qed.
 
-Lemma counts_state_v_globals : forall ks kps j s, s_globals (counts_state_v j ks kps s) = s_globals s.
+Lemma saved_state_other : forall m kps j s x, (forall k, In k kps -> exists z, lv s k (V32 z)) -> ~ In x kps ->
+  nth_error (s_locals (saved_state m j kps s)) x = nth_error (s_locals s) x.
 Proof.
-  induction ks as [|k ks IH]; intros [|kp0 kps] j s; try reflexivity.
-  cbn [counts_state_v]. rewrite IH, setl_globals. unfold count_state, with_mem. cbn [s_globals]. apply setl_globals.
+  intros m kps. induction kps as [|k r IH]; intros j s x H Nx; [reflexivity |]. cbn [saved_state].
+  destruct (H k (or_introl eq_refl)) as [z K].
+  rewrite IH.
+  - apply (setl_ne s k _ x (V32 z) K). intros ->. apply Nx. left. reflexivity.
+  - exact (saved_typed s r k _ (fun k' Hk => H k' (or_intror Hk)) (ex_intro _ z K)).
+  - intros Hx. apply Nx. right. exact Hx.
 Qed.
 
-(** Each saved local holds its table's row pointer at the start. *)
-Lemma counts_state_v_saved : forall ks kps j s, List.length kps = List.length ks -> NoDup (ks ++ kps) ->
-  (forall k, In k (ks ++ kps) -> exists z, lv s k (V32 z)) ->
-  forall i kp0, nth_error kps i = Some kp0 ->
-    lv (counts_state_v j ks kps s) kp0 (V32 (ld (mem_bytes (s_mem s)) (tab_hdr (j + i)) 4)).
+(** Each saved local holds its table's row pointer. *)
+Lemma saved_state_saved : forall m kps j s, NoDup kps -> (forall k, In k kps -> exists z, lv s k (V32 z)) ->
+  forall i kp, nth_error kps i = Some kp -> lv (saved_state m j kps s) kp (V32 (ld m (tab_hdr (j + i)) 4)).
 Proof.
-  induction ks as [|k ks IH]; intros [|kp1 kps] j s Lk Nd Hks i kp0 Ei; try discriminate;
-    [destruct i; discriminate |].
-  injection Lk as Lk. cbn [counts_state_v].
-  assert (Nk : ~ In k (ks ++ kp1 :: kps)) by (inversion Nd; assumption).
-  assert (Nd1 : NoDup (ks ++ kp1 :: kps)) by (inversion Nd; assumption).
-  assert (Np : ~ In kp1 (ks ++ kps)) by (intros I; apply (NoDup_remove_2 ks kps kp1 Nd1); exact I).
-  assert (Nd2 : NoDup (ks ++ kps)) by exact (NoDup_remove_1 ks kps kp1 Nd1).
-  assert (Ne : kp1 <> k) by (intros ->; apply Nk; apply in_or_app; right; left; reflexivity).
-  destruct (Hks k (or_introl eq_refl)) as [z K].
-  destruct (Hks kp1 (or_intror (in_or_app ks (kp1 :: kps) kp1 (or_intror (in_eq kp1 kps))))) as [z1 K1].
-  set (s1 := setl (count_state j k s) kp1 (V32 (ld (mem_bytes (s_mem s)) (tab_hdr j) 4))).
-  assert (Lc : forall i' u, i' <> k -> lv s i' u -> lv (count_state j k s) i' u).
-  { intros i' u Ni Li. exact (lv_setl_other s k _ (V32 z) i' u K Ni Li). }
-  assert (Lks : forall k', In k' (ks ++ kps) -> exists z', lv s1 k' (V32 z')).
-  { intros k' Hk'.
-    assert (Nik : k' <> k) by (intros ->; apply Nk; apply in_or_app;
-      apply in_app_or in Hk'; destruct Hk' as [H | H]; [left; exact H | right; right; exact H]).
-    assert (Nip : k' <> kp1) by (intros ->; apply Np; exact Hk').
-    assert (Hk'' : In k' (k :: ks ++ kp1 :: kps)).
-    { right. apply in_or_app. apply in_app_or in Hk'. destruct Hk' as [H | H]; [left; exact H | right; right; exact H]. }
-    destruct (Hks k' Hk'') as [u Lu]. exists u.
-    exact (lv_setl_other _ kp1 _ (V32 z1) k' _ (Lc kp1 _ Ne K1) Nip (Lc k' _ Nik Lu)). }
+  intros m kps. induction kps as [|k r IH]; intros j s Nd H i kp Ei; [destruct i; discriminate |].
+  cbn [saved_state]. inversion Nd as [| k0 r0 Nk Nd']. subst k0 r0.
+  destruct (H k (or_introl eq_refl)) as [z K].
+  pose proof (saved_typed s r k (ld m (tab_hdr j) 4) (fun k' Hk => H k' (or_intror Hk)) (ex_intro _ z K)) as T.
   destruct i as [|i].
-  - injection Ei as <-. rewrite Nat.add_0_r.
-    (* the later saves and counts do not write kp1 *)
-    assert (Keep : forall ks' kps' j' s', NoDup (ks' ++ kps') -> ~ In kp1 (ks' ++ kps') ->
-      List.length kps' = List.length ks' -> forall v, lv s' kp1 v ->
-      (forall k', In k' (ks' ++ kps') -> exists z', lv s' k' (V32 z')) ->
-      lv (counts_state_v j' ks' kps' s') kp1 v).
-    { induction ks' as [|k' ks' IH']; intros [|kp' kps'] j' s' Nd' Ni' Lk' v Lv Hk';
-        try discriminate; [exact Lv |].
-      injection Lk' as Lk'. cbn [counts_state_v].
-      assert (N1 : NoDup (ks' ++ kp' :: kps')) by (inversion Nd'; assumption).
-      assert (N2 : NoDup (ks' ++ kps')) by exact (NoDup_remove_1 ks' kps' kp' N1).
-      assert (Nkk : ~ In k' (ks' ++ kp' :: kps')) by (inversion Nd'; assumption).
-      assert (Nkp : ~ In kp' (ks' ++ kps')) by (intros I; apply (NoDup_remove_2 ks' kps' kp' N1); exact I).
-      assert (Nek : kp' <> k') by (intros ->; apply Nkk; apply in_or_app; right; left; reflexivity).
-      assert (N1k : kp1 <> k') by (intros ->; apply Ni'; left; reflexivity).
-      assert (N1p : kp1 <> kp') by (intros ->; apply Ni'; right; apply in_or_app; right; left; reflexivity).
-      destruct (Hk' k' (or_introl eq_refl)) as [zk Kk].
-      destruct (Hk' kp' (or_intror (in_or_app ks' (kp' :: kps') kp' (or_intror (in_eq kp' kps'))))) as [zp Kp'].
-      assert (Lc' : forall i' u, i' <> k' -> lv s' i' u -> lv (count_state j' k' s') i' u).
-      { intros i' u Ni Li. exact (lv_setl_other s' k' _ (V32 zk) i' u Kk Ni Li). }
-      apply IH'; [exact N2 | | exact Lk' | |].
-      - intros I. apply Ni'. right. apply in_or_app. apply in_app_or in I.
-        destruct I as [I | I]; [left; exact I | right; right; exact I].
-      - exact (lv_setl_other _ kp' _ (V32 zp) kp1 v (Lc' kp' _ Nek Kp') N1p (Lc' kp1 v N1k Lv)).
-      - intros k'' Hk''.
-        assert (Nik : k'' <> k') by (intros ->; apply Nkk; apply in_or_app;
-          apply in_app_or in Hk''; destruct Hk'' as [H | H]; [left; exact H | right; right; exact H]).
-        assert (Nip : k'' <> kp') by (intros ->; apply Nkp; exact Hk'').
-        assert (H3 : In k'' (k' :: ks' ++ kp' :: kps')).
-        { right. apply in_or_app. apply in_app_or in Hk''. destruct Hk'' as [H | H]; [left; exact H | right; right; exact H]. }
-        destruct (Hk' k'' H3) as [u Lu]. exists u.
-        exact (lv_setl_other _ kp' _ (V32 zp) k'' _ (Lc' kp' _ Nek Kp') Nip (Lc' k'' _ Nik Lu)). }
-    apply (Keep ks kps (S j) s1 Nd2 Np Lk); [| exact Lks].
-    exact (lv_setl_same _ kp1 _ (V32 z1) (Lc kp1 _ Ne K1)).
-  - cbn [nth_error] in Ei.
-    replace (j + S i)%nat with (S j + i)%nat by lia.
-    assert (Mem : ld (mem_bytes (s_mem s1)) (tab_hdr (S j + i)) 4 = ld (mem_bytes (s_mem s)) (tab_hdr (S j + i)) 4).
-    { apply ld_ext. intros x Hx. unfold s1, count_state. rewrite setl_mem. cbn [with_mem s_mem mem_bytes].
-      apply mark_count_header with (i := (S j + i)%nat). lia. }
-    rewrite <- Mem. exact (IH kps (S j) s1 Lk Nd2 Lks i kp0 Ei).
+  - injection Ei as <-. unfold lv. rewrite (saved_state_other m r (S j) _ k T Nk).
+    rewrite Nat.add_0_r. exact (lv_setl_same _ _ _ _ K).
+  - cbn [nth_error] in Ei. replace (j + S i)%nat with (S j + i)%nat by lia. exact (IH (S j) _ Nd' T i kp Ei).
 Qed.
 
-Print Assumptions counts_pro_v_wp.
-Print Assumptions counts_state_v_saved.
+Lemma saves_wp : forall kps j M run rest s st Q,
+  (tab_hdr (j + List.length kps) <= mem_size (s_mem s))%N -> (tab_hdr (j + List.length kps) < 2 ^ 32)%N ->
+  (forall k, In k kps -> exists z, lv s k (V32 z)) ->
+  wp M run rest (saved_state (mem_bytes (s_mem s)) j kps s) st Q ->
+  wp M run (saves j kps ++ rest) s st Q.
+Proof.
+  induction kps as [|k r IH]; intros j M run rest s st Q Hb H32 Hk W; [exact W |].
+  destruct (Hk k (or_introl eq_refl)) as [z K].
+  assert (Hj : (tab_hdr j + 16 <= mem_size (s_mem s))%N).
+  { unfold tab_hdr, tab_base in *. cbn [List.length] in Hb. lia. }
+  assert (Rj : (0 <= Z.of_N (tab_hdr j) < 2 ^ 32)%Z).
+  { unfold tab_hdr, tab_base in *. cbn [List.length] in H32. lia. }
+  cbn [saves app].
+  apply wp_cons. cbn [step exec_basic mkval]. rewrite (GirWasmAlloc.wrap_small I32) by (rewrite GirWasmAlloc.modulus32; exact Rj).
+  apply wp_load32; [exact Rj | rewrite N2Z.id; lia |]. rewrite N2Z.id, N.add_0_r.
+  apply (wp_lset' M run k _ s st Q (V32 (ld (mem_bytes (s_mem s)) (tab_hdr j) 4)) (V32 z) K eq_refl).
+  apply (IH (S j) M run rest _ st Q).
+  - rewrite setl_mem. replace (S j + List.length r)%nat with (j + List.length (k :: r))%nat by (cbn [List.length]; lia). exact Hb.
+  - replace (S j + List.length r)%nat with (j + List.length (k :: r))%nat by (cbn [List.length]; lia). exact H32.
+  - exact (saved_typed s r k _ (fun k' Hk' => Hk k' (or_intror Hk')) (ex_intro _ z K)).
+  - rewrite setl_mem. cbn [saved_state] in W. exact W.
+Qed.
+
+Print Assumptions saves_wp.
+Print Assumptions saved_state_saved.
