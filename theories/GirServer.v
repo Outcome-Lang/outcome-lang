@@ -26,7 +26,7 @@
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes IncrProof IncrState Carried.
-From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex GirDeltaSub GirDelta.
+From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex GirDeltaSub GirDelta GirDeltaOrder.
 Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
@@ -100,9 +100,9 @@ Qed.
     (in place, [KH]), [GirSkip.genm] (strata skipped when what they
     depend on did not change, [KM]), or [GirIndex.genwx] ([GirSkipW.genw]:
     genm's skipping with only tables carried, the shape the Wasm backend
-    compiles, on the program with equality indexes, [KW]), or [GirDelta.gendx]
-    (genwx's frame with each delta state carried as a base and two
-    overlays, [KD]). *)
+    compiles, on the program with equality indexes, [KW]), or [GirDeltaOrder.gendo]
+    ([GirDelta.gendx]: genwx's frame with each delta state carried as a base and two
+    overlays, after reordering next rules to read this tick's inputs first, [KD]). *)
 Inductive gkind : Type := KC | KH | KM | KW | KD.
 
 Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) :=
@@ -111,7 +111,7 @@ Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) 
   | KH => option_map (fun g => (g, KH)) (genh_checked fuel p)
   | KM => option_map (fun g => (g, KM)) (genm fuel p)
   | KW => option_map (fun g => (g, KW)) (genwx fuel p)
-  | KD => option_map (fun g => (g, KD)) (gendx fuel p)
+  | KD => option_map (fun g => (g, KD)) (gendo fuel p)
   end.
 
 Record gst : Type := mk_gst {
@@ -228,7 +228,7 @@ Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : 
   | KH => crep p (map erase t) s
   | KM => crepm fuel p t s
   | KW => crepw fuel (ix_prog p) t s
-  | KD => crepd fuel (ix_prog p) t s
+  | KD => crepd fuel (gendo_prog p) t s
   end.
 
 Definition gst_ok (c : gst) : Prop :=
@@ -242,7 +242,7 @@ Definition gst_ok (c : gst) : Prop :=
 Lemma gmode_kind : forall fuel p kd g kd', gmode fuel p kd = Some (g, kd') -> kd' = kd.
 Proof.
   intros fuel p kd g kd' E. destruct kd; cbn in E;
-    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genwx fuel p) | destruct (gendx fuel p)];
+    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genwx fuel p) | destruct (gendo fuel p)];
     cbn in E; try discriminate; injection E as _ <-; reflexivity.
 Qed.
 
@@ -317,8 +317,8 @@ Proof.
     exact (genm_load_spec _ _ _ _ _ Eh So Sr H).
   - destruct (genwx fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
     exact (genwx_load_spec _ _ _ _ _ Eh So Sr H).
-  - destruct (gendx fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
-    exact (gendx_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (gendo fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (gendo_load_spec _ _ _ _ _ Eh So Sr H).
 Qed.
 
 (** What the tables stand for is sorted. *)
@@ -368,8 +368,8 @@ Proof.
     exact (genm_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
   - destruct (genwx fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
     exact (genwx_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
-  - destruct (gendx fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
-    exact (gendx_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
+  - destruct (gendo fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (gendo_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
 Qed.
 
 Theorem gst_tick_spec : forall c own inputs, gst_ok c ->

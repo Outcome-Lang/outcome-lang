@@ -65,11 +65,12 @@ let theorem_profile =
    load is not proved (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
-(* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDelta.gendx]'s code instead of
+(* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDeltaOrder.gendo]'s code (GirDelta.gendx
+   on the program with next rules that read this tick's inputs first) instead of
    genwx's: each delta state carried as a base and two overlays (added and
    removed rows), read and updated through them (docs/archive/research/
    wasm_backend.md, "Compiled incremental maintenance", step 3). Opt-in as
-   genw is: the GIR theorems are GirDelta's, the Wasm composition (#257) is
+   genw is: the GIR theorems are GirDelta's and GirDeltaOrder's, the Wasm composition (#257) is
    not proved for it. *)
 let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 
@@ -1467,9 +1468,9 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
   else if delta_on then
-    match C.gendx fuel p with
-    | None -> Error "no overlay code for this program (GirDelta.gendx)"
-    | Some k -> prepare_carried ?cache_dir (C.ix_prog p) k
+    match C.gendo fuel p with
+    | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
+    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
   else if skip_on then
     match C.genwx fuel p with
     | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"

@@ -464,31 +464,42 @@ measurement only).
   instance (`docker.sh check` passes all 18 profiles on `wasm-delta` and
   `wasm-delta-fused`).
 
-Not done (next steps, in order):
-1. `gend_tick_spec` (GirDelta.v): genw_tick_spec's proof with the ghost
-   globals `gupd G Dov` after `pre` (orel holds by construction from the
-   carried `oinv` and the ovls' length check), `dsub_defs` for the strata
-   and `wstrata_ok` on the ghost, `dnext_ok` for the next state, then the
-   main tuple as genw's (outputs and head tables are not in `Dov`).
-2. `gendx_load_spec`/`gendx_tick_spec` as `genwx_by_*` (GirIndex shape).
-3. GirServer: kind `KD` with `gmode KD = gendx`, `gtabs_ok KD = crepd`,
-   `pre_in KD = ix_strip`; server.ml selects it with `OL_WASM_DELTA=1`
-   (until then the server and fzprof run genwx's hooks, so Friendzi does
-   not exercise gend).
-4. Sales price writes stay at about 300 us: the generator rule
-   `next purchase(o, c, s, a) :- purchase(o, c, s, _), revised(o, a)`
-   scans every purchase before probing `revised`; `sord_rule` scores both
-   atoms alike and keeps the order. Needs a static order that puts atoms
-   of relations derived from this tick's inputs first (body-order ticket).
-5. A keyed overlay probe costs four extra searches plus the events'
-   merge and fold, paid per outer row when a delta state is probed in an
-   inner loop: tally's `open_lines(count()) :- line(o, _, _), not
-   closed(o)` probes `closed` 100k times, and tally-change's reads are
-   14-22% slower than wasm-skip. Fix: when both overlay windows are empty
-   (`lP = hP`, `lM = hM`), scan the base window directly (events `[]`, so
-   `ocore` is that segment: a short addition to `oscan_ok`). Also on the
-   no-change next state, return the tick's overlays instead of fresh
-   copies (feed's last tick 3.1 -> 6.9 us).
+Done in the second session (same branch):
+- The tick: `gend_tick_spec` (GirDelta.v) is genw_tick_spec's proof with
+  a ghost. After the step's prefix, `gupd Dov` replaces each overlaid
+  table by the table its base and overlays stand for: each delta state's
+  tick table (at `n + nc + i`) and its carried view (at `gv0 + j`).
+  `gupd_orel` gives `orel` from the carried `oinv` and the tick's
+  overlays (empty, with the whole table's length checked, when the inputs
+  have facts of the relation). The strata run on the ghost (`dsub_defs`,
+  `wstrata_ok`), the next state on the real globals (`dnext_ok`). The
+  step's tuple reads only tables no entry overlays: a stratum sets its
+  heads' tables at fresh globals (`wstrata_fresh`), so an output's or a
+  cached head's table is never a base. `dnext_ops` and `novs_nth` place
+  each delta state's next overlays among the carried tables.
+  `gendx_load_spec` and `gendx_tick_spec` restate both on the program
+  with equality indexes. Closed.
+- Reads: `ocore` scans the base's window directly when both overlay
+  windows are empty (`owin_empty`: each window's two bounds are equal),
+  and between the events otherwise (`ocore_ev`); `ocore_ok` covers both,
+  so `dsub_ok` is unchanged.
+- Next state: a block that removed and added no row returns the tick's
+  overlays themselves, not fresh copies (`cgd_upd`; `cgd_block` reproved).
+- Body order (`theories/GirDeltaOrder.v`): `iord_rule` is `sord_rule`'s
+  greedy order with one more cheap scan, a relation each of whose rules
+  reads an input or such a relation (`inp_rels`: it has facts only on a
+  tick with inputs). It reorders only next rules, and only when fewer
+  relations are read slowly and both orders type. sales' and ledger's
+  `next r(o, ...) :- r(o, ...), revised(o, a)` then read `revised` first
+  and look `r` up by key. `tick_iord_prog` from `apply_rule_iff` and
+  `consequence_body`. `gendo = gendx ∘ iord_prog`, with `gendo_load_spec`
+  and `gendo_tick_spec`. speed/genwo's `GirOrder.tick_map_rules` proves
+  the same kind of rewrite for every rule; once it lands, this score can
+  become a case of its `ord_rr`.
+- Server: `GirServer` kind `KD` (`gmode` = gendo, `gtabs_ok` = `crepd` on
+  `gendo_prog p`, `pre_in` = `ix_strip`); `gst_tick_spec` is unchanged and
+  closed. server.ml picks KD for `OL_GEN_KIND=w` with `OL_WASM_SKIP=1
+  OL_WASM_DELTA=1`; girwasm.ml and appbench compile gendo's code.
 
 Measured (N=1000, `APPBENCH_TICK_US=1`, per-position medians of 11
 cycles, then the median of 3 benchq launches with the backend order

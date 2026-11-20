@@ -45854,6 +45854,102 @@ let gendx fuel p =
 let gendx_sts p =
   gend_sts (ix_prog p)
 
+(** val body_pos : literal list -> rel list **)
+
+let body_pos ls0 =
+  List.concat_map (fun l0 -> match l0 with
+                             | LPos (y, _) -> y :: []
+                             | _ -> [])
+    ls0
+
+(** val inp_step : reldecl list -> rel list -> rule list -> rel list **)
+
+let inp_step d acc rs =
+  List.append acc
+    (List.filter (fun h ->
+      forallb (fun r ->
+        (||)
+          (negb ((fun (a : string) b -> a == b || String.equal a b) r.head h))
+          (existsb (fun y -> (||) (ord_input d y) (mem0 y acc))
+            (body_pos r.body)))
+        rs)
+      (dedup_rels (List.map (fun r -> r.head) rs)))
+
+(** val inp_rels : prog -> rel list **)
+
+let inp_rels p =
+  fold_left (inp_step p.decls) p.strata []
+
+(** val iord_score :
+    reldecl list -> rel list -> rel list -> string list -> literal -> int
+    option **)
+
+let iord_score d inr ixr b0 l0 = match l0 with
+| LPos (r, ps) ->
+  Some
+    (if (&&) (first_bound b0 ps) (mem0 r ixr)
+     then Stdlib.Int.succ 0
+     else if (||) (ord_input d r) (mem0 r inr)
+          then Stdlib.Int.succ (Stdlib.Int.succ 0)
+          else Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ 0))))
+| _ -> ord_score d ixr b0 l0
+
+(** val iord_slow :
+    reldecl list -> rel list -> rel list -> string list -> literal list -> int **)
+
+let rec iord_slow d inr ixr b0 = function
+| [] -> 0
+| l0 :: ls' ->
+  add
+    (match l0 with
+     | LPos (r, ps) ->
+       if (||) ((||) ((&&) (first_bound b0 ps) (mem0 r ixr)) (ord_input d r))
+            (mem0 r inr)
+       then 0
+       else Stdlib.Int.succ 0
+     | _ -> 0)
+    (iord_slow d inr ixr (ord_binds b0 l0) ls')
+
+(** val iord_rule : reldecl list -> rel list -> rel list -> rule -> rule **)
+
+let iord_rule d inr ixr r =
+  let bs = sgo (iord_score d inr ixr) (length r.body) [] r.body in
+  if (&&)
+       ((&&)
+         (ltb (iord_slow d inr ixr [] bs) (iord_slow d inr ixr [] r.body))
+         (check_rule d r))
+       (check_rule d (ord_with r bs))
+  then ord_with r bs
+  else r
+
+(** val nmap_rules : (rule -> rule) -> prog -> prog **)
+
+let nmap_rules f p =
+  { decls = p.decls; strata = p.strata; next_rules =
+    (List.map f p.next_rules) }
+
+(** val iord_prog : prog -> prog **)
+
+let iord_prog p =
+  nmap_rules
+    (iord_rule p.decls (inp_rels p) (List.map (fun r -> r.rname) p.decls)) p
+
+(** val gendo : int -> prog -> gcodec option **)
+
+let gendo fuel p =
+  gendx fuel (iord_prog p)
+
+(** val gendo_sts : prog -> ty list list option **)
+
+let gendo_sts p =
+  gendx_sts (iord_prog p)
+
+(** val gendo_prog : prog -> prog **)
+
+let gendo_prog p =
+  ix_prog (iord_prog p)
+
 (** val erase : gv -> gv **)
 
 let rec erase g =
@@ -45908,7 +46004,7 @@ let gmode fuel p = function
 | KH -> option_map (fun g -> (g, KH)) (genh_checked fuel p)
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
 | KW -> option_map (fun g -> (g, KW)) (genwx fuel p)
-| KD -> option_map (fun g -> (g, KD)) (gendx fuel p)
+| KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }

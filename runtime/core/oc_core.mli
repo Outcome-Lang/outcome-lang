@@ -10563,6 +10563,30 @@ val gendx : int -> prog -> gcodec option
 
 val gendx_sts : prog -> ty list list option
 
+val body_pos : literal list -> rel list
+
+val inp_step : reldecl list -> rel list -> rule list -> rel list
+
+val inp_rels : prog -> rel list
+
+val iord_score :
+  reldecl list -> rel list -> rel list -> string list -> literal -> int option
+
+val iord_slow :
+  reldecl list -> rel list -> rel list -> string list -> literal list -> int
+
+val iord_rule : reldecl list -> rel list -> rel list -> rule -> rule
+
+val nmap_rules : (rule -> rule) -> prog -> prog
+
+val iord_prog : prog -> prog
+
+val gendo : int -> prog -> gcodec option
+
+val gendo_sts : prog -> ty list list option
+
+val gendo_prog : prog -> prog
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list

@@ -585,7 +585,7 @@ let gen_choice : (prog * int * gkind option) option ref = ref None
 let wasm_skip = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
 (* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): the Wasm backend compiles
-   [GirDelta.gendx]'s code (KD; runtime/wasmrt/girwasm.ml's delta_on), each
+   [GirDeltaOrder.gendo]'s code (KD; runtime/wasmrt/girwasm.ml's delta_on), each
    delta state carried as a base and two overlays *)
 let wasm_delta = wasm_skip && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 
@@ -607,7 +607,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
-            | 'w' when wasm_delta -> Option.map (fun k -> (k, KD)) (gendx f p)
+            | 'w' when wasm_delta -> Option.map (fun k -> (k, KD)) (gendo f p)
             | 'w' when wasm_skip -> Option.map (fun k -> (k, KW)) (genwx f p)
             | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | _ -> None
