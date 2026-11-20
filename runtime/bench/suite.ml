@@ -120,12 +120,12 @@ let run ?(keep = "") name file state inputs =
       fun () -> Option.map snd (C.ist_tick i inputs)
     end
     else if incr_genh then begin
-      (* OL_WASM_SKIP=1 with the Wasm kind: GirIndex.genwx's code (strata skipping, equality indexes) *)
+      (* OL_WASM_SKIP=1 with the Wasm kind: GirOrder.genwo's code (static body order, strata skipping, equality indexes) *)
       let skip = wasm_kind && Girwasm.skip_on in
-      let gen = if skip then C.genwx else C.genh_checked in
+      let gen = if skip then C.genwo else C.genh_checked in
       let k = match gen fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
       if wasm_kind then
-        (match Girwasm.register_carried (if skip then C.ix_prog p.Elab.prog else p.Elab.prog) k with
+        (match Girwasm.register_carried (if skip then C.ix_prog (C.ord_prog p.Elab.prog) else p.Elab.prog) k with
          | Ok () -> Printf.printf "suite %s: Wasm carried-state module compiled and registered
 %!" name
          | Error e -> failwith ("Wasm backend: " ^ e));

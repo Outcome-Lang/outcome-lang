@@ -25,7 +25,9 @@ The [shapes record](shapes-2026-11-16.md) measures aggregates, a newest-20 page,
 join body order and Friendzi at 1k/10k/100k rows on incr and Wasm.
 The [Wasm strata-skipping record](wasm-skip-2026-11-16.md) and the
 [equality-index record](wasm-eq-2026-11-19.md) measure the opt-in skip path
-(`OL_WASM_SKIP=1`) and its proved equality indexes.
+(`OL_WASM_SKIP=1`) and its proved equality indexes. Since 2026-11-20 the skip
+path also puts rule bodies in a proved static order (`GirOrder.genwo`);
+`wasm-skip-noord` runs the bodies as written.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Table retention can be disabled for A/B runs
