@@ -24,12 +24,12 @@ Import ListNotations.
 Local Open Scope Z_scope.
 Set Default Timeout 20.
 
-(** Rows of scalars, strings and lists of anything (nested rows too). *)
+(** Rows of scalars, strings, lists and sum blocks of anything (nested rows too). *)
 Fixpoint ptr_tree (t : gty) : bool :=
   match t with
   | YU | YB | YI | YS => true
   | YT ts => forallb ptr_tree ts
-  | YL _ => true
+  | YL _ | YSum _ _ => true
   | _ => false
   end.
 
@@ -77,6 +77,25 @@ Section Relocate.
       + intros j Hj Hh. apply Hb; lia.
       + lia.
       + exact Ho.
+    - (* a sum field: the pointer is copied, the block is below [hp] *)
+      destruct H as [[Ib Hs] [O Os]].
+      assert (Ep : ldN m1 dst = ldN m0 src).
+      { unfold inb in Ib. unfold ldN. f_equal. apply ld_shift. intros j Hj. apply Hb; cbn [msize] in *; lia. }
+      assert (Hm : mono m0 m1 hp lim1) by (split; [exact Hsame | exact Hlim]).
+      rewrite Ep. split; [split |].
+      + unfold inb. cbn [msize] in Hd. lia.
+      + exact (sumb_mono _ _ _ _ m0 m1 hp lim1 _ _ Hm (fun q x Hx => rY_mono ta a b m0 m1 hp lim1 q x Hm Hx)
+                 (fun q x Hx => rY_mono tb a b m0 m1 hp lim1 q x Hm Hx) Hs).
+      + split; [apply outs_above; exact Ho | exact Os].
+    - destruct H as [[Ib Hs] [O Os]].
+      assert (Ep : ldN m1 dst = ldN m0 src).
+      { unfold inb in Ib. unfold ldN. f_equal. apply ld_shift. intros j Hj. apply Hb; cbn [msize] in *; lia. }
+      assert (Hm : mono m0 m1 hp lim1) by (split; [exact Hsame | exact Hlim]).
+      rewrite Ep. split; [split |].
+      + unfold inb. cbn [msize] in Hd. lia.
+      + exact (sumb_mono _ _ _ _ m0 m1 hp lim1 _ _ Hm (fun q x Hx => rY_mono ta a b m0 m1 hp lim1 q x Hm Hx)
+                 (fun q x Hx => rY_mono tb a b m0 m1 hp lim1 q x Hm Hx) Hs).
+      + split; [apply outs_above; exact Ho | exact Os].
     - (* a list field: the pointer is copied, the cells are below [hp] *)
       destruct H as [[Ib Hc] [O Oc]].
       assert (Ep : ldN m1 dst = ldN m0 src).

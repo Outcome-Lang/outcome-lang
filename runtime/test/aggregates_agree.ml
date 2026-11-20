@@ -75,3 +75,113 @@ let () =
   rejects "a sum of strings" "input ev(rid: int)\noutput o(rid: int, n: int)\no(rid, sum(s)) :- ev(rid), s = \"x\".\n";
   rejects "a count into a str column" "input ev(rid: int)\noutput o(rid: int, n: str)\no(rid, count()) :- ev(rid).\n";
   print_endline "aggregates: 200 random order sets agree with count, sum, min and max over every matching fact"
+
+(* Aggregates kept up to date between ticks (AggTick): the default
+   incremental tick serves collect and fold strata from group stores and
+   patches them with each tick's delta. On random writes (new and replaced
+   lines, deletions, lines closed and reopened, so groups appear, vanish and
+   lose their extremes), every tick agrees with the reference tick (outputs
+   and next state), and the stores are really used. *)
+let inc_src =
+  {|input ev(rid: int)
+input put(rid: int, id: int, acct: int, amt: int)
+input drop(rid: int, id: int)
+input close(rid: int, id: int)
+input reopen(rid: int, id: int)
+state line(id: int, acct: int, amt: int)
+state closed(id: int)
+output o_n(rid: int, c: int, n: int)
+output o_s(rid: int, c: int, t: int)
+output o_lo(rid: int, c: int, a: int)
+output o_hi(rid: int, c: int, a: int)
+output o_open(rid: int, n: int, t: int)
+output o_big(rid: int, c: int, n: int)
+output o_dbl(rid: int, c: int, t: int)
+view n_by(c: int, n: int)
+n_by(c, count()) :- line(_, c, _).
+view s_by(c: int, t: int)
+s_by(c, sum(a)) :- line(_, c, a).
+view lo(c: int, a: int)
+lo(c, min(a)) :- line(_, c, a).
+view hi(c: int, a: int)
+hi(c, max(a)) :- line(_, c, a).
+view open_n(n: int)
+open_n(count()) :- line(o, _, _), not closed(o).
+view open_t(t: int)
+open_t(sum(a)) :- line(o, _, a), not closed(o).
+view big_open(c: int, n: int)
+big_open(c, count()) :- line(o, c, a), a > 5, not closed(o).
+view dbl(c: int, t: int)
+dbl(c, sum(d)) :- line(_, c, a), d = a * 2.
+o_n(r, c, n) :- ev(r), n_by(c, n).
+o_s(r, c, t) :- ev(r), s_by(c, t).
+o_lo(r, c, a) :- ev(r), lo(c, a).
+o_hi(r, c, a) :- ev(r), hi(c, a).
+o_open(r, n, t) :- ev(r), open_n(n), open_t(t).
+o_big(r, c, n) :- ev(r), big_open(c, n).
+o_dbl(r, c, t) :- ev(r), dbl(c, t).
+view gone(i: int)
+gone(i) :- drop(_, i).
+gone(i) :- put(_, i, _, _).
+next line(i, c, a) :- line(i, c, a), not gone(i).
+next line(i, c, a) :- put(_, i, c, a).
+next closed(i) :- closed(i), not reopen(_, i).
+next closed(i) :- close(_, i).
+|}
+
+let () =
+  let p = try Elab.compile ~file:"aggregates_inc.ol" inc_src with Ast.Error (pos, m) -> fail "%s: %s" (Ast.show_pos pos) m in
+  let prog = p.Elab.prog in
+  let fuel = 100_000 in
+  let show db = String.concat " " (List.map Zint.show_fact db) in
+  let served = ref 0 in
+  for run = 1 to 8 do
+    Random.init (100 + run);
+    let ids = 30 in
+    let init =
+      C.norm
+        (List.filter_map
+           (fun i -> if Random.int 3 = 0 then None else Some ("line", [ z i; z (Random.int 4); z (Random.int 10) ]))
+           (List.init ids Fun.id)
+        @ List.filter_map (fun i -> if Random.int 5 = 0 then Some ("closed", [ z i ]) else None) (List.init ids Fun.id))
+    in
+    let st = ref init and ist = ref (C.ist_new fuel prog init) in
+    for step = 1 to 150 do
+      let r = (run * 1000) + step in
+      let used = Hashtbl.create 8 in
+      let pick () =
+        let rec go k =
+          let i = Random.int ids in
+          if Hashtbl.mem used i && k > 0 then go (k - 1) else (Hashtbl.replace used i (); i)
+        in
+        go 5
+      in
+      let writes =
+        List.concat
+          (List.init (Random.int 3) (fun _ ->
+               match Random.int 5 with
+               | 0 | 1 -> [ ("put", [ z r; z (pick ()); z (Random.int 4); z (Random.int 10) ]) ]
+               | 2 -> [ ("drop", [ z r; z (pick ()) ]) ]
+               | 3 -> [ ("close", [ z r; z (pick ()) ]) ]
+               | _ -> [ ("reopen", [ z r; z (pick ()) ]) ]))
+      in
+      let inputs = C.norm ((if Random.bool () then [ ("ev", [ z r ]) ] else []) @ writes) in
+      let want_s, want_o =
+        match C.tick fuel prog !st inputs with
+        | Some (s', o) -> (s', o)
+        | None -> fail "run %d step %d: reference tick failed" run step
+      in
+      (match C.ist_tick !ist inputs with
+       | Some (((i', _), _), outs) ->
+           if C.norm outs <> C.norm want_o then
+             fail "run %d step %d: outputs\n  got  %s\n  want %s" run step (show (C.norm outs)) (show (C.norm want_o));
+           if C.ist_db i' <> want_s then
+             fail "run %d step %d: state\n  got  %s\n  want %s" run step (show (C.ist_db i')) (show want_s);
+           served := !served + List.length i'.C.ist_agg.C.ac_entries;
+           ist := i'
+       | None -> fail "run %d step %d: incremental tick failed" run step);
+      st := want_s
+    done
+  done;
+  if !served = 0 then fail "the incremental ticks never kept a group store";
+  print_endline "aggregates: 8 runs of 150 random writes agree tick by tick with group stores kept between ticks"

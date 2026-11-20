@@ -273,10 +273,16 @@ response(rid, 200, "text/plain", "reachable=" ++ show(fold ns from 0 with (n, k)
 let () =
   if not Wasmrt.available then print_endline "wasm_reach: skipped (Wasmtime unavailable)"
   else if Array.length Sys.argv > 1 && Sys.argv.(1) = "--proved-guard" then begin
+    (* the proved closure (WasmClosureInst: WasmLib.st_inst's instance) is in
+       the proved-only library, for both edge layouts; the memo is not *)
     assert (Girwasm.proved_only && not Girwasm.reach_cache);
-    let t = C.YA (C.YT [C.YI;C.YI]) in
-    assert (Girwasm.blib.C.pl_inst (C.PClosure [C.TInt;C.TInt]) [t;t;t;C.YI] = None);
-    print_endline "wasm_reach: experimental primitives excluded from proved-only library"
+    let r2 = C.YT [C.YI;C.YI] in
+    let t = C.YA r2 in
+    List.iter (fun eref ->
+      match Girwasm.blib.C.pl_inst (C.PClosure [C.TInt;C.TInt]) [t;t;(if eref then C.YRef r2 else t);C.YI] with
+      | Some (rt, f) -> assert (rt = t && f = C.f_closure2 eref)
+      | None -> failwith "wasm_reach: the proved-only library lacks the proved closure") [false;true];
+    print_endline "wasm_reach: proved closure (f_closure2, no memo) in the proved-only library"
   end
   else begin
     List.iter (fun v2 -> List.iter (fun cached -> List.iter (primitive v2 cached) [false;true]) [false;true]) [false;true];

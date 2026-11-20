@@ -455,6 +455,27 @@ Definition sp_ixr (nh : list rel) (sp : splan) : list rel := sp_ix sp ++ map fst
 Definition sp_prs (D : list reldecl) (nh : list rel) (sp : splan) (prs : list prule) : list prule :=
   if sp_own sp then prs else map (fun r => compile_rule (sord_rule D nh (sp_ixr nh sp) r)) (sp_rules sp).
 
+(** The rule a stratum's compiled rule comes from, as it runs on ids. *)
+Definition sp_ord (D : list reldecl) (nh : list rel) (sp : splan) (r : rule) : rule :=
+  if sp_own sp then r else sord_rule D nh (sp_ixr nh sp) r.
+
+Lemma sp_prs_ord : forall D nh sp,
+  sp_prs D nh sp (map compile_rule (sp_rules sp)) = map (fun r => compile_rule (sp_ord D nh sp r)) (sp_rules sp).
+Proof. intros D nh sp. unfold sp_prs, sp_ord. destruct (sp_own sp); [apply map_ext; intros; reflexivity | reflexivity]. Qed.
+
+Lemma sp_ord_parts : forall D nh sp r,
+  head (sp_ord D nh sp r) = head r /\
+  (forall x, In x (body_rels (body (sp_ord D nh sp r))) <-> In x (body_rels (body r))) /\
+  (forall d f, In f (apply_rule d (sp_ord D nh sp r)) <-> In f (apply_rule d r)).
+Proof.
+  intros D nh sp r. unfold sp_ord. destruct (sp_own sp); [| apply sord_rule_parts].
+  split; [reflexivity |]. split; intros; reflexivity.
+Qed.
+
+Lemma sp_ord_flat_iff : forall D nh sp r m f, rm_wf m -> keyed m ->
+  In f (flat_out m (sp_ord D nh sp r)) <-> In f (flat_out m r).
+Proof. intros D nh sp r m f W K. unfold sp_ord. destruct (sp_own sp); [reflexivity | apply sord_rule_iff; assumption]. Qed.
+
 Definition isplan_of (D : list reldecl) (nh : list rel) (T0 : itab) (rd : rdmap) (spr : splan * list prule) : option isplan :=
   let (sp, prs) := spr in
   match tids T0 (sp_heads sp), tids T0 (sp_ix sp), tids T0 (sp_all sp), tcix T0 (sp_cix sp) with

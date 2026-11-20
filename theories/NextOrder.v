@@ -357,3 +357,59 @@ Proof.
 Qed.
 
 Print Assumptions sord_out_norm.
+
+(** ** What a reordered rule keeps
+
+    Its head, the relations its body reads, and its facts over any
+    database: for the set-level arguments of code that runs the reordered
+    rules beside other evaluators ([AggTick]). *)
+
+Lemma sord_rule_cases : forall D nh ixr r, sord_rule D nh ixr r = r \/
+  exists bs, sord_rule D nh ixr r = ord_with r bs /\ Permutation (body r) bs /\
+             check_rule D r = true /\ check_rule D (ord_with r bs) = true.
+Proof.
+  intros D nh ixr r. unfold sord_rule. cbv zeta.
+  match goal with |- context [if ?c then _ else _] => destruct c eqn:E end; [| left; reflexivity].
+  right. apply andb_true_iff in E as [E C2]. apply andb_true_iff in E as [_ C1].
+  exists (sord_body D nh ixr (body r)). split; [reflexivity |].
+  split; [unfold sord_body; apply sgo_perm |]. split; assumption.
+Qed.
+
+Lemma body_rels_iff : forall ls x, In x (body_rels ls) <->
+  exists l, In l ls /\ match l with LPos y _ | LNeg y _ => y = x | _ => False end.
+Proof.
+  induction ls as [|l ls IH]; intros x.
+  - cbn [body_rels In]. split; [intros [] | intros [l [[] _]]].
+  - destruct l as [y ps | y ps | z e | e | z e]; cbn [body_rels In]; rewrite ?IH.
+    + split.
+      * intros [E | [l [Hl Hx]]]; [exists (LPos y ps); split; [left; reflexivity | exact E] | exists l; split; [right; exact Hl | exact Hx]].
+      * intros [l [[<- | Hl] Hx]]; [left; exact Hx | right; exists l; split; [exact Hl | exact Hx]].
+    + split.
+      * intros [E | [l [Hl Hx]]]; [exists (LNeg y ps); split; [left; reflexivity | exact E] | exists l; split; [right; exact Hl | exact Hx]].
+      * intros [l [[<- | Hl] Hx]]; [left; exact Hx | right; exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+    + split; [intros [l [Hl Hx]]; exists l; split; [right; exact Hl | exact Hx] |].
+      intros [l [[<- | Hl] Hx]]; [exfalso; exact Hx | exists l; split; [exact Hl | exact Hx]].
+Qed.
+
+Lemma body_rels_perm : forall l l', Permutation l l' -> forall x, In x (body_rels l) <-> In x (body_rels l').
+Proof.
+  intros l l' P x. rewrite !body_rels_iff. split; intros [y [Hy Hx]]; exists y; (split; [| exact Hx]).
+  - exact (Permutation_in y P Hy).
+  - exact (Permutation_in y (Permutation_sym P) Hy).
+Qed.
+
+Lemma sord_rule_parts : forall D nh ixr r,
+  head (sord_rule D nh ixr r) = head r /\
+  (forall x, In x (body_rels (body (sord_rule D nh ixr r))) <-> In x (body_rels (body r))) /\
+  (forall d f, In f (apply_rule d (sord_rule D nh ixr r)) <-> In f (apply_rule d r)).
+Proof.
+  intros D nh ixr r. destruct (sord_rule_cases D nh ixr r) as [-> | [bs [-> [P [C1 C2]]]]].
+  - split; [reflexivity |]. split; intros; reflexivity.
+  - split; [reflexivity |]. split.
+    + intros x. cbn [body ord_with]. symmetry. apply body_rels_perm, P.
+    + intros d f. rewrite (apply_rule_iff D _ _ f C2), (apply_rule_iff D _ _ f C1). symmetry. apply consequence_body, P.
+Qed.
