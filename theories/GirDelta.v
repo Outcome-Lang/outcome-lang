@@ -1480,5 +1480,107 @@ Proof.
       injection Gv as <-. exact (Htw (k + m) _ ltac:(lia) (Htv (k + m) _ ltac:(unfold nc; lia) Hv)).
 Qed.
 
+
+(** * Toward the tick theorem: the plain globals of a run, a delta state's table at a tick's start *)
+
+(** ** The plain globals of a run: each overlaid table replaced by the table it stands for *)
+
+Definition tabv (G : list gv) (x : nat) : list gv := match nth_error G x with Some (GA l) => l | _ => [] end.
+
+Definition gupd (D : list ovl) (G : list gv) : list gv :=
+  map (fun i => match ovl_of D i with
+                | Some o => GA (oview (tabv G i) (tabv G (ov_p o)) (tabv G (ov_m o)))
+                | None => nth i G GU
+                end) (seq 0 (length G)).
+
+Lemma gupd_len : forall D G, length (gupd D G) = length G.
+Proof. intros D G. unfold gupd. rewrite length_map, length_seq. reflexivity. Qed.
+
+Lemma gupd_none : forall D G i, ovl_of D i = None -> nth_error (gupd D G) i = nth_error G i.
+Proof.
+  intros D G i H. unfold gupd. rewrite nth_error_map.
+  destruct (Compare_dec.lt_dec i (length G)) as [L | L].
+  - rewrite nth_error_seq' by exact L. cbn [option_map Nat.add]. rewrite H. symmetry. apply nth_error_nth'. exact L.
+  - rewrite (proj2 (nth_error_None (seq 0 (length G)) i)) by (rewrite length_seq; lia).
+    symmetry. apply nth_error_None. lia.
+Qed.
+
+Lemma gupd_some : forall D G i o B P M, ovl_of D i = Some o -> nth_error G i = Some (GA B) ->
+  nth_error G (ov_p o) = Some (GA P) -> nth_error G (ov_m o) = Some (GA M) ->
+  nth_error (gupd D G) i = Some (GA (oview B P M)).
+Proof.
+  intros D G i o B P M Ho HB HP HM. unfold gupd. rewrite nth_error_map.
+  assert (L : i < length G) by (apply nth_error_Some_length' in HB; exact HB).
+  rewrite nth_error_seq' by exact L. cbn [option_map Nat.add]. rewrite Ho. unfold tabv. rewrite HB, HP, HM. reflexivity.
+Qed.
+
+Lemma gupd_orel : forall D G,
+  (forall i o, ovl_of D i = Some o -> exists B P M, nth_error G i = Some (GA B) /\ nth_error G (ov_p o) = Some (GA P) /\
+     nth_error G (ov_m o) = Some (GA M) /\ oinv B P M) ->
+  orel D G (gupd D G).
+Proof.
+  intros D G H. split; [rewrite gupd_len; reflexivity |]. split.
+  - intros i Hi. rewrite gupd_none by exact Hi. reflexivity.
+  - intros i o Ho. destruct (H i o Ho) as [B [P [M [HB [HP [HM Hinv]]]]]].
+    exists B, P, M. split; [exact HB |]. split; [exact HP |]. split; [exact HM |]. split; [| exact Hinv].
+    exact (gupd_some D G i o B P M Ho HB HP HM).
+Qed.
+
+(** [ovl_of] on a list where every entry for [x] is [o]. *)
+Lemma find_unique : forall (D : list ovl) x o, In o D -> ov_b o = x -> (forall o', In o' D -> ov_b o' = x -> o' = o) ->
+  ovl_of D x = Some o.
+Proof.
+  intros D x o Ho Eb U. unfold ovl_of.
+  destruct (find (fun o => Nat.eqb (ov_b o) x) D) as [o'|] eqn:E.
+  - apply find_some in E as [I E]. apply PeanoNat.Nat.eqb_eq in E. rewrite (U o' I E). reflexivity.
+  - exfalso. pose proof (find_none _ D E o Ho) as N. cbn in N. rewrite Eb, PeanoNat.Nat.eqb_refl in N. discriminate.
+Qed.
+
+Lemma find_absent : forall (D : list ovl) x, (forall o, In o D -> ov_b o <> x) -> ovl_of D x = None.
+Proof.
+  intros D x H. unfold ovl_of. destruct (find (fun o => Nat.eqb (ov_b o) x) D) as [o|] eqn:E; [| reflexivity].
+  apply find_some in E as [I E]. apply PeanoNat.Nat.eqb_eq in E. exfalso. exact (H o I E).
+Qed.
+
+Lemma ovl_of_in : forall D x o, ovl_of D x = Some o -> In o D /\ ov_b o = x.
+Proof. intros D x o H. unfold ovl_of in H. apply find_some in H as [I E]. apply PeanoNat.Nat.eqb_eq in E. auto. Qed.
+
+(** A delta state's table at the start of a tick: its carried base, or with
+    input facts its whole table with them. *)
+Lemma enc_d_ok : forall G r i c cp cm ts inputs s B P M g,
+  StronglySorted flt s -> nth_error G i = Some (raw_rows (rel_args r (norm inputs))) ->
+  nth_error G c = Some (GA B) -> nth_error G cp = Some (GA P) -> nth_error G cm = Some (GA M) ->
+  oinv B P M -> all_some (map row_args (oview B P M)) = Some (rel_args r s) ->
+  geval G [] (XMatchL (XGlob i) (XGlob c) (XPrim PArr [XPrim (PMergeRows ts) [flist (mk_ovl c cp cm ts); enc_rows i ts]])) = Some g ->
+  (rel_args r (norm inputs) = [] -> g = GA B) /\
+  (rel_args r (norm inputs) <> [] -> exists gs, g = GA gs /\ all_some (map row_args gs) = Some (rel_args r (add_facts inputs s)) /\
+     Forall good_row gs /\ StronglySorted nlt gs).
+Proof.
+  intros G r i c cp cm ts inputs s B P M g Ss Hi HB HP HM H HF Hg.
+  set (d0 := add_facts inputs s).
+  assert (Sd0 : StronglySorted flt d0) by (apply add_facts_sorted, Ss).
+  assert (Sin : StronglySorted flt (norm inputs)) by exact (proj2 (norm_spec inputs)).
+  rewrite geval_matchl, (xglob_ok _ _ _ _ Hi) in Hg. unfold raw_rows in Hg.
+  destruct (rel_args r (norm inputs)) as [|vs0 rest] eqn:Er.
+  - cbn [map] in Hg. cbv beta iota in Hg. rewrite (xglob_ok _ _ _ _ HB) in Hg. injection Hg as <-.
+    split; [reflexivity | intros N; contradiction].
+  - cbn [map] in Hg. cbv beta iota in Hg. split; [discriminate | intros _].
+    set (env := GL (map GRaw vs0) :: GL (map (fun vs => GL (map GRaw vs)) rest) :: []) in Hg.
+    rewrite geval_prim in Hg. cbn [gevals] in Hg.
+    destruct (geval G env (XPrim (PMergeRows ts) [flist (mk_ovl c cp cm ts); enc_rows i ts])) as [w|] eqn:Ew; [| discriminate].
+    destruct (merge_gl _ _ _ _ _ _ Ew) as [la [lb [E1 [E2 ->]]]].
+    rewrite (flist_ok G env (mk_ovl c cp cm ts) B P M HB HP HM) in E1. injection E1 as <-.
+    pose proof Hi as Hi'.
+    destruct (enc_rows_ok G env i ts (vs0 :: rest) _ Hi' E2) as [gi [Egi [Hgi Li]]]. injection Egi as <-.
+    cbn [prim_sem] in Hg. injection Hg as <-.
+    destruct (merge_rows_ok (oview B P M) lb (rel_args r s) (vs0 :: rest) HF Hgi
+                (rel_args_sorted r s Ss) ltac:(rewrite <- Er; apply rel_args_sorted, Sin)) as [vm [Hvm [Svm Ivm]]].
+    exists (gmerge row_cmp (oview B P M) lb). split; [reflexivity |].
+    assert (E : vm = rel_args r d0).
+    { apply rlt_unique; [exact Svm | apply rel_args_sorted, Sd0 |].
+      intros vs. unfold d0. rewrite Ivm, rel_args_add, Er. tauto. }
+    rewrite <- E. split; [exact Hvm |]. split; [exact (good_rows _ _ Hvm) | exact (rows_native_sorted _ _ Hvm Svm)].
+Qed.
+
 Print Assumptions dnext_ok.
 Print Assumptions gend_load_spec.
