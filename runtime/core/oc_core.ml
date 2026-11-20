@@ -31698,11 +31698,6 @@ let agstep o sh proj add1 g f =
 let gadd o sh proj g l0 =
   fold_left (agstep o sh proj true) l0 g
 
-(** val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap **)
-
-let gsub o sh proj g l0 =
-  fold_left (agstep o sh proj false) l0 g
-
 type fkind =
 | FCount of Big_int_Z.big_int * Big_int_Z.big_int
 | FSum of Big_int_Z.big_int * bool
@@ -32254,13 +32249,6 @@ let cands_new sh adds dels l0 =
     (List.append (rrows sh.sh_rel adds)
       (List.filter (crit sh (List.append dels adds)) l0))
 
-(** val patch_db :
-    oracle -> oracle -> ashape -> bool -> gmap -> db -> db -> db -> gmap **)
-
-let patch_db o1 o2 sh proj g adds dels l0 =
-  gadd o2 sh proj (gsub o1 sh proj g (cands_old sh adds dels l0))
-    (cands_new sh adds dels l0)
-
 (** val render_c : rel -> gmap -> db **)
 
 let render_c a g =
@@ -32273,29 +32261,136 @@ let render_c a g =
           ((list_to_value (ValueSet.elements (snd kg).g_set)) :: []))))
     (VMap.elements g)
 
-(** val gset_fact : grp -> fact -> grp **)
+(** val gsame : grp option -> grp option -> bool **)
 
-let gset_fact g f =
-  { g_set = g.g_set; g_more = g.g_more; g_n = g.g_n; g_sum = g.g_sum; g_bad =
-    g.g_bad; g_fact = (Some f) }
+let gsame o1 o2 =
+  match o1 with
+  | Some g1 ->
+    (match o2 with
+     | Some g2 -> (&&) ((=) g1.g_n g2.g_n) (ValueSet.equal g1.g_set g2.g_set)
+     | None -> false)
+  | None -> (match o2 with
+             | Some _ -> false
+             | None -> true)
 
-(** val grefresh : rel -> gmap -> gmap **)
+(** val a_same : gmap -> gmap -> value list -> bool **)
 
-let grefresh a g =
-  VMap.mapi (fun kv g0 ->
-    match g0.g_fact with
-    | Some _ -> g0
+let a_same g g0 keys0 =
+  forallb (fun kv -> gsame (VMap.find kv g) (VMap.find kv g0)) keys0
+
+(** val fres : fkind -> grp option -> Big_int_Z.big_int option **)
+
+let fres fk = function
+| Some g -> fold_res fk g
+| None -> None
+
+(** val oz_eqb :
+    Big_int_Z.big_int option -> Big_int_Z.big_int option -> bool **)
+
+let oz_eqb a b0 =
+  match a with
+  | Some x -> (match b0 with
+               | Some y -> Z.eqb x y
+               | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val f_same : fkind -> gmap -> gmap -> value list -> bool **)
+
+let f_same fk g g0 keys0 =
+  forallb (fun kv ->
+    oz_eqb (fres fk (VMap.find kv g)) (fres fk (VMap.find kv g0))) keys0
+
+(** val rsome : fkind -> grp VMap.Raw.tree -> bool **)
+
+let rec rsome fk = function
+| VMap.Raw.Leaf -> false
+| VMap.Raw.Node (l0, _, g, r, _) ->
+  (match fold_res fk g with
+   | Some _ -> true
+   | None -> (||) (rsome fk l0) (rsome fk r))
+
+(** val agstep_k :
+    oracle -> ashape -> bool -> bool -> (gmap * value list) -> fact ->
+    gmap * value list **)
+
+let agstep_k o sh proj add1 st f =
+  match pair_at o sh f with
+  | Some p ->
+    let (k0, v) = p in
+    ((if add1 then minc proj (fst st) k0 v else mdec proj (fst st) k0 v),
+    ((list_to_value k0) :: (snd st)))
+  | None -> st
+
+(** val rvmap :
+    (value -> fact list -> fact list) -> (value * fact list) list ->
+    (value * fact list) list **)
+
+let rvmap f l0 =
+  List.map (fun kf -> ((fst kf), (f (fst kf) (snd kf)))) l0
+
+(** val ixt_set : value -> fact list -> ixt -> ixt **)
+
+let rec ixt_set k0 fs = function
+| IxLeaf -> IxLeaf
+| IxNode (l0, k', fs', r) ->
+  (match value_cmp k0 k' with
+   | Eq -> IxNode (l0, k', fs, r)
+   | Lt -> IxNode ((ixt_set k0 fs l0), k', fs', r)
+   | Gt -> IxNode (l0, k', fs', (ixt_set k0 fs r)))
+
+(** val kset : value -> fact list -> kindex -> kindex **)
+
+let kset k0 fs ix = match ix with
+| IxTree (t0, rest) ->
+  IxTree ((ixt_set k0 fs t0),
+    (rvmap (fun k' fs' -> if value_eqb k' k0 then fs else fs') rest))
+| _ -> ix
+
+(** val gfact : rel -> value -> Big_int_Z.big_int -> fact **)
+
+let gfact h c z1 =
+  (h, (c :: ((VInt z1) :: [])))
+
+(** val kstep : rel -> fkind -> gmap -> kindex -> value -> kindex **)
+
+let kstep h fk g ix kv =
+  match elems kv with
+  | [] -> ix
+  | c :: l0 ->
+    (match l0 with
+     | [] ->
+       (match fres fk (VMap.find kv g) with
+        | Some z1 -> kset (VPair ((VStr h), c)) ((gfact h c z1) :: []) ix
+        | None -> ix)
+     | _ :: _ -> ix)
+
+(** val kpatch : rel -> fkind -> gmap -> value list -> kindex -> kindex **)
+
+let kpatch h fk g keys0 ix =
+  fold_left (kstep h fk g) keys0 ix
+
+(** val pres_same : fkind -> gmap -> gmap -> value list -> bool **)
+
+let pres_same fk g g0 keys0 =
+  forallb (fun kv ->
+    match fres fk (VMap.find kv g) with
+    | Some _ ->
+      (match fres fk (VMap.find kv g0) with
+       | Some _ -> true
+       | None -> false)
     | None ->
-      gset_fact g0 (a,
-        (List.append (elems kv)
-          ((list_to_value (ValueSet.elements g0.g_set)) :: []))))
-    g
+      (match fres fk (VMap.find kv g0) with
+       | Some _ -> false
+       | None -> true))
+    keys0
 
 type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
-                 fs_kind : fkind; fs_zero : value option }
+                 fs_kind : fkind; fs_zero : value option; fs_hid : int }
 
 type astatic = { as_pos : int; as_rule : rule; as_sh : ashape; as_pid : 
-                 int; as_f : fstatic option }
+                 int; as_aid : int; as_f : fstatic option }
 
 (** val as_head : astatic -> rel **)
 
@@ -32338,9 +32433,25 @@ let recog_fstratum a n0 = function
          | None -> None)
       | _ :: _ -> None))
 
-(** val find_f : rel -> int -> int -> isplan list -> fstatic option **)
+(** val nh_of : icplan -> rel list **)
 
-let rec find_f a n0 j = function
+let nh_of ic =
+  ic.ic_cp.cp_ip.ip_nh
+
+(** val hd_ok : icplan -> rel -> bool **)
+
+let hd_ok ic x =
+  (&&) (rs_mem x ic.ic_cp.cp_hset) (negb (mem0 x (nh_of ic)))
+
+(** val hid_of : icplan -> rel -> int option **)
+
+let hid_of ic x =
+  if hd_ok ic x then tid ic.ic_T0 x else None
+
+(** val find_f :
+    (rel -> int option) -> rel -> int -> int -> isplan list -> fstatic option **)
+
+let rec find_f hid a n0 j = function
 | [] -> None
 | isp :: rest ->
   (match if isp.is_sp.sp_own
@@ -32349,14 +32460,12 @@ let rec find_f a n0 j = function
    | Some p ->
      let (p0, z1) = p in
      let (h, fk) = p0 in
-     Some { fs_pos = j; fs_rules = isp.is_sp.sp_rules; fs_head = h; fs_kind =
-     fk; fs_zero = z1 }
-   | None -> find_f a n0 (Stdlib.Int.succ j) rest)
-
-(** val nh_of : icplan -> rel list **)
-
-let nh_of ic =
-  ic.ic_cp.cp_ip.ip_nh
+     (match hid h with
+      | Some k0 ->
+        Some { fs_pos = j; fs_rules = isp.is_sp.sp_rules; fs_head = h;
+          fs_kind = fk; fs_zero = z1; fs_hid = k0 }
+      | None -> None)
+   | None -> find_f hid a n0 (Stdlib.Int.succ j) rest)
 
 (** val shape_ok : icplan -> ashape -> bool **)
 
@@ -32381,9 +32490,13 @@ let arecog ic i =
                   if shape_ok ic sh
                   then (match tid ic.ic_T0 sh.sh_rel with
                         | Some pid ->
-                          Some { as_pos = i; as_rule = rA; as_sh = sh;
-                            as_pid = pid; as_f =
-                            (find_f rA.head (length sh.sh_args) 0 ic.ic_isps) }
+                          (match hid_of ic rA.head with
+                           | Some aid ->
+                             Some { as_pos = i; as_rule = rA; as_sh = sh;
+                               as_pid = pid; as_aid = aid; as_f =
+                               (find_f (hid_of ic) rA.head
+                                 (length sh.sh_args) 0 ic.ic_isps) }
+                           | None -> None)
                         | None -> None)
                   else None
                 | None -> None)
@@ -32451,7 +32564,9 @@ let acands t0 m sh dl =
       | None -> []) (rrows (fst nn) dl))
     (negs sh.sh_rest)
 
-type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int }
+type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int;
+                ae_async : (gmap * value list) option;
+                ae_hsync : ((gmap * value list) * kindex option) option }
 
 type acache = { ac_entries : aentry list; ac_refused : int list }
 
@@ -32479,42 +32594,172 @@ let aused es =
 let mem_nat i l0 =
   existsb ((=) i) l0
 
+(** val sel_a : int -> aentry -> bool **)
+
+let sel_a i e =
+  (=) e.ae_st.as_pos i
+
+(** val sel_f : int -> aentry -> bool **)
+
+let sel_f j e =
+  match e.ae_st.as_f with
+  | Some fs -> (=) fs.fs_pos j
+  | None -> false
+
 (** val find_a : int -> aentry list -> aentry option **)
 
 let find_a i es =
-  find (fun e -> (=) e.ae_st.as_pos i) es
+  find (sel_a i) es
 
 (** val find_fe : int -> aentry list -> aentry option **)
 
 let find_fe j es =
-  find (fun e ->
-    match e.ae_st.as_f with
-    | Some fs -> (=) fs.fs_pos j
-    | None -> false) es
+  find (sel_f j) es
 
-(** val a_out : aentry -> db **)
+(** val aupd :
+    (aentry -> bool) -> (aentry -> aentry) -> (aentry -> aentry) -> aentry
+    list -> aentry list **)
 
-let a_out e =
-  render_c (as_head e.ae_st) e.ae_groups
+let rec aupd sel1 f g = function
+| [] -> []
+| e :: rest ->
+  if sel1 e then (f e) :: (List.map g rest) else (g e) :: (aupd sel1 f g rest)
 
-(** val arefresh : aentry -> aentry **)
+(** val fo : fstatic -> gmap -> db **)
 
-let arefresh e =
-  { ae_st = e.ae_st; ae_groups = (grefresh (as_head e.ae_st) e.ae_groups);
-    ae_size = e.ae_size }
-
-(** val areplace : int -> aentry list -> aentry list **)
-
-let areplace i es =
-  List.map (fun x -> if (=) x.ae_st.as_pos i then arefresh x else x) es
-
-(** val f_out : fstatic -> aentry -> db **)
-
-let f_out fs e =
-  List.append (render_f fs.fs_head fs.fs_kind e.ae_groups)
+let fo fs g =
+  List.append (render_f fs.fs_head fs.fs_kind g)
     (match fs.fs_zero with
-     | Some c -> zero_out fs.fs_head c e.ae_groups
+     | Some c -> zero_out fs.fs_head c g
      | None -> [])
+
+(** val fo_nil : fstatic -> gmap -> bool **)
+
+let fo_nil fs g =
+  match fs.fs_zero with
+  | Some _ -> (match fo fs g with
+               | [] -> true
+               | _ :: _ -> false)
+  | None -> negb (rsome fs.fs_kind (VMap.this g))
+
+(** val a_put_rows : itab -> imap -> rel -> gmap -> db -> itab * imap **)
+
+let a_put_rows t0 m1 a g old =
+  iset t0 m1 a ((lazy (Rows (fst (merge0 (norm (render_c a g)) old)))), None)
+
+(** val a_put : itab -> imap -> rel -> gmap -> itab * imap **)
+
+let a_put t0 m1 a g =
+  if VMap.is_empty g
+  then (t0, m1)
+  else a_put_rows t0 m1 a g (ientry_facts (ifind t0 m1 a))
+
+(** val f_put_rows : itab -> imap -> fstatic -> gmap -> db -> itab * imap **)
+
+let f_put_rows t0 m1 fs g old =
+  iset t0 m1 fs.fs_head ((lazy (Rows (fst (merge0 (norm (fo fs g)) old)))),
+    None)
+
+(** val f_put : itab -> imap -> fstatic -> gmap -> itab * imap **)
+
+let f_put t0 m1 fs g =
+  if fo_nil fs g
+  then (t0, m1)
+  else f_put_rows t0 m1 fs g (ientry_facts (ifind t0 m1 fs.fs_head))
+
+(** val a_eq : aentry -> imap -> imap -> int -> bool **)
+
+let a_eq e m m2 j =
+  if (=) j e.ae_st.as_aid
+  then (match e.ae_async with
+        | Some p -> let (g, keys0) = p in a_same g e.ae_groups keys0
+        | None -> facts_eqb (iget m j) (iget m2 j))
+  else facts_eqb (iget m j) (iget m2 j)
+
+(** val h_eq : fstatic -> aentry -> imap -> imap -> int -> bool **)
+
+let h_eq fs e m m2 j =
+  if (=) j fs.fs_hid
+  then (match fs.fs_zero with
+        | Some _ -> facts_eqb (iget m j) (iget m2 j)
+        | None ->
+          (match e.ae_hsync with
+           | Some p ->
+             let (p0, _) = p in
+             let (g, keys0) = p0 in f_same fs.fs_kind g e.ae_groups keys0
+           | None -> facts_eqb (iget m j) (iget m2 j)))
+  else facts_eqb (iget m j) (iget m2 j)
+
+(** val e_inval : int list -> aentry -> aentry **)
+
+let e_inval js e =
+  { ae_st = e.ae_st; ae_groups = e.ae_groups; ae_size = e.ae_size; ae_async =
+    (if mem_nat e.ae_st.as_aid js then None else e.ae_async); ae_hsync =
+    (match e.ae_st.as_f with
+     | Some fs -> if mem_nat fs.fs_hid js then None else e.ae_hsync
+     | None -> None) }
+
+(** val e_hits : int list -> aentry -> bool **)
+
+let e_hits js e =
+  (||)
+    (match e.ae_async with
+     | Some _ -> mem_nat e.ae_st.as_aid js
+     | None -> false)
+    (match e.ae_st.as_f with
+     | Some fs ->
+       (match e.ae_hsync with
+        | Some _ -> mem_nat fs.fs_hid js
+        | None -> false)
+     | None -> false)
+
+(** val ainval : int list -> acache -> acache **)
+
+let ainval js aC =
+  if existsb (e_hits js) aC.ac_entries
+  then { ac_entries = (List.map (e_inval js) aC.ac_entries); ac_refused =
+         aC.ac_refused }
+  else aC
+
+(** val e_seta : int list -> aentry -> aentry **)
+
+let e_seta js e =
+  { ae_st = e.ae_st; ae_groups = e.ae_groups; ae_size = e.ae_size; ae_async =
+    (Some (e.ae_groups, [])); ae_hsync = (e_inval js e).ae_hsync }
+
+(** val e_seth : int list -> kindex option -> aentry -> aentry **)
+
+let e_seth js ox e =
+  { ae_st = e.ae_st; ae_groups = e.ae_groups; ae_size = e.ae_size; ae_async =
+    (e_inval js e).ae_async; ae_hsync = (Some ((e.ae_groups, []), ox)) }
+
+(** val hix :
+    fstatic -> int -> ((gmap * value list) * kindex option) option -> gmap ->
+    kindex option **)
+
+let hix fs n0 y g =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> Some (build_kindex first_key (norm (fo fs g))))
+    (fun n1 ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ ->
+      match fs.fs_zero with
+      | Some _ -> Some (build_kindex first_key (norm (fo fs g)))
+      | None ->
+        (match y with
+         | Some p ->
+           let (p0, o) = p in
+           let (g0, keys0) = p0 in
+           (match o with
+            | Some ki ->
+              if pres_same fs.fs_kind g0 g keys0
+              then Some (kpatch fs.fs_head fs.fs_kind g keys0 ki)
+              else Some (build_kindex first_key (norm (fo fs g)))
+            | None -> Some (build_kindex first_key (norm (fo fs g))))
+         | None -> Some (build_kindex first_key (norm (fo fs g)))))
+      (fun _ -> None)
+      n1)
+    n0
 
 (** val abuild : int -> int -> astatic -> itab -> imap -> aentry option **)
 
@@ -32524,7 +32769,7 @@ let abuild budget used st t0 m =
    | Some n0 ->
      Some { ae_st = st; ae_groups =
        (gadd (ioracle t0 m) st.as_sh (as_proj st) VMap.empty rows0);
-       ae_size = n0 }
+       ae_size = n0; ae_async = None; ae_hsync = None }
    | None -> None)
 
 (** val sp_ix_of : isplan -> imap -> imap **)
@@ -32533,14 +32778,17 @@ let sp_ix_of isp m0 =
   iindex_cols isp.is_cix (iindex isp.is_ix m0)
 
 (** val aserve :
-    aconf -> icplan -> int -> isplan -> itab -> imap -> acache -> int list ->
-    ((db * imap) * int list) option * acache **)
+    aconf -> icplan -> int -> isplan -> itab -> imap -> imap -> acache -> int
+    list -> (((itab * imap) * (int -> bool)) * int list) option * acache **)
 
-let aserve cf ic i isp t0 m0 aC served =
+let aserve cf ic i isp t0 m m0 aC served =
   match find_a i aC.ac_entries with
   | Some e ->
-    ((Some (((a_out (arefresh e)), (sp_ix_of isp m0)), (i :: served))),
-      { ac_entries = (areplace i aC.ac_entries); ac_refused = aC.ac_refused })
+    let js = e.ae_st.as_aid :: isp.is_heads in
+    let st2 = a_put t0 (sp_ix_of isp m0) (as_head e.ae_st) e.ae_groups in
+    ((Some ((st2, (a_eq e m (snd st2))), (i :: served))), { ac_entries =
+    (aupd (sel_a i) (e_seta js) (e_inval js) aC.ac_entries); ac_refused =
+    aC.ac_refused })
   | None ->
     if mem_nat i cf.cf_hints
     then if mem_nat i aC.ac_refused
@@ -32550,9 +32798,12 @@ let aserve cf ic i isp t0 m0 aC served =
                  let m1 = sp_ix_of isp m0 in
                  (match abuild cf.cf_budget (aused aC.ac_entries) st t0 m1 with
                   | Some e ->
-                    ((Some (((a_out (arefresh e)), m1), (i :: served))),
-                      { ac_entries = ((arefresh e) :: aC.ac_entries);
-                      ac_refused = aC.ac_refused })
+                    let js = st.as_aid :: isp.is_heads in
+                    let st2 = a_put t0 m1 (as_head st) e.ae_groups in
+                    ((Some ((st2, (a_eq e m (snd st2))), (i :: served))),
+                    { ac_entries =
+                    ((e_seta js e) :: (List.map (e_inval js) aC.ac_entries));
+                    ac_refused = aC.ac_refused })
                   | None ->
                     (None, { ac_entries = aC.ac_entries; ac_refused =
                       (i :: aC.ac_refused) }))
@@ -32562,10 +32813,78 @@ let aserve cf ic i isp t0 m0 aC served =
             (match e.ae_st.as_f with
              | Some fs ->
                if mem_nat e.ae_st.as_pos served
-               then ((Some (((f_out fs e), (sp_ix_of isp m0)), served)), aC)
+               then let js = fs.fs_hid :: isp.is_heads in
+                    let st2 = f_put t0 (sp_ix_of isp m0) fs e.ae_groups in
+                    let ox =
+                      hix fs (length e.ae_st.as_sh.sh_args) e.ae_hsync
+                        e.ae_groups
+                    in
+                    ((Some ((st2, (h_eq fs e m (snd st2))), served)),
+                    { ac_entries =
+                    (aupd (sel_f i) (e_seth js ox) (e_inval js) aC.ac_entries);
+                    ac_refused = aC.ac_refused })
                else (None, aC)
              | None -> (None, aC))
           | None -> (None, aC))
+
+(** val ahint : aentry list -> int list -> int -> kindex option **)
+
+let rec ahint es js i =
+  match es with
+  | [] -> None
+  | e :: rest ->
+    (match e.ae_st.as_f with
+     | Some fs ->
+       (match e.ae_hsync with
+        | Some p ->
+          let (_, o) = p in
+          (match o with
+           | Some ki ->
+             if (&&) ((=) fs.fs_hid i) (negb (mem_nat i js))
+             then Some ki
+             else ahint rest js i
+           | None -> ahint rest js i)
+        | None -> ahint rest js i)
+     | None -> ahint rest js i)
+
+(** val iindex1_h : (int -> kindex option) -> imap -> int -> imap **)
+
+let iindex1_h hint m i =
+  match NMap.find i m with
+  | Some r ->
+    let (fs, o) = r in
+    (match o with
+     | Some _ -> m
+     | None ->
+       NMap.add i (fs, (Some
+         (match hint i with
+          | Some ki -> ki
+          | None -> build_kindex first_key (rows_force fs))))
+         m)
+  | None -> m
+
+(** val iindex_h : (int -> kindex option) -> int list -> imap -> imap **)
+
+let iindex_h hint is m =
+  fold_left (iindex1_h hint) is m
+
+(** val istratum_secondary_h :
+    int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+    secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
+    option * rcache) * secondary_cache) * rec_cache **)
+
+let istratum_secondary_h budget allowed fuel isp t0 m k0 cache0 r hint =
+  if isp.is_sp.sp_own
+  then istratum_secondary budget allowed fuel isp t0 m k0 cache0 r
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> (((None, k0), cache0), r))
+          (fun _ ->
+          let m1 = iindex_cols isp.is_cix (iindex_h hint isp.is_ix m) in
+          let (fs, cache') =
+            secondary_outputs budget allowed t0 m1 isp.is_iprs cache0
+          in
+          ((((Some (iadd fs (t0, m1))), k0), cache'), r))
+          fuel)
 
 (** val irun_agg :
     aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
@@ -32584,25 +32903,24 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
            then (None, aC)
            else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
                    (fun _ -> (None, aC))
-                   (fun _ -> aserve cf ic i isp t0 m0 aC served)
+                   (fun _ -> aserve cf ic i isp t0 m m0 aC served)
                    fuel)
          in
          (match sv with
           | Some p ->
             let (p0, served1) = p in
-            let (fs, m1) = p0 in
-            let (t1, m2) = iadd fs (t0, m1) in
+            let (st2, heq) = p0 in
+            let (t1, m2) = st2 in
             let changed0 =
-              List.filter (fun hr ->
-                negb (facts_eqb (iget m (fst hr)) (iget m2 (fst hr))))
-                isp.is_hrd
+              List.filter (fun hr -> negb (heq (fst hr))) isp.is_hrd
             in
             irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
               (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS) t1
               m2 k0 cache0 r aC1 served1
           | None ->
             let (p, r1) =
-              istratum_secondary budget allowed fuel isp t0 m0 k0 cache0 r
+              istratum_secondary_h budget allowed fuel isp t0 m0 k0 cache0 r
+                (ahint aC1.ac_entries isp.is_heads)
             in
             let (p0, c1) = p in
             let (result, k1) = p0 in
@@ -32616,7 +32934,7 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
                in
                irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
                  (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
-                 t1 m2 k1 c1 r1 aC1 served
+                 t1 m2 k1 c1 r1 (ainval isp.is_heads aC1) served
              | None -> ((((None, k1), c1), r1), aC1)))
     else irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
            k0 cache0 r aC served
@@ -32629,7 +32947,8 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
 let citick_go_agg cf budget ic po fuel t0 m chd inputs k0 cache0 r aC =
   match cf.cf_hints with
   | [] ->
-    ((citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 r), aC)
+    ((citick_go_secondary budget ic po fuel t0 m chd inputs k0 cache0 r),
+      acache_empty)
   | _ :: _ ->
     let cp = ic.ic_cp in
     let irs = fact_rels inputs in
@@ -32662,17 +32981,82 @@ let citick_go_agg cf budget ic po fuel t0 m chd inputs k0 cache0 r aC =
        (secondary_without irs c1)), r'), aC')
      | None -> ((((None, k'), []), []), aC'))
 
+(** val sync_add :
+    value list -> (gmap * value list) option -> (gmap * value list) option **)
+
+let sync_add ks = function
+| Some p ->
+  let (g, keys0) = p in
+  if (<=) (length keys0) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ
+       0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  then Some (g, (List.append ks keys0))
+  else None
+| None -> None
+
+(** val hsync_add :
+    value list -> ((gmap * value list) * kindex option) option ->
+    ((gmap * value list) * kindex option) option **)
+
+let hsync_add ks = function
+| Some p ->
+  let (p0, ox) = p in
+  let (g, keys0) = p0 in
+  if (<=) (length keys0) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+       (Stdlib.Int.succ
+       0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  then Some ((g, (List.append ks keys0)), ox)
+  else None
+| None -> None
+
 (** val apatch_entry : itab -> imap -> db -> db -> aentry -> aentry **)
 
 let apatch_entry t0 m adds dels e =
   let st = e.ae_st in
   let sh = st.as_sh in
-  { ae_st = st; ae_groups =
-  (patch_db (ioracle_old t0 m adds dels) (ioracle t0 m) sh (as_proj st)
-    e.ae_groups adds dels (acands t0 m sh (List.append dels adds)));
-  ae_size =
+  let o1 = ioracle_old t0 m adds dels in
+  let o2 = ioracle t0 m in
+  let l0 = acands t0 m sh (List.append dels adds) in
+  let co = cands_old sh adds dels l0 in
+  let cn0 = cands_new sh adds dels l0 in
+  let (g2, ks) =
+    fold_left (agstep_k o2 sh (as_proj st) true) cn0
+      (fold_left (agstep_k o1 sh (as_proj st) false) co (e.ae_groups, []))
+  in
+  { ae_st = st; ae_groups = g2; ae_size =
   (sub (add e.ae_size (length (rrows sh.sh_rel adds)))
-    (length (rrows sh.sh_rel dels))) }
+    (length (rrows sh.sh_rel dels)));
+  ae_async = (sync_add ks e.ae_async); ae_hsync = (hsync_add ks e.ae_hsync) }
 
 (** val afit : int -> aentry list -> aentry list **)
 
@@ -52417,10 +52801,10 @@ let gp nk _ tg k0 e =
         | _ :: _ -> None))
   | None -> None
 
-(** val gsub0 :
+(** val gsub :
     int -> ty list -> int list -> bool -> int -> ge -> ge option **)
 
-let rec gsub0 nk ts tg top k0 e =
+let rec gsub nk ts tg top k0 e =
   match gp nk ts tg k0 e with
   | Some e' -> Some e'
   | None ->
@@ -52429,22 +52813,22 @@ let rec gsub0 nk ts tg top k0 e =
      | XLet0 (a, b0) ->
        if uses0 k0 a
        then None
-       else (match gsub0 nk ts ((tag0 tg a) :: tg) top (Stdlib.Int.succ k0) b0 with
+       else (match gsub nk ts ((tag0 tg a) :: tg) top (Stdlib.Int.succ k0) b0 with
              | Some b' -> Some (XLet0 (a, b'))
              | None -> None)
      | XWith (es, b0) ->
        (match wpos k0 es with
         | Some j ->
-          (match gsub0 nk ts (List.map (tag0 tg) es) top j b0 with
+          (match gsub nk ts (List.map (tag0 tg) es) top j b0 with
            | Some b' -> Some (XWith (es, b'))
            | None -> None)
         | None -> None)
      | XIf0 (a, b0, d) ->
        if uses0 k0 a
        then None
-       else (match gsub0 nk ts tg top k0 b0 with
+       else (match gsub nk ts tg top k0 b0 with
              | Some b' ->
-               (match gsub0 nk ts tg top k0 d with
+               (match gsub nk ts tg top k0 d with
                 | Some d' -> Some (XIf0 (a, b', d'))
                 | None -> None)
              | None -> None)
@@ -52455,7 +52839,7 @@ let rec gsub0 nk ts tg top k0 e =
                ((&&) ((&&) ((=) i k0) (negb (uses0 k0 lo)))
                  (negb (uses0 k0 hi)))
                (negb (uses0 (Stdlib.Int.succ (Stdlib.Int.succ k0)) b0))
-          then (match gsub0 nk ts
+          then (match gsub nk ts
                         ((if top
                           then Stdlib.Int.succ 0
                           else Stdlib.Int.succ (Stdlib.Int.succ
@@ -52518,7 +52902,7 @@ let grw e =
     let (p2, pc0) = p1 in
     let (ts, _) = p2 in
     if (&&) (peq gb gbody0) (peq mb (mbody (length ts)))
-    then (match gsub0 (length ts) ts [] true 0 pc0 with
+    then (match gsub (length ts) ts [] true 0 pc0 with
           | Some pc' -> Some (XWith ((XNil :: []), pc'))
           | None -> None)
     else None
@@ -55351,9 +55735,9 @@ let aloop cS g10 n1 n2 u1 u2 ps =
   XRange ((XConst (GI Big_int_Z.zero_big_int)), (XPrim (PLen, ((XGlob
     cS) :: []))), (XConst (GS "")), (around cS g10 n1 n2 u1 u2 ps))
 
-(** val kstep : int -> ge **)
+(** val kstep0 : int -> ge **)
 
-let kstep cS =
+let kstep0 cS =
   XIf0 ((XPrim ((PBin OLt), ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)),
     0, (XPrim (PGet, ((XGlob cS) :: ((XPrim ((PBin OSub), ((XVar
     0) :: ((XConst (GI
@@ -55365,7 +55749,7 @@ let kstep cS =
 
 let kchk cS =
   XRange ((XConst (GI Big_int_Z.unit_big_int)), (XPrim (PLen, ((XGlob
-    cS) :: []))), (XConst (GB true)), (kstep cS))
+    cS) :: []))), (XConst (GB true)), (kstep0 cS))
 
 (** val aroundF : int -> int -> rpiece list -> ge **)
 

@@ -1960,24 +1960,27 @@ Theorem citick_go_pages_spec : forall cf budget ic Po fuel T M chd inputs K tk c
   strata_sep (strata p) (AggTick.nh_of ic) = true ->
   tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (AggTick.nh_of ic)) m s ->
   (forall x, In x (fact_rels inputs) -> ~ In x (AggTick.nh_of ic)) ->
-  rcache_ok K -> AggTick.agg_ok ic AC s -> tk_ok tk s ->
-  fst (fst (fst (fst (fst (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC))))) =
-    citick_go_id ic Po fuel T M chd inputs /\
-  rcache_ok (snd (fst (fst (fst (fst (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC)))))) /\
-  tk_ok (snd (fst (fst (fst (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC))))) s /\
-  AggTick.agg_ok ic (snd (citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC)) s.
+  (forall x, In x (fact_rels inputs) -> rs_mem x (cp_hset (ic_cp ic)) = false) ->
+  rcache_ok K -> AggTick.agg_ok ic AC s -> AggTick.sync_all M AC -> tk_ok tk s ->
+  let r := citick_go_pages cf budget ic Po fuel T M chd inputs K tk cache R AC in
+  fst (fst (fst (fst (fst r)))) = citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst (fst r))))) /\
+  tk_ok (snd (fst (fst (fst r)))) s /\
+  AggTick.agg_ok ic (snd r) s /\
+  match fst (fst (fst (fst (fst r)))) with Some (_, M', _, _, _, _, _) => AggTick.sync_all M' (snd r) | None => True end.
 Proof.
-  intros cf budget ic Po fuel T M chd inputs K tk cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin HK HAC Hk.
-  unfold citick_go_pages. destruct (tk_heads tk) as [|h0 hs].
+  intros cf budget ic Po fuel T M chd inputs K tk cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy Hk r.
+  unfold r, citick_go_pages. destruct (tk_heads tk) as [|h0 hs].
   - pose proof (AggTick.citick_go_agg_spec cf budget ic Po fuel T M chd inputs K cache R AC p m s
-                  Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin HK HAC) as S.
+                  Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy) as S. cbv zeta in S.
     destruct (AggTick.citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC) as [[[[res K'] c'] R'] AC'].
-    cbn [fst snd] in S |- *. destruct S as [S1 [S2 S3]]. split; [exact S1 | split; [exact S2 | split; [exact Hk | exact S3]]].
+    cbn [fst snd] in S |- *. destruct S as [S1 [S2 [S3 S4]]]. split; [exact S1 | split; [exact S2 | split; [exact Hk | split; [exact S3 | exact S4]]]].
   - pose proof (citick_go_topk_spec budget ic Po fuel T M chd inputs K tk cache R p m s
                   Hic Hcp Hsep Ht Hx HA W Kd Ag Hin HK Hk) as S.
     destruct (citick_go_topk budget ic Po fuel T M chd inputs K tk cache R) as [[[[res K'] tk'] c'] R'].
     cbn [fst snd] in S |- *. destruct S as [S1 [S2 S3]]. split; [exact S1 | split; [exact S2 | split; [exact S3 |]]].
-    intros e He. destruct He.
+    split; [intros e He; destruct He |].
+    destruct res as [[[[[[[? ?] ?] ?] ?] ?] ?]|]; [apply AggTick.sync_all_empty | exact I].
 Qed.
 
 Print Assumptions citick_go_pages_spec.
