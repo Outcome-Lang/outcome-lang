@@ -839,6 +839,95 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     defs: `PArr [enc_rows]`, `PArr [PSortRows [XNil]]`, the flags row;
     `deep_keep`; `wasm_compile_w`).
 
+- #257 progress, part 3 (2026-11-20, `speed/wasmproof` after a30185b;
+  all closed, the one open obligation an explicit hypothesis):
+  - (a) done: the step theorems are generic over the generator.
+    `GirWasmCarriedStep.step_pre_by gen rep L q` is `step_pre`'s
+    conjunction with the generator `gen` and what the tables stand for
+    (`rep fuel prog`) as parameters; `step_pre := step_pre_by
+    genh_checked (fun _ => crep)`, so positional destructs still work.
+    `plan_ni q p` (the prefix applies no insertion) and
+    `step_generated_plan_of` (any generator's plan from its code's shape:
+    main `XTup (es ++ tables)`, one carried-tail expression per schema,
+    `okA`/`no_ins` of the definitions, the outputs, the load and the
+    dump; genh's `step_generated_plan` is now a use of it). Generic over
+    `gen`/`rep`: `step_input_wp`, `step_prefix_wp_by` (takes `plan_ni`;
+    `step_prefix_wp` is genh's), `input_local0`, `prefix_frame_tab`,
+    `input_mem`, `prefix_mem_frame`, `step_suffix_save_view_fr` (Section
+    variables), and StepV's Section `AssemblyV` (variables `gen`, `rep`,
+    hypotheses `gen_plan`, `gen_ni`, the suffix): `step_sound_v` and its
+    lemmas. genh's `step_tick_sound_v`/`step_gst_sound_v` are in Section
+    `AssemblyVH`, with the same arguments as before.
+    `GirWasmSkipWStep`: `step_pre_w := step_pre_by genwx_checked crepwr`,
+    `step_generated_plan_w` (every next table a global), `step_plan_w`,
+    `plan_ni_w`.
+  - (b) done: `GirWasmSkipWTables.step_tables_arrays_w` (at any library
+    whose `PArr` instances give arrays, so at `proved_lib_st`): every next
+    table compiles to `YA`. genw's next tables are slots
+    (`genw_tables_slots`): the flags row a `PArr` (`array_slot`), the
+    others `XProj` of an `XIf` whose else branch is a tuple of views
+    (`proj_slot`); a view (`XIf true (XGlob c) (PArr [XNil])`) compiles to
+    `YA` (`jc` of anything and an array), so the tuple's component does
+    (`jc`, then `join` componentwise: `proj_slot_type`). A cached head's
+    table is the one its stratum set: a later stratum sets only its own
+    heads' tables (`cg_stratum_tab_frame`) and no later stratum has the
+    head (`strata_sep`; `wstrata_slots`).
+  - (d) done: `GirSkipWTagged.genwx_tagged_tick_spec`, the GIR side on
+    `tagged rows`, as `genh_inplace_spec`: `run_prog_erase` needs the
+    step's constants ref-free, which `genwx_checked` checks (as
+    `genh_checked` does; genw's constants are booleans, integers, strings
+    and units; `gen_agrees` now checks genwx's step passes on its suite
+    programs); `crepwr` is `crepw` on `ix_prog` with ref-free tables
+    (`erase` gives them).
+  - composed: `GirWasmEndToEndW`: `wasm_compile_w` (genwx_checked's code,
+    `compile_carried_v proved_lib_st`, `genwx_sts` schemas, flat schemas
+    only), `step_sound_w`, `step_tick_sound_w` and `wasm_step_sound_w`
+    (`wasm_step_sound_v`'s statement, host inputs `ix_strip`ped), closed
+    but for the Section hypothesis `step_prefix_tables_w` (= (c)), an
+    explicit argument after the Section.
+  - Decided for item 4 (list-column caches): the proved composition
+    refuses them (`step_pre_by` and `wasm_compile_w` require flat schemas,
+    so `deep_keeps` is empty); tally's and ledger's aggregate caches are
+    list-column caches, so they stay on the unproved path until the keep
+    handles `deep_keep`.
+  - Next, in order:
+    c. `prefix_tables_v` for genw (`step_prefix_tables_w`). Fresh arrays
+       go as genh's do (GirWasmCarriedState*: definition events, born
+       vectors), but genw's tables flow through `XIf`/`XMatchL` coerces,
+       `glets`, `mk_record` and `XProj`, so the descriptor provenance
+       (fresh, or header `k`'s step-start pointer and count) needs an
+       invariant over every `YA` local and record field of the prefix.
+       Suggested: let the GIR value carry it. On `tagged` rows a view
+       evaluates to `GRef j l` and a `PArr` to a `GA`, and the forms the
+       tables flow through move values unchanged, so strengthen the
+       value relation at `YA` (a `GRef j` value's descriptor is header
+       `j`'s step-start pointer and count; a `GA` value's is at or above
+       `si_hp`): new proofs only at `coerce` (`YRef` to `YA`), `PArr` and
+       the instances that return arrays; then prove on the GIR side that
+       genw's next table `k` is a `GA` or `GRef k` (genh has it from
+       `frame_ok`, `GirFrame.frame_spec`; genw needs it from its views).
+       The view half is the harder one: "every other value and output
+       avoids the view's capacity `C_k`" cannot come from the region
+       footprint simulation, whose environment premise fails at the
+       carried global and the views (their rows are in `C_k`), while
+       values read from a view (`PToList`, `PMergeRows`, `PGet` rows)
+       point their strings at carried payloads, outside `C_k` by
+       `ins_payloads_out`. This is the payload-provenance ("taint")
+       simulation of #224's item 2 (see the in-place insertion section at
+       the top: values aliasing `C_k` only as arguments of table reads,
+       payload ranges in image/data/carried payloads/fresh memory); build
+       it once for both.
+    e. the load (item 5 below): `load_pre`, `load_genh_boundary`,
+       `load_copies`/`load_arrays` are genh's; genw's load also builds
+       `PArr [PSortRows ts [XNil]]` and the flags row `one_row`, and is
+       compiled by `compile_carried_v` (generalize with `compile_var`).
+    f. `deep_keep` for list-column caches (item 4 above).
+    Flipping `OL_WASM_SKIP` (#118, owner's call) needs c and e closed
+    (then `wasm_run_sound_w` as `wasm_run_sound_v`), f for the aggregate
+    caches, the runtime calling `genwx_checked` (the same code whenever
+    its check passes), and the fused variant (`wasm-skip-fused`) is not
+    covered at all.
+
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
   theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,

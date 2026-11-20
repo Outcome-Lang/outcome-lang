@@ -59,9 +59,10 @@ let theorem_profile =
 (* OL_WASM_SKIP=1: compile [GirSkipW.genw]'s code (strata skipped when
    what they read did not change; every carried value a table) instead of
    [genh_checked]'s. UNPROVED composition: genw's code refines [tick]
-   (GirSkipW.genw_tick_spec), and the compiler is the proved one, but the
-   carried-step theorem (GirWasmCarriedStep, GirWasmEndToEnd) is stated for
-   genh_checked's code only. Not under OL_WASM_LIB=proved. *)
+   (GirSkipW.genw_tick_spec), and the compiler is the proved one; the
+   step theorem for genw's code (GirWasmEndToEndW.wasm_step_sound_w, flat
+   schemas) still takes the prefix's provenance as a hypothesis, and the
+   load is not proved (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
 (* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDelta.gendx]'s code instead of

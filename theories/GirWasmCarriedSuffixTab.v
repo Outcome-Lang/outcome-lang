@@ -167,8 +167,8 @@ Proof.
 Qed.
 
 (** The prefix keeps local 0 and the globals' tail, and raises the top. *)
-Lemma prefix_frame_tab : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
-  step_pre L q -> plan_static L q p ->
+Lemma prefix_frame_tab {gen rep} : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
+  step_pre_by gen rep L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   lv s 0 (V32 (Z.of_nat (si_base q))) /\ tl (s_globals s) = V32 (Z.of_N (si_top q)) :: si_tail q /\
   exists hpx, nth_error (s_globals s) 0 = Some (V32 (Z.of_N hpx)) /\ si_hp q <= hpx.

@@ -167,14 +167,17 @@ Hypothesis library_values : lib_ok alloc L.
 Hypothesis library_footprints : lib_okF alloc L.
 (** Instance contract: no in-place insertion instance. *)
 Hypothesis insertion_none : no_insertion L.
+(** The generator ([GirWasmCarriedStep.step_pre_by]). *)
+Variable gen : nat -> prog -> option gcodec.
+Variable rep : nat -> prog -> ctabs -> db -> Prop.
 (** Generated step: every next table is an array (a fresh one or a
     view of the carried table). *)
-Hypothesis step_tables_arrays : forall q p, step_pre L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true.
+Hypothesis step_tables_arrays : forall q p, step_pre_by gen rep L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true.
 (** The prefix's provenance at its end ([prefix_tables_v]): each array
     was allocated during the step or is its table's own step-start rows;
     the arrays are apart, and no other value's or output's representation
     lies in them. *)
-Hypothesis step_prefix_tables_v : forall q p F s st hp G vs ws, step_pre L q -> plan_static L q p ->
+Hypothesis step_prefix_tables_v : forall q p F s st hp G vs ws, step_pre_by gen rep L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
   gevals G [] (cp_es p) = Some vs -> st = rev ws ->
@@ -185,7 +188,7 @@ Hypothesis step_prefix_tables_v : forall q p F s st hp G vs ws, step_pre L q -> 
 (** [step_suffix_save_tab_fr] from [prefix_tables_v]: the suffix's
     boundary and its frame. *)
 Theorem step_suffix_save_view_fr :
-  forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+  forall q p F s st, step_pre_by gen rep L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     (st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
@@ -839,7 +842,8 @@ Timeout 300 Print Assumptions step_suffix_save_view_fr.
     as [step_suffix_save_tab_fr]. *)
 Definition proved_st_suffix_save_view :=
   step_suffix_save_view_fr proved_lib_st proved_lib_st_ok proved_lib_st_okF
-    GirWasmCarriedStateful.proved_lib_st_no_insertion GirWasmCarriedStateShape.proved_st_tables_arrays
+    GirWasmCarriedStateful.proved_lib_st_no_insertion genh_checked (fun _ => GirCarried.crep)
+    GirWasmCarriedStateShape.proved_st_tables_arrays
     (fun q p F s st hp G vs ws Pre Static Reach Rd Re Hst Inv =>
        prefix_tables_v_of q p G vs ws s hp
          (GirWasmCarriedStateOutputs.proved_st_prefix_tables q p F s st hp G vs ws Pre Static Reach Rd Re Hst Inv)).
