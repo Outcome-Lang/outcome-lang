@@ -54,7 +54,10 @@ theories/SecondaryTick.v
 theories/SparseIndex.v
 theories/SecondaryPatch.v
 theories/AggMaint.v
+theories/AggRows.v
+theories/AggIndex.v
 theories/AggTick.v
+theories/TopK.v
 theories/IncrState.v
 theories/Carried.v
 theories/Keep.v
@@ -327,6 +330,8 @@ theories/GirWasmCarriedDeltaMerge.v
 theories/GirWasmOutputTrace.v
 theories/GirWasmCarriedStateOutputs.v
 theories/GirWasmEntry.v
+theories/GirWasmReclaim.v
+theories/GirWasmReclaimFuncs.v
 theories/GirWasmEntryIns.v
 theories/GirWasmExport.v
 theories/GirWasmCarriedHost.v
@@ -358,4 +363,7 @@ theories/WasmLibRFoot.v
 theories/WasmLibStRFoot.v
 theories/GirWasmEndToEndW.v
 theories/GirWasmEndToEndIns.v
+theories/GirWasmReclaimRun.v
+theories/GirWasmReclaimSound.v
+theories/GirWasmEndToEndReclaim.v
 extraction/WasmBackendAssumptions.v

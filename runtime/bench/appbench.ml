@@ -23,6 +23,7 @@ type action =
   | Access of string * string | Grant of string * string * bool
   | Tally | Close of int * bool | Stats of int | Amount of int * int
   | Page of int | Publish of int | Retract of int | Lookup of int
+  | Author of int | Post of int * int
 
 let title p = Printf.sprintf "Post %d" p
 let input rid = function
@@ -43,6 +44,8 @@ let input rid = function
   | Publish p -> [fact "publish" [rid; vi p; vi (10*p); vs (title p)]]
   | Retract p -> [fact "retract" [rid; vi p]]
   | Lookup c -> [fact "lookup" [rid; vi c]]
+  | Author u -> [fact "author" [rid; vi u]]
+  | Post (p,u) -> [fact "publish" [rid; vi p; vi u; vi (10*p); vs (title p)]]
 
 type native = { act: C.value -> action -> C.db; snapshot: unit -> C.db }
 type fixture = { app: string; trace: action array; native: unit -> native }
@@ -254,6 +257,46 @@ let feed n changing =
     let snapshot () = norm (Recent.fold (fun (t,p) s xs -> fact "post" [vi p; vi (-t); vs s] :: xs) !posts []) in
     {act; snapshot})}
 
+(* The feed's page beside each author's post count and latest post (100
+   posts per author, post p by author p mod N); the newest post comes and
+   goes. A page and a count are each read right after a write and one
+   request later. *)
+module ISet = Set.Make (Int)
+let blog n changing =
+  let size = 100 * n in
+  let trace = if changing then
+      [Post (size,0); Page 0; Author 0; Retract size; Author 0; Page 0; Retract size; Post (0,0)]
+    else [Page 0; Author 0; Page 1; Author (n/2); Page 2; Author (n-1); Page (size / 20); Author n] in
+  {app="blog"; trace=Array.of_list trace; native=(fun () ->
+    (* an ordered index on (-at, pid) for pages; per author, the set of times *)
+    let posts = ref (List.fold_left (fun m p -> Recent.add (-10*p, p) (p mod n, title p) m)
+      Recent.empty (rows size Fun.id)) in
+    let present = Hashtbl.create size in
+    for p = 0 to size - 1 do Hashtbl.replace present p (p mod n, 10*p) done;
+    let times = Hashtbl.create n in
+    let at u = Option.value ~default:ISet.empty (Hashtbl.find_opt times u) in
+    for p = 0 to size - 1 do Hashtbl.replace times (p mod n) (ISet.add (10*p) (at (p mod n))) done;
+    let act rid = function
+      | Page g -> if g < 0 || 20 * g >= Hashtbl.length present then [] else
+          Recent.to_seq !posts |> Seq.drop (20*g) |> Seq.take 20
+          |> Seq.mapi (fun k ((_,p),(u,s)) -> fact "entry" [rid; vi (20*g+k); vi p; vi u; vs s])
+          |> List.of_seq |> norm
+      | Author u -> let ts = at u in if ISet.is_empty ts then [] else
+          [fact "posted" [rid; vi (ISet.cardinal ts); vi (ISet.max_elt ts)]]
+      | Post (p,u) -> let ok = not (Hashtbl.mem present p) in
+          if ok then begin
+            Hashtbl.replace present p (u, 10*p); Hashtbl.replace times u (ISet.add (10*p) (at u));
+            posts := Recent.add (-10*p, p) (u, title p) !posts
+          end; ack rid ok
+      | Retract p -> (match Hashtbl.find_opt present p with
+          | Some (u, t) ->
+              Hashtbl.remove present p; Hashtbl.replace times u (ISet.remove t (at u));
+              posts := Recent.remove (-t, p) !posts; ack rid true
+          | None -> ack rid false)
+      | _ -> assert false in
+    let snapshot () = norm (Recent.fold (fun (t,p) (u,s) xs -> fact "post" [vi p; vi u; vi (-t); vs s] :: xs) !posts []) in
+    {act; snapshot})}
+
 (* One customer's purchases with product names (10N customers with 10
    purchases each, 100 products), the same join in a good and a bad order. *)
 let join n good =
@@ -277,11 +320,12 @@ let join n good =
 let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
   "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke";
   "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "feed-read"; "feed-change";
-  "join-good"; "join-bad"]
+  "join-good"; "join-bad"; "blog-read"; "blog-change"]
 let fixture name n = match name with
   | "tally-read" -> tally n false | "tally-change" -> tally n true
   | "ledger-read" -> ledger n false | "ledger-change" -> ledger n true
   | "feed-read" -> feed n false | "feed-change" -> feed n true
+  | "blog-read" -> blog n false | "blog-change" -> blog n true
   | "join-good" -> join n true | "join-bad" -> join n false
   | "inbox-read" -> inbox n false | "inbox-change" -> inbox n true
   | "sales-read" -> sales n false | "sales-change" -> sales n true
@@ -334,7 +378,25 @@ let engine backend p initial f =
           (* OL_WASM_SKIP=1: GirIndex.genwx's code (strata skipping, equality
              indexes on relations the program never changes); OL_WASM_IX=0:
              GirSkipW.genw's on the program as written; OL_WASM_IX=all:
-             indexes on every flat state relation (GirIndex.genwx_by true) *)
+             indexes on every flat state relation (GirIndex.genwx_by true).
+             OL_WASM_ORDER=1 (UNPROVED prototype, appbench only, speed/wasmivm):
+             every rule body first put in NextOrder.sord_rule's static order
+             (every carried table answers a first-column binary search, so
+             every relation counts as indexed; next-rule relations are the
+             states), then the indexes chosen on that order. No theorem
+             covers genwx on the reordered program yet (sord_rule_iff is
+             stated for incr's maps); the harness still checks every tick
+             against the reference evaluator on the program as written. *)
+          let p = if Sys.getenv_opt "OL_WASM_ORDER" <> Some "1" then p else begin
+            let d = p.C.decls in
+            let all = List.map (fun (x : C.reldecl) -> x.C.rname) d in
+            let nh = List.sort_uniq compare (List.map (fun (r : C.rule) -> r.C.head) p.C.next_rules) in
+            let changed = ref 0 in
+            let ord (r : C.rule) = let r' = C.sord_rule d nh all r in if r'.C.body != r.C.body then incr changed; r' in
+            let q = { p with C.strata = List.map (List.map ord) p.C.strata; C.next_rules = List.map ord p.C.next_rules } in
+            Printf.printf "APPBENCH_ORDER reordered_rules=%d (UNPROVED prototype)\n%!" !changed;
+            q
+          end in
           (match Sys.getenv_opt "OL_WASM_IX" with
            | Some "0" ->
              (match C.genw fuel p with

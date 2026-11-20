@@ -375,6 +375,11 @@
  (libraries oc_core ollang zarith))
 
 (test
+ (name topk_pages)
+ (modules topk_pages)
+ (libraries oc_core ollang zarith))
+
+(test
  (name stratum_order)
  (modules stratum_order)
  (libraries oc_core ollang zarith))
