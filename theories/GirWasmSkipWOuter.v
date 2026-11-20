@@ -373,6 +373,16 @@ Timeout 300 Print Assumptions head_array_type.
 
 Lemma geval_xif_true : forall G rho c a b, geval G rho c = Some (GB true) -> geval G rho (XIf c a b) = geval G rho a.
 Proof. intros G rho c a b H. cbn [geval]. rewrite H. reflexivity. Qed.
+
+Lemma parr_list_inst : forall x rt f, pl_inst proved_lib_st PArr [YL x] = Some (rt, f) -> rt = YA x.
+Proof.
+  intros x rt f H. change (proved_inst_st PArr [YL x] = Some (rt, f)) in H.
+  unfold proved_inst_st in H. destruct (proved_inst PArr [YL x]) as [[r0 f0]|] eqn:E.
+  - injection H as <- _. cbn [proved_inst] in E. destruct (arr_list_ready x); [| discriminate].
+    injection E as <- _. reflexivity.
+  - unfold st_inst in H. destruct x; try (destruct (arr_ptr_ready _); [injection H as <- _; reflexivity | discriminate]).
+    injection H as <- _. reflexivity.
+Qed.
 Section Outer.
 Variables (db : N) (M : wmodule) (F : nat) (cE : cst) (ds : list ge) (Gs0 : list (gty * nat)) (G0 : list gv)
   (c0 : cst) (Gsf : list (gty * nat)) (code : list instr) (cf : cst) (s0 sd : state) (h0 hd : N) (Gf : list gv).
@@ -946,9 +956,70 @@ Proof.
 Qed.
 
 
+
+(** A table made by [PArr] of a list (genw's flags row, an encoded
+    relation that is not carried): born during its definition. *)
+Theorem parr_list_tout : forall jf e tk lf pt ct k,
+  nth_error ds jf = Some (XPrim PArr [e]) ->
+  (forall Gs1 c1 t ce ci, (forall g, (g < List.length Gs0 + jf)%nat -> nth_error Gs1 g = nth_error Gsf g) ->
+     cexp proved_lib_st db Gs1 [] e c1 = Some (t, ce, ci) -> t = YBot \/ exists u, t = YL u) ->
+  forallb flat_col tk = true ->
+  nth_error Gsf (List.length Gs0 + jf) = Some (YA (tab_ty tk), lf) -> lslice (s_locals sd) lf 2 = [V32 pt; V32 ct] ->
+  tout k tk pt ct.
+Proof.
+  intros jf e tk lf pt ct k Ef Te Fl Etf Wf.
+  destruct (dev_exists jf _ Ef) as (Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Dev).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & EGs & _ & _ & _ & Ws & _).
+  rewrite Etf in EGs. injection EGs as <- Elf. subst lf.
+  change (nflat (YA (tab_ty tk))) with 2%nat in Ws. rewrite Wf in Ws. subst ws.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (Comp1 & X2 & Inv1 & Run1 & Gr1 & Ev & Rv & _).
+  assert (Ge : okA e = true).
+  { rewrite forallb_forall in Good. pose proof (Good _ (nth_error_In _ _ Ef)) as G'.
+    cbn [okA forallb] in G'. apply andb_true_iff in G' as [_ G']. rewrite andb_true_r in G'. exact G'. }
+  pose proof Comp1 as Comp0.
+  rewrite cexp_prim_gen in Comp0 by (intros a0 b0 [E _]; discriminate E).
+  cbn [cexps] in Comp0.
+  destruct (cexp proved_lib_st db Gs1 [] e c1) as [[[te ce] ci]|] eqn:Ee; [| discriminate].
+  cbn beta iota in Comp0. unfold cprim, cprim0 in Comp0. cbn [reads_tables andb] in Comp0.
+  destruct (Te Gs1 c1 te ce ci (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) Ee) as [-> | [u ->]].
+  { cbn [existsb gty_eqb orb] in Comp0. discriminate Comp0. }
+  cbn [existsb gty_eqb orb] in Comp0. unfold lib_call in Comp0.
+  destruct (pl_inst proved_lib_st PArr [YL u]) as [[rt f]|] eqn:Inst; [| discriminate].
+  rewrite (parr_list_inst _ _ _ Inst) in Comp0. injection Comp0 as Eu _ _. subst u.
+  assert (Fl' : forallb WasmRows.flat_col (map ty_gty tk) = true) by exact (tab_ty_flat_cols' _ Fl).
+  destruct (arrl_born db e Gs1 [] c1 (map ty_gty tk) ce ci cd c2 M F cE G1 [] s1 [] h1 s2 (rev [V32 pt; V32 ct])
+    Ge Fl' Ee Comp1 X2 Inv1 Run1) as (hp' & v' & ws' & Gr' & St' & Ev' & Rv' & Bv).
+  rewrite app_nil_r in St'. apply (f_equal (@rev val)) in St'. rewrite !rev_involutive in St'. subst ws'.
+  rewrite Ev in Ev'. injection Ev' as <-.
+  assert (Eh : hp' = h2) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr1)))]).
+  subst hp'.
+  right. exists jf, (XPrim PArr [e]), Gs1, c1, G1, s1, h1, (YA (tab_ty tk)), cd, c2, s2, h2, [V32 pt; V32 ct], v.
+  split; [exact Dev |]. exact (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rv).
+Qed.
+
+(** From where table [k]'s array comes from to its footprint at the end. *)
+Theorem tout_fpreR : forall k tk pt ct, tout k tk pt ct ->
+  ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) ->
+     fpreR (Z.to_N pt) (cap_hi tk pt ct) proved_lib_st db M cE Gs0 [] G0 [] (List.length (c_locals c0)) h0 s0) ->
+  ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) \/
+   h0 <= Z.to_N pt) /\
+  fpreR (Z.to_N pt) (cap_hi tk pt ct) proved_lib_st db M cE Gsf [] Gf [] (List.length (c_locals cf)) hd sd.
+Proof.
+  intros k tk pt ct [Car | (j & d & Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Dev & Born)] Start.
+  - split; [left; exact Car |]. exact (defs_fpreR_after _ _ (Start Car)).
+  - destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & Inv1 & _ & _ & _ & _ & Gr01).
+    pose proof Inv1 as (_ & _ & _ & [DB _] & _).
+    destruct Gr01 as (_ & _ & _ & [_ L01]). destruct Born as (Lo & Hi & Fs).
+    split; [right; lia |].
+    apply (dev_birth _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev).
+    + intros y Hy1 Hy2. left. lia.
+    + split; [exact Lo |]. split; [exact Hi | exact Fs].
+Qed.
 End Outer.
 Timeout 300 Print Assumptions dev_birth.
 Timeout 300 Print Assumptions defs_fpreR_after.
 Timeout 300 Print Assumptions dev_below.
 Timeout 300 Print Assumptions enc_tout.
 Timeout 300 Print Assumptions state_tout.
+Timeout 300 Print Assumptions parr_list_tout.
+Timeout 300 Print Assumptions tout_fpreR.
