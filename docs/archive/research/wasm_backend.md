@@ -426,6 +426,91 @@ OL_WASM_PROF=1 appbench.exe wasm PROFILE 1000      # module step time, reclaims
 OL_WASM_VARIANT=p appbench.exe wasm PROFILE 1000   # instruction counts
 ```
 
+### Status of step 3, `gend` (2026-11-20, branch `speed/gend`)
+
+Built as designed (representation C): `theories/GirDeltaSub.v` (the reads)
+and `theories/GirDelta.v` (the generator and its proofs), opt-in as
+`OL_WASM_DELTA=1` with `OL_WASM_SKIP=1` (backends `wasm-delta`,
+`wasm-delta-fused`; `wasm-delta-ord` adds the unproved static body order,
+measurement only).
+
+- Reads: `dsub D` rewrites code written against a table into code over
+  its base and overlays. A scan (whole table or first-column window)
+  whose body does not read the row's index becomes `ocore`: the overlay
+  rows in the window, merged, are events; each event's place in the base
+  is a `PRBsearch`; the base is scanned in index ranges between them, a
+  removed row skipped, an added row run once. The rows reach the body in
+  the table's order, so no permutation argument is needed. Any other read
+  merges the table (`mat`). `dsub_ok`: under `orel` (each entry's base,
+  overlays and `oinv` where the plain code has the table), when the
+  rewritten code returns, the plain code returns the same value; the core
+  is `segs_window` (the scan's rows are the window of `oview B P M`).
+  Closed.
+- Next state: `cgd_one` is cgk_one's code up to the removed rows
+  (through `dsub`), then the added rows by `omem` (membership through the
+  overlays), then `P' = (P \ R) ∪ (A \ M)`, `M' = (M ∪ (R \ P)) \ A`, the
+  base as it is, and a compaction when `(|P|+|M|)² > 4|B| + 4096`. With
+  input facts of the relation it is cgk_one's next table with empty
+  overlays. `cgd_block` proves it from `cgk_one_ok` on a run of the plain
+  code in the plain globals (`ovl_update` is the set algebra).
+  `dnext_ok`: all states, delta and plain. Closed.
+- Frame: `gend` is genw's frame (flags row as the last definition, every
+  carried table a global, as genw since bcf26d8), carried tables genw's
+  then each delta state's `P`, `M`. `crepd` is genw's `crepw` on `mview`
+  (each delta state's table replaced by `oview B P M`) plus `oinv`.
+  `gend_load_spec`: closed.
+- Decision kept: no new Wasm instance or memory predicate was needed; the
+  overlays are flat tables; every primitive gend emits already has an
+  instance (`docker.sh check` passes all 18 profiles on `wasm-delta` and
+  `wasm-delta-fused`).
+
+Not done (next steps, in order):
+1. `gend_tick_spec` (GirDelta.v): genw_tick_spec's proof with the ghost
+   globals `gupd G Dov` after `pre` (orel holds by construction from the
+   carried `oinv` and the ovls' length check), `dsub_defs` for the strata
+   and `wstrata_ok` on the ghost, `dnext_ok` for the next state, then the
+   main tuple as genw's (outputs and head tables are not in `Dov`).
+2. `gendx_load_spec`/`gendx_tick_spec` as `genwx_by_*` (GirIndex shape).
+3. GirServer: kind `KD` with `gmode KD = gendx`, `gtabs_ok KD = crepd`,
+   `pre_in KD = ix_strip`; server.ml selects it with `OL_WASM_DELTA=1`
+   (until then the server and fzprof run genwx's hooks, so Friendzi does
+   not exercise gend).
+4. Sales price writes stay at about 300 us: the generator rule
+   `next purchase(o, c, s, a) :- purchase(o, c, s, _), revised(o, a)`
+   scans every purchase before probing `revised`; `sord_rule` scores both
+   atoms alike and keeps the order. Needs a static order that puts atoms
+   of relations derived from this tick's inputs first (body-order ticket).
+5. A keyed overlay probe costs four extra searches plus the events'
+   merge and fold, paid per outer row when a delta state is probed in an
+   inner loop: tally's `open_lines(count()) :- line(o, _, _), not
+   closed(o)` probes `closed` 100k times, and tally-change's reads are
+   14-22% slower than wasm-skip. Fix: when both overlay windows are empty
+   (`lP = hP`, `lM = hM`), scan the base window directly (events `[]`, so
+   `ocore` is that segment: a short addition to `oscan_ok`). Also on the
+   no-change next state, return the tick's overlays instead of fresh
+   copies (feed's last tick 3.1 -> 6.9 us).
+
+Measured (N=1000, `APPBENCH_TICK_US=1`, per-position medians of 11
+cycles, then the median of 3 benchq launches with the backend order
+alternating, `speed_pin.sh`, outputs checked against the reference
+evaluator; shared machine), wasm-skip -> wasm-delta, us:
+
+| Tick | wasm-skip | wasm-delta |
+|---|---:|---:|
+| stock writes (positions 0-12) | 2.1-5,715 (writes 176-5,715) | 1.0-1.9 |
+| inbox marks | 25.0, 28.8 | 1.9, 1.9 |
+| feed publish, retract | 1,355, 1,688 | 3.1, 31.0 |
+| feed pages | 23,919, 24,832 | 22,677, 23,948 |
+| feed last two ticks | 23.8, 3.1 | 26.0, 6.9 |
+| sales price writes | 651, 13,149 | 319, 313 |
+| sales reads after a write | 260, 380 | 273, 262 |
+| tally-change reads | 69,855, 72,205 | 84,897, 82,314 |
+| ledger-change reads | 112,653, 112,188 | 106,338, 106,821 |
+| inbox-read | 3.8, 4.1, 3.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+
+Trace averages: stock 987 -> 2.1, inbox-change 157 -> 3.4, sales-change
+1,340 -> 196, feed-change 12,364 -> 7,796, tally-change 47,017 -> 52,722.
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation
