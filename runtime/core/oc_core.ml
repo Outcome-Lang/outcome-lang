@@ -59763,6 +59763,191 @@ let f_closure2 = function
         0))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) }
 
+(** val tq_addr : Big_int_Z.big_int -> int -> instr list **)
+
+let tq_addr rs base =
+  (ILocalGet base) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((IConst (I32, rs)) :: ((IBin
+    (I32, BMul0)) :: ((IBin (I32, BAdd0)) :: []))))
+
+(** val tq_test : instr list **)
+
+let tq_test =
+  (ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) :: ((ILocalGet (Stdlib.Int.succ 0)) :: ((IRel
+    (I32, RGeU)) :: ((IBrIf (Stdlib.Int.succ 0)) :: [])))
+
+(** val tq_rows : Big_int_Z.big_int -> instr list **)
+
+let tq_rows rs =
+  List.append (tq_addr rs 0)
+    (List.append ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: [])
+      (List.append (tq_addr rs (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+        ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: [])))
+
+(** val tq_post : instr list **)
+
+let tq_post =
+  (IEqz I64) :: ((IEqz I32) :: ((IIf0 (None, ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: (IReturn :: [])), [])) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: ((IConst (I32, Big_int_Z.unit_big_int)) :: ((IBin (I32,
+    BAdd0)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) :: ((IBr 0) :: [])))))))
+
+(** val tq_body : gty list -> instr list **)
+
+let tq_body ts =
+  List.append tq_test
+    (List.append (tq_rows (Z.of_N (msize (YT ts))))
+      ((cmpbL (Stdlib.Int.succ 0) (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) ts) :: tq_post))
+
+(** val tq_head : instr list **)
+
+let tq_head =
+  (ILocalGet (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((IRel (I32, RNe)) :: ((IIf0
+    (None, ((IConst (I32, Big_int_Z.zero_big_int)) :: (IReturn :: [])),
+    [])) :: ((ILocalGet 0) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((IRel (I32, REq)) :: ((IIf0 (None, ((IConst (I32,
+    Big_int_Z.unit_big_int)) :: (IReturn :: [])), [])) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: [])))))))))
+
+(** val f_tabeq_rows : gty list -> func **)
+
+let f_tabeq_rows ts =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: []); fn_locals = (I32 :: (I32 :: (I32 :: (I32 :: []))));
+    fn_body =
+    (List.append tq_head ((IBlock (None, ((ILoop (None,
+      (tq_body ts))) :: []))) :: ((IConst (I32,
+      Big_int_Z.unit_big_int)) :: []))) }
+
+(** val f_tabeq_counts : func **)
+
+let f_tabeq_counts =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I32 :: []); fn_locals = []; fn_body = ((ILocalGet (Stdlib.Int.succ
+    0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((IRel (I32, REq)) :: []))) }
+
+(** val tabeq_st : prim -> gty list -> (gty * func) option **)
+
+let tabeq_st p ats =
+  match p with
+  | PTabEq _ ->
+    (match ats with
+     | [] -> None
+     | g :: l0 ->
+       (match g with
+        | YA t0 ->
+          (match t0 with
+           | YBot ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA _ ->
+                   (match l1 with
+                    | [] -> Some (YB, f_tabeq_counts)
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | YT a ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | YT b0 ->
+                      (match l1 with
+                       | [] ->
+                         if cmp_row a b0
+                         then Some (YB, (f_tabeq_rows a))
+                         else None
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YL _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YA _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YV _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | YRef _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None))
+           | _ ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YA t1 ->
+                   (match t1 with
+                    | YBot ->
+                      (match l1 with
+                       | [] -> Some (YB, f_tabeq_counts)
+                       | _ :: _ -> None)
+                    | _ -> None)
+                 | _ -> None)))
+        | _ -> None))
+  | _ -> None
+
 (** val ins_list_setup : Big_int_Z.big_int -> instr list **)
 
 let ins_list_setup sz0 =
@@ -61216,6 +61401,7 @@ let st_inst p ats =
                  | _ :: _ -> None)
               | _ -> None))
         | _ -> None))
+  | PTabEq _ -> tabeq_st p ats
   | PAppend ps ->
     (match ats with
      | [] -> None

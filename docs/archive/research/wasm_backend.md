@@ -151,7 +151,8 @@ proofs) and changes only the frame around them:
   flags row all set, not from a tick: after a load or a reclaim the first
   tick runs every stratum;
 - `PTabEq` (does a recomputed head equal the cached one; stops change
-  cascading) gets an instance in the default library.
+  cascading) gets an instance in the default library (proved since
+  2026-11-20: `WasmPrimTabEq.tabeq_st`, #258).
 The cost of a tick that changes nothing: n flag reads from one row, one
 `any_flag` per stratum and per state relation, the strata the inputs
 reach, the flags row rebuilt, and the epilogue's O(1) per carried table
@@ -5100,7 +5101,7 @@ argument types):
 | `PUn OStrLen` | `YS` | yes | yes (`strlen_inst`) | yes |
 | `PRBsearch` | `YA (YT ts); YT ts`, flat `ts`, `msize > 0` | yes (`WasmSearch`, on `Gir.gbs` itself) | yes (`rbs_inst`, `f_rbs`) | yes for these types (table may be a carried view, `GRef`) |
 | `PBsearch` | `YA (YT (t0 :: _)); t0`, `t0` in int/bool/str, `msize > 0` | yes (`WasmSearch.kcmpb`: first column against the key in locals, no allocation) | yes (`pbs_inst`, `f_pbs`) | yes for these types |
-| `PTabEq` | flat rows | yes on values, calling `f_rowcmp` at a fixed index | no (needs the inline `cmpb`; no bench entry) | no bench entry |
+| `PTabEq` | `YA (YT ts); YA (YT ts)`, `cmp_row` columns; or one side `YA YBot` | yes (`WasmPrimTabEq`, 2026-11-20: counts, the same rows pointer at once, else a loop with the inline `cmpbL`; the value of a row against itself by two runs of one block) | yes (`tabeq_st` in `st_inst`: `tabeq_rows_inst`, `tabeq_counts_inst_l`/`_r`, `tabeq_st_okF`) | no bench entry (replaced the unproved OCaml instance of `girwasm.ml`) |
 | `PMergeRows`, `PMinusRows` | `YV (YT ts); YV (YT ts)`, flat `ts`, `0 < msize < 2^32` | yes (`WasmMergeV`: one pass into one allocation of `ca + cb` rows, rows copied by `copy_row_w` (i64 load/store pairs, since the sixth holder), the rest of an input in one `memory.copy`; a trap when the output is 2^32 bytes or more) | yes (`mergev_inst`, `f_mergev`; result `YV (YT ts)`) | yes for `[YV; YV]` (the bench entry's `YL` argument cases are not covered; the older two-pass `YL` design in `WasmMerge` is superseded) |
 | `PSortRows` | `YL (YT ts)` -> `YV (YT ts)`, flat `ts`, `0 < msize < 2^31` | yes (`WasmSortV` + `WasmSortCall`: the count/sortedness pass `ph1_loop`, the copy pass `ph2_loop`, the call `sortv_run` (sorted input: X returned; otherwise `outer_loop`, then `sort_dedup_eq`), all generic in the element type and its comparison block) | yes (`sortrows_inst`, `f_sortrows ts = f_sortv (YT ts) (cmpb 1 0 2 8 ts)`) | yes for flat rows (the bench entry's generic compare and bottom-up sort on addresses replaced); rows copied by `copy_row_w` in the copy pass and the merge steps (sixth holder); the per-cell count check stays until the list length bound lands |
 | `PSortPairs` | `YL (YT [YT kts; vt])`, flat `kts`, `vt` flat or a pair of flat columns (`WasmPairs.flat_val`, since the seventh holder), `0 < msize < 2^31` | yes, as a plain sort (`WasmPairs`: `pcmpb` = key columns then the value; `pair_cmp` a strict order on `good_pair`; `sortpairs_inst` through `sortv_run`) | yes (`sortpairs_inst`, `f_sortpairs`) | yes for these types; the hash grouping: its value-level core is `theories/WasmGroup.v`, section `GroupCore` (`gkeys`, `grp`, `gemit_ok`: grouping, then sorting the keys and each group, is `sort_dedup pair_cmp`), the Wasm hashing side not yet written (plan in the sixth holder's notes below) |

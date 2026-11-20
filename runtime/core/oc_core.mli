@@ -11654,6 +11654,24 @@ val clq_locals : vt list
 
 val f_closure2 : bool -> func
 
+val tq_addr : Big_int_Z.big_int -> int -> instr list
+
+val tq_test : instr list
+
+val tq_rows : Big_int_Z.big_int -> instr list
+
+val tq_post : instr list
+
+val tq_body : gty list -> instr list
+
+val tq_head : instr list
+
+val f_tabeq_rows : gty list -> func
+
+val f_tabeq_counts : func
+
+val tabeq_st : prim -> gty list -> (gty * func) option
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list
