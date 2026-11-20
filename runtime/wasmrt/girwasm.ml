@@ -1623,12 +1623,15 @@ let symbols_diag (p : C.prog) =
     if bad <> [] && n < 1000 then go (n + 1) (List.filter (fun c -> not (List.mem c bad)) cs) in
   go 0 (C.str_cols p)
 
-let prepare_symbols ?cache_dir (p : C.prog) (fuel : int) =
-  match C.genwx fuel p with
-  | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"
+(* [order] (the default, as the server's KW): GirOrder.genwo's code, of
+   the reordered programs; false: GirIndex.genwx's, on the bodies as
+   written (SymbolsGir.gens_by) *)
+let prepare_symbols ?(order = true) ?cache_dir (p : C.prog) (fuel : int) =
+  match (if order then C.genwo fuel p else C.genwx fuel p) with
+  | None -> Error "no strata-skipping code for this program (GirOrder.genwo / GirIndex.genwx)"
   | Some k ->
       let tab = Wasmsym.create () in
-      match C.gens (Wasmsym.sg tab) fuel p with
+      match C.gens_by order (Wasmsym.sg tab) fuel p with
       | Some ((cols, ps), ks) when cols <> [] ->
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
@@ -1638,12 +1641,12 @@ let prepare_symbols ?cache_dir (p : C.prog) (fuel : int) =
           if ks.C.gk_rels <> k.C.gk_rels || ks.C.gk_states <> k.C.gk_states || ks.C.gk_outs <> k.C.gk_outs then
             Error "symbols: the renamed program's code has other relations"
           else
-            let* compiled = compile_carried ?cache_dir (C.ix_prog ps) ks in
+            let* compiled = compile_carried ?cache_dir (C.ix_prog (C.orp order ps)) ks in
             Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k })
       | _ ->
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
-          prepare_carried ?cache_dir (C.ix_prog p) k
+          prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k
 
 (* the instance seen through the renaming: inputs and loaded states
    renamed, rows renamed back, each slot sorted again *)

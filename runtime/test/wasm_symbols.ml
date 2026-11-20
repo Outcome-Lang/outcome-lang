@@ -2,7 +2,7 @@
    host's [Wasmsym.sg] (an involution, and [Symbols.pack] on strings of
    at most 7 bytes), the analysis's columns on small programs, and the
    renamed program's module (Girwasm.prepare_symbols, registered under the
-   program's own genwx code) against ist_tick, fact by fact: each tick's
+   program's own genwo code, or genwx's on the bodies as written) against ist_tick, fact by fact: each tick's
    outputs, adds and deletes, and the tables (dump) after it. The module
    part runs with wasmtime only (ol-dev:wasmrt); prints the first
    difference and exits 1. *)
@@ -76,10 +76,11 @@ let check_cols name src want not_want =
 
 (* [prog] ticked through [evs] from [state], through the renamed program's
    module (loaded once, then stepped) and through ist_tick *)
-let check name src state evs =
+let check ?(order = true) name src state evs =
+  let name = if order then name else name ^ " (bodies as written)" in
   let p = (Elab.compile src).Elab.prog in
-  let k = match C.genwx fuel p with Some k -> k | None -> fail "%s: no genwx code" name in
-  (match Result.bind (Girwasm.prepare_symbols p fuel) (fun x -> Girwasm.register_prepared x) with
+  let k = match (if order then C.genwo fuel p else C.genwx fuel p) with Some k -> k | None -> fail "%s: no skip code" name in
+  (match Result.bind (Girwasm.prepare_symbols ~order p fuel) (fun x -> Girwasm.register_prepared x) with
    | Ok () -> () | Error e -> fail "%s: %s" name e);
   let state = C.add_facts state [] in
   let tabs = ref (match C.genc_load k state with Some t -> t | None -> fail "%s: load bailed" name) in
@@ -124,11 +125,14 @@ let () =
       | 2 -> [ ("say", [ vs u; vs (Printf.sprintf "hello %d" n) ]); ("say", [ vs users.((n + 1) mod 5); vs "hi" ]) ]
       | 3 -> [ ("leave", [ vs u; vs r ]); ("join", [ vs users.((n + 2) mod 5); vs "lobby" ]) ]
       | _ -> []) in
-    check "rooms" rooms [ ("member", [ vs "carol"; vs "lobby" ]); ("member", [ vs "dave-the-long"; vs "x" ]) ] evs;
+    let st = [ ("member", [ vs "carol"; vs "lobby" ]); ("member", [ vs "dave-the-long"; vs "x" ]) ] in
+    check "rooms" rooms st evs;
+    check ~order:false "rooms" rooms st evs;
     let evs = List.init 40 (fun n ->
       match n mod 3 with
       | 0 -> [ ("mint", [ vi (n * 7) ]) ]
       | 1 -> [ ("knock", [ vs (Printf.sprintf "R%d" ((n - 1) * 7)) ]); ("knock", [ vs "nobody-home-here" ]) ]
       | _ -> [ ("knock", [ vs "R0" ]); ("mint", [ vi (1000000 + n) ]) ]) in
-    check "codes" codes [ ("code", [ vs "R5"; vi 5 ]) ] evs
+    check "codes" codes [ ("code", [ vs "R5"; vi 5 ]) ] evs;
+    check ~order:false "codes" codes [ ("code", [ vs "R5"; vi 5 ]) ] evs
   end

@@ -2,7 +2,8 @@
 
     [SymbolsGir.gens_tick_spec] composes [Symbols.sym_tick] with genwx's
     tick theorem. Here the same composition for the Wasm module of the
-    renamed program ([GirWasmEndToEndW.wasm_compile_w]), through a host
+    renamed program ([GirWasmEndToEndW.wasm_compile_w], of the reordered
+    renamed program when [ord], as the server's), through a host
     that renames each tick's inputs on the way in ([rnf]) and the decoded
     rows back, re-sorted ([norm (map rnf ...)]), on the way out:
 
@@ -74,6 +75,17 @@ Proof.
     exact Ag.
 Qed.
 
+(** The reordered program's ticks are the program's ([GirOrder.tick_ord_prog]). *)
+Lemma ticks_agree_orp : forall ord fuel q k evs s s_end, StronglySorted flt s ->
+  ticks_agree fuel (orp ord q) k s evs s_end -> ticks_agree fuel q k s evs s_end.
+Proof.
+  intros ord fuel q k evs. induction evs as [|[inputs rd] rest IH]; intros s s_end Ss A;
+    cbn [ticks_agree] in A |- *; [exact A |].
+  destruct A as (s' & o & T & Eo & Ea & Ed & A). rewrite tick_orp in T by exact Ss.
+  exists s', o. repeat split; try assumption.
+  exact (IH s' s_end (tick_state_sorted _ _ _ _ _ _ T) A).
+Qed.
+
 (** The step's open obligation, as [GirWasmEndToEndWLoad]'s Section has it. *)
 Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
   step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
@@ -87,27 +99,28 @@ Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
 (** Any number of ticks of the renamed program's module, from an instance
     that holds the renamed state, on the renamed inputs: renamed back, the
     program's ticks; the instance then holds the renamed final state. *)
-Theorem wasm_run_sound_sym : forall fuel p C ps W k,
+Theorem wasm_run_sound_sym : forall ord fuel p C ps W k,
   sym_ok C p = true -> wf_prog p = true -> ps = sym_prog sg C p -> wf_prog ps = true ->
-  wasm_compile_w fuel ps = Some W ->
+  wasm_compile_w fuel (orp ord ps) = Some W ->
   find_export step_name (wm_exports (wp_module W)) = Some (EFunc k) ->
   forall evs s g m g' m', StronglySorted flt s -> holds_w W (norm (map (rnf sg C) s)) g m ->
   wasm_run_w W k g m (ren_events sg C evs) g' m' ->
   exists s_end, ticks_agree_sym sg C fuel p (wp_code W) s evs s_end /\
     holds_w W (norm (map (rnf sg C) s_end)) g' m'.
 Proof.
-  intros fuel p C ps W k Ok Wf Eps Wf2 Comp Export evs s g m g' m' Ss Holds Run.
-  destruct (wasm_run_sound_w step_prefix_tables_w fuel ps W k Comp Export _ _ g m g' m' Holds Run)
+  intros ord fuel p C ps W k Ok Wf Eps Wf2 Comp Export evs s g m g' m' Ss Holds Run.
+  destruct (wasm_run_sound_w step_prefix_tables_w fuel (orp ord ps) W k Comp Export _ _ g m g' m' Holds Run)
     as (s2_end & Agree & HoldsEnd).
+  apply ticks_agree_orp in Agree; [| apply (proj2 (norm_spec _))].
   subst ps.
   destruct (ticks_agree_to_sym C fuel p (wp_code W) evs s s2_end Ok Wf Wf2 Ss Agree) as (s_end & Ag & E).
   exists s_end. split; [exact Ag |]. rewrite <- E. exact HoldsEnd.
 Qed.
 
 (** A load of the renamed state, then any number of ticks. *)
-Theorem wasm_load_run_sound_sym : forall fuel p C ps W kl ks s g m lim hp base img F sf st evs g' m',
+Theorem wasm_load_run_sound_sym : forall ord fuel p C ps W kl ks s g m lim hp base img F sf st evs g' m',
   sym_ok C p = true -> wf_prog p = true -> ps = sym_prog sg C p -> wf_prog ps = true ->
-  wasm_compile_w fuel ps = Some W ->
+  wasm_compile_w fuel (orp ord ps) = Some W ->
   find_export load_name (wm_exports (wp_module W)) = Some (EFunc kl) ->
   find_export step_name (wm_exports (wp_module W)) = Some (EFunc ks) ->
   StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
@@ -120,14 +133,14 @@ Theorem wasm_load_run_sound_sym : forall fuel p C ps W kl ks s g m lim hp base i
   st = [V32 0] /\ exists s_end, ticks_agree_sym sg C fuel p (wp_code W) s evs s_end /\
     holds_w W (norm (map (rnf sg C) s_end)) g' m'.
 Proof.
-  intros fuel p C ps W kl ks s g m lim hp base img F sf st evs g' m'
+  intros ord fuel p C ps W kl ks s g m lim hp base img F sf st evs g' m'
     Ok Wf Eps Wf2 Comp El Es Ss States Loadable G0 Enc Agree Gap Bound Load Run.
-  assert (States2 : forall f, In f (norm (map (rnf sg C) s)) -> In (fst f) (states_of ps)).
-  { intros f Hf. rewrite Eps, states_of_sym. apply (in_norm_map sg sg_inv C s f) in Hf. exact (States _ Hf). }
-  destruct (wasm_load_sound_w fuel ps W _ g m lim hp base img kl F sf st
+  assert (States2 : forall f, In f (norm (map (rnf sg C) s)) -> In (fst f) (states_of (orp ord ps))).
+  { intros f Hf. rewrite states_orp, Eps, states_of_sym. apply (in_norm_map sg sg_inv C s f) in Hf. exact (States _ Hf). }
+  destruct (wasm_load_sound_w fuel (orp ord ps) W _ g m lim hp base img kl F sf st
     Comp (proj2 (norm_spec _)) States2 Loadable G0 El Enc Agree Gap Bound Load) as [Stack Holds].
   split; [exact Stack |].
-  exact (wasm_run_sound_sym fuel p C ps W ks Ok Wf Eps Wf2 Comp Es evs s _ _ g' m' Ss Holds Run).
+  exact (wasm_run_sound_sym ord fuel p C ps W ks Ok Wf Eps Wf2 Comp Es evs s _ _ g' m' Ss Holds Run).
 Qed.
 
 End RunSym.

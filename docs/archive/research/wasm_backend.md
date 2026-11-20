@@ -643,20 +643,22 @@ columns' declared types `TInt`.
   and back.
 - `Symbols.sym_cols_ok`: the analysis is sound.
 - `SymbolsGir.gens_tick_spec` / `gens_load_spec`: `genwx_tick_spec` and
-  `genwx_load_spec` for the program, through genwx's code of the renamed
-  program and a host that renames inputs and renames results back
-  (`norm (map rnf ...)`).
+  `genwx_load_spec` for the program, through the code of the renamed
+  program (reordered when `ord`, as genwo is: `tick_orp`) and a host that
+  renames inputs and renames results back (`norm (map rnf ...)`).
 - `SymbolsWasm.wasm_run_sound_sym` / `wasm_load_run_sound_sym`:
   `wasm_run_sound_w` / `wasm_load_run_sound_w` for the renamed program's
-  module, with the same open premise `step_prefix_tables_w` (a Section
+  module (`wasm_compile_w fuel (orp ord ps)`), with the same open premise `step_prefix_tables_w` (a Section
   hypothesis): any number of ticks, renamed back, agree with the program's
   `tick` (`ticks_agree_sym`).
 
-**The host.** `Girwasm.prepare_symbols` compiles genwx's code of
-`sym_prog sg (sym_cols p) p` (through `SymbolsGir.gens`, which checks
-`wf_prog` of both programs). It registers that module under the program's
-own genwx code, so `GirServer`, appbench and the reference paths are
-unchanged. `symbols_carried` renames each tick's input slots and the loaded
+**The host.** `Girwasm.prepare_symbols` compiles genwo's code of
+`sym_prog sg (sym_cols p) p`, that is genwx of the reordered renamed
+program (`SymbolsGir.gens_by true`, which checks `wf_prog` of both
+programs; `~order:false`, genwx on the bodies as written, for appbench's
+`OL_WASM_ORDER=0`). It registers that module under the program's own genwo
+code (the server's `KW` since perf/speed 8336794), so `GirServer`, appbench
+and the reference paths are unchanged. `symbols_carried` renames each tick's input slots and the loaded
 state on the way in, and the step's and the dump's rows back, each slot
 sorted again (`Wasmsym.slots`, trusted glue equal to `norm (map rnf
 ...)` slot by slot). The module's own reclaim (dump and load inside the

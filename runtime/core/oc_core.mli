@@ -12913,6 +12913,12 @@ val refine : int -> col list -> prog -> col list
 
 val sym_cols : prog -> col list
 
+val orp : bool -> prog -> prog
+
+val gens_by :
+  bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+  option
+
 val gens :
   (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
 

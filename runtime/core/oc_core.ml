@@ -72183,17 +72183,29 @@ let sym_cols p =
   let c = refine (Stdlib.Int.succ (length c0)) c0 p in
   if sym_ok c p then c else []
 
+(** val orp : bool -> prog -> prog **)
+
+let orp ord q =
+  if ord then ord_prog q else q
+
+(** val gens_by :
+    bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+    option **)
+
+let gens_by ord sg fuel p =
+  let c = sym_cols p in
+  let ps = sym_prog sg c p in
+  if (&&) (wf_prog p) (wf_prog ps)
+  then (match genwx fuel (orp ord ps) with
+        | Some g -> Some ((c, ps), g)
+        | None -> None)
+  else None
+
 (** val gens :
     (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option **)
 
 let gens sg fuel p =
-  let c = sym_cols p in
-  let ps = sym_prog sg c p in
-  if (&&) (wf_prog p) (wf_prog ps)
-  then (match genwx fuel ps with
-        | Some g -> Some ((c, ps), g)
-        | None -> None)
-  else None
+  gens_by true sg fuel p
 
 (** val ins_prim : prim -> bool **)
 
