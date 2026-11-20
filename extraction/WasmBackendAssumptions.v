@@ -37,3 +37,12 @@ Print Assumptions wasm_load_sound_ins.
 Print Assumptions wasm_step_sound_ins.
 Print Assumptions wasm_run_sound_ins.
 Print Assumptions wasm_step_gst_ins.
+
+(** Equality indexes on the skipping code (#117, [GirIndex]): the program
+    rewrite keeps [tick] ([tick_ix_prog]), and [genwx]'s code refines
+    [tick] on the inputs without index facts. Closed. (The Wasm module of
+    [genw]'s code is not covered: [GirSkipW], opt-in OL_WASM_SKIP=1.) *)
+From OC Require Import GirIndex.
+Print Assumptions tick_ix_prog.
+Print Assumptions genwx_load_spec.
+Print Assumptions genwx_tick_spec.

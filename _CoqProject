@@ -275,6 +275,7 @@ theories/ShowKey.v
 theories/GirFuseCount.v
 theories/GirSkip.v
 theories/GirSkipW.v
+theories/GirIndex.v
 theories/GirServer.v
 theories/WasmCodec.v
 theories/Coordination.v

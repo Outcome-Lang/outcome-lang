@@ -10137,6 +10137,73 @@ val genw : int -> prog -> gcodec option
 
 val genw_sts : prog -> ty list list option
 
+val ixname : rel -> bool
+
+val ix_strip : db -> db
+
+type ixspec = { ixs_r : rel; ixs_c : int; ixs_ts : ty list; ixs_x : rel }
+
+val ixs_n : ixspec -> int
+
+val ixperm : int -> 'a1 list -> 'a1 list
+
+val ix_vars : int -> string list
+
+val ix_rule : ixspec -> rule
+
+val ix_decl : ixspec -> reldecl
+
+val ixknown : string list -> pat -> bool
+
+val ix_first_known : string list -> int -> pat list -> int option
+
+val ix_col : string list -> pat list -> int option
+
+val ix_lookup : ixspec list -> rel -> int -> int -> ixspec option
+
+val ix_atom : ixspec list -> string list -> rel -> pat list -> rel * pat list
+
+val ix_body : ixspec list -> string list -> literal list -> literal list
+
+val ix_rr : ixspec list -> rule -> rule
+
+val ix_with : ixspec list -> prog -> prog
+
+val ix_name : rel -> int -> rel
+
+val ix_static : prog -> rel -> bool
+
+val ix_cand : reldecl list -> (rel -> bool) -> rel -> ty list option
+
+val ix_atom_spec :
+  reldecl list -> (rel -> bool) -> string list -> rel -> pat list -> ixspec
+  list
+
+val ix_body_specs :
+  reldecl list -> (rel -> bool) -> string list -> literal list -> ixspec list
+
+val ix_dedup_specs : ixspec list -> ixspec list
+
+val ix_specs_by : bool -> prog -> ixspec list
+
+val ix_hyg : prog -> bool
+
+val ix_spec_ok_b : ixspec list -> prog -> bool
+
+val ix_sel_by : bool -> prog -> ixspec list
+
+val ix_prog_by : bool -> prog -> prog
+
+val ix_prog : prog -> prog
+
+val genwx_by : bool -> int -> prog -> gcodec option
+
+val genwx_sts_by : bool -> prog -> ty list list option
+
+val genwx : int -> prog -> gcodec option
+
+val genwx_sts : prog -> ty list list option
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -10179,6 +10246,8 @@ val retag_ref : ctabs -> ctabs
 val retag : ctabs -> ctabs
 
 val pre : gkind -> ctabs -> ctabs
+
+val pre_in : gkind -> db -> db
 
 val gst_tick : gst -> bool -> db -> (gstep0 * db) option
 
