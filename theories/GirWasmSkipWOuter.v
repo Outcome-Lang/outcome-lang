@@ -14,7 +14,7 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   GirWasmCarried GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc GirWasmPrimAll
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
   GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmCarriedStateShape GirWasmCarriedLoadX WasmLibStRAll GirWasmDefinitionTrace GirWasmBorn GirWasmCarriedLoadClose
-  GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmCarriedLoadObl.
+  GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmCarriedLoadObl GirWasmSkipWTables.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -326,6 +326,53 @@ Qed.
 
 Timeout 300 Print Assumptions pipeline_nobot.
 Timeout 300 Print Assumptions join_nobot_eq.
+
+(** A pipeline that is not the empty list compiles to a vector (or nothing). *)
+Lemma pipeline_ne_nil_type : forall ts e, replacement_pipeline ts e -> e <> XNil ->
+  forall db Gs Rs c t code c', cexp proved_lib_st db Gs Rs e c = Some (t, code, c') -> t <> YBot ->
+  exists a, t = YV (YT a).
+Proof.
+  intros ts e P. destruct P as [| |base e Base Good]; intros NN db Gs Rs c t code c' Comp NB; [contradiction | |].
+  - destruct (sortrows_compile_inv _ _ _ _ _ _ _ _ _ Comp NB) as (a & ti & f & ce & ci & _ & -> & _). eauto.
+  - destruct (merge_compile_inv _ _ _ _ false _ _ _ _ _ _ _ Comp NB)
+      as (ta & tb & ca & cb & c1 & c2 & f & Ea & Eb & Ta & Tb & Inst & _ & _).
+    destruct (sortrows_compile_inv _ _ _ _ _ _ _ _ _ Eb Tb) as (a1 & ti & fn & ce & ci & _ & Ebt & _). subst tb.
+    destruct (proved_st_merge_vector_inst _ _ _ _ _ (replacement_pipeline_type _ _ Base _ _ _ _ _ _ _ Ea Ta) Inst)
+      as [Ert _]. eauto.
+Qed.
+
+(** A head of rules' table: an array of rows with no nothing column. *)
+Lemma head_array_type : forall C rs h e db Gs Rs c x code c',
+  cg_head C rs h XNil = Some e ->
+  cexp proved_lib_st db Gs Rs e c = Some (YA x, code, c') ->
+  exists a, x = YT a /\ nobot a = true.
+Proof.
+  intros C rs h e db Gs Rs c x code c' Head Comp.
+  unfold cg_head in Head. destruct (tyof C h) as [ts|]; [| discriminate].
+  cbn [obind] in Head. destruct (cg_merge (fun _ => C) ts (rules_of rs h) XNil) as [body|] eqn:Merge; [| discriminate].
+  cbn [obind] in Head. injection Head as <-.
+  assert (Pipeline0 : replacement_pipeline ts body) by (eapply cg_merge_pipeline; [constructor | exact Merge]).
+  assert (Pipeline : replacement_pipeline ts (typed_empty_rows ts body)).
+  { destruct body; try exact Pipeline0. constructor. }
+  assert (NN : typed_empty_rows ts body <> XNil) by (destruct body; discriminate).
+  rewrite cexp_prim_gen in Comp by (intros a b [E _]; discriminate E).
+  cbn [cexps] in Comp.
+  destruct (cexp proved_lib_st db Gs Rs (typed_empty_rows ts body) c) as [[[t ce] ci]|] eqn:E; [| discriminate].
+  cbn beta iota in Comp. unfold cprim, cprim0 in Comp. cbn [reads_tables andb] in Comp.
+  destruct (existsb (gty_eqb YBot) [t]) eqn:Bot; [discriminate |].
+  assert (T : t <> YBot) by (intros ->; discriminate Bot).
+  destruct (pipeline_ne_nil_type _ _ Pipeline NN _ _ _ _ _ _ _ E T) as [a ->].
+  unfold lib_call in Comp.
+  change (Some (YA (YT a), (ce ++ []) ++ [ICall (inst_base proved_lib_st + List.length (c_insts ci))],
+    add_inst f_arr_id ci) = Some (YA x, code, c')) in Comp.
+  injection Comp as <- _ _. exists a. split; [reflexivity |].
+  exact (pipeline_nobot _ _ Pipeline _ _ _ _ _ _ _ E).
+Qed.
+
+Timeout 300 Print Assumptions head_array_type.
+
+Lemma geval_xif_true : forall G rho c a b, geval G rho c = Some (GB true) -> geval G rho (XIf c a b) = geval G rho a.
+Proof. intros G rho c a b H. cbn [geval]. rewrite H. reflexivity. Qed.
 Section Outer.
 Variables (db : N) (M : wmodule) (F : nat) (cE : cst) (ds : list ge) (Gs0 : list (gty * nat)) (G0 : list gv)
   (c0 : cst) (Gsf : list (gty * nat)) (code : list instr) (cf : cst) (s0 sd : state) (h0 hd : N) (Gf : list gv).
@@ -626,5 +673,282 @@ Proof.
       apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev). lia.
     + rewrite Ect. apply ld_ext. intros x Hx. apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev). lia.
 Qed.
+
+Lemma rec_field0_bound : forall m lim te ts p v, rflat m lim (YT (YA te :: ts)) [V32 p] v -> Z.to_N p + 8 <= lim.
+Proof.
+  intros m lim te ts p v R. destruct (rflat_rec _ _ _ _ _ R) as (p' & l & Ew & _ & _ & Fl).
+  injection Ew as <-. destruct l as [|x l]; cbn [flds] in Fl; [contradiction |].
+  destruct Fl as [Rx _]. replace (up (galign (YA te)) 0) with 0 in Rx by reflexivity.
+  rewrite N.add_0_r in Rx. destruct x; cbn [rmem] in Rx; try contradiction; destruct Rx as [Ib _]; unfold inb in Ib; lia.
+Qed.
+
+(** XNil compiles to the empty list. *)
+Lemma cexp_nil : forall L db Gs Rs c, cexp L db Gs Rs XNil c = Some (YL YBot, [IConst I32 0], c).
+Proof. reflexivity. Qed.
+
+(** A state relation's next table (genw's [skip_next]): the projection of
+    a skip tuple, whose kept side is the view of the carried table and
+    whose computed side is [cgk_one]'s, a table pipeline over the encoded
+    table (the carried one, merged with the inputs) or a head of rules. *)
+Theorem state_tout : forall ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct,
+  nth_error ds ji = Some (XProj n3 0 (XGlob (List.length Gs0 + jb))) -> (jb < ji)%nat ->
+  nth_error ds jb = Some (XIf (XGlob gd) (glets dsi (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]))
+                                 (XTup [XGlob (List.length Gs0 + jc); XNil; XNil])) ->
+  (jc < jb)%nat -> nth_error ds jc = Some (view gk) ->
+  nth_error dsi jn = Some dN ->
+  ((exists T kT dT, tsf [T] dN /\ (List.length Gs0 <= T < List.length Gs0 + jb)%nat /\
+      nth_error Gsf T = Some (YA (tab_ty tk), kT) /\ nth_error ds (T - List.length Gs0) = Some dT /\ tsf [gk] dT) \/
+   (exists C rs h, cg_head C rs h XNil = Some dN)) ->
+  (gk < List.length Gs0)%nat -> nth_error Gs0 gk = Some (YRef (tab_ty tk), kk) ->
+  nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
+  forallb flat_col tk = true ->
+  nth_error Gsf (List.length Gs0 + ji) = Some (YA (tab_ty tk), li) -> lslice (s_locals sd) li 2 = [V32 pt; V32 ct] ->
+  tout k tk pt ct.
+Proof.
+  intros ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct Ei Lbi Eb Lcb Ec EdN HdN Lgk Egk Slot Hdr Fl Eti Wi.
+  assert (LG0 : List.length Gs0 = List.length G0) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
+  (* the projection *)
+  destruct (dev_exists ji _ Ei) as (Gs1i & c1i & G1i & s1i & h1i & ti & cdi & c2i & s2i & h2i & wsi & vi & Devi).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi) as (LGsi & _ & EGsi & _ & _ & _ & Wsi & _).
+  rewrite Eti in EGsi. injection EGsi as <- Eli. subst li.
+  change (nflat (YA (tab_ty tk))) with 2%nat in Wsi. rewrite Wi in Wsi. subst wsi.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi) as (Compi & X2i & Inv1i & Runi & Gr1i & Evi & Rvi & _).
+  destruct (proj_glob_inv _ _ _ _ _ _ _ _ (YA (tab_ty tk)) _ _ ltac:(discriminate) Compi) as (tsb & kb & Ebi & Etsb).
+  destruct (proj_glob_run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Ebi Compi X2i Inv1i Runi)
+    as (prec & off & Sprec & _ & Eoff & _ & Wd).
+  destruct tsb as [|t0 tsb']; [discriminate |]. cbn [nth_error] in Etsb. injection Etsb as ->.
+  cbn [offsets] in Eoff. injection Eoff as <-. replace (up (galign (YA (tab_ty tk))) 0) with 0 in Wd by reflexivity.
+  rewrite app_nil_r in Wd. apply (f_equal (@rev val)) in Wd. rewrite !rev_involutive in Wd.
+  injection Wd as Ept Ect. rewrite ?N.add_0_r in Ept. rewrite ?N.add_0_l in Ect.
+  (* the skip tuple *)
+  destruct (dev_exists jb _ Eb) as (Gs1b & c1b & G1b & s1b & h1b & tb0 & cdb & c2b & s2b & h2b & wsb & vb & Devb).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (LGsb & _ & EGsb & _ & _ & _ & Wsb & _).
+  rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) ltac:(lia)), EGsb in Ebi. injection Ebi as Etb0 Ekb.
+  subst tb0.
+  rewrite <- (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi _ _ _
+    ltac:(rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) ltac:(lia)); exact EGsb)) in Wsb.
+  change (nflat (YT (YA (tab_ty tk) :: tsb'))) with 1%nat in Wsb. rewrite Ekb, Sprec in Wsb. subst wsb.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (Compb & X2b & Inv1b & Runb & Gr1b & Evb & Rvb & Gr0b).
+  (* the record's first field, in the final memory *)
+  assert (Bnd2 : Z.to_N prec + 8 <= h2b) by exact (rec_field0_bound _ _ _ _ _ _ Rvb).
+  assert (Bnd1 : Z.to_N prec + 8 <= h1i).
+  { pose proof (dev_below _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) _ _ _ ltac:(lia) EGsb
+      ltac:(destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (_ & _ & _ & Evf & _); rewrite LG0; exact Evf)) as R.
+    rewrite <- (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi _ _ _
+      ltac:(rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) ltac:(lia)); exact EGsb)) in R.
+    change (nflat (YT (YA (tab_ty tk) :: tsb'))) with 1%nat in R. rewrite Ekb, Sprec in R.
+    exact (rec_field0_bound _ _ _ _ _ _ R). }
+  assert (Mi : forall x, Z.to_N prec <= x < Z.to_N prec + 8 ->
+    mem_bytes (s_mem s1i) x = mem_bytes (s_mem s2b) x).
+  { intros x Hx. rewrite (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi x ltac:(lia)).
+    rewrite (dev_mem2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb x ltac:(lia)). reflexivity. }
+  assert (Ept' : pt = ld (mem_bytes (s_mem s2b)) (Z.to_N prec) 4).
+  { rewrite Ept. apply ld_ext. intros x Hx. apply Mi. lia. }
+  assert (Ect' : ct = ld (mem_bytes (s_mem s2b)) (Z.to_N prec + 4) 4).
+  { rewrite Ect. apply ld_ext. intros x Hx. apply Mi. lia. }
+  clear Ept Ect Mi.
+  (* the flag *)
+  assert (GoodB : okA (XIf (XGlob gd) (glets dsi (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]))
+                                 (XTup [XGlob (List.length Gs0 + jc); XNil; XNil])) = true).
+  { rewrite forallb_forall in Good. exact (Good _ (nth_error_In _ _ Eb)). }
+  cbn [okA] in GoodB. apply andb_true_iff in GoodB as [GoodB GoodE]. apply andb_true_iff in GoodB as [_ GoodT].
+  change (okA (XTup [XGlob (List.length Gs0 + jc); XNil; XNil]) = true) in GoodE.
+  destruct (if_glob_run proved_lib_st proved_lib_st_ok db Gs1b gd _ _ c1b _ cdb c2b GoodT GoodE Compb
+    M F G1b s1b h1b cE s2b [V32 prec] X2b Inv1b Runb)
+    as (ta & ca & c2' & tb & cb & c3 & bc & Ea & Ee & J & Egd & X3 & Br).
+  destruct (sim_all_ok proved_lib_st proved_lib_st_ok db _ GoodT _ _ _ _ _ _ Ea) as [Xa Wa].
+  destruct (sim_all_ok proved_lib_st proved_lib_st_ok db _ GoodE _ _ _ _ _ _ Ee) as [Xe We].
+  assert (Ext3 : ext c3 cE) by (eapply ext_trans; eassumption).
+  assert (Ext2' : ext c2' cE) by (eapply ext_trans; eassumption).
+  (* the kept side's type *)
+  destruct (dev_exists jc _ Ec) as (Gs1c & c1c & G1c & s1c & h1c & tc & cdc & c2c & s2c & h2c & wsc & vc & Devc).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc) as (_ & _ & EGsc & EGvc & _ & _ & Wsc & _ & _ & _ & _ & L0c & _).
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc) as (Compc & X2c & Inv1c & Runc & Gr1c & Evc & Rvc & Gr0c).
+  destruct (view_run db Gs1c gk (tab_ty tk) kk c1c tc cdc c2c M F cE G1c s1c h1c s2c wsc
+    ltac:(rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc gk Lgk); exact Egk) Compc X2c Inv1c Runc)
+    as (-> & _ & pc & Spc & Ewsc).
+  assert (Epc : pc = Z.of_N (tab_hdr k)).
+  { pose proof Inv0 as (_ & _ & _ & _ & _ & _ & BG0 & _).
+    unfold mbound in BG0. rewrite Forall_forall in BG0. pose proof (BG0 _ (nth_error_In _ _ Egk)) as B0. cbn [fst snd] in B0.
+    change (nflat (YRef (tab_ty tk))) with 1%nat in B0.
+    destruct Gr0c as (Fr0c & _ & _ & _).
+    rewrite (lslice_frame _ _ _ _ _ Fr0c B0), (lslice_one _ _ _ Slot) in Spc. injection Spc as <-. reflexivity. }
+  subst pc. rewrite N2Z.id in Ewsc.
+  destruct Gr0c as (_ & _ & _ & [_ Le0c]).
+  assert (Hdrsd : forall x, tab_hdr k <= x < tab_hdr k + 8 -> mem_bytes (s_mem s1c) x = mem_bytes (s_mem sd) x)
+    by (intros x Hx; apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc); lia).
+  assert (Ecg : nth_error Gs1b (List.length Gs0 + jc) = Some (YA (tab_ty tk), List.length (c_locals c2c))).
+  { rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb (List.length Gs0 + jc) ltac:(lia)). exact EGsc. }
+  assert (L1b2 : (List.length (c_locals c1b) <= List.length (c_locals c2'))%nat) by exact (ext_length _ _ Xa).
+  assert (Inv1b' : minv proved_lib_st db M cE Gs1b [] G1b [] (List.length (c_locals c2')) h1b s1b).
+  { eapply minv_after; [exact Inv1b | exact L1b2 | exact (minv_types _ _ _ _ _ _ _ _ _ _ _ Inv1b) |].
+    apply grown_refl. exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1b). }
+  (* the kept side's compile *)
+  pose proof Ee as Ee0.
+  rewrite cexp_tup in Ee0. cbn [cexps] in Ee0. rewrite cl_cexp_glob, Ecg in Ee0. cbn beta iota in Ee0.
+  cbn [cexp] in Ee0.
+  destruct (mk_record [YA (tab_ty tk); YL YBot; YL YBot] c2') as [mk c4] eqn:Emk.
+  injection Ee0 as Etb Ecb Ec3. subst tb.
+  assert (Ee' : cexp proved_lib_st db Gs1b [] (XTup (XGlob (List.length Gs0 + jc) :: [XNil; XNil])) c2' =
+    Some (YT [YA (tab_ty tk); YL YBot; YL YBot], cb, c3)).
+  { rewrite cexp_tup. cbn [cexps]. rewrite cl_cexp_glob, Ecg. cbn beta iota. cbn [cexp].
+    rewrite Emk. rewrite <- Ecb, <- Ec3. reflexivity. }
+  destruct bc.
+  - (* computed: cgk_one's definitions, then the tuple *)
+    destruct (nth_error_split dsi jn EdN) as (ds1 & ds2 & Edsi & Lds1).
+    rewrite Edsi in Ea, GoodT, Evb.
+    destruct (glets_okA _ _ GoodT) as [Gdsi Gbody].
+    rewrite cexp_glets in Ea.
+    destruct (cdefs proved_lib_st db Gs1b (ds1 ++ dN :: ds2) c1b) as [[[Gsx cdx] c1x]|] eqn:Edx; [| discriminate].
+    destruct (cexp proved_lib_st db Gsx [] (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]) c1x)
+      as [[[tx cx] cx']|] eqn:Ebx; [| discriminate].
+    injection Ea as <- <- <-.
+    destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Ebx) as (tst & codes & c1s & _ & ->).
+    assert (Ea2 : cexp proved_lib_st db Gs1b [] (glets (ds1 ++ dN :: ds2) (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl])) c1b
+      = Some (YT tst, cdx ++ cx, cx')) by (rewrite cexp_glets, Edx, Ebx; reflexivity).
+    assert (NR : forall x, (if true then YT tst else YT [YA (tab_ty tk); YL YBot; YL YBot]) <> YRef x)
+      by (intros x E; discriminate E).
+    destruct (Br NR) as (s3 & R3 & M3 & G3 & F3 & T3). cbn in R3.
+    destruct (glets_split proved_lib_st proved_lib_st_ok proved_lib_st_okR ds1 dN ds2 _ db Gs1b c1b (YT tst) _ _
+      M F cE G1b s1b h1b s3 [V32 prec] Gdsi Gbody Ea2 Ext2' Inv1b R3)
+      as (Gs1n & code1n & c1n & G1n & s1n & h1n & td & cdn & c2n & s2n & h2n & wsd & vd & Gs' & c1' & cbody & G' & sb & hb &
+          E1n & RD1n & Inv1n & Gr1n & Edn & X2n & R2n & Gr2n & Evdn & Rvdn & Ebody & Rbody & RDall & InvB & GrB &
+          LGs1n & [m1 Em1] & [m2 Em2] & EGs' & SlotN & MoN & FrN & Birth).
+    assert (LGs1b : List.length Gs1b = (List.length Gs0 + jb)%nat).
+    { destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (L & _). exact L. }
+    assert (EgN : (List.length Gs0 + jb + jn)%nat = List.length Gs1n) by lia.
+    rewrite EgN in Ebody, Gbody.
+    (* the types: the computed table joins the view's *)
+    cbn [GirWasm.jc GirWasm.join] in J.
+    destruct (join_list join tst [YA (tab_ty tk); YL YBot; YL YBot]) as [zs|] eqn:Jl; [| discriminate].
+    injection J as Ezs.
+    assert (Ftst : exists tad tdl, tst = [td; tad; tdl]).
+    { rewrite cexp_tup in Ebody. cbn [cexps] in Ebody. rewrite cl_cexp_glob, EGs' in Ebody. cbn beta iota in Ebody.
+      destruct (cexp proved_lib_st db Gs' [] ad c1') as [[[tad cad] ca1]|]; [| discriminate].
+      destruct (cexp proved_lib_st db Gs' [] dl ca1) as [[[tdl cdl] ca2]|]; [| discriminate].
+      cbn [cexps] in Ebody.
+      destruct (mk_record [td; tad; tdl] ca2) as [mk2 c5]. injection Ebody as Et _ _.
+      exists tad, tdl. symmetry. exact Et. }
+    destruct Ftst as (tad & tdl & ->).
+    assert (Jtd : join td (YA (tab_ty tk)) = Some (YA (tab_ty tk))).
+    { rewrite <- Ezs in *. apply (join_list_nth3 _ _ _ 0 _ _ _ Jl eq_refl eq_refl). rewrite Ezs. reflexivity. }
+    assert (NBtd : td <> YBot) by (intros ->; exact (rflat_bot _ _ _ _ Rvdn)).
+    destruct td as [| | | | | | |x0|x| | |]; cbn [join] in Jtd; try discriminate; [contradiction |].
+    destruct (join x (tab_ty tk)) as [x'|] eqn:Jx; cbn [option_map] in Jtd; [| discriminate].
+    injection Jtd as Ex'. subst x'.
+    destruct (rflat_YA _ _ _ _ _ Rvdn) as (pN & cN & rowsN & Ewsd & _ & PpN & _). rewrite Ewsd in *. clear Ewsd.
+    (* the record's first field: the definition's words *)
+    assert (Fb : Forall (fun t => fb_indep t = true) [YA x; tad; tdl]).
+    { apply (jc_tup3_fb _ (YA (tab_ty tk)) (YT (YA (tab_ty tk) :: tsb'))).
+      - cbn [GirWasm.jc GirWasm.join]. rewrite Jl. rewrite Ezs. reflexivity.
+      - intros y Ey. injection Ey as <-. reflexivity. }
+    pose proof InvB as (_ & _ & _ & _ & EnvB & _).
+    destruct (menv_nth _ _ _ _ _ _ _ EnvB EGs') as (vN & _ & RN). unfold gloc in RN. cbn [fst snd] in RN.
+    change (nflat (YA x)) with 2%nat in RN, SlotN. rewrite SlotN in RN.
+    assert (Gad : forallb okA [ad; dl] = true).
+    { cbn [okA forallb] in Gbody. cbn [forallb]. destruct (okA ad), (okA dl); cbn in Gbody |- *; congruence. }
+    destruct (tup_first_run proved_lib_st proved_lib_st_ok db Gs' (List.length Gs1n) x (List.length (c_locals c2n))
+      [ad; dl] c1' [YA x; tad; tdl] cbody cx' M F cE G' sb [] s3 (rev [V32 prec]) hb pN cN vN
+      Gad EGs' Ebody Fb Ext2' InvB SlotN RN Rbody) as (hp1 & Out & _ & L0 & L4).
+    cbn in Out. injection Out as Eprec. subst prec. rewrite N2Z.id in Ept', Ect', Bnd2.
+    rewrite M3, L0 in Ept'. rewrite M3, L4 in Ect'. subst pt ct.
+    (* the definition's words: born there, or the encoded table's *)
+    assert (Fl' : forallb WasmRows.flat_col (map ty_gty tk) = true) by exact (tab_ty_flat_cols' _ Fl).
+    assert (BornT : born_in (Z.to_N pN) (cap_hi tk pN cN) h1n h2n (mem_bytes (s_mem s2n)) (YA x) [V32 pN; V32 cN] vd
+       \/ exists T kT dT, (List.length Gs0 <= T < List.length Gs0 + jb)%nat /\ nth_error Gsf T = Some (YA (tab_ty tk), kT) /\
+             nth_error ds (T - List.length Gs0) = Some dT /\ tsf [gk] dT /\ lslice (s_locals sd) kT 2 = [V32 pN; V32 cN]).
+    { destruct HdN as [(T & kT & dT & PT & LT & ET & EdT & PdT) | (C & rs & h & Head)].
+      - (* a table pipeline over the encoded table *)
+        assert (ETb : nth_error Gs1b T = Some (YA (tab_ty tk), kT))
+          by (rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb T ltac:(lia)); exact ET).
+        assert (ETn : nth_error Gs1n T = Some (YA (tab_ty tk), kT)) by (rewrite Em1, nth_error_app1 by lia; exact ETb).
+        assert (TyA : gtypedA Gs1n (map ty_gty tk) [T]) by (intros g [<- | []]; exists kT; exact ETn).
+        destruct (tsf_ty_A _ _ _ PT _ _ _ _ _ _ _ Fl' TyA Edn) as [E | E]; [discriminate E |].
+        injection E as Ex. subst x.
+        destruct (tsf_prov db [T] dN PT Gs1n [] c1n (map ty_gty tk) (YA (tab_ty tk)) cdn c2n M F cE G1n [] s1n [] h1n s2n
+          (rev [V32 pN; V32 cN]) Fl' (gtypedA_gtyped _ _ _ TyA) Edn X2n Inv1n R2n)
+          as (hp' & v' & ws' & Gr' & St' & Ev' & Rv' & TP).
+        rewrite app_nil_r in St'. apply (f_equal (@rev val)) in St'. rewrite !rev_involutive in St'. subst ws'.
+        rewrite Evdn in Ev'. injection Ev' as <-.
+        assert (Eh : hp' = h2n) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr2n)))]).
+        subst hp'.
+        cbn [tprov tab_ty] in TP.
+        destruct TP as [Bv | (g & [<- | []] & [(t' & k' & Eg & Ew) | (te & k' & p & Eg & Ep & Ew)])].
+        + left. exact (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rvdn).
+        + right. rewrite ETn in Eg. injection Eg as <- <-. exists T, kT, dT.
+          split; [lia |]. split; [exact ET |]. split; [exact EdT |]. split; [exact PdT |].
+          pose proof Inv1b as (_ & _ & _ & _ & _ & _ & BGb & _).
+          unfold mbound in BGb. rewrite Forall_forall in BGb. pose proof (BGb _ (nth_error_In _ _ ETb)) as B0. cbn [fst snd] in B0.
+          change (nflat (YA (tab_ty tk))) with 2%nat in B0, Ew.
+          destruct Gr1n as (Fr1n & _).
+          pose proof (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb _ _ _ ETb) as Sd. change (nflat (YA (tab_ty tk))) with 2%nat in Sd.
+          rewrite <- Sd, <- (lslice_frame _ _ _ _ _ Fr1n B0). exact (eq_sym Ew).
+        + rewrite ETn in Eg. discriminate Eg.
+      - (* a head of rules *)
+        destruct (head_array_type _ _ _ _ _ _ _ _ _ _ _ Head Edn) as (a' & -> & Nb).
+        assert (Ea' : a' = map ty_gty tk) by exact (join_nobot_eq _ _ Nb Fl' Jx).
+        subst a'.
+        destruct (compiled_head_born C rs h dN db Gs1n [] c1n (tab_ty tk) cdn c2n M F cE G1n [] s1n [] h1n s2n
+          (rev [V32 pN; V32 cN]) Head ltac:(discriminate) ltac:(intros a0 E0; injection E0 as <-; exact Fl')
+          Edn X2n Inv1n R2n) as (_ & hp' & Gr' & rows & p & cnt & Ev' & Stack & Rv' & Bv).
+        rewrite app_nil_r in Stack. apply (f_equal (@rev val)) in Stack. rewrite !rev_involutive in Stack.
+        injection Stack as <- <-.
+        rewrite Evdn in Ev'. injection Ev' as Evd. subst vd.
+        assert (Eh : hp' = h2n) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr2n)))]).
+        subst hp'.
+        left. exact (born_in_vector _ _ _ _ _ _ (GA rows) Fl' Bv Rv'). }
+    destruct BornT as [Bn | (T & kT & dT & LT & ET & EdT & PdT & WT)];
+      [| exact (enc_tout T tk kT dT gk kk k pN cN ltac:(lia) EdT PdT Lgk Egk Slot Hdr Fl ET WT)].
+    (* born during the computed side: the skip tuple's value is fsR against it *)
+    right. exists jb, (XIf (XGlob gd) (glets dsi (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]))
+                                 (XTup [XGlob (List.length Gs0 + jc); XNil; XNil])), Gs1b, c1b, G1b, s1b, h1b,
+      (YT (YA (tab_ty tk) :: tsb')), cdb, c2b, s2b, h2b, [V32 (Z.of_N hp1)], vb.
+    split; [exact Devb |].
+    assert (Data : outs (Z.to_N pN) (cap_hi tk pN cN) db (N.of_nat (List.length (c_data cE)))).
+    { pose proof Inv1n as (_ & _ & _ & [DB _] & _). destruct Bn as (Lo & _).
+      intros y Hy1 Hy2. left. lia. }
+    assert (Evt : geval G1b [] (glets (ds1 ++ dN :: ds2) (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl])) = Some vb)
+      by (rewrite <- (geval_xif_true G1b [] (XGlob gd) _ (XTup [XGlob (List.length Gs0 + jc); XNil; XNil]) Egd); exact Evb).
+    destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wa M F G1b [] s1b [] h1b cE Ext2' Inv1b) R3)
+      as (_ & hpv & Grv & vv & wsv & Evv & Stv & Rvv).
+    rewrite Edsi, Evt in Evv. injection Evv as <-.
+    rewrite app_nil_r in Stv. apply (f_equal (@rev val)) in Stv. rewrite !rev_involutive in Stv. subst wsv.
+    assert (Ar3 : arena (s_globals s3) (s_mem s3) h2b).
+    { rewrite <- G3, <- M3. exact (proj1 (proj2 (proj2 Gr1b))). }
+    assert (Eh : hpv = h2b) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Grv))) | exact Ar3]).
+    subst hpv.
+    destruct (Birth _ _ Data Bn h2b vb Ar3 Evt Rvv) as [Bb FsR].
+    assert (J' : join (YT [YA x; tad; tdl]) (YT [YA (tab_ty tk); YL YBot; YL YBot]) = Some (YT (YA (tab_ty tk) :: tsb'))).
+    { cbn [GirWasm.join]. rewrite Jl, Ezs. reflexivity. }
+    pose proof (fsR_join _ _ _ _ _ _ _ _ _ J' FsR) as FsR'. rewrite <- M3 in FsR'.
+    destruct Gr1n as (_ & _ & _ & [_ Le1n]). destruct Bn as (Lo & _).
+    split; [lia |]. split; [exact Bb | exact FsR'].
+  - (* kept: the view of the carried table *)
+    assert (NR : forall x, (if false then ta else YT [YA (tab_ty tk); YL YBot; YL YBot]) <> YRef x)
+      by (intros x E; discriminate E).
+    destruct (Br NR) as (s3 & R3 & M3 & G3 & F3 & T3). cbn in R3.
+    assert (Sl : lslice (s_locals s1b) (List.length (c_locals c2c)) 2 =
+      [V32 (ld (mem_bytes (s_mem s1c)) (tab_hdr k) 4); V32 (ld (mem_bytes (s_mem s1c)) (tab_hdr k + 4) 4)]).
+    { change 2%nat with (nflat (YA (tab_ty tk))).
+      rewrite (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb _ _ _ Ecg). change (nflat (YA (tab_ty tk))) with 2%nat.
+      rewrite <- Ewsc. exact Wsc. }
+    pose proof Inv1b as (_ & _ & _ & _ & Envb & _).
+    destruct (menv_nth _ _ _ _ _ _ _ Envb Ecg) as (vc' & _ & Rc). unfold gloc in Rc. cbn [fst snd] in Rc.
+    change (nflat (YA (tab_ty tk))) with 2%nat in Rc. rewrite Sl in Rc.
+    destruct (tup_first_run proved_lib_st proved_lib_st_ok db Gs1b (List.length Gs0 + jc) (tab_ty tk)
+      (List.length (c_locals c2c)) [XNil; XNil] c2' _ cb c3 M F cE G1b s1b [] s3 (rev [V32 prec]) h1b _ _ vc'
+      eq_refl Ecg Ee' ltac:(repeat constructor) Ext3 Inv1b' Sl Rc R3) as (hp1 & Out & _ & L0 & L4).
+    cbn in Out. injection Out as Eprec. subst prec. rewrite N2Z.id in Ept', Ect'.
+    rewrite M3 in Ept', Ect'. rewrite L0 in Ept'. rewrite L4 in Ect'.
+    left. split.
+    + rewrite Ept'. unfold ldN. f_equal. apply ld_ext. intros x Hx. apply Hdrsd. lia.
+    + rewrite Ect'. apply ld_ext. intros x Hx. apply Hdrsd. lia.
+Qed.
+
+
 End Outer.
+Timeout 300 Print Assumptions dev_birth.
+Timeout 300 Print Assumptions defs_fpreR_after.
+Timeout 300 Print Assumptions dev_below.
 Timeout 300 Print Assumptions enc_tout.
+Timeout 300 Print Assumptions state_tout.
