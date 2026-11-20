@@ -4,6 +4,428 @@
 > at the time it was written; it is not the current language specification
 > or an active task list. See [the language reference](../../language.md).
 
+## Compiled incremental maintenance (design, 2026-11-20, branch `speed/wasmivm`)
+
+**Why.** Wasm is OL's portable target, and the compiled tick should cost no
+more than the incremental interpreter's (`incr`, `IncrState.ist_tick`). The
+skip path (`GirIndex.genwx`, `OL_WASM_SKIP=1`) is already at or under incr
+on ticks that change nothing and on reads that an equality index serves.
+After a write it is not. incr keeps structures between ticks and patches
+them from the state's delta (`ist_tick` runs `repair_maps`, `spatch`,
+`tk_patch` and `apatch` on `(adds, dels)`), so its cost follows the change.
+genw keeps only whole tables and one flag per relation: it recomputes a
+changed stratum in full, rebuilds a changed state table by a whole-table
+merge, and lets the host reclaim (dump, then load) once the garbage piles
+up. This section measures the gap, attributes it, and lays out the
+generator that closes it. Nothing in it is proved yet; the one prototype
+is opt-in and unproved.
+
+### Gap table at perf/speed cdda046
+
+Trace average per tick (us), N=1000: 100k rows for tally, ledger, feed and
+join; 40k for sales, stock and jobs; 48k for inbox; 14k for acl. `genh` is
+the default Wasm code (`wasm`, fused), `genw` is `wasm-skip` (unfused). The
+last column is the trace position with the largest genw - incr gap (the
+per-position median of 11 cycles). ledger, tally, feed, sales, stock and
+join-bad are medians of three launches (backend order rotated); the rest
+are one launch.
+
+| Profile | incr | genh | genw | genw fused | worst position: incr / genw |
+|---|---:|---:|---:|---:|---|
+| ledger-change | 7.7 | 62,672 | 47,908 | 44,509 | read after a write: 9.1 / 87,630 |
+| tally-change | 4.4 | 35,225 | 37,210 | 40,982 | read after a write: 3.1 / 60,026 |
+| feed-read | 4.7 | 22,595 | 19,656 | 19,167 | any page: 5.0 / 20,065 |
+| join-bad | 2.4 | 15,161 | 14,800 | 14,721 | any read: 1.0 / 14,870 |
+| feed-change | 4.2 | 12,687 | 10,147 | 10,013 | page after a change: 6.0 / 18,910 |
+| sales-change | 5.2 | 2,500 | 1,076 | 1,234 | restore a price: 4.1 / 9,630 |
+| stock-change | 2.4 | 1,659 | 671 | 649 | a decrement: 3.1 / 4,420 |
+| inbox-change | 4.0 | 401 | 115 | 111 | mark read: 2.1 / 18.8 |
+| sales-read | 5.7 | 1,214 | 53.7 | 52.8 | an unknown account: 1.0 / 46 |
+| acl-revoke | 7.0 | 103 | 12.1 | 11.9 | 4.1 / 5.0 |
+| jobs-ready | 2.1 | 97.4 | 9.3 | 10.6 | a poll: 1.0 / 9.1 |
+| jobs-idle | 0.9 | 96.0 | 7.8 | 9.3 | a poll: 1.0 / 9.1 |
+| jobs-claim | 2.3 | 61.3 | 4.7 | 4.5 | a poll: 1.9 / 8.1 |
+| acl-read | 7.4 | 96.8 | 6.6 | 6.6 | 7.2 / 7.9 |
+| inbox-read, ledger-read, tally-read, join-good | 1.0-4.6 | 277-57,926 | 1.2-4.2 | 1.2-4.1 | at or under incr |
+
+At N=10 and N=100 the order is the same. genw is at or under incr on every
+profile except ledger-change, tally-change, feed and join-bad (N=10:
+177-294 us against 4-5) and, from N=100, sales-change and stock-change.
+Friendzi (`fzprof friendzi.ol L 8 2`, mean tick per event, three launches,
+the same-launch ratio's median): genw unfused is 1.17x incr at 10 lobbies
+and 1.17x at 50; fused it is 0.92x at 10 and 1.14x at 50 (incr 0.16 and
+0.30 ms). Agreement: `OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2`,
+fused and unfused, all 438 ticks equal.
+
+### Where the Wasm time goes
+
+genw unfused at N=1000, one launch per profile: `OL_WASM_PROF=1` (module
+step time, number and cost of reclaims) and `OL_WASM_VARIANT=p`
+(instructions per step definition and per primitive, summed over the
+whole run, so the costly ticks dominate). The host boundary (encoding
+inputs, decoding results) is not a factor at these shapes: it costs about
+1 us per tick (`OL_WASM_PROF=2`, earlier records).
+
+| Profile: ticks | Cause | Evidence |
+|---|---|---|
+| ledger: read after a write (82-88 ms) | aggregate recompute | the four aggregate collects re-run over 100k lines: `PSortRows` of the collected rows 55% of instructions, `PSortPairs` (grouping) 16%, the four cache merges 4 x 4.8% |
+| ledger: the tick after that read (53-61 ms) | reclaim | 52 reclaims in 156 steps (2 per 6-tick cycle), 27 ms each: a rewritten list-column cache keeps the whole arena (`deep_keep`), so the carried region passes the threshold at once |
+| tally: read after a write (57-60 ms), the tick after (33-34 ms) | aggregate recompute, reclaim | the same shape: 52 reclaims in 130 steps, 25 ms each (this profile's instruction counters overflowed, so only step times and reclaims are given) |
+| feed: every page (19-21 ms) | sorting for pages | `PSortRows` of every post's `(0 - t, p, s)` 67-71% of instructions; the collect and window definitions 26-28% |
+| feed: publish, retract (0.9-1.5 ms) | next-state table rebuild, reclaim | the post table rebuilt by `PMinusRows`/`PMergeRows`/`PArr`; 12 reclaims in 156 steps, 28 ms each |
+| join-bad: every read (14.8 ms) | body order | the prototype below removes all of it |
+| sales: a price write (0.56-0.62 ms), a later write (8.9-9.6 ms) | next-state table rebuild, reclaim | the purchase table rebuilt; 32 reclaims in 390 steps, 11 ms each |
+| sales: reads (47-54 us) | no maintained index | 98% in the amounts collect, which scans every purchase: `ix_prog` gives no index to a relation that changes |
+| stock: a write (146-250 us), some writes (4.4-4.5 ms) | next-state table rebuild, reclaim | `PMinusRows` 25%, `PMergeRows` 25%, `PArr` 11%; 58 reclaims in 507 steps, 6.3 ms each; dump and load 39% of instructions |
+| inbox: a mark (18-28 us); trace average 115 us | next-state table rebuild, reclaim | receipt table rebuilt (20%) and sorted (14%); 23 reclaims in 2,145 steps, 10 ms each: 107 us per tick amortized, which the per-position medians hide |
+| jobs: polls (8-9 us) | no range index | the queue index finds 5,000 jobs, each then tested against the deadline |
+| Friendzi, 50 lobbies (1.17x incr) | string comparison; next-state table rebuild; per-lobby strata | module step 383 us per event (all but the host boundary), 5 reclaims in 1,378 steps (negligible); `f1`, the string comparison helper, 49% of instructions; whole-table merges of state relations with the tick's facts (`PArr(PMergeRows(PToList(...), ...))`) about 10%; binary searches over string-keyed tables about 9% |
+
+So, by cause:
+- **a changed stratum recomputed in full:** aggregates, and the page sort.
+- **the host reclaim:** an O(state) dump and load, 6-28 ms at these sizes,
+  every 3 to 100 ticks.
+- **the next-state table rebuilt by a whole merge:** O(rows) per write,
+  and the garbage that triggers the reclaims.
+- **body order.**
+- **no index on a changing relation, no range index.**
+- **string comparison and per-lobby strata** (Friendzi).
+
+### What to compile, in order of the measured gap
+
+1. **Aggregates maintained from deltas** (ledger, tally, sales' amounts):
+   up to 88 ms per tick at N=1000, plus the reclaims their list-column
+   caches force. incr: `AggMaint`/`AggTick`.
+2. **Reclaim** (every profile with writes): 6-28 ms each, every few ticks.
+   No incr counterpart: incr's garbage is the OCaml GC's.
+3. **Kept ordered lists** for `collect` + `enumerate` windows (feed): 19-20
+   ms per page. incr: `TopK`.
+4. **Body order** (join-bad): 14.8 ms. incr: `NextOrder`.
+5. **Delta-maintained state tables** (stock, sales and feed writes, inbox
+   marks): 0.17-1 ms per write at 40-100k rows. incr: keyed tables
+   patched in place (`IdMap`).
+6. **Maintained and composite indexes** (sales-read 48 us, jobs polls 8-9
+   us). incr: `SecondaryPatch`, `SecondaryOrder`.
+7. **What only a compiler can do** (Friendzi's 1.17x; every profile's
+   constant):
+   - a step function per input event, holding only the strata that event
+     reaches (a DBToaster-style trigger);
+   - equality-only string columns interned to integer symbols at the host
+     boundary;
+   - static index selection (composite and range indexes, chosen from the
+     access paths after body order);
+   - fixed row layouts.
+
+The order of work differs from this order of gaps. Body order is
+independent, and its prototype is measured below. Every maintained
+structure is patched from a state relation's delta, so delta-maintained
+state tables (5) come first. The cheaper reclaim (2) is needed by every
+representation, and it helps genw as it is.
+
+### The carried-state representation
+
+The model every Wasm proof rests on: a carried table is a 16-byte header
+(row pointer, count, capacity, low-water word) over one contiguous sorted
+row array whose bytes lie below global 1 (`ctab`/`cinv`), capacities apart
+(`cinv_owned`); every library instance satisfies `inst_ok`, whose
+`call_spec` keeps every byte below the heap pointer (`same_below hp`); the
+epilogue moves the step's new row buffers into the gap (`move_tab`) and
+copies their strings (`keep_tab`, from the low-water word up); the host
+reclaims (dump, then load: O(state)) when the carried region passes twice
+the live size (at least 4 MiB).
+
+- **A: mutate in place** (sorted array + memmove, a mutable B-tree, a hash
+  index). Measured below: memmove 20 us at 100k rows (1.8 at 10k), a mutable B+tree 0.17 us per keyed
+  update. Proof: writes below global 1 break `same_below`, so each mutating
+  primitive needs its own contract, as `PInsRows` has (`pins_pre`/
+  `pins_post`, `same_below_except` header and capacity). That one primitive
+  took about 3,800 lines (13 `WasmInsRows*` files, about 2,040, plus the
+  step glue, about 1,780), and its step theorem is still open on payload
+  provenance through table views (#224 item 2: no live value may point into
+  a capacity the write overwrites, which region footprints cannot express);
+  `f_insrows` also merges into scratch and copies back, O(table). A table
+  mutated in place also makes every `YA` view taken before the write stale,
+  so all reads must precede all writes (`plan_no_ins`), which rules out
+  maintaining a derived structure after the state write in the same step.
+  Not recommended.
+- **B: persistent path-copying B+tree (or HAMT) in the arena.** New nodes
+  go above the heap pointer and old ones never change, so `same_below`
+  holds as it is. Measured: 1.05 us at 100k rows (4 nodes of 1,416 B copied) per keyed update including the keep's
+  copy of the new path. But it is a new kind of carried value: a `gty` and
+  an `rmem` predicate for a tree, a tree version of every table read the
+  generated code uses (`PLen`, `PGet`, `PBsearch`, `PRBsearch`,
+  `PToList`, the scans), each with an `inst_ok`/`inst_okF` proof (for scale:
+  `PTabEq` 478 lines, the searches about 960, the mixed merges about 1,250),
+  and a new keep that copies the reachable new nodes into the gap and
+  relinks them (`move_tab`/`keep_tab` handle one contiguous array). Each
+  write also leaves its old path below global 1 until a reclaim (about 5.7 KB
+  bytes per write here), so an O(state) reclaim comes every few hundred
+  writes unless the reclaim itself becomes incremental.
+- **C (recommended): an immutable base plus small sorted overlays.** A
+  maintained table is three flat tables: the base `B` (unchanged between
+  compactions), `P` (rows added since) and `M` (base rows removed since),
+  standing for `(B \ M) ∪ P` with `P ∩ B = ∅`, `M ⊆ B`, all strictly
+  sorted: exactly `apply_rows B P M` (`SecondaryPatch.table_patch_spec`).
+  A write `(A, D)` gives `P' = (P \ D) ∪ (A \ B)` and
+  `M' = (M ∪ (D ∩ B)) \ A`: small lists and one `PRBsearch` probe of `B`
+  per changed row. When `|P| + |M|` passes a cap, the step compacts:
+  `B' = (B \ M) ∪ P`, today's merge, O(rows), amortized over cap writes.
+  Measured: 1.0 us per update and lookup at 100k rows with the cap at 2√N (632 rows), 1.7 us at cap 256, 5.4 us at cap 64; a lookup alone 0.07-0.09 us. Every value is still a flat sorted array, so every
+  existing instance and the existing epilogue apply unchanged: `B` comes
+  back as a view of its own carried table (O(1) since #259), `P` and `M`
+  are small fresh arrays (`move_tab`), and the garbage a write leaves is at
+  most cap rows. No new Wasm instance and no new memory predicate: the new
+  work is in GIR. Reads of a maintained table in rule bodies become small
+  GIR macros over existing primitives: a scan merge-walks `B \ M` with
+  `P`; a first-column lookup (`sel0`) takes `B`'s `PBsearch` range, checks
+  each row against `M` (skipped when `M` is empty), and merges `P`'s
+  range; `not r(x)` (`mem_row`) is `(x ∈ B ∧ x ∉ M) ∨ x ∈ P`; the k-th row
+  (a page) is a binary search over `B`'s positions with the counts of `M`
+  and `P` below them (`XWhile`), O(log rows · log cap). Each macro gets one
+  GIR lemma: it evaluates as the plain read of `PArr (apply_rows B P M)`.
+  `cg_plan`'s proofs then carry over by congruence.
+
+C is chosen because its proof cost sits where the project's proofs are
+cheap (GIR semantics, set-level lemmas that already exist) and it adds
+nothing to the Wasm proof stack beyond what #257 must build for genw anyway.
+B stays the option for a relation whose writes are too many for one cap
+(each write then copies O(cap) overlay rows); measure that case before
+building it.
+
+Micro benchmark (`scratch/wasmivm/repr_micro.c`, native C at -O2, one
+keyed update on a table of 16-byte rows, median of three launches; Wasm
+runs these about 1.5-2x slower, the ratios hold). At 100k rows:
+- a whole-table rebuild as genw does it (list, minus, merge, repack, one
+  compare call per row): 680 us;
+- memmove in place: 20 us; a mutable B+tree (fanout 32): 0.17 us;
+- a persistent B+tree with path copying plus the keep's copy of the new
+  path: 1.05 us;
+- the overlay of option C: 1.0 us amortized at cap 2√N, compactions
+  included;
+- 20 rows read by rank from the tree: 0.06 us, where collecting and
+  sorting the 100k rows takes 3.3 ms.
+
+Both B and C leave about 5 KB of garbage per write at 100k rows (B its old
+path, C its old overlays), and a compaction of C leaves a whole base. At
+today's reclaim (25 ms for a 100k-row state, by host dump and load) that is
+80-90 us per write amortized, so either representation needs the
+in-module reclaim (step 2 below) to reach microseconds.
+
+### Proof plan
+
+Four layers. Only the second is new work in kind; the others reuse what
+exists or what #257 is building.
+
+1. **Semantic delta lemmas (exist, set- or list-level, reusable as they
+   are):**
+   - state update: `apply_rows` with `SecondaryPatch.table_patch_spec`.
+     genw's next-state code already builds each delta-form relation's
+     removed and added lists from the tick's inputs (`cgk_one`'s KAnti
+     mode, gR and gG), and `genw_tick_spec` already proves
+     `adds = fresh s' s`, `dels = fresh s s'`;
+   - aggregate stores: `AggMaint.patch_groups_ok` (generic over fact
+     lists and oracles: the counts per (group, value) after taking off the
+     old candidate facts and adding the new ones) and `render_a_iff` (a
+     store renders exactly the collect rule's output);
+   - kept ordered lists: `TopK.sc_patch_list` (deleting the removed rows'
+     values from a canonical list and inserting the added ones gives the
+     new relation's canonical list, under `inj_ok`) and `win_read_eq` (a
+     window read is enumerate's slice);
+   - body order: `NextOrder.perm_rule_iff` (any permutation of a typed
+     body; `sord_rule_iff` is its incr form), the reference-semantics
+     analogue of `GirIndex.ix_body_iff`;
+   - anything else: `Ivm.ivm_spec`/`ivm_spec_c` (set-level
+     delete-and-rederive; off by default in incr, and it returns the whole
+     new output, so it only helps a stratum whose output is small).
+2. **GIR refinement (new, in `genw_tick_spec`'s style):**
+   `gend_tick_spec : gend fuel p = Some g -> crepd fuel p t s ->
+   genc_tick g t inputs = Some (t', adds, dels, outs) -> exists s',
+   tick fuel p s inputs = Some (s', outs) /\ crepd fuel p t' s' /\
+   adds = fresh s' s /\ dels = fresh s s'`, with `crepd` = `crepw` plus:
+   each maintained state relation's three tables stand for its slice of
+   `s` (`apply_rows B P M`, with the side conditions), and each store
+   stands for a function of `s` alone (an aggregate store for AggMaint's
+   count map of `s`, a kept list for `canon (inner_vals r os t s)`, an
+   index for `r`'s rows with the column moved first). The stores are
+   patched at the end of the step that changes `s`, so unlike genw's head
+   caches they never refer to the previous tick's database and no delta is
+   carried into the next tick. genm's per-stratum and next-state theorems
+   (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`, `cgk_one_ok`)
+   stay as they are for the strata gend still runs. A store's read equals
+   its stratum's head (layer 1), and the overlay read lemmas (above) cover
+   unmaintained strata that read maintained tables.
+3. **Wasm library: nothing new for C.** Every primitive gend emits already
+   has an `inst_ok`/`inst_okF` instance in `WasmLib.st_inst`. A later
+   primitive (a specialized row compare for fixed layouts, symbol tables)
+   would get its own instance proof, as `PTabEq` did (#258).
+4. **Composition: #257, generalized.** What gend needs from it, by #257's
+   plan step (wincr's status above):
+   - step 3 (`step_pre` abstracted from `genh_checked` to shape facts,
+     with the GIR tick theorem as a parameter): gend supplies
+     `gend_tick_spec`/`crepd`;
+   - step 1 (the suffix's carried results are a fresh array, a view of the
+     same carried table, or the flags row): gend produces only these three
+     kinds (bases are views; overlays and stores are fresh arrays or
+     views), so it needs no fourth kind;
+   - step 2 (the prefix fragment: `okA`, `no_ins`, `XGLet`, `PTabEq` in
+     `simF`): gend adds no construct beyond genw's;
+   - step 4 (list-column caches, `deep_keep`): not needed for what gend
+     maintains, because its aggregate stores are flat rows (group, count,
+     sum) or (group, value, multiplicity), not genw's list-column collect
+     caches. This also removes the whole-arena keep those caches force;
+   - step 5 (`wasm_compile_w`, the load generalization): gend's entry
+     `wasm_compile_d` has the same shape.
+   gend should start once steps 1 to 3 are closed for genw, and be stated
+   against the same abstract `step_pre`.
+
+### The generator: `gend`, on genw's frame
+
+`gend` (new file `theories/GirDelta.v`) extends genw: it keeps genw's
+frame unchanged (carried values are all tables, read through views; the
+flags row; cached heads; `skip_strata`; `skip_next`) and is compiled by
+the same `compile_carried_v`. It adds four things, each chosen by a static
+analysis of the program, so a program that uses none of them gets exactly
+genwx's code:
+- **delta states:** a state relation whose next rules are in delta form
+  (`next r(x) :- r(x), not k(x).` plus `next r(x) :- g(x).`, which
+  `add`/`delete`/`keep` and every fixture produce) and whose columns are
+  flat is carried as `B, P, M`. Its next value is the overlay update from
+  the step's removed and added lists (already built by `cgk_one`), its
+  adds/dels are those lists, and it compacts above the cap. It is read
+  through the overlay macros.
+- **stores:** a cacheable stratum (reads no input) whose rule is an
+  aggregate of a supported kind (`count`/`sum`: a (group, count, sum)
+  table; `min`/`max`: a (group, value, multiplicity) table plus its
+  first/last row per group), a `collect` + `enumerate` window over a delta
+  state (a kept list: the collected values as a sorted table, read by
+  rank), or an equality index `!r.c` on a delta state (`ix_prog`'s index,
+  now maintained, so relations that change can have one) becomes a
+  carried flat table. It is patched at the step's end from its source's
+  (A, D).
+- **triggers** (later): one step function per input relation, or per
+  set of input relations one command can carry (known from `checked key`
+  contracts and the host's command shapes). It contains only the strata
+  that input reaches (a static dependency closure); the flags of other
+  relations fold to false, so their strata and flag tests disappear. This
+  is DBToaster's trigger per event kind. Its proof is a GIR simplifier
+  lemma (folding `XIf false a b` to `b` preserves `geval`) and the host's
+  dispatch (`genc_tick` of the trigger = `genc_tick` of the general step
+  when the other inputs are empty).
+- **symbols** (later): a string column used only by equality (joins,
+  negation, keys: never `<`, min/max, ordered collect or string
+  functions) is interned to an i32 at the host boundary, so its rows are
+  fixed-width and compare by integer. It needs a new semantic theorem:
+  `tick` commutes with an injective renaming of such columns, up to
+  sorting. The carried order is then by symbol, and the dump sorts back.
+
+Index selection and fixed layouts follow the same route. The compiler
+knows every access path statically (after body order), so it can choose a
+composite or range index (jobs: queue then deadline) and fix each row's
+layout (no per-column type dispatch in compares once strings are symbols).
+gend stays opt-in (`OL_WASM_DELTA=1`, on top of `OL_WASM_SKIP=1`) until
+`wasm_compile_d`'s theorems close, as for genw (#118).
+
+### Steps and predicted wins
+
+Each step is a ticket (see the `speed/wasmivm` report). The predictions are
+for N=1000 and assume each step's code does per changed row what incr does,
+at generated Wasm's per-row cost (about 5x below incr's per row, shapes
+record).
+
+1. **Static body order, proved** (`genwo = genwx ∘ ord_prog`): join-bad
+   14.8 ms to 1.7 us (measured with the prototype). Small: a program
+   rewrite, like the indexes.
+2. **In-module reclaim:** compact the carried tables inside the module
+   (move every live buffer down at memory speed, as the keep epilogue
+   does) instead of the host's dump and load. At memory-copy speed, a
+   100k-row state (about 1.6 MB) should take well under 1 ms, against
+   25 ms today (estimate, not measured). Predicted: stock's 4.4 ms ticks to about 0.3 ms; sales'
+   9.6 ms to about 0.5 ms; tally and ledger's post-read ticks (33-61 ms)
+   to the step alone (about 8 ms, until step 4); inbox-change's trace
+   average 115 us to about 10. This helps genh and genw as they are, and
+   it is needed by any representation, since every write leaves garbage.
+   Proof: the keep's lemmas (`keep_all_wp`) on a step that changes nothing,
+   with the gap at the arena's base; the overlap of source and destination
+   (moving down, in address order) is new.
+3. **Delta states** (`gend`'s core: overlays, the read macros,
+   compaction): stock writes 146-250 us to about 2-3 us; sales price
+   writes 0.6 ms to about 5 us; feed publish and retract 0.9-1.5 ms to
+   about 3 us; inbox marks 18-28 us to about 3 us. Garbage per write falls
+   from O(table) to O(cap) rows.
+4. **Aggregate stores** (flat, patched from the delta states): ledger's
+   read after a write 82-88 ms to about 10 us; tally's 57-60 ms to about 3
+   us. The `deep_keep` reclaims go with the list-column caches.
+5. **Kept ordered lists** (feed): a page 19-21 ms to about 5 us (rank read
+   0.06 us in the micro benchmark, against 3.3 ms to collect and sort
+   100k rows).
+6. **Maintained and composite indexes:**
+   - sales reads 48 us to about 4 us. `wasm-skip-ixall` measured 4.1 us
+     while its index was fresh; maintained, it stays fresh after writes,
+     so sales-change's reads (243-299 us) fall to about 5.
+   - jobs polls 8-9 us to about 2 (queue then deadline, a range search).
+7. **Triggers per input event:** Friendzi, the per-event strata and flag
+   tests; every profile's 1-2 us floor.
+8. **Symbols and fixed layouts:** Friendzi's string comparisons (49% of
+   its instructions), string-keyed binary searches (about 9%) and string
+   payloads in the keep. Needs the renaming theorem.
+
+Steps 1 and 2 need nothing from the others. Steps 3 to 6 are `gend`, in
+that order. Steps 3 to 6 and 8 wait on #257's steps 1 to 3 for their Wasm
+theorems; each can be built and measured opt-in before that. Friendzi needs
+3, 7 and 8 to get under incr at 50 lobbies: its state relations change every
+event (no static indexes), and every touched stratum runs for every lobby.
+
+### Prototype: static body order (UNPROVED, appbench only)
+
+`OL_WASM_ORDER=1` (backend `wasm-skip-ord` in `bench/apps/run.sh`, commit
+feb1dfa) puts every rule body in `NextOrder.sord_rule`'s static order before
+`GirIndex.ix_prog` chooses indexes. Every relation counts as indexed, since
+every carried table answers a first-column binary search, and the
+next-rule relations are the states. Then genwx runs as `wasm-skip` does. Only
+join-bad's rule changes (to join-good's order), and `ix_prog` then gives
+`purchase` its customer index. The harness checks every tick against the
+reference evaluator on the program as written. All 18 profiles pass at
+N=3, fused and unfused. Three launches, backend order rotated, trace average
+(us), N=10/100/1000:
+
+| | incr | wasm-skip | wasm-skip-ord |
+|---|---:|---:|---:|
+| join-bad | 2.3 / 2.4 / 2.5 | 65 / 1,354 / 14,746 | **1.9 / 1.8 / 1.7** |
+| join-good | 2.2 / 2.4 / 2.5 | 2.2 / 1.8 / 1.8 | 1.7 / 1.8 / 1.8 |
+
+The predicted speedup holds: the reordered join-bad costs what join-good
+does, flat in N and under incr. To make it proved, state `tick_ord_prog`:
+`tick (ord_prog p) = tick p`, from `NextOrder.perm_rule_iff`'s
+reference-semantics analogue, as `GirIndex.tick_ix_prog` was proved from
+`ix_body_iff`. Then define `genwo = genwx ∘ ord_prog` with
+`genwo_tick_spec` from `genwx_tick_spec`. `GirServer`'s `KW` takes the
+composed generator, so the server path gets it too. Like the indexes, this
+is a program rewrite, so the Wasm side (#257) is untouched.
+
+### How it was measured
+
+Source perf/speed cdda046 (the prototype adds only an opt-in branch).
+i5-13600KF, Docker Desktop (WSL2), container pinned to CPU 3
+(`OL_DOCKER_FLAGS='--cpuset-cpus=3 --memory=6g --memory-swap=6g'`),
+`benchq -Kind headless -Cores 2`, one launch at a time. The machine was
+shared: other agents' builds, and another project's benchmark on other
+cores, ran during some launches, and the machine rebooted once (the runs it
+cut were rerun from scratch). Every launch checked every case before timing
+(two complete cycles against the reference evaluator and the native
+control: outputs, next state, added and removed rows) and every timed
+output. Commands and scripts: `scratch/wasmivm/` in the worktree
+(`gap_table.sh`, `repeats.sh`, `after_gap2.sh`, `prof.sh`, `fz_*.sh`,
+`repr_micro.c`).
+
+```sh
+APPBENCH_SCALES='10 100' (then '1000') APPBENCH_BACKENDS='incr wasm wasm-skip wasm-skip-fused' \
+  APPBENCH_TIMEOUT=600 APPBENCH_TICK_US=1 APPBENCH_PROFILES='<4-5 profiles>' \
+  benchq -Kind headless -Cores 2 -- bash bench/apps/docker.sh measure OUT
+# attribution, inside scripts/wasmrt.sh, wasm-skip unfused at N=1000:
+OL_WASM_PROF=1 appbench.exe wasm PROFILE 1000      # module step time, reclaims
+OL_WASM_VARIANT=p appbench.exe wasm PROFILE 1000   # instruction counts
+```
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation
