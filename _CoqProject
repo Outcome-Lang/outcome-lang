@@ -348,6 +348,7 @@ theories/GirWasmEndToEndW.v
 theories/GirWasmCarriedLoadX.v
 theories/GirWasmSkipWLoad.v
 theories/GirWasmEndToEndWLoad.v
+theories/GirWasmSkipWFused.v
 theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v

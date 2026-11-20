@@ -59177,6 +59177,54 @@ let f_append_p ps ats =
        (ap_body np pa ps) }
   else None
 
+(** val prim_okA : prim -> bool **)
+
+let prim_okA = function
+| PBin o -> (match o with
+             | OConcat -> false
+             | _ -> true)
+| _ -> true
+
+(** val prim_okA2 : prim -> ge list -> bool **)
+
+let prim_okA2 p es =
+  match p with
+  | PBin o ->
+    (match o with
+     | OConcat ->
+       (match es with
+        | [] -> prim_okA p
+        | _ :: l0 ->
+          (match l0 with
+           | [] -> prim_okA p
+           | _ :: l1 -> (match l1 with
+                         | [] -> true
+                         | _ :: _ -> prim_okA p)))
+     | _ -> prim_okA p)
+  | _ -> prim_okA p
+
+(** val okA : ge -> bool **)
+
+let rec okA = function
+| XLet0 (a, b0) -> (&&) (okA a) (okA b0)
+| XWith (es, b0) -> (&&) (forallb okA es) (okA b0)
+| XIf0 (a, b0, c) -> (&&) ((&&) (okA a) (okA b0)) (okA c)
+| XTup es -> forallb okA es
+| XProj (_, _, a) -> okA a
+| XInl a -> okA a
+| XInr a -> okA a
+| XCase (a, b0, c) -> (&&) ((&&) (okA a) (okA b0)) (okA c)
+| XCons (a, b0) -> (&&) (okA a) (okA b0)
+| XFoldR (l0, i, b0) -> (&&) ((&&) (okA l0) (okA i)) (okA b0)
+| XRange (lo, hi, i, b0) ->
+  (&&) ((&&) ((&&) (okA lo) (okA hi)) (okA i)) (okA b0)
+| XWhile (n0, s, c, b0) ->
+  (&&) ((&&) ((&&) (okA n0) (okA s)) (okA c)) (okA b0)
+| XGLet (a, b0) -> (&&) (okA a) (okA b0)
+| XMatchL (a, b0, c) -> (&&) ((&&) (okA a) (okA b0)) (okA c)
+| XPrim (p, es) -> (&&) (prim_okA2 p es) (forallb okA es)
+| _ -> true
+
 (** val f_cmp_ii : func **)
 
 let f_cmp_ii =
@@ -71517,3 +71565,257 @@ let event_of_cd = function
                              else None
                            | _ :: _ -> None)))))))))
 | _ -> None
+
+(** val ins_prim : prim -> bool **)
+
+let ins_prim = function
+| PInsRows _ -> true
+| _ -> false
+
+(** val no_ins : ge -> bool **)
+
+let rec no_ins = function
+| XLet0 (a, b0) -> (&&) (no_ins a) (no_ins b0)
+| XWith (es, b0) -> (&&) (forallb no_ins es) (no_ins b0)
+| XIf0 (a, b0, c) -> (&&) ((&&) (no_ins a) (no_ins b0)) (no_ins c)
+| XTup es -> forallb no_ins es
+| XProj (_, _, a) -> no_ins a
+| XInl a -> no_ins a
+| XInr a -> no_ins a
+| XCase (a, b0, c) -> (&&) ((&&) (no_ins a) (no_ins b0)) (no_ins c)
+| XCons (a, b0) -> (&&) (no_ins a) (no_ins b0)
+| XFoldR (l0, i, b0) -> (&&) ((&&) (no_ins l0) (no_ins i)) (no_ins b0)
+| XRange (lo, hi, i, b0) ->
+  (&&) ((&&) ((&&) (no_ins lo) (no_ins hi)) (no_ins i)) (no_ins b0)
+| XWhile (n0, s, c, b0) ->
+  (&&) ((&&) ((&&) (no_ins n0) (no_ins s)) (no_ins c)) (no_ins b0)
+| XGLet (a, b0) -> (&&) (no_ins a) (no_ins b0)
+| XMatchL (a, b0, c) -> (&&) ((&&) (no_ins a) (no_ins b0)) (no_ins c)
+| XPrim (p, es) -> (&&) (negb (ins_prim p)) (forallb no_ins es)
+| _ -> true
+
+(** val okN : ge -> bool **)
+
+let okN e =
+  (&&) (okA e) (no_ins e)
+
+(** val genwx_checked : int -> prog -> gcodec option **)
+
+let genwx_checked fuel p =
+  match genwx fuel p with
+  | Some g -> if refree_prog g.gk_step then Some g else None
+  | None -> None
+
+(** val wasm_compile_w : int -> prog -> wasm_program option **)
+
+let wasm_compile_w fuel p =
+  match genwx_checked fuel p with
+  | Some k0 ->
+    (match relation_schemas (ix_prog p) k0.gk_rels with
+     | Some ins2 ->
+       (match genwx_sts p with
+        | Some sts ->
+          (match relation_schemas (ix_prog p) k0.gk_outs with
+           | Some outs ->
+             if forallb (forallb flat_col) sts
+             then (match compile_carried_v proved_lib_st k0.gk_step
+                           k0.gk_load k0.gk_dump ins2 sts sts
+                           (List.append outs (List.append sts sts)) with
+                   | Some m ->
+                     Some { wp_fuel = fuel; wp_prog = p; wp_code = k0;
+                       wp_ins = ins2; wp_sts = sts; wp_outs = outs;
+                       wp_module = m }
+                   | None -> None)
+             else None
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | None -> None
+
+(** val fuse_ni : gcodec -> int **)
+
+let fuse_ni g =
+  add (length g.gk_rels) (length g.gk_states)
+
+(** val fuse_gc : gcodec -> gcodec **)
+
+let fuse_gc g =
+  { gk_step = (fuse_lines true (fuse_ni g) g.gk_step); gk_load = g.gk_load;
+    gk_dump = g.gk_dump; gk_rels = g.gk_rels; gk_outs = g.gk_outs;
+    gk_states = g.gk_states }
+
+(** val view_of : ge -> int option **)
+
+let view_of = function
+| XIf0 (c0, a, b0) ->
+  (match c0 with
+   | XConst c1 ->
+     (match c1 with
+      | GB b1 ->
+        if b1
+        then (match a with
+              | XGlob c ->
+                (match b0 with
+                 | XPrim (p, es) ->
+                   (match p with
+                    | PArr ->
+                      (match es with
+                       | [] -> None
+                       | g :: l0 ->
+                         (match g with
+                          | XNil ->
+                            (match l0 with
+                             | [] -> Some c
+                             | _ :: _ -> None)
+                          | _ -> None))
+                    | _ -> None)
+                 | _ -> None)
+              | _ -> None)
+        else None
+      | _ -> None)
+   | _ -> None)
+| _ -> None
+
+(** val arr_of : ge -> ge option **)
+
+let arr_of = function
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> None
+      | a :: l0 -> (match l0 with
+                    | [] -> Some a
+                    | _ :: _ -> None))
+   | _ -> None)
+| _ -> None
+
+(** val proj_of : ge -> ((int * int) * int) option **)
+
+let proj_of = function
+| XProj (n0, i, a) -> (match a with
+                       | XGlob g -> Some ((n0, i), g)
+                       | _ -> None)
+| _ -> None
+
+(** val iftup_of : ge -> ((ge * ge) * ge list) option **)
+
+let iftup_of = function
+| XIf0 (e0, a, b0) ->
+  (match b0 with
+   | XTup es -> Some ((e0, a), es)
+   | _ -> None)
+| _ -> None
+
+(** val glob_of : ge -> int option **)
+
+let glob_of = function
+| XGlob g -> Some g
+| _ -> None
+
+(** val view_slot_b : int -> ge list -> int -> bool **)
+
+let view_slot_b b0 ds c =
+  (&&) ((<=) b0 c)
+    (match nth_error ds (sub c b0) with
+     | Some e -> (match view_of e with
+                  | Some _ -> true
+                  | None -> false)
+     | None -> false)
+
+(** val array_slot_b : int -> ge list -> int -> bool **)
+
+let array_slot_b b0 ds g =
+  (&&) ((<=) b0 g)
+    (match nth_error ds (sub g b0) with
+     | Some e -> (match arr_of e with
+                  | Some _ -> true
+                  | None -> false)
+     | None -> false)
+
+(** val proj_slot_b : int -> ge list -> int -> bool **)
+
+let proj_slot_b b0 ds g =
+  (&&) ((<=) b0 g)
+    (match nth_error ds (sub g b0) with
+     | Some e ->
+       (match proj_of e with
+        | Some p ->
+          let (p0, gb) = p in
+          let (_, i) = p0 in
+          (&&) ((<=) b0 gb)
+            (match nth_error ds (sub gb b0) with
+             | Some e' ->
+               (match iftup_of e' with
+                | Some p1 ->
+                  let (_, es) = p1 in
+                  (match nth_error es i with
+                   | Some x ->
+                     (match glob_of x with
+                      | Some c -> view_slot_b b0 ds c
+                      | None -> false)
+                   | None -> false)
+                | None -> false)
+             | None -> false)
+        | None -> false)
+     | None -> false)
+
+(** val tab_slot_b : int -> ge list -> int -> bool **)
+
+let tab_slot_b b0 ds g =
+  (||) (array_slot_b b0 ds g) (proj_slot_b b0 ds g)
+
+(** val main_split : ge -> int -> (ge list * int list) option **)
+
+let main_split m n0 =
+  match m with
+  | XTup l0 ->
+    if (<=) n0 (length l0)
+    then (match all_some0 (List.map glob_of (skipn (sub (length l0) n0) l0)) with
+          | Some gl -> Some ((firstn (sub (length l0) n0) l0), gl)
+          | None -> None)
+    else None
+  | _ -> None
+
+(** val fshape_ok : gcodec -> bool **)
+
+let fshape_ok g =
+  (&&) ((&&) (forallb okN g.gk_step.gp_defs) (okN g.gk_step.gp_main))
+    (match main_split g.gk_step.gp_main (length g.gk_states) with
+     | Some p ->
+       let (_, gl) = p in
+       forallb (tab_slot_b (fuse_ni g) g.gk_step.gp_defs) gl
+     | None -> false)
+
+(** val genwxf_checked : int -> prog -> gcodec option **)
+
+let genwxf_checked fuel p =
+  match genwx_checked fuel p with
+  | Some g -> if fshape_ok (fuse_gc g) then Some (fuse_gc g) else None
+  | None -> None
+
+(** val wasm_compile_wf : int -> prog -> wasm_program option **)
+
+let wasm_compile_wf fuel p =
+  match genwxf_checked fuel p with
+  | Some k0 ->
+    (match relation_schemas (ix_prog p) k0.gk_rels with
+     | Some ins2 ->
+       (match genwx_sts p with
+        | Some sts ->
+          (match relation_schemas (ix_prog p) k0.gk_outs with
+           | Some outs ->
+             if forallb (forallb flat_col) sts
+             then (match compile_carried_v proved_lib_st k0.gk_step
+                           k0.gk_load k0.gk_dump ins2 sts sts
+                           (List.append outs (List.append sts sts)) with
+                   | Some m ->
+                     Some { wp_fuel = fuel; wp_prog = p; wp_code = k0;
+                       wp_ins = ins2; wp_sts = sts; wp_outs = outs;
+                       wp_module = m }
+                   | None -> None)
+             else None
+           | None -> None)
+        | None -> None)
+     | None -> None)
+  | None -> None
