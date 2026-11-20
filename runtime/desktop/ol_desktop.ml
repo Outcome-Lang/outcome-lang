@@ -288,7 +288,82 @@ let positionals =
   values (List.tl args)
 
 let rec split_cli = function "cli" :: words -> ([], Some words) | a :: r -> let b, w = split_cli r in (a :: b, w) | [] -> ([], None)
-let cli_words = snd (split_cli positionals)
+
+(* The command line's words are everything after `cli`, as it is: a word that
+   starts with a dash is the app's to read (`cli file TITLE --files a b`), not
+   an option of the host (they were dropped with the host's own options).
+   --json FIELD... stands for the values those fields have in the JSON object
+   on the standard input, each a word, the absent ones left out: an agent's
+   hook gets its event so, and gives it on with no script between. Such a
+   call says nothing and ends well whatever the answer is (cli_quiet): what a
+   hook prints goes to the agent, and one that fails interrupts it. *)
+let cli_quiet = ref false
+let cli_words =
+  match snd (split_cli positionals) with
+  | None -> None
+  | Some _ ->
+      let rec after = function "cli" :: r -> r | _ :: r -> after r | [] -> [] in
+      let rec split = function "--json" :: fields -> ([], Some fields) | w :: r -> let a, f = split r in (w :: a, f) | [] -> ([], None) in
+      Some
+        (match split (after (List.tl args)) with
+         | words, None -> words
+         | words, Some fields ->
+             cli_quiet := true;
+             set_binary_mode_in stdin true;
+             let event = try parse_json (In_channel.input_all stdin) with Bad_json | Sys_error _ -> JNull in
+             let word f =
+               match event with
+               | JObj o -> (
+                   match List.assoc_opt f o with
+                   | Some (JStr v) when v <> "" -> Some (String.map (fun c -> if c = '\t' || c = '\n' || c = '\r' then ' ' else c) v)
+                   | _ -> None)
+               | _ -> None
+             in
+             words @ List.filter_map word fields)
+
+(* `APP cli WORDS...` is only a client of the running app (see the command
+   line, below). From one of the app's own terminals (OL_DATA says where the
+   running app's data is), or with --data, nothing of the app is needed for
+   it: it is answered here, before the app's program is read and its engine
+   set up, which was most of the quarter of a second each call took. An
+   agent's hooks call it at every start of a session, and again as it works. *)
+let () =
+  let env k = match Sys.getenv_opt k with Some v when v <> "" -> Some v | _ -> None in
+  match (cli_words, match opt "--data" args with Some d -> Some d | None -> env "OL_DATA") with
+  | Some words, Some dir -> (
+      let name = Filename.remove_extension (Filename.basename Sys.executable_name) in
+      let file = Filename.concat dir "cli.json" in
+      let conf = try parse_json (read_file file) with Sys_error _ | Bad_json -> JNull in
+      let field k = match conf with JObj fs -> List.assoc_opt k fs | _ -> None in
+      match (field "port", field "token") with
+      | Some (JNum port), Some (JStr token) -> (
+          try
+            let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+            Unix.connect sock (Unix.ADDR_INET (Unix.inet_addr_loopback, int_of_float port));
+            (* run in one of the app's own terminals: the request says which (@ID) *)
+            let words = match env "OL_PTY" with Some id when int_of_string_opt id <> None -> ("@" ^ id) :: words | _ -> words in
+            let req = String.concat "\t" (token :: words) ^ "\n" in
+            ignore (Unix.write_substring sock req 0 (String.length req));
+            let b = Buffer.create 4096 and chunk = Bytes.create 65536 in
+            let rec loop () =
+              let n = Unix.read sock chunk 0 65536 in
+              if n > 0 then (Buffer.add_subbytes b chunk 0 n; loop ())
+            in
+            (try loop () with Unix.Unix_error _ -> ());
+            Unix.close sock;
+            let out = Buffer.contents b in
+            if !cli_quiet then exit 0;
+            print_string out;
+            exit (if String.length out >= 6 && String.sub out 0 6 = "error:" then 1 else 0)
+          with Unix.Unix_error (e, _, _) ->
+            if !cli_quiet then exit 0;
+            Printf.eprintf "%s is not running (%s)\n" name (Unix.error_message e);
+            exit 1)
+      | _ ->
+          if !cli_quiet then exit 0;
+          Printf.eprintf "%s is not running (no %s)\n" name file;
+          exit 1)
+  | _ -> ()
 
 let app_file =
   let beside = Filename.remove_extension Sys.executable_name ^ ".olapp" in
@@ -621,12 +696,39 @@ let () =
     with Unix.Unix_error _ | Sys_error _ -> ()
 
 
+(* A packaged app's own folder goes at the end of PATH for what it starts, so
+   that `APP cli ...` is found by the app's name from any shell: an agent's
+   hook is one command line, run by whichever shell the agent uses, and those
+   do not spell an environment variable (OL_APP) the same way. *)
+let () =
+  let exe = Sys.executable_name in
+  if Sys.file_exists (Filename.remove_extension exe ^ ".olapp") && not (Array.mem "--package" Sys.argv) then begin
+    let dir = Filename.dirname exe and sep = if os = "windows" then ';' else ':' in
+    let path = match Sys.getenv_opt "PATH" with Some p -> p | None -> "" in
+    if not (List.mem dir (String.split_on_char sep path)) then
+      try Unix.putenv "PATH" (if path = "" then dir else path ^ String.make 1 sep ^ dir) with Unix.Unix_error _ -> ()
+  end
+
 (* each terminal's last size, so a restarted process starts at it *)
 let sizes : (int, int * int) Hashtbl.t = Hashtbl.create 8
 
 (* ---------- windows ---------- *)
 
-type win = { wid : int; mutable wtitle : string; mutable primed : bool (* its page has what was printed *); mutable sent : string; page_cache : Page_cache.t }
+(* shown: the terminals its page says it shows (None: it has not said yet,
+   and none is drawn for it till it does, as soon as it has drawn its first
+   page); hidden: the page says the window cannot be seen
+   (minimized, say); stale: its page was not drawn while it was hidden.
+   Only what a window shows is drawn: see flush_terms and render. *)
+type win = {
+  wid : int;
+  mutable wtitle : string;
+  mutable primed : bool; (* its page has what was printed *)
+  mutable sent : string;
+  page_cache : Page_cache.t;
+  mutable shown : int list option;
+  mutable hidden : bool;
+  mutable stale : bool;
+}
 
 let windows : (int, win) Hashtbl.t = Hashtbl.create 4
 let legacy = ref false (* the app has no window facts: one window, 0, titled by window_title *)
@@ -642,6 +744,12 @@ let printed_since_snap : (int, unit) Hashtbl.t = Hashtbl.create 8
 
 let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes)
 
+(* the processes whose output a window's page asked for (olhost.pty.attach):
+   (window, process). Output goes to those pages only: an app whose terminals
+   are drawn by a terminal program has no use for the bytes in its pages, and
+   every chunk of every process was encoded, sent and kept there. *)
+let attached : (int * int, unit) Hashtbl.t = Hashtbl.create 8
+
 let page_data id bytes =
   let q, n =
     match Hashtbl.find_opt hist id with
@@ -655,8 +763,10 @@ let page_data id bytes =
   Hashtbl.replace printed_since_snap id ();
   n := !n + String.length bytes;
   while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
-  let js = data_js id bytes in
-  Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows
+  if Hashtbl.length attached > 0 then begin
+    let js = lazy (data_js id bytes) in
+    Hashtbl.iter (fun _ w -> if Hashtbl.mem attached (w.wid, id) then wv_eval w.wid (Lazy.force js)) windows
+  end
 
 (* What each terminal printed, kept across runs: saved in the data directory
    when the app quits (and every minute), and shown again, above a line,
@@ -720,9 +830,6 @@ let prime (w : win) =
     w.primed <- true;
     if trace then Printf.printf "[%d ms] window %d's page runs\n%!" (since boot_time) w.wid;
     !prime_terms w;
-    Hashtbl.iter
-      (fun id (q, _) -> wv_eval w.wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q)))))
-      hist;
     Hashtbl.iter (fun id s -> wv_eval w.wid (text_js id s)) texts
   end
 
@@ -783,15 +890,20 @@ let spawn id cmd asked =
 (* commands run to completion: job handle -> the app's id for it, and
    whether what it prints goes to the pages (pipe) rather than to a tick *)
 let jobs : (int, int * bool) Hashtbl.t = Hashtbl.create 8
+(* the jobs (by handle) the app started with exec_batch: their ends are
+   exec_batch_done facts, all of them waiting in one tick *)
+let batched : (int, unit) Hashtbl.t = Hashtbl.create 8
 
-let exec ?(input = "") ?(to_page = false) id cmd cwd =
+let exec_cmds : (int, string) Hashtbl.t = Hashtbl.create 64
+let exec ?(input = "") ?(to_page = false) ?(batch = false) id cmd cwd =
+  if trace then Hashtbl.replace exec_cmds id (Printf.sprintf "%s [%s]" (if String.length cmd > 70 then String.sub cmd 0 70 else cmd) (Filename.basename cwd));
   let cwd = if cwd = "" || not (Sys.file_exists cwd) then home else cwd in
   (* git status takes no index lock beside the agents' own git commands *)
   match exec_spawn cmd cwd [ "GIT_OPTIONAL_LOCKS=0"; "GIT_TERMINAL_PROMPT=0"; "OL_EXEC=" ^ string_of_int id ] input with
-  | h -> Hashtbl.replace jobs h (id, to_page)
+  | h -> Hashtbl.replace jobs h (id, to_page); if batch then Hashtbl.replace batched h ()
   | exception Failure m ->
       if to_page then Queue.add ("piped", [ vint id; vint (-1) ]) pending
-      else Queue.add ("exec_done", [ vint id; vint (-1); vstr m ]) pending
+      else Queue.add ((if batch then "exec_batch_done" else "exec_done"), [ vint id; vint (-1); vstr m ]) pending
 
 let kill (p : proc) =
   Hashtbl.remove procs p.id;
@@ -1017,12 +1129,15 @@ let run_cli words =
             (try loop () with Unix.Unix_error _ -> ());
             Unix.close s;
             let out = Buffer.contents b in
+            if !cli_quiet then exit 0;
             print_string out;
             exit (if String.length out >= 6 && String.sub out 0 6 = "error:" then 1 else 0)
           with Unix.Unix_error (e, _, _) ->
+            if !cli_quiet then exit 0;
             Printf.eprintf "%s is not running (%s)\n" !app.Olart.app_name (Unix.error_message e);
             exit 1)
       | _ ->
+          if !cli_quiet then exit 0;
           Printf.eprintf "%s is not running (no %s)\n" !app.Olart.app_name (cli_file ());
           exit 1
 
@@ -1060,13 +1175,22 @@ let page () =
    pages of windows made at start were left blank. *)
 let unpaged : int list ref = ref []
 
+(* when the first window was made (its web view started): see holding *)
+let window_made = ref 0.
+
 let open_window wid title =
   wv_create wid (flag "--debug") title !started;
+  if !window_made = 0. then window_made := Unix.gettimeofday ();
   List.iter (wv_bind wid)
-    [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_window"; "__ol_open"; "__ol_term" ];
-  Hashtbl.replace windows wid { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create () };
+    [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_pty_attach"; "__ol_window"; "__ol_open"; "__ol_term" ];
+  Hashtbl.replace windows wid
+    { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create (); shown = None; hidden = false; stale = false };
   unpaged := wid :: !unpaged
 
+(* the state is written at most every 2 s (and when the app quits): a save is
+   the whole state, tens to hundreds of ms, and busy ticks come many a second *)
+let save_dirty = ref false and last_save = ref 0.
+let tm_compute = ref 0. and tm_save = ref 0. and tm_pages = ref 0. and tm_spawn = ref 0. and tm_rec = ref 0.
 let page_windows () =
   let ws = List.rev !unpaged in
   unpaged := [];
@@ -1181,8 +1305,14 @@ let () =
 
 let check_page_cache = Sys.getenv_opt "OL_DESKTOP_PAGE_CACHE" = Some "check"
 
+(* A window that cannot be seen is not drawn (a text a tick sets is still
+   delivered): it is drawn when it shows again (the page says so, __ol_term
+   "shown"). OL_DESKTOP_BACKGROUND keeps its off-screen window drawn. *)
+let always_drawn = Sys.getenv_opt "OL_DESKTOP_BACKGROUND" <> None
+
 let render ?(set_text = []) (w : win) =
-  if w.primed then
+  if w.primed && w.hidden && set_text = [] && not always_drawn then w.stale <- true
+  else if w.primed then
     match Page_cache.resolve ~check:check_page_cache w.page_cache
       ~prog:(a ()).Olart.prog ~state:!state
       ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
@@ -1194,6 +1324,7 @@ let render ?(set_text = []) (w : win) =
         if page <> w.sent || set_text <> [] then begin
           let js = "olhost._result(" ^ (if set_text = [] then page else render_json ~set_text out) ^ ")" in
           w.sent <- page;
+          w.stale <- false;
           wv_eval w.wid js
         end
 
@@ -1277,10 +1408,20 @@ let reconcile_windows out =
 let tick ?viewer (given : (string * C.value list) list) =
   let t0 = Unix.gettimeofday () in
   Fun.protect ~finally:(fun () ->
-      if trace then Printf.printf "tick %s: %.1f ms (with the pages)
-%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.))
+      if trace then begin
+        Printf.printf "tick %s: %.1f ms (with the pages)
+%!" (String.concat "," (List.map fst given)) ((Unix.gettimeofday () -. t0) *. 1000.);
+        Printf.printf "  parts: compute %.1f save %.1f recon %.1f spawn %.1f render %.1f
+%!" !tm_compute !tm_save !tm_rec !tm_spawn !tm_pages;
+        List.iter (fun (k, args) -> if k = "exec_done" || k = "exec_batch_done" then match args with
+          | C.VInt id :: _ :: C.VStr txt :: _ -> let id = Z.to_int id in Printf.printf "  exec %d %dB: %s
+%!" id (String.length txt) (try Hashtbl.find exec_cmds id with Not_found -> "?")
+          | _ -> ()) given
+      end)
   @@ fun () ->
-  match compute ~boot:(not !booted) ?viewer given with
+  let tc0 = Unix.gettimeofday () in
+  tm_compute := 0.; tm_save := 0.; tm_pages := 0.; tm_spawn := 0.; tm_rec := 0.;
+  match (let r = compute ~boot:(not !booted) ?viewer given in tm_compute := (Unix.gettimeofday () -. tc0) *. 1000.; r) with
   | None -> prerr_endline "a tick did not reach a fixpoint within the fuel bound (rolled back)"
   | Some (i, st', out) ->
       booted := true;
@@ -1288,8 +1429,14 @@ let tick ?viewer (given : (string * C.value list) list) =
       let changed = st' <> !state in
       state := st';
       carried := Some (i, (a ()).Olart.prog, st');
-      if changed then save_state ();
+      if changed then save_dirty := true;
+      if !save_dirty && now () -. !last_save >= 2.0 then begin
+        let ts = Unix.gettimeofday () in
+        save_dirty := false; last_save := ts; save_state ();
+        tm_save := (Unix.gettimeofday () -. ts) *. 1000.
+      end;
       let rows = rows_of out in
+      let tr0 = Unix.gettimeofday () in
       reconcile
         (List.filter_map
            (function
@@ -1309,6 +1456,8 @@ let tick ?viewer (given : (string * C.value list) list) =
           | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (ticket key) !app.Olart.app_name
           | _ -> ())
         (rows "notify");
+      tm_rec := (Unix.gettimeofday () -. tr0) *. 1000.;
+      let tx0 = Unix.gettimeofday () in
       List.iter
         (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec id cmd cwd) (small id) | _ -> ())
         (rows "exec");
@@ -1318,10 +1467,14 @@ let tick ?viewer (given : (string * C.value list) list) =
           | _ -> ())
         (rows "exec_input");
       List.iter
+        (function [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec ~batch:true id cmd cwd) (small id) | _ -> ())
+        (rows "exec_batch");
+      List.iter
         (function
           | [ _; C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.iter (fun id -> exec ~to_page:true id cmd cwd) (small id)
           | _ -> ())
         (rows "pipe");
+      tm_spawn := (Unix.gettimeofday () -. tx0) *. 1000.;
       (* one dialog at a time: the first a tick asks for, over the window it came from *)
       (match rows "pick_folder" with
        | [ _; C.VInt key; C.VStr t ] :: _ ->
@@ -1372,7 +1525,9 @@ let tick ?viewer (given : (string * C.value list) list) =
       reconcile_windows out;
       reconcile_browsers out;
       List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
-      render_all ~set_text:(rows "set_text") ()
+      let tp0 = Unix.gettimeofday () in
+      render_all ~set_text:(rows "set_text") ();
+      tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
 
 (* ---------- terminals drawn by an OL program ----------
 
@@ -1610,8 +1765,20 @@ let term_page (t : vterm) =
 
 let term_js id page = Printf.sprintf "olhost._term(%d,%s)" id page
 
-(* what came for each terminal since the last wake, a tick each; then each
-   page that changed, to every window *)
+(* a terminal some window shows (a window whose page has not said yet what
+   it shows has none: at the app's start every terminal was drawn, and sent,
+   before the page had drawn anything) *)
+let term_shown id =
+  Hashtbl.fold
+    (fun _ (w : win) acc ->
+      acc || (w.primed && ((not w.hidden) || always_drawn) && match w.shown with None -> false | Some ids -> List.mem id ids))
+    windows false
+
+(* what came for each terminal since the last wake, a tick each; then the page
+   of each one that changed and that a window shows, to every window. One
+   that no window shows stays dirty: it is drawn when it comes to show (a
+   draw is a tick of its program and a page sent, and a process that prints
+   all the time would cost both all the time, unseen). *)
 let flush_terms () =
   let t0 = now () and drew = ref 0 in
   Hashtbl.iter
@@ -1623,7 +1790,7 @@ let flush_terms () =
         t.tail <- String.sub s cut (String.length s - cut);
         if cut > 0 then term_tick id t [ ("data", [ vstr (String.sub s 0 cut) ]) ]
       end;
-      let page = if t.dirty then (t.dirty <- false; incr drew; term_page t) else "" in
+      let page = if t.dirty && term_shown id then (t.dirty <- false; incr drew; term_page t) else "" in
       if page <> "" && page <> t.drawn then begin
         if trace && t.drawn = "" then
           (match Hashtbl.find_opt born id with
@@ -1660,6 +1827,20 @@ let pump () =
         while not (Queue.is_empty pending) do
           let name, vs = Queue.pop pending in
           cli_answered := false;
+          if name = "exec_batch_done" then begin
+            (* every batched command that ended since, in this one tick: a
+               tick costs the same however little it carries; one fact an id *)
+            let id_of = function C.VInt i :: _ -> i | _ -> Z.zero in
+            let rec more acc ids =
+              match Queue.peek_opt pending with
+              | Some ("exec_batch_done", v) when not (List.exists (Z.equal (id_of v)) ids) ->
+                  ignore (Queue.pop pending);
+                  more ((name, v) :: acc) (id_of v :: ids)
+              | _ -> List.rev acc
+            in
+            tick (more [ (name, vs) ] [ id_of vs ])
+          end
+          else
           tick [ (name, vs) ];
           match (name, vs) with
           | "cli", C.VInt conn :: _ when not !cli_answered -> cli_reply (Z.to_int conn) "error: unknown command (try: terminol cli help)\n"
@@ -1686,6 +1867,23 @@ let record id data =
         close_out oc
       with Sys_error m -> Printf.eprintf "could not record: %s\n%!" m)
 
+(* At the app's start every session's process prints at once, and a terminal
+   is made when its process first prints: its saved screen and scrollback are
+   read back, which takes a while for each, and the windows waited for all of
+   them before their pages could run. So until a window's page has drawn and
+   said which terminals it shows (or 3 s after the window was made), what the processes
+   print is kept as it comes; then the terminals a window shows take theirs
+   first and are drawn, and the others take theirs after. *)
+let held_data : (int * int * int * string) Queue.t = Queue.create ()
+let held_done = ref false
+
+let holding () =
+  (not !held_done)
+  && !app.Olart.terminal <> None
+  && Hashtbl.length windows > 0
+  && now () -. !window_made < 3.
+  && not (Hashtbl.fold (fun _ (w : win) acc -> acc || w.shown <> None) windows false)
+
 (* what the processes and windows did since the last wake *)
 
 let rec on_wake () = drain (); pump ()
@@ -1695,8 +1893,37 @@ and drain () =
   if trace && evs <> [] then
     Printf.printf "events: %s\n%!"
       (String.concat ", " (List.map (fun (k, h, c, d) -> Printf.sprintf "%d/%d/%d/%dB" k h c (String.length d)) evs));
+  let hold = holding () in
+  if (not hold) && not !held_done then begin
+    held_done := true;
+    let kept = List.of_seq (Queue.to_seq held_data) in
+    Queue.clear held_data;
+    let shown (_, h, _, _) = match Hashtbl.find_opt by_handle h with Some p -> term_shown p.id | None -> false in
+    let first, rest = List.partition shown kept in
+    if trace && kept <> [] then
+      Printf.printf "[%d ms] what %d processes printed since the start: the terminals shown first (%d pieces of %d)\n%!" (since boot_time)
+        (List.length (List.sort_uniq compare (List.map (fun (_, h, _, _) -> h) kept))) (List.length first) (List.length kept);
+    List.iter handle_event first;
+    if first <> [] then flush_terms ();
+    List.iter handle_event rest
+  end;
   List.iter
-    (fun (kind, h, code, data) ->
+    (fun ((kind, h, _, _) as ev) ->
+      if hold && kind = ev_data then Queue.add ev held_data
+      else begin
+        (* a process that ends while its output is kept: its output first *)
+        if kind = ev_exit && not (Queue.is_empty held_data) then begin
+          let kept = List.of_seq (Queue.to_seq held_data) in
+          let mine, others = List.partition (fun (_, h2, _, _) -> h2 = h) kept in
+          Queue.clear held_data;
+          List.iter (fun e -> Queue.add e held_data) others;
+          List.iter handle_event mine
+        end;
+        handle_event ev
+      end)
+    evs
+
+and handle_event (kind, h, code, data) =
       if kind = ev_data then (
         match Hashtbl.find_opt by_handle h with
         | Some p when current p ->
@@ -1745,7 +1972,8 @@ and drain () =
         match Hashtbl.find_opt jobs h with
         | Some (id, false) ->
             Hashtbl.remove jobs h;
-            Queue.add ("exec_done", [ vint id; vint code; vstr (exec_text data) ]) pending
+            let name = if Hashtbl.mem batched h then (Hashtbl.remove batched h; "exec_batch_done") else "exec_done" in
+            Queue.add (name, [ vint id; vint code; vstr (exec_text data) ]) pending
         | Some (id, true) ->
             Hashtbl.remove jobs h;
             let text = exec_text data in
@@ -1753,8 +1981,7 @@ and drain () =
             let js = text_js id text in
             Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid js) windows;
             Queue.add ("piped", [ vint id; vint code ]) pending
-        | None -> ())
-    evs
+        | None -> ()
 
 (* ---------- calls from the pages ---------- *)
 
@@ -1825,6 +2052,20 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "wheel"; JNum lines; JNum col; JNum row ] ->
          term_event (int_of_float id) [ ("wheel", [ vint (int_of_float lines); vint (int_of_float col); vint (int_of_float row) ]) ]
      | "__ol_term", JArr [ JNum id; JStr "focus"; JBool on ] -> term_event (int_of_float id) [ ("focus", [ C.VBool on ]) ]
+     (* what the window shows now: its terminals that can be seen, and whether
+        the window itself can. What came to show is drawn at once. *)
+     | "__ol_term", JArr [ JNum _; JStr "shown"; JArr ids; JBool seen ] -> (
+         match Hashtbl.find_opt windows wid with
+         | Some w ->
+             w.shown <- Some (List.filter_map (function JNum i -> Some (int_of_float i) | _ -> None) ids);
+             w.hidden <- not seen;
+             if trace then
+               Printf.printf "[%d ms] window %d shows %d of %d terminals%s\n%!" (since boot_time) wid (List.length ids) (Hashtbl.length vterms)
+                 (if seen then "" else ", and cannot be seen itself");
+             if seen && w.stale then render w;
+             drain ();
+             flush_terms ()
+         | None -> ())
      | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
          let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in
          if cols >= 2 && rows >= 1 then begin
@@ -1832,6 +2073,15 @@ let on_call wid name id req =
            term_event id [ ("size", [ vint cols; vint rows ]) ];
            match Hashtbl.find_opt procs id with
            | Some p when p.alive -> pty_resize p.h cols rows
+           | _ -> ()
+         end
+     (* a page wants a process's output: what it printed so far, then each chunk *)
+     | "__ol_pty_attach", JArr [ JNum id ] ->
+         let id = int_of_float id in
+         if not (Hashtbl.mem attached (wid, id)) then begin
+           Hashtbl.replace attached (wid, id) ();
+           match Hashtbl.find_opt hist id with
+           | Some (q, _) when not (Queue.is_empty q) -> wv_eval wid (data_js id (String.concat "" (List.of_seq (Queue.to_seq q))))
            | _ -> ()
          end
      | "__ol_pty_snapshot", JArr [ JNum id; JStr text ] ->
@@ -1991,7 +2241,12 @@ let main () =
         | a' -> Desktop_engine.clear_programs (); app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
        state := load_state ();
-       Hashtbl.iter (fun _ w -> w.primed <- false; w.sent <- ""; Page_cache.clear w.page_cache; wv_set_html w.wid (page ())) windows);
+       Hashtbl.reset attached;
+       Hashtbl.iter
+         (fun _ w ->
+           w.primed <- false; w.sent <- ""; w.shown <- None; w.hidden <- false; w.stale <- false;
+           Page_cache.clear w.page_cache; wv_set_html w.wid (page ()))
+         windows);
   Callback.register "ol_wv_call" (fun packed id req ->
       match String.index_opt packed '/' with
       | Some i ->
