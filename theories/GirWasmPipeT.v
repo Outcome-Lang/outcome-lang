@@ -13,7 +13,7 @@ From OC Require Import Types Order Expr Plan Gir GirGen
   GirWasmCarried GirWasmCarriedLoadClose GirWasmCarriedLoadX GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc
   GirWasmPrimAll GirWasmFootSim GirWasmBirth GirWasmPipe.
 From OC Require GirWasmCarriedStep.
-From OC Require Import GirWasmAlloc GirWasmCarriedLoadObl.
+From OC Require Import GirWasmAlloc GirWasmCarriedLoadObl GirWasmCarriedSuffixTab.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -835,3 +835,101 @@ Qed.
 
 Timeout 300 Print Assumptions arrv_prov.
 Timeout 300 Print Assumptions arrl_born.
+
+(** ** Records: a tuple's first field, read back by a projection *)
+
+Lemma rflats_split : forall m lim ts ws vs, rflats m lim ts ws vs ->
+  ws = concat (split_ws ts ws) /\ Forall2 (fun t w => map typeof w = flat t) ts (split_ws ts ws) /\
+  List.length vs = List.length ts /\
+  forall d t w v, nth_error ts d = Some t -> nth_error (split_ws ts ws) d = Some w -> nth_error vs d = Some v ->
+    rflat m lim t w v.
+Proof.
+  intros m lim ts. induction ts as [|t ts IH]; intros ws vs H; destruct vs as [|v vs]; cbn [rflats] in H;
+    try contradiction.
+  - subst ws. split; [reflexivity |]. split; [constructor |]. split; [reflexivity |]. intros [|d]; discriminate.
+  - destruct H as [H0 H]. destruct (IH _ _ H) as (E & Ty & Lv & Hv).
+    cbn [split_ws concat]. split; [rewrite <- E; symmetry; apply firstn_skipn |].
+    split; [constructor; [apply (rflat_shape _ _ _ _ _ H0) | exact Ty] |].
+    split; [cbn; lia |].
+    intros [|d] t' w v'; cbn [nth_error]; [intros E1 E2 E3; injection E1 as <-; injection E2 as <-; injection E3 as <-; exact H0 |].
+    exact (Hv d t' w v').
+Qed.
+
+Lemma fbytes_ya_ld : forall m b te x y,
+  read_bytes m b (N.to_nat (msize (YA te))) = fbytes m (YA te) [V32 x; V32 y] ->
+  (0 <= x < 2 ^ 32)%Z -> (0 <= y < 2 ^ 32)%Z -> ld m b 4 = x /\ ld m (b + 4) 4 = y.
+Proof.
+  intros m b te x y H Hx Hy. assert (E8 : N.to_nat (msize (YA te)) = (4 + 4)%nat) by reflexivity.
+  rewrite E8 in H. cbn [fbytes] in H.
+  rewrite read_bytes_split in H.
+  assert (Hl : length (read_bytes m b 4) = length (le_bytes 4 (wrap I32 x))) by (rewrite read_bytes_length, le_bytes_length; reflexivity).
+  pose proof (f_equal (firstn 4) H) as H1'. pose proof (f_equal (skipn 4) H) as H2'.
+  rewrite firstn_app, firstn_all2, Nat.sub_diag, firstn_O, app_nil_r in H1' by (rewrite read_bytes_length; lia).
+  rewrite firstn_app, firstn_all2, Nat.sub_diag, firstn_O, app_nil_r in H1' by (rewrite le_bytes_length; lia).
+  rewrite skipn_app, skipn_all2, Nat.sub_diag, skipn_O in H2' by (rewrite read_bytes_length; lia).
+  rewrite skipn_app, skipn_all2, Nat.sub_diag, skipn_O in H2' by (rewrite le_bytes_length; lia).
+  assert (H0 : read_bytes m b 4 = le_bytes 4 (wrap I32 x) /\ read_bytes m (b + N.of_nat 4) 4 = le_bytes 4 (wrap I32 y))
+    by (split; assumption). clear H H1' H2' Hl. rename H0 into H.
+  destruct H as [H1 H2]. unfold ld. rewrite H1, le4 by exact Hx.
+  replace (b + N.of_nat 4) with (b + 4) in H2 by lia. rewrite H2, le4 by exact Hy. auto.
+Qed.
+
+Theorem tup_first_run : forall L, lib_ok alloc L ->
+  forall db Gs g te kg es c ts cm c2 M F cE G s st sf stf hp p cnt v,
+  forallb okA es = true -> nth_error Gs g = Some (YA te, kg) ->
+  cexp L db Gs [] (XTup (XGlob g :: es)) c = Some (YT ts, cm, c2) -> Forall (fun t => fb_indep t = true) ts ->
+  ext c2 cE -> minv L db M cE Gs [] G [] (length (c_locals c)) hp s ->
+  lslice (s_locals s) kg 2 = [V32 p; V32 cnt] ->
+  rflat (mem_bytes (s_mem s)) hp (YA te) [V32 p; V32 cnt] v ->
+  seq (step M (exec F M)) cm s st = ONormal sf stf ->
+  exists hp1, stf = V32 (Z.of_N hp1) :: st /\ hp <= hp1 /\
+    ld (mem_bytes (s_mem sf)) hp1 4 = p /\ ld (mem_bytes (s_mem sf)) (hp1 + 4) 4 = cnt.
+Proof.
+  intros L Lib db Gs g te kg es c ts cm c2 M F cE G s st sf stf hp p cnt v Ges Eg Comp Fb Ext Inv Sl Rv Run.
+  rewrite cexp_tup in Comp. cbn [cexps] in Comp. rewrite cl_cexp_glob, Eg in Comp. cbn beta iota in Comp.
+  destruct (cexps L db Gs [] es c) as [[[ts' codes] c1]|] eqn:Es; [| discriminate].
+  cbn beta iota in Comp.
+  destruct (mk_record (YA te :: ts') c1) as [mk c3] eqn:Em. injection Comp as <- <- <-.
+  pose proof Inv as (Mod & Ty & Ar & _ & _ & _ & BG & _).
+  assert (Sims : Forall (fun e => forall c t code c', cexp L db Gs [] e c = Some (t, code, c') ->
+    sim L db Gs [] e c t code c') es).
+  { apply Forall_forall. intros e He. intros c0 t0 code0 c0' E0. apply (sim_all_ok L Lib db e); [| exact E0].
+    exact (proj1 (forallb_forall _ _) Ges e He). }
+  destruct (cexps_sim _ _ _ _ _ _ _ _ _ Sims Es) as [X1 W1].
+  pose proof (proj1 (mk_record_ok _ _ _ _ Em)) as X2.
+  assert (Ext1 : ext c1 cE) by (eapply ext_trans; eassumption).
+  assert (Kg : (kg + nflat (YA te) <= length (s_locals s))%nat).
+  { unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+    pose proof (ext_length _ _ (ext_trans _ _ _ X1 Ext1)) as Lc. rewrite <- (length_map typeof (s_locals s)), Ty. lia. }
+  lazymatch type of Run with seq ?R ?code0 s st = ?o =>
+    change (seq R (get_vars kg (nflat (YA te)) ++ (codes ++ mk)) s st = o) in Run end.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R').
+  destruct (glob_words _ _ _ _ _ _ _ _ _ _ Eg Kg R1) as [-> ->].
+  destruct (cl_run_app _ _ _ _ _ _ _ _ R') as (s2 & st2 & R2 & R3).
+  change (nflat (YA te)) with 2%nat in R2. rewrite Sl in R2.
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (W1 M F G [] s _ hp cE Ext1 Inv) R2)
+    as (Ty2 & hp2 & Gr2 & vs & wss & Evs & St2 & Rs2).
+  subst st2.
+  destruct (rflats_split _ _ _ _ _ Rs2) as (Ew & Tw & Lv & Hv).
+  set (wl := [V32 p; V32 cnt] :: split_ws ts' wss).
+  assert (Stk : rev wss ++ rev [V32 p; V32 cnt] ++ st = rev (concat wl) ++ st).
+  { unfold wl. cbn [concat]. rewrite rev_app_distr, <- app_assoc, <- Ew. reflexivity. }
+  rewrite Stk in R3.
+  assert (Rva : rflat (mem_bytes (s_mem s2)) hp2 (YA te) [V32 p; V32 cnt] v)
+    by (eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr2))) | exact Rv]).
+  pose proof (mk_record_wf _ _ _ _ Em M F s2 st hp2 cE wl (v :: vs) Ext (mod_ok_alloc _ _ _ Mod) Ty2
+    (proj1 (proj2 (proj2 Gr2))) Fb
+    ltac:(constructor; [exact (rflat_shape _ _ _ _ _ Rv) | exact Tw])
+    ltac:(cbn; lia)
+    ltac:(intros [|d] t0 w0 v0 E1 E2 E3; cbn [nth_error] in E1, E2, E3;
+          [injection E1 as <-; injection E2 as <-; injection E3 as <-; exact Rva | exact (Hv d t0 w0 v0 E1 E2 E3)])) as W3.
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ W3 R3) as (_ & Gr3 & Out & Wf).
+  exists hp2. split; [exact Out |]. split; [exact (proj2 (proj2 (proj2 (proj2 Gr2)))) |].
+  cbn [wfields] in Wf. destruct Wf as [Wf0 _].
+  replace (up (galign (YA te)) 0) with 0 in Wf0 by reflexivity. rewrite N.add_0_r in Wf0.
+  destruct (rflat_YA _ _ _ _ _ Rv) as (p' & c' & rows & Ew' & _ & Pp & (Cc & C32) & _).
+  injection Ew' as <- <-.
+  exact (fbytes_ya_ld _ _ _ _ _ Wf0 Pp ltac:(lia)).
+Qed.
+
+Timeout 300 Print Assumptions tup_first_run.
