@@ -716,6 +716,33 @@ launches), us per tick, position by position:
   45,228 us each, and ledger 36 in 108 steps, 60,467 us each, all by dump
   and load (genw's list-column caches); sales and feed none.
 
+Final run, binary d3872ea (after the size guard below; the machine less
+loaded than above), same method, us:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 56, 47, 2.1, 1.9, 67, 68, 1.9, 1.2, 90, 126, 2.1, 1.9, 1.0 | 2.1, 2.9, 1.2, 1.9, 1.9, 2.1, 1.0, 1.2, 1.9, 2.1, 1.0, 1.2, 1.0 |
+| sales-change | 588, 310, 564, 311, 2.1, 1.9 | 1.9, 88, 4.1, 55, 1.9, 1.9 |
+| inbox-change | 21.9, 6.2, 24.8, 6.0, 2.1 | 1.9, 5.0, 1.9, 4.1, 1.2 |
+| inbox-read | 4.1, 4.1, 4.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+| feed-change | 1,056, 23,990, 1,315, 23,693, 16.0, 3.1 | 3.1, 23,345, 20.0, 23,858, 17.2, 4.1 |
+| tally-change | 44.1, 73,965, 42,921, 72,986, 43,999 | 17.9, 78,804, 46,532, 82,479, 46,056 |
+| ledger-change | 1,585, 103,393, 72,571, 105,178, 71,049, 20.0 | 6.9, 95,928, 64,340, 94,118, 65,756, 22.2 |
+
+Here tally's reads are 6-13% slower than wasm-skip again (the run above
+had wasm-skip under more load): a probe whose windows are empty still
+makes four searches on the overlays (#307). Feed's last two ticks are
+about 1 us slower (#306).
+
+Friendzi: the extracted `dsub` rewrote a scan's body once per use, which
+is exponential in the nesting of scans, and `oscan` repeats its body, so
+gendo's code for Friendzi never finished. d3872ea rewrites the body once
+and reads a body longer than `ocap` (300) over the merged table, but the
+module is still too large: wasmtime refuses it ("WebAssembly translation
+error", `fzprof friendzi.ol 2 2 1`, about 7 minutes) and the server falls
+back, so the Friendzi agreement run does not exercise gend (#304: a scan
+form with the body once).
+
 Not done: the Wasm composition for gend's code (#257 states its step
 against genw's frame; gend's step has the same frame plus the overlays,
 so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
