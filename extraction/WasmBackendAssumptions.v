@@ -46,3 +46,13 @@ From OC Require Import GirIndex.
 Print Assumptions tick_ix_prog.
 Print Assumptions genwx_load_spec.
 Print Assumptions genwx_tick_spec.
+
+(** Static body order on the skipping code ([GirOrder]): every rule body
+    in [NextOrder.sord_rule]'s order keeps [tick] ([tick_ord_prog]), and
+    [genwo] ([genwx] on the reordered program, the server's [KW]) refines
+    [tick] on the inputs without index facts. Closed. *)
+From OC Require Import GirOrder GirServer.
+Print Assumptions tick_ord_prog.
+Print Assumptions genwo_load_spec.
+Print Assumptions genwo_tick_spec.
+Print Assumptions GirServer.gst_tick_spec.
