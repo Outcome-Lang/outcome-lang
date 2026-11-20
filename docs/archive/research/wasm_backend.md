@@ -421,6 +421,92 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     its check passes), and the fused variant (`wasm-skip-fused`) is not
     covered at all.
 
+- #257 progress, part 4 (2026-11-20, `speed/wasmproof` after 94c886f;
+  all closed; `step_prefix_tables_w` still the explicit hypothesis):
+  - Route chosen for (c), and why. Neither suggested route closes alone.
+    Route A ("the GIR value carries provenance": a `GRef j` value's
+    descriptor is header `j`'s, a `GA` value's is fresh) is false as a
+    uniform invariant: `PToList` of a view gives a `GL` that still aliases
+    the carried rows, `PArr` of it a `GA` that does, and the merges
+    `f_nil_l`/`f_nil_r` (an empty side) return their other argument
+    unchanged; and it says nothing about the view half. A static taint
+    check (#224's plan (ii)) would have to be typed (whether a merge
+    copies or returns an argument depends on the instance its argument
+    types select), and its simulation needs a tainted environment in
+    every construct (rule bodies scan views inside loops). Chosen instead:
+    a footprint that needs no taint at all. `GirWasmRFoot.fsR a b` is
+    `fsY a b` except that the rows of an array, a vector or a carried
+    table of flat rows, and a flat row held by its pointer, may lie
+    anywhere; their strings' payloads may not (`rrow`). Against a table's
+    capacity, its own view, its rows and its vectors are `fsR` (the
+    carried invariant puts their payloads outside), every other value is
+    (`fsY_fsR`), and no construct makes a value whose non-exempt reads
+    enter the region: `XCons` and the record builder copy a row inline
+    (`rrow_reloc`), `XProj` of a flat row loads a field whose payload is
+    outside (`load_at_wpR_fld`). Where `fsR` and `fsY` agree they are
+    equal, in particular for the step's outputs (`YL (YRaw _)`), so
+    outputs avoiding a capacity come straight out of it; for an array of
+    flat rows it gives the payload half of `prefix_tables_v`, and the
+    rows' own place is a fact about where the array was allocated.
+  - Done: the `fsR` companion of the whole simulation, by porting
+    GirWasmFoot* (scratch/wasmproof5/conv.pl renames, then the
+    definition-dependent cases by hand): GirWasmRFoot (definitions,
+    `fsR_rflat`/`_mono`/`_below`, `fsY_fsR`), GirWasmRFoot{Sim, Mem, Cons,
+    Match, Loop, FoldL, FoldTail, Map, Cases, Chain, All} and
+    GirWasmR{Lib, Concat, Prim, Tab}Foot. Headline:
+    `GirWasmRFootAll.sime_r_all : lib_ok alloc L -> lib_okR alloc L ->
+    okA e = true -> sime_r L db e` (closed). `lib_okR` is `lib_okF` with
+    `fsR` (GirWasmRLibFoot). This is the piece #233 also needs: for the
+    insertion table `j`, `fsR` against `[cbuf, cend)` holds of the
+    carried global and its views (payloads outside by
+    `ins_payloads_out`), so `gI` and the outputs get their payloads (and,
+    for lists, their cells) outside the capacity.
+  - Also done, toward `lib_okR alloc proved_lib_st`: WasmLibRFoot (the
+    bridges: `inst_okR_of_F` for arguments where `fsR` is `fsY`, the
+    `transparent` predicate and `fsR_fsY_tr`; `inst_okR_rflat_only` for a
+    result whose `fsR` is its `rflat`, e.g. arrays of string-free flat
+    rows (`rflat_only_arr`); `inst_okR_scalar` is in GirWasmRLibFoot) and
+    WasmLibStRFoot (`arr_id_instR`, `tolist_instR`,
+    `nil_{l,r,ll,rl}_instR`, and the copying merges `mergev_instR`,
+    `mergevl_instR`, `mergelv_instR`: the run lemmas take any origin, so
+    with `origin := relt ...` each result row is a byte copy of an exempt
+    source row, `rrow_copy`, and `copied_array_fsR` gives the result).
+  - Stopping point: `lib_okR alloc proved_lib_st` itself is not
+    assembled yet. Next, in order:
+    a. `proved_lib_st_okR` (by `proved_inst_st`'s cases, as
+       `proved_lib_st_okF`): a scalar result (`is_scalar rt`) or
+       transparent arguments go generically (`proved_lib_st_okF`
+       supplies the F proof); the rest are the lemmas above, plus:
+       `PClosure` (`inst_okR_rflat_only`, `rflat_only_arr`);
+       `f_tabfold_p` (as `tabfold_instF`: its call lemma reads the
+       argument only through `rflat`, so `fsRs_rflats` replaces
+       `fsYs_rflats`); the transparency side conditions from the
+       `*_ready` specs (`inline_tree`, `cmp_col`, `flat_val` imply
+       `tr_in`; for the list-column merges and sorts, `ml_ready` false
+       with `mll_ready` true gives a non-flat row); `PArr` on a list of
+       `ptr_tree` records whose list fields hold flat-row arrays is the
+       one case `tr_in` misses: prove it as `arr_ptr_instF` with
+       `origin := rR` (`rY_ptr_reloc`'s R version) or refuse such
+       element types in `arr_ptr_ready`'s R use.
+    b. Descriptor provenance and births for genw (the GirWasmCarriedState*
+       analogue): each next table is the view of its own carried table
+       (descriptor = header at the step's start) or an array born at a
+       known site: `enc_c`'s merge (a state relation's current table),
+       `cgk_one`'s `full`, `cg_head`'s merge in a cached stratum's glets,
+       `round_tup`'s merges in a recursive cached stratum (born in the
+       loop's last round: prove a loop invariant that the state's arrays
+       are disjoint fresh blocks whose payloads are older than all of
+       them), `one_row`. Values before a birth are below it (age, as
+       genh's `proved_st_earlier_table_below`); values after it are `fsR`
+       against it by `sime_r_all` (the region is then below the top);
+       inside a birth definition, split the glets at the birth
+       (GirWasmCarriedStateTrace's definition events, generalized to
+       glets). Apartness of two fresh next tables: different births.
+    c. compose `prefix_tables_v` for genw: `tab_src` from b; the
+       separations from `fsR` (payloads, outputs) and b (rows); then
+       `step_prefix_tables_w` and drop the Section hypothesis of
+       GirWasmEndToEndW.
+
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
   theorems (`skip_stratum_ok`, `skip_strata_ok`, `skip_next_ok`,
