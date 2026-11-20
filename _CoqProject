@@ -281,6 +281,8 @@ theories/GirFuseCount.v
 theories/GirSkip.v
 theories/GirSkipW.v
 theories/GirIndex.v
+theories/GirDeltaSub.v
+theories/GirDelta.v
 theories/GirServer.v
 theories/WasmCodec.v
 theories/Coordination.v

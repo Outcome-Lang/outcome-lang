@@ -10326,6 +10326,127 @@ val genwx : int -> prog -> gcodec option
 
 val genwx_sts : prog -> ty list list option
 
+val uses : int -> ge -> bool
+
+val up : (int -> int) -> int -> int
+
+val ren : (int -> int) -> ge -> ge
+
+val pok : int -> rpiece -> bool
+
+val shiftp : int -> rpiece -> rpiece
+
+val lit1 : ge -> string option
+
+val app_parts : ge -> (rpiece list * ge list) option
+
+val join_parts : ge -> (ge * ge) option
+
+val pc : int -> ge -> rpiece list * ge list
+
+val writes : rpiece -> bool
+
+val chain_rw : ge -> ge
+
+val jf : int -> int
+
+val jbody : ge -> ge
+
+val len_minus_1_minus : ge -> ge -> ge
+
+val jstep0 : ge -> ge
+
+val join_loop : ge -> ge -> ge
+
+val join_rw : ge -> ge
+
+val abody_parts : ge -> ((ge * rpiece list) * ge list) option
+
+val abody : ge -> bool
+
+val seed_r : ge -> string -> ge option
+
+val seed : ge -> string -> ge option
+
+val pge1 : rpiece -> bool
+
+val unshiftp : rpiece -> rpiece
+
+val seed_parts :
+  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
+
+val seed_rw : ge -> ge option
+
+val wpos : int -> ge list -> int option
+
+val sh2 : ge -> ge
+
+val rix : ge -> ge -> ge
+
+val rw : ge -> ge
+
+val fz : ge -> ge
+
+val fuse_prog : gprog -> gprog
+
+type ovl = { ov_b : int; ov_p : int; ov_m : int; ov_ts : ty list }
+
+val ovl_of : ovl list -> int -> ovl option
+
+val flist : ovl -> ge
+
+val mat : ovl -> ge
+
+val shf : int -> int -> int -> int
+
+val obnd : int option -> int -> bool -> int -> ge
+
+val rlist : int -> ge -> ge -> ge
+
+val oevents : ovl -> int option -> ge
+
+val seg : int -> ge -> ge -> ge -> ge -> ge
+
+val at_b : int -> ty list -> ge
+
+val oev : ovl -> ge -> ge
+
+val ocore : ovl -> int option -> ge -> ge
+
+val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
+
+val dsub : ovl list -> ge -> ge
+
+val omem : ovl -> ge
+
+val onot_in : ovl -> ge -> ge
+
+val is_delta : prog -> rel -> bool
+
+val delta_states : prog -> rel list
+
+val empty_tab : ty list -> ge
+
+val compact_test : int -> int -> int -> ge
+
+val cgd_one :
+  cctx -> rule list -> ovl list -> rel -> ovl -> int -> int -> int -> int ->
+  gstate -> (gstate * ((((int * int) * int) * ge) * ge)) option
+
+val dnext :
+  cctx -> int -> (rel * int) list -> rule list -> ovl list ->
+  (rel * (int * int)) list -> (rel * (ovl * (int * int))) list -> gstate ->
+  (((int * int) * int) * (int * int) option) list ->
+  (gstate * (((int * int) * int) * (int * int) option) list) option
+
+val gend : int -> prog -> gcodec option
+
+val gend_sts : prog -> ty list list option
+
+val gendx : int -> prog -> gcodec option
+
+val gendx_sts : prog -> ty list list option
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -10688,7 +10809,7 @@ val jc : gty -> gty -> gty option
 
 val sub0 : gty -> gty -> bool
 
-val up : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+val up0 : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
 val talign : ty -> Big_int_Z.big_int
 
@@ -10822,7 +10943,7 @@ val reads_tables : prim -> bool
 val cprim :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
 
-val uses : int -> ge -> bool
+val uses0 : int -> ge -> bool
 
 val is_scalar : gty -> bool
 
@@ -11091,69 +11212,6 @@ val arr_id_fn : func
 val bench_inst : prim -> gty list -> (gty * func) option
 
 val bench_lib : prim_lib
-
-val uses0 : int -> ge -> bool
-
-val up0 : (int -> int) -> int -> int
-
-val ren : (int -> int) -> ge -> ge
-
-val pok : int -> rpiece -> bool
-
-val shiftp : int -> rpiece -> rpiece
-
-val lit1 : ge -> string option
-
-val app_parts : ge -> (rpiece list * ge list) option
-
-val join_parts : ge -> (ge * ge) option
-
-val pc : int -> ge -> rpiece list * ge list
-
-val writes : rpiece -> bool
-
-val chain_rw : ge -> ge
-
-val jf : int -> int
-
-val jbody : ge -> ge
-
-val len_minus_1_minus : ge -> ge -> ge
-
-val jstep0 : ge -> ge
-
-val join_loop : ge -> ge -> ge
-
-val join_rw : ge -> ge
-
-val abody_parts : ge -> ((ge * rpiece list) * ge list) option
-
-val abody : ge -> bool
-
-val seed_r : ge -> string -> ge option
-
-val seed : ge -> string -> ge option
-
-val pge1 : rpiece -> bool
-
-val unshiftp : rpiece -> rpiece
-
-val seed_parts :
-  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
-
-val seed_rw : ge -> ge option
-
-val wpos : int -> ge list -> int option
-
-val sh2 : ge -> ge
-
-val rix : ge -> ge -> ge
-
-val rw : ge -> ge
-
-val fz : ge -> ge
-
-val fuse_prog : gprog -> gprog
 
 val lbeq : (ge -> ge -> bool) -> ge list -> ge list -> bool
 

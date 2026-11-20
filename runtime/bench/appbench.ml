@@ -354,6 +354,17 @@ let engine backend p initial f =
             q
           end in
           (match Sys.getenv_opt "OL_WASM_IX" with
+           (* OL_WASM_DELTA=1 (run.sh's wasm-delta, wasm-delta-fused):
+              GirDelta.gendx's code, delta states as a base and two
+              overlays; with OL_WASM_IX=0 GirDelta.gend's *)
+           | _ when Girwasm.delta_on && Sys.getenv_opt "OL_WASM_IX" = Some "0" ->
+             (match C.gend fuel p with
+              | Some k -> k, Girwasm.prepare_carried p k
+              | None -> raise (Refused "gend does not cover this program"))
+           | _ when Girwasm.delta_on ->
+             (match C.gendx fuel p with
+              | Some k -> k, Girwasm.prepare_carried (C.ix_prog p) k
+              | None -> raise (Refused "gendx does not cover this program"))
            | Some "0" ->
              (match C.genw fuel p with
               | Some k -> k, Girwasm.prepare_carried p k
