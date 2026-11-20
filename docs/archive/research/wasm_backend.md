@@ -505,7 +505,9 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     c. compose `prefix_tables_v` for genw: `tab_src` from b; the
        separations from `fsR` (payloads, outputs) and b (rows); then
        `step_prefix_tables_w` and drop the Section hypothesis of
-       GirWasmEndToEndW.
+       GirWasmEndToEndW, and its copy in GirWasmEndToEndWLoad
+       (`speed/wasmload`: `wasm_run_sound_w`, `wasm_load_run_sound_w`
+       take the same hypothesis), so that `wasm_run_sound_w` closes.
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
