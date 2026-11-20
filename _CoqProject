@@ -361,6 +361,7 @@ theories/GirWasmRTabFoot.v
 theories/GirWasmRFootAll.v
 theories/WasmLibRFoot.v
 theories/WasmLibStRFoot.v
+theories/WasmLibStRAll.v
 theories/GirWasmEndToEndW.v
 theories/GirWasmCarriedLoadX.v
 theories/GirWasmSkipWLoad.v
