@@ -588,6 +588,130 @@ Notes:
   same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
   274.
 
+### Fusion on the skip path: measured, and its composition proved (2026-11-20, branch `speed/fuseproof`)
+
+**Decision: ship the skip path unfused (#118); keep `OL_WASM_FUSE` opt-in.**
+Fusion changes nothing on any program the proved skip path covers today,
+and the one program where it pays (Friendzi, 4-6% of the module's
+instructions) is covered by neither the unfused nor the fused composition.
+The fused composition is now proved all the same (below), so turning fusion
+on later needs only its own provenance premise, not new end-to-end work.
+
+What fusion does on the skip path (`OL_WASM_FUSE_DIAG=2`, which prints per
+stage of `fuse_lines true` the step definitions it rewrites; the stages
+compose to `fuse_lines true` on every program checked):
+
+| Program | Step definitions | Rewritten | Fused module = unfused | Proved composition (`wasm_compile_w`, `_wf`) |
+|---|---:|---|---|---|
+| inbox, sales, stock, jobs, acl, feed, join-good, join-bad (14 profiles) | 27-74 | none | yes, byte for byte | compiles |
+| tally, ledger, blog (6 profiles) | 72-92 | none | yes, byte for byte | refuses: 2-4 of 10-13 carried schemas are list-column caches |
+| Friendzi | 932 | 2: def 603 (chain/join), def 511 (group point) | no | refuses: the compiler at `proved_lib_st` (a construct, not a missing instance) |
+
+`GirRetain.retain_prog` (applied after fusion off the proved profile)
+rewrites nothing on any of them.
+
+Friendzi, instruction counts (`OL_WASM_VARIANT=p`, the module's
+instructions over the run; repeated runs give the same count to the
+instruction): `fzprof friendzi.ol L 8 2`, `OL_WASM_SKIP=1`,
+
+| Lobbies | unfused | fused | fused/unfused |
+|---:|---:|---:|---:|
+| 10 | 136,647,080 | 131,162,266 | 0.960 |
+| 50 | 2,350,064,840 | 2,214,789,706 | 0.942 |
+
+Tick time per event (count-weighted mean over the event kinds; three
+benchq launches of three interleaved reps each, order alternated, pinned
+by `speed_pin.sh`; unfused against fused, medians of the nine runs each):
+0.392 against 0.324 ms at 10 lobbies (same-rep fused/unfused median
+0.87, runs 0.57-1.52), 0.502 against 0.495 at 50 (median 0.96, runs
+0.88-1.29). Every run ran all its ticks through the module (280 and
+1,378). On this shared machine single runs swing 0.57-1.52 against
+their neighbour in the same launch, so the counts are the measure.
+
+Apps, N=1000, trace average (us), median of five launches (seven for
+blog), both backends in each launch (each profile runs both in turn), the
+order alternated per round; every launch checked every case and every
+timed output. The modules are byte for byte the same (all 20 profiles,
+`phase.sh`'s module comparison), so these ratios are noise: the machine's,
+and possibly the host heap the fusion pass leaves behind at compile time
+(appbench runs the module in-process). Blog's two profiles drifted in
+opposite directions for five rounds, then not:
+
+| Profile | wasm-skip | wasm-skip-fused | fused/unfused, same launch: median (range) |
+|---|---:|---:|---|
+| acl-read | 6.99 | 7.80 | 1.01 (0.96-1.17) |
+| acl-revoke | 15.20 | 14.24 | 1.03 (0.63-1.04) |
+| blog-change | 42,105 | 51,676 | 1.23 (0.88-1.46) |
+| blog-read | 19,317 | 18,013 | 0.92 (0.68-0.95) |
+| feed-change | 11,949 | 11,209 | 0.95 (0.93-1.08) |
+| feed-read | 20,736 | 23,267 | 1.04 (0.97-1.17) |
+| inbox-change | 121 | 137 | 1.05 (0.90-1.14) |
+| inbox-read | 4.43 | 4.34 | 0.99 (0.88-1.01) |
+| jobs-claim | 4.87 | 4.83 | 1.01 (0.82-1.05) |
+| jobs-idle | 7.50 | 7.47 | 0.98 (0.96-1.25) |
+| jobs-ready | 7.76 | 7.92 | 1.00 (0.95-1.03) |
+| join-bad | 1.84 | 1.87 | 1.02 (0.86-1.15) |
+| join-good | 1.90 | 1.97 | 1.06 (0.79-1.17) |
+| ledger-change | 55,694 | 52,783 | 0.99 (0.79-1.26) |
+| ledger-read | 2.03 | 2.15 | 0.94 (0.81-1.33) |
+| sales-change | 250 | 249 | 1.00 (0.95-1.02) |
+| sales-read | 53.33 | 55.08 | 1.01 (0.96-1.20) |
+| stock-change | 42.18 | 43.16 | 1.03 (0.97-1.20) |
+| tally-change | 44,641 | 41,303 | 1.01 (0.86-1.16) |
+| tally-read | 1.40 | 1.59 | 1.14 (0.88-1.28) |
+
+**The composition (`theories/GirWasmSkipWFused.v`, closed).**
+`wasm_compile_wf` is `GirWasmEndToEndW.wasm_compile_w` with genwx's step
+put through `fuse_lines true ni` (`genwxf_checked`: `fuse_gc` of
+`genwx_checked`'s code), at `proved_lib_st`. `fuse_lines_ok` (a
+refinement: when the fused program returns, the original returns the same)
+gives the GIR side (`fuse_gc_tick`, then `genwx_tagged_tick_spec`). The
+generic step theorems (`step_sound_v`, `step_suffix_save_view_fr`) take of
+a generator its code's shape: `okA`/`no_ins` of the definitions and the
+main, the main a tuple ending in one global per carried table, and each of
+those globals a slot of genw's kinds (array, or a projection of an `XIf`
+whose else branch has a view there). These are not proved of the pass:
+`genwxf_checked` checks them (`fshape_ok`, boolean, with `tab_slot_b` etc.
+proved to imply the `Prop` versions) and refuses the fused code otherwise;
+the check passes on all 20 app profiles and on Friendzi. Fused code's
+`PAppend`, loops, `PCmp` and group folds need nothing new: the compiler
+types them at `proved_lib_st` like any other primitive, and
+`proved_lib_st_ok`/`_okF` cover their instances.
+- `wasm_load_sound_wf`: closed. The module's load is genwx's
+  (`load_genwf_ready` repeats `GirWasmSkipWLoad.load_genw_ready`'s proof
+  for a generator whose load, dump and carried tables are genwx's; a
+  generalization of `load_genw_ready` over the generator would remove the
+  copy).
+- `wasm_step_sound_wf`, `wasm_run_sound_wf`, `wasm_load_run_sound_wf`:
+  closed but for `step_prefix_tables_wf`, `step_prefix_tables_w`'s
+  statement at `step_pre_wf` (an explicit argument, as in
+  `GirWasmEndToEndW`).
+
+The two premises are the same statement about two generators. Where
+fusion rewrites nothing (every app profile) the fused code is genwx's, so
+each instance of the fused premise is an instance of the unfused one. On
+Friendzi the two rewritten definitions keep genw's table-producing
+wrappers: 511 is `PArr(PMergeRows(PToList(g); PSortRows(with([nil]; ...))))`
+(a merge birth with new rule code inside), 603 is a skipped stratum's
+`XIf(g; glet(PArr(PMergeRows(...)); ...))` with a `join` rewritten inside
+a rule. So if #257's proof of the premise (part 5's H2/H3: births and
+`sime_r_all` for the code between them) reads the rule code under each
+birth only through `okA`, it covers the fused code too once the births are
+stated over a boolean check of the wrappers that `fshape_ok` can include.
+That is the one change asked of #257 for the two to close together.
+
+To flip the default to fused later: close `step_prefix_tables_wf` (above),
+cover Friendzi on the proved path (find the construct `compile_carried_v`
+refuses at `proved_lib_st`: `OL_WASM_LIB=proved_ins OL_WASM_SKIP=1
+OL_WASM_RETAIN=0 OL_WASM_DIAG=1 fzprof`), and have the runtime compile
+`wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
+genwo: one line in `genwxf_checked`). Both `wasm_compile_w` and
+`wasm_compile_wf` are extracted, so `OL_WASM_FUSE_DIAG=1` reports per
+program whether the proved compositions compile it and why not.
+
+Scripts: `scratch/fuseproof/` (`ab_fuse.sh`, `ab_fuse.py`, `fz_bench.sh`,
+`fz_run.sh`, `fzsum.py`, `fz_instr.sh`, `app_diag.sh`, `phase.sh`).
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation
