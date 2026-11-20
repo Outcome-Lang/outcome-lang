@@ -17,8 +17,9 @@ genw keeps only whole tables and one flag per relation: it recomputes a
 changed stratum in full, rebuilds a changed state table by a whole-table
 merge, and lets the host reclaim (dump, then load) once the garbage piles
 up. This section measures the gap, attributes it, and lays out the
-generator that closes it. Nothing in it is proved yet; the one prototype
-is opt-in and unproved.
+generator that closes it. Step 1 (static body order) is proved and on the
+skip path since 2026-11-20 (`GirOrder.genwo`, branch `speed/genwo`); the
+rest is not proved yet.
 
 ### Gap table at perf/speed cdda046
 
@@ -334,7 +335,9 @@ record).
 
 1. **Static body order, proved** (`genwo = genwx ∘ ord_prog`): join-bad
    14.8 ms to 1.7 us (measured with the prototype). Small: a program
-   rewrite, like the indexes.
+   rewrite, like the indexes. **Done** (branch `speed/genwo`, 2026-11-20):
+   the skip path runs `GirOrder.genwo`; join-bad 2.2 us at N=1000 (section
+   below).
 2. **In-module reclaim:** compact the carried tables inside the module
    (move every live buffer down at memory speed, as the keep epilogue
    does) instead of the host's dump and load. At memory-copy speed, a
@@ -375,32 +378,88 @@ theorems; each can be built and measured opt-in before that. Friendzi needs
 3, 7 and 8 to get under incr at 50 lobbies: its state relations change every
 event (no static indexes), and every touched stratum runs for every lobby.
 
-### Prototype: static body order (UNPROVED, appbench only)
+### Static body order (proved, 2026-11-20, branch `speed/genwo`)
 
-`OL_WASM_ORDER=1` (backend `wasm-skip-ord` in `bench/apps/run.sh`, commit
-feb1dfa) puts every rule body in `NextOrder.sord_rule`'s static order before
-`GirIndex.ix_prog` chooses indexes. Every relation counts as indexed, since
-every carried table answers a first-column binary search, and the
-next-rule relations are the states. Then genwx runs as `wasm-skip` does. Only
-join-bad's rule changes (to join-good's order), and `ix_prog` then gives
-`purchase` its customer index. The harness checks every tick against the
-reference evaluator on the program as written. All 18 profiles pass at
-N=3, fused and unfused. Three launches, backend order rotated, trace average
-(us), N=10/100/1000:
+`GirOrder.ord_prog` puts every rule body in `NextOrder.sord_rule`'s static
+order before `GirIndex.ix_prog` chooses indexes: every relation counts as
+indexed (the generated code looks any table up by binary search on its first
+column), and the relations a bound column in any position serves are those
+`ix_prog` can index (`ord_ixable`: flat state relations the program never
+changes). The unproved prototype (feb1dfa, `OL_WASM_ORDER=1`, backend
+`wasm-skip-ord`) took the next-rule heads there instead; on the bench
+profiles both reorder the same one rule. `genwo = genwx ∘ ord_prog` is the
+skip path now: `GirServer`'s `KW`, `girwasm.ml`'s `prepare_server`,
+`server.ml` with `OL_WASM_SKIP=1`, `bench/suite.ml` and appbench's skip
+backends. The prototype branch is gone; `wasm-skip-noord` and
+`wasm-skip-fused-noord` (`OL_WASM_ORDER=0`, appbench only) run genwx on the
+bodies as written, and `OL_WASM_IX_DIAG=1` lists the reordered rules.
 
-| | incr | wasm-skip | wasm-skip-ord |
-|---|---:|---:|---:|
-| join-bad | 2.3 / 2.4 / 2.5 | 65 / 1,354 / 14,746 | **1.9 / 1.8 / 1.7** |
-| join-good | 2.2 / 2.4 / 2.5 | 2.2 / 1.8 / 1.8 | 1.7 / 1.8 / 1.8 |
+The proof does not go through incr's maps. `GirOrder.tick_map_rules`: any
+rewrite that keeps each rule's head, permutes its body and derives the same
+facts from any database (`perm_rw`) keeps `tick`, because a round of a
+stratum depends only on the facts its rules derive (`apply_all_ext`, over
+`saturate_ref` and `run_strata`). `sord_rule` is such a rewrite
+(`NextOrder.sord_rule_parts`, from `Semantics.apply_rule_iff`), so
+`tick_ord_prog : StronglySorted flt s -> tick fuel (ord_prog p) s i = tick
+fuel p s i`, and `genwo_load_spec`/`genwo_tick_spec` restate genwx's
+theorems against the program as written. All closed, with
+`GirServer.gst_tick_spec`; genwx and its theorems are unchanged.
 
-The predicted speedup holds: the reordered join-bad costs what join-good
-does, flat in N and under incr. To make it proved, state `tick_ord_prog`:
-`tick (ord_prog p) = tick p`, from `NextOrder.perm_rule_iff`'s
-reference-semantics analogue, as `GirIndex.tick_ix_prog` was proved from
-`ix_body_iff`. Then define `genwo = genwx ∘ ord_prog` with
-`genwo_tick_spec` from `genwx_tick_spec`. `GirServer`'s `KW` takes the
-composed generator, so the server path gets it too. Like the indexes, this
-is a program rewrite, so the Wasm side (#257) is untouched.
+Only join-bad's rule moves among the 18 profiles (`APPBENCH_ORDER
+reordered_rules=1`; 0 elsewhere, so the other 17 programs, and their code,
+are unchanged); Friendzi has 8 (seven `add_no` rules read the `add_game`
+input before `add_try`, and one `next setup` rule reads `host` first). Trace
+average (us), N=1000, wasm-skip unfused, median of five launches per binary,
+base and new alternating (the first of each pair rotated per round), each
+container pinned to the core benchq assigned (`speed_pin.sh`). base = a
+452a022 binary (genwx); new = this branch (genwo; a30185b, #257's flags row,
+merged in); noord = genwx in the new binary, in the same launch:
+
+| Profile | base | new | new/base | new/noord, same launch |
+|---|---:|---:|---:|---:|
+| **join-bad** | 17,532 | **2.17** | 1/8,080 | 1/8,070 |
+| join-good | 2.40 | 1.97 | 0.82 | 1.02 |
+| inbox-read | 4.38 | 4.64 | 1.06 | 0.99 |
+| inbox-change | 142.1 | 151.6 | 1.07 | 1.02 |
+| sales-read | 54.7 | 56.0 | 1.02 | 0.94 |
+| sales-change | 1,219 | 1,150 | 0.94 | 0.90 |
+| stock-change | 811.6 | 923.6 | 1.14 | 1.04 |
+| jobs-idle | 7.58 | 7.66 | 1.01 | 0.95 |
+| jobs-ready | 7.81 | 9.23 | 1.18 | 0.95 |
+| jobs-claim | 4.54 | 4.90 | 1.08 | 1.02 |
+| acl-read | 6.58 | 6.50 | 0.99 | 0.99 |
+| acl-revoke | 15.6 | 16.8 | 1.07 | 0.86 |
+| tally-read | 1.27 | 1.58 | 1.24 | 0.96 |
+| tally-change | 49,732 | 47,468 | 0.95 | 1.00 |
+| ledger-read | 2.00 | 1.81 | 0.91 | 1.00 |
+| ledger-change | 54,743 | 51,159 | 0.93 | 0.99 |
+| feed-read | 21,360 | 24,141 | 1.13 | 0.95 |
+| feed-change | 11,486 | 11,280 | 0.98 | 0.96 |
+
+join-bad's five new runs are 1.86-2.20 us: join-good's order, as the
+prototype measured (incr 2.4-2.5 in the gap table). For the other 17 no
+rule moves, so the ordered program and its code are the ones genwx
+compiles, and the same-launch ratio to it, 0.86-1.04, is this machine's
+noise. Against the 452a022 binary the medians run 0.82-1.24. The ones above
+1.05 (tally-read 1.24 on 1.3-1.6 us, jobs-ready 1.18, stock-change 1.14,
+feed-read 1.13, and jobs-claim, inbox-change, inbox-read, acl-revoke at
+1.06-1.08) are 0.86-1.04 against noord in the same launch, and noord over
+base is 1.00-1.31 for them: they come with the binary (the a30185b merge,
+layout, noise), not with the order. Five earlier unpinned rounds (every
+agent's container on VM CPU 3) doubled some runs and are not used.
+
+Friendzi's 8 reordered rules do no measurable harm. Its tick timings on
+this shared machine swung up to 3.5x between runs of one binary, so the
+comparison is by instruction count (`OL_WASM_VARIANT=p`, the module's
+instructions summed over the run; repeated runs give the same count):
+`fzprof friendzi.ol L 8 2`, genwo against genwx in a 2f1426e binary (a30185b
+merged, so the same genw), new/old = 0.9997 at 10 lobbies and 0.9999 at 50,
+unfused and fused (136,647,080 / 136,688,586 and 2,350,064,840 /
+2,350,271,461 unfused). Agreement: `OL_GEN=check FZ_INCR=check fzprof
+friendzi.ol 20 6 2` on genwo, fused and unfused, all 438 ticks equal.
+
+Commands and scripts: `scratch/genwo/` in the worktree (`ab_pin.sh`,
+`ab_sum.py`, `ab_ratio.py`, `fz_check.sh`, `fz_instr.sh`).
 
 ### How it was measured
 
