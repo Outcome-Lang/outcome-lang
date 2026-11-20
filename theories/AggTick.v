@@ -671,6 +671,57 @@ Fixpoint irun_agg (X : Type) (run : srun X) (cf : aconf) (ic : icplan) (fuel i :
 
 Arguments irun_agg {X} run cf ic fuel i isps DS T M K x cache R AC served.
 
+(** [irun_agg] with [run_sec], written out: the tick of a program with no
+    pages runs this ([irun_agg_sec_run]), which builds no tuples to carry a
+    cache it does not have (the generic loop cost ledger's reads 4%). *)
+Fixpoint irun_agg_sec (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bool) (fuel i : nat) (isps : list isplan)
+  (DS : NatSet.t) (T : itab) (M : imap) (K : rcache) (cache : secondary_cache) (R : rec_cache) (AC : acache) (served : list nat)
+  : ((option (itab * imap) * rcache) * secondary_cache) * rec_cache * acache :=
+  match isps with
+  | [] => ((Some (T, M), K), cache, R, AC)
+  | isp :: rest =>
+      if NatSet.mem i DS then
+        let M0 := iclear (is_heads isp) M in
+        let (sv, AC1) := (if sp_own (is_sp isp) then (None, AC) else
+                          match fuel with O => (None, AC) | S _ => aserve cf ic i isp T M M0 AC served end) in
+        match sv with
+        | Some (st2, heq, served1) =>
+            let (T1, M2) := st2 in
+            let changed := filter (fun hr => negb (heq (fst hr))) (is_hrd isp) in
+            irun_agg_sec cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+              T1 M2 K cache R AC1 served1
+        | None =>
+            let '(result, K1, c1, R1) := istratum_secondary_h budget allowed fuel isp T M0 K cache R
+                                             (ahint (ac_entries AC1) (is_heads isp)) in
+            match result with
+            | Some (T1, M2) =>
+                let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
+                irun_agg_sec cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
+                  T1 M2 K1 c1 R1 (ainval (is_heads isp) AC1) served
+            | None => ((None, K1), c1, R1, AC1)
+            end
+        end
+      else irun_agg_sec cf ic budget allowed fuel (S i) rest DS T M K cache R AC served
+  end.
+
+Lemma irun_agg_sec_run : forall cf ic budget allowed fuel i isps DS T M K cache R AC served,
+  irun_agg_sec cf ic budget allowed fuel i isps DS T M K cache R AC served =
+  let '(res, K', _, c', R', AC') := irun_agg (run_sec budget allowed) cf ic fuel i isps DS T M K tt cache R AC served in
+  (res, K', c', R', AC').
+Proof.
+  intros cf ic budget allowed fuel i isps. revert i.
+  induction isps as [|isp rest IH]; intros i DS T M K cache R AC served; [reflexivity |].
+  cbn [irun_agg_sec irun_agg]. destruct (NatSet.mem i DS); [| apply IH].
+  destruct (if sp_own (is_sp isp) then (None, AC) else
+            match fuel with O => (None, AC) | S _ => aserve cf ic i isp T M (iclear (is_heads isp) M) AC served end)
+    as [sv AC1].
+  destruct sv as [[[[T1 M2] heq] served1]|]; [apply IH |].
+  unfold run_sec.
+  destruct (istratum_secondary_h budget allowed fuel isp T (iclear (is_heads isp) M) K cache R (ahint (ac_entries AC1) (is_heads isp)))
+    as [[[result K1] c1] R1].
+  destruct result as [[T1 M2]|]; [apply IH | reflexivity].
+Qed.
+
 (** ** What the cache stands for *)
 
 Definition entry_ok (ic : icplan) (s : db) (e : aentry) : Prop :=
@@ -1565,10 +1616,40 @@ Definition citick_go_agg (cf : aconf) (budget : nat) (ic : icplan) (Po : option 
   match cf_hints cf with
   | [] => (citick_go_secondary budget ic Po fuel T M chd inputs K cache R, acache_empty)
   | _ :: _ =>
-      let '(res, K', _, c', R', AC') :=
-        citick_go_aggx (run_sec budget (secondary_allowed ic)) cf ic Po fuel T M chd inputs K tt cache R AC in
-      ((res, K'), c', R', AC')
+      let cp := ic_cp ic in
+      let irs := fact_rels inputs in
+      let (T1, M1) := iadd inputs (T, M) in
+      let '(result, K', c1, R', AC') := irun_agg_sec cf ic budget (secondary_allowed ic) fuel 0 (ic_isps ic)
+        (ds_of (cp_rd cp) (rs_of (irs ++ chd))) T1 M1 K cache R AC [] in
+      match result with
+      | Some (T2, Mf) =>
+          let Mi := iindex (ic_nix ic) Mf in
+          let q := match Po with Some P => skip_qi T2 P chd Mf | None => fun _ => false end in
+          let '(T3, M2, ad, rm, ch) := next_step_qk c1 q T2 Mi (ic_icns ic) Mi in
+          let (T4, M3) := iclear_n T3 irs M2 in
+          let adds := norm ad in let dels := norm ([] ++ rm) in
+          ((Some (T4, M3, [] ++ ch ++ irs, adds, dels, norm (flat_map (iget Mf) (ic_outs ic)), Mf), K'),
+           secondary_without irs c1, R', AC')
+      | None => ((None, K'), [], [], AC')
+      end
   end.
+
+(** It is [citick_go_aggx] with [run_sec]. *)
+Lemma citick_go_agg_run : forall cf budget ic Po fuel T M chd inputs K cache R AC, cf_hints cf <> [] ->
+  citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC =
+  let '(res, K', _, c', R', AC') :=
+    citick_go_aggx (run_sec budget (secondary_allowed ic)) cf ic Po fuel T M chd inputs K tt cache R AC in
+  ((res, K'), c', R', AC').
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K cache R AC Hh. unfold citick_go_agg, citick_go_aggx.
+  destruct (cf_hints cf) as [|h0 hs]; [contradiction |]. cbv zeta.
+  destruct (iadd inputs (T, M)) as [T1 M1]. rewrite irun_agg_sec_run.
+  destruct (irun_agg (run_sec budget (secondary_allowed ic)) cf ic fuel 0 (ic_isps ic) _ T1 M1 K tt cache R AC [])
+    as [[[[[result K'] u] c1] R'] AC'].
+  destruct result as [[T2 Mf]|]; [| reflexivity].
+  destruct (next_step_qk c1 _ T2 _ (ic_icns ic) _) as [[[[T3 M2] ad] rm] ch].
+  destruct (iclear_n T3 (fact_rels inputs) M2). reflexivity.
+Qed.
 
 Lemma forall2_map_l : forall {A B C : Type} (f : A -> B) (P : B -> C -> Prop) l1 l2,
   Forall2 P (map f l1) l2 -> Forall2 (fun a c => P (f a) c) l1 l2.
@@ -1684,11 +1765,13 @@ Theorem citick_go_agg_spec : forall cf budget ic Po fuel T M chd inputs K cache 
   match fst (fst (fst (fst r))) with Some (_, M', _, _, _, _, _) => sync_all M' (snd r) | None => True end.
 Proof.
   intros cf budget ic Po fuel T M chd inputs K cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy r.
-  unfold r, citick_go_agg. destruct (cf_hints cf) as [|h0 hs].
-  { cbn [fst snd]. destruct (citick_go_secondary_spec budget ic Po fuel T M chd inputs K cache R HK) as [E1 E2].
+  unfold r. destruct (cf_hints cf) as [|h0 hs] eqn:Eh.
+  { unfold citick_go_agg. rewrite Eh. cbn [fst snd].
+    destruct (citick_go_secondary_spec budget ic Po fuel T M chd inputs K cache R HK) as [E1 E2].
     split; [exact E1 |]. split; [exact E2 |]. split; [apply agg_ok_empty |].
     destruct (fst (fst (fst (citick_go_secondary _ _ _ _ _ _ _ _ _ _ _)))) as [[[[[[[? ?] ?] ?] ?] ?] ?]|];
       [apply sync_all_empty | exact I]. }
+  rewrite (citick_go_agg_run cf budget ic Po fuel T M chd inputs K cache R AC ltac:(rewrite Eh; discriminate)).
   pose proof (citick_go_aggx_spec unit (run_sec budget (secondary_allowed ic)) (fun _ _ => True) cf ic Po fuel T M chd inputs
                 K tt cache R AC p m s (run_sec_ok ic budget (secondary_allowed ic)) Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset
                 HK I HAC HSy) as S. cbv zeta in S.

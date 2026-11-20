@@ -8196,13 +8196,17 @@ type 'x srun =
   rec_cache -> (int -> kindex option) -> ((((itab * imap)
   option * rcache) * 'x) * secondary_cache) * rec_cache
 
-val run_sec : int -> (rel -> bool) -> unit srun
-
 val irun_agg :
   'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
   itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
   int list -> (((((itab * imap)
   option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
+
+val irun_agg_sec :
+  aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
+  NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
+  acache -> int list -> ((((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache) * acache
 
 val citick_go_aggx :
   'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
