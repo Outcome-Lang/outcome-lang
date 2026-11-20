@@ -166,6 +166,12 @@ Fixpoint dnext (C : cctx) (gvalid : nat) (F : list (rel * nat)) (rs : list rule)
 
 (** ** The generator *)
 
+(** A relation's place in a list (first), an index map's entry, a type map's entry. *)
+Fixpoint dindex (l : list rel) (r : rel) : nat :=
+  match l with [] => 0 | x :: l' => if String.eqb x r then 0 else S (dindex l' r) end.
+Definition lk0 (l : list (rel * nat)) (r : rel) : nat := match lookup l r with Some i => i | None => 0 end.
+Definition tsof (tys : list (rel * list ty)) (r : rel) : list ty := match lookup tys r with Some ts => ts | None => [] end.
+
 Definition gend (fuel : nat) (p : prog) : option gcodec :=
   let D := decls p in
   let R := rsort (map rname D) in
@@ -184,12 +190,14 @@ Definition gend (fuel : nat) (p : prog) : option gcodec :=
   let nc := k + m + 1 + 2 * kd in
   do stys <- all_some (map (lookup tys) states);
   do htys <- all_some (map (lookup tys) H);
-  do dtys <- all_some (map (lookup tys) DS);
   let cidx := combine states (seq n k) in
   let ridx := combine R (seq 0 n) in
   do sins <- all_some (map (lookup ridx) states);
-  do dins <- all_some (map (lookup ridx) DS);
-  do djs <- all_some (map (lookup cidx) DS);
+  (* each delta state: its relation index, its state index, its columns, its place among the delta states *)
+  let i_of := lk0 ridx in
+  let j_of := lk0 (combine states (seq 0 k)) in
+  let ts_of := tsof tys in
+  let jd_of := dindex DS in
   let cp0 := n + (k + m + 1) in
   let gv0 := n + nc + n in
   let gvp0 := gv0 + (k + m) in
@@ -197,28 +205,26 @@ Definition gend (fuel : nat) (p : prog) : option gcodec :=
   let gvalid := S grow in
   let gf0 := S gvalid in
   let go0 := gf0 + n in
-  (* each delta state: its relation index, its carried base, its column types, its place among the delta states *)
-  let dinfo := combine DS (combine dins (combine djs (combine dtys (seq 0 kd)))) in
   (* the relations' tables: a delta state's is its carried base, or with input facts its whole table with them *)
-  let encs := map (fun ir => match lookup dinfo (fst ir) with
-                             | Some (_, (cb, (ts, j))) =>
-                                 XMatchL (XGlob (snd ir)) (XGlob cb)
-                                   (XPrim PArr [XPrim (PMergeRows ts) [flist (mk_ovl cb (cp0 + 2 * j) (S (cp0 + 2 * j)) ts);
-                                                                       enc_rows (snd ir) ts]])
-                             | None => enc_c tys cidx ir
-                             end) ridx in
+  let encs := map (fun ir => if mem (fst ir) DS then
+                               let r := fst ir in
+                               XMatchL (XGlob (snd ir)) (XGlob (n + j_of r))
+                                 (XPrim PArr [XPrim (PMergeRows (ts_of r))
+                                                [flist (mk_ovl (n + j_of r) (cp0 + 2 * jd_of r) (S (cp0 + 2 * jd_of r)) (ts_of r));
+                                                 enc_rows (snd ir) (ts_of r)]])
+                             else enc_c tys cidx ir) ridx in
   let views := map (fun j => view (n + j)) (seq 0 (k + m)) ++ map (fun j => view (cp0 + j)) (seq 0 (2 * kd)) in
   let aux := [XPrim PGet [XGlob (n + (k + m)); XConst (GI 0)]; XProj (S n) n (XGlob grow)] in
   let bflags := map (fun q => XIf (XGlob gvalid) (gor (XProj (S n) q (XGlob grow)) (nonempty_in q)) gtrue) (seq 0 n) in
-  (* the tick's overlays: the carried ones, or empty with input facts *)
-  let ovls := flat_map (fun x => let '(_, (i, (_, (ts, j)))) := x in
-                         [XMatchL (XGlob i) (XGlob (cp0 + 2 * j)) (empty_tab ts);
-                          XMatchL (XGlob i) (XGlob (S (cp0 + 2 * j))) (empty_tab ts)]) dinfo in
-  let Dov := flat_map (fun x => let '(_, (i, (cb, (ts, j)))) := x in
-                        [mk_ovl (n + nc + i) (go0 + 2 * j) (S (go0 + 2 * j)) ts;
-                         mk_ovl (gv0 + (cb - n)) (gvp0 + 2 * j) (S (gvp0 + 2 * j)) ts]) dinfo in
-  let od := map (fun x => let '(r, (i, (cb, (ts, j)))) := x in
-                  (r, (mk_ovl (n + nc + i) (go0 + 2 * j) (S (go0 + 2 * j)) ts, (gvp0 + 2 * j, S (gvp0 + 2 * j))))) dinfo in
+  (* the tick's overlays: the carried ones, or empty with input facts (after
+     checking the length of the whole table) *)
+  let ovls := flat_map (fun r => [XMatchL (XGlob (i_of r)) (XGlob (cp0 + 2 * jd_of r))
+                                    (XLet (XPrim PLen [XGlob (n + nc + i_of r)]) (empty_tab (ts_of r)));
+                                  XMatchL (XGlob (i_of r)) (XGlob (S (cp0 + 2 * jd_of r))) (empty_tab (ts_of r))]) DS in
+  let Dov := flat_map (fun r => [mk_ovl (n + nc + i_of r) (go0 + 2 * jd_of r) (S (go0 + 2 * jd_of r)) (ts_of r);
+                                 mk_ovl (gv0 + j_of r) (gvp0 + 2 * jd_of r) (S (gvp0 + 2 * jd_of r)) (ts_of r)]) DS in
+  let od := map (fun r => (r, (mk_ovl (n + nc + i_of r) (go0 + 2 * jd_of r) (S (go0 + 2 * jd_of r)) (ts_of r),
+                               (gvp0 + 2 * jd_of r, S (gvp0 + 2 * jd_of r))))) DS in
   let pre := encs ++ views ++ aux ++ bflags ++ ovls in
   let C0 := mk_cctx (combine R (seq (n + nc) n)) tys in
   let s0 := mk_gstate pre (go0 + 2 * kd) C0 in
@@ -255,15 +261,16 @@ Definition gend (fuel : nat) (p : prog) : option gcodec :=
   let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys)
                         ++ map (fun ts => XPrim PArr [XPrim (PSortRows ts) [XNil]]) htys
                         ++ [one_row (map (fun _ => gtrue) R ++ [gfalse])]
-                        ++ flat_map (fun ts => [empty_tab ts; empty_tab ts]) dtys
-                        ++ map (fun x => let '(_, (_, (cb, _))) := x in XPrim PLen [XGlob (nc + (cb - n))]) dinfo)
+                        ++ flat_map (fun r => [empty_tab (ts_of r); empty_tab (ts_of r)]) DS
+                        ++ map (fun r => XPrim PLen [XGlob (nc + j_of r)]) DS)
                        (XTup (map XGlob (seq nc nc))) in
   let dump := mk_gprog []
-                (XTup (map (fun jt => match lookup dinfo (fst (snd jt)) with
-                                      | Some (_, (_, (ts, j))) =>
-                                          dec_rows (flist (mk_ovl (fst jt) (k + m + 1 + 2 * j) (S (k + m + 1 + 2 * j)) ts)) ts
-                                      | None => dec_table (fst jt) (snd (snd jt))
-                                      end) (combine (seq 0 k) (combine states stys)) ++ nils (S m + 2 * kd))) in
+                (XTup (map (fun jt => if mem (fst (snd jt)) DS then
+                                        let r := fst (snd jt) in
+                                        dec_rows (flist (mk_ovl (fst jt) (k + m + 1 + 2 * jd_of r) (S (k + m + 1 + 2 * jd_of r)) (ts_of r)))
+                                                 (snd (snd jt))
+                                      else dec_table (fst jt) (snd (snd jt))) (combine (seq 0 k) (combine states stys))
+                       ++ nils (S m + 2 * kd))) in
   Some (mk_gcodec step load dump R outs K).
 
 (** The column types of the carried tables, for the host: genw's, then
