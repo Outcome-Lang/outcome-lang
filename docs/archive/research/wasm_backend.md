@@ -1242,6 +1242,13 @@ epilogue (#259). Equality lookups (#117's second half) not started.
        `step_prefix_tables_w_of_prov` in GirWasmEndToEndW and
        GirWasmEndToEndWLoad, so that `wasm_step_sound_w`,
        `wasm_run_sound_w` and `wasm_load_run_sound_w` close.
+    6. The server runs `GirOrder.genwo` (`genwx` on `ord_prog p`, merged
+       from perf/speed d626ad4) on `OL_WASM_SKIP=1`: once 1 to 5 close for
+       genwx, add the genwo version (`wasm_compile_w` on `genwo fuel p`,
+       `ix_prog (ord_prog p)` for `ix_prog p`); the order only permutes
+       rule bodies, so genw's shape facts (`genw_okN`, `genw_tables_globs`,
+       the tables' slots) apply to `ix_prog (ord_prog p)` as they are.
+       GirWasmSkipWProv's reduction is generic but for `step_pre_w`.
   - Proof only: no generated code, runtime or extraction change (the
     extraction build.sh regenerates is identical).
 
