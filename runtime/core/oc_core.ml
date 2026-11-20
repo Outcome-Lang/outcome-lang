@@ -46915,6 +46915,17 @@ type functype = vt list * vt list
 let wm_types m =
   List.map (fun f -> (f.fn_params, f.fn_results)) m.wm_funcs
 
+(** val find_export :
+    string -> (string * export_desc) list -> export_desc option **)
+
+let rec find_export name0 = function
+| [] -> None
+| p :: r ->
+  let (n0, d) = p in
+  if (fun (a : string) b -> a == b || String.equal a b) n0 name0
+  then Some d
+  else find_export name0 r
+
 (** val b : Big_int_Z.big_int -> char **)
 
 let b =
@@ -69307,6 +69318,199 @@ let compile_carried_v l0 step0 load dump ins2 sts dsts outs =
          | None -> None)
       | None -> None)
    | None -> None)
+
+(** val reclaim_name : string **)
+
+let reclaim_name =
+  "reclaim"
+
+(** val calls_below : int -> instr -> bool **)
+
+let rec calls_below n0 = function
+| IBlock (_, b0) -> forallb (calls_below n0) b0
+| ILoop (_, b0) -> forallb (calls_below n0) b0
+| IIf0 (_, a, b0) ->
+  (&&) (forallb (calls_below n0) a) (forallb (calls_below n0) b0)
+| ICall k0 -> (fun (a : int) b -> a < b) k0 n0
+| _ -> true
+
+(** val calls_ok : wmodule -> bool **)
+
+let calls_ok m =
+  forallb (fun f -> forallb (calls_below (length m.wm_funcs)) f.fn_body)
+    m.wm_funcs
+
+(** val rc_p : int **)
+
+let rc_p =
+  Stdlib.Int.succ 0
+
+(** val rc_e : int **)
+
+let rc_e =
+  Stdlib.Int.succ (Stdlib.Int.succ 0)
+
+(** val rc_s : int **)
+
+let rc_s =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+
+(** val rc_l : int **)
+
+let rc_l =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+
+(** val rc_d : int **)
+
+let rc_d =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))
+
+(** val rc_f : int **)
+
+let rc_f =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+
+(** val rc_q : int **)
+
+let rc_q =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+
+(** val rc_g : int **)
+
+let rc_g =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+
+(** val rc_t : int **)
+
+let rc_t =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+
+(** val rc_r : int **)
+
+let rc_r =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
+
+(** val rc_tgs : ty list list -> gty list **)
+
+let rc_tgs sts =
+  List.map (fun tys -> YA (YT (List.map ty_gty tys))) sts
+
+(** val copy_all : ty list list -> instr list **)
+
+let copy_all sts =
+  keep_tabs rc_p rc_e rc_s rc_l rc_d rc_f rc_q 0 (rc_tgs sts) sts
+
+(** val copy_back : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let copy_back t0 sts =
+  (IConst (I32, (Z.of_N t0))) :: ((ILocalGet rc_g) :: ((IRel (I32,
+    RLeU)) :: ((IIf0 (None, ((ILocalGet rc_d) :: ((ILocalGet rc_g) :: ((IBin
+    (I32, BSub)) :: ((ILocalGet rc_g) :: ((IConst (I32,
+    (Z.of_N t0))) :: ((IBin (I32, BSub)) :: ((IRel (I32, RLeU)) :: ((IIf0
+    (None,
+    (List.append ((ILocalGet rc_g) :: ((ILocalSet 0) :: ((IConst (I32,
+      (Z.of_N t0))) :: ((ILocalSet rc_d) :: []))))
+      (List.append (copy_all sts) ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0
+        (None, ((ILocalGet rc_d) :: ((ILocalSet rc_r) :: ((ILocalGet
+        rc_d) :: ((ILocalSet rc_t) :: [])))), [])) :: []))))),
+    [])) :: [])))))))), [])) :: [])))
+
+(** val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let reclaim_body t0 sts =
+  List.append ((IGlobalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
+    rc_g) :: ((IGlobalGet 0) :: ((ILocalSet 0) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((IGlobalSet (Stdlib.Int.succ
+    0)) :: ((ILocalGet rc_g) :: ((ILocalSet rc_d) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet rc_f) :: []))))))))))
+    (List.append (copy_all sts) ((ILocalGet rc_d) :: ((ILocalSet
+      rc_t) :: ((IConst (I32, Big_int_Z.zero_big_int)) :: ((ILocalSet
+      rc_r) :: ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0 (None,
+      (copy_back t0 sts), [])) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      (Stdlib.Int.succ 0)) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      0) :: ((ILocalGet rc_r) :: [])))))))))))))
+
+(** val reclaim_func : Big_int_Z.big_int -> ty list list -> func **)
+
+let reclaim_func t0 sts =
+  { fn_params = []; fn_results = (I32 :: []); fn_locals =
+    (repeat I32 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))));
+    fn_body = (reclaim_body t0 sts) }
+
+(** val word_col : ty -> bool **)
+
+let word_col = function
+| TUnit -> true
+| TBool -> true
+| TInt -> true
+| _ -> false
+
+(** val add_func : wmodule -> string -> func -> wmodule **)
+
+let add_func m name0 f =
+  { wm_funcs = (List.append m.wm_funcs (f :: [])); wm_globals = m.wm_globals;
+    wm_mem_min = m.wm_mem_min; wm_mem_max = m.wm_mem_max; wm_data =
+    m.wm_data; wm_exports =
+    (List.append m.wm_exports ((name0, (EFunc (length m.wm_funcs))) :: [])) }
+
+(** val data_within :
+    wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+let data_within m lo hi =
+  forallb (fun d ->
+    (&&) (N.leb lo d.d_offset)
+      (N.leb (N.add d.d_offset (N.of_nat (length d.d_bytes))) hi))
+    m.wm_data
+
+(** val no_export : string -> wmodule -> bool **)
+
+let no_export name0 m =
+  match find_export name0 m.wm_exports with
+  | Some _ -> false
+  | None -> true
+
+(** val add_reclaim : wmodule -> ty list list -> wmodule option **)
+
+let add_reclaim m sts =
+  match m.wm_globals with
+  | [] -> None
+  | g0 :: _ ->
+    let t0 = Z.to_N g0.gl_init in
+    let hb = heap_base (length sts) in
+    if (&&)
+         ((&&)
+           ((&&)
+             ((&&)
+               ((&&)
+                 ((&&)
+                   ((&&) (forallb (forallb word_col) sts)
+                     (forallb row_size_ok sts))
+                   (calls_ok m))
+                 (Z.leb Big_int_Z.zero_big_int g0.gl_init))
+               (Z.ltb g0.gl_init
+                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))
+             (N.leb hb t0))
+           (data_within m hb t0))
+         (no_export reclaim_name m)
+    then Some (add_func m reclaim_name (reclaim_func t0 sts))
+    else None
 
 (** val show_fast :
     int -> int -> int -> int -> int -> int -> int -> int -> instr list **)

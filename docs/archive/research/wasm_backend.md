@@ -426,6 +426,109 @@ OL_WASM_PROF=1 appbench.exe wasm PROFILE 1000      # module step time, reclaims
 OL_WASM_VARIANT=p appbench.exe wasm PROFILE 1000   # instruction counts
 ```
 
+### Step 2 done: in-module reclaim (2026-11-20, branch `speed/reclaim`)
+
+`GirWasmReclaim.add_reclaim` appends a `reclaim` function to a carried
+module. It runs the step's own keep code (`keep_tabs`, every table as an
+array result) twice with global 1 at 0, so every row buffer and string
+moves:
+
+1. Copy 1: from the old carried top up to global 0. The host first raises
+   global 0 by what copy 1 moves (each table's capacity, read from the
+   headers) and grows the memory to hold it.
+2. Copy 2: when copy 1 kept every table and its size fits, back down from
+   `T` (the static data's end) up to the old top.
+
+Each copy's destination lies apart from everything its sources read. No
+copy overwrites a byte it has yet to read, so no overlapping move is
+needed. Both globals end at the last copy's cursor. When copy 2 cannot
+run, the function returns 0 and the host falls back to dump and load; the
+tables stay valid either way.
+
+Proved, closed under the global context, no new trust:
+
+- `GirWasmReclaimRun.copy_tabs_wp`: one copy keeps every table and moves
+  it below its cursor, or keeps its capacity, with capacities pairwise
+  apart.
+- `GirWasmReclaimSound.add_reclaim_sound`: for any module `add_reclaim`
+  accepts, a normal return keeps `carried_ready` with the same rows.
+  `add_reclaim` checks `T` against the headers and data segments itself.
+- `GirWasmReclaimFuncs.invoke_add_func`: the appended function changes no
+  other invocation.
+- `GirWasmEndToEndReclaim`: `wasm_load_sound_r`, `wasm_step_sound_r` and
+  `wasm_reclaim_sound`, and `wasm_run_sound_r` for ticks with reclaims
+  between them, at `wasm_compile_r` (`wasm_compile` with the reclaim).
+
+The proof uses the existing exact-execution lemmas (`move_tab_wp`,
+`moved_ctabF_gen`), not `keep_all_wp`. `keep_all_wp`'s invariant ties the
+gap's start to the move threshold (global 1). The reclaim needs threshold
+0 and a gap elsewhere, so it has its own invariant, `cM`.
+
+The runtime uses the reclaim by default (`OL_WASM_RECLAIM_MODE=host` for
+the old path). It applies only when every carried table has int, bool and
+unit columns (`word_col`). Strings are the same code but unproved: the scan
+part (`keep_str` with `ctabF_patch`) is left as a follow-up. genw's
+list-column caches (tally, ledger) fall back to dump and load, unless
+`OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
+those caches and sets the flags row as genw's load does, so the next step
+recomputes, as after a host reload.
+
+To prove strings (then `add_reclaim` takes `flat_col`), extend `cM` with
+one fact per string field of each table. The field's payload is either
+"copied", lying in `[D, d)` outside every capacity, or "old", with the
+field's two words and payload as at the copy's start. The old payloads
+avoid `[D, b)`, the headers and every initial capacity: that is
+`carried_ready`'s `cown` and `ins_payloads_out`, and for copy 2, copy 1's
+result. The frame below `D` then holds outside the initial capacities
+only, because `keep_tab` patches a kept table's fields in place. The data
+segments lie outside every capacity (`caps_apart`), so they still survive.
+
+The scan is `GirWasmCarriedTab.keep_tab_wp` with a row invariant. Each
+`keep_str_state` step is `GirWasmCarriedRowPatch.ctabF_patch`, when there
+is room, or the flag. Its `Pay` premise follows from the placement facts:
+copied payloads lie below the cursor, old ones apart from `[D, b)` and the
+table's capacity. `ctabF_word` becomes a `ctabF_flat` that also needs
+every payload outside the region. One edge case: when the destination is
+empty (`D = b`, copy 2 with `T` equal to the old top), a zero-length
+payload may be "copied" to a cursor inside a kept table's rows. That
+breaks `ctabF_patch`'s premise that the new payload lies outside the rows.
+Either show that this case cannot arise or handle empty strings
+separately. Expect about as much again as `GirWasmReclaimRun`.
+
+Measured at N=1000. Each row is the median of three alternating benchq
+launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,
+`bench_driver.sh`). The binary was 838eaf6; the baseline is the same
+binary with `OL_WASM_RECLAIM_MODE=host`, whose module is byte for byte
+7ac0a4f's. The container was pinned to CPU 5, because another agent's
+benchmarks held CPU 3; the machine was shared. Columns: trace average per
+tick in us, then reclaims in steps, then us per reclaim, before and after.
+
+| Path | Profile | Per tick | Reclaims | Each |
+|---|---|---:|---|---:|
+| skip (`wasm-skip`) | stock-change | 631 to 40.0 | 97/845 to 845/10,985 | 4,753 to 36.9 |
+| skip | sales-change | 956 to 247 | 32/390 to 146/1,326 | 8,295 to 122 |
+| skip | tally-change | 38,700 (falls back) | 52/130 | 25,278 |
+| skip, `OL_WASM_RECLAIM_DROP=1` | tally-change | 38,700 to 28,695 | 52/130 | 25,278 to 476 |
+| skip, `OL_WASM_RECLAIM_DROP=1` | ledger-change | 48,513 to 44,843 | 52/156 | 26,528 to 613 |
+| default (`wasm`) | stock-change | 1,472 to 883 | 39/338 to 39/507 | 4,994 to 60.8 |
+| default | sales-change | 2,377 to 1,418 | 19/234 to 25/234 | 9,543 to 243 |
+| default | ledger-change | 63,084 to 57,904 | 13/156 to 25/156 | 20,493 to 482 |
+| proved (`wasm-proved`) | stock-change | 1,972 to 800 | 84/338 to 84/507 | 4,915 to 61.6 |
+| proved | sales-change | 3,127 to 1,342 | 39/156 to 129/390 | 8,499 to 156 |
+
+Notes:
+- Step counts differ because appbench repeats faster cycles more often.
+- After an in-module reclaim the live size has no load image in it, so
+  the threshold (twice the live size) is lower and reclaims come more
+  often (ledger: 25 against 13).
+- tally and ledger still recompute every stratum after a drop reclaim, as
+  after a load. Most of their tick is the aggregate recompute (step 4).
+- inbox, feed and Friendzi carry strings, so they fall back to dump and
+  load until strings are proved.
+- An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
+  same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
+  274.
+
 ### Status of step 3, `gend` (2026-11-20, branch `speed/gend`)
 
 Built as designed (representation C): `theories/GirDeltaSub.v` (the reads)
@@ -938,6 +1041,58 @@ epilogue (#259). Equality lookups (#117's second half) not started.
     caches, the runtime calling `genwx_checked` (the same code whenever
     its check passes), and the fused variant (`wasm-skip-fused`) is not
     covered at all.
+
+- #257 progress, load (2026-11-20, `speed/wasmload` after 7543389; all
+  closed, `Print Assumptions` of every theorem below):
+  - (e) done. The load proofs read a module only through
+    `GirWasmCarriedLoad.load_shape` (its load and dump as `cload`/`cdump`
+    compile them, its functions, data and load export);
+    `compile_carried_load_shape` and `GirWasmCarriedLoadReady.compile_var_load_shape`
+    (the keep-view module's load is `cload`'s too). Stated for the shape:
+    `load_sound_boundary_sh`, `load_genh_boundary_sh`, `load_exec_lib`
+    (the old `compile_carried` statements are wrappers).
+    `load_pre_by gen v L q` (generator, compiler variant `compile_var`);
+    `load_pre := load_pre_by genh false`; `load_genh_ready` takes the
+    variant, `load_genh_ready_lib_v v` (`load_genh_ready_lib` is `false`).
+  - `GirWasmEndToEndV.wasm_load_sound_v`: `wasm_load_sound` for
+    `wasm_compile_v` (genh's code, keep-view module, `proved_lib_st`).
+  - genw's load: after the state tables' `PArr [enc_rows j tys]` it
+    builds tables from nothing (`GirWasmCarriedLoadX.xdef`): a cached
+    head's, empty (`XDHead`: `f_nil_vec`, an empty vector at the arena's
+    top, then `f_arr_id`), and the flags row (`XDRow`: `f_arr_list` of a
+    one-cell list; the list is run through the expression simulation in
+    the empty environment, `cexp_xrow_closed`). `load_exec_x` is
+    `load_exec_lib` for that shape (each header a fresh array below the
+    final top, in allocation order: `load_xdef_run`, `load_xdefs_run`).
+    It repeats `load_exec_lib`'s whole-function argument rather than
+    making genh's the `xs = []` instance, so that LoadClose and its 24
+    dependents did not change again; merging the two is a cleanup.
+  - Ownership (`GirWasmSkipWLoad`): the flags row is no byte copy of the
+    host's rows, so `load_copies` does not hold; `load_copies_x` allows a
+    table of scalar columns instead (no payload to alias: its rows'
+    footprint is its array's, `scalar_array_fsY`), and
+    `load_copies_x_cown`/`load_copies_x_payloads`/`load_ready_certificate_x`
+    give `carried_ready` from it. `genw_load_x` (genw's load in the
+    `load_exec_x` shape, `genwx_sts` = state, head and flags schemas),
+    `load_prog_rows_x` (the GIR rows), `load_genw_ready` (a normal return
+    of the load gives `crepwr`, from `genwx_load_spec` and ref-free rows,
+    and `carried_ready`). `loaded_strings` (genh's extra load output) is
+    not proved for genw; nothing reads it.
+  - `GirWasmEndToEndWLoad`: `wasm_load_sound_w` (`wasm_compile_w`,
+    closed); `wasm_run_w` (each tick's inputs encoded `ix_strip`ped, as
+    `wasm_step_sound_w` has them), `wasm_run_sound_w` and
+    `wasm_load_run_sound_w` (a load, then any number of ticks agree with
+    `tick`), closed but for the Section hypothesis `step_prefix_tables_w`
+    (an explicit argument, as for `wasm_step_sound_w`).
+  - Stopping point: the skip path's load and its composition with the
+    step are done; what is left for `OL_WASM_SKIP` is (c)
+    `step_prefix_tables_w` (taint provenance, speed/wasmproof) and (f)
+    `deep_keep`, then the runtime/fusion items above. Generated code is
+    unchanged: proof only (no runtime, extraction or bench diff; the
+    extraction build.sh regenerates is identical), and the skip path's
+    saved modules (`OL_GEN_KIND=w OL_WASM_SKIP=1 OL_WASM_IX=1`, fused and
+    not) are byte-identical to those of the verified speed/wasmproof
+    build (36 of 36 compared).
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
