@@ -721,8 +721,12 @@ only the positions inside the bounds are read, and none when the page starts pas
 end. When the collected value determines the row (every column of the atom is a
 variable or a constant, and each variable can be read back from the value, as from
 `(0 - t, p, s)`), a write to the relation patches the kept list instead of dropping it.
+For a relation of the state, such a list is kept without the rows (the carried state says
+it is of the relation's facts), so the page right after a write reads neither the rows
+nor the whole list, only the list up to the positions the write changed (the front, for
+newest first) and the page itself.
 Both are proved to give exactly the facts of the ordinary evaluation (`TopK.v`,
-`topk_plan_out_eq`); `runtime/test/topk_pages.ml` compares them with the reference
+`topk_plan_out_eq`, `tk_patch_ok`); `runtime/test/topk_pages.ml` compares them with the reference
 evaluator on pages at the start, middle and end, past the end, with ties and duplicates.
 Other shapes (a window bound on one side only, the enumerated list built some other way,
 several groups in one tick) are evaluated as written. A program with such a page does not

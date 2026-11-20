@@ -8246,6 +8246,10 @@ type coll = { co_rel : rel; co_os : colop list; co_t : ctree; co_rows :
 
 val coll_make : rel -> colop list -> cexpr -> db -> coll
 
+type klist = { kl_val : value; kl_len : dnat }
+
+val coll_kl : coll -> klist
+
 val coll_rows : coll -> db -> coll
 
 val tk_unop_dec : unop -> unop -> bool
@@ -8274,17 +8278,47 @@ val coll_store :
 val coll_obtain :
   rel -> colop list -> cexpr -> db -> centry list -> coll * centry list
 
+val noskip : colop list -> bool
+
+val recov : ctree -> int -> (value -> value option) option
+
+val inj_ok : colop list -> ctree -> bool
+
 val entry_rows : rentry option -> db
 
-type wentry = { we_rel : rel; we_rows : db; we_co : coll }
+type wentry = { we_rel : rel; we_rows : db; we_co : klist }
 
-val wentry_one : rel -> value list -> coll -> db * wentry
+val wentry_one : rel -> value list -> klist -> db * wentry
 
 val we_has : wentry -> fact -> bool
 
+type scoll = { sc_rel : rel; sc_os : colop list; sc_t : ctree; sc_kl : klist }
+
+type dscoll = __dscoll Lazy.t
+and __dscoll =
+| DScoll of scoll
+
+val ds_force : dscoll -> scoll
+
+type sentry = (rel * int) * dscoll
+
+val skey : rel -> colop list -> ctree -> sentry -> bool
+
+val sc_store :
+  rel -> colop list -> ctree -> scoll -> sentry list -> sentry list
+
+val scoll_make : rel -> colop list -> cexpr -> db -> scoll
+
+val scoll_obtain :
+  rel -> colop list -> cexpr -> rentry option -> sentry list ->
+  (scoll * sentry list) option
+
+val collect_out :
+  rel -> rstep list -> ctree list -> klist -> (db * wentry option) option
+
 val collect_fast :
-  centry list -> rel list -> prule -> rstep list -> ((db * centry
-  list) * wentry option) option
+  rel list -> centry list -> sentry list -> rel list -> prule -> rstep list
+  -> (((db * centry list) * sentry list) * wentry option) option
 
 val count_body : ctree
 
@@ -8298,7 +8332,7 @@ val venum_win :
   Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> value ->
   value list
 
-val win_read : Big_int_Z.big_int -> Big_int_Z.big_int -> coll -> value list
+val win_read : Big_int_Z.big_int -> Big_int_Z.big_int -> klist -> value list
 
 val is_fst_of : int -> ctree -> bool
 
@@ -8308,7 +8342,7 @@ val wb_go :
   rstep list -> int -> int -> int option -> grid_half option -> grid_half
   option -> grid_half option * grid_half option
 
-val win_elems : grid_half -> grid_half -> coll -> value list -> value list
+val win_elems : grid_half -> grid_half -> klist -> value list -> value list
 
 type tstep =
 | TOrd of rstep
@@ -8324,28 +8358,28 @@ val tw_prepare : wentry list -> rstep list -> tstep list * bool
 val window_fast : wentry list -> prule -> rstep list -> db option
 
 type tk_cache = { tk_heads : rel list; tk_colls : centry list;
-                  tk_wins : wentry list }
+                  tk_wins : wentry list; tk_state : sentry list }
 
 val tk_reset : tk_cache -> tk_cache
 
 val collect_wanted : tk_cache -> prule -> bool
 
 val topk_plan_out :
-  int -> (rel -> bool) -> itab -> imap -> iprule -> tk_cache ->
+  int -> (rel -> bool) -> rel list -> itab -> imap -> iprule -> tk_cache ->
   secondary_cache -> (db * tk_cache) * secondary_cache
 
 val topk_outputs :
-  int -> (rel -> bool) -> itab -> imap -> iprule list -> tk_cache ->
-  secondary_cache -> (db * tk_cache) * secondary_cache
+  int -> (rel -> bool) -> rel list -> itab -> imap -> iprule list -> tk_cache
+  -> secondary_cache -> (db * tk_cache) * secondary_cache
 
 val istratum_topk :
-  int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache -> tk_cache
-  -> secondary_cache -> rec_cache -> ((((itab * imap)
+  int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap -> rcache
+  -> tk_cache -> secondary_cache -> rec_cache -> ((((itab * imap)
   option * rcache) * tk_cache) * secondary_cache) * rec_cache
 
 val irun_topk :
-  int -> (rel -> bool) -> int -> int -> isplan list -> NatSet.t -> itab ->
-  imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
+  int -> (rel -> bool) -> rel list -> int -> int -> isplan list -> NatSet.t
+  -> itab -> imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
   ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
 
 val citick_go_topk :
@@ -8361,12 +8395,6 @@ val vins_all : value list -> value -> value
 
 val vdel_all : value list -> value -> value
 
-val noskip : colop list -> bool
-
-val recov : ctree -> int -> (value -> value option) option
-
-val inj_ok : colop list -> ctree -> bool
-
 val patch_ready0 : coll -> db -> db -> bool
 
 val coll_patch_with : coll -> db -> db -> coll
@@ -8374,6 +8402,22 @@ val coll_patch_with : coll -> db -> db -> coll
 val coll_patch : coll -> db -> db -> coll option
 
 val coll_follow : db -> db -> centry -> centry list
+
+val vins_c : value -> value -> value * bool
+
+val vdel_c : value -> value -> value * bool
+
+val vins_n : (value * int) -> value -> value * int
+
+val vdel_n : (value * int) -> value -> value * int
+
+val vpatch : value list -> value list -> value -> int -> value * int
+
+val kl_patch : value list -> value list -> klist -> klist
+
+val scoll_patch : scoll -> db -> db -> scoll
+
+val sc_follow : db -> db -> sentry -> sentry list
 
 val tk_patch : db -> db -> tk_cache -> tk_cache
 
