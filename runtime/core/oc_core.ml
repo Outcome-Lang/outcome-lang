@@ -43416,6 +43416,50 @@ let genwx fuel p =
 let genwx_sts p =
   genwx_sts_by false p
 
+(** val map_rules : (rule -> rule) -> prog -> prog **)
+
+let map_rules f p =
+  { decls = p.decls; strata = (List.map (List.map f) p.strata); next_rules =
+    (List.map f p.next_rules) }
+
+(** val ord_ixable : prog -> rel list **)
+
+let ord_ixable p =
+  List.filter (fun r ->
+    match ix_cand p.decls (ix_static p) r with
+    | Some _ -> true
+    | None -> false) (List.map (fun r -> r.rname) p.decls)
+
+(** val ord_rr : prog -> rule -> rule **)
+
+let ord_rr p =
+  sord_rule p.decls (ord_ixable p) (List.map (fun r -> r.rname) p.decls)
+
+(** val ord_prog : prog -> prog **)
+
+let ord_prog p =
+  map_rules (ord_rr p) p
+
+(** val genwo_by : bool -> int -> prog -> gcodec option **)
+
+let genwo_by all fuel p =
+  genwx_by all fuel (ord_prog p)
+
+(** val genwo_sts_by : bool -> prog -> ty list list option **)
+
+let genwo_sts_by all p =
+  genwx_sts_by all (ord_prog p)
+
+(** val genwo : int -> prog -> gcodec option **)
+
+let genwo fuel p =
+  genwo_by false fuel p
+
+(** val genwo_sts : prog -> ty list list option **)
+
+let genwo_sts p =
+  genwo_sts_by false p
+
 (** val uses : int -> ge -> bool **)
 
 let rec uses k0 = function
@@ -45923,17 +45967,12 @@ let iord_rule d inr ixr r =
   then ord_with r bs
   else r
 
-(** val nmap_rules : (rule -> rule) -> prog -> prog **)
-
-let nmap_rules f p =
-  { decls = p.decls; strata = p.strata; next_rules =
-    (List.map f p.next_rules) }
-
 (** val iord_prog : prog -> prog **)
 
 let iord_prog p =
-  nmap_rules
-    (iord_rule p.decls (inp_rels p) (List.map (fun r -> r.rname) p.decls)) p
+  let q = ord_prog p in
+  map_rules
+    (iord_rule q.decls (inp_rels q) (List.map (fun r -> r.rname) q.decls)) q
 
 (** val gendo : int -> prog -> gcodec option **)
 
@@ -46003,7 +46042,7 @@ let gmode fuel p = function
 | KC -> option_map (fun g -> (g, KC)) (genc fuel p)
 | KH -> option_map (fun g -> (g, KH)) (genh_checked fuel p)
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
-| KW -> option_map (fun g -> (g, KW)) (genwx fuel p)
+| KW -> option_map (fun g -> (g, KW)) (genwo fuel p)
 | KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;

@@ -57,12 +57,15 @@ let theorem_profile =
   && Sys.getenv_opt "OL_WASM_VARIANT" = None
   && Sys.getenv_opt "OL_WASM_FUSE_EXP" = None
 (* OL_WASM_SKIP=1: compile [GirSkipW.genw]'s code (strata skipped when
-   what they read did not change; every carried value a table) instead of
-   [genh_checked]'s. UNPROVED composition: genw's code refines [tick]
-   (GirSkipW.genw_tick_spec), and the compiler is the proved one; the
-   step theorem for genw's code (GirWasmEndToEndW.wasm_step_sound_w, flat
-   schemas) still takes the prefix's provenance as a hypothesis, and the
-   load is not proved (#257). Not under OL_WASM_LIB=proved. *)
+   what they read did not change; every carried value a table), on the
+   program with its rule bodies in static order and equality indexes
+   ([GirOrder.genwo]), instead of [genh_checked]'s. UNPROVED composition:
+   genwo's code refines [tick] (GirOrder.genwo_tick_spec, from
+   GirSkipW.genw_tick_spec), and the compiler is the proved one; the step
+   theorem for genw's code (GirWasmEndToEndW.wasm_step_sound_w, flat
+   schemas) still takes the prefix's provenance as a hypothesis, is stated
+   for genwx (genwo is genwx on [ord_prog p]), and the load is not proved
+   (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
 (* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDeltaOrder.gendo]'s code (GirDelta.gendx
@@ -1601,14 +1604,29 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
   else if skip_on then
-    match C.genwx fuel p with
-    | None -> Error "no strata-skipping code for this program (GirIndex.genwx)"
+    match C.genwo fuel p with
+    | None -> Error "no strata-skipping code for this program (GirOrder.genwo)"
     | Some k ->
-        let p' = C.ix_prog p in
-        (* OL_WASM_IX_DIAG=1: the equality indexes GirIndex.ix_prog added *)
-        if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
+        let q = C.ord_prog p in
+        let p' = C.ix_prog q in
+        (* OL_WASM_IX_DIAG=1: the rules GirOrder.ord_prog reordered and the
+           equality indexes GirIndex.ix_prog added *)
+        if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then begin
+          let moved a b = List.fold_left2 (fun n (r : C.rule) (r' : C.rule) -> if r.C.body == r'.C.body then n else n + 1) 0 a b in
+          Printf.eprintf "wasm order: %d rules reordered\n%!"
+            (moved (List.concat p.C.strata) (List.concat q.C.strata) + moved p.C.next_rules q.C.next_rules);
+          let pat = function C.PVar x -> x | C.PWild -> "_" | C.PConst _ -> "c" in
+          let lit = function
+            | C.LPos (r, ps) -> Printf.sprintf "%s(%s)" r (String.concat "," (List.map pat ps))
+            | C.LNeg (r, ps) -> Printf.sprintf "not %s(%s)" r (String.concat "," (List.map pat ps))
+            | C.LBind (x, _) -> x ^ " = _" | C.LGuard _ -> "guard" | C.LIn (x, _) -> x ^ " in _" in
+          let body b = String.concat ", " (List.map lit b) in
+          List.iter2 (fun (r : C.rule) (r' : C.rule) -> if r.C.body != r'.C.body then
+            Printf.eprintf "wasm order: %s%s :- %s\n  now :- %s\n%!" (if r.C.rwhen = C.Next then "next " else "") r.C.head (body r.C.body) (body r'.C.body))
+            (List.concat p.C.strata @ p.C.next_rules) (List.concat q.C.strata @ q.C.next_rules);
           List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
-            Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls;
+            Printf.eprintf "wasm index %s\n%!" d.C.rname) p'.C.decls
+        end;
         prepare_carried ?cache_dir p' k
   else
   match C.genh_checked fuel p with

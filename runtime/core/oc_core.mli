@@ -10356,6 +10356,22 @@ val genwx : int -> prog -> gcodec option
 
 val genwx_sts : prog -> ty list list option
 
+val map_rules : (rule -> rule) -> prog -> prog
+
+val ord_ixable : prog -> rel list
+
+val ord_rr : prog -> rule -> rule
+
+val ord_prog : prog -> prog
+
+val genwo_by : bool -> int -> prog -> gcodec option
+
+val genwo_sts_by : bool -> prog -> ty list list option
+
+val genwo : int -> prog -> gcodec option
+
+val genwo_sts : prog -> ty list list option
+
 val uses : int -> ge -> bool
 
 val up : (int -> int) -> int -> int
@@ -10576,8 +10592,6 @@ val iord_slow :
   reldecl list -> rel list -> rel list -> string list -> literal list -> int
 
 val iord_rule : reldecl list -> rel list -> rel list -> rule -> rule
-
-val nmap_rules : (rule -> rule) -> prog -> prog
 
 val iord_prog : prog -> prog
 
