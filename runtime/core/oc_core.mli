@@ -8160,6 +8160,10 @@ val h_eq : fstatic -> aentry -> imap -> imap -> int -> bool
 
 val e_inval : int list -> aentry -> aentry
 
+val e_hits : int list -> aentry -> bool
+
+val ainval : int list -> acache -> acache
+
 val e_seta : int list -> aentry -> aentry
 
 val e_seth : int list -> kindex option -> aentry -> aentry

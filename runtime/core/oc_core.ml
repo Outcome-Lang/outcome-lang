@@ -32699,6 +32699,28 @@ let e_inval js e =
      | Some fs -> if mem_nat fs.fs_hid js then None else e.ae_hsync
      | None -> None) }
 
+(** val e_hits : int list -> aentry -> bool **)
+
+let e_hits js e =
+  (||)
+    (match e.ae_async with
+     | Some _ -> mem_nat e.ae_st.as_aid js
+     | None -> false)
+    (match e.ae_st.as_f with
+     | Some fs ->
+       (match e.ae_hsync with
+        | Some _ -> mem_nat fs.fs_hid js
+        | None -> false)
+     | None -> false)
+
+(** val ainval : int list -> acache -> acache **)
+
+let ainval js aC =
+  if existsb (e_hits js) aC.ac_entries
+  then { ac_entries = (List.map (e_inval js) aC.ac_entries); ac_refused =
+         aC.ac_refused }
+  else aC
+
 (** val e_seta : int list -> aentry -> aentry **)
 
 let e_seta js e =
@@ -32912,9 +32934,7 @@ let rec irun_agg cf ic budget allowed fuel i isps dS t0 m k0 cache0 r aC served 
                in
                irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest
                  (fold_left (fun ds hr -> ds_addl (snd hr) ds) changed0 dS)
-                 t1 m2 k1 c1 r1 { ac_entries =
-                 (List.map (e_inval isp.is_heads) aC1.ac_entries);
-                 ac_refused = aC1.ac_refused } served
+                 t1 m2 k1 c1 r1 (ainval isp.is_heads aC1) served
              | None -> ((((None, k1), c1), r1), aC1)))
     else irun_agg cf ic budget allowed fuel (Stdlib.Int.succ i) rest dS t0 m
            k0 cache0 r aC served

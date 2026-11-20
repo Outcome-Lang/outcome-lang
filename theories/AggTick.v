@@ -483,6 +483,15 @@ Definition e_inval (js : list nat) (e : aentry) : aentry :=
     (if mem_nat (as_aid (ae_st e)) js then None else ae_async e)
     (match as_f (ae_st e) with Some fs => if mem_nat (fs_hid fs) js then None else ae_hsync e | None => None end).
 
+(** Whether an entry claims the rows of one of the heads [js]. *)
+Definition e_hits (js : list nat) (e : aentry) : bool :=
+  match ae_async e with Some _ => mem_nat (as_aid (ae_st e)) js | None => false end ||
+  match as_f (ae_st e), ae_hsync e with Some fs, Some _ => mem_nat (fs_hid fs) js | _, _ => false end.
+
+(** Forget what was listed of the heads [js], when some entry claims one. *)
+Definition ainval (js : list nat) (AC : acache) : acache :=
+  if existsb (e_hits js) (ac_entries AC) then mk_acache (map (e_inval js) (ac_entries AC)) (ac_refused AC) else AC.
+
 (** The collect head listed from the store now. *)
 Definition e_seta (js : list nat) (e : aentry) : aentry :=
   mk_aentry (ae_st e) (ae_groups e) (ae_size e) (Some (ae_groups e, [])) (ae_hsync (e_inval js e)).
@@ -641,7 +650,7 @@ Fixpoint irun_agg (cf : aconf) (ic : icplan) (budget : nat) (allowed : rel -> bo
             | Some (T1, M2) =>
                 let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
                 irun_agg cf ic budget allowed fuel (S i) rest (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
-                  T1 M2 K1 c1 R1 (mk_acache (map (e_inval (is_heads isp)) (ac_entries AC1)) (ac_refused AC1)) served
+                  T1 M2 K1 c1 R1 (ainval (is_heads isp) AC1) served
             | None => ((None, K1), c1, R1, AC1)
             end
         end
@@ -752,6 +761,27 @@ Lemma core_in_map_inval : forall js es, core_in (map (e_inval js) es) es.
 Proof.
   intros js es e He. apply in_map_iff in He as [e0 [<- He0]]. exists e0. split; [exact He0 | split; reflexivity].
 Qed.
+
+Lemma ainval_spec : forall js M AC, sync_all M AC ->
+  core_in (ac_entries (ainval js AC)) (ac_entries AC) /\
+  forall x, In x (ac_entries (ainval js AC)) -> sync_ok M x /\
+    exists e, In e (ac_entries AC) /\ forall j, In j (sync_ids x) -> In j (sync_ids e) /\ ~ In j js.
+Proof.
+  intros js M AC HS. unfold ainval. destruct (existsb (e_hits js) (ac_entries AC)) eqn:Ex.
+  - split.
+    + intros e He. cbn [ac_entries] in He. apply in_map_iff in He as [e0 [<- He0]]. exists e0. split; [exact He0 | split; reflexivity].
+    + intros x Hx. cbn [ac_entries] in Hx. apply in_map_iff in Hx as [e [<- He]].
+      destruct (sync_inval js M e (HS e He)) as [S I]. split; [exact S |]. exists e. split; [exact He | exact I].
+  - split; [intros e He; exists e; split; [exact He | split; reflexivity] |].
+    intros x Hx. split; [exact (HS x Hx) |]. exists x. split; [exact Hx |]. intros j Hj. split; [exact Hj |].
+    intros Cj. assert (Hit : e_hits js x = true).
+    { unfold sync_ids in Hj. unfold e_hits. apply in_app_iff in Hj as [Hj | Hj].
+      - destruct (ae_async x); [| destruct Hj]. destruct Hj as [<- | []]. apply orb_true_iff. left. apply mem_nat_iff, Cj.
+      - destruct (as_f (ae_st x)) as [fs|]; [| destruct Hj]. destruct (ae_hsync x); [| destruct Hj]. destruct Hj as [<- | []].
+        apply orb_true_iff. right. apply mem_nat_iff, Cj. }
+    assert (existsb (e_hits js) (ac_entries AC) = true) by (apply existsb_exists; exists x; split; assumption). congruence.
+Qed.
+
 
 (** *** Helpers *)
 
@@ -1341,9 +1371,9 @@ Proof.
   (* the claimed rows of relations the stratum does not define stay *)
   assert (Keep : forall T1 M2 m1 AC1, stratum_m fuel (splan_of s0) (rm_clear (heads s0) m) = Some m1 ->
     tab_ext T T1 -> iag T1 M2 m1 -> agg_ok ic AC1 s -> sync_all M AC1 ->
-    sync_all M2 (mk_acache (map (e_inval (is_heads isp)) (ac_entries AC1)) (ac_refused AC1))).
-  { intros T1 M2 m1 AC1 Es Hx1 HA1 HAC1 HSy1 x Hx0. cbn [ac_entries] in Hx0. apply in_map_iff in Hx0 as [e [<- He]].
-    destruct (sync_inval (is_heads isp) M e (HSy1 e He)) as [S I]. apply (sync_frame M M2 _ S). intros j Hj.
+    sync_all M2 (ainval (is_heads isp) AC1)).
+  { intros T1 M2 m1 AC1 Es Hx1 HA1 HAC1 HSy1 x Hx0.
+    destruct (proj2 (ainval_spec (is_heads isp) M AC1 HSy1) x Hx0) as [S [e [He I]]]. apply (sync_frame M M2 _ S). intros j Hj.
     destruct (I j Hj) as [Hj0 Nj]. destruct (sync_ids_rel ic s e j (HAC1 e He) Hj0) as [y [Hy _]].
     assert (Ny : ~ In y (heads s0)).
     { intros C. apply Nj. apply (heads_id_in (ic_T0 ic) (splan_of s0) _ y); [exact Eh | exact C | exact Hy]. }
@@ -1384,7 +1414,7 @@ Proof.
              | Some (T1, M2) =>
                  let changed := filter (fun hr => negb (facts_eqb (iget M (fst hr)) (iget M2 (fst hr)))) (is_hrd isp) in
                  irun_agg cf ic budget allowed fuel (S i) isps (fold_left (fun ds hr => ds_addl (snd hr) ds) changed DS)
-                   T1 M2 K1 c1 R1 (mk_acache (map (e_inval (is_heads isp)) (ac_entries AC1)) (ac_refused AC1)) served
+                   T1 M2 K1 c1 R1 (ainval (is_heads isp) AC1) served
              | None => ((None, K1), c1, R1, AC1)
              end in
     fst (fst (fst (fst r))) = match istratum fuel isp T M0 with
@@ -1402,10 +1432,10 @@ Proof.
     destruct result as [[T1 M2]|]; [| cbn; split; [reflexivity |]; split; [exact HK1 |]; split; [exact HAC1 | exact I]].
     destruct (Step T1 M2 (eq_sym E1)) as [m1 [Es [Ht1 [Hx1 [HA1 [W1 [K1' F1]]]]]]].
     apply (IH (S i) _ T1 M2 m1); try assumption; [exact (tab_ext_trans _ _ _ Hx Hx1) | exact (Agn m1 F1) | | |].
-    - exact (agg_ok_core ic AC1 (mk_acache (map (e_inval (is_heads isp)) (ac_entries AC1)) (ac_refused AC1)) s HAC1 (core_in_map_inval _ _)).
+    - exact (agg_ok_core ic AC1 (ainval (is_heads isp) AC1) s HAC1 (proj1 (ainval_spec (is_heads isp) M AC1 HSy1))).
     - exact (Keep T1 M2 m1 AC1 Es Hx1 HA1 HAC1 HSy1).
-    - apply (served_ok_core AC1 (mk_acache (map (e_inval (is_heads isp)) (ac_entries AC1)) (ac_refused AC1)) served m1 ss);
-        [| exact (core_in_map_inval _ _)].
+    - apply (served_ok_core AC1 (ainval (is_heads isp) AC1) served m1 ss);
+        [| exact (proj1 (ainval_spec (is_heads isp) M AC1 HSy1))].
       intros e He Hp. destruct (HS1 e He Hp) as [N R0].
       split; [intros Hin; apply N; cbn [flat_map]; apply in_app_iff; right; exact Hin |].
       intros f. rewrite F1; [exact (R0 f) |]. intros Hin. apply N. cbn [flat_map]. apply in_app_iff. left. exact Hin. }
