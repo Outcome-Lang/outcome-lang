@@ -43082,8 +43082,10 @@ let genw fuel p =
                                       gtrue)))
                                 | None -> nonempty_in (snd ir)) ridx
                             in
-                            let step0 = { gp_defs = s2.gs_defs; gp_main =
-                              (XTup
+                            let step0 = { gp_defs =
+                              (List.append s2.gs_defs
+                                ((one_row (List.append oflags (gtrue :: []))) :: []));
+                              gp_main = (XTup
                               (List.append
                                 (List.map (fun tt ->
                                   dec_table (fst tt) (snd tt)) outt)
@@ -43102,24 +43104,23 @@ let genw fuel p =
                                         (fst (fst x))) nexts)
                                       (List.append
                                         (List.map (fun x -> XGlob x) hT)
-                                        ((one_row
-                                           (List.append oflags (gtrue :: []))) :: []))))))) }
+                                        ((XGlob s2.gs_ng) :: []))))))) }
                             in
                             let load = { gp_defs =
                               (List.append
                                 (List.map (fun jt -> XPrim (PArr,
                                   ((enc_rows (fst jt) (snd jt)) :: [])))
                                   (combine (seq 0 k0) stys))
-                                (List.map (fun ts -> XPrim (PArr, ((XPrim
-                                  ((PSortRows ts), (XNil :: []))) :: [])))
-                                  htys));
+                                (List.append
+                                  (List.map (fun ts -> XPrim (PArr, ((XPrim
+                                    ((PSortRows ts), (XNil :: []))) :: [])))
+                                    htys)
+                                  ((one_row
+                                     (List.append
+                                       (List.map (fun _ -> gtrue) r)
+                                       (gfalse :: []))) :: [])));
                               gp_main = (XTup
-                              (List.append
-                                (List.map (fun x -> XGlob x)
-                                  (seq nc (add k0 m)))
-                                ((one_row
-                                   (List.append (List.map (fun _ -> gtrue) r)
-                                     (gfalse :: []))) :: []))) }
+                              (List.map (fun x -> XGlob x) (seq nc nc))) }
                             in
                             let dump = { gp_defs = []; gp_main = (XTup
                               (List.append

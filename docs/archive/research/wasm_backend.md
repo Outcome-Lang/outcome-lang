@@ -268,6 +268,69 @@ epilogue (#259). Equality lookups (#117's second half) not started.
      `wasm_step_sound_w` and `wasm_load_sound_w` (after the load
      generalization above). Flipping `OL_WASM_SKIP` needs this closed for
      the library the skip path uses (owner's call, #118).
+- #257 progress (2026-11-21, `speed/wasmproof` after 7ca8b4b; all closed):
+  - (1) done. `GirWasmCarriedSuffixView.step_suffix_save_view_fr`:
+    `step_suffix_save_tab_fr`'s statement (boundary and `suffix_frame`)
+    with each next table fresh or a view of its own carried rows:
+    `tab_src q k pt ct` (at or above `si_hp`, or `pt`/`ct` are header
+    `k`'s row pointer and count at the step's start) in
+    `prefix_tables_v`, otherwise `prefix_tables`. A view's facts come from
+    the carried invariant at the step's start and `prefix_mem_frame`:
+    its capacity inside the step-start one, so below global 1, outside
+    the headers and apart from the static data (`view_cap`,
+    `caps_apart`), and `lwf1` for its rows (`view_lwf1`; the keep needs
+    it when there is no gap). `prefix_tables_v_of`: the old hypothesis
+    gives the new one, so it closes on genh's code too
+    (`proved_st_suffix_save_view`). The flags row: genw now builds it as
+    the step's last definition (the main reads `XGlob (gs_ng s2)`), and
+    the load's as the load's last definition (load main
+    `XTup (map XGlob (seq nc nc))`, genh's load shape); `genw_load_spec`
+    and `genw_tick_spec` re-proved. So every table of genw's step is a
+    global, and the flags row a fresh `PArr` array. Same values; the
+    skip path's modules change, not their speed (benchq A/B, medians of
+    three alternating launches, us/tick old/new at 100 and 1000 rows:
+    tally-read 1.19/1.19, 1.24/1.28; ledger-read 1.62/1.66, 1.71/1.69;
+    join-good 1.73/1.68, 1.74/1.79; feed-change 526/506, 10874/10307;
+    shared machine; the app check passes on wasm-skip and
+    wasm-skip-fused).
+  - (2) started. `GirWasmSkipWShape`: `genw_okN` (step, load and dump
+    definitions and mains `okA` and `no_ins`; genw has no insertion),
+    `genw_okA_no_ins`, `genwx_okN`, `genw_tables_globs` (main
+    `XTup (es ++ map XGlob gl)`, one global per carried table).
+  - Next, in order:
+    a. abstract `step_pre` over the generator: `step_pre_by gen rep L q`
+       (genh's conjunction with `gen` for `genh_checked` and `rep` for
+       `crep`; `step_pre := step_pre_by genh_checked crep`, so positional
+       destructs still work) and restate the generic theorems over it
+       (`step_input_wp`, `step_prefix_wp`, `prefix_frame_tab`,
+       `prefix_mem_frame`, `step_suffix_save_view_fr`, StepV's
+       `step_sound_v`); genh-only ones (`plan_no_ins`,
+       `step_generated_plan`, `step_tick_sound*`) keep `step_pre`.
+       Then `step_generated_plan_w` from `genw_okA_no_ins` and
+       `genw_tables_globs` (as `step_generated_plan` from genh's facts).
+    b. `step_tables_arrays` for genw: every next table compiles to `YA`
+       (`tab_type_ok` leaves `YA` or `YRef`; a state table is
+       `XProj 3 0` of `XIf gd (glets ds (XTup [gN; ad; dl]))
+       (XTup [view; XNil; XNil])`, a cached head `XProj nh j` of
+       `XIf gd (glets ds run) (XTup (map XGlob Cs))`, the views
+       `XIf true (XGlob c) (PArr [XNil])`: no tuple component is a carried
+       global, so no `YRef`). Needs `cexp` typing lemmas for `XIf`'s join
+       and `XProj` (GirWasmCarriedStateShape's `compiled_array_slot` is
+       the genh analogue).
+    c. `prefix_tables_v` for genw (the hard part): each next table's
+       descriptor at the prefix's end is fresh or header `k`'s step-start
+       pointer and count, and the separations (apart, other values and
+       outputs outside it, own payloads). genh's version is
+       GirWasmCarriedState{Alloc,Trace,Foot,Origin,Outputs} (definition
+       events, born vectors); genw's tables flow through `XIf`, `glets`,
+       `XTup` and `XProj`, so it needs a descriptor-provenance invariant
+       over all YA locals of the prefix (fresh, or the view of carried
+       `j` read by the prologue).
+    d. the GIR side for `ir_step` on `tagged rows` (genw_tick_spec is
+       stated for `genc_tick` on `GA` rows; genh has `genh_inplace_spec`).
+    Then items 3 to 5 above (load with `compile_var` and genw's load
+    defs: `PArr [enc_rows]`, `PArr [PSortRows [XNil]]`, the flags row;
+    `deep_keep`; `wasm_compile_w`).
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
