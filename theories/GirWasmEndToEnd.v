@@ -234,7 +234,7 @@ Proof.
     s base img hp z1 tail m k).
   assert (Base' : heap_base (List.length (wp_sts W)) <= N.of_nat base) by lia.
   assert (Pre : load_pre proved_lib_st q).
-  { unfold load_pre. cbn [q li_fuel li_prog li_gc li_ins li_sts li_outs li_module li_state li_base
+  { unfold load_pre, load_pre_by, compile_var. cbn [q li_fuel li_prog li_gc li_ins li_sts li_outs li_module li_state li_base
       li_image li_hp li_z1 li_tail li_mem li_entry]. unfold li_globals.
     cbn [li_hp li_z1 li_tail]. auto 20. }
   destruct (load_genh_ready_st q F sf st Pre Run) as (rows & top & Load & Rep & Stack & Ready & _).
