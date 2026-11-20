@@ -1938,10 +1938,98 @@ Print Assumptions tk_patch_ok.
 
 (** ** With the aggregate stores
 
-    A program with an enumerated collect ([tk_heads]) runs the tick here;
-    any other runs [AggTick.citick_go_agg], which serves aggregate strata
-    from group stores. The two caches are not combined: on the first kind
-    the stores are left empty, which they stand for trivially. *)
+    A program with an enumerated collect ([tk_heads]) and no aggregate
+    stratum the stores can serve runs the tick above; one with no enumerated
+    collect runs [AggTick.citick_go_agg]. One with both runs
+    [AggTick.citick_go_aggx]: the stores serve their strata, and every other
+    stratum runs as here ([run_topk], with the first-key indexes the stores
+    keep of their fold heads), the kept lists carried along the strata as
+    the run's own cache. *)
+
+(** [istratum_topk], with the first-key indexes the stores hold of the
+    heads they keep ([AggTick.ahint]) instead of building them. *)
+Definition istratum_topk_h (budget : nat) (allowed : rel -> bool) (nh : list rel) (fuel : nat) (isp : isplan)
+  (T : itab) (M : imap) (K : rcache) (tk : tk_cache) (cache : secondary_cache) (R : rec_cache) (hint : nat -> option kindex)
+  : (((option (itab * imap) * rcache) * tk_cache) * secondary_cache) * rec_cache :=
+  if sp_own (is_sp isp) then
+    let '(res, c', R') := istratum_secondary budget allowed fuel isp T M K cache R in (res, tk, c', R')
+  else
+  match fuel with
+  | 0 => ((None, K), tk, cache, R)
+  | S _ =>
+      let M1 := iindex_cols (is_cix isp) (AggTick.iindex_h hint (is_ix isp) M) in
+      let '(fs, tk', cache') := topk_outputs budget allowed nh T M1 (is_iprs isp) tk cache in
+      ((Some (iadd fs (T,M1)), K), tk', cache', R)
+  end.
+
+Lemma istratum_topk_h_eq : forall budget allowed nh fuel isp T M K tk cache R hint, AggTick.hint_ok hint M ->
+  istratum_topk_h budget allowed nh fuel isp T M K tk cache R hint = istratum_topk budget allowed nh fuel isp T M K tk cache R.
+Proof.
+  intros budget allowed nh fuel isp T M K tk cache R hint H. unfold istratum_topk_h, istratum_topk.
+  destruct (sp_own (is_sp isp)); [reflexivity |]. destruct fuel; [reflexivity |].
+  rewrite (AggTick.iindex_h_eq hint _ M H). reflexivity.
+Qed.
+
+Definition run_topk (budget : nat) (allowed : rel -> bool) (nh : list rel) : AggTick.srun tk_cache :=
+  istratum_topk_h budget allowed nh.
+
+(** It is a runner [AggTick.irun_agg] can take: the kept lists of the
+    state relations stay of the state's facts. *)
+Lemma run_topk_ok : forall ic budget allowed, AggTick.run_ok ic tk_ok (run_topk budget allowed (AggTick.nh_of ic)).
+Proof.
+  intros ic budget allowed fuel s0 isp T M m K tk cache R hint s Hi Ht Hx HA W Hh Ag HK Hk Hhint.
+  unfold run_topk. rewrite (istratum_topk_h_eq budget allowed _ fuel isp T _ K tk cache R hint Hhint).
+  destruct (isplan_of_spec _ _ _ _ _ _ isp Hi) as [Esp [Eprs [Eip _]]].
+  apply istratum_topk_eq; [exact HK | exact Hk |].
+  intros ipr Hin. rewrite Eip in Hin. apply in_map_iff in Hin as [pr [<- _]].
+  apply (iresolve_scans_ag _ (ic_T0 ic) T _ (sp_index (splan_of s0) (rm_clear (heads s0) m))); [exact Hx | |].
+  - exact (AggTick.sp_ix_ag _ _ _ _ _ _ isp T M m Hi Ht Hx HA).
+  - intros y f Hy. rewrite rm_get_sp_index, rm_get_clear.
+    destruct (mem y (heads s0)) eqn:My; [exfalso; apply mem_In in My; exact (Hh y My Hy) |].
+    exact (Ag y f Hy).
+Qed.
+
+(** The tick with both; the facts of windows are kept only within it. *)
+Definition citick_go_aggtk (cf : AggTick.aconf) (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
+  (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (tk : tk_cache) (cache : secondary_cache)
+  (R : rec_cache) (AC : AggTick.acache)
+  : ((((option id_result * rcache) * tk_cache) * secondary_cache) * rec_cache) * AggTick.acache :=
+  let '(res, K', tk1, c', R', AC') :=
+    AggTick.citick_go_aggx (run_topk budget (secondary_allowed ic) (AggTick.nh_of ic)) cf ic Po fuel T M chd inputs
+      K tk cache R AC in
+  match res with
+  | Some _ => (res, K', mk_tk (tk_heads tk1) (tk_colls tk1) [] (tk_state tk1), c', R', AC')
+  | None => (res, K', tk_reset tk1, c', R', AC')
+  end.
+
+Theorem citick_go_aggtk_spec : forall cf budget ic Po fuel T M chd inputs K tk cache R AC p m s,
+  icplan_ok ic -> ic_cp ic = cplan_of p -> StronglySorted flt s ->
+  strata_sep (strata p) (AggTick.nh_of ic) = true ->
+  tab_ok T -> tab_ext (ic_T0 ic) T -> iag T M m -> rm_wf m -> keyed m -> agree_on (fun x => In x (AggTick.nh_of ic)) m s ->
+  (forall x, In x (fact_rels inputs) -> ~ In x (AggTick.nh_of ic)) ->
+  (forall x, In x (fact_rels inputs) -> rs_mem x (cp_hset (ic_cp ic)) = false) ->
+  rcache_ok K -> AggTick.agg_ok ic AC s -> AggTick.sync_all M AC -> tk_ok tk s ->
+  let r := citick_go_aggtk cf budget ic Po fuel T M chd inputs K tk cache R AC in
+  fst (fst (fst (fst (fst r)))) = citick_go_id ic Po fuel T M chd inputs /\
+  rcache_ok (snd (fst (fst (fst (fst r))))) /\
+  tk_ok (snd (fst (fst (fst r)))) s /\
+  AggTick.agg_ok ic (snd r) s /\
+  match fst (fst (fst (fst (fst r)))) with Some (_, M', _, _, _, _, _) => AggTick.sync_all M' (snd r) | None => True end.
+Proof.
+  intros cf budget ic Po fuel T M chd inputs K tk cache R AC p m s Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy Hk r.
+  pose proof (AggTick.citick_go_aggx_spec tk_cache (run_topk budget (secondary_allowed ic) (AggTick.nh_of ic)) tk_ok
+                cf ic Po fuel T M chd inputs K tk cache R AC p m s (run_topk_ok ic budget (secondary_allowed ic))
+                Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK Hk HAC HSy) as S. cbv zeta in S.
+  unfold r, citick_go_aggtk.
+  destruct (AggTick.citick_go_aggx (run_topk budget (secondary_allowed ic) (AggTick.nh_of ic)) cf ic Po fuel T M chd inputs
+              K tk cache R AC) as [[[[[res K'] tk1] c'] R'] AC'].
+  cbn [fst snd] in S. destruct S as [S1 [S2 [S3 [S4 S5]]]].
+  destruct res as [res0|]; cbn [fst snd].
+  - split; [exact S1 | split; [exact S2 | split; [exact S3 | split; [exact S4 | exact S5]]]].
+  - split; [exact S1 | split; [exact S2 | split; [apply tk_reset_ok | split; [exact S4 | exact I]]]].
+Qed.
+
+(** The tick of a program: with both caches, or the one it uses. *)
 Definition citick_go_pages (cf : AggTick.aconf) (budget : nat) (ic : icplan) (Po : option imap) (fuel : nat)
   (T : itab) (M : imap) (chd : list rel) (inputs : db) (K : rcache) (tk : tk_cache) (cache : secondary_cache)
   (R : rec_cache) (AC : AggTick.acache)
@@ -1951,8 +2039,12 @@ Definition citick_go_pages (cf : AggTick.aconf) (budget : nat) (ic : icplan) (Po
       let '(res, K', c', R', AC') := AggTick.citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC in
       (res, K', tk, c', R', AC')
   | _ :: _ =>
-      let '(res, K', tk', c', R') := citick_go_topk budget ic Po fuel T M chd inputs K tk cache R in
-      (res, K', tk', c', R', AggTick.acache_empty)
+      match AggTick.cf_hints cf with
+      | [] =>
+          let '(res, K', tk', c', R') := citick_go_topk budget ic Po fuel T M chd inputs K tk cache R in
+          (res, K', tk', c', R', AggTick.acache_empty)
+      | _ :: _ => citick_go_aggtk cf budget ic Po fuel T M chd inputs K tk cache R AC
+      end
   end.
 
 Theorem citick_go_pages_spec : forall cf budget ic Po fuel T M chd inputs K tk cache R AC p m s,
@@ -1974,13 +2066,18 @@ Proof.
   - pose proof (AggTick.citick_go_agg_spec cf budget ic Po fuel T M chd inputs K cache R AC p m s
                   Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy) as S. cbv zeta in S.
     destruct (AggTick.citick_go_agg cf budget ic Po fuel T M chd inputs K cache R AC) as [[[[res K'] c'] R'] AC'].
-    cbn [fst snd] in S |- *. destruct S as [S1 [S2 [S3 S4]]]. split; [exact S1 | split; [exact S2 | split; [exact Hk | split; [exact S3 | exact S4]]]].
-  - pose proof (citick_go_topk_spec budget ic Po fuel T M chd inputs K tk cache R p m s
-                  Hic Hcp Hsep Ht Hx HA W Kd Ag Hin HK Hk) as S.
-    destruct (citick_go_topk budget ic Po fuel T M chd inputs K tk cache R) as [[[[res K'] tk'] c'] R'].
-    cbn [fst snd] in S |- *. destruct S as [S1 [S2 S3]]. split; [exact S1 | split; [exact S2 | split; [exact S3 |]]].
-    split; [intros e He; destruct He |].
-    destruct res as [[[[[[[? ?] ?] ?] ?] ?] ?]|]; [apply AggTick.sync_all_empty | exact I].
+    cbn [fst snd] in S |- *. destruct S as [S1 [S2 [S3 S4]]].
+    split; [exact S1 | split; [exact S2 | split; [exact Hk | split; [exact S3 | exact S4]]]].
+  - destruct (AggTick.cf_hints cf) as [|c0 cs].
+    + pose proof (citick_go_topk_spec budget ic Po fuel T M chd inputs K tk cache R p m s
+                    Hic Hcp Hsep Ht Hx HA W Kd Ag Hin HK Hk) as S.
+      destruct (citick_go_topk budget ic Po fuel T M chd inputs K tk cache R) as [[[[res K'] tk'] c'] R'].
+      cbn [fst snd] in S |- *. destruct S as [S1 [S2 S3]]. split; [exact S1 | split; [exact S2 | split; [exact S3 |]]].
+      split; [intros e He; destruct He |].
+      destruct res as [[[[[[[? ?] ?] ?] ?] ?] ?]|]; [apply AggTick.sync_all_empty | exact I].
+    + exact (citick_go_aggtk_spec cf budget ic Po fuel T M chd inputs K tk cache R AC p m s
+               Hic Hcp Ss Hsep Ht Hx HA W Kd Ag Hin Hset HK HAC HSy Hk).
 Qed.
 
+Print Assumptions citick_go_aggtk_spec.
 Print Assumptions citick_go_pages_spec.

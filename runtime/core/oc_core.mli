@@ -8191,11 +8191,24 @@ val istratum_secondary_h :
   secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
   option * rcache) * secondary_cache) * rec_cache
 
+type 'x srun =
+  int -> isplan -> itab -> imap -> rcache -> 'x -> secondary_cache ->
+  rec_cache -> (int -> kindex option) -> ((((itab * imap)
+  option * rcache) * 'x) * secondary_cache) * rec_cache
+
+val run_sec : int -> (rel -> bool) -> unit srun
+
 val irun_agg :
-  aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
-  NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
-  acache -> int list -> ((((itab * imap)
-  option * rcache) * secondary_cache) * rec_cache) * acache
+  'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
+  itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  int list -> (((((itab * imap)
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
+
+val citick_go_aggx :
+  'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
+  list -> db -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
 
 val citick_go_agg :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
@@ -8426,6 +8439,19 @@ val enum_heads : pplan -> rel list
 val topk_heads : icplan -> rel list
 
 val tk_init : icplan -> tk_cache
+
+val istratum_topk_h :
+  int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap -> rcache
+  -> tk_cache -> secondary_cache -> rec_cache -> (int -> kindex option) ->
+  ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val run_topk : int -> (rel -> bool) -> rel list -> tk_cache srun
+
+val citick_go_aggtk :
+  aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
+  db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache
 
 val citick_go_pages :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->

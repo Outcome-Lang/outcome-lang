@@ -729,8 +729,9 @@ Both are proved to give exactly the facts of the ordinary evaluation (`TopK.v`,
 `topk_plan_out_eq`, `tk_patch_ok`); `runtime/test/topk_pages.ml` compares them with the reference
 evaluator on pages at the start, middle and end, past the end, with ties and duplicates.
 Other shapes (a window bound on one side only, the enumerated list built some other way,
-several groups in one tick) are evaluated as written. A program with such a page does not
-also keep its aggregates in stores (the two are not combined yet): they are evaluated as written.
+several groups in one tick) are evaluated as written. A program with such a page and
+aggregates keeps both: its aggregates are answered from their stores and its pages from the
+kept lists in the same tick (`TopK.citick_go_aggtk`, [blog.ol](../bench/apps/blog.ol)).
 
 ### Recursion and strata
 
