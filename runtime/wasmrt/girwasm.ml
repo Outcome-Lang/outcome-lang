@@ -66,10 +66,10 @@ let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WAS
 
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
-   word, so its strings are not checked again. Its epilogue run is proved
-   (GirWasmKeepViewRun.keep_view_wp: cstep's keep postcondition, given the
-   step-start fact for such rows); the step theorem for it is not (#259's
-   assembly, #257), so it stays opt-in. On with
+   word, so its strings are not checked again. Its step theorem is proved
+   for genh's code at the proved library (GirWasmEndToEndV.wasm_step_sound_v,
+   flat schemas); not for genw's code (#257) nor its load, so it stays
+   opt-in. On with
    OL_WASM_SKIP=1 (genw returns unchanged tables as such views), or with
    OL_WASM_KEEPVIEW=1; OL_WASM_KEEPVIEW=0 turns it off. *)
 let keep_view = match Sys.getenv_opt "OL_WASM_KEEPVIEW" with

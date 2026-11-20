@@ -66086,25 +66086,14 @@ let wasm_compile fuel p =
      | None -> None)
   | None -> None
 
-(** val counts_pro_v : int -> int list -> int list -> instr list **)
+(** val saves : int -> int list -> instr list **)
 
-let rec counts_pro_v j kcs kps =
-  match kcs with
-  | [] -> []
-  | k0 :: r ->
-    (match kps with
-     | [] -> []
-     | kp :: rp ->
-       List.append ((IConst (I32, (Z.of_N (tab_hdr j)))) :: ((ILoad (I32,
-         None, (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-         Big_int_Z.unit_big_int)))) :: ((ILocalSet k0) :: ((IConst (I32,
-         (Z.of_N (tab_hdr j)))) :: ((ILocalGet k0) :: ((IStore (I32, None,
-         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-         ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-         Big_int_Z.unit_big_int))))) :: ((IConst (I32,
-         (Z.of_N (tab_hdr j)))) :: ((ILoad (I32, None,
-         Big_int_Z.zero_big_int)) :: ((ILocalSet kp) :: [])))))))))
-         (counts_pro_v (Stdlib.Int.succ j) r rp))
+let rec saves j = function
+| [] -> []
+| kp :: r ->
+  List.append ((IConst (I32, (Z.of_N (tab_hdr j)))) :: ((ILoad (I32, None,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet kp) :: [])))
+    (saves (Stdlib.Int.succ j) r)
 
 (** val keep_low : int -> int -> instr list **)
 
@@ -66233,28 +66222,30 @@ let cstep_v l0 db0 p ins2 sts outs c00 =
                            (I32 :: []); fn_locals =
                            (skipn (Stdlib.Int.succ 0) c12.c_locals);
                            fn_body =
-                           (List.append pro
-                             (List.append pro'
-                               (List.append (counts_pro_v 0 kcs kps)
-                                 (List.append cd
-                                   (List.append cm
-                                     (List.append ((ILocalSet kr) :: ((IConst
-                                       (I32,
-                                       Big_int_Z.zero_big_int)) :: ((ILocalSet
-                                       kf) :: [])))
-                                       (List.append epi
-                                         (List.append te
-                                           (List.append (keep_lows 0 kps tgs)
-                                             (List.append keep ((ILocalGet
-                                               kf) :: ((IIf0 (None,
-                                               ((IGlobalGet
-                                               0) :: ((IGlobalSet
-                                               (Stdlib.Int.succ 0)) :: [])),
-                                               ((ILocalGet
-                                               kd) :: ((IGlobalSet
-                                               (Stdlib.Int.succ
-                                               0)) :: [])))) :: ((ILocalGet
-                                               kh) :: []))))))))))))) },
+                           (List.append (saves 0 kps)
+                             (List.append pro
+                               (List.append pro'
+                                 (List.append (counts_pro 0 kcs)
+                                   (List.append cd
+                                     (List.append cm
+                                       (List.append ((ILocalSet
+                                         kr) :: ((IConst (I32,
+                                         Big_int_Z.zero_big_int)) :: ((ILocalSet
+                                         kf) :: [])))
+                                         (List.append epi
+                                           (List.append te
+                                             (List.append
+                                               (keep_lows 0 kps tgs)
+                                               (List.append keep ((ILocalGet
+                                                 kf) :: ((IIf0 (None,
+                                                 ((IGlobalGet
+                                                 0) :: ((IGlobalSet
+                                                 (Stdlib.Int.succ
+                                                 0)) :: [])), ((ILocalGet
+                                                 kd) :: ((IGlobalSet
+                                                 (Stdlib.Int.succ
+                                                 0)) :: [])))) :: ((ILocalGet
+                                                 kh) :: [])))))))))))))) },
                            c12)
                          | None -> None)
                       | None -> None)

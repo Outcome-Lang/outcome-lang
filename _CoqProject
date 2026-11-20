@@ -133,6 +133,7 @@ theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v
 theories/GirWasmKeepView.v
+theories/GirWasmKeepViewObl.v
 theories/GirWasmKeepViewRun.v
 theories/GirWasmAlloc.v
 theories/GirWasmTests.v
@@ -330,5 +331,7 @@ theories/GirWasmEntryIns.v
 theories/GirWasmExport.v
 theories/GirWasmCarriedHost.v
 theories/GirWasmEndToEnd.v
+theories/GirWasmCarriedStepV.v
+theories/GirWasmEndToEndV.v
 theories/GirWasmEndToEndIns.v
 extraction/WasmBackendAssumptions.v

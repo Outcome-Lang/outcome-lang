@@ -12049,7 +12049,7 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
 
 val wasm_compile : int -> prog -> wasm_program option
 
-val counts_pro_v : int -> int list -> int list -> instr list
+val saves : int -> int list -> instr list
 
 val keep_low : int -> int -> instr list
 
