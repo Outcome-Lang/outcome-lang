@@ -37,8 +37,8 @@ limit="${APPBENCH_TIMEOUT:-180}"
   taskset -pc $$ || true
   printf 'mode=%s scales=%s backends=%s profiles=%s timeout_seconds=%s\n' \
     "$mode" "${scales[*]}" "${backends[*]}" "${profiles[*]}" "$limit"
-  printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
-    "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" \
+  printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_RECLAIM_MODE=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
+    "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" "${OL_WASM_RECLAIM_MODE:-host}" \
     "${OL_WASM_GAP:-unset}" "${OL_WASM_MAX_MEMORY:-unset}" "${OL_WASM_RETAIN:-default}"
   printf 'OL_SECONDARY_INDEX_ROWS=%s APPBENCH_CACHE_DIAGNOSTICS=%s APPBENCH_TICK_US=%s\n' \
     "${OL_SECONDARY_INDEX_ROWS:-default}" "${APPBENCH_CACHE_DIAGNOSTICS:-unset}" "${APPBENCH_TICK_US:-unset}"

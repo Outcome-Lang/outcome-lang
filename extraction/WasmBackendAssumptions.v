@@ -46,3 +46,20 @@ From OC Require Import GirIndex.
 Print Assumptions tick_ix_prog.
 Print Assumptions genwx_load_spec.
 Print Assumptions genwx_tick_spec.
+
+(** The in-module reclaim (theories/GirWasmReclaim*.v): the function
+    [add_reclaim] appends keeps the carried tables ([add_reclaim_sound],
+    for any module [add_reclaim] accepts), the appended function changes
+    no other invocation ([invoke_add_func]), and the end-to-end theorems
+    hold for the proved profile's module with it, a run of ticks with
+    reclaims between them included ([wasm_run_sound_r]). *)
+From OC Require Import GirWasmReclaimFuncs GirWasmReclaimSound GirWasmEndToEndReclaim.
+Check add_reclaim_sound.
+Check wasm_reclaim_sound.
+Check wasm_run_sound_r.
+Print Assumptions invoke_add_func.
+Print Assumptions add_reclaim_sound.
+Print Assumptions wasm_load_sound_r.
+Print Assumptions wasm_step_sound_r.
+Print Assumptions wasm_reclaim_sound.
+Print Assumptions wasm_run_sound_r.

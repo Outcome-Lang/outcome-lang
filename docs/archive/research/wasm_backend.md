@@ -426,6 +426,52 @@ OL_WASM_PROF=1 appbench.exe wasm PROFILE 1000      # module step time, reclaims
 OL_WASM_VARIANT=p appbench.exe wasm PROFILE 1000   # instruction counts
 ```
 
+### Step 2 done: in-module reclaim (2026-11-20, branch `speed/reclaim`)
+
+`GirWasmReclaim.add_reclaim` appends a `reclaim` function to a carried
+module. It runs the step's own keep code (`keep_tabs`, every table as an
+array result) twice with global 1 at 0, so every row buffer and string
+moves:
+
+1. Copy 1: from the old carried top up to global 0. The host raises
+   global 0 over the free memory first.
+2. Copy 2: when copy 1 kept every table and its size fits, back down from
+   `T` (the static data's end) up to the old top.
+
+Each copy's destination lies apart from everything its sources read. No
+copy overwrites a byte it has yet to read, so no overlapping move is
+needed. Both globals end at the last copy's cursor. When copy 2 cannot
+run, the function returns 0 and the host falls back to dump and load; the
+tables stay valid either way.
+
+Proved, closed under the global context, no new trust:
+
+- `GirWasmReclaimRun.copy_tabs_wp`: one copy keeps every table and moves
+  it below its cursor, or keeps its capacity, with capacities pairwise
+  apart.
+- `GirWasmReclaimSound.add_reclaim_sound`: for any module `add_reclaim`
+  accepts, a normal return keeps `carried_ready` with the same rows.
+  `add_reclaim` checks `T` against the headers and data segments itself.
+- `GirWasmReclaimFuncs.invoke_add_func`: the appended function changes no
+  other invocation.
+- `GirWasmEndToEndReclaim`: `wasm_load_sound_r`, `wasm_step_sound_r` and
+  `wasm_reclaim_sound`, and `wasm_run_sound_r` for ticks with reclaims
+  between them, at `wasm_compile_r` (`wasm_compile` with the reclaim).
+
+The proof uses the existing exact-execution lemmas (`move_tab_wp`,
+`moved_ctabF_gen`), not `keep_all_wp`. `keep_all_wp`'s invariant ties the
+gap's start to the move threshold (global 1). The reclaim needs threshold
+0 and a gap elsewhere, so it has its own invariant, `cM`.
+
+The runtime uses the reclaim by default (`OL_WASM_RECLAIM_MODE=host` for
+the old path). It applies only when every carried table has int, bool and
+unit columns (`word_col`). Strings are the same code but unproved: the scan
+part (`keep_str` with `ctabF_patch`) is left as a follow-up. genw's
+list-column caches (tally, ledger) fall back to dump and load, unless
+`OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
+those caches and sets the flags row as genw's load does, so the next step
+recomputes, as after a host reload.
+
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
 Read this before the section below: its plan for `suffix_save_obligation

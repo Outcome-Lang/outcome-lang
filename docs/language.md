@@ -3343,8 +3343,12 @@ What happens when something goes wrong, and the limits:
   loaded, at least 64 KiB. A step that needs more keeps everything it allocated instead,
   which only uses more memory until the next reclaim.
 - `OL_WASM_RECLAIM` (bytes): when the memory the tables hold, garbage included, passes
-  this, the server reads the tables out and loads them again, compact (by default when it
-  passes twice their size at the last load, at least 4 MiB).
+  this, the tables are compacted (by default when it passes twice their size at the last
+  load or compaction, at least 4 MiB). When every table has only `int`, `bool` and unit
+  columns, the module compacts them itself (proved: `theories/GirWasmReclaimSound.v`);
+  otherwise, or when the memory cannot hold the copy, the server reads the tables out and
+  loads them again. `OL_WASM_RECLAIM_MODE=host` always reads them out and loads them
+  again (for comparison).
 - `OL_WASM_PROF=1` prints, at exit, the steps run, the time spent in the module per step,
   and the reclaims with their time; each trapped step is printed when it happens.
 - With generated code of any kind, `ol run` runs ticks one at a time, not in parallel

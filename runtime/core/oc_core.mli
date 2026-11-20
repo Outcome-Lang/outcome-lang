@@ -10575,6 +10575,8 @@ type functype = vt list * vt list
 
 val wm_types : wmodule -> functype list
 
+val find_export : string -> (string * export_desc) list -> export_desc option
+
 val b : Big_int_Z.big_int -> char
 
 val uleb_aux : int -> Big_int_Z.big_int -> char list
@@ -12364,6 +12366,52 @@ val cstep_v :
 val compile_carried_v :
   prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
   list list -> ty list list -> wmodule option
+
+val reclaim_name : string
+
+val calls_below : int -> instr -> bool
+
+val calls_ok : wmodule -> bool
+
+val rc_p : int
+
+val rc_e : int
+
+val rc_s : int
+
+val rc_l : int
+
+val rc_d : int
+
+val rc_f : int
+
+val rc_q : int
+
+val rc_g : int
+
+val rc_t : int
+
+val rc_r : int
+
+val rc_tgs : ty list list -> gty list
+
+val copy_all : ty list list -> instr list
+
+val copy_back : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_func : Big_int_Z.big_int -> ty list list -> func
+
+val word_col : ty -> bool
+
+val add_func : wmodule -> string -> func -> wmodule
+
+val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val no_export : string -> wmodule -> bool
+
+val add_reclaim : wmodule -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list
