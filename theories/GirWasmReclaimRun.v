@@ -9,7 +9,7 @@
     schemas of integer, boolean and unit columns ([word_col]) a table's
     rows are its whole footprint, and [keep_tab] does nothing.
 
-    [copy_all_wp]: when every table's capacity lies apart from the
+    [copy_tabs_wp]: when every table's capacity lies apart from the
     destination [D, b) and from the headers, a normal end of the copy
     leaves every table holding its rows ([ctabF] from the headers), each
     one either moved (its capacity inside [D, d), [d] the final cursor) or
@@ -141,14 +141,10 @@ Hypothesis Hpg : b <= pg * page_size.
 Hypothesis HG1 : nth_error G0 1 = Some (V32 0).
 Hypothesis Hsz : forall k tk, nth_error sts k = Some tk -> msize (tab_ty tk) < 2 ^ 32.
 
-Hypothesis Val0 : forall k tk rk, nth_error sts k = Some tk -> nth_error rows k = Some rk ->
-  ctabF tab_base HB m0 L k tk rk.
 Hypothesis Out0 : forall k tk, nth_error sts k = Some tk ->
   outs D b (cbuf m0 k) (cend m0 k tk - cbuf m0 k).
 Hypothesis CapH0 : forall k tk, nth_error sts k = Some tk ->
   outs tab_base HB (cbuf m0 k) (cend m0 k tk - cbuf m0 k).
-Hypothesis CapD0 : forall k k' tk tk', k <> k' -> nth_error sts k = Some tk -> nth_error sts k' = Some tk' ->
-  capd m0 k k' tk tk'.
 
 Lemma words_nth : forall k tk, nth_error sts k = Some tk -> forallb word_col tk = true.
 Proof. intros k tk Ek. rewrite forallb_forall in Words. apply Words. eapply nth_error_In. exact Ek. Qed.

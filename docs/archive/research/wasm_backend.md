@@ -433,8 +433,9 @@ module. It runs the step's own keep code (`keep_tabs`, every table as an
 array result) twice with global 1 at 0, so every row buffer and string
 moves:
 
-1. Copy 1: from the old carried top up to global 0. The host raises
-   global 0 over the free memory first.
+1. Copy 1: from the old carried top up to global 0. The host first raises
+   global 0 by what copy 1 moves (each table's capacity, read from the
+   headers) and grows the memory to hold it.
 2. Copy 2: when copy 1 kept every table and its size fits, back down from
    `T` (the static data's end) up to the old top.
 
@@ -471,6 +472,62 @@ list-column caches (tally, ledger) fall back to dump and load, unless
 `OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
 those caches and sets the flags row as genw's load does, so the next step
 recomputes, as after a host reload.
+
+To prove strings (then `add_reclaim` takes `flat_col`), extend `cM` with
+one fact per string field of each table. The field's payload is either
+"copied", lying in `[D, d)` outside every capacity, or "old", with the
+field's two words and payload as at the copy's start. The old payloads
+avoid `[D, b)`, the headers and every initial capacity: that is
+`carried_ready`'s `cown` and `ins_payloads_out`, and for copy 2, copy 1's
+result. The frame below `D` then holds outside the initial capacities
+only, because `keep_tab` patches a kept table's fields in place. The data
+segments lie outside every capacity (`caps_apart`), so they still survive.
+
+The scan is `GirWasmCarriedTab.keep_tab_wp` with a row invariant. Each
+`keep_str_state` step is `GirWasmCarriedRowPatch.ctabF_patch`, when there
+is room, or the flag. Its `Pay` premise follows from the placement facts:
+copied payloads lie below the cursor, old ones apart from `[D, b)` and the
+table's capacity. `ctabF_word` becomes a `ctabF_flat` that also needs
+every payload outside the region. One edge case: when the destination is
+empty (`D = b`, copy 2 with `T` equal to the old top), a zero-length
+payload may be "copied" to a cursor inside a kept table's rows. That
+breaks `ctabF_patch`'s premise that the new payload lies outside the rows.
+Either show that this case cannot arise or handle empty strings
+separately. Expect about as much again as `GirWasmReclaimRun`.
+
+Measured at N=1000. Each row is the median of three alternating benchq
+launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,
+`bench_driver.sh`). The binary was 838eaf6; the baseline is the same
+binary with `OL_WASM_RECLAIM_MODE=host`, whose module is byte for byte
+7ac0a4f's. The container was pinned to CPU 5, because another agent's
+benchmarks held CPU 3; the machine was shared. Columns: trace average per
+tick in us, then reclaims in steps, then us per reclaim, before and after.
+
+| Path | Profile | Per tick | Reclaims | Each |
+|---|---|---:|---|---:|
+| skip (`wasm-skip`) | stock-change | 631 to 40.0 | 97/845 to 845/10,985 | 4,753 to 36.9 |
+| skip | sales-change | 956 to 247 | 32/390 to 146/1,326 | 8,295 to 122 |
+| skip | tally-change | 38,700 (falls back) | 52/130 | 25,278 |
+| skip, `OL_WASM_RECLAIM_DROP=1` | tally-change | 38,700 to 28,695 | 52/130 | 25,278 to 476 |
+| skip, `OL_WASM_RECLAIM_DROP=1` | ledger-change | 48,513 to 44,843 | 52/156 | 26,528 to 613 |
+| default (`wasm`) | stock-change | 1,472 to 883 | 39/338 to 39/507 | 4,994 to 60.8 |
+| default | sales-change | 2,377 to 1,418 | 19/234 to 25/234 | 9,543 to 243 |
+| default | ledger-change | 63,084 to 57,904 | 13/156 to 25/156 | 20,493 to 482 |
+| proved (`wasm-proved`) | stock-change | 1,972 to 800 | 84/338 to 84/507 | 4,915 to 61.6 |
+| proved | sales-change | 3,127 to 1,342 | 39/156 to 129/390 | 8,499 to 156 |
+
+Notes:
+- Step counts differ because appbench repeats faster cycles more often.
+- After an in-module reclaim the live size has no load image in it, so
+  the threshold (twice the live size) is lower and reclaims come more
+  often (ledger: 25 against 13).
+- tally and ledger still recompute every stratum after a drop reclaim, as
+  after a load. Most of their tick is the aggregate recompute (step 4).
+- inbox, feed and Friendzi carry strings, so they fall back to dump and
+  load until strings are proved.
+- An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
+  same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
+  274.
 
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 

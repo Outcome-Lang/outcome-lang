@@ -6,7 +6,9 @@
     tables satisfy the invariant every step starts from
     ([GirWasmCarriedStep.carried_ready]) leaves the same tables (the same
     rows, table for table) satisfying it again, with both globals at the
-    carried region's new top, and returns that top or 0. [T] is the
+    carried region's new top and one i32 result (the function returns that
+    top, or 0 when copy 2 did not run; the host reads 0 as "dump and load
+    instead", and the theorem holds whatever it returns). [T] is the
     static data's end: above the headers, with every data segment below
     it (what [compile_carried] gives the globals' initial value).
 
