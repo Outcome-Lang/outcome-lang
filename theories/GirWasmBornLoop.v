@@ -12,7 +12,7 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
   GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmBorn GirWasmCarriedLoadClose GirWasmCarriedPrefix
   GirWasmCarriedStepObl GirWasmSkipWOuter GirFuse GirWasmLoop GirWasmLoopSim GirWasmRFootLoop
-  GirWasmCarriedSuffixTab GirWasmPipeT.
+  GirWasmCarriedSuffixTab GirWasmPipeT WasmMerge WasmMergeV GirWasmPipe WasmLibStRAll.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -712,3 +712,135 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions while_birth.
+
+Theorem proj_var_run : forall L db Gs Rs n i g ts kg c te code c' M F cE G rho s st hp sf stf,
+  nth_error Rs g = Some (YT ts, kg) ->
+  cexp L db Gs Rs (XProj n i (XVar g)) c = Some (YA te, code, c') -> ext c' cE ->
+  minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists prec off, lslice (s_locals s) kg 1 = [V32 prec] /\ nth_error ts i = Some (YA te) /\
+    nth_error (offsets 0 ts) i = Some off /\ s_mem sf = s_mem s /\
+    stf = rev [V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + off) 4);
+               V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + (off + 4)) 4)] ++ st.
+Proof.
+  intros L db Gs Rs n i g ts kg c te code c' M F cE G rho s st hp sf stf Eg Comp Ext Inv Run.
+  cbn [cexp] in Comp. rewrite Eg in Comp. cbn [obind] in Comp.
+  destruct (Nat.eqb (length ts) n) eqn:Ln; [| discriminate].
+  destruct (nth_error ts i) as [ti|] eqn:Ei; [| discriminate].
+  destruct (nth_error (offsets 0 ts) i) as [off|] eqn:Eo; [| discriminate].
+  unfold fresh_vt in Comp. cbn [obind] in Comp. injection Comp as -> <- <-.
+  pose proof Inv as (_ & Ty & Ar & _ & Env & EnvR & BG0 & BG).
+  destruct (menv_nth _ _ _ _ _ _ _ EnvR Eg) as (vg & Evg & Rg). unfold gloc in Rg. cbn [fst snd] in Rg.
+  change (nflat (YT ts)) with 1%nat in Rg.
+  destruct (lslice (s_locals s) kg 1) as [|[prec|prec] [|]] eqn:Sl; destruct vg; cbn [rflat] in Rg; try contradiction.
+  destruct Rg as [Pp Fl].
+  destruct (flds_nth _ _ _ _ _ _ _ _ Fl Ei Eo) as (x & Ex & Rx).
+  assert (Ib : Z.to_N prec + off + 8 <= hp)
+    by (destruct x; cbn [rmem] in Rx; try contradiction; destruct Rx as [Ib _]; unfold inb in Ib; exact Ib).
+  pose proof (arena_facts _ _ _ Ar) as (Hm & _ & _).
+  exists prec, off. split; [reflexivity |]. split; [reflexivity |]. split; [first [reflexivity | exact Eo] |].
+  assert (Kg : (kg + 1 <= length (s_locals s))%nat).
+  { unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+    change (nflat (YT ts)) with 1%nat in B0.
+    destruct Ext as [[extra Ex'] _]. cbn [c_locals] in Ex'.
+    rewrite <- (length_map typeof (s_locals s)), Ty, Ex', !length_app. cbn [List.length]. lia. }
+  set (kp := length (c_locals c)).
+  assert (Tk : nth_error (map typeof (s_locals s)) kp = Some I32).
+  { rewrite Ty. destruct Ext as [[extra Ex'] _]. cbn [c_locals] in Ex'. rewrite Ex'. unfold kp.
+    rewrite <- app_assoc, nth_error_app2 by lia. rewrite Nat.sub_diag. reflexivity. }
+  rewrite nth_error_map in Tk. destruct (nth_error (s_locals s) kp) as [w0|] eqn:E0; [| discriminate].
+  injection Tk as T0.
+  assert (Kl : (kp < length (s_locals s))%nat) by (apply nth_error_Some; congruence).
+  assert (W : wp M (exec F M) (get_vars kg (nflat (YT ts)) ++ [ILocalSet kp] ++ load_at kp off (YA te)) s st
+    (fun s0 st0 => s_mem s0 = s_mem s /\
+       st0 = rev [V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + off) 4);
+                  V32 (ld (mem_bytes (s_mem s)) (Z.to_N prec + (off + 4)) 4)] ++ st)).
+  { apply wp_get_vars; [exact Kg |]. change (nflat (YT ts)) with 1%nat. rewrite Sl. cbn [rev app load_at].
+    apply wp_lset with (w := w0); [exact E0 | rewrite T0; reflexivity |].
+    apply wp_lget with (w := V32 prec); [cbn [with_locals s_locals]; apply nth_error_lset1_same; exact Kl |].
+    apply wp_load32; [exact Pp | cbn [with_locals s_mem]; lia |].
+    apply wp_lget with (w := V32 prec); [cbn [with_locals s_locals]; apply nth_error_lset1_same; exact Kl |].
+    apply wp_load32; [exact Pp | cbn [with_locals s_mem]; lia |].
+    apply wp_nil. cbn [with_locals s_mem]. split; reflexivity. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ W Run) as [Ms Out]. split; [exact Ms | exact Out].
+Qed.
+
+
+(** ** A round's tuple ([GirGen.round_tup] after its news' lets): a table's field *)
+
+(** A round's table component: the table before merged with the round's news. *)
+Definition round_comp (ts : list ty) (g r : nat) : ge :=
+  XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob g]; XVar r]].
+
+Lemma round_comp_tsf : forall ts g r, tsf [g] (round_comp ts g r).
+Proof.
+  intros ts g r. unfold round_comp. apply tsf_arr.
+  change (PMergeRows ts) with (mv_prim false ts). apply vsf_merge; [apply vsf_tolist | reflexivity].
+Qed.
+
+Theorem lets_round : forall ds es1 ts g r es2 db Gs Rs c t code c' M F cE G rho s st hp sf stf a kg tst off,
+  forallb okA ds = true -> forallb okA (es1 ++ es2) = true ->
+  nth_error Gs g = Some (YA (YT a), kg) -> forallb WasmRows.flat_col a = true ->
+  cexp proved_lib_st db Gs Rs (lets ds (XTup (es1 ++ round_comp ts g r :: es2))) c = Some (t, code, c') ->
+  ext c' cE -> minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  t = YT tst -> Forall (fun t => fb_indep t = true) tst -> nth_error (offsets 0 tst) (length es1) = Some off ->
+  forall hpf ws v, arena (s_globals sf) (s_mem sf) hpf -> stf = rev ws ++ st ->
+    geval G rho (lets ds (XTup (es1 ++ round_comp ts g r :: es2))) = Some v ->
+    fwords (mem_bytes (s_mem sf)) ws off = lslice (s_locals s) kg 2 \/
+    born_in (rlo (fwords (mem_bytes (s_mem sf)) ws off)) (rhi (msize (YT a)) (fwords (mem_bytes (s_mem sf)) ws off))
+      hp hpf (mem_bytes (s_mem sf)) t ws v.
+Proof.
+  induction ds as [|d ds IH]; intros es1 ts g r es2 db Gs Rs c t code c' M F cE G rho s st hp sf stf a kg tst off
+    Gd Ges Eg Fl Comp Ext Inv Run Et Fb Eoff hpf ws v Arf Stf Ev; subst t.
+  - (* the tuple *)
+    cbn [lets] in Comp, Ev.
+    assert (Good : forallb okA (es1 ++ round_comp ts g r :: es2) = true).
+    { rewrite forallb_app in Ges |- *. apply andb_true_iff in Ges as [G1 G2]. rewrite G1. cbn [forallb].
+      rewrite G2. reflexivity. }
+    destruct (tup_birth_f proved_lib_st proved_lib_st_ok proved_lib_st_okR es1 _ es2 db Gs Rs c tst code c' M F cE G rho s st hp sf stf
+      Good Comp Ext Inv Run Fb)
+      as (c1 & te & ce & c2 & s1 & st1 & h1 & s2 & h2 & we & ve & Ee & X2 & Inv1 & Gr1 & R2 & Gr2 & Eve & Rve & Ete & Fw & Birth).
+    assert (TyA : gtypedA Gs a [g]) by (intros g' [<- | []]; exists kg; exact Eg).
+    destruct (tsf_ty_A _ _ _ (round_comp_tsf ts g r) _ _ _ _ _ _ _ Fl TyA Ee) as [-> | ->].
+    { exfalso. exact (rflat_bot _ _ _ _ Rve). }
+    pose proof (Fw (YT a) off eq_refl Eoff hpf ws Arf Stf) as Fws. rewrite Fws. clear Fws.
+    destruct (tsf_prov db [g] _ (round_comp_tsf ts g r) Gs Rs c1 a (YA (YT a)) ce c2 M F cE G rho s1 st1 h1 s2
+      (rev we ++ st1) Fl (gtypedA_gtyped _ _ _ TyA) Ee X2 Inv1 R2) as (hp' & v' & ws' & Gr' & St' & Ev' & Rv' & TP).
+    apply GirWasmFootSim.rev_app_inj in St'. subst ws'.
+    rewrite Eve in Ev'. injection Ev' as <-.
+    assert (Eh : hp' = h2) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr2)))]).
+    subst hp'.
+    cbn [tprov] in TP.
+    destruct TP as [Bv | (g' & [<- | []] & [(t' & k' & Eg' & Ew) | (te' & k' & p & Eg' & Ep & Ew)])].
+    + (* born in the round *)
+      right. destruct (rflat_YA _ _ _ _ _ Rve) as (x & y & l & Ewe & _). subst we.
+      pose proof (born_in_vector _ _ _ _ _ _ _ Fl Bv Rve) as Bn.
+      pose proof Inv1 as (_ & _ & _ & [DB _] & _).
+      destruct Bn as (Lo & Hi & Fs).
+      destruct (Birth (Z.to_N x) (Z.to_N x + msize (YT a) * Z.to_N y)
+        ltac:(intros z Hz1 Hz2; left; lia) (conj Lo (conj Hi Fs)) hpf ws v Arf Stf Ev) as [Bb FsR].
+      cbn [rlo rhi]. split; [destruct Gr1 as (_ & _ & _ & [_ L1]); lia |]. split; [exact Bb | exact FsR].
+    + (* the table before *)
+      left. rewrite Eg in Eg'. injection Eg' as <- <-. change (nflat (YA (YT a))) with 2%nat in Ew.
+      rewrite Ew. pose proof Inv as (_ & _ & _ & _ & _ & _ & BG & _).
+      unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+      exact (lslice_frame _ _ _ _ _ (proj1 Gr1) B0).
+    + rewrite Eg in Eg'. discriminate Eg'.
+  - (* a news' let *)
+    cbn [lets] in Comp, Ev. cbn [forallb] in Gd. apply andb_true_iff in Gd as [Gd1 Gd2].
+    assert (Gb : okA (lets ds (XTup (es1 ++ round_comp ts g r :: es2))) = true).
+    { apply lets_okA; [exact Gd2 |]. cbn [okA]. rewrite forallb_app in Ges |- *.
+      apply andb_true_iff in Ges as [G1 G2]. rewrite G1. cbn [forallb]. rewrite G2. reflexivity. }
+    destruct (let_body_run proved_lib_st proved_lib_st_ok db Gs Rs d _ c _ code c' M F cE G rho s st hp sf stf
+      Gd1 Gb Comp Ext Inv Run) as (ta & k & c2 & cb & va & hb & sb & Eb & Invb & Grb & Rb & Eva).
+    cbn [geval] in Ev. rewrite Eva in Ev.
+    destruct (IH es1 ts g r es2 db Gs ((ta, k) :: Rs) c2 (YT tst) cb c' M F cE G (va :: rho) sb st hb sf stf a kg tst off
+      Gd2 Ges Eg Fl Eb Ext Invb Rb eq_refl Fb Eoff hpf ws v Arf Stf Ev) as [Keep | Born].
+    + left. rewrite Keep. pose proof Inv as (_ & _ & _ & _ & _ & _ & BG & _).
+      unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+      exact (lslice_frame _ _ _ _ _ (proj1 Grb) B0).
+    + right. destruct Born as (Lo & Hi & Fs). split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
+Qed.
+
+Timeout 300 Print Assumptions lets_round.
