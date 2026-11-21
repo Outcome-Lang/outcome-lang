@@ -1185,7 +1185,7 @@ Theorem while_birth_c : forall L, lib_ok alloc L -> lib_okR alloc L ->
        hp1 hp2 (mem_bytes (s_mem s2)) tb wb vb) ->
   forall M F G rho s st hp cE sf stf, ext c' cE -> minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
   seq (step M (exec F M)) code s st = ONormal sf stf ->
-  exists t0 k0 hpf v ws, nth_error Gs g0 = Some (t0, k0) /\
+  exists t0 k0 hpf v ws, nth_error Gs g0 = Some (t0, k0) /\ sub t0 ta = true /\
     stf = rev ws ++ st /\ grown (length (c_locals c)) hp s hpf sf /\
     geval G rho (XWhile en (XGlob g0) ec eb) = Some v /\ rflat (mem_bytes (s_mem sf)) hpf ta ws v /\
     lprov hp (fwords (mem_bytes (s_mem s)) (lslice (s_locals s) k0 (nflat t0)) off) sz off ta
@@ -1221,7 +1221,7 @@ Proof.
     ltac:(intros M0 F0 cE0 G0 rho0 s1 hp1 acc s2 wb hp2 vb; apply (HB _ _ _ _ _ Eb S3))
     M F G rho s st hp cE Ext Inv) as W.
   destruct (cl_wp_run _ _ _ _ _ _ _ _ W Run) as (hpf & v & ws & St & Gr & Ev & Rv & Lp).
-  exists ts, k0, hpf, v, ws. auto 7.
+  exists ts, k0, hpf, v, ws. auto 8.
 Qed.
 
 Timeout 300 Print Assumptions while_birth_c.
