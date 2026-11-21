@@ -1066,14 +1066,7 @@ Proof.
     exists (Rs' ++ [(ta, length (c_locals c1))]), c4, cb'. rewrite <- app_assoc. exact Eb.
 Qed.
 
-Lemma rflat_nobot_fields : forall m lim ts ws v, rflat m lim (YT ts) ws v -> Forall (fun t => t <> YBot) ts.
-Proof.
-  intros m lim ts ws v R. destruct (rflat_rec _ _ _ _ _ R) as (p & l & _ & _ & _ & Fl).
-  clear R. revert l Fl. generalize (Z.to_N p) as q. generalize 0 as off.
-  induction ts as [|t ts IH]; intros off q l Fl; [constructor |].
-  destruct l as [|x l]; cbn [flds] in Fl; [contradiction |]. destruct Fl as [Rx Fl].
-  constructor; [intros ->; destruct x; cbn [rmem] in Rx; contradiction | exact (IH _ _ _ Fl)].
-Qed.
+
 
 Timeout 300 Print Assumptions round_tup_types.
 Timeout 300 Print Assumptions round_tup_split.
