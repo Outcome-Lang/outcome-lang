@@ -289,6 +289,7 @@ theories/GirDeltaPage.v
 theories/GirDeltaPageSem.v
 theories/GirDeltaPageCode.v
 theories/GirDeltaPageWin.v
+theories/GirDeltaPageStrata.v
 theories/GirServer.v
 theories/Symbols.v
 theories/SymbolsGir.v
