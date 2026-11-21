@@ -308,7 +308,7 @@ Proof.
   assert (Eo1 : nth_error (offsets 0 tr1) (List.length es1) = Some offP) by (rewrite Les1, Eofs; exact EoffP).
   destruct (lets_round news1 es1 ts_idx T (kr - S idx) es2 db Gs1 [] c (YT tr1) cdr cr2 M F cE G1 [] s1 [] hr1 sr2
     (rev wsr) a kT tr1 offP Gnews Ges ET Fla Compr' X2r Inv1r Runr eq_refl Fb Eo1 hr2 wsr vr
-    (proj1 (proj2 (proj2 Grr))) (eq_sym (app_nil_r _)) Evr') as [KeepR | BornR].
+    (proj1 (proj2 (proj2 Grr))) (eq_sym (app_nil_r _)) Evr') as [KeepR | [BornR _]].
   - (* the first round kept the table before *)
     destruct Lp as [KeepL | BornL].
     + left. rewrite HR, HP, HL, KeepL, HW0, <- HRr. exact KeepR.

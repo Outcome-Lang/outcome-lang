@@ -187,6 +187,9 @@ Theorem tup_birth_f : forall L, lib_ok alloc L -> lib_okR alloc L ->
     (forall te' off, te = YA te' -> nth_error (offsets 0 ts) (length es1) = Some off ->
        forall hpf ws, arena (s_globals sf) (s_mem sf) hpf -> stf = rev ws ++ st ->
          fwords (mem_bytes (s_mem sf)) ws off = we) /\
+    (forall d td off', (d < length es1)%nat -> nth_error ts d = Some (YA td) -> nth_error (offsets 0 ts) d = Some off' ->
+       forall hpf ws, arena (s_globals sf) (s_mem sf) hpf -> stf = rev ws ++ st ->
+         rhi (msize td) (fwords (mem_bytes (s_mem sf)) ws off') <= h1) /\
     (forall a b, outs a b db (N.of_nat (length (c_data cE))) -> born_in a b h1 h2 (mem_bytes (s_mem s2)) te we ve ->
        forall hpf ws v, arena (s_globals sf) (s_mem sf) hpf -> stf = rev ws ++ st ->
          geval G rho (XTup (es1 ++ e :: es2)) = Some v ->
@@ -298,6 +301,54 @@ Proof.
     subst we.
     destruct (fbytes_ya_ld _ _ _ _ _ Rd Px ltac:(lia)) as [L0 L4].
     cbn [fwords]. rewrite N2Z.id, L0, L4. reflexivity. }
+  split.
+  { intros dd td off' Ldd Etd Eoff hpf ws Arf Stf.
+    destruct (rflats_split _ _ _ _ _ Rs1) as (Ew1 & Tw1 & Lv1 & Hv1).
+    destruct (rflats_split _ _ _ _ _ Rs2) as (Ew2 & Tw2 & Lv2 & Hv2).
+    set (wl := split_ws ts1 wss1 ++ [we] ++ split_ws ts2 wss2).
+    assert (Cw : concat wl = wss1 ++ we ++ wss2).
+    { unfold wl. rewrite !concat_app. cbn [concat]. rewrite app_nil_r, <- Ew1, <- Ew2. reflexivity. }
+    assert (Lsw1 : List.length (split_ws ts1 wss1) = List.length ts1).
+    { pose proof (Forall2_length Tw1) as LL. lia. }
+    assert (Lts1 : List.length ts1 = List.length es1) by exact (cexps_length _ _ _ _ _ _ _ _ _ E1).
+    assert (Mo13 : mono (mem_bytes (s_mem s1)) (mem_bytes (s_mem s3)) h1 h3)
+      by (eapply mono_trans; [exact (proj2 (proj2 (proj2 Gr2))) | exact (proj2 (proj2 (proj2 Gr3)))]).
+    assert (Wm : wp M (exec F M) mk s3 (rev (concat wl) ++ st) (fun s' st' =>
+      map typeof (s_locals s') = c_locals cE /\
+      grown (length (c_locals c4)) h3 s3 (h3 + msize (YT (ts1 ++ te :: ts2))) s' /\
+      st' = V32 (Z.of_N h3) :: st /\ wfields (mem_bytes (s_mem s')) (ts1 ++ te :: ts2) wl h3 0)).
+    { apply (mk_record_wf _ _ _ _ Em M F s3 st h3 cE wl (vs1 ++ ve :: vs2) Ext (mod_ok_alloc _ _ _ Mod) Ty3
+        (proj1 (proj2 (proj2 Gr3))) Fb).
+      - unfold wl. apply Forall2_app; [exact Tw1 |]. constructor; [exact (rflat_shape _ _ _ _ _ Rve) | exact Tw2].
+      - rewrite !length_app. cbn [List.length]. lia.
+      - intros d t0 w0 v0 E1d E2d E3d.
+        destruct (Nat.lt_ge_cases d (List.length ts1)) as [Ld | Ld].
+        + rewrite nth_error_app1 in E1d by lia. unfold wl in E2d. rewrite nth_error_app1 in E2d by lia.
+          rewrite nth_error_app1 in E3d by lia.
+          eapply rflat_mono; [exact Mo13 | exact (Hv1 d t0 w0 v0 E1d E2d E3d)].
+        + rewrite nth_error_app2 in E1d by lia. unfold wl in E2d. rewrite nth_error_app2 in E2d by lia.
+          rewrite nth_error_app2 in E3d by lia.
+          rewrite Lsw1 in E2d. rewrite Lv1 in E3d.
+          destruct (d - List.length ts1)%nat as [|d'] eqn:Ed.
+          * cbn in E1d, E2d, E3d.
+            repeat match goal with H : Some _ = Some _ |- _ => injection H; clear H; intros end. subst.
+            eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr3))) | exact Rve].
+          * cbn [nth_error app] in E1d, E2d, E3d.
+            exact (Hv2 d' t0 w0 v0 E1d E2d E3d). }
+    rewrite Stk, <- Cw in R4.
+    destruct (cl_wp_run _ _ _ _ _ _ _ _ Wm R4) as (_ & Gr4 & Out & Wf).
+    rewrite Stf in Out. change (V32 (Z.of_N h3) :: st) with (rev [V32 (Z.of_N h3)] ++ st) in Out.
+    apply GirWasmFootSim.rev_app_inj in Out. subst ws.
+    assert (Etd' : nth_error ts1 dd = Some (YA td)) by (rewrite nth_error_app1 in Etd by lia; exact Etd).
+    destruct (nth_error (split_ws ts1 wss1) dd) as [wd|] eqn:Ewd; [| apply nth_error_None in Ewd; lia].
+    destruct (nth_error vs1 dd) as [vd|] eqn:Evd; [| apply nth_error_None in Evd; apply nth_error_Some_length' in Etd'; lia].
+    pose proof (Hv1 dd _ _ _ Etd' Ewd Evd) as Rd1.
+    assert (Ewd' : nth_error wl dd = Some wd) by (unfold wl; rewrite nth_error_app1 by lia; exact Ewd).
+    pose proof (wfields_nth _ _ _ _ _ _ _ _ _ Wf Etd Ewd' Eoff) as Rd.
+    destruct (rflat_YA _ _ _ _ _ Rd1) as (x & y & l & Ewe & _ & Px & (Cy & C32) & Inb & _).
+    subst wd.
+    destruct (fbytes_ya_ld _ _ _ _ _ Rd Px ltac:(lia)) as [L0 L4].
+    cbn [fwords rhi]. rewrite N2Z.id, L0, L4. unfold inb in Inb. subst y. replace (Z.to_N (Z.of_nat (length l))) with (N.of_nat (length l)) by lia. exact Inb. }
   intros a b Data (Lo & Hi & Fe) hpf ws v Arf Stf Ev.
   (* the components after: fsR against the born rows *)
   assert (Le1 : hp <= h1) by exact (proj2 (proj2 (proj2 (proj2 Gr1)))).
@@ -784,7 +835,9 @@ Theorem lets_round : forall ds es1 ts g r es2 db Gs Rs c t code c' M F cE G rho 
     geval G rho (lets ds (XTup (es1 ++ round_comp ts g r :: es2))) = Some v ->
     fwords (mem_bytes (s_mem sf)) ws off = lslice (s_locals s) kg 2 \/
     born_in (rlo (fwords (mem_bytes (s_mem sf)) ws off)) (rhi (msize (YT a)) (fwords (mem_bytes (s_mem sf)) ws off))
-      hp hpf (mem_bytes (s_mem sf)) t ws v.
+      hp hpf (mem_bytes (s_mem sf)) t ws v /\
+    (forall d td off', (d < length es1)%nat -> nth_error tst d = Some (YA td) -> nth_error (offsets 0 tst) d = Some off' ->
+       rhi (msize td) (fwords (mem_bytes (s_mem sf)) ws off') <= rlo (fwords (mem_bytes (s_mem sf)) ws off)).
 Proof.
   induction ds as [|d ds IH]; intros es1 ts g r es2 db Gs Rs c t code c' M F cE G rho s st hp sf stf a kg tst off
     Gd Ges Eg Fl Comp Ext Inv Run Et Fb Eoff hpf ws v Arf Stf Ev; subst t.
@@ -795,7 +848,7 @@ Proof.
       rewrite G2. reflexivity. }
     destruct (tup_birth_f proved_lib_st proved_lib_st_ok proved_lib_st_okR es1 _ es2 db Gs Rs c tst code c' M F cE G rho s st hp sf stf
       Good Comp Ext Inv Run Fb)
-      as (c1 & te & ce & c2 & s1 & st1 & h1 & s2 & h2 & we & ve & Ee & X2 & Inv1 & Gr1 & R2 & Gr2 & Eve & Rve & Ete & Fw & Birth).
+      as (c1 & te & ce & c2 & s1 & st1 & h1 & s2 & h2 & we & ve & Ee & X2 & Inv1 & Gr1 & R2 & Gr2 & Eve & Rve & Ete & Fw & Pfx & Birth).
     assert (TyA : gtypedA Gs a [g]) by (intros g' [<- | []]; exists kg; exact Eg).
     destruct (tsf_ty_A _ _ _ (round_comp_tsf ts g r) _ _ _ _ _ _ _ Fl TyA Ee) as [-> | ->].
     { exfalso. exact (rflat_bot _ _ _ _ Rve). }
@@ -815,7 +868,10 @@ Proof.
       destruct Bn as (Lo & Hi & Fs).
       destruct (Birth (Z.to_N x) (Z.to_N x + msize (YT a) * Z.to_N y)
         ltac:(intros z Hz1 Hz2; left; lia) (conj Lo (conj Hi Fs)) hpf ws v Arf Stf Ev) as [Bb FsR].
-      cbn [rlo rhi]. split; [destruct Gr1 as (_ & _ & _ & [_ L1]); lia |]. split; [exact Bb | exact FsR].
+      split.
+      { cbn [rlo rhi]. split; [destruct Gr1 as (_ & _ & _ & [_ L1]); lia |]. split; [exact Bb | exact FsR]. }
+      intros d td off' Ld Etd Eo'. pose proof (Pfx d td off' Ld Etd Eo' hpf ws Arf Stf) as Bd.
+      cbn [rlo]. lia.
     + (* the table before *)
       left. rewrite Eg in Eg'. injection Eg' as <- <-. change (nflat (YA (YT a))) with 2%nat in Ew.
       rewrite Ew. pose proof Inv as (_ & _ & _ & _ & _ & _ & BG & _).
@@ -835,7 +891,8 @@ Proof.
     + left. rewrite Keep. pose proof Inv as (_ & _ & _ & _ & _ & _ & BG & _).
       unfold mbound in BG. rewrite Forall_forall in BG. pose proof (BG _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
       exact (lslice_frame _ _ _ _ _ (proj1 Grb) B0).
-    + right. destruct Born as (Lo & Hi & Fs). split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
+    + right. destruct Born as ((Lo & Hi & Fs) & Pre).
+      split; [| exact Pre]. split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
 Qed.
 
 Timeout 300 Print Assumptions lets_round.
@@ -1148,7 +1205,7 @@ Proof.
     ltac:(rewrite Eoffs, Les1; exact Eoff) hp2 wb vb Ar2 ltac:(rewrite app_nil_r; reflexivity)
     ltac:(rewrite <- Evb, <- Esplit; exact Ev)) as [Keep | Born].
   - left. rewrite Keep, Skm. reflexivity.
-  - right. destruct Born as (Lo & Hi & Fs). split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
+  - right. destruct Born as ((Lo & Hi & Fs) & _). split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
 Qed.
 
 Timeout 300 Print Assumptions rec_body_step.
