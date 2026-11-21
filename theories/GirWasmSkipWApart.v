@@ -355,7 +355,45 @@ Proof.
   unfold fapart in Apd. rewrite <- Ew, <- Ew' in Apd. cbn [rlo rhi] in Apd. unfold cap_hi. exact Apd.
 Qed.
 
+
+Local Notation otout := (tout db M F cE ds Gs0 G0 c0 Gsf cf s0 sd h0).
+
+(** Two next tables of different owners (their births at definitions
+    in disjoint sets) are apart: carried tables by the carried tables'
+    own separation, a carried one and a born one by the start's top, two
+    born ones by [dev_order]. *)
+Theorem tout_apart : forall (J J' : nat -> Prop) k k' tk tk' pt ct pt' ct',
+  otout J k tk pt ct -> otout J' k' tk' pt' ct' -> (forall j, J j -> J' j -> False) ->
+  ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) ->
+   (Z.to_N pt' = ldN (mem_bytes (s_mem sd)) (tab_hdr k') /\ ct' = ld (mem_bytes (s_mem sd)) (tab_hdr k' + 4) 4) ->
+   iapart (Z.to_N pt) (cap_hi tk pt ct) (Z.to_N pt') (cap_hi tk' pt' ct')) ->
+  ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) ->
+   cap_hi tk pt ct <= h0) ->
+  ((Z.to_N pt' = ldN (mem_bytes (s_mem sd)) (tab_hdr k') /\ ct' = ld (mem_bytes (s_mem sd)) (tab_hdr k' + 4) 4) ->
+   cap_hi tk' pt' ct' <= h0) ->
+  iapart (Z.to_N pt) (cap_hi tk pt ct) (Z.to_N pt') (cap_hi tk' pt' ct').
+Proof.
+  intros J J' k k' tk tk' pt ct pt' ct'
+    [C1 | (j & d & Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Jj & Dev & Lo & Hi & _)]
+    [C2 | (j' & d' & Gs1' & c1' & G1' & s1' & h1' & t' & cd' & c2' & s2' & h2' & ws' & v' & Jj' & Dev' & Lo' & Hi' & _)]
+    Dis CC B1 B2.
+  - exact (CC C1 C2).
+  - pose proof (B1 C1) as Bc.
+    destruct (ofinal Dev') as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & L01 & _).
+    unfold iapart. lia.
+  - pose proof (B2 C2) as Bc.
+    destruct (ofinal Dev) as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & L01 & _).
+    unfold iapart. lia.
+  - destruct (Nat.lt_total j j') as [Ljj | [Ejj | Ljj]].
+    + pose proof (dev_order _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev Dev' Ljj) as O.
+      unfold iapart. lia.
+    + subst j'. exfalso. exact (Dis j Jj Jj').
+    + pose proof (dev_order _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev' Dev Ljj) as O.
+      unfold iapart. lia.
+Qed.
+
 End OuterApart.
 
 Timeout 300 Print Assumptions dev_order.
 Timeout 300 Print Assumptions heads_pair.
+Timeout 300 Print Assumptions tout_apart.

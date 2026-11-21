@@ -758,11 +758,18 @@ Qed.
 
 (** Table [k]'s array at the end ([pt], [ct]): its carried rows (the
     header's at the end), or born during some definition's run. *)
-Definition tout (k : nat) (tk : list ty) (pt ct : Z) : Prop :=
+Definition tout (J : nat -> Prop) (k : nat) (tk : list ty) (pt ct : Z) : Prop :=
   (Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4)
-  \/ exists j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
+  \/ exists j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v, J j /\
        dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v /\
        born_in (Z.to_N pt) (cap_hi tk pt ct) h1 h2 (mem_bytes (s_mem s2)) t ws v.
+
+Lemma tout_weaken : forall (J J' : nat -> Prop) k tk pt ct, (forall j, J j -> J' j) -> tout J k tk pt ct -> tout J' k tk pt ct.
+Proof.
+  intros J J' k tk pt ct H [C | (j & d & Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Jj & R)];
+    [left; exact C | right].
+  exists j, d, Gs1, c1, G1, s1, h1, t, cd, c2, s2, h2, ws, v. exact (conj (H j Jj) R).
+Qed.
 
 Lemma dev_parts : forall j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v,
   dev j d Gs1 c1 G1 s1 h1 t cd c2 s2 h2 ws v ->
@@ -837,7 +844,7 @@ Theorem enc_tout : forall T tk kT dT gk kk k pt ct,
   nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
   forallb flat_col tk = true ->
   nth_error Gsf T = Some (YA (tab_ty tk), kT) -> lslice (s_locals sd) kT 2 = [V32 pt; V32 ct] ->
-  tout k tk pt ct.
+  tout (fun j => (List.length Gs0 + j)%nat = T) k tk pt ct.
 Proof.
   intros T tk kT dT gk kk k pt ct LT EdT Pt Lgk Egk Slot Hdr Fl ET WT.
   set (jT := (T - List.length Gs0)%nat) in *.
@@ -860,7 +867,7 @@ Proof.
   cbn [tprov tab_ty] in TP.
   destruct TP as [Born | (g & [<- | []] & [(t' & k' & Eg & Ew) | (te & k' & p & Eg & Ep & Ew)])].
   - right. exists jT, dT, Gs1, c1, G1, s1, h1, (YA (tab_ty tk)), cd, c2, s2, h2, [V32 pt; V32 ct], v.
-    split; [exact Dev |].
+    split; [unfold jT; lia |]. split; [exact Dev |].
     exact (born_in_vector _ _ _ _ _ _ _ (tab_ty_flat_cols' _ Fl) Born Rv).
   - rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev gk Lgk), Egk in Eg. injection Eg as <- <-.
     change (nflat (YRef (tab_ty tk))) with 1%nat in Ew.
@@ -897,22 +904,22 @@ Proof. reflexivity. Qed.
     a skip tuple, whose kept side is the view of the carried table and
     whose computed side is [cgk_one]'s, a table pipeline over the encoded
     table (the carried one, merged with the inputs) or a head of rules. *)
-Theorem state_tout : forall ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct,
+Theorem state_tout : forall ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct T kT dT,
   nth_error ds ji = Some (XProj n3 0 (XGlob (List.length Gs0 + jb))) -> (jb < ji)%nat ->
   nth_error ds jb = Some (XIf (XGlob gd) (glets dsi (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]))
                                  (XTup [XGlob (List.length Gs0 + jc); XNil; XNil])) ->
   (jc < jb)%nat -> nth_error ds jc = Some (view gk) ->
   nth_error dsi jn = Some dN ->
-  ((exists T kT dT, tsf [T] dN /\ (List.length Gs0 <= T < List.length Gs0 + jb)%nat /\
+  ((tsf [T] dN /\ (List.length Gs0 <= T < List.length Gs0 + jb)%nat /\
       nth_error Gsf T = Some (YA (tab_ty tk), kT) /\ nth_error ds (T - List.length Gs0) = Some dT /\ tsf [gk] dT) \/
    (exists C rs h, cg_head C rs h XNil = Some dN)) ->
   (gk < List.length Gs0)%nat -> nth_error Gs0 gk = Some (YRef (tab_ty tk), kk) ->
   nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
   forallb flat_col tk = true ->
   nth_error Gsf (List.length Gs0 + ji) = Some (YA (tab_ty tk), li) -> lslice (s_locals sd) li 2 = [V32 pt; V32 ct] ->
-  tout k tk pt ct.
+  tout (fun j => j = jb \/ (List.length Gs0 + j)%nat = T) k tk pt ct.
 Proof.
-  intros ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct Ei Lbi Eb Lcb Ec EdN HdN Lgk Egk Slot Hdr Fl Eti Wi.
+  intros ji jb jc jn n3 gd dsi dN ad dl gk kk k tk li pt ct T kT dT Ei Lbi Eb Lcb Ec EdN HdN Lgk Egk Slot Hdr Fl Eti Wi.
   assert (LG0 : List.length Gs0 = List.length G0) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
   (* the projection *)
   destruct (dev_exists ji _ Ei) as (Gs1i & c1i & G1i & s1i & h1i & ti & cdi & c2i & s2i & h2i & wsi & vi & Devi).
@@ -1062,9 +1069,9 @@ Proof.
     (* the definition's words: born there, or the encoded table's *)
     assert (Fl' : forallb WasmRows.flat_col (map ty_gty tk) = true) by exact (tab_ty_flat_cols' _ Fl).
     assert (BornT : born_in (Z.to_N pN) (cap_hi tk pN cN) h1n h2n (mem_bytes (s_mem s2n)) (YA x) [V32 pN; V32 cN] vd
-       \/ exists T kT dT, (List.length Gs0 <= T < List.length Gs0 + jb)%nat /\ nth_error Gsf T = Some (YA (tab_ty tk), kT) /\
-             nth_error ds (T - List.length Gs0) = Some dT /\ tsf [gk] dT /\ lslice (s_locals sd) kT 2 = [V32 pN; V32 cN]).
-    { destruct HdN as [(T & kT & dT & PT & LT & ET & EdT & PdT) | (C & rs & h & Head)].
+       \/ ((List.length Gs0 <= T < List.length Gs0 + jb)%nat /\ nth_error Gsf T = Some (YA (tab_ty tk), kT) /\
+             nth_error ds (T - List.length Gs0) = Some dT /\ tsf [gk] dT /\ lslice (s_locals sd) kT 2 = [V32 pN; V32 cN])).
+    { destruct HdN as [(PT & LT & ET & EdT & PdT) | (C & rs & h & Head)].
       - (* a table pipeline over the encoded table *)
         assert (ETb : nth_error Gs1b T = Some (YA (tab_ty tk), kT))
           by (rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb T ltac:(lia)); exact ET).
@@ -1082,7 +1089,7 @@ Proof.
         cbn [tprov tab_ty] in TP.
         destruct TP as [Bv | (g & [<- | []] & [(t' & k' & Eg & Ew) | (te & k' & p & Eg & Ep & Ew)])].
         + left. exact (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rvdn).
-        + right. rewrite ETn in Eg. injection Eg as <- <-. exists T, kT, dT.
+        + right. rewrite ETn in Eg. injection Eg as <- <-.
           split; [lia |]. split; [exact ET |]. split; [exact EdT |]. split; [exact PdT |].
           pose proof Inv1b as (_ & _ & _ & _ & _ & _ & BGb & _).
           unfold mbound in BGb. rewrite Forall_forall in BGb. pose proof (BGb _ (nth_error_In _ _ ETb)) as B0. cbn [fst snd] in B0.
@@ -1104,12 +1111,14 @@ Proof.
         assert (Eh : hp' = h2n) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr2n)))]).
         subst hp'.
         left. exact (born_in_vector _ _ _ _ _ _ (GA rows) Fl' Bv Rv'). }
-    destruct BornT as [Bn | (T & kT & dT & LT & ET & EdT & PdT & WT)];
-      [| exact (enc_tout T tk kT dT gk kk k pN cN ltac:(lia) EdT PdT Lgk Egk Slot Hdr Fl ET WT)].
+    destruct BornT as [Bn | (LT & ET & EdT & PdT & WT)];
+      [| exact (tout_weaken _ _ _ _ _ _ (fun j E => or_intror E)
+                 (enc_tout T tk kT dT gk kk k pN cN ltac:(lia) EdT PdT Lgk Egk Slot Hdr Fl ET WT))].
     (* born during the computed side: the skip tuple's value is fsR against it *)
     right. exists jb, (XIf (XGlob gd) (glets dsi (XTup [XGlob (List.length Gs0 + jb + jn); ad; dl]))
                                  (XTup [XGlob (List.length Gs0 + jc); XNil; XNil])), Gs1b, c1b, G1b, s1b, h1b,
       (YT (YA (tab_ty tk) :: tsb')), cdb, c2b, s2b, h2b, [V32 (Z.of_N hp1)], vb.
+    split; [left; reflexivity |].
     split; [exact Devb |].
     assert (Data : outs (Z.to_N pN) (cap_hi tk pN cN) db (N.of_nat (List.length (c_data cE)))).
     { pose proof Inv1n as (_ & _ & _ & [DB _] & _). destruct Bn as (Lo & _).
@@ -1162,7 +1171,7 @@ Theorem parr_list_tout : forall jf e tk lf pt ct k,
      cexp proved_lib_st db Gs1 [] e c1 = Some (t, ce, ci) -> t = YBot \/ exists u, t = YL u) ->
   forallb flat_col tk = true ->
   nth_error Gsf (List.length Gs0 + jf) = Some (YA (tab_ty tk), lf) -> lslice (s_locals sd) lf 2 = [V32 pt; V32 ct] ->
-  tout k tk pt ct.
+  tout (fun j => j = jf) k tk pt ct.
 Proof.
   intros jf e tk lf pt ct k Ef Te Fl Etf Wf.
   destruct (dev_exists jf _ Ef) as (Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Dev).
@@ -1191,18 +1200,18 @@ Proof.
   assert (Eh : hp' = h2) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr1)))]).
   subst hp'.
   right. exists jf, (XPrim PArr [e]), Gs1, c1, G1, s1, h1, (YA (tab_ty tk)), cd, c2, s2, h2, [V32 pt; V32 ct], v.
-  split; [exact Dev |]. exact (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rv).
+  split; [reflexivity |]. split; [exact Dev |]. exact (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rv).
 Qed.
 
 (** From where table [k]'s array comes from to its footprint at the end. *)
-Theorem tout_fpreR : forall k tk pt ct, tout k tk pt ct ->
+Theorem tout_fpreR : forall J k tk pt ct, tout J k tk pt ct ->
   ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) ->
      fpreR (Z.to_N pt) (cap_hi tk pt ct) proved_lib_st db M cE Gs0 [] G0 [] (List.length (c_locals c0)) h0 s0) ->
   ((Z.to_N pt = ldN (mem_bytes (s_mem sd)) (tab_hdr k) /\ ct = ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4) \/
    h0 <= Z.to_N pt) /\
   fpreR (Z.to_N pt) (cap_hi tk pt ct) proved_lib_st db M cE Gsf [] Gf [] (List.length (c_locals cf)) hd sd.
 Proof.
-  intros k tk pt ct [Car | (j & d & Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & Dev & Born)] Start.
+  intros J k tk pt ct [Car | (j & d & Gs1 & c1 & G1 & s1 & h1 & t & cd & c2 & s2 & h2 & ws & v & _ & Dev & Born)] Start.
   - split; [left; exact Car |]. exact (defs_fpreR_after _ _ (Start Car)).
   - destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Dev) as (_ & _ & Inv1 & _ & _ & _ & _ & Gr01).
     pose proof Inv1 as (_ & _ & _ & [DB _] & _).
@@ -1217,7 +1226,7 @@ Qed.
     a projection of the skip tuple, whose kept side is a record of views
     of the carried tables and whose computed side a record of the heads'
     definitions, each a table pipeline over the head's table before. *)
-Theorem heads_tout : forall ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT,
+Theorem heads_tout : forall (Jt : nat -> Prop) ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT,
   nth_error ds ji = Some (XProj nh idx (XGlob (List.length Gs0 + jb))) -> (jb < ji)%nat ->
   nth_error ds jb = Some (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))) ->
   nth_error Ts idx = Some (List.length Gs0 + jb + jn)%nat -> nth_error Cs idx = Some (List.length Gs0 + jc)%nat ->
@@ -1225,14 +1234,14 @@ Theorem heads_tout : forall ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt 
   (jc < jb)%nat -> nth_error ds jc = Some (view gk) ->
   nth_error dsi jn = Some dN ->
   tsf [T] dN -> (List.length Gs0 <= T < List.length Gs0 + jb)%nat -> nth_error Gsf T = Some (YA (tab_ty tk), kT) ->
-  (forall p c, lslice (s_locals sd) kT 2 = [V32 p; V32 c] -> tout k tk p c) ->
+  (forall p c, lslice (s_locals sd) kT 2 = [V32 p; V32 c] -> tout Jt k tk p c) ->
   (gk < List.length Gs0)%nat -> nth_error Gs0 gk = Some (YRef (tab_ty tk), kk) ->
   nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
   forallb flat_col tk = true ->
   nth_error Gsf (List.length Gs0 + ji) = Some (YA (tab_ty tk), li) -> lslice (s_locals sd) li 2 = [V32 pt; V32 ct] ->
-  tout k tk pt ct.
+  tout (fun j => Jt j \/ j = jb) k tk pt ct.
 Proof.
-  intros ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT Ei Lbi Eb ETs ECs HCs Lcb Ec EdN PT LT ET HT
+  intros Jt ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT Ei Lbi Eb ETs ECs HCs Lcb Ec EdN PT LT ET HT
     Lgk Egk Slot Hdr Fl Eti Wi.
   assert (LG0 : List.length Gs0 = List.length G0) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
   (* the projection *)
@@ -1413,7 +1422,7 @@ Proof.
       pose proof (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rvdn) as Bn.
       right. exists jb, (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))), Gs1b, c1b, G1b, s1b, h1b,
         (YT tsb), cdb, c2b, s2b, h2b, [V32 (Z.of_N hb)], vb.
-      split; [exact Devb |].
+      split; [right; reflexivity |]. split; [exact Devb |].
       assert (Data : outs (Z.to_N pN) (cap_hi tk pN cN) db (N.of_nat (List.length (c_data cE)))).
       { pose proof Inv1n as (_ & _ & _ & [DB _] & _). destruct Bn as (Lo & _).
         intros y Hy1 Hy2. left. lia. }
@@ -1434,7 +1443,7 @@ Proof.
       split; [lia |]. split; [exact Bb | exact FsR'].
     + (* the head's table before *)
       rewrite ETn in Eg. injection Eg as <- <-.
-      apply HT.
+      apply (tout_weaken Jt); [intros j0 E0; left; exact E0 |]. apply HT.
       pose proof Inv1b as (_ & _ & _ & _ & _ & _ & BGb & _).
       unfold mbound in BGb. rewrite Forall_forall in BGb. pose proof (BGb _ (nth_error_In _ _ ETb)) as B0. cbn [fst snd] in B0.
       change (nflat (YA (tab_ty tk))) with 2%nat in B0, Ew.
@@ -1473,14 +1482,14 @@ Proof.
     + rewrite <- Ec'. apply ld_ext. intros x Hx. apply Hdrsd. lia.
 Qed.
 
-Theorem skip_proj_tout : forall ji jb jc nh idx gd dsi Ts Cs gk kk k tk li pt ct T kT,
+Theorem skip_proj_tout : forall (Jt : nat -> Prop) ji jb jc nh idx gd dsi Ts Cs gk kk k tk li pt ct T kT,
   nth_error ds ji = Some (XProj nh idx (XGlob (List.length Gs0 + jb))) -> (jb < ji)%nat ->
   nth_error ds jb = Some (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))) ->
   nth_error Cs idx = Some (List.length Gs0 + jc)%nat ->
   (forall g, In g Cs -> (g < List.length Gs0 + jb)%nat /\ exists te kg, nth_error Gsf g = Some (YA te, kg)) ->
   (jc < jb)%nat -> nth_error ds jc = Some (view gk) ->
   (List.length Gs0 <= T < List.length Gs0 + jb)%nat -> nth_error Gsf T = Some (YA (tab_ty tk), kT) ->
-  (forall p c, lslice (s_locals sd) kT 2 = [V32 p; V32 c] -> tout k tk p c) ->
+  (forall p c, lslice (s_locals sd) kT 2 = [V32 p; V32 c] -> tout Jt k tk p c) ->
   (forall c tst ca c2 Gs1 G1 s1 h1 s3 hp3 ws v off,
      List.length Gs1 = (List.length Gs0 + jb)%nat -> (forall g, (g < List.length Gs1)%nat -> nth_error Gs1 g = nth_error Gsf g) ->
      cexp proved_lib_st db Gs1 [] (glets dsi (XTup (map XGlob Ts))) c = Some (YT tst, ca, c2) -> ext c2 cE ->
@@ -1498,9 +1507,9 @@ Theorem skip_proj_tout : forall ji jb jc nh idx gd dsi Ts Cs gk kk k tk li pt ct
   nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
   forallb flat_col tk = true ->
   nth_error Gsf (List.length Gs0 + ji) = Some (YA (tab_ty tk), li) -> lslice (s_locals sd) li 2 = [V32 pt; V32 ct] ->
-  tout k tk pt ct.
+  tout (fun j => Jt j \/ j = jb) k tk pt ct.
 Proof.
-  intros ji jb jc nh idx gd dsi Ts Cs gk kk k tk li pt ct T kT Ei Lbi Eb ECs HCs Lcb Ec LT ET HT HThen
+  intros Jt ji jb jc nh idx gd dsi Ts Cs gk kk k tk li pt ct T kT Ei Lbi Eb ECs HCs Lcb Ec LT ET HT HThen
     Lgk Egk Slot Hdr Fl Eti Wi.
   assert (LG0 : List.length Gs0 = List.length G0) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
   (* the projection *)
@@ -1644,7 +1653,7 @@ Proof.
       (fun g Hg => dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb g ltac:(lia)) Ea Ext2' Inv1b R3 Ar3 Evt Rvv
       (OffT tst TstA' ltac:(lia)) TstA' JxT) as [Keep | Born].
     + (* the table before *)
-      apply HT. rewrite M3 in Ept', Ect'.
+      apply (tout_weaken Jt); [intros j0 E0; left; exact E0 |]. apply HT. rewrite M3 in Ept', Ect'.
       cbn [fwords] in Keep. rewrite <- Ept', <- Ect' in Keep.
       change (lslice (s_locals sd) kT 2) with (lslice (s_locals sd) kT (nflat (YA (tab_ty tk)))).
       rewrite <- (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb _ _ _ ETb). change (nflat (YA (tab_ty tk))) with 2%nat.
@@ -1652,7 +1661,7 @@ Proof.
     + (* born in the definitions *)
       right. exists jb, (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))), Gs1b, c1b, G1b, s1b, h1b,
         (YT tsb), cdb, c2b, s2b, h2b, [V32 prec], vb.
-      split; [exact Devb |].
+      split; [right; reflexivity |]. split; [exact Devb |].
       rewrite M3 in Ept', Ect'. cbn [fwords rlo rhi] in Born. rewrite <- Ept', <- Ect' in Born.
       destruct Born as (Lo & Hi & Fs).
       assert (J' : join (YT tst) (YT tse) = Some (YT tsb)) by (cbn [GirWasm.join]; rewrite Jl; reflexivity).
