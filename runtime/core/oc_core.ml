@@ -62277,6 +62277,15 @@ let sortw_ready ts a =
       (sortl_ready (List.map ty_gty ts)))
     (negb (forallb flat_col0 (List.map ty_gty ts)))
 
+(** val f_cmp_ss : func **)
+
+let f_cmp_ss =
+  { fn_params = (I32 :: (I32 :: (I32 :: (I32 :: [])))); fn_results =
+    (I64 :: []); fn_locals = []; fn_body = ((ILocalGet 0) :: ((ILocalGet
+    (Stdlib.Int.succ 0)) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))) :: ((ICall (Stdlib.Int.succ 0)) :: (IExtendS :: [])))))) }
+
 (** val ins_list_setup : Big_int_Z.big_int -> instr list **)
 
 let ins_list_setup sz0 =
@@ -63184,6 +63193,16 @@ let st_inst p ats =
               | YI ->
                 (match l1 with
                  | [] -> Some (YI, f_cmp_ii)
+                 | _ :: _ -> None)
+              | _ -> None))
+        | YS ->
+          (match l0 with
+           | [] -> None
+           | g0 :: l1 ->
+             (match g0 with
+              | YS ->
+                (match l1 with
+                 | [] -> Some (YI, f_cmp_ss)
                  | _ :: _ -> None)
               | _ -> None))
         | YT ts ->

@@ -32,7 +32,7 @@ From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmProof Gi
   WasmLib WasmLibFoot WasmLibStFoot WasmLibStRFoot.
 From OC Require WasmAppendP WasmAppendPCall WasmTabFoldPV WasmTabFoldPCall WasmGroupFoldPCall WasmPrimTabEq
   WasmClosureInst WasmClosure2.
-From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
 Set Default Timeout 60.
 

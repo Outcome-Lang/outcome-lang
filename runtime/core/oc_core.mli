@@ -12058,6 +12058,8 @@ val f_lower : func
 
 val sortw_ready : ty list -> gty list -> bool
 
+val f_cmp_ss : func
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list

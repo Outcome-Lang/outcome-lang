@@ -13,7 +13,7 @@ From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibF
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
 From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosureInst WasmPrimTabEq.
-From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
 
 Theorem st_inst_okF : forall p ats rt f, st_inst p ats = Some (rt, f) ->
@@ -57,6 +57,7 @@ Proof.
         | apply WasmPrimCmpRow.cmp_pair_instF
         | apply WasmClosureInst.closure_instF_arr | apply WasmClosureInst.closure_instF_ref
         | apply WasmPrimChars.chars_instF | apply WasmPrimLower.lower_instF
+        | apply WasmPrimCmpStr.cmp_ss_instF
         | apply WasmPrimSortW.sortw_instF; [reflexivity | assumption] ].
 Qed.
 

@@ -19,7 +19,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq.
-From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -776,6 +776,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   (* the fusion pass's string builder ([WasmAppendPCall.append_inst]) *)
   | PAppend ps, YS :: ats => match WasmAppendP.f_append_p ps ats with Some f => Some (YS, f) | None => None end
   | PCmp, [YI; YI] => Some (YI, WasmPrimCmp.f_cmp_ii)
+  (* two strings, by the library's comparator ([WasmPrimCmpStr]) *)
+  | PCmp, [YS; YS] => Some (YI, WasmPrimCmpStr.f_cmp_ss)
   (* two pairs: the row comparison ([WasmPrimCmpRow.cmp_pair_inst]) *)
   | PCmp, [YT [ta; tb]; YT b] => if cmp_row [ta; tb] b then Some (YI, f_rowcmpL [ta; tb]) else None
   (* the fusion pass's group fold over a table, dense keys only ([WasmTabFoldPCall.tabfold_inst]) *)
@@ -846,6 +848,7 @@ Proof.
         | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption]
         | apply WasmClosureInst.closure_inst_arr | apply WasmClosureInst.closure_inst_ref
         | apply WasmPrimChars.chars_inst | apply WasmPrimLower.lower_inst
+        | apply WasmPrimCmpStr.cmp_ss_inst; reflexivity
         | apply WasmPrimSortW.sortw_inst; [reflexivity | assumption] ].
 Qed.
 
