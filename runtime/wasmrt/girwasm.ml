@@ -1654,14 +1654,16 @@ let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
          Printf.eprintf "fuse diag: the fused module is the unfused one: %b
 %!" (a.C.wp_module = b.C.wp_module)
      | _ -> ());
-    if w = None then
-      match C.genwx_checked fuel p with
+    (* when a composition refuses: every instance [proved_lib_st] lacks for
+       its code (the compile goes on with [mixed_lib]'s instance, so each
+       one shows, as bench/wasmcover does); with OL_WASM_DIAG=1 also
+       [diag_carried] on that code, at the library OL_WASM_LIB selects *)
+    let missing_for (name : string) (g : C.gcodec option) =
+      match g with
+      | None -> ()
       | Some g -> (
           match C.relation_schemas (C.ix_prog p) g.C.gk_rels, C.genwx_sts p, C.relation_schemas (C.ix_prog p) g.C.gk_outs with
           | Some ins, Some sts, Some outs ->
-              (* every instance [proved_lib_st] lacks for [wasm_compile_w]'s
-                 code: the compile goes on with [mixed_lib]'s instance, so
-                 each one shows (as bench/wasmcover does) *)
               let missing = ref [] in
               let probe = { C.proved_lib_st with C.pl_inst = (fun pr ats ->
                 match C.proved_lib_st.C.pl_inst pr ats with
@@ -1672,16 +1674,15 @@ let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
                      | Some _ as r -> if not (List.mem m !missing) then missing := m :: !missing; r
                      | None -> None)) } in
               let ok = C.compile_carried_v probe g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) <> None in
-              Printf.eprintf "fuse diag: wasm_compile_w's code at proved_lib_st, missing instances from mixed_lib: %s; missing [%s]\n%!"
-                (if ok then "then compiles" else "still refuses") (String.concat " | " (List.rev !missing));
-              (* with OL_WASM_DIAG=1: what the compiler refuses in it
-                 ([diag_carried], at the library OL_WASM_LIB selects) *)
+              Printf.eprintf "fuse diag: %s's code at proved_lib_st, missing instances from mixed_lib: %s; missing [%s]\n%!"
+                name (if ok then "then compiles" else "still refuses") (String.concat " | " (List.rev !missing));
               if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then begin
-                prerr_endline "fuse diag: wasm_compile_w's code (genwx_checked), at OL_WASM_LIB's library:";
+                Printf.eprintf "fuse diag: %s's code, at OL_WASM_LIB's library:\n%!" name;
                 diag_carried g ins sts (outs @ sts @ sts)
               end
-          | _ -> ())
-      | None -> ()
+          | _ -> ()) in
+    if w = None then missing_for "wasm_compile_w" (C.genwx_checked fuel p);
+    if wf = None then missing_for "wasm_compile_wf" (C.genwxf_checked fuel p)
   end
 
 let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
