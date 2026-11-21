@@ -1167,3 +1167,61 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions rec_body_step.
+
+(** [while_birth] from the loop's compile. *)
+Theorem while_birth_c : forall L, lib_ok alloc L -> lib_okR alloc L ->
+  forall db Gs Rs en g0 ec eb c ta code c' tsa i te off sz,
+  okA en = true -> okA ec = true -> okA eb = true ->
+  cexp L db Gs Rs (XWhile en (XGlob g0) ec eb) c = Some (ta, code, c') ->
+  ta = YT tsa -> nth_error tsa i = Some (YA te) -> nth_error (offsets 0 tsa) i = Some off ->
+  (forall c5 tb cb c6 ks, cexp L db Gs ((ta, ks) :: Rs) eb c5 = Some (tb, cb, c6) -> sub tb ta = true ->
+     forall M F cE G rho s1 hp1 acc s2 wb hp2 vb, ext c6 cE ->
+     minv L db M cE Gs ((ta, ks) :: Rs) G (acc :: rho) (length (c_locals c5)) hp1 s1 ->
+     seq (step M (exec F M)) cb s1 [] = ONormal s2 (rev wb) ->
+     arena (s_globals s2) (s_mem s2) hp2 -> geval G (acc :: rho) eb = Some vb ->
+     rflat (mem_bytes (s_mem s2)) hp2 tb wb vb ->
+     fwords (mem_bytes (s_mem s2)) wb off = fwords (mem_bytes (s_mem s1)) (lslice (s_locals s1) ks (nflat ta)) off \/
+     born_in (rlo (fwords (mem_bytes (s_mem s2)) wb off)) (rhi sz (fwords (mem_bytes (s_mem s2)) wb off))
+       hp1 hp2 (mem_bytes (s_mem s2)) tb wb vb) ->
+  forall M F G rho s st hp cE sf stf, ext c' cE -> minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists t0 k0 hpf v ws, nth_error Gs g0 = Some (t0, k0) /\
+    stf = rev ws ++ st /\ grown (length (c_locals c)) hp s hpf sf /\
+    geval G rho (XWhile en (XGlob g0) ec eb) = Some v /\ rflat (mem_bytes (s_mem sf)) hpf ta ws v /\
+    lprov hp (fwords (mem_bytes (s_mem s)) (lslice (s_locals s) k0 (nflat t0)) off) sz off ta
+      (mem_bytes (s_mem sf)) hpf ws v.
+Proof.
+  intros L Lib LibR db Gs Rs en g0 ec eb c ta code c' tsa i te off sz Gn Gc Gb Hc Eta Ei Eo HB
+    M F G rho s st hp cE sf stf Ext Inv Run.
+  cbn [cexp] in Hc.
+  destruct (cexp L db Gs Rs en c) as [[[tn cn] c1]|] eqn:E1; [| discriminate].
+  destruct (nth_error Gs g0) as [[ts k0]|] eqn:Eg0; [| discriminate]. cbn [obind] in Hc.
+  unfold memo_body, fresh, fresh_vt in Hc. cbn [fst snd] in Hc.
+  match type of Hc with context [acc_fix ?n ?f ?x] => destruct (acc_fix n f x) as [ta'|] eqn:Ea; [| discriminate] end.
+  cbv beta iota zeta in Hc.
+  match type of Hc with context [cexp L db Gs ?R ec ?cc] =>
+    destruct (cexp L db Gs R ec cc) as [[[tc cc0] c5]|] eqn:Ec; [| discriminate] end.
+  match type of Hc with context [cexp L db Gs ?R eb ?cc] =>
+    destruct (cexp L db Gs R eb cc) as [[[tb cb] c6]|] eqn:Eb; [| discriminate] end.
+  cbv beta iota zeta in Hc.
+  destruct (sub tn YI && sub ts ta' && sub tb ta' && sub tc YB) eqn:Hs; [| discriminate].
+  apply andb_true_iff in Hs as [Hs S4]. apply andb_true_iff in Hs as [Hs S3]. apply andb_true_iff in Hs as [S1 S2].
+  injection Hc as Eta' <- <-. subst ta'.
+  pose proof (while_birth L Lib db Gs Rs en g0 ec eb c c1 c1
+    (mk_cst ((c_locals c1 ++ [I64]) ++ flat ta) (c_data c1) (c_insts c1)) c5 c6 tn ts ta tc tb cn cc0 cb
+    (length (c_locals c1)) (length (c_locals c1 ++ [I64])) k0 tsa i te off sz
+    eq_refl ltac:(rewrite length_app; cbn; lia)
+    (sim_all_ok L Lib db en Gn _ _ _ _ _ _ E1) Eg0 eq_refl
+    ltac:(split; [exists ([I64] ++ flat ta); cbn; rewrite <- app_assoc; reflexivity |
+                  split; exists []; cbn; rewrite app_nil_r; reflexivity])
+    ltac:(cbn; rewrite <- app_assoc; reflexivity)
+    (sim_all_ok L Lib db ec Gc _ _ _ _ _ _ Ec) (sim_all_ok L Lib db eb Gb _ _ _ _ _ _ Eb)
+    (proj2 (sime_r_all L db eb Lib LibR Gb) _ _ _ _ _ _ Eb)
+    S1 S2 S3 S4 Eta Ei Eo
+    ltac:(intros M0 F0 cE0 G0 rho0 s1 hp1 acc s2 wb hp2 vb; apply (HB _ _ _ _ _ Eb S3))
+    M F G rho s st hp cE Ext Inv) as W.
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ W Run) as (hpf & v & ws & St & Gr & Ev & Rv & Lp).
+  exists ts, k0, hpf, v, ws. auto 7.
+Qed.
+
+Timeout 300 Print Assumptions while_birth_c.
