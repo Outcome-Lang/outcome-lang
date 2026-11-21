@@ -998,3 +998,180 @@ Proof.
     + right. exists c. split; [exact Hc |]. split; [| reflexivity]. intros g Hg' Hgr.
       apply (afacts_in a s _ Hs) in Hg' as [k [Hk' _]]. rewrite Hnil in Hk'. destruct Hk'.
 Qed.
+
+(** ** The facts a negated atom may reach at a changed fact
+
+    For [not N(.., x0, ..)] with [x0] the first column of [P]'s atom (at
+    position [cN] of [N]'s), a changed fact [g] of [N] can only reach the
+    facts of [P] whose first column is [g]'s at [cN]. [xrule P N lenN cN m]
+    finds them: [P(v1..vm) :- N(_, .., v1, .., _), P(v1, .., vm)], scanning
+    the changed facts and looking [P] up by its first column. *)
+
+Fixpoint tld (n : nat) : string := match n with O => EmptyString | S n' => String (Ascii.Ascii false true true true true true true false) (tld n') end.
+Definition vnames (m : nat) : list string := map (fun j => tld (S j)) (seq 0 m).
+Definition wpats (len c : nat) (x : string) : list pat := repeat PWild c ++ PVar x :: repeat PWild (len - S c).
+
+Definition xrule (P N : rel) (lenN cN m : nat) : rule :=
+  mkRule P (map EVar (vnames m)) Now [LPos N (wpats lenN cN (tld 1)); LPos P (map PVar (vnames m))].
+
+Lemma wild_only : forall c E vs, match_pats E (repeat PWild c) vs = if Nat.eqb (length vs) c then Some E else None.
+Proof.
+  induction c as [|c IH]; intros E vs; destruct vs as [|v vs]; try reflexivity. cbn [repeat match_pats length]. apply IH.
+Qed.
+
+Lemma wpats_match : forall len c x E vs, c < len -> lookup E x = None ->
+  match_pats E (wpats len c x) vs = if Nat.eqb (length vs) len then
+                                      match nth_error vs c with Some w => Some ((x, w) :: E) | None => None end
+                                    else None.
+Proof.
+  intros len c. revert len. induction c as [|c IH]; intros len x E vs Hc Hx; unfold wpats in *.
+  - cbn [repeat app]. destruct vs as [|w vs]; [destruct len as [|len]; [lia | reflexivity] |].
+    cbn [match_pats nth_error length]. rewrite Hx, wild_only.
+    destruct (Nat.eqb (length vs) (len - 1)) eqn:E1; destruct (Nat.eqb (S (length vs)) len) eqn:E2; try reflexivity;
+      apply PeanoNat.Nat.eqb_eq in E1 || apply PeanoNat.Nat.eqb_eq in E2;
+      [apply PeanoNat.Nat.eqb_neq in E2 | apply PeanoNat.Nat.eqb_neq in E1]; lia.
+  - destruct vs as [|v vs]; [destruct len as [|len]; [lia | reflexivity] |].
+    cbn [repeat app match_pats length nth_error]. destruct len as [|len]; [lia |].
+    replace (S len - S (S c)) with (len - S c) by lia. rewrite (IH len x E vs ltac:(lia) Hx). cbn [Nat.eqb]. reflexivity.
+Qed.
+
+Lemma match_len : forall ps vs E E', match_pats E ps vs = Some E' -> length vs = length ps.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' H; destruct vs as [|v vs]; cbn in H; try discriminate; [reflexivity |].
+  cbn [length]. f_equal. destruct p as [x | | c].
+  - destruct (lookup E x); [destruct (value_eqb v0 v); [exact (IH vs E E' H) | discriminate] | exact (IH vs _ E' H)].
+  - exact (IH vs E E' H).
+  - destruct (value_eqb c v); [exact (IH vs E E' H) | discriminate].
+Qed.
+
+Lemma eval_vars : forall E xs vs, map (fun x => lookup E x) xs = map Some vs -> eval_exprs E (map EVar xs) = Some vs.
+Proof.
+  intros E xs. induction xs as [|x xs IH]; intros [|v vs] H; cbn in H; try discriminate; [reflexivity |].
+  injection H as Hx H. cbn [map eval_exprs eval]. rewrite Hx, (IH vs H). reflexivity.
+Qed.
+
+Lemma tld_inj : forall a b, tld a = tld b -> a = b.
+Proof.
+  induction a as [|a IH]; intros [|b] H; cbn in H; try discriminate; [reflexivity |]. injection H as H. f_equal. apply IH, H.
+Qed.
+
+Lemma vnames_nodup : forall m, NoDup (vnames m).
+Proof.
+  intros m. unfold vnames. apply FinFun.Injective_map_NoDup; [| apply seq_NoDup].
+  intros a b H. injection H as H. apply tld_inj, H.
+Qed.
+
+Lemma vnames_hd : forall m, 0 < m -> exists rest, vnames m = tld 1 :: rest /\ ~ In (tld 1) rest.
+Proof.
+  intros m Hm. destruct m as [|m]; [lia |]. unfold vnames. cbn [seq map].
+  exists (map (fun j => tld (S j)) (seq 1 m)). split; [reflexivity |].
+  intros Hin. apply in_map_iff in Hin as [j [Ej Hj]]. apply tld_inj in Ej. apply in_seq in Hj. lia.
+Qed.
+
+(** The rule's facts: facts of [P] whose first column some fact of [N] has at [cN]. *)
+Lemma xrule_iff : forall P N lenN cN m d f, cN < lenN -> 0 < m ->
+  In f (apply_rule d (xrule P N lenN cN m)) <->
+  In f d /\ fst f = P /\ length (snd f) = m /\
+  exists g w, In g d /\ fst g = N /\ length (snd g) = lenN /\ nth_error (snd g) cN = Some w /\ nth_error (snd f) 0 = Some w.
+Proof.
+  intros P N lenN cN m d f Hc Hm.
+  destruct (vnames_hd m Hm) as [rest [Ev Nr]].
+  assert (Nd : NoDup (vnames m)) by apply vnames_nodup.
+  assert (Lv : length (vnames m) = m) by (unfold vnames; rewrite length_map, length_seq; reflexivity).
+  rewrite (plain_rule_iff d (xrule P N lenN cN m) f eq_refl). cbn [body xrule head head_args mkRule]. cbn [eval_body]. split.
+  - intros [E [HE Hf]]. apply in_flat_map in HE as [g [Hg HE]].
+    destruct (String.eqb (fst g) N) eqn:Eg; [| destruct HE]. apply String.eqb_eq in Eg.
+    rewrite (wpats_match lenN cN (tld 1) [] (snd g) Hc eq_refl) in HE.
+    destruct (Nat.eqb (length (snd g)) lenN) eqn:El; [| destruct HE]. apply PeanoNat.Nat.eqb_eq in El.
+    destruct (nth_error (snd g) cN) as [w|] eqn:Ew; [| destruct HE].
+    apply in_flat_map in HE as [f' [Hf' HE]].
+    destruct (String.eqb (fst f') P) eqn:Ef; [| destruct HE]. apply String.eqb_eq in Ef.
+    destruct (match_pats [(tld 1, w)] (map PVar (vnames m)) (snd f')) as [E'|] eqn:Em; [| destruct HE].
+    destruct HE as [<- | []].
+    assert (Hv : map (pval E') (map PVar (vnames m)) = map Some (snd f')).
+    { assert (Hpo : forallb pat_ok (map PVar (vnames m)) = true) by (apply forallb_forall; intros p Hp; apply in_map_iff in Hp as [y [<- _]]; reflexivity).
+      exact (match_vals _ _ _ _ Hpo Em). }
+    rewrite map_map in Hv. cbn [pval] in Hv.
+    rewrite (eval_vars E' (vnames m) (snd f') Hv) in Hf. destruct Hf as [<- | []].
+    assert (Hf0 : nth_error (snd f') 0 = Some w).
+    { rewrite Ev in Em. cbn [map match_pats] in Em. destruct (snd f') as [|v vs]; [discriminate |].
+      cbn [lookup String.eqb] in Em. rewrite String.eqb_refl in Em. destruct (value_eqb w v) eqn:Ewv; [| discriminate].
+      apply value_eqb_eq in Ewv. subst v. reflexivity. }
+    split; [destruct f' as [x0 a0]; cbn in Ef |- *; subst x0; exact Hf' |]. split; [reflexivity |].
+    split; [cbn [snd]; rewrite (match_len _ _ _ _ Em), length_map, Lv; reflexivity |].
+    exists g, w. split; [exact Hg |]. split; [exact Eg |]. split; [exact El |]. split; [exact Ew | exact Hf0].
+  - intros [Hf [Ef [Lf [g [w [Hg [Eg [El [Ew Hf0]]]]]]]]].
+    destruct g as [gx ga]. destruct f as [fx fa]. cbn [fst snd] in *. subst gx fx.
+    destruct fa as [|v vs]; [cbn in Lf; lia |]. cbn in Hf0. injection Hf0 as ->.
+    destruct (mp_vars rest vs [(tld 1, w)]) as [E' [Hmp [Hext He]]].
+    + rewrite Ev in Nd. inversion Nd; assumption.
+    + rewrite Ev in Lv. cbn in Lv, Lf. lia.
+    + intros y Hy. cbn [lookup]. destruct (String.eqb y (tld 1)) eqn:Ey; [apply String.eqb_eq in Ey; subst y; contradiction | reflexivity].
+    + exists E'. split.
+      * apply in_flat_map. exists (N, ga). split; [exact Hg |]. cbn [fst snd]. rewrite String.eqb_refl.
+        rewrite (wpats_match lenN cN (tld 1) [] ga Hc eq_refl), (proj2 (PeanoNat.Nat.eqb_eq _ _) El), Ew.
+        apply in_flat_map. exists (P, w :: vs). split; [exact Hf |]. cbn [fst snd]. rewrite String.eqb_refl, Ev.
+        cbn [map match_pats lookup]. rewrite String.eqb_refl, value_eqb_refl_local. rewrite Hmp. left. reflexivity.
+      * rewrite Ev. cbn [map eval_exprs eval]. rewrite (Hext (tld 1) w ltac:(cbn [lookup]; rewrite String.eqb_refl; reflexivity)), He.
+        left. reflexivity.
+Qed.
+
+(** The first place of [x] in a negated atom's patterns. *)
+Fixpoint link (x : string) (ps : list pat) : option nat :=
+  match ps with
+  | [] => None
+  | PVar y :: ps' => if String.eqb y x then Some 0 else option_map S (link x ps')
+  | _ :: ps' => option_map S (link x ps')
+  end.
+
+Lemma link_nth : forall x ps c, link x ps = Some c -> nth_error ps c = Some (PVar x) /\ c < length ps.
+Proof.
+  intros x ps. induction ps as [|p ps IH]; intros c H; cbn in H; [discriminate |].
+  destruct p as [y | | v].
+  - destruct (String.eqb y x) eqn:E.
+    + injection H as <-. apply String.eqb_eq in E. subst. split; [reflexivity | cbn; lia].
+    + destruct (link x ps) as [c'|] eqn:L; cbn in H; [| discriminate]. injection H as <-.
+      destruct (IH c' eq_refl) as [A B]. split; [exact A | cbn; lia].
+  - destruct (link x ps) as [c'|] eqn:L; cbn in H; [| discriminate]. injection H as <-.
+    destruct (IH c' eq_refl) as [A B]. split; [exact A | cbn; lia].
+  - destruct (link x ps) as [c'|] eqn:L; cbn in H; [| discriminate]. injection H as <-.
+    destruct (IH c' eq_refl) as [A B]. split; [exact A | cbn; lia].
+Qed.
+
+Lemma nth_match : forall ps vs E E' i x w, match_pats E ps vs = Some E' -> nth_error ps i = Some (PVar x) ->
+  lookup E x = Some w -> nth_error vs i = Some w.
+Proof.
+  induction ps as [|p ps IH]; intros vs E E' i x w H Hi Hx; [destruct i; discriminate |].
+  destruct vs as [|v vs]; [destruct p; discriminate |].
+  destruct i as [|i].
+  - cbn in Hi. injection Hi as ->. cbn [match_pats] in H. rewrite Hx in H.
+    destruct (value_eqb w v) eqn:E1; [| discriminate]. apply value_eqb_eq in E1. subst. reflexivity.
+  - cbn in Hi |- *. destruct p as [y | | c]; cbn [match_pats] in H.
+    + destruct (lookup E y) as [u|] eqn:Ly.
+      * destruct (value_eqb u v); [exact (IH vs E E' i x w H Hi Hx) | discriminate].
+      * apply (IH vs ((y, v) :: E) E' i x w H Hi). cbn [lookup]. destruct (String.eqb x y) eqn:Exy; [| exact Hx].
+        apply String.eqb_eq in Exy. subst. rewrite Ly in Hx. discriminate.
+    + exact (IH vs E E' i x w H Hi Hx).
+    + destruct (value_eqb c v); [exact (IH vs E E' i x w H Hi Hx) | discriminate].
+Qed.
+
+(** A fact a negated atom reaches at a changed fact: some changed fact of
+    that atom's relation has, at the atom's place of [x0], the fact's first
+    column. *)
+Theorem crit_link : forall sh dl f x0 ps', sh_pats sh = PVar x0 :: ps' -> crit sh dl f = true ->
+  exists N psN, In (N, psN) (negs (sh_rest sh)) /\
+    forall c, link x0 psN = Some c ->
+    exists g w, In g dl /\ fst g = N /\ length (snd g) = length psN /\ nth_error (snd g) c = Some w /\ nth_error (snd f) 0 = Some w.
+Proof.
+  intros sh dl f x0 ps' Hp Hc. unfold crit in Hc. rewrite Hp in Hc.
+  destruct (snd f) as [|v0 vs] eqn:Ef; [cbn in Hc; discriminate |].
+  cbn [match_pats lookup] in Hc. destruct (match_pats [(x0, v0)] ps' vs) as [Ef0|] eqn:Em; [| discriminate].
+  assert (Hx0 : lookup Ef0 x0 = Some v0) by (apply (match_pats_keep ps' vs [(x0, v0)] Ef0 x0 v0 Em); cbn; rewrite String.eqb_refl; reflexivity).
+  apply existsb_exists in Hc as [[N psN] [Hn Hh]]. exists N, psN. split; [exact Hn |]. intros c Hl.
+  unfold hits in Hh. apply existsb_exists in Hh as [g [Hg Hm]]. cbn [fst snd] in Hm.
+  apply andb_true_iff in Hm as [Hgr Hm]. apply String.eqb_eq in Hgr.
+  destruct (match_pats Ef0 psN (snd g)) as [E2|] eqn:Em2; [| discriminate].
+  destruct (link_nth x0 psN c Hl) as [Hnth _].
+  exists g, v0. split; [exact Hg |]. split; [exact Hgr |]. split; [exact (match_len _ _ _ _ Em2) |].
+  split; [exact (nth_match psN (snd g) Ef0 E2 c x0 v0 Em2 Hnth Hx0) | reflexivity].
+Qed.
