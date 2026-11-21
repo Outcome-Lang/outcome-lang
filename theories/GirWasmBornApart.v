@@ -9,11 +9,14 @@ From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkipW
   WasmSub GirWasm GirWasmProof GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmCons GirWasmFoot GirWasmWrites
+  WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV WasmSortCall WasmRowOrigin WasmOrigin WasmRowFoot WasmArrList
+  WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimMergeLL WasmPrimSortL WasmPrimArrPtr WasmRowsList
+  GirWasmCarried GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc GirWasmPrimAll
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
-  GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmBorn GirWasmCarriedLoadClose GirWasmCarriedPrefix
-  GirWasmCarriedStepObl GirWasmSkipWOuter GirFuse GirWasmLoop GirWasmLoopSim GirWasmRFootLoop
-  GirWasmCarriedSuffixTab GirWasmPipeT WasmMerge WasmMergeV GirWasmPipe WasmLibStRAll WasmArrList WasmPrimArrPtr
-  GirWasmSkipWTables GirWasmBornLoop GirWasmSkipWRec.
+  GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmCarriedStateShape GirWasmCarriedLoadX WasmLibStRAll GirWasmDefinitionTrace GirWasmBorn GirWasmCarriedLoadClose
+  GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmCarriedLoadObl GirWasmSkipWTables
+  GirWasmTickOut GirWasmCarriedLoad GirWasmCarriedPrefix GirWasmCarriedStepObl GirFuse GirWasmLoop GirWasmLoopSim
+  GirWasmRFootLoop GirWasmSkipWOuter GirWasmBornLoop GirWasmSkipWRec.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -371,3 +374,277 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions round_pair.
+
+(** ** The loop's rounds keep two table fields apart *)
+
+Theorem rec_body_pair : forall k tss news j j' ts_j ts_j' a a' db Gs Rs0 ta ks c tb cb c' M F cE G acc rho s1 hp1 s2 wb
+    hp2 vb tsa off off',
+  (j < j')%nat -> (j' < k)%nat -> List.length tss = k -> nth_error tss j = Some ts_j -> nth_error tss j' = Some ts_j' ->
+  forallb WasmRows.flat_col a = true -> forallb WasmRows.flat_col a' = true ->
+  ta = YT tsa -> nth_error tsa (S j) = Some (YA (YT a)) -> nth_error (offsets 0 tsa) (S j) = Some off ->
+  nth_error tsa (S j') = Some (YA (YT a')) -> nth_error (offsets 0 tsa) (S j') = Some off' ->
+  sub tb ta = true ->
+  okA (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) = true ->
+  cexp proved_lib_st db Gs ((ta, ks) :: Rs0)
+    (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) c = Some (tb, cb, c') ->
+  ext c' cE ->
+  minv proved_lib_st db M cE Gs ((ta, ks) :: Rs0) G (acc :: rho) (length (c_locals c)) hp1 s1 ->
+  seq (step M (exec F M)) cb s1 [] = ONormal s2 (rev wb) ->
+  arena (s_globals s2) (s_mem s2) hp2 ->
+  geval G (acc :: rho) (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) = Some vb ->
+  rflat (mem_bytes (s_mem s2)) hp2 tb wb vb ->
+  fapart (msize (YT a)) (msize (YT a')) off off' (mem_bytes (s_mem s1)) (lslice (s_locals s1) ks (nflat ta)) ->
+  fapart (msize (YT a)) (msize (YT a')) off off' (mem_bytes (s_mem s2)) wb.
+Proof.
+  intros k tss news j j' ts_j ts_j' a a' db Gs Rs0 ta ks c tb cb c' M F cE G acc rho s1 hp1 s2 wb hp2 vb tsa off off'
+    Ljj Lk Ltss Etj Etj' Fl Fl' Eta Etsa Eoff Etsa' Eoff' Sub Gb Comp Ext Inv Run Ar2 Ev Rv Old.
+  subst ta.
+  pose proof (xglets_okA_inv _ _ _ Gb) as Gl.
+  destruct (xglets_run (k + k) (k + k) _ db Gs ((YT tsa, ks) :: Rs0) c tb cb c' M F cE G (acc :: rho) s1 [] hp1 s2
+    (rev wb) tsa ks ltac:(lia) Gl eq_refl Comp Ext Inv Run)
+    as (Gs' & c2 & cbb & G' & sb & hb & Eb & Invb & Grb & Lc & Rb & LGs' & [more Emore] & Evb & Flds).
+  destruct (Flds j (YT a) off ltac:(lia) ltac:(replace (k + k - (k + k) + 1 + j)%nat with (S j) by lia; exact Etsa)
+    ltac:(replace (k + k - (k + k) + 1 + j)%nat with (S j) by lia; exact Eoff)) as (km & Ekm & Skm).
+  destruct (Flds j' (YT a') off' ltac:(lia) ltac:(replace (k + k - (k + k) + 1 + j')%nat with (S j') by lia; exact Etsa')
+    ltac:(replace (k + k - (k + k) + 1 + j')%nat with (S j') by lia; exact Eoff')) as (km' & Ekm' & Skm').
+  assert (Etb : exists tst, tb = YT tst).
+  { apply sub_join in Sub. destruct tb; cbn [join] in Sub; try discriminate; eauto.
+    exfalso. exact (rflat_bot _ _ _ _ Rv). }
+  destruct Etb as [tst ->].
+  destruct (lets_type _ _ _ _ _ _ _ _ _ _ Eb) as (Rs' & c4 & cb4 & Et4).
+  pose proof (round_tup_types _ _ _ _ _ _ _ _ _ _ Et4) as Ty.
+  pose proof (rflat_nobot_fields _ _ _ _ _ Rv) as Nb.
+  assert (TyA : Forall ybya tst).
+  { rewrite Forall_forall in Ty, Nb |- *. intros t Ht. exact (ybb_ybya t (Ty t Ht) (Nb t Ht)). }
+  assert (Eoffs : offsets 0 tst = offsets 0 tsa).
+  { apply sub_join in Sub. cbn [join] in Sub.
+    destruct (join_list join tst tsa) as [zs|] eqn:Jl; [| discriminate]. injection Sub as Ezs. subst zs.
+    exact (sub_offsets _ _ TyA Jl). }
+  apply (round_pair news k tss (List.seq (List.length Gs) k) j j' (List.length Gs + j) (List.length Gs + j') ts_j ts_j'
+    a a' km km' db Gs' ((YT tsa, ks) :: Rs0) c2 (YT tst) cbb c' M F cE G' (acc :: rho) sb [] hb s2 (rev wb) tst off off'
+    Ljj ltac:(rewrite length_seq; reflexivity) Ltss ltac:(apply nth_error_seq'; lia) ltac:(apply nth_error_seq'; lia)
+    Etj Etj' Ekm Ekm' Fl Fl' (xglets_okA_inv _ _ _ Gb) Eb Ext Invb Rb eq_refl
+    ltac:(rewrite Eoffs; exact Eoff) ltac:(rewrite Eoffs; exact Eoff') hp2 wb vb Ar2 ltac:(rewrite app_nil_r; reflexivity)
+    ltac:(rewrite <- Evb; exact Ev) Rv).
+  rewrite Skm, Skm'. exact Old.
+Qed.
+
+(** ** Inside the skip tuple's definitions: two heads' fields apart *)
+
+Section RecPair.
+Variables (db : N) (M : wmodule) (F : nat) (cE : cst) (dsi : list ge) (Gs1 : list (gty * nat)) (G1 : list gv)
+  (c : cst) (Gsx : list (gty * nat)) (cdc : list instr) (cx : cst) (s1 sx : state) (h1 hx : N) (Gx : list gv).
+Hypothesis Good : forallb okA dsi = true.
+Hypothesis Comp : cdefs proved_lib_st db Gs1 dsi c = Some (Gsx, cdc, cx).
+Hypothesis Ext : ext cx cE.
+Hypothesis Inv0 : minv proved_lib_st db M cE Gs1 [] G1 [] (List.length (c_locals c)) h1 s1.
+Hypothesis Run : seq (step M (exec F M)) cdc s1 [] = ONormal sx [].
+Hypothesis RD : run_defs G1 dsi = Some Gx.
+Hypothesis InvF : minv proved_lib_st db M cE Gsx [] Gx [] (List.length (c_locals cx)) hx sx.
+
+Local Notation iexists := (dev_exists db M F cE dsi Gs1 G1 c Gsx cdc cx s1 sx h1 Good Comp Ext Inv0 Run).
+Local Notation ifinal := (dev_final db M F cE dsi Gs1 G1 c Gsx cx s1 sx h1 hx Gx Good Ext Inv0 RD InvF
+  _ _ _ _ _ _ _ _ _ _ _ _ _ _).
+Local Notation iparts := (dev_parts db M F cE dsi Gs1 G1 c Gsx cx s1 sx h1 _ _ _ _ _ _ _ _ _ _ _ _ _ _).
+Local Notation islot := (dev_slot db M F cE dsi Gs1 G1 c Gsx cx s1 sx h1 hx Gx Good Ext Inv0 RD InvF
+  _ _ _ _ _ _ _ _ _ _ _ _ _ _).
+Local Notation ibelow := (dev_below db M F cE dsi Gs1 G1 c Gsx cx s1 sx h1 hx Gx Good Ext Inv0 RD InvF
+  _ _ _ _ _ _ _ _ _ _ _ _ _ _).
+Local Notation igsf := (dev_gsf db M F cE dsi Gs1 G1 c Gsx cdc cx s1 sx h1 hx Gx Good Comp Ext Inv0 RD InvF
+  _ _ _ _ _ _ _ _ _ _ _ _ _ _).
+
+Theorem rec_inner_pair : forall kr tss tabs news news1 fuel projs idx idx' T T' tk tk' kT kT' ts_idx ts_idx' Ts cb c2 s3 hp3
+    ws v tst off off',
+  dsi = rec_ds kr tss tabs news news1 fuel projs (List.length Gs1) ->
+  List.length tabs = kr -> List.length tss = kr -> (idx < idx')%nat -> (idx' < kr)%nat ->
+  nth_error tabs idx = Some T -> nth_error tss idx = Some ts_idx ->
+  nth_error tabs idx' = Some T' -> nth_error tss idx' = Some ts_idx' ->
+  nth_error projs idx = Some (XProj (S (kr + kr)) (S idx) (XGlob (S (List.length Gs1)))) ->
+  nth_error projs idx' = Some (XProj (S (kr + kr)) (S idx') (XGlob (S (List.length Gs1)))) ->
+  nth_error Gs1 T = Some (YA (tab_ty tk), kT) -> forallb GirWasm.flat_col tk = true ->
+  nth_error Gs1 T' = Some (YA (tab_ty tk'), kT') -> forallb GirWasm.flat_col tk' = true ->
+  nth_error Ts idx = Some (List.length Gs1 + S (S idx))%nat ->
+  nth_error Ts idx' = Some (List.length Gs1 + S (S idx'))%nat ->
+  cexp proved_lib_st db Gsx [] (XTup (map XGlob Ts)) cx = Some (YT tst, cb, c2) -> ext c2 cE ->
+  seq (step M (exec F M)) cb sx [] = ONormal s3 (rev ws) ->
+  arena (s_globals s3) (s_mem s3) hp3 -> geval Gx [] (XTup (map XGlob Ts)) = Some v ->
+  rflat (mem_bytes (s_mem s3)) hp3 (YT tst) ws v ->
+  nth_error (offsets 0 tst) idx = Some off -> nth_error (offsets 0 tst) idx' = Some off' ->
+  Forall (fun t => exists te, t = YA te) tst ->
+  (forall tx, nth_error tst idx = Some tx -> join tx (YA (tab_ty tk)) = Some (YA (tab_ty tk))) ->
+  (forall tx, nth_error tst idx' = Some tx -> join tx (YA (tab_ty tk')) = Some (YA (tab_ty tk'))) ->
+  iapart (rlo (lslice (s_locals s1) kT 2)) (rhi (msize (tab_ty tk)) (lslice (s_locals s1) kT 2))
+    (rlo (lslice (s_locals s1) kT' 2)) (rhi (msize (tab_ty tk')) (lslice (s_locals s1) kT' 2)) ->
+  fapart (msize (tab_ty tk)) (msize (tab_ty tk')) off off' (mem_bytes (s_mem s3)) ws.
+Proof.
+  intros kr tss tabs news news1 fuel projs idx idx' T T' tk tk' kT kT' ts_idx ts_idx' Ts cb c2 s3 hp3 ws v tst off off'
+    Edsi Ltabs Ltss Lii Lidx' Etab Etss Etab' Etss' Eproj Eproj' ET Fl ET' Fl' ETs ETs' Ebody Ext2 Rbody Ar3 Evb Rv
+    Eoff Eoff' TstA JxT JxT' Before.
+  assert (Fla : forallb WasmRows.flat_col (map ty_gty tk) = true) by exact (tab_ty_flat_cols' _ Fl).
+  assert (Fla' : forallb WasmRows.flat_col (map ty_gty tk') = true) by exact (tab_ty_flat_cols' _ Fl').
+  change (tab_ty tk) with (YT (map ty_gty tk)) in ET, JxT, Before |- *.
+  change (tab_ty tk') with (YT (map ty_gty tk')) in ET', JxT', Before |- *.
+  set (a := map ty_gty tk) in *. set (a' := map ty_gty tk') in *.
+  assert (LG0 : List.length Gs1 = List.length G1) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
+  assert (E0 : nth_error dsi 0 = Some (lets news1 (round_tup kr tss tabs))) by (rewrite Edsi; reflexivity).
+  assert (E1 : nth_error dsi 1 = Some (XWhile (XConst (GI fuel)) (XGlob (List.length Gs1)) (XProj (S (kr + kr)) 0 (XVar 0))
+    (xglets (kr + kr) (kr + kr) (lets news (round_tup kr tss (List.seq (S (List.length Gs1)) kr)))))) by (rewrite Edsi; reflexivity).
+  assert (Ep : nth_error dsi (S (S idx)) = Some (XProj (S (kr + kr)) (S idx) (XGlob (S (List.length Gs1)))))
+    by (rewrite Edsi; exact Eproj).
+  assert (Ep' : nth_error dsi (S (S idx')) = Some (XProj (S (kr + kr)) (S idx') (XGlob (S (List.length Gs1)))))
+    by (rewrite Edsi; exact Eproj').
+  pose proof Good as Gd. rewrite Edsi in Gd. cbn [rec_ds forallb] in Gd.
+  apply andb_true_iff in Gd as [Gr1 Gd]. apply andb_true_iff in Gd as [Gwl _].
+  cbn [okA andb] in Gwl.
+  destruct (iexists 0 _ E0) as (Gsr & cr1 & Gr & sr1 & hr1 & tr & cdr & cr2 & sr2 & hr2 & wsr & vr & Devr).
+  destruct (iexists 1 _ E1) as (Gsl & cl1 & Gl1 & sl1 & hl1 & tl & cdl & cl2 & sl2 & hl2 & wsl & vl & Devl).
+  destruct (iexists (S (S idx)) _ Ep) as (Gsp & cp1 & Gp1 & sp1 & hp1 & tp & cdp & cp2 & sp2 & hp2 & wsp & vp & Devp).
+  destruct (iexists (S (S idx')) _ Ep') as (Gsq & cq1 & Gq1 & sq1 & hq1 & tq & cdq & cq2 & sq2 & hq2 & wsq & vq & Devq).
+  assert (Er0 : Gsr = Gs1 /\ cr1 = c /\ Gr = G1 /\ sr1 = s1).
+  { destruct Devr as (ds1 & ds2 & code1 & ls3 & code2 & _ & L1 & Cd & Rn & Rd & _).
+    destruct ds1; [| discriminate L1]. cbn [cdefs] in Cd. cbn [run_defs] in Rd.
+    injection Cd as Q1 Q2 Q3. subst code1. cbn in Rn.
+    split; [congruence | split; [congruence | split; congruence]]. }
+  destruct Er0 as (Er1 & Er2 & Er3 & Er4). subst Gsr cr1 Gr sr1.
+  destruct (ifinal Devr) as (LGsr & _ & EGr & EGvr & _ & _ & Wsr & MoR2 & _ & _ & _ & Le0r & Ler & _).
+  destruct (ifinal Devl) as (LGsl & _ & EGl & EGvl & _ & _ & Wsl & MoL2 & MoL1 & _ & _ & Le0l & Lel & _).
+  destruct (ifinal Devp) as (LGsp & _ & EGp & _ & _ & _ & Wsp & _ & MoP1 & _ & _ & Le0p & Lep & _).
+  destruct (ifinal Devq) as (LGsq & _ & EGq & _ & _ & _ & Wsq & _ & MoQ1 & _ & _ & Le0q & Leq & _).
+  rewrite Nat.add_0_r in EGr. rewrite Nat.add_0_r, <- LG0 in EGvr.
+  rewrite Nat.add_1_r in EGl. rewrite Nat.add_1_r, <- LG0 in EGvl.
+  destruct (iparts Devr) as (Compr & X2r & Inv1r & Runr & Grr & Evr & Rvr & _).
+  destruct (iparts Devl) as (Compl & X2l & Inv1l & Runl & Grl & Evl & Rvl & _).
+  destruct (iparts Devp) as (Compp & X2p & Inv1p & Runp & _ & _ & _ & _).
+  destruct (iparts Devq) as (Compq & X2q & Inv1q & Runq & _ & _ & _ & _).
+  (* the body: the record of the heads' tables *)
+  destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Ebody) as (tst2 & codesb & cb2 & Etst2 & Ett).
+  injection Ett as <-.
+  destruct (cexps_globs _ _ _ _ _ _ _ _ _ Etst2) as (_ & Ltst & kkst & Lkkst & Fkst & _).
+  assert (TsA : forall g, In g Ts -> exists te kg, nth_error Gsx g = Some (YA te, kg)).
+  { intros g Hg. apply In_nth_error in Hg as [d Ed].
+    destruct (nth_error tst d) as [x|] eqn:Ex; [| apply nth_error_None in Ex; apply nth_error_Some_length' in Ed; lia].
+    destruct (nth_error kkst d) as [kd|] eqn:Ekd; [| apply nth_error_None in Ekd; apply nth_error_Some_length' in Ed; lia].
+    pose proof (cl_Forall2_nth _ _ _ _ _ _ Fkst Ed (nth_error_combine' tst kkst d x kd Ex Ekd)) as Gg. cbv beta in Gg.
+    rewrite Forall_forall in TstA. destruct (TstA x (nth_error_In _ _ Ex)) as [w ->]. eauto. }
+  destruct (glob_record_ready _ _ _ _ _ _ _ _ _ Ts InvF TsA) as (kl & ptr & cnt & vals & Glob).
+  pose proof (minv_mod _ _ _ _ _ _ _ _ _ _ _ InvF) as Mod.
+  destruct (tup_globs_run proved_lib_st db Gsx Ts cx tst cb c2 M F cE sx [] s3 (rev ws) hx
+    kl ptr cnt vals Ebody Ext2 (mod_ok_alloc _ _ _ Mod) (minv_types _ _ _ _ _ _ _ _ _ _ _ InvF)
+    (minv_arena _ _ _ _ _ _ _ _ _ _ _ InvF)
+    ltac:(intros d g Ed; destruct (Glob d g Ed) as (te & Q1 & Q2 & Q3 & _); exists te; auto) Rbody)
+    as (Out & _ & _ & _ & Fld).
+  apply (f_equal (@rev val)) in Out. rewrite rev_involutive in Out. cbn [rev app] in Out. subst ws.
+  (* head [idx] *)
+  destruct (Glob idx _ ETs) as (te & Ete & Sl & _ & _).
+  rewrite EGp in Ete. injection Ete as Etp Ekl. subst tp.
+  destruct (Fld idx _ te ETs ltac:(rewrite <- Ekl; exact EGp)) as (o1 & Etst & Eo1 & L0 & L4).
+  rewrite Eoff in Eo1. injection Eo1 as <-.
+  assert (HR : fwords (mem_bytes (s_mem s3)) [V32 (Z.of_N hx)] off = wsp).
+  { cbn [fwords]. rewrite N2Z.id, L0, L4. rewrite <- Sl, <- Ekl. exact Wsp. }
+  (* head [idx'] *)
+  destruct (Glob idx' _ ETs') as (te' & Ete' & Sl' & _ & _).
+  rewrite EGq in Ete'. injection Ete' as Etq Ekl'. subst tq.
+  destruct (Fld idx' _ te' ETs' ltac:(rewrite <- Ekl'; exact EGq)) as (o2 & Etst' & Eo2 & L0' & L4').
+  rewrite Eoff' in Eo2. injection Eo2 as <-.
+  assert (HR' : fwords (mem_bytes (s_mem s3)) [V32 (Z.of_N hx)] off' = wsq).
+  { cbn [fwords]. rewrite N2Z.id, L0', L4'. rewrite <- Sl', <- Ekl'. exact Wsq. }
+  (* the projections: the loop's fields *)
+  destruct (proj_glob_inv _ _ _ _ _ _ _ _ (YA te) _ _ ltac:(discriminate) Compp) as (tsl & kgl & Egl & Etsl).
+  rewrite (igsf Devp (S (List.length Gs1)) ltac:(lia)), EGl in Egl.
+  injection Egl as Etl Ekgl. subst tl kgl.
+  destruct (proj_glob_inv _ _ _ _ _ _ _ _ (YA te') _ _ ltac:(discriminate) Compq) as (tsl' & kgl' & Egq & Etsl').
+  rewrite (igsf Devq (S (List.length Gs1)) ltac:(lia)), EGl in Egq.
+  injection Egq as Etl' Ekgl'. subst tsl' kgl'.
+  assert (EGlp : nth_error Gsp (S (List.length Gs1)) = Some (YT tsl, List.length (c_locals cl2)))
+    by (rewrite (igsf Devp (S (List.length Gs1)) ltac:(lia)); exact EGl).
+  assert (EGlq : nth_error Gsq (S (List.length Gs1)) = Some (YT tsl, List.length (c_locals cl2)))
+    by (rewrite (igsf Devq (S (List.length Gs1)) ltac:(lia)); exact EGl).
+  destruct (proj_glob_run proved_lib_st db Gsp [] (S (kr + kr)) (S idx) (S (List.length Gs1)) tsl (List.length (c_locals cl2))
+    cp1 te cdp cp2 M F cE Gp1 [] sp1 [] hp1 sp2 (rev wsp) EGlp Compp X2p Inv1p Runp)
+    as (precl & offP & Sprecl & _ & EoffP & _ & Wd).
+  rewrite app_nil_r in Wd. apply (f_equal (@rev val)) in Wd. rewrite !rev_involutive in Wd.
+  destruct (proj_glob_run proved_lib_st db Gsq [] (S (kr + kr)) (S idx') (S (List.length Gs1)) tsl (List.length (c_locals cl2))
+    cq1 te' cdq cq2 M F cE Gq1 [] sq1 [] hq1 sq2 (rev wsq) EGlq Compq X2q Inv1q Runq)
+    as (precl' & offQ & Sprecl' & _ & EoffQ & _ & Wd').
+  rewrite app_nil_r in Wd'. apply (f_equal (@rev val)) in Wd'. rewrite !rev_involutive in Wd'.
+  pose proof (islot Devp _ _ _ EGlp) as Sl2. pose proof (islot Devq _ _ _ EGlq) as Sl2'.
+  change (nflat (YT tsl)) with 1%nat in Sl2, Sl2', Wsl.
+  rewrite Sprecl in Sl2. rewrite Sprecl' in Sl2'.
+  assert (Ewsl : wsl = [V32 precl]) by (rewrite <- Wsl; exact (eq_sym Sl2)).
+  assert (Epq : precl' = precl) by (rewrite <- Sl2 in Sl2'; injection Sl2' as E; exact E).
+  subst precl'. clear Wsl. subst wsl.
+  assert (Rbl : rflat (mem_bytes (s_mem sx)) hp1 (YT tsl) [V32 precl] vl).
+  { pose proof (ibelow Devp (S (List.length Gs1)) (YT tsl) (List.length (c_locals cl2)) vl ltac:(lia) EGl EGvl) as Rb.
+    change (nflat (YT tsl)) with 1%nat in Rb. rewrite <- Sl2 in Rb. exact Rb. }
+  assert (Rbl' : rflat (mem_bytes (s_mem sx)) hq1 (YT tsl) [V32 precl] vl).
+  { pose proof (ibelow Devq (S (List.length Gs1)) (YT tsl) (List.length (c_locals cl2)) vl ltac:(lia) EGl EGvl) as Rb.
+    change (nflat (YT tsl)) with 1%nat in Rb. rewrite <- Sl2 in Rb. exact Rb. }
+  assert (HP : wsp = fwords (mem_bytes (s_mem sx)) [V32 precl] offP).
+  { rewrite Wd, (fwords_mono_r _ _ _ _ _ _ _ _ _ _ Etsl EoffP Rbl MoP1). cbn [fwords]. rewrite N.add_assoc. reflexivity. }
+  assert (HP' : wsq = fwords (mem_bytes (s_mem sx)) [V32 precl] offQ).
+  { rewrite Wd', (fwords_mono_r _ _ _ _ _ _ _ _ _ _ Etsl' EoffQ Rbl' MoQ1). cbn [fwords]. rewrite N.add_assoc. reflexivity. }
+  assert (HL : fwords (mem_bytes (s_mem sx)) [V32 precl] offP = fwords (mem_bytes (s_mem sl2)) [V32 precl] offP)
+    by exact (fwords_mono _ _ _ _ _ _ _ _ _ _ Etsl EoffP Rvl MoL2).
+  assert (HL' : fwords (mem_bytes (s_mem sx)) [V32 precl] offQ = fwords (mem_bytes (s_mem sl2)) [V32 precl] offQ)
+    by exact (fwords_mono _ _ _ _ _ _ _ _ _ _ Etsl' EoffQ Rvl MoL2).
+  (* the first round's type *)
+  destruct (lets_type _ _ _ _ _ _ _ _ _ _ Compr) as (Rs' & c4 & cb4 & Et4).
+  assert (Et4' := Et4). unfold round_tup in Et4'.
+  destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Et4') as (tr1 & _ & _ & _ & Etr). subst tr. clear Et4'.
+  pose proof (rflat_nobot_fields _ _ _ _ _ Rvr) as Nbr.
+  assert (Etr1 : nth_error tr1 (S idx) = Some (YA (YT a))).
+  { destruct (round_comp_type _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Ltabs Ltss Etab Etss ET Fla Et4) as [Eb | Eb]; [| exact Eb].
+    rewrite Forall_forall in Nbr. exfalso. exact (Nbr YBot (nth_error_In _ _ Eb) eq_refl). }
+  assert (Etr1' : nth_error tr1 (S idx') = Some (YA (YT a'))).
+  { destruct (round_comp_type _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Ltabs Ltss Etab' Etss' ET' Fla' Et4) as [Eb | Eb]; [| exact Eb].
+    rewrite Forall_forall in Nbr. exfalso. exact (Nbr YBot (nth_error_In _ _ Eb) eq_refl). }
+  pose proof (round_tup_types _ _ _ _ _ _ _ _ _ _ Et4) as Ybb.
+  assert (Ya : Forall ybya tr1).
+  { rewrite Forall_forall in Ybb, Nbr |- *. intros t Ht. exact (ybb_ybya t (Ybb t Ht) (Nbr t Ht)). }
+  assert (EGr' : nth_error Gsl (List.length Gs1) = Some (YT tr1, List.length (c_locals cr2)))
+    by (rewrite (igsf Devl (List.length Gs1) ltac:(lia)); exact EGr).
+  pose proof (while_sub_start _ _ _ _ _ _ _ _ _ _ _ _ _ _ Compl EGr') as Sub0.
+  apply sub_join in Sub0. cbn [GirWasm.join] in Sub0.
+  destruct (join_list join tr1 tsl) as [l|] eqn:Jl; [| discriminate Sub0].
+  injection Sub0 as El. subst l.
+  pose proof (join_list_nth3 _ _ _ (S idx) _ _ _ Jl Etr1 Etsl Etsl) as J1.
+  pose proof (JxT _ Etst) as J2. rewrite join_comm, J1 in J2. injection J2 as Ete. subst te.
+  pose proof (join_list_nth3 _ _ _ (S idx') _ _ _ Jl Etr1' Etsl' Etsl') as J1'.
+  pose proof (JxT' _ Etst') as J2'. rewrite join_comm, J1' in J2'. injection J2' as Ete'. subst te'.
+  pose proof (sub_offsets _ _ Ya Jl) as Eofs.
+  assert (Eo1 : nth_error (offsets 0 tr1) (S idx) = Some offP) by (rewrite Eofs; exact EoffP).
+  assert (Eo1' : nth_error (offsets 0 tr1) (S idx') = Some offQ) by (rewrite Eofs; exact EoffQ).
+  (* the first round: the two fields apart *)
+  pose proof (round_pair news1 kr tss tabs idx idx' T T' ts_idx ts_idx' a a' kT kT' db Gs1 [] c (YT tr1) cdr cr2 M F cE G1 []
+    s1 [] hr1 sr2 (rev wsr) tr1 offP offQ Lii Ltabs Ltss Etab Etab' Etss Etss' ET ET' Fla Fla' Gr1 Compr X2r Inv1r Runr
+    eq_refl Eo1 Eo1' hr2 wsr vr (proj1 (proj2 (proj2 Grr))) (eq_sym (app_nil_r _)) Evr Rvr Before) as Ap1.
+  (* the loop keeps them apart *)
+  assert (Eseq : S (List.length Gs1) = List.length Gsl) by lia.
+  rewrite Eseq in Compl, Gwl, Evl.
+  destruct (while_inv_c proved_lib_st proved_lib_st_ok proved_lib_st_okR db Gsl [] (XConst (GI fuel)) (List.length Gs1)
+    (XProj (S (kr + kr)) 0 (XVar 0)) _ cl1 (YT tsl) cdl cl2
+    (fun m _ ws _ => fapart (msize (YT a)) (msize (YT a')) offP offQ m ws)
+    eq_refl eq_refl Gwl Compl
+    (fun m m' hp hp' ws v R Mo H => fapart_mono _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Etsl EoffP Etsl' EoffQ R Mo H)
+    (fun c5 tb cb' c6 ks Hc Sub M' F' cE' G' rho s1' hp1' acc s2' wb hp2' vb =>
+       rec_body_pair kr tss news idx idx' ts_idx ts_idx' a a' db Gsl [] (YT tsl) ks c5 tb cb' c6 M' F' cE' G' acc rho s1' hp1'
+         s2' wb hp2' vb tsl offP offQ Lii Lidx' Ltss Etss Etss' Fla Fla' eq_refl Etsl EoffP Etsl' EoffQ Sub Gwl Hc)
+    M F Gl1 [] sl1 [] hl1 cE sl2 (rev [V32 precl]) X2l Inv1l)
+    as (hpf & vl' & wsl' & Stf & Grw & Evw & _ & Apl).
+  { intros t0 k0 v0 Eg0 _. rewrite EGr' in Eg0. injection Eg0 as <- <-.
+    pose proof (islot Devl _ _ _ EGr') as Sl0. change (nflat (YT tr1)) with 1%nat in Sl0, Wsr |- *.
+    rewrite Wsr in Sl0. rewrite Sl0.
+    pose proof (ibelow Devl (List.length Gs1) (YT tr1) (List.length (c_locals cr2)) vr ltac:(lia) EGr EGvr) as Rb.
+    change (nflat (YT tr1)) with 1%nat in Rb. rewrite Wsr in Rb.
+    unfold fapart.
+    rewrite <- (fwords_mono_r _ _ _ _ _ _ _ _ _ _ Etr1 Eo1 Rb MoL1), <- (fwords_mono_r _ _ _ _ _ _ _ _ _ _ Etr1' Eo1' Rb MoL1).
+    rewrite (fwords_mono _ _ _ _ _ _ _ _ _ _ Etr1 Eo1 Rvr MoR2), (fwords_mono _ _ _ _ _ _ _ _ _ _ Etr1' Eo1' Rvr MoR2).
+    exact Ap1. }
+  { exact Runl. }
+  rewrite app_nil_r in Stf. apply (f_equal (@rev val)) in Stf. rewrite !rev_involutive in Stf. subst wsl'.
+  unfold fapart. rewrite HR, HP, HL, HR', HP', HL'. exact Apl.
+Qed.
+
+End RecPair.
+
+Timeout 300 Print Assumptions rec_inner_pair.
