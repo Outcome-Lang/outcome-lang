@@ -13064,3 +13064,159 @@ val fshape_ok : gcodec -> bool
 val genwxf_checked : int -> prog -> gcodec option
 
 val wasm_compile_wf : int -> prog -> wasm_program option
+
+type sagg = { sa_rA : rule; sa_hs : rule list }
+
+val sa_A : sagg -> rel
+
+val recog_fst :
+  rel -> int -> rule list -> ((rel * fkind) * value option) option
+
+val dummy_sh : ashape
+
+val sa_sh : sagg -> ashape
+
+val sa_nk : sagg -> int
+
+val sa_rec : sagg -> ((rel * fkind) * value option) option
+
+val sa_h : sagg -> rel
+
+val sa_fk : sagg -> fkind
+
+val sa_zero : sagg -> value option
+
+val sa_src : sagg -> rel list
+
+val defines : rel list -> rule list -> bool
+
+val reads0 : rel -> rule list -> bool
+
+val pat_eq_dec : pat -> pat -> bool
+
+val lit_eq_dec : literal -> literal -> bool
+
+val when_eq_dec : when0 -> when0 -> bool
+
+val rule_eq_dec : rule -> rule -> bool
+
+val rules_eqb : rule list -> rule list -> bool
+
+val sa_scan : sagg -> int -> rule list list -> bool
+
+val derived_in : reldecl list -> rel -> bool
+
+val sa_static1 : prog -> sagg -> bool
+
+val keep_s : sagg -> rule list -> bool
+
+val strip1 : sagg -> prog -> prog
+
+val strip : sagg list -> prog -> prog
+
+val saggs_ok : prog -> sagg list -> bool
+
+val ecov : expr -> string list
+
+val pat_ok0 : pat -> bool
+
+val inj_ok0 : ashape -> bool
+
+val sa_ok : sagg -> bool
+
+val sum_kind : fkind -> bool
+
+val tld : int -> string
+
+val vnames : int -> string list
+
+val wpats : int -> int -> string -> pat list
+
+val xrule0 : rel -> rel -> int -> int -> int -> rule
+
+val link : string -> pat list -> int option
+
+val key_cells : int -> ge -> ge list
+
+val row_key : int -> ge -> ge
+
+val zc_of : fkind -> ge -> ge
+
+val supd : int -> ty list -> fkind -> Big_int_Z.big_int -> ge
+
+val hres : fkind -> int -> ge -> ge
+
+val hbuild : int -> fkind -> gv option -> ge -> ge
+
+val pairs_code : cctx -> rule -> expr -> ty list -> ty -> ge option
+
+val nlookup : (int * ge) list -> int -> ge option
+
+val is_ne : (int * ge) list -> ge -> ge -> ge -> ge option
+
+val vsh : (int * ge) list -> int -> int -> ge -> ge
+
+val vok : (int * ge) list -> ge -> bool
+
+val vmapr :
+  (int * ge) list -> (int * ge) list -> int -> int -> ge list -> ge list
+
+val fold_of : rel -> rule list list -> rule list option
+
+val sagg_cands : rule list list -> sagg list
+
+val is_state : reldecl list -> rel -> bool
+
+val flat_cols : reldecl list -> rel -> bool
+
+val first_var : ashape -> string option
+
+val a_types : reldecl list -> sagg -> (ty list * ty) option
+
+val store_ok : reldecl list -> sagg -> bool
+
+val saggs : prog -> sagg list
+
+val enc_list : int -> ty list -> ge
+
+val ne_any : int list -> ge
+
+type nglob = { ng_N : rel; ng_ts : ty list; ng_len : int; ng_c : int;
+               ng_add : int; ng_del : int; ng_old : int;
+               ng_oldo : (int * int) option; ng_new : int;
+               ng_newo : (int * int) option }
+
+type aglob = { ag_qin : int list; ag_dP : int; ag_aP : int; ag_Pold : 
+               int; ag_S : int; ag_H : int; ag_negs : nglob list }
+
+val ovl_old : nglob -> ovl list
+
+val ovl_new : nglob -> ovl list
+
+val sgen :
+  sagg -> ty list -> ty list -> ty -> gv option -> aglob -> int -> ge list
+  option
+
+val sgen_len : aglob -> int
+
+val zc_elem : fkind -> ge -> ge
+
+val srow_of : int -> fkind -> ge -> ge
+
+val lgen :
+  sagg -> ty list -> ty list -> ty -> gv option -> int -> ((rel * ty
+  list) * int) list -> int -> ge list option
+
+val lgen_len : int -> int
+
+val glob_of0 : ge -> int option
+
+val is_enc : int -> ge -> bool
+
+val ne_tab : int -> ge
+
+val genda : int -> prog -> gcodec option
+
+val genda_prog : prog -> prog
+
+val genda_sts : prog -> ty list list option

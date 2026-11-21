@@ -14,6 +14,9 @@ From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted Permutatio
 From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof AggMaint Gir GirFacts GirGen GirProof GirSkip GirDeltaSub GirDelta GirDeltaAggSem.
 Import ListNotations.
 
+Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
+  (at level 200, x name, a at level 100, b at level 200).
+
 (** ** What [S] stands for *)
 
 Definition srow (k : list value) (nz : Z * Z) : list value := k ++ [VInt (fst nz); VInt (snd nz)].
@@ -450,12 +453,12 @@ Definition hres (fk : fkind) (nk : nat) (row : ge) : ge :=
   | _ => XBail
   end.
 
-(** From the [S] rows at global [gs]: each group's key and result, or the
-    zero rule's row when there is no group. *)
-Definition hbuild (nk : nat) (fk : fkind) (zrow : option gv) (gs : nat) : ge :=
-  XPrim PArr [XMatchL (XGlob gs)
+(** From the [S] rows, the list [sl] (an expression of no local): each
+    group's key and result, or the zero rule's row when there is no group. *)
+Definition hbuild (nk : nat) (fk : fkind) (zrow : option gv) (sl : ge) : ge :=
+  XPrim PArr [XMatchL sl
     (match zrow with Some c => XCons (XTup [XConst c]) XNil | None => XNil end)
-    (XFoldR (XGlob gs) XNil (XCons (XTup (map (fun i => XProj (nk + 2) i (XVar 0)) (seq 0 nk) ++ [hres fk nk (XVar 0)])) (XVar 1)))].
+    (XFoldR sl XNil (XCons (XTup (map (fun i => XProj (nk + 2) i (XVar 0)) (seq 0 nk) ++ [hres fk nk (XVar 0)])) (XVar 1)))].
 
 Lemma vals_cmp_app_len : forall a1 a2 b1 b2, length a1 = length a2 ->
   vals_cmp (a1 ++ b1) (a2 ++ b2) = match vals_cmp a1 a2 with Eq => vals_cmp b1 b2 | c => c end.
@@ -528,15 +531,15 @@ Proof.
   - rewrite Forall_forall in F |- *. intros y Hy. apply in_map_iff in Hy as [b [<- Hb]]. apply H; [left; reflexivity | right; exact Hb | apply F, Hb].
 Qed.
 
-Theorem hbuild_ok : forall G rho nk fk zrow gs S F res, sum_kind fk = true -> srep nk F S -> nth_error G gs = Some (GL S) ->
+Theorem hbuild_ok : forall G rho nk fk zrow sl S F res, sum_kind fk = true -> srep nk F S -> (forall rho', geval G rho' sl = Some (GL S)) ->
   (forall gc, zrow = Some gc -> exists c, dec gc = Some c) ->
-  geval G rho (hbuild nk fk zrow gs) = Some res ->
+  geval G rho (hbuild nk fk zrow sl) = Some res ->
   exists hs vss, res = GA hs /\ all_some (map row_args hs) = Some vss /\ StronglySorted rlt vss /\
     (forall vs, In vs vss <-> (exists k, length k = nk /\ F k <> (0%Z, 0%Z) /\ vs = k ++ [VInt (res_of fk (fst (F k)) (snd (F k)))]) \/
                                (S = [] /\ exists gc c, zrow = Some gc /\ dec gc = Some c /\ vs = [c])).
 Proof.
-  intros G rho nk fk zrow gs S F res Hk Hs HG Hz Hr. unfold hbuild in Hr. rewrite geval_prim in Hr. cbn [gevals] in Hr.
-  rewrite gv_matchl, gv_glob, HG in Hr.
+  intros G rho nk fk zrow sl S F res Hk Hs HG Hz Hr. unfold hbuild in Hr. rewrite geval_prim in Hr. cbn [gevals] in Hr.
+  rewrite gv_matchl, HG in Hr.
   destruct S as [|g0 S0] eqn:ES.
   - (* no group: the zero rule's row, if any *)
     destruct zrow as [gc|].
@@ -552,7 +555,7 @@ Proof.
       split; [constructor |]. intros vs. split; [intros [] |].
       intros [[k [Lk [Hn _]]] | [_ [gc' [c' [E _]]]]]; [| discriminate].
       exfalso. destruct (srep_find nk F [] k Hs Lk Hn) as [r [[] _]].
-  - rewrite <- ES in Hs, HG |- *. rewrite geval_foldr, gv_glob, HG, gv_nil in Hr.
+  - rewrite <- ES in Hs, HG |- *. rewrite geval_foldr, HG, gv_nil in Hr.
     destruct (foldr_go G _ _ (GL []) S) as [fr|] eqn:Hf; [| discriminate].
     destruct (hfold_ok G _ nk fk F S Hk Hs fr Hf) as [hs [Svss [-> [HS Hh]]]].
     cbn [prim_sem] in Hr. injection Hr as <-. exists hs, (map (hv nk fk) Svss). split; [reflexivity |]. split; [exact Hh |].
@@ -569,4 +572,93 @@ Proof.
         apply hv_srow, Lk.
       * intros [[k [Lk [Hn ->]]] | [E _]]; [| subst S; discriminate].
         exists (srow k (F k)). split; [apply hv_srow, Lk |]. apply Hm. exists k. auto.
+Qed.
+
+(** ** The pairs a database gives *)
+
+(** The collect rule's code up to its sorted (key, value) pairs, as
+    [GirGen.cg_rule] writes it, on the tables of the context [C]. *)
+Definition pairs_code (C : cctx) (r : rule) (e : expr) (kts : list ty) (vt : ty) : option ge :=
+  let (p, cx) := gbody sel0 [] (body r) in
+  match cg_plan C 0 p (fun ns =>
+        do ks <- all_some (map (cg_ce ns S) (map (cexp cx) (head_args r)));
+        do v <- cg_ce ns S (cexp cx e);
+        Some (XCons (XTup [XTup ks; v]) (XVar 0))) with
+  | Some pc => Some (XPrim (PSortPairs kts vt) [XWith [XNil] pc])
+  | None => None
+  end.
+
+Lemma pairs_set : forall h ps ps', (forall f, In f (apply_agg_ps h ps) <-> In f (apply_agg_ps h ps')) ->
+  forall kv, In kv ps -> In kv ps'.
+Proof.
+  intros h ps ps' H [k v] Hin.
+  assert (Hf : In (h, k ++ [list_to_value (group ps k)]) (apply_agg_ps h ps)).
+  { apply in_apply_agg_ps. exists k. split; [apply in_map_iff; exists (k, v); auto | reflexivity]. }
+  apply H, in_apply_agg_ps in Hf as [k' [Hk' Ef]]. injection Ef as Ef. apply app_inj_tail in Ef as [<- El].
+  apply list_to_value_inj in El. apply in_group. rewrite <- El. apply in_group, Hin.
+Qed.
+
+Theorem pairs_ok : forall C r e kts vt code G rho d res, ragg r = Some e -> pairs_code C r e kts vt = Some code ->
+  tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
+  geval G rho code = Some res ->
+  exists Ps Ld, res = GL Ps /\ all_some (map (pdec (length (head_args r))) Ps) = Some Ld /\
+    StronglySorted plt Ld /\ (forall kv, In kv Ld <-> In kv (agg_pairs d r e)).
+Proof.
+  intros C r e kts vt code G rho d res Hag Hc Ht Ha Sd Hg. unfold pairs_code in Hc.
+  destruct (gbody sel0 [] (body r)) as [p cx] eqn:Hb.
+  set (nk := length (head_args r)).
+  set (cks := map (cexp cx) (head_args r)). set (ce := cexp cx e).
+  destruct (cg_plan C 0 p _) as [pc|] eqn:Hpc; [| discriminate]. injection Hc as <-.
+  assert (HHD : forall sv svn acc' res' hc, Forall2 decR svn sv ->
+            (fun ns => do ks <- all_some (map (cg_ce ns S) cks); do v <- cg_ce ns S ce;
+                       Some (XCons (XTup [XTup ks; v]) (XVar 0))) (length sv) = Some hc ->
+            geval G (GL acc' :: svn) hc = Some res' ->
+            exists out, res' = GL (out ++ acc') /\
+              (exists g k v, out = [g] /\ pdec nk g = Some (k, v) /\ ceval_list sv cks = Some k /\ ceval sv ce = Some v)).
+  { intros sv svn acc' res' hc F Hhc Hg'.
+    cbv beta in Hhc. destruct (all_some (map (cg_ce (length sv) S) cks)) as [ks|] eqn:Eks; [| cbn in Hhc; discriminate].
+    cbn [obind] in Hhc. destruct (cg_ce (length sv) S ce) as [vx|] eqn:Ev; [| cbn in Hhc; discriminate].
+    cbn [obind] in Hhc. injection Hhc as <-.
+    rewrite geval_cons, geval_tup in Hg'. cbn [gevals] in Hg'. rewrite geval_tup in Hg'.
+    destruct (gevals G (GL acc' :: svn) ks) as [gks|] eqn:Gks; [| cbn in Hg'; discriminate].
+    destruct (geval G (GL acc' :: svn) vx) as [gv'|] eqn:Gv; [| cbn in Hg'; discriminate].
+    cbn in Hg'. injection Hg' as <-.
+    destruct (cg_exprs_ok cks (length sv) S ks G _ sv gks Eks (envr_slots svn sv acc' F) Gks) as [k [Dk Ck]].
+    destruct (cg_ce_ok ce (length sv) S vx G _ sv gv' Ev (envr_slots svn sv acc' F) Gv) as [v [Dv Cv]].
+    exists [GT [GT gks; gv']]. split; [reflexivity |]. exists (GT [GT gks; gv']), k, v. split; [reflexivity |].
+    split; [| split; assumption].
+    cbn. assert (Lk : length gks = nk).
+    { rewrite (decs_length _ _ Dk), (ceval_list_length _ _ _ Ck). unfold cks, nk. apply length_map. }
+    rewrite (proj2 (PeanoNat.Nat.eqb_eq _ _) Lk), Dk, Dv. reflexivity. }
+  rewrite geval_prim in Hg. cbn [gevals] in Hg. rewrite geval_with in Hg. cbn [gevals] in Hg. rewrite gv_nil in Hg.
+  destruct (geval G [GL []] pc) as [[| | | | | | | P | | |]|] eqn:Hp; try discriminate.
+  cbn [prim_sem] in Hg. injection Hg as <-.
+  destruct (cg_plan_ok p C 0 _ pc Hpc G d _ Ht Ha Sd HHD [] [] [] _ eq_refl (Forall2_nil _) Hp) as [outs [HP Fo]].
+  rewrite app_nil_r in HP. injection HP as HP.
+  destruct (pairs_rows nk cks ce _ outs Fo) as [Good Hpd]. rewrite <- HP in Good, Hpd.
+  set (ps := flat_map (fun sv => match ceval_list sv cks, ceval sv ce with Some k, Some v => [(k, v)] | _, _ => [] end)
+                      (gexec (tsrc d) p [])) in *.
+  destruct (sort_pairs_ok nk P Good) as [SS SI].
+  assert (GoodS : Forall (good_pair nk) (sort_dedup pair_cmp P)) by (rewrite Forall_forall in *; intros y Hy; apply Good, SI, Hy).
+  assert (HLd : exists Ld, all_some (map (pdec nk) (sort_dedup pair_cmp P)) = Some Ld).
+  { clear -GoodS. induction GoodS as [| x l Hx F [Ld IH]]; [exists []; reflexivity |].
+    unfold good_pair in Hx. destruct (pdec nk x) as [kv|] eqn:Ex; [| congruence].
+    exists (kv :: Ld). cbn. rewrite Ex, IH. reflexivity. }
+  destruct HLd as [Ld HLd].
+  exists (sort_dedup pair_cmp P), Ld. split; [reflexivity |]. split; [exact HLd |].
+  split.
+  { apply (ss_map _ plt (pdec nk) _ Ld SS HLd). intros a b [ka va] [kb vb] _ _ Hab Pa Pb.
+    rewrite (pair_cmp_dec nk a b ka va kb vb Pa Pb) in Hab. unfold plt. cbn.
+    apply lex_cases in Hab. destruct Hab as [H1 | [H1 H2]]; rewrite H1; auto. }
+  assert (ILd : forall x, In x Ld <-> In x ps).
+  { intros x. rewrite (all_some_in_iff _ _ _ x HLd), (all_some_in_iff _ _ _ x Hpd). split.
+    - intros [y [Hy Py]]. exists y. split; [apply SI, Hy | exact Py].
+    - intros [y [Hy Py]]. exists y. split; [apply SI, Hy | exact Py]. }
+  assert (Hout : forall f, In f (apply_agg_ps (head r) ps) <-> In f (apply_agg_ps (head r) (agg_pairs d r e))).
+  { intros f. pose proof (gplan_out_iff sel0 (tsrc d) d r f (tsrc_ok d) sel0_incl) as G0.
+    unfold gcompile in G0. rewrite Hb in G0. unfold gplan_out in G0. cbn [gr_plan gr_args gr_agg gr_head] in G0.
+    rewrite Hag in G0. cbn [option_map] in G0. fold cks ce in G0. fold ps in G0. rewrite G0.
+    rewrite rule_out_iff. unfold apply_rule. rewrite Hag. reflexivity. }
+  intros kv. rewrite ILd. split; [apply (pairs_set (head r)); exact Hout |].
+  apply (pairs_set (head r)). intros f. symmetry. apply Hout.
 Qed.

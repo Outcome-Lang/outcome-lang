@@ -989,8 +989,11 @@ let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list
           Some { r with C.wm_funcs = fs'; C.wm_exports = exports }
 
 (* the module of a gcodec's three programs *)
-let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
-  match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
+let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
+  (* [sts]: the carried tables' columns when the codec has tables the
+     program's relations do not tell ([GirDeltaAgg.genda_sts]) *)
+  let carried = match sts with Some l -> Some l | None -> carried_schemas p k in
+  match schemas p k.C.gk_rels, carried, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
       (* each carried table's added and removed rows: a table with a list
          column is one of genw's cache tables, which add and remove none,
@@ -1155,11 +1158,11 @@ let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list l
   | Some bytes -> Ok (string_of_chars bytes, w.C.wp_ins, w.C.wp_sts, w.C.wp_outs @ w.C.wp_sts @ w.C.wp_sts)
   | None -> Error "the encoder refuses the module"
 
-let compile_carried ?cache_dir ?theorem p k =
+let compile_carried ?cache_dir ?theorem ?sts p k =
   (* Cache directories are operator-owned admission artifacts, never uploads.
      Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
   let cache_dir = match cache_dir with Some _ -> cache_dir | None -> Sys.getenv_opt "OL_WASM_CACHE" in
-  let generated () = match theorem with Some w -> theorem_module w | None -> carried_module p k in
+  let generated () = match theorem with Some w -> theorem_module w | None -> carried_module ?sts p k in
   let cached_module = match cache_dir with
     | None -> generated ()
     | Some dir ->
@@ -1626,8 +1629,8 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
    its native module. A host keeps one per deployment so that waking an
    evicted instance is an instantiation, not a reload from disk. The module
    holds code only; every instance made from it has its own store and memory. *)
-let prepare_carried ?cache_dir ?theorem p k =
-  let* compiled = compile_carried ?cache_dir ?theorem p k in
+let prepare_carried ?cache_dir ?theorem ?sts p k =
+  let* compiled = compile_carried ?cache_dir ?theorem ?sts p k in
   Ok (k, compiled, None)
 
 (* OL_WASM_SYMBOLS=1, on top of OL_WASM_SKIP=1 (W8; opt-in, UNPROVED end

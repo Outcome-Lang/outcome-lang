@@ -57,6 +57,7 @@ From OC Require ArtifactTranslation.
 From OC Require Codec.
 From OC Require Symbols SymbolsGir.
 From OC Require GirWasmEndToEndW GirWasmSkipWFused.
+From OC Require GirDeltaAgg.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -728,7 +729,7 @@ Extraction "runtime/core/oc_core.ml"
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
-  genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by GirOrder.genwo GirOrder.genwo_sts GirOrder.genwo_by GirOrder.ord_prog GirDelta.gend GirDelta.gend_sts GirDelta.gendx GirDelta.gendx_sts GirDeltaOrder.gendo GirDeltaOrder.gendo_sts GirDeltaOrder.gendo_prog GirDeltaOrder.iord_prog gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
+  genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by GirOrder.genwo GirOrder.genwo_sts GirOrder.genwo_by GirOrder.ord_prog GirDelta.gend GirDelta.gend_sts GirDelta.gendx GirDelta.gendx_sts GirDeltaOrder.gendo GirDeltaOrder.gendo_sts GirDeltaOrder.gendo_prog GirDeltaOrder.iord_prog GirDeltaAgg.genda GirDeltaAgg.genda_sts GirDeltaAgg.genda_prog GirDeltaAgg.saggs gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
   Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.orp
   GirWasmEndToEndW.wasm_compile_w GirWasmSkipWFused.wasm_compile_wf GirWasmSkipWFused.genwxf_checked GirWasmSkipWFused.fshape_ok GirWasmSkipWFused.fuse_gc
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2

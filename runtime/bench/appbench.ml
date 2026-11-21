@@ -400,9 +400,19 @@ let engine backend p initial f =
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "gend does not cover this program"))
            | _ when Girwasm.delta_on ->
-             (match C.gendo fuel p with
-              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
-              | None -> raise (Refused "gendo does not cover this program"))
+             (* OL_WASM_AGG=0: gendo's code without aggregate stores
+                (GirDeltaAgg.genda is gendo's code for the program without
+                its served aggregates, with their fold heads kept in carried
+                stores) *)
+             (Printf.printf "APPBENCH_AGG served=%d\n%!" (if Sys.getenv_opt "OL_WASM_AGG" = Some "0" then 0 else List.length (C.saggs p));
+              if Sys.getenv_opt "OL_WASM_AGG" = Some "0" then
+                match C.gendo fuel p with
+                | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
+                | None -> raise (Refused "gendo does not cover this program")
+              else
+                match C.genda fuel p with
+                | Some k -> k, Girwasm.prepare_carried ?sts:(C.genda_sts p) (C.genda_prog p) k
+                | None -> raise (Refused "genda does not cover this program"))
            | _ when Girwasm.symbols_on ->
              (* OL_WASM_SYMBOLS=1: the renamed program's module under the
                 program's own genwo code (genwx's with OL_WASM_ORDER=0;

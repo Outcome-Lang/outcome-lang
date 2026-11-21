@@ -200,3 +200,289 @@ Proof.
   rewrite <- (app_nil_r Bd) in Hr. destruct (Gen 0 ds [] G' (fun i d Hi => H i d Hi) eq_refl Hr) as [Bd' [E1 E2]].
   exists Bd'. rewrite app_nil_l in E1. rewrite app_nil_r, app_nil_l in E2. split; [exact E1 | exact E2].
 Qed.
+
+(** ** The served aggregates *)
+
+(** The fold stratum: the first later stratum that reads [A]. *)
+Fixpoint fold_of (A : rel) (ss : list (list rule)) : option (list rule) :=
+  match ss with
+  | [] => None
+  | rs :: ss' => if reads A rs then Some rs else fold_of A ss'
+  end.
+
+Fixpoint sagg_cands (ss : list (list rule)) : list sagg :=
+  match ss with
+  | [] => []
+  | rs :: ss' =>
+      match rs with
+      | [r] => match ragg r, fold_of (head r) ss' with
+               | Some _, Some hs => mk_sagg r hs :: sagg_cands ss'
+               | _, _ => sagg_cands ss'
+               end
+      | _ => sagg_cands ss'
+      end
+  end.
+
+Definition is_state (D : list reldecl) (r : rel) : bool :=
+  match grole_of D r with Some State => true | _ => false end.
+
+Definition flat_cols (D : list reldecl) (r : rel) : bool :=
+  match cols D r with Some ts => forallb flat_ty ts | None => false end.
+
+Definition first_var (sh : ashape) : option string := match sh_pats sh with PVar x :: _ => Some x | _ => None end.
+
+(** The key columns and the collected value's type, from [A]'s columns. *)
+Definition a_types (D : list reldecl) (a : sagg) : option (list ty * ty) :=
+  match cols D (sa_A a) with
+  | Some ts => match split_last ts with Some (kts, TList vt) => Some (kts, vt) | _ => None end
+  | None => None
+  end.
+
+(** What the store needs of one aggregate. *)
+Definition store_ok (D : list reldecl) (a : sagg) : bool :=
+  let sh := sa_sh a in
+  sa_ok a && sum_kind (sa_fk a) &&
+  is_state D (sh_rel sh) && flat_cols D (sh_rel sh) &&
+  forallb (fun nn => is_state D (fst nn) && flat_cols D (fst nn) && negb (String.eqb (fst nn) (sh_rel sh)) &&
+                     match first_var sh with Some x => match link x (snd nn) with Some _ => true | None => false end | None => false end)
+          (negs (sh_rest sh)) &&
+  forallb (is_state D) (sa_src a) &&
+  match a_types D a with
+  | Some (kts, vt) => Nat.eqb (length kts) (sa_nk a) && forallb flat_ty kts &&
+                      match cols D (sa_h a) with Some hts => if list_eq_dec ty_eq_dec hts (kts ++ [TInt]) then true else false | None => false end
+  | None => false
+  end &&
+  match sa_zero a with Some c => match enc c with Some _ => true | None => false end | None => true end.
+
+Definition saggs (p : prog) : list sagg :=
+  let l := filter (store_ok (decls p)) (sagg_cands (strata p)) in
+  if saggs_ok p l then l else [].
+
+(** ** The code *)
+
+Definition enc_list (g : nat) (ts : list ty) : ge := XFoldR (XGlob g) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1)).
+
+Definition ne_any (qs : list nat) : ge := fold_right (fun q acc => gor (nonempty_in q) acc) gfalse qs.
+
+(** Where one negated relation's tables are. *)
+Record nglob := mk_nglob {
+  ng_N : rel; ng_ts : list ty; ng_len : nat; ng_c : nat;
+  ng_add : nat; ng_del : nat;                   (* its added and removed rows (raw) *)
+  ng_old : nat; ng_oldo : option (nat * nat);    (* its table at the tick's start: base, overlays *)
+  ng_new : nat; ng_newo : option (nat * nat)     (* its next table *)
+}.
+
+(** Where one aggregate's inputs and stores are. *)
+Record aglob := mk_aglob {
+  ag_qin : list nat;          (* input rows that must be empty *)
+  ag_dP : nat; ag_aP : nat;   (* [P]'s removed and added rows (raw) *)
+  ag_Pold : nat;              (* [P]'s table at the tick's start (plain) *)
+  ag_S : nat; ag_H : nat;     (* the carried stores *)
+  ag_negs : list nglob
+}.
+
+Definition ovl_old (x : nglob) : list ovl :=
+  match ng_oldo x with Some (pp, mm) => [mk_ovl (ng_old x) pp mm (ng_ts x)] | None => [] end.
+Definition ovl_new (x : nglob) : list ovl :=
+  match ng_newo x with Some (pp, mm) => [mk_ovl (ng_new x) pp mm (ng_ts x)] | None => [] end.
+
+(** The suffix of one aggregate, its first definition global [b]. *)
+Definition sgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (ag : aglob) (b : nat) : option (list ge) :=
+  let P := sh_rel (sa_sh a) in
+  let negs := ag_negs ag in
+  let nn := length negs in
+  let tys := (P, tsP) :: map (fun x => (ng_N x, ng_ts x)) negs in
+  let gX := S b + nn in
+  let gdP := S gX in let gaP := S gdP in let gCo := S gaP in let gCn := S gCo in
+  let gPo := S gCn in let gPn := S gPo in let gS := S gPn in
+  let CX := mk_cctx ((P, ag_Pold ag) :: map (fun jx => (ng_N (snd jx), S b + fst jx)) (combine (seq 0 nn) negs)) tys in
+  let Co := mk_cctx ((P, gCo) :: map (fun x => (ng_N x, ng_old x)) negs) tys in
+  let Cn := mk_cctx ((P, gCn) :: map (fun x => (ng_N x, ng_new x)) negs) tys in
+  let nk := sa_nk a in let fk := sa_fk a in let sts := kts ++ [TInt; TInt] in
+  do cX <- (match negs with
+            | [] => Some (empty_tab tsP)
+            | _ => cg_head CX (map (fun x => xrule P (ng_N x) (ng_len x) (ng_c x) (length tsP)) negs) P XNil
+            end);
+  do po <- pairs_code Co (sa_rA a) (sh_val (sa_sh a)) kts vt;
+  do pn <- pairs_code Cn (sa_rA a) (sh_val (sa_sh a)) kts vt;
+  let RB := XPrim PArr [XFoldR (XGlob gPn) (XFoldR (XGlob gPo) (XPrim PToList [XGlob (ag_S ag)]) (supd nk sts fk (-1))) (supd nk sts fk 1)] in
+  let HB := hbuild nk fk zrow (XPrim PToList [XGlob gS]) in
+  Some ([XIf (ne_any (ag_qin ag)) XBail (XConst GU)]
+        ++ map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_list (ng_add x) (ng_ts x); enc_list (ng_del x) (ng_ts x)]]) negs
+        ++ [cX;
+            enc_list (ag_dP ag) tsP;
+            enc_list (ag_aP ag) tsP;
+            XPrim PArr [XPrim (PMergeRows tsP) [XGlob gdP; XPrim PToList [XGlob gX]]];
+            XPrim PArr [XPrim (PMergeRows tsP) [XGlob gaP; XPrim (PMinusRows tsP) [XPrim PToList [XGlob gX]; XGlob gdP]]];
+            dsub (flat_map ovl_old negs) po;
+            dsub (flat_map ovl_new negs) pn;
+            XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_S ag)) RB) RB;
+            XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_H ag)) HB) HB;
+            XPrim PLen [XGlob (S gS)]]).
+
+Definition sgen_len (ag : aglob) : nat := 11 + length (ag_negs ag).
+
+(** ** The load: each store from the state's facts *)
+
+(** One [A] row [k ++ [vals]] to its [S] row [k ++ [n; z]]. *)
+Definition zc_elem (fk : fkind) (x : ge) : ge :=
+  match fk with
+  | FSum _ p => if p then XProj 2 0 x else x
+  | _ => XConst (GI 0)
+  end.
+
+Definition srow_of (nk : nat) (fk : fkind) (row : ge) : ge :=
+  XTup (map (fun i => XProj (S nk) i row) (seq 0 nk) ++
+        [XFoldR (XProj (S nk) nk row) (XConst (GI 0)) (XPrim (PBin OAdd) [XVar 1; XConst (GI 1)]);
+         XFoldR (XProj (S nk) nk row) (XConst (GI 0)) (XPrim (PBin OAdd) [XVar 1; zc_elem fk (XVar 0)])]).
+
+(** The load's definitions for one aggregate, from the state rows at the
+    load's inputs [qP] and [qNs] (first global [b]): [P]'s and each negated
+    relation's table, [A]'s table, [S], [H], [H]'s length. *)
+Definition lgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (qP : nat) (qNs : list (rel * list ty * nat)) (b : nat) : option (list ge) :=
+  let P := sh_rel (sa_sh a) in
+  let nn := length qNs in
+  let gA := S b + nn in
+  let tys := (P, tsP) :: map (fun x => (fst (fst x), snd (fst x))) qNs in
+  let tysA := (sa_A a, kts ++ [TList vt]) :: tys in
+  let C := mk_cctx ((P, b) :: map (fun jx => (fst (fst (snd jx)), S b + fst jx)) (combine (seq 0 nn) qNs)) tysA in
+  let nk := sa_nk a in let fk := sa_fk a in
+  do cA <- cg_head C [sa_rA a] (sa_A a) XNil;
+  Some ([XPrim PArr [enc_rows qP tsP]]
+        ++ map (fun x => XPrim PArr [enc_rows (snd x) (snd (fst x))]) qNs
+        ++ [cA;
+            XPrim PArr [XFoldR (XPrim PToList [XGlob gA]) XNil (XCons (srow_of nk fk (XVar 0)) (XVar 1))];
+            hbuild nk fk zrow (XPrim PToList [XGlob (S gA)]);
+            XPrim PLen [XGlob (S (S gA))]]).
+
+Definition lgen_len (nn : nat) : nat := 5 + nn.
+
+(** ** The generator *)
+
+Definition glob_of (e : ge) : option nat := match e with XGlob g => Some g | _ => None end.
+
+(** gend's definition of a relation's table from its input rows, for a relation that is not a state. *)
+Definition is_enc (q : nat) (d : ge) : bool :=
+  match d with
+  | XPrim PArr [XFoldR (XGlob q') XNil (XCons (XPrim (PRowEnc _) [XVar O]) (XVar (S O)))] => Nat.eqb q q'
+  | _ => false
+  end.
+
+(** [H]'s emptiness, for a fold head's input rows'. *)
+Definition ne_tab (g : nat) : ge := XIf (XPrim (PBin OEq) [XPrim PLen [XGlob g]; XConst (GI 0)]) gfalse gtrue.
+
+
+Definition genda (fuel : nat) (p : prog) : option gcodec :=
+  let l := saggs p in
+  match l with
+  | [] => gendo fuel p
+  | _ =>
+  let p' := strip l p in
+  do g' <- gendo fuel p';
+  let q := gendo_prog p' in
+  let D := decls q in
+  let R := gk_rels g' in let n := length R in
+  let K := gk_states g' in let nc := length K in
+  let no := length (gk_outs g') in
+  let st := states_of q in let k := length st in let m := length (wheads q) in let DS := delta_states q in
+  let ns := 2 * length l in
+  let ri := lk0 (combine R (seq 0 n)) in
+  let sj := lk0 (combine st (seq 0 k)) in
+  let ovi := fun r => k + m + 1 + 2 * dindex DS r in
+  let ds := gp_defs (gk_step g') in
+  let nd := length ds in
+  match gp_main (gk_step g'), gp_defs (gk_dump g'), gp_main (gk_dump g'), gk_load g' with
+  | XTup items, [], XTup ditems, mk_gprog lds (XTup litems) =>
+    if negb (Nat.eqb (length items) (no + 3 * nc) && Nat.eqb (length ditems) nc && Nat.eqb (length litems) nc) then None else
+    let mv := fun j => if Nat.ltb j (n + nc) then j else j + ns in
+    let gitem := fun j => option_map mv (glob_of (nth j items XBail)) in
+    let lia := combine (seq 0 (length l)) l in
+    (* where each aggregate's inputs and stores are *)
+    do ags <- all_some (map (fun ia =>
+         let i := fst ia in let a := snd ia in
+         let P := sh_rel (sa_sh a) in let jP := sj P in
+         do dP <- gitem (no + nc + jP);
+         do aP <- gitem (no + jP);
+         do x0 <- (match negs (sh_rest (sa_sh a)) with [] => Some EmptyString | _ => first_var (sa_sh a) end);
+         do ngs <- all_some (map (fun nps =>
+              let N := fst nps in let jN := sj N in
+              do c <- link x0 (snd nps);
+              do ts <- cols D N;
+              do ad <- gitem (no + jN);
+              do dl <- gitem (no + nc + jN);
+              do nw <- gitem (no + 2 * nc + jN);
+              do nwo <- (if mem N DS then
+                           match gitem (no + 2 * nc + ovi N), gitem (no + 2 * nc + S (ovi N)) with
+                           | Some pp, Some mm => Some (Some (pp, mm)) | _, _ => None end
+                         else Some None);
+              Some (mk_nglob N ts (length (snd nps)) c ad dl (n + jN) (if mem N DS then Some (n + ovi N, S (n + ovi N)) else None) nw nwo))
+            (negs (sh_rest (sa_sh a))));
+         if (match ngs with [] => false | _ => mem P DS end) then None else
+         Some (mk_aglob (map ri ([sa_A a; sa_h a] ++ sa_src a)) dP aP (n + jP) (n + nc + 2 * i) (S (n + nc + 2 * i)) ngs)) lia);
+    (* each fold head's input rows: its carried [H] *)
+    let Q := map (fun iag => (ri (sa_h (snd (fst iag))), ne_tab (ag_H (snd iag)))) (combine lia ags) in
+    let Rp := map (fun iag => (ri (sa_h (snd (fst iag))), XGlob (ag_H (snd iag)))) (combine lia ags) in
+    if negb (forallb (fun id => match nlookup Rp (fst id) with Some _ => is_enc (fst id) (snd id) | None => vok Q (snd id) end)
+                     (combine (seq 0 nd) ds) &&
+             forallb (vok Q) items && forallb (GirFuseView.gok (fun j => Nat.ltb j (n + nc + nd))) items &&
+             forallb (fun x => forallb (fun r => mem r R) ([sa_A x; sa_h x] ++ sa_src x) && mem (sh_rel (sa_sh x)) st &&
+                               forallb (fun nps => mem (fst nps) st) (negs (sh_rest (sa_sh x)))) l)
+    then None else
+    (* each aggregate's suffix *)
+    do sfx <- fold_left (fun acc iag =>
+         do sb <- acc;
+         let a := snd (fst iag) in let ag := snd iag in
+         do tsP <- cols D (sh_rel (sa_sh a));
+         do kv <- a_types D a;
+         let zrow := match sa_zero a with Some c => enc c | None => None end in
+         do code <- sgen a tsP (fst kv) (snd kv) zrow ag (n + nc + ns + nd + length sb);
+         Some (sb ++ code)) (combine lia ags) (Some []);
+    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len ag) (firstn (fst (fst iag)) ags) (n + nc + ns + nd)) (combine lia ags) in
+    let snext := flat_map (fun bx => let b := fst bx in let ag := snd bx in
+                             [XGlob (b + length (ag_negs ag) + 8); XGlob (b + length (ag_negs ag) + 9)]) (combine bases ags) in
+    let vs := map (vsh Q (n + nc) ns) in
+    let step := mk_gprog (vmapr Q Rp (n + nc) ns ds ++ sfx)
+                  (XTup (vs (firstn no items) ++ vs (firstn nc (skipn no items)) ++ nils ns
+                         ++ vs (firstn nc (skipn (no + nc) items)) ++ nils ns
+                         ++ vs (skipn (no + 2 * nc) items) ++ snext)) in
+    (* the load: gend's, then each store from the state's rows *)
+    let nl := length lds in
+    do lsfx <- fold_left (fun acc ia =>
+         do sb <- acc;
+         let a := snd ia in
+         let P := sh_rel (sa_sh a) in
+         do tsP <- cols D P;
+         do kv <- a_types D a;
+         let zrow := match sa_zero a with Some c => enc c | None => None end in
+         do qNs <- all_some (map (fun nps => option_map (fun ts => (fst nps, ts, sj (fst nps))) (cols D (fst nps))) (negs (sh_rest (sa_sh a))));
+         do code <- lgen a tsP (fst kv) (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
+         Some (sb ++ code)) lia (Some []);
+    let lbases := map (fun ia => fold_left (fun acc a => acc + lgen_len (length (negs (sh_rest (sa_sh a))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
+    let lnext := flat_map (fun bx => let b := fst bx in let a := snd bx in
+                             [XGlob (b + length (negs (sh_rest (sa_sh a))) + 2); XGlob (b + length (negs (sh_rest (sa_sh a))) + 3)])
+                          (combine lbases l) in
+    let load := mk_gprog (map (vsh [] nc ns) lds ++ lsfx) (XTup (map (vsh [] nc ns) litems ++ lnext)) in
+    let dump := mk_gprog [] (XTup (ditems ++ nils ns)) in
+    Some (mk_gcodec step load dump R (gk_outs g') (K ++ map (fun j => tld (nc + S j)) (seq 0 ns)))
+  | _, _, _, _ => None
+  end
+  end.
+
+(** The program whose carried tables [genda]'s code keeps, and the
+    columns of its carried tables (gend's, then each store's two), for the
+    host. *)
+Definition genda_prog (p : prog) : prog := match saggs p with [] => gendo_prog p | l => gendo_prog (strip l p) end.
+
+Definition genda_sts (p : prog) : option (list (list ty)) :=
+  match saggs p with
+  | [] => gendo_sts p
+  | l =>
+      match gendo_sts (strip l p),
+            all_some (map (fun a => match a_types (decls p) a, cols (decls p) (sa_h a) with
+                                    | Some (kts, _), Some hts => Some [kts ++ [TInt; TInt]; hts]
+                                    | _, _ => None
+                                    end) l) with
+      | Some b, Some st => Some (b ++ concat st)
+      | _, _ => None
+      end
+  end.

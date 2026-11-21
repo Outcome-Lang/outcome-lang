@@ -73663,3 +73663,1298 @@ let wasm_compile_wf fuel p =
         | None -> None)
      | None -> None)
   | None -> None
+
+type sagg = { sa_rA : rule; sa_hs : rule list }
+
+(** val sa_A : sagg -> rel **)
+
+let sa_A a =
+  a.sa_rA.head
+
+(** val recog_fst :
+    rel -> int -> rule list -> ((rel * fkind) * value option) option **)
+
+let recog_fst a n0 = function
+| [] -> None
+| rF :: l0 ->
+  (match l0 with
+   | [] ->
+     (match recog_frule a n0 rF with
+      | Some p -> Some (p, None)
+      | None -> None)
+   | rZ :: l1 ->
+     (match l1 with
+      | [] ->
+        (match recog_frule a n0 rF with
+         | Some p ->
+           let (h, fk) = p in
+           (match recog_zero a rZ with
+            | Some c ->
+              if (&&)
+                   ((fun (a : string) b -> a == b || String.equal a b)
+                     rZ.head h)
+                   ((=) n0 0)
+              then Some ((h, fk), (Some c))
+              else None
+            | None -> None)
+         | None -> None)
+      | _ :: _ -> None))
+
+(** val dummy_sh : ashape **)
+
+let dummy_sh =
+  { sh_rel = ""; sh_pats = []; sh_rest = []; sh_args = []; sh_val = (EVar
+    "") }
+
+(** val sa_sh : sagg -> ashape **)
+
+let sa_sh a =
+  match shape_of0 a.sa_rA with
+  | Some sh -> sh
+  | None -> dummy_sh
+
+(** val sa_nk : sagg -> int **)
+
+let sa_nk a =
+  length a.sa_rA.head_args
+
+(** val sa_rec : sagg -> ((rel * fkind) * value option) option **)
+
+let sa_rec a =
+  recog_fst (sa_A a) (sa_nk a) a.sa_hs
+
+(** val sa_h : sagg -> rel **)
+
+let sa_h a =
+  match sa_rec a with
+  | Some p -> let (p0, _) = p in let (h, _) = p0 in h
+  | None -> ""
+
+(** val sa_fk : sagg -> fkind **)
+
+let sa_fk a =
+  match sa_rec a with
+  | Some p -> let (p0, _) = p in let (_, fk) = p0 in fk
+  | None -> FCount (Big_int_Z.zero_big_int, Big_int_Z.zero_big_int)
+
+(** val sa_zero : sagg -> value option **)
+
+let sa_zero a =
+  match sa_rec a with
+  | Some p -> let (_, z1) = p in z1
+  | None -> None
+
+(** val sa_src : sagg -> rel list **)
+
+let sa_src a =
+  body_rels a.sa_rA.body
+
+(** val defines : rel list -> rule list -> bool **)
+
+let defines x rs =
+  existsb (fun r -> mem0 r.head x) rs
+
+(** val reads0 : rel -> rule list -> bool **)
+
+let reads0 x rs =
+  existsb (fun r -> mem0 x (body_rels r.body)) rs
+
+(** val pat_eq_dec : pat -> pat -> bool **)
+
+let pat_eq_dec a b0 =
+  match a with
+  | PVar x -> (match b0 with
+               | PVar x0 -> String.equal x x0
+               | _ -> false)
+  | PWild -> (match b0 with
+              | PWild -> true
+              | _ -> false)
+  | PConst v -> (match b0 with
+                 | PConst v0 -> value_eq_dec v v0
+                 | _ -> false)
+
+(** val lit_eq_dec : literal -> literal -> bool **)
+
+let lit_eq_dec a b0 =
+  match a with
+  | LPos (r, ps) ->
+    (match b0 with
+     | LPos (r0, ps0) ->
+       if String.equal r r0 then list_eq_dec pat_eq_dec ps ps0 else false
+     | _ -> false)
+  | LNeg (r, ps) ->
+    (match b0 with
+     | LNeg (r0, ps0) ->
+       if String.equal r r0 then list_eq_dec pat_eq_dec ps ps0 else false
+     | _ -> false)
+  | LBind (x, e) ->
+    (match b0 with
+     | LBind (x0, e0) ->
+       if String.equal x x0 then a_expr_eq_dec e e0 else false
+     | _ -> false)
+  | LGuard e -> (match b0 with
+                 | LGuard e0 -> a_expr_eq_dec e e0
+                 | _ -> false)
+  | LIn (x, e) ->
+    (match b0 with
+     | LIn (x0, e0) -> if String.equal x x0 then a_expr_eq_dec e e0 else false
+     | _ -> false)
+
+(** val when_eq_dec : when0 -> when0 -> bool **)
+
+let when_eq_dec a b0 =
+  match a with
+  | Now -> (match b0 with
+            | Now -> true
+            | Next -> false)
+  | Next -> (match b0 with
+             | Now -> false
+             | Next -> true)
+
+(** val rule_eq_dec : rule -> rule -> bool **)
+
+let rule_eq_dec a b0 =
+  let { head = head0; head_args = head_args0; rwhen = rwhen0; body = body0;
+    ragg = ragg0 } = a
+  in
+  let { head = head1; head_args = head_args1; rwhen = rwhen1; body = body1;
+    ragg = ragg1 } = b0
+  in
+  let s = String.equal head0 head1 in
+  if s
+  then let s0 = list_eq_dec a_expr_eq_dec head_args0 head_args1 in
+       if s0
+       then let s1 = when_eq_dec rwhen0 rwhen1 in
+            if s1
+            then let s2 = list_eq_dec lit_eq_dec body0 body1 in
+                 if s2
+                 then (match ragg0 with
+                       | Some e ->
+                         (match ragg1 with
+                          | Some e0 -> a_expr_eq_dec e e0
+                          | None -> false)
+                       | None ->
+                         (match ragg1 with
+                          | Some _ -> false
+                          | None -> true))
+                 else false
+            else false
+       else false
+  else false
+
+(** val rules_eqb : rule list -> rule list -> bool **)
+
+let rules_eqb a b0 =
+  if list_eq_dec rule_eq_dec a b0 then true else false
+
+(** val sa_scan : sagg -> int -> rule list list -> bool **)
+
+let rec sa_scan a ph = function
+| [] -> (=) ph (Stdlib.Int.succ (Stdlib.Int.succ 0))
+| rs :: ss' ->
+  (&&) (negb (defines (sa_src a) rs))
+    (if defines ((sa_A a) :: ((sa_h a) :: [])) rs
+     then ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+             (fun _ ->
+             (&&) (rules_eqb rs (a.sa_rA :: []))
+               (sa_scan a (Stdlib.Int.succ 0) ss'))
+             (fun n0 ->
+             (fun fO fS n -> if n=0 then fO () else fS (n-1))
+               (fun _ ->
+               (&&) (rules_eqb rs a.sa_hs)
+                 (sa_scan a (Stdlib.Int.succ (Stdlib.Int.succ 0)) ss'))
+               (fun _ -> false)
+               n0)
+             ph)
+     else (&&)
+            ((&&) (negb (reads0 (sa_A a) rs))
+              ((||) ((=) ph (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+                (negb (reads0 (sa_h a) rs))))
+            (sa_scan a ph ss'))
+
+(** val derived_in : reldecl list -> rel -> bool **)
+
+let derived_in d x =
+  match find_decl d x with
+  | Some dcl -> (match dcl.rrole with
+                 | Derived -> true
+                 | _ -> false)
+  | None -> false
+
+(** val sa_static1 : prog -> sagg -> bool **)
+
+let sa_static1 p a =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&)
+              ((&&) (sa_scan a 0 p.strata)
+                (negb
+                  ((fun (a : string) b -> a == b || String.equal a b)
+                    (sa_A a) (sa_h a))))
+              (derived_in p.decls (sa_A a)))
+            (derived_in p.decls (sa_h a)))
+          (negb (reads0 (sa_A a) p.next_rules)))
+        (negb (mem0 (sa_A a) (sa_src a))))
+      (forallb (fun r ->
+        (&&)
+          ((fun (a : string) b -> a == b || String.equal a b) r.head (sa_h a))
+          (forallb (fun x ->
+            (fun (a : string) b -> a == b || String.equal a b) x (sa_A a))
+            (body_rels r.body)))
+        a.sa_hs))
+    (match a.sa_hs with
+     | [] -> false
+     | _ :: _ -> true)
+
+(** val keep_s : sagg -> rule list -> bool **)
+
+let keep_s a rs =
+  negb (defines ((sa_A a) :: ((sa_h a) :: [])) rs)
+
+(** val strip1 : sagg -> prog -> prog **)
+
+let strip1 a p =
+  { decls = p.decls; strata = (List.filter (keep_s a) p.strata); next_rules =
+    p.next_rules }
+
+(** val strip : sagg list -> prog -> prog **)
+
+let rec strip l0 p =
+  match l0 with
+  | [] -> p
+  | a :: l' -> strip1 a (strip l' p)
+
+(** val saggs_ok : prog -> sagg list -> bool **)
+
+let rec saggs_ok p = function
+| [] -> true
+| a :: l' ->
+  (&&)
+    ((&&) (sa_static1 (strip l' p) a)
+      (forallb (fun b0 ->
+        negb (mem0 (sa_h b0) ((sa_A a) :: ((sa_h a) :: (sa_src a))))) l'))
+    (saggs_ok p l')
+
+(** val ecov : expr -> string list **)
+
+let rec ecov = function
+| EVar x -> x :: []
+| EPair (a, b0) -> List.append (ecov a) (ecov b0)
+| _ -> []
+
+(** val pat_ok0 : pat -> bool **)
+
+let pat_ok0 = function
+| PWild -> false
+| _ -> true
+
+(** val inj_ok0 : ashape -> bool **)
+
+let inj_ok0 sh =
+  (&&)
+    ((&&) (forallb pat_ok0 sh.sh_pats)
+      (forallb (fun x ->
+        existsb ((fun (a : string) b -> a == b || String.equal a b) x)
+          (ecov sh.sh_val))
+        (pat_vars sh.sh_pats)))
+    (lets_fresh sh.sh_pats sh.sh_rest)
+
+(** val sa_ok : sagg -> bool **)
+
+let sa_ok a =
+  (&&)
+    ((&&) (match shape_of0 a.sa_rA with
+           | Some _ -> true
+           | None -> false)
+      (match sa_rec a with
+       | Some _ -> true
+       | None -> false))
+    (inj_ok0 (sa_sh a))
+
+(** val sum_kind : fkind -> bool **)
+
+let sum_kind = function
+| FCount (_, _) -> true
+| FSum (_, _) -> true
+| _ -> false
+
+(** val tld : int -> string **)
+
+let rec tld n0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> "")
+    (fun n' ->
+    (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('~', (tld n')))
+    n0
+
+(** val vnames : int -> string list **)
+
+let vnames m =
+  List.map (fun j -> tld (Stdlib.Int.succ j)) (seq 0 m)
+
+(** val wpats : int -> int -> string -> pat list **)
+
+let wpats len c x =
+  List.append (repeat PWild c) ((PVar
+    x) :: (repeat PWild (sub len (Stdlib.Int.succ c))))
+
+(** val xrule0 : rel -> rel -> int -> int -> int -> rule **)
+
+let xrule0 p n0 lenN cN m =
+  mkRule p (List.map (fun x -> EVar x) (vnames m)) Now ((LPos (n0,
+    (wpats lenN cN (tld (Stdlib.Int.succ 0))))) :: ((LPos (p,
+    (List.map (fun x -> PVar x) (vnames m)))) :: []))
+
+(** val link : string -> pat list -> int option **)
+
+let rec link x = function
+| [] -> None
+| p :: ps' ->
+  (match p with
+   | PVar y ->
+     if (fun (a : string) b -> a == b || String.equal a b) y x
+     then Some 0
+     else option_map (fun x0 -> Stdlib.Int.succ x0) (link x ps')
+   | _ -> option_map (fun x0 -> Stdlib.Int.succ x0) (link x ps'))
+
+(** val key_cells : int -> ge -> ge list **)
+
+let key_cells nk kt0 =
+  List.map (fun i -> XProj (nk, i, kt0)) (seq 0 nk)
+
+(** val row_key : int -> ge -> ge **)
+
+let row_key nk row =
+  XTup
+    (List.map (fun i -> XProj
+      ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))), i, row)) (seq 0 nk))
+
+(** val zc_of : fkind -> ge -> ge **)
+
+let zc_of fk pe =
+  match fk with
+  | FSum (_, p) ->
+    if p
+    then XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XProj
+           ((Stdlib.Int.succ (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0), pe)))
+    else XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), (Stdlib.Int.succ 0),
+           pe)
+  | _ -> XConst (GI Big_int_Z.zero_big_int)
+
+(** val supd : int -> ty list -> fkind -> Big_int_Z.big_int -> ge **)
+
+let supd nk ts fk sgn0 =
+  XLet0 ((XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar 0))), (XLet0
+    ((XPrim ((PBin OMul), ((XConst (GI
+    sgn0)) :: ((zc_of fk (XVar (Stdlib.Int.succ 0))) :: [])))), (XLet0
+    ((XFoldR ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))),
+    XNil, (XIf0 ((XPrim (PRowEq, ((row_key nk (XVar 0)) :: ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: [])))),
+    (XCons ((XVar 0), (XVar (Stdlib.Int.succ 0)))), (XVar (Stdlib.Int.succ
+    0)))))), (XPrim ((PMergeRows ts), ((XPrim ((PMinusRows ts), ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: ((XVar 0) :: [])))) :: ((XMatchL ((XVar 0), (XCons ((XTup
+    (List.append (key_cells nk (XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+      ((XConst (GI sgn0)) :: ((XVar (Stdlib.Int.succ 0)) :: [])))),
+    XNil)), (XLet0 ((XPrim ((PBin OAdd), ((XProj
+    ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))), nk, (XVar
+    0))) :: ((XConst (GI sgn0)) :: [])))), (XLet0 ((XPrim ((PBin OAdd),
+    ((XProj ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+    (add nk (Stdlib.Int.succ 0)), (XVar (Stdlib.Int.succ 0)))) :: ((XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))) :: [])))), (XIf0 ((XIf0 ((XPrim ((PBin OEq), ((XVar
+    (Stdlib.Int.succ 0)) :: ((XConst (GI Big_int_Z.zero_big_int)) :: [])))),
+    (XPrim ((PBin OEq), ((XVar 0) :: ((XConst (GI
+    Big_int_Z.zero_big_int)) :: [])))), (XConst (GB false)))), XNil, (XCons
+    ((XTup
+    (List.append
+      (key_cells nk (XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))
+      ((XVar (Stdlib.Int.succ 0)) :: ((XVar 0) :: [])))),
+    XNil)))))))))) :: [])))))))))
+
+(** val hres : fkind -> int -> ge -> ge **)
+
+let hres fk nk row =
+  match fk with
+  | FCount (i, c) ->
+    XPrim ((PBin OAdd), ((XConst (GI i)) :: ((XPrim ((PBin OMul), ((XConst
+      (GI c)) :: ((XProj ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))), nk,
+      row)) :: [])))) :: [])))
+  | FSum (i, _) ->
+    XPrim ((PBin OAdd), ((XConst (GI i)) :: ((XProj
+      ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+      (add nk (Stdlib.Int.succ 0)), row)) :: [])))
+  | _ -> XBail
+
+(** val hbuild : int -> fkind -> gv option -> ge -> ge **)
+
+let hbuild nk fk zrow sl =
+  XPrim (PArr, ((XMatchL (sl,
+    (match zrow with
+     | Some c -> XCons ((XTup ((XConst c) :: [])), XNil)
+     | None -> XNil),
+    (XFoldR (sl, XNil, (XCons ((XTup
+    (List.append
+      (List.map (fun i -> XProj
+        ((add nk (Stdlib.Int.succ (Stdlib.Int.succ 0))), i, (XVar 0)))
+        (seq 0 nk))
+      ((hres fk nk (XVar 0)) :: []))),
+    (XVar (Stdlib.Int.succ 0)))))))) :: []))
+
+(** val pairs_code : cctx -> rule -> expr -> ty list -> ty -> ge option **)
+
+let pairs_code c r e kts vt0 =
+  let (p, cx) = gbody sel0 [] r.body in
+  (match cg_plan c 0 p (fun ns ->
+           obind
+             (all_some0
+               (List.map (cg_ce ns (fun x -> Stdlib.Int.succ x))
+                 (List.map (cexp cx) r.head_args)))
+             (fun ks ->
+             obind (cg_ce ns (fun x -> Stdlib.Int.succ x) (cexp cx e))
+               (fun v -> Some (XCons ((XTup ((XTup ks) :: (v :: []))), (XVar
+               0)))))) with
+   | Some pc0 ->
+     Some (XPrim ((PSortPairs (kts, vt0)), ((XWith ((XNil :: []),
+       pc0)) :: [])))
+   | None -> None)
+
+(** val nlookup : (int * ge) list -> int -> ge option **)
+
+let nlookup q i =
+  match find (fun qe -> (=) (fst qe) i) q with
+  | Some qe -> Some (snd qe)
+  | None -> None
+
+(** val is_ne : (int * ge) list -> ge -> ge -> ge -> ge option **)
+
+let is_ne q l0 n0 c =
+  match l0 with
+  | XGlob i ->
+    (match n0 with
+     | XConst c0 ->
+       (match c0 with
+        | GB b0 ->
+          if b0
+          then None
+          else (match c with
+                | XConst c1 ->
+                  (match c1 with
+                   | GB b1 -> if b1 then nlookup q i else None
+                   | _ -> None)
+                | _ -> None)
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
+
+(** val vsh : (int * ge) list -> int -> int -> ge -> ge **)
+
+let rec vsh q c k0 e = match e with
+| XGlob j -> XGlob (if (fun (a : int) b -> a < b) j c then j else add j k0)
+| XLet0 (a, b0) -> XLet0 ((vsh q c k0 a), (vsh q c k0 b0))
+| XWith (es, b0) -> XWith ((List.map (vsh q c k0) es), (vsh q c k0 b0))
+| XIf0 (a, b0, d) -> XIf0 ((vsh q c k0 a), (vsh q c k0 b0), (vsh q c k0 d))
+| XTup es -> XTup (List.map (vsh q c k0) es)
+| XProj (n0, i, a) -> XProj (n0, i, (vsh q c k0 a))
+| XInl a -> XInl (vsh q c k0 a)
+| XInr a -> XInr (vsh q c k0 a)
+| XCase (a, l0, r) -> XCase ((vsh q c k0 a), (vsh q c k0 l0), (vsh q c k0 r))
+| XCons (a, b0) -> XCons ((vsh q c k0 a), (vsh q c k0 b0))
+| XFoldR (l0, i, b0) ->
+  XFoldR ((vsh q c k0 l0), (vsh q c k0 i), (vsh q c k0 b0))
+| XRange (lo, hi, i, b0) ->
+  XRange ((vsh q c k0 lo), (vsh q c k0 hi), (vsh q c k0 i), (vsh q c k0 b0))
+| XWhile (n0, s, d, b0) ->
+  XWhile ((vsh q c k0 n0), (vsh q c k0 s), (vsh q c k0 d), (vsh q c k0 b0))
+| XGLet (a, b0) -> XGLet ((vsh q c k0 a), (vsh q c k0 b0))
+| XMatchL (l0, n0, d) ->
+  (match is_ne q l0 n0 d with
+   | Some ne -> ne
+   | None -> XMatchL ((vsh q c k0 l0), (vsh q c k0 n0), (vsh q c k0 d)))
+| XPrim (p, es) -> XPrim (p, (List.map (vsh q c k0) es))
+| _ -> e
+
+(** val vok : (int * ge) list -> ge -> bool **)
+
+let rec vok q = function
+| XGlob j -> (match nlookup q j with
+              | Some _ -> false
+              | None -> true)
+| XLet0 (a, b0) -> (&&) (vok q a) (vok q b0)
+| XWith (es, b0) -> (&&) (forallb (vok q) es) (vok q b0)
+| XIf0 (a, b0, d) -> (&&) ((&&) (vok q a) (vok q b0)) (vok q d)
+| XTup es -> forallb (vok q) es
+| XProj (_, _, a) -> vok q a
+| XInl a -> vok q a
+| XInr a -> vok q a
+| XCase (a, b0, d) -> (&&) ((&&) (vok q a) (vok q b0)) (vok q d)
+| XCons (a, b0) -> (&&) (vok q a) (vok q b0)
+| XFoldR (a, b0, d) -> (&&) ((&&) (vok q a) (vok q b0)) (vok q d)
+| XRange (a, b0, d, f) ->
+  (&&) ((&&) ((&&) (vok q a) (vok q b0)) (vok q d)) (vok q f)
+| XWhile (a, b0, d, f) ->
+  (&&) ((&&) ((&&) (vok q a) (vok q b0)) (vok q d)) (vok q f)
+| XGLet (a, b0) -> (&&) (vok q a) (vok q b0)
+| XMatchL (l0, n0, d) ->
+  (match is_ne q l0 n0 d with
+   | Some _ -> true
+   | None -> (&&) ((&&) (vok q l0) (vok q n0)) (vok q d))
+| XPrim (_, es) -> forallb (vok q) es
+| _ -> true
+
+(** val vmapr :
+    (int * ge) list -> (int * ge) list -> int -> int -> ge list -> ge list **)
+
+let vmapr q rp c k0 ds =
+  List.map (fun id ->
+    match nlookup rp (fst id) with
+    | Some e -> e
+    | None -> vsh q c k0 (snd id)) (combine (seq 0 (length ds)) ds)
+
+(** val fold_of : rel -> rule list list -> rule list option **)
+
+let rec fold_of a = function
+| [] -> None
+| rs :: ss' -> if reads0 a rs then Some rs else fold_of a ss'
+
+(** val sagg_cands : rule list list -> sagg list **)
+
+let rec sagg_cands = function
+| [] -> []
+| rs :: ss' ->
+  (match rs with
+   | [] -> sagg_cands ss'
+   | r :: l0 ->
+     (match l0 with
+      | [] ->
+        (match r.ragg with
+         | Some _ ->
+           (match fold_of r.head ss' with
+            | Some hs -> { sa_rA = r; sa_hs = hs } :: (sagg_cands ss')
+            | None -> sagg_cands ss')
+         | None -> sagg_cands ss')
+      | _ :: _ -> sagg_cands ss'))
+
+(** val is_state : reldecl list -> rel -> bool **)
+
+let is_state d r =
+  match grole_of d r with
+  | Some r0 -> (match r0 with
+                | State -> true
+                | _ -> false)
+  | None -> false
+
+(** val flat_cols : reldecl list -> rel -> bool **)
+
+let flat_cols d r =
+  match cols d r with
+  | Some ts -> forallb flat_ty ts
+  | None -> false
+
+(** val first_var : ashape -> string option **)
+
+let first_var sh =
+  match sh.sh_pats with
+  | [] -> None
+  | p :: _ -> (match p with
+               | PVar x -> Some x
+               | _ -> None)
+
+(** val a_types : reldecl list -> sagg -> (ty list * ty) option **)
+
+let a_types d a =
+  match cols d (sa_A a) with
+  | Some ts ->
+    (match split_last ts with
+     | Some p ->
+       let (kts, t0) = p in
+       (match t0 with
+        | TList vt0 -> Some (kts, vt0)
+        | _ -> None)
+     | None -> None)
+  | None -> None
+
+(** val store_ok : reldecl list -> sagg -> bool **)
+
+let store_ok d a =
+  let sh = sa_sh a in
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&) ((&&) (sa_ok a) (sum_kind (sa_fk a)))
+              (is_state d sh.sh_rel))
+            (flat_cols d sh.sh_rel))
+          (forallb (fun nn ->
+            (&&)
+              ((&&) ((&&) (is_state d (fst nn)) (flat_cols d (fst nn)))
+                (negb
+                  ((fun (a : string) b -> a == b || String.equal a b)
+                    (fst nn) sh.sh_rel)))
+              (match first_var sh with
+               | Some x ->
+                 (match link x (snd nn) with
+                  | Some _ -> true
+                  | None -> false)
+               | None -> false))
+            (negs sh.sh_rest)))
+        (forallb (is_state d) (sa_src a)))
+      (match a_types d a with
+       | Some p ->
+         let (kts, _) = p in
+         (&&) ((&&) ((=) (length kts) (sa_nk a)) (forallb flat_ty kts))
+           (match cols d (sa_h a) with
+            | Some hts ->
+              if list_eq_dec ty_eq_dec hts (List.append kts (TInt :: []))
+              then true
+              else false
+            | None -> false)
+       | None -> false))
+    (match sa_zero a with
+     | Some c -> (match enc c with
+                  | Some _ -> true
+                  | None -> false)
+     | None -> true)
+
+(** val saggs : prog -> sagg list **)
+
+let saggs p =
+  let l0 = List.filter (store_ok p.decls) (sagg_cands p.strata) in
+  if saggs_ok p l0 then l0 else []
+
+(** val enc_list : int -> ty list -> ge **)
+
+let enc_list g ts =
+  XFoldR ((XGlob g), XNil, (XCons ((XPrim ((PRowEnc ts), ((XVar 0) :: []))),
+    (XVar (Stdlib.Int.succ 0)))))
+
+(** val ne_any : int list -> ge **)
+
+let ne_any qs =
+  (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+    (fun q acc -> gor (nonempty_in q) acc) gfalse qs
+
+type nglob = { ng_N : rel; ng_ts : ty list; ng_len : int; ng_c : int;
+               ng_add : int; ng_del : int; ng_old : int;
+               ng_oldo : (int * int) option; ng_new : int;
+               ng_newo : (int * int) option }
+
+type aglob = { ag_qin : int list; ag_dP : int; ag_aP : int; ag_Pold : 
+               int; ag_S : int; ag_H : int; ag_negs : nglob list }
+
+(** val ovl_old : nglob -> ovl list **)
+
+let ovl_old x =
+  match x.ng_oldo with
+  | Some p ->
+    let (pp, mm0) = p in
+    { ov_b = x.ng_old; ov_p = pp; ov_m = mm0; ov_ts = x.ng_ts } :: []
+  | None -> []
+
+(** val ovl_new : nglob -> ovl list **)
+
+let ovl_new x =
+  match x.ng_newo with
+  | Some p ->
+    let (pp, mm0) = p in
+    { ov_b = x.ng_new; ov_p = pp; ov_m = mm0; ov_ts = x.ng_ts } :: []
+  | None -> []
+
+(** val sgen :
+    sagg -> ty list -> ty list -> ty -> gv option -> aglob -> int -> ge list
+    option **)
+
+let sgen a tsP kts vt0 zrow ag b0 =
+  let p = (sa_sh a).sh_rel in
+  let negs0 = ag.ag_negs in
+  let nn = length negs0 in
+  let tys = (p, tsP) :: (List.map (fun x -> (x.ng_N, x.ng_ts)) negs0) in
+  let gX = add (Stdlib.Int.succ b0) nn in
+  let gdP = Stdlib.Int.succ gX in
+  let gaP = Stdlib.Int.succ gdP in
+  let gCo = Stdlib.Int.succ gaP in
+  let gCn = Stdlib.Int.succ gCo in
+  let gPo = Stdlib.Int.succ gCn in
+  let gPn = Stdlib.Int.succ gPo in
+  let gS = Stdlib.Int.succ gPn in
+  let cX = { cc_tab = ((p,
+    ag.ag_Pold) :: (List.map (fun jx -> ((snd jx).ng_N,
+                     (add (Stdlib.Int.succ b0) (fst jx))))
+                     (combine (seq 0 nn) negs0)));
+    cc_ty = tys }
+  in
+  let co = { cc_tab = ((p,
+    gCo) :: (List.map (fun x -> (x.ng_N, x.ng_old)) negs0)); cc_ty = tys }
+  in
+  let cn0 = { cc_tab = ((p,
+    gCn) :: (List.map (fun x -> (x.ng_N, x.ng_new)) negs0)); cc_ty = tys }
+  in
+  let nk = sa_nk a in
+  let fk = sa_fk a in
+  let sts = List.append kts (TInt :: (TInt :: [])) in
+  obind
+    (match negs0 with
+     | [] -> Some (empty_tab tsP)
+     | _ :: _ ->
+       cg_head cX
+         (List.map (fun x -> xrule0 p x.ng_N x.ng_len x.ng_c (length tsP))
+           negs0)
+         p XNil)
+    (fun cX0 ->
+    obind (pairs_code co a.sa_rA (sa_sh a).sh_val kts vt0) (fun po ->
+      obind (pairs_code cn0 a.sa_rA (sa_sh a).sh_val kts vt0) (fun pn ->
+        let rB = XPrim (PArr, ((XFoldR ((XGlob gPn), (XFoldR ((XGlob gPo),
+          (XPrim (PToList, ((XGlob ag.ag_S) :: []))),
+          (supd nk sts fk (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)))),
+          (supd nk sts fk Big_int_Z.unit_big_int))) :: []))
+        in
+        let hB = hbuild nk fk zrow (XPrim (PToList, ((XGlob gS) :: []))) in
+        Some
+        (List.append ((XIf0 ((ne_any ag.ag_qin), XBail, (XConst GU))) :: [])
+          (List.append
+            (List.map (fun x -> XPrim (PArr, ((XPrim ((PMergeRows x.ng_ts),
+              ((enc_list x.ng_add x.ng_ts) :: ((enc_list x.ng_del x.ng_ts) :: [])))) :: [])))
+              negs0)
+            (cX0 :: ((enc_list ag.ag_dP tsP) :: ((enc_list ag.ag_aP tsP) :: ((XPrim
+            (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gdP) :: ((XPrim
+            (PToList, ((XGlob gX) :: []))) :: [])))) :: []))) :: ((XPrim
+            (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gaP) :: ((XPrim
+            ((PMinusRows tsP), ((XPrim (PToList, ((XGlob
+            gX) :: []))) :: ((XGlob
+            gdP) :: [])))) :: [])))) :: []))) :: ((dsub
+                                                    (List.concat_map ovl_old
+                                                      negs0)
+                                                    po) :: ((dsub
+                                                              (List.concat_map
+                                                                ovl_new negs0)
+                                                              pn) :: ((XMatchL
+            ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_S), rB)),
+            rB)) :: ((XMatchL ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob
+            ag.ag_H), hB)), hB)) :: ((XPrim (PLen, ((XGlob (Stdlib.Int.succ
+            gS)) :: []))) :: [])))))))))))))))
+
+(** val sgen_len : aglob -> int **)
+
+let sgen_len ag =
+  add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))
+    (length ag.ag_negs)
+
+(** val zc_elem : fkind -> ge -> ge **)
+
+let zc_elem fk x =
+  match fk with
+  | FSum (_, p) ->
+    if p then XProj ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, x) else x
+  | _ -> XConst (GI Big_int_Z.zero_big_int)
+
+(** val srow_of : int -> fkind -> ge -> ge **)
+
+let srow_of nk fk row =
+  XTup
+    (List.append
+      (List.map (fun i -> XProj ((Stdlib.Int.succ nk), i, row)) (seq 0 nk))
+      ((XFoldR ((XProj ((Stdlib.Int.succ nk), nk, row)), (XConst (GI
+      Big_int_Z.zero_big_int)), (XPrim ((PBin OAdd), ((XVar (Stdlib.Int.succ
+      0)) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))))) :: ((XFoldR
+      ((XProj ((Stdlib.Int.succ nk), nk, row)), (XConst (GI
+      Big_int_Z.zero_big_int)), (XPrim ((PBin OAdd), ((XVar (Stdlib.Int.succ
+      0)) :: ((zc_elem fk (XVar 0)) :: [])))))) :: [])))
+
+(** val lgen :
+    sagg -> ty list -> ty list -> ty -> gv option -> int -> ((rel * ty
+    list) * int) list -> int -> ge list option **)
+
+let lgen a tsP kts vt0 zrow qP qNs b0 =
+  let p = (sa_sh a).sh_rel in
+  let nn = length qNs in
+  let gA = add (Stdlib.Int.succ b0) nn in
+  let tys = (p,
+    tsP) :: (List.map (fun x -> ((fst (fst x)), (snd (fst x)))) qNs)
+  in
+  let tysA = ((sa_A a), (List.append kts ((TList vt0) :: []))) :: tys in
+  let c = { cc_tab = ((p,
+    b0) :: (List.map (fun jx -> ((fst (fst (snd jx))),
+             (add (Stdlib.Int.succ b0) (fst jx)))) (combine (seq 0 nn) qNs)));
+    cc_ty = tysA }
+  in
+  let nk = sa_nk a in
+  let fk = sa_fk a in
+  obind (cg_head c (a.sa_rA :: []) (sa_A a) XNil) (fun cA -> Some
+    (List.append ((XPrim (PArr, ((enc_rows qP tsP) :: []))) :: [])
+      (List.append
+        (List.map (fun x -> XPrim (PArr,
+          ((enc_rows (snd x) (snd (fst x))) :: []))) qNs)
+        (cA :: ((XPrim (PArr, ((XFoldR ((XPrim (PToList, ((XGlob
+        gA) :: []))), XNil, (XCons ((srow_of nk fk (XVar 0)), (XVar
+        (Stdlib.Int.succ
+        0)))))) :: []))) :: ((hbuild nk fk zrow (XPrim (PToList, ((XGlob
+                               (Stdlib.Int.succ gA)) :: [])))) :: ((XPrim
+        (PLen, ((XGlob (Stdlib.Int.succ (Stdlib.Int.succ
+        gA))) :: []))) :: [])))))))
+
+(** val lgen_len : int -> int **)
+
+let lgen_len nn =
+  add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) nn
+
+(** val glob_of0 : ge -> int option **)
+
+let glob_of0 = function
+| XGlob g -> Some g
+| _ -> None
+
+(** val is_enc : int -> ge -> bool **)
+
+let is_enc q = function
+| XPrim (p, es) ->
+  (match p with
+   | PArr ->
+     (match es with
+      | [] -> false
+      | g :: l0 ->
+        (match g with
+         | XFoldR (l1, i, b0) ->
+           (match l1 with
+            | XGlob q' ->
+              (match i with
+               | XNil ->
+                 (match b0 with
+                  | XCons (h, t0) ->
+                    (match h with
+                     | XPrim (p0, es0) ->
+                       (match p0 with
+                        | PRowEnc _ ->
+                          (match es0 with
+                           | [] -> false
+                           | g0 :: l2 ->
+                             (match g0 with
+                              | XVar i0 ->
+                                ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                   (fun _ ->
+                                   match l2 with
+                                   | [] ->
+                                     (match t0 with
+                                      | XVar i1 ->
+                                        ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                           (fun _ -> false)
+                                           (fun n0 ->
+                                           (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                                             (fun _ ->
+                                             match l0 with
+                                             | [] -> (=) q q'
+                                             | _ :: _ -> false)
+                                             (fun _ -> false)
+                                             n0)
+                                           i1)
+                                      | _ -> false)
+                                   | _ :: _ -> false)
+                                   (fun _ -> false)
+                                   i0)
+                              | _ -> false))
+                        | _ -> false)
+                     | _ -> false)
+                  | _ -> false)
+               | _ -> false)
+            | _ -> false)
+         | _ -> false))
+   | _ -> false)
+| _ -> false
+
+(** val ne_tab : int -> ge **)
+
+let ne_tab g =
+  XIf0 ((XPrim ((PBin OEq), ((XPrim (PLen, ((XGlob g) :: []))) :: ((XConst
+    (GI Big_int_Z.zero_big_int)) :: [])))), gfalse, gtrue)
+
+(** val genda : int -> prog -> gcodec option **)
+
+let genda fuel p =
+  let l0 = saggs p in
+  (match l0 with
+   | [] -> gendo fuel p
+   | _ :: _ ->
+     let p' = strip l0 p in
+     obind (gendo fuel p') (fun g' ->
+       let q = gendo_prog p' in
+       let d = q.decls in
+       let r = g'.gk_rels in
+       let n0 = length r in
+       let k0 = g'.gk_states in
+       let nc = length k0 in
+       let no = length g'.gk_outs in
+       let st = states_of q in
+       let k1 = length st in
+       let m = length (wheads q) in
+       let dS = delta_states q in
+       let ns = mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (length l0) in
+       let ri = lk0 (combine r (seq 0 n0)) in
+       let sj = lk0 (combine st (seq 0 k1)) in
+       let ovi = fun r0 ->
+         add (add (add k1 m) (Stdlib.Int.succ 0))
+           (mul (Stdlib.Int.succ (Stdlib.Int.succ 0)) (dindex dS r0))
+       in
+       let ds = g'.gk_step.gp_defs in
+       let nd = length ds in
+       (match g'.gk_step.gp_main with
+        | XTup items ->
+          (match g'.gk_dump.gp_defs with
+           | [] ->
+             (match g'.gk_dump.gp_main with
+              | XTup ditems ->
+                let { gp_defs = lds; gp_main = gp_main0 } = g'.gk_load in
+                (match gp_main0 with
+                 | XTup litems ->
+                   if negb
+                        ((&&)
+                          ((&&)
+                            ((=) (length items)
+                              (add no
+                                (mul (Stdlib.Int.succ (Stdlib.Int.succ
+                                  (Stdlib.Int.succ 0))) nc)))
+                            ((=) (length ditems) nc))
+                          ((=) (length litems) nc))
+                   then None
+                   else let mv = fun j ->
+                          if (fun (a : int) b -> a < b) j (add n0 nc)
+                          then j
+                          else add j ns
+                        in
+                        let gitem = fun j ->
+                          option_map mv (glob_of0 (nth j items XBail))
+                        in
+                        let lia = combine (seq 0 (length l0)) l0 in
+                        obind
+                          (all_some0
+                            (List.map (fun ia ->
+                              let i = fst ia in
+                              let a = snd ia in
+                              let p0 = (sa_sh a).sh_rel in
+                              let jP = sj p0 in
+                              obind (gitem (add (add no nc) jP)) (fun dP ->
+                                obind (gitem (add no jP)) (fun aP ->
+                                  obind
+                                    (match negs (sa_sh a).sh_rest with
+                                     | [] -> Some ""
+                                     | _ :: _ -> first_var (sa_sh a))
+                                    (fun x0 ->
+                                    obind
+                                      (all_some0
+                                        (List.map (fun nps ->
+                                          let n1 = fst nps in
+                                          let jN = sj n1 in
+                                          obind (link x0 (snd nps)) (fun c ->
+                                            obind (cols d n1) (fun ts ->
+                                              obind (gitem (add no jN))
+                                                (fun ad ->
+                                                obind
+                                                  (gitem (add (add no nc) jN))
+                                                  (fun dl ->
+                                                  obind
+                                                    (gitem
+                                                      (add
+                                                        (add no
+                                                          (mul
+                                                            (Stdlib.Int.succ
+                                                            (Stdlib.Int.succ
+                                                            0)) nc))
+                                                        jN))
+                                                    (fun nw ->
+                                                    obind
+                                                      (if mem0 n1 dS
+                                                       then (match gitem
+                                                                    (add
+                                                                    (add no
+                                                                    (mul
+                                                                    (Stdlib.Int.succ
+                                                                    (Stdlib.Int.succ
+                                                                    0)) nc))
+                                                                    (ovi n1)) with
+                                                             | Some pp ->
+                                                               (match 
+                                                                gitem
+                                                                  (add
+                                                                    (add no
+                                                                    (mul
+                                                                    (Stdlib.Int.succ
+                                                                    (Stdlib.Int.succ
+                                                                    0)) nc))
+                                                                    (Stdlib.Int.succ
+                                                                    (ovi n1))) with
+                                                                | Some mm0 ->
+                                                                  Some (Some
+                                                                    (pp, mm0))
+                                                                | None -> None)
+                                                             | None -> None)
+                                                       else Some None)
+                                                      (fun nwo -> Some
+                                                      { ng_N = n1; ng_ts =
+                                                      ts; ng_len =
+                                                      (length (snd nps));
+                                                      ng_c = c; ng_add = ad;
+                                                      ng_del = dl; ng_old =
+                                                      (add n0 jN); ng_oldo =
+                                                      (if mem0 n1 dS
+                                                       then Some
+                                                              ((add n0
+                                                                 (ovi n1)),
+                                                              (Stdlib.Int.succ
+                                                              (add n0
+                                                                (ovi n1))))
+                                                       else None);
+                                                      ng_new = nw; ng_newo =
+                                                      nwo })))))))
+                                          (negs (sa_sh a).sh_rest)))
+                                      (fun ngs ->
+                                      if match ngs with
+                                         | [] -> false
+                                         | _ :: _ -> mem0 p0 dS
+                                      then None
+                                      else Some { ag_qin =
+                                             (List.map ri
+                                               (List.append
+                                                 ((sa_A a) :: ((sa_h a) :: []))
+                                                 (sa_src a)));
+                                             ag_dP = dP; ag_aP = aP;
+                                             ag_Pold = (add n0 jP); ag_S =
+                                             (add (add n0 nc)
+                                               (mul (Stdlib.Int.succ
+                                                 (Stdlib.Int.succ 0)) i));
+                                             ag_H = (Stdlib.Int.succ
+                                             (add (add n0 nc)
+                                               (mul (Stdlib.Int.succ
+                                                 (Stdlib.Int.succ 0)) i)));
+                                             ag_negs = ngs })))))
+                              lia))
+                          (fun ags ->
+                          let q0 =
+                            List.map (fun iag ->
+                              ((ri (sa_h (snd (fst iag)))),
+                              (ne_tab (snd iag).ag_H))) (combine lia ags)
+                          in
+                          let rp =
+                            List.map (fun iag ->
+                              ((ri (sa_h (snd (fst iag)))), (XGlob
+                              (snd iag).ag_H))) (combine lia ags)
+                          in
+                          if negb
+                               ((&&)
+                                 ((&&)
+                                   ((&&)
+                                     (forallb (fun id ->
+                                       match nlookup rp (fst id) with
+                                       | Some _ -> is_enc (fst id) (snd id)
+                                       | None -> vok q0 (snd id))
+                                       (combine (seq 0 nd) ds))
+                                     (forallb (vok q0) items))
+                                   (forallb
+                                     (gok (fun j ->
+                                       (fun (a : int) b -> a < b) j
+                                         (add (add n0 nc) nd)))
+                                     items))
+                                 (forallb (fun x ->
+                                   (&&)
+                                     ((&&)
+                                       (forallb (fun r0 -> mem0 r0 r)
+                                         (List.append
+                                           ((sa_A x) :: ((sa_h x) :: []))
+                                           (sa_src x)))
+                                       (mem0 (sa_sh x).sh_rel st))
+                                     (forallb (fun nps -> mem0 (fst nps) st)
+                                       (negs (sa_sh x).sh_rest)))
+                                   l0))
+                          then None
+                          else obind
+                                 (fold_left (fun acc iag ->
+                                   obind acc (fun sb ->
+                                     let a = snd (fst iag) in
+                                     let ag = snd iag in
+                                     obind (cols d (sa_sh a).sh_rel)
+                                       (fun tsP ->
+                                       obind (a_types d a) (fun kv ->
+                                         let zrow =
+                                           match sa_zero a with
+                                           | Some c -> enc c
+                                           | None -> None
+                                         in
+                                         obind
+                                           (sgen a tsP (fst kv) (snd kv) zrow
+                                             ag
+                                             (add
+                                               (add (add (add n0 nc) ns) nd)
+                                               (length sb)))
+                                           (fun code0 -> Some
+                                           (List.append sb code0))))))
+                                   (combine lia ags) (Some []))
+                                 (fun sfx ->
+                                 let bases =
+                                   List.map (fun iag ->
+                                     fold_left (fun acc ag ->
+                                       add acc (sgen_len ag))
+                                       (firstn (fst (fst iag)) ags)
+                                       (add (add (add n0 nc) ns) nd))
+                                     (combine lia ags)
+                                 in
+                                 let snext =
+                                   List.concat_map (fun bx ->
+                                     let b0 = fst bx in
+                                     let ag = snd bx in
+                                     (XGlob
+                                     (add (add b0 (length ag.ag_negs))
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       0)))))))))) :: ((XGlob
+                                     (add (add b0 (length ag.ag_negs))
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ (Stdlib.Int.succ
+                                       (Stdlib.Int.succ 0))))))))))) :: []))
+                                     (combine bases ags)
+                                 in
+                                 let vs = List.map (vsh q0 (add n0 nc) ns) in
+                                 let step0 = { gp_defs =
+                                   (List.append
+                                     (vmapr q0 rp (add n0 nc) ns ds) sfx);
+                                   gp_main = (XTup
+                                   (List.append (vs (firstn no items))
+                                     (List.append
+                                       (vs (firstn nc (skipn no items)))
+                                       (List.append (nils ns)
+                                         (List.append
+                                           (vs
+                                             (firstn nc
+                                               (skipn (add no nc) items)))
+                                           (List.append (nils ns)
+                                             (List.append
+                                               (vs
+                                                 (skipn
+                                                   (add no
+                                                     (mul (Stdlib.Int.succ
+                                                       (Stdlib.Int.succ 0))
+                                                       nc))
+                                                   items))
+                                               snext))))))) }
+                                 in
+                                 let nl = length lds in
+                                 obind
+                                   (fold_left (fun acc ia ->
+                                     obind acc (fun sb ->
+                                       let a = snd ia in
+                                       let p0 = (sa_sh a).sh_rel in
+                                       obind (cols d p0) (fun tsP ->
+                                         obind (a_types d a) (fun kv ->
+                                           let zrow =
+                                             match sa_zero a with
+                                             | Some c -> enc c
+                                             | None -> None
+                                           in
+                                           obind
+                                             (all_some0
+                                               (List.map (fun nps ->
+                                                 option_map (fun ts ->
+                                                   (((fst nps), ts),
+                                                   (sj (fst nps))))
+                                                   (cols d (fst nps)))
+                                                 (negs (sa_sh a).sh_rest)))
+                                             (fun qNs ->
+                                             obind
+                                               (lgen a tsP (fst kv) (snd kv)
+                                                 zrow (sj p0) qNs
+                                                 (add (add (add nc ns) nl)
+                                                   (length sb)))
+                                               (fun code0 -> Some
+                                               (List.append sb code0)))))))
+                                     lia (Some []))
+                                   (fun lsfx ->
+                                   let lbases =
+                                     List.map (fun ia ->
+                                       fold_left (fun acc a ->
+                                         add acc
+                                           (lgen_len
+                                             (length (negs (sa_sh a).sh_rest))))
+                                         (firstn (fst ia) l0)
+                                         (add (add nc ns) nl))
+                                       lia
+                                   in
+                                   let lnext =
+                                     List.concat_map (fun bx ->
+                                       let b0 = fst bx in
+                                       let a = snd bx in
+                                       (XGlob
+                                       (add
+                                         (add b0
+                                           (length (negs (sa_sh a).sh_rest)))
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         0)))) :: ((XGlob
+                                       (add
+                                         (add b0
+                                           (length (negs (sa_sh a).sh_rest)))
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ 0))))) :: []))
+                                       (combine lbases l0)
+                                   in
+                                   let load = { gp_defs =
+                                     (List.append
+                                       (List.map (vsh [] nc ns) lds) lsfx);
+                                     gp_main = (XTup
+                                     (List.append
+                                       (List.map (vsh [] nc ns) litems) lnext)) }
+                                   in
+                                   let dump = { gp_defs = []; gp_main = (XTup
+                                     (List.append ditems (nils ns))) }
+                                   in
+                                   Some { gk_step = step0; gk_load = load;
+                                   gk_dump = dump; gk_rels = r; gk_outs =
+                                   g'.gk_outs; gk_states =
+                                   (List.append k0
+                                     (List.map (fun j ->
+                                       tld (add nc (Stdlib.Int.succ j)))
+                                       (seq 0 ns))) })))
+                 | _ -> None)
+              | _ -> None)
+           | _ :: _ -> None)
+        | _ -> None)))
+
+(** val genda_prog : prog -> prog **)
+
+let genda_prog p =
+  match saggs p with
+  | [] -> gendo_prog p
+  | s :: l0 -> gendo_prog (strip (s :: l0) p)
+
+(** val genda_sts : prog -> ty list list option **)
+
+let genda_sts p =
+  match saggs p with
+  | [] -> gendo_sts p
+  | s :: l0 ->
+    let l1 = s :: l0 in
+    (match gendo_sts (strip l1 p) with
+     | Some b0 ->
+       (match all_some0
+                (List.map (fun a ->
+                  match a_types p.decls a with
+                  | Some p0 ->
+                    let (kts, _) = p0 in
+                    (match cols p.decls (sa_h a) with
+                     | Some hts ->
+                       Some
+                         ((List.append kts (TInt :: (TInt :: []))) :: (hts :: []))
+                     | None -> None)
+                  | None -> None) l1) with
+        | Some st -> Some (List.append b0 (List.concat st))
+        | None -> None)
+     | None -> None)
