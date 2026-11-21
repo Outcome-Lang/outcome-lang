@@ -385,8 +385,8 @@ Fixpoint kstrata (fuel : nat) (D : list reldecl) (PK : list (pspec * kglob)) (ms
     compacted at the same threshold. Definitions [g .. g + 10]. *)
 Definition knext (ps : pspec) (kb kp km ga gl g : nat) : list ge :=
   let kts := ps_kts ps in
-  let gA := g in let gR := S g in let gPl := S gR in let gMl := S gPl in
-  let gPa := S gMl in let gMa := S gPa in let gcp := S gMa in let gB' := S gcp in let gP' := S gB' in
+  let gA := g in let gR := g + 1 in let gPl := g + 2 in let gMl := g + 3 in
+  let gPa := g + 4 in let gMa := g + 5 in let gcp := g + 6 in let gB' := g + 7 in let gP' := g + 8 in
   [smap_raw (ps_ns ps) (ps_lv ps) (ps_ts ps) kts (XGlob ga);
    smap_raw (ps_ns ps) (ps_lv ps) (ps_ts ps) kts (XGlob gl);
    XPrim (PMergeRows kts) [XPrim (PMinusRows kts) [XPrim PToList [XGlob kp]; XGlob gR];
