@@ -11,7 +11,7 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   WasmSub GirWasm GirWasmProof GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmCons GirWasmFoot GirWasmWrites
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
   GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmBorn GirWasmCarriedLoadClose GirWasmCarriedPrefix
-  GirWasmCarriedStepObl GirWasmSkipWOuter GirFuse.
+  GirWasmCarriedStepObl GirWasmSkipWOuter GirFuse GirWasmLoop GirWasmLoopSim GirWasmRFootLoop.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -280,3 +280,255 @@ Qed.
 
 Timeout 300 Print Assumptions let_body_run.
 Timeout 300 Print Assumptions glet_body_run.
+
+(** ** A loop over a record of tables: one field's array, born in the loop or the start's *)
+
+(** The words of the array field at [off] of the record [ws]. *)
+Definition fwords (m : N -> byte) (ws : list val) (off : N) : list val :=
+  match ws with
+  | [V32 r] => [V32 (ld m (Z.to_N r + off) 4); V32 (ld m (Z.to_N r + off + 4) 4)]
+  | _ => []
+  end.
+
+Definition rlo (w : list val) : N := match w with [V32 p; V32 _] => Z.to_N p | _ => 0 end.
+Definition rhi (sz : N) (w : list val) : N := match w with [V32 p; V32 c] => Z.to_N p + sz * Z.to_N c | _ => 0 end.
+
+(** The field's array: the start's, or born at or above [h0] with the record [fsR] against it. *)
+Definition lprov (h0 : N) (W0 : list val) (sz off : N) (ta : gty) (m : N -> byte) (hp : N) (ws : list val) (v : gv) : Prop :=
+  fwords m ws off = W0 \/
+  born_in (rlo (fwords m ws off)) (rhi sz (fwords m ws off)) h0 hp m ta ws v.
+
+Lemma fwords_mono : forall m m' lim lim' tsa i te off ws v,
+  nth_error tsa i = Some (YA te) -> nth_error (offsets 0 tsa) i = Some off ->
+  rflat m lim (YT tsa) ws v -> mono m m' lim lim' -> fwords m' ws off = fwords m ws off.
+Proof.
+  intros m m' lim lim' tsa i te off ws v Ei Eo R [Sb _].
+  destruct (rflat_rec _ _ _ _ _ R) as (p & l & -> & _ & _ & _).
+  pose proof (rec_field_bound _ _ _ _ _ _ _ _ R Ei Eo) as B.
+  cbn [fwords]. f_equal; [| f_equal]; f_equal; apply ld_ext; intros x Hx; apply (Sb x); lia.
+Qed.
+
+Lemma lprov_mono : forall h0 W0 sz off tsa i te m m' hp hp' ws v,
+  nth_error tsa i = Some (YA te) -> nth_error (offsets 0 tsa) i = Some off ->
+  rflat m hp (YT tsa) ws v -> mono m m' hp hp' ->
+  lprov h0 W0 sz off (YT tsa) m hp ws v -> lprov h0 W0 sz off (YT tsa) m' hp' ws v.
+Proof.
+  intros h0 W0 sz off tsa i te m m' hp hp' ws v Ei Eo R Mo H.
+  unfold lprov in *. rewrite (fwords_mono _ _ _ _ _ _ _ _ _ _ Ei Eo R Mo).
+  destruct H as [E | (Lo & Hi & Fs)]; [left; exact E | right].
+  split; [exact Lo |]. split; [destruct Mo as [_ L]; lia | exact (fsR_mono _ _ _ _ _ _ _ _ _ Mo Fs)].
+Qed.
+
+Lemma wp_store_acc' : forall M run c cE pre t post ws v s st hp (P : state -> list val -> Prop),
+  map typeof (s_locals s) = c_locals cE -> ext c cE -> c_locals c = pre ++ flat t ++ post ->
+  rflat (mem_bytes (s_mem s)) hp t ws v ->
+  (forall ls', map typeof ls' = map typeof (s_locals s) ->
+     (forall i, (i < length pre \/ length pre + nflat t <= i)%nat -> nth_error ls' i = nth_error (s_locals s) i) ->
+     gloc (mem_bytes (s_mem s)) hp ls' t (length pre) v -> lslice ls' (length pre) (nflat t) = ws ->
+     P (with_locals s ls') st) ->
+  wp M run (set_vars (length pre) (nflat t)) s (rev ws ++ st) P.
+Proof.
+  intros M run c cE pre t post ws v s st hp P Ht He Hc R HP.
+  destruct (slice_at (s_locals s) c cE pre (flat t) post Ht He Hc) as [Lk Tk].
+  apply (wp_bind M run (nflat t) (length pre) ws s st);
+    [exact (rflat_length _ _ _ _ _ R) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ R) |].
+  intros ls' T O S. apply HP; [exact T | exact O | | exact S]. unfold gloc. rewrite S. exact R.
+Qed.
+
+(** The loop: started from global [g0]'s record, each round's record
+    keeps the field's array or has it born that round
+    ([HB]); the loop's record then has the start's array, or one born
+    during the loop with the record [fsR] against it. *)
+Theorem while_birth : forall L, lib_ok alloc L ->
+  forall db Gs Rs en g0 ec eb c c1 c2 c4 c5 c6 tn ts ta tc tb cn cc cb kn ks k0 tsa i te off sz,
+  kn = length (c_locals c2) -> ks = S kn ->
+  sim L db Gs Rs en c tn cn c1 ->
+  nth_error Gs g0 = Some (ts, k0) -> c2 = c1 ->
+  ext c2 c4 -> c_locals c4 = c_locals c2 ++ [I64] ++ flat ta ->
+  sim L db Gs ((ta, ks) :: Rs) ec c4 tc cc c5 -> sim L db Gs ((ta, ks) :: Rs) eb c5 tb cb c6 ->
+  simR L db Gs ((ta, ks) :: Rs) eb c5 tb cb c6 ->
+  sub tn YI = true -> sub ts ta = true -> sub tb ta = true -> sub tc YB = true ->
+  ta = YT tsa -> nth_error tsa i = Some (YA te) -> nth_error (offsets 0 tsa) i = Some off ->
+  (forall M F cE G rho s1 hp1 acc s2 wb hp2 vb, ext c6 cE ->
+     minv L db M cE Gs ((ta, ks) :: Rs) G (acc :: rho) (length (c_locals c5)) hp1 s1 ->
+     seq (step M (exec F M)) cb s1 [] = ONormal s2 (rev wb) ->
+     arena (s_globals s2) (s_mem s2) hp2 -> geval G (acc :: rho) eb = Some vb ->
+     rflat (mem_bytes (s_mem s2)) hp2 tb wb vb ->
+     fwords (mem_bytes (s_mem s2)) wb off = fwords (mem_bytes (s_mem s1)) (lslice (s_locals s1) ks (nflat ta)) off \/
+     born_in (rlo (fwords (mem_bytes (s_mem s2)) wb off)) (rhi sz (fwords (mem_bytes (s_mem s2)) wb off))
+       hp1 hp2 (mem_bytes (s_mem s2)) tb wb vb) ->
+  forall M F G rho s st hp cE, ext c6 cE -> minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  wp M (exec F M)
+    (cn ++ [ILocalSet kn] ++ get_vars k0 (nflat ts) ++ set_vars ks (nflat ta) ++
+     [IBlock None [ILoop None (
+        [ILocalGet kn; IConst I64 0; IRel I64 RLeS; IIf None [IUnreachable] []] ++
+        cc ++ [IEqz I32; IBrIf 1] ++
+        cb ++ set_vars ks (nflat ta) ++
+        [ILocalGet kn; IConst I64 1; IBin I64 BSub; ILocalSet kn; IBr 0])]] ++
+     get_vars ks (nflat ta)) s st
+    (fun sf stf => exists hpf v ws, stf = rev ws ++ st /\ grown (length (c_locals c)) hp s hpf sf /\
+       geval G rho (XWhile en (XGlob g0) ec eb) = Some v /\ rflat (mem_bytes (s_mem sf)) hpf ta ws v /\
+       lprov hp (fwords (mem_bytes (s_mem s)) (lslice (s_locals s) k0 (nflat ts)) off) sz off ta
+         (mem_bytes (s_mem sf)) hpf ws v).
+Proof.
+  intros L Lib db Gs Rs en g0 ec eb c c1 c2 c4 c5 c6 tn ts ta tc tb cn cc cb kn ks k0 tsa i te off sz Ekn Eks
+    Sn Eg0 Ec12 X24 L4 Sc Sb SbR Su1 Su2 Su3 Su4 Eta Ei Eo HB.
+  subst c2.
+  pose proof (proj1 Sn) as X1. pose proof (proj1 Sc) as X5. pose proof (proj1 Sb) as X6.
+  intros M F G rho s st hp cE He Hi.
+  assert (He5 : ext c5 cE) by (eapply ext_trans; [exact X6 | exact He]).
+  assert (He4 : ext c4 cE) by (eapply ext_trans; [exact X5 | exact He5]).
+  assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X24 | exact He4]).
+  assert (L01 : (length (c_locals c) <= length (c_locals c1))%nat) by (apply ext_length, X1).
+  assert (L45 : (length (c_locals c4) <= length (c_locals c5))%nat) by (apply ext_length, X5).
+  assert (L4' : length (c_locals c4) = (ks + nflat ta)%nat) by (rewrite L4, !length_app; unfold nflat; cbn; lia).
+  set (n0 := length (c_locals c)) in *.
+  assert (Tkn : forall ls, map typeof ls = c_locals cE -> exists w, nth_error ls kn = Some w /\ typeof w = I64).
+  { intros ls T. apply (loc_at ls c4 cE kn I64 T He4). rewrite L4, Ekn, nth_error_app2, Nat.sub_diag by lia. reflexivity. }
+  assert (Lks : c_locals c4 = (c_locals c1 ++ [I64]) ++ flat ta ++ []) by (rewrite L4, app_nil_r, <- app_assoc; reflexivity).
+  assert (Eks' : ks = length (c_locals c1 ++ [I64])) by (rewrite length_app; cbn; lia).
+  pose proof Hi as (Mod0 & Ty0 & Ar0 & Dat0 & Env0 & EnvR0 & BG0 & BR0).
+  (* the start's record and its field *)
+  destruct (menv_nth _ _ _ _ _ _ _ Env0 Eg0) as (v0 & Ev0 & R0). unfold gloc in R0. cbn [fst snd] in R0.
+  set (ws0 := lslice (s_locals s) k0 (nflat ts)) in *.
+  set (W0 := fwords (mem_bytes (s_mem s)) ws0 off).
+  assert (Kg0 : (k0 + nflat ts <= n0)%nat).
+  { unfold mbound in BG0. rewrite Forall_forall in BG0. exact (BG0 _ (nth_error_In _ _ Eg0)). }
+  (* the bound *)
+  apply wp_app. apply (sim_run0 _ _ _ _ _ _ _ _ _ M F G rho s st hp cE _ Sn He1 Hi).
+  intros s1 hp1 vn wsn T1 Gr1 En R1.
+  apply (rflat_sub _ _ _ _ _ _ Su1) in R1. apply rflat_YI in R1 as [Kb [-> [-> HK]]]. cbn [rev app].
+  destruct (Tkn _ T1) as [w1 [Ew1 Tw1]].
+  apply (wp_lset' M _ kn _ s1 st _ (V64 (wrap I64 Kb)) w1 Ew1 ltac:(rewrite Tw1; reflexivity)).
+  assert (T1' : map typeof (s_locals (setl s1 kn (V64 (wrap I64 Kb)))) = c_locals cE)
+    by (apply (typeof_setl' _ _ _ w1); [exact Ew1 | rewrite Tw1; reflexivity | exact T1]).
+  assert (Gr1' : grown n0 hp s hp1 (setl s1 kn (V64 (wrap I64 Kb)))) by (eapply grown_then_setl; [exact Gr1 | lia | exact Ew1]).
+  assert (K1 : lv (setl s1 kn (V64 (wrap I64 Kb))) kn (V64 (wrap I64 Kb))) by (eapply lv_setl_same; exact Ew1).
+  pose proof (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hi L01 T1' Gr1') as Hi1.
+  (* the initial state: global [g0] *)
+  set (s2 := setl s1 kn (V64 (wrap I64 Kb))) in *.
+  assert (Sl2 : lslice (s_locals s2) k0 (nflat ts) = ws0).
+  { unfold ws0. apply (lslice_frame n0); [exact (proj1 Gr1') | exact Kg0]. }
+  apply wp_get_vars; [rewrite <- (length_map typeof (s_locals s2)), T1'; pose proof (ext_length _ _ He1); lia |].
+  rewrite Sl2.
+  assert (R2 : rflat (mem_bytes (s_mem s2)) hp1 ta ws0 v0).
+  { apply (rflat_sub _ _ _ _ _ _ Su2). eapply rflat_mono; [exact (proj2 (proj2 (proj2 Gr1'))) | exact R0]. }
+  apply wp_app. rewrite Eks'.
+  apply (wp_store_acc' M _ c4 cE _ ta [] ws0 v0 s2 st hp1 _ T1' He4 Lks R2).
+  rewrite <- Eks'. intros ls3 T3 O3 G3 S3. cbv beta.
+  rewrite (app_assoc cb).
+  change (IBlock None [ILoop None ?b0]) with (loop b0).
+  set (N := Z.to_nat Kb).
+  pose proof Dat0 as [DB _].
+  (* the environment before the loop, against a region above its start *)
+  assert (EnvAt : forall a b sx hx, hp <= a -> frame n0 (s_locals s) (s_locals sx) ->
+    mono (mem_bytes (s_mem s)) (mem_bytes (s_mem sx)) hp hx ->
+    fenvR a b (mem_bytes (s_mem sx)) hx (s_locals sx) Gs G /\ fenvR a b (mem_bytes (s_mem sx)) hx (s_locals sx) Rs rho).
+  { intros a b sx hx La Fx Mx. split.
+    - eapply fenvR_after; [exact (fenvR_below a b _ hp _ _ _ La Env0) | exact BG0 | exact Fx | exact Mx].
+    - eapply fenvR_after; [exact (fenvR_below a b _ hp _ _ _ La EnvR0) | exact BR0 | exact Fx | exact Mx]. }
+  apply (wp_while_loop M kn Kb cc (cb ++ set_vars ks (nflat ta))
+           (fun j s' => exists acc hp', while_go G rho ec eb (N - j) acc = while_go G rho ec eb N v0 /\
+              map typeof (s_locals s') = c_locals cE /\ grown n0 hp s hp' s' /\
+              gloc (mem_bytes (s_mem s')) hp' (s_locals s') ta ks acc /\
+              lprov hp W0 sz off ta (mem_bytes (s_mem s')) hp' (lslice (s_locals s') ks (nflat ta)) acc)
+           (fun j s' => exists acc hp', while_go G rho ec eb (N - j) acc = while_go G rho ec eb N v0 /\
+              geval G (acc :: rho) ec = Some (GB false) /\
+              map typeof (s_locals s') = c_locals cE /\ grown n0 hp s hp' s' /\
+              gloc (mem_bytes (s_mem s')) hp' (s_locals s') ta ks acc /\
+              lprov hp W0 sz off ta (mem_bytes (s_mem s')) hp' (lslice (s_locals s') ks (nflat ta)) acc)
+           F (with_locals s2 ls3) st (get_vars ks (nflat ta)) _ HK).
+  - (* one round *)
+    intros F' j s' Hj [acc [hp' [Ew [Ts [Grs [Gls Lp]]]]]] Hk'.
+    assert (Hb0 : minv L db M cE Gs Rs G rho n0 hp' s') by (eapply minv_after; [exact Hi | lia | exact Ts | exact Grs]).
+    assert (Hic : minv L db M cE Gs ((ta, ks) :: Rs) G (acc :: rho) (length (c_locals c4)) hp' s')
+      by (apply (minv_cons _ _ _ _ _ _ _ _ n0); [exact Hb0 | exact Gls | lia | lia]).
+    eapply wp_mono; [| apply (proj2 Sc M F' G (acc :: rho) s' [] hp' cE He5 Hic)].
+    intros s1c st1 [T1c [hp1c [Gr1c [vc [wsc [Evc [-> Rc]]]]]]].
+    apply (rflat_sub _ _ _ _ _ _ Su4) in Rc. apply rflat_YB in Rc as [bc [-> ->]].
+    assert (Kc : lv s1c kn (V64 (wrap I64 (Kb - Z.of_nat j)))) by (eapply lv_frame; [exact (proj1 Gr1c) | lia | exact Hk']).
+    exists bc. split; [reflexivity |]. split; [exact Kc |].
+    (* the state after the condition *)
+    assert (Sl1c : lslice (s_locals s1c) ks (nflat ta) = lslice (s_locals s') ks (nflat ta))
+      by (apply (lslice_frame (length (c_locals c4))); [exact (proj1 Gr1c) | lia]).
+    assert (Gl1c : gloc (mem_bytes (s_mem s1c)) hp1c (s_locals s1c) ta ks acc)
+      by (eapply gloc_after; [exact Gls | exact (proj1 Gr1c) | lia | exact (proj2 (proj2 (proj2 Gr1c)))]).
+    assert (Lp1c : lprov hp W0 sz off ta (mem_bytes (s_mem s1c)) hp1c (lslice (s_locals s1c) ks (nflat ta)) acc).
+    { rewrite Sl1c. subst ta. eapply lprov_mono; [exact Ei | exact Eo | exact Gls | exact (proj2 (proj2 (proj2 Gr1c))) | exact Lp]. }
+    destruct bc.
+    + assert (Hib : minv L db M cE Gs ((ta, ks) :: Rs) G (acc :: rho) (length (c_locals c5)) hp1c s1c)
+        by (eapply minv_after; [exact Hic | exact L45 | exact T1c | exact Gr1c]).
+      apply wp_app. eapply wp_mono; [| apply GirWasmCarriedStep.wp_record_run; apply (proj2 Sb M F' G (acc :: rho) s1c [] hp1c cE He Hib)].
+      intros s2b st2 [Rn2 [T2b [hp2b [Gr2b [vb [wsb [Evb [-> Rb]]]]]]]].
+      rewrite app_nil_r in Rn2.
+      assert (Grb : grown n0 hp s hp2b s2b)
+        by (apply (grown_trans n0 (length (c_locals c5)) _ _ _ _ _ _ ltac:(lia)
+                 (grown_trans n0 (length (c_locals c4)) _ _ _ _ _ _ ltac:(lia) Grs Gr1c) Gr2b)).
+      (* the round's record: the field kept or born *)
+      assert (Lpb : lprov hp W0 sz off ta (mem_bytes (s_mem s2b)) hp2b wsb vb).
+      { destruct (HB M F' cE G rho s1c hp1c acc s2b wsb hp2b vb He Hib Rn2 (proj1 (proj2 (proj2 Gr2b))) Evb Rb)
+          as [Keep | Born].
+        - destruct Lp1c as [Eq | (Lo & Hbb & Fs)].
+          + left. rewrite Keep. exact Eq.
+          + (* born before: the round keeps the record fsR against it *)
+            right. rewrite Keep.
+            set (a := rlo (fwords (mem_bytes (s_mem s1c)) (lslice (s_locals s1c) ks (nflat ta)) off)) in *.
+            set (b := rhi sz (fwords (mem_bytes (s_mem s1c)) (lslice (s_locals s1c) ks (nflat ta)) off)) in *.
+            assert (Fr0 : frame n0 (s_locals s) (s_locals s1c)).
+            { eapply (frame_trans _ (length (c_locals c4))); [lia | exact (proj1 Grs) |].
+              exact (proj1 Gr1c). }
+            assert (Mo0 : mono (mem_bytes (s_mem s)) (mem_bytes (s_mem s1c)) hp hp1c)
+              by (eapply mono_trans; [exact (proj2 (proj2 (proj2 Grs))) | exact (proj2 (proj2 (proj2 Gr1c)))]).
+            destruct (EnvAt a b s1c hp1c Lo Fr0 Mo0) as [EG ER].
+            pose proof (cl_wp_run _ _ _ _ _ _ _ _ (SbR M F' G (acc :: rho) s1c [] hp1c cE a b He Hib Hbb
+              ltac:(intros y Hy1 Hy2; left; lia) EG (@Forall2_cons _ _ (fun e v => fsR a b (mem_bytes (s_mem s1c)) hp1c (fst e) (lslice (s_locals s1c) (snd e) (nflat (fst e))) v) (ta, ks) acc _ _ Fs ER)) Rn2) as Post.
+            split; [exact Lo |]. split; [destruct Gr2b as (_ & _ & _ & [_ L2]); lia |].
+            apply (fsR_sub _ _ _ _ _ _ _ _ Su3).
+            exact (Post hp2b vb wsb Gr2b ltac:(rewrite app_nil_r; reflexivity) Evb Rb).
+        - right. destruct Born as (Lo & Hi2 & Fs).
+          split; [destruct Grs as (_ & _ & _ & [_ L1]); destruct Gr1c as (_ & _ & _ & [_ L2]); lia |].
+          split; [exact Hi2 | exact (fsR_sub _ _ _ _ _ _ _ _ Su3 Fs)]. }
+      apply (rflat_sub _ _ _ _ _ _ Su3) in Rb.
+      rewrite Eks'. apply (wp_store_acc' M _ c4 cE _ ta [] wsb vb s2b [] hp2b _ T2b He4 Lks Rb).
+      rewrite <- Eks'. intros ls4 T4 O4 G4 S4. cbv beta.
+      assert (K4 : lv (with_locals s2b ls4) kn (V64 (wrap I64 (Kb - Z.of_nat j)))).
+      { unfold lv. cbn [s_locals with_locals]. rewrite O4 by lia. eapply lv_frame; [exact (proj1 Gr2b) | lia | exact Kc]. }
+      split; [exact K4 |].
+      exists vb, hp2b. split.
+      { rewrite <- Ew. replace (N - j)%nat with (S (N - S j)) by lia. cbn [while_go]. rewrite Evc, Evb. reflexivity. }
+      split; [apply (typeof_setl' _ _ _ _ _ K4); [reflexivity | cbn [s_locals with_locals]; rewrite T4; exact T2b] |].
+      assert (Sset : lslice (s_locals (setl (with_locals s2b ls4) kn (V64 (wrap I64 (Kb - Z.of_nat (S j)))))) ks (nflat ta) = wsb).
+      { rewrite <- S4. unfold setl. cbn [s_locals with_locals]. apply lslice_ext. intros i0 Hi0.
+        apply nth_error_lset1_other; [eapply (lv_length (with_locals s2b ls4)); exact K4 | lia]. }
+      split.
+      * eapply grown_then_setl; [| lia | exact K4].
+        apply grown_then_locals; [exact Grb | intros i0 Hi0; apply O4; lia].
+      * split.
+        -- apply (gloc_frame _ _ ls4); [exact G4 |]. intros i0 Hi0. unfold setl. cbn [s_locals with_locals].
+           apply nth_error_lset1_other; [eapply (lv_length (with_locals s2b ls4)); exact K4 | lia].
+        -- rewrite Sset. cbn [s_mem setl with_locals]. exact Lpb.
+    + exists acc, hp1c. split; [exact Ew |]. split; [exact Evc |]. split; [exact T1c |].
+      split; [exact (grown_trans n0 (length (c_locals c4)) _ _ _ _ _ _ ltac:(lia) Grs Gr1c) |].
+      split; [exact Gl1c | exact Lp1c].
+  - (* before the first round *)
+    exists v0, hp1. split; [rewrite Nat.sub_0_r; reflexivity |].
+    split; [cbn [s_locals with_locals]; rewrite T3; exact T1' |].
+    split; [apply grown_then_locals; [exact Gr1' | intros i0 Hi0; apply O3; lia] |].
+    split; [exact G3 |].
+    cbn [s_locals s_mem with_locals]. rewrite S3. left.
+    unfold W0. subst ta. eapply fwords_mono; [exact Ei | exact Eo | | exact (proj2 (proj2 (proj2 Gr1')))].
+    exact (rflat_sub _ _ _ _ _ _ Su2 R0).
+  - unfold lv. cbn [s_locals with_locals]. rewrite O3 by lia. exact K1.
+  - (* the condition false at round [j] *)
+    intros j sf Hj [acc [hpf [Ew [Ec [Tf [Grf [Gf Lpf]]]]]]].
+    rewrite <- (app_nil_r (get_vars ks (nflat ta))). apply wp_get_vars.
+    { rewrite <- (length_map typeof (s_locals sf)), Tf. pose proof (ext_length _ _ He4). lia. }
+    apply wp_nil. exists hpf, acc, (lslice (s_locals sf) ks (nflat ta)).
+    split; [reflexivity |]. split; [exact Grf |].
+    split.
+    { rewrite geval_while, En. change (geval G rho (XGlob g0)) with (nth_error G g0). rewrite Ev0. fold N. rewrite <- Ew. replace (N - j)%nat with (S (N - S j)) by lia.
+      cbn [while_go]. rewrite Ec. reflexivity. }
+    split; [exact Gf | exact Lpf].
+Qed.
+
+Timeout 300 Print Assumptions while_birth.
