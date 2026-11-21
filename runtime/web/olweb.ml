@@ -101,6 +101,7 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
            let ist =
              { C.ist_cplan = cp; ist_icp = ic; ist_fuel = fuel; ist_wf = p.Olart.p_wf; ist_ids = true;
                ist_sbudget = (if C.secondary_wanted ic || C.rec_wanted ic then 65536 else 0); ist_secondary = []; ist_rec = [];
+               ist_topk = C.tk_init ic;
                ist_store = lazy (C.Rows s0); ist_c = C.CNone0;
                ist_aconf = C.aconf_of ic (16 * 65536); ist_agg = C.acache_empty }
            in

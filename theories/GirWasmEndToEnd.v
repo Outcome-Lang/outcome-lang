@@ -234,7 +234,7 @@ Proof.
     s base img hp z1 tail m k).
   assert (Base' : heap_base (List.length (wp_sts W)) <= N.of_nat base) by lia.
   assert (Pre : load_pre proved_lib_st q).
-  { unfold load_pre. cbn [q li_fuel li_prog li_gc li_ins li_sts li_outs li_module li_state li_base
+  { unfold load_pre, load_pre_by, compile_var. cbn [q li_fuel li_prog li_gc li_ins li_sts li_outs li_module li_state li_base
       li_image li_hp li_z1 li_tail li_mem li_entry]. unfold li_globals.
     cbn [li_hp li_z1 li_tail]. auto 20. }
   destruct (load_genh_ready_st q F sf st Pre Run) as (rows & top & Load & Rep & Stack & Ready & _).
@@ -277,7 +277,7 @@ Proof.
   subst g'. cbn in G0, G1. injection G0 as E0. injection G1 as E1.
   apply N2Z.inj in E0, E1. subst hp1 top0.
   set (q := Build_step_input fuel p (wp_code W) (wp_ins W) (wp_sts W) (wp_rows W) (wp_module W)
-    rows (split_rels (gk_rels (wp_code W)) (norm inputs)) base img hp' top tail m' k).
+    rows (split_rels (gk_rels (wp_code W)) (norm inputs)) base img hp' top tail m' k false).
   rewrite Ep in Rep.
   assert (Pre : step_pre proved_lib_st q).
   { unfold step_pre.
@@ -287,7 +287,7 @@ Proof.
     exists s, inputs. split; [exact Rep | reflexivity]. }
   assert (Run' : invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
     (si_globals q) (si_mem q) = ONormal sf st) by exact Run.
-  destruct (step_tick_sound_st q F sf st s inputs Pre Rep eq_refl Run')
+  destruct (step_tick_sound_st q F sf st s inputs Pre eq_refl Rep eq_refl Run')
     as (rd & tabs & rows' & h & s' & adds & dels & outputs & _ & Tick & _ & Rep' & Ea & Ed &
       Stack & Ready' & Decode & Eo & Ea' & Ed').
   exists s', outputs, h.
@@ -401,7 +401,7 @@ Proof.
   cbn in G0, G1. injection G0 as E0. injection G1 as E1.
   apply N2Z.inj in E0, E1. subst hp1 top0.
   set (q := Build_step_input fuel p (wp_code W) (wp_ins W) (wp_sts W) (wp_rows W) (wp_module W)
-    rows (split_rels (gk_rels (wp_code W)) (norm inputs)) base img hp' top tail m' k).
+    rows (split_rels (gk_rels (wp_code W)) (norm inputs)) base img hp' top tail m' k false).
   pose proof (gst_tabs_ok c (wp_code W) KH own t Ok Mode Tabs) as TabsOk. cbn [gtabs_ok] in TabsOk.
   assert (Rep : crep p (map GA rows) (cst_db (gs_c c))).
   { rewrite Prog. cbn [pre] in Tag. unfold retag, retag_ref in Tag.
@@ -414,7 +414,7 @@ Proof.
     exists (cst_db (gs_c c)), inputs. split; [exact Rep | reflexivity]. }
   assert (Run' : invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
     (si_globals q) (si_mem q) = ONormal sf st) by exact Run.
-  destruct (step_gst_sound_proved_st q F sf st c own t inputs Pre Ok Mode Tabs Tag Fuel Prog eq_refl Run')
+  destruct (step_gst_sound_proved_st q F sf st c own t inputs Pre eq_refl Ok Mode Tabs Tag Fuel Prog eq_refl Run')
     as [_ (sp & outputs & E & Ok' & Step & Tick)].
   exists sp, outputs. auto.
 Qed.

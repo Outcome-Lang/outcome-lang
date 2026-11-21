@@ -9,7 +9,7 @@
     closes [step_gst_sound] for [proved_lib]. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Rules Plan Gir GirGen GirFrame WasmSub WasmCodec GirWasm GirWasmProof
+From OC Require Import GirWasmKeepViewObl Types Order Expr Rules Plan Gir GirGen GirFrame WasmSub WasmCodec GirWasm GirWasmProof
   GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmLoop GirWasmLoopSim GirWasmTick GirWasmTickOut
   GirWasmFoot GirWasmFootSim GirWasmFootCons GirWasmFootAll GirWasmFootUnion GirWasmFootOut GirWasmLibFoot
   GirWasmCarried GirWasmCarriedImg GirWasmCarriedInput GirWasmCarriedOwn GirWasmCarriedEntry GirWasmCarriedPrefix
@@ -65,17 +65,13 @@ Proof.
     rewrite (Outside 0%nat) by (left; cbn; lia). reflexivity.
 Qed.
 
-Lemma input_local0 : forall L q p F, step_pre L q -> plan_static L q p ->
-  wp (si_module q) (exec F (si_module q)) (cp_ip p)
-    (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q))
+Lemma input_local0 {gen rep} : forall L q p F, step_pre_by gen rep L q -> plan_static L q p ->
+  wp (si_module q) (exec F (si_module q)) (cp_ip p) (entry_state q p)
     [] (fun s _ => lv s 0 (V32 (Z.of_nat (si_base q)))).
 Proof.
   intros L q p F Pre Static.
   pose proof Static as (_ & _ & _ & _ & _ & _ & Tabs & Fresh & X & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & _).
   destruct Code as [Step [Input Rest]].
-  destruct (cstep_body_prefix L _ _ _ _ _ _ _ _ Step)
-    as (Gi & ip & c0 & Gt & tp & ct & ks & c & Gs & cd & c1 & ts & cm & c2 & rest &
-      Ei & Et & Ek & Ed & Em & Params & Results & Locals & Body).
   pose proof (proj1 (tab_globals_static _ _ _ _ _ _ Tabs)) as Ct.
   pose proof (proj2 (fresh_i32s_static _ _ _ _ Fresh)) as Cc.
   assert (X0 : ext (cp_c0 p) (cp_cE p)).
@@ -84,10 +80,17 @@ Proof.
     - rewrite Cc. apply ext_fresh. }
   pose proof Pre as (_ & _ & _ & [Owned Self] & _ & Enc & Agree & Bound & Gap & Semantic).
   pose proof (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tables).
-  exact (encoded_input_local0_wp (si_module q) F (si_ins q) (si_facts q) (si_base q) (si_image q)
-    (si_hp q) (si_mem q) (si_globals q) (cp_Gi p) (cp_ip p) (cp_c0 p) (cp_cE p) (cp_fn p)
-    Input X0 Locals ltac:(unfold si_globals in Globals; injection Globals as Eh _ _; apply N2Z.inj in Eh; subst hp; exact A)
-    Enc Agree Bound).
+  unfold si_globals in Globals. injection Globals as Eh _ _. apply N2Z.inj in Eh. subst hp.
+  pose proof (entry_state_types L q p Static) as T0.
+  assert (L0 : nth_error (s_locals (entry_state q p)) 0 = Some (V32 (Z.of_nat (si_base q)))).
+  { rewrite (entry_state_local L q p 0 Static); [reflexivity |].
+    intros I. pose proof (proj2 (cp_kps_typed L q p Static 0 I)). lia. }
+  destruct (entry_state_parts q p) as [EG EM].
+  rewrite (state_eta (entry_state q p)), EG, EM.
+  eapply wp_mono; [| exact (encoded_input_wp_at (si_module q) F (si_ins q) (si_facts q) (si_base q) (si_image q)
+      (si_hp q) (si_mem q) (si_globals q) (cp_Gi p) (cp_ip p) (cp_c0 p) (cp_cE p) (s_locals (entry_state q p))
+      0 (N.of_nat (si_base q)) Input X0 T0 L0 A Enc Agree Bound (N.le_refl _))].
+  intros s st (_ & _ & _ & _ & _ & Out). unfold lv. rewrite (Out 0%nat ltac:(left; lia)). exact L0.
 Qed.
 
 (** The prefix keeps local 0 and the globals' tail (no table: the
@@ -101,7 +104,7 @@ Proof.
   intros q p F s st Pre Static Reach.
   pose proof (proved_step_stateless q p Pre Static) as E0.
   assert (W : wp (si_module q) (exec F (si_module q)) (cp_ip p ++ cp_prefix p)
-    (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q)) []
+    (entry_state q p) []
     (fun s' _ => lv s' 0 (V32 (Z.of_nat (si_base q))) /\ tl (s_globals s') = V32 (Z.of_N (si_top q)) :: si_tail q /\
        exists hpx, nth_error (s_globals s') 0 = Some (V32 (Z.of_N hpx)) /\ si_hp q <= hpx)).
   { apply wp_app.
@@ -243,9 +246,9 @@ Proof.
   destruct (rows_epi_inv _ _ _ _ _ _ _ E5) as (OkO & Ekh & L5 & Eepi).
   destruct (fresh_vt_eq _ _ _ _ E6) as [Ekp L6]. destruct (fresh_vt_eq _ _ _ _ E7) as [Eke L7].
   destruct (fresh_vt_eq _ _ _ _ E8) as [Eks L8]. destruct (fresh_vt_eq _ _ _ _ E9) as [Ekl L9].
-  destruct (fresh_vt_eq _ _ _ _ E10) as [Ekd L10]. destruct (fresh_vt_eq _ _ _ _ E11) as [Ekq L11].
+  destruct (fresh_vt_eq _ _ _ _ E10) as [Ekd L10]. destruct (fresh_kq_eq _ _ _ _ _ E11) as [Ekq L11]. apply (f_equal c_locals) in L11. cbn [c_locals] in L11.
   assert (LcE : c_locals (cp_cE p) = c_locals cr ++
-    [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32]).
+    [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32] ++ (if si_v q then repeat I32 (List.length (si_sts q)) else [])).
   { rewrite L11, L10, L9, L8, L7, L6, L5, L4, L3. rewrite <- !app_assoc. reflexivity. }
   assert (Len3 : List.length (c_locals c3) = (n + 1)%nat) by (rewrite L3, length_app; reflexivity).
   assert (Len4 : List.length (c_locals c4) = (n + 2)%nat) by (rewrite L4, length_app, Len3; cbn; lia).
@@ -259,13 +262,13 @@ Proof.
   rewrite Len8 in Ekl. rewrite Len9 in Ekd. rewrite Len10 in Ekq. fold n in Ekr.
   assert (TyE : forall i t, nth_error [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32] i = Some t ->
     nth_error (c_locals (cp_cE p)) (n + i) = Some t).
-  { intros i t Ei. rewrite LcE, nth_error_app2 by (unfold n; lia). unfold n. rewrite Nat.add_comm, Nat.add_sub. exact Ei. }
+  { intros i t Ei. rewrite LcE, nth_error_app2 by (unfold n; lia). unfold n. rewrite Nat.add_comm, Nat.add_sub. rewrite nth_error_app1 by (apply nth_error_Some; congruence). exact Ei. }
   assert (Xr : ext cr (cp_cE p)).
   { pose proof (fresh_vt_ext _ _ _ _ E3) as Y3. pose proof (fresh_vt_ext _ _ _ _ E4) as Y4.
     pose proof (rows_epi_ext _ _ _ _ _ _ _ E5) as Y5. pose proof (fresh_vt_ext _ _ _ _ E6) as Y6.
     pose proof (fresh_vt_ext _ _ _ _ E7) as Y7. pose proof (fresh_vt_ext _ _ _ _ E8) as Y8.
     pose proof (fresh_vt_ext _ _ _ _ E9) as Y9. pose proof (fresh_vt_ext _ _ _ _ E10) as Y10.
-    pose proof (fresh_vt_ext _ _ _ _ E11) as Y11.
+    pose proof (fresh_kq_ext _ _ _ _ _ E11) as Y11.
     exact (ext_trans _ _ _ Y3 (ext_trans _ _ _ Y4 (ext_trans _ _ _ Y5 (ext_trans _ _ _ Y6
       (ext_trans _ _ _ Y7 (ext_trans _ _ _ Y8 (ext_trans _ _ _ Y9 (ext_trans _ _ _ Y10 Y11)))))))). }
   assert (Tkr : nth_error (c_locals (cp_cE p)) kr = Some I32)

@@ -37,8 +37,8 @@ limit="${APPBENCH_TIMEOUT:-180}"
   taskset -pc $$ || true
   printf 'mode=%s scales=%s backends=%s profiles=%s timeout_seconds=%s\n' \
     "$mode" "${scales[*]}" "${backends[*]}" "${profiles[*]}" "$limit"
-  printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
-    "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" \
+  printf 'OL_DOCKER_FLAGS=%s OL_WASM_LIB=%s OL_WASM_RECLAIM=%s OL_WASM_RECLAIM_MODE=%s OL_WASM_GAP=%s OL_WASM_MAX_MEMORY=%s OL_WASM_RETAIN=%s\n' \
+    "${OL_DOCKER_FLAGS:-unset}" "${OL_WASM_LIB:-unset}" "${OL_WASM_RECLAIM:-unset}" "${OL_WASM_RECLAIM_MODE:-module}" \
     "${OL_WASM_GAP:-unset}" "${OL_WASM_MAX_MEMORY:-unset}" "${OL_WASM_RETAIN:-default}"
   printf 'OL_SECONDARY_INDEX_ROWS=%s APPBENCH_CACHE_DIAGNOSTICS=%s APPBENCH_TICK_US=%s\n' \
     "${OL_SECONDARY_INDEX_ROWS:-default}" "${APPBENCH_CACHE_DIAGNOSTICS:-unset}" "${APPBENCH_TICK_US:-unset}"
@@ -50,15 +50,30 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
         # the proved profile: WasmLib.proved_lib_st, no fusion (GirWasmEndToEnd)
         wasm-proved) kind=wasm; fuse=0; lib=proved ;;
-        # GirSkipW.genw's code (strata skipping; UNPROVED composition), unfused / fused
+        # GirOrder.genwo's code (static body order, strata skipping and
+        # equality indexes; UNPROVED composition), unfused / fused
         wasm-skip) kind=wasm; fuse=0; skip=1 ;;
         wasm-skip-fused) kind=wasm; fuse=1; skip=1 ;;
+        # GirIndex.genwx's: the same on the bodies as written
+        wasm-skip-noord) kind=wasm; fuse=0; skip=1; ord=0 ;;
+        wasm-skip-fused-noord) kind=wasm; fuse=1; skip=1; ord=0 ;;
+        # the same without the order or the indexes (GirSkipW.genw on the
+        # program as written)
+        wasm-skip-noix) kind=wasm; fuse=0; skip=1; ix=0 ;;
+        wasm-skip-fused-noix) kind=wasm; fuse=1; skip=1; ix=0 ;;
+        # indexes on every flat state relation, also ones the program changes
+        wasm-skip-ixall) kind=wasm; fuse=0; skip=1; ix=all ;;
+        # GirDeltaOrder.gendo's code (speed/gend): delta states as a base and
+        # two overlays, on genwo's program with next rules that read this
+        # tick's inputs first; unfused / fused
+        wasm-delta) kind=wasm; fuse=0; skip=1; delta=1 ;;
+        wasm-delta-fused) kind=wasm; fuse=1; skip=1; delta=1 ;;
         *) echo "unknown backend: $backend" >&2; exit 2;;
       esac
       args=()
@@ -66,7 +81,7 @@ for n in "${scales[@]}"; do
       log="$backend-$profile-$n.log"
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
-      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" \
+      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} OL_WASM_DELTA="$delta" \
         ${lib:+OL_WASM_LIB="$lib"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"

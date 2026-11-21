@@ -23,6 +23,7 @@ type action =
   | Access of string * string | Grant of string * string * bool
   | Tally | Close of int * bool | Stats of int | Amount of int * int
   | Page of int | Publish of int | Retract of int | Lookup of int
+  | Author of int | Post of int * int
 
 let title p = Printf.sprintf "Post %d" p
 let input rid = function
@@ -43,6 +44,8 @@ let input rid = function
   | Publish p -> [fact "publish" [rid; vi p; vi (10*p); vs (title p)]]
   | Retract p -> [fact "retract" [rid; vi p]]
   | Lookup c -> [fact "lookup" [rid; vi c]]
+  | Author u -> [fact "author" [rid; vi u]]
+  | Post (p,u) -> [fact "publish" [rid; vi p; vi u; vi (10*p); vs (title p)]]
 
 type native = { act: C.value -> action -> C.db; snapshot: unit -> C.db }
 type fixture = { app: string; trace: action array; native: unit -> native }
@@ -254,6 +257,46 @@ let feed n changing =
     let snapshot () = norm (Recent.fold (fun (t,p) s xs -> fact "post" [vi p; vi (-t); vs s] :: xs) !posts []) in
     {act; snapshot})}
 
+(* The feed's page beside each author's post count and latest post (100
+   posts per author, post p by author p mod N); the newest post comes and
+   goes. A page and a count are each read right after a write and one
+   request later. *)
+module ISet = Set.Make (Int)
+let blog n changing =
+  let size = 100 * n in
+  let trace = if changing then
+      [Post (size,0); Page 0; Author 0; Retract size; Author 0; Page 0; Retract size; Post (0,0)]
+    else [Page 0; Author 0; Page 1; Author (n/2); Page 2; Author (n-1); Page (size / 20); Author n] in
+  {app="blog"; trace=Array.of_list trace; native=(fun () ->
+    (* an ordered index on (-at, pid) for pages; per author, the set of times *)
+    let posts = ref (List.fold_left (fun m p -> Recent.add (-10*p, p) (p mod n, title p) m)
+      Recent.empty (rows size Fun.id)) in
+    let present = Hashtbl.create size in
+    for p = 0 to size - 1 do Hashtbl.replace present p (p mod n, 10*p) done;
+    let times = Hashtbl.create n in
+    let at u = Option.value ~default:ISet.empty (Hashtbl.find_opt times u) in
+    for p = 0 to size - 1 do Hashtbl.replace times (p mod n) (ISet.add (10*p) (at (p mod n))) done;
+    let act rid = function
+      | Page g -> if g < 0 || 20 * g >= Hashtbl.length present then [] else
+          Recent.to_seq !posts |> Seq.drop (20*g) |> Seq.take 20
+          |> Seq.mapi (fun k ((_,p),(u,s)) -> fact "entry" [rid; vi (20*g+k); vi p; vi u; vs s])
+          |> List.of_seq |> norm
+      | Author u -> let ts = at u in if ISet.is_empty ts then [] else
+          [fact "posted" [rid; vi (ISet.cardinal ts); vi (ISet.max_elt ts)]]
+      | Post (p,u) -> let ok = not (Hashtbl.mem present p) in
+          if ok then begin
+            Hashtbl.replace present p (u, 10*p); Hashtbl.replace times u (ISet.add (10*p) (at u));
+            posts := Recent.add (-10*p, p) (u, title p) !posts
+          end; ack rid ok
+      | Retract p -> (match Hashtbl.find_opt present p with
+          | Some (u, t) ->
+              Hashtbl.remove present p; Hashtbl.replace times u (ISet.remove t (at u));
+              posts := Recent.remove (-t, p) !posts; ack rid true
+          | None -> ack rid false)
+      | _ -> assert false in
+    let snapshot () = norm (Recent.fold (fun (t,p) (u,s) xs -> fact "post" [vi p; vi u; vi (-t); vs s] :: xs) !posts []) in
+    {act; snapshot})}
+
 (* One customer's purchases with product names (10N customers with 10
    purchases each, 100 products), the same join in a good and a bad order. *)
 let join n good =
@@ -277,11 +320,12 @@ let join n good =
 let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
   "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke";
   "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "feed-read"; "feed-change";
-  "join-good"; "join-bad"]
+  "join-good"; "join-bad"; "blog-read"; "blog-change"]
 let fixture name n = match name with
   | "tally-read" -> tally n false | "tally-change" -> tally n true
   | "ledger-read" -> ledger n false | "ledger-change" -> ledger n true
   | "feed-read" -> feed n false | "feed-change" -> feed n true
+  | "blog-read" -> blog n false | "blog-change" -> blog n true
   | "join-good" -> join n true | "join-bad" -> join n false
   | "inbox-read" -> inbox n false | "inbox-change" -> inbox n true
   | "sales-read" -> sales n false | "sales-change" -> sales n true
@@ -302,6 +346,13 @@ let no_cache () = 0,0,0
 let no_rec () = 0,0
 let no_drop () = ()
 exception Refused of string
+(* OL_WASM_ORDER=0: the skip path on the rule bodies as written (for A/B) *)
+let wasm_order = Sys.getenv_opt "OL_WASM_ORDER" <> Some "0"
+(* the rules GirOrder.ord_prog puts in another order *)
+let reordered p =
+  let q = C.ord_prog p in
+  let moved a b = List.fold_left2 (fun n (r : C.rule) (r' : C.rule) -> if r.C.body == r'.C.body then n else n + 1) 0 a b in
+  moved (List.concat p.C.strata) (List.concat q.C.strata) + moved p.C.next_rules q.C.next_rules
 let engine backend p initial f =
   let delta = ref None in
   match backend with
@@ -331,10 +382,48 @@ let engine backend p initial f =
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
            | None -> raise (Refused "the proved Wasm profile refuses this program"))
         else if Girwasm.skip_on then
-          (* OL_WASM_SKIP=1: GirSkipW.genw's code (strata skipping) *)
-          (match C.genw fuel p with
-           | Some k -> k, Girwasm.prepare_carried p k
-           | None -> raise (Refused "genw does not cover this program"))
+          (* OL_WASM_SKIP=1: GirOrder.genwo's code, the server's KW (rule
+             bodies in NextOrder.sord_rule's static order, then strata
+             skipping and equality indexes on relations the program never
+             changes; GirOrder.genwo_tick_spec). OL_WASM_ORDER=0:
+             GirIndex.genwx's, on the bodies as written. OL_WASM_IX=0:
+             GirSkipW.genw's on the program as written. OL_WASM_IX=all:
+             indexes on every flat state relation (GirOrder.genwo_by true,
+             or GirIndex.genwx_by true with OL_WASM_ORDER=0). *)
+          (match Sys.getenv_opt "OL_WASM_IX" with
+           (* OL_WASM_DELTA=1 (run.sh's wasm-delta, wasm-delta-fused):
+              GirDeltaOrder.gendo's code (GirDelta.gendx after reordering next
+              rules to read this tick's inputs first), delta states as a base and two
+              overlays; with OL_WASM_IX=0 GirDelta.gend's *)
+           | _ when Girwasm.delta_on && Sys.getenv_opt "OL_WASM_IX" = Some "0" ->
+             (match C.gend fuel p with
+              | Some k -> k, Girwasm.prepare_carried p k
+              | None -> raise (Refused "gend does not cover this program"))
+           | _ when Girwasm.delta_on ->
+             (match C.gendo fuel p with
+              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
+              | None -> raise (Refused "gendo does not cover this program"))
+           | _ when Girwasm.symbols_on ->
+             (* OL_WASM_SYMBOLS=1: the renamed program's module under the
+                program's own genwo code (genwx's with OL_WASM_ORDER=0;
+                Girwasm.prepare_symbols) *)
+             (match (if wasm_order then C.genwo fuel p else C.genwx fuel p) with
+              | Some k -> k, Girwasm.prepare_symbols ~order:wasm_order p fuel
+              | None -> raise (Refused "genwo does not cover this program"))
+           | Some "0" ->
+             (match C.genw fuel p with
+              | Some k -> k, Girwasm.prepare_carried p k
+              | None -> raise (Refused "genw does not cover this program"))
+           | ix -> let all = ix = Some "all" in
+             if wasm_order then begin
+               Printf.printf "APPBENCH_ORDER reordered_rules=%d\n%!" (reordered p);
+               match C.genwo_by all fuel p with
+               | Some k -> Girwasm.proved_cover_diag fuel p k; k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
+               | None -> raise (Refused "genwo does not cover this program")
+             end else
+               match C.genwx_by all fuel p with
+               | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
+               | None -> raise (Refused "genwx does not cover this program"))
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in
@@ -382,6 +471,11 @@ let run backend name n check_only =
    | _ -> Printf.printf "APPBENCH_DIAGNOSTIC source=%S incremental_profile=%b reuse_recursive_index=%b\n%!"
        source Appincrprof.enabled Appincrprof.reuse_indexes);
   let p = (Elab.compile ~file:source (read_file source)).Elab.prog in
+  (* OL_WASM_IX_DIAG=1: the equality indexes GirIndex.ix_prog adds *)
+  if Sys.getenv_opt "OL_WASM_IX_DIAG" = Some "1" then
+    List.iter (fun (d : C.reldecl) -> if String.length d.C.rname > 0 && d.C.rname.[0] = '!' then
+      Printf.printf "APPBENCH_INDEX %s\n%!" d.C.rname)
+      (C.ix_prog_by (Sys.getenv_opt "OL_WASM_IX" = Some "all") (if wasm_order then C.ord_prog p else p)).C.decls;
   let b = engine backend p initial f in
   let diagnostics = not check_only && Sys.getenv_opt "APPBENCH_CACHE_DIAGNOSTICS" = Some "1" in
   let cold_count = ref 0 in

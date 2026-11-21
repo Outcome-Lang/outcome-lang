@@ -88,6 +88,7 @@ input put(rid: int, id: int, acct: int, amt: int)
 input drop(rid: int, id: int)
 input close(rid: int, id: int)
 input reopen(rid: int, id: int)
+input q(rid: int, c: int)
 state line(id: int, acct: int, amt: int)
 state closed(id: int)
 output o_n(rid: int, c: int, n: int)
@@ -97,6 +98,7 @@ output o_hi(rid: int, c: int, a: int)
 output o_open(rid: int, n: int, t: int)
 output o_big(rid: int, c: int, n: int)
 output o_dbl(rid: int, c: int, t: int)
+output o_q(rid: int, n: int, t: int, a1: int, a2: int)
 view n_by(c: int, n: int)
 n_by(c, count()) :- line(_, c, _).
 view s_by(c: int, t: int)
@@ -120,6 +122,7 @@ o_hi(r, c, a) :- ev(r), hi(c, a).
 o_open(r, n, t) :- ev(r), open_n(n), open_t(t).
 o_big(r, c, n) :- ev(r), big_open(c, n).
 o_dbl(r, c, t) :- ev(r), dbl(c, t).
+o_q(r, n, t, a1, a2) :- q(r, c), n_by(c, n), s_by(c, t), lo(c, a1), hi(c, a2).
 view gone(i: int)
 gone(i) :- drop(_, i).
 gone(i) :- put(_, i, _, _).
@@ -134,7 +137,7 @@ let () =
   let prog = p.Elab.prog in
   let fuel = 100_000 in
   let show db = String.concat " " (List.map Zint.show_fact db) in
-  let served = ref 0 in
+  let served = ref 0 and synced = ref 0 and indexed = ref 0 in
   for run = 1 to 8 do
     Random.init (100 + run);
     let ids = 30 in
@@ -165,7 +168,9 @@ let () =
                | 3 -> [ ("close", [ z r; z (pick ()) ]) ]
                | _ -> [ ("reopen", [ z r; z (pick ()) ]) ]))
       in
-      let inputs = C.norm ((if Random.bool () then [ ("ev", [ z r ]) ] else []) @ writes) in
+      let reads = (if Random.bool () then [ ("ev", [ z r ]) ] else [])
+        @ (if Random.int 3 = 0 then [ ("q", [ z r; z (Random.int 5) ]) ] else []) in
+      let inputs = C.norm (reads @ writes) in
       let want_s, want_o =
         match C.tick fuel prog !st inputs with
         | Some (s', o) -> (s', o)
@@ -178,10 +183,19 @@ let () =
            if C.ist_db i' <> want_s then
              fail "run %d step %d: state\n  got  %s\n  want %s" run step (show (C.ist_db i')) (show want_s);
            served := !served + List.length i'.C.ist_agg.C.ac_entries;
+           List.iter (fun e ->
+             if e.C.ae_async <> None then incr synced;
+             (match e.C.ae_hsync with Some (_, Some _) -> incr indexed | _ -> ()))
+             i'.C.ist_agg.C.ac_entries;
            ist := i'
        | None -> fail "run %d step %d: incremental tick failed" run step);
       st := want_s
     done
   done;
   if !served = 0 then fail "the incremental ticks never kept a group store";
-  print_endline "aggregates: 8 runs of 150 random writes agree tick by tick with group stores kept between ticks"
+  (* the map's rows of the served heads are known from the stores: their
+     changes are compared at the touched groups only, and the fold heads'
+     first-key indexes are kept (patched) for the strata that look them up *)
+  if !synced = 0 then fail "no store knew the rows it last listed";
+  if Sys.getenv_opt "AGG_EXPECT_INDEX" <> Some "0" && !indexed = 0 then fail "no fold head's index was kept";
+  Printf.printf "aggregates: 8 runs of 150 random writes agree tick by tick with group stores kept between ticks (%d synced, %d indexed)\n" !synced !indexed

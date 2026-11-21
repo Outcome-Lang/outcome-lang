@@ -646,6 +646,34 @@ CAMLprim value ol_wasm_mem_reserve(value vi, value vtop)
   return Val_true;
 }
 
+/* instance -> pos -> count -> stride -> offsets -> int: the sum of the
+   little-endian u32 words at pos + r * stride + o, for r below count and o
+   in offsets; -1 if any of them lies outside memory. Reads in place (the
+   in-module reclaim's room: every string length of a table's rows). */
+CAMLprim value ol_wasm_mem_sum32(value vi, value vp, value vc, value vs, value vo)
+{
+  size_t n;
+  const uint8_t *d = mem_data(Inst_val(vi), &n);
+  intnat p = Long_val(vp), c = Long_val(vc), s = Long_val(vs);
+  mlsize_t k = Wosize_val(vo), j;
+  if (d == NULL || p < 0 || c < 0 || s < 0) return Val_long(-1);
+  if (c == 0 || k == 0) return Val_long(0);
+  for (j = 0; j < k; j++) {
+    intnat o = Long_val(Field(vo, j));
+    if (o < 0 || (uint64_t) p + (uint64_t) (c - 1) * (uint64_t) s + (uint64_t) o + 4 > (uint64_t) n)
+      return Val_long(-1);
+  }
+  uint64_t sum = 0;
+  for (intnat r = 0; r < c; r++) {
+    const uint8_t *row = d + p + (size_t) r * (size_t) s;
+    for (j = 0; j < k; j++) {
+      const uint8_t *w = row + Long_val(Field(vo, j));
+      sum += (uint64_t) w[0] | ((uint64_t) w[1] << 8) | ((uint64_t) w[2] << 16) | ((uint64_t) w[3] << 24);
+    }
+  }
+  return Val_long((intnat) sum);
+}
+
 /* instance -> int: the memory's size in bytes (0 without one) */
 CAMLprim value ol_wasm_mem_size(value vi)
 {
@@ -726,5 +754,6 @@ CAMLprim value ol_wasm_global_get(value i, value g) { return Val_long(-1); }
 CAMLprim value ol_wasm_global_set(value i, value g, value x) { return Val_false; }
 CAMLprim value ol_wasm_view_ok(value i, value v) { return Val_false; }
 CAMLprim value ol_wasm_mem_reserve(value i, value t) { return Val_false; }
+CAMLprim value ol_wasm_mem_sum32(value i, value p, value c, value s, value o) { return Val_long(-1); }
 
 #endif

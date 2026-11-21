@@ -7117,6 +7117,29 @@ val ord_with : rule -> literal list -> rule
 
 val ord_rule : reldecl list -> rel list -> rule -> rule
 
+val ord_input : reldecl list -> rel -> bool
+
+val any_bound : string list -> pat list -> bool
+
+val sord_score :
+  reldecl list -> rel list -> rel list -> string list -> literal -> int option
+
+val sbest :
+  (string list -> literal -> int option) -> string list -> int -> literal
+  list -> (int * int) option -> (int * int) option
+
+val sgo :
+  (string list -> literal -> int option) -> int -> string list -> literal
+  list -> literal list
+
+val sord_slow :
+  reldecl list -> rel list -> rel list -> string list -> literal list -> int
+
+val sord_body :
+  reldecl list -> rel list -> rel list -> literal list -> literal list
+
+val sord_rule : reldecl list -> rel list -> rel list -> rule -> rule
+
 module NatOTF :
  sig
   type t = int
@@ -7497,7 +7520,13 @@ type isplan = { is_sp : splan; is_prs : prule list; is_iprs : iprule list;
                 is_heads : int list; is_ix : int list; is_all : int list;
                 is_hrd : (int * int list) list; is_cix : (int * int list) list }
 
-val isplan_of : itab -> rdmap -> (splan * prule list) -> isplan option
+val sp_ixr : rel list -> splan -> rel list
+
+val sp_prs : reldecl list -> rel list -> splan -> prule list -> prule list
+
+val isplan_of :
+  reldecl list -> rel list -> itab -> rdmap -> (splan * prule list) -> isplan
+  option
 
 val istratum : int -> isplan -> itab -> imap -> (itab * imap) option
 
@@ -7627,10 +7656,6 @@ val repair_entry : bool -> rentry option -> rentry -> db -> db -> rentry
 val rel_rows : rel -> db -> (string * value list) list
 
 val needs_index_repair : rel -> rentry -> db -> db -> bool
-
-val prule_scans : rel -> prule -> bool
-
-val scan_rows : cplan -> rel -> bool
 
 val repair_one :
   (rel -> bool) -> itab -> imap -> db -> db -> itab -> rel -> imap -> imap
@@ -7967,8 +7992,6 @@ val agstep : oracle -> ashape -> bool -> bool -> gmap -> fact -> gmap
 
 val gadd : oracle -> ashape -> bool -> gmap -> fact list -> gmap
 
-val gsub : oracle -> ashape -> bool -> gmap -> fact list -> gmap
-
 type fkind =
 | FCount of Big_int_Z.big_int * Big_int_Z.big_int
 | FSum of Big_int_Z.big_int * bool
@@ -8019,20 +8042,45 @@ val cands_old : ashape -> db -> db -> db -> db
 
 val cands_new : ashape -> db -> db -> db -> db
 
-val patch_db :
-  oracle -> oracle -> ashape -> bool -> gmap -> db -> db -> db -> gmap
-
 val render_c : rel -> gmap -> db
 
-val gset_fact : grp -> fact -> grp
+val gsame : grp option -> grp option -> bool
 
-val grefresh : rel -> gmap -> gmap
+val a_same : gmap -> gmap -> value list -> bool
+
+val fres : fkind -> grp option -> Big_int_Z.big_int option
+
+val oz_eqb : Big_int_Z.big_int option -> Big_int_Z.big_int option -> bool
+
+val f_same : fkind -> gmap -> gmap -> value list -> bool
+
+val rsome : fkind -> grp VMap.Raw.tree -> bool
+
+val agstep_k :
+  oracle -> ashape -> bool -> bool -> (gmap * value list) -> fact ->
+  gmap * value list
+
+val rvmap :
+  (value -> fact list -> fact list) -> (value * fact list) list ->
+  (value * fact list) list
+
+val ixt_set : value -> fact list -> ixt -> ixt
+
+val kset : value -> fact list -> kindex -> kindex
+
+val gfact : rel -> value -> Big_int_Z.big_int -> fact
+
+val kstep : rel -> fkind -> gmap -> kindex -> value -> kindex
+
+val kpatch : rel -> fkind -> gmap -> value list -> kindex -> kindex
+
+val pres_same : fkind -> gmap -> gmap -> value list -> bool
 
 type fstatic = { fs_pos : int; fs_rules : rule list; fs_head : rel;
-                 fs_kind : fkind; fs_zero : value option }
+                 fs_kind : fkind; fs_zero : value option; fs_hid : int }
 
 type astatic = { as_pos : int; as_rule : rule; as_sh : ashape; as_pid : 
-                 int; as_f : fstatic option }
+                 int; as_aid : int; as_f : fstatic option }
 
 val as_head : astatic -> rel
 
@@ -8041,9 +8089,14 @@ val as_proj : astatic -> bool
 val recog_fstratum :
   rel -> int -> rule list -> ((rel * fkind) * value option) option
 
-val find_f : rel -> int -> int -> isplan list -> fstatic option
-
 val nh_of : icplan -> rel list
+
+val hd_ok : icplan -> rel -> bool
+
+val hid_of : icplan -> rel -> int option
+
+val find_f :
+  (rel -> int option) -> rel -> int -> int -> isplan list -> fstatic option
 
 val shape_ok : icplan -> ashape -> bool
 
@@ -8061,7 +8114,9 @@ val ioracle_old : itab -> imap -> db -> db -> oracle
 
 val acands : itab -> imap -> ashape -> db -> fact list
 
-type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int }
+type aentry = { ae_st : astatic; ae_groups : gmap; ae_size : int;
+                ae_async : (gmap * value list) option;
+                ae_hsync : ((gmap * value list) * kindex option) option }
 
 type acache = { ac_entries : aentry list; ac_refused : int list }
 
@@ -8075,42 +8130,338 @@ val aused : aentry list -> int
 
 val mem_nat : int -> int list -> bool
 
+val sel_a : int -> aentry -> bool
+
+val sel_f : int -> aentry -> bool
+
 val find_a : int -> aentry list -> aentry option
 
 val find_fe : int -> aentry list -> aentry option
 
-val a_out : aentry -> db
+val aupd :
+  (aentry -> bool) -> (aentry -> aentry) -> (aentry -> aentry) -> aentry list
+  -> aentry list
 
-val arefresh : aentry -> aentry
+val fo : fstatic -> gmap -> db
 
-val areplace : int -> aentry list -> aentry list
+val fo_nil : fstatic -> gmap -> bool
 
-val f_out : fstatic -> aentry -> db
+val a_put_rows : itab -> imap -> rel -> gmap -> db -> itab * imap
+
+val a_put : itab -> imap -> rel -> gmap -> itab * imap
+
+val f_put_rows : itab -> imap -> fstatic -> gmap -> db -> itab * imap
+
+val f_put : itab -> imap -> fstatic -> gmap -> itab * imap
+
+val a_eq : aentry -> imap -> imap -> int -> bool
+
+val h_eq : fstatic -> aentry -> imap -> imap -> int -> bool
+
+val e_inval : int list -> aentry -> aentry
+
+val e_hits : int list -> aentry -> bool
+
+val ainval : int list -> acache -> acache
+
+val e_seta : int list -> aentry -> aentry
+
+val e_seth : int list -> kindex option -> aentry -> aentry
+
+val hix :
+  fstatic -> int -> ((gmap * value list) * kindex option) option -> gmap ->
+  kindex option
 
 val abuild : int -> int -> astatic -> itab -> imap -> aentry option
 
 val sp_ix_of : isplan -> imap -> imap
 
 val aserve :
-  aconf -> icplan -> int -> isplan -> itab -> imap -> acache -> int list ->
-  ((db * imap) * int list) option * acache
+  aconf -> icplan -> int -> isplan -> itab -> imap -> imap -> acache -> int
+  list -> (((itab * imap) * (int -> bool)) * int list) option * acache
+
+val ahint : aentry list -> int list -> int -> kindex option
+
+val iindex1_h : (int -> kindex option) -> imap -> int -> imap
+
+val iindex_h : (int -> kindex option) -> int list -> imap -> imap
+
+val istratum_secondary_h :
+  int -> (rel -> bool) -> int -> isplan -> itab -> imap -> rcache ->
+  secondary_cache -> rec_cache -> (int -> kindex option) -> (((itab * imap)
+  option * rcache) * secondary_cache) * rec_cache
+
+type 'x srun =
+  int -> isplan -> itab -> imap -> rcache -> 'x -> secondary_cache ->
+  rec_cache -> (int -> kindex option) -> ((((itab * imap)
+  option * rcache) * 'x) * secondary_cache) * rec_cache
 
 val irun_agg :
+  'a1 srun -> aconf -> icplan -> int -> int -> isplan list -> NatSet.t ->
+  itab -> imap -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  int list -> (((((itab * imap)
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
+
+val irun_agg_sec :
   aconf -> icplan -> int -> (rel -> bool) -> int -> int -> isplan list ->
   NatSet.t -> itab -> imap -> rcache -> secondary_cache -> rec_cache ->
   acache -> int list -> ((((itab * imap)
   option * rcache) * secondary_cache) * rec_cache) * acache
+
+val citick_go_aggx :
+  'a1 srun -> aconf -> icplan -> imap option -> int -> itab -> imap -> rel
+  list -> db -> rcache -> 'a1 -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * 'a1) * secondary_cache) * rec_cache) * acache
 
 val citick_go_agg :
   aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
   db -> rcache -> secondary_cache -> rec_cache -> acache -> (((id_result
   option * rcache) * secondary_cache) * rec_cache) * acache
 
+val sync_add :
+  value list -> (gmap * value list) option -> (gmap * value list) option
+
+val hsync_add :
+  value list -> ((gmap * value list) * kindex option) option ->
+  ((gmap * value list) * kindex option) option
+
 val apatch_entry : itab -> imap -> db -> db -> aentry -> aentry
 
 val afit : int -> aentry list -> aentry list
 
 val apatch : aconf -> itab -> imap -> db -> db -> acache -> acache
+
+val split_last0 : 'a1 list -> ('a1 list * 'a1) option
+
+val noslot : colop list -> bool
+
+val last_bind : colop list -> bool
+
+val inner_only : int -> ctree -> bool
+
+val outer_args : int -> cexpr list -> ctree list option
+
+val tevals : value list -> ctree list -> value list option
+
+val inner_pres : rel -> colop list -> db -> value list list
+
+val inner_vals : rel -> colop list -> ctree -> db -> value list
+
+val inner_vals_c : rel -> colop list -> cexpr -> db -> value list
+
+type dnat = __dnat Lazy.t
+and __dnat =
+| DNat of int
+
+val dforce : dnat -> int
+
+val vlen : int -> value -> int
+
+type coll = { co_rel : rel; co_os : colop list; co_t : ctree; co_rows : 
+              db; co_val : value; co_len : dnat; co_sorted : bool }
+
+val coll_make : rel -> colop list -> cexpr -> db -> coll
+
+type klist = { kl_val : value; kl_len : dnat }
+
+val coll_kl : coll -> klist
+
+val coll_rows : coll -> db -> coll
+
+val tk_unop_dec : unop -> unop -> bool
+
+val tk_binop_dec : binop -> binop -> bool
+
+val ctree_eq_dec : ctree -> ctree -> bool
+
+val ctree_eqb : ctree -> ctree -> bool
+
+val coll_key : rel -> colop list -> ctree -> coll -> bool
+
+type dcoll = __dcoll Lazy.t
+and __dcoll =
+| DColl of coll
+
+val dc_force : dcoll -> coll
+
+type centry = (rel * int) * dcoll
+
+val centry_key : rel -> colop list -> ctree -> centry -> bool
+
+val coll_store :
+  rel -> colop list -> ctree -> coll -> centry list -> centry list
+
+val coll_obtain :
+  rel -> colop list -> cexpr -> db -> centry list -> coll * centry list
+
+val noskip : colop list -> bool
+
+val recov : ctree -> int -> (value -> value option) option
+
+val inj_ok : colop list -> ctree -> bool
+
+val entry_rows : rentry option -> db
+
+type wentry = { we_rel : rel; we_rows : db; we_co : klist }
+
+val wentry_one : rel -> value list -> klist -> db * wentry
+
+val we_has : wentry -> fact -> bool
+
+type scoll = { sc_rel : rel; sc_os : colop list; sc_t : ctree; sc_kl : klist }
+
+type dscoll = __dscoll Lazy.t
+and __dscoll =
+| DScoll of scoll
+
+val ds_force : dscoll -> scoll
+
+type sentry = (rel * int) * dscoll
+
+val skey : rel -> colop list -> ctree -> sentry -> bool
+
+val sc_store :
+  rel -> colop list -> ctree -> scoll -> sentry list -> sentry list
+
+val scoll_make : rel -> colop list -> cexpr -> db -> scoll
+
+val scoll_obtain :
+  rel -> colop list -> cexpr -> rentry option -> sentry list ->
+  (scoll * sentry list) option
+
+val collect_out :
+  rel -> rstep list -> ctree list -> klist -> (db * wentry option) option
+
+val collect_fast :
+  rel list -> centry list -> sentry list -> rel list -> prule -> rstep list
+  -> (((db * centry list) * sentry list) * wentry option) option
+
+val count_body : ctree
+
+val pairs_body : ctree
+
+val enum_tree : ctree
+
+val vskip : int -> value -> value
+
+val venum_win :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> value ->
+  value list
+
+val win_read : Big_int_Z.big_int -> Big_int_Z.big_int -> klist -> value list
+
+val is_fst_of : int -> ctree -> bool
+
+val half_at : int -> grid_half option -> grid_half option
+
+val wb_go :
+  rstep list -> int -> int -> int option -> grid_half option -> grid_half
+  option -> grid_half option * grid_half option
+
+val win_elems : grid_half -> grid_half -> klist -> value list -> value list
+
+type tstep =
+| TOrd of rstep
+| TWin of rel * rentry option * kref * colop list * wentry * cexpr
+   * grid_half * grid_half
+
+val tw_exec : tstep list -> value list -> value list list
+
+val we_find : rel -> wentry list -> wentry option
+
+val tw_prepare : wentry list -> rstep list -> tstep list * bool
+
+val window_fast : wentry list -> prule -> rstep list -> db option
+
+type tk_cache = { tk_heads : rel list; tk_colls : centry list;
+                  tk_wins : wentry list; tk_state : sentry list }
+
+val tk_reset : tk_cache -> tk_cache
+
+val collect_wanted : tk_cache -> prule -> bool
+
+val topk_plan_out :
+  int -> (rel -> bool) -> rel list -> itab -> imap -> iprule -> tk_cache ->
+  secondary_cache -> (db * tk_cache) * secondary_cache
+
+val topk_outputs :
+  int -> (rel -> bool) -> rel list -> itab -> imap -> iprule list -> tk_cache
+  -> secondary_cache -> (db * tk_cache) * secondary_cache
+
+val istratum_topk :
+  int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap -> rcache
+  -> tk_cache -> secondary_cache -> rec_cache -> ((((itab * imap)
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val irun_topk :
+  int -> (rel -> bool) -> rel list -> int -> int -> isplan list -> NatSet.t
+  -> itab -> imap -> rcache -> tk_cache -> secondary_cache -> rec_cache ->
+  ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val citick_go_topk :
+  int -> icplan -> imap option -> int -> itab -> imap -> rel list -> db ->
+  rcache -> tk_cache -> secondary_cache -> rec_cache -> (((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val vins : value -> value -> value
+
+val vdel : value -> value -> value
+
+val vins_all : value list -> value -> value
+
+val vdel_all : value list -> value -> value
+
+val patch_ready0 : coll -> db -> db -> bool
+
+val coll_patch_with : coll -> db -> db -> coll
+
+val coll_patch : coll -> db -> db -> coll option
+
+val coll_follow : db -> db -> centry -> centry list
+
+val vins_c : value -> value -> value * bool
+
+val vdel_c : value -> value -> value * bool
+
+val vins_n : (value * int) -> value -> value * int
+
+val vdel_n : (value * int) -> value -> value * int
+
+val vpatch : value list -> value list -> value -> int -> value * int
+
+val kl_patch : value list -> value list -> klist -> klist
+
+val scoll_patch : scoll -> db -> db -> scoll
+
+val sc_follow : db -> db -> sentry -> sentry list
+
+val tk_patch : db -> db -> tk_cache -> tk_cache
+
+val enum_heads : pplan -> rel list
+
+val topk_heads : icplan -> rel list
+
+val tk_init : icplan -> tk_cache
+
+val istratum_topk_h :
+  int -> (rel -> bool) -> rel list -> int -> isplan -> itab -> imap -> rcache
+  -> tk_cache -> secondary_cache -> rec_cache -> (int -> kindex option) ->
+  ((((itab * imap) option * rcache) * tk_cache) * secondary_cache) * rec_cache
+
+val run_topk : int -> (rel -> bool) -> rel list -> tk_cache srun
+
+val citick_go_aggtk :
+  aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
+  db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache
+
+val citick_go_pages :
+  aconf -> int -> icplan -> imap option -> int -> itab -> imap -> rel list ->
+  db -> rcache -> tk_cache -> secondary_cache -> rec_cache -> acache ->
+  ((((id_result
+  option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache
 
 type carry =
 | CNone0
@@ -8121,8 +8472,8 @@ type carry =
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
              ist_secondary : secondary_cache; ist_rec : rec_cache;
-             ist_store : drows; ist_c : carry; ist_aconf : aconf;
-             ist_agg : acache }
+             ist_topk : tk_cache; ist_store : drows; ist_c : carry;
+             ist_aconf : aconf; ist_agg : acache }
 
 val ist_db : ist -> db
 
@@ -8153,6 +8504,8 @@ val state_view : drows -> drows -> db -> db -> drows
 val ist_carry : bool -> icplan -> pstate -> rmap option -> carry
 
 val itick_ok_ci : cplan -> db -> bool
+
+val strict_rows : rel -> bool
 
 val ist_tick : ist -> db -> (((ist * db) * db) * db) option
 
@@ -9936,6 +10289,322 @@ val genw : int -> prog -> gcodec option
 
 val genw_sts : prog -> ty list list option
 
+val ixname : rel -> bool
+
+val ix_strip : db -> db
+
+type ixspec = { ixs_r : rel; ixs_c : int; ixs_ts : ty list; ixs_x : rel }
+
+val ixs_n : ixspec -> int
+
+val ixperm : int -> 'a1 list -> 'a1 list
+
+val ix_vars : int -> string list
+
+val ix_rule : ixspec -> rule
+
+val ix_decl : ixspec -> reldecl
+
+val ixknown : string list -> pat -> bool
+
+val ix_first_known : string list -> int -> pat list -> int option
+
+val ix_col : string list -> pat list -> int option
+
+val ix_lookup : ixspec list -> rel -> int -> int -> ixspec option
+
+val ix_atom : ixspec list -> string list -> rel -> pat list -> rel * pat list
+
+val ix_body : ixspec list -> string list -> literal list -> literal list
+
+val ix_rr : ixspec list -> rule -> rule
+
+val ix_with : ixspec list -> prog -> prog
+
+val ix_name : rel -> int -> rel
+
+val ix_static : prog -> rel -> bool
+
+val ix_cand : reldecl list -> (rel -> bool) -> rel -> ty list option
+
+val ix_atom_spec :
+  reldecl list -> (rel -> bool) -> string list -> rel -> pat list -> ixspec
+  list
+
+val ix_body_specs :
+  reldecl list -> (rel -> bool) -> string list -> literal list -> ixspec list
+
+val ix_dedup_specs : ixspec list -> ixspec list
+
+val ix_specs_by : bool -> prog -> ixspec list
+
+val ix_hyg : prog -> bool
+
+val ix_spec_ok_b : ixspec list -> prog -> bool
+
+val ix_sel_by : bool -> prog -> ixspec list
+
+val ix_prog_by : bool -> prog -> prog
+
+val ix_prog : prog -> prog
+
+val genwx_by : bool -> int -> prog -> gcodec option
+
+val genwx_sts_by : bool -> prog -> ty list list option
+
+val genwx : int -> prog -> gcodec option
+
+val genwx_sts : prog -> ty list list option
+
+val map_rules : (rule -> rule) -> prog -> prog
+
+val ord_ixable : prog -> rel list
+
+val ord_rr : prog -> rule -> rule
+
+val ord_prog : prog -> prog
+
+val genwo_by : bool -> int -> prog -> gcodec option
+
+val genwo_sts_by : bool -> prog -> ty list list option
+
+val genwo : int -> prog -> gcodec option
+
+val genwo_sts : prog -> ty list list option
+
+val uses : int -> ge -> bool
+
+val up : (int -> int) -> int -> int
+
+val ren : (int -> int) -> ge -> ge
+
+val pok : int -> rpiece -> bool
+
+val shiftp : int -> rpiece -> rpiece
+
+val lit1 : ge -> string option
+
+val app_parts : ge -> (rpiece list * ge list) option
+
+val join_parts : ge -> (ge * ge) option
+
+val pc : int -> ge -> rpiece list * ge list
+
+val writes : rpiece -> bool
+
+val chain_rw : ge -> ge
+
+val jf : int -> int
+
+val jbody : ge -> ge
+
+val len_minus_1_minus : ge -> ge -> ge
+
+val jstep0 : ge -> ge
+
+val join_loop : ge -> ge -> ge
+
+val join_rw : ge -> ge
+
+val abody_parts : ge -> ((ge * rpiece list) * ge list) option
+
+val abody : ge -> bool
+
+val seed_r : ge -> string -> ge option
+
+val seed : ge -> string -> ge option
+
+val pge1 : rpiece -> bool
+
+val unshiftp : rpiece -> rpiece
+
+val seed_parts :
+  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
+
+val seed_rw : ge -> ge option
+
+val wpos : int -> ge list -> int option
+
+val sh2 : ge -> ge
+
+val rix : ge -> ge -> ge
+
+val rw : ge -> ge
+
+val fz : ge -> ge
+
+val fuse_prog : gprog -> gprog
+
+val lbeq : (ge -> ge -> bool) -> ge list -> ge list -> bool
+
+val peq : ge -> ge -> bool
+
+val gbody0 : ge
+
+val mbody : int -> ge
+
+val vars_eq0 : ge list -> int list -> bool
+
+val fpos : int -> ge list -> int option
+
+val vpos : ge list -> int list -> int list option
+
+val vstep : int -> ge -> ge
+
+val emit : ge -> ((ge list * ge) * int) option
+
+val vsub : int -> int list -> ge -> ge option
+
+val xvars : ge list -> int list option
+
+val ekey : int -> ge -> int list option
+
+val kt : int -> int list -> ge
+
+val rk : int -> int -> ge -> ge
+
+val gpt : int -> int -> ge -> ge
+
+val tag0 : int list -> ge -> int
+
+val lead_ok : int list -> ge -> bool
+
+val vgood : int list -> ge -> bool
+
+val gp : int -> ty list -> int list -> int -> ge -> ge option
+
+val gsub : int -> ty list -> int list -> bool -> int -> ge -> ge option
+
+val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
+
+val grw : ge -> ge option
+
+val gz : ge -> ge
+
+val gz_prog : gprog -> gprog
+
+val fuse_all : gprog -> gprog
+
+val nelit : rpiece list -> bool
+
+val pmerge : int -> ge -> ge option
+
+val emv : int list -> ge -> (ge * ge) option
+
+val lo0 : ge -> bool
+
+val rixp : ge -> ge -> ge
+
+val psub : bool -> ge -> int -> int list -> ge -> ge option
+
+val lsi : ge
+
+val lsg : ge
+
+type ovl = { ov_b : int; ov_p : int; ov_m : int; ov_ts : ty list }
+
+val ovl_of : ovl list -> int -> ovl option
+
+val flist : ovl -> ge
+
+val mat : ovl -> ge
+
+val shf : int -> int -> int -> int
+
+val obnd : int option -> int -> bool -> int -> ge
+
+val rlist : int -> ge -> ge -> ge
+
+val oevents : ovl -> int option -> ge
+
+val seg : int -> ge -> ge -> ge -> ge -> ge
+
+val at_b : int -> ty list -> ge
+
+val oev : ovl -> ge -> ge
+
+val ocore_ev : ovl -> int option -> ge -> ge
+
+val owin_empty : ovl -> int option -> ge
+
+val ocore : ovl -> int option -> ge -> ge
+
+val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
+
+val gsize : ge -> int
+
+val ocap : int
+
+val dsub : ovl list -> ge -> ge
+
+val omem : ovl -> ge
+
+val onot_in : ovl -> ge -> ge
+
+val is_delta : prog -> rel -> bool
+
+val delta_states : prog -> rel list
+
+val empty_tab : ty list -> ge
+
+val compact_test : int -> int -> int -> ge
+
+val cgd_core : ovl list -> ty list -> ge -> ge -> ge -> int -> ge list
+
+val cgd_full : int -> int -> ty list -> ge
+
+val cgd_upd : ovl -> ty list -> int -> int -> ge list
+
+val cgd_ad : ty list -> int -> int -> int -> int -> int -> ge
+
+val cgd_dl : ty list -> int -> int -> int -> int -> int -> ge
+
+val cgd_one :
+  cctx -> rule list -> ovl list -> rel -> ovl -> int -> int -> int -> int ->
+  gstate -> (gstate * ((((int * int) * int) * ge) * ge)) option
+
+val dnext :
+  cctx -> int -> (rel * int) list -> rule list -> ovl list ->
+  (rel * (int * int)) list -> (rel * (ovl * (int * int))) list -> gstate ->
+  (((int * int) * int) * (int * int) option) list ->
+  (gstate * (((int * int) * int) * (int * int) option) list) option
+
+val dindex : rel list -> rel -> int
+
+val lk0 : (rel * int) list -> rel -> int
+
+val tsof : (rel * ty list) list -> rel -> ty list
+
+val gend : int -> prog -> gcodec option
+
+val gend_sts : prog -> ty list list option
+
+val gendx : int -> prog -> gcodec option
+
+val gendx_sts : prog -> ty list list option
+
+val body_pos : literal list -> rel list
+
+val inp_step : reldecl list -> rel list -> rule list -> rel list
+
+val inp_rels : prog -> rel list
+
+val iord_score :
+  reldecl list -> rel list -> rel list -> string list -> literal -> int option
+
+val iord_slow :
+  reldecl list -> rel list -> rel list -> string list -> literal list -> int
+
+val iord_rule : reldecl list -> rel list -> rel list -> rule -> rule
+
+val iord_prog : prog -> prog
+
+val gendo : int -> prog -> gcodec option
+
+val gendo_sts : prog -> ty list list option
+
+val gendo_prog : prog -> prog
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -9949,6 +10618,7 @@ type gkind =
 | KH
 | KM
 | KW
+| KD
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 
@@ -9978,6 +10648,8 @@ val retag_ref : ctabs -> ctabs
 val retag : ctabs -> ctabs
 
 val pre : gkind -> ctabs -> ctabs
+
+val pre_in : gkind -> db -> db
 
 val gst_tick : gst -> bool -> db -> (gstep0 * db) option
 
@@ -10183,6 +10855,8 @@ type functype = vt list * vt list
 
 val wm_types : wmodule -> functype list
 
+val find_export : string -> (string * export_desc) list -> export_desc option
+
 val b : Big_int_Z.big_int -> char
 
 val uleb_aux : int -> Big_int_Z.big_int -> char list
@@ -10296,7 +10970,7 @@ val jc : gty -> gty -> gty option
 
 val sub0 : gty -> gty -> bool
 
-val up : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+val up0 : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
 val talign : ty -> Big_int_Z.big_int
 
@@ -10430,7 +11104,7 @@ val reads_tables : prim -> bool
 val cprim :
   prim_lib -> prim -> gty list -> cst0 -> ((gty * instr list) * cst0) option
 
-val uses : int -> ge -> bool
+val uses0 : int -> ge -> bool
 
 val is_scalar : gty -> bool
 
@@ -10700,119 +11374,6 @@ val bench_inst : prim -> gty list -> (gty * func) option
 
 val bench_lib : prim_lib
 
-val uses0 : int -> ge -> bool
-
-val up0 : (int -> int) -> int -> int
-
-val ren : (int -> int) -> ge -> ge
-
-val pok : int -> rpiece -> bool
-
-val shiftp : int -> rpiece -> rpiece
-
-val lit1 : ge -> string option
-
-val app_parts : ge -> (rpiece list * ge list) option
-
-val join_parts : ge -> (ge * ge) option
-
-val pc : int -> ge -> rpiece list * ge list
-
-val writes : rpiece -> bool
-
-val chain_rw : ge -> ge
-
-val jf : int -> int
-
-val jbody : ge -> ge
-
-val len_minus_1_minus : ge -> ge -> ge
-
-val jstep0 : ge -> ge
-
-val join_loop : ge -> ge -> ge
-
-val join_rw : ge -> ge
-
-val abody_parts : ge -> ((ge * rpiece list) * ge list) option
-
-val abody : ge -> bool
-
-val seed_r : ge -> string -> ge option
-
-val seed : ge -> string -> ge option
-
-val pge1 : rpiece -> bool
-
-val unshiftp : rpiece -> rpiece
-
-val seed_parts :
-  rpiece list -> ge list -> (((string * rpiece list) * ge) * ge list) option
-
-val seed_rw : ge -> ge option
-
-val wpos : int -> ge list -> int option
-
-val sh2 : ge -> ge
-
-val rix : ge -> ge -> ge
-
-val rw : ge -> ge
-
-val fz : ge -> ge
-
-val fuse_prog : gprog -> gprog
-
-val lbeq : (ge -> ge -> bool) -> ge list -> ge list -> bool
-
-val peq : ge -> ge -> bool
-
-val gbody0 : ge
-
-val mbody : int -> ge
-
-val vars_eq0 : ge list -> int list -> bool
-
-val fpos : int -> ge list -> int option
-
-val vpos : ge list -> int list -> int list option
-
-val vstep : int -> ge -> ge
-
-val emit : ge -> ((ge list * ge) * int) option
-
-val vsub : int -> int list -> ge -> ge option
-
-val xvars : ge list -> int list option
-
-val ekey : int -> ge -> int list option
-
-val kt : int -> int list -> ge
-
-val rk : int -> int -> ge -> ge
-
-val gpt : int -> int -> ge -> ge
-
-val tag0 : int list -> ge -> int
-
-val lead_ok : int list -> ge -> bool
-
-val vgood : int list -> ge -> bool
-
-val gp : int -> ty list -> int list -> int -> ge -> ge option
-
-val gsub0 : int -> ty list -> int list -> bool -> int -> ge -> ge option
-
-val gparts : ge -> ((((ty list * ty) * ge) * ge) * ge) option
-
-val grw : ge -> ge option
-
-val gz : ge -> ge
-
-val gz_prog : gprog -> gprog
-
-val fuse_all : gprog -> gprog
-
 val rdc : int -> ge -> bool
 
 val gok : (int -> bool) -> ge -> bool
@@ -10834,22 +11395,6 @@ val vpick_go : int -> int -> ge list -> ge list -> ge -> (int * int) option
 val view_prog : int -> gprog -> gprog
 
 val fuse_view : int -> gprog -> gprog
-
-val nelit : rpiece list -> bool
-
-val pmerge : int -> ge -> ge option
-
-val emv : int list -> ge -> (ge * ge) option
-
-val lo0 : ge -> bool
-
-val rixp : ge -> ge -> ge
-
-val psub : bool -> ge -> int -> int list -> ge -> ge option
-
-val lsi : ge
-
-val lsg : ge
 
 val inner : string -> string -> ge -> ge -> ge -> ge
 
@@ -11050,7 +11595,7 @@ val around : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
 
 val aloop : int -> int -> int -> int -> bool -> bool -> rpiece list -> ge
 
-val kstep : int -> ge
+val kstep0 : int -> ge
 
 val kchk : int -> ge
 
@@ -11355,6 +11900,12 @@ val ap_ok : gty list -> rpiece list -> bool
 
 val f_append_p : rpiece list -> gty list -> func option
 
+val prim_okA : prim -> bool
+
+val prim_okA2 : prim -> ge list -> bool
+
+val okA : ge -> bool
+
 val f_cmp_ii : func
 
 val tf_hconst : Big_int_Z.big_int
@@ -11558,6 +12109,62 @@ val clq_locals : vt list
 
 val f_closure2 : bool -> func
 
+val tq_addr : Big_int_Z.big_int -> int -> instr list
+
+val tq_test : instr list
+
+val tq_rows : Big_int_Z.big_int -> instr list
+
+val tq_post : instr list
+
+val tq_body : gty list -> instr list
+
+val tq_head : instr list
+
+val f_tabeq_rows : gty list -> func
+
+val f_tabeq_counts : func
+
+val tabeq_st : prim -> gty list -> (gty * func) option
+
+val f_tolist : func
+
+val f_nil_vec : func
+
+val f_nil_arr : func
+
+val f_nil_l : bool -> func
+
+val f_nil_r : func
+
+val f_nil_rl : func
+
+val f_nil_ll : bool -> func
+
+val f_eq_nil2 : func
+
+val f_eq_nil_l : func
+
+val f_eq_nil_r : func
+
+val listeq_st : prim -> gty list -> (gty * func) option
+
+val ch_pre : instr list
+
+val ch_body : instr list
+
+val f_chars : func
+
+val lw_pre : instr list
+
+val lw_body : instr list
+
+val f_lower : func
+
+val sortw_ready : ty list -> gty list -> bool
+
+val f_cmp_ss : func
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list
@@ -11577,20 +12184,6 @@ val ins_merge : gty list -> instr list
 val ins_types : vt list
 
 val f_insrows : gty -> gty list -> func
-
-val f_tolist : func
-
-val f_nil_vec : func
-
-val f_nil_arr : func
-
-val f_nil_l : bool -> func
-
-val f_nil_r : func
-
-val f_nil_rl : func
-
-val f_nil_ll : bool -> func
 
 val l2a : Big_int_Z.big_int -> instr list
 
@@ -11935,15 +12528,17 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
 
 val wasm_compile : int -> prog -> wasm_program option
 
-val counts_pro_v : int -> int list -> int list -> instr list
+val saves : int -> int list -> instr list
 
 val keep_low : int -> int -> instr list
 
+val keep_lows : int -> int list -> gty list -> instr list
+
 val deep_keep : int -> int -> instr list
 
-val keep_tabs_v :
-  int -> int -> int -> int -> int -> int -> int -> int -> int list -> gty
-  list -> ty list list -> instr list
+val deep_keeps : int -> int -> ty list list -> instr list
+
+val no_ya : gty -> gty
 
 val cstep_v :
   prim_lib -> Big_int_Z.big_int -> gprog -> ty list list -> ty list list ->
@@ -11952,6 +12547,50 @@ val cstep_v :
 val compile_carried_v :
   prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
   list list -> ty list list -> wmodule option
+
+val reclaim_name : string
+
+val calls_below : int -> instr -> bool
+
+val calls_ok : wmodule -> bool
+
+val rc_p : int
+
+val rc_e : int
+
+val rc_s : int
+
+val rc_l : int
+
+val rc_d : int
+
+val rc_f : int
+
+val rc_q : int
+
+val rc_g : int
+
+val rc_t : int
+
+val rc_r : int
+
+val rc_tgs : ty list list -> gty list
+
+val copy_all : ty list list -> instr list
+
+val copy_back : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_func : Big_int_Z.big_int -> ty list list -> func
+
+val add_func : wmodule -> string -> func -> wmodule
+
+val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val no_export : string -> wmodule -> bool
+
+val add_reclaim : wmodule -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list
@@ -12288,3 +12927,164 @@ val hdrs_of_cd : cdtree -> (string * string) list option
 val event_to_cd : event -> cdtree
 
 val event_of_cd : cdtree -> event option
+
+val pk_digit : string -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val pack : string -> Big_int_Z.big_int
+
+val pk_dg : string -> Big_int_Z.big_int -> expr
+
+val pk_hn : expr -> expr -> expr
+
+val pk_e : string -> expr
+
+type col = rel * int
+
+val scol : col list -> rel -> int -> bool
+
+val pat_syms : col list -> rel -> int -> pat list -> string list
+
+val lit_syms : col list -> literal -> string list
+
+val rule_syms : col list -> rule -> string list
+
+val sym_pats_ok : col list -> string list -> rel -> int -> pat list -> bool
+
+val is_svar : string list -> expr -> bool
+
+val sym_atom : string list -> expr -> bool
+
+val sym_eq : string list -> expr -> expr -> bool
+
+val is_oeq : binop -> bool
+
+val expr_ok : string list -> expr -> bool
+
+val short_k : Big_int_Z.big_int -> bool
+
+val guard_short : string -> expr -> bool
+
+val body_short : string -> literal list -> bool
+
+val short_var : string list -> literal list -> bool -> expr -> bool
+
+val sym_lit_ok : col list -> string list -> literal -> bool
+
+val sym_args_ok :
+  col list -> string list -> rel -> literal list -> bool -> int -> expr list
+  -> bool
+
+val rule_ok : col list -> rule -> bool
+
+val sym_ok : col list -> prog -> bool
+
+val ren_from :
+  (value -> value) -> col list -> rel -> int -> value list -> value list
+
+val rnf : (value -> value) -> col list -> fact -> fact
+
+val ren_pats :
+  (value -> value) -> col list -> rel -> int -> pat list -> pat list
+
+val ren_atom : (value -> value) -> expr -> expr
+
+val ren_e : (value -> value) -> string list -> expr -> expr
+
+val ren_lit :
+  (value -> value) -> col list -> string list -> literal -> literal
+
+val ren_arg :
+  (value -> value) -> col list -> string list -> rel -> int -> expr -> expr
+
+val ren_args :
+  (value -> value) -> col list -> string list -> rel -> int -> expr list ->
+  expr list
+
+val ren_rule : (value -> value) -> col list -> rule -> rule
+
+val retype_from : col list -> rel -> int -> ty list -> ty list
+
+val retype : col list -> reldecl -> reldecl
+
+val sym_prog : (value -> value) -> col list -> prog -> prog
+
+val str_idx : rel -> int -> ty list -> col list
+
+val str_cols : prog -> col list
+
+val evars_all : expr -> string list
+
+val pat_cols : col list -> rel -> int -> string -> pat list -> col list
+
+val var_cols : col list -> literal list -> string -> col list
+
+val e_bad : col list -> string list -> literal list -> expr -> col list
+
+val pats_bad :
+  col list -> string list -> literal list -> rel -> int -> pat list -> col
+  list
+
+val lit_bad : col list -> string list -> literal list -> literal -> col list
+
+val args_bad :
+  col list -> string list -> rel -> literal list -> bool -> int -> expr list
+  -> col list
+
+val rule_bad : col list -> rule -> col list
+
+val prog_bad : col list -> prog -> col list
+
+val col_eqb : col -> col -> bool
+
+val refine : int -> col list -> prog -> col list
+
+val sym_cols : prog -> col list
+
+val orp : bool -> prog -> prog
+
+val gens_by :
+  bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+  option
+
+val gens :
+  (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
+
+val ins_prim : prim -> bool
+
+val no_ins : ge -> bool
+
+val okN : ge -> bool
+
+val genwx_checked : int -> prog -> gcodec option
+
+val wasm_compile_w : int -> prog -> wasm_program option
+
+val fuse_ni : gcodec -> int
+
+val fuse_gc : gcodec -> gcodec
+
+val view_of : ge -> int option
+
+val arr_of : ge -> ge option
+
+val proj_of : ge -> ((int * int) * int) option
+
+val iftup_of : ge -> ((ge * ge) * ge list) option
+
+val glob_of : ge -> int option
+
+val view_slot_b : int -> ge list -> int -> bool
+
+val array_slot_b : int -> ge list -> int -> bool
+
+val proj_slot_b : int -> ge list -> int -> bool
+
+val tab_slot_b : int -> ge list -> int -> bool
+
+val main_split : ge -> int -> (ge list * int list) option
+
+val fshape_ok : gcodec -> bool
+
+val genwxf_checked : int -> prog -> gcodec option
+
+val wasm_compile_wf : int -> prog -> wasm_program option

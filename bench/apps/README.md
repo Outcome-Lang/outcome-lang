@@ -1,8 +1,8 @@
 # Common application benchmarks
 
-Five small OL applications, four programs for shapes real programs use
-(aggregates, a newest-20 page, join body order), eighteen retained-state
-traces, and independent handwritten OCaml controls. These complement the frozen [original suite](../README.md):
+Five small OL applications, five programs for shapes real programs use
+(aggregates, a newest-20 page, both in one program, join body order), twenty
+retained-state traces, and independent handwritten OCaml controls. These complement the frozen [original suite](../README.md):
 they ask whether a small request stays inexpensive when **unrelated state grows**.
 The implementations and deterministic seed/trace generators are in
 [appbench.ml](../../runtime/bench/appbench.ml).
@@ -23,6 +23,11 @@ The [secondary-index results](secondary-indexes-2026-11-11.md) measure automatic
 equality indexes, including their retained heap, promotion cost and write behavior.
 The [shapes record](shapes-2026-11-16.md) measures aggregates, a newest-20 page,
 join body order and Friendzi at 1k/10k/100k rows on incr and Wasm.
+The [Wasm strata-skipping record](wasm-skip-2026-11-16.md) and the
+[equality-index record](wasm-eq-2026-11-19.md) measure the opt-in skip path
+(`OL_WASM_SKIP=1`) and its proved equality indexes. Since 2026-11-20 the skip
+path also puts rule bodies in a proved static order (`GirOrder.genwo`);
+`wasm-skip-noord` runs the bodies as written.
 
 Production now carries verified recursive-index memos in `ist_tick` and retains
 unchanged Wasm replacement buffers. Table retention can be disabled for A/B runs
@@ -31,12 +36,17 @@ replacement rows and their deltas. The incremental interpreter now patches
 first-key indexes for sparse writes to known keys, reusing unchanged tree
 branches. Keyed tables now use those roots as their state, with row lists and
 whole-state snapshots materialized on demand. Relations with unkeyed scans
-retain strict lists alongside their indexes to preserve tail sharing. Unkeyed
+also list their rows from the patched index when a rule first reads them
+(until 2026-11-16 they kept a strict list, merged on every write: a one-row
+write to ledger's line or feed's post then cost 1.2 ms and 6.2 ms at 100,000
+rows, now 10 us and 4 us; #235, `IncrState.strict_rows`). Unkeyed
 scans reject rows using an outer equality or constant before allocating their
 variable bindings. Repeated nonrecursive equality reads of unchanged state can
 automatically acquire a bounded secondary index. `OL_SECONDARY_INDEX_ROWS=0`
-disables that cache; the default permits 65,536 indexed row references across
-at most eight relations per evaluator. Since 2026-11-16 a write of at most 64
+disables that cache; the default permits 1,048,576 indexed row references
+across at most eight relations per evaluator (65,536 before 2026-11-16, which
+dropped the index of a 100,000-row relation:
+[secondary-budget-2026-11-16.md](secondary-budget-2026-11-16.md)). Since 2026-11-16 a write of at most 64
 rows edits the index of the relation it changes instead of dropping it
 (`theories/SecondaryPatch.v`), a one-sided integer guard right after an indexed
 scan reads the bucket in that column's order (`theories/SecondaryOrder.v`), and
@@ -44,7 +54,10 @@ recursive strata run on retained per-relation first-key indexes
 (`theories/RecIndex.v`); the same variable disables all three. On relation
 ids, a next rule whose key a later literal binds reads that literal first and
 looks the state row up by key (`theories/NextOrder.v`: sales'
-`purchase(o, c, s, _), revised(o, a)` reads `revised`), and a written relation
+`purchase(o, c, s, _), revised(o, a)` reads `revised`), a view or output rule
+outside recursion reads its input and key lookups before a scan when that scans
+less (`NextOrder.sord_rule`, since 2026-11-16: join-bad reads its request first
+and costs what join-good does), and a written relation
 whose list a sorted secondary table already holds is not normalized again
 (`SecondaryTick.norm_known`). Larger writes,
 composite and two-sided range scans outside the grid path, validation and
@@ -60,11 +73,12 @@ changed Wasm tables still have separate costs.
 | [Tally](tally.ol) | `tally-read`, `tally-change` | 100N lines + 10N closed | A global `count()` and `sum()` (collect of a tuple per solution, then a fold) after one line opens or closes |
 | [Ledger](ledger.ol) | `ledger-read`, `ledger-change` | 100N lines, N accounts | `count`/`sum`/`min`/`max` per account kept for every account; one amount changes |
 | [Feed](feed.ol) | `feed-read`, `feed-change` | 100N posts | A newest-20 page: `collect` of every post, then `enumerate` positions `20g..20g+19`; the newest post comes and goes |
+| [Blog](blog.ol) | `blog-read`, `blog-change` | 100N posts, N authors | The feed's newest-20 page beside `count()` and `max()` per author over every post, in one program; the newest post comes and goes |
 | [Join](join_good.ol) | `join-good`, `join-bad` | 10N customers, 100N purchases, 100 products | The same three-way join with the selective input literal first ([join_good](join_good.ol)) or last ([join_bad](join_bad.ol)) |
 
 Default measured scales are 10 and 100. Add 1000 for 40,000 purchases/SKUs/jobs,
 48,000 inbox facts, or 14,000 permission facts (and 100,000 rows in the
-tally, ledger, feed and join tables). N is a population multiplier,
+tally, ledger, feed, blog and join tables). N is a population multiplier,
 not the number of rows returned. Reads visit the first, middle and last tenant
 and a missing tenant. Permission IDs are strings on purpose: the current
 two-integer-column reach shortcut does not cover this common shape.
@@ -110,6 +124,13 @@ evaluators use the actual extracted tick, without the legacy phase breakdown.
   the end; changes publish a newer post, read page 0, retract it, read page
   0, then reject a second retraction and a duplicate publish. The native
   control is an ordered map read from the front.
+- **Blog:** post `p` has time `10p` and author `p mod N` (100 posts each).
+  Reads alternate pages 0, 1, 2 and one past the end with the post count and
+  latest time of the first, middle and last author and a missing one; changes
+  publish a newer post by author 0, read page 0, then author 0, retract it,
+  read author 0, then page 0, then reject a second retraction and a duplicate
+  publish. The native control keeps the feed's ordered map and a set of times
+  per author.
 - **Join:** purchase `o` belongs to customer `o mod 10N` and product
   `7o mod 100`. Reads visit the first, middle and last customer and a missing
   one (10 rows each). The two programs differ only in their body order.

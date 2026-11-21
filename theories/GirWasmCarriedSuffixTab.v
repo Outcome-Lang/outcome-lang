@@ -11,7 +11,7 @@
     the inputs' base survives the prologue), then the suffix run. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Rules Plan Gir GirGen GirFrame WasmSub WasmCodec GirWasm GirWasmProof
+From OC Require Import GirWasmKeepViewObl Types Order Expr Rules Plan Gir GirGen GirFrame WasmSub WasmCodec GirWasm GirWasmProof
   GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmLoop GirWasmLoopSim GirWasmTick GirWasmTickOut
   GirWasmFoot GirWasmFootSim GirWasmFootCons GirWasmFootAll GirWasmFootUnion GirWasmFootOut GirWasmLibFoot
   GirWasmCarried GirWasmCarriedImg GirWasmCarriedInput GirWasmCarriedOwn GirWasmCarriedEntry GirWasmCarriedPrefix
@@ -36,11 +36,11 @@ Proof.
     Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Tg & Lts & _ & _).
   assert (Les : List.length (cp_es p) = List.length (si_outs q))
     by (rewrite <- Lts; symmetry; exact (cexps_length _ _ _ _ _ _ _ _ _ Exps)).
-  destruct (cstep_split_code _ _ _ _ _ _ _ _ _ _ Main Les Step)
+  destruct (cstep_var_split_code _ _ _ _ _ _ _ _ _ _ _ Main Les Step)
     as (Gi & ip & c0 & Gt & tp & ct & ks & c & Gs & cd & c1 & ts & ce & c2 & tc' & cc' & cx' &
       mk' & cr' & kr' & c3' & kf' & c4' & epi' & kh' & c5' & te' & kp' & c6' & ke' & c7' & kscan' & c8' &
       kl' & c9' & kd' & c10' & kq' & Ei & Et & Ek & Ed & Ee & Ec' & _ & _ & _ & _ & _ &
-      _ & _ & _ & _ & _ & _ & _ & _ & _ & Tty & Rsz & _).
+      _ & _ & _ & _ & _ & _ & _ & _ & _ & Tty & Rsz & _ & _ & _).
   rewrite Input in Ei. injection Ei as <- <- <-.
   rewrite Tabs in Et. injection Et as <- <- <-.
   rewrite Fresh in Ek. injection Ek as <- <-.
@@ -167,15 +167,15 @@ Proof.
 Qed.
 
 (** The prefix keeps local 0 and the globals' tail, and raises the top. *)
-Lemma prefix_frame_tab : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
-  step_pre L q -> plan_static L q p ->
+Lemma prefix_frame_tab {gen rep} : forall L q p F s st, lib_ok alloc L -> lib_okF alloc L ->
+  step_pre_by gen rep L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   lv s 0 (V32 (Z.of_nat (si_base q))) /\ tl (s_globals s) = V32 (Z.of_N (si_top q)) :: si_tail q /\
   exists hpx, nth_error (s_globals s) 0 = Some (V32 (Z.of_N hpx)) /\ si_hp q <= hpx.
 Proof.
   intros L q p F s st Lib LibF Pre Static Reach.
   assert (W : wp (si_module q) (exec F (si_module q)) (cp_ip p ++ cp_prefix p)
-    (mk_state (call_locals (cp_fn p) [V32 (Z.of_nat (si_base q))]) (si_globals q) (si_mem q)) []
+    (entry_state q p) []
     (fun s' _ => lv s' 0 (V32 (Z.of_nat (si_base q))) /\ tl (s_globals s') = V32 (Z.of_N (si_top q)) :: si_tail q /\
        exists hpx, nth_error (s_globals s') 0 = Some (V32 (Z.of_N hpx)) /\ si_hp q <= hpx)).
   { apply wp_app.
@@ -719,6 +719,91 @@ Proof.
   rewrite (nth_some_eq G g v GU Ev). reflexivity.
 Qed.
 
+(** ** The suffix's frame *)
+
+(** Below the arena's top at the entry, outside the headers, no byte
+    changes, nor any header's fourth word. *)
+Definition suffix_frame (q : step_input) (s s' : state) : Prop :=
+  (forall x, x < si_hp q -> (x < tab_base \/ heap_base (List.length (si_sts q)) <= x) ->
+     mem_bytes (s_mem s') x = mem_bytes (s_mem s) x) /\
+  (forall j, (j < List.length (si_sts q))%nat ->
+     ld (mem_bytes (s_mem s')) (tab_hdr j + 12) 4 = ld (mem_bytes (s_mem s)) (tab_hdr j + 12) 4).
+
+(** [tabs_out]'s code writes only the first three words of the headers
+    it names: every other byte, their fourth words included, is kept. *)
+Lemma tabs_out_w12_wp : forall M run kr kf ts offs j s st pz zf g1 code,
+  tabs_out kr kf j ts offs = Some code ->
+  lv s kr (V32 pz) -> lv s kf (V32 zf) -> kr <> kf -> (0 <= pz < 2 ^ 32)%Z ->
+  tab_hdr (j + List.length ts) <= mem_size (s_mem s) -> (Z.of_N (tab_hdr (j + List.length ts)) < 2 ^ 32)%Z ->
+  nth_error (s_globals s) 1 = Some (V32 g1) ->
+  (forall i t off, nth_error ts i = Some t -> nth_error offs i = Some off ->
+     Z.to_N pz + off + slot_size t <= mem_size (s_mem s) /\
+     (Z.to_N pz + off + slot_size t <= tab_hdr j \/ tab_hdr (j + List.length ts) <= Z.to_N pz + off)) ->
+  wp M run code s st (fun s' _ => forall x,
+    (forall i, (j <= i < j + List.length ts)%nat -> ~ (tab_hdr i <= x < tab_hdr i + 12)) ->
+    mem_bytes (s_mem s') x = mem_bytes (s_mem s) x).
+Proof.
+  intros M run kr kf. induction ts as [|t ts IH]; intros offs j s st pz zf g1 code Ec Kr Kf Dk Rp Bm Bh G1 Hs.
+  - cbn in Ec. injection Ec as <-. apply wp_nil. intros x _. reflexivity.
+  - destruct offs as [|off offs]; [cbn in Ec; discriminate |].
+    cbn [tabs_out] in Ec.
+    destruct (tab_out kr kf j t off) as [a|] eqn:Ea; [| discriminate].
+    destruct (tabs_out kr kf (S j) ts offs) as [b|] eqn:Eb; [| discriminate].
+    injection Ec as <-.
+    cbn [List.length] in Bm, Bh, Hs |- *.
+    assert (Hj : tab_hdr j + 16 <= tab_hdr (j + S (List.length ts))) by (unfold tab_hdr, tab_base; lia).
+    destruct (Hs 0%nat t off eq_refl eq_refl) as [S0 D0].
+    assert (Hs' : forall i t' off', nth_error ts i = Some t' -> nth_error offs i = Some off' ->
+              Z.to_N pz + off' + slot_size t' <= mem_size (s_mem s) /\
+              (Z.to_N pz + off' + slot_size t' <= tab_hdr (S j) \/ tab_hdr (S j + List.length ts) <= Z.to_N pz + off')).
+    { intros i t' off' E1 E2. destruct (Hs (S i) t' off' E1 E2) as [B D]. split; [exact B |].
+      replace (S j + List.length ts)%nat with (j + S (List.length ts))%nat by lia. rewrite tab_hdr_S. lia. }
+    destruct t as [| | | | | ts0 | a0 b0 | t0 | te | t1 | te | tys0]; cbn in Ea; try discriminate.
+    + (* an array *)
+      cbn [slot_size] in S0, D0.
+      apply (tab_out_arr_wp M run kr kf j te off _ s st _ pz zf Kr Kf Rp ltac:(lia) ltac:(lia)
+               ltac:(unfold tab_hdr, tab_base in *; lia) ltac:(lia)); [| exact Ea].
+      intros m' z Agr L0 L4 L8.
+      set (s1 := setl (with_mem s (mk_mem m' (mem_pages (s_mem s)))) kf (V32 z)).
+      assert (Kf' : lv (with_mem s (mk_mem m' (mem_pages (s_mem s)))) kf (V32 zf)) by exact Kf.
+      assert (Mem1 : mem_bytes (s_mem s1) = m') by reflexivity.
+      eapply wp_mono; [| apply (IH offs (S j) s1 st pz z g1 b Eb)].
+      * intros s' st' H x Hx. rewrite (H x).
+        { rewrite Mem1. apply Agr.
+          destruct (N.lt_ge_cases x (tab_hdr j)) as [Lx | Gx]; [left; exact Lx |]. right.
+          destruct (N.lt_ge_cases x (tab_hdr j + 12)) as [Lx | Gx2]; [| exact Gx2].
+          exfalso. apply (Hx j); [lia | lia]. }
+        { intros i Hi. apply Hx. lia. }
+      * unfold s1, lv. rewrite setl_ne with (w := V32 zf) by (try exact Kf'; auto). exact Kr.
+      * eapply lv_setl_same. exact Kf'.
+      * exact Dk.
+      * exact Rp.
+      * replace (S j + List.length ts)%nat with (j + S (List.length ts))%nat by lia. unfold s1. rewrite setl_mem. exact Bm.
+      * replace (S j + List.length ts)%nat with (j + S (List.length ts))%nat by lia. exact Bh.
+      * unfold s1. rewrite setl_globals. exact G1.
+      * intros i t' off' E1 E2. destruct (Hs' i t' off' E1 E2) as [B D].
+        split; [unfold s1; rewrite setl_mem; exact B | exact D].
+    + (* the carried table *)
+      cbn [slot_size] in S0, D0.
+      apply (tab_out_ref_wp M run kr kf j te off _ s st _ pz zf g1 Kr Kf Rp ltac:(lia) ltac:(lia)
+               ltac:(unfold tab_hdr, tab_base in *; lia) G1); [| exact Ea].
+      intros E z.
+      set (s1 := setl s kf (V32 z)).
+      eapply wp_mono; [| apply (IH offs (S j) s1 st pz z g1 b Eb)].
+      * intros s' st' H x Hx. rewrite (H x) by (intros i Hi; apply Hx; lia). unfold s1. rewrite setl_mem. reflexivity.
+      * unfold s1, lv. rewrite setl_ne with (w := V32 zf) by (try exact Kf; auto). exact Kr.
+      * eapply lv_setl_same. exact Kf.
+      * exact Dk.
+      * exact Rp.
+      * unfold s1. rewrite setl_mem. replace (S j + List.length ts)%nat with (j + S (List.length ts))%nat by lia. exact Bm.
+      * replace (S j + List.length ts)%nat with (j + S (List.length ts))%nat by lia. exact Bh.
+      * unfold s1. rewrite setl_globals. exact G1.
+      * intros i t' off' E1 E2. destruct (Hs' i t' off' E1 E2) as [B D].
+        split; [unfold s1; rewrite setl_mem; exact B | exact D].
+Qed.
+
+Timeout 300 Print Assumptions tabs_out_w12_wp.
+
 Section TabSuffix.
 Variable L : prim_lib.
 Hypothesis library_values : lib_ok alloc L.
@@ -743,15 +828,19 @@ Hypothesis step_prefix_tables : forall q p F s st hp G vs ws, step_pre L q -> pl
     (List.length (c_locals (cp_c1 p))) hp s ->
   prefix_tables q p G vs ws s hp.
 
-Theorem step_suffix_save_tab : pinsrows_frame L -> pinsrows_frameF L ->
+(** The suffix's boundary, and its frame ([suffix_frame]: the
+    keep-view variant's step reads its tables' step-start rows below
+    the arena's top through it). *)
+Theorem step_suffix_save_tab_fr :
   forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
-    st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
-      suffix_bound q p rd rows h hp s').
+    (st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
+      suffix_bound q p rd rows h hp s') /\ suffix_frame q s s').
 Proof.
-  intros _ _ q p F s st Pre Static Prefix Reach.
-  change (wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (suffix_post q p)).
+  intros q p F s st Pre Static Prefix Reach.
+  change (wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st
+    (fun s' st' => suffix_post q p s' st' /\ suffix_frame q s s')).
   destruct (prefix_frame_tab L q p F s st library_values library_footprints Pre Static Reach)
     as (L0 & Gtl & hpx & Ehpx & Lhpx).
   pose proof (cp_c_pos _ _ _ Static) as Lc.
@@ -788,9 +877,9 @@ Proof.
   destruct (rows_epi_inv _ _ _ _ _ _ _ E5) as (OkO & Ekh & L5 & Eepi).
   destruct (fresh_vt_eq _ _ _ _ E6) as [Ekp L6]. destruct (fresh_vt_eq _ _ _ _ E7) as [Eke L7].
   destruct (fresh_vt_eq _ _ _ _ E8) as [Eks L8]. destruct (fresh_vt_eq _ _ _ _ E9) as [Ekl L9].
-  destruct (fresh_vt_eq _ _ _ _ E10) as [Ekd L10]. destruct (fresh_vt_eq _ _ _ _ E11) as [Ekq L11].
+  destruct (fresh_vt_eq _ _ _ _ E10) as [Ekd L10]. destruct (fresh_kq_eq _ _ _ _ _ E11) as [Ekq L11]. apply (f_equal c_locals) in L11. cbn [c_locals] in L11.
   assert (LcE : c_locals (cp_cE p) = c_locals cr ++
-    [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32]).
+    [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32] ++ (if si_v q then repeat I32 (List.length (si_sts q)) else [])).
   { rewrite L11, L10, L9, L8, L7, L6, L5, L4, L3. rewrite <- !app_assoc. reflexivity. }
   assert (Len3 : List.length (c_locals c3) = (n + 1)%nat) by (rewrite L3, length_app; reflexivity).
   assert (Len4 : List.length (c_locals c4) = (n + 2)%nat) by (rewrite L4, length_app, Len3; cbn; lia).
@@ -804,13 +893,13 @@ Proof.
   rewrite Len8 in Ekl. rewrite Len9 in Ekd. rewrite Len10 in Ekq. fold n in Ekr.
   assert (TyE : forall i t, nth_error [I32; I32; I32; I32; I32; I32; I32; I64; I64; I32; I32; I32; I32; I32; I32] i = Some t ->
     nth_error (c_locals (cp_cE p)) (n + i) = Some t).
-  { intros i t Ei. rewrite LcE, nth_error_app2 by (unfold n; lia). unfold n. rewrite Nat.add_comm, Nat.add_sub. exact Ei. }
+  { intros i t Ei. rewrite LcE, nth_error_app2 by (unfold n; lia). unfold n. rewrite Nat.add_comm, Nat.add_sub. rewrite nth_error_app1 by (apply nth_error_Some; congruence). exact Ei. }
   assert (Xr : ext cr (cp_cE p)).
   { pose proof (fresh_vt_ext _ _ _ _ E3) as Y3. pose proof (fresh_vt_ext _ _ _ _ E4) as Y4.
     pose proof (rows_epi_ext _ _ _ _ _ _ _ E5) as Y5. pose proof (fresh_vt_ext _ _ _ _ E6) as Y6.
     pose proof (fresh_vt_ext _ _ _ _ E7) as Y7. pose proof (fresh_vt_ext _ _ _ _ E8) as Y8.
     pose proof (fresh_vt_ext _ _ _ _ E9) as Y9. pose proof (fresh_vt_ext _ _ _ _ E10) as Y10.
-    pose proof (fresh_vt_ext _ _ _ _ E11) as Y11.
+    pose proof (fresh_kq_ext _ _ _ _ _ E11) as Y11.
     exact (ext_trans _ _ _ Y3 (ext_trans _ _ _ Y4 (ext_trans _ _ _ Y5 (ext_trans _ _ _ Y6
       (ext_trans _ _ _ Y7 (ext_trans _ _ _ Y8 (ext_trans _ _ _ Y9 (ext_trans _ _ _ Y10 Y11)))))))). }
   assert (Tkr : nth_error (c_locals (cp_cE p)) kr = Some I32)
@@ -1080,22 +1169,43 @@ Proof.
   { rewrite EgA5 in Gt5 |- *. cbn [tl] in Gt5. rewrite Gt5. reflexivity. }
   (* ---- the tables' headers ---- *)
   rewrite <- Lts, skipn_offsets in Ete.
-  rewrite <- (app_nil_r te).
   rewrite fend_app in Fe.
-  apply (tabs_out_wp _ _ kr (cp_kf p) tc (offsets (fend (cp_ts p) 0) tc) 0 [] s5 [] (suffix_post q p)
-    (Z.of_N hp) zf (Z.of_N (si_top q)) te Ete Kr5 Kf5).
-  - rewrite Ekr, Ekf. lia.
-  - lia.
-  - cbn [Nat.add]. rewrite Ltc. unfold heap_base in HB0. lia.
-  - cbn [Nat.add]. rewrite Ltc. unfold heap_base in HB0. lia.
-  - rewrite Eg5. reflexivity.
-  - intros i t off Et Eo. rewrite N2Z.id.
+  assert (Tb1 : kr <> cp_kf p) by (rewrite Ekr, Ekf; lia).
+  assert (Tb2 : (0 <= Z.of_N hp < 2 ^ 32)%Z) by lia.
+  assert (Tb3 : tab_hdr (0 + List.length tc) <= mem_size (s_mem s5))
+    by (cbn [Nat.add]; rewrite Ltc; unfold heap_base in HB0; lia).
+  assert (Tb4 : (Z.of_N (tab_hdr (0 + List.length tc)) < 2 ^ 32)%Z)
+    by (cbn [Nat.add]; rewrite Ltc; unfold heap_base in HB0; lia).
+  assert (Tb5 : nth_error (s_globals s5) 1 = Some (V32 (Z.of_N (si_top q)))) by (rewrite Eg5; reflexivity).
+  assert (Tb6 : forall i t off, nth_error tc i = Some t -> nth_error (offsets (fend (cp_ts p) 0) tc) i = Some off ->
+     Z.to_N (Z.of_N hp) + off + slot_size t <= mem_size (s_mem s5) /\
+     (Z.to_N (Z.of_N hp) + off + slot_size t <= tab_hdr 0 \/ tab_hdr (0 + List.length tc) <= Z.to_N (Z.of_N hp) + off)).
+  { intros i t off Et Eo. rewrite N2Z.id.
     pose proof (offsets_field_end _ _ _ _ _ Et Eo) as Fo.
     assert (Kn : (i < List.length (si_sts q))%nat) by (rewrite <- Ltc; apply nth_error_Some; congruence).
     destruct (nth_error (si_sts q) i) as [tk|] eqn:Es; [| apply nth_error_None in Es; lia].
     rewrite (Ttc i t tk Et Es) in Fo |- *. cbn [slot_size msize] in Fo |- *.
-    split; [lia | right; cbn [Nat.add]; rewrite Ltc; unfold heap_base in HB0; lia].
-  - intros s6 Gl6 Pg6 [z6 Lz6] Ag6 Te6.
+    split; [lia | right; cbn [Nat.add]; rewrite Ltc; unfold heap_base in HB0; lia]. }
+  (* the frame: [te] writes the headers' first three words only *)
+  pose proof (tabs_out_w12_wp (si_module q) (exec F (si_module q)) kr (cp_kf p) tc (offsets (fend (cp_ts p) 0) tc) 0 s5 []
+    (Z.of_N hp) zf (Z.of_N (si_top q)) te Ete Kr5 Kf5 Tb1 Tb2 Tb3 Tb4 Tb5 Tb6) as W12.
+  assert (SbM5 : same_below hp (mem_bytes (s_mem s)) (mem_bytes (s_mem s5))).
+  { intros x Hx. rewrite (Sb5 x ltac:(lia)). apply Mn1. exact Hx. }
+  enough (Wm : wp (si_module q) (exec F (si_module q)) te s5 [] (suffix_post q p)).
+  { eapply wp_mono; [| exact (wp_and _ _ _ _ _ _ _ W12 Wm)].
+    intros s6 st6 [F12 Post]. split; [exact Post |]. split.
+    - intros x Lx Dx. rewrite (F12 x).
+      + apply SbM5. lia.
+      + intros i Hi Hx. rewrite Ltc in Hi. unfold heap_base, tab_hdr, tab_base in *. destruct Dx; lia.
+    - intros j Hj. apply ld_ext. intros y Hy. rewrite (F12 y).
+      + apply SbM5. unfold heap_base, tab_hdr, tab_base in *. lia.
+      + intros i Hi Hx. rewrite Ltc in Hi. unfold tab_hdr, tab_base in *. cbn [N.of_nat] in Hy.
+        destruct (Nat.eq_dec i j) as [-> | Ne]; [lia |].
+        destruct (Nat.lt_ge_cases i j); lia. }
+  rewrite <- (app_nil_r te).
+  apply (tabs_out_wp _ _ kr (cp_kf p) tc (offsets (fend (cp_ts p) 0) tc) 0 [] s5 [] (suffix_post q p)
+    (Z.of_N hp) zf (Z.of_N (si_top q)) te Ete Kr5 Kf5 Tb1 Tb2 Tb3 Tb4 Tb5 Tb6).
+  intros s6 Gl6 Pg6 [z6 Lz6] Ag6 Te6.
     apply wp_nil.
     (* the memories: [s] (the prefix's end), [s1] (the record), [s5] (the outputs), [s6] *)
     assert (SbM : same_below hp (mem_bytes (s_mem s)) (mem_bytes (s_mem s5))).
@@ -1322,6 +1432,19 @@ Proof.
         - intros k tk Ek x Lx Hx. destruct (TabG k tk Ek) as (v & _ & Lo & _). left. lia. }
 Qed.
 
+Theorem step_suffix_save_tab : pinsrows_frame L -> pinsrows_frameF L ->
+  forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
+    st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
+      suffix_bound q p rd rows h hp s').
+Proof.
+  intros _ _ q p F s st Pre Static Prefix Reach.
+  eapply wp_mono; [| exact (step_suffix_save_tab_fr q p F s st Pre Static Prefix Reach)].
+  intros s' st' [H _]. exact H.
+Qed.
+
+Timeout 300 Print Assumptions step_suffix_save_tab_fr.
 Timeout 300 Print Assumptions step_suffix_save_tab.
 
 (** [step_gst_sound] for [L], every premise of the assembly supplied: the

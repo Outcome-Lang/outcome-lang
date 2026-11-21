@@ -99,6 +99,11 @@ val mem_reserve : inst -> int -> bool
     whole pages if needed (as the modules' [alloc] grows it); false if
     [top] is 2^32 or more or the memory cannot grow that far. *)
 
+val mem_sum32 : inst -> int -> int -> int -> int array -> int
+(** [mem_sum32 i pos count stride offs]: the sum of the little-endian u32
+    words at [pos + r * stride + o] for [r < count] and [o] in [offs], read
+    in place; -1 if any lies outside memory. *)
+
 val view_ok : inst -> view -> bool
 (** The view still is the memory (no memory.grow since it was taken): it
     may be used again instead of a new [view]. *)

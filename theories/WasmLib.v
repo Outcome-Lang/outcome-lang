@@ -18,7 +18,8 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -762,7 +763,12 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
       if ml_ready a b then Some (YV (YT a), f_mergelv true a)
       else if mll_ready a b then Some (YV (YT a), f_mergelvL true a) else None
   (* rows with list columns ([WasmRowsList.cmpbL]; [proved_inst] refuses them) *)
-  | PSortRows _, [YL (YT a)] => if sortl_ready a then Some (YV (YT a), f_sortrowsL a) else None
+  | PSortRows ts, [YL (YT a)] =>
+      if sortl_ready a then Some (YV (YT a), f_sortrowsL a)
+      (* rows typed below the head's schema, a column built from [nil] only
+         ([WasmPrimSortW]): sorted at the schema *)
+      else if WasmPrimSortW.sortw_ready ts a then Some (YV (YT (map ty_gty ts)), f_sortrowsL (map ty_gty ts))
+      else None
   | PMergeRows _, [YV (YT a); YV (YT b)] => if mll_ready a b then Some (YV (YT a), f_mergevvL false a) else None
   | PMinusRows _, [YV (YT a); YV (YT b)] => if mll_ready a b then Some (YV (YT a), f_mergevvL true a) else None
   | PRowCmp _, [YT a; YT b] => if cmp_row a b then Some (YI, f_rowcmpL a) else None
@@ -770,6 +776,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   (* the fusion pass's string builder ([WasmAppendPCall.append_inst]) *)
   | PAppend ps, YS :: ats => match WasmAppendP.f_append_p ps ats with Some f => Some (YS, f) | None => None end
   | PCmp, [YI; YI] => Some (YI, WasmPrimCmp.f_cmp_ii)
+  (* two strings, by the library's comparator ([WasmPrimCmpStr]) *)
+  | PCmp, [YS; YS] => Some (YI, WasmPrimCmpStr.f_cmp_ss)
   (* two pairs: the row comparison ([WasmPrimCmpRow.cmp_pair_inst]) *)
   | PCmp, [YT [ta; tb]; YT b] => if cmp_row [ta; tb] b then Some (YI, f_rowcmpL [ta; tb]) else None
   (* the fusion pass's group fold over a table, dense keys only ([WasmTabFoldPCall.tabfold_inst]) *)
@@ -782,6 +790,15 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
       Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 false)
   | PClosure _, [YA (YT [YI; YI]); YA (YT [YI; YI]); YRef (YT [YI; YI]); YI] =>
       Some (YA (YT [YI; YI]), WasmClosure2.f_closure2 true)
+  (* whether two tables hold the same rows, for the skip path's head flags
+     ([WasmPrimTabEq.tabeq_st]: rows of [cmp_col] columns, or an empty-typed side) *)
+  | PTabEq _, _ => WasmPrimTabEq.tabeq_st p ats
+  (* [chars] of a string: its one-byte strings, pointing into it ([WasmPrimChars]) *)
+  | PUn OChars, [YS] => Some (YL YS, WasmPrimChars.f_chars)
+  (* ASCII lower case ([WasmPrimLower]) *)
+  | PUn OLower, [YS] => Some (YS, WasmPrimLower.f_lower)
+  (* a list compared with the untyped empty list ([WasmPrimListEq]) *)
+  | PBin OEq, [YL _; YL _] => WasmPrimListEq.listeq_st p ats
   | _, _ => None
   end.
 
@@ -799,6 +816,8 @@ Proof.
   end;
   try exact (WasmTabFoldPCall.tabfold_st_ok _ _ _ _ _ H);
   try exact (WasmGroupFoldPCall.gfold_st_ok proved_lib_st _ _ _ _ eq_refl H);
+  try exact (WasmPrimTabEq.tabeq_st_ok proved_lib_st _ _ _ _ eq_refl H);
+  try exact (WasmPrimListEq.listeq_st_ok proved_lib_st _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
@@ -827,7 +846,10 @@ Proof.
         | apply WasmAppendPCall.append_inst; assumption
         | apply WasmPrimCmp.cmp_ii_inst
         | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption]
-        | apply WasmClosureInst.closure_inst_arr | apply WasmClosureInst.closure_inst_ref ].
+        | apply WasmClosureInst.closure_inst_arr | apply WasmClosureInst.closure_inst_ref
+        | apply WasmPrimChars.chars_inst | apply WasmPrimLower.lower_inst
+        | apply WasmPrimCmpStr.cmp_ss_inst; reflexivity
+        | apply WasmPrimSortW.sortw_inst; [reflexivity | assumption] ].
 Qed.
 
 Theorem proved_lib_st_ok : lib_ok GirWasm.alloc proved_lib_st.

@@ -160,15 +160,37 @@ SQLite and paging them in would need to know which facts a tick can read before 
 it, which is what incremental evaluation provides. Until then, the limit is the
 machine's memory.
 
+The incremental interpreter reads the literals of a rule in an order of its own
+when the written order would scan a relation it can look up instead: in
+`bought(r, o, n) :- purchase(o, c, p), product(p, n), customer(c, _), lookup(r, c)`
+it reads the request `lookup` first, then `customer` by its key and `purchase` by
+the customer column, rather than every purchase for each request. It moves a
+literal only when the new order reads fewer relations by a scan (an input, a
+first-key lookup of an indexed relation and a lookup of a state relation by a
+bound column count as cheap), needs no index the rule's stratum does not build,
+and type-checks; the order never changes a rule's facts (`NextOrder.sord_rule_iff`).
+Next rules and view, output and response rules outside recursion are reordered
+on every tick but the first after a start or restore; recursive rules, the
+first tick, sandboxes (which run on relation names) and the WebAssembly backend
+read bodies as written.
+
 The incremental interpreter can automatically cache secondary equality indexes
 for repeated reads of state relations. No source annotation is required. It waits
 for nine encounters with unchanged rows, skips tables below 128 rows, and keeps
 an index only when its column has at least four distinct values. It retains at
 most one column per relation and eight relations per evaluator, with a default
-budget of 65,536 indexed row references in total. Rows and values are shared;
-bucket lists and tree nodes still consume additional memory. This is a row
-budget, not a byte or process-memory limit. Retained snapshots and separate
-evaluators can each retain their own caches.
+budget of 1,048,576 indexed row references in total. An index refers to each
+row of its relation once, so the budget only matters for a relation of more
+than about a million rows; below it, the indexes cost a fraction of the state:
+rows and values are shared, and the bucket lists and tree nodes take about 24
+bytes per indexed row when the column has few distinct values and 72 bytes when
+every value is distinct, against about 130 to 200 bytes for the fact itself (an
+index of a million purchases by customer holds 27.5 MiB beside 307 MiB of live heap).
+Building an index is a one-time pause on the tenth encounter: 37 ms for 100,000
+rows and 0.46 s for a million in `bench/apps/join_good.ol`
+(`bench/apps/secondary-budget-2026-11-16.md`). This is a row budget, not a byte
+or process-memory limit. Retained snapshots and separate evaluators can each
+retain their own caches.
 
 A tick that adds or removes at most 64 rows of an indexed relation edits the
 index instead of dropping it, and the count of encounters carries across such
@@ -185,12 +207,14 @@ of its rows (at most 64 relations, within the same row budget; a relation under
 relation's rows are unchanged.
 
 Set `OL_SECONDARY_INDEX_ROWS=0` to disable these indexes in the server, or a
-nonnegative integer to change its row budget. This setting does not change
+nonnegative integer to change its row budget (lower it when many evaluators
+share a machine with large states, or when a pause of half a second to build an
+index of a million rows matters more than the reads it speeds up). This setting does not change
 results or SQLite persistence. Writes to an indexed relation discard its index;
 repeated reads can rebuild it later. Frequently changed tables therefore stay
 on the scan path. The initial implementation covers one equality column in
 nonrecursive state reads, not composite or range indexes or the generated Wasm
-executor. The browser interpreter uses the default budget per instance.
+executor. The browser interpreter keeps a budget of 65,536 per instance.
 
 ## Relations
 
@@ -666,9 +690,48 @@ of a state relation followed by negations of state relations, guards and `x = e`
 bindings, a store counts, for every group and value, the facts that give it, with each
 group's count, sum and extremes. A tick's writes change only the groups they touch
 (removing and adding the pairs of the facts that came, left, or are reached through a
-negated atom), and the collect and fold strata are then answered from the store. That is
-proved to give exactly the facts the evaluation would; any other aggregate is evaluated as
-before. The stores hold at most 16 times `OL_SECONDARY_INDEX_ROWS` values in all.
+negated atom), and the collect and fold strata are then answered from the store. Their
+answers are not listed either: the collect and fold relations' rows are built only when a
+rule scans them, whether they changed is read off the groups the writes touched since they
+were last listed, and a fold relation with one group column keeps its first-key index,
+patched in place, for the rules that look it up by group (`AggRows.v`, `AggIndex.v`). A
+read after a one-row change then costs a few map operations whatever the number or size of
+the groups. That is proved to give exactly the facts the evaluation would; any other
+aggregate is evaluated as before. The stores hold at most 16 times
+`OL_SECONDARY_INDEX_ROWS` values in all.
+
+**Pages.** There is no `limit`: a page is a window of positions of a collected list,
+read with `enumerate` (below) and two guards on the position:
+
+```
+view newest(rid: int, rows: list<(int, int, str)>)
+newest(r, collect((0 - t, p, s))) :- page(r, _), post(p, t, s).
+entry(r, k, p, s) :- page(r, g), newest(r, xs), (k, o, p, s) in enumerate(xs),
+  k >= 20 * g, k < 20 * g + 20.
+```
+
+The meaning is the one above: the whole sorted list, then the positions `20g` to
+`20g + 19`. The incremental evaluator computes the same facts without sorting the posts
+on each page when two things hold. The collected expression reads only the last atom of
+the body (`post`), and the group columns only the literals before it (`page`), so every
+group gets the same list: it is kept for that relation's rows and reused while they are
+unchanged. And the list is read only where it is enumerated with a lower and an upper
+bound on the position (`<` or `<=`, by an expression of values bound before the list):
+only the positions inside the bounds are read, and none when the page starts past the
+end. When the collected value determines the row (every column of the atom is a
+variable or a constant, and each variable can be read back from the value, as from
+`(0 - t, p, s)`), a write to the relation patches the kept list instead of dropping it.
+For a relation of the state, such a list is kept without the rows (the carried state says
+it is of the relation's facts), so the page right after a write reads neither the rows
+nor the whole list, only the list up to the positions the write changed (the front, for
+newest first) and the page itself.
+Both are proved to give exactly the facts of the ordinary evaluation (`TopK.v`,
+`topk_plan_out_eq`, `tk_patch_ok`); `runtime/test/topk_pages.ml` compares them with the reference
+evaluator on pages at the start, middle and end, past the end, with ties and duplicates.
+Other shapes (a window bound on one side only, the enumerated list built some other way,
+several groups in one tick) are evaluated as written. A program with such a page and
+aggregates keeps both: its aggregates are answered from their stores and its pages from the
+kept lists in the same tick (`TopK.citick_go_aggtk`, [blog.ol](../bench/apps/blog.ol)).
 
 ### Recursion and strata
 
@@ -3281,8 +3344,12 @@ What happens when something goes wrong, and the limits:
   loaded, at least 64 KiB. A step that needs more keeps everything it allocated instead,
   which only uses more memory until the next reclaim.
 - `OL_WASM_RECLAIM` (bytes): when the memory the tables hold, garbage included, passes
-  this, the server reads the tables out and loads them again, compact (by default when it
-  passes twice their size at the last load, at least 4 MiB).
+  this, the tables are compacted (by default when it passes twice their size at the last
+  load or compaction, at least 4 MiB). When every table has only `int`, `bool` and unit
+  columns, the module compacts them itself (proved: `theories/GirWasmReclaimSound.v`);
+  otherwise, or when the memory cannot hold the copy, the server reads the tables out and
+  loads them again. `OL_WASM_RECLAIM_MODE=host` always reads them out and loads them
+  again (for comparison).
 - `OL_WASM_PROF=1` prints, at exit, the steps run, the time spent in the module per step,
   and the reclaims with their time; each trapped step is printed when it happens.
 - With generated code of any kind, `ol run` runs ticks one at a time, not in parallel

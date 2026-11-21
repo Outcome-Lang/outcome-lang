@@ -37,3 +37,38 @@ Print Assumptions wasm_load_sound_ins.
 Print Assumptions wasm_step_sound_ins.
 Print Assumptions wasm_run_sound_ins.
 Print Assumptions wasm_step_gst_ins.
+
+(** Equality indexes on the skipping code (#117, [GirIndex]): the program
+    rewrite keeps [tick] ([tick_ix_prog]), and [genwx]'s code refines
+    [tick] on the inputs without index facts. Closed. (The Wasm module of
+    [genw]'s code is not covered: [GirSkipW], opt-in OL_WASM_SKIP=1.) *)
+From OC Require Import GirIndex.
+Print Assumptions tick_ix_prog.
+Print Assumptions genwx_load_spec.
+Print Assumptions genwx_tick_spec.
+
+(** Static body order on the skipping code ([GirOrder]): every rule body
+    in [NextOrder.sord_rule]'s order keeps [tick] ([tick_ord_prog]), and
+    [genwo] ([genwx] on the reordered program, the server's [KW]) refines
+    [tick] on the inputs without index facts. Closed. *)
+From OC Require Import GirOrder GirServer.
+Print Assumptions tick_ord_prog.
+Print Assumptions genwo_load_spec.
+Print Assumptions genwo_tick_spec.
+Print Assumptions GirServer.gst_tick_spec.
+(** The in-module reclaim (theories/GirWasmReclaim*.v): the function
+    [add_reclaim] appends keeps the carried tables ([add_reclaim_sound],
+    for any module [add_reclaim] accepts), the appended function changes
+    no other invocation ([invoke_add_func]), and the end-to-end theorems
+    hold for the proved profile's module with it, a run of ticks with
+    reclaims between them included ([wasm_run_sound_r]). *)
+From OC Require Import GirWasmReclaimFuncs GirWasmReclaimSound GirWasmEndToEndReclaim.
+Check add_reclaim_sound.
+Check wasm_reclaim_sound.
+Check wasm_run_sound_r.
+Print Assumptions invoke_add_func.
+Print Assumptions add_reclaim_sound.
+Print Assumptions wasm_load_sound_r.
+Print Assumptions wasm_step_sound_r.
+Print Assumptions wasm_reclaim_sound.
+Print Assumptions wasm_run_sound_r.
