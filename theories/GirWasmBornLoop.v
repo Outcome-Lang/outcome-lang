@@ -420,7 +420,8 @@ Theorem glet_body_run : forall L, lib_ok alloc L -> forall db Gs Rs a b c t code
     minv L db M cE (Gs ++ [(ta, k)]) Rs (G ++ [va]) rho (length (c_locals c2)) hb sb /\
     grown (length (c_locals c)) hp s hb sb /\
     seq (step M (exec F M)) cb sb st = ONormal sf stf /\ geval G rho a = Some va /\
-    lslice (s_locals sb) k (nflat ta) = wsa /\ s_mem sb = s_mem s1.
+    lslice (s_locals sb) k (nflat ta) = wsa /\ s_mem sb = s_mem s1 /\
+    (length (c_locals c) <= k)%nat /\ length (c_locals c2) = (k + nflat ta)%nat.
 Proof.
   intros L Lib db Gs Rs a b c t code c' M F cE G rho s st hp sf stf Ga Gb Comp Ext Inv Run.
   cbn [cexp] in Comp.
@@ -461,7 +462,8 @@ Proof.
   split.
   { eapply grown_trans; [exact L01 | exact Gr1 |].
     apply grown_locals; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi1) | exact F2]. }
-  split; [exact R3 |]. split; [exact Eva |]. split; [exact S2 | reflexivity].
+  split; [exact R3 |]. split; [exact Eva |]. split; [exact S2 |]. split; [reflexivity |].
+  split; [lia | cbn; rewrite length_app; reflexivity].
 Qed.
 
 Timeout 300 Print Assumptions let_body_run.
@@ -844,3 +846,88 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions lets_round.
+
+(** ** A loop body's state fields as globals ([GirProof.xglets]) *)
+
+Lemma proj_var_inv : forall L db Gs Rs n i r c t code c' tsa k, nth_error Rs r = Some (YT tsa, k) ->
+  cexp L db Gs Rs (XProj n i (XVar r)) c = Some (t, code, c') -> nth_error tsa i = Some t.
+Proof.
+  intros L db Gs Rs n i r c t code c' tsa k Er H. cbn [cexp] in H. rewrite Er in H. cbn [obind] in H.
+  destruct (Nat.eqb (length tsa) n); [| discriminate].
+  destruct (nth_error tsa i) as [ti|] eqn:Ei; [| discriminate]. cbn [obind] in H.
+  destruct (nth_error (offsets 0 tsa) i); [| discriminate]. cbn [obind] in H.
+  unfold fresh_vt in H. injection H as <- _ _. reflexivity.
+Qed.
+
+Theorem xglets_run : forall n i b db Gs Rs c t code c' M F cE G rho s st hp sf stf tsa ks0,
+  (i <= n)%nat -> okA b = true ->
+  nth_error Rs 0 = Some (YT tsa, ks0) ->
+  cexp proved_lib_st db Gs Rs (xglets n i b) c = Some (t, code, c') -> ext c' cE ->
+  minv proved_lib_st db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists Gs' c2 cb G' sb hb,
+    cexp proved_lib_st db Gs' Rs b c2 = Some (t, cb, c') /\
+    minv proved_lib_st db M cE Gs' Rs G' rho (length (c_locals c2)) hb sb /\
+    grown (length (c_locals c)) hp s hb sb /\ (length (c_locals c) <= length (c_locals c2))%nat /\
+    seq (step M (exec F M)) cb sb st = ONormal sf stf /\
+    List.length Gs' = (List.length Gs + i)%nat /\ (exists more, Gs' = Gs ++ more) /\
+    geval G rho (xglets n i b) = geval G' rho b /\
+    (forall m te off, (m < i)%nat -> nth_error tsa (n - i + 1 + m) = Some (YA te) ->
+       nth_error (offsets 0 tsa) (n - i + 1 + m) = Some off ->
+       exists km, nth_error Gs' (List.length Gs + m) = Some (YA te, km) /\
+         lslice (s_locals sb) km 2 = fwords (mem_bytes (s_mem s)) (lslice (s_locals s) ks0 1) off).
+Proof.
+  intros n i. induction i as [|i IH]; intros b db Gs Rs c t code c' M F cE G rho s st hp sf stf tsa ks0 Li Gb E0 Comp Ext Inv Run.
+  - cbn [xglets] in Comp |- *. exists Gs, c, code, G, s, hp.
+    split; [exact Comp |]. split; [exact Inv |]. split; [apply grown_refl; exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv) |].
+    split; [lia |].
+    split; [exact Run |]. split; [lia |]. split; [exists []; rewrite app_nil_r; reflexivity |].
+    split; [reflexivity | intros m te off Hm; lia].
+  - cbn [xglets] in Comp |- *.
+    assert (Ga : okA (XProj (S n) (n - i) (XVar 0)) = true) by reflexivity.
+    assert (Gb' : okA (xglets n i b) = true) by exact (xglets_okA n i b Gb).
+    destruct (glet_body_run proved_lib_st proved_lib_st_ok db Gs Rs _ _ c t code c' M F cE G rho s st hp sf stf
+      Ga Gb' Comp Ext Inv Run)
+      as (ta & k & c1 & ca & c2 & cb & va & wsa & s1 & hb & sb & Ea & X1 & Ra & Eb & Invb & Grb & Rb & Eva & Slot & Msb & Lk & Lc2).
+    destruct (IH b db (Gs ++ [(ta, k)]) Rs c2 t cb c' M F cE (G ++ [va]) rho sb st hb sf stf tsa ks0
+      ltac:(lia) Gb E0 Eb Ext Invb Rb)
+      as (Gs' & c3 & cb' & G' & sb' & hb' & Eb' & Inv' & Gr' & L23 & Rb' & LGs' & [more Emore] & Ev' & Flds).
+    exists Gs', c3, cb', G', sb', hb'.
+    split; [exact Eb' |]. split; [exact Inv' |].
+    split; [eapply grown_trans; [| exact Grb | exact Gr']; lia |].
+    split; [lia |]. split; [exact Rb' |].
+    split; [rewrite LGs', length_app; cbn [List.length]; lia |].
+    split; [exists ((ta, k) :: more); rewrite Emore, <- app_assoc; reflexivity |].
+    split; [rewrite geval_glet, Eva; exact Ev' |].
+    pose proof Inv as (_ & _ & _ & _ & _ & EnvR & _ & BR).
+    destruct (menv_nth _ _ _ _ _ _ _ EnvR E0) as (acc & _ & Racc). unfold gloc in Racc. cbn [fst snd] in Racc.
+    change (nflat (YT tsa)) with 1%nat in Racc.
+    assert (Kr : (ks0 + 1 <= length (c_locals c))%nat).
+    { unfold mbound in BR. rewrite Forall_forall in BR. exact (BR _ (nth_error_In _ _ E0)). }
+    assert (Ssb : lslice (s_locals sb) ks0 1 = lslice (s_locals s) ks0 1)
+      by exact (lslice_frame _ _ _ _ _ (proj1 Grb) Kr).
+    intros m te off Hm Ete Eoff.
+    destruct m as [|m].
+    + (* the first: this projection *)
+      replace (n - S i + 1 + 0)%nat with (n - i)%nat in Ete, Eoff by lia.
+      pose proof (proj_var_inv _ _ _ _ _ _ _ _ _ _ _ _ _ E0 Ea) as Eta. rewrite Ete in Eta. injection Eta as <-.
+      destruct (proj_var_run proved_lib_st db Gs Rs (S n) (n - i) 0 tsa ks0 c te ca c1 M F cE G rho s st hp s1
+        (rev wsa ++ st) E0 Ea X1 Inv Ra) as (prec & off' & Sp & _ & Eoff' & _ & Ew).
+      rewrite Eoff in Eoff'. injection Eoff' as <-.
+      apply GirWasmFootSim.rev_app_inj in Ew. rewrite Ew in Slot. clear Ew.
+      exists k. split.
+      * rewrite Emore, <- app_assoc, Nat.add_0_r, nth_error_app2, Nat.sub_diag by lia. reflexivity.
+      * change (nflat (YA te)) with 2%nat in Slot, Lc2.
+        rewrite (lslice_frame (length (c_locals c2)) (s_locals sb) (s_locals sb') k 2 (proj1 Gr') ltac:(lia)), Slot, Sp. cbn [fwords].
+        rewrite N.add_assoc. reflexivity.
+    + (* the later ones *)
+      replace (n - S i + 1 + S m)%nat with (n - i + 1 + m)%nat in Ete, Eoff by lia.
+      destruct (Flds m te off ltac:(lia) Ete Eoff) as (km & Ekm & Skm).
+      exists km. split.
+      * rewrite length_app in Ekm. cbn [List.length] in Ekm. replace (List.length Gs + S m)%nat with (List.length Gs + 1 + m)%nat by lia.
+        exact Ekm.
+      * rewrite Skm, Ssb. eapply fwords_mono; [exact Ete | exact Eoff | | exact (proj2 (proj2 (proj2 Grb)))].
+        exact Racc.
+Qed.
+
+Timeout 300 Print Assumptions xglets_run.
