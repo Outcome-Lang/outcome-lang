@@ -1085,3 +1085,85 @@ Qed.
 
 Timeout 300 Print Assumptions round_tup_types.
 Timeout 300 Print Assumptions round_tup_split.
+
+(** ** A recursive stratum's round, in the loop *)
+
+Lemma xglets_okA_inv : forall n i b, okA (xglets n i b) = true -> okA b = true.
+Proof. intros n i. induction i as [|i IH]; intros b H; [exact H |]. cbn [xglets okA] in H. exact (IH b H). Qed.
+
+Lemma lets_okA_inv : forall ds b, okA (lets ds b) = true -> forallb okA ds = true /\ okA b = true.
+Proof.
+  induction ds as [|d ds IH]; intros b H; [split; [reflexivity | exact H] |].
+  cbn [lets okA] in H. apply andb_true_iff in H as [Hd H]. destruct (IH b H) as [H1 H2].
+  split; [cbn [forallb]; rewrite Hd, H1; reflexivity | exact H2].
+Qed.
+
+Lemma ybb_ybya : forall t, ybb t -> t <> YBot -> ybya t.
+Proof. intros t [-> | H] N; [contradiction | exact H]. Qed.
+
+Lemma ybya_fb : forall t, ybya t -> fb_indep t = true.
+Proof. intros t [-> | [x ->]]; reflexivity. Qed.
+
+(** The round in the loop's body: each table field kept from the state, or born in the round. *)
+Theorem rec_body_step : forall k tss news j ts_j a db Gs Rs0 ta ks c tb cb c' M F cE G acc rho s1 hp1 s2 wb hp2 vb tsa off,
+  (j < k)%nat -> List.length tss = k -> nth_error tss j = Some ts_j ->
+  forallb WasmRows.flat_col a = true ->
+  ta = YT tsa -> nth_error tsa (S j) = Some (YA (YT a)) -> nth_error (offsets 0 tsa) (S j) = Some off ->
+  sub tb ta = true ->
+  okA (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) = true ->
+  cexp proved_lib_st db Gs ((ta, ks) :: Rs0)
+    (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) c = Some (tb, cb, c') ->
+  ext c' cE ->
+  minv proved_lib_st db M cE Gs ((ta, ks) :: Rs0) G (acc :: rho) (length (c_locals c)) hp1 s1 ->
+  seq (step M (exec F M)) cb s1 [] = ONormal s2 (rev wb) ->
+  arena (s_globals s2) (s_mem s2) hp2 ->
+  geval G (acc :: rho) (xglets (k + k) (k + k) (lets news (round_tup k tss (List.seq (List.length Gs) k)))) = Some vb ->
+  rflat (mem_bytes (s_mem s2)) hp2 tb wb vb ->
+  fwords (mem_bytes (s_mem s2)) wb off = fwords (mem_bytes (s_mem s1)) (lslice (s_locals s1) ks (nflat ta)) off \/
+  born_in (rlo (fwords (mem_bytes (s_mem s2)) wb off)) (rhi (msize (YT a)) (fwords (mem_bytes (s_mem s2)) wb off))
+    hp1 hp2 (mem_bytes (s_mem s2)) tb wb vb.
+Proof.
+  intros k tss news j ts_j a db Gs Rs0 ta ks c tb cb c' M F cE G acc rho s1 hp1 s2 wb hp2 vb tsa off
+    Jk Ltss Etj Fl Eta Etsa Eoff Sub Gb Comp Ext Inv Run Ar2 Ev Rv.
+  subst ta.
+  pose proof (xglets_okA_inv _ _ _ Gb) as Gl. destruct (lets_okA_inv _ _ Gl) as [Gnews Gtup].
+  destruct (xglets_run (k + k) (k + k) _ db Gs ((YT tsa, ks) :: Rs0) c tb cb c' M F cE G (acc :: rho) s1 [] hp1 s2
+    (rev wb) tsa ks ltac:(lia) Gl eq_refl Comp Ext Inv Run)
+    as (Gs' & c2 & cbb & G' & sb & hb & Eb & Invb & Grb & Lc & Rb & LGs' & [more Emore] & Evb & Flds).
+  destruct (Flds j (YT a) off ltac:(lia) ltac:(replace (k + k - (k + k) + 1 + j)%nat with (S j) by lia; exact Etsa)
+    ltac:(replace (k + k - (k + k) + 1 + j)%nat with (S j) by lia; exact Eoff)) as (km & Ekm & Skm).
+  destruct (round_tup_split k tss (List.seq (List.length Gs) k) j (List.length Gs + j) ts_j
+    ltac:(rewrite length_seq; reflexivity) Ltss ltac:(apply nth_error_seq'; exact Jk) Etj) as (es1 & es2 & Esplit & Les1).
+  rewrite Esplit in Eb, Gtup, Evb.
+  (* the round's tuple type: booleans and arrays *)
+  assert (Etb : exists tst, tb = YT tst).
+  { apply sub_join in Sub. destruct tb; cbn [join] in Sub; try discriminate; eauto.
+    exfalso. exact (rflat_bot _ _ _ _ Rv). }
+  destruct Etb as [tst ->].
+  rewrite <- Esplit in Eb.
+  destruct (lets_type _ _ _ _ _ _ _ _ _ _ Eb) as (Rs' & c4 & cb4 & Et4).
+  pose proof (round_tup_types _ _ _ _ _ _ _ _ _ _ Et4) as Ty.
+  pose proof (rflat_nobot_fields _ _ _ _ _ Rv) as Nb.
+  assert (TyA : Forall ybya tst).
+  { rewrite Forall_forall in Ty, Nb |- *. intros t Ht. exact (ybb_ybya t (Ty t Ht) (Nb t Ht)). }
+  assert (Fb : Forall (fun t => fb_indep t = true) tst).
+  { eapply Forall_impl; [| exact TyA]. intros t H. exact (ybya_fb t H). }
+  assert (Eoffs : offsets 0 tst = offsets 0 tsa).
+  { apply sub_join in Sub. cbn [join] in Sub.
+    destruct (join_list join tst tsa) as [zs|] eqn:Jl; [| discriminate]. injection Sub as Ezs. subst zs.
+    exact (sub_offsets _ _ TyA Jl). }
+  rewrite Esplit in Eb.
+  assert (Ges : forallb okA (es1 ++ es2) = true).
+  { cbn [okA] in Gtup. rewrite forallb_app in Gtup |- *.
+    apply andb_true_iff in Gtup as [G1 G2]. cbn [forallb] in G2. apply andb_true_iff in G2 as [_ G2].
+    rewrite G1, G2. reflexivity. }
+  assert (Ekm' : nth_error Gs' (List.length Gs + j) = Some (YA (YT a), km)) by exact Ekm.
+  destruct (lets_round news es1 ts_j (List.length Gs + j) (k - S j) es2 db Gs' ((YT tsa, ks) :: Rs0) c2 (YT tst) cbb c'
+    M F cE G' (acc :: rho) sb [] hb s2 (rev wb) a km tst off Gnews Ges Ekm' Fl Eb Ext Invb Rb eq_refl Fb
+    ltac:(rewrite Eoffs, Les1; exact Eoff) hp2 wb vb Ar2 ltac:(rewrite app_nil_r; reflexivity)
+    ltac:(rewrite <- Evb, <- Esplit; exact Ev)) as [Keep | Born].
+  - left. rewrite Keep, Skm. reflexivity.
+  - right. destruct Born as (Lo & Hi & Fs). split; [destruct Grb as (_ & _ & _ & [_ L1]); lia |]. split; assumption.
+Qed.
+
+Timeout 300 Print Assumptions rec_body_step.
