@@ -700,15 +700,9 @@ birth only through `okA`, it covers the fused code too once the births are
 stated over a boolean check of the wrappers that `fshape_ok` can include.
 That is the one change asked of #257 for the two to close together.
 
-To flip the default to fused later: close `step_prefix_tables_wf` (above),
-cover Friendzi on the proved path (`OL_WASM_LIB=proved_ins OL_WASM_SKIP=1
-OL_WASM_RETAIN=0 OL_WASM_DIAG=1 fzprof friendzi.ol 2 8 1`, unfused: the
-proved library lacks `PUn chars [str]`, `PBin eq [list<bot>; list<bot>]`
-and `PBin eq [list<str>; list<bot>]`, and step definition 443, a skipped
-stratum `if(g711; glet(PArr(PMergeRows(PToList(g312); PSortRows(...)));
-tup(g712)); tup(g452))`, is refused at its `glet` even with every
-primitive typed by `prim_rt`), and have the runtime compile
-`wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
+To flip the default to fused later: close `step_prefix_tables_wf` (above;
+both compositions cover Friendzi since #291, below), and have the runtime
+compile `wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
 genwo: one line in `genwxf_checked`). Both `wasm_compile_w` and
 `wasm_compile_wf` are extracted, so `OL_WASM_FUSE_DIAG=1` reports per
 program whether the proved compositions compile it and why not.
@@ -723,6 +717,94 @@ unfused: 438 of 438 ticks through the module, each equal to `tick`).
 
 Scripts: `scratch/fuseproof/` (`ab_fuse.sh`, `ab_fuse.py`, `fz_bench.sh`,
 `fz_run.sh`, `fzsum.py`, `fz_instr.sh`, `app_diag.sh`, `phase.sh`).
+
+### Friendzi on the proved skip path (2026-11-20, branch `speed/fzcover`, #291)
+
+**Both proved compositions compile Friendzi** (`OL_WASM_FUSE_DIAG=1`:
+"wasm_compile_w compiles; ... wasm_compile_wf compiles"; the two modules
+differ, fusion rewrites definitions 511 and 603). What they lacked was
+primitive instances only; `OL_WASM_FUSE_DIAG=1` now lists, for a
+composition that refuses, every instance `proved_lib_st` lacks for its code (the compile continued with `mixed_lib`'s, as
+`bench/wasmcover` does). Each is in `WasmLib.st_inst` now, with `inst_ok`,
+`inst_okF` and `inst_okR` (`proved_lib_st_ok`, `_okF`, `_okR` closed):
+
+| Instance | Proof | Code |
+|---|---|---|
+| `PUn chars [str]` | `WasmPrimChars` (`chars_inst`, `chars_instF`) | one allocation of 16 bytes a byte; each cell's string points into the argument |
+| `PUn lower [str]` | `WasmPrimLower` (`lower_inst`, `lower_instF`) | a fresh string, filled from the last byte down |
+| `PBin eq [list<bot>; list<bot>]`, `[list<te>; list<bot>]` and mirror | `WasmPrimListEq` (`listeq_st_ok`, `_okF`; `WasmLibStRAll.listeq_st_okR`) | the constant 1, or whether the other head pointer is 0 |
+| `PSortRows ts [list<(str, list<bot>)>]` | `WasmPrimSortW` (`sortw_inst`, `sortw_instF`; `WasmLibStRAll.sortw_instR`) | the proved sort of list-column rows at the head's schema `map ty_gty ts` |
+| `PCmp [str; str]` (the fused code only) | `WasmPrimCmpStr` (`cmp_ss_inst`) | the library's `f_strcmp`, sign-extended |
+
+The sort at the schema also removes the merge `PMergeRows [vec<(str,
+list<int>)>; vec<(str, list<bot>)>]` (#220): a collect column built from
+`nil` only is typed `list<bot>` (`cexp` types `XNil` so), a value laid out
+at a type is laid out at every join above it (`rflat_join`, `fsY_join`,
+`fsR_join`), so the sort's argument widens to the schema and its result is
+a vector of the schema, the type the merge's other side has.
+`GirWasmCarriedStateAlloc.proved_st_sort_inst` and `sortrows_compile_inv`
+state their list-column case without the argument's row type (their users
+read only the column flags).
+
+The "`glet` refused even with every primitive typed by `prim_rt`" of step
+definition 443 was the list equality: the diagnostic's search did not
+descend into `glet` (it does now); inside, a fold over `chars(v0)` compares
+its accumulator's list with `nil`, at `list<bot>` in the first round and
+`list<str>` after the join, and `prim_rt` types `eq` only on equal types.
+No construct of the compiler refused it.
+
+Checked: the Rocq build (all of #257's end-to-end files; extraction
+changed by additions and moved definitions), dune `@check` and the whole
+runtime, `dune runtest`; Friendzi agreement (`OL_GEN=check FZ_INCR=check
+fzprof friendzi.ol 20 6 2`, `OL_WASM_SKIP=1 OL_WASM_RETAIN=0`, unfused and
+fused): 438 of 438 ticks through the module at `OL_WASM_LIB=proved_ins`
+and at the default library, each equal to `tick` and to `ist_tick`; at
+each of the two the proved and the default library's modules are byte for
+byte the same (every instance Friendzi's skip code asks for is now
+answered by `proved_inst`/`st_inst`, which `mixed_lib` asks first).
+`bench/apps/docker.sh check`: `wasm`, `wasm-skip` and `wasm-skip-fused`
+checked on all 20 profiles; `wasm-proved` checked 9 and refused 11
+(inbox, jobs, acl, tally, join: not compared with a run before #291, but the library only
+gained instances, every old one answered as before, so the proved profile
+accepts a superset of what it accepted).
+
+Friendzi, unfused, instruction counts (`OL_WASM_VARIANT=p`, the module's
+instructions over `fzprof friendzi.ol L 8 2`; repeated runs give the same
+count): the proved library and the default one now compile the same module,
+so the comparison is with the default library before #291 (bench `chars`,
+`lower`, list `eq` and the bench sort and merge of `list<bot>` rows):
+
+| Lobbies | before | after (proved = default) | after/before |
+|---:|---:|---:|---:|
+| 10 | 136,647,080 | 136,332,271 | 0.9977 |
+| 50 | 2,350,064,840 | 2,347,688,178 | 0.9990 |
+
+Where (50 lobbies): `lower` 22,820,392 to 21,937,074, `alloc` 25,693,438
+to 24,654,160 (`chars` allocates once per string), the sort of the
+`list<bot>` rows 18,382,172 to 18,485,623 (the proved sort compares the
+empty list column); `f_strcmp` alone is 1.16 billion of the 2.35 (49%)
+either way. `bench/wasmcover` on Friendzi (genh's code, the proved
+profile): "proved yes; missing []".
+
+Tick time per event (count-weighted mean over the event kinds, `fzprof
+friendzi.ol L 8 2`, the binary before #291 at the default library against
+the binary after at `proved_ins`; six benchq launches of three interleaved
+reps each, order alternated per launch, pinned by `speed_pin.sh`, on a
+shared machine with builds running): medians over the launches 0.179
+against 0.195 ms at 10 lobbies, 0.415 against 0.459 at 50; per-launch
+after/before 0.94-1.34 (median 1.068) and 0.89-1.16 (median 1.051). The
+noise control, the same binary at `proved_ins` against the default library
+(byte-identical modules, three launches), gave 0.938-1.067 (median 0.962)
+and 0.922-1.053 (median 0.963). So the medians put the proved module
+5-7% slower, inside a per-launch spread twice the control's, while the
+deterministic counts have it executing 0.1-0.2% fewer instructions and
+the module-only step time (`OL_WASM_PROF=1`, 50 lobbies, four pairs) went
+both ways (after/before 1.017, 1.062, 0.863, 1.080; 5 reclaims each); a
+real slowdown, if any, is not located by these measurements. Every run ran
+all its ticks through the module (280 and 1,378).
+
+Scripts: `scratch/fzcover/` (`repro.sh`, `fz_check.sh`, `fz_instr_all.sh`,
+`fz_run.sh`, `fz_bench.sh`, `fz_ctrl.sh`, `fzsum.py`, `fzlaunch2.py`, `combo4.sh`).
 
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 
