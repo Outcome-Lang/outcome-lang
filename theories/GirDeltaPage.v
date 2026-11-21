@@ -243,7 +243,7 @@ Definition pspec_of (p : prog) (rc rw : rule) : option pspec :=
      && negb (String.eqb hc hw) && negb (String.eqb hw Sr)
      && Nat.eqb (length (head_args rw)) (length hts)
      && (match grole_of D hc with Some Derived => true | _ => false end)
-     && (match grole_of D Ir with Some State => false | Some _ => true | None => false end)
+     && (match grole_of D Ir with Some Input => true | _ => false end)
      && (match grole_of D hw with Some Output | Some Derived => true | _ => false end)
      && Nat.eqb (length (filter (fun r => String.eqb (head r) hc) all)) 1
      && Nat.eqb (length (filter (fun r => String.eqb (head r) hw) all)) 1
@@ -266,6 +266,77 @@ Definition pspecs (p : prog) : list pspec :=
 (** Pages with distinct heads. *)
 Definition pspecs_ok (PS : list pspec) : bool :=
   distinct (map ps_hc PS ++ map ps_hw PS).
+
+(** What the strata must say of each page, checked as the code is made:
+    no stratum defines its request or source relation; a rule of its
+    collect's head is the collect, alone in its stratum; a rule of its
+    window's head is the window, alone in its stratum; the columns it reads. *)
+Definition leaf_eqb (a b : leaf) : bool :=
+  match a, b with
+  | LCol i, LCol j => Nat.eqb i j
+  | LSub c i, LSub d j => Z.eqb c d && Nat.eqb i j
+  | _, _ => false
+  end.
+
+Fixpoint leaves_eqb (a b : list leaf) : bool :=
+  match a, b with
+  | [], [] => true
+  | x :: a', y :: b' => leaf_eqb x y && leaves_eqb a' b'
+  | _, _ => false
+  end.
+
+Definition coll_is (ps : pspec) (r : rule) : bool :=
+  match coll_parts r with
+  | Some (hc, Ir, ka, np, Sr, ns, ls) =>
+      String.eqb hc (ps_hc ps) && String.eqb Ir (ps_in ps) && Nat.eqb ka (ps_ka ps) && Nat.eqb np (ps_np ps)
+      && String.eqb Sr (ps_src ps) && Nat.eqb ns (ps_ns ps) && leaves_eqb ls (ps_lv ps)
+  | None => false
+  end.
+
+Definition hsrc_eqb (a b : hsrc) : bool :=
+  match a, b with
+  | HIn i, HIn j => Nat.eqb i j
+  | HRank, HRank => true
+  | HLeaf i, HLeaf j => Nat.eqb i j
+  | _, _ => false
+  end.
+
+Fixpoint hsrcs_eqb (a b : list hsrc) : bool :=
+  match a, b with
+  | [], [] => true
+  | x :: a', y :: b' => hsrc_eqb x y && hsrcs_eqb a' b'
+  | _, _ => false
+  end.
+
+Definition win_is (ps : pspec) (r : rule) : bool :=
+  match win_parts (ps_hc ps) (ps_in ps) (ps_ka ps) (length (ps_lv ps)) r with
+  | Some (hw, np, lo, hi, hs) =>
+      String.eqb hw (ps_hw ps) && Nat.eqb np (ps_np ps) && TopK.ctree_eqb lo (ps_lo ps) && TopK.ctree_eqb hi (ps_hi ps)
+      && hsrcs_eqb hs (ps_hs ps)
+  | None => false
+  end.
+
+Definition hs_okb (np nl : nat) (hs : list hsrc) : bool :=
+  forallb (fun h => match h with HIn j => Nat.ltb j np | HLeaf i => Nat.ltb i nl | HRank => true end) hs.
+
+Definition single (rs : list rule) : bool := match rs with [_] => true | _ => false end.
+
+Definition list_eq_dec_b (a b : list ty) : bool := if list_eq_dec ty_eq_dec a b then true else false.
+
+Definition pk_okb (D : list reldecl) (PS : list pspec) (ss : list (list rule)) : bool :=
+  forallb (fun ps =>
+    forallb (fun rs => forallb (fun r =>
+      negb (String.eqb (head r) (ps_src ps)) && negb (String.eqb (head r) (ps_in ps)) &&
+      (negb (String.eqb (head r) (ps_hc ps)) || (single rs && check_rule D r && coll_is ps r)) &&
+      (negb (String.eqb (head r) (ps_hw ps)) || (single rs && check_rule D r && win_is ps r))) rs) ss
+    && (match cols D (ps_hc ps) with Some th => Nat.eqb (length th) 2 | None => false end)
+    && (match cols D (ps_hw ps) with Some hts => list_eq_dec_b hts (ps_hts ps) | None => false end)
+    && (match cols D (ps_src ps) with Some ts => list_eq_dec_b ts (ps_ts ps) | None => false end)
+    && (match cols D (ps_in ps) with Some tsI => Nat.eqb (length tsI) (ps_np ps) | None => false end)
+    && hs_okb (ps_np ps) (length (ps_lv ps)) (ps_hs ps) && Nat.eqb (length (ps_hs ps)) (length (ps_hts ps))
+    && Nat.eqb (ps_ns ps) (length (ps_ts ps)) && covers (ps_ns ps) (ps_lv ps)
+    && (match ps_lv ps with [] => false | _ => true end)
+    && existsb (fun rs => existsb (fun r => String.eqb (head r) (ps_hc ps)) rs) ss) PS.
 
 (** ** The two strata *)
 
@@ -429,7 +500,7 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
   let DS := filter (is_delta p) states in
   let kd := length DS in
   let PS := pspecs p in
-  if negb (pspecs_ok PS) then None else
+  if negb (pspecs_ok PS && pk_okb D PS (strata p) && forallb (fun ps => mem (ps_src ps) (states_of p)) PS) then None else
   let kk := length PS in
   let K := states ++ wnames (S m + 2 * kd + 3 * kk) in
   if negb (rstrict K) then None else
