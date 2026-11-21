@@ -260,7 +260,6 @@ Definition saggs (p : prog) : list sagg :=
 
 (** ** The code *)
 
-Definition enc_list (g : nat) (ts : list ty) : ge := XFoldR (XGlob g) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1)).
 
 Definition ne_any (qs : list nat) : ge := fold_right (fun q acc => gor (nonempty_in q) acc) gfalse qs.
 
@@ -314,10 +313,10 @@ Definition sgen (a : sagg) (tsP kts hts : list ty) (vt : ty) (zrow : option gv) 
   do pn <- pairs_code Cn (sa_rA a) (sh_val (sa_sh a)) kts vt;
   let RB := XPrim PArr [XFoldR (XGlob gPn) (XFoldR (XGlob gPo) (XPrim PToList [XGlob (ag_S ag)]) (supd nk sts fk (-1))) (supd nk sts fk 1)] in
   let HB := XPrim PArr [reenc hts (XPrim PToList [hbuild nk fk zrow (XPrim PToList [XGlob gS])])] in
-  Some (map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_list (ng_add x) (ng_ts x); enc_list (ng_del x) (ng_ts x)]]) negs
+  Some (map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_rows (ng_add x) (ng_ts x); enc_rows (ng_del x) (ng_ts x)]]) negs
         ++ [cX;
-            enc_list (ag_dP ag) tsP;
-            enc_list (ag_aP ag) tsP;
+            enc_rows (ag_dP ag) tsP;
+            enc_rows (ag_aP ag) tsP;
             XPrim PArr [XPrim (PMergeRows tsP) [XGlob gdP; XPrim PToList [XGlob gX]]];
             XPrim PArr [XPrim (PMergeRows tsP) [XGlob gaP; XPrim (PMinusRows tsP) [XPrim PToList [XGlob gX]; XGlob gdP]]];
             dsub (flat_map ovl_old negs) po;
