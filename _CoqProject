@@ -176,6 +176,11 @@ theories/WasmAppendPCall.v
 theories/WasmPrimCmp.v
 theories/WasmPrimCmpRow.v
 theories/WasmPrimTabEq.v
+theories/WasmPrimListEq.v
+theories/WasmPrimChars.v
+theories/WasmPrimLower.v
+theories/WasmPrimSortW.v
+theories/WasmPrimCmpStr.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v

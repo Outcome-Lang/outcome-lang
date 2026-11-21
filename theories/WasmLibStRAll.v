@@ -32,6 +32,7 @@ From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmProof Gi
   WasmLib WasmLibFoot WasmLibStFoot WasmLibStRFoot.
 From OC Require WasmAppendP WasmAppendPCall WasmTabFoldPV WasmTabFoldPCall WasmGroupFoldPCall WasmPrimTabEq
   WasmClosureInst WasmClosure2.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
 Set Default Timeout 60.
 
@@ -324,6 +325,38 @@ Proof.
   injection H as <- <-; apply inst_okR_scalar; reflexivity.
 Qed.
 
+(** [PBin OEq] on lists against the untyped empty list ([WasmPrimListEq]): a boolean. *)
+Theorem listeq_st_okR : forall L p ats rt f, WasmPrimListEq.listeq_st p ats = Some (rt, f) ->
+  inst_okR GirWasm.alloc L p ats rt f.
+Proof.
+  intros L p ats rt f H. rewrite (WasmPrimListEq.listeq_st_rt p ats rt f H). apply inst_okR_scalar. reflexivity.
+Qed.
+
+
+(** [PSortRows] on rows typed below the head's schema ([WasmPrimSortW]):
+    the arguments widen to the schema ([fsR_join]), where the sort of rows
+    with list columns is [inst_okR] by [inst_okR_of_F]. *)
+Theorem inst_okR_widen1 : forall alloc L p t t' rt f, sub t t' = true -> flat t = flat t' ->
+  inst_okR alloc L p [t'] rt f -> inst_okR alloc L p [t] rt f.
+Proof.
+  intros alloc L p t t' rt f S Fl H M k s st hp ws vs a b Hpre Hk Har Hb Hf.
+  destruct (fsRs1 _ _ _ _ _ _ _ Hf) as [v [-> A]].
+  apply (H M k s st hp ws [v] a b Hpre Hk Har Hb).
+  assert (Lw : List.length ws = List.length (flat t')) by (rewrite <- Fl; exact (GirWasmSim.rflat_length _ _ _ _ _ (fsR_rflat _ _ _ _ _ _ _ A))).
+  cbn [fsRs]. rewrite firstn_all2, skipn_all2 by lia.
+  split; [exact (GirWasmRFootSim.fsR_join _ _ _ _ _ _ _ _ _ (GirWasmProof.sub_join _ _ S) A) | reflexivity].
+Qed.
+
+Theorem sortw_instR : forall L ts n a, nth_error (pl_funcs L) 0 = Some f_strcmp -> WasmPrimSortW.sortw_ready ts a = true ->
+  inst_okR GirWasm.alloc L (PSortRows n) [YL (YT a)] (YV (YT (map ty_gty ts))) (f_sortrowsL (map ty_gty ts)).
+Proof.
+  intros L ts n a Hl Hr. destruct (WasmPrimSortW.sortw_ready_spec ts a Hr) as [S [C [P [B _]]]].
+  apply (inst_okR_widen1 _ _ _ _ (YL (YT (map ty_gty ts)))); [exact S | reflexivity |].
+  apply inst_okR_of_F.
+  - cbn [forallb transparent tr_in GirWasmRFoot.flat_row negb andb]. rewrite (tr_all_cmp_col _ C). reflexivity.
+  - apply sortrowsL_instF; assumption.
+Qed.
+
 (** ** The libraries *)
 
 Ltac tr_solve :=
@@ -373,6 +406,7 @@ Proof.
   try exact (tabfold_st_okR _ _ _ _ _ H);
   try exact (gfold_st_okR proved_lib_st _ _ _ _ eq_refl H);
   try exact (tabeq_st_okR _ _ _ _ _ H);
+  try exact (listeq_st_okR _ _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
@@ -391,6 +425,7 @@ Proof.
         | apply (mergelv_instR _ false); [reflexivity | assumption | assumption | assumption]
         | apply (mergelv_instR _ true); [reflexivity | assumption | assumption | assumption]
         | apply append_instR; assumption
+        | apply sortw_instR; [reflexivity | assumption]
         | apply inst_okR_rflat_only; apply rflat_only_arr; reflexivity
         | (apply inst_okR_of_F; [| exact HF];
            cbn [forallb transparent tr_in GirWasmRFoot.flat_row GirWasmRFoot.flat_fld negb andb];
@@ -422,4 +457,6 @@ Timeout 300 Print Assumptions append_instR.
 Timeout 300 Print Assumptions tabfold_instR.
 Timeout 300 Print Assumptions gfold_st_okR.
 Timeout 300 Print Assumptions tabeq_st_okR.
+Timeout 300 Print Assumptions listeq_st_okR.
+Timeout 300 Print Assumptions sortw_instR.
 Timeout 300 Print Assumptions proved_lib_st_okR.
