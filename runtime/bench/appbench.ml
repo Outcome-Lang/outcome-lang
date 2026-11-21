@@ -399,6 +399,15 @@ let engine backend p initial f =
              (match C.gend fuel p with
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "gend does not cover this program"))
+           | _ when Girwasm.page_on ->
+             (* with OL_WASM_DELTA=1, unless OL_WASM_PAGE=0:
+                GirDeltaPage.gendko's code, gendo's with kept ordered lists
+                for pages *)
+             if Sys.getenv_opt "OL_WASM_PAGE_DIAG" = Some "1" then
+               Printf.printf "APPBENCH_PAGES %d\n%!" (C.gendko_pages p);
+             (match C.gendko fuel p with
+              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
+              | None -> raise (Refused "gendko does not cover this program"))
            | _ when Girwasm.delta_on ->
              (match C.gendo fuel p with
               | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
