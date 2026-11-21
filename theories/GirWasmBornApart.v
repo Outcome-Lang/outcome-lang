@@ -648,3 +648,48 @@ Qed.
 End RecPair.
 
 Timeout 300 Print Assumptions rec_inner_pair.
+
+(** [rec_inner_pair] from the skip tuple's computed side. *)
+Theorem rec_then_pair : forall db M F cE kr tss tabs news news1 fuel projs idx idx' T T' tk tk' kT kT' ts_idx ts_idx' Ts gb,
+  List.length tabs = kr -> List.length tss = kr -> (idx < idx')%nat -> (idx' < kr)%nat ->
+  nth_error tabs idx = Some T -> nth_error tss idx = Some ts_idx ->
+  nth_error tabs idx' = Some T' -> nth_error tss idx' = Some ts_idx' ->
+  nth_error projs idx = Some (XProj (S (kr + kr)) (S idx) (XGlob (S gb))) ->
+  nth_error projs idx' = Some (XProj (S (kr + kr)) (S idx') (XGlob (S gb))) ->
+  nth_error Ts idx = Some (gb + S (S idx))%nat -> nth_error Ts idx' = Some (gb + S (S idx'))%nat ->
+  forallb okA (rec_ds kr tss tabs news news1 fuel projs gb) = true ->
+  forallb GirWasm.flat_col tk = true -> forallb GirWasm.flat_col tk' = true ->
+  forall c tst ca c2 Gs1 G1 s1 h1 s3 hp3 ws v off off',
+  List.length Gs1 = gb -> nth_error Gs1 T = Some (YA (tab_ty tk), kT) -> nth_error Gs1 T' = Some (YA (tab_ty tk'), kT') ->
+  cexp proved_lib_st db Gs1 [] (glets (rec_ds kr tss tabs news news1 fuel projs gb) (XTup (map XGlob Ts))) c =
+    Some (YT tst, ca, c2) ->
+  ext c2 cE ->
+  minv proved_lib_st db M cE Gs1 [] G1 [] (List.length (c_locals c)) h1 s1 ->
+  seq (step M (exec F M)) ca s1 [] = ONormal s3 (rev ws) ->
+  arena (s_globals s3) (s_mem s3) hp3 ->
+  geval G1 [] (glets (rec_ds kr tss tabs news news1 fuel projs gb) (XTup (map XGlob Ts))) = Some v ->
+  rflat (mem_bytes (s_mem s3)) hp3 (YT tst) ws v ->
+  nth_error (offsets 0 tst) idx = Some off -> nth_error (offsets 0 tst) idx' = Some off' ->
+  Forall (fun t => exists te, t = YA te) tst ->
+  (forall tx, nth_error tst idx = Some tx -> join tx (YA (tab_ty tk)) = Some (YA (tab_ty tk))) ->
+  (forall tx, nth_error tst idx' = Some tx -> join tx (YA (tab_ty tk')) = Some (YA (tab_ty tk'))) ->
+  iapart (rlo (lslice (s_locals s1) kT 2)) (rhi (msize (tab_ty tk)) (lslice (s_locals s1) kT 2))
+    (rlo (lslice (s_locals s1) kT' 2)) (rhi (msize (tab_ty tk')) (lslice (s_locals s1) kT' 2)) ->
+  fapart (msize (tab_ty tk)) (msize (tab_ty tk')) off off' (mem_bytes (s_mem s3)) ws.
+Proof.
+  intros db M F cE kr tss tabs news news1 fuel projs idx idx' T T' tk tk' kT kT' ts_idx ts_idx' Ts gb Ltabs Ltss Lii Lidx'
+    Etab Etss Etab' Etss' Eproj Eproj' ETs ETs' Gd Fl Fl'
+    c tst ca c2 Gs1 G1 s1 h1 s3 hp3 ws v off off' LGs ET ET' Comp Ext Inv Run Ar3 Ev Rv Eoff Eoff' TstA JxT JxT' Before.
+  subst gb.
+  destruct (glets_run proved_lib_st proved_lib_st_ok _ (XTup (map XGlob Ts)) _ _ _ _ _ _ _ _ _ _ _ _ _ _ Gd (okA_globs Ts)
+    Comp Ext Inv Run) as (Gsx & cdc & cx & cb & Gx & sx & hx & Ed & Eb & Rd & RD & InvF & Grx & Rb).
+  destruct (sim_all_ok proved_lib_st proved_lib_st_ok db (XTup (map XGlob Ts)) (okA_globs Ts) _ _ _ _ _ _ Eb) as [Xb _].
+  assert (Extx : ext cx cE) by (eapply ext_trans; eassumption).
+  rewrite glets_ok, RD in Ev.
+  exact (rec_inner_pair db M F cE _ Gs1 G1 c Gsx cdc cx s1 sx h1 hx Gx Gd Ed Extx Inv Rd RD InvF
+    kr tss tabs news news1 fuel projs idx idx' T T' tk tk' kT kT' ts_idx ts_idx' Ts cb c2 s3 hp3 ws v tst off off' eq_refl
+    Ltabs Ltss Lii Lidx' Etab Etss Etab' Etss' Eproj Eproj' ET Fl ET' Fl' ETs ETs' Eb Ext Rb Ar3 Ev Rv Eoff Eoff'
+    TstA JxT JxT' Before).
+Qed.
+
+Timeout 300 Print Assumptions rec_then_pair.
