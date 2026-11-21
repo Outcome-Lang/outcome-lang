@@ -328,3 +328,218 @@ Proof.
     + rewrite nth_error_app2 in Hj by lia. destruct (j - length negs) as [|k] eqn:Ej; cbn in Hj; [| destruct k; discriminate].
       injection Hj as <-. exists gs, vss. rewrite nth_error_app2 by lia. replace (j - length vs) with 0 by lia. auto.
 Qed.
+
+(** ** The ghost globals: each overlaid table as the table it stands for *)
+
+Definition dsel (sel : nglob -> nat) (selo : nglob -> option (nat * nat)) (negs : list nglob) : list ovl :=
+  flat_map (fun x => match selo x with Some (pp, mm) => [mk_ovl (sel x) pp mm (ng_ts x)] | None => [] end) negs.
+
+Lemma dsel_old : forall negs, flat_map ovl_old negs = dsel ng_old ng_oldo negs.
+Proof. reflexivity. Qed.
+Lemma dsel_new : forall negs, flat_map ovl_new negs = dsel ng_new ng_newo negs.
+Proof. reflexivity. Qed.
+
+Lemma in_dsel : forall sel selo negs o, In o (dsel sel selo negs) <->
+  exists x pp mm, In x negs /\ selo x = Some (pp, mm) /\ o = mk_ovl (sel x) pp mm (ng_ts x).
+Proof.
+  intros sel selo negs o. unfold dsel. rewrite in_flat_map. split.
+  - intros [x [Hx Ho]]. destruct (selo x) as [[pp mm]|] eqn:E; [| destruct Ho].
+    destruct Ho as [<- | []]. exists x, pp, mm. auto.
+  - intros [x [pp [mm [Hx [E ->]]]]]. exists x. split; [exact Hx |]. rewrite E. left. reflexivity.
+Qed.
+
+Lemma ghost_ok : forall sel selo negs G (rows : nglob -> list (list value)),
+  (forall x, In x negs -> tab_at G (sel x) (selo x) (rows x)) ->
+  (forall x y, In x negs -> In y negs -> sel x = sel y -> selo x = selo y /\ rows x = rows y) ->
+  orel (dsel sel selo negs) G (gupd (dsel sel selo negs) G) /\
+  (forall x, In x negs -> exists gs, nth_error (gupd (dsel sel selo negs) G) (sel x) = Some (GA gs) /\
+                                 all_some (map row_args gs) = Some (rows x)) /\
+  (forall i, (forall x, In x negs -> sel x <> i) -> nth_error (gupd (dsel sel selo negs) G) i = nth_error G i).
+Proof.
+  intros sel selo negs G rows Ht Hu. set (D := dsel sel selo negs).
+  assert (Hov : forall i o, ovl_of D i = Some o -> exists x pp mm, In x negs /\ selo x = Some (pp, mm) /\ o = mk_ovl (sel x) pp mm (ng_ts x) /\ sel x = i).
+  { intros i o Ho. destruct (ovl_of_in D i o Ho) as [Hin Eb]. apply in_dsel in Hin as [x [pp [mm [Hx [E ->]]]]].
+    exists x, pp, mm. cbn in Eb. auto. }
+  split.
+  { apply gupd_orel. intros i o Ho. destruct (Hov i o Ho) as [x [pp [mm [Hx [E [-> <-]]]]]].
+    pose proof (Ht x Hx) as T. rewrite E in T. cbn [tab_at] in T. destruct T as [B [Pv [M [H1 [H2 [H3 [H4 _]]]]]]].
+    exists B, Pv, M. cbn [ov_p ov_m]. auto. }
+  split.
+  - intros x Hx. pose proof (Ht x Hx) as T. destruct (selo x) as [[pp mm]|] eqn:E; cbn [tab_at] in T.
+    + destruct T as [B [Pv [M [H1 [H2 [H3 [H4 H5]]]]]]].
+      assert (Hof : exists o, ovl_of D (sel x) = Some o).
+      { unfold ovl_of. destruct (find (fun o => Nat.eqb (ov_b o) (sel x)) D) as [o|] eqn:F; [exists o; reflexivity |].
+        exfalso. assert (Hin : In (mk_ovl (sel x) pp mm (ng_ts x)) D) by (apply in_dsel; exists x, pp, mm; auto).
+        pose proof (find_none _ D F _ Hin) as N. cbn in N. rewrite PeanoNat.Nat.eqb_refl in N. discriminate. }
+      destruct Hof as [o Ho]. destruct (Hov _ o Ho) as [y [pp' [mm' [Hy [Ey [-> Es]]]]]].
+      destruct (Hu x y Hx Hy (eq_sym Es)) as [Eo Er]. rewrite E, Ey in Eo. injection Eo as <- <-.
+      exists (oview B Pv M). split; [| exact H5]. rewrite Es in Ho. exact (gupd_some D G _ _ B Pv M Ho H1 H2 H3).
+    + destruct T as [gs [H1 H2]]. exists gs. split; [| exact H2].
+      rewrite gupd_none; [exact H1 |]. destruct (ovl_of D (sel x)) as [o|] eqn:Ho; [| reflexivity].
+      destruct (Hov _ o Ho) as [y [pp [mm [Hy [Ey [_ Es]]]]]]. destruct (Hu x y Hx Hy (eq_sym Es)) as [Eo _].
+      rewrite E, Ey in Eo. discriminate.
+  - intros i Hi. apply gupd_none. destruct (ovl_of D i) as [o|] eqn:Ho; [| reflexivity].
+    destruct (Hov i o Ho) as [x [pp [mm [Hx [_ [_ Es]]]]]]. exfalso. exact (Hi x Hx Es).
+Qed.
+
+(** ** The keys the changed facts of the negated relations give ([K]) *)
+
+Definition kfact (adds dels : db) (negs : list nglob) (w : list value) : Prop :=
+  exists x g c, In x negs /\ (In g adds \/ In g dels) /\ fst g = ng_N x /\ nth_error (snd g) (ng_c x) = Some c /\ w = [c].
+
+Lemma enc_tab_rows : forall ts rows gs g, enc_tab ts rows = Some gs -> In g gs ->
+  exists vs cs, In vs rows /\ g = GT cs /\ row_enc ts vs = Some cs.
+Proof.
+  intros ts rows. induction rows as [|vs rows IH]; intros gs g H Hg; cbn in H.
+  - injection H as <-. destruct Hg.
+  - destruct (row_enc ts vs) as [cs|] eqn:Ec; cbn in H; [| discriminate].
+    destruct (enc_tab ts rows) as [gs'|] eqn:E; unfold enc_tab in E; rewrite E in H; [| discriminate]. injection H as <-.
+    destruct Hg as [<- | Hg]; [exists vs, cs; split; [left; reflexivity | auto] |]. destruct (IH gs' g eq_refl Hg) as [vs' [cs' [H1 H2]]].
+    exists vs', cs'. split; [right; exact H1 | exact H2].
+Qed.
+
+Lemma enc_tab_rows' : forall ts rows gs vs, enc_tab ts rows = Some gs -> In vs rows ->
+  exists cs, In (GT cs) gs /\ row_enc ts vs = Some cs.
+Proof.
+  intros ts rows. induction rows as [|vs0 rows IH]; intros gs vs H Hv; [destruct Hv |]. cbn in H.
+  destruct (row_enc ts vs0) as [cs|] eqn:Ec; cbn in H; [| discriminate].
+  destruct (enc_tab ts rows) as [gs'|] eqn:E; unfold enc_tab in E; rewrite E in H; [| discriminate]. injection H as <-.
+  destruct Hv as [<- | Hv]; [exists cs; split; [left; reflexivity | exact Ec] |].
+  destruct (IH gs' vs eq_refl Hv) as [cs' [H1 H2]]. exists cs'. split; [right; exact H1 | exact H2].
+Qed.
+
+Lemma kbody_fold : forall G x gs acc res, (forall g, In g gs -> exists cs, g = GT cs /\ length cs = length (ng_ts x)) ->
+  foldr_go G [] (kbody x) (GL acc) gs = Some res ->
+  exists out, res = GL (out ++ acc) /\ forall y, In y out <-> exists cs c, In (GT cs) gs /\ nth_error cs (ng_c x) = Some c /\ y = GT [c].
+Proof.
+  intros G x gs. induction gs as [|g gs IH]; intros acc res Hg Hr; cbn [foldr_go] in Hr.
+  - injection Hr as <-. exists []. split; [reflexivity |]. intros y. split; [intros [] | intros [cs [c [[] _]]]].
+  - destruct (foldr_go G [] (kbody x) (GL acc) gs) as [r|] eqn:Ha; [| discriminate].
+    destruct (IH acc r (fun g' Hg' => Hg g' (or_intror Hg')) Ha) as [out [-> Ho]].
+    destruct (Hg g (or_introl eq_refl)) as [cs [-> Lc]].
+    unfold kbody in Hr. rewrite geval_cons, geval_tup in Hr. cbn [gevals] in Hr. rewrite geval_proj in Hr. gsimp Hr.
+    rewrite Lc, PeanoNat.Nat.eqb_refl in Hr.
+    destruct (nth_error cs (ng_c x)) as [c|] eqn:Ec; [| discriminate]. injection Hr as <-.
+    exists (GT [c] :: out). split; [reflexivity |]. intros y. split.
+    + intros [<- | Hy]; [exists cs, c; split; [left; reflexivity | auto] |].
+      apply Ho in Hy as [cs' [c' [H1 H2]]]. exists cs', c'. split; [right; exact H1 | exact H2].
+    + intros [cs' [c' [[E | H1] [H2 ->]]]].
+      * injection E as ->. rewrite Ec in H2. injection H2 as ->. left. reflexivity.
+      * right. apply Ho. exists cs', c'. auto.
+Qed.
+
+Lemma enc_rows_cells : forall G i ts rows v, nth_error G i = Some (raw_rows rows) -> geval G [] (enc_rows i ts) = Some v ->
+  exists gs, v = GL gs /\ enc_tab ts rows = Some gs.
+Proof.
+  intros G i ts rows v Hi Hv. rewrite (enc_rows_val G [] i ts rows Hi) in Hv.
+  destruct (enc_tab ts rows) as [gs|]; [injection Hv as <-; exists gs; auto | discriminate].
+Qed.
+
+
+Lemma key_fwd : forall ts rows gs cs c cell, enc_tab ts rows = Some gs -> In (GT cs) gs -> nth_error cs c = Some cell ->
+  exists vs v, In vs rows /\ nth_error vs c = Some v /\ dec cell = Some v.
+Proof.
+  intros ts rows gs cs c cell E Hc Ec. destruct (enc_tab_rows _ _ _ _ E Hc) as [vs [cs1 [Hv [Ecs Er]]]]. injection Ecs as <-.
+  pose proof (row_enc_decs _ _ _ Er) as Dc. destruct (all_some_nth_error dec cs vs c cell Dc Ec) as [v [Dv Ev]].
+  exists vs, v. auto.
+Qed.
+
+Lemma key_bwd : forall ts rows gs vs c v, enc_tab ts rows = Some gs -> In vs rows -> nth_error vs c = Some v ->
+  exists cs cell, In (GT cs) gs /\ nth_error cs c = Some cell /\ dec cell = Some v.
+Proof.
+  intros ts rows gs vs c v E Hv Ev. destruct (enc_tab_rows' _ _ _ _ E Hv) as [cs [Hcs Er]].
+  pose proof (row_enc_decs _ _ _ Er) as Dcs. destruct (nth_error cs c) as [cell|] eqn:Ec.
+  - exists cs, cell. split; [exact Hcs |]. split; [exact Ec |].
+    destruct (all_some_nth_error dec cs vs c cell Dcs Ec) as [v1 [Dv1 Ev1]]. rewrite Ev in Ev1. injection Ev1 as <-. exact Dv1.
+  - exfalso. apply nth_error_None in Ec. pose proof (decs_length _ _ Dcs) as L1. apply nth_error_Some_length' in Ev. lia.
+Qed.
+
+Definition kgood (y : gv) : Prop := exists c v, y = GT [c] /\ dec c = Some v.
+
+Lemma kgood_args : forall c v, dec c = Some v -> row_args (GT [c]) = Some [v].
+Proof. intros c v H. cbn. unfold decs. cbn. rewrite H. reflexivity. Qed.
+
+(** The keys of one negated relation's encoded rows ([gs], of [rows]). *)
+Lemma keys_of : forall x ts rows gs out, enc_tab ts rows = Some gs ->
+  (forall y, In y out <-> exists cs c, In (GT cs) gs /\ nth_error cs (ng_c x) = Some c /\ y = GT [c]) ->
+  (forall y, In y out -> kgood y) /\
+  (forall w, (exists vs v, In vs rows /\ nth_error vs (ng_c x) = Some v /\ w = [v]) <-> exists y, In y out /\ row_args y = Some w).
+Proof.
+  intros x ts rows gs out E Ho. split.
+  - intros y Hy. apply Ho in Hy as [cs [c [Hc [Ec ->]]]]. destruct (key_fwd _ _ _ _ _ _ E Hc Ec) as [vs [v [_ [_ Dv]]]].
+    exists c, v. auto.
+  - intros w. split.
+    + intros [vs [v [Hv [Ev ->]]]]. destruct (key_bwd _ _ _ _ _ _ E Hv Ev) as [cs [cell [Hcs [Ec Dc]]]].
+      exists (GT [cell]). split; [apply Ho; exists cs, cell; auto | exact (kgood_args _ _ Dc)].
+    + intros [y [Hy Ry]]. apply Ho in Hy as [cs [c [Hc [Ec ->]]]]. destruct (key_fwd _ _ _ _ _ _ E Hc Ec) as [vs [v [Hv [Ev Dv]]]].
+      rewrite (kgood_args _ _ Dv) in Ry. injection Ry as <-. exists vs, v. auto.
+Qed.
+
+Lemma kfold_all : forall G negs adds dels res, StronglySorted flt adds -> StronglySorted flt dels ->
+  (forall x, In x negs -> nth_error G (ng_add x) = Some (raw_rows (rel_args (ng_N x) adds)) /\
+                          nth_error G (ng_del x) = Some (raw_rows (rel_args (ng_N x) dels))) ->
+  geval G [] (fold_right (fun x acc => XFoldR (enc_rows (ng_add x) (ng_ts x)) (XFoldR (enc_rows (ng_del x) (ng_ts x)) acc (kbody x)) (kbody x)) XNil negs) = Some res ->
+  exists L, res = GL L /\ (forall y, In y L -> kgood y) /\
+    (forall w, kfact adds dels negs w <-> exists y, In y L /\ row_args y = Some w).
+Proof.
+  intros G negs adds dels. induction negs as [|x negs IH]; intros res Sa Sd Hx Hr; cbn [fold_right] in Hr.
+  - rewrite gv_nil in Hr. injection Hr as <-. exists []. split; [reflexivity |]. split; [intros y [] |].
+    intros w. split; [intros [x [_ [_ [[] _]]]] | intros [y [[] _]]].
+  - destruct (Hx x (or_introl eq_refl)) as [Ha Hd].
+    rewrite geval_foldr in Hr. rewrite geval_foldr in Hr.
+    destruct (geval G [] (enc_rows (ng_add x) (ng_ts x))) as [va|] eqn:Ea; [| discriminate].
+    destruct (enc_rows_cells G _ _ _ va Ha Ea) as [ga [-> Ega]].
+    destruct (geval G [] (enc_rows (ng_del x) (ng_ts x))) as [vd|] eqn:Ed; [| discriminate].
+    destruct (enc_rows_cells G _ _ _ vd Hd Ed) as [gd [-> Egd]].
+    destruct (geval G [] (fold_right _ XNil negs)) as [vr|] eqn:Er; [| discriminate].
+    destruct (IH vr Sa Sd (fun y Hy => Hx y (or_intror Hy)) eq_refl) as [L [-> [Lg Lm]]].
+    assert (Cell : forall rows gs, enc_tab (ng_ts x) rows = Some gs -> forall g, In g gs -> exists cs, g = GT cs /\ length cs = length (ng_ts x)).
+    { intros rows gs E g Hg. destruct (enc_tab_rows _ _ _ g E Hg) as [vs [cs [_ [-> Ec]]]]. exists cs. split; [reflexivity |].
+      exact (proj1 (row_enc_length _ _ _ Ec)). }
+    destruct (foldr_go G [] (kbody x) (GL L) gd) as [r1|] eqn:H1; [| discriminate].
+    destruct (kbody_fold G x gd L r1 (Cell _ _ Egd) H1) as [od [-> Od]].
+    destruct (kbody_fold G x ga (od ++ L) res (Cell _ _ Ega) Hr) as [oa [-> Oa]].
+    destruct (keys_of x _ _ _ oa Ega Oa) as [Ga Ma]. destruct (keys_of x _ _ _ od Egd Od) as [Gd Md].
+    exists (oa ++ od ++ L). split; [reflexivity |]. split.
+    + intros y Hy. apply in_app_iff in Hy as [Hy | Hy]; [exact (Ga y Hy) |]. apply in_app_iff in Hy as [Hy | Hy]; [exact (Gd y Hy) | exact (Lg y Hy)].
+    + intros w. split.
+      * intros [x1 [g [c [Hx1 [Hg [Eg [Ec Ew]]]]]]]. subst w. destruct Hx1 as [Ex1 | Hx1].
+        -- subst x1. destruct g as [gr gvs]. cbn [fst snd] in Eg, Ec. subst gr.
+           destruct Hg as [Hg | Hg].
+           ++ assert (Hw : exists vs v, In vs (rel_args (ng_N x) adds) /\ nth_error vs (ng_c x) = Some v /\ [c] = [v])
+                by (exists gvs, c; split; [apply in_rel_args, Hg | auto]).
+              destruct (proj1 (Ma [c]) Hw) as [y [Hy Ry]]. exists y. split; [apply in_or_app; left; exact Hy | exact Ry].
+           ++ assert (Hw : exists vs v, In vs (rel_args (ng_N x) dels) /\ nth_error vs (ng_c x) = Some v /\ [c] = [v])
+                by (exists gvs, c; split; [apply in_rel_args, Hg | auto]).
+              destruct (proj1 (Md [c]) Hw) as [y [Hy Ry]]. exists y. split; [apply in_or_app; right; apply in_or_app; left; exact Hy | exact Ry].
+        -- assert (Hw : kfact adds dels negs [c]) by (exists x1, g, c; auto).
+           destruct (proj1 (Lm [c]) Hw) as [y [Hy Ry]].
+           exists y. split; [apply in_or_app; right; apply in_or_app; right; exact Hy | exact Ry].
+      * intros [y [Hy Ry]]. apply in_app_iff in Hy as [Hy | Hy]; [| apply in_app_iff in Hy as [Hy | Hy]].
+        -- destruct (proj2 (Ma w) (ex_intro _ y (conj Hy Ry))) as [vs [v [Hv [Ev Ew]]]]. subst w.
+           exists x, (ng_N x, vs), v. split; [left; reflexivity |]. split; [left; apply in_rel_args, Hv |]. auto.
+        -- destruct (proj2 (Md w) (ex_intro _ y (conj Hy Ry))) as [vs [v [Hv [Ev Ew]]]]. subst w.
+           exists x, (ng_N x, vs), v. split; [left; reflexivity |]. split; [right; apply in_rel_args, Hv |]. auto.
+        -- destruct (proj2 (Lm w) (ex_intro _ y (conj Hy Ry))) as [x1 [g [c [Hx1 H1']]]].
+           exists x1, g, c. split; [right; exact Hx1 | exact H1'].
+Qed.
+
+Theorem kdef_ok : forall G negs kty adds dels v, StronglySorted flt adds -> StronglySorted flt dels ->
+  (forall x, In x negs -> nth_error G (ng_add x) = Some (raw_rows (rel_args (ng_N x) adds)) /\
+                          nth_error G (ng_del x) = Some (raw_rows (rel_args (ng_N x) dels))) ->
+  geval G [] (kdef negs kty) = Some v ->
+  exists ks kv, v = GA ks /\ dl ks kv /\ forall w, In w kv <-> kfact adds dels negs w.
+Proof.
+  intros G negs kty adds dels v Sa Sd Hx Hv. unfold kdef in Hv. rewrite geval_prim in Hv. cbn [gevals] in Hv.
+  rewrite geval_prim in Hv. cbn [gevals] in Hv.
+  destruct (geval G [] (fold_right _ XNil negs)) as [r|] eqn:Er; [| discriminate].
+  destruct (kfold_all G negs adds dels r Sa Sd Hx Er) as [L [-> [Lg Lm]]].
+  cbn [prim_sem] in Hv. injection Hv as <-.
+  assert (GL1 : Forall good_row L).
+  { apply Forall_forall. intros y Hy. destruct (Lg y Hy) as [c [v [-> Dc]]]. exists [c], [v]. split; [reflexivity |].
+    unfold decs. cbn. rewrite Dc. reflexivity. }
+  destruct (sort_rows_ok L GL1) as [SS SI].
+  assert (Gs : Forall good_row (sort_dedup row_cmp L)) by (apply Forall_forall; intros y Hy; apply SI in Hy; exact (proj1 (Forall_forall _ _) GL1 y Hy)).
+  destruct (dl_of _ Gs SS) as [kv Dk]. exists (sort_dedup row_cmp L), kv. split; [reflexivity |]. split; [exact Dk |].
+  intros w. rewrite (dl_in _ _ w Dk), Lm. split; intros [y [Hy Ry]]; exists y; (split; [apply SI; exact Hy | exact Ry]).
+Qed.

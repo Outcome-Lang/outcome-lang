@@ -289,43 +289,59 @@ Definition ovl_new (x : nglob) : list ovl :=
 Definition reenc (ts : list ty) (l : ge) : ge :=
   XFoldR l XNil (XCons (XPrim (PRowEnc ts) [XPrim (PRowDec ts) [XVar 0]]) (XVar 1)).
 
-(** The suffix of one aggregate, its first definition global [b]: each
-    negated relation's changed rows, the facts they may reach ([X]),
-    [P]'s removed and added rows, the candidates before and after, their
-    pairs, then [S], [H] (when some pair changed) and [H]'s length. *)
+(** The changed facts' values at each negated atom's place of [P]'s
+    first variable, as one-column rows ([K]). *)
+Definition kbody (x : nglob) : ge := XCons (XTup [XProj (length (ng_ts x)) (ng_c x) (XVar 0)]) (XVar 1).
+
+Definition kdef (negs : list nglob) (kty : ty) : ge :=
+  XPrim PArr [XPrim (PSortRows [kty]) [fold_right (fun x acc =>
+      XFoldR (enc_rows (ng_add x) (ng_ts x)) (XFoldR (enc_rows (ng_del x) (ng_ts x)) acc (kbody x)) (kbody x)) XNil negs]].
+
+(** The relation name [K]'s rows stand for in the rule finding [X]. *)
+Definition krel : rel := tld 1.
+
+Definition xdef (a : sagg) (tsP : list ty) (ag : aglob) (gK : nat) : ge :=
+  let P := sh_rel (sa_sh a) in
+  match ag_negs ag, tsP with
+  | [], _ | _, [] => empty_tab tsP
+  | _, kty :: _ =>
+      match cg_head (mk_cctx [(P, ag_Pold ag); (krel, gK)] [(P, tsP); (krel, [kty])]) [xrule P krel 1 0 (length tsP)] P XNil with
+      | Some c => c
+      | None => XBail
+      end
+  end.
+
+(** The suffix of one aggregate, its first definition global [b]: [K],
+    the facts the negated atoms may reach ([X]), [P]'s removed and added
+    rows, the candidates before and after, their pairs, then [S], [H]
+    (rebuilt when some pair changed) and [H]'s length. *)
 Definition sgen (a : sagg) (tsP kts hts : list ty) (vt : ty) (zrow : option gv) (ag : aglob) (b : nat) : option (list ge) :=
   let P := sh_rel (sa_sh a) in
   let negs := ag_negs ag in
-  let nn := length negs in
   let tys := (P, tsP) :: map (fun x => (ng_N x, ng_ts x)) negs in
-  let gX := b + nn in
+  let gX := S b in
   let gdP := S gX in let gaP := S gdP in let gCo := S gaP in let gCn := S gCo in
   let gPo := S gCn in let gPn := S gPo in let gS := S gPn in
-  let CX := mk_cctx ((P, ag_Pold ag) :: map (fun jx => (ng_N (snd jx), b + fst jx)) (combine (seq 0 nn) negs)) tys in
   let Co := mk_cctx ((P, gCo) :: map (fun x => (ng_N x, ng_old x)) negs) tys in
   let Cn := mk_cctx ((P, gCn) :: map (fun x => (ng_N x, ng_new x)) negs) tys in
   let nk := sa_nk a in let fk := sa_fk a in let sts := kts ++ [TInt; TInt] in
-  do cX <- (match negs with
-            | [] => Some (empty_tab tsP)
-            | _ => cg_head CX (map (fun x => xrule P (ng_N x) (ng_len x) (ng_c x) (length tsP)) negs) P XNil
-            end);
   do po <- pairs_code Co (sa_rA a) (sh_val (sa_sh a)) kts vt;
   do pn <- pairs_code Cn (sa_rA a) (sh_val (sa_sh a)) kts vt;
   let RB := XPrim PArr [XFoldR (XGlob gPn) (XFoldR (XGlob gPo) (XPrim PToList [XGlob (ag_S ag)]) (supd nk sts fk (-1))) (supd nk sts fk 1)] in
   let HB := XPrim PArr [reenc hts (XPrim PToList [hbuild nk fk zrow (XPrim PToList [XGlob gS])])] in
-  Some (map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_rows (ng_add x) (ng_ts x); enc_rows (ng_del x) (ng_ts x)]]) negs
-        ++ [cX;
-            enc_rows (ag_dP ag) tsP;
-            enc_rows (ag_aP ag) tsP;
-            XPrim PArr [XPrim (PMergeRows tsP) [XGlob gdP; XPrim PToList [XGlob gX]]];
-            XPrim PArr [XPrim (PMergeRows tsP) [XGlob gaP; XPrim (PMinusRows tsP) [XPrim PToList [XGlob gX]; XGlob gdP]]];
-            dsub (flat_map ovl_old negs) po;
-            dsub (flat_map ovl_new negs) pn;
-            XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_S ag)) RB) RB;
-            XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_H ag)) HB) HB;
-            XPrim PLen [XGlob (S gS)]]).
+  Some [kdef negs (hd TUnit tsP);
+        xdef a tsP ag b;
+        enc_rows (ag_dP ag) tsP;
+        enc_rows (ag_aP ag) tsP;
+        XPrim PArr [XPrim (PMergeRows tsP) [XGlob gdP; XPrim PToList [XGlob gX]]];
+        XPrim PArr [XPrim (PMergeRows tsP) [XGlob gaP; XPrim (PMinusRows tsP) [XPrim PToList [XGlob gX]; XGlob gdP]]];
+        dsub (flat_map ovl_old negs) po;
+        dsub (flat_map ovl_new negs) pn;
+        XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_S ag)) RB) RB;
+        XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_H ag)) HB) HB;
+        XPrim PLen [XGlob (S gS)]].
 
-Definition sgen_len (ag : aglob) : nat := 10 + length (ag_negs ag).
+Definition sgen_len : nat := 11.
 
 (** ** The load: each store from the state's facts *)
 
@@ -443,9 +459,9 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
          do hts <- cols D (sa_h a);
          do code <- sgen a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + length sb);
          Some (sb ++ code)) (combine lia ags) (Some []);
-    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len ag) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
+    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
     let snext := flat_map (fun bx => let b := fst bx in let ag := snd bx in
-                             [XGlob (b + length (ag_negs ag) + 7); XGlob (b + length (ag_negs ag) + 8)]) (combine bases ags) in
+                             [XGlob (b + 8); XGlob (b + 9)]) (combine bases ags) in
     let vs := map (vsh Q (n + nc) (S ns)) in
     let step := mk_gprog ([XIf (ne_any (flat_map ag_qin ags)) XBail (XConst GU)] ++ vmapr Q Rp (n + nc) (S ns) ds ++ sfx)
                   (XTup (vs (firstn no items) ++ vs (firstn nc (skipn no items)) ++ nils ns
