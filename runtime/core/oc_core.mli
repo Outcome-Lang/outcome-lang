@@ -13193,9 +13193,11 @@ val ovl_old : nglob -> ovl list
 
 val ovl_new : nglob -> ovl list
 
+val reenc : ty list -> ge -> ge
+
 val sgen :
-  sagg -> ty list -> ty list -> ty -> gv option -> aglob -> int -> ge list
-  option
+  sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob -> int ->
+  ge list option
 
 val sgen_len : aglob -> int
 
@@ -13204,8 +13206,8 @@ val zc_elem : fkind -> ge -> ge
 val srow_of : int -> fkind -> ge -> ge
 
 val lgen :
-  sagg -> ty list -> ty list -> ty -> gv option -> int -> ((rel * ty
-  list) * int) list -> int -> ge list option
+  sagg -> ty list -> ty list -> ty list -> ty -> gv option -> int ->
+  ((rel * ty list) * int) list -> int -> ge list option
 
 val lgen_len : int -> int
 

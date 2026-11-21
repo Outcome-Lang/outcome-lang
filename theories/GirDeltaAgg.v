@@ -285,17 +285,24 @@ Definition ovl_old (x : nglob) : list ovl :=
   match ng_oldo x with Some (pp, mm) => [mk_ovl (ng_old x) pp mm (ng_ts x)] | None => [] end.
 Definition ovl_new (x : nglob) : list ovl :=
   match ng_newo x with Some (pp, mm) => [mk_ovl (ng_new x) pp mm (ng_ts x)] | None => [] end.
+(** Each row of the list [l] decoded and encoded again at columns [ts]:
+    the rows gend's code would make of the same facts' input rows. *)
+Definition reenc (ts : list ty) (l : ge) : ge :=
+  XFoldR l XNil (XCons (XPrim (PRowEnc ts) [XPrim (PRowDec ts) [XVar 0]]) (XVar 1)).
 
-(** The suffix of one aggregate, its first definition global [b]. *)
-Definition sgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (ag : aglob) (b : nat) : option (list ge) :=
+(** The suffix of one aggregate, its first definition global [b]: each
+    negated relation's changed rows, the facts they may reach ([X]),
+    [P]'s removed and added rows, the candidates before and after, their
+    pairs, then [S], [H] (when some pair changed) and [H]'s length. *)
+Definition sgen (a : sagg) (tsP kts hts : list ty) (vt : ty) (zrow : option gv) (ag : aglob) (b : nat) : option (list ge) :=
   let P := sh_rel (sa_sh a) in
   let negs := ag_negs ag in
   let nn := length negs in
   let tys := (P, tsP) :: map (fun x => (ng_N x, ng_ts x)) negs in
-  let gX := S b + nn in
+  let gX := b + nn in
   let gdP := S gX in let gaP := S gdP in let gCo := S gaP in let gCn := S gCo in
   let gPo := S gCn in let gPn := S gPo in let gS := S gPn in
-  let CX := mk_cctx ((P, ag_Pold ag) :: map (fun jx => (ng_N (snd jx), S b + fst jx)) (combine (seq 0 nn) negs)) tys in
+  let CX := mk_cctx ((P, ag_Pold ag) :: map (fun jx => (ng_N (snd jx), b + fst jx)) (combine (seq 0 nn) negs)) tys in
   let Co := mk_cctx ((P, gCo) :: map (fun x => (ng_N x, ng_old x)) negs) tys in
   let Cn := mk_cctx ((P, gCn) :: map (fun x => (ng_N x, ng_new x)) negs) tys in
   let nk := sa_nk a in let fk := sa_fk a in let sts := kts ++ [TInt; TInt] in
@@ -306,9 +313,8 @@ Definition sgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (ag 
   do po <- pairs_code Co (sa_rA a) (sh_val (sa_sh a)) kts vt;
   do pn <- pairs_code Cn (sa_rA a) (sh_val (sa_sh a)) kts vt;
   let RB := XPrim PArr [XFoldR (XGlob gPn) (XFoldR (XGlob gPo) (XPrim PToList [XGlob (ag_S ag)]) (supd nk sts fk (-1))) (supd nk sts fk 1)] in
-  let HB := hbuild nk fk zrow (XPrim PToList [XGlob gS]) in
-  Some ([XIf (ne_any (ag_qin ag)) XBail (XConst GU)]
-        ++ map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_list (ng_add x) (ng_ts x); enc_list (ng_del x) (ng_ts x)]]) negs
+  let HB := XPrim PArr [reenc hts (XPrim PToList [hbuild nk fk zrow (XPrim PToList [XGlob gS])])] in
+  Some (map (fun x => XPrim PArr [XPrim (PMergeRows (ng_ts x)) [enc_list (ng_add x) (ng_ts x); enc_list (ng_del x) (ng_ts x)]]) negs
         ++ [cX;
             enc_list (ag_dP ag) tsP;
             enc_list (ag_aP ag) tsP;
@@ -320,7 +326,7 @@ Definition sgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (ag 
             XMatchL (XGlob gPo) (XMatchL (XGlob gPn) (XGlob (ag_H ag)) HB) HB;
             XPrim PLen [XGlob (S gS)]]).
 
-Definition sgen_len (ag : aglob) : nat := 11 + length (ag_negs ag).
+Definition sgen_len (ag : aglob) : nat := 10 + length (ag_negs ag).
 
 (** ** The load: each store from the state's facts *)
 
@@ -339,7 +345,7 @@ Definition srow_of (nk : nat) (fk : fkind) (row : ge) : ge :=
 (** The load's definitions for one aggregate, from the state rows at the
     load's inputs [qP] and [qNs] (first global [b]): [P]'s and each negated
     relation's table, [A]'s table, [S], [H], [H]'s length. *)
-Definition lgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (qP : nat) (qNs : list (rel * list ty * nat)) (b : nat) : option (list ge) :=
+Definition lgen (a : sagg) (tsP kts hts : list ty) (vt : ty) (zrow : option gv) (qP : nat) (qNs : list (rel * list ty * nat)) (b : nat) : option (list ge) :=
   let P := sh_rel (sa_sh a) in
   let nn := length qNs in
   let gA := S b + nn in
@@ -352,7 +358,7 @@ Definition lgen (a : sagg) (tsP kts : list ty) (vt : ty) (zrow : option gv) (qP 
         ++ map (fun x => XPrim PArr [enc_rows (snd x) (snd (fst x))]) qNs
         ++ [cA;
             XPrim PArr [XFoldR (XPrim PToList [XGlob gA]) XNil (XCons (srow_of nk fk (XVar 0)) (XVar 1))];
-            hbuild nk fk zrow (XPrim PToList [XGlob (S gA)]);
+            XPrim PArr [reenc hts (XPrim PToList [hbuild nk fk zrow (XPrim PToList [XGlob (S gA)])])];
             XPrim PLen [XGlob (S (S gA))]]).
 
 Definition lgen_len (nn : nat) : nat := 5 + nn.
@@ -394,7 +400,7 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
   match gp_main (gk_step g'), gp_defs (gk_dump g'), gp_main (gk_dump g'), gk_load g' with
   | XTup items, [], XTup ditems, mk_gprog lds (XTup litems) =>
     if negb (Nat.eqb (length items) (no + 3 * nc) && Nat.eqb (length ditems) nc && Nat.eqb (length litems) nc) then None else
-    let mv := fun j => if Nat.ltb j (n + nc) then j else j + ns in
+    let mv := fun j => if Nat.ltb j (n + nc) then j else j + S ns in
     let gitem := fun j => option_map mv (glob_of (nth j items XBail)) in
     let lia := combine (seq 0 (length l)) l in
     (* where each aggregate's inputs and stores are *)
@@ -435,13 +441,14 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
          do tsP <- cols D (sh_rel (sa_sh a));
          do kv <- a_types D a;
          let zrow := match sa_zero a with Some c => enc c | None => None end in
-         do code <- sgen a tsP (fst kv) (snd kv) zrow ag (n + nc + ns + nd + length sb);
+         do hts <- cols D (sa_h a);
+         do code <- sgen a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + length sb);
          Some (sb ++ code)) (combine lia ags) (Some []);
-    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len ag) (firstn (fst (fst iag)) ags) (n + nc + ns + nd)) (combine lia ags) in
+    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len ag) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
     let snext := flat_map (fun bx => let b := fst bx in let ag := snd bx in
-                             [XGlob (b + length (ag_negs ag) + 8); XGlob (b + length (ag_negs ag) + 9)]) (combine bases ags) in
-    let vs := map (vsh Q (n + nc) ns) in
-    let step := mk_gprog (vmapr Q Rp (n + nc) ns ds ++ sfx)
+                             [XGlob (b + length (ag_negs ag) + 7); XGlob (b + length (ag_negs ag) + 8)]) (combine bases ags) in
+    let vs := map (vsh Q (n + nc) (S ns)) in
+    let step := mk_gprog ([XIf (ne_any (flat_map ag_qin ags)) XBail (XConst GU)] ++ vmapr Q Rp (n + nc) (S ns) ds ++ sfx)
                   (XTup (vs (firstn no items) ++ vs (firstn nc (skipn no items)) ++ nils ns
                          ++ vs (firstn nc (skipn (no + nc) items)) ++ nils ns
                          ++ vs (skipn (no + 2 * nc) items) ++ snext)) in
@@ -455,7 +462,8 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
          do kv <- a_types D a;
          let zrow := match sa_zero a with Some c => enc c | None => None end in
          do qNs <- all_some (map (fun nps => option_map (fun ts => (fst nps, ts, sj (fst nps))) (cols D (fst nps))) (negs (sh_rest (sa_sh a))));
-         do code <- lgen a tsP (fst kv) (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
+         do hts <- cols D (sa_h a);
+         do code <- lgen a tsP (fst kv) hts (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
          Some (sb ++ code)) lia (Some []);
     let lbases := map (fun ia => fold_left (fun acc a => acc + lgen_len (length (negs (sh_rest (sa_sh a))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
     let lnext := flat_map (fun bx => let b := fst bx in let a := snd bx in

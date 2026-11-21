@@ -74368,16 +74368,22 @@ let ovl_new x =
     { ov_b = x.ng_new; ov_p = pp; ov_m = mm0; ov_ts = x.ng_ts } :: []
   | None -> []
 
-(** val sgen :
-    sagg -> ty list -> ty list -> ty -> gv option -> aglob -> int -> ge list
-    option **)
+(** val reenc : ty list -> ge -> ge **)
 
-let sgen a tsP kts vt0 zrow ag b0 =
+let reenc ts l0 =
+  XFoldR (l0, XNil, (XCons ((XPrim ((PRowEnc ts), ((XPrim ((PRowDec ts),
+    ((XVar 0) :: []))) :: []))), (XVar (Stdlib.Int.succ 0)))))
+
+(** val sgen :
+    sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob -> int
+    -> ge list option **)
+
+let sgen a tsP kts hts vt0 zrow ag b0 =
   let p = (sa_sh a).sh_rel in
   let negs0 = ag.ag_negs in
   let nn = length negs0 in
   let tys = (p, tsP) :: (List.map (fun x -> (x.ng_N, x.ng_ts)) negs0) in
-  let gX = add (Stdlib.Int.succ b0) nn in
+  let gX = add b0 nn in
   let gdP = Stdlib.Int.succ gX in
   let gaP = Stdlib.Int.succ gdP in
   let gCo = Stdlib.Int.succ gaP in
@@ -74386,8 +74392,7 @@ let sgen a tsP kts vt0 zrow ag b0 =
   let gPn = Stdlib.Int.succ gPo in
   let gS = Stdlib.Int.succ gPn in
   let cX = { cc_tab = ((p,
-    ag.ag_Pold) :: (List.map (fun jx -> ((snd jx).ng_N,
-                     (add (Stdlib.Int.succ b0) (fst jx))))
+    ag.ag_Pold) :: (List.map (fun jx -> ((snd jx).ng_N, (add b0 (fst jx))))
                      (combine (seq 0 nn) negs0)));
     cc_ty = tys }
   in
@@ -74416,38 +74421,38 @@ let sgen a tsP kts vt0 zrow ag b0 =
           (supd nk sts fk (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)))),
           (supd nk sts fk Big_int_Z.unit_big_int))) :: []))
         in
-        let hB = hbuild nk fk zrow (XPrim (PToList, ((XGlob gS) :: []))) in
+        let hB = XPrim (PArr,
+          ((reenc hts (XPrim (PToList,
+             ((hbuild nk fk zrow (XPrim (PToList, ((XGlob gS) :: [])))) :: [])))) :: []))
+        in
         Some
-        (List.append ((XIf0 ((ne_any ag.ag_qin), XBail, (XConst GU))) :: [])
-          (List.append
-            (List.map (fun x -> XPrim (PArr, ((XPrim ((PMergeRows x.ng_ts),
-              ((enc_list x.ng_add x.ng_ts) :: ((enc_list x.ng_del x.ng_ts) :: [])))) :: [])))
-              negs0)
-            (cX0 :: ((enc_list ag.ag_dP tsP) :: ((enc_list ag.ag_aP tsP) :: ((XPrim
-            (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gdP) :: ((XPrim
-            (PToList, ((XGlob gX) :: []))) :: [])))) :: []))) :: ((XPrim
-            (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gaP) :: ((XPrim
-            ((PMinusRows tsP), ((XPrim (PToList, ((XGlob
-            gX) :: []))) :: ((XGlob
-            gdP) :: [])))) :: [])))) :: []))) :: ((dsub
-                                                    (List.concat_map ovl_old
-                                                      negs0)
-                                                    po) :: ((dsub
-                                                              (List.concat_map
-                                                                ovl_new negs0)
-                                                              pn) :: ((XMatchL
-            ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_S), rB)),
-            rB)) :: ((XMatchL ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob
-            ag.ag_H), hB)), hB)) :: ((XPrim (PLen, ((XGlob (Stdlib.Int.succ
-            gS)) :: []))) :: [])))))))))))))))
+        (List.append
+          (List.map (fun x -> XPrim (PArr, ((XPrim ((PMergeRows x.ng_ts),
+            ((enc_list x.ng_add x.ng_ts) :: ((enc_list x.ng_del x.ng_ts) :: [])))) :: [])))
+            negs0)
+          (cX0 :: ((enc_list ag.ag_dP tsP) :: ((enc_list ag.ag_aP tsP) :: ((XPrim
+          (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gdP) :: ((XPrim (PToList,
+          ((XGlob gX) :: []))) :: [])))) :: []))) :: ((XPrim (PArr, ((XPrim
+          ((PMergeRows tsP), ((XGlob gaP) :: ((XPrim ((PMinusRows tsP),
+          ((XPrim (PToList, ((XGlob gX) :: []))) :: ((XGlob
+          gdP) :: [])))) :: [])))) :: []))) :: ((dsub
+                                                  (List.concat_map ovl_old
+                                                    negs0)
+                                                  po) :: ((dsub
+                                                            (List.concat_map
+                                                              ovl_new negs0)
+                                                            pn) :: ((XMatchL
+          ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_S), rB)),
+          rB)) :: ((XMatchL ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob
+          ag.ag_H), hB)), hB)) :: ((XPrim (PLen, ((XGlob (Stdlib.Int.succ
+          gS)) :: []))) :: []))))))))))))))
 
 (** val sgen_len : aglob -> int **)
 
 let sgen_len ag =
   add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))
-    (length ag.ag_negs)
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (length ag.ag_negs)
 
 (** val zc_elem : fkind -> ge -> ge **)
 
@@ -74471,10 +74476,10 @@ let srow_of nk fk row =
       0)) :: ((zc_elem fk (XVar 0)) :: [])))))) :: [])))
 
 (** val lgen :
-    sagg -> ty list -> ty list -> ty -> gv option -> int -> ((rel * ty
-    list) * int) list -> int -> ge list option **)
+    sagg -> ty list -> ty list -> ty list -> ty -> gv option -> int ->
+    ((rel * ty list) * int) list -> int -> ge list option **)
 
-let lgen a tsP kts vt0 zrow qP qNs b0 =
+let lgen a tsP kts hts vt0 zrow qP qNs b0 =
   let p = (sa_sh a).sh_rel in
   let nn = length qNs in
   let gA = add (Stdlib.Int.succ b0) nn in
@@ -74496,9 +74501,10 @@ let lgen a tsP kts vt0 zrow qP qNs b0 =
           ((enc_rows (snd x) (snd (fst x))) :: []))) qNs)
         (cA :: ((XPrim (PArr, ((XFoldR ((XPrim (PToList, ((XGlob
         gA) :: []))), XNil, (XCons ((srow_of nk fk (XVar 0)), (XVar
-        (Stdlib.Int.succ
-        0)))))) :: []))) :: ((hbuild nk fk zrow (XPrim (PToList, ((XGlob
-                               (Stdlib.Int.succ gA)) :: [])))) :: ((XPrim
+        (Stdlib.Int.succ 0)))))) :: []))) :: ((XPrim (PArr,
+        ((reenc hts (XPrim (PToList,
+           ((hbuild nk fk zrow (XPrim (PToList, ((XGlob (Stdlib.Int.succ
+              gA)) :: [])))) :: [])))) :: []))) :: ((XPrim
         (PLen, ((XGlob (Stdlib.Int.succ (Stdlib.Int.succ
         gA))) :: []))) :: [])))))))
 
@@ -74628,7 +74634,7 @@ let genda fuel p =
                    else let mv = fun j ->
                           if (fun (a : int) b -> a < b) j (add n0 nc)
                           then j
-                          else add j ns
+                          else add j (Stdlib.Int.succ ns)
                         in
                         let gitem = fun j ->
                           option_map mv (glob_of0 (nth j items XBail))
@@ -74787,14 +74793,18 @@ let genda fuel p =
                                            | Some c -> enc c
                                            | None -> None
                                          in
-                                         obind
-                                           (sgen a tsP (fst kv) (snd kv) zrow
-                                             ag
-                                             (add
-                                               (add (add (add n0 nc) ns) nd)
-                                               (length sb)))
-                                           (fun code0 -> Some
-                                           (List.append sb code0))))))
+                                         obind (cols d (sa_h a)) (fun hts ->
+                                           obind
+                                             (sgen a tsP (fst kv) hts
+                                               (snd kv) zrow ag
+                                               (add
+                                                 (add
+                                                   (add (add n0 nc)
+                                                     (Stdlib.Int.succ ns))
+                                                   nd)
+                                                 (length sb)))
+                                             (fun code0 -> Some
+                                             (List.append sb code0)))))))
                                    (combine lia ags) (Some []))
                                  (fun sfx ->
                                  let bases =
@@ -74802,7 +74812,10 @@ let genda fuel p =
                                      fold_left (fun acc ag ->
                                        add acc (sgen_len ag))
                                        (firstn (fst (fst iag)) ags)
-                                       (add (add (add n0 nc) ns) nd))
+                                       (add
+                                         (add (add n0 nc) (Stdlib.Int.succ
+                                           ns))
+                                         nd))
                                      (combine lia ags)
                                  in
                                  let snext =
@@ -74814,20 +74827,29 @@ let genda fuel p =
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
-                                       (Stdlib.Int.succ (Stdlib.Int.succ
-                                       0)))))))))) :: ((XGlob
+                                       (Stdlib.Int.succ 0))))))))) :: ((XGlob
                                      (add (add b0 (length ag.ag_negs))
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
-                                       (Stdlib.Int.succ 0))))))))))) :: []))
+                                       0)))))))))) :: []))
                                      (combine bases ags)
                                  in
-                                 let vs = List.map (vsh q0 (add n0 nc) ns) in
+                                 let vs =
+                                   List.map
+                                     (vsh q0 (add n0 nc) (Stdlib.Int.succ ns))
+                                 in
                                  let step0 = { gp_defs =
-                                   (List.append
-                                     (vmapr q0 rp (add n0 nc) ns ds) sfx);
+                                   (List.append ((XIf0
+                                     ((ne_any
+                                        (List.concat_map (fun a -> a.ag_qin)
+                                          ags)),
+                                     XBail, (XConst GU))) :: [])
+                                     (List.append
+                                       (vmapr q0 rp (add n0 nc)
+                                         (Stdlib.Int.succ ns) ds)
+                                       sfx));
                                    gp_main = (XTup
                                    (List.append (vs (firstn no items))
                                      (List.append
@@ -74870,13 +74892,15 @@ let genda fuel p =
                                                    (cols d (fst nps)))
                                                  (negs (sa_sh a).sh_rest)))
                                              (fun qNs ->
-                                             obind
-                                               (lgen a tsP (fst kv) (snd kv)
-                                                 zrow (sj p0) qNs
-                                                 (add (add (add nc ns) nl)
-                                                   (length sb)))
-                                               (fun code0 -> Some
-                                               (List.append sb code0)))))))
+                                             obind (cols d (sa_h a))
+                                               (fun hts ->
+                                               obind
+                                                 (lgen a tsP (fst kv) hts
+                                                   (snd kv) zrow (sj p0) qNs
+                                                   (add (add (add nc ns) nl)
+                                                     (length sb)))
+                                                 (fun code0 -> Some
+                                                 (List.append sb code0))))))))
                                      lia (Some []))
                                    (fun lsfx ->
                                    let lbases =
