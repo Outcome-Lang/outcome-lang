@@ -167,3 +167,116 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions tup_birth.
+
+(** ** A let's body: its run, from the bound value *)
+
+Theorem let_body_run : forall L, lib_ok alloc L -> forall db Gs Rs a b c t code c' M F cE G rho s st hp sf stf,
+  okA a = true -> okA b = true -> cexp L db Gs Rs (XLet a b) c = Some (t, code, c') -> ext c' cE ->
+  minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists ta k c2 cb va hb sb,
+    cexp L db Gs ((ta, k) :: Rs) b c2 = Some (t, cb, c') /\
+    minv L db M cE Gs ((ta, k) :: Rs) G (va :: rho) (length (c_locals c2)) hb sb /\
+    grown (length (c_locals c)) hp s hb sb /\
+    seq (step M (exec F M)) cb sb st = ONormal sf stf /\ geval G rho a = Some va.
+Proof.
+  intros L Lib db Gs Rs a b c t code c' M F cE G rho s st hp sf stf Ga Gb Comp Ext Inv Run.
+  cbn [cexp] in Comp.
+  destruct (cexp L db Gs Rs a c) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+  unfold fresh in Comp. cbn [fst snd] in Comp.
+  destruct (cexp L db Gs ((ta, length (c_locals c1)) :: Rs) b
+             (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) as [[[tb cb] c3]|] eqn:E2;
+    [| discriminate].
+  injection Comp as <- <- <-.
+  destruct (sim_all_ok L Lib db a Ga _ _ _ _ _ _ E1) as [X1 W1].
+  destruct (sim_all_ok L Lib db b Gb _ _ _ _ _ _ E2) as [X2 _].
+  assert (X12 : ext c1 (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) by apply ext_fresh.
+  assert (He2 : ext (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)) cE) by (eapply ext_trans; eassumption).
+  assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
+  assert (L01 : (length (c_locals c) <= length (c_locals c1))%nat) by (apply ext_length, X1).
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R').
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (W1 M F G rho s st hp cE He1 Inv) R1) as (Ht1 & hp1 & Gr1 & va & wsa & Eva & St1 & Ra).
+  subst st1.
+  pose proof (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Inv L01 Ht1 Gr1) as Hi1.
+  destruct (fresh_at (s_locals s1) c1 (flat ta) cE Ht1 He2) as [Lk Tk].
+  destruct (cl_run_app _ _ _ _ _ _ _ _ R') as (s2 & st2 & R2 & R3).
+  assert (Wb : wp M (exec F M) (set_vars (length (c_locals c1)) (nflat ta)) s1 (rev wsa ++ st)
+    (fun s' st' => st' = st /\ exists ls2, s' = with_locals s1 ls2 /\ map typeof ls2 = map typeof (s_locals s1) /\
+       frame (length (c_locals c1)) (s_locals s1) ls2 /\ lslice ls2 (length (c_locals c1)) (nflat ta) = wsa)).
+  { apply (wp_bind M (exec F M) (nflat ta) (length (c_locals c1)) wsa s1 st);
+      [exact (rflat_length _ _ _ _ _ Ra) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Ra) |].
+    intros ls2 T2 O2 S2. split; [reflexivity |]. exists ls2. split; [reflexivity |]. split; [exact T2 |].
+    split; [intros i Hi'; apply O2; lia | exact S2]. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ Wb R2) as (-> & ls2 & -> & T2 & F2 & S2).
+  assert (Hi2 : minv L db M cE Gs ((ta, length (c_locals c1)) :: Rs) G (va :: rho)
+                  (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)))) hp1 (with_locals s1 ls2)).
+  { replace (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))))
+      with (length (c_locals c1) + nflat ta)%nat by (cbn; rewrite length_app; reflexivity).
+    apply (minv_bind _ _ _ _ _ _ _ _ (length (c_locals c1))); [exact Hi1 | lia | exact T2 | exact F2 |].
+    unfold gloc. rewrite S2. exact Ra. }
+  exists ta, (length (c_locals c1)), (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)), cb, va, hp1,
+    (with_locals s1 ls2).
+  split; [exact E2 |]. split; [exact Hi2 |].
+  split.
+  { eapply grown_trans; [exact L01 | exact Gr1 |].
+    apply grown_locals; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi1) | exact F2]. }
+  split; [exact R3 | exact Eva].
+Qed.
+
+Theorem glet_body_run : forall L, lib_ok alloc L -> forall db Gs Rs a b c t code c' M F cE G rho s st hp sf stf,
+  okA a = true -> okA b = true -> cexp L db Gs Rs (XGLet a b) c = Some (t, code, c') -> ext c' cE ->
+  minv L db M cE Gs Rs G rho (length (c_locals c)) hp s ->
+  seq (step M (exec F M)) code s st = ONormal sf stf ->
+  exists ta k c1 ca c2 cb va wsa s1 hb sb,
+    cexp L db Gs Rs a c = Some (ta, ca, c1) /\ ext c1 cE /\
+    seq (step M (exec F M)) ca s st = ONormal s1 (rev wsa ++ st) /\
+    cexp L db (Gs ++ [(ta, k)]) Rs b c2 = Some (t, cb, c') /\
+    minv L db M cE (Gs ++ [(ta, k)]) Rs (G ++ [va]) rho (length (c_locals c2)) hb sb /\
+    grown (length (c_locals c)) hp s hb sb /\
+    seq (step M (exec F M)) cb sb st = ONormal sf stf /\ geval G rho a = Some va /\
+    lslice (s_locals sb) k (nflat ta) = wsa /\ s_mem sb = s_mem s1.
+Proof.
+  intros L Lib db Gs Rs a b c t code c' M F cE G rho s st hp sf stf Ga Gb Comp Ext Inv Run.
+  cbn [cexp] in Comp.
+  destruct (cexp L db Gs Rs a c) as [[[ta ca] c1]|] eqn:E1; [| discriminate].
+  unfold fresh in Comp. cbn [fst snd] in Comp.
+  destruct (cexp L db (Gs ++ [(ta, length (c_locals c1))]) Rs b
+             (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) as [[[tb cb] c3]|] eqn:E2;
+    [| discriminate].
+  injection Comp as <- <- <-.
+  destruct (sim_all_ok L Lib db a Ga _ _ _ _ _ _ E1) as [X1 W1].
+  destruct (sim_all_ok L Lib db b Gb _ _ _ _ _ _ E2) as [X2 _].
+  assert (X12 : ext c1 (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) by apply ext_fresh.
+  assert (He2 : ext (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)) cE) by (eapply ext_trans; eassumption).
+  assert (He1 : ext c1 cE) by (eapply ext_trans; [exact X12 | exact He2]).
+  assert (L01 : (length (c_locals c) <= length (c_locals c1))%nat) by (apply ext_length, X1).
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & R1 & R').
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (W1 M F G rho s st hp cE He1 Inv) R1) as (Ht1 & hp1 & Gr1 & va & wsa & Eva & St1 & Ra).
+  subst st1.
+  pose proof (minv_after _ _ _ _ _ _ _ _ _ _ _ _ _ _ Inv L01 Ht1 Gr1) as Hi1.
+  destruct (fresh_at (s_locals s1) c1 (flat ta) cE Ht1 He2) as [Lk Tk].
+  destruct (cl_run_app _ _ _ _ _ _ _ _ R') as (s2 & st2 & R2 & R3).
+  assert (Wb : wp M (exec F M) (set_vars (length (c_locals c1)) (nflat ta)) s1 (rev wsa ++ st)
+    (fun s' st' => st' = st /\ exists ls2, s' = with_locals s1 ls2 /\ map typeof ls2 = map typeof (s_locals s1) /\
+       frame (length (c_locals c1)) (s_locals s1) ls2 /\ lslice ls2 (length (c_locals c1)) (nflat ta) = wsa)).
+  { apply (wp_bind M (exec F M) (nflat ta) (length (c_locals c1)) wsa s1 st);
+      [exact (rflat_length _ _ _ _ _ Ra) | exact Lk | unfold nflat; rewrite Tk; symmetry; exact (rflat_shape _ _ _ _ _ Ra) |].
+    intros ls2 T2 O2 S2. split; [reflexivity |]. exists ls2. split; [reflexivity |]. split; [exact T2 |].
+    split; [intros i Hi'; apply O2; lia | exact S2]. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ Wb R2) as (-> & ls2 & -> & T2 & F2 & S2).
+  assert (Hi2 : minv L db M cE (Gs ++ [(ta, length (c_locals c1))]) Rs (G ++ [va]) rho
+                  (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)))) hp1 (with_locals s1 ls2)).
+  { replace (length (c_locals (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))))
+      with (length (c_locals c1) + nflat ta)%nat by (cbn; rewrite length_app; reflexivity).
+    eapply minv_bindg'; [exact Hi1 | lia | exact T2 | exact F2 |]. unfold gloc. rewrite S2. exact Ra. }
+  exists ta, (length (c_locals c1)), c1, ca, (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1)), cb, va, wsa, s1, hp1,
+    (with_locals s1 ls2).
+  split; [reflexivity |]. split; [exact He1 |]. split; [exact R1 |]. split; [exact E2 |]. split; [exact Hi2 |].
+  split.
+  { eapply grown_trans; [exact L01 | exact Gr1 |].
+    apply grown_locals; [exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Hi1) | exact F2]. }
+  split; [exact R3 |]. split; [exact Eva |]. split; [exact S2 | reflexivity].
+Qed.
+
+Timeout 300 Print Assumptions let_body_run.
+Timeout 300 Print Assumptions glet_body_run.
