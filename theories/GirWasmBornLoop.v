@@ -20,12 +20,6 @@ Local Open Scope N_scope.
 Set Default Timeout 60.
 
 
-(** The words of the array field at [off] of the record [ws]. *)
-Definition fwords (m : N -> byte) (ws : list val) (off : N) : list val :=
-  match ws with
-  | [V32 r] => [V32 (ld m (Z.to_N r + off) 4); V32 (ld m (Z.to_N r + off + 4) 4)]
-  | _ => []
-  end.
 
 Lemma fsRs_app : forall a b m lim ts1 ws1 vs1 ts2 ws2 vs2,
   fsRs a b m lim ts1 ws1 vs1 -> fsRs a b m lim ts2 ws2 vs2 ->
@@ -473,8 +467,6 @@ Timeout 300 Print Assumptions glet_body_run.
 (** ** A loop over a record of tables: one field's array, born in the loop or the start's *)
 
 
-Definition rlo (w : list val) : N := match w with [V32 p; V32 _] => Z.to_N p | _ => 0 end.
-Definition rhi (sz : N) (w : list val) : N := match w with [V32 p; V32 c] => Z.to_N p + sz * Z.to_N c | _ => 0 end.
 
 (** The field's array: the start's, or born at or above [h0] with the record [fsR] against it. *)
 Definition lprov (h0 : N) (W0 : list val) (sz off : N) (ta : gty) (m : N -> byte) (hp : N) (ws : list val) (v : gv) : Prop :=

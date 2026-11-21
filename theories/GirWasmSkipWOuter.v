@@ -240,6 +240,17 @@ Qed.
 Timeout 300 Print Assumptions tsf_ty_A.
 Timeout 300 Print Assumptions jc_tup3_fb.
 
+
+(** The words of the array field at [off] of the record [ws]. *)
+Definition fwords (m : N -> byte) (ws : list val) (off : N) : list val :=
+  match ws with
+  | [V32 r] => [V32 (ld m (Z.to_N r + off) 4); V32 (ld m (Z.to_N r + off + 4) 4)]
+  | _ => []
+  end.
+
+Definition rlo (w : list val) : N := match w with [V32 p; V32 _] => Z.to_N p | _ => 0 end.
+Definition rhi (sz : N) (w : list val) : N := match w with [V32 p; V32 c] => Z.to_N p + sz * Z.to_N c | _ => 0 end.
+
 (** ** The rows' types of a head's table: never a nothing column *)
 
 Definition nobot (a : list gty) : bool := forallb (fun t => negb (is_bot t)) a.
