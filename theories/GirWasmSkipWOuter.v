@@ -14,7 +14,8 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   GirWasmCarried GirWasmCarriedStateOrigin GirWasmCarriedStateAlloc GirWasmPrimAll
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
   GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmCarriedStateShape GirWasmCarriedLoadX WasmLibStRAll GirWasmDefinitionTrace GirWasmBorn GirWasmCarriedLoadClose
-  GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmCarriedLoadObl GirWasmSkipWTables.
+  GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmCarriedLoadObl GirWasmSkipWTables
+  GirWasmTickOut GirWasmCarriedLoad.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -382,6 +383,181 @@ Proof.
     injection E as <- _. reflexivity.
   - unfold st_inst in H. destruct x; try (destruct (arr_ptr_ready _); [injection H as <- _; reflexivity | discriminate]).
     injection H as <- _. reflexivity.
+Qed.
+
+Lemma tup_globs_run : forall Lb db Gs gl c ts cm c2 M F cE s st sf stf hp
+    (kl : nat -> nat) (ptr cnt : nat -> Z) (rws : nat -> gv),
+  cexp Lb db Gs [] (XTup (map XGlob gl)) c = Some (YT ts, cm, c2) ->
+  ext c2 cE -> nth_error (wm_funcs M) 0 = Some alloc ->
+  map typeof (s_locals s) = c_locals cE -> arena (s_globals s) (s_mem s) hp ->
+  (forall d g, nth_error gl d = Some g -> exists te, nth_error Gs g = Some (YA te, kl d) /\
+     lslice (s_locals s) (kl d) 2 = [V32 (ptr d); V32 (cnt d)] /\
+     rflat (mem_bytes (s_mem s)) hp (YA te) [V32 (ptr d); V32 (cnt d)] (rws d)) ->
+  seq (step M (exec F M)) cm s st = ONormal sf stf ->
+  stf = V32 (Z.of_N hp) :: st /\ map typeof (s_locals sf) = c_locals cE /\
+  grown (List.length (c_locals c)) hp s (hp + msize (YT ts)) sf /\
+  List.length ts = List.length gl /\
+  forall d g te, nth_error gl d = Some g -> nth_error Gs g = Some (YA te, kl d) ->
+    exists off, nth_error ts d = Some (YA te) /\ nth_error (offsets 0 ts) d = Some off /\
+      ld (mem_bytes (s_mem sf)) (hp + off) 4 = ptr d /\
+      ld (mem_bytes (s_mem sf)) (hp + off + 4) 4 = cnt d.
+Proof.
+  intros Lb db Gs gl c ts cm c2 M F cE s st sf stf hp kl ptr cnt rws Comp Ext Alloc Types Arena Glob Run.
+  rewrite cexp_tup in Comp.
+  destruct (cexps Lb db Gs [] (map XGlob gl) c) as [[[ts1 codes] c1]|] eqn:Es;
+    [| discriminate].
+  cbn beta iota in Comp.
+  destruct (mk_record ts1 c1) as [mk c2'] eqn:Em. injection Comp as -> <- <-.
+  destruct (cexps_globs _ _ _ _ _ _ _ _ _ Es) as (-> & Lts & kks & Lk & Fk & ->).
+  (* each field: its type, its locals and its value *)
+  assert (At : forall d t kk, nth_error ts d = Some t -> nth_error kks d = Some kk ->
+    exists g te, nth_error gl d = Some g /\ t = YA te /\ kk = kl d /\
+      nth_error Gs g = Some (YA te, kl d) /\
+      lslice (s_locals s) (kl d) 2 = [V32 (ptr d); V32 (cnt d)] /\
+      rflat (mem_bytes (s_mem s)) hp (YA te) [V32 (ptr d); V32 (cnt d)] (rws d)).
+  { intros d t kk Et Ek.
+    destruct (nth_error gl d) as [g|] eqn:Eg; [| apply nth_error_None in Eg; apply nth_error_Some_length' in Et; lia].
+    pose proof (cl_Forall2_nth _ _ _ _ _ _ Fk Eg (nth_error_combine' ts kks d t kk Et Ek)) as Gg.
+    destruct (Glob d g Eg) as (te & Gg' & Ids & Val).
+    rewrite Gg in Gg'. injection Gg' as -> ->.
+    exists g, te. auto 7. }
+  set (tks := combine ts kks).
+  set (wss := map (fun tk => lslice (s_locals s) (snd tk) (nflat (fst tk))) tks).
+  assert (Ltks : List.length tks = List.length ts) by (unfold tks; rewrite length_combine; lia).
+  assert (Wd : forall d t kk, nth_error ts d = Some t -> nth_error kks d = Some kk ->
+    exists te, t = YA te /\ nth_error wss d = Some [V32 (ptr d); V32 (cnt d)]).
+  { intros d t kk Et Ek. destruct (At d t kk Et Ek) as (g & te & _ & -> & -> & _ & Ids & _).
+    exists te. split; [reflexivity |].
+    unfold wss, tks. rewrite nth_error_map, (nth_error_combine' ts kks d (YA te) (kl d) Et Ek).
+    cbn [fst snd]. rewrite <- Ids. reflexivity. }
+  assert (Lkt : forall d t, nth_error ts d = Some t -> exists kk, nth_error kks d = Some kk).
+  { intros d t Et. destruct (nth_error kks d) as [kk|] eqn:Ek; [eauto |].
+    apply nth_error_None in Ek. apply nth_error_Some_length' in Et. lia. }
+  (* the globals onto the stack *)
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Run) as (s1 & st1 & Run1 & Run2).
+  assert (W1 : wp M (exec F M) (concat (map (fun tk => get_vars (snd tk) (nflat (fst tk))) tks) ++ [])
+    s st (fun s' st' => s' = s /\ st' = rev (concat wss) ++ st)).
+  { apply globs_wp; [| apply wp_nil; split; reflexivity].
+    apply Forall_forall. intros [t kk] Hin. apply In_nth_error in Hin as [d Ed].
+    unfold tks in Ed.
+    destruct (nth_error ts d) as [t'|] eqn:Et;
+      [| apply nth_error_None in Et; apply nth_error_Some_length' in Ed; rewrite length_combine in Ed; lia].
+    destruct (Lkt d t' Et) as [kk' Ek].
+    rewrite (nth_error_combine' ts kks d t' kk' Et Ek) in Ed. injection Ed as <- <-.
+    destruct (At d t' kk' Et Ek) as (g & te & _ & -> & -> & _ & Ids & _).
+    cbn [fst snd]. assert (L2 : List.length (lslice (s_locals s) (kl d) 2) = 2%nat) by (rewrite Ids; reflexivity).
+    unfold lslice in L2. rewrite length_firstn, length_skipn in L2. cbn. lia. }
+  rewrite app_nil_r in W1.
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ W1 Run1) as [-> ->].
+  (* the record *)
+  set (vs := map (fun d => rws d) (List.seq 0 (List.length ts))).
+  assert (Ya : Forall (fun t => exists te, t = YA te) ts).
+  { apply Forall_forall. intros t Hin. apply In_nth_error in Hin as [d Et].
+    destruct (Lkt d t Et) as [kk Ek]. destruct (Wd d t kk Et Ek) as (te & -> & _). eauto. }
+  assert (Tys : Forall2 (fun t ws => map typeof ws = flat t) ts wss).
+  { apply Forall2_nth_intro; [unfold wss; rewrite length_map; lia |].
+    intros d t ws Et Ews. destruct (Lkt d t Et) as [kk Ek].
+    destruct (Wd d t kk Et Ek) as (te & -> & Ews'). rewrite Ews in Ews'. injection Ews' as ->.
+    reflexivity. }
+  destruct (mk_record_ok ts c mk c2' Em) as [Xm _].
+  pose proof (mk_record_words ts c mk c2' Em M F s st hp cE wss vs Ext Alloc Types Arena Ya Tys
+    ltac:(unfold vs; rewrite length_map, length_seq; reflexivity)) as Wm.
+  assert (Vals : forall d t ws v, nth_error ts d = Some t -> nth_error wss d = Some ws ->
+    nth_error vs d = Some v -> rflat (mem_bytes (s_mem s)) hp t ws v).
+  { intros d t ws v Et Ews Ev. destruct (Lkt d t Et) as [kk Ek].
+    destruct (At d t kk Et Ek) as (g & te & _ & -> & -> & _ & _ & Val).
+    destruct (Wd d (YA te) (kl d) Et Ek) as (te' & _ & Ews'). rewrite Ews in Ews'. injection Ews' as ->.
+    unfold vs in Ev. rewrite nth_error_map, (nth_error_seq' 0 _ d (nth_error_Some_length' _ _ _ Et)) in Ev.
+    injection Ev as <-. exact Val. }
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wm Vals) Run2) as (T2 & G2 & -> & Fields).
+  split; [reflexivity |]. split; [exact T2 |]. split; [exact G2 |]. split; [exact Lts |].
+  intros d g te Eg Gg.
+  destruct (nth_error ts d) as [t|] eqn:Et; [| apply nth_error_None in Et; apply nth_error_Some_length' in Eg; lia].
+  destruct (Lkt d t Et) as [kk Ek].
+  destruct (At d t kk Et Ek) as (g' & te' & Eg' & -> & -> & Gg' & _ & Val).
+  rewrite Eg in Eg'. injection Eg' as <-. rewrite Gg in Gg'. injection Gg' as <-.
+  destruct (nth_error (offsets 0 ts) d) as [off|] eqn:Eo;
+    [| apply nth_error_None in Eo; rewrite offsets_len in Eo; apply nth_error_Some_length' in Et; lia].
+  destruct (Wd d (YA te) (kl d) Et Ek) as (_ & _ & Ews).
+  pose proof (wfields_nth _ _ _ _ _ _ _ _ _ Fields Et Ews Eo) as Rd.
+  destruct (rflat_YA _ _ _ _ _ Val) as (p' & c' & l & Ew & _ & Pr & (Cc & C32) & _).
+  injection Ew as <- <-.
+  assert (Cr : (0 <= cnt d < 2 ^ 32)%Z) by lia.
+  destruct (words_ld _ _ _ _ Pr Cr Rd) as [E0 E4].
+  exists off. auto.
+Qed.
+
+
+(** A record of array globals: what [tup_globs_run] asks of them. *)
+Lemma glob_record_ready : forall L db M cE Gs G n hp s gl, minv L db M cE Gs [] G [] n hp s ->
+  (forall g, In g gl -> exists te k, nth_error Gs g = Some (YA te, k)) ->
+  exists (kl : nat -> nat) (ptr cnt : nat -> Z) (vals : nat -> gv),
+    forall d g, nth_error gl d = Some g -> exists te, nth_error Gs g = Some (YA te, kl d) /\
+      lslice (s_locals s) (kl d) 2 = [V32 (ptr d); V32 (cnt d)] /\
+      rflat (mem_bytes (s_mem s)) hp (YA te) [V32 (ptr d); V32 (cnt d)] (vals d) /\
+      nth_error G g = Some (vals d).
+Proof.
+  intros L db M cE Gs G n hp s gl Inv Ty.
+  pose proof Inv as (_ & _ & _ & _ & Env & _).
+  set (kl := fun d => match nth_error gl d with
+                      | Some g => match nth_error Gs g with Some (_, k) => k | None => O end | None => O end).
+  set (ptr := fun d => match lslice (s_locals s) (kl d) 2 with [V32 p; V32 _] => p | _ => 0%Z end).
+  set (cnt := fun d => match lslice (s_locals s) (kl d) 2 with [V32 _; V32 c] => c | _ => 0%Z end).
+  set (vals := fun d => match nth_error gl d with
+                        | Some g => match nth_error G g with Some v => v | None => GU end | None => GU end).
+  exists kl, ptr, cnt, vals. intros d g Ed.
+  destruct (Ty g (nth_error_In _ _ Ed)) as (te & k & Eg). exists te.
+  assert (Kl : kl d = k) by (unfold kl; rewrite Ed, Eg; reflexivity).
+  destruct (menv_nth _ _ _ _ _ _ _ Env Eg) as (v & Ev & R). unfold gloc in R. cbn [fst snd] in R.
+  change (nflat (YA te)) with 2%nat in R.
+  destruct (rflat_YA _ _ _ _ _ R) as (p & c & l & Ew & _).
+  assert (Vd : vals d = v) by (unfold vals; rewrite Ed, Ev; reflexivity).
+  assert (Pd : ptr d = p) by (unfold ptr; rewrite Kl, Ew; reflexivity).
+  assert (Cd : cnt d = c) by (unfold cnt; rewrite Kl, Ew; reflexivity).
+  rewrite Kl, Pd, Cd, Vd. rewrite Ew in R. auto.
+Qed.
+
+Lemma rec_field_bound : forall m lim ts p v i te off, rflat m lim (YT ts) [V32 p] v ->
+  nth_error ts i = Some (YA te) -> nth_error (offsets 0 ts) i = Some off -> Z.to_N p + off + 8 <= lim.
+Proof.
+  intros m lim ts p v i te off R Ei Eo. destruct (rflat_rec _ _ _ _ _ R) as (p' & l & Ew & _ & _ & Fl).
+  injection Ew as <-. destruct (flds_nth _ _ _ _ _ _ _ _ Fl Ei Eo) as (x & _ & Rx).
+  destruct x; cbn [rmem] in Rx; try contradiction; destruct Rx as [Ib _]; unfold inb in Ib; lia.
+Qed.
+
+Lemma offsets_ya : forall xs zs off, Forall (fun t => exists te, t = YA te) xs -> Forall (fun t => exists te, t = YA te) zs ->
+  List.length xs = List.length zs -> offsets off xs = offsets off zs.
+Proof.
+  induction xs as [|x xs IH]; intros [|z zs] off Hx Hz L; cbn in L; try discriminate; [reflexivity |].
+  inversion Hx as [| ? ? [tx ->] Hx']; subst. inversion Hz as [| ? ? [tz ->] Hz']; subst.
+  cbn [offsets]. replace (galign (YA tx)) with (galign (YA tz)) by reflexivity.
+  replace (msize (YA tx)) with (msize (YA tz)) by reflexivity. f_equal. apply IH; auto.
+Qed.
+
+Lemma join_list_nth_r : forall xs ys zs d z, join_list join xs ys = Some zs -> nth_error zs d = Some z ->
+  exists x y, nth_error xs d = Some x /\ nth_error ys d = Some y /\ join x y = Some z.
+Proof.
+  induction xs as [|x0 xs IH]; intros [|y0 ys] zs d z J Ez; cbn [join_list] in J; try discriminate;
+    [injection J as <-; destruct d; discriminate |].
+  destruct (join x0 y0) as [z0|] eqn:J0; [| discriminate].
+  destruct (join_list join xs ys) as [zs'|] eqn:J'; [| discriminate]. injection J as <-.
+  destruct d as [|d]; cbn [nth_error] in Ez |- *.
+  - injection Ez as <-. eauto.
+  - exact (IH _ _ _ _ J' Ez).
+Qed.
+
+Lemma join_ya_l : forall x y z, join x (YA y) = Some z -> x = YBot \/ exists w, x = YA w.
+Proof. intros x y z J. destruct x; cbn [join] in J; try discriminate; eauto. Qed.
+
+Lemma join_list_nth3' : forall xs ys zs i x y, join_list join xs ys = Some zs ->
+  nth_error xs i = Some x -> nth_error ys i = Some y -> exists z, join x y = Some z.
+Proof. intros xs ys zs i x y J Ex Ey. exact (join_list_nth_some _ _ _ _ _ _ J Ex Ey). Qed.
+
+Lemma join_list_length_z : forall xs ys zs, join_list join xs ys = Some zs -> length zs = length xs.
+Proof.
+  induction xs as [|x xs IH]; intros [|y ys] zs J; cbn [join_list] in J; try discriminate; [injection J as <-; reflexivity |].
+  destruct (join x y); [| discriminate]. destruct (join_list join xs ys) as [zs'|] eqn:J'; [| discriminate].
+  injection J as <-. cbn. f_equal. exact (IH _ _ J').
 Qed.
 Section Outer.
 Variables (db : N) (M : wmodule) (F : nat) (cE : cst) (ds : list ge) (Gs0 : list (gty * nat)) (G0 : list gv)
@@ -1015,6 +1191,266 @@ Proof.
     + intros y Hy1 Hy2. left. lia.
     + split; [exact Lo |]. split; [exact Hi | exact Fs].
 Qed.
+
+(** A cached head's next table (genw's [skip_stratum] over [cg_heads]):
+    a projection of the skip tuple, whose kept side is a record of views
+    of the carried tables and whose computed side a record of the heads'
+    definitions, each a table pipeline over the head's table before. *)
+Theorem heads_tout : forall ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT,
+  nth_error ds ji = Some (XProj nh idx (XGlob (List.length Gs0 + jb))) -> (jb < ji)%nat ->
+  nth_error ds jb = Some (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))) ->
+  nth_error Ts idx = Some (List.length Gs0 + jb + jn)%nat -> nth_error Cs idx = Some (List.length Gs0 + jc)%nat ->
+  (forall g, In g Cs -> (g < List.length Gs0 + jb)%nat /\ exists te kg, nth_error Gsf g = Some (YA te, kg)) ->
+  (jc < jb)%nat -> nth_error ds jc = Some (view gk) ->
+  nth_error dsi jn = Some dN ->
+  tsf [T] dN -> (List.length Gs0 <= T < List.length Gs0 + jb)%nat -> nth_error Gsf T = Some (YA (tab_ty tk), kT) ->
+  (forall p c, lslice (s_locals sd) kT 2 = [V32 p; V32 c] -> tout k tk p c) ->
+  (gk < List.length Gs0)%nat -> nth_error Gs0 gk = Some (YRef (tab_ty tk), kk) ->
+  nth_error (s_locals s0) kk = Some (V32 (Z.of_N (tab_hdr k))) -> tab_hdr k + 16 <= h0 ->
+  forallb flat_col tk = true ->
+  nth_error Gsf (List.length Gs0 + ji) = Some (YA (tab_ty tk), li) -> lslice (s_locals sd) li 2 = [V32 pt; V32 ct] ->
+  tout k tk pt ct.
+Proof.
+  intros ji jb jc jn nh idx gd dsi dN Ts Cs gk kk k tk li pt ct T kT Ei Lbi Eb ETs ECs HCs Lcb Ec EdN PT LT ET HT
+    Lgk Egk Slot Hdr Fl Eti Wi.
+  assert (LG0 : List.length Gs0 = List.length G0) by exact (minv_globals_length _ _ _ _ _ _ _ _ _ _ _ Inv0).
+  (* the projection *)
+  destruct (dev_exists ji _ Ei) as (Gs1i & c1i & G1i & s1i & h1i & ti & cdi & c2i & s2i & h2i & wsi & vi & Devi).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi) as (LGsi & _ & EGsi & _ & _ & _ & Wsi & _).
+  rewrite Eti in EGsi. injection EGsi as <- Eli. subst li.
+  change (nflat (YA (tab_ty tk))) with 2%nat in Wsi. rewrite Wi in Wsi. subst wsi.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi) as (Compi & X2i & Inv1i & Runi & Gr1i & Evi & Rvi & _).
+  destruct (proj_glob_inv _ _ _ _ _ _ _ _ (YA (tab_ty tk)) _ _ ltac:(discriminate) Compi) as (tsb & kb & Ebi & Etsb).
+  destruct (proj_glob_run _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Ebi Compi X2i Inv1i Runi)
+    as (prec & off & Sprec & _ & Eoff & _ & Wd).
+  rewrite app_nil_r in Wd. apply (f_equal (@rev val)) in Wd. rewrite !rev_involutive in Wd.
+  injection Wd as Ept Ect.
+  (* the skip tuple *)
+  destruct (dev_exists jb _ Eb) as (Gs1b & c1b & G1b & s1b & h1b & tb0 & cdb & c2b & s2b & h2b & wsb & vb & Devb).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (LGsb & _ & EGsb & EGvb & _ & _ & Wsb & _).
+  rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) ltac:(lia)), EGsb in Ebi.
+  injection Ebi as Etb0 Ekb. subst tb0.
+  assert (EGsbi : nth_error Gs1i (List.length Gs0 + jb) = Some (YT tsb, List.length (c_locals c2b)))
+    by (rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) ltac:(lia)); exact EGsb).
+  rewrite <- (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi _ _ _ EGsbi) in Wsb.
+  change (nflat (YT tsb)) with 1%nat in Wsb. rewrite Ekb, Sprec in Wsb. subst wsb.
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (Compb & X2b & Inv1b & Runb & Gr1b & Evb & Rvb & Gr0b).
+  (* the record's field, in the final memory *)
+  assert (Bnd2 : Z.to_N prec + off + 8 <= h2b) by exact (rec_field_bound _ _ _ _ _ _ _ _ Rvb Etsb Eoff).
+  assert (Bnd1 : Z.to_N prec + off + 8 <= h1i).
+  { pose proof (dev_below _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi (List.length Gs0 + jb) _ _ _ ltac:(lia) EGsb
+      ltac:(rewrite LG0; exact EGvb)) as R.
+    rewrite <- (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi _ _ _ EGsbi) in R.
+    change (nflat (YT tsb)) with 1%nat in R. rewrite Ekb, Sprec in R.
+    exact (rec_field_bound _ _ _ _ _ _ _ _ R Etsb Eoff). }
+  assert (Mi : forall x, Z.to_N prec + off <= x < Z.to_N prec + off + 8 ->
+    mem_bytes (s_mem s1i) x = mem_bytes (s_mem s2b) x).
+  { intros x Hx. rewrite (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devi x ltac:(lia)).
+    rewrite (dev_mem2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb x ltac:(lia)). reflexivity. }
+  assert (Ept' : pt = ld (mem_bytes (s_mem s2b)) (Z.to_N prec + off) 4).
+  { rewrite Ept. apply ld_ext. intros x Hx. apply Mi. lia. }
+  assert (Ect' : ct = ld (mem_bytes (s_mem s2b)) (Z.to_N prec + off + 4) 4).
+  { rewrite Ect, N.add_assoc. apply ld_ext. intros x Hx. apply Mi. lia. }
+  clear Ept Ect Mi.
+  (* the flag *)
+  assert (GoodB : okA (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))) = true).
+  { rewrite forallb_forall in Good. exact (Good _ (nth_error_In _ _ Eb)). }
+  cbn [okA] in GoodB. apply andb_true_iff in GoodB as [GoodB GoodE]. apply andb_true_iff in GoodB as [_ GoodT].
+  change (okA (XTup (map XGlob Cs)) = true) in GoodE.
+  destruct (if_glob_run proved_lib_st proved_lib_st_ok db Gs1b gd _ _ c1b _ cdb c2b GoodT GoodE Compb
+    M F G1b s1b h1b cE s2b [V32 prec] X2b Inv1b Runb)
+    as (ta & ca & c2' & tb & cb & c3 & bc & Ea & Ee & J & Egd & X3 & Br).
+  destruct (sim_all_ok proved_lib_st proved_lib_st_ok db _ GoodT _ _ _ _ _ _ Ea) as [Xa Wa].
+  destruct (sim_all_ok proved_lib_st proved_lib_st_ok db _ GoodE _ _ _ _ _ _ Ee) as [Xe We].
+  assert (Ext3 : ext c3 cE) by (eapply ext_trans; eassumption).
+  assert (Ext2' : ext c2' cE) by (eapply ext_trans; eassumption).
+  (* the kept side: views, arrays *)
+  destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Ee) as (tse & codese & c1e & Etse & ->).
+  destruct (cexps_globs _ _ _ _ _ _ _ _ _ Etse) as (_ & Ltse & kkse & Lkkse & Fkse & _).
+  assert (TseA : forall d t, nth_error tse d = Some t -> exists te, t = YA te).
+  { intros d t Et. destruct (nth_error Cs d) as [g|] eqn:Eg;
+      [| apply nth_error_None in Eg; apply nth_error_Some_length' in Et; lia].
+    destruct (nth_error kkse d) as [kd|] eqn:Ekd; [| apply nth_error_None in Ekd; apply nth_error_Some_length' in Et; lia].
+    pose proof (cl_Forall2_nth _ _ _ _ _ _ Fkse Eg (nth_error_combine' tse kkse d t kd Et Ekd)) as Gg. cbv beta in Gg.
+    destruct (HCs g (nth_error_In _ _ Eg)) as (Lg & te & kg & Eg').
+    rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb g Lg), Eg' in Gg. injection Gg as <- _. eauto. }
+  (* the computed side's type: a record *)
+  pose proof Ea as Ea0. rewrite cexp_glets in Ea0.
+  destruct (cdefs proved_lib_st db Gs1b dsi c1b) as [[[Gsx cdx] c1x]|] eqn:Edx; [| discriminate].
+  destruct (cexp proved_lib_st db Gsx [] (XTup (map XGlob Ts)) c1x) as [[[tx cx] cx']|] eqn:Ebx; [| discriminate].
+  injection Ea0 as Etx _ _. subst tx.
+  destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Ebx) as (tst & codest & c1t & Etst & ->).
+  (* the joined record: arrays, at each side's offsets *)
+  cbn [GirWasm.jc GirWasm.join] in J.
+  destruct (join_list join tst tse) as [zs|] eqn:Jl; [| discriminate].
+  injection J as Ezs. subst zs.
+  pose proof (join_list_length _ _ _ Jl) as Lst. pose proof (join_list_length_z _ _ _ Jl) as Lsb.
+  assert (TsbA : Forall (fun t => exists te, t = YA te) tsb).
+  { apply Forall_forall. intros t Ht. apply In_nth_error in Ht as [d Ed].
+    destruct (join_list_nth_r _ _ _ _ _ Jl Ed) as (x & y & _ & Ey & Jxy).
+    destruct (TseA _ _ Ey) as [te ->]. exact (join_ya_r _ _ _ Jxy). }
+  assert (TseA' : Forall (fun t => exists te, t = YA te) tse).
+  { apply Forall_forall. intros t Ht. apply In_nth_error in Ht as [d Ed]. exact (TseA _ _ Ed). }
+  assert (TstA : forall d x, nth_error tst d = Some x -> x = YBot \/ exists w, x = YA w).
+  { intros d x Ex. destruct (nth_error tse d) as [y|] eqn:Ey; [| apply nth_error_None in Ey; apply nth_error_Some_length' in Ex; lia].
+    destruct (TseA _ _ Ey) as [te ->].
+    destruct (join_list_nth3' _ _ _ _ _ _ Jl Ex Ey) as [z Jz]. exact (join_ya_l _ _ _ Jz). }
+  (* the kept side's view: the carried table's header *)
+  destruct (dev_exists jc _ Ec) as (Gs1c & c1c & G1c & s1c & h1c & tc & cdc & c2c & s2c & h2c & wsc & vc & Devc).
+  pose proof (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc) as (_ & _ & EGsc & _ & _ & _ & Wsc & _).
+  destruct (dev_parts _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc) as (Compc & X2c & Inv1c & Runc & Gr1c & Evc & Rvc & Gr0c).
+  destruct (view_run db Gs1c gk (tab_ty tk) kk c1c tc cdc c2c M F cE G1c s1c h1c s2c wsc
+    ltac:(rewrite (dev_gs0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc gk Lgk); exact Egk) Compc X2c Inv1c Runc)
+    as (-> & _ & pc & Spc & Ewsc).
+  assert (Epc : pc = Z.of_N (tab_hdr k)).
+  { pose proof Inv0 as (_ & _ & _ & _ & _ & _ & BG0 & _).
+    unfold mbound in BG0. rewrite Forall_forall in BG0. pose proof (BG0 _ (nth_error_In _ _ Egk)) as B0. cbn [fst snd] in B0.
+    change (nflat (YRef (tab_ty tk))) with 1%nat in B0.
+    destruct Gr0c as (Fr0c & _ & _ & _).
+    rewrite (lslice_frame _ _ _ _ _ Fr0c B0), (lslice_one _ _ _ Slot) in Spc. injection Spc as <-. reflexivity. }
+  subst pc. rewrite N2Z.id in Ewsc.
+  destruct Gr0c as (_ & _ & _ & [_ Le0c]).
+  assert (Hdrsd : forall x, tab_hdr k <= x < tab_hdr k + 8 -> mem_bytes (s_mem s1c) x = mem_bytes (s_mem sd) x)
+    by (intros x Hx; apply (dev_mem1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devc); lia).
+  assert (Ecg : nth_error Gs1b (List.length Gs0 + jc) = Some (YA (tab_ty tk), List.length (c_locals c2c))).
+  { rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb (List.length Gs0 + jc) ltac:(lia)). exact EGsc. }
+  assert (L1b2 : (List.length (c_locals c1b) <= List.length (c_locals c2'))%nat) by exact (ext_length _ _ Xa).
+  pose proof (minv_mod _ _ _ _ _ _ _ _ _ _ _ Inv1b) as Mod.
+  assert (OffT : forall ts1, Forall (fun t => exists te, t = YA te) ts1 -> List.length ts1 = List.length tsb ->
+    nth_error (offsets 0 ts1) idx = Some off).
+  { intros ts1 A1 L1. rewrite (offsets_ya ts1 tsb 0 A1 TsbA L1). exact Eoff. }
+  destruct bc.
+  - (* computed: the heads' definitions, then the record of their tables *)
+    destruct (nth_error_split dsi jn EdN) as (ds1 & ds2 & Edsi & Lds1).
+    assert (Gdsi : forallb okA (ds1 ++ dN :: ds2) = true) by (rewrite <- Edsi; exact (proj1 (glets_okA _ _ GoodT))).
+    assert (Gbody : okA (XTup (map XGlob Ts)) = true) by exact (proj2 (glets_okA _ _ GoodT)).
+    assert (Ea2 : cexp proved_lib_st db Gs1b [] (glets (ds1 ++ dN :: ds2) (XTup (map XGlob Ts))) c1b = Some (YT tst, ca, c2'))
+      by (rewrite <- Edsi; exact Ea).
+    assert (NR : forall x, (if true then YT tst else YT tse) <> YRef x) by (intros x E; discriminate E).
+    destruct (Br NR) as (s3 & R3 & M3 & G3 & F3 & T3). cbn in R3.
+    destruct (glets_split proved_lib_st proved_lib_st_ok proved_lib_st_okR ds1 dN ds2 _ db Gs1b c1b (YT tst) _ _
+      M F cE G1b s1b h1b s3 [V32 prec] Gdsi Gbody Ea2 Ext2' Inv1b R3)
+      as (Gs1n & code1n & c1n & G1n & s1n & h1n & td & cdn & c2n & s2n & h2n & wsd & vd & Gs' & c1' & cbody & G' & sb & hb &
+          E1n & RD1n & Inv1n & Gr1n & Edn & X2n & R2n & Gr2n & Evdn & Rvdn & Ebody & Rbody & RDall & InvB & GrB &
+          LGs1n & [m1 Em1] & [m2 Em2] & EGs' & SlotN & MoN & FrN & Birth).
+    assert (LGs1b : List.length Gs1b = (List.length Gs0 + jb)%nat).
+    { destruct (dev_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb) as (L & _). exact L. }
+    assert (EgN : (List.length Gs0 + jb + jn)%nat = List.length Gs1n) by lia.
+    rewrite EgN in ETs.
+    (* the heads' tables: arrays *)
+    destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ Ebody) as (tst2 & codesb & c1b2 & Etst2 & Ett).
+    injection Ett as <-.
+    destruct (cexps_globs _ _ _ _ _ _ _ _ _ Etst2) as (_ & Ltst & kkst & Lkkst & Fkst & _).
+    pose proof InvB as (_ & _ & _ & _ & EnvB & _).
+    assert (TsA : forall g, In g Ts -> exists te kg, nth_error Gs' g = Some (YA te, kg)).
+    { intros g Hg. apply In_nth_error in Hg as [d Ed].
+      destruct (nth_error tst d) as [x|] eqn:Ex; [| apply nth_error_None in Ex; apply nth_error_Some_length' in Ed; lia].
+      destruct (nth_error kkst d) as [kd|] eqn:Ekd; [| apply nth_error_None in Ekd; apply nth_error_Some_length' in Ed; lia].
+      pose proof (cl_Forall2_nth _ _ _ _ _ _ Fkst Ed (nth_error_combine' tst kkst d x kd Ex Ekd)) as Gg. cbv beta in Gg.
+      destruct (TstA d x Ex) as [Exb | [w Exw]]; subst x.
+      - exfalso. destruct (menv_nth _ _ _ _ _ _ _ EnvB Gg) as (vg & _ & Rg). unfold gloc in Rg. exact (rflat_bot _ _ _ _ Rg).
+      - eauto. }
+    assert (TstA' : Forall (fun t => exists te, t = YA te) tst).
+    { apply Forall_forall. intros t Ht. apply In_nth_error in Ht as [d Ed].
+      destruct (nth_error Ts d) as [g|] eqn:Eg; [| apply nth_error_None in Eg; apply nth_error_Some_length' in Ed; lia].
+      destruct (nth_error kkst d) as [kd|] eqn:Ekd; [| apply nth_error_None in Ekd; apply nth_error_Some_length' in Ed; lia].
+      pose proof (cl_Forall2_nth _ _ _ _ _ _ Fkst Eg (nth_error_combine' tst kkst d t kd Ed Ekd)) as Gg. cbv beta in Gg.
+      destruct (TsA g (nth_error_In _ _ Eg)) as (te & kg & Eg'). rewrite Gg in Eg'. injection Eg' as -> _. eauto. }
+    destruct (glob_record_ready _ _ _ _ _ _ _ _ _ Ts InvB TsA) as (kl & ptr & cnt & vals & Glob).
+    destruct (tup_globs_run proved_lib_st db Gs' Ts c1' tst cbody c2' M F cE sb [] s3 (rev [V32 prec]) hb
+      kl ptr cnt vals Ebody Ext2' (mod_ok_alloc _ _ _ Mod) (minv_types _ _ _ _ _ _ _ _ _ _ _ InvB)
+      (minv_arena _ _ _ _ _ _ _ _ _ _ _ InvB)
+      ltac:(intros d g Ed; destruct (Glob d g Ed) as (te & E1 & E2 & E3 & _); exists te; auto) Rbody)
+      as (Out & _ & _ & _ & Fld).
+    cbn in Out. injection Out as Eprec. subst prec. rewrite N2Z.id in Ept', Ect', Bnd2.
+    destruct (Glob idx _ ETs) as (te & Ete & Sl & Rl & _).
+    rewrite EGs' in Ete. injection Ete as -> Ekl.
+    destruct (Fld idx _ te ETs ltac:(rewrite EGs', Ekl; reflexivity)) as (off' & _ & Eoff' & L0 & L4).
+    rewrite (OffT tst TstA' ltac:(lia)) in Eoff'. injection Eoff' as <-.
+    rewrite M3, L0 in Ept'. rewrite M3, L4 in Ect'. subst pt ct.
+    rewrite <- Ekl in Sl. change (nflat (YA te)) with 2%nat in SlotN. rewrite SlotN in Sl. clear SlotN. subst wsd.
+    set (pN := ptr idx) in *. set (cN := cnt idx) in *.
+    (* the head's definition: born there, or the table before *)
+    assert (Fl' : forallb WasmRows.flat_col (map ty_gty tk) = true) by exact (tab_ty_flat_cols' _ Fl).
+    assert (ETb : nth_error Gs1b T = Some (YA (tab_ty tk), kT))
+      by (rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb T ltac:(lia)); exact ET).
+    assert (ETn : nth_error Gs1n T = Some (YA (tab_ty tk), kT)) by (rewrite Em1, nth_error_app1 by lia; exact ETb).
+    assert (TyA : gtypedA Gs1n (map ty_gty tk) [T]) by (intros g [<- | []]; exists kT; exact ETn).
+    destruct (tsf_ty_A _ _ _ PT _ _ _ _ _ _ _ Fl' TyA Edn) as [E | E].
+    { discriminate E. }
+    injection E as Ete. subst te.
+    destruct (tsf_prov db [T] dN PT Gs1n [] c1n (map ty_gty tk) (YA (tab_ty tk)) cdn c2n M F cE G1n [] s1n [] h1n s2n
+      (rev [V32 pN; V32 cN]) Fl' (gtypedA_gtyped _ _ _ TyA) Edn X2n Inv1n R2n)
+      as (hp' & v' & ws' & Gr' & St' & Ev' & Rv' & TP).
+    rewrite app_nil_r in St'. apply (f_equal (@rev val)) in St'. rewrite !rev_involutive in St'. subst ws'.
+    rewrite Evdn in Ev'. injection Ev' as <-.
+    assert (Eh : hp' = h2n) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Gr'))) | exact (proj1 (proj2 (proj2 Gr2n)))]).
+    subst hp'.
+    cbn [tprov tab_ty] in TP.
+    destruct TP as [Bv | (g & [<- | []] & [(t' & k' & Eg & Ew) | (te' & k' & p & Eg & Ep & Ew)])].
+    + (* born: the skip tuple's value is fsR against it *)
+      pose proof (born_in_vector _ _ _ _ _ _ _ Fl' Bv Rvdn) as Bn.
+      right. exists jb, (XIf (XGlob gd) (glets dsi (XTup (map XGlob Ts))) (XTup (map XGlob Cs))), Gs1b, c1b, G1b, s1b, h1b,
+        (YT tsb), cdb, c2b, s2b, h2b, [V32 (Z.of_N hb)], vb.
+      split; [exact Devb |].
+      assert (Data : outs (Z.to_N pN) (cap_hi tk pN cN) db (N.of_nat (List.length (c_data cE)))).
+      { pose proof Inv1n as (_ & _ & _ & [DB _] & _). destruct Bn as (Lo & _).
+        intros y Hy1 Hy2. left. lia. }
+      assert (Evt : geval G1b [] (glets (ds1 ++ dN :: ds2) (XTup (map XGlob Ts))) = Some vb)
+        by (rewrite <- Edsi, <- (geval_xif_true G1b [] (XGlob gd) _ (XTup (map XGlob Cs)) Egd); exact Evb).
+      destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wa M F G1b [] s1b [] h1b cE Ext2' Inv1b) R3)
+        as (_ & hpv & Grv & vv & wsv & Evv & Stv & Rvv).
+      rewrite Edsi, Evt in Evv. injection Evv as <-.
+      rewrite app_nil_r in Stv. apply (f_equal (@rev val)) in Stv. rewrite !rev_involutive in Stv. subst wsv.
+      assert (Ar3 : arena (s_globals s3) (s_mem s3) h2b).
+      { rewrite <- G3, <- M3. exact (proj1 (proj2 (proj2 Gr1b))). }
+      assert (Eh : hpv = h2b) by (eapply GirWasmFootSim.arena_top; [exact (proj1 (proj2 (proj2 Grv))) | exact Ar3]).
+      subst hpv.
+      destruct (Birth _ _ Data Bn h2b vb Ar3 Evt Rvv) as [Bb FsR].
+      assert (J' : join (YT tst) (YT tse) = Some (YT tsb)) by (cbn [GirWasm.join]; rewrite Jl; reflexivity).
+      pose proof (fsR_join _ _ _ _ _ _ _ _ _ J' FsR) as FsR'. rewrite <- M3 in FsR'.
+      destruct Gr1n as (_ & _ & _ & [_ Le1n]). destruct Bn as (Lo & _).
+      split; [lia |]. split; [exact Bb | exact FsR'].
+    + (* the head's table before *)
+      rewrite ETn in Eg. injection Eg as <- <-.
+      apply HT.
+      pose proof Inv1b as (_ & _ & _ & _ & _ & _ & BGb & _).
+      unfold mbound in BGb. rewrite Forall_forall in BGb. pose proof (BGb _ (nth_error_In _ _ ETb)) as B0. cbn [fst snd] in B0.
+      change (nflat (YA (tab_ty tk))) with 2%nat in B0, Ew.
+      destruct Gr1n as (Fr1n & _).
+      pose proof (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb _ _ _ ETb) as Sd. change (nflat (YA (tab_ty tk))) with 2%nat in Sd.
+      rewrite <- Sd, <- (lslice_frame _ _ _ _ _ Fr1n B0). exact (eq_sym Ew).
+    + rewrite ETn in Eg. discriminate Eg.
+  - (* kept: the views *)
+    assert (NR : forall x, (if false then YT tst else YT tse) <> YRef x) by (intros x E; discriminate E).
+    destruct (Br NR) as (s3 & R3 & M3 & G3 & F3 & T3). cbn in R3.
+    assert (Inv1b' : minv proved_lib_st db M cE Gs1b [] G1b [] (List.length (c_locals c2')) h1b s1b).
+    { eapply minv_after; [exact Inv1b | exact L1b2 | exact (minv_types _ _ _ _ _ _ _ _ _ _ _ Inv1b) |].
+      apply grown_refl. exact (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1b). }
+    destruct (glob_record_ready _ _ _ _ _ _ _ _ _ Cs Inv1b'
+      ltac:(intros g Hg; destruct (HCs g Hg) as (Lg & te & kg & Eg);
+            exists te, kg; rewrite (dev_gsf _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb g Lg); exact Eg))
+      as (kl & ptr & cnt & vals & Glob).
+    destruct (tup_globs_run proved_lib_st db Gs1b Cs c2' tse cb c3 M F cE s1b [] s3 (rev [V32 prec]) h1b
+      kl ptr cnt vals Ee Ext3 (mod_ok_alloc _ _ _ Mod) (minv_types _ _ _ _ _ _ _ _ _ _ _ Inv1b)
+      (minv_arena _ _ _ _ _ _ _ _ _ _ _ Inv1b)
+      ltac:(intros d g Ed; destruct (Glob d g Ed) as (te & E1 & E2 & E3 & _); exists te; auto) R3)
+      as (Out & _ & _ & _ & Fld).
+    cbn in Out. injection Out as Eprec. subst prec. rewrite N2Z.id in Ept', Ect', Bnd2.
+    destruct (Glob idx _ ECs) as (te & Ete & Sl & Rl & _).
+    rewrite Ecg in Ete. injection Ete as <- Ekl.
+    destruct (Fld idx _ (tab_ty tk) ECs ltac:(rewrite Ecg, Ekl; reflexivity)) as (off' & _ & Eoff' & L0 & L4).
+    rewrite (OffT tse TseA' ltac:(lia)) in Eoff'. injection Eoff' as <-.
+    rewrite M3, L0 in Ept'. rewrite M3, L4 in Ect'. subst pt ct.
+    (* the view's words: the header's *)
+    assert (Sl' : lslice (s_locals s1b) (List.length (c_locals c2c)) 2 = wsc).
+    { change 2%nat with (nflat (YA (tab_ty tk))).
+      rewrite (dev_slot _ _ _ _ _ _ _ _ _ _ _ _ _ _ Devb _ _ _ Ecg). exact Wsc. }
+    rewrite <- Ekl, Sl', Ewsc in Sl. injection Sl as Ep Ec'.
+    left. split.
+    + rewrite <- Ep. unfold ldN. f_equal. apply ld_ext. intros x Hx. apply Hdrsd. lia.
+    + rewrite <- Ec'. apply ld_ext. intros x Hx. apply Hdrsd. lia.
+Qed.
 End Outer.
 Timeout 300 Print Assumptions dev_birth.
 Timeout 300 Print Assumptions defs_fpreR_after.
@@ -1023,3 +1459,4 @@ Timeout 300 Print Assumptions enc_tout.
 Timeout 300 Print Assumptions state_tout.
 Timeout 300 Print Assumptions parr_list_tout.
 Timeout 300 Print Assumptions tout_fpreR.
+Timeout 300 Print Assumptions heads_tout.
