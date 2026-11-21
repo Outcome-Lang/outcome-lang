@@ -12,7 +12,8 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   WasmLib WasmLibStFoot GirWasmFootSim GirWasmRFoot GirWasmRFootSim GirWasmRFootAll GirWasmRFootCons
   GirWasmRLibFoot GirWasmSkipWProv GirWasmBirth GirWasmBorn GirWasmCarriedLoadClose GirWasmCarriedPrefix
   GirWasmCarriedStepObl GirWasmSkipWOuter GirFuse GirWasmLoop GirWasmLoopSim GirWasmRFootLoop
-  GirWasmCarriedSuffixTab GirWasmPipeT WasmMerge WasmMergeV GirWasmPipe WasmLibStRAll.
+  GirWasmCarriedSuffixTab GirWasmPipeT WasmMerge WasmMergeV GirWasmPipe WasmLibStRAll WasmArrList WasmPrimArrPtr
+  GirWasmSkipWTables.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -931,3 +932,156 @@ Proof.
 Qed.
 
 Timeout 300 Print Assumptions xglets_run.
+
+(** ** A round's tuple: its fields' types and the table component *)
+
+Definition ybya (t : gty) : Prop := t = YB \/ exists x, t = YA x.
+
+Lemma join_ybya : forall x y, ybya x -> join x y = Some y -> ybya y /\ msize x = msize y /\ galign x = galign y.
+Proof.
+  intros x y [-> | [x' ->]] J; destruct y; cbn [join] in J; try discriminate;
+    try (injection J as E; discriminate E).
+  - split; [left; reflexivity | auto].
+  - destruct (join x' y) as [z|] eqn:Jz; cbn [option_map] in J; [| discriminate].
+    split; [right; eauto | auto].
+Qed.
+
+Lemma offsets_size : forall xs ys off, Forall2 (fun x y => msize x = msize y /\ galign x = galign y) xs ys ->
+  offsets off xs = offsets off ys.
+Proof.
+  intros xs ys off H. revert off. induction H as [|x y xs ys [Ms Ga] H IH]; intros off; [reflexivity |].
+  cbn [offsets]. rewrite Ms, Ga. f_equal. apply IH.
+Qed.
+
+(** A record whose fields are booleans or arrays, below another: the same offsets. *)
+Lemma sub_offsets : forall xs ys, Forall ybya xs -> join_list join xs ys = Some ys -> offsets 0 xs = offsets 0 ys.
+Proof.
+  intros xs ys Fx J. apply offsets_size.
+  revert ys J. induction Fx as [|x xs Hx Fx IH]; intros [|y ys] J; cbn [join_list] in J; try discriminate;
+    [constructor |].
+  destruct (join x y) as [z|] eqn:Jxy; [| discriminate].
+  destruct (join_list join xs ys) as [zs|] eqn:J'; [| discriminate]. injection J as <- <-.
+  destruct (join_ybya _ _ Hx Jxy) as (_ & M1 & G1).
+  constructor; [auto | exact (IH _ J')].
+Qed.
+
+Lemma ybya_join_r : forall x y, ybya x -> join x y = Some y -> ybya y.
+Proof. intros x y H J. exact (proj1 (join_ybya _ _ H J)). Qed.
+
+Definition ybb (t : gty) : Prop := t = YBot \/ ybya t.
+
+Lemma parr_type : forall db Gs Rs e c t code c', cexp proved_lib_st db Gs Rs (XPrim PArr [e]) c = Some (t, code, c') -> ybb t.
+Proof.
+  intros db Gs Rs e c t code c' H.
+  rewrite cexp_prim_gen in H by (intros a0 b0 [E _]; discriminate E).
+  cbn [cexps] in H.
+  destruct (cexp proved_lib_st db Gs Rs e c) as [[[te ce] ci]|]; [| discriminate].
+  cbn beta iota in H. unfold cprim, cprim0 in H. cbn [reads_tables andb] in H.
+  destruct (existsb (gty_eqb YBot) [te]); [injection H as <- _ _; left; reflexivity |].
+  unfold lib_call in H. destruct (pl_inst proved_lib_st PArr [te]) as [[rt f]|] eqn:I; [| discriminate].
+  injection H as <- _ _. right. right.
+  change (proved_inst_st PArr [te] = Some (rt, f)) in I. unfold proved_inst_st in I.
+  destruct (proved_inst PArr [te]) as [[r0 f0]|] eqn:E0.
+  - injection I as <- _. unfold proved_inst in E0.
+    destruct te; try discriminate.
+    + destruct (arr_list_ready te); [| discriminate]. injection E0 as <- _. eauto.
+    + injection E0 as <- _. eauto.
+  - unfold st_inst in I. destruct te; try discriminate.
+    destruct te; try (destruct (arr_ptr_ready _); [injection I as <- _; eauto | discriminate]).
+    injection I as <- _. eauto.
+Qed.
+
+Lemma any_new_type : forall k j db Gs Rs c t code c', cexp proved_lib_st db Gs Rs (any_new k j) c = Some (t, code, c') ->
+  t = YB \/ t = YBot.
+Proof.
+  intros k j. induction j as [|j IH]; intros db Gs Rs c t code c' H.
+  - cbn [any_new cexp cconst] in H. injection H as <- _ _. left; reflexivity.
+  - cbn [any_new] in H. cbn [cexp] in H.
+    destruct (nth_error Rs (k - S j)) as [[tl kl]|]; cbn [obind] in H; [| discriminate]. set (c1 := c) in H.
+    destruct tl as [| | | | | | |te|te|te|te|tys]; try discriminate.
+    + injection H as <- _ _. right; reflexivity.
+    + destruct (fresh_vt I32 c1) as [kp c2]. destruct (fresh te c2) as [kh c3]. destruct (fresh_vt I32 c3) as [kt c4].
+      destruct (cexp proved_lib_st db Gs Rs (any_new k j) c4) as [[[t1 cn] c5]|] eqn:En; [| discriminate].
+      cbn [cexp cconst] in H.
+      destruct (jc t1 YB) as [t0|] eqn:J; [| discriminate].
+      destruct (fresh t0 _) as [kk c7]. injection H as <- _ _.
+      destruct (IH _ _ _ _ _ _ _ En) as [-> | ->]; cbn [jc join] in J; injection J as <-; auto.
+    + destruct (fresh_vt I32 c1) as [kp c2]. destruct (fresh_vt I32 c2) as [kn c3].
+      destruct (fresh te c3) as [kh c4]. destruct (fresh (YV te) c4) as [kt c5].
+      destruct (cexp proved_lib_st db Gs Rs (any_new k j) c5) as [[[t1 cn] c6]|] eqn:En; [| discriminate].
+      cbn [cexp cconst] in H.
+      destruct (jc t1 YB) as [t0|] eqn:J; [| discriminate].
+      destruct (fresh t0 _) as [kk c8]. injection H as <- _ _.
+      destruct (IH _ _ _ _ _ _ _ En) as [-> | ->]; cbn [jc join] in J; injection J as <-; auto.
+Qed.
+
+Lemma cexps_forall : forall (P : gty -> Prop) L db Gs Rs es c ts codes c',
+  (forall e c t code c', In e es -> cexp L db Gs Rs e c = Some (t, code, c') -> P t) ->
+  cexps L db Gs Rs es c = Some (ts, codes, c') -> Forall P ts.
+Proof.
+  intros P L db Gs Rs es. induction es as [|e es IH]; intros c ts codes c' H E; cbn [cexps] in E.
+  - injection E as <- _ _. constructor.
+  - destruct (cexp L db Gs Rs e c) as [[[t code] c1]|] eqn:E1; [| discriminate].
+    destruct (cexps L db Gs Rs es c1) as [[[ts' codes'] c2]|] eqn:E2; [| discriminate].
+    injection E as <- _ _. constructor; [exact (H e c t code c1 (or_introl eq_refl) E1) |].
+    apply (IH c1 ts' codes' c2); [intros e0 c0 t0 code0 c0' Hin E0; exact (H e0 c0 t0 code0 c0' (or_intror Hin) E0) | exact E2].
+Qed.
+
+Lemma round_tup_types : forall k tss tabs db Gs Rs c ts code c',
+  cexp proved_lib_st db Gs Rs (round_tup k tss tabs) c = Some (YT ts, code, c') -> Forall ybb ts.
+Proof.
+  intros k tss tabs db Gs Rs c ts code c' H. unfold round_tup in H.
+  destruct (cexp_tup_types _ _ _ _ _ _ _ _ _ H) as (ts' & codes & c1 & Es & Et). injection Et as <-.
+  refine (cexps_forall ybb _ _ _ _ _ _ _ _ _ _ Es).
+  intros e c0 t0 code0 c0' Hin E0. destruct Hin as [<- | Hin].
+  - destruct (any_new_type _ _ _ _ _ _ _ _ _ E0) as [-> | ->]; [right; left; reflexivity | left; reflexivity].
+  - apply in_app_iff in Hin as [Hin | Hin]; apply in_map_iff in Hin as [x [<- _]]; exact (parr_type _ _ _ _ _ _ _ _ E0).
+Qed.
+
+(** A round's table component, at its place in the round's tuple. *)
+Lemma round_tup_split : forall k tss tabs j tab ts, List.length tabs = k -> List.length tss = k ->
+  nth_error tabs j = Some tab -> nth_error tss j = Some ts ->
+  exists es1 es2, round_tup k tss tabs = XTup (es1 ++ round_comp ts tab (k - S j) :: es2) /\ List.length es1 = S j.
+Proof.
+  intros k tss tabs j tab ts Lt Ls Et Es.
+  assert (Jk : (j < k)%nat) by (apply nth_error_Some_length' in Et; lia).
+  set (f := fun jt : nat * (nat * list ty) => XPrim PArr [XPrim (PMergeRows (snd (snd jt)))
+               [XPrim PToList [XGlob (fst (snd jt))]; XVar (k - S (fst jt))]]).
+  assert (En : nth_error (map f (combine (List.seq 0%nat k) (combine tabs tss))) j = Some (round_comp ts tab (k - S j))).
+  { rewrite nth_error_map. rewrite (nth_error_combine' (List.seq 0%nat k) (combine tabs tss) j j (tab, ts)).
+    - reflexivity.
+    - apply nth_error_seq'. exact Jk.
+    - exact (nth_error_combine' _ _ _ _ _ Et Es). }
+  destruct (nth_error_split _ j En) as (l1 & l2 & El & L1).
+  exists (any_new k k :: l1), (l2 ++ map (fun j0 => XPrim PArr [XVar (k - S j0)]) (List.seq 0%nat k)).
+  split; [| cbn; lia].
+  unfold round_tup. fold f. rewrite El. cbn [app]. rewrite <- app_assoc. reflexivity.
+Qed.
+
+(** The type of [lets ds b]: [b]'s, in the lets' locals. *)
+Lemma lets_type : forall L db ds Gs Rs b c t code c', cexp L db Gs Rs (lets ds b) c = Some (t, code, c') ->
+  exists Rs' c1 cb, cexp L db Gs (Rs' ++ Rs) b c1 = Some (t, cb, c').
+Proof.
+  intros L db ds. induction ds as [|d ds IH]; intros Gs Rs b c t code c' H.
+  - exists [], c, code. exact H.
+  - cbn [lets cexp] in H.
+    destruct (cexp L db Gs Rs d c) as [[[ta ca] c1]|]; [| discriminate].
+    unfold fresh in H. cbn [fst snd] in H.
+    destruct (cexp L db Gs ((ta, length (c_locals c1)) :: Rs) (lets ds b)
+      (mk_cst (c_locals c1 ++ flat ta) (c_data c1) (c_insts c1))) as [[[tb cb] c3]|] eqn:E; [| discriminate].
+    injection H as <- _ <-.
+    destruct (IH _ _ _ _ _ _ _ E) as (Rs' & c4 & cb' & Eb).
+    exists (Rs' ++ [(ta, length (c_locals c1))]), c4, cb'. rewrite <- app_assoc. exact Eb.
+Qed.
+
+Lemma rflat_nobot_fields : forall m lim ts ws v, rflat m lim (YT ts) ws v -> Forall (fun t => t <> YBot) ts.
+Proof.
+  intros m lim ts ws v R. destruct (rflat_rec _ _ _ _ _ R) as (p & l & _ & _ & _ & Fl).
+  clear R. revert l Fl. generalize (Z.to_N p) as q. generalize 0 as off.
+  induction ts as [|t ts IH]; intros off q l Fl; [constructor |].
+  destruct l as [|x l]; cbn [flds] in Fl; [contradiction |]. destruct Fl as [Rx Fl].
+  constructor; [intros ->; destruct x; cbn [rmem] in Rx; contradiction | exact (IH _ _ _ Fl)].
+Qed.
+
+Timeout 300 Print Assumptions round_tup_types.
+Timeout 300 Print Assumptions round_tup_split.
