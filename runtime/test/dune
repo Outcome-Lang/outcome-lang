@@ -383,3 +383,12 @@
  (name stratum_order)
  (modules stratum_order)
  (libraries oc_core ollang zarith))
+
+; Symbols (OL_WASM_SYMBOLS=1, theories/Symbols.v): the host's involution, the
+; analysis's columns, and the renamed program's module against ist_tick fact
+; by fact (that part wasmtime only)
+(test
+ (name wasm_symbols)
+ (modules wasm_symbols)
+ (action (setenv OL_GEN check (setenv OL_WASM_SKIP 1 (setenv OL_WASM_SYMBOLS 1 (run %{test})))))
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt wasmsym girwasm))

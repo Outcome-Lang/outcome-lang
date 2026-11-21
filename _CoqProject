@@ -286,6 +286,8 @@ theories/GirDeltaSub.v
 theories/GirDelta.v
 theories/GirDeltaOrder.v
 theories/GirServer.v
+theories/Symbols.v
+theories/SymbolsGir.v
 theories/WasmCodec.v
 theories/Coordination.v
 theories/CoordinationImpl.v
@@ -371,6 +373,7 @@ theories/GirWasmEndToEndW.v
 theories/GirWasmCarriedLoadX.v
 theories/GirWasmSkipWLoad.v
 theories/GirWasmEndToEndWLoad.v
+theories/SymbolsWasm.v
 theories/GirWasmSkipWFused.v
 theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v

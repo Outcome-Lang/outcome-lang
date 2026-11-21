@@ -32,11 +32,18 @@
  (modules wasmio structured_codec)
  (libraries wasmrt oc_core))
 
+; OL_WASM_SYMBOLS=1: the host's involution of symbol columns (W8,
+; theories/Symbols.v); not in the headless core
+(library
+ (name wasmsym)
+ (modules wasmsym)
+ (libraries oc_core zarith))
+
 ; the Wasm backend's tick: compile (proved), encode, run, through the codec
 (library
  (name girwasm)
  (modules girwasm reachcache desktop_prims structured_codegen generated_codegen local_alloc delta_plan)
- (libraries wasmrt wasmio oc_core olcodec gir_hook unix digestif.c))
+ (libraries wasmrt wasmio wasmsym oc_core olcodec gir_hook unix digestif.c))
 
 (rule
  (targets generated_codegen.ml)

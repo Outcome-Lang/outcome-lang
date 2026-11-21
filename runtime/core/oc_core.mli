@@ -12904,6 +12904,127 @@ val event_to_cd : event -> cdtree
 
 val event_of_cd : cdtree -> event option
 
+val pk_digit : string -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val pack : string -> Big_int_Z.big_int
+
+val pk_dg : string -> Big_int_Z.big_int -> expr
+
+val pk_hn : expr -> expr -> expr
+
+val pk_e : string -> expr
+
+type col = rel * int
+
+val scol : col list -> rel -> int -> bool
+
+val pat_syms : col list -> rel -> int -> pat list -> string list
+
+val lit_syms : col list -> literal -> string list
+
+val rule_syms : col list -> rule -> string list
+
+val sym_pats_ok : col list -> string list -> rel -> int -> pat list -> bool
+
+val is_svar : string list -> expr -> bool
+
+val sym_atom : string list -> expr -> bool
+
+val sym_eq : string list -> expr -> expr -> bool
+
+val is_oeq : binop -> bool
+
+val expr_ok : string list -> expr -> bool
+
+val short_k : Big_int_Z.big_int -> bool
+
+val guard_short : string -> expr -> bool
+
+val body_short : string -> literal list -> bool
+
+val short_var : string list -> literal list -> bool -> expr -> bool
+
+val sym_lit_ok : col list -> string list -> literal -> bool
+
+val sym_args_ok :
+  col list -> string list -> rel -> literal list -> bool -> int -> expr list
+  -> bool
+
+val rule_ok : col list -> rule -> bool
+
+val sym_ok : col list -> prog -> bool
+
+val ren_from :
+  (value -> value) -> col list -> rel -> int -> value list -> value list
+
+val rnf : (value -> value) -> col list -> fact -> fact
+
+val ren_pats :
+  (value -> value) -> col list -> rel -> int -> pat list -> pat list
+
+val ren_atom : (value -> value) -> expr -> expr
+
+val ren_e : (value -> value) -> string list -> expr -> expr
+
+val ren_lit :
+  (value -> value) -> col list -> string list -> literal -> literal
+
+val ren_arg :
+  (value -> value) -> col list -> string list -> rel -> int -> expr -> expr
+
+val ren_args :
+  (value -> value) -> col list -> string list -> rel -> int -> expr list ->
+  expr list
+
+val ren_rule : (value -> value) -> col list -> rule -> rule
+
+val retype_from : col list -> rel -> int -> ty list -> ty list
+
+val retype : col list -> reldecl -> reldecl
+
+val sym_prog : (value -> value) -> col list -> prog -> prog
+
+val str_idx : rel -> int -> ty list -> col list
+
+val str_cols : prog -> col list
+
+val evars_all : expr -> string list
+
+val pat_cols : col list -> rel -> int -> string -> pat list -> col list
+
+val var_cols : col list -> literal list -> string -> col list
+
+val e_bad : col list -> string list -> literal list -> expr -> col list
+
+val pats_bad :
+  col list -> string list -> literal list -> rel -> int -> pat list -> col
+  list
+
+val lit_bad : col list -> string list -> literal list -> literal -> col list
+
+val args_bad :
+  col list -> string list -> rel -> literal list -> bool -> int -> expr list
+  -> col list
+
+val rule_bad : col list -> rule -> col list
+
+val prog_bad : col list -> prog -> col list
+
+val col_eqb : col -> col -> bool
+
+val refine : int -> col list -> prog -> col list
+
+val sym_cols : prog -> col list
+
+val orp : bool -> prog -> prog
+
+val gens_by :
+  bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+  option
+
+val gens :
+  (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
+
 val ins_prim : prim -> bool
 
 val no_ins : ge -> bool

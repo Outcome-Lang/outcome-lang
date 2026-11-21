@@ -403,6 +403,13 @@ let engine backend p initial f =
              (match C.gendo fuel p with
               | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
               | None -> raise (Refused "gendo does not cover this program"))
+           | _ when Girwasm.symbols_on ->
+             (* OL_WASM_SYMBOLS=1: the renamed program's module under the
+                program's own genwo code (genwx's with OL_WASM_ORDER=0;
+                Girwasm.prepare_symbols) *)
+             (match (if wasm_order then C.genwo fuel p else C.genwx fuel p) with
+              | Some k -> k, Girwasm.prepare_symbols ~order:wasm_order p fuel
+              | None -> raise (Refused "genwo does not cover this program"))
            | Some "0" ->
              (match C.genw fuel p with
               | Some k -> k, Girwasm.prepare_carried p k
