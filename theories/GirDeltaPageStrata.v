@@ -662,3 +662,179 @@ Proof.
       apply Hl'. exact X.
 Qed.
 
+(** ** Every stratum *)
+
+(** The column types the two strata need, in the context. *)
+Definition kty (PK : list (pspec * kglob)) (C : cctx) : Prop :=
+  forall ps kg, In (ps, kg) PK ->
+    tyof C (ps_src ps) = Some (ps_ts ps) /\ (exists th, tyof C (ps_hc ps) = Some th /\ length th = 2) /\
+    tyof C (ps_hw ps) = Some (ps_hts ps) /\ (exists tsI, tyof C (ps_in ps) = Some tsI /\ length tsI = ps_np ps).
+
+Lemma kty_same : forall PK C C', cc_ty C' = cc_ty C -> kty PK C -> kty PK C'.
+Proof. intros PK C C' E H ps kg Hin. unfold tyof. rewrite E. exact (H ps kg Hin). Qed.
+
+Lemma kq_stable : forall PK ss, stable (KQ PK ss).
+Proof.
+  intros PK ss G x d [HF HN]. split; [| exact HN]. intros ps kg Hin.
+  destruct (HF ps kg Hin) as [KB [KP [KM [ivs [HB [HP [HM [Hinv [Hi Hk]]]]]]]]].
+  exists KB, KP, KM, ivs. split; [apply nth_error_app_l, HB |]. split; [apply nth_error_app_l, HP |].
+  split; [apply nth_error_app_l, HM |]. split; [exact Hinv |]. split; [apply nth_error_app_l, Hi | exact Hk].
+Qed.
+
+Lemma heads_concat : forall rs ss x, In x (heads (concat (rs :: ss))) <-> In x (heads rs) \/ In x (heads (concat ss)).
+Proof. intros rs ss x. cbn [concat]. unfold heads. rewrite map_app, in_app_iff. reflexivity. Qed.
+
+Lemma sep_later : forall rs ss x, strata_sep (rs :: ss) [] = true -> In x (heads rs) -> ~ In x (heads (concat ss)).
+Proof.
+  intros rs ss x H Hx Hl. destruct (strata_sep_cons rs ss [] H) as [H1 _]. apply (proj1 (H1 x Hx)).
+  unfold heads in Hl. apply in_map_iff in Hl as [r [<- Hr]]. apply in_concat in Hr as [rs' [Hrs Hr]].
+  apply in_flat_map. exists rs'. split; [exact Hrs | apply in_map, Hr].
+Qed.
+
+Theorem kstratum_ok : forall fuel D PK ss ms rs ms', 0 < fuel -> kstratum fuel D PK ms rs = Some ms' ->
+  pk_ok D PK (rs :: ss) -> strata_sep (rs :: ss) [] = true -> kty PK (gs_ctx (ms_g ms)) ->
+  kspec fuel ms rs ms' (KQ PK (rs :: ss)) (KQ PK ss).
+Proof.
+  intros fuel D PK ss ms rs ms' Hfu H Hpk Hsep Hty.
+  (* the strata [wstratum] runs keep the pages' facts *)
+  assert (Hw : (forall ps kg, In (ps, kg) PK -> ~ In (ps_hc ps) (heads rs)) -> wstratum fuel D ms rs = Some ms' ->
+               kspec fuel ms rs ms' (KQ PK (rs :: ss)) (KQ PK ss)).
+  { intros Hnc Hws. apply (wstratum_kspec fuel D ms rs ms' _ _ Hfu Hws).
+    intros G G' d d' [HF HN] Hpre Hsat.
+    assert (Hsame : forall ps kg, In (ps, kg) PK -> same_on (fun y => y = ps_hc ps \/ y = ps_in ps \/ y = ps_src ps) d d').
+    { intros ps kg Hin. destruct (Hpk ps kg Hin) as [P1 _]. intros y vs Hy.
+      apply (saturate_other fuel rs d d' Hsat y); [| reflexivity].
+      intros Hh. unfold heads in Hh. apply in_map_iff in Hh as [r [Er Hr]].
+      destruct (P1 rs r (or_introl eq_refl) Hr) as [N1 N2].
+      destruct Hy as [-> | [-> | ->]]; [apply (Hnc ps kg Hin); unfold heads; apply in_map_iff; exists r; auto | congruence | congruence]. }
+    pose proof (saturate_sorted' fuel rs d d') as _.
+    split.
+    - intros ps kg Hin. destruct (HF ps kg Hin) as [KB [KP [KM [ivs [HB [HP [HM [Hinv [Hi Hk]]]]]]]]].
+      exists KB, KP, KM, ivs. split; [apply Hpre, HB |]. split; [apply Hpre, HP |]. split; [apply Hpre, HM |].
+      split; [exact Hinv |]. split; [apply Hpre, Hi |]. intros E. destruct (Hk E) as [wss [Hw [Sw [Lw Iw]]]].
+      exists wss. split; [exact Hw |]. split; [exact Sw |]. split; [exact Lw |]. intros ws. rewrite Iw.
+      split; intros [vs [Hvs Ek]]; exists vs; (split; [| exact Ek]); apply in_rel_args; apply in_rel_args in Hvs;
+        apply (Hsame ps kg Hin); auto.
+    - intros ps kg Hin Hl. apply (newest_frame ps d d' (Hsame ps kg Hin)). apply (HN ps kg Hin).
+      rewrite heads_concat. intros [X | X]; [exact (Hnc ps kg Hin X) | exact (Hl X)]. }
+  destruct rs as [|r [|r2 rs']].
+  - apply Hw; [intros ps kg _ [] | exact H].
+  - cbn [kstratum] in H.
+    destruct (find (fun pk => String.eqb (head r) (ps_hc (fst pk))) PK) as [[ps kg]|] eqn:Ef.
+    + apply find_some in Ef as [Hin Eh]. cbn in Eh. apply String.eqb_eq in Eh.
+      destruct (tabof (gs_ctx (ms_g ms)) (ps_hc ps)) as [T|] eqn:ET; [| discriminate]. injection H as <-.
+      destruct (Hty ps kg Hin) as [HtS [[th [Hth Lth]] _]].
+      pose proof (kcoll_kcode fuel D PK ss ms r ps kg T th Hfu Hin Hpk Eh ET HtS Hth Lth
+                    (sep_later [r] ss (ps_hc ps) Hsep ltac:(cbn; left; exact Eh))) as Hk.
+      pose proof (flag_wrap fuel ms [r] _ _ _ Hfu (kq_stable PK ([r] :: ss)) Hk) as Hfw.
+      match type of Hfw with kspec _ _ _ ?m _ _ => replace (kcoll ms [r] (ps_hc ps) T) with m; [exact Hfw |] end.
+      unfold kcoll, add_def. destruct ms as [s F Cc gv]. cbn [ms_g ms_flags ms_cache ms_valid gs_defs gs_ng gs_ctx]. f_equal; [f_equal; rewrite <- app_assoc; reflexivity | cbn; rewrite Eh; reflexivity].
+    + destruct (find (fun pk => String.eqb (head r) (ps_hw (fst pk))) PK) as [[ps kg]|] eqn:Ef2.
+      * apply find_some in Ef2 as [Hin Eh]. cbn in Eh. apply String.eqb_eq in Eh.
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_hc ps)) as [?|] eqn:Ehc;
+          [apply Hw; [| exact H]; intros ps' kg' Hin' [X | []]; pose proof (find_none _ _ Ef (ps', kg') Hin') as N;
+           cbn in N; rewrite X, String.eqb_refl in N; discriminate |].
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_in ps)) as [Tin|] eqn:ETin;
+          [| apply Hw; [| exact H]; intros ps' kg' Hin' [X | []]; pose proof (find_none _ _ Ef (ps', kg') Hin') as N;
+             cbn in N; rewrite X, String.eqb_refl in N; discriminate].
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_hw ps)) as [Thw|] eqn:EThw;
+          [| apply Hw; [| exact H]; intros ps' kg' Hin' [X | []]; pose proof (find_none _ _ Ef (ps', kg') Hin') as N;
+             cbn in N; rewrite X, String.eqb_refl in N; discriminate].
+        unfold kwin in H.
+        destruct (cg_expr (ps_np ps) S (ps_lo ps)) as [elo|] eqn:Clo; cbn [obind] in H; [| discriminate].
+        destruct (cg_expr (ps_np ps) (fun i => S (S i)) (ps_hi ps)) as [ehi|] eqn:Chi; cbn [obind] in H; [| discriminate].
+        injection H as <-.
+        destruct (Hty ps kg Hin) as [_ [_ [Hthw [tsI [HtI LtI]]]]].
+        pose proof (kwin_kcode fuel D PK ss ms r ps kg Tin Thw elo ehi tsI Hfu Hin Hpk Eh Hsep ETin EThw Hthw HtI LtI Clo Chi) as Hk.
+        pose proof (flag_wrap fuel ms [r] _ _ _ Hfu (kq_stable PK ([r] :: ss)) Hk) as Hfw.
+        match type of Hfw with kspec _ _ _ ?m _ _ => match goal with |- kspec _ _ _ ?m2 _ _ => replace m2 with m; [exact Hfw |] end end.
+        unfold add_def. destruct ms as [s F Cc gv]. cbn [ms_g ms_flags ms_cache ms_valid gs_defs gs_ng gs_ctx].
+        f_equal; [f_equal; rewrite <- app_assoc; reflexivity | cbn; rewrite Eh; reflexivity].
+      * apply Hw; [| exact H]. intros ps' kg' Hin' [X | []]. pose proof (find_none _ _ Ef (ps', kg') Hin') as N.
+        cbn in N. rewrite X, String.eqb_refl in N. discriminate.
+  - apply Hw; [| exact H]. intros ps kg Hin Hh. destruct (Hpk ps kg Hin) as [_ [P2 _]].
+    unfold heads in Hh. apply in_map_iff in Hh as [r0 [Er0 Hr0]].
+    destruct (P2 (r :: r2 :: rs') r0 (or_introl eq_refl) Hr0 Er0) as [E _]. discriminate.
+Qed.
+
+Theorem kstrata_ok : forall fuel D PK ss ms ms', 0 < fuel -> kstrata fuel D PK ms ss = Some ms' ->
+  pk_ok D PK ss -> strata_sep ss [] = true -> kty PK (gs_ctx (ms_g ms)) ->
+  exists ds, gs_defs (ms_g ms') = gs_defs (ms_g ms) ++ ds /\ gs_ng (ms_g ms') = gs_ng (ms_g ms) + length ds /\
+    cc_ty (gs_ctx (ms_g ms')) = cc_ty (gs_ctx (ms_g ms)) /\ ms_cache ms' = ms_cache ms /\ ms_valid ms' = ms_valid ms /\
+    forall G d vb, length G = gs_ng (ms_g ms) -> tabs_ok G (gs_ctx (ms_g ms)) d -> arity_ok (gs_ctx (ms_g ms)) d ->
+      StronglySorted flt d -> flags_ok G (ms_flags ms) -> nth_error G (ms_valid ms) = Some (GB vb) -> KQ PK ss G d ->
+      (vb = true -> exists dfp dp, cached G (ms_cache ms) dfp /\ arity_ok (gs_ctx (ms_g ms)) dfp /\
+         StronglySorted flt dp /\ run_strata fuel ss dp = Some dfp /\ synced G (ms_flags ms) d dp /\
+         strata_sep ss [] = true) ->
+      forall G', run_defs G ds = Some G' ->
+      exists d', run_strata fuel ss d = Some d' /\ StronglySorted flt d' /\ length G' = gs_ng (ms_g ms') /\
+        tabs_ok G' (gs_ctx (ms_g ms')) d' /\ arity_ok (gs_ctx (ms_g ms')) d' /\ flags_ok G' (ms_flags ms') /\
+        (vb = true -> forall dfp dp, cached G (ms_cache ms) dfp -> arity_ok (gs_ctx (ms_g ms)) dfp ->
+           StronglySorted flt dp -> run_strata fuel ss dp = Some dfp -> synced G (ms_flags ms) d dp ->
+           strata_sep ss [] = true -> synced G' (ms_flags ms') d' dfp).
+Proof.
+  intros fuel D PK ss. induction ss as [|rs ss IH]; intros ms ms' Hfu Hc Hpk Hsep Hty; cbn [kstrata] in Hc.
+  - injection Hc as <-. exists []. rewrite app_nil_r, PeanoNat.Nat.add_0_r. repeat split; auto.
+    intros G d vb HG Ht Ha Sd Hfl Hvb _ Hpre G' HG'. cbn in HG'. injection HG' as <-. exists d. cbn [run_strata].
+    split; [reflexivity |]. split; [exact Sd |]. split; [exact HG |]. split; [exact Ht |]. split; [exact Ha |].
+    split; [exact Hfl |]. intros _ dfp0 dp0 _ _ _ Hr Hsy _. cbn in Hr. injection Hr as <-. exact Hsy.
+  - destruct (kstratum fuel D PK ms rs) as [ms1|] eqn:Hs1; [| discriminate]. cbn [obind] in Hc.
+    destruct (kstratum_ok fuel D PK ss ms rs ms1 Hfu Hs1 Hpk Hsep Hty) as [ds1 [Hds1 [Hng1 [Hty1 [Hca1 [Hva1 Hsem1]]]]]].
+    pose proof (strata_sep_cons rs ss [] Hsep) as [_ [_ Hsep']].
+    destruct (IH ms1 ms' Hfu Hc (pk_ok_tail D PK rs ss Hpk) Hsep' (kty_same PK _ _ Hty1 Hty)) as [ds2 [Hds2 [Hng2 [Hty2 [Hca2 [Hva2 Hsem2]]]]]].
+    exists (ds1 ++ ds2). split; [rewrite Hds2, Hds1, app_assoc; reflexivity |].
+    split; [rewrite Hng2, Hng1, length_app; lia |]. split; [rewrite Hty2, Hty1; reflexivity |].
+    split; [rewrite Hca2, Hca1; reflexivity |]. split; [rewrite Hva2, Hva1; reflexivity |].
+    intros G d vb HG Ht Ha Sd Hfl Hvb Hq Hpre G' HG'. rewrite run_defs_app in HG'.
+    destruct (run_defs G ds1) as [G1|] eqn:HG1; [| discriminate].
+    assert (Hpre1 : vb = true -> exists ss' dfp dp, cached G (ms_cache ms) dfp /\ arity_ok (gs_ctx (ms_g ms)) dfp /\
+              StronglySorted flt dp /\ run_strata fuel (rs :: ss') dp = Some dfp /\ synced G (ms_flags ms) d dp /\
+              (forall h, In h (heads rs) -> ~ In h (flat_map heads ss'))).
+    { intros Evb. destruct (Hpre Evb) as [dfp [dp [Hca [Had [Sdp [Hr [Hsy Hsep2]]]]]]].
+      exists ss, dfp, dp. split; [exact Hca |]. split; [exact Had |]. split; [exact Sdp |]. split; [exact Hr |].
+      split; [exact Hsy |]. intros h Hh. exact (proj1 (proj1 (strata_sep_cons _ _ _ Hsep2) h Hh)). }
+    destruct (Hsem1 G d vb HG Ht Ha Sd Hfl Hvb Hq Hpre1 G1 HG1) as [d1 [Hsat [Sd1 [LG1 [Ht1 [Ha1 [Hfl1 [Hq1 Hsy1]]]]]]]].
+    destruct (run_defs_prefix ds1 G G1 HG1) as [G0 EG1].
+    assert (Hvb1 : nth_error G1 (ms_valid ms1) = Some (GB vb)) by (rewrite Hva1, EG1; apply nth_error_app_l, Hvb).
+    assert (Hpre2 : vb = true -> exists dfp dp, cached G1 (ms_cache ms1) dfp /\ arity_ok (gs_ctx (ms_g ms1)) dfp /\
+              StronglySorted flt dp /\ run_strata fuel ss dp = Some dfp /\ synced G1 (ms_flags ms1) d1 dp /\
+              strata_sep ss [] = true).
+    { intros Evb. destruct (Hpre Evb) as [dfp [dp [Hca [Had [Sdp [Hr [Hsy Hsep2]]]]]]].
+      destruct (Hsy1 Evb ss dfp dp Hca Sdp Hr Hsy (fun h Hh => proj1 (proj1 (strata_sep_cons _ _ _ Hsep2) h Hh)))
+        as [dp' [_ [Hr' [Sdp' Hsy']]]].
+      exists dfp, dp'. split; [rewrite Hca1, EG1; apply cached_app, Hca |].
+      split; [apply (arity_ty (gs_ctx (ms_g ms))); [rewrite Hty1; reflexivity | exact Had] |].
+      split; [exact Sdp' |]. split; [exact Hr' |]. split; [exact Hsy' |]. exact (proj2 (proj2 (strata_sep_cons _ _ _ Hsep2))). }
+    destruct (Hsem2 G1 d1 vb LG1 Ht1 Ha1 Sd1 Hfl1 Hvb1 Hq1 Hpre2 G' HG') as [d2 [Hr2 [Sd2 [LG' [Ht2 [Ha2 [Hfl2 Hsy2]]]]]]].
+    exists d2. cbn [run_strata]. rewrite Hsat. split; [exact Hr2 |]. split; [exact Sd2 |]. split; [exact LG' |].
+    split; [exact Ht2 |]. split; [exact Ha2 |]. split; [exact Hfl2 |].
+    intros Evb dfp dp Hca Had Sdp Hr Hsy Hsep2. cbn [run_strata] in Hr.
+    destruct (Hsy1 Evb ss dfp dp Hca Sdp Hr Hsy (fun h Hh => proj1 (proj1 (strata_sep_cons _ _ _ Hsep2) h Hh)))
+      as [dp' [Hsat' [Hr' [Sdp' Hsy']]]].
+    apply (Hsy2 Evb dfp dp'); [rewrite Hca1, EG1; apply cached_app, Hca | apply (arity_ty (gs_ctx (ms_g ms))); [rewrite Hty1; reflexivity | exact Had] |
+                              exact Sdp' | exact Hr' | exact Hsy' | exact (proj2 (proj2 (strata_sep_cons _ _ _ Hsep2)))].
+Qed.
+
+Lemma kstrata_fresh : forall fuel D PK ss ms ms' N C0, kstrata fuel D PK ms ss = Some ms' -> N <= gs_ng (ms_g ms) ->
+  tfresh N C0 (gs_ctx (ms_g ms)) -> tfresh N C0 (gs_ctx (ms_g ms')).
+Proof.
+  intros fuel D PK ss. induction ss as [|rs ss IH]; intros ms ms' N C0 H Hn Hf; cbn [kstrata] in H.
+  - injection H as <-. exact Hf.
+  - destruct (kstratum fuel D PK ms rs) as [ms1|] eqn:E1; [| discriminate]. cbn [obind] in H.
+    assert (Step : tfresh N C0 (gs_ctx (ms_g ms1)) /\ gs_ng (ms_g ms) <= gs_ng (ms_g ms1)).
+    { unfold kstratum in E1.
+      destruct rs as [|r [|r2 rs']]; [exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf) | | exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf)].
+      destruct (find (fun pk => String.eqb (head r) (ps_hc (fst pk))) PK) as [[ps kg]|].
+      - destruct (tabof (gs_ctx (ms_g ms)) (ps_hc ps)) as [T|]; [| discriminate]. injection E1 as <-.
+        unfold kcoll. cbn [ms_g gs_ctx gs_ng]. split; [| lia]. intros x T' HT'. rewrite tabof_drop in HT'.
+        destruct (String.eqb x (ps_hc ps)); [discriminate | exact (Hf x T' HT')].
+      - destruct (find (fun pk => String.eqb (head r) (ps_hw (fst pk))) PK) as [[ps kg]|];
+          [| exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf)].
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_hc ps)); [exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf) |].
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_in ps)); [| exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf)].
+        destruct (tabof (gs_ctx (ms_g ms)) (ps_hw ps)); [| exact (wstratum_fresh _ _ _ _ _ N C0 E1 Hn Hf)].
+        unfold kwin in E1. destruct (cg_expr _ _ (ps_lo ps)); cbn [obind] in E1; [| discriminate].
+        destruct (cg_expr _ _ (ps_hi ps)); cbn [obind] in E1; [| discriminate]. injection E1 as <-.
+        cbn [ms_g gs_ctx gs_ng]. split; [| lia]. apply tfresh_set; [exact Hf | lia]. }
+    destruct Step as [F1 L1]. exact (IH _ _ N C0 H ltac:(lia) F1).
+Qed.
