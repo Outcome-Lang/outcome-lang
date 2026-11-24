@@ -66,8 +66,11 @@ for n in "${scales[@]}"; do
         wasm-skip-mixed) kind=wasm; fuse=0; skip=1; lib=mixed ;;
         wasm-skip-fused-mixed) kind=wasm; fuse=1; skip=1; lib=mixed ;;
         # wasm-skip with every string of the row results copied
-        # (OL_WASM_OUT_REUSE=0: Wasmio.decode, not decode_reusing; #149)
+        # (OL_WASM_OUT_REUSE=0: Wasmio.decode, not decode_reusing; #149),
+        # and with the long-string reuse also on the proved module
+        # (OL_WASM_OUT_REUSE=1; it is off there by default since #149)
         wasm-skip-noreuse) kind=wasm; fuse=0; skip=1; reuse=0 ;;
+        wasm-skip-reuse) kind=wasm; fuse=0; skip=1; reuse=1 ;;
         # GirIndex.genwx's: the same on the bodies as written
         wasm-skip-noord) kind=wasm; fuse=0; skip=1; ord=0 ;;
         wasm-skip-fused-noord) kind=wasm; fuse=1; skip=1; ord=0 ;;

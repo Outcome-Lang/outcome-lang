@@ -1192,6 +1192,8 @@ let reclaims_no_room = ref 0
    time (dropping the old one, collecting it, instantiating the module) *)
 let fresh_instances = ref 0
 let t_fresh = ref 0.
+(* of those, the ones that collected the dropped instances, and their time *)
+let fresh_gcs = ref 0 and t_fresh_gc = ref 0.
 
 (* the in-module reclaims' time: the host's room computation, then the call *)
 let t_reclaim_room = ref 0. and t_reclaim_call = ref 0.
@@ -1426,10 +1428,19 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
   (* a step's row results: a long string whose bytes are those of the
      previous step's (the same page asked for again) is returned as that
      same string, not copied again (Wasmio.decode_reusing).
-     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). Not under
-     OL_WASM_LIB=proved (or proved_ins): the proved profile's host decoding
-     stays the plain one docs/internals.md lists as trusted. *)
-  let out_reuse = if proved_only || Sys.getenv_opt "OL_WASM_OUT_REUSE" = Some "0" then None else Some (Wasmio.reuse ()) in
+     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). Not on a
+     proved composition's module ([proved]: OL_WASM_LIB=proved or
+     proved_ins, and the skip path's proved module, #149): its host
+     decoding stays the plain one docs/internals.md lists as trusted. On
+     feed (the proved skip path), N=1000, the reuse measured no gain
+     (median same-launch ratios 0.99 feed-read, 1.04 feed-change); on blog
+     (not on the proved path) about 5%, inside the noise (0.95, 0.94;
+     docs/archive/research/wasm_backend.md, #149). OL_WASM_OUT_REUSE=1: the
+     reuse on the skip path's proved module too (A/B). *)
+  let out_reuse = match Sys.getenv_opt "OL_WASM_OUT_REUSE" with
+    | Some "0" -> None
+    | Some "1" when not proved_only -> Some (Wasmio.reuse ())
+    | _ -> if proved then None else Some (Wasmio.reuse ()) in
   let decode_rows h = match out_reuse with
     | Some r -> Wasmio.decode_reusing r c_rows (mem ()) (h land 0xffffffff)
     | None -> decode c_rows h in
@@ -1472,11 +1483,11 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
     let h, m, c = cache_counts () in
     Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls shrank nothing (tables kept), %d skipped for room; in the module %.1f us room, %.1f us call each); %d loads into a new instance (%.1f us each)\n"
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls shrank nothing (tables kept), %d skipped for room; in the module %.1f us room, %.1f us call each); %d loads into a new instance (%.1f us each; %d collections, %.1f us each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6)
       !module_reclaims !module_reclaim_fallbacks !reclaims_no_room
       (!t_reclaim_room /. float (max 1 !module_reclaims) *. 1e6) (!t_reclaim_call /. float (max 1 !module_reclaims) *. 1e6)
-      !fresh_instances (!t_fresh /. float (max 1 !fresh_instances) *. 1e6));
+      !fresh_instances (!t_fresh /. float (max 1 !fresh_instances) *. 1e6) !fresh_gcs (!t_fresh_gc /. float (max 1 !fresh_gcs) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   if variant 'p' then at_exit (fun () -> !carried_prof i);
@@ -1770,13 +1781,21 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
    GirWasmOrdHost.host_fresh says, so the load and the run after it are
    GirWasmHostGlue.glue_life_sound's (the reload after a trap, or after a
    reclaim or a load that failed, is no longer in the same instance). The
-   old instance is dropped and collected first (its store's memory is
-   outside the OCaml heap, which does not see its size), so that at most
-   one instance's memory is held. Markers handed out by the old instance
-   are not the new one's, so a step or dump given them bails.
-   OL_WASM_FRESH=0 (A/B, measurement only): every load in the same
-   instance, as before #149 (no theorem covers a load after a trap). *)
+   old instance is dropped first. Its store's memory is outside the OCaml
+   heap, which does not see its size, so the host counts the memory of the
+   instances it dropped and, once that passes OL_WASM_FRESH_GC bytes
+   (default 64 MiB; 0: at every replacement), collects them
+   (Gc.full_major, which finalizes their stores): at most that much
+   memory of dropped instances is held besides the current one. Markers
+   handed out by the old instance are not the new one's, so a step or dump
+   given them bails. OL_WASM_FRESH=0 (A/B, measurement only): every load
+   in the same instance, as before #149 (no theorem covers a load after a
+   trap). *)
 let fresh_after_trap = Sys.getenv_opt "OL_WASM_FRESH" <> Some "0"
+let fresh_gc_bytes = match Option.bind (Sys.getenv_opt "OL_WASM_FRESH_GC") int_of_string_opt with
+  | Some n when n >= 0 -> n | _ -> 64 lsl 20
+(* the memory of dropped instances not yet collected for certain *)
+let dropped_bytes = ref 0
 
 let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
   let* first = instantiate_one ?sandbox ?fault ?max_memory ?proved compiled in
@@ -1789,11 +1808,16 @@ let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
       (* the reach cache's counts so far, carried over to the new instance's
          (they count over the registration, not the instance) *)
       let h0, m0, c0 = !reach_cache_stats () in
+      dropped_bytes := !dropped_bytes + (fst !cur).memory ();
       cur := (dead, ref false);
       debug_poke := (fun _ _ -> false);
       debug_peek := (fun _ _ -> None);
       reach_cache_stats := (fun () -> h0, m0, c0);
-      Gc.full_major ();
+      if !dropped_bytes > fresh_gc_bytes || fresh_gc_bytes = 0 then begin
+        let g0 = Unix.gettimeofday () in
+        Gc.full_major (); dropped_bytes := 0; incr fresh_gcs;
+        t_fresh_gc := !t_fresh_gc +. (Unix.gettimeofday () -. g0)
+      end;
       let r = match instantiate_one ?sandbox ?fault ?max_memory ?proved compiled with
         | Ok n ->
             incr fresh_instances; cur := n;
