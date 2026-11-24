@@ -18,7 +18,7 @@
     ([tabs_apart]: different owners by [tout_apart], two heads of one skip
     tuple by [heads_same]); and the composition,
     [step_prefix_tables_w_proved]: [GirWasmEndToEndW]'s former Section
-    hypothesis, for every step input [step_pre_w] admits. Closed. *)
+    hypothesis, for every step input [step_pre_w] allows. Closed. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirProof GirGen GirFrame GirSkip GirSkipW
@@ -516,8 +516,7 @@ Proof.
     rewrite E1 in EA. injection EA as _ _ EbA2. assert (jb = A) by lia. subst jb.
     rewrite EbA' in E2. injection E2 as _ _ ECs.
     destruct Cs2 as [|c1 [|c2 Cs2]]; cbn [map] in ECs; discriminate.
-  - rewrite Eg in Eg.
-    assert (Et1 : nth_error Gsf (List.length Gs0 + ji)%nat = Some (YA (tab_ty tk), li)) by exact Et.
+  - assert (Et1 : nth_error Gsf (List.length Gs0 + ji)%nat = Some (YA (tab_ty tk), li)) by exact Et.
     assert (Et1' : nth_error Gsf (List.length Gs0 + ji')%nat = Some (YA (tab_ty tk'), li')) by exact Et'.
     exact (heads_same k k' tk tk' ji ji' (rf k) (rf k') ts ts' li li' pt ct pt' ct' A nh idx nh' idx'
       Nk Ek Ek' Nr Sh Sh' Tys Tys' EA EA' Et1 Et1' W W').
