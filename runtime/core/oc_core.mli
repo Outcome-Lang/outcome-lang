@@ -10529,11 +10529,53 @@ val owin_empty : ovl -> int option -> ge
 
 val ocore : ovl -> int option -> ge -> ge
 
-val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
+val omax : ge -> ge -> ge
+
+val oevarr : ovl -> int option -> ge
+
+val oxe : ge
+
+val orow : int -> ge
+
+val oitem : ovl -> ge -> ge
+
+val ocore1 : ovl -> int option -> ge -> ge
+
+val owl : int option -> int -> ge
+
+val olrows : ovl -> int option -> ge
+
+val lsh : int -> int
+
+val olist : ovl -> int option -> ge -> ge
+
+val okrows : ovl -> int -> ge
+
+val okey0 : ovl -> int -> ge -> ge
+
+type oform =
+| OFive
+| OOnce
+| OList
+| OKey
+
+val ocoref : oform -> ovl -> int option -> ge -> ge
+
+val oscan : oform -> ovl -> int option -> ge -> ge -> ge -> ge -> ge
 
 val gsize : ge -> int
 
 val ocap : int
+
+val olean : int
+
+val oform_of : ovl list -> ge -> oform
+
+val var_of0 : ge -> int option
+
+val same_key : ge -> ge -> bool
+
+val okform : ovl list -> ge -> ge -> ge -> oform
 
 val dsub : ovl list -> ge -> ge
 

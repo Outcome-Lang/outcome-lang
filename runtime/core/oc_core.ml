@@ -45045,12 +45045,170 @@ let ocore o kd body0 =
         body0)),
     (ocore_ev o kd body0))
 
-(** val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge **)
+(** val omax : ge -> ge -> ge **)
 
-let oscan o kd kl kh i body0 =
+let omax a b0 =
+  XIf0 ((XPrim ((PBin OLt), (a :: (b0 :: [])))), b0, a)
+
+(** val oevarr : ovl -> int option -> ge **)
+
+let oevarr o kd =
+  XIf0 ((owin_empty o kd), (XPrim (PArr, (XNil :: []))), (XPrim (PArr,
+    ((oevents o kd) :: []))))
+
+(** val oxe : ge **)
+
+let oxe =
+  XPrim (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0))))))))))) :: ((XPrim ((PBin OSub), ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))) :: ((XConst (GI
+    Big_int_Z.unit_big_int)) :: [])))) :: [])))
+
+(** val orow : int -> ge **)
+
+let orow b0 =
+  XIf0 ((XPrim ((PBin OEq), ((XVar 0) :: ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))) :: [])))), oxe, (XPrim (PGet, ((XGlob b0) :: ((XVar
+    0) :: [])))))
+
+(** val oitem : ovl -> ge -> ge **)
+
+let oitem o body0 =
+  let b0 = o.ov_b in
+  XLet0 ((XIf0 ((XPrim ((PBin OEq), ((XVar 0) :: ((XConst (GI
+  Big_int_Z.zero_big_int)) :: [])))), (XPrim ((PBin OSub), ((XVar
+  (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((XConst (GI
+  Big_int_Z.unit_big_int)) :: [])))), (XPrim ((PRBsearch o.ov_ts), ((XGlob
+  b0) :: ((XPrim (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+  (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: ((XPrim ((PBin OSub), ((XVar
+  0) :: ((XConst (GI
+  Big_int_Z.unit_big_int)) :: [])))) :: [])))) :: [])))))), (XLet0 ((XIf0
+  ((XPrim ((PBin OEq), ((XVar (Stdlib.Int.succ 0)) :: ((XConst (GI
+  Big_int_Z.zero_big_int)) :: [])))), (XConst (GB true)), (XLet0 ((XPrim
+  (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: ((XPrim ((PBin OSub), ((XVar
+  (Stdlib.Int.succ 0)) :: ((XConst (GI
+  Big_int_Z.unit_big_int)) :: [])))) :: [])))), (XLet0 ((XVar
+  (Stdlib.Int.succ 0)), (at_b b0 o.ov_ts))))))), (XLet0 ((XIf0 ((XPrim ((PBin
+  OEq), ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: ((XPrim (PLen,
+  ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: []))) :: [])))), (XVar
+  (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))),
+  (XPrim ((PRBsearch o.ov_ts), ((XGlob b0) :: ((XPrim (PGet, ((XVar
+  (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: ((XVar (Stdlib.Int.succ
+  (Stdlib.Int.succ 0))) :: [])))) :: [])))))), (XLet0 ((XIf0 ((XVar
+  (Stdlib.Int.succ 0)), (XConst (GI (Big_int_Z.minus_big_int
+  Big_int_Z.unit_big_int))), (XPrim ((PBin OSub), ((XVar (Stdlib.Int.succ
+  (Stdlib.Int.succ 0))) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))))),
+  (XRange ((XIf0 ((XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XPrim ((PBin
+  OAdd), ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  0)))) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))), (XPrim ((PBin
+  OSub), ((XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  0)))) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))))), (XIf0 ((XVar
+  (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XVar (Stdlib.Int.succ 0)),
+  (omax (XVar (Stdlib.Int.succ 0)) (XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))),
+  (XVar (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+  (Stdlib.Int.succ 0)))))), (XLet0 ((orow b0),
+  (ren
+    (shf (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))
+    body0))))))))))))
+
+(** val ocore1 : ovl -> int option -> ge -> ge **)
+
+let ocore1 o kd body0 =
+  XLet0 ((oevarr o kd), (XLet0 ((obnd kd o.ov_b false (Stdlib.Int.succ 0)),
+    (XLet0 ((obnd kd o.ov_b true (Stdlib.Int.succ (Stdlib.Int.succ 0))),
+    (XRange ((XConst (GI Big_int_Z.zero_big_int)), (XPrim ((PBin OAdd),
+    ((XPrim (PLen, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: []))) :: ((XConst (GI Big_int_Z.unit_big_int)) :: [])))), (XVar
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))),
+    (oitem o body0))))))))
+
+(** val owl : int option -> int -> ge **)
+
+let owl kd t0 =
+  match kd with
+  | Some _ -> rlist t0 (obnd kd t0 false 0) (obnd kd t0 true 0)
+  | None -> XPrim (PToList, ((XGlob t0) :: []))
+
+(** val olrows : ovl -> int option -> ge **)
+
+let olrows o kd =
+  XPrim ((PMergeRows o.ov_ts), ((XPrim ((PMinusRows o.ov_ts),
+    ((owl kd o.ov_b) :: ((owl kd o.ov_m) :: [])))) :: ((owl kd o.ov_p) :: [])))
+
+(** val lsh : int -> int **)
+
+let lsh i =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> 0)
+    (fun n0 ->
+    (fun fO fS n -> if n=0 then fO () else fS (n-1))
+      (fun _ -> Stdlib.Int.succ 0)
+      (fun n1 ->
+      (fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> Stdlib.Int.succ 0)
+        (fun j ->
+        add j (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+        n1)
+      n0)
+    i
+
+(** val olist : ovl -> int option -> ge -> ge **)
+
+let olist o kd body0 =
+  XFoldR ((olrows o kd), (XVar 0), (ren lsh body0))
+
+(** val okrows : ovl -> int -> ge **)
+
+let okrows o n0 =
+  XPrim ((PMergeRows o.ov_ts), ((XPrim ((PMinusRows o.ov_ts),
+    ((owl (Some n0) o.ov_b) :: ((XPrim (PToList, ((XGlob
+    o.ov_m) :: []))) :: [])))) :: ((XPrim (PToList, ((XGlob
+    o.ov_p) :: []))) :: [])))
+
+(** val okey0 : ovl -> int -> ge -> ge **)
+
+let okey0 o n0 body0 =
+  XFoldR ((okrows o n0), (XVar 0), (XIf0 ((XPrim ((PBin OEq), ((XProj
+    ((length o.ov_ts), 0, (XVar 0))) :: ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: [])))), (ren lsh body0), (XVar
+    (Stdlib.Int.succ 0)))))
+
+type oform =
+| OFive
+| OOnce
+| OList
+| OKey
+
+(** val ocoref : oform -> ovl -> int option -> ge -> ge **)
+
+let ocoref f o kd body0 =
+  match f with
+  | OFive -> ocore o kd body0
+  | OOnce -> ocore1 o kd body0
+  | OList -> olist o kd body0
+  | OKey ->
+    (match kd with
+     | Some n0 -> okey0 o n0 body0
+     | None -> olist o kd body0)
+
+(** val oscan : oform -> ovl -> int option -> ge -> ge -> ge -> ge -> ge **)
+
+let oscan f o kd kl kh i body0 =
   XLet0 (kl, (XLet0 ((ren (fun x -> Stdlib.Int.succ x) kh), (XLet0
     ((ren (shf 0 (Stdlib.Int.succ (Stdlib.Int.succ 0))) i),
-    (ocore o kd body0))))))
+    (ocoref f o kd body0))))))
 
 (** val gsize : ge -> int **)
 
@@ -45159,6 +45317,44 @@ let ocap =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
+(** val olean : int **)
+
+let olean =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))))))))))
+
+(** val oform_of : ovl list -> ge -> oform **)
+
+let oform_of d db0 =
+  if (fun (a : int) b -> a < b) olean (length d)
+  then OList
+  else if (fun (a : int) b -> a < b) ocap (gsize db0) then OOnce else OFive
+
+(** val var_of0 : ge -> int option **)
+
+let var_of0 = function
+| XVar a -> Some a
+| _ -> None
+
+(** val same_key : ge -> ge -> bool **)
+
+let same_key kl kh =
+  match var_of0 kl with
+  | Some a -> (match var_of0 kh with
+               | Some b0 -> (=) a b0
+               | None -> false)
+  | None -> false
+
+(** val okform : ovl list -> ge -> ge -> ge -> oform **)
+
+let okform d kl kh db0 =
+  match oform_of d db0 with
+  | OList -> if same_key kl kh then OKey else OList
+  | x -> x
+
 (** val dsub : ovl list -> ge -> ge **)
 
 let rec dsub d e = match e with
@@ -45204,11 +45400,8 @@ let rec dsub d e = match e with
                                  (dsub d i), (XLet0 ((XPrim (PGet,
                                  ((mat o) :: ((XVar 0) :: [])))), db0)))
                                in
-                               if (||)
-                                    ((||) (uses (Stdlib.Int.succ 0) body0)
-                                      (uses (Stdlib.Int.succ 0) db0))
-                                    ((fun (a : int) b -> a < b) ocap
-                                      (gsize db0))
+                               if (||) (uses (Stdlib.Int.succ 0) body0)
+                                    (uses (Stdlib.Int.succ 0) db0)
                                then dflt
                                else (match lo with
                                      | XConst c ->
@@ -45230,7 +45423,10 @@ let rec dsub d e = match e with
                                                         (match l2 with
                                                          | [] ->
                                                            if (=) t0 t'
-                                                           then oscan o None
+                                                           then oscan
+                                                                  (oform_of d
+                                                                    db0)
+                                                                  o None
                                                                   (XConst GU)
                                                                   (XConst GU)
                                                                   (dsub d i)
@@ -45299,8 +45495,11 @@ let rec dsub d e = match e with
                                                                     ((=) t0
                                                                     t2)
                                                                     then 
-                                                                    oscan o
-                                                                    (Some n0)
+                                                                    oscan
+                                                                    (okform d
+                                                                    kl kh db0)
+                                                                    o (Some
+                                                                    n0)
                                                                     (dsub d
                                                                     kl)
                                                                     (dsub d
