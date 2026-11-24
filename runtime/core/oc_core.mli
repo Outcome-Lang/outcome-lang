@@ -13243,7 +13243,11 @@ val lgen_len : int -> int
 
 val glob_of0 : ge -> int option
 
-val is_enc : int -> ge -> bool
+val is_enc : int -> ty list -> ge -> bool
+
+val oeqb : (int * int) option -> (int * int) option -> bool
+
+val apart_b : nglob list -> bool
 
 val ne_tab : int -> ge
 

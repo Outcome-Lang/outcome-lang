@@ -383,11 +383,29 @@ Definition lgen_len (nn : nat) : nat := 5 + nn.
 Definition glob_of (e : ge) : option nat := match e with XGlob g => Some g | _ => None end.
 
 (** gend's definition of a relation's table from its input rows, for a relation that is not a state. *)
-Definition is_enc (q : nat) (d : ge) : bool :=
+Definition is_enc (q : nat) (ts : list ty) (d : ge) : bool :=
   match d with
-  | XPrim PArr [XFoldR (XGlob q') XNil (XCons (XPrim (PRowEnc _) [XVar O]) (XVar (S O)))] => Nat.eqb q q'
+  | XPrim PArr [XFoldR (XGlob q') XNil (XCons (XPrim (PRowEnc ts') [XVar O]) (XVar (S O)))] =>
+      Nat.eqb q q' && (if list_eq_dec ty_eq_dec ts ts' then true else false)
   | _ => false
   end.
+
+(** The suffix's tables of the negated relations: at one global, one
+    relation's table (and overlays); one relation's tables at one place. *)
+Definition oeqb (a b : option (nat * nat)) : bool :=
+  match a, b with
+  | Some (x, y), Some (x', y') => Nat.eqb x x' && Nat.eqb y y'
+  | None, None => true
+  | _, _ => false
+  end.
+
+Definition apart_b (ngs : list nglob) : bool :=
+  forallb (fun x => forallb (fun y =>
+    (negb (Nat.eqb (ng_old x) (ng_old y)) || (String.eqb (ng_N x) (ng_N y) && oeqb (ng_oldo x) (ng_oldo y))) &&
+    (negb (Nat.eqb (ng_new x) (ng_new y)) || (String.eqb (ng_N x) (ng_N y) && oeqb (ng_newo x) (ng_newo y))) &&
+    (negb (String.eqb (ng_N x) (ng_N y)) ||
+       (Nat.eqb (ng_old x) (ng_old y) && Nat.eqb (ng_new x) (ng_new y) &&
+        if list_eq_dec ty_eq_dec (ng_ts x) (ng_ts y) then true else false))) ngs) ngs.
 
 (** [H]'s emptiness, for a fold head's input rows'. *)
 Definition ne_tab (g : nat) : ge := XIf (XPrim (PBin OEq) [XPrim PLen [XGlob g]; XConst (GI 0)]) gfalse gtrue.
@@ -443,17 +461,20 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
     (* each fold head's input rows: its carried [H] *)
     let Q := map (fun iag => (ri (sa_h (snd (fst iag))), ne_tab (ag_H (snd iag)))) (combine lia ags) in
     let Rp := map (fun iag => (ri (sa_h (snd (fst iag))), XGlob (ag_H (snd iag)))) (combine lia ags) in
-    if negb (forallb (fun id => match nlookup Rp (fst id) with Some _ => is_enc (fst id) (snd id) | None => vok Q (snd id) end)
+    let hts_of := fun j => match cols D (nth j R EmptyString) with Some ts => ts | None => [] end in
+    if negb (forallb (fun id => match nlookup Rp (fst id) with Some _ => is_enc (fst id) (hts_of (fst id)) (snd id) | None => vok Q (snd id) end)
                      (combine (seq 0 nd) ds) &&
              forallb (vok Q) items && forallb (GirFuseView.gok (fun j => Nat.ltb j (n + nc + nd))) items &&
-             forallb (fun x => forallb (fun r => mem r R) ([sa_A x; sa_h x] ++ sa_src x) && mem (sh_rel (sa_sh x)) st &&
-                               forallb (fun nps => mem (fst nps) st) (negs (sh_rest (sa_sh x)))) l)
+             forallb (fun x => forallb (fun r => mem r R && negb (ixname r)) ([sa_A x; sa_h x] ++ sa_src x) && mem (sh_rel (sa_sh x)) st &&
+                               negb (mem (sa_A x) st) && negb (mem (sa_h x) st) && negb (String.eqb (sh_rel (sa_sh x)) krel) &&
+                               forallb (fun nps => mem (fst nps) st) (negs (sh_rest (sa_sh x)))) l &&
+             forallb (fun ag => apart_b (ag_negs ag)) ags)
     then None else
     (* each aggregate's suffix *)
     do sfx <- fold_left (fun acc iag =>
          do sb <- acc;
          let a := snd (fst iag) in let ag := snd iag in
-         do tsP <- cols D (sh_rel (sa_sh a));
+         do tsP <- (match cols D (sh_rel (sa_sh a)) with Some (t0 :: ts) => Some (t0 :: ts) | _ => None end);
          do kv <- a_types D a;
          let zrow := match sa_zero a with Some c => enc c | None => None end in
          do hts <- cols D (sa_h a);

@@ -74844,9 +74844,9 @@ let glob_of0 = function
 | XGlob g -> Some g
 | _ -> None
 
-(** val is_enc : int -> ge -> bool **)
+(** val is_enc : int -> ty list -> ge -> bool **)
 
-let is_enc q = function
+let is_enc q ts = function
 | XPrim (p, es) ->
   (match p with
    | PArr ->
@@ -74864,7 +74864,7 @@ let is_enc q = function
                     (match h with
                      | XPrim (p0, es0) ->
                        (match p0 with
-                        | PRowEnc _ ->
+                        | PRowEnc ts' ->
                           (match es0 with
                            | [] -> false
                            | g0 :: l2 ->
@@ -74882,7 +74882,12 @@ let is_enc q = function
                                            (fun fO fS n -> if n=0 then fO () else fS (n-1))
                                              (fun _ ->
                                              match l0 with
-                                             | [] -> (=) q q'
+                                             | [] ->
+                                               (&&) ((=) q q')
+                                                 (if list_eq_dec ty_eq_dec ts
+                                                       ts'
+                                                  then true
+                                                  else false)
                                              | _ :: _ -> false)
                                              (fun _ -> false)
                                              n0)
@@ -74900,6 +74905,44 @@ let is_enc q = function
          | _ -> false))
    | _ -> false)
 | _ -> false
+
+(** val oeqb : (int * int) option -> (int * int) option -> bool **)
+
+let oeqb a b0 =
+  match a with
+  | Some p ->
+    let (x, y) = p in
+    (match b0 with
+     | Some p0 -> let (x', y') = p0 in (&&) ((=) x x') ((=) y y')
+     | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val apart_b : nglob list -> bool **)
+
+let apart_b ngs =
+  forallb (fun x ->
+    forallb (fun y ->
+      (&&)
+        ((&&)
+          ((||) (negb ((=) x.ng_old y.ng_old))
+            ((&&)
+              ((fun (a : string) b -> a == b || String.equal a b) x.ng_N
+                y.ng_N)
+              (oeqb x.ng_oldo y.ng_oldo)))
+          ((||) (negb ((=) x.ng_new y.ng_new))
+            ((&&)
+              ((fun (a : string) b -> a == b || String.equal a b) x.ng_N
+                y.ng_N)
+              (oeqb x.ng_newo y.ng_newo))))
+        ((||)
+          (negb
+            ((fun (a : string) b -> a == b || String.equal a b) x.ng_N y.ng_N))
+          ((&&) ((&&) ((=) x.ng_old y.ng_old) ((=) x.ng_new y.ng_new))
+            (if list_eq_dec ty_eq_dec x.ng_ts y.ng_ts then true else false))))
+      ngs)
+    ngs
 
 (** val ne_tab : int -> ge **)
 
@@ -75077,39 +75120,65 @@ let genda fuel p =
                               ((ri (sa_h (snd (fst iag)))), (XGlob
                               (snd iag).ag_H))) (combine lia ags)
                           in
+                          let hts_of = fun j ->
+                            match cols d (nth j r "") with
+                            | Some ts -> ts
+                            | None -> []
+                          in
                           if negb
                                ((&&)
                                  ((&&)
                                    ((&&)
-                                     (forallb (fun id ->
-                                       match nlookup rp (fst id) with
-                                       | Some _ -> is_enc (fst id) (snd id)
-                                       | None -> vok q0 (snd id))
-                                       (combine (seq 0 nd) ds))
-                                     (forallb (vok q0) items))
-                                   (forallb
-                                     (gok (fun j ->
-                                       (fun (a : int) b -> a < b) j
-                                         (add (add n0 nc) nd)))
-                                     items))
-                                 (forallb (fun x ->
-                                   (&&)
                                      ((&&)
-                                       (forallb (fun r0 -> mem0 r0 r)
-                                         (List.append
-                                           ((sa_A x) :: ((sa_h x) :: []))
-                                           (sa_src x)))
-                                       (mem0 (sa_sh x).sh_rel st))
-                                     (forallb (fun nps -> mem0 (fst nps) st)
-                                       (negs (sa_sh x).sh_rest)))
-                                   l0))
+                                       (forallb (fun id ->
+                                         match nlookup rp (fst id) with
+                                         | Some _ ->
+                                           is_enc (fst id) (hts_of (fst id))
+                                             (snd id)
+                                         | None -> vok q0 (snd id))
+                                         (combine (seq 0 nd) ds))
+                                       (forallb (vok q0) items))
+                                     (forallb
+                                       (gok (fun j ->
+                                         (fun (a : int) b -> a < b) j
+                                           (add (add n0 nc) nd)))
+                                       items))
+                                   (forallb (fun x ->
+                                     (&&)
+                                       ((&&)
+                                         ((&&)
+                                           ((&&)
+                                             ((&&)
+                                               (forallb (fun r0 ->
+                                                 (&&) (mem0 r0 r)
+                                                   (negb (ixname r0)))
+                                                 (List.append
+                                                   ((sa_A x) :: ((sa_h x) :: []))
+                                                   (sa_src x)))
+                                               (mem0 (sa_sh x).sh_rel st))
+                                             (negb (mem0 (sa_A x) st)))
+                                           (negb (mem0 (sa_h x) st)))
+                                         (negb
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             (sa_sh x).sh_rel krel)))
+                                       (forallb (fun nps ->
+                                         mem0 (fst nps) st)
+                                         (negs (sa_sh x).sh_rest)))
+                                     l0))
+                                 (forallb (fun ag -> apart_b ag.ag_negs) ags))
                           then None
                           else obind
                                  (fold_left (fun acc iag ->
                                    obind acc (fun sb ->
                                      let a = snd (fst iag) in
                                      let ag = snd iag in
-                                     obind (cols d (sa_sh a).sh_rel)
+                                     obind
+                                       (match cols d (sa_sh a).sh_rel with
+                                        | Some l1 ->
+                                          (match l1 with
+                                           | [] -> None
+                                           | t0 :: ts -> Some (t0 :: ts))
+                                        | None -> None)
                                        (fun tsP ->
                                        obind (a_types d a) (fun kv ->
                                          let zrow =

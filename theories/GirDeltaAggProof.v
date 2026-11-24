@@ -99,11 +99,11 @@ Proof.
     exact (IH E q l Hq Hl).
 Qed.
 
-Lemma is_enc_spec : forall q d, is_enc q d = true -> exists ts, d = XPrim PArr [enc_rows q ts].
+Lemma is_enc_spec : forall q ts d, is_enc q ts d = true -> d = XPrim PArr [enc_rows q ts].
 Proof.
-  intros q d H. unfold is_enc in H.
+  intros q ts d H. unfold is_enc in H.
   repeat match type of H with context [match ?x with _ => _ end] => destruct x; try discriminate end.
-  apply PeanoNat.Nat.eqb_eq in H. subst. eexists. reflexivity.
+  all: try (rewrite andb_false_r in H; discriminate). all: apply andb_true_iff in H as [H1 _]; apply PeanoNat.Nat.eqb_eq in H1; subst; reflexivity.
 Qed.
 
 (** ** Lists of rows, decoded *)
@@ -906,3 +906,208 @@ Proof.
     split; [exact HS0 |]. unfold zrow_ok in Hz. rewrite Ez in Hz. destruct zrow as [gc|]; [| destruct Hz].
     exists gc, c. auto.
 Qed.
+
+(** ** One aggregate's suffix *)
+
+Lemma nth_after : forall {A} (G l : list A) b i, length G = b -> nth_error (G ++ l) (b + i) = nth_error l i.
+Proof. intros A G l b i L. rewrite nth_error_app2 by lia. f_equal. lia. Qed.
+
+Lemma nth_at : forall {A} (G l : list A) b i j w, length G = b -> j = b + i -> nth_error l i = Some w -> nth_error (G ++ l) j = Some w.
+Proof. intros A G l b i j w L -> H. rewrite nth_after by exact L. exact H. Qed.
+
+Ltac at_ LG k := eapply nth_at; [exact LG | instantiate (1 := k); lia | reflexivity].
+
+Lemma summ_fsh : forall a F Ldo Ldn s s', (forall k, F k = summ a s k) ->
+  (forall k, (Z.of_nat (cnt k (PR a s')) = Z.of_nat (cnt k (PR a s)) - Z.of_nat (cnt k Ldo) + Z.of_nat (cnt k Ldn))%Z /\
+             smz (zv_of (sa_fk a)) k (PR a s') = (smz (zv_of (sa_fk a)) k (PR a s) - smz (zv_of (sa_fk a)) k Ldo + smz (zv_of (sa_fk a)) k Ldn)%Z) ->
+  forall k, fsh (fsh F (-1) (zv_of (sa_fk a)) Ldo) 1 (zv_of (sa_fk a)) Ldn k = summ a s' k.
+Proof.
+  intros a F Ldo Ldn s s' EF H k. unfold fsh. cbn [fst snd]. rewrite EF. unfold summ. cbn [fst snd].
+  destruct (H k) as [H1 H2]. f_equal; lia.
+Qed.
+
+Theorem sgen_ok : forall D a tsP kts hts vt zrow ag b code G G' s s' adds dels Sv Hv,
+  sgen a tsP kts hts vt zrow ag b = Some code ->
+  sa_ok a = true -> sum_kind (sa_fk a) = true -> String.eqb (sh_rel (sa_sh a)) krel = false -> tsP <> [] ->
+  zrow_ok a zrow -> length G = b ->
+  StronglySorted flt s -> StronglySorted flt s' -> adds = fresh s' s -> dels = fresh s s' ->
+  nth_error G (ag_S ag) = Some Sv -> nth_error G (ag_H ag) = Some Hv -> sinv a hts s Sv Hv ->
+  nth_error G (ag_dP ag) = Some (raw_rows (rel_args (sh_rel (sa_sh a)) dels)) ->
+  nth_error G (ag_aP ag) = Some (raw_rows (rel_args (sh_rel (sa_sh a)) adds)) ->
+  (ag_negs ag <> [] -> tab_at G (ag_Pold ag) None (rel_args (sh_rel (sa_sh a)) s)) ->
+  (forall x, In x (ag_negs ag) -> nglob_ok D G s s' adds dels x) ->
+  negs_match a (ag_negs ag) -> negs_apart (ag_negs ag) -> ~ In (sh_rel (sa_sh a)) (map ng_N (ag_negs ag)) ->
+  (forall vs, In vs (rel_args (sh_rel (sa_sh a)) s) -> length vs = length tsP) ->
+  (forall vs, In vs (rel_args (sh_rel (sa_sh a)) s') -> length vs = length tsP) ->
+  (forall x f, In x (ag_negs ag) -> In f s -> fst f = ng_N x -> length (snd f) = length (ng_ts x)) ->
+  (forall x f, In x (ag_negs ag) -> In f s' -> fst f = ng_N x -> length (snd f) = length (ng_ts x)) ->
+  run_defs G code = Some G' ->
+  exists vs S' H', G' = G ++ vs /\ length vs = sgen_len /\
+    nth_error vs 8 = Some S' /\ nth_error vs 9 = Some H' /\ sinv a hts s' S' H'.
+Proof.
+  intros D a tsP kts hts vt zrow ag b code G G' s s' adds dels Sv Hv Hc Hok Hsk HNK HtsP Hz LG Ss Ss' Ea Ed
+    HS HH Hsinv HdP HaP HPo Hng Hm Hap HnP ArP ArP' ArN ArN' Hr.
+  destruct (sa_ok_spec a Hok) as [Hsh [_ Hinj]].
+  assert (Hlf : lets_fresh (sh_pats (sa_sh a)) (sh_rest (sa_sh a)) = true).
+  { unfold inj_ok in Hinj. apply andb_true_iff in Hinj as [_ H]. exact H. }
+  assert (Sa : StronglySorted flt adds) by (rewrite Ea; apply fresh_sorted, Ss').
+  assert (Sd : StronglySorted flt dels) by (rewrite Ed; apply fresh_sorted, Ss).
+  assert (Ia : forall f, In f adds <-> In f s' /\ ~ In f s) by (intros f; rewrite Ea; apply fresh_iff; assumption).
+  assert (Id : forall f, In f dels <-> In f s /\ ~ In f s') by (intros f; rewrite Ed; apply fresh_iff; assumption).
+  destruct Hsinv as [Sl [Hl [-> [-> [SR [EH [RH Gk]]]]]]].
+  unfold sgen in Hc. cbv zeta in Hc.
+  match type of Hc with context [pairs_code (mk_cctx ((_, S (S (S (S b)))) :: ?l) ?tys) (sa_rA a) ?e kts vt] =>
+    destruct (pairs_code (mk_cctx ((sh_rel (sa_sh a), S (S (S (S b)))) :: l) tys) (sa_rA a) e kts vt) as [po|] eqn:Hpo; [| discriminate] end.
+  cbn [obind] in Hc.
+  match type of Hc with context [pairs_code (mk_cctx ((_, S (S (S (S (S b))))) :: ?l) ?tys) (sa_rA a) ?e kts vt] =>
+    destruct (pairs_code (mk_cctx ((sh_rel (sa_sh a), S (S (S (S (S b))))) :: l) tys) (sa_rA a) e kts vt) as [pn|] eqn:Hpn; [| discriminate] end.
+  cbn [obind] in Hc. injection Hc as <-.
+  set (P := sh_rel (sa_sh a)) in *. set (negs := ag_negs ag) in *.
+  (* the eleven definitions *)
+  destruct (run_defs_cons _ _ _ _ Hr) as [v0 [E0 Hr0]].
+  destruct (run_defs_cons _ _ _ _ Hr0) as [v1 [E1 Hr1]].
+  destruct (run_defs_cons _ _ _ _ Hr1) as [v2 [E2 Hr2]].
+  destruct (run_defs_cons _ _ _ _ Hr2) as [v3 [E3 Hr3]].
+  destruct (run_defs_cons _ _ _ _ Hr3) as [v4 [E4 Hr4]].
+  destruct (run_defs_cons _ _ _ _ Hr4) as [v5 [E5 Hr5]].
+  destruct (run_defs_cons _ _ _ _ Hr5) as [v6 [E6 Hr6]].
+  destruct (run_defs_cons _ _ _ _ Hr6) as [v7 [E7 Hr7]].
+  destruct (run_defs_cons _ _ _ _ Hr7) as [v8 [E8 Hr8]].
+  destruct (run_defs_cons _ _ _ _ Hr8) as [v9 [E9 Hr9]].
+  destruct (run_defs_cons _ _ _ _ Hr9) as [v10 [E10 Hr10]].
+  cbn [run_defs] in Hr10. injection Hr10 as <-.
+  rewrite <- !app_assoc in E2. rewrite <- !app_assoc in E3. rewrite <- !app_assoc in E4. rewrite <- !app_assoc in E5.
+  rewrite <- !app_assoc in E6. rewrite <- !app_assoc in E7. rewrite <- !app_assoc in E8. rewrite <- !app_assoc in E9.
+  rewrite <- !app_assoc in E10. cbn [app] in E2, E3, E4, E5, E6, E7, E8, E9, E10.
+  exists [v0; v1; v2; v3; v4; v5; v6; v7; v8; v9; v10].
+  (* the facts of the negated relations *)
+  assert (Hngab : forall x, In x negs -> nth_error G (ng_add x) = Some (raw_rows (rel_args (ng_N x) adds)) /\
+                                         nth_error G (ng_del x) = Some (raw_rows (rel_args (ng_N x) dels))).
+  { intros x Hx. destruct (Hng x Hx) as [_ [A1 [A2 _]]]. split; assumption. }
+  (* K *)
+  destruct (kdef_ok G negs (hd TUnit tsP) adds dels v0 Sa Sd Hngab E0) as [ks [kv [-> [DK MK]]]].
+  (* X *)
+  assert (HK : nth_error (G ++ [GA ks]) b = Some (GA ks)) by at_ LG 0.
+  destruct (xdef_ok a tsP ag b (G ++ [GA ks]) s adds dels ks kv v1 Hok HNK Ss ltac:(intros _; exact HtsP) HK DK MK
+              ltac:(intros N; apply tab_at_app, HPo, N) ArP Hm E1) as [xs [xv [-> [DX [Xs Xc]]]]].
+  (* P's removed and added rows *)
+  assert (HdP2 : nth_error (G ++ [GA ks; GA xs]) (ag_dP ag) = Some (raw_rows (rel_args P dels))) by (apply nth_error_app_l, HdP).
+  destruct (enc_rows_dl _ [] _ tsP _ v2 HdP2 (rel_args_sorted' _ _ Sd) E2) as [gd [-> Dd]].
+  assert (HaP3 : nth_error (G ++ [GA ks; GA xs; GL gd]) (ag_aP ag) = Some (raw_rows (rel_args P adds))) by (apply nth_error_app_l, HaP).
+  destruct (enc_rows_dl _ [] _ tsP _ v3 HaP3 (rel_args_sorted' _ _ Sa) E3) as [ga [-> Da]].
+  (* the candidates *)
+  rewrite (ev_merge_arr _ _ tsP _ _ gd xs) in E4; [| rewrite gv_glob; at_ LG 2 | apply ev_tolist; at_ LG 1].
+  injection E4 as <-.
+  rewrite (ev_merge_arr _ _ tsP _ _ ga (gminus row_cmp xs gd)) in E5;
+    [| rewrite gv_glob; at_ LG 3 | apply ev_minus; [apply ev_tolist; at_ LG 1 | rewrite gv_glob; at_ LG 2]].
+  injection E5 as <-.
+  destruct (dl_merge gd xs _ _ Dd DX) as [co [Dco Ico]].
+  destruct (dl_minus xs gd _ _ DX Dd) as [xm [Dxm Ixm]].
+  destruct (dl_merge ga _ _ _ Da Dxm) as [cn [Dcn Icn]].
+  assert (XinS : forall vs, In vs xv -> In (P, vs) s) by (intros vs Hv; apply in_rel_args, Xs, Hv).
+  assert (Lco : forall vs, In vs co -> length vs = length tsP).
+  { intros vs Hv. apply Ico in Hv as [Hv | Hv]; apply ArP; [| apply Xs, Hv]. apply in_rel_args. apply in_rel_args, Id in Hv. apply Hv. }
+  assert (Lcn : forall vs, In vs cn -> length vs = length tsP).
+  { intros vs Hv. apply Icn in Hv as [Hv | Hv]; apply ArP'.
+    - apply in_rel_args. apply in_rel_args, Ia in Hv. apply Hv.
+    - apply Ixm in Hv as [Hx Hnd]. apply in_rel_args. pose proof (XinS vs Hx) as Hs.
+      destruct (in_dec fact_eq_dec (P, vs) s') as [H | H]; [exact H |]. exfalso. apply Hnd, in_rel_args, Id. auto. }
+  (* the pairs before and after *)
+  assert (Hlt : forall x, In x negs -> ng_old x < b /\ ng_new x < b).
+  { intros x Hx. destruct (Hng x Hx) as [_ [_ [_ [T1 T2]]]]. rewrite <- LG. split; eapply tab_at_lt; eassumption. }
+  assert (Hnegs : forall r ps, In (r, ps) (AggMaint.negs (sh_rest (sa_sh a))) -> In r (map ng_N negs)).
+  { intros r ps Hrp. destruct (Forall2_in_l _ _ _ _ Hm Hrp) as [x [Hx [Ex _]]]. cbn [fst] in Ex. rewrite <- Ex. apply in_map, Hx. }
+  match type of E6 with geval ?G6 _ _ = _ => assert (HC6 : nth_error G6 (S (S (S (S b)))) = Some (GA (gmerge row_cmp gd xs))) by at_ LG 4 end.
+  match type of E7 with geval ?G7 _ _ = _ => assert (HC7 : nth_error G7 (S (S (S (S (S b))))) = Some (GA (gmerge row_cmp ga (gminus row_cmp xs gd)))) by at_ LG 5 end.
+  destruct (pside a tsP kts vt negs ng_old ng_oldo (S (S (S (S b)))) _ s _ co po v6 Hok Ss Hpo
+              HC6 Dco Lco
+              ltac:(intros x Hx; apply tab_at_app; apply (Hng x Hx))
+              ltac:(intros x y Hx Hy E; destruct (Hap x y Hx Hy) as [A1 _]; destruct (A1 E) as [B1 B2]; split; [exact B2 | exact B1])
+              ltac:(intros x Hx E; pose proof (Hlt x Hx); lia)
+              ArN HnP Hnegs E6) as [Pso [Ldo [-> [Ao [Io Co]]]]].
+  destruct (pside a tsP kts vt negs ng_new ng_newo (S (S (S (S (S b))))) _ s' _ cn pn v7 Hok Ss' Hpn
+              HC7 Dcn Lcn
+              ltac:(intros x Hx; apply tab_at_app; apply (Hng x Hx))
+              ltac:(intros x y Hx Hy E; destruct (Hap x y Hx Hy) as [_ [A1 _]]; destruct (A1 E) as [B1 B2]; split; [exact B2 | exact B1])
+              ltac:(intros x Hx E; pose proof (Hlt x Hx); lia)
+              ArN' HnP Hnegs E7) as [Psn [Ldn [-> [An [In' Cn]]]]].
+  (* the counts *)
+  set (Xf := map (fun vs => (P, vs)) xv).
+  set (Cof := map (fun vs => (P, vs)) co).
+  set (Cnf := map (fun vs => (P, vs)) cn).
+  assert (HXs : forall f, In f Xf -> In f s /\ fst f = P).
+  { intros f Hf. apply in_pmap in Hf as [Ef Hf]. destruct f as [fr fv]. cbn [fst snd] in *. subst fr. split; [apply XinS, Hf | reflexivity]. }
+  assert (HXc : forall f, In f s -> fst f = P -> crit (sa_sh a) (dels ++ adds) f = true -> In f Xf).
+  { intros f Hf Ef C. apply in_pmap. split; [exact Ef | exact (Xc f Hf Ef C)]. }
+  assert (ICo : forall f, In f Cof <-> fst f = P /\ (In f dels \/ In f Xf)).
+  { intros [fr fv]. unfold Cof, Xf. rewrite !in_pmap. cbn [fst snd]. rewrite Ico, in_rel_args. split.
+    - intros [Ef [H | H]]; subst fr; auto.
+    - intros [Ef [H | [_ H]]]; subst fr; auto. }
+  assert (ICn : forall f, In f Cnf <-> fst f = P /\ (In f adds \/ (In f Xf /\ ~ In f dels))).
+  { intros [fr fv]. unfold Cnf, Xf. rewrite !in_pmap. cbn [fst snd]. rewrite Icn, Ixm, !in_rel_args. split.
+    - intros [Ef [H | [H1 H2]]]; subst fr; [auto |]. split; [reflexivity |]. right. split; [auto |]. exact H2.
+    - intros [Ef [H | [[_ H1] H2]]]; subst fr; [auto |]. split; [reflexivity |]. right. split; [exact H1 | exact H2]. }
+  pose proof (prs_patch (sa_sh a) s s' adds dels Xf Cof Cnf Ss Ss' Ea Ed Hlf (pmap_nodup P co (proj2 Dco)) (pmap_nodup P cn (proj2 Dcn))
+                HXs HXc ICo ICn) as [U [P1 P2]].
+  pose proof (cnt_patch (sa_sh a) s s' adds dels Xf Cof Cnf Ss Ss' Ea Ed Hlf (pmap_nodup P co (proj2 Dco)) (pmap_nodup P cn (proj2 Dcn))
+                HXs HXc ICo ICn) as Cp.
+  assert (Ecnt : forall k, (Z.of_nat (cnt k (PR a s')) = Z.of_nat (cnt k (PR a s)) - Z.of_nat (cnt k Ldo) + Z.of_nat (cnt k Ldn))%Z /\
+             smz (zv_of (sa_fk a)) k (PR a s') = (smz (zv_of (sa_fk a)) k (PR a s) - smz (zv_of (sa_fk a)) k Ldo + smz (zv_of (sa_fk a)) k Ldn)%Z).
+  { intros k. destruct (Co (zv_of (sa_fk a)) k) as [C1 C2]. destruct (Cn (zv_of (sa_fk a)) k) as [C3 C4].
+    destruct (Cp (zv_of (sa_fk a)) k) as [C5 C6]. unfold PR. rewrite C1, C2, C3, C4. split; [exact C5 | exact C6]. }
+  assert (Gk' : forall Gn : (forall kv, In kv Ldn -> good_fk (sa_fk a) (snd kv)), gok a s').
+  { intros Gn kv1 Hkv. unfold PR in Hkv. apply (Permutation_in _ P2), in_app_iff in Hkv as [Hkv | Hkv].
+    - apply In', Gn in Hkv. exact Hkv.
+    - apply (Gk kv1). unfold PR. apply (Permutation_in _ (Permutation_sym P1)), in_app_iff. right. exact Hkv. }
+  (* the stores *)
+  match type of E8 with geval ?G8 _ _ = _ =>
+    assert (H6 : nth_error G8 (S (S (S (S (S (S b)))))) = Some (GL Pso)) by at_ LG 6;
+    assert (H7 : nth_error G8 (S (S (S (S (S (S (S b))))))) = Some (GL Psn)) by at_ LG 7;
+    assert (HS8 : nth_error G8 (ag_S ag) = Some (GA Sl)) by (apply nth_error_app_l, HS);
+    assert (HH8 : nth_error G8 (ag_H ag) = Some (GA Hl)) by (apply nth_error_app_l, HH) end.
+  destruct (match Pso, Psn with [], [] => true | _, _ => false end) eqn:Same.
+  - (* nothing changed: the stores as they were *)
+    destruct Pso as [|? ?]; [| cbn in Same; discriminate]. destruct Psn as [|? ?]; [| cbn in Same; discriminate].
+    cbn [map all_some] in Ao, An. injection Ao as <-. injection An as <-.
+    rewrite gv_matchl, gv_glob, H6, gv_matchl, gv_glob, H7, gv_glob, HS8 in E8. injection E8 as <-.
+    match type of E9 with geval ?G9 _ _ = _ =>
+      assert (H6' : nth_error G9 (S (S (S (S (S (S b)))))) = Some (GL [])) by at_ LG 6;
+      assert (H7' : nth_error G9 (S (S (S (S (S (S (S b))))))) = Some (GL [])) by at_ LG 7;
+      assert (HH9 : nth_error G9 (ag_H ag) = Some (GA Hl)) by (apply nth_error_app_l, HH) end.
+    rewrite gv_matchl, gv_glob, H6', gv_matchl, gv_glob, H7', gv_glob, HH9 in E9. injection E9 as <-.
+    assert (Esm : forall k, summ a s k = summ a s' k).
+    { intros k. destruct (Ecnt k) as [C1 C2]. unfold summ.
+      assert (E0c : cnt k [] = 0) by reflexivity. assert (E0s : smz (zv_of (sa_fk a)) k [] = 0%Z) by reflexivity.
+      rewrite E0c in C1. rewrite E0s in C2. f_equal; lia. }
+    assert (Gk2 : gok a s') by (apply Gk'; intros kv1 []).
+    exists (GA Sl), (GA Hl). split; [rewrite <- !app_assoc; reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+    exists Sl, Hl. split; [reflexivity |]. split; [reflexivity |].
+    split; [exact (srep_ext _ _ _ Sl Esm SR) |].
+    split; [rewrite <- (hrows_same a s s' Hok Hsk Ss Ss' Gk Gk2 Esm); exact EH |].
+    split; [exact RH | exact Gk2].
+  - (* the stores rebuilt *)
+    match type of E8 with geval ?G8 _ _ = _ =>
+      assert (E8' : exists rho, geval G8 rho (XPrim PArr [XFoldR (XGlob (S (S (S (S (S (S (S b))))))))
+                     (XFoldR (XGlob (S (S (S (S (S (S b))))))) (XPrim PToList [XGlob (ag_S ag)]) (supd (sa_nk a) (kts ++ [TInt; TInt]) (sa_fk a) (-1)))
+                     (supd (sa_nk a) (kts ++ [TInt; TInt]) (sa_fk a) 1)]) = Some v8) end.
+    { rewrite gv_matchl, gv_glob, H6, gv_matchl, gv_glob, H7 in E8.
+      destruct Pso as [|g1 l1]; [destruct Psn as [|g2 l2]; [cbn in Same; discriminate |] |]; eexists; exact E8. }
+    destruct E8' as [rho8 E8'].
+    destruct (rb_ok _ rho8 (sa_nk a) _ (sa_fk a) _ _ _ Pso Psn Ldo Ldn Sl (summ a s) v8 H6 H7 HS8 SR Ao An E8') as [S2 [-> [SR2 Gn]]].
+    assert (SR2' : srep (sa_nk a) (summ a s') S2) by (exact (srep_ext _ _ _ S2 (summ_fsh a (summ a s) Ldo Ldn s s' (fun _ => eq_refl) Ecnt) SR2)).
+    assert (Gk2 : gok a s') by exact (Gk' Gn).
+    match type of E9 with geval ?G9 _ _ = _ =>
+      assert (H6' : nth_error G9 (S (S (S (S (S (S b)))))) = Some (GL Pso)) by at_ LG 6;
+      assert (H7' : nth_error G9 (S (S (S (S (S (S (S b))))))) = Some (GL Psn)) by at_ LG 7;
+      assert (HS9 : nth_error G9 (S (S (S (S (S (S (S (S b)))))))) = Some (GA S2)) by at_ LG 8;
+      assert (E9' : exists rho, geval G9 rho (XPrim PArr [reenc hts (XPrim PToList [hbuild (sa_nk a) (sa_fk a) zrow (XPrim PToList [XGlob (S (S (S (S (S (S (S (S b))))))))])])]) = Some v9) end.
+    { rewrite gv_matchl, gv_glob, H6', gv_matchl, gv_glob, H7' in E9.
+      destruct Pso as [|g1 l1]; [destruct Psn as [|g2 l2]; [cbn in Same; discriminate |] |]; eexists; exact E9. }
+    destruct E9' as [rho9 E9'].
+    destruct (hb_ok a s' _ rho9 hts zrow _ S2 v9 Hok Hsk Ss' Gk2 Hz HS9 SR2' E9') as [Hl2 [-> EH2]].
+    assert (RH2 : in_range (Z.of_nat (length Hl2)) = true).
+    { refine (ev_len _ [] _ Hl2 v10 _ E10). at_ LG 9. }
+    exists (GA S2), (GA Hl2). split; [rewrite <- !app_assoc; reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |].
+    exists S2, Hl2. split; [reflexivity |]. split; [reflexivity |]. split; [exact SR2' |]. split; [exact EH2 |]. split; [exact RH2 | exact Gk2].
+Qed.
+
