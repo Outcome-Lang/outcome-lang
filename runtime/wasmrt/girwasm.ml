@@ -79,6 +79,13 @@ let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WAS
    not proved for it. *)
 let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 
+(* With OL_WASM_DELTA=1, unless OL_WASM_PAGE=0: [GirDeltaPage.gendko]'s code
+   instead of gendo's (gendo's, plus a kept ordered list for each page of a
+   collected list: the collect's head is never built, a page reads its
+   window by rank, and the list follows its source's delta; step 5 of the
+   design). Opt-in as gendo is. *)
+let page_on = delta_on && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
+
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
    word, so its strings are not checked again. Its step theorem is proved
@@ -1019,11 +1026,14 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
 let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
   if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then
     (* genw's tables, or [GirDelta.gend]'s (genw's, then each delta state's
-       two overlays): the one with a schema per carried table *)
+       two overlays), or [GirDeltaPage.gendk]'s (gend's, then each page's
+       kept base and overlays): the one with a schema per carried table *)
     let n = List.length k.C.gk_states in
     match C.genw_sts p with
     | Some l when List.length l = n -> Some l
-    | _ -> (match C.gend_sts p with Some l when List.length l = n -> Some l | _ -> None)
+    | _ -> (match C.gend_sts p with
+            | Some l when List.length l = n -> Some l
+            | _ -> (match C.gendk_sts p with Some l when List.length l = n -> Some l | _ -> None))
   else schemas p k.C.gk_states
 
 (* OL_WASM_RECLAIM_DROP=1 (UNPROVED; GirSkipW.genw's code only): when a
@@ -1982,6 +1992,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
   else if delta_on then
+    (* unless OL_WASM_PAGE=0, gendko's code (the server's KK), else gendo's (KD) *)
+    match (if page_on then C.gendko fuel p else None) with
+    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
+    | None ->
     match C.gendo fuel p with
     | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k

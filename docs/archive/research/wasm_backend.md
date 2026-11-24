@@ -1079,6 +1079,80 @@ nothing pays for the extra carried tables (feed's last tick); maintained
 indexes on delta states (step 6: sales' reads after a write); aggregate
 stores (step 4 of the design: tally and ledger reads).
 
+### Status of step 5, kept ordered lists: `gendk` (2026-11-24, branch `speed/gendpage`, #282)
+
+Built and proved, opt-in with gend: `OL_WASM_SKIP=1 OL_WASM_DELTA=1` runs
+`GirDeltaPage.gendko` (gendo's program) unless `OL_WASM_PAGE=0`, in
+appbench (backends `wasm-delta`, `wasm-delta-fused`; `wasm-delta-nopage`,
+`wasm-delta-fused-nopage` run gendo), girwasm.ml's `prepare_server` and
+server.ml (GirServer kind `KK`, falling back to `KD` when gendko does not
+cover the program).
+
+- What is kept (`theories/GirDeltaPage.v`): a page (`pspec`) is a
+  singleton collect stratum `hc(rv, collect(T)) :- I(.., rv, ..), S(xs)`
+  over a state `S` with flat columns, keyed by one column of an input `I`,
+  whose tuple `T` is a nest of leaves (a column, or a constant minus an
+  integer column) covering every column of `S`, and the only rule reading
+  `hc`, a singleton window `hw(..) :- I(ws), hc(rv, xs), %el in
+  enumerate(xs), binds, lo <= k, k < hi` (feed's and blog's
+  `newest`/`entry`). Its kept list is the leaves of `S`'s rows as a sorted
+  table, carried after gend's tables as a base and two overlays. The
+  collect's head is never built (`kcoll`); the window (`kwin`) reads, per
+  request row, the base's first `min(|B|, hi + |M|)` rows less `M` merged
+  with `P`, then the positions between the bounds: O(window + overlays);
+  at the step's end (`knext`) the kept list takes its source's delta (the
+  step's own adds and dels of `S`, mapped and sorted) as `cgd_upd` does,
+  compacting at gend's threshold. A tick whose inputs carry facts of `S`
+  itself bails (the server falls back), as the window's check says.
+- Proof: `crepdk` is `crepd` on gend's tables plus, for each page, `krep`:
+  the kept base and overlays stand for the leaves of `S`'s rows, sorted.
+  Since the leaves cover every column, a kept row determines its row
+  (`kvals_inj`), so the kept list is a set and the delta algebra of the
+  overlays (`ovl_update`) carries it; `TopK.sc_patch_list` was not needed.
+  The window's facts are `GirDeltaPageSem.win_cons` (each request row's
+  positions of the canonical list between its bounds, enumerate's slice)
+  and `GirDeltaPageWin.kwin_row_ok` (one request row's code returns exactly
+  those rows, from `prefix_oview`). `kstrata_ok` (each stratum of
+  `kstrata`: a page's collect, its window, or `wstratum`'s), `knext_ok`,
+  `gendk_load_spec` and `gendk_tick_spec` (`GirDeltaPageTick.v`:
+  `gend_tick_spec`'s proof with the kept lists' invariant `KQ` through the
+  strata and `knexts_ok` after the step); `gendko_load_spec` and
+  `gendko_tick_spec` on gendo's program. `GirServer.gst_tick_spec` covers
+  `KK`. All closed under the global context. The Wasm composition is #305's,
+  as for gend's code: the kept lists are three more flat carried tables,
+  read and written with primitives that already have instances.
+- Measured, N=1000 (100,000 posts), us per tick, per-position medians of
+  11 cycles, median of 3 benchq launches with the backend order rotated,
+  `speed_pin.sh`, outputs checked against the reference; shared machine
+  (other agents' benchmarks and this branch's test run alongside),
+  incr / gendo (`wasm-delta-nopage`) / gendko (`wasm-delta`):
+
+| Tick | incr | gendo | gendko |
+|---|---:|---:|---:|
+| feed pages 0, 1, 2, last | 5.0, 5.0, 5.0, 1.9 | 23,302, 21,414, 22,608, 23,087 | 2.9, 3.1, 3.1, 1.2 |
+| feed publish, page, retract, page | 1.9, 6.0, 3.1, 6.0 | 4.1, 24,246, 21.9, 24,654 | 1.9, 3.1, 2.1, 3.1 |
+| blog pages 0, 1, 2, last | 6.0, 6.0, 6.0, 2.1 | 29,393, 27,670, 29,337, 29,145 | 4.1, 3.1, 5.0, 1.9 |
+| blog page after a publish | 10.0 | 105,687 | 112,182 |
+
+  N=10k (1,000,000 posts), same method:
+
+| Tick | incr | gendo | gendko |
+|---|---:|---:|---:|
+| feed pages 0, 1, 2, last | 5.0, 4.1, 5.0, 1.9 | 357,588, 320,516, 366,641, 368,757 | 4.1, 5.0, 5.0, 1.9 |
+| feed publish, page, retract, page | 2.1, 6.0, 3.1, 6.0 | 3.1, 322,863, 20.0, 325,643 | 1.9, 4.1, 2.9, 3.1 |
+
+  Blog at N=10k does not run on gend, with or without the kept lists: its
+  first step traps (`unreachable`, at the default 1 GiB Wasm memory, about
+  90 ms in) and still bails at 3.5 GiB (`OL_WASM_MAX_MEMORY`), so
+  appbench reports "Wasm tick bailed (no fallback)" for both gendo and
+  gendko; incr runs it (blog-read pages 6.0, 6.0, 6.0, 1.2).
+
+  Blog's page after a publish is not the page: it recomputes `posts_by`
+  (count) and `latest` (max) over every post (about 100 ms), and the next
+  tick reclaims by host dump and load (`OL_WASM_PROF=1`: 52 reclaims in 208
+  blog-change steps, 70 ms each; feed-change none). Both go with the
+  aggregate stores of step 4 (#281).
+
 ### Friendzi on the proved skip path (2026-11-20, branch `speed/fzcover`, #291)
 
 **Both proved compositions compile Friendzi** (`OL_WASM_FUSE_DIAG=1`:
