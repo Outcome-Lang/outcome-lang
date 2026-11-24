@@ -45169,10 +45169,27 @@ let lsh i =
 let olist o kd body0 =
   XFoldR ((olrows o kd), (XVar 0), (ren lsh body0))
 
+(** val okrows : ovl -> int -> ge **)
+
+let okrows o n0 =
+  XPrim ((PMergeRows o.ov_ts), ((XPrim ((PMinusRows o.ov_ts),
+    ((owl (Some n0) o.ov_b) :: ((XPrim (PToList, ((XGlob
+    o.ov_m) :: []))) :: [])))) :: ((XPrim (PToList, ((XGlob
+    o.ov_p) :: []))) :: [])))
+
+(** val okey0 : ovl -> int -> ge -> ge **)
+
+let okey0 o n0 body0 =
+  XFoldR ((okrows o n0), (XVar 0), (XIf0 ((XPrim ((PBin OEq), ((XProj
+    ((length o.ov_ts), 0, (XVar 0))) :: ((XVar (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: [])))), (ren lsh body0), (XVar
+    (Stdlib.Int.succ 0)))))
+
 type oform =
 | OFive
 | OOnce
 | OList
+| OKey
 
 (** val ocoref : oform -> ovl -> int option -> ge -> ge **)
 
@@ -45181,6 +45198,10 @@ let ocoref f o kd body0 =
   | OFive -> ocore o kd body0
   | OOnce -> ocore1 o kd body0
   | OList -> olist o kd body0
+  | OKey ->
+    (match kd with
+     | Some n0 -> okey0 o n0 body0
+     | None -> olist o kd body0)
 
 (** val oscan : oform -> ovl -> int option -> ge -> ge -> ge -> ge -> ge **)
 
@@ -45312,6 +45333,28 @@ let oform_of d db0 =
   then OList
   else if (fun (a : int) b -> a < b) ocap (gsize db0) then OOnce else OFive
 
+(** val var_of0 : ge -> int option **)
+
+let var_of0 = function
+| XVar a -> Some a
+| _ -> None
+
+(** val same_key : ge -> ge -> bool **)
+
+let same_key kl kh =
+  match var_of0 kl with
+  | Some a -> (match var_of0 kh with
+               | Some b0 -> (=) a b0
+               | None -> false)
+  | None -> false
+
+(** val okform : ovl list -> ge -> ge -> ge -> oform **)
+
+let okform d kl kh db0 =
+  match oform_of d db0 with
+  | OList -> if same_key kl kh then OKey else OList
+  | x -> x
+
 (** val dsub : ovl list -> ge -> ge **)
 
 let rec dsub d e = match e with
@@ -45360,8 +45403,7 @@ let rec dsub d e = match e with
                                if (||) (uses (Stdlib.Int.succ 0) body0)
                                     (uses (Stdlib.Int.succ 0) db0)
                                then dflt
-                               else let f = oform_of d db0 in
-                                    (match lo with
+                               else (match lo with
                                      | XConst c ->
                                        (match c with
                                         | GI n0 ->
@@ -45381,8 +45423,10 @@ let rec dsub d e = match e with
                                                         (match l2 with
                                                          | [] ->
                                                            if (=) t0 t'
-                                                           then oscan f o
-                                                                  None
+                                                           then oscan
+                                                                  (oform_of d
+                                                                    db0)
+                                                                  o None
                                                                   (XConst GU)
                                                                   (XConst GU)
                                                                   (dsub d i)
@@ -45451,8 +45495,11 @@ let rec dsub d e = match e with
                                                                     ((=) t0
                                                                     t2)
                                                                     then 
-                                                                    oscan f o
-                                                                    (Some n0)
+                                                                    oscan
+                                                                    (okform d
+                                                                    kl kh db0)
+                                                                    o (Some
+                                                                    n0)
                                                                     (dsub d
                                                                     kl)
                                                                     (dsub d
