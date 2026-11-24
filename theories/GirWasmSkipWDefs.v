@@ -13,7 +13,12 @@
       with [GirWasmSkipWRec.rec_then] for a recursive one);
     - [fl_tout]: the flags row's, born in its own definition.
 
-    The encoded tables' types come from [GirWasmSkipWTy]. Closed. *)
+    The encoded tables' types come from [GirWasmSkipWTy]. Then each
+    table's footprint at the end ([tab_fpre]) and any two tables apart
+    ([tabs_apart]: different owners by [tout_apart], two heads of one skip
+    tuple by [heads_same]); and the composition,
+    [step_prefix_tables_w_proved]: [GirWasmEndToEndW]'s former Section
+    hypothesis, for every step input [step_pre_w] admits. Closed. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirProof GirGen GirFrame GirSkip GirSkipW
