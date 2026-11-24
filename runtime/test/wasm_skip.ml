@@ -7,8 +7,14 @@
    code, as the server's KW has them) against ist_tick, fact by fact: each
    tick's outputs, adds and deletes, and the tables (dump) after it. Also:
    on a program both compile, the proved module's bytes are the mixed
-   library's (OL_WASM_SAVE). Wasmtime only (ol-dev:wasmrt); prints the
-   first difference and exits 1. *)
+   library's (OL_WASM_SAVE). A step of the proved module that traps (an
+   integer past the native range): the tick runs on the interpreter, as
+   GirServer's [gst_tick] falls back, and the reload after it goes to a new
+   instance (#149: Girwasm.fresh_instances), whose ticks agree again. With
+   OL_WASM_SKIP=proved (the second run, Girwasm.skip_strict): the proved
+   module runs where it compiles, and elsewhere nothing is registered
+   (register_server refuses, so the server ticks on the interpreter).
+   Wasmtime only (ol-dev:wasmrt); prints the first difference and exits 1. *)
 
 module C = Oc_core
 
@@ -56,9 +62,25 @@ let tally =
    next closed(o) :- closed(o).\n\
    next closed(o) :- close(o), line(o, _).\n"
 
+(* a flat program the composition compiles whose step traps when a cube
+   is past the native (i64) range *)
+let cube =
+  "input  ask(rid: int, n: int)\n\
+   input  put(k: int, v: int)\n\
+   state  cell(k: int, v: int)\n\
+   output cubed(rid: int, c: int)\n\
+   output got(rid: int, v: int)\n\
+   next cell(k, v) :- cell(k, v), not put(k, _).\n\
+   next cell(k, v) :- put(k, v).\n\
+   cubed(r, n * n * n) :- ask(r, n).\n\
+   got(r, v) :- ask(r, k), cell(k, v).\n"
+
 (* register the skip path's module for [src] (as the server does), say
-   which module ran, and tick it through [evs] against ist_tick *)
-let check name src state evs ~want =
+   which module ran, and tick it through [evs] against ist_tick. With
+   [traps]: a step that bails is taken as a trap (Girwasm.traps must have
+   grown); the tick runs on ist_tick alone, and the tables are loaded again
+   from its state, which must make a new instance *)
+let check ?(traps = false) name src state evs ~want =
   let p = (Elab.compile src).Elab.prog in
   let k = match C.genwo fuel p with Some k -> k | None -> fail "%s: no genwo code" name in
   Girwasm.skip_module := "";
@@ -69,14 +91,23 @@ let check name src state evs ~want =
   let tabs = ref (match C.genc_load k state with Some t -> t | None -> fail "%s: load bailed" name) in
   if Gir_hook.carried (List.map Obj.repr !tabs) <> Gir_hook.Native_tabs then fail "%s: the load did not run the module" name;
   let ist = ref (C.ist_new fuel p state) in
+  let trapped = ref 0 and t0 = !Girwasm.traps and f0 = !Girwasm.fresh_instances in
   List.iteri
     (fun n ins ->
       let ins = C.add_facts ins [] in
       match (C.genc_tick k !tabs ins, C.ist_tick !ist ins) with
+      | None, Some (((i', _), _), _) when traps ->
+          if !Girwasm.traps <> t0 + !trapped + 1 then fail "%s: tick %d bailed without a trap" name n;
+          incr trapped; ist := i';
+          tabs := (match C.genc_load k (C.ist_db i') with Some t -> t | None -> fail "%s: the reload after tick %d bailed" name n);
+          if Gir_hook.carried (List.map Obj.repr !tabs) <> Gir_hook.Native_tabs then fail "%s: the reload did not run the module" name
       | Some (((t', a), d), o), Some (((i', a'), d'), o') ->
           if Gir_hook.carried (List.map Obj.repr t') <> Gir_hook.Native_tabs then
             fail "%s: tick %d did not run the module" name n;
-          let dumped = C.genc_dump k t' in
+          (* with [traps], no dump (as on the server's path): a reload in
+             a new instance then comes from the trap alone (a dump also ends
+             an instance's life, Girwasm.instantiate_one) *)
+          let dumped = if traps then Some (C.ist_db i') else C.genc_dump k t' in
           let ok = C.db_eqb a a' && C.db_eqb d d' && C.db_eqb o o'
                    && (match dumped with Some s -> C.db_eqb s (C.ist_db i') | None -> false) in
           if not ok then begin
@@ -92,15 +123,32 @@ let check name src state evs ~want =
       | None, _ -> fail "%s: tick %d: the Wasm step bailed" name n
       | _, None -> fail "%s: tick %d: ist_tick bailed" name n)
     evs;
-  Printf.printf "wasm_skip: %s: %s; %d ticks agree\n%!" name m (List.length evs)
+  if traps then begin
+    if !trapped = 0 then fail "%s: no step trapped" name;
+    if !Girwasm.fresh_instances - f0 <> !trapped then
+      fail "%s: %d steps trapped, but %d loads made a new instance" name !trapped (!Girwasm.fresh_instances - f0);
+    Printf.printf "wasm_skip: %s: %d steps trapped, each reload in a new instance\n" name !trapped
+  end;
+  Printf.printf "wasm_skip: %s: %s; %d ticks agree\n%!" name m (List.length evs - !trapped)
+
+(* OL_WASM_SKIP=proved: where the composition refuses, nothing registered *)
+let refused name src ~want =
+  let p = (Elab.compile src).Elab.prog in
+  Girwasm.skip_module := "";
+  (match Girwasm.register_server p fuel with
+   | Ok () -> fail "%s: OL_WASM_SKIP=proved registered %S" name !Girwasm.skip_module
+   | Error _ -> ());
+  if not (starts !Girwasm.skip_module want) then fail "%s: the skip path said %S, expected %S..." name !Girwasm.skip_module want;
+  Printf.printf "wasm_skip: %s: %s\n%!" name !Girwasm.skip_module
 
 let read_file f = In_channel.with_open_bin f In_channel.input_all
 
 let () =
   if not Wasmrt.available then print_endline "wasm_skip: built without wasmtime, skipped"
   else if not (Gir_hook.enabled && Girwasm.skip_on) || Sys.getenv_opt "OL_WASM_LIB" <> None then
-    print_endline "wasm_skip: needs OL_GEN and OL_WASM_SKIP=1, OL_WASM_LIB unset"
+    print_endline "wasm_skip: needs OL_GEN and OL_WASM_SKIP=1 (or proved), OL_WASM_LIB unset"
   else begin
+    let strict = Girwasm.skip_strict in
     let users = [| "bob"; "alexander-the-great"; "ann"; "zoe-the-longer-name"; "lobby" |] in
     let rms = [| "lobby"; "kitchen"; "the-very-long-room-name"; "x" |] in
     let room_evs = List.init 60 (fun n ->
@@ -127,15 +175,31 @@ let () =
     Unix.putenv "OL_WASM_FUSE" "1";
     check "rooms, fused" rooms room_st room_evs ~want:"proved wasm_compile_wf (at ord_prog p)";
     (* a program the composition refuses: the fallback, and why *)
-    check "tally, fused" tally tally_st tally_evs ~want:"fallback: wasm_compile_wf refuses: ";
+    if strict then refused "tally, fused" tally ~want:"refused: wasm_compile_wf refuses: "
+    else check "tally, fused" tally tally_st tally_evs ~want:"fallback: wasm_compile_wf refuses: ";
     Unix.putenv "OL_WASM_FUSE" "0";
-    check "tally" tally tally_st tally_evs ~want:"fallback: wasm_compile_w refuses: ";
+    if strict then refused "tally" tally ~want:"refused: wasm_compile_w refuses: "
+    else check "tally" tally tally_st tally_evs ~want:"fallback: wasm_compile_w refuses: ";
+    (* the proved module's step trapping: the reload goes to a new instance *)
+    let cube_evs = List.init 40 (fun n ->
+      match n mod 5 with
+      | 0 -> [ ("put", [ vi (n mod 7); vi n ]) ]
+      | 1 -> [ ("ask", [ vi n; vi (n mod 7) ]) ]
+      | 2 -> [ ("ask", [ vi n; vi 10_000_000 ]); ("put", [ vi 3; vi (n * 11) ]) ]
+      | 3 -> [ ("ask", [ vi n; vi 3 ]) ]
+      | _ -> []) in
+    check ~traps:true "cube" cube [ ("cell", [ vi 3; vi 9 ]) ] cube_evs ~want:"proved wasm_compile_w (at ord_prog p)";
     (* a setting no composition covers (last: OL_WASM_LIB stays set) *)
     Unix.putenv "OL_WASM_SAVE" (saved "mixed");
     Unix.putenv "OL_WASM_LIB" "mixed";
-    check "rooms, OL_WASM_LIB=mixed" rooms room_st room_evs ~want:"fallback: OL_WASM_LIB=mixed";
-    let a = read_file (saved "proved") and b = read_file (saved "mixed") in
-    List.iter (fun v -> try Sys.remove (saved v) with Sys_error _ -> ()) [ "proved"; "unused"; "mixed" ];
-    if a <> b then fail "rooms: the proved module (%d bytes) is not the mixed library's (%d bytes)" (String.length a) (String.length b);
-    Printf.printf "wasm_skip: rooms: the proved module is the mixed library's, byte for byte (%d bytes)\n" (String.length a)
+    if strict then begin
+      refused "rooms, OL_WASM_LIB=mixed" rooms ~want:"refused: OL_WASM_LIB=mixed";
+      List.iter (fun v -> try Sys.remove (saved v) with Sys_error _ -> ()) [ "proved"; "unused"; "mixed" ]
+    end else begin
+      check "rooms, OL_WASM_LIB=mixed" rooms room_st room_evs ~want:"fallback: OL_WASM_LIB=mixed";
+      let a = read_file (saved "proved") and b = read_file (saved "mixed") in
+      List.iter (fun v -> try Sys.remove (saved v) with Sys_error _ -> ()) [ "proved"; "unused"; "mixed" ];
+      if a <> b then fail "rooms: the proved module (%d bytes) is not the mixed library's (%d bytes)" (String.length a) (String.length b);
+      Printf.printf "wasm_skip: rooms: the proved module is the mixed library's, byte for byte (%d bytes)\n" (String.length a)
+    end
   end

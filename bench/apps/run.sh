@@ -50,7 +50,7 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0; reuse=""
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
@@ -65,6 +65,9 @@ for n in "${scales[@]}"; do
         # the same at the mixed library always (the skip path before #295)
         wasm-skip-mixed) kind=wasm; fuse=0; skip=1; lib=mixed ;;
         wasm-skip-fused-mixed) kind=wasm; fuse=1; skip=1; lib=mixed ;;
+        # wasm-skip with every string of the row results copied
+        # (OL_WASM_OUT_REUSE=0: Wasmio.decode, not decode_reusing; #149)
+        wasm-skip-noreuse) kind=wasm; fuse=0; skip=1; reuse=0 ;;
         # GirIndex.genwx's: the same on the bodies as written
         wasm-skip-noord) kind=wasm; fuse=0; skip=1; ord=0 ;;
         wasm-skip-fused-noord) kind=wasm; fuse=1; skip=1; ord=0 ;;
@@ -87,7 +90,7 @@ for n in "${scales[@]}"; do
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
       timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} OL_WASM_DELTA="$delta" \
-        ${lib:+OL_WASM_LIB="$lib"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
+        ${lib:+OL_WASM_LIB="$lib"} ${reuse:+OL_WASM_OUT_REUSE="$reuse"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"
       [[ "$rc" == 0 ]] || failed=1
