@@ -24,7 +24,11 @@
       a range of [B] whose lowest index stands for the event's own row,
       with the body written once. In a program with many delta states
       ([olean]) every such scan is [olist], a fold over the window's rows
-      of [B] less [M] merged with [P]: the fewest Wasm locals;
+      of [B] less [M] merged with [P], and a scan of one key is [okey],
+      the same over [B]'s window less all of [M], merged with all of [P],
+      each row's first column tested against the key: the fewest Wasm
+      locals (the step is one Wasm function, and wasmtime refuses one of
+      more than 50,000 locals);
     - any other read of the global gets [F] itself ([mat]: a merge, O(rows)).
 
     [dsub_ok]: in globals where each entry's [B], [P], [M] stand where the

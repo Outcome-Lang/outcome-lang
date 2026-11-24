@@ -988,6 +988,24 @@ let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list
           let exports = List.map (fun (nm, d) -> if nm = C.reclaim_name then ("reclaim_drop", d) else (nm, d)) r.C.wm_exports in
           Some { r with C.wm_funcs = fs'; C.wm_exports = exports }
 
+(* The proved compiler adds each new Wasm local at the end of the
+   function's list of locals (GirWasm.fresh), so a step function of n
+   locals allocates O(n^2) list cells, each list dead at the next local.
+   With a small minor heap each copy is promoted before it dies: Friendzi
+   under gendo (40,647 locals) took 58 s in the compiler with the default
+   minor heap, 23 s with 64 MB. The compile runs with a minor heap of at
+   least OL_WASM_COMPILE_MINOR words (default 8M, 64 MB; 0: as it is),
+   then the caller's is restored: collection frequency only, nothing the
+   compiler computes. *)
+let with_compile_gc f =
+  let words = match Option.bind (Sys.getenv_opt "OL_WASM_COMPILE_MINOR") int_of_string_opt with
+    | Some w -> w | None -> 8 * 1024 * 1024 in
+  let before = (Gc.get ()).Gc.minor_heap_size in
+  if words <= before then f () else begin
+    Gc.set { (Gc.get ()) with Gc.minor_heap_size = words };
+    Fun.protect ~finally:(fun () -> Gc.set { (Gc.get ()) with Gc.minor_heap_size = before }) f
+  end
+
 (* the module of a gcodec's three programs *)
 let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
@@ -1020,7 +1038,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
         then Structured_codegen.carried
         else if keep_view then (fun lib st ld dm ins sts rows -> C.compile_carried_v lib st ld dm ins sts rsts rows)
         else C.compile_carried in
-      match compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows with
+      match with_compile_gc (fun () ->
+              compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows) with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
