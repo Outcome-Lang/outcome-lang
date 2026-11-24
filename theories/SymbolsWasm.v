@@ -12,8 +12,7 @@
       the renamed program's module, on renamed inputs: any number of ticks,
       renamed back, agree with the program's [tick] ([ticks_agree_sym]),
       and the instance holds the renamed state.
-      They take the step's open obligation [step_prefix_tables_w] as
-      [wasm_run_sound_w] does (a Section hypothesis); nothing else. *)
+      They take nothing else: the skip path's step is closed (#257). *)
 From Stdlib Require Import ZArith NArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Termination IncrProof Symbols SymbolsGir
   Plan Gir GirGen GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex
@@ -86,16 +85,6 @@ Proof.
   exact (IH s' s_end (tick_state_sorted _ _ _ _ _ _ T) A).
 Qed.
 
-(** The step's open obligation, as [GirWasmEndToEndWLoad]'s Section has it. *)
-Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
-  step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
-  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
-  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
-  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
-  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p) (cp_Gs p) [] G []
-    (List.length (c_locals (cp_c1 p))) hp s ->
-  prefix_tables_v q p G vs ws s hp.
-
 (** Any number of ticks of the renamed program's module, from an instance
     that holds the renamed state, on the renamed inputs: renamed back, the
     program's ticks; the instance then holds the renamed final state. *)
@@ -109,7 +98,7 @@ Theorem wasm_run_sound_sym : forall ord fuel p C ps W k,
     holds_w W (norm (map (rnf sg C) s_end)) g' m'.
 Proof.
   intros ord fuel p C ps W k Ok Wf Eps Wf2 Comp Export evs s g m g' m' Ss Holds Run.
-  destruct (wasm_run_sound_w step_prefix_tables_w fuel (orp ord ps) W k Comp Export _ _ g m g' m' Holds Run)
+  destruct (wasm_run_sound_w fuel (orp ord ps) W k Comp Export _ _ g m g' m' Holds Run)
     as (s2_end & Agree & HoldsEnd).
   apply ticks_agree_orp in Agree; [| apply (proj2 (norm_spec _))].
   subst ps.

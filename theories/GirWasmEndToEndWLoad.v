@@ -9,9 +9,8 @@
 
     [wasm_run_sound_w] / [wasm_load_run_sound_w]: any number of ticks, from
     an instance that holds a state or from a load, agree with [tick]
-    ([GirWasmEndToEnd.ticks_agree]). They take the step's one open
-    obligation, [step_prefix_tables_w], as [GirWasmEndToEndW.wasm_step_sound_w]
-    does (a Section hypothesis, an explicit argument after the Section).
+    ([GirWasmEndToEnd.ticks_agree]). Closed: the step's prefix provenance
+    is [GirWasmSkipWDefs.step_prefix_tables_w_proved] (#257).
     The host encodes each tick's inputs without index facts ([ix_strip]),
     as [wasm_step_sound_w] has them ([wasm_run_w]). *)
 From Stdlib Require Import ZArith NArith List Bool Lia Sorting.Sorted.
@@ -103,18 +102,6 @@ Inductive wasm_run_w (W : wasm_program) (k : nat) : list val -> mem ->
     wasm_run_w W k (s_globals sf) (s_mem sf) rest g' m' ->
     wasm_run_w W k g m ((inputs, rd) :: rest) g' m'.
 
-Section RunW.
-
-(** The step's open obligation, as [GirWasmEndToEndW]'s Section has it. *)
-Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
-  step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
-  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
-  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
-  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
-  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p) (cp_Gs p) [] G []
-    (List.length (c_locals (cp_c1 p))) hp s ->
-  prefix_tables_v q p G vs ws s hp.
-
 Theorem wasm_run_sound_w : forall fuel p W k,
   wasm_compile_w fuel p = Some W ->
   find_export step_name (wm_exports (wp_module W)) = Some (EFunc k) ->
@@ -126,7 +113,7 @@ Proof.
   - inversion Run; subst. exists s. split; [reflexivity | exact Holds].
   - inversion Run as [| g0 m0 g1 m1 hp1 top inputs0 base img F sf h rd0 rest0 g2 m2
       Host G0 G1 Enc Agree Gap Bound Call Dec Rest]; subst.
-    destruct (wasm_step_sound_w step_prefix_tables_w fuel p W s g m g1 m1 inputs base img k F sf _ hp1 top
+    destruct (wasm_step_sound_w fuel p W s g m g1 m1 inputs base img k F sf _ hp1 top
       Comp Holds Host G0 G1 Export Enc Agree Gap Bound Call)
       as (s' & outputs & h' & Tick & Stack & Holds' & Rows).
     injection Stack as Eh. apply N2Z.inj in Eh. subst h'.
@@ -158,7 +145,6 @@ Proof.
   exact (wasm_run_sound_w fuel p W ks Comp Es evs s _ _ g' m' Holds Run).
 Qed.
 
-End RunW.
 
 Timeout 300 Print Assumptions wasm_compile_w_sts.
 Timeout 300 Print Assumptions proved_st_heads.

@@ -16,7 +16,7 @@
     The encoded tables' types come from [GirWasmSkipWTy]. Closed. *)
 From Stdlib Require Import ZArith NArith List Bool Lia.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkipW
+From OC Require Import Types Order Expr Rules Plan Gir GirProof GirGen GirFrame GirSkip GirSkipW
   WasmSub GirWasm GirWasmProof GirWasmFrag GirWasmMem GirWasmSim GirWasmSimAll GirWasmCons GirWasmFoot GirWasmWrites
   WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV
   GirWasmCarried GirWasmCarriedOwn GirWasmCarriedStateAlloc GirWasmPrimAll GirWasmCarriedStateful
@@ -24,7 +24,9 @@ From OC Require Import Types Order Expr Plan Gir GirProof GirGen GirSkip GirSkip
   GirWasmSkipWProv GirWasmBirth GirWasmCarriedStateShape WasmLibStRAll GirWasmBorn
   GirWasmPipe GirWasmPipeT GirWasmPipeV GirWasmCarriedSuffixTab GirWasmSkipWTables
   GirWasmSkipWOuter GirWasmBornLoop GirWasmSkipWRec GirWasmBornApart GirWasmSkipWApart
-  GirWasmSkipWGen GirWasmSkipWTy.
+  GirWasmSkipWGen GirWasmSkipWTy GirWasmCarriedStep GirWasmCarriedSuffixView GirWasmSkipWStep GirWasmSkipWCarried
+  GirWasmSkipWOut GirWasmCarriedLoad GirWasmCarriedLoadReady GirWasmCarriedCounts GirWasmCarriedLoadClose GirWasmTick
+  GirWasmCarriedProvedStep GirWasmCarriedStepObl.
 Import GirWasm GirWasmProof.
 Import ListNotations.
 Local Open Scope N_scope.
@@ -524,3 +526,201 @@ Timeout 300 Print Assumptions fl_tout.
 Timeout 300 Print Assumptions tab_fpre.
 Timeout 300 Print Assumptions tab_owner.
 Timeout 300 Print Assumptions tabs_apart.
+
+(** ** genw's prefix provenance, proved
+
+    [GirWasmEndToEndW]'s former Section hypothesis [step_prefix_tables_w]:
+    for the skip path's step ([step_pre_w] at the proved stateful library),
+    the prefix leaves each next table's array fresh or its own carried
+    rows, apart from the others, with every other value and the outputs
+    outside it ([GirWasmCarriedSuffixView.prefix_tables_v]). The run splits
+    into the inputs, the carried prologue ([GirWasmSkipWCarried.carried_start]:
+    the definitions' start), the definitions and the outputs; the
+    definitions' end is where Section [Defs]'s facts hold, with the shapes
+    of [GirWasmSkipWGen.genw_prov_shape], and
+    [GirWasmSkipWProv.prefix_tables_v_of_prov] composes them. *)
+
+Lemma outs_iapart : forall a b c d b' d', outs a b c (d - c) -> b' <= b -> d' <= d -> iapart a b' c d'.
+Proof.
+  intros a b c d b' d' O Lb Ld. unfold iapart.
+  destruct (N.le_gt_cases d' c) as [H | H]; [right; left; exact H |].
+  destruct (O c ltac:(lia) ltac:(lia)) as [H1 | H1]; [| right; right; left; lia].
+  destruct (N.le_gt_cases d' a) as [H2 | H2]; [right; right; right; exact H2 |].
+  destruct (O a ltac:(lia) ltac:(lia)) as [H3 | H3]; [lia | left; lia].
+Qed.
+
+Theorem step_prefix_tables_w_proved : forall q p F s st hp G vs ws,
+  step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
+  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p) (cp_Gs p) [] G []
+    (List.length (c_locals (cp_c1 p))) hp s ->
+  prefix_tables_v q p G vs ws s hp.
+Proof.
+  intros q p F s st hp G vs ws Pre Static Reach Rd Ev Stack Inv.
+  pose proof Pre as (Gen & Compile & _ & [Owned _] & FlatS & Enc & _ & _ & _ & _).
+  pose proof Static as (_ & _ & _ & _ & Main & _ & Tabs & _ & X & X2 & Good & He & Defs & Exps & _ & _ & _ & _ & _ & Code & _).
+  pose proof Code as (_ & Input & _).
+  set (m0 := mem_bytes (si_mem q)).
+  set (sts := si_sts q).
+  (* the runs: inputs, prologue, definitions, outputs *)
+  unfold step_reached in Reach.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Reach) as (s_in & st_in & Ri & Rp).
+  unfold cp_prefix in Rp.
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Rp) as (s1 & st1 & Rpro & Rrest).
+  destruct (carried_start q p F s_in st_in s1 st1 Pre Static Ri Rpro) as (-> & Inv1 & Slots1 & Mem1 & CarStart).
+  destruct (cl_run_app _ _ _ _ _ _ _ _ Rrest) as (sd & std & Rdefs & Routs).
+  assert (BG : mbound (List.length (c_locals (cp_c p))) (cp_Gi p ++ cp_Gt p))
+    by exact (proj1 (proj2 (proj2 (proj2 (proj2 (proj2 (proj2 Inv1))))))).
+  assert (Sims : Forall (fun e => forall c t code c',
+    cexp proved_lib_st (heap_base (List.length sts)) (cp_Gs p) [] e c = Some (t, code, c') ->
+    sim proved_lib_st (heap_base (List.length sts)) (cp_Gs p) [] e c t code c') (cp_es p)).
+  { apply Forall_forall. intros e InE. apply sim_all_ok; [exact proved_lib_st_ok |].
+    exact (proj1 (forallb_forall _ _) He e InE). }
+  destruct (cexps_sim _ _ _ _ _ _ _ _ _ Sims Exps) as [Xout Wout].
+  assert (Ext1 : ext (cp_c1 p) (cp_cE p)) by (eapply ext_trans; eassumption).
+  destruct (cdefs_sim proved_lib_st okA (fun e db H => sim_all_ok proved_lib_st proved_lib_st_ok db e H)
+    _ _ _ _ _ _ _ Good BG Defs) as [BGd [_ Wdefs]].
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wdefs (si_module q) F
+    (map raw_rows (si_facts q) ++ tagged (si_rows q)) s1 [] (si_hp q) (cp_cE p) Ext1 Inv1) Rdefs)
+    as (-> & hd & Grd & GD & RGD & InvD).
+  rewrite Rd in RGD. injection RGD as <-.
+  (* the definitions' end: the outputs' run keeps the definitions' slots *)
+  destruct (cl_wp_run _ _ _ _ _ _ _ _ (Wout (si_module q) F G [] sd [] hd (cp_cE p) X2 InvD) Routs)
+    as (_ & hpo & Gro & _).
+  assert (SlotSd : forall g tg kg, nth_error (cp_Gs p) g = Some (tg, kg) ->
+    lslice (s_locals s) kg (nflat tg) = lslice (s_locals sd) kg (nflat tg)).
+  { intros g tg kg Eg. pose proof InvD as (_ & _ & _ & _ & _ & _ & BGs & _).
+    unfold mbound in BGs. rewrite Forall_forall in BGs. pose proof (BGs _ (nth_error_In _ _ Eg)) as B0. cbn [fst snd] in B0.
+    exact (lslice_frame _ _ _ _ _ (proj1 Gro) B0). }
+  (* the step's inputs and carried tables *)
+  destruct (in_globals_static _ _ _ _ _ _ Input) as [_ [Li Ei]].
+  destruct (tab_globals_static _ _ _ _ _ _ Tabs) as [Ct0 [Lt Etg]].
+  set (n := List.length (cp_Gi p)).
+  pose proof (proj1 Owned) as (hpe & g1e & tle & Ege & Ae & Bndse & De & Lre & Tablese).
+  unfold si_globals in Ege. injection Ege as Ehe Eg1e Etle. apply N2Z.inj in Ehe, Eg1e. subst hpe g1e tle.
+  assert (HB : heap_base (List.length sts) <= si_hp q) by (unfold sts; lia).
+  assert (Sb : forall y, y < si_hp q -> mem_bytes (s_mem sd) y = mem_bytes (s_mem s1) y)
+    by (intros y Hy; exact (proj1 (proj2 (proj2 (proj2 Grd))) y Hy)).
+  assert (HdrM : forall k y, (k < List.length sts)%nat -> tab_hdr k <= y < tab_hdr k + 8 -> mem_bytes (s_mem sd) y = m0 y).
+  { intros k y Lk Hy. rewrite Sb by (unfold heap_base, tab_hdr in *; lia).
+    rewrite Mem1, (mark_counts_header _ 0 k _ y ltac:(lia)). rewrite (proj2 (entry_state_parts q p)). reflexivity. }
+  assert (CbufE : forall k, (k < List.length sts)%nat -> ldN (mem_bytes (s_mem sd)) (tab_hdr k) = cbuf m0 k).
+  { intros k Lk. unfold cbuf, ldN. f_equal. apply ld_ext. intros y Hy. apply (HdrM k); [exact Lk | lia]. }
+  assert (CntE : forall k, (k < List.length sts)%nat -> ld (mem_bytes (s_mem sd)) (tab_hdr k + 4) 4 = ld m0 (tab_hdr k + 4) 4).
+  { intros k Lk. apply ld_ext. intros y Hy. apply (HdrM k); [exact Lk | lia]. }
+  assert (ChiE : forall k tk, nth_error sts k = Some tk ->
+    chi (mem_bytes (s_mem sd)) k tk = cap_hi tk (Z.of_N (cbuf m0 k)) (ld m0 (tab_hdr k + 4) 4)).
+  { intros k tk Ek. assert (Lk : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    unfold chi, cap_hi. rewrite CbufE, CntE, N2Z.id by exact Lk. reflexivity. }
+  assert (CapLe : forall k tk, nth_error sts k = Some tk ->
+    cap_hi tk (Z.of_N (cbuf m0 k)) (ld m0 (tab_hdr k + 4) 4) <= cend m0 k tk).
+  { intros k tk Ek.
+    destruct (nth_error (si_rows q) k) as [lk|] eqn:Elk;
+      [| exfalso; apply nth_error_None in Elk; apply nth_error_Some_length' in Ek; unfold sts in Ek; lia].
+    pose proof (Tablese k tk lk Ek Elk) as Tk.
+    unfold ctab in Tk. cbn [rflat] in Tk. destruct Tk as [_ H]. rewrite N2Z.id in H. unfold hdr in H.
+    destruct H as (_ & _ & Cap & _ & [[Hc _] _]).
+    unfold cap_hi, cend. rewrite N2Z.id. fold m0 in Hc, Cap |- *. rewrite Hc, GirWasmTick.ZN_nat.
+    apply N.add_le_mono_l. apply N.mul_le_mono_l. lia. }
+  (* the definitions' facts *)
+  assert (LGs0 : List.length (cp_Gi p ++ cp_Gt p) = (n + List.length sts)%nat) by (rewrite length_app, Lt; reflexivity).
+  assert (Ins : forall r, (r < n)%nat -> exists its lr, nth_error (cp_Gi p ++ cp_Gt p) r = Some (YV (YRaw its), lr)).
+  { intros r Lr. rewrite nth_error_app1 by exact Lr.
+    destruct (nth_error (si_ins q) r) as [its|] eqn:Eits; [| apply nth_error_None in Eits; unfold n in Lr; lia].
+    exists its. eexists. exact (Ei r its Eits). }
+  assert (Cars : forall k tk, nth_error sts k = Some tk -> exists kk,
+    nth_error (cp_Gi p ++ cp_Gt p) (n + k) = Some (YRef (tab_ty tk), kk) /\
+    nth_error (s_locals s1) kk = Some (V32 (Z.of_N (tab_hdr k))) /\ tab_hdr k + 16 <= si_hp q).
+  { intros k tk Ek. assert (Lk : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    exists (List.length (c_locals (cp_c0 p)) + k)%nat.
+    split; [rewrite nth_error_app2 by lia; replace (n + k - List.length (cp_Gi p))%nat with k by lia; exact (Etg k tk Ek) |].
+    split; [exact (Slots1 k Lk) |]. unfold heap_base, tab_hdr in *. lia. }
+  assert (Flat : forall k tk, nth_error sts k = Some tk -> forallb flat_col tk = true).
+  { intros k tk Ek. rewrite forallb_forall in FlatS. exact (FlatS tk (nth_error_In _ _ Ek)). }
+  assert (CarSep : forall k k' tk tk', k <> k' -> nth_error sts k = Some tk -> nth_error sts k' = Some tk' ->
+    iapart (ldN (mem_bytes (s_mem sd)) (tab_hdr k)) (chi (mem_bytes (s_mem sd)) k tk)
+           (ldN (mem_bytes (s_mem sd)) (tab_hdr k')) (chi (mem_bytes (s_mem sd)) k' tk')).
+  { intros k k' tk tk' Nk Ek Ek'.
+    assert (Lk : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    assert (Lk' : (k' < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    rewrite CbufE, CbufE, ChiE, ChiE by assumption.
+    destruct (proj2 Owned) as (lim & _ & (_ & _ & Apart & _)).
+    apply (outs_iapart _ (cend m0 k tk) _ (cend m0 k' tk')); [exact (Apart k k' tk tk' Ek Ek' Nk) | |];
+      apply CapLe; assumption. }
+  assert (CarPre : forall k tk, nth_error sts k = Some tk ->
+    fpreR (ldN (mem_bytes (s_mem sd)) (tab_hdr k)) (chi (mem_bytes (s_mem sd)) k tk)
+      proved_lib_st (heap_base (List.length sts)) (si_module q) (cp_cE p) (cp_Gi p ++ cp_Gt p) []
+      (map raw_rows (si_facts q) ++ tagged (si_rows q)) [] (List.length (c_locals (cp_c p))) (si_hp q) s1).
+  { intros k tk Ek. assert (Lk : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    rewrite CbufE, ChiE by assumption. exact (CarStart k tk Ek). }
+  (* genw's shapes *)
+  apply genwx_genw in Gen.
+  destruct (genw_prov_shape _ _ _ Gen) as (es & gl & kst & hts & rf & MainG & Lgl0 & Lst & StS0 & HdS0 & FlS0 & Inj & LoadMain).
+  pose proof (pre_w_states_length proved_lib_st q Pre) as States.
+  assert (Inputs : List.length (si_ins q) = List.length (gk_rels (si_gc q))).
+  { pose proof Pre as (_ & _ & _ & _ & _ & Enc' & _ & _ & _ & state & inputs & _ & Facts).
+    rewrite (encode_rels_length _ _ _ _ Enc'), Facts, length_split_rels. reflexivity. }
+  assert (EB : (List.length (gk_rels (si_gc q)) + List.length (gk_states (si_gc q)))%nat =
+               List.length (cp_Gi p ++ cp_Gt p)) by (rewrite LGs0, States, <- Inputs, <- Li; reflexivity).
+  assert (En : List.length (gk_rels (si_gc q)) = n) by (unfold n; rewrite Li, Inputs; reflexivity).
+  rewrite EB in StS0, HdS0, FlS0. rewrite En in StS0, HdS0.
+  assert (Lgl : List.length gl = List.length sts) by (rewrite Lgl0, States; reflexivity).
+  assert (Lsts : List.length sts = (kst + List.length hts + 1)%nat) by (unfold sts; rewrite <- States; exact Lst).
+  assert (HdS : forall i ts, nth_error hts i = Some ts -> exists ji,
+    nth_error gl (kst + i)%nat = Some (List.length (cp_Gi p ++ cp_Gt p) + ji)%nat /\
+    hd_shape (List.length (cp_Gi p ++ cp_Gt p)) n (gp_defs (gk_step (si_gc q))) (kst + i)%nat ji (rf (kst + i)%nat) ts /\
+    (forall tk, nth_error sts (kst + i)%nat = Some tk -> map ty_gty ts = map ty_gty tk)).
+  { intros i ts Ets. destruct (HdS0 i ts Ets) as (ji & Egl & Sh & Eld).
+    exists ji. split; [exact Egl |]. split; [exact Sh |].
+    intros tk Etk.
+    destruct (compile_var_load_shape _ _ _ _ _ _ _ _ _ Compile) as (fs & c1 & fl & c2 & fd & c3 & Cl & _).
+    assert (LM : gp_main (gk_load (si_gc q)) = XTup (map XGlob (List.seq (List.length sts) (List.length sts)))).
+    { rewrite LoadMain, States. reflexivity. }
+    pose proof (load_tab_ty proved_lib_st _ _ sts c1 fl c2 (kst + i)%nat _ tk (YT (map ty_gty ts)) Cl LM Eld Etk
+      (fun Gs Rs c t code c' Ce => load_head_ty _ _ _ _ _ _ _ _ Ce)) as Te.
+    injection Te as Te. exact Te. }
+  assert (Tables : cp_tables p = map XGlob gl).
+  { pose proof Code as (_ & _ & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
+      Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Tg & _ & Ltc & _).
+    rewrite MainG in Main. injection Main as Main.
+    symmetry. eapply equal_app_suffix; [exact Main |].
+    rewrite length_map, Lgl0, States, <- Ltc.
+    exact (cexps_length _ _ _ _ _ _ _ _ _ Ec). }
+  set (DB := heap_base (List.length sts)).
+  pose proof (tabs_apart DB (si_module q) F (cp_cE p) (gp_defs (gk_step (si_gc q))) (cp_Gi p ++ cp_Gt p)
+    (map raw_rows (si_facts q) ++ tagged (si_rows q)) (cp_c p) (cp_Gs p) (cp_cd p) (cp_c1 p) s1 sd (si_hp q) hd G
+    Good Defs Ext1 Inv1 Rdefs Rd InvD n sts LGs0 Ins Cars Flat CarSep CarPre kst hts rf gl Lgl Lsts StS0 HdS FlS0 Inj)
+    as Apart.
+  pose proof (tab_owner DB (si_module q) F (cp_cE p) (gp_defs (gk_step (si_gc q))) (cp_Gi p ++ cp_Gt p)
+    (map raw_rows (si_facts q) ++ tagged (si_rows q)) (cp_c p) (cp_Gs p) (cp_cd p) (cp_c1 p) s1 sd (si_hp q) hd G
+    Good Defs Ext1 Inv1 Rdefs Rd InvD n sts LGs0 Ins Cars Flat kst hts rf gl Lgl Lsts StS0 HdS FlS0) as Owner.
+  (* a table's words at the end of the definitions *)
+  assert (TabSd : forall k tk pt ct v, tab_arr q p G s k tk pt ct v -> exists gk li,
+    nth_error sts k = Some tk /\ nth_error gl k = Some gk /\ nth_error (cp_Gs p) gk = Some (YA (tab_ty tk), li) /\
+    lslice (s_locals sd) li 2 = [V32 pt; V32 ct]).
+  { intros k tk pt ct v (Ek & i & lk & Ti & Si & Sl & _).
+    rewrite Tables, nth_error_map in Ti. destruct (nth_error gl k) as [g|] eqn:Eg; [| discriminate].
+    injection Ti as ->. exists i, lk. split; [exact Ek |]. split; [reflexivity |]. split; [exact Si |].
+    rewrite <- Sl. symmetry. exact (SlotSd _ _ _ Si). }
+  apply (prefix_tables_v_of_prov proved_lib_st proved_lib_st_ok proved_lib_st_okR q p F s st hp G vs ws sd hd
+    Static FlatS (step_out_transparent_w proved_lib_st q p Pre Static) Routs Ev Stack Inv).
+  - intros k tk pt ct v Tab.
+    destruct (TabSd k tk pt ct v Tab) as (gk & li & Ek & Eg & Et & W).
+    destruct (Owner k tk gk li pt ct Ek Eg Et W) as (A & R & T & _).
+    assert (Lk : (k < List.length sts)%nat) by (apply nth_error_Some; congruence).
+    destruct (tab_fpre DB (si_module q) F (cp_cE p) (gp_defs (gk_step (si_gc q))) (cp_Gi p ++ cp_Gt p)
+      (map raw_rows (si_facts q) ++ tagged (si_rows q)) (cp_c p) (cp_Gs p) (cp_cd p) (cp_c1 p) s1 sd (si_hp q) hd G
+      Good Defs Ext1 Inv1 Rdefs Rd InvD sts CarPre _ k tk pt ct Ek T) as [Src Fp].
+    split; [| exact Fp].
+    unfold tab_src. destruct Src as [[E1 E2] | H]; [right | left; exact H].
+    rewrite E1, CbufE by exact Lk. rewrite E2, CntE by exact Lk. split; reflexivity.
+  - intros k tk pt ct v k' tk' pt' ct' v' Tab Tab' Nk.
+    destruct (TabSd k tk pt ct v Tab) as (gk & li & Ek & Eg & Et & W).
+    destruct (TabSd k' tk' pt' ct' v' Tab') as (gk' & li' & Ek' & Eg' & Et' & W').
+    apply iapart_outs. apply iapart_sym.
+    exact (Apart k' k tk' tk gk' gk li' li pt' ct' pt ct Nk Ek' Ek Eg' Eg Et' Et W' W).
+Qed.
+
+Timeout 300 Print Assumptions step_prefix_tables_w_proved.
