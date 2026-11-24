@@ -1202,7 +1202,9 @@ type carried = {
    reclaim function appended, unless OL_WASM_RECLAIM_MODE=host), with the
    "ctop" export (global 1) added: [GirWasmExport.add_export m ("ctop",
    EGlobal 1)], whose instantiation and invocations are [m]'s
-   ([instantiate_add_export], [invoke_add_export]). *)
+   ([instantiate_add_export], [invoke_add_export]). The skip path's proved
+   module ([prepare_skip]) is built the same way: GirWasmOrdHost.skip_host
+   names it, and its run theorems are about it. *)
 let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   let m = w.C.wp_module in
   (* the skip path's measurement variants (OL_WASM_VARIANT c and p, never
@@ -1816,8 +1818,11 @@ let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
    of [tick fuel (ord_prog p)], which [GirOrder.tick_ord_prog] equates with
    [tick fuel p] on a sorted state (every state [holds_w] describes):
    GirWasmOrdRun.wasm_load_run_sound_wo (and [_wfo], fused) is the run
-   theorem for exactly this module and [tick fuel p], with #257's open
-   prefix obligation as its explicit hypothesis.
+   theorem for this module and [tick fuel p], with #257's open prefix
+   obligation as its explicit hypothesis; GirWasmOrdHost's
+   skip_load_run_sound_wo (and [_wfo]) is the same for the module as
+   [theorem_module] gives the host ([skip_host]: the reclaim appended, the
+   "ctop" export added), ticks and in-module reclaims interleaved.
    #296 restates [wasm_compile_w] for genwo ([wasm_compile_w fuel p] then
    compiles genwo's code of [p]); when it lands, this line becomes [p] and
    the modules stay byte for byte the same. Without [order]
