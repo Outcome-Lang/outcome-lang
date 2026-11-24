@@ -572,12 +572,15 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    [genh_checked]'s code ([KH], in place) as the Wasm backend compiled it
    (runtime/wasmrt/girwasm.ml registers its load, step and dump with
    Gir_hook, as a printed module does), so [GirServer.gst_tick_spec] and the
-   [owns] rule are the same as for 'h'. With OL_WASM_SKIP=1 (UNPROVED
-   composition: the Wasm module of genw's code is not covered by a theorem
-   yet) 'w' is [GirOrder.genwo]'s code ([GirSkipW.genw] on the program with
-   its rule bodies in static order and equality indexes, [KW]: strata
-   skipped when what they read did not change, every carried value a
-   table). Which code runs
+   [owns] rule are the same as for 'h'. With OL_WASM_SKIP=1 (opt-in) 'w'
+   is [GirOrder.genwo]'s code ([GirSkipW.genw] on the program with its rule
+   bodies in static order and equality indexes, [KW]: strata skipped when
+   what they read did not change, every carried value a table); its module
+   is the proved composition's when that compiles the program
+   (girwasm.ml's [prepare_skip]: [GirWasmEndToEndW.wasm_compile_w] at
+   [ord_prog p], whose step theorem still takes #257's prefix provenance as
+   a hypothesis), else genwo's code at the mixed library (unproved; `ol
+   run` prints which). Which code runs
    only decides speed outside a sandbox ([GirServer.gst_tick_spec]). Sandboxes
    select KH unconditionally and require a successful compiled-only tick. *)
 let gen_choice : (prog * int * gkind option) option ref = ref None

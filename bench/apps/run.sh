@@ -57,9 +57,14 @@ for n in "${scales[@]}"; do
         # the proved profile: WasmLib.proved_lib_st, no fusion (GirWasmEndToEnd)
         wasm-proved) kind=wasm; fuse=0; lib=proved ;;
         # GirOrder.genwo's code (static body order, strata skipping and
-        # equality indexes; UNPROVED composition), unfused / fused
+        # equality indexes), unfused / fused: the proved composition's
+        # module where it compiles the program, else genwo's code at the
+        # mixed library (the log's APPBENCH_SKIP_MODULE line says which)
         wasm-skip) kind=wasm; fuse=0; skip=1 ;;
         wasm-skip-fused) kind=wasm; fuse=1; skip=1 ;;
+        # the same at the mixed library always (the skip path before #295)
+        wasm-skip-mixed) kind=wasm; fuse=0; skip=1; lib=mixed ;;
+        wasm-skip-fused-mixed) kind=wasm; fuse=1; skip=1; lib=mixed ;;
         # GirIndex.genwx's: the same on the bodies as written
         wasm-skip-noord) kind=wasm; fuse=0; skip=1; ord=0 ;;
         wasm-skip-fused-noord) kind=wasm; fuse=1; skip=1; ord=0 ;;

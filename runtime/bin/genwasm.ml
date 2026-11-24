@@ -28,8 +28,10 @@ let register ?cache_dir ?max_memory ~fuel (p : Elab.program) =
   with_admission_gc (fun () ->
   if !Elab.sandbox || (Gir_hook.enabled && Gir_hook.wasm_wanted) then
     match Girwasm.register_server ?cache_dir ?max_memory ~sandbox:!Elab.sandbox p.Elab.prog fuel with
-    | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)\n%!"
+    | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)%s\n%!"
         (if !Elab.sandbox then "sandbox Wasm-only" else "OL_GEN_KIND=w") Wasmrt.version
+        (* OL_WASM_SKIP=1: whether the module is a proved composition's (#295) *)
+        (if !Girwasm.skip_module = "" then "" else "; skip path: " ^ !Girwasm.skip_module)
     | Error e ->
         if !Elab.sandbox then
           (Printf.eprintf "sandbox Wasm admission failed: %s\n%!" e; exit 2)
