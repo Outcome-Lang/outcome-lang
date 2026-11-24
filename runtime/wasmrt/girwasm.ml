@@ -1809,6 +1809,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
   else if delta_on then
+    (* unless OL_WASM_PAGE=0, gendko's code (the server's KK), else gendo's (KD) *)
+    match (if page_on then C.gendko fuel p else None) with
+    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
+    | None ->
     match C.gendo fuel p with
     | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k

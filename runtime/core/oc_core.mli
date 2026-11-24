@@ -10630,7 +10630,7 @@ val smap_raw : int -> leaf list -> ty list -> ty list -> ge -> ge
 val key_at : string -> int -> pat list -> int option
 
 val coll_parts :
-  rule -> (((((rel * rel) * int) * rel) * int) * leaf list) option
+  rule -> ((((((rel * rel) * int) * int) * rel) * int) * leaf list) option
 
 type hsrc =
 | HIn of int
@@ -10666,6 +10666,26 @@ val pspec_of : prog -> rule -> rule -> pspec0 option
 val pspecs : prog -> pspec0 list
 
 val pspecs_ok : pspec0 list -> bool
+
+val leaf_eqb : leaf -> leaf -> bool
+
+val leaves_eqb : leaf list -> leaf list -> bool
+
+val coll_is : pspec0 -> rule -> bool
+
+val hsrc_eqb : hsrc -> hsrc -> bool
+
+val hsrcs_eqb : hsrc list -> hsrc list -> bool
+
+val win_is : pspec0 -> rule -> bool
+
+val hs_okb : int -> int -> hsrc list -> bool
+
+val single : rule list -> bool
+
+val list_eq_dec_b : ty list -> ty list -> bool
+
+val pk_okb : reldecl list -> pspec0 list -> rule list list -> bool
 
 val cc_drop : rel -> cctx -> cctx
 
@@ -10726,6 +10746,7 @@ type gkind =
 | KM
 | KW
 | KD
+| KK
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 

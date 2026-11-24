@@ -46209,7 +46209,7 @@ let rec key_at rv i = function
    | PConst _ -> None)
 
 (** val coll_parts :
-    rule -> (((((rel * rel) * int) * rel) * int) * leaf list) option **)
+    rule -> ((((((rel * rel) * int) * int) * rel) * int) * leaf list) option **)
 
 let coll_parts r =
   match r.ragg with
@@ -46256,8 +46256,9 @@ let coll_parts r =
                                        (negb
                                          ((fun (a : string) b -> a == b || String.equal a b)
                                            r.head sr))
-                                  then Some (((((r.head, ir), ka), sr),
-                                         (length xs)), ls0)
+                                  then Some ((((((r.head, ir), ka),
+                                         (length psI)), sr), (length xs)),
+                                         ls0)
                                   else None)))
                           | _ :: _ -> None)
                        | _ -> None))
@@ -46535,19 +46536,20 @@ let pspec_of p rc rw0 =
     let (p0, ls0) = cp in
     let (p1, ns) = p0 in
     let (p2, sr) = p1 in
-    let (p3, ka) = p2 in
-    let (hc, ir) = p3 in
+    let (p3, npc) = p2 in
+    let (p4, ka) = p3 in
+    let (hc, ir) = p4 in
     obind (win_parts hc ir ka (length ls0) rw0) (fun wp ->
-      let (p4, hs) = wp in
-      let (p5, hi) = p4 in
-      let (p6, lo) = p5 in
-      let (hw, np) = p6 in
+      let (p5, hs) = wp in
+      let (p6, hi) = p5 in
+      let (p7, lo) = p6 in
+      let (hw, np) = p7 in
       obind (cols d sr) (fun ts ->
         obind (all_some0 (List.map (leaf_ty ts) ls0)) (fun kts ->
           obind (cols d hw) (fun hts ->
             obind (cols d ir) (fun tsI ->
-              if (&&)
-                   ((&&)
+              obind (cols d hc) (fun thc ->
+                if (&&)
                      ((&&)
                        ((&&)
                          ((&&)
@@ -46559,63 +46561,69 @@ let pspec_of p rc rw0 =
                                      ((&&)
                                        ((&&)
                                          ((&&)
-                                           (match grole_of d sr with
-                                            | Some r ->
-                                              (match r with
-                                               | State -> true
-                                               | _ -> false)
-                                            | None -> false)
-                                           (forallb flat_ty ts))
-                                         ((=) ns (length ts)))
-                                       ((=) np (length tsI)))
-                                     ((fun (a : int) b -> a < b) ka np))
+                                           ((&&)
+                                             ((&&)
+                                               ((&&)
+                                                 (match grole_of d sr with
+                                                  | Some r ->
+                                                    (match r with
+                                                     | State -> true
+                                                     | _ -> false)
+                                                  | None -> false)
+                                                 (forallb flat_ty ts))
+                                               ((=) ns (length ts)))
+                                             ((=) np (length tsI)))
+                                           ((=) npc np))
+                                         ((fun (a : int) b -> a < b) ka np))
+                                       ((=) (length thc) (Stdlib.Int.succ
+                                         (Stdlib.Int.succ 0))))
+                                     (negb
+                                       ((fun (a : string) b -> a == b || String.equal a b)
+                                         hc hw)))
                                    (negb
                                      ((fun (a : string) b -> a == b || String.equal a b)
-                                       hc hw)))
-                                 (negb
-                                   ((fun (a : string) b -> a == b || String.equal a b)
-                                     hw sr)))
-                               ((=) (length rw0.head_args) (length hts)))
-                             (match grole_of d hc with
+                                       hw sr)))
+                                 ((=) (length rw0.head_args) (length hts)))
+                               (match grole_of d hc with
+                                | Some r ->
+                                  (match r with
+                                   | Derived -> true
+                                   | _ -> false)
+                                | None -> false))
+                             (match grole_of d ir with
                               | Some r ->
                                 (match r with
-                                 | Derived -> true
+                                 | Input -> true
                                  | _ -> false)
                               | None -> false))
-                           (match grole_of d ir with
+                           (match grole_of d hw with
                             | Some r ->
                               (match r with
+                               | Input -> false
                                | State -> false
                                | _ -> true)
                             | None -> false))
-                         (match grole_of d hw with
-                          | Some r ->
-                            (match r with
-                             | Input -> false
-                             | State -> false
-                             | _ -> true)
-                          | None -> false))
+                         ((=)
+                           (length
+                             (List.filter (fun r ->
+                               (fun (a : string) b -> a == b || String.equal a b)
+                                 r.head hc)
+                               all))
+                           (Stdlib.Int.succ 0)))
                        ((=)
                          (length
                            (List.filter (fun r ->
                              (fun (a : string) b -> a == b || String.equal a b)
-                               r.head hc)
+                               r.head hw)
                              all))
                          (Stdlib.Int.succ 0)))
-                     ((=)
-                       (length
-                         (List.filter (fun r ->
-                           (fun (a : string) b -> a == b || String.equal a b)
-                             r.head hw)
-                           all))
-                       (Stdlib.Int.succ 0)))
-                   ((=) (length (List.filter (fun r -> reads0 r hc) all))
-                     (Stdlib.Int.succ 0))
-              then Some { ps_hc = hc; ps_hw = hw; ps_in = ir; ps_ka = ka;
-                     ps_np = np; ps_src = sr; ps_ns = ns; ps_ts = ts; ps_lv =
-                     ls0; ps_kts = kts; ps_lo = lo; ps_hi = hi; ps_hs = hs;
-                     ps_hts = hts }
-              else None))))))
+                     ((=) (length (List.filter (fun r -> reads0 r hc) all))
+                       (Stdlib.Int.succ 0))
+                then Some { ps_hc = hc; ps_hw = hw; ps_in = ir; ps_ka = ka;
+                       ps_np = np; ps_src = sr; ps_ns = ns; ps_ts = ts;
+                       ps_lv = ls0; ps_kts = kts; ps_lo = lo; ps_hi = hi;
+                       ps_hs = hs; ps_hts = hts }
+                else None)))))))
 
 (** val pspecs : prog -> pspec0 list **)
 
@@ -46649,6 +46657,193 @@ let pspecs_ok pS =
   distinct
     (List.append (List.map (fun p -> p.ps_hc) pS)
       (List.map (fun p -> p.ps_hw) pS))
+
+(** val leaf_eqb : leaf -> leaf -> bool **)
+
+let leaf_eqb a b0 =
+  match a with
+  | LCol i -> (match b0 with
+               | LCol j -> (=) i j
+               | LSub (_, _) -> false)
+  | LSub (c, i) ->
+    (match b0 with
+     | LCol _ -> false
+     | LSub (d, j) -> (&&) (Z.eqb c d) ((=) i j))
+
+(** val leaves_eqb : leaf list -> leaf list -> bool **)
+
+let rec leaves_eqb a b0 =
+  match a with
+  | [] -> (match b0 with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b0 with
+     | [] -> false
+     | y :: b' -> (&&) (leaf_eqb x y) (leaves_eqb a' b'))
+
+(** val coll_is : pspec0 -> rule -> bool **)
+
+let coll_is ps r =
+  match coll_parts r with
+  | Some p ->
+    let (p0, ls0) = p in
+    let (p1, ns) = p0 in
+    let (p2, sr) = p1 in
+    let (p3, np) = p2 in
+    let (p4, ka) = p3 in
+    let (hc, ir) = p4 in
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&)
+              ((&&)
+                ((fun (a : string) b -> a == b || String.equal a b) hc
+                  ps.ps_hc)
+                ((fun (a : string) b -> a == b || String.equal a b) ir
+                  ps.ps_in))
+              ((=) ka ps.ps_ka))
+            ((=) np ps.ps_np))
+          ((fun (a : string) b -> a == b || String.equal a b) sr ps.ps_src))
+        ((=) ns ps.ps_ns))
+      (leaves_eqb ls0 ps.ps_lv)
+  | None -> false
+
+(** val hsrc_eqb : hsrc -> hsrc -> bool **)
+
+let hsrc_eqb a b0 =
+  match a with
+  | HIn i -> (match b0 with
+              | HIn j -> (=) i j
+              | _ -> false)
+  | HRank -> (match b0 with
+              | HRank -> true
+              | _ -> false)
+  | HLeaf i -> (match b0 with
+                | HLeaf j -> (=) i j
+                | _ -> false)
+
+(** val hsrcs_eqb : hsrc list -> hsrc list -> bool **)
+
+let rec hsrcs_eqb a b0 =
+  match a with
+  | [] -> (match b0 with
+           | [] -> true
+           | _ :: _ -> false)
+  | x :: a' ->
+    (match b0 with
+     | [] -> false
+     | y :: b' -> (&&) (hsrc_eqb x y) (hsrcs_eqb a' b'))
+
+(** val win_is : pspec0 -> rule -> bool **)
+
+let win_is ps r =
+  match win_parts ps.ps_hc ps.ps_in ps.ps_ka (length ps.ps_lv) r with
+  | Some p ->
+    let (p0, hs) = p in
+    let (p1, hi) = p0 in
+    let (p2, lo) = p1 in
+    let (hw, np) = p2 in
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((fun (a : string) b -> a == b || String.equal a b) hw ps.ps_hw)
+            ((=) np ps.ps_np))
+          (ctree_eqb lo ps.ps_lo))
+        (ctree_eqb hi ps.ps_hi))
+      (hsrcs_eqb hs ps.ps_hs)
+  | None -> false
+
+(** val hs_okb : int -> int -> hsrc list -> bool **)
+
+let hs_okb np nl hs =
+  forallb (fun h ->
+    match h with
+    | HIn j -> (fun (a : int) b -> a < b) j np
+    | HRank -> true
+    | HLeaf i -> (fun (a : int) b -> a < b) i nl) hs
+
+(** val single : rule list -> bool **)
+
+let single = function
+| [] -> false
+| _ :: l0 -> (match l0 with
+              | [] -> true
+              | _ :: _ -> false)
+
+(** val list_eq_dec_b : ty list -> ty list -> bool **)
+
+let list_eq_dec_b a b0 =
+  if list_eq_dec ty_eq_dec a b0 then true else false
+
+(** val pk_okb : reldecl list -> pspec0 list -> rule list list -> bool **)
+
+let pk_okb d pS ss =
+  forallb (fun ps ->
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&)
+              ((&&)
+                ((&&)
+                  ((&&)
+                    ((&&)
+                      ((&&)
+                        (forallb (fun rs ->
+                          forallb (fun r ->
+                            (&&)
+                              ((&&)
+                                ((&&)
+                                  (negb
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      r.head ps.ps_src))
+                                  (negb
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      r.head ps.ps_in)))
+                                ((||)
+                                  (negb
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      r.head ps.ps_hc))
+                                  ((&&) ((&&) (single rs) (check_rule d r))
+                                    (coll_is ps r))))
+                              ((||)
+                                (negb
+                                  ((fun (a : string) b -> a == b || String.equal a b)
+                                    r.head ps.ps_hw))
+                                ((&&) ((&&) (single rs) (check_rule d r))
+                                  (win_is ps r))))
+                            rs)
+                          ss)
+                        (match cols d ps.ps_hc with
+                         | Some th ->
+                           (=) (length th) (Stdlib.Int.succ (Stdlib.Int.succ
+                             0))
+                         | None -> false))
+                      (match cols d ps.ps_hw with
+                       | Some hts -> list_eq_dec_b hts ps.ps_hts
+                       | None -> false))
+                    (match cols d ps.ps_src with
+                     | Some ts -> list_eq_dec_b ts ps.ps_ts
+                     | None -> false))
+                  (match cols d ps.ps_in with
+                   | Some tsI -> (=) (length tsI) ps.ps_np
+                   | None -> false))
+                (hs_okb ps.ps_np (length ps.ps_lv) ps.ps_hs))
+              ((=) (length ps.ps_hs) (length ps.ps_hts)))
+            ((=) ps.ps_ns (length ps.ps_ts)))
+          (covers ps.ps_ns ps.ps_lv))
+        (match ps.ps_lv with
+         | [] -> false
+         | _ :: _ -> true))
+      (existsb (fun rs ->
+        existsb (fun r ->
+          (fun (a : string) b -> a == b || String.equal a b) r.head ps.ps_hc)
+          rs)
+        ss))
+    pS
 
 (** val cc_drop : rel -> cctx -> cctx **)
 
@@ -46825,14 +47020,30 @@ let rec kstrata fuel d pK ms = function
 
 let knext ps kb kp km ga gl g =
   let kts = ps.ps_kts in
-  let gR = Stdlib.Int.succ g in
-  let gPl = Stdlib.Int.succ gR in
-  let gMl = Stdlib.Int.succ gPl in
-  let gPa = Stdlib.Int.succ gMl in
-  let gMa = Stdlib.Int.succ gPa in
-  let gcp = Stdlib.Int.succ gMa in
-  let gB' = Stdlib.Int.succ gcp in
-  let gP' = Stdlib.Int.succ gB' in
+  let gR = add g (Stdlib.Int.succ 0) in
+  let gPl = add g (Stdlib.Int.succ (Stdlib.Int.succ 0)) in
+  let gMl = add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) in
+  let gPa =
+    add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))
+  in
+  let gMa =
+    add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))
+  in
+  let gcp =
+    add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+  in
+  let gB' =
+    add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))
+  in
+  let gP' =
+    add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))
+  in
   (smap_raw ps.ps_ns ps.ps_lv ps.ps_ts kts (XGlob ga)) :: ((smap_raw ps.ps_ns
                                                              ps.ps_lv
                                                              ps.ps_ts kts
@@ -46913,7 +47124,9 @@ let gendk fuel p =
          let dS = List.filter (is_delta p) states in
          let kd = length dS in
          let pS = pspecs p in
-         if negb (pspecs_ok pS)
+         if negb
+              ((&&) ((&&) (pspecs_ok pS) (pk_okb d pS p.strata))
+                (forallb (fun ps -> mem0 ps.ps_src (states_of p)) pS))
          then None
          else let kk = length pS in
               let k1 =
@@ -47452,6 +47665,7 @@ type gkind =
 | KM
 | KW
 | KD
+| KK
 
 (** val gmode : int -> prog -> gkind -> (gcodec * gkind) option **)
 
@@ -47461,6 +47675,7 @@ let gmode fuel p = function
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
 | KW -> option_map (fun g -> (g, KW)) (genwo fuel p)
 | KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
+| KK -> option_map (fun g -> (g, KK)) (gendko fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
@@ -47542,9 +47757,10 @@ let pre kd t0 =
 
 let pre_in kd inputs =
   match kd with
-  | KW -> ix_strip inputs
-  | KD -> ix_strip inputs
-  | _ -> inputs
+  | KC -> inputs
+  | KH -> inputs
+  | KM -> inputs
+  | _ -> ix_strip inputs
 
 (** val gst_tick : gst -> bool -> db -> (gstep0 * db) option **)
 
