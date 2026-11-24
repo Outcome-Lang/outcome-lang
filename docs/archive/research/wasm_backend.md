@@ -1072,6 +1072,61 @@ error", `fzprof friendzi.ol 2 2 1`, about 7 minutes) and the server falls
 back, so the Friendzi agreement run does not exercise gend (#304: a scan
 form with the body once).
 
+#304 done (2026-11-24, branch `speed/gendfz`): Friendzi compiles under
+gendo, and every Friendzi tick runs through the module (438 of 438, fused
+and unfused, `OL_GEN=check FZ_INCR=check`, 20 lobbies x 6 players, 2
+rounds).
+- Why the module was refused: the GIR-to-Wasm compiler (`GirWasm.cexp`)
+  gives every construct fresh locals and never reuses one, so the step
+  function's locals grow with its code (about 0.7 per `gsize` node), and
+  wasmtime refuses a function of more than 50,000 locals. genwo's step for
+  Friendzi already has 34,215; `ocore` writes a scan's body five times
+  (96 locals for a keyed scan before its body), and gendo's step had
+  97,767. Counted by construct (scratch/gendfz/lprobe: cexp copied with
+  each node's locals tagged), the rest of gendo's excess over genwo is the
+  next-state code of 23 delta states (about 3,000: `XMatchL`, folds,
+  `compact_test`'s arithmetic), unchanged here.
+- Three more scan forms in `GirDeltaSub`, all proved (`oscan_core_ok`):
+  `ocore1` (the body once: one loop over the events' items, 103 locals
+  before the body), `olist` (a fold over the window's rows of B less M,
+  merged with P; 8 locals for a whole table, 35 keyed) and `okey` (a keyed
+  scan of one key: B's window less all of M, merged with all of P, each
+  row's first column tested against the key; 19 locals, a plain keyed
+  scan 14). `oform_of`/`okform` pick them: in a program with more than
+  `olean` (16) overlaid tables, `okey` for a scan of one key and `olist`
+  otherwise; else `ocore1` for a body longer than `ocap` (300), else
+  `ocore`. The bench programs (at most four state relations) get the same
+  modules as before (all 40 appbench modules byte-identical).
+- Friendzi's step under gendo: 40,647 locals unfused, 40,630 fused (genwo
+  34,215); module 2.42 MB (genwo 1.70).
+- Compile time: the proved compiler appends each local to a list
+  (`fresh`), O(locals^2) cells that die young; girwasm's `with_compile_gc`
+  runs the compile with a 64 MB minor heap (OL_WASM_COMPILE_MINOR).
+  `compile_carried_v` alone on gendo's Friendzi code: 58.0 s with OCaml's
+  default minor heap, 23.1 s with 64 MB; then the encoder 0.7-1.2 s and
+  wasmtime 15-27 s. A cold `fzprof friendzi.ol 2 2 1` (parse, compile,
+  24 ticks; one pinned launch, shared machine): gendo 43.4 s unfused,
+  45.7 s fused, genwo 26.6 s; without the minor heap 69.2 s and 42.0 s.
+- Speed (fzprof, 8 players, 2 rounds, tick ms summed over events, median
+  of 3 pinned launches, shared machine): 10 lobbies incr 93, wasm-skip
+  143, with symbols 153, wasm-delta 167 (1.79x incr); 50 lobbies incr 693,
+  wasm-skip 955, with symbols 841, wasm-delta 1,298 (1.87x incr, 1.36x
+  wasm-skip). Instructions (`OL_WASM_VARIANT=p`), 50 lobbies: wasm-skip
+  2.34e9, with symbols 1.15e9, wasm-delta 4.13e9: library function 1,
+  which symbols all but remove (so the string compare under the merges and
+  searches: 2.15e9 against 1.16e9), `PMergeRows` (+249M), `PMinusRows`
+  (+110M) and the key test's string equality (+115M), against 76M fewer
+  in the binary searches: `olist` and `okey` copy each scanned window and
+  merge it with the overlays (all of P and M for `okey`). Direct scans
+  (`ocore`) would avoid the copies but cost locals the compiler cannot
+  give back; symbols (W8) would remove most of the string compares but
+  are not composed with gend.
+- Open, from #304: locals in `GirWasm.cexp` reused once their scope ends
+  (the step's locals would follow its nesting, not its size, and the
+  direct scans would fit); `fresh` without the quadratic append (both
+  change the proved compiler); gend on symbols; for many delta states, a
+  compaction threshold that keeps P and M small next to keyed windows.
+
 Not done: the Wasm composition for gend's code (#257 states its step
 against genw's frame; gend's step has the same frame plus the overlays,
 so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
