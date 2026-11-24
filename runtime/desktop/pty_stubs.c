@@ -507,6 +507,75 @@ static DWORD WINAPI job_reader(LPVOID p) {
   return 0;
 }
 
+/* Starting a process costs 10 to 40 ms on Windows (more with a virus
+   scanner), and an app asks for dozens at once (a git status for each
+   worktree): the main thread only prepares the job (pipes, strings) and a
+   thread of its own starts the process and then reads it. A command that
+   cannot start comes back as its exit event: code -1 and the reason, as
+   exec_done documents. */
+struct launch {
+  struct job *j;
+  HANDLE out_w, in_r, in_w, nul, std_in;
+  wchar_t *wcmd, *wcwd, *env;
+  char *input; size_t ilen;
+};
+
+/* one start at a time: many at once only fight the app's own thread for the
+   processor, and each takes as long */
+static SRWLOCK launch_lock = SRWLOCK_INIT;
+
+static DWORD WINAPI job_launcher(LPVOID p) {
+  struct launch *l = p;
+  STARTUPINFOEXW si;
+  memset(&si, 0, sizeof si);
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = l->std_in; si.StartupInfo.hStdOutput = l->out_w; si.StartupInfo.hStdError = l->out_w;
+  /* the command inherits its standard handles and nothing else: every other
+     inheritable handle of the host (another job's pipe, the command line's
+     sockets, a library's) would otherwise go to it too, and keep a pipe or
+     a connection open while it runs */
+  HANDLE inherit[2] = { l->out_w, l->std_in };
+  SIZE_T bytes = 0;
+  InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+  si.lpAttributeList = malloc(bytes);
+  InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
+  UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020002 /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST */, inherit,
+                            (l->std_in != INVALID_HANDLE_VALUE ? 2 : 1) * sizeof(HANDLE), NULL, NULL);
+  PROCESS_INFORMATION pi;
+  AcquireSRWLockExclusive(&launch_lock);
+  BOOL ok = CreateProcessW(NULL, l->wcmd, NULL, NULL, TRUE,
+                           CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, l->env, l->wcwd,
+                           &si.StartupInfo, &pi);
+  DWORD err = GetLastError();
+  ReleaseSRWLockExclusive(&launch_lock);
+  DeleteProcThreadAttributeList(si.lpAttributeList);
+  free(si.lpAttributeList);
+  free(l->wcmd); free(l->wcwd); free(l->env);
+  CloseHandle(l->out_w);
+  if (l->nul != INVALID_HANDLE_VALUE) CloseHandle(l->nul);
+  if (l->in_r) CloseHandle(l->in_r);
+  struct job *j = l->j;
+  if (!ok) {
+    CloseHandle(j->out_r);
+    if (l->in_w) CloseHandle(l->in_w);
+    char msg[128];
+    snprintf(msg, sizeof msg, "could not start the command (Windows error %lu)", (unsigned long)err);
+    ol_push_event(EV_EXEC, j->h, msg, strlen(msg), -1);
+    free(l->input); free(j); free(l);
+    return 0;
+  }
+  CloseHandle(pi.hThread);
+  if (l->in_w) {
+    struct feed *f = malloc(sizeof *f);
+    f->w = l->in_w; f->len = l->ilen; f->data = l->input;
+    CloseHandle(CreateThread(NULL, 0, job_feeder, f, 0, NULL));
+  } else free(l->input);
+  j->proc = pi.hProcess;
+  free(l);
+  return job_reader(j);   /* this thread is the job's reader */
+}
+
 value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
   CAMLparam4(cmd, cwd, extra, input);
   c_safe_all(cmd, cwd, extra);
@@ -521,56 +590,23 @@ value ol_exec_spawn(value cmd, value cwd, value extra, value input) {
     SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
   } else
     nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
-  STARTUPINFOEXW si;
-  memset(&si, 0, sizeof si);
-  si.StartupInfo.cb = sizeof si;
-  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-  HANDLE std_in = ilen > 0 ? in_r : nul;
-  si.StartupInfo.hStdInput = std_in; si.StartupInfo.hStdOutput = out_w; si.StartupInfo.hStdError = out_w;
-  /* the command inherits its standard handles and nothing else: every other
-     inheritable handle of the host (another job's pipe, the command line's
-     sockets, a library's) would otherwise go to it too, and keep a pipe or
-     a connection open while it runs */
-  HANDLE inherit[2] = { out_w, std_in };
-  SIZE_T bytes = 0;
-  InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
-  si.lpAttributeList = malloc(bytes);
-  InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
-  UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020002 /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST */, inherit,
-                            (std_in != INVALID_HANDLE_VALUE ? 2 : 1) * sizeof(HANDLE), NULL, NULL);
-  wchar_t *wcmd = wide(String_val(cmd));
-  wchar_t *wcwd = caml_string_length(cwd) ? wide(String_val(cwd)) : NULL;
-  wchar_t *env = env_block(extra);
-  PROCESS_INFORMATION pi;
-  BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE,
-                           CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, env, wcwd,
-                           &si.StartupInfo, &pi);
-  DWORD err = GetLastError();
-  DeleteProcThreadAttributeList(si.lpAttributeList);
-  free(si.lpAttributeList);
-  free(wcmd); free(wcwd); free(env);
-  CloseHandle(out_w);
-  if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-  if (in_r) CloseHandle(in_r);
-  if (!ok) {
-    CloseHandle(out_r);
-    if (in_w) CloseHandle(in_w);
-    char msg[128];
-    snprintf(msg, sizeof msg, "could not start the command (Windows error %lu)", (unsigned long)err);
-    caml_failwith(msg);
-  }
-  CloseHandle(pi.hThread);
-  if (in_w) {
-    struct feed *f = malloc(sizeof *f);
-    f->w = in_w; f->len = ilen; f->data = malloc(ilen);
-    memcpy(f->data, String_val(input), ilen);
-    CloseHandle(CreateThread(NULL, 0, job_feeder, f, 0, NULL));
-  }
+  struct launch *l = malloc(sizeof *l);
+  l->out_w = out_w; l->in_r = in_r; l->in_w = in_w; l->nul = nul;
+  l->std_in = ilen > 0 ? in_r : nul;
+  l->wcmd = wide(String_val(cmd));
+  l->wcwd = caml_string_length(cwd) ? wide(String_val(cwd)) : NULL;
+  l->env = env_block(extra);
+  l->ilen = ilen;
+  l->input = ilen ? malloc(ilen) : NULL;
+  if (ilen) memcpy(l->input, String_val(input), ilen);
   struct job *j = malloc(sizeof *j);
   j->h = (int)InterlockedIncrement(&next_job);
-  j->out_r = out_r; j->proc = pi.hProcess;
+  j->out_r = out_r; j->proc = NULL;
+  l->j = j;
   int h = j->h;
-  CloseHandle(CreateThread(NULL, 0, job_reader, j, 0, NULL));
+  HANDLE th = CreateThread(NULL, 0, job_launcher, l, 0, NULL);
+  if (!th) caml_failwith("CreateThread");
+  CloseHandle(th);
   CAMLreturn(Val_int(h));
 }
 

@@ -275,11 +275,15 @@ Proof.
     destruct t as [| | | | |a|a b|te|te|te|te|tys]; try discriminate.
     + injection H as <- <-. exists (map ty_gty ts). split; [reflexivity | apply ty_gty_nobot].
     + cbv beta iota in H.
-      destruct (sortl_ready a) eqn:Ready; [| discriminate]. injection H as <- <-.
-      exists a. split; [reflexivity |].
-      apply sortl_ready_spec in Ready as (Cmp & _ & _).
-      unfold nobot. rewrite forallb_forall in Cmp |- *. intros x Hx.
-      specialize (Cmp x Hx). destruct x; try discriminate; reflexivity.
+      destruct (sortl_ready a) eqn:Ready.
+      * injection H as <- <-.
+        exists a. split; [reflexivity |].
+        apply sortl_ready_spec in Ready as (Cmp & _ & _).
+        unfold nobot. rewrite forallb_forall in Cmp |- *. intros x Hx.
+        specialize (Cmp x Hx). destruct x; try discriminate; reflexivity.
+      * (* rows below the head's schema, sorted at the schema *)
+        destruct (WasmPrimSortW.sortw_ready ts a); [| discriminate]. injection H as <- <-.
+        exists (map ty_gty ts). split; [reflexivity | apply ty_gty_nobot].
 Qed.
 
 Lemma pipeline_nobot : forall ts e, replacement_pipeline ts e ->

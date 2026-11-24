@@ -176,6 +176,11 @@ theories/WasmAppendPCall.v
 theories/WasmPrimCmp.v
 theories/WasmPrimCmpRow.v
 theories/WasmPrimTabEq.v
+theories/WasmPrimListEq.v
+theories/WasmPrimChars.v
+theories/WasmPrimLower.v
+theories/WasmPrimSortW.v
+theories/WasmPrimCmpStr.v
 theories/GirWasmLoopSim.v
 theories/GirWasmLoopCases.v
 theories/GirWasmFoldL.v
@@ -282,7 +287,12 @@ theories/GirSkip.v
 theories/GirSkipW.v
 theories/GirIndex.v
 theories/GirOrder.v
+theories/GirDeltaSub.v
+theories/GirDelta.v
+theories/GirDeltaOrder.v
 theories/GirServer.v
+theories/Symbols.v
+theories/SymbolsGir.v
 theories/WasmCodec.v
 theories/Coordination.v
 theories/CoordinationImpl.v
@@ -380,6 +390,8 @@ theories/GirWasmEndToEndW.v
 theories/GirWasmCarriedLoadX.v
 theories/GirWasmSkipWLoad.v
 theories/GirWasmEndToEndWLoad.v
+theories/SymbolsWasm.v
+theories/GirWasmSkipWFused.v
 theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v

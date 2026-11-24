@@ -276,9 +276,12 @@ Proof.
   - unfold st_inst in Inst. destruct t; try discriminate.
     destruct t as [| | | | |b| | | | | |]; try discriminate.
     + injection Inst as Ea _. subst. exact (ty_gty_flatish _ Fi).
-    + destruct (sortl_ready b) eqn:Ready; [| discriminate].
-      injection Inst as Ea _. subst.
-      apply sortl_ready_spec in Ready as (Cm & _). exact (flatish_cmp_flat _ Fi Cm).
+    + destruct (sortl_ready b) eqn:Ready.
+      * injection Inst as Ea _. subst.
+        apply sortl_ready_spec in Ready as (Cm & _). exact (flatish_cmp_flat _ Fi Cm).
+      * (* rows below the head's schema, sorted at the schema *)
+        destruct (WasmPrimSortW.sortw_ready ts b); [| discriminate].
+        injection Inst as Ea _. subst. exact (ty_gty_flatish _ Fi).
 Qed.
 
 Timeout 300 Print Assumptions sort_compile_flat.

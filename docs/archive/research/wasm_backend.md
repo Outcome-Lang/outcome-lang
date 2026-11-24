@@ -312,12 +312,13 @@ genwx's code:
   lemma (folding `XIf false a b` to `b` preserves `geval`) and the host's
   dispatch (`genc_tick` of the trigger = `genc_tick` of the general step
   when the other inputs are empty).
-- **symbols** (later): a string column used only by equality (joins,
-  negation, keys: never `<`, min/max, ordered collect or string
-  functions) is interned to an i32 at the host boundary, so its rows are
-  fixed-width and compare by integer. It needs a new semantic theorem:
-  `tick` commutes with an injective renaming of such columns, up to
-  sorting. The carried order is then by symbol, and the dump sorts back.
+- **symbols** (built opt-in, W8; see "Step 8 started: symbols" below): a
+  string column used only by equality (joins, negation, keys: never `<`,
+  min/max, ordered collect or string functions) is carried as an integer:
+  packed when at most 7 bytes, else from the host's table. The semantic
+  theorem is proved (`Symbols.sym_tick`: `tick` commutes with the
+  renaming, up to sorting). The carried order is then by symbol, and the
+  host sorts each slot back.
 
 Index selection and fixed layouts follow the same route. The compiler
 knows every access path statically (after body order), so it can choose a
@@ -524,35 +525,84 @@ gap's start to the move threshold (global 1). The reclaim needs threshold
 0 and a gap elsewhere, so it has its own invariant, `cM`.
 
 The runtime uses the reclaim by default (`OL_WASM_RECLAIM_MODE=host` for
-the old path). It applies only when every carried table has int, bool and
-unit columns (`word_col`). Strings are the same code but unproved: the scan
-part (`keep_str` with `ctabF_patch`) is left as a follow-up. genw's
-list-column caches (tally, ledger) fall back to dump and load, unless
-`OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path only). That prologue empties
-those caches and sets the flags row as genw's load does, so the next step
-recomputes, as after a host reload.
+the old path). It applies when every carried table has flat columns
+(`flat_col`: int, bool, string, unit; strings since branch
+`speed/reclaimstr`, below). genw's list-column caches (tally, ledger) fall
+back to dump and load, unless `OL_WASM_RECLAIM_DROP=1` (UNPROVED, skip path
+only). That prologue empties those caches and sets the flags row as genw's
+load does, so the next step recomputes, as after a host reload.
 
-To prove strings (then `add_reclaim` takes `flat_col`), extend `cM` with
-one fact per string field of each table. The field's payload is either
-"copied", lying in `[D, d)` outside every capacity, or "old", with the
-field's two words and payload as at the copy's start. The old payloads
-avoid `[D, b)`, the headers and every initial capacity: that is
-`carried_ready`'s `cown` and `ins_payloads_out`, and for copy 2, copy 1's
-result. The frame below `D` then holds outside the initial capacities
-only, because `keep_tab` patches a kept table's fields in place. The data
-segments lie outside every capacity (`caps_apart`), so they still survive.
+#### Strings (2026-11-20, branch `speed/reclaimstr`)
 
-The scan is `GirWasmCarriedTab.keep_tab_wp` with a row invariant. Each
-`keep_str_state` step is `GirWasmCarriedRowPatch.ctabF_patch`, when there
-is room, or the flag. Its `Pay` premise follows from the placement facts:
-copied payloads lie below the cursor, old ones apart from `[D, b)` and the
-table's capacity. `ctabF_word` becomes a `ctabF_flat` that also needs
-every payload outside the region. One edge case: when the destination is
-empty (`D = b`, copy 2 with `T` equal to the old top), a zero-length
-payload may be "copied" to a cursor inside a kept table's rows. That
-breaks `ctabF_patch`'s premise that the new payload lies outside the rows.
-Either show that this case cannot arise or handle empty strings
-separately. Expect about as much again as `GirWasmReclaimRun`.
+`add_reclaim` takes `flat_col` schemas; the reclaim function is the same
+code. Proved, closed under the global context, no new trust
+(`add_reclaim_sound`, `wasm_reclaim_sound`, `wasm_run_sound_r`):
+
+- `GirWasmReclaimRun.cM` has payload facts (`pays`): every payload lies
+  apart from every capacity, and is either copied (`inside D d`) or where
+  the copy's `OP` puts it (outside the destination), and not yet scanned
+  while the flag is 0. `OP` is `p + n <= G` for copy 1 and
+  `G <= p /\ p + n <= d1` for copy 2: that is what bounds an old payload
+  below the new top, a zero-length one's pointer included.
+- `cM_str` is one `keep_str` that fits: `ctabF_patch` for the scanned
+  table, `ctabF_union3` for the others, whose footprints avoid the
+  scanned capacity and the free gap (`ctabF_flat`: a flat table's
+  footprint is its capacity and its payloads). The scan is
+  `GirWasmCarriedTab.keep_tab_wp` with the row invariant `rowK`
+  (`str_step`, `fields_step`, `scan_wp`).
+- The frame is now every byte outside the headers, the destination and
+  the initial capacities, because `keep_tab` patches a kept table's
+  fields in place; the data segments lie outside all three.
+- The empty-destination case does not arise: the copy assumes each
+  initial capacity lies wholly below the destination or wholly above it
+  (`Pos0`, true of both copies), so the cursor is never inside a kept
+  table's rows, even for an empty string.
+- `GirWasmReclaimSound.ready_of` rebuilds `carried_ready` from these:
+  `ctabF_lim` with the payload ends, `cown`'s cross-table footprints by
+  `ctabF_flat`, and `ins_payloads_out` from the payloads' separation
+  from the capacities.
+
+The host's copy-1 room (`girwasm.ml`, `maybe_reclaim`) adds every
+string's bytes to the capacities, summed in place over each row buffer
+(`Wasmrt.mem_sum32`). Copying the rows out to OCaml first cost about as
+much as the reclaim (inbox 1.4 of 2.8 ms, feed 3.6 of 6.1 ms; one launch
+each). `OL_WASM_PROF=1` splits each in-module reclaim into the room and
+the call.
+
+Measured at N=1000, binary 6d55aba, baseline the same binary with
+`OL_WASM_RECLAIM_MODE=host`. Each row is the median of three alternating
+benchq launches (`-Kind headless -Cores 2`, the container pinned by
+`speed_pin.sh` to the core benchq gave), with outputs checked by appbench
+(`scratch/reclaimstr/ab.sh`, `bench_driver.sh`, `summarize.py`); the
+machine was shared, with other agents' builds and tests running.
+Columns: trace average per tick in us, reclaims in steps, us per reclaim
+(before and after), then the in-module reclaim's room and call in us.
+
+| Path | Profile | Per tick | Reclaims | Each | Room + call |
+|---|---|---:|---|---:|---:|
+| skip (`wasm-skip`) | inbox-change | 146 to 42.0 | 23/2,145 to 123/8,385 | 10,214 to 1,704 | 187 + 1,516 |
+| skip | feed-change | 12,865 to 9,476 | 12/156 to 24/156 | 29,643 to 2,433 | 96 + 2,335 |
+| default (`wasm`) | inbox-change | 540 to 502 | 7/585 to 11/585 | 12,060 to 909 | 24 + 882 |
+| default | feed-change | 18,041 to 15,337 | 13/156 to 25/156 | 32,668 to 2,552 | 172 + 2,378 |
+
+The call is now the floor: two copies, each one `keep_str` step with a
+`memory.copy` per string. feed carries 100,000 posts with a title each,
+so a reclaim copies 200,000 strings: about 10 ns a string, plus the row
+buffers. Halving it needs one copy per reclaim; under 1 ms for feed also
+needs a cheaper string copy than a `memory.copy` call each (#301: one
+copy per reclaim, by a proved scan that finds whether everything lies
+above room for a single downward copy; #302: a cheaper string copy).
+Reclaims also dominate inbox-change's skip trace (123 of them, 1.7 ms
+each, over 8,385 steps of 17.6 us), so the threshold (#289) matters as
+much.
+
+Friendzi (20 lobbies, 438 ticks, wasm-skip, `scratch/reclaimstr/fz_check.sh`)
+agrees with `tick` fused and unfused. At the default threshold that run
+never reclaims; with a reclaim after every step (`OL_WASM_RECLAIM=1`) all
+437 reclaims ran in the module, about 42 us each, and it still agrees.
+The forced-reclaim smoke run over every appbench profile
+(`scratch/reclaimstr/smoke2.sh`) checks every tick; at scale 3 a few calls
+return 0 (copy 2 does not fit below the old top) and fall back.
 
 Measured at N=1000. Each row is the median of three alternating benchq
 launches, with outputs checked by appbench (`scratch/reclaim/ab.sh`,
@@ -582,11 +632,534 @@ Notes:
   often (ledger: 25 against 13).
 - tally and ledger still recompute every stratum after a drop reclaim, as
   after a load. Most of their tick is the aggregate recompute (step 4).
-- inbox, feed and Friendzi carry strings, so they fall back to dump and
-  load until strings are proved.
+- inbox, feed and Friendzi carry strings: they reclaim in the module
+  since branch `speed/reclaimstr` (above).
 - An earlier series on the e2a2ca5 binary, pinned to CPU 3, gave the
   same picture: stock skip 618 to 42.5 us per tick, sales skip 1,000 to
   274.
+
+### Step 8 started: symbols (2026-11-20, branch `speed/symbols`, W8)
+
+String columns the program reads only by equality are carried as
+integers. Opt-in: `OL_WASM_SYMBOLS=1` on top of `OL_WASM_SKIP=1`
+(`OL_WASM_SYMBOLS_DIAG=1` prints the columns, `=2` the analysis's rounds).
+It stays opt-in until #257's step obligation (`step_prefix_tables_w`) closes.
+
+**The renaming.** `sg` is any involution on values (`sg (sg v) = v`) that
+maps each string of at most 7 bytes to its `pack`: its bytes plus one as
+base-257 digits, the first the lowest, so at least 0 and below 2^57
+(`sg_short`). An involution, not a host table, because the theorem needs
+both directions (the renamed program's consequences pulled back), and an
+involution makes the image of a set its preimage. Short strings are packed
+because a program may compute a string into a symbol column (Friendzi's
+lobby code is `code_of(mix(rid, c))`, guarded by `len(l) == 5`), and the
+module can compute `pack` itself (`pk_e`: 7 `OByte`s, no new primitive). A
+string of 8 bytes or more cannot be packed into an `i64` injectively, so
+the host's table (`Wasmsym`) gives it `-(1 + index)`. It only grows, so
+each answer it gave is the final table's. A rule may therefore put a
+computed string into a symbol column only when it proves the string short.
+`sg_pack` (`sg_pack_inv`, `sg_pack_short`, `sym_tick_pack`) shows the
+hypotheses can be met. The host's `sg` is `sg_pack` with the table's
+strings swapped with the negative integers. That it is an involution is
+trusted glue.
+
+**The analysis (`Symbols.sym_cols`).** It starts from every `TStr` column
+and gives columns up until each rule is `rule_ok` (a greatest fixpoint,
+`refine`, at most one round per column). The result is then checked
+(`sym_ok`), with no columns as the fallback, so `sym_cols_ok` holds of
+every program. A rule's symbol variables are those at a symbol column of a
+body atom. Each must sit only at symbol columns. It may appear in an
+expression only as one side of `=` against another symbol variable or a
+constant (`sym_eq`; the constant is renamed). It may be bound by `x = y`
+or `x = constant`. No binder may share its name. An aggregate's value
+column is never a symbol. A symbol column in a head takes a symbol
+variable, a constant, or a variable the body bounds to at most 7 bytes by a
+guard (`len(x) == k`, `<= k`, `< k`, with k at most 7). The last is
+allowed only in a rule that already creates values (`generative`), so the
+stratification check is unchanged. It is rewritten to `pk_e x`.
+`sym_prog sg C p` renames the constants, packs those heads, and makes those
+columns' declared types `TInt`.
+
+**Theorems (all "Closed under the global context").**
+- `Symbols.consequence_ren`: a rule's consequences over a set, renamed
+  (`rnf`), are the renamed rule's consequences over the renamed set.
+- `Symbols.tick_ren`: from corresponding sorted states, the renamed
+  program's tick succeeds exactly when the program's does (at the same
+  fuel: rounds correspond one to one, `saturate_ref_ren`), with
+  corresponding next state and outputs.
+- `Symbols.sym_tick` (headline): `tick` commutes with the renaming up to
+  sorting, both ways: `s2' = norm (map rnf s')`, `o2 = norm (map rnf o)`,
+  and back.
+- `Symbols.sym_cols_ok`: the analysis is sound.
+- `SymbolsGir.gens_tick_spec` / `gens_load_spec`: `genwx_tick_spec` and
+  `genwx_load_spec` for the program, through the code of the renamed
+  program (reordered when `ord`, as genwo is: `tick_orp`) and a host that
+  renames inputs and renames results back (`norm (map rnf ...)`).
+- `SymbolsWasm.wasm_run_sound_sym` / `wasm_load_run_sound_sym`:
+  `wasm_run_sound_w` / `wasm_load_run_sound_w` for the renamed program's
+  module (`wasm_compile_w fuel (orp ord ps)`), with the same open premise `step_prefix_tables_w` (a Section
+  hypothesis): any number of ticks, renamed back, agree with the program's
+  `tick` (`ticks_agree_sym`).
+
+**The host.** `Girwasm.prepare_symbols` compiles genwo's code of
+`sym_prog sg (sym_cols p) p`, that is genwx of the reordered renamed
+program (`SymbolsGir.gens_by true`, which checks `wf_prog` of both
+programs; `~order:false`, genwx on the bodies as written, for appbench's
+`OL_WASM_ORDER=0`). It registers that module under the program's own genwo
+code (the server's `KW` since perf/speed 8336794), so `GirServer`, appbench
+and the reference paths are unchanged. `symbols_carried` renames each tick's input slots and the loaded
+state on the way in, and the step's and the dump's rows back, each slot
+sorted again (`Wasmsym.slots`, trusted glue equal to `norm (map rnf
+...)` slot by slot). The module's own reclaim (dump and load inside the
+instance) stays in the renamed space. Coupling with the reclaim work: a
+symbol column is a word column (8 bytes, no string payload), so the
+in-module reclaim moves those rows by copy 1. Interned strings are not in
+the arena at all.
+
+**Measured (2026-11-20, shared machine: other agents' builds and
+benchmarks ran throughout, so the timings are noisy; the instruction
+counts are not).** Friendzi, `fzprof friendzi.ol L 8 2`, skip path
+unfused (`OL_WASM_VARIANT=p`, `OL_WASM_PROF=1`, one launch each through
+`benchq -Kind headless -Cores 2` and `speed_pin.sh`):
+
+| | 10 lobbies off | 10 lobbies on | 50 lobbies off | 50 lobbies on |
+|---|---:|---:|---:|---:|
+| Wasm instructions | 136.7 M | 82.9 M | 2,350 M | 1,155 M |
+| `f1` (string compare) | 38.9% | 2.9% | 49.4% | 2.1% |
+| module step (us) | 170 (median of 3) | 139 (median of 3) | 473 | 266 |
+
+String-keyed binary searches became integer ones (`PBsearch [arr<(int,
+...)>; int]`). What is left at 50 lobbies is the next-state table rebuilds
+(`PArr(PMergeRows(...))`, about 20%), grouping (`PSortPairs`, 7.5%) and
+the binary searches (about 20%): delta states and per-lobby strata (steps
+3 and 7).
+
+Mean tick per event, same-launch ratio to incr. Six launches in two sets
+of three, backend order rotated (`scratch/symbols/fz_run.sh`,
+`fzparse.py`). `skip` and `skipf` are without symbols, `syms` and `symfs`
+with them:
+
+| | skip | skipf | syms | symfs |
+|---|---:|---:|---:|---:|
+| 10 lobbies, launches 1-3 | 1.03 | 1.26 | 1.26 | 1.22 |
+| 10 lobbies, launches 4-6 | 1.27 | 1.84 | 1.01 | 1.13 |
+| 10 lobbies, all six | 1.14 | 1.51 | 1.14 | 1.18 |
+| 50 lobbies, launches 1-3 | 1.54 | 1.26 | 1.03 | 1.02 |
+| 50 lobbies, launches 4-6 | 1.08 | 1.12 | 0.80 | 0.92 |
+| 50 lobbies, all six | 1.37 | 1.19 | 0.97 | 0.99 |
+
+The individual ratios ranged from 0.6 to 3.3 under the load. At 50
+lobbies symbols took the skip path from above incr to about incr in every
+launch. At 10 lobbies the module step is 18% shorter, but the launches
+cannot tell the end-to-end tick apart from the skip path's. Agreement:
+`OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2` with
+`OL_WASM_SYMBOLS=1`, unfused and fused: 438 of 438 ticks equal each,
+nothing differs. 138 columns are symbols, among them the lobby code, which
+the program computes with a length guard.
+
+appbench, N=1000, `wasm-skip` without and with symbols (two launches each,
+alternating; outputs checked before timing): acl-read 7.3 / 9.1 to 3.7 /
+3.1 us, acl-revoke 13.7 / 17.1 to 6.1 / 4.3 (incr 7.5-10.3), inbox-change
+152 / 130 to 18.3 / 14.4 (incr 4.1-4.4), inbox-read 4.9 / 4.5 to 4.0 /
+4.0, join-good 4.5 / 2.0 to 2.5 / 2.3. join-bad did not change (body
+order). `APPBENCH_BACKENDS='wasm-skip wasm-skip-fused' OL_WASM_SYMBOLS=1
+bash bench/apps/docker.sh check` passes, all 20 profiles. acl (15
+columns), inbox (2) and join (2) use symbols; the other apps have none.
+
+**Open (next steps, in order):**
+- The host glue is trusted: `Wasmsym.sg` is an involution, and
+  `Wasmsym.slots` is `norm (map rnf ...)` slot by slot. Extracting the
+  slot renaming from Rocq would leave only the table trusted.
+- The table only grows. Every distinct string of 8 bytes or more seen at a
+  symbol column stays, and Friendzi's `ws_msg.text` is one. Rebuilding the
+  table at a reclaim would bound it: dump and decode, then a new table with
+  the program's constants interned again in the same order, so the
+  module's constants keep their ids, then encode and load.
+- Composition with `GirServer`: the symbols module is registered under the
+  program's own genwx code, so `gst_tick_spec` covers it only through the
+  hook. A `KS` kind would carry the renamed tables in the proved dispatch.
+- End to end it waits on #257's `step_prefix_tables_w`, as
+  `wasm_run_sound_w` does.
+
+### Fusion on the skip path: measured, and its composition proved (2026-11-20, branch `speed/fuseproof`)
+
+**Decision: ship the skip path unfused (#118); keep `OL_WASM_FUSE` opt-in.**
+Fusion changes nothing on any program the proved skip path covers today,
+and the one program where it pays (Friendzi, 4-6% of the module's
+instructions) is covered by neither the unfused nor the fused composition.
+The fused composition is now proved all the same (below), so turning fusion
+on later needs only its own provenance premise, not new end-to-end work.
+
+What fusion does on the skip path (`OL_WASM_FUSE_DIAG=2`, which prints per
+stage of `fuse_lines true` the step definitions it rewrites; the stages
+compose to `fuse_lines true` on every program checked):
+
+| Program | Step definitions | Rewritten | Fused module = unfused | Proved composition (`wasm_compile_w`, `_wf`) |
+|---|---:|---|---|---|
+| inbox, sales, stock, jobs, acl, feed, join-good, join-bad (14 profiles) | 27-74 | none | yes, byte for byte | compiles |
+| tally, ledger, blog (6 profiles) | 72-92 | none | yes, byte for byte | refuses: 2-4 of 10-13 carried schemas are list-column caches |
+| Friendzi | 932 | 2: def 603 (chain/join), def 511 (group point) | no | refuses: the compiler at `proved_lib_st` (three instances missing, and one `glet` refused; below) |
+
+`GirRetain.retain_prog` (applied after fusion off the proved profile)
+rewrites nothing on any of them.
+
+Friendzi, instruction counts (`OL_WASM_VARIANT=p`, the module's
+instructions over the run; repeated runs give the same count to the
+instruction): `fzprof friendzi.ol L 8 2`, `OL_WASM_SKIP=1`,
+
+| Lobbies | unfused | fused | fused/unfused |
+|---:|---:|---:|---:|
+| 10 | 136,647,080 | 131,162,266 | 0.960 |
+| 50 | 2,350,064,840 | 2,214,789,706 | 0.942 |
+
+Tick time per event (count-weighted mean over the event kinds; three
+benchq launches of three interleaved reps each, order alternated, pinned
+by `speed_pin.sh`; unfused against fused, medians of the nine runs each):
+0.392 against 0.324 ms at 10 lobbies (same-rep fused/unfused median
+0.87, runs 0.57-1.52), 0.502 against 0.495 at 50 (median 0.96, runs
+0.88-1.29). Every run ran all its ticks through the module (280 and
+1,378). On this shared machine single runs swing 0.57-1.52 against
+their neighbour in the same launch, so the counts are the measure.
+
+Apps, N=1000, trace average (us), median of five launches (seven for
+blog), both backends in each launch (each profile runs both in turn), the
+order alternated per round; every launch checked every case and every
+timed output. The modules are byte for byte the same (all 20 profiles,
+`phase.sh`'s module comparison), so these ratios are noise: the machine's,
+and possibly the host heap the fusion pass leaves behind at compile time
+(appbench runs the module in-process). Blog's two profiles drifted in
+opposite directions for five rounds, then not:
+
+| Profile | wasm-skip | wasm-skip-fused | fused/unfused, same launch: median (range) |
+|---|---:|---:|---|
+| acl-read | 6.99 | 7.80 | 1.01 (0.96-1.17) |
+| acl-revoke | 15.20 | 14.24 | 1.03 (0.63-1.04) |
+| blog-change | 42,105 | 51,676 | 1.23 (0.88-1.46) |
+| blog-read | 19,317 | 18,013 | 0.92 (0.68-0.95) |
+| feed-change | 11,949 | 11,209 | 0.95 (0.93-1.08) |
+| feed-read | 20,736 | 23,267 | 1.04 (0.97-1.17) |
+| inbox-change | 121 | 137 | 1.05 (0.90-1.14) |
+| inbox-read | 4.43 | 4.34 | 0.99 (0.88-1.01) |
+| jobs-claim | 4.87 | 4.83 | 1.01 (0.82-1.05) |
+| jobs-idle | 7.50 | 7.47 | 0.98 (0.96-1.25) |
+| jobs-ready | 7.76 | 7.92 | 1.00 (0.95-1.03) |
+| join-bad | 1.84 | 1.87 | 1.02 (0.86-1.15) |
+| join-good | 1.90 | 1.97 | 1.06 (0.79-1.17) |
+| ledger-change | 55,694 | 52,783 | 0.99 (0.79-1.26) |
+| ledger-read | 2.03 | 2.15 | 0.94 (0.81-1.33) |
+| sales-change | 250 | 249 | 1.00 (0.95-1.02) |
+| sales-read | 53.33 | 55.08 | 1.01 (0.96-1.20) |
+| stock-change | 42.18 | 43.16 | 1.03 (0.97-1.20) |
+| tally-change | 44,641 | 41,303 | 1.01 (0.86-1.16) |
+| tally-read | 1.40 | 1.59 | 1.14 (0.88-1.28) |
+
+**The composition (`theories/GirWasmSkipWFused.v`, closed).**
+`wasm_compile_wf` is `GirWasmEndToEndW.wasm_compile_w` with genwx's step
+put through `fuse_lines true ni` (`genwxf_checked`: `fuse_gc` of
+`genwx_checked`'s code), at `proved_lib_st`. `fuse_lines_ok` (a
+refinement: when the fused program returns, the original returns the same)
+gives the GIR side (`fuse_gc_tick`, then `genwx_tagged_tick_spec`). The
+generic step theorems (`step_sound_v`, `step_suffix_save_view_fr`) take of
+a generator its code's shape: `okA`/`no_ins` of the definitions and the
+main, the main a tuple ending in one global per carried table, and each of
+those globals a slot of genw's kinds (array, or a projection of an `XIf`
+whose else branch has a view there). These are not proved of the pass:
+`genwxf_checked` checks them (`fshape_ok`, boolean, with `tab_slot_b` etc.
+proved to imply the `Prop` versions) and refuses the fused code otherwise;
+the check passes on all 20 app profiles and on Friendzi. Fused code's
+`PAppend`, loops, `PCmp` and group folds need nothing new: the compiler
+types them at `proved_lib_st` like any other primitive, and
+`proved_lib_st_ok`/`_okF` cover their instances.
+- `wasm_load_sound_wf`: closed. The module's load is genwx's
+  (`load_genwf_ready` repeats `GirWasmSkipWLoad.load_genw_ready`'s proof
+  for a generator whose load, dump and carried tables are genwx's; a
+  generalization of `load_genw_ready` over the generator would remove the
+  copy).
+- `wasm_step_sound_wf`, `wasm_run_sound_wf`, `wasm_load_run_sound_wf`:
+  closed but for `step_prefix_tables_wf`, `step_prefix_tables_w`'s
+  statement at `step_pre_wf` (an explicit argument, as in
+  `GirWasmEndToEndW`).
+
+The two premises are the same statement about two generators. Where
+fusion rewrites nothing (every app profile) the fused code is genwx's, so
+each instance of the fused premise is an instance of the unfused one. On
+Friendzi the two rewritten definitions keep genw's table-producing
+wrappers: 511 is `PArr(PMergeRows(PToList(g); PSortRows(with([nil]; ...))))`
+(a merge birth with new rule code inside), 603 is a skipped stratum's
+`XIf(g; glet(PArr(PMergeRows(...)); ...))` with a `join` rewritten inside
+a rule. So if #257's proof of the premise (part 5's H2/H3: births and
+`sime_r_all` for the code between them) reads the rule code under each
+birth only through `okA`, it covers the fused code too once the births are
+stated over a boolean check of the wrappers that `fshape_ok` can include.
+That is the one change asked of #257 for the two to close together.
+
+To flip the default to fused later: close `step_prefix_tables_wf` (above;
+both compositions cover Friendzi since #291, below), and have the runtime
+compile `wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
+genwo: one line in `genwxf_checked`). Both `wasm_compile_w` and
+`wasm_compile_wf` are extracted, so `OL_WASM_FUSE_DIAG=1` reports per
+program whether the proved compositions compile it and why not.
+
+Checked (`scratch/fuseproof/phase.sh`, at c4c4af6): the Rocq build with
+the extraction regenerated (additions only), dune `@check` and the whole
+runtime, `dune runtest`, the skip modules of all 20 profiles (fused =
+unfused for 20 of 20), `bench/apps/docker.sh check` on `wasm-skip` and
+`wasm-skip-fused` (40 of 40 checked), and Friendzi agreement
+(`OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2`, fused and
+unfused: 438 of 438 ticks through the module, each equal to `tick`).
+
+Scripts: `scratch/fuseproof/` (`ab_fuse.sh`, `ab_fuse.py`, `fz_bench.sh`,
+`fz_run.sh`, `fzsum.py`, `fz_instr.sh`, `app_diag.sh`, `phase.sh`).
+
+### Status of step 3, `gend` (2026-11-20, branch `speed/gend`)
+
+Built as designed (representation C): `theories/GirDeltaSub.v` (the reads)
+and `theories/GirDelta.v` (the generator and its proofs), opt-in as
+`OL_WASM_DELTA=1` with `OL_WASM_SKIP=1` (backends `wasm-delta`,
+`wasm-delta-fused`; `wasm-delta-ord` adds the unproved static body order,
+measurement only).
+
+- Reads: `dsub D` rewrites code written against a table into code over
+  its base and overlays. A scan (whole table or first-column window)
+  whose body does not read the row's index becomes `ocore`: the overlay
+  rows in the window, merged, are events; each event's place in the base
+  is a `PRBsearch`; the base is scanned in index ranges between them, a
+  removed row skipped, an added row run once. The rows reach the body in
+  the table's order, so no permutation argument is needed. Any other read
+  merges the table (`mat`). `dsub_ok`: under `orel` (each entry's base,
+  overlays and `oinv` where the plain code has the table), when the
+  rewritten code returns, the plain code returns the same value; the core
+  is `segs_window` (the scan's rows are the window of `oview B P M`).
+  Closed.
+- Next state: `cgd_one` is cgk_one's code up to the removed rows
+  (through `dsub`), then the added rows by `omem` (membership through the
+  overlays), then `P' = (P \ R) ∪ (A \ M)`, `M' = (M ∪ (R \ P)) \ A`, the
+  base as it is, and a compaction when `(|P|+|M|)² > 4|B| + 4096`. With
+  input facts of the relation it is cgk_one's next table with empty
+  overlays. `cgd_block` proves it from `cgk_one_ok` on a run of the plain
+  code in the plain globals (`ovl_update` is the set algebra).
+  `dnext_ok`: all states, delta and plain. Closed.
+- Frame: `gend` is genw's frame (flags row as the last definition, every
+  carried table a global, as genw since bcf26d8), carried tables genw's
+  then each delta state's `P`, `M`. `crepd` is genw's `crepw` on `mview`
+  (each delta state's table replaced by `oview B P M`) plus `oinv`.
+  `gend_load_spec`: closed.
+- Decision kept: no new Wasm instance or memory predicate was needed; the
+  overlays are flat tables; every primitive gend emits already has an
+  instance (`docker.sh check` passes all 18 profiles on `wasm-delta` and
+  `wasm-delta-fused`).
+
+Done in the second session (same branch):
+- The tick: `gend_tick_spec` (GirDelta.v) is genw_tick_spec's proof with
+  a ghost. After the step's prefix, `gupd Dov` replaces each overlaid
+  table by the table its base and overlays stand for: each delta state's
+  tick table (at `n + nc + i`) and its carried view (at `gv0 + j`).
+  `gupd_orel` gives `orel` from the carried `oinv` and the tick's
+  overlays (empty, with the whole table's length checked, when the inputs
+  have facts of the relation). The strata run on the ghost (`dsub_defs`,
+  `wstrata_ok`), the next state on the real globals (`dnext_ok`). The
+  step's tuple reads only tables no entry overlays: a stratum sets its
+  heads' tables at fresh globals (`wstrata_fresh`), so an output's or a
+  cached head's table is never a base. `dnext_ops` and `novs_nth` place
+  each delta state's next overlays among the carried tables.
+  `gendx_load_spec` and `gendx_tick_spec` restate both on the program
+  with equality indexes. Closed.
+- Reads: `ocore` scans the base's window directly when both overlay
+  windows are empty (`owin_empty`: each window's two bounds are equal),
+  and between the events otherwise (`ocore_ev`); `ocore_ok` covers both,
+  so `dsub_ok` is unchanged.
+- Next state: a block that removed and added no row returns the tick's
+  overlays themselves, not fresh copies (`cgd_upd`; `cgd_block` reproved).
+- Body order (`theories/GirDeltaOrder.v`): `iord_rule` is `sord_rule`'s
+  greedy order with one more cheap scan, a relation each of whose rules
+  reads an input or such a relation (`inp_rels`: it has facts only on a
+  tick with inputs). It reorders a rule only when fewer relations are
+  read slowly and both orders type, so it is a `GirOrder.perm_rw`
+  (`iord_perm_rw`). sales' and ledger's `next r(o, ...) :- r(o, ...),
+  revised(o, a)` then read `revised` first and look `r` up by key.
+  `iord_prog` applies it to genwo's program (`ord_prog`, which keeps
+  that rule as it is); `tick_iord_prog` is `tick_map_rules` then
+  `tick_ord_prog`. `gendo = gendx ∘ iord_prog`, with `gendo_load_spec`
+  and `gendo_tick_spec`.
+- Server: `GirServer` kind `KD` (`gmode` = gendo, `gtabs_ok` = `crepd` on
+  `gendo_prog p`, `pre_in` = `ix_strip`); `gst_tick_spec` is unchanged and
+  closed. server.ml picks KD for `OL_GEN_KIND=w` with `OL_WASM_SKIP=1
+  OL_WASM_DELTA=1`; girwasm.ml and appbench compile gendo's code.
+
+Measured (N=1000, `APPBENCH_TICK_US=1`, per-position medians of 11
+cycles, then the median of 3 benchq launches with the backend order
+alternating, `speed_pin.sh`, outputs checked against the reference
+evaluator; shared machine), wasm-skip -> wasm-delta, us:
+
+| Tick | wasm-skip | wasm-delta |
+|---|---:|---:|
+| stock writes (positions 0-12) | 2.1-5,715 (writes 176-5,715) | 1.0-1.9 |
+| inbox marks | 25.0, 28.8 | 1.9, 1.9 |
+| feed publish, retract | 1,355, 1,688 | 3.1, 31.0 |
+| feed pages | 23,919, 24,832 | 22,677, 23,948 |
+| feed last two ticks | 23.8, 3.1 | 26.0, 6.9 |
+| sales price writes | 651, 13,149 | 319, 313 |
+| sales reads after a write | 260, 380 | 273, 262 |
+| tally-change reads | 69,855, 72,205 | 84,897, 82,314 |
+| ledger-change reads | 112,653, 112,188 | 106,338, 106,821 |
+| inbox-read | 3.8, 4.1, 3.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+
+Trace averages: stock 987 -> 2.1, inbox-change 157 -> 3.4, sales-change
+1,340 -> 196, feed-change 12,364 -> 7,796, tally-change 47,017 -> 52,722.
+
+Measured again after the second session (binary 8b89346; wasm-skip is now
+genwo, wasm-delta gendo; both with the in-module reclaim; the same
+method, `scratch/gend2/bench5.sh`, `summ5.sh`; the machine was loaded,
+and the appbench check and the Friendzi run of this branch ran during the
+launches), us per tick, position by position:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 77, 61, 2.9, 2.1, 88, 102, 2.1, 1.9, 133, 192, 4.1, 2.1, 1.9 | 2.1, 2.9, 1.9, 1.9, 1.9, 2.9, 1.9, 1.9, 2.1, 2.9, 2.1, 1.9, 1.9 |
+| sales-change (writes at 0, 2) | 794, 332, 687, 323, 3.1, 1.9 | 2.1, 56, 3.1, 46, 1.9, 1.0 |
+| inbox-change | 29.1, 6.0, 30.0, 6.0, 2.1 | 1.9, 5.0, 1.9, 5.0, 1.2 |
+| inbox-read | 3.8, 4.1, 4.1, 1.2 | 4.1, 4.1, 3.1, 1.0 |
+| feed-change | 1,424, 30,122, 1,979, 30,286, 24.8, 3.1 | 3.1, 27,797, 31.9, 28,283, 26.0, 5.0 |
+| tally-change | 54.8, 103,377, 49,944, 92,246, 51,231 | 26.9, 80,297, 42,890, 81,368, 46,669 |
+| ledger-change | 1,598, 122,351, 89,759, 135,183, 93,331, 35.0 | 6.9, 124,763, 83,058, 123,913, 85,019, 32.2 |
+
+- Sales price writes: 2.1 and 3.1 us (the reorder); its reads after a
+  write, 56 and 46 us, are the amounts collect scanning every purchase by
+  account (no index on a relation that changes, step 6).
+- Tally's reads are now under wasm-skip (80,297 against 103,377): the
+  empty-window scan.
+- Still slower than wasm-skip: feed's last two ticks (26.0 against 24.8,
+  5.0 against 3.1: a step that changes nothing still carries two more
+  tables per delta state), inbox-read's first read (4.1 against 3.8) and
+  ledger's first read (124,763 against 122,351, within this run's noise).
+- Reclaims on wasm-delta (`OL_WASM_PROF=1`, one launch per mode,
+  `scratch/gend2/rc.sh`): stock 3 in 173,225 steps, all in the module, 118
+  us each (host mode: 5, 7,882 us each); inbox 5 in 133,185 steps, 15,878
+  us each, all by dump and load (string columns); tally 52 in 130 steps,
+  45,228 us each, and ledger 36 in 108 steps, 60,467 us each, all by dump
+  and load (genw's list-column caches); sales and feed none.
+
+Final run, binary d3872ea (after the size guard below; the machine less
+loaded than above), same method, us:
+
+| Profile | wasm-skip | wasm-delta |
+|---|---|---|
+| stock-change | 56, 47, 2.1, 1.9, 67, 68, 1.9, 1.2, 90, 126, 2.1, 1.9, 1.0 | 2.1, 2.9, 1.2, 1.9, 1.9, 2.1, 1.0, 1.2, 1.9, 2.1, 1.0, 1.2, 1.0 |
+| sales-change | 588, 310, 564, 311, 2.1, 1.9 | 1.9, 88, 4.1, 55, 1.9, 1.9 |
+| inbox-change | 21.9, 6.2, 24.8, 6.0, 2.1 | 1.9, 5.0, 1.9, 4.1, 1.2 |
+| inbox-read | 4.1, 4.1, 4.1, 1.0 | 4.1, 4.1, 4.1, 1.0 |
+| feed-change | 1,056, 23,990, 1,315, 23,693, 16.0, 3.1 | 3.1, 23,345, 20.0, 23,858, 17.2, 4.1 |
+| tally-change | 44.1, 73,965, 42,921, 72,986, 43,999 | 17.9, 78,804, 46,532, 82,479, 46,056 |
+| ledger-change | 1,585, 103,393, 72,571, 105,178, 71,049, 20.0 | 6.9, 95,928, 64,340, 94,118, 65,756, 22.2 |
+
+Here tally's reads are 6-13% slower than wasm-skip again (the run above
+had wasm-skip under more load): a probe whose windows are empty still
+makes four searches on the overlays (#307). Feed's last two ticks are
+about 1 us slower (#306).
+
+Friendzi: the extracted `dsub` rewrote a scan's body once per use, which
+is exponential in the nesting of scans, and `oscan` repeats its body, so
+gendo's code for Friendzi never finished. d3872ea rewrites the body once
+and reads a body longer than `ocap` (300) over the merged table, but the
+module is still too large: wasmtime refuses it ("WebAssembly translation
+error", `fzprof friendzi.ol 2 2 1`, about 7 minutes) and the server falls
+back, so the Friendzi agreement run does not exercise gend (#304: a scan
+form with the body once).
+
+Not done: the Wasm composition for gend's code (#257 states its step
+against genw's frame; gend's step has the same frame plus the overlays,
+so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
+nothing pays for the extra carried tables (feed's last tick); maintained
+indexes on delta states (step 6: sales' reads after a write); aggregate
+stores (step 4 of the design: tally and ledger reads).
+
+### Friendzi on the proved skip path (2026-11-20, branch `speed/fzcover`, #291)
+
+**Both proved compositions compile Friendzi** (`OL_WASM_FUSE_DIAG=1`:
+"wasm_compile_w compiles; ... wasm_compile_wf compiles"; the two modules
+differ, fusion rewrites definitions 511 and 603). What they lacked was
+primitive instances only; `OL_WASM_FUSE_DIAG=1` now lists, for a
+composition that refuses, every instance `proved_lib_st` lacks for its code (the compile continued with `mixed_lib`'s, as
+`bench/wasmcover` does). Each is in `WasmLib.st_inst` now, with `inst_ok`,
+`inst_okF` and `inst_okR` (`proved_lib_st_ok`, `_okF`, `_okR` closed):
+
+| Instance | Proof | Code |
+|---|---|---|
+| `PUn chars [str]` | `WasmPrimChars` (`chars_inst`, `chars_instF`) | one allocation of 16 bytes a byte; each cell's string points into the argument |
+| `PUn lower [str]` | `WasmPrimLower` (`lower_inst`, `lower_instF`) | a fresh string, filled from the last byte down |
+| `PBin eq [list<bot>; list<bot>]`, `[list<te>; list<bot>]` and mirror | `WasmPrimListEq` (`listeq_st_ok`, `_okF`; `WasmLibStRAll.listeq_st_okR`) | the constant 1, or whether the other head pointer is 0 |
+| `PSortRows ts [list<(str, list<bot>)>]` | `WasmPrimSortW` (`sortw_inst`, `sortw_instF`; `WasmLibStRAll.sortw_instR`) | the proved sort of list-column rows at the head's schema `map ty_gty ts` |
+| `PCmp [str; str]` (the fused code only) | `WasmPrimCmpStr` (`cmp_ss_inst`) | the library's `f_strcmp`, sign-extended |
+
+The sort at the schema also removes the merge `PMergeRows [vec<(str,
+list<int>)>; vec<(str, list<bot>)>]` (#220): a collect column built from
+`nil` only is typed `list<bot>` (`cexp` types `XNil` so), a value laid out
+at a type is laid out at every join above it (`rflat_join`, `fsY_join`,
+`fsR_join`), so the sort's argument widens to the schema and its result is
+a vector of the schema, the type the merge's other side has.
+`GirWasmCarriedStateAlloc.proved_st_sort_inst` and `sortrows_compile_inv`
+state their list-column case without the argument's row type (their users
+read only the column flags).
+
+The "`glet` refused even with every primitive typed by `prim_rt`" of step
+definition 443 was the list equality: the diagnostic's search did not
+descend into `glet` (it does now); inside, a fold over `chars(v0)` compares
+its accumulator's list with `nil`, at `list<bot>` in the first round and
+`list<str>` after the join, and `prim_rt` types `eq` only on equal types.
+No construct of the compiler refused it.
+
+Checked: the Rocq build (all of #257's end-to-end files; extraction
+changed by additions and moved definitions), dune `@check` and the whole
+runtime, `dune runtest`; Friendzi agreement (`OL_GEN=check FZ_INCR=check
+fzprof friendzi.ol 20 6 2`, `OL_WASM_SKIP=1 OL_WASM_RETAIN=0`, unfused and
+fused): 438 of 438 ticks through the module at `OL_WASM_LIB=proved_ins`
+and at the default library, each equal to `tick` and to `ist_tick`; at
+each of the two the proved and the default library's modules are byte for
+byte the same (every instance Friendzi's skip code asks for is now
+answered by `proved_inst`/`st_inst`, which `mixed_lib` asks first).
+`bench/apps/docker.sh check`: `wasm`, `wasm-skip` and `wasm-skip-fused`
+checked on all 20 profiles; `wasm-proved` checked 9 and refused 11
+(inbox, jobs, acl, tally, join: not compared with a run before #291, but the library only
+gained instances, every old one answered as before, so the proved profile
+accepts a superset of what it accepted).
+
+Friendzi, unfused, instruction counts (`OL_WASM_VARIANT=p`, the module's
+instructions over `fzprof friendzi.ol L 8 2`; repeated runs give the same
+count): the proved library and the default one now compile the same module,
+so the comparison is with the default library before #291 (bench `chars`,
+`lower`, list `eq` and the bench sort and merge of `list<bot>` rows):
+
+| Lobbies | before | after (proved = default) | after/before |
+|---:|---:|---:|---:|
+| 10 | 136,647,080 | 136,332,271 | 0.9977 |
+| 50 | 2,350,064,840 | 2,347,688,178 | 0.9990 |
+
+Where (50 lobbies): `lower` 22,820,392 to 21,937,074, `alloc` 25,693,438
+to 24,654,160 (`chars` allocates once per string), the sort of the
+`list<bot>` rows 18,382,172 to 18,485,623 (the proved sort compares the
+empty list column); `f_strcmp` alone is 1.16 billion of the 2.35 (49%)
+either way. `bench/wasmcover` on Friendzi (genh's code, the proved
+profile): "proved yes; missing []".
+
+Tick time per event (count-weighted mean over the event kinds, `fzprof
+friendzi.ol L 8 2`, the binary before #291 at the default library against
+the binary after at `proved_ins`; six benchq launches of three interleaved
+reps each, order alternated per launch, pinned by `speed_pin.sh`, on a
+shared machine with builds running): medians over the launches 0.179
+against 0.195 ms at 10 lobbies, 0.415 against 0.459 at 50; per-launch
+after/before 0.94-1.34 (median 1.068) and 0.89-1.16 (median 1.051). The
+noise control, the same binary at `proved_ins` against the default library
+(byte-identical modules, three launches), gave 0.938-1.067 (median 0.962)
+and 0.922-1.053 (median 0.963). So the medians put the proved module
+5-7% slower, inside a per-launch spread twice the control's, while the
+deterministic counts have it executing 0.1-0.2% fewer instructions and
+the module-only step time (`OL_WASM_PROF=1`, 50 lobbies, four pairs) went
+both ways (after/before 1.017, 1.062, 0.863, 1.080; 5 reclaims each); a
+real slowdown, if any, is not located by these measurements. Every run ran
+all its ticks through the module (280 and 1,378).
+
+Scripts: `scratch/fzcover/` (`repro.sh`, `fz_check.sh`, `fz_instr_all.sh`,
+`fz_run.sh`, `fz_bench.sh`, `fz_ctrl.sh`, `fzsum.py`, `fzlaunch2.py`, `combo4.sh`).
 
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 

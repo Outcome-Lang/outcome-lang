@@ -73,6 +73,7 @@ let show_ev (e : ev) =
 (* what the host still owes the app: answers to what it asked *)
 type req =
   | Exec of int (* exec, exec_input: exec_done *)
+  | ExecBatch of int (* exec_batch: exec_batch_done *)
   | Pipe of int (* piped *)
   | ReadText of int (* text_read *)
   | ReadFile of int (* file_read *)
@@ -83,6 +84,7 @@ type req =
 let req_of_fact (n, vs) =
   match (n, vs) with
   | "exec_done", id :: _ -> Option.map (fun i -> Exec i) (int_of id)
+  | "exec_batch_done", id :: _ -> Option.map (fun i -> ExecBatch i) (int_of id)
   | "piped", id :: _ -> Option.map (fun i -> Pipe i) (int_of id)
   | "text_read", id :: _ -> Option.map (fun i -> ReadText i) (int_of id)
   | "file_read", id :: _ -> Option.map (fun i -> ReadFile i) (int_of id)
@@ -346,7 +348,7 @@ let step ?on_tick ctx (w : world) (e : ev) : world =
   let ids name k = List.filter_map (fun vs -> Option.bind (List.nth_opt vs 1) int_of |> Option.map k) (rows name) in
   let picks = match ids "pick_folder" (fun k -> Pick k) with p :: _ -> [ p ] | [] -> [] in
   let pending =
-    pending @ ids "exec" (fun i -> Exec i) @ ids "exec_input" (fun i -> Exec i) @ ids "pipe" (fun i -> Pipe i)
+    pending @ ids "exec" (fun i -> Exec i) @ ids "exec_input" (fun i -> Exec i) @ ids "exec_batch" (fun i -> ExecBatch i) @ ids "pipe" (fun i -> Pipe i)
     @ ids "read_text" (fun i -> ReadText i) @ ids "read_file" (fun i -> ReadFile i) @ ids "write_text" (fun i -> WriteText i)
     @ picks
   in
@@ -474,6 +476,7 @@ let answer ctx rng (q : req) : string * C.value list =
   let code () = match Random.State.int rng 10 with 0 -> -1 | 1 | 2 -> 1 | _ -> 0 in
   match q with
   | Exec i -> let c = code () in ("exec_done", [ vint i; vint c; vstr (if c = -1 then "could not start" else rand_out ctx rng) ])
+  | ExecBatch i -> let c = code () in ("exec_batch_done", [ vint i; vint c; vstr (if c = -1 then "could not start" else rand_out ctx rng) ])
   | Pipe i -> ("piped", [ vint i; vint (code ()) ])
   | ReadText i -> ("text_read", [ vint i; vint (pick rng [| 0; 0; 0; 1; 2 |]) ])
   | ReadFile i ->
@@ -503,7 +506,7 @@ let proc_event ctx rng (p : proc) =
 let handled =
   [ "tick"; "now"; "host"; "tz"; "boot"; "viewer"; "click"; "submitted"; "field"; "keydown"; "edited"; "dragged_out"; "dropped";
     "widget"; "focused"; "pty_output"; "pty_exit"; "pty_stopped"; "pty_status"; "pty_title"; "pty_bell"; "pty_notify";
-    "pty_progress"; "exec_done"; "piped"; "file_read"; "text_read"; "text_written"; "folder_picked"; "notice_clicked";
+    "pty_progress"; "exec_done"; "exec_batch_done"; "piped"; "file_read"; "text_read"; "text_written"; "folder_picked"; "notice_clicked";
     "browser_closed"; "window_closed"; "cli" ]
 
 let rand_dt rng =
@@ -592,6 +595,11 @@ let gen ctx rng (w : world) : world * ev =
                    let n = List.length w.pending in
                    let k = min (Random.State.int rng n) (Random.State.int rng n) in
                    ev [ answer ctx rng (List.nth w.pending k) ]) ) ]
+         else []);
+        (* the host gives every batched command that ended since, in one tick (one fact for each id) *)
+        (let batch = List.sort_uniq compare (List.filter_map (function ExecBatch i -> Some i | _ -> None) w.pending) in
+         if List.length batch >= 2 then
+           [ (80, same (fun () -> ev (List.map (fun i -> answer ctx rng (ExecBatch i)) (List.filteri (fun k _ -> k < 6) batch)))) ]
          else []);
         (if live <> [] then [ (200, same (fun () -> ev [ proc_event ctx rng (pickl rng live) ])) ] else []);
         (if others <> [] then [ (70, fun () -> weighted others ()) ] else []) ]

@@ -118,10 +118,17 @@ let () =
     check "integer columns, reclaimed in the module every step" counts [ ("t", [ vi 99; vi 1 ]) ] evs;
     if !Girwasm.module_reclaims - before < List.length evs then
       (Printf.printf "wasm_carried: expected an in-module reclaim per step, saw %d\n" (!Girwasm.module_reclaims - before); exit 1);
-    (* a reclaim (dump, clear, load) after every step *)
-    let before = !Girwasm.reclaims in
+    (* string columns too ([add_reclaim] takes every flat column): a
+       reclaim after every step, in the module *)
+    let before = !Girwasm.reclaims and before_m = !Girwasm.module_reclaims in
     check "titles, reclaim every step" titles [] many;
     if !Girwasm.reclaims - before < 60 then (Printf.printf "wasm_carried: expected a reclaim per step, saw %d\n" (!Girwasm.reclaims - before); exit 1);
+    if Girwasm.module_reclaim && !Girwasm.module_reclaims - before_m < 60 then
+      (Printf.printf "wasm_carried: expected an in-module reclaim per step (strings), saw %d\n" (!Girwasm.module_reclaims - before_m); exit 1);
+    let adds3 = List.init 40 (fun n -> [ ("add", [ vi (n * 37 mod 101); vs (title n); vs (title (n + 3)) ]) ]) in
+    check "made strings, reclaim every step" made [ ("t", [ vi 500; vs "x"; vs "" ]); ("u", [ vs "w" ]) ] adds3;
+    let evs = List.init 50 (fun n -> if n mod 4 = 3 then [ ("del", [ vi (n * 13 mod 50) ]) ] else [ ("add", [ vi (n * 13 mod 50); vs (title n) ]) ]) in
+    check "deletions, reclaim every step" dels [ ("t", [ vi 7; vs "" ]) ] evs;
     Unix.putenv "OL_WASM_RECLAIM" "";
     let adds3 = List.init 40 (fun n -> [ ("add", [ vi (n * 37 mod 101); vs (title n); vs (title (n + 3)) ]) ]) in
     check "made strings" made [ ("t", [ vi 500; vs "x"; vs "y" ]); ("u", [ vs "w" ]) ] adds3;

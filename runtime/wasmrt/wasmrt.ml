@@ -29,6 +29,7 @@ external global : inst -> string -> (glob, string) result = "ol_wasm_global"
 external global_get : inst -> glob -> int = "ol_wasm_global_get" [@@noalloc]
 external global_set : inst -> glob -> int -> bool = "ol_wasm_global_set" [@@noalloc]
 external mem_reserve : inst -> int -> bool = "ol_wasm_mem_reserve" [@@noalloc]
+external mem_sum32 : inst -> int -> int -> int -> int array -> int = "ol_wasm_mem_sum32" [@@noalloc]
 external view_ok : inst -> view -> bool = "ol_wasm_view_ok" [@@noalloc]
 external view_blit : view -> int -> string -> bool = "ol_wasm_view_blit" [@@noalloc]
 external view_sub : view -> int -> int -> string = "ol_wasm_view_sub"

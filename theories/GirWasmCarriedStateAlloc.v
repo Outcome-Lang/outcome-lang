@@ -6,6 +6,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirFrame
   GirWasmSimAll GirWasmPrimAll GirWasmWrites GirWasmFoot
   WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV WasmSortCall WasmRowOrigin WasmOrigin
   WasmLib WasmLibStFoot WasmPrimNil WasmPrimSortL WasmPrimMergeLL
+  WasmPrimSortW
   GirWasmCarried GirWasmCarriedLoadCopy GirWasmCarriedLoadClose
   GirWasmCarriedStepObl GirWasmCarriedStateOrigin.
 Import GirWasm GirWasmProof.
@@ -46,7 +47,7 @@ Lemma proved_st_sort_inst : forall ts t rt f,
     ((t = YL YBot /\ a = map ty_gty ts /\ f = f_nil_vec) \/
      (t = YL (YT a) /\ f = f_sortrows a /\ forallb WasmRows.flat_col a = true /\
       0 < msize (YT a) /\ msize (YT a) < 2 ^ 31) \/
-     (t = YL (YT a) /\ forallb WasmRows.flat_col a = false)).
+     ((exists a0, t = YL (YT a0)) /\ forallb WasmRows.flat_col a = false)).
 Proof.
   intros ts t rt f H. change (proved_inst_st (PSortRows ts) [t] = Some (rt, f)) in H.
   unfold proved_inst_st in H.
@@ -62,12 +63,17 @@ Proof.
     + injection H as <- <-. exists (map ty_gty ts). split; [reflexivity | left; auto].
     + (* a row with a list column: the flat instance refused it *)
       cbv beta iota in H.
-      destruct (sortl_ready a) eqn:Ready; [| discriminate]. injection H as <- <-.
-      exists a. split; [reflexivity |]. right. right. split; [reflexivity |].
-      apply sortl_ready_spec in Ready as (_ & Pos & Small).
-      destruct (forallb WasmRows.flat_col a) eqn:Flat; [| reflexivity].
-      unfold proved_inst in E. rewrite Flat in E.
-      apply N.ltb_lt in Pos, Small. rewrite Pos, Small in E. discriminate E.
+      destruct (sortl_ready a) eqn:Ready.
+      * injection H as <- <-.
+        exists a. split; [reflexivity |]. right. right. split; [eauto |].
+        apply sortl_ready_spec in Ready as (_ & Pos & Small).
+        destruct (forallb WasmRows.flat_col a) eqn:Flat; [| reflexivity].
+        unfold proved_inst in E. rewrite Flat in E.
+        apply N.ltb_lt in Pos, Small. rewrite Pos, Small in E. discriminate E.
+      * (* rows below the head's schema ([WasmPrimSortW]): sorted at the schema *)
+        destruct (sortw_ready ts a) eqn:W; [| discriminate]. injection H as <- <-.
+        exists (map ty_gty ts). split; [reflexivity |]. right. right. split; [eauto |].
+        exact (proj2 (proj2 (proj2 (proj2 (sortw_ready_spec ts a W))))).
 Qed.
 
 Lemma sortrows_compile_inv : forall db Gs Rs ts e c rt code c',
@@ -81,7 +87,7 @@ Lemma sortrows_compile_inv : forall db Gs Rs ts e c rt code c',
     ((ti = YL YBot /\ a = map ty_gty ts /\ f = f_nil_vec) \/
      (ti = YL (YT a) /\ f = f_sortrows a /\ forallb WasmRows.flat_col a = true /\
       0 < msize (YT a) /\ msize (YT a) < 2 ^ 31) \/
-     (ti = YL (YT a) /\ forallb WasmRows.flat_col a = false)).
+     ((exists a0, ti = YL (YT a0)) /\ forallb WasmRows.flat_col a = false)).
 Proof.
   intros db Gs Rs ts e c rt code c' Comp NotBot.
   rewrite cexp_prim_gen in Comp by (intros a b [E _]; discriminate E).

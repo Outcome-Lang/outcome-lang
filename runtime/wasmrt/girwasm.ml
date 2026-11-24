@@ -68,6 +68,15 @@ let theorem_profile =
    (#257). Not under OL_WASM_LIB=proved. *)
 let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
+(* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDeltaOrder.gendo]'s code (GirDelta.gendx
+   on the program with next rules that read this tick's inputs first) instead of
+   genwx's: each delta state carried as a base and two overlays (added and
+   removed rows), read and updated through them (docs/archive/research/
+   wasm_backend.md, "Compiled incremental maintenance", step 3). Opt-in as
+   genw is: the GIR theorems are GirDelta's and GirDeltaOrder's, the Wasm composition (#257) is
+   not proved for it. *)
+let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
+
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
    word, so its strings are not checked again. Its step theorem is proved
@@ -85,9 +94,10 @@ let reach_cache = not proved_only && (match Sys.getenv_opt "OL_WASM_FUSE" with S
 
 (* The in-module reclaim (the default; OL_WASM_RECLAIM_MODE=host turns it
    off, for A/B): the carried module gets [GirWasmReclaim.add_reclaim]'s
-   "reclaim" function (carried schemas of integer, boolean and unit
-   columns), and the host calls it instead of dumping, decoding and loading
-   the tables when the carried region passes its threshold; the dump and
+   "reclaim" function (carried schemas of flat columns: integers,
+   booleans, strings, units), and the host calls it instead of dumping,
+   decoding and loading the tables when the carried region passes its
+   threshold; the dump and
    load remain the fallback (the module has no such function, the memory
    cannot hold copy 1, or the function returns 0). Proved:
    GirWasmReclaimSound.add_reclaim_sound (the tables kept, for any module
@@ -611,6 +621,35 @@ let rec ge_str (d : int) (e : C.ge) : string =
   | C.XPrim (p, es) -> prim_str p ^ "(" ^ String.concat "; " (List.map s es) ^ ")"
   | C.XBail -> "bail"
 
+(* OL_WASM_FUSE_DIAG=1 (diagnostic, changes no code): for a step program of
+   [ni] inputs, which step definitions each stage of [fuse_lines true]
+   rewrites ([GirFuseLines.fuse_lines]: fuse_prog, view_prog, resp_prog,
+   fold_prog, lines_prog, gz_prog, tab_prog, in that order), and which
+   [GirRetain.retain_prog] (applied after the pass off the proved
+   profile) rewrites; =2 also prints the rewritten definitions *)
+let fuse_diag (ni : int) (p : C.gprog) : unit =
+  let stages = [ ("chain/join", C.fuse_prog); ("view", C.view_prog ni); ("resp", C.resp_prog ni);
+                 ("fold", C.fold_prog ni); ("lines", C.lines_prog true ni); ("group", C.gz_prog);
+                 ("tab", C.tab_prog) ] in
+  let changed (a : C.gprog) (b : C.gprog) =
+    if List.length a.C.gp_defs <> List.length b.C.gp_defs then None
+    else Some (List.concat (List.mapi (fun i (x, y) -> if x = y then [] else [ i ])
+                              (List.combine a.C.gp_defs b.C.gp_defs))) in
+  let show nm a b =
+    match changed a b with
+    | None -> Printf.eprintf "fuse diag: %s: the number of definitions changed\n" nm
+    | Some l ->
+        Printf.eprintf "fuse diag: %s: %d of %d definitions rewritten [%s]%s\n" nm (List.length l)
+          (List.length a.C.gp_defs) (String.concat " " (List.map string_of_int l))
+          (if a.C.gp_main = b.C.gp_main then "" else ", main rewritten");
+        if Sys.getenv_opt "OL_WASM_FUSE_DIAG" = Some "2" then
+          List.iter (fun i -> Printf.eprintf "fuse diag:   %s def %d: %s\n" nm i (ge_str 12 (List.nth b.C.gp_defs i))) l in
+  let last = List.fold_left (fun a (nm, f) -> let b = f a in show nm a b; b) p stages in
+  Printf.eprintf "fuse diag: the stages compose to fuse_lines true: %b\n" (last = C.fuse_lines true ni p);
+  show "retain (unfused)" p (C.retain_prog ni p);
+  show "retain (after fusion)" last (C.retain_prog ni last);
+  flush stderr
+
 (* every primitive instance asked for, with whether the bench library has it *)
 let diag (p : C.prog) (g : C.gcode) : unit =
   let asked = ref [] in
@@ -823,10 +862,20 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
              (* the smallest refused subexpression (binders typed from what
                 they bind, locals numbered 0: typing only) *)
              let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
-             let ty_in pl rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty_in pl gs rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
              let ty = ty_in blib in
+             if Sys.getenv_opt "OL_WASM_DIAG_DEEP" <> None then
+               Printf.eprintf "diag carried:   the definition: %s
+%!" (ge_str 60 d);
              let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
-             let rec probe ?(ty = ty) rs (e : C.ge) : unit =
+             let rec probe ?(ty = ty) gs rs (e : C.ge) : unit =
+               let tyf = ty in
+               let ty = tyf gs in
+               match e with
+               | C.XGLet (a, b) when ty rs a <> None && tyf (gs @ [ (Option.get (ty rs a), 0) ]) rs b = None ->
+                   (* the bound value is the next global *)
+                   probe ~ty:tyf (gs @ [ (Option.get (ty rs a), 0) ]) rs b
+               | _ ->
                let kids : ((C.gty * int) list * C.ge) list =
                  match e with
                  | C.XLet0 (a, b) -> (rs, a) :: (match ty rs a with Some t -> [ ((t, 0) :: rs, b) ] | None -> [])
@@ -856,9 +905,10 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                  | C.XTup es | C.XPrim (_, es) -> List.map (fun e -> (rs, e)) es
                  | C.XProj (_, _, a) | C.XInl a | C.XInr a -> [ (rs, a) ]
                  | C.XCons (a, b) -> [ (rs, a); (rs, b) ]
+                 | C.XGLet (a, _) -> [ (rs, a) ]
                  | _ -> [] in
                match List.find_opt (fun (rs', k) -> ty rs' k = None) kids with
-               | Some (rs', k) -> probe ~ty rs' k
+               | Some (rs', k) -> probe ~ty:tyf gs rs' k
                | None ->
                    Printf.eprintf "diag carried:   smallest refused: %s
 " (ge_str 4 e);
@@ -867,7 +917,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
 " (ge_str 3 k)
                        (match ty rs' k with Some t -> gty_str t | None -> "?")) kids
              in
-             probe [] d;
+             probe gs [] d;
              List.iter (fun g -> match List.nth_opt gs g with
                | Some (t, _) -> Printf.eprintf "diag carried:   g%d : %s
 " g (gty_str t)
@@ -885,7 +935,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
               | None ->
                   Printf.eprintf "diag carried:   refused even with every primitive typed by prim_rt (a construct the compiler refuses):
 %!";
-                  probe ~ty:(ty_in lib) [] d))
+                  probe ~ty:(ty_in lib) gs [] d))
   in
   go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
 
@@ -893,23 +943,29 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
    [GirSkipW.genw]'s code (its cache tables are named by strings of '~',
    [GirSkipW.wnames]) [GirSkipW.genw_sts]. *)
 let carried_schemas (p : C.prog) (k : C.gcodec) : C.ty list list option =
-  if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then C.genw_sts p
+  if List.exists (fun (r : C.rel) -> String.length r > 0 && r.[0] = '~') k.C.gk_states then
+    (* genw's tables, or [GirDelta.gend]'s (genw's, then each delta state's
+       two overlays): the one with a schema per carried table *)
+    let n = List.length k.C.gk_states in
+    match C.genw_sts p with
+    | Some l when List.length l = n -> Some l
+    | _ -> (match C.gend_sts p with Some l when List.length l = n -> Some l | _ -> None)
   else schemas p k.C.gk_states
 
 (* OL_WASM_RECLAIM_DROP=1 (UNPROVED; GirSkipW.genw's code only): when a
    cache table (named by '~') has a column [GirWasmReclaim.add_reclaim]
-   does not take (a collect's list column, a string), the reclaim function
+   does not take (a collect's list column), the reclaim function
    for the schemas with those tables' columns removed, after a prologue
    that does to the carried tables what genw's load does: each such cache
    table emptied (count and capacity 0), and the flags row (the last table:
    one boolean per relation, then whether the cached heads are from a tick)
    set as the load sets it (every relation's flag set, the last bit clear),
    so that the next step runs every stratum, as after the host's dump and
-   load. The state tables must all have integer, boolean or unit columns.
+   load. The state tables must all have flat columns.
    Exported as "reclaim_drop", so that the host knows the next step
    recomputes (as after a load). *)
 let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list) : C.wmodule option =
-  let word = List.for_all C.word_col in
+  let word = List.for_all C.flat_col in
   let cache (r : C.rel) = String.length r > 0 && r.[0] = '~' in
   let n = List.length sts in
   if Sys.getenv_opt "OL_WASM_RECLAIM_DROP" <> Some "1" || n = 0 || List.length names <> n then None
@@ -963,6 +1019,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
       end;
       if Sys.getenv_opt "OL_WASM_FUSE_DUMP" <> None then
         List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step).C.gp_defs;
+      if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then
+        fuse_diag (List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step;
       let logged = ref [] in
       let has_closure = ref false in
       let lib = { blib with C.pl_inst = (fun pr ats ->
@@ -1024,8 +1082,8 @@ let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty
              computes the same. Host-side until compile_carried exports it
              itself (proposed to the compiler piece). *)
           (* the in-module reclaim (unless OL_WASM_RECLAIM_MODE=host)
-             ([GirWasmReclaim.add_reclaim]: carried schemas of integer,
-             boolean and unit columns, proved: GirWasmReclaimSound).
+             ([GirWasmReclaim.add_reclaim]: carried schemas of flat columns,
+             strings included, proved: GirWasmReclaimSound).
              OL_WASM_RECLAIM_DROP=1 (UNPROVED, genw's code only): when only
              cache tables (named by '~') have other columns, the reclaim
              first does what a load does to them (genw_reclaim_drop), so
@@ -1071,6 +1129,9 @@ let t_reclaim = ref 0.
 let module_reclaims = ref 0
 let module_reclaim_fallbacks = ref 0
 
+(* the in-module reclaims' time: the host's room computation, then the call *)
+let t_reclaim_room = ref 0. and t_reclaim_call = ref 0.
+
 (* Registers the load, step and dump of [k] (Gir_hook.Load/Step/Dump). The
    tables live in the instance; the host holds one marker per table, fresh
    at every load. A step or dump runs only when it is handed the markers of
@@ -1114,7 +1175,7 @@ let compile_carried ?cache_dir ?theorem p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_RECLAIM_MODE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k) []) in
@@ -1179,10 +1240,13 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     match Wasmrt.func i "reclaim" ":i" with
     | Ok f -> Some (f, false)
     | Error _ -> (match Wasmrt.func i "reclaim_drop" ":i" with Ok f -> Some (f, true) | Error _ -> None) in
-  (* each carried table's row size, when the reclaim moves its rows (word
-     columns only: the copy 1 room is the sum of capacity times row size) *)
+  (* each carried table's row size and the offsets of its strings' length
+     words, when the reclaim moves its rows (flat columns only): copy 1
+     moves every table's capacity and every string of its rows *)
   let reclaim_rows = List.map (fun tys ->
-    if List.for_all C.word_col tys then Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))))
+    if List.for_all C.flat_col tys then
+      Some (Big_int_Z.int_of_big_int (C.msize (C.YT (List.map C.ty_gty tys))),
+            Array.of_list (List.map (fun o -> Big_int_Z.int_of_big_int o + 4) (C.str_offs tys)))
     else None) sts in
   let* hp = Wasmrt.global i "hp" in
   let* ctop = Wasmrt.global i "ctop" in
@@ -1303,9 +1367,10 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     let h, m, c = cache_counts () in
     Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back)\n"
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back; in the module %.1f us room, %.1f us call each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6)
-      !module_reclaims !module_reclaim_fallbacks);
+      !module_reclaims !module_reclaim_fallbacks
+      (!t_reclaim_room /. float (max 1 !module_reclaims) *. 1e6) (!t_reclaim_call /. float (max 1 !module_reclaims) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   if variant 'p' then at_exit (fun () -> !carried_prof i);
@@ -1350,20 +1415,34 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         let in_module = match reclaim_fn with
           | None -> `Fallback
           | Some (f, _) ->
-              (* what copy 1 moves: each moved table's capacity (the reclaim
-                 takes word columns only, so rows are all it copies), read
-                 from the headers; a table the drop variant empties moves
-                 nothing *)
+              (* what copy 1 moves: each table's capacity, read from its
+                 header, and the bytes of every string of its rows (each
+                 string is copied, a shared one once per row), summed in
+                 place over its row buffer ([Wasmrt.mem_sum32]: copying the
+                 rows out cost about as much as the reclaim); a table the
+                 drop variant empties moves nothing. Too little room only
+                 makes copy 1 stop and the function return 0. *)
+              let big = max_int / 4 in
+              let add a b = if a < 0 || b < 0 || a >= big || b >= big then big else a + b in
+              let u32 s o = Int32.to_int (String.get_int32_le s o) land 0xffffffff in
               let need = List.fold_left (fun (acc, j) sz ->
                 (match sz with
                  | None -> acc
-                 | Some sz -> (match Wasmrt.read i (8 + 16 * j + 8) 4 with
-                     | Some b -> acc + sz * (Int32.to_int (String.get_int32_le b 0) land 0xffffffff)
-                     | None -> max_int / 4)), j + 1) (0, 0) reclaim_rows |> fst in
+                 | Some (rs, offs) -> (match Wasmrt.read i (8 + 16 * j) 12 with
+                     | None -> big
+                     | Some h ->
+                         let buf = u32 h 0 and cnt = u32 h 4 and cap = u32 h 8 in
+                         let strs = Wasmrt.mem_sum32 i buf cnt rs offs in
+                         add acc (add (rs * cap) strs))), j + 1) (0, 0) reclaim_rows |> fst in
               let room = 65536 + min need (max_int / 4) in
-              if top + room >= 0xffffffff || not (Wasmrt.mem_reserve i (top + room)) || not (Wasmrt.global_set i hp (top + room))
-              then `Fallback
-              else match Wasmrt.call f [||] with
+              let ok_room = top + room < 0xffffffff && Wasmrt.mem_reserve i (top + room) && Wasmrt.global_set i hp (top + room) in
+              let t1 = Unix.gettimeofday () in
+              t_reclaim_room := !t_reclaim_room +. (t1 -. t0);
+              if not ok_room then `Fallback
+              else
+                let r = Wasmrt.call f [||] in
+                t_reclaim_call := !t_reclaim_call +. (Unix.gettimeofday () -. t1);
+                match r with
                 | None -> `Trap
                 | Some r when r land 0xffffffff <> 0 -> `Done (r land 0xffffffff)
                 | Some _ -> incr module_reclaim_fallbacks; `Fallback in
@@ -1560,12 +1639,82 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
    holds code only; every instance made from it has its own store and memory. *)
 let prepare_carried ?cache_dir ?theorem p k =
   let* compiled = compile_carried ?cache_dir ?theorem p k in
-  Ok (k, compiled)
+  Ok (k, compiled, None)
+
+(* OL_WASM_SYMBOLS=1, on top of OL_WASM_SKIP=1 (W8; opt-in, UNPROVED end
+   to end until #257's open step obligation closes: theories/SymbolsWasm.v
+   states it relative to that obligation). The columns that
+   [Symbols.sym_cols] finds the program reading only by equality carry
+   integers: the module is genwx's code of the renamed program
+   ([SymbolsGir.gens]: [Symbols.sym_prog] with the host's [Wasmsym.sg]),
+   registered under the program's own genwx code, so the server and the
+   reference paths are unchanged; the hooks rename each tick's inputs and
+   the loaded state on the way in, and the step's and the dump's rows back,
+   each slot sorted again ([SymbolsGir.gens_tick_spec],
+   [SymbolsWasm.wasm_run_sound_sym]). OL_WASM_SYMBOLS_DIAG=1 prints the
+   columns. *)
+let symbols_on = skip_on && Sys.getenv_opt "OL_WASM_SYMBOLS" = Some "1"
+
+type symbols = { sy_tab : Wasmsym.t; sy_cols : (string * int) list; sy_k : C.gcodec }
+
+(* OL_WASM_SYMBOLS_DIAG=2: [Symbols.refine]'s rounds, each rule's reasons
+   ([Symbols.rule_bad]: the columns it makes the analysis give up) *)
+let symbols_diag (p : C.prog) =
+  let rules = List.concat p.C.strata @ p.C.next_rules in
+  let col (r, i) = Printf.sprintf "%s.%d" r i in
+  let rec go n cs =
+    let bad = List.concat_map (fun (r : C.rule) ->
+      match C.rule_bad cs r with
+      | [] -> []
+      | b -> Printf.eprintf "wasm symbols round %d: a rule of %s gives up %s
+" n r.C.head (String.concat " " (List.map col b)); b) rules in
+    if bad <> [] && n < 1000 then go (n + 1) (List.filter (fun c -> not (List.mem c bad)) cs) in
+  go 0 (C.str_cols p)
+
+(* [order] (the default, as the server's KW): GirOrder.genwo's code, of
+   the reordered programs; false: GirIndex.genwx's, on the bodies as
+   written (SymbolsGir.gens_by) *)
+let prepare_symbols ?(order = true) ?cache_dir (p : C.prog) (fuel : int) =
+  match (if order then C.genwo fuel p else C.genwx fuel p) with
+  | None -> Error "no strata-skipping code for this program (GirOrder.genwo / GirIndex.genwx)"
+  | Some k ->
+      let tab = Wasmsym.create () in
+      match C.gens_by order (Wasmsym.sg tab) fuel p with
+      | Some ((cols, ps), ks) when cols <> [] ->
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
+            Printf.eprintf "wasm symbols: %d columns: %s
+%!" (List.length cols)
+              (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
+          if ks.C.gk_rels <> k.C.gk_rels || ks.C.gk_states <> k.C.gk_states || ks.C.gk_outs <> k.C.gk_outs then
+            Error "symbols: the renamed program's code has other relations"
+          else
+            let* compiled = compile_carried ?cache_dir (C.ix_prog (C.orp order ps)) ks in
+            Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k })
+      | _ ->
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
+          prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k
+
+(* the instance seen through the renaming: inputs and loaded states
+   renamed, rows renamed back, each slot sorted again *)
+let symbols_carried (s : symbols) (c : carried) : carried =
+  let k = s.sy_k in
+  let ins = Wasmsym.slots s.sy_tab s.sy_cols k.C.gk_rels
+  and sts = Wasmsym.slots s.sy_tab s.sy_cols k.C.gk_states
+  and rows = Wasmsym.slots s.sy_tab s.sy_cols (k.C.gk_outs @ k.C.gk_states @ k.C.gk_states) in
+  let guard f x = try f x with Invalid_argument _ -> None in
+  { load = guard (fun facts -> c.load (sts facts));
+    step = (fun facts tabs -> guard (fun facts ->
+      match c.step (ins facts) tabs with Some (rs, ms) -> Some (rows rs, ms) | None -> None) facts);
+    dump = (fun tabs -> match c.dump tabs with Some rs -> guard (fun rs -> Some (sts rs)) rs | None -> None);
+    memory = c.memory }
 
 (* A new instance of [prepared], registered in the active Gir_hook context. *)
-let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled) =
+let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, sym) =
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
   let* instance = instantiate_carried ~sandbox ?fault ?max_memory compiled in
+  let instance = match sym with None -> instance | Some s -> symbols_carried s instance in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -1578,16 +1727,87 @@ let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
   let* prepared = prepare_carried ?cache_dir p k in
   register_prepared ?sandbox ?fault ?max_memory prepared
 
+(* OL_WASM_FUSE_DIAG (diagnostic, changes no code): whether the proved
+   compositions cover program [p] at the proved library:
+   [GirWasmEndToEndW.wasm_compile_w] (genwx's code, unfused),
+   [GirWasmSkipWFused.wasm_compile_wf] (the same fused, with its shape check
+   [genwxf_checked]), and the shape check [fshape_ok] on [k] fused, the
+   code the skip path runs (genwo's); when [wasm_compile_w] refuses, every
+   instance [proved_lib_st] lacks for its code (and, with OL_WASM_DIAG=1,
+   [diag_carried] on that code) *)
+let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
+  if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then begin
+    (* why [wasm_compile_w] (or [_wf], with [g] its code) refuses *)
+    let why (g : C.gcodec option) =
+      match g with
+      | None -> "no code"
+      | Some g ->
+          match C.relation_schemas (C.ix_prog p) g.C.gk_rels, C.genwx_sts p, C.relation_schemas (C.ix_prog p) g.C.gk_outs with
+          | Some ins, Some sts, Some outs ->
+              let deep = List.length (List.filter (fun ts -> not (List.for_all C.flat_col ts)) sts) in
+              if deep > 0 then Printf.sprintf "%d of %d carried schemas not flat (list-column caches)" deep (List.length sts)
+              else if C.compile_carried_v C.proved_lib_st g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) = None
+              then "the compiler at proved_lib_st refuses" else "?"
+          | _ -> "no schemas" in
+    let w = C.wasm_compile_w fuel p and wf = C.wasm_compile_wf fuel p in
+    Printf.eprintf "fuse diag: wasm_compile_w %s; genwxf_checked %s; wasm_compile_wf %s; fshape_ok of the skip path's code fused %b
+%!"
+      (if w = None then "refuses (" ^ why (C.genwx_checked fuel p) ^ ")" else "compiles")
+      (if C.genwxf_checked fuel p = None then "refuses" else "passes")
+      (if wf = None then "refuses (" ^ why (C.genwxf_checked fuel p) ^ ")" else "compiles")
+      (C.fshape_ok (C.fuse_gc k));
+    (match w, wf with
+     | Some a, Some b ->
+         Printf.eprintf "fuse diag: the fused module is the unfused one: %b
+%!" (a.C.wp_module = b.C.wp_module)
+     | _ -> ());
+    (* when a composition refuses: every instance [proved_lib_st] lacks for
+       its code (the compile goes on with [mixed_lib]'s instance, so each
+       one shows, as bench/wasmcover does); with OL_WASM_DIAG=1 also
+       [diag_carried] on that code, at the library OL_WASM_LIB selects *)
+    let missing_for (name : string) (g : C.gcodec option) =
+      match g with
+      | None -> ()
+      | Some g -> (
+          match C.relation_schemas (C.ix_prog p) g.C.gk_rels, C.genwx_sts p, C.relation_schemas (C.ix_prog p) g.C.gk_outs with
+          | Some ins, Some sts, Some outs ->
+              let missing = ref [] in
+              let probe = { C.proved_lib_st with C.pl_inst = (fun pr ats ->
+                match C.proved_lib_st.C.pl_inst pr ats with
+                | Some _ as r -> r
+                | None ->
+                    let m = prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]" in
+                    (match C.mixed_lib.C.pl_inst pr ats with
+                     | Some _ as r -> if not (List.mem m !missing) then missing := m :: !missing; r
+                     | None -> None)) } in
+              let ok = C.compile_carried_v probe g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) <> None in
+              Printf.eprintf "fuse diag: %s's code at proved_lib_st, missing instances from mixed_lib: %s; missing [%s]\n%!"
+                name (if ok then "then compiles" else "still refuses") (String.concat " | " (List.rev !missing));
+              if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then begin
+                Printf.eprintf "fuse diag: %s's code, at OL_WASM_LIB's library:\n%!" name;
+                diag_carried g ins sts (outs @ sts @ sts)
+              end
+          | _ -> ()) in
+    if w = None then missing_for "wasm_compile_w" (C.genwx_checked fuel p);
+    if wf = None then missing_for "wasm_compile_wf" (C.genwxf_checked fuel p)
+  end
+
 let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   if theorem_profile then
     (* the proved profile: [GirWasmEntry.wasm_compile], nothing else *)
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if delta_on then
+    match C.gendo fuel p with
+    | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
+    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
+  else if symbols_on then prepare_symbols ?cache_dir p fuel
   else if skip_on then
     match C.genwo fuel p with
     | None -> Error "no strata-skipping code for this program (GirOrder.genwo)"
     | Some k ->
+        proved_cover_diag fuel p k;
         let q = C.ord_prog p in
         let p' = C.ix_prog q in
         (* OL_WASM_IX_DIAG=1: the rules GirOrder.ord_prog reordered and the
