@@ -2,10 +2,9 @@
 
     [sgen_ok]: one aggregate's suffix takes stores that stand for the
     state to stores that stand for the next state ([sinv]), given the
-    state's tables at the tick's start and end and its delta.
-    [lgen_ok]: the load builds them. [genda_tick_spec],
-    [genda_load_spec]: the whole code, with [crepa] what its carried tables
-    stand for. *)
+    state's tables at the tick's start and end and its delta. [lgen_ok]
+    (the load), [genda_tick_spec] and [genda_load_spec] (the whole code,
+    with [crepa] what its carried tables stand for) are in GirDeltaAggTick.v. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted Permutation.
 From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof AggMaint Gir GirFacts GirGen GirProof GirCarried

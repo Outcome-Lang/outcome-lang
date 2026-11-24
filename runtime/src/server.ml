@@ -509,9 +509,9 @@ end = struct
   let gen_reloads = ref 0
   let tick ?(compiled_only = false) t inputs =
     let own = t.owns in
-    (* KW, KD: the Wasm module updates its tables in place, as KH's do *)
+    (* KW, KD, KA: the Wasm module updates its tables in place, as KH's do *)
     (match t.g.gs_mode with
-     | Some (_, (KH | KW | KD)) -> if not own then incr gen_reloads; t.owns <- false
+     | Some (_, (KH | KW | KD | KA)) -> if not own then incr gen_reloads; t.owns <- false
      | _ -> ());
     let result = if compiled_only then
       Gir_hook.with_compiled_only (fun () -> gst_tick_compiled t.g own inputs)
@@ -590,6 +590,10 @@ let wasm_skip = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_W
    delta state carried as a base and two overlays *)
 let wasm_delta = wasm_skip && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 
+(* unless OL_WASM_AGG=0, with OL_WASM_DELTA=1: [GirDeltaAgg.genda]'s code (KA;
+   girwasm.ml's agg_on), gendo's with count and sum aggregates kept in stores *)
+let wasm_agg = wasm_delta && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
+
 (* false: no generated code, whatever is linked (for tests) *)
 let gen_on = ref true
 
@@ -608,6 +612,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
+            | 'w' when wasm_agg -> Option.map (fun k -> (k, KA)) (genda f p)
             | 'w' when wasm_delta -> Option.map (fun k -> (k, KD)) (gendo f p)
             | 'w' when wasm_skip -> Option.map (fun k -> (k, KW)) (genwo f p)
             | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
@@ -2351,7 +2356,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
   (match Cur.gen st.cur with
    | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
-         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KC -> "carried tables")
+         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KC -> "carried tables")
          (if gen_checking && not !Elab.sandbox then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;

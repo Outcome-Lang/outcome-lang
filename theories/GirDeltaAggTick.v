@@ -1711,3 +1711,9 @@ Proof.
 Qed.
 
 Print Assumptions genda_load_spec.
+
+Lemma crepa_sorted : forall fuel p t s, crepa fuel p t s -> StronglySorted flt s.
+Proof.
+  intros fuel p t s H. unfold crepa in H. destruct (saggs p); [exact (crepd_sorted _ _ _ _ H) |].
+  destruct H as [H _]. exact (crepd_sorted _ _ _ _ H).
+Qed.

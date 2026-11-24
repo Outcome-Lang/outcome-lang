@@ -77,6 +77,12 @@ let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WAS
    not proved for it. *)
 let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 
+(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.genda]'s code,
+   gendo's for the program without its served count and sum aggregates,
+   with their fold heads kept in carried stores patched from the state's
+   delta (step 4; GirDeltaAggTick.genda_tick_spec, genda_load_spec). *)
+let agg_on = delta_on && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
+
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
    word, so its strings are not checked again. Its step theorem is proved
@@ -1801,6 +1807,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if agg_on then
+    match C.genda fuel p with
+    | None -> Error "no overlay and aggregate store code for this program (GirDeltaAgg.genda)"
+    | Some k -> prepare_carried ?cache_dir ?sts:(C.genda_sts p) (C.genda_prog p) k
   else if delta_on then
     match C.gendo fuel p with
     | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
