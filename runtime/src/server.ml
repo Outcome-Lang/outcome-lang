@@ -585,8 +585,12 @@ let state_keys (p : Elab.program) = List.filter_map (fun (r, ks) -> if is_state 
    select KH unconditionally and require a successful compiled-only tick. *)
 let gen_choice : (prog * int * gkind option) option ref = ref None
 
-(* OL_WASM_SKIP=1: the Wasm backend compiles [GirSkipW.genw]'s code (KW) *)
-let wasm_skip = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
+(* OL_WASM_SKIP=1: the Wasm backend compiles [GirSkipW.genw]'s code (KW);
+   OL_WASM_SKIP=proved: the same, but only the proved composition's module
+   (runtime/wasmrt/girwasm.ml's [skip_strict]: where it does not compile the
+   program, nothing is registered and ticks run on the interpreter) *)
+let wasm_skip = (match Sys.getenv_opt "OL_WASM_SKIP" with Some ("1" | "proved") -> true | _ -> false)
+                && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
 
 (* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): the Wasm backend compiles
    [GirDeltaOrder.gendo]'s code (KD; runtime/wasmrt/girwasm.ml's delta_on), each

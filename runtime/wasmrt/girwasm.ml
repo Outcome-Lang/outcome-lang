@@ -67,8 +67,17 @@ let theorem_profile =
    closed, the step and run theorems take #257's prefix provenance as a
    hypothesis); otherwise, and with OL_WASM_LIB=mixed (A/B), genwo's code
    at the library OL_WASM_LIB selects, an UNPROVED composition. Not under
-   OL_WASM_LIB=proved (that is the genh profile, [theorem_profile]). *)
-let skip_on = Sys.getenv_opt "OL_WASM_SKIP" = Some "1" && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
+   OL_WASM_LIB=proved (that is the genh profile, [theorem_profile]).
+   OL_WASM_SKIP=proved: the same, but only the proved composition's module
+   runs ([skip_strict]): where it does not compile the program, or a
+   setting selects anything else (the mixed library, symbols, gend), no
+   module is registered and the server ticks on the interpreter; a step
+   that bails falls back to the interpreter for that tick (GirServer's
+   [gst_tick]), as on every Wasm path. This is the path #118 would make
+   the default. *)
+let skip_on = (match Sys.getenv_opt "OL_WASM_SKIP" with Some ("1" | "proved") -> true | _ -> false)
+              && Sys.getenv_opt "OL_WASM_LIB" <> Some "proved"
+let skip_strict = skip_on && Sys.getenv_opt "OL_WASM_SKIP" = Some "proved"
 
 (* OL_WASM_DELTA=1 (with OL_WASM_SKIP=1): [GirDeltaOrder.gendo]'s code (GirDelta.gendx
    on the program with next rules that read this tick's inputs first) instead of
@@ -1200,11 +1209,20 @@ let traps = ref 0
 let traps_after_insert = ref 0
 let t_reclaim = ref 0.
 
-(* of those, done by the module's own reclaim (the default),
-   and the module's calls that left the region as it was (the dump and load
-   then ran) *)
+(* of those, done by the module's own reclaim (the default), and the
+   module's calls that left the region as large or larger (returned 0: the
+   tables are kept as they are, #149) *)
 let module_reclaims = ref 0
 let module_reclaim_fallbacks = ref 0
+(* reclaims skipped because the room could not be reserved *)
+let reclaims_no_room = ref 0
+
+(* Loads that made a new instance (#149: [instantiate_carried]), and their
+   time (dropping the old one, collecting it, instantiating the module) *)
+let fresh_instances = ref 0
+let t_fresh = ref 0.
+(* of those, the ones that collected the dropped instances, and their time *)
+let fresh_gcs = ref 0 and t_fresh_gc = ref 0.
 
 (* the in-module reclaims' time: the host's room computation, then the call *)
 let t_reclaim_room = ref 0. and t_reclaim_call = ref 0.
@@ -1215,10 +1233,15 @@ let t_reclaim_room = ref 0. and t_reclaim_call = ref 0.
    the last load (the tables it holds are those the instance holds); any
    other tables, and every call after a trapped step (tables undefined) until
    the next load, give None: a bail, and the server reloads (GirServer's
-   [owns]/reload path). TRUSTED (docs/archive/research/wasm_backend.md): with the
+   [owns]/reload path), after a trap into a new instance ([instantiate_carried],
+   #149). TRUSTED (docs/archive/research/wasm_backend.md): with the
    module computing genh's programs on the tables in place, this is the
    in-place code's contract (a load's tables are the state's, a step changes
-   them as genh's step does). *)
+   them as genh's step does). On the skip path's proved module, what the
+   host does around the calls (clear, the images written, load, reset, the
+   reclaims, the reloads) is proved (theories/GirWasmHostGlue.v); the
+   markers stay trusted: they are how the extracted ir_step's tables are
+   the instance's state. *)
 type carried = {
   load : C.value list list list -> Obj.t list option;
   step : C.value list list list -> Obj.t list -> (C.value list list list * Obj.t list) option;
@@ -1329,7 +1352,7 @@ let sandbox_memory_cap = 128 * 1024 * 1024
    the skip path's, [prepare_skip]): laid out by the proved compiler, not
    [Structured_codegen], and fed only what the proved codec encodes (a
    relation with a non-flat column only empty, else the step bails) *)
-let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_memory_cap) ?(proved = proved_only) (m, ins, sts, rows) =
+let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_memory_cap) ?(proved = proved_only) (m, ins, sts, rows) =
   let max_memory = max 65536 (min max_memory sandbox_memory_cap) in
   let structured = not proved && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1") in
   let* i = if sandbox then Wasmrt.instantiate ~max_memory ~timeout_ms:100 m else Wasmrt.instantiate m in
@@ -1374,6 +1397,14 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
      (after a load, a reclaim, a trap) *)
   let next_base = ref (-1) in
   let valid = ref false in
+  (* whether every call into the instance since it was made returned
+     normally and was one GirWasmHostGlue models (glue_life: clear, the
+     image, load, reset; ticks with their inputs at or above global 1;
+     reclaims; resets), so that it holds a state or may be loaded
+     (glue_clear); false after anything else (a trap, a failed load or
+     write, rows that did not decode, a step failed by OL_WASM_FAULT, a
+     dump): [instantiate_carried] then loads into a new instance *)
+  let loadable = ref true in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
     !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
@@ -1426,10 +1457,19 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
   (* a step's row results: a long string whose bytes are those of the
      previous step's (the same page asked for again) is returned as that
      same string, not copied again (Wasmio.decode_reusing).
-     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). Not under
-     OL_WASM_LIB=proved (or proved_ins): the proved profile's host decoding
-     stays the plain one docs/internals.md lists as trusted. *)
-  let out_reuse = if proved_only || Sys.getenv_opt "OL_WASM_OUT_REUSE" = Some "0" then None else Some (Wasmio.reuse ()) in
+     OL_WASM_OUT_REUSE=0: every string copied, as before (A/B). Not on a
+     proved composition's module ([proved]: OL_WASM_LIB=proved or
+     proved_ins, and the skip path's proved module, #149): its host
+     decoding stays the plain one docs/internals.md lists as trusted. On
+     feed (the proved skip path), N=1000, the reuse measured no gain
+     (median same-launch ratios 0.99 feed-read, 1.04 feed-change); on blog
+     (not on the proved path) about 5%, inside the noise (0.95, 0.94;
+     docs/archive/research/wasm_backend.md, #149). OL_WASM_OUT_REUSE=1: the
+     reuse on the skip path's proved module too (A/B). *)
+  let out_reuse = match Sys.getenv_opt "OL_WASM_OUT_REUSE" with
+    | Some "0" -> None
+    | Some "1" when not proved_only -> Some (Wasmio.reuse ())
+    | _ -> if proved then None else Some (Wasmio.reuse ()) in
   let decode_rows h = match out_reuse with
     | Some r -> Wasmio.decode_reusing r c_rows (mem ()) (h land 0xffffffff)
     | None -> decode c_rows h in
@@ -1472,10 +1512,11 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     let h, m, c = cache_counts () in
     Printf.eprintf "wasm reach cache: hits=%d misses=%d graph_changes=%d\n" h m c);
   if prof then at_exit (fun () ->
-    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls fell back; in the module %.1f us room, %.1f us call each)\n"
+    Printf.eprintf "wasm prof (carried): %d steps, step %.1f us (per step, module only), %d reclaims (%.1f us each; %d in the module, %d of its calls shrank nothing (tables kept), %d skipped for room; in the module %.1f us room, %.1f us call each); %d loads into a new instance (%.1f us each; %d collections, %.1f us each)\n"
       !n_step (!t_step /. float !n_step *. 1e6) !reclaims (!t_reclaim /. float (max 1 !reclaims) *. 1e6)
-      !module_reclaims !module_reclaim_fallbacks
-      (!t_reclaim_room /. float (max 1 !module_reclaims) *. 1e6) (!t_reclaim_call /. float (max 1 !module_reclaims) *. 1e6));
+      !module_reclaims !module_reclaim_fallbacks !reclaims_no_room
+      (!t_reclaim_room /. float (max 1 !module_reclaims) *. 1e6) (!t_reclaim_call /. float (max 1 !module_reclaims) *. 1e6)
+      !fresh_instances (!t_fresh /. float (max 1 !fresh_instances) *. 1e6) !fresh_gcs (!t_fresh_gc /. float (max 1 !fresh_gcs) *. 1e6));
   let tick_only = Sys.getenv_opt "OL_WASM_TICK_ONLY" = Some "1" in
   let fault = fault || Sys.getenv_opt "OL_WASM_FAULT" = Some "after_insert" and fault_n = ref 0 in
   if variant 'p' then at_exit (fun () -> !carried_prof i);
@@ -1487,17 +1528,22 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
      with a list column); that step's carried size becomes the live size,
      instead of reclaiming at once and loading again *)
   let fresh_load = ref false in
+  (* GirWasmHostGlue.glue_load: "clear" (on an instance that holds a state
+     or is fresh: glue_clear), the image at its result (host_put), "load",
+     "reset" (glue_reset); any failure ends the instance's life *)
   let load_facts facts =
     cache_clear ();
-    match Wasmrt.call clear [||] with
-    | Some base -> (
-        match write_in base c_sts facts with
-        | Some at when Wasmrt.call load [| at |] <> None -> (
-            match Wasmrt.call reset [||] with
-            | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; cache_reserve top
-            | None -> false)
-        | _ -> false)
-    | None -> false
+    let ok = match Wasmrt.call clear [||] with
+      | Some base -> (
+          match write_in base c_sts facts with
+          | Some at when Wasmrt.call load [| at |] <> None -> (
+              match Wasmrt.call reset [||] with
+              | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; cache_reserve top
+              | None -> false)
+          | _ -> false)
+      | None -> false in
+    if not ok then loadable := false;
+    ok
   in
   (* after a step: when the carried region passed the threshold, the same
      tables again from their dump, compact; any failure leaves no valid
@@ -1506,17 +1552,27 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
     (* the carried region's top, read from the global (no call) *)
     next_base := -1;
     match Wasmrt.global_get i ctop with
-    | -1 -> valid := false
+    | -1 -> valid := false; loadable := false
     | top when !fresh_load && skip_on ->
         fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
         let t0 = Unix.gettimeofday () in
         (* in the module: the arena from the carried top up to [top + room]
-           is copy 1's destination (global 0, the memory grown to hold it);
-           a positive result is the new carried top (global 1 and 0 both
-           set to it), 0 that the tables stayed valid but the region did not
-           shrink, so the dump and load below run as before; a trap leaves
-           no valid tables *)
+           is copy 1's destination (global 0, the memory grown to hold it:
+           GirWasmHostGlue.host_put of the empty image); a positive result
+           is the new carried top, 0 that the tables stayed valid but the
+           region did not shrink (copy 2 did not fit, or copy 1 ran out of
+           room). Either way the instance holds the same state
+           (GirWasmOrdHost.host_reclaim, any normal return; glue_run's
+           reclaim, at any threshold), so nothing is dumped or loaded: the
+           new top is read from global 1 (the result is not proved to be
+           it) and becomes the live size, so the next attempt waits for
+           the region to double. When the room cannot be reserved, nothing
+           is called and the tables stay as they are. A trap leaves no
+           valid tables. The dump and load below run only for a module
+           without an in-module reclaim (OL_WASM_RECLAIM_MODE=host, the
+           reach cache, a schema [add_reclaim] refuses): no theorem covers
+           that path. *)
         let in_module = match reclaim_fn with
           | None -> `Fallback
           | Some (f, _) ->
@@ -1543,22 +1599,26 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
               let ok_room = top + room < 0xffffffff && Wasmrt.mem_reserve i (top + room) && Wasmrt.global_set i hp (top + room) in
               let t1 = Unix.gettimeofday () in
               t_reclaim_room := !t_reclaim_room +. (t1 -. t0);
-              if not ok_room then `Fallback
+              if not ok_room then `No_room
               else
                 let r = Wasmrt.call f [||] in
                 t_reclaim_call := !t_reclaim_call +. (Unix.gettimeofday () -. t1);
                 match r with
                 | None -> `Trap
-                | Some r when r land 0xffffffff <> 0 -> `Done (r land 0xffffffff)
-                | Some _ -> incr module_reclaim_fallbacks; `Fallback in
+                | Some r -> `Returned (r land 0xffffffff <> 0) in
         let ok = match in_module with
-          | `Done t ->
-              incr module_reclaims; live := t - !bottom; next_base := t;
-              (* a reclaim that emptied genw's caches: the next step runs
-                 every stratum, as after a load *)
-              (match reclaim_fn with Some (_, true) -> fresh_load := true | _ -> ());
-              true
-          | `Trap -> false
+          | `Returned shrank -> (
+              if shrank then incr module_reclaims else incr module_reclaim_fallbacks;
+              match Wasmrt.global_get i ctop with
+              | -1 -> loadable := false; false
+              | t ->
+                  live := t - !bottom; next_base := t;
+                  (* a reclaim that emptied genw's caches: the next step runs
+                     every stratum, as after a load *)
+                  (match reclaim_fn with Some (_, true) -> fresh_load := true | _ -> ());
+                  true)
+          | `No_room -> incr reclaims_no_room; live := top - !bottom; next_base := top; true
+          | `Trap -> loadable := false; false
           | `Fallback ->
               (* the arena emptied first, as [reset] would *)
               (match Wasmrt.global_get i ctop with -1 -> false | top -> Wasmrt.global_set i hp top) &&
@@ -1568,7 +1628,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
         in
         incr reclaims;
         t_reclaim := !t_reclaim +. (Unix.gettimeofday () -. t0);
-        if not ok then valid := false
+        if not ok then (valid := false; loadable := false)
     | top -> next_base := top
   in
   let load_hook x =
@@ -1684,7 +1744,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
            let w = write_in ~gap base c_ins facts in
            ph_add 1 t;
            match w with
-           | None -> None
+           | None -> loadable := false; None
            | Some at ->
              let c0 = if fault then counts () else [] in
              let t0 = if prof || prof3 then Unix.gettimeofday () else 0. in
@@ -1697,8 +1757,8 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
              if prof3 then p3_step := !p3_step +. (Unix.gettimeofday () -. t0);
              match r with
              | h when h >= 0 && fault && grew c0 && (incr fault_n; !fault_n mod 2 = 0) ->
-                 incr traps; incr traps_after_insert; valid := false; None
-             | -1 -> incr traps; if fault && grew c0 then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; None
+                 incr traps; incr traps_after_insert; valid := false; loadable := false; None
+             | -1 -> incr traps; if fault && grew c0 then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; loadable := false; None
              | h ->
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
@@ -1714,7 +1774,7 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
                        o in
                  (match out with
                   | Some _ -> let t = ph_t () in maybe_reclaim (); ph_add 4 t
-                  | None -> valid := false);
+                  | None -> valid := false; loadable := false);
                  if !valid then (match out with Some rs -> Some (rs, !marks) | None -> None) else None
          end) in
   let step_hook =
@@ -1725,18 +1785,84 @@ let instantiate_carried ?(sandbox = false) ?(fault = false) ?(max_memory = sandb
        p3_all := !p3_all +. (Unix.gettimeofday () -. t0);
        incr p3_n;
        r) in
+  (* the dump (only tests and appbench's checks call it; the server never
+     does) is outside GirWasmHostGlue's model: the next load uses a new
+     instance *)
   let dump_hook x =
     let tabs : Obj.t list = Obj.obj x in
     Obj.repr
       (if not (current tabs) then None
-       else
+       else begin
+         loadable := false;
          match Wasmrt.call reset [||] with
          | None -> None
-         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)) in
-  Ok { load = (fun facts -> Obj.obj (load_hook (Obj.repr facts)));
-       step = (fun facts tabs -> Obj.obj (step_hook (Obj.repr (facts,tabs))));
-       dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
-       memory = (fun () -> Wasmrt.mem_size i) }
+         | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)
+       end) in
+  Ok ({ load = (fun facts -> Obj.obj (load_hook (Obj.repr facts)));
+        step = (fun facts tabs -> Obj.obj (step_hook (Obj.repr (facts,tabs))));
+        dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
+        memory = (fun () -> Wasmrt.mem_size i) },
+      loadable)
+
+(* The carried instance the hooks run on: [instantiate_one]'s, replaced at
+   a load once it is not [loadable] (#149). A load then goes to a new
+   instance of the same compiled module, which starts as
+   GirWasmOrdHost.host_fresh says, so the load and the run after it are
+   GirWasmHostGlue.glue_life_sound's (the reload after a trap, or after a
+   reclaim or a load that failed, is no longer in the same instance). The
+   old instance is dropped first. Its store's memory is outside the OCaml
+   heap, which does not see its size, so the host counts the memory of the
+   instances it dropped and, once that passes OL_WASM_FRESH_GC bytes
+   (default 64 MiB; 0: at every replacement), collects them
+   (Gc.full_major, which finalizes their stores): at most that much
+   memory of dropped instances is held besides the current one. Markers
+   handed out by the old instance are not the new one's, so a step or dump
+   given them bails. OL_WASM_FRESH=0 (A/B, measurement only): every load
+   in the same instance, as before #149 (no theorem covers a load after a
+   trap). *)
+let fresh_after_trap = Sys.getenv_opt "OL_WASM_FRESH" <> Some "0"
+let fresh_gc_bytes = match Option.bind (Sys.getenv_opt "OL_WASM_FRESH_GC") int_of_string_opt with
+  | Some n when n >= 0 -> n | _ -> 64 lsl 20
+(* the memory of dropped instances not yet collected for certain *)
+let dropped_bytes = ref 0
+
+let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
+  let* first = instantiate_one ?sandbox ?fault ?max_memory ?proved compiled in
+  let cur = ref first in
+  let dead = { load = (fun _ -> None); step = (fun _ _ -> None); dump = (fun _ -> None); memory = (fun () -> 0) } in
+  let load facts =
+    if !(snd !cur) || not fresh_after_trap then (fst !cur).load facts
+    else begin
+      let t0 = Unix.gettimeofday () in
+      (* the reach cache's counts so far, carried over to the new instance's
+         (they count over the registration, not the instance) *)
+      let h0, m0, c0 = !reach_cache_stats () in
+      dropped_bytes := !dropped_bytes + (fst !cur).memory ();
+      cur := (dead, ref false);
+      debug_poke := (fun _ _ -> false);
+      debug_peek := (fun _ _ -> None);
+      reach_cache_stats := (fun () -> h0, m0, c0);
+      if !dropped_bytes > fresh_gc_bytes || fresh_gc_bytes = 0 then begin
+        let g0 = Unix.gettimeofday () in
+        Gc.full_major (); dropped_bytes := 0; incr fresh_gcs;
+        t_fresh_gc := !t_fresh_gc +. (Unix.gettimeofday () -. g0)
+      end;
+      let r = match instantiate_one ?sandbox ?fault ?max_memory ?proved compiled with
+        | Ok n ->
+            incr fresh_instances; cur := n;
+            if reach_cache then begin
+              let inner = !reach_cache_stats in
+              reach_cache_stats := (fun () -> let h, m, c = inner () in h + h0, m + m0, c + c0)
+            end;
+            (fst n).load facts
+        | Error _ -> None in
+      t_fresh := !t_fresh +. (Unix.gettimeofday () -. t0);
+      r
+    end in
+  Ok { load;
+       step = (fun facts tabs -> (fst !cur).step facts tabs);
+       dump = (fun tabs -> (fst !cur).dump tabs);
+       memory = (fun () -> (fst !cur).memory ()) }
 
 (* A compiled program that outlives its instances: the in-place code [k] and
    its native module. A host keeps one per deployment so that waking an
@@ -1998,6 +2124,10 @@ let prepare_skip ?cache_dir ?order (fuel : int) (p : C.prog) (p' : C.prog) (k : 
              (if order = Some false then "the program" else "ord_prog p")
              (if variant 'c' || variant 'p' then ", instrumented (OL_WASM_VARIANT, measurement only)" else ""));
       prepare_carried ?cache_dir ~theorem:w ~proved:true p' k
+  | Error why when skip_strict ->
+      (* OL_WASM_SKIP=proved: no module (the server ticks on the interpreter) *)
+      say ("refused: " ^ why ^ "; OL_WASM_SKIP=proved runs only the proved composition's module");
+      Error ("OL_WASM_SKIP=proved: " ^ why)
   | Error why ->
       say ("fallback: " ^ why ^ "; the code compiled at "
            ^ (match Sys.getenv_opt "OL_WASM_LIB" with Some l -> "OL_WASM_LIB=" ^ l | None -> "the mixed library")
@@ -2010,6 +2140,8 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     match C.wasm_compile fuel p with
     | None -> Error "the proved Wasm profile refuses this program (no in-place code, a column type it cannot carry, or a primitive instance the proved library lacks)"
     | Some w -> prepare_carried ?cache_dir ~theorem:w p w.C.wp_code
+  else if skip_strict && (delta_on || symbols_on) then
+    Error "OL_WASM_SKIP=proved: OL_WASM_DELTA / OL_WASM_SYMBOLS select a module no theorem covers"
   else if delta_on then
     (* unless OL_WASM_PAGE=0, gendko's code (the server's KK), else gendo's (KD) *)
     match (if page_on then C.gendko fuel p else None) with
