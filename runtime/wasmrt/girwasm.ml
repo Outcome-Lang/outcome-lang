@@ -1786,13 +1786,22 @@ let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
     if !(snd !cur) || not fresh_after_trap then (fst !cur).load facts
     else begin
       let t0 = Unix.gettimeofday () in
+      (* the reach cache's counts so far, carried over to the new instance's
+         (they count over the registration, not the instance) *)
+      let h0, m0, c0 = !reach_cache_stats () in
       cur := (dead, ref false);
       debug_poke := (fun _ _ -> false);
       debug_peek := (fun _ _ -> None);
-      reach_cache_stats := (fun () -> 0, 0, 0);
+      reach_cache_stats := (fun () -> h0, m0, c0);
       Gc.full_major ();
       let r = match instantiate_one ?sandbox ?fault ?max_memory ?proved compiled with
-        | Ok n -> incr fresh_instances; cur := n; (fst n).load facts
+        | Ok n ->
+            incr fresh_instances; cur := n;
+            if reach_cache then begin
+              let inner = !reach_cache_stats in
+              reach_cache_stats := (fun () -> let h, m, c = inner () in h + h0, m + m0, c + c0)
+            end;
+            (fst n).load facts
         | Error _ -> None in
       t_fresh := !t_fresh +. (Unix.gettimeofday () -. t0);
       r
