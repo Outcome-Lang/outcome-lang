@@ -386,4 +386,5 @@ theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v
 theories/GirWasmEndToEndReclaim.v
 theories/GirWasmOrdHost.v
+theories/GirWasmHostGlue.v
 extraction/WasmBackendAssumptions.v
