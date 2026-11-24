@@ -777,3 +777,132 @@ Qed.
 Lemma run_defs_cons : forall G d ds G', run_defs G (d :: ds) = Some G' ->
   exists v, geval G [] d = Some v /\ run_defs (G ++ [v]) ds = Some G'.
 Proof. intros G d ds G' H. cbn [run_defs] in H. destruct (geval G [] d) as [v|]; [exists v; auto | discriminate]. Qed.
+
+(** ** The stores after the patch *)
+
+Definition zrow_ok (a : sagg) (zrow : option gv) : Prop :=
+  match sa_zero a, zrow with
+  | Some c, Some gc => dec gc = Some c
+  | None, None => True
+  | _, _ => False
+  end.
+
+Lemma nth_suf : forall {A} (G l : list A) n, nth_error (G ++ l) (n + length G) = nth_error l n.
+Proof. intros A G l n. rewrite nth_error_app2 by lia. f_equal. lia. Qed.
+
+Lemma srep_nil_iff : forall nk F S, srep nk F S -> (S = [] <-> forall k, length k = nk -> F k = (0%Z, 0%Z)).
+Proof.
+  intros nk F S [vss [A [_ Iv]]]. split.
+  - intros -> k Lk. cbn in A. injection A as <-. destruct (F k) as [n z] eqn:EF.
+    assert (Hc : ~ (exists k0, length k0 = nk /\ F k0 <> (0%Z, 0%Z) /\ srow k (F k) = srow k0 (F k0))).
+    { intros Hx. exact (proj2 (Iv (srow k (F k))) Hx). }
+    destruct (Z.eq_dec n 0) as [-> | Hn]; [destruct (Z.eq_dec z 0) as [-> | Hz]; [reflexivity |] |];
+      exfalso; apply Hc; exists k; (split; [exact Lk |]); (split; [rewrite EF; intros E; injection E; lia | reflexivity]).
+  - intros H. destruct S as [|g S']; [reflexivity |]. exfalso. cbn [map all_some] in A.
+    destruct (row_args g) as [v|]; [| discriminate]. destruct (all_some (map row_args S')); [| discriminate]. injection A as <-.
+    destruct (proj1 (Iv v) (or_introl eq_refl)) as [k [Lk [Nk _]]]. exact (Nk (H k Lk)).
+Qed.
+
+Lemma summ_nz : forall a s k, summ a s k <> (0%Z, 0%Z) <-> 0 < cnt k (PR a s).
+Proof.
+  intros a s k. unfold summ. split.
+  - intros H. destruct (cnt k (PR a s)) eqn:E; [| lia]. exfalso. apply H. rewrite (smz_zero _ _ _ E), ?E. reflexivity.
+  - intros H E. injection E as E1 _. lia.
+Qed.
+
+Lemma PR_zero_iff : forall a s, shape_of (sa_rA a) = Some (sa_sh a) ->
+  PR a s = [] <-> forall k, length k = sa_nk a -> summ a s k = (0%Z, 0%Z).
+Proof.
+  intros a s Hsh. split.
+  - intros E k _. unfold summ. rewrite E. reflexivity.
+  - intros H. apply PR_nil. intros [k v] Hkv. pose proof (PR_key_length a s k v Hsh Hkv) as Lk.
+    exact (proj2 (summ_nz a s k) (proj2 (cnt_pos k (PR a s)) (ex_intro _ v Hkv)) (H k Lk)).
+Qed.
+
+Lemma hfacts_summ : forall a s vs, sa_ok a = true -> sum_kind (sa_fk a) = true -> StronglySorted flt s -> gok a s ->
+  In vs (rel_args (sa_h a) (hfacts a s)) <->
+  (exists k, length k = sa_nk a /\ summ a s k <> (0%Z, 0%Z) /\
+     vs = k ++ [VInt (res_of (sa_fk a) (fst (summ a s k)) (snd (summ a s k)))]) \/
+  (exists c, sa_zero a = Some c /\ (forall k, length k = sa_nk a -> summ a s k = (0%Z, 0%Z)) /\ vs = [c]).
+Proof.
+  intros a s vs Hok Hsk Ss Hg. destruct (sa_ok_spec a Hok) as [Hsh _].
+  rewrite in_rel_args, (hfacts_cnt a s (sa_h a, vs) Hok Hsk Ss Hg). split.
+  - intros [[k [Lk [Ck E]]] | [c [Zc [E1 E2]]]].
+    + left. exists k. split; [exact Lk |]. split; [apply summ_nz; exact Ck |]. injection E as E. exact E.
+    + right. exists c. split; [exact Zc |]. split; [exact (proj1 (PR_zero_iff a s Hsh) E1) |]. injection E2 as E2. exact E2.
+  - intros [[k [Lk [Nz ->]]] | [c [Zc [E1 ->]]]].
+    + left. exists k. split; [exact Lk |]. split; [apply summ_nz; exact Nz | reflexivity].
+    + right. exists c. split; [exact Zc |]. split; [exact (proj2 (PR_zero_iff a s Hsh) E1) | reflexivity].
+Qed.
+
+Lemma hfacts_sorted : forall a s, StronglySorted rlt (rel_args (sa_h a) (hfacts a s)).
+Proof. intros a s. apply rel_args_sorted'. unfold hfacts. apply (proj2 (norm_spec _)). Qed.
+
+Lemma hrows_same : forall a s s', sa_ok a = true -> sum_kind (sa_fk a) = true -> StronglySorted flt s -> StronglySorted flt s' ->
+  gok a s -> gok a s' -> (forall k, summ a s k = summ a s' k) ->
+  rel_args (sa_h a) (hfacts a s) = rel_args (sa_h a) (hfacts a s').
+Proof.
+  intros a s s' Hok Hsk Ss Ss' G1 G2 E. apply rlt_unique; [apply hfacts_sorted | apply hfacts_sorted |].
+  intros vs. rewrite (hfacts_summ a s vs Hok Hsk Ss G1), (hfacts_summ a s' vs Hok Hsk Ss' G2). split.
+  - intros [[k [Lk [Nz Ev]]] | [c [Zc [Z0 Ev]]]].
+    + left. exists k. rewrite <- (E k). auto.
+    + right. exists c. split; [exact Zc |]. split; [intros k Lk; rewrite <- (E k); exact (Z0 k Lk) | exact Ev].
+  - intros [[k [Lk [Nz Ev]]] | [c [Zc [Z0 Ev]]]].
+    + left. exists k. rewrite (E k). auto.
+    + right. exists c. split; [exact Zc |]. split; [intros k Lk; rewrite (E k); exact (Z0 k Lk) | exact Ev].
+Qed.
+
+Lemma fsh_nil : forall F sgn zv k, fsh F sgn zv [] k = F k.
+Proof.
+  intros F sgn zv k. unfold fsh. replace (cnt k []) with 0 by reflexivity. replace (smz zv k []) with 0%Z by reflexivity.
+  destruct (F k) as [n z]. cbn [fst snd]. f_equal; lia.
+Qed.
+
+(** [S]'s rebuild: the old pairs out, the new ones in. *)
+Lemma rb_ok : forall G rho nk sts fk gPo gPn gS Pso Psn Ldo Ldn Sl F v,
+  nth_error G gPo = Some (GL Pso) -> nth_error G gPn = Some (GL Psn) -> nth_error G gS = Some (GA Sl) ->
+  srep nk F Sl -> all_some (map (pdec nk) Pso) = Some Ldo -> all_some (map (pdec nk) Psn) = Some Ldn ->
+  geval G rho (XPrim PArr [XFoldR (XGlob gPn) (XFoldR (XGlob gPo) (XPrim PToList [XGlob gS]) (supd nk sts fk (-1))) (supd nk sts fk 1)]) = Some v ->
+  exists S2, v = GA S2 /\ srep nk (fsh (fsh F (-1) (zv_of fk) Ldo) 1 (zv_of fk) Ldn) S2 /\ (forall kv, In kv Ldn -> good_fk fk (snd kv)).
+Proof.
+  intros G rho nk sts fk gPo gPn gS Pso Psn Ldo Ldn Sl F v Ho Hn HS SR Ao An Hv.
+  rewrite geval_prim in Hv. cbn [gevals] in Hv. rewrite geval_foldr, gv_glob, Hn, geval_foldr, gv_glob, Ho, (ev_tolist _ _ _ _ HS) in Hv.
+  cbv beta iota in Hv.
+  destruct (foldr_go G rho (supd nk sts fk (-1)) (GL Sl) Pso) as [r1|] eqn:H1; [| discriminate].
+  destruct (sfold_ok G rho nk sts fk (-1) F Pso Ldo Sl r1 ltac:(lia) SR Ao H1) as [S1 [-> [SR1 _]]].
+  destruct (foldr_go G rho (supd nk sts fk 1) (GL S1) Psn) as [r2|] eqn:H2; [| discriminate].
+  destruct (sfold_ok G rho nk sts fk 1 _ Psn Ldn S1 r2 ltac:(lia) SR1 An H2) as [S2 [-> [SR2 Gd]]].
+  cbn [prim_sem] in Hv. injection Hv as <-. exists S2. auto.
+Qed.
+
+(** [H]'s rebuild from the new [S]. *)
+Lemma hb_ok : forall a s' G rho hts zrow gS S2 v, sa_ok a = true -> sum_kind (sa_fk a) = true ->
+  StronglySorted flt s' -> gok a s' -> zrow_ok a zrow ->
+  nth_error G gS = Some (GA S2) -> srep (sa_nk a) (summ a s') S2 ->
+  geval G rho (XPrim PArr [reenc hts (XPrim PToList [hbuild (sa_nk a) (sa_fk a) zrow (XPrim PToList [XGlob gS])])]) = Some v ->
+  exists Hl, v = GA Hl /\ enc_tab hts (rel_args (sa_h a) (hfacts a s')) = Some Hl.
+Proof.
+  intros a s' G rho hts zrow gS S2 v Hok Hsk Ss' Gk Hz HS SR Hv.
+  rewrite geval_prim in Hv. cbn [gevals] in Hv.
+  destruct (geval G rho (reenc hts _)) as [r|] eqn:Er; [| discriminate].
+  destruct (geval G rho (hbuild (sa_nk a) (sa_fk a) zrow (XPrim PToList [XGlob gS]))) as [hv|] eqn:Eh.
+  2: { exfalso. unfold reenc in Er. rewrite geval_foldr, geval_prim in Er. cbn [gevals] in Er. rewrite Eh in Er. discriminate. }
+  assert (Hsl : forall rho', geval G rho' (XPrim PToList [XGlob gS]) = Some (GL S2)) by (intros rho'; exact (ev_tolist _ _ _ _ HS)).
+  assert (Hz' : forall gc, zrow = Some gc -> exists c, dec gc = Some c).
+  { intros gc E. unfold zrow_ok in Hz. rewrite E in Hz. destruct (sa_zero a) as [c|]; [exists c; exact Hz | destruct Hz]. }
+  destruct (hbuild_ok G rho (sa_nk a) (sa_fk a) zrow _ S2 (summ a s') hv Hsk SR Hsl Hz' Eh) as [hs [vss [-> [Ahs [Svss Ivss]]]]].
+  assert (El : geval G rho (XPrim PToList [hbuild (sa_nk a) (sa_fk a) zrow (XPrim PToList [XGlob gS])]) = Some (GL hs))
+    by (rewrite geval_prim; cbn [gevals]; rewrite Eh; reflexivity).
+  destruct (reenc_val G rho hts _ hs r El Er) as [vss' [gs [A' [Eg ->]]]].
+  rewrite Ahs in A'. injection A' as <-.
+  cbn [prim_sem] in Hv. injection Hv as <-. exists gs. split; [reflexivity |].
+  replace (rel_args (sa_h a) (hfacts a s')) with vss; [exact Eg |].
+  apply rlt_unique; [exact Svss | apply hfacts_sorted |].
+  intros vs. rewrite Ivss, (hfacts_summ a s' vs Hok Hsk Ss' Gk), (srep_nil_iff _ _ _ SR). split.
+  - intros [H | [HS0 [gc [c [Ez [Dc ->]]]]]]; [left; exact H | right].
+    exists c. unfold zrow_ok in Hz. rewrite Ez in Hz. destruct (sa_zero a) as [c'|]; [| destruct Hz].
+    rewrite Dc in Hz. injection Hz as ->. split; [reflexivity |]. split; [exact HS0 | reflexivity].
+  - intros [H | [c [Ez [HS0 ->]]]]; [left; exact H | right].
+    split; [exact HS0 |]. unfold zrow_ok in Hz. rewrite Ez in Hz. destruct zrow as [gc|]; [| destruct Hz].
+    exists gc, c. auto.
+Qed.
