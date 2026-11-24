@@ -74642,12 +74642,6 @@ let saggs p =
   let l0 = List.filter (store_ok p.decls) (sagg_cands p.strata) in
   if saggs_ok p l0 then l0 else []
 
-(** val enc_list : int -> ty list -> ge **)
-
-let enc_list g ts =
-  XFoldR ((XGlob g), XNil, (XCons ((XPrim ((PRowEnc ts), ((XVar 0) :: []))),
-    (XVar (Stdlib.Int.succ 0)))))
-
 (** val ne_any : int list -> ge **)
 
 let ne_any qs =
@@ -74686,6 +74680,42 @@ let reenc ts l0 =
   XFoldR (l0, XNil, (XCons ((XPrim ((PRowEnc ts), ((XPrim ((PRowDec ts),
     ((XVar 0) :: []))) :: []))), (XVar (Stdlib.Int.succ 0)))))
 
+(** val kbody : nglob -> ge **)
+
+let kbody x =
+  XCons ((XTup ((XProj ((length x.ng_ts), x.ng_c, (XVar 0))) :: [])), (XVar
+    (Stdlib.Int.succ 0)))
+
+(** val kdef : nglob list -> ty -> ge **)
+
+let kdef negs0 kty =
+  XPrim (PArr, ((XPrim ((PSortRows (kty :: [])),
+    (((fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l))
+       (fun x acc -> XFoldR ((enc_rows x.ng_add x.ng_ts), (XFoldR
+       ((enc_rows x.ng_del x.ng_ts), acc, (kbody x))), (kbody x))) XNil negs0) :: []))) :: []))
+
+(** val krel : rel **)
+
+let krel =
+  tld (Stdlib.Int.succ 0)
+
+(** val xdef : sagg -> ty list -> aglob -> int -> ge **)
+
+let xdef a tsP ag gK =
+  let p = (sa_sh a).sh_rel in
+  (match ag.ag_negs with
+   | [] -> empty_tab tsP
+   | _ :: _ ->
+     (match tsP with
+      | [] -> empty_tab tsP
+      | kty :: _ ->
+        (match cg_head { cc_tab = ((p, ag.ag_Pold) :: ((krel, gK) :: []));
+                 cc_ty = ((p, tsP) :: ((krel, (kty :: [])) :: [])) }
+                 ((xrule0 p krel (Stdlib.Int.succ 0) 0 (length tsP)) :: []) p
+                 XNil with
+         | Some c -> c
+         | None -> XBail)))
+
 (** val sgen :
     sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob -> int
     -> ge list option **)
@@ -74693,9 +74723,8 @@ let reenc ts l0 =
 let sgen a tsP kts hts vt0 zrow ag b0 =
   let p = (sa_sh a).sh_rel in
   let negs0 = ag.ag_negs in
-  let nn = length negs0 in
   let tys = (p, tsP) :: (List.map (fun x -> (x.ng_N, x.ng_ts)) negs0) in
-  let gX = add b0 nn in
+  let gX = Stdlib.Int.succ b0 in
   let gdP = Stdlib.Int.succ gX in
   let gaP = Stdlib.Int.succ gdP in
   let gCo = Stdlib.Int.succ gaP in
@@ -74703,11 +74732,6 @@ let sgen a tsP kts hts vt0 zrow ag b0 =
   let gPo = Stdlib.Int.succ gCn in
   let gPn = Stdlib.Int.succ gPo in
   let gS = Stdlib.Int.succ gPn in
-  let cX = { cc_tab = ((p,
-    ag.ag_Pold) :: (List.map (fun jx -> ((snd jx).ng_N, (add b0 (fst jx))))
-                     (combine (seq 0 nn) negs0)));
-    cc_ty = tys }
-  in
   let co = { cc_tab = ((p,
     gCo) :: (List.map (fun x -> (x.ng_N, x.ng_old)) negs0)); cc_ty = tys }
   in
@@ -74717,54 +74741,42 @@ let sgen a tsP kts hts vt0 zrow ag b0 =
   let nk = sa_nk a in
   let fk = sa_fk a in
   let sts = List.append kts (TInt :: (TInt :: [])) in
-  obind
-    (match negs0 with
-     | [] -> Some (empty_tab tsP)
-     | _ :: _ ->
-       cg_head cX
-         (List.map (fun x -> xrule0 p x.ng_N x.ng_len x.ng_c (length tsP))
-           negs0)
-         p XNil)
-    (fun cX0 ->
-    obind (pairs_code co a.sa_rA (sa_sh a).sh_val kts vt0) (fun po ->
-      obind (pairs_code cn0 a.sa_rA (sa_sh a).sh_val kts vt0) (fun pn ->
-        let rB = XPrim (PArr, ((XFoldR ((XGlob gPn), (XFoldR ((XGlob gPo),
-          (XPrim (PToList, ((XGlob ag.ag_S) :: []))),
-          (supd nk sts fk (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)))),
-          (supd nk sts fk Big_int_Z.unit_big_int))) :: []))
-        in
-        let hB = XPrim (PArr,
-          ((reenc hts (XPrim (PToList,
-             ((hbuild nk fk zrow (XPrim (PToList, ((XGlob gS) :: [])))) :: [])))) :: []))
-        in
-        Some
-        (List.append
-          (List.map (fun x -> XPrim (PArr, ((XPrim ((PMergeRows x.ng_ts),
-            ((enc_list x.ng_add x.ng_ts) :: ((enc_list x.ng_del x.ng_ts) :: [])))) :: [])))
-            negs0)
-          (cX0 :: ((enc_list ag.ag_dP tsP) :: ((enc_list ag.ag_aP tsP) :: ((XPrim
-          (PArr, ((XPrim ((PMergeRows tsP), ((XGlob gdP) :: ((XPrim (PToList,
-          ((XGlob gX) :: []))) :: [])))) :: []))) :: ((XPrim (PArr, ((XPrim
-          ((PMergeRows tsP), ((XGlob gaP) :: ((XPrim ((PMinusRows tsP),
-          ((XPrim (PToList, ((XGlob gX) :: []))) :: ((XGlob
-          gdP) :: [])))) :: [])))) :: []))) :: ((dsub
-                                                  (List.concat_map ovl_old
-                                                    negs0)
-                                                  po) :: ((dsub
-                                                            (List.concat_map
-                                                              ovl_new negs0)
-                                                            pn) :: ((XMatchL
-          ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_S), rB)),
-          rB)) :: ((XMatchL ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob
-          ag.ag_H), hB)), hB)) :: ((XPrim (PLen, ((XGlob (Stdlib.Int.succ
-          gS)) :: []))) :: []))))))))))))))
+  obind (pairs_code co a.sa_rA (sa_sh a).sh_val kts vt0) (fun po ->
+    obind (pairs_code cn0 a.sa_rA (sa_sh a).sh_val kts vt0) (fun pn ->
+      let rB = XPrim (PArr, ((XFoldR ((XGlob gPn), (XFoldR ((XGlob gPo),
+        (XPrim (PToList, ((XGlob ag.ag_S) :: []))),
+        (supd nk sts fk (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)))),
+        (supd nk sts fk Big_int_Z.unit_big_int))) :: []))
+      in
+      let hB = XPrim (PArr,
+        ((reenc hts (XPrim (PToList,
+           ((hbuild nk fk zrow (XPrim (PToList, ((XGlob gS) :: [])))) :: [])))) :: []))
+      in
+      Some
+      ((kdef negs0 (hd TUnit tsP)) :: ((xdef a tsP ag b0) :: ((enc_rows
+                                                                ag.ag_dP tsP) :: (
+      (enc_rows ag.ag_aP tsP) :: ((XPrim (PArr, ((XPrim ((PMergeRows tsP),
+      ((XGlob gdP) :: ((XPrim (PToList, ((XGlob
+      gX) :: []))) :: [])))) :: []))) :: ((XPrim (PArr, ((XPrim ((PMergeRows
+      tsP), ((XGlob gaP) :: ((XPrim ((PMinusRows tsP), ((XPrim (PToList,
+      ((XGlob gX) :: []))) :: ((XGlob
+      gdP) :: [])))) :: [])))) :: []))) :: ((dsub
+                                              (List.concat_map ovl_old negs0)
+                                              po) :: ((dsub
+                                                        (List.concat_map
+                                                          ovl_new negs0)
+                                                        pn) :: ((XMatchL
+      ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_S), rB)),
+      rB)) :: ((XMatchL ((XGlob gPo), (XMatchL ((XGlob gPn), (XGlob ag.ag_H),
+      hB)), hB)) :: ((XPrim (PLen, ((XGlob (Stdlib.Int.succ
+      gS)) :: []))) :: [])))))))))))))
 
-(** val sgen_len : aglob -> int **)
+(** val sgen_len : int **)
 
-let sgen_len ag =
-  add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+let sgen_len =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (length ag.ag_negs)
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))
 
 (** val zc_elem : fkind -> ge -> ge **)
 
@@ -75121,8 +75133,8 @@ let genda fuel p =
                                  (fun sfx ->
                                  let bases =
                                    List.map (fun iag ->
-                                     fold_left (fun acc ag ->
-                                       add acc (sgen_len ag))
+                                     fold_left (fun acc _ ->
+                                       add acc sgen_len)
                                        (firstn (fst (fst iag)) ags)
                                        (add
                                          (add (add n0 nc) (Stdlib.Int.succ
@@ -75133,19 +75145,18 @@ let genda fuel p =
                                  let snext =
                                    List.concat_map (fun bx ->
                                      let b0 = fst bx in
-                                     let ag = snd bx in
                                      (XGlob
-                                     (add (add b0 (length ag.ag_negs))
+                                     (add b0 (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
-                                       (Stdlib.Int.succ 0))))))))) :: ((XGlob
-                                     (add (add b0 (length ag.ag_negs))
+                                       (Stdlib.Int.succ 0)))))))))) :: ((XGlob
+                                     (add b0 (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
                                        (Stdlib.Int.succ (Stdlib.Int.succ
-                                       0)))))))))) :: []))
+                                       0))))))))))) :: []))
                                      (combine bases ags)
                                  in
                                  let vs =

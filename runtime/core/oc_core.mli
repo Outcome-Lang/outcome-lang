@@ -13201,8 +13201,6 @@ val store_ok : reldecl list -> sagg -> bool
 
 val saggs : prog -> sagg list
 
-val enc_list : int -> ty list -> ge
-
 val ne_any : int list -> ge
 
 type nglob = { ng_N : rel; ng_ts : ty list; ng_len : int; ng_c : int;
@@ -13219,11 +13217,19 @@ val ovl_new : nglob -> ovl list
 
 val reenc : ty list -> ge -> ge
 
+val kbody : nglob -> ge
+
+val kdef : nglob list -> ty -> ge
+
+val krel : rel
+
+val xdef : sagg -> ty list -> aglob -> int -> ge
+
 val sgen :
   sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob -> int ->
   ge list option
 
-val sgen_len : aglob -> int
+val sgen_len : int
 
 val zc_elem : fkind -> ge -> ge
 
