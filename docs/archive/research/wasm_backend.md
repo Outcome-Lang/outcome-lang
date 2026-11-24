@@ -19,7 +19,10 @@ merge, and lets the host reclaim (dump, then load) once the garbage piles
 up. This section measures the gap, attributes it, and lays out the
 generator that closes it. Step 1 (static body order) is proved and on the
 skip path since 2026-11-20 (`GirOrder.genwo`, branch `speed/genwo`); the
-rest is not proved yet.
+rest is not proved yet. Since 2026-11-24 (branch `speed/runproved`, #295)
+the skip path runs the proved composition's module whenever that compiles
+the program, and falls back, saying why, when it does not ("The skip path
+runs the proved composition's module", below).
 
 ### Gap table at perf/speed cdda046
 
@@ -898,7 +901,10 @@ both compositions cover Friendzi since #291, below), and have the runtime
 compile `wasm_compile_wf`'s code (genwo's, when #257 moves `wasm_compile_w` to
 genwo: one line in `genwxf_checked`). Both `wasm_compile_w` and
 `wasm_compile_wf` are extracted, so `OL_WASM_FUSE_DIAG=1` reports per
-program whether the proved compositions compile it and why not.
+program whether the proved compositions compile it and why not. (Done
+for the runtime side since #295: with `OL_WASM_SKIP=1 OL_WASM_FUSE=1` the
+module run is `wasm_compile_wf fuel (ord_prog p)`'s where it compiles;
+"The skip path runs the proved composition's module", below.)
 
 Checked (`scratch/fuseproof/phase.sh`, at c4c4af6): the Rocq build with
 the extraction regenerated (additions only), dune `@check` and the whole
@@ -1135,6 +1141,88 @@ blog serves `posts_by` (count), not `latest` (max).
   when any pair changed, so a write costs O(groups) (1,000 accounts).
 - Not done: min and max stores; patching `S` and `H` per changed group.
 
+With step 5 merged (perf/speed 3a2e0ae into `speed/gendagg`), the two
+kinds coexist in `GirServer.gkind` (`KK`, `KA`). Priority under
+`OL_WASM_SKIP=1 OL_WASM_DELTA=1` (server.ml's `gen_mode`, girwasm.ml's
+`prepare_server`, appbench's `wasm-delta`): `KA` when genda serves at least
+one aggregate of the program (`saggs p <> []`, unless `OL_WASM_AGG=0`);
+else `KK` when gendko covers it (unless `OL_WASM_PAGE=0`); else `KD`. A
+program with both (blog) then gets the stores but not the kept pages until
+genda runs on gendko's code (next step).
+### Status of step 5, kept ordered lists: `gendk` (2026-11-24, branch `speed/gendpage`, #282)
+
+Built and proved, opt-in with gend: `OL_WASM_SKIP=1 OL_WASM_DELTA=1` runs
+`GirDeltaPage.gendko` (gendo's program) unless `OL_WASM_PAGE=0`, in
+appbench (backends `wasm-delta`, `wasm-delta-fused`; `wasm-delta-nopage`,
+`wasm-delta-fused-nopage` run gendo), girwasm.ml's `prepare_server` and
+server.ml (GirServer kind `KK`, falling back to `KD` when gendko does not
+cover the program).
+
+- What is kept (`theories/GirDeltaPage.v`): a page (`pspec`) is a
+  singleton collect stratum `hc(rv, collect(T)) :- I(.., rv, ..), S(xs)`
+  over a state `S` with flat columns, keyed by one column of an input `I`,
+  whose tuple `T` is a nest of leaves (a column, or a constant minus an
+  integer column) covering every column of `S`, and the only rule reading
+  `hc`, a singleton window `hw(..) :- I(ws), hc(rv, xs), %el in
+  enumerate(xs), binds, lo <= k, k < hi` (feed's and blog's
+  `newest`/`entry`). Its kept list is the leaves of `S`'s rows as a sorted
+  table, carried after gend's tables as a base and two overlays. The
+  collect's head is never built (`kcoll`); the window (`kwin`) reads, per
+  request row, the base's first `min(|B|, hi + |M|)` rows less `M` merged
+  with `P`, then the positions between the bounds: O(window + overlays);
+  at the step's end (`knext`) the kept list takes its source's delta (the
+  step's own adds and dels of `S`, mapped and sorted) as `cgd_upd` does,
+  compacting at gend's threshold. A tick whose inputs carry facts of `S`
+  itself bails (the server falls back), as the window's check says.
+- Proof: `crepdk` is `crepd` on gend's tables plus, for each page, `krep`:
+  the kept base and overlays stand for the leaves of `S`'s rows, sorted.
+  Since the leaves cover every column, a kept row determines its row
+  (`kvals_inj`), so the kept list is a set and the delta algebra of the
+  overlays (`ovl_update`) carries it; `TopK.sc_patch_list` was not needed.
+  The window's facts are `GirDeltaPageSem.win_cons` (each request row's
+  positions of the canonical list between its bounds, enumerate's slice)
+  and `GirDeltaPageWin.kwin_row_ok` (one request row's code returns exactly
+  those rows, from `prefix_oview`). `kstrata_ok` (each stratum of
+  `kstrata`: a page's collect, its window, or `wstratum`'s), `knext_ok`,
+  `gendk_load_spec` and `gendk_tick_spec` (`GirDeltaPageTick.v`:
+  `gend_tick_spec`'s proof with the kept lists' invariant `KQ` through the
+  strata and `knexts_ok` after the step); `gendko_load_spec` and
+  `gendko_tick_spec` on gendo's program. `GirServer.gst_tick_spec` covers
+  `KK`. All closed under the global context. The Wasm composition is #305's,
+  as for gend's code: the kept lists are three more flat carried tables,
+  read and written with primitives that already have instances.
+- Measured, N=1000 (100,000 posts), us per tick, per-position medians of
+  11 cycles, median of 3 benchq launches with the backend order rotated,
+  `speed_pin.sh`, outputs checked against the reference; shared machine
+  (other agents' benchmarks and this branch's test run alongside),
+  incr / gendo (`wasm-delta-nopage`) / gendko (`wasm-delta`):
+
+| Tick | incr | gendo | gendko |
+|---|---:|---:|---:|
+| feed pages 0, 1, 2, last | 5.0, 5.0, 5.0, 1.9 | 23,302, 21,414, 22,608, 23,087 | 2.9, 3.1, 3.1, 1.2 |
+| feed publish, page, retract, page | 1.9, 6.0, 3.1, 6.0 | 4.1, 24,246, 21.9, 24,654 | 1.9, 3.1, 2.1, 3.1 |
+| blog pages 0, 1, 2, last | 6.0, 6.0, 6.0, 2.1 | 29,393, 27,670, 29,337, 29,145 | 4.1, 3.1, 5.0, 1.9 |
+| blog page after a publish | 10.0 | 105,687 | 112,182 |
+
+  N=10k (1,000,000 posts), same method:
+
+| Tick | incr | gendo | gendko |
+|---|---:|---:|---:|
+| feed pages 0, 1, 2, last | 5.0, 4.1, 5.0, 1.9 | 357,588, 320,516, 366,641, 368,757 | 4.1, 5.0, 5.0, 1.9 |
+| feed publish, page, retract, page | 2.1, 6.0, 3.1, 6.0 | 3.1, 322,863, 20.0, 325,643 | 1.9, 4.1, 2.9, 3.1 |
+
+  Blog at N=10k does not run on gend, with or without the kept lists: its
+  first step traps (`unreachable`, at the default 1 GiB Wasm memory, about
+  90 ms in) and still bails at 3.5 GiB (`OL_WASM_MAX_MEMORY`), so
+  appbench reports "Wasm tick bailed (no fallback)" for both gendo and
+  gendko; incr runs it (blog-read pages 6.0, 6.0, 6.0, 1.2).
+
+  Blog's page after a publish is not the page: it recomputes `posts_by`
+  (count) and `latest` (max) over every post (about 100 ms), and the next
+  tick reclaims by host dump and load (`OL_WASM_PROF=1`: 52 reclaims in 208
+  blog-change steps, 70 ms each; feed-change none). Both go with the
+  aggregate stores of step 4 (#281).
+
 ### Friendzi on the proved skip path (2026-11-20, branch `speed/fzcover`, #291)
 
 **Both proved compositions compile Friendzi** (`OL_WASM_FUSE_DIAG=1`:
@@ -1222,6 +1310,254 @@ all its ticks through the module (280 and 1,378).
 
 Scripts: `scratch/fzcover/` (`repro.sh`, `fz_check.sh`, `fz_instr_all.sh`,
 `fz_run.sh`, `fz_bench.sh`, `fz_ctrl.sh`, `fzsum.py`, `fzlaunch2.py`, `combo4.sh`).
+
+### The skip path runs the proved composition's module (2026-11-24, branch `speed/runproved`, #295, #286)
+
+**Status.** With `OL_WASM_SKIP=1` (still opt-in) and `OL_WASM_LIB` unset,
+the skip path runs exactly the module of `GirWasmEndToEndW.wasm_compile_w
+fuel (ord_prog p)` (with `OL_WASM_FUSE=1`, `GirWasmSkipWFused.wasm_compile_wf`)
+whenever that compiles the program: 14 of the 20 app profiles and
+Friendzi. The module is the one `GirWasmOrdHost` proves the run theorem
+for (the reclaim appended and `ctop` exported, ticks and reclaims
+interleaved, for `tick fuel p`), given #257's open prefix obligation.
+Elsewhere the skip path falls back to genwo's code at the mixed library,
+as before, and says why. On every program measured the proved module is
+byte for byte the mixed library's, so running only proved code costs
+nothing.
+
+**What runs on each Wasm path** (`girwasm.ml`'s `prepare_server`,
+appbench's `wasm` engine, `server.ml`'s `gen_mode`):
+
+| Path (env) | Code | Library | Rewrites | Module | Theorem |
+|---|---|---|---|---|---|
+| `wasm` (`OL_GEN_KIND=w`) | `genh_checked` (KH) | `mixed_lib` (+ `Desktop_prims`, A/B knobs) | `OL_WASM_FUSE` passes, then `GirRetain.retain_prog` | `compile_carried`, or `Structured_codegen` when a row result has a list column; reclaim appended (or `genw_reclaim_drop`); `ctop` | none for the whole (components only) |
+| `wasm-proved` (`OL_WASM_LIB=proved`) | `genh_checked` | `proved_lib_st` | none | `GirWasmEntry.wasm_compile` + `with_reclaim` + `ctop` | `GirWasmEndToEnd`, `GirWasmEndToEndReclaim.wasm_run_sound_r` |
+| `wasm-skip` (`OL_WASM_SKIP=1`) | `GirOrder.genwo` (KW) | `proved_lib_st` | none | `skip_host (wasm_compile_w fuel (ord_prog p))`: + reclaim + `ctop` | `GirWasmOrdHost.skip_load_run_sound_wo`, `host_fresh`; given #257's `step_prefix_tables_w` |
+| `wasm-skip-fused` (`OL_WASM_FUSE=1`) | `fuse_gc` of genwo's, `fshape_ok` checked | `proved_lib_st` | `fuse_lines true` | `skip_host (wasm_compile_wf fuel (ord_prog p))` | `skip_load_run_sound_wfo`; given `step_prefix_tables_wf` |
+| skip fallback (the composition refuses, or a setting below) | genwo's | `OL_WASM_LIB`'s, `mixed_lib` by default | `retain_prog` | as before #295 | none |
+| `wasm-delta` (`OL_WASM_DELTA=1`) | `GirDeltaOrder.gendo` (KD) | `mixed_lib` | `retain_prog` | `compile_carried_v` (or `Structured_codegen`) | GIR side only (`gendo_tick_spec`); Wasm side is #305 |
+| symbols (`OL_WASM_SYMBOLS=1`) | `SymbolsGir.gens` of genwo's | `mixed_lib` | renaming | as the skip fallback | `SymbolsWasm` relative to #257 |
+
+**The runtime change** (`prepare_skip`, `skip_proved`, `skip_env_refusal`,
+`skip_comp_prog`, `w_refusal` in `girwasm.ml`). `prepare_skip` applies the
+composition to `ord_prog p` and, when it compiles, builds the module with
+`theorem_module` (the proved profile's: `add_reclaim`, then the `ctop`
+export). Before running it, it checks that the composition's code is the
+code the server's hooks are registered under (genwo's; fused, `fuse_gc` of
+it) and that the row results are flat, and it runs the module on the proved
+profile's host side (`instantiate_carried ~proved`: no `Structured_codegen`
+layouts; an input relation with a non-flat column is passed only empty).
+`OL_WASM_DIAG` (any value) prints `wasm skip: proved wasm_compile_w (at
+ord_prog p)` or `wasm skip: fallback: <why>`. appbench always prints the
+same as `APPBENCH_SKIP_MODULE`, and `ol run` adds it to its startup line.
+These settings fall back, and the line names them: `OL_WASM_LIB` set
+(`mixed` is the A/B control, run.sh backends `wasm-skip-mixed` and
+`wasm-skip-fused-mixed`), a mixed-library knob (`OL_WASM_GROUP`, `_GFOLD`,
+`_TABFOLD`, `_APPEND`, `_CLOSURE`), `OL_WASM_FUSE` other than 0 or 1 (the
+reach cache's `rc` included), `OL_WASM_FUSE_ONLY`/`_EXP`,
+`OL_WASM_RETAIN=1`, `OL_WASM_KEEPVIEW=0`, `OL_WASM_OUTLINE=1`,
+`OL_WASM_VARIANT=a`. `OL_WASM_VARIANT=c`/`p` instrument the proved module
+(counters only), and the line says so. `GirRetain.retain_prog` is not
+applied to the proved module, because no composition covers it (it
+rewrote nothing on any program measured on this path); the fallback keeps
+it. When #296 restates `wasm_compile_w` for genwo, `skip_comp_prog`
+becomes the identity (one line; the module bytes stay the same).
+
+**The theorems.**
+- `GirWasmOrdRun` (3ff3e99): `wasm_run_sound_wo`, `wasm_load_run_sound_wo`
+  (and fused `_wfo`) are `wasm_compile_w fuel (ord_prog p)`'s run
+  theorems, stated for `tick fuel p` (`ticks_agree_ord`, from
+  `GirOrder.tick_ord_prog`).
+- `GirWasmOrdHost` (new): the module as the host runs it, `skip_host W =
+  add_export (wp_module (with_reclaim W)) ("ctop", EGlobal 1)`. It is
+  `theorem_module`'s module, so the bytes run are its encoding.
+  - For any composition whose module is `compile_carried_v`'s, given its
+    load and step theorems: `host_export` (every other export is `W`'s,
+    with the same invocations: `invoke_add_export`, `invoke_add_func`,
+    `export_below_v`); `host_reclaim` (a reclaim keeps the state held:
+    `add_reclaim_sound`); `host_instantiate` and `host_fresh` (instantiation
+    gives an instance `load` may be called on: `fresh_v`, `wasm_fresh` for
+    `compile_carried_v`); `holds_w_loadable` (an instance that holds a state
+    may be loaded again); `host_run_sound` and `host_load_run_sound` (any
+    run of ticks with in-module reclaims between them, `host_run`, agrees
+    with `tick`).
+  - At `wasm_compile_w` and `wasm_compile_wf` of `ord_prog p`:
+    `skip_run_sound_wo`, `skip_load_run_sound_wo`, `skip_run_sound_wfo`,
+    `skip_load_run_sound_wfo`, for `tick fuel p`.
+  - `Print Assumptions` of all eight headline statements: closed under the
+    global context. The run theorems take #257's `step_prefix_tables_w`
+    (`_wf`) as an explicit hypothesis, as `wasm_step_sound_w` does. #296's
+    genwo composition can reuse the generic part as it is.
+
+**Which programs run the proved module** (`APPBENCH_SKIP_MODULE`, the same
+unfused and fused):
+
+| Program | Module | Why |
+|---|---|---|
+| inbox, sales, stock, jobs, acl, feed, join-good, join-bad (14 profiles) | proved | |
+| tally (2 profiles) | fallback | `wasm_compile_w` refuses: 2 of 10 carried schemas not flat (genw's list-column caches, #290) |
+| ledger (2) | fallback | 4 of 13 carried schemas not flat |
+| blog (2) | fallback | 2 of 10 carried schemas not flat |
+| Friendzi | proved | |
+
+On every program that compiles, the proved composition's module is byte
+for byte the module the mixed library compiles for the same code. This was
+checked with `OL_WASM_SAVE`: on the 14 app profiles (`modcmp.sh`, each run
+checked), on Friendzi (`fz_check.sh`), and on `runtime/test/wasm_skip.ml`'s
+program. The reason is that `mixed_lib` asks `proved_inst`/`st_inst` first,
+and every instance these programs ask for is proved (#291). Fused =
+unfused on the 20 app profiles.
+
+**#286.** The counters of `OL_WASM_VARIANT=c` and `p` were i64 cells at
+`0x0F000000` in the memory, which the arena overwrote once it passed 240
+MiB. They are now mutable i64 globals appended after the module's own
+(`add_counters`), read at exit through an added export that stores them
+past the memory's end (`read_counters`). The module still reserves 4096
+pages up front, so counts compare with earlier records. `appbench wasm
+tally-change 1000 --check` with `OL_WASM_VARIANT=p` on the skip path
+(`v286.sh`):
+- this branch's base (bedc5b2): fails its state check ("cycle=1 step=1:
+  backend state"), and the count it prints is garbage (735,547,533,204,325);
+- this branch: checked, 8,306,740,797 instructions.
+
+At N=100 (inbox-change, stock-change, join-bad) the base and this branch
+count the same, to the instruction.
+
+**Checked.**
+- The Rocq build: `build.sh`, all of `_CoqProject`. `GirWasmOrdHost.v` is
+  new, and `Print Assumptions` of its headline statements is closed.
+- dune build and `dune runtest`, including the new `wasm_skip` test; then
+  `examples/check.py --fresh` (34 sources, 0 failed).
+  `scripts/check-repository.py` fails, but only on a missing link in
+  `runtime/olr/README.md` that is already on perf/speed.
+- `bench/apps/docker.sh check` on `wasm`, `wasm-skip`, `wasm-skip-fused`,
+  `wasm-proved` and `wasm-delta`, all 20 profiles at scale 3: 89 checked.
+  `wasm-proved` refused 11 (inbox, jobs, acl, tally, join: "the proved Wasm
+  profile refuses this program", as in #291's run). `ol check --strict
+  --fresh` of the apps: no failure.
+- Friendzi (`OL_GEN=check FZ_INCR=check fzprof friendzi.ol 20 6 2`,
+  `OL_WASM_SKIP=1`), unfused and fused: the proved module (`wasm_compile_w`,
+  `wasm_compile_wf`). 438 of 438 ticks ran through it, each equal to `tick`.
+
+**Cost of running only proved code** (proved library against mixed, the
+same binary, `OL_WASM_LIB` unset against `OL_WASM_LIB=mixed`). Instruction
+counts (`OL_WASM_VARIANT=p`, the module's instructions over the run;
+deterministic), N=1000, every profile, `--check` (the fixed check cycles),
+unfused: equal to the instruction on all 20 profiles. That is expected,
+since the modules are the same bytes; the 6 fallback profiles run the
+mixed path either way. All 40 runs were checked; ledger and blog ended
+with 440-582 MiB of memory, past the old counters' address. Friendzi
+(`fzprof friendzi.ol 10 8 2`, unfused): 136,332,271 instructions with the
+proved module and with the mixed library. That is #291's record to the
+instruction, so moving the counters (#286) changed no count. The two
+instrumented modules are the same bytes.
+
+Timings: trace average (us), N=1000, unfused, `wasm-skip` against
+`wasm-skip-mixed`, the same binary in the same launch. Five benchq
+launches per profile group (`-Kind headless -Cores 2`, pinned by
+`speed_pin.sh`), the backends' order alternated per round, every case and
+timed output checked. The machine was shared: other agents' Rocq builds,
+and this branch's own instruction-count run during round 1. The 6
+fallback profiles run the same configuration on both sides, so they are
+the noise control:
+
+| Profile | Module | wasm-skip | wasm-skip-mixed | same-launch ratio: median (per launch) |
+|---|---|---:|---:|---|
+| acl-read | proved | 6.97 | 7.63 | 0.99 (0.86-1.06) |
+| acl-revoke | proved | 8.34 | 9.57 | 0.94 (0.79-1.03) |
+| feed-change | proved | 9,800 | 9,804 | 1.07 (0.97-1.16) |
+| feed-read | proved | 21,221 | 27,296 | 1.02 (0.72-1.05) |
+| inbox-change | proved | 34.98 | 36.32 | 0.88 (0.74-1.15) |
+| inbox-read | proved | 4.83 | 4.36 | 0.97 (0.84-1.20) |
+| jobs-claim | proved | 5.40 | 5.02 | 1.02 (0.90-1.08) |
+| jobs-idle | proved | 9.15 | 9.11 | 1.01 (0.94-1.10) |
+| jobs-ready | proved | 8.21 | 8.11 | 1.00 (0.86-1.10) |
+| join-bad | proved | 2.09 | 2.04 | 0.97 (0.95-1.18) |
+| join-good | proved | 1.81 | 1.84 | 0.97 (0.94-1.04) |
+| sales-change | proved | 342 | 291 | 1.04 (0.90-1.32) |
+| sales-read | proved | 54.94 | 61.85 | 0.97 (0.87-1.02) |
+| stock-change | proved | 51.63 | 46.87 | 1.03 (1.01-1.14) |
+| blog-change | fallback | 46,779 | 41,826 | 0.89 (0.75-1.18) |
+| blog-read | fallback | 16,060 | 13,238 | 1.19 (0.80-1.37) |
+| ledger-change | fallback | 55,815 | 63,497 | 0.94 (0.86-1.09) |
+| ledger-read | fallback | 1.98 | 1.82 | 1.07 (0.86-1.15) |
+| tally-change | fallback | 42,954 | 50,385 | 0.94 (0.81-1.06) |
+| tally-read | fallback | 1.40 | 1.64 | 1.02 (0.73-1.12) |
+
+The proved profiles' median ratios are 0.88-1.07. The noise control's are
+0.89-1.19, with single launches from 0.73 to 1.37. The modules are the
+same bytes, and on the host side the proved path differs only by the
+non-flat-input check. So running only proved code costs nothing that
+these measurements can see.
+
+**What #118 (the skip path by default) still needs.**
+
+*Proved, on the programs the composition compiles:* the module run is
+`skip_host (wasm_compile_w fuel (ord_prog p))` (fused: `wasm_compile_wf`),
+and the bytes are `theorem_module`'s encoding of it. A fresh instance may be
+loaded (`host_fresh`). The load holds the state (`wasm_load_sound_w`,
+closed). Any run of ticks and in-module reclaims after it agrees with
+`tick fuel p` (`skip_load_run_sound_wo`, `_wfo`). The GIR side:
+`GirOrder.genwo_tick_spec` and `GirServer`'s `KW` (`gst_tick_spec`). All of
+it is closed except #257's `step_prefix_tables_w` (`_wf`).
+
+*Trusted glue on that path:*
+1. The encoder (`encode0`), Wasmtime against `WasmSub`'s semantics, and
+   extraction, as for the proved profile.
+2. `prepare_skip`'s run-time checks: the composition's code equals the
+   code the hooks are registered under, and the row results are flat.
+3. The host sequence (#149). This covers:
+   - the markers (a step or dump runs only on the last load's tables);
+   - `load_facts`: clear, the image written in place, `load`, `reset`. The
+     theorems cover a load from a fresh instance (`host_fresh`) or from
+     one that holds a state (`holds_w_loadable`), not `clear` and `reset`
+     around it;
+   - the step's base read from `ctop`, and the inputs written past a gap
+     (the theorems' `host_writes` premises);
+   - the inputs' `ix_strip` and their encoding;
+   - the reclaim threshold;
+   - the fallback reclaim (dump, decode, clear, load) when the module's
+     reclaim returns 0 or copy 1 does not fit;
+   - the reload in the same instance after a trap (no theorem speaks
+     after a trap).
+4. The codec's byte loops (`Wasmio`, #139), including
+   `decode_reusing`'s long-string reuse on the row results. It returns the
+   same values as the plain decoder, which the proved profile uses (keep
+   it and list it, or drop it on this path).
+
+*Still falls back (genwo's code at the mixed library, no theorem):*
+- tally, ledger, blog (list-column caches, #290);
+- any setting listed above that no composition covers;
+- symbols (`OL_WASM_SYMBOLS`), gend (`OL_WASM_DELTA`, #305), appbench's
+  `OL_WASM_IX=all`;
+- a program needing an instance `proved_lib_st` lacks.
+
+*Steps, in order:*
+1. #257: close `step_prefix_tables_w`, and `_wf`, the same statement for
+   the fused generator (the fusion section above asks one change of #257
+   so the two close together).
+2. #296: state `wasm_compile_w` for genwo. `skip_comp_prog` then becomes
+   the identity, and the `_wo` theorems hold directly (`GirWasmOrdHost`'s
+   generic `host_*` part serves as is).
+3. #290 (or W4's flat aggregate stores), so tally, ledger and blog
+   compile on the proved path.
+4. #149: `clear`/`reset` in `load_facts`, a fresh instance after a trap,
+   and the fallback reclaim as invalidate and reload.
+5. Decide `decode_reusing` on this path (measure `OL_WASM_OUT_REUSE=0` on
+   feed and blog).
+6. Make `w` mean the skip path by default (`OL_GEN_KIND=w`). Before
+   that:
+   - `OL_GEN=check` over the suite, `gen_server`, the corpus and Friendzi;
+   - `ol run` falls back to the interpreter when the composition refuses
+     or a step bails;
+   - a quiet-machine benchmark table, and `bench/par.sh`;
+   - update `docs/language.md` "What is trusted" and
+     `docs/hosting-runtime.md`.
+7. The owner's sign-off.
+
+Scripts: `scratch/runproved/` (`modcmp.sh`, `instr.sh`, `v286.sh`,
+`fz_check.sh`, `checks.sh`, `rocq_gate.sh`, `gate.sh`, `ab_skip.sh`,
+`ab_skip.py`).
 
 ## In-place insertion: what the suffix obligation still needs (2026-11-16, branch `speed/insert`, #224)
 

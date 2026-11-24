@@ -290,6 +290,13 @@ theories/GirOrder.v
 theories/GirDeltaSub.v
 theories/GirDelta.v
 theories/GirDeltaOrder.v
+theories/GirDeltaPage.v
+theories/GirDeltaPageSem.v
+theories/GirDeltaPageCode.v
+theories/GirDeltaPageWin.v
+theories/GirDeltaPageStrata.v
+theories/GirDeltaPageNext.v
+theories/GirDeltaPageTick.v
 theories/GirDeltaAggSem.v
 theories/GirDeltaAggCode.v
 theories/GirDeltaAgg.v
@@ -385,8 +392,10 @@ theories/GirWasmSkipWLoad.v
 theories/GirWasmEndToEndWLoad.v
 theories/SymbolsWasm.v
 theories/GirWasmSkipWFused.v
+theories/GirWasmOrdRun.v
 theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v
 theories/GirWasmEndToEndReclaim.v
+theories/GirWasmOrdHost.v
 extraction/WasmBackendAssumptions.v

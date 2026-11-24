@@ -10605,6 +10605,133 @@ val gendo_sts : prog -> ty list list option
 
 val gendo_prog : prog -> prog
 
+type leaf =
+| LCol of int
+| LSub of Big_int_Z.big_int * int
+
+val leaf_col : leaf -> int
+
+val leaf_of : string list -> expr -> leaf option
+
+val leaves_of : string list -> expr -> leaf list option
+
+val covers : int -> leaf list -> bool
+
+val leaf_ty : ty list -> leaf -> ty option
+
+val leaf_ge : int -> ge -> leaf -> ge
+
+val fmap : int -> leaf list -> ge
+
+val smap : int -> leaf list -> ty list -> ge -> ge
+
+val smap_raw : int -> leaf list -> ty list -> ty list -> ge -> ge
+
+val key_at : string -> int -> pat list -> int option
+
+val coll_parts :
+  rule -> ((((((rel * rel) * int) * int) * rel) * int) * leaf list) option
+
+type hsrc =
+| HIn of int
+| HRank
+| HLeaf of int
+
+val count_snds : expr -> int * expr
+
+val bind_of : int -> string -> expr -> int option option
+
+val binds_of :
+  int -> string -> literal list -> ((string * int option) list * literal
+  list) option
+
+val simple_expr : string list -> expr -> bool
+
+val head_src :
+  string list -> (string * int option) list -> expr -> hsrc option
+
+val win_parts :
+  rel -> rel -> int -> int -> rule -> ((((rel * int) * ctree) * ctree) * hsrc
+  list) option
+
+type pspec0 = { ps_hc : rel; ps_hw : rel; ps_in : rel; ps_ka : int;
+                ps_np : int; ps_src : rel; ps_ns : int; ps_ts : ty list;
+                ps_lv : leaf list; ps_kts : ty list; ps_lo : ctree;
+                ps_hi : ctree; ps_hs : hsrc list; ps_hts : ty list }
+
+val reads0 : rule -> rel -> bool
+
+val pspec_of : prog -> rule -> rule -> pspec0 option
+
+val pspecs : prog -> pspec0 list
+
+val pspecs_ok : pspec0 list -> bool
+
+val leaf_eqb : leaf -> leaf -> bool
+
+val leaves_eqb : leaf list -> leaf list -> bool
+
+val coll_is : pspec0 -> rule -> bool
+
+val hsrc_eqb : hsrc -> hsrc -> bool
+
+val hsrcs_eqb : hsrc list -> hsrc list -> bool
+
+val win_is : pspec0 -> rule -> bool
+
+val hs_okb : int -> int -> hsrc list -> bool
+
+val single : rule list -> bool
+
+val list_eq_dec_b : ty list -> ty list -> bool
+
+val pk_okb : reldecl list -> pspec0 list -> rule list list -> bool
+
+val cc_drop : rel -> cctx -> cctx
+
+val kcoll : mstate -> rule list -> rel -> int -> mstate
+
+type kglob = { kg_b : int; kg_p : int; kg_m : int; kg_in : int }
+
+val gmax0 : ge -> ge
+
+val gmin : ge -> ge -> ge
+
+val kprefix : kglob -> ty list -> ge -> ge
+
+val hsrc_ge : int -> hsrc -> ge
+
+val kwin_row : pspec0 -> kglob -> int -> ge -> ge -> ge
+
+val kwin :
+  mstate -> rule list -> pspec0 -> kglob -> int -> int -> mstate option
+
+val kstratum :
+  int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list ->
+  mstate option
+
+val kstrata :
+  int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list list ->
+  mstate option
+
+val knext : pspec0 -> int -> int -> int -> int -> int -> int -> ge list
+
+val knexts : (pspec0 * (int * int)) list -> int -> int -> ge list
+
+val gendk : int -> prog -> gcodec option
+
+val gendk_sts : prog -> ty list list option
+
+val gendkx : int -> prog -> gcodec option
+
+val gendkx_sts : prog -> ty list list option
+
+val gendko : int -> prog -> gcodec option
+
+val gendko_sts : prog -> ty list list option
+
+val gendko_pages : prog -> int
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
@@ -10656,7 +10783,7 @@ val sa_src : sagg -> rel list
 
 val defines : rel list -> rule list -> bool
 
-val reads0 : rel -> rule list -> bool
+val reads1 : rel -> rule list -> bool
 
 val pat_eq_dec : pat -> pat -> bool
 
@@ -10809,6 +10936,7 @@ type gkind =
 | KM
 | KW
 | KD
+| KK
 | KA
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
