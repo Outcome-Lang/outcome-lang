@@ -2427,6 +2427,8 @@ let desktop_rels : (string * (role * sty list) * string) list =
     ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
     ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
     ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
+    ("exec_batch", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec_batch(rid: int, id: int, cmd: str, cwd: str)");
+    ("exec_batch_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_batch_done(rid: int, id: int, code: int, out: str)");
     ("exec_input", (ROutput, [ TyInt; TyInt; TyStr; TyStr; TyStr ]), "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)");
     ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
     ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
@@ -2460,10 +2462,11 @@ let desktop_rels : (string * (role * sty list) * string) list =
 
 (* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
    like ol-dom.js): one event per tick, so at most one fact of each of these,
-   and one host fact. *)
+   and one host fact; except exec_batch_done, which carries every batched
+   command that ended since the last tick, one fact for each id. *)
 let desktop_keys =
   [ ("pty_output", []); ("pty_exit", []); ("pty_stopped", []); ("pty_status", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
-    ("pty_progress", []); ("exec_done", []); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
+    ("pty_progress", []); ("exec_done", []); ("exec_batch_done", [ 1 ]); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
     ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
 
 (* required, like the page's: one process per id, one title per window *)

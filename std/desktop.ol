@@ -10,7 +10,16 @@
 // Windows, /bin/sh -c elsewhere), kills it when the fact goes away, and
 // never restarts one that exited while its fact stayed. A process sees the
 // environment variable OL_PTY=id. A widget shows its terminal (the host's
-// olhost.pty API carries the bytes, which never pass through ticks).
+// olhost.pty API carries the bytes, which never pass through ticks; a page
+// is sent a process's bytes from when a widget of it attaches to it).
+// The host draws only what a window shows: a terminal drawn by a terminal
+// program while its element can be seen, a window's page while the window
+// can be (not minimized); what comes to show is drawn then.
+// A packaged app's own folder is at the end of PATH for what it starts, so
+// `APP cli WORDS...` (the command line: below) is found by the app's name.
+// Its words go to the app as they are; `--json FIELD...` stands for the
+// values those fields have in the JSON object on its input, and such a call
+// (an agent's hook) prints nothing and ends well whatever the answer.
 //
 // What happens in a terminal comes back as events, one per tick:
 //   pty_output(rid, id)              it printed something not caused by typing
@@ -37,6 +46,15 @@
 //                                    returns dropped); code -1: it
 //                                    could not be started, and out says why
 //
+//   exec_batch(rid, id, cmd, cwd)    the same as exec, for many commands at a
+//                                    time (a git status for each worktree):
+//                                    what ended since the last tick comes
+//                                    back in one tick, not one tick for each
+//   exec_batch_done(rid, id, code, out)  one fact for each such command that
+//                                    ended (several in a tick, each with its
+//                                    own id: the key); code and out as
+//                                    exec_done's. Not exec_done: that stays
+//                                    one per tick, for exec and exec_input
 //   exec_input(rid, id, cmd, cwd, stdin)  the same, with stdin as its standard
 //                                    input (a commit message for git commit -F -)
 //   pipe(rid, id, cmd, cwd)          run cmd, and give what it prints (at most
@@ -162,6 +180,8 @@ input  pty_progress(rid: int, id: int, phase: int, pct: int)
 
 output exec(rid: int, id: int, cmd: str, cwd: str)
 input  exec_done(rid: int, id: int, code: int, out: str)
+output exec_batch(rid: int, id: int, cmd: str, cwd: str)
+input  exec_batch_done(rid: int, id: int, code: int, out: str)
 output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)
 output pipe(rid: int, id: int, cmd: str, cwd: str)
 output open_url(rid: int, url: str)

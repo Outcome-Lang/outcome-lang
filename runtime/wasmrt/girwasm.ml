@@ -862,10 +862,20 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
              (* the smallest refused subexpression (binders typed from what
                 they bind, locals numbered 0: typing only) *)
              let cx = { C.c_locals = List.init 64 (fun _ -> C.I32); C.c_data = []; C.c_insts = [] } in
-             let ty_in pl rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
+             let ty_in pl gs rs e = match C.cexp0 pl db gs rs e cx with Some ((t, _), _) -> Some t | None -> None in
              let ty = ty_in blib in
+             if Sys.getenv_opt "OL_WASM_DIAG_DEEP" <> None then
+               Printf.eprintf "diag carried:   the definition: %s
+%!" (ge_str 60 d);
              let elem = function C.YL t | C.YV t | C.YA t -> Some t | _ -> None in
-             let rec probe ?(ty = ty) rs (e : C.ge) : unit =
+             let rec probe ?(ty = ty) gs rs (e : C.ge) : unit =
+               let tyf = ty in
+               let ty = tyf gs in
+               match e with
+               | C.XGLet (a, b) when ty rs a <> None && tyf (gs @ [ (Option.get (ty rs a), 0) ]) rs b = None ->
+                   (* the bound value is the next global *)
+                   probe ~ty:tyf (gs @ [ (Option.get (ty rs a), 0) ]) rs b
+               | _ ->
                let kids : ((C.gty * int) list * C.ge) list =
                  match e with
                  | C.XLet0 (a, b) -> (rs, a) :: (match ty rs a with Some t -> [ ((t, 0) :: rs, b) ] | None -> [])
@@ -895,9 +905,10 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
                  | C.XTup es | C.XPrim (_, es) -> List.map (fun e -> (rs, e)) es
                  | C.XProj (_, _, a) | C.XInl a | C.XInr a -> [ (rs, a) ]
                  | C.XCons (a, b) -> [ (rs, a); (rs, b) ]
+                 | C.XGLet (a, _) -> [ (rs, a) ]
                  | _ -> [] in
                match List.find_opt (fun (rs', k) -> ty rs' k = None) kids with
-               | Some (rs', k) -> probe ~ty rs' k
+               | Some (rs', k) -> probe ~ty:tyf gs rs' k
                | None ->
                    Printf.eprintf "diag carried:   smallest refused: %s
 " (ge_str 4 e);
@@ -906,7 +917,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
 " (ge_str 3 k)
                        (match ty rs' k with Some t -> gty_str t | None -> "?")) kids
              in
-             probe [] d;
+             probe gs [] d;
              List.iter (fun g -> match List.nth_opt gs g with
                | Some (t, _) -> Printf.eprintf "diag carried:   g%d : %s
 " g (gty_str t)
@@ -924,7 +935,7 @@ let diag_carried (k : C.gcodec) ins sts rows : unit =
               | None ->
                   Printf.eprintf "diag carried:   refused even with every primitive typed by prim_rt (a construct the compiler refuses):
 %!";
-                  probe ~ty:(ty_in lib) [] d))
+                  probe ~ty:(ty_in lib) gs [] d))
   in
   go (gi @ gt) 0 c2 k.C.gk_step.C.gp_defs
 
@@ -1724,7 +1735,9 @@ let register_carried ?cache_dir ?sandbox ?fault ?max_memory p k =
    [GirWasmEndToEndW.wasm_compile_w] (genwx's code, unfused),
    [GirWasmSkipWFused.wasm_compile_wf] (the same fused, with its shape check
    [genwxf_checked]), and the shape check [fshape_ok] on [k] fused, the
-   code the skip path runs (genwo's) *)
+   code the skip path runs (genwo's); when [wasm_compile_w] refuses, every
+   instance [proved_lib_st] lacks for its code (and, with OL_WASM_DIAG=1,
+   [diag_carried] on that code) *)
 let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
   if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then begin
     (* why [wasm_compile_w] (or [_wf], with [g] its code) refuses *)
@@ -1750,7 +1763,36 @@ let proved_cover_diag (fuel : int) (p : C.prog) (k : C.gcodec) : unit =
      | Some a, Some b ->
          Printf.eprintf "fuse diag: the fused module is the unfused one: %b
 %!" (a.C.wp_module = b.C.wp_module)
-     | _ -> ())
+     | _ -> ());
+    (* when a composition refuses: every instance [proved_lib_st] lacks for
+       its code (the compile goes on with [mixed_lib]'s instance, so each
+       one shows, as bench/wasmcover does); with OL_WASM_DIAG=1 also
+       [diag_carried] on that code, at the library OL_WASM_LIB selects *)
+    let missing_for (name : string) (g : C.gcodec option) =
+      match g with
+      | None -> ()
+      | Some g -> (
+          match C.relation_schemas (C.ix_prog p) g.C.gk_rels, C.genwx_sts p, C.relation_schemas (C.ix_prog p) g.C.gk_outs with
+          | Some ins, Some sts, Some outs ->
+              let missing = ref [] in
+              let probe = { C.proved_lib_st with C.pl_inst = (fun pr ats ->
+                match C.proved_lib_st.C.pl_inst pr ats with
+                | Some _ as r -> r
+                | None ->
+                    let m = prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]" in
+                    (match C.mixed_lib.C.pl_inst pr ats with
+                     | Some _ as r -> if not (List.mem m !missing) then missing := m :: !missing; r
+                     | None -> None)) } in
+              let ok = C.compile_carried_v probe g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) <> None in
+              Printf.eprintf "fuse diag: %s's code at proved_lib_st, missing instances from mixed_lib: %s; missing [%s]\n%!"
+                name (if ok then "then compiles" else "still refuses") (String.concat " | " (List.rev !missing));
+              if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then begin
+                Printf.eprintf "fuse diag: %s's code, at OL_WASM_LIB's library:\n%!" name;
+                diag_carried g ins sts (outs @ sts @ sts)
+              end
+          | _ -> ()) in
+    if w = None then missing_for "wasm_compile_w" (C.genwx_checked fuel p);
+    if wf = None then missing_for "wasm_compile_wf" (C.genwxf_checked fuel p)
   end
 
 let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
