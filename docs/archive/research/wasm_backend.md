@@ -1135,6 +1135,12 @@ cover the program).
 | feed pages 0, 1, 2, last | 5.0, 4.1, 5.0, 1.9 | 357,588, 320,516, 366,641, 368,757 | 4.1, 5.0, 5.0, 1.9 |
 | feed publish, page, retract, page | 2.1, 6.0, 3.1, 6.0 | 3.1, 322,863, 20.0, 325,643 | 1.9, 4.1, 2.9, 3.1 |
 
+  Blog at N=10k does not run on gend, with or without the kept lists: its
+  first step traps (`unreachable`, at the default 1 GiB Wasm memory, about
+  90 ms in) and still bails at 3.5 GiB (`OL_WASM_MAX_MEMORY`), so
+  appbench reports "Wasm tick bailed (no fallback)" for both gendo and
+  gendko; incr runs it (blog-read pages 6.0, 6.0, 6.0, 1.2).
+
   Blog's page after a publish is not the page: it recomputes `posts_by`
   (count) and `latest` (max) over every post (about 100 ms), and the next
   tick reclaims by host dump and load (`OL_WASM_PROF=1`: 52 reclaims in 208
