@@ -12234,6 +12234,44 @@ val f_tabeq_counts : func
 
 val tabeq_st : prim -> gty list -> (gty * func) option
 
+val f_tolist : func
+
+val f_nil_vec : func
+
+val f_nil_arr : func
+
+val f_nil_l : bool -> func
+
+val f_nil_r : func
+
+val f_nil_rl : func
+
+val f_nil_ll : bool -> func
+
+val f_eq_nil2 : func
+
+val f_eq_nil_l : func
+
+val f_eq_nil_r : func
+
+val listeq_st : prim -> gty list -> (gty * func) option
+
+val ch_pre : instr list
+
+val ch_body : instr list
+
+val f_chars : func
+
+val lw_pre : instr list
+
+val lw_body : instr list
+
+val f_lower : func
+
+val sortw_ready : ty list -> gty list -> bool
+
+val f_cmp_ss : func
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list
@@ -12253,20 +12291,6 @@ val ins_merge : gty list -> instr list
 val ins_types : vt list
 
 val f_insrows : gty -> gty list -> func
-
-val f_tolist : func
-
-val f_nil_vec : func
-
-val f_nil_arr : func
-
-val f_nil_l : bool -> func
-
-val f_nil_r : func
-
-val f_nil_rl : func
-
-val f_nil_ll : bool -> func
 
 val l2a : Big_int_Z.big_int -> instr list
 

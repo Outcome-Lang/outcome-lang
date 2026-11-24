@@ -13,6 +13,7 @@ From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibF
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
 From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosureInst WasmPrimTabEq.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
 
 Theorem st_inst_okF : forall p ats rt f, st_inst p ats = Some (rt, f) ->
@@ -25,6 +26,7 @@ Proof.
   try exact (WasmTabFoldPCall.tabfold_st_okF _ _ _ _ _ H);
   try exact (WasmGroupFoldPCall.gfold_st_okF proved_lib_st _ _ _ _ eq_refl H);
   try exact (WasmPrimTabEq.tabeq_st_okF proved_lib_st _ _ _ _ H);
+  try exact (WasmPrimListEq.listeq_st_okF proved_lib_st _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;
   repeat match goal with E : arr_ptr_ready _ = true |- _ => apply arr_ptr_ready_spec in E as [? [? [? ?]]] end;
@@ -53,7 +55,10 @@ Proof.
         | apply WasmAppendPCall.append_instF; assumption
         | apply WasmPrimCmp.cmp_ii_instF
         | apply WasmPrimCmpRow.cmp_pair_instF
-        | apply WasmClosureInst.closure_instF_arr | apply WasmClosureInst.closure_instF_ref ].
+        | apply WasmClosureInst.closure_instF_arr | apply WasmClosureInst.closure_instF_ref
+        | apply WasmPrimChars.chars_instF | apply WasmPrimLower.lower_instF
+        | apply WasmPrimCmpStr.cmp_ss_instF
+        | apply WasmPrimSortW.sortw_instF; [reflexivity | assumption] ].
 Qed.
 
 Theorem proved_lib_st_okF : lib_okF GirWasm.alloc proved_lib_st.
