@@ -415,15 +415,24 @@ let engine backend p initial f =
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "genw does not cover this program"))
            | ix -> let all = ix = Some "all" in
-             if wasm_order then begin
+             (* the skip path's module (#295, Girwasm.prepare_skip): the
+                proved composition's when it compiles the program, else
+                the code at OL_WASM_LIB's library; OL_WASM_IX=all has no
+                composition (indexes on relations the program changes) *)
+             let prepare order q k =
+               if all then (Girwasm.skip_module := "fallback: OL_WASM_IX=all: no composition"; Girwasm.prepare_carried q k)
+               else Girwasm.prepare_skip ~order fuel p q k in
+             let r = if wasm_order then begin
                Printf.printf "APPBENCH_ORDER reordered_rules=%d\n%!" (reordered p);
                match C.genwo_by all fuel p with
-               | Some k -> Girwasm.proved_cover_diag fuel p k; k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
+               | Some k -> Girwasm.proved_cover_diag fuel p k; k, prepare true (C.ix_prog_by all (C.ord_prog p)) k
                | None -> raise (Refused "genwo does not cover this program")
              end else
                match C.genwx_by all fuel p with
-               | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
-               | None -> raise (Refused "genwx does not cover this program"))
+               | Some k -> Girwasm.proved_cover_diag ~order:false fuel p k; k, prepare false (C.ix_prog_by all p) k
+               | None -> raise (Refused "genwx does not cover this program") in
+             Printf.printf "APPBENCH_SKIP_MODULE %s\n%!" !Girwasm.skip_module;
+             r)
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in
