@@ -1073,6 +1073,68 @@ nothing pays for the extra carried tables (feed's last tick); maintained
 indexes on delta states (step 6: sales' reads after a write); aggregate
 stores (step 4 of the design: tally and ledger reads).
 
+### Status of step 4, `genda` (2026-11-20 to 11-24, branch `speed/gendagg`)
+
+Built and proved for `count` and `sum` aggregates (with their zero rule);
+`min` and `max` are not served yet, so ledger's reads still recompute.
+
+- Semantics (`GirDeltaAggSem.v`): a served aggregate is a collect rule over
+  state relations (`Elab.expand_aggregates`' collect stratum) and its fold
+  stratum. `strip` removes both strata; `tick_strip`: the stripped
+  program's tick with the fold heads' facts among its inputs is the
+  program's. `prs_patch`/`cnt_patch`: the next state's per-group counts and
+  sums are the old ones, less the candidates' old pairs, plus their new
+  ones, where the candidates are P's removed and added facts and the facts
+  a changed fact of a negated relation may reach (`crit_link`, `xrule`).
+- Code (`GirDeltaAggCode.v`, `GirDeltaAgg.v`): each aggregate keeps two
+  flat carried tables, `S` (group, count, sum) and `H` (the fold head's
+  rows). `genda` is gendo's code for the stripped program, with every
+  global at or above the stores moved up (`vsh`) and each fold head's input
+  rows read off its `H`, then one suffix per aggregate (`sgen`): the key
+  table `K` of the changed negated facts, the reached facts `X` (`K` joined
+  with `P`), the candidates before and after, their pairs through the
+  overlays (`pairs_code` under `dsub`), `S` patched by `supd` per pair, and
+  `H` rebuilt from `S` when a pair changed. The load (`lgen`) builds `A`'s
+  table by the collect rule's code, one `S` row per group (sorted), and `H`.
+- Proofs: `GirDeltaAggProof.sgen_ok`; `GirDeltaAggTick.genda_tick_spec`
+  and `genda_load_spec`, stated as gendo's with `crepa` (gendo's `crepd` on
+  the stripped program, then each store's `sinv`); `GirServer` kind `KA`
+  (`gst_tick_spec`, `gst_built_ok` unchanged). All `Print Assumptions`
+  closed.
+- Runtime: with `OL_WASM_SKIP=1 OL_WASM_DELTA=1` the server, girwasm.ml's
+  `prepare_server` and appbench's `wasm-delta` run genda's code (KA);
+  `OL_WASM_AGG=0` (appbench: `wasm-delta-noagg`) runs gendo's (KD).
+
+Measured (binary da28e33, N=1000, `APPBENCH_TICK_US=1`, per-position
+medians of 11 cycles, then the median of 3 benchq launches with the order
+of the two Wasm backends alternating, `speed_pin.sh`, outputs checked
+against the reference evaluator; shared machine: another agent's builds
+and Friendzi runs were going). before = `wasm-delta-noagg` (gendo), after
+= `wasm-delta` (genda), incr in the same launch; us per tick:
+
+| Profile | incr | before (gendo) | after (genda) |
+|---|---|---|---|
+| tally-change | 5.0, 3.8, 5.0, 4.1, 2.1 | 18.8, 76,829, 45,390, 77,156, 45,916 | 3.1, 1.9, 3.1, 1.9, 1.9 |
+| ledger-change | 7.9, 11.0, 8.1, 10.0, 2.1, 2.1 | 6.0, 94,224, 65,733, 98,537, 67,455, 21.9 | 114.0, 92,577, 31,779, 96,200, 33,175, 22.2 |
+| blog-change | 4.1, 11.0, 2.1, 5.0, 6.0, 6.9, 3.1, 2.9 | 4.1, 110,182, 38,808, 28.8, 74,620, 62,163, 25.0, 6.0 | 45.1, 111,349, 19,139, 67.0, 77,598, 46,258, 28.1, 6.0 |
+| sales-change | 4.1, 7.2, 4.1, 7.9, 1.9, 1.9 | 2.1, 65.1, 4.1, 59.1, 1.9, 1.9 | 2.9, 56.0, 4.1, 55.1, 2.1, 1.9 |
+| tally-read, ledger-read | 1.0-1.2 | 1.0-1.9 | 1.0-1.9 |
+
+Reclaims (`OL_WASM_PROF=1`, one launch each): tally 52 in 130 steps (30 ms
+each) before, 0 in 133,185 steps after; ledger 52 in 156 steps before and
+after (59 ms each after): its min and max strata keep genw's list-column
+caches. Sales serves no aggregate (its collect is not a count or sum);
+blog serves `posts_by` (count), not `latest` (max).
+
+- Tally's reads after a write: 1.9 us, under incr's 3.8-4.1.
+- Ledger's reads after a write are unchanged (92-96 ms): min and max are
+  recomputed; the ticks after them halve (66 to 32 ms) since two of the four
+  strata are served. Its writes are slower, 6.0 to 114 us, and blog's
+  publish 4.1 to 45 us: `supd` filters, subtracts and merges the whole `S`
+  per pair, and `H` is rebuilt from `S` (decoding and encoding every row)
+  when any pair changed, so a write costs O(groups) (1,000 accounts).
+- Not done: min and max stores; patching `S` and `H` per changed group.
+
 ### Friendzi on the proved skip path (2026-11-20, branch `speed/fzcover`, #291)
 
 **Both proved compositions compile Friendzi** (`OL_WASM_FUSE_DIAG=1`:
