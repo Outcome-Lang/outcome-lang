@@ -372,7 +372,7 @@ Definition lgen (a : sagg) (tsP kts hts : list ty) (vt : ty) (zrow : option gv) 
   Some ([XPrim PArr [enc_rows qP tsP]]
         ++ map (fun x => XPrim PArr [enc_rows (snd x) (snd (fst x))]) qNs
         ++ [cA;
-            XPrim PArr [XFoldR (XPrim PToList [XGlob gA]) XNil (XCons (srow_of nk fk (XVar 0)) (XVar 1))];
+            XPrim PArr [XPrim (PSortRows (kts ++ [TInt; TInt])) [XFoldR (XPrim PToList [XGlob gA]) XNil (XCons (srow_of nk fk (XVar 0)) (XVar 1))]];
             XPrim PArr [reenc hts (XPrim PToList [hbuild nk fk zrow (XPrim PToList [XGlob (S gA)])])];
             XPrim PLen [XGlob (S (S gA))]]).
 
@@ -432,7 +432,9 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
   let nd := length ds in
   match gp_main (gk_step g'), gp_defs (gk_dump g'), gp_main (gk_dump g'), gk_load g' with
   | XTup items, [], XTup ditems, mk_gprog lds (XTup litems) =>
-    if negb (Nat.eqb (length items) (no + 3 * nc) && Nat.eqb (length ditems) nc && Nat.eqb (length litems) nc) then None else
+    if negb (Nat.eqb (length items) (no + 3 * nc) && Nat.eqb (length ditems) nc && Nat.eqb (length litems) nc &&
+             rstrict (K ++ map (fun j => tld (nc + S j)) (seq 0 ns)) &&
+             forallb (GirFuseView.gok (fun j => Nat.ltb j (nc + length lds))) litems) then None else
     let mv := fun j => if Nat.ltb j (n + nc) then j else j + S ns in
     let gitem := fun j => option_map mv (glob_of (nth j items XBail)) in
     let lia := combine (seq 0 (length l)) l in
