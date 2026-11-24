@@ -1,4 +1,4 @@
-(** * The skip path's Wasm step, composed but for the prefix's provenance (#257)
+(** * The skip path's Wasm step, composed and closed (#257)
 
     [wasm_compile_w]: the skip path's module ([GirSkipWTagged.genwx_checked]'s
     code compiled by [GirWasmKeepView.compile_carried_v] at the proved
@@ -9,14 +9,13 @@
     - [GirWasmCarriedStepV.step_sound_v] at [step_pre_w], with genw's plan
       ([GirWasmSkipWStep.step_plan_w], [plan_ni_w]);
     - its suffix [GirWasmCarriedSuffixView.step_suffix_save_view_fr] with
-      [GirWasmSkipWTables.step_tables_arrays_w];
+      [GirWasmSkipWTables.step_tables_arrays_w] and genw's prefix
+      provenance [GirWasmSkipWDefs.step_prefix_tables_w_proved]
+      ([prefix_tables_v] for genw's prefix: each next table's array fresh
+      or the view of its own carried rows, the arrays apart, other values
+      and outputs outside them), formerly this file's Section hypothesis;
     - the GIR side [GirSkipWTagged.genwx_tagged_tick_spec].
-    The one obligation left is the Section hypothesis
-    [step_prefix_tables_w] ([prefix_tables_v] for genw's prefix: each next
-    table's array fresh or the view of its own carried rows, the arrays
-    apart, other values and outputs outside them), so after the Section
-    the theorems take it as an explicit argument. Not here either: the
-    load of the module (#257 step 5). *)
+    All closed under the global context. The load is [GirWasmEndToEndWLoad]. *)
 From Stdlib Require Import ZArith NArith List Bool Lia Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex
@@ -25,7 +24,7 @@ From OC Require Import Types Order Expr Rules Plan Gir GirGen GirCarried GirInPl
   GirWasmCarriedSuffixTab GirWasmCarriedStateful GirWasmCarriedHost
   WasmLib WasmLibStFoot Carried GirServer CompilerCertificate GirWasmEntry GirWasmEndToEnd
   GirWasmKeepView GirWasmCarriedStepV GirWasmCarriedSuffixView
-  GirWasmLibCongr GirSkipWTagged GirWasmSkipWStep GirWasmSkipWTables.
+  GirWasmLibCongr GirSkipWTagged GirWasmSkipWStep GirWasmSkipWTables GirWasmSkipWDefs.
 Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 60.
@@ -77,17 +76,8 @@ Proof.
   exact (carried_ready_host _ _ _ hp top tail m hp' m' Ready Same A Le).
 Qed.
 
-Section W.
-
-(** The obligation left (#257 step c): genw's prefix provenance. *)
-Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
-  step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
-  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
-  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
-  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
-  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p) (cp_Gs p) [] G []
-    (List.length (c_locals (cp_c1 p))) hp s ->
-  prefix_tables_v q p G vs ws s hp.
+(** genw's prefix provenance ([GirWasmSkipWDefs]), once a Section hypothesis. *)
+Definition step_prefix_tables_w := step_prefix_tables_w_proved.
 
 Lemma w_suffix_save : forall q p F s st, step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
   prefix_ready proved_lib_st q p s st ->
@@ -196,7 +186,6 @@ Proof.
     injection Decode as ->. subst adds dels. auto.
 Qed.
 
-End W.
 
 Timeout 300 Print Assumptions wasm_compile_w_inv.
 Timeout 300 Print Assumptions step_sound_w.

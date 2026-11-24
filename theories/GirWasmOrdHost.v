@@ -370,15 +370,8 @@ Qed.
 
 Section HostWO.
 
-(** The step's open obligation, as [GirWasmEndToEndW]'s Section has it. *)
-Hypothesis step_prefix_tables_w : forall q p F s st hp G vs ws,
-  step_pre_w proved_lib_st q -> plan_static proved_lib_st q p ->
-  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
-  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
-  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
-  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p) (cp_Gs p) [] G []
-    (List.length (c_locals (cp_c1 p))) hp s ->
-  prefix_tables_v q p G vs ws s hp.
+(** The step's prefix obligation is proved since #257
+    ([GirWasmSkipWDefs.step_prefix_tables_w_proved]), so these close. *)
 
 Theorem skip_run_sound_wo : forall fuel p W k kr,
   wasm_compile_w fuel (ord_prog p) = Some W ->
@@ -388,7 +381,7 @@ Theorem skip_run_sound_wo : forall fuel p W k kr,
   exists s_end, ticks_agree fuel p (wp_code W) s evs s_end /\ holds_w W s_end g' m'.
 Proof.
   intros fuel p W k kr Comp Es Er evs s g m g' m' Holds Run.
-  destruct (host_run_sound wasm_compile_w comp_module_w (wasm_step_sound_w step_prefix_tables_w)
+  destruct (host_run_sound wasm_compile_w comp_module_w wasm_step_sound_w
     fuel (ord_prog p) W k kr Comp Es Er evs s g m g' m' Holds Run) as (s_end & Agree & HoldsEnd).
   exists s_end. split; [| exact HoldsEnd].
   exact (ticks_agree_ord fuel p (wp_code W) evs s s_end (holds_w_sorted W s g m Holds) Agree).
@@ -412,7 +405,7 @@ Proof.
     Comp El Es Er Sorted States Loadable G0 Enc Agree Gap Bound Load Run.
   rewrite <- (states_ord p) in States.
   destruct (host_load_run_sound wasm_compile_w comp_module_w wasm_load_sound_w
-    (wasm_step_sound_w step_prefix_tables_w) fuel (ord_prog p) W kl ks kr s g m lim hp base img F sf st
+    wasm_step_sound_w fuel (ord_prog p) W kl ks kr s g m lim hp base img F sf st
     evs g' m' Comp El Es Er Sorted States Loadable G0 Enc Agree Gap Bound Load Run)
     as (Stack & s_end & Agree' & HoldsEnd).
   split; [exact Stack |]. exists s_end. split; [| exact HoldsEnd].

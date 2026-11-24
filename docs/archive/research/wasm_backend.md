@@ -646,7 +646,7 @@ Notes:
 String columns the program reads only by equality are carried as
 integers. Opt-in: `OL_WASM_SYMBOLS=1` on top of `OL_WASM_SKIP=1`
 (`OL_WASM_SYMBOLS_DIAG=1` prints the columns, `=2` the analysis's rounds).
-It stays opt-in until #257's step obligation (`step_prefix_tables_w`) closes.
+It stays opt-in until #257's step obligation (`step_prefix_tables_w`) closes (closed 2026-11-24, #257 part 6).
 
 **The renaming.** `sg` is any involution on values (`sg (sg v) = v`) that
 maps each string of at most 7 bytes to its `pack`: its bytes plus one as
@@ -700,8 +700,8 @@ columns' declared types `TInt`.
   renames inputs and renames results back (`norm (map rnf ...)`).
 - `SymbolsWasm.wasm_run_sound_sym` / `wasm_load_run_sound_sym`:
   `wasm_run_sound_w` / `wasm_load_run_sound_w` for the renamed program's
-  module (`wasm_compile_w fuel (orp ord ps)`), with the same open premise `step_prefix_tables_w` (a Section
-  hypothesis): any number of ticks, renamed back, agree with the program's
+  module (`wasm_compile_w fuel (orp ord ps)`), with the premise `step_prefix_tables_w` (a Section
+  hypothesis until #257 part 6, now closed): any number of ticks, renamed back, agree with the program's
   `tick` (`ticks_agree_sym`).
 
 **The host.** `Girwasm.prepare_symbols` compiles genwo's code of
@@ -781,7 +781,7 @@ columns), inbox (2) and join (2) use symbols; the other apps have none.
 - Composition with `GirServer`: the symbols module is registered under the
   program's own genwx code, so `gst_tick_spec` covers it only through the
   hook. A `KS` kind would carry the renamed tables in the proved dispatch.
-- End to end it waits on #257's `step_prefix_tables_w`, as
+- End to end it waited on #257's `step_prefix_tables_w` (closed, part 6), as
   `wasm_run_sound_w` does.
 
 ### Fusion on the skip path: measured, and its composition proved (2026-11-20, branch `speed/fuseproof`)
@@ -2207,6 +2207,50 @@ epilogue (#259). Equality lookups (#117's second half) not started.
        GirWasmSkipWProv's reduction is generic but for `step_pre_w`.
   - Proof only: no generated code, runtime or extraction change (the
     extraction build.sh regenerates is identical).
+- #257 progress, part 6 (2026-11-24, `speed/wasmproof`; **#257 closed**):
+  the skip path's step is proved. `step_prefix_tables_w` is no longer a
+  hypothesis: `GirWasmSkipWDefs.step_prefix_tables_w_proved` (closed), and
+  `wasm_step_sound_w`, `wasm_run_sound_w`, `wasm_load_run_sound_w`
+  (GirWasmEndToEndW/WLoad) and `SymbolsWasm.wasm_run_sound_sym` /
+  `wasm_load_run_sound_sym` print "Closed under the global context".
+  - H1 (fcd6b9c) and H2/H3's semantic lemmas (GirWasmSkipWOuter, -Rec,
+    -Apart, GirWasmBornLoop, -BornApart; parts 1-5 and the commits after
+    95f27e8) are composed with genw's syntax:
+    - `GirWasmSkipWGen.genw_prov_shape`: each next table's shape
+      (`st_shape`: skip_next's skip tuple, its view, cgk_one's table
+      pipeline over the state's encoded table or cg_head from nothing;
+      `hd_shape`: skip_stratum's skip tuple, its views, cg_heads' pipelines
+      over the head's encoded table or cg_rec's `rec_ds`; `fl_shape`: the
+      last definition), the encoded tables at definitions `[0, n)`, one
+      relation per table (`rf` injective), the load's empty head tables.
+    - `GirWasmSkipWTy`: the encoded tables' types (`enc_rows_ty` exact;
+      `enc_st_ty` the carried table's type, the merge returning its first
+      argument's; `enc_hd_ty`; `load_tab_ty`/`load_head_ty`: the load's
+      checked table types tie a head's declared columns to its carried
+      schema, so the head's encoded table has the carried type).
+    - `GirWasmSkipWDefs`, over Section Outer's definitions run:
+      `st_tout`, `hd_tout`, `fl_tout` (each table's `tout`: carried rows,
+      or born in its skip tuple or encoded table, or the flags row's own
+      definition), `tab_fpre` (`tab_src` and `fpreR` at the end),
+      `tab_owner`, `heads_same` (two heads of one skip tuple: `heads_pair`
+      with `heads_then_pair` / `rec_then_pair`; their encoded tables apart
+      by `tout_apart`) and `tabs_apart` (tables of different owners by
+      `tout_apart`; one skip tuple's two tables are heads, by the tuples'
+      injectivity). `step_prefix_tables_w_proved` splits the step's run
+      (inputs, prologue, definitions, outputs), takes the carried headers
+      at the definitions' end from the step's start (the definitions write
+      above the start's top, the prologue only the count copies) and their
+      separation from `cown`, and composes with `prefix_tables_v_of_prov`.
+  - Not closed: the fused step's copy of the premise
+    (`GirWasmSkipWFused.step_prefix_tables_wf`). Fusion rewrites the step's
+    definitions; the proof above reads genw's skip tuples, encoded tables
+    and `cg_head` chains, so the fused code needs its own shapes (follow-up).
+  - #296: `GirWasmOrdRun.wasm_compile_wo` (genwo's module:
+    `wasm_compile_w fuel (ord_prog p)`, its code `genwo fuel p`, its
+    representation `crepw fuel (ix_prog (ord_prog p))`), with
+    `wasm_step_sound_wo`, `wasm_load_sound_wo`, `wasm_run_sound_wo`,
+    `wasm_load_run_sound_wo` about `tick fuel p`, closed (3ff3e99's file,
+    adapted).
 
 **Proof plan.**
 - Stays inside existing theorems: genm's per-stratum and next-state
