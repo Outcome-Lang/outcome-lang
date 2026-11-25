@@ -1125,20 +1125,62 @@ rounds).
   in the binary searches: `olist` and `okey` copy each scanned window and
   merge it with the overlays (all of P and M for `okey`). Direct scans
   (`ocore`) would avoid the copies but cost locals the compiler cannot
-  give back; symbols (W8) would remove most of the string compares but
-  are not composed with gend.
+  give back. The November 25 run below measures symbols on gend.
 - Open, from #304: locals in `GirWasm.cexp` reused once their scope ends
   (the step's locals would follow its nesting, not its size, and the
   direct scans would fit); `fresh` without the quadratic append (both
-  change the proved compiler); gend on symbols; for many delta states, a
+  change the proved compiler); for many delta states, a
   compaction threshold that keeps P and M small next to keyed windows.
 
-Not done: the Wasm composition for gend's code (#257 states its step
-against genw's frame; gend's step has the same frame plus the overlays,
-so `wasm_compile_d` should follow `GirWasmEndToEndW`); a step that changes
-nothing pays for the extra carried tables (feed's last tick); maintained
-indexes on delta states (step 6: sales' reads after a write); aggregate
-stores (step 4 of the design: tally and ledger reads).
+### Delta integration and Friendzi measurements (2026-11-25)
+
+The server and appbench can run the ordinary and kept-page delta
+generators on symbol-renamed columns. On Friendzi, all 438 generated
+ticks matched the interpreter with and without fusion (20 lobbies, six
+players, two rounds).
+
+The table gives total tick time in ms, excluding startup and outcome
+checks. Each cell is the median of three separately launched, pinned runs
+on a shared host. Each run used eight players per lobby and two rounds.
+The runs alternated backend order. Lower is faster.
+
+| Lobbies | Incremental interpreter | Skip | Skip with symbols | Delta | Delta with symbols |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 52 | 103 | 77 | 99 | 100 |
+| 50 | 498 | 719 | 625 | 900 | 788 |
+
+At 50 lobbies, symbols reduced delta tick time by 12%. Delta with symbols
+still took 1.58 times the interpreter's tick time. At 10 lobbies the
+one-millisecond difference between the delta modes gives no evidence of
+a speedup.
+
+At 50 lobbies the instrumented Wasm modules each ran all 1,378 ticks.
+Estimated instructions fell from 4.13 billion to 1.82 billion with
+symbols. Library function 1 fell from 2.15 billion to 23.8 million.
+With symbols, the largest remaining sites included the merge in step
+definition 747 (218 million) and the integer-triple row merge primitive
+(174 million). These counts come from separate instrumented runs.
+
+For #305, `GirDeltaTagged.delta_tagged_tick` connects both delta
+generators' tagged carried tables to the interpreter tick, including the
+outputs, added facts and deleted facts. `delta_rep_length` establishes
+their carried-table count. Both lemmas are closed under the global
+context. The emitted Wasm still needs a proof of the origin of each
+returned table reference or fresh allocation, followed by the load,
+step and run theorems and the runtime path selecting that exact module.
+Feed still pays for the extra carried tables on an unchanged tick.
+Sales still needs the step 6 maintained indexes for reads after a write.
+
+The integrated runtime passed 20 app profiles in each of five settings
+(unfused, fused, pages disabled, symbols, fused with symbols). The
+strict skip path replayed all 18 recorded programs with matching output
+digests and zero traps. It compiled 13 programs unfused and 10 fused.
+Four unfused refusals had carried list columns: arena (`lines#agg1`),
+guestbook (`overall.used#agg2` and `per_name.used#agg1`), pad
+(`count#agg1`) and shop (`total#agg1`). The fifth, textproc, needs
+proved instances for byte, slice, find, repeat, split and string-list
+reverse. Fusing also refused epochs, grid and todo. Refused programs
+ran on the interpreter.
 
 ### Status of step 4, `genda` (2026-11-20 to 11-24, branch `speed/gendagg`)
 
@@ -1168,7 +1210,7 @@ Built and proved for `count` and `sum` aggregates (with their zero rule);
   the stripped program, then each store's `sinv`); `GirServer` kind `KA`
   (`gst_tick_spec`, `gst_built_ok` unchanged). All `Print Assumptions`
   closed.
-- Runtime: with `OL_WASM_SKIP=1 OL_WASM_DELTA=1` the server, girwasm.ml's
+- Runtime before the page composition: with `OL_WASM_SKIP=1 OL_WASM_DELTA=1` the server, girwasm.ml's
   `prepare_server` and appbench's `wasm-delta` run genda's code (KA);
   `OL_WASM_AGG=0` (appbench: `wasm-delta-noagg`) runs gendo's (KD).
 
@@ -1202,14 +1244,16 @@ blog serves `posts_by` (count), not `latest` (max).
   when any pair changed, so a write costs O(groups) (1,000 accounts).
 - Not done: min and max stores; patching `S` and `H` per changed group.
 
-With step 5 merged (perf/speed 3a2e0ae into `speed/gendagg`), the two
-kinds coexist in `GirServer.gkind` (`KK`, `KA`). Priority under
-`OL_WASM_SKIP=1 OL_WASM_DELTA=1` (server.ml's `gen_mode`, girwasm.ml's
-`prepare_server`, appbench's `wasm-delta`): `KA` when genda serves at least
-one aggregate of the program (`saggs p <> []`, unless `OL_WASM_AGG=0`);
-else `KK` when gendko covers it (unless `OL_WASM_PAGE=0`); else `KD`. A
-program with both (blog) then gets the stores but not the kept pages until
-genda runs on gendko's code (next step).
+As of November 25, `gendak` composes aggregate stores with ordered pages.
+With `OL_WASM_SKIP=1 OL_WASM_DELTA=1`, the server and appbench prefer the
+aggregate generator when it can serve a count or sum. They use `KAK`
+(`gendak`) with pages enabled and `KA` (`genda`) with
+`OL_WASM_PAGE=0`. When aggregates are disabled (`OL_WASM_AGG=0`) or the
+aggregate generator declines, they try `KK` (`gendko`) if pages are
+enabled, then `KD` (`gendo`). Blog can now keep both its page and its
+author counts. A server regression test exercises all four settings
+through publish, author, page and retract ticks.
+
 ### Status of step 5, kept ordered lists: `gendk` (2026-11-24, branch `speed/gendpage`, #282)
 
 Built and proved, opt-in with gend: `OL_WASM_SKIP=1 OL_WASM_DELTA=1` runs
