@@ -95,6 +95,13 @@ let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
    design). Opt-in as gendo is. *)
 let page_on = delta_on && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
 
+(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.genda]'s code
+   when the program has an aggregate it serves ([GirDeltaAgg.saggs]),
+   gendo's for the program without its served count and sum aggregates,
+   with their fold heads kept in carried stores patched from the state's
+   delta (step 4; GirDeltaAggTick.genda_tick_spec, genda_load_spec). *)
+let agg_on = delta_on && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
+
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
    array result that is its table's own untouched rows keeps its low-water
    word, so its strings are not checked again. Its step theorem is proved
@@ -1111,8 +1118,11 @@ let with_compile_gc f =
   end
 
 (* the module of a gcodec's three programs *)
-let carried_module (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
-  match schemas p k.C.gk_rels, carried_schemas p k, schemas p k.C.gk_outs with
+let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
+  (* [sts]: the carried tables' columns when the codec has tables the
+     program's relations do not tell ([GirDeltaAgg.genda_sts]) *)
+  let carried = match sts with Some l -> Some l | None -> carried_schemas p k in
+  match schemas p k.C.gk_rels, carried, schemas p k.C.gk_outs with
   | Some ins, Some sts, Some outs -> (
       (* each carried table's added and removed rows: a table with a list
          column is one of genw's cache tables, which add and remove none,
@@ -1290,11 +1300,11 @@ let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list l
       Ok (b, w.C.wp_ins, w.C.wp_sts, w.C.wp_outs @ w.C.wp_sts @ w.C.wp_sts)
   | None -> Error "the encoder refuses the module"
 
-let compile_carried ?cache_dir ?theorem p k =
+let compile_carried ?cache_dir ?theorem ?sts p k =
   (* Cache directories are operator-owned admission artifacts, never uploads.
      Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
   let cache_dir = match cache_dir with Some _ -> cache_dir | None -> Sys.getenv_opt "OL_WASM_CACHE" in
-  let generated () = match theorem with Some w -> theorem_module w | None -> carried_module p k in
+  let generated () = match theorem with Some w -> theorem_module w | None -> carried_module ?sts p k in
   let cached_module = match cache_dir with
     | None -> generated ()
     | Some dir ->
@@ -1869,9 +1879,9 @@ let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
    evicted instance is an instantiation, not a reload from disk. The module
    holds code only; every instance made from it has its own store and memory.
    [proved]: [compiled] is a proved composition's module
-   ([instantiate_carried]'s [proved]). *)
-let prepare_carried ?cache_dir ?theorem ?(proved = proved_only) p k =
-  let* compiled = compile_carried ?cache_dir ?theorem p k in
+   ([instantiate_carried]'s [proved]). [sts]: as [carried_module]'s. *)
+let prepare_carried ?cache_dir ?theorem ?sts ?(proved = proved_only) p k =
+  let* compiled = compile_carried ?cache_dir ?theorem ?sts p k in
   Ok (k, compiled, None, proved)
 
 (* OL_WASM_SYMBOLS=1, on top of OL_WASM_SKIP=1 (W8; opt-in, UNPROVED end
@@ -2143,7 +2153,13 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   else if skip_strict && (delta_on || symbols_on) then
     Error "OL_WASM_SKIP=proved: OL_WASM_DELTA / OL_WASM_SYMBOLS select a module no theorem covers"
   else if delta_on then
-    (* unless OL_WASM_PAGE=0, gendko's code (the server's KK), else gendo's (KD) *)
+    (* the server's priority (server.ml's gen_mode): unless OL_WASM_AGG=0,
+       genda's code (KA) when it serves an aggregate of the program; else,
+       unless OL_WASM_PAGE=0, gendko's (KK) when it covers the program; else
+       gendo's (KD) *)
+    match (if agg_on && C.saggs p <> [] then C.genda fuel p else None) with
+    | Some k -> prepare_carried ?cache_dir ?sts:(C.genda_sts p) (C.genda_prog p) k
+    | None ->
     match (if page_on then C.gendko fuel p else None) with
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
     | None ->

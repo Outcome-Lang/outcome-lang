@@ -297,6 +297,11 @@ theories/GirDeltaPageWin.v
 theories/GirDeltaPageStrata.v
 theories/GirDeltaPageNext.v
 theories/GirDeltaPageTick.v
+theories/GirDeltaAggSem.v
+theories/GirDeltaAggCode.v
+theories/GirDeltaAgg.v
+theories/GirDeltaAggProof.v
+theories/GirDeltaAggTick.v
 theories/GirServer.v
 theories/Symbols.v
 theories/SymbolsGir.v

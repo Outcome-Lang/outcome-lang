@@ -399,18 +399,28 @@ let engine backend p initial f =
              (match C.gend fuel p with
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "gend does not cover this program"))
-           | _ when Girwasm.page_on ->
-             (* with OL_WASM_DELTA=1, unless OL_WASM_PAGE=0:
-                GirDeltaPage.gendko's code, gendo's with kept ordered lists
-                for pages *)
+           | _ when Girwasm.delta_on ->
+             (* the server's priority (server.ml's gen_mode, Girwasm.prepare_server):
+                unless OL_WASM_AGG=0, GirDeltaAgg.genda's code (gendo's for the
+                program without its served count and sum aggregates, their fold
+                heads kept in carried stores) when it serves an aggregate; else,
+                unless OL_WASM_PAGE=0, GirDeltaPage.gendko's (gendo's with kept
+                ordered lists for pages) when it covers the program; else gendo's *)
              if Sys.getenv_opt "OL_WASM_PAGE_DIAG" = Some "1" then
                Printf.printf "APPBENCH_PAGES %d\n%!" (C.gendko_pages p);
-             (match C.gendko fuel p with
-              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
-              | None -> raise (Refused "gendko does not cover this program"))
-           | _ when Girwasm.delta_on ->
-             (match C.gendo fuel p with
-              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
+             let served = if Girwasm.agg_on then List.length (C.saggs p) else 0 in
+             Printf.printf "APPBENCH_AGG served=%d\n%!" served;
+             (match (if served > 0 then C.genda fuel p else None) with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=genda\n%!";
+                  k, Girwasm.prepare_carried ?sts:(C.genda_sts p) (C.genda_prog p) k
+              | None ->
+              match (if Girwasm.page_on then C.gendko fuel p else None) with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=gendko\n%!";
+                  k, Girwasm.prepare_carried (C.gendo_prog p) k
+              | None ->
+              match C.gendo fuel p with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=gendo\n%!";
+                  k, Girwasm.prepare_carried (C.gendo_prog p) k
               | None -> raise (Refused "gendo does not cover this program"))
            | _ when Girwasm.symbols_on ->
              (* OL_WASM_SYMBOLS=1: the renamed program's module under the

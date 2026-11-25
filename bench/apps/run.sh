@@ -50,7 +50,7 @@ for n in "${scales[@]}"; do
   for profile in "${profiles[@]}"; do
     [[ "$profile" =~ ^[a-z-]+$ ]] || { echo 'invalid profile' >&2; exit 2; }
     for backend in "${backends[@]}"; do
-      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0; page=""; reuse=""
+      kind="$backend"; fuse=1; cache=0; lib="${OL_WASM_LIB:-}"; skip=0; ix=1; ord=""; delta=0; agg=""; page=""; reuse=""
       case "$backend" in
         native|ref|incr|wasm) ;;
         wasm-rc) kind=wasm; fuse=rc; cache=1 ;;
@@ -85,6 +85,9 @@ for n in "${scales[@]}"; do
         # tick's inputs first; unfused / fused
         wasm-delta) kind=wasm; fuse=0; skip=1; delta=1 ;;
         wasm-delta-fused) kind=wasm; fuse=1; skip=1; delta=1 ;;
+        # the same without aggregate stores (gendo's code, not GirDeltaAgg.genda's)
+        wasm-delta-noagg) kind=wasm; fuse=0; skip=1; delta=1; agg=0 ;;
+        wasm-delta-fused-noagg) kind=wasm; fuse=1; skip=1; delta=1; agg=0 ;;
         # the same without the kept page lists (GirDeltaOrder.gendo, not
         # GirDeltaPage.gendko: OL_WASM_PAGE=0)
         wasm-delta-nopage) kind=wasm; fuse=0; skip=1; delta=1; page=0 ;;
@@ -96,7 +99,7 @@ for n in "${scales[@]}"; do
       log="$backend-$profile-$n.log"
       echo "Running $backend $profile scale=$n ($mode)"
       rc=0
-      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} OL_WASM_DELTA="$delta" \
+      timeout "$limit" env OL_GEN=1 OL_GEN_KIND=w OL_WASM_FUSE="$fuse" OL_WASM_REACH_CACHE="$cache" OL_WASM_SKIP="$skip" OL_WASM_IX="$ix" ${ord:+OL_WASM_ORDER="$ord"} OL_WASM_DELTA="$delta" ${agg:+OL_WASM_AGG="$agg"} \
         ${page:+OL_WASM_PAGE="$page"} ${lib:+OL_WASM_LIB="$lib"} ${reuse:+OL_WASM_OUT_REUSE="$reuse"} "$exe" "$kind" "$profile" "$n" "${args[@]}" > "$out/$log" 2>&1 || rc=$?
       cat "$out/$log"
       printf '%s\t%s\t%s\t%s\t%s\n' "$backend" "$profile" "$n" "$rc" "$log" >> "$out/manifest.tsv"
