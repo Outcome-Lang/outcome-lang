@@ -604,11 +604,12 @@ let wasm_delta = wasm_skip && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 let wasm_page = wasm_delta && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
 
 (* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.gendak]'s code
-   (KAK, or KA without page lists; girwasm.ml's agg_on): gendko's (kept page lists), or gendo's when
+   (KAK, or KA without page lists; girwasm.ml's agg_on): gendko's (kept
+   page lists), or gendo's when
    gendko does not cover the program, with the served aggregates kept in
    stores, when the program has an aggregate it serves
-   ([GirDeltaAgg.saggs]). The priority: KA when it serves an aggregate of
-   the program, else KK when gendko covers it, else KD. *)
+   ([GirDeltaAgg.saggs]). If the aggregate generator declines, try KK
+   with pages enabled, then KD. *)
 let wasm_agg = wasm_delta && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
 
 (* false: no generated code, whatever is linked (for tests) *)

@@ -409,3 +409,15 @@
 (rule
  (alias runtest)
  (action (setenv OL_GEN check (setenv OL_WASM_SKIP proved (run %{exe:wasm_skip.exe})))))
+
+(test
+ (name wasm_delta_select)
+ (modules wasm_delta_select)
+ (libraries oc_core ollang olc wasmrt girwasm)
+ (action
+  (setenv OL_GEN check (setenv OL_GEN_KIND w (setenv OL_WASM_SKIP 1 (setenv OL_WASM_DELTA 1
+   (progn
+    (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KAK)))
+    (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
+    (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
+    (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))
