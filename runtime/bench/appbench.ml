@@ -207,11 +207,22 @@ let tally n changing =
 
 (* count/sum/min/max per account, kept for every account (N accounts of
    100 lines); one amount changes. *)
-let ledger n changing =
+let ledger n profile =
   let size = 100 * n in
-  let trace = if changing then
-      [Amount (0,1000); Stats 0; Amount (0,amount 0); Stats 0; Amount (0,-1); Amount (size,10)]
-    else List.map (fun c -> Stats c) (selected n @ [n]) in
+  let trace = match profile with
+    | `Read -> List.map (fun c -> Stats c) (selected n @ [n])
+    | `Spread ->
+      (* Accumulate distinct group updates long enough to compact their
+         overlays, then restore every original amount for the next cycle. *)
+      let count = min n 96 in
+      let ids = List.init count (fun i -> i * (n - 1) / max 1 (count - 1)) in
+      List.map (fun id -> Amount (id,1000)) ids @ [Stats (n-1)] @
+      List.map (fun id -> Amount (id,amount id)) ids @ [Stats (n-1)]
+    | (`First | `Last) as position ->
+      let id = if position = `Last then size - 1 else 0 in
+      let account = id mod n in
+      [Amount (id,1000); Stats account; Amount (id,amount id); Stats account; Amount (id,-1); Amount (size,10)]
+  in
   {app="ledger"; trace=Array.of_list trace; native=(fun () ->
     let prices = Array.init size amount in
     let totals = Array.make n 0 in
@@ -319,11 +330,13 @@ let join n good =
 
 let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
   "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke";
-  "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "feed-read"; "feed-change";
+  "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "ledger-change-last"; "ledger-change-spread";
+  "feed-read"; "feed-change";
   "join-good"; "join-bad"; "blog-read"; "blog-change"]
 let fixture name n = match name with
   | "tally-read" -> tally n false | "tally-change" -> tally n true
-  | "ledger-read" -> ledger n false | "ledger-change" -> ledger n true
+  | "ledger-read" -> ledger n `Read | "ledger-change" -> ledger n `First
+  | "ledger-change-last" -> ledger n `Last | "ledger-change-spread" -> ledger n `Spread
   | "feed-read" -> feed n false | "feed-change" -> feed n true
   | "blog-read" -> blog n false | "blog-change" -> blog n true
   | "join-good" -> join n true | "join-bad" -> join n false

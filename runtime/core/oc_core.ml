@@ -47223,11 +47223,10 @@ let rec kstrata fuel d pK ms = function
 | rs :: ss' ->
   obind (kstratum fuel d pK ms rs) (fun ms' -> kstrata fuel d pK ms' ss')
 
-(** val ordered_next :
-    int -> leaf list -> ty list -> ty list -> int -> int -> int -> int -> int
-    -> int -> ge list **)
+(** val ordered_patch :
+    ty list -> int -> int -> int -> int -> ge -> ge -> ge list **)
 
-let ordered_next n0 lv ts kts kb kp km ga gl g =
+let ordered_patch kts kb kp km g added0 removed0 =
   let gR = add g (Stdlib.Int.succ 0) in
   let gPl = add g (Stdlib.Int.succ (Stdlib.Int.succ 0)) in
   let gMl = add g (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))) in
@@ -47252,11 +47251,11 @@ let ordered_next n0 lv ts kts kb kp km ga gl g =
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       0))))))))
   in
-  (smap_raw n0 lv ts kts (XGlob ga)) :: ((smap_raw n0 lv ts kts (XGlob gl)) :: ((XPrim
-  ((PMergeRows kts), ((XPrim ((PMinusRows kts), ((XPrim (PToList, ((XGlob
-  kp) :: []))) :: ((XGlob gR) :: [])))) :: ((XPrim ((PMinusRows kts), ((XGlob
-  g) :: ((XPrim (PToList, ((XGlob km) :: []))) :: [])))) :: [])))) :: ((XPrim
-  ((PMinusRows kts), ((XPrim ((PMergeRows kts), ((XPrim (PToList, ((XGlob
+  added0 :: (removed0 :: ((XPrim ((PMergeRows kts), ((XPrim ((PMinusRows
+  kts), ((XPrim (PToList, ((XGlob kp) :: []))) :: ((XGlob
+  gR) :: [])))) :: ((XPrim ((PMinusRows kts), ((XGlob g) :: ((XPrim (PToList,
+  ((XGlob km) :: []))) :: [])))) :: [])))) :: ((XPrim ((PMinusRows kts),
+  ((XPrim ((PMergeRows kts), ((XPrim (PToList, ((XGlob
   km) :: []))) :: ((XPrim ((PMinusRows kts), ((XGlob gR) :: ((XPrim (PToList,
   ((XGlob kp) :: []))) :: [])))) :: [])))) :: ((XGlob
   g) :: [])))) :: ((XMatchL ((XGlob gR), (XMatchL ((XGlob g), (XGlob kp),
@@ -47271,6 +47270,14 @@ let ordered_next n0 lv ts kts kb kp km ga gl g =
   (XGlob gMa))) :: ((XPrim ((PBin OAdd), ((XPrim (PLen, ((XGlob
   gB') :: []))) :: ((XPrim (PLen, ((XGlob
   gP') :: []))) :: [])))) :: []))))))))))
+
+(** val ordered_next :
+    int -> leaf list -> ty list -> ty list -> int -> int -> int -> int -> int
+    -> int -> ge list **)
+
+let ordered_next n0 lv ts kts kb kp km ga gl g =
+  ordered_patch kts kb kp km g (smap_raw n0 lv ts kts (XGlob ga))
+    (smap_raw n0 lv ts kts (XGlob gl))
 
 (** val knext :
     pspec0 -> int -> int -> int -> int -> int -> int -> ge list **)
@@ -49061,7 +49068,7 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
       let width1 =
         if overlays
         then Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-               (Stdlib.Int.succ 0)))
+               (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
         else Stdlib.Int.succ (Stdlib.Int.succ 0)
       in
       let ns = mul width1 (length l0) in
@@ -49210,9 +49217,22 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
                                             ag_negs = ngs })))))
                              lia))
                          (fun ags ->
+                         let nonempty1 = fun ag ->
+                           if overlays
+                           then XPrim ((PBin OLt), ((XPrim (PLen, ((XGlob
+                                  (add ag.ag_S (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: []))) :: ((XPrim
+                                  ((PBin OAdd), ((XPrim (PLen, ((XGlob
+                                  ag.ag_H) :: []))) :: ((XPrim (PLen, ((XGlob
+                                  (add ag.ag_S (Stdlib.Int.succ
+                                    (Stdlib.Int.succ (Stdlib.Int.succ
+                                    (Stdlib.Int.succ 0)))))) :: []))) :: [])))) :: [])))
+                           else ne_tab ag.ag_H
+                         in
                          let q0 =
                            List.map (fun iag -> ((ri (sa_h (snd (fst iag)))),
-                             (ne_tab (snd iag).ag_H))) (combine lia ags)
+                             (nonempty1 (snd iag)))) (combine lia ags)
                          in
                          let rp =
                            List.map (fun iag -> ((ri (sa_h (snd (fst iag)))),
@@ -49264,145 +49284,123 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
                                     l0))
                                 (forallb (fun ag -> apart_b ag.ag_negs) ags))
                          then None
-                         else obind
-                                (fold_left (fun acc iag ->
-                                  obind acc (fun sb ->
-                                    let a = snd (fst iag) in
-                                    let ag = snd iag in
-                                    obind
-                                      (match cols d (sa_sh a).sh_rel with
-                                       | Some l1 ->
-                                         (match l1 with
-                                          | [] -> None
-                                          | t0 :: ts -> Some (t0 :: ts))
-                                       | None -> None)
-                                      (fun tsP ->
-                                      obind (a_types d a) (fun kv ->
-                                        let zrow =
-                                          match sa_zero a with
-                                          | Some c -> enc c
-                                          | None -> None
-                                        in
-                                        obind (cols d (sa_h a)) (fun hts ->
-                                          obind
-                                            (step_store a tsP (fst kv) hts
-                                              (snd kv) zrow ag
-                                              (add
-                                                (add
-                                                  (add (add n0 nc)
-                                                    (Stdlib.Int.succ ns))
-                                                  nd)
-                                                (length sb)))
-                                            (fun code0 -> Some
-                                            (List.append sb code0)))))))
-                                  (combine lia ags) (Some []))
-                                (fun sfx ->
-                                let bases =
+                         else let emit0 = fun iag offset ->
+                                let a = snd (fst iag) in
+                                let ag = snd iag in
+                                obind
+                                  (match cols d (sa_sh a).sh_rel with
+                                   | Some l1 ->
+                                     (match l1 with
+                                      | [] -> None
+                                      | t0 :: ts -> Some (t0 :: ts))
+                                   | None -> None)
+                                  (fun tsP ->
+                                  obind (a_types d a) (fun kv ->
+                                    let zrow =
+                                      match sa_zero a with
+                                      | Some c -> enc c
+                                      | None -> None
+                                    in
+                                    obind (cols d (sa_h a)) (fun hts ->
+                                      step_store a tsP (fst kv) hts (snd kv)
+                                        zrow ag
+                                        (add
+                                          (add
+                                            (add (add n0 nc) (Stdlib.Int.succ
+                                              ns))
+                                            nd)
+                                          offset))))
+                              in
+                              let bases =
+                                List.map (fun iag ->
+                                  fold_left (fun acc _ -> add acc sgen_len)
+                                    (firstn (fst (fst iag)) ags)
+                                    (add
+                                      (add (add n0 nc) (Stdlib.Int.succ ns))
+                                      nd))
+                                  (combine lia ags)
+                              in
+                              obind
+                                (if overlays
+                                 then fold_left (fun acc iag ->
+                                        obind acc (fun pair ->
+                                          let sb = fst pair in
+                                          obind (emit0 iag (length sb))
+                                            (fun code0 ->
+                                            if (<=) width1 (length code0)
+                                            then let start =
+                                                   add
+                                                     (add
+                                                       (add
+                                                         (add (add n0 nc)
+                                                           (Stdlib.Int.succ
+                                                           ns))
+                                                         nd)
+                                                       (length sb))
+                                                     (sub (length code0)
+                                                       width1)
+                                                 in
+                                                 Some
+                                                 ((List.append sb code0),
+                                                 (List.append (snd pair)
+                                                   (List.map (fun x -> XGlob
+                                                     x) (seq start width1))))
+                                            else None)))
+                                        (combine lia ags) (Some ([], []))
+                                 else obind
+                                        (fold_left (fun acc iag ->
+                                          obind acc (fun sb ->
+                                            obind (emit0 iag (length sb))
+                                              (fun code0 -> Some
+                                              (List.append sb code0))))
+                                          (combine lia ags) (Some []))
+                                        (fun sb -> Some (sb,
+                                        (List.concat_map (fun bx -> (XGlob
+                                          (add (fst bx) (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ 0)))))))))) :: ((XGlob
+                                          (add (fst bx) (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            (Stdlib.Int.succ (Stdlib.Int.succ
+                                            0))))))))))) :: []))
+                                          (combine bases ags)))))
+                                (fun suffix ->
+                                let sfx = fst suffix in
+                                let snext = snd suffix in
+                                let heads0 =
                                   List.map (fun iag ->
-                                    fold_left (fun acc _ ->
-                                      add acc
-                                        (if overlays
-                                         then Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                (Stdlib.Int.succ
-                                                0))))))))))))))
-                                         else sgen_len))
-                                      (firstn (fst (fst iag)) ags)
-                                      (add
-                                        (add (add n0 nc) (Stdlib.Int.succ ns))
-                                        nd))
-                                    (combine lia ags)
+                                    let j = ri (sa_h (snd (fst iag))) in
+                                    let ag = snd iag in
+                                    { ov_b =
+                                    (add
+                                      (add (add n0 nc) (Stdlib.Int.succ ns))
+                                      j);
+                                    ov_p =
+                                    (add ag.ag_S (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ 0)))));
+                                    ov_m =
+                                    (add ag.ag_S (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      (Stdlib.Int.succ (Stdlib.Int.succ
+                                      0))))));
+                                    ov_ts = (hts_of j) }) (combine lia ags)
                                 in
-                                let snext =
-                                  List.concat_map (fun bx ->
-                                    let b0 = fst bx in
-                                    if overlays
-                                    then (XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))))) :: ((XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0)))))))))))))) :: ((XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))))))) :: ((XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0)))))))))))))))) :: [])))
-                                    else (XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0)))))))))) :: ((XGlob
-                                           (add b0 (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))) :: []))
-                                    (combine bases ags)
+                                let read_heads = fun es ->
+                                  if overlays
+                                  then List.map (dsub heads0) es
+                                  else es
                                 in
-                                let vs =
-                                  List.map
-                                    (vsh q0 (add n0 nc) (Stdlib.Int.succ ns))
+                                let vs = fun es ->
+                                  read_heads
+                                    (List.map
+                                      (vsh q0 (add n0 nc) (Stdlib.Int.succ
+                                        ns))
+                                      es)
                                 in
                                 let step0 = { gp_defs =
                                   (List.append ((XIf0
@@ -49411,8 +49409,9 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
                                          ags)),
                                     XBail, (XConst GU))) :: [])
                                     (List.append
-                                      (vmapr q0 rp (add n0 nc)
-                                        (Stdlib.Int.succ ns) ds)
+                                      (read_heads
+                                        (vmapr q0 rp (add n0 nc)
+                                          (Stdlib.Int.succ ns) ds))
                                       sfx));
                                   gp_main = (XTup
                                   (List.append (vs (firstn no items))
@@ -49473,7 +49472,9 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
                                         add acc
                                           (if overlays
                                            then add (Stdlib.Int.succ
-                                                  (Stdlib.Int.succ 0))
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ 0))))
                                                   (lgen_len
                                                     (length
                                                       (negs (sa_sh a).sh_rest)))
@@ -49509,7 +49510,22 @@ let genda_with overlays step_store load_store l0 bgen fuel p =
                                                (Stdlib.Int.succ
                                                (Stdlib.Int.succ
                                                (Stdlib.Int.succ
-                                               (Stdlib.Int.succ 0)))))))) :: [])))
+                                               (Stdlib.Int.succ 0)))))))) :: ((XGlob
+                                             (add i (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0))))))))) :: ((XGlob
+                                             (add i (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0)))))))))) :: [])))))
                                       else (XGlob
                                              (add i (Stdlib.Int.succ
                                                (Stdlib.Int.succ 0)))) :: ((XGlob
@@ -77590,21 +77606,52 @@ let extreme_base_window mx n0 base removed0 =
   (lo, hi, XNil, (XCons ((item (XGlob base) (XVar 0)), (XVar (Stdlib.Int.succ
   0)))))))))))
 
-(** val extreme_patch : extreme -> int -> int -> ge **)
+(** val affected_groups : ty list -> int -> int -> int -> int -> ge **)
 
-let extreme_patch e h b0 =
+let affected_groups ts base plus minus keys0 =
+  let window = fun t0 -> extreme_range (length ts) t0 (XVar 0) XNil in
+  let rows0 = XPrim ((PMergeRows ts), ((XPrim ((PMinusRows ts),
+    ((window base) :: ((window minus) :: [])))) :: ((window plus) :: [])))
+  in
+  XFoldR ((XGlob keys0), XNil, (XLet0 ((XProj ((Stdlib.Int.succ 0), 0, (XVar
+  0))), (XFoldR (rows0, (XVar (Stdlib.Int.succ (Stdlib.Int.succ 0))), (XCons
+  ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))))
+
+(** val patch_groups :
+    ty list -> int -> int -> int -> int -> int -> int -> ge list **)
+
+let patch_groups ts base plus minus g before after0 =
+  ordered_patch ts base plus minus g (XPrim ((PMinusRows ts), ((XGlob
+    after0) :: ((XGlob before) :: [])))) (XPrim ((PMinusRows ts), ((XGlob
+    before) :: ((XGlob after0) :: []))))
+
+(** val extreme_step_heads : extreme -> aglob -> int -> ge list **)
+
+let extreme_step_heads e ag b0 =
   let ts = e.ex_types in
   let n0 = length ts in
+  let hts = TInt :: (TInt :: []) in
   let keys0 = fun rows0 acc -> XFoldR (rows0, acc, (XCons ((XTup ((XProj (n0,
     0, (XVar 0))) :: [])), (XVar (Stdlib.Int.succ 0)))))
   in
   let dirty0 = XPrim ((PSortRows (TInt :: [])),
     ((keys0 (XGlob b0) (keys0 (XGlob (add b0 (Stdlib.Int.succ 0))) XNil)) :: []))
   in
-  let old = XFoldR ((XVar 0), XNil, (XLet0 ((XProj ((Stdlib.Int.succ 0), 0,
-    (XVar 0))),
-    (extreme_range (Stdlib.Int.succ (Stdlib.Int.succ 0)) h (XVar 0) (XVar
-      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))
+  let h = ag.ag_H in
+  let hp =
+    add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0))))
+  in
+  let hm =
+    add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+  in
+  let old =
+    affected_groups hts h hp hm
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))
   in
   let range = fun t0 -> extreme_range n0 t0 (XVar 0) XNil in
   let group_rows = XPrim ((PMergeRows ts), ((XPrim ((PMinusRows ts),
@@ -77634,20 +77681,256 @@ let extreme_patch e h b0 =
   let last0 =
     if e.ex_max then one_less (size0 (XVar 0)) else int Big_int_Z.zero_big_int
   in
-  let fresh1 = XFoldR ((XVar 0), XNil, (XLet0 ((XProj ((Stdlib.Int.succ 0),
-    0, (XVar 0))), (XLet0 ((XPrim (PArr, (group_rows :: []))), (XIf0
+  let fresh1 = XFoldR ((XGlob
+    (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))))),
+    XNil, (XLet0 ((XProj ((Stdlib.Int.succ 0), 0, (XVar 0))), (XLet0 ((XPrim
+    (PArr, (group_rows :: []))), (XIf0
     ((eq (size0 (XVar 0)) (int Big_int_Z.zero_big_int)), (XVar
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), (XCons
     ((head_row n0 (item (XVar 0) last0)), (XVar (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))
   in
-  let rebuild = XLet0 (dirty0, (XPrim (PArr, ((XPrim ((PMergeRows
-    (TInt :: (TInt :: []))), ((XPrim ((PMinusRows (TInt :: (TInt :: []))),
-    ((XPrim (PToList, ((XGlob
-    h) :: []))) :: (old :: [])))) :: (fresh1 :: [])))) :: []))))
+  List.append (dirty0 :: (old :: (fresh1 :: [])))
+    (List.append
+      (patch_groups hts h hp hm
+        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))
+        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))))
+        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))
+      ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))) :: ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))))))))))))) :: ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))) :: ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))) :: ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0)))))))))))))))))))))))) :: ((XGlob
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))))))))))))))))))) :: [])))))))
+
+(** val grouped_sum_step : sagg -> aglob -> int -> ge list -> ge list **)
+
+let grouped_sum_step a ag b0 prefix =
+  let fk = sa_fk a in
+  let ts = TInt :: (TInt :: (TInt :: [])) in
+  let hts = TInt :: (TInt :: []) in
+  let s = ag.ag_S in
+  let deleted = XGlob
+    (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))
   in
-  XMatchL ((XGlob b0), (XMatchL ((XGlob (add b0 (Stdlib.Int.succ 0))), (XGlob
-  h), rebuild)), rebuild)
+  let added0 = XGlob
+    (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))
+  in
+  let keys0 = fun pairs acc -> XFoldR (pairs, acc, (XCons ((XProj
+    ((Stdlib.Int.succ (Stdlib.Int.succ 0)), 0, (XVar 0))), (XVar
+    (Stdlib.Int.succ 0)))))
+  in
+  let dirty0 = XPrim ((PSortRows (TInt :: [])),
+    ((keys0 deleted (keys0 added0 XNil)) :: []))
+  in
+  let old =
+    affected_groups ts s (add s (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+      (add s (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+      (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ 0)))))))))
+  in
+  let local_rows = XPrim (PToList, ((XPrim (PArr, ((XGlob
+    (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))) :: []))) :: []))
+  in
+  let fresh1 = XFoldR (added0, (XFoldR (deleted, local_rows,
+    (supd (Stdlib.Int.succ 0) ts fk (Big_int_Z.minus_big_int
+      Big_int_Z.unit_big_int)))),
+    (supd (Stdlib.Int.succ 0) ts fk Big_int_Z.unit_big_int))
+  in
+  let heads0 = fun t0 -> XFoldR ((XGlob t0), XNil, (XCons ((XTup ((XProj
+    ((Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))), 0, (XVar
+    0))) :: ((hres fk (Stdlib.Int.succ 0) (XVar 0)) :: []))), (XVar
+    (Stdlib.Int.succ 0)))))
+  in
+  List.append
+    (firstn (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))) prefix)
+    (List.append
+      (dirty0 :: (old :: (fresh1 :: ((heads0
+                                       (add b0 (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         (Stdlib.Int.succ (Stdlib.Int.succ
+                                         0))))))))))) :: ((heads0
+                                                            (add b0
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              (Stdlib.Int.succ
+                                                              0)))))))))))) :: [])))))
+      (List.append
+        (patch_groups ts s (add s (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+          (add s (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0))))))))))))))
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0))))))))))))
+        (List.append
+          (patch_groups hts ag.ag_H
+            (add s (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ 0)))))
+            (add s (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+            (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              0)))))))))))))))))))))))))
+            (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))))
+            (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+              0))))))))))))))
+          ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))))))))))))))) :: ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0))))))))))))))))))))))))))))))))) :: ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0))))))))))))))))))))))) :: ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ 0)))))))))))))))))))))))) :: ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ
+            0)))))))))))))))))))))))))))))))))) :: ((XGlob
+          (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+            0))))))))))))))))))))))))))))))))))) :: [])))))))))
+
+(** val grouped_sum : reldecl list -> sagg -> bool **)
+
+let grouped_sum d a =
+  match cols d (sa_h a) with
+  | Some l0 ->
+    (match l0 with
+     | [] -> false
+     | t0 :: l1 ->
+       (match t0 with
+        | TInt ->
+          (match l1 with
+           | [] -> false
+           | t1 :: l2 ->
+             (match t1 with
+              | TInt ->
+                (match l2 with
+                 | [] ->
+                   (match sa_zero a with
+                    | Some _ -> false
+                    | None -> sum_kind (sa_fk a))
+                 | _ :: _ -> false)
+              | _ -> false))
+        | _ -> false))
+  | None -> false
 
 (** val extreme_step :
     reldecl list -> sagg -> ty list -> ty list -> ty list -> ty -> gv option
@@ -77663,27 +77946,27 @@ let extreme_step d a tsP kts hts vt0 zrow ag b0 =
           (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
             0))))
           ag.ag_aP ag.ag_dP b0)
-        ((XGlob
-        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          0))))))))) :: ((extreme_patch e ag.ag_H b0) :: ((XGlob
-        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ 0)))))))))) :: ((XGlob
-        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))) :: [])))))
+        (extreme_step_heads e ag b0))
   | None ->
-    obind (sgen a tsP kts hts vt0 zrow ag b0) (fun code0 -> Some
-      (List.append code0 ((XGlob
-        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ 0)))))))))) :: ((XGlob
-        (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-          (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))) :: ((XGlob
-        (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((XGlob
-        (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))) :: []))))))
+    obind (sgen a tsP kts hts vt0 zrow ag b0) (fun code0 ->
+      if grouped_sum d a
+      then Some (grouped_sum_step a ag b0 code0)
+      else Some
+             (List.append code0 ((XGlob
+               (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) :: ((XGlob
+               (add b0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+                 0))))))))))) :: ((XGlob
+               (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ 0)))) :: ((XGlob
+               (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ 0))))) :: ((XGlob
+               (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ 0)))))) :: ((XGlob
+               (add ag.ag_S (Stdlib.Int.succ (Stdlib.Int.succ
+                 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))) :: []))))))))
 
 (** val extreme_load :
     reldecl list -> sagg -> ty list -> ty list -> ty list -> ty -> gv option
@@ -77702,20 +77985,24 @@ let extreme_load d a tsP kts hts vt0 zrow qP qNs b0 =
                                                             (Stdlib.Int.succ
                                                             (Stdlib.Int.succ
                                                             0)))))) :: (
-    (empty_tab ts) :: ((empty_tab ts) :: [])))))))
+    (empty_tab ts) :: ((empty_tab ts) :: ((empty_tab hts) :: ((empty_tab hts) :: [])))))))))
   | None ->
-    obind (lgen a tsP kts hts vt0 zrow qP qNs b0) (fun code0 -> Some
+    obind (lgen a tsP kts hts vt0 zrow qP qNs b0) (fun code0 ->
+      let ts = List.append kts (TInt :: (TInt :: [])) in
+      Some
       (List.append code0
-        ((empty_tab (TInt :: [])) :: ((empty_tab (TInt :: [])) :: []))))
+        ((empty_tab ts) :: ((empty_tab ts) :: ((empty_tab hts) :: ((empty_tab
+                                                                    hts) :: []))))))
 
 (** val gen_extreme : bool -> int -> prog -> gcodec option **)
 
 let gen_extreme pages fuel p =
   let l0 = extreme_stores p in
+  let d = p.decls in
   (match l0 with
    | [] -> None
    | _ :: _ ->
-     genda_with true (extreme_step p.decls) (extreme_load p.decls) l0
+     genda_with true (extreme_step d) (extreme_load d) l0
        (if pages then gendkb else gendo) fuel p)
 
 (** val extreme_prog : prog -> prog **)
@@ -77737,9 +78024,11 @@ let extreme_sts pages fuel p =
           obind (cols d (sa_h a)) (fun hts ->
             match extreme_of d a with
             | Some e ->
-              let ts = e.ex_types in Some (ts :: (hts :: (ts :: (ts :: []))))
+              let ts = e.ex_types in
+              Some (ts :: (hts :: (ts :: (ts :: (hts :: (hts :: []))))))
             | None ->
-              obind (a_types d a) (fun kv -> Some
-                ((List.append (fst kv) (TInt :: (TInt :: []))) :: (hts :: ((TInt :: []) :: ((TInt :: []) :: [])))))))
+              obind (a_types d a) (fun kv ->
+                let ts = List.append (fst kv) (TInt :: (TInt :: [])) in
+                Some (ts :: (hts :: (ts :: (ts :: (hts :: (hts :: [])))))))))
           l0))
       (fun extra -> Some (List.append base (List.concat extra))))

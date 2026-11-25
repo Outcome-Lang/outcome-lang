@@ -219,25 +219,26 @@ Proof.
   intros ls vss K vs ws [wss [Hw [_ [_ Iw]]]] Hvs Hk. apply (decoded_in K wss ws Hw). apply Iw. eauto.
 Qed.
 
-Lemma knext_ok : forall G ps kb kp km ga gl KB KP KM vss vss' va vd G',
+(** Any pair of expressions producing the exact sorted additions and
+    removals can use the same GIR update, including its compaction branch. *)
+Lemma ordered_patch_ok : forall G ts kb kp km added removed KB KP KM KA KR ol G',
   nth_error G kb = Some (GA KB) -> nth_error G kp = Some (GA KP) -> nth_error G km = Some (GA KM) ->
-  oinv KB KP KM -> krep (ps_lv ps) vss (oview KB KP KM) ->
-  nth_error G ga = Some (raw_rows va) -> nth_error G gl = Some (raw_rows vd) ->
-  (forall vs, In vs va <-> In vs vss' /\ ~ In vs vss) -> (forall vs, In vs vd <-> In vs vss /\ ~ In vs vss') ->
-  covers (ps_ns ps) (ps_lv ps) = true ->
-  Forall (fun vs => length vs = ps_ns ps) vss -> Forall (fun vs => length vs = ps_ns ps) vss' ->
-  run_defs G (knext ps kb kp km ga gl (length G)) = Some G' ->
-  exists KB' KP' KM', nth_error G' (length G + 7) = Some (GA KB') /\ nth_error G' (length G + 8) = Some (GA KP') /\
-    nth_error G' (length G + 9) = Some (GA KM') /\ oinv KB' KP' KM' /\ krep (ps_lv ps) vss' (oview KB' KP' KM').
+  oinv KB KP KM ->
+  geval G [] added = Some (GL KA) -> geval (G ++ [GL KA]) [] removed = Some (GL KR) ->
+  Forall good_row KA -> StronglySorted nlt KA -> Forall good_row KR -> StronglySorted nlt KR ->
+  Forall good_row ol -> StronglySorted nlt ol ->
+  (forall x, In x KA <-> In x ol /\ ~ In x (oview KB KP KM)) ->
+  (forall x, In x KR <-> In x (oview KB KP KM) /\ ~ In x ol) ->
+  run_defs G (ordered_patch ts kb kp km (length G) added removed) = Some G' ->
+  exists B P M, nth_error G' (length G + 7) = Some (GA B) /\ nth_error G' (length G + 8) = Some (GA P) /\
+    nth_error G' (length G + 9) = Some (GA M) /\ oinv B P M /\ oview B P M = ol.
 Proof.
-  intros G ps kb kp km ga gl KB KP KM vss vss' va vd G' HB HP HM Hinv Hk Ha Hd Ia Id Hc Lv Lv' Hu.
+  intros G ts kb kp km added removed KB KP KM KA KR ol G' HB HP HM Hinv EA ER GAk SAk GRk SRk GOl SOl CA CR Hu.
   pose proof Hinv as [GoB [GP [GM [SB [SP [SM [MB [PB _]]]]]]]].
-  destruct (oview_good KB KP KM Hinv) as [GF SF].
-  set (F := oview KB KP KM) in *. set (ls := ps_lv ps) in *.
   assert (QL : forall l k, nth_error (G ++ l) (length G + k) = nth_error l k) by (intros; apply nth_len).
   assert (QL0 : forall l, nth_error (G ++ l) (length G) = nth_error l 0) by (intros l; rewrite <- (QL l 0); f_equal; lia).
   assert (Q : forall l x v, nth_error G x = Some v -> nth_error (G ++ l) x = Some v) by (intros l x v Hx; apply nth_error_app_l, Hx).
-  unfold knext, ordered_next in Hu. cbv zeta in Hu.
+  unfold ordered_patch in Hu. cbv zeta in Hu.
   step_def Hu v0 E0. step_def Hu v1 E1. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v2 E2. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v3 E3. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
@@ -248,10 +249,8 @@ Proof.
   step_def Hu v8 E8. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v9 E9. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v10 E10. rewrite <- !app_assoc in Hu. cbn [app run_defs] in Hu. injection Hu as <-.
-  (* the gained and lost rows, kept *)
-  destruct (smap_raw_ok _ [] _ _ _ _ (XGlob ga) va v0 ltac:(cbn; exact Ha) E0) as [KA [-> SA]].
-  destruct (smap_raw_ok _ [] _ _ _ _ (XGlob gl) vd v1 ltac:(cbn; apply Q; exact Hd) E1) as [KR [-> SR]].
-  pose proof SA as [wsA [HwA [SwA [GAk [SAk [LA IA]]]]]]. pose proof SR as [wsR [HwR [SwR [GRk [SRk [LR IR]]]]]].
+  assert (v0 = GL KA) by congruence. subst v0.
+  assert (v1 = GL KR) by congruence. subst v1. clear EA ER.
   (* the next overlays as lists *)
   set (lPl := gmerge row_cmp (gminus row_cmp KP KR) (gminus row_cmp KA KM)) in *.
   set (lMl := gminus row_cmp (gmerge row_cmp KM (gminus row_cmp KR KP)) KA) in *.
@@ -296,6 +295,72 @@ Proof.
     - rewrite (Arr [GL KA; GL KR; GL lPl; GL lMl; GA lPl] 3 lMl _ eq_refl) in E'. injection E' as <-. reflexivity. }
   subst v5.
   destruct (compact_gb _ _ _ _ _ _ E6) as [bb ->].
+  destruct (ovl_update KB KP KM KR KA ol GoB GP GM SB SP SM MB PB GRk GAk GOl SRk SAk SOl CA CR)
+    as [GPl [GMl [SPl [SMl [MBl [PBl Eov]]]]]].
+  fold lPl lMl in GPl, GMl, SPl, SMl, MBl, PBl, Eov.
+  (* the next base and overlays *)
+  assert (Gg : forall G0 rho k, geval G0 rho (XGlob k) = nth_error G0 k) by reflexivity.
+  rewrite geval_if, Gg, QL in E7, E8, E9. cbn [nth_error] in E7, E8, E9.
+  assert (Rng : forall a b, nth_error (G ++ [GL KA; GL KR; GL lPl; GL lMl; GA lPl; GA lMl; GB bb; v7; v8; v9]) (length G + 7) = Some (GA a) ->
+                  nth_error (G ++ [GL KA; GL KR; GL lPl; GL lMl; GA lPl; GA lMl; GB bb; v7; v8; v9]) (length G + 8) = Some (GA b) ->
+                  in_range (Z.of_nat (length a + length b)) = true).
+  { intros a b Ha' Hb'. rewrite geval_prim, gevals2 in E10.
+    destruct (geval _ [] (XPrim PLen [XGlob (length G + 7)])) as [la|] eqn:Ela; [| discriminate].
+    destruct (geval _ [] (XPrim PLen [XGlob (length G + 8)])) as [lb|] eqn:Elb; [| discriminate]. cbv beta iota in E10.
+    destruct (geval_len _ _ _ a _ Ha' Ela) as [-> _]. destruct (geval_len _ _ _ b _ Hb' Elb) as [-> _].
+    cbn [prim_sem dec eval_binop enc] in E10. rewrite Nat2Z.inj_add.
+    destruct (in_range (Z.of_nat (length a) + Z.of_nat (length b))); [reflexivity | discriminate]. }
+  destruct bb; cbv beta iota in E7, E8, E9.
+  - (* compacted: the base is the table *)
+    rewrite geval_prim, gevals1 in E7.
+    match type of E7 with context [geval ?G0 [] (XPrim (PMergeRows ?t) ?a)] => destruct (geval G0 [] (XPrim (PMergeRows t) a)) as [vm|] eqn:Em end;
+      [| discriminate]. cbn [prim_sem] in E7. destruct vm as [| | | | | | | lm | | |]; try discriminate. injection E7 as <-.
+    destruct (merge_gl _ _ _ _ _ _ Em) as [x1 [x2 [F1 [F2 Ex]]]]. injection Ex as ->.
+    destruct (minus_gl _ _ _ _ _ _ F1) as [y1 [y2 [K1 [K2 Ey]]]]. injection Ey as ->.
+    rewrite (tolist_ga _ _ _ KB (Q _ _ _ HB)) in K1. injection K1 as <-.
+    rewrite Gg, QL in K2. injection K2 as <-. rewrite Gg, QL in F2. injection F2 as <-.
+    injection E8 as <-. injection E9 as <-.
+    exists (gmerge row_cmp (gminus row_cmp KB lMl) lPl), [], []. split; [rewrite QL; reflexivity |].
+    split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |].
+    fold (oview KB lPl lMl). rewrite Eov.
+    pose proof (Rng ol [] ltac:(rewrite QL; cbn; fold (oview KB lPl lMl); rewrite Eov; reflexivity) ltac:(rewrite QL; reflexivity)) as R1.
+    split.
+    + split; [exact GOl |]. split; [constructor |]. split; [constructor |]. split; [exact SOl |].
+      split; [constructor |]. split; [constructor |]. split; [intros x [] |]. split; [intros x [] |]. exact R1.
+    + apply oview_nil.
+  - (* the base as it is, the overlays updated *)
+    rewrite Gg, (Q _ _ _ HB) in E7. injection E7 as <-. rewrite Gg, QL in E8, E9. cbn [nth_error] in E8, E9.
+    injection E8 as <-. injection E9 as <-.
+    exists KB, lPl, lMl. split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |].
+    split; [| exact Eov].
+    pose proof (Rng KB lPl ltac:(rewrite QL; reflexivity) ltac:(rewrite QL; reflexivity)) as R1.
+    split; [exact GoB |]. split; [exact GPl |]. split; [exact GMl |]. split; [exact SB |]. split; [exact SPl |].
+    split; [exact SMl |]. split; [exact MBl |]. split; [exact PBl | exact R1].
+Qed.
+
+Lemma knext_ok : forall G ps kb kp km ga gl KB KP KM vss vss' va vd G',
+  nth_error G kb = Some (GA KB) -> nth_error G kp = Some (GA KP) -> nth_error G km = Some (GA KM) ->
+  oinv KB KP KM -> krep (ps_lv ps) vss (oview KB KP KM) ->
+  nth_error G ga = Some (raw_rows va) -> nth_error G gl = Some (raw_rows vd) ->
+  (forall vs, In vs va <-> In vs vss' /\ ~ In vs vss) -> (forall vs, In vs vd <-> In vs vss /\ ~ In vs vss') ->
+  covers (ps_ns ps) (ps_lv ps) = true ->
+  Forall (fun vs => length vs = ps_ns ps) vss -> Forall (fun vs => length vs = ps_ns ps) vss' ->
+  run_defs G (knext ps kb kp km ga gl (length G)) = Some G' ->
+  exists KB' KP' KM', nth_error G' (length G + 7) = Some (GA KB') /\ nth_error G' (length G + 8) = Some (GA KP') /\
+    nth_error G' (length G + 9) = Some (GA KM') /\ oinv KB' KP' KM' /\ krep (ps_lv ps) vss' (oview KB' KP' KM').
+Proof.
+  intros G ps kb kp km ga gl KB KP KM vss vss' va vd G' HB HP HM Hinv Hk Ha Hd Ia Id Hc Lv Lv' Hu.
+  pose proof Hinv as [GoB [GP [GM [SB [SP [SM [MB [PB _]]]]]]]].
+  destruct (oview_good KB KP KM Hinv) as [GF SF].
+  set (F := oview KB KP KM) in *. set (ls := ps_lv ps) in *.
+  assert (Q : forall l x v, nth_error G x = Some v -> nth_error (G ++ l) x = Some v) by (intros l x v Hx; apply nth_error_app_l, Hx).
+  pose proof Hu as Run. unfold knext, ordered_next, ordered_patch in Hu. cbv zeta in Hu.
+  step_def Hu v0 E0. step_def Hu v1 E1. clear Hu.
+  pose proof E0 as EA. pose proof E1 as ER.
+  (* the gained and lost rows, kept *)
+  destruct (smap_raw_ok _ [] _ _ _ _ (XGlob ga) va v0 ltac:(cbn; exact Ha) E0) as [KA [-> SA]].
+  destruct (smap_raw_ok _ [] _ _ _ _ (XGlob gl) vd v1 ltac:(cbn; apply Q; exact Hd) E1) as [KR [-> SR]].
+  pose proof SA as [wsA [HwA [SwA [GAk [SAk [LA IA]]]]]]. pose proof SR as [wsR [HwR [SwR [GRk [SRk [LR IR]]]]]].
   (* the membership facts the overlay update needs *)
   set (ol := gmerge row_cmp (gminus row_cmp F KR) KA).
   destruct Hk as [wss [Hwss [Swss [Lwss Iwss]]]].
@@ -335,9 +400,6 @@ Proof.
       pose proof (Inj vs vs' ws (or_introl Hv1) (or_intror Hv3) K1 K2) as ->. exact (Hv4 Hv1).
     - intros [Hf Hn]. destruct (in_good_dec KR x GRk (forall_in _ _ _ GF Hf)) as [Hr | Hr]; [exact Hr |].
       exfalso. apply Hn. apply IOl. left. auto. }
-  destruct (ovl_update KB KP KM KR KA ol GoB GP GM SB SP SM MB PB GRk GAk GOl SRk SAk SOl CA CR)
-    as [GPl [GMl [SPl [SMl [MBl [PBl Eov]]]]]].
-  fold lPl lMl in GPl, GMl, SPl, SMl, MBl, PBl, Eov.
   (* the kept rows of the next state *)
   assert (Kol : krep ls vss' ol).
   { destruct (decoded_exists ol GOl) as [wso Hwso]. exists wso. split; [exact Hwso |].
@@ -361,42 +423,8 @@ Proof.
         * assert (Hva : In vs va) by (apply Ia; auto).
           destruct (proj1 (decoded_in KA wsA ws HwA) (proj2 (IA ws) (ex_intro _ vs (conj Hva K1)))) as [x [Hx Rx]].
           exists x. split; [apply IOl; right; exact Hx | exact Rx]. }
-  (* the next base and overlays *)
-  assert (Gg : forall G0 rho k, geval G0 rho (XGlob k) = nth_error G0 k) by reflexivity.
-  rewrite geval_if, Gg, QL in E7, E8, E9. cbn [nth_error] in E7, E8, E9.
-  assert (Rng : forall a b, nth_error (G ++ [GL KA; GL KR; GL lPl; GL lMl; GA lPl; GA lMl; GB bb; v7; v8; v9]) (length G + 7) = Some (GA a) ->
-                  nth_error (G ++ [GL KA; GL KR; GL lPl; GL lMl; GA lPl; GA lMl; GB bb; v7; v8; v9]) (length G + 8) = Some (GA b) ->
-                  in_range (Z.of_nat (length a + length b)) = true).
-  { intros a b Ha' Hb'. rewrite geval_prim, gevals2 in E10.
-    destruct (geval _ [] (XPrim PLen [XGlob (length G + 7)])) as [la|] eqn:Ela; [| discriminate].
-    destruct (geval _ [] (XPrim PLen [XGlob (length G + 8)])) as [lb|] eqn:Elb; [| discriminate]. cbv beta iota in E10.
-    destruct (geval_len _ _ _ a _ Ha' Ela) as [-> _]. destruct (geval_len _ _ _ b _ Hb' Elb) as [-> _].
-    cbn [prim_sem dec eval_binop enc] in E10. rewrite Nat2Z.inj_add.
-    destruct (in_range (Z.of_nat (length a) + Z.of_nat (length b))); [reflexivity | discriminate]. }
-  destruct bb; cbv beta iota in E7, E8, E9.
-  - (* compacted: the base is the table *)
-    rewrite geval_prim, gevals1 in E7.
-    match type of E7 with context [geval ?G0 [] (XPrim (PMergeRows ?t) ?a)] => destruct (geval G0 [] (XPrim (PMergeRows t) a)) as [vm|] eqn:Em end;
-      [| discriminate]. cbn [prim_sem] in E7. destruct vm as [| | | | | | | lm | | |]; try discriminate. injection E7 as <-.
-    destruct (merge_gl _ _ _ _ _ _ Em) as [x1 [x2 [F1 [F2 Ex]]]]. injection Ex as ->.
-    destruct (minus_gl _ _ _ _ _ _ F1) as [y1 [y2 [K1 [K2 Ey]]]]. injection Ey as ->.
-    rewrite (tolist_ga _ _ _ KB (Q _ _ _ HB)) in K1. injection K1 as <-.
-    rewrite Gg, QL in K2. injection K2 as <-. rewrite Gg, QL in F2. injection F2 as <-.
-    injection E8 as <-. injection E9 as <-.
-    exists (gmerge row_cmp (gminus row_cmp KB lMl) lPl), [], []. split; [rewrite QL; reflexivity |].
-    split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |].
-    fold (oview KB lPl lMl). rewrite Eov.
-    pose proof (Rng ol [] ltac:(rewrite QL; cbn; fold (oview KB lPl lMl); rewrite Eov; reflexivity) ltac:(rewrite QL; reflexivity)) as R1.
-    split.
-    + split; [exact GOl |]. split; [constructor |]. split; [constructor |]. split; [exact SOl |].
-      split; [constructor |]. split; [constructor |]. split; [intros x [] |]. split; [intros x [] |]. exact R1.
-    + rewrite oview_nil. exact Kol.
-  - (* the base as it is, the overlays updated *)
-    rewrite Gg, (Q _ _ _ HB) in E7. injection E7 as <-. rewrite Gg, QL in E8, E9. cbn [nth_error] in E8, E9.
-    injection E8 as <-. injection E9 as <-.
-    exists KB, lPl, lMl. split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |]. split; [rewrite QL; reflexivity |].
-    split; [| rewrite Eov; exact Kol].
-    pose proof (Rng KB lPl ltac:(rewrite QL; reflexivity) ltac:(rewrite QL; reflexivity)) as R1.
-    split; [exact GoB |]. split; [exact GPl |]. split; [exact GMl |]. split; [exact SB |]. split; [exact SPl |].
-    split; [exact SMl |]. split; [exact MBl |]. split; [exact PBl | exact R1].
+  destruct (ordered_patch_ok G (ps_kts ps) kb kp km _ _ KB KP KM KA KR ol G'
+              HB HP HM Hinv EA ER GAk SAk GRk SRk GOl SOl CA CR Run)
+    as [B [P [M [Hb [Hp [Hm [Inv View]]]]]]].
+  exists B, P, M. split; [exact Hb |]. split; [exact Hp |]. split; [exact Hm |]. split; [exact Inv |]. rewrite View. exact Kol.
 Qed.

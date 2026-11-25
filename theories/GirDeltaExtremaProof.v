@@ -1,8 +1,9 @@
 (** The ordered contributor index and the meaning of its result for one
     group. Equal amounts can have distinct witnesses in the index. *)
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Plan AggMaint Gir GirGen GirCarried
-  GirDeltaSub GirDeltaPage GirDeltaPageSem GirDeltaPageStrata GirDeltaPageNext GirDeltaAggSem GirDeltaExtrema.
+From OC Require Import Types Order Expr Rules Safety Plan AggMaint Gir GirFacts GirGen GirProof GirCarried
+  GirDeltaSub GirDelta GirDeltaPage GirDeltaPageSem GirDeltaPageCode GirDeltaPageStrata GirDeltaPageNext
+  GirDeltaAggSem GirDeltaExtrema.
 Import ListNotations.
 
 Lemma extreme_columns_cover : forall n k v, covers n (extreme_columns n k v) = true.
@@ -32,6 +33,49 @@ Proof.
   set (ps := mk_pspec ""%string ""%string ""%string 0 0 ""%string n ts (extreme_columns n k v) its (CVar 0) (CVar 0) [] []).
   exact (knext_ok G ps kb kp km ga gl B P M before after adds dels G' HB HP HM Inv Rep Ha Hd A D
            (extreme_columns_cover n k v) L L' Run).
+Qed.
+
+(** The head-input nonempty test can use just the three array lengths. *)
+Lemma grouped_head_nonempty : forall B P M, oinv B P M ->
+  (length M < length B + length P <-> oview B P M <> []).
+Proof.
+  intros B P M Inv. pose proof (oview_length B P M Inv) as L.
+  destruct Inv as [_ [_ [GM [_ [_ [SM [Sub _]]]]]]].
+  pose proof (NoDup_incl_length (GirDeltaPageCode.ss_nodup M GM SM) Sub).
+  destruct (oview B P M); cbn in L; split; intros; try discriminate; try lia; contradiction.
+Qed.
+
+(** Deltas derived from just the dirty groups suffice for the actual GIR
+    patch. Untouched groups, deleted groups, and groups whose result stayed
+    the same are covered by the same statement. *)
+Theorem patch_groups_view : forall G ts b p m before after B P M old fresh next
+    (dirty : gv -> bool) G',
+  nth_error G b = Some (GA B) -> nth_error G p = Some (GA P) -> nth_error G m = Some (GA M) ->
+  nth_error G before = Some (GL old) -> nth_error G after = Some (GL fresh) -> oinv B P M ->
+  Forall good_row old -> StronglySorted nlt old -> Forall good_row fresh -> StronglySorted nlt fresh ->
+  Forall good_row next -> StronglySorted nlt next ->
+  (forall x, In x old <-> In x (oview B P M) /\ dirty x = true) ->
+  (forall x, In x fresh <-> In x next /\ dirty x = true) ->
+  (forall x, dirty x = false -> (In x next <-> In x (oview B P M))) ->
+  run_defs G (patch_groups ts b p m (length G) before after) = Some G' ->
+  exists B' P' M', nth_error G' (length G + 7) = Some (GA B') /\ nth_error G' (length G + 8) = Some (GA P') /\
+    nth_error G' (length G + 9) = Some (GA M') /\ oinv B' P' M' /\ oview B' P' M' = next.
+Proof.
+  intros G ts b p m before after B P M old fresh next dirty G' B0 P0 M0 O F Inv Go So Gf Sf Gn Sn Ho Hf Hc Run.
+  apply (ordered_patch_ok G ts b p m (XPrim (PMinusRows ts) [XGlob after; XGlob before])
+    (XPrim (PMinusRows ts) [XGlob before; XGlob after]) B P M (gminus row_cmp fresh old) (gminus row_cmp old fresh) next G'
+    B0 P0 M0 Inv); try assumption.
+  - rewrite geval_prim. cbn [gevals geval]. rewrite F, O. reflexivity.
+  - rewrite geval_prim. cbn [gevals geval]. rewrite (nth_error_app_l _ _ _ _ O), (nth_error_app_l _ _ _ _ F).
+    reflexivity.
+  - apply minus_good, Gf.
+  - apply sorted_minus, Sf.
+  - apply minus_good, Go.
+  - apply sorted_minus, So.
+  - intros x. rewrite (in_minus fresh old x Gf Go Sf So), Ho, Hf.
+    destruct (dirty x) eqn:E; [tauto | specialize (Hc x E); intuition congruence].
+  - intros x. rewrite (in_minus old fresh x Go Gf So Sf), Ho, Hf.
+    destruct (dirty x) eqn:E; [tauto | specialize (Hc x E); intuition congruence].
 Qed.
 
 (** The bound used by [extreme_base_window] holds in either traversal
@@ -100,6 +144,8 @@ Proof.
 Qed.
 
 Print Assumptions extreme_index_next.
+Print Assumptions grouped_head_nonempty.
+Print Assumptions patch_groups_view.
 Print Assumptions extreme_window_first.
 Print Assumptions extreme_window_last.
 Print Assumptions hfacts_extreme.

@@ -4,7 +4,7 @@
     [ordered_next] maintains the base and its two overlays just as for a page. *)
 From Stdlib Require Import ZArith String List Bool.
 From OC Require Import Types Expr Rules Plan Incr AggMaint Gir GirGen GirSkipW
-  GirDeltaSub GirDelta GirDeltaOrder GirDeltaPage GirDeltaAggSem GirDeltaAgg.
+  GirDeltaSub GirDelta GirDeltaOrder GirDeltaPage GirDeltaAggSem GirDeltaAggCode GirDeltaAgg.
 Import ListNotations.
 
 Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
@@ -92,49 +92,86 @@ Definition extreme_base_window (mx : bool) (n base removed : nat) :=
   XLet (one_more count) (XLet (bound base false (XVar 1)) (XLet (bound base true (XVar 2))
     (XRange lo hi XNil (XCons (item (XGlob base) (XVar 0)) (XVar 1))))).
 
-Definition extreme_patch (e : extreme) (h b : nat) :=
-  let ts := ex_types e in let n := length ts in
+(** Gather just the rows of each dirty key from a base and its overlays.
+    All three tables have the group in their first column. *)
+Definition affected_groups (ts : list ty) (base plus minus keys : nat) :=
+  let window := fun t => extreme_range (length ts) t (XVar 0) XNil in
+  let rows := XPrim (PMergeRows ts) [XPrim (PMinusRows ts) [window base; window minus]; window plus] in
+  XFoldR (XGlob keys) XNil (XLet (XProj 1 0 (XVar 0))
+    (XFoldR rows (XVar 2) (XCons (XVar 0) (XVar 1)))).
+
+(** [before] and [after] contain only the dirty groups. Cancelling rows
+    here lets a replacement retain an unchanged count, sum or extremum. *)
+Definition patch_groups (ts : list ty) (base plus minus g before after : nat) :=
+  ordered_patch ts base plus minus g
+    (XPrim (PMinusRows ts) [XGlob after; XGlob before])
+    (XPrim (PMinusRows ts) [XGlob before; XGlob after]).
+
+Definition extreme_step_heads (e : extreme) (ag : aglob) (b : nat) :=
+  let ts := ex_types e in let n := length ts in let hts := [TInt;TInt] in
   let keys := fun rows acc => XFoldR rows acc (XCons (XTup [XProj n 0 (XVar 0)]) (XVar 1)) in
   let dirty := XPrim (PSortRows [TInt]) [keys (XGlob b) (keys (XGlob (b+1)) XNil)] in
-  let old := XFoldR (XVar 0) XNil (XLet (XProj 1 0 (XVar 0)) (extreme_range 2 h (XVar 0) (XVar 2))) in
+  let h := ag_H ag in let hp := ag_S ag + 4 in let hm := ag_S ag + 5 in
+  let old := affected_groups hts h hp hm (b+11) in
   let range := fun t => extreme_range n t (XVar 0) XNil in
   let group_rows := XPrim (PMergeRows ts) [XPrim (PMinusRows ts)
     [extreme_base_window (ex_max e) n (b+7) (b+9); range (b+9)]; range (b+8)] in
   let last := if ex_max e then one_less (size (XVar 0)) else int 0 in
-  let fresh := XFoldR (XVar 0) XNil (XLet (XProj 1 0 (XVar 0))
+  let fresh := XFoldR (XGlob (b+11)) XNil (XLet (XProj 1 0 (XVar 0))
     (XLet (XPrim PArr [group_rows]) (XIf (eq (size (XVar 0)) (int 0)) (XVar 3)
       (XCons (head_row n (item (XVar 0) last)) (XVar 3))))) in
-  let rebuild := XLet dirty (XPrim PArr [XPrim (PMergeRows [TInt;TInt])
-    [XPrim (PMinusRows [TInt;TInt]) [XPrim PToList [XGlob h]; old]; fresh]]) in
-  XMatchL (XGlob b) (XMatchL (XGlob (b+1)) (XGlob h) rebuild) rebuild.
+  [dirty; old; fresh] ++ patch_groups hts h hp hm (b+14) (b+12) (b+13) ++
+    [XGlob (b+7); XGlob (b+21); XGlob (b+8); XGlob (b+9); XGlob (b+22); XGlob (b+23)].
 
-(** [genda_with true] carries four tables per store: base, heads, additions
-    and deletions. The step returns them at offsets 11 through 14. Ordinary
-    aggregate stores retain two empty overlays in this layout. *)
+(** Count and sum already compute the old and new contributor pairs. Apply
+    the usual signed folds to the affected summaries. Keep separate deltas
+    for the exposed heads: a changed sum need not change its count. *)
+Definition grouped_sum_step (a : sagg) (ag : aglob) (b : nat) (prefix : list ge) :=
+  let fk := sa_fk a in let ts := [TInt;TInt;TInt] in let hts := [TInt;TInt] in
+  let s := ag_S ag in let deleted := XGlob (b+6) in let added := XGlob (b+7) in
+  let keys := fun pairs acc => XFoldR pairs acc (XCons (XProj 2 0 (XVar 0)) (XVar 1)) in
+  let dirty := XPrim (PSortRows [TInt]) [keys deleted (keys added XNil)] in
+  let old := affected_groups ts s (s+2) (s+3) (b+8) in
+  let local_rows := XPrim PToList [XPrim PArr [XGlob (b+9)]] in
+  let fresh := XFoldR added (XFoldR deleted local_rows (supd 1 ts fk (-1))) (supd 1 ts fk 1) in
+  let heads := fun t => XFoldR (XGlob t) XNil
+    (XCons (XTup [XProj 3 0 (XVar 0); hres fk 1 (XVar 0)]) (XVar 1)) in
+  firstn 8 prefix ++ [dirty; old; fresh; heads (b+9); heads (b+10)] ++
+    patch_groups ts s (s+2) (s+3) (b+13) (b+9) (b+10) ++
+    patch_groups hts (ag_H ag) (s+4) (s+5) (b+24) (b+11) (b+12) ++
+    [XGlob (b+20); XGlob (b+31); XGlob (b+21); XGlob (b+22); XGlob (b+32); XGlob (b+33)].
+
+Definition grouped_sum (D : list reldecl) (a : sagg) :=
+  match cols D (sa_h a), sa_zero a with
+  | Some [TInt;TInt], None => sum_kind (sa_fk a) | _, _ => false end.
+
+(** Each step suffix ends with its six carried tables: summary base, head
+    base, summary additions and deletions, head additions and deletions. *)
 Definition extreme_step D a tsP kts hts vt zrow ag b :=
   match extreme_of D a with
   | None => do code <- sgen a tsP kts hts vt zrow ag b;
-            Some (code ++ [XGlob (b+8); XGlob (b+9); XGlob (ag_S ag + 2); XGlob (ag_S ag + 3)])
+            if grouped_sum D a then Some (grouped_sum_step a ag b code)
+            else Some (code ++ [XGlob (b+8); XGlob (b+9); XGlob (ag_S ag + 2); XGlob (ag_S ag + 3);
+                                XGlob (ag_S ag + 4); XGlob (ag_S ag + 5)])
   | Some e =>
     Some (ordered_next (length tsP) (ex_columns e) tsP (ex_types e)
-            (ag_S ag) (ag_S ag + 2) (ag_S ag + 3) (ag_aP ag) (ag_dP ag) b ++
-          [XGlob (b+7); extreme_patch e (ag_H ag) b; XGlob (b+8); XGlob (b+9)])
+            (ag_S ag) (ag_S ag + 2) (ag_S ag + 3) (ag_aP ag) (ag_dP ag) b ++ extreme_step_heads e ag b)
   end.
 
-(** The load returns those tables at offsets 2, 3, 5 and 6 after the
-    negative-input definitions. The extrema shape has no negative inputs. *)
 Definition extreme_load D a tsP kts hts vt zrow qP qNs b :=
   match extreme_of D a with
   | None => do code <- lgen a tsP kts hts vt zrow qP qNs b;
-            Some (code ++ [empty_tab [TInt]; empty_tab [TInt]])
+            let ts := kts ++ [TInt;TInt] in
+            Some (code ++ [empty_tab ts; empty_tab ts; empty_tab hts; empty_tab hts])
   | Some e => let ts := ex_types e in
     Some [XPrim PArr [smap_raw (length tsP) (ex_columns e) tsP ts (XGlob qP)]; XConst GU;
-          XGlob b; extreme_heads (ex_max e) (length ts) b; size (XGlob (b+3)); empty_tab ts; empty_tab ts]
+          XGlob b; extreme_heads (ex_max e) (length ts) b; size (XGlob (b+3));
+          empty_tab ts; empty_tab ts; empty_tab hts; empty_tab hts]
   end.
 
 Definition gen_extreme (pages : bool) (fuel : nat) (p : prog) : option gcodec :=
-  let l := extreme_stores p in
-  match l with [] => None | _ => genda_with true (extreme_step (decls p)) (extreme_load (decls p)) l
+  let l := extreme_stores p in let D := decls p in
+  match l with [] => None | _ => genda_with true (extreme_step D) (extreme_load D) l
     (if pages then gendkb else gendo) fuel p end.
 
 Definition extreme_prog (p : prog) := gendo_prog (strip (extreme_stores p) p).
@@ -145,7 +182,7 @@ Definition extreme_sts (pages : bool) (fuel : nat) (p : prog) :=
   do extra <- all_some (map (fun a =>
     do hts <- cols D (sa_h a);
     match extreme_of D a with
-    | Some e => let ts := ex_types e in Some [ts;hts;ts;ts]
-    | None => do kv <- a_types D a; Some [fst kv ++ [TInt;TInt];hts;[TInt];[TInt]]
+    | Some e => let ts := ex_types e in Some [ts;hts;ts;ts;hts;hts]
+    | None => do kv <- a_types D a; let ts := fst kv ++ [TInt;TInt] in Some [ts;hts;ts;ts;hts;hts]
     end) l);
   Some (base ++ concat extra).

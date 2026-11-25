@@ -154,10 +154,61 @@ timed batches of all six events.
 
 With 100 lines per account throughout, the compiled amount change took
 6.9 µs at 10 accounts and 11.0 µs at 100 accounts (one additional launch
-at each size). Updating a single group's head still merges tables
-containing every group's head. The count and sum stores also rebuild
-their head tables on changes. These are candidates for the remaining
-write cost.
+at each size). In that revision, updating a single group's head merged
+tables containing every group's head. The count and sum stores also
+rebuilt their head tables on changes.
+
+### Ledger write measurements (2026-11-25)
+
+Under `OL_WASM_EXTREMA=1`, changing one line now updates the summaries
+for the accounts named by the old and new contributors. The compiler
+looks up those summaries and applies the signed folds to their rows.
+It keeps pending additions and deletions for the summaries and for
+their query results in Wasm. Removing a group's last contributor removes
+its result. A count that stays the same produces an empty result delta.
+
+Queries see the base tables with their pending changes applied. A point
+write usually touches a few rows. A compaction merges the pending rows
+into the base and clears them. `patch_groups_view` proves the generated
+update represents the new table, including compaction, given the old
+and new rows for all affected groups and agreement elsewhere. The full
+compiler refinement for extrema remains open.
+
+The comparison uses the previous compiler from `91124a7`, the updated
+compiler, and the incremental interpreter. All three use the same
+benchmark harness. Both Wasm runs use `OL_GEN=1 OL_WASM_SKIP=1
+OL_WASM_DELTA=1 OL_WASM_EXTREMA=1 OL_WASM_FUSE=0`. The harness checks
+both delta directions, intermediate states and outputs before timing,
+then checks every timed output and the final state.
+
+`ledger-change` writes to the first account. `ledger-change-last` runs
+the same six events against the last line of the last account.
+`ledger-change-spread` changes one line in each of 96 different accounts,
+reads the last account, restores the 96 amounts, and reads again. This
+exercises accumulation and compaction across a sequence of writes.
+
+Times are microseconds. Each entry below is the median of three process
+launches pinned to the same CPU, with backend order rotated. The Rocq
+build and a separate large trace shared the machine on other CPUs. The
+per-operation rows use the harness's 11 separately timed samples. Whole
+trace averages are measured independently in batches.
+
+| Ledger operation | Previous Wasm | Updated Wasm | Incremental interpreter |
+|---|---:|---:|---:|
+| Change first account, 100,000 lines | 78.9 | 6.9 | 7.2 |
+| Restore first account | 82.0 | 8.1 | 7.2 |
+| Read first account after change | 5.0 | 5.0 | 10.0 |
+| First-account trace, average per event | 43.5 | 6.2 | 7.6 |
+| Change last account, 100,000 lines | 83.9 | 10.0 | 8.1 |
+| Restore last account | 81.1 | 11.0 | 8.8 |
+| Read last account after change | 4.1 | 8.1 | 18.1 |
+| Last-account trace, average per event | 45.3 | 6.6 | 12.1 |
+| 96-account write trace, 10,000 lines, average per event | 17.9 | 12.8 | 28.2 |
+
+On the 100,000-line dataset, the same 96-account trace averaged 111.0 µs
+per event in the previous Wasm compiler, 19.3 µs in the updated compiler,
+and 34.0 µs in the incremental interpreter. These measurements used one
+launch per backend, run sequentially on a second pinned CPU.
 
 ### Gap table at perf/speed cdda046
 

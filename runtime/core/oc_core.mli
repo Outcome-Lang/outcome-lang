@@ -10758,6 +10758,8 @@ val kstrata :
   int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list list ->
   mstate option
 
+val ordered_patch : ty list -> int -> int -> int -> int -> ge -> ge -> ge list
+
 val ordered_next :
   int -> leaf list -> ty list -> ty list -> int -> int -> int -> int -> int
   -> int -> ge list
@@ -13512,7 +13514,16 @@ val extreme_range : int -> int -> ge -> ge -> ge
 
 val extreme_base_window : bool -> int -> int -> int -> ge
 
-val extreme_patch : extreme -> int -> int -> ge
+val affected_groups : ty list -> int -> int -> int -> int -> ge
+
+val patch_groups :
+  ty list -> int -> int -> int -> int -> int -> int -> ge list
+
+val extreme_step_heads : extreme -> aglob -> int -> ge list
+
+val grouped_sum_step : sagg -> aglob -> int -> ge list -> ge list
+
+val grouped_sum : reldecl list -> sagg -> bool
 
 val extreme_step :
   reldecl list -> sagg -> ty list -> ty list -> ty list -> ty -> gv option ->

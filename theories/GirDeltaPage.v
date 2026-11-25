@@ -454,11 +454,10 @@ Fixpoint kstrata (fuel : nat) (D : list reldecl) (PK : list (pspec * kglob)) (ms
     tick (the step's delta, boxed), mapped and sorted ([fA], [fR]): the
     overlays updated as [GirDelta.cgd_upd] updates a delta state's, and
     compacted at the same threshold. Definitions [g .. g + 10]. *)
-Definition ordered_next (n : nat) (lv : list leaf) (ts kts : list ty) (kb kp km ga gl g : nat) : list ge :=
+Definition ordered_patch (kts : list ty) (kb kp km g : nat) (added removed : ge) : list ge :=
   let gA := g in let gR := g + 1 in let gPl := g + 2 in let gMl := g + 3 in
   let gPa := g + 4 in let gMa := g + 5 in let gcp := g + 6 in let gB' := g + 7 in let gP' := g + 8 in
-  [smap_raw n lv ts kts (XGlob ga);
-   smap_raw n lv ts kts (XGlob gl);
+  [added; removed;
    XPrim (PMergeRows kts) [XPrim (PMinusRows kts) [XPrim PToList [XGlob kp]; XGlob gR];
                            XPrim (PMinusRows kts) [XGlob gA; XPrim PToList [XGlob km]]];
    XPrim (PMinusRows kts) [XPrim (PMergeRows kts) [XPrim PToList [XGlob km];
@@ -473,6 +472,9 @@ Definition ordered_next (n : nat) (lv : list leaf) (ts kts : list ty) (kb kp km 
    XIf (XGlob gcp) (empty_tab kts) (XGlob gPa);
    XIf (XGlob gcp) (empty_tab kts) (XGlob gMa);
    XPrim (PBin OAdd) [XPrim PLen [XGlob gB']; XPrim PLen [XGlob gP']]].
+
+Definition ordered_next (n : nat) (lv : list leaf) (ts kts : list ty) (kb kp km ga gl g : nat) : list ge :=
+  ordered_patch kts kb kp km g (smap_raw n lv ts kts (XGlob ga)) (smap_raw n lv ts kts (XGlob gl)).
 
 Definition knext (ps : pspec) :=
   ordered_next (ps_ns ps) (ps_lv ps) (ps_ts ps) (ps_kts ps).

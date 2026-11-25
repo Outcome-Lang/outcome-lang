@@ -434,7 +434,7 @@ Definition genda_with
   let K := gk_states g' in let nc := length K in
   let no := length (gk_outs g') in
   let st := states_of q in let k := length st in let m := length (wheads q) in let DS := delta_states q in
-  let width := if overlays then 4 else 2 in
+  let width := if overlays then 6 else 2 in
   let ns := width * length l in
   let ri := lk0 (combine R (seq 0 n)) in
   let sj := lk0 (combine st (seq 0 k)) in
@@ -472,7 +472,11 @@ Definition genda_with
          if (match ngs with [] => false | _ => mem P DS end) then None else
          Some (mk_aglob (map ri ([sa_A a; sa_h a] ++ sa_src a)) dP aP (n + jP) (n + nc + width * i) (S (n + nc + width * i)) ngs)) lia);
     (* each fold head's input rows: its carried [H] *)
-    let Q := map (fun iag => (ri (sa_h (snd (fst iag))), ne_tab (ag_H (snd iag)))) (combine lia ags) in
+    let nonempty := fun ag =>
+      if overlays then XPrim (PBin OLt) [XPrim PLen [XGlob (ag_S ag + 5)];
+        XPrim (PBin OAdd) [XPrim PLen [XGlob (ag_H ag)]; XPrim PLen [XGlob (ag_S ag + 4)]]]
+      else ne_tab (ag_H ag) in
+    let Q := map (fun iag => (ri (sa_h (snd (fst iag))), nonempty (snd iag))) (combine lia ags) in
     let Rp := map (fun iag => (ri (sa_h (snd (fst iag))), XGlob (ag_H (snd iag)))) (combine lia ags) in
     let hts_of := fun j => match cols D (nth j R EmptyString) with Some ts => ts | None => [] end in
     if negb (forallb (fun id => match nlookup Rp (fst id) with Some _ => is_enc (fst id) (hts_of (fst id)) (snd id) | None => vok Q (snd id) end)
@@ -484,21 +488,34 @@ Definition genda_with
              forallb (fun ag => apart_b (ag_negs ag)) ags)
     then None else
     (* each aggregate's suffix *)
-    do sfx <- fold_left (fun acc iag =>
-         do sb <- acc;
+    let emit := fun iag offset =>
          let a := snd (fst iag) in let ag := snd iag in
          do tsP <- (match cols D (sh_rel (sa_sh a)) with Some (t0 :: ts) => Some (t0 :: ts) | _ => None end);
          do kv <- a_types D a;
          let zrow := match sa_zero a with Some c => enc c | None => None end in
          do hts <- cols D (sa_h a);
-         do code <- step_store a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + length sb);
-         Some (sb ++ code)) (combine lia ags) (Some []);
-    let bases := map (fun iag => fold_left (fun acc ag => acc + (if overlays then 15 else sgen_len)) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
-    let snext := flat_map (fun bx => let b := fst bx in let ag := snd bx in
-                             if overlays then [XGlob (b + 11); XGlob (b + 12); XGlob (b + 13); XGlob (b + 14)]
-                             else [XGlob (b + 8); XGlob (b + 9)]) (combine bases ags) in
-    let vs := map (vsh Q (n + nc) (S ns)) in
-    let step := mk_gprog ([XIf (ne_any (flat_map ag_qin ags)) XBail (XConst GU)] ++ vmapr Q Rp (n + nc) (S ns) ds ++ sfx)
+         step_store a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + offset) in
+    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
+    (* An overlay suffix exposes its carried tables in its last [width]
+       definitions. Derive their positions from the emitted code. *)
+    do suffix <- (if overlays then
+        fold_left (fun acc iag => do pair <- acc; let sb := fst pair in
+          do code <- emit iag (length sb);
+          if Nat.leb width (length code) then
+            let start := n + nc + S ns + nd + length sb + (length code - width) in
+            Some (sb ++ code, snd pair ++ map XGlob (seq start width))
+          else None) (combine lia ags) (Some ([], []))
+      else do sb <- fold_left (fun acc iag => do sb <- acc; do code <- emit iag (length sb);
+                  Some (sb ++ code)) (combine lia ags) (Some []);
+           Some (sb, flat_map (fun bx => [XGlob (fst bx + 8); XGlob (fst bx + 9)]) (combine bases ags)));
+    let sfx := fst suffix in let snext := snd suffix in
+    (* The base generator's encoded head global is an alias of H. Rewrite
+       its consumers to read (H minus removals) union additions. *)
+    let heads := map (fun iag => let j := ri (sa_h (snd (fst iag))) in let ag := snd iag in
+      mk_ovl (n + nc + S ns + j) (ag_S ag + 4) (ag_S ag + 5) (hts_of j)) (combine lia ags) in
+    let read_heads := fun es => if overlays then map (dsub heads) es else es in
+    let vs := fun es => read_heads (map (vsh Q (n + nc) (S ns)) es) in
+    let step := mk_gprog ([XIf (ne_any (flat_map ag_qin ags)) XBail (XConst GU)] ++ read_heads (vmapr Q Rp (n + nc) (S ns) ds) ++ sfx)
                   (XTup (vs (firstn no items) ++ vs (firstn nc (skipn no items)) ++ nils ns
                          ++ vs (firstn nc (skipn (no + nc) items)) ++ nils ns
                          ++ vs (skipn (no + 2 * nc) items) ++ snext)) in
@@ -515,10 +532,10 @@ Definition genda_with
          do hts <- cols D (sa_h a);
          do code <- load_store a tsP (fst kv) hts (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
          Some (sb ++ code)) lia (Some []);
-    let lbases := map (fun ia => fold_left (fun acc a => acc + (if overlays then 2 + lgen_len (length (negs (sh_rest (sa_sh a)))) else lgen_len (length (negs (sh_rest (sa_sh a)))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
+    let lbases := map (fun ia => fold_left (fun acc a => acc + (if overlays then 4 + lgen_len (length (negs (sh_rest (sa_sh a)))) else lgen_len (length (negs (sh_rest (sa_sh a)))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
     let lnext := flat_map (fun bx => let b := fst bx in let a := snd bx in
                              let i := b + length (negs (sh_rest (sa_sh a))) in
-                             if overlays then [XGlob (i + 2); XGlob (i + 3); XGlob (i + 5); XGlob (i + 6)]
+                             if overlays then [XGlob (i + 2); XGlob (i + 3); XGlob (i + 5); XGlob (i + 6); XGlob (i + 7); XGlob (i + 8)]
                              else [XGlob (i + 2); XGlob (i + 3)])
                           (combine lbases l) in
     let load := mk_gprog (map (vsh [] nc ns) lds ++ lsfx) (XTup (map (vsh [] nc ns) litems ++ lnext)) in
