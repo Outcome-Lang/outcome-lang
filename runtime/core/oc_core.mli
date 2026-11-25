@@ -10993,6 +10993,7 @@ type gkind =
 | KD
 | KK
 | KA
+| KAK
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 

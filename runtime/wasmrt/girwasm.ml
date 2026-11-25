@@ -2158,8 +2158,10 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
        genda's code (KA) when it serves an aggregate of the program; else,
        unless OL_WASM_PAGE=0, gendko's (KK) when it covers the program; else
        gendo's (KD) *)
-    match (if agg_on && C.saggs p <> [] then C.gendak fuel p else None) with
-    | Some k -> prepare_carried ?cache_dir ?sts:(C.gendak_sts fuel p) (C.genda_prog p) k
+    match (if agg_on && C.saggs p <> [] then C.gmode fuel p (if page_on then C.KAK else C.KA) else None) with
+    | Some (k, _) ->
+        let sts = if page_on then C.gendak_sts fuel p else C.genda_sts p in
+        prepare_carried ?cache_dir ?sts (C.genda_prog p) k
     | None ->
     match (if page_on then C.gendko fuel p else None) with
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k

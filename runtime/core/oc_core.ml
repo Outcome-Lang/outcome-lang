@@ -49520,6 +49520,7 @@ type gkind =
 | KD
 | KK
 | KA
+| KAK
 
 (** val gmode : int -> prog -> gkind -> (gcodec * gkind) option **)
 
@@ -49530,7 +49531,8 @@ let gmode fuel p = function
 | KW -> option_map (fun g -> (g, KW)) (genwo fuel p)
 | KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
 | KK -> option_map (fun g -> (g, KK)) (gendko fuel p)
-| KA -> option_map (fun g -> (g, KA)) (gendak fuel p)
+| KA -> option_map (fun g -> (g, KA)) (genda fuel p)
+| KAK -> option_map (fun g -> (g, KAK)) (gendak fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }

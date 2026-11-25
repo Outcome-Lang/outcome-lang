@@ -511,7 +511,7 @@ end = struct
     let own = t.owns in
     (* KW, KD, KK, KA: the Wasm module updates its tables in place, as KH's do *)
     (match t.g.gs_mode with
-     | Some (_, (KH | KW | KD | KK | KA)) -> if not own then incr gen_reloads; t.owns <- false
+     | Some (_, (KH | KW | KD | KK | KA | KAK)) -> if not own then incr gen_reloads; t.owns <- false
      | _ -> ());
     let result = if compiled_only then
       Gir_hook.with_compiled_only (fun () -> gst_tick_compiled t.g own inputs)
@@ -604,7 +604,7 @@ let wasm_delta = wasm_skip && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
 let wasm_page = wasm_delta && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
 
 (* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.gendak]'s code
-   (KA; girwasm.ml's agg_on): gendko's (kept page lists), or gendo's when
+   (KAK, or KA without page lists; girwasm.ml's agg_on): gendko's (kept page lists), or gendo's when
    gendko does not cover the program, with the served aggregates kept in
    stores, when the program has an aggregate it serves
    ([GirDeltaAgg.saggs]). The priority: KA when it serves an aggregate of
@@ -630,8 +630,8 @@ let gen_mode f (p : prog) : gkind option =
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
             | 'w' when wasm_delta ->
-                (match (if wasm_agg && saggs p <> [] then gendak f p else None) with
-                 | Some k -> Some (k, KA)
+                (match (if wasm_agg && saggs p <> [] then gmode f p (if wasm_page then KAK else KA) else None) with
+                 | Some mode -> Some mode
                  | None ->
                  match (if wasm_page then gendko f p else None) with
                  | Some k -> Some (k, KK)
@@ -2378,7 +2378,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
   (match Cur.gen st.cur with
    | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
-         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KK -> "strata skipped when unchanged, state kept as base and overlays, pages kept as ordered lists" | KC -> "carried tables")
+         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KAK -> "strata skipped when unchanged, state kept as base and overlays, aggregates and pages maintained" | KK -> "strata skipped when unchanged, state kept as base and overlays, pages kept as ordered lists" | KC -> "carried tables")
          (if gen_checking && not !Elab.sandbox then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
