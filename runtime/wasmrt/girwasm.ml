@@ -2033,7 +2033,16 @@ let w_refusal (q : C.prog) (g : C.gcodec option) : string =
       match C.relation_schemas (C.ix_prog q) g.C.gk_rels, C.genwx_sts q, C.relation_schemas (C.ix_prog q) g.C.gk_outs with
       | Some ins, Some sts, Some outs ->
           let deep = List.length (List.filter (fun ts -> not (List.for_all C.flat_col ts)) sts) in
-          if deep > 0 then Printf.sprintf "%d of %d carried schemas not flat (list-column caches)" deep (List.length sts)
+          if deep > 0 then
+            let ix = C.ix_prog q in
+            (* genw_sts orders state relations before cached heads and ends with the flags row. *)
+            let names = C.states_of ix @ C.wheads ix in
+            let rec nonflat names schemas = match names, schemas with
+              | r :: rs, ts :: rest ->
+                  if List.for_all C.flat_col ts then nonflat rs rest else r :: nonflat rs rest
+              | _ -> [] in
+            Printf.sprintf "%d of %d carried schemas not flat (list-column caches: %s)"
+              deep (List.length sts) (String.concat ", " (nonflat names sts))
           else if C.compile_carried_v C.proved_lib_st g.C.gk_step g.C.gk_load g.C.gk_dump ins sts sts (outs @ sts @ sts) = None
           then "the compiler at proved_lib_st refuses (OL_WASM_FUSE_DIAG=1 lists the missing instances)" else "?"
       | _ -> "a relation without schemas"
