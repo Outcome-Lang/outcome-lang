@@ -13402,6 +13402,12 @@ val gens_by :
 val gens :
   (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
 
+val gendso : bool -> int -> prog -> gcodec option
+
+val gends_by :
+  bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+  option
+
 val ins_prim : prim -> bool
 
 val no_ins : ge -> bool

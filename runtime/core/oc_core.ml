@@ -76884,6 +76884,24 @@ let gens_by ord sg fuel p =
 let gens sg fuel p =
   gens_by true sg fuel p
 
+(** val gendso : bool -> int -> prog -> gcodec option **)
+
+let gendso kk fuel q =
+  if kk then gendko fuel q else gendo fuel q
+
+(** val gends_by :
+    bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+    option **)
+
+let gends_by kk sg fuel p =
+  let c = sym_cols p in
+  let ps = sym_prog sg c p in
+  if (&&) (wf_prog p) (wf_prog ps)
+  then (match gendso kk fuel ps with
+        | Some g -> Some ((c, ps), g)
+        | None -> None)
+  else None
+
 (** val ins_prim : prim -> bool **)
 
 let ins_prim = function

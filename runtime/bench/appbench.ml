@@ -377,6 +377,10 @@ let engine backend p initial f =
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
       (* OL_WASM_LIB=proved with no fusion (run.sh's wasm-proved): the
          module of GirWasmEntry.wasm_compile, as the server's proved profile *)
+      (* gend's code [k] (gendko's when [kk]); with OL_WASM_SYMBOLS=1, that
+         code of the renamed program under [k] (Girwasm.prepare_delta_symbols) *)
+      let prep_delta kk k = if Girwasm.symbols_on then Girwasm.prepare_delta_symbols ~kk p fuel k
+                            else Girwasm.prepare_carried (C.gendo_prog p) k in
       let k, prepared = if Girwasm.theorem_profile then
           (match C.wasm_compile fuel p with
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
@@ -417,11 +421,11 @@ let engine backend p initial f =
               | None ->
               match (if Girwasm.page_on then C.gendko fuel p else None) with
               | Some k -> Printf.printf "APPBENCH_DELTA code=gendko\n%!";
-                  k, Girwasm.prepare_carried (C.gendo_prog p) k
+                  k, prep_delta true k
               | None ->
               match C.gendo fuel p with
               | Some k -> Printf.printf "APPBENCH_DELTA code=gendo\n%!";
-                  k, Girwasm.prepare_carried (C.gendo_prog p) k
+                  k, prep_delta false k
               | None -> raise (Refused "gendo does not cover this program"))
            | _ when Girwasm.symbols_on ->
              (* OL_WASM_SYMBOLS=1: the renamed program's module under the

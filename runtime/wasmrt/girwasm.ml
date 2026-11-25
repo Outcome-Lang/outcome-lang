@@ -1895,7 +1895,9 @@ let prepare_carried ?cache_dir ?theorem ?sts ?(proved = proved_only) p k =
    reference paths are unchanged; the hooks rename each tick's inputs and
    the loaded state on the way in, and the step's and the dump's rows back,
    each slot sorted again ([SymbolsGir.gens_tick_spec],
-   [SymbolsWasm.wasm_run_sound_sym]). OL_WASM_SYMBOLS_DIAG=1 prints the
+   [SymbolsWasm.wasm_run_sound_sym]). With OL_WASM_DELTA=1, gend's code of
+   the renamed program instead ([prepare_delta_symbols],
+   [SymbolsDelta.gends_tick_spec]). OL_WASM_SYMBOLS_DIAG=1 prints the
    columns. *)
 let symbols_on = skip_on && Sys.getenv_opt "OL_WASM_SYMBOLS" = Some "1"
 
@@ -1939,6 +1941,33 @@ let prepare_symbols ?(order = true) ?cache_dir (p : C.prog) (fuel : int) =
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
           if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
           prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k
+
+(* OL_WASM_SYMBOLS=1 with OL_WASM_DELTA=1 (opt-in, as gend is: the GIR
+   theorems are SymbolsDelta.gends_tick_spec and gends_load_spec, closed;
+   the Wasm composition for gend's code is #305's): gend's code of the
+   renamed program ([SymbolsDelta.gends_by]: gendko's when [kk], the
+   server's KK, else gendo's, KD), registered under the program's own code
+   [k] of the same kind, with the hooks of [symbols_carried]. gend's
+   carried tables past the states (heads, flags, overlays, kept lists) are
+   named [wnames], never a symbol column's relation, so only the states'
+   and outputs' rows are renamed. *)
+let prepare_delta_symbols ?cache_dir ~(kk : bool) (p : C.prog) (fuel : int) (k : C.gcodec) =
+  let tab = Wasmsym.create () in
+  match C.gends_by kk (Wasmsym.sg tab) fuel p with
+  | Some ((cols, ps), ks) when cols <> [] ->
+      if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+      if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
+        Printf.eprintf "wasm symbols (gend%s): %d columns: %s\n%!" (if kk then "ko" else "o") (List.length cols)
+          (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
+      if ks.C.gk_rels <> k.C.gk_rels || ks.C.gk_states <> k.C.gk_states || ks.C.gk_outs <> k.C.gk_outs then
+        Error "symbols: the renamed program's overlay code has other relations"
+      else
+        let* compiled = compile_carried ?cache_dir (C.gendo_prog ps) ks in
+        Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k }, proved_only)
+  | _ ->
+      if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+      if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols (gend): none";
+      prepare_carried ?cache_dir (C.gendo_prog p) k
 
 (* the instance seen through the renaming: inputs and loaded states
    renamed, rows renamed back, each slot sorted again *)
@@ -2154,21 +2183,20 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   else if skip_strict && (delta_on || symbols_on) then
     Error "OL_WASM_SKIP=proved: OL_WASM_DELTA / OL_WASM_SYMBOLS select a module no theorem covers"
   else if delta_on then
-    (* the server's priority (server.ml's gen_mode): unless OL_WASM_AGG=0,
-       genda's code (KA) when it serves an aggregate of the program; else,
-       unless OL_WASM_PAGE=0, gendko's (KK) when it covers the program; else
-       gendo's (KD) *)
+    let prep kk k = if symbols_on then prepare_delta_symbols ?cache_dir ~kk p fuel k
+                    else prepare_carried ?cache_dir (C.gendo_prog p) k in
+    (* Aggregate stores take priority. Symbol renaming covers the two delta generators below. *)
     match (if agg_on && C.saggs p <> [] then C.gmode fuel p (if page_on then C.KAK else C.KA) else None) with
     | Some (k, _) ->
         let sts = if page_on then C.gendak_sts fuel p else C.genda_sts p in
         prepare_carried ?cache_dir ?sts (C.genda_prog p) k
     | None ->
     match (if page_on then C.gendko fuel p else None) with
-    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
+    | Some k -> prep true k
     | None ->
     match C.gendo fuel p with
     | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
-    | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k
+    | Some k -> prep false k
   else if symbols_on then prepare_symbols ?cache_dir p fuel
   else if skip_on then
     match C.genwo fuel p with

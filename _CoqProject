@@ -305,6 +305,7 @@ theories/GirDeltaAggTick.v
 theories/GirServer.v
 theories/Symbols.v
 theories/SymbolsGir.v
+theories/SymbolsDelta.v
 theories/WasmCodec.v
 theories/Coordination.v
 theories/CoordinationImpl.v
