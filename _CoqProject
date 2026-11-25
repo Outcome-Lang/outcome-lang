@@ -359,6 +359,7 @@ theories/GirWasmCarriedSuffixView.v
 theories/GirWasmSkipWShape.v
 theories/GirWasmEndToEndV.v
 theories/GirSkipWTagged.v
+theories/GirDeltaTagged.v
 theories/GirWasmSkipWStep.v
 theories/GirWasmSkipWTables.v
 theories/GirWasmRFoot.v

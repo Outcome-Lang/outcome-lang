@@ -71,6 +71,32 @@ Proof.
     rewrite length_combine in E. lia.
 Qed.
 
+(** Erasing carried references preserves the result of any ref-free step. *)
+Lemma genc_tick_erase_tagged : forall g rows inputs tabs' a dl outs,
+  refree_prog (gk_step g) = true -> forallb refree (map GA rows) = true ->
+  genc_tick g (tagged rows) inputs = Some (tabs', a, dl, outs) ->
+  genc_tick g (map GA rows) inputs = Some (map erase tabs', a, dl, outs).
+Proof.
+  intros g rows inputs tabs' a dl outs Hr Hrf Ht.
+  pose proof (erase_tagged rows Hrf) as Etag.
+  unfold genc_tick in Ht. unfold ir_step, ir_step_ref in Ht.
+  set (ins := split_rels (gk_rels g) (norm inputs)) in *.
+  destruct (run_prog (gk_step g) (map raw_rows ins ++ tagged rows)) as [[| | | | res | | | | | | ]|] eqn:Hrun;
+    try discriminate.
+  cbv zeta in Ht. rewrite length_tagged in Ht.
+  destruct (all_some (map unrows (firstn (length res - length rows) res))) as [rws|] eqn:Hrw; [| discriminate].
+  cbv beta iota zeta in Ht. injection Ht as Htabs Ha Hdl Houts.
+  pose proof (run_prog_erase _ _ _ Hr Hrun) as Hr'. rewrite map_app, Etag, erase_GT in Hr'.
+  rewrite map_map in Hr'.
+  replace (map (fun x => erase (raw_rows x)) ins) with (map raw_rows ins) in Hr'
+    by (apply map_ext; intros; symmetry; apply raw_rows_refree).
+  unfold genc_tick, ir_step, ir_step_ref. fold ins. rewrite Hr'. cbv zeta.
+  rewrite !length_map, firstn_map, map_map.
+  replace (map (fun x => unrows (erase x)) (firstn (length res - length rows) res))
+    with (map unrows (firstn (length res - length rows) res)) by (apply map_ext; intros; symmetry; apply unrows_erase).
+  rewrite Hrw. cbv beta iota zeta. rewrite <- Htabs, skipn_map, <- Ha, <- Hdl, <- Houts. reflexivity.
+Qed.
+
 (** A tick of [genwx_checked]'s code on carried tables in place: the
     program's tick, and the next tables (erased) stand for the next state. *)
 Theorem genwx_tagged_tick_spec : forall fuel p g rows s inputs tabs' a dl outs,
@@ -81,24 +107,7 @@ Theorem genwx_tagged_tick_spec : forall fuel p g rows s inputs tabs' a dl outs,
 Proof.
   intros fuel p g rows s inputs tabs' a dl outs Hg [Hc Hrf] Ht.
   destruct (genwx_checked_genwx _ _ _ Hg) as [Hw Hr].
-  pose proof (erase_tagged rows Hrf) as Etag.
-  unfold genc_tick in Ht. unfold ir_step, ir_step_ref in Ht.
-  set (ins := split_rels (gk_rels g) (norm (ix_strip inputs))) in *.
-  destruct (run_prog (gk_step g) (map raw_rows ins ++ tagged rows)) as [[| | | | res | | | | | | ]|] eqn:Hrun;
-    try discriminate.
-  cbv zeta in Ht. rewrite length_tagged in Ht.
-  destruct (all_some (map unrows (firstn (length res - length rows) res))) as [rws|] eqn:Hrw; [| discriminate].
-  cbv beta iota zeta in Ht. injection Ht as Htabs Ha Hdl Houts.
-  pose proof (run_prog_erase _ _ _ Hr Hrun) as Hr'. rewrite map_app, Etag, erase_GT in Hr'.
-  rewrite map_map in Hr'.
-  replace (map (fun x => erase (raw_rows x)) ins) with (map raw_rows ins) in Hr'
-    by (apply map_ext; intros; symmetry; apply raw_rows_refree).
-  assert (Hplain : genc_tick g (map GA rows) (ix_strip inputs) = Some (map erase tabs', a, dl, outs)).
-  { unfold genc_tick, ir_step, ir_step_ref. fold ins. rewrite Hr'. cbv zeta.
-    rewrite !length_map, firstn_map, map_map.
-    replace (map (fun x => unrows (erase x)) (firstn (length res - length rows) res))
-      with (map unrows (firstn (length res - length rows) res)) by (apply map_ext; intros; symmetry; apply unrows_erase).
-    rewrite Hrw. cbv beta iota zeta. rewrite <- Htabs, skipn_map, <- Ha, <- Hdl, <- Houts. reflexivity. }
+  pose proof (genc_tick_erase_tagged g rows (ix_strip inputs) tabs' a dl outs Hr Hrf Ht) as Hplain.
   destruct (genwx_tick_spec fuel p g (map GA rows) s inputs (map erase tabs') a dl outs Hw Hc Hplain)
     as [s' [Htick [Hc' [Ea Ed]]]].
   exists s'. split; [exact Htick |]. split; [split; [exact Hc' | apply forallb_refree_erase] |]. auto.
