@@ -39,7 +39,7 @@ let guards body =
   collect (function 0 -> Row | 1 -> Unknown | 2 -> Accumulator | i -> Outer (XVar (i-3))) [] body
 
 type source = { name : rel; types : ty list; columns : int list; inputs : int list }
-type scan = { store : access_store; source : source; key : ge;
+type scan = { store : access_store; source : source; key : ge; keyed_scan : bool;
               cutoff : (binop * ge) option; init : ge; body : ge }
 
 (* The compiler emits either a full scan or an exact first-column range.
@@ -66,28 +66,49 @@ let scan tables = function
       let order = leading @ List.filter (fun i -> not (List.mem i leading)) (ints (List.length columns)) in
       let store = {access_src=source.name; access_types=source.types;
                    access_order=List.map (List.nth columns) order} in
-      Some {store; source; key; cutoff=Option.map snd range; init; body}
+      Some {store; source; key; keyed_scan=(j = 0); cutoff=Option.map snd range; init; body}
   | _ -> None
+
+let key_bound n t key upper = XPrim (PBsearch (n,upper),[XGlob t; key])
 
 (* All supported columns are integers. The lower bound of
    (key, cutoff, min_int, ...) excludes cutoff itself. For an inclusive
    bound use its successor, or the end of the key at max_int. *)
+let cutoff_bound ts t key op limit =
+  let n = List.length ts in
+  let lower v = XPrim (PRBsearch ts,[XGlob t; XTup (key :: v ::
+      List.init (n-2) (fun _ -> integer int_min))]) in
+  if op = OLt then lower limit else
+    XIf0 (bin OEq limit (integer int_max), key_bound n t key true,
+          lower (bin OAdd limit (integer Integer.one)))
+
 let selected_rows s base op limit =
   let ts = access_key_types s.store in
-  let n = List.length ts in
-  let rows t =
-    let key_bound upper = XPrim (PBsearch (n,upper),[XGlob t; s.key]) in
-    let lower v = XPrim (PRBsearch ts,[XGlob t; XTup (s.key :: v ::
-      List.init (n-2) (fun _ -> integer int_min))]) in
-    let upper = if op = OLt then lower limit else
-      XIf0 (bin OEq limit (integer int_max),key_bound true,lower (bin OAdd limit (integer Integer.one))) in
-    rlist t (key_bound false) upper in
+  let rows t = rlist t (key_bound (List.length ts) t s.key false) (cutoff_bound ts t s.key op limit) in
   let overlay = XPrim (PMergeRows ts,[XPrim (PMinusRows ts,[rows base; rows (base+2)]); rows (base+1)]) in
-  let empty t = bin OEq (XPrim (PLen,[XGlob t])) zero in
   (* The Wasm merge returns an array-backed list. Join the branches at a
      common table representation before the consumer folds the rows. *)
-  XPrim (PToList,[XIf0 (XIf0 (empty (base+1),empty (base+2),gfalse),
+  XPrim (PToList,[XIf0 (XIf0 (ktable_empty (base+1),ktable_empty (base+2),gfalse),
     XPrim (PArr,[rows base]),XPrim (PArr,[overlay]))])
+
+(* Both paths implement the same fold. Choose before copying or sorting any
+   matches. Count only this key when the original scan is already keyed. *)
+let prefer_scan ~keyed ts base key op limit =
+  let n = List.length ts in
+  let base_start = key_bound n base key false in
+  (* Keep the base's lower rank in local 0 for both counts. *)
+  let key = ren succ key and limit = ren succ limit in
+  let start t = if t = base then XVar 0 else key_bound n t key false in
+  let matches t = bin OSub (cutoff_bound ts t key op limit) (start t) in
+  let candidates t = if keyed then bin OSub (key_bound n t key true) (start t)
+                     else XPrim (PLen,[XGlob t]) in
+  let visible count =
+    let pending t = XIf0 (ktable_empty t, zero, count t) in
+    bin OAdd (bin OSub (count base) (pending (base+2))) (pending (base+1)) in
+  (* The queue sweep crossed over between 5% and 10%. Divide the candidate
+     count so the comparison also works at the integer limit. *)
+  XLet0 (base_start,
+    bin OLt (bin ODiv (visible candidates) (integer (Integer.of_int 16))) (visible matches))
 
 let read s base original =
   let order = s.store.access_order in
@@ -97,18 +118,20 @@ let read s base original =
   (* Moving an equality column first preserves the relative order inside
      that key. A second ordering column can change it, so restore the
      original order before evaluating the original body. *)
-  let run = match s.cutoff with
+  let transient = ne_any s.source.inputs in
+  match s.cutoff with
     | None ->
       let ov = {ov_b=base; ov_p=base+1; ov_m=base+2; ov_ts=access_key_types s.store} in
       let body = XLet0 (row,ren (fun i -> if i=0 then 0 else i+1) s.body) in
-      oscan (if gsize body > ocap then OOnce else OFive) ov (Some n) s.key s.key s.init body
+      let run = oscan (if gsize body > ocap then OOnce else OFive) ov (Some n) s.key s.key s.init body in
+      XIf0 (transient,original,run)
     | Some (op,limit) ->
       let body = ren (fun i -> if i < 2 then i else i-1) s.body in
       let original_rows = XFoldR (selected_rows s base op limit,XNil,XCons (row,XVar 1)) in
-      XFoldR (XPrim (PSortRows s.source.types,[original_rows]),s.init,body) in
-  (* A tick may supply facts for state or derived relations directly.
-     Their transient rows occur in the ordinary relation, outside the index. *)
-  XIf0 (ne_any s.source.inputs,original,run)
+      let run = XFoldR (XPrim (PSortRows s.source.types,[original_rows]),s.init,body) in
+      let broad = prefer_scan ~keyed:s.keyed_scan (access_key_types s.store) base s.key op limit in
+      (* Input facts for the source or its view are outside the private index. *)
+      XIf0 (XIf0 (transient,gtrue,broad),original,run)
 
 let generate ~pages fuel p codec =
   let ordered = iord_prog p in

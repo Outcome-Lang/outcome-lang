@@ -42,7 +42,30 @@ As a separate control, the existing Jobs program ran at 40,000 jobs with two dea
 | 32 of 40,000 | 7.97 | 1.97 | 1.44 |
 | 30,000 of 40,000 | 373.66 | 436.16 | 1,080.20 |
 
-The compiler selected the `(queue, due, id)` ordering in both cases. It cut time by 75% at the narrow cutoff and **increased time by 17%** at the broad cutoff relative to the previous compiler. In every backlog launch the updated compiler took longer. The range path restores the original row order by sorting its matches. A next experiment is to use the binary-search positions to estimate how many rows qualify, then choose between that path and the original queue scan. More cutoff measurements are needed to locate the crossover.
+The compiler selected the `(queue, due, id)` ordering in both cases. It cut time by 75% at the narrow cutoff and **increased time by 17%** at the broad cutoff relative to the previous compiler. In every backlog launch the updated compiler took longer. The range path restores the original row order by sorting its matches.
+
+## Choosing the range index at request time
+
+The adaptive compiler counts qualifying rows from the index's binary-search positions before copying any matches. For an already keyed scan it compares that count with the size of the requested queue. For an original full-table scan it compares with the size of the table. Both counts include pending insertions and removals. At or below one sixteenth it uses the deadline index. Above that it runs the original scan in row order. Writes still maintain the index for future selective requests.
+
+The cutoff comes from a calibration sweep on 40,000 jobs. With 5% due, the index took 21.45 µs per poll and the original scan took 24.06 µs. With 10% due, the index took 43.48 µs and the scan took 41.37 µs. The fraction is a heuristic. Row width, queue size, and the work a rule does for each matching row can move the crossover.
+
+The following validation used fresh launches and held the cutoff fraction fixed. Times are warm in-process µs per poll, measured over the same five queues as the control above. Each cell is the median of three launches pinned to CPU 2, with the backend order rotated. The scan control used `a844e3f` and the unconditional deadline-index control used `960ff1d`. [All calibration and validation launches](results-2026-11-25/adaptive-jobs.csv)
+
+| Jobs | Deadline order by job ID | Jobs due | Queue scan | Deadline index | Adaptive |
+|---:|---|---:|---:|---:|---:|
+| 40,000 | Ordered | 32 | 8.03 | 1.96 | 2.28 |
+| 40,000 | Ordered | 2,000 | 23.76 | 20.88 | 21.80 |
+| 40,000 | Ordered | 10,000 | 100.70 | 113.63 | 101.48 |
+| 40,000 | Ordered | 30,000 | 383.66 | 431.23 | 384.47 |
+| 40,000 | Shuffled | 32 | 8.08 | 2.04 | 2.17 |
+| 40,000 | Shuffled | 2,000 | 25.01 | 28.69 | 29.74 |
+| 40,000 | Shuffled | 30,000 | 386.00 | 674.60 | 409.99 |
+| 4,000 | Ordered | 3,000 | 25.24 | 31.16 | 26.33 |
+
+At 75% due, dispatch recovered the original queue-scan time to within 1 µs on the ordered 40,000-job dataset. Shuffling which job IDs received each deadline made sorting the matches more expensive. At 5% due on shuffled data, the selector chose the index and took 29.74 µs against 25.01 µs for scanning. Counting also has a measurable cost on small queues. With 320 of 4,000 jobs due, adaptive took 4.97 µs against 4.14 µs for scanning.
+
+Tickets, Reservations and Shipping emitted the same module hashes as in the HTTP holdout. Their queries do not use this new choice.
 
 ## Reproduction
 
@@ -58,3 +81,5 @@ The runs used Docker on WSL2, an i5-13600KF, one server worker pinned to CPU 2 a
 The driver warmed each connection with 20 requests and rotated backend order. It checked every status and body, read back the final state, compared persisted application tables with the seed, and collected the server's generated-tick count on shutdown. The HTTP comparison covered 109,440 timed requests. Both Wasm builds reported compiled execution for every warm-up, timed and final-check tick. These timings cover loopback HTTP and local storage with four clients. TLS, external services and multi-worker deployments require their own measurements.
 
 For the Jobs control, apply this study's `runtime/bench/appbench.ml` diff against `677f686` to both measured checkouts. In each, build `runtime/bench/appbench.exe` with `cd runtime && dune build bench/appbench.exe`. From the checkout root run `runtime/_build/default/bench/appbench.exe wasm jobs-backlog 1000` with the flags above and `OL_STD=$PWD/std`. Repeat with `jobs-ready` and with backend `incr`, pinning all launches to CPU 2. The harness verifies outputs, state, and both directions of the state change before timing.
+
+For the adaptive sweep, copy the current Jobs fixture function and `jobs-backlog` profile registration from `appbench.ml` to each control while preserving its compiler integration. Run `jobs-backlog` at scale 100 or 1000. Set `APPBENCH_JOBS_CUTOFF=0` for zero jobs, `1000` for 32 jobs, or `1000000 + K - 1` evaluated as an integer for K jobs when K is at least 32. Set `APPBENCH_JOBS_SHUFFLE=1` for the shuffled distribution. The fixture uses a fixed seed across all three backends.

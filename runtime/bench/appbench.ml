@@ -118,19 +118,35 @@ let stock n =
 
 let jobs n mode =
   let size = 40 * n in
-  let due j = if j < 32 then 100 else 1_000_000 + j in
+  let deadlines = Array.init size (fun j -> if j < 32 then 100 else 1_000_000 + j) in
+  let shuffled = Sys.getenv_opt "APPBENCH_JOBS_SHUFFLE" = Some "1" in
+  if shuffled then begin
+    let rng = Random.State.make [|20261125|] in
+    for i = size - 1 downto 1 do
+      let j = Random.State.int rng (i + 1) in
+      let saved = deadlines.(i) in
+      deadlines.(i) <- deadlines.(j);
+      deadlines.(j) <- saved
+    done
+  end;
+  let due j = deadlines.(j) in
   let trace = match mode with
     | "jobs-claim" -> [Lease (1,true); Poll (1,1000); Lease (1,false); Poll (1,1000); Lease (size,true)]
     | _ ->
       let cutoff = match mode with
         | "jobs-idle" -> 0
-        | "jobs-backlog" -> 1_000_000 + 3 * size / 4 - 1
+        | "jobs-backlog" ->
+          (match Sys.getenv_opt "APPBENCH_JOBS_CUTOFF" with
+           | Some t -> int_of_string t
+           | None -> 1_000_000 + 3 * size / 4 - 1)
         | _ -> 1000 in
       List.map (fun q -> Poll (q, cutoff)) [0;1;2;7;8] in
   {app="jobs"; trace=Array.of_list trace; native=(fun () ->
     let leased = Array.init size (fun j -> j < 32 && j mod 4 = 0) in
     (* Lists sorted by deadline: idle polls stop at the first future job. *)
-    let queues = Array.init 8 (fun q -> rows ((size-1-q)/8+1) (fun k -> q+8*k)) in
+    let queues = Array.init 8 (fun q ->
+      let ids = rows ((size-1-q)/8+1) (fun k -> q+8*k) in
+      if shuffled then List.stable_sort (fun a b -> compare (due a) (due b)) ids else ids) in
     let act rid = function
       | Poll (q,t) ->
           let rec gather = function

@@ -34,8 +34,33 @@ let check_page () =
   | C.GA0 rows when List.nth rows 49 = row 50 && List.nth rows 99 = row 101 -> ()
   | _ -> failwith "middle or last page omitted a pending change"
 
+let check_range_choice () =
+  let int i = C.GI (Z.of_int i) in
+  let row q due id = C.GT1 [int q; int due; int id] in
+  let group q n = List.init n (fun i -> row q (i/2) i) in
+  let base = group 1 32 @ group 2 64 in
+  let check ~keyed q op limit rows added removed want =
+    let test = Girwasm.Access_indexes.prefer_scan ~keyed [C.TInt;C.TInt;C.TInt] 0
+      (C.XVar 0) op (C.XVar 1) in
+    let tables = List.map (fun rs -> C.GA0 rs) [rows;added;removed] in
+    if C.geval tables [int q;int limit] test <> Some (C.GB want) then
+      failwith "range choice disagreed with visible match and candidate counts" in
+  (* At the threshold (2/32), keep the index. A full scan would visit 96 rows. *)
+  check ~keyed:true 1 C.OLe 0 base [] [] false;
+  check ~keyed:true 1 C.OLe 1 base [] [] true;
+  check ~keyed:true 1 C.OLt 1 base [] [] false;
+  check ~keyed:false 1 C.OLe 1 base [] [] false;
+  check ~keyed:true 3 C.OLe max_int base [] [] false;
+  (* Moves across keys or deadlines can cross the threshold in either direction. *)
+  check ~keyed:true 1 C.OLe 0 base [row 1 0 100] [row 2 0 0] true;
+  check ~keyed:true 1 C.OLe 0 base [] [row 1 15 31] true;
+  check ~keyed:true 1 C.OLe 1 base [row 1 9 0;row 1 9 1] [row 1 0 0;row 1 0 1] false;
+  check ~keyed:true 1 C.OLe max_int [] (group 1 32) [] true;
+  check ~keyed:true 1 C.OLt min_int base [] [] false
+
 let () =
   check_page ();
+  check_range_choice ();
   let fuel = 100 in
   let p = (Elab.compile source).Elab.prog in
   let public = get "public codec" (C.gendko fuel p) in

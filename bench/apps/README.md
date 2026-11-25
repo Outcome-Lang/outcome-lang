@@ -106,7 +106,10 @@ evaluators use the actual extracted tick, without the legacy phase breakdown.
 - **Jobs:** eight queues. Only the first 32 jobs are due at time 100; all other
   jobs have deadlines above 1,000,000. Idle polls use time 0, ready polls use
   1000, visiting queues 0, 1, 2, 7 and missing queue 8. Backlog polls advance
-  the cutoff to include three quarters of all jobs at N=1000. Claim/release affects
+  the cutoff to include three quarters of all jobs at N=1000. Set
+  `APPBENCH_JOBS_CUTOFF` to an integer to time a different cutoff on the same
+  rows and queues in `jobs-backlog`. Set `APPBENCH_JOBS_SHUFFLE=1` to assign
+  the same deadlines to different job IDs using a fixed seed. Claim/release affects
   job 1 with a poll after each change and a missing-job rejection.
 - **Permissions:** four users and eight groups per tenant; a chain ends in a
   cycle back to group 3. Group 7 grants one document and user 1 is explicitly
