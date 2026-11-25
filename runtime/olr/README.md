@@ -127,7 +127,7 @@ keys it infers (one best rank per element and property, one depth per box,
 ## How fast
 
 The current opt-in native-generation experiment and its reproduction steps
-are in [native_renderer_experiment.md](../../research_notes/native_renderer_experiment.md).
+are in [native_renderer_experiment.md](https://github.com/the-rooster/outcome-lang/blob/6ade3550a5e75ecfc116296154c1b7e30a4d700c/research_notes/native_renderer_experiment.md).
 It preserves outputs on 655 recorded ticks and reduces several replay
 totals substantially, but steady hover still regresses. A 52-step desktop
 pilot measured History rendering at 87 ms and Jump at 37 ms, versus about
