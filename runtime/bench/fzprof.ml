@@ -80,7 +80,7 @@ let () =
   let share_t = ref 0. in
   let inner = !Server.after_commit in
   Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
-  let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
+  let null = Unix.openfile Filename.null [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
   (* FZ_PLOCAL=1: ticks on the partitions they touch (Plocal); FZ_CHECK=1:
