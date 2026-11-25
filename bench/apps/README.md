@@ -68,7 +68,7 @@ changed Wasm tables still have separate costs.
 | [Inbox](inbox.ol) | `inbox-read`, `inbox-change` | 32N notifications + 16N receipts | Secondary-key lookup, anti-joins, sparse read/unread changes |
 | [Sales](sales.ol) | `sales-read`, `sales-change` | 40N purchases | Account grouping, repeated amounts, aggregate invalidation after one price changes |
 | [Stock](stock.ol) | `stock-change` | 40N SKUs | Guarded keyed writes, unchanged-state cost, missing keys and insufficient stock |
-| [Jobs](jobs.ol) | `jobs-idle`, `jobs-ready`, `jobs-claim` | 40N jobs + 8 leases | Deadline/range filtering, empty polling, anti-joins and claim/release changes |
+| [Jobs](jobs.ol) | `jobs-idle`, `jobs-ready`, `jobs-backlog`, `jobs-claim` | 40N jobs + 8 leases | Deadline/range filtering, empty polling, anti-joins and claim/release changes |
 | [Permissions](permissions.ol) | `acl-read`, `acl-revoke` | 14N facts | String-key recursive joins, cycles, explicit denies, revoke/restore invalidation |
 | [Tally](tally.ol) | `tally-read`, `tally-change` | 100N lines + 10N closed | A global `count()` and `sum()` (collect of a tuple per solution, then a fold) after one line opens or closes |
 | [Ledger](ledger.ol) | `ledger-read`, `ledger-change` | 100N lines, N accounts | `count`/`sum`/`min`/`max` per account kept for every account; one amount changes |
@@ -105,7 +105,8 @@ evaluators use the actual extracted tick, without the legacy phase breakdown.
   ends the 13-tick trace. State starts at 100 units per SKU.
 - **Jobs:** eight queues. Only the first 32 jobs are due at time 100; all other
   jobs have deadlines above 1,000,000. Idle polls use time 0, ready polls use
-  1000, visiting queues 0, 1, 2, 7 and missing queue 8. Claim/release affects
+  1000, visiting queues 0, 1, 2, 7 and missing queue 8. Backlog polls advance
+  the cutoff to include three quarters of all jobs at N=1000. Claim/release affects
   job 1 with a poll after each change and a missing-job rejection.
 - **Permissions:** four users and eight groups per tenant; a chain ends in a
   cycle back to group 3. Group 7 grants one document and user 1 is explicitly

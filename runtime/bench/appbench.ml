@@ -121,7 +121,12 @@ let jobs n mode =
   let due j = if j < 32 then 100 else 1_000_000 + j in
   let trace = match mode with
     | "jobs-claim" -> [Lease (1,true); Poll (1,1000); Lease (1,false); Poll (1,1000); Lease (size,true)]
-    | _ -> List.map (fun q -> Poll (q, if mode="jobs-idle" then 0 else 1000)) [0;1;2;7;8] in
+    | _ ->
+      let cutoff = match mode with
+        | "jobs-idle" -> 0
+        | "jobs-backlog" -> 1_000_000 + 3 * size / 4 - 1
+        | _ -> 1000 in
+      List.map (fun q -> Poll (q, cutoff)) [0;1;2;7;8] in
   {app="jobs"; trace=Array.of_list trace; native=(fun () ->
     let leased = Array.init size (fun j -> j < 32 && j mod 4 = 0) in
     (* Lists sorted by deadline: idle polls stop at the first future job. *)
@@ -329,7 +334,7 @@ let join n good =
     {act; snapshot})}
 
 let profiles = ["inbox-read"; "inbox-change"; "sales-read"; "sales-change";
-  "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-claim"; "acl-read"; "acl-revoke";
+  "stock-change"; "jobs-idle"; "jobs-ready"; "jobs-backlog"; "jobs-claim"; "acl-read"; "acl-revoke";
   "tally-read"; "tally-change"; "ledger-read"; "ledger-change"; "ledger-change-last"; "ledger-change-spread";
   "feed-read"; "feed-change";
   "join-good"; "join-bad"; "blog-read"; "blog-change"]
@@ -343,7 +348,7 @@ let fixture name n = match name with
   | "inbox-read" -> inbox n false | "inbox-change" -> inbox n true
   | "sales-read" -> sales n false | "sales-change" -> sales n true
   | "stock-change" -> stock n
-  | "jobs-idle" | "jobs-ready" | "jobs-claim" -> jobs n name
+  | "jobs-idle" | "jobs-ready" | "jobs-backlog" | "jobs-claim" -> jobs n name
   | "acl-read" -> permissions n false | "acl-revoke" -> permissions n true
   | _ -> failwith ("unknown profile: " ^ name)
 
