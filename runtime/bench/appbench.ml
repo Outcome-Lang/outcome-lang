@@ -410,9 +410,10 @@ let engine backend p initial f =
                Printf.printf "APPBENCH_PAGES %d\n%!" (C.gendko_pages p);
              let served = if Girwasm.agg_on then List.length (C.saggs p) else 0 in
              Printf.printf "APPBENCH_AGG served=%d\n%!" served;
-             (match (if served > 0 then C.genda fuel p else None) with
-              | Some k -> Printf.printf "APPBENCH_DELTA code=genda\n%!";
-                  k, Girwasm.prepare_carried ?sts:(C.genda_sts p) (C.genda_prog p) k
+             (* with OL_WASM_PAGE=0, GirDeltaAgg.genda (stores on gendo's code) *)
+             (match (if served > 0 then (if Girwasm.page_on then C.gendak fuel p else C.genda fuel p) else None) with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=%s\n%!" (if Girwasm.page_on then "gendak" else "genda");
+                  k, Girwasm.prepare_carried ?sts:(if Girwasm.page_on then C.gendak_sts fuel p else C.genda_sts p) (C.genda_prog p) k
               | None ->
               match (if Girwasm.page_on then C.gendko fuel p else None) with
               | Some k -> Printf.printf "APPBENCH_DELTA code=gendko\n%!";

@@ -603,11 +603,12 @@ let wasm_delta = wasm_skip && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
    (KD) when gendko does not cover the program *)
 let wasm_page = wasm_delta && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
 
-(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.genda]'s code
-   (KA; girwasm.ml's agg_on), gendo's with count and sum aggregates kept in
-   stores, when the program has an aggregate genda serves
-   ([GirDeltaAgg.saggs]). The priority: KA when genda serves an aggregate
-   of the program, else KK when gendko covers it, else KD. *)
+(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.gendak]'s code
+   (KA; girwasm.ml's agg_on): gendko's (kept page lists), or gendo's when
+   gendko does not cover the program, with the served aggregates kept in
+   stores, when the program has an aggregate it serves
+   ([GirDeltaAgg.saggs]). The priority: KA when it serves an aggregate of
+   the program, else KK when gendko covers it, else KD. *)
 let wasm_agg = wasm_delta && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
 
 (* false: no generated code, whatever is linked (for tests) *)
@@ -629,7 +630,7 @@ let gen_mode f (p : prog) : gkind option =
             | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
             | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
             | 'w' when wasm_delta ->
-                (match (if wasm_agg && saggs p <> [] then genda f p else None) with
+                (match (if wasm_agg && saggs p <> [] then gendak f p else None) with
                  | Some k -> Some (k, KA)
                  | None ->
                  match (if wasm_page then gendko f p else None) with

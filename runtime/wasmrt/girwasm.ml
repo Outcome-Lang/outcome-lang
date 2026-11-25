@@ -95,11 +95,12 @@ let delta_on = skip_on && Sys.getenv_opt "OL_WASM_DELTA" = Some "1"
    design). Opt-in as gendo is. *)
 let page_on = delta_on && Sys.getenv_opt "OL_WASM_PAGE" <> Some "0"
 
-(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.genda]'s code
-   when the program has an aggregate it serves ([GirDeltaAgg.saggs]),
-   gendo's for the program without its served count and sum aggregates,
-   with their fold heads kept in carried stores patched from the state's
-   delta (step 4; GirDeltaAggTick.genda_tick_spec, genda_load_spec). *)
+(* With OL_WASM_DELTA=1, unless OL_WASM_AGG=0: [GirDeltaAgg.gendak]'s code
+   when the program has an aggregate it serves ([GirDeltaAgg.saggs]):
+   gendko's (or gendo's when gendko does not cover it) for the program
+   without its served aggregates, with their fold heads kept in carried
+   stores patched from the state's delta (step 4;
+   GirDeltaAggTick.gendak_tick_spec, gendak_load_spec). *)
 let agg_on = delta_on && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
 
 (* The step epilogue of [GirWasmKeepView.compile_carried_v] (opt-in): an
@@ -2157,8 +2158,8 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
        genda's code (KA) when it serves an aggregate of the program; else,
        unless OL_WASM_PAGE=0, gendko's (KK) when it covers the program; else
        gendo's (KD) *)
-    match (if agg_on && C.saggs p <> [] then C.genda fuel p else None) with
-    | Some k -> prepare_carried ?cache_dir ?sts:(C.genda_sts p) (C.genda_prog p) k
+    match (if agg_on && C.saggs p <> [] then C.gendak fuel p else None) with
+    | Some k -> prepare_carried ?cache_dir ?sts:(C.gendak_sts fuel p) (C.genda_prog p) k
     | None ->
     match (if page_on then C.gendko fuel p else None) with
     | Some k -> prepare_carried ?cache_dir (C.gendo_prog p) k

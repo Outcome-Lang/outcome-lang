@@ -20,7 +20,7 @@
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted Permutation.
 From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof AggMaint Gir GirFacts GirGen GirProof GirCarried
-  GirSkip GirSkipW GirIndex GirFuse GirFuseView GirDeltaSub GirDelta GirDeltaOrder GirDeltaAggSem GirDeltaAggCode.
+  GirSkip GirSkipW GirIndex GirFuse GirFuseView GirDeltaSub GirDelta GirDeltaOrder GirDeltaPage GirDeltaAggSem GirDeltaAggCode.
 Import ListNotations.
 
 Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
@@ -411,13 +411,20 @@ Definition apart_b (ngs : list nglob) : bool :=
 Definition ne_tab (g : nat) : ge := XIf (XPrim (PBin OEq) [XPrim PLen [XGlob g]; XConst (GI 0)]) gfalse gtrue.
 
 
-Definition genda (fuel : nat) (p : prog) : option gcodec :=
+(** [genda_by bgen]: the code of the base generator [bgen] ([gendo], or
+    [gendkb]: gendko's kept page lists when it covers the program, else
+    gendo's) for the program without its served aggregates, then the
+    stores. [bgen]'s carried tables start with gend's (the states, the
+    cached heads, the flags row, the delta states' overlays), and its step
+    returns the outputs, then per carried table its added rows, its removed
+    rows and its next table, as gend's does. *)
+Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog) : option gcodec :=
   let l := saggs p in
   match l with
-  | [] => gendo fuel p
+  | [] => bgen fuel p
   | _ =>
   let p' := strip l p in
-  do g' <- gendo fuel p';
+  do g' <- bgen fuel p';
   let q := gendo_prog p' in
   let D := decls q in
   let R := gk_rels g' in let n := length R in
@@ -514,16 +521,27 @@ Definition genda (fuel : nat) (p : prog) : option gcodec :=
   end
   end.
 
-(** The program whose carried tables [genda]'s code keeps, and the
-    columns of its carried tables (gend's, then each store's two), for the
-    host. *)
+(** On gendo's code. *)
+Definition genda (fuel : nat) (p : prog) : option gcodec := genda_by gendo fuel p.
+
+(** The base with kept page lists: gendko's code when it covers the
+    program, else gendo's (as the server's [KK], falling back to [KD]). *)
+Definition gendkb (fuel : nat) (p : prog) : option gcodec :=
+  match gendko fuel p with Some g => Some g | None => gendo fuel p end.
+
+(** On gendkb's code: aggregate stores and kept page lists. *)
+Definition gendak (fuel : nat) (p : prog) : option gcodec := genda_by gendkb fuel p.
+
+(** The program whose carried tables [genda_by]'s code keeps, and the
+    columns of its carried tables (the base's, then each store's two), for
+    the host. *)
 Definition genda_prog (p : prog) : prog := match saggs p with [] => gendo_prog p | l => gendo_prog (strip l p) end.
 
-Definition genda_sts (p : prog) : option (list (list ty)) :=
+Definition genda_sts_by (bsts : prog -> option (list (list ty))) (p : prog) : option (list (list ty)) :=
   match saggs p with
-  | [] => gendo_sts p
+  | [] => bsts p
   | l =>
-      match gendo_sts (strip l p),
+      match bsts (strip l p),
             all_some (map (fun a => match a_types (decls p) a, cols (decls p) (sa_h a) with
                                     | Some (kts, _), Some hts => Some [kts ++ [TInt; TInt]; hts]
                                     | _, _ => None
@@ -532,3 +550,10 @@ Definition genda_sts (p : prog) : option (list (list ty)) :=
       | _, _ => None
       end
   end.
+
+Definition genda_sts (p : prog) : option (list (list ty)) := genda_sts_by gendo_sts p.
+
+Definition gendkb_sts (fuel : nat) (p : prog) : option (list (list ty)) :=
+  match gendko fuel p with Some _ => gendko_sts p | None => gendo_sts p end.
+
+Definition gendak_sts (fuel : nat) (p : prog) : option (list (list ty)) := genda_sts_by (gendkb_sts fuel) p.
