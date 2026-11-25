@@ -18,7 +18,17 @@
       the events; each event's place in [B] is a binary search; a removed
       row is skipped and an added row runs the body once. The rows reach
       the body in [F]'s order, so the scan computes what the plain scan
-      computes;
+      computes. That code has the body five times (the base's window
+      alone, and between the events), so a scan whose body is long
+      ([ocap]) is [ocore1] instead: one loop over the events' items, each
+      a range of [B] whose lowest index stands for the event's own row,
+      with the body written once. In a program with many delta states
+      ([olean]) every such scan is [olist], a fold over the window's rows
+      of [B] less [M] merged with [P], and a scan of one key is [okey],
+      the same over [B]'s window less all of [M], merged with all of [P],
+      each row's first column tested against the key: the fewest Wasm
+      locals (the step is one Wasm function, and wasmtime refuses one of
+      more than 50,000 locals);
     - any other read of the global gets [F] itself ([mat]: a merge, O(rows)).
 
     [dsub_ok]: in globals where each entry's [B], [P], [M] stand where the
@@ -113,9 +123,141 @@ Definition ocore (o : ovl) (kd : option nat) (body : ge) : ge :=
       (seg (ov_b o) (obnd kd (ov_b o) false 0) (obnd kd (ov_b o) true 0) (XVar 0) (GirFuse.ren (shf 3 3) body))
       (ocore_ev o kd body).
 
+(** ** The scan with its body once
+
+    [ocore] writes the body five times; inside a scan's body, another
+    scan's code is then five times the code. [ocore1] computes the same
+    with the body once, in one loop over items [0..k] ([k] events: the
+    overlays' rows in the window, merged, as an array), from the highest:
+    item [j >= 1] is event [j - 1], a range of [B]'s indices from the
+    event's place (past it when it is a removed row) to the next event's
+    place (the window's high end past the last event), whose lowest index
+    stands for the event's own row when it is an added row ([orow] picks
+    each index's row); item 0 is [B]'s rows from the window's low end to
+    the lowest event's place. Per row: one more integer comparison than
+    [ocore]'s scan; per event, two binary searches of [B]. Few
+    constructs, so few Wasm locals: the step function's locals are
+    bounded (wasmtime refuses more than 50,000). *)
+
+(** The larger of two integers. *)
+Definition omax (a b : ge) : ge := XIf (XPrim (PBin OLt) [a; b]) b a.
+
+Local Notation osub1 a := (XPrim (PBin OSub) [a; XConst (GI 1)]).
+Local Notation oadd1 a := (XPrim (PBin OAdd) [a; XConst (GI 1)]).
+Local Notation oeqx a b := (XPrim (PBin OEq) [a; b]).
+
+(** The events in the window, as an array: none when no overlay row is in
+    the window ([owin_empty]: a keyed probe of a key no write touched since
+    the last compaction). Each branch makes its own array: the library's
+    merge returns an array-backed list, which the compiler does not join
+    with [XNil]. *)
+Definition oevarr (o : ovl) (kd : option nat) : ge :=
+  XIf (owin_empty o kd) (XPrim PArr [XNil]) (XPrim PArr [oevents o kd]).
+
+(** The event's own row of item local 6 (the item's index), in the inner
+    range's environment (the events at local 10). *)
+Definition oxe : ge := XPrim PGet [XVar 10; osub1 (XVar 6)].
+
+(** The row at index local 0: the event's own row at index [xi] (local
+    2), else [B]'s row. *)
+Definition orow (b : nat) : ge :=
+  XIf (oeqx (XVar 0) (XVar 2)) oxe (XPrim PGet [XGlob b; XVar 0]).
+
+(** Item local 0 (the accumulator local 1; the window's high and low ends
+    locals 2 and 3; the events local 4): the event's place [r] (the low end
+    less one for item 0), whether it is a removed row [d] (true for item 0),
+    the next event's place [p], the index standing for the event's own row
+    [xi] (none: -1), then the range. *)
+Definition oitem (o : ovl) (body : ge) : ge :=
+  let b := ov_b o in
+  XLet (XIf (oeqx (XVar 0) (XConst (GI 0))) (osub1 (XVar 3))
+            (XPrim (PRBsearch (ov_ts o)) [XGlob b; XPrim PGet [XVar 4; osub1 (XVar 0)]]))
+  (XLet (XIf (oeqx (XVar 1) (XConst (GI 0))) (XConst (GB true))
+             (XLet (XPrim PGet [XVar 5; osub1 (XVar 1)]) (XLet (XVar 1) (at_b b (ov_ts o)))))
+  (XLet (XIf (oeqx (XVar 2) (XPrim PLen [XVar 6])) (XVar 4)
+             (XPrim (PRBsearch (ov_ts o)) [XGlob b; XPrim PGet [XVar 6; XVar 2]]))
+  (XLet (XIf (XVar 1) (XConst (GI (-1))) (osub1 (XVar 2)))
+  (XRange (XIf (XVar 2) (oadd1 (XVar 3)) (osub1 (XVar 3))) (XIf (XVar 2) (XVar 1) (omax (XVar 1) (XVar 3))) (XVar 5)
+          (XLet (orow b) (GirFuse.ren (shf 3 12) body)))))).
+
+(** The scan, in [ocore]'s environment: the events, the window's low and
+    high ends in [B], then the items. *)
+Definition ocore1 (o : ovl) (kd : option nat) (body : ge) : ge :=
+  XLet (oevarr o kd)
+  (XLet (obnd kd (ov_b o) false 1)
+  (XLet (obnd kd (ov_b o) true 2)
+  (XRange (XConst (GI 0)) (oadd1 (XPrim PLen [XVar 2])) (XVar 3) (oitem o body)))).
+
+(** ** The scan as a fold over the window's rows
+
+    [ocore1] still takes about a hundred Wasm locals per scan: the compiler
+    gives every construct locals of its own (an integer operation four, an
+    array read three). A program with hundreds of scans over delta states
+    (Friendzi: about 430) cannot afford that, since wasmtime refuses a
+    function with more than 50,000 locals. [olist] folds the body over the
+    window's rows, [B]'s less [M]'s merged with [P]'s, made by the
+    library's merges: 8 locals for a whole table, 35 for a keyed window
+    (a plain scan: 11), the body once. Each scan copies the window's rows
+    (into the two merges' arrays) and compares them with the overlays'
+    rows: still O(window + overlays), not O(table), for a keyed probe. *)
+
+(** Table [T]'s rows in the window, as a list: the whole table's rows
+    without keys, else the rows between the keys' searches. *)
+Definition owl (kd : option nat) (T : nat) : ge :=
+  match kd with
+  | None => XPrim PToList [XGlob T]
+  | Some _ => rlist T (obnd kd T false 0) (obnd kd T true 0)
+  end.
+
+(** The window of the table the overlays stand for. *)
+Definition olrows (o : ovl) (kd : option nat) : ge :=
+  XPrim (PMergeRows (ov_ts o)) [XPrim (PMinusRows (ov_ts o)) [owl kd (ov_b o); owl kd (ov_m o)]; owl kd (ov_p o)].
+
+(** The body's locals in the fold's environment: the row, (the index,
+    which the body does not read), the accumulator, then past the scan's
+    initial accumulator and keys. *)
+Definition lsh (i : nat) : nat := match i with 0 => 0 | 1 => 1 | 2 => 1 | S (S (S j)) => j + 5 end.
+
+Definition olist (o : ovl) (kd : option nat) (body : ge) : ge :=
+  XFoldR (olrows o kd) (XVar 0) (GirFuse.ren lsh body).
+
+(** ** A keyed scan with the overlays whole
+
+    [olist]'s keyed window lists three windows, each a loop of its own (9
+    Wasm locals each, 35 for the scan). A scan of one key (its low and
+    high keys the same local, as every scan [GirGen.cg_plan] writes) can
+    take [M] and [P] whole: [okey] folds the body over the base's window
+    less [M], merged with [P], and runs the body on a row only when its
+    first column is the key. A row of [M] outside the window is no row of
+    the base's window, and a row of [P] outside it fails the test. Each
+    such scan reads all of [P] and [M] (fewer than [sqrt (4|B| + 4096)]
+    rows between compactions). *)
+Definition okrows (o : ovl) (n : nat) : ge :=
+  XPrim (PMergeRows (ov_ts o))
+    [XPrim (PMinusRows (ov_ts o)) [owl (Some n) (ov_b o); XPrim PToList [XGlob (ov_m o)]];
+     XPrim PToList [XGlob (ov_p o)]].
+
+(** The body in the fold's environment (the row, the accumulator, the
+    initial accumulator, the high key, the low key) when the row's first
+    column is the (high) key, else the accumulator. *)
+Definition okey (o : ovl) (n : nat) (body : ge) : ge :=
+  XFoldR (okrows o n) (XVar 0)
+    (XIf (XPrim (PBin OEq) [XProj (length (ov_ts o)) 0 (XVar 0); XVar 3]) (GirFuse.ren lsh body) (XVar 1)).
+
+(** The four forms of a scan over an overlaid table. *)
+Inductive oform : Type := OFive | OOnce | OList | OKey.
+
+Definition ocoref (f : oform) (o : ovl) (kd : option nat) (body : ge) : ge :=
+  match f with
+  | OFive => ocore o kd body
+  | OOnce => ocore1 o kd body
+  | OList => olist o kd body
+  | OKey => match kd with Some n => okey o n body | None => olist o kd body end
+  end.
+
 (** The scan with its keys and initial accumulator evaluated. *)
-Definition oscan (o : ovl) (kd : option nat) (kl kh i body : ge) : ge :=
-  XLet kl (XLet (GirFuse.ren S kh) (XLet (GirFuse.ren (shf 0 2) i) (ocore o kd body))).
+Definition oscan (f : oform) (o : ovl) (kd : option nat) (kl kh i body : ge) : ge :=
+  XLet kl (XLet (GirFuse.ren S kh) (XLet (GirFuse.ren (shf 0 2) i) (ocoref f o kd body))).
 
 (** ** The rewrite *)
 
@@ -131,10 +273,30 @@ Fixpoint gsize (e : ge) : nat :=
   | XRange a b c d | XWhile a b c d => S (gsize a + gsize b + gsize c + gsize d)
   end.
 
-(** A scan's body longer than this is read over the merged table ([mat])
-    instead: [oscan] repeats its body, so nested scans would grow the
+(** A scan's body longer than this is scanned by [ocore1] (the body once)
+    instead of [ocore] (five times): nested scans would otherwise grow the
     code exponentially. *)
 Definition ocap : nat := 300.
+
+(** A program with more overlaid tables than this (two per delta state)
+    reads them all with [olist], the form with the fewest Wasm locals:
+    the step function is one Wasm function, and every scan's code adds to
+    its locals. The bench programs have at most four state relations,
+    Friendzi 23. *)
+Definition olean : nat := 16.
+
+Definition oform_of (D : list ovl) (db : ge) : oform :=
+  if Nat.ltb olean (length D) then OList else if Nat.ltb ocap (gsize db) then OOnce else OFive.
+
+(** A keyed scan whose low and high keys are the same local is [okey]
+    where it would be [olist]. *)
+Definition var_of (e : ge) : option nat := match e with XVar a => Some a | _ => None end.
+
+Definition same_key (kl kh : ge) : bool :=
+  match var_of kl, var_of kh with Some a, Some b => Nat.eqb a b | _, _ => false end.
+
+Definition okform (D : list ovl) (kl kh db : ge) : oform :=
+  match oform_of D db with OList => if same_key kl kh then OKey else OList | f => f end.
 
 Fixpoint dsub (D : list ovl) (e : ge) {struct e} : ge :=
   match e with
@@ -159,12 +321,12 @@ Fixpoint dsub (D : list ovl) (e : ge) {struct e} : ge :=
           match ovl_of D t with
           | Some o =>
               let dflt := XRange (dsub D lo) (dsub D hi) (dsub D i) (XLet (XPrim PGet [mat o; XVar O]) db) in
-              if GirFuse.uses 1 body || GirFuse.uses 1 db || Nat.ltb ocap (gsize db) then dflt else
+              if GirFuse.uses 1 body || GirFuse.uses 1 db then dflt else
               match lo, hi with
               | XConst (GI Z0), XPrim PLen [XGlob t'] =>
-                  if Nat.eqb t t' then oscan o None (XConst GU) (XConst GU) (dsub D i) db else dflt
+                  if Nat.eqb t t' then oscan (oform_of D db) o None (XConst GU) (XConst GU) (dsub D i) db else dflt
               | XLet kl (XPrim (PBsearch n false) [XGlob t1; XVar O]), XLet kh (XPrim (PBsearch _ true) [XGlob t2; XVar O]) =>
-                  if Nat.eqb t t1 && Nat.eqb t t2 then oscan o (Some n) (dsub D kl) (dsub D kh) (dsub D i) db
+                  if Nat.eqb t t1 && Nat.eqb t t2 then oscan (okform D kl kh db) o (Some n) (dsub D kl) (dsub D kh) (dsub D i) db
                   else dflt
               | _, _ => dflt
               end
@@ -1058,6 +1220,710 @@ Proof.
   rewrite !slc_nil. cbn [gmerge segs]. unfold slcz in Hg. exact Hg.
 Qed.
 
+(** ** The scan with its body once computes the same *)
+
+Lemma oeq_int : forall G rho a b x y, geval G rho a = Some (GI x) -> geval G rho b = Some (GI y) ->
+  geval G rho (XPrim (PBin OEq) [a; b]) = Some (GB (Z.eqb x y)).
+Proof.
+  intros G rho a b x y Ha Hb. rewrite (eq_test G rho a b (GI x) (GI y) (VInt x) (VInt y) Ha Hb eq_refl eq_refl).
+  f_equal. f_equal. unfold value_eqb. destruct (value_eq_dec (VInt x) (VInt y)) as [E | E].
+  - injection E as ->. symmetry. apply Z.eqb_refl.
+  - destruct (Z.eqb_spec x y) as [-> | _]; [contradiction | reflexivity].
+Qed.
+
+Lemma oadd_int : forall G rho a x k w, geval G rho a = Some (GI x) ->
+  geval G rho (XPrim (PBin OAdd) [a; XConst (GI k)]) = Some w -> w = GI (x + k).
+Proof.
+  intros G rho a x k w Ha H. rewrite geval_prim in H. cbn [gevals] in H. rewrite Ha in H. cbn in H.
+  match type of H with context [if ?c then _ else _] => destruct c end; [| discriminate]. injection H as <-. reflexivity.
+Qed.
+
+Lemma osub_int : forall G rho a x k w, geval G rho a = Some (GI x) ->
+  geval G rho (XPrim (PBin OSub) [a; XConst (GI k)]) = Some w -> w = GI (x - k).
+Proof.
+  intros G rho a x k w Ha H. rewrite geval_prim in H. cbn [gevals] in H. rewrite Ha in H. cbn in H.
+  match type of H with context [if ?c then _ else _] => destruct c end; [| discriminate]. injection H as <-. reflexivity.
+Qed.
+
+Lemma omax_int : forall G rho a b x y w, geval G rho a = Some (GI x) -> geval G rho b = Some (GI y) ->
+  geval G rho (omax a b) = Some w -> w = GI (Z.max x y).
+Proof.
+  intros G rho a b x y w Ha Hb H. unfold omax in H. rewrite geval_if in H.
+  replace (geval G rho (XPrim (PBin OLt) [a; b])) with (Some (GB (Z.ltb x y))) in H
+    by (rewrite geval_prim; cbn [gevals]; rewrite Ha, Hb; reflexivity).
+  destruct (Z.ltb_spec x y) as [L | L]; [rewrite Hb in H | rewrite Ha in H]; injection H as <-; f_equal; lia.
+Qed.
+
+Lemma hdpos_cons : forall pos hi x E, hdpos pos hi (x :: E) = pos x.
+Proof. reflexivity. Qed.
+
+Lemma segs_cons : forall B pos isd lo hi x E, segs B pos isd lo hi (x :: E) =
+  slc B lo (pos x) ++ (if isd x then [] else [x]) ++ segs B pos isd (if isd x then S (pos x) else pos x) hi E.
+Proof. reflexivity. Qed.
+
+Lemma foldo_app_some : forall f a l1 l2 a', foldo f a l2 = Some a' -> foldo f a (l1 ++ l2) = foldo f a' l1.
+Proof. intros f a l1 l2 a' H. rewrite foldo_app, H. reflexivity. Qed.
+
+Lemma oif_true : forall G rho c a b, geval G rho c = Some (GB true) -> geval G rho (XIf c a b) = geval G rho a.
+Proof. intros G rho c a b H. rewrite geval_if, H. reflexivity. Qed.
+
+Lemma oif_false : forall G rho c a b, geval G rho c = Some (GB false) -> geval G rho (XIf c a b) = geval G rho b.
+Proof. intros G rho c a b H. rewrite geval_if, H. reflexivity. Qed.
+
+Lemma osub1_ok : forall G rho a x, geval G rho a = Some (GI x) -> in_range (x - 1) = true ->
+  geval G rho (osub1 a) = Some (GI (x - 1)).
+Proof. intros G rho a x Ha R. rewrite geval_prim. cbn [gevals]. rewrite Ha. cbn. rewrite R. reflexivity. Qed.
+
+Lemma oget_ok : forall G env k e E j x, nth_error env k = Some (GA E) -> geval G env e = Some (GI (Z.of_nat j)) ->
+  nth_error E j = Some x -> geval G env (XPrim PGet [XVar k; e]) = Some x.
+Proof.
+  intros G env k e E j x Hk He Hx. rewrite geval_prim. cbn [gevals geval]. rewrite Hk, He. cbn [prim_sem].
+  rewrite (proj2 (Z.leb_le 0 (Z.of_nat j)) ltac:(lia)), Nat2Z.id. exact Hx.
+Qed.
+
+Lemma olen_ok : forall G env k E, nth_error env k = Some (GA E) -> in_range (Z.of_nat (length E)) = true ->
+  geval G env (XPrim PLen [XVar k]) = Some (GI (Z.of_nat (length E))).
+Proof. intros G env k E Hk R. rewrite geval_prim. cbn [gevals geval]. rewrite Hk. cbn [prim_sem]. rewrite R. reflexivity. Qed.
+
+Lemma orb_inv : forall G env b B X x ts w, nth_error G b = Some (GA B) -> geval G env X = Some x ->
+  geval G env (XPrim (PRBsearch ts) [XGlob b; X]) = Some w ->
+  exists r, gbs bs_fuel (row_below x) B 0 (length B) = Some r /\ w = GI (Z.of_nat r).
+Proof.
+  intros G env b B X x ts w HB HX H. rewrite geval_prim in H. cbn [gevals] in H. rewrite HX in H.
+  cbn [geval] in H. rewrite HB in H. rewrite prim_rbsearch_GA in H. unfold bs_result in H.
+  destruct (gbs bs_fuel (row_below x) B 0 (length B)) as [r|]; [| discriminate].
+  destruct (in_range (Z.of_nat r)); [| discriminate]. injection H as <-. eauto.
+Qed.
+
+Lemma orow_eval : forall G b B i acc xi rest, nth_error G b = Some (GA B) ->
+  geval G (GI i :: acc :: GI xi :: rest) (orow b) =
+  if Z.eqb i xi then geval G (GI i :: acc :: GI xi :: rest) oxe
+  else if Z.leb 0 i then nth_error B (Z.to_nat i) else None.
+Proof.
+  intros G b B i acc xi rest HB. unfold orow. rewrite geval_if.
+  rewrite (oeq_int G (GI i :: acc :: GI xi :: rest) (XVar 0) (XVar 2) i xi eq_refl eq_refl).
+  destruct (Z.eqb i xi); [reflexivity |].
+  rewrite geval_prim. cbn [gevals geval nth_error]. rewrite HB. reflexivity.
+Qed.
+
+Lemma orow_go : forall G b B bd xi rest a l k,
+  nth_error G b = Some (GA B) -> GirFuse.uses 1 bd = false -> (xi < l)%Z -> (0 <= l)%Z -> Z.to_nat l + k <= length B ->
+  range_go G (GI xi :: rest) (XLet (orow b) bd) (l + Z.of_nat k) a k =
+  foldo (bfun G (GI xi :: rest) bd) a (firstn k (skipn (Z.to_nat l) B)).
+Proof.
+  intros G b B bd xi rest a l k HB Hu. revert l. induction k as [|k IH]; intros l Hx Hl Hk; [reflexivity |].
+  cbn [range_go]. replace (l + Z.of_nat (S k))%Z with ((l + 1) + Z.of_nat k)%Z by lia.
+  rewrite (IH (l + 1)%Z ltac:(lia) ltac:(lia) ltac:(lia)).
+  replace (l + 1 + Z.of_nat k - Z.of_nat (S k))%Z with l by lia.
+  destruct (nth_error B (Z.to_nat l)) as [x|] eqn:Ex; [| apply nth_error_None in Ex; lia].
+  rewrite (skipn_nth_cons B _ x Ex). replace (S (Z.to_nat l)) with (Z.to_nat (l + 1)) by lia. cbn [firstn foldo].
+  destruct (foldo (bfun G (GI xi :: rest) bd) a (firstn k (skipn (Z.to_nat (l + 1)) B))) as [acc|]; [| reflexivity].
+  rewrite geval_let, (orow_eval G b B l acc xi rest HB).
+  rewrite (proj2 (Z.eqb_neq l xi) ltac:(lia)), (proj2 (Z.leb_le 0 l) Hl), Ex. unfold bfun.
+  apply GirFuse.uses_any, Hu.
+Qed.
+
+Lemma orange_b : forall G b B bd xi rest a l h,
+  nth_error G b = Some (GA B) -> GirFuse.uses 1 bd = false -> (xi < l)%Z -> (0 <= l)%Z -> (h <= Z.of_nat (length B))%Z ->
+  range_go G (GI xi :: rest) (XLet (orow b) bd) h a (Z.to_nat (h - l)) =
+  foldo (bfun G (GI xi :: rest) bd) a (slcz B l h).
+Proof.
+  intros G b B bd xi rest a l h HB Hu Hx Hl Hh. unfold slcz, slc.
+  destruct (Z_lt_le_dec h l) as [Hlt | Hle].
+  - replace (Z.to_nat (h - l)) with 0 by lia. replace (Z.to_nat h - Z.to_nat l) with 0 by lia. reflexivity.
+  - set (k := Z.to_nat (h - l)). replace h with (l + Z.of_nat k)%Z at 1 by lia.
+    rewrite (orow_go G b B bd xi rest a l k HB Hu Hx Hl ltac:(lia)). f_equal. f_equal. lia.
+Qed.
+
+Lemma orange_x : forall G b B bd x rest a l h,
+  nth_error G b = Some (GA B) -> GirFuse.uses 1 bd = false -> (0 <= l + 1)%Z -> (l + 1 <= h)%Z -> (h <= Z.of_nat (length B))%Z ->
+  (forall acc, geval G (GI l :: acc :: GI l :: rest) oxe = Some x) ->
+  range_go G (GI l :: rest) (XLet (orow b) bd) h a (Z.to_nat (h - l)) =
+  foldo (bfun G (GI l :: rest) bd) a (x :: slcz B (l + 1) h).
+Proof.
+  intros G b B bd x rest a l h HB Hu Hl Hlh Hh Hx.
+  replace (Z.to_nat (h - l)) with (S (Z.to_nat (h - (l + 1)))) by lia. cbn [range_go foldo].
+  rewrite (orange_b G b B bd l rest a (l + 1) h HB Hu ltac:(lia) Hl Hh).
+  destruct (foldo _ a (slcz B (l + 1) h)) as [acc|]; [| reflexivity].
+  replace (h - Z.of_nat (S (Z.to_nat (h - (l + 1)))))%Z with l by lia.
+  rewrite geval_let, (orow_eval G b B l acc l rest HB), Z.eqb_refl, Hx. unfold bfun.
+  apply GirFuse.uses_any, Hu.
+Qed.
+
+(** The environment of an item's range. *)
+Definition oenv (xi p : Z) (d : bool) (r j : Z) (acc : gv) (hB lB : nat) (E : list gv) (vi vh vl : gv) (rho : list gv) : list gv :=
+  GI xi :: GI p :: GB d :: GI r :: GI j :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho.
+
+Lemma oenv_seg : forall G rho body xi p d r j acc hB lB E vi vh vl row a,
+  bfun G (oenv xi p d r j acc hB lB E vi vh vl rho) (GirFuse.ren (shf 3 12) body) row a = bfun G rho body row a.
+Proof.
+  intros. unfold oenv.
+  change (GI xi :: GI p :: GB d :: GI r :: GI j :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho)
+    with ([GI xi; GI p; GB d; GI r; GI j; acc; GI (Z.of_nat hB); GI (Z.of_nat lB); GA E; vi; vh; vl] ++ rho).
+  apply bfun_seg. reflexivity.
+Qed.
+
+Local Ltac olet H v Hv := rewrite geval_let in H;
+  lazymatch type of H with context [geval ?G ?E ?A] => destruct (geval G E A) as [v|] eqn:Hv; [| discriminate] end.
+
+Lemma oeq_nat : forall G env a b x y, geval G env a = Some (GI (Z.of_nat x)) -> geval G env b = Some (GI (Z.of_nat y)) ->
+  geval G env (oeqx a b) = Some (GB (Nat.eqb x y)).
+Proof.
+  intros G env a b x y Ha Hb. rewrite (oeq_int G env a b _ _ Ha Hb). f_equal. f_equal.
+  destruct (Nat.eqb_spec x y) as [-> | Ne]; [apply Z.eqb_refl | apply Z.eqb_neq; lia].
+Qed.
+
+(** The next event's place, or the window's high end past the last event. *)
+Lemma onext_ok : forall Gd o B E hB j env pv,
+  nth_error Gd (ov_b o) = Some (GA B) -> Forall good_row B -> StronglySorted nlt B -> Forall good_row E ->
+  in_range (Z.of_nat (length E)) = true -> j <= length E -> hB <= length B ->
+  nth_error env 2 = Some (GI (Z.of_nat j)) -> nth_error env 4 = Some (GI (Z.of_nat hB)) -> nth_error env 6 = Some (GA E) ->
+  geval Gd env (XIf (oeqx (XVar 2) (XPrim PLen [XVar 6])) (XVar 4)
+                    (XPrim (PRBsearch (ov_ts o)) [XGlob (ov_b o); XPrim PGet [XVar 6; XVar 2]])) = Some pv ->
+  pv = GI (Z.of_nat (hdpos (posf B) hB (skipn j E))) /\ hdpos (posf B) hB (skipn j E) <= length B.
+Proof.
+  intros Gd o B E hB j env pv HB GB SB GE RE Lj LhB E2 E4 E6 Hp.
+  rewrite geval_if in Hp.
+  rewrite (oeq_nat Gd env (XVar 2) (XPrim PLen [XVar 6]) j (length E) E2 (olen_ok Gd env 6 E E6 RE)) in Hp.
+  destruct (Nat.eqb_spec j (length E)) as [-> | Ne].
+  - cbn [geval] in Hp. rewrite E4 in Hp. injection Hp as <-. rewrite skipn_all. split; [reflexivity | exact LhB].
+  - destruct (nth_error E j) as [y|] eqn:Ey; [| apply nth_error_None in Ey; lia].
+    assert (Gy : good_row y) by exact (forall_in _ _ _ GE (nth_error_In _ _ Ey)).
+    assert (Hy : geval Gd env (XPrim PGet [XVar 6; XVar 2]) = Some y) by exact (oget_ok Gd env 6 (XVar 2) E j y E6 E2 Ey).
+    destruct (orb_inv Gd env (ov_b o) B _ y _ pv HB Hy Hp) as [r [Gr ->]].
+    destruct (posf_ok B y r GB SB Gy Gr) as [Epos Hpos].
+    rewrite (skipn_nth_cons E j y Ey). cbn [hdpos]. rewrite Epos. split; [reflexivity |]. rewrite <- Epos. exact (proj1 Hpos).
+Qed.
+
+(** An event's item: the base's rows from the event's place (past it, if
+    it is a removed row) to the next event's place, below them the event's
+    own row if it is an added row. *)
+Lemma oitem_ev : forall Gd rho o body B E vi vh vl lB hB j x acc a',
+  nth_error Gd (ov_b o) = Some (GA B) -> Forall good_row B -> StronglySorted nlt B ->
+  GirFuse.uses 1 body = false -> Forall good_row E -> in_range (Z.of_nat (length E)) = true ->
+  nth_error E j = Some x -> hB <= length B ->
+  geval Gd (GI (Z.of_nat (S j)) :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) (oitem o body) = Some a' ->
+  posf B x <= length B /\
+  foldo (bfun Gd rho body) acc ((if isdf B x then [] else [x]) ++
+    slc B (if isdf B x then S (posf B x) else posf B x) (hdpos (posf B) hB (skipn (S j) E))) = Some a'.
+Proof.
+  intros Gd rho o body B E vi vh vl lB hB j x acc a' HB GoB SB Hu GE RE Ex LhB Hg.
+  assert (Gx : good_row x) by exact (forall_in _ _ _ GE (nth_error_In _ _ Ex)).
+  assert (Lj : j < length E) by (apply nth_error_Some; congruence).
+  assert (Rj : in_range (Z.of_nat (S j) - 1) = true) by (replace (Z.of_nat (S j) - 1)%Z with (Z.of_nat j) by lia; exact (in_range_le (length E) j RE ltac:(lia))).
+  set (env := GI (Z.of_nat (S j)) :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) in Hg.
+  unfold oitem in Hg.
+  (* r: the event's place *)
+  olet Hg rv Hr.
+  assert (C0 : geval Gd env (oeqx (XVar 0) (XConst (GI 0))) = Some (GB false)).
+  { rewrite (oeq_nat Gd env (XVar 0) (XConst (GI 0)) (S j) 0 eq_refl eq_refl). reflexivity. }
+  rewrite (oif_false _ _ _ _ _ C0) in Hr.
+  assert (Hj : geval Gd env (osub1 (XVar 0)) = Some (GI (Z.of_nat j))).
+  { replace (Z.of_nat j) with (Z.of_nat (S j) - 1)%Z by lia. exact (osub1_ok Gd env (XVar 0) _ eq_refl Rj). }
+  destruct (orb_inv Gd env (ov_b o) B _ x _ rv HB (oget_ok Gd env 4 _ E j x eq_refl Hj Ex) Hr) as [r [Gr ->]].
+  destruct (posf_ok B x r GoB SB Gx Gr) as [Epos Hpos].
+  assert (Lr : r <= length B) by (rewrite <- Epos; exact (proj1 Hpos)).
+  rewrite Epos. split; [exact Lr |].
+  (* d: whether it is a removed row *)
+  olet Hg dv Hd.
+  assert (C1 : geval Gd (GI (Z.of_nat r) :: env) (oeqx (XVar 1) (XConst (GI 0))) = Some (GB false)).
+  { rewrite (oeq_nat Gd (GI (Z.of_nat r) :: env) (XVar 1) (XConst (GI 0)) (S j) 0 eq_refl eq_refl). reflexivity. }
+  rewrite (oif_false _ _ _ _ _ C1) in Hd.
+  assert (Hj1 : geval Gd (GI (Z.of_nat r) :: env) (osub1 (XVar 1)) = Some (GI (Z.of_nat j))).
+  { replace (Z.of_nat j) with (Z.of_nat (S j) - 1)%Z by lia. apply osub1_ok; [reflexivity | exact Rj]. }
+  rewrite geval_let, (oget_ok Gd (GI (Z.of_nat r) :: env) 5 _ E j x eq_refl Hj1 Ex) in Hd.
+  cbv beta iota in Hd. rewrite geval_let in Hd.
+  change (geval Gd (x :: GI (Z.of_nat r) :: env) (XVar 1)) with (Some (GI (Z.of_nat r))) in Hd. cbv beta iota in Hd.
+  rewrite (at_b_ok Gd (x :: GI (Z.of_nat r) :: env) (ov_b o) (ov_ts o) B x r dv HB Gx GoB Hd) in Hg.
+  assert (Eisd : (match nth_error B r with Some y => match row_cmp y x with Eq => true | _ => false end | None => false end) = isdf B x)
+    by (unfold isdf; rewrite Epos; reflexivity).
+  rewrite Eisd in Hg. rewrite <- Epos.
+  set (isd := isdf B x) in *. rewrite Epos.
+  (* p: the next event's place *)
+  olet Hg pv Hp.
+  destruct (onext_ok Gd o B E hB (S j) (GB isd :: GI (Z.of_nat r) :: env) pv HB GoB SB GE RE Lj LhB eq_refl eq_refl eq_refl Hp) as [-> Lp].
+  set (pp := hdpos (posf B) hB (skipn (S j) E)) in *.
+  (* xi: the index standing for the event's own row *)
+  olet Hg xv Hxi.
+  rewrite geval_if in Hxi. change (geval Gd (GI (Z.of_nat pp) :: GB isd :: GI (Z.of_nat r) :: env) (XVar 1)) with (Some (GB isd)) in Hxi.
+  set (env3 := GI (Z.of_nat pp) :: GB isd :: GI (Z.of_nat r) :: env) in *.
+  rewrite geval_range in Hg.
+  destruct isd eqn:Ed.
+  - (* a removed row: the base's rows past it *)
+    cbv beta iota in Hxi. injection Hxi as <-.
+    rewrite (oif_true _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 2) = Some (GB true))) in Hg.
+    rewrite (oif_true _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 2) = Some (GB true))) in Hg.
+    destruct (geval Gd (GI (-1) :: env3) (oadd1 (XVar 3))) as [lv|] eqn:Hlo; [| discriminate].
+    rewrite (oadd_int _ _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 3) = Some (GI (Z.of_nat r))) Hlo) in Hg.
+    change (geval Gd (GI (-1) :: env3) (XVar 1)) with (Some (GI (Z.of_nat pp))) in Hg.
+    change (geval Gd (GI (-1) :: env3) (XVar 5)) with (Some acc) in Hg. cbv beta iota in Hg.
+    rewrite (orange_b Gd (ov_b o) B _ (-1) _ acc (Z.of_nat r + 1) (Z.of_nat pp) HB (uses_shf body 12 Hu) ltac:(lia) ltac:(lia) ltac:(lia)) in Hg.
+    change (GI (-1) :: env3) with (oenv (-1) (Z.of_nat pp) true (Z.of_nat r) (Z.of_nat (S j)) acc hB lB E vi vh vl rho) in Hg.
+    rewrite (foldo_ext _ _ acc _ (oenv_seg Gd rho body _ _ _ _ _ _ _ _ _ _ _ _)) in Hg.
+    cbn [app]. unfold slcz in Hg. rewrite Nat2Z.id in Hg. replace (Z.to_nat (Z.of_nat r + 1)) with (S r) in Hg by lia. exact Hg.
+  - (* an added row: the base's rows from its place, then the row *)
+    cbv beta iota in Hxi. rewrite (osub_int _ _ _ _ _ _ (eq_refl : geval Gd env3 (XVar 2) = Some (GI (Z.of_nat r))) Hxi) in Hg.
+    clear Hxi.
+    rewrite (oif_false _ _ _ _ _ (eq_refl : geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 2) = Some (GB false))) in Hg.
+    rewrite (oif_false _ _ _ _ _ (eq_refl : geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 2) = Some (GB false))) in Hg.
+    destruct (geval Gd (GI (Z.of_nat r - 1) :: env3) (osub1 (XVar 3))) as [lv|] eqn:Hlo; [| discriminate].
+    rewrite (osub_int _ _ _ _ _ _ (eq_refl : geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 3) = Some (GI (Z.of_nat r))) Hlo) in Hg.
+    destruct (geval Gd (GI (Z.of_nat r - 1) :: env3) (omax (XVar 1) (XVar 3))) as [hv|] eqn:Hhi; [| discriminate].
+    rewrite (omax_int _ _ _ _ _ _ _ (eq_refl : geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 1) = Some (GI (Z.of_nat pp)))
+               (eq_refl : geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 3) = Some (GI (Z.of_nat r))) Hhi) in Hg.
+    change (geval Gd (GI (Z.of_nat r - 1) :: env3) (XVar 5)) with (Some acc) in Hg. cbv beta iota in Hg.
+    set (q := Z.max (Z.of_nat pp) (Z.of_nat r)) in *.
+    rewrite (orange_x Gd (ov_b o) B _ x _ acc (Z.of_nat r - 1) q HB (uses_shf body 12 Hu) ltac:(lia) ltac:(lia) ltac:(lia)) in Hg.
+    + change (GI (Z.of_nat r - 1) :: env3) with (oenv (Z.of_nat r - 1) (Z.of_nat pp) false (Z.of_nat r) (Z.of_nat (S j)) acc hB lB E vi vh vl rho) in Hg.
+      rewrite (foldo_ext _ _ acc _ (oenv_seg Gd rho body _ _ _ _ _ _ _ _ _ _ _ _)) in Hg.
+      cbn [app]. replace (slc B r pp) with (slcz B (Z.of_nat r - 1 + 1) q); [exact Hg |].
+      unfold slcz, slc, q. replace (Z.to_nat (Z.of_nat r - 1 + 1)) with r by lia.
+      destruct (Z.max_spec (Z.of_nat pp) (Z.of_nat r)) as [[L Em] | [L Em]]; rewrite Em, Nat2Z.id; [| reflexivity].
+      replace (r - r) with 0 by lia. replace (pp - r) with 0 by lia. reflexivity.
+    + intros acc'. unfold oxe. apply (oget_ok _ _ 10 _ E j x); [reflexivity | | exact Ex].
+      replace (Z.of_nat j) with (Z.of_nat (S j) - 1)%Z by lia. apply osub1_ok; [reflexivity | exact Rj].
+Qed.
+
+(** The last item (index 0): the base's rows from the window's low end to
+    the lowest event's place. *)
+Lemma oitem_last : forall Gd rho o body B E vi vh vl lB hB acc a',
+  nth_error Gd (ov_b o) = Some (GA B) -> Forall good_row B -> StronglySorted nlt B ->
+  GirFuse.uses 1 body = false -> Forall good_row E -> in_range (Z.of_nat (length E)) = true ->
+  hB <= length B -> lB <= length B ->
+  geval Gd (GI 0 :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) (oitem o body) = Some a' ->
+  foldo (bfun Gd rho body) acc (slc B lB (hdpos (posf B) hB E)) = Some a'.
+Proof.
+  intros Gd rho o body B E vi vh vl lB hB acc a' HB GoB SB Hu GE RE LhB LlB Hg.
+  set (env := GI 0 :: acc :: GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) in Hg.
+  unfold oitem in Hg.
+  olet Hg rv Hr.
+  assert (C0 : geval Gd env (oeqx (XVar 0) (XConst (GI 0))) = Some (GB true)).
+  { rewrite (oeq_nat Gd env (XVar 0) (XConst (GI 0)) 0 0 eq_refl eq_refl). reflexivity. }
+  rewrite (oif_true _ _ _ _ _ C0) in Hr.
+  rewrite (osub_int _ _ _ _ _ _ (eq_refl : geval Gd env (XVar 3) = Some (GI (Z.of_nat lB))) Hr) in Hg. clear Hr.
+  olet Hg dv Hd.
+  assert (C1 : geval Gd (GI (Z.of_nat lB - 1) :: env) (oeqx (XVar 1) (XConst (GI 0))) = Some (GB true)).
+  { rewrite (oeq_nat Gd (GI (Z.of_nat lB - 1) :: env) (XVar 1) (XConst (GI 0)) 0 0 eq_refl eq_refl). reflexivity. }
+  rewrite (oif_true _ _ _ _ _ C1) in Hd. change (geval Gd (GI (Z.of_nat lB - 1) :: env) (XConst (GB true))) with (Some (GB true)) in Hd.
+  injection Hd as <-.
+  olet Hg pv Hp.
+  destruct (onext_ok Gd o B E hB 0 (GB true :: GI (Z.of_nat lB - 1) :: env) pv HB GoB SB GE RE ltac:(lia) LhB eq_refl eq_refl eq_refl Hp)
+    as [-> Lp].
+  set (pp := hdpos (posf B) hB (skipn 0 E)) in *.
+  olet Hg xv Hxi.
+  rewrite (oif_true _ _ _ _ _ (eq_refl : geval Gd (GI (Z.of_nat pp) :: GB true :: GI (Z.of_nat lB - 1) :: env) (XVar 1) = Some (GB true))) in Hxi.
+  change (geval Gd (GI (Z.of_nat pp) :: GB true :: GI (Z.of_nat lB - 1) :: env) (XConst (GI (-1)))) with (Some (GI (-1))) in Hxi.
+  injection Hxi as <-.
+  set (env3 := GI (Z.of_nat pp) :: GB true :: GI (Z.of_nat lB - 1) :: env) in *.
+  rewrite geval_range in Hg.
+  rewrite (oif_true _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 2) = Some (GB true))) in Hg.
+  rewrite (oif_true _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 2) = Some (GB true))) in Hg.
+  destruct (geval Gd (GI (-1) :: env3) (oadd1 (XVar 3))) as [lv|] eqn:Hlo; [| discriminate].
+  rewrite (oadd_int _ _ _ _ _ _ (eq_refl : geval Gd (GI (-1) :: env3) (XVar 3) = Some (GI (Z.of_nat lB - 1))) Hlo) in Hg.
+  change (geval Gd (GI (-1) :: env3) (XVar 1)) with (Some (GI (Z.of_nat pp))) in Hg.
+  change (geval Gd (GI (-1) :: env3) (XVar 5)) with (Some acc) in Hg. cbv beta iota in Hg.
+  replace (Z.of_nat lB - 1 + 1)%Z with (Z.of_nat lB) in Hg by lia.
+  rewrite (orange_b Gd (ov_b o) B _ (-1) _ acc (Z.of_nat lB) (Z.of_nat pp) HB (uses_shf body 12 Hu) ltac:(lia) ltac:(lia) ltac:(lia)) in Hg.
+  change (GI (-1) :: env3) with (oenv (-1) (Z.of_nat pp) true (Z.of_nat lB - 1) 0 acc hB lB E vi vh vl rho) in Hg.
+  rewrite (foldo_ext _ _ acc _ (oenv_seg Gd rho body _ _ _ _ _ _ _ _ _ _ _ _)) in Hg.
+  unfold slcz in Hg. rewrite !Nat2Z.id in Hg. exact Hg.
+Qed.
+
+(** The items from the highest: after [n] of them, the body has run over
+    the rows from the [n]-th highest event's place up. *)
+Lemma oitems_fold : forall Gd rho o body B E vi vh vl lB hB n a,
+  nth_error Gd (ov_b o) = Some (GA B) -> Forall good_row B -> StronglySorted nlt B ->
+  GirFuse.uses 1 body = false -> Forall good_row E -> in_range (Z.of_nat (length E)) = true -> hB <= length B ->
+  n <= length E ->
+  range_go Gd (GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) (oitem o body) (Z.of_nat (S (length E))) vi n = Some a ->
+  hdpos (posf B) hB (skipn (length E - n) E) <= length B /\
+  foldo (bfun Gd rho body) vi (segs B (posf B) (isdf B) (hdpos (posf B) hB (skipn (length E - n) E)) hB (skipn (length E - n) E)) = Some a.
+Proof.
+  intros Gd rho o body B E vi vh vl lB hB n a HB GoB SB Hu GE RE LhB. revert a.
+  induction n as [|n IH]; intros a Ln Hg; cbn [range_go] in Hg.
+  - injection Hg as <-. rewrite PeanoNat.Nat.sub_0_r, skipn_all. cbn [hdpos segs]. rewrite slc_nil. split; [exact LhB | reflexivity].
+  - destruct (range_go Gd (GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: vi :: vh :: vl :: rho) (oitem o body) (Z.of_nat (S (length E))) vi n)
+      as [acc|] eqn:Ea; [| discriminate].
+    destruct (IH acc ltac:(lia) ltac:(first [exact Ea | reflexivity])) as [Lp' Fa'].
+    assert (Ej : length E - n = S (length E - S n)) by lia.
+    set (j := length E - S n) in *.
+    destruct (nth_error E j) as [x|] eqn:Ex; [| apply nth_error_None in Ex; lia].
+    replace (Z.of_nat (S (length E)) - Z.of_nat (S n))%Z with (Z.of_nat (S j)) in Hg by lia.
+    destruct (oitem_ev Gd rho o body B E vi vh vl lB hB j x acc a HB GoB SB Hu GE RE Ex LhB Hg) as [Lr Fa].
+    rewrite Ej in Lp', Fa'.
+    rewrite (skipn_nth_cons E j x Ex), hdpos_cons. split; [exact Lr |].
+    rewrite segs_cons, slc_nil, app_nil_l.
+    rewrite (segs_shift B (posf B) (isdf B) _ hB (skipn (S j) E)).
+    rewrite app_assoc, (foldo_app_some _ _ _ _ _ Fa'). exact Fa.
+Qed.
+
+Lemma olen1_inv : forall G env k E w, nth_error env k = Some (GA E) ->
+  geval G env (oadd1 (XPrim PLen [XVar k])) = Some w ->
+  in_range (Z.of_nat (length E)) = true /\ w = GI (Z.of_nat (length E) + 1).
+Proof.
+  intros G env k E w Hk H.
+  destruct (in_range (Z.of_nat (length E))) eqn:RE.
+  - split; [reflexivity |]. exact (oadd_int G env _ _ 1 w (olen_ok G env k E Hk RE) H).
+  - exfalso. rewrite geval_prim in H. cbn [gevals] in H.
+    replace (geval G env (XPrim PLen [XVar k])) with (@None gv) in H; [discriminate |].
+    rewrite geval_prim. cbn [gevals geval]. rewrite Hk. cbn [prim_sem]. rewrite RE. reflexivity.
+Qed.
+
+(** The scan with its body once computes the body over the window's rows
+    of the table, as [ocore] does. *)
+Lemma ocore1_ok : forall Gd rho o kd body vi vh vl v B P M,
+  nth_error Gd (ov_b o) = Some (GA B) -> nth_error Gd (ov_p o) = Some (GA P) -> nth_error Gd (ov_m o) = Some (GA M) ->
+  oinv B P M -> GirFuse.uses 1 body = false ->
+  geval Gd (vi :: vh :: vl :: rho) (ocore1 o kd body) = Some v ->
+  exists lB hB lP hP lM hM,
+    lB <= length B /\ hB <= length B /\
+    win B (blk kd vl) (bhk kd vh) lB hB /\ win P (blk kd vl) (bhk kd vh) lP hP /\ win M (blk kd vl) (bhk kd vh) lM hM /\
+    foldo (bfun Gd rho body) vi (segs B (posf B) (isdf B) lB hB (gmerge row_cmp (slc P lP hP) (slc M lM hM))) = Some v.
+Proof.
+  intros Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hg.
+  pose proof H as [GoB [GP [GM [SB [SP [SM [MB [PB R]]]]]]]].
+  set (E0 := vi :: vh :: vl :: rho) in *.
+  assert (E1 : nth_error E0 1 = Some vh) by reflexivity. assert (E2 : nth_error E0 2 = Some vl) by reflexivity.
+  assert (Win : forall T X lo hi l h, nth_error Gd T = Some (GA X) -> Forall good_row X -> StronglySorted nlt X ->
+             forall env sh sh', nth_error env (S sh) = Some vh -> nth_error env (S (S sh)) = Some vl ->
+             nth_error env (S sh') = Some vh -> nth_error env (S (S sh')) = Some vl ->
+             lo = obnd kd T false sh -> hi = obnd kd T true sh' ->
+             geval Gd env lo = Some (GI l) -> geval Gd env hi = Some (GI h) ->
+             (0 <= l)%Z /\ Z.to_nat l <= length X /\ (0 <= h)%Z /\ Z.to_nat h <= length X /\
+             win X (blk kd vl) (bhk kd vh) (Z.to_nat l) (Z.to_nat h)).
+  { intros T X lo hi l h HT GX SX env sh sh' A1 A2 A3 A4 -> -> Hl Hh.
+    destruct (obnd_ok Gd env kd T false sh X l vh vl HT GX SX A1 A2 Hl) as [L1 [L2 L3]].
+    destruct (obnd_ok Gd env kd T true sh' X h vh vl HT GX SX A3 A4 Hh) as [H1 [H2 H3]].
+    split; [exact L1 |]. split; [exact L2 |]. split; [exact H1 |]. split; [exact H2 |].
+    intros i x Hi. split; [exact (L3 i x Hi) | exact (H3 i x Hi)]. }
+  (* the events in the window *)
+  assert (Its : forall w, geval Gd E0 (oevarr o kd) = Some w ->
+            exists lp hp lm hm, win P (blk kd vl) (bhk kd vh) (Z.to_nat lp) (Z.to_nat hp) /\
+              win M (blk kd vl) (bhk kd vh) (Z.to_nat lm) (Z.to_nat hm) /\
+              w = GA (gmerge row_cmp (slcz P lp hp) (slcz M lm hm))).
+  { intros w Hw0. unfold oevarr in Hw0. rewrite geval_if in Hw0.
+    destruct (geval Gd E0 (owin_empty o kd)) as [w'|] eqn:Hw; [| discriminate].
+    destruct w' as [| [|] | | | | | | | | |]; try discriminate.
+    - (* no overlay row in the window: no events *)
+      change (geval Gd E0 (XPrim PArr [XNil])) with (Some (GA [])) in Hw0. injection Hw0 as <-.
+      unfold owin_empty in Hw. rewrite geval_if in Hw.
+      destruct (geval Gd E0 (XPrim (PBin OEq) [obnd kd (ov_p o) false 0; obnd kd (ov_p o) true 0])) as [wp|] eqn:Hwp; [| discriminate].
+      destruct (obnd_pair Gd E0 kd (ov_p o) P wp HP Hwp) as [lp [hp [Hlp [Hhp ->]]]].
+      destruct (Z.eqb lp hp) eqn:Elp; [| discriminate]. apply Z.eqb_eq in Elp. subst hp.
+      destruct (obnd_pair Gd E0 kd (ov_m o) M _ HM Hw) as [lm [hm [Hlm [Hhm Em]]]].
+      rewrite Em in Hw. destruct (Z.eqb lm hm) eqn:Elm; [| discriminate]. apply Z.eqb_eq in Elm. subst hm.
+      destruct (Win _ P _ _ lp lp HP GP SP E0 0 0 E1 E2 E1 E2 eq_refl eq_refl Hlp Hhp) as [_ [_ [_ [_ WP]]]].
+      destruct (Win _ M _ _ lm lm HM GM SM E0 0 0 E1 E2 E1 E2 eq_refl eq_refl Hlm Hhm) as [_ [_ [_ [_ WM]]]].
+      exists lp, lp, lm, lm. split; [exact WP |]. split; [exact WM |].
+      unfold slcz. rewrite !slc_nil. reflexivity.
+    - (* the events *)
+      rewrite geval_prim in Hw0. cbn [gevals] in Hw0.
+      destruct (geval Gd E0 (oevents o kd)) as [ev|] eqn:Hev; [| discriminate].
+      unfold oevents in Hev. rewrite geval_prim in Hev. cbn [gevals] in Hev.
+      destruct (geval Gd E0 (rlist (ov_p o) (obnd kd (ov_p o) false 0) (obnd kd (ov_p o) true 0))) as [wp|] eqn:Hwp; [| discriminate].
+      destruct (geval Gd E0 (rlist (ov_m o) (obnd kd (ov_m o) false 0) (obnd kd (ov_m o) true 0))) as [wm|] eqn:Hwm; [| discriminate].
+      destruct (range_inv _ _ _ _ _ _ _ Hwp) as [lp [hp [_ [Hlp [Hhp _]]]]].
+      destruct (range_inv _ _ _ _ _ _ _ Hwm) as [lm [hm [_ [Hlm [Hhm _]]]]].
+      destruct (Win _ P _ _ lp hp HP GP SP E0 0 0 E1 E2 E1 E2 eq_refl eq_refl Hlp Hhp) as [Pl0 [Pl1 [Ph0 [Ph1 WP]]]].
+      destruct (Win _ M _ _ lm hm HM GM SM E0 0 0 E1 E2 E1 E2 eq_refl eq_refl Hlm Hhm) as [Ml0 [Ml1 [Mh0 [Mh1 WM]]]].
+      rewrite (rlist_eq Gd E0 (ov_p o) P _ _ lp hp HP Hlp Hhp Pl0 ltac:(lia)) in Hwp. injection Hwp as <-.
+      rewrite (rlist_eq Gd E0 (ov_m o) M _ _ lm hm HM Hlm Hhm Ml0 ltac:(lia)) in Hwm. injection Hwm as <-.
+      cbn [prim_sem] in Hev. injection Hev as <-.
+      cbn [prim_sem] in Hw0. injection Hw0 as <-.
+      exists lp, hp, lm, hm. split; [exact WP |]. split; [exact WM |]. reflexivity. }
+  unfold ocore1 in Hg.
+  olet Hg evv Hev.
+  destruct (Its evv ltac:(first [exact Hev | reflexivity])) as [lp [hp [lm [hm [WP [WM ->]]]]]].
+  set (E := gmerge row_cmp (slcz P lp hp) (slcz M lm hm)) in *.
+  assert (GE : Forall good_row E).
+  { apply Forall_forall. intros z Hz.
+    apply (gmerge_in row_cmp good_row row_cmp_heq _ _ (slc_good P _ _ GP) (slc_good M _ _ GM) z) in Hz as [Hz | Hz];
+      [exact (forall_in _ _ _ (slc_good P _ _ GP) Hz) | exact (forall_in _ _ _ (slc_good M _ _ GM) Hz)]. }
+  (* the window's ends in the base *)
+  olet Hg lv Hl.
+  destruct (obnd_gi _ _ _ _ _ _ _ _ HB Hl) as [zl ->].
+  destruct (obnd_ok Gd (GA E :: E0) kd (ov_b o) false 1 B zl vh vl HB GoB SB eq_refl eq_refl Hl) as [Zl0 [Zl1 Zl2]].
+  olet Hg hv Hh.
+  destruct (obnd_gi _ _ _ _ _ _ _ _ HB Hh) as [zh ->].
+  destruct (obnd_ok Gd (GI zl :: GA E :: E0) kd (ov_b o) true 2 B zh vh vl HB GoB SB eq_refl eq_refl Hh) as [Zh0 [Zh1 Zh2]].
+  (* the items *)
+  rewrite geval_range in Hg.
+  destruct (geval Gd (GI zh :: GI zl :: GA E :: E0) (oadd1 (XPrim PLen [XVar 2]))) as [kv|] eqn:Hk; [| discriminate].
+  destruct (olen1_inv Gd (GI zh :: GI zl :: GA E :: E0) 2 E kv eq_refl Hk) as [RE ->].
+  change (geval Gd (GI zh :: GI zl :: GA E :: E0) (XConst (GI 0))) with (Some (GI 0)) in Hg.
+  change (geval Gd (GI zh :: GI zl :: GA E :: E0) (XVar 3)) with (Some vi) in Hg. cbv beta iota in Hg.
+  replace (Z.of_nat (length E) + 1)%Z with (Z.of_nat (S (length E))) in Hg by lia.
+  replace (Z.to_nat (Z.of_nat (S (length E)) - 0)) with (S (length E)) in Hg by lia.
+  replace zh with (Z.of_nat (Z.to_nat zh)) in Hg by lia. replace zl with (Z.of_nat (Z.to_nat zl)) in Hg by lia.
+  set (hB := Z.to_nat zh) in *. set (lB := Z.to_nat zl) in *.
+  cbn [range_go] in Hg.
+  destruct (range_go Gd (GI (Z.of_nat hB) :: GI (Z.of_nat lB) :: GA E :: E0) (oitem o body) (Z.of_nat (S (length E))) vi (length E))
+    as [acc|] eqn:Ea; [| discriminate].
+  destruct (oitems_fold Gd rho o body B E vi vh vl lB hB (length E) acc HB GoB SB Hu GE RE Zh1 ltac:(lia) Ea) as [Lp Fa].
+  rewrite PeanoNat.Nat.sub_diag in Lp, Fa. cbn [skipn] in Lp, Fa.
+  replace (Z.of_nat (S (length E)) - Z.of_nat (S (length E)))%Z with 0%Z in Hg by lia.
+  pose proof (oitem_last Gd rho o body B E vi vh vl lB hB acc v HB GoB SB Hu GE RE Zh1 Zl1 Hg) as Fl.
+  exists lB, hB, (Z.to_nat lp), (Z.to_nat hp), (Z.to_nat lm), (Z.to_nat hm).
+  split; [exact Zl1 |]. split; [exact Zh1 |].
+  split; [intros i x Hi; split; [exact (Zl2 i x Hi) | exact (Zh2 i x Hi)] |].
+  split; [exact WP |]. split; [exact WM |].
+  change (gmerge row_cmp (slc P (Z.to_nat lp) (Z.to_nat hp)) (slc M (Z.to_nat lm) (Z.to_nat hm))) with E.
+  rewrite (segs_shift B (posf B) (isdf B) lB hB E), (foldo_app_some _ _ _ _ _ Fa). exact Fl.
+Qed.
+
+(** ** The fold over the window's rows computes the same *)
+
+(** The merged window is the window of the table the overlays stand for. *)
+Lemma lwindow : forall B P M bl bh lB hB lP hP lM hM lF hF,
+  oinv B P M -> win B bl bh lB hB -> win P bl bh lP hP -> win M bl bh lM hM -> win (oview B P M) bl bh lF hF ->
+  gmerge row_cmp (gminus row_cmp (slc B lB hB) (slc M lM hM)) (slc P lP hP) = slc (oview B P M) lF hF.
+Proof.
+  intros B P M bl bh lB hB lP hP lM hM lF hF H WB WP WM WF.
+  pose proof H as [GB [GP [GM [SB [SP [SM [MB [PB _]]]]]]]].
+  destruct (oview_good B P M H) as [GF SF].
+  rewrite (slc_filter B bl bh lB hB WB), (slc_filter M bl bh lM hM WM), (slc_filter P bl bh lP hP WP),
+    (slc_filter (oview B P M) bl bh lF hF WF).
+  set (q := inw bl bh).
+  assert (Gq : forall X, Forall good_row X -> Forall good_row (filter q X)).
+  { intros X GX. apply Forall_forall. intros z Hz. apply filter_In in Hz as [Hz _]. exact (forall_in _ _ _ GX Hz). }
+  assert (GBM : Forall good_row (gminus row_cmp (filter q B) (filter q M))) by exact (minus_good _ _ (Gq B GB)).
+  apply nlt_unique.
+  - apply Forall_forall. intros z Hz.
+    apply (gmerge_in row_cmp good_row row_cmp_heq _ _ GBM (Gq P GP) z) in Hz as [Hz | Hz];
+      [exact (forall_in _ _ _ GBM Hz) | exact (forall_in _ _ _ (Gq P GP) Hz)].
+  - exact (Gq _ GF).
+  - apply (gmerge_sorted row_cmp good_row row_cmp_heq row_cmp_hanti row_cmp_htrans);
+      [exact GBM | exact (Gq P GP) | apply (gminus_sorted row_cmp), ss_filter, SB | apply ss_filter, SP].
+  - apply ss_filter, SF.
+  - intros y. rewrite (gmerge_in row_cmp good_row row_cmp_heq _ _ GBM (Gq P GP) y).
+    rewrite (gminus_in row_cmp good_row row_cmp_heq row_cmp_hrefl row_cmp_htrans _ _ (Gq B GB) (Gq M GM)
+               (ss_filter _ _ _ SB) (ss_filter _ _ _ SM) y).
+    rewrite !filter_In, (oview_in B P M H). split.
+    + intros [[[HyB Qy] Hn] | [HyP Qy]]; split; try exact Qy.
+      * left. split; [exact HyB |]. intros HyM. apply Hn. split; [exact HyM | exact Qy].
+      * right. exact HyP.
+    + intros [[[HyB HnM] | HyP] Qy].
+      * left. split; [split; [exact HyB | exact Qy] |]. intros [HyM _]. exact (HnM HyM).
+      * right. split; [exact HyP | exact Qy].
+Qed.
+
+(** A table's window as a list. *)
+Lemma owl_ok : forall G E0 kd T X vh vl w, nth_error G T = Some (GA X) -> Forall good_row X -> StronglySorted nlt X ->
+  nth_error E0 1 = Some vh -> nth_error E0 2 = Some vl ->
+  geval G E0 (owl kd T) = Some w ->
+  exists l h, win X (blk kd vl) (bhk kd vh) l h /\ w = GL (slc X l h).
+Proof.
+  intros G E0 kd T X vh vl w HT GX SX E1 E2 Hw. destruct kd as [n|].
+  - cbn [owl] in Hw.
+    destruct (range_inv _ _ _ _ _ _ _ Hw) as [l [h [_ [Hl [Hh _]]]]].
+    destruct (obnd_ok G E0 (Some n) T false 0 X l vh vl HT GX SX E1 E2 Hl) as [L0 [L1 L2]].
+    destruct (obnd_ok G E0 (Some n) T true 0 X h vh vl HT GX SX E1 E2 Hh) as [H0 [H1 H2]].
+    rewrite (rlist_eq G E0 T X _ _ l h HT Hl Hh L0 ltac:(lia)) in Hw. injection Hw as <-.
+    exists (Z.to_nat l), (Z.to_nat h).
+    split; [intros i x Hi; split; [exact (L2 i x Hi) | exact (H2 i x Hi)] | reflexivity].
+  - cbn [owl] in Hw. rewrite geval_prim in Hw. cbn [gevals geval] in Hw. rewrite HT in Hw. cbn [prim_sem] in Hw.
+    injection Hw as <-.
+    exists 0, (length X). split.
+    + intros i x Hi. cbn [blk bhk]. apply nth_error_Some_length' in Hi. split; [split; [lia | discriminate] | split; [reflexivity | lia]].
+    + unfold slc. rewrite PeanoNat.Nat.sub_0_r. cbn [skipn]. rewrite firstn_all. reflexivity.
+Qed.
+
+(** The fold with the body renamed is the body's fold over the rows. *)
+Lemma foldr_lsh : forall G rho body vi vh vl acc0 L, GirFuse.uses 1 body = false ->
+  foldr_go G (vi :: vh :: vl :: rho) (GirFuse.ren lsh body) acc0 L = foldo (bfun G rho body) acc0 L.
+Proof.
+  intros G rho body vi vh vl acc0 L Hu. induction L as [|x L IH]; [reflexivity |].
+  cbn [foldr_go foldo]. rewrite IH. destruct (foldo (bfun G rho body) acc0 L) as [a|]; [| reflexivity].
+  unfold bfun. apply GirFuse.geval_ren. intros i Hi. unfold lsh.
+  destruct i as [|[|[|j]]]; [reflexivity | rewrite Hu in Hi; discriminate | reflexivity |].
+  replace (j + 5) with (S (S (S (S (S j))))) by lia. reflexivity.
+Qed.
+
+(** The fold over the window's rows computes the body over them. *)
+Lemma olist_ok : forall Gd rho o kd body vi vh vl v B P M,
+  nth_error Gd (ov_b o) = Some (GA B) -> nth_error Gd (ov_p o) = Some (GA P) -> nth_error Gd (ov_m o) = Some (GA M) ->
+  oinv B P M -> GirFuse.uses 1 body = false ->
+  geval Gd (vi :: vh :: vl :: rho) (olist o kd body) = Some v ->
+  exists lB hB lP hP lM hM,
+    win B (blk kd vl) (bhk kd vh) lB hB /\ win P (blk kd vl) (bhk kd vh) lP hP /\ win M (blk kd vl) (bhk kd vh) lM hM /\
+    foldo (bfun Gd rho body) vi (gmerge row_cmp (gminus row_cmp (slc B lB hB) (slc M lM hM)) (slc P lP hP)) = Some v.
+Proof.
+  intros Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hg.
+  pose proof H as [GB [GP [GM [SB [SP [SM _]]]]]].
+  unfold olist in Hg. rewrite geval_foldr in Hg.
+  destruct (geval Gd (vi :: vh :: vl :: rho) (olrows o kd)) as [[| | | | | | | L | | |]|] eqn:HL; try discriminate.
+  change (geval Gd (vi :: vh :: vl :: rho) (XVar 0)) with (Some vi) in Hg. cbv beta iota in Hg.
+  rewrite (foldr_lsh Gd rho body vi vh vl vi L Hu) in Hg.
+  unfold olrows in HL. rewrite geval_prim in HL. cbn [gevals] in HL.
+  destruct (geval Gd (vi :: vh :: vl :: rho) (XPrim (PMinusRows (ov_ts o)) [owl kd (ov_b o); owl kd (ov_m o)])) as [wbm|] eqn:Hbm;
+    [| discriminate].
+  destruct (geval Gd (vi :: vh :: vl :: rho) (owl kd (ov_p o))) as [wp|] eqn:Hp; [| discriminate].
+  rewrite geval_prim in Hbm. cbn [gevals] in Hbm.
+  destruct (geval Gd (vi :: vh :: vl :: rho) (owl kd (ov_b o))) as [wb|] eqn:Hb; [| discriminate].
+  destruct (geval Gd (vi :: vh :: vl :: rho) (owl kd (ov_m o))) as [wm|] eqn:Hm; [| discriminate].
+  destruct (owl_ok Gd (vi :: vh :: vl :: rho) kd (ov_b o) B vh vl wb HB GB SB eq_refl eq_refl Hb) as [lB [hB [WB ->]]].
+  destruct (owl_ok Gd (vi :: vh :: vl :: rho) kd (ov_m o) M vh vl wm HM GM SM eq_refl eq_refl Hm) as [lM [hM [WM ->]]].
+  destruct (owl_ok Gd (vi :: vh :: vl :: rho) kd (ov_p o) P vh vl wp HP GP SP eq_refl eq_refl Hp) as [lP [hP [WP ->]]].
+  cbn [prim_sem] in Hbm. injection Hbm as <-. cbn [prim_sem] in HL. injection HL as <-.
+  exists lB, hB, lP, hP, lM, hM. split; [exact WB |]. split; [exact WP |]. split; [exact WM |]. exact Hg.
+Qed.
+
+(** ** The keyed scan with the overlays whole computes the same *)
+
+(** The rows of the base's window less [M], merged with [P], whose first
+    column is the key, are the window of the table the overlays stand for. *)
+Lemma kwindow : forall B P M bl bh lB hB lF hF,
+  oinv B P M -> win B bl bh lB hB -> win (oview B P M) bl bh lF hF ->
+  filter (inw bl bh) (gmerge row_cmp (gminus row_cmp (slc B lB hB) M) P) = slc (oview B P M) lF hF.
+Proof.
+  intros B P M bl bh lB hB lF hF H WB WF.
+  pose proof H as [GB [GP [GM [SB [SP [SM [MB [PB _]]]]]]]].
+  destruct (oview_good B P M H) as [GF SF].
+  rewrite (slc_filter B bl bh lB hB WB), (slc_filter (oview B P M) bl bh lF hF WF).
+  set (q := inw bl bh).
+  assert (GqB : Forall good_row (filter q B)).
+  { apply Forall_forall. intros z Hz. apply filter_In in Hz as [Hz _]. exact (forall_in _ _ _ GB Hz). }
+  assert (GBM : Forall good_row (gminus row_cmp (filter q B) M)) by exact (minus_good _ _ GqB).
+  assert (GL : Forall good_row (gmerge row_cmp (gminus row_cmp (filter q B) M) P)).
+  { apply Forall_forall. intros z Hz.
+    apply (gmerge_in row_cmp good_row row_cmp_heq _ _ GBM GP z) in Hz as [Hz | Hz];
+      [exact (forall_in _ _ _ GBM Hz) | exact (forall_in _ _ _ GP Hz)]. }
+  apply nlt_unique.
+  - apply Forall_forall. intros z Hz. apply filter_In in Hz as [Hz _]. exact (forall_in _ _ _ GL Hz).
+  - apply Forall_forall. intros z Hz. apply filter_In in Hz as [Hz _]. exact (forall_in _ _ _ GF Hz).
+  - apply ss_filter. apply (gmerge_sorted row_cmp good_row row_cmp_heq row_cmp_hanti row_cmp_htrans);
+      [exact GBM | exact GP | apply (gminus_sorted row_cmp), ss_filter, SB | exact SP].
+  - apply ss_filter, SF.
+  - intros y. rewrite !filter_In, (gmerge_in row_cmp good_row row_cmp_heq _ _ GBM GP y).
+    rewrite (gminus_in row_cmp good_row row_cmp_heq row_cmp_hrefl row_cmp_htrans _ _ GqB GM (ss_filter _ _ _ SB) SM y).
+    rewrite filter_In, (oview_in B P M H). tauto.
+Qed.
+
+Lemma tolist_ok : forall G env T X, nth_error G T = Some (GA X) -> geval G env (XPrim PToList [XGlob T]) = Some (GL X).
+Proof. intros G env T X HT. rewrite geval_prim. cbn [gevals geval]. rewrite HT. reflexivity. Qed.
+
+(** The body renamed into the fold's environment. *)
+Lemma lsh_step : forall G rho body vi vh vl x a, GirFuse.uses 1 body = false ->
+  geval G (x :: a :: vi :: vh :: vl :: rho) (GirFuse.ren lsh body) = bfun G rho body x a.
+Proof.
+  intros G rho body vi vh vl x a Hu. unfold bfun. apply GirFuse.geval_ren. intros i Hi. unfold lsh.
+  destruct i as [|[|[|j]]]; [reflexivity | rewrite Hu in Hi; discriminate | reflexivity |].
+  replace (j + 5) with (S (S (S (S (S j))))) by lia. reflexivity.
+Qed.
+
+(** The key test is whether the row is in the key's window. *)
+Lemma okey_test : forall G env len x vk w n, nth_error env 0 = Some x -> nth_error env 3 = Some vk ->
+  geval G env (XPrim (PBin OEq) [XProj len 0 (XVar 0); XVar 3]) = Some w ->
+  w = GB (inw (blk (Some n) vk) (bhk (Some n) vk) x).
+Proof.
+  intros G env len x vk w n E0 E3 H.
+  destruct (geval G env (XProj len 0 (XVar 0))) as [y|] eqn:Ey;
+    [| rewrite geval_prim in H; cbn [gevals] in H; rewrite Ey in H; discriminate].
+  assert (Ek : geval G env (XVar 3) = Some vk) by exact E3.
+  pose proof Ey as Ey'. cbn [geval] in Ey'. rewrite E0 in Ey'.
+  destruct x as [| | | | l | | | | | |]; try discriminate.
+  destruct (Nat.eqb (length l) len); [| discriminate].
+  destruct l as [|y0 l]; cbn [nth_error] in Ey'; [discriminate |]. injection Ey' as <-.
+  destruct (dec y0) as [a|] eqn:Da.
+  2: { rewrite geval_prim in H. cbn [gevals] in H. rewrite Ey, Ek in H. cbn [prim_sem] in H. rewrite Da in H. discriminate. }
+  destruct (dec vk) as [b|] eqn:Db.
+  2: { rewrite geval_prim in H. cbn [gevals] in H. rewrite Ey, Ek in H. cbn [prim_sem] in H. rewrite Da, Db in H. discriminate. }
+  rewrite (eq_test G env _ _ y0 vk a b Ey Ek Da Db) in H. injection H as <-. f_equal.
+  unfold inw, blk, bhk, first_below. cbv beta iota. rewrite Da, Db. cbv beta iota. unfold value_eqb.
+  destruct (value_eq_dec a b) as [<- | Ne]; [rewrite value_cmp_refl; reflexivity |].
+  destruct (value_cmp a b) eqn:C; [apply value_cmp_eq in C; contradiction | reflexivity | reflexivity].
+Qed.
+
+(** The fold with the key test runs the body over the rows in the key's
+    window. *)
+Lemma okey_fold : forall G rho body vi vk len n L acc0 v, GirFuse.uses 1 body = false ->
+  foldr_go G (vi :: vk :: vk :: rho)
+    (XIf (XPrim (PBin OEq) [XProj len 0 (XVar 0); XVar 3]) (GirFuse.ren lsh body) (XVar 1)) acc0 L = Some v ->
+  foldo (bfun G rho body) acc0 (filter (inw (blk (Some n) vk) (bhk (Some n) vk)) L) = Some v.
+Proof.
+  intros G rho body vi vk len n L acc0 v Hu. revert v.
+  induction L as [|x L IH]; intros v Hg; cbn [foldr_go] in Hg; [exact Hg |].
+  destruct (foldr_go G (vi :: vk :: vk :: rho)
+              (XIf (XPrim (PBin OEq) [XProj len 0 (XVar 0); XVar 3]) (GirFuse.ren lsh body) (XVar 1)) acc0 L)
+    as [a|] eqn:Ea; [| discriminate].
+  specialize (IH a eq_refl). rewrite geval_if in Hg.
+  destruct (geval G (x :: a :: vi :: vk :: vk :: rho) (XPrim (PBin OEq) [XProj len 0 (XVar 0); XVar 3])) as [w|] eqn:Ew;
+    [| discriminate].
+  rewrite (okey_test G (x :: a :: vi :: vk :: vk :: rho) len x vk w n eq_refl eq_refl Ew) in Hg. cbn [filter].
+  destruct (inw (blk (Some n) vk) (bhk (Some n) vk) x).
+  - cbn [foldo]. rewrite IH. rewrite <- (lsh_step G rho body vi vk vk x a Hu). exact Hg.
+  - cbn [geval nth_error] in Hg. injection Hg as <-. exact IH.
+Qed.
+
+(** The keyed scan with the overlays whole computes the body over the rows
+    of the base's window less [M], merged with [P], in the key's window. *)
+Lemma okey_ok : forall Gd rho o n body vi vk v B P M,
+  nth_error Gd (ov_b o) = Some (GA B) -> nth_error Gd (ov_p o) = Some (GA P) -> nth_error Gd (ov_m o) = Some (GA M) ->
+  oinv B P M -> GirFuse.uses 1 body = false ->
+  geval Gd (vi :: vk :: vk :: rho) (okey o n body) = Some v ->
+  exists lB hB, win B (blk (Some n) vk) (bhk (Some n) vk) lB hB /\
+    foldo (bfun Gd rho body) vi (filter (inw (blk (Some n) vk) (bhk (Some n) vk))
+      (gmerge row_cmp (gminus row_cmp (slc B lB hB) M) P)) = Some v.
+Proof.
+  intros Gd rho o n body vi vk v B P M HB HP HM H Hu Hg.
+  pose proof H as [GB [GP [GM [SB [SP [SM _]]]]]].
+  unfold okey in Hg. rewrite geval_foldr in Hg.
+  destruct (geval Gd (vi :: vk :: vk :: rho) (okrows o n)) as [[| | | | | | | L | | |]|] eqn:HL; try discriminate.
+  change (geval Gd (vi :: vk :: vk :: rho) (XVar 0)) with (Some vi) in Hg. cbv beta iota in Hg.
+  unfold okrows in HL. rewrite geval_prim in HL. cbn [gevals] in HL.
+  destruct (geval Gd (vi :: vk :: vk :: rho)
+              (XPrim (PMinusRows (ov_ts o)) [owl (Some n) (ov_b o); XPrim PToList [XGlob (ov_m o)]])) as [wbm|] eqn:Hbm;
+    [| discriminate].
+  rewrite geval_prim in Hbm. cbn [gevals] in Hbm.
+  destruct (geval Gd (vi :: vk :: vk :: rho) (owl (Some n) (ov_b o))) as [wb|] eqn:Hb; [| discriminate].
+  destruct (owl_ok Gd (vi :: vk :: vk :: rho) (Some n) (ov_b o) B vk vk wb HB GB SB eq_refl eq_refl Hb) as [lB [hB [WB ->]]].
+  rewrite (tolist_ok Gd _ (ov_m o) M HM) in Hbm. cbn [prim_sem] in Hbm. injection Hbm as <-.
+  rewrite (tolist_ok Gd _ (ov_p o) P HP) in HL. cbn [prim_sem] in HL. injection HL as <-.
+  exists lB, hB. split; [exact WB |].
+  exact (okey_fold Gd rho body vi vk (length (ov_ts o)) n _ vi v Hu Hg).
+Qed.
+
+(** Each form computes the body over rows that are the window of the
+    table the overlays stand for ([okey]: when the keys are the same). *)
+Lemma oscan_core_ok : forall (f : oform) Gd rho o kd body vi vh vl v B P M,
+  nth_error Gd (ov_b o) = Some (GA B) -> nth_error Gd (ov_p o) = Some (GA P) -> nth_error Gd (ov_m o) = Some (GA M) ->
+  oinv B P M -> GirFuse.uses 1 body = false -> (f = OKey -> vh = vl) ->
+  geval Gd (vi :: vh :: vl :: rho) (ocoref f o kd body) = Some v ->
+  exists rows, foldo (bfun Gd rho body) vi rows = Some v /\
+    forall lF hF, win (oview B P M) (blk kd vl) (bhk kd vh) lF hF -> rows = slc (oview B P M) lF hF.
+Proof.
+  intros f Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hk Hg.
+  pose proof H as [GB [GP [GM [SB [SP [SM [MB [PB R]]]]]]]].
+  destruct (oview_range B P M H) as [_ RB].
+  assert (Hev : forall x, In x P \/ In x M -> pos_ok B (posf B) x /\ (isdf B x = true <-> In x B)).
+  { intros x Hx. assert (Gx : good_row x) by (destruct Hx as [Hx | Hx]; [exact (forall_in _ _ _ GP Hx) | exact (forall_in _ _ _ GM Hx)]).
+    pose proof (posf_all B x GB SB RB Gx) as Px. split; [exact Px | exact (isdf_in B x GB SB Gx Px)]. }
+  assert (Segs : (exists lB hB lP hP lM hM,
+                   lB <= length B /\ hB <= length B /\
+                   win B (blk kd vl) (bhk kd vh) lB hB /\ win P (blk kd vl) (bhk kd vh) lP hP /\ win M (blk kd vl) (bhk kd vh) lM hM /\
+                   foldo (bfun Gd rho body) vi (segs B (posf B) (isdf B) lB hB (gmerge row_cmp (slc P lP hP) (slc M lM hM))) = Some v) ->
+                 exists rows, foldo (bfun Gd rho body) vi rows = Some v /\
+                   forall lF hF, win (oview B P M) (blk kd vl) (bhk kd vh) lF hF -> rows = slc (oview B P M) lF hF).
+  { intros [lB [hB [lP [hP [lM [hM [LlB [LhB [WB [WP [WM Hf]]]]]]]]]]].
+    eexists. split; [exact Hf |]. intros lF hF WF.
+    exact (segs_window B P M (blk kd vl) (bhk kd vh) lB hB lP hP lM hM lF hF (posf B) (isdf B) H
+             (blk_mono kd vl) (bhk_mono kd vh) LlB LhB WB WP WM WF Hev). }
+  destruct f; cbn [ocoref] in Hg.
+  - exact (Segs (ocore_ok Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hg)).
+  - exact (Segs (ocore1_ok Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hg)).
+  - destruct (olist_ok Gd rho o kd body vi vh vl v B P M HB HP HM H Hu Hg) as [lB [hB [lP [hP [lM [hM [WB [WP [WM Hf]]]]]]]]].
+    eexists. split; [exact Hf |].
+    intros lF hF WF. exact (lwindow B P M _ _ lB hB lP hP lM hM lF hF H WB WP WM WF).
+  - destruct kd as [n|].
+    + pose proof (Hk eq_refl) as Ek. subst vh.
+      destruct (okey_ok Gd rho o n body vi vl v B P M HB HP HM H Hu Hg) as [lB [hB [WB Hf]]].
+      eexists. split; [exact Hf |].
+      intros lF hF WF. exact (kwindow B P M _ _ lB hB lF hF H WB WF).
+    + destruct (olist_ok Gd rho o None body vi vh vl v B P M HB HP HM H Hu Hg) as [lB [hB [lP [hP [lM [hM [WB [WP [WM Hf]]]]]]]]].
+      eexists. split; [exact Hf |].
+      intros lF hF WF. exact (lwindow B P M _ _ lB hB lP hP lM hM lF hF H WB WP WM WF).
+Qed.
+
 (** A first-column search over the plain table, as the plain code does it. *)
 Lemma plain_bsearch : forall G env t F n upper k, nth_error G t = Some (GA F) -> Forall good_row F -> StronglySorted nlt F ->
   in_range (Z.of_nat (length F)) = true ->
@@ -1081,16 +1947,32 @@ Proof.
   specialize (IH e H). lia.
 Qed.
 
+Lemma var_of_eq : forall e a, var_of e = Some a -> e = XVar a.
+Proof. intros e k H. destruct e; cbn [var_of] in H; try discriminate. injection H as ->. reflexivity. Qed.
+
+(** [okey] only for the same key. *)
+Lemma okform_key : forall D kl kh db, okform D kl kh db = OKey -> dsub D kl = dsub D kh.
+Proof.
+  intros D kl kh db E. unfold okform in E.
+  destruct (oform_of D db) eqn:Ef; try discriminate.
+  - unfold same_key in E. destruct (var_of kl) as [a|] eqn:Ea; [| discriminate].
+    destruct (var_of kh) as [b|] eqn:Eb; [| discriminate].
+    destruct (Nat.eqb_spec a b) as [<- | _]; [| discriminate].
+    rewrite (var_of_eq kl a Ea), (var_of_eq kh a Eb). reflexivity.
+  - exfalso. unfold oform_of in Ef.
+    destruct (Nat.ltb olean (length D)); [discriminate |]. destruct (Nat.ltb ocap (gsize db)); discriminate.
+Qed.
+
 (** The scan pattern of [dsub]. *)
 Lemma dsub_range : forall D lo hi i b,
   dsub D (XRange lo hi i b) = XRange (dsub D lo) (dsub D hi) (dsub D i) (dsub D b) \/
   exists t o body, b = XLet (XPrim PGet [XGlob t; XVar 0]) body /\ ovl_of D t = Some o /\
     GirFuse.uses 1 body = false /\ GirFuse.uses 1 (dsub D body) = false /\
     ((lo = XConst (GI 0) /\ hi = XPrim PLen [XGlob t] /\
-      dsub D (XRange lo hi i b) = oscan o None (XConst GU) (XConst GU) (dsub D i) (dsub D body)) \/
+      dsub D (XRange lo hi i b) = oscan (oform_of D (dsub D body)) o None (XConst GU) (XConst GU) (dsub D i) (dsub D body)) \/
      (exists n n' kl kh, lo = XLet kl (XPrim (PBsearch n false) [XGlob t; XVar 0]) /\
         hi = XLet kh (XPrim (PBsearch n' true) [XGlob t; XVar 0]) /\
-        dsub D (XRange lo hi i b) = oscan o (Some n) (dsub D kl) (dsub D kh) (dsub D i) (dsub D body))).
+        dsub D (XRange lo hi i b) = oscan (okform D kl kh (dsub D body)) o (Some n) (dsub D kl) (dsub D kh) (dsub D i) (dsub D body))).
 Proof.
   intros D lo hi i b.
   destruct b as [ | | | b0 body | | | | | | | | | | | | | | | | ]; try (left; reflexivity).
@@ -1106,7 +1988,6 @@ Proof.
   destruct (ovl_of D t) as [o|] eqn:Eo; [| left; reflexivity].
   destruct (GirFuse.uses 1 body) eqn:Eu1; [left; reflexivity |].
   destruct (GirFuse.uses 1 (dsub D body)) eqn:Eu2; [left; reflexivity |]. cbn [orb].
-  destruct (Nat.ltb ocap (gsize (dsub D body))); [left; reflexivity |].
   destruct lo as [ | | c | kl lo2 | | | | | | | | | | | | | | | | ]; try (left; reflexivity).
   - (* the whole table *)
     destruct c as [ | | z | | | | | | | | ]; try (left; reflexivity). destruct z as [|zp|zn]; try (left; reflexivity).
@@ -1165,7 +2046,7 @@ Proof.
 Qed.
 
 (** The scan pattern: [oscan] over the overlays computes the plain scan. *)
-Lemma oscan_ok : forall D Gd Gm rho t o body lo hi i kd kl kh v,
+Lemma oscan_ok : forall D Gd Gm rho t o body lo hi i kd kl kh v f,
   orel D Gd Gm -> ovl_of D t = Some o -> GirFuse.uses 1 body = false -> GirFuse.uses 1 (dsub D body) = false ->
   (forall rho' w, geval Gd rho' (dsub D i) = Some w -> geval Gm rho' i = Some w) ->
   (forall rho' w, geval Gd rho' (dsub D body) = Some w -> geval Gm rho' body = Some w) ->
@@ -1174,10 +2055,11 @@ Lemma oscan_ok : forall D Gd Gm rho t o body lo hi i kd kl kh v,
       hi = XLet kh0 (XPrim (PBsearch n' true) [XGlob t; XVar 0]) /\
       (forall rho' w, geval Gd rho' kl = Some w -> geval Gm rho' kl0 = Some w) /\
       (forall rho' w, geval Gd rho' kh = Some w -> geval Gm rho' kh0 = Some w))) ->
-  geval Gd rho (oscan o kd kl kh (dsub D i) (dsub D body)) = Some v ->
+  (f = OKey -> kl = kh) ->
+  geval Gd rho (oscan f o kd kl kh (dsub D i) (dsub D body)) = Some v ->
   geval Gm rho (XRange lo hi i (XLet (XPrim PGet [XGlob t; XVar 0]) body)) = Some v.
 Proof.
-  intros D Gd Gm rho t o body lo hi i kd kl kh v Hr Ho Hu1 Hu2 IHi IHb Hpat Hg.
+  intros D Gd Gm rho t o body lo hi i kd kl kh v f Hr Ho Hu1 Hu2 IHi IHb Hpat Hkk Hg.
   pose proof Hr as [_ [_ Hs]]. destruct (Hs t o Ho) as [B [P [M [HB [HP [HM [HF H]]]]]]].
   pose proof (ovl_of_b D t o Ho) as Ebt. rewrite <- Ebt in HB.
   pose proof H as [GB [GP [GM [SB [SP [SM [MB [PB R]]]]]]]].
@@ -1191,12 +2073,9 @@ Proof.
   rewrite (GirFuse.geval_ren (dsub D i) (shf 0 2) Gd rho (vh :: vl :: rho)) in Hvi
     by (intros j _; unfold shf; destruct (Nat.ltb_spec j 0); [lia |]; replace (j + 2) with (S (S j)) by lia; reflexivity).
   pose proof (IHi rho vi Hvi) as Hvi'.
-  destruct (ocore_ok Gd rho o kd (dsub D body) vi vh vl v B P M HB HP HM H Hu2 Hg)
-    as [lB [hB [lP [hP [lM [hM [LlB [LhB [WB [WP [WM Hf]]]]]]]]]]].
+  assert (Hk : f = OKey -> vh = vl) by (intros E; rewrite (Hkk E) in Hkl; congruence).
+  destruct (oscan_core_ok f Gd rho o kd (dsub D body) vi vh vl v B P M HB HP HM H Hu2 Hk Hg) as [rows [Hf Hrows]].
   apply (foldo_mono _ (bfun Gm rho body)) in Hf; [| intros x acc w Hx; exact (IHb _ w Hx)].
-  assert (Hev : forall x, In x P \/ In x M -> pos_ok B (posf B) x /\ (isdf B x = true <-> In x B)).
-  { intros x Hx. assert (Gx : good_row x) by (destruct Hx as [Hx | Hx]; [exact (forall_in _ _ _ GP Hx) | exact (forall_in _ _ _ GM Hx)]).
-    pose proof (posf_all B x GB SB RB Gx) as Px. split; [exact Px | exact (isdf_in B x GB SB Gx Px)]. }
   (* the plain scan's window, and the plain scan *)
   assert (Plain : forall lF hF, lF <= length F -> hF <= length F -> win F (blk kd vl) (bhk kd vh) lF hF ->
             geval Gm rho lo = Some (GI (Z.of_nat lF)) -> geval Gm rho hi = Some (GI (Z.of_nat hF)) ->
@@ -1204,9 +2083,7 @@ Proof.
   { intros lF hF LlF LhF WF Hlo Hhi.
     change (XRange lo hi i (XLet (XPrim PGet [XGlob t; XVar 0]) body)) with (seg t lo hi i body).
     rewrite (seg_eq Gm rho t F lo hi i body (Z.of_nat lF) (Z.of_nat hF) vi HF Hu1 Hlo Hhi Hvi') by lia.
-    rewrite slcz_nat. unfold F.
-    rewrite <- (segs_window B P M (blk kd vl) (bhk kd vh) lB hB lP hP lM hM lF hF (posf B) (isdf B) H
-                 (blk_mono kd vl) (bhk_mono kd vh) LlB LhB WB WP WM WF Hev). exact Hf. }
+    rewrite slcz_nat. unfold F. rewrite <- (Hrows lF hF WF). exact Hf. }
   destruct Hpat as [[-> [-> [-> [-> ->]]]] | [n [n' [kl0 [kh0 [-> [-> [-> [IHkl IHkh]]]]]]]]].
   - (* the whole table *)
     apply (Plain 0 (length F)); [lia | lia | | reflexivity |].
@@ -1294,12 +2171,12 @@ Proof.
       assert (IHb : forall rho' w, geval Gd rho' (dsub D body) = Some w -> geval Gm rho' body = Some w)
         by (intros rho' w Hw; exact (Sub body ltac:(lia) D Gd Gm rho' w Hr Hw)).
       destruct Hcase as [[-> [-> E]] | [n0 [n' [kl [kh [-> [-> E]]]]]]]; rewrite E in Hg.
-      * exact (oscan_ok D Gd Gm rho t o body _ _ z None (XConst GU) (XConst GU) v Hr Eo Hu1 Hu2 IHz IHb
-                 (or_introl (conj eq_refl (conj eq_refl (conj eq_refl (conj eq_refl eq_refl))))) Hg).
+      * exact (oscan_ok D Gd Gm rho t o body _ _ z None (XConst GU) (XConst GU) v _ Hr Eo Hu1 Hu2 IHz IHb
+                 (or_introl (conj eq_refl (conj eq_refl (conj eq_refl (conj eq_refl eq_refl))))) (fun _ => eq_refl) Hg).
       * cbn [gsize] in Sub.
-        refine (oscan_ok D Gd Gm rho t o body _ _ z (Some n0) (dsub D kl) (dsub D kh) v Hr Eo Hu1 Hu2 IHz IHb
+        refine (oscan_ok D Gd Gm rho t o body _ _ z (Some n0) (dsub D kl) (dsub D kh) v _ Hr Eo Hu1 Hu2 IHz IHb
                   (or_intror (ex_intro _ n0 (ex_intro _ n' (ex_intro _ kl (ex_intro _ kh
-                    (conj eq_refl (conj eq_refl (conj eq_refl (conj _ _))))))))) Hg).
+                    (conj eq_refl (conj eq_refl (conj eq_refl (conj _ _))))))))) (okform_key D kl kh _) Hg).
         -- intros rho' w Hw. exact (Sub kl ltac:(lia) D Gd Gm rho' w Hr Hw).
         -- intros rho' w Hw. exact (Sub kh ltac:(lia) D Gd Gm rho' w Hr Hw).
   - cbn [dsub] in Hg. rewrite geval_while in Hg |- *.

@@ -27,6 +27,7 @@
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Outcomes IncrProof IncrState Carried.
 From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex GirOrder GirDeltaSub GirDelta GirDeltaOrder.
+From OC Require Import GirDeltaPage GirDeltaPageTick GirDeltaAgg GirDeltaAggTick.
 Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
@@ -104,8 +105,12 @@ Qed.
     equality indexes, [KW]), or [GirDeltaOrder.gendo] ([GirDelta.gendx]:
     genwx's frame with each delta state carried as a base and two overlays,
     on genwo's program with next rules that read this tick's inputs first,
-    [KD]). *)
-Inductive gkind : Type := KC | KH | KM | KW | KD.
+    [KD]), or [GirDeltaPage.gendko] (gendo's, with a kept ordered list for
+    each page of a collected list, [KK]), or [GirDeltaAgg.gendak] (gendko's
+    code, or gendo's when gendko does not cover it, for the program without
+    its served aggregates, with flat stores for them patched from the
+    state's delta, [KAK], or [KA] with page lists disabled). *)
+Inductive gkind : Type := KC | KH | KM | KW | KD | KK | KA | KAK.
 
 Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) :=
   match kd with
@@ -114,6 +119,9 @@ Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) 
   | KM => option_map (fun g => (g, KM)) (genm fuel p)
   | KW => option_map (fun g => (g, KW)) (genwo fuel p)
   | KD => option_map (fun g => (g, KD)) (gendo fuel p)
+  | KK => option_map (fun g => (g, KK)) (gendko fuel p)
+  | KA => option_map (fun g => (g, KA)) (genda fuel p)
+  | KAK => option_map (fun g => (g, KAK)) (gendak fuel p)
   end.
 
 Record gst : Type := mk_gst {
@@ -167,8 +175,8 @@ Definition retag (t : ctabs) : ctabs := retag_ref t.
 Definition pre (kd : gkind) (t : ctabs) : ctabs := match kd with KH => retag t | _ => t end.
 
 (** The inputs a step reads: for [KW] (the rewritten program of
-    [GirOrder.genwo], and [KD]'s), without facts named like its index relations. *)
-Definition pre_in (kd : gkind) (inputs : db) : db := match kd with KW | KD => ix_strip inputs | _ => inputs end.
+    [GirOrder.genwo], and [KD]'s, [KK]'s and [KA]'s), without facts named like its index relations. *)
+Definition pre_in (kd : gkind) (inputs : db) : db := match kd with KW | KD | KK | KA | KAK => ix_strip inputs | _ => inputs end.
 
 (** One tick: through the generated code when it has tables and does not
     bail, else [cst_tick]. *)
@@ -231,6 +239,9 @@ Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : 
   | KM => crepm fuel p t s
   | KW => crepw fuel (ix_prog (ord_prog p)) t s
   | KD => crepd fuel (gendo_prog p) t s
+  | KK => crepdk fuel (gendo_prog p) t s
+  | KA => crepa brep_o fuel p t s
+  | KAK => crepa brep_kb fuel p t s
   end.
 
 Definition gst_ok (c : gst) : Prop :=
@@ -244,7 +255,7 @@ Definition gst_ok (c : gst) : Prop :=
 Lemma gmode_kind : forall fuel p kd g kd', gmode fuel p kd = Some (g, kd') -> kd' = kd.
 Proof.
   intros fuel p kd g kd' E. destruct kd; cbn in E;
-    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genwo fuel p) | destruct (gendo fuel p)];
+    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genwo fuel p) | destruct (gendo fuel p) | destruct (gendko fuel p) | destruct (genda fuel p) | destruct (gendak fuel p)];
     cbn in E; try discriminate; injection E as _ <-; reflexivity.
 Qed.
 
@@ -321,11 +332,17 @@ Proof.
     exact (genwo_load_spec _ _ _ _ _ Eh So Sr H).
   - destruct (gendo fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
     exact (gendo_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (gendko fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (gendko_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (genda fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (genda_load_spec _ _ _ _ _ Eh So Sr H).
+  - destruct (gendak fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
+    exact (gendak_load_spec _ _ _ _ _ Eh So Sr H).
 Qed.
 
 (** What the tables stand for is sorted. *)
 Lemma kind_sorted : forall fuel p kd t s, gtabs_ok fuel p kd t s -> StronglySorted flt s.
-Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H) | exact (crepw_sorted _ _ _ _ H) | exact (crepd_sorted _ _ _ _ H)]. Qed.
+Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H) | exact (crepw_sorted _ _ _ _ H) | exact (crepd_sorted _ _ _ _ H) | exact (crepdk_sorted _ _ _ _ H) | exact (crepa_o_sorted _ _ _ _ H) | exact (crepak_sorted _ _ _ _ H)]. Qed.
 
 (** The tables a tick starts from stand for the state. *)
 Lemma gst_tabs_ok : forall c g kd own t, gst_ok c -> gs_mode c = Some (g, kd) -> gst_tabs c g own = Some t ->
@@ -372,6 +389,12 @@ Proof.
     exact (genwo_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
   - destruct (gendo fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
     exact (gendo_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
+  - destruct (gendko fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (gendko_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
+  - destruct (genda fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (genda_tick_spec _ _ _ _ _ _ _ _ _ _ Eh Ht Hr).
+  - destruct (gendak fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    exact (gendak_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).
 Qed.
 
 Theorem gst_tick_spec : forall c own inputs, gst_ok c ->

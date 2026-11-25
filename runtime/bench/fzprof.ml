@@ -74,13 +74,13 @@ let () =
   let st = Server.load_state p ~db_path in
   if Sys.getenv_opt "FZ_GEN" <> None || wasm then
     Printf.printf "generated code: %s\n%!"
-      (match Server.Cur.gen st.Server.cur with Some KH -> "in place" | Some KM -> "strata skipped" | Some KW -> "strata skipped, in place" | Some KD -> "strata skipped, state as base and overlays" | Some KC -> "carried tables" | None -> "none for this program");
+      (match Server.Cur.gen st.Server.cur with Some KH -> "in place" | Some KM -> "strata skipped" | Some KW -> "strata skipped, in place" | Some KD -> "strata skipped, state as base and overlays" | Some KA -> "strata skipped, state as base and overlays, aggregate stores" | Some KAK -> "strata skipped, state as base and overlays, aggregate stores and pages" | Some KK -> "strata skipped, state as base and overlays, pages kept in order" | Some KC -> "carried tables" | None -> "none for this program");
   at_exit (fun () -> if Sys.getenv_opt "FZ_GEN" <> None || wasm then Printf.printf "generated code: %d ticks ran through it\n" !Server.Cur.gen_ticks);
   if Sys.getenv_opt "FZ_NOSHARE" = None then Server.install_sharing st;
   let share_t = ref 0. in
   let inner = !Server.after_commit in
   Server.after_commit := (fun sp -> let t0 = Unix.gettimeofday () in inner sp; share_t := !share_t +. (Unix.gettimeofday () -. t0));
-  let null = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
+  let null = Unix.openfile Filename.null [ Unix.O_WRONLY ] 0 in
   let clock = ref 1_800_000_000_000 in
   let rid () = incr clock; !clock in
   (* FZ_PLOCAL=1: ticks on the partitions they touch (Plocal); FZ_CHECK=1:

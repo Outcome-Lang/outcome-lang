@@ -377,6 +377,10 @@ let engine backend p initial f =
       if not Wasmrt.available then raise (Refused "Wasmtime unavailable");
       (* OL_WASM_LIB=proved with no fusion (run.sh's wasm-proved): the
          module of GirWasmEntry.wasm_compile, as the server's proved profile *)
+      (* gend's code [k] (gendko's when [kk]); with OL_WASM_SYMBOLS=1, that
+         code of the renamed program under [k] (Girwasm.prepare_delta_symbols) *)
+      let prep_delta kk k = if Girwasm.symbols_on then Girwasm.prepare_delta_symbols ~kk p fuel k
+                            else Girwasm.prepare_carried (C.gendo_prog p) k in
       let k, prepared = if Girwasm.theorem_profile then
           (match C.wasm_compile fuel p with
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
@@ -400,8 +404,28 @@ let engine backend p initial f =
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "gend does not cover this program"))
            | _ when Girwasm.delta_on ->
-             (match C.gendo fuel p with
-              | Some k -> k, Girwasm.prepare_carried (C.gendo_prog p) k
+             (* the server's priority (server.ml's gen_mode, Girwasm.prepare_server):
+                unless OL_WASM_AGG=0, GirDeltaAgg.genda's code (gendo's for the
+                program without its served count and sum aggregates, their fold
+                heads kept in carried stores) when it serves an aggregate; else,
+                unless OL_WASM_PAGE=0, GirDeltaPage.gendko's (gendo's with kept
+                ordered lists for pages) when it covers the program; else gendo's *)
+             if Sys.getenv_opt "OL_WASM_PAGE_DIAG" = Some "1" then
+               Printf.printf "APPBENCH_PAGES %d\n%!" (C.gendko_pages p);
+             let served = if Girwasm.agg_on then List.length (C.saggs p) else 0 in
+             Printf.printf "APPBENCH_AGG served=%d\n%!" served;
+             (* with OL_WASM_PAGE=0, GirDeltaAgg.genda (stores on gendo's code) *)
+             (match (if served > 0 then (if Girwasm.page_on then C.gendak fuel p else C.genda fuel p) else None) with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=%s\n%!" (if Girwasm.page_on then "gendak" else "genda");
+                  k, Girwasm.prepare_carried ?sts:(if Girwasm.page_on then C.gendak_sts fuel p else C.genda_sts p) (C.genda_prog p) k
+              | None ->
+              match (if Girwasm.page_on then C.gendko fuel p else None) with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=gendko\n%!";
+                  k, prep_delta true k
+              | None ->
+              match C.gendo fuel p with
+              | Some k -> Printf.printf "APPBENCH_DELTA code=gendo\n%!";
+                  k, prep_delta false k
               | None -> raise (Refused "gendo does not cover this program"))
            | _ when Girwasm.symbols_on ->
              (* OL_WASM_SYMBOLS=1: the renamed program's module under the
@@ -415,15 +439,24 @@ let engine backend p initial f =
               | Some k -> k, Girwasm.prepare_carried p k
               | None -> raise (Refused "genw does not cover this program"))
            | ix -> let all = ix = Some "all" in
-             if wasm_order then begin
+             (* the skip path's module (#295, Girwasm.prepare_skip): the
+                proved composition's when it compiles the program, else
+                the code at OL_WASM_LIB's library; OL_WASM_IX=all has no
+                composition (indexes on relations the program changes) *)
+             let prepare order q k =
+               if all then (Girwasm.skip_module := "fallback: OL_WASM_IX=all: no composition"; Girwasm.prepare_carried q k)
+               else Girwasm.prepare_skip ~order fuel p q k in
+             let r = if wasm_order then begin
                Printf.printf "APPBENCH_ORDER reordered_rules=%d\n%!" (reordered p);
                match C.genwo_by all fuel p with
-               | Some k -> Girwasm.proved_cover_diag fuel p k; k, Girwasm.prepare_carried (C.ix_prog_by all (C.ord_prog p)) k
+               | Some k -> Girwasm.proved_cover_diag fuel p k; k, prepare true (C.ix_prog_by all (C.ord_prog p)) k
                | None -> raise (Refused "genwo does not cover this program")
              end else
                match C.genwx_by all fuel p with
-               | Some k -> k, Girwasm.prepare_carried (C.ix_prog_by all p) k
-               | None -> raise (Refused "genwx does not cover this program"))
+               | Some k -> Girwasm.proved_cover_diag ~order:false fuel p k; k, prepare false (C.ix_prog_by all p) k
+               | None -> raise (Refused "genwx does not cover this program") in
+             Printf.printf "APPBENCH_SKIP_MODULE %s\n%!" !Girwasm.skip_module;
+             r)
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in

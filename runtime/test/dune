@@ -392,3 +392,32 @@
  (modules wasm_symbols)
  (action (setenv OL_GEN check (setenv OL_WASM_SKIP 1 (setenv OL_WASM_SYMBOLS 1 (run %{test})))))
  (libraries oc_core ollang olc gir_hook zarith unix wasmrt wasmsym girwasm))
+
+; The skip path's module (OL_WASM_SKIP=1, #295): the proved composition's
+; module where it compiles the program (unfused and fused), the fallback and
+; its reason elsewhere, each against ist_tick fact by fact, and the proved
+; module's bytes against the mixed library's; a trapping step's reload in a
+; new instance (#149) (wasmtime only)
+(test
+ (name wasm_skip)
+ (modules wasm_skip)
+ (action (setenv OL_GEN check (setenv OL_WASM_SKIP 1 (run %{test}))))
+ (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm))
+
+; The same with OL_WASM_SKIP=proved (#149, the path #118 would make the
+; default): where the composition refuses, nothing is registered
+(rule
+ (alias runtest)
+ (action (setenv OL_GEN check (setenv OL_WASM_SKIP proved (run %{exe:wasm_skip.exe})))))
+
+(test
+ (name wasm_delta_select)
+ (modules wasm_delta_select)
+ (libraries oc_core ollang olc wasmrt girwasm)
+ (action
+  (setenv OL_GEN check (setenv OL_GEN_KIND w (setenv OL_WASM_SKIP 1 (setenv OL_WASM_DELTA 1
+   (progn
+    (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KAK)))
+    (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
+    (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
+    (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))

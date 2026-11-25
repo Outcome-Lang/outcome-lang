@@ -10529,11 +10529,53 @@ val owin_empty : ovl -> int option -> ge
 
 val ocore : ovl -> int option -> ge -> ge
 
-val oscan : ovl -> int option -> ge -> ge -> ge -> ge -> ge
+val omax : ge -> ge -> ge
+
+val oevarr : ovl -> int option -> ge
+
+val oxe : ge
+
+val orow : int -> ge
+
+val oitem : ovl -> ge -> ge
+
+val ocore1 : ovl -> int option -> ge -> ge
+
+val owl : int option -> int -> ge
+
+val olrows : ovl -> int option -> ge
+
+val lsh : int -> int
+
+val olist : ovl -> int option -> ge -> ge
+
+val okrows : ovl -> int -> ge
+
+val okey0 : ovl -> int -> ge -> ge
+
+type oform =
+| OFive
+| OOnce
+| OList
+| OKey
+
+val ocoref : oform -> ovl -> int option -> ge -> ge
+
+val oscan : oform -> ovl -> int option -> ge -> ge -> ge -> ge -> ge
 
 val gsize : ge -> int
 
 val ocap : int
+
+val olean : int
+
+val oform_of : ovl list -> ge -> oform
+
+val var_of0 : ge -> int option
+
+val same_key : ge -> ge -> bool
+
+val okform : ovl list -> ge -> ge -> ge -> oform
 
 val dsub : ovl list -> ge -> ge
 
@@ -10605,9 +10647,339 @@ val gendo_sts : prog -> ty list list option
 
 val gendo_prog : prog -> prog
 
+type leaf =
+| LCol of int
+| LSub of Big_int_Z.big_int * int
+
+val leaf_col : leaf -> int
+
+val leaf_of : string list -> expr -> leaf option
+
+val leaves_of : string list -> expr -> leaf list option
+
+val covers : int -> leaf list -> bool
+
+val leaf_ty : ty list -> leaf -> ty option
+
+val leaf_ge : int -> ge -> leaf -> ge
+
+val fmap : int -> leaf list -> ge
+
+val smap : int -> leaf list -> ty list -> ge -> ge
+
+val smap_raw : int -> leaf list -> ty list -> ty list -> ge -> ge
+
+val key_at : string -> int -> pat list -> int option
+
+val coll_parts :
+  rule -> ((((((rel * rel) * int) * int) * rel) * int) * leaf list) option
+
+type hsrc =
+| HIn of int
+| HRank
+| HLeaf of int
+
+val count_snds : expr -> int * expr
+
+val bind_of : int -> string -> expr -> int option option
+
+val binds_of :
+  int -> string -> literal list -> ((string * int option) list * literal
+  list) option
+
+val simple_expr : string list -> expr -> bool
+
+val head_src :
+  string list -> (string * int option) list -> expr -> hsrc option
+
+val win_parts :
+  rel -> rel -> int -> int -> rule -> ((((rel * int) * ctree) * ctree) * hsrc
+  list) option
+
+type pspec0 = { ps_hc : rel; ps_hw : rel; ps_in : rel; ps_ka : int;
+                ps_np : int; ps_src : rel; ps_ns : int; ps_ts : ty list;
+                ps_lv : leaf list; ps_kts : ty list; ps_lo : ctree;
+                ps_hi : ctree; ps_hs : hsrc list; ps_hts : ty list }
+
+val reads0 : rule -> rel -> bool
+
+val pspec_of : prog -> rule -> rule -> pspec0 option
+
+val pspecs : prog -> pspec0 list
+
+val pspecs_ok : pspec0 list -> bool
+
+val leaf_eqb : leaf -> leaf -> bool
+
+val leaves_eqb : leaf list -> leaf list -> bool
+
+val coll_is : pspec0 -> rule -> bool
+
+val hsrc_eqb : hsrc -> hsrc -> bool
+
+val hsrcs_eqb : hsrc list -> hsrc list -> bool
+
+val win_is : pspec0 -> rule -> bool
+
+val hs_okb : int -> int -> hsrc list -> bool
+
+val single : rule list -> bool
+
+val list_eq_dec_b : ty list -> ty list -> bool
+
+val pk_okb : reldecl list -> pspec0 list -> rule list list -> bool
+
+val cc_drop : rel -> cctx -> cctx
+
+val kcoll : mstate -> rule list -> rel -> int -> mstate
+
+type kglob = { kg_b : int; kg_p : int; kg_m : int; kg_in : int }
+
+val gmax0 : ge -> ge
+
+val gmin : ge -> ge -> ge
+
+val kprefix : kglob -> ty list -> ge -> ge
+
+val hsrc_ge : int -> hsrc -> ge
+
+val kwin_row : pspec0 -> kglob -> int -> ge -> ge -> ge
+
+val kwin :
+  mstate -> rule list -> pspec0 -> kglob -> int -> int -> mstate option
+
+val kstratum :
+  int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list ->
+  mstate option
+
+val kstrata :
+  int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list list ->
+  mstate option
+
+val knext : pspec0 -> int -> int -> int -> int -> int -> int -> ge list
+
+val knexts : (pspec0 * (int * int)) list -> int -> int -> ge list
+
+val gendk : int -> prog -> gcodec option
+
+val gendk_sts : prog -> ty list list option
+
+val gendkx : int -> prog -> gcodec option
+
+val gendkx_sts : prog -> ty list list option
+
+val gendko : int -> prog -> gcodec option
+
+val gendko_sts : prog -> ty list list option
+
+val gendko_pages : prog -> int
+
 val erase : gv -> gv
 
 val tagged : gv list list -> gv list
+
+val rdc : int -> ge -> bool
+
+val gok : (int -> bool) -> ge -> bool
+
+val gren : (int -> int) -> ge -> ge
+
+val xnil_arr : ge
+
+val vsig : int -> int -> int -> int
+
+val inl : int -> int -> int -> ge list -> ge -> ge list option
+
+val vshape : ge -> bool
+
+val readers : int -> int -> ge list -> int list
+
+val vpick_go : int -> int -> ge list -> ge list -> ge -> (int * int) option
+
+val view_prog : int -> gprog -> gprog
+
+val fuse_view : int -> gprog -> gprog
+
+type sagg = { sa_rA : rule; sa_hs : rule list }
+
+val sa_A : sagg -> rel
+
+val recog_fst :
+  rel -> int -> rule list -> ((rel * fkind) * value option) option
+
+val dummy_sh : ashape
+
+val sa_sh : sagg -> ashape
+
+val sa_nk : sagg -> int
+
+val sa_rec : sagg -> ((rel * fkind) * value option) option
+
+val sa_h : sagg -> rel
+
+val sa_fk : sagg -> fkind
+
+val sa_zero : sagg -> value option
+
+val sa_src : sagg -> rel list
+
+val defines : rel list -> rule list -> bool
+
+val reads1 : rel -> rule list -> bool
+
+val pat_eq_dec : pat -> pat -> bool
+
+val lit_eq_dec : literal -> literal -> bool
+
+val when_eq_dec : when0 -> when0 -> bool
+
+val rule_eq_dec : rule -> rule -> bool
+
+val rules_eqb : rule list -> rule list -> bool
+
+val sa_scan : sagg -> int -> rule list list -> bool
+
+val derived_in : reldecl list -> rel -> bool
+
+val sa_static1 : prog -> sagg -> bool
+
+val keep_s : sagg -> rule list -> bool
+
+val strip1 : sagg -> prog -> prog
+
+val strip : sagg list -> prog -> prog
+
+val saggs_ok : prog -> sagg list -> bool
+
+val ecov : expr -> string list
+
+val pat_ok0 : pat -> bool
+
+val inj_ok0 : ashape -> bool
+
+val sa_ok : sagg -> bool
+
+val sum_kind : fkind -> bool
+
+val tld : int -> string
+
+val vnames : int -> string list
+
+val wpats : int -> int -> string -> pat list
+
+val xrule0 : rel -> rel -> int -> int -> int -> rule
+
+val link : string -> pat list -> int option
+
+val key_cells : int -> ge -> ge list
+
+val row_key : int -> ge -> ge
+
+val zc_of : fkind -> ge -> ge
+
+val supd : int -> ty list -> fkind -> Big_int_Z.big_int -> ge
+
+val hres : fkind -> int -> ge -> ge
+
+val hbuild : int -> fkind -> gv option -> ge -> ge
+
+val pairs_code : cctx -> rule -> expr -> ty list -> ty -> ge option
+
+val nlookup : (int * ge) list -> int -> ge option
+
+val is_ne : (int * ge) list -> ge -> ge -> ge -> ge option
+
+val vsh : (int * ge) list -> int -> int -> ge -> ge
+
+val vok : (int * ge) list -> ge -> bool
+
+val vmapr :
+  (int * ge) list -> (int * ge) list -> int -> int -> ge list -> ge list
+
+val fold_of : rel -> rule list list -> rule list option
+
+val sagg_cands : rule list list -> sagg list
+
+val is_state : reldecl list -> rel -> bool
+
+val flat_cols : reldecl list -> rel -> bool
+
+val first_var : ashape -> string option
+
+val a_types : reldecl list -> sagg -> (ty list * ty) option
+
+val store_ok : reldecl list -> sagg -> bool
+
+val saggs : prog -> sagg list
+
+val ne_any : int list -> ge
+
+type nglob = { ng_N : rel; ng_ts : ty list; ng_len : int; ng_c : int;
+               ng_add : int; ng_del : int; ng_old : int;
+               ng_oldo : (int * int) option; ng_new : int;
+               ng_newo : (int * int) option }
+
+type aglob = { ag_qin : int list; ag_dP : int; ag_aP : int; ag_Pold : 
+               int; ag_S : int; ag_H : int; ag_negs : nglob list }
+
+val ovl_old : nglob -> ovl list
+
+val ovl_new : nglob -> ovl list
+
+val reenc : ty list -> ge -> ge
+
+val kbody : nglob -> ge
+
+val kdef : nglob list -> ty -> ge
+
+val krel : rel
+
+val xdef : sagg -> ty list -> aglob -> int -> ge
+
+val sgen :
+  sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob -> int ->
+  ge list option
+
+val sgen_len : int
+
+val zc_elem : fkind -> ge -> ge
+
+val srow_of : int -> fkind -> ge -> ge
+
+val lgen :
+  sagg -> ty list -> ty list -> ty list -> ty -> gv option -> int ->
+  ((rel * ty list) * int) list -> int -> ge list option
+
+val lgen_len : int -> int
+
+val glob_of : ge -> int option
+
+val is_enc : int -> ty list -> ge -> bool
+
+val oeqb : (int * int) option -> (int * int) option -> bool
+
+val apart_b : nglob list -> bool
+
+val ne_tab : int -> ge
+
+val genda_by : (int -> prog -> gcodec option) -> int -> prog -> gcodec option
+
+val genda : int -> prog -> gcodec option
+
+val gendkb : int -> prog -> gcodec option
+
+val gendak : int -> prog -> gcodec option
+
+val genda_prog : prog -> prog
+
+val genda_sts_by :
+  (prog -> ty list list option) -> prog -> ty list list option
+
+val genda_sts : prog -> ty list list option
+
+val gendkb_sts : int -> prog -> ty list list option
+
+val gendak_sts : int -> prog -> ty list list option
 
 val ist_after : ist -> db -> db -> ist
 
@@ -10619,6 +10991,9 @@ type gkind =
 | KM
 | KW
 | KD
+| KK
+| KA
+| KAK
 
 val gmode : int -> prog -> gkind -> (gcodec * gkind) option
 
@@ -11373,28 +11748,6 @@ val arr_id_fn : func
 val bench_inst : prim -> gty list -> (gty * func) option
 
 val bench_lib : prim_lib
-
-val rdc : int -> ge -> bool
-
-val gok : (int -> bool) -> ge -> bool
-
-val gren : (int -> int) -> ge -> ge
-
-val xnil_arr : ge
-
-val vsig : int -> int -> int -> int
-
-val inl : int -> int -> int -> ge list -> ge -> ge list option
-
-val vshape : ge -> bool
-
-val readers : int -> int -> ge list -> int list
-
-val vpick_go : int -> int -> ge list -> ge list -> ge -> (int * int) option
-
-val view_prog : int -> gprog -> gprog
-
-val fuse_view : int -> gprog -> gprog
 
 val inner : string -> string -> ge -> ge -> ge -> ge
 
@@ -13049,6 +13402,12 @@ val gens_by :
 val gens :
   (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
 
+val gendso : bool -> int -> prog -> gcodec option
+
+val gends_by :
+  bool -> (value -> value) -> int -> prog -> ((col list * prog) * gcodec)
+  option
+
 val ins_prim : prim -> bool
 
 val no_ins : ge -> bool
@@ -13071,7 +13430,7 @@ val proj_of : ge -> ((int * int) * int) option
 
 val iftup_of : ge -> ((ge * ge) * ge list) option
 
-val glob_of : ge -> int option
+val glob_of0 : ge -> int option
 
 val view_slot_b : int -> ge list -> int -> bool
 

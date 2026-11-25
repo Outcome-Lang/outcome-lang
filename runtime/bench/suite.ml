@@ -125,7 +125,10 @@ let run ?(keep = "") name file state inputs =
       let gen = if skip then C.genwo else C.genh_checked in
       let k = match gen fuel p.Elab.prog with Some k -> k | None -> failwith "the generator does not cover this program" in
       if wasm_kind then
-        (match Girwasm.register_carried (if skip then C.ix_prog (C.ord_prog p.Elab.prog) else p.Elab.prog) k with
+        (* the skip path's module: the proved composition's when it
+           compiles the program (Girwasm.prepare_skip, #295) *)
+        (match (if skip then Result.bind (Girwasm.prepare_skip fuel p.Elab.prog (C.ix_prog (C.ord_prog p.Elab.prog)) k) (fun x -> Girwasm.register_prepared x)
+                else Girwasm.register_carried p.Elab.prog k) with
          | Ok () -> Printf.printf "suite %s: Wasm carried-state module compiled and registered
 %!" name
          | Error e -> failwith ("Wasm backend: " ^ e));
