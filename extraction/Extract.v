@@ -55,7 +55,7 @@ From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseV
 From OC Require ShowKey GirFuseCount WasmClosure2.
 From OC Require ArtifactTranslation.
 From OC Require Codec.
-From OC Require Symbols SymbolsGir.
+From OC Require Symbols SymbolsGir SymbolsDelta.
 From OC Require GirWasmEndToEndW GirWasmSkipWFused.
 
 Extraction Language OCaml.
@@ -729,7 +729,7 @@ Extraction "runtime/core/oc_core.ml"
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by GirOrder.genwo GirOrder.genwo_sts GirOrder.genwo_by GirOrder.ord_prog GirDelta.gend GirDelta.gend_sts GirDelta.gendx GirDelta.gendx_sts GirDeltaOrder.gendo GirDeltaOrder.gendo_sts GirDeltaOrder.gendo_prog GirDeltaOrder.iord_prog GirDeltaPage.gendko GirDeltaPage.gendko_sts GirDeltaPage.gendk_sts GirDeltaPage.gendko_pages gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
-  Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.orp
+  Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.orp SymbolsDelta.gends_by
   GirWasmEndToEndW.wasm_compile_w GirWasmSkipWFused.wasm_compile_wf GirWasmSkipWFused.genwxf_checked GirWasmSkipWFused.fshape_ok GirWasmSkipWFused.fuse_gc
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
