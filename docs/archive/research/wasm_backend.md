@@ -210,6 +210,57 @@ per event in the previous Wasm compiler, 19.3 µs in the updated compiler,
 and 34.0 µs in the incremental interpreter. These measurements used one
 launch per backend, run sequentially on a second pinned CPU.
 
+### Deep pages and secondary indexes (2026-11-25)
+
+On a kept page with no pending additions or removals, the generated Wasm
+now reads the requested ranks directly from the sorted base. With pending
+rows it uses the existing prefix merge. `kwindow_table_eval` proves that
+either table contains the correct row at every requested rank. The Feed
+trace now requests the middle and last valid pages in addition to the
+first three pages and the out-of-range page.
+
+In the incremental Wasm path, Sales maintains a second ordering of its
+purchases by account and order ID. Each successful price change patches
+the index with the purchase rows removed and added. Jobs orders jobs by
+queue, deadline and job ID. A poll finds the requested queue and the
+deadline cutoff by binary search. Equal deadlines retain every job ID.
+The compiler keeps the original row order for the rule that consumes
+the matches, including when the due dates and job IDs have different orders.
+
+The compiler selects these indexes from equality and upper-bound scans
+over state tables whose columns are all integers. Each
+selected ordering costs a sorted copy of the source at load and two tables
+of pending changes. The index lookup rewrite runs with `OL_WASM_SKIP=1
+OL_WASM_DELTA=1` on the ordinary delta query path. The aggregate and symbol
+generators retain their own selection rules. The end-to-end refinement of
+the index lookup rewrite is open.
+
+The comparison uses the previous compiler at `a844e3f` and the same six
+Feed requests on each backend. At scale 1,000, Feed has 100,000 posts,
+Sales has 40,000 purchases and Jobs has 40,000 jobs. Both Wasm runs used
+`OL_GEN=1 OL_GEN_KIND=w OL_WASM_SKIP=1 OL_WASM_DELTA=1 OL_WASM_EXTREMA=1
+OL_WASM_FUSE=0`. Each result is the median of three launches on the same
+pinned CPU, rotating backend order. The proof build and runtime checks
+shared the machine on other CPUs. Individual operations use 11 samples
+per launch. Trace averages come from separately timed batches and include
+output checking. Times are in microseconds.
+
+| Operation | Previous Wasm | Updated Wasm | Incremental interpreter |
+|---|---:|---:|---:|
+| Feed, first 20 posts | 4.1 | 2.1 | 5.0 |
+| Feed, middle page (page 2,500) | 556.0 | 1.9 | 56.0 |
+| Feed, last page (page 4,999) | 1,211.9 | 2.1 | 106.1 |
+| Feed, six requests, average per request | 326.45 | 3.10 | 34.36 |
+| Sales, change one price | 1.9 | 2.1 | 6.0 |
+| Sales, read that account after the change | 56.0 | 5.0 | 11.0 |
+| Sales, six-event trace, average per event | 18.43 | 3.35 | 4.94 |
+| Jobs, idle polls, average per poll | 8.11 | 1.60 | 0.99 |
+| Jobs, ready polls, average per poll | 10.62 | 2.04 | 1.87 |
+
+Jobs' poll traces each query four populated queues and one missing queue.
+Across these traces the remaining gap to the interpreter is about 0.6 µs
+per idle poll and 0.2 µs per ready poll.
+
 ### Gap table at perf/speed cdda046
 
 Trace average per tick (us), N=1000: 100k rows for tally, ledger, feed and

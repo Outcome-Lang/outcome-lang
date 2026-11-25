@@ -247,7 +247,7 @@ module Recent = Map.Make (struct type t = int * int let compare = compare end)
 let feed n changing =
   let size = 100 * n in
   let trace = if changing then [Publish size; Page 0; Retract size; Page 0; Retract size; Publish 0]
-    else [Page 0; Page 1; Page 2; Page (size / 20)] in
+    else [Page 0; Page 1; Page 2; Page (size / 40); Page (size / 20 - 1); Page (size / 20)] in
   {app="feed"; trace=Array.of_list trace; native=(fun () ->
     (* an ordered index on (-at, pid): a page reads 20g+20 entries *)
     let posts = ref (List.fold_left (fun m p -> Recent.add (-10*p, p) (title p) m) Recent.empty (rows size Fun.id)) in
@@ -392,9 +392,9 @@ let engine backend p initial f =
          module of GirWasmEntry.wasm_compile, as the server's proved profile *)
       (* gend's code [k] (gendko's when [kk]); with OL_WASM_SYMBOLS=1, that
          code of the renamed program under [k] (Girwasm.prepare_delta_symbols) *)
-      let prep_delta kk k = Girwasm.with_extrema p fuel k (fun () ->
+      let prep_delta kk k = Girwasm.with_extrema p fuel k (fun () -> Girwasm.with_access p fuel k (fun () ->
         if Girwasm.symbols_on then Girwasm.prepare_delta_symbols ~kk p fuel k
-        else Girwasm.prepare_carried (C.gendo_prog p) k) in
+        else Girwasm.prepare_carried (C.gendo_prog p) k)) in
       let k, prepared = if Girwasm.theorem_profile then
           (match C.wasm_compile fuel p with
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
@@ -479,6 +479,9 @@ let engine backend p initial f =
          let stores = List.filter (fun a -> match C.sa_fk a with
            | C.FMin _ | C.FMax _ -> true | _ -> false) (C.extreme_stores p) in
          Printf.printf "APPBENCH_EXTREMA served=%d\n%!" (List.length stores)
+       | Ok (_, _, Some (Girwasm.Access (_,stores)), _) ->
+         List.iter (fun s -> Printf.printf "APPBENCH_INDEX relation=%s columns=%s\n%!"
+           s.C.access_src (String.concat "," (List.map string_of_int s.C.access_order))) stores
        | _ -> ());
       (match Result.bind prepared (fun x -> Girwasm.register_prepared x) with
        | Ok () -> () | Error e -> raise (Refused e));

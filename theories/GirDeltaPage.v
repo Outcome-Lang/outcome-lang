@@ -371,6 +371,15 @@ Definition kprefix (kg : kglob) (kts : list ty) (h : ge) : ge :=
         XPrim PToList [XGlob (kg_m kg)]];
      XPrim PToList [XGlob (kg_p kg)]]].
 
+(** Without pending changes the base already supports direct reads by rank.
+    Only the rows inside the requested window need to be visited. *)
+Definition ktable_empty (slot : nat) : ge :=
+  XPrim (PBin OEq) [XPrim PLen [XGlob slot]; XConst (GI 0)].
+
+Definition kwindow_table (kg : kglob) (kts : list ty) (h : ge) : ge :=
+  XIf (XIf (ktable_empty (kg_p kg)) (ktable_empty (kg_m kg)) gfalse)
+      (XGlob (kg_b kg)) (kprefix kg kts h).
+
 (** One head argument, in the window's environment: the element's kept row
     (local 0), its position (1), then 7 more locals, the request row's
     columns from local 9. *)
@@ -392,7 +401,7 @@ Definition kwin_row (ps : pspec) (kg : kglob) (nF : nat) (elo ehi : ge) : ge :=
         (XLet (gmax0 (XVar 1))                                  (* lo'; hi; lo; acc; cols *)
           (XLet (gmin (XVar 1) (XGlob nF))                      (* hi'; lo'; hi; lo; acc; cols *)
             (XIf (XPrim (PBin OLt) [XVar 1; XVar 0])
-               (XLet (kprefix kg (ps_kts ps) (XVar 0))          (* W; hi'; lo'; hi; lo; acc; cols *)
+               (XLet (kwindow_table kg (ps_kts ps) (XVar 0))    (* W; hi'; lo'; hi; lo; acc; cols *)
                   (XRange (XVar 2) (XVar 1) (XVar 5)
                      (XLet (XPrim PGet [XVar 2; XVar 0])        (* row; k; acc'; W; hi'; lo'; hi; lo; acc; cols *)
                         (XCons (XTup (map (hsrc_ge nl) (ps_hs ps))) (XVar 2)))))
@@ -490,7 +499,15 @@ Fixpoint knexts (PD : list (pspec * (nat * nat))) (kv0 g : nat) : list ge :=
 
 (** ** The generator: gend's, with the kept lists *)
 
-Definition gendk (fuel : nat) (p : prog) : option gcodec :=
+(** An additional ordering of a state relation. Its projection is a
+    permutation, so the existing ordered-store update preserves row identity. *)
+Record access_store := mk_access_store {
+  access_src : rel; access_types : list ty; access_order : list nat
+}.
+Definition access_key_types a := map (fun i => nth i (access_types a) TUnit) (access_order a).
+
+Definition gendk_with (extra : list access_store)
+    (scans : cctx -> nat -> list ge -> list ge) (fuel : nat) (p : prog) : option gcodec :=
   let D := decls p in
   let R := rsort (map rname D) in
   if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel && strata_sep (strata p) []) then None else
@@ -505,7 +522,7 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
   let kd := length DS in
   let PS := pspecs p in
   if negb (pspecs_ok PS && pk_okb D PS (strata p) && forallb (fun ps => mem (ps_src ps) (states_of p)) PS) then None else
-  let kk := length PS in
+  let kk := match extra with [] => length PS | _ => length PS + length extra end in
   let K := states ++ wnames (S m + 2 * kd + 3 * kk) in
   if negb (rstrict K) then None else
   let nc := k + m + 1 + 2 * kd + 3 * kk in
@@ -554,7 +571,8 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
   let ms0 := mk_mstate s0 (combine R (seq gf0 n)) (combine H (seq (gv0 + k) m)) gvalid in
   do ms1 <- kstrata fuel D PK ms0 (strata p);
   let s1 := ms_g ms1 in
-  let ds1 := skipn (length pre) (gs_defs s1) in
+  let extra_view := gvk0 + 3 * length PS in
+  let ds1 := scans (gs_ctx s1) extra_view (skipn (length pre) (gs_defs s1)) in
   let s1' := mk_gstate (pre ++ map (dsub Dov) ds1) (gs_ng s1) (gs_ctx s1) in
   do s2n <- dnext (gs_ctx s1) gvalid (ms_flags ms1) (next_rules p) Dov (combine states (combine (seq gv0 k) sins)) od s1' [];
   let (s2, nexts) := s2n in
@@ -568,7 +586,16 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
                                     | None => None
                                     end) PS);
   let gk := gs_ng s2 in
-  let kds := knexts PD gvk0 gk in
+  let page_defs := knexts PD gvk0 gk in
+  do kds <- (match extra with [] => Some page_defs | _ =>
+    do ext <- all_some (map (fun ia =>
+      let a := snd ia in let i := fst ia in
+      do delta <- lookup sidx (access_src a);
+      let '(_, ga, gl, _) := delta in let b := extra_view + 3 * i in
+      Some (ordered_next (length (access_types a)) (map LCol (access_order a))
+        (access_types a) (access_key_types a) b (S b) (S (S b)) ga gl
+        (gk + 11 * (length PS + i)))) (combine (seq 0 (length extra)) extra));
+    Some (page_defs ++ concat ext) end);
   let gfl := gk + 11 * kk in
   let oflags := map (fun ir => match lookup sidx (fst ir) with
                                | Some (_, ga, gl, _) => gor (nonempty_in (snd ir))
@@ -593,6 +620,10 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
                         ++ flat_map (fun ps => [XPrim PArr [smap (ps_ns ps) (ps_lv ps) (ps_kts ps)
                                                               (enc_rows (j_of (ps_src ps)) (ps_ts ps))];
                                                 empty_tab (ps_kts ps); empty_tab (ps_kts ps)]) PS
+                        ++ flat_map (fun a => let ts := access_key_types a in
+                              [XPrim PArr [smap (length (access_types a)) (map LCol (access_order a)) ts
+                                 (enc_rows (j_of (access_src a)) (access_types a))];
+                               empty_tab ts; empty_tab ts]) extra
                         ++ map (fun r => XPrim PLen [XGlob (nc + j_of r)]) DS
                         ++ map (fun j => XPrim PLen [XGlob (nc + (k + m + 1 + 2 * kd + 3 * j))]) (seq 0 kk))
                        (XTup (map XGlob (seq nc nc))) in
@@ -604,6 +635,8 @@ Definition gendk (fuel : nat) (p : prog) : option gcodec :=
                                       else dec_table (fst jt) (snd (snd jt))) (combine (seq 0 k) (combine states stys))
                        ++ nils (S m + 2 * kd + 3 * kk))) in
   Some (mk_gcodec step load dump R outs K).
+
+Definition gendk := gendk_with [] (fun _ _ ds => ds).
 
 (** The column types of the carried tables, for the host: gend's, then each
     page's kept base and overlays. *)

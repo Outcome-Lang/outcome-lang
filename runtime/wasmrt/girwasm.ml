@@ -16,6 +16,7 @@ module Generated_codegen = Generated_codegen
 module Local_alloc = Local_alloc
 module Wasmio = Wasmio.Structured
 module Reachcache = Reachcache
+module Access_indexes = Access_indexes
 
 let string_of_chars (l : char list) : string =
   let b = Buffer.create (List.length l) in
@@ -1906,7 +1907,7 @@ let symbols_on = skip_on && Sys.getenv_opt "OL_WASM_SYMBOLS" = Some "1"
 type symbols = { sy_tab : Wasmsym.t; sy_cols : (string * int) list; sy_k : C.gcodec }
 
 type store_layout = { states : int; outputs : int; public_slots : int; module_slots : int }
-type carried_adapter = Symbols of symbols | Extrema of store_layout
+type carried_adapter = Symbols of symbols | Extrema of store_layout | Access of store_layout * C.access_store list
 
 (* OL_WASM_SYMBOLS_DIAG=2: [Symbols.refine]'s rounds, each rule's reasons
    ([Symbols.rule_bad]: the columns it makes the analysis give up) *)
@@ -2001,7 +2002,7 @@ let symbols_carried (s : symbols) (c : carried) : carried =
 (* Real state relations occupy the same prefix in both codecs. Hidden
    tables have no input, dump or delta rows. Native table markers travel
    directly between the caller and the instance that issued them. *)
-let extrema_carried s (c : carried) =
+let store_carried s (c : carried) =
   let project src dst rows =
     let real = C.firstn s.states rows and hidden = C.skipn s.states rows in
     if List.length rows = src && List.for_all ((=) []) hidden then
@@ -2022,20 +2023,37 @@ let extrema_carried s (c : carried) =
    remains the reference and handles uncovered shapes or layouts. *)
 let extrema_on = agg_on && not skip_strict && not proved_only && Sys.getenv_opt "OL_WASM_EXTREMA" = Some "1"
 
+let store_layout p k m =
+  let names = C.states_of p in
+  let states = List.length names in
+  let prefix codec = C.firstn states codec.C.gk_states in
+  if k.C.gk_rels <> m.C.gk_rels || k.C.gk_outs <> m.C.gk_outs ||
+     prefix k <> prefix m || List.sort compare (prefix m) <> List.sort compare names then None
+  else Some {states; outputs=List.length k.C.gk_outs; public_slots=List.length k.C.gk_states;
+             module_slots=List.length m.C.gk_states}
+
+let with_access ?cache_dir p fuel k ordinary =
+  if symbols_on || skip_strict || proved_only || Sys.getenv_opt "OL_WASM_IX" = Some "0"
+  then ordinary () else
+  match Access_indexes.generate ~pages:page_on fuel p k with
+  | Some (q,m,sts,stores) ->
+    (match store_layout p k m with
+     | None -> ordinary ()
+     | Some layout ->
+       match compile_carried ?cache_dir ~sts q m with
+       | Ok compiled -> Ok (k, compiled, Some (Access (layout,stores)), false)
+       | Error why when why = carried_code_refusal -> ordinary ()
+       | Error why -> Error why)
+  | None -> ordinary ()
+
 let with_extrema ?cache_dir p fuel k ordinary =
   if not extrema_on then ordinary () else
   let candidate =
     let ( let* ) = Option.bind in
     let* m = C.gen_extreme page_on fuel p in
-    if k.C.gk_rels <> m.C.gk_rels || k.C.gk_outs <> m.C.gk_outs then None else
-      let names = C.states_of p in
-      let states = List.length names in
-      let prefix codec = C.firstn states codec.C.gk_states in
-      if prefix k <> prefix m || List.sort compare (prefix m) <> List.sort compare names then None else
-      let* sts = C.extreme_sts page_on fuel p in
-      let layout = { states; outputs = List.length k.C.gk_outs;
-        public_slots = List.length k.C.gk_states; module_slots = List.length m.C.gk_states } in
-      Some (m, sts, layout) in
+    let* layout = store_layout p k m in
+    let* sts = C.extreme_sts page_on fuel p in
+    Some (m, sts, layout) in
   match candidate with
   | None -> ordinary ()
   | Some (m, sts, layout) ->
@@ -2049,7 +2067,7 @@ let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, adapte
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
   let* instance = instantiate_carried ~sandbox ?fault ?max_memory ~proved compiled in
   let instance = match adapter with None -> instance | Some (Symbols s) -> symbols_carried s instance
-    | Some (Extrema s) -> extrema_carried s instance in
+    | Some (Extrema s) | Some (Access (s,_)) -> store_carried s instance in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -2254,9 +2272,9 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   else if skip_strict && (delta_on || symbols_on) then
     Error "OL_WASM_SKIP=proved: OL_WASM_DELTA / OL_WASM_SYMBOLS select a module no theorem covers"
   else if delta_on then
-    let prep kk k = with_extrema ?cache_dir p fuel k (fun () ->
+    let prep kk k = with_extrema ?cache_dir p fuel k (fun () -> with_access ?cache_dir p fuel k (fun () ->
       if symbols_on then prepare_delta_symbols ?cache_dir ~kk p fuel k
-      else prepare_carried ?cache_dir (C.gendo_prog p) k) in
+      else prepare_carried ?cache_dir (C.gendo_prog p) k)) in
     (* Aggregate stores take priority. Symbol renaming covers the two delta generators below. *)
     match (if agg_on && C.saggs p <> [] then C.gmode fuel p (if page_on then C.KAK else C.KA) else None) with
     | Some (k, _) ->

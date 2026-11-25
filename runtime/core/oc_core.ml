@@ -47103,6 +47103,18 @@ let kprefix kg kts h =
     (PToList, ((XGlob kg.kg_m) :: []))) :: [])))) :: ((XPrim (PToList,
     ((XGlob kg.kg_p) :: []))) :: [])))) :: []))
 
+(** val ktable_empty : int -> ge **)
+
+let ktable_empty slot =
+  XPrim ((PBin OEq), ((XPrim (PLen, ((XGlob slot) :: []))) :: ((XConst (GI
+    Big_int_Z.zero_big_int)) :: [])))
+
+(** val kwindow_table : kglob -> ty list -> ge -> ge **)
+
+let kwindow_table kg kts h =
+  XIf0 ((XIf0 ((ktable_empty kg.kg_p), (ktable_empty kg.kg_m), gfalse)),
+    (XGlob kg.kg_b), (kprefix kg kts h))
+
 (** val hsrc_ge : int -> hsrc -> ge **)
 
 let hsrc_ge nl = function
@@ -47124,7 +47136,7 @@ let kwin_row ps kg nF elo ehi =
   (elo, (XLet0 (ehi, (XLet0 ((gmax0 (XVar (Stdlib.Int.succ 0))), (XLet0
   ((gmin (XVar (Stdlib.Int.succ 0)) (XGlob nF)), (XIf0 ((XPrim ((PBin OLt),
   ((XVar (Stdlib.Int.succ 0)) :: ((XVar 0) :: [])))), (XLet0
-  ((kprefix kg ps.ps_kts (XVar 0)), (XRange ((XVar (Stdlib.Int.succ
+  ((kwindow_table kg ps.ps_kts (XVar 0)), (XRange ((XVar (Stdlib.Int.succ
   (Stdlib.Int.succ 0))), (XVar (Stdlib.Int.succ 0)), (XVar (Stdlib.Int.succ
   (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
   0)))))), (XLet0 ((XPrim (PGet, ((XVar (Stdlib.Int.succ (Stdlib.Int.succ
@@ -47303,9 +47315,19 @@ let rec knexts pD kv0 g =
           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
           0)))))))))))))
 
-(** val gendk : int -> prog -> gcodec option **)
+type access_store = { access_src : rel; access_types : ty list;
+                      access_order : int list }
 
-let gendk fuel p =
+(** val access_key_types : access_store -> ty list **)
+
+let access_key_types a =
+  List.map (fun i -> nth i a.access_types TUnit) a.access_order
+
+(** val gendk_with :
+    access_store list -> (cctx -> int -> ge list -> ge list) -> int -> prog
+    -> gcodec option **)
+
+let gendk_with extra scans fuel p =
   let d = p.decls in
   let r = rsort (List.map (fun r -> r.rname) d) in
   if negb
@@ -47346,7 +47368,11 @@ let gendk fuel p =
               ((&&) ((&&) (pspecs_ok pS) (pk_okb d pS p.strata))
                 (forallb (fun ps -> mem0 ps.ps_src (states_of p)) pS))
          then None
-         else let kk = length pS in
+         else let kk =
+                match extra with
+                | [] -> length pS
+                | _ :: _ -> add (length pS) (length extra)
+              in
               let k1 =
                 List.append states
                   (wnames
@@ -47533,7 +47559,15 @@ let gendk fuel p =
                          in
                          obind (kstrata fuel d pK ms0 p.strata) (fun ms1 ->
                            let s1 = ms1.ms_g in
-                           let ds1 = skipn (length pre0) s1.gs_defs in
+                           let extra_view =
+                             add gvk0
+                               (mul (Stdlib.Int.succ (Stdlib.Int.succ
+                                 (Stdlib.Int.succ 0))) (length pS))
+                           in
+                           let ds1 =
+                             scans s1.gs_ctx extra_view
+                               (skipn (length pre0) s1.gs_defs)
+                           in
                            let s1' = { gs_defs =
                              (List.append pre0 (List.map (dsub dov) ds1));
                              gs_ng = s1.gs_ng; gs_ctx = s1.gs_ctx }
@@ -47571,235 +47605,319 @@ let gendk fuel p =
                                        | None -> None) pS))
                                    (fun pD ->
                                    let gk = s2.gs_ng in
-                                   let kds = knexts pD gvk0 gk in
-                                   let gfl =
-                                     add gk
-                                       (mul (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ 0))))))))))) kk)
-                                   in
-                                   let oflags =
-                                     List.map (fun ir ->
-                                       match lookup sidx (fst ir) with
-                                       | Some p0 ->
-                                         let (p1, _) = p0 in
-                                         let (p2, gl) = p1 in
-                                         let (_, ga) = p2 in
-                                         gor (nonempty_in (snd ir))
-                                           (gor (XMatchL ((XGlob ga), gfalse,
-                                             gtrue)) (XMatchL ((XGlob gl),
-                                             gfalse, gtrue)))
-                                       | None -> nonempty_in (snd ir)) ridx
-                                   in
-                                   let novs =
-                                     List.concat_map (fun x ->
-                                       match snd x with
-                                       | Some y ->
-                                         let (gp0, gm) = y in
-                                         (XGlob gp0) :: ((XGlob gm) :: [])
-                                       | None -> []) nexts
-                                   in
-                                   let knv =
-                                     List.concat_map (fun j -> (XGlob
-                                       (add
-                                         (add gk
-                                           (mul (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))) j))
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ 0))))))))) :: ((XGlob
-                                       (add
-                                         (add gk
-                                           (mul (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))) j))
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         0)))))))))) :: ((XGlob
-                                       (add
-                                         (add gk
-                                           (mul (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))))))))))) j))
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ (Stdlib.Int.succ
-                                         (Stdlib.Int.succ 0))))))))))) :: [])))
-                                       (seq 0 kk)
-                                   in
-                                   let pad0 =
-                                     nils
-                                       (add
-                                         (add (Stdlib.Int.succ m)
-                                           (mul (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0)) kd))
+                                   let page_defs = knexts pD gvk0 gk in
+                                   obind
+                                     (match extra with
+                                      | [] -> Some page_defs
+                                      | _ :: _ ->
+                                        obind
+                                          (all_some0
+                                            (List.map (fun ia ->
+                                              let a = snd ia in
+                                              let i = fst ia in
+                                              obind
+                                                (lookup sidx a.access_src)
+                                                (fun delta ->
+                                                let (p0, _) = delta in
+                                                let (p1, gl) = p0 in
+                                                let (_, ga) = p1 in
+                                                let b0 =
+                                                  add extra_view
+                                                    (mul (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ 0))) i)
+                                                in
+                                                Some
+                                                (ordered_next
+                                                  (length a.access_types)
+                                                  (List.map (fun x -> LCol x)
+                                                    a.access_order)
+                                                  a.access_types
+                                                  (access_key_types a) b0
+                                                  (Stdlib.Int.succ b0)
+                                                  (Stdlib.Int.succ
+                                                  (Stdlib.Int.succ b0)) ga gl
+                                                  (add gk
+                                                    (mul (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      (Stdlib.Int.succ
+                                                      0)))))))))))
+                                                      (add (length pS) i))))))
+                                              (combine (seq 0 (length extra))
+                                                extra)))
+                                          (fun ext -> Some
+                                          (List.append page_defs
+                                            (List.concat ext))))
+                                     (fun kds ->
+                                     let gfl =
+                                       add gk
                                          (mul (Stdlib.Int.succ
                                            (Stdlib.Int.succ (Stdlib.Int.succ
-                                           0))) kk))
-                                   in
-                                   let step0 = { gp_defs =
-                                     (List.append s2.gs_defs
-                                       (List.append kds
-                                         ((one_row
-                                            (List.append oflags (gtrue :: []))) :: [])));
-                                     gp_main = (XTup
-                                     (List.append
-                                       (List.map (fun tt ->
-                                         dec_table (fst tt) (snd tt)) outt)
-                                       (List.append
-                                         (List.append
-                                           (List.map (fun x ->
-                                             let (y, _) = x in
-                                             let (y1, _) = y in
-                                             let (_, ga) = y1 in XGlob ga)
-                                             nexts)
-                                           pad0)
-                                         (List.append
-                                           (List.append
-                                             (List.map (fun x ->
-                                               let (y, _) = x in
-                                               let (_, gl) = y in XGlob gl)
-                                               nexts)
-                                             pad0)
-                                           (List.append
-                                             (List.map (fun x ->
-                                               let (y, _) = x in
-                                               let (y1, _) = y in
-                                               let (gN, _) = y1 in XGlob gN)
-                                               nexts)
-                                             (List.append
-                                               (List.map (fun x -> XGlob x)
-                                                 hT)
-                                               (List.append ((XGlob
-                                                 gfl) :: [])
-                                                 (List.append novs knv)))))))) }
-                                   in
-                                   let load = { gp_defs =
-                                     (List.append
-                                       (List.map (fun jt -> XPrim (PArr,
-                                         ((enc_rows (fst jt) (snd jt)) :: [])))
-                                         (combine (seq 0 k0) stys))
-                                       (List.append
-                                         (List.map (fun ts -> XPrim (PArr,
-                                           ((XPrim ((PSortRows ts),
-                                           (XNil :: []))) :: []))) htys)
-                                         (List.append
-                                           ((one_row
-                                              (List.append
-                                                (List.map (fun _ -> gtrue) r)
-                                                (gfalse :: []))) :: [])
-                                           (List.append
-                                             (List.concat_map (fun r0 ->
-                                               (empty_tab (ts_of r0)) :: (
-                                               (empty_tab (ts_of r0)) :: []))
-                                               dS)
-                                             (List.append
-                                               (List.concat_map (fun ps ->
-                                                 (XPrim (PArr,
-                                                 ((smap ps.ps_ns ps.ps_lv
-                                                    ps.ps_kts
-                                                    (enc_rows
-                                                      (j_of ps.ps_src)
-                                                      ps.ps_ts)) :: []))) :: (
-                                                 (empty_tab ps.ps_kts) :: (
-                                                 (empty_tab ps.ps_kts) :: [])))
-                                                 pS)
-                                               (List.append
-                                                 (List.map (fun r0 -> XPrim
-                                                   (PLen, ((XGlob
-                                                   (add nc (j_of r0))) :: [])))
-                                                   dS)
-                                                 (List.map (fun j -> XPrim
-                                                   (PLen, ((XGlob
-                                                   (add nc
-                                                     (add
-                                                       (add
-                                                         (add (add k0 m)
-                                                           (Stdlib.Int.succ
-                                                           0))
-                                                         (mul
-                                                           (Stdlib.Int.succ
-                                                           (Stdlib.Int.succ
-                                                           0)) kd))
-                                                       (mul (Stdlib.Int.succ
-                                                         (Stdlib.Int.succ
-                                                         (Stdlib.Int.succ
-                                                         0))) j)))) :: [])))
-                                                   (seq 0 kk))))))));
-                                     gp_main = (XTup
-                                     (List.map (fun x -> XGlob x) (seq nc nc))) }
-                                   in
-                                   let dump = { gp_defs = []; gp_main = (XTup
-                                     (List.append
-                                       (List.map (fun jt ->
-                                         if mem0 (fst (snd jt)) dS
-                                         then let r0 = fst (snd jt) in
-                                              dec_rows
-                                                (flist { ov_b = (fst jt);
-                                                  ov_p =
-                                                  (add
-                                                    (add (add k0 m)
-                                                      (Stdlib.Int.succ 0))
-                                                    (mul (Stdlib.Int.succ
-                                                      (Stdlib.Int.succ 0))
-                                                      (jd_of r0)));
-                                                  ov_m = (Stdlib.Int.succ
-                                                  (add
-                                                    (add (add k0 m)
-                                                      (Stdlib.Int.succ 0))
-                                                    (mul (Stdlib.Int.succ
-                                                      (Stdlib.Int.succ 0))
-                                                      (jd_of r0))));
-                                                  ov_ts = (ts_of r0) })
-                                                (snd (snd jt))
-                                         else dec_table (fst jt)
-                                                (snd (snd jt)))
-                                         (combine (seq 0 k0)
-                                           (combine states stys)))
-                                       (nils
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           0))))))))))) kk)
+                                     in
+                                     let oflags =
+                                       List.map (fun ir ->
+                                         match lookup sidx (fst ir) with
+                                         | Some p0 ->
+                                           let (p1, _) = p0 in
+                                           let (p2, gl) = p1 in
+                                           let (_, ga) = p2 in
+                                           gor (nonempty_in (snd ir))
+                                             (gor (XMatchL ((XGlob ga),
+                                               gfalse, gtrue)) (XMatchL
+                                               ((XGlob gl), gfalse, gtrue)))
+                                         | None -> nonempty_in (snd ir)) ridx
+                                     in
+                                     let novs =
+                                       List.concat_map (fun x ->
+                                         match snd x with
+                                         | Some y ->
+                                           let (gp0, gm) = y in
+                                           (XGlob gp0) :: ((XGlob gm) :: [])
+                                         | None -> []) nexts
+                                     in
+                                     let knv =
+                                       List.concat_map (fun j -> (XGlob
+                                         (add
+                                           (add gk
+                                             (mul (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0)))))))))))
+                                               j))
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ 0))))))))) :: ((XGlob
+                                         (add
+                                           (add gk
+                                             (mul (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0)))))))))))
+                                               j))
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           0)))))))))) :: ((XGlob
+                                         (add
+                                           (add gk
+                                             (mul (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0)))))))))))
+                                               j))
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ (Stdlib.Int.succ
+                                           (Stdlib.Int.succ 0))))))))))) :: [])))
+                                         (seq 0 kk)
+                                     in
+                                     let pad0 =
+                                       nils
                                          (add
                                            (add (Stdlib.Int.succ m)
                                              (mul (Stdlib.Int.succ
                                                (Stdlib.Int.succ 0)) kd))
                                            (mul (Stdlib.Int.succ
                                              (Stdlib.Int.succ
-                                             (Stdlib.Int.succ 0))) kk))))) }
-                                   in
-                                   Some { gk_step = step0; gk_load = load;
-                                   gk_dump = dump; gk_rels = r; gk_outs =
-                                   outs; gk_states = k1 })))))))))
+                                             (Stdlib.Int.succ 0))) kk))
+                                     in
+                                     let step0 = { gp_defs =
+                                       (List.append s2.gs_defs
+                                         (List.append kds
+                                           ((one_row
+                                              (List.append oflags
+                                                (gtrue :: []))) :: [])));
+                                       gp_main = (XTup
+                                       (List.append
+                                         (List.map (fun tt ->
+                                           dec_table (fst tt) (snd tt)) outt)
+                                         (List.append
+                                           (List.append
+                                             (List.map (fun x ->
+                                               let (y, _) = x in
+                                               let (y1, _) = y in
+                                               let (_, ga) = y1 in XGlob ga)
+                                               nexts)
+                                             pad0)
+                                           (List.append
+                                             (List.append
+                                               (List.map (fun x ->
+                                                 let (y, _) = x in
+                                                 let (_, gl) = y in XGlob gl)
+                                                 nexts)
+                                               pad0)
+                                             (List.append
+                                               (List.map (fun x ->
+                                                 let (y, _) = x in
+                                                 let (y1, _) = y in
+                                                 let (gN, _) = y1 in XGlob gN)
+                                                 nexts)
+                                               (List.append
+                                                 (List.map (fun x -> XGlob x)
+                                                   hT)
+                                                 (List.append ((XGlob
+                                                   gfl) :: [])
+                                                   (List.append novs knv)))))))) }
+                                     in
+                                     let load = { gp_defs =
+                                       (List.append
+                                         (List.map (fun jt -> XPrim (PArr,
+                                           ((enc_rows (fst jt) (snd jt)) :: [])))
+                                           (combine (seq 0 k0) stys))
+                                         (List.append
+                                           (List.map (fun ts -> XPrim (PArr,
+                                             ((XPrim ((PSortRows ts),
+                                             (XNil :: []))) :: []))) htys)
+                                           (List.append
+                                             ((one_row
+                                                (List.append
+                                                  (List.map (fun _ -> gtrue)
+                                                    r)
+                                                  (gfalse :: []))) :: [])
+                                             (List.append
+                                               (List.concat_map (fun r0 ->
+                                                 (empty_tab (ts_of r0)) :: (
+                                                 (empty_tab (ts_of r0)) :: []))
+                                                 dS)
+                                               (List.append
+                                                 (List.concat_map (fun ps ->
+                                                   (XPrim (PArr,
+                                                   ((smap ps.ps_ns ps.ps_lv
+                                                      ps.ps_kts
+                                                      (enc_rows
+                                                        (j_of ps.ps_src)
+                                                        ps.ps_ts)) :: []))) :: (
+                                                   (empty_tab ps.ps_kts) :: (
+                                                   (empty_tab ps.ps_kts) :: [])))
+                                                   pS)
+                                                 (List.append
+                                                   (List.concat_map (fun a ->
+                                                     let ts =
+                                                       access_key_types a
+                                                     in
+                                                     (XPrim (PArr,
+                                                     ((smap
+                                                        (length
+                                                          a.access_types)
+                                                        (List.map (fun x ->
+                                                          LCol x)
+                                                          a.access_order)
+                                                        ts
+                                                        (enc_rows
+                                                          (j_of a.access_src)
+                                                          a.access_types)) :: []))) :: (
+                                                     (empty_tab ts) :: (
+                                                     (empty_tab ts) :: [])))
+                                                     extra)
+                                                   (List.append
+                                                     (List.map (fun r0 ->
+                                                       XPrim (PLen, ((XGlob
+                                                       (add nc (j_of r0))) :: [])))
+                                                       dS)
+                                                     (List.map (fun j ->
+                                                       XPrim (PLen, ((XGlob
+                                                       (add nc
+                                                         (add
+                                                           (add
+                                                             (add (add k0 m)
+                                                               (Stdlib.Int.succ
+                                                               0))
+                                                             (mul
+                                                               (Stdlib.Int.succ
+                                                               (Stdlib.Int.succ
+                                                               0)) kd))
+                                                           (mul
+                                                             (Stdlib.Int.succ
+                                                             (Stdlib.Int.succ
+                                                             (Stdlib.Int.succ
+                                                             0))) j)))) :: [])))
+                                                       (seq 0 kk)))))))));
+                                       gp_main = (XTup
+                                       (List.map (fun x -> XGlob x)
+                                         (seq nc nc))) }
+                                     in
+                                     let dump = { gp_defs = []; gp_main =
+                                       (XTup
+                                       (List.append
+                                         (List.map (fun jt ->
+                                           if mem0 (fst (snd jt)) dS
+                                           then let r0 = fst (snd jt) in
+                                                dec_rows
+                                                  (flist { ov_b = (fst jt);
+                                                    ov_p =
+                                                    (add
+                                                      (add (add k0 m)
+                                                        (Stdlib.Int.succ 0))
+                                                      (mul (Stdlib.Int.succ
+                                                        (Stdlib.Int.succ 0))
+                                                        (jd_of r0)));
+                                                    ov_m = (Stdlib.Int.succ
+                                                    (add
+                                                      (add (add k0 m)
+                                                        (Stdlib.Int.succ 0))
+                                                      (mul (Stdlib.Int.succ
+                                                        (Stdlib.Int.succ 0))
+                                                        (jd_of r0))));
+                                                    ov_ts = (ts_of r0) })
+                                                  (snd (snd jt))
+                                           else dec_table (fst jt)
+                                                  (snd (snd jt)))
+                                           (combine (seq 0 k0)
+                                             (combine states stys)))
+                                         (nils
+                                           (add
+                                             (add (Stdlib.Int.succ m)
+                                               (mul (Stdlib.Int.succ
+                                                 (Stdlib.Int.succ 0)) kd))
+                                             (mul (Stdlib.Int.succ
+                                               (Stdlib.Int.succ
+                                               (Stdlib.Int.succ 0))) kk))))) }
+                                     in
+                                     Some { gk_step = step0; gk_load = load;
+                                     gk_dump = dump; gk_rels = r; gk_outs =
+                                     outs; gk_states = k1 }))))))))))
+
+(** val gendk : int -> prog -> gcodec option **)
+
+let gendk =
+  gendk_with [] (fun _ _ ds -> ds)
 
 (** val gendk_sts : prog -> ty list list option **)
 

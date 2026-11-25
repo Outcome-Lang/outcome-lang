@@ -10743,6 +10743,10 @@ val gmin : ge -> ge -> ge
 
 val kprefix : kglob -> ty list -> ge -> ge
 
+val ktable_empty : int -> ge
+
+val kwindow_table : kglob -> ty list -> ge -> ge
+
 val hsrc_ge : int -> hsrc -> ge
 
 val kwin_row : pspec0 -> kglob -> int -> ge -> ge -> ge
@@ -10767,6 +10771,15 @@ val ordered_next :
 val knext : pspec0 -> int -> int -> int -> int -> int -> int -> ge list
 
 val knexts : (pspec0 * (int * int)) list -> int -> int -> ge list
+
+type access_store = { access_src : rel; access_types : ty list;
+                      access_order : int list }
+
+val access_key_types : access_store -> ty list
+
+val gendk_with :
+  access_store list -> (cctx -> int -> ge list -> ge list) -> int -> prog ->
+  gcodec option
 
 val gendk : int -> prog -> gcodec option
 

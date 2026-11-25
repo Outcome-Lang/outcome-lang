@@ -1769,7 +1769,7 @@ End Base.
 
 Lemma gendk_rels : forall fuel p g, gendk fuel p = Some g -> 0 < fuel /\ gk_rels g = rsort (map rname (decls p)).
 Proof.
-  intros fuel p g Hg. unfold gendk in Hg.
+  intros fuel p g Hg. unfold gendk, gendk_with in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:Hok;
     [| discriminate].
   cbn [negb] in Hg. apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [_ Hf]. apply PeanoNat.Nat.ltb_lt in Hf.

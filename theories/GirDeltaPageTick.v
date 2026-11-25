@@ -231,7 +231,7 @@ Lemma gendk_shape : forall fuel p g, gendk fuel p = Some g ->
                           ++ map (fun j => XPrim PLen [XGlob (nc + (k + m + 1 + 2 * kd + 3 * j))]) (seq 0 kk))
                          (XTup (map XGlob (seq nc nc))).
 Proof.
-  intros fuel p g Hg. unfold gendk in Hg.
+  intros fuel p g Hg. unfold gendk, gendk_with in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:Hok;
     [| discriminate].
   cbn [negb] in Hg. apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [Hok _].
@@ -559,7 +559,7 @@ Proof.
   destruct (crepdk_parts fuel p t s Hcdk) as [Lt [Hdt [Hcm Hkt]]].
   pose proof Hcm as [Ltw [Hcr [bs [vb [Hfl [Lbs Hval]]]]]].
   pose proof Hcr as [Ltk [Ss [Hsr Hst]]].
-  unfold gendk in Hg.
+  unfold gendk, gendk_with in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:Hok;
     [| discriminate].
   cbn [negb] in Hg.
@@ -1638,7 +1638,7 @@ Qed.
 
 Lemma gendk_fuel_pos : forall fuel p g, gendk fuel p = Some g -> 0 < fuel.
 Proof.
-  intros fuel p g H. unfold gendk in H.
+  intros fuel p g H. unfold gendk, gendk_with in H.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:E;
     [| discriminate].
   apply andb_true_iff in E as [E _]. apply andb_true_iff in E as [_ E]. apply PeanoNat.Nat.ltb_lt. exact E.

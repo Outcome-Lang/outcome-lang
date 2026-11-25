@@ -174,6 +174,38 @@ Proof.
   unfold slcz, slc. rewrite PeanoNat.Nat.sub_0_r, skipn_O. do 4 f_equal. lia.
 Qed.
 
+Lemma ktable_empty_eval : forall G rho t rows w,
+  nth_error G t = Some (GA rows) -> geval G rho (ktable_empty t) = Some w ->
+  w = GB (match rows with [] => true | _ => false end).
+Proof.
+  intros G rho t rows w T H. unfold ktable_empty in H.
+  set (len := XPrim PLen [XGlob t]) in *.
+  destruct (geval G rho len) as [v|] eqn:L.
+  - destruct (geval_len G rho t rows v T L) as [-> _].
+    rewrite (oeq_int G rho len (XConst (GI 0)) _ 0 L eq_refl) in H.
+    destruct rows; injection H as <-; reflexivity.
+  - rewrite geval_prim, gevals2, L in H. discriminate.
+Qed.
+
+Lemma kwindow_table_eval : forall G rho kg kts h w KB KP KM hv,
+  nth_error G (kg_b kg) = Some (GA KB) -> nth_error G (kg_p kg) = Some (GA KP) ->
+  nth_error G (kg_m kg) = Some (GA KM) -> oinv KB KP KM ->
+  geval G rho h = Some (GI hv) -> (0 <= hv)%Z ->
+  geval G rho (kwindow_table kg kts h) = Some w ->
+  exists W, w = GA W /\ forall k, k < Z.to_nat hv -> nth_error W k = nth_error (oview KB KP KM) k.
+Proof.
+  intros G rho kg kts h w KB KP KM hv HB HP HM Inv Hh Hv H.
+  unfold kwindow_table in H. rewrite !geval_if in H.
+  destruct (geval G rho (ktable_empty (kg_p kg))) as [p|] eqn:P; [|discriminate].
+  pose proof (ktable_empty_eval _ _ _ _ _ HP P) as ->.
+  destruct KP as [|x xs].
+  - cbn beta iota in H. destruct (geval G rho (ktable_empty (kg_m kg))) as [m|] eqn:M; [|discriminate].
+    pose proof (ktable_empty_eval _ _ _ _ _ HM M) as ->. destruct KM as [|y ys].
+    + cbn [geval] in H. rewrite HB in H. injection H as <-. exists KB. rewrite oview_nil. auto.
+    + cbn beta iota in H. eexists. split; [eapply kprefix_eval; eassumption | apply prefix_oview, Inv].
+  - cbn [gfalse geval] in H. eexists. split; [eapply kprefix_eval; eassumption | apply prefix_oview, Inv].
+Qed.
+
 Lemma gevals_cons : forall G rho e es, gevals G rho (e :: es) =
   match geval G rho e, gevals G rho es with Some v, Some vs => Some (v :: vs) | _, _ => None end.
 Proof. reflexivity. Qed.
@@ -250,10 +282,8 @@ Proof.
        split; [exact Tlo |]. split; [exact Thi |]. split; [reflexivity |]. intros x. split; [intros Hx; left; exact Hx |].
        intros [Hx | [k [g [Hk [Hg _]]]]]; [exact Hx |]. exfalso. apply nth_error_Some_length' in Hg. lia. }
   cbv beta iota in H. rewrite geval_let in H.
-  destruct (geval G rho5 (kprefix kg (ps_kts ps) (XVar 0))) as [w|] eqn:Ew; [| discriminate].
-  pose proof (kprefix_eval G rho5 kg (ps_kts ps) (XVar 0) w KB KP KM hi' HB HP HM eq_refl ltac:(lia) Ew) as ->.
-  set (W := gmerge row_cmp (gminus row_cmp (firstn (Nat.min (length KB) (Z.to_nat hi' + length KM)) KB) KM) KP) in *.
-  assert (HW : forall k, k < Z.to_nat hi' -> nth_error W k = nth_error F k) by (intros k Hk; exact (prefix_oview KB KP KM (Z.to_nat hi') Hinv k Hk)).
+  destruct (geval G rho5 (kwindow_table kg (ps_kts ps) (XVar 0))) as [w|] eqn:Ew; [| discriminate].
+  destruct (kwindow_table_eval G rho5 kg (ps_kts ps) (XVar 0) w KB KP KM hi' HB HP HM Hinv eq_refl ltac:(lia) Ew) as [W [-> HW]].
   rewrite geval_range in H.
   change (geval G (GA W :: rho5) (XVar 2)) with (Some (GI lo')) in H.
   change (geval G (GA W :: rho5) (XVar 1)) with (Some (GI hi')) in H.
