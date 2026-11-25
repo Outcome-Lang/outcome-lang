@@ -10920,11 +10920,24 @@ val apart_b : nglob list -> bool
 
 val ne_tab : int -> ge
 
+val genda_by : (int -> prog -> gcodec option) -> int -> prog -> gcodec option
+
 val genda : int -> prog -> gcodec option
+
+val gendkb : int -> prog -> gcodec option
+
+val gendak : int -> prog -> gcodec option
 
 val genda_prog : prog -> prog
 
+val genda_sts_by :
+  (prog -> ty list list option) -> prog -> ty list list option
+
 val genda_sts : prog -> ty list list option
+
+val gendkb_sts : int -> prog -> ty list list option
+
+val gendak_sts : int -> prog -> ty list list option
 
 val ist_after : ist -> db -> db -> ist
 

@@ -1,8 +1,15 @@
-(** * Aggregate stores for gend: [genda]'s tick refines [tick]
+(** * Aggregate stores for gend: [genda_by]'s tick refines [tick]
 
-    [crepa]: what [genda]'s carried tables stand for: gendo's carried
-    tables for the program without its served aggregates ([crepd] on
-    [gendo_prog (strip l p)]), then each aggregate's two stores ([sinv]:
+    The proofs are over any base generator [bgen] whose carried tables
+    start with gend's and stand for the state as [brep] says (section
+    [Base]: [bshape], [bproj], [btick], [bload], [bsorted]); they are
+    instantiated for [gendo] ([genda_tick_spec], [genda_load_spec]) and for
+    [gendkb] (gendko's kept page lists, else gendo: [gendak_tick_spec],
+    [gendak_load_spec]).
+
+    [crepa]: what [genda_by]'s carried tables stand for: the base's carried
+    tables for the program without its served aggregates ([brep] on
+    [strip l p]), then each aggregate's two stores ([sinv]:
     [S] counts and sums the collect rule's pairs per group, [H] is the fold
     head's facts encoded at its columns).
 
@@ -28,7 +35,7 @@
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted Permutation.
 From OC Require Import Types Order Expr Rules Safety Plan Incr IncrProof AggMaint Gir GirFacts GirGen GirProof GirCarried
-  GirSkip GirSkipW GirIndex GirFuse GirFuseView GirDeltaSub GirDelta GirDeltaOrder GirDeltaAggSem GirDeltaAggCode GirDeltaAgg GirDeltaAggProof.
+  GirSkip GirSkipW GirIndex GirFuse GirFuseView GirDeltaSub GirDelta GirDeltaOrder GirDeltaPage GirDeltaPageTick GirDeltaAggSem GirDeltaAggCode GirDeltaAgg GirDeltaAggProof.
 Import ListNotations.
 
 Local Notation "'do' x <- a ; b" := (obind a (fun x => b))
@@ -480,17 +487,52 @@ Qed.
 
 (** ** What [genda]'s carried tables stand for *)
 
+(** gend's carried tables: the states, the cached heads, the flags row,
+    each delta state's two overlays. *)
 Definition agg_nc (q : prog) : nat := length (states_of q) + length (wheads q) + 1 + 2 * length (delta_states q).
 
+Lemma nth_firstn_lt : forall {A} (l : list A) n i, i < n -> nth_error (firstn n l) i = nth_error l i.
+Proof. intros A l n i H. rewrite nth_error_firstn, (proj2 (PeanoNat.Nat.ltb_lt _ _) H). reflexivity. Qed.
+
+(** ** The base generator *)
+
+Section Base.
+
+(** [bgen]: the base's code for a program (on [gendo_prog] of it, as gendo's
+    and gendko's); [brep]: what its carried tables stand for. *)
+Variable bgen : nat -> prog -> option gcodec.
+Variable brep : nat -> prog -> ctabs -> db -> Prop.
+
+(** Its carried tables are the states', then tables named by [wnames]. *)
+Hypothesis bshape : forall fuel p g, bgen fuel p = Some g ->
+  0 < fuel /\ gk_rels g = rsort (map rname (decls (gendo_prog p))) /\ rstrict (gk_rels g) = true /\
+  (exists w, gk_states g = states_of (gendo_prog p) ++ wnames w) /\ rstrict (gk_states g) = true.
+
+(** Its first [agg_nc] carried tables are gend's ([crepd]). *)
+Hypothesis bproj : forall fuel p g t s, bgen fuel p = Some g -> brep fuel p t s ->
+  length t = length (gk_states g) /\ agg_nc (gendo_prog p) <= length t /\
+  crepd fuel (gendo_prog p) (firstn (agg_nc (gendo_prog p)) t) s.
+
+Hypothesis btick : forall fuel p g t s inputs t' adds dels outs,
+  bgen fuel p = Some g -> brep fuel p t s ->
+  genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ brep fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+
+Hypothesis bload : forall fuel p g s t,
+  bgen fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> brep fuel p t s.
+
+Hypothesis bsorted : forall fuel p t s, brep fuel p t s -> StronglySorted flt s.
+
 Definition crepl (fuel : nat) (p : prog) (l : list sagg) (t : ctabs) (s : db) : Prop :=
-  let q := gendo_prog (strip l p) in
-  crepd fuel q (firstn (agg_nc q) t) s /\ length t = agg_nc q + 2 * length l /\
+  let p' := strip l p in let q := gendo_prog p' in
+  exists nc, brep fuel p' (firstn nc t) s /\ length t = nc + 2 * length l /\
   forall i a, nth_error l i = Some a -> exists hts Sv Hv, cols (decls q) (sa_h a) = Some hts /\
-     nth_error t (agg_nc q + 2 * i) = Some Sv /\ nth_error t (S (agg_nc q + 2 * i)) = Some Hv /\ sinv a hts s Sv Hv.
+     nth_error t (nc + 2 * i) = Some Sv /\ nth_error t (S (nc + 2 * i)) = Some Hv /\ sinv a hts s Sv Hv.
 
 Definition crepa (fuel : nat) (p : prog) (t : ctabs) (s : db) : Prop :=
   match saggs p with
-  | [] => crepd fuel (gendo_prog p) t s
+  | [] => brep fuel p t s
   | _ => crepl fuel p (saggs p) t s
   end.
 
@@ -504,20 +546,20 @@ Qed.
 Lemma match_cons : forall {A T} (l : list A) (a b : T), l <> [] -> match l with [] => a | _ :: _ => b end = b.
 Proof. intros A T l a b H. destruct l; [contradiction | reflexivity]. Qed.
 
-Theorem genda_tick_spec : forall fuel p g t s inputs t' adds dels outs,
-  genda fuel p = Some g -> crepa fuel p t s ->
+Theorem genda_by_tick_spec : forall fuel p g t s inputs t' adds dels outs,
+  genda_by bgen fuel p = Some g -> crepa fuel p t s ->
   genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
   exists s', tick fuel p s inputs = Some (s', outs) /\ crepa fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
 Proof.
   intros fuel p g t s inputs t' adds dels outs Hg Hc Hstep.
-  unfold crepa in Hc |- *. unfold genda in Hg. cbv zeta in Hg.
+  unfold crepa in Hc |- *. unfold genda_by in Hg. cbv zeta in Hg.
   set (l := saggs p) in *. assert (El : l = saggs p) by reflexivity. clearbody l.
   assert (Hl : l = [] \/ l <> []) by (destruct l; [left; reflexivity | right; discriminate]).
   destruct Hl as [Hl | Hl].
-  { rewrite Hl in Hg, Hc |- *. exact (gendo_tick_spec fuel p g t s inputs t' adds dels outs Hg Hc Hstep). }
+  { rewrite Hl in Hg, Hc |- *. exact (btick fuel p g t s inputs t' adds dels outs Hg Hc Hstep). }
   destruct l as [|a0 l0]; [contradiction |]. cbv iota in Hg, Hc |- *. set (l := a0 :: l0) in *. assert (Hl0 : l <> []) by discriminate. clearbody l. clear Hl. unfold crepl in Hc |- *.
-  destruct (gendo fuel (strip l p)) as [g'|] eqn:Hg'; [| discriminate]. cbn [obind] in Hg.
-  destruct (gendo_shape _ _ _ Hg') as [Hfuel [HR [HRs [HK HKs]]]].
+  destruct (bgen fuel (strip l p)) as [g'|] eqn:Hg'; [| discriminate]. cbn [obind] in Hg.
+  destruct (bshape _ _ _ Hg') as [Hfuel [HR [HRs [[w HK] HKs]]]].
   set (p' := strip l p) in *. set (q := gendo_prog p') in *. set (D := decls q) in *.
   set (R := gk_rels g') in *. set (n := length R) in *. set (K := gk_states g') in *. set (nc := length K) in *.
   set (no := length (gk_outs g')) in *.
@@ -550,9 +592,11 @@ Proof.
     set (Fl := f) in Hg; destruct (fold_left Fl lia (Some [])) as [lsfx|] eqn:Hlsfx; [| discriminate] end.
   cbn [obind] in Hg. injection Hg as <-.
   (* ---- the carried tables ---- *)
-  assert (Enc : agg_nc q = nc) by (unfold nc, agg_nc; rewrite HK, length_app, wnames_length; fold st k m DS; lia).
-  rewrite Enc in Hc |- *.
-  destruct Hc as [Hcd [Lt Hstores]].
+  destruct Hc as [nc' [Hb0 [Lt Hstores]]].
+  destruct (bproj _ _ _ _ _ Hg' Hb0) as [Lb0 [Lnc0 Hcd]].
+  assert (Enc : nc' = nc) by (rewrite length_firstn in Lb0; fold K nc in Lb0; lia). subst nc'.
+  set (nc0 := agg_nc q) in *.
+  assert (Lnc : nc0 <= nc) by (rewrite length_firstn, PeanoNat.Nat.min_l in Lnc0 by (rewrite Lt; lia); exact Lnc0).
   set (t0 := firstn nc t) in *. set (X0 := skipn nc t) in *.
   assert (Et : t = t0 ++ X0) by (symmetry; apply firstn_skipn).
   assert (Lt0 : length t0 = nc) by (unfold t0; rewrite length_firstn; lia).
@@ -860,7 +904,8 @@ Proof.
     rewrite (skipn_app_len _ _ _ Lr1), (firstn_app_len _ _ _ Lr2), (firstn_app_len _ _ _ Lr1).
     replace (no + nc) with (length (rows1 ++ rows2)) by (rewrite length_app; lia). rewrite app_assoc, (skipn_app_len _ _ _ eq_refl).
     reflexivity. }
-  destruct (gendo_tick_spec fuel p' g' t0 s (inputs ++ hf) r6 adds dels outs Hg' Hcd Hgt) as [s' [Htk [Hcd' [Ea' Ed']]]].
+  destruct (btick fuel p' g' t0 s (inputs ++ hf) r6 adds dels outs Hg' Hb0 Hgt) as [s' [Htk [Hb0' [Ea' Ed']]]].
+  destruct (bproj _ _ _ _ _ Hg' Hb0') as [_ [_ Hcd']].
   (* ---- the program's tick ---- *)
   assert (Ss : StronglySorted flt s) by exact (crepd_sorted _ _ _ _ Hcd).
   assert (Ss' : StronglySorted flt s') by exact (crepd_sorted _ _ _ _ Hcd').
@@ -876,7 +921,7 @@ Proof.
       + intros Hs. exact (Hnoin a (fst f) f Ha ltac:(right; right; exact Hs) Hf' eq_refl).
     - exact Htk. }
   exists s'. split; [exact Htick |]. split; [| split; [exact Ea' | exact Ed']].
-  rewrite (firstn_app_len _ _ _ L6). split; [exact Hcd' |]. split; [rewrite length_app, L6, L7'; reflexivity |].
+  exists nc. rewrite (firstn_app_len _ _ _ L6). split; [exact Hb0' |]. split; [rewrite length_app, L6, L7'; reflexivity |].
   (* ---- where the suffix reads ---- *)
   assert (NdS : NoDup st) by (rewrite HK in NdK; exact (NoDup_app_remove_r _ _ NdK)).
   assert (HK_st : forall j r, nth_error st j = Some r -> nth_error K j = Some r) by (intros j r H; rewrite HK; apply nth_error_app_l, H).
@@ -940,7 +985,7 @@ Proof.
   { exact Hsfx. }
   cbn [app] in Esfx. rewrite Esfx in Hf.
   assert (Lcombine : length (combine lia ags) = length l) by (unfold lia; rewrite !length_combine, length_seq, Lags; lia).
-  assert (Hnc : nc = k + m + 1 + 2 * length DS) by (rewrite <- Enc; reflexivity).
+  assert (Hnc : nc0 = k + m + 1 + 2 * length DS) by reflexivity.
   destruct (run_concat codes Gp Gf (fun i vs => forall a hts, nth_error l i = Some a -> cols D (sa_h a) = Some hts ->
        exists S' H', nth_error vs 8 = Some S' /\ nth_error vs 9 = Some H' /\ sinv a hts s' S' H')) as [vss [EGf2 [Lvss Hvss]]];
     [| exact Hf |].
@@ -967,8 +1012,8 @@ Proof.
     { intros j Lj. rewrite EG0, nth_error_app1 by lia. apply HT0, Lj. }
     assert (HnstN : forall x, In x (ag_negs ag) -> In (ng_N x) st).
     { intros x Hx'. destruct (Hng x Hx') as [HinN _]. apply in_map_iff in HinN as [nps [E Hnps]]. rewrite <- E. exact (Hnst nps Hnps). }
-    assert (Hdx : forall r, In r st -> mem r DS = true -> k + m + 1 + 2 * dindex DS r < nc /\ S (k + m + 1 + 2 * dindex DS r) < nc).
-    { intros r _ Hm'. pose proof (dindex_lt DS r (proj1 (mem_in _ _) Hm')) as L. rewrite Hnc. lia. }
+    assert (Hdx : forall r, In r st -> mem r DS = true -> k + m + 1 + 2 * dindex DS r < nc0 /\ S (k + m + 1 + 2 * dindex DS r) < nc0).
+    { intros r _ Hm'. pose proof (dindex_lt DS r (proj1 (mem_in _ _) Hm')) as L. lia. }
     edestruct (sgen_ok D a tsP kts hts vt (match sa_zero a with Some c => enc c | None => None end) ag (length G0) c G0 G1x s s' adds dels (GA Sl) (GA Hl)) as [vs [S' [H' [EG1 [Lvs [H8 [H9 Hsinv]]]]]]].
     - rewrite EG0, length_app, LGp, Lpr. exact Hsg.
     - exact Hok.
@@ -987,33 +1032,35 @@ Proof.
     - apply Gat. exact (HD4 _ _ HPst HdP).
     - apply Gat. exact (HA2 _ _ HPst HaP).
     - intros HtsNE'. rewrite HPo. pose proof (HPd HtsNE') as HPd'. destruct (Hsj _ HPst) as [Hj Ljk].
-      apply (crepd_tab' fuel q t0 s G0 _ None _ _ NdS Hcd Hj); [apply Hold; lia | fold DS; rewrite HPd'; reflexivity].
+      apply (crepd_tab' fuel q (firstn nc0 t0) s G0 _ None _ _ NdS Hcd Hj); [rewrite nth_firstn_lt by lia; apply Hold; lia | fold DS; rewrite HPd'; reflexivity].
     - intros x Hx'. destruct (Hng x Hx') as [HinN [Hcols [Had [Hdl [Hold' [Holdo [Hnw Hnwo]]]]]]].
       pose proof (HnstN x Hx') as HN. destruct (Hsj _ HN) as [Hj Ljk].
       split; [exact Hcols |]. split; [apply Gat; exact (HA2 _ _ HN Had) |]. split; [apply Gat; exact (HD4 _ _ HN Hdl) |]. split.
-      + rewrite Hold'. apply (crepd_tab' fuel q t0 s G0 _ _ _ _ NdS Hcd Hj); [apply Hold; lia |].
+      + rewrite Hold'. apply (crepd_tab' fuel q (firstn nc0 t0) s G0 _ _ _ _ NdS Hcd Hj); [rewrite nth_firstn_lt by lia; apply Hold; lia |].
         fold DS st. fold k m. rewrite Holdo. destruct (mem (ng_N x) DS) eqn:Em; [| reflexivity].
         destruct (Hdx _ HN Em) as [L1' L2']. eexists _, _. split; [reflexivity |].
-        split; [apply Hold; exact L1' | rewrite <- PeanoNat.Nat.add_succ_r; apply Hold; exact L2'].
-      + apply (crepd_tab' fuel q r6 s' G0 _ _ _ _ NdS Hcd' Hj).
-        * destruct (nth_error r6 (sj (ng_N x))) as [v6|] eqn:Hv6; [| apply nth_error_None in Hv6; lia].
+        rewrite !nth_firstn_lt by lia.
+        split; [apply Hold; lia | rewrite <- PeanoNat.Nat.add_succ_r; apply Hold; lia].
+      + apply (crepd_tab' fuel q (firstn nc0 r6) s' G0 _ _ _ _ NdS Hcd' Hj).
+        * rewrite nth_firstn_lt by lia.
+          destruct (nth_error r6 (sj (ng_N x))) as [v6|] eqn:Hv6; [| apply nth_error_None in Hv6; lia].
           apply Gat. rewrite (HN6 (sj (ng_N x)) _ ltac:(lia) Hnw). exact Hv6.
         * fold DS st. fold k m. destruct (mem (ng_N x) DS) eqn:Em; [| exact Hnwo].
           destruct Hnwo as [pp [mm [Eo' [Hpp Hmm]]]]. destruct (Hdx _ HN Em) as [L1' L2'].
-          exists pp, mm. split; [exact Eo' |].
+          exists pp, mm. split; [exact Eo' |]. rewrite !nth_firstn_lt by lia.
           destruct (nth_error r6 (k + m + 1 + 2 * dindex DS (ng_N x))) as [vp|] eqn:Hvp; [| apply nth_error_None in Hvp; lia].
           destruct (nth_error r6 (S (k + m + 1 + 2 * dindex DS (ng_N x)))) as [vm|] eqn:Hvm; [| apply nth_error_None in Hvm; lia].
-          split; [apply Gat; rewrite (HN6 _ _ L1' Hpp); exact Hvp | apply Gat; rewrite (HN6 _ _ L2' Hmm); exact Hvm].
+          split; [apply Gat; rewrite (HN6 (k + m + 1 + 2 * dindex DS (ng_N x)) _ ltac:(lia) Hpp); exact Hvp | apply Gat; rewrite (HN6 (S (k + m + 1 + 2 * dindex DS (ng_N x))) _ ltac:(lia) Hmm); exact Hvm].
     - exact Hm.
     - apply apart_b_spec. rewrite forallb_forall in HAp. apply HAp, (nth_error_In _ i Hg).
     - intros HinP. apply in_map_iff in HinP as [x [ExP Hx']]. destruct (Hng x Hx') as [HinN _].
       apply in_map_iff in HinN as [nps [E Hnps]]. rewrite forallb_forall in HnegsP. pose proof (HnegsP nps Hnps) as H1.
       apply andb_true_iff in H1 as [H1 _]. apply andb_true_iff in H1 as [_ H1]. rewrite E, ExP, String.eqb_refl in H1. discriminate.
-    - intros vs0 Hvs. exact (crepd_arity fuel q t0 s _ _ vs0 Hcd HPst HtsP Hvs).
-    - intros vs0 Hvs. exact (crepd_arity fuel q r6 s' _ _ vs0 Hcd' HPst HtsP Hvs).
-    - intros x f Hx' Hf' Ef. destruct (Hng x Hx') as [_ [Hcols _]]. apply (crepd_arity fuel q t0 s (ng_N x) _ _ Hcd (HnstN x Hx') Hcols).
+    - intros vs0 Hvs. exact (crepd_arity fuel q _ s _ _ vs0 Hcd HPst HtsP Hvs).
+    - intros vs0 Hvs. exact (crepd_arity fuel q _ s' _ _ vs0 Hcd' HPst HtsP Hvs).
+    - intros x f Hx' Hf' Ef. destruct (Hng x Hx') as [_ [Hcols _]]. apply (crepd_arity fuel q _ s (ng_N x) _ _ Hcd (HnstN x Hx') Hcols).
       apply in_rel_args. rewrite <- Ef. destruct f; exact Hf'.
-    - intros x f Hx' Hf' Ef. destruct (Hng x Hx') as [_ [Hcols _]]. apply (crepd_arity fuel q r6 s' (ng_N x) _ _ Hcd' (HnstN x Hx') Hcols).
+    - intros x f Hx' Hf' Ef. destruct (Hng x Hx') as [_ [Hcols _]]. apply (crepd_arity fuel q _ s' (ng_N x) _ _ Hcd' (HnstN x Hx') Hcols).
       apply in_rel_args. rewrite <- Ef. destruct f; exact Hf'.
     - exact Hr.
     - exists vs. split; [exact EG1 |]. split; [exact Lvs |]. intros a' hts' Hi' Hh'. rewrite Hi in Hi'. injection Hi' as <-.
@@ -1045,7 +1092,6 @@ Proof.
   rewrite !nth_error_app2 by lia. rewrite L6. replace (nc + 2 * i - nc) with (2 * i) by lia. replace (S (nc + 2 * i) - nc) with (S (2 * i)) by lia.
   split; [exact Hc8 |]. split; [exact Hc9 | exact Hsinv].
 Qed.
-Print Assumptions genda_tick_spec.
 
 (** ** The load: each store from the state's facts *)
 
@@ -1495,19 +1541,19 @@ Proof.
   cbn [length app]. rewrite ?length_app, ?length_map. cbn [length]. unfold lgen_len. lia.
 Qed.
 
-Theorem genda_load_spec : forall fuel p g s t,
-  genda fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+Theorem genda_by_load_spec : forall fuel p g s t,
+  genda_by bgen fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
   genc_load g s = Some t -> crepa fuel p t s.
 Proof.
   intros fuel p g s t Hg Ss Hsr Hld.
-  unfold crepa. unfold genda in Hg. cbv zeta in Hg.
+  unfold crepa. unfold genda_by in Hg. cbv zeta in Hg.
   set (l := saggs p) in *. assert (El : l = saggs p) by reflexivity. clearbody l.
   assert (Hl : l = [] \/ l <> []) by (destruct l; [left; reflexivity | right; discriminate]).
   destruct Hl as [Hl | Hl].
-  { rewrite Hl in Hg |- *. exact (gendo_load_spec fuel p g s t Hg Ss Hsr Hld). }
+  { rewrite Hl in Hg |- *. exact (bload fuel p g s t Hg Ss Hsr Hld). }
   destruct l as [|a0 l0]; [contradiction |]. cbv iota in Hg |- *. set (l := a0 :: l0) in *. assert (Hl0 : l <> []) by discriminate. clearbody l. clear Hl. unfold crepl.
-  destruct (gendo fuel (strip l p)) as [g'|] eqn:Hg'; [| discriminate]. cbn [obind] in Hg.
-  destruct (gendo_shape _ _ _ Hg') as [Hfuel [HR [HRs [HK HKs]]]].
+  destruct (bgen fuel (strip l p)) as [g'|] eqn:Hg'; [| discriminate]. cbn [obind] in Hg.
+  destruct (bshape _ _ _ Hg') as [Hfuel [HR [HRs [[w HK] HKs]]]].
   set (p' := strip l p) in *. set (q := gendo_prog p') in *. set (D := decls q) in *.
   set (R := gk_rels g') in *. set (n := length R) in *. set (K := gk_states g') in *. set (nc := length K) in *.
   set (no := length (gk_outs g')) in *.
@@ -1539,8 +1585,6 @@ Proof.
   match type of Hg with context [fold_left ?f lia (Some [])] =>
     set (Fl := f) in Hg; destruct (fold_left Fl lia (Some [])) as [lsfx|] eqn:Hlsfx; [| discriminate] end.
   cbn [obind] in Hg. injection Hg as <-.
-  assert (Enc : agg_nc q = nc) by (unfold nc, agg_nc; rewrite HK, length_app, wnames_length; fold st k m DS; lia).
-  rewrite Enc.
   destruct (saggs_spec p ltac:(rewrite <- El; exact Hl0)) as [Hsok Hstore]. rewrite <- El in Hsok, Hstore.
   apply andb_true_iff in Hchk as [Hchk HAp]. apply andb_true_iff in Hchk as [Hchk HBl].
   assert (HBl' : forall a, In a l -> (forall r, In r ([sa_A a; sa_h a] ++ sa_src a) -> In r R /\ ixname r = false) /\
@@ -1600,10 +1644,11 @@ Proof.
   { unfold genc_load. change (gk_states g') with K. rewrite (split_rels_spec K s Ss SK). unfold ir_load, ir_load_ref, run_prog.
     rewrite Eload. cbn [gp_defs gp_main]. change (map raw_rows (map (fun r => rel_args r s) K)) with Bi. rewrite Hrun0, geval_tup, Ht0. reflexivity. }
   assert (Hsr' : forall f, In f s -> In (fst f) (states_of p')) by (intros f Hf; unfold p', states_of; rewrite strip_decls; apply Hsr, Hf).
-  pose proof (gendo_load_spec fuel p' g' s t0 Hg' Ss Hsr' Hgl) as Hcd.
+  pose proof (bload fuel p' g' s t0 Hg' Ss Hsr' Hgl) as Hb0.
+  destruct (bproj _ _ _ _ _ Hg' Hb0) as [_ [_ Hcd]].
   rewrite length_map in L1. pose proof (gevals_length _ _ _ _ Ht0) as Lt0. rewrite Hlitems in Lt0.
   pose proof (gevals_length _ _ _ _ G2) as Lrr.
-  rewrite (firstn_app_len _ _ _ Lt0). split; [exact Hcd |].
+  exists nc. rewrite (firstn_app_len _ _ _ Lt0). split; [exact Hb0 |].
   assert (Lrr' : length rr = ns).
   { rewrite Lrr, length_flat_map2 by reflexivity. rewrite length_combine, length_map. unfold lia. rewrite length_combine, length_seq. unfold ns. lia. }
   split; [rewrite length_app, Lt0, Lrr'; reflexivity |].
@@ -1662,9 +1707,9 @@ Proof.
     - reflexivity.
     - exact Ss.
     - exact (HBi _ HPst).
-    - intros vs0 Hv0. exact (crepd_arity fuel q t0 s _ _ vs0 Hcd HPst HtsP Hv0).
+    - intros vs0 Hv0. exact (crepd_arity fuel q _ s _ _ vs0 Hcd HPst HtsP Hv0).
     - intros x Hx. destruct (HqN' x Hx) as [nps [Hn [Ex Hc]]]. pose proof (Hnst nps Hn) as HN.
-      rewrite Ex. cbn [fst snd]. split; [exact (HBi _ HN) |]. intros vs0 Hv0. exact (crepd_arity fuel q t0 s _ _ vs0 Hcd HN Hc Hv0).
+      rewrite Ex. cbn [fst snd]. split; [exact (HBi _ HN) |]. intros vs0 Hv0. exact (crepd_arity fuel q _ s _ _ vs0 Hcd HN Hc Hv0).
     - intros HinP. apply in_map_iff in HinP as [x [ExP Hx]]. destruct (HqN' x Hx) as [nps [Hn [Ex _]]].
       rewrite forallb_forall in HnegsP. pose proof (HnegsP nps Hn) as H1.
       apply andb_true_iff in H1 as [H1 _]. apply andb_true_iff in H1 as [_ H1]. rewrite Ex in ExP. cbn [fst] in ExP.
@@ -1710,10 +1755,177 @@ Proof.
   split; [exact Hc8 |]. split; [exact Hc9 | exact Hsv].
 Qed.
 
-Print Assumptions genda_load_spec.
 
 Lemma crepa_sorted : forall fuel p t s, crepa fuel p t s -> StronglySorted flt s.
 Proof.
-  intros fuel p t s H. unfold crepa in H. destruct (saggs p); [exact (crepd_sorted _ _ _ _ H) |].
-  destruct H as [H _]. exact (crepd_sorted _ _ _ _ H).
+  intros fuel p t s H. unfold crepa in H. destruct (saggs p); [exact (bsorted _ _ _ _ H) |].
+  destruct H as [nc [H _]]. exact (bsorted _ _ _ _ H).
 Qed.
+
+End Base.
+
+
+(** ** gendk's codec *)
+
+Lemma gendk_rels : forall fuel p g, gendk fuel p = Some g -> 0 < fuel /\ gk_rels g = rsort (map rname (decls p)).
+Proof.
+  intros fuel p g Hg. unfold gendk in Hg.
+  destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel && strata_sep (strata p) []) eqn:Hok;
+    [| discriminate].
+  cbn [negb] in Hg. apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [_ Hf]. apply PeanoNat.Nat.ltb_lt in Hf.
+  destruct (all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r)) (rsort (map rname (decls p)))))
+    as [tys|] eqn:Htys; [| discriminate]. cbn [obind] in Hg.
+  destruct (pspecs_ok (pspecs p) && pk_okb (decls p) (pspecs p) (strata p) && forallb (fun ps => mem (ps_src ps) (states_of p)) (pspecs p))
+    eqn:Hpk; [| discriminate]. cbn [negb] in Hg.
+  match type of Hg with context [rstrict ?K] =>
+    match K with _ ++ _ => destruct (rstrict K) eqn:HK; [| discriminate] end end.
+  cbn [negb] in Hg.
+  match type of Hg with context [all_some (map (lookup tys) ?st)] =>
+    destruct (all_some (map (lookup tys) st)) as [stys|] eqn:Hstys; [| discriminate] end. cbn [obind] in Hg.
+  match type of Hg with context [all_some (map (lookup tys) ?st)] =>
+    destruct (all_some (map (lookup tys) st)) as [htys|] eqn:Hhtys; [| discriminate] end. cbn [obind] in Hg.
+  match type of Hg with context [all_some ?l] =>
+    match l with map (lookup _) _ => destruct (all_some l) as [sins|]; [| discriminate] end end.
+  cbn [obind] in Hg.
+  match type of Hg with context [kstrata ?f ?D ?PK ?s0 ?ss] => destruct (kstrata f D PK s0 ss) as [ms1|]; [| discriminate] end.
+  cbn [obind] in Hg.
+  match type of Hg with context [dnext ?C ?gv ?F ?rs ?D ?hs ?od ?s ?a] =>
+    destruct (dnext C gv F rs D hs od s a) as [[s2 nexts]|]; [| discriminate] end.
+  cbn [obind] in Hg.
+  match type of Hg with context [all_some ?l] => destruct (all_some l) as [outt|]; [| discriminate] end.
+  cbn [obind] in Hg.
+  match type of Hg with context [all_some ?l] => destruct (all_some l) as [hT|]; [| discriminate] end.
+  cbn [obind] in Hg.
+  match type of Hg with context [all_some ?l] => destruct (all_some l) as [PD|]; [| discriminate] end.
+  cbn [obind] in Hg. injection Hg as <-. split; [exact Hf | reflexivity].
+Qed.
+
+(** ** On gendo's code: [genda] *)
+
+Definition brep_o (fuel : nat) (p : prog) (t : ctabs) (s : db) : Prop := crepd fuel (gendo_prog p) t s.
+
+Lemma gendo_bshape : forall fuel p g, gendo fuel p = Some g ->
+  0 < fuel /\ gk_rels g = rsort (map rname (decls (gendo_prog p))) /\ rstrict (gk_rels g) = true /\
+  (exists w, gk_states g = states_of (gendo_prog p) ++ wnames w) /\ rstrict (gk_states g) = true.
+Proof.
+  intros fuel p g Hg. destruct (gendo_shape _ _ _ Hg) as [H1 [H2 [H3 [H4 H5]]]].
+  split; [exact H1 |]. split; [exact H2 |]. split; [exact H3 |]. split; [eexists; exact H4 | exact H5].
+Qed.
+
+Lemma gendo_bproj : forall fuel p g t s, gendo fuel p = Some g -> brep_o fuel p t s ->
+  length t = length (gk_states g) /\ agg_nc (gendo_prog p) <= length t /\
+  crepd fuel (gendo_prog p) (firstn (agg_nc (gendo_prog p)) t) s.
+Proof.
+  intros fuel p g t s Hg Hc. destruct (gendo_shape _ _ _ Hg) as [_ [_ [_ [HK _]]]].
+  pose proof Hc as Hc'. unfold brep_o, crepd in Hc'. cbv zeta in Hc'. destruct Hc' as [Lt _].
+  assert (L : length t = agg_nc (gendo_prog p)) by exact Lt.
+  split; [rewrite HK, length_app, wnames_length, L; unfold agg_nc; lia |]. split; [lia |].
+  rewrite <- L, firstn_all. exact Hc.
+Qed.
+
+Theorem genda_tick_spec : forall fuel p g t s inputs t' adds dels outs,
+  genda fuel p = Some g -> crepa brep_o fuel p t s ->
+  genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ crepa brep_o fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+Proof. exact (genda_by_tick_spec gendo brep_o gendo_bshape gendo_bproj gendo_tick_spec). Qed.
+
+Theorem genda_load_spec : forall fuel p g s t,
+  genda fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> crepa brep_o fuel p t s.
+Proof. exact (genda_by_load_spec gendo brep_o gendo_bshape gendo_bproj gendo_load_spec). Qed.
+
+Lemma crepa_o_sorted : forall fuel p t s, crepa brep_o fuel p t s -> StronglySorted flt s.
+Proof. exact (crepa_sorted brep_o (fun fuel p t s H => crepd_sorted _ _ _ _ H)). Qed.
+
+Print Assumptions genda_tick_spec.
+Print Assumptions genda_load_spec.
+
+(** ** On gendkb's code (gendko's kept page lists, else gendo's): [gendak] *)
+
+Definition brep_kb (fuel : nat) (p : prog) (t : ctabs) (s : db) : Prop :=
+  match gendko fuel p with Some _ => crepdk fuel (gendo_prog p) t s | None => crepd fuel (gendo_prog p) t s end.
+
+Lemma gendko_bshape : forall fuel p g, gendko fuel p = Some g ->
+  0 < fuel /\ gk_rels g = rsort (map rname (decls (gendo_prog p))) /\ rstrict (gk_rels g) = true /\
+  (exists w, gk_states g = states_of (gendo_prog p) ++ wnames w) /\ rstrict (gk_states g) = true.
+Proof.
+  intros fuel p g Hg. unfold gendko, gendkx in Hg. destruct (ix_hyg (iord_prog p)); [| discriminate].
+  destruct (gendk_rels _ _ _ Hg) as [Hf Hr].
+  destruct (gendk_shape _ _ _ Hg) as [tys [stys [htys [_ [_ [_ [_ [_ [Hst [HK [HR _]]]]]]]]]]].
+  unfold gendo_prog. rewrite Hr. split; [exact Hf |]. split; [reflexivity |]. split; [exact HR |].
+  split; [eexists; exact Hst | rewrite Hst; exact HK].
+Qed.
+
+Lemma gendko_bproj : forall fuel p g t s, gendko fuel p = Some g -> crepdk fuel (gendo_prog p) t s ->
+  length t = length (gk_states g) /\ agg_nc (gendo_prog p) <= length t /\
+  crepd fuel (gendo_prog p) (firstn (agg_nc (gendo_prog p)) t) s.
+Proof.
+  intros fuel p g t s Hg Hc. unfold gendko, gendkx in Hg. destruct (ix_hyg (iord_prog p)); [| discriminate].
+  destruct (gendk_shape _ _ _ Hg) as [tys [stys [htys [_ [_ [_ [_ [_ [Hst _]]]]]]]]].
+  unfold crepdk in Hc. cbv zeta in Hc. destruct Hc as [Lt [Hcd _]].
+  unfold gendo_prog, agg_nc in *. rewrite Hst, length_app, wnames_length.
+  split; [lia |]. split; [lia | exact Hcd].
+Qed.
+
+Lemma gendkb_bshape : forall fuel p g, gendkb fuel p = Some g ->
+  0 < fuel /\ gk_rels g = rsort (map rname (decls (gendo_prog p))) /\ rstrict (gk_rels g) = true /\
+  (exists w, gk_states g = states_of (gendo_prog p) ++ wnames w) /\ rstrict (gk_states g) = true.
+Proof.
+  intros fuel p g Hg. unfold gendkb in Hg. destruct (gendko fuel p) as [g'|] eqn:E.
+  - injection Hg as <-. exact (gendko_bshape _ _ _ E).
+  - exact (gendo_bshape _ _ _ Hg).
+Qed.
+
+Lemma gendkb_bproj : forall fuel p g t s, gendkb fuel p = Some g -> brep_kb fuel p t s ->
+  length t = length (gk_states g) /\ agg_nc (gendo_prog p) <= length t /\
+  crepd fuel (gendo_prog p) (firstn (agg_nc (gendo_prog p)) t) s.
+Proof.
+  intros fuel p g t s Hg Hc. unfold gendkb in Hg. unfold brep_kb in Hc. destruct (gendko fuel p) as [g'|] eqn:E.
+  - injection Hg as <-. exact (gendko_bproj _ _ _ _ _ E Hc).
+  - exact (gendo_bproj _ _ _ _ _ Hg Hc).
+Qed.
+
+Lemma gendkb_btick : forall fuel p g t s inputs t' adds dels outs,
+  gendkb fuel p = Some g -> brep_kb fuel p t s ->
+  genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ brep_kb fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+Proof.
+  intros fuel p g t s inputs t' adds dels outs Hg Hc Hr. unfold gendkb in Hg. unfold brep_kb in Hc |- *.
+  destruct (gendko fuel p) as [g'|] eqn:E.
+  - injection Hg as <-. exact (gendko_tick_spec _ _ _ _ _ _ _ _ _ _ E Hc Hr).
+  - exact (gendo_tick_spec _ _ _ _ _ _ _ _ _ _ Hg Hc Hr).
+Qed.
+
+Lemma gendkb_bload : forall fuel p g s t,
+  gendkb fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> brep_kb fuel p t s.
+Proof.
+  intros fuel p g s t Hg Ss Hsr Hl. unfold gendkb in Hg. unfold brep_kb.
+  destruct (gendko fuel p) as [g'|] eqn:E.
+  - injection Hg as <-. exact (gendko_load_spec _ _ _ _ _ E Ss Hsr Hl).
+  - exact (gendo_load_spec _ _ _ _ _ Hg Ss Hsr Hl).
+Qed.
+
+Lemma brep_kb_sorted : forall fuel p t s, brep_kb fuel p t s -> StronglySorted flt s.
+Proof.
+  intros fuel p t s H. unfold brep_kb in H. destruct (gendko fuel p).
+  - exact (crepdk_sorted _ _ _ _ H).
+  - exact (crepd_sorted _ _ _ _ H).
+Qed.
+
+Theorem gendak_tick_spec : forall fuel p g t s inputs t' adds dels outs,
+  gendak fuel p = Some g -> crepa brep_kb fuel p t s ->
+  genc_tick g t (ix_strip inputs) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ crepa brep_kb fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
+Proof. exact (genda_by_tick_spec gendkb brep_kb gendkb_bshape gendkb_bproj gendkb_btick). Qed.
+
+Theorem gendak_load_spec : forall fuel p g s t,
+  gendak fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some t -> crepa brep_kb fuel p t s.
+Proof. exact (genda_by_load_spec gendkb brep_kb gendkb_bshape gendkb_bproj gendkb_bload). Qed.
+
+Lemma crepak_sorted : forall fuel p t s, crepa brep_kb fuel p t s -> StronglySorted flt s.
+Proof. exact (crepa_sorted brep_kb brep_kb_sorted). Qed.
+
+Print Assumptions gendak_tick_spec.
+Print Assumptions gendak_load_spec.

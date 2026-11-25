@@ -48823,15 +48823,16 @@ let ne_tab g =
   XIf0 ((XPrim ((PBin OEq), ((XPrim (PLen, ((XGlob g) :: []))) :: ((XConst
     (GI Big_int_Z.zero_big_int)) :: [])))), gfalse, gtrue)
 
-(** val genda : int -> prog -> gcodec option **)
+(** val genda_by :
+    (int -> prog -> gcodec option) -> int -> prog -> gcodec option **)
 
-let genda fuel p =
+let genda_by bgen fuel p =
   let l0 = saggs p in
   (match l0 with
-   | [] -> gendo fuel p
+   | [] -> bgen fuel p
    | _ :: _ ->
      let p' = strip l0 p in
-     obind (gendo fuel p') (fun g' ->
+     obind (bgen fuel p') (fun g' ->
        let q = gendo_prog p' in
        let d = q.decls in
        let r = g'.gk_rels in
@@ -49229,6 +49230,23 @@ let genda fuel p =
            | _ :: _ -> None)
         | _ -> None)))
 
+(** val genda : int -> prog -> gcodec option **)
+
+let genda fuel p =
+  genda_by gendo fuel p
+
+(** val gendkb : int -> prog -> gcodec option **)
+
+let gendkb fuel p =
+  match gendko fuel p with
+  | Some g -> Some g
+  | None -> gendo fuel p
+
+(** val gendak : int -> prog -> gcodec option **)
+
+let gendak fuel p =
+  genda_by gendkb fuel p
+
 (** val genda_prog : prog -> prog **)
 
 let genda_prog p =
@@ -49236,14 +49254,15 @@ let genda_prog p =
   | [] -> gendo_prog p
   | s :: l0 -> gendo_prog (strip (s :: l0) p)
 
-(** val genda_sts : prog -> ty list list option **)
+(** val genda_sts_by :
+    (prog -> ty list list option) -> prog -> ty list list option **)
 
-let genda_sts p =
+let genda_sts_by bsts p =
   match saggs p with
-  | [] -> gendo_sts p
+  | [] -> bsts p
   | s :: l0 ->
     let l1 = s :: l0 in
-    (match gendo_sts (strip l1 p) with
+    (match bsts (strip l1 p) with
      | Some b0 ->
        (match all_some0
                 (List.map (fun a ->
@@ -49259,6 +49278,23 @@ let genda_sts p =
         | Some st -> Some (List.append b0 (List.concat st))
         | None -> None)
      | None -> None)
+
+(** val genda_sts : prog -> ty list list option **)
+
+let genda_sts p =
+  genda_sts_by gendo_sts p
+
+(** val gendkb_sts : int -> prog -> ty list list option **)
+
+let gendkb_sts fuel p =
+  match gendko fuel p with
+  | Some _ -> gendko_sts p
+  | None -> gendo_sts p
+
+(** val gendak_sts : int -> prog -> ty list list option **)
+
+let gendak_sts fuel p =
+  genda_sts_by (gendkb_sts fuel) p
 
 (** val ist_after : ist -> db -> db -> ist **)
 
@@ -49295,7 +49331,7 @@ let gmode fuel p = function
 | KW -> option_map (fun g -> (g, KW)) (genwo fuel p)
 | KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
 | KK -> option_map (fun g -> (g, KK)) (gendko fuel p)
-| KA -> option_map (fun g -> (g, KA)) (genda fuel p)
+| KA -> option_map (fun g -> (g, KA)) (gendak fuel p)
 
 type gst = { gs_c : cst; gs_mode : (gcodec * gkind) option;
              gs_tabs : ctabs option }
