@@ -10,6 +10,8 @@
    DB: store the state in SQLite there (default: in memory).
    FZ_INCR=1 times incremental ticks (Incr.itick) instead of tick;
    FZ_INCR=check runs both on every event and fails if they differ.
+   FZ_FORCE_SNAPSHOT=1 includes reading the full resulting state in the
+   tick time, including on the incremental and generated paths.
    FZ_EVENTS=KIND prints each KIND event's tick and commit times and how
    many state facts it changed; FZ_STRATA=KIND also times the incremental
    tick's strata on KIND events (per stratum, with FZ_STRATA_V=1 per
@@ -52,6 +54,7 @@ let () =
   let file = Sys.argv.(1) in
   let lobbies = int_of_string Sys.argv.(2) and players = int_of_string Sys.argv.(3) in
   let rounds = int_of_string Sys.argv.(4) in
+  let force_snapshot = Sys.getenv_opt "FZ_FORCE_SNAPSHOT" = Some "1" in
   let db_path = if Array.length Sys.argv > 5 then Some Sys.argv.(5) else None in
   Gcconf.apply ();
   Server.quiet := true;
@@ -304,6 +307,7 @@ let () =
     let t0 = Unix.gettimeofday () in
     let traps0 = !Girwasm.traps in
     let r = run_tick kind inputs in
+    (match r with Some (next, _) when force_snapshot -> ignore (next ()) | _ -> ());
     if !Girwasm.traps > traps0 then begin
       Hashtbl.replace wasm_traps kind (1 + Option.value ~default:0 (Hashtbl.find_opt wasm_traps kind));
       (* where it trapped (the backtrace's first frame), once per kind and place *)

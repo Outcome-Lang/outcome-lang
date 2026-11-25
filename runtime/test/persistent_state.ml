@@ -21,7 +21,39 @@ let rows i = match i.C.ist_c with
   | _ -> failwith "missing carried state"
 let step i input = let (((i,a),d),o) = require (C.ist_tick i input) in i,a,d,o
 
+let compiled_snapshots () =
+  let p = (Elab.compile (source ^ "\nstate anchor(k: int)\nnext anchor(k) :- anchor(k).\n")).Elab.prog in
+  let anchor = f "anchor" [1] and stock n = f "stock" [0; n] in
+  let start = C.ist_new 100 p [anchor] in
+  let first = C.ist_after_keys ["stock", [0]] start [stock 0] [] in
+  let current = ref first and history = Weak.create 100 in
+  for j = 0 to Weak.length history - 1 do
+    Weak.set history j (Some (!current).C.ist_store);
+    current := C.ist_after !current [stock (j+1)] [stock j]
+  done;
+  let same = C.ist_after !current [] [] in
+  check "compiled read-only tick replaced its snapshot" (same.C.ist_store == (!current).C.ist_store);
+  check "compiled writes forced the first snapshot" (not (Lazy.is_val first.C.ist_store));
+  check "compiled writes forced the latest snapshot" (not (Lazy.is_val same.C.ist_store));
+  Gc.full_major ();
+  for j = 1 to Weak.length history - 1 do
+    check "compiled snapshot retained a previous view" (not (Weak.check history j))
+  done;
+  let fork = C.ist_after first [] [anchor; stock 0] in
+  let conflict = C.ist_after first [stock 1] [] in
+  check "duplicate compiled key accepted" (not (C.key_inc_x [stock 1] conflict "stock" [0]));
+  check "compiled lookup lost a replacement" (C.ist_first same "stock" [v 0] = [stock 100]);
+  check "unindexed relation lookup" (C.ist_first first "anchor" [v 1] = [anchor]);
+  (match fork.C.ist_c with
+   | C.CIx (_, (_, buckets)) ->
+       check "empty compiled key bucket retained" (C.VMap.is_empty buckets)
+   | _ -> failwith "missing compiled index");
+  check "compiled fork snapshot" (C.ist_db fork = []);
+  check "compiled snapshot after a run of writes" (C.ist_db same = [anchor; stock 100]);
+  check "old compiled snapshot changed" (C.ist_db first = [anchor; stock 0])
+
 let () =
+  compiled_snapshots ();
   let p = (Elab.compile source).Elab.prog in
   let n = 4096 in
   let expected = Array.make n 100 in

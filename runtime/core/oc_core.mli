@@ -8463,11 +8463,13 @@ val citick_go_pages :
   ((((id_result
   option * rcache) * tk_cache) * secondary_cache) * rec_cache) * acache
 
+type first_buckets = rel list * db VMap.t
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
 | CId of itab * imap * rel list * imap option * rcache
-| CIx of rmap
+| CIx of rmap * first_buckets
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
@@ -10981,6 +10983,22 @@ val gendkb_sts : int -> prog -> ty list list option
 
 val gendak_sts : int -> prog -> ty list list option
 
+val ix_names : rmap -> rel list
+
+val ix_snapshot : rmap -> drows
+
+val set_bucket : value -> db -> db VMap.t -> db VMap.t
+
+val edit_bucket : rel list -> bool -> db VMap.t -> fact -> db VMap.t
+
+val build_buckets : rel list -> drows -> first_buckets
+
+val start_buckets : key0 list -> ist -> first_buckets
+
+val next_buckets : first_buckets -> db -> db -> first_buckets
+
+val ist_after_keys : key0 list -> ist -> db -> db -> ist
+
 val ist_after : ist -> db -> db -> ist
 
 val cst_after : cst -> db -> db -> cst
@@ -13400,6 +13418,9 @@ val gens_by :
   option
 
 val gens :
+  (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
+
+val gens_input_order :
   (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option
 
 val gendso : bool -> int -> prog -> gcodec option

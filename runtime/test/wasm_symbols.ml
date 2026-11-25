@@ -128,6 +128,21 @@ let () =
     let st = [ ("member", [ vs "carol"; vs "lobby" ]); ("member", [ vs "dave-the-long"; vs "x" ]) ] in
     check "rooms" rooms st evs;
     check ~order:false "rooms" rooms st evs;
+    let lookup = {|
+input seek(k: str)
+input retry(k: str)
+state entry(k: str, n: int)
+next entry(k, n) :- entry(k, n).
+view requested(k: str)
+requested(k) :- seek(k).
+requested(k) :- retry(k).
+output hit(k: str, n: int)
+hit(k, n) :- entry(k, n), requested(k).
+|} in
+    let p = (Elab.compile lookup).Elab.prog in
+    if C.iord_prog p = C.ord_prog p then fail "expected the derived request to move before the state scan";
+    check "derived request" lookup ["entry", [vs "a"; vi 1]; "entry", [vs "b"; vi 2]]
+      [[]; ["seek", [vs "b"]]; ["retry", [vs "missing"]]; ["seek", [vs "a"]; "retry", [vs "b"]]; []];
     let evs = List.init 40 (fun n ->
       match n mod 3 with
       | 0 -> [ ("mint", [ vi (n * 7) ]) ]

@@ -34617,11 +34617,13 @@ let citick_go_pages cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC =
      | _ :: _ ->
        citick_go_aggtk cf budget ic po fuel t0 m chd inputs k0 tk cache0 r aC)
 
+type first_buckets = rel list * db VMap.t
+
 type carry =
 | CNone0
 | COld of pstate * rmap option
 | CId of itab * imap * rel list * imap option * rcache
-| CIx of rmap
+| CIx of rmap * first_buckets
 
 type ist = { ist_cplan : cplan; ist_icp : icplan; ist_fuel : int;
              ist_wf : bool; ist_ids : bool; ist_sbudget : int;
@@ -34940,7 +34942,7 @@ let ist_rows i r =
     if mem0 r (ist_plan i).ip_hs
     then []
     else norm (ientry_facts (ifind t0 m r))
-  | CIx m -> rfacts m r
+  | CIx (m, _) -> rfacts m r
 
 (** val ix_build : db -> rmap **)
 
@@ -34958,8 +34960,9 @@ let ix_upd m adds dels =
 
 let ix_next i adds dels =
   ix_upd (match i.ist_c with
-          | CIx m -> m
-          | _ -> ix_build (ist_db i)) adds dels
+          | CIx (m, _) -> m
+          | _ -> ix_build (ist_db i))
+    adds dels
 
 type key0 = rel * int list
 
@@ -35068,6 +35071,12 @@ let ist_first i r a =
     if mem0 r (ist_plan i).ip_hs
     then []
     else efirst (ifind t0 m r) (first_key (r, a))
+  | CIx (m, bs) ->
+    let (rs, by_key) = bs in
+    if mem0 r rs
+    then mget by_key (first_key (r, a))
+    else List.filter (fun f -> value_eqb (first_key f) (first_key (r, a)))
+           (rfacts m r)
   | _ ->
     List.filter (fun f -> value_eqb (first_key f) (first_key (r, a)))
       (ist_rows i r)
@@ -38255,7 +38264,7 @@ let ist_start_c i =
           (sorted_c (ist_db i)))
         (db_okb_c (ist_prog i).decls (ist_db i)))
       (build_rmap_c (ist_db i))
-  | CIx _ ->
+  | CIx (_, _) ->
     add
       (add
         (add (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
@@ -49495,19 +49504,102 @@ let gendkb_sts fuel p =
 let gendak_sts fuel p =
   genda_sts_by (gendkb_sts fuel) p
 
+(** val ix_names : rmap -> rel list **)
+
+let ix_names m =
+  sort_rels
+    (RMap.fold (fun k0 _ acc -> match k0 with
+                                | VStr r -> r :: acc
+                                | _ -> acc)
+      m [])
+
+(** val ix_snapshot : rmap -> drows **)
+
+let ix_snapshot m =
+  lazy (Rows (List.concat_map (rfacts m) (ix_names m)))
+
+(** val set_bucket : value -> db -> db VMap.t -> db VMap.t **)
+
+let set_bucket k0 fs m =
+  match fs with
+  | [] -> VMap.remove k0 m
+  | _ :: _ -> VMap.add k0 fs m
+
+(** val edit_bucket : rel list -> bool -> db VMap.t -> fact -> db VMap.t **)
+
+let edit_bucket rs add1 m f =
+  if mem0 (fst f) rs
+  then let k0 = first_key f in
+       let old = mget m k0 in
+       set_bucket k0
+         (if add1
+          then fst (merge0 (f :: []) old)
+          else List.filter (fun g -> negb (fact_eqb f g)) old)
+         m
+  else m
+
+(** val build_buckets : rel list -> drows -> first_buckets **)
+
+let build_buckets rs store =
+  (rs,
+    (match rs with
+     | [] -> VMap.empty
+     | _ :: _ ->
+       fold_left (edit_bucket rs true) (rev_append (rows_force store) [])
+         VMap.empty))
+
+(** val start_buckets : key0 list -> ist -> first_buckets **)
+
+let start_buckets keys0 i =
+  match i.ist_c with
+  | CIx (_, bs) -> bs
+  | _ ->
+    let rs =
+      sort_rels
+        (List.map fst
+          (List.filter (fun k0 ->
+            match snd k0 with
+            | [] -> false
+            | y :: _ ->
+              ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                 (fun _ -> true)
+                 (fun _ -> false)
+                 y))
+            keys0))
+    in
+    build_buckets rs i.ist_store
+
+(** val next_buckets : first_buckets -> db -> db -> first_buckets **)
+
+let next_buckets bs adds dels =
+  let (rs, m) = bs in
+  (match rs with
+   | [] -> bs
+   | _ :: _ ->
+     (rs,
+       (fold_left (edit_bucket rs true) adds
+         (fold_left (edit_bucket rs false) dels m))))
+
+(** val ist_after_keys : key0 list -> ist -> db -> db -> ist **)
+
+let ist_after_keys keys0 i adds dels =
+  let m = ix_next i adds dels in
+  let bs = next_buckets (start_buckets keys0 i) adds dels in
+  { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
+  ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
+  ist_secondary = []; ist_rec = []; ist_topk = i.ist_topk; ist_store =
+  (state_view i.ist_store (ix_snapshot m) adds dels); ist_c = (CIx (m, bs));
+  ist_aconf = i.ist_aconf; ist_agg = acache_empty }
+
 (** val ist_after : ist -> db -> db -> ist **)
 
-let ist_after i adds dels =
-  { ist_cplan = i.ist_cplan; ist_icp = i.ist_icp; ist_fuel = i.ist_fuel;
-    ist_wf = i.ist_wf; ist_ids = i.ist_ids; ist_sbudget = i.ist_sbudget;
-    ist_secondary = []; ist_rec = []; ist_topk = i.ist_topk; ist_store =
-    (ready_rows (apply_delta (ist_db i) adds dels)); ist_c = (CIx
-    (ix_next i adds dels)); ist_aconf = i.ist_aconf; ist_agg = acache_empty }
+let ist_after =
+  ist_after_keys []
 
 (** val cst_after : cst -> db -> db -> cst **)
 
 let cst_after c adds dels =
-  let i' = ist_after c.cs_ist adds dels in
+  let i' = ist_after_keys c.cs_keys c.cs_ist adds dels in
   { cs_ist = i'; cs_viewers = c.cs_viewers; cs_vs =
   (tick_views c i' adds dels); cs_keys = c.cs_keys; cs_kok =
   (tick_kok c i' adds) }
@@ -76883,6 +76975,12 @@ let gens_by ord sg fuel p =
 
 let gens sg fuel p =
   gens_by true sg fuel p
+
+(** val gens_input_order :
+    (value -> value) -> int -> prog -> ((col list * prog) * gcodec) option **)
+
+let gens_input_order sg fuel p =
+  gens_by false sg fuel (iord_prog p)
 
 (** val gendso : bool -> int -> prog -> gcodec option **)
 

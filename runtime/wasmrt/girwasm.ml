@@ -1118,6 +1118,8 @@ let with_compile_gc f =
     Fun.protect ~finally:(fun () -> Gc.set { (Gc.get ()) with Gc.minor_heap_size = before }) f
   end
 
+let carried_code_refusal = "the Wasm compiler refuses this program's carried-state code"
+
 (* the module of a gcodec's three programs *)
 let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list * C.ty list list * C.ty list list, string) result =
   (* [sts]: the carried tables' columns when the codec has tables the
@@ -1159,7 +1161,7 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
             diag_carried { k with C.gk_step = fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts rows;
-          Error "the Wasm compiler refuses this program's carried-state code"
+          Error carried_code_refusal
       | Some m -> (
           let m' = variants m in
           let m' =
@@ -1917,30 +1919,40 @@ let symbols_diag (p : C.prog) =
     if bad <> [] && n < 1000 then go (n + 1) (List.filter (fun c -> not (List.mem c bad)) cs) in
   go 0 (C.str_cols p)
 
-(* [order] (the default, as the server's KW): GirOrder.genwo's code, of
-   the reordered programs; false: GirIndex.genwx's, on the bodies as
-   written (SymbolsGir.gens_by) *)
+(* Register under the server's codec. With ordering enabled, prefer
+   SymbolsGir.gens_input_order and retain genwo for incompatible layouts
+   or code the backend cannot compile. With ordering disabled use genwx
+   on the source bodies. *)
 let prepare_symbols ?(order = true) ?cache_dir (p : C.prog) (fuel : int) =
   match (if order then C.genwo fuel p else C.genwx fuel p) with
   | None -> Error "no strata-skipping code for this program (GirOrder.genwo / GirIndex.genwx)"
   | Some k ->
       let tab = Wasmsym.create () in
-      match C.gens_by order (Wasmsym.sg tab) fuel p with
-      | Some ((cols, ps), ks) when cols <> [] ->
-          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
-          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
-            Printf.eprintf "wasm symbols: %d columns: %s
-%!" (List.length cols)
-              (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
-          if ks.C.gk_rels <> k.C.gk_rels || ks.C.gk_states <> k.C.gk_states || ks.C.gk_outs <> k.C.gk_outs then
-            Error "symbols: the renamed program's code has other relations"
-          else
-            let* compiled = compile_carried ?cache_dir (C.ix_prog (C.orp order ps)) ks in
-            Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k }, proved_only)
-      | _ ->
-          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
-          if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
-          prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k
+      let compatible ks = ks.C.gk_rels = k.C.gk_rels && ks.C.gk_states = k.C.gk_states && ks.C.gk_outs = k.C.gk_outs in
+      let compile cols q ks =
+        let* compiled = compile_carried ?cache_dir (C.ix_prog q) ks in
+        if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
+          Printf.eprintf "wasm symbols: %d columns: %s\n%!" (List.length cols)
+            (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
+        Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k }, proved_only) in
+      let without_symbols () =
+        if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
+        prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k in
+      let ordinary () =
+        match C.gens_by order (Wasmsym.sg tab) fuel p with
+        | Some ((cols, ps), ks) when cols <> [] ->
+            if compatible ks then compile cols (C.orp order ps) ks
+            else Error "symbols: the renamed program's code has other relations"
+        | _ -> without_symbols () in
+      if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
+      if C.sym_cols p = [] then without_symbols ()
+      else if not order then ordinary () else
+        match C.gens_input_order (Wasmsym.sg tab) fuel p with
+        | Some ((cols, ps), ks) when cols <> [] && compatible ks ->
+            (match compile cols ps ks with
+             | Error reason when reason = carried_code_refusal -> ordinary ()
+             | result -> result)
+        | _ -> ordinary ()
 
 (* OL_WASM_SYMBOLS=1 with OL_WASM_DELTA=1 (opt-in, as gend is: the GIR
    theorems are SymbolsDelta.gends_tick_spec and gends_load_spec, closed;

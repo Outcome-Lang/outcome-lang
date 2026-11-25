@@ -275,7 +275,7 @@ Definition ist_rows (i : ist) (r : rel) : db :=
   | COld ps _ => ps_rows i ps r
   | CId T M _ _ _ => if mem r (ip_hs (ist_plan i)) then [] else norm (ientry_facts (ifind T M r))
   | CNone => rows_of r (ist_db i)
-  | CIx m => rfacts m r
+  | CIx m _ => rfacts m r
   end.
 
 Lemma ps_rows_spec : forall i ps Po r, ist_cplan i = Plan.cplan_of (ist_prog i) -> ghost_ok i ps Po ->
@@ -301,19 +301,19 @@ Qed.
 Lemma ist_rows_spec : forall i r, ist_ok i -> ist_rows i r = rows_of r (ist_db i).
 Proof.
   intros i r [Hp [Hi [Hw Hc]]]. unfold ist_rows.
-  destruct (ist_c i) as [| ps Po | T M chd Po K | m]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) | |].
+  destruct (ist_c i) as [| ps Po | T M chd Po K | m bs]; [reflexivity | exact (ps_rows_spec i ps Po r Hp Hc) | |].
   - destruct Hc as [_ [ps [Pg [G [Hd [_ [_ [_ [_ [HA _]]]]]]]]]].
     rewrite <- (ps_rows_spec i ps Pg r Hp G). unfold ps_rows. rewrite Hd.
     rewrite (ifind_ag T M (ps_map ps) r HA). reflexivity.
-  - destruct Hc as [Ss Hm]. destruct (Hm r) as [Sr Ir].
+  - destruct Hc as [Ss [Hm _]]. destruct (Hm r) as [Sr Ir].
     apply fsorted_unique; [exact Sr | apply sorted_filter, Ss |]. intros f. rewrite Ir, rows_of_iff. reflexivity.
 Qed.
 
 (** ** An index of a state: each relation's facts
 
-    After a tick through generated code ([GirServer.cst_after]) the state
-    carries only this ([CIx]), kept up to date from each tick's delta, so
-    that [ist_rows] does not scan the state. *)
+    After a tick through generated code ([GirServer.cst_after]), [CIx]
+    holds the relation rows read by [ist_rows] and the buckets read by
+    [ist_first]. Both are patched from the tick's delta. *)
 
 Definition ix_build (s : db) : rmap :=
   fold_left (fun m r => rm_set m r (rows_of r s)) (fact_rels s) (RMap.empty rentry).
@@ -324,7 +324,7 @@ Definition ix_upd (m : rmap) (adds dels : db) : rmap :=
 
 (** The index of a state's next state, from its delta. *)
 Definition ix_next (i : ist) (adds dels : db) : rmap :=
-  ix_upd (match ist_c i with CIx m => m | _ => ix_build (ist_db i) end) adds dels.
+  ix_upd (match ist_c i with CIx m _ => m | _ => ix_build (ist_db i) end) adds dels.
 
 (** Each relation's facts in an index. *)
 Definition ix_ag (m : rmap) (s : db) : Prop :=
@@ -541,14 +541,23 @@ Definition ist_first (i : ist) (r : rel) (a : list value) : db :=
   match ist_c i with
   | CId T M _ _ _ =>
       if mem r (ip_hs (ist_plan i)) then [] else efirst (ifind T M r) (first_key (r,a))
+  | CIx m (rs, by_key) =>
+      if mem r rs then mget by_key (first_key (r,a))
+      else filter (fun f => value_eqb (first_key f) (first_key (r,a))) (rfacts m r)
   | _ => filter (fun f => value_eqb (first_key f) (first_key (r,a))) (ist_rows i r)
   end.
 
 Lemma ist_first_in : forall i r a b, ist_ok i ->
   In (r,b) (ist_first i r a) <-> In (r,b) (ist_rows i r) /\ first_key (r,b) = first_key (r,a).
 Proof.
-  intros i r a b O. unfold ist_first. destruct (ist_c i) as [|ps Po|T M ch Po K|m] eqn:E.
-  1,2,4: rewrite filter_In; split; intros [I H]; split; try exact I;
+  intros i r a b O. unfold ist_first. destruct (ist_c i) as [|ps Po|T M ch Po K|m [rs by_key]] eqn:E.
+  4: { pose proof O as [_ [_ [_ C]]]. unfold carry_ok in C. rewrite E in C.
+       destruct C as [_ [A B]]. unfold ist_rows. rewrite E. destruct (mem r rs) eqn:R.
+       - apply mem_iff in R. specialize (B (r,b) (first_key (r,a)) R).
+         change (In (r,b) (mget by_key (first_key (r,a))) <-> In (r,b) (ist_db i) /\ first_key (r,b) = first_key (r,a)) in B.
+         rewrite B, (proj2 (A r)). cbn. tauto.
+       - rewrite filter_In, value_eqb_iff. reflexivity. }
+  1,2: rewrite filter_In; split; intros [I H]; split; try exact I;
     [apply value_eqb_eq, H | rewrite H; unfold value_eqb; destruct (value_eq_dec _ _); congruence].
   unfold ist_rows. rewrite E. destruct (mem r (ip_hs (ist_plan i))); [simpl; tauto |].
   rewrite (proj1 (norm_spec _)). apply efirst_in.

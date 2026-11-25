@@ -19,7 +19,7 @@
     [SymbolsWasm] composes these with the Wasm module's theorems. *)
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
 From OC Require Import Types Order Expr Rules Safety Semantics Termination IncrProof Symbols
-  Plan Gir GirGen GirCarried GirSkip GirSkipW GirIndex GirOrder.
+  Plan Gir GirGen GirCarried GirSkip GirSkipW GirIndex GirOrder GirDeltaOrder.
 Import ListNotations.
 
 (** ** The program's state relations are the renamed program's *)
@@ -141,5 +141,25 @@ Qed.
 
 End Gir.
 
+(** On the ordered symbol path, rules may read a relation derived from an
+    input before scanning the state. The host registers the resulting
+    codec only when its relation slots match the server's. *)
+Definition gens_input_order sg fuel p := gens_by false sg fuel (iord_prog p).
+
+Corollary gens_input_tick_spec : forall sg,
+  (forall v, sg (sg v) = v) -> (forall w, (String.length w <= 7)%nat -> sg (VStr w) = VInt (pack w)) ->
+  forall fuel p C ps g t s inputs t' adds dels outs,
+  gens_input_order sg fuel p = Some (C, ps, g) -> StronglySorted flt s ->
+  crepw fuel (ix_prog ps) t (norm (map (rnf sg C) s)) ->
+  genc_tick g t (ix_strip (map (rnf sg C) inputs)) = Some (t', adds, dels, outs) ->
+  exists s', tick fuel p s inputs = Some (s', norm (map (rnf sg C) outs)) /\
+    crepw fuel (ix_prog ps) t' (norm (map (rnf sg C) s')) /\
+    norm (map (rnf sg C) adds) = Rules.fresh s' s /\ norm (map (rnf sg C) dels) = Rules.fresh s s'.
+Proof.
+  intros sg I K fuel p C ps g t s inputs t' adds dels outs G S T R.
+  rewrite <- (tick_iord_prog fuel p s inputs S). exact (gens_tick_spec sg I K false _ _ _ _ _ _ _ _ _ _ _ _ G S T R).
+Qed.
+
 Print Assumptions gens_tick_spec.
 Print Assumptions gens_load_spec.
+Print Assumptions gens_input_tick_spec.

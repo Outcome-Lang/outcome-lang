@@ -30,6 +30,86 @@ trap goes to a new instance, and `OL_WASM_SKIP=proved` runs the proved
 module only, ticking on the interpreter elsewhere ("The skip path's host
 glue, proved", below).
 
+### Friendzi compiler and host measurements (2026-11-25)
+
+The symbol-enabled skip generator can now start a join with rows derived
+from the current input. For example, a request for one player can bind
+the key before the rule reads the player table. `SymbolsGir.gens_input_tick_spec`
+proves that the reordered GIR tick gives the original program's outputs
+and state changes. The host checks that the generated module has the
+relation slots the server expects before selecting it.
+
+The server also maintains a first-column index for each relation with a
+declared key starting at column zero. A compiled write updates the affected
+buckets, and uniqueness checks for a composite key compare the remaining
+columns within that bucket. A full snapshot reads the current relation
+tables on demand. A tick with an empty delta shares the old snapshot.
+`GirServer.ist_after_keys_spec` proves that the resulting state equals
+applying the delta to the previous state.
+
+On the first lobby's eighth join, the `at` relation grew from 81 rows
+in the 10-lobby run to 401 in the 50-lobby run. Its uniqueness check read
+one row in either case. The corresponding `pname` relation grew from
+71 to 351 rows, while its lobby bucket held eight in both runs.
+
+With eight rows per first key, looking up a bucket in a 400-row relation
+took 0.054 µs versus 4.40 µs for a scan. At 2,000 rows it took 0.12 µs
+versus 23.9 µs. These are isolated `ist_first` calls on the extracted
+runtime, with 10,000 lookups per run, cycling through every group and one
+missing key. Both paths returned the same rows. Times are medians of three runs.
+
+The comparison used `fzprof friendzi.ol L 8 2`, eight players per lobby
+and two rounds, with an in-memory database. The Wasm runs used
+`OL_WASM_SKIP=1 OL_WASM_SYMBOLS=1 OL_WASM_DELTA=0 OL_WASM_FUSE=0`.
+All backends used `FZ_INCR=1 FZ_NOSHARE=1 FZ_NOPROVE=1`.
+The baseline was `75c6b1f`. The SHA-256 of the Friendzi fixture was
+`4a7469d215a2f70306aa15b60b18d68e09e7981f1e6cd9e5d440ad195e6053b4`.
+
+Median cumulative tick time, in milliseconds, after the proof and runtime
+builds finished. Each backend ran on the same pinned CPU, with backend
+order rotated across launches. The regular trace had five launches.
+Three more with `FZ_FORCE_SNAPSHOT=1` included reading the resulting
+state on every tick. Tick time excludes validation, persistence and
+delivery. The harness also reads the previous state outside that timer.
+
+| Lobbies | Events | Snapshot read inside tick timer | Wasm at `75c6b1f` | Updated Wasm | Incremental interpreter |
+|---:|---:|---|---:|---:|---:|
+| 10 | 280 | On demand | 35.2 | 34.7 | 40.5 |
+| 50 | 1,378 | On demand | 364.7 | 329.7 | 375.2 |
+| 10 | 280 | Every event | 35.1 | 37.0 | 49.7 |
+| 50 | 1,378 | Every event | 377.1 | 341.5 | 672.4 |
+
+At 50 lobbies, the updated Wasm took less tick time than the baseline in
+all five paired runs and less than the interpreter in four of five. The
+median join fell from 249 to 213 µs (interpreter 195 µs), and report
+from 317 to 267 µs (interpreter 215 µs). Open took 227 µs in updated Wasm
+and 381 µs in the interpreter. In this fixture, 160 of 320 reports changed
+state. A report that leaves state unchanged can still evaluate rules.
+The median wall time for setup and both rounds, including validation,
+was 6.32 s in the old Wasm, 6.33 s in the updated Wasm and 6.58 s in
+the interpreter. At 10 lobbies the difference between Wasm builds was
+smaller than the run-to-run spread.
+
+The instrumented module (`OL_WASM_VARIANT=p`) used an estimated
+81,129,856 instructions at 10 lobbies, down from 82,519,596 (1.7%).
+At 50 lobbies the estimate fell from 1,146,249,424 to 1,113,854,081 (2.8%).
+Separate runs with `OL_GEN=check FZ_INCR=check` compared state and outputs
+on every event. All 280 ticks at 10 lobbies, 438 at 20, and 1,378 at 50
+ran through the generated module and agreed with the reference.
+
+A separate experiment kept every eligible per-lobby collection between
+ticks. At 50 lobbies that raised the estimated instruction count from
+1.146 to 1.226 billion and raised the number of memory reclaims from
+5 to 209. The benchmarked compiler leaves that optimization out.
+
+Ledger exercises a different path. At `75c6b1f`, the `ledger-change 1000`
+trace with `OL_WASM_SKIP=1 OL_WASM_DELTA=1` used `gendak` and maintained
+two of four aggregates.
+With 100,000 rows the two reads after a change took 81.0 and 79.5 ms.
+The incremental interpreter took 9.1 µs at both positions. These are
+medians of 11 cycles from one launch per backend. Count and sum already
+have compiled stores. Minimum and maximum still rebuild after a write.
+
 ### Gap table at perf/speed cdda046
 
 Trace average per tick (us), N=1000: 100k rows for tally, ledger, feed and

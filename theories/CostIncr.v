@@ -164,7 +164,7 @@ Qed.
 
 Definition ist_start_c (i : ist) : nat :=
   match ist_c i with
-  | CNone | CIx _ => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
+  | CNone | CIx _ _ => 3 + sorted_c (ist_db i) + db_okb_c (decls (ist_prog i)) (ist_db i) + build_rmap_c (ist_db i)
   | _ => 1
   end.
 

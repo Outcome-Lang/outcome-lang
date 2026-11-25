@@ -719,7 +719,7 @@ Extraction "runtime/core/oc_core.ml"
   Codec.event_to_cd Codec.event_of_cd
   pl_tick quiet_part quiet_glob globals_of tick_d canon prep crels
   itick iplan_of pst_init pst_db ist_new ist_new_secondary GirServer.gst_new_config ist_with ist_tick ist_prog GirRetain.retain_prog
-  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried share_step snap_step msgs_for key_step answers_rows
+  cst_new cst_set cst_tick cst_db cst_prog cst_fuel cst_rows cst_carried GirServer.ist_after share_step snap_step msgs_for key_step answers_rows
   citick cplan_of plan_out compile_rule exec cbody fact_cmp_def
   grid_plan_out grid_rexec grid_prepare grid_exec grid_lookup grid_axis grid_cell
   CostAnalysis.dep_keys_upto
@@ -730,7 +730,7 @@ Extraction "runtime/core/oc_core.ml"
   gen gen_run gen_tick ir_exec_ref run_prog geval
   genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
   genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by GirOrder.genwo GirOrder.genwo_sts GirOrder.genwo_by GirOrder.ord_prog GirDelta.gend GirDelta.gend_sts GirDelta.gendx GirDelta.gendx_sts GirDeltaOrder.gendo GirDeltaOrder.gendo_sts GirDeltaOrder.gendo_prog GirDeltaOrder.iord_prog GirDeltaAgg.genda GirDeltaAgg.genda_sts GirDeltaAgg.gendak GirDeltaAgg.gendak_sts GirDeltaAgg.genda_prog GirDeltaAgg.saggs GirDeltaPage.gendko GirDeltaPage.gendko_sts GirDeltaPage.gendk_sts GirDeltaPage.gendko_pages gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
-  Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.orp SymbolsDelta.gends_by
+  Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.gens_input_order SymbolsGir.orp SymbolsDelta.gends_by
   GirWasmEndToEndW.wasm_compile_w GirWasmSkipWFused.wasm_compile_wf GirWasmSkipWFused.genwxf_checked GirWasmSkipWFused.fshape_ok GirWasmSkipWFused.fuse_gc
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n

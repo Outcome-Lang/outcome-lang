@@ -25,35 +25,183 @@
     on the next tick, and changes nothing. *)
 
 From Stdlib Require Import ZArith String List Bool Lia Sorting.Sorted.
-From OC Require Import Types Order Expr Rules Safety Semantics Outcomes IncrProof IncrState Carried.
+From OC Require Import Types Order Expr Rules Safety Semantics Outcomes Incr IncrProof IncrState Carried.
 From OC Require Import Gir GirFacts GirGen GirProof GirCarried GirInPlace GirFrame GirSkip GirSkipW GirIndex GirOrder GirDeltaSub GirDelta GirDeltaOrder.
 From OC Require Import GirDeltaPage GirDeltaPageTick GirDeltaAgg GirDeltaAggTick.
 Import ListNotations.
 
 (** ** A tick's new carried state, from its delta *)
 
+(** A compiled tick has already patched each changed relation in [ix_next].
+    Build a requested whole-state snapshot from those roots. The closure
+    captures only the current map, so a run without snapshots cannot retain
+    a chain of previous states. *)
+Definition ix_names (m : rmap) :=
+  sort_rels (RMap.fold (fun k _ acc => match k with VStr r => r :: acc | _ => acc end) m []).
+
+Definition ix_snapshot (m : rmap) : drows :=
+  Rows (flat_map (rfacts m) (ix_names m)).
+
+Lemma sort_rels_strict : forall rs, StronglySorted slt (sort_rels rs).
+Proof.
+  assert (I : forall x l, StronglySorted slt l -> StronglySorted slt (ins_rel x l)).
+  { intros x l S. induction S as [|y l S IH F]; cbn [ins_rel].
+    - repeat constructor.
+    - destruct (str_cmp x y) eqn:C.
+      + constructor; assumption.
+      + constructor; [constructor; assumption |]. constructor; [exact C |].
+        eapply Forall_impl; [|exact F]. intros z Y. exact (str_cmp_trans _ _ _ C Y).
+      + constructor; [exact IH |]. apply Forall_forall. intros z Z.
+        apply ins_rel_In in Z as [<- | Z].
+        * unfold slt. rewrite str_cmp_antisym, C. reflexivity.
+        * rewrite Forall_forall in F. exact (F z Z). }
+  intros rs. unfold sort_rels.
+  generalize (@SSorted_nil rel slt). generalize (@nil rel) as acc.
+  induction rs as [|r rs IH]; intros acc S; cbn; auto.
+Qed.
+
+Lemma ix_snapshot_spec : forall m s, ix_ag m s -> StronglySorted flt s ->
+  rows_force (ix_snapshot m) = s.
+Proof.
+  intros m s A S. cbn [ix_snapshot rows_force]. rewrite flat_map_concat_map.
+  assert (R : forall r f, In f (rfacts m r) -> fst f = r).
+  { intros r f F. apply (proj2 (A r)) in F. tauto. }
+  apply fsorted_unique; [apply blocks_sorted; [apply sort_rels_strict |] |exact S |].
+  - intros r _. split; [exact (proj1 (A r)) | apply R].
+  - intros f. rewrite blocks_in by (intros; eapply R; eauto).
+    split; [intros [_ F]; apply (proj2 (A (fst f))) in F; tauto |].
+    intros F. assert (Here : In f (rfacts m (fst f))) by (apply (proj2 (A (fst f))); auto).
+    split; [|exact Here]. unfold ix_names. apply sort_rels_In, fold_keys_in.
+    intro E. unfold rfacts in Here. rewrite E in Here. exact Here.
+Qed.
+
+(** Index only relations with a declared key starting at column zero. A
+    changed fact patches one bucket. Deleting its last row drops the key. *)
+Definition set_bucket (k : value) (fs : db) (m : VMap.t db) :=
+  match fs with [] => VMap.remove k m | _ => VMap.add k fs m end.
+
+Lemma get_set_bucket : forall k fs m x, mget (set_bucket k fs m) x =
+  if value_eq_dec k x then fs else mget m x.
+Proof.
+  intros k [|f fs] m x; [|apply mget_add]. unfold set_bucket, mget. rewrite VMapF.remove_o.
+  destruct (VMap.E.eq_dec k x), (value_eq_dec k x); try reflexivity; congruence.
+Qed.
+
+Definition edit_bucket (rs : list rel) (add : bool) (m : VMap.t db) (f : fact) :=
+  if mem (fst f) rs then
+    let k := first_key f in
+    let old := mget m k in
+    set_bucket k (if add then fst (merge [f] old) else filter (fun g => negb (fact_eqb f g)) old) m
+  else m.
+
+Lemma edit_bucket_ag : forall rs add m f (P : fact -> Prop), buckets_ag (rs,m) P ->
+  buckets_ag (rs, edit_bucket rs add m f)
+    (fun g => if add then f = g \/ P g else P g /\ f <> g).
+Proof.
+  intros rs add m f P A g k R.
+  change (In g (mget (edit_bucket rs add m f) k) <-> (if add then f = g \/ P g else P g /\ f <> g) /\ first_key g = k).
+  specialize (A g k R). change (In g (mget m k) <-> P g /\ first_key g = k) in A.
+  unfold edit_bucket. destruct (mem (fst f) rs) eqn:M.
+  - rewrite get_set_bucket. destruct (value_eq_dec (first_key f) k) as [E|E].
+    + subst k. destruct add.
+      * rewrite (proj1 (merge_spec _ _)), A. cbn. intuition congruence.
+      * rewrite filter_In, A, negb_true_iff. unfold fact_eqb. destruct (fact_eq_dec f g); intuition congruence.
+    + destruct add; intuition congruence.
+  - assert (f <> g) by (intro Eq; subst f; assert (mem (fst g) rs = true) by (apply mem_iff; exact R); congruence).
+    destruct add; tauto.
+Qed.
+
+Lemma edit_buckets_ag : forall rs add fs m (P : fact -> Prop), buckets_ag (rs,m) P ->
+  buckets_ag (rs, fold_left (edit_bucket rs add) fs m)
+    (fun g => if add then In g fs \/ P g else P g /\ ~ In g fs).
+Proof.
+  intros rs add fs. induction fs as [|f fs IH]; intros m P A.
+  - intros g k R. specialize (A g k R). destruct add; cbn in *; tauto.
+  - specialize (IH _ _ (edit_bucket_ag rs add m f P A)).
+    intros g k R. specialize (IH g k R). destruct add; cbn in *; tauto.
+Qed.
+
+Definition build_buckets (rs : list rel) (store : drows) : first_buckets :=
+  (* The state is sorted. In reverse order each insertion is at the front
+     of its bucket, including when every row has the same first key. *)
+  (rs, match rs with [] => VMap.empty db | _ => fold_left (edit_bucket rs true) (rev_append (rows_force store) []) (VMap.empty db) end).
+
+Definition start_buckets (keys : list key) (i : ist) : first_buckets :=
+  match ist_c i with
+  | CIx _ bs => bs
+  | _ =>
+      let rs := sort_rels (map fst (filter (fun k => match snd k with 0 :: _ => true | _ => false end) keys)) in
+      build_buckets rs (ist_store i)
+  end.
+
+Definition next_buckets (bs : first_buckets) (adds dels : db) : first_buckets :=
+  let '(rs,m) := bs in
+  match rs with [] => bs | _ => (rs, fold_left (edit_bucket rs true) adds (fold_left (edit_bucket rs false) dels m)) end.
+
+Lemma build_buckets_ag : forall rs store, buckets_ag (build_buckets rs store) (fun f => In f (rows_force store)).
+Proof.
+  intros [|r rs] store; [intros f k [] |].
+  assert (A : buckets_ag (r :: rs, VMap.empty db) (fun _ => False)).
+  { intros f k R. change (In f (mget (VMap.empty db) k) <-> False /\ first_key f = k). rewrite mget_empty. cbn. tauto. }
+  pose proof (edit_buckets_ag _ true (rev_append (rows_force store) []) _ _ A) as B.
+  intros f k R. specialize (B f k R). cbn [build_buckets fst snd] in B |- *.
+  assert (I : In f (rev_append (rows_force store) []) <-> In f (rows_force store))
+    by (rewrite <- rev_alt, <- in_rev; reflexivity).
+  rewrite I in B. tauto.
+Qed.
+
+Lemma start_buckets_ag : forall keys i, ist_ok i -> buckets_ag (start_buckets keys i) (fun f => In f (ist_db i)).
+Proof.
+  intros keys i [_ [_ [_ C]]]. unfold start_buckets. destruct (ist_c i);
+    try apply build_buckets_ag. exact (proj2 (proj2 C)).
+Qed.
+
+Lemma next_buckets_ag : forall bs s adds dels, buckets_ag bs (fun f => In f s) ->
+  StronglySorted flt s -> StronglySorted flt dels ->
+  buckets_ag (next_buckets bs adds dels) (fun f => In f (apply_delta s adds dels)).
+Proof.
+  intros [[|r rs] m] s adds dels A S D; [intros f k [] |].
+  pose proof (edit_buckets_ag _ false dels _ _ A) as B.
+  pose proof (edit_buckets_ag _ true adds _ _ B) as C.
+  intros f k R. specialize (C f k R). rewrite (apply_delta_in _ _ _ _ S D). exact C.
+Qed.
+
 (** The state after a tick that gained [adds] and lost [dels]; it carries
     an index of each relation's facts ([CIx], [Carried.ix_next]), kept from
     the delta, so reading a relation does not scan the state. *)
-Definition ist_after (i : ist) (adds dels : db) : ist :=
-  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ist_topk i) (ready_rows (apply_delta (ist_db i) adds dels)) (CIx (ix_next i adds dels))
+Definition ist_after_keys (keys : list key) (i : ist) (adds dels : db) : ist :=
+  let m := ix_next i adds dels in
+  let bs := next_buckets (start_buckets keys i) adds dels in
+  mk_ist (ist_cplan i) (ist_icp i) (ist_fuel i) (ist_wf i) (ist_ids i) (ist_sbudget i) [] [] (ist_topk i) (state_view (ist_store i) (ix_snapshot m) adds dels) (CIx m bs)
     (ist_aconf i) AggTick.acache_empty.
 
-Lemma ist_after_spec : forall i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
+Definition ist_after := ist_after_keys [].
+
+Lemma ist_after_keys_spec : forall keys i adds dels, ist_ok i -> StronglySorted flt (ist_db i) ->
   StronglySorted flt adds -> StronglySorted flt dels ->
-  ist_ok (ist_after i adds dels) /\ ist_prog (ist_after i adds dels) = ist_prog i /\
-  ist_fuel (ist_after i adds dels) = ist_fuel i /\ ist_db (ist_after i adds dels) = apply_delta (ist_db i) adds dels.
+  ist_ok (ist_after_keys keys i adds dels) /\ ist_prog (ist_after_keys keys i adds dels) = ist_prog i /\
+  ist_fuel (ist_after_keys keys i adds dels) = ist_fuel i /\ ist_db (ist_after_keys keys i adds dels) = apply_delta (ist_db i) adds dels.
 Proof.
-  intros i adds dels [Hp [Hi [Hw Hc]]] Ss Sa Sd. unfold ist_ok, ist_after, ist_prog, ist_plan in *. cbn [ist_cplan ist_icp ist_wf ist_c ist_db ist_fuel].
-  split; [| auto]. split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
-  cbn [carry_ok ist_db]. split; [apply apply_delta_sorted; assumption |].
-  apply ix_upd_ag; [| exact Ss | exact Sa | exact Sd].
-  destruct (ist_c i) eqn:E; try exact (ix_build_ag _ Ss).
-  destruct Hc as [_ Hm]. exact Hm.
+  intros keys i adds dels O Ss Sa Sd. pose proof O as [Hp [Hi [Hw Hc]]].
+  assert (A : ix_ag (ix_next i adds dels) (apply_delta (ist_db i) adds dels)).
+  { apply ix_upd_ag; [|exact Ss |exact Sa |exact Sd].
+    destruct (ist_c i) eqn:E; try exact (ix_build_ag _ Ss). exact (proj1 (proj2 Hc)). }
+  assert (S : StronglySorted flt (apply_delta (ist_db i) adds dels)) by (apply apply_delta_sorted; assumption).
+  assert (D : ist_db (ist_after_keys keys i adds dels) = apply_delta (ist_db i) adds dels).
+  { unfold ist_db, ist_after_keys. cbn [ist_store]. destruct adds, dels;
+      try apply (ix_snapshot_spec _ _ A S).
+    cbn [state_view]. destruct (rows_force (ist_store i)); reflexivity. }
+  split; [|auto]. split; [exact Hp |]. split; [exact Hi |]. split; [exact Hw |].
+  change (let s := ist_db (ist_after_keys keys i adds dels) in StronglySorted flt s /\ ix_ag (ix_next i adds dels) s /\
+          buckets_ag (next_buckets (start_buckets keys i) adds dels) (fun f => In f s)).
+  rewrite D. split; [exact S |]. split; [exact A |]. apply next_buckets_ag; auto using start_buckets_ag.
 Qed.
 
+Definition ist_after_spec := ist_after_keys_spec [].
+Print Assumptions ist_after_keys_spec.
+
 Definition cst_after (c : cst) (adds dels : db) : cst :=
-  let i' := ist_after (cs_ist c) adds dels in
+  let i' := ist_after_keys (cs_keys c) (cs_ist c) adds dels in
   mk_cst i' (cs_viewers c) (tick_views c i' adds dels) (cs_keys c) (tick_kok c i' adds).
 
 Lemma cst_after_spec : forall c inputs s' outs adds dels, cst_ok c -> kinv c ->
@@ -64,9 +212,9 @@ Lemma cst_after_spec : forall c inputs s' outs adds dels, cst_ok c -> kinv c ->
   cst_fuel (cst_after c adds dels) = cst_fuel c.
 Proof.
   intros c inputs s' outs adds dels Hc Hk Ht So Ha Hd.
-  set (i' := ist_after (cs_ist c) adds dels).
+  set (i' := ist_after_keys (cs_keys c) (cs_ist c) adds dels).
   pose proof (tick_sorted' _ _ _ _ _ _ Ht) as Sn.
-  destruct (ist_after_spec (cs_ist c) adds dels (proj1 Hc) So ltac:(rewrite Ha; apply fresh_sorted, Sn)
+  destruct (ist_after_keys_spec (cs_keys c) (cs_ist c) adds dels (proj1 Hc) So ltac:(rewrite Ha; apply fresh_sorted, Sn)
               ltac:(rewrite Hd; apply fresh_sorted, So)) as [O [P [F D]]].
   fold i' in O, P, F, D.
   assert (D' : ist_db i' = s').
