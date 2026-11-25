@@ -411,6 +411,15 @@
  (action (setenv OL_GEN check (setenv OL_WASM_SKIP proved (run %{exe:wasm_skip.exe})))))
 
 (test
+ (name wasm_extrema)
+ (modules wasm_extrema)
+ (libraries oc_core ollang olc zarith gir_hook wasmrt girwasm)
+ (action
+  (setenv OL_GEN check (setenv OL_GEN_KIND w (setenv OL_WASM_SKIP 1 (setenv OL_WASM_DELTA 1 (setenv OL_WASM_EXTREMA 1
+   (progn (setenv OL_WASM_PAGE 0 (run %{test}))
+          (setenv OL_WASM_PAGE 1 (setenv OL_WASM_RECLAIM 1 (run %{test})))))))))))
+
+(test
  (name wasm_delta_select)
  (modules wasm_delta_select)
  (libraries oc_core ollang olc wasmrt girwasm)

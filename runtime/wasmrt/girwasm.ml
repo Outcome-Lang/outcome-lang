@@ -1905,6 +1905,9 @@ let symbols_on = skip_on && Sys.getenv_opt "OL_WASM_SYMBOLS" = Some "1"
 
 type symbols = { sy_tab : Wasmsym.t; sy_cols : (string * int) list; sy_k : C.gcodec }
 
+type store_layout = { states : int; outputs : int; public_slots : int; module_slots : int }
+type carried_adapter = Symbols of symbols | Extrema of store_layout
+
 (* OL_WASM_SYMBOLS_DIAG=2: [Symbols.refine]'s rounds, each rule's reasons
    ([Symbols.rule_bad]: the columns it makes the analysis give up) *)
 let symbols_diag (p : C.prog) =
@@ -1934,7 +1937,7 @@ let prepare_symbols ?(order = true) ?cache_dir (p : C.prog) (fuel : int) =
         if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then
           Printf.eprintf "wasm symbols: %d columns: %s\n%!" (List.length cols)
             (String.concat " " (List.map (fun (r, i) -> Printf.sprintf "%s.%d" r i) cols));
-        Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k }, proved_only) in
+        Ok (k, compiled, Some (Symbols { sy_tab = tab; sy_cols = cols; sy_k = k }), proved_only) in
       let without_symbols () =
         if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols: none";
         prepare_carried ?cache_dir (C.ix_prog (C.orp order p)) k in
@@ -1975,7 +1978,7 @@ let prepare_delta_symbols ?cache_dir ~(kk : bool) (p : C.prog) (fuel : int) (k :
         Error "symbols: the renamed program's overlay code has other relations"
       else
         let* compiled = compile_carried ?cache_dir (C.gendo_prog ps) ks in
-        Ok (k, compiled, Some { sy_tab = tab; sy_cols = cols; sy_k = k }, proved_only)
+        Ok (k, compiled, Some (Symbols { sy_tab = tab; sy_cols = cols; sy_k = k }), proved_only)
   | _ ->
       if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" = Some "2" then symbols_diag p;
       if Sys.getenv_opt "OL_WASM_SYMBOLS_DIAG" <> None then prerr_endline "wasm symbols (gend): none";
@@ -1995,11 +1998,58 @@ let symbols_carried (s : symbols) (c : carried) : carried =
     dump = (fun tabs -> match c.dump tabs with Some rs -> guard (fun rs -> Some (sts rs)) rs | None -> None);
     memory = c.memory }
 
+(* Real state relations occupy the same prefix in both codecs. Hidden
+   tables have no input, dump or delta rows. Native table markers travel
+   directly between the caller and the instance that issued them. *)
+let extrema_carried s (c : carried) =
+  let project src dst rows =
+    let real = C.firstn s.states rows and hidden = C.skipn s.states rows in
+    if List.length rows = src && List.for_all ((=) []) hidden then
+      Some (real @ List.init (dst - s.states) (fun _ -> []))
+    else None in
+  let public = project s.module_slots s.public_slots in
+  { load = (fun rows -> Option.bind (project s.public_slots s.module_slots rows) c.load);
+    dump = (fun tabs -> Option.bind (c.dump tabs) public);
+    step = (fun facts tabs -> Option.bind (c.step facts tabs) (fun (rows, marks) ->
+      let out = C.firstn s.outputs rows and deltas = C.skipn s.outputs rows in
+      match public (C.firstn s.module_slots deltas), public (C.skipn s.module_slots deltas) with
+      | Some adds, Some dels -> Some (out @ adds @ dels, marks)
+      | _ -> None));
+    memory = c.memory }
+
+(* The ordered-store generator is experimental until the extrema suffix
+   and its composition have a refinement proof. The standard generator
+   remains the reference and handles uncovered shapes or layouts. *)
+let extrema_on = agg_on && not skip_strict && not proved_only && Sys.getenv_opt "OL_WASM_EXTREMA" = Some "1"
+
+let with_extrema ?cache_dir p fuel k ordinary =
+  if not extrema_on then ordinary () else
+  let candidate =
+    let ( let* ) = Option.bind in
+    let* m = C.gen_extreme page_on fuel p in
+    if k.C.gk_rels <> m.C.gk_rels || k.C.gk_outs <> m.C.gk_outs then None else
+      let names = C.states_of p in
+      let states = List.length names in
+      let prefix codec = C.firstn states codec.C.gk_states in
+      if prefix k <> prefix m || List.sort compare (prefix m) <> List.sort compare names then None else
+      let* sts = C.extreme_sts page_on fuel p in
+      let layout = { states; outputs = List.length k.C.gk_outs;
+        public_slots = List.length k.C.gk_states; module_slots = List.length m.C.gk_states } in
+      Some (m, sts, layout) in
+  match candidate with
+  | None -> ordinary ()
+  | Some (m, sts, layout) ->
+      match compile_carried ?cache_dir ~sts (C.extreme_prog p) m with
+      | Ok compiled -> Ok (k, compiled, Some (Extrema layout), false)
+      | Error why when why = carried_code_refusal -> ordinary ()
+      | Error why -> Error why
+
 (* A new instance of [prepared], registered in the active Gir_hook context. *)
-let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, sym, proved) =
+let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, adapter, proved) =
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
   let* instance = instantiate_carried ~sandbox ?fault ?max_memory ~proved compiled in
-  let instance = match sym with None -> instance | Some s -> symbols_carried s instance in
+  let instance = match adapter with None -> instance | Some (Symbols s) -> symbols_carried s instance
+    | Some (Extrema s) -> extrema_carried s instance in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)
@@ -2204,13 +2254,14 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
   else if skip_strict && (delta_on || symbols_on) then
     Error "OL_WASM_SKIP=proved: OL_WASM_DELTA / OL_WASM_SYMBOLS select a module no theorem covers"
   else if delta_on then
-    let prep kk k = if symbols_on then prepare_delta_symbols ?cache_dir ~kk p fuel k
-                    else prepare_carried ?cache_dir (C.gendo_prog p) k in
+    let prep kk k = with_extrema ?cache_dir p fuel k (fun () ->
+      if symbols_on then prepare_delta_symbols ?cache_dir ~kk p fuel k
+      else prepare_carried ?cache_dir (C.gendo_prog p) k) in
     (* Aggregate stores take priority. Symbol renaming covers the two delta generators below. *)
     match (if agg_on && C.saggs p <> [] then C.gmode fuel p (if page_on then C.KAK else C.KA) else None) with
     | Some (k, _) ->
         let sts = if page_on then C.gendak_sts fuel p else C.genda_sts p in
-        prepare_carried ?cache_dir ?sts (C.genda_prog p) k
+        with_extrema ?cache_dir p fuel k (fun () -> prepare_carried ?cache_dir ?sts (C.genda_prog p) k)
     | None ->
     match (if page_on then C.gendko fuel p else None) with
     | Some k -> prep true k

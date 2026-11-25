@@ -107,8 +107,57 @@ trace with `OL_WASM_SKIP=1 OL_WASM_DELTA=1` used `gendak` and maintained
 two of four aggregates.
 With 100,000 rows the two reads after a change took 81.0 and 79.5 ms.
 The incremental interpreter took 9.1 µs at both positions. These are
-medians of 11 cycles from one launch per backend. Count and sum already
-have compiled stores. Minimum and maximum still rebuild after a write.
+medians of 11 cycles from one launch per backend. In that run, the compiler
+maintained count and sum and rebuilt minimum and maximum after a write.
+
+### Incremental grouped minimum and maximum on Ledger (2026-11-25)
+
+With `OL_WASM_SKIP=1 OL_WASM_DELTA=1 OL_WASM_EXTREMA=1`, the compiled
+module maintains all four Ledger aggregates. For each minimum or maximum,
+it orders the source rows by group, amount and the remaining source
+columns. Two lines with the same amount have separate entries. On a write
+it updates the index and the stored answers for the touched groups. If a
+group has *d* rows in its deletion overlay, the next answer can be found
+by looking at at most *d* + 1 base rows at the corresponding end and the
+overlay rows for that group. A read uses the stored answer.
+
+The generator accepts a single integer grouping column and an integer
+amount from one unfiltered state relation. It can run alongside the
+existing count, sum and ordered-page stores. The strict proved profile
+uses its existing generator. Rocq checks preservation of the contributor
+index across updates and compaction, the deletion-window bound at either
+end, and the relation between the aggregate fold and the extreme amount.
+The refinement proof connecting the generated head updates and load to
+the complete tick remains open.
+
+The comparison uses `appbench wasm ledger-change 1000` and
+`appbench incr ledger-change 1000`. The fixture has 1,000 accounts with 100 lines
+each. It changes one amount, reads the account, restores the amount,
+reads again, then attempts two invalid writes. Both Wasm configurations
+use the same extracted binary, with `OL_WASM_FUSE=0`. Each launch checks
+the output, state and deltas against the reference before timing, checks
+every timed output, and verifies that the trace restores the initial state.
+
+Times are in microseconds. Each column is the median of three launches
+on the same pinned CPU after the builds finished, with the backend order
+rotated. The first four rows use the harness's per-position timing
+(`APPBENCH_TICK_US=1`, 11 samples per launch). The last row uses separately
+timed batches of all six events.
+
+| Ledger operation | Wasm, extrema off | Wasm, extrema on | Incremental interpreter |
+|---|---:|---:|---:|
+| Change one amount | 90.1 | 68.2 | 6.9 |
+| Read after change | 79,542 | 3.1 | 9.1 |
+| Restore amount | 27,550 | 68.9 | 6.9 |
+| Read after restore | 79,791 | 3.8 | 9.1 |
+| Whole trace, average per event | 37,141 | 34.4 | 7.2 |
+
+With 100 lines per account throughout, the compiled amount change took
+6.9 µs at 10 accounts and 11.0 µs at 100 accounts (one additional launch
+at each size). Updating a single group's head still merges tables
+containing every group's head. The count and sum stores also rebuild
+their head tables on changes. These are candidates for the remaining
+write cost.
 
 ### Gap table at perf/speed cdda046
 

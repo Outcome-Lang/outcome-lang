@@ -552,7 +552,7 @@ Theorem genda_by_tick_spec : forall fuel p g t s inputs t' adds dels outs,
   exists s', tick fuel p s inputs = Some (s', outs) /\ crepa fuel p t' s' /\ adds = fresh s' s /\ dels = fresh s s'.
 Proof.
   intros fuel p g t s inputs t' adds dels outs Hg Hc Hstep.
-  unfold crepa in Hc |- *. unfold genda_by in Hg. cbv zeta in Hg.
+  unfold crepa in Hc |- *. unfold genda_by, genda_with in Hg. cbv zeta in Hg.
   set (l := saggs p) in *. assert (El : l = saggs p) by reflexivity. clearbody l.
   assert (Hl : l = [] \/ l <> []) by (destruct l; [left; reflexivity | right; discriminate]).
   destruct Hl as [Hl | Hl].
@@ -1546,7 +1546,7 @@ Theorem genda_by_load_spec : forall fuel p g s t,
   genc_load g s = Some t -> crepa fuel p t s.
 Proof.
   intros fuel p g s t Hg Ss Hsr Hld.
-  unfold crepa. unfold genda_by in Hg. cbv zeta in Hg.
+  unfold crepa. unfold genda_by, genda_with in Hg. cbv zeta in Hg.
   set (l := saggs p) in *. assert (El : l = saggs p) by reflexivity. clearbody l.
   assert (Hl : l = [] \/ l <> []) by (destruct l; [left; reflexivity | right; discriminate]).
   destruct Hl as [Hl | Hl].

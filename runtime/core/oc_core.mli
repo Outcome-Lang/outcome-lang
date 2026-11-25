@@ -10758,6 +10758,10 @@ val kstrata :
   int -> reldecl list -> (pspec0 * kglob) list -> mstate -> rule list list ->
   mstate option
 
+val ordered_next :
+  int -> leaf list -> ty list -> ty list -> int -> int -> int -> int -> int
+  -> int -> ge list
+
 val knext : pspec0 -> int -> int -> int -> int -> int -> int -> ge list
 
 val knexts : (pspec0 * (int * int)) list -> int -> int -> ge list
@@ -10963,6 +10967,13 @@ val oeqb : (int * int) option -> (int * int) option -> bool
 val apart_b : nglob list -> bool
 
 val ne_tab : int -> ge
+
+val genda_with :
+  bool -> (sagg -> ty list -> ty list -> ty list -> ty -> gv option -> aglob
+  -> int -> ge list option) -> (sagg -> ty list -> ty list -> ty list -> ty
+  -> gv option -> int -> ((rel * ty list) * int) list -> int -> ge list
+  option) -> sagg list -> (int -> prog -> gcodec option) -> int -> prog ->
+  gcodec option
 
 val genda_by : (int -> prog -> gcodec option) -> int -> prog -> gcodec option
 
@@ -13468,3 +13479,51 @@ val fshape_ok : gcodec -> bool
 val genwxf_checked : int -> prog -> gcodec option
 
 val wasm_compile_wf : int -> prog -> wasm_program option
+
+type extreme = { ex_max : bool; ex_columns : leaf list; ex_types : ty list }
+
+val contributor_tuple : string list -> expr -> bool
+
+val extreme_kind : fkind -> (bool * bool) option
+
+val extreme_columns : int -> int -> int -> leaf list
+
+val extreme_of : reldecl list -> sagg -> extreme option
+
+val extreme_stores : prog -> sagg list
+
+val int : Big_int_Z.big_int -> ge
+
+val one_less : ge -> ge
+
+val one_more : ge -> ge
+
+val size0 : ge -> ge
+
+val item : ge -> ge -> ge
+
+val eq : ge -> ge -> ge
+
+val head_row : int -> ge -> ge
+
+val extreme_heads : bool -> int -> int -> ge
+
+val extreme_range : int -> int -> ge -> ge -> ge
+
+val extreme_base_window : bool -> int -> int -> int -> ge
+
+val extreme_patch : extreme -> int -> int -> ge
+
+val extreme_step :
+  reldecl list -> sagg -> ty list -> ty list -> ty list -> ty -> gv option ->
+  aglob -> int -> ge list option
+
+val extreme_load :
+  reldecl list -> sagg -> ty list -> ty list -> ty list -> ty -> gv option ->
+  int -> ((rel * ty list) * int) list -> int -> ge list option
+
+val gen_extreme : bool -> int -> prog -> gcodec option
+
+val extreme_prog : prog -> prog
+
+val extreme_sts : bool -> int -> prog -> ty list list option

@@ -379,8 +379,9 @@ let engine backend p initial f =
          module of GirWasmEntry.wasm_compile, as the server's proved profile *)
       (* gend's code [k] (gendko's when [kk]); with OL_WASM_SYMBOLS=1, that
          code of the renamed program under [k] (Girwasm.prepare_delta_symbols) *)
-      let prep_delta kk k = if Girwasm.symbols_on then Girwasm.prepare_delta_symbols ~kk p fuel k
-                            else Girwasm.prepare_carried (C.gendo_prog p) k in
+      let prep_delta kk k = Girwasm.with_extrema p fuel k (fun () ->
+        if Girwasm.symbols_on then Girwasm.prepare_delta_symbols ~kk p fuel k
+        else Girwasm.prepare_carried (C.gendo_prog p) k) in
       let k, prepared = if Girwasm.theorem_profile then
           (match C.wasm_compile fuel p with
            | Some w -> w.C.wp_code, Girwasm.prepare_carried ~theorem:w p w.C.wp_code
@@ -417,7 +418,8 @@ let engine backend p initial f =
              (* with OL_WASM_PAGE=0, GirDeltaAgg.genda (stores on gendo's code) *)
              (match (if served > 0 then (if Girwasm.page_on then C.gendak fuel p else C.genda fuel p) else None) with
               | Some k -> Printf.printf "APPBENCH_DELTA code=%s\n%!" (if Girwasm.page_on then "gendak" else "genda");
-                  k, Girwasm.prepare_carried ?sts:(if Girwasm.page_on then C.gendak_sts fuel p else C.genda_sts p) (C.genda_prog p) k
+                  k, Girwasm.with_extrema p fuel k (fun () -> Girwasm.prepare_carried
+                    ?sts:(if Girwasm.page_on then C.gendak_sts fuel p else C.genda_sts p) (C.genda_prog p) k)
               | None ->
               match (if Girwasm.page_on then C.gendko fuel p else None) with
               | Some k -> Printf.printf "APPBENCH_DELTA code=gendko\n%!";
@@ -460,6 +462,11 @@ let engine backend p initial f =
         else match C.genh_checked fuel p with
           | Some k -> k, Girwasm.prepare_carried p k
           | None -> raise (Refused "genh_checked does not cover this program") in
+      (match prepared with Ok (_, _, Some (Girwasm.Extrema _), _) ->
+         let stores = List.filter (fun a -> match C.sa_fk a with
+           | C.FMin _ | C.FMax _ -> true | _ -> false) (C.extreme_stores p) in
+         Printf.printf "APPBENCH_EXTREMA served=%d\n%!" (List.length stores)
+       | _ -> ());
       (match Result.bind prepared (fun x -> Girwasm.register_prepared x) with
        | Ok () -> () | Error e -> raise (Refused e));
       List.iter (fun (kind,code) ->

@@ -300,6 +300,8 @@ theories/GirDeltaPageTick.v
 theories/GirDeltaAggSem.v
 theories/GirDeltaAggCode.v
 theories/GirDeltaAgg.v
+theories/GirDeltaExtrema.v
+theories/GirDeltaExtremaProof.v
 theories/GirDeltaAggProof.v
 theories/GirDeltaAggTick.v
 theories/GirServer.v

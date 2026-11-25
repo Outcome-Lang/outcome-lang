@@ -58,6 +58,7 @@ From OC Require Codec.
 From OC Require Symbols SymbolsGir SymbolsDelta.
 From OC Require GirWasmEndToEndW GirWasmSkipWFused.
 From OC Require GirDeltaAgg.
+From OC Require GirDeltaExtrema.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -734,4 +735,5 @@ Extraction "runtime/core/oc_core.ml"
   GirWasmEndToEndW.wasm_compile_w GirWasmSkipWFused.wasm_compile_wf GirWasmSkipWFused.genwxf_checked GirWasmSkipWFused.fshape_ok GirWasmSkipWFused.fuse_gc
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
-  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p.
+  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p
+  GirDeltaExtrema.gen_extreme GirDeltaExtrema.extreme_sts GirDeltaExtrema.extreme_prog GirDeltaExtrema.extreme_stores.

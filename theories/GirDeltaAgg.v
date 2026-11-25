@@ -418,8 +418,11 @@ Definition ne_tab (g : nat) : ge := XIf (XPrim (PBin OEq) [XPrim PLen [XGlob g];
     cached heads, the flags row, the delta states' overlays), and its step
     returns the outputs, then per carried table its added rows, its removed
     rows and its next table, as gend's does. *)
-Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog) : option gcodec :=
-  let l := saggs p in
+Definition genda_with
+    (overlays : bool)
+    (step_store : sagg -> list ty -> list ty -> list ty -> ty -> option gv -> aglob -> nat -> option (list ge))
+    (load_store : sagg -> list ty -> list ty -> list ty -> ty -> option gv -> nat -> list (rel * list ty * nat) -> nat -> option (list ge))
+    (l : list sagg) (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog) : option gcodec :=
   match l with
   | [] => bgen fuel p
   | _ =>
@@ -431,7 +434,8 @@ Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog
   let K := gk_states g' in let nc := length K in
   let no := length (gk_outs g') in
   let st := states_of q in let k := length st in let m := length (wheads q) in let DS := delta_states q in
-  let ns := 2 * length l in
+  let width := if overlays then 4 else 2 in
+  let ns := width * length l in
   let ri := lk0 (combine R (seq 0 n)) in
   let sj := lk0 (combine st (seq 0 k)) in
   let ovi := fun r => k + m + 1 + 2 * dindex DS r in
@@ -466,7 +470,7 @@ Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog
               Some (mk_nglob N ts (length (snd nps)) c ad dl (n + jN) (if mem N DS then Some (n + ovi N, S (n + ovi N)) else None) nw nwo))
             (negs (sh_rest (sa_sh a))));
          if (match ngs with [] => false | _ => mem P DS end) then None else
-         Some (mk_aglob (map ri ([sa_A a; sa_h a] ++ sa_src a)) dP aP (n + jP) (n + nc + 2 * i) (S (n + nc + 2 * i)) ngs)) lia);
+         Some (mk_aglob (map ri ([sa_A a; sa_h a] ++ sa_src a)) dP aP (n + jP) (n + nc + width * i) (S (n + nc + width * i)) ngs)) lia);
     (* each fold head's input rows: its carried [H] *)
     let Q := map (fun iag => (ri (sa_h (snd (fst iag))), ne_tab (ag_H (snd iag)))) (combine lia ags) in
     let Rp := map (fun iag => (ri (sa_h (snd (fst iag))), XGlob (ag_H (snd iag)))) (combine lia ags) in
@@ -487,11 +491,12 @@ Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog
          do kv <- a_types D a;
          let zrow := match sa_zero a with Some c => enc c | None => None end in
          do hts <- cols D (sa_h a);
-         do code <- sgen a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + length sb);
+         do code <- step_store a tsP (fst kv) hts (snd kv) zrow ag (n + nc + S ns + nd + length sb);
          Some (sb ++ code)) (combine lia ags) (Some []);
-    let bases := map (fun iag => fold_left (fun acc ag => acc + sgen_len) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
+    let bases := map (fun iag => fold_left (fun acc ag => acc + (if overlays then 15 else sgen_len)) (firstn (fst (fst iag)) ags) (n + nc + S ns + nd)) (combine lia ags) in
     let snext := flat_map (fun bx => let b := fst bx in let ag := snd bx in
-                             [XGlob (b + 8); XGlob (b + 9)]) (combine bases ags) in
+                             if overlays then [XGlob (b + 11); XGlob (b + 12); XGlob (b + 13); XGlob (b + 14)]
+                             else [XGlob (b + 8); XGlob (b + 9)]) (combine bases ags) in
     let vs := map (vsh Q (n + nc) (S ns)) in
     let step := mk_gprog ([XIf (ne_any (flat_map ag_qin ags)) XBail (XConst GU)] ++ vmapr Q Rp (n + nc) (S ns) ds ++ sfx)
                   (XTup (vs (firstn no items) ++ vs (firstn nc (skipn no items)) ++ nils ns
@@ -508,11 +513,13 @@ Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog
          let zrow := match sa_zero a with Some c => enc c | None => None end in
          do qNs <- all_some (map (fun nps => option_map (fun ts => (fst nps, ts, sj (fst nps))) (cols D (fst nps))) (negs (sh_rest (sa_sh a))));
          do hts <- cols D (sa_h a);
-         do code <- lgen a tsP (fst kv) hts (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
+         do code <- load_store a tsP (fst kv) hts (snd kv) zrow (sj P) qNs (nc + ns + nl + length sb);
          Some (sb ++ code)) lia (Some []);
-    let lbases := map (fun ia => fold_left (fun acc a => acc + lgen_len (length (negs (sh_rest (sa_sh a))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
+    let lbases := map (fun ia => fold_left (fun acc a => acc + (if overlays then 2 + lgen_len (length (negs (sh_rest (sa_sh a)))) else lgen_len (length (negs (sh_rest (sa_sh a)))))) (firstn (fst ia) l) (nc + ns + nl)) lia in
     let lnext := flat_map (fun bx => let b := fst bx in let a := snd bx in
-                             [XGlob (b + length (negs (sh_rest (sa_sh a))) + 2); XGlob (b + length (negs (sh_rest (sa_sh a))) + 3)])
+                             let i := b + length (negs (sh_rest (sa_sh a))) in
+                             if overlays then [XGlob (i + 2); XGlob (i + 3); XGlob (i + 5); XGlob (i + 6)]
+                             else [XGlob (i + 2); XGlob (i + 3)])
                           (combine lbases l) in
     let load := mk_gprog (map (vsh [] nc ns) lds ++ lsfx) (XTup (map (vsh [] nc ns) litems ++ lnext)) in
     let dump := mk_gprog [] (XTup (ditems ++ nils ns)) in
@@ -520,6 +527,9 @@ Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog
   | _, _, _, _ => None
   end
   end.
+
+Definition genda_by (bgen : nat -> prog -> option gcodec) (fuel : nat) (p : prog) :=
+  genda_with false sgen lgen (saggs p) bgen fuel p.
 
 (** On gendo's code. *)
 Definition genda (fuel : nat) (p : prog) : option gcodec := genda_by gendo fuel p.

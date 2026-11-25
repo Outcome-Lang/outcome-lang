@@ -237,7 +237,7 @@ Proof.
   assert (QL : forall l k, nth_error (G ++ l) (length G + k) = nth_error l k) by (intros; apply nth_len).
   assert (QL0 : forall l, nth_error (G ++ l) (length G) = nth_error l 0) by (intros l; rewrite <- (QL l 0); f_equal; lia).
   assert (Q : forall l x v, nth_error G x = Some v -> nth_error (G ++ l) x = Some v) by (intros l x v Hx; apply nth_error_app_l, Hx).
-  unfold knext in Hu. cbv zeta in Hu.
+  unfold knext, ordered_next in Hu. cbv zeta in Hu.
   step_def Hu v0 E0. step_def Hu v1 E1. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v2 E2. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
   step_def Hu v3 E3. rewrite <- !app_assoc in Hu. cbn [app] in Hu.
