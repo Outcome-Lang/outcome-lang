@@ -2062,12 +2062,15 @@ let with_extrema ?cache_dir p fuel k ordinary =
       | Error why when why = carried_code_refusal -> ordinary ()
       | Error why -> Error why
 
+let instantiate_prepared ?sandbox ?fault ?max_memory (_, compiled, adapter, proved) =
+  let* instance = instantiate_carried ?sandbox ?fault ?max_memory ~proved compiled in
+  Ok (match adapter with None -> instance | Some (Symbols s) -> symbols_carried s instance
+    | Some (Extrema s) | Some (Access (s,_)) -> store_carried s instance)
+
 (* A new instance of [prepared], registered in the active Gir_hook context. *)
-let register_prepared ?(sandbox = false) ?fault ?max_memory (k, compiled, adapter, proved) =
+let register_prepared ?(sandbox = false) ?fault ?max_memory ((k, _, _, _) as prepared) =
   let sandbox = sandbox || Sys.getenv_opt "OL_SANDBOX_WASM" = Some "checked" in
-  let* instance = instantiate_carried ~sandbox ?fault ?max_memory ~proved compiled in
-  let instance = match adapter with None -> instance | Some (Symbols s) -> symbols_carried s instance
-    | Some (Extrema s) | Some (Access (s,_)) -> store_carried s instance in
+  let* instance = instantiate_prepared ~sandbox ?fault ?max_memory prepared in
   Gir_hook.register Gir_hook.Load (Obj.repr k.C.gk_load)
     (fun x -> Obj.repr (instance.load (Obj.obj x)));
   Gir_hook.register Gir_hook.Step (Obj.repr k.C.gk_step)

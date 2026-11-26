@@ -38,16 +38,27 @@ let rec globs acc = function
   | XProj (_,_,a) | XInl a | XInr a -> globs acc a
   | XVar _ | XConst _ | XNil | XBail -> acc
 
+(* Wasmtime's wasmparser accepts up to 1,000 flattened parameters per function. *)
+let max_function_params = 1_000
+let used_globals gs d =
+  let count = List.length gs in
+  List.sort compare (List.filter (fun g -> g < count) (globs [] d))
+let param_count gs used =
+  List.fold_left (fun n g -> n + nflat (fst (List.nth gs g))) 0 used
+
 (* Compile definitions as separate functions. Each receives only the globals
    it reads. This bounds temporary-local growth and leaves their initial values
    zero, exactly as in a fresh Wasm function. The enclosing entry retains just
    the definition results; primitives still use the extracted compiler. *)
 let rec call lib db gs d c =
+  let used = used_globals gs d in
+  if param_count gs used > max_function_params then expression lib db gs d c
+  else outline lib db gs used d c
+and outline lib db gs used d c =
   let started = Sys.time () in
   let trace = Sys.getenv_opt "OL_WASM_COMPILE_TRACE" = Some "1" in
   let bytes = if trace then String.length (Marshal.to_string d [Marshal.No_sharing]) else 0 in
   if trace && bytes > 5000 then Printf.eprintf "WASM expression start %d bytes, %.1fs CPU\n%!" bytes started;
-  let used = List.sort compare (List.filter (fun g -> g < List.length gs) (globs [] d)) in
   let bindings,params,args,_ = List.fold_left (fun (bs,ps,args,n) g ->
     let t,k = List.nth gs g in
     (g,(t,n))::bs, ps @ flat0 t, args @ get_vars k (nflat t), n+nflat t)
@@ -586,9 +597,9 @@ let definition ?memo index lib db gs d c =
   match memo with
   | None -> plain ()
   | Some m ->
-    let used = List.sort compare (List.filter (fun g -> g < List.length gs) (globs [] d)) in
+    let used = used_globals gs d in
     (* keys over the outlined function's parameters, in [call]'s order *)
-    let _,keys = List.fold_left (fun (n,keys) g ->
+    let np,keys = List.fold_left (fun (n,keys) g ->
       let t,_ = List.nth gs g in
       let key = match t with
         | YRef _ -> if g >= m.m_ni && g < m.m_ni + m.m_ns then Some [KVer (g - m.m_ni)] else None
@@ -597,7 +608,7 @@ let definition ?memo index lib db gs d c =
         | _ -> Some (List.mapi (fun j vt -> KWord (vt,n+j)) (flat0 t)) in
       n + nflat t, key :: keys) (0,[]) used in
     let keys = List.rev keys in
-    if impure d || List.mem None keys then (m.m_skipped <- m.m_skipped + 1; plain ()) else
+    if np > max_function_params || impure d || List.mem None keys then (m.m_skipped <- m.m_skipped + 1; plain ()) else
     let keys_per = List.map Option.get keys in
     let keys = List.concat keys_per in
     let ngs = List.length gs in
@@ -631,7 +642,11 @@ let definition ?memo index lib db gs d c =
     let dplan,compiled = match dplan with
       | None -> None, None
       | Some ((a,b),_,_) ->
-          (match call lib db (gs @ [YA (YT [a;b]),0; YB,0]) (Delta_plan.rewrite ngs (ngs+1) d) c with
+          let keyed_globals = gs @ [YA (YT [a;b]),0; YB,0] in
+          let keyed = Delta_plan.rewrite ngs (ngs+1) d in
+          let captures = used_globals keyed_globals keyed in
+          if param_count keyed_globals captures > max_function_params then None, None else
+          (match outline lib db keyed_globals captures keyed c with
            | Some ((t,code),c) ->
                (match List.rev code with
                 | ICall ix :: _ :: _ :: _ :: rest -> dplan, Some ((t,List.rev rest @ [ICall ix]),c)
@@ -642,7 +657,7 @@ let definition ?memo index lib db gs d c =
                None, None) in
     let* (t,code),c = match compiled with
       | Some r -> Some r
-      | None -> call lib db gs d c in
+      | None -> outline lib db gs used d c in
     let rflat = flat0 t in
     let args,inner = match List.rev code with
       | ICall ix :: rest -> List.rev rest, ix
@@ -652,7 +667,7 @@ let definition ?memo index lib db gs d c =
       let k,c = fresh0 t c in
       Some ((gs @ [t,k], code @ set_vars k (nflat t)),c) end else
     let params = List.concat_map (fun g -> flat0 (fst (List.nth gs g))) used in
-    let np = List.length params and nr = List.length rflat in
+    let nr = List.length rflat in
     let sp = np and valid = np + 1 and hp = np + 2 and k = np + 3 in
     let entry = Big_int_Z.add_big_int m.m_dir (z (8 * index)) in
     (* slot: key words (an array: pointer then length), then result words, 8 bytes each *)

@@ -57,10 +57,11 @@ let prepare fuel prog =
       let b = match !module_dir with
         | Some dir -> load dir fuel prog
         | None ->
-            let k = generate fuel prog in
-            let compiled = require (Girwasm.compile_carried prog k) in
+            let ((k, _, _, _) as prepared) = require (
+              if Girwasm.skip_on then Girwasm.prepare_server prog fuel
+              else Girwasm.prepare_carried prog (generate fuel prog)) in
             { inputs=k.C.gk_rels; states=k.C.gk_states; outputs=k.C.gk_outs;
-              instantiate=(fun () -> Girwasm.instantiate_carried compiled) } in
+              instantiate=(fun () -> Girwasm.instantiate_prepared prepared) } in
       programs := (prog,fuel,b) :: !programs;
       b
 type context = { plan : blueprint; instance : Girwasm.carried;

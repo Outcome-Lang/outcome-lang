@@ -62,6 +62,28 @@ let compiler_checks prog =
     let k,c = C.fresh0 ty c in
     gs := !gs @ [ty,k]; state := c) g.C.gc_prog.C.gp_defs;
   print_endline "desktop_wasm: fast compiler instructions and state match extraction"
+
+let wide_definition_checks () =
+  let open C in
+  let ok = function Ok x -> x | Error e -> failwith e in
+  let check n =
+    (* Each input vector supplies two Wasm arguments (address and length). *)
+    let names = List.init n (fun i -> "input" ^ string_of_int i) in
+    let decl rrole rname = { rname; rrole; rcols=[TList TInt] } in
+    let prog = { decls=decl Output "out" :: List.map (decl Input) names; strata=[]; next_rules=[] } in
+    let captures = XTup (List.init n (fun i -> XGlob i)) in
+    let last = XProj (n, n-1, captures) in
+    let gp = { gp_defs=[last]; gp_main=XTup [XGlob n] } in
+    let g = { gc_prog=gp; gc_rels=names; gc_outs=["out"]; gc_states=[] } in
+    let bytes, ins, outs = ok (Girwasm.tick_module prog g) in
+    let instance = ok (Wasmrt.instantiate (ok (Wasmrt.compile bytes))) in
+    let tick = ok (Girwasm.tick_fn instance ins outs) in
+    let rows = [[VCons (vi n, VNil)]] in
+    let inputs = List.init n (fun i -> if i = n-1 then rows else []) in
+    if tick inputs <> Some [rows] then failwith "wide definition lost its last input"
+  in
+  List.iter check [500; 501]
+
 let codec_checks () =
   let module W = Wasmio.Structured in
   let schema = [[C.TSum (C.TUnit,C.TProd (C.TBool,C.TList (C.TProd (C.TStr,C.TInt))))]] in
@@ -96,6 +118,7 @@ let codec_checks () =
 let () =
   if not Wasmrt.available then (print_endline "desktop_wasm: skipped (build with Wasmtime)"; exit 0);
   local_checks ();
+  wide_definition_checks ();
   codec_checks ();
   Desktop_engine.mode := Desktop_engine.Check;
   let p = Elab.compile source in

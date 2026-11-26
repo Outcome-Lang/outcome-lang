@@ -131,6 +131,12 @@ compares every result and carried-state dump with the native reference. A trap
 invalidates the instance and fails the tick; the desktop engine never silently
 falls back to native execution.
 
+To run an unbundled `.olapp` through the incremental Wasm compiler, set
+`OL_DESKTOP_BACKEND=wasm`, `OL_WASM_SKIP=1` and `OL_WASM_DELTA=1` before
+starting `ol-desktop APP.olapp`. The host compiles the client and terminal
+programs on first use. A prebuilt `.olapp.wasm/` directory selects its
+packaged modules.
+
 The GUI-independent compiler is `ol-wasm APP.olapp [DIRECTORY]`. Use
 `ol-wasm --prepare APP.olapp DIRECTORY` to prepare the native Wasmtime cache on
 another platform without regenerating portable modules. Module filenames bind
