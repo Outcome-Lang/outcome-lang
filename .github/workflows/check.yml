@@ -27,6 +27,17 @@ jobs:
         with:
           node-version: '22'
       - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
+      - name: Install the pinned Wasmtime C API for runtime tests
+        run: |
+          version=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          sha=$(sed -n 's/^ARG WASMTIME_SHA256=//p' docker/wasmrt/Dockerfile)
+          release="wasmtime-v${version}-x86_64-linux-c-api"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${version}/${release}.tar.xz"
+          echo "$sha  wasmtime.tar.xz" | sha256sum -c -
+          tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
+          echo "$version" > "$release/VERSION"
+          echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: '5.3'
