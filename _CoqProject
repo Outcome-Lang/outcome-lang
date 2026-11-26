@@ -7,6 +7,8 @@ theories/Delegation.v
 theories/Order.v
 theories/Crypto.v
 theories/Expr.v
+theories/ByteTable.v
+theories/BoundedIter.v
 theories/Cost.v
 theories/Bound.v
 theories/DbSize.v
@@ -132,6 +134,7 @@ theories/WasmClosureKeys.v
 theories/WasmClosureMain.v
 theories/WasmClosureSetupAll.v
 theories/WasmClosureInst.v
+theories/WasmByte.v
 theories/WasmLib.v
 theories/Gir.v
 theories/GirWasm.v

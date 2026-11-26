@@ -66993,6 +66993,18 @@ let f_cmp_ss =
     0))) :: ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     0)))) :: ((ICall (Stdlib.Int.succ 0)) :: (IExtendS :: [])))))) }
 
+(** val f_byte_at : func **)
+
+let f_byte_at =
+  { fn_params = (I32 :: (I32 :: (I64 :: []))); fn_results = (I64 :: []);
+    fn_locals = []; fn_body = ((ILocalGet (Stdlib.Int.succ (Stdlib.Int.succ
+    0))) :: ((ILocalGet (Stdlib.Int.succ 0)) :: (IExtendU :: ((IRel (I64,
+    RLtU)) :: ((IIf0 ((Some I64), ((ILocalGet 0) :: ((ILocalGet
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))) :: (IWrap :: ((IBin (I32,
+    BAdd0)) :: ((ILoad (I32, (Some (P8, SX_U)),
+    Big_int_Z.zero_big_int)) :: (IExtendU :: [])))))), ((IConst (I64,
+    (Big_int_Z.minus_big_int Big_int_Z.unit_big_int))) :: []))) :: []))))) }
+
 (** val ins_list_setup : Big_int_Z.big_int -> instr list **)
 
 let ins_list_setup sz0 =
@@ -67883,6 +67895,22 @@ let st_inst p ats =
                  | YL _ ->
                    (match l1 with
                     | [] -> listeq_st p ats
+                    | _ :: _ -> None)
+                 | _ -> None))
+           | _ -> None))
+     | OByte ->
+       (match ats with
+        | [] -> None
+        | g :: l0 ->
+          (match g with
+           | YS ->
+             (match l0 with
+              | [] -> None
+              | g0 :: l1 ->
+                (match g0 with
+                 | YI ->
+                   (match l1 with
+                    | [] -> Some (YI, f_byte_at)
                     | _ :: _ -> None)
                  | _ -> None))
            | _ -> None))
@@ -74830,6 +74858,35 @@ let fuse_lines_count ni p =
 
 let fuse_count ni p =
   reach_prog ni (fuse_lines_count ni p)
+
+(** val fits_byte : Big_int_Z.big_int -> bool **)
+
+let fits_byte x =
+  (&&) (Z.leb Big_int_Z.zero_big_int x)
+    (Z.ltb x (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))))))))
+
+(** val pack_bytes : Big_int_Z.big_int list -> string option **)
+
+let pack_bytes xs =
+  if forallb fits_byte xs
+  then Some
+         ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+           (List.map (fun x -> ascii_of_nat (Z.to_nat x)) xs))
+  else None
+
+(** val iter_template : int -> 'a1 -> ('a1 -> 'a1) -> ('a1 -> 'a1) -> 'a1 **)
+
+let rec iter_template n0 finish test advance =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> finish)
+    (fun k0 -> test (advance (iter_template k0 finish test advance)))
+    n0
 
 type wire =
 | WBytes of char list

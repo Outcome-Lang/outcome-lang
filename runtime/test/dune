@@ -365,6 +365,11 @@
  (libraries oc_core ollang zarith unix))
 
 (test
+ (name bounded_kernels)
+ (modules bounded_kernels)
+ (libraries oc_core ollang zarith))
+
+(test
  (name proof_prefetch)
  (modules proof_prefetch)
  (libraries oc_core ollang zarith unix))

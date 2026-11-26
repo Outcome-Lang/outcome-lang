@@ -117,4 +117,16 @@ eventually waiting(id, s) => done(id) by s + 10 on clock.
     run([ol, "gen", "wasm", str(live), "--sandbox", "--strict"], ok=False, why="outside the HTTP sandbox profile")
     live.unlink()
     run([verify, str(live_wasm)], why="1 next properties")
+    kernel = root / "kernel.ol"
+    kernel.write_text('''input request(rid:int, method:str, path:str)
+output response(rid:int, status:int, ctype:str, body:str)
+answers request(rid) by response(rid).
+fn advance(n:int) = bounded_iter(3, 0, i, i >= n, i + 1).
+response(rid, 200, "text/plain", show(u8_at([0, 127, 128, 255], advance(rid)))) :- request(rid, _, _).
+''')
+    kw = root / "kernel.wasm"
+    run([ol, "gen", "wasm", str(kernel), str(kw), "--sandbox", "--strict", "--memory-mib", "16"])
+    run([verify, str(kw), "--sandbox", "--memory-limit-mib", "16"], why="tick_cost=")
+    run([verify, str(kw), "--sandbox", "--memory-limit-mib", "8"], ok=False, why="exceeds the admission memory limit")
+    run([verify, str(kw), "--sandbox", "--tick-limit", "1"], ok=False, why="exceeds the admission tick limit")
 print("artifact certificate CLI: portable verification, tampering, recomputed hashes and deterministic issuance checked")

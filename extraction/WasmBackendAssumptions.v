@@ -72,3 +72,14 @@ Print Assumptions wasm_load_sound_r.
 Print Assumptions wasm_step_sound_r.
 Print Assumptions wasm_reclaim_sound.
 Print Assumptions wasm_run_sound_r.
+
+(** Immutable byte tables and the source template for bounded iteration. *)
+From OC Require ByteTable BoundedIter WasmByte WasmLib WasmLibStFoot.
+Print Assumptions ByteTable.pack_bytes_lookup.
+Print Assumptions ByteTable.pack_bytes_size.
+Print Assumptions BoundedIter.iter_template_eval.
+Print Assumptions BoundedIter.iter_steps_bounded.
+Print Assumptions WasmByte.byte_at_spec.
+Print Assumptions WasmByte.byte_at_call.
+Print Assumptions WasmLib.byte_at_inst.
+Print Assumptions WasmLibStFoot.proved_lib_st_okF.

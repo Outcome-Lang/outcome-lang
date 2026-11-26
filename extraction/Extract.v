@@ -52,7 +52,7 @@ From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZB
 From Stdlib Require Import ZArith String List.
 From OC Require Import Types Crypto Order Expr Cost Bound DbSize TickLimit Rules Outcomes Props Surface Protocol Json Platform Replica Temporal Static Answers Cache Live Flow Parallel Share Partition PLocal Incr IncrState Carried Keep Plan Grid GridPlan IvmTick CostRule CostStratum CostNext CostIncr CostAnalysis CostCheck Gir GirGen GirSkip GirSkipW GirIndex GirOrder GirDelta GirDeltaOrder GirDeltaPage GirServer WasmCodec.
 From OC Require WasmSubEncode GirWasm GirWasmBench GirFuse GirFuseGroup GirFuseView GirFuseRespProg GirFuseFold GirFuseTab GirFuseLines GirFuseReach GirRetain WasmLib WasmGroupV WasmGroupFold WasmTabFold WasmClosure GirWasmEntry GirWasmKeepView GirWasmReclaim WasmAppendFast WasmTabFoldDense WasmAppendP WasmTabFoldP WasmGroupFoldP.
-From OC Require ShowKey GirFuseCount WasmClosure2.
+From OC Require ShowKey GirFuseCount WasmClosure2 ByteTable BoundedIter.
 From OC Require ArtifactTranslation.
 From OC Require Codec.
 From OC Require Symbols SymbolsGir SymbolsDelta.
@@ -709,6 +709,7 @@ Extraction "runtime/core/oc_core.ml"
   flow_check rule_flow flow_ok inputs_ok init_ok sink_ok lits_ok src_plab
   step after commit_count db_eqb keep_rule alt_ok unfold_rules
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
+  ByteTable.pack_bytes BoundedIter.iter_template
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l
   str_slice str_slice_chars cslice_l str_byte str_of_byte str_find str_splits str_repeat slice_l byte_l of_byte_l find_l split_l repeat_l

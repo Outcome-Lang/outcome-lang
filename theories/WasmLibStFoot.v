@@ -57,6 +57,7 @@ Proof.
         | apply WasmPrimCmpRow.cmp_pair_instF
         | apply WasmClosureInst.closure_instF_arr | apply WasmClosureInst.closure_instF_ref
         | apply WasmPrimChars.chars_instF | apply WasmPrimLower.lower_instF
+        | apply inst_okF_scalar; reflexivity
         | apply WasmPrimCmpStr.cmp_ss_instF
         | apply WasmPrimSortW.sortw_instF; [reflexivity | assumption] ].
 Qed.

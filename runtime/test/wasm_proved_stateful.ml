@@ -69,6 +69,13 @@ let () =
      state u(id: int)\n\
      output out(id: int, title: str)\n\
      out(i, s) :- t(i, s).\n" in
+  let pk, kk = check "bounded search and immutable bytes"
+    {|input probe(n: int)
+      state result(i: int, b: int)
+      output answer(i: int, b: int)
+      next result(bounded_iter(3, 0, i, u8_at([0, 128, 255], i) == n, i + 1),
+                  u8_at([0, 128, 255], n)) :- probe(n).
+      answer(i, b) :- result(i, b).|} in
   let pi, ki = check "integer replacement"
     "input add(id: int)\n\
      state t(id: int)\n\
@@ -132,6 +139,8 @@ let () =
       @ (if n mod 5 = 0 then [("del", [vi (n mod 7)])]
          else [("add", [vi (n mod 7); vs (String.make (1 + n mod 9) 'y')])])
       @ (if n mod 6 = 1 then [("ask", [vi (2000 + n)])] else [])) in
+    let probes = List.map (fun n -> ["probe", [vi n]]) [-1; 0; 1; 2; 3; 128; 255; max_int] in
+    run ~server:true "bounded search through wasm_compile" pk kk [] probes;
     let empty_events = [[("pulse", [vi 1])]; []; [("pulse", [vi 2])]; []] in
     let empty_state = [("t", [vi 99; vs "seed"]); ("u", [vi 7])] in
     List.iter (fun gap ->

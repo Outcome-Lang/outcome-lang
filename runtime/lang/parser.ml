@@ -3,7 +3,7 @@
 open Ast
 open Lexer
 
-type st = { toks : (token * pos) array; mutable i : int; slice : pos -> pos -> string }
+type st = { toks : (token * pos) array; mutable i : int; mutable expanded : int; slice : pos -> pos -> string }
 
 let peek s = fst s.toks.(s.i)
 let peek2 s = if s.i + 1 < Array.length s.toks then fst s.toks.(s.i + 1) else EOF
@@ -136,6 +136,41 @@ and parse_type s =
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
+
+(* Pack literals before elaboration, including in properties and inside modules.
+   The resulting byte expression is shared by the reference and Wasm paths. *)
+let literal_table p args =
+  match args with
+  | [{ e = EList values; pos = table_pos }; index] ->
+      let literal v = match v.e with
+        | EInt n -> n
+        | _ -> error v.pos "a u8_at table needs literal integers from 0 to 255" in
+      (match Oc_core.pack_bytes (List.map literal values) with
+       | Some bytes -> mk (ECall ("byte", [mk (EStr bytes) table_pos; index])) p
+       | None -> error table_pos "a u8_at table entry is outside 0 to 255")
+  | [{ e = ENil TyInt; pos = table_pos }; index] ->
+      mk (ECall ("byte", [mk (EStr "") table_pos; index])) p
+  | _ -> error p "u8_at expects a literal byte array and an integer index"
+
+(* Small, statically bounded loops keep a single continuation per iteration.
+   Binding the initial value outside the template evaluates it exactly once. *)
+let bounded_iter s start p args =
+  match args with
+  | [{ e = EInt limit; pos = lp }; seed; { e = EVar name; pos = np }; done_; next] ->
+      if Z.sign limit <= 0 || Z.gt limit (Z.of_int 64) then
+        error lp "bounded_iter needs a literal limit between 1 and 64";
+      (* Include expansions already counted inside these arguments. The parser
+         shares subtrees, but elaboration visits each of their occurrences. *)
+      let size = s.i + s.expanded - start in
+      let count = Z.to_int limit in
+      if size > (65536 - s.expanded) / count then
+        error lp "bounded_iter exceeds the 65536-token source expansion budget";
+      s.expanded <- s.expanded + count * size;
+      let acc = mk (EVar name) np in
+      let test rest = mk (EIf (done_, acc, rest)) done_.pos in
+      let advance rest = mk (ELet (name, next, rest)) next.pos in
+      mk (ELet (name, seed, Oc_core.iter_template count acc test advance)) p
+  | _ -> error p "expected bounded_iter(limit, initial, accumulator_name, done, next)"
 
 let rec parse_expr s =
   let p = pos s in
@@ -352,10 +387,14 @@ and parse_primary s =
   | IDENT x ->
       advance s;
       if peek s = SYM "(" then begin
+        let start = s.i + s.expanded in
         advance s;
         let args = list_until s parse_arg ")" in
         expect_sym s ")";
-        mk (ECall (x, args)) p
+        match x with
+        | "u8_at" -> literal_table p args
+        | "bounded_iter" -> bounded_iter s start p args
+        | _ -> mk (ECall (x, args)) p
       end
       else mk (EVar x) p
   | SYM "(" ->
@@ -751,7 +790,7 @@ let rec parse_decl s =
                      let name = String.trim (String.sub seg 1 (i - 1)) in
                      let ty = String.trim (String.sub seg (i + 1) (n - i - 2)) in
                      let sty =
-                       try parse_type { toks = Lexer.tokenize ty; i = 0; slice = (fun _ _ -> "") }
+                       try parse_type { toks = Lexer.tokenize ty; i = 0; expanded = 0; slice = (fun _ _ -> "") }
                        with Error _ -> error q "%s is not a type" ty
                      in
                      RParam (name, sty)
@@ -1379,8 +1418,9 @@ and relation_block s (name : string) (cols : string list) : decl list =
     advance s;
     let item = Array.to_list (Array.sub s.toks start (s.i - start)) in
     let toks = Array.of_list (relation_item name cols q item @ [ (EOF, q) ]) in
-    let sub = { toks; i = 0; slice = s.slice } in
+    let sub = { toks; i = 0; expanded = s.expanded; slice = s.slice } in
     let d = parse_decl sub in
+    s.expanded <- sub.expanded;
     if fst sub.toks.(sub.i) <> EOF then
       error (snd sub.toks.(sub.i)) "unexpected %s in %s's block" (show_token (fst sub.toks.(sub.i))) name;
     let rec allowed = function
@@ -1523,7 +1563,7 @@ let sub_state (text : string) (p : pos) : st =
         (t, if q.line = 1 then { line = p.line; col = p.col + q.col - 1 } else { q with line = p.line + q.line - 1 }))
       (Lexer.tokenize text)
   in
-  { toks; i = 0; slice = (fun _ _ -> text) }
+  { toks; i = 0; expanded = 0; slice = (fun _ _ -> text) }
 
 let at_end s what = if peek s <> EOF then error (pos s) "unexpected %s in %s" (show_token (peek s)) what
 
@@ -1940,7 +1980,7 @@ let parse_program ?(base = 0) (src : string) : decl list =
     try Lexer.tokenize src with Error (q, m) when base <> 0 -> raise (Error ({ q with line = q.line + base }, m))
   in
   let toks = if base = 0 then toks else Array.map (fun (t, (q : pos)) -> (t, { q with line = q.line + base })) toks in
-  let s = { toks; i = 0; slice } in
+  let s = { toks; i = 0; expanded = 0; slice } in
   let has_page = ref false in
   let rec loop acc =
     match (peek s, peek2 s) with

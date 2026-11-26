@@ -864,7 +864,7 @@ let surf_bin = function
 (* the names [elab_call] takes as built-ins, before the program's functions *)
 let builtin_names =
   [ "show"; "escape"; "len"; "join"; "text"; "raw"; "int"; "some"; "chars"; "lower"; "upper"; "length";
-    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
+    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "u8_at"; "bounded_iter"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
 
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin

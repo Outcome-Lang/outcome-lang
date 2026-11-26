@@ -364,6 +364,10 @@ const MUTATIONS: string[] = [
   "view w(x: str)\nw(p) :- request(_, _, p), p in chars(p).",
   "view w(x: int)\nw(k) :- request(_, _, p), k in [1, 2], k > 1.",
   "view w(x: int)\nw(k) :- w(j), k in [j + 1].",
+  "fn f(n: int) = u8_at([0, 128, 255], n).",
+  "fn f(n: int) = u8_at([256], n).",
+  "fn f(n: int) = bounded_iter(4, 0, i, i >= n, i + 1).",
+  "fn f(n: int) = bounded_iter(2, n, x, false, true).",
   "fn f(l: list<int>) = enumerate(l).",
   "fn f(l: int) = enumerate(l).",
   "fn f(x: int) = safe_div(x, 0).",
@@ -590,6 +594,13 @@ function at(src: string, needle: string, nth = 0, delta = 0): number {
 const hoverText = (h: Hover | null): string => (h?.contents as { value: string } | undefined)?.value ?? "";
 
 function features(): void {
+  const lookup = "input p(n: int)\noutput q(n: int)\nq(bounded_iter(3, 0, i, u8_at([8, 128, 255], i) == n, i + 1)) :- p(n).";
+  const search = analyze(lookup);
+  ok(search.check.errors.length === 0, "bounded table search type-checks");
+  const indices = search.occurrences.filter((o) => o.kind === "var" && o.name === "i");
+  ok(indices.length === 3 && indices.filter((o) => o.isDef).length === 1, "the accumulator binds both the guard and the advance");
+  ok(!!firstError(lookup.replace("128", "256")), "reject a table entry larger than one byte");
+  ok(!!firstError(lookup.replace("i + 1", "true")), "reject an advance of the wrong type");
   const src = readFileSync(path.join(__dirname, "../../test/fixtures/todo.ol"), "utf8");
   const doc = TextDocument.create("file:///todo.ol", "outcome-lang", 1, src);
   const a = analyze(src);

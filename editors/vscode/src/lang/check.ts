@@ -137,6 +137,8 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
     doc: "Like `slice`, counted in characters (code points, as `length` counts them); never cuts a character of valid UTF-8 in half.",
   },
   byte: { sig: "byte(s: str, i: int): int", doc: "The byte at position `i`, 0 to 255, or -1 if there is none." },
+  u8_at: { sig: "u8_at([bytes...], i: int): int", doc: "Index a compile-time byte table. Returns -1 outside the table." },
+  bounded_iter: { sig: "bounded_iter(limit, initial, accumulator, done, next)", doc: "Return the accumulator when done is true or the literal step limit (1–64) is reached." },
   from_byte: { sig: "from_byte(n: int): str", doc: "The one-byte string of `n` for 0 to 255; `\"\"` otherwise." },
   find: {
     sig: "find(s: str, sub: str, from: int = 0): int",
@@ -174,7 +176,7 @@ export const AGGREGATES = ["count", "sum", "min", "max"];
 /** The names the compiler takes as built-ins before the program's functions: a function cannot have one. */
 export const BUILTIN_NAMES = [
   "show", "escape", "len", "join", "text", "raw", "int", "some", "chars", "lower", "upper", "length",
-  "starts_with", "collect", "enumerate", "slice", "slice_chars", "byte", "from_byte", "find", "split", "repeat", "rev",
+  "starts_with", "collect", "enumerate", "slice", "slice_chars", "byte", "u8_at", "bounded_iter", "from_byte", "find", "split", "repeat", "rev",
   "sha256", "hmac_sha256", "password_hash",
 ];
 
@@ -718,6 +720,33 @@ class Checker {
       case "slice": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
       case "slice_chars": arity(3); arg(0, TStr); arg(1, TInt); arg(2, TInt); return TStr;
       case "byte": arity(2); arg(0, TStr); arg(1, TInt); return TInt;
+      case "bounded_iter": {
+        arity(5);
+        const [limit, seed, acc, done, next] = args;
+        if (limit.k !== "int" || limit.n < 1 || limit.n > 64)
+          this.fail(limit.pos, limit, "bounded_iter needs a literal limit between 1 and 64");
+        if (acc.k !== "var") this.fail(acc.pos, acc, "expected an accumulator name");
+        const t = this.elab(env, seed);
+        this.varTypes.set(acc.start, t);
+        const inner: Env = [[acc.name, t], ...env];
+        this.want(TBool, this.elab(inner, done), done);
+        this.want(t, this.elab(inner, next), next);
+        return t;
+      }
+      case "u8_at": {
+        arity(2);
+        const table = args[0];
+        if (table.k === "list") {
+          for (const v of table.es) {
+            if (v.k !== "int" || v.n < 0 || v.n > 255)
+              this.fail(v.pos, v, "a u8_at table needs literal integers from 0 to 255");
+          }
+        } else if (table.k !== "nil" || table.ty.t !== "int") {
+          this.fail(table.pos, table, "u8_at expects a literal byte array and an integer index");
+        }
+        arg(1, TInt);
+        return TInt;
+      }
       case "from_byte": arity(1); arg(0, TInt); return TStr;
       case "find":
         if (args.length !== 2 && args.length !== 3)

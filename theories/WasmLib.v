@@ -19,7 +19,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
 From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq.
-From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
+From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr WasmByte.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
@@ -187,6 +187,30 @@ Proof.
 Qed.
 
 Print Assumptions charlen_inst.
+
+Theorem byte_at_inst : forall L, inst_ok GirWasm.alloc L (PBin OByte) [YS; YI] YI WasmByte.f_byte_at.
+Proof.
+  intros L. split; [reflexivity | split; [reflexivity |]].
+  intros M k s st hp ws vs _ Hk Har Hargs.
+  destruct (rflats2 _ _ _ _ _ _ Hargs) as [w1 [w2 [v1 [v2 [-> [-> [A1 A2]]]]]]].
+  destruct (rflat_YS _ _ _ _ A1) as [p [a [-> [-> [P S]]]]].
+  destruct (rflat_YI _ _ _ _ A2) as [i [-> [-> Ri]]].
+  pose proof Har as [g [Eg [Hle [H8 [H32 Hpg]]]]].
+  assert (Ha : bytes_at (s_mem s) p (list_byte_of_string a)).
+  { rewrite <- (Z2N.id p) by lia. apply (str_at_bytes _ hp); assumption. }
+  pose proof (fun F => WasmByte.byte_at_call M k Hk F s st p _ i Ha Ri) as C.
+  rewrite list_byte_of_string_length, <- WasmByte.byte_at_spec in C.
+  assert (R : in_range (str_byte a i) = true).
+  { rewrite WasmByte.byte_at_spec. pose proof (WasmByte.at_byte_range (list_byte_of_string a) i).
+    unfold in_range, int_min, int_max. apply andb_true_iff. split; apply Z.leb_le; lia. }
+  change (prim_sem (PBin OByte) [GS a; GI i]) with
+    (if in_range (str_byte a i) then Some (GI (str_byte a i)) else None).
+  rewrite R. cbn [rev List.app]. split.
+  - apply call_spec_fuel with (N := 2%nat). intros F HF. rewrite C by lia.
+    apply (call_spec_same s st hp YI _ [V64 (wrap I64 (str_byte a i))] Har).
+    cbn [rflat]. auto.
+  - intros v _. exists 2%nat. rewrite C by lia. discriminate.
+Qed.
 
 Definition f_rowcmp_g (ts : list gty) : func := mk_func [I32; I32] [I64] [I32] [cmpb 1 0 1 2 ts].
 Definition f_roweq_g (ts : list gty) : func := mk_func [I32; I32] [I32] [I32] [cmpb 1 0 1 2 ts; IEqz I64].
@@ -797,6 +821,7 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   | PUn OChars, [YS] => Some (YL YS, WasmPrimChars.f_chars)
   (* ASCII lower case ([WasmPrimLower]) *)
   | PUn OLower, [YS] => Some (YS, WasmPrimLower.f_lower)
+  | PBin OByte, [YS; YI] => Some (YI, WasmByte.f_byte_at)
   (* a list compared with the untyped empty list ([WasmPrimListEq]) *)
   | PBin OEq, [YL _; YL _] => WasmPrimListEq.listeq_st p ats
   | _, _ => None
@@ -847,7 +872,7 @@ Proof.
         | apply WasmPrimCmp.cmp_ii_inst
         | apply WasmPrimCmpRow.cmp_pair_inst; [reflexivity | assumption]
         | apply WasmClosureInst.closure_inst_arr | apply WasmClosureInst.closure_inst_ref
-        | apply WasmPrimChars.chars_inst | apply WasmPrimLower.lower_inst
+        | apply WasmPrimChars.chars_inst | apply WasmPrimLower.lower_inst | apply byte_at_inst
         | apply WasmPrimCmpStr.cmp_ss_inst; reflexivity
         | apply WasmPrimSortW.sortw_inst; [reflexivity | assumption] ].
 Qed.

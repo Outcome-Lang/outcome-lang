@@ -119,7 +119,14 @@ class Resolver {
           this.rel(e.f);
           this.apps.push({ rel: e.f, args: e.args });
         } else this.add("fn", e.f, this.fns.has(f) ? `fn:${f}` : undefined, false);
-        this.args(scope, e.f, e.args);
+        if (f === "bounded_iter" && e.args.length === 5 && e.args[2].k === "var") {
+          const [limit, seed, acc, done, next] = e.args;
+          this.expr(scope, limit);
+          this.expr(scope, seed);
+          const inner = this.bindVar(scope, { name: e.args[2].name, start: acc.start, end: acc.end });
+          this.expr(inner, done);
+          this.expr(inner, next);
+        } else this.args(scope, e.f, e.args);
         return;
       }
       case "bin": this.expr(scope, e.a); this.expr(scope, e.b); return;

@@ -391,7 +391,7 @@
           "name": "support.function.builtin.ol"
         },
         {
-          "match": "\\b(show|escape|len|length|join|int|starts_with|chars|lower|upper|slice|slice_chars|byte|from_byte|find|split|repeat|rev|enumerate|safe_div|safe_mod|sha256|hmac_sha256|password_hash|text|raw|some|collect|count|sum|min|max)(?=\\s*\\()",
+          "match": "\\b(show|escape|len|length|join|int|starts_with|chars|lower|upper|slice|slice_chars|byte|u8_at|bounded_iter|from_byte|find|split|repeat|rev|enumerate|safe_div|safe_mod|sha256|hmac_sha256|password_hash|text|raw|some|collect|count|sum|min|max)(?=\\s*\\()",
           "name": "support.function.builtin.ol"
         },
         {

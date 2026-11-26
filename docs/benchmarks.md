@@ -49,3 +49,51 @@ The current standard desktop host is not claimed to provide that experiment's
 renderer options. Both runners preserve existing results and require a new
 name for another run. Timing without the old external scheduler is not directly
 comparable to its pinned-core historical measurements.
+
+### Unicode width lookup
+
+The immutable byte-table classifier in `std/term.ol` was compared with the
+classifier from OL `815eaea`. Both processed all 1,114,112 code points with
+the same results as OL's xterm Unicode 11 oracle. The oracle keeps OL's
+existing width of one below U+00A0 and for surrogate code points. To check
+the installed classifier, set `XTERM_DIR` as described in
+`runtime/test/term_conf/xterm_dump.js` and run these commands from the OL checkout.
+
+```sh
+node runtime/test/term_conf/widths.js --fixture > width.ol
+ol gen wasm width.ol width.wasm
+olverify width.wasm
+node runtime/test/term_conf/widths.js --check-wasm width.wasm
+```
+
+On an i5-13600KF with Node 24.13.1, the median sweep fell from 451 ms to
+181 ms across seven alternating runs. This includes encoding an input,
+running one Wasm tick and checking its output for each code point. The
+standalone module shrank from 65,257 to 11,596 bytes. The new classifier
+emitted identical bytes through the desktop primitive library and the
+certificate-producing compiler.
+
+For the application measurement, both builds used Terminol `058ed27`, the
+same compiler and Wasmtime 37.0.3 on Linux x86-64. Only `std/term.ol` changed.
+The application Wasm was byte-identical. The terminal Wasm shrank from
+1,723,535 to 1,547,612 bytes. These are median burst times across five
+alternating runs on one logical CPU with warmed incremental Wasm bundles.
+
+| Terminol workload | Previous | Byte tables |
+| --- | ---: | ---: |
+| 2,400 mixed Unicode and ANSI lines | 152.4 ms | 148.2 ms |
+| Stock 20,000-line ASCII compilation log | 1,879.1 ms | 1,882.1 ms |
+
+Run `tbench APP.olapp startup,burst` for each bundle. The stock log uses the
+default environment. For the Unicode workload, set `TB_LOG` to a file made
+with the following Python code. Keep the default 16,384-byte chunks.
+
+```python
+from pathlib import Path
+line = "Compiling 端末 日本語 🚀 e\u0301 \x1b[32mready\x1b[0m\n"
+Path("unicode-burst.txt").write_bytes((line * 2400).encode("utf-8"))
+```
+
+Separate runs with `TB_CHECK=1` and `TB_DIGEST` agreed with reference ticks
+and produced identical state and output digests across builds for all 89
+Unicode ticks and all 369 ASCII ticks.

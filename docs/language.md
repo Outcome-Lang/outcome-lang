@@ -868,6 +868,35 @@ Pure and total: every expression terminates.
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
 - Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
   may not recurse.
+- `u8_at([3, 7, 255], i)` indexes an immutable table of literal bytes. Index 0
+  returns 3. Any index outside the table returns -1. Write an
+  empty table as `nil<int>`. Packing happens at compile time. Each Wasm lookup
+  checks the index before narrowing it to a memory address and reads at most
+  one byte. The operation preserves the instance's memory and allocation pointer.
+- `bounded_iter(limit, initial, accumulator, done, next)` evaluates `initial`
+  once. It binds `accumulator` in the last two expressions. If `done` is true,
+  it returns the current value immediately. Otherwise it evaluates `next` and
+  continues. After `limit` advances it returns the last value. The limit is
+  an integer literal from 1 through 64. The accumulator can be a record.
+
+  This binary search returns the first index whose entry is at least `target`,
+  or 8 when all eight bytes are smaller. Each advance halves the remaining
+  range. Four advances suffice even for a target smaller than the first byte.
+
+  ```ol
+  fn lower_bound(target: int) =
+    let r = bounded_iter(4, (lo: 0, hi: 8), a, a.lo == a.hi,
+      let m = (a.lo + a.hi) / 2 in
+      if u8_at([3, 7, 7, 19, 33, 81, 128, 255], m) < target
+      then (lo: m + 1, hi: a.hi) else (lo: a.lo, hi: m)) in
+    r.lo.
+  ```
+
+  The compiler expands small iterations to existing `let` and `if` expressions
+  and limits their combined source expansion to 65,536 tokens per parser input.
+  The sandbox verifier recomputes the reference tick-cost bound, including
+  the cost of evaluating the guard and the step body. The Wasm host enforces
+  the configured linear-memory ceiling at runtime. See [artifact certificates](artifact-certificates.md).
 - **HTML** is a type of its own, `html`, so a page cannot take text from outside without
   escaping it. An `html` value is made from text the program itself writes (string
   literals, joined with `++` or chosen by `if`), `text(s)` (`s` escaped), `raw(s)` (`s`

@@ -12562,6 +12562,8 @@ val sortw_ready : ty list -> gty list -> bool
 
 val f_cmp_ss : func
 
+val f_byte_at : func
+
 val ins_list_setup : Big_int_Z.big_int -> instr list
 
 val ins_vec_setup : instr list
@@ -13104,6 +13106,12 @@ val count_prog : int -> gprog -> gprog
 val fuse_lines_count : int -> gprog -> gprog
 
 val fuse_count : int -> gprog -> gprog
+
+val fits_byte : Big_int_Z.big_int -> bool
+
+val pack_bytes : Big_int_Z.big_int list -> string option
+
+val iter_template : int -> 'a1 -> ('a1 -> 'a1) -> ('a1 -> 'a1) -> 'a1
 
 type wire =
 | WBytes of char list
