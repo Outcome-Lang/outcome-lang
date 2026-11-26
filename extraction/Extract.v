@@ -710,7 +710,7 @@ Extraction "runtime/core/oc_core.ml"
   step after commit_count db_eqb keep_rule alt_ok unfold_rules
   tick_local rule_local body_var blocked live resolve part_of dirty part_restrict step_d proj_head
   ByteTable.pack_bytes BoundedIter.iter_template StackFrame.counter_index
-  StackFrame.frame_get StackFrame.frame_put StackFrame.frame_for
+  StackFrame.frame_get StackFrame.frame_put StackFrame.frame_for StackFrame.recent_get StackFrame.split_get
   WasmLocalFrame.local_code
   tr_sprop tr_cols sxtr seval
   utf8_valid utf8_bytes char_count char_count_l

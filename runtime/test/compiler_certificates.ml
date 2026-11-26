@@ -12,9 +12,9 @@ let rejects name f =
   | _ -> failwith ("accepted " ^ name)
   | exception Bad _ -> ()
 let fields = function
-  | L [A "compiler-equations-1"; nodes; L rows; g; m] -> nodes,rows,g,m
+  | L [A version; nodes; L rows; g; m] when version = CC.proof_format -> nodes,rows,g,m
   | _ -> failwith "compiler proof shape"
-let rebuild nodes rows g m = L [A "compiler-equations-1";nodes;L rows;g;m]
+let rebuild nodes rows g m = L [A CC.proof_format;nodes;L rows;g;m]
 let compile source = (Elab.compile source).Elab.prog
 let verify p bytes proof = CC.verify ~steps:1_000_000 ~program:p ~artifact:bytes proof
 let bytes m = match C.encode0 m with
@@ -66,12 +66,13 @@ let () =
   rejects "another app's WASM and entire proof" (fun () -> verify p other other_proof);
   let ns = match nodes with L ns -> ns | _ -> assert false in
   rejects "cyclic value graph" (fun () -> verify p artifact
-    (rebuild (L (List.mapi (fun i x -> if i=0 then L [S "t0"; S ""; L [A "0"]] else x) ns)) rows g m));
+    (rebuild (L (List.mapi (fun i x -> if i=0 then L [S "t0"; L [A "0"]] else x) ns)) rows g m));
   rejects "unknown value constructor" (fun () -> verify p artifact
-    (rebuild (L (List.mapi (fun i -> function L [_;b;c] when i=0 -> L [S "untrusted-closure";b;c] | x -> x) ns)) rows g m));
+    (rebuild (L (List.mapi (fun i -> function L (_ :: entries) when i=0 -> L (S "unknown" :: entries) | x -> x) ns)) rows g m));
   rejects "duplicate value" (fun () -> verify p artifact (rebuild (L (ns @ [List.hd ns])) rows g m));
-  rejects "exponential data graph" (fun () -> D.of_sx (L (List.init 24 (fun i ->
-    L [S "bomb"; S ""; L (if i = 0 then [] else [S.num (i-1); S.num (i-1)])]))));
+  rejects "exponential data graph" (fun () -> D.of_sx (L [L (S "test" :: List.init 24 (fun i ->
+    L (if i = 0 then [] else [S.num (i-1); S.num (i-1)])))]));
+  rejects "empty compiler node group" (fun () -> D.of_sx (L [L [S "test"]]));
   rejects "noncanonical integer" (fun () -> D.parse_nat "00");
   rejects "noncanonical big integer" (fun () -> D.parse_big "+1");
   let pool = D.of_sx nodes in

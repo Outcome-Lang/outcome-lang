@@ -5497,10 +5497,15 @@ val pat_eqs_n : (string -> atom) -> int -> int -> pat list -> hf list
 val inst_hyps_n :
   (string -> atom) -> props -> int -> rel -> pat list -> hf list
 
-val body_hyps_n : (string -> atom) -> props -> int -> literal list -> hf list
+val key_detail : bool -> expr -> bool
+
+val key_term : (string -> atom) -> bool -> expr -> tm option
+
+val body_hyps_n :
+  (string -> atom) -> bool -> props -> int -> literal list -> hf list
 
 val head_eqs_n :
-  (string -> atom) -> (int -> atom) -> int -> expr list -> hf list
+  (string -> atom) -> bool -> (int -> atom) -> int -> expr list -> hf list
 
 val pat_arg : (string -> atom) -> pat -> tm option
 
@@ -5583,6 +5588,14 @@ val reads_same : ctx -> ctx -> expr -> bool
 val at_eq : string -> string -> hf
 
 val same_pos_hyps : ctx -> ctx -> rule -> rule -> hf list
+
+val key_pair_pass :
+  bool -> reldecl list -> props -> (rel * int list) list -> rule list -> int
+  list -> rule -> rule -> lit list option
+
+val deep_lets : int -> expr -> bool
+
+val uses_deep_lets : rule -> bool
 
 val key_pair0 :
   reldecl list -> props -> (rel * int list) list -> rule list -> int list ->
@@ -13124,6 +13137,15 @@ val frame_put :
 
 val counter_index :
   Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val recent_get :
+  (string -> 'a1 -> 'a1 -> 'a1) -> (string -> 'a1) -> (string * string) list
+  -> 'a1 -> 'a1
+
+val split_get :
+  (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) ->
+  (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) -> int -> Big_int_Z.big_int ->
+  string list -> 'a1 -> 'a1
 
 val frame_for : int -> (int -> 'a1 -> 'a1) -> 'a1 -> 'a1
 

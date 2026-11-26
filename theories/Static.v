@@ -204,21 +204,27 @@ Fixpoint pat_eqs_n (j i : nat) (ps : list pat) : list hf :=
 Definition inst_hyps_n (I : props) (j : nat) (r : rel) (ps : list pat) : list hf :=
   pat_eqs_n j 0 ps ++ map (fun pr => pf_hyp (col_map (AF j) (pvars pr)) (pbody pr)) (props_of I r).
 
+(** The dependency pass uses equal inputs to establish equal computed columns.
+    Only variables and constants need explicit value equations in that pass. *)
+Variable compact : bool.
+Definition key_detail (e : expr) := negb compact || match e with EVar _ | EConst _ _ => true | _ => false end.
+Definition key_term (e : expr) := if key_detail e then tr nmap e else None.
+Arguments key_term : simpl never.
+Lemma key_term_tr : forall e t, key_term e = Some t -> tr nmap e = Some t.
+Proof. intros e t. unfold key_term. destruct (key_detail e); congruence. Qed.
+
 Fixpoint body_hyps_n (I : props) (j : nat) (ls : list literal) : list hf :=
   match ls with
   | [] => []
   | LPos r ps :: ls' => inst_hyps_n I j r ps ++ body_hyps_n I (S j) ls'
   | LNeg _ _ :: ls' => body_hyps_n I j ls'
   | LBind x e :: ls' =>
-      match tr nmap e with
+      match key_term e with
       | Some t => HL (LTrue (TBin OEq (TA (mkv x)) t)) :: body_hyps_n I j ls'
       | None => body_hyps_n I j ls'
       end
   | LGuard e :: ls' =>
-      match tr nmap e with
-      | Some t => guard_hf nmap e :: body_hyps_n I j ls'
-      | None => guard_hf nmap e :: body_hyps_n I j ls'
-      end
+      if key_detail e then guard_hf nmap e :: body_hyps_n I j ls' else body_hyps_n I j ls'
   | LIn _ _ :: ls' => body_hyps_n I j ls' (* an element of a list: nothing more is known of it *)
   end.
 
@@ -226,7 +232,7 @@ Fixpoint head_eqs_n (mkh : nat -> atom) (i : nat) (es : list expr) : list hf :=
   match es with
   | [] => []
   | e :: es' =>
-      match tr nmap e with
+      match key_term e with
       | Some t => HL (LTrue (TBin OEq (TA (mkh i)) t)) :: head_eqs_n mkh (S i) es'
       | None => head_eqs_n mkh (S i) es'
       end
@@ -285,10 +291,10 @@ Proof.
       rewrite Nat.add_succ_comm. exact Hvs.
   - apply IH; auto.
   - destruct Hl as [v [He Hx]].
-    destruct (tr nmap e) as [t|] eqn:Ht; [constructor |]; auto.
+    destruct (key_term e) as [t|] eqn:Ht; [constructor |]; auto. apply key_term_tr in Ht.
     simpl. rewrite (Hs x v Hx), (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
-  - destruct (tr nmap e); constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
+  - destruct (key_detail e); auto. constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
   - apply IH; auto.
 Qed.
 
@@ -304,7 +310,7 @@ Proof.
   assert (Hrest : Forall (hf_holds V) (head_eqs_n mkh (S i) es)).
   { apply (IH (S i) k'); auto. intros n Hn.
     rewrite Nat.add_succ_comm. apply (Hk (S n)). simpl. lia. }
-  destruct (tr nmap e) as [t|] eqn:Ht; [constructor |]; auto.
+  destruct (key_term e) as [t|] eqn:Ht; [constructor |]; auto. apply key_term_tr in Ht.
   simpl. rewrite (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht Hv).
   rewrite <- (Nat.add_0_r i), (Hk 0) by (simpl; lia). simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
@@ -1610,7 +1616,7 @@ Proof.
     simpl. rewrite value_eqb_refl. reflexivity.
 Qed.
 
-Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
+Definition key_pair_pass (compact : bool) (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (ks : list nat) (r1 r2 : rule) : option (list lit) :=
   match check_body D [] (body r1), check_body D [] (body r2), cols D (head r1) with
   | Some G1, Some G2, Some ts =>
@@ -1621,8 +1627,8 @@ Definition key_pair0 (D : list reldecl) (I : props) (K : list (rel * list nat)) 
       let cl := closures defs all in
       let Qs := negs ++ map (fun e => fst (fst e)) cl in
       refute refute_fuel (pair_aenv D G1 G2 all (head r1) h2) []
-        ((body_hyps_n AV I 0 (body r1) ++ body_hyps_n AW I n1 (body r2)
-          ++ head_eqs_n AV AH 0 (head_args r1) ++ head_eqs_n AW (AF h2) 0 (head_args r2)
+        ((body_hyps_n AV compact I 0 (body r1) ++ body_hyps_n AW compact I n1 (body r2)
+          ++ head_eqs_n AV compact AH 0 (head_args r1) ++ head_eqs_n AW compact (AF h2) 0 (head_args r2)
           ++ map (fun i => HL (LTrue (TBin OEq (TA (AH i)) (TA (AF h2 i))))) ks
           ++ key_hyps K all
           ++ map (fun k => HL (LFalse (TA (AE k)))) (seq 0 (length negs))
@@ -1662,8 +1668,8 @@ Qed.
 Lemma in_seq_lt : forall i n, In i (seq 0 n) -> i < n.
 Proof. intros i n H. apply in_seq in H. lia. Qed.
 
-Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
-  key_pair0 D I K defs ks r1 r2 = None ->
+Theorem key_pair_pass_sound : forall compact D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair_pass compact D I K defs ks r1 r2 = None ->
   cols D (head r1) = Some ts ->
   typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
   (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
@@ -1674,8 +1680,8 @@ Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
   check_values vs1 ts = true -> check_values vs2 ts = true ->
   project ks vs1 = project ks vs2 -> vs1 = vs2.
 Proof.
-  intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl Hb1 Hb2 He1 He2 Ht1 Ht2 Hp.
-  unfold key_pair0 in Hk.
+  intros compact D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk Hc Hty Hall HK Hdefs Hcl Hb1 Hb2 He1 He2 Ht1 Ht2 Hp.
+  unfold key_pair_pass in Hk.
   destruct (check_body D [] (body r1)) as [G1|] eqn:Hg1; try discriminate.
   destruct (check_body D [] (body r2)) as [G2|] eqn:Hg2; try discriminate.
   rewrite Hc in Hk.
@@ -1741,18 +1747,18 @@ Proof.
   { unfold Qs, negs, cl. rewrite !forallb_app, !neg_queries_simple, closures_simple by reflexivity. reflexivity. }
   apply (refute_sound _ _ V [] _ HVt Hk); [constructor |].
   repeat rewrite <- app_assoc. repeat (apply Forall_app; split).
-  - apply (body_hyps_n_hold AV I V (in_db d) (in_db d) s1 (body r1) 0 Hs1); [| exact Hb1 |].
+  - apply (body_hyps_n_hold AV compact I V (in_db d) (in_db d) s1 (body r1) 0 Hs1); [| exact Hb1 |].
     + intros k r ps Hn. destruct (Hf1 k r ps Hn) as [Hin Hm]. exists (nth k fs1 []).
       split; [exact Hin |]. split; [exact Hm |]. intros i. apply HV1.
       apply nth_error_Some. intros Hn0. rewrite Hn0 in Hn. discriminate.
     + intros x ps vs _ Hin _. apply Hall, Hin.
-  - apply (body_hyps_n_hold AW I V (in_db d) (in_db d) s2 (body r2) n1 Hs2); [| exact Hb2 |].
+  - apply (body_hyps_n_hold AW compact I V (in_db d) (in_db d) s2 (body r2) n1 Hs2); [| exact Hb2 |].
     + intros k r ps Hn. destruct (Hf2 k r ps Hn) as [Hin Hm]. exists (nth k fs2 []).
       split; [exact Hin |]. split; [exact Hm |]. intros i. apply HV2.
       apply nth_error_Some. intros Hn0. rewrite Hn0 in Hn. discriminate.
     + intros x ps vs _ Hin _. apply Hall, Hin.
-  - apply (head_eqs_n_hold AV AH V s1 (head_args r1) 0 vs1 Hs1 He1). intros n _. reflexivity.
-  - apply (head_eqs_n_hold AW (AF h2) V s2 (head_args r2) 0 vs2 Hs2 He2). intros n _. apply HVh.
+  - apply (head_eqs_n_hold AV compact AH V s1 (head_args r1) 0 vs1 Hs1 He1). intros n _. reflexivity.
+  - apply (head_eqs_n_hold AW compact (AF h2) V s2 (head_args r2) 0 vs2 Hs2 He2). intros n _. apply HVh.
   - apply Forall_forall. intros h Hh. apply in_map_iff in Hh as [i [<- Hi]].
     assert (Hn : nth i vs1 VUnit = nth i vs2 VUnit).
     { assert (Hpi : nth_error vs1 i = nth_error vs2 i).
@@ -1792,6 +1798,46 @@ Proof.
       replace (V (AH i)) with (nth i vs1 VUnit) by reflexivity. simpl.
       destruct (value_eqb (nth i vs1 VUnit) (nth i vs2 VUnit)) eqn:Eb; [| reflexivity].
       apply value_eqb_eq in Eb. contradiction.
+Qed.
+
+(** Expanding a deep chain of lets can duplicate earlier symbolic values at
+    every read. First try the existing functional-dependency hypotheses for
+    such rules. If more arithmetic or guards are needed, run the full check. *)
+Fixpoint deep_lets (remaining : nat) (e : expr) : bool :=
+  match e with
+  | ELet _ a b => match remaining with O => true | S n => deep_lets remaining a || deep_lets n b end
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => deep_lets remaining a
+  | EBin _ a b | EPair a b | ECons a b => deep_lets remaining a || deep_lets remaining b
+  | ECase a _ b _ c | EIf a b c | EFold a b _ _ c =>
+      deep_lets remaining a || deep_lets remaining b || deep_lets remaining c
+  | _ => false
+  end.
+
+Definition uses_deep_lets r :=
+  existsb (deep_lets 7) (head_args r) ||
+  existsb (fun l => match l with LBind _ e | LGuard e => deep_lets 7 e | _ => false end) (body r).
+
+Definition key_pair0 D I K defs ks r1 r2 :=
+  let pass compact := key_pair_pass compact D I K defs ks r1 r2 in
+  if uses_deep_lets r1 || uses_deep_lets r2 then
+    match pass true with None => None | Some _ => pass false end
+  else pass false.
+
+Theorem key_pair0_sound : forall D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts,
+  key_pair0 D I K defs ks r1 r2 = None ->
+  cols D (head r1) = Some ts ->
+  typed D (in_db d) -> (forall f, In f d -> inv_fact I (in_db d) f) ->
+  (forall r k, In (r, k) K -> key_holds (in_db d) r k) ->
+  (forall rq, In rq defs -> check_rule D rq = true) ->
+  (forall rq f, In rq defs -> consequence (in_db d) rq f -> In f d) ->
+  Forall (holds (in_db d) s1) (body r1) -> Forall (holds (in_db d) s2) (body r2) ->
+  eval_exprs s1 (head_args r1) = Some vs1 -> eval_exprs s2 (head_args r2) = Some vs2 ->
+  check_values vs1 ts = true -> check_values vs2 ts = true ->
+  project ks vs1 = project ks vs2 -> vs1 = vs2.
+Proof.
+  intros D I K defs ks r1 r2 d s1 s2 vs1 vs2 ts Hk. unfold key_pair0 in Hk.
+  destruct (uses_deep_lets r1 || uses_deep_lets r2); [destruct (key_pair_pass true D I K defs ks r1 r2) eqn:F|];
+    eapply key_pair_pass_sound; eassumption.
 Qed.
 
 (** The pair check proper. Its closures (a one-atom rule firing forward

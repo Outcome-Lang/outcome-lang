@@ -451,6 +451,8 @@ and parse_stack s p =
     match e.e with
     | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", {e = EInt _; _}) -> e
     | EVar x -> (match List.assoc_opt x env with Some slot -> Stack_frame.var e.pos slot | None -> e)
+    | ECall (tag, [i]) when Stack_frame.subscript i <> None &&
+        List.exists (fun (_, f) -> f.Stack_frame.read = tag) scope.frames -> e
     | _ ->
         charge scope e.pos (3 * List.length env);
         List.fold_right (fun (x, slot) tail -> Stack_frame.bind e.pos x (Stack_frame.var e.pos slot) tail) env e in
@@ -1842,31 +1844,7 @@ let parse_template (raw : string) (base : pos) : titem list =
 
 (* A part's variables, renamed apart for one use ([rn]: the names [is_var]
    says are variables, not enum cases or constants). *)
-let rec rename_expr rn (e : expr) : expr =
-  let r = rename_expr rn in
-  let d =
-    match e.e with
-    | EVar x -> EVar (rn x)
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
-    | ENamed (c, a) -> ENamed (c, r a)
-    | ECall (f, args) -> ECall (f, List.map r args)
-    | EBin (o, a, b) -> EBin (o, r a, r b)
-    | EUn (o, a) -> EUn (o, r a)
-    | ETuple es -> ETuple (List.map r es)
-    | EProj (a, i) -> EProj (r a, i)
-    | EList es -> EList (List.map r es)
-    | EIf (c, a, b) -> EIf (r c, r a, r b)
-    | ELet (x, a, b) -> ELet (rn x, r a, r b)
-    | EFold (l, i, x, acc, b) -> EFold (r l, r i, rn x, rn acc, r b)
-    | ERecord fs -> ERecord (List.map (fun (f, a) -> (f, r a)) fs)
-    | EWith (a, fs) -> EWith (r a, List.map (fun (f, b) -> (f, r b)) fs)
-    | EField (a, f) -> EField (r a, f)
-    | EMatch (a, b, x, c) -> EMatch (r a, r b, rn x, r c)
-    | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (c, xs, b, p) -> (c, List.map rn xs, r b, p)) cs)
-    | EOk (t, a) -> EOk (t, r a)
-    | EErr (t, a) -> EErr (t, r a)
-  in
-  { e with e = d }
+let rec rename_expr rn e = map_expr_children ~rn (rename_expr rn) e
 
 let rename_literal rn (l : literal) : literal =
   match l with

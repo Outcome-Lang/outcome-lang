@@ -701,7 +701,7 @@ and elab_call c env p f args =
   | "%stack_int" ->
       let a = List.hd args in
       let value, ty = elab c env a in
-      if not (fits a ty TyInt) then error a.pos "scratch cells store integers, but this value has type %s" (show_sty ty);
+      if not (fits a ty TyInt) then error a.pos "this scratch access expects an integer, but this expression has type %s" (show_sty ty);
       (value, TyInt)
   | "show" -> arity 1; (C.EUn (C.OShow, arg 0 TyInt), TyStr)
   | "escape" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyStr)

@@ -898,13 +898,13 @@ Pure and total: every expression terminates.
   the cost of evaluating the guard and the step body. The Wasm host enforces
   the configured linear-memory ceiling at runtime. See [artifact certificates](artifact-certificates.md).
 - A `stack` expression gives an inline function private, fixed-size integer
-  storage. This example counts votes for choices A through D in four bytes
-  of a string. `count_votes("/ABBC", 1, 1)` counts votes for B and returns 2.
+  storage. This example counts votes for choices A through J in eight bytes
+  of a string. `count_votes("/ABBCJBBB", 1, 1)` counts votes for B and returns 5.
 
   ```ol
   fn choice_at(s: str, i: int) = byte(s, i) - 65.
-  fn count_votes(s: str, start: int, choice: int) = stack bins[4] {
-    for i in 4 {
+  fn count_votes(s: str, start: int, choice: int) = stack bins[10] {
+    for i in 8 {
       let option = choice_at(s, start + i).
       bins[option] = bins[option] + 1.
     }
@@ -918,24 +918,31 @@ Pure and total: every expression terminates.
   positions past the end of the string. See the [complete HTTP example](../examples/algorithms/histogram.ol).
 
   The capacity and each `for` limit are integer literals from 1 through 64.
-  `for i in 4` visits 0 through 3 in order. Loops may nest. A `let` inside
+  `for i in 8` visits 0 through 7 in order. Loops may nest. A `let` inside
   a loop belongs to that iteration. Use `if condition return value.` to
   leave the entire stack block early. Finish the block with `return value.`
   The result may have any OL type. The scratch array itself has no address
   and cannot be returned. Stack expressions may call ordinary OL functions.
 
-  Each scratch slot lowers to a scalar Wasm local. A literal subscript selects
-  one slot at compile time. A write to a loop counter or a counter plus an
-  integer literal also selects its slot at compile time. Other computed
-  accesses take up to one comparison per cell. Loops are unrolled, so writes
-  and compiler temporaries can add more locals to the generated function.
-  Scratch storage uses no Wasm linear memory.
+  Scratch storage uses scalar Wasm locals. For arrays with computed writes,
+  the compiler can keep a history of index/value pairs. Each write adds one
+  pair. A read searches the earlier writes newest first and returns zero if
+  no valid entry matches. The compiler also supports one local per cell.
+  In that layout, literal indices select a cell directly and computed reads
+  on arrays of eight or more cells check the bounds and then use binary
+  search. Computed writes in that layout visit every cell.
+
+  Loops are unrolled. The compiler chooses the write history when its
+  estimated expansion fits within the cost of the per-cell layout. Neither
+  layout uses Wasm linear memory for scratch storage.
   Strings, lists, and other values used by the function follow their
   usual allocation rules. The compiler limits each block to 4,096 expansion
   units and charges it against the same 65,536-unit budget as `bounded_iter`.
   Sandbox admission counts the lowered code in the reference tick bound.
-  Increasing the number of data-dependent writes can also make properties
-  harder to prove. Artifact issuance applies its usual proof and
+  When checking a key on deeply nested expressions, the prover first tries
+  to establish that equal inputs give equal output columns. It tries the
+  full value equations when that check needs more information. Artifact
+  issuance applies its usual proof and
   [certificate limits](artifact-certificates.md).
 - **HTML** is a type of its own, `html`, so a page cannot take text from outside without
   escaping it. An `html` value is made from text the program itself writes (string

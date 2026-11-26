@@ -22482,36 +22482,53 @@ let inst_hyps_n mkv i j r ps =
       pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
       (props_of i r))
 
-(** val body_hyps_n :
-    (string -> atom) -> props -> int -> literal list -> hf list **)
+(** val key_detail : bool -> expr -> bool **)
 
-let rec body_hyps_n mkv i j = function
+let key_detail compact e =
+  (||) (negb compact)
+    (match e with
+     | EVar _ -> true
+     | EConst (_, _) -> true
+     | _ -> false)
+
+(** val key_term : (string -> atom) -> bool -> expr -> tm option **)
+
+let key_term mkv compact e =
+  if key_detail compact e then tr (nmap mkv) e else None
+
+(** val body_hyps_n :
+    (string -> atom) -> bool -> props -> int -> literal list -> hf list **)
+
+let rec body_hyps_n mkv compact i j = function
 | [] -> []
 | l0 :: ls' ->
   (match l0 with
    | LPos (r, ps) ->
      List.append (inst_hyps_n mkv i j r ps)
-       (body_hyps_n mkv i (Stdlib.Int.succ j) ls')
+       (body_hyps_n mkv compact i (Stdlib.Int.succ j) ls')
    | LBind (x, e) ->
-     (match tr (nmap mkv) e with
+     (match key_term mkv compact e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (mkv x)),
-          t0)))) :: (body_hyps_n mkv i j ls')
-      | None -> body_hyps_n mkv i j ls')
-   | LGuard e -> (guard_hf (nmap mkv) e) :: (body_hyps_n mkv i j ls')
-   | _ -> body_hyps_n mkv i j ls')
+          t0)))) :: (body_hyps_n mkv compact i j ls')
+      | None -> body_hyps_n mkv compact i j ls')
+   | LGuard e ->
+     if key_detail compact e
+     then (guard_hf (nmap mkv) e) :: (body_hyps_n mkv compact i j ls')
+     else body_hyps_n mkv compact i j ls'
+   | _ -> body_hyps_n mkv compact i j ls')
 
 (** val head_eqs_n :
-    (string -> atom) -> (int -> atom) -> int -> expr list -> hf list **)
+    (string -> atom) -> bool -> (int -> atom) -> int -> expr list -> hf list **)
 
-let rec head_eqs_n mkv mkh i = function
+let rec head_eqs_n mkv compact mkh i = function
 | [] -> []
 | e :: es' ->
-  (match tr (nmap mkv) e with
+  (match key_term mkv compact e with
    | Some t0 ->
      (HL (LTrue (TBin (OEq, (TA (mkh i)),
-       t0)))) :: (head_eqs_n mkv mkh (Stdlib.Int.succ i) es')
-   | None -> head_eqs_n mkv mkh (Stdlib.Int.succ i) es')
+       t0)))) :: (head_eqs_n mkv compact mkh (Stdlib.Int.succ i) es')
+   | None -> head_eqs_n mkv compact mkh (Stdlib.Int.succ i) es')
 
 (** val pat_arg : (string -> atom) -> pat -> tm option **)
 
@@ -23210,11 +23227,11 @@ let same_pos_hyps g1 g2 r1 r2 =
       else []) (ins1 r2.body))
     (ins1 r1.body)
 
-(** val key_pair0 :
-    reldecl list -> props -> (rel * int list) list -> rule list -> int list
-    -> rule -> rule -> lit list option **)
+(** val key_pair_pass :
+    bool -> reldecl list -> props -> (rel * int list) list -> rule list ->
+    int list -> rule -> rule -> lit list option **)
 
-let key_pair0 d i k0 defs ks r1 r2 =
+let key_pair_pass compact d i k0 defs ks r1 r2 =
   match check_body d [] r1.body with
   | Some g1 ->
     (match check_body d [] r2.body with
@@ -23232,14 +23249,15 @@ let key_pair0 d i k0 defs ks r1 r2 =
           let qs = List.append negs0 (List.map (fun e -> fst (fst e)) cl) in
           refute (Ol_budget.fuel ()) (pair_aenv d g1 g2 all r1.head h2) []
             (List.append
-              (List.append (body_hyps_n (fun x -> AV x) i 0 r1.body)
-                (List.append (body_hyps_n (fun x -> AW x) i n1 r2.body)
+              (List.append (body_hyps_n (fun x -> AV x) compact i 0 r1.body)
+                (List.append
+                  (body_hyps_n (fun x -> AW x) compact i n1 r2.body)
                   (List.append
-                    (head_eqs_n (fun x -> AV x) (fun x -> AH x) 0
+                    (head_eqs_n (fun x -> AV x) compact (fun x -> AH x) 0
                       r1.head_args)
                     (List.append
-                      (head_eqs_n (fun x -> AW x) (fun x -> AF (h2, x)) 0
-                        r2.head_args)
+                      (head_eqs_n (fun x -> AW x) compact (fun x -> AF (h2,
+                        x)) 0 r2.head_args)
                       (List.append
                         (List.map (fun i0 -> HL (LTrue (TBin (OEq, (TA (AH
                           i0)), (TA (AF (h2, i0))))))) ks)
@@ -23260,6 +23278,66 @@ let key_pair0 d i k0 defs ks r1 r2 =
         | None -> Some [])
      | None -> Some [])
   | None -> Some []
+
+(** val deep_lets : int -> expr -> bool **)
+
+let rec deep_lets remaining = function
+| EUn (_, a) -> deep_lets remaining a
+| EBin (_, a, b0) -> (||) (deep_lets remaining a) (deep_lets remaining b0)
+| EPair (a, b0) -> (||) (deep_lets remaining a) (deep_lets remaining b0)
+| EFst a -> deep_lets remaining a
+| ESnd a -> deep_lets remaining a
+| EInl (_, a) -> deep_lets remaining a
+| EInr (_, a) -> deep_lets remaining a
+| ECase (a, _, b0, _, c) ->
+  (||) ((||) (deep_lets remaining a) (deep_lets remaining b0))
+    (deep_lets remaining c)
+| EIf (a, b0, c) ->
+  (||) ((||) (deep_lets remaining a) (deep_lets remaining b0))
+    (deep_lets remaining c)
+| ELet (_, a, b0) ->
+  ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+     (fun _ -> true)
+     (fun n0 -> (||) (deep_lets remaining a) (deep_lets n0 b0))
+     remaining)
+| ECons (a, b0) -> (||) (deep_lets remaining a) (deep_lets remaining b0)
+| EFold (a, b0, _, _, c) ->
+  (||) ((||) (deep_lets remaining a) (deep_lets remaining b0))
+    (deep_lets remaining c)
+| _ -> false
+
+(** val uses_deep_lets : rule -> bool **)
+
+let uses_deep_lets r =
+  (||)
+    (existsb
+      (deep_lets (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+        0))))))))
+      r.head_args)
+    (existsb (fun l0 ->
+      match l0 with
+      | LBind (_, e) ->
+        deep_lets (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))) e
+      | LGuard e ->
+        deep_lets (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          0))))))) e
+      | _ -> false) r.body)
+
+(** val key_pair0 :
+    reldecl list -> props -> (rel * int list) list -> rule list -> int list
+    -> rule -> rule -> lit list option **)
+
+let key_pair0 d i k0 defs ks r1 r2 =
+  let pass = fun compact -> key_pair_pass compact d i k0 defs ks r1 r2 in
+  if (||) (uses_deep_lets r1) (uses_deep_lets r2)
+  then (match pass true with
+        | Some _ -> pass false
+        | None -> None)
+  else pass false
 
 (** val neg_rels : literal list -> rel list **)
 
@@ -74929,6 +75007,39 @@ let rec frame_put var branch bind known k0 slots v rest =
 
 let counter_index =
   Z.add
+
+(** val recent_get :
+    (string -> 'a1 -> 'a1 -> 'a1) -> (string -> 'a1) -> (string * string)
+    list -> 'a1 -> 'a1 **)
+
+let rec recent_get hit var entries zero0 =
+  match entries with
+  | [] -> zero0
+  | p :: older ->
+    let (key1, val0) = p in
+    hit key1 (var val0) (recent_get hit var older zero0)
+
+(** val split_get :
+    (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) ->
+    (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) -> int -> Big_int_Z.big_int ->
+    string list -> 'a1 -> 'a1 **)
+
+let rec split_get var lt0 eq0 fuel k0 slots zero0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> frame_get var eq0 None k0 slots zero0)
+    (fun f ->
+    match slots with
+    | [] -> zero0
+    | s :: l0 ->
+      (match l0 with
+       | [] -> var s
+       | _ :: _ ->
+         let half = Nat.div2 (length slots) in
+         let left = firstn half slots in
+         let pivot = Z.add k0 (Big_int_Z.big_int_of_int (length left)) in
+         lt0 pivot (split_get var lt0 eq0 f k0 left zero0)
+           (split_get var lt0 eq0 f pivot (skipn half slots) zero0)))
+    fuel
 
 (** val frame_for : int -> (int -> 'a1 -> 'a1) -> 'a1 -> 'a1 **)
 

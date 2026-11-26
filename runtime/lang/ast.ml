@@ -110,6 +110,31 @@ and expr_desc =
   | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
   | EErr of sty * expr (* err<T>(e): a result<T, E> *)
 
+let map_expr_children ?(rn = Fun.id) r (e : expr) : expr =
+  let d =
+    match e.e with
+    | EVar x -> EVar (rn x)
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
+    | ENamed (c, a) -> ENamed (c, r a)
+    | ECall (f, args) -> ECall (f, List.map r args)
+    | EBin (o, a, b) -> EBin (o, r a, r b)
+    | EUn (o, a) -> EUn (o, r a)
+    | ETuple es -> ETuple (List.map r es)
+    | EProj (a, i) -> EProj (r a, i)
+    | EList es -> EList (List.map r es)
+    | EIf (c, a, b) -> EIf (r c, r a, r b)
+    | ELet (x, a, b) -> ELet (rn x, r a, r b)
+    | EFold (l, i, x, acc, b) -> EFold (r l, r i, rn x, rn acc, r b)
+    | ERecord fs -> ERecord (List.map (fun (f, a) -> (f, r a)) fs)
+    | EWith (a, fs) -> EWith (r a, List.map (fun (f, b) -> (f, r b)) fs)
+    | EField (a, f) -> EField (r a, f)
+    | EMatch (a, b, x, c) -> EMatch (r a, r b, rn x, r c)
+    | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (c, xs, b, p) -> (c, List.map rn xs, r b, p)) cs)
+    | EOk (t, a) -> EOk (t, r a)
+    | EErr (t, a) -> EErr (t, r a)
+  in
+  { e with e = d }
+
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos

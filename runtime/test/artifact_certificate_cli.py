@@ -11,10 +11,10 @@ ol, verify = map(lambda p: str(Path(p).resolve()), sys.argv[1:3])
 env = dict(os.environ, OL_PROOF_WORKERS="1", OL_NO_CACHE="1")
 
 
-def run(args, *, ok=True, why=None, extra_env=None):
+def run(args, *, ok=True, why=None, extra_env=None, timeout=40):
     p = subprocess.run(args, env=dict(env, **(extra_env or {})), cwd=folder,
                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=40)
+                       timeout=timeout)
     assert (p.returncode == 0) == ok, (args, p.returncode, p.stdout)
     if why:
         assert why in p.stdout, (why, p.stdout)
@@ -130,4 +130,24 @@ response(rid, 200, "text/plain", show(u8_at([0, 127, 128, 255], saved(advance(ri
     run([verify, str(kw), "--sandbox", "--memory-limit-mib", "16"], why="tick_cost=")
     run([verify, str(kw), "--sandbox", "--memory-limit-mib", "8"], ok=False, why="exceeds the admission memory limit")
     run([verify, str(kw), "--sandbox", "--tick-limit", "1"], ok=False, why="exceeds the admission tick limit")
+    # A dynamic index feeds subsequent writes. Expanding every prior symbolic
+    # value into the output-key proof exhausted the prover on this program.
+    histogram = root / "histogram.ol"
+    source = '''input request(rid:int, method:str, path:str)
+output response(rid:int, status:int, ctype:str, body:str)
+key response(rid).
+answers request(rid) by response(rid).
+fn votes(s:str, target:int) = stack bins[10] {
+  for i in VOTES { let d = byte(s, i) - 65. bins[d] = bins[d] + 1. }
+  return bins[target].
+}.
+response(rid, 200, "text/plain", show(votes(path, 1))) :- request(rid, _, path).
+'''
+    hw = root / "histogram.wasm"
+    bounds = ["--input-facts", "1", "--state-facts", "1", "--value-size", "64", "--int-max", "1114112"]
+    for votes in (8, 16):
+        histogram.write_text(source.replace("VOTES", str(votes)))
+        run([ol, "gen", "wasm", str(histogram), str(hw), "--sandbox", "--strict", "--memory-mib", "16", *bounds],
+            timeout=120)
+        run([verify, str(hw), "--sandbox", "--memory-limit-mib", "16", *bounds], why="1 keys, 1 answers")
 print("artifact certificate CLI: portable verification, tampering, recomputed hashes and deterministic issuance checked")

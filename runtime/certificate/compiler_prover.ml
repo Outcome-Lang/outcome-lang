@@ -43,5 +43,5 @@ let issue program =
     | None -> fail "certified backend: WASM encoder refused the module"
     | Some cs -> let b = Buffer.create (List.length cs) in
         List.iter (Buffer.add_char b) cs; Buffer.contents b in
-  let proof = L [A "compiler-equations-1"; D.to_sx pool; S.seq S.num (List.rev !rows); S.num gir; S.num wasm] in
+  let proof = L [A proof_format; D.to_sx pool; S.seq S.num (List.rev !rows); S.num gir; S.num wasm] in
   artifact, proof

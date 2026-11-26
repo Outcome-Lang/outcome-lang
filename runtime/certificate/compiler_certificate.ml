@@ -11,6 +11,7 @@ open Olart
 let fail = D.fail
 let require b s = if not b then fail s
 let max_rows = 100_000
+let proof_format = "compiler-equations-2"
 let db = C.heap_base 0
 let check_library l offset =
   require (l == C.proved_lib_st && Big_int_Z.eq_big_int offset db)
@@ -31,7 +32,7 @@ let schemas p g = match Cert_profile.schemas p g.C.gc_rels,
 
 let verify ~steps ~program ~artifact proof =
   let pool, rows, gir_id, wasm_id = match proof with
-    | L [A "compiler-equations-1"; nodes; rows; g; m] ->
+    | L [A version; nodes; rows; g; m] when version = proof_format ->
         D.of_sx nodes, S.list S.nat rows, S.nat g, S.nat m
     | _ -> fail "malformed compiler certificate" in
   require (List.length rows <= max_rows && List.length rows <= steps) "compiler equation budget";

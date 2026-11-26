@@ -393,7 +393,10 @@ class Parser {
       const out: StackStmt[] = [];
       const expr = () => {
         const t = this.peek(), e = this.parseExpr();
-        if (!this.staticIndex(e) && !["str", "bool", "unit", "var"].includes(e.k)) this.charge(3 * names.size, t);
+        const literalSlot = e.k === "slot" && this.staticIndex(e.index);
+        if (!literalSlot && !this.staticIndex(e) && !["str", "bool", "unit", "var"].includes(e.k)) {
+          this.charge(3 * names.size, t);
+        }
         return e;
       };
       for (;;) {

@@ -1,7 +1,7 @@
-// Four votes follow the slash in the request path. GET /ABBC returns 2.
+// Count up to eight votes for choices A through J. GET /ABBCJBBB returns 5.
 fn choice_at(s: str, i: int) = byte(s, i) - 65.
-fn count_votes(s: str, start: int, choice: int) = stack bins[4] {
-  for i in 4 {
+fn count_votes(s: str, start: int, choice: int) = stack bins[10] {
+  for i in 8 {
     let option = choice_at(s, start + i).
     bins[option] = bins[option] + 1.
   }

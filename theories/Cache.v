@@ -185,17 +185,17 @@ Proof.
   - apply IH; exact HI'.
 Qed.
 
-Lemma body_hyps_n_agree : forall mkv I I' j ls, props_agree (reads ls) I I' ->
-  body_hyps_n mkv I j ls = body_hyps_n mkv I' j ls.
+Lemma body_hyps_n_agree : forall mkv compact I I' j ls, props_agree (reads ls) I I' ->
+  body_hyps_n mkv compact I j ls = body_hyps_n mkv compact I' j ls.
 Proof.
-  intros mkv I I' j ls. revert j. induction ls as [|l ls IH]; intros j HI; [reflexivity |].
+  intros mkv compact I I' j ls. revert j. induction ls as [|l ls IH]; intros j HI; [reflexivity |].
   assert (HI' : props_agree (reads ls) I I').
   { intros r Hr. apply HI. unfold reads in *. destruct l; simpl; auto. }
   destruct l as [r ps|r ps|x e|e | x e]; cbn [body_hyps_n].
   - unfold inst_hyps_n. rewrite (HI r) by (unfold reads; simpl; auto). rewrite (IH (S j) HI'). reflexivity.
   - apply IH; exact HI'.
-  - destruct (tr (nmap mkv) e); rewrite (IH j HI'); reflexivity.
-  - destruct (tr (nmap mkv) e); rewrite (IH j HI'); reflexivity.
+  - destruct (key_term mkv compact e); rewrite (IH j HI'); reflexivity.
+  - destruct (key_detail compact e); rewrite (IH j HI'); reflexivity.
   - apply IH; exact HI'.
 Qed.
 
@@ -286,6 +286,32 @@ Proof.
   - rewrite (HD h); [reflexivity | left; reflexivity].
 Qed.
 
+Theorem key_pair_pass_agree : forall compact D D' I I' K K' defs defs' ks r1 r2,
+  let all := insts (body r1) ++ insts (body r2) in
+  cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
+  props_agree (map fst all) I I' -> keys_agree (map fst all) K K' ->
+  closures defs all = closures defs' all ->
+  key_pair_pass compact D I K defs ks r1 r2 = key_pair_pass compact D' I' K' defs' ks r1 r2.
+Proof.
+  intros compact D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair_pass.
+  rewrite (check_body_agree D D' [] (body r1)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
+  rewrite (check_body_agree D D' [] (body r2)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
+  rewrite (HD (head r1)) by (left; reflexivity).
+  destruct (check_body D' [] (body r1)) as [G1|]; [| reflexivity].
+  destruct (check_body D' [] (body r2)) as [G2|]; [| reflexivity].
+  destruct (cols D' (head r1)) as [ts|]; [| reflexivity].
+  fold all. rewrite HC.
+  rewrite (body_hyps_n_agree AV compact I I' 0 (body r1)).
+  2: { intros r Hr. apply HI. unfold all. rewrite map_app. apply in_or_app. left. exact Hr. }
+  rewrite (body_hyps_n_agree AW compact I I' (length (insts (body r1))) (body r2)).
+  2: { intros r Hr. apply HI. unfold all. rewrite map_app. apply in_or_app. right. exact Hr. }
+  rewrite (key_hyps_agree K K' all HK).
+  apply refute_ext. apply pair_aenv_agree.
+  intros r [<- | Hr]; [apply HD; left; reflexivity |].
+  apply HD. right. unfold all in Hr. rewrite map_app in Hr. apply in_app_or in Hr as [Hr | Hr];
+    apply in_or_app; [left | right]; apply reads_lit_rels; exact Hr.
+Qed.
+
 Theorem key_pair0_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   let all := insts (body r1) ++ insts (body r2) in
   cols_agree (head r1 :: lit_rels (body r1) ++ lit_rels (body r2)) D D' ->
@@ -294,22 +320,8 @@ Theorem key_pair0_agree : forall D D' I I' K K' defs defs' ks r1 r2,
   key_pair0 D I K defs ks r1 r2 = key_pair0 D' I' K' defs' ks r1 r2.
 Proof.
   intros D D' I I' K K' defs defs' ks r1 r2 all HD HI HK HC. unfold key_pair0.
-  rewrite (check_body_agree D D' [] (body r1)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
-  rewrite (check_body_agree D D' [] (body r2)) by (intros r Hr; apply HD; right; apply in_or_app; auto).
-  rewrite (HD (head r1)) by (left; reflexivity).
-  destruct (check_body D' [] (body r1)) as [G1|]; [| reflexivity].
-  destruct (check_body D' [] (body r2)) as [G2|]; [| reflexivity].
-  destruct (cols D' (head r1)) as [ts|]; [| reflexivity].
-  fold all. rewrite HC.
-  rewrite (body_hyps_n_agree AV I I' 0 (body r1)).
-  2: { intros r Hr. apply HI. unfold all. rewrite map_app. apply in_or_app. left. exact Hr. }
-  rewrite (body_hyps_n_agree AW I I' (length (insts (body r1))) (body r2)).
-  2: { intros r Hr. apply HI. unfold all. rewrite map_app. apply in_or_app. right. exact Hr. }
-  rewrite (key_hyps_agree K K' all HK).
-  apply refute_ext. apply pair_aenv_agree.
-  intros r [<- | Hr]; [apply HD; left; reflexivity |].
-  apply HD. right. unfold all in Hr. rewrite map_app in Hr. apply in_app_or in Hr as [Hr | Hr];
-    apply in_or_app; [left | right]; apply reads_lit_rels; exact Hr.
+  cbv beta zeta. pose proof (fun c => key_pair_pass_agree c D D' I I' K K' defs defs' ks r1 r2 HD HI HK HC) as H.
+  destruct (uses_deep_lets r1 || uses_deep_lets r2); [rewrite (H true), (H false)|apply H]; reflexivity.
 Qed.
 
 (** ** Answers: the request's relation, and the target rules *)

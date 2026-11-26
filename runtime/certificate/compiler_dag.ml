@@ -38,16 +38,38 @@ let intern p tag payload refs =
       let i = p.length in p.length <- i + 1;
       Hashtbl.add p.nodes i {tag;payload;refs;weight}; Hashtbl.add p.index key i; i
 let iter f p = for i = 0 to p.length - 1 do f i (get p i) done
+
+(* Adjacent nodes often have the same constructor, especially list cells in
+   Wasm compiler states. Share their tag on the wire. Every entry still names
+   exactly one node, in order, and carries all of its own backwards references. *)
 let to_sx p =
-  L (List.init p.length (fun i -> let n = get p i in
-    L [S n.tag; S n.payload; S.seq S.num n.refs]))
+  let rec gather tag i entries =
+    if i = p.length then i, entries else
+    let n = get p i in
+    if n.tag <> tag then i, entries else
+    let refs = List.map S.num n.refs in
+    let fields = if n.payload = "" then refs else S n.payload :: refs in
+    gather tag (i + 1) (L fields :: entries) in
+  let rec groups i acc =
+    if i = p.length then L (List.rev acc) else
+    let tag = (get p i).tag in
+    let next, entries = gather tag i [] in
+    groups next (L (S tag :: List.rev entries) :: acc) in
+  groups 0 []
+
 let of_sx = function
-  | L nodes ->
-      if List.length nodes > max_nodes then fail "compiler node limit";
+  | L groups ->
       let p = create () in
-      List.iteri (fun i -> function
-        | L [S tag; S payload; refs] ->
-            if intern p tag payload (S.list S.nat refs) <> i then fail "duplicate compiler node"
-        | _ -> fail "malformed compiler node") nodes;
+      let add tag payload refs =
+        if List.length refs > 16 then fail "compiler constructor limit";
+        let next = p.length in
+        if intern p tag payload (List.map S.nat refs) <> next then fail "duplicate compiler node" in
+      List.iter (function
+        | L (S tag :: (_ :: _ as entries)) ->
+            List.iter (function
+              | L (S payload :: refs) when payload <> "" -> add tag payload refs
+              | L refs -> add tag "" refs
+              | _ -> fail "malformed compiler node") entries
+        | _ -> fail "malformed compiler node group") groups;
       p.frozen <- true; p
   | _ -> fail "expected compiler graph"

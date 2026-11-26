@@ -74,7 +74,9 @@ lowering, and for GIR-expression lowering with its complete type environment,
 local allocation state, data and primitive instances. The format is a canonical
 acyclic graph of typed data, plus an ordered list of equations and GIR/module
 root references. Sharing keeps repeated environments and code fragments from
-being duplicated on the wire. It cannot contain closures or native objects.
+being duplicated on the wire. Consecutive nodes with the same constructor
+write its tag once per group. The verifier counts each entry as a node and
+checks its references, constructor arity and expanded weight individually.
 
 Each equation is checked using previously validated child results indexed by
 their **complete typed arguments**. Structural equality and table lookup are

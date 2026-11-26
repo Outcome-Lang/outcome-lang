@@ -85,6 +85,9 @@ Print Assumptions StackFrame.frame_get_eval.
 Print Assumptions StackFrame.frame_put_eval.
 Print Assumptions StackFrame.written_env_lookup.
 Print Assumptions StackFrame.frame_for_order.
+Print Assumptions StackFrame.history_push.
+Print Assumptions StackFrame.history_frame_eval.
+Print Assumptions StackFrame.split_frame_eval.
 From OC Require WasmLocalFrame.
 Print Assumptions WasmLocalFrame.local_code_preserves.
 Print Assumptions WasmByte.byte_at_spec.
