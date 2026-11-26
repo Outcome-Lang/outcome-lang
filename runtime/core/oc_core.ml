@@ -74888,6 +74888,81 @@ let rec iter_template n0 finish test advance =
     (fun k0 -> test (advance (iter_template k0 finish test advance)))
     n0
 
+(** val frame_get :
+    (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) ->
+    Big_int_Z.big_int option -> Big_int_Z.big_int -> string list -> 'a1 -> 'a1 **)
+
+let rec frame_get var branch known k0 slots zero0 =
+  match slots with
+  | [] -> zero0
+  | s :: ss ->
+    (match known with
+     | Some i ->
+       if Z.eqb i k0
+       then var s
+       else frame_get var branch known (Z.add k0 Big_int_Z.unit_big_int) ss
+              zero0
+     | None ->
+       branch k0 (var s)
+         (frame_get var branch known (Z.add k0 Big_int_Z.unit_big_int) ss
+           zero0))
+
+(** val frame_put :
+    (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) -> (string ->
+    'a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int option -> Big_int_Z.big_int ->
+    string list -> 'a1 -> 'a1 -> 'a1 **)
+
+let rec frame_put var branch bind known k0 slots v rest =
+  match slots with
+  | [] -> rest
+  | s :: ss ->
+    let tail =
+      frame_put var branch bind known (Z.add k0 Big_int_Z.unit_big_int) ss v
+        rest
+    in
+    (match known with
+     | Some i -> if Z.eqb i k0 then bind s v tail else tail
+     | None -> bind s (branch k0 v (var s)) tail)
+
+(** val counter_index :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let counter_index =
+  Z.add
+
+(** val frame_for : int -> (int -> 'a1 -> 'a1) -> 'a1 -> 'a1 **)
+
+let rec frame_for n0 step0 tail =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> tail)
+    (fun k0 -> frame_for k0 step0 (step0 k0 tail))
+    n0
+
+(** val local_instr : instr -> bool **)
+
+let rec local_instr = function
+| IGlobalGet _ -> false
+| IGlobalSet _ -> false
+| ILoad (_, _, _) -> false
+| IStore (_, _, _) -> false
+| IMemSize -> false
+| IMemGrow -> false
+| IMemFill -> false
+| IMemCopy -> false
+| IBlock (_, body0) -> forallb local_instr body0
+| ILoop (_, _) -> false
+| IIf0 (_, yes, no) -> (&&) (forallb local_instr yes) (forallb local_instr no)
+| IBr _ -> false
+| IBrIf _ -> false
+| IReturn -> false
+| ICall _ -> false
+| _ -> true
+
+(** val local_code : instr list -> bool **)
+
+let local_code =
+  forallb local_instr
+
 type wire =
 | WBytes of char list
 | WCat of wire * wire

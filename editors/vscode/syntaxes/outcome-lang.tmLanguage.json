@@ -371,7 +371,7 @@
     "expression": {
       "patterns": [
         {
-          "match": "\\b(if|then|else|let|in|fold|from|with|match)\\b",
+          "match": "\\b(if|then|else|let|in|fold|from|with|match)\\b|\\bstack(?=\\s+[A-Za-z_]\\w*\\s*\\[)|\\bfor(?=\\s+[A-Za-z_]\\w*\\s+in\\b)|\\breturn(?!\\s*\\()",
           "name": "keyword.control.ol"
         },
         {

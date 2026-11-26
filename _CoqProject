@@ -9,6 +9,7 @@ theories/Crypto.v
 theories/Expr.v
 theories/ByteTable.v
 theories/BoundedIter.v
+theories/StackFrame.v
 theories/Cost.v
 theories/Bound.v
 theories/DbSize.v
@@ -80,6 +81,7 @@ theories/CostIncr.v
 theories/CostAnalysis.v
 theories/CostCheck.v
 theories/WasmSub.v
+theories/WasmLocalFrame.v
 theories/WasmSubTests.v
 theories/WasmSubEncode.v
 theories/WasmPrims.v

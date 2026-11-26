@@ -76,6 +76,17 @@ let () =
       next result(bounded_iter(3, 0, i, u8_at([0, 128, 255], i) == n, i + 1),
                   u8_at([0, 128, 255], n)) :- probe(n).
       answer(i, b) :- result(i, b).|} in
+  let pf, kf = check "function-local histogram"
+    {|input probe(n: int)
+      state result(x: int)
+      output answer(x: int)
+      fn bucket(x: int) = x % 4.
+      fn hist(x: int) = stack bins[4] {
+        for i in 4 { let b = bucket(i + x). bins[b] = bins[b] + i. }
+        if x < 0 return -1. return bins[bucket(x + 3)].
+      }.
+      next result(hist(n)) :- probe(n).
+      answer(n) :- result(n).|} in
   let pi, ki = check "integer replacement"
     "input add(id: int)\n\
      state t(id: int)\n\
@@ -141,6 +152,8 @@ let () =
       @ (if n mod 6 = 1 then [("ask", [vi (2000 + n)])] else [])) in
     let probes = List.map (fun n -> ["probe", [vi n]]) [-1; 0; 1; 2; 3; 128; 255; max_int] in
     run ~server:true "bounded search through wasm_compile" pk kk [] probes;
+    let hist = List.map (fun n -> ["probe", [vi n]]) [-10; -1; 0; 1; 2; 127; 255] in
+    run ~server:true "stack histogram through wasm_compile" pf kf [] hist;
     let empty_events = [[("pulse", [vi 1])]; []; [("pulse", [vi 2])]; []] in
     let empty_state = [("t", [vi 99; vs "seed"]); ("u", [vi 7])] in
     List.iter (fun gap ->

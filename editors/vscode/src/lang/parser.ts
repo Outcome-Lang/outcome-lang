@@ -5,7 +5,7 @@
 
 import {
   Column, Decl, EnumCase, Expr, ExprDesc, Head, Literal, MatchCase, Name, Param, Role, RouteSeg, TBool, THtml, TInt,
-  TStr, TUnit, Ty, UpdateKind,
+  StackStmt, TStr, TUnit, Ty, UpdateKind, childExprs,
 } from "./ast";
 import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
 import { SubParser, pageRelDecls, parseTemplate } from "./page";
@@ -45,6 +45,8 @@ interface Shared {
 
 class Parser {
   i = 0;
+  private frames: { name: string; capacity: number }[] = [];
+  private expanded = 0;
   constructor(private toks: Token[], private src: string, private shared: Shared) {}
 
   peek(): Token { return this.toks[this.i]; }
@@ -359,6 +361,78 @@ class Parser {
     }
   }
 
+  private charge(n: number, at: Token): void {
+    if (n > 65536 - this.expanded) this.fail("exceeds the 65536-token source expansion budget", at);
+    this.expanded += n;
+  }
+
+  private frame(t: Token): number {
+    const f = this.frames.find((item) => item.name === t.text);
+    if (!f) this.fail(`no scratch array named ${t.text} in this scope`, t);
+    return f.capacity;
+  }
+
+  private staticIndex(e: Expr): boolean {
+    return e.k === "int" || (e.k === "un" && e.op === "-" && e.a.k === "int");
+  }
+
+  private stackLimit(what: string): number {
+    const t = this.peek();
+    if (t.kind !== "int" || t.num! < 1 || t.num! > 64) this.fail(`${what} needs a literal bound from 1 through 64`);
+    this.advance(); return t.num!;
+  }
+
+  private parseStack(): Expr {
+    const start = this.advance(), frame = this.ident();
+    if (frame.name === "return") this.fail("return cannot be the name of a scratch array", start);
+    this.expectSym("["); const capacity = this.stackLimit("stack"); this.expectSym("]"); this.expectSym("{");
+    const before = this.i + this.expanded, previous = this.frames;
+    this.frames = [{ name: frame.name, capacity }, ...previous];
+    let result: Expr | undefined;
+    const statements = (top: boolean, names: Set<string>): StackStmt[] => {
+      const out: StackStmt[] = [];
+      const expr = () => {
+        const t = this.peek(), e = this.parseExpr();
+        if (!this.staticIndex(e) && !["str", "bool", "unit", "var"].includes(e.k)) this.charge(3 * names.size, t);
+        return e;
+      };
+      for (;;) {
+        const t = this.peek();
+        if (!top && this.isSym("}")) { this.advance(); return out; }
+        if (this.isIdent("return")) {
+          if (!top) this.fail("use 'if condition return value.' inside a stack loop");
+          this.advance(); result = expr(); this.expectSym("."); this.expectSym("}"); return out;
+        }
+        if (this.isKw("let")) {
+          this.advance(); const name = this.ident(); this.expectSym("=");
+          const value = expr(); this.expectSym("."); out.push({ k: "local", name, value }); names.add(name.name);
+        } else if (this.isKw("if")) {
+          this.advance(); const condition = expr();
+          if (!this.isIdent("return")) this.fail("expected return");
+          this.advance(); const value = expr(); this.expectSym("."); out.push({ k: "early", condition, value });
+        } else if (this.isIdent("for") && this.peek2().kind === "ident") {
+          this.advance(); const name = this.ident(); this.expectKw("in");
+          const count = this.stackLimit("stack for"); this.expectSym("{");
+          const from = this.i + this.expanded;
+          const body = statements(false, new Set(names).add(name.name));
+          this.charge(count * (3 + this.i + this.expanded - from), t);
+          out.push({ k: "loop", name, count, body });
+        } else if (t.kind === "ident" && this.isSym("[", this.peek2())) {
+          const n = this.frame(t), dest = this.ident(); this.expectSym("["); const index = expr();
+          this.expectSym("]"); this.expectSym("="); const value = expr(); this.expectSym(".");
+          this.charge(8 + (this.staticIndex(index) ? 1 : 8 * n), t);
+          out.push({ k: "store", frame: dest, index, value });
+        } else this.fail("expected a scratch assignment, let, for, conditional return or final return");
+      }
+    };
+    try {
+      const body = statements(true, new Set());
+      this.charge(3 * capacity, start);
+      if (this.i + this.expanded - before > 4096) this.fail("stack block exceeds the 4096-token expansion limit", start);
+      return this.mk({ k: "stack", frame, capacity, statements: body, result: result! }, start.start, start.start);
+    } finally { this.frames = previous; }
+  }
+
   parsePrimary(): Expr {
     const t = this.peek();
     const p = t.start;
@@ -391,6 +465,12 @@ class Parser {
         if (t.text === "not") this.fail("not is for rule bodies (not fact(...)); in an expression write !(condition)");
         break;
       case "ident": {
+        if (t.text === "stack" && this.peek2().kind === "ident" && this.isSym("[", this.peekAt(2))) return this.parseStack();
+        if (this.isSym("[", this.peek2())) {
+          const n = this.frame(t), frame = this.ident(); this.expectSym("[");
+          const index = this.parseExpr(); this.expectSym("]"); this.charge(this.staticIndex(index) ? 1 : 6 * n + 3, t);
+          return this.mk({ k: "slot", frame, index }, p, p);
+        }
         if ((t.text === "ok" || t.text === "err") && this.isSym("<", this.peek2()) && this.resultCtor()) {
           // ok<E>(x), err<T>(e): the other side's type is written, as for none<T>
           this.advance();
@@ -416,9 +496,14 @@ class Parser {
         this.advance();
         if (t.text === "_") return this.mk({ k: "wild" }, p, p);
         if (this.isSym("(")) {
+          const start = this.i + this.expanded;
           this.advance();
           const args = this.listUntil(() => this.parseArg(), ")");
           this.expectSym(")");
+          if (t.text === "bounded_iter" && args.length === 5 && args[0].k === "int" &&
+              args[0].n >= 1 && args[0].n <= 64 && args[2].k === "var") {
+            this.charge(args[0].n * (this.i + this.expanded - start), t);
+          }
           return this.mk({ k: "call", f: { name: t.text, start: t.start, end: t.end }, args }, p, p);
         }
         return this.mk({ k: "var", name: t.text }, p, p);
@@ -790,12 +875,19 @@ class Parser {
       const first = this.peek();
       if (first.kind === "eof") this.fail(`the block of ${name.name} has no closing }`, first);
       const item: Token[] = [];
-      while (!(this.isSym(".") || this.isSym("}") || this.peek().kind === "eof")) item.push(this.advance());
+      let depth = 0;
+      while (this.peek().kind !== "eof" && (depth > 0 || !(this.isSym(".") || this.isSym("}")))) {
+        if (this.isSym("{")) depth++;
+        else if (this.isSym("}")) depth--;
+        item.push(this.advance());
+      }
       if (!this.isSym(".")) this.fail(`expected . to end this line of ${name.name}'s block`);
       item.push(this.advance());
       const toks = this.relationItem(name, cols, first, item);
       const sub = new Parser([...toks, { kind: "eof", text: "", start: first.start, end: first.start }], this.src, this.shared);
+      sub.expanded = this.expanded;
       let d = sub.parseDecl();
+      this.expanded = sub.expanded;
       if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
       const allowed = (x: Decl): boolean =>
         ["key", "keep", "rebuild", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
@@ -1631,6 +1723,7 @@ export function declNames(d: Decl): Name[] {
       case "named": ex(e.e); return;
       case "if": ex(e.c); ex(e.a); ex(e.b); return;
       case "fold": ex(e.l); ex(e.init); ex(e.body); return;
+      case "stack": case "slot": childExprs(e).forEach(ex); return;
       case "match": ex(e.e); ex(e.none); ex(e.some); return;
       case "record": e.fs.forEach((f) => ex(f.e)); return;
       case "with": ex(e.a); e.fs.forEach((f) => ex(f.e)); return;

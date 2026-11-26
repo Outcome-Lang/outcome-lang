@@ -9,6 +9,15 @@
     ]
   },
   {
+    "path": "algorithms/histogram.ol",
+    "host": "http",
+    "sandbox": true,
+    "features": [
+      "function-local scratch array",
+      "bounded iteration"
+    ]
+  },
+  {
     "path": "arena/arena.ol",
     "host": "websocket",
     "features": [

@@ -594,6 +594,16 @@ function at(src: string, needle: string, nth = 0, delta = 0): number {
 const hoverText = (h: Hover | null): string => (h?.contents as { value: string } | undefined)?.value ?? "";
 
 function features(): void {
+  const kernel = "input p(n:int)\noutput q(n:int)\nfn f(n:int) = stack a[4] { for i in 4 { a[i] = n + i. } if n < 0 return 0. return a[n]. }.\nq(f(n)) :- p(n).";
+  const ka = analyze(kernel);
+  ok(!firstError("input p(n:int)\noutput q(n:int) { always stack a[1] { a[0] = n. return a[0] == n. }. }\nq(n) :- p(n)."),
+    "a relation property accepts a scratch block with statement terminators");
+  ok(ka.check.errors.length === 0, "scratch functions type-check");
+  const uses = ka.occurrences.filter((o) => o.name === "a" && o.kind === "var");
+  ok(uses.length === 3 && uses.every((u) => u.target === uses[0].target), "scratch reads and writes resolve to their declaration");
+  ok(!!firstError(kernel.replace("n + i", "true")), "scratch cells require integers");
+  ok(!!firstError(kernel.replace("a[n].", "a[i].")), "the counter is scoped to the loop");
+  ok(!!firstError(kernel.replace("in 4", "in n")), "the scratch loop needs a static bound");
   const lookup = "input p(n: int)\noutput q(n: int)\nq(bounded_iter(3, 0, i, u8_at([8, 128, 255], i) == n, i + 1)) :- p(n).";
   const search = analyze(lookup);
   ok(search.check.errors.length === 0, "bounded table search type-checks");

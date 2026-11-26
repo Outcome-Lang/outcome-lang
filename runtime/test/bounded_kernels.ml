@@ -12,6 +12,14 @@ let run source inputs =
     let env = ["n", int n] in
     if eval env e <> Some (int answer) then failwith source) inputs
 
+let check_stack_code e =
+  let gir = Option.get (cg_ce 1 Fun.id (cexp ["n"] e)) in
+  let initial = { c_locals = [I64]; c_insts = []; c_data = [] } in
+  match cexp0 proved_lib_st Big_int_Z.zero_big_int [] [YI, 0] gir initial with
+  | Some ((YI, code), ctx) when local_code code && ctx.c_data = [] && ctx.c_insts = [] ->
+      if List.length ctx.c_locals <= 1 then failwith "expected Wasm frame locals"
+  | _ -> failwith "scalar scratch kernel emitted nonlocal Wasm instructions"
+
 let refused source =
   match expression source with
   | _ -> failwith ("accepted: " ^ source)
@@ -32,6 +40,38 @@ let () =
     "bounded_iter(65, 0, x, true, x)"; "bounded_iter(n, 0, x, true, x)";
     "bounded_iter(1, n, x, x, x)"; "bounded_iter(1, n, x, false, true)";
     "bounded_iter(64, n, x, false, bounded_iter(64, x, y, false, bounded_iter(2, y, z, false, z+1)))"];
+  let sort = {|stack a[4] {
+    a[0] = n. a[1] = 4. a[2] = -1. a[3] = 6.
+    for pass in 3 { for j in 3 {
+      let x = a[j]. let y = a[j + 1].
+      a[j] = if x < y then x else y.
+      a[j + 1] = if x < y then y else x.
+    } }
+    return a[1]. }|} in
+  run sort [-7,-1; 2,2; 4,4; 9,4];
+  check_stack_code (expression sort);
+  run {|stack a[4] {
+    for i in 3 { a[i + 1] = i + 4. let i = n. a[i] = 9. }
+    return a[0] * 100 + a[2] * 10 + a[3]. }|} [0,956; 2,96; 4,56];
+  run {|stack a[2] { a[0] = 7. a[n] = a[0] + 4. return a[0] * 100 + a[1]. }|}
+    [-1,700; 0,1100; 1,711; 2,700; max_int,700];
+  run {|stack a[2] {
+    let i = 17. for i in 3 { let a0 = a[0]. a[0] = a0 + 1.
+      if i == n return a[0]. } return i. }|} [0,1; 1,2; 2,3; 3,17];
+  run {|stack a[1] { a[0] = n. let y = stack a[1] { a[0] = 3. return a[0]. }.
+    return a[0] + y. }|} [5,8];
+  run {|fold (stack a[2] { a[1] = n. return [a[1]]. }) from 0 with (v, t) => v + t|} [42,42];
+  ignore (Elab.compile {|input p(n:int)
+    output q(n:int) { always stack a[1] { a[0] = n. return a[0] == n. }. }
+    q(n) :- p(n).|});
+  List.iter refused [
+    "stack a[0] { return 0. }"; "stack a[65] { return 0. }";
+    "stack a[n] { return 0. }"; "stack a[2] { a[0] = 1. }";
+    "stack a[1] { a[4] = true. return 0. }"; "stack a[1] { return a[true]. }";
+    "stack a[1] { return a. }"; "stack a[1] { b[0] = 1. return 0. }";
+    "stack a[1] { for k in n { a[0] = k. } return a[0]. }";
+    "stack a[1] { for k in 1 { let hidden = 0. } return hidden. }";
+    "stack a[64] { for i in 64 { for j in 64 { a[n] = j. } } return 0. }"];
   (* Extra iterations cost nothing after early exit, even with almost no fuel. *)
   let budget = 100 in
   let early n = eval_b ["n", int 1] (expression

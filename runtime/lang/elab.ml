@@ -220,7 +220,8 @@ let fresh c base =
    expression. The compiler's own binders (%x, from a sum's expansion) are
    apart from rule variables already, and lemmas guessed about them name
    them as they are: they stay. *)
-let bound_name x = if String.length x > 0 && x.[0] = '%' then x else "%." ^ x
+let bound_name x =
+  if (String.length x > 0 && x.[0] = '%') || String.starts_with ~prefix:"$stack:" x then x else "%." ^ x
 
 (* [x] free in [e] as [x'] ([e]'s own binders are already renamed, so every
    [EVar x] left in it is free) *)
@@ -243,7 +244,7 @@ let rec rename_free x x' (e : C.expr) : C.expr =
   | C.EFold (l, i, y, acc, b) -> C.EFold (r l, r i, y, acc, if y = x || acc = x then b else r b)
 
 (* [let x = a in b], with x renamed apart *)
-let bind_let x a b = let x' = bound_name x in C.ELet (x', a, rename_free x x' b)
+let bind_let x a b = let x' = bound_name x in C.ELet (x', a, if x = x' then b else rename_free x x' b)
 
 (* int(s): some(n) when s is n's decimal text, none otherwise *)
 let int_of_str s =
@@ -697,6 +698,11 @@ and elab_call c env p f args =
       arity 1;
       let base = fst (Option.get (nominal_of f)) in
       (arg 0 base, TyEnum f)
+  | "%stack_int" ->
+      let a = List.hd args in
+      let value, ty = elab c env a in
+      if not (fits a ty TyInt) then error a.pos "scratch cells store integers, but this value has type %s" (show_sty ty);
+      (value, TyInt)
   | "show" -> arity 1; (C.EUn (C.OShow, arg 0 TyInt), TyStr)
   | "escape" -> arity 1; (C.EUn (C.OEscape, arg 0 TyStr), TyStr)
   | "len" -> arity 1; (C.EUn (C.OStrLen, arg 0 TyStr), TyInt)
@@ -915,7 +921,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
       C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), s a), C.SInr (C.TUnit, n), C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)))
   | ECall ("some", [ a ]) -> C.SInr (C.TUnit, s a)
   | ECall ("text", [ a ]) -> C.SUn (C.OEscape, s a)
-  | ECall ("raw", [ a ]) -> s a
+  | ECall (("raw" | "%stack_int"), [ a ]) -> s a
   | EUn ("!", a) -> C.SUn (C.ONot, s a)
   | EUn (_, a) -> C.SUn (C.ONeg, s a)
   | EBin ("::", a, b) -> C.SCons (s a, s b)

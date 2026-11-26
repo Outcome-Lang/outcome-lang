@@ -122,7 +122,8 @@ eventually waiting(id, s) => done(id) by s + 10 on clock.
 output response(rid:int, status:int, ctype:str, body:str)
 answers request(rid) by response(rid).
 fn advance(n:int) = bounded_iter(3, 0, i, i >= n, i + 1).
-response(rid, 200, "text/plain", show(u8_at([0, 127, 128, 255], advance(rid)))) :- request(rid, _, _).
+fn saved(n:int) = stack s[4] { s[n] = n. return s[n]. }.
+response(rid, 200, "text/plain", show(u8_at([0, 127, 128, 255], saved(advance(rid))))) :- request(rid, _, _).
 ''')
     kw = root / "kernel.wasm"
     run([ol, "gen", "wasm", str(kernel), str(kw), "--sandbox", "--strict", "--memory-mib", "16"])

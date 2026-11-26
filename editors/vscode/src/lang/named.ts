@@ -5,7 +5,7 @@
 // columns not given (each _). It is only notation: every atom is put back in
 // column order before anything is checked.
 
-import { Decl, Expr, Head, Literal, Name, Span } from "./ast";
+import { Decl, Expr, Head, Literal, Name, Span, mapStack } from "./ast";
 
 type Fail = (pos: number, span: Span, message: string) => never;
 
@@ -125,6 +125,8 @@ export function resolveNamed(d: Decl, colsOf: Map<string, string[]>, fail: Fail)
   const atom = (rel: Name, p: number, args: Expr[], head = false) => placeNamed(colsOf, fail, head, rel, p, args);
   const ex = (e: Expr): Expr => {
     switch (e.k) {
+      case "stack": return { ...e, statements: mapStack(e.statements, ex), result: ex(e.result) };
+      case "slot": return { ...e, index: ex(e.index) };
       case "call": return { ...e, args: atom(e.f, e.pos, e.args).map(ex) };
       case "named": return fail(e.pos, e, `${e.col.name}: ... names a column of a relation: it is only an argument of an atom`);
       case "rest": return fail(e.pos, e, ".. stands for a relation's other columns: it only ends an atom's arguments");

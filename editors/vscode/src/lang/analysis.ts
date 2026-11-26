@@ -2,7 +2,7 @@
 // builtins, types and variables. Purely syntactic (it follows the scoping rules
 // of elab.ml), so it works on programs that do not type-check.
 
-import { Decl, Expr, Literal, Name, Role, Span, TElem, TItem, Ty } from "./ast";
+import { Decl, Expr, Literal, Name, Role, Span, StackStmt, TElem, TItem, Ty } from "./ast";
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import * as path from "path";
 import { AGGREGATES, BUILTINS, CheckResult, Module, PartInfo, Program, check } from "./check";
@@ -107,6 +107,26 @@ class Resolver {
 
   expr(scope: Scope, e: Expr): void {
     switch (e.k) {
+      case "slot":
+        this.add("var", e.frame, scope.find((v) => v.name === "[" + e.frame.name + "]")?.target, false);
+        this.expr(scope, e.index); return;
+      case "stack": {
+        // Keep the array namespace separate while preserving source names for rename and hover.
+        const array = (locals: Scope, n: Name) => locals.find((v) => v.name === "[" + n.name + "]");
+        const frameTarget = "var:" + e.frame.start;
+        this.add("var", e.frame, frameTarget, true);
+        const walk = (stmts: StackStmt[], locals: Scope): Scope => {
+          for (const s of stmts) {
+            if (s.k === "local") { this.expr(locals, s.value); locals = this.bindVar(locals, s.name); }
+            else if (s.k === "loop") walk(s.body, this.bindVar(locals, s.name));
+            else if (s.k === "early") { this.expr(locals, s.condition); this.expr(locals, s.value); }
+            else { this.add("var", s.frame, array(locals, s.frame)?.target, false); this.expr(locals, s.index); this.expr(locals, s.value); }
+          }
+          return locals;
+        };
+        this.expr(walk(e.statements, [{ name: "[" + e.frame.name + "]", target: frameTarget }, ...scope]), e.result);
+        return;
+      }
       case "var":
         // an enum's case is a constant
         if (!this.cases.has(e.name)) this.useVar(scope, { name: e.name, start: e.start, end: e.end });

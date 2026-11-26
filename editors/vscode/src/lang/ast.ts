@@ -64,7 +64,15 @@ export interface Name extends Span {
   name: string;
 }
 
+export type StackStmt =
+  | { k: "store"; frame: Name; index: Expr; value: Expr }
+  | { k: "local"; name: Name; value: Expr }
+  | { k: "loop"; name: Name; count: number; body: StackStmt[] }
+  | { k: "early"; condition: Expr; value: Expr };
+
 export type ExprDesc =
+  | { k: "stack"; frame: Name; capacity: number; statements: StackStmt[]; result: Expr }
+  | { k: "slot"; frame: Name; index: Expr }
   | { k: "int"; n: number; text?: string }
   | { k: "str"; s: string }
   | { k: "bool"; b: boolean }
@@ -392,9 +400,33 @@ export function subExprs(e: Expr): Expr[] {
   return [e, ...childExprs(e).flatMap(subExprs)];
 }
 
+export function mapStack(stmts: StackStmt[], f: (e: Expr) => Expr, name = (n: Name) => n): StackStmt[] {
+  return stmts.map((s) => {
+    switch (s.k) {
+      case "local": return { ...s, name: name(s.name), value: f(s.value) };
+      case "loop": return { ...s, name: name(s.name), body: mapStack(s.body, f, name) };
+      case "early": return { ...s, condition: f(s.condition), value: f(s.value) };
+      case "store": return { ...s, frame: name(s.frame), index: f(s.index), value: f(s.value) };
+    }
+  });
+}
+
+function stackExprs(statements: StackStmt[]): Expr[] {
+  return statements.flatMap((s) => {
+    switch (s.k) {
+      case "local": return [s.value];
+      case "loop": return stackExprs(s.body);
+      case "early": return [s.condition, s.value];
+      case "store": return [s.index, s.value];
+    }
+  });
+}
+
 /** The direct sub-expressions of [e]. */
 export function childExprs(e: Expr): Expr[] {
   switch (e.k) {
+    case "stack": return [...stackExprs(e.statements), e.result];
+    case "slot": return [e.index];
     case "call": return e.args;
     case "tuple": case "list": return e.es;
     case "bin": return [e.a, e.b];

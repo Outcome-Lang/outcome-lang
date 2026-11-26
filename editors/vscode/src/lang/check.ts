@@ -13,7 +13,7 @@ import { partitionError } from "./partition";
 import { BodyLit, alternatives, checkOneSided } from "./formulas";
 import {
   Column, Decl, EnumCase, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq,
-  unchecked,
+  StackStmt, childExprs, mapStack, unchecked,
 } from "./ast";
 
 export interface CheckError {
@@ -570,6 +570,34 @@ class Checker {
         this.want(t, tb, e.b);
         this.want(t, ta, e.a);
         return t;
+      }
+      case "slot":
+        this.want(TInt, this.elab(env, e.index), e.index);
+        return TInt;
+      case "stack": {
+        const returns: { value: Expr; ty: Ty }[] = [];
+        const walk = (stmts: StackStmt[], locals: Env): Env => {
+          for (const s of stmts) {
+            if (s.k === "local") {
+              const ty = this.elab(locals, s.value);
+              this.varTypes.set(s.name.start, ty);
+              locals = [[s.name.name, ty], ...locals];
+            } else if (s.k === "loop") {
+              this.varTypes.set(s.name.start, TInt);
+              walk(s.body, [[s.name.name, TInt], ...locals]);
+            } else if (s.k === "store") {
+              this.want(TInt, this.elab(locals, s.index), s.index);
+              this.want(TInt, this.elab(locals, s.value), s.value);
+            } else {
+              this.want(TBool, this.elab(locals, s.condition), s.condition);
+              returns.push({ value: s.value, ty: this.elab(locals, s.value) });
+            }
+          }
+          return locals;
+        };
+        const final = this.elab(walk(e.statements, env), e.result);
+        for (const r of returns) this.want(final, r.ty, r.value);
+        return final;
       }
       case "let": {
         const ta = this.elab(env, e.a);
@@ -2074,6 +2102,7 @@ function mentions(e: Expr, p: (f: string) => boolean): boolean {
     case "record": return e.fs.some((f) => m(f.e));
     case "with": return m(e.a) || e.fs.some((f) => m(f.e));
     case "if": return m(e.c) || m(e.a) || m(e.b);
+    case "stack": case "slot": return childExprs(e).some(m);
     case "fold": return m(e.l) || m(e.init) || m(e.body);
     case "match": return m(e.e) || m(e.none) || m(e.some);
     case "matchCases": return m(e.e) || e.cases.some((c) => m(c.body));
@@ -2106,6 +2135,8 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
   };
   const ex = (e: Expr): Expr => {
     switch (e.k) {
+      case "stack": return { ...e, statements: mapStack(e.statements, ex), result: ex(e.result) };
+      case "slot": return { ...e, index: ex(e.index) };
       case "call": return { ...e, args: e.args.map(ex) };
       case "bin": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "un": case "proj": case "field": return { ...e, a: ex(e.a) };

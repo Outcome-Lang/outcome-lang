@@ -13113,6 +13113,24 @@ val pack_bytes : Big_int_Z.big_int list -> string option
 
 val iter_template : int -> 'a1 -> ('a1 -> 'a1) -> ('a1 -> 'a1) -> 'a1
 
+val frame_get :
+  (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) ->
+  Big_int_Z.big_int option -> Big_int_Z.big_int -> string list -> 'a1 -> 'a1
+
+val frame_put :
+  (string -> 'a1) -> (Big_int_Z.big_int -> 'a1 -> 'a1 -> 'a1) -> (string ->
+  'a1 -> 'a1 -> 'a1) -> Big_int_Z.big_int option -> Big_int_Z.big_int ->
+  string list -> 'a1 -> 'a1 -> 'a1
+
+val counter_index :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val frame_for : int -> (int -> 'a1 -> 'a1) -> 'a1 -> 'a1
+
+val local_instr : instr -> bool
+
+val local_code : instr list -> bool
+
 type wire =
 | WBytes of char list
 | WCat of wire * wire

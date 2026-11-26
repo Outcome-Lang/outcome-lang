@@ -3,7 +3,15 @@
 open Ast
 open Lexer
 
-type st = { toks : (token * pos) array; mutable i : int; mutable expanded : int; slice : pos -> pos -> string }
+type st = { toks : (token * pos) array; mutable i : int; mutable expanded : int;
+            frames : (string * Stack_frame.frame) list; slice : pos -> pos -> string }
+
+let charge s p n =
+  if n > 65536 - s.expanded then error p "exceeds the 65536-token source expansion budget";
+  s.expanded <- s.expanded + n
+
+let find_frame s p name = match List.assoc_opt name s.frames with
+  | Some frame -> frame | None -> error p "no scratch array named %s in this scope" name
 
 let peek s = fst s.toks.(s.i)
 let peek2 s = if s.i + 1 < Array.length s.toks then fst s.toks.(s.i + 1) else EOF
@@ -369,6 +377,13 @@ and parse_primary s =
       expect_sym s ")";
       ignore (record_type p (List.map (fun (f, _) -> (f, TyUnit)) fs));
       mk (ERecord fs) p
+  | IDENT "stack" when (match peek2 s with IDENT _ -> peek_at s 2 = SYM "[" | _ -> false) -> parse_stack s p
+  | IDENT x when peek2 s = SYM "[" ->
+      let f = find_frame s p x in
+      advance s; advance s;
+      let index = parse_expr s in expect_sym s "]";
+      charge s p (if Stack_frame.subscript index = None then 6 * f.capacity + 3 else 1);
+      Stack_frame.get p f index
   | IDENT "_" -> advance s; mk EWild p
   | IDENT x
     when (match peek2 s with FIELD _ -> true | _ -> false)
@@ -416,6 +431,73 @@ and parse_primary s =
 
 (* an argument of a call: an expression, [col: e] (the column [col] of a relation) or
    [..] (its other columns); Elab.resolve_named puts them in place *)
+(* Only array subscripts see the scratch namespace. Scalar statements use
+   private bindings; aliases scope each source expression to its own block,
+   even when a counted loop has been expanded around its continuation. *)
+and parse_stack s p =
+  advance s;
+  let name = ident s in
+  if name = "return" then error p "return cannot be the name of a scratch array";
+  expect_sym s "[";
+  let literal s what = match peek s with
+    | INT n when Z.sign n > 0 && Z.leq n (Z.of_int 64) -> advance s; Z.to_int n
+    | _ -> error (pos s) "%s needs a literal bound from 1 through 64" what in
+  let capacity = literal s "stack" in
+  expect_sym s "]"; expect_sym s "{";
+  let f = Stack_frame.frame p capacity in
+  let scope = { s with frames = (name, f) :: s.frames } in
+  let start = scope.i + scope.expanded in
+  let scoped env e =
+    match e.e with
+    | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", {e = EInt _; _}) -> e
+    | EVar x -> (match List.assoc_opt x env with Some slot -> Stack_frame.var e.pos slot | None -> e)
+    | _ ->
+        charge scope e.pos (3 * List.length env);
+        List.fold_right (fun (x, slot) tail -> Stack_frame.bind e.pos x (Stack_frame.var e.pos slot) tail) env e in
+  let expr env = scoped env (parse_expr scope) in
+  let rec statements top env acc =
+    let q = pos scope in
+    let next stmt = statements top env (stmt :: acc) in
+    match peek scope, peek2 scope with
+    | SYM "}", _ when not top -> advance scope; List.rev acc, None
+    | IDENT "return", _ ->
+        if not top then error q "use 'if condition return value.' inside a stack loop";
+        advance scope; let result = expr env in
+        expect_sym scope "."; expect_sym scope "}"; List.rev acc, Some result
+    | KW "if", _ ->
+        advance scope; let guard = expr env in expect scope (IDENT "return");
+        let value = expr env in expect_sym scope "."; next (Stack_frame.Return_if (q, guard, value))
+    | KW "let", _ ->
+        advance scope; let x = ident scope in expect_sym scope "=";
+        let value = expr env in expect_sym scope ".";
+        let slot = Stack_frame.private_name q "let" in
+        statements top ((x,slot) :: List.remove_assoc x env) (Stack_frame.Local (q, slot, value) :: acc)
+    | IDENT "for", IDENT _ ->
+        advance scope; let x = ident scope in expect scope (KW "in");
+        let n = literal scope "stack for" in expect_sym scope "{";
+        let before = scope.i + scope.expanded in
+        let counter = Stack_frame.private_name q "counter" in
+        let body, _ = statements false ((x,counter) :: List.remove_assoc x env) [] in
+        let size = 3 + scope.i + scope.expanded - before in
+        charge scope q (n * size);
+        next (Stack_frame.For (q, counter, n, body))
+    | IDENT a, SYM "[" ->
+        let frame = find_frame scope q a in
+        advance scope; advance scope;
+        let raw_index = parse_expr scope in
+        let affine = Stack_frame.counter_subscript env raw_index in
+        let index = scoped env raw_index in expect_sym scope "]"; expect_sym scope "=";
+        let value = expr env in expect_sym scope ".";
+        charge scope q (8 + (if Stack_frame.subscript index = None then 8 * frame.capacity else 1));
+        next (Stack_frame.Put (q, frame, index, affine, value))
+    | _ -> error q "expected a scratch assignment, let, for, conditional return or final return"
+  in
+  let stmts, result = statements true [] [] in
+  charge scope p (3 * capacity);
+  if scope.i + scope.expanded - start > 4096 then error p "stack block exceeds the 4096-token expansion limit";
+  s.i <- scope.i; s.expanded <- scope.expanded;
+  Stack_frame.block p f stmts (Option.get result)
+
 and parse_arg s =
   let p = pos s in
   match (peek s, peek_at s 1) with
@@ -790,7 +872,7 @@ let rec parse_decl s =
                      let name = String.trim (String.sub seg 1 (i - 1)) in
                      let ty = String.trim (String.sub seg (i + 1) (n - i - 2)) in
                      let sty =
-                       try parse_type { toks = Lexer.tokenize ty; i = 0; expanded = 0; slice = (fun _ _ -> "") }
+                       try parse_type { toks = Lexer.tokenize ty; i = 0; expanded = 0; frames = []; slice = (fun _ _ -> "") }
                        with Error _ -> error q "%s is not a type" ty
                      in
                      RParam (name, sty)
@@ -1413,12 +1495,18 @@ and relation_block s (name : string) (cols : string list) : decl list =
     if peek s = EOF then error (pos s) "the block of %s has no closing }" name;
     let q = pos s in
     let start = s.i in
-    while (match peek s with SYM "." | SYM "}" | EOF -> false | _ -> true) do advance s done;
+    let rec scan depth = match peek s with
+      | EOF -> ()
+      | SYM ("." | "}") when depth = 0 -> ()
+      | SYM "{" -> advance s; scan (depth + 1)
+      | SYM "}" -> advance s; scan (depth - 1)
+      | _ -> advance s; scan depth in
+    scan 0;
     if peek s <> SYM "." then error (pos s) "expected . to end this line of %s's block" name;
     advance s;
     let item = Array.to_list (Array.sub s.toks start (s.i - start)) in
     let toks = Array.of_list (relation_item name cols q item @ [ (EOF, q) ]) in
-    let sub = { toks; i = 0; expanded = s.expanded; slice = s.slice } in
+    let sub = { s with toks; i = 0 } in
     let d = parse_decl sub in
     s.expanded <- sub.expanded;
     if fst sub.toks.(sub.i) <> EOF then
@@ -1563,7 +1651,7 @@ let sub_state (text : string) (p : pos) : st =
         (t, if q.line = 1 then { line = p.line; col = p.col + q.col - 1 } else { q with line = p.line + q.line - 1 }))
       (Lexer.tokenize text)
   in
-  { toks; i = 0; expanded = 0; slice = (fun _ _ -> text) }
+  { toks; i = 0; expanded = 0; frames = []; slice = (fun _ _ -> text) }
 
 let at_end s what = if peek s <> EOF then error (pos s) "unexpected %s in %s" (show_token (peek s)) what
 
@@ -1980,7 +2068,7 @@ let parse_program ?(base = 0) (src : string) : decl list =
     try Lexer.tokenize src with Error (q, m) when base <> 0 -> raise (Error ({ q with line = q.line + base }, m))
   in
   let toks = if base = 0 then toks else Array.map (fun (t, (q : pos)) -> (t, { q with line = q.line + base })) toks in
-  let s = { toks; i = 0; expanded = 0; slice } in
+  let s = { toks; i = 0; expanded = 0; frames = []; slice } in
   let has_page = ref false in
   let rec loop acc =
     match (peek s, peek2 s) with

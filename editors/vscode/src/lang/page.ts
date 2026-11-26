@@ -17,7 +17,7 @@
 // rules once the program's parts are known (templateRules): a tag like
 // <changes-tab p={p}/> stands for the part's tree, its variables renamed apart.
 
-import { Column, Decl, Expr, Literal, Name, PageElement, PageError, RuleDecl, Span, TAttr, TElem, TInt, TItem, TStr } from "./ast";
+import { Column, Decl, Expr, Literal, Name, PageElement, PageError, RuleDecl, Span, TAttr, TElem, TInt, TItem, TStr, mapStack } from "./ast";
 import { ParseError } from "./parseError";
 
 /** Parsing a piece of the template ({...}, [...], {for ...}) with the program's parser. */
@@ -267,6 +267,8 @@ export function renameExpr(rn: (x: string) => string, e: Expr): Expr {
   const r = (x: Expr) => renameExpr(rn, x);
   const nm = (x: Name): Name => ({ ...x, name: rn(x.name) });
   switch (e.k) {
+    case "stack": return { ...e, frame: nm(e.frame), statements: mapStack(e.statements, r, nm), result: r(e.result) };
+    case "slot": return { ...e, frame: nm(e.frame), index: r(e.index) };
     case "var": return { ...e, name: rn(e.name) };
     case "named": return { ...e, e: r(e.e) };
     case "call": return { ...e, args: e.args.map(r) };

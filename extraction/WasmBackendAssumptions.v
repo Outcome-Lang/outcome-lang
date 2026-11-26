@@ -79,6 +79,14 @@ Print Assumptions ByteTable.pack_bytes_lookup.
 Print Assumptions ByteTable.pack_bytes_size.
 Print Assumptions BoundedIter.iter_template_eval.
 Print Assumptions BoundedIter.iter_steps_bounded.
+From OC Require StackFrame.
+Print Assumptions StackFrame.counter_index_eval.
+Print Assumptions StackFrame.frame_get_eval.
+Print Assumptions StackFrame.frame_put_eval.
+Print Assumptions StackFrame.written_env_lookup.
+Print Assumptions StackFrame.frame_for_order.
+From OC Require WasmLocalFrame.
+Print Assumptions WasmLocalFrame.local_code_preserves.
 Print Assumptions WasmByte.byte_at_spec.
 Print Assumptions WasmByte.byte_at_call.
 Print Assumptions WasmLib.byte_at_inst.

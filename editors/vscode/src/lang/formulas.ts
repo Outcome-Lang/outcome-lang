@@ -7,7 +7,7 @@
 // body checked in the bindings before it, whose own bindings are dropped.
 // Messages are the compiler's.
 
-import { Expr, Literal, Span } from "./ast";
+import { Expr, Literal, Span, StackStmt, childExprs } from "./ast";
 
 /** not of a group: no values make any of its alternatives hold */
 export interface NotAll {
@@ -41,6 +41,7 @@ export function hasAtom(e: Expr, isRel: (f: string) => boolean): boolean {
     case "fold": return h(e.l) || h(e.init) || h(e.body);
     case "match": return h(e.e) || h(e.none) || h(e.some);
     case "matchCases": return h(e.e) || e.cases.some((c) => h(c.body));
+    case "stack": case "slot": return childExprs(e).some(h);
     case "ok": case "err": return h(e.a);
     default: return false;
   }
@@ -146,6 +147,18 @@ function varsOf(e: Expr, isCase: (x: string) => boolean): { name: string; at: Ex
       case "var":
         if (!bound.includes(e.name) && !isCase(e.name) && !acc.some((v) => v.name === e.name)) acc.push({ name: e.name, at: e });
         return;
+      case "slot": g(e.index); return;
+      case "stack": {
+        const walk = (ss: StackStmt[], names: string[]): string[] => {
+          for (const s of ss) {
+            if (s.k === "local") { go(names, s.value); names = [s.name.name, ...names]; }
+            else if (s.k === "loop") walk(s.body, [s.name.name, ...names]);
+            else { go(names, s.k === "early" ? s.condition : s.index); go(names, s.value); }
+          }
+          return names;
+        };
+        go(walk(e.statements, bound), e.result); return;
+      }
       case "call": e.args.forEach(g); return;
       case "tuple": case "list": e.es.forEach(g); return;
       case "bin": g(e.a); g(e.b); return;

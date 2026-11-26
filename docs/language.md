@@ -897,6 +897,46 @@ Pure and total: every expression terminates.
   The sandbox verifier recomputes the reference tick-cost bound, including
   the cost of evaluating the guard and the step body. The Wasm host enforces
   the configured linear-memory ceiling at runtime. See [artifact certificates](artifact-certificates.md).
+- A `stack` expression gives an inline function private, fixed-size integer
+  storage. This example counts votes for choices A through D in four bytes
+  of a string. `count_votes("/ABBC", 1, 1)` counts votes for B and returns 2.
+
+  ```ol
+  fn choice_at(s: str, i: int) = byte(s, i) - 65.
+  fn count_votes(s: str, start: int, choice: int) = stack bins[4] {
+    for i in 4 {
+      let option = choice_at(s, start + i).
+      bins[option] = bins[option] + 1.
+    }
+    return bins[choice].
+  }.
+  ```
+
+  All cells start at zero. Indices start at zero too. An out-of-range read
+  yields zero. An out-of-range write evaluates its integer value once and
+  leaves the cells unchanged. This lets the histogram ignore unknown choices and
+  positions past the end of the string. See the [complete HTTP example](../examples/algorithms/histogram.ol).
+
+  The capacity and each `for` limit are integer literals from 1 through 64.
+  `for i in 4` visits 0 through 3 in order. Loops may nest. A `let` inside
+  a loop belongs to that iteration. Use `if condition return value.` to
+  leave the entire stack block early. Finish the block with `return value.`
+  The result may have any OL type. The scratch array itself has no address
+  and cannot be returned. Stack expressions may call ordinary OL functions.
+
+  Each scratch slot lowers to a scalar Wasm local. A literal subscript selects
+  one slot at compile time. A write to a loop counter or a counter plus an
+  integer literal also selects its slot at compile time. Other computed
+  accesses take up to one comparison per cell. Loops are unrolled, so writes
+  and compiler temporaries can add more locals to the generated function.
+  Scratch storage uses no Wasm linear memory.
+  Strings, lists, and other values used by the function follow their
+  usual allocation rules. The compiler limits each block to 4,096 expansion
+  units and charges it against the same 65,536-unit budget as `bounded_iter`.
+  Sandbox admission counts the lowered code in the reference tick bound.
+  Increasing the number of data-dependent writes can also make properties
+  harder to prove. Artifact issuance applies its usual proof and
+  [certificate limits](artifact-certificates.md).
 - **HTML** is a type of its own, `html`, so a page cannot take text from outside without
   escaping it. An `html` value is made from text the program itself writes (string
   literals, joined with `++` or chosen by `if`), `text(s)` (`s` escaped), `raw(s)` (`s`
