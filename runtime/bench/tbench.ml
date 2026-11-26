@@ -393,7 +393,7 @@ let files_text = lazy (canned "TB_FILES")
 let status_text =
   "# branch.oid 0123456789abcdef0123456789abcdef01234567\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +1 -0\n1 .M N... 100644 100644 100644 0 0 runtime/a.ml\n1 .M N... 100644 100644 100644 0 0 runtime/b.ml\n"
 
-let answer_exec id cmd =
+let answer_exec ?(event="exec_done") id cmd =
   let has s =
     let n = String.length s in
     let rec go i = i + n <= String.length cmd && (String.sub cmd i n = s || go (i + 1)) in
@@ -405,7 +405,7 @@ let answer_exec id cmd =
     else if has " status" then status_text
     else ""
   in
-  Queue.add ("exec_done", [ vint id; vint 0; vstr out ]) pending
+  Queue.add (event, [ vint id; vint 0; vstr out ]) pending
 
 let render ?(set_text = []) w =
   let sent, facts = Hashtbl.find windows w in
@@ -436,6 +436,7 @@ let tick ?viewer given =
       if changed then saved := timed "save_state_text" (fun () -> save_text st');
       List.iter (function [ C.VInt id; _; _ ] -> ignore (vterm (Z.to_int id)) | _ -> ()) (rows_of out "pty");
       List.iter (function [ _; C.VInt id; C.VStr cmd; _ ] -> answer_exec (Z.to_int id) cmd | _ -> ()) (rows_of out "exec");
+      List.iter (function [ _; C.VInt id; C.VStr cmd; _ ] -> answer_exec ~event:"exec_batch_done" (Z.to_int id) cmd | _ -> ()) (rows_of out "exec_batch");
       List.iter (function [ _; C.VInt id; C.VStr cmd; _; _ ] -> answer_exec (Z.to_int id) cmd | _ -> ()) (rows_of out "exec_input");
       List.iter (function [ _; C.VInt id; _; _ ] -> Queue.add ("piped", [ vint (Z.to_int id); vint 0 ]) pending | _ -> ()) (rows_of out "pipe");
       List.iter (function [ _; C.VInt id; _ ] -> Queue.add ("file_read", [ C.VInt id; vint 1; vstr "" ]) pending | _ -> ()) (rows_of out "read_file");
@@ -448,9 +449,17 @@ let tick ?viewer given =
       record ("event_total:" ^ label) ((now () -. t_all) *. 1000.)
 
 let pump () =
+  (* The desktop host delivers consecutive batched completions together,
+     with at most one completion per command id in a tick. *)
+  let rec batch ids events = match Queue.peek_opt pending with
+    | Some ("exec_batch_done", C.VInt id :: _) when not (List.exists (Z.equal id) ids) ->
+        batch (id :: ids) (Queue.pop pending :: events)
+    | _ -> List.rev events in
   while not (Queue.is_empty pending) do
     let ev = Queue.pop pending in
-    tick [ ev ]
+    match ev with
+    | "exec_batch_done", C.VInt id :: _ -> tick (batch [id] [ev])
+    | _ -> tick [ev]
   done
 
 let advance ms = clock := !clock + ms
