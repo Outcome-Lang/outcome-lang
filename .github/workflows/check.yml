@@ -32,8 +32,10 @@ jobs:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
       - run: opam exec -- bash scripts/test.sh --native
-      - run: opam exec -- dune build --root runtime @test/browser_load/fixtures
+      - run: OL_PLAYGROUND=1 opam exec -- dune build --root runtime play/olplay.bc.js @test/browser_load/fixtures
       - run: node --test docs/*.test.mjs
+        env:
+          OL_PLAY_JS: runtime/_build/default/play/olplay.bc.js
 
   proofs:
     runs-on: ubuntu-latest
