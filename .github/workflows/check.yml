@@ -42,7 +42,8 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: '4.14.2'
-      - run: opam install -y rocq-prover.9.0.0
+      # rocq-prover is a metapackage. Match the compiler and library used for extraction.
+      - run: opam install -y rocq-prover.9.0.0 rocq-core.9.0.1 rocq-runtime.9.0.1 rocq-stdlib.9.0.0
       - run: opam exec -- rocq makefile -f _CoqProject -o Makefile.rocq
       - run: opam exec -- make -f Makefile.rocq -j2
       - run: git diff --exit-code -- runtime/core runtime/delegation runtime/wasmsub

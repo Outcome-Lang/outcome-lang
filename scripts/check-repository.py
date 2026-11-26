@@ -28,7 +28,7 @@ def main():
     except (subprocess.CalledProcessError, FileNotFoundError):
         print("Git metadata unavailable; checking the source tree (tracked-artifact audit requires the host checkout).")
         paths = []
-        excluded = {".git", ".claude", ".worktrees", "scratch", "node_modules", "__pycache__",
+        excluded = {".git", ".claude", ".worktrees", "scratch", "node_modules", "__pycache__", "_opam",
                     ".ol-cache", ".src", ".build", ".refs", ".fix", ".smoke", "runs", "dist", "preview", "target"}
         for directory, dirs, names in os.walk(ROOT):
             dirs[:] = [d for d in dirs if d not in excluded and not d.startswith("_build")]
