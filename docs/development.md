@@ -137,6 +137,13 @@ starting `ol-desktop APP.olapp`. The host compiles the client and terminal
 programs on first use. A prebuilt `.olapp.wasm/` directory selects its
 packaged modules.
 
+To ship incremental Wasm, use `ol-desktop APP.olapp --package OUT.exe --wasm-incremental`
+or `ol-wasm --incremental APP.olapp [DIRECTORY]`. Both compile the client and
+its optional terminal program ahead of time. Each portable module carries its
+relation schemas and incremental store layout. The desktop host reads them
+automatically. Run `ol-wasm --prepare --incremental APP.olapp [DIRECTORY]`
+on the target platform to verify the selected modules and warm its native cache.
+
 The GUI-independent compiler is `ol-wasm APP.olapp [DIRECTORY]`. Use
 `ol-wasm --prepare APP.olapp DIRECTORY` to prepare the native Wasmtime cache on
 another platform without regenerating portable modules. Module filenames bind

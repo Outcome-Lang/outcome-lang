@@ -115,8 +115,42 @@ let codec_checks () =
   view.{16} <- Char.chr 16;
   if W.decode codec view 0 <> None then failwith "cyclic list accepted";
   print_endline "desktop_wasm: 500 structured codec round trips and cycle rejection passed"
+
+let packaged_checks dir =
+  let p = Elab.compile source in
+  let prog = p.Elab.prog and seed = C.add_facts p.Elab.init [] in
+  Desktop_engine.export dir 100000 prog;
+  Desktop_engine.warm dir 100000 prog;
+  (match Desktop_engine.warm ~incremental:true dir 100000 prog with
+   | () -> failwith "legacy module passed incremental package check"
+   | exception Failure msg when msg = "expected an incremental desktop Wasm module" -> ());
+  Desktop_engine.export ~incremental:true dir 100000 prog;
+  Desktop_engine.warm ~incremental:true dir 100000 prog;
+  Desktop_engine.mode := Desktop_engine.Check;
+  Desktop_engine.module_dir := Some dir;
+  let first = Desktop_engine.create 100000 prog seed in
+  let tick engine n = required "packaged incremental tick"
+    (Desktop_engine.tick engine ["ev", [vi n; vi n; vs "updated"]]) in
+  let (((next,_),_),_) = tick first 1 in
+  ignore (tick next 2);
+  ignore (tick first 3)
+
+let packaged_process () =
+  (* A separate host owns the mapped native cache files until it exits. *)
+  let dir = Filename.temp_dir "ol-desktop-" "" in
+  let rec remove path =
+    if Sys.is_directory path then begin
+      Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
+      Unix.rmdir path
+    end else Sys.remove path in
+  Fun.protect ~finally:(fun () -> remove dir) (fun () ->
+    let exe = Sys.executable_name in
+    let pid = Unix.create_process exe [|exe; "--test-package"; dir|] Unix.stdin Unix.stdout Unix.stderr in
+    if snd (Unix.waitpid [] pid) <> Unix.WEXITED 0 then failwith "desktop package check failed")
+
 let () =
   if not Wasmrt.available then (print_endline "desktop_wasm: skipped (build with Wasmtime)"; exit 0);
+  (match Sys.argv with [|_; "--test-package"; dir|] -> packaged_checks dir; exit 0 | _ -> ());
   local_checks ();
   wide_definition_checks ();
   codec_checks ();
@@ -145,4 +179,5 @@ let () =
     done;
     Printf.printf "desktop_wasm: nested state, strings, enums, two instances, rollback, reclaim=%s agree\n%!" reclaim
   ) ["0"; "4194304"; ""];
+  packaged_process ();
   print_endline "desktop_wasm: checks passed"

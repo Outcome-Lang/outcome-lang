@@ -24,18 +24,28 @@ let configure app_file =
   if Sys.getenv_opt "OL_DESKTOP_BACKEND" = None && !module_dir <> None then mode := Wasm
 let generate fuel prog = match C.genh_checked fuel prog with
   | Some k -> k | None -> failwith "desktop WASM: generator refused program"
-let export dir fuel prog =
-  let k = generate fuel prog in
-  let bytes,_,_,_ = require (Girwasm.carried_module prog k) in
+let incremental_bytes fuel prog =
+  if Girwasm.proved_only then failwith "incremental desktop packaging requires the mixed Wasm backend";
+  let k, (bytes, ins, stores, rows), adapter, _ = require (Girwasm.desktop_delta_module prog fuel) in
+  let layout = match adapter with
+    | None -> None
+    | Some (Girwasm.Extrema s | Girwasm.Access (s,_)) -> Some s
+    | Some (Girwasm.Symbols _) -> failwith "unexpected symbol adapter in desktop package" in
+  Desktop_bundle.embed (key fuel prog)
+    {inputs=k.C.gk_rels; states=k.C.gk_states; outputs=k.C.gk_outs; ins; stores; rows; layout} bytes
+
+let export ?(incremental=false) dir fuel prog =
+  let bytes = if incremental then incremental_bytes fuel prog else
+    let bytes,_,_,_ = require (Girwasm.carried_module prog (generate fuel prog)) in bytes in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;
   let m = require (Wasmrt.compile ~cache_dir:(cache_dir dir) bytes) in
   ignore (require (Wasmrt.instantiate m));
   let path = module_path dir fuel prog in
-  let temp = path ^ ".tmp" in
-  Out_channel.with_open_bin temp (fun oc -> output_string oc bytes);
-  Unix.rename temp path;
+  let temp, oc = Filename.open_temp_file ~temp_dir:dir ~perms:0o644 ~mode:[Open_binary] "desktop" ".tmp" in
+  (try output_string oc bytes; close_out oc; Unix.rename temp path
+   with e -> close_out_noerr oc; (try Sys.remove temp with Sys_error _ -> ()); raise e);
   Printf.printf "wrote %s (%d bytes)\n%!" path (String.length bytes)
-let load dir fuel prog =
+let legacy_layout prog =
   (* These are exactly genh's relation lists, without constructing its IR at
      launch. The filename binds the module to this program and fuel. *)
   let inputs = C.rsort (List.map (fun d -> d.C.rname) prog.C.decls) in
@@ -47,9 +57,22 @@ let load dir fuel prog =
   let rows = schema outputs @ sts @ sts in
   if Girwasm.proved_only && Wasmio.Structured.structured rows then
     failwith "desktop WASM: structured modules require the mixed backend";
-  let compiled = require (Wasmrt.compile_file ~cache_dir:(cache_dir dir) (module_path dir fuel prog)), ins, sts, rows in
-  {inputs;states;outputs;instantiate=(fun () -> Girwasm.instantiate_carried compiled)}
-let warm dir fuel prog = ignore (require ((load dir fuel prog).instantiate ()))
+  {Desktop_bundle.inputs; states; outputs; ins; stores=sts; rows; layout=None}
+
+let load ?(incremental=false) dir fuel prog =
+  let id = key fuel prog in
+  In_channel.with_open_bin (Filename.concat dir (id ^ ".wasm")) (fun ic ->
+    let t = match Desktop_bundle.read id ic with
+      | Some t when not Girwasm.proved_only -> t
+      | Some _ -> failwith "incremental desktop package requires the mixed Wasm backend"
+      | None when incremental -> failwith "expected an incremental desktop Wasm module"
+      | None -> legacy_layout prog in
+    let m = require (Wasmrt.compile_channel ~cache_dir:(cache_dir dir) ic) in
+    let instantiate () =
+      Result.map (fun instance -> match t.layout with None -> instance | Some s -> Girwasm.store_carried s instance)
+        (Girwasm.instantiate_carried (m,t.ins,t.stores,t.rows)) in
+    {inputs=t.inputs; states=t.states; outputs=t.outputs; instantiate})
+let warm ?(incremental=false) dir fuel prog = ignore (require ((load ~incremental dir fuel prog).instantiate ()))
 let prepare fuel prog =
   match List.find_opt (fun (p,f,_) -> p == prog && f = fuel) !programs with
   | Some (_,_,b) -> b

@@ -2032,35 +2032,67 @@ let store_layout p k m =
   else Some {states; outputs=List.length k.C.gk_outs; public_slots=List.length k.C.gk_states;
              module_slots=List.length m.C.gk_states}
 
-let with_access ?cache_dir p fuel k ordinary =
-  if symbols_on || skip_strict || proved_only || Sys.getenv_opt "OL_WASM_IX" = Some "0"
-  then ordinary () else
-  match Access_indexes.generate ~pages:page_on fuel p k with
+let with_access_using ~pages ~build p fuel k ordinary =
+  match Access_indexes.generate ~pages fuel p k with
   | Some (q,m,sts,stores) ->
     (match store_layout p k m with
      | None -> ordinary ()
      | Some layout ->
-       match compile_carried ?cache_dir ~sts q m with
+       match build ~sts q m with
        | Ok compiled -> Ok (k, compiled, Some (Access (layout,stores)), false)
        | Error why when why = carried_code_refusal -> ordinary ()
        | Error why -> Error why)
   | None -> ordinary ()
 
-let with_extrema ?cache_dir p fuel k ordinary =
-  if not extrema_on then ordinary () else
+let with_extrema_using ~pages ~build p fuel k ordinary =
   let candidate =
     let ( let* ) = Option.bind in
-    let* m = C.gen_extreme page_on fuel p in
+    let* m = C.gen_extreme pages fuel p in
     let* layout = store_layout p k m in
-    let* sts = C.extreme_sts page_on fuel p in
+    let* sts = C.extreme_sts pages fuel p in
     Some (m, sts, layout) in
   match candidate with
   | None -> ordinary ()
   | Some (m, sts, layout) ->
-      match compile_carried ?cache_dir ~sts (C.extreme_prog p) m with
+      match build ~sts (C.extreme_prog p) m with
       | Ok compiled -> Ok (k, compiled, Some (Extrema layout), false)
       | Error why when why = carried_code_refusal -> ordinary ()
       | Error why -> Error why
+
+let with_access ?cache_dir p fuel k ordinary =
+  if symbols_on || skip_strict || proved_only || Sys.getenv_opt "OL_WASM_IX" = Some "0"
+  then ordinary () else with_access_using ~pages:page_on
+    ~build:(fun ~sts q m -> compile_carried ?cache_dir ~sts q m) p fuel k ordinary
+
+let with_extrema ?cache_dir p fuel k ordinary =
+  if not extrema_on then ordinary () else with_extrema_using ~pages:page_on
+    ~build:(fun ~sts q m -> compile_carried ?cache_dir ~sts q m) p fuel k ordinary
+
+(* Share the incremental codec selection between native admission and portable
+   desktop packaging. The latter needs the emitted bytes and their actual schemas. *)
+let select_delta ~pages ~aggregates ~aggregate ~overlay p fuel =
+  match (if aggregates && C.saggs p <> [] then C.gmode fuel p (if pages then C.KAK else C.KA) else None) with
+  | Some (k, _) ->
+      let sts = if pages then C.gendak_sts fuel p else C.genda_sts p in
+      aggregate sts k
+  | None ->
+      match (if pages then C.gendko fuel p else None) with
+      | Some k -> overlay true k
+      | None ->
+          match C.gendo fuel p with
+          | Some k -> overlay false k
+          | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
+
+let desktop_delta_module p fuel =
+  let build ~sts = carried_module ~sts in
+  let ordinary ?sts q k =
+    let* bytes = carried_module ?sts q k in
+    Ok (k, bytes, None, false) in
+  let extrema = with_extrema_using ~pages:true ~build p fuel in
+  select_delta ~pages:true ~aggregates:true p fuel
+    ~aggregate:(fun sts k -> extrema k (fun () -> ordinary ?sts (C.genda_prog p) k))
+    ~overlay:(fun _ k -> extrema k (fun () -> with_access_using ~pages:true ~build p fuel k
+      (fun () -> ordinary (C.gendo_prog p) k)))
 
 let instantiate_prepared ?sandbox ?fault ?max_memory (_, compiled, adapter, proved) =
   let* instance = instantiate_carried ?sandbox ?fault ?max_memory ~proved compiled in
@@ -2278,18 +2310,9 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
     let prep kk k = with_extrema ?cache_dir p fuel k (fun () -> with_access ?cache_dir p fuel k (fun () ->
       if symbols_on then prepare_delta_symbols ?cache_dir ~kk p fuel k
       else prepare_carried ?cache_dir (C.gendo_prog p) k)) in
-    (* Aggregate stores take priority. Symbol renaming covers the two delta generators below. *)
-    match (if agg_on && C.saggs p <> [] then C.gmode fuel p (if page_on then C.KAK else C.KA) else None) with
-    | Some (k, _) ->
-        let sts = if page_on then C.gendak_sts fuel p else C.genda_sts p in
-        with_extrema ?cache_dir p fuel k (fun () -> prepare_carried ?cache_dir ?sts (C.genda_prog p) k)
-    | None ->
-    match (if page_on then C.gendko fuel p else None) with
-    | Some k -> prep true k
-    | None ->
-    match C.gendo fuel p with
-    | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
-    | Some k -> prep false k
+    select_delta ~pages:page_on ~aggregates:agg_on ~overlay:prep p fuel
+      ~aggregate:(fun sts k -> with_extrema ?cache_dir p fuel k
+        (fun () -> prepare_carried ?cache_dir ?sts (C.genda_prog p) k))
   else if symbols_on then prepare_symbols ?cache_dir p fuel
   else if skip_on then
     match C.genwo fuel p with

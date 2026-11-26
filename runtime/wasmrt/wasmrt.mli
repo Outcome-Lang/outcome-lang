@@ -34,6 +34,9 @@ val compile_file : ?cache_dir:string -> string -> (modl, string) result
 (** Like [compile], reading a portable Wasm file. Cache hits stream its digest
     and load the native image directly, avoiding full-file OCaml copies. *)
 
+val compile_channel : ?cache_dir:string -> in_channel -> (modl, string) result
+(** Compile from the start of an open, seekable module, including on cache misses. *)
+
 val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) result
 (** A new instance of the module (no imports), in a store whose linear
     memory may grow to at most [max_memory] bytes (memory.grow past it

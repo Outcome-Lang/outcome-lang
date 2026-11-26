@@ -2191,10 +2191,11 @@ let package out =
   copy host exe;
   (try Unix.chmod exe 0o755 with Unix.Unix_error _ -> ());
   copy app_file (base ^ ".olapp");
-  if Array.mem "--wasm" Sys.argv then begin
+  let incremental = Array.mem "--wasm-incremental" Sys.argv in
+  if incremental || Array.mem "--wasm" Sys.argv then begin
     let dir = base ^ ".olapp.wasm" in
-    Desktop_engine.export dir 100_000 !app.Olart.client.Olart.prog;
-    Option.iter (fun term -> Desktop_engine.export dir 100_000 term.Olart.prog) !app.Olart.terminal
+    Desktop_engine.export ~incremental dir 100_000 !app.Olart.client.Olart.prog;
+    Option.iter (fun term -> Desktop_engine.export ~incremental dir 100_000 term.Olart.prog) !app.Olart.terminal
   end;
   let dir = Filename.dirname host and dest = Filename.dirname exe in
   let same a b = try Unix.realpath a = Unix.realpath b with _ -> false in
