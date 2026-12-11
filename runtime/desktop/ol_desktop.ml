@@ -1433,12 +1433,16 @@ let check_page_cache = Sys.getenv_opt "OL_DESKTOP_PAGE_CACHE" = Some "check"
 let always_drawn = Sys.getenv_opt "OL_DESKTOP_BACKGROUND" <> None
 
 let render ?(set_text = []) (w : win) =
-  if w.primed && w.hidden && set_text = [] && not always_drawn then w.stale <- true
+  if w.primed && w.hidden && set_text = [] && not always_drawn then (w.stale <- true; None)
   else if w.primed then
+    let raw_out = ref None in
     match Page_cache.resolve ~check:check_page_cache w.page_cache
       ~prog:(a ()).Olart.prog ~state:!state
-      ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
-    | None -> ()
+      ~compute:(fun () ->
+        match compute ~boot:false ~viewer:w.wid [] with
+        | Some (_, _, o) -> raw_out := Some o; Some o
+        | None -> None) with
+    | None -> None
     | Some out ->
         (* Fast path: Page_cache hit returned the exact same output list and
            there are no transient set_text commands — skip JSON serialization. *)
@@ -1455,9 +1459,14 @@ let render ?(set_text = []) (w : win) =
             w.stale <- false;
             wv_eval w.wid js
           end
-        end
+        end;
+        !raw_out
+  else None
 
-let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windows
+let render_all ?set_text () =
+  Hashtbl.fold
+    (fun _ w acc -> match render ?set_text w, acc with Some o, None -> Some o | _, a -> a)
+    windows None
 
 (* Browser windows: browser(id, url) facts say which are open, at which page
    (a window of the system's web view, not the app's page; the user can go
@@ -1573,19 +1582,36 @@ let tick ?viewer (given : (string * C.value list) list) =
       let rows name =
         match Hashtbl.find_opt out_by_rel name with Some xs -> List.rev xs | None -> []
       in
-      (* Once the UI is running, push updated window DOM to WebView2 before
-         running synchronous ConPTY/CreateProcess spawns so clicks (closing the
-         Launch modal, switching to the new tab) paint immediately in parallel.
+      let pty_wants_of o =
+        List.filter_map
+          (function
+            | "pty", [ C.VInt id; C.VStr cmd; C.VStr cwd ] -> Option.map (fun id -> (id, (cmd, cwd))) (small id)
+            | _ -> None)
+          o
+      in
+      (* Once the UI is running, render from the committed state (!state) first
+         and reuse its post-state outputs to reconcile windows, browsers, and
+         PTYs immediately — otherwise a newly added tab/window wouldn't spawn
+         its process until the next 1-second clock tick.
          On initial boot (!started = false), keep reconcile before window open
          so restored sessions start while WebView2 initializes. *)
-      if !started then begin
-        reconcile_windows out;
-        reconcile_browsers out;
-        List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
-        let tp0 = Unix.gettimeofday () in
-        render_all ~set_text:(rows "set_text") ();
-        tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
-      end;
+      let post_out =
+        if !started then begin
+          let tp0 = Unix.gettimeofday () in
+          let po =
+            match render_all ~set_text:(rows "set_text") () with
+            | Some _ as po -> po
+            | None -> if changed then Option.map (fun (_, _, o) -> o) (compute ~boot:false []) else None
+          in
+          let live = Option.value ~default:out po in
+          reconcile_windows live;
+          reconcile_browsers live;
+          List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
+          tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.;
+          po
+        end
+        else None
+      in
       let tr0 = Unix.gettimeofday () in
       reconcile
         (List.filter_map
@@ -1601,6 +1627,9 @@ let tick ?viewer (given : (string * C.value list) list) =
               | _ -> ())
           | _ -> ())
         (rows "pty_write");
+      (match post_out with
+       | Some po when changed -> reconcile (pty_wants_of po)
+       | _ -> ());
       List.iter
         (function
           | [ _; C.VInt key; C.VStr t; C.VStr body ] -> wv_notify t body (ticket key) !app.Olart.app_name
@@ -1677,7 +1706,7 @@ let tick ?viewer (given : (string * C.value list) list) =
         reconcile_browsers out;
         List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
         let tp0 = Unix.gettimeofday () in
-        render_all ~set_text:(rows "set_text") ();
+        ignore (render_all ~set_text:(rows "set_text") ());
         tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
       end
 
@@ -2194,7 +2223,7 @@ let on_call wid name id req =
              flush_titles ();
              (* the pages' clock (each window's, every second): one tick a
                 second for all of them, and otherwise just this window's page *)
-             if facts = [] && Queue.is_empty pending && now () -. !last_real < 0.9 then render w
+             if facts = [] && Queue.is_empty pending && now () -. !last_real < 0.9 then ignore (render w)
              else tick ~viewer:wid facts;
              pump ())
      | "__ol_window", JArr [ JStr action ] -> wv_window wid action
@@ -2229,7 +2258,7 @@ let on_call wid name id req =
              if trace then
                Printf.printf "[%d ms] window %d shows %d of %d terminals%s\n%!" (since boot_time) wid (List.length ids) (Hashtbl.length vterms)
                  (if seen then "" else ", and cannot be seen itself");
-             if seen && w.stale then render w;
+             if seen && w.stale then ignore (render w);
              if seen then
                List.iter
                  (fun id ->
