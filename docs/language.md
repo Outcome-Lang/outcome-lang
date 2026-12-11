@@ -2370,8 +2370,18 @@ with another shape of a relation an input reads `from stored`, it checks the sav
 against what the program says of that input, runs the one tick (with `tick` and `now`
 when the app declares them), and the new state is checked and saved like any other. If
 the saved facts break what the program says of them, or the tick does not finish, the
-saved state is set aside (`state.olstate.rejected`) and the app starts from its initial
-facts. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
+saved state is set aside (`state.olstate.rejected-DATE-TIME`) and the app starts from the
+copy before it, or from its initial facts.
+
+The saved state is written to a file beside it, flushed to the disk, and only then
+renamed over `state.olstate`, so a crash or power cut leaves the old file or the new
+one, never a part of one. At most once a minute (and on a run's first save) the file a
+save replaces is kept as `state.olstate.prev`. A start sets an unreadable or rejected
+saved state aside (`.unreadable-DATE-TIME`, `.rejected-DATE-TIME`) and, when the saved
+state is set aside or missing, loads the `.prev` copy; it starts from the initial facts
+only when neither can be used, and it never saves over a file it could not set aside (it
+does not start). What each terminal printed is written the same way, and only when it
+changed. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
 without opening a window or saving anything, and prints how many facts each state relation
 has (and R's facts). `ol-desktop APP.olapp --render-json FILE` exports the current
 page as the same `{"out": ...}` JSON the native renderer receives, without opening
