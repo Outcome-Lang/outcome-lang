@@ -19,6 +19,7 @@ let pbkdf2_host : (string -> string -> int -> string) option ref = ref None
 
 (* U1 = HMAC(P, S ++ INT(1)), Ui = HMAC(P, Ui-1); the key is their xor. *)
 let pbkdf2_ocaml (password : string) (salt : string) (count : int) : string =
+  if count < 1 then invalid_arg "pbkdf2 count must be >= 1";
   let prf msg = H.to_raw_string (H.hmac_string ~key:password msg) in
   let u = ref (prf (salt ^ "\000\000\000\001")) in
   let t = Bytes.of_string !u in
@@ -29,4 +30,5 @@ let pbkdf2_ocaml (password : string) (salt : string) (count : int) : string =
   H.to_hex (H.of_raw_string (Bytes.to_string t))
 
 let pbkdf2_hex (password : string) (salt : string) (count : int) : string =
+  if count < 1 then invalid_arg "pbkdf2 count must be >= 1";
   match !pbkdf2_host with Some f -> f password salt count | None -> pbkdf2_ocaml password salt count

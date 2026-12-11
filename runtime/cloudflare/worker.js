@@ -64,7 +64,8 @@ export default {
     }
     if (path.startsWith("/__ol/")) return new Response("not found\n", { status: 404 });
     const f = files[path];
-    if (f && request.method === "GET" && request.headers.get("Upgrade") !== "websocket") {
+    const isWs = (request.headers.get("Upgrade") || "").toLowerCase() === "websocket";
+    if (f && request.method === "GET" && !isWs) {
       const [ctype, body, etag] = f;
       const headers = { "Content-Type": ctype, ETag: etag, "Cache-Control": "public, max-age=60, must-revalidate" };
       if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
@@ -100,13 +101,16 @@ export default {
 
 // ---------- Cloudflare Access: the user's email, from the signed assertion ----------
 
-let jwks = { at: 0, keys: new Map() };
+let jwks = { at: 0, lastFetch: 0, keys: new Map() };
+const JWKS_REFRESH_COOLDOWN_MS = 30_000;
 
 async function accessUser(request, env) {
   const team = env.ACCESS_TEAM_DOMAIN, aud = env.ACCESS_AUD;
+  // Fail closed if Access is only partially configured (prevents misconfiguration bypass).
+  if ((team && !aud) || (!team && aud)) return null;
   // Access not configured (wrangler dev): anonymous, or OL_DEV_USER (a var for
   // local development only: never set it on a deployed Worker)
-  if (!team || !aud) return env.OL_DEV_USER || "";
+  if (!team && !aud) return env.OL_DEV_USER || "";
   const token = request.headers.get("Cf-Access-Jwt-Assertion") || cookie(request, "CF_Authorization");
   if (!token) return null;
   try {
@@ -128,7 +132,11 @@ async function accessUser(request, env) {
 }
 
 async function accessKey(team, kid) {
-  if (!jwks.keys.has(kid) || Date.now() - jwks.at > 3600_000) {
+  const now = Date.now();
+  const expired = jwks.at === 0 || now - jwks.at > 3600_000;
+  const missingCanRefresh = !jwks.keys.has(kid) && (jwks.lastFetch === 0 || now - jwks.lastFetch > JWKS_REFRESH_COOLDOWN_MS);
+  if (expired || missingCanRefresh) {
+    jwks.lastFetch = now;
     const r = await fetch(`https://${team}/cdn-cgi/access/certs`);
     if (!r.ok) return null;
     const { keys } = await r.json();
@@ -136,7 +144,7 @@ async function accessKey(team, kid) {
     for (const k of keys) {
       m.set(k.kid, await crypto.subtle.importKey("jwk", k, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]));
     }
-    jwks = { at: Date.now(), keys: m };
+    jwks = { at: now, lastFetch: now, keys: m };
   }
   return jwks.keys.get(kid) || null;
 }
@@ -197,6 +205,10 @@ const encodeMessage = (name, fields) => [name, ...fields.map(encodeField)].join(
 // ---------- the program ----------
 
 const MAX_BODY = 1 << 20; // a reply from the network, and a request's body
+const MAX_BLOB_BYTES = 16 << 20; // 16 MiB cap per uploaded blob
+const MAX_BLOB_FILES = 16; // max files per multipart upload
+const MAX_CACHE_ENTRIES = 256; // cap GET reply cache entries
+const MAX_WS_MSG_BYTES = 8192; // keep Protocol.dec_field safely under JS stack limit
 const MAX_STREAMS = 64; // streamed replies open at once
 const STREAM_IDLE = 60000; // a stream that sends nothing for this long (ms) is closed
 // The longest piece of a streamed reply, in bytes; a longer one is cut. It is
@@ -434,13 +446,20 @@ export class OLProgram {
       return new Response("ok\n");
     }
     this.name = request.headers.get("x-ol-instance") || "main";
-    if (request.headers.get("Upgrade") === "websocket") return this.socket(request);
+    if ((request.headers.get("Upgrade") || "").toLowerCase() === "websocket") return this.socket(request, url);
     if (url.pathname === "/__blob" || url.pathname.startsWith("/__blob/")) return this.blobUpload(request, url);
     const target = url.pathname + url.search;
-    const cacheable = config.cacheGets && request.method === "GET";
+    // Never share cached GET replies across authenticated users or cookie/auth requests.
+    const hasAuth = Boolean(request.headers.get("x-ol-user") || request.headers.get("Cookie") || request.headers.get("Authorization"));
+    const cacheable = config.cacheGets && request.method === "GET" && !hasAuth;
     if (cacheable && this.replies.has(target)) return this.cached(request, this.replies.get(target));
-    const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
-    if (body.length > MAX_BODY) return new Response("the request body is too large\n", { status: 413 });
+    let body = "";
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      // Read capped bytes (+1 to detect overflow) instead of unbounded request.text().
+      const raw = await readCapped(request, MAX_BODY + 1);
+      if (utf8.encode(raw).length > MAX_BODY) return new Response("the request body is too large\n", { status: 413 });
+      body = raw;
+    }
     const headers = [...request.headers].filter(([k]) => k !== "upgrade");
     const r = this.apply(
       this.ol.http(Date.now(), request.method, target, request.headers.get("Content-Type") || "", body, headers, randomHex()),
@@ -450,9 +469,17 @@ export class OLProgram {
     const sent = this.pending.get(r.rid);
     this.pending.delete(r.rid);
     if (sent && r.ok) return this.blobReply(reply, sent);
-    // only a GET that changed nothing: its reply is the same until the state changes
-    if (cacheable && r.ok && !r.dels.length && !r.adds.length && !r.sends.length && !r.ports.length) {
+    // only a GET that changed nothing and sets no cookies / private cache control
+    const respBlocksCache = reply.headers.some(([k, v]) => {
+      const lk = k.toLowerCase();
+      return lk === "set-cookie" || (lk === "cache-control" && /private|no-store/i.test(v));
+    });
+    if (cacheable && !respBlocksCache && r.ok && !r.dels.length && !r.adds.length && !r.sends.length && !r.ports.length) {
       reply.etag = `W/"${config.build}-${this.version}"`;
+      if (this.replies.size >= MAX_CACHE_ENTRIES) {
+        const oldest = this.replies.keys().next().value;
+        if (oldest !== undefined) this.replies.delete(oldest);
+      }
       this.replies.set(target, reply);
       return this.cached(request, reply);
     }
@@ -473,7 +500,17 @@ export class OLProgram {
     return new Response(status === 303 || status === 304 ? null : body, { status, headers: h });
   }
 
-  socket(request) {
+  sameOrigin(request, url) {
+    const origin = request.headers.get("Origin");
+    if (!origin) return true; // non-browser client
+    return origin.toLowerCase() === url.origin.toLowerCase();
+  }
+
+  socket(request, url) {
+    // Enforce same-origin WebSocket upgrades to prevent CSWSH with CF_Authorization cookies.
+    if (!this.sameOrigin(request, url)) {
+      return new Response("forbidden (cross-origin WebSocket)\n", { status: 403 });
+    }
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     const r = this.ol.open(Date.now());
@@ -486,7 +523,16 @@ export class OLProgram {
       this.apply(this.ol.extern(Date.now(), encodeMessage("ws_user", [BigInt(conn), user])), `ws #${conn} user`);
     }
     server.addEventListener("message", (e) => {
-      if (typeof e.data === "string") this.apply(this.ol.message(Date.now(), conn, e.data), `ws #${conn} message`);
+      if (typeof e.data !== "string") return;
+      if (utf8.encode(e.data).length > MAX_WS_MSG_BYTES) {
+        try { server.close(1009, "message too large"); } catch (_) {}
+        return;
+      }
+      try {
+        this.apply(this.ol.message(Date.now(), conn, e.data), `ws #${conn} message`);
+      } catch (err) {
+        console.error(`ws #${conn} message error:`, err);
+      }
     });
     const closed = () => {
       if (!this.sockets.has(conn)) return;
@@ -530,13 +576,20 @@ export class OLProgram {
     const bucket = this.env.BLOBS;
     if (!bucket || !Object.values(config.ports).includes("%blobs")) return new Response("this program keeps no files\n", { status: 404 });
     if (request.method !== "PUT" && request.method !== "POST") return new Response("PUT a file here\n", { status: 405 });
+    if (!this.sameOrigin(request, url)) return new Response("forbidden (cross-origin upload)\n", { status: 403 });
+    const cl = parseInt(request.headers.get("Content-Length") || "0", 10);
+    if (cl > MAX_BLOB_BYTES) return new Response("upload too large\n", { status: 413 });
     const user = request.headers.get("x-ol-user") || "";
     const ctype0 = request.headers.get("Content-Type") || "";
     if (ctype0.startsWith("multipart/form-data")) {
       const form = await request.formData();
       const stored = [];
+      let total = 0;
       for (const [, value] of form) {
         if (!(value instanceof File) || value.size === 0 && value.name === "") continue;
+        if (stored.length >= MAX_BLOB_FILES) return new Response("too many files\n", { status: 413 });
+        if (value.size > MAX_BLOB_BYTES || total + value.size > MAX_BLOB_BYTES) return new Response("upload too large\n", { status: 413 });
+        total += value.size;
         const bytes = await value.arrayBuffer();
         const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
         const r = await this.storeBlob(bucket, value.name || "file", value.type || "application/octet-stream", user, bytes, bytes.byteLength, sha256);
@@ -544,16 +597,30 @@ export class OLProgram {
       }
       const failed = stored.filter((r) => r.error);
       if (failed.length) return new Response(`the program did not accept ${failed.length} file(s):\n${failed[0].error}`, { status: 500 });
-      const back = request.headers.get("Referer") || "./";
+      // Restrict redirect to a safe same-origin relative path (prevents open redirect).
+      let back = "./";
+      const ref = request.headers.get("Referer");
+      if (ref) {
+        try {
+          const ru = new URL(ref);
+          if (ru.origin === url.origin && ru.pathname.startsWith("/") && !ru.pathname.startsWith("//")) {
+            back = ru.pathname + ru.search;
+          }
+        } catch (_) {}
+      }
       return new Response(null, { status: 303, headers: { Location: back } });
     }
-    const name = url.searchParams.get("name") || decodeURIComponent(url.pathname.slice("/__blob/".length)) || "file";
+    let rawName = url.searchParams.get("name");
+    if (!rawName) {
+      try { rawName = decodeURIComponent(url.pathname.slice("/__blob/".length)); }
+      catch (_) { return new Response("invalid blob filename encoding\n", { status: 400 }); }
+    }
+    const name = rawName || "file";
     const ctype = ctype0 || "application/octet-stream";
-    const digest = new crypto.DigestStream("SHA-256");
-    const [toR2, toHash] = request.body ? request.body.tee() : [null, null];
-    if (toHash) toHash.pipeTo(digest);
-    const sha256p = toHash ? digest.digest.then(hex) : crypto.subtle.digest("SHA-256", new Uint8Array()).then(hex);
-    const r = await this.storeBlob(bucket, name, ctype, user, toR2 || "", null, sha256p);
+    const bytes = request.body ? await request.arrayBuffer() : new ArrayBuffer(0);
+    if (bytes.byteLength > MAX_BLOB_BYTES) return new Response("upload too large\n", { status: 413 });
+    const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+    const r = await this.storeBlob(bucket, name, ctype, user, bytes, bytes.byteLength, sha256);
     if (r.error) return new Response(`the program did not accept the file:\n${r.error}`, { status: 500 });
     return Response.json({ id: r.id, name, bytes: r.bytes, sha256: r.sha256 });
   }
@@ -592,7 +659,15 @@ export class OLProgram {
     const h = new Headers();
     for (const [k, v] of reply.headers) if (k.toLowerCase() !== "content-type") h.append(k, v);
     const ct = reply.headers.find(([k]) => k.toLowerCase() === "content-type");
-    h.set("Content-Type", ct && ct[1] !== "" ? ct[1] : obj.httpMetadata?.contentType || "application/octet-stream");
+    const ctype = ct && ct[1] !== "" ? ct[1] : obj.httpMetadata?.contentType || "application/octet-stream";
+    const essence = ctype.split(";")[0].trim().toLowerCase();
+    const safeInline = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "text/plain", "application/pdf"]);
+    h.set("Content-Type", ctype);
+    h.set("X-Content-Type-Options", "nosniff");
+    h.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    if (!safeInline.has(essence) && !h.has("Content-Disposition")) {
+      h.set("Content-Disposition", "attachment");
+    }
     h.set("Content-Length", String(obj.size));
     h.set("ETag", obj.httpEtag);
     return new Response(obj.body, { status: reply.status, headers: h });

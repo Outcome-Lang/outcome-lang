@@ -17,6 +17,18 @@ let load path : Bundle.t=
 let create path =
   let bundle=load path in
   {bundle;directory=Filename.dirname path;active=None;state=C.add_facts bundle.initial [];rid=0;steps=0;memory_peak=0}
+let safe_part_path directory part =
+  let has_bad =
+    part = "" || part = "." || part = ".."
+    || String.contains part '\000'
+    || String.contains part '/'
+    || String.contains part '\\' in
+  Common.check (not has_bad) ("invalid bundle part path: " ^ part);
+  let full = Filename.concat directory part in
+  let st = try Unix.lstat full with Unix.Unix_error _ -> failwith ("missing bundle part: " ^ part) in
+  Common.check (st.Unix.st_kind = Unix.S_REG) ("bundle part must be a regular file: " ^ part);
+  full
+
 let executable t kind event =
   let key=if kind="host_result"then
     match List.assoc_opt "host_result_raw" event with Some(C.VStr id::_)->kind^"\000"^id|_->invalid_arg"missing result id"
@@ -24,8 +36,11 @@ let executable t kind event =
   let part=need("unhandled event "^kind)(List.assoc_opt key t.bundle.parts)in
   match t.active with Some active when active.key=part->active|_->
   t.active<-None;Gc.full_major();
-  let wasm=Common.read_file ~limit:16777216(Filename.concat t.directory part)in
-  let compiled=ok(Wasmrt.compile ~cache_dir:(Common.env "OL_HOST_CACHE"(Filename.concat t.directory"cache"))wasm)in
+  let wasm=Common.read_file ~limit:16777216(safe_part_path t.directory part)in
+  (* Never deserialize untrusted .cwasm machine code from the bundle directory;
+     only use an explicitly configured operator cache directory. *)
+  let cache_dir=match Sys.getenv_opt "OL_HOST_CACHE" with Some d when d <> "" -> Some d | _ -> None in
+  let compiled=ok(Wasmrt.compile ?cache_dir wasm)in
   let instance=ok(Wasmrt.instantiate ~max_memory:16777216 ~timeout_ms:5000 compiled)in
   let ins=need"input schemas"(Codec.schemas t.bundle.program t.bundle.inputs)
   and outs=need"output schemas"(Codec.schemas t.bundle.program(t.bundle.outputs@t.bundle.states))in

@@ -294,12 +294,15 @@ struct pty {
   ol_hpcon pc;
   HANDLE in_w, out_r, proc;
   volatile LONG closed;
+  SRWLOCK pc_lock;
 };
 static struct pty ptys[MAX_PTY];
 static int next_h = 1;
 
 static void close_console(struct pty *t) {
+  AcquireSRWLockExclusive(&t->pc_lock);
   if (InterlockedExchange(&t->closed, 1) == 0) close_pc(t->pc);
+  ReleaseSRWLockExclusive(&t->pc_lock);
 }
 
 /* the console stays open after its process exits until it is closed, and
@@ -332,7 +335,8 @@ static DWORD WINAPI closer(LPVOID p) {
 
 static wchar_t *wide(const char *s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  wchar_t *w = malloc(sizeof(wchar_t) * (n > 0 ? n : 1));
+  wchar_t *w = malloc(sizeof(wchar_t) * (size_t)(n > 0 ? n : 1));
+  if (!w) caml_raise_out_of_memory();
   if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n); else w[0] = 0;
   return w;
 }
@@ -340,9 +344,11 @@ static wchar_t *wide(const char *s) {
 /* the parent's environment, without the variables [extra] sets, then [extra] */
 static wchar_t *env_block(value extra) {
   wchar_t *base = GetEnvironmentStringsW();
+  if (!base) caml_failwith("GetEnvironmentStringsW");
   size_t cap = 4096, len = 0;
   wchar_t *out = malloc(cap * sizeof(wchar_t));
-  #define PUT(str, n) do { while (len + (n) + 2 > cap) { cap *= 2; out = realloc(out, cap * sizeof(wchar_t)); } \
+  if (!out) { FreeEnvironmentStringsW(base); caml_raise_out_of_memory(); }
+  #define PUT(str, n) do { while (len + (n) + 2 > cap) { cap *= 2; wchar_t *next = realloc(out, cap * sizeof(wchar_t)); if (!next) { free(out); FreeEnvironmentStringsW(base); caml_raise_out_of_memory(); } out = next; } \
                            memcpy(out + len, (str), (n) * sizeof(wchar_t)); len += (n); out[len++] = 0; } while (0)
   for (wchar_t *e = base; *e; e += wcslen(e) + 1) {
     int skip = 0;
@@ -380,6 +386,7 @@ value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
   int h = next_h++;
   struct pty *t = &ptys[h];
   memset(t, 0, sizeof *t);
+  InitializeSRWLock(&t->pc_lock);
   HANDLE in_r, out_w;
   if (!CreatePipe(&in_r, &t->in_w, NULL, 0)) caml_failwith("CreatePipe");
   if (!CreatePipe(&t->out_r, &out_w, NULL, 0)) caml_failwith("CreatePipe");
@@ -395,6 +402,12 @@ value ol_pty_spawn(value cmd, value cwd, value extra, value cols, value rows) {
   SIZE_T bytes = 0;
   InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
   si.lpAttributeList = malloc(bytes);
+  if (!si.lpAttributeList) {
+    close_pc(t->pc);
+    CloseHandle(in_r); CloseHandle(out_w);
+    CloseHandle(t->in_w); CloseHandle(t->out_r);
+    caml_raise_out_of_memory();
+  }
   InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
   UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020016 /* PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE */, t->pc,
                             sizeof t->pc, NULL, NULL);
@@ -431,15 +444,23 @@ value ol_pty_write(value vh, value data) {
   DWORD n;
   const char *p = String_val(data);
   size_t left = caml_string_length(data);
-  while (left > 0 && WriteFile(ptys[h].in_w, p, (DWORD)left, &n, NULL) && n > 0) { p += n; left -= n; }
+  while (left > 0) {
+    DWORD chunk = left > 65536 ? 65536 : (DWORD)left;
+    if (!WriteFile(ptys[h].in_w, p, chunk, &n, NULL) || n == 0) break;
+    p += n;
+    left -= (size_t)n;
+  }
   return Val_unit;
 }
 
 value ol_pty_resize(value vh, value cols, value rows) {
   int h = handle(vh);
-  if (h <= 0 || h >= MAX_PTY || !ptys[h].used || ptys[h].closed) return Val_unit;
+  if (h <= 0 || h >= MAX_PTY || !ptys[h].used) return Val_unit;
   COORD size = { (SHORT)cells(cols), (SHORT)cells(rows) };
-  resize_pc(ptys[h].pc, size);
+  struct pty *t = &ptys[h];
+  AcquireSRWLockShared(&t->pc_lock);
+  if (!t->closed && t->pc) resize_pc(t->pc, size);
+  ReleaseSRWLockShared(&t->pc_lock);
   return Val_unit;
 }
 
@@ -539,18 +560,23 @@ static DWORD WINAPI job_launcher(LPVOID p) {
   SIZE_T bytes = 0;
   InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
   si.lpAttributeList = malloc(bytes);
-  InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
-  UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020002 /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST */, inherit,
-                            (l->std_in != INVALID_HANDLE_VALUE ? 2 : 1) * sizeof(HANDLE), NULL, NULL);
+  BOOL ok = FALSE;
+  DWORD err = ERROR_NOT_ENOUGH_MEMORY;
   PROCESS_INFORMATION pi;
-  AcquireSRWLockExclusive(&launch_lock);
-  BOOL ok = CreateProcessW(NULL, l->wcmd, NULL, NULL, TRUE,
-                           CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, l->env, l->wcwd,
-                           &si.StartupInfo, &pi);
-  DWORD err = GetLastError();
-  ReleaseSRWLockExclusive(&launch_lock);
-  DeleteProcThreadAttributeList(si.lpAttributeList);
-  free(si.lpAttributeList);
+  memset(&pi, 0, sizeof pi);
+  if (si.lpAttributeList) {
+    InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
+    UpdateProcThreadAttribute(si.lpAttributeList, 0, 0x00020002 /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST */, inherit,
+                              (l->std_in != INVALID_HANDLE_VALUE ? 2 : 1) * sizeof(HANDLE), NULL, NULL);
+    AcquireSRWLockExclusive(&launch_lock);
+    ok = CreateProcessW(NULL, l->wcmd, NULL, NULL, TRUE,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, l->env, l->wcwd,
+                        &si.StartupInfo, &pi);
+    err = GetLastError();
+    ReleaseSRWLockExclusive(&launch_lock);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
+  }
   free(l->wcmd); free(l->wcwd); free(l->env);
   CloseHandle(l->out_w);
   if (l->nul != INVALID_HANDLE_VALUE) CloseHandle(l->nul);
@@ -568,8 +594,15 @@ static DWORD WINAPI job_launcher(LPVOID p) {
   CloseHandle(pi.hThread);
   if (l->in_w) {
     struct feed *f = malloc(sizeof *f);
-    f->w = l->in_w; f->len = l->ilen; f->data = l->input;
-    CloseHandle(CreateThread(NULL, 0, job_feeder, f, 0, NULL));
+    if (f) {
+      f->w = l->in_w; f->len = l->ilen; f->data = l->input;
+      HANDLE th = CreateThread(NULL, 0, job_feeder, f, 0, NULL);
+      if (th) CloseHandle(th);
+      else { CloseHandle(l->in_w); free(l->input); free(f); }
+    } else {
+      CloseHandle(l->in_w);
+      free(l->input);
+    }
   } else free(l->input);
   j->proc = pi.hProcess;
   free(l);

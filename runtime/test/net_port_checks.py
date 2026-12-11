@@ -218,6 +218,27 @@ class NetPortChecks(unittest.TestCase):
     def test_redirects_are_never_followed(self):
         self.assertIsNone(net.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere/"))
 
+    def test_sandbox_blocks_private_hosts_and_plaintext_secrets(self):
+        for url in [
+            "http://127.0.0.1:8080/secret",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/internal",
+            "http://localhost/admin",
+            "http://[::1]/admin",
+        ]:
+            with self.subTest(url=url), patch.dict(net.os.environ, {}, clear=True), \
+                    patch.object(net.opener, "open") as opening, patch.object(net, "send") as send:
+                c = dict(method="GET", url=url, fields=[], fixed=[], headers=[])
+                net.request("fetch", c, [], grants={})
+                opening.assert_not_called()
+                self.assertEqual(send.call_args.args[1][-2], 0)
+        # Secrets over plaintext http:// are refused in sandbox mode
+        with patch.dict(net.os.environ, {"KEY": "secret-val"}, clear=True), \
+                patch.object(net.opener, "open") as opening, patch.object(net, "send") as send:
+            net.request("ask", self.contract("http://api.example/ask"), [b"q"], grants={"KEY": "api.example"})
+            opening.assert_not_called()
+            self.assertEqual(send.call_args.args[1][-2], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -282,7 +282,7 @@ async function show(n){cur=n;const t=await (await fetch("/_ol/tick?n="+n)).json(
   if(t.error){box.append(el("p",null,t.error));return}
   box.append(el("div",null,"tick "+t.n+": "+t.what),el("div",t.result==="ok"?"":"del",t.result));
   const b=el("button",null,"Go back to the state before this tick");b.onclick=async()=>{if(!confirm("Replace the live state with the state before tick "+n+"?"))return;
-    const r=await fetch("/_ol/restore?n="+n,{method:"POST"});alert(await r.text());load()};box.append(el("div"),b);
+    const r=await fetch("/_ol/restore?n="+n,{method:"POST",headers:{"X-OL-Devtools":"1"}});alert(await r.text());load()};box.append(el("div"),b);
   box.append(Object.assign(el("div"),{id:"why"}));document.getElementById("why").style.display="none";
   facts(box,"inputs",t.inputs);flat(box,"state added",t.added,"add");flat(box,"state removed",t.removed,"del");facts(box,"outputs",t.outputs);facts(box,"views",t.views);load()}
 async function why(f){const w=await (await fetch("/_ol/why?n="+cur+"&fact="+encodeURIComponent(f))).json();const box=document.getElementById("why");box.style.display="";box.textContent="";

@@ -81,6 +81,35 @@ let sx_name x =
   let s = text x in
   if String.length s > max_atom then fail "certificate name length limit";
   s
+(* Strict local value decoder: canonical bounded decimal integers and bounded
+   strings rather than Olart's permissive Z.of_string. *)
+let canonical_signed_int s =
+  let n = String.length s in
+  if n = 0 || n > 41 then fail "certificate integer limit";
+  let start = if s.[0] = '-' then 1 else 0 in
+  let digits = n - start in
+  if digits = 0 || digits > 40 then fail "certificate integer limit";
+  if digits > 1 && s.[start] = '0' then fail "non-canonical certificate integer";
+  if start = 1 && digits = 1 && s.[1] = '0' then fail "non-canonical certificate integer";
+  for i = start to n - 1 do
+    let c = s.[i] in
+    if c < '0' || c > '9' then fail "invalid certificate integer"
+  done;
+  Big_int_Z.big_int_of_string s
+let rec sx_value = function
+  | A "U" -> C.VUnit
+  | A "T" -> C.VBool true
+  | A "F" -> C.VBool false
+  | L [ A "z"; A s ] -> C.VInt (canonical_signed_int s)
+  | S s ->
+      if String.length s > max_bytes then fail "certificate string limit";
+      C.VStr s
+  | L [ A "P"; a; b ] -> C.VPair (sx_value a, sx_value b)
+  | L [ A "L"; a ] -> C.VInl (sx_value a)
+  | L [ A "R"; a ] -> C.VInr (sx_value a)
+  | A "N" -> C.VNil
+  | L [ A "C"; a; b ] -> C.VCons (sx_value a, sx_value b)
+  | _ -> fail "expected a value"
 let rec sx_expr = function
   | L [ A "var"; x ] -> C.EVar (sx_name x)
   | L [ A "const"; v; t ] -> C.EConst (sx_value v, sx_ty t)

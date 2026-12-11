@@ -471,7 +471,7 @@ static void os_notify(const char *title, const char *body, int, const char *) {
 #ifdef __APPLE__
   const char *argv[] = {"osascript", "-e", "on run argv", "-e",
                         "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
-                        title, body, nullptr};
+                        "--", title, body, nullptr};
 #else
   const char *argv[] = {"notify-send", "--", title, body, nullptr};
 #endif

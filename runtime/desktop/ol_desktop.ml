@@ -275,27 +275,36 @@ let sync_dir d =
     | fd -> (try Unix.fsync fd with Unix.Unix_error _ -> ()); Unix.close fd
     | exception Unix.Unix_error _ -> ()
 
-(* f written and flushed to the disk; on an error it is removed *)
-let write_synced f s =
-  let oc = open_out_bin f in
+(* Write [s] to a new exclusive 0o600 temp file in [dir] and fsync it; returns the temp path. *)
+let write_synced_temp ?(perms = 0o600) dir label s =
+  let tmp, oc = Filename.open_temp_file ~temp_dir:dir ~perms ~mode:[ Open_binary ] ".ol-" ".tmp" in
   match
     output_string oc s;
     flush oc;
     Unix.fsync (Unix.descr_of_out_channel oc)
   with
-  | () -> close_out oc
+  | () ->
+      close_out oc;
+      tmp
   (* a file system that cannot flush (EINVAL): written as before *)
-  | exception Unix.Unix_error (Unix.EINVAL, _, _) -> close_out oc
+  | exception Unix.Unix_error (Unix.EINVAL, _, _) ->
+      close_out oc;
+      tmp
   | exception e ->
       close_out_noerr oc;
-      (try Sys.remove f with Sys_error _ -> ());
-      raise (match e with Unix.Unix_error (e, _, _) -> Sys_error (f ^ ": " ^ Unix.error_message e) | e -> e)
+      (try Sys.remove tmp with Sys_error _ -> ());
+      raise (match e with Unix.Unix_error (e, _, _) -> Sys_error (label ^ ": " ^ Unix.error_message e) | e -> e)
 
-let write_file f s =
-  let tmp = f ^ ".tmp" in
-  write_synced tmp s;
-  Sys.rename tmp f;
-  sync_dir (Filename.dirname f)
+(* f written and flushed to the disk via an exclusive temp file; on error it is removed *)
+let write_file ?(perms = 0o600) f s =
+  let dir = Filename.dirname f in
+  let tmp = write_synced_temp ~perms dir f s in
+  try
+    Sys.rename tmp f;
+    sync_dir dir
+  with e ->
+    (try Sys.remove tmp with Sys_error _ -> ());
+    raise e
 
 (* a file whose text is the same as when this run last wrote it is not
    written again (what each terminal printed is saved every minute, mostly
@@ -462,7 +471,7 @@ let data_dir =
 let rec mkdir_p d =
   if not (Sys.file_exists d) then begin
     mkdir_p (Filename.dirname d);
-    try Sys.mkdir d 0o755 with Sys_error _ -> ()
+    try Sys.mkdir d 0o700 with Sys_error _ -> ()
   end
 
 let state_file () = Filename.concat data_dir "state.olstate"
@@ -684,13 +693,15 @@ let save_state () =
   try
     mkdir_p data_dir;
     let f = state_file () in
-    let tmp = f ^ ".tmp" in
-    write_synced tmp (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]));
+    let tmp =
+      write_synced_temp ~perms:0o600 data_dir f
+        (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]))
+    in
     let t = Unix.gettimeofday () in
     if Sys.file_exists f && t -. !last_prev >= 60. then
       (* between the two renames the file is missing: a start then loads the copy *)
       (try Sys.rename f (prev_file ()); last_prev := t with Sys_error _ -> ());
-    Sys.rename tmp f;
+    (try Sys.rename tmp f with e -> (try Sys.remove tmp with Sys_error _ -> ()); raise e);
     sync_dir data_dir
   with Sys_error m -> Printf.eprintf "could not save the state: %s\n%!" m
 
@@ -817,6 +828,7 @@ type win = {
   mutable wtitle : string;
   mutable primed : bool; (* its page has what was printed *)
   mutable sent : string;
+  mutable last_out : C.db option;
   page_cache : Page_cache.t;
   mutable shown : int list option;
   mutable hidden : bool;
@@ -1120,9 +1132,18 @@ let cli_file () =
 let cli_token = ref ""
 let cli_answered = ref false
 
-let random_token () =
-  Random.self_init ();
-  String.init 32 (fun _ -> "0123456789abcdef".[Random.int 16])
+let random_token () = cli_random_hex ()
+
+let const_time_eq a b =
+  let la = String.length a and lb = String.length b in
+  if la <> lb then false
+  else begin
+    let diff = ref 0 in
+    for i = 0 to la - 1 do
+      diff := !diff lor (Char.code (String.unsafe_get a i) lxor Char.code (String.unsafe_get b i))
+    done;
+    !diff = 0
+  end
 
 let start_cli () =
   match cli_start () with
@@ -1130,7 +1151,7 @@ let start_cli () =
       cli_token := random_token ();
       (try
          mkdir_p data_dir;
-         write_file (cli_file ()) (Printf.sprintf "{\"port\":%d,\"token\":\"%s\"}\n" port !cli_token)
+         write_file ~perms:0o600 (cli_file ()) (Printf.sprintf "{\"port\":%d,\"token\":\"%s\"}\n" port !cli_token)
        with Sys_error m -> Printf.eprintf "could not write %s: %s\n%!" (cli_file ()) m)
   | exception Failure m -> Printf.eprintf "the command line is off: %s\n%!" m
 
@@ -1181,7 +1202,7 @@ let term_text : (int -> string option) ref = ref (fun _ -> None)
 
 let cli_request conn line =
   match String.split_on_char '\t' line with
-  | tok :: words when tok = !cli_token && !cli_token <> "" -> (
+  | tok :: words when !cli_token <> "" && const_time_eq tok !cli_token -> (
       let own = match words with w :: r when String.length w > 1 && w.[0] = '@' -> r | _ -> words in
       match own with
       | [ "read"; id ] -> (
@@ -1277,7 +1298,7 @@ let open_window wid title =
   List.iter (wv_bind wid)
     [ "__ol_tick"; "__ol_pty_input"; "__ol_pty_resize"; "__ol_pty_snapshot"; "__ol_pty_attach"; "__ol_window"; "__ol_open"; "__ol_term" ];
   Hashtbl.replace windows wid
-    { wid; wtitle = title; primed = false; sent = ""; page_cache = Page_cache.create (); shown = None; hidden = false; stale = false };
+    { wid; wtitle = title; primed = false; sent = ""; last_out = None; page_cache = Page_cache.create (); shown = None; hidden = false; stale = false };
   unpaged := wid :: !unpaged
 
 (* the state is written at most every 2 s (and when the app quits): a save is
@@ -1306,20 +1327,21 @@ let next_rid () =
   last_rid := max t (!last_rid + 1);
   !last_rid
 
-let value_json = function
-  | C.VInt z -> Z.to_string z
-  | C.VStr s -> json_string s
-  | C.VBool b -> if b then "true" else "false"
-  | _ -> "null"
-
 let fact name vs : C.fact = (Olart.intern name, vs)
 let rows_of out name = List.filter_map (fun ((r, vs) : C.fact) -> if r = name then Some vs else None) out
 
-(* how far local time is ahead of UTC, in ms (daylight saving included) *)
+(* how far local time is ahead of UTC, in ms (daylight saving included), cached 60s *)
+let tz_cache = ref (0., 0)
 let tz_offset () =
-  let t = Unix.time () in
-  let l = fst (Unix.mktime (Unix.localtime t)) and g = fst (Unix.mktime (Unix.gmtime t)) in
-  int_of_float (l -. g) * 1000
+  let now_t = Unix.time () in
+  let cached_t, cached_off = !tz_cache in
+  if now_t -. cached_t < 60. && cached_t > 0. then cached_off
+  else begin
+    let l = fst (Unix.mktime (Unix.localtime now_t)) and g = fst (Unix.mktime (Unix.gmtime now_t)) in
+    let off = int_of_float (l -. g) * 1000 in
+    tz_cache := (now_t, off);
+    off
+  end
 
 (* a tick on the given facts (without their tick id), the host's facts, and
    the window it is for *)
@@ -1366,25 +1388,31 @@ let compute ~boot ?viewer (given : (string * C.value list) list) =
 (* A window's page: what a tick for it derives, its state and outputs dropped;
    with the set_text a tick asked for (sent to every window: only one with
    the field has it). *)
+let add_value_json b = function
+  | C.VInt z -> Buffer.add_string b (Z.to_string z)
+  | C.VStr s -> Buffer.add_string b (json_string s)
+  | C.VBool x -> Buffer.add_string b (if x then "true" else "false")
+  | _ -> Buffer.add_string b "null"
+
 let render_json ?(set_text = []) out =
-        let b = Buffer.create 4096 in
-        let rel name rows =
-          Buffer.add_string b (json_string name);
-          Buffer.add_string b ":[";
-          List.iteri
-            (fun j vs ->
-              if j > 0 then Buffer.add_char b ',';
-              Buffer.add_char b '[';
-              Buffer.add_string b (String.concat "," (List.map value_json vs));
-              Buffer.add_char b ']')
-            rows;
-          Buffer.add_char b ']'
-        in
-        Buffer.add_string b "{\"out\":{";
-        List.iter (fun name -> rel name (rows_of out name); Buffer.add_char b ',') page_rels;
-        rel "set_text" (List.map (function _ :: r -> r | [] -> []) set_text);
-        Buffer.add_string b "}}";
-        Buffer.contents b
+  let b = Buffer.create 4096 in
+  let rel name rows =
+    Buffer.add_string b (json_string name);
+    Buffer.add_string b ":[";
+    List.iteri
+      (fun j vs ->
+        if j > 0 then Buffer.add_char b ',';
+        Buffer.add_char b '[';
+        List.iteri (fun k v -> if k > 0 then Buffer.add_char b ','; add_value_json b v) vs;
+        Buffer.add_char b ']')
+      rows;
+    Buffer.add_char b ']'
+  in
+  Buffer.add_string b "{\"out\":{";
+  List.iter (fun name -> rel name (rows_of out name); Buffer.add_char b ',') page_rels;
+  rel "set_text" (List.map (function _ :: r -> r | [] -> []) set_text);
+  Buffer.add_string b "}}";
+  Buffer.contents b
 
 (* Inspect exactly what the native renderer sends without opening a window,
    starting commands, committing a tick, or saving state. *)
@@ -1411,14 +1439,21 @@ let render ?(set_text = []) (w : win) =
       ~compute:(fun () -> Option.map (fun (_, _, out) -> out) (compute ~boot:false ~viewer:w.wid [])) with
     | None -> ()
     | Some out ->
-        let page = render_json out in
-        (* The cache is the page, never transient commands. Repeated set_text
-           commands must still be delivered, without invalidating the page. *)
-        if page <> w.sent || set_text <> [] then begin
-          let js = "olhost._result(" ^ (if set_text = [] then page else render_json ~set_text out) ^ ")" in
-          w.sent <- page;
-          w.stale <- false;
-          wv_eval w.wid js
+        (* Fast path: Page_cache hit returned the exact same output list and
+           there are no transient set_text commands — skip JSON serialization. *)
+        if set_text = [] && (match w.last_out with Some prev -> prev == out | None -> false) then
+          w.stale <- false
+        else begin
+          let page = render_json out in
+          (* The cache is the page, never transient commands. Repeated set_text
+             commands must still be delivered, without invalidating the page. *)
+          w.last_out <- Some out;
+          if page <> w.sent || set_text <> [] then begin
+            let js = "olhost._result(" ^ (if set_text = [] then page else render_json ~set_text out) ^ ")" in
+            w.sent <- page;
+            w.stale <- false;
+            wv_eval w.wid js
+          end
         end
 
 let render_all ?set_text () = Hashtbl.iter (fun _ w -> render ?set_text w) windows
@@ -1528,7 +1563,15 @@ let tick ?viewer (given : (string * C.value list) list) =
         save_dirty := false; last_save := ts; save_state ();
         tm_save := (Unix.gettimeofday () -. ts) *. 1000.
       end;
-      let rows = rows_of out in
+      let out_by_rel : (string, C.value list list) Hashtbl.t = Hashtbl.create 16 in
+      List.iter
+        (fun ((r, vs) : C.fact) ->
+          let prev = Option.value ~default:[] (Hashtbl.find_opt out_by_rel r) in
+          Hashtbl.replace out_by_rel r (vs :: prev))
+        out;
+      let rows name =
+        match Hashtbl.find_opt out_by_rel name with Some xs -> List.rev xs | None -> []
+      in
       let tr0 = Unix.gettimeofday () in
       reconcile
         (List.filter_map
@@ -1683,7 +1726,10 @@ let load_term (tp : Olart.t) id =
       if had <> [] && List.for_all (fun d -> List.mem d now_) had then begin
         let gained = List.filter (fun (d : C.reldecl) -> not (List.mem d had)) now_ in
         let seeded = List.filter (fun ((r, _) : C.fact) -> List.exists (fun (d : C.reldecl) -> d.C.rname = r) gained) tp.Olart.init in
-        Some (C.add_facts (List.map Olart.sx_fact facts @ seeded) [])
+        let decoded = List.map Olart.sx_fact facts in
+        let is_state_fact (r, _) = List.exists (fun (d : C.reldecl) -> d.C.rname = r) had in
+        let valid = List.filter (fun f -> is_state_fact f && C.db_okb tp.Olart.prog.C.decls [ f ]) decoded in
+        Some (C.add_facts (valid @ seeded) [])
       end
       else None
   | _ -> None
@@ -1848,7 +1894,7 @@ let term_page (t : vterm) =
                 (fun j vs ->
                   if j > 0 then Buffer.add_char b ',';
                   Buffer.add_char b '[';
-                  Buffer.add_string b (String.concat "," (List.map value_json vs));
+                  List.iteri (fun k v -> if k > 0 then Buffer.add_char b ','; add_value_json b v) vs;
                   Buffer.add_char b ']')
                 (rows_of out name);
               Buffer.add_char b ']')
@@ -1890,7 +1936,13 @@ let flush_terms () =
            | Some b -> Printf.printf "[%d ms] %d drawn first, %d ms after it started\n%!" (since boot_time) id (since b)
            | None -> ());
         t.drawn <- page;
-        Hashtbl.iter (fun _ w -> if w.primed then wv_eval w.wid (term_js id page)) windows
+        let js = term_js id page in
+        Hashtbl.iter
+          (fun _ w ->
+            if w.primed && ((not w.hidden) || always_drawn)
+               && (match w.shown with Some ids -> List.mem id ids | None -> false)
+            then wv_eval w.wid js)
+          windows
       end)
     vterms;
   if trace && !drew > 0 then
@@ -2150,12 +2202,23 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum _; JStr "shown"; JArr ids; JBool seen ] -> (
          match Hashtbl.find_opt windows wid with
          | Some w ->
-             w.shown <- Some (List.filter_map (function JNum i -> Some (int_of_float i) | _ -> None) ids);
+             let new_ids = List.filter_map (function JNum i -> Some (int_of_float i) | _ -> None) ids in
+             let prev_ids = Option.value ~default:[] w.shown in
+             let was_hidden = w.hidden in
+             w.shown <- Some new_ids;
              w.hidden <- not seen;
              if trace then
                Printf.printf "[%d ms] window %d shows %d of %d terminals%s\n%!" (since boot_time) wid (List.length ids) (Hashtbl.length vterms)
                  (if seen then "" else ", and cannot be seen itself");
              if seen && w.stale then render w;
+             if seen then
+               List.iter
+                 (fun id ->
+                   if was_hidden || not (List.mem id prev_ids) then
+                     match Hashtbl.find_opt vterms id with
+                     | Some t when t.drawn <> "" -> wv_eval w.wid (term_js id t.drawn)
+                     | _ -> ())
+                 new_ids;
              drain ();
              flush_terms ()
          | None -> ())
@@ -2341,7 +2404,7 @@ let main () =
        Hashtbl.reset attached;
        Hashtbl.iter
          (fun _ w ->
-           w.primed <- false; w.sent <- ""; w.shown <- None; w.hidden <- false; w.stale <- false;
+           w.primed <- false; w.sent <- ""; w.last_out <- None; w.shown <- None; w.hidden <- false; w.stale <- false;
            Page_cache.clear w.page_cache; wv_set_html w.wid (page ()))
          windows);
   Callback.register "ol_wv_call" (fun packed id req ->

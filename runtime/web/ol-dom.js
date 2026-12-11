@@ -67,7 +67,9 @@
   // sandboxed by this file with FRAME_SANDBOX (the program cannot set it); a
   // sandboxed server (OL_SANDBOX) draws none. With data-load, its page
   // having loaded is widget(kind, key, "load", src).
-  const FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads";
+  // Never combine allow-scripts with allow-same-origin: a same-origin framed
+  // document could remove its own sandbox attribute and access the parent.
+  const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
   const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
     "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
   const SANDBOX = typeof OL_SANDBOX !== "undefined" && OL_SANDBOX === true;
@@ -77,19 +79,37 @@
   let prog = null;
   let ws = null;
 
+  // Strip C0 control chars and ASCII spaces as WHATWG URL parsers do before
+  // checking URL schemes.
+  function cleanUrl(value) {
+    return String(value).replace(/[\u0000-\u0020]/g, "");
+  }
+
   // A path on this server: no scheme, no other host. Browsers drop tabs,
   // newlines and leading spaces from URLs and read "\" as "/", so this does too.
   function localUrl(value) {
-    const u = value.replace(/[\u0000- ]/g, "");
+    const u = cleanUrl(value);
     return !/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[\\/][\\/]/.test(u);
+  }
+
+  function safeUrl(value) {
+    const u = cleanUrl(value);
+    if (localUrl(u)) return true;
+    return /^(https?|mailto):/i.test(u);
+  }
+
+  function safeStyle(value) {
+    // Reject CSS escapes, comments, expression(), url(), image-set(), and @import.
+    if (/\\|\/\*|expression|url\s*\(|image-set\s*\(|@import/i.test(value)) return false;
+    return true;
   }
 
   function attrAllowed(name, value, tag) {
     const n = name.toLowerCase();
-    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^\s*https?:\/\//i.test(value) && !localUrl(value))))
+    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^https?:\/\//i.test(cleanUrl(value)) && !localUrl(value))))
       return false;
-    if (n.startsWith("on") || n === "style" && /expression|url\s*\(/i.test(value)) return false;
-    if (URL_ATTRS.has(n) && /^\s*(javascript|data|vbscript):/i.test(value)) return false;
+    if (n.startsWith("on") || n === "srcdoc" || (n === "style" && !safeStyle(value))) return false;
+    if (URL_ATTRS.has(n) && !safeUrl(value)) return false;
     if (SANDBOX && URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !localUrl(value)))
       return false;
     return /^[a-z][a-z0-9_:.-]*$/i.test(name);
@@ -219,7 +239,9 @@
 
   // what the browser tells every tick, for the inputs the program declares
   let declared = new Set();
-  const PREFIX = "ol:";
+  function storagePrefix() {
+    return META_REL && BASE ? "ol:" + BASE.pathname + ":" : "ol:";
+  }
   function env() {
     const e = {};
     if (HOST) return e; // the host knows the time, and has no URL or storage of the page
@@ -231,18 +253,20 @@
     }
     if (declared.has("stored")) {
       e.stored = [];
+      const prefix = storagePrefix();
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
-          if (k && k.startsWith(PREFIX)) e.stored.push([k.slice(PREFIX.length), localStorage.getItem(k)]);
+          if (k && k.startsWith(prefix)) e.stored.push([k.slice(prefix.length), localStorage.getItem(k)]);
         }
       } catch (_) { /* storage blocked: nothing stored */ }
     }
     return e;
   }
   function save(rows) {
+    const prefix = storagePrefix();
     for (const [k, v] of rows || [])
-      try { if (v === "") localStorage.removeItem(PREFIX + k); else localStorage.setItem(PREFIX + k, String(v)); }
+      try { if (v === "") localStorage.removeItem(prefix + k); else localStorage.setItem(prefix + k, String(v)); }
       catch (_) { /* storage blocked */ }
   }
 
@@ -472,9 +496,11 @@
   }
 
   // Where the program's files are: the root, or <meta name="ol-base" content="./"> for a
-  // page served below it (an instance on Cloudflare: /i/NAME/).
-  const META = (document.querySelector('meta[name="ol-base"]') || {}).content || "";
-  const META_REL = META !== "" && localUrl(META) && !/^[\\/]/.test(META); // "./": the page's own directory
+  // page served below it (an instance on Cloudflare: /i/NAME/). Ignored in SANDBOX mode
+  // or when not a safe local URL so page HTML cannot redirect client.plan / widgets.
+  const RAW_META = SANDBOX ? "" : ((document.querySelector('meta[name="ol-base"]') || {}).content || "");
+  const META = RAW_META !== "" && localUrl(RAW_META) ? RAW_META : "";
+  const META_REL = META !== "" && !/^[\\/]/.test(META); // "./": the page's own directory
   // Native hosts load their shell at about:blank (WebView2 NavigateToString).
   // There is no server base there, and resolving "/" against it throws before
   // HOST.handle is installed. Only browser clients fetch program files.
@@ -558,8 +584,9 @@
     prog = p;
     console.info("client program\n" + prog.report().join("\n"));
     declared = new Set(prog.inputs());
+    if (SANDBOX) return;
     return fetch(at("widgets.json")).then(r => r.ok ? r.json() : []).catch(() => [])
-      .then(urls => Promise.all(urls.map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
+      .then(urls => Promise.all(urls.filter(u => typeof u === "string" && localUrl(u)).map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
   }).then(() => {
     if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});

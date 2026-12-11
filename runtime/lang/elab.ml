@@ -1992,18 +1992,18 @@ let rec prove_prop_c ?(need_lits = false) cdecls props (r : C.rule) g pr =
 
 and prove_prop_c0 ?(need_lits = false) cdecls props (r : C.rule) g pr =
   let o = C.prop_ob cdecls props r pr in
-  if Proofcache.known_true o then None
-  else
-    match if need_lits then None else Proofcache.known_failure o with
-    | Some gave -> Some (if gave then [ C.gave_up ] else [])
-    | None ->
-        let res = C.prove_prop cdecls props r g pr in
-        (if C.check_body cdecls [] r.C.body = Some g then
-           Proofcache.record o
-             (match res with
-              | None -> Proofcache.Holds
-              | Some l -> Proofcache.Fails (!Ol_budget.steps, List.mem C.gave_up l)));
-        res
+  match Proofcache.known o with
+  | _, Some Proofcache.Holds -> None
+  | _, Some (Proofcache.Fails (_, gave)) when not need_lits ->
+      Some (if gave then [ C.gave_up ] else [])
+  | k, _ ->
+      let res = C.prove_prop cdecls props r g pr in
+      (if C.check_body cdecls [] r.C.body = Some g then
+         Proofcache.remember k
+           (match res with
+            | None -> Proofcache.Holds
+            | Some l -> Proofcache.Fails (!Ol_budget.steps, List.mem C.gave_up l)));
+      res
 
 let settle cdecls (rules : (C.rule * pos) list) (others : C.props) (cands : C.props) : C.props =
   let proved props (h, pr) =

@@ -18,7 +18,12 @@ type rel_store = {
   delete : Sqlite3.stmt;
 }
 
-type t = { db : Sqlite3.db; rels : rel_store list }
+type t = {
+  db : Sqlite3.db;
+  rels : rel_store list;
+  rel_map : (string, rel_store) Hashtbl.t;
+  meta_set_stmt : Sqlite3.stmt;
+}
 
 exception Error of string
 
@@ -51,34 +56,41 @@ let rec encode b = function
   | VCons (x, y) -> Buffer.add_char b 'c'; encode b x; encode b y
 
 let decode (s : string) : value =
+  let len = String.length s in
   let pos = ref 0 in
   let upto c =
-    let j = String.index_from s !pos c in
-    let x = String.sub s !pos (j - !pos) in
-    pos := j + 1;
-    x
+    match String.index_from_opt s !pos c with
+    | None -> fail "corrupt stored value (missing delimiter)"
+    | Some j ->
+        let x = String.sub s !pos (j - !pos) in
+        pos := j + 1;
+        x
   in
-  let rec go () =
+  let rec go depth =
+    if depth > 256 then fail "corrupt stored value (nesting too deep)";
+    if !pos >= len then fail "corrupt stored value (unexpected end)";
     let c = s.[!pos] in
     incr pos;
     match c with
     | 'u' -> VUnit
     | 't' -> VBool true
     | 'f' -> VBool false
-    | 'i' -> VInt (Big_int_Z.big_int_of_string (upto ';'))
+    | 'i' -> (try VInt (Big_int_Z.big_int_of_string (upto ';')) with _ -> fail "corrupt stored integer")
     | 's' ->
-        let n = int_of_string (upto ':') in
+        let n = match int_of_string_opt (upto ':') with Some n when n >= 0 && n <= len - !pos -> n | _ -> fail "corrupt stored string length" in
         let x = String.sub s !pos n in
         pos := !pos + n;
         VStr x
-    | 'p' -> let x = go () in let y = go () in VPair (x, y)
-    | 'l' -> VInl (go ())
-    | 'r' -> VInr (go ())
+    | 'p' -> let x = go (depth + 1) in let y = go (depth + 1) in VPair (x, y)
+    | 'l' -> VInl (go (depth + 1))
+    | 'r' -> VInr (go (depth + 1))
     | 'n' -> VNil
-    | 'c' -> let x = go () in let y = go () in VCons (x, y)
+    | 'c' -> let x = go (depth + 1) in let y = go (depth + 1) in VCons (x, y)
     | _ -> fail "corrupt stored value %S" s
   in
-  go ()
+  let v = go 0 in
+  if !pos <> len then fail "corrupt stored value (trailing bytes)";
+  v
 
 let to_data (ty : Ast.sty) (v : value) : Sqlite3.Data.t =
   match (ty, v) with
@@ -218,7 +230,10 @@ let set_mode db =
 (* Opens (or creates) the database. Returns the store, the stored state, the
    last request id, and whether the database was just created. *)
 let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int * bool =
+  let existed = path <> ":memory:" && Sys.file_exists path in
   let db = Sqlite3.db_open path in
+  if (not existed) && path <> ":memory:" && not Sys.win32 then
+    (try Unix.chmod path 0o600 with Unix.Unix_error _ -> ());
   set_mode db;
   exec db "CREATE TABLE IF NOT EXISTS ol_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
   let rels = state_rels p in
@@ -297,7 +312,10 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
       rels
   in
   let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
-  ({ db; rels = stores }, facts, last_rid, fresh)
+  let rel_map = Hashtbl.create (max 16 (List.length stores * 2)) in
+  List.iter (fun r -> Hashtbl.replace rel_map r.name r) stores;
+  let meta_set_stmt = Sqlite3.prepare db "INSERT OR REPLACE INTO ol_meta(key, value) VALUES (?, ?)" in
+  ({ db; rels = stores; rel_map; meta_set_stmt }, facts, last_rid, fresh)
 
 (* ---------- migrating ----------
 
@@ -434,6 +452,7 @@ let diff (a : db) (b : db) : db * db =
    is undone alone, as it would be in a transaction of its own. Nothing a
    tick does is sent before [end_group] returns (Server.drain). *)
 let in_group = ref false
+let group_txn_open = ref false
 
 (* Called with the changes of each synced commit (one tick's, or a whole
    group's: deleted and inserted facts, in order) and the last tick id, once
@@ -445,25 +464,41 @@ let on_commit : ((db * db) list -> int -> unit) ref = ref (fun _ _ -> ())
 let group_changes : (db * db) list ref = ref []
 let group_rid = ref 0
 
-let begin_group (s : t) =
-  exec s.db "BEGIN IMMEDIATE";
+let meta_set_cached (s : t) key value =
+  run_stmt s.db s.meta_set_stmt [ Sqlite3.Data.TEXT key; Sqlite3.Data.TEXT value ] "meta write"
+
+(* Lazy group commit: opening a SQLite write transaction is deferred until the
+   first non-empty delta, so 100% read-only batches pay zero SQLite overhead. *)
+let begin_group (_s : t) =
   group_changes := [];
+  group_txn_open := false;
   in_group := true
 
 (* Raises [Error] if the commit fails; the whole group is then rolled back. *)
 let end_group (s : t) =
+  let was_open = !group_txn_open in
   in_group := false;
+  group_txn_open := false;
   let changes = List.rev !group_changes in
   group_changes := [];
-  (try exec s.db "COMMIT" with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
-  if changes <> [] then !on_commit changes !group_rid
+  if was_open then begin
+    (try
+       if changes <> [] then meta_set_cached s "last_rid" (string_of_int !group_rid);
+       exec s.db "COMMIT"
+     with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
+    if changes <> [] then !on_commit changes !group_rid
+  end
 
 (* Writes a state change given as the facts removed and added (the server
    passes a step's delta, proved to be the difference of its two states:
    Carried.step_ok; it is [diff old new] for the sorted states ticks make). *)
 let write_delta (s : t) ~(dels : db) ~(adds : db) ~(last_rid : int) : int * int =
   if dels = [] && adds = [] then (0, 0) else
-  let find n = List.find (fun r -> r.name = n) s.rels in
+  let find n = Hashtbl.find s.rel_map n in
+  if !in_group && not !group_txn_open then begin
+    exec s.db "BEGIN IMMEDIATE";
+    group_txn_open := true
+  end;
   let start, finish, undo =
     if !in_group then ("SAVEPOINT tick", "RELEASE tick", "ROLLBACK TO tick; RELEASE tick")
     else ("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
@@ -472,7 +507,7 @@ let write_delta (s : t) ~(dels : db) ~(adds : db) ~(last_rid : int) : int * int 
   (try
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.delete (args_of r.cols vs) "delete") dels;
      List.iter (fun (n, vs) -> let r = find n in run_stmt s.db r.insert (args_of r.cols vs) "insert") adds;
-     meta_set s.db "last_rid" (string_of_int last_rid);
+     if not !in_group then meta_set_cached s "last_rid" (string_of_int last_rid);
      exec s.db finish
    with e ->
      ignore (Sqlite3.exec s.db undo);
@@ -489,6 +524,7 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
   write_delta s ~dels ~adds ~last_rid
 
 let close (s : t) =
+  ignore (Sqlite3.finalize s.meta_set_stmt);
   List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;
   ignore (Sqlite3.db_close s.db)
 

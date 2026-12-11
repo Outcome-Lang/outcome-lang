@@ -48,7 +48,11 @@ let produced (p : Elab.program) =
   let open Cdio in
   let keys = list (pair str (list int)) in
   hash (to_string (node 0 [
-    C.prog_to_cd p.Elab.prog; C.props_to_cd p.Elab.props; keys p.Elab.keys; keys p.Elab.state_keys;
+    C.prog_to_cd p.Elab.prog; C.props_to_cd p.Elab.props;
+    C.db_to_cd p.Elab.init; C.props_to_cd p.Elab.input_contracts;
+    keys p.Elab.input_keys; list str p.Elab.div_report;
+    C.props_to_cd p.Elab.contracts;
+    keys p.Elab.keys; keys p.Elab.state_keys;
     list (fun (r, k, outs) -> node 0 [str r; int k; list (pair str int) outs]) p.Elab.answers;
     list (pair str int) p.Elab.caps ]))
 
@@ -122,8 +126,13 @@ let write ?bounds ~memory ~contract dir file p client ~server_proofs ~client_pro
   if not !Elab.sandbox then failwith "admitted artifacts require --sandbox --strict";
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let entry = Unix.realpath file in
+  let client_deps =
+    match p.Elab.client_file with
+    | Some (f, _) -> [ Unix.realpath (Filename.concat (Filename.dirname entry) f) ]
+    | None -> []
+  in
   let dependencies = List.sort_uniq String.compare
-    (entry :: List.map Unix.realpath !Elab.modules_used) in
+    (entry :: client_deps @ List.map Unix.realpath !Elab.modules_used) in
   let m = {m_compiler = compiler (); m_entry = entry; m_profile = profile ();
     m_dependencies = List.map (fun f -> f, file_hash f) dependencies;
     m_policies = policies (Filename.dirname entry);

@@ -16,6 +16,7 @@ external exec_spawn : string -> string -> string list -> string -> int = "ol_exe
 external unsetenv : string -> unit = "ol_unsetenv"
 external cli_start : unit -> int = "ol_cli_start"
 external cli_reply : int -> string -> unit = "ol_cli_reply"
+external cli_random_hex : unit -> string = "ol_cli_random_hex"
 
 (* for the self-test only *)
 external test_push : int -> int -> string -> int -> unit = "ol_shim_push"

@@ -16,6 +16,7 @@
    ticks. */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <caml/alloc.h>
 #include <caml/fail.h>
@@ -59,30 +60,59 @@ value ol_ioset_wait(value ep, value max, value timeout)
 {
   CAMLparam3(ep, max, timeout);
   CAMLlocal1(res);
-  int n = Int_val(max);
-  if (n < 1) n = 1;
-  struct epoll_event *evs = malloc(sizeof(struct epoll_event) * n);
+  intnat raw_n = Long_val(max);
+  int n = raw_n < 1 ? 1 : (raw_n > 65536 ? 65536 : (int) raw_n);
+  intnat raw_t = Long_val(timeout);
+  int t = raw_t < 0 ? -1 : (raw_t > INT_MAX ? INT_MAX : (int) raw_t);
+  struct epoll_event stack_evs[256];
+  struct epoll_event *evs = n <= 256 ? stack_evs : malloc(sizeof(struct epoll_event) * (size_t) n);
   if (evs == NULL) caml_raise_out_of_memory();
-  int e = Int_val(ep), t = Int_val(timeout);
+  int e = Int_val(ep);
   caml_enter_blocking_section();
   int r = epoll_wait(e, evs, n, t);
   int err = errno;
   caml_leave_blocking_section();
   if (r < 0) {
-    free(evs);
+    if (evs != stack_evs) free(evs);
     if (err == EINTR) CAMLreturn(caml_alloc(0, 0));
     unix_error(err, "epoll_wait", Nothing);
   }
-  res = caml_alloc(2 * r, 0);
-  for (int i = 0; i < r; i++) {
-    unsigned int x = evs[i].events;
-    int f = 0;
-    if (x & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) f |= 1;
-    if (x & (EPOLLOUT | EPOLLHUP | EPOLLERR)) f |= 2;
-    Store_field(res, 2 * i, Val_int(evs[i].data.fd));
-    Store_field(res, 2 * i + 1, Val_int(f));
+  int *fds_flags = NULL;
+  if (evs != stack_evs && r > 0) {
+    /* Copy ready results to a small buffer or handle via stack before OCaml alloc
+       would leak evs on Out_of_memory; for n <= 256 evs is stack-allocated. */
+    fds_flags = malloc(sizeof(int) * 2 * (size_t) r);
+    if (fds_flags != NULL) {
+      for (int i = 0; i < r; i++) {
+        unsigned int x = evs[i].events;
+        int f = 0;
+        if (x & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) f |= 1;
+        if (x & (EPOLLOUT | EPOLLHUP | EPOLLERR)) f |= 2;
+        fds_flags[2 * i] = evs[i].data.fd;
+        fds_flags[2 * i + 1] = f;
+      }
+      free(evs);
+      evs = NULL;
+    }
   }
-  free(evs);
+  res = caml_alloc(2 * r, 0);
+  if (fds_flags != NULL) {
+    for (int i = 0; i < r; i++) {
+      Store_field(res, 2 * i, Val_int(fds_flags[2 * i]));
+      Store_field(res, 2 * i + 1, Val_int(fds_flags[2 * i + 1]));
+    }
+    free(fds_flags);
+  } else {
+    for (int i = 0; i < r; i++) {
+      unsigned int x = evs[i].events;
+      int f = 0;
+      if (x & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) f |= 1;
+      if (x & (EPOLLOUT | EPOLLHUP | EPOLLERR)) f |= 2;
+      Store_field(res, 2 * i, Val_int(evs[i].data.fd));
+      Store_field(res, 2 * i + 1, Val_int(f));
+    }
+    if (evs != stack_evs) free(evs);
+  }
   CAMLreturn(res);
 }
 

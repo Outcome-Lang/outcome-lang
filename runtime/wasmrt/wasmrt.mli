@@ -97,6 +97,12 @@ val global_get : inst -> glob -> int
 val global_set : inst -> glob -> int -> bool
 (** Sets it to the int's low 32 bits; false if that failed. *)
 
+val step_fast : inst -> glob -> glob -> func -> view -> int array -> int -> int -> int
+(** Fused carried-step call (no OCaml allocation): sets [hp] to [new_hp],
+    calls [step arg], writes [ctop] into [out.(0)] and whether [view] still
+    matches linear memory (0 or 1) into [out.(1)], and returns the unsigned
+    32-bit step result (or -1 on trap/error). *)
+
 val mem_reserve : inst -> int -> bool
 (** [mem_reserve i top]: the memory holds at least [top] bytes, grown by
     whole pages if needed (as the modules' [alloc] grows it); false if

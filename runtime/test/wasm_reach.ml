@@ -238,6 +238,11 @@ response(rid, 200, "text/plain", "reachable=" ++ show(fold ns from 0 with (n, k)
   let k = some "collected genh" (C.genh_checked 10000 p) in
   let ni = List.length k.C.gk_rels + List.length k.C.gk_states in
   assert (C.fuse_count ni k.C.gk_step <> C.fuse_reach ni k.C.gk_step);
+  if Sys.getenv_opt "OL_WASM_FUSE" = Some "1" then begin
+    let fused = Girwasm.fuse0 ~ni k.C.gk_step in
+    assert (fused = C.fuse_lines_count ni k.C.gk_step);
+    assert (fused <> C.fuse_lines true ni k.C.gk_step)
+  end;
   get (Girwasm.register_carried p k);
   let edge (x,y) = "edge", [vi x;vi y] in
   let n = 40 in
@@ -272,6 +277,7 @@ response(rid, 200, "text/plain", "reachable=" ++ show(fold ns from 0 with (n, k)
 
 let () =
   if not Wasmrt.available then print_endline "wasm_reach: skipped (Wasmtime unavailable)"
+  else if Array.length Sys.argv > 1 && Sys.argv.(1) = "--count-sum" then collected ()
   else if Array.length Sys.argv > 1 && Sys.argv.(1) = "--proved-guard" then begin
     (* the proved closure (WasmClosureInst: WasmLib.st_inst's instance) is in
        the proved-only library, for both edge layouts; the memo is not *)

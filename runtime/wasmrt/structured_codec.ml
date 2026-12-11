@@ -81,9 +81,13 @@ let decode schemas (view : Wasmrt.view) header =
     let byte at = Char.code (Bigarray.Array1.get view at) in
     let word at = room at 4;
       byte at lor (byte (at+1) lsl 8) lor (byte (at+2) lsl 16) lor (byte (at+3) lsl 24) in
-    (* A malformed graph cannot expand without bound in the host. *)
+    (* A malformed or aliased graph cannot expand without bound in the host. *)
     let budget = ref (max 1024 length) in
+    let byte_budget = ref (max (1 lsl 20) (if length <= max_int / 4 then length * 4 else max_int)) in
     let spend () = decr budget; if !budget < 0 then raise Refused in
+    let spend_bytes n =
+      if n < 0 || n > !byte_budget then raise Refused;
+      byte_budget := !byte_budget - n in
     let rec get t at =
       spend (); room at (size t);
       match t with
@@ -95,21 +99,25 @@ let decode schemas (view : Wasmrt.view) header =
           C.VInt (Big_int_Z.big_int_of_int (Int64.to_int n))
       | C.TStr ->
           let p = word at and n = word (at+4) in room p n;
+          spend_bytes n;
           C.VStr (Wasmrt.view_sub view p n)
       | C.TProd (a,b) -> C.VPair (get a at, get b (at + up (align b) (size a)))
       | C.TSum (a,b) ->
           let p = word at in
           (match word p with 0 -> C.VInl (get a (p+8)) | 1 -> C.VInr (get b (p+8)) | _ -> raise Refused)
       | C.TList t ->
-          let p = ref (word at) and result = ref [] in
-          let seen = Hashtbl.create 16 in
-          while !p <> 0 do
-            if Hashtbl.mem seen !p then raise Refused;
-            Hashtbl.add seen !p ();
-            result := get t (!p+8) :: !result;
-            p := word !p
-          done;
-          List.fold_left (fun xs x -> C.VCons (x,xs)) C.VNil !result in
+          let p = ref (word at) in
+          if !p = 0 then C.VNil
+          else begin
+            let result = ref [] and seen = Hashtbl.create 16 in
+            while !p <> 0 do
+              if Hashtbl.mem seen !p then raise Refused;
+              Hashtbl.add seen !p ();
+              result := get t (!p+8) :: !result;
+              p := word !p
+            done;
+            List.fold_left (fun xs x -> C.VCons (x,xs)) C.VNil !result
+          end in
     Some (List.mapi (fun k schema ->
       let cols, width = layout schema in
       let p = word (header+8*k) and count = word (header+8*k+4) in

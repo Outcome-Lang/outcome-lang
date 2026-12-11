@@ -394,7 +394,10 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
      [true] the loop takes customer j directly when the customers are
      aligned with the sums (a run-time check), else the two binary
      searches; =ln: [fuse_lines false] (always the searches, A/B) *)
-  let whole p = match ni with Some n -> C.fuse_lines true n p | None -> C.fuse_all p in
+  (* A collected integer column used for both count and sum can be folded
+     from its ordered table, before the group is materialized. The extracted
+     matcher checks the complete consumer (fuse_lines_count_step_ok). *)
+  let whole p = match ni with Some n -> C.fuse_lines_count n p | None -> C.fuse_all p in
   match Sys.getenv_opt "OL_WASM_FUSE" with
   | Some "1" ->
       (* OL_WASM_FUSE_ONLY=n (diagnostic): definition n from the whole
@@ -414,9 +417,7 @@ let fuse0 ?ni (p : C.gprog) : C.gprog =
      (the previous =rc, A/B) *)
   | Some "rc" -> (match ni with Some n -> C.fuse_count n p | None -> C.fuse_all p)
   | Some "rc0" -> (match ni with Some n -> C.fuse_reach n p | None -> C.fuse_all p)
-  (* =ct: [GirFuseCount.fuse_lines_count] (=rc without the reach pass: no
-     [PClosure], so no unproved closure instance) *)
-  | Some "ct" -> (match ni with Some n -> C.fuse_lines_count n p | None -> C.fuse_all p)
+  | Some "ct" -> whole p
   | Some "tb" -> (match ni with Some n -> C.fuse_tab n p | None -> C.fuse_all p)
   | Some "ln" -> (match ni with Some n -> C.fuse_lines false n p | None -> C.fuse_all p)
   | Some "s1" -> C.fuse_prog p
@@ -685,14 +686,15 @@ let rec ge_str (d : int) (e : C.ge) : string =
   | C.XBail -> "bail"
 
 (* OL_WASM_FUSE_DIAG=1 (diagnostic, changes no code): for a step program of
-   [ni] inputs, which step definitions each stage of [fuse_lines true]
-   rewrites ([GirFuseLines.fuse_lines]: fuse_prog, view_prog, resp_prog,
-   fold_prog, lines_prog, gz_prog, tab_prog, in that order), and which
+   [ni] inputs, which step definitions each stage of [fuse_lines_count]
+   rewrites (fuse_prog, view_prog, resp_prog, fold_prog, count_prog,
+   lines_prog, gz_prog, tab_prog, in that order), and which
    [GirRetain.retain_prog] (applied after the pass off the proved
    profile) rewrites; =2 also prints the rewritten definitions *)
 let fuse_diag (ni : int) (p : C.gprog) : unit =
   let stages = [ ("chain/join", C.fuse_prog); ("view", C.view_prog ni); ("resp", C.resp_prog ni);
-                 ("fold", C.fold_prog ni); ("lines", C.lines_prog true ni); ("group", C.gz_prog);
+                 ("fold", C.fold_prog ni); ("count/sum", C.count_prog ni);
+                 ("lines", C.lines_prog true ni); ("group", C.gz_prog);
                  ("tab", C.tab_prog) ] in
   let changed (a : C.gprog) (b : C.gprog) =
     if List.length a.C.gp_defs <> List.length b.C.gp_defs then None
@@ -708,7 +710,7 @@ let fuse_diag (ni : int) (p : C.gprog) : unit =
         if Sys.getenv_opt "OL_WASM_FUSE_DIAG" = Some "2" then
           List.iter (fun i -> Printf.eprintf "fuse diag:   %s def %d: %s\n" nm i (ge_str 12 (List.nth b.C.gp_defs i))) l in
   let last = List.fold_left (fun a (nm, f) -> let b = f a in show nm a b; b) p stages in
-  Printf.eprintf "fuse diag: the stages compose to fuse_lines true: %b\n" (last = C.fuse_lines true ni p);
+  Printf.eprintf "fuse diag: the stages compose to fuse_lines_count: %b\n" (last = C.fuse_lines_count ni p);
   show "retain (unfused)" p (C.retain_prog ni p);
   show "retain (after fusion)" last (C.retain_prog ni last);
   flush stderr
@@ -1201,6 +1203,12 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
                 [{ C.gl_type = C.I32; C.gl_mut = true; C.gl_init = Big_int_Z.zero_big_int }] else gs);
               C.wm_exports = m'.C.wm_exports @ [("reach_cache", C.EGlobal 2)] }
           end in
+          let m' =
+            if not proved_only && not (variant 'p')
+               && Sys.getenv_opt "OL_WASM_LIB" <> Some "mixed"
+               && Sys.getenv_opt "OL_WASM_COMPACT" <> Some "0"
+            then { m' with C.wm_funcs = List.map Local_alloc.compact m'.C.wm_funcs }
+            else m' in
           match C.encode0 m' with
           | Some bytes ->
               let b = string_of_chars bytes in
@@ -1347,10 +1355,11 @@ let compile_carried ?cache_dir ?theorem ?sts p k =
   in
   let* bytes, ins, sts, rows = cached_module in
   (* Native compilation allocates outside the OCaml heap and cannot trigger
-     its collector. Release the large, now-dead instruction/encoding trees
-     before both compilers' working sets would overlap. *)
-  if String.length bytes >= 1 lsl 20 then Gc.compact ();
+     its collector. Release dead instruction/encoding trees before Cranelift
+     runs, and again after Cranelift returns so Wasm startup RSS stays low. *)
+  Gc.compact ();
   let* m = Wasmrt.compile ?cache_dir bytes in
+  Gc.compact ();
   Ok (m, ins, sts, rows)
 
 (* for the experiment's bench driver (runtime/olrwasm): the keyed-evaluation
@@ -1370,8 +1379,10 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
   let max_memory = max 65536 (min max_memory sandbox_memory_cap) in
   let structured = not proved && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1") in
   let* i = if sandbox then Wasmrt.instantiate ~max_memory ~timeout_ms:100 m else Wasmrt.instantiate m in
-  debug_poke := (fun at bytes -> Wasmrt.write i at bytes);
-  debug_peek := (fun at len -> Wasmrt.read i at len);
+  if not sandbox && Sys.getenv_opt "OL_WASM_DEBUG_MEM" = Some "1" then begin
+    debug_poke := (fun at bytes -> Wasmrt.write i at bytes);
+    debug_peek := (fun at len -> Wasmrt.read i at len)
+  end;
   let* reset = Wasmrt.func i "reset" ":i" in
   let* clear = Wasmrt.func i "clear" ":i" in
   let* load = Wasmrt.func i "load" "i:i" in
@@ -1421,11 +1432,20 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
   let loadable = ref true in
   let marks = ref [] in
   let current (tabs : Obj.t list) =
-    !valid && List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks in
-  (* the memory view, taken again only after the memory grew or moved
-     (Wasmrt.view_ok): every use goes through [mem ()] *)
+    !valid && (tabs == !marks || (List.compare_lengths tabs !marks = 0 && List.for_all2 ( == ) tabs !marks)) in
+  (* the memory view, taken again only after the memory grew or moved;
+     [view_valid] tracks whether any call that can grow memory has run since
+     the last verified view, avoiding redundant C [view_ok] calls per step *)
   let vw = ref (Wasmrt.view i) in
-  let mem () = if Wasmrt.view_ok i !vw then !vw else (vw := Wasmrt.view i; !vw) in
+  let view_valid = ref true in
+  let mem () =
+    if !view_valid then !vw
+    else begin
+      if not (Wasmrt.view_ok i !vw) then vw := Wasmrt.view i;
+      view_valid := true;
+      !vw
+    end in
+  let step_out = [| 0; 0 |] in
   let cache_totals = Array.make 3 0 in
   let cache_counts () =
     let counts = Array.copy cache_totals in
@@ -1492,7 +1512,7 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
      [base], the arena's bottom after reset) raised past the gap and the
      image, the memory grown to hold it (what [alloc (gap + len)] does,
      without the call), then the image; the address it was written at *)
-  let write_in ?(gap = 0) base (c : Wasmio.codec) facts =
+  let write_in_raw ?(gap = 0) base (c : Wasmio.codec) facts =
     let at = base + gap in
     (* in one pass when the memory already has room (the usual case after
        the first steps), else sized, the memory grown, then written *)
@@ -1500,9 +1520,17 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
       match Wasmio.write_view c (mem ()) at facts with
       | -2 ->
           let len = Wasmio.image_size c facts in
-          if len >= 0 && Wasmrt.mem_reserve i (at + len) && Wasmio.write_image c (mem ()) at len facts then len else -1
+          if len >= 0 && Wasmrt.mem_reserve i (at + len) then begin
+            view_valid := false;
+            if Wasmio.write_image c (mem ()) at len facts then len else -1
+          end else -1
       | len -> len in
-    if len >= 0 && at + len <= 0xffffffff && Wasmrt.global_set i hp (at + len) then Some at else None
+    if len >= 0 && at + len <= 0xffffffff then len else -1
+  in
+  let write_in ?(gap = 0) base (c : Wasmio.codec) facts =
+    let at = base + gap in
+    let len = write_in_raw ~gap base c facts in
+    if len >= 0 && Wasmrt.global_set i hp (at + len) then Some at else None
   in
   (* the gap the step's inputs leave above global 1, where the step moves
      new row buffers and the strings of new rows (GirWasm.move_tab,
@@ -1547,12 +1575,13 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
      "reset" (glue_reset); any failure ends the instance's life *)
   let load_facts facts =
     cache_clear ();
+    view_valid := false;
     let ok = match Wasmrt.call clear [||] with
       | Some base -> (
           match write_in base c_sts facts with
           | Some at when Wasmrt.call load [| at |] <> None -> (
               match Wasmrt.call reset [||] with
-              | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; cache_reserve top
+              | Some top -> bottom := base; live := top - base; next_base := -1; fresh_load := true; view_valid := false; cache_reserve top
               | None -> false)
           | _ -> false)
       | None -> false in
@@ -1562,14 +1591,16 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
   (* after a step: when the carried region passed the threshold, the same
      tables again from their dump, compact; any failure leaves no valid
      tables (the next tick reloads) *)
-  let maybe_reclaim () =
-    (* the carried region's top, read from the global (no call) *)
+  let maybe_reclaim ?top () =
+    (* the carried region's top, read from step_fast or the global *)
     next_base := -1;
-    match Wasmrt.global_get i ctop with
+    let cur_top = match top with Some t -> t | None -> Wasmrt.global_get i ctop in
+    match cur_top with
     | -1 -> valid := false; loadable := false
     | top when !fresh_load && skip_on ->
         fresh_load := false; live := max !live (top - !bottom); next_base := top
     | top when top - !bottom > threshold () ->
+        view_valid := false;
         let t0 = Unix.gettimeofday () in
         (* in the module: the arena from the carried top up to [top + room]
            is copy 1's destination (global 0, the memory grown to hold it:
@@ -1754,26 +1785,31 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
               rows into the flat compiler's reserved gap. *)
            let gap = match fixed_gap with Some g -> g
              | None -> if structured then 0 else max 65536 (2 * !live) in
+           let at = base + gap in
            let t = ph_t () in
-           let w = write_in ~gap base c_ins facts in
+           let len = write_in_raw ~gap base c_ins facts in
            ph_add 1 t;
-           match w with
-           | None -> loadable := false; None
-           | Some at ->
+           if len < 0 then (loadable := false; None)
+           else begin
              let c0 = if fault then counts () else [] in
              let t0 = if prof || prof3 then Unix.gettimeofday () else 0. in
-             (* the step: (i32) -> i32 without an argument array or an
-                option; -1 is a trap (a bail), else the header's address *)
+             (* Fused noalloc step: sets hp = at + len, calls step(at),
+                reads ctop into step_out.(0) and view_ok into step_out.(1). *)
              let t = ph_t () in
-             let r = Wasmrt.call1_i32 step at in
+             let r = Wasmrt.step_fast i hp ctop step (mem ()) step_out (at + len) at in
              ph_add 2 t;
              if prof then (t_step := !t_step +. (Unix.gettimeofday () -. t0); incr n_step);
              if prof3 then p3_step := !p3_step +. (Unix.gettimeofday () -. t0);
              match r with
              | h when h >= 0 && fault && grew c0 && (incr fault_n; !fault_n mod 2 = 0) ->
+                 view_valid := false;
                  incr traps; incr traps_after_insert; valid := false; loadable := false; None
-             | -1 -> incr traps; if fault && grew c0 then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; loadable := false; None
+             | -1 ->
+                 view_valid := false;
+                 incr traps; if fault && grew c0 then incr traps_after_insert; if prof then prerr_endline ("wasm step trapped: " ^ Wasmrt.last_error ()); valid := false; loadable := false; None
              | h ->
+                 if step_out.(1) = 0 then vw := Wasmrt.view i;
+                 view_valid := true;
                  let out = match (if tick_only then !last_rows else None) with
                    | Some o -> o
                    | None ->
@@ -1787,9 +1823,10 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
                        if prof4 && o <> None then micro facts at h;
                        o in
                  (match out with
-                  | Some _ -> let t = ph_t () in maybe_reclaim (); ph_add 4 t
+                  | Some _ -> let t = ph_t () in maybe_reclaim ~top:step_out.(0) (); ph_add 4 t
                   | None -> valid := false; loadable := false);
                  if !valid then (match out with Some rs -> Some (rs, !marks) | None -> None) else None
+           end
          end) in
   let step_hook =
     (if not prof3 then step_hook
@@ -1808,6 +1845,7 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
       (if not (current tabs) then None
        else begin
          loadable := false;
+         view_valid := false;
          match Wasmrt.call reset [||] with
          | None -> None
          | Some _ -> (match Wasmrt.call dump [||] with Some h -> decode c_sts h | None -> None)
@@ -2003,13 +2041,17 @@ let symbols_carried (s : symbols) (c : carried) : carried =
    tables have no input, dump or delta rows. Native table markers travel
    directly between the caller and the instance that issued them. *)
 let store_carried s (c : carried) =
-  let project src dst rows =
+  let pad_to dst = List.init (max 0 (dst - s.states)) (fun _ -> []) in
+  let pad_module = pad_to s.module_slots in
+  let pad_public = pad_to s.public_slots in
+  let project src pad rows =
     let real = C.firstn s.states rows and hidden = C.skipn s.states rows in
     if List.length rows = src && List.for_all ((=) []) hidden then
-      Some (real @ List.init (dst - s.states) (fun _ -> []))
+      Some (real @ pad)
     else None in
-  let public = project s.module_slots s.public_slots in
-  { load = (fun rows -> Option.bind (project s.public_slots s.module_slots rows) c.load);
+  let to_module = project s.public_slots pad_module in
+  let public = project s.module_slots pad_public in
+  { load = (fun rows -> Option.bind (to_module rows) c.load);
     dump = (fun tabs -> Option.bind (c.dump tabs) public);
     step = (fun facts tabs -> Option.bind (c.step facts tabs) (fun (rows, marks) ->
       let out = C.firstn s.outputs rows and deltas = C.skipn s.outputs rows in

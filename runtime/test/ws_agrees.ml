@@ -19,6 +19,20 @@ let () =
   List.iter (fun p ->
     match Websocket.parse (mask_frame p ^ "extra") with
     | Some (f, used) -> assert (f.Websocket.payload = p && f.opcode = 1 && f.fin && used = String.length (mask_frame p))
-    | None -> assert false) [ ""; "Hello"; String.make 300 'x' ];
+    | None -> assert false) [ ""; "Hello"; String.make 300 'x'; String.init 16384 (fun i -> Char.chr (i land 0xff)) ];
   assert (Websocket.parse "\x81" = None);
+  let must_reject label frame =
+    match Websocket.parse frame with
+    | exception Websocket.Protocol _ -> ()
+    | _ -> failwith ("expected Websocket.Protocol for " ^ label)
+  in
+  (* Bit-63 64-bit length (must never truncate to a tiny OCaml int) *)
+  must_reject "bit-63 length" "\x81\xff\x80\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00x";
+  (* Non-zero upper 32 bits in 64-bit length *)
+  must_reject "high-32 length" "\x81\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00";
+  (* Non-minimal 16-bit and 64-bit length encodings *)
+  must_reject "non-minimal 16-bit" "\x81\xfe\x00\x05\x00\x00\x00\x00hello";
+  must_reject "non-minimal 64-bit" "\x81\xff\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00hello";
+  (* Unmasked client frame *)
+  must_reject "unmasked" "\x81\x05hello";
   print_endline "websocket: sha1, handshake key and framing agree with known values"

@@ -93,8 +93,12 @@ let clock_reading c =
   else match uptime () with
     | None -> None
     | Some boot ->
-        if wall <= c.wall +. (boot -. c.boot) +. c.max_step
-        then (c.wall <- wall; c.boot <- boot; Some wall) else None
+        let expected = c.wall +. (boot -. c.boot) in
+        if wall <= expected +. c.max_step then begin
+          (* Keep the anchor monotonic so a backward NTP step cannot later look like a forward jump. *)
+          if wall >= c.wall then (c.wall <- wall; c.boot <- boot);
+          Some wall
+        end else None
 
 let anchor_key = "coord_clock_anchor"
 
@@ -197,18 +201,31 @@ let initialize db config =
   S.exec db "COMMIT";
   state
 
-let send fd status headers body =
-  try H.send fd status headers body with Unix.Unix_error _ -> ()
+let format_response status headers body =
+  let headers = List.filter (fun (_, v) -> H.header_safe v) headers in
+  let b = Buffer.create (256 + String.length body) in
+  Buffer.add_string b "HTTP/1.1 ";
+  Buffer.add_string b (string_of_int status);
+  Buffer.add_char b ' ';
+  Buffer.add_string b (H.reason status);
+  Buffer.add_string b "\r\nContent-Length: ";
+  Buffer.add_string b (string_of_int (String.length body));
+  Buffer.add_string b "\r\nConnection: close\r\n";
+  List.iter (fun (k, v) ->
+    Buffer.add_string b k; Buffer.add_string b ": "; Buffer.add_string b v; Buffer.add_string b "\r\n") headers;
+  Buffer.add_string b "\r\n";
+  Buffer.add_string b body;
+  Buffer.contents b
 
 (* One complete request: decide (extracted), persist if the extracted journal
    policy says so, then publish the successor and reply. A storage exception
    terminates the authority with no reply; restart replays the committed prefix. *)
-let handle db clock state floor fd (req : H.request) =
+let handle db clock state floor (req : H.request) =
   match clock_reading clock with
   | None ->
       prerr_endline "olcoord: the wall clock jumped forward; refusing requests until it returns or the coordinator restarts";
-      send fd 503 [("Content-Type", "text/plain"); ("Cache-Control", "no-store")]
-        "the coordinator's clock jumped forward; an operator must check it\n"
+      (503, [("Content-Type", "text/plain"); ("Cache-Control", "no-store")],
+       "the coordinator's clock jumped forward; an operator must check it\n")
   | Some wall ->
       let (recorded, next), (status, response) =
         journal_handle !state (seconds wall) (H.random_hex ())
@@ -230,9 +247,15 @@ let handle db clock state floor fd (req : H.request) =
            floor := next.js_time
        | None -> ());
       state := next;
-      send fd (Exact.to_int status) (protocol_headers status) response
+      (Exact.to_int status, protocol_headers status, response)
 
-type conn = { fd : Unix.file_descr; input : Buffer.t; deadline : float }
+type conn = {
+  fd : Unix.file_descr;
+  input : Buffer.t;
+  mutable output : string option;
+  mutable offset : int;
+  mutable deadline : float;
+}
 
 let serve db state port clock =
   let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
@@ -247,46 +270,78 @@ let serve db state port clock =
     conns := List.filter (fun x -> x.fd != c.fd) !conns;
     try Unix.close c.fd with Unix.Unix_error _ -> ()
   in
+  let flush c =
+    match c.output with
+    | None -> ()
+    | Some s ->
+        let len = String.length s in
+        let rec go () =
+          if c.offset >= len then close c
+          else
+            match Unix.single_write_substring c.fd s c.offset (len - c.offset) with
+            | 0 -> close c
+            | n -> c.offset <- c.offset + n; go ()
+            | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
+            | exception Unix.Unix_error _ -> close c
+        in
+        go ()
+  in
+  let queue_reply c status headers body =
+    c.output <- Some (format_response status headers body);
+    c.offset <- 0;
+    c.deadline <- Unix.gettimeofday () +. send_timeout;
+    flush c
+  in
   let accept () =
     match Unix.accept ~cloexec:true socket with
     | exception Unix.Unix_error _ -> () (* EAGAIN, ECONNABORTED, EMFILE...: keep serving *)
     | fd, _ ->
         if List.length !conns >= max_conns then (try Unix.close fd with Unix.Unix_error _ -> ())
         else begin
-          (try Unix.setsockopt_float fd Unix.SO_SNDTIMEO send_timeout with Unix.Unix_error _ -> ());
-          conns := { fd; input = Buffer.create 1024;
+          (try Unix.set_nonblock fd with Unix.Unix_error _ -> ());
+          (try Unix.setsockopt fd Unix.TCP_NODELAY true with Unix.Unix_error _ -> ());
+          conns := { fd; input = Buffer.create 1024; output = None; offset = 0;
                      deadline = Unix.gettimeofday () +. request_timeout } :: !conns
         end
   in
   let read c =
     match Unix.read c.fd chunk 0 (Bytes.length chunk) with
+    | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
     | exception Unix.Unix_error _ -> close c
     | 0 -> close c
     | n ->
         Buffer.add_subbytes c.input chunk 0 n;
-        if Buffer.length c.input > max_request then begin
-          send c.fd 413 [("Content-Type", "text/plain")] "the request is too large\n";
-          close c
-        end else
+        if Buffer.length c.input > max_request then
+          queue_reply c 413 [("Content-Type", "text/plain")] "the request is too large\n"
+        else
           match H.parse_request (Buffer.contents c.input) with
           | `Need -> ()
-          | `Bad (status, body) -> send c.fd status [("Content-Type", "text/plain")] body; close c
+          | `Bad (status, body) -> queue_reply c status [("Content-Type", "text/plain")] body
+          | `Req (_, _, used) when used <> Buffer.length c.input ->
+              queue_reply c 400 [("Content-Type", "text/plain")] "one bounded request per connection\n"
           | `Req (req, _, _) ->
-              Fun.protect ~finally:(fun () -> close c) (fun () -> handle db clock state floor c.fd req)
+              let status, headers, body = handle db clock state floor req in
+              queue_reply c status headers body
   in
   while true do
     let now = Unix.gettimeofday () in
     List.iter (fun c -> if c.deadline <= now then close c) !conns;
     let wait = List.fold_left (fun w c -> Float.min w (c.deadline -. now)) 1. !conns in
-    let ready =
-      try let r, _, _ = Unix.select (socket :: List.map (fun c -> c.fd) !conns) [] [] (Float.max 0. wait) in r
-      with Unix.Unix_error (Unix.EINTR, _, _) -> []
+    let readers = socket :: List.filter_map (fun c -> if c.output = None then Some c.fd else None) !conns in
+    let writers = List.filter_map (fun c -> if c.output <> None then Some c.fd else None) !conns in
+    let r_ready, w_ready =
+      try let r, w, _ = Unix.select readers writers [] (Float.max 0. wait) in (r, w)
+      with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [])
     in
     List.iter (fun fd ->
       if fd = socket then accept ()
       else match List.find_opt (fun c -> c.fd = fd) !conns with
         | Some c -> read c
-        | None -> ()) ready
+        | None -> ()) r_ready;
+    List.iter (fun fd ->
+      match List.find_opt (fun c -> c.fd = fd) !conns with
+      | Some c -> flush c
+      | None -> ()) w_ready
   done
 
 let () =

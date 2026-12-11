@@ -42,6 +42,7 @@ let () =
       print_string (A.report v);
       if !sandbox then
         Option.iter (fun (b : A.budget) ->
-          let cost = Big_int_Z.string_of_big_int b.A.tick_cost and memory = b.A.memory / mib in
+          let cost = Big_int_Z.string_of_big_int b.A.tick_cost
+          and memory = (b.A.memory + mib - 1) / mib in
           Printf.printf "deployment claim: contract=%s tick_cost=%s memory_mib=%d claim=%s:%s:%d\n" (A.program_hash v)
             cost memory (A.program_hash v) cost memory) (A.budget v)

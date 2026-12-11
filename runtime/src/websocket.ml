@@ -86,13 +86,26 @@ let parse (buf : string) : (frame * int) option =
     let len7 = b1 land 0x7F in
     let hdr, len =
       if len7 < 126 then (2, Some len7)
-      else if len7 = 126 then (4, if n >= 4 then Some ((Char.code buf.[2] lsl 8) lor Char.code buf.[3]) else None)
+      else if len7 = 126 then
+        (4, if n >= 4 then
+              let l = (Char.code buf.[2] lsl 8) lor Char.code buf.[3] in
+              if l < 126 then raise (Protocol "non-minimal 16-bit frame length") else Some l
+            else None)
       else
         ( 10,
           if n >= 10 then begin
-            let v = ref 0 in
-            for i = 2 to 9 do v := (!v lsl 8) lor Char.code buf.[i] done;
-            Some !v
+            (* RFC 6455 §5.2: MSB must be 0; also avoid 63-bit OCaml int truncation
+               by rejecting any non-zero high 32 bits (max_payload is 1 MiB). *)
+            if Char.code buf.[2] <> 0 || Char.code buf.[3] <> 0 || Char.code buf.[4] <> 0 || Char.code buf.[5] <> 0 then
+              raise (Protocol "frame too large");
+            let v =
+              (Char.code buf.[6] lsl 24)
+              lor (Char.code buf.[7] lsl 16)
+              lor (Char.code buf.[8] lsl 8)
+              lor Char.code buf.[9]
+            in
+            if v < 65536 then raise (Protocol "non-minimal 64-bit frame length");
+            Some v
           end
           else None )
     in
@@ -103,9 +116,28 @@ let parse (buf : string) : (frame * int) option =
         let total = hdr + 4 + len in
         if n < total then None
         else
-          let mk i = Char.code buf.[hdr + i] in
-          let payload = String.init len (fun i -> Char.chr (Char.code buf.[hdr + 4 + i] lxor mk (i land 3))) in
-          Some ({ fin = b0 land 0x80 <> 0; opcode = b0 land 0x0F; payload }, total)
+          let m0 = Char.code (String.unsafe_get buf hdr)
+          and m1 = Char.code (String.unsafe_get buf (hdr + 1))
+          and m2 = Char.code (String.unsafe_get buf (hdr + 2))
+          and m3 = Char.code (String.unsafe_get buf (hdr + 3)) in
+          let out = Bytes.create len in
+          let base = hdr + 4 in
+          let i = ref 0 in
+          while !i + 4 <= len do
+            let j = !i in
+            Bytes.unsafe_set out j (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j)) lxor m0));
+            Bytes.unsafe_set out (j + 1) (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j + 1)) lxor m1));
+            Bytes.unsafe_set out (j + 2) (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j + 2)) lxor m2));
+            Bytes.unsafe_set out (j + 3) (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j + 3)) lxor m3));
+            i := j + 4
+          done;
+          while !i < len do
+            let j = !i in
+            let m = match j land 3 with 0 -> m0 | 1 -> m1 | 2 -> m2 | _ -> m3 in
+            Bytes.unsafe_set out j (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j)) lxor m));
+            incr i
+          done;
+          Some ({ fin = b0 land 0x80 <> 0; opcode = b0 land 0x0F; payload = Bytes.unsafe_to_string out }, total)
 
 let encode ?(opcode = 1) (payload : string) : string =
   let len = String.length payload in

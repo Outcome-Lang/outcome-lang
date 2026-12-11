@@ -60,18 +60,36 @@ let build ~fuel ~file ~out (p : Elab.program) =
       in
       let base = "olgen_" ^ String.map (fun c -> if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then c else '_')
                                  (String.lowercase_ascii (Filename.remove_extension (Filename.basename file))) in
-      let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "%s_%d" base (Unix.getpid ())) in
-      (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-      let ml = Filename.concat dir (base ^ ".ml") in
-      let oc = open_out_bin ml in
-      output_string oc text;
-      close_out oc;
-      let incs = String.concat " " (List.map (fun d -> "-I " ^ Filename.quote d) (include_dirs root)) in
-      let cmd =
-        Printf.sprintf "ocamlfind ocamlopt -package zarith -shared -g -O3 -w -a %s -o %s %s" incs (Filename.quote out)
-          (Filename.quote ml)
+      let make_temp_dir prefix =
+        let root = Filename.get_temp_dir_name () in
+        let rng = Random.State.make_self_init () in
+        let rec loop tries =
+          if tries <= 0 then failwith "ol gen code: could not create temporary directory";
+          let d = Filename.concat root (Printf.sprintf "%s_%d_%08x" prefix (Unix.getpid ()) (Random.State.bits rng)) in
+          try Unix.mkdir d 0o700; d
+          with Unix.Unix_error (Unix.EEXIST, _, _) -> loop (tries - 1)
+        in
+        loop 32
       in
-      if Sys.command cmd <> 0 then begin Printf.eprintf "ol gen code: compiling %s failed\n" ml; exit 1 end;
+      let rec rm_rf p =
+        if Sys.file_exists p then
+          if Sys.is_directory p then begin
+            Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p);
+            try Unix.rmdir p with _ -> ()
+          end else
+            try Sys.remove p with _ -> ()
+      in
+      let dir = make_temp_dir base in
+      Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+        let ml = Filename.concat dir (base ^ ".ml") in
+        let oc = open_out_bin ml in
+        Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc text);
+        let incs = String.concat " " (List.map (fun d -> "-I " ^ Filename.quote d) (include_dirs root)) in
+        let cmd =
+          Printf.sprintf "ocamlfind ocamlopt -package zarith -shared -g -O3 -w -a %s -o %s %s" incs (Filename.quote out)
+            (Filename.quote ml)
+        in
+        if Sys.command cmd <> 0 then begin Printf.eprintf "ol gen code: compiling %s failed\n" ml; exit 1 end);
       Printf.printf "wrote %s (generated code for %s: tick%s); run it with ol run %s --gen %s (and OL_GEN=1)\n" out
         file (if carried = [] then "" else ", carried state") file out
 

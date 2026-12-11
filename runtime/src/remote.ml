@@ -67,10 +67,26 @@ let parse_listen (s : string) : (string * int, string) Stdlib.result =
 
 (* ---------- the authenticated link ---------- *)
 
-let max_frame = 1 lsl 30
+let max_frame =
+  match Option.bind (Sys.getenv_opt "OL_REMOTE_MAX_FRAME") int_of_string_opt with
+  | Some n when n > 0 && n <= (1 lsl 29) -> n
+  | _ -> 64 lsl 20
 
-type link = { ic : in_channel; oc : out_channel; session : string; mine : char; theirs : char;
-              mutable sent : int; mutable received : int }
+let io_timeout =
+  match Option.bind (Sys.getenv_opt "OL_REMOTE_TIMEOUT") float_of_string_opt with
+  | Some t when t > 0. -> t
+  | _ -> 30.
+
+type link = {
+  fd : Unix.file_descr;
+  ic : in_channel;
+  oc : out_channel;
+  session : string;
+  mine : char;
+  theirs : char;
+  mutable sent : int;
+  mutable received : int;
+}
 
 let urandom = lazy (open_in_bin "/dev/urandom")
 let nonce () = really_input_string (Lazy.force urandom) 32
@@ -80,42 +96,91 @@ let hmac key msg = Digestif.SHA256.hmac_string ~key msg
 let mac l dir seq payload =
   Digestif.SHA256.to_raw_string (hmac l.session (Printf.sprintf "%c%016x" dir seq ^ payload))
 
-let hello = "OLW2"
+let len_mac l dir seq hex =
+  Digestif.SHA256.to_raw_string (hmac l.session (Printf.sprintf "L%c%016x%s" dir seq hex))
+
+let is_hex8 s =
+  String.length s = 8 && String.for_all (function '0'..'9' | 'a'..'f' | 'A'..'F' -> true | _ -> false) s
+
+let hello = "OLW3"
+
+(* Read exact bytes within a wall-clock deadline so a slowloris peer cannot
+   reset SO_RCVTIMEO byte by byte and lock the worker slot. *)
+let read_exact_deadline fd n deadline =
+  let buf = Bytes.create n in
+  let rec go off =
+    if off >= n then Bytes.unsafe_to_string buf
+    else
+      let left = deadline -. Unix.gettimeofday () in
+      if left <= 0. then failwith "handshake timeout";
+      let r, _, _ =
+        try Unix.select [ fd ] [] [] left
+        with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
+      in
+      if r = [] then go off
+      else
+        match Unix.read fd buf off (n - off) with
+        | 0 -> raise End_of_file
+        | k -> go (off + k)
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off
+  in
+  go 0
 
 (* Exchanges nonces and derives the session key. [listener] is the worker. *)
-let open_link ~key ~listener ic oc =
+let open_link ~key ~listener ?deadline fd ic oc =
   let mine = nonce () in
   output_string oc (hello ^ mine);
   flush oc;
-  let head = really_input_string ic (String.length hello) in
-  if head <> hello then failwith "not an ol worker link";
-  let theirs = really_input_string ic 32 in
+  let head, theirs =
+    match deadline with
+    | Some dl ->
+        let h = read_exact_deadline fd (String.length hello) dl in
+        if h <> hello then failwith "not an ol worker link";
+        (h, read_exact_deadline fd 32 dl)
+    | None ->
+        let h = really_input_string ic (String.length hello) in
+        if h <> hello then failwith "not an ol worker link";
+        (h, really_input_string ic 32)
+  in
+  ignore head;
   let server_nonce, worker_nonce = if listener then (theirs, mine) else (mine, theirs) in
   let session = Digestif.SHA256.to_raw_string (hmac key ("ol worker session" ^ server_nonce ^ worker_nonce)) in
-  { ic; oc; session; mine = (if listener then 'W' else 'S'); theirs = (if listener then 'S' else 'W');
+  { fd; ic; oc; session; mine = (if listener then 'W' else 'S'); theirs = (if listener then 'S' else 'W');
     sent = 0; received = 0 }
 
 let send l (t : cdtree) =
   let payload = Cdio.to_string t in
   if String.length payload > max_frame then failwith "message too large";
-  output_string l.oc (Printf.sprintf "%08x" (String.length payload));
+  let hex = Printf.sprintf "%08x" (String.length payload) in
+  output_string l.oc hex;
+  (* Authenticate the 8-byte length prefix before the receiver allocates. *)
+  output_string l.oc (len_mac l l.mine l.sent hex);
   output_string l.oc payload;
   output_string l.oc (mac l l.mine l.sent payload);
   l.sent <- l.sent + 1;
   flush l.oc
 
-(* The next message; [Failure] on a frame whose MAC does not check (a peer
-   without the key, or a changed frame), before its bytes are decoded. The
-   first frames of a connection come before the peer has shown it holds the
-   key, so they are read with a small [limit]. *)
-let receive ?(limit = max_frame) l : cdtree =
+(* The next message; [Failure] on a frame whose length MAC or payload MAC does
+   not check before allocating or decoding. *)
+let receive ?(limit = max_frame) ?deadline l : cdtree =
+  let read_n n =
+    match deadline with
+    | Some dl -> read_exact_deadline l.fd n dl
+    | None -> really_input_string l.ic n
+  in
+  let hex = read_n 8 in
+  let got_lmac = read_n 32 in
+  let exp_lmac = len_mac l l.theirs l.received hex in
+  if not (Digestif.SHA256.equal (Digestif.SHA256.of_raw_string got_lmac) (Digestif.SHA256.of_raw_string exp_lmac)) then
+    failwith "a frame length failed its MAC (wrong key, or changed in transit)";
   let len =
-    match int_of_string_opt ("0x" ^ really_input_string l.ic 8) with
+    if not (is_hex8 hex) then failwith "bad frame length";
+    match int_of_string_opt ("0x" ^ hex) with
     | Some n when n >= 0 && n <= limit -> n
     | _ -> failwith "bad frame length"
   in
-  let payload = really_input_string l.ic len in
-  let got = really_input_string l.ic 32 in
+  let payload = read_n len in
+  let got = read_n 32 in
   let expected = mac l l.theirs l.received payload in
   if not (Digestif.SHA256.equal (Digestif.SHA256.of_raw_string got) (Digestif.SHA256.of_raw_string expected)) then
     failwith "a frame failed its MAC (wrong key, or changed in transit)";
@@ -175,17 +240,24 @@ let connect ~key (p : Elab.program) (targets : string list) =
         in
         let addr = addr_of host in
         let sock = Unix.socket (Unix.domain_of_sockaddr (Unix.ADDR_INET (addr, port))) Unix.SOCK_STREAM 0 in
-        Unix.setsockopt sock Unix.TCP_NODELAY true;
-        Unix.connect sock (Unix.ADDR_INET (addr, port));
-        let ic = Unix.in_channel_of_descr sock and oc = Unix.out_channel_of_descr sock in
-        let link = open_link ~key ~listener:false ic oc in
-        send link (Cdio.node 0 [ Cdio.str (program_id p) ]);
-        match receive ~limit:4096 link with
-        | CdNode (tag, [ n ]) when Cdio.is_tag 0 tag ->
-            let cap = Cdio.get_int n in
-            if cap < 1 || cap > 4096 then failwith "it offers an impossible number of ticks";
-            { name = target; link; cap; known = []; alive = true }
-        | _ -> failwith "it runs a different program"
+        (try
+           Unix.setsockopt sock Unix.TCP_NODELAY true;
+           Unix.setsockopt_float sock Unix.SO_RCVTIMEO io_timeout;
+           Unix.setsockopt_float sock Unix.SO_SNDTIMEO io_timeout;
+           Unix.connect sock (Unix.ADDR_INET (addr, port));
+           let ic = Unix.in_channel_of_descr sock and oc = Unix.out_channel_of_descr sock in
+           let dl = Unix.gettimeofday () +. 10. in
+           let link = open_link ~key ~listener:false ~deadline:dl sock ic oc in
+           send link (Cdio.node 0 [ Cdio.str (program_id p) ]);
+           match receive ~limit:4096 ~deadline:dl link with
+           | CdNode (tag, [ n ]) when Cdio.is_tag 0 tag ->
+               let cap = Cdio.get_int n in
+               if cap < 1 || cap > 4096 then failwith "it offers an impossible number of ticks";
+               { name = target; link; cap; known = []; alive = true }
+           | _ -> failwith "it runs a different program"
+         with e ->
+           (try Unix.close sock with _ -> ());
+           raise e)
       with
       | w ->
           workers := !workers @ [ w ];
@@ -196,8 +268,11 @@ let connect ~key (p : Elab.program) (targets : string list) =
     targets
 
 let lose w why =
-  if w.alive then Printf.printf "  lost remote worker %s (%s): its ticks run here\n%!" w.name why;
-  w.alive <- false
+  if w.alive then begin
+    Printf.printf "  lost remote worker %s (%s): its ticks run here\n%!" w.name why;
+    w.alive <- false;
+    (try Unix.close w.link.fd with _ -> ())
+  end
 
 (* Hands out the inputs [inputs.(i)], for [i] from [first], to the live
    workers, in order, each as many as it takes; returns, for each worker
@@ -248,15 +323,18 @@ let serve_worker (p : Elab.program) ~host ~port ~key ~(pool : Pool.t option) ~(s
     let fd, _ = Unix.accept sock in
     Unix.setsockopt fd Unix.TCP_NODELAY true;
     Unix.setsockopt_float fd Unix.SO_RCVTIMEO 10.;
+    Unix.setsockopt_float fd Unix.SO_SNDTIMEO 10.;
     let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
     (match
-       let link = open_link ~key ~listener:true ic oc in
-       (match receive ~limit:4096 link with
+       let dl = Unix.gettimeofday () +. 10. in
+       let link = open_link ~key ~listener:true ~deadline:dl fd ic oc in
+       (match receive ~limit:4096 ~deadline:dl link with
         | CdNode (tag, [ pid ]) when Cdio.is_tag 0 tag && Cdio.get_str pid = id -> ()
         | _ ->
             send link (Cdio.node 1 [ Cdio.str "a different program" ]);
             failwith "a server of a different program");
        Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.;
+       Unix.setsockopt_float fd Unix.SO_SNDTIMEO io_timeout;
        send link (Cdio.node 0 [ Cdio.int cap ]);
        Printf.printf "worker: a server connected\n%!";
        let state = ref [] and batches = ref 0 in

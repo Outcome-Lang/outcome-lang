@@ -3,7 +3,7 @@
 open Common
 module D=Sqlite3.Data
 type stream={mutable child:Process.child option;mutable listener:Unix.file_descr option;
-  mutable socket:Unix.file_descr option;mode:string;buffer:Buffer.t;frames:string Queue.t;
+  mutable socket:Unix.file_descr option;mutable socket_path:string option;mode:string;buffer:Buffer.t;frames:string Queue.t;
   mutable bytes:int;mutable ended:bool;mutable temporary_file:string option}
 type t={roots:(string*string)list;dbs:(string,Sqlite3.db)Hashtbl.t;
   streams:(string,stream)Hashtbl.t;locks:(string,Unix.file_descr)Hashtbl.t;
@@ -31,6 +31,8 @@ let children t=Hashtbl.fold(fun _ s a->match s.child with Some c->c::a|None->a)t
 let stop s=
   Option.iter Process.stop s.child;
   List.iter(Option.iter(fun fd->try Unix.close fd with _->()))[s.socket;s.listener];
+  Option.iter(fun p->try Unix.unlink p with _->())s.socket_path;
+  s.socket_path<-None;
   Option.iter(fun p->try Unix.unlink p with _->())s.temporary_file;
   s.ended<-true
 let rec remove_owned path =
@@ -96,7 +98,7 @@ let write_stream t s data=
           check(Unix.gettimeofday()<until) "stream write timeout";pump t;write off
       in write 0
   | _->invalid_arg "stream not connected"
-let fresh_stream mode={child=None;listener=None;socket=None;mode;buffer=Buffer.create 4096;
+let fresh_stream mode={child=None;listener=None;socket=None;socket_path=None;mode;buffer=Buffer.create 4096;
   frames=Queue.create();bytes=0;ended=false;temporary_file=None}
 let next_stream t ids timeout =
   let deadline=Unix.gettimeofday()+.float timeout in
@@ -118,8 +120,51 @@ let sql_value=function `Null->D.NULL|`Int n->D.INT(Int64.of_int n)|`Bool b->D.IN
   | `String s->D.TEXT s|_->invalid_arg "SQL parameter type"
 let json_value=function D.NULL-> `Null|D.INT n->num(Int64.to_int n)|D.TEXT s|D.BLOB s->str(utf8_lossy s)
   |D.FLOAT n-> `Float n|D.NONE-> `Null
-let query db spec =
-  let statement=Sqlite3.prepare db(s spec "sql") in
+(* Reject SQLite statements that can escape mounted path capabilities or
+   override DB resource PRAGMAs (ATTACH, DETACH, PRAGMA, VACUUM, LOAD_EXTENSION).
+   Skips SQL comments, string literals, and quoted identifiers properly. *)
+let check_safe_sql sql =
+  let n = String.length sql in
+  let is_id c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_' in
+  let rec skip_line i = if i >= n then n else if sql.[i] = '\n' then i + 1 else skip_line (i + 1) in
+  let rec skip_block i =
+    if i + 1 >= n then n
+    else if sql.[i] = '*' && sql.[i + 1] = '/' then i + 2
+    else skip_block (i + 1)
+  in
+  let rec skip_quoted q i =
+    if i >= n then n
+    else if sql.[i] = q then (if i + 1 < n && sql.[i + 1] = q then skip_quoted q (i + 2) else i + 1)
+    else skip_quoted q (i + 1)
+  in
+  let rec skip_bracket i = if i >= n then n else if sql.[i] = ']' then i + 1 else skip_bracket (i + 1) in
+  let rec go i =
+    if i >= n then ()
+    else
+      match sql.[i] with
+      | '-' when i + 1 < n && sql.[i + 1] = '-' -> go (skip_line (i + 2))
+      | '/' when i + 1 < n && sql.[i + 1] = '*' -> go (skip_block (i + 2))
+      | '\'' -> go (skip_quoted '\'' (i + 1))
+      | '"' -> go (skip_quoted '"' (i + 1))
+      | '`' -> go (skip_quoted '`' (i + 1))
+      | '[' -> go (skip_bracket (i + 1))
+      | c when is_id c ->
+          let j = ref (i + 1) in
+          while !j < n && is_id sql.[!j] do incr j done;
+          let kw = String.uppercase_ascii (String.sub sql i (!j - i)) in
+          (match kw with
+           | "ATTACH" | "DETACH" | "PRAGMA" | "VACUUM" | "LOAD_EXTENSION" ->
+               invalid_arg ("disallowed SQL keyword: " ^ kw)
+           | _ -> ());
+          go !j
+      | _ -> go (i + 1)
+  in
+  go 0
+
+let query ?(allow_internal = false) db spec =
+  let sql = s spec "sql" in
+  if not allow_internal then check_safe_sql sql;
+  let statement=Sqlite3.prepare db sql in
   protect(fun()->
     rc(Sqlite3.bind_values statement(List.map sql_value(optional "bindings" [] list spec)));
     let maxrows=bounded 4096 spec "max_rows" 1024 and maxbytes=bounded 1048576 spec "max_bytes" 262144 in
@@ -136,13 +181,30 @@ let query db spec =
     | status->rc status in go();
     obj["rows",arr(List.rev !rows);"last_id",num(Int64.to_int(Sqlite3.last_insert_rowid db));"changes",num(Sqlite3.changes db)])
     (fun()->ignore(Sqlite3.finalize statement))
+(* Linear-time glob matcher (star and ? only; no regex backtracking ReDoS,
+   and literal characters like '+' match literally). *)
 let glob pattern =
-  ignore(cap 1024 pattern);let buffer=Buffer.create 64 in Buffer.add_char buffer '^';
-  String.iter(fun c->match c with
-    | '*'->Buffer.add_string buffer ".*"|'?'->Buffer.add_char buffer '.'
-    |'.'|'['|']'|'\\'|'^'|'$'->Buffer.add_char buffer '\\';Buffer.add_char buffer c
-    |_->Buffer.add_char buffer c)pattern;
-  Buffer.add_char buffer '$';let re=Str.regexp(Buffer.contents buffer)in fun s->Str.string_match re s 0
+  ignore(cap 1024 pattern);
+  let plen = String.length pattern in
+  fun text ->
+    let tlen = String.length text in
+    let pi = ref 0 and ti = ref 0 and star = ref (-1) and match_t = ref 0 in
+    let ok = ref true in
+    while !ti < tlen && !ok do
+      if !pi < plen && (pattern.[!pi] = '?' || pattern.[!pi] = text.[!ti]) then begin
+        incr pi; incr ti
+      end else if !pi < plen && pattern.[!pi] = '*' then begin
+        star := !pi;
+        match_t := !ti;
+        incr pi
+      end else if !star <> -1 then begin
+        pi := !star + 1;
+        incr match_t;
+        ti := !match_t
+      end else ok := false
+    done;
+    while !pi < plen && pattern.[!pi] = '*' do incr pi done;
+    !ok && !pi = plen
 let file_list t arg =
   let root=path t(s arg "path") and matches=glob(optional "glob" "*" text arg)
   and excluded=List.map text(optional "exclude" [] list arg) in
@@ -203,10 +265,17 @@ let perform t operation arg =
   | "system.info"->obj["executable",str Sys.executable_name;"arguments",arr(Array.to_list(Array.map str Sys.argv));"pid",num(Unix.getpid());
       "interactive",bool(Unix.isatty Unix.stdin);"mounts",obj(List.map(fun(k,v)->k,str v)t.roots)]
   | "temp.directory"->
+      check(List.length t.temporary<8)"temporary directory limit";
       let capability=s arg "root"in let directory=path t(capability^":")in
-      let temporary=Filename.temp_file ~temp_dir:directory "ol-host-" ""in
-      Unix.unlink temporary;Unix.mkdir temporary 0o700;
-      check(List.length t.temporary<8)"temporary directory limit";t.temporary<-temporary::t.temporary;
+      let rec make_dir tries =
+        if tries <= 0 then failwith "could not create temporary directory";
+        let name = Printf.sprintf "ol-host-%d-%06x" (Unix.getpid ()) (Random.bits () land 0xffffff) in
+        let candidate = Filename.concat directory name in
+        try Unix.mkdir candidate 0o700; candidate
+        with Unix.Unix_error (Unix.EEXIST, _, _) -> make_dir (tries - 1)
+      in
+      let temporary = make_dir 32 in
+      t.temporary<-temporary::t.temporary;
       obj["path",str(capability^":"^Filename.basename temporary);"native",str temporary]
   | "temp.remove"->let p=path t(s arg "path")in check(List.mem p t.temporary)"not an owned temporary directory";
       remove_owned p;t.temporary<-List.filter((<>)p)t.temporary;obj[]
@@ -219,7 +288,17 @@ let perform t operation arg =
   | "buffer.take"->
       let id=s arg "id"in let value=match Hashtbl.find_opt t.buffers id with None->""|Some b->Buffer.contents b in
       Hashtbl.remove t.buffers id;obj["text",str value]
-  | "environment"->obj(List.map(fun name->let key=text name in key,str(env key ""))(list(get "names" arg)))
+  | "environment"->
+      let allowed =
+        match Sys.getenv_opt "OL_HOST_ENV_ALLOW" with
+        | Some s when s <> "" -> Some (String.split_on_char ',' s)
+        | _ -> None
+      in
+      obj(List.map(fun name->
+        let key=text name in
+        let permitted = match allowed with Some xs -> List.mem key xs | None -> false in
+        key, str (if permitted then env key "" else ""))
+        (list(get "names" arg)))
   | "hash.sha256"->obj["sha256",str(sha(s arg "text"))]
   | "json.decode"->Json_fields.parse(s arg "text")
   | "json.read"->Json_fields.select(optional "pointer" "" text arg)(Json_fields.parse(read_file ~limit:(bounded 1048576 arg "limit" 1048576)(path t(s arg "path"))))
@@ -289,9 +368,9 @@ let perform t operation arg =
         write_file temporary body;
         let child=Process.spawn ~cwd:"/tmp" ~timeout:(float timeout)[|"curl";"--config";"-"|]in
         st.child<-Some child;child.consume<-feed st;
-        let headers=List.map(function `List[k;v]->"header = "^Http.quoted(text k^": "^text v)|_->invalid_arg"HTTP header pair")
+        let headers=List.map(function `List[k;v]->let k=text k and v=text v in Http.check_header (k, v); "header = "^Http.quoted(k^": "^v)|_->invalid_arg"HTTP header pair")
           (optional "headers" [] list arg)in
-        let config=["silent";"show-error";"no-buffer";"fail-with-body";"proto = \"=http,https\"";
+        let config=["silent";"show-error";"no-buffer";"globoff";"fail-with-body";"proto = \"=http,https\"";
           "connect-timeout = 10";"max-time = "^string_of_int timeout;"url = "^Http.quoted url;
           "request = \"POST\"";"data-binary = "^Http.quoted("@"^temporary)]@headers in
         Process.write t.jobs child(String.concat "\n"config^"\n");Process.close_input child;
@@ -313,7 +392,7 @@ let perform t operation arg =
         Hashtbl.add t.dbs id connection;obj[]
        with e->ignore(Sqlite3.db_close connection);raise e)
   | "db.close"->let id=s arg "id"in ignore(Sqlite3.db_close(db t id));Hashtbl.remove t.dbs id;obj[]
-  | "db.script"->rc(Sqlite3.exec(db t(s arg "id"))(s arg "sql"));obj[]
+  | "db.script"->let sql=s arg "sql"in check_safe_sql sql;rc(Sqlite3.exec(db t(s arg "id"))sql);obj[]
   | "db.query"->query(db t(s arg "id"))arg
   | "db.batch"->
       let connection=db t(s arg "id")and commands=list(get "commands" arg)in
@@ -324,7 +403,7 @@ let perform t operation arg =
        with e->ignore(Sqlite3.exec connection "ROLLBACK");raise e)
   | "db.backup"->
       let destination=path t(s arg "path")in check(not(exists destination)) "backup target exists";mkdir(Filename.dirname destination);
-      ignore(query(db t(s arg "id"))(obj["sql",str "VACUUM INTO ?";"bindings",arr[str destination]]));obj[]
+      ignore(query ~allow_internal:true (db t(s arg "id"))(obj["sql",str "VACUUM INTO ?";"bindings",arr[str destination]]));obj[]
   | "process.start"->
       let id=s arg "id"and argv=Array.of_list(List.map text(list(get "argv" arg)))in
       check(not(Hashtbl.mem t.streams id)&&Hashtbl.length t.streams<8) "stream handle limit";
@@ -337,10 +416,13 @@ let perform t operation arg =
       let id=s arg "id"and p=path t(s arg "path")in
       check(not(Hashtbl.mem t.streams id)&&Hashtbl.length t.streams<8) "stream handle limit";
       let fd=Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-      (try Unix.bind fd(Unix.ADDR_UNIX p);Unix.listen fd 1;Unix.set_nonblock fd;
-        let st=fresh_stream(optional "framing" "jsonl" text arg)in st.listener<-Some fd;Hashtbl.add t.streams id st;
+      (try Unix.bind fd(Unix.ADDR_UNIX p);
+        (if not Sys.win32 then try Unix.chmod p 0o600 with Unix.Unix_error _ -> ());
+        Unix.listen fd 1;Unix.set_nonblock fd;
+        let st=fresh_stream(optional "framing" "jsonl" text arg)in
+        st.listener<-Some fd;st.socket_path<-Some p;Hashtbl.add t.streams id st;
         obj["path",str p]
-       with e->Unix.close fd;raise e)
+       with e->Unix.close fd;(try Unix.unlink p with _->());raise e)
   | "stream.write"->write_stream t(stream t(s arg "id"))(s arg "text");obj[]
   | "stream.finish"->
       let id=s arg "id"in let st=stream t id in

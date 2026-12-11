@@ -46,6 +46,7 @@ the message.
 """
 
 import collections
+import ipaddress
 import json
 import re
 import os
@@ -60,7 +61,10 @@ import urllib.request
 MAX_BODY = 1 << 20
 TIMEOUT = 30
 MAX_STREAMS = 64
+MAX_REQUESTS = 64
 STREAM_IDLE = 60
+
+req_slots = threading.BoundedSemaphore(MAX_REQUESTS)
 
 
 def decode(data):
@@ -144,6 +148,42 @@ def parse_grants(text):
     return {k: v.lower() for k, v in grants.items()}
 
 
+def _is_disallowed_ip(addr):
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+def check_url(url, grants, has_secret=False):
+    target = urllib.parse.urlsplit(url)
+    host = target.netloc.lower()
+    if (target.scheme not in ("http", "https") or not host
+            or target.username is not None or "\\" in url
+            or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
+        raise PermissionError("disallowed request URL")
+    if grants is not None:
+        if has_secret and target.scheme != "https" and os.environ.get("OL_NET_ALLOW_HTTP_SECRETS") != "1":
+            raise PermissionError("secrets require an https:// URL in sandbox mode")
+        hostname = (target.hostname or "").lower()
+        is_private = (hostname in ("localhost", "") or hostname.endswith(".localhost")
+                      or _is_disallowed_ip(hostname))
+        if not is_private:
+            try:
+                port = target.port or (443 if target.scheme == "https" else 80)
+                for info in socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM):
+                    if _is_disallowed_ip(info[4][0]):
+                        is_private = True
+                        break
+            except socket.gaierror:
+                pass
+        if is_private and os.environ.get("OL_NET_ALLOW_PRIVATE") != "1":
+            raise PermissionError("private or loopback host refused in sandbox mode")
+    return host
+
+
 def secret(name, url, grants):
     # Check before touching the environment. This is independent of the
     # compiler's check; argv[2] is supplied by the operator-facing runtime.
@@ -155,6 +195,7 @@ def secret(name, url, grants):
                 or any(ord(c) <= 32 or ord(c) == 127 for c in url)
                 or grants.get(name) != host):
             raise PermissionError("the secret %s is not granted for this request's host" % name)
+        check_url(url, grants, has_secret=True)
     v = os.environ.get(name)
     if v is None:
         raise KeyError("the secret %s is not set (an environment variable of ol run)" % name)
@@ -169,16 +210,20 @@ def prepare(name, c, fields, grants, secrets):
     """The request of a contract and its fields; its secrets are added to secrets."""
     values = [(f, jsonable(v)) for f, v in zip(c["fields"], fields)] + [(f, v) for f, v in c["fixed"]]
     headers = {}
+    has_secret = False
     for h, parts in c["headers"]:
         text = ""
         for kind, x in parts:
             if kind == "secret":
+                has_secret = True
                 s = secret(x, c["url"], grants)
                 secrets.append(s.encode("utf-8"))
                 text += s
             else:
                 text += x
         headers[h] = text
+    if not has_secret:
+        check_url(c["url"], grants, has_secret=False)
     url, data = c["url"], None
     if c.get("blob"):
         raise RuntimeError("the body of %s is a file of the blobs port, which ol run does not provide (ol build cloudflare does)" % name)
@@ -202,6 +247,10 @@ def prepare(name, c, fields, grants, secrets):
 
 def request(name, c, fields, grants=None):
     secrets = []
+    acquired = req_slots.acquire(blocking=False)
+    if not acquired:
+        send(name + "_reply", list(fields) + [0, ("too many concurrent requests (%d)" % MAX_REQUESTS).encode()])
+        return
     try:
         req = prepare(name, c, fields, grants, secrets)
         # read a little past the cut, so a secret that starts before it is read whole
@@ -213,6 +262,8 @@ def request(name, c, fields, grants=None):
             status, body = e.code, e.read(MAX_BODY + extra)
     except Exception as e:
         status, body = 0, str(e).encode("utf-8", "replace")
+    finally:
+        req_slots.release()
     # mask before cutting, with a mask of the same length: nothing shifts, so
     # every copy that starts before the cut is masked, and the rest is cut off
     for s in secrets:

@@ -58,7 +58,8 @@ let caps (p : Elab.program) = List.sort compare p.Elab.caps
 let show_budget (b : A.budget) contract =
   (* one line a client can copy into its deployment request; claim= is the
      three values as the single token a platform form field takes *)
-  let cost = Big_int_Z.string_of_big_int b.A.tick_cost and memory = b.A.memory / mib in
+  let cost = Big_int_Z.string_of_big_int b.A.tick_cost
+  and memory = (b.A.memory + mib - 1) / mib in
   Printf.printf "deployment claim: contract=%s tick_cost=%s memory_mib=%d claim=%s:%s:%d\n%!" contract cost memory
     contract cost memory
 

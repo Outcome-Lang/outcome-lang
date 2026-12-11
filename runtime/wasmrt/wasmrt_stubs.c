@@ -34,12 +34,21 @@
 #include <caml/custom.h>
 #include <caml/fail.h>
 #include <caml/bigarray.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #ifndef Val_none
 #define Val_none Val_int(0)
 #endif
 
-static char last_error[4096] = "";
+#if defined(_MSC_VER)
+static __declspec(thread) char last_error[4096] = "";
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+static _Thread_local char last_error[4096] = "";
+#else
+static __thread char last_error[4096] = "";
+#endif
 
 /* last_error := what ^ msg (truncated) */
 static void set_error(const char *what, const char *msg, size_t len)
@@ -146,6 +155,26 @@ CAMLprim value ol_wasm_view_eq(value vv, value vp, value s)
    (a bail) instead of hanging the tick. */
 #define EPOCH_MS 10
 static wasm_engine_t *engine = NULL;
+static volatile int64_t g_epoch = 1;
+
+static inline uint64_t load_epoch(void)
+{
+#ifdef _WIN32
+  return (uint64_t) InterlockedCompareExchange64(&g_epoch, 0, 0);
+#else
+  return (uint64_t) __atomic_load_n(&g_epoch, __ATOMIC_ACQUIRE);
+#endif
+}
+
+static inline void bump_epoch(void)
+{
+#ifdef _WIN32
+  InterlockedIncrement64(&g_epoch);
+#else
+  __atomic_add_fetch(&g_epoch, 1, __ATOMIC_RELEASE);
+#endif
+}
+
 #ifdef _WIN32
 static INIT_ONCE engine_once = INIT_ONCE_STATIC_INIT;
 #else
@@ -168,6 +197,7 @@ static void *epoch_ticker(void *arg)
 #else
     nanosleep(&ts, NULL);
 #endif
+    bump_epoch();
     wasmtime_engine_increment_epoch(engine);
   }
 #ifdef _WIN32
@@ -196,8 +226,9 @@ static void make_engine(void)
   pthread_attr_t a;
   pthread_attr_init(&a);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-  pthread_create(&t, &a, epoch_ticker, NULL);
+  int rc = pthread_create(&t, &a, epoch_ticker, NULL);
   pthread_attr_destroy(&a);
+  if (rc != 0) { wasm_engine_delete(engine); engine = NULL; }
 #endif
 }
 
@@ -217,6 +248,8 @@ static wasm_engine_t *get_engine(void)
     caml_failwith("wasmtime: cannot start epoch timer");
 #else
   pthread_once(&engine_once, make_engine);
+  if (engine == NULL)
+    caml_failwith("wasmtime: cannot start epoch timer");
 #endif
   return engine;
 }
@@ -247,7 +280,13 @@ static void take_trap(const char *what, wasm_trap_t *trap)
 
 static void module_finalize(value v)
 {
-  if (Module_val(v) != NULL) { wasmtime_module_delete(Module_val(v)); Module_val(v) = NULL; }
+  if (Module_val(v) != NULL) {
+    wasmtime_module_delete(Module_val(v));
+    Module_val(v) = NULL;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+  }
 }
 
 static struct custom_operations module_ops = {
@@ -257,7 +296,8 @@ static struct custom_operations module_ops = {
 
 static value alloc_module(wasmtime_module_t *m)
 {
-  value v = caml_alloc_custom(&module_ops, sizeof(wasmtime_module_t *), 0, 1);
+  /* Report native JIT code weight so OCaml GC collects dead modules promptly. */
+  value v = caml_alloc_custom(&module_ops, sizeof(wasmtime_module_t *), 1024 * 1024, 64 * 1024 * 1024);
   Module_val(v) = m;
   return v;
 }
@@ -276,6 +316,10 @@ CAMLprim value ol_wasm_module_new(value bytes)
   wasmtime_module_t *mod = NULL;
   wasmtime_error_t *err =
     wasmtime_module_new(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
+#ifdef __GLIBC__
+  /* Release Cranelift's temporary native compilation arenas back to the OS. */
+  malloc_trim(0);
+#endif
   if (err != NULL) { take_error("compile: ", err); CAMLreturn(result_error_msg()); }
   m = alloc_module(mod);
   CAMLreturn(block1(0, m));
@@ -332,15 +376,31 @@ typedef struct {
   wasmtime_instance_t inst;
   wasmtime_memory_t mem;
   int has_mem;
-  uint64_t deadline; /* epochs each call may run (EPOCH_MS each) */
+  uint64_t deadline;   /* epochs each call may run (EPOCH_MS each) */
+  uint64_t last_epoch; /* g_epoch when deadline was last refreshed */
 } inst_t;
+
+static inline void refresh_epoch(inst_t *i)
+{
+  uint64_t ep = load_epoch();
+  if (i->deadline <= 2 || i->last_epoch != ep) {
+    wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
+    i->last_epoch = ep;
+  }
+}
 
 #define Inst_val(v) ((inst_t *) Data_custom_val(v))
 
 static void inst_finalize(value v)
 {
   inst_t *i = Inst_val(v);
-  if (i->store != NULL) { wasmtime_store_delete(i->store); i->store = NULL; }
+  if (i->store != NULL) {
+    wasmtime_store_delete(i->store);
+    i->store = NULL;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+  }
 }
 
 static struct custom_operations inst_ops = {
@@ -375,13 +435,15 @@ CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
   wasmtime_error_t *err = wasmtime_instance_new(ctx, Module_val(m), NULL, 0, &inst, &trap);
   if (err != NULL) { take_error("instantiate: ", err); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
   if (trap != NULL) { take_trap("instantiate (start trapped): ", trap); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
-  v = caml_alloc_custom(&inst_ops, sizeof(inst_t), 0, 1);
+  /* Report store/linear-memory weight so OCaml GC reclaims evicted instances. */
+  v = caml_alloc_custom(&inst_ops, sizeof(inst_t), 2 * 1024 * 1024, 64 * 1024 * 1024);
   inst_t *i = Inst_val(v);
   i->store = store;
   i->ctx = ctx;
   i->inst = inst;
   i->has_mem = 0;
   i->deadline = deadline;
+  i->last_epoch = 0;
   wasmtime_extern_t item;
   if (wasmtime_instance_export_get(ctx, &inst, "memory", 6, &item)) {
     if (item.kind == WASMTIME_EXTERN_MEMORY) { i->mem = item.of.memory; i->has_mem = 1; }
@@ -481,7 +543,7 @@ CAMLprim value ol_wasm_call(value vi, value vf, value args)
     else raw[k].i64 = (int64_t) Long_val(Field(args, k));
   }
   wasm_trap_t *trap = NULL;
-  wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
+  refresh_epoch(i);
   wasmtime_error_t *err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, MAXP, &trap);
   if (err != NULL) { take_error("call: ", err); return Val_none; }
   if (trap != NULL) { take_trap("trap: ", trap); return Val_none; }
@@ -516,7 +578,7 @@ CAMLprim value ol_wasm_call1_i32(value vi, value vf, value va)
   raw[0].i64 = 0;
   raw[0].i32 = (int32_t) Long_val(va);
   wasm_trap_t *trap = NULL;
-  wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
+  refresh_epoch(i);
   wasmtime_error_t *err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, 1, &trap);
   if (err != NULL) { take_error("call: ", err); return Val_long(-1); }
   if (trap != NULL) { take_trap("trap: ", trap); return Val_long(-1); }
@@ -604,8 +666,50 @@ static uint8_t *mem_data(inst_t *i, size_t *size)
    milliseconds (<= 0: no limit) */
 CAMLprim value ol_wasm_set_timeout(value vi, value vms)
 {
-  Inst_val(vi)->deadline = deadline_of_ms(Long_val(vms));
+  inst_t *i = Inst_val(vi);
+  i->deadline = deadline_of_ms(Long_val(vms));
+  i->last_epoch = 0;
   return Val_unit;
+}
+
+/* Fused carried-step fast path ([@@noalloc]):
+   sets hp = new_hp, refreshes epoch if needed, calls step(arg), reads ctop
+   into out[0] and whether view still matches memory into out[1].
+   Returns unsigned 32-bit result of step(arg), or -1 on trap/error. */
+CAMLprim value ol_wasm_step_fast(value vi, value vhp, value vctop, value vf, value vv, value vout, value vnew_hp, value varg)
+{
+  inst_t *i = Inst_val(vi);
+  fn_t *f = Fn_val(vf);
+  if (i->store == NULL || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i' || Wosize_val(vout) < 2) {
+    set_error("step_fast: ", "bad arguments", 13);
+    return Val_long(-1);
+  }
+  wasmtime_val_t gv;
+  gv.kind = WASMTIME_I32;
+  gv.of.i32 = (int32_t) Long_val(vnew_hp);
+  wasmtime_error_t *err = wasmtime_global_set(i->ctx, &Glob_val(vhp)->g, &gv);
+  if (err != NULL) { take_error("step_fast hp: ", err); return Val_long(-1); }
+  wasmtime_val_raw_t raw[1];
+  raw[0].i64 = 0;
+  raw[0].i32 = (int32_t) Long_val(varg);
+  wasm_trap_t *trap = NULL;
+  refresh_epoch(i);
+  err = wasmtime_func_call_unchecked(i->ctx, &f->f, raw, 1, &trap);
+  if (err != NULL) { take_error("call: ", err); return Val_long(-1); }
+  if (trap != NULL) { take_trap("trap: ", trap); return Val_long(-1); }
+  wasmtime_global_get(i->ctx, &Glob_val(vctop)->g, &gv);
+  Field(vout, 0) = Val_long((intnat) (uint32_t) gv.of.i32);
+  size_t n;
+  uint8_t *d = mem_data(i, &n);
+  int ok = d != NULL && (void *) d == Caml_ba_data_val(vv) && (intnat) n == Caml_ba_array_val(vv)->dim[0];
+  Field(vout, 1) = Val_bool(ok);
+  return Val_long((intnat) (uint32_t) raw[0].i32);
+}
+
+CAMLprim value ol_wasm_step_fast_byte(value *argv, int argn)
+{
+  (void) argn;
+  return ol_wasm_step_fast(argv[0], argv[1], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
 }
 
 /* instance -> char bigarray: the memory itself, not a copy (empty without
@@ -614,10 +718,13 @@ CAMLprim value ol_wasm_set_timeout(value vi, value vms)
    users read it at once. */
 CAMLprim value ol_wasm_mem_view(value vi)
 {
+  CAMLparam1(vi);
+  CAMLlocal1(ba);
   size_t n;
   uint8_t *d = mem_data(Inst_val(vi), &n);
   if (d == NULL) n = 0;
-  return caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_EXTERNAL, 1, d, (intnat) n);
+  ba = caml_ba_alloc_dims(CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_EXTERNAL, 1, d, (intnat) n);
+  CAMLreturn(ba);
 }
 
 /* instance -> view -> bool: the view is still the memory (same address,
@@ -658,9 +765,14 @@ CAMLprim value ol_wasm_mem_sum32(value vi, value vp, value vc, value vs, value v
   mlsize_t k = Wosize_val(vo), j;
   if (d == NULL || p < 0 || c < 0 || s < 0) return Val_long(-1);
   if (c == 0 || k == 0) return Val_long(0);
+  if ((uint64_t) p > (uint64_t) n) return Val_long(-1);
+  uint64_t rem = (uint64_t) n - (uint64_t) p;
+  if (s > 0 && (uint64_t) (c - 1) > rem / (uint64_t) s) return Val_long(-1);
+  uint64_t last = (uint64_t) p + (uint64_t) (c - 1) * (uint64_t) s;
+  uint64_t tail = (uint64_t) n - last;
   for (j = 0; j < k; j++) {
     intnat o = Long_val(Field(vo, j));
-    if (o < 0 || (uint64_t) p + (uint64_t) (c - 1) * (uint64_t) s + (uint64_t) o + 4 > (uint64_t) n)
+    if (o < 0 || (uint64_t) o > tail || tail - (uint64_t) o < 4)
       return Val_long(-1);
   }
   uint64_t sum = 0;
@@ -671,6 +783,7 @@ CAMLprim value ol_wasm_mem_sum32(value vi, value vp, value vc, value vs, value v
       sum += (uint64_t) w[0] | ((uint64_t) w[1] << 8) | ((uint64_t) w[2] << 16) | ((uint64_t) w[3] << 24);
     }
   }
+  if (sum > (uint64_t) Max_long) return Val_long(-1);
   return Val_long((intnat) sum);
 }
 
@@ -755,5 +868,10 @@ CAMLprim value ol_wasm_global_set(value i, value g, value x) { return Val_false;
 CAMLprim value ol_wasm_view_ok(value i, value v) { return Val_false; }
 CAMLprim value ol_wasm_mem_reserve(value i, value t) { return Val_false; }
 CAMLprim value ol_wasm_mem_sum32(value i, value p, value c, value s, value o) { return Val_long(-1); }
+CAMLprim value ol_wasm_step_fast(value i, value hp, value ctop, value f, value v, value out, value nhp, value a) {
+  (void)i; (void)hp; (void)ctop; (void)f; (void)v; (void)out; (void)nhp; (void)a;
+  return Val_long(-1);
+}
+CAMLprim value ol_wasm_step_fast_byte(value *argv, int argn) { (void)argv; (void)argn; return Val_long(-1); }
 
 #endif

@@ -17,7 +17,28 @@ let require = function Ok x -> x | Error e -> failwith ("desktop WASM: " ^ e)
 let module_dir = ref (Sys.getenv_opt "OL_DESKTOP_WASM_DIR")
 let key fuel prog = Digest.to_hex (Digest.string (Marshal.to_string (fuel,prog) [Marshal.No_sharing]))
 let module_path dir fuel prog = Filename.concat dir (key fuel prog ^ ".wasm")
-let cache_dir dir = Filename.concat dir (".native-" ^ Sys.os_type)
+(* Native .cwasm caches hold unverified machine code: never auto-load them
+   from an untrusted bundle directory unless explicitly opted in. Keep caches
+   in a user-private directory instead. *)
+let private_cache_dir () =
+  match Sys.getenv_opt "OL_DESKTOP_WASM_CACHE" with
+  | Some "" -> None
+  | Some d -> Some d
+  | None ->
+      let base =
+        if Sys.win32 then Sys.getenv_opt "LOCALAPPDATA"
+        else match Sys.getenv_opt "XDG_CACHE_HOME" with
+          | Some d when d <> "" -> Some d
+          | _ -> Option.map (fun h -> Filename.concat h ".cache") (Sys.getenv_opt "HOME") in
+      Option.map (fun b ->
+        let parent = Filename.concat b "outcome-lang" in
+        (try Unix.mkdir parent 0o700 with Unix.Unix_error _ -> ());
+        Filename.concat parent ("wasm-native-" ^ Sys.os_type)) base
+
+let cache_dir dir =
+  if Sys.getenv_opt "OL_DESKTOP_TRUST_BUNDLE_CACHE" = Some "1" then
+    Some (Filename.concat dir (".native-" ^ Sys.os_type))
+  else private_cache_dir ()
 let configure app_file =
   let dir = app_file ^ ".wasm" in
   if !module_dir = None && Sys.file_exists dir then module_dir := Some dir;
@@ -38,7 +59,7 @@ let export ?(incremental=false) dir fuel prog =
   let bytes = if incremental then incremental_bytes fuel prog else
     let bytes,_,_,_ = require (Girwasm.carried_module prog (generate fuel prog)) in bytes in
   if not (Sys.file_exists dir) then Unix.mkdir dir 0o755;
-  let m = require (Wasmrt.compile ~cache_dir:(cache_dir dir) bytes) in
+  let m = require (Wasmrt.compile ?cache_dir:(cache_dir dir) bytes) in
   ignore (require (Wasmrt.instantiate m));
   let path = module_path dir fuel prog in
   let temp, oc = Filename.open_temp_file ~temp_dir:dir ~perms:0o644 ~mode:[Open_binary] "desktop" ".tmp" in
@@ -67,7 +88,7 @@ let load ?(incremental=false) dir fuel prog =
       | Some _ -> failwith "incremental desktop package requires the mixed Wasm backend"
       | None when incremental -> failwith "expected an incremental desktop Wasm module"
       | None -> legacy_layout prog in
-    let m = require (Wasmrt.compile_channel ~cache_dir:(cache_dir dir) ic) in
+    let m = require (Wasmrt.compile_channel ?cache_dir:(cache_dir dir) ic) in
     let instantiate () =
       Result.map (fun instance -> match t.layout with None -> instance | Some s -> Girwasm.store_carried s instance)
         (Girwasm.instantiate_carried (m,t.ins,t.stores,t.rows)) in

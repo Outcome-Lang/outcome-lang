@@ -24,10 +24,17 @@ external mem_size : inst -> int = "ol_wasm_mem_size"
 external get_byte : inst -> int -> int = "ol_wasm_mem_get" [@@noalloc]
 external read : inst -> int -> int -> string option = "ol_wasm_mem_read"
 external call1_i32_ : inst -> fn -> int -> int = "ol_wasm_call1_i32" [@@noalloc]
-type glob
-external global : inst -> string -> (glob, string) result = "ol_wasm_global"
-external global_get : inst -> glob -> int = "ol_wasm_global_get" [@@noalloc]
-external global_set : inst -> glob -> int -> bool = "ol_wasm_global_set" [@@noalloc]
+type glob_raw
+type glob = { gi : inst; g : glob_raw }
+external global_ : inst -> string -> (glob_raw, string) result = "ol_wasm_global"
+external global_get_ : inst -> glob_raw -> int = "ol_wasm_global_get" [@@noalloc]
+external global_set_ : inst -> glob_raw -> int -> bool = "ol_wasm_global_set" [@@noalloc]
+let global i name = match global_ i name with Ok g -> Ok { gi = i; g } | Error e -> Error e
+let global_get i g = if i == g.gi then global_get_ i g.g else -1
+let global_set i g x = if i == g.gi then global_set_ i g.g x else false
+external step_fast_ : inst -> glob_raw -> glob_raw -> fn -> view -> int array -> int -> int -> int = "ol_wasm_step_fast_byte" "ol_wasm_step_fast" [@@noalloc]
+let step_fast i hp ctop step v out new_hp arg =
+  if i == hp.gi && i == ctop.gi && i == step.i then step_fast_ i hp.g ctop.g step.f v out new_hp arg else -1
 external mem_reserve : inst -> int -> bool = "ol_wasm_mem_reserve" [@@noalloc]
 external mem_sum32 : inst -> int -> int -> int -> int array -> int = "ol_wasm_mem_sum32" [@@noalloc]
 external view_ok : inst -> view -> bool = "ol_wasm_view_ok" [@@noalloc]
@@ -49,14 +56,29 @@ let instantiate ?(max_memory = default_max_memory) ?(timeout_ms = default_timeou
   instantiate_ m max_memory timeout_ms
 let version = version_ ()
 
-(* writes [s] to [f] through a temporary file and a rename, so a reader never
-   sees a partial file *)
+(* writes [s] to [f] through a uniquely named private temporary file and a
+   rename, so readers never see a partial file and domains/symlinks cannot race *)
 let write_file_atomic f s =
-  let tmp = Printf.sprintf "%s.%d.tmp" f (Unix.getpid ()) in
-  let oc = open_out_bin tmp in
-  output_string oc s;
-  close_out oc;
-  Unix.rename tmp f
+  let dir = Filename.dirname f in
+  let tmp, oc = Filename.open_temp_file ~temp_dir:dir ~perms:0o600 ~mode:[ Open_binary ] ".cwasm-" ".tmp" in
+  try
+    output_string oc s;
+    close_out oc;
+    Unix.rename tmp f
+  with e ->
+    close_out_noerr oc;
+    (try Sys.remove tmp with Sys_error _ -> ());
+    raise e
+
+let trusted_cache_dir dir =
+  if Sys.win32 then true
+  else
+    try
+      let st = Unix.lstat dir in
+      st.Unix.st_kind = Unix.S_DIR
+      && st.Unix.st_uid = Unix.geteuid ()
+      && (st.Unix.st_perm land 0o022) = 0
+    with Unix.Unix_error _ -> false
 
 let cache_path dir digest =
   let key = Digestif.SHA256.(to_hex (digest_string ("wasmtime " ^ version ^ " cranelift speed epoch sha256\n" ^ digest))) in
@@ -68,15 +90,16 @@ let channel_digest ic =
     | 0 -> Digestif.SHA256.(to_raw_string (get ctx))
     | n -> loop (Digestif.SHA256.feed_bytes ctx ~off:0 ~len:n buffer) in
   loop (Digestif.SHA256.init ())
-let cached path =
-  if Sys.file_exists path then (match module_deserialize_file path with Ok m -> Some m | Error _ -> None)
+let cached dir path =
+  if trusted_cache_dir dir && Sys.file_exists path then
+    (match module_deserialize_file path with Ok m -> Some m | Error _ -> None)
   else None
 let compile ?cache_dir bytes =
   match cache_dir with
   | None -> module_new bytes
   | Some dir ->
       let path = cache_path dir (bytes_digest bytes) in
-      (match cached path with
+      (match cached dir path with
        | Some m -> Ok m
        | None -> (
            match module_new bytes with
@@ -85,8 +108,8 @@ let compile ?cache_dir bytes =
                (match module_serialize m with
                 | Some art -> (
                     try
-                      (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-                      write_file_atomic path art
+                      (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+                      if trusted_cache_dir dir then write_file_atomic path art
                     with Sys_error _ | Unix.Unix_error _ -> () (* no cache, same module *))
                 | None -> ());
                Ok m))
@@ -95,7 +118,7 @@ let compile ?cache_dir bytes =
    neither complete artifact needs an OCaml string at application startup. *)
 let compile_channel ?cache_dir ic =
   seek_in ic 0;
-  let hit = Option.bind cache_dir (fun dir -> cached (cache_path dir (channel_digest ic))) in
+  let hit = Option.bind cache_dir (fun dir -> cached dir (cache_path dir (channel_digest ic))) in
   match hit with
   | Some m -> Ok m
   | None -> seek_in ic 0; compile ?cache_dir (In_channel.input_all ic)

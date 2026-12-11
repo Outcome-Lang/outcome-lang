@@ -188,6 +188,55 @@ let limits () =
   if Wasmrt.call (ok (Wasmrt.func i "add" "ii:i")) [| 1; 2 |] <> Some 3 then fail "instance without a limit";
   Printf.printf "wasmrt: a runaway call is a bail after %.2f s (limit 0.2 s); memory stops growing at the 16 MiB limit\n%!" dt
 
+(* Compare the full integer-row image, including an unaligned base and a
+   partially fitting final row. Exercise both ends of the integer range. *)
+let packed_ints_agree () =
+  List.iter (fun width ->
+    let schemas = [List.init width (fun _ -> TInt)] in
+    let facts = [List.init 7 (fun r -> List.init width (fun k ->
+      VInt (z (match (r + k) mod 4 with 0 -> min_int | 1 -> max_int | _ -> r - k))))] in
+    let c = Wasmio.prepare schemas and base = 3 in
+    let image = Option.get (encode_rels_s schemas facts base) in
+    let len = String.length image in
+    let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout (base + len) in
+    Bigarray.Array1.fill v '\255';
+    assert (Wasmio.write_view c v base facts = len);
+    assert (String.init len (fun i -> v.{base + i}) = image);
+    assert (Wasmio.decode c v base = Some facts);
+    let short = Bigarray.Array1.sub v 0 (base + len - 1) in
+    assert (Wasmio.decode c short base = None);
+    assert (Wasmio.write_view c short base facts = -2);
+    assert (Wasmio.write_view c v base [[[]]] = -1);
+    (* Drop the sign of the first min_int, making it too large for the host. *)
+    v.{base + 8 + 7} <- '\127';
+    assert (Wasmio.decode c v base = None);
+    for j = 4 to 7 do v.{base + j} <- '\255' done;
+    assert (Wasmio.decode c v base = None);
+    (* An empty relation never dereferences its row pointer. *)
+    for j = 0 to 3 do v.{base + j} <- '\255'; v.{base + 4 + j} <- '\000' done;
+    assert (Wasmio.decode c v base = Some [[]])) [1; 3; 8; 17]
+
+(* Vary every short-copy boundary and start offset. Check the header, the
+   string area and its padding against the extracted encoder. *)
+let short_strings_agree () =
+  let schemas = [[TStr]] in
+  let c = Wasmio.prepare schemas in
+  let rows = List.init 35 (fun n ->
+    [VStr (String.init n (fun j -> Char.chr ((61 * n + j) land 255)))]) in
+  for base = 0 to 7 do
+    let facts = [rows] in
+    let image = Option.get (encode_rels_s schemas facts base) in
+    let len = String.length image in
+    let v = Bigarray.Array1.create Bigarray.char Bigarray.c_layout (base + len + 1) in
+    let check write =
+      Bigarray.Array1.fill v '\255';
+      assert (write ());
+      assert (String.init len (fun i -> v.{base + i}) = image);
+      assert ((base = 0 || v.{base - 1} = '\255') && v.{base + len} = '\255') in
+    check (fun () -> Wasmio.write_view c v base facts = len);
+    check (fun () -> Wasmio.write_image c v base len facts)
+  done
+
 (* the native realizations ([encode_rels_n], [decode_rels_n]) against the
    extracted definitions ([encode_rels_s], [decode_rels]) *)
 let realizations_agree () =
@@ -561,6 +610,8 @@ let () =
   if Sys.getenv_opt "WASM_CODEC_BENCH" = Some "1" then (codec_bench (); exit 0);
   codec_round_trips ();
   realizations_agree ();
+  packed_ints_agree ();
+  short_strings_agree ();
   structured_agree ();
   empty_structured_agree ();
   reuse_agrees ();

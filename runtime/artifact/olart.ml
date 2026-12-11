@@ -107,7 +107,8 @@ let of_string (src : string) : sx =
   let n = String.length src in
   let i = ref 0 in
   let rec skip () = if !i < n && (src.[!i] = ' ' || src.[!i] = '\n') then (incr i; skip ()) in
-  let rec item () =
+  let rec item depth =
+    if depth > 256 then raise (Bad "nesting too deep");
     skip ();
     if !i >= n then raise (Bad "unexpected end");
     match src.[!i] with
@@ -116,7 +117,7 @@ let of_string (src : string) : sx =
         let acc = ref [] in
         skip ();
         while !i < n && src.[!i] <> ')' do
-          acc := item () :: !acc;
+          acc := item (depth + 1) :: !acc;
           skip ()
         done;
         if !i >= n then raise (Bad "unclosed (");
@@ -126,9 +127,13 @@ let of_string (src : string) : sx =
         incr i;
         let start = !i in
         while !i < n && src.[!i] <> ':' do incr i done;
-        let len = int_of_string (String.sub src start (!i - start)) in
+        if !i >= n then raise (Bad "missing ':' in string length");
+        let len =
+          match int_of_string_opt (String.sub src start (!i - start)) with
+          | Some l when l >= 0 && l <= n - (!i + 1) -> l
+          | _ -> raise (Bad "bad string length")
+        in
         incr i;
-        if !i + len > n then raise (Bad "short string");
         let s = String.sub src !i len in
         i := !i + len;
         S s
@@ -141,7 +146,7 @@ let of_string (src : string) : sx =
         while !i < n && not (delim src.[!i]) do incr i done;
         A (String.sub src start (!i - start))
   in
-  let x = item () in
+  let x = item 0 in
   skip ();
   if !i <> n then raise (Bad "trailing text");
   x
@@ -423,40 +428,65 @@ let bin_write (v : Obj.t) : string =
   Buffer.contents b
 
 let bin_read (s : string) : Obj.t =
+  let total = String.length s in
   let pos = ref 0 in
+  let nodes = ref 0 in
+  let max_nodes = max 65536 (total * 2) in
   let strings = ref (Array.make 4096 "") and nstr = ref 0 in
-  let byte () = let c = Char.code s.[!pos] in incr pos; c in
-  let rec varint shift acc = let c = byte () in let acc = acc lor ((c land 127) lsl shift) in if c < 128 then acc else varint (shift + 7) acc in
+  let byte () =
+    if !pos >= total then failwith "unexpected end of plan";
+    let c = Char.code s.[!pos] in
+    incr pos;
+    c
+  in
+  let rec varint shift acc =
+    if shift > 56 then failwith "varint overflow";
+    let c = byte () in
+    let acc = acc lor ((c land 127) lsl shift) in
+    if c < 128 then acc else varint (shift + 7) acc
+  in
   (* a value that is not a block *)
   let leaf () =
+    if !pos >= total then failwith "unexpected end of plan";
     match s.[!pos] with
     | 'i' -> incr pos; let z = varint 0 0 in Obj.repr (if z land 1 = 0 then z lsr 1 else - ((z + 1) lsr 1))
     | 's' ->
         incr pos;
         let n = varint 0 0 in
+        if n < 0 || n > total - !pos then failwith "bad string length in plan";
         let str = String.sub s !pos n in
         pos := !pos + n;
         if !nstr = Array.length !strings then strings := Array.append !strings (Array.make (Array.length !strings) "");
         !strings.(!nstr) <- str; incr nstr;
         Obj.repr str
-    | 'r' -> incr pos; Obj.repr !strings.(varint 0 0)
+    | 'r' ->
+        incr pos;
+        let idx = varint 0 0 in
+        if idx < 0 || idx >= !nstr then failwith "bad string reference in plan";
+        Obj.repr !strings.(idx)
     | c -> failwith (Printf.sprintf "a bad code %C at %d" c !pos)
   in
   (* each value goes into field [!slot] of [!into]; a block's fields but its
      last are read by recursive calls, its last by the loop *)
-  let rec go () =
+  let rec go depth =
+    if depth > 512 then failwith "plan nesting too deep";
     let holder = Obj.new_block 0 1 in
     let into = ref holder and slot = ref 0 and fin = ref false in
     while not !fin do
+      incr nodes;
+      if !nodes > max_nodes then failwith "plan node limit exceeded";
+      if !pos >= total then failwith "unexpected end of plan";
       if s.[!pos] = 'b' then begin
         incr pos;
         let t = varint 0 0 in
         let n = varint 0 0 in
+        (* Only structured OCaml data blocks (tag < no_scan_tag) and bounded arity. *)
+        if t < 0 || t >= Obj.no_scan_tag || n < 0 || n > 65536 then failwith "invalid block header in plan";
         let o = Obj.new_block t n in
         Obj.set_field !into !slot o;
         if n = 0 then fin := true
         else begin
-          for i = 0 to n - 2 do Obj.set_field o i (go ()) done;
+          for i = 0 to n - 2 do Obj.set_field o i (go (depth + 1)) done;
           into := o;
           slot := n - 1
         end
@@ -468,7 +498,9 @@ let bin_read (s : string) : Obj.t =
     done;
     Obj.field holder 0
   in
-  go ()
+  let res = go 0 in
+  if !pos <> total then failwith "trailing bytes in plan";
+  res
 
 (* [cplan_of p], given [iplan_of p]: the same record, built the same way *)
 let cplan_of_ip (ip : C.iplan) : C.cplan =
@@ -514,20 +546,28 @@ let plan_read ?olc (hash : string) (bytes : string) : (plan, string) result =
   match olc with
   | Some olc when hash <> plan_hash olc -> Error ("it is another program's (" ^ hash ^ ", not " ^ plan_hash olc ^ ")")
   | _ ->
-    (* The marker makes older runtimes refuse plans with input premises,
-       rather than silently run them without checking those premises. *)
+    (* The OLP3 marker carries input premises (input_contracts, input_keys).
+       Legacy 9-field plans (which never had input premises) are still accepted
+       through the bounds-checked bin_read with strict block tag/size checks,
+       unless the matching .olc source declares input premises. *)
     match (if String.starts_with ~prefix:"OLP3" bytes then
              (Obj.obj (bin_read (String.sub bytes 4 (String.length bytes - 4))) : plan)
            else
              let old = bin_read bytes in
-             if Obj.is_int old || Obj.size old <> 3 then failwith "bad legacy plan";
+             if Obj.is_int old || Obj.tag old <> 0 || Obj.size old <> 3 then failwith "bad legacy plan";
              let a = Obj.field old 0 in
-             if Obj.is_int a || Obj.size a <> 9 then failwith "bad legacy artifact";
+             if Obj.is_int a || Obj.tag a <> 0 || Obj.size a <> 9 then failwith "bad legacy artifact";
              let art = { prog = Obj.obj (Obj.field a 0); init = Obj.obj (Obj.field a 1);
                          inputs = Obj.obj (Obj.field a 2); shared = Obj.obj (Obj.field a 3);
                          msgs_in = Obj.obj (Obj.field a 4); msgs_out = Obj.obj (Obj.field a 5);
                          report = Obj.obj (Obj.field a 6); keys = Obj.obj (Obj.field a 7);
                          answers = Obj.obj (Obj.field a 8); input_contracts = []; input_keys = [] } in
+             (match olc with
+              | Some src ->
+                  let expected = decode src in
+                  if expected.input_contracts <> [] || expected.input_keys <> [] then
+                    failwith "legacy plan missing required input contracts"
+              | None -> ());
              { p_art = art; p_iplan = Obj.obj (Obj.field old 1); p_wf = Obj.obj (Obj.field old 2) }) with
     | p -> Ok p
     | exception e -> Error ("it could not be read: " ^ Printexc.to_string e)

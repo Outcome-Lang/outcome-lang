@@ -134,9 +134,13 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let close c = (try Unix.close c.fd with _ -> ()); connections := List.filter (fun x -> x != c) !connections in
   let reply c (status,headers,body) =
-    let body = if String.length body > 4*1024*1024 then "response too large" else body in
+    let status, headers, body =
+      if String.length body > 4*1024*1024 then
+        (502, ["Content-Type","text/plain"], "response too large")
+      else (status, headers, body) in
     let headers = headers @ ["Content-Length",string_of_int(String.length body);"Connection","close";
-      "Content-Security-Policy",Server.sandbox_csp;"X-Content-Type-Options","nosniff"] in
+      "Content-Security-Policy",Server.sandbox_csp;"X-Content-Type-Options","nosniff";
+      "Referrer-Policy","no-referrer";"X-DNS-Prefetch-Control","off"] in
     c.output <- Some (Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n\r\n%s" status (Server.reason status)
       (String.concat "\r\n" (List.map (fun (k,v) -> k ^ ": " ^ v) headers)) body) in
   let error c status message = reply c (status,["Content-Type","text/plain"],message) in
@@ -186,7 +190,9 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
     List.iter (fun c -> if now -. c.since > 10. then close c) !connections;
     let readers = socket :: List.filter_map (fun c -> if c.output=None then Some c.fd else None) !connections in
     let writers = List.filter_map (fun c -> if c.output<>None then Some c.fd else None) !connections in
-    let readable,writable,_ = Unix.select readers writers [] 0.25 in
+    let readable,writable,_ =
+      try Unix.select readers writers [] 0.25
+      with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []) in
     if List.mem socket readable then (try
       let fd,_ = Unix.accept socket in Unix.set_nonblock fd;
       if List.length !connections >= 64 then Unix.close fd else

@@ -12,9 +12,11 @@ let reap c = if c.exit=None then
   (try let pid,status=Unix.waitpid [Unix.WNOHANG] c.pid in if pid<>0 then c.exit<-Some(exit_code status)
    with Unix.Unix_error(Unix.ECHILD,_,_)->c.exit<-Some 255)
 let stop c =
-  (try Unix.kill (-c.pid) Sys.sigkill with Unix.Unix_error(Unix.ESRCH,_,_)->());
-  (* A just-forked child may not have called setsid yet. *)
-  if c.exit=None then (try Unix.kill c.pid Sys.sigkill with Unix.Unix_error(Unix.ESRCH,_,_)->());
+  if c.exit=None then begin
+    (try Unix.kill (-c.pid) Sys.sigkill with Unix.Unix_error(Unix.ESRCH,_,_)->());
+    (* A just-forked child may not have called setsid yet. *)
+    (try Unix.kill c.pid Sys.sigkill with Unix.Unix_error(Unix.ESRCH,_,_)->())
+  end;
   close_input c;
   if c.exit=None then (try let _,st=Unix.waitpid [] c.pid in c.exit<-Some(exit_code st) with _->());
   if not c.eof then (c.eof<-true;try Unix.close c.output with _->())

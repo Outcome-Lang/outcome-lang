@@ -72,16 +72,35 @@ let read_file ~limit path =
       if n < 0 || n > limit then bad (Printf.sprintf "%s is larger than %d bytes" path limit);
       really_input_string ic n)
 
-(* Writes [contents] to [path] through a temporary file and a rename, so a
-   reader never sees half a file. *)
+(* Writes [contents] to [path] through a unique temporary file and a rename,
+   so a reader never sees half a file and concurrent writers never collide. *)
 let write_file ?(perm = 0o644) path contents =
-  let tmp = path ^ ".tmp" in
-  let oc = open_out_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] perm tmp in
-  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc contents);
-  Sys.rename tmp path
+  let dir = Filename.dirname path in
+  let tmp, oc = Filename.open_temp_file ~temp_dir:dir ~perms:perm ~mode:[ Open_binary ] ".ol-cd-" ".tmp" in
+  try
+    output_string oc contents;
+    close_out oc;
+    Sys.rename tmp path
+  with e ->
+    close_out_noerr oc;
+    (try Sys.remove tmp with Sys_error _ -> ());
+    raise e
 
-(* A file holding a header line [magic] and one tree. *)
-let save ?perm ~magic path t = write_file ?perm path (magic ^ to_string t)
+(* A file holding a header line [magic] and one tree (writes magic and payload
+   separately to avoid copying multi-MB payloads). *)
+let save ?(perm = 0o644) ~magic path t =
+  let payload = to_string t in
+  let dir = Filename.dirname path in
+  let tmp, oc = Filename.open_temp_file ~temp_dir:dir ~perms:perm ~mode:[ Open_binary ] ".ol-cd-" ".tmp" in
+  try
+    output_string oc magic;
+    output_string oc payload;
+    close_out oc;
+    Sys.rename tmp path
+  with e ->
+    close_out_noerr oc;
+    (try Sys.remove tmp with Sys_error _ -> ());
+    raise e
 
 let parse ~magic ~what (s : string) : C.cdtree =
   let n = String.length magic in
@@ -105,12 +124,16 @@ let output_record oc t =
 (* The next record, [None] at the end of the input or at a record cut short
    (a writer that stopped in the middle of one). [limit] bounds a record. *)
 let input_record ~limit ic : C.cdtree option =
+  if limit < 0 then bad "negative record limit";
   let rec line acc k =
     if k > 20 then bad "record length too long"
     else
       match input_char ic with
-      | '\n' -> Some acc
-      | c when c >= '0' && c <= '9' -> line ((acc * 10) + (Char.code c - 48)) (k + 1)
+      | '\n' -> if k = 0 then bad "empty record length" else Some acc
+      | c when c >= '0' && c <= '9' ->
+          let d = Char.code c - 48 in
+          if acc > (limit - d) / 10 then bad "record too large";
+          line ((acc * 10) + d) (k + 1)
       | _ -> bad "bad record length"
   in
   match line 0 0 with

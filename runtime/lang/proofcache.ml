@@ -34,7 +34,9 @@ let disabled = Sys.getenv_opt "OL_NO_CACHE" <> None
 
 let build_id = lazy (try Digest.to_hex (Digest.file Sys.executable_name) with _ -> "unknown-build")
 
-let key (o : C.oblig) : Digest.t = Digest.string (Lazy.force build_id ^ Marshal.to_string o [ Marshal.No_sharing ])
+(* Avoid concatenating [build_id] onto a large marshaled obligation buffer. *)
+let key (o : C.oblig) : Digest.t =
+  Digest.string (Lazy.force build_id ^ Digest.string (Marshal.to_string o [ Marshal.No_sharing ]))
 
 let note k =
   if Hashtbl.mem from_disk k && not (Hashtbl.mem used k) then incr hits;

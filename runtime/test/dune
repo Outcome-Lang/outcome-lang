@@ -291,7 +291,9 @@
  (modules wasm_reach)
  (libraries oc_core ollang olc gir_hook zarith unix wasmrt girwasm)
  (action (setenv OL_GEN check
-          (setenv OL_WASM_FUSE rc (setenv OL_WASM_REACH_CACHE 1 (run %{test}))))))
+          (progn
+           (setenv OL_WASM_FUSE rc (setenv OL_WASM_REACH_CACHE 1 (run %{test})))
+           (setenv OL_WASM_FUSE 1 (run %{test} --count-sum))))))
 
 ; The proved-only library has the proved closure, for both edge layouts,
 ; and not the memo.
