@@ -263,12 +263,51 @@ let read_file f =
   close_in ic;
   s
 
+(* A file is written whole or not at all, and survives the machine stopping
+   (a crash, a power cut) right after: the text goes to a file beside it, is
+   flushed to the disk, and only then takes the file's name. Without the flush
+   the new name can reach the disk before the text does, and the file comes
+   back after a crash at its full size and all zero bytes (seen on Windows).
+   On macOS and Linux the directory is flushed too, so the new name stays. *)
+let sync_dir d =
+  if not Sys.win32 then
+    match Unix.openfile d [ Unix.O_RDONLY ] 0 with
+    | fd -> (try Unix.fsync fd with Unix.Unix_error _ -> ()); Unix.close fd
+    | exception Unix.Unix_error _ -> ()
+
+(* f written and flushed to the disk; on an error it is removed *)
+let write_synced f s =
+  let oc = open_out_bin f in
+  match
+    output_string oc s;
+    flush oc;
+    Unix.fsync (Unix.descr_of_out_channel oc)
+  with
+  | () -> close_out oc
+  (* a file system that cannot flush (EINVAL): written as before *)
+  | exception Unix.Unix_error (Unix.EINVAL, _, _) -> close_out oc
+  | exception e ->
+      close_out_noerr oc;
+      (try Sys.remove f with Sys_error _ -> ());
+      raise (match e with Unix.Unix_error (e, _, _) -> Sys_error (f ^ ": " ^ Unix.error_message e) | e -> e)
+
 let write_file f s =
   let tmp = f ^ ".tmp" in
-  let oc = open_out_bin tmp in
-  output_string oc s;
-  close_out oc;
-  Sys.rename tmp f
+  write_synced tmp s;
+  Sys.rename tmp f;
+  sync_dir (Filename.dirname f)
+
+(* a file whose text is the same as when this run last wrote it is not
+   written again (what each terminal printed is saved every minute, mostly
+   unchanged): its length and hash as written *)
+let written : (string, int * int) Hashtbl.t = Hashtbl.create 16
+
+let write_file_if_changed f s =
+  let mark = (String.length s, Hashtbl.hash s) in
+  if Hashtbl.find_opt written f <> Some mark || not (Sys.file_exists f) then begin
+    write_file f s;
+    Hashtbl.replace written f mark
+  end
 
 let args = Array.to_list Sys.argv
 let flag f = List.mem f args
@@ -443,13 +482,40 @@ let schema_sx () =
          if d.C.rrole = C.State then Some (Olart.decl_sx d) else None)
        (a ()).Olart.prog.C.decls)
 
-(* the saved facts the app can have: of its state relations, well typed, and
-   meeting its properties and keys of state; otherwise its initial facts *)
-let load_state () : C.db =
-  let init () = C.add_facts (a ()).Olart.init [] in
-  let f = state_file () in
-  if flag "--fresh" || not (Sys.file_exists f) then init ()
-  else
+(* the copy before the saved state: what the file held when a save replaced
+   it, at most once a minute (save_state); a start loads it when the saved
+   state is missing or cannot be used *)
+let prev_file () = state_file () ^ ".prev"
+
+(* A saved state that cannot be used is never written over, as the next save
+   would: it takes a name of its own beside it (why, and when: an earlier one
+   stays), and if it cannot, the app does not start. *)
+let set_aside f why =
+  let t = Unix.localtime (Unix.time ()) in
+  let stamp =
+    Printf.sprintf "%04d%02d%02d-%02d%02d%02d" (t.Unix.tm_year + 1900) (t.Unix.tm_mon + 1) t.Unix.tm_mday
+      t.Unix.tm_hour t.Unix.tm_min t.Unix.tm_sec
+  in
+  let rec free k =
+    let p = Printf.sprintf "%s.%s-%s%s" f why stamp (if k = 0 then "" else "-" ^ string_of_int k) in
+    if Sys.file_exists p then free (k + 1) else p
+  in
+  let aside = free 0 in
+  match Sys.rename f aside with
+  | () -> Printf.printf "saved state set aside as %s\n%!" aside
+  | exception Sys_error m ->
+      Printf.printf "%s cannot be used and could not be set aside (%s): not starting, so as not to write over it\n%!" f m;
+      exit 2
+
+(* a read that fails while another program holds the file is tried again *)
+let rec read_state f tries =
+  match read_file f with
+  | s -> s
+  | exception Sys_error _ when tries > 0 -> Unix.sleepf 0.2; read_state f (tries - 1)
+
+(* the saved facts of file f the app can have: of its state relations, well
+   typed, and meeting its properties and keys of state; otherwise why not *)
+let load_file f : (C.db, string * string) result =
     let decls = (a ()).Olart.prog.C.decls in
     let saved_had =
       ref (fun (d : C.reldecl) facts -> List.exists (fun ((r, _) : C.fact) -> r = d.C.rname) facts)
@@ -457,7 +523,7 @@ let load_state () : C.db =
     (* the state relations as saved, when the file says *)
     let saved_decls = ref None in
     let parsed =
-      match Olart.of_string (read_file f) with
+      match Olart.of_string (read_state f 5) with
       | Olart.L [ Olart.A "ol-state-2"; Olart.L schema; Olart.L facts ] ->
           let had = List.filter_map (fun x -> try Some (Olart.sx_decl x) with Olart.Bad _ -> None) schema in
           saved_had := (fun d _ -> List.exists (fun (h : C.reldecl) -> h = d) had);
@@ -548,25 +614,39 @@ let load_state () : C.db =
                   None
         in
         match st with
-        | None ->
-            let aside = f ^ ".rejected" in
-            (try Sys.rename f aside with Sys_error _ -> ());
-            Printf.printf "saved state set aside as %s; starting fresh\n%!" aside;
-            init ()
+        | None -> Error ("rejected", "its facts could not be migrated")
         | Some st ->
         if List.length mine < List.length facts - List.length old then
           Printf.printf "saved state: %d facts of relations this version does not have (or of another type) left out\n%!"
             (List.length facts - List.length mine);
-        if state_ok st then st
-        else begin
-          let aside = f ^ ".rejected" in
-          (try Sys.rename f aside with Sys_error _ -> ());
-          Printf.printf "saved state breaks a property or key of this version: set aside as %s; starting fresh\n%!" aside;
-          init ()
-        end)
-    | _ ->
-        Printf.printf "saved state unreadable; starting fresh\n%!";
-        init ()
+        if state_ok st then Ok st
+        else Error ("rejected", "it breaks a property or key of this version"))
+    | _ -> Error ("unreadable", "it cannot be read")
+
+(* The saved state, else the copy before it, else the app's initial facts.
+   A file that cannot be used is set aside first, so the initial facts are
+   never saved over one (a crash once left the file all zero bytes, the app
+   started afresh, and its next save wrote over everything). *)
+let load_state () : C.db =
+  let init () = C.add_facts (a ()).Olart.init [] in
+  if flag "--fresh" then init ()
+  else
+    let use f =
+      if not (Sys.file_exists f) then None
+      else
+        match (try load_file f with e -> Error ("unreadable", Printexc.to_string e)) with
+        | Ok st -> Some st
+        | Error (why, m) ->
+            Printf.printf "saved state %s: %s\n%!" f m;
+            set_aside f why;
+            None
+    in
+    match use (state_file ()) with
+    | Some st -> st
+    | None -> (
+        match use (prev_file ()) with
+        | Some st -> Printf.printf "saved state: loaded the copy before it, %s\n%!" (prev_file ()); st
+        | None -> init ())
 
 (* the saved state, only when the app runs: packaging, the command line and
    the self-test do not read (or set aside) the running app's state *)
@@ -593,12 +673,25 @@ let () =
     exit 0
   end
 
+(* when the copy before the saved state last took the file *)
+let last_prev = ref neg_infinity
+
+(* The state, written as write_file does, flushed before it takes the file's
+   name. At most once a minute the file it replaces becomes the copy before
+   it (a rename: nothing more is written), and the first save of a run does
+   so, keeping the state the run started from. *)
 let save_state () =
   try
     mkdir_p data_dir;
-    write_file (state_file ())
-      (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]))
-
+    let f = state_file () in
+    let tmp = f ^ ".tmp" in
+    write_synced tmp (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]));
+    let t = Unix.gettimeofday () in
+    if Sys.file_exists f && t -. !last_prev >= 60. then
+      (* between the two renames the file is missing: a start then loads the copy *)
+      (try Sys.rename f (prev_file ()); last_prev := t with Sys_error _ -> ());
+    Sys.rename tmp f;
+    sync_dir data_dir
   with Sys_error m -> Printf.eprintf "could not save the state: %s\n%!" m
 
 (* ---------- processes ---------- *)
@@ -799,10 +892,10 @@ let save_scrollback () =
       (fun id (q, _) ->
         match Hashtbl.find_opt snapshots id with
         | Some t ->
-            write_file (Filename.concat d (string_of_int id ^ ".txt")) t;
+            write_file_if_changed (Filename.concat d (string_of_int id ^ ".txt")) t;
             (try Sys.remove (Filename.concat d (string_of_int id ^ ".log")) with Sys_error _ -> ())
         | None ->
-            write_file (Filename.concat d (string_of_int id ^ ".log")) (String.concat "" (List.of_seq (Queue.to_seq q)));
+            write_file_if_changed (Filename.concat d (string_of_int id ^ ".log")) (String.concat "" (List.of_seq (Queue.to_seq q)));
             (try Sys.remove (Filename.concat d (string_of_int id ^ ".txt")) with Sys_error _ -> ()))
       hist
   with Sys_error m -> Printf.eprintf "could not save the scrollback: %s\n%!" m
@@ -1571,7 +1664,7 @@ let save_terms () =
         (fun id (t : vterm) ->
           if Hashtbl.mem procs id then try
             mkdir_p (scroll_dir ());
-            write_file (term_file id)
+            write_file_if_changed (term_file id)
               (Olart.to_string
                  (Olart.L
                     [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
@@ -2237,6 +2330,9 @@ let main () =
   (reload :=
      fun () ->
        Printf.printf "%s changed: reloading\n%!" app_file;
+       (* what changed since the last save (at most 2 s ago) is kept: the new
+          version loads it as a start would *)
+       save_state ();
        (match Olart.decode_app (read_file app_file) with
         | a' -> Desktop_engine.clear_programs (); app := a'
         | exception (Sys_error m | Olart.Bad m) -> Printf.eprintf "not reloaded: %s\n%!" m);
