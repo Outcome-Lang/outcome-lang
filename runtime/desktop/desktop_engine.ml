@@ -80,7 +80,7 @@ let legacy_layout prog =
     failwith "desktop WASM: structured modules require the mixed backend";
   {Desktop_bundle.inputs; states; outputs; ins; stores=sts; rows; layout=None}
 
-let load ?(incremental=false) dir fuel prog =
+let load ?(incremental=false) ?cache_dir:explicit_cache dir fuel prog =
   let id = key fuel prog in
   In_channel.with_open_bin (Filename.concat dir (id ^ ".wasm")) (fun ic ->
     let t = match Desktop_bundle.read id ic with
@@ -88,12 +88,19 @@ let load ?(incremental=false) dir fuel prog =
       | Some _ -> failwith "incremental desktop package requires the mixed Wasm backend"
       | None when incremental -> failwith "expected an incremental desktop Wasm module"
       | None -> legacy_layout prog in
-    let m = require (Wasmrt.compile_channel ?cache_dir:(cache_dir dir) ic) in
+    let cd = match explicit_cache with Some _ -> explicit_cache | None -> cache_dir dir in
+    let m = require (Wasmrt.compile_channel ?cache_dir:cd ic) in
     let instantiate () =
       Result.map (fun instance -> match t.layout with None -> instance | Some s -> Girwasm.store_carried s instance)
         (Girwasm.instantiate_carried (m,t.ins,t.stores,t.rows)) in
     {inputs=t.inputs; states=t.states; outputs=t.outputs; instantiate})
-let warm ?(incremental=false) dir fuel prog = ignore (require ((load ~incremental dir fuel prog).instantiate ()))
+(* Build-time preparation (`ol-wasm --prepare`): populate the bundle's
+   .native-<os> cache directory alongside the .wasm files for release
+   packaging. Runtime loading (`load` without explicit cache_dir) still uses
+   [private_cache_dir] unless OL_DESKTOP_TRUST_BUNDLE_CACHE=1. *)
+let warm ?(incremental=false) dir fuel prog =
+  let bundle_cache = Filename.concat dir (".native-" ^ Sys.os_type) in
+  ignore (require ((load ~incremental ~cache_dir:bundle_cache dir fuel prog).instantiate ()))
 let prepare fuel prog =
   match List.find_opt (fun (p,f,_) -> p == prog && f = fuel) !programs with
   | Some (_,_,b) -> b
