@@ -963,6 +963,7 @@ let load_scrollback () =
 (* when each terminal's process started (the trace's timings) *)
 let born : (int, float) Hashtbl.t = Hashtbl.create 8
 let first_out : (int, unit) Hashtbl.t = Hashtbl.create 8
+let last_size : (int * int) ref = ref (100, 30)
 
 let spawn id cmd asked =
   (* the proc keeps the folder asked for, which reconcile compares *)
@@ -971,7 +972,7 @@ let spawn id cmd asked =
     [ "OL_PTY=" ^ string_of_int id; "OL_APP=" ^ Sys.executable_name; "OL_DATA=" ^ data_dir; "TERM=xterm-256color"; "COLORTERM=truecolor";
       "TERM_PROGRAM=" ^ !app.Olart.app_name ]
   in
-  let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> (100, 30) in
+  let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> !last_size in
   match pty_spawn cmd cwd env cols rows with
   | h ->
       if trace then Printf.printf "[%d ms] started %d as handle %d: %s (in %s)\n%!" (since boot_time) id h cmd cwd;
@@ -1572,6 +1573,19 @@ let tick ?viewer (given : (string * C.value list) list) =
       let rows name =
         match Hashtbl.find_opt out_by_rel name with Some xs -> List.rev xs | None -> []
       in
+      (* Once the UI is running, push updated window DOM to WebView2 before
+         running synchronous ConPTY/CreateProcess spawns so clicks (closing the
+         Launch modal, switching to the new tab) paint immediately in parallel.
+         On initial boot (!started = false), keep reconcile before window open
+         so restored sessions start while WebView2 initializes. *)
+      if !started then begin
+        reconcile_windows out;
+        reconcile_browsers out;
+        List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
+        let tp0 = Unix.gettimeofday () in
+        render_all ~set_text:(rows "set_text") ();
+        tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
+      end;
       let tr0 = Unix.gettimeofday () in
       reconcile
         (List.filter_map
@@ -1658,12 +1672,14 @@ let tick ?viewer (given : (string * C.value list) list) =
               | exception Sys_error m -> Queue.add ("text_written", [ C.VInt id; vint 1; vstr m ]) pending)
           | _ -> ())
         (rows "write_text");
-      reconcile_windows out;
-      reconcile_browsers out;
-      List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
-      let tp0 = Unix.gettimeofday () in
-      render_all ~set_text:(rows "set_text") ();
-      tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
+      if not !started then begin
+        reconcile_windows out;
+        reconcile_browsers out;
+        List.iter (function [ _; C.VInt w ] -> Option.iter wv_raise (window_id w) | _ -> ()) (rows "raise_window");
+        let tp0 = Unix.gettimeofday () in
+        render_all ~set_text:(rows "set_text") ();
+        tm_pages := (Unix.gettimeofday () -. tp0) *. 1000.
+      end
 
 (* ---------- terminals drawn by an OL program ----------
 
@@ -1836,7 +1852,9 @@ let vterm id =
           restoring_term := true;
           Fun.protect ~finally:(fun () -> restoring_term := was_restoring) (fun () ->
           if saved <> None then term_tick id t [ ("resume", []) ]
-           else
+           else begin
+             let cols, rows = match Hashtbl.find_opt sizes id with Some s -> s | None -> !last_size in
+             term_tick id t [ ("size", [ vint cols; vint rows ]) ];
              match Hashtbl.find_opt hist id with
              | Some (q, _) when not (Queue.is_empty q) ->
                  (* the last 256 kB of it, 16 kB a tick: one tick of a whole
@@ -1860,7 +1878,8 @@ let vterm id =
                    end
                  in
                  feed (String.sub s 0 (utf8_cut s))
-             | _ -> ());
+             | _ -> ()
+           end);
           Some t)
 
 let term_feed id data =
@@ -2215,7 +2234,7 @@ let on_call wid name id req =
                List.iter
                  (fun id ->
                    if was_hidden || not (List.mem id prev_ids) then
-                     match Hashtbl.find_opt vterms id with
+                     match vterm id with
                      | Some t when t.drawn <> "" -> wv_eval w.wid (term_js id t.drawn)
                      | _ -> ())
                  new_ids;
@@ -2225,6 +2244,7 @@ let on_call wid name id req =
      | "__ol_term", JArr [ JNum id; JStr "size"; JNum cols; JNum rows ] ->
          let id = int_of_float id and cols = int_of_float cols and rows = int_of_float rows in
          if cols >= 2 && rows >= 1 then begin
+           last_size := (cols, rows);
            Hashtbl.replace sizes id (cols, rows);
            term_event id [ ("size", [ vint cols; vint rows ]) ];
            match Hashtbl.find_opt procs id with
@@ -2246,7 +2266,11 @@ let on_call wid name id req =
            Hashtbl.remove printed_since_snap (int_of_float id)
          end
      | "__ol_pty_resize", JArr [ JNum id; JNum cols; JNum rows ] -> (
-         if cols >= 2. && rows >= 1. then Hashtbl.replace sizes (int_of_float id) (int_of_float cols, int_of_float rows);
+         if cols >= 2. && rows >= 1. then begin
+           let c = int_of_float cols and r = int_of_float rows in
+           last_size := (c, r);
+           Hashtbl.replace sizes (int_of_float id) (c, r)
+         end;
          match Hashtbl.find_opt procs (int_of_float id) with
          | Some p when p.alive && cols >= 2. && rows >= 1. ->
              p.last_input <- now ();
@@ -2424,6 +2448,7 @@ let main () =
      them; otherwise the one window opens here) *)
   guarded (fun () -> tick []);
   if Hashtbl.length windows = 0 then guarded open_initial_windows;
+  Option.iter (fun tp -> Desktop_engine.preload term_fuel tp.Olart.prog) !app.Olart.terminal;
   started := true;
   wv_run ();
   (* Include the last bytes already buffered before the window closed. *)

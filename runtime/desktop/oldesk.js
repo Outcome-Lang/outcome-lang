@@ -74,32 +74,38 @@
   // with data-term="ID" by ol-dom.js's renderer; a key, a paste, focus and
   // the element's size in cells go back to the host (__ol_term).
   const termPages = new Map();
+  let lastCell = null;
+  const sizedExact = new WeakSet();
   host._term = (id, out) => {
     termPages.set(id, out);
     for (const el of document.querySelectorAll('[data-term="' + id + '"]')) {
       if (host.renderInto) host.renderInto(el, out);
-      if (!sized.has(el)) measure(el);
+      if (!sizedExact.has(el)) measure(el);
     }
   };
-  // the size of a cell, in the font of the screen the program drew (none
-  // drawn yet: not known)
+  // the size of a cell, in the font of the screen the program drew (before
+  // the first draw, reuse the last measured cell so a new terminal can size
+  // itself immediately instead of starting at a fallback size and redrawing)
   const cell = el => {
     const scr = el.firstElementChild;
-    if (!scr) return null;
+    if (!scr) return lastCell;
     const cs = getComputedStyle(scr);
     const c = cell.canvas || (cell.canvas = document.createElement("canvas").getContext("2d"));
     c.font = cs.font;
     const w = c.measureText("MMMMMMMMMM").width / 10;
     const h = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
-    return w > 0 && h > 0 ? { w, h } : null;
+    if (w > 0 && h > 0) { lastCell = { w, h }; return lastCell; }
+    return lastCell;
   };
   const sized = new WeakMap();
   const measure = el => {
     if (!el.isConnected || !el.offsetWidth) return;
+    const exact = !!el.firstElementChild;
     const c = cell(el);
     if (!c) return;
     const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight);
     const cols = Math.max(2, Math.floor((el.clientWidth - pad) / c.w)), rows = Math.max(1, Math.floor((el.clientHeight - 4) / c.h));
+    if (exact) sizedExact.add(el);
     const key = cols + "x" + rows;
     if (sized.get(el) === key) return;
     sized.set(el, key);

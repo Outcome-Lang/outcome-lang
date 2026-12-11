@@ -115,6 +115,7 @@ let prepare fuel prog =
               instantiate=(fun () -> Girwasm.instantiate_prepared prepared) } in
       programs := (prog,fuel,b) :: !programs;
       b
+let preload fuel prog = if !mode <> Native then ignore (prepare fuel prog)
 type context = { plan : blueprint; instance : Girwasm.carried;
   mutable loaded : C.db option; mutable tables : Obj.t list }
 type t = { ist_db : C.db; prog : C.prog; fuel : int;
