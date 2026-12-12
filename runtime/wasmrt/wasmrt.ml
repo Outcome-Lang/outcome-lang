@@ -15,6 +15,7 @@ external module_new : string -> (modl, string) result = "ol_wasm_module_new"
 external module_serialize : modl -> string option = "ol_wasm_module_serialize"
 external module_deserialize_file : string -> (modl, string) result = "ol_wasm_module_deserialize_file"
 external instantiate_ : modl -> int -> int -> (inst, string) result = "ol_wasm_instantiate"
+external free_instance : inst -> unit = "ol_wasm_instance_free"
 external set_timeout : inst -> int -> unit = "ol_wasm_set_timeout"
 type view = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
 external view : inst -> view = "ol_wasm_mem_view"

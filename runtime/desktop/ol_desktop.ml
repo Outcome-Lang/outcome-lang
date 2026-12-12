@@ -856,21 +856,25 @@ let data_js id bytes = Printf.sprintf "olhost._data(%d,\"%s\")" id (base64 bytes
 let attached : (int * int, unit) Hashtbl.t = Hashtbl.create 8
 
 let page_data id bytes =
-  let q, n =
-    match Hashtbl.find_opt hist id with
-    | Some h -> h
-    | None ->
-        let h = (Queue.create (), ref 0) in
-        Hashtbl.replace hist id h;
-        h
-  in
-  Queue.add bytes q;
-  Hashtbl.replace printed_since_snap id ();
-  n := !n + String.length bytes;
-  while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
-  if Hashtbl.length attached > 0 then begin
-    let js = lazy (data_js id bytes) in
-    Hashtbl.iter (fun _ w -> if Hashtbl.mem attached (w.wid, id) then wv_eval w.wid (Lazy.force js)) windows
+  (* When an OL terminal program draws and persists terminals (.term), skip
+     duplicating 2 MiB/tab of raw PTY bytes in hist unless a widget attached. *)
+  if !app.Olart.terminal = None || Hashtbl.length attached > 0 then begin
+    let q, n =
+      match Hashtbl.find_opt hist id with
+      | Some h -> h
+      | None ->
+          let h = (Queue.create (), ref 0) in
+          Hashtbl.replace hist id h;
+          h
+    in
+    Queue.add bytes q;
+    Hashtbl.replace printed_since_snap id ();
+    n := !n + String.length bytes;
+    while !n > hist_max && Queue.length q > 1 do n := !n - String.length (Queue.pop q) done;
+    if Hashtbl.length attached > 0 then begin
+      let js = lazy (data_js id bytes) in
+      Hashtbl.iter (fun _ w -> if Hashtbl.mem attached (w.wid, id) then wv_eval w.wid (Lazy.force js)) windows
+    end
   end
 
 (* What each terminal printed, kept across runs: saved in the data directory
@@ -884,11 +888,19 @@ let last_scroll_save = ref (Unix.gettimeofday ())
    program that redraws the screen (ConPTY does) makes a jumble of *)
 let snapshots : (int, string) Hashtbl.t = Hashtbl.create 8
 
+let maybe_compact () =
+  let s = Gc.quick_stat () in
+  if s.Gc.heap_words > 6 * 1024 * 1024 && s.Gc.heap_words > s.Gc.live_words * 2 then Gc.compact ()
+
 let save_scrollback () =
   last_scroll_save := Unix.gettimeofday ();
   try
     let d = scroll_dir () in
     mkdir_p d;
+    (* Drop in-memory history/snapshots for tabs that are no longer live so
+       closed tabs cannot be resurrected back onto disk every minute. *)
+    Hashtbl.filter_map_inplace (fun id v -> if Hashtbl.mem procs id then Some v else None) hist;
+    Hashtbl.filter_map_inplace (fun id v -> if Hashtbl.mem procs id then Some v else None) snapshots;
     (* A terminal can be loaded lazily. Never remove its .term snapshot merely
        because it has not printed or been selected in this run. Only discard
        files belonging to processes whose tabs have actually gone. *)
@@ -902,6 +914,11 @@ let save_scrollback () =
       (try Sys.readdir d with Sys_error _ -> [||]);
     Hashtbl.iter
       (fun id (q, _) ->
+        let has_term = !app.Olart.terminal <> None && Sys.file_exists (Filename.concat d (string_of_int id ^ ".term")) in
+        if has_term then begin
+          (try Sys.remove (Filename.concat d (string_of_int id ^ ".log")) with Sys_error _ -> ());
+          (try Sys.remove (Filename.concat d (string_of_int id ^ ".txt")) with Sys_error _ -> ())
+        end else
         match Hashtbl.find_opt snapshots id with
         | Some t ->
             write_file_if_changed (Filename.concat d (string_of_int id ^ ".txt")) t;
@@ -942,22 +959,30 @@ let load_scrollback () =
   let d = scroll_dir () in
   Array.iter
     (fun f ->
-      (* .term is serialized emulator state, never terminal output. *)
-      if Filename.check_suffix f ".txt" ||
-         (Filename.check_suffix f ".log" &&
-          not (Sys.file_exists (Filename.concat d (Filename.remove_extension f ^ ".txt")))) then
-      match int_of_string_opt (Filename.remove_extension f) with
-      | Some id -> (
-          match read_file (Filename.concat d f) with
-          | s when s <> "" ->
-              let s = if String.length s > hist_max then String.sub s (String.length s - hist_max) hist_max else s in
-              (* a snapshot is plain lines *)
-              let snap = Filename.check_suffix f ".txt" in
-              let s = if snap then String.concat "\r\n" (String.split_on_char '\n' s) else s in
-              page_data id (restored ~raw:(not snap) s)
-          | _ -> ()
-          | exception Sys_error _ -> ())
-      | None -> ())
+      let ext = Filename.extension f in
+      if List.mem ext [ ".txt"; ".log"; ".term" ] then
+        match int_of_string_opt (Filename.remove_extension f) with
+        | Some id when not (Hashtbl.mem procs id) ->
+            (try Sys.remove (Filename.concat d f) with Sys_error _ -> ())
+        | Some id when ext = ".txt" ||
+            (ext = ".log" && not (Sys.file_exists (Filename.concat d (string_of_int id ^ ".txt")))) ->
+            let has_term = !app.Olart.terminal <> None && Sys.file_exists (Filename.concat d (string_of_int id ^ ".term")) in
+            if has_term then
+              (try Sys.remove (Filename.concat d f) with Sys_error _ -> ())
+            else (
+              match read_file (Filename.concat d f) with
+              | s when s <> "" ->
+                  let s = if String.length s > hist_max then String.sub s (String.length s - hist_max) hist_max else s in
+                  (* a snapshot is plain lines *)
+                  let snap = ext = ".txt" in
+                  let s = if snap then String.concat "\r\n" (String.split_on_char '\n' s) else s in
+                  let q = Queue.create () in
+                  let r = restored ~raw:(not snap) s in
+                  Queue.add r q;
+                  Hashtbl.replace hist id (q, ref (String.length r))
+              | _ -> ()
+              | exception Sys_error _ -> ())
+        | _ -> ())
     (try Sys.readdir d with Sys_error _ -> [||])
 
 (* when each terminal's process started (the trace's timings) *)
@@ -1018,8 +1043,12 @@ let kill (p : proc) =
     pty_kill p.h
   end
 
+(* drop a closed tab's terminal emulator and free its Wasm store (set below) *)
+let drop_vterm : (int -> unit) ref = ref (fun _ -> ())
+
 (* the processes the app's pty facts ask for *)
 let reconcile (want : (int * (string * string)) list) =
+  let closed = ref false in
   Hashtbl.iter
     (fun id p ->
       match List.assoc_opt id want with
@@ -1029,8 +1058,9 @@ let reconcile (want : (int * (string * string)) list) =
           kill p
       | None ->
           if trace then Printf.printf "stopping %d: no pty fact\n%!" id;
-          kill p; Hashtbl.remove hist id; Hashtbl.remove snapshots id)
+          kill p; Hashtbl.remove hist id; Hashtbl.remove snapshots id; !drop_vterm id; closed := true)
     (Hashtbl.copy procs);
+  if !closed then maybe_compact ();
   List.iter (fun (id, (cmd, cwd)) -> if not (Hashtbl.mem procs id) then spawn id cmd cwd) want
 
 let int_or d s = match int_of_string_opt (String.trim s) with Some n -> n | None -> d
@@ -1733,6 +1763,16 @@ type vterm = {
 }
 
 let vterms : (int, vterm) Hashtbl.t = Hashtbl.create 8
+let () =
+  drop_vterm := fun id ->
+    (match Hashtbl.find_opt vterms id with
+     | Some t -> Desktop_engine.release t.ist; Hashtbl.remove vterms id
+     | None -> ());
+    Hashtbl.remove sizes id;
+    Hashtbl.remove born id;
+    Hashtbl.remove first_out id;
+    Hashtbl.remove printed_since_snap id;
+    Hashtbl.filter_map_inplace (fun (_, pid) v -> if pid = id then None else Some v) attached
 let term_fuel = 100_000
 let restoring_term = ref false
 
@@ -1756,7 +1796,9 @@ let save_terms () =
               (Olart.to_string
                  (Olart.L
                     [ Olart.A "ol-term-1"; Olart.L (List.map Olart.decl_sx (term_state_decls tp));
-                      Olart.L (List.map Olart.fact_sx t.ist.Desktop_engine.ist_db) ]))
+                      Olart.L (List.map Olart.fact_sx t.ist.Desktop_engine.ist_db) ]));
+            (try Sys.remove (Filename.concat (scroll_dir ()) (string_of_int id ^ ".log")) with Sys_error _ -> ());
+            (try Sys.remove (Filename.concat (scroll_dir ()) (string_of_int id ^ ".txt")) with Sys_error _ -> ())
           with Sys_error m -> Printf.eprintf "could not save a terminal: %s\n%!" m)
         vterms
 
@@ -1906,7 +1948,8 @@ let vterm id =
                      feed (String.sub s (String.length piece) (String.length s - String.length piece))
                    end
                  in
-                 feed (String.sub s 0 (utf8_cut s))
+                 feed (String.sub s 0 (utf8_cut s));
+                 Hashtbl.remove hist id
              | _ -> ()
            end);
           Some t)
@@ -2014,7 +2057,7 @@ let pump () =
   if not !pumping then begin
     pumping := true;
     Fun.protect ~finally:(fun () -> pumping := false) (fun () ->
-        if Unix.gettimeofday () -. !last_scroll_save > 60. then (save_scrollback (); save_terms ());
+        if Unix.gettimeofday () -. !last_scroll_save > 60. then (save_scrollback (); save_terms (); maybe_compact ());
         flush_titles ();
         flush_terms ();
         while not (Queue.is_empty pending) do
@@ -2436,6 +2479,9 @@ let package out =
 %!" (if bundle then out else exe ^ " and " ^ base ^ ".olapp")
 
 let main () =
+  (* Event-driven desktop host: keep major-heap overhead tight instead of the
+     default 120% so scrollback/state churn stays compact in RAM. *)
+  Gc.set { (Gc.get ()) with Gc.space_overhead = 50 };
   if !app.Olart.icon <> "" then wv_set_icon !app.Olart.icon;
   (* a page shell with <meta name="ol-window" content="frameless"> draws its own title bar *)
   let has sub s =
@@ -2470,12 +2516,11 @@ let main () =
   Callback.register "ol_wv_wake" (fun () -> guarded on_wake);
   Printf.printf "%s: %s\n%!" !app.Olart.app_name (String.concat "; " (a ()).Olart.report);
   Printf.printf "state in %s\n%!" data_dir;
-  load_scrollback ();
   if declared "cli" then start_cli ();
   (* the first tick before any page has loaded: the app's processes start
      while the web view starts (it opens the app's windows, if it names
      them; otherwise the one window opens here) *)
-  guarded (fun () -> tick []);
+  guarded (fun () -> tick []; load_scrollback ());
   if Hashtbl.length windows = 0 then guarded open_initial_windows;
   Option.iter (fun tp -> Desktop_engine.preload term_fuel tp.Olart.prog) !app.Olart.terminal;
   started := true;

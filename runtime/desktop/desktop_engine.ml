@@ -127,6 +127,10 @@ let create fuel prog state =
       let plan = prepare fuel prog in
       let ctx = {plan; instance=require (plan.instantiate ()); loaded=None; tables=[]} in
       { ist_db=state; prog; fuel; native=None; wasm=Some ctx }
+let release t =
+  match t.wasm with
+  | Some ctx -> ctx.instance.release (); ctx.loaded <- None; ctx.tables <- []
+  | None -> ()
 let tick t inputs =
   match t.native, t.wasm with
   | Some native, _ ->
@@ -158,6 +162,13 @@ let tick t inputs =
                  C.db_eqb outputs out && C.db_eqb actual state -> ()
              | _ -> ctx.loaded <- None; failwith "desktop WASM differs from the native reference"
            end;
-           ctx.tables <- tables; ctx.loaded <- Some state;
+           if ctx.instance.bloated () then begin
+             ctx.instance.release ();
+             ctx.loaded <- None;
+             ctx.tables <- []
+           end else begin
+             ctx.tables <- tables;
+             ctx.loaded <- Some state
+           end;
            Some ((({t with ist_db=state},adds),dels),out))
   | _ -> assert false

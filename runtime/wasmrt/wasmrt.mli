@@ -45,6 +45,10 @@ val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) r
     milliseconds (epoch interruption, 10 ms granularity; default
     OL_WASM_TIMEOUT_MS, else 5000; <= 0: no limit). *)
 
+val free_instance : inst -> unit
+(** Immediately releases the instance's wasmtime store and linear memory
+    without waiting for GC finalization. Safe to call more than once. *)
+
 val set_timeout : inst -> int -> unit
 (** Changes the instance's per-call time limit (milliseconds, <= 0: none). *)
 

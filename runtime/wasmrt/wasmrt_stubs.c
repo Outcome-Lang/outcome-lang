@@ -452,6 +452,21 @@ CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
   CAMLreturn(block1(0, v));
 }
 
+CAMLprim value ol_wasm_instance_free(value vi)
+{
+  inst_t *i = Inst_val(vi);
+  if (i->store != NULL) {
+    wasmtime_store_delete(i->store);
+    i->store = NULL;
+    i->ctx = NULL;
+    i->has_mem = 0;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+  }
+  return Val_unit;
+}
+
 /* ---- functions ---- */
 
 #define MAXP 8
@@ -850,6 +865,7 @@ CAMLprim value ol_wasm_module_serialize(value m) { return Val_none; }
 CAMLprim value ol_wasm_module_deserialize(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_module_deserialize_file(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_instantiate(value m, value x, value t) { return unavailable_error(); }
+CAMLprim value ol_wasm_instance_free(value i) { (void)i; return Val_unit; }
 CAMLprim value ol_wasm_set_timeout(value i, value t) { return Val_unit; }
 CAMLprim value ol_wasm_mem_view(value i)
 {

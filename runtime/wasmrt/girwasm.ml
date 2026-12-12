@@ -1269,6 +1269,8 @@ type carried = {
   step : C.value list list list -> Obj.t list -> (C.value list list list * Obj.t list) option;
   dump : Obj.t list -> C.value list list list option;
   memory : unit -> int;
+  bloated : unit -> bool;
+  release : unit -> unit;
 }
 
 (* The proved profile's module bytes, from the extracted entry point's
@@ -1853,7 +1855,16 @@ let instantiate_one ?(sandbox = false) ?(fault = false) ?(max_memory = sandbox_m
   Ok ({ load = (fun facts -> Obj.obj (load_hook (Obj.repr facts)));
         step = (fun facts tabs -> Obj.obj (step_hook (Obj.repr (facts,tabs))));
         dump = (fun tabs -> Obj.obj (dump_hook (Obj.repr tabs)));
-        memory = (fun () -> Wasmrt.mem_size i) },
+        memory = (fun () -> Wasmrt.mem_size i);
+        (* Wasm linear memory grows monotonically: flag instances whose
+           committed memory grew past 16 MiB while live carried state sits
+           under a third of it so the host can recycle into a compact store. *)
+        bloated = (fun () ->
+          let m = Wasmrt.mem_size i in
+          m > 16 * 1024 * 1024 && !next_base > 0 && !next_base * 3 < m);
+        release = (fun () ->
+          valid := false; loadable := false; view_valid := false;
+          Wasmrt.free_instance i) },
       loadable)
 
 (* The carried instance the hooks run on: [instantiate_one]'s, replaced at
@@ -1881,7 +1892,9 @@ let dropped_bytes = ref 0
 let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
   let* first = instantiate_one ?sandbox ?fault ?max_memory ?proved compiled in
   let cur = ref first in
-  let dead = { load = (fun _ -> None); step = (fun _ _ -> None); dump = (fun _ -> None); memory = (fun () -> 0) } in
+  let dead = {
+    load = (fun _ -> None); step = (fun _ _ -> None); dump = (fun _ -> None);
+    memory = (fun () -> 0); bloated = (fun () -> false); release = (fun () -> ()) } in
   let load facts =
     if !(snd !cur) || not fresh_after_trap then (fst !cur).load facts
     else begin
@@ -1889,16 +1902,11 @@ let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
       (* the reach cache's counts so far, carried over to the new instance's
          (they count over the registration, not the instance) *)
       let h0, m0, c0 = !reach_cache_stats () in
-      dropped_bytes := !dropped_bytes + (fst !cur).memory ();
+      (fst !cur).release ();
       cur := (dead, ref false);
       debug_poke := (fun _ _ -> false);
       debug_peek := (fun _ _ -> None);
       reach_cache_stats := (fun () -> h0, m0, c0);
-      if !dropped_bytes > fresh_gc_bytes || fresh_gc_bytes = 0 then begin
-        let g0 = Unix.gettimeofday () in
-        Gc.full_major (); dropped_bytes := 0; incr fresh_gcs;
-        t_fresh_gc := !t_fresh_gc +. (Unix.gettimeofday () -. g0)
-      end;
       let r = match instantiate_one ?sandbox ?fault ?max_memory ?proved compiled with
         | Ok n ->
             incr fresh_instances; cur := n;
@@ -1914,7 +1922,9 @@ let instantiate_carried ?sandbox ?fault ?max_memory ?proved compiled =
   Ok { load;
        step = (fun facts tabs -> (fst !cur).step facts tabs);
        dump = (fun tabs -> (fst !cur).dump tabs);
-       memory = (fun () -> (fst !cur).memory ()) }
+       memory = (fun () -> (fst !cur).memory ());
+       bloated = (fun () -> (fst !cur).bloated ());
+       release = (fun () -> (fst !cur).release (); cur := (dead, ref false)) }
 
 (* A compiled program that outlives its instances: the in-place code [k] and
    its native module. A host keeps one per deployment so that waking an
@@ -2035,7 +2045,9 @@ let symbols_carried (s : symbols) (c : carried) : carried =
     step = (fun facts tabs -> guard (fun facts ->
       match c.step (ins facts) tabs with Some (rs, ms) -> Some (rows rs, ms) | None -> None) facts);
     dump = (fun tabs -> match c.dump tabs with Some rs -> guard (fun rs -> Some (sts rs)) rs | None -> None);
-    memory = c.memory }
+    memory = c.memory;
+    bloated = c.bloated;
+    release = c.release }
 
 (* Real state relations occupy the same prefix in both codecs. Hidden
    tables have no input, dump or delta rows. Native table markers travel
@@ -2058,7 +2070,9 @@ let store_carried s (c : carried) =
       match public (C.firstn s.module_slots deltas), public (C.skipn s.module_slots deltas) with
       | Some adds, Some dels -> Some (out @ adds @ dels, marks)
       | _ -> None));
-    memory = c.memory }
+    memory = c.memory;
+    bloated = c.bloated;
+    release = c.release }
 
 (* The ordered-store generator is experimental until the extrema suffix
    and its composition have a refinement proof. The standard generator
