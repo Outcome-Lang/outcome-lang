@@ -43,6 +43,7 @@ blockquote {{ border-left: 3px solid var(--accent); margin: 16px 0; padding: 4px
   <a href="{prefix}guide.html">Guide</a>
   <a href="{prefix}language.html">Language</a>
   <a href="{prefix}cli.html">CLI</a>
+  <a href="{prefix}delegation-coordinator.html">Coordinator</a>
   <a href="{prefix}artifact-certificates.html">Certificates</a>
   <a href="{prefix}desktop.html">Desktop</a>
   <a href="{prefix}proof-stack.html">Proof Stack</a>

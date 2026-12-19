@@ -96,7 +96,7 @@ proved for every run:
 - **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
 - **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
 - **Full-stack web & native desktop apps**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3), reactive browser clients whose DOM is derived directly from proved facts, Cloudflare Workers deployments, and native Windows/macOS/Linux desktop apps (`ol-desktop`).
-- **Delegation & permission down-scoping**: Coordinate multiple `ol` services, tools, or agents via `olcoord`, proving capability narrowing and shared budget enforcement across call chains.
+- **Delegation & permission down-scoping**: Coordinate multiple `ol` services, tools, or agents via [`olcoord`](docs/delegation-coordinator.md), proving capability narrowing, shared ancestor budgets, and cascading revocation across call chains.
 - **Sandbox admission & certified WebAssembly**: Prove worst-case per-tick CPU/memory bounds for untrusted code, and emit portable `.wasm` + `.olcert` artifacts (both single-tick `ol-tick-proved-v1` and cross-tick carried `ol-carried-proved-v1`) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
 - **Standard library & editor tooling**: 11 `std/*.ol` modules (text, money, JSON, WebSockets, rate limiting, terminal emulation, syntax highlighting, source policies, desktop/headless interfaces), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
 
@@ -165,6 +165,7 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
 | [docs/cli.md](docs/cli.md) | CLI commands (`ol`, `olverify`, `olcoord`, `ol-desktop`) and environment variables |
 | [docs/library.md](docs/library.md) | Standard library (`std/*.ol`) |
 | [docs/artifact-certificates.md](docs/artifact-certificates.md) | Single-tick and cross-tick Wasm artifact certificates |
+| [docs/delegation-coordinator.md](docs/delegation-coordinator.md) | Verified delegation authority coordinator (`olcoord`): quickstart, API, and proofs |
 | [docs/desktop.md](docs/desktop.md) | Building and packaging native desktop apps (`ol-desktop`) |
 | [docs/index.html](docs/index.html) | Interactive browser tour & playground |
 | [docs/proof-stack.html](docs/proof-stack.html) | Visual guide to the Rocq proof stack |

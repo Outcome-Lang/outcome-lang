@@ -1,11 +1,15 @@
 # Two OL programs sharing delegated authority
 
-Run from the repository root, after building the extracted coordinator and OL:
+For the full `olcoord` quickstart, genesis schema, HTTP/RFC 8693 API reference,
+and proof boundary, see
+[docs/delegation-coordinator.md](../../docs/delegation-coordinator.md).
+
+Run from the repository root with installed `olcoord` and `ol` (or point to
+`runtime/_build/default/coordinator/olcoord.exe` and
+`runtime/_build/default/bin/ol.exe` when running from a source build):
 
 ```sh
-python3 examples/delegation/demo.py \
-  runtime/_build/default/coordinator/olcoord.exe \
-  runtime/_build/default/bin/ol.exe
+python3 examples/delegation/demo.py "$(which olcoord)" "$(which ol)"
 ```
 
 The host runner creates temporary credentials and a root grant with a shared
