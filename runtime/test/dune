@@ -14,13 +14,6 @@
  (modules codestyles_checks)
  (libraries oc_core ollang zarith unix))
 
-; App integration test, opt-in because runtime_config.ol is generated at build.
-(executable
- (name cadence_checks)
- (modules cadence_checks)
- (enabled_if (= %{env:OL_CADENCE_TEST=0} 1))
- (libraries ollang oc_core ol_page_cache unix zarith))
-
 (test
  (name desktop_page_cache)
  (modules desktop_page_cache)

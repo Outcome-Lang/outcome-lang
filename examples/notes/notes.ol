@@ -82,14 +82,16 @@ response_header(rid, "Set-Cookie", "sid=; Max-Age=0; Path=/") :- request(rid, "P
 
 // ---------- pages ----------
 
-view rows(rid: int, items: list<(int, str)>)
-rows(rid, collect((id, t))) :- shown(rid, id, _, t).
+type NoteRow = (id: int, body: str).
+view rows(rid: int, items: list<NoteRow>)
+rows(rid, collect((id: id, body: t))) :- shown(rid, id, _, t).
 
 fn item(id: int, t: str) =
   "<li>" ++ text(t) ++ " <form method=\"post\" action=\"/delete\"><input type=\"hidden\" name=\"id\" value=\""
   ++ text(show(id)) ++ "\"><button>delete</button></form></li>".
 
-fn list(items: list<(int, str)>) = join(fold items from nil<html> with (r, acc) => item(r.0, r.1) :: acc).
+fn render_items(items: list<NoteRow>) =
+  join(fold items from nil<html> with (r, acc) => item(r.id, r.body) :: acc).
 
 fn page(user: str, body: html) =
   "<!doctype html><meta charset=\"utf-8\"><title>notes</title><h1>notes</h1><p>signed in as "
@@ -101,7 +103,7 @@ fn signin_page() =
   raw("<!doctype html><meta charset=\"utf-8\"><title>notes</title><h1>notes</h1>")
   ++ "<form method=\"post\" action=\"/login\"><input name=\"name\" maxlength=\"32\" placeholder=\"your name\"><button>sign in</button></form>".
 
-response(rid, 200, "text/html; charset=utf-8", page(u, list(items))) :-
+response(rid, 200, "text/html; charset=utf-8", page(u, render_items(items))) :-
   request(rid, "GET", "/"), viewer(rid, u), rows(rid, items).
 response(rid, 200, "text/html; charset=utf-8", page(u, "")) :-
   request(rid, "GET", "/"), viewer(rid, u), not rows(rid, _).

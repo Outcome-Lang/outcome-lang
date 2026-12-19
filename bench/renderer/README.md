@@ -63,8 +63,7 @@ startup peak memory, input latency, scrolling speed or playback performance.
 ## Reproduce
 
 Prerequisites: this repo's native Windows OCaml/MinGW/Python toolchain, WebView2,
-and current Cadence snapshots produced by `cadence_checks.exe` (see the
-[app verification guide](../../examples/spotify/README.md#verification-without-desktop-control)).
+and archived Cadence snapshots extracted from commit `6ade355`.
 Run from the repo root. The generated fixtures and binaries stay in ignored
 `scratch/cadence-renderer-bench`.
 

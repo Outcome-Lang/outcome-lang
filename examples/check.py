@@ -5,9 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -26,8 +24,7 @@ def inventory():
     sources = {
         path.relative_to(EXAMPLES).as_posix()
         for path in EXAMPLES.rglob("*.ol")
-        if path.name != "runtime_config.ol"
-        and not ignored_dirs.intersection(path.relative_to(EXAMPLES).parts)
+        if not ignored_dirs.intersection(path.relative_to(EXAMPLES).parts)
     }
     if len(ENTRIES) != len(CATALOG):
         raise ValueError("duplicate entry points in catalog.json")
@@ -57,7 +54,7 @@ def main():
         return 0
     compiler = args.ol.resolve()
     if not compiler.is_file():
-        parser.error(f"compiler not found: {compiler}; build with bash ol.sh check examples/todo/todo.ol first")
+        parser.error(f"compiler not found: {compiler}; build runtime/bin/ol.exe or pass --ol PATH")
 
     failures = []
     env = dict(os.environ, OL_STD=str(ROOT / "std"))
@@ -85,22 +82,11 @@ def main():
             for warning in warnings:
                 print(f"  {warning}", flush=True)
 
-    with tempfile.TemporaryDirectory(prefix="ol-example-check-") as temporary:
-        desktop = Path(temporary) / "spotify"
-        desktop.mkdir()
-        # Never require or overwrite a developer's generated runtime_config.ol.
-        # This configuration is only compiled; its external command is not run.
-        for name in ("spoltify.ol", "protocol.ol", "shell.html", "transport.js", "assets/spoltify.png"):
-            destination = desktop / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(EXAMPLES / "spotify" / name, destination)
-        (desktop / "runtime_config.ol").write_text('fn adapter_command() = "python3 bridge.py".\n', encoding="utf-8")
-        for entry, companions in ENTRIES.items():
-            label = entry + (" + " + ", ".join(companions) if companions else "")
-            source = desktop / "spoltify.ol" if entry == "spotify/spoltify.ol" else EXAMPLES / entry
-            check(label, source)
-        for entry in SANDBOX:
-            check(entry + " [sandbox]", EXAMPLES / entry, ("--sandbox",))
+    for entry, companions in ENTRIES.items():
+        label = entry + (" + " + ", ".join(companions) if companions else "")
+        check(label, EXAMPLES / entry)
+    for entry in SANDBOX:
+        check(entry + " [sandbox]", EXAMPLES / entry, ("--sandbox",))
 
     print(f"{len(covered)} OL sources covered; {len(failures)} failed checks.", flush=True)
     return bool(failures)

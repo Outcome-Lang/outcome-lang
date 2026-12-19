@@ -8,8 +8,11 @@ fn count_votes(s: str, start: int, choice: int) = stack bins[10] {
   return bins[choice].
 }.
 
-input request(rid: int, method: str, path: str)
-output response(rid: int, status: int, ctype: str, body: str)
-key response(rid).
-answers request(rid) by response(rid).
+input request(rid: int, method: str, path: str) {
+  answers rid by response(rid).
+}
+output response(rid: int, status: int, ctype: str, body: str) {
+  key rid.
+}
+
 response(rid, 200, "text/plain", show(count_votes(path, 1, 1))) :- request(rid, _, path).

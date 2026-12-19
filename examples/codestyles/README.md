@@ -10,7 +10,7 @@ these conventions throughout your own project, remove the `in_example` guards
 and make the copy paths relative to your project root.
 
 ```sh
-bash ol.sh check examples/codestyles/main.ol --strict
+ol check examples/codestyles/main.ol --strict
 ```
 
 [main.ol](main.ol) references text in [copy/en/settings.ol](copy/en/settings.ol).

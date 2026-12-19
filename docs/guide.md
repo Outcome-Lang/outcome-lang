@@ -172,6 +172,6 @@ a failed proof to distinguish a faulty rule from an outdated contract.
   and a checked client whose page is derived from facts.
 - [range](../examples/range/nearby.ol): contracts rejecting an invalid input batch
   before any rule runs, and spatial joins.
-- [ports](../examples/ports/words.ol): asynchronous replies and a proved deadline.
+- [deadlines](../examples/deadlines/jobs.ol): host clock and a proved `eventually` deadline.
 - [All examples](../examples/README.md): modules, partitions, egress, record folds,
-  custom widgets, and desktop application structure.
+  and desktop application structure.

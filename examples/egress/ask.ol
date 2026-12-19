@@ -13,10 +13,10 @@
 // The API key is not an OL value: the host's net port adds it to the header.
 // `ol check --sandbox` proves this policy (theories/Flow.v).
 //
-// Run it with the mock service in this directory (in one container, so the
-// net port can reach the mock on localhost):
-//   python3 mock.py &
-//   ANSWER_KEY=sk-test-123 ol run ask.ol --port 8798 --sandbox \
+// Run locally with the mock service in this directory:
+//   python3 examples/egress/mock.py &
+//   ANSWER_KEY=sk-test-123 OL_NET_ALLOW_PRIVATE=1 OL_NET_ALLOW_HTTP_SECRETS=1 \
+//     ol run examples/egress/ask.ol --port 8798 --sandbox \
 //     --secret ANSWER_KEY=localhost:8799 --state-facts 100 --input-facts 32 --value-size 2048
 // These small demo quotas keep its proved worst-case tick cost within the
 // sandbox budget; the defaults are too large for this rendered history.

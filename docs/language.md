@@ -1365,7 +1365,7 @@ A limit is checked on what every tick commits. Outside a sandbox, a tick that wo
 past it is rolled back, like one that breaks a `checked` outcome. In a sandbox it is part
 of the state's quota (below). A sandboxed server's tick bound counts the relation's facts
 as at most the limit, not the whole quota, so a limit lowers the bound. A program can
-stay under its limit in its own rules, as `examples/pad/pad.ol` does: `count(count()) :-
+stay under its limit in its own rules: `count(count()) :-
 line(_, _).` and `full() :- count(n), n >= 500.`, and a new line only when `not full()`.
 
 Two outcomes are about the next state, and are checked on every tick (the static
@@ -1566,8 +1566,8 @@ What helps a proof go through:
   exist.
 
 Examples:
-- `examples/ports/words.ol`: every note waiting for its word count gets one, or is marked
-  uncounted, within 10 s, whatever the port does.
+- `examples/deadlines/jobs.ol`: every queued job either completes or times out within
+  10 s on the host clock.
 - In a multi-room lobby app: every lobby's results screen moves on by its deadline
   (`eventually stage(l, "results", r, e), e > 0 => go(l, _) || closing(l) by e on clock.`).
 
@@ -2201,10 +2201,10 @@ keeps the client's properties.
 Any failure is an error, and it names the rule whose condition the sender's properties
 decide neither way.
 
-`examples/voxel/voxel.ol` is a multiplayer voxel world built this way: joins, edits and
-chat are rules, edits persist in SQLite, and the browser client is embedded in the
-program. Run it with
-`ol run examples/voxel/voxel.ol --port 8790 --db examples/voxel/voxel.sqlite`.
+`examples/todo_live/todo_live.ol` is a live multi-tab todo app built this way: state
+persists in SQLite, every open page receives an exact replica of `todo`, and the browser
+client is embedded in the program. Run it with
+`ol run examples/todo_live/todo_live.ol --port 8790 --db todo_live.sqlite`.
 
 ## Developing
 
@@ -3054,8 +3054,7 @@ before it draws. The program gives a widget its data as attributes; the widget r
 what happens with `this.dispatchEvent(new CustomEvent("ol", {bubbles: true, composed:
 true, detail: {name, value}}))`, which becomes the fact `widget(rid, kind, key, name,
 value)` for the element ol drew it as (one per tick). A widget draws inside its own shadow
-root: ol-dom.js owns the element's children. `examples/pad` is a shared drawing pad: the
-strokes are server state shared with every connection, drawn by a canvas widget.
+root: ol-dom.js owns the element's children.
 
 ### TypeScript clients
 

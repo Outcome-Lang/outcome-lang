@@ -11,7 +11,7 @@ An OL desktop app is built from the exact same declarative model as an OL web ap
 ### 1. Build a `.olapp` bundle
 
 ```sh
-ol build examples/spotify/spoltify.ol spoltify.olapp --strict
+ol build examples/desktop/notes.ol notes.olapp --strict
 ```
 
 A `.olapp` file is portable across operating systems — it contains the compiled program, its proved metadata, HTML shell, optional app icon, and optional terminal model.
@@ -19,7 +19,7 @@ A `.olapp` file is portable across operating systems — it contains the compile
 ### 2. Run the app natively
 
 ```sh
-ol-desktop spoltify.olapp
+ol-desktop notes.olapp
 ```
 
 Useful development flags:

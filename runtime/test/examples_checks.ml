@@ -139,19 +139,49 @@ let range () =
      event 403 "move" [z 1; z 2; z 3] @ [fact "move" [z 403; z 1; z 4; z 5]]]
 
 let deadlines () =
-  let p = load "ports/words.ol" in
-  let next, _ = step p [] (request 500 "POST" "/notes" ["text", "two words"] @ [fact "time" [z 500; z 100]]) in
+  let p = load "deadlines/jobs.ol" in
+  let next, out = step p [] (request 500 "POST" "/jobs" ["title", "index docs"] @ [fact "time" [z 500; z 100]]) in
+  status 303 out;
   let clock id time = event id "clock" [] @ [fact "time" [z id; z time]] in
   let pending, _ = step p next (clock 501 10099) in
   require "waits until the deadline" (rows "waiting" pending = [[z 500; z 100]]);
   let expired, _ = step p pending (clock 502 10100) in
-  require "deadline records an uncounted result" (rows "waiting" expired = [] && rows "uncounted" expired = [[z 500]]);
-  let late, _ = step p expired (event 503 "counted" [z 500; z 2]) in
-  require "late replies cannot overwrite the deadline outcome" (rows "words" late = []);
-  let counted, _ = step p next (event 504 "counted" [z 500; z 2]) in
-  require "timely reply completes waiting" (rows "waiting" counted = [] && rows "words" counted = [[z 500; z 2]]);
-  let retained, _ = step p counted (request 505 "GET" "/" []) in
-  require "completed result survives unrelated requests" (C.db_eqb counted retained)
+  require "deadline records a timeout" (rows "waiting" expired = [] && rows "timed_out" expired = [[z 500]]);
+  let late, late_out = step p expired (request 503 "POST" "/jobs/500/done" []) in
+  status 409 late_out;
+  require "late completion cannot overwrite timeout" (rows "completed" late = []);
+  let done_, done_out = step p next (request 504 "POST" "/jobs/500/done" []) in
+  status 303 done_out;
+  require "timely completion finishes waiting" (rows "waiting" done_ = [] && rows "completed" done_ = [[z 500]]);
+  let retained, _ = step p done_ (request 505 "GET" "/" []) in
+  require "completed job survives unrelated requests" (C.db_eqb done_ retained)
+
+let ports () =
+  let p = load "ports/words.ol" in
+  let next, out = step p [] (request 510 "POST" "/notes" ["text", "two words"] @ [fact "time" [z 510; z 100]]) in
+  status 303 out;
+  require "post emits count command to port" (rows "count" out = [[z 510; z 510; s "two words"]]);
+  let counted, _ = step p next (event 511 "counted" [z 510; z 2]) in
+  require "port reply completes waiting" (rows "waiting" counted = [] && rows "words" counted = [[z 510; z 2]]);
+  let clock id time = event id "clock" [] @ [fact "time" [z id; z time]] in
+  let expired, _ = step p next (clock 512 10100) in
+  require "stalled port times out to uncounted" (rows "waiting" expired = [] && rows "uncounted" expired = [[z 510]])
+
+let desktop () =
+  let p = load "desktop/notes.ol" in
+  let state = ref p.Elab.init in
+  let tick inputs =
+    let next, out = step p !state inputs in state := next; out in
+  ignore (tick [fact "tick" [z 900]; fact "click" [z 900; s "theme"; z 0]]);
+  require "theme toggles to light" (rows "appearance" !state = [[b false]]);
+  ignore (tick [fact "tick" [z 901]; fact "submitted" [z 901; s "new"; z 0]; fact "field" [z 901; s "title"; s "Ship clean samples"]]);
+  require "new note added" (List.exists (function [C.VInt id; C.VStr t; C.VBool false] -> Z.to_int id = 901 && t = "Ship clean samples" | _ -> false) (rows "note" !state));
+  ignore (tick [fact "tick" [z 902]; fact "click" [z 902; s "clear"; z 0]]);
+  require "clear removes completed init note only" (List.length (rows "note" !state) = 2);
+  let out = tick [fact "tick" [z 903]; fact "click" [z 903; s "pick"; z 0]] in
+  require "pick emits pick_folder" (rows "pick_folder" out <> []);
+  let out = tick [fact "tick" [z 904]; fact "folder_picked" [z 904; z 903; s "/tmp/notes"]] in
+  require "picked folder stored and notified" (rows "folder" !state = [[s "/tmp/notes"]] && rows "notify" out <> [])
 
 let epochs () =
   let p = load "epochs/epochs.ol" in
@@ -269,7 +299,7 @@ let () =
   Server.quiet := true;
   List.iter (fun (name, test) -> test (); Printf.printf "examples: %s passed\n%!" name)
     ["todo routes and guide exercise", todo; "money and cart", shop; "session isolation", notes;
-     "spatial input contracts", range; "port deadlines", deadlines; "record folds", epochs;
+     "spatial input contracts", range; "job deadlines", deadlines; "port contracts and deadlines", ports; "desktop notes", desktop; "record folds", epochs;
      "sandbox feedback and private state", sandbox_feedback;
      "recursive access", access; "nominal shipping quotes", shipping;
      "owned drafts", projects; "stored schema migration", migration; "bounded digests", digest]

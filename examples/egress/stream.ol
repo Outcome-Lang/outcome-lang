@@ -18,11 +18,10 @@
 // it may depend on (stop when ...): here the stream's own events. A stop
 // that depended on anything else would not compile (theories/Flow.v).
 //
-// Run it with the mock service in this directory (in one container, so the
-// net port can reach the mock on localhost):
-//   python3 mock.py &
-//   ANSWER_KEY=sk-test-123 ol run stream.ol --port 8797
-// then: curl -d topic=rain localhost:8797/tell; curl localhost:8797/
+// Run locally with the mock service in this directory:
+//   python3 examples/egress/mock.py &
+//   ANSWER_KEY=sk-test-123 ol run examples/egress/stream.ol --port 8797
+// Then: curl -d topic=rain http://127.0.0.1:8797/tell && curl http://127.0.0.1:8797/
 // The topic "forever" never ends by itself: the program closes it.
 
 input  request(rid: int, method: str, path: str)
@@ -94,10 +93,11 @@ state_of(id, "telling") :- asked(id, _), not ended(id, _), not closed(id).
 view line(rid: int, id: int, text: str)
 line(rid, id, topic ++ " [" ++ st ++ "]: " ++ words) :- request(rid, "GET", "/"), asked(id, topic), state_of(id, st), story(id, words).
 line(rid, id, topic ++ " [" ++ st ++ "]: ") :- request(rid, "GET", "/"), asked(id, topic), state_of(id, st), not story(id, _).
-view page(rid: int, lines: list<(int, str)>)
-page(rid, collect((id, text))) :- line(rid, id, text).
+type StoryLine = (id: int, text: str).
+view page(rid: int, lines: list<StoryLine>)
+page(rid, collect((id: id, text: text))) :- line(rid, id, text).
 
-fn render(lines: list<(int, str)>) = fold lines from "" with (x, acc) => acc ++ x.1 ++ "\n".
+fn render(lines: list<StoryLine>) = fold lines from "" with (x, acc) => acc ++ x.text ++ "\n".
 
 response(rid, 200, "text/plain", render(lines)) :- request(rid, "GET", "/"), page(rid, lines).
 response(rid, 200, "text/plain", "no stories yet\n") :- request(rid, "GET", "/"), not page(rid, _).

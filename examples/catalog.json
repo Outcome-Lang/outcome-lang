@@ -49,6 +49,16 @@
     ]
   },
   {
+    "path": "deadlines/jobs.ol",
+    "host": "http",
+    "features": [
+      "deadlines",
+      "eventually",
+      "clock",
+      "routes"
+    ]
+  },
+  {
     "path": "delegation/client_a.ol",
     "host": "http",
     "features": [
@@ -67,6 +77,16 @@
       "explicit commit"
     ],
     "sandbox": true
+  },
+  {
+    "path": "desktop/notes.ol",
+    "host": "desktop",
+    "features": [
+      "desktop effects",
+      "parts",
+      "with",
+      "state-only pages"
+    ]
   },
   {
     "path": "digest/digest.ol",
@@ -120,7 +140,8 @@
     "features": [
       "module instances",
       "relation remapping",
-      "rate limits"
+      "rate limits",
+      "routes"
     ]
   },
   {
@@ -177,25 +198,13 @@
     ]
   },
   {
-    "path": "pad/pad.ol",
-    "host": "browser",
-    "features": [
-      "widgets",
-      "shared state",
-      "ordered strokes"
-    ],
-    "companions": [
-      "pad/pad_client.ol"
-    ]
-  },
-  {
     "path": "ports/words.ol",
     "host": "http",
     "features": [
       "process ports",
+      "foreign contracts",
       "correlation",
-      "eventually",
-      "deadlines"
+      "eventually"
     ]
   },
   {
@@ -236,18 +245,6 @@
     ]
   },
   {
-    "path": "spotify/spoltify.ol",
-    "host": "desktop",
-    "features": [
-      "desktop effects",
-      "packet normalization",
-      "bounded caching"
-    ],
-    "companions": [
-      "spotify/protocol.ol"
-    ]
-  },
-  {
     "path": "textproc/csi.ol",
     "host": "http",
     "features": [
@@ -277,18 +274,6 @@
     ],
     "companions": [
       "todo_live/todo_live_client.ol"
-    ]
-  },
-  {
-    "path": "voxel/voxel.ol",
-    "host": "browser",
-    "features": [
-      "shared state",
-      "cross-program proofs",
-      "widgets"
-    ],
-    "companions": [
-      "voxel/voxel_client.ol"
     ]
   }
 ]
