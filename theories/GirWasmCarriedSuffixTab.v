@@ -811,16 +811,18 @@ Hypothesis library_footprints : lib_okF alloc L.
 (** Instance contract: no in-place insertion instance. Supplied by
     [proved_lib] and [proved_lib_st] (their [pl_inst] refuses [PInsRows]). *)
 Hypothesis insertion_none : no_insertion L.
+Section TabSuffixMode.
+Variable use_ins : bool.
 (** Generated step: every next table is an array. Supplied by genh's
     structure (a next table is [XGlob] of a [PArr] definition) and the
     library's [PArr] instances returning [YA]. *)
-Hypothesis step_tables_arrays : forall q p, step_pre L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true.
+Hypothesis step_tables_arrays : forall q p, step_pre_b use_ins L q -> plan_static L q p -> forallb isYA (cp_tgs p) = true.
 (** The prefix's provenance at its end ([prefix_tables]): the arrays were
     allocated during the step, apart, and no other value's or output's
     representation (cells or string payloads) lies in them. Supplied by
     allocation-order freshness of the [PArr]/merge results and the
     payload-only footprint simulation of the prefix. *)
-Hypothesis step_prefix_tables : forall q p F s st hp G vs ws, step_pre L q -> plan_static L q p ->
+Hypothesis step_prefix_tables : forall q p F s st hp G vs ws, step_pre_b use_ins L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
   gevals G [] (cp_es p) = Some vs -> st = rev ws ->
@@ -831,8 +833,8 @@ Hypothesis step_prefix_tables : forall q p F s st hp G vs ws, step_pre L q -> pl
 (** The suffix's boundary, and its frame ([suffix_frame]: the
     keep-view variant's step reads its tables' step-start rows below
     the arena's top through it). *)
-Theorem step_suffix_save_tab_fr :
-  forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+Theorem step_suffix_save_tab_fr_b :
+  forall q p F s st, step_pre_b use_ins L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     (st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
@@ -1432,28 +1434,33 @@ Proof.
         - intros k tk Ek x Lx Hx. destruct (TabG k tk Ek) as (v & _ & Lo & _). left. lia. }
 Qed.
 
-Theorem step_suffix_save_tab : pinsrows_frame L -> pinsrows_frameF L ->
-  forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+Theorem step_suffix_save_tab_b : pinsrows_frame L -> pinsrows_frameF L ->
+  forall q p F s st, step_pre_b use_ins L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
       suffix_bound q p rd rows h hp s').
 Proof.
   intros _ _ q p F s st Pre Static Prefix Reach.
-  eapply wp_mono; [| exact (step_suffix_save_tab_fr q p F s st Pre Static Prefix Reach)].
+  eapply wp_mono; [| exact (step_suffix_save_tab_fr_b q p F s st Pre Static Prefix Reach)].
   intros s' st' [H _]. exact H.
 Qed.
 
-Timeout 300 Print Assumptions step_suffix_save_tab_fr.
-Timeout 300 Print Assumptions step_suffix_save_tab.
+Timeout 300 Print Assumptions step_suffix_save_tab_fr_b.
+Timeout 300 Print Assumptions step_suffix_save_tab_b.
 
-(** [step_gst_sound] for [L], every premise of the assembly supplied: the
+(** [step_gst_sound_b] for [L], every premise of the assembly supplied: the
     insertion contracts hold vacuously ([insertion_none]). *)
-Definition step_gst_sound_L :=
-  step_gst_sound L (GirWasmLibCongr.lib_ok_ni_of _ _ library_values) (GirWasmLibCongr.lib_okF_ni_of _ _ library_footprints) (ins_frame_none L insertion_none)
-    (ins_frameF_none L insertion_none) step_suffix_save_tab.
+Definition step_gst_sound_L_b :=
+  step_gst_sound_b L (GirWasmLibCongr.lib_ok_ni_of _ _ library_values) (GirWasmLibCongr.lib_okF_ni_of _ _ library_footprints) (ins_frame_none L insertion_none)
+    (ins_frameF_none L insertion_none) use_ins step_suffix_save_tab_b.
 
-Timeout 300 Print Assumptions step_gst_sound_L.
+Timeout 300 Print Assumptions step_gst_sound_L_b.
+End TabSuffixMode.
+
+Definition step_suffix_save_tab_fr := step_suffix_save_tab_fr_b true.
+Definition step_suffix_save_tab := step_suffix_save_tab_b true.
+Definition step_gst_sound_L := step_gst_sound_L_b true.
 
 End TabSuffix.
 

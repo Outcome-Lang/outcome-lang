@@ -18,7 +18,7 @@ During the `0.x` series (starting with **`0.1.0`**):
 | Standard library (`std/*.ol`) | **Stable (0.x)** | Additions are backwards-compatible; monomorphic `lists.ol` may gain generic equivalents post-v0.1 (see [ROADMAP.md](../ROADMAP.md)). |
 | CLI commands (`ol check`, `ol run`, `ol gen wasm`, `ol verify`, `olverify`, `ol build`) | **Stable (0.x)** | Core flags are stable; new flags are additive. |
 | Production HTTP/WebSocket/TLS/SQLite host & `from stored` migrations | **Stable (0.x)** | SQLite schema metadata supports multi-version migrations across upgrades. |
-| Artifact certificates (`ol-tick-proved-v1` & `ol-carried-proved-v1`) | **Versioned** | Every `.olcert` pins its verifier identity hash (`Artifact_identity.value`) and profile name (`ol-tick-proved-v1` or `ol-carried-proved-v1`). Verifiers reject mismatched identities fail-closed. Re-issue artifacts when upgrading `ol` / `olverify`. |
+| Artifact certificates (`ol-carried-proved-v1`) | **Versioned** | Every `.olcert` pins its verifier identity hash (`Artifact_identity.value`) and profile name (`ol-carried-proved-v1`). Verifiers reject mismatched identities fail-closed. Re-issue artifacts when upgrading `ol` / `olverify`. |
 | Desktop host (`ol-desktop`, `std/desktop.ol`, `.olapp`) | **Beta** | Works natively on Windows, macOS, and Linux; `.olapp` binary layout may evolve across minor releases. |
 | Delegation coordinator (`olcoord`) | **Beta** | Loopback-only in v0.1.0; distributed HA transport is planned for a future release. |
 | Experimental Wasm flags (`OL_WASM_SKIP`, `OL_WASM_DELTA`, `OL_WASM_EXTREMA`, `OL_WASM_SYMBOLS`, `OL_WASM_LIB=bench`) | **Experimental** | Intended for performance research and benchmarking; never accepted by `ol gen wasm` / `olverify`. |

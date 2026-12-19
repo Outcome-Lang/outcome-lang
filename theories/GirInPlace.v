@@ -176,8 +176,8 @@ Proof.
   constructor; [exact IH |]. rewrite Forall_forall in *. intros y Hy. apply filter_In in Hy as [Hy _]. exact (F y Hy).
 Qed.
 
-Lemma cgh_next_ok : forall C rs hs s acc s' nexts,
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+Lemma cgh_next_b_ok : forall use_ins C rs hs s acc s' nexts,
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   exists ds tl, gs_defs s' = gs_defs s ++ ds /\ gs_ng s' = gs_ng s + length ds /\ gs_ctx s' = gs_ctx s /\
     nexts = acc ++ tl /\ length tl = length hs /\
     forall G d, length G = gs_ng s -> tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
@@ -188,11 +188,11 @@ Lemma cgh_next_ok : forall C rs hs s acc s' nexts,
       (forall vs, In (h, vs) d <-> In vs cvs \/ In vs ivs) ->
       exists e, nth_error tl j = Some e /\ next_entry_h rs d h ts cvs Gf e.
 Proof.
-  intros C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Hc; cbn [cgh_next] in Hc.
+  intros use_ins C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Hc; cbn [cgh_next_b] in Hc.
   - injection Hc as <- <-. exists [], []. rewrite !app_nil_r, PeanoNat.Nat.add_0_r. repeat split; auto.
     intros G d _ _ _ _ G' _ Gf _ j h c i ts cs cvs ivs Hj. destruct j; discriminate.
   - destruct (tyof C h) as [ts|] eqn:Hts; [| discriminate]. cbn [obind] in Hc.
-    destruct (existsb (copy_n (length ts)) (rules_of rs h)) eqn:Hcp.
+    destruct (use_ins && existsb (copy_n (length ts)) (rules_of rs h)) eqn:Hcp.
     + (* a copy rule: the carried table with the rows it gains *)
       destruct (cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) (rules_of rs h)) XNil)
         as [da|] eqn:Hda; [| discriminate]. cbn [obind] in Hc.
@@ -236,7 +236,7 @@ Proof.
           destruct (in_dec (list_eq_dec value_eq_dec) vs cvs); cbn; intuition discriminate. }
         (* the copy rule's rows are h's facts *)
         assert (Hcopy : forall vs, In (h, vs) d -> nfacts rs d h vs).
-        { intros vs Hvs. apply existsb_exists in Hcp as [r [Hr Hcr]]. exists r. split; [exact Hr |].
+        { intros vs Hvs. apply andb_true_iff in Hcp as [_ Hcp]. apply existsb_exists in Hcp as [r [Hr Hcr]]. exists r. split; [exact Hr |].
           apply (copy_n_out _ r d Hcr). unfold rules_of in Hr. apply filter_In in Hr as [_ E]. apply String.eqb_eq in E.
           split; [exact Hvs |]. split; [exact (eq_sym E) |].
           apply (Ha h ts (h, vs) Hts). unfold slice. apply filter_In. split; [exact Hvs | apply String.eqb_refl]. }
@@ -329,15 +329,28 @@ Proof.
         -- apply nth_error_app_l, HGi.
 Qed.
 
+Lemma cgh_next_ok : forall C rs hs s acc s' nexts,
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  exists ds tl, gs_defs s' = gs_defs s ++ ds /\ gs_ng s' = gs_ng s + length ds /\ gs_ctx s' = gs_ctx s /\
+    nexts = acc ++ tl /\ length tl = length hs /\
+    forall G d, length G = gs_ng s -> tabs_ok G C d -> arity_ok C d -> StronglySorted flt d ->
+    forall G', run_defs G ds = Some G' -> forall Gf, (exists x, Gf = G' ++ x) ->
+    forall j h c i ts cs cvs ivs, nth_error hs j = Some (h, (c, i)) -> tyof C h = Some ts ->
+      nth_error G c = Some (GA cs) -> all_some (map row_args cs) = Some cvs -> StronglySorted rlt cvs ->
+      nth_error G i = Some (raw_rows ivs) -> StronglySorted rlt ivs ->
+      (forall vs, In (h, vs) d <-> In vs cvs \/ In vs ivs) ->
+      exists e, nth_error tl j = Some e /\ next_entry_h rs d h ts cvs Gf e.
+Proof. exact (cgh_next_b_ok true). Qed.
+
 (** ** The theorem *)
 
-Theorem genh_tick_spec : forall fuel p g tabs s inputs tabs' a dl outs,
-  genh fuel p = Some g -> crep p tabs s ->
+Theorem genh_b_tick_spec : forall use_ins fuel p g tabs s inputs tabs' a dl outs,
+  genh_b use_ins fuel p = Some g -> crep p tabs s ->
   genc_tick g tabs inputs = Some (tabs', a, dl, outs) ->
   exists s', tick fuel p s inputs = Some (s', outs) /\ crep p tabs' s' /\ a = fresh s' s /\ dl = fresh s s'.
 Proof.
-  intros fuel p g tabs s inputs tabs' a dl outs Hg [Ltabs [Ss [Hsr Hst]]] Hr.
-  unfold genh in Hg.
+  intros use_ins fuel p g tabs s inputs tabs' a dl outs Hg [Ltabs [Ss [Hsr Hst]]] Hr.
+  unfold genh_b in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel) eqn:Hok; [| discriminate].
   cbn [negb] in Hg.
   apply andb_true_iff in Hok as [Hok Hfuel]. apply andb_true_iff in Hok as [Hwf Hrs]. apply PeanoNat.Nat.ltb_lt in Hfuel.
@@ -368,7 +381,7 @@ Proof.
   set (s0 := mk_gstate encs (n + k + n) C0) in *.
   destruct (cg_strata fuel s0 (strata p)) as [s1|] eqn:Hs1; [| discriminate]. cbn [obind] in Hg.
   set (hs := combine states (combine (seq n k) sins)) in *.
-  destruct (cgh_next (gs_ctx s1) (next_rules p) hs s1 []) as [[s2 nexts]|] eqn:Hs2; [| discriminate].
+  destruct (cgh_next_b use_ins (gs_ctx s1) (next_rules p) hs s1 []) as [[s2 nexts]|] eqn:Hs2; [| discriminate].
   cbn [obind] in Hg.
   destruct (all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs0)) as [outt|] eqn:Hout;
@@ -383,7 +396,7 @@ Proof.
   assert (LGr0 : length Gr0 = n) by (unfold Gr0; rewrite !length_map; reflexivity).
   assert (LGin : length Gin = n + k) by (unfold Gin; rewrite length_app, LGr0, Ltabs; reflexivity).
   destruct (cg_strata_ok fuel (strata p) s0 s1 Hfuel Hs1) as [ds1 [Hds1 [Hng1 [Hty1 [Hdom1 Hsem1]]]]].
-  destruct (cgh_next_ok (gs_ctx s1) (next_rules p) hs s1 [] s2 nexts Hs2) as [ds2 [tl [Hds2 [Hng2 [Hctx2 [Hn [Ltl Hsem2]]]]]]].
+  destruct (cgh_next_b_ok use_ins (gs_ctx s1) (next_rules p) hs s1 [] s2 nexts Hs2) as [ds2 [tl [Hds2 [Hng2 [Hctx2 [Hn [Ltl Hsem2]]]]]]].
   cbn [app] in Hn. subst nexts.
   rewrite Hds2, Hds1 in Hr. cbn [gs_defs s0] in Hr. rewrite !run_defs_app in Hr.
   destruct (run_defs Gin encs) as [G1|] eqn:HG1; [| discriminate].
@@ -591,9 +604,15 @@ Proof.
     + intros [H1 H2]. split; [exact (Hsr' _ H1) | auto].
 Qed.
 
+Theorem genh_tick_spec : forall fuel p g tabs s inputs tabs' a dl outs,
+  genh fuel p = Some g -> crep p tabs s ->
+  genc_tick g tabs inputs = Some (tabs', a, dl, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ crep p tabs' s' /\ a = fresh s' s /\ dl = fresh s s'.
+Proof. exact (genh_b_tick_spec true). Qed.
+
 (** ** Loading and dumping (the same programs as [genc]'s) *)
 
-Lemma genh_shape : forall fuel p g, genh fuel p = Some g ->
+Lemma genh_b_shape : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   exists tys stys, all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r)) (rsort (map rname (decls p)))) = Some tys /\
     all_some (map (lookup tys) (states_of p)) = Some stys /\ gk_states g = states_of p /\
     rstrict (rsort (map rname (decls p))) = true /\
@@ -601,7 +620,7 @@ Lemma genh_shape : forall fuel p g, genh fuel p = Some g ->
                          (XTup (map XGlob (seq (length (states_of p)) (length (states_of p))))) /\
     gk_dump g = mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 (length (states_of p))) stys))).
 Proof.
-  intros fuel p g Hg. unfold genh in Hg.
+  intros use_ins fuel p g Hg. unfold genh_b in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel) eqn:Hok; [| discriminate].
   cbn [negb] in Hg. apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [_ Hrs].
   destruct (all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r)) (rsort (map rname (decls p)))))
@@ -612,19 +631,28 @@ Proof.
   cbn [obind] in Hg.
   match type of Hg with context [cg_strata ?f ?s0 ?ss] => destruct (cg_strata f s0 ss) as [s1|]; [| discriminate] end.
   cbn [obind] in Hg.
-  match type of Hg with context [cgh_next ?C ?rs ?hs ?s ?a] => destruct (cgh_next C rs hs s a) as [[s2 nexts]|]; [| discriminate] end.
+  match type of Hg with context [cgh_next_b ?u ?C ?rs ?hs ?s ?a] => destruct (cgh_next_b u C rs hs s a) as [[s2 nexts]|]; [| discriminate] end.
   cbn [obind] in Hg.
   match type of Hg with context [all_some ?l] => destruct (all_some l) as [outt|]; [| discriminate] end.
   cbn [obind] in Hg. injection Hg as <-.
   exists tys, stys. repeat split; auto.
 Qed.
 
-Theorem genh_load_spec : forall fuel p g s tabs,
-  genh fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+Lemma genh_shape : forall fuel p g, genh fuel p = Some g ->
+  exists tys stys, all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r)) (rsort (map rname (decls p)))) = Some tys /\
+    all_some (map (lookup tys) (states_of p)) = Some stys /\ gk_states g = states_of p /\
+    rstrict (rsort (map rname (decls p))) = true /\
+    gk_load g = mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 (length (states_of p))) stys))
+                         (XTup (map XGlob (seq (length (states_of p)) (length (states_of p))))) /\
+    gk_dump g = mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 (length (states_of p))) stys))).
+Proof. exact (genh_b_shape true). Qed.
+
+Theorem genh_b_load_spec : forall use_ins fuel p g s tabs,
+  genh_b use_ins fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
   genc_load g s = Some tabs -> crep p tabs s.
 Proof.
-  intros fuel p g s tabs Hg Ss Hsr Hl.
-  destruct (genh_shape fuel p g Hg) as [tys [stys [Htys [Hstys [Hst [Hrs [Hload _]]]]]]].
+  intros use_ins fuel p g s tabs Hg Ss Hsr Hl.
+  destruct (genh_b_shape use_ins fuel p g Hg) as [tys [stys [Htys [Hstys [Hst [Hrs [Hload _]]]]]]].
   set (states := states_of p) in *. set (k := length states) in *.
   assert (SR : StronglySorted slt (rsort (map rname (decls p)))) by exact (rstrict_sorted _ Hrs).
   assert (SS : StronglySorted slt states) by apply (filter_sorted_sub _ _ SR).
@@ -657,11 +685,16 @@ Proof.
     apply nth_error_In in Hj. unfold states, states_of in Hj. apply filter_In in Hj as [Hj _]. exact Hj.
 Qed.
 
-Theorem genh_dump_spec : forall fuel p g tabs s s2,
-  genh fuel p = Some g -> crep p tabs s -> genc_dump g tabs = Some s2 -> s2 = s.
+Theorem genh_load_spec : forall fuel p g s tabs,
+  genh fuel p = Some g -> StronglySorted flt s -> (forall f, In f s -> In (fst f) (states_of p)) ->
+  genc_load g s = Some tabs -> crep p tabs s.
+Proof. exact (genh_b_load_spec true). Qed.
+
+Theorem genh_b_dump_spec : forall use_ins fuel p g tabs s s2,
+  genh_b use_ins fuel p = Some g -> crep p tabs s -> genc_dump g tabs = Some s2 -> s2 = s.
 Proof.
-  intros fuel p g tabs s s2 Hg [Ltabs [Ss [Hsr Hst]]] Hd.
-  destruct (genh_shape fuel p g Hg) as [tys [stys [Htys [Hstys [Hgst [Hrs [_ Hdump]]]]]]].
+  intros use_ins fuel p g tabs s s2 Hg [Ltabs [Ss [Hsr Hst]]] Hd.
+  destruct (genh_b_shape use_ins fuel p g Hg) as [tys [stys [Htys [Hstys [Hgst [Hrs [_ Hdump]]]]]]].
   set (states := states_of p) in *. set (k := length states) in *.
   assert (SR : StronglySorted slt (rsort (map rname (decls p)))) by exact (rstrict_sorted _ Hrs).
   assert (SS : StronglySorted slt states) by apply (filter_sorted_sub _ _ SR).
@@ -688,3 +721,7 @@ Proof.
   apply fsorted_unique; [exact Sf | exact Ss |]. intros f. rewrite If. destruct f as [x vs]. cbn [fst snd].
   split; [intros [_ H]; exact H | intros H; split; [exact (Hsr _ H) | exact H]].
 Qed.
+
+Theorem genh_dump_spec : forall fuel p g tabs s s2,
+  genh fuel p = Some g -> crep p tabs s -> genc_dump g tabs = Some s2 -> s2 = s.
+Proof. exact (genh_b_dump_spec true). Qed.

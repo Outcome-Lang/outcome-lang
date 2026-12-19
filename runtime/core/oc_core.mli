@@ -10198,9 +10198,11 @@ val mem_row : int -> ty list -> ge
 
 val not_in : int -> ty list -> ge -> ge
 
-val cgh_next :
-  cctx -> rule list -> (rel * (int * int)) list -> gstate -> (ge * (ge * ge))
-  list -> (gstate * (ge * (ge * ge)) list) option
+val cgh_next_b :
+  bool -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+  (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option
+
+val genh_b : bool -> int -> prog -> gcodec option
 
 val genh : int -> prog -> gcodec option
 
@@ -10214,7 +10216,11 @@ val tab_ok : int -> int -> int -> ge list -> ge -> bool
 
 val frame_ok : gprog -> int -> int -> bool
 
+val genh_checked_b : bool -> int -> prog -> gcodec option
+
 val genh_checked : int -> prog -> gcodec option
+
+val genh_st_checked : int -> prog -> gcodec option
 
 val states_of : prog -> rel list
 
@@ -11045,6 +11051,7 @@ val cst_after : cst -> db -> db -> cst
 type gkind =
 | KC
 | KH
+| KHS
 | KM
 | KW
 | KD
@@ -12829,19 +12836,15 @@ val cert_cg_stratum :
 val cert_cg_strata :
   rule_oracle -> int -> gstate -> rule list list -> gstate option
 
-val cert_cg_next :
-  rule_oracle -> cctx -> rule list -> rel list -> gstate -> (int * ty list)
-  list -> (gstate * (int * ty list) list) option
+val cert_cgh_next_b :
+  rule_oracle -> bool -> cctx -> rule list -> (rel * (int * int)) list ->
+  gstate -> (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option
 
-val cert_gen : rule_oracle -> int -> prog -> gcode option
+val cert_genh_b : rule_oracle -> bool -> int -> prog -> gcodec option
 
-val cert_cgh_next :
-  rule_oracle -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
-  (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option
+val cert_genh_checked_b : rule_oracle -> bool -> int -> prog -> gcodec option
 
-val cert_genh : rule_oracle -> int -> prog -> gcodec option
-
-val cert_genh_checked : rule_oracle -> int -> prog -> gcodec option
+val cert_genh_st_checked : rule_oracle -> int -> prog -> gcodec option
 
 val cert_cexps :
   wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
@@ -12858,14 +12861,6 @@ val cert_cexp :
 val cert_cdefs :
   prim_lib -> Big_int_Z.big_int -> wasm_oracle -> (gty * int) list -> ge list
   -> cst0 -> (((gty * int) list * instr list) * cst0) option
-
-val cert_ctick :
-  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list -> ty
-  list list -> (func * cst0) option
-
-val cert_compile_tick :
-  wasm_oracle -> prim_lib -> int -> gprog -> ty list list -> ty list list ->
-  wmodule option
 
 val cert_cstep :
   prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list -> ty
@@ -12943,8 +12938,6 @@ val wmodule_dec : wmodule -> wmodule -> bool
 
 val gprog_dec : gprog -> gprog -> bool
 
-val gcode_dec : gcode -> gcode -> bool
-
 val gcodec_dec : gcodec -> gcodec -> bool
 
 type expr_query = { cq_slots : int; cq_positions : int list; cq_term : ctree }
@@ -13000,12 +12993,6 @@ val check_compiler_rows :
 
 val relation_schemas : prog -> rel list -> ty list list option
 
-val check_compiler_roots :
-  prim_lib -> int -> prog -> compiler_table -> gcode -> wmodule -> bool
-
-val check_compiler :
-  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool
-
 val check_carried_compiler_roots :
   prim_lib -> int -> prog -> compiler_table -> gcodec -> wmodule -> bool
 
@@ -13016,7 +13003,11 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_ins : ty list list; wp_sts : ty list list;
                       wp_outs : ty list list; wp_module : wmodule }
 
+val wasm_compile_b : bool -> int -> prog -> wasm_program option
+
 val wasm_compile : int -> prog -> wasm_program option
+
+val wasm_compile_st : int -> prog -> wasm_program option
 
 val saves : int -> int list -> instr list
 
@@ -13218,14 +13209,6 @@ val code_packet : func -> packet option
 val module_packet : wmodule -> packet option
 
 val wasm_bytes_match : wmodule -> char list -> bool
-
-val artifact_translation_check :
-  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> char
-  list -> bool
-
-val artifact_translation_string :
-  prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> string
-  -> bool
 
 val carried_artifact_translation_check :
   int -> prog -> compiler_row list -> gcodec -> wmodule -> char list -> bool

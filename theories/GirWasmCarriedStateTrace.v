@@ -72,9 +72,9 @@ Timeout 300 Print Assumptions definition_event_head.
 
 (** Recover the definition trace from the actual input/prologue/prefix
     execution, and frame it through the compiled output expressions. *)
-Theorem step_definition_events : forall L q p F s st hp G,
+Theorem step_definition_events {gen rep} : forall L q p F s st hp G,
   lib_ok alloc L ->
-  step_pre L q -> plan_static L q p ->
+  step_pre_by gen rep L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
     (gp_defs (gk_step (si_gc q))) = Some G ->
@@ -150,8 +150,8 @@ Qed.
 (** The concrete prefix restores freshness, capacity bounds and the
     table's own string-payload separation. GirWasmCarriedStateFoot and
     GirWasmCarriedStateOutputs supply the inter-table/output footprints. *)
-Theorem proved_st_table_birth : forall q p F s st hp G,
-  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+Theorem proved_st_table_birth_b : forall use_ins q p F s st hp G,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
     (gp_defs (gk_step (si_gc q))) = Some G ->
@@ -166,9 +166,9 @@ Theorem proved_st_table_birth : forall q p F s st hp G,
       (i0 < it)%nat -> nth_error (cp_Gs p) i0 = Some (t0, k0) -> nth_error G i0 = Some v0 ->
       rflat (mem_bytes (s_mem s)) (Z.to_N pt) t0 (lslice (s_locals s) k0 (nflat t0)) v0).
 Proof.
-  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v
+  intros use_ins q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v
     (St & i & kl & Table & Tyi & Slice & Val).
-  destruct (proved_st_replacement_layout _ _ Pre Static)
+  destruct (proved_st_replacement_layout_b _ _ _ Pre Static)
     as (C & n & earlier & ds & xs & outs & Defs & N & Scope & Replacements & Olds &
       Dscope & Oscope & Tables & Outputs).
   assert (K : (k < List.length ds)%nat).
@@ -207,7 +207,41 @@ Proof.
   exact (Prior i0 t0 k0 v0 ltac:(lia) Es Ev0).
 Qed.
 
+Theorem proved_st_table_birth : forall q p F s st hp G,
+  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt cnt v, tab_arr q p G s k tk pt cnt v ->
+    exists rows, v = GA rows /\
+    rflat (mem_bytes (s_mem s)) hp (YA (tab_ty tk)) [V32 pt; V32 cnt] (GA rows) /\
+    born_vector (si_hp q) (mem_bytes (s_mem s)) hp (YV (tab_ty tk)) [V32 pt; V32 cnt] (GL rows) /\
+    heap_base (List.length (si_sts q)) + N.of_nat (List.length (c_data (cp_cE p))) <= Z.to_N pt /\
+    (forall it i0 t0 k0 v0, nth_error (cp_tables p) k = Some (XGlob it) ->
+      (i0 < it)%nat -> nth_error (cp_Gs p) i0 = Some (t0, k0) -> nth_error G i0 = Some v0 ->
+      rflat (mem_bytes (s_mem s)) (Z.to_N pt) t0 (lslice (s_locals s) k0 (nflat t0)) v0).
+Proof. exact (proved_st_table_birth_b true). Qed.
+
 Timeout 300 Print Assumptions proved_st_table_birth.
+
+Theorem proved_st_prefix_allocations_b : forall use_ins q p F s st hp G,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt cnt v, tab_arr q p G s k tk pt cnt v ->
+    si_hp q <= Z.to_N pt /\ cap_hi tk pt cnt <= hp /\
+    arr_payloads_out (mem_bytes (s_mem s)) tk pt cnt (List.length (rows_of v)).
+Proof.
+  intros use_ins q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v Tab.
+  destruct (proved_st_table_birth_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
+    as (rows & -> & Value & Birth & DataBound & Prior).
+  exact (born_vector_payloads tk _ _ _ _ _ _ Birth).
+Qed.
 
 Theorem proved_st_prefix_allocations : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
@@ -219,18 +253,13 @@ Theorem proved_st_prefix_allocations : forall q p F s st hp G,
   forall k tk pt cnt v, tab_arr q p G s k tk pt cnt v ->
     si_hp q <= Z.to_N pt /\ cap_hi tk pt cnt <= hp /\
     arr_payloads_out (mem_bytes (s_mem s)) tk pt cnt (List.length (rows_of v)).
-Proof.
-  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt cnt v Tab.
-  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
-    as (rows & -> & Value & Birth & DataBound & Prior).
-  exact (born_vector_payloads tk _ _ _ _ _ _ Birth).
-Qed.
+Proof. exact (proved_st_prefix_allocations_b true). Qed.
 
 Timeout 300 Print Assumptions proved_st_prefix_allocations.
 
 (** The actual state at the start of output evaluation. *)
-Theorem step_output_run : forall L q p F s st G,
-  lib_ok alloc L -> step_pre L q -> plan_static L q p ->
+Theorem step_output_run {gen rep} : forall L q p F s st G,
+  lib_ok alloc L -> step_pre_by gen rep L q -> plan_static L q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
     (gp_defs (gk_step (si_gc q))) = Some G ->

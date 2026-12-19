@@ -75,7 +75,7 @@ Graceful shutdown: sending `SIGINT`, `SIGTERM`, or Windows `Ctrl+C`/`Ctrl+Break`
 
 | Subcommand | Description |
 | --- | --- |
-| `ol gen wasm FILE [OUT.wasm] [--carried] [--sandbox] [--strict] [LIMITS]` | Emit a certified WebAssembly module and sidecar certificate `OUT.wasm.olcert`. Default emits single-tick profile (`ol-tick-proved-v1`); pass `--carried` for the cross-tick carried-state profile (`ol-carried-proved-v1`) usable with `ol run --cert`. |
+| `ol gen wasm FILE [OUT.wasm] [--sandbox] [--strict] [LIMITS]` | Emit a certified cross-tick WebAssembly module (`ol-carried-proved-v1`, with `load`/`step`/`dump`/`reclaim`/`ctop`) and sidecar certificate `OUT.wasm.olcert`, usable with `olverify` and `ol run --cert`. |
 | `ol gen ts FILE [OUT.ts]` | Generate a typed TypeScript client for `FILE`'s HTTP routes and WebSocket protocol. |
 | `ol gen code FILE OUT.cmxs` | Generate and compile an OCaml native GIR plugin for `ol run --gen`. |
 | `ol gen cloudflare FILE OUT_DIR` | Package a Cloudflare Worker deployment bundle. |
@@ -109,7 +109,7 @@ olverify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] \
   [--sandbox --input-facts N --state-facts N --value-size N --int-max N --tick-limit N --memory-limit-mib N]
 ```
 
-Accepts both single-tick (`ol-tick-proved-v1`) and cross-tick carried (`ol-carried-proved-v1`) certificates.
+Verifies cross-tick carried (`ol-carried-proved-v1`) certificates.
 
 ---
 

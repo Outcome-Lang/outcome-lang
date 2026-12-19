@@ -25,8 +25,8 @@ Record wasm_program : Type := mk_wasm_program {
     rows, then its removed rows. *)
 Definition wp_rows (W : wasm_program) : list (list ty) := wp_outs W ++ wp_sts W ++ wp_sts W.
 
-Definition wasm_compile (fuel : nat) (p : prog) : option wasm_program :=
-  match genh_checked fuel p with
+Definition wasm_compile_b (use_ins : bool) (fuel : nat) (p : prog) : option wasm_program :=
+  match genh_checked_b use_ins fuel p with
   | Some k =>
       match relation_schemas p (gk_rels k), relation_schemas p (gk_states k), relation_schemas p (gk_outs k) with
       | Some ins, Some sts, Some outs =>
@@ -41,15 +41,18 @@ Definition wasm_compile (fuel : nat) (p : prog) : option wasm_program :=
   | None => None
   end.
 
-Lemma wasm_compile_inv : forall fuel p W, wasm_compile fuel p = Some W ->
+Definition wasm_compile : nat -> prog -> option wasm_program := wasm_compile_b true.
+Definition wasm_compile_st : nat -> prog -> option wasm_program := wasm_compile_b false.
+
+Lemma wasm_compile_b_inv : forall use_ins fuel p W, wasm_compile_b use_ins fuel p = Some W ->
   wp_fuel W = fuel /\ wp_prog W = p /\
-  genh_checked fuel p = Some (wp_code W) /\
+  genh_checked_b use_ins fuel p = Some (wp_code W) /\
   forallb (forallb GirWasm.flat_col) (wp_sts W) = true /\
   compile_carried proved_lib_st (gk_step (wp_code W)) (gk_load (wp_code W)) (gk_dump (wp_code W))
     (wp_ins W) (wp_sts W) (wp_rows W) = Some (wp_module W).
 Proof.
-  intros fuel p W H. unfold wasm_compile in H.
-  destruct (genh_checked fuel p) as [k|] eqn:Gen; [| discriminate].
+  intros use_ins fuel p W H. unfold wasm_compile_b in H.
+  destruct (genh_checked_b use_ins fuel p) as [k|] eqn:Gen; [| discriminate].
   destruct (relation_schemas p (gk_rels k)) as [ins|]; [| discriminate].
   destruct (relation_schemas p (gk_states k)) as [sts|]; [| discriminate].
   destruct (relation_schemas p (gk_outs k)) as [outs|]; [| discriminate].
@@ -59,4 +62,21 @@ Proof.
   injection H as <-. cbn. repeat split; assumption || reflexivity.
 Qed.
 
+Lemma wasm_compile_inv : forall fuel p W, wasm_compile fuel p = Some W ->
+  wp_fuel W = fuel /\ wp_prog W = p /\
+  genh_checked fuel p = Some (wp_code W) /\
+  forallb (forallb GirWasm.flat_col) (wp_sts W) = true /\
+  compile_carried proved_lib_st (gk_step (wp_code W)) (gk_load (wp_code W)) (gk_dump (wp_code W))
+    (wp_ins W) (wp_sts W) (wp_rows W) = Some (wp_module W).
+Proof. exact (wasm_compile_b_inv true). Qed.
+
+Lemma wasm_compile_st_inv : forall fuel p W, wasm_compile_st fuel p = Some W ->
+  wp_fuel W = fuel /\ wp_prog W = p /\
+  genh_st_checked fuel p = Some (wp_code W) /\
+  forallb (forallb GirWasm.flat_col) (wp_sts W) = true /\
+  compile_carried proved_lib_st (gk_step (wp_code W)) (gk_load (wp_code W)) (gk_dump (wp_code W))
+    (wp_ins W) (wp_sts W) (wp_rows W) = Some (wp_module W).
+Proof. exact (wasm_compile_b_inv false). Qed.
+
 Print Assumptions wasm_compile_inv.
+Print Assumptions wasm_compile_st_inv.

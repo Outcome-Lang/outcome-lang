@@ -115,26 +115,27 @@ Proof.
   - exact (load_caps_apart M sts rows m0 m3 (mem_bytes mf) hp0 hp p c Len Data Copies Headers).
 Qed.
 
-Section LoadAssembly.
+Section LoadAssemblyB.
 Variable L : prim_lib.
 Hypothesis load_library_values : lib_ok_ni alloc L.
 Hypothesis load_library_footprints : lib_okF_ni alloc L.
-(** The compiler variant. *)
+(** The compiler variant and insertion mode. *)
+Variable use_ins : bool.
 Variable v : bool.
 
 (** From a list-PArr copy/freshness instance and enc_rows origin transport;
     a pl_inst equation or lib_ok/lib_okF alone does not imply this. *)
 Hypothesis load_copy_provenance : forall q F s st rows top m3 p c,
-  load_pre_by genh v L q -> load_trace q F s st rows top m3 p c ->
+  load_pre_by (genh_b use_ins) v L q -> load_trace q F s st rows top m3 p c ->
   load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
 
 (** From the chronological fresh allocation intervals of the generated
     load's list-PArr calls, with their actual returned capacities. *)
 Hypothesis load_buffer_separation : forall q F s st rows top m3 p c,
-  load_pre_by genh v L q -> load_trace q F s st rows top m3 p c ->
+  load_pre_by (genh_b use_ins) v L q -> load_trace q F s st rows top m3 p c ->
   load_buffers_separate (li_sts q) p c.
 
-Theorem load_genh_ready : forall q F s st, load_pre_by genh v L q ->
+Theorem load_genh_b_ready : forall q F s st, load_pre_by (genh_b use_ins) v L q ->
   invoke F (li_module q) (li_entry q) [V32 (Z.of_nat (li_base q))]
     (li_globals q) (li_mem q) = ONormal s st ->
   exists rows top, genc_load (li_gc q) (li_state q) = Some (map GA rows) /\
@@ -146,9 +147,9 @@ Proof.
   intros q F s st Pre Run.
   pose proof Pre as (Gen & Sorted & State & Hd & Hm & Hdd & Hmd & Comp & Export & A & Data & Enc & Agree & Bound & Base & Flat).
   (* the load and dump apply no insertion: the simulations at [L] hold for them *)
-  destruct (genh_no_ins _ _ _ Gen) as (_ & _ & NL & ND).
+  destruct (genh_b_no_ins _ _ _ _ Gen) as (_ & _ & NL & ND).
   unfold prog_no_ins in NL, ND. apply andb_true_iff in NL as [NLd NLm]. apply andb_true_iff in ND as [NDd NDm].
-  destruct (load_genh_boundary_sh L okN (fun e db He => sime_f_ni L db e load_library_values load_library_footprints He)
+  destruct (load_genh_b_boundary_sh use_ins L okN (fun e db He => sime_f_ni L db e load_library_values load_library_footprints He)
     (li_fuel q) (li_prog q) (li_gc q) (li_sts q) (li_module q)
     (li_state q) (li_base q) (li_image q) F (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st
     Gen Sorted State (forallb_okN _ Hd NLd) (okN_intro _ Hm NLm) (forallb_okN _ Hdd NDd) (okN_intro _ Hmd NDm)
@@ -172,8 +173,11 @@ Proof.
   exists rows, top. auto 8.
 Qed.
 
-Timeout 300 Print Assumptions load_genh_ready.
-End LoadAssembly.
+Timeout 300 Print Assumptions load_genh_b_ready.
+End LoadAssemblyB.
+
+Definition load_genh_ready L lv lf v := load_genh_b_ready L lv lf true v.
+
 Timeout 300 Print Assumptions compile_carried_v_load_shape.
 Timeout 300 Print Assumptions compile_var_load_shape.
 Timeout 300 Print Assumptions load_ready_certificate.

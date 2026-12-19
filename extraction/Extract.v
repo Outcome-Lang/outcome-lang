@@ -692,9 +692,8 @@ Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   generative chars_cmp
   refutation_tokens read_refutation
-  ArtifactTranslation.artifact_translation_string
   ArtifactTranslation.carried_artifact_translation_string
-  CompilerCertificate.check_compiler CompilerCertificate.check_compiler_row
+  CompilerCertificate.check_compiler_row
   CompilerCertificate.check_carried_compiler
   WasmCertificateBytes.wasm_bytes_match
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
@@ -734,12 +733,12 @@ Extraction "runtime/core/oc_core.ml"
   an_scbs an_nb an_rb an_TB an_srules bevalN
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval
-  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked
+  genc genc_load genc_dump genc_tick ir_step_ref ir_load_ref ir_dump_ref genh genh_checked genh_st_checked
   genm GirSkipW.genw GirSkipW.genw_sts GirIndex.genwx GirIndex.genwx_sts GirIndex.ix_prog GirIndex.ix_strip GirIndex.genwx_by GirIndex.ix_prog_by GirOrder.genwo GirOrder.genwo_sts GirOrder.genwo_by GirOrder.ord_prog GirDelta.gend GirDelta.gend_sts GirDelta.gendx GirDelta.gendx_sts GirDeltaOrder.gendo GirDeltaOrder.gendo_sts GirDeltaOrder.gendo_prog GirDeltaOrder.iord_prog GirDeltaAgg.genda GirDeltaAgg.genda_sts GirDeltaAgg.gendak GirDeltaAgg.gendak_sts GirDeltaAgg.genda_prog GirDeltaAgg.saggs GirDeltaPage.gendko GirDeltaPage.gendko_sts GirDeltaPage.gendk_sts GirDeltaPage.gendko_pages gst_new gst_new_with gst_set gst_tick gst_tick_compiled retag_ref
   Symbols.sym_cols Symbols.sym_prog Symbols.rnf Symbols.scol Symbols.pack Symbols.str_cols Symbols.rule_bad Symbols.rule_ok SymbolsGir.gens SymbolsGir.gens_by SymbolsGir.gens_input_order SymbolsGir.orp SymbolsDelta.gends_by
   GirWasmEndToEndW.wasm_compile_w GirWasmSkipWFused.wasm_compile_wf GirWasmSkipWFused.genwxf_checked GirWasmSkipWFused.fshape_ok GirWasmSkipWFused.fuse_gc
   ShowKey.key_prog_checked ShowKey.key_prog GirFuseCount.fuse_count GirFuseCount.fuse_lines_count GirFuseCount.count_prog WasmClosure2.f_closure2
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
-  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p
+  GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmEntry.wasm_compile_st GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p
   GirDeltaExtrema.gen_extreme GirDeltaExtrema.extreme_sts GirDeltaExtrema.extreme_prog GirDeltaExtrema.extreme_stores
   GirDeltaPage.gendk_with GirDeltaPage.access_key_types GirDeltaPage.kwindow_table.

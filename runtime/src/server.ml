@@ -628,9 +628,9 @@ end = struct
   let gen_reloads = ref 0
   let tick ?(compiled_only = false) t inputs =
     let own = t.owns in
-    (* KW, KD, KK, KA: the Wasm module updates its tables in place, as KH's do *)
+    (* KHS, KW, KD, KK, KA: the Wasm module updates its tables in place, as KH's do *)
     (match t.g.gs_mode with
-     | Some (_, (KH | KW | KD | KK | KA | KAK)) -> if not own then incr gen_reloads; t.owns <- false
+     | Some (_, (KH | KHS | KW | KD | KK | KA | KAK)) -> if not own then incr gen_reloads; t.owns <- false
      | _ -> ());
     let result = if compiled_only then
       Gir_hook.with_compiled_only (fun () -> gst_tick_compiled t.g own inputs)
@@ -734,7 +734,12 @@ let wasm_agg = wasm_delta && Sys.getenv_opt "OL_WASM_AGG" <> Some "0"
 (* false: no generated code, whatever is linked (for tests) *)
 let gen_on = ref true
 
+(* true when executing a verified certified Wasm artifact (`ol run --cert`),
+   selecting KHS (`genh_st_checked`) and compiled-only dispatch. *)
+let certified_mode = ref false
+
 let gen_mode f (p : prog) : gkind option =
+  if !certified_mode then Some KHS else
   if !Elab.sandbox then Some KH else
   if not !gen_on then None else
   match !gen_choice with
@@ -811,7 +816,11 @@ let now_z () = Zint.z_of_int (now_ms ())
    program finishes (Termination.tick_terminates); in a sandbox a tick must
    never fail for want of fuel, since whether it fails could depend on what the
    program may not reveal, so it gets as much as it needs. *)
-let fuel () = if !Elab.sandbox then max_int else 100_000
+let fuel_override : int option ref = ref None
+let fuel () =
+  match !fuel_override with
+  | Some f -> f
+  | None -> if !Elab.sandbox then max_int else 100_000
 
 (* A sandboxed server limits each tick's inputs (how many facts) and its
    state (how many facts), the size of every value in them, and the
@@ -1318,7 +1327,7 @@ let sandbox_cur st =
   if Cur.prog st.cur != p || Cur.fuel st.cur <> f then st.cur <- new_cur f st.program (db_of st);
   st.cur
 
-let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick ~compiled_only:!Elab.sandbox (sandbox_cur st) inputs
+let incr_tick st (inputs : db) : (Cur.step * db) option = Cur.tick ~compiled_only:(!Elab.sandbox || !certified_mode) (sandbox_cur st) inputs
 
 (* Outside a sandbox, OL_GEN=check compares every generated tick with
    [ist_tick] on the same state (the reference does not touch the carried
@@ -2690,7 +2699,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   (match Cur.gen st.cur with
    | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
-         (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KAK -> "strata skipped when unchanged, state kept as base and overlays, aggregates and pages maintained" | KK -> "strata skipped when unchanged, state kept as base and overlays, pages kept as ordered lists" | KC -> "carried tables")
+         (match kd with KH -> "tables updated in place" | KHS -> "certified cross-tick Wasm tables" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KAK -> "strata skipped when unchanged, state kept as base and overlays, aggregates and pages maintained" | KK -> "strata skipped when unchanged, state kept as base and overlays, pages kept as ordered lists" | KC -> "carried tables")
          (if gen_checking && not !Elab.sandbox then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
   if dev <> None then Printf.printf "dev tools: %s://%s/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" scheme host_port;

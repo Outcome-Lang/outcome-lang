@@ -37,8 +37,7 @@ type policy = { p_limits : limits; tick_limit : Big_int_Z.big_int; memory_limit 
 type verified = {
   claims : claims;
   budget : budget option;
-  carried : bool;
-  codec : C.gcodec option;
+  codec : C.gcodec;
   bytes : string;
   digest : string;
   contract : string;
@@ -93,13 +92,10 @@ let sx_budget = function
              caps; tick_cost = big w; memory = small memory }
   | _ -> S.fail "expected a sandbox budget"
 
-let profile_name ~carried =
-  if carried then Cert_profile.profile_carried else Cert_profile.profile
-
 (* This digest is the pin for an approved program AND its complete contract.
    The state limits a budget assumes are part of that contract; the limits
    profile, tick cost and memory are compared separately, by value. *)
-let contract_hash ?(carried = false) ?budget c = hash (to_string (L ([S identity; A (profile_name ~carried); claims_sx c]
+let contract_hash ?budget c = hash (to_string (L ([S identity; A Cert_profile.profile; claims_sx c]
   @ match budget with None -> [] | Some b -> [A "caps"; caps_sx (List.sort compare b.caps)])))
 
 let read_bounded path limit =
@@ -233,44 +229,31 @@ let version = "ol-artifact-certificate-5"
 let verify ?(steps = 1_000_000) ?expected_contract ?policy ~artifact ~certificate () = protect (fun () ->
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
   let cert = S.parse certificate in
-  let carried, c, digest, evidence, translation, budget = match cert with
+  let c, digest, evidence, translation, budget = match cert with
     | L [A v; S id; A profile; S digest; claims; evidence; translation; budget] when v = version ->
         require (id = identity) "certificate checker/backend identity mismatch";
-        let carried =
-          if profile = Cert_profile.profile then false
-          else if profile = Cert_profile.profile_carried then true
-          else reject "unsupported certificate backend profile"
-        in
-        (carried, sx_claims claims, digest, sx_evidence evidence, translation, sx_budget budget)
+        require (profile = Cert_profile.profile) "unsupported certificate backend profile";
+        (sx_claims claims, digest, sx_evidence evidence, translation, sx_budget budget)
     | _ -> reject "unsupported or malformed artifact certificate"
   in
   require (String.length digest = 64 && digest = hash artifact) "WASM artifact hash mismatch";
-  let contract = contract_hash ~carried ?budget c in
+  let contract = contract_hash ?budget c in
   Option.iter (fun wanted -> require (wanted = contract) "approved program/contract mismatch") expected_contract;
   (* Cheap refusals first: the verifier's own limits are not the upload's. *)
   check_policy policy budget;
   check_evidence steps c evidence;
-  let inputs, outputs, states, codec =
-    if carried then
-      let k = Compiler_certificate.verify_carried ~steps ~program:c.program ~artifact translation in
-      k.C.gk_rels, k.C.gk_outs, k.C.gk_states, Some k
-    else
-      let ins, outs = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
-      ins, outs, [], None
-  in
+  let k = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
   Option.iter (fun b -> ignore (check_budget c b)) budget;
-  { claims = c; budget; carried; codec; bytes = artifact; digest; contract; inputs; outputs; states })
+  { claims = c; budget; codec = k; bytes = artifact; digest; contract;
+    inputs = k.C.gk_rels; outputs = k.C.gk_outs; states = k.C.gk_states })
 
-let issue ?(carried = false) ?(steps = 1_000_000) ?budget c = protect (fun () ->
+let issue ?(steps = 1_000_000) ?budget c = protect (fun () ->
   (* Typed construction still passes through the upload decoder, including its
      bounds, so the producer cannot issue a certificate this verifier cannot read. *)
   let (), evidence = with_budget steps (fun () -> Ol_proof_hints.collect (fun () -> check_claims c)) in
-  let artifact, translation =
-    if carried then Compiler_prover.issue_carried c.program
-    else Compiler_prover.issue c.program
-  in
+  let artifact, translation = Compiler_prover.issue c.program in
   let certificate = to_string (L [A version; S identity;
-    A (profile_name ~carried); S (hash artifact); claims_sx c; evidence_sx evidence; translation;
+    A Cert_profile.profile; S (hash artifact); claims_sx c; evidence_sx evidence; translation;
     budget_sx budget]) ^ "\n" in
   match verify ~steps ~artifact ~certificate () with
   | Error e -> reject e | Ok checked -> (checked, certificate))
@@ -289,8 +272,7 @@ let initial v = v.claims.initial
 let input_relations v = v.inputs
 let output_relations v = v.outputs
 let state_relations v = v.states
-let is_carried v = v.carried
-let carried_codec v = v.codec
+let codec v = v.codec
 let claims v = v.claims
 let budget v = v.budget
 
@@ -334,13 +316,9 @@ HTTP-only profile; the host must still enforce these limits on every input and c
       b.limits.int_max (List.length b.caps)
 
 let report v = (fun main -> main ^ budget_report v.budget) @@ Printf.sprintf
-  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\n%s\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
+  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation and carried compiler equations checked; complete cross-tick WASM bytes (load/step/dump/reclaim) matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)
   (List.length v.claims.answers) (List.length v.claims.lives)
-  (if v.carried then
-     "refutation and carried compiler equations checked; complete cross-tick WASM bytes (load/step/dump/reclaim) matched"
-   else
-     "refutation and compiler equations checked; complete WASM bytes matched")
   (List.length (List.filter (fun (r,_) -> role v.claims.program r = Some C.Input) v.claims.properties))
-  (List.length v.claims.input_keys) (profile_name ~carried:v.carried) Cert_profile.fuel
+  (List.length v.claims.input_keys) Cert_profile.profile Cert_profile.fuel

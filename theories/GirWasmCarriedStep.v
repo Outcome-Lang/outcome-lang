@@ -85,8 +85,12 @@ Definition step_pre_by (gen : nat -> prog -> option gcodec) (rep : nat -> prog -
   exists state inputs, rep (si_fuel q) (si_prog q) (map GA (si_rows q)) state /\
     si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs).
 
+(** genh_b's: the same conjunction, parameterized by [use_ins]. *)
+Definition step_pre_b (use_ins : bool) L q : Prop :=
+  step_pre_by (genh_checked_b use_ins) (fun _ => crep) L q.
+
 (** genh's: the same conjunction, so positional destructs still work. *)
-Definition step_pre L q : Prop := step_pre_by genh_checked (fun _ => crep) L q.
+Definition step_pre L q : Prop := step_pre_b true L q.
 
 Record carried_step_plan := {
   cp_fn : func; cp_Gi : list (gty * nat); cp_ip : list instr; cp_c0 : GirWasm.cst;
@@ -421,28 +425,31 @@ Definition plan_ni q p : Prop :=
   forallb no_ins (gp_defs (gk_step (si_gc q))) = true /\ forallb no_ins (cp_es p) = true.
 
 (** genh puts [PInsRows] only in the next tables
-    ([GirWasmNoIns.genh_checked_no_ins]). *)
-Lemma plan_no_ins : forall L q p, step_pre L q -> plan_static L q p -> plan_ni q p.
+    ([GirWasmNoIns.genh_checked_b_no_ins]). *)
+Lemma plan_no_ins_b : forall use_ins L q p, step_pre_b use_ins L q -> plan_static L q p -> plan_ni q p.
 Proof.
-  intros L q p Pre Static.
+  intros use_ins L q p Pre Static.
   pose proof Pre as (Gen & _ & _ & [Owned _] & _ & _ & _ & _ & _ & state & inputs & Rep & _).
   pose proof Static as (_ & _ & _ & _ & Main & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & _).
   destruct Code as (_ & _ & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
     Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Ltc & _).
-  destruct (genh_checked_no_ins _ _ _ Gen) as (Defs & _ & _).
+  destruct (genh_checked_b_no_ins _ _ _ _ Gen) as (Defs & _ & _).
   split; [exact Defs |].
   assert (States : gk_states (si_gc q) = states_of (si_prog q)).
-  { unfold genh_checked in Gen.
-    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
+  { unfold genh_checked_b in Gen.
+    destruct (genh_b use_ins (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
     destruct (_ && _); [| discriminate]. injection Gen as <-.
-    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
+    exact (proj2 (proj2 (genh_b_rels _ _ _ _ E))). }
   assert (Lt : List.length (cp_tables p) = List.length (gk_states (si_gc q))).
   { rewrite <- (cexps_length _ _ _ _ _ _ _ _ _ Ec), Ltc.
     pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
     destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
     rewrite States. lia. }
-  exact (genh_checked_es_no_ins _ _ _ _ _ Gen Main Lt).
+  exact (genh_checked_b_es_no_ins _ _ _ _ _ _ Gen Main Lt).
 Qed.
+
+Lemma plan_no_ins : forall L q p, step_pre L q -> plan_static L q p -> plan_ni q p.
+Proof. exact (plan_no_ins_b true). Qed.
 
 Timeout 300 Print Assumptions plan_no_ins.
 
@@ -635,40 +642,48 @@ Proof.
     split; [exact Code | exact DataTail].
 Qed.
 
-Lemma step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+Lemma step_generated_plan_b : forall use_ins q, step_pre_b use_ins L q -> exists p, plan_static L q p.
 Proof.
-  intros q Pre.
+  intros use_ins q Pre.
   pose proof Pre as (Gen & Comp & Export & [Owned Self] & FlatS & Enc & Agree & Bound & Gap & state & inputs & Rep & Facts).
-  destruct (genh_checked_step_parts _ _ _ Gen)
+  destruct (genh_checked_b_step_parts _ _ _ _ Gen)
     as (outputs & adds & dels & tables & Main0 & Tail & Lt & La & Ld).
   set (es := outputs ++ adds ++ dels).
   assert (Main : gp_main (gk_step (si_gc q)) = XTup (es ++ tables)).
   { unfold es. rewrite <- !app_assoc. exact Main0. }
   assert (States : gk_states (si_gc q) = states_of (si_prog q)).
-  { unfold genh_checked in Gen.
-    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
+  { unfold genh_checked_b in Gen.
+    destruct (genh_b use_ins (si_fuel q) (si_prog q)) as [g|] eqn:E; [| discriminate].
     destruct (_ && _); [| discriminate]. injection Gen as <-.
-    exact (proj2 (proj2 (genh_rels _ _ _ E))). }
+    exact (proj2 (proj2 (genh_b_rels _ _ _ _ E))). }
   assert (Ltables : List.length tables = List.length (si_sts q)).
   { pose proof (proj1 Rep) as Rlen. rewrite length_map in Rlen.
     destruct (proj1 Owned) as (hp & top & tail & Globals & A & Bounds & Data & Len & Tabs).
     rewrite Lt, States. lia. }
-  destruct (genh_checked_okA _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
-  destruct (genh_checked_no_ins _ _ _ Gen) as (DefsN & _ & LoadN & DumpN).
-  pose proof (genh_checked_es_no_ins _ _ _ es tables Gen Main Lt) as EsN.
+  destruct (genh_checked_b_okA _ _ _ _ Gen) as (DefsA & MainA & LoadD & LoadM & DumpD & DumpM).
+  destruct (genh_checked_b_no_ins _ _ _ _ Gen) as (DefsN & _ & LoadN & DumpN).
+  pose proof (genh_checked_b_es_no_ins _ _ _ _ es tables Gen Main Lt) as EsN.
   rewrite Main in MainA. cbn [okA] in MainA. rewrite forallb_app in MainA.
   apply andb_true_iff in MainA as [EsA TablesA].
   destruct (step_generated_plan_of q es tables Pre Main Tail Ltables DefsA EsA LoadD LoadM DumpD DumpM
     DefsN EsN LoadN DumpN) as (p & Static & _). exists p. exact Static.
 Qed.
 
-Lemma step_entry_setup : forall q, step_pre L q -> exists p,
+Lemma step_generated_plan : forall q, step_pre L q -> exists p, plan_static L q p.
+Proof. exact (step_generated_plan_b true). Qed.
+
+Lemma step_entry_setup_b : forall use_ins q, step_pre_b use_ins L q -> exists p,
   plan_static L q p /\ forall F, wp (si_module q) (exec F (si_module q)) (cp_ip p)
     (entry_state q p) [] (entry_ready q p).
 Proof.
-  intros q Pre. destruct (step_generated_plan q Pre) as [p Static].
+  intros use_ins q Pre. destruct (step_generated_plan_b use_ins q Pre) as [p Static].
   exists p. split; [exact Static |]. intros F. exact (step_input_wp L q p F Pre Static).
 Qed.
+
+Lemma step_entry_setup : forall q, step_pre L q -> exists p,
+  plan_static L q p /\ forall F, wp (si_module q) (exec F (si_module q)) (cp_ip p)
+    (entry_state q p) [] (entry_ready q p).
+Proof. exact (step_entry_setup_b true). Qed.
 
 (** The prefix, for any generator whose step's definitions and outputs
     apply no insertion ([plan_ni]). *)
@@ -697,20 +712,28 @@ Proof.
   split; [exact Rd |]. split; [exact Re |]. split; [exact Stack |]. split; [exact Inv |]. auto 10.
 Qed.
 
+Lemma step_prefix_wp_b : forall use_ins q p F s st,
+  step_pre_b use_ins L q -> plan_static L q p -> entry_ready q p s st ->
+  wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
+Proof.
+  intros use_ins q p F s st Pre Static Ready.
+  exact (step_prefix_wp_by q p F s st Pre Static (plan_no_ins_b use_ins L q p Pre Static) Ready).
+Qed.
+
 Lemma step_prefix_wp : forall q p F s st,
   step_pre L q -> plan_static L q p -> entry_ready q p s st ->
   wp (si_module q) (exec F (si_module q)) (cp_prefix p) s st (prefix_ready L q p).
-Proof.
-  intros q p F s st Pre Static Ready.
-  exact (step_prefix_wp_by q p F s st Pre Static (plan_no_ins L q p Pre Static) Ready).
-Qed.
+Proof. exact (step_prefix_wp_b true). Qed.
 
-(** From genh_checked_step_parts, pins_call_wp under the two named
+Section AssemblyMode.
+Variable use_ins : bool.
+
+(** From genh_checked_b_step_parts, pins_call_wp under the two named
     insertion contracts, tabs_out and the footprint rows epilogue; with the
     keep boundary [suffix_bound] (statement strengthened by the second STEP
     holder: the four keep obligations follow from it, see below). *)
 Hypothesis step_suffix_save : pinsrows_frame L -> pinsrows_frameF L ->
-  forall q p F s st, step_pre L q -> plan_static L q p -> prefix_ready L q p s st ->
+  forall q p F s st, step_pre_b use_ins L q -> plan_static L q p -> prefix_ready L q p s st ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   wp (si_module q) (exec F (si_module q)) (cp_suffix p) s st (fun s' st' =>
     st' = [] /\ exists rd tabs rows h hp, suffix_ready q p rd tabs rows h hp s' /\
@@ -719,8 +742,8 @@ Hypothesis step_suffix_save : pinsrows_frame L -> pinsrows_frameF L ->
 (** Closed: the keep code is in GirWasmCarriedKeepCtl's syntactic class
     (keep_control_wp), so it keeps globals, pages, kh and local types and
     leaves kd an in-range i32. The scratch locals are distinct by plan_code. *)
-Lemma step_keep_control : forall q p F s rd tabs rows h hp,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_keep_control_b : forall q p F s rd tabs rows h hp,
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   wp (si_module q) (exec F (si_module q)) (cp_keep q p) s [] (keep_control q p h hp).
 Proof.
@@ -745,8 +768,8 @@ Qed.
 (** The strong suffix theorem: the suffix's own run pins the boundary.
     [suffix_reached] fixes the state ([seq] is a function), and
     [suffix_ready] fixes rd, tabs, rows, hp and h. *)
-Lemma suffix_bound_at : forall q p F s rd tabs rows h hp,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma suffix_bound_at_b : forall q p F s rd tabs rows h hp,
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] -> suffix_bound q p rd rows h hp s.
 Proof.
   intros q p F s rd tabs rows h hp Pre Static Ready Reach.
@@ -756,7 +779,7 @@ Proof.
        suffix_bound q p rd rows h hp s')).
   { apply wp_app. eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_input_wp L q p F Pre Static))].
     intros s0 st0 [InputRun Ready0]. apply wp_app.
-    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp q p F s0 st0 Pre Static Ready0))].
+    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp_b use_ins q p F s0 st0 Pre Static Ready0))].
     intros s1 st1 [PrefixRun Prefix].
     assert (Reached : step_reached q p F (cp_ip p ++ cp_prefix p) s1 st1).
     { unfold step_reached. rewrite seq_app, InputRun. exact PrefixRun. }
@@ -774,8 +797,8 @@ Qed.
 
 (** The whole keep run from the pinned boundary ([keep_all_wp]), read
     through [keep_results]. *)
-Lemma step_keep_facts : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_keep_facts_b : forall q p F s rd tabs rows h hp s',
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   exists d f, si_top q <= d <= N.of_nat (si_base q) /\
@@ -804,7 +827,7 @@ Lemma step_keep_facts : forall q p F s rd tabs rows h hp s',
          (cbuf (mem_bytes (s_mem s')) k') (cend (mem_bytes (s_mem s')) k' tk' - cbuf (mem_bytes (s_mem s')) k')).
 Proof.
   intros q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep.
-  pose proof (suffix_bound_at q p F s rd tabs rows h hp Pre Static Ready Reach) as Bd.
+  pose proof (suffix_bound_at_b q p F s rd tabs rows h hp Pre Static Ready Reach) as Bd.
   destruct Bd as (K0 & N0 & (zp & ze & zs & zl & zq & zd & zf & Kp & Ke & Ks & Kl & Kq & Kd & Kf) &
     Bh & Tabs & CapD & Own & Lw & Os & Ds).
   pose proof Ready as (Ev & Er & Lr & A & Eg & Kh & Sv & Ct).
@@ -843,28 +866,28 @@ Proof.
   split; [exact Cap |]. split; [exact P1 | exact P2].
 Qed.
 
-Lemma step_keep_values : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_keep_values_b : forall q p F s rd tabs rows h hp s',
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   forall j tys rs, nth_error (si_sts q) j = Some tys -> nth_error rows j = Some rs ->
     ctab (mem_bytes (s_mem s')) hp j tys rs.
 Proof.
   intros q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep j tys rs Ej Er.
-  destruct (step_keep_facts q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
+  destruct (step_keep_facts_b q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
     as (d & f & _ & _ & _ & _ & _ & Val & _).
   exact (ctabF_ctab _ _ _ _ _ _ _ (Val j tys rs Ej Er)).
 Qed.
 
-Lemma step_keep_outputs : forall q p F s rd tabs rows h hp s',
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_keep_outputs_b : forall q p F s rd tabs rows h hp s',
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   saved_outputs tab_base (heap_base (List.length (si_sts q))) (si_top q)
     (N.of_nat (si_base q)) hp h (si_outs q) rd s'.
 Proof.
   intros q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep.
-  destruct (step_keep_facts q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
+  destruct (step_keep_facts_b q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
     as (d & f & _ & _ & _ & _ & Pg & _ & _ & [Len O] & _ & A & _).
   pose proof A as (gt & _ & Msz & _).
   split; [unfold mem_size in *; rewrite Pg; exact Msz |]. split; [exact Len |].
@@ -872,8 +895,8 @@ Proof.
   split; [exact Ib |]. exists l. split; [split; [exact Fh | exact Fg] | exact Ea].
 Qed.
 
-Lemma step_retained_bound : forall q p F s rd tabs rows h hp s' flag d,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_retained_bound_b : forall q p F s rd tabs rows h hp s' flag d,
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   lv s' (cp_kf p) (V32 flag) -> lv s' (cp_kd p) (V32 (Z.of_N d)) ->
@@ -886,14 +909,14 @@ Lemma step_retained_bound : forall q p F s rd tabs rows h hp s' flag d,
     ctab (mem_bytes (s_mem s')) top j tys rs.
 Proof.
   intros q p F s rd tabs rows h hp s' flag d Pre Static Ready Reach Keep Kf Kd Vals top.
-  destruct (step_keep_facts q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
+  destruct (step_keep_facts_b q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
     as (d0 & f0 & Db & Kd0 & Kf0 & _ & _ & Val & Ret & _ & Ds & A & Eg).
   unfold lv in Kd, Kd0, Kf, Kf0. rewrite Kd in Kd0. injection Kd0 as Ed. apply N2Z.inj in Ed. subst d0.
   rewrite Kf in Kf0. injection Kf0 as <-.
   pose proof Pre as (_ & _ & _ & [Owned _] & _ & _ & _ & Bound & Gap & _).
   destruct (proj1 Owned) as (hp0 & g10 & tl0 & E0 & _ & [Hbg _] & _).
   unfold si_globals in E0. injection E0 as E1 E2 _. apply N2Z.inj in E1, E2. subst hp0 g10.
-  pose proof (suffix_bound_at q p F s rd tabs rows h hp Pre Static Ready Reach) as (_ & _ & _ & Bh & _).
+  pose proof (suffix_bound_at_b q p F s rd tabs rows h hp Pre Static Ready Reach) as (_ & _ & _ & Bh & _).
   assert (Top : si_top q <= top <= hp).
   { unfold top, kept_top. destruct (Z.eqb (wrap I32 flag) 0); lia. }
   split; [lia |]. split.
@@ -912,8 +935,8 @@ Qed.
     cursor order, and every footprint avoids every other capacity);
     restores both inter-table and self-payload separation, and the
     capacities' separation from the static data (caps_apart). *)
-Lemma step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
-  step_pre L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
+Lemma step_keep_ownership_b : forall q p F s rd tabs rows h hp s' flag d,
+  step_pre_b use_ins L q -> plan_static L q p -> suffix_ready q p rd tabs rows h hp s ->
   suffix_reached q p F s [] ->
   seq (step (si_module q) (exec F (si_module q))) (cp_keep q p) s [] = ONormal s' [] ->
   lv s' (cp_kf p) (V32 flag) -> lv s' (cp_kd p) (V32 (Z.of_N d)) ->
@@ -923,14 +946,14 @@ Lemma step_keep_ownership : forall q p F s rd tabs rows h hp s' flag d,
   caps_apart (si_module q) (si_sts q) (mem_bytes (s_mem s')).
 Proof.
   intros q p F s rd tabs rows h hp s' flag d Pre Static Ready Reach Keep Kf Kd.
-  destruct (step_keep_facts q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
+  destruct (step_keep_facts_b q p F s rd tabs rows h hp s' Pre Static Ready Reach Keep)
     as (d0 & f0 & Db & Kd0 & Kf0 & _ & _ & Val & Ret & _ & Ds & _ & _ & Pay & Cap & P1 & P2).
   unfold lv in Kd, Kd0, Kf, Kf0. rewrite Kd in Kd0. injection Kd0 as Ed. apply N2Z.inj in Ed. subst d0.
   rewrite Kf in Kf0. injection Kf0 as <-.
   pose proof Pre as (_ & _ & _ & [Owned _] & _ & _ & _ & Bound & Gap & _).
   destruct (proj1 Owned) as (hp0 & g10 & tl0 & E0 & _ & [Hbg _] & _).
   unfold si_globals in E0. injection E0 as E1 E2 _. apply N2Z.inj in E1, E2. subst hp0 g10.
-  pose proof (suffix_bound_at q p F s rd tabs rows h hp Pre Static Ready Reach) as (_ & _ & _ & Bh & Tabs & _).
+  pose proof (suffix_bound_at_b q p F s rd tabs rows h hp Pre Static Ready Reach) as (_ & _ & _ & Bh & Tabs & _).
   set (m0 := mem_bytes (s_mem s)) in *. set (m := mem_bytes (s_mem s')) in *.
   assert (Lim : forall k k' tk tk' rk, k <> k' -> nth_error (si_sts q) k = Some tk ->
     nth_error (si_sts q) k' = Some tk' -> nth_error rows k = Some rk ->
@@ -965,12 +988,12 @@ Definition step_result q s st : Prop := exists rd tabs rows h,
   decode_rels (getm (s_mem s)) (si_outs q) (N.to_nat h) =
     if wc_oks (si_outs q) rd then Some rd else None.
 
-Theorem step_sound : forall q F s st, step_pre L q -> si_v q = false ->
+Theorem step_sound_b : forall q F s st, step_pre_b use_ins L q -> si_v q = false ->
   invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
     (si_globals q) (si_mem q) = ONormal s st -> step_result q s st.
 Proof.
   intros q F s st Pre V Run.
-  destruct (step_entry_setup q Pre) as [p [Static Input]].
+  destruct (step_entry_setup_b use_ins q Pre) as [p [Static Input]].
   pose proof Static as (Fn & Params & Results & Body0 & Other).
   rewrite (entry_state_h q p V) in Input.
   assert (Body : fn_body (cp_fn p) = cp_ip p ++ cp_prefix p ++ cp_suffix p ++ cp_keep q p ++ cp_finish p).
@@ -981,7 +1004,7 @@ Proof.
     [] (step_result q)).
   { intros f. apply wp_app. eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (Input f))].
     intros s0 st0 [InputRun Ready]. apply wp_app.
-    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp q p f s0 st0 Pre Static Ready))].
+    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_prefix_wp_b use_ins q p f s0 st0 Pre Static Ready))].
     intros s1 st1 [PrefixRun Prefix]. apply wp_app.
     assert (Reached : step_reached q p f (cp_ip p ++ cp_prefix p) s1 st1).
     { unfold step_reached. rewrite (entry_state_h q p V), seq_app, InputRun. exact PrefixRun. }
@@ -991,13 +1014,13 @@ Proof.
     assert (Reached2 : suffix_reached q p f s2 []).
     { unfold suffix_reached, step_reached. rewrite (entry_state_h q p V), !seq_app, InputRun. cbn.
       rewrite seq_app, PrefixRun. exact SuffixRun. }
-    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_keep_control q p f s2 rd tabs rows h hp Pre Static Saved Reached2))].
+    eapply wp_mono; [| exact (wp_record_run _ _ _ _ _ _ (step_keep_control_b q p f s2 rd tabs rows h hp Pre Static Saved Reached2))].
     intros s3 st3 [Keep [-> [A [Globals [Kh (flag & d & Kf & Kd)]]]]].
-    pose proof (step_keep_values q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Values.
-    destruct (step_retained_bound q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd Values)
+    pose proof (step_keep_values_b q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Values.
+    destruct (step_retained_bound_b q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd Values)
       as [Bound [Data Tables]].
-    destruct (step_keep_ownership q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd) as [Own [Self Apart]].
-    pose proof (step_keep_outputs q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Outputs.
+    destruct (step_keep_ownership_b q p f s2 rd tabs rows h hp s3 flag d Pre Static Saved Reached2 Keep Kf Kd) as [Own [Self Apart]].
+    pose proof (step_keep_outputs_b q p f s2 rd tabs rows h hp s3 Pre Static Saved Reached2 Keep) as Outputs.
     pose proof Saved as (Eval & Erase & Len & Rest).
     assert (C : cinv (si_module q) (si_sts q) rows
       (V32 (Z.of_N hp) :: V32 (Z.of_N (kept_top flag d hp)) :: si_tail q) (s_mem s3)).
@@ -1025,15 +1048,15 @@ Proof.
   exists rd, tabs, rows, h. auto.
 Qed.
 
-Theorem step_tick_sound : forall q F s st state inputs,
-  step_pre L q -> si_v q = false -> crep (si_prog q) (map GA (si_rows q)) state ->
+Theorem step_tick_sound_b : forall q F s st state inputs,
+  step_pre_b use_ins L q -> si_v q = false -> crep (si_prog q) (map GA (si_rows q)) state ->
   si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs) ->
   invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
     (si_globals q) (si_mem q) = ONormal s st ->
   exists rd tabs rows h state' adds dels outputs,
     genc_tick (si_gc q) (tagged (si_rows q)) inputs = Some (tabs, adds, dels, outputs) /\
     tick (si_fuel q) (si_prog q) state inputs = Some (state', outputs) /\
-    gtabs_ok (si_fuel q) (si_prog q) KH tabs state' /\
+    gtabs_ok (si_fuel q) (si_prog q) (if use_ins then KH else KHS) tabs state' /\
     crep (si_prog q) (map GA rows) state' /\
     adds = Rules.fresh state' state /\ dels = Rules.fresh state state' /\
     st = [V32 (Z.of_N h)] /\ carried_ready (si_module q) (si_sts q) rows (s_globals s) (s_mem s) /\
@@ -1046,7 +1069,7 @@ Theorem step_tick_sound : forall q F s st state inputs,
       (skipn (List.length (gk_outs (si_gc q)) + List.length (gk_states (si_gc q))) rd).
 Proof.
   intros q F s st state inputs Pre V Rep Facts Run.
-  destruct (step_sound q F s st Pre V Run) as (rd & tabs & rows & h & Eval & Erase & Stack & Ready & Decode).
+  destruct (step_sound_b q F s st Pre V Run) as (rd & tabs & rows & h & Eval & Erase & Stack & Ready & Decode).
   set (adds := facts_of (gk_states (si_gc q))
     (firstn (List.length (gk_states (si_gc q))) (skipn (List.length (gk_outs (si_gc q))) rd))).
   set (dels := facts_of (gk_states (si_gc q))
@@ -1054,18 +1077,20 @@ Proof.
   set (outputs := facts_of (gk_outs (si_gc q)) (firstn (List.length (gk_outs (si_gc q))) rd)).
   assert (Tick : genc_tick (si_gc q) (tagged (si_rows q)) inputs = Some (tabs, adds, dels, outputs)).
   { unfold genc_tick. rewrite <- Facts, Eval. reflexivity. }
-  destruct (genh_inplace_spec (si_fuel q) (si_prog q) (si_gc q) (si_rows q) state inputs
+  destruct (genh_b_inplace_spec use_ins (si_fuel q) (si_prog q) (si_gc q) (si_rows q) state inputs
     tabs adds dels outputs (proj1 Pre) Rep Tick) as (state' & T & R & A & D & Frame).
   exists rd, tabs, rows, h, state', adds, dels, outputs.
-  split; [exact Tick |]. split; [exact T |]. split; [exact R |].
+  split; [exact Tick |]. split; [exact T |].
+  split; [destruct use_ins; exact R |].
   split; [rewrite <- Erase; exact R |]. auto 12.
 Qed.
 
-(** The actual KH branch of gst_tick, with its existing gst_ok/step_ok
-    proof, now consumes a normal Wasm invocation through step_sound. *)
-Theorem step_gst_sound : forall q F s st c own t inputs,
-  step_pre L q -> si_v q = false -> gst_ok c -> gs_mode c = Some (si_gc q, KH) ->
-  gst_tabs c (si_gc q) own = Some t -> pre KH t = tagged (si_rows q) ->
+(** The actual KH/KHS branch of gst_tick, with its existing gst_ok/step_ok
+    proof, now consumes a normal Wasm invocation through step_sound_b. *)
+Theorem step_gst_sound_b : forall q F s st c own t inputs,
+  step_pre_b use_ins L q -> si_v q = false -> gst_ok c ->
+  gs_mode c = Some (si_gc q, if use_ins then KH else KHS) ->
+  gst_tabs c (si_gc q) own = Some t -> pre (if use_ins then KH else KHS) t = tagged (si_rows q) ->
   si_fuel q = cst_fuel (gs_c c) -> si_prog q = cst_prog (gs_c c) ->
   si_facts q = split_rels (gk_rels (si_gc q)) (norm inputs) ->
   invoke F (si_module q) (si_entry q) [V32 (Z.of_nat (si_base q))]
@@ -1076,24 +1101,32 @@ Theorem step_gst_sound : forall q F s st c own t inputs,
       Some (cst_db (gs_c (gp_new sp)), outputs).
 Proof.
   intros q F s st c own t inputs Pre V Ok Mode Tabs Tag Fuel Prog Facts Run.
-  pose proof (step_sound q F s st Pre V Run) as Result. split; [exact Result |].
+  pose proof (step_sound_b q F s st Pre V Run) as Result. split; [exact Result |].
   destruct Result as (rd & tabs & rows & h & Eval & Rest).
   assert (Tick : exists adds dels outputs,
-    genc_tick (si_gc q) (pre KH t) inputs = Some (tabs, adds, dels, outputs)).
+    genc_tick (si_gc q) (pre (if use_ins then KH else KHS) t) inputs = Some (tabs, adds, dels, outputs)).
   { rewrite Tag. unfold genc_tick. rewrite <- Facts, Eval. eauto. }
   destruct Tick as (adds & dels & outputs & Tick).
   set (sp := mk_gstep c (mk_gst (cst_after (gs_c c) adds dels) (gs_mode c) (Some tabs))
     (mk_step (gs_c c) (cst_after (gs_c c) adds dels) adds dels)).
   assert (E : gst_tick c own inputs = Some (sp, outputs)).
-  { unfold gst_tick, sp. rewrite Mode, Tabs. cbn [pre_in]. rewrite Tick. reflexivity. }
+  { unfold gst_tick, sp. rewrite Mode, Tabs.
+    replace (pre_in (if use_ins then KH else KHS) inputs) with inputs by (destruct use_ins; reflexivity).
+    rewrite Tick. reflexivity. }
   pose proof (gst_tick_spec c own inputs Ok) as H. rewrite E in H.
   destruct H as (T & Step & Next & Rest'). exists sp, outputs.
   rewrite Fuel, Prog. auto.
 Qed.
 
-Timeout 300 Print Assumptions step_sound.
-Timeout 300 Print Assumptions step_tick_sound.
-Timeout 300 Print Assumptions step_gst_sound.
+Timeout 300 Print Assumptions step_sound_b.
+Timeout 300 Print Assumptions step_tick_sound_b.
+Timeout 300 Print Assumptions step_gst_sound_b.
+End AssemblyMode.
+
+Definition step_sound := step_sound_b true.
+Definition step_tick_sound := step_tick_sound_b true.
+Definition step_gst_sound := step_gst_sound_b true.
+
 End Assembly.
 Timeout 300 Print Assumptions wp_record_run.
 Timeout 300 Print Assumptions step_generated_plan.

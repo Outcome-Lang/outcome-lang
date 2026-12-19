@@ -487,7 +487,7 @@ Usage:
   ol run FILE [OPTIONS]
   ol build FILE OUT.olapp|OUT.olc [OPTIONS]
   ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR]
-  ol gen wasm FILE [OUT.wasm] [--carried] [--strict] [--sandbox] [--memory-mib N]
+  ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
   ol gen code FILE OUT.cmxs
   ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
@@ -844,12 +844,18 @@ let () =
       let p = compile file in
       Gencode.build ~fuel:(Server.fuel ()) ~file ~out p
   | _ :: "gen" :: "wasm" :: file :: rest ->
-      (* A fixed proved-library profile and an independently checked sidecar. *)
+      let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
+      validate_flags ~cmd:"ol gen wasm"
+        ~bool_flags:[ "--strict"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
+        ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-mb";
+                     "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit" ]
+        flag_args;
+      (* A fixed proved-library cross-tick profile and an independently checked sidecar. *)
       let p = compile file in
       if List.mem "--strict" rest then strict file p;
       if !Elab.sandbox && not (List.mem "--strict" rest) then
         (prerr_endline "ol gen wasm --sandbox requires --strict"; exit 2);
-      Certify.build ~file ~args:rest ~out:(match rest with o :: _ when o <> "" && o.[0] <> '-' -> Some o | _ -> None) p
+      Certify.build ~file ~args:flag_args ~out p
   | _ :: "gen" :: "ts" :: file :: rest ->
       (* a typed TypeScript client for the server [file] *)
       let p = compile file in

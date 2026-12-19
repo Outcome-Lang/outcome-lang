@@ -923,29 +923,34 @@ Definition not_in (T : nat) (ts : list ty) (l : ge) : ge :=
 
 (** Each state relation's next table and its added and removed rows; [hs]:
     each state relation with its carried table's global and its row input's
-    global. *)
-Fixpoint cgh_next (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+    global. When [use_ins] is [true], a state relation with a bare copy rule
+    updates its carried table in place via [PInsRows]; when [use_ins] is
+    [false], every state relation builds a fresh next table via [cg_head] and
+    computes both deltas with [PMinusRows], emitting no [PInsRows]. *)
+Fixpoint cgh_next_b (use_ins : bool) (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
     (acc : list (ge * (ge * ge))) : option (gstate * list (ge * (ge * ge))) :=
   match hs with
   | [] => Some (s, acc)
   | (h, (c, i)) :: hs' =>
       do ts <- tyof C h;
       let rh := rules_of rs h in
-      if existsb (copy_n (length ts)) rh then
+      if use_ins && existsb (copy_n (length ts)) rh then
         do da <- cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
         let gI := gs_ng s in
         let s1 := add_def s (not_in c ts (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
-        cgh_next C rs hs' s1
+        cgh_next_b use_ins C rs hs' s1
           (acc ++ [(XPrim (PInsRows ts) [XGlob c; XGlob gI], (dec_rows (XGlob gI) ts, XNil))])
       else
         do d <- cg_head C rs h XNil;
         let gN := gs_ng s in
-        cgh_next C rs hs' (add_def s d)
+        cgh_next_b use_ins C rs hs' (add_def s d)
           (acc ++ [(XGlob gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
                                dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
   end.
 
-Definition genh (fuel : nat) (p : prog) : option gcodec :=
+Definition cgh_next := cgh_next_b true.
+
+Definition genh_b (use_ins : bool) (fuel : nat) (p : prog) : option gcodec :=
   let D := decls p in
   let R := rsort (map rname D) in
   if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
@@ -970,7 +975,7 @@ Definition genh (fuel : nat) (p : prog) : option gcodec :=
                              end) ridx in
   let s0 := mk_gstate encs (n + k + n) C0 in
   do s1 <- cg_strata fuel s0 (strata p);
-  do s2n <- cgh_next (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
+  do s2n <- cgh_next_b use_ins (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
   let (s2, nexts) := s2n in
   do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
                                      | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
@@ -982,6 +987,9 @@ Definition genh (fuel : nat) (p : prog) : option gcodec :=
                        (XTup (map XGlob (seq k k))) in
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
   Some (mk_gcodec step load dump R outs states).
+
+Definition genh := genh_b true.
+Definition genh_st := genh_b false.
 
 (** No carried table ([GRef]) in a value, or in a program's constants. The
     in-place step runs only programs whose constants have none
@@ -1029,9 +1037,19 @@ Definition frame_ok (p : gprog) (nr k : nat) : bool :=
   | _ => false
   end.
 
+Definition genh_checked_b (use_ins : bool) (fuel : nat) (p : prog) : option gcodec :=
+  match genh_b use_ins fuel p with
+  | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
+              then Some g else None
+  | None => None
+  end.
+
 Definition genh_checked (fuel : nat) (p : prog) : option gcodec :=
   match genh fuel p with
   | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
               then Some g else None
   | None => None
   end.
+
+Definition genh_st_checked (fuel : nat) (p : prog) : option gcodec :=
+  genh_checked_b false fuel p.

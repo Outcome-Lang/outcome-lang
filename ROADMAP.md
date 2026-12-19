@@ -1,6 +1,6 @@
 # Roadmap
 
-Outcome Lang **v0.1.0** delivers the verified language core, native cross-platform CLI and runtime (Linux, macOS, Windows), single-tick and cross-tick certified WebAssembly artifacts, production HTTP/WebSocket/TLS/IPv6 server, desktop host, browser playground, and VS Code / LSP editor tooling.
+Outcome Lang **v0.1.0** delivers the verified language core, native cross-platform CLI and runtime (Linux, macOS, Windows), cross-tick certified WebAssembly artifacts, production HTTP/WebSocket/TLS/IPv6 server, desktop host, browser playground, and VS Code / LSP editor tooling.
 
 The items below are intentionally deferred past v0.1.0 to keep the initial release focused and well-verified.
 

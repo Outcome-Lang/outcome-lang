@@ -46,17 +46,17 @@ Proof.
   injection H as <-. eauto.
 Qed.
 
-Lemma cgh_next_sources : forall C rs hs n s acc s' nexts,
+Lemma cgh_next_b_sources : forall use_ins C rs hs n s acc s' nexts,
   gs_ng s = (n + List.length (gs_defs s))%nat ->
   Forall (fun x => next_source n (gs_defs s) (fst x)) acc ->
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   gs_ng s' = (n + List.length (gs_defs s'))%nat /\
   Forall (fun x => next_source n (gs_defs s') (fst x)) nexts.
 Proof.
-  intros C rs hs. induction hs as [|[h [c i]] hs IH]; intros n s acc s' nexts Ng Acc Run.
-  - cbn [cgh_next] in Run. injection Run as <- <-. auto.
-  - cbn [cgh_next] in Run. destruct (tyof C h) as [ts|]; [| discriminate].
-    cbn [obind] in Run. destruct (existsb (copy_n (List.length ts)) (rules_of rs h)).
+  intros use_ins C rs hs. induction hs as [|[h [c i]] hs IH]; intros n s acc s' nexts Ng Acc Run.
+  - cbn [cgh_next_b] in Run. injection Run as <- <-. auto.
+  - cbn [cgh_next_b] in Run. destruct (tyof C h) as [ts|]; [| discriminate].
+    cbn [obind] in Run. destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)).
     + destruct (cg_merge (fun _ => C) ts
         (filter (fun r => negb (copy_n (List.length ts) r)) (rules_of rs h)) XNil)
         as [a|]; [| discriminate]. cbn [obind] in Run.
@@ -76,14 +76,22 @@ Proof.
            rewrite nth_error_app2 by lia. rewrite Nat.sub_diag. reflexivity.
 Qed.
 
-Lemma genh_next_sources : forall fuel p g, genh fuel p = Some g ->
+Lemma cgh_next_sources : forall C rs hs n s acc s' nexts,
+  gs_ng s = (n + List.length (gs_defs s))%nat ->
+  Forall (fun x => next_source n (gs_defs s) (fst x)) acc ->
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  gs_ng s' = (n + List.length (gs_defs s'))%nat /\
+  Forall (fun x => next_source n (gs_defs s') (fst x)) nexts.
+Proof. exact (cgh_next_b_sources true). Qed.
+
+Lemma genh_b_next_sources : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   exists before tables,
     gp_main (gk_step g) = XTup (before ++ tables) /\
     List.length tables = List.length (gk_states g) /\
     Forall (next_source (List.length (gk_rels g) + List.length (gk_states g))
       (gp_defs (gk_step g))) tables.
 Proof.
-  intros fuel p g H. unfold genh in H.
+  intros use_ins fuel p g H. unfold genh_b in H.
   destruct (negb (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel)) eqn:Ok;
     [discriminate |].
   assert (Fuel : (0 < fuel)%nat).
@@ -99,8 +107,8 @@ Proof.
   match type of H with context [cg_strata ?f ?s0 ?ss] =>
     destruct (cg_strata f s0 ss) as [s1|] eqn:Estr; [| discriminate] end.
   cbn [obind] in H.
-  match type of H with context [cgh_next ?C ?rs ?hs s1 []] =>
-    destruct (cgh_next C rs hs s1 []) as [[s2 nexts]|] eqn:Enext; [| discriminate] end.
+  match type of H with context [cgh_next_b ?u ?C ?rs ?hs s1 []] =>
+    destruct (cgh_next_b u C rs hs s1 []) as [[s2 nexts]|] eqn:Enext; [| discriminate] end.
   cbn [obind] in H.
   match type of H with context [all_some ?outl] =>
     destruct (all_some outl) as [outt|]; [| discriminate] end.
@@ -110,8 +118,8 @@ Proof.
     (List.length (rsort (map rname (decls p))) + List.length states + List.length (gs_defs s1))%nat).
   { rewrite Ns, Ds. cbn [gs_ng gs_defs]. rewrite length_app, length_map, length_combine, length_seq.
     rewrite Nat.min_id. lia. }
-  destruct (cgh_next_sources _ _ _ _ _ _ _ _ Ns1 (Forall_nil _) Enext) as [_ Src].
-  destruct (cgh_next_tail _ _ _ _ _ _ _ (Forall_nil _) Enext) as [_ Len].
+  destruct (cgh_next_b_sources _ _ _ _ _ _ _ _ _ Ns1 (Forall_nil _) Enext) as [_ Src].
+  destruct (cgh_next_b_tail _ _ _ _ _ _ _ _ (Forall_nil _) Enext) as [_ Len].
   exists ((map (fun tt => dec_table (fst tt) (snd tt)) outt ++
     map (fun x => fst (snd x)) nexts) ++ map (fun x => snd (snd x)) nexts), (map fst nexts).
   split; [repeat rewrite app_assoc; reflexivity |].
@@ -122,6 +130,14 @@ Proof.
     rewrite Lsins, !Nat.min_id in Len. exact Len.
   - rewrite Forall_map. exact Src.
 Qed.
+
+Lemma genh_next_sources : forall fuel p g, genh fuel p = Some g ->
+  exists before tables,
+    gp_main (gk_step g) = XTup (before ++ tables) /\
+    List.length tables = List.length (gk_states g) /\
+    Forall (next_source (List.length (gk_rels g) + List.length (gk_states g))
+      (gp_defs (gk_step g))) tables.
+Proof. exact (genh_b_next_sources true). Qed.
 
 Timeout 300 Print Assumptions genh_next_sources.
 
@@ -220,28 +236,28 @@ Proof.
       exists e', ci, cd, c'. auto.
 Qed.
 
-Theorem proved_st_tables_arrays : forall q p,
-  step_pre WasmLib.proved_lib_st q -> plan_static WasmLib.proved_lib_st q p ->
+Theorem proved_st_tables_arrays_b : forall use_ins q p,
+  step_pre_b use_ins WasmLib.proved_lib_st q -> plan_static WasmLib.proved_lib_st q p ->
   forallb isYA (cp_tgs p) = true.
 Proof.
-  intros q p Pre Static.
+  intros use_ins q p Pre Static.
   pose proof Pre as (Gen & _ & _ & [[Cinv _] _] & _ & Enc & _ & _ & _ & state & inputs & Rep & Facts).
   destruct Cinv as (hp0 & g10 & tail & _ & _ & _ & _ & LenRows & _).
   destruct Rep as [LenStates _]. rewrite length_map in LenStates.
   assert (StateNames : gk_states (si_gc q) = states_of (si_prog q)).
-  { unfold genh_checked in Gen.
-    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+  { unfold genh_checked_b in Gen.
+    destruct (genh_b use_ins (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
     destruct (_ && _); [| discriminate]. injection Gen as <-.
-    exact (proj2 (proj2 (genh_rels _ _ _ Eg))). }
+    exact (proj2 (proj2 (genh_b_rels _ _ _ _ Eg))). }
   assert (States : List.length (gk_states (si_gc q)) = List.length (si_sts q)).
   { rewrite StateNames. lia. }
   assert (Inputs : List.length (si_ins q) = List.length (gk_rels (si_gc q))).
   { rewrite (encode_rels_length _ _ _ _ Enc), Facts, length_split_rels. reflexivity. }
-  unfold genh_checked in Gen.
-  destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+  unfold genh_checked_b in Gen.
+  destruct (genh_b use_ins (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
   match type of Gen with (if ?b then _ else _) = _ => destruct b; [| discriminate] end.
   injection Gen as Eqg. subst g.
-  destruct (genh_next_sources _ _ _ Eg) as (before & tables & MainSrc & LenTables & Sources).
+  destruct (genh_b_next_sources _ _ _ _ Eg) as (before & tables & MainSrc & LenTables & Sources).
   pose proof Static as (_ & _ & _ & _ & Main & Tail & Tabs & _ & _ & _ & _ & _ & Defs & _ & _ & _ & _ & _ & _ & Code & _).
   pose proof Code as (_ & Input & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
     Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Tg & _ & Ltc & _).
@@ -278,11 +294,20 @@ Proof.
     pose proof (cexp_ins_bot _ _ _ _ _ _ _ _ _ _ proved_lib_st_no_insertion Ece) as Bot. discriminate.
 Qed.
 
+Theorem proved_st_tables_arrays : forall q p,
+  step_pre WasmLib.proved_lib_st q -> plan_static WasmLib.proved_lib_st q p ->
+  forallb isYA (cp_tgs p) = true.
+Proof. exact (proved_st_tables_arrays_b true). Qed.
+
+Timeout 300 Print Assumptions proved_st_tables_arrays_b.
 Timeout 300 Print Assumptions proved_st_tables_arrays.
 
 (** This intermediate assembly takes prefix provenance as an explicit
     argument. GirWasmCarriedStateOutputs supplies it in the final theorem. *)
+Definition step_gst_sound_st_from_provenance_b (use_ins : bool) :=
+  step_gst_sound_st_from_prefix_b use_ins (proved_st_tables_arrays_b use_ins).
+
 Definition step_gst_sound_st_from_provenance :=
-  step_gst_sound_st_from_prefix proved_st_tables_arrays.
+  step_gst_sound_st_from_provenance_b true.
 
 Timeout 300 Print Assumptions step_gst_sound_st_from_provenance.

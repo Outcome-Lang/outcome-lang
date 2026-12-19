@@ -1,11 +1,10 @@
 # Independently verified WASM artifacts
 
 `ol gen wasm app.ol app.wasm` writes `app.wasm` and `app.wasm.olcert`.
-Pass `--carried` to emit a **cross-tick carried-state** artifact
+Every certified artifact uses the **cross-tick carried-state** profile
 (`ol-carried-proved-v1`, with `load`, `step`, `dump`, `reclaim`, and `"ctop"`
-exports) that executes directly across arbitrary ticks in Wasmtime via
-`ol run app.ol --sandbox --strict --cert app.wasm`. Without `--carried`,
-`ol gen wasm` emits the single-tick profile (`ol-tick-proved-v1`).
+exports) and can be executed directly across arbitrary ticks in Wasmtime via
+`ol run app.ol --sandbox --strict --cert app.wasm`.
 
 The certificate carries the normalized core program, initial state, properties,
 next-state properties, input premises, state and derived keys, answers, liveness
@@ -49,12 +48,11 @@ Changing instructions, data, functions, imports, exports, start behavior or even
 adding an inert custom section fails. Recomputing the uploaded hash does not
 help: the bytes must still equal the output for the checked core.
 
-Two fixed profiles are supported:
+Certificates target one fixed profile:
 
-- **`ol-tick-proved-v1`** (default `ol gen wasm`): single-tick module via `compile_tick` at `proved_lib_st`, no experimental rewrites, no host imports, and 100,000 evaluator rounds.
-- **`ol-carried-proved-v1`** (`ol gen wasm --carried`): cross-tick carried-state module via `genh_checked` + `compile_carried` at `proved_lib_st` + in-module `add_reclaim` + the host's `"ctop"` export (global 1), requiring flat-column state relations. Accepted directly by `ol run --sandbox --strict --cert FILE.wasm` without recompiling Wasm.
+- **`ol-carried-proved-v1`**: cross-tick carried-state module via `genh_st_checked` + `compile_carried` at `proved_lib_st` + in-module `add_reclaim` + the host's `"ctop"` export (global 1), no experimental rewrites, no host imports, 100,000 evaluator rounds, and flat-column state relations. Accepted directly by `ol run --sandbox --strict --cert FILE.wasm` without recompiling Wasm.
 
-In both profiles, `OL_WASM_LIB`, `OL_WASM_VARIANT` and experimental fusion/skip settings have no effect. Programs needing primitives outside `proved_lib_st` fail explicitly. Runtime benchmark modes remain available through the existing runtime interfaces.
+In this profile, `OL_WASM_LIB`, `OL_WASM_VARIANT` and experimental fusion/skip settings have no effect. Programs needing primitives outside `proved_lib_st` fail explicitly. Runtime benchmark modes remain available through the existing runtime interfaces.
 
 The identity hashes the extracted core, the relevant serialization and verifier
 code, generated equation rules and codecs, and the fixed profile. It is
@@ -98,8 +96,8 @@ library. They bind it to the entire certified module, including otherwise
 unreachable functions and data. The streaming matcher consumes each section and
 function body exactly, rejecting additional code, sections and trailing bytes.
 
-The verification path does not call `gen`, `cg_expr`, `cg_rule`, `cexp0`,
-`compile_tick` or `encode0`. Its generated core view makes the original recursive
+The verification path does not call `genh_st_checked`, `cg_expr`, `cg_rule`, `cexp0`,
+`compile_carried` or `encode0`. Its generated core view makes the original recursive
 compiler entry points and their callers unusable as functions. The original
 whole-program backend is in a separate test library for byte-for-byte
 differential checks. Binary emission is performed by the client producer.
@@ -117,24 +115,17 @@ speedup**. Larger apps may hit the explicit certificate limits.
 
 ### Proved acceptance and cross-tick soundness
 
-For single-tick artifacts (`ol-tick-proved-v1`), `ArtifactTranslation.artifact_translation_string_sound` proves:
-
-```text
-artifact_translation_string library fuel program rows gir module bytes = true
-  -> reference_artifact library fuel program = Some (list_byte_of_string bytes)
-```
-
-For carried-state cross-tick artifacts (`ol-carried-proved-v1`), `ArtifactTranslation.carried_artifact_translation_string_sound`,
+For every certified artifact (`ol-carried-proved-v1`), `ArtifactTranslation.carried_artifact_translation_string_sound`,
 `CarriedArtifactSound.carried_artifact_load_sound`, and `CarriedArtifactSound.carried_artifact_cross_tick_sound` prove that certificate acceptance + checked program claims imply:
 
-1. The uploaded bytes equal the exact encoded module produced by `genh_checked`, `compile_carried proved_lib_st`, `add_reclaim`, and `add_export ("ctop", EGlobal 1)`.
+1. The uploaded bytes equal the exact encoded module produced by `genh_st_checked`, `compile_carried proved_lib_st`, `add_reclaim`, and `add_export ("ctop", EGlobal 1)`.
 2. Loading any valid initial state into the exact certified module establishes `holds`.
 3. Every multi-tick execution of any sequence of `step` and `reclaim` calls on that certified module agrees tick-by-tick with `Rules.tick` (outputs, gained facts, lost facts) and preserves every declared `always` invariant, `always next` cross-tick provenance property, state/derived key, and `answers` obligation across the entire trace.
 
-All six theorems in [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v) are closed under the global context (`Closed under the global context`, enforced in CI by `scripts/check-assumptions.py`): they
+All four theorems in [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v) are closed under the global context (`Closed under the global context`, enforced in CI by `scripts/check-assumptions.py`): they
 introduce no axioms or admitted obligations. They cover the code shipped in the
 verifier through normal Rocq extraction, including structural equality, bounded
-position normalization, successful-row validation, table lookup, both compiler
+position normalization, successful-row validation, table lookup, the compiler
 roots, and the complete byte matcher. This proves soundness; completeness of the
 producer and global time/memory bounds are not proved. The compiler body equations are refreshed
 by `scripts/compiler-equations.py`; the script is untrusted because Rocq checks
@@ -145,16 +136,16 @@ The relevant proof files are:
 
 - [CompilerEquationsProof.v](../theories/CompilerEquationsProof.v) and
   [CompilerRootProof.v](../theories/CompilerRootProof.v): successful local and
-  root equations refine the original compiler (`gen`, `compile_tick`, `genh_checked`, `compile_carried`), including type iteration.
+  root equations refine the original compiler (`genh_st_checked`, `compile_carried`), including type iteration.
 - [CompilerCertificate.v](../theories/CompilerCertificate.v): lookup and induction
-  over accepted rows connect arbitrary submitted evidence to the reference single-tick or carried module.
+  over accepted rows connect arbitrary submitted evidence to the reference carried module.
 - [WasmCertificateBytes.v](../theories/WasmCertificateBytes.v): length-checked
   concatenation trees consume exactly the reference encoder's bytes. The matcher
   builds scalar chunks and concatenation nodes, without emitting a second flat
   binary; the submitted string is converted to a byte list by standard extraction.
 - [ArtifactTranslation.v](../theories/ArtifactTranslation.v) and
   [CarriedArtifactSound.v](../theories/CarriedArtifactSound.v): the complete
-  single-tick and multi-tick acceptance and cross-tick semantic theorems.
+  multi-tick acceptance and cross-tick semantic theorems.
   [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v) audits their assumptions during CI and proof builds.
 
 The producer's OCaml AST adapter and the typed transport DAG decoder are outside

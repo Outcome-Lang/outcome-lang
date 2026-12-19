@@ -65,7 +65,6 @@ let show_budget (b : A.budget) contract =
 
 let build ~file ~out ~args p =
   let path = Option.value ~default:(Filename.remove_extension file ^ ".wasm") out in
-  let carried = List.mem "--carried" args in
   try
     let c = claims p in
     let budget =
@@ -80,21 +79,20 @@ let build ~file ~out ~args p =
             if Big_int_Z.gt_big_int b.A.tick_cost (Big_int_Z.big_int_of_int !Server.tick_limit) then
               failwith (Printf.sprintf "sandbox budget rejected: tick cost %s is more than the tick limit %d"
                 (Big_int_Z.string_of_big_int b.A.tick_cost) !Server.tick_limit);
-            (* For single-tick artifacts, check that the host's carried-state
-               module also compiles within the claimed memory; carried artifacts
-               certify the carried-state module itself. *)
-            if (not carried) && Wasmrt.available then (
-              match Girwasm.register_server ~sandbox:true ~max_memory:memory p.Elab.prog max_int with
-              | Ok () -> ()
-              | Error e -> failwith ("the sandbox host cannot run this program within the claimed memory: " ^ e))
-            else if not Wasmrt.available then
+            if not Wasmrt.available then
               print_endline "note: this build has no Wasmtime, so runtime instantiation was not tested here";
             Some b
       end
     in
-    match A.issue ~carried ~steps:!Ol_budget.steps ?budget c with
+    match A.issue ~steps:!Ol_budget.steps ?budget c with
     | Error e -> Printf.eprintf "ol gen wasm: certificate refused: %s\n%!" e; exit 1
     | Ok ((v, _) as result) ->
+        (match budget with
+         | Some b when Wasmrt.available ->
+             (match Girwasm.register_certified ~sandbox:true ~max_memory:b.A.memory ~bytes:(A.artifact v) ~k:(A.codec v) p.Elab.prog with
+              | Ok () -> ()
+              | Error e -> failwith ("the sandbox host cannot run this certified module within the claimed memory: " ^ e))
+         | _ -> ());
         A.write ~path result;
         Printf.printf "wrote %s (%d bytes) and %s.olcert\n%s%!" path (String.length (A.artifact v)) path (A.report v);
         Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
@@ -107,8 +105,12 @@ let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
   let cert_path = artifact_path ^ ".olcert" in
   let c = claims p in
   let expected_contract =
-    if !Elab.sandbox then None
-    else Some (A.contract_hash ~carried:true c)
+    let budget =
+      if !Elab.sandbox then
+        Some { A.limits = limits (); caps = caps p; tick_cost = Big_int_Z.zero_big_int; memory = 0 }
+      else None
+    in
+    Some (A.contract_hash ?budget c)
   in
   let policy =
     if not !Elab.sandbox then None
@@ -121,16 +123,11 @@ let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
       Printf.eprintf "%s: certified artifact %s refused: %s\n%!" file artifact_path e;
       exit 2
   | Ok v ->
-      if not (A.is_carried v) then begin
-        Printf.eprintf "%s: %s is a single-tick certificate; `ol run --cert` requires a cross-tick carried certificate (`ol gen wasm --carried`)\n%!"
-          file artifact_path;
-        exit 2
-      end;
       if A.program v <> p.Elab.prog then begin
         Printf.eprintf "%s: certified artifact %s is for a different program\n%!" file artifact_path;
         exit 2
       end;
-      let k = match A.carried_codec v with Some k -> k | None -> failwith "missing carried codec" in
+      let k = A.codec v in
       let mem = match A.budget v, max_memory with
         | Some b, Some m -> Some (min b.A.memory m)
         | Some b, None -> Some b.A.memory
@@ -138,6 +135,8 @@ let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
       in
       (match Girwasm.register_certified ~sandbox:!Elab.sandbox ?max_memory:mem ~bytes:(A.artifact v) ~k p.Elab.prog with
        | Ok () ->
+           Server.certified_mode := true;
+           Server.fuel_override := Some Cert_profile.fuel;
            Printf.printf "certified Wasm-only: verified %s (%s) and loaded exact cross-tick bytes into Wasmtime\n%!"
              artifact_path (String.sub (A.artifact_hash v) 0 16)
        | Error e ->

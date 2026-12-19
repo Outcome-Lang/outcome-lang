@@ -31,6 +31,32 @@ Proof.
   cbn [option_map] in E. congruence.
 Qed.
 
+Theorem proved_st_earlier_table_below_b : forall use_ins q p F s st hp G,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt ct v k' tk' pt' ct' v',
+    tab_arr q p G s k tk pt ct v -> tab_arr q p G s k' tk' pt' ct' v' -> (k' < k)%nat ->
+    rflat (mem_bytes (s_mem s)) (Z.to_N pt) (YA (tab_ty tk')) [V32 pt'; V32 ct'] v'.
+Proof.
+  intros use_ins q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Before.
+  destruct (proved_st_table_birth_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ T)
+    as (rows & V & Value & Birth & DataBound & Prior).
+  destruct T as (St & i & kl & Ei & Ti & Si & Vi).
+  destruct T' as (St' & i' & kl' & Ei' & Ti' & Si' & Vi').
+  destruct (proved_st_replacement_layout_b _ _ _ Pre Static)
+    as (C & n & earlier & ds & xs & outs & Defs & N & Scope & Replacements & Olds &
+      Dscope & Oscope & Tables & Outputs).
+  pose proof (table_global_index _ _ _ _ _ Tables Ei) as Index.
+  pose proof (table_global_index _ _ _ _ _ Tables Ei') as Index'.
+  pose proof (Prior i i' (YA (tab_ty tk')) kl' v' Ei ltac:(lia) Ti' Vi') as R.
+  change (rflat (mem_bytes (s_mem s)) (Z.to_N pt) (YA (tab_ty tk'))
+    (lslice (s_locals s) kl' 2) v') in R. rewrite Si' in R. exact R.
+Qed.
+
 Theorem proved_st_earlier_table_below : forall q p F s st hp G,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
@@ -41,20 +67,28 @@ Theorem proved_st_earlier_table_below : forall q p F s st hp G,
   forall k tk pt ct v k' tk' pt' ct' v',
     tab_arr q p G s k tk pt ct v -> tab_arr q p G s k' tk' pt' ct' v' -> (k' < k)%nat ->
     rflat (mem_bytes (s_mem s)) (Z.to_N pt) (YA (tab_ty tk')) [V32 pt'; V32 ct'] v'.
+Proof. exact (proved_st_earlier_table_below_b true). Qed.
+
+Theorem proved_st_table_buffers_apart_b : forall use_ins q p F s st hp G,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt ct v k' tk' pt' ct' v',
+    tab_arr q p G s k tk pt ct v -> tab_arr q p G s k' tk' pt' ct' v' -> k' <> k ->
+    outs (Z.to_N pt) (cap_hi tk pt ct) (Z.to_N pt') (cap_hi tk' pt' ct' - Z.to_N pt').
 Proof.
-  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Before.
-  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ T)
-    as (rows & V & Value & Birth & DataBound & Prior).
-  destruct T as (St & i & kl & Ei & Ti & Si & Vi).
-  destruct T' as (St' & i' & kl' & Ei' & Ti' & Si' & Vi').
-  destruct (proved_st_replacement_layout _ _ Pre Static)
-    as (C & n & earlier & ds & xs & outs & Defs & N & Scope & Replacements & Olds &
-      Dscope & Oscope & Tables & Outputs).
-  pose proof (table_global_index _ _ _ _ _ Tables Ei) as Index.
-  pose proof (table_global_index _ _ _ _ _ Tables Ei') as Index'.
-  pose proof (Prior i i' (YA (tab_ty tk')) kl' v' Ei ltac:(lia) Ti' Vi') as R.
-  change (rflat (mem_bytes (s_mem s)) (Z.to_N pt) (YA (tab_ty tk'))
-    (lslice (s_locals s) kl' 2) v') in R. rewrite Si' in R. exact R.
+  intros use_ins q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Ne.
+  destruct (Nat.lt_trichotomy k' k) as [Before | [Eq | After]]; [| contradiction |].
+  - pose proof (proved_st_earlier_table_below_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+      _ _ _ _ _ _ _ _ _ _ T T' Before) as R.
+    pose proof (array_capacity_bound _ _ _ _ _ _ R) as Bound.
+    unfold outs, cap_hi. intros x Lo Hi. left. unfold cap_hi in *. lia.
+  - pose proof (proved_st_earlier_table_below_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+      _ _ _ _ _ _ _ _ _ _ T' T After) as R.
+    apply outs_above. exact (array_capacity_bound _ _ _ _ _ _ R).
 Qed.
 
 Theorem proved_st_table_buffers_apart : forall q p F s st hp G,
@@ -67,17 +101,7 @@ Theorem proved_st_table_buffers_apart : forall q p F s st hp G,
   forall k tk pt ct v k' tk' pt' ct' v',
     tab_arr q p G s k tk pt ct v -> tab_arr q p G s k' tk' pt' ct' v' -> k' <> k ->
     outs (Z.to_N pt) (cap_hi tk pt ct) (Z.to_N pt') (cap_hi tk' pt' ct' - Z.to_N pt').
-Proof.
-  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Ne.
-  destruct (Nat.lt_trichotomy k' k) as [Before | [Eq | After]]; [| contradiction |].
-  - pose proof (proved_st_earlier_table_below _ _ _ _ _ _ _ Pre Static Reach Rd Inv
-      _ _ _ _ _ _ _ _ _ _ T T' Before) as R.
-    pose proof (array_capacity_bound _ _ _ _ _ _ R) as Bound.
-    unfold outs, cap_hi. intros x Lo Hi. left. unfold cap_hi in *. lia.
-  - pose proof (proved_st_earlier_table_below _ _ _ _ _ _ _ Pre Static Reach Rd Inv
-      _ _ _ _ _ _ _ _ _ _ T' T After) as R.
-    apply outs_above. exact (array_capacity_bound _ _ _ _ _ _ R).
-Qed.
+Proof. exact (proved_st_table_buffers_apart_b true). Qed.
 
 Timeout 300 Print Assumptions proved_st_table_buffers_apart.
 
@@ -178,8 +202,8 @@ Qed.
 
 Timeout 300 Print Assumptions definition_event_avoids.
 
-Theorem proved_st_table_values_apart : forall q p F s st hp G,
-  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+Theorem proved_st_table_values_apart_b : forall use_ins q p F s st hp G,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
     (gp_defs (gk_step (si_gc q))) = Some G ->
@@ -190,18 +214,18 @@ Theorem proved_st_table_values_apart : forall q p F s st hp G,
     fsY (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp
       (YA (tab_ty tk')) [V32 pt'; V32 ct'] v'.
 Proof.
-  intros q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Ne.
-  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ T)
+  intros use_ins q p F s st hp G Pre Static Reach Rd Inv k tk pt ct v k' tk' pt' ct' v' T T' Ne.
+  destruct (proved_st_table_birth_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ T)
     as (rows & V & Value & Birth & DataBound & Prior).
   pose proof (array_capacity_bound _ _ _ _ _ _ Value) as Cap.
   destruct (Nat.lt_trichotomy k' k) as [Before | [Eq | After]]; [| contradiction |].
-  - pose proof (proved_st_earlier_table_below _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+  - pose proof (proved_st_earlier_table_below_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
       _ _ _ _ _ _ _ _ _ _ T T' Before) as R.
     eapply fsY_mono; [| apply fsY_below; [apply N.le_refl | exact R]].
     split; [intros x Hx; reflexivity | lia].
   - destruct T as (St & i & kl & Ei & Ti & Si & Vi).
     destruct T' as (St' & i' & kl' & Ei' & Ti' & Si' & Vi').
-    destruct (proved_st_replacement_layout _ _ Pre Static)
+    destruct (proved_st_replacement_layout_b _ _ _ Pre Static)
       as (C & n & earlier & ds & xs & outs & Defs & N & Scope & Replacements & Olds &
         Dscope & Oscope & Tables & Outputs).
     pose proof (table_global_index _ _ _ _ _ Tables Ei) as Index.
@@ -236,5 +260,18 @@ Proof.
     + unfold GirWasmFoot.outs. intros x Lo Hi. left. lia.
     + intros i0 t0 k0 v0 Hi Et Ev. exact (Prior i i0 t0 k0 v0 Ei ltac:(lia) Et Ev).
 Qed.
+
+Theorem proved_st_table_values_apart : forall q p F s st hp G,
+  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q))
+    (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt ct v k' tk' pt' ct' v',
+    tab_arr q p G s k tk pt ct v -> tab_arr q p G s k' tk' pt' ct' v' -> k' <> k ->
+    fsY (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp
+      (YA (tab_ty tk')) [V32 pt'; V32 ct'] v'.
+Proof. exact (proved_st_table_values_apart_b true). Qed.
 
 Timeout 300 Print Assumptions proved_st_table_values_apart.

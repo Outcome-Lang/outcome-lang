@@ -172,51 +172,6 @@ Proof.
 Qed.
 
 Definition relation_schemas p rs := all_some (map (cols (decls p)) rs).
-Definition check_compiler_roots L fuel p t g m : bool :=
-  match cert_gen (rule_lookup t) fuel p with
-  | Some actual => if gcode_dec actual g then
-      match relation_schemas p (gc_rels g), relation_schemas p (gc_outs g ++ gc_states g) with
-      | Some ins, Some outs =>
-          match cert_compile_tick (wasm_lookup t) L 0 (gc_prog g) ins outs with
-          | Some actual => if wmodule_dec actual m then true else false
-          | None => false end
-      | _, _ => false end
-    else false
-  | None => false end.
-
-Theorem check_compiler_roots_sound L fuel p t g m : table_sound L (heap_base 0) t ->
-  check_compiler_roots L fuel p t g m = true ->
-  gen fuel p = Some g /\ exists ins outs,
-    relation_schemas p (gc_rels g) = Some ins /\
-    relation_schemas p (gc_outs g ++ gc_states g) = Some outs /\
-    compile_tick L 0 (gc_prog g) ins outs = Some m.
-Proof.
-  intros H E. unfold check_compiler_roots in E.
-  destruct (cert_gen _ _ _) as [actual|] eqn:G; [|discriminate].
-  destruct (gcode_dec actual g) as [->|]; [|discriminate].
-  destruct (relation_schemas p (gc_rels g)) as [ins|] eqn:I; [|discriminate].
-  destruct (relation_schemas p (gc_outs g ++ gc_states g)) as [outs|] eqn:O; [|discriminate].
-  destruct (cert_compile_tick _ _ _ _ _ _) as [actual|] eqn:M; [|discriminate].
-  destruct (wmodule_dec actual m) as [->|]; [|discriminate].
-  split; [eapply cert_gen_sound; [eapply rule_lookup_sound; exact H|exact G]|].
-  exists ins, outs. repeat split; try assumption.
-  eapply cert_compile_tick_sound; [eapply wasm_lookup_sound; exact H|exact M].
-Qed.
-
-Definition check_compiler L fuel p rows g m : bool :=
-  match check_compiler_rows L (heap_base 0) rows empty_compiler_table with
-  | Some t => check_compiler_roots L fuel p t g m | None => false end.
-
-Theorem check_compiler_sound L fuel p rows g m : check_compiler L fuel p rows g m = true ->
-  gen fuel p = Some g /\ exists ins outs,
-    relation_schemas p (gc_rels g) = Some ins /\
-    relation_schemas p (gc_outs g ++ gc_states g) = Some outs /\
-    compile_tick L 0 (gc_prog g) ins outs = Some m.
-Proof.
-  unfold check_compiler. destruct (check_compiler_rows _ _ _ _) as [t|] eqn:T; [|discriminate].
-  apply check_compiler_roots_sound. eapply check_compiler_rows_sound; [|exact T].
-  repeat split; constructor.
-Qed.
 
 Lemma all_some_map_length {A B} (f : A -> option B) xs ys :
   all_some (map f xs) = Some ys -> List.length ys = List.length xs.
@@ -228,7 +183,7 @@ Proof.
 Qed.
 
 Definition check_carried_compiler_roots L fuel p t k m : bool :=
-  match cert_genh_checked (rule_lookup t) fuel p with
+  match cert_genh_st_checked (rule_lookup t) fuel p with
   | Some actual => if gcodec_dec actual k then
       match relation_schemas p (gk_rels k), relation_schemas p (gk_states k), relation_schemas p (gk_outs k) with
       | Some ins, Some sts, Some outs =>
@@ -247,7 +202,7 @@ Definition check_carried_compiler_roots L fuel p t k m : bool :=
 Theorem check_carried_compiler_roots_sound L fuel p t k m :
   table_sound L (heap_base (List.length (gk_states k))) t ->
   check_carried_compiler_roots L fuel p t k m = true ->
-  genh_checked fuel p = Some k /\ exists ins sts outs base_m,
+  genh_st_checked fuel p = Some k /\ exists ins sts outs base_m,
     relation_schemas p (gk_rels k) = Some ins /\
     relation_schemas p (gk_states k) = Some sts /\
     relation_schemas p (gk_outs k) = Some outs /\
@@ -256,7 +211,7 @@ Theorem check_carried_compiler_roots_sound L fuel p t k m :
     add_export (match add_reclaim base_m sts with Some m' => m' | None => base_m end) ("ctop"%string, EGlobal 1) = m.
 Proof.
   intros H E. unfold check_carried_compiler_roots in E.
-  destruct (cert_genh_checked _ _ _) as [actual|] eqn:G; [|discriminate].
+  destruct (cert_genh_st_checked _ _ _) as [actual|] eqn:G; [|discriminate].
   destruct (gcodec_dec actual k) as [->|]; [|discriminate].
   destruct (relation_schemas p (gk_rels k)) as [ins|] eqn:I; [|discriminate].
   destruct (relation_schemas p (gk_states k)) as [sts|] eqn:S; [|discriminate].
@@ -266,7 +221,7 @@ Proof.
   set (with_r := match add_reclaim base_m sts with Some m' => m' | None => base_m end) in *.
   set (final_m := add_export with_r ("ctop"%string, EGlobal 1)) in *.
   destruct (wmodule_dec final_m m) as [<-|]; [|discriminate].
-  split; [eapply cert_genh_checked_sound; [eapply rule_lookup_sound; exact H | exact G]|].
+  split; [eapply cert_genh_st_checked_sound; [eapply rule_lookup_sound; exact H | exact G]|].
   exists ins, sts, outs, base_m. repeat split; try assumption; try reflexivity.
   assert (Len : List.length sts = List.length (gk_states k)) by (eapply all_some_map_length; exact S).
   eapply cert_compile_carried_sound; [rewrite Len; eapply wasm_lookup_sound; exact H | exact M].
@@ -278,7 +233,7 @@ Definition check_carried_compiler L fuel p rows k m : bool :=
 
 Theorem check_carried_compiler_sound L fuel p rows k m :
   check_carried_compiler L fuel p rows k m = true ->
-  genh_checked fuel p = Some k /\ exists ins sts outs base_m,
+  genh_st_checked fuel p = Some k /\ exists ins sts outs base_m,
     relation_schemas p (gk_rels k) = Some ins /\
     relation_schemas p (gk_states k) = Some sts /\
     relation_schemas p (gk_outs k) = Some outs /\

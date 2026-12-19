@@ -50,7 +50,7 @@ Lemma cgh_next_ins_ok : forall C rs hs s acc s' nexts,
       nth_error G i = Some (raw_rows ivs) -> StronglySorted rlt ivs ->
       exists e, nth_error tl j = Some e /\ next_ins_h Gf (fst e).
 Proof.
-  intros C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Hc; cbn [cgh_next] in Hc.
+  intros C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Hc; unfold cgh_next in Hc; cbn [cgh_next_b] in Hc.
   - injection Hc as <- <-. exists [], []. rewrite !app_nil_r. repeat split; auto.
     intros G d _ _ _ _ G' _ Gf _ j h c i ts cs cvs ivs Hj. destruct j; discriminate.
   - destruct (tyof C h) as [ts|] eqn:Hts; [| discriminate]. cbn [obind] in Hc.
@@ -145,7 +145,7 @@ Theorem genh_ins_eval : forall fuel p g tabs s inputs Gf,
     forall j e, nth_error tl j = Some e -> next_ins_h Gf (fst e).
 Proof.
   intros fuel p g tabs s inputs Gf Hg [Ltabs [Ss [Hsr Hst]]] Hr.
-  unfold genh in Hg.
+  unfold genh, genh_b in Hg; change (cgh_next_b true) with cgh_next in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel) eqn:Hok; [| discriminate].
   cbn [negb] in Hg.
   apply andb_true_iff in Hok as [Hok Hfuel]. apply andb_true_iff in Hok as [Hwf Hrs]. apply PeanoNat.Nat.ltb_lt in Hfuel.

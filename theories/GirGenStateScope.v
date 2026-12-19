@@ -295,15 +295,16 @@ Inductive replacement_defs C rs : nat -> list ge -> list (ge * (ge * ge)) -> Pro
     replacement_defs C rs (S i) ds xs ->
     replacement_defs C rs i (d :: ds) (x :: xs).
 
-Lemma cgh_next_acc_prefix : forall hs C rs s acc s' nexts,
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+Lemma cgh_next_b_acc_prefix : forall use_ins hs C rs s acc s' nexts,
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   exists more, nexts = acc ++ more.
 Proof.
+  intros use_ins.
   induction hs as [|[h [old input]] hs IH]; intros C rs s acc s' nexts Run;
-    cbn [cgh_next] in Run.
+    cbn [cgh_next_b] in Run.
   - injection Run as <- <-. exists []; now rewrite app_nil_r.
   - destruct (tyof C h) as [ts|]; [| discriminate]. cbn [obind] in Run.
-    destruct (existsb (copy_n (List.length ts)) (rules_of rs h)).
+    destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)).
     + destruct (cg_merge _ _ _ _) as [d|]; [| discriminate]. cbn [obind] in Run.
       destruct (IH _ _ _ _ _ _ Run) as [more E].
       rewrite <- app_assoc in E. eauto.
@@ -312,10 +313,15 @@ Proof.
       rewrite <- app_assoc in E. eauto.
 Qed.
 
+Lemma cgh_next_acc_prefix : forall hs C rs s acc s' nexts,
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  exists more, nexts = acc ++ more.
+Proof. exact (cgh_next_b_acc_prefix true). Qed.
+
 (** A successful next-table list consisting only of globals cannot have
     taken an insertion branch. Each result names its own new definition. *)
-Theorem cgh_next_replacements : forall hs C rs s acc s' nexts,
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+Theorem cgh_next_b_replacements : forall use_ins hs C rs s acc s' nexts,
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   Forall next_is_global nexts ->
   exists ds xs,
     gs_defs s' = gs_defs s ++ ds /\
@@ -323,14 +329,15 @@ Theorem cgh_next_replacements : forall hs C rs s acc s' nexts,
     gs_ctx s' = gs_ctx s /\ nexts = acc ++ xs /\
     replacement_defs C rs (gs_ng s) ds xs.
 Proof.
+  intros use_ins.
   induction hs as [|[h [old input]] hs IH]; intros C rs s acc s' nexts Run Globals;
-    cbn [cgh_next] in Run.
+    cbn [cgh_next_b] in Run.
   - injection Run as <- <-. exists [], []. rewrite !app_nil_r, Nat.add_0_r.
     repeat split; try reflexivity. constructor.
   - destruct (tyof C h) as [ts|] eqn:Ty; [| discriminate]. cbn [obind] in Run.
-    destruct (existsb (copy_n (List.length ts)) (rules_of rs h)).
+    destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)).
     + destruct (cg_merge _ _ _ _) as [d|]; [| discriminate]. cbn [obind] in Run.
-      destruct (cgh_next_acc_prefix _ _ _ _ _ _ _ Run) as [more E].
+      destruct (cgh_next_b_acc_prefix _ _ _ _ _ _ _ _ Run) as [more E].
       rewrite E, Forall_app in Globals. destruct Globals as [Globals _].
       rewrite Forall_app in Globals. destruct Globals as [_ Globals].
       inversion Globals as [|x xs Bad _]. contradiction Bad.
@@ -342,6 +349,16 @@ Proof.
       split; [rewrite Next, <- app_assoc; reflexivity |].
       constructor; [exists h, old, ts; auto | exact Defs].
 Qed.
+
+Theorem cgh_next_replacements : forall hs C rs s acc s' nexts,
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  Forall next_is_global nexts ->
+  exists ds xs,
+    gs_defs s' = gs_defs s ++ ds /\
+    gs_ng s' = gs_ng s + List.length ds /\
+    gs_ctx s' = gs_ctx s /\ nexts = acc ++ xs /\
+    replacement_defs C rs (gs_ng s) ds xs.
+Proof. exact (cgh_next_b_replacements true). Qed.
 
 Lemma replacement_defs_scope : forall limit C rs start ds xs,
   scoped_ctx limit C -> replacement_defs C rs start ds xs ->

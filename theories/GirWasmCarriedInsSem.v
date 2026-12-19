@@ -40,8 +40,8 @@ Proof.
   destruct (genh_ins_eval_tagged _ _ _ _ _ _ _ Gen Rep HG0) as (es & tl & Main' & Ltl & Hins).
   assert (States : List.length (gk_states (si_gc q)) = List.length (si_sts q)).
   { assert (E : gk_states (si_gc q) = states_of (si_prog q)).
-    { unfold genh_checked in Gen.
-      destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+    { unfold genh_checked_b in Gen.
+      destruct (genh_b true (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
       destruct (_ && _); [| discriminate]. injection Gen as <-.
       exact (proj2 (proj2 (genh_rels _ _ _ Eg))). }
     rewrite E. pose proof (proj1 Rep) as R. rewrite length_map in R. lia. }

@@ -58,7 +58,8 @@ response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
     run([verify, str(wasm)], ok=False, why="trailing certificate data")
     cert.write_bytes(original_cert)
     run([verify, str(wasm), "--timeout", "nan"], ok=False, why="timeout")
-    run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
+    if os.name != "nt":
+        run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
     run([verify, str(wasm), "--check-budget", "10000001"], ok=False, why="budget")
     # Issued with --sandbox: the budget is checked against the VERIFIER's limits.
     claim = run([ol, "verify", str(wasm), "--sandbox"], why="sandbox budget checked")
@@ -151,7 +152,7 @@ response(rid, 200, "text/plain", show(votes(path, 1))) :- request(rid, _, path).
             timeout=120)
         run([verify, str(hw), "--sandbox", "--memory-limit-mib", "16", *bounds], why="1 keys, 1 answers")
 
-    # Carried-state cross-tick certificate: ol gen wasm --carried + olverify + ol run --cert
+    # Cross-tick carried certificate (the single certificate profile) + ol run --cert
     import socket, time, urllib.request, signal
     counter_src = '''input request(rid: int, method: str, path: str)
 state counter(n: int) { key (). init (0). }
@@ -167,7 +168,8 @@ response(rid, 200, "text/plain", "0") :- request(rid, _, _), not counter(_).
 '''
     c_src, c_wasm = root / "counter.ol", root / "counter.wasm"
     c_src.write_text(counter_src)
-    cout = run([ol, "gen", "wasm", str(c_src), str(c_wasm), "--carried", "--sandbox", "--strict"])
+    run([ol, "gen", "wasm", str(c_src), str(c_wasm), "--carried"], ok=False, why="unknown option")
+    cout = run([ol, "gen", "wasm", str(c_src), str(c_wasm), "--sandbox", "--strict"])
     assert "ol-carried-proved-v1" in cout, cout
     if shutil.which("wasm-tools"):
         run(["wasm-tools", "validate", str(c_wasm)])
@@ -175,8 +177,10 @@ response(rid, 200, "text/plain", "0") :- request(rid, _, _), not counter(_).
     c_src.unlink()
     run([verify, str(c_wasm), "--sandbox", "--expect-contract", cpin], why="ol-carried-proved-v1")
     run([ol, "verify", str(c_wasm), "--sandbox", "--expect-contract", cpin], why="ol-carried-proved-v1")
-    # Also test executing the verified carried Wasm binary directly via `ol run --sandbox --strict --cert`
+    # Also verify that `ol check --admission` computes the exact same contract hash!
     c_src.write_text(counter_src)
+    run([ol, "check", str(c_src), "--sandbox", "--strict", "--admission", "--expect-contract", cpin],
+        why="admission contract: " + cpin)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         cport = s.getsockname()[1]

@@ -54,8 +54,7 @@ let () =
   let extra = wasm ^ "\000\004\001xhi" in
   refuses "extra section" "hash mismatch" (verify extra cert);
   refuses "extra section with recomputed digest" "certified module" (verify extra (encode extra original));
-  let other = expect "different program" (Cert_backend.generate {base.program with C.strata = [[rule "result" 2]]}) in
-  let other, _, _ = other in
+  let other, _ = expect "different program" (Cert_backend.generate {base.program with C.strata = [[rule "result" 2]]}) in
   refuses "replacement WASM and recomputed hash" "certified module" (verify other (encode other original));
   let _, base_cert = expect "base evidence" (A.issue base) in
   default_evidence := (match S.parse base_cert with L [_;_;_;_;_;p;_;_] -> p | _ -> assert false);
@@ -75,7 +74,7 @@ let () =
   refuses "wrong initial type" "well-typed state" (verify wasm (encode wasm {base with initial = ["saved", [C.VStr "no"]]}));
   refuses "initial input smuggling" "well-typed state" (verify wasm (encode wasm {base with initial = ["request", [z 1]]}));
   let key_bad = {base with program = {base.program with C.strata = [[rule "result" 1; rule "result" 2]]}} in
-  let key_wasm, _, _ = expect "key fixture" (Cert_backend.generate key_bad.program) in
+  let key_wasm, _ = expect "key fixture" (Cert_backend.generate key_bad.program) in
   refuses "forged key success" "derived-key certificate rejected" (verify key_wasm (encode key_wasm key_bad));
   refuses "forged answers" "answers certificate rejected"
     (verify wasm (encode wasm {base with answers = [("request",0), ["result",0]]}));
@@ -189,7 +188,9 @@ let () =
   refuses "non-HTTP output" "outside the HTTP sandbox profile" (A.issue ~budget base);
   let clocked = { http with program = { http.program with C.decls = decl "clock" C.Input :: http.program.C.decls } } in
   refuses "clock input" "outside the HTTP sandbox profile" (A.issue ~budget clocked);
-  (* Carried cross-tick certificates (profile ol-carried-proved-v1) *)
+  (* Unified carried cross-tick certificate checks (profile ol-carried-proved-v1) *)
+  assert (A.state_relations v = ["saved"]);
+  assert ((A.codec v).C.gk_states = ["saved"]);
   let carried_prog = { base.program with C.next_rules = [
     C.mkRule "saved" [C.EVar "n"] C.Next [C.LPos ("saved", [C.PVar "n"]); C.LNeg ("request", [C.PVar "n"])];
     C.mkRule "saved" [C.EVar "rid"] C.Next [C.LPos ("request", [C.PVar "rid"])];
@@ -197,28 +198,17 @@ let () =
   let carried_next = ("saved", { C.pvars0 = ["n"];
     pbody = C.PfOr (C.PfAtom ("saved", [C.PVar "n"]), C.PfAtom ("request", [C.PVar "n"])) }) in
   let carried_claims = { original with program = carried_prog; state_keys = []; next_properties = [carried_next] } in
-  let cv, ccert = expect "issue carried" (A.issue ~carried:true carried_claims) in
+  let cv, ccert = expect "issue stateful next" (A.issue carried_claims) in
   let cwasm = A.artifact cv in
-  assert (A.is_carried cv);
-  assert (A.carried_codec cv <> None);
   assert (A.state_relations cv = ["saved"]);
-  assert (A.program_hash cv = A.contract_hash ~carried:true carried_claims);
-  assert (A.program_hash cv <> A.contract_hash ~carried:false carried_claims);
-  let cv' = expect "verify carried" (verify cwasm ccert) in
-  assert (A.is_carried cv');
-  assert (A.carried_codec cv' <> None);
-  ignore (expect "verify carried pin" (verify ~expected_contract:(A.program_hash cv) cwasm ccert));
-  refuses "carried extra custom section" "hash mismatch" (verify (cwasm ^ "\000\004\001xhi") ccert);
+  assert ((A.codec cv).C.gk_states = ["saved"]);
+  assert (A.program_hash cv = A.contract_hash carried_claims);
+  let cv' = expect "verify stateful next" (verify cwasm ccert) in
+  assert ((A.codec cv').C.gk_states = ["saved"]);
+  ignore (expect "verify stateful pin" (verify ~expected_contract:(A.program_hash cv) cwasm ccert));
+  refuses "extra custom section on stateful module" "hash mismatch" (verify (cwasm ^ "\000\004\001xhi") ccert);
   let ctree = S.parse ccert in
   let creplace f = match ctree with L fields -> to_string (L (List.mapi f fields)) | _ -> assert false in
-  refuses "carried profile swapped to single-tick" "compiler certificate"
-    (verify cwasm (creplace (fun i x -> if i = 2 then A Cert_profile.profile else x)));
-  let carried_http = { http with program = { http.program with C.next_rules = [
-    C.mkRule "saved" [C.EVar "n"] C.Next [C.LPos ("saved", [C.PVar "n"]); C.LNeg ("request", [C.PVar "n"])]
-  ] } } in
-  let cbudget = expect "carried budget" (A.budget_of carried_http ~limits ~caps:["saved", 4] ~memory:(8 * mib)) in
-  let cbv, cbcert = expect "issue carried with budget" (A.issue ~carried:true ~budget:cbudget carried_http) in
-  assert (A.is_carried cbv);
-  let cpolicy = { policy with tick_limit = cbudget.tick_cost } in
-  ignore (expect "verify carried sandbox budget" (sandboxed ~policy:cpolicy (A.artifact cbv) cbcert));
+  refuses "legacy single-tick profile rejected" "backend profile"
+    (verify cwasm (creplace (fun i x -> if i = 2 then A "ol-tick-proved-v1" else x)));
   print_endline "artifact certificates: exact-byte binding, carried cross-tick proofs, forged claims, premises, pins and hostile decoding checked"

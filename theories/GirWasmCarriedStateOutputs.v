@@ -11,14 +11,14 @@ Import ListNotations.
 Local Open Scope N_scope.
 Set Default Timeout 60.
 
-Lemma proved_st_table_available : forall q p G s hp,
-  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+Lemma proved_st_table_available_b : forall use_ins q p G s hp,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
   minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
     (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
   forall k i, nth_error (cp_tables p) k = Some (XGlob i) ->
     exists tk pt ct v, tab_arr q p G s k tk pt ct v.
 Proof.
-  intros q p G s hp Pre Static Inv k i Table.
+  intros use_ins q p G s hp Pre Static Inv k i Table.
   pose proof Static as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Code & _).
   destruct Code as (Step & Input & tc & cc & cx & mk & cr & kr & c3 & c4 & epi & c5 & te & c6 & c7 & c8 & c9 & c10 &
     Ec & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Tg & Lts & Ltc & _).
@@ -29,7 +29,7 @@ Proof.
   destruct (plan_tables_checked _ _ _ Static) as [Checked _].
   rewrite Tg in Checked.
   destruct (tab_type_ok_nth _ _ _ _ _ Checked Ltc Et Ek) as [TypeT | TypeT].
-  2: { pose proof (proved_st_tables_arrays _ _ Pre Static) as Arrays. rewrite Tg, forallb_forall in Arrays.
+  2: { pose proof (proved_st_tables_arrays_b _ _ _ Pre Static) as Arrays. rewrite Tg, forallb_forall in Arrays.
        specialize (Arrays _ (nth_error_In _ _ Et)). rewrite TypeT in Arrays. discriminate. }
   subst t.
   destruct (cexps_nth_type _ _ _ _ _ _ _ _ _ _ _ Ec Et) as (e & ci & body & cf & Ee & Comp).
@@ -41,6 +41,14 @@ Proof.
   destruct (rflat_YA _ _ _ _ _ Rv) as (pt & ct & rows & Slice & V & Rest).
   exists tk, pt, ct, v. split; [exact Ek |]. exists i, kl. auto.
 Qed.
+
+Lemma proved_st_table_available : forall q p G s hp,
+  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k i, nth_error (cp_tables p) k = Some (XGlob i) ->
+    exists tk pt ct v, tab_arr q p G s k tk pt ct v.
+Proof. exact (proved_st_table_available_b true). Qed.
 
 Lemma layout_output_cases : forall n xs declared tables es,
   tables = map fst xs ->
@@ -79,6 +87,28 @@ Proof.
   repeat split; congruence.
 Qed.
 
+Lemma proved_st_table_copy_b : forall use_ins q p F s st hp G k tk pt ct v j tj pj cj vj,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  tab_arr q p G s k tk pt ct v -> tab_arr q p G s j tj pj cj vj ->
+  exists rows, vj = GA rows /\
+    table_copy_certificate (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp (tab_ty tj) pj cj rows.
+Proof.
+  intros use_ins q p F s st hp G k tk pt ct v j tj pj cj vj Pre Static Reach Rd Inv Tab TabJ.
+  destruct (proved_st_table_birth_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ TabJ)
+    as (rows & Vj & Value & Birth & DB & Prior).
+  exists rows. split; [exact Vj |].
+  destruct (Nat.eq_dec j k) as [-> | Ne].
+  - destruct (tab_arr_unique _ _ _ _ _ _ _ _ _ _ _ _ _ Tab TabJ) as [T [P [C V]]].
+    right. split; [congruence |]. eexists; exact Birth.
+  - left. pose proof (proved_st_table_values_apart_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+      _ _ _ _ _ _ _ _ _ _ Tab TabJ Ne) as Foot.
+    rewrite Vj in Foot. exact Foot.
+Qed.
+
 Lemma proved_st_table_copy : forall q p F s st hp G k tk pt ct v j tj pj cj vj,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
@@ -88,18 +118,7 @@ Lemma proved_st_table_copy : forall q p F s st hp G k tk pt ct v j tj pj cj vj,
   tab_arr q p G s k tk pt ct v -> tab_arr q p G s j tj pj cj vj ->
   exists rows, vj = GA rows /\
     table_copy_certificate (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp (tab_ty tj) pj cj rows.
-Proof.
-  intros q p F s st hp G k tk pt ct v j tj pj cj vj Pre Static Reach Rd Inv Tab TabJ.
-  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ TabJ)
-    as (rows & Vj & Value & Birth & DB & Prior).
-  exists rows. split; [exact Vj |].
-  destruct (Nat.eq_dec j k) as [-> | Ne].
-  - destruct (tab_arr_unique _ _ _ _ _ _ _ _ _ _ _ _ _ Tab TabJ) as [T [P [C V]]].
-    right. split; [congruence |]. eexists; exact Birth.
-  - left. pose proof (proved_st_table_values_apart _ _ _ _ _ _ _ Pre Static Reach Rd Inv
-      _ _ _ _ _ _ _ _ _ _ Tab TabJ Ne) as Foot.
-    rewrite Vj in Foot. exact Foot.
-Qed.
+Proof. exact (proved_st_table_copy_b true). Qed.
 
 Lemma mpostF_result_at : forall a b G e t cE n hp sb stb se ste he v words,
   mpostF a b G [] e t (c_locals cE) n hp sb stb se ste ->
@@ -114,8 +133,8 @@ Proof.
   subst he0. exact Foot.
 Qed.
 
-Theorem proved_st_output_footprints : forall q p F s st hp G vs ws,
-  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+Theorem proved_st_output_footprints_b : forall use_ins q p F s st hp G vs ws,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
   run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
   gevals G [] (cp_es p) = Some vs -> st = rev ws ->
@@ -124,13 +143,13 @@ Theorem proved_st_output_footprints : forall q p F s st hp G vs ws,
   forall k tk pt ct v, tab_arr q p G s k tk pt ct v ->
     fsYs (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp (cp_ts p) ws vs.
 Proof.
-  intros q p F s st hp G vs ws Pre Static Reach Rd Re Stack Inv k tk pt ct v Tab.
-  destruct (proved_st_replacement_layout _ _ Pre Static)
+  intros use_ins q p F s st hp G vs ws Pre Static Reach Rd Re Stack Inv k tk pt ct v Tab.
+  destruct (proved_st_replacement_layout_b _ _ _ Pre Static)
     as (C & n & earlier & ds & xs & declared & Defs & N & Scope & Replacements & Olds &
       Dscope & Oscope & Tables & Outputs).
   assert (MapTables : cp_tables p = map fst xs)
     by (rewrite Tables, (replacement_defs_tables _ _ _ _ _ Replacements); reflexivity).
-  destruct (proved_st_table_birth _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
+  destruct (proved_st_table_birth_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
     as (target_rows & Vtarget & ValueTarget & Birth & DataBound & Prior).
   pose proof Tab as (St & it & kt & TableT & SlotT & SliceT & ValT).
   pose proof (table_global_index _ _ _ _ _ Tables TableT) as Index.
@@ -177,8 +196,8 @@ Proof.
         (scoped_operand_footprint _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Sim Scoped Visible Compile Ext
           InvB MoB FrameB Order Bound Data Prior0) Run).
     - apply In_nth_error in NextIn as [j Ej].
-      destruct (proved_st_table_available _ _ _ _ _ Pre Static Inv j i Ej) as (tj & pj & cj & vj & TabJ).
-      destruct (proved_st_table_copy _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv Tab TabJ)
+      destruct (proved_st_table_available_b _ _ _ _ _ _ Pre Static Inv j i Ej) as (tj & pj & cj & vj & TabJ).
+      destruct (proved_st_table_copy_b _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv Tab TabJ)
         as (rj & Vj & Cert).
       destruct TabJ as (StJ & ij & kj & Ej' & SlotJ & SliceJ & ValJ).
       assert (Ieq : ij = i) by congruence. subst ij. rewrite Vj in ValJ.
@@ -213,10 +232,43 @@ Proof.
   subst ws0. exact Foot.
 Qed.
 
+Theorem proved_st_output_footprints : forall q p F s st hp G vs ws,
+  step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
+  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  forall k tk pt ct v, tab_arr q p G s k tk pt ct v ->
+    fsYs (Z.to_N pt) (cap_hi tk pt ct) (mem_bytes (s_mem s)) hp (cp_ts p) ws vs.
+Proof. exact (proved_st_output_footprints_b true). Qed.
+
 Timeout 300 Print Assumptions proved_st_output_footprints.
 
 (** Every part of the original provenance obligation, for the actual
     compiled prefix. No table-shape or provenance premise is added. *)
+Theorem proved_st_prefix_tables_b : forall use_ins q p F s st hp G vs ws,
+  step_pre_b use_ins proved_lib_st q -> plan_static proved_lib_st q p ->
+  step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
+  run_defs (map raw_rows (si_facts q) ++ tagged (si_rows q)) (gp_defs (gk_step (si_gc q))) = Some G ->
+  gevals G [] (cp_es p) = Some vs -> st = rev ws ->
+  minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
+    (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
+  prefix_tables q p G vs ws s hp.
+Proof.
+  intros use_ins q p F s st hp G vs ws Pre Static Reach Rd Re Stack Inv k tk pt ct v Tab.
+  destruct (proved_st_prefix_allocations_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
+    as [Fresh [Capacity Payloads]].
+  split; [exact Fresh |]. split; [exact Capacity |]. split.
+  - intros k' tk' pt' ct' v' Ne Tab'. split.
+    + exact (proved_st_table_buffers_apart_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+        _ _ _ _ _ _ _ _ _ _ Tab Tab' Ne).
+    + exact (proved_st_table_values_apart_b _ _ _ _ _ _ _ _ Pre Static Reach Rd Inv
+        _ _ _ _ _ _ _ _ _ _ Tab Tab' Ne).
+  - split; [exact Payloads |].
+    exact (proved_st_output_footprints_b _ _ _ _ _ _ _ _ _ _ Pre Static Reach Rd Re Stack Inv _ _ _ _ _ Tab).
+Qed.
+
 Theorem proved_st_prefix_tables : forall q p F s st hp G vs ws,
   step_pre proved_lib_st q -> plan_static proved_lib_st q p ->
   step_reached q p F (cp_ip p ++ cp_prefix p) s st ->
@@ -225,24 +277,16 @@ Theorem proved_st_prefix_tables : forall q p F s st hp G vs ws,
   minv proved_lib_st (heap_base (List.length (si_sts q))) (si_module q) (cp_cE p)
     (cp_Gs p) [] G [] (List.length (c_locals (cp_c1 p))) hp s ->
   prefix_tables q p G vs ws s hp.
-Proof.
-  intros q p F s st hp G vs ws Pre Static Reach Rd Re Stack Inv k tk pt ct v Tab.
-  destruct (proved_st_prefix_allocations _ _ _ _ _ _ _ Pre Static Reach Rd Inv _ _ _ _ _ Tab)
-    as [Fresh [Capacity Payloads]].
-  split; [exact Fresh |]. split; [exact Capacity |]. split.
-  - intros k' tk' pt' ct' v' Ne Tab'. split.
-    + exact (proved_st_table_buffers_apart _ _ _ _ _ _ _ Pre Static Reach Rd Inv
-        _ _ _ _ _ _ _ _ _ _ Tab Tab' Ne).
-    + exact (proved_st_table_values_apart _ _ _ _ _ _ _ Pre Static Reach Rd Inv
-        _ _ _ _ _ _ _ _ _ _ Tab Tab' Ne).
-  - split; [exact Payloads |].
-    exact (proved_st_output_footprints _ _ _ _ _ _ _ _ _ Pre Static Reach Rd Re Stack Inv _ _ _ _ _ Tab).
-Qed.
+Proof. exact (proved_st_prefix_tables_b true). Qed.
 
 (** The stateful STEP assembly now has both proof obligations supplied. *)
-Definition step_gst_sound_proved_st :=
-  step_gst_sound_st_from_provenance proved_st_prefix_tables.
+Definition step_gst_sound_proved_st_b (use_ins : bool) :=
+  step_gst_sound_st_from_provenance_b use_ins (proved_st_prefix_tables_b use_ins).
 
+Definition step_gst_sound_proved_st := step_gst_sound_proved_st_b true.
+
+Timeout 300 Print Assumptions proved_st_prefix_tables_b.
+Timeout 300 Print Assumptions step_gst_sound_proved_st_b.
 Timeout 300 Print Assumptions proved_st_prefix_tables.
 Timeout 300 Print Assumptions step_gst_sound_proved_st.
 Check step_gst_sound_proved_st.

@@ -1,8 +1,6 @@
-(** Kept in the normal build so assumptions of the artifact certificate
-    security theorems (single-tick AND carried cross-tick) are visible. *)
+(** Kept in the normal build so assumptions of the carried cross-tick
+    artifact certificate security theorems are visible. *)
 From OC Require Import ArtifactTranslation CarriedArtifactSound.
-Print Assumptions artifact_translation_sound.
-Print Assumptions artifact_translation_string_sound.
 Print Assumptions carried_artifact_translation_sound.
 Print Assumptions carried_artifact_translation_string_sound.
 Print Assumptions carried_artifact_load_sound.

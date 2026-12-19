@@ -38,7 +38,7 @@ Lemma genh_encs : forall fuel p g, genh fuel p = Some g ->
         (combine (rsort (map rname (decls p))) (List.seq 0 (List.length (rsort (map rname (decls p)))))) ++ ds /\
     gk_rels g = rsort (map rname (decls p)) /\ gk_states g = states_of p.
 Proof.
-  intros fuel p g H. unfold genh in H.
+  intros fuel p g H. unfold genh, genh_b in H; change (cgh_next_b true) with cgh_next in H.
   destruct (negb (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel)) eqn:Ok; [discriminate |].
   assert (Fuel : (0 < fuel)%nat).
   { apply negb_false_iff in Ok. apply andb_true_iff in Ok as [_ Ok]. apply Nat.ltb_lt in Ok. exact Ok. }
@@ -179,7 +179,7 @@ Proof.
   destruct Rep as [LenS _]. rewrite length_map in LenS.
   pose proof Static as (_ & _ & _ & _ & _ & _ & Tabs & _ & _ & _ & _ & _ & Defs & _ & _ & _ & _ & _ & _ & Code & _).
   destruct Code as (_ & Input & _).
-  unfold genh_checked in Gen. destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+  unfold genh_checked_b in Gen. destruct (genh_b true (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
   match type of Gen with (if ?b then _ else _) = _ => destruct b; [| discriminate] end.
   injection Gen as Eg'. subst g.
   destruct (genh_encs _ _ _ Eg) as (tys & ds & Etys & Edefs & Erels & Estates).

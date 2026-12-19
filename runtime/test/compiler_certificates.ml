@@ -26,6 +26,7 @@ let () =
     "arithmetic", "input req(n: int)\noutput out(n: int)\nout((n + 1) * (n - 2)) :- req(n).\n";
     "branches", "input req(n: int)\noutput out(n: int)\nout(n) :- req(n), n >= 0.\nout(0) :- req(n), n < 0.\n";
     "state", "input req(n: int)\nstate saved(n: int)\noutput out(n: int)\nnext saved(n) :- req(n).\nout(n) :- saved(n).\n";
+    "keep_copy", "input req(n: int)\nstate saved(n: int)\noutput out(n: int)\nnext saved(n) :- saved(n).\nnext saved(n) :- req(n).\nout(n) :- saved(n).\n";
     "join", "input left(id: int, n: int)\ninput right(id: int, n: int)\noutput out(n: int)\nout(a + b) :- left(i, a), right(i, b).\n";
     "negation", "input req(n: int)\nstate blocked(n: int)\noutput out(n: int)\nout(n) :- req(n), not blocked(n).\n";
     "recursive", "input edge(a: int, b: int)\nview reach(a: int, b: int)\noutput out(a: int, b: int)\nreach(a, b) :- edge(a, b).\nreach(a, c) :- reach(a, b), edge(b, c).\nout(a, b) :- reach(a, b).\n";
@@ -37,14 +38,14 @@ let () =
   let fixtures = List.map (fun (name,source) ->
     let p = compile source in
     let start = Unix.gettimeofday () in
-    let expected,ins,outs = expect (Cert_backend.generate p) in
+    let expected,k = expect (Cert_backend.generate p) in
     let original_time = Unix.gettimeofday () -. start in
     let artifact,proof = Compiler_prover.issue p in
     require (artifact = expected) (name ^ ": optimized compiler output changed");
     let serialized = to_string proof in
     let proof = S.parse serialized in
     let start = Unix.gettimeofday () in
-    require (verify p artifact proof = (ins,outs)) (name ^ ": ABI differs");
+    require (verify p artifact proof = k) (name ^ ": codec differs");
     Printf.printf "compiler certificates: %s: %d-byte WASM, %d-byte proof; backend %.3fs, check %.3fs\n%!"
       name (String.length artifact) (String.length serialized) original_time (Unix.gettimeofday () -. start);
     p,artifact,proof) sources in

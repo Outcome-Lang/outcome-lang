@@ -1147,8 +1147,8 @@ Qed.
 (** ** The two load obligations, for the library *)
 
 (** The actual load's descriptors, as the trace's [p]/[c] name them. *)
-Lemma load_trace_descriptors_lib : forall v q F s st rows top m3 p c,
-  load_pre_by genh v Lb q -> load_trace q F s st rows top m3 p c ->
+Lemma load_trace_descriptors_lib_b : forall use_ins v q F s st rows top m3 p c,
+  load_pre_by (genh_b use_ins) v Lb q -> load_trace q F s st rows top m3 p c ->
   (forall j tys l, nth_error (li_sts q) j = Some tys -> nth_error rows j = Some l ->
      li_hp q <= Z.to_N (p j) /\ Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) <= top /\
      c j = Z.of_nat (List.length l) /\
@@ -1158,10 +1158,10 @@ Lemma load_trace_descriptors_lib : forall v q F s st rows top m3 p c,
   (forall i j ti, (i < j)%nat -> (j < List.length (li_sts q))%nat -> nth_error (li_sts q) i = Some ti ->
      Z.to_N (p i) + msize (tab_ty ti) * Z.to_N (c i) <= Z.to_N (p j)).
 Proof.
-  intros v q F s st rows top m3 p c Pre Trace.
+  intros use_ins v q F s st rows top m3 p c Pre Trace.
   pose proof Pre as (Gen & Sorted & State & Hd & Hm & Hdd & Hmd & Comp & Export & A & Data & Enc & Agree & Bound & Base & Flat).
   destruct Trace as (Run & Load & Rep & Stack & C & Top & Le & Same & Ag & Arrays & Headers).
-  destruct (genh_shape _ _ _ Gen) as (tys0 & stys & Htys & Hstys & Hst & Hrs & Hload & _).
+  destruct (genh_b_shape _ _ _ _ Gen) as (tys0 & stys & Htys & Hstys & Hst & Hrs & Hload & _).
   assert (Lst : List.length stys = List.length (states_of (li_prog q))) by exact (all_some_length' _ _ _ Hstys).
   assert (Hdefs : gp_defs (gk_load (li_gc q)) = map (fun jt => XPrim PArr [GirGen.enc_rows (fst jt) (snd jt)])
     (combine (List.seq 0 (List.length stys)) stys)) by (rewrite Hload, Lst; reflexivity).
@@ -1173,7 +1173,7 @@ Proof.
   destruct (load_exec_lib (gk_load (li_gc q)) (gk_dump (li_gc q)) (li_sts q)
     (li_module q) (split_rels (gk_states (li_gc q)) (li_state q)) (li_base q) (li_image q) F
     (li_hp q) (li_z1 q) (li_tail q) (li_mem q) (li_entry q) s st stys
-    SOk Hdefs Hmain Hd Hm Hdd Hmd (or_introl (proj2 (proj2 (proj2 (genh_no_ins _ _ _ Gen)))))
+    SOk Hdefs Hmain Hd Hm Hdd Hmd (or_introl (proj2 (proj2 (proj2 (genh_b_no_ins _ _ _ _ Gen)))))
     (compile_var_load_shape _ _ _ _ _ _ _ _ _ Comp) Export A Data Enc Agree Bound Base Run)
     as (top' & ptr & cnt & rws & Top' & PerJ & Order).
   assert (Etop : top' = top).
@@ -1203,14 +1203,26 @@ Proof.
     rewrite Epi, Eci, Epj. exact (Order i j ti Lt Lj Ei).
 Qed.
 
-(** The two named obligations of [GirWasmCarriedLoadReady.load_genh_ready],
-    exactly as stated there, for the library [Lb]. *)
-Theorem load_copy_provenance_lib : forall v q F s st rows top m3 p c,
+Lemma load_trace_descriptors_lib : forall v q F s st rows top m3 p c,
   load_pre_by genh v Lb q -> load_trace q F s st rows top m3 p c ->
+  (forall j tys l, nth_error (li_sts q) j = Some tys -> nth_error rows j = Some l ->
+     li_hp q <= Z.to_N (p j) /\ Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) <= top /\
+     c j = Z.of_nat (List.length l) /\
+     elems (RowOrigin.good
+       (origin := rY tab_base (heap_base (List.length (li_sts q))) (mem_bytes (li_mem q)) (li_hp q) (tab_ty tys))
+       (tab_ty tys) (mem_bytes (li_mem q)) (li_hp q) (mem_bytes (s_mem s))) (msize (tab_ty tys)) (Z.to_N (p j)) l) /\
+  (forall i j ti, (i < j)%nat -> (j < List.length (li_sts q))%nat -> nth_error (li_sts q) i = Some ti ->
+     Z.to_N (p i) + msize (tab_ty ti) * Z.to_N (c i) <= Z.to_N (p j)).
+Proof. exact (load_trace_descriptors_lib_b true). Qed.
+
+(** The two named obligations of [GirWasmCarriedLoadReady.load_genh_b_ready],
+    exactly as stated there, for the library [Lb]. *)
+Theorem load_copy_provenance_lib_b : forall use_ins v q F s st rows top m3 p c,
+  load_pre_by (genh_b use_ins) v Lb q -> load_trace q F s st rows top m3 p c ->
   load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
 Proof.
-  intros v q F s st rows top m3 p c Pre Trace.
-  destruct (load_trace_descriptors_lib v q F s st rows top m3 p c Pre Trace) as [Each _].
+  intros use_ins v q F s st rows top m3 p c Pre Trace.
+  destruct (load_trace_descriptors_lib_b use_ins v q F s st rows top m3 p c Pre Trace) as [Each _].
   pose proof Pre as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Bound & Base & _).
   pose proof Trace as (_ & _ & _ & _ & _ & _ & _ & _ & Ag & Arrays & _).
   intros j tys l Ej El.
@@ -1225,12 +1237,17 @@ Proof.
     lia.
 Qed.
 
-Theorem load_buffer_separation_lib : forall v q F s st rows top m3 p c,
+Theorem load_copy_provenance_lib : forall v q F s st rows top m3 p c,
   load_pre_by genh v Lb q -> load_trace q F s st rows top m3 p c ->
+  load_copies (li_sts q) rows (mem_bytes (li_mem q)) m3 (li_hp q) top p c.
+Proof. exact (load_copy_provenance_lib_b true). Qed.
+
+Theorem load_buffer_separation_lib_b : forall use_ins v q F s st rows top m3 p c,
+  load_pre_by (genh_b use_ins) v Lb q -> load_trace q F s st rows top m3 p c ->
   load_buffers_separate (li_sts q) p c.
 Proof.
-  intros v q F s st rows top m3 p c Pre Trace.
-  destruct (load_trace_descriptors_lib v q F s st rows top m3 p c Pre Trace) as [_ Order].
+  intros use_ins v q F s st rows top m3 p c Pre Trace.
+  destruct (load_trace_descriptors_lib_b use_ins v q F s st rows top m3 p c Pre Trace) as [_ Order].
   apply (load_fresh_intervals_separate (li_sts q) p c (fun j => Z.to_N (p j))
     (fun j => match nth_error (li_sts q) j with
               | Some tys => Z.to_N (p j) + msize (tab_ty tys) * Z.to_N (c j) | None => 0 end)).
@@ -1239,15 +1256,22 @@ Proof.
     exact (Order i j ti Lt (nth_error_Some_length' _ _ _ Ej) Ei).
 Qed.
 
-(** [load_genh_ready] with both obligations discharged for [Lb], for either
-    compiler variant [v]: the executable load establishes the recurrent
-    carried invariant. *)
-Definition load_genh_ready_lib_v (v : bool) :=
-  load_genh_ready Lb L_values L_footprints v
-    (load_copy_provenance_lib v) (load_buffer_separation_lib v).
+Theorem load_buffer_separation_lib : forall v q F s st rows top m3 p c,
+  load_pre_by genh v Lb q -> load_trace q F s st rows top m3 p c ->
+  load_buffers_separate (li_sts q) p c.
+Proof. exact (load_buffer_separation_lib_b true). Qed.
+
+(** [load_genh_b_ready] with both obligations discharged for [Lb], for either
+    insertion mode and compiler variant [v]. *)
+Definition load_genh_ready_lib_vb (use_ins v : bool) :=
+  load_genh_b_ready Lb L_values L_footprints use_ins v
+    (load_copy_provenance_lib_b use_ins v) (load_buffer_separation_lib_b use_ins v).
+
+Definition load_genh_ready_lib_v (v : bool) := load_genh_ready_lib_vb true v.
 
 (** [compile_carried]'s. *)
 Definition load_genh_ready_lib := load_genh_ready_lib_v false.
+Definition load_genh_ready_lib_b (use_ins : bool) := load_genh_ready_lib_vb use_ins false.
 
 End LoadLibrary.
 

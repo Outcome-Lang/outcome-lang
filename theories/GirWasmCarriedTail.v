@@ -17,16 +17,16 @@ Definition carried_tail_expr (e : ge) : Prop :=
   | _ => False
   end.
 
-Lemma cgh_next_tail : forall C rs hs s acc s' nexts,
+Lemma cgh_next_b_tail : forall use_ins C rs hs s acc s' nexts,
   Forall (fun x => carried_tail_expr (fst x)) acc ->
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   Forall (fun x => carried_tail_expr (fst x)) nexts /\
   List.length nexts = (List.length acc + List.length hs)%nat.
 Proof.
-  intros C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Ha H.
-  - cbn [cgh_next] in H. injection H as <- <-. split; [exact Ha | cbn; lia].
-  - cbn [cgh_next] in H. destruct (tyof C h) as [ts|] eqn:Ets; [| discriminate].
-    cbn [obind] in H. destruct (existsb (copy_n (List.length ts)) (rules_of rs h)) eqn:Copy.
+  intros use_ins C rs hs. induction hs as [|[h [c i]] hs IH]; intros s acc s' nexts Ha H.
+  - cbn [cgh_next_b] in H. injection H as <- <-. split; [exact Ha | cbn; lia].
+  - cbn [cgh_next_b] in H. destruct (tyof C h) as [ts|] eqn:Ets; [| discriminate].
+    cbn [obind] in H. destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)) eqn:Copy.
     + destruct (cg_merge (fun _ => C) ts (filter (fun r => negb (copy_n (List.length ts) r)) (rules_of rs h)) XNil)
         as [da|] eqn:Em; [| discriminate]. cbn [obind] in H.
       assert (A : Forall (fun x => carried_tail_expr (fst x))
@@ -38,16 +38,23 @@ Proof.
       destruct H as [F L]. split; [exact F |]. rewrite length_app in L. cbn in L |- *. lia.
 Qed.
 
+Lemma cgh_next_tail : forall C rs hs s acc s' nexts,
+  Forall (fun x => carried_tail_expr (fst x)) acc ->
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  Forall (fun x => carried_tail_expr (fst x)) nexts /\
+  List.length nexts = (List.length acc + List.length hs)%nat.
+Proof. exact (cgh_next_b_tail true). Qed.
+
 (** All final state expressions are a saved definition or a two-global
     insertion. Outputs/adds/dels precede them in the tuple. *)
-Theorem genh_step_parts : forall fuel p g, genh fuel p = Some g ->
+Theorem genh_b_step_parts : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   exists outputs adds dels tables,
     gp_main (gk_step g) = XTup (outputs ++ adds ++ dels ++ tables) /\
     Forall carried_tail_expr tables /\
     List.length tables = List.length (gk_states g) /\
     List.length adds = List.length tables /\ List.length dels = List.length tables.
 Proof.
-  intros fuel p g H. unfold genh in H.
+  intros use_ins fuel p g H. unfold genh_b in H.
   destruct (negb (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel)); [discriminate |].
   destruct (all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r))
     (rsort (map rname (decls p))))) as [tys|]; [| discriminate]. cbn [obind] in H.
@@ -60,14 +67,14 @@ Proof.
   match type of H with context [cg_strata ?f ?s0 ?ss] =>
     destruct (cg_strata f s0 ss) as [s1|] eqn:Estr; [| discriminate] end.
   cbn [obind] in H.
-  match type of H with context [cgh_next ?C ?rs ?hs s1 []] =>
-    destruct (cgh_next C rs hs s1 []) as [[s2 nexts]|] eqn:Enext; [| discriminate] end.
+  match type of H with context [cgh_next_b ?u ?C ?rs ?hs s1 []] =>
+    destruct (cgh_next_b u C rs hs s1 []) as [[s2 nexts]|] eqn:Enext; [| discriminate] end.
   cbn [obind] in H.
   match type of H with context [all_some ?outl] =>
     destruct (all_some outl) as [outt|]; [| discriminate] end.
   cbn [obind] in H. injection H as <-. cbn [gk_step gk_states gp_main].
   eexists _, _, _, _. split; [reflexivity |].
-  destruct (cgh_next_tail _ _ _ _ _ _ _ (Forall_nil _) Enext) as [T L].
+  destruct (cgh_next_b_tail _ _ _ _ _ _ _ _ (Forall_nil _) Enext) as [T L].
   split.
   - apply Forall_forall. intros e He. apply in_map_iff in He as [x [<- Hx]].
     rewrite Forall_forall in T. exact (T x Hx).
@@ -78,17 +85,33 @@ Proof.
     rewrite Ls in L. lia.
 Qed.
 
-Corollary genh_checked_step_parts : forall fuel p g, genh_checked fuel p = Some g ->
+Theorem genh_step_parts : forall fuel p g, genh fuel p = Some g ->
+  exists outputs adds dels tables,
+    gp_main (gk_step g) = XTup (outputs ++ adds ++ dels ++ tables) /\
+    Forall carried_tail_expr tables /\
+    List.length tables = List.length (gk_states g) /\
+    List.length adds = List.length tables /\ List.length dels = List.length tables.
+Proof. exact (genh_b_step_parts true). Qed.
+
+Corollary genh_checked_b_step_parts : forall use_ins fuel p g, genh_checked_b use_ins fuel p = Some g ->
   exists outputs adds dels tables,
     gp_main (gk_step g) = XTup (outputs ++ adds ++ dels ++ tables) /\
     Forall carried_tail_expr tables /\
     List.length tables = List.length (gk_states g) /\
     List.length adds = List.length tables /\ List.length dels = List.length tables.
 Proof.
-  intros fuel p g H. unfold genh_checked in H. destruct (genh fuel p) as [g'|] eqn:E; [| discriminate].
+  intros use_ins fuel p g H. unfold genh_checked_b in H. destruct (genh_b use_ins fuel p) as [g'|] eqn:E; [| discriminate].
   destruct (refree_prog (gk_step g') && frame_ok (gk_step g') (List.length (gk_rels g')) (List.length (gk_states g')));
-    [| discriminate]. injection H as <-. exact (genh_step_parts _ _ _ E).
+    [| discriminate]. injection H as <-. exact (genh_b_step_parts _ _ _ _ E).
 Qed.
+
+Corollary genh_checked_step_parts : forall fuel p g, genh_checked fuel p = Some g ->
+  exists outputs adds dels tables,
+    gp_main (gk_step g) = XTup (outputs ++ adds ++ dels ++ tables) /\
+    Forall carried_tail_expr tables /\
+    List.length tables = List.length (gk_states g) /\
+    List.length adds = List.length tables /\ List.length dels = List.length tables.
+Proof. exact (genh_checked_b_step_parts true). Qed.
 
 Lemma call_no_escape : forall M run k s st,
   match step M run (ICall k) s st with OBranch _ _ _ | OReturn _ _ => False | _ => True end.

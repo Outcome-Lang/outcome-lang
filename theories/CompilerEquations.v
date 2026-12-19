@@ -165,59 +165,28 @@ Fixpoint cert_cg_strata (call : rule_oracle)  (fuel : nat) (s : gstate) (ss : li
   | rs :: ss' => do s' <- (cert_cg_stratum call) fuel s rs; (cert_cg_strata call) fuel s' ss'
   end.
 
-Fixpoint cert_cg_next (call : rule_oracle)  (C : cctx) (rs : list rule) (hs : list rel) (s : gstate) (acc : list (nat * list ty))
-    : option (gstate * list (nat * list ty)) :=
-  match hs with
-  | [] => Some (s, acc)
-  | h :: hs' =>
-      do ts <- tyof C h; do d <- (cert_cg_head call) C rs h XNil;
-      (cert_cg_next call) C rs hs' (add_def s d) (acc ++ [(gs_ng s, ts)])
-  end.
-
-Definition cert_gen (call : rule_oracle)  (fuel : nat) (p : prog) : option gcode :=
-  let D := decls p in
-  let R := rsort (map rname D) in
-  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
-  let n := length R in
-  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
-  let C0 := mk_cctx (combine R (seq n n)) tys in
-  let encs := map (fun ir => match lookup tys (fst ir) with
-                             | Some ts => XPrim PArr [XFoldR (XGlob (snd ir)) XNil (XCons (XPrim (PRowEnc ts) [XVar 0]) (XVar 1))]
-                             | None => XBail
-                             end) (combine R (seq 0 n)) in
-  let s0 := mk_gstate encs (n + n) C0 in
-  do s1 <- (cert_cg_strata call) fuel s0 (strata p);
-  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
-  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
-  do s2n <- (cert_cg_next call) (gs_ctx s1) (next_rules p) states s1 [];
-  let (s2, nexts) := s2n in
-  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
-                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
-  Some (mk_gcode (mk_gprog (gs_defs s2) (XTup (map (fun tt => dec_table (fst tt) (snd tt)) (outt ++ nexts))))
-                 R outs states).
-
-Fixpoint cert_cgh_next (call : rule_oracle)  (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+Fixpoint cert_cgh_next_b (call : rule_oracle)  (use_ins : bool) (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
     (acc : list (ge * (ge * ge))) : option (gstate * list (ge * (ge * ge))) :=
   match hs with
   | [] => Some (s, acc)
   | (h, (c, i)) :: hs' =>
       do ts <- tyof C h;
       let rh := rules_of rs h in
-      if existsb (copy_n (length ts)) rh then
+      if use_ins && existsb (copy_n (length ts)) rh then
         do da <- (cert_cg_merge call) (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
         let gI := gs_ng s in
         let s1 := add_def s (not_in c ts (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
-        (cert_cgh_next call) C rs hs' s1
+        (cert_cgh_next_b call) use_ins C rs hs' s1
           (acc ++ [(XPrim (PInsRows ts) [XGlob c; XGlob gI], (dec_rows (XGlob gI) ts, XNil))])
       else
         do d <- (cert_cg_head call) C rs h XNil;
         let gN := gs_ng s in
-        (cert_cgh_next call) C rs hs' (add_def s d)
+        (cert_cgh_next_b call) use_ins C rs hs' (add_def s d)
           (acc ++ [(XGlob gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
                                dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
   end.
 
-Definition cert_genh (call : rule_oracle)  (fuel : nat) (p : prog) : option gcodec :=
+Definition cert_genh_b (call : rule_oracle)  (use_ins : bool) (fuel : nat) (p : prog) : option gcodec :=
   let D := decls p in
   let R := rsort (map rname D) in
   if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
@@ -242,7 +211,7 @@ Definition cert_genh (call : rule_oracle)  (fuel : nat) (p : prog) : option gcod
                              end) ridx in
   let s0 := mk_gstate encs (n + k + n) C0 in
   do s1 <- (cert_cg_strata call) fuel s0 (strata p);
-  do s2n <- (cert_cgh_next call) (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
+  do s2n <- (cert_cgh_next_b call) use_ins (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
   let (s2, nexts) := s2n in
   do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
                                      | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
@@ -255,12 +224,15 @@ Definition cert_genh (call : rule_oracle)  (fuel : nat) (p : prog) : option gcod
   let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
   Some (mk_gcodec step load dump R outs states).
 
-Definition cert_genh_checked (call : rule_oracle)  (fuel : nat) (p : prog) : option gcodec :=
-  match (cert_genh call) fuel p with
+Definition cert_genh_checked_b (call : rule_oracle)  (use_ins : bool) (fuel : nat) (p : prog) : option gcodec :=
+  match (cert_genh_b call) use_ins fuel p with
   | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
               then Some g else None
   | None => None
   end.
+
+Definition cert_genh_st_checked (call : rule_oracle)  (fuel : nat) (p : prog) : option gcodec :=
+  (cert_genh_checked_b call) false fuel p.
 
 Local Notation "'do' ' p <- a ; b" := (match a with Some p => b | None => None end)
   (at level 200, p pattern, a at level 100, b at level 200).
@@ -589,42 +561,6 @@ Fixpoint cert_cdefs (L : prim_lib) (db : N) (call : wasm_oracle)  (Gs : list (gt
       do '(Gs', codes, c3) <- (cert_cdefs L db call) (Gs ++ [(t, k)]) ds' c2;
       Some (Gs', code ++ set_vars k (nflat t) ++ codes, c3)
   end.
-
-Definition cert_ctick (L : prim_lib) (db : N) (call : wasm_oracle)  (p : gprog) (ins outs : list (list ty)) : option (func * cst) :=
-  if forallb (forallb flat_col) outs then
-    let '(Gs0, pro, c0) := in_globals 0 ins (mk_cst [I32] [] []) in
-    do '(Gs, cd, c1) <- (cert_cdefs L db call) Gs0 (gp_defs p) c0;
-    do '(rt, cm, c2) <- call Gs [] (gp_main p) c1;
-    match rt with
-    | YT ts =>
-        if Nat.eqb (length ts) (length outs) && forallb out_ok (combine ts outs) then
-          let (kr, c3) := fresh_vt I32 c2 in
-          let (kh, c4) := fresh_vt I32 c3 in
-          let (kq, c5) := fresh_vt I32 c4 in
-          let (kc, c6) := fresh_vt I32 c5 in
-          let (kd, c7) := fresh_vt I32 c6 in
-          let (ki, c8) := fresh_vt I32 c7 in
-          let (kn, c9) := fresh_vt I64 c8 in
-          let (kb, c10) := fresh_vt I64 c9 in
-          let epi := [ILocalSet kr] ++ alloc_into (8 * N.of_nat (length outs)) kh ++
-                     outs_code kr kh kq kc kd ki kn kb 0 ts (offsets 0 ts) outs ++ [ILocalGet kh] in
-          Some (mk_func [I32] [I32] (skipn 1 (c_locals c10)) (pro ++ cd ++ cm ++ epi), c10)
-        else None
-    | _ => None
-    end
-  else None.
-
-Definition cert_compile_tick (call : wasm_oracle)  (L : prim_lib) (nt : nat) (p : gprog) (ins outs : list (list ty)) : option wmodule :=
-  let db := heap_base nt in
-  do '(f, c) <- cert_ctick L db call p ins outs;
-  let top := round8 (db + N.of_nat (List.length (c_data c))) in
-  let k := (inst_base L + List.length (c_insts c))%nat in
-  Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c ++ [reset_func top; f])
-                   [mk_global I32 true (Z.of_N top)]
-                   (top / page_size + 1) None
-                   [mk_data db (c_data c)]
-                   [(tick_name, EFunc (S k)); (reset_name, EFunc k); (alloc_name, EFunc 0);
-                    (hp_name, EGlobal 0); (mem_name, EMem)]).
 
 Definition cert_cstep (L : prim_lib) (db : N) (call : wasm_oracle)  (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : option (func * cst) :=
   if forallb (forallb flat_col) outs then

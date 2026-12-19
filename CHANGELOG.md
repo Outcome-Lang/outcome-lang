@@ -24,7 +24,7 @@ First official public release of Outcome Lang.
   - SQLite `busy_timeout`, WAL checkpoint on close, automatic `Server.migrate` wiring on sandbox `Instance.create`, and multi-version `from stored` migrations supporting multiple historical schemas for the same table.
 - **Cross-Tick Carried WebAssembly Artifact Certificates (`ol-carried-proved-v1`)**
   - Mechanized Rocq proofs (`theories/CarriedArtifactSound.v`, `theories/ArtifactTranslation.v`, `theories/CompilerCertificate.v`) proving that verified carried-state `.wasm` + `.olcert` artifacts preserve all `always` invariants, `always next` cross-tick properties, keys, and `answers` across arbitrary multi-tick `load` / `step` / `reclaim` executions.
-  - `ol gen wasm --carried` to emit certified carried-state multi-tick Wasm artifacts.
+  - `ol gen wasm` emits certified carried-state multi-tick Wasm artifacts (`ol-carried-proved-v1`, backed by `genh_st_checked` + `compile_carried` + `add_reclaim` + `"ctop"`).
   - `ol run --sandbox --strict --cert FILE.wasm` to execute pre-verified carried-state Wasm binaries directly in Wasmtime without recompiling source.
 - **Desktop Host Polish**
   - Configurable macOS `Info.plist` metadata (`--bundle-id`, `--app-version`, `--min-macos`).

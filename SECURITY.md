@@ -17,7 +17,7 @@ To evaluate any security claim honestly, keep the **Trusted Computing Base (TCB)
 ### Inside the proved kernel
 - Core relational semantics (`Rules.tick`), stratified Datalog evaluation, and incremental/parallel/partitioned execution equivalence.
 - Property (`Props`), temporal (`Temporal`), key (`Static`), answer (`Answers`), liveness (`Live`), egress/data-flow, and sandbox cost (`Cost`) checkers.
-- GIR lowering (`GirGen`, `GirCarried`, `GirInPlace`) and WebAssembly code generation (`GirWasm`, `GirWasmReclaim`, `GirWasmExport`) for the proved/certified profiles (`ol-tick-proved-v1` and `ol-carried-proved-v1`).
+- GIR lowering (`GirGen`, `GirCarried`, `GirInPlace`) and WebAssembly code generation (`GirWasm`, `GirWasmReclaim`, `GirWasmExport`) for the certified cross-tick profile (`ol-carried-proved-v1`).
 - End-to-end artifact certificate translation and cross-tick soundness (`ArtifactTranslation`, `CarriedArtifactSound`).
 
 ### Outside the proved kernel (trusted)

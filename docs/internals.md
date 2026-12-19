@@ -80,9 +80,9 @@ that holds the state (`wasm_load_sound_r`), that a normally returning `step`
 leaves an instance that holds `tick`'s next state and rows decoding to `tick`'s
 outputs and state deltas (`wasm_step_sound_r`), and that arbitrary sequences of
 `step` and `reclaim` calls agree tick-by-tick with `tick` (`wasm_run_sound_r`).
-`theories/CarriedArtifactSound.v` composes this with `GirWasmExport` (`"ctop"`)
-and `ArtifactTranslation` to certify cross-tick carried artifacts
-(`ol gen wasm --carried`, profile `ol-carried-proved-v1`).
+`theories/CarriedArtifactSound.v` composes `wasm_compile_st_r` (`genh_st_checked`) with
+`GirWasmExport` (`"ctop"`) and `ArtifactTranslation` to certify cross-tick
+carried artifacts (`ol gen wasm`, profile `ol-carried-proved-v1`).
 `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`,
 `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v`
 audit all key theorems and are enforced axiom-free in CI via

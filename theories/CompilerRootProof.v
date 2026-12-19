@@ -78,42 +78,29 @@ Lemma cert_cg_strata_sound f : rule_refines f cg_rule -> forall ss fuel s,
 Proof. intros H ss; induction ss; intros; cbn [cert_cg_strata cg_strata]; mono H. Qed.
 Local Hint Resolve cert_cg_strata_sound : core.
 
-Lemma cert_cg_next_sound f : rule_refines f cg_rule -> forall hs C rs s acc,
-  refines (cert_cg_next f C rs hs s acc) (cg_next C rs hs s acc).
-Proof. intros H hs; induction hs; intros; cbn [cert_cg_next cg_next]; mono H. Qed.
-Local Hint Resolve cert_cg_next_sound : core.
+Lemma cert_cgh_next_b_sound f : rule_refines f cg_rule -> forall use_ins C rs hs s acc,
+  refines (cert_cgh_next_b f use_ins C rs hs s acc) (cgh_next_b use_ins C rs hs s acc).
+Proof. intros H use_ins C rs hs; induction hs as [|[h [c i]] hs IH]; intros s acc; cbn [cert_cgh_next_b cgh_next_b]; mono H. Qed.
+Local Hint Resolve cert_cgh_next_b_sound : core.
 
-Theorem cert_gen_sound f : rule_refines f cg_rule -> forall fuel p,
-  refines (cert_gen f fuel p) (gen fuel p).
-Proof. intros H fuel p. unfold cert_gen, gen; cbn zeta. mono H. Qed.
+Lemma cert_genh_b_sound f : rule_refines f cg_rule -> forall use_ins fuel p,
+  refines (cert_genh_b f use_ins fuel p) (genh_b use_ins fuel p).
+Proof. intros H use_ins fuel p. unfold cert_genh_b, genh_b; cbn zeta. mono H. Qed.
+Local Hint Resolve cert_genh_b_sound : core.
 
-Lemma cert_cgh_next_sound f : rule_refines f cg_rule -> forall C rs hs s acc,
-  refines (cert_cgh_next f C rs hs s acc) (cgh_next C rs hs s acc).
-Proof. intros H C rs hs; induction hs as [|[h [c i]] hs IH]; intros s acc; cbn [cert_cgh_next cgh_next]; mono H. Qed.
-Local Hint Resolve cert_cgh_next_sound : core.
+Lemma cert_genh_checked_b_sound f : rule_refines f cg_rule -> forall use_ins fuel p,
+  refines (cert_genh_checked_b f use_ins fuel p) (genh_checked_b use_ins fuel p).
+Proof. intros H use_ins fuel p. unfold cert_genh_checked_b, genh_checked_b. mono H. Qed.
+Local Hint Resolve cert_genh_checked_b_sound : core.
 
-Lemma cert_genh_sound f : rule_refines f cg_rule -> forall fuel p,
-  refines (cert_genh f fuel p) (genh fuel p).
-Proof. intros H fuel p. unfold cert_genh, genh; cbn zeta. mono H. Qed.
-Local Hint Resolve cert_genh_sound : core.
-
-Theorem cert_genh_checked_sound f : rule_refines f cg_rule -> forall fuel p,
-  refines (cert_genh_checked f fuel p) (genh_checked fuel p).
-Proof. intros H fuel p. unfold cert_genh_checked, genh_checked. mono H. Qed.
+Theorem cert_genh_st_checked_sound f : rule_refines f cg_rule -> forall fuel p,
+  refines (cert_genh_st_checked f fuel p) (genh_st_checked fuel p).
+Proof. intros H fuel p. unfold cert_genh_st_checked, genh_st_checked. mono H. Qed.
 
 Lemma cert_cdefs_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall ds G c,
   refines (cert_cdefs L db f G ds c) (cdefs L db G ds c).
 Proof. intros H ds; induction ds; intros; cbn [cert_cdefs cdefs]; mono H. Qed.
 Local Hint Resolve cert_cdefs_sound : core.
-
-Lemma cert_ctick_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall p ins outs,
-  refines (cert_ctick L db f p ins outs) (ctick L db p ins outs).
-Proof. intros H p ins outs. unfold cert_ctick, ctick; mono H. Qed.
-Local Hint Resolve cert_ctick_sound : core.
-
-Theorem cert_compile_tick_sound L nt f : wasm_refines f (GirWasm.cexp L (heap_base nt)) ->
-  forall p ins outs, refines (cert_compile_tick f L nt p ins outs) (compile_tick L nt p ins outs).
-Proof. intros H p ins outs. unfold cert_compile_tick, compile_tick; cbn zeta; mono H. Qed.
 
 Lemma cert_cstep_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall p ins sts outs c00,
   refines (cert_cstep L db f p ins sts outs c00) (cstep L db p ins sts outs c00).

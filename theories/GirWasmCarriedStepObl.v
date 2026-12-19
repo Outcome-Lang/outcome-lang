@@ -274,15 +274,16 @@ Timeout 300 Print Assumptions cg_strata_okA.
 
 Definition next_okA (x : ge * (ge * ge)) := okA (fst x) && okA (fst (snd x)) && okA (snd (snd x)).
 
-Lemma cgh_next_okA : forall hs C rs s acc s' nexts,
+Lemma cgh_next_b_okA : forall use_ins hs C rs s acc s' nexts,
   forallb okA (gs_defs s) = true -> forallb next_okA acc = true ->
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   forallb okA (gs_defs s') = true /\ forallb next_okA nexts = true.
 Proof.
+  intros use_ins.
   induction hs as [|[h [c i]] hs IH]; intros C rs s acc s' nexts D A H.
-  - cbn [cgh_next] in H. injection H as <- <-. auto.
-  - cbn [cgh_next] in H. destruct (tyof C h) as [ts|]; [| discriminate]. cbn [obind] in H.
-    destruct (existsb (copy_n (List.length ts)) (rules_of rs h)).
+  - cbn [cgh_next_b] in H. injection H as <- <-. auto.
+  - cbn [cgh_next_b] in H. destruct (tyof C h) as [ts|]; [| discriminate]. cbn [obind] in H.
+    destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)).
     + destruct (cg_merge _ _ _ _) as [da|] eqn:E; [| discriminate]. cbn [obind] in H.
       eapply IH; [| | exact H].
       * apply add_def_okA; [exact D |].
@@ -295,14 +296,20 @@ Proof.
       * rewrite forallb_app, A. reflexivity.
 Qed.
 
+Lemma cgh_next_okA : forall hs C rs s acc s' nexts,
+  forallb okA (gs_defs s) = true -> forallb next_okA acc = true ->
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  forallb okA (gs_defs s') = true /\ forallb next_okA nexts = true.
+Proof. exact (cgh_next_b_okA true). Qed.
+
 (** The generator never produces a malformed concatenation application.
     No semantic library premise is required for this syntactic fact. *)
-Theorem genh_okA : forall fuel p g, genh fuel p = Some g ->
+Theorem genh_b_okA : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   forallb okA (gp_defs (gk_step g)) = true /\ okA (gp_main (gk_step g)) = true /\
   forallb okA (gp_defs (gk_load g)) = true /\ okA (gp_main (gk_load g)) = true /\
   forallb okA (gp_defs (gk_dump g)) = true /\ okA (gp_main (gk_dump g)) = true.
 Proof.
-  intros fuel p g H. unfold genh in H.
+  intros use_ins fuel p g H. unfold genh_b in H.
   destruct (negb _); [discriminate |].
   match type of H with context [all_some ?xs] => destruct (all_some xs) as [tys|] end;
     [| discriminate]. cbn [obind] in H.
@@ -319,11 +326,11 @@ Proof.
     destruct (cg_strata f s0 ss) as [s1|] eqn:Es; [| discriminate]
   end. cbn [obind] in H.
   pose proof (cg_strata_okA _ _ _ _ D0 Es) as D1.
-  destruct (cgh_next _ _ _ _ _) as [[s2 nexts]|] eqn:En; [| discriminate]. cbn [obind] in H.
+  destruct (cgh_next_b _ _ _ _ _ _) as [[s2 nexts]|] eqn:En; [| discriminate]. cbn [obind] in H.
   match type of H with context [all_some ?xs] => destruct (all_some xs) as [outt|] end;
     [| discriminate]. cbn [obind] in H.
   injection H as <-. cbn [gk_step gk_load gk_dump gp_defs gp_main].
-  destruct (cgh_next_okA _ _ _ _ [] _ _ D1 eq_refl En) as [D2 An].
+  destruct (cgh_next_b_okA _ _ _ _ _ [] _ _ D1 eq_refl En) as [D2 An].
   split; [exact D2 |]. split.
   - cbn [okA]. rewrite !forallb_app. repeat rewrite andb_true_iff; repeat split;
       apply forallb_forall; intros e E; apply in_map_iff in E as [x [<- Hx]].
@@ -342,15 +349,27 @@ Proof.
         apply in_map_iff in E as [x [<- _]]. reflexivity.
 Qed.
 
-Corollary genh_checked_okA : forall fuel p g, genh_checked fuel p = Some g ->
+Theorem genh_okA : forall fuel p g, genh fuel p = Some g ->
+  forallb okA (gp_defs (gk_step g)) = true /\ okA (gp_main (gk_step g)) = true /\
+  forallb okA (gp_defs (gk_load g)) = true /\ okA (gp_main (gk_load g)) = true /\
+  forallb okA (gp_defs (gk_dump g)) = true /\ okA (gp_main (gk_dump g)) = true.
+Proof. exact (genh_b_okA true). Qed.
+
+Corollary genh_checked_b_okA : forall use_ins fuel p g, genh_checked_b use_ins fuel p = Some g ->
   forallb okA (gp_defs (gk_step g)) = true /\ okA (gp_main (gk_step g)) = true /\
   forallb okA (gp_defs (gk_load g)) = true /\ okA (gp_main (gk_load g)) = true /\
   forallb okA (gp_defs (gk_dump g)) = true /\ okA (gp_main (gk_dump g)) = true.
 Proof.
-  intros fuel p g H. unfold genh_checked in H.
-  destruct (genh fuel p) as [g'|] eqn:E; [| discriminate].
-  destruct (_ && _); [| discriminate]. injection H as <-. exact (genh_okA _ _ _ E).
+  intros use_ins fuel p g H. unfold genh_checked_b in H.
+  destruct (genh_b use_ins fuel p) as [g'|] eqn:E; [| discriminate].
+  destruct (_ && _); [| discriminate]. injection H as <-. exact (genh_b_okA _ _ _ _ E).
 Qed.
+
+Corollary genh_checked_okA : forall fuel p g, genh_checked fuel p = Some g ->
+  forallb okA (gp_defs (gk_step g)) = true /\ okA (gp_main (gk_step g)) = true /\
+  forallb okA (gp_defs (gk_load g)) = true /\ okA (gp_main (gk_load g)) = true /\
+  forallb okA (gp_defs (gk_dump g)) = true /\ okA (gp_main (gk_dump g)) = true.
+Proof. exact (genh_checked_b_okA true). Qed.
 
 Timeout 300 Print Assumptions genh_okA.
 Timeout 300 Print Assumptions genh_checked_okA.

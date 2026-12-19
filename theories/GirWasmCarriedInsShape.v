@@ -68,16 +68,16 @@ Proof.
   destruct Cinv as (hp0 & g10 & tail & _ & _ & _ & _ & LenRows & _).
   destruct Rep as [LenStates _]. rewrite length_map in LenStates.
   assert (StateNames : gk_states (si_gc q) = states_of (si_prog q)).
-  { unfold genh_checked in Gen.
-    destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+  { unfold genh_checked_b in Gen.
+    destruct (genh_b true (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
     destruct (_ && _); [| discriminate]. injection Gen as <-.
     exact (proj2 (proj2 (genh_rels _ _ _ Eg))). }
   assert (States : List.length (gk_states (si_gc q)) = List.length (si_sts q)).
   { rewrite StateNames. lia. }
   assert (Inputs : List.length (si_ins q) = List.length (gk_rels (si_gc q))).
   { rewrite (encode_rels_length _ _ _ _ Enc), Facts, length_split_rels. reflexivity. }
-  unfold genh_checked in Gen.
-  destruct (genh (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
+  unfold genh_checked_b in Gen.
+  destruct (genh_b true (si_fuel q) (si_prog q)) as [g|] eqn:Eg; [| discriminate].
   destruct (refree_prog (gk_step g) && frame_ok (gk_step g) (List.length (gk_rels g)) (List.length (gk_states g)))
     eqn:Chk; [| discriminate].
   injection Gen as Eqg. subst g.

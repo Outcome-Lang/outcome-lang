@@ -34,9 +34,9 @@ def definition(path, name):
 
 
 expr = ["cg_expr", "cg_ce", "cg_plan", "cg_rule"]
-rules = ["cg_merge", "cg_head", "cg_heads", "sn_news", "cg_rec", "cg_stratum", "cg_strata", "cg_next", "gen",
-         "cgh_next", "genh", "genh_checked"]
-wasm = ["cexp", "cdefs", "ctick", "compile_tick", "cstep", "cload", "cdump", "compile_carried"]
+rules = ["cg_merge", "cg_head", "cg_heads", "sn_news", "cg_rec", "cg_stratum", "cg_strata",
+         "cgh_next_b", "genh_b", "genh_checked_b", "genh_st_checked"]
+wasm = ["cexp", "cdefs", "cstep", "cload", "cdump", "compile_carried"]
 out = ["""(** Mechanically copied defining equations. The generator is untrusted;
     CompilerEquationsProof proves refinement and agreement with the originals. *)
 From Stdlib Require Import List String Bool ZArith NArith.
@@ -83,7 +83,7 @@ Local Open Scope N_scope.
         if name in ["cg_expr", "cexp"]:
             header = header.replace("Fixpoint", "Definition").replace(" {struct e}", "")
         params = "(call : " + oracle + ") "
-        if group == wasm and name not in ("compile_tick", "compile_carried"):
+        if group == wasm and name != "compile_carried":
             params = "(L : prim_lib) (db : N) " + params
         header = re.sub(r"\b" + name + r"\b", "cert_" + name + " " + params, header, count=1)
         if group == expr:
@@ -93,11 +93,9 @@ Local Open Scope N_scope.
             replacements["cg_rule"] = "call"
         else:
             replacements = {"cexp": "call", "cdefs": "(cert_cdefs L db call)",
-                            "ctick": "cert_ctick", "cstep": "cert_cstep", "cload": "cert_cload", "cdump": "cert_cdump",
+                            "cstep": "cert_cstep", "cload": "cert_cload", "cdump": "cert_cdump",
                             "cconst": "(cconst db)", "cprim": "(cprim L)"}
-            if name == "compile_tick":
-                body = body.replace("ctick L db", "ctick L db call")
-            elif name == "compile_carried":
+            if name == "compile_carried":
                 body = body.replace("cstep L db", "cstep L db call")
                 body = body.replace("cload L db", "cload L db call")
                 body = body.replace("cdump L db", "cdump L db call")

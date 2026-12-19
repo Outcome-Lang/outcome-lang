@@ -44,9 +44,11 @@ Proof.
   - eapply st_inst_arr_type; exact H.
 Qed.
 
-Definition step_gst_sound_st_from_prefix :=
-  step_gst_sound_L proved_lib_st proved_lib_st_ok proved_lib_st_okF
-    proved_lib_st_no_insertion.
+Definition step_gst_sound_st_from_prefix_b (use_ins : bool) :=
+  step_gst_sound_L_b proved_lib_st proved_lib_st_ok proved_lib_st_okF
+    proved_lib_st_no_insertion use_ins.
+
+Definition step_gst_sound_st_from_prefix := step_gst_sound_st_from_prefix_b true.
 
 Timeout 300 Print Assumptions proved_lib_st_no_insertion.
 Timeout 300 Print Assumptions proved_lib_st_arr_type.

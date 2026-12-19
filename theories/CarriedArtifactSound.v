@@ -25,10 +25,10 @@ Definition with_ctop (W : wasm_program) : wasm_program :=
     (add_export (wp_module W) ("ctop"%string, EGlobal 1)).
 
 Lemma reference_carried_eq_ctop fuel p :
-  reference_carried_program fuel p = option_map with_ctop (wasm_compile_r fuel p).
+  reference_carried_program fuel p = option_map with_ctop (wasm_compile_st_r fuel p).
 Proof.
-  unfold reference_carried_program, wasm_compile_r, with_carried_host, with_reclaim, with_ctop, option_map.
-  destruct (wasm_compile fuel p) as [W|]; [|reflexivity].
+  unfold reference_carried_program, wasm_compile_st_r, wasm_compile_r_b, wasm_compile_st, with_carried_host, with_reclaim, with_ctop, option_map.
+  destruct (wasm_compile_b false fuel p) as [W|]; [|reflexivity].
   destruct (add_reclaim (wp_module W) (wp_sts W)); reflexivity.
 Qed.
 
@@ -169,13 +169,13 @@ Proof.
   exists W. split; [exact Href | split; [exact Hk | split; [exact Hm | split; [exact Henc |]]]].
   intros st0 g mem0 lim hp base img kl F sf stk Hsort Hsts Hload Hg0 Hkl Hencr Hag Hgap Hbd Hinv.
   rewrite reference_carried_eq_ctop in Href. unfold option_map in Href.
-  destruct (wasm_compile_r fuel p) as [W0|] eqn:Hcr; [|discriminate].
+  destruct (wasm_compile_st_r fuel p) as [W0|] eqn:Hcr; [|discriminate].
   injection Href as <-.
   subst k m. cbn [with_ctop wp_module wp_code wp_sts] in *.
   apply (find_export_app_back load_name "ctop"%string _ _ _ eq_refl) in Hkl.
   rewrite invoke_add_export in Hinv.
   apply loadable_at_ctop in Hload.
-  destruct (wasm_load_sound_r fuel p W0 st0 g mem0 lim hp base img kl F sf stk
+  destruct (wasm_load_sound_st_r fuel p W0 st0 g mem0 lim hp base img kl F sf stk
               Hcr Hsort Hsts Hload Hg0 Hkl Hencr Hag Hgap Hbd Hinv) as [Hst Hh].
   split; [exact Hst | apply holds_ctop; exact Hh].
 Qed.
@@ -217,14 +217,14 @@ Proof.
   exists W. split; [exact Href | split; [exact Hk | split; [exact Hm | split; [exact Henc |]]]].
   intros ks kr evs s0 g0 m0 g' m' Eks Ekr Hsv0 Hholds0 Hinv Hrun.
   rewrite reference_carried_eq_ctop in Href. unfold option_map in Href.
-  destruct (wasm_compile_r fuel p) as [W0|] eqn:Hcr; [|discriminate].
+  destruct (wasm_compile_st_r fuel p) as [W0|] eqn:Hcr; [|discriminate].
   injection Href as <-.
   subst k m. cbn [with_ctop wp_module wp_code] in Eks, Ekr, Hholds0 |- *.
   apply (find_export_app_back step_name "ctop"%string _ _ _ eq_refl) in Eks.
   apply (find_export_app_back reclaim_name "ctop"%string _ _ _ eq_refl) in Ekr.
   apply holds_ctop in Hholds0.
   apply wasm_run_r_ctop in Hrun.
-  destruct (wasm_run_sound_r fuel p W0 ks kr Hcr Eks Ekr evs s0 g0 m0 g' m' Hholds0 Hrun)
+  destruct (wasm_run_sound_st_r fuel p W0 ks kr Hcr Eks Ekr evs s0 g0 m0 g' m' Hholds0 Hrun)
     as (s_end & Hta & Hholds_end).
   destruct (ticks_agree_cross_tick fuel p (wp_code W0) I N KI Ks Kd A
               Hwf Hok Hn Hdk Hsk Hans evs s0 s_end Hsv0 Hinv Hta)

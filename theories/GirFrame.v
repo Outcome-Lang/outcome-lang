@@ -776,10 +776,10 @@ Qed.
 
 (** ** The in-place step *)
 
-Lemma genh_rels : forall fuel p g, genh fuel p = Some g ->
+Lemma genh_b_rels : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   gk_rels g = rsort (map rname (decls p)) /\ rstrict (rsort (map rname (decls p))) = true /\ gk_states g = states_of p.
 Proof.
-  intros fuel p g Hg. unfold genh in Hg.
+  intros use_ins fuel p g Hg. unfold genh_b in Hg.
   destruct (wf_prog p && rstrict (rsort (map rname (decls p))) && Nat.ltb 0 fuel) eqn:Hok; [| discriminate].
   cbn [negb] in Hg. apply andb_true_iff in Hok as [Hok _]. apply andb_true_iff in Hok as [_ Hrs].
   destruct (all_some (map (fun r => option_map (fun ts => (r, ts)) (cols (decls p) r)) (rsort (map rname (decls p)))))
@@ -791,20 +791,24 @@ Proof.
   cbn [obind] in Hg.
   match type of Hg with context [cg_strata ?f ?s0 ?ss] => destruct (cg_strata f s0 ss) as [s1|]; [| discriminate] end.
   cbn [obind] in Hg.
-  match type of Hg with context [cgh_next ?C ?rs ?hs ?s ?a] => destruct (cgh_next C rs hs s a) as [[s2 nexts]|]; [| discriminate] end.
+  match type of Hg with context [cgh_next_b ?u ?C ?rs ?hs ?s ?a] => destruct (cgh_next_b u C rs hs s a) as [[s2 nexts]|]; [| discriminate] end.
   cbn [obind] in Hg.
   match type of Hg with context [all_some ?l] => destruct (all_some l) as [outt|]; [| discriminate] end.
   cbn [obind] in Hg. injection Hg as <-. auto.
 Qed.
 
-Theorem genh_inplace_spec : forall fuel p g rows s inputs tabs' a dl outs,
-  genh_checked fuel p = Some g -> crep p (map GA rows) s ->
+Lemma genh_rels : forall fuel p g, genh fuel p = Some g ->
+  gk_rels g = rsort (map rname (decls p)) /\ rstrict (rsort (map rname (decls p))) = true /\ gk_states g = states_of p.
+Proof. exact (genh_b_rels true). Qed.
+
+Theorem genh_b_inplace_spec : forall use_ins fuel p g rows s inputs tabs' a dl outs,
+  genh_checked_b use_ins fuel p = Some g -> crep p (map GA rows) s ->
   genc_tick g (tagged rows) inputs = Some (tabs', a, dl, outs) ->
   exists s', tick fuel p s inputs = Some (s', outs) /\ crep p (map erase tabs') s' /\ a = fresh s' s /\ dl = fresh s s' /\
     forall j t, nth_error tabs' j = Some t -> (exists l, t = GA l) \/ (exists l, t = GRef j l).
 Proof.
-  intros fuel p g rows s inputs tabs' a dl outs Hg Hc Ht.
-  unfold genh_checked in Hg. destruct (genh fuel p) as [g'|] eqn:Hh; [| discriminate].
+  intros use_ins fuel p g rows s inputs tabs' a dl outs Hg Hc Ht.
+  unfold genh_checked_b in Hg. destruct (genh_b use_ins fuel p) as [g'|] eqn:Hh; [| discriminate].
   destruct (refree_prog (gk_step g') && frame_ok (gk_step g') (length (gk_rels g')) (length (gk_states g'))) eqn:Hok;
     [| discriminate]. injection Hg as ->. apply andb_true_iff in Hok as [Hrf Hfr].
   (* the carried rows are rows, which hold no carried table *)
@@ -841,11 +845,11 @@ Proof.
     replace (map (fun x => unrows (erase x)) (firstn (length res - length rows) res))
       with (map unrows (firstn (length res - length rows) res)) by (apply map_ext; intros; symmetry; apply unrows_erase).
     rewrite Hrw. cbv beta iota zeta. rewrite <- Htabs, skipn_map, <- Ha, <- Hdl, <- Houts. reflexivity. }
-  destruct (genh_tick_spec fuel p g (map GA rows) s inputs (map erase tabs') a dl outs Hh Hc Hplain)
+  destruct (genh_b_tick_spec use_ins fuel p g (map GA rows) s inputs (map erase tabs') a dl outs Hh Hc Hplain)
     as [s' [Htick [Hc' [Ea Ed]]]].
   exists s'. split; [exact Htick |]. split; [exact Hc' |]. split; [exact Ea |]. split; [exact Ed |].
   intros j t Hj. rewrite <- Htabs in Hj.
-  destruct (genh_rels fuel p g Hh) as [Hrels [Hrs Hst]].
+  destruct (genh_b_rels use_ins fuel p g Hh) as [Hrels [Hrs Hst]].
   assert (Lins : length (map raw_rows ins) = length (gk_rels g)).
   { rewrite length_map. unfold ins. rewrite (split_rels_spec _ _ (proj2 (norm_spec inputs))), length_map; [reflexivity |].
     rewrite Hrels. exact (rstrict_sorted _ Hrs). }
@@ -854,3 +858,10 @@ Proof.
   apply (frame_spec (gk_step g) (length (gk_rels g)) (length (gk_states g)) (map raw_rows ins) rows res Hfr Lins Lrows Hr j t).
   rewrite <- Lrows. exact Hj.
 Qed.
+
+Theorem genh_inplace_spec : forall fuel p g rows s inputs tabs' a dl outs,
+  genh_checked fuel p = Some g -> crep p (map GA rows) s ->
+  genc_tick g (tagged rows) inputs = Some (tabs', a, dl, outs) ->
+  exists s', tick fuel p s inputs = Some (s', outs) /\ crep p (map erase tabs') s' /\ a = fresh s' s /\ dl = fresh s s' /\
+    forall j t, nth_error tabs' j = Some t -> (exists l, t = GA l) \/ (exists l, t = GRef j l).
+Proof. exact (genh_b_inplace_spec true). Qed.

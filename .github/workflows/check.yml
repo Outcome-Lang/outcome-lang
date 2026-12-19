@@ -134,7 +134,7 @@ jobs:
           ./runtime/_build/default/coordinator/olcoord.exe --version
           ./runtime/_build/default/desktop/ol_desktop.exe --selftest
           ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
-          ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$RUNNER_TEMP/after.wasm" --carried --strict
+          ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$RUNNER_TEMP/after.wasm" --strict
           ./runtime/_build/default/certificate/olverify.exe "$RUNNER_TEMP/after.wasm"
           opam exec -- dune exec --root runtime test/migrate_checks.exe
           opam exec -- dune exec --root runtime test/artifact_certificates.exe
@@ -168,7 +168,7 @@ jobs:
           opam exec -- ./runtime/_build/default/coordinator/olcoord.exe --version
           opam exec -- ./runtime/_build/default/desktop/ol_desktop.exe --selftest
           opam exec -- ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
-          opam exec -- ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$env:RUNNER_TEMP\after.wasm" --carried --strict
+          opam exec -- ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$env:RUNNER_TEMP\after.wasm" --strict
           opam exec -- ./runtime/_build/default/certificate/olverify.exe "$env:RUNNER_TEMP\after.wasm"
           opam exec -- dune exec --root runtime test/migrate_checks.exe
           opam exec -- dune exec --root runtime test/artifact_certificates.exe

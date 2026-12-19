@@ -42280,11 +42280,11 @@ let not_in t0 ts l0 =
   XFoldR (l0, XNil, (XIf0 ((mem_row t0 ts), (XVar (Stdlib.Int.succ 0)),
     (XCons ((XVar 0), (XVar (Stdlib.Int.succ 0)))))))
 
-(** val cgh_next :
-    cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+(** val cgh_next_b :
+    bool -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
     (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option **)
 
-let rec cgh_next c rs hs s acc =
+let rec cgh_next_b use_ins c rs hs s acc =
   match hs with
   | [] -> Some (s, acc)
   | p :: hs' ->
@@ -42292,7 +42292,7 @@ let rec cgh_next c rs hs s acc =
     let (c0, i) = p0 in
     obind (tyof c h) (fun ts ->
       let rh = rules_of0 rs h in
-      if existsb (copy_n (length ts)) rh
+      if (&&) use_ins (existsb (copy_n (length ts)) rh)
       then obind
              (cg_merge (fun _ -> c) ts
                (List.filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
@@ -42303,13 +42303,13 @@ let rec cgh_next c rs hs s acc =
                  (not_in c0 ts (XPrim ((PMergeRows ts),
                    ((enc_rows i ts) :: (da :: [])))))
              in
-             cgh_next c rs hs' s1
+             cgh_next_b use_ins c rs hs' s1
                (List.append acc (((XPrim ((PInsRows ts), ((XGlob
                  c0) :: ((XGlob gI) :: [])))), ((dec_rows (XGlob gI) ts),
                  XNil)) :: [])))
       else obind (cg_head c rs h XNil) (fun d ->
              let gN = s.gs_ng in
-             cgh_next c rs hs' (add_def s d)
+             cgh_next_b use_ins c rs hs' (add_def s d)
                (List.append acc (((XGlob gN),
                  ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
                     ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
@@ -42318,9 +42318,9 @@ let rec cgh_next c rs hs s acc =
                    c0) :: []))) :: ((XPrim (PToList, ((XGlob
                    gN) :: []))) :: [])))) ts))) :: []))))
 
-(** val genh : int -> prog -> gcodec option **)
+(** val genh_b : bool -> int -> prog -> gcodec option **)
 
-let genh fuel p =
+let genh_b use_ins fuel p =
   let d = p.decls in
   let r = rsort (List.map (fun r -> r.rname) d) in
   if negb
@@ -42374,7 +42374,7 @@ let genh fuel p =
              in
              obind (cg_strata fuel s0 p.strata) (fun s1 ->
                obind
-                 (cgh_next s1.gs_ctx p.next_rules
+                 (cgh_next_b use_ins s1.gs_ctx p.next_rules
                    (combine states (combine (seq n0 k0) sins)) s1 [])
                  (fun s2n ->
                  let (s2, nexts) = s2n in
@@ -42408,6 +42408,11 @@ let genh fuel p =
                    in
                    Some { gk_step = step0; gk_load = load; gk_dump = dump;
                    gk_rels = r; gk_outs = outs; gk_states = states }))))))
+
+(** val genh : int -> prog -> gcodec option **)
+
+let genh =
+  genh_b true
 
 (** val refree : gv -> bool **)
 
@@ -42517,6 +42522,17 @@ let frame_ok p nr k0 =
         (combine (seq 0 k0) (skipn (sub (length es) k0) es)))
   | _ -> false
 
+(** val genh_checked_b : bool -> int -> prog -> gcodec option **)
+
+let genh_checked_b use_ins fuel p =
+  match genh_b use_ins fuel p with
+  | Some g ->
+    if (&&) (refree_prog g.gk_step)
+         (frame_ok g.gk_step (length g.gk_rels) (length g.gk_states))
+    then Some g
+    else None
+  | None -> None
+
 (** val genh_checked : int -> prog -> gcodec option **)
 
 let genh_checked fuel p =
@@ -42527,6 +42543,11 @@ let genh_checked fuel p =
     then Some g
     else None
   | None -> None
+
+(** val genh_st_checked : int -> prog -> gcodec option **)
+
+let genh_st_checked fuel p =
+  genh_checked_b false fuel p
 
 (** val states_of : prog -> rel list **)
 
@@ -49927,6 +49948,7 @@ let cst_after c adds dels =
 type gkind =
 | KC
 | KH
+| KHS
 | KM
 | KW
 | KD
@@ -49939,6 +49961,7 @@ type gkind =
 let gmode fuel p = function
 | KC -> option_map (fun g -> (g, KC)) (genc fuel p)
 | KH -> option_map (fun g -> (g, KH)) (genh_checked fuel p)
+| KHS -> option_map (fun g -> (g, KHS)) (genh_st_checked fuel p)
 | KM -> option_map (fun g -> (g, KM)) (genm fuel p)
 | KW -> option_map (fun g -> (g, KW)) (genwo fuel p)
 | KD -> option_map (fun g -> (g, KD)) (gendo fuel p)
@@ -50020,6 +50043,7 @@ let retag = (fun t -> if Gir_hook.carried (Obj.magic t) = Gir_hook.Native_tabs t
 let pre kd t0 =
   match kd with
   | KH -> retag t0
+  | KHS -> retag t0
   | _ -> t0
 
 (** val pre_in : gkind -> db -> db **)
@@ -50028,6 +50052,7 @@ let pre_in kd inputs =
   match kd with
   | KC -> inputs
   | KH -> inputs
+  | KHS -> inputs
   | KM -> inputs
   | _ -> ix_strip inputs
 
@@ -70995,85 +71020,11 @@ let rec cert_cg_strata call fuel s = function
   obind (cert_cg_stratum call fuel s rs) (fun s' ->
     cert_cg_strata call fuel s' ss')
 
-(** val cert_cg_next :
-    rule_oracle -> cctx -> rule list -> rel list -> gstate -> (int * ty list)
-    list -> (gstate * (int * ty list) list) option **)
+(** val cert_cgh_next_b :
+    rule_oracle -> bool -> cctx -> rule list -> (rel * (int * int)) list ->
+    gstate -> (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option **)
 
-let rec cert_cg_next call c rs hs s acc =
-  match hs with
-  | [] -> Some (s, acc)
-  | h :: hs' ->
-    obind (tyof c h) (fun ts ->
-      obind (cert_cg_head call c rs h XNil) (fun d ->
-        cert_cg_next call c rs hs' (add_def s d)
-          (List.append acc ((s.gs_ng, ts) :: []))))
-
-(** val cert_gen : rule_oracle -> int -> prog -> gcode option **)
-
-let cert_gen call fuel p =
-  let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
-  if negb
-       ((&&) ((&&) (wf_prog p) (rstrict r))
-         ((fun (a : int) b -> a < b) 0 fuel))
-  then None
-  else let n0 = length r in
-       obind
-         (all_some0
-           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
-             r))
-         (fun tys ->
-         let c0 = { cc_tab = (combine r (seq n0 n0)); cc_ty = tys } in
-         let encs =
-           List.map (fun ir ->
-             match lookup tys (fst ir) with
-             | Some ts ->
-               XPrim (PArr, ((XFoldR ((XGlob (snd ir)), XNil, (XCons ((XPrim
-                 ((PRowEnc ts), ((XVar 0) :: []))), (XVar (Stdlib.Int.succ
-                 0)))))) :: []))
-             | None -> XBail) (combine r (seq 0 n0))
-         in
-         let s0 = { gs_defs = encs; gs_ng = (add n0 n0); gs_ctx = c0 } in
-         obind (cert_cg_strata call fuel s0 p.strata) (fun s1 ->
-           let outs =
-             List.filter (fun r0 ->
-               match grole_of d r0 with
-               | Some r1 -> (match r1 with
-                             | Output -> true
-                             | _ -> false)
-               | None -> false) r
-           in
-           let states =
-             List.filter (fun r0 ->
-               match grole_of d r0 with
-               | Some r1 -> (match r1 with
-                             | State -> true
-                             | _ -> false)
-               | None -> false) r
-           in
-           obind (cert_cg_next call s1.gs_ctx p.next_rules states s1 [])
-             (fun s2n ->
-             let (s2, nexts) = s2n in
-             obind
-               (all_some0
-                 (List.map (fun r0 ->
-                   match tabof s2.gs_ctx r0 with
-                   | Some t0 ->
-                     (match lookup tys r0 with
-                      | Some ts -> Some (t0, ts)
-                      | None -> None)
-                   | None -> None) outs))
-               (fun outt -> Some { gc_prog = { gp_defs = s2.gs_defs;
-               gp_main = (XTup
-               (List.map (fun tt -> dec_table (fst tt) (snd tt))
-                 (List.append outt nexts))) };
-               gc_rels = r; gc_outs = outs; gc_states = states }))))
-
-(** val cert_cgh_next :
-    rule_oracle -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
-    (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option **)
-
-let rec cert_cgh_next call c rs hs s acc =
+let rec cert_cgh_next_b call use_ins c rs hs s acc =
   match hs with
   | [] -> Some (s, acc)
   | p :: hs' ->
@@ -71081,7 +71032,7 @@ let rec cert_cgh_next call c rs hs s acc =
     let (c0, i) = p0 in
     obind (tyof c h) (fun ts ->
       let rh = rules_of0 rs h in
-      if existsb (copy_n (length ts)) rh
+      if (&&) use_ins (existsb (copy_n (length ts)) rh)
       then obind
              (cert_cg_merge call (fun _ -> c) ts
                (List.filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
@@ -71092,13 +71043,13 @@ let rec cert_cgh_next call c rs hs s acc =
                  (not_in c0 ts (XPrim ((PMergeRows ts),
                    ((enc_rows i ts) :: (da :: [])))))
              in
-             cert_cgh_next call c rs hs' s1
+             cert_cgh_next_b call use_ins c rs hs' s1
                (List.append acc (((XPrim ((PInsRows ts), ((XGlob
                  c0) :: ((XGlob gI) :: [])))), ((dec_rows (XGlob gI) ts),
                  XNil)) :: [])))
       else obind (cert_cg_head call c rs h XNil) (fun d ->
              let gN = s.gs_ng in
-             cert_cgh_next call c rs hs' (add_def s d)
+             cert_cgh_next_b call use_ins c rs hs' (add_def s d)
                (List.append acc (((XGlob gN),
                  ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
                     ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
@@ -71107,9 +71058,9 @@ let rec cert_cgh_next call c rs hs s acc =
                    c0) :: []))) :: ((XPrim (PToList, ((XGlob
                    gN) :: []))) :: [])))) ts))) :: []))))
 
-(** val cert_genh : rule_oracle -> int -> prog -> gcodec option **)
+(** val cert_genh_b : rule_oracle -> bool -> int -> prog -> gcodec option **)
 
-let cert_genh call fuel p =
+let cert_genh_b call use_ins fuel p =
   let d = p.decls in
   let r = rsort (List.map (fun r -> r.rname) d) in
   if negb
@@ -71163,7 +71114,7 @@ let cert_genh call fuel p =
              in
              obind (cert_cg_strata call fuel s0 p.strata) (fun s1 ->
                obind
-                 (cert_cgh_next call s1.gs_ctx p.next_rules
+                 (cert_cgh_next_b call use_ins s1.gs_ctx p.next_rules
                    (combine states (combine (seq n0 k0) sins)) s1 [])
                  (fun s2n ->
                  let (s2, nexts) = s2n in
@@ -71198,16 +71149,22 @@ let cert_genh call fuel p =
                    Some { gk_step = step0; gk_load = load; gk_dump = dump;
                    gk_rels = r; gk_outs = outs; gk_states = states }))))))
 
-(** val cert_genh_checked : rule_oracle -> int -> prog -> gcodec option **)
+(** val cert_genh_checked_b :
+    rule_oracle -> bool -> int -> prog -> gcodec option **)
 
-let cert_genh_checked call fuel p =
-  match cert_genh call fuel p with
+let cert_genh_checked_b call use_ins fuel p =
+  match cert_genh_b call use_ins fuel p with
   | Some g ->
     if (&&) (refree_prog g.gk_step)
          (frame_ok g.gk_step (length g.gk_rels) (length g.gk_states))
     then Some g
     else None
   | None -> None
+
+(** val cert_genh_st_checked : rule_oracle -> int -> prog -> gcodec option **)
+
+let cert_genh_st_checked call fuel p =
+  cert_genh_checked_b call false fuel p
 
 (** val cert_cexps :
     wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
@@ -72182,86 +72139,6 @@ let rec cert_cdefs l0 db0 call gs ds c =
           c3)
         | None -> None)
      | None -> None)
-
-(** val cert_ctick :
-    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
-    ty list list -> (func * cst0) option **)
-
-let cert_ctick l0 db0 call p ins2 outs =
-  if forallb (forallb flat_col) outs
-  then let (p0, c0) =
-         in_globals 0 ins2 { c_locals = (I32 :: []); c_data = []; c_insts =
-           [] }
-       in
-       let (gs0, pro) = p0 in
-       (match cert_cdefs l0 db0 call gs0 p.gp_defs c0 with
-        | Some p1 ->
-          let (p2, c1) = p1 in
-          let (gs, cd) = p2 in
-          (match call gs [] p.gp_main c1 with
-           | Some p3 ->
-             let (p4, c2) = p3 in
-             let (rt, cm) = p4 in
-             (match rt with
-              | YT ts ->
-                if (&&) ((=) (length ts) (length outs))
-                     (forallb out_ok (combine ts outs))
-                then let (kr, c3) = fresh_vt I32 c2 in
-                     let (kh, c4) = fresh_vt I32 c3 in
-                     let (kq, c5) = fresh_vt I32 c4 in
-                     let (kc0, c6) = fresh_vt I32 c5 in
-                     let (kd, c7) = fresh_vt I32 c6 in
-                     let (ki, c8) = fresh_vt I32 c7 in
-                     let (kn, c9) = fresh_vt I64 c8 in
-                     let (kb, c10) = fresh_vt I64 c9 in
-                     let epi =
-                       List.append ((ILocalSet kr) :: [])
-                         (List.append
-                           (alloc_into
-                             (N.mul (Big_int_Z.mult_int_big_int 2
-                               (Big_int_Z.mult_int_big_int 2
-                               (Big_int_Z.mult_int_big_int 2
-                               Big_int_Z.unit_big_int)))
-                               (N.of_nat (length outs)))
-                             kh)
-                           (List.append
-                             (outs_code kr kh kq kc0 kd ki kn kb 0 ts
-                               (offsets Big_int_Z.zero_big_int ts) outs)
-                             ((ILocalGet kh) :: [])))
-                     in
-                     Some ({ fn_params = (I32 :: []); fn_results =
-                     (I32 :: []); fn_locals =
-                     (skipn (Stdlib.Int.succ 0) c10.c_locals); fn_body =
-                     (List.append pro (List.append cd (List.append cm epi))) },
-                     c10)
-                else None
-              | _ -> None)
-           | None -> None)
-        | None -> None)
-  else None
-
-(** val cert_compile_tick :
-    wasm_oracle -> prim_lib -> int -> gprog -> ty list list -> ty list list
-    -> wmodule option **)
-
-let cert_compile_tick call l0 nt p ins2 outs =
-  let db0 = heap_base nt in
-  (match cert_ctick l0 db0 call p ins2 outs with
-   | Some p0 ->
-     let (f, c) = p0 in
-     let top = round8 (N.add db0 (N.of_nat (length c.c_data))) in
-     let k0 = add (inst_base l0) (length c.c_insts) in
-     Some { wm_funcs =
-     (alloc :: (List.append l0.pl_funcs
-                 (List.append c.c_insts ((reset_func top) :: (f :: [])))));
-     wm_globals = ({ gl_type = I32; gl_mut = true; gl_init =
-     (Z.of_N top) } :: []); wm_mem_min =
-     (N.add (N.div top page_size) Big_int_Z.unit_big_int); wm_mem_max = None;
-     wm_data = ({ d_offset = db0; d_bytes = c.c_data } :: []); wm_exports =
-     ((tick_name, (EFunc (Stdlib.Int.succ k0))) :: ((reset_name, (EFunc
-     k0)) :: ((alloc_name, (EFunc 0)) :: ((hp_name, (EGlobal
-     0)) :: ((mem_name, EMem) :: []))))) }
-   | None -> None)
 
 (** val cert_cstep :
     prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
@@ -73530,23 +73407,6 @@ let gprog_dec a b0 =
   then ge_dec gp_main0 gp_main1
   else false
 
-(** val gcode_dec : gcode -> gcode -> bool **)
-
-let gcode_dec a b0 =
-  let { gc_prog = gc_prog0; gc_rels = gc_rels0; gc_outs = gc_outs0;
-    gc_states = gc_states0 } = a
-  in
-  let { gc_prog = gc_prog1; gc_rels = gc_rels1; gc_outs = gc_outs1;
-    gc_states = gc_states1 } = b0
-  in
-  if gprog_dec gc_prog0 gc_prog1
-  then if list_eq_dec String.equal gc_rels0 gc_rels1
-       then if list_eq_dec String.equal gc_outs0 gc_outs1
-            then list_eq_dec String.equal gc_states0 gc_states1
-            else false
-       else false
-  else false
-
 (** val gcodec_dec : gcodec -> gcodec -> bool **)
 
 let gcodec_dec a b0 =
@@ -73744,40 +73604,11 @@ let rec check_compiler_rows l0 db0 rows0 t0 =
 let relation_schemas p rs =
   all_some0 (List.map (cols p.decls) rs)
 
-(** val check_compiler_roots :
-    prim_lib -> int -> prog -> compiler_table -> gcode -> wmodule -> bool **)
-
-let check_compiler_roots l0 fuel p t0 g m =
-  match cert_gen (rule_lookup t0) fuel p with
-  | Some actual ->
-    if gcode_dec actual g
-    then (match relation_schemas p g.gc_rels with
-          | Some ins2 ->
-            (match relation_schemas p (List.append g.gc_outs g.gc_states) with
-             | Some outs ->
-               (match cert_compile_tick (wasm_lookup t0) l0 0 g.gc_prog ins2
-                        outs with
-                | Some actual0 ->
-                  if wmodule_dec actual0 m then true else false
-                | None -> false)
-             | None -> false)
-          | None -> false)
-    else false
-  | None -> false
-
-(** val check_compiler :
-    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool **)
-
-let check_compiler l0 fuel p rows0 g m =
-  match check_compiler_rows l0 (heap_base 0) rows0 empty_compiler_table with
-  | Some t0 -> check_compiler_roots l0 fuel p t0 g m
-  | None -> false
-
 (** val check_carried_compiler_roots :
     prim_lib -> int -> prog -> compiler_table -> gcodec -> wmodule -> bool **)
 
 let check_carried_compiler_roots l0 fuel p t0 k0 m =
-  match cert_genh_checked (rule_lookup t0) fuel p with
+  match cert_genh_st_checked (rule_lookup t0) fuel p with
   | Some actual ->
     if gcodec_dec actual k0
     then (match relation_schemas p k0.gk_rels with
@@ -73822,10 +73653,10 @@ type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_ins : ty list list; wp_sts : ty list list;
                       wp_outs : ty list list; wp_module : wmodule }
 
-(** val wasm_compile : int -> prog -> wasm_program option **)
+(** val wasm_compile_b : bool -> int -> prog -> wasm_program option **)
 
-let wasm_compile fuel p =
-  match genh_checked fuel p with
+let wasm_compile_b use_ins fuel p =
+  match genh_checked_b use_ins fuel p with
   | Some k0 ->
     (match relation_schemas p k0.gk_rels with
      | Some ins2 ->
@@ -73847,6 +73678,16 @@ let wasm_compile fuel p =
         | None -> None)
      | None -> None)
   | None -> None
+
+(** val wasm_compile : int -> prog -> wasm_program option **)
+
+let wasm_compile =
+  wasm_compile_b true
+
+(** val wasm_compile_st : int -> prog -> wasm_program option **)
+
+let wasm_compile_st =
+  wasm_compile_b false
 
 (** val saves : int -> int list -> instr list **)
 
@@ -75669,21 +75510,6 @@ let wasm_bytes_match m input =
   match module_packet m with
   | Some p -> match_packet p input
   | None -> false
-
-(** val artifact_translation_check :
-    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> char
-    list -> bool **)
-
-let artifact_translation_check l0 fuel p rows0 g m bytes =
-  (&&) (check_compiler l0 fuel p rows0 g m) (wasm_bytes_match m bytes)
-
-(** val artifact_translation_string :
-    prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule ->
-    string -> bool **)
-
-let artifact_translation_string l0 fuel p rows0 g m bytes =
-  artifact_translation_check l0 fuel p rows0 g m
-    ((fun s -> List.init (String.length s) (fun i -> s.[i])) bytes)
 
 (** val carried_artifact_translation_check :
     int -> prog -> compiler_row list -> gcodec -> wmodule -> char list -> bool **)

@@ -281,15 +281,16 @@ Timeout 300 Print Assumptions cg_strata_no_ins.
 
 Definition next_no_ins (x : ge * (ge * ge)) := no_ins (fst (snd x)) && no_ins (snd (snd x)).
 
-Lemma cgh_next_no_ins : forall hs C rs s acc s' nexts,
+Lemma cgh_next_b_no_ins : forall use_ins hs C rs s acc s' nexts,
   forallb no_ins (gs_defs s) = true -> forallb next_no_ins acc = true ->
-  cgh_next C rs hs s acc = Some (s', nexts) ->
+  cgh_next_b use_ins C rs hs s acc = Some (s', nexts) ->
   forallb no_ins (gs_defs s') = true /\ forallb next_no_ins nexts = true.
 Proof.
+  intros use_ins.
   induction hs as [|[h [c i]] hs IH]; intros C rs s acc s' nexts D A H.
-  - cbn [cgh_next] in H. injection H as <- <-. auto.
-  - cbn [cgh_next] in H. destruct (tyof C h) as [ts|]; [| discriminate]. cbn [obind] in H.
-    destruct (existsb (copy_n (List.length ts)) (rules_of rs h)).
+  - cbn [cgh_next_b] in H. injection H as <- <-. auto.
+  - cbn [cgh_next_b] in H. destruct (tyof C h) as [ts|]; [| discriminate]. cbn [obind] in H.
+    destruct (use_ins && existsb (copy_n (List.length ts)) (rules_of rs h)).
     + destruct (cg_merge _ _ _ _) as [da|] eqn:E; [| discriminate]. cbn [obind] in H.
       eapply IH; [| | exact H].
       * apply add_def_no_ins; [exact D |].
@@ -302,6 +303,12 @@ Proof.
       * rewrite forallb_app, A. reflexivity.
 Qed.
 
+Lemma cgh_next_no_ins : forall hs C rs s acc s' nexts,
+  forallb no_ins (gs_defs s) = true -> forallb next_no_ins acc = true ->
+  cgh_next C rs hs s acc = Some (s', nexts) ->
+  forallb no_ins (gs_defs s') = true /\ forallb next_no_ins nexts = true.
+Proof. exact (cgh_next_b_no_ins true). Qed.
+
 Lemma firstn_app_len : forall {A : Type} (l1 l2 : list A) n, List.length l2 = n ->
   firstn (List.length (l1 ++ l2) - n) (l1 ++ l2) = l1.
 Proof.
@@ -311,13 +318,13 @@ Qed.
 
 (** The step's definitions and every field of its main tuple but the last
     [k] (the next tables) apply no insertion; nor do the load and dump. *)
-Theorem genh_no_ins : forall fuel p g, genh fuel p = Some g ->
+Theorem genh_b_no_ins : forall use_ins fuel p g, genh_b use_ins fuel p = Some g ->
   forallb no_ins (gp_defs (gk_step g)) = true /\
   (forall l, gp_main (gk_step g) = XTup l ->
      forallb no_ins (firstn (List.length l - List.length (gk_states g)) l) = true) /\
   prog_no_ins (gk_load g) = true /\ prog_no_ins (gk_dump g) = true.
 Proof.
-  intros fuel p g H. unfold genh in H.
+  intros use_ins fuel p g H. unfold genh_b in H.
   destruct (negb _); [discriminate |].
   match type of H with context [all_some ?xs] => destruct (all_some xs) as [tys|] end;
     [| discriminate]. cbn [obind] in H.
@@ -336,12 +343,12 @@ Proof.
     destruct (cg_strata f s0 ss) as [s1|] eqn:Es; [| discriminate]
   end. cbn [obind] in H.
   pose proof (cg_strata_no_ins _ _ _ _ D0 Es) as D1.
-  destruct (cgh_next _ _ _ _ _) as [[s2 nexts]|] eqn:En; [| discriminate]. cbn [obind] in H.
+  destruct (cgh_next_b _ _ _ _ _ _) as [[s2 nexts]|] eqn:En; [| discriminate]. cbn [obind] in H.
   match type of H with context [all_some ?xs] => destruct (all_some xs) as [outt|] end;
     [| discriminate]. cbn [obind] in H.
   injection H as <-. cbn [gk_step gk_load gk_dump gk_states gp_defs gp_main].
-  destruct (cgh_next_no_ins _ _ _ _ [] _ _ D1 eq_refl En) as [D2 An].
-  destruct (cgh_next_tail _ _ _ _ _ _ _ (Forall_nil _) En) as [_ Ln].
+  destruct (cgh_next_b_no_ins _ _ _ _ _ [] _ _ D1 eq_refl En) as [D2 An].
+  destruct (cgh_next_b_tail _ _ _ _ _ _ _ _ (Forall_nil _) En) as [_ Ln].
   split; [exact D2 |]. split; [| split].
   - intros l El. injection El as <-.
     rewrite !app_assoc. rewrite firstn_app_len.
@@ -360,27 +367,46 @@ Proof.
     apply forallb_forall. intros e E. apply in_map_iff in E as [x [<- _]]. reflexivity.
 Qed.
 
-Corollary genh_checked_no_ins : forall fuel p g, genh_checked fuel p = Some g ->
+Theorem genh_no_ins : forall fuel p g, genh fuel p = Some g ->
+  forallb no_ins (gp_defs (gk_step g)) = true /\
+  (forall l, gp_main (gk_step g) = XTup l ->
+     forallb no_ins (firstn (List.length l - List.length (gk_states g)) l) = true) /\
+  prog_no_ins (gk_load g) = true /\ prog_no_ins (gk_dump g) = true.
+Proof. exact (genh_b_no_ins true). Qed.
+
+Corollary genh_checked_b_no_ins : forall use_ins fuel p g, genh_checked_b use_ins fuel p = Some g ->
   forallb no_ins (gp_defs (gk_step g)) = true /\
   (forall l, gp_main (gk_step g) = XTup l ->
      forallb no_ins (firstn (List.length l - List.length (gk_states g)) l) = true) /\
   prog_no_ins (gk_load g) = true /\ prog_no_ins (gk_dump g) = true.
 Proof.
-  intros fuel p g H. unfold genh_checked in H.
-  destruct (genh fuel p) as [g'|] eqn:E; [| discriminate].
-  destruct (_ && _); [| discriminate]. injection H as <-. exact (genh_no_ins _ _ _ E).
+  intros use_ins fuel p g H. unfold genh_checked_b in H.
+  destruct (genh_b use_ins fuel p) as [g'|] eqn:E; [| discriminate].
+  destruct (_ && _); [| discriminate]. injection H as <-. exact (genh_b_no_ins _ _ _ _ E).
 Qed.
+
+Corollary genh_checked_no_ins : forall fuel p g, genh_checked fuel p = Some g ->
+  forallb no_ins (gp_defs (gk_step g)) = true /\
+  (forall l, gp_main (gk_step g) = XTup l ->
+     forallb no_ins (firstn (List.length l - List.length (gk_states g)) l) = true) /\
+  prog_no_ins (gk_load g) = true /\ prog_no_ins (gk_dump g) = true.
+Proof. exact (genh_checked_b_no_ins true). Qed.
 
 (** In the shape the carried step uses ([genh_checked_step_parts]): the
     fields before the [k] next tables apply no insertion. *)
-Corollary genh_checked_es_no_ins : forall fuel p g es tables, genh_checked fuel p = Some g ->
+Corollary genh_checked_b_es_no_ins : forall use_ins fuel p g es tables, genh_checked_b use_ins fuel p = Some g ->
   gp_main (gk_step g) = XTup (es ++ tables) -> List.length tables = List.length (gk_states g) ->
   forallb no_ins es = true.
 Proof.
-  intros fuel p g es tables H Main Len.
-  destruct (genh_checked_no_ins _ _ _ H) as (_ & Es & _).
+  intros use_ins fuel p g es tables H Main Len.
+  destruct (genh_checked_b_no_ins _ _ _ _ H) as (_ & Es & _).
   pose proof (Es _ Main) as E. rewrite <- Len, firstn_app_len in E by reflexivity. exact E.
 Qed.
+
+Corollary genh_checked_es_no_ins : forall fuel p g es tables, genh_checked fuel p = Some g ->
+  gp_main (gk_step g) = XTup (es ++ tables) -> List.length tables = List.length (gk_states g) ->
+  forallb no_ins es = true.
+Proof. exact (genh_checked_b_es_no_ins true). Qed.
 
 Timeout 300 Print Assumptions genh_no_ins.
 Timeout 300 Print Assumptions genh_checked_no_ins.

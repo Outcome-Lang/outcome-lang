@@ -258,12 +258,13 @@ Qed.
     code, or gendo's when gendko does not cover it, for the program without
     its served aggregates, with flat stores for them patched from the
     state's delta, [KAK], or [KA] with page lists disabled). *)
-Inductive gkind : Type := KC | KH | KM | KW | KD | KK | KA | KAK.
+Inductive gkind : Type := KC | KH | KHS | KM | KW | KD | KK | KA | KAK.
 
 Definition gmode (fuel : nat) (p : prog) (kd : gkind) : option (gcodec * gkind) :=
   match kd with
   | KC => option_map (fun g => (g, KC)) (genc fuel p)
   | KH => option_map (fun g => (g, KH)) (genh_checked fuel p)
+  | KHS => option_map (fun g => (g, KHS)) (genh_st_checked fuel p)
   | KM => option_map (fun g => (g, KM)) (genm fuel p)
   | KW => option_map (fun g => (g, KW)) (genwo fuel p)
   | KD => option_map (fun g => (g, KD)) (gendo fuel p)
@@ -320,7 +321,7 @@ Definition retag_ref (t : ctabs) : ctabs :=
 Definition retag (t : ctabs) : ctabs := retag_ref t.
 
 (** The tables a step runs on. *)
-Definition pre (kd : gkind) (t : ctabs) : ctabs := match kd with KH => retag t | _ => t end.
+Definition pre (kd : gkind) (t : ctabs) : ctabs := match kd with KH | KHS => retag t | _ => t end.
 
 (** The inputs a step reads: for [KW] (the rewritten program of
     [GirOrder.genwo], and [KD]'s, [KK]'s and [KA]'s), without facts named like its index relations. *)
@@ -383,7 +384,7 @@ Qed.
 Definition gtabs_ok (fuel : nat) (p : prog) (kd : gkind) (t : ctabs) (s : db) : Prop :=
   match kd with
   | KC => crep p t s
-  | KH => crep p (map erase t) s
+  | KH | KHS => crep p (map erase t) s
   | KM => crepm fuel p t s
   | KW => crepw fuel (ix_prog (ord_prog p)) t s
   | KD => crepd fuel (gendo_prog p) t s
@@ -403,7 +404,7 @@ Definition gst_ok (c : gst) : Prop :=
 Lemma gmode_kind : forall fuel p kd g kd', gmode fuel p kd = Some (g, kd') -> kd' = kd.
 Proof.
   intros fuel p kd g kd' E. destruct kd; cbn in E;
-    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genm fuel p) | destruct (genwo fuel p) | destruct (gendo fuel p) | destruct (gendko fuel p) | destruct (genda fuel p) | destruct (gendak fuel p)];
+    [destruct (genc fuel p) | destruct (genh_checked fuel p) | destruct (genh_st_checked fuel p) | destruct (genm fuel p) | destruct (genwo fuel p) | destruct (gendo fuel p) | destruct (gendko fuel p) | destruct (genda fuel p) | destruct (gendak fuel p)];
     cbn in E; try discriminate; injection E as _ <-; reflexivity.
 Qed.
 
@@ -474,6 +475,10 @@ Proof.
     destruct (genh fuel p) as [g''|] eqn:Eh'; [| discriminate].
     destruct (_ && _); [| discriminate]. injection Eh as <-.
     pose proof (genh_load_spec _ _ _ _ _ Eh' So Sr H) as Hc. cbn. rewrite (crep_erase _ _ _ Hc). exact Hc.
+  - destruct (genh_st_checked fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-. unfold genh_st_checked, genh_checked_b in Eh.
+    destruct (genh_b false fuel p) as [g''|] eqn:Eh'; [| discriminate].
+    destruct (_ && _); [| discriminate]. injection Eh as <-.
+    pose proof (genh_b_load_spec false _ _ _ _ _ Eh' So Sr H) as Hc. cbn. rewrite (crep_erase _ _ _ Hc). exact Hc.
   - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
     exact (genm_load_spec _ _ _ _ _ Eh So Sr H).
   - destruct (genwo fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as <-.
@@ -490,7 +495,7 @@ Qed.
 
 (** What the tables stand for is sorted. *)
 Lemma kind_sorted : forall fuel p kd t s, gtabs_ok fuel p kd t s -> StronglySorted flt s.
-Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | exact (crepm_sorted _ _ _ _ H) | exact (crepw_sorted _ _ _ _ H) | exact (crepd_sorted _ _ _ _ H) | exact (crepdk_sorted _ _ _ _ H) | exact (crepa_o_sorted _ _ _ _ H) | exact (crepak_sorted _ _ _ _ H)]. Qed.
+Proof. intros fuel p [] t s H; cbn in H; [apply H | apply H | apply H | exact (crepm_sorted _ _ _ _ H) | exact (crepw_sorted _ _ _ _ H) | exact (crepd_sorted _ _ _ _ H) | exact (crepdk_sorted _ _ _ _ H) | exact (crepa_o_sorted _ _ _ _ H) | exact (crepak_sorted _ _ _ _ H)]. Qed.
 
 (** The tables a tick starts from stand for the state. *)
 Lemma gst_tabs_ok : forall c g kd own t, gst_ok c -> gs_mode c = Some (g, kd) -> gst_tabs c g own = Some t ->
@@ -530,6 +535,11 @@ Proof.
     unfold retag, retag_ref in Hr.
     rewrite <- (retag_rows _ _ _ Ht) in Ht.
     destruct (genh_inplace_spec fuel p g _ s inputs t' adds dels outs Eh Ht Hr) as [s' [Htk [Hc [Ea [Ed _]]]]].
+    eauto.
+  - destruct (genh_st_checked fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
+    unfold retag, retag_ref in Hr.
+    rewrite <- (retag_rows _ _ _ Ht) in Ht.
+    destruct (genh_b_inplace_spec false fuel p g _ s inputs t' adds dels outs Eh Ht Hr) as [s' [Htk [Hc [Ea [Ed _]]]]].
     eauto.
   - destruct (genm fuel p) as [g'|] eqn:Eh; [| discriminate]. injection Hg as ->.
     exact (genm_tick_spec fuel p g t s inputs t' adds dels outs Eh Ht Hr).

@@ -15,6 +15,5 @@ type row =
   | Expr of expr_query * expr_result
   | Rule of rule_query * rule_result
   | Wasm of wasm_query * wasm_result
-type gir = Oc_core.gcode
-type gir_carried = Oc_core.gcodec
+type gir = Oc_core.gcodec
 type wasm = Oc_core.wmodule
