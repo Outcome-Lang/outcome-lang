@@ -1,5 +1,0 @@
-PASS: ownership, tenant isolation, illegal/stale moves, checkmate, single Elo settlement
-PASS: draw offer/accept and zero-sum ratings
-PASS: all three bots reply with a legal move; practice games do not affect Elo
-PASS: HTML escaping and principal-bound form tokens
-PASS: bounded numeric forms reject without mutation; history labels and UTF-8 survive

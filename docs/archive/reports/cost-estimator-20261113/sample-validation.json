@@ -1,5 +1,0 @@
-{
-  "cases": 66,
-  "passed": true,
-  "scope": "value size and reference-model work for edge lengths and arbitrary 64-character piece boards; samples are not a soundness proof"
-}

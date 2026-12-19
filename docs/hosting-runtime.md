@@ -95,8 +95,9 @@ Batching preserves verified results, cache isolation and the shared deadline;
 obligations not prefetched are still checked normally when required.
 
 `ol run --sandbox` and `ol instances --sandbox --strict` execute compiled Wasm.
-They require a Wasmtime-enabled runtime; `ol.sh --sandbox` commands select the
-`ol-dev:wasmrt` image by default (an explicit `OL_IMAGE` still takes precedence).
+They require a Wasmtime-enabled runtime (included in official release binaries,
+or built with `WASMTIME_DIR` set; `ol.sh --sandbox` selects `ol-dev:wasmrt` when
+running via Docker).
 No `OL_GEN`, `OL_GEN_KIND` or `OL_SANDBOX_WASM` setting is required. Admission
 caches both generated Wasm and Wasmtime's compiled module in the admitted
 directory; workers reuse that operator-owned, read-only directory. Unsupported

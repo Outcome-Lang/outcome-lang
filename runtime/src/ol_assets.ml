@@ -24,18 +24,18 @@ let first_existing paths =
 
 let find_web_file name =
   let dir = exe_dir () in
+  let alt_names = if name = "ol_dom.js" then [ "ol_dom.js"; "ol-dom.js" ] else [ name ] in
+  let in_dir d = List.map (Filename.concat d) alt_names in
   let env_candidates =
     match Sys.getenv_opt "OL_WEB_DIR" with
-    | Some d when d <> "" -> [ Filename.concat d name ]
+    | Some d when d <> "" -> in_dir d
     | _ -> []
   in
   let fixed =
     env_candidates
-    @ [
-        Filename.concat dir (Filename.concat "web" name);
-        Filename.concat (Filename.dirname dir) (Filename.concat "share" (Filename.concat "outcome-lang" (Filename.concat "web" name)));
-        Filename.concat (Filename.dirname dir) (Filename.concat "web" name);
-      ]
+    @ in_dir (Filename.concat dir "web")
+    @ in_dir (Filename.concat (Filename.dirname dir) (Filename.concat "share" (Filename.concat "outcome-lang" "web")))
+    @ in_dir (Filename.concat (Filename.dirname dir) "web")
   in
   match first_existing fixed with
   | Some p -> Some p

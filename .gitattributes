@@ -1,6 +1,12 @@
 # Keep shell entry points readable by Bash after Windows edits.
 *.sh text eol=lf
 
+# Prevent GitHub Linguist from mislabeling Outcome Lang (.ol) as Jolie and
+# keep vendored headers/archives out of repository language percentages.
+*.ol linguist-detectable=false
+runtime/desktop/vendor/** linguist-vendored=true
+docs/archive/** linguist-documentation=true
+
 # Preserve Rocq's exact generated output, including its line-wrap whitespace.
 runtime/core/oc_core.ml linguist-generated=true whitespace=-blank-at-eol
 runtime/core/oc_core.mli linguist-generated=true whitespace=-blank-at-eol

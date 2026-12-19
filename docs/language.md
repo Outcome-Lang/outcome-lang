@@ -1568,7 +1568,7 @@ What helps a proof go through:
 Examples:
 - `examples/ports/words.ol`: every note waiting for its word count gets one, or is marked
   uncounted, within 10 s, whatever the port does.
-- Friendzi: every lobby's results screen moves on by its deadline
+- In a multi-room lobby app: every lobby's results screen moves on by its deadline
   (`eventually stage(l, "results", r, e), e > 0 => go(l, _) || closing(l) by e on clock.`).
 
 ### Stuck states, tested: `ol fuzz` and `stuck_` views
@@ -2193,7 +2193,7 @@ keeps the client's properties.
   message's fields. Each condition must be **met** by every message the sender can send
   (the server only accepts `set` when `in_world(x, y, z)`, `k >= 0` and `k <= 8`, and the
   client's properties of `set` imply each), or **never met** (a rejection the sender never
-  triggers: Friendzi's page never sends a game the server refuses for its fields), or
+  triggers: a client's page never sends a payload the server refuses for its fields), or
   **dispatched**: every message meets it or another rule's condition (a client handling
   one kind of error one way and the rest another). The verified property checker proves
   each.
@@ -2204,7 +2204,7 @@ decide neither way.
 `examples/voxel/voxel.ol` is a multiplayer voxel world built this way: joins, edits and
 chat are rules, edits persist in SQLite, and the browser client is embedded in the
 program. Run it with
-`OL_DOCKER_FLAGS="-p 8790:8790" bash ol.sh run examples/voxel/voxel.ol --port 8790 --db examples/voxel/voxel.sqlite`.
+`ol run examples/voxel/voxel.ol --port 8790 --db examples/voxel/voxel.sqlite`.
 
 ## Developing
 
@@ -2445,9 +2445,9 @@ So proofs are remembered: within a compile (the compiler's own per-item proofs a
 verified whole-program checks share them), and from one compile to the next in
 `.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's build and the
 obligation. Editing one rule re-proves only what that rule, or a property or key it
-relies on, is part of: in Friendzi, a cold check proves 628 server and 1065 client
-obligations; after an edit, a handful. `ol check` reports it (`628 proofs reused from
-earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
+relies on, is part of: in a large multiplayer server/client app, a cold check proves
+hundreds of server and client obligations; after an edit, a handful. `ol check` reports it
+(`628 proofs reused from earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
 neither reads nor writes the cache.
 
 `--sandbox` also neither reads nor writes proof cache files. It starts each compile
@@ -3191,7 +3191,7 @@ although `response` has no column for the room. A tick is local when every rule 
 can fire in it is local; a rule cannot fire when it reads, positively, a relation
 that has no facts in this tick (an input this event does not have, or a view only
 such rules make). So a rule may read across partitions as long
-as it reacts to an event: in Friendzi, joining checks that the connection is in no
+as it reacts to an event: in a lobby server, joining checks that the connection is in no
 lobby (`not at(c, _, _)`), but only on ticks with a `join` message.
 
 Ticks of different partitions run in parallel. A local tick computed on a state that
@@ -3592,9 +3592,9 @@ Rules for all of them:
   so a child execs without allocating. They inherit no descriptor or handle of the host's
   but their standard ones (close-on-exec pipes, terminals and sockets; on Windows a
   command's handle list), so no child holds another job's input or a command line
-  connection open. Started from inside an agent's session (`CLAUDECODE` set), the host
-  removes that session's variables (`Shim.agent_vars`, among them `NO_COLOR` and
-  `GIT_TERMINAL_PROMPT`) from its own environment first (*tested*).
+  connection open. Started from inside a coding-agent session (e.g., `CLAUDECODE` set),
+  the host removes that session's environment variables (`Shim.agent_vars`, among them
+  `NO_COLOR` and `GIT_TERMINAL_PROMPT`) from its own environment first (*tested*).
 - **Exit codes**: on Windows the process's exit code as a signed 32-bit int (an NTSTATUS is
   negative: -1073741510 when its console closed); elsewhere the exit status, 128 + the
   signal that ended it, 127 when `/bin/sh` could not run the command, or -1.

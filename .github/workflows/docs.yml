@@ -46,8 +46,10 @@ jobs:
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js wasm_of_ocaml-compiler.6.4.1
-      - name: Build interactive Wasm + JS playground
-        run: opam exec -- bash docs/build.sh --native
+      - name: Build interactive Wasm + JS playground and web fixtures
+        run: |
+          opam exec -- bash docs/build.sh --native
+          opam exec -- dune build --root runtime web/olweb.bc.js web/olserve.bc.js @test/browser_load/fixtures
       - name: Verify every docs example against the built playground
         run: |
           node docs/test.mjs

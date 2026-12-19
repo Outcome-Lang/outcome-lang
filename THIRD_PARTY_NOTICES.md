@@ -14,6 +14,10 @@ Source distributions and prebuilt release binaries include or dynamically link t
 * **License:** MIT License
 * **Notice:** See [runtime/desktop/vendor/webview-LICENSE](runtime/desktop/vendor/webview-LICENSE)
 
+### Roboto Outlines (`docs/assets/logo.svg`)
+* **License:** SIL Open Font License 1.1
+* **Notice:** See [docs/assets/Roboto-OFL.txt](docs/assets/Roboto-OFL.txt)
+
 ## Linked or Bundled in Release Binaries
 
 ### Wasmtime C API (`libwasmtime` / `wasmtime.dll`)

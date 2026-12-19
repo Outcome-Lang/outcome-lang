@@ -59,7 +59,7 @@ jobs:
           OL_DESKTOP=1 opam exec -- dune build --root runtime --profile release \
             bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
             desktop/ol_wasm.exe desktop/ol_desktop.exe \
-            web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz web/ol-dom.js.gz
+            web/ol_dom.js web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz
           ./runtime/_build/default/desktop/ol_desktop.exe --selftest
       - name: Stage archive
         env:
@@ -73,11 +73,10 @@ jobs:
           cp runtime/_build/default/desktop/ol_wasm.exe "dist/${root}/bin/ol-wasm"
           cp runtime/_build/default/desktop/ol_desktop.exe "dist/${root}/bin/ol-desktop"
           cp -r std "dist/${root}/share/outcome-lang/std"
-          cp runtime/web/ol-dom.js \
+          cp runtime/_build/default/web/ol_dom.js \
              runtime/_build/default/web/olweb.bc.js \
              runtime/_build/default/web/olserve.bc.js \
              runtime/_build/default/web/olweb.bc.js.gz \
-             runtime/_build/default/web/ol-dom.js.gz \
              "dist/${root}/share/outcome-lang/web/"
           cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
           cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
@@ -113,7 +112,7 @@ jobs:
           OL_DESKTOP=1 opam exec -- dune build --root runtime --profile release \
             bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
             desktop/ol_wasm.exe desktop/ol_desktop.exe \
-            web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz web/ol-dom.js.gz
+            web/ol_dom.js web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz
           ./runtime/_build/default/desktop/ol_desktop.exe --selftest
       - name: Stage relocatable macOS archive
         env:
@@ -143,11 +142,10 @@ jobs:
             codesign --force -s - "$exe"
           done
           cp -r std "dist/${root}/share/outcome-lang/std"
-          cp runtime/web/ol-dom.js \
+          cp runtime/_build/default/web/ol_dom.js \
              runtime/_build/default/web/olweb.bc.js \
              runtime/_build/default/web/olserve.bc.js \
              runtime/_build/default/web/olweb.bc.js.gz \
-             runtime/_build/default/web/ol-dom.js.gz \
              "dist/${root}/share/outcome-lang/web/"
           cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
           cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
@@ -209,7 +207,8 @@ jobs:
             }
           }
           Copy-Item -Recurse std "dist\$root\share\outcome-lang\std"
-          Copy-Item runtime\web\ol-dom.js, runtime\_build\default\web\olweb.bc.js, runtime\_build\default\web\olserve.bc.js $web
+          Copy-Item runtime\web\ol-dom.js "$web\ol_dom.js"
+          Copy-Item runtime\_build\default\web\olweb.bc.js, runtime\_build\default\web\olserve.bc.js $web
           Copy-Item runtime\ports\olnet.py $ports
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md, VERSION "dist\$root\"
           Compress-Archive -Path "dist\$root" -DestinationPath "dist\$root.zip" -Force

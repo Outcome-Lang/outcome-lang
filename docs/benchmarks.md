@@ -55,12 +55,13 @@ loop bound. Both Wasm artifacts passed standalone certificate verification.
 | 8 | 0.07 s | 24.1 MiB | 309,820 |
 | 16 | 0.12 s | 25.6 MiB | 653,420 |
 
-## Terminol harness
+## External desktop workload harness (Terminol)
 
-Terminol is a separate application; its compiled artifact and recorded inputs
-are not supplied by this repository. `bench/terminol/tbench_build.ps1` uses
-`dune` from the active environment rather than a personal opam installation.
-It accepts `-Root`, `-Log`, `-Targets` and `-BuildDir`.
+The scripts under `bench/terminol/` measure an external OL desktop terminal
+emulator application (Terminol) whose compiled `.olapp` and recorded session
+fixtures are maintained outside this repository. `bench/terminol/tbench_build.ps1`
+uses `dune` from the active environment and accepts `-Root`, `-Log`, `-Targets`
+and `-BuildDir`.
 
 For `tbench_run.sh`, set `TB_APP` to the compiled `.olapp`, `TB_BUILD` to the
 Dune `default` output directory containing `bench/tbench.exe`, and `TB_WORK`
@@ -102,9 +103,9 @@ standalone module shrank from 65,257 to 11,596 bytes. The new classifier
 emitted identical bytes through the desktop primitive library and the
 certificate-producing compiler.
 
-For the application measurement, both builds used Terminol `058ed27`, the
-same compiler and Wasmtime 37.0.3 on Linux x86-64. Only `std/term.ol` changed.
-The application Wasm was byte-identical. The terminal Wasm shrank from
+For the full-application measurement on the external terminal workload (using the
+same compiler and Wasmtime 37.0.3 on Linux x86-64, changing only `std/term.ol`),
+the application Wasm was byte-identical and the terminal Wasm shrank from
 1,723,535 to 1,547,612 bytes. These are median burst times across five
 alternating runs on one logical CPU with warmed incremental Wasm bundles.
 

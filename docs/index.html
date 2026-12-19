@@ -234,9 +234,9 @@ bump(10)
 
 <section id="next-steps">
   <h3><span class="step-n">6.</span>Running a real server</h3>
-  <p>The same programs run as servers. Every HTTP request or WebSocket message is a tick, and state is kept in SQLite. With Docker and the <code>ol-dev:par</code> image:</p>
-  <pre><code>bash ol.sh check examples/todo/todo.ol
-OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite</code></pre>
+  <p>The same programs run natively on Linux, macOS, and Windows. Every HTTP request or WebSocket message is a tick, and state persists in SQLite. Once <a href="install.md"><code>ol</code> is installed</a>:</p>
+  <pre><code>ol check examples/todo/todo.ol --strict
+ol run examples/todo/todo.ol --port 8787 --db todo.sqlite</code></pre>
   <p><code>check</code> prints what it proved, as the ledgers here do. <a href="guide.md">docs/guide.md</a> walks through the todo app; <a href="language.md">docs/language.md</a> is the full reference. The rest of this page tours the language, one feature at a time.</p>
 </section>
 

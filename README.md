@@ -1,23 +1,69 @@
-# Outcome Lang
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Outcome Lang (OL)" width="112">
+</p>
 
-**Outcome Lang (`ol`)** is a declarative programming language for web services, live reactive apps, and desktop tools where **safety, provenance, uniqueness, response coverage, liveness, and sandbox resource bounds are proved at compile time** against a mechanized Rocq semantics.
+<h1 align="center">Outcome Lang</h1>
 
-Programs are written as typed relations, rules, and contracts. Every external event is a deterministic **tick** from old state and input facts to outputs and next state. The compiler checks every declared contract before your program ever runs — and can emit **independently verifiable WebAssembly artifacts** whose single-tick and cross-tick behavior is bound to the proved compiler by checkable proof certificates.
+<p align="center">
+  <strong>A declarative programming language whose compiler proves safety, provenance, uniqueness, response coverage, liveness, and sandbox bounds against a mechanized Rocq semantics — before your program ever runs.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/the-rooster/outcome-lang/actions/workflows/check.yml"><img src="https://github.com/the-rooster/outcome-lang/actions/workflows/check.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://the-rooster.github.io/outcome-lang/"><img src="https://img.shields.io/badge/playground-WebAssembly-0e7a6b.svg" alt="Interactive Playground"></a>
+  <a href="https://github.com/the-rooster/outcome-lang/releases"><img src="https://img.shields.io/badge/release-v0.1.0-345ddb.svg" alt="v0.1.0"></a>
+</p>
+
+---
+
+Programs are written as typed relations, rules, and contracts. Every external event (HTTP request, WebSocket message, timer, desktop action) is a deterministic **tick** from old state and input facts to outputs and next state. The compiler checks every declared contract at compile time — proving it or printing a minimal failing counterexample — and can emit **independently verifiable WebAssembly artifacts** whose single-tick and cross-tick behavior is bound to the proved compiler by checkable proof certificates.
+
+👉 **[Try Outcome Lang live in your browser](https://the-rooster.github.io/outcome-lang/)** (runs the real compiler and verified core in WebAssembly — nothing leaves your tab).
+
+## See the Prover Catch a Bug
+
+Write a rule that forgets to guard against negative inventory:
+
+```ol
+input order(rid: int, item: str, qty: int)
+output reply(rid: int, msg: str) { key rid. }
+state stock(item: str, count: int) { key item. always count >= 0. }
+
+// Bug: forgets to guard count >= qty
+next stock(item, count - qty) :- stock(item, count), order(_, item, qty).
+reply(rid, "accepted") :- order(rid, _, _).
+```
+
+`ol check orders.ol --strict` rejects it with a concrete counterexample and a verified fix:
+
+```text
+orders.ol:3:48: cannot prove this property:
+    always stock(item, count) => count >= 0.
+  The rule at line 6 produces stock facts:
+    next stock(item, count - qty) :- stock(item, count), order(_, item, qty).
+  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
+    stock("a", 0)
+    order(1, "a", 1)
+  the rule at line 6 makes stock("a", -1), which breaks it
+  A whole tick of the program on these facts does the same: unless the program can never reach
+  this state, this is a bug.
+  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):
+    line 6: add `0 <= (count - qty)`
+```
 
 ## Why Outcome Lang?
 
 - **Contracts proved, not just tested**: State invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive response coverage (`answers`), deadline liveness (`eventually`), and egress data-flow confinement are checked by extracted Rocq verifiers.
-- **No accidental hidden state**: Rules describe what holds in a tick; state persists only through explicit `next` / `keep` / `add` / `update` / `delete` transitions and survives restarts in SQLite with proved schema migrations (`from stored`).
-- **Single-tick and cross-tick certified WebAssembly**: `ol gen wasm --carried` emits a portable `.wasm` module plus an untrusted `.olcert` proof certificate. Any host can verify the exact Wasm bytes and contract claims offline with `olverify` (no source files, no compiler, no signing keys) and execute them inside Wasmtime (`ol run --sandbox --strict --cert`).
-- **Native & cross-platform**: Runs natively on **Linux, macOS, and Windows** — HTTP/1.1 + WebSocket server with IPv6 and TLS 1.2/1.3, browser reactive clients, native desktop apps (`ol-desktop`), and VS Code / LSP editor tooling.
+- **No hidden state or mutation order bugs**: Rules describe what holds in a tick; state persists only through explicit `next` / `keep` / `add` / `update` / `delete` transitions and survives restarts in SQLite with proved schema migrations (`from stored`).
+- **Single-tick and cross-tick certified WebAssembly**: `ol gen wasm --carried` emits a portable `.wasm` module plus an untrusted `.olcert` proof certificate. Any host can verify the exact Wasm bytes and contract claims offline with `olverify` (no source files, no compiler, no signing keys) and execute them directly inside Wasmtime (`ol run --sandbox --strict --cert`).
+- **Native & cross-platform**: Runs natively on **Linux, macOS, and Windows** — HTTP/1.1 + WebSocket server with IPv6 and TLS 1.2/1.3, browser reactive clients, native desktop apps (`ol-desktop`), and VS Code / standalone LSP editor tooling.
 
 ## Quick Start
 
 ### 1. Install `ol`
 
-Download a prebuilt archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) (extract and put `ol` on your `PATH`), or build from source in minutes — see [docs/install.md](docs/install.md) for all platforms (no Docker required).
-
-Verify your installation:
+Download a prebuilt archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) (extract and put `bin/` on your `PATH`), or build from source in minutes — see [docs/install.md](docs/install.md) for all platforms (no Docker required).
 
 ```sh
 ol --version
@@ -81,10 +127,10 @@ If any rule attempts to insert an empty title, overwrite an existing title witho
 
 ## Formal Verification Summary
 
-Outcome Lang's core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`).
+Outcome Lang's core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
 
-- **Zero `Admitted`, zero axioms**: CI verifies every theorem in `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` outputs `Closed under the global context` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
-- **Clear trust boundary**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus trusted (Rocq/extraction, surface parser/elaborator, Wasmtime, OS/TLS/SQLite host).
+- **Zero `Admitted`, zero axioms**: CI verifies every theorem in `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` (166 audited theorems) outputs `Closed under the global context` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
+- **Explicit trust boundary**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus trusted (Rocq/extraction, surface parser/elaborator, Wasmtime, OS/TLS/SQLite host).
 
 ## Documentation
 

@@ -45,7 +45,7 @@ COPY --chown=opam:opam runtime ./runtime
 
 RUN opam exec -- dune build --root runtime --profile release \
       bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe desktop/ol_wasm.exe \
-      web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz web/ol-dom.js.gz
+      web/ol_dom.js web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz
 
 RUN mkdir -p /tmp/stage/bin /tmp/stage/share/outcome-lang/web /tmp/stage/share/outcome-lang/ports \
     && cp runtime/_build/default/bin/ol.exe /tmp/stage/bin/ol \
@@ -53,11 +53,10 @@ RUN mkdir -p /tmp/stage/bin /tmp/stage/share/outcome-lang/web /tmp/stage/share/o
     && cp runtime/_build/default/coordinator/olcoord.exe /tmp/stage/bin/olcoord \
     && cp runtime/_build/default/desktop/ol_wasm.exe /tmp/stage/bin/ol-wasm \
     && cp -r std /tmp/stage/share/outcome-lang/std \
-    && cp runtime/web/ol-dom.js \
+    && cp runtime/_build/default/web/ol_dom.js \
           runtime/_build/default/web/olweb.bc.js \
           runtime/_build/default/web/olserve.bc.js \
           runtime/_build/default/web/olweb.bc.js.gz \
-          runtime/_build/default/web/ol-dom.js.gz \
           /tmp/stage/share/outcome-lang/web/ \
     && cp runtime/ports/olnet.py /tmp/stage/share/outcome-lang/ports/
 
