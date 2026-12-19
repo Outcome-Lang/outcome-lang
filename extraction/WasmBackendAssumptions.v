@@ -40,8 +40,8 @@ Print Assumptions wasm_step_gst_ins.
 
 (** Equality indexes on the skipping code (#117, [GirIndex]): the program
     rewrite keeps [tick] ([tick_ix_prog]), and [genwx]'s code refines
-    [tick] on the inputs without index facts. Closed. (The Wasm module of
-    [genw]'s code is not covered: [GirSkipW], opt-in OL_WASM_SKIP=1.) *)
+    [tick] on the inputs without index facts. Closed. (The non-fused skipping
+    Wasm module [genwo] is covered end-to-end below via [GirWasmHostGlue].) *)
 From OC Require Import GirIndex.
 Print Assumptions tick_ix_prog.
 Print Assumptions genwx_load_spec.
@@ -94,3 +94,14 @@ Print Assumptions WasmByte.byte_at_spec.
 Print Assumptions WasmByte.byte_at_call.
 Print Assumptions WasmLib.byte_at_inst.
 Print Assumptions WasmLibStFoot.proved_lib_st_okF.
+
+(** Whole-tick Wasm, non-fused skip-path end-to-end, and host glue theorems.
+    Note: [_wfo] (opt-in OL_WASM_FUSE=1) still takes the explicit premise
+    [step_prefix_tables_wf], whereas non-fused [_wo] is completely unconditional. *)
+From OC Require GirWasmTickGen GirWasmEndToEndW GirWasmHostGlue.
+Print Assumptions GirWasmTickGen.compile_tick_tick_okA.
+Print Assumptions GirWasmEndToEndW.wasm_step_sound_w.
+Print Assumptions GirWasmHostGlue.glue_load_run_sound_wo.
+Print Assumptions GirWasmHostGlue.glue_life_sound_wo.
+Print Assumptions GirWasmHostGlue.glue_load_run_sound_wfo.
+Print Assumptions GirWasmHostGlue.glue_life_sound_wfo.

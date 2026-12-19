@@ -1,0 +1,290 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: ver
+        run: |
+          ver=$(tr -d '\r\n' < VERSION)
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${ver}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match VERSION (${ver})" >&2
+            exit 1
+          fi
+          python3 scripts/check-repository.py
+
+  build-linux:
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libgmp-dev libssl-dev pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Install pinned Wasmtime C API (Linux x86_64)
+        run: |
+          wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          wt_sha=$(sed -n 's/^ARG WASMTIME_SHA256=//p' docker/wasmrt/Dockerfile)
+          release="wasmtime-v${wt_ver}-x86_64-linux-c-api"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
+          echo "$wt_sha  wasmtime.tar.xz" | sha256sum -c -
+          tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
+          echo "$wt_ver" > "$release/VERSION"
+          echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+      - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
+      - name: Build release binaries and web assets
+        run: |
+          OL_DESKTOP=1 opam exec -- dune build --root runtime --profile release \
+            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
+            desktop/ol_wasm.exe desktop/ol_desktop.exe \
+            web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz web/ol-dom.js.gz
+          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+      - name: Stage archive
+        env:
+          VER: ${{ needs.verify-version.outputs.version }}
+        run: |
+          root="outcome-lang-${VER}-linux-x86_64"
+          mkdir -p "dist/${root}/bin" "dist/${root}/share/outcome-lang/web" "dist/${root}/share/outcome-lang/ports"
+          cp runtime/_build/default/bin/ol.exe "dist/${root}/bin/ol"
+          cp runtime/_build/default/certificate/olverify.exe "dist/${root}/bin/olverify"
+          cp runtime/_build/default/coordinator/olcoord.exe "dist/${root}/bin/olcoord"
+          cp runtime/_build/default/desktop/ol_wasm.exe "dist/${root}/bin/ol-wasm"
+          cp runtime/_build/default/desktop/ol_desktop.exe "dist/${root}/bin/ol-desktop"
+          cp -r std "dist/${root}/share/outcome-lang/std"
+          cp runtime/web/ol-dom.js \
+             runtime/_build/default/web/olweb.bc.js \
+             runtime/_build/default/web/olserve.bc.js \
+             runtime/_build/default/web/olweb.bc.js.gz \
+             runtime/_build/default/web/ol-dom.js.gz \
+             "dist/${root}/share/outcome-lang/web/"
+          cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
+          tar -C dist -czf "dist/${root}.tar.gz" "${root}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/outcome-lang-*-linux-x86_64.tar.gz
+
+  build-macos:
+    needs: verify-version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install gmp sqlite pkg-config
+      - name: Install pinned Wasmtime C API (macOS arm64)
+        run: |
+          wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
+          echo "$wt_sha  wasmtime.tar.xz" | shasum -a 256 -c -
+          tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
+          echo "$wt_ver" > "$release/VERSION"
+          echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+      - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
+      - name: Build release binaries and web assets
+        run: |
+          OL_DESKTOP=1 opam exec -- dune build --root runtime --profile release \
+            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
+            desktop/ol_wasm.exe desktop/ol_desktop.exe \
+            web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz web/ol-dom.js.gz
+          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+      - name: Stage relocatable macOS archive
+        env:
+          VER: ${{ needs.verify-version.outputs.version }}
+        run: |
+          root="outcome-lang-${VER}-macos-arm64"
+          bin="dist/${root}/bin"
+          mkdir -p "$bin" "dist/${root}/share/outcome-lang/web" "dist/${root}/share/outcome-lang/ports"
+          cp runtime/_build/default/bin/ol.exe "$bin/ol"
+          cp runtime/_build/default/certificate/olverify.exe "$bin/olverify"
+          cp runtime/_build/default/coordinator/olcoord.exe "$bin/olcoord"
+          cp runtime/_build/default/desktop/ol_wasm.exe "$bin/ol-wasm"
+          cp runtime/_build/default/desktop/ol_desktop.exe "$bin/ol-desktop"
+          # Bundle Homebrew libgmp beside the binaries so they run without Homebrew.
+          gmp=$(otool -L "$bin/ol" | awk '/libgmp/ {print $1}')
+          if [ -n "$gmp" ]; then
+            cp "$(realpath "$gmp")" "$bin/libgmp.10.dylib"
+            chmod +w "$bin/libgmp.10.dylib"
+            install_name_tool -id @executable_path/libgmp.10.dylib "$bin/libgmp.10.dylib"
+            codesign --force -s - "$bin/libgmp.10.dylib"
+          fi
+          for exe in "$bin/ol" "$bin/olverify" "$bin/olcoord" "$bin/ol-wasm" "$bin/ol-desktop"; do
+            chmod +w "$exe"
+            if [ -n "$gmp" ] && otool -L "$exe" | grep -q "$gmp"; then
+              install_name_tool -change "$gmp" @executable_path/libgmp.10.dylib "$exe"
+            fi
+            codesign --force -s - "$exe"
+          done
+          cp -r std "dist/${root}/share/outcome-lang/std"
+          cp runtime/web/ol-dom.js \
+             runtime/_build/default/web/olweb.bc.js \
+             runtime/_build/default/web/olserve.bc.js \
+             runtime/_build/default/web/olweb.bc.js.gz \
+             runtime/_build/default/web/ol-dom.js.gz \
+             "dist/${root}/share/outcome-lang/web/"
+          cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
+          tar -C dist -czf "dist/${root}.tar.gz" "${root}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/outcome-lang-*-macos-arm64.tar.gz
+
+  build-windows:
+    needs: verify-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+      - name: Install pinned Wasmtime C API (Windows x64)
+        shell: pwsh
+        run: |
+          $dir = opam exec -- pwsh -File scripts/setup-wasmtime-windows.ps1
+          "WASMTIME_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$dir\lib" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
+      - name: Build release binaries and web assets
+        shell: pwsh
+        run: |
+          $env:OL_DESKTOP = "1"
+          opam exec -- dune build --root runtime --profile release `
+            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe `
+            desktop/ol_wasm.exe desktop/ol_desktop.exe `
+            web/olweb.bc.js web/olserve.bc.js
+          opam exec -- ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+      - name: Stage Windows zip with required DLLs
+        shell: pwsh
+        env:
+          VER: ${{ needs.verify-version.outputs.version }}
+        run: |
+          $root = "outcome-lang-$env:VER-windows-x86_64"
+          $bin = "dist\$root\bin"
+          $web = "dist\$root\share\outcome-lang\web"
+          $ports = "dist\$root\share\outcome-lang\ports"
+          New-Item -ItemType Directory -Force -Path $bin, $web, $ports | Out-Null
+          Copy-Item runtime\_build\default\bin\ol.exe "$bin\ol.exe"
+          Copy-Item runtime\_build\default\certificate\olverify.exe "$bin\olverify.exe"
+          Copy-Item runtime\_build\default\coordinator\olcoord.exe "$bin\olcoord.exe"
+          Copy-Item runtime\_build\default\desktop\ol_wasm.exe "$bin\ol-wasm.exe"
+          Copy-Item runtime\_build\default\desktop\ol_desktop.exe "$bin\ol-desktop.exe"
+          Copy-Item "$env:WASMTIME_DIR\lib\wasmtime.dll" "$bin\wasmtime.dll"
+          # Collect MinGW runtime DLLs imported by the executables.
+          $opamPath = (opam exec -- pwsh -NoProfile -Command '$env:PATH') -split ';'
+          $dlls = @('libsqlite3-0.dll','libgmp-10.dll','libwinpthread-1.dll','libgcc_s_seh-1.dll','libstdc++-6.dll')
+          foreach ($d in $dlls) {
+            foreach ($dir in $opamPath) {
+              if ($dir -and (Test-Path (Join-Path $dir $d))) {
+                Copy-Item (Join-Path $dir $d) (Join-Path $bin $d) -Force
+                break
+              }
+            }
+          }
+          Copy-Item -Recurse std "dist\$root\share\outcome-lang\std"
+          Copy-Item runtime\web\ol-dom.js, runtime\_build\default\web\olweb.bc.js, runtime\_build\default\web\olserve.bc.js $web
+          Copy-Item runtime\ports\olnet.py $ports
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md, VERSION "dist\$root\"
+          Compress-Archive -Path "dist\$root" -DestinationPath "dist\$root.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/outcome-lang-*-windows-x86_64.zip
+
+  build-vsix:
+    needs: verify-version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck && npm test && npm run test:browser && npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-vsix
+          path: editors/vscode/outcome-lang-*.vsix
+
+  publish:
+    needs: [verify-version, build-linux, build-macos, build-windows, build-vsix]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: artifacts/*
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+
+  docker-release:
+    needs: [verify-version]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-arch production image
+        uses: docker/build-push-action@v6
+        env:
+          VER: ${{ needs.verify-version.outputs.version }}
+        with:
+          context: .
+          file: docker/release/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:v${{ needs.verify-version.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest

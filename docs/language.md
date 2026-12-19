@@ -124,12 +124,21 @@ What makes it prove:
 
 ## Running a program, and where its state lives
 
-```
-bash ol.sh check examples/todo/todo.ol
-OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
+```sh
+ol check examples/todo/todo.ol --strict
+ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
-State persists in SQLite: one table per `state` relation (one column per declared
+Pass `--bind ADDR` (`127.0.0.1`, `::1`, `::`, `0.0.0.0`) to select IPv4/IPv6
+interfaces, and `--tls-cert FILE --tls-key FILE` for native TLS 1.2/1.3
+(HTTPS and WSS). `GET /_ol/healthz` reports server readiness, and
+`SIGINT`/`SIGTERM`/Windows `Ctrl+C` perform a graceful shutdown (draining
+in-flight ticks, closing WebSockets, stopping child ports, and checkpointing
+SQLite WAL). See [docs/cli.md](cli.md) and [docs/install.md](install.md) for
+all options and native installation.
+
+State persists in SQLite (opened with `PRAGMA busy_timeout=5000` and WAL
+checkpointed on clean close): one table per `state` relation (one column per declared
 column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
 shows it. After each tick only the facts that changed are written, and nothing the tick
 sends (its response, messages, replica updates, port requests) goes out before they are
@@ -3608,8 +3617,8 @@ Rules for all of them:
 | `wv_run ()` | `unit -> unit` | runs the windows' loop on the main thread, the runtime released, until the last window closes; first wakes the host for events pushed before any window could be woken | the thread's message loop / `webview_run` |
 | `wv_quit ()` | `unit -> unit` | ends the loop | |
 | `wv_set_icon png`, `wv_set_frameless on` | `string -> unit` (bytes), `bool -> unit` | for the windows opened from then on | |
-| `wv_notify title body ticket app` | `string -> string -> int -> string -> unit`; `ticket` a C `int` | an OS notification; a click is an event 2 with the ticket | a balloon of the notification area (title cut to 63 UTF-16 units, body to 255; a click names the latest one) / `osascript display notification`, `notify-send` (no clicks), the command reaped on a thread |
-| `wv_pick_folder wid ticket title` | `int -> int -> string -> unit` | the OS's folder dialog over that window (or any); an event 5 with the ticket and the folder (UTF-8; "" when cancelled), after the tick | `IFileOpenDialog`, from the loop / `osascript choose folder`, `zenity` or `kdialog`, on a thread (quotes and backslashes taken out of the title) |
+| `wv_notify title body ticket app` | `string -> string -> int -> string -> unit`; `ticket` a C `int` | an OS notification; a click is an event 2 with the ticket | a balloon of the notification area (title cut to 63 UTF-16 units, body to 255; a click names the latest one) / `osascript display notification` on macOS / `notify-send --action=default=Open --wait` on Linux (pushing event 2 on click), reaped on a thread |
+| `wv_pick_folder wid ticket title` | `int -> int -> string -> unit` | the OS's folder dialog over that window (or any); an event 5 with the ticket and the folder (UTF-8; "" when cancelled), after the tick | `IFileOpenDialog` (Windows) / native `NSOpenPanel` (macOS) / native `GtkFileChooserDialog` (Linux) |
 | `clipboard_text ()` | `unit -> string` | the clipboard's text ("" when none; cut at a NUL), on the main thread | `CF_UNICODETEXT` / `NSPasteboard` / `gtk_clipboard_wait_for_text` |
 | `open_url url` | `string -> unit` | opens it in the system's browser; the host passes only `http`/`https` URLs without control characters | `ShellExecuteW` / `open`, `xdg-open`, reaped on a thread |
 | `stamp_icon exe png` | `string -> string -> bool` | sets the PNG as the executable's icon; whether it worked (false off Windows) (*tested* on a copy) | `UpdateResourceW` |

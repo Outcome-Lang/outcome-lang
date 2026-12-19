@@ -1,0 +1,7 @@
+(install
+ (section share)
+ (package outcome-lang)
+ (files
+  (olnet.py as ports/olnet.py)
+  (olport.py as ports/olport.py)
+  (olport.js as ports/olport.js)))

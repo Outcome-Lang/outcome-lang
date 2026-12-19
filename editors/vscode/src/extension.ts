@@ -5,7 +5,7 @@ import { existsSync } from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from "vscode-languageclient/node";
-import { findRoot } from "./olcheck";
+import { findNativeOl, findRoot } from "./olcheck";
 
 let client: LanguageClient | undefined;
 
@@ -78,13 +78,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!ed || ed.document.languageId !== "outcome-lang" || ed.document.isUntitled) return;
       await ed.document.save();
       const file = ed.document.uri.fsPath;
-      const root = vscode.workspace.getConfiguration("outcomeLang").get<string>("compiler.root") || findRoot(file);
-      if (!root) {
-        vscode.window.showErrorMessage("No outcome-lang checkout (with ol.sh) above this file.");
-        return;
-      }
       const port = await vscode.window.showInputBox({ prompt: "Port to serve on", value: "8080", validateInput: (v) => (/^\d+$/.test(v) ? null : "a port number") });
       if (!port) return;
+      const native = findNativeOl();
+      if (native) {
+        const dir = path.dirname(file);
+        const base = path.basename(file);
+        const db = base.replace(/\.ol$/, ".sqlite");
+        const term = vscode.window.createTerminal({ name: `ol run ${base}`, cwd: dir });
+        term.show();
+        term.sendText(`ol run "${base}" --port ${port} --db "${db}"`);
+        return;
+      }
+      const root = vscode.workspace.getConfiguration("outcomeLang").get<string>("compiler.root") || findRoot(file);
+      if (!root) {
+        vscode.window.showErrorMessage("Install `ol` on PATH or open a file inside an outcome-lang checkout (with ol.sh).");
+        return;
+      }
       const rel = path.relative(root, file).split(path.sep).join("/");
       const db = rel.replace(/\.ol$/, ".sqlite");
       const term = vscode.window.createTerminal({

@@ -1,8 +1,8 @@
 (** A closed certificate checker. Only successful, structurally checked rows
     enter its tables. Missing entries are failure; there is no compilation
     fallback. Native transport graph identities are not used here. *)
-From Stdlib Require Import List Bool Lia ZArith NArith.
-From OC Require Import Types Expr Rules Plan Gir GirGen WasmSub GirWasm
+From Stdlib Require Import List Bool Lia ZArith NArith String.
+From OC Require Import Types Expr Rules Plan Gir GirGen WasmSub GirWasm GirWasmReclaim GirWasmExport
   CompilerEquations CompilerEquationsProof CompilerRootProof CompilerCertificateEq.
 Import ListNotations.
 
@@ -215,5 +215,78 @@ Theorem check_compiler_sound L fuel p rows g m : check_compiler L fuel p rows g 
 Proof.
   unfold check_compiler. destruct (check_compiler_rows _ _ _ _) as [t|] eqn:T; [|discriminate].
   apply check_compiler_roots_sound. eapply check_compiler_rows_sound; [|exact T].
+  repeat split; constructor.
+Qed.
+
+Lemma all_some_map_length {A B} (f : A -> option B) xs ys :
+  all_some (map f xs) = Some ys -> List.length ys = List.length xs.
+Proof.
+  revert ys; induction xs; intros ys H; cbn [map all_some] in H.
+  - injection H as <-; reflexivity.
+  - destruct (f a); [|discriminate]. destruct (all_some (map f xs)) as [ys'|] eqn:E; [|discriminate].
+    injection H as <-; cbn; f_equal; auto.
+Qed.
+
+Definition check_carried_compiler_roots L fuel p t k m : bool :=
+  match cert_genh_checked (rule_lookup t) fuel p with
+  | Some actual => if gcodec_dec actual k then
+      match relation_schemas p (gk_rels k), relation_schemas p (gk_states k), relation_schemas p (gk_outs k) with
+      | Some ins, Some sts, Some outs =>
+          if forallb (forallb GirWasm.flat_col) sts then
+            match cert_compile_carried (wasm_lookup t) L (gk_step k) (gk_load k) (gk_dump k) ins sts (outs ++ sts ++ sts) with
+            | Some base_m =>
+                let with_r := match add_reclaim base_m sts with Some m' => m' | None => base_m end in
+                let final_m := add_export with_r ("ctop"%string, EGlobal 1) in
+                if wmodule_dec final_m m then true else false
+            | None => false end
+          else false
+      | _, _, _ => false end
+    else false
+  | None => false end.
+
+Theorem check_carried_compiler_roots_sound L fuel p t k m :
+  table_sound L (heap_base (List.length (gk_states k))) t ->
+  check_carried_compiler_roots L fuel p t k m = true ->
+  genh_checked fuel p = Some k /\ exists ins sts outs base_m,
+    relation_schemas p (gk_rels k) = Some ins /\
+    relation_schemas p (gk_states k) = Some sts /\
+    relation_schemas p (gk_outs k) = Some outs /\
+    forallb (forallb GirWasm.flat_col) sts = true /\
+    compile_carried L (gk_step k) (gk_load k) (gk_dump k) ins sts (outs ++ sts ++ sts) = Some base_m /\
+    add_export (match add_reclaim base_m sts with Some m' => m' | None => base_m end) ("ctop"%string, EGlobal 1) = m.
+Proof.
+  intros H E. unfold check_carried_compiler_roots in E.
+  destruct (cert_genh_checked _ _ _) as [actual|] eqn:G; [|discriminate].
+  destruct (gcodec_dec actual k) as [->|]; [|discriminate].
+  destruct (relation_schemas p (gk_rels k)) as [ins|] eqn:I; [|discriminate].
+  destruct (relation_schemas p (gk_states k)) as [sts|] eqn:S; [|discriminate].
+  destruct (relation_schemas p (gk_outs k)) as [outs|] eqn:O; [|discriminate].
+  destruct (forallb (forallb GirWasm.flat_col) sts) eqn:Flat; [|discriminate].
+  destruct (cert_compile_carried _ _ _ _ _ _ _ _) as [base_m|] eqn:M; [|discriminate].
+  set (with_r := match add_reclaim base_m sts with Some m' => m' | None => base_m end) in *.
+  set (final_m := add_export with_r ("ctop"%string, EGlobal 1)) in *.
+  destruct (wmodule_dec final_m m) as [<-|]; [|discriminate].
+  split; [eapply cert_genh_checked_sound; [eapply rule_lookup_sound; exact H | exact G]|].
+  exists ins, sts, outs, base_m. repeat split; try assumption; try reflexivity.
+  assert (Len : List.length sts = List.length (gk_states k)) by (eapply all_some_map_length; exact S).
+  eapply cert_compile_carried_sound; [rewrite Len; eapply wasm_lookup_sound; exact H | exact M].
+Qed.
+
+Definition check_carried_compiler L fuel p rows k m : bool :=
+  match check_compiler_rows L (heap_base (List.length (gk_states k))) rows empty_compiler_table with
+  | Some t => check_carried_compiler_roots L fuel p t k m | None => false end.
+
+Theorem check_carried_compiler_sound L fuel p rows k m :
+  check_carried_compiler L fuel p rows k m = true ->
+  genh_checked fuel p = Some k /\ exists ins sts outs base_m,
+    relation_schemas p (gk_rels k) = Some ins /\
+    relation_schemas p (gk_states k) = Some sts /\
+    relation_schemas p (gk_outs k) = Some outs /\
+    forallb (forallb GirWasm.flat_col) sts = true /\
+    compile_carried L (gk_step k) (gk_load k) (gk_dump k) ins sts (outs ++ sts ++ sts) = Some base_m /\
+    add_export (match add_reclaim base_m sts with Some m' => m' | None => base_m end) ("ctop"%string, EGlobal 1) = m.
+Proof.
+  unfold check_carried_compiler. destruct (check_compiler_rows _ _ _ _) as [t|] eqn:T; [|discriminate].
+  apply check_carried_compiler_roots_sound. eapply check_compiler_rows_sound; [|exact T].
   repeat split; constructor.
 Qed.

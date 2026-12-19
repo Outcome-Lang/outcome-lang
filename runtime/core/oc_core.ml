@@ -70495,6 +70495,198 @@ let f_closure = function
         0))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))) }
 
+(** val reclaim_name : string **)
+
+let reclaim_name =
+  "reclaim"
+
+(** val calls_below : int -> instr -> bool **)
+
+let rec calls_below n0 = function
+| IBlock (_, b0) -> forallb (calls_below n0) b0
+| ILoop (_, b0) -> forallb (calls_below n0) b0
+| IIf0 (_, a, b0) ->
+  (&&) (forallb (calls_below n0) a) (forallb (calls_below n0) b0)
+| ICall k0 -> (fun (a : int) b -> a < b) k0 n0
+| _ -> true
+
+(** val calls_ok : wmodule -> bool **)
+
+let calls_ok m =
+  forallb (fun f -> forallb (calls_below (length m.wm_funcs)) f.fn_body)
+    m.wm_funcs
+
+(** val rc_p : int **)
+
+let rc_p =
+  Stdlib.Int.succ 0
+
+(** val rc_e : int **)
+
+let rc_e =
+  Stdlib.Int.succ (Stdlib.Int.succ 0)
+
+(** val rc_s : int **)
+
+let rc_s =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+
+(** val rc_l : int **)
+
+let rc_l =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+
+(** val rc_d : int **)
+
+let rc_d =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))
+
+(** val rc_f : int **)
+
+let rc_f =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+
+(** val rc_q : int **)
+
+let rc_q =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
+
+(** val rc_g : int **)
+
+let rc_g =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))
+
+(** val rc_t : int **)
+
+let rc_t =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+
+(** val rc_r : int **)
+
+let rc_r =
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
+
+(** val rc_tgs : ty list list -> gty list **)
+
+let rc_tgs sts =
+  List.map (fun tys -> YA (YT (List.map ty_gty tys))) sts
+
+(** val copy_all : ty list list -> instr list **)
+
+let copy_all sts =
+  keep_tabs rc_p rc_e rc_s rc_l rc_d rc_f rc_q 0 (rc_tgs sts) sts
+
+(** val copy_back : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let copy_back t0 sts =
+  (IConst (I32, (Z.of_N t0))) :: ((ILocalGet rc_g) :: ((IRel (I32,
+    RLeU)) :: ((IIf0 (None, ((ILocalGet rc_d) :: ((ILocalGet rc_g) :: ((IBin
+    (I32, BSub)) :: ((ILocalGet rc_g) :: ((IConst (I32,
+    (Z.of_N t0))) :: ((IBin (I32, BSub)) :: ((IRel (I32, RLeU)) :: ((IIf0
+    (None,
+    (List.append ((ILocalGet rc_g) :: ((ILocalSet 0) :: ((IConst (I32,
+      (Z.of_N t0))) :: ((ILocalSet rc_d) :: []))))
+      (List.append (copy_all sts) ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0
+        (None, ((ILocalGet rc_d) :: ((ILocalSet rc_r) :: ((ILocalGet
+        rc_d) :: ((ILocalSet rc_t) :: [])))), [])) :: []))))),
+    [])) :: [])))))))), [])) :: [])))
+
+(** val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list **)
+
+let reclaim_body t0 sts =
+  List.append ((IGlobalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
+    rc_g) :: ((IGlobalGet 0) :: ((ILocalSet 0) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((IGlobalSet (Stdlib.Int.succ
+    0)) :: ((ILocalGet rc_g) :: ((ILocalSet rc_d) :: ((IConst (I32,
+    Big_int_Z.zero_big_int)) :: ((ILocalSet rc_f) :: []))))))))))
+    (List.append (copy_all sts) ((ILocalGet rc_d) :: ((ILocalSet
+      rc_t) :: ((IConst (I32, Big_int_Z.zero_big_int)) :: ((ILocalSet
+      rc_r) :: ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0 (None,
+      (copy_back t0 sts), [])) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      (Stdlib.Int.succ 0)) :: ((ILocalGet rc_t) :: ((IGlobalSet
+      0) :: ((ILocalGet rc_r) :: [])))))))))))))
+
+(** val reclaim_func : Big_int_Z.big_int -> ty list list -> func **)
+
+let reclaim_func t0 sts =
+  { fn_params = []; fn_results = (I32 :: []); fn_locals =
+    (repeat I32 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0))))))))))));
+    fn_body = (reclaim_body t0 sts) }
+
+(** val add_func : wmodule -> string -> func -> wmodule **)
+
+let add_func m name0 f =
+  { wm_funcs = (List.append m.wm_funcs (f :: [])); wm_globals = m.wm_globals;
+    wm_mem_min = m.wm_mem_min; wm_mem_max = m.wm_mem_max; wm_data =
+    m.wm_data; wm_exports =
+    (List.append m.wm_exports ((name0, (EFunc (length m.wm_funcs))) :: [])) }
+
+(** val data_within :
+    wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+let data_within m lo hi =
+  forallb (fun d ->
+    (&&) (N.leb lo d.d_offset)
+      (N.leb (N.add d.d_offset (N.of_nat (length d.d_bytes))) hi))
+    m.wm_data
+
+(** val no_export : string -> wmodule -> bool **)
+
+let no_export name0 m =
+  match find_export name0 m.wm_exports with
+  | Some _ -> false
+  | None -> true
+
+(** val add_reclaim : wmodule -> ty list list -> wmodule option **)
+
+let add_reclaim m sts =
+  match m.wm_globals with
+  | [] -> None
+  | g0 :: _ ->
+    let t0 = Z.to_N g0.gl_init in
+    let hb = heap_base (length sts) in
+    if (&&)
+         ((&&)
+           ((&&)
+             ((&&)
+               ((&&)
+                 ((&&)
+                   ((&&) (forallb (forallb flat_col) sts)
+                     (forallb row_size_ok sts))
+                   (calls_ok m))
+                 (Z.leb Big_int_Z.zero_big_int g0.gl_init))
+               (Z.ltb g0.gl_init
+                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2
+                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))
+             (N.leb hb t0))
+           (data_within m hb t0))
+         (no_export reclaim_name m)
+    then Some (add_func m reclaim_name (reclaim_func t0 sts))
+    else None
+
+(** val add_export : wmodule -> (string * export_desc) -> wmodule **)
+
+let add_export m e =
+  { wm_funcs = m.wm_funcs; wm_globals = m.wm_globals; wm_mem_min =
+    m.wm_mem_min; wm_mem_max = m.wm_mem_max; wm_data = m.wm_data;
+    wm_exports = (List.append m.wm_exports (e :: [])) }
+
 type expr_oracle = int -> (int -> int) -> ctree -> ge option
 
 type rule_oracle = cctx -> rule -> ge option
@@ -70876,6 +71068,146 @@ let cert_gen call fuel p =
                (List.map (fun tt -> dec_table (fst tt) (snd tt))
                  (List.append outt nexts))) };
                gc_rels = r; gc_outs = outs; gc_states = states }))))
+
+(** val cert_cgh_next :
+    rule_oracle -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+    (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option **)
+
+let rec cert_cgh_next call c rs hs s acc =
+  match hs with
+  | [] -> Some (s, acc)
+  | p :: hs' ->
+    let (h, p0) = p in
+    let (c0, i) = p0 in
+    obind (tyof c h) (fun ts ->
+      let rh = rules_of0 rs h in
+      if existsb (copy_n (length ts)) rh
+      then obind
+             (cert_cg_merge call (fun _ -> c) ts
+               (List.filter (fun r -> negb (copy_n (length ts) r)) rh) XNil)
+             (fun da ->
+             let gI = s.gs_ng in
+             let s1 =
+               add_def s
+                 (not_in c0 ts (XPrim ((PMergeRows ts),
+                   ((enc_rows i ts) :: (da :: [])))))
+             in
+             cert_cgh_next call c rs hs' s1
+               (List.append acc (((XPrim ((PInsRows ts), ((XGlob
+                 c0) :: ((XGlob gI) :: [])))), ((dec_rows (XGlob gI) ts),
+                 XNil)) :: [])))
+      else obind (cert_cg_head call c rs h XNil) (fun d ->
+             let gN = s.gs_ng in
+             cert_cgh_next call c rs hs' (add_def s d)
+               (List.append acc (((XGlob gN),
+                 ((dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList,
+                    ((XGlob gN) :: []))) :: ((XPrim (PToList, ((XGlob
+                    c0) :: []))) :: [])))) ts),
+                 (dec_rows (XPrim ((PMinusRows ts), ((XPrim (PToList, ((XGlob
+                   c0) :: []))) :: ((XPrim (PToList, ((XGlob
+                   gN) :: []))) :: [])))) ts))) :: []))))
+
+(** val cert_genh : rule_oracle -> int -> prog -> gcodec option **)
+
+let cert_genh call fuel p =
+  let d = p.decls in
+  let r = rsort (List.map (fun r -> r.rname) d) in
+  if negb
+       ((&&) ((&&) (wf_prog p) (rstrict r))
+         ((fun (a : int) b -> a < b) 0 fuel))
+  then None
+  else let n0 = length r in
+       obind
+         (all_some0
+           (List.map (fun r0 -> option_map (fun ts -> (r0, ts)) (cols d r0))
+             r))
+         (fun tys ->
+         let outs =
+           List.filter (fun r0 ->
+             match grole_of d r0 with
+             | Some r1 -> (match r1 with
+                           | Output -> true
+                           | _ -> false)
+             | None -> false) r
+         in
+         let states =
+           List.filter (fun r0 ->
+             match grole_of d r0 with
+             | Some r1 -> (match r1 with
+                           | State -> true
+                           | _ -> false)
+             | None -> false) r
+         in
+         let k0 = length states in
+         obind (all_some0 (List.map (lookup tys) states)) (fun stys ->
+           let cidx = combine states (seq n0 k0) in
+           let ridx = combine r (seq 0 n0) in
+           obind (all_some0 (List.map (lookup ridx) states)) (fun sins ->
+             let c0 = { cc_tab = (combine r (seq (add n0 k0) n0)); cc_ty =
+               tys }
+             in
+             let encs =
+               List.map (fun ir ->
+                 match lookup tys (fst ir) with
+                 | Some ts ->
+                   (match lookup cidx (fst ir) with
+                    | Some c ->
+                      XMatchL ((XGlob (snd ir)), (XGlob c), (XPrim (PArr,
+                        ((XPrim ((PMergeRows ts), ((XPrim (PToList, ((XGlob
+                        c) :: []))) :: ((enc_rows (snd ir) ts) :: [])))) :: []))))
+                    | None -> XPrim (PArr, ((enc_rows (snd ir) ts) :: [])))
+                 | None -> XBail) ridx
+             in
+             let s0 = { gs_defs = encs; gs_ng = (add (add n0 k0) n0);
+               gs_ctx = c0 }
+             in
+             obind (cert_cg_strata call fuel s0 p.strata) (fun s1 ->
+               obind
+                 (cert_cgh_next call s1.gs_ctx p.next_rules
+                   (combine states (combine (seq n0 k0) sins)) s1 [])
+                 (fun s2n ->
+                 let (s2, nexts) = s2n in
+                 obind
+                   (all_some0
+                     (List.map (fun r0 ->
+                       match tabof s2.gs_ctx r0 with
+                       | Some t0 ->
+                         (match lookup tys r0 with
+                          | Some ts -> Some (t0, ts)
+                          | None -> None)
+                       | None -> None) outs))
+                   (fun outt ->
+                   let step0 = { gp_defs = s2.gs_defs; gp_main = (XTup
+                     (List.append
+                       (List.map (fun tt -> dec_table (fst tt) (snd tt)) outt)
+                       (List.append (List.map (fun x -> fst (snd x)) nexts)
+                         (List.append (List.map (fun x -> snd (snd x)) nexts)
+                           (List.map fst nexts))))) }
+                   in
+                   let load = { gp_defs =
+                     (List.map (fun jt -> XPrim (PArr,
+                       ((enc_rows (fst jt) (snd jt)) :: [])))
+                       (combine (seq 0 k0) stys));
+                     gp_main = (XTup
+                     (List.map (fun x -> XGlob x) (seq k0 k0))) }
+                   in
+                   let dump = { gp_defs = []; gp_main = (XTup
+                     (List.map (fun jt -> dec_table (fst jt) (snd jt))
+                       (combine (seq 0 k0) stys))) }
+                   in
+                   Some { gk_step = step0; gk_load = load; gk_dump = dump;
+                   gk_rels = r; gk_outs = outs; gk_states = states }))))))
+
+(** val cert_genh_checked : rule_oracle -> int -> prog -> gcodec option **)
+
+let cert_genh_checked call fuel p =
+  match cert_genh call fuel p with
+  | Some g ->
+    if (&&) (refree_prog g.gk_step)
+         (frame_ok g.gk_step (length g.gk_rels) (length g.gk_states))
+    then Some g
+    else None
+  | None -> None
 
 (** val cert_cexps :
     wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
@@ -71929,6 +72261,222 @@ let cert_compile_tick call l0 nt p ins2 outs =
      ((tick_name, (EFunc (Stdlib.Int.succ k0))) :: ((reset_name, (EFunc
      k0)) :: ((alloc_name, (EFunc 0)) :: ((hp_name, (EGlobal
      0)) :: ((mem_name, EMem) :: []))))) }
+   | None -> None)
+
+(** val cert_cstep :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+    ty list list -> ty list list -> cst0 -> (func * cst0) option **)
+
+let cert_cstep l0 db0 call p ins2 sts outs c00 =
+  if forallb (forallb flat_col) outs
+  then let (p0, c0) =
+         in_globals 0 ins2 { c_locals = (I32 :: []); c_data = c00.c_data;
+           c_insts = c00.c_insts }
+       in
+       let (gi, pro) = p0 in
+       let (p1, c0') = tab_globals 0 sts c0 in
+       let (gtab, pro') = p1 in
+       let (kcs, c0'') = fresh_i32s (length sts) c0' in
+       (match cert_cdefs l0 db0 call (List.append gi gtab) p.gp_defs c0'' with
+        | Some p2 ->
+          let (p3, c1) = p2 in
+          let (gs, cd) = p3 in
+          (match call gs [] p.gp_main c1 with
+           | Some p4 ->
+             let (p5, c2) = p4 in
+             let (rt, cm) = p5 in
+             (match rt with
+              | YT ts ->
+                if (&&)
+                     ((&&) ((=) (length ts) (add (length outs) (length sts)))
+                       (forallb tab_type_ok
+                         (combine (skipn (length outs) ts) sts)))
+                     (forallb row_size_ok sts)
+                then let (kr, c3) = fresh_vt I32 c2 in
+                     let (kf, c4) = fresh_vt I32 c3 in
+                     (match rows_epi kr ts outs c4 with
+                      | Some p6 ->
+                        let (p7, c5) = p6 in
+                        let (epi, kh) = p7 in
+                        (match tabs_out kr kf 0 (skipn (length outs) ts)
+                                 (skipn (length outs)
+                                   (offsets Big_int_Z.zero_big_int ts)) with
+                         | Some te ->
+                           let (kp, c6) = fresh_vt I32 c5 in
+                           let (ke, c7) = fresh_vt I32 c6 in
+                           let (ks, c8) = fresh_vt I32 c7 in
+                           let (kl, c9) = fresh_vt I32 c8 in
+                           let (kd, c10) = fresh_vt I32 c9 in
+                           let (kq, c11) = fresh_vt I32 c10 in
+                           let keep = (IGlobalGet (Stdlib.Int.succ
+                             0)) :: ((ILocalSet kd) :: ((IConst (I32,
+                             Big_int_Z.zero_big_int)) :: ((ILocalSet
+                             kf) :: ((IGlobalGet (Stdlib.Int.succ
+                             0)) :: ((ILocalGet 0) :: ((IRel (I32,
+                             RGtU)) :: ((IIf0 (None, ((IConst (I32,
+                             Big_int_Z.unit_big_int)) :: ((ILocalSet
+                             kf) :: [])), [])) :: ((ILocalGet kf) :: ((IEqz
+                             I32) :: ((IIf0 (None,
+                             (keep_tabs kp ke ks kl kd kf kq 0
+                               (skipn (length outs) ts) sts),
+                             [])) :: []))))))))))
+                           in
+                           Some ({ fn_params = (I32 :: []); fn_results =
+                           (I32 :: []); fn_locals =
+                           (skipn (Stdlib.Int.succ 0) c11.c_locals);
+                           fn_body =
+                           (List.append pro
+                             (List.append pro'
+                               (List.append (counts_pro 0 kcs)
+                                 (List.append cd
+                                   (List.append cm
+                                     (List.append ((ILocalSet kr) :: ((IConst
+                                       (I32,
+                                       Big_int_Z.zero_big_int)) :: ((ILocalSet
+                                       kf) :: [])))
+                                       (List.append epi
+                                         (List.append te
+                                           (List.append keep ((ILocalGet
+                                             kf) :: ((IIf0 (None,
+                                             ((IGlobalGet 0) :: ((IGlobalSet
+                                             (Stdlib.Int.succ 0)) :: [])),
+                                             ((ILocalGet kd) :: ((IGlobalSet
+                                             (Stdlib.Int.succ
+                                             0)) :: [])))) :: ((ILocalGet
+                                             kh) :: [])))))))))))) },
+                           c11)
+                         | None -> None)
+                      | None -> None)
+                else None
+              | _ -> None)
+           | None -> None)
+        | None -> None)
+  else None
+
+(** val cert_cload :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+    cst0 -> (func * cst0) option **)
+
+let cert_cload l0 db0 call p sts c00 =
+  let (p0, c0) =
+    in_globals 0 sts { c_locals = (I32 :: []); c_data = c00.c_data; c_insts =
+      c00.c_insts }
+  in
+  let (gi, pro) = p0 in
+  (match cert_cdefs l0 db0 call gi p.gp_defs c0 with
+   | Some p1 ->
+     let (p2, c1) = p1 in
+     let (gs, cd) = p2 in
+     (match call gs [] p.gp_main c1 with
+      | Some p3 ->
+        let (p4, c2) = p3 in
+        let (rt, cm) = p4 in
+        (match rt with
+         | YT ts ->
+           if (&&) ((=) (length ts) (length sts))
+                (forallb tab_type_ok (combine ts sts))
+           then let (kr, c3) = fresh_vt I32 c2 in
+                let (kf, c4) = fresh_vt I32 c3 in
+                (match tabs_out kr kf 0 ts (offsets Big_int_Z.zero_big_int ts) with
+                 | Some te ->
+                   Some ({ fn_params = (I32 :: []); fn_results = (I32 :: []);
+                     fn_locals = (skipn (Stdlib.Int.succ 0) c4.c_locals);
+                     fn_body =
+                     (List.append pro
+                       (List.append cd
+                         (List.append cm
+                           (List.append ((ILocalSet kr) :: ((IConst (I32,
+                             Big_int_Z.zero_big_int)) :: ((ILocalSet
+                             kf) :: [])))
+                             (List.append te ((IGlobalGet 0) :: ((IGlobalSet
+                               (Stdlib.Int.succ 0)) :: ((IConst (I32,
+                               Big_int_Z.zero_big_int)) :: [])))))))) },
+                     c4)
+                 | None -> None)
+           else None
+         | _ -> None)
+      | None -> None)
+   | None -> None)
+
+(** val cert_cdump :
+    prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+    cst0 -> (func * cst0) option **)
+
+let cert_cdump l0 db0 call p sts c00 =
+  if forallb (forallb flat_col) sts
+  then let (p0, c0) =
+         tab_globals 0 sts { c_locals = []; c_data = c00.c_data; c_insts =
+           c00.c_insts }
+       in
+       let (gtab, pro) = p0 in
+       (match cert_cdefs l0 db0 call gtab p.gp_defs c0 with
+        | Some p1 ->
+          let (p2, c1) = p1 in
+          let (gs, cd) = p2 in
+          (match call gs [] p.gp_main c1 with
+           | Some p3 ->
+             let (p4, c2) = p3 in
+             let (rt, cm) = p4 in
+             (match rt with
+              | YT ts ->
+                if (=) (length ts) (length sts)
+                then let (kr, c3) = fresh_vt I32 c2 in
+                     (match rows_epi kr ts sts c3 with
+                      | Some p5 ->
+                        let (p6, c4) = p5 in
+                        let (epi, kh) = p6 in
+                        Some ({ fn_params = []; fn_results = (I32 :: []);
+                        fn_locals = c4.c_locals; fn_body =
+                        (List.append pro
+                          (List.append cd
+                            (List.append cm
+                              (List.append ((ILocalSet kr) :: [])
+                                (List.append epi ((ILocalGet kh) :: [])))))) },
+                        c4)
+                      | None -> None)
+                else None
+              | _ -> None)
+           | None -> None)
+        | None -> None)
+  else None
+
+(** val cert_compile_carried :
+    wasm_oracle -> prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty
+    list list -> ty list list -> wmodule option **)
+
+let cert_compile_carried call l0 step0 load dump ins2 sts outs =
+  let k0 = length sts in
+  let db0 = heap_base k0 in
+  (match cert_cstep l0 db0 call step0 ins2 sts outs { c_locals = []; c_data =
+           []; c_insts = [] } with
+   | Some p ->
+     let (fs, c1) = p in
+     (match cert_cload l0 db0 call load sts c1 with
+      | Some p0 ->
+        let (fl, c2) = p0 in
+        (match cert_cdump l0 db0 call dump sts c2 with
+         | Some p1 ->
+           let (fd, c3) = p1 in
+           let top = round8 (N.add db0 (N.of_nat (length c3.c_data))) in
+           let b0 = add (inst_base l0) (length c3.c_insts) in
+           Some { wm_funcs =
+           (alloc :: (List.append l0.pl_funcs
+                       (List.append c3.c_insts
+                         (reset_carried :: ((clear_func top) :: (fl :: (fs :: (fd :: []))))))));
+           wm_globals = ({ gl_type = I32; gl_mut = true; gl_init =
+           (Z.of_N top) } :: ({ gl_type = I32; gl_mut = true; gl_init =
+           (Z.of_N top) } :: [])); wm_mem_min =
+           (N.add (N.div top page_size) Big_int_Z.unit_big_int); wm_mem_max =
+           None; wm_data = ({ d_offset = db0; d_bytes = c3.c_data } :: []);
+           wm_exports = ((reset_name, (EFunc b0)) :: ((clear_name, (EFunc
+           (Stdlib.Int.succ b0))) :: ((load_name, (EFunc (Stdlib.Int.succ
+           (Stdlib.Int.succ b0)))) :: ((step_name, (EFunc (Stdlib.Int.succ
+           (Stdlib.Int.succ (Stdlib.Int.succ b0))))) :: ((dump_name, (EFunc
+           (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+           (Stdlib.Int.succ b0)))))) :: ((alloc_name, (EFunc
+           0)) :: ((hp_name, (EGlobal 0)) :: ((mem_name, EMem) :: [])))))))) }
+         | None -> None)
+      | None -> None)
    | None -> None)
 
 (** val unop_dec : unop -> unop -> bool **)
@@ -72999,6 +73547,27 @@ let gcode_dec a b0 =
        else false
   else false
 
+(** val gcodec_dec : gcodec -> gcodec -> bool **)
+
+let gcodec_dec a b0 =
+  let { gk_step = gk_step0; gk_load = gk_load0; gk_dump = gk_dump0; gk_rels =
+    gk_rels0; gk_outs = gk_outs0; gk_states = gk_states0 } = a
+  in
+  let { gk_step = gk_step1; gk_load = gk_load1; gk_dump = gk_dump1; gk_rels =
+    gk_rels1; gk_outs = gk_outs1; gk_states = gk_states1 } = b0
+  in
+  if gprog_dec gk_step0 gk_step1
+  then if gprog_dec gk_load0 gk_load1
+       then if gprog_dec gk_dump0 gk_dump1
+            then if list_eq_dec String.equal gk_rels0 gk_rels1
+                 then if list_eq_dec String.equal gk_outs0 gk_outs1
+                      then list_eq_dec String.equal gk_states0 gk_states1
+                      else false
+                 else false
+            else false
+       else false
+  else false
+
 type expr_query = { cq_slots : int; cq_positions : int list; cq_term : ctree }
 
 type wasm_query = { cq_globals : (gty * int) list;
@@ -73202,6 +73771,51 @@ let check_compiler_roots l0 fuel p t0 g m =
 let check_compiler l0 fuel p rows0 g m =
   match check_compiler_rows l0 (heap_base 0) rows0 empty_compiler_table with
   | Some t0 -> check_compiler_roots l0 fuel p t0 g m
+  | None -> false
+
+(** val check_carried_compiler_roots :
+    prim_lib -> int -> prog -> compiler_table -> gcodec -> wmodule -> bool **)
+
+let check_carried_compiler_roots l0 fuel p t0 k0 m =
+  match cert_genh_checked (rule_lookup t0) fuel p with
+  | Some actual ->
+    if gcodec_dec actual k0
+    then (match relation_schemas p k0.gk_rels with
+          | Some ins2 ->
+            (match relation_schemas p k0.gk_states with
+             | Some sts ->
+               (match relation_schemas p k0.gk_outs with
+                | Some outs ->
+                  if forallb (forallb flat_col) sts
+                  then (match cert_compile_carried (wasm_lookup t0) l0
+                                k0.gk_step k0.gk_load k0.gk_dump ins2 sts
+                                (List.append outs (List.append sts sts)) with
+                        | Some base_m ->
+                          let with_r =
+                            match add_reclaim base_m sts with
+                            | Some m' -> m'
+                            | None -> base_m
+                          in
+                          let final_m =
+                            add_export with_r ("ctop", (EGlobal
+                              (Stdlib.Int.succ 0)))
+                          in
+                          if wmodule_dec final_m m then true else false
+                        | None -> false)
+                  else false
+                | None -> false)
+             | None -> false)
+          | None -> false)
+    else false
+  | None -> false
+
+(** val check_carried_compiler :
+    prim_lib -> int -> prog -> compiler_row list -> gcodec -> wmodule -> bool **)
+
+let check_carried_compiler l0 fuel p rows0 k0 m =
+  match check_compiler_rows l0 (heap_base (length k0.gk_states)) rows0
+          empty_compiler_table with
+  | Some t0 -> check_carried_compiler_roots l0 fuel p t0 k0 m
   | None -> false
 
 type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
@@ -73441,191 +74055,6 @@ let compile_carried_v l0 step0 load dump ins2 sts dsts outs =
          | None -> None)
       | None -> None)
    | None -> None)
-
-(** val reclaim_name : string **)
-
-let reclaim_name =
-  "reclaim"
-
-(** val calls_below : int -> instr -> bool **)
-
-let rec calls_below n0 = function
-| IBlock (_, b0) -> forallb (calls_below n0) b0
-| ILoop (_, b0) -> forallb (calls_below n0) b0
-| IIf0 (_, a, b0) ->
-  (&&) (forallb (calls_below n0) a) (forallb (calls_below n0) b0)
-| ICall k0 -> (fun (a : int) b -> a < b) k0 n0
-| _ -> true
-
-(** val calls_ok : wmodule -> bool **)
-
-let calls_ok m =
-  forallb (fun f -> forallb (calls_below (length m.wm_funcs)) f.fn_body)
-    m.wm_funcs
-
-(** val rc_p : int **)
-
-let rc_p =
-  Stdlib.Int.succ 0
-
-(** val rc_e : int **)
-
-let rc_e =
-  Stdlib.Int.succ (Stdlib.Int.succ 0)
-
-(** val rc_s : int **)
-
-let rc_s =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
-
-(** val rc_l : int **)
-
-let rc_l =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
-
-(** val rc_d : int **)
-
-let rc_d =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0))))
-
-(** val rc_f : int **)
-
-let rc_f =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
-
-(** val rc_q : int **)
-
-let rc_q =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
-
-(** val rc_g : int **)
-
-let rc_g =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    0)))))))
-
-(** val rc_t : int **)
-
-let rc_t =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0))))))))
-
-(** val rc_r : int **)
-
-let rc_r =
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))
-
-(** val rc_tgs : ty list list -> gty list **)
-
-let rc_tgs sts =
-  List.map (fun tys -> YA (YT (List.map ty_gty tys))) sts
-
-(** val copy_all : ty list list -> instr list **)
-
-let copy_all sts =
-  keep_tabs rc_p rc_e rc_s rc_l rc_d rc_f rc_q 0 (rc_tgs sts) sts
-
-(** val copy_back : Big_int_Z.big_int -> ty list list -> instr list **)
-
-let copy_back t0 sts =
-  (IConst (I32, (Z.of_N t0))) :: ((ILocalGet rc_g) :: ((IRel (I32,
-    RLeU)) :: ((IIf0 (None, ((ILocalGet rc_d) :: ((ILocalGet rc_g) :: ((IBin
-    (I32, BSub)) :: ((ILocalGet rc_g) :: ((IConst (I32,
-    (Z.of_N t0))) :: ((IBin (I32, BSub)) :: ((IRel (I32, RLeU)) :: ((IIf0
-    (None,
-    (List.append ((ILocalGet rc_g) :: ((ILocalSet 0) :: ((IConst (I32,
-      (Z.of_N t0))) :: ((ILocalSet rc_d) :: []))))
-      (List.append (copy_all sts) ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0
-        (None, ((ILocalGet rc_d) :: ((ILocalSet rc_r) :: ((ILocalGet
-        rc_d) :: ((ILocalSet rc_t) :: [])))), [])) :: []))))),
-    [])) :: [])))))))), [])) :: [])))
-
-(** val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list **)
-
-let reclaim_body t0 sts =
-  List.append ((IGlobalGet (Stdlib.Int.succ 0)) :: ((ILocalSet
-    rc_g) :: ((IGlobalGet 0) :: ((ILocalSet 0) :: ((IConst (I32,
-    Big_int_Z.zero_big_int)) :: ((IGlobalSet (Stdlib.Int.succ
-    0)) :: ((ILocalGet rc_g) :: ((ILocalSet rc_d) :: ((IConst (I32,
-    Big_int_Z.zero_big_int)) :: ((ILocalSet rc_f) :: []))))))))))
-    (List.append (copy_all sts) ((ILocalGet rc_d) :: ((ILocalSet
-      rc_t) :: ((IConst (I32, Big_int_Z.zero_big_int)) :: ((ILocalSet
-      rc_r) :: ((ILocalGet rc_f) :: ((IEqz I32) :: ((IIf0 (None,
-      (copy_back t0 sts), [])) :: ((ILocalGet rc_t) :: ((IGlobalSet
-      (Stdlib.Int.succ 0)) :: ((ILocalGet rc_t) :: ((IGlobalSet
-      0) :: ((ILocalGet rc_r) :: [])))))))))))))
-
-(** val reclaim_func : Big_int_Z.big_int -> ty list list -> func **)
-
-let reclaim_func t0 sts =
-  { fn_params = []; fn_results = (I32 :: []); fn_locals =
-    (repeat I32 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      0))))))))))));
-    fn_body = (reclaim_body t0 sts) }
-
-(** val add_func : wmodule -> string -> func -> wmodule **)
-
-let add_func m name0 f =
-  { wm_funcs = (List.append m.wm_funcs (f :: [])); wm_globals = m.wm_globals;
-    wm_mem_min = m.wm_mem_min; wm_mem_max = m.wm_mem_max; wm_data =
-    m.wm_data; wm_exports =
-    (List.append m.wm_exports ((name0, (EFunc (length m.wm_funcs))) :: [])) }
-
-(** val data_within :
-    wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
-
-let data_within m lo hi =
-  forallb (fun d ->
-    (&&) (N.leb lo d.d_offset)
-      (N.leb (N.add d.d_offset (N.of_nat (length d.d_bytes))) hi))
-    m.wm_data
-
-(** val no_export : string -> wmodule -> bool **)
-
-let no_export name0 m =
-  match find_export name0 m.wm_exports with
-  | Some _ -> false
-  | None -> true
-
-(** val add_reclaim : wmodule -> ty list list -> wmodule option **)
-
-let add_reclaim m sts =
-  match m.wm_globals with
-  | [] -> None
-  | g0 :: _ ->
-    let t0 = Z.to_N g0.gl_init in
-    let hb = heap_base (length sts) in
-    if (&&)
-         ((&&)
-           ((&&)
-             ((&&)
-               ((&&)
-                 ((&&)
-                   ((&&) (forallb (forallb flat_col) sts)
-                     (forallb row_size_ok sts))
-                   (calls_ok m))
-                 (Z.leb Big_int_Z.zero_big_int g0.gl_init))
-               (Z.ltb g0.gl_init
-                 (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-                   (Big_int_Z.mult_int_big_int 2
-                   (Big_int_Z.mult_int_big_int 2
-                   (Big_int_Z.mult_int_big_int 2
-                   (Big_int_Z.mult_int_big_int 2
-                   (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))))))))
-             (N.leb hb t0))
-           (data_within m hb t0))
-         (no_export reclaim_name m)
-    then Some (add_func m reclaim_name (reclaim_func t0 sts))
-    else None
 
 (** val show_fast :
     int -> int -> int -> int -> int -> int -> int -> int -> instr list **)
@@ -75254,6 +75683,20 @@ let artifact_translation_check l0 fuel p rows0 g m bytes =
 
 let artifact_translation_string l0 fuel p rows0 g m bytes =
   artifact_translation_check l0 fuel p rows0 g m
+    ((fun s -> List.init (String.length s) (fun i -> s.[i])) bytes)
+
+(** val carried_artifact_translation_check :
+    int -> prog -> compiler_row list -> gcodec -> wmodule -> char list -> bool **)
+
+let carried_artifact_translation_check fuel p rows0 k0 m bytes =
+  (&&) (check_carried_compiler proved_lib_st fuel p rows0 k0 m)
+    (wasm_bytes_match m bytes)
+
+(** val carried_artifact_translation_string :
+    int -> prog -> compiler_row list -> gcodec -> wmodule -> string -> bool **)
+
+let carried_artifact_translation_string fuel p rows0 k0 m bytes =
+  carried_artifact_translation_check fuel p rows0 k0 m
     ((fun s -> List.init (String.length s) (fun i -> s.[i])) bytes)
 
 type cdtree =

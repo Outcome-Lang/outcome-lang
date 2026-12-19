@@ -1,21 +1,39 @@
 #!/usr/bin/env bash
 # Builds the playground the docs run their examples on: the compiler, its
 # verified checkers and the verified core, compiled to WebAssembly (and to
-# JavaScript, for browsers without Wasm GC) in the ol-dev:wasm image
-# (docker/wasm/Dockerfile), and copies it into docs/play/ with ol-dom.js
-# and the standard modules. Then serve docs/ over HTTP:
+# JavaScript, for browsers without Wasm GC), and copies it into docs/play/
+# with ol-dom.js and the standard modules.
 #
-#   bash docs/build.sh && python -m http.server -d docs 8000
+# Usage:
+#   bash docs/build.sh            # builds inside the ol-dev:wasm Docker image
+#   bash docs/build.sh --native   # builds using the active native opam environment
 #
+# Then serve docs/ over HTTP:
+#   python3 -m http.server -d docs 8000
 # (Wasm is fetched, so the page does not work from a file:// URL.)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-host_dir="$(pwd -W 2>/dev/null || pwd)"
-MSYS_NO_PATHCONV=1 docker run --rm -e OL_PLAYGROUND=1 -v "$host_dir":/work -w /work/runtime "${OL_PLAY_IMAGE:-ol-dev:wasm}" \
-  opam exec --switch=5.3.0+flambda -- dune build --build-dir=_build_play --display=quiet \
-  ./play/olplay.bc.wasm.js ./play/olplay.bc.js
+native=0
+if [ "${1:-}" = "--native" ]; then
+  native=1
+  shift
+fi
+if [ "$#" != 0 ]; then
+  echo "usage: bash docs/build.sh [--native]" >&2
+  exit 2
+fi
+if [ "$native" = 1 ]; then
+  OL_PLAYGROUND=1 dune build --root runtime --build-dir=_build_play --display=quiet \
+    ./play/olplay.bc.wasm.js ./play/olplay.bc.js
+else
+  host_dir="$(pwd -W 2>/dev/null || pwd)"
+  MSYS_NO_PATHCONV=1 docker run --rm -e OL_PLAYGROUND=1 -v "$host_dir":/work -w /work/runtime "${OL_PLAY_IMAGE:-ol-dev:wasm}" \
+    opam exec --switch="${OL_SWITCH:-5.3.0+flambda}" -- dune build --build-dir=_build_play --display=quiet \
+    ./play/olplay.bc.wasm.js ./play/olplay.bc.js
+fi
 out=runtime/_build_play/default/play
 dest=docs/play
+mkdir -p "$dest"
 rm -rf "$dest/olplay.bc.wasm.assets"
 cp "$out/olplay.bc.wasm.js" "$out/olplay.bc.js" "$dest/"
 cp -r "$out/olplay.bc.wasm.assets" "$dest/"

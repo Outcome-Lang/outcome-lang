@@ -16,8 +16,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python scripts/check-repository.py
+      - run: python3 scripts/check-repository.py
       - run: git diff --check
+
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '4.14.2'
+      # rocq-prover is a metapackage. Match the compiler and library used for extraction.
+      - run: opam install -y rocq-prover.9.0.0 rocq-core.9.0.1 rocq-runtime.9.0.1 rocq-stdlib.9.0.0
+      - run: opam exec -- rocq makefile -f _CoqProject -o Makefile.rocq
+      - run: opam exec -- make -f Makefile.rocq -j2
+      - name: Audit proof assumptions (zero Admitted, zero axioms)
+        run: opam exec -- python3 scripts/check-assumptions.py
+      - run: git diff --exit-code -- runtime/core runtime/delegation runtime/wasmsub
 
   runtime:
     runs-on: ubuntu-latest
@@ -26,40 +44,134 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev pkg-config
-      - name: Install the pinned Wasmtime C API for runtime tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libgmp-dev libssl-dev pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Install pinned Wasmtime C API and wasm-tools
         run: |
-          version=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
-          sha=$(sed -n 's/^ARG WASMTIME_SHA256=//p' docker/wasmrt/Dockerfile)
-          release="wasmtime-v${version}-x86_64-linux-c-api"
+          wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          wt_sha=$(sed -n 's/^ARG WASMTIME_SHA256=//p' docker/wasmrt/Dockerfile)
+          wtools_ver=$(sed -n 's/^ARG WASM_TOOLS_VERSION=//p' docker/wasmrt/Dockerfile)
+          wtools_sha=$(sed -n 's/^ARG WASM_TOOLS_SHA256=//p' docker/wasmrt/Dockerfile)
+          release="wasmtime-v${wt_ver}-x86_64-linux-c-api"
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${version}/${release}.tar.xz"
-          echo "$sha  wasmtime.tar.xz" | sha256sum -c -
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
+          echo "$wt_sha  wasmtime.tar.xz" | sha256sum -c -
           tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
-          echo "$version" > "$release/VERSION"
+          echo "$wt_ver" > "$release/VERSION"
           echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+          wt_dir="wasm-tools-${wtools_ver}-x86_64-linux"
+          curl -fsSL --retry 3 -o wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${wtools_ver}/${wt_dir}.tar.gz"
+          echo "$wtools_sha  wasm-tools.tar.gz" | sha256sum -c -
+          tar -xzf wasm-tools.tar.gz "${wt_dir}/wasm-tools"
+          mkdir -p "$RUNNER_TEMP/bin"
+          mv "${wt_dir}/wasm-tools" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
-      - run: opam exec -- bash scripts/test.sh --native
-      - run: OL_PLAYGROUND=1 opam exec -- dune build --root runtime play/olplay.bc.js @test/browser_load/fixtures
-      - run: node --test docs/*.test.mjs
+      - name: Runtime test suite & strict examples
+        run: opam exec -- bash scripts/test.sh --native
+      - name: Delegation coordinator HTTP checks
+        run: opam exec -- bash scripts/verify-delegation.sh --runtime-only
+      - name: Linux desktop host build & self-test
+        run: |
+          OL_DESKTOP=1 opam exec -- dune build --root runtime desktop/ol_desktop.exe
+          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+      - name: Playground & docs tests
+        run: |
+          OL_PLAYGROUND=1 opam exec -- dune build --root runtime play/olplay.bc.js @test/browser_load/fixtures
+          node -e '
+            const fs = require("fs"), files = {};
+            for (const f of fs.readdirSync("std").filter(f => f.endsWith(".ol")).sort()) files[f] = fs.readFileSync("std/" + f, "utf8");
+            fs.mkdirSync("docs/play", { recursive: true });
+            fs.writeFileSync("docs/play/std.js", "// generated\nself.OL_STD = " + JSON.stringify(files) + ";\n");
+          '
+          OL_PLAY_JS="$PWD/runtime/_build/default/play/olplay.bc.js" node docs/test.mjs
+          OL_PLAY_JS="$PWD/runtime/_build/default/play/olplay.bc.js" node --test docs/*.test.mjs
+      - name: Editor checker parity against native ol
+        working-directory: editors/vscode
         env:
-          OL_PLAY_JS: runtime/_build/default/play/olplay.bc.js
+          OL_BIN: ${{ github.workspace }}/runtime/_build/default/bin/ol.exe
+        run: |
+          npm ci
+          npm test -- --parity
 
-  proofs:
-    runs-on: ubuntu-latest
+  runtime-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install gmp sqlite pkg-config openssl@3
+      - name: Install pinned Wasmtime C API (macOS arm64)
+        run: |
+          wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
+          echo "$wt_sha  wasmtime.tar.xz" | shasum -a 256 -c -
+          tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
+          echo "$wt_ver" > "$release/VERSION"
+          echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+      - run: opam install -y dune zarith sqlite3 digestif yojson
+      - name: Build native binaries and desktop host
+        run: |
+          OL_DESKTOP=1 opam exec -- dune build --root runtime \
+            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
+            desktop/ol_wasm.exe desktop/ol_desktop.exe
+      - name: Native macOS smoke, certificate, migration & desktop checks
+        run: |
+          ./runtime/_build/default/bin/ol.exe --version
+          ./runtime/_build/default/certificate/olverify.exe --version
+          ./runtime/_build/default/coordinator/olcoord.exe --version
+          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+          ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
+          ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$RUNNER_TEMP/after.wasm" --carried --strict
+          ./runtime/_build/default/certificate/olverify.exe "$RUNNER_TEMP/after.wasm"
+          opam exec -- dune exec --root runtime test/migrate_checks.exe
+          opam exec -- dune exec --root runtime test/artifact_certificates.exe
+
+  runtime-windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: '4.14.2'
-      # rocq-prover is a metapackage. Match the compiler and library used for extraction.
-      - run: opam install -y rocq-prover.9.0.0 rocq-core.9.0.1 rocq-runtime.9.0.1 rocq-stdlib.9.0.0
-      - run: opam exec -- rocq makefile -f _CoqProject -o Makefile.rocq
-      - run: opam exec -- make -f Makefile.rocq -j2
-      - run: git diff --exit-code -- runtime/core runtime/delegation runtime/wasmsub
+          ocaml-compiler: '5.3'
+      - name: Install pinned Wasmtime C API (Windows x64)
+        shell: pwsh
+        run: |
+          $dir = opam exec -- pwsh -File scripts/setup-wasmtime-windows.ps1
+          "WASMTIME_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$dir\lib" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - run: opam install -y dune zarith sqlite3 digestif yojson
+      - name: Build native Windows binaries and desktop host
+        shell: pwsh
+        run: |
+          $env:OL_DESKTOP = "1"
+          opam exec -- dune build --root runtime `
+            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe `
+            desktop/ol_wasm.exe desktop/ol_desktop.exe
+      - name: Native Windows smoke, certificate & desktop checks
+        shell: pwsh
+        run: |
+          opam exec -- ./runtime/_build/default/bin/ol.exe --version
+          opam exec -- ./runtime/_build/default/certificate/olverify.exe --version
+          opam exec -- ./runtime/_build/default/coordinator/olcoord.exe --version
+          opam exec -- ./runtime/_build/default/desktop/ol_desktop.exe --selftest
+          opam exec -- ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
+          opam exec -- ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$env:RUNNER_TEMP\after.wasm" --carried --strict
+          opam exec -- ./runtime/_build/default/certificate/olverify.exe "$env:RUNNER_TEMP\after.wasm"
+          opam exec -- dune exec --root runtime test/migrate_checks.exe
+          opam exec -- dune exec --root runtime test/artifact_certificates.exe
 
   editor:
     runs-on: ubuntu-latest
@@ -77,3 +189,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:browser
+      - name: Package VSIX and verify no .ol-cache leakage
+        run: |
+          npm run package
+          vsix=$(ls outcome-lang-*.vsix | head -n 1)
+          test -f "$vsix"
+          if unzip -l "$vsix" | grep -q '\.ol-cache'; then
+            echo "FAIL: .ol-cache leaked into VSIX package" >&2
+            exit 1
+          fi

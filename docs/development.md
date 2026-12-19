@@ -39,8 +39,23 @@ revision, workload and environment. Historical results are not current speed cla
 
 ## Build the toolchain
 
-The shell wrappers require Bash and Docker. Run these commands from the
-repository root (Git Bash or WSL on Windows):
+Outcome Lang builds **natively on Linux, macOS, and Windows** (OCaml 5.3 via opam;
+no Docker required for compiler/runtime development). See [docs/install.md](install.md)
+for platform-specific setup including Wasmtime and `ol-desktop`.
+
+```sh
+# Native runtime build (Linux / macOS / Windows opam switch)
+opam install -y dune zarith sqlite3 digestif yojson
+# Optional for interactive browser client bundles (`serve client`):
+opam install -y js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
+
+dune build --root runtime
+./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
+```
+
+Optional Docker images (`docker/Dockerfile`, `docker/par`, `docker/wasmrt`, `docker/wasm`,
+and the self-contained production image `docker/release/Dockerfile`) are also provided
+if you prefer containerized Rocq or Wasmtime environments:
 
 ```sh
 docker build -t ol-dev:1 docker
@@ -48,27 +63,22 @@ docker build -t ol-dev:par docker/par
 bash ol.sh check examples/todo/todo.ol --strict
 ```
 
-`ol-dev:par` combines Rocq 9.0's toolchain with an OCaml 5.3.0+flambda switch
-for the runtime. The runtime requires Dune 3.17 or newer, Zarith, SQLite3,
-Digestif, Yojson, js_of_ocaml and zarith_stubs_js. The Dockerfiles specify the
-packages. With a native toolchain, run `opam exec -- dune build` in `runtime/`;
-the CLI is `runtime/_build/default/bin/ol.exe`. Set `OL_STD` to the absolute
-`std/` path when running the compiler outside the checkout.
-
 Committed extracted sources let the runtime build without first rebuilding
-Rocq. To change a proved definition, edit its `.v` source and regenerate:
+Rocq. To change a proved definition, edit its `.v` source and regenerate with Rocq 9.0:
 
 ```sh
 bash build.sh -j2
+python3 scripts/check-assumptions.py
 bash scripts/check-proof.sh tests/rocq/ServerProof.v
-bash scripts/verify-delegation.sh
+bash scripts/verify-delegation.sh --native
 ```
 
 `_CoqProject` is the authoritative proof inventory. Keep the `OC.Examples`
 namespace when adding proof examples under `tests/rocq/`. Do not hand-edit
 the extracted `.ml` or `.mli` files. Review extraction diffs with the proof
-change. The delegation verifier also checks that its extraction is identical
-and each audited theorem has a closed global context.
+change. `scripts/check-assumptions.py` is enforced in CI and verifies zero
+`Admitted`/`Axiom` declarations and `Closed under the global context` for every
+audited theorem in `extraction/*Assumptions.v`.
 
 ## Check a change
 

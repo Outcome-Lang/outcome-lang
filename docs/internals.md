@@ -2,9 +2,11 @@
 
 OL's implementation has three layers: an OCaml surface compiler, executable
 Rocq definitions and proofs extracted to OCaml, and host adapters that turn
-events into facts and perform effects. The [language reference](language.md)
-defines accepted source syntax. This document describes the implementation;
-it does not introduce a second core-language notation for users to copy.
+events into facts and perform effects. The [language reference](language.md) defines accepted source syntax.
+Visual companions [OL proof stack](proof-stack.html) and [OL runtime paths](runtime-paths.html)
+show how the Rocq layers and execution engines fit together.
+This document describes the implementation; it does not introduce a second
+core-language notation for users to copy.
 
 ## Compilation and a tick
 
@@ -72,25 +74,22 @@ The proved profile (`OL_WASM_LIB=proved`, no fusion) compiles with
 `GirWasmEntry.wasm_compile`: the in-place generator's step, load and dump
 programs and `GirWasm.compile_carried` at the proved primitive library
 `WasmLib.proved_lib_st`, with no rewrite in between. For every program that
-function accepts, `theories/GirWasmEndToEnd.v` proves that a normally returning
-`load` on the image of a state leaves an instance that holds the state
-(`wasm_load_sound`, from a fresh instance by `wasm_fresh`), and that a normally
-returning `step` on such an instance, called on the image of a tick's inputs,
-leaves an instance that holds `tick`'s next state and rows that decode to
-`tick`'s outputs and to the facts the state gained and lost
-(`wasm_step_sound`; `wasm_run_sound` for any number of ticks, `wasm_step_gst`
-for the server's carried state). `extraction/WasmBackendAssumptions.v` prints
-the statements and `Print Assumptions` in every build. The theorems say
-nothing about a call that traps or does not return, and the profile refuses
-what it cannot prove: a state relation with a pure copy rule
-(`next R(x) :- R(x)`, which the generator compiles to an in-place insertion
-whose step proof is open), an output or state column that is not an integer,
-string, boolean or unit, and a primitive instance the proved library lacks
-(`chars`, `lower`, a few other string built-ins, rows of no columns, lists
-whose element type is unknown). Of the 29 programs
-`runtime/bench/wasmcover.exe` was run on (the suite, `bench/apps`, the example
-corpus, Friendzi) the profile accepts 13; 10 more need only the in-place
-insertion. Refused programs run on the evaluator.
+function accepts, `theories/GirWasmEndToEnd.v` and `theories/GirWasmEndToEndReclaim.v`
+prove that a normally returning `load` on the image of a state leaves an instance
+that holds the state (`wasm_load_sound_r`), that a normally returning `step`
+leaves an instance that holds `tick`'s next state and rows decoding to `tick`'s
+outputs and state deltas (`wasm_step_sound_r`), and that arbitrary sequences of
+`step` and `reclaim` calls agree tick-by-tick with `tick` (`wasm_run_sound_r`).
+`theories/CarriedArtifactSound.v` composes this with `GirWasmExport` (`"ctop"`)
+and `ArtifactTranslation` to certify cross-tick carried artifacts
+(`ol gen wasm --carried`, profile `ol-carried-proved-v1`).
+`extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`,
+`extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v`
+audit all key theorems and are enforced axiom-free in CI via
+`scripts/check-assumptions.py`. The theorems say nothing about a call that traps
+or does not return, and the proved profile refuses what it cannot prove (e.g.,
+structured non-flat state columns or primitives outside `proved_lib_st`).
+Outside a sandbox, refused programs fall back to the verified evaluator.
 
 The default profile is not covered by those theorems. It uses
 `WasmLib.mixed_lib`, which falls back to unproved benchmark primitives where

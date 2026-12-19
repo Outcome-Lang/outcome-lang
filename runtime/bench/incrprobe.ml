@@ -113,7 +113,9 @@ let () =
   in
   let opened () =
     let c = rid () in
-    Hashtbl.replace Server.conns c { Server.fd = null; buf = ""; frag = Buffer.create 16; frag_op = 1; synced = false };
+    Hashtbl.replace Server.conns c
+      { Server.fd = null; tls = None; inbuf = Buffer.create 16; outq = ""; out_since = 0.;
+        last_rx = 0.; last_ping = 0.; frag = Buffer.create 16; frag_op = 1; synced = false; closing = false };
     event "open" (EvWsOpen (z c, z c, z c)) c;
     (Hashtbl.find Server.conns c).Server.synced <- true;
     c

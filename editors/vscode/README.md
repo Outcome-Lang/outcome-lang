@@ -88,21 +88,56 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   ```
 
 - **Commands**: *outcome-lang: Check with the verified compiler* (also from the status bar) and
-  *outcome-lang: Run as a web server* (`bash ol.sh run FILE --port N --db FILE.sqlite` in a
-  terminal).
+  *outcome-lang: Run as a web server* (`ol run FILE --port N --db FILE.sqlite`, or `bash ol.sh`
+  fallback if `ol` is not on `PATH`).
 
 ## The compiler
 
-By default the compiler runs the way `ol.sh` does: inside the Docker image `ol.sh` names (`ol-dev:1`, or `ol-dev:par` for parallel ticks), with the
-checkout found above the file mounted read-only. The binary is the one already built at
-`runtime/_build/default/bin/ol.exe` (build it once with `bash ol.sh check FILE`). Each check
-takes about 0.6 s. Settings:
+By default the extension looks for a native `ol` binary on `PATH` (or in `OL_BIN`) and runs
+`ol check` directly — working natively on Linux, macOS, and Windows without Docker. If `ol` is
+not on `PATH`, it falls back to running the checkout's built binary (`runtime/_build/default/bin/ol.exe`)
+inside the Docker image named in `ol.sh`. Settings:
 
 | setting | default | |
 |---|---|---|
 | `outcomeLang.compiler.trigger` | `onSave` | `onType` also checks shortly after each edit; `off` never runs it |
 | `outcomeLang.compiler.command` | `[]` | your own command: program on stdin, `${root}` is the checkout |
 | `outcomeLang.compiler.root` | `""` | the checkout, if it is not above the file |
+
+## Standalone LSP (Neovim, Helix, Zed, Emacs)
+
+The language server (`dist/server.js`, exposed as the `outcome-lang-lsp` npm bin) speaks
+standard LSP over `--stdio` and works with any editor:
+
+```sh
+# Install or link from editors/vscode/
+npm ci && npm run build
+node editors/vscode/dist/server.js --stdio
+```
+
+**Neovim (`nvim-lspconfig` / `vim.lsp.config`)**:
+
+```lua
+vim.lsp.config("outcome_lang", {
+  cmd = { "outcome-lang-lsp", "--stdio" },
+  filetypes = { "ol" },
+  root_markers = { "codestyles.ol", ".git" },
+})
+vim.lsp.enable("outcome_lang")
+```
+
+**Helix (`languages.toml`)**:
+
+```toml
+[[language]]
+name = "outcome-lang"
+file-types = ["ol"]
+language-servers = ["outcome-lang-lsp"]
+
+[language-server.outcome-lang-lsp]
+command = "outcome-lang-lsp"
+args = ["--stdio"]
+```
 
 ## Development
 

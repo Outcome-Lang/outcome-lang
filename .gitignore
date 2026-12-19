@@ -42,6 +42,7 @@ node_modules/
 _build_*/
 runtime/_build-platform/
 *.olapp
+*.vsix
 
 # Benchmark runs are regenerated; curated measurements are committed explicitly.
 bench/llm/runs/

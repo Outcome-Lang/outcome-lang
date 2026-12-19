@@ -330,6 +330,7 @@ theories/CompilerCertificate.v
 theories/WasmCertificateBytes.v
 theories/ArtifactTranslation.v
 extraction/ArtifactAssumptions.v
+extraction/CoreAssumptions.v
 extraction/ExtractDelegation.v
 extraction/DelegationAssumptions.v
 extraction/ExtractWasmSub.v
@@ -421,6 +422,7 @@ theories/GirWasmEndToEndIns.v
 theories/GirWasmReclaimRun.v
 theories/GirWasmReclaimSound.v
 theories/GirWasmEndToEndReclaim.v
+theories/CarriedArtifactSound.v
 theories/GirWasmOrdHost.v
 theories/GirWasmHostGlue.v
 extraction/WasmBackendAssumptions.v

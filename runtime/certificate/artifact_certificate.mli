@@ -37,9 +37,9 @@ val version : string
 val max_artifact_bytes : int
 val page : int
 val hash : string -> string
-val contract_hash : ?budget:budget -> claims -> string
+val contract_hash : ?carried:bool -> ?budget:budget -> claims -> string
 val budget_of : claims -> limits:limits -> caps:(Oc_core.rel * int) list -> memory:int -> (budget, string) result
-val issue : ?steps:int -> ?budget:budget -> claims -> (verified * string, string) result
+val issue : ?carried:bool -> ?steps:int -> ?budget:budget -> claims -> (verified * string, string) result
 val verify : ?steps:int -> ?expected_contract:string -> ?policy:policy -> artifact:string -> certificate:string -> unit -> (verified, string) result
 val verify_files : ?steps:int -> ?expected_contract:string -> ?policy:policy -> artifact:string -> certificate:string -> unit -> (verified, string) result
 val artifact : verified -> string
@@ -49,6 +49,9 @@ val program : verified -> Oc_core.prog
 val initial : verified -> Oc_core.db
 val input_relations : verified -> Oc_core.rel list
 val output_relations : verified -> Oc_core.rel list
+val state_relations : verified -> Oc_core.rel list
+val is_carried : verified -> bool
+val carried_codec : verified -> Oc_core.gcodec option
 val claims : verified -> claims
 val budget : verified -> budget option
 val state_ok : verified -> Oc_core.db -> bool

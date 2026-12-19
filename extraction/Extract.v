@@ -693,7 +693,9 @@ Extraction "runtime/core/oc_core.ml"
   generative chars_cmp
   refutation_tokens read_refutation
   ArtifactTranslation.artifact_translation_string
+  ArtifactTranslation.carried_artifact_translation_string
   CompilerCertificate.check_compiler CompilerCertificate.check_compiler_row
+  CompilerCertificate.check_carried_compiler
   WasmCertificateBytes.wasm_bytes_match
   props_ok prop_wf rule_props_ok prove_prop check_body inv_check db_okb
   inputs_of input_contracts_ok platform_props_for split_ref url_dec_ref str_split url_dec no_input_props

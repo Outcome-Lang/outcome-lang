@@ -12745,6 +12745,52 @@ val cl_locals : vt list
 
 val f_closure : bool -> func
 
+val reclaim_name : string
+
+val calls_below : int -> instr -> bool
+
+val calls_ok : wmodule -> bool
+
+val rc_p : int
+
+val rc_e : int
+
+val rc_s : int
+
+val rc_l : int
+
+val rc_d : int
+
+val rc_f : int
+
+val rc_q : int
+
+val rc_g : int
+
+val rc_t : int
+
+val rc_r : int
+
+val rc_tgs : ty list list -> gty list
+
+val copy_all : ty list list -> instr list
+
+val copy_back : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
+
+val reclaim_func : Big_int_Z.big_int -> ty list list -> func
+
+val add_func : wmodule -> string -> func -> wmodule
+
+val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+val no_export : string -> wmodule -> bool
+
+val add_reclaim : wmodule -> ty list list -> wmodule option
+
+val add_export : wmodule -> (string * export_desc) -> wmodule
+
 type expr_oracle = int -> (int -> int) -> ctree -> ge option
 
 type rule_oracle = cctx -> rule -> ge option
@@ -12789,6 +12835,14 @@ val cert_cg_next :
 
 val cert_gen : rule_oracle -> int -> prog -> gcode option
 
+val cert_cgh_next :
+  rule_oracle -> cctx -> rule list -> (rel * (int * int)) list -> gstate ->
+  (ge * (ge * ge)) list -> (gstate * (ge * (ge * ge)) list) option
+
+val cert_genh : rule_oracle -> int -> prog -> gcodec option
+
+val cert_genh_checked : rule_oracle -> int -> prog -> gcodec option
+
 val cert_cexps :
   wasm_oracle -> (gty * int) list -> (gty * int) list -> ge list -> cst0 ->
   ((gty list * instr list) * cst0) option
@@ -12812,6 +12866,22 @@ val cert_ctick :
 val cert_compile_tick :
   wasm_oracle -> prim_lib -> int -> gprog -> ty list list -> ty list list ->
   wmodule option
+
+val cert_cstep :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list -> ty
+  list list -> ty list list -> cst0 -> (func * cst0) option
+
+val cert_cload :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+  cst0 -> (func * cst0) option
+
+val cert_cdump :
+  prim_lib -> Big_int_Z.big_int -> wasm_oracle -> gprog -> ty list list ->
+  cst0 -> (func * cst0) option
+
+val cert_compile_carried :
+  wasm_oracle -> prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty
+  list list -> ty list list -> wmodule option
 
 val unop_dec : unop -> unop -> bool
 
@@ -12875,6 +12945,8 @@ val gprog_dec : gprog -> gprog -> bool
 
 val gcode_dec : gcode -> gcode -> bool
 
+val gcodec_dec : gcodec -> gcodec -> bool
+
 type expr_query = { cq_slots : int; cq_positions : int list; cq_term : ctree }
 
 type wasm_query = { cq_globals : (gty * int) list;
@@ -12934,6 +13006,12 @@ val check_compiler_roots :
 val check_compiler :
   prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> bool
 
+val check_carried_compiler_roots :
+  prim_lib -> int -> prog -> compiler_table -> gcodec -> wmodule -> bool
+
+val check_carried_compiler :
+  prim_lib -> int -> prog -> compiler_row list -> gcodec -> wmodule -> bool
+
 type wasm_program = { wp_fuel : int; wp_prog : prog; wp_code : gcodec;
                       wp_ins : ty list list; wp_sts : ty list list;
                       wp_outs : ty list list; wp_module : wmodule }
@@ -12959,50 +13037,6 @@ val cstep_v :
 val compile_carried_v :
   prim_lib -> gprog -> gprog -> gprog -> ty list list -> ty list list -> ty
   list list -> ty list list -> wmodule option
-
-val reclaim_name : string
-
-val calls_below : int -> instr -> bool
-
-val calls_ok : wmodule -> bool
-
-val rc_p : int
-
-val rc_e : int
-
-val rc_s : int
-
-val rc_l : int
-
-val rc_d : int
-
-val rc_f : int
-
-val rc_q : int
-
-val rc_g : int
-
-val rc_t : int
-
-val rc_r : int
-
-val rc_tgs : ty list list -> gty list
-
-val copy_all : ty list list -> instr list
-
-val copy_back : Big_int_Z.big_int -> ty list list -> instr list
-
-val reclaim_body : Big_int_Z.big_int -> ty list list -> instr list
-
-val reclaim_func : Big_int_Z.big_int -> ty list list -> func
-
-val add_func : wmodule -> string -> func -> wmodule
-
-val data_within : wmodule -> Big_int_Z.big_int -> Big_int_Z.big_int -> bool
-
-val no_export : string -> wmodule -> bool
-
-val add_reclaim : wmodule -> ty list list -> wmodule option
 
 val show_fast :
   int -> int -> int -> int -> int -> int -> int -> int -> instr list
@@ -13192,6 +13226,12 @@ val artifact_translation_check :
 val artifact_translation_string :
   prim_lib -> int -> prog -> compiler_row list -> gcode -> wmodule -> string
   -> bool
+
+val carried_artifact_translation_check :
+  int -> prog -> compiler_row list -> gcodec -> wmodule -> char list -> bool
+
+val carried_artifact_translation_string :
+  int -> prog -> compiler_row list -> gcodec -> wmodule -> string -> bool
 
 type cdtree =
 | CdStr of string

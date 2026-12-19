@@ -1,11 +1,14 @@
 # Builds ol-desktop, the native host of desktop apps, on macOS (Apple
-# silicon): the host with the GMP it links beside it, so it runs without
-# Homebrew. An app (.olapp) is the same file on every OS; packaged with this
-# host it is a program of its own (ol-desktop APP.olapp --package OUT).
+# silicon): linked with the pinned Wasmtime C API and bundled with GMP so
+# it runs without Homebrew. An app (.olapp) is the same file on every OS;
+# packaged with this host it is a program of its own (ol-desktop APP.olapp --package OUT).
 name: desktop-macos
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -14,6 +17,18 @@ jobs:
       - uses: actions/checkout@v4
 
       - run: brew install gmp pkg-config
+
+      - name: Install pinned Wasmtime C API (macOS arm64)
+        run: |
+          wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
+          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
+          echo "$wt_sha  wasmtime.tar.xz" | shasum -a 256 -c -
+          tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
+          echo "$wt_ver" > "$release/VERSION"
+          echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
 
       - uses: ocaml/setup-ocaml@v3
         with:

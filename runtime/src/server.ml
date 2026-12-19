@@ -16,40 +16,72 @@ open Oc_core
    every descriptor's again, so a change the bookkeeping missed costs at most
    a second. *)
 module Io = struct
-  external create : unit -> Unix.file_descr = "ol_ioset_create"
-  external set_ : Unix.file_descr -> Unix.file_descr -> int -> unit = "ol_ioset_set"
-  external wait_ : Unix.file_descr -> int -> int -> int array = "ol_ioset_wait"
+  type t
+  external create : unit -> t = "ol_ioset_create"
+  external set_ : t -> Unix.file_descr -> int -> int -> unit = "ol_ioset_set"
+  external wait_ : t -> int -> int -> int array = "ol_ioset_wait"
 
   let ep = lazy (create ())
   let cur : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 64
   let dirty : (Unix.file_descr, unit) Hashtbl.t = Hashtbl.create 64
+  let fd_to_tok : (Unix.file_descr, int) Hashtbl.t = Hashtbl.create 64
+  let tok_to_fd : (int, Unix.file_descr) Hashtbl.t = Hashtbl.create 64
+  let next_tok = ref 1
+
+  let token_of fd =
+    if not Sys.win32 then (Obj.magic fd : int)
+    else
+      match Hashtbl.find_opt fd_to_tok fd with
+      | Some t -> t
+      | None ->
+          let t = !next_tok in
+          incr next_tok;
+          Hashtbl.replace fd_to_tok fd t;
+          Hashtbl.replace tok_to_fd t fd;
+          t
+
   let touch fd = Hashtbl.replace dirty fd ()
 
   let set ?(force = false) fd want =
     let old = Option.value ~default:0 (Hashtbl.find_opt cur fd) in
     if force || old <> want then begin
-      set_ (Lazy.force ep) fd want;
+      let tok = token_of fd in
+      set_ (Lazy.force ep) fd tok want;
       if want = 0 then Hashtbl.remove cur fd else Hashtbl.replace cur fd want
     end
 
   (* before closing [fd]: the kernel drops it from the set, and so must [cur],
      since the number comes back as another descriptor *)
   let forget fd =
-    (try set_ (Lazy.force ep) fd 0 with _ -> ());
+    let tok_opt =
+      if not Sys.win32 then Some (Obj.magic fd : int)
+      else Hashtbl.find_opt fd_to_tok fd
+    in
+    Option.iter (fun tok -> try set_ (Lazy.force ep) fd tok 0 with _ -> ()) tok_opt;
     Hashtbl.remove cur fd;
-    Hashtbl.remove dirty fd
+    Hashtbl.remove dirty fd;
+    if Sys.win32 then
+      Option.iter (fun tok -> Hashtbl.remove fd_to_tok fd; Hashtbl.remove tok_to_fd tok) tok_opt
 
   (* the ready descriptors; iterate directly without intermediate list allocation *)
   let iter_wait ~max timeout_ms f =
     let a = wait_ (Lazy.force ep) max timeout_ms in
     let n = Array.length a / 2 in
     for i = 0 to n - 1 do
-      f (Obj.magic (Array.unsafe_get a (2 * i)) : Unix.file_descr) (Array.unsafe_get a ((2 * i) + 1))
+      let tok = Array.unsafe_get a (2 * i) in
+      let flags = Array.unsafe_get a ((2 * i) + 1) in
+      if not Sys.win32 then
+        f (Obj.magic tok : Unix.file_descr) flags
+      else
+        match Hashtbl.find_opt tok_to_fd tok with
+        | Some fd -> f fd flags
+        | None -> ()
     done
 
   let wait ~max timeout_ms : (Unix.file_descr * int) list =
-    let a = wait_ (Lazy.force ep) max timeout_ms in
-    List.init (Array.length a / 2) (fun i -> ((Obj.magic a.(2 * i) : Unix.file_descr), a.((2 * i) + 1)))
+    let acc = ref [] in
+    iter_wait ~max timeout_ms (fun fd flags -> acc := (fd, flags) :: !acc);
+    List.rev !acc
 end
 
 (* ---------- what the server is doing: metrics and logs ----------
@@ -372,9 +404,11 @@ let keeps_alive (req : request) (first_line_version : string) =
 
 type hconn = {
   hfd : Unix.file_descr;
+  tls : Ol_tls.conn option;
+  mutable tls_ready : bool;
   inb : Buffer.t; (* bytes read that are not a request yet *)
   mutable need_total : int; (* >0 once headers parsed and waiting for full body *)
-  mutable outq : string; (* reply bytes not written yet *)
+  mutable outq : string; (* reply bytes not written yet (encrypted if tls <> None) *)
   mutable keep : bool; (* stay open once the reply is written *)
   mutable phase : [ `Reading | `Busy | `Writing ];
   mutable since : float; (* when the phase began (or the first byte of a request came) *)
@@ -512,7 +546,14 @@ let send fd status headers body =
   Buffer.add_string b body;
   let bytes = Buffer.contents b in
   match conn with
-  | Some h -> h.outq <- (if h.outq = "" then bytes else h.outq ^ bytes); Io.touch fd
+  | Some h ->
+      let wire =
+        match h.tls with
+        | None -> bytes
+        | Some tc -> (try Ol_tls.encrypt tc bytes with Failure _ -> "")
+      in
+      h.outq <- (if h.outq = "" then wire else h.outq ^ wire);
+      Io.touch fd
   | None -> write_all fd bytes
 
 (* Done with a request on [fd]: its queued reply goes out, then the
@@ -1738,11 +1779,10 @@ let respond rid res : int * (string * string) list * string =
 (* 128 bits from the operating system's random source, as hex: an HTTP
    request's random(rid, hex) fact, for session tokens. Part of the event, so
    a recording replays the same bits. *)
-let urandom = lazy (open_in_bin "/dev/urandom")
 let hex_digits = "0123456789abcdef"
 
 let random_hex () =
-  let b = really_input_string (Lazy.force urandom) 16 in
+  let b = Ol_platform.random_bytes 16 in
   let out = Bytes.create 32 in
   for i = 0 to 15 do
     let v = Char.code (String.unsafe_get b i) in
@@ -1796,11 +1836,19 @@ let max_ws_inbuf = Websocket.max_payload + 65536
 let ws_write_timeout = 30.
 let ws_read_buf = Bytes.create 65536
 
+let ws_ping_secs =
+  match Option.bind (Sys.getenv_opt "OL_WS_PING_SECS") float_of_string_opt with
+  | Some x when Float.is_finite x && x >= 0. -> x
+  | _ -> 30.
+
 type ws = {
   fd : Unix.file_descr;
+  tls : Ol_tls.conn option;
   inbuf : Buffer.t;
   mutable outq : string;
   mutable out_since : float;
+  mutable last_rx : float;
+  mutable last_ping : float;
   frag : Buffer.t;
   mutable frag_op : int;
   mutable synced : bool; (* has had its snapshot of the shared state *)
@@ -1853,10 +1901,16 @@ let send_ws_raw c encoded =
   if encoded <> "" then
     match Hashtbl.find_opt conns c with
     | Some w when not w.closing ->
-        if String.length w.outq + String.length encoded > max_ws_outq then drop c
+        let wire =
+          match w.tls with
+          | None -> encoded
+          | Some tc -> (try Ol_tls.encrypt tc encoded with Failure _ -> "")
+        in
+        if wire = "" then ()
+        else if String.length w.outq + String.length wire > max_ws_outq then drop c
         else begin
           if w.outq = "" then w.out_since <- Unix.gettimeofday ();
-          w.outq <- (if w.outq = "" then encoded else w.outq ^ encoded);
+          w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
           ws_flush c w
         end
     | _ -> ()
@@ -1912,11 +1966,19 @@ let view_of st r c db =
   | Some (v, i) -> scoped (Lexer.intern r) (Lexer.intern v) i (Zint.z_of_int c) db
   | None -> db
 
-let ws_open ?(and_then = ignore) st fd key =
+let ws_open ?tls ?(and_then = ignore) st fd key =
   let c = next_rid st in
+  let now = Unix.gettimeofday () in
+  let resp = Websocket.handshake_response key in
+  let wire =
+    match tls with
+    | None -> resp
+    | Some tc -> (try Ol_tls.encrypt tc resp with Failure _ -> resp)
+  in
   let w =
-    { fd; inbuf = Buffer.create 256; outq = Websocket.handshake_response key;
-      out_since = Unix.gettimeofday (); frag = Buffer.create 64; frag_op = 1; synced = false; closing = false }
+    { fd; tls; inbuf = Buffer.create 256; outq = wire;
+      out_since = now; last_rx = now; last_ping = now;
+      frag = Buffer.create 64; frag_op = 1; synced = false; closing = false }
   in
   Hashtbl.replace conns c w;
   Hashtbl.replace ws_by_fd fd c;
@@ -2031,9 +2093,33 @@ let ws_read st c w =
   | exception _ -> drop c
   | 0 -> drop c
   | k -> (
-      if Buffer.length w.inbuf + k > max_ws_inbuf then drop c
+      let fed_ok =
+        match w.tls with
+        | None ->
+            if Buffer.length w.inbuf + k > max_ws_inbuf then false
+            else (Buffer.add_subbytes w.inbuf ws_read_buf 0 k; true)
+        | Some tc -> (
+            try
+              Ol_tls.feed tc ws_read_buf 0 k;
+              let rec drain_tls () =
+                match Ol_tls.read tc 65536 with
+                | Ol_tls.Data s ->
+                    if Buffer.length w.inbuf + String.length s > max_ws_inbuf then raise Exit
+                    else (Buffer.add_string w.inbuf s; drain_tls ())
+                | Ol_tls.Want_io -> ()
+                | Ol_tls.Eof -> raise Exit
+              in
+              drain_tls ();
+              let extra = Ol_tls.take_out tc in
+              if extra <> "" then (
+                w.outq <- (if w.outq = "" then extra else w.outq ^ extra);
+                ws_flush c w);
+              true
+            with Failure _ | Exit -> false)
+      in
+      if not fed_ok then drop c
       else begin
-        Buffer.add_subbytes w.inbuf ws_read_buf 0 k;
+        w.last_rx <- Unix.gettimeofday ();
         let rec frames () =
           if Hashtbl.mem conns c && Buffer.length w.inbuf > 0 then
             let cur = Buffer.contents w.inbuf in
@@ -2058,6 +2144,7 @@ let ws_read st c w =
                      send_ws_raw c (Websocket.encode ~opcode:8 "");
                      if w.outq = "" then drop c
                  | 9 -> send_ws_raw c (Websocket.encode ~opcode:10 f.payload)
+                 | 10 -> w.last_rx <- Unix.gettimeofday ()
                  | _ -> ());
                 frames ()
         in
@@ -2287,23 +2374,20 @@ let net_command (p : Elab.program) =
       (match n.Elab.net_stream with Some k -> jstr k | None -> "null")
       (match !limits with Some l -> max 1 (min l.vsize (1 lsl 20)) | None -> 1 lsl 20)
   in
-  let dir =
-    match Sys.getenv_opt "OL_PORTS" with
-    | Some d -> d
-    | None ->
-        let up = Filename.dirname in
-        Filename.concat (up (up (up (up (up Sys.executable_name))))) "runtime/ports"
-  in
-  (* in a sandbox, the secrets the operator gave, each for its host: the port
-     checks them too *)
-  let grants =
-    if not !Elab.sandbox then ""
+  let script = Ol_assets.olnet_path () in
+  let py = Ol_assets.python_executable () in
+  let contracts_json = "{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}" in
+  let grants_opt =
+    if not !Elab.sandbox then None
     else
-      " "
-      ^ Filename.quote
-          ("{" ^ String.concat "," (List.map (fun (k, h) -> jstr k ^ ":" ^ jstr (String.lowercase_ascii h)) (Option.value ~default:[] !Elab.secret_grants)) ^ "}")
+      Some
+        ("{"
+         ^ String.concat ","
+             (List.map (fun (k, h) -> jstr k ^ ":" ^ jstr (String.lowercase_ascii h))
+                (Option.value ~default:[] !Elab.secret_grants))
+         ^ "}")
   in
-  "python3 " ^ Filename.quote (Filename.concat dir "olnet.py") ^ " " ^ Filename.quote ("{" ^ String.concat "," (List.map msg p.Elab.nets) ^ "}") ^ grants
+  (py, script, contracts_json, grants_opt)
 
 let start_ports (p : Elab.program) ~dir =
   (* the platform's other ports ("%blobs", "%access") are provided by the
@@ -2311,8 +2395,8 @@ let start_ports (p : Elab.program) ~dir =
   List.iter
     (fun (name, cmd) ->
       if cmd <> "%net" && String.length cmd > 0 && cmd.[0] = '%' then begin
-        Printf.eprintf "port %s: %s is a port of the Cloudflare host (ol build cloudflare); ol run does not provide it
-" name cmd;
+        Printf.eprintf "port %s: %s is a port of the Cloudflare host (ol build cloudflare); ol run does not provide it\n"
+          name cmd;
         exit 1
       end)
     p.Elab.externs;
@@ -2322,9 +2406,20 @@ let start_ports (p : Elab.program) ~dir =
         let in_r, in_w = Unix.pipe ~cloexec:true () in
         let out_r, out_w = Unix.pipe ~cloexec:true () in
         let shown = if name = "%net" then "the net port (" ^ String.concat ", " (List.map (fun n -> n.Elab.net_name) p.Elab.nets) ^ ")" else cmd in
-        let cmd = if name = "%net" then net_command p else cmd in
         let pid =
-          Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
+          if name = "%net" then
+            let py, script, contracts_json, grants_opt = net_command p in
+            let argv =
+              match grants_opt with
+              | None -> [| py; script; contracts_json |]
+              | Some g -> [| py; script; contracts_json; g |]
+            in
+            Unix.create_process py argv in_r out_w Unix.stderr
+          else if Sys.win32 then
+            let comspec = Option.value ~default:"cmd.exe" (Sys.getenv_opt "COMSPEC") in
+            Unix.create_process comspec [| comspec; "/c"; "cd /d " ^ Filename.quote dir ^ " && " ^ cmd |] in_r out_w Unix.stderr
+          else
+            Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
         in
         Unix.close in_r;
         Unix.close out_w;
@@ -2446,19 +2541,27 @@ let serve_worker (p : Elab.program) ~host ~port ~key ~workers =
   let pool = if workers > 1 && Pool.available then Some (Pool.create workers) else None in
   (* the outcomes of a tick on state [before] *)
   let ok before inputs state' out = violations p ~before inputs state' out = [] in
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Ol_platform.ignore_sigpipe ();
   Remote.serve_worker p ~host ~port ~key ~pool ~step:(fun s inp ->
     if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
     else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
-let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_workers = []) ?worker_key (p : Elab.program) ~port ~db_path ~client =
+let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(workers = 1) ?(remote_workers = []) ?worker_key (p : Elab.program) ~port ~db_path ~client =
   Gcconf.apply ();
   check_platform p;
+  let tls_ctx =
+    match tls with
+    | None -> None
+    | Some (cert, key) -> (
+        try Some (Ol_tls.create_ctx ~cert ~key)
+        with Failure msg -> Printf.eprintf "%s\n%!" msg; exit 2)
+  in
   let st =
     try load_state p ~db_path
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  Ol_platform.ignore_sigpipe ();
+  Ol_platform.install_shutdown_handlers ();
   (match !sandbox_limits with
    | Some l when !Elab.sandbox ->
        let refuse msg = Printf.printf "%s; a sandbox does not run it\n%!" msg; exit 1 in
@@ -2499,20 +2602,10 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
       pool := Some (Pool.create workers);
       Option.iter (fun key -> Remote.connect ~key p remote_workers) worker_key;
       Printf.printf "parallel ticks: up to %d at once (%s)\n%!" workers
-        (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial");
-      Sys.set_signal Sys.sigterm
-        (Sys.Signal_handle
-           (fun _ ->
-             Printf.printf
-               "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
-               !batches_n !committed_n !patched_n !rerun_n;
-             gen_report ();
-             exit 0))
+        (if p.Elab.pspec = [] then "Parallel.commit_serial" else "across partitions: Partition.sched_serial")
     end
     else Printf.printf "parallel ticks need OCaml 5; running one tick at a time\n%!"
   end;
-  if Cur.gen st.cur <> None && !pool = None then
-    Sys.set_signal Sys.sigterm (Sys.Signal_handle (fun _ -> gen_report (); exit 0));
   install_sharing st;
   start_ports st.program ~dir;
   List.iter (fun ph -> Io.touch ph.from_h) !ports;
@@ -2535,11 +2628,13 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
     match client with
     | None -> []
     | Some c ->
-        let js = Filename.concat (Filename.dirname Sys.executable_name) "../web/olweb.bc.js" in
-        if not (Sys.file_exists js) then begin
-          Printf.eprintf "ol.js is missing (expected at %s); build the runtime first\n" js;
-          exit 1
-        end;
+        let js =
+          match Ol_assets.find_web_file "olweb.bc.js" with
+          | Some p -> p
+          | None ->
+              Printf.eprintf "ol.js (olweb.bc.js) is missing; build the web runtime or set OL_WEB_DIR\n";
+              exit 1
+        in
         let read f =
           let ic = open_in_bin f in
           let s = really_input_string ic (in_channel_length ic) in
@@ -2547,22 +2642,29 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
           s
         in
         (* the page renderer, for clients that draw their page with node facts *)
-        let dom = Filename.concat (Filename.dirname js) "ol_dom.js" in
+        let dom = Ol_assets.find_web_file "ol_dom.js" in
         let asset ?gz path ctype body =
           (path, (ctype, body, Option.map read gz, "\"" ^ Digest.to_hex (Digest.string body) ^ "\""))
         in
-        let gz = js ^ ".gz" in
+        let gz =
+          match Ol_assets.find_web_file "olweb.bc.js.gz" with
+          | Some p -> Some p
+          | None ->
+              let side = js ^ ".gz" in
+              if Sys.file_exists side then Some side else None
+        in
         let art = client_artifact c in
         let olc = Olart.encode art in
-        [ asset ?gz:(if Sys.file_exists gz then Some gz else None) "/ol.js" "text/javascript; charset=utf-8" (read js);
+        [ asset ?gz "/ol.js" "text/javascript; charset=utf-8" (read js);
           asset "/client.olc" "text/plain; charset=utf-8" olc;
           (* the plans ol.js would build from it, built here once (Olart.plan_blob) *)
           asset "/client.plan" "text/plain; charset=utf-8" (Olart.plan_blob olc art) ]
         (* in a sandbox, it is told so: its URLs may then only lead back here *)
-        @ (if Sys.file_exists dom then
-             [ asset "/ol-dom.js" "text/javascript; charset=utf-8"
-                 ((if !Elab.sandbox then "var OL_SANDBOX = true;\n" else "") ^ read dom) ]
-           else [])
+        @ (match dom with
+           | Some dom_path ->
+               [ asset "/ol-dom.js" "text/javascript; charset=utf-8"
+                   ((if !Elab.sandbox then "var OL_SANDBOX = true;\n" else "") ^ read dom_path) ]
+           | None -> [])
         (* the client's widgets: custom elements, loaded by ol-dom.js before it draws *)
         @
         let cdir = match p.Elab.client_file with Some (f, _) -> Filename.concat dir (Filename.dirname f) | None -> dir in
@@ -2576,24 +2678,31 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
         @ [ asset "/widgets.json" "application/json" ("[" ^ String.concat "," (List.map (fun u -> Printf.sprintf "%S" u) urls) ^ "]") ]
   in
   let assets = ref (make_assets client) in
-  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt sock Unix.SO_REUSEADDR true;
-  Unix.bind sock (Unix.ADDR_INET (Unix.inet_addr_any, port));
-  Unix.listen sock 64;
-  Unix.set_nonblock sock;
-  Printf.printf "listening on http://localhost:%d\n%!" port;
+  let sock =
+    try Ol_platform.listen_socket ~host:bind ~port ()
+    with
+    | Failure msg -> Printf.eprintf "%s\n%!" msg; exit 2
+    | Unix.Unix_error (e, fn, _) -> Printf.eprintf "%s(%s:%d): %s\n%!" fn bind port (Unix.error_message e); exit 1
+  in
+  let scheme = if tls_ctx <> None then "https" else "http" in
+  let host_port = Ol_platform.format_host_port bind port in
+  Printf.printf "listening on %s://%s\n%!" scheme host_port;
   (match Cur.gen st.cur with
    | Some kd ->
        Printf.printf "generated code: ticks run through the compiled module (%s)%s\n%!"
          (match kd with KH -> "tables updated in place" | KM -> "strata skipped when unchanged" | KW -> "strata skipped when unchanged, in place" | KD -> "strata skipped when unchanged, state kept as base and overlays" | KA -> "strata skipped when unchanged, state kept as base and overlays, aggregates kept in stores" | KAK -> "strata skipped when unchanged, state kept as base and overlays, aggregates and pages maintained" | KK -> "strata skipped when unchanged, state kept as base and overlays, pages kept as ordered lists" | KC -> "carried tables")
          (if gen_checking && not !Elab.sandbox then ", each checked against ist_tick" else "")
    | None -> if Gir_hook.enabled then Printf.printf "generated code: no compiled module for this program; ticks run as usual\n%!");
-  if dev <> None then Printf.printf "dev tools: http://localhost:%d/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" port;
+  if dev <> None then Printf.printf "dev tools: %s://%s/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" scheme host_port;
   (* A request read whole from its connection (hconns): answered here, or as
      a tick, whose reply goes out once it is committed. *)
   let http fd (req : request option) =
     try
       match req with
+      | Some req when req.meth = "GET" && req.target = "/_ol/healthz" ->
+          send fd 200 [ ("Content-Type", "application/json"); ("Cache-Control", "no-store") ]
+            (Printf.sprintf "{\"status\":\"ok\",\"version\":%S,\"ticks\":%d}\n" Olart.version st.ticks);
+          release fd
       | Some req
         when !Metrics.enabled && req.target = "/_ol/metrics"
              && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
@@ -2692,11 +2801,16 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
               (* Keep the socket non-blocking so a stalled client cannot freeze the loop. *)
-              (match Hashtbl.find_opt hconns fd with
-               | Some h -> total_inbuf := max 0 (!total_inbuf - Buffer.length h.inb); Buffer.reset h.inb
-               | None -> ());
+              let ws_tls =
+                match Hashtbl.find_opt hconns fd with
+                | Some h ->
+                    total_inbuf := max 0 (!total_inbuf - Buffer.length h.inb);
+                    Buffer.reset h.inb;
+                    h.tls
+                | None -> None
+              in
               Hashtbl.remove hconns fd;
-              ws_open st fd key ~and_then:(fun c ->
+              ws_open ?tls:ws_tls st fd key ~and_then:(fun c ->
                   if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
           | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; release fd)
       | Some req -> handle st fd req
@@ -2714,13 +2828,54 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
     let rec go () =
       match Unix.read h.hfd http_read_buf 0 16384 with
       | 0 -> `Eof
-      | k ->
-          if !total_inbuf + k > max_total_inbuf then `Over
-          else begin
-            Buffer.add_subbytes h.inb http_read_buf 0 k;
-            total_inbuf := !total_inbuf + k;
-            if Buffer.length h.inb > max_head + max_body then `More else go ()
-          end
+      | k -> (
+          match h.tls with
+          | None ->
+              if !total_inbuf + k > max_total_inbuf then `Over
+              else begin
+                Buffer.add_subbytes h.inb http_read_buf 0 k;
+                total_inbuf := !total_inbuf + k;
+                if Buffer.length h.inb > max_head + max_body then `More else go ()
+              end
+          | Some tc -> (
+              try
+                Ol_tls.feed tc http_read_buf 0 k;
+                if not h.tls_ready then begin
+                  match Ol_tls.handshake tc with
+                  | `Done ->
+                      h.tls_ready <- true;
+                      let out = Ol_tls.take_out tc in
+                      if out <> "" then (h.outq <- (if h.outq = "" then out else h.outq ^ out); hconn_flush h)
+                  | `Want_io ->
+                      let out = Ol_tls.take_out tc in
+                      if out <> "" then (h.outq <- (if h.outq = "" then out else h.outq ^ out); hconn_flush h)
+                end;
+                let eof = ref false and over = ref false in
+                if h.tls_ready && Hashtbl.mem hconns h.hfd then begin
+                  let rec drain_plain () =
+                    match Ol_tls.read tc 16384 with
+                    | Ol_tls.Data s ->
+                        let n = String.length s in
+                        if !total_inbuf + n > max_total_inbuf then over := true
+                        else begin
+                          Buffer.add_string h.inb s;
+                          total_inbuf := !total_inbuf + n;
+                          if Buffer.length h.inb <= max_head + max_body then drain_plain ()
+                        end
+                    | Ol_tls.Want_io -> ()
+                    | Ol_tls.Eof -> eof := true
+                  in
+                  drain_plain ();
+                  let out = Ol_tls.take_out tc in
+                  if out <> "" && Hashtbl.mem hconns h.hfd then (
+                    h.outq <- (if h.outq = "" then out else h.outq ^ out);
+                    hconn_flush h)
+                end;
+                if !over then `Over
+                else if !eof && Buffer.length h.inb = 0 then `Eof
+                else if Buffer.length h.inb > max_head + max_body then `More
+                else go ()
+              with Failure _ -> `Eof))
       | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> `More
       | exception Unix.Unix_error _ -> `Eof
     in
@@ -2728,8 +2883,10 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
     match go () with
     | `Eof | `Over -> hconn_close h
     | `More ->
-        if was_empty && Buffer.length h.inb > 0 then h.since <- Unix.gettimeofday ();
-        hconn_try h
+        if Hashtbl.mem hconns h.hfd then begin
+          if was_empty && Buffer.length h.inb > 0 then h.since <- Unix.gettimeofday ();
+          if h.tls_ready then hconn_try h
+        end
   (* a whole request in the buffer: handle it without O(N^2) re-copying while
      accumulating a large body *)
   and hconn_try (h : hconn) =
@@ -2790,9 +2947,21 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
            | `Reading when Buffer.length h.inb = 0 && now -. h.since > 30. -> hconn_close h
            | `Writing when now -. h.since > 30. -> hconn_close h
            | _ -> ());
-    (* Drop stalled WebSocket writers whose outbound buffer did not drain in time. *)
-    Hashtbl.fold (fun c w acc -> if w.outq <> "" && now -. w.out_since > ws_write_timeout then c :: acc else acc) conns []
-    |> List.iter drop
+    (* Drop stalled WebSocket writers and send server ping keepalives. *)
+    Hashtbl.fold
+      (fun c w acc ->
+        if w.outq <> "" && now -. w.out_since > ws_write_timeout then (`Drop c) :: acc
+        else if ws_ping_secs > 0. && not w.closing then
+          if now -. w.last_rx >= (2. *. ws_ping_secs) +. 10. then (`Drop c) :: acc
+          else if now -. w.last_rx >= ws_ping_secs && now -. w.last_ping >= ws_ping_secs then (`Ping (c, w)) :: acc
+          else acc
+        else acc)
+      conns []
+    |> List.iter (function
+         | `Drop c -> drop c
+         | `Ping (c, w) ->
+             w.last_ping <- now;
+             send_ws_raw c (Websocket.encode ~opcode:9 ""))
   in
   (* A program that declares clock(rid) gets a tick every second, and every
      tick has its time (time(rid, ms)). *)
@@ -2884,7 +3053,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
   in
   let wants fd =
     match kind_of fd with
-    | `Http h -> (if h.phase = `Reading then 1 else 0) lor if h.outq <> "" then 2 else 0
+    | `Http h -> (if h.phase = `Reading || not h.tls_ready then 1 else 0) lor if h.outq <> "" then 2 else 0
     | `Ws c ->
         (match Hashtbl.find_opt conns c with
          | Some w -> (if w.closing then 0 else 1) lor (if w.outq <> "" then 2 else 0)
@@ -2900,7 +3069,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
   in
   let again = ref [] and next_full = ref 0. in
   Io.touch sock;
-  while true do
+  while not (Ol_platform.shutdown_requested ()) do
     dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
     if clock () && Unix.gettimeofday () >= !next_clock then begin
@@ -2933,12 +3102,12 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
       (fun fd ->
         Io.set fd (wants fd);
         match Hashtbl.find_opt hconns fd with
-        | Some h when h.phase = `Reading && Buffer.length h.inb > 0 -> again := fd :: !again
+        | Some h when h.phase = `Reading && h.tls_ready && Buffer.length h.inb > 0 -> again := fd :: !again
         | _ -> ())
       touched;
-    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else -1. in
-    let timeout = if dev <> None then (if timeout < 0. then 0.3 else Float.min timeout 0.3) else timeout in
-    let timeout = let f = Float.max 0. (!next_full -. Unix.gettimeofday ()) in if timeout < 0. then f else Float.min timeout f in
+    let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else 0.25 in
+    let timeout = if dev <> None then Float.min timeout 0.25 else Float.min timeout 0.25 in
+    let timeout = let f = Float.max 0. (!next_full -. Unix.gettimeofday ()) in Float.min timeout f in
     let timeout = if !again <> [] then 0. else timeout in
     Io.iter_wait ~max:1024 (int_of_float (Float.ceil (timeout *. 1000.)))
       (fun fd flags ->
@@ -2953,10 +3122,12 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
                 else begin
                   (try Unix.set_nonblock c with _ -> ());
                   (try Unix.setsockopt c Unix.TCP_NODELAY true with _ -> ());
+                  let h_tls = Option.map Ol_tls.create_conn tls_ctx in
                   Hashtbl.replace hconns c
-                    { hfd = c; inb = Buffer.create 1024; need_total = 0; outq = ""; keep = true; phase = `Reading;
+                    { hfd = c; tls = h_tls; tls_ready = (h_tls = None); inb = Buffer.create 1024;
+                      need_total = 0; outq = ""; keep = true; phase = `Reading;
                       since = Unix.gettimeofday ();
-                      local = (match addr with Unix.ADDR_INET (a, _) -> a = Unix.inet_addr_loopback || a = Unix.inet6_addr_loopback | Unix.ADDR_UNIX _ -> true) };
+                      local = (match addr with Unix.ADDR_INET (a, _) -> Ol_platform.is_loopback_addr a | Unix.ADDR_UNIX _ -> true) };
                   Io.touch c
                 end;
                 accept_all ()
@@ -2966,7 +3137,7 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
         | `None -> Io.set fd 0
         | `Http h ->
             if flags land 2 <> 0 && Hashtbl.mem hconns h.hfd && h.outq <> "" then hconn_flush h;
-            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && h.phase = `Reading then hconn_read h
+            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && (h.phase = `Reading || not h.tls_ready) then hconn_read h
         | `Port h -> (
               match Unix.read fd port_read_buf 0 65536 with
               | 0 | (exception _) ->
@@ -3003,4 +3174,56 @@ let serve ?dev ?record ?admitted_bounds ?(dir = ".") ?(workers = 1) ?(remote_wor
                  if flags land 2 <> 0 && w.outq <> "" then ws_flush c w;
                  if flags land 1 <> 0 && Hashtbl.mem conns c && not w.closing then ws_read st c w
              | _ -> ()))
-  done
+  done;
+  (* Graceful shutdown: stop accepting, drain in-flight ticks & replies,
+     notify WebSockets, terminate child ports, and checkpoint/close SQLite. *)
+  Io.forget sock;
+  (try Unix.close sock with _ -> ());
+  drain st;
+  Hashtbl.iter (fun _ h -> h.keep <- false) hconns;
+  Hashtbl.fold (fun c _ acc -> c :: acc) conns []
+  |> List.iter (fun c ->
+       match Hashtbl.find_opt conns c with
+       | Some w ->
+           w.closing <- true;
+           let frame = Websocket.encode ~opcode:8 "" in
+           let wire = match w.tls with None -> frame | Some tc -> (try Ol_tls.encrypt tc frame with Failure _ -> "") in
+           if wire <> "" then w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
+           ws_flush c w
+       | None -> ());
+  let drain_until = Unix.gettimeofday () +. 2.0 in
+  while (Hashtbl.length hconns > 0 || Hashtbl.length conns > 0) && Unix.gettimeofday () < drain_until do
+    let pending = ref false in
+    Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
+    |> List.iter (fun (h : hconn) -> if h.outq <> "" then (pending := true; hconn_flush h) else hconn_close h);
+    Hashtbl.fold (fun c w acc -> (c, w) :: acc) conns []
+    |> List.iter (fun (c, w) -> if w.outq <> "" then (pending := true; ws_flush c w) else drop c);
+    if !pending then Unix.sleepf 0.01
+  done;
+  Hashtbl.fold (fun _ h acc -> h :: acc) hconns [] |> List.iter hconn_close;
+  Hashtbl.fold (fun c _ acc -> c :: acc) conns [] |> List.iter drop;
+  (match !prover with
+   | Some (pid, pfd, _) ->
+       (try Unix.kill pid Sys.sigkill with _ -> ());
+       (try ignore (Unix.waitpid [ Unix.WNOHANG ] pid) with _ -> ());
+       Io.forget pfd;
+       (try Unix.close pfd with _ -> ());
+       prover := None
+   | None -> ());
+  List.iter
+    (fun ph ->
+      Io.forget ph.from_h;
+      (try Unix.close ph.to_h with _ -> ());
+      (try Unix.close ph.from_h with _ -> ());
+      if not Sys.win32 then (try Unix.kill ph.ppid Sys.sigterm with _ -> ());
+      (try ignore (Unix.waitpid [ Unix.WNOHANG ] ph.ppid) with _ -> ()))
+    !ports;
+  ports := [];
+  if !pool <> None then
+    Printf.printf
+      "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
+      !batches_n !committed_n !patched_n !rerun_n;
+  gen_report ();
+  Option.iter Storage.close st.store;
+  st.store <- None;
+  Printf.printf "server stopped cleanly\n%!"

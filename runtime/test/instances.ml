@@ -101,7 +101,27 @@ overflow(r, 4611686018427387903 + r) :- request(r, "GET", "/overflow").
     ignore (run a 9); I.close a;
     let b = make ~db_path:path 40 in
     require (value (run b 0) = 9) "private persistence did not survive eviction";
-    I.close b);
+    I.close b;
+    (* Upgrade schema on wake: Instance.create must invoke Server.migrate automatically. *)
+    let src_v2 = {|
+always counter(n, _) => n >= 0 && n <= 1000.
+always old_counter(n) => n >= 0 && n <= 1000.
+input request(rid: int, method: str, path: str)
+input old_counter(n: int) from stored counter
+key old_counter().
+state counter(n: int, tag: str) { key (). }
+output observed(rid: int, n: int) { key rid. }
+next counter(n, "migrated") :- old_counter(n).
+next counter(n, tag) :- counter(n, tag), not old_counter(_).
+observed(r, n) :- request(r, _, _), counter(n, _).
+|} in
+    let p_v2 = Elab.compile ~file:"instances_v2.ol" src_v2 in
+    let init_v2 () = match Girwasm.register_server ~sandbox:true p_v2.prog max_int with Ok () -> () | Error e -> failwith e in
+    let migrated = I.create ~initialize:init_v2 ~db_path:path
+      ~identity:{tenant="tenant-40";deployment="v2"}
+      ~limits ~tick_limit:1_000_000_000_000 p_v2 in
+    require (value (run migrated 0) = 9) "Instance.create did not migrate stored state on wake";
+    I.close migrated);
   let path = Filename.temp_file "ol-instance-trap-" ".sqlite" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
     let initialize () =

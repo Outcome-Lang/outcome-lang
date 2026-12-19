@@ -17,8 +17,20 @@ let read f = let ic = open_in_bin f in let s = really_input_string ic (in_channe
 (* the build tree's _build/default, from where this ol runs *)
 let build_root () =
   match Sys.getenv_opt "OL_BUILD_ROOT" with
-  | Some d -> d
-  | None -> Filename.dirname (Filename.dirname Sys.executable_name)
+  | Some d when d <> "" -> d
+  | _ ->
+      let exe = try Unix.realpath Sys.executable_name with _ -> Sys.executable_name in
+      let base = Filename.dirname (Filename.dirname exe) in
+      if Sys.file_exists (Filename.concat (Filename.concat base "gen") "rt.ml") then base
+      else
+        let rec walk d n =
+          let c = Filename.concat d "runtime/_build/default" in
+          if Sys.file_exists (Filename.concat (Filename.concat c "gen") "rt.ml") then Some c
+          else
+            let p = Filename.dirname d in
+            if n <= 0 || p = d then None else walk p (n - 1)
+        in
+        Option.value ~default:base (walk (Filename.dirname exe) 6)
 
 (* every library's compiled interfaces under the build tree *)
 let include_dirs root =

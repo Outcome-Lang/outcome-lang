@@ -20,9 +20,9 @@ OLR=1 dune test olr           # the renderer on small pages, against what a brow
 What is here is the renderer as a program, its checks, and a bench that
 replays recorded ticks through it (`../olrwasm`, the Wasm backend with the
 experimental incremental switches of
-`docs/archive/research/wasm_incremental_experiment.md`). The window that
-draws what it computes (a Direct2D rasterizer and the `--native` mode of
-ol-desktop) is on the branch `codex/renderer-nativegen`, not here.
+`docs/archive/research/wasm_incremental_experiment.md`). The native
+Direct2D window rasterizer (`--native` mode of `ol-desktop`) is experimental
+and not part of the main release host yet.
 
 ## The pieces
 
@@ -126,9 +126,8 @@ keys it infers (one best rank per element and property, one depth per box,
 
 ## How fast
 
-The current opt-in native-generation experiment and its reproduction steps
-are in [native_renderer_experiment.md](https://github.com/the-rooster/outcome-lang/blob/6ade3550a5e75ecfc116296154c1b7e30a4d700c/research_notes/native_renderer_experiment.md).
-It preserves outputs on 655 recorded ticks and reduces several replay
+An opt-in native-generation experiment was prototyped separately:
+it preserves outputs on 655 recorded ticks and reduces several replay
 totals substantially, but steady hover still regresses. A 52-step desktop
 pilot measured History rendering at 87 ms and Jump at 37 ms, versus about
 6 ms each for WebView2. Those are offscreen boundary proxies from one pilot,
@@ -146,7 +145,7 @@ dithered gradients, wide (CJK, emoji) characters in terminals, and widgets
 other than terminals. Only Windows has a native window so far.
 
 Drawn as a browser draws them (checked box by box against Chromium on
-terminol's screens: `vis_geo.sh` in the session notes): linear and radial
+terminol's screens): linear and radial
 gradients, blurred box shadows, inset rings, dashed and dotted borders, font
 weights (a variable font's exact weight) and italic, letter spacing, margins
 that collapse (between siblings, through a box's bottom, through empty

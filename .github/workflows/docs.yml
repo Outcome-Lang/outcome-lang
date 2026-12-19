@@ -1,0 +1,73 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'std/**'
+      - 'runtime/play/**'
+      - 'runtime/web/ol-dom.js'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libgmp-dev pkg-config
+      - name: Install pinned Binaryen (for wasm_of_ocaml)
+        run: |
+          ver="123"
+          sha="e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe"
+          cd "$RUNNER_TEMP"
+          tarball="binaryen-version_${ver}-x86_64-linux.tar.gz"
+          curl -fsSL --retry 3 -o "$tarball" "https://github.com/WebAssembly/binaryen/releases/download/version_${ver}/${tarball}"
+          echo "$sha  $tarball" | sha256sum -c -
+          tar -xzf "$tarball"
+          echo "$RUNNER_TEMP/binaryen-version_${ver}/bin" >> "$GITHUB_PATH"
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+      - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js wasm_of_ocaml-compiler.6.4.1
+      - name: Build interactive Wasm + JS playground
+        run: opam exec -- bash docs/build.sh --native
+      - name: Verify every docs example against the built playground
+        run: |
+          node docs/test.mjs
+          OL_PLAY_JS="$PWD/docs/play/olplay.bc.js" node --test docs/*.test.mjs
+      - name: Stage GitHub Pages site
+        run: |
+          python3 -m pip install --quiet markdown
+          python3 scripts/build-docs-site.py _site
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -4,8 +4,28 @@
   "description": "Language support for outcome-lang (.ol): diagnostics from the verified compiler, hover, navigation, completion.",
   "version": "0.1.0",
   "publisher": "outcome-lang",
-  "license": "UNLICENSED",
-  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/the-rooster/outcome-lang.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/the-rooster/outcome-lang#readme",
+  "bugs": {
+    "url": "https://github.com/the-rooster/outcome-lang/issues"
+  },
+  "keywords": [
+    "outcome-lang",
+    "ol",
+    "declarative",
+    "formal-verification",
+    "rocq",
+    "datalog",
+    "lsp"
+  ],
+  "bin": {
+    "outcome-lang-lsp": "./dist/server.js"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -20,7 +40,7 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc -p .",
     "test": "node esbuild.mjs && node dist/test/run.js",
-    "package": "node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository --skip-license"
+    "package": "node esbuild.mjs --production && vsce package --no-dependencies"
   },
   "dependencies": {
     "vscode-languageclient": "9.0.1",
@@ -159,7 +179,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: run the built compiler in the Docker image selected by the checkout's `ol.sh` (normally `ol-dev:par`)."
+          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: use `ol` on `PATH` if available, else run the built compiler in the checkout (or via Docker `ol.sh`)."
         },
         "outcomeLang.compiler.root": {
           "type": "string",

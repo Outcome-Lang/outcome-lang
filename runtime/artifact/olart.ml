@@ -12,6 +12,7 @@
    any text survives. *)
 
 module C = Oc_core
+let version = Version.current
 
 type t = {
   prog : C.prog;

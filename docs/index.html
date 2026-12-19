@@ -764,7 +764,7 @@ page {
 
 <section id="modules">
   <h3>Modules</h3>
-  <p><code>use "file.ol".</code> brings in another file's declarations. The standard modules live in <code>std/</code>: <code>std/text.ol</code> (<code>squash</code>, <code>plural</code>, <code>lines</code>, …), <code>std/lists.ol</code>, <code>std/money.ol</code>, <code>std/ws.ol</code>, and <code>std/ratelimit.ol</code>. A module with parameters is used as an instance, a named copy with its own state, given the relations and values it needs:</p>
+  <p><code>use "file.ol".</code> brings in another file's declarations. The eleven standard modules live in <code>std/</code>: <code>std/text.ol</code> (<code>squash</code>, <code>plural</code>, <code>lines</code>, …), <code>std/lists.ol</code>, <code>std/money.ol</code>, <code>std/ws.ol</code>, <code>std/ratelimit.ol</code>, <code>std/json.ol</code>, <code>std/desktop.ol</code>, <code>std/headless.ol</code>, <code>std/term.ol</code>, <code>std/highlight.ol</code>, and <code>std/codestyles.ol</code> (see <a href="library.md">the library map</a>). A module with parameters is used as an instance, a named copy with its own state, given the relations and values it needs:</p>
   <figure class="ol" data-name="modules">
 <script type="text/x-ol">
 use "std/text.ol".
@@ -802,7 +802,8 @@ time(71000); sign(1, "ada lovelace")
     <li>The runner gives each tick the next id, starting at 101. A server numbers ticks from its clock, but in the same way: ids only grow, and never meet the small ids of <code>init</code> facts. The runner gives <code>tick</code> automatically. You write <code>time</code>, <code>clock</code> and messages yourself, at most one message per tick, as the platform delivers them.</li>
     <li>Pages drawn from facts are rendered by the real <code>ol-dom.js</code>, in a sandboxed frame, and messages a client sends to its server are shown in the trace instead of sent.</li>
   </ul>
-  <p>To build the page yourself: <code>bash docs/build.sh</code>, then serve <code>docs/</code> over HTTP (for example <code>python -m http.server -d docs</code>). <code>node docs/test.mjs</code> checks that every example on this page compiles, fails or runs as the page says it does.</p>
+  <p>To build the page yourself: <code>bash docs/build.sh --native</code> (or <code>bash docs/build.sh</code> with Docker), then serve <code>docs/</code> over HTTP (for example <code>python3 -m http.server -d docs</code>). <code>node docs/test.mjs</code> checks that every example on this page compiles, fails or runs as the page says it does.</p>
+  <p>Ready to run natively on Linux, macOS, or Windows? Start with <a href="install.md">Install</a>, <a href="guide.md">First App</a>, <a href="cli.md">CLI Reference</a>, <a href="language.md">Language Reference</a>, <a href="artifact-certificates.md">WASM Artifact Certificates</a>, <a href="proof-stack.html">OL Proof Stack</a>, and <a href="runtime-paths.html">OL Runtime Paths</a>.</p>
 </div>
 
 </main>

@@ -30,7 +30,7 @@
     "declaration": {
       "patterns": [
         {
-          "match": "^\\s*\\b(checked)(?=\\s+(key|answers)\\b)",
+          "match": "^\\s*\\b(checked)(?=\\s+(key|answers|always|[A-Za-z_][A-Za-z0-9_]*\\s*\\())",
           "name": "storage.modifier.checked.ol"
         },
         {

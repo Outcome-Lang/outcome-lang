@@ -1,3 +1,9 @@
 (executables
  (names rules_gen codec_gen)
+ (modules rules_gen codec_gen)
  (libraries compiler-libs.common))
+
+(executable
+ (name identity_gen)
+ (modules identity_gen)
+ (libraries digestif.c))

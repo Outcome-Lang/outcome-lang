@@ -6,7 +6,7 @@
 open Parsetree
 module Set = Set.Make(String)
 let boundaries = ["cg_expr", "_cert_expr"; "cg_rule", "_cert_rule"; "cexp0", "_cert_wasm"]
-let roots = ["cg_expr"; "cg_rule"; "gen"; "cexp0"; "compile_tick"]
+let roots = ["cg_expr"; "cg_rule"; "gen"; "genh_checked"; "cexp0"; "compile_tick"; "compile_carried"]
 let parse_expr s = Parse.expression (Lexing.from_string s)
 let () =
   let ic = open_in Sys.argv.(1) in

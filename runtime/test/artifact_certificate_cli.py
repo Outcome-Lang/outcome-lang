@@ -150,4 +150,77 @@ response(rid, 200, "text/plain", show(votes(path, 1))) :- request(rid, _, path).
         run([ol, "gen", "wasm", str(histogram), str(hw), "--sandbox", "--strict", "--memory-mib", "16", *bounds],
             timeout=120)
         run([verify, str(hw), "--sandbox", "--memory-limit-mib", "16", *bounds], why="1 keys, 1 answers")
-print("artifact certificate CLI: portable verification, tampering, recomputed hashes and deterministic issuance checked")
+
+    # Carried-state cross-tick certificate: ol gen wasm --carried + olverify + ol run --cert
+    import socket, time, urllib.request, signal
+    counter_src = '''input request(rid: int, method: str, path: str)
+state counter(n: int) { key (). init (0). }
+output response(rid: int, status: int, ctype: str, body: str) { key rid. }
+always counter(n) => n >= 0 && n <= 1000.
+always next counter(n) => counter(n) || request(_, "POST", "/inc").
+answers request(rid) by response(rid).
+next counter(n + 1) :- counter(n), request(_, "POST", "/inc"), n < 1000.
+next counter(n) :- counter(n), not request(_, "POST", "/inc").
+next counter(n) :- counter(n), request(_, "POST", "/inc"), n >= 1000.
+response(rid, 200, "text/plain", show(n)) :- request(rid, _, _), counter(n).
+response(rid, 200, "text/plain", "0") :- request(rid, _, _), not counter(_).
+'''
+    c_src, c_wasm = root / "counter.ol", root / "counter.wasm"
+    c_src.write_text(counter_src)
+    cout = run([ol, "gen", "wasm", str(c_src), str(c_wasm), "--carried", "--sandbox", "--strict"])
+    assert "ol-carried-proved-v1" in cout, cout
+    if shutil.which("wasm-tools"):
+        run(["wasm-tools", "validate", str(c_wasm)])
+    cpin = next(line.split()[1] for line in cout.splitlines() if line.startswith("program/contract "))
+    c_src.unlink()
+    run([verify, str(c_wasm), "--sandbox", "--expect-contract", cpin], why="ol-carried-proved-v1")
+    run([ol, "verify", str(c_wasm), "--sandbox", "--expect-contract", cpin], why="ol-carried-proved-v1")
+    # Also test executing the verified carried Wasm binary directly via `ol run --sandbox --strict --cert`
+    c_src.write_text(counter_src)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        cport = s.getsockname()[1]
+    cdb = root / "counter.sqlite"
+    clog = root / "counter_run.log"
+    with open(clog, "wb") as lf:
+        proc = subprocess.Popen(
+            [ol, "run", str(c_src), "--sandbox", "--strict", "--cert", str(c_wasm),
+             "--bind", "127.0.0.1", "--port", str(cport), "--db", str(cdb)],
+            env=env, cwd=folder, stdout=lf, stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.time() + 20
+            ready = False
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    log_txt = clog.read_text(errors="replace")
+                    if "wasmtime" in log_txt.lower():
+                        ready = False
+                        break
+                    raise AssertionError(f"ol run --cert failed unexpectedly ({proc.returncode}): {log_txt}")
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{cport}/_ol/healthz", timeout=2) as r:
+                        if r.status == 200:
+                            ready = True
+                            break
+                except OSError:
+                    time.sleep(0.1)
+            if ready:
+                def req(method, path):
+                    r = urllib.request.Request(f"http://127.0.0.1:{cport}{path}", method=method)
+                    with urllib.request.urlopen(r, timeout=5) as resp:
+                        return resp.read().decode("utf-8").strip()
+                assert req("GET", "/") == "0", "initial counter != 0"
+                assert req("POST", "/inc") == "0", "tick 1 sees pre-state 0"
+                assert req("POST", "/inc") == "1", "tick 2 sees carried state 1"
+                assert req("GET", "/") == "2", "tick 3 sees carried state 2"
+                if os.name == "nt":
+                    proc.terminate()
+                else:
+                    proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+print("artifact certificate CLI: portable verification, carried cross-tick execution, tampering, recomputed hashes and deterministic issuance checked")

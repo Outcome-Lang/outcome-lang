@@ -7,16 +7,20 @@ Continue with the [example learning path](../examples/README.md);
 
 ## Run and check
 
-From the repository root, with Docker and the `ol-dev:par` image available:
+Install `ol` natively on Linux, macOS, or Windows ([docs/install.md](install.md)),
+then run from the repository root:
 
 ```sh
-bash ol.sh check examples/todo/todo.ol --strict
-OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/todo/todo.ol --port 8787 --db todo.sqlite
+ol check examples/todo/todo.ol --strict
+ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
-Open http://localhost:8787. Add a todo, toggle it, then clear completed todos.
-The database survives a restart. `check` proves the declared properties and
-outcomes; `--strict` refuses output/state outcomes left to runtime monitoring.
+Open `http://127.0.0.1:8787`. Add a todo, toggle it, then clear completed todos.
+Press `Ctrl+C` for a clean shutdown; the SQLite database survives a restart.
+`check` proves the declared properties and outcomes; `--strict` refuses
+output/state outcomes left to runtime monitoring.
+(If you prefer running via Docker instead of a native install, replace `ol`
+with `bash ol.sh` and set `OL_DOCKER_FLAGS="-p 8787:8787"`.)
 
 Every request is a **tick**: old state and input facts determine outputs and next
 state. Rules describe facts that hold together. Moving a rule above another rule

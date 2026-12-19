@@ -872,12 +872,13 @@ let surf_bin = function
 (* the names [elab_call] takes as built-ins, before the program's functions *)
 let builtin_names =
   [ "show"; "escape"; "len"; "join"; "text"; "raw"; "int"; "some"; "chars"; "lower"; "upper"; "length";
-    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "u8_at"; "bounded_iter"; "from_byte"; "find"; "split"; "repeat"; "rev" ]
+    "starts_with"; "collect"; "enumerate"; "slice"; "slice_chars"; "byte"; "u8_at"; "bounded_iter"; "from_byte";
+    "find"; "split"; "repeat"; "rev"; "sha256"; "hmac_sha256"; "password_hash" ]
 
 let builtin_un = function
   | "show" -> Some C.OShow | "escape" -> Some C.OEscape | "len" -> Some C.OStrLen | "join" -> Some C.OJoin
   | "chars" -> Some C.OChars | "lower" -> Some C.OLower | "upper" -> Some C.OUpper | "length" -> Some C.OCharLen
-  | "from_byte" -> Some C.OFromByte | "rev" -> Some C.ORev
+  | "from_byte" -> Some C.OFromByte | "rev" -> Some C.ORev | "sha256" -> Some C.OSha256
   | _ -> None
 
 let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
@@ -953,6 +954,8 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
   | ECall ("find", [ a; b; f ]) -> C.SBin (C.SOp C.OFind, s a, C.SPair (s b, s f))
   | ECall ("split", [ a; b ]) -> C.SBin (C.SOp C.OSplit, s a, s b)
   | ECall ("repeat", [ a; n ]) -> C.SBin (C.SOp C.ORepeat, s a, s n)
+  | ECall ("hmac_sha256", [ k; m ]) -> C.SBin (C.SOp C.OHmac, s k, s m)
+  | ECall ("password_hash", [ pw; salt ]) -> C.SBin (C.SOp C.OPwHash, s pw, s salt)
   | ECall ((("safe_div" | "safe_mod") as f), [ a; d ]) ->
       let zero = C.SConst (C.VInt (Zint.z_of_int 0), C.TInt) in
       C.SIf
@@ -2850,13 +2853,34 @@ let std_path : string option ref = ref None
 
 let std_dir () =
   match (!std_path, Sys.getenv_opt "OL_STD") with
-  | Some d, _ | None, Some d -> d
-  | None, None ->
-      let exe = Sys.executable_name in
-      let up d = Filename.dirname d in
-      let release = Filename.concat (up (up exe)) "std" in
-      if Sys.file_exists (Filename.concat release "lists.ol") then release
-      else Filename.concat (up (up (up (up (up exe))))) "std"
+  | Some d, _ | None, Some d when d <> "" -> d
+  | _ ->
+      let exe =
+        try Unix.realpath Sys.executable_name with _ -> Sys.executable_name
+      in
+      let dir = Filename.dirname exe in
+      let has_std d = Sys.file_exists (Filename.concat d "lists.ol") in
+      let candidates =
+        [
+          Filename.concat dir "std";
+          Filename.concat (Filename.dirname dir) "share/outcome-lang/std";
+          Filename.concat (Filename.dirname dir) "std";
+          Filename.concat (Filename.dirname (Filename.dirname dir)) "std";
+        ]
+      in
+      (match List.find_opt has_std candidates with
+       | Some d -> d
+       | None ->
+           let rec walk d n =
+             let c = Filename.concat d "std" in
+             if has_std c then Some c
+             else
+               let p = Filename.dirname d in
+               if n <= 0 || p = d then None else walk p (n - 1)
+           in
+           (match walk dir 6 with
+            | Some d -> d
+            | None -> if has_std "std" then "std" else Filename.concat (Filename.dirname dir) "share/outcome-lang/std"))
 
 (* module files by path, numbered (their positions are offset by the number) *)
 let module_index : (string, int) Hashtbl.t = Hashtbl.create 8
@@ -6035,8 +6059,10 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   List.iter
     (function
       | DStored (r, t, p) ->
-          if List.exists (function DStored (r', t', _) -> r' <> r && t' = t | _ -> false) decls then
-            error p "two inputs read the stored table %s" t;
+          let cols_of rel = match List.assoc_opt rel c.rels with Some ri -> ri.cols | None -> [] in
+          let my_cols = cols_of r in
+          if List.exists (function DStored (r', t', _) -> r' <> r && t' = t && cols_of r' = my_cols | _ -> false) decls then
+            error p "two inputs read the stored table %s with the same columns" t;
           if List.exists (function DPort (r', _, _, _) -> r' = r | _ -> false) decls then
             error p "%s reads a stored table, so it is not also a port's" r
       | _ -> ())

@@ -539,9 +539,21 @@ const PARTITIONS: string[] = [
 
 async function parity(): Promise<void> {
   const settings = { command: [], root: repo, timeoutMs: 60000 };
+  const corpusFiles = parityCorpus();
+  // Companion modules included by a sibling program via `use "..."` (e.g. spotify/protocol.ol)
+  // are checked inside their host program by the built-in LSP analyzer, whereas `ol check` checks
+  // them standalone without the host's implicit relations (like `desktop`'s `tick`).
+  const includedCompanions = new Set<string>();
+  for (const f of corpusFiles) {
+    const src = readFileSync(f, "utf8");
+    for (const m of src.matchAll(/^\s*use\s+"([^"]+)"/gm)) {
+      if (!m[1].startsWith("std/")) includedCompanions.add(path.resolve(path.dirname(f), m[1]));
+    }
+  }
   const progs = [
-    // a module with parameters is only compiled through its instances (the built-in checker also checks it on its own)
-    ...parityCorpus()
+    // a module with parameters or a companion module is only compiled through its host/instance
+    ...corpusFiles
+      .filter((f) => !includedCompanions.has(path.resolve(f)))
       .map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined }))
       .filter((p) => !/^(param|export) /m.test(p.src)),
     ...MUTATIONS.map((m, i) => ({ name: `mutation ${i}: ${m.split("\n").join(" / ")}`, src: BASE + m + "\n", file: undefined })),

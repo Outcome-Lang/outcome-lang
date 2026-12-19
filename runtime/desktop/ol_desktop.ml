@@ -322,13 +322,55 @@ let args = Array.to_list Sys.argv
 let flag f = List.mem f args
 let rec opt name = function n :: v :: _ when n = name -> Some v | _ :: r -> opt name r | [] -> None
 
+let desktop_help =
+  Printf.sprintf
+{|ol-desktop %s — Native desktop host for Outcome Lang (.olapp) apps
+
+Usage:
+  ol-desktop APP.olapp [OPTIONS]
+  ol-desktop APP.olapp --package OUT [PACKAGE OPTIONS]
+  ol-desktop APP.olapp cli WORDS... [--json FIELDS...]
+  ol-desktop --selftest
+  ol-desktop --version | -V
+  ol-desktop --help | -h
+
+Options:
+  --data DIR              Directory for saved state and runtime data
+  --fresh                 Start with a fresh state (ignore saved state)
+  --debug                 Enable web view developer tools
+  --watch                 Reload when the .olapp bundle changes on disk
+  --load-only             Load and validate state, then exit
+  --save                  Persist state and exit
+  --show REL              Print rows of state relation REL
+  --render-json FILE      Render initial page to JSON and exit
+  --selftest              Run native PTY/command/event-queue self-tests (headless)
+
+Packaging options (--package OUT):
+  --host PATH             Use another OS's ol-desktop host executable
+  --wasm                  Pre-compile and bundle Wasm modules alongside the app
+  --wasm-incremental      Pre-compile incremental Wasm modules
+  --bundle-id ID          macOS CFBundleIdentifier (default dev.outcome-lang.<name>)
+  --app-version VER       macOS CFBundleShortVersionString (default %s)
+  --min-macos VER         macOS LSMinimumSystemVersion (default 11.0)
+|} Olart.version Olart.version
+
+let () =
+  match args with
+  | [ _; ("--version" | "-V") ] ->
+      Printf.printf "ol-desktop %s\n" Olart.version;
+      exit 0
+  | [ _; ("--help" | "-h") ] ->
+      print_string desktop_help;
+      exit 0
+  | _ -> ()
+
 (* the app: the first argument, or else APP.olapp beside this executable
    (APP its own name), so a packaged app is the host renamed, and its app *)
 (* the arguments that are not options; `cli` and what follows are the
    command line's words *)
 let positionals =
   let rec values = function
-    | ("--data" | "--package" | "--host" | "--show" | "--render-json") :: _ :: r -> values r
+    | ("--data" | "--package" | "--host" | "--show" | "--render-json" | "--bundle-id" | "--app-version" | "--min-macos") :: _ :: r -> values r
     | a :: r when String.length a > 0 && a.[0] = '-' && a <> "-" -> values r
     | a :: r -> a :: values r
     | [] -> []
@@ -419,7 +461,7 @@ let app_file =
   | f :: _ -> f
   | [] when Sys.file_exists beside -> beside
   | [] ->
-      prerr_endline "usage: ol-desktop APP.olapp [--data DIR] [--fresh] [--debug]   (ol build APP.ol APP.olapp makes one)";
+      prerr_string desktop_help;
       exit 2
 
 let load_app () =
@@ -2456,27 +2498,30 @@ let icns png =
 
 let info_plist name =
   let esc s = String.concat "&amp;" (String.split_on_char '&' s) |> String.split_on_char '<' |> String.concat "&lt;" in
-  let id = String.map (fun c -> match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-' -> c | _ -> '-') name in
+  let default_id = "dev.outcome-lang." ^ String.map (fun c -> match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-' -> c | _ -> '-') name in
+  let bundle_id = Option.value ~default:default_id (opt "--bundle-id" args) in
+  let app_ver = Option.value ~default:Olart.version (opt "--app-version" args) in
+  let min_macos = Option.value ~default:"11.0" (opt "--min-macos" args) in
   Printf.sprintf
     {|<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>%s</string>
-  <key>CFBundleIdentifier</key><string>dev.outcome-lang.%s</string>
+  <key>CFBundleIdentifier</key><string>%s</string>
   <key>CFBundleName</key><string>%s</string>
   <key>CFBundleDisplayName</key><string>%s</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>%s</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>CFBundleShortVersionString</key><string>%s</string>
+  <key>CFBundleVersion</key><string>%s</string>
+  <key>LSMinimumSystemVersion</key><string>%s</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>
 |}
-    (esc name) id (esc name) (esc name) (esc name)
+    (esc name) (esc bundle_id) (esc name) (esc name) (esc name) (esc app_ver) (esc app_ver) (esc min_macos)
 
 let package out =
   let copy src dst = write_file dst (read_file src) in

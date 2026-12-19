@@ -83,3 +83,5 @@ Definition gprog_dec : forall a b : gprog, {a = b} + {a <> b}.
 Proof. decide equality; auto using ge_dec, list_eq_dec. Defined.
 Definition gcode_dec : forall a b : gcode, {a = b} + {a <> b}.
 Proof. decide equality; auto using gprog_dec, string_dec, list_eq_dec. Defined.
+Definition gcodec_dec : forall a b : gcodec, {a = b} + {a <> b}.
+Proof. decide equality; auto using gprog_dec, string_dec, list_eq_dec. Defined.

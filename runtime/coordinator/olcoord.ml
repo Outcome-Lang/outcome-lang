@@ -61,21 +61,9 @@ let seconds wall = Exact.of_int64 (Int64.of_float wall)
 
 (* Seconds since boot, including suspend (CLOCK_BOOTTIME on Linux). It is never
    stepped, so it tells a wall-clock jump apart from elapsed time. *)
-let uptime () =
-  try
-    let channel = open_in "/proc/uptime" in
-    Fun.protect ~finally:(fun () -> close_in_noerr channel)
-      (fun () -> Some (Scanf.sscanf (input_line channel) "%f" Fun.id))
-  with _ -> None
+let uptime () = Olc.Ol_platform.boot_uptime ()
 
-(* Identifies the current boot, so that boot clock readings from an earlier
-   run of the coordinator can be compared with this one. *)
-let boot_id () =
-  try
-    let channel = open_in "/proc/sys/kernel/random/boot_id" in
-    Fun.protect ~finally:(fun () -> close_in_noerr channel)
-      (fun () -> Some (String.trim (input_line channel)))
-  with _ -> None
+let boot_id () = Olc.Ol_platform.boot_id ()
 
 (* The journal never lets time go backward, so a single request served while
    the wall clock is far ahead would expire every grant permanently. A forward
@@ -128,6 +116,8 @@ let check_restart_clock db c accept =
                   request; check the clock, or restart with --accept-clock to accept it" ahead)
          | [_; _; _], Some _ ->
              prerr_endline "olcoord: rebooted since the last request; the wall clock was not checked"
+         | [_; _; _], None ->
+             prerr_endline "olcoord: boot id unavailable on this OS; restart clock jump check skipped"
          | _ -> die "the persisted clock anchor is malformed")
 
 let floor_key = "coord_time_floor"
@@ -251,24 +241,32 @@ let handle db clock state floor (req : H.request) =
 
 type conn = {
   fd : Unix.file_descr;
+  tls : Olc.Ol_tls.conn option;
+  mutable tls_ready : bool;
   input : Buffer.t;
   mutable output : string option;
   mutable offset : int;
   mutable deadline : float;
 }
 
-let serve db state port clock =
-  let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt socket Unix.SO_REUSEADDR true;
-  Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-  Unix.listen socket 64;
-  Unix.set_nonblock socket;
-  Printf.printf "olcoord listening on http://127.0.0.1:%d (one durable authority)\n%!" port;
+let serve ?tls_ctx ~bind db state port clock =
+  let addr = Olc.Ol_platform.resolve_bind_addr bind in
+  if not (Olc.Ol_platform.is_loopback_addr addr) then
+    die "olcoord binds loopback addresses only (e.g. 127.0.0.1 or ::1)";
+  let socket = Olc.Ol_platform.listen_socket ~host:bind ~port () in
+  let scheme = if tls_ctx <> None then "https" else "http" in
+  Printf.printf "olcoord listening on %s://%s (one durable authority)\n%!"
+    scheme (Olc.Ol_platform.format_host_port bind port);
+  Olc.Ol_platform.install_shutdown_handlers ();
   let state = ref state and floor = ref state.js_time in
   let conns = ref [] and chunk = Bytes.create 4096 in
   let close c =
     conns := List.filter (fun x -> x.fd != c.fd) !conns;
     try Unix.close c.fd with Unix.Unix_error _ -> ()
+  in
+  let append_wire c s =
+    if s <> "" then
+      c.output <- Some (match c.output with None -> s | Some prev -> prev ^ s)
   in
   let flush c =
     match c.output with
@@ -276,7 +274,10 @@ let serve db state port clock =
     | Some s ->
         let len = String.length s in
         let rec go () =
-          if c.offset >= len then close c
+          if c.offset >= len then (
+            c.output <- None;
+            c.offset <- 0;
+            if c.tls_ready || c.tls = None then close c)
           else
             match Unix.single_write_substring c.fd s c.offset (len - c.offset) with
             | 0 -> close c
@@ -287,7 +288,16 @@ let serve db state port clock =
         go ()
   in
   let queue_reply c status headers body =
-    c.output <- Some (format_response status headers body);
+    let plain = format_response status headers body in
+    let wire =
+      match c.tls with
+      | None -> plain
+      | Some tc ->
+          let enc = Olc.Ol_tls.encrypt tc plain in
+          Olc.Ol_tls.shutdown tc;
+          enc ^ Olc.Ol_tls.take_out tc
+    in
+    c.output <- Some wire;
     c.offset <- 0;
     c.deadline <- Unix.gettimeofday () +. send_timeout;
     flush c
@@ -300,67 +310,132 @@ let serve db state port clock =
         else begin
           (try Unix.set_nonblock fd with Unix.Unix_error _ -> ());
           (try Unix.setsockopt fd Unix.TCP_NODELAY true with Unix.Unix_error _ -> ());
-          conns := { fd; input = Buffer.create 1024; output = None; offset = 0;
+          let tls = Option.map Olc.Ol_tls.create_conn tls_ctx in
+          conns := { fd; tls; tls_ready = (tls = None); input = Buffer.create 1024; output = None; offset = 0;
                      deadline = Unix.gettimeofday () +. request_timeout } :: !conns
         end
+  in
+  let json_err msg =
+    let b = Buffer.create (String.length msg + 32) in
+    Buffer.add_string b "{\"ok\":false,\"error\":\"";
+    String.iter (fun ch -> match ch with
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' | '\r' -> ()
+      | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char b c) (String.trim msg);
+    Buffer.add_string b "\"}\n";
+    Buffer.contents b
+  in
+  let process_input c =
+    if Buffer.length c.input > max_request then
+      queue_reply c 413 [("Content-Type", "application/json")] (json_err "the request is too large")
+    else
+      match H.parse_request (Buffer.contents c.input) with
+      | `Need -> ()
+      | `Bad (status, body) -> queue_reply c status [("Content-Type", "application/json")] (json_err body)
+      | `Req (_, _, used) when used <> Buffer.length c.input ->
+          queue_reply c 400 [("Content-Type", "application/json")] (json_err "one bounded request per connection")
+      | `Req (req, _, _) ->
+          let status, headers, body = handle db clock state floor req in
+          queue_reply c status headers body
   in
   let read c =
     match Unix.read c.fd chunk 0 (Bytes.length chunk) with
     | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
     | exception Unix.Unix_error _ -> close c
     | 0 -> close c
-    | n ->
-        Buffer.add_subbytes c.input chunk 0 n;
-        if Buffer.length c.input > max_request then
-          queue_reply c 413 [("Content-Type", "text/plain")] "the request is too large\n"
-        else
-          match H.parse_request (Buffer.contents c.input) with
-          | `Need -> ()
-          | `Bad (status, body) -> queue_reply c status [("Content-Type", "text/plain")] body
-          | `Req (_, _, used) when used <> Buffer.length c.input ->
-              queue_reply c 400 [("Content-Type", "text/plain")] "one bounded request per connection\n"
-          | `Req (req, _, _) ->
-              let status, headers, body = handle db clock state floor req in
-              queue_reply c status headers body
+    | n -> (
+        match c.tls with
+        | None ->
+            Buffer.add_subbytes c.input chunk 0 n;
+            process_input c
+        | Some tc -> (
+            try
+              Olc.Ol_tls.feed tc chunk 0 n;
+              if not c.tls_ready then begin
+                match Olc.Ol_tls.handshake tc with
+                | `Done ->
+                    c.tls_ready <- true;
+                    append_wire c (Olc.Ol_tls.take_out tc)
+                | `Want_io ->
+                    append_wire c (Olc.Ol_tls.take_out tc);
+                    flush c
+              end;
+              if c.tls_ready then begin
+                let rec drain_plain () =
+                  match Olc.Ol_tls.read tc 16384 with
+                  | Olc.Ol_tls.Data s -> Buffer.add_string c.input s; drain_plain ()
+                  | Olc.Ol_tls.Want_io -> ()
+                  | Olc.Ol_tls.Eof -> ()
+                in
+                drain_plain ();
+                append_wire c (Olc.Ol_tls.take_out tc);
+                if Buffer.length c.input > 0 then process_input c else flush c
+              end
+            with Failure _ -> close c))
   in
-  while true do
-    let now = Unix.gettimeofday () in
-    List.iter (fun c -> if c.deadline <= now then close c) !conns;
-    let wait = List.fold_left (fun w c -> Float.min w (c.deadline -. now)) 1. !conns in
-    let readers = socket :: List.filter_map (fun c -> if c.output = None then Some c.fd else None) !conns in
+  let running = ref true in
+  while !running do
+    if Olc.Ol_platform.shutdown_requested () then running := false
+    else begin
+      let now = Unix.gettimeofday () in
+      List.iter (fun c -> if c.deadline <= now then close c) !conns;
+      let wait = Float.min 0.25 (List.fold_left (fun w c -> Float.min w (c.deadline -. now)) 1. !conns) in
+      let readers = socket :: List.filter_map (fun c -> if c.output = None || not c.tls_ready then Some c.fd else None) !conns in
+      let writers = List.filter_map (fun c -> if c.output <> None then Some c.fd else None) !conns in
+      let r_ready, w_ready =
+        try let r, w, _ = Unix.select readers writers [] (Float.max 0. wait) in (r, w)
+        with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [])
+      in
+      List.iter (fun fd ->
+        if fd = socket then accept ()
+        else match List.find_opt (fun c -> c.fd = fd) !conns with
+          | Some c -> read c
+          | None -> ()) r_ready;
+      List.iter (fun fd ->
+        match List.find_opt (fun c -> c.fd = fd) !conns with
+        | Some c -> flush c
+        | None -> ()) w_ready
+    end
+  done;
+  (try Unix.close socket with _ -> ());
+  let drain_until = Unix.gettimeofday () +. 2.0 in
+  while !conns <> [] && Unix.gettimeofday () < drain_until do
     let writers = List.filter_map (fun c -> if c.output <> None then Some c.fd else None) !conns in
-    let r_ready, w_ready =
-      try let r, w, _ = Unix.select readers writers [] (Float.max 0. wait) in (r, w)
-      with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [])
-    in
-    List.iter (fun fd ->
-      if fd = socket then accept ()
-      else match List.find_opt (fun c -> c.fd = fd) !conns with
-        | Some c -> read c
-        | None -> ()) r_ready;
-    List.iter (fun fd ->
-      match List.find_opt (fun c -> c.fd = fd) !conns with
-      | Some c -> flush c
-      | None -> ()) w_ready
-  done
+    if writers = [] then List.iter close !conns
+    else
+      let _, w_ready, _ =
+        try Unix.select [] writers [] 0.1 with Unix.Unix_error _ -> ([], [], [])
+      in
+      List.iter (fun fd -> match List.find_opt (fun c -> c.fd = fd) !conns with Some c -> flush c | None -> ()) w_ready
+  done;
+  List.iter close !conns;
+  Printf.printf "olcoord stopped cleanly\n%!"
 
 let () =
-  let config = ref "" and database = ref "" and port = ref 8790 and check = ref false
-  and max_step = ref 300 and accept_clock = ref false in
+  let config = ref "" and database = ref "" and port = ref 8790 and bind = ref "127.0.0.1"
+  and tls_cert = ref "" and tls_key = ref ""
+  and check = ref false and max_step = ref 300 and accept_clock = ref false in
   Arg.parse
-    [("--config", Arg.Set_string config, "FILE Operator genesis JSON (required)");
+    [("--version", Arg.Unit (fun () -> Printf.printf "olcoord %s\n" Olart.version; exit 0), " Print version and exit");
+     ("-V", Arg.Unit (fun () -> Printf.printf "olcoord %s\n" Olart.version; exit 0), " Print version and exit");
+     ("--config", Arg.Set_string config, "FILE Operator genesis JSON (required)");
      ("--db", Arg.Set_string database, "FILE Durable journal (required for serving)");
+     ("--bind", Arg.Set_string bind, "HOST Loopback bind address (default 127.0.0.1; e.g. ::1)");
      ("--port", Arg.Set_int port, "PORT Loopback port (default 8790)");
+     ("--tls-cert", Arg.Set_string tls_cert, "FILE TLS certificate chain PEM (enables HTTPS)");
+     ("--tls-key", Arg.Set_string tls_key, "FILE TLS private key PEM (required with --tls-cert)");
      ("--max-clock-step", Arg.Set_int max_step,
       "SECONDS Refuse requests after a larger forward wall-clock jump (default 300; 0 disables)");
      ("--accept-clock", Arg.Set accept_clock,
       " Start even though the wall clock jumped forward since the last request");
      ("--check", Arg.Set check, " Validate genesis and exit")]
     (fun _ -> raise (Arg.Bad "unexpected argument"))
-    "olcoord --config genesis.json --db authority.sqlite [--port 8790]";
+    "olcoord --config genesis.json --db authority.sqlite [--bind 127.0.0.1] [--port 8790] [--tls-cert FILE --tls-key FILE]";
   try
-    ignore (Unix.umask 0o077);
-    Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+    if not Sys.win32 then ignore (Unix.umask 0o077);
+    Olc.Ol_platform.ignore_sigpipe ();
     if !config = "" then die "--config is required";
     let raw_config = read_file !config in
     if !check then begin
@@ -371,18 +446,24 @@ let () =
       if !database = "" then die "--db is required";
       if !port < 1 || !port > 65535 then die "invalid port";
       if !max_step < 0 then die "invalid --max-clock-step";
+      let tls_ctx =
+        match !tls_cert, !tls_key with
+        | "", "" -> None
+        | c, k when c <> "" && k <> "" -> Some (Olc.Ol_tls.create_ctx ~cert:c ~key:k)
+        | _ -> die "--tls-cert and --tls-key must be given together"
+      in
       let max_step = float_of_int !max_step in
       let boot = match uptime () with
         | Some b -> b
         | None when max_step <= 0. -> 0.
-        | None -> die "no boot clock (/proc/uptime) to check the wall clock against; pass --max-clock-step 0 to run unguarded"
+        | None -> die "no boot clock available to check the wall clock against; pass --max-clock-step 0 to run unguarded"
       in
       let clock = { wall = Unix.gettimeofday (); boot; max_step } in
       let db = Sqlite3.db_open !database in
       Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
         let state = initialize db raw_config in
         check_restart_clock db clock !accept_clock;
-        serve db state !port clock)
+        serve ?tls_ctx ~bind:!bind db state !port clock)
     end
   with exn ->
     (* Do not print request/config contents, credentials or tokens. *)

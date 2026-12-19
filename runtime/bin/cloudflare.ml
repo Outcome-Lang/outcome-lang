@@ -54,14 +54,12 @@ let safe_name s =
   if s = "" then "ol-program" else s
 
 let build ~file ~out ~cache_gets ~instances ~static (p : Elab.program) (client : Elab.program option) =
-  let web = Filename.concat (Filename.dirname Sys.executable_name) "../web" in
   let need f =
-    let path = Filename.concat web f in
-    if not (Sys.file_exists path) then begin
-      Printf.eprintf "%s is missing (expected at %s); build the runtime first\n" f path;
-      exit 1
-    end;
-    read path
+    match Ol_assets.find_web_file f with
+    | Some path -> read path
+    | None ->
+        Printf.eprintf "%s is missing; build the web runtime or set OL_WEB_DIR to the directory containing %s\n" f f;
+        exit 1
   in
   (* only the platform's ports: a Worker runs no processes. "%net" is the
      net port ([to net]); "%blobs" keeps files in R2; "%access" tells the

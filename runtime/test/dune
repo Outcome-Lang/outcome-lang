@@ -101,6 +101,12 @@
  (deps net_stream_checks.py ../ports/olnet.py)
  (action (run python3 %{dep:net_stream_checks.py} %{dep:../bin/ol.exe})))
 
+; release server checks: --bind (IPv4/IPv6), /_ol/healthz, TLS (HTTPS+WSS), SIGTERM shutdown + WAL
+(rule
+ (alias runtest)
+ (deps server_release_checks.py ../bin/ol.exe)
+ (action (run python3 %{dep:server_release_checks.py} %{dep:../bin/ol.exe})))
+
 (test
  (name sandbox_cache)
  (modules sandbox_cache)

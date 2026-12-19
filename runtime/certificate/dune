@@ -29,14 +29,14 @@
 ; interpretation used by this version of the verifier.
 (rule
  (target artifact_identity.ml)
- (deps identity.py ../core/oc_core.ml ../artifact/olart.ml
+ (deps ../core/oc_core.ml ../artifact/olart.ml
        ../proof_hints/ol_proof_hints.ml
        compiler_dag.ml compiler_schema.ml compiler_codec.ml compiler_rules.ml
        compiler_check_core.ml compiler_certificate.ml wasm_match.ml cert_profile.ml
        cert_codec.ml artifact_certificate.ml)
  (action
   (with-stdout-to %{target}
-   (run python3 %{dep:identity.py} %{dep:../core/oc_core.ml}
+   (run %{exe:../certificate_tools/identity_gen.exe} %{dep:../core/oc_core.ml}
         %{dep:compiler_dag.ml} %{dep:compiler_schema.ml} %{dep:compiler_codec.ml}
         %{dep:compiler_rules.ml} %{dep:compiler_check_core.ml} %{dep:compiler_certificate.ml}
         %{dep:wasm_match.ml} %{dep:cert_profile.ml}
@@ -47,4 +47,9 @@
 (executable
  (name olverify)
  (modules olverify)
- (libraries olcert unix))
+ (libraries olcert olart unix))
+
+(install
+ (section bin)
+ (package outcome-lang)
+ (files (olverify.exe as olverify)))

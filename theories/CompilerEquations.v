@@ -196,6 +196,72 @@ Definition cert_gen (call : rule_oracle)  (fuel : nat) (p : prog) : option gcode
   Some (mk_gcode (mk_gprog (gs_defs s2) (XTup (map (fun tt => dec_table (fst tt) (snd tt)) (outt ++ nexts))))
                  R outs states).
 
+Fixpoint cert_cgh_next (call : rule_oracle)  (C : cctx) (rs : list rule) (hs : list (rel * (nat * nat))) (s : gstate)
+    (acc : list (ge * (ge * ge))) : option (gstate * list (ge * (ge * ge))) :=
+  match hs with
+  | [] => Some (s, acc)
+  | (h, (c, i)) :: hs' =>
+      do ts <- tyof C h;
+      let rh := rules_of rs h in
+      if existsb (copy_n (length ts)) rh then
+        do da <- (cert_cg_merge call) (fun _ => C) ts (filter (fun r => negb (copy_n (length ts) r)) rh) XNil;
+        let gI := gs_ng s in
+        let s1 := add_def s (not_in c ts (XPrim (PMergeRows ts) [enc_rows i ts; da])) in
+        (cert_cgh_next call) C rs hs' s1
+          (acc ++ [(XPrim (PInsRows ts) [XGlob c; XGlob gI], (dec_rows (XGlob gI) ts, XNil))])
+      else
+        do d <- (cert_cg_head call) C rs h XNil;
+        let gN := gs_ng s in
+        (cert_cgh_next call) C rs hs' (add_def s d)
+          (acc ++ [(XGlob gN, (dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob gN]; XPrim PToList [XGlob c]]) ts,
+                               dec_rows (XPrim (PMinusRows ts) [XPrim PToList [XGlob c]; XPrim PToList [XGlob gN]]) ts))])
+  end.
+
+Definition cert_genh (call : rule_oracle)  (fuel : nat) (p : prog) : option gcodec :=
+  let D := decls p in
+  let R := rsort (map rname D) in
+  if negb (wf_prog p && rstrict R && Nat.ltb 0 fuel) then None else
+  let n := length R in
+  do tys <- all_some (map (fun r => option_map (fun ts => (r, ts)) (cols D r)) R);
+  let outs := filter (fun r => match grole_of D r with Some Output => true | _ => false end) R in
+  let states := filter (fun r => match grole_of D r with Some State => true | _ => false end) R in
+  let k := length states in
+  do stys <- all_some (map (lookup tys) states);
+  let cidx := combine states (seq n k) in
+  let ridx := combine R (seq 0 n) in
+  do sins <- all_some (map (lookup ridx) states);
+  let C0 := mk_cctx (combine R (seq (n + k) n)) tys in
+  let encs := map (fun ir => match lookup tys (fst ir) with
+                             | Some ts =>
+                                 match lookup cidx (fst ir) with
+                                 | Some c => XMatchL (XGlob (snd ir)) (XGlob c)
+                                               (XPrim PArr [XPrim (PMergeRows ts) [XPrim PToList [XGlob c]; enc_rows (snd ir) ts]])
+                                 | None => XPrim PArr [enc_rows (snd ir) ts]
+                                 end
+                             | None => XBail
+                             end) ridx in
+  let s0 := mk_gstate encs (n + k + n) C0 in
+  do s1 <- (cert_cg_strata call) fuel s0 (strata p);
+  do s2n <- (cert_cgh_next call) (gs_ctx s1) (next_rules p) (combine states (combine (seq n k) sins)) s1 [];
+  let (s2, nexts) := s2n in
+  do outt <- all_some (map (fun r => match tabof (gs_ctx s2) r, lookup tys r with
+                                     | Some T, Some ts => Some (T, ts) | _, _ => None end) outs);
+  let step := mk_gprog (gs_defs s2)
+                (XTup (map (fun tt => dec_table (fst tt) (snd tt)) outt
+                       ++ map (fun x => fst (snd x)) nexts ++ map (fun x => snd (snd x)) nexts
+                       ++ map fst nexts)) in
+  let load := mk_gprog (map (fun jt => XPrim PArr [enc_rows (fst jt) (snd jt)]) (combine (seq 0 k) stys))
+                       (XTup (map XGlob (seq k k))) in
+  let dump := mk_gprog [] (XTup (map (fun jt => dec_table (fst jt) (snd jt)) (combine (seq 0 k) stys))) in
+  Some (mk_gcodec step load dump R outs states).
+
+Definition cert_genh_checked (call : rule_oracle)  (fuel : nat) (p : prog) : option gcodec :=
+  match (cert_genh call) fuel p with
+  | Some g => if refree_prog (gk_step g) && frame_ok (gk_step g) (length (gk_rels g)) (length (gk_states g))
+              then Some g else None
+  | None => None
+  end.
+
 Local Notation "'do' ' p <- a ; b" := (match a with Some p => b | None => None end)
   (at level 200, p pattern, a at level 100, b at level 200).
 Local Open Scope N_scope.
@@ -559,3 +625,90 @@ Definition cert_compile_tick (call : wasm_oracle)  (L : prim_lib) (nt : nat) (p 
                    [mk_data db (c_data c)]
                    [(tick_name, EFunc (S k)); (reset_name, EFunc k); (alloc_name, EFunc 0);
                     (hp_name, EGlobal 0); (mem_name, EMem)]).
+
+Definition cert_cstep (L : prim_lib) (db : N) (call : wasm_oracle)  (p : gprog) (ins sts outs : list (list ty)) (c00 : cst) : option (func * cst) :=
+  if forallb (forallb flat_col) outs then
+    let '(Gi, pro, c0) := in_globals 0 ins (mk_cst [I32] (c_data c00) (c_insts c00)) in
+    let '(Gtab, pro', c0') := tab_globals 0 sts c0 in
+    let (kcs, c0'') := fresh_i32s (length sts) c0' in
+    do '(Gs, cd, c1) <- (cert_cdefs L db call) (Gi ++ Gtab) (gp_defs p) c0'';
+    do '(rt, cm, c2) <- call Gs [] (gp_main p) c1;
+    match rt with
+    | YT ts =>
+        if Nat.eqb (length ts) (length outs + length sts) &&
+           forallb tab_type_ok (combine (skipn (length outs) ts) sts) && forallb row_size_ok sts then
+          let (kr, c3) := fresh_vt I32 c2 in
+          let (kf, c4) := fresh_vt I32 c3 in
+          do '(epi, kh, c5) <- rows_epi kr ts outs c4;
+          do 'te <- tabs_out kr kf 0 (skipn (length outs) ts) (skipn (length outs) (offsets 0 ts));
+          let (kp, c6) := fresh_vt I32 c5 in
+          let (ke, c7) := fresh_vt I32 c6 in
+          let (ks, c8) := fresh_vt I32 c7 in
+          let (kl, c9) := fresh_vt I32 c8 in
+          let (kd, c10) := fresh_vt I32 c9 in
+          let (kq, c11) := fresh_vt I32 c10 in
+
+
+          let keep :=
+            [IGlobalGet 1; ILocalSet kd; IConst I32 0; ILocalSet kf;
+
+             IGlobalGet 1; ILocalGet 0; IRel I32 RGtU; IIf None [IConst I32 1; ILocalSet kf] [];
+             ILocalGet kf; IEqz I32;
+             IIf None (keep_tabs kp ke ks kl kd kf kq 0 (skipn (length outs) ts) sts) []] in
+          Some (mk_func [I32] [I32] (skipn 1 (c_locals c11))
+                  (pro ++ pro' ++ counts_pro 0 kcs ++ cd ++ cm ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++
+                   epi ++ te ++ keep ++
+                   [ILocalGet kf; IIf None [IGlobalGet 0; IGlobalSet 1] [ILocalGet kd; IGlobalSet 1]; ILocalGet kh]), c11)
+        else None
+    | _ => None
+    end
+  else None.
+
+Definition cert_cload (L : prim_lib) (db : N) (call : wasm_oracle)  (p : gprog) (sts : list (list ty)) (c00 : cst) : option (func * cst) :=
+  let '(Gi, pro, c0) := in_globals 0 sts (mk_cst [I32] (c_data c00) (c_insts c00)) in
+  do '(Gs, cd, c1) <- (cert_cdefs L db call) Gi (gp_defs p) c0;
+  do '(rt, cm, c2) <- call Gs [] (gp_main p) c1;
+  match rt with
+  | YT ts =>
+      if Nat.eqb (length ts) (length sts) && forallb tab_type_ok (combine ts sts) then
+        let (kr, c3) := fresh_vt I32 c2 in
+        let (kf, c4) := fresh_vt I32 c3 in
+        do 'te <- tabs_out kr kf 0 ts (offsets 0 ts);
+        Some (mk_func [I32] [I32] (skipn 1 (c_locals c4))
+                (pro ++ cd ++ cm ++ [ILocalSet kr; IConst I32 0; ILocalSet kf] ++ te ++
+                 [IGlobalGet 0; IGlobalSet 1; IConst I32 0]), c4)
+      else None
+  | _ => None
+  end.
+
+Definition cert_cdump (L : prim_lib) (db : N) (call : wasm_oracle)  (p : gprog) (sts : list (list ty)) (c00 : cst) : option (func * cst) :=
+  if forallb (forallb flat_col) sts then
+    let '(Gtab, pro, c0) := tab_globals 0 sts (mk_cst [] (c_data c00) (c_insts c00)) in
+    do '(Gs, cd, c1) <- (cert_cdefs L db call) Gtab (gp_defs p) c0;
+    do '(rt, cm, c2) <- call Gs [] (gp_main p) c1;
+    match rt with
+    | YT ts =>
+        if Nat.eqb (length ts) (length sts) then
+          let (kr, c3) := fresh_vt I32 c2 in
+          do '(epi, kh, c4) <- rows_epi kr ts sts c3;
+          Some (mk_func [] [I32] (c_locals c4) (pro ++ cd ++ cm ++ [ILocalSet kr] ++ epi ++ [ILocalGet kh]), c4)
+        else None
+    | _ => None
+    end
+  else None.
+
+Definition cert_compile_carried (call : wasm_oracle)  (L : prim_lib) (step load dump : gprog) (ins sts outs : list (list ty)) : option wmodule :=
+  let k := List.length sts in
+  let db := heap_base k in
+  do '(fs, c1) <- cert_cstep L db call step ins sts outs (mk_cst [] [] []);
+  do '(fl, c2) <- cert_cload L db call load sts c1;
+  do '(fd, c3) <- cert_cdump L db call dump sts c2;
+  let top := round8 (db + N.of_nat (List.length (c_data c3))) in
+  let b := (inst_base L + List.length (c_insts c3))%nat in
+  Some (mk_wmodule (alloc :: pl_funcs L ++ c_insts c3 ++ [reset_carried; clear_func top; fl; fs; fd])
+                   [mk_global I32 true (Z.of_N top); mk_global I32 true (Z.of_N top)]
+                   (top / page_size + 1) None
+                   [mk_data db (c_data c3)]
+                   [(reset_name, EFunc b); (clear_name, EFunc (S b)); (load_name, EFunc (S (S b)));
+                    (step_name, EFunc (S (S (S b)))); (dump_name, EFunc (S (S (S (S b)))));
+                    (alloc_name, EFunc 0); (hp_name, EGlobal 0); (mem_name, EMem)]).

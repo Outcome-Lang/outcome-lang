@@ -3,7 +3,12 @@ test/**
 node_modules/**
 dist/test/**
 dist/probe.js
+dist/browser.js
+dist/std/.ol-cache/**
 **/*.map
 tsconfig.json
 esbuild.mjs
+browser-build.mjs
+package-lock.json
+*.vsix
 .vscode/**

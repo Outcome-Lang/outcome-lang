@@ -36,6 +36,8 @@ let compile name src =
   try Elab.compile ~file:name src with Ast.Error (pos, m) -> fail "%s does not compile: %s: %s" name (Ast.show_pos pos) m
 
 let expect_exit what f =
+  if Sys.win32 then ()
+  else
   (* the server refuses by printing why and exiting: run it in a child *)
   match Unix.fork () with
   | 0 -> (try f () with _ -> exit 3); exit 0
@@ -102,4 +104,41 @@ next note(t) :- note(t).
   expect_exit "stored facts that break the old input's properties" (fun () ->
       ignore (Olc.Server.load_state p2 ~db_path:(Some path3)));
   print_endline "migrate: stored facts that break what the program says of them are refused";
-  List.iter (fun f -> try Sys.remove f with _ -> ()) [ path; path2; path3 ]
+  (* multi-version migration: v3 declares inputs for BOTH v1 and v2 stored shapes *)
+  let v3 =
+    {|input tick(rid: int)
+input old_v1(id: int, title: str) from stored item
+input old_v2(id: int, title: str, prio: int) from stored item
+always old_v1(id, title) => title != "".
+always old_v2(id, title, prio) => title != "" && prio >= 0 && prio <= 9.
+key old_v1(id).
+key old_v2(id).
+state item(id: int, title: str, prio: int, archived: bool)
+state note(text: str)
+key item(id).
+always item(id, title, prio, _) => title != "" && prio >= 0 && prio <= 9.
+next item(id, t, 5, false) :- old_v1(id, t), not old_v2(id, _, _).
+next item(id, t, p, false) :- old_v2(id, t, p).
+next item(id, t, p, a) :- item(id, t, p, a), not old_v1(id, _), not old_v2(id, _, _).
+next note(t) :- note(t).
+|}
+  in
+  let p3 = compile "v3_multi.ol" v3 in
+  (* upgrade directly from v2 -> v3 on [path] *)
+  let st3a = Olc.Server.load_state p3 ~db_path:(Some path) in
+  let items3a = List.sort compare (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of st3a)) in
+  let want3 =
+    [ ("item", [ z 1; VStr "one"; z 5; VBool false ]);
+      ("item", [ z 2; VStr "two"; z 5; VBool false ]);
+      ("item", [ z 3; VStr "three"; z 5; VBool false ]) ]
+  in
+  if items3a <> want3 then fail "v2->v3 items: %s" (String.concat " " (List.map Zint.show_fact items3a));
+  (* upgrade directly from v1 -> v3 on a fresh DB *)
+  let path4 = Filename.temp_file "ol_migrate_v1_v3" ".sqlite" in
+  Sys.remove path4;
+  ignore (Olc.Server.load_state p1 ~db_path:(Some path4));
+  let st3b = Olc.Server.load_state p3 ~db_path:(Some path4) in
+  let items3b = List.sort compare (List.filter (fun (r, _) -> r = "item") (Olc.Server.db_of st3b)) in
+  if items3b <> want3 then fail "v1->v3 items: %s" (String.concat " " (List.map Zint.show_fact items3b));
+  print_endline "migrate: multi-version migration upgrades both v1 and v2 directly to v3";
+  List.iter (fun f -> try Sys.remove f with _ -> ()) [ path; path2; path3; path4 ]

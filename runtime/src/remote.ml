@@ -88,8 +88,7 @@ type link = {
   mutable received : int;
 }
 
-let urandom = lazy (open_in_bin "/dev/urandom")
-let nonce () = really_input_string (Lazy.force urandom) 32
+let nonce () = Ol_platform.random_bytes 32
 
 let hmac key msg = Digestif.SHA256.hmac_string ~key msg
 

@@ -221,6 +221,7 @@ let args_of cols (vs : value list) = List.map2 (fun (_, t) v -> to_data t v) col
 let sqlite_mode = Option.value ~default:"wal" (Sys.getenv_opt "OL_SQLITE_MODE")
 
 let set_mode db =
+  exec db "PRAGMA busy_timeout=5000";
   match sqlite_mode with
   | "delete" -> exec db "PRAGMA journal_mode=DELETE"; exec db "PRAGMA synchronous=FULL"
   | "wal" -> exec db "PRAGMA journal_mode=WAL"; exec db "PRAGMA synchronous=FULL"
@@ -353,27 +354,44 @@ let migration (path : string) (p : Elab.program) : migration option =
         else begin
           let old = defs_of s and now = defs_of schema in
           let changed = List.filter (fun (n, d) -> List.assoc_opt n now <> Some d) old in
-          let input_of table = List.find_opt (fun (_, t) -> t = table) p.Elab.stored in
+          let input_of_shape table stored_def =
+            let matching =
+              List.find_opt
+                (fun (inp, t) ->
+                  t = table
+                  &&
+                  let cols = match List.assoc_opt inp p.Elab.rels with Some ri -> ri.Elab.cols | None -> [] in
+                  schema_of ~enums:(schema_enums p) [ (table, cols) ] = stored_def)
+                p.Elab.stored
+            in
+            match matching with
+            | Some x -> Some x
+            | None -> List.find_opt (fun (_, t) -> t = table) p.Elab.stored
+          in
           let cols_of r = match List.assoc_opt r p.Elab.rels with Some ri -> store_cols p ri.Elab.cols | None -> [] in
-          (* each changed table is read by an input of exactly its old shape *)
-          List.iter
-            (fun (n, d) ->
-              match input_of n with
-              | None ->
-                  close ();
-                  fail
-                    "%s stores %s, which the program %s; to migrate it, declare an input that reads it in that shape, as in\n  input old_%s(...) from stored %s\nand next rules that make the new state from it"
-                    path d (if List.mem_assoc n now then "now declares as " ^ List.assoc n now else "no longer has") n n
-              | Some (inp, _) ->
-                  let want =
-                    schema_of ~enums:(schema_enums p)
-                      [ (n, match List.assoc_opt inp p.Elab.rels with Some ri -> ri.Elab.cols | None -> []) ]
-                  in
-                  if want <> d then begin
+          (* each changed table is read by an input of exactly its old shape;
+             multiple historical shapes for the same stored table are supported *)
+          let resolved =
+            List.map
+              (fun (n, d) ->
+                match input_of_shape n d with
+                | None ->
                     close ();
-                    fail "%s stores %s, but the input %s reads it as %s: declare it with exactly the stored columns" path d inp want
-                  end)
-            changed;
+                    fail
+                      "%s stores %s, which the program %s; to migrate it, declare an input that reads it in that shape, as in\n  input old_%s(...) from stored %s\nand next rules that make the new state from it"
+                      path d (if List.mem_assoc n now then "now declares as " ^ List.assoc n now else "no longer has") n n
+                | Some (inp, _) ->
+                    let want =
+                      schema_of ~enums:(schema_enums p)
+                        [ (n, match List.assoc_opt inp p.Elab.rels with Some ri -> ri.Elab.cols | None -> []) ]
+                    in
+                    if want <> d then begin
+                      close ();
+                      fail "%s stores %s, but the input %s reads it as %s: declare it with exactly the stored columns" path d inp want
+                    end;
+                    (n, inp))
+              changed
+          in
           let read table rel cols =
             let st =
               Sqlite3.prepare db
@@ -391,10 +409,11 @@ let migration (path : string) (p : Elab.program) : migration option =
           in
           let olds =
             List.concat_map
-              (fun (n, _) -> match input_of n with Some (inp, _) -> read n inp (cols_of inp) | None -> [])
-              changed
+              (fun (n, inp) -> read n inp (cols_of inp))
+              resolved
           in
           let last_rid = match meta_get db "last_rid" with Some v -> int_of_string v | None -> 0 in
+          let prev_migrations = match meta_get db "migration_count" with Some v -> Option.value ~default:0 (int_of_string_opt v) | None -> 0 in
           close ();
           let commit (state : db) (last_rid : int) =
             let db = Sqlite3.db_open path in
@@ -417,6 +436,8 @@ let migration (path : string) (p : Elab.program) : migration option =
                    List.iter (fun (r, vs) -> if r = n then run_stmt db ins (args_of cols vs) "insert") state;
                    ignore (Sqlite3.finalize ins))
                  rels;
+               meta_set db "prev_schema" s;
+               meta_set db "migration_count" (string_of_int (prev_migrations + 1));
                meta_set db "schema" schema;
                meta_set db "last_rid" (string_of_int last_rid);
                exec db "COMMIT"
@@ -526,6 +547,8 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
 let close (s : t) =
   ignore (Sqlite3.finalize s.meta_set_stmt);
   List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;
+  if sqlite_mode <> "delete" then
+    (try ignore (Sqlite3.exec s.db "PRAGMA wal_checkpoint(TRUNCATE)") with _ -> ());
   ignore (Sqlite3.db_close s.db)
 
 (* Stores a whole state into a fresh database (initial facts, or an import). *)

@@ -2406,3 +2406,18 @@ let prepare_server ?cache_dir (p : C.prog) (fuel : int) =
 let register_server ?cache_dir ?sandbox ?fault ?max_memory (p : C.prog) (fuel : int) : (unit, string) result =
   let* prepared = prepare_server ?cache_dir p fuel in
   register_prepared ?sandbox ?fault ?max_memory prepared
+
+(* Register an already-verified carried Wasm artifact directly into Wasmtime
+   without recompiling from GIR (ol run --sandbox --strict --cert FILE.wasm). *)
+let register_certified ?sandbox ?fault ?max_memory ~bytes ~(k : C.gcodec) (p : C.prog) : (unit, string) result =
+  let schemas rs =
+    let rec loop = function
+      | [] -> Some []
+      | r :: rest -> (match C.cols p.C.decls r, loop rest with Some ts, Some acc -> Some (ts :: acc) | _ -> None)
+    in loop rs
+  in
+  match schemas k.C.gk_rels, schemas k.C.gk_states, schemas k.C.gk_outs with
+  | Some ins, Some sts, Some outs ->
+      let* m = Wasmrt.compile bytes in
+      register_prepared ?sandbox ?fault ?max_memory (k, (m, ins, sts, outs @ sts @ sts), None, true)
+  | _ -> Error "certified carried module has a missing relation schema"

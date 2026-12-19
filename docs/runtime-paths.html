@@ -670,7 +670,7 @@ seen(rid, n) :- add(rid, n), num(n), (<span class="nn">10</span> &lt; n).
 <h3>What is proved, what is not</h3>
 <div class="two">
   <div class="note">
-    <b>Proved.</b> The compiler's code for every GIR construct (<code>GirWasmSimAll</code>). The proved primitives (<code>WasmLib</code>). The codec. A whole compiled tick equals <code>tick</code> (<code>compile_tick_tick</code>). For carried tables: load, dump and step (<code>load_sound</code>, <code>dump_sound</code>, <code>step_gst_sound</code>), for a library that meets the stated conditions; the all-proved library is shown to meet them.
+    <b>Proved.</b> The compiler's code for every GIR construct (<code>GirWasmSimAll</code>). The proved primitives (<code>WasmLib</code>). The codec. A whole compiled tick equals <code>tick</code> (<code>compile_tick_tick</code>). For carried tables: load, dump, step, and in-module reclaim (<code>wasm_load_sound_r</code>, <code>wasm_step_sound_r</code>, <code>wasm_reclaim_sound</code>, <code>wasm_run_sound_r</code>), composed with the host's <code>"ctop"</code> export (<code>GirWasmExport</code>) and artifact translation checks (<code>ArtifactTranslation</code>, <code>CarriedArtifactSound.carried_artifact_cross_tick_sound</code>) for the certified profiles <code>ol-tick-proved-v1</code> and <code>ol-carried-proved-v1</code>.
   </div>
   <div class="note trusted">
     <b>Trusted.</b> The encoder, wasmtime, the host glue (<code>girwasm.ml</code>). The unproved primitives in the default <code>mixed_lib</code>. Columns with nested types (tuples, sums, lists) go through a tested structured codec, not the proved flat one. So there is no single end-to-end theorem for every module the default backend runs.
@@ -714,9 +714,11 @@ seen(rid, n) :- add(rid, n), num(n), (<span class="nn">10</span> &lt; n).
     <tr><td><code>OL_GEN=1</code> / <code>check</code></td><td>use registered generated code / also compare every tick with <code>ist_tick</code></td></tr>
     <tr><td><code>OL_GEN_KIND</code></td><td>kinds to try, in order (default <code>hmc</code>); <code>w</code> = Wasm</td></tr>
     <tr><td><code>ol gen code FILE OUT.cmxs</code></td><td>print and build the OCaml plugin; run it with <code>--gen OUT.cmxs</code></td></tr>
-    <tr><td><code>ol gen wasm FILE</code></td><td>write the whole-tick Wasm module, for inspection</td></tr>
+    <tr><td><code>ol gen wasm FILE [--carried]</code></td><td>write a certified Wasm module and <code>.olcert</code> proof certificate (single-tick <code>ol-tick-proved-v1</code>, or cross-tick carried <code>ol-carried-proved-v1</code> with <code>--carried</code>)</td></tr>
+    <tr><td><code>ol run FILE --strict --cert FILE.wasm</code></td><td>verify a carried-state Wasm artifact + <code>.olcert</code> and run its exact verified bytes in Wasmtime without recompiling</td></tr>
     <tr><td><code>OL_GEN_TRACE=1</code></td><td>say where printed code bailed</td></tr>
-    <tr><td><code>OL_WASM_LIB</code></td><td><code>proved</code> or <code>bench</code> instead of the mixed library</td></tr>
+    <tr><td><code>OL_WASM_LIB</code></td><td><code>proved</code> or <code>bench</code> instead of the mixed library (ignored by certified artifacts)</td></tr>
+    <tr><td><code>OL_WASM_SKIP</code>, <code>OL_WASM_DELTA</code>, <code>OL_WASM_EXTREMA</code>, <code>OL_WASM_SYMBOLS</code></td><td>opt-in skip, delta-plan, extrema-index, and symbol-column Wasm optimizations (experimental)</td></tr>
     <tr><td><code>OL_WASM_FUSE=1</code></td><td>turn on the fusion rewrites (off by default)</td></tr>
     <tr><td><code>OL_WASM_RETAIN=0</code></td><td>turn off table retention (on by default)</td></tr>
     <tr><td><code>OL_WASM_TIMEOUT_MS</code>, <code>OL_WASM_MAX_MEMORY</code></td><td>per-call time limit (default 5000 ms) and memory cap (default 1 GiB); a sandbox uses about 100 ms and 128 MiB</td></tr>

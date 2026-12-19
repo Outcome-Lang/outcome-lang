@@ -1,4 +1,9 @@
 (executable
  (name olcoord)
  (modules olcoord)
- (libraries delegation_core olc unix sqlite3 zarith))
+ (libraries delegation_core olc olart unix sqlite3 zarith))
+
+(install
+ (section bin)
+ (package outcome-lang)
+ (files (olcoord.exe as olcoord)))

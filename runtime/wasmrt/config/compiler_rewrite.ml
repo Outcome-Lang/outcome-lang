@@ -103,8 +103,9 @@ let finish c = {c with c_data=c.c_data @ List.concat (List.rev c.pending_data);
   c_insts=c.c_insts @ List.rev c.pending_insts; pending_data=[];pending_insts=[];data_count=0;inst_count=0}
 |};
   let body =
-    (* scratch experiment: a variable of the empty type has no code; make its
-       (dead) use valid Wasm, as XProj/XCase/XIf0 already do for YBot *)
+    (* Mixed/bench backend only (the proved and certified backends use Oc_core directly):
+       a variable of the empty type YBot has no flat slots; emit unreachable for its
+       dead use so the module stays valid Wasm, matching XProj/XCase/XIf0. *)
     let pat = "Some ((t0, (get_vars k0 (nflat t0))), c)" in
     let rep = "Some ((t0, (if gty_eqb t0 YBot then IUnreachable :: [] else get_vars k0 (nflat t0))), c)" in
     let parts = Str.split_delim (Str.regexp_string pat) body in

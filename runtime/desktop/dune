@@ -5,6 +5,8 @@
 
 (executable
  (name ol_desktop)
+ (public_name ol-desktop)
+ (package outcome-lang)
  (enabled_if (= %{env:OL_DESKTOP=0} 1))
  (modules ol_desktop assets)
  (libraries oc_core olart ol_shim ol_page_cache ol_desktop_engine zarith unix threads.posix)
@@ -26,6 +28,11 @@
  (name ol_wasm)
  (modules ol_wasm)
  (libraries olart ol_desktop_engine))
+
+(install
+ (section bin)
+ (package outcome-lang)
+ (files (ol_wasm.exe as ol-wasm)))
 
 (library
  (name ol_page_cache)

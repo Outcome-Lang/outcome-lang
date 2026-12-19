@@ -48,16 +48,18 @@ so historical measurements remain reproducible.
 
 ## Run an HTTP example
 
-From the repository root, with Docker and the local `ol-dev:par` image:
+With `ol` installed natively ([docs/install.md](../docs/install.md)), run from
+the repository root:
 
 ```sh
-bash ol.sh check examples/notes/server.ol --strict --report
-OL_DOCKER_FLAGS="-p 8787:8787" bash ol.sh run examples/notes/server.ol --port 8787 --db notes.sqlite
+ol check examples/notes/server.ol --strict --report
+ol run examples/notes/server.ol --port 8787 --db notes.sqlite
 ```
 
 Use a separate database for each program. A server declaring `serve client`
-checks its client and protocol too, so start with the server file. For native
-commands, replace `bash ol.sh` with `runtime/_build/default/bin/ol.exe`.
+checks its client and protocol too, so start with the server file.
+(If you built from source without installing onto `PATH`, invoke
+`runtime/_build/default/bin/ol.exe` directly, or `bash ol.sh` with Docker.)
 Spoltify and delegation have their own launch instructions. Casefile's model URL
 is a placeholder; its trusted identity comes from the Cloudflare Access adapter,
 not an arbitrary HTTP header. The notes session demo signs in **by name only**:
@@ -65,20 +67,13 @@ it teaches authorization of state operations, not authentication of a real perso
 
 ## Check the collection
 
-After building the compiler, use Python 3:
+With Python 3 and `ol` built or on `PATH`:
 
 ```sh
 python3 examples/check.py --fresh
 ```
 
-For a Docker-only toolchain, after `ol.sh` has built the compiler:
-
-```sh
-docker run --rm -v "$PWD:/work" -w /work ol-dev:par python3 examples/check.py --fresh
-```
-
-On Windows, use an absolute checkout path for Docker's volume argument. For a
-native compiler elsewhere, pass `--ol PATH`.
+Pass `--ol PATH` to test a specific `ol` binary.
 
 The [catalog](catalog.json) lists every entry point, companion, host and teaching
 feature. `python3 examples/check.py --list` validates it without a compiler.

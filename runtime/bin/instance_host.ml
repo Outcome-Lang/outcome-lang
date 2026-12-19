@@ -17,8 +17,8 @@ type image = { program:Elab.program; bounds:Server.sbox; stamp:float*int*int; st
 type entry = { id:string; tenant:string; source:string; artifact:string; database:string;
   mutable image:image option;
   mutable live:Instance.t option; mutable used:float; mutable failed:bool; mutable starts:int }
-type connection = { fd:Unix.file_descr; input:Buffer.t; mutable output:string option;
-  mutable offset:int; since:float }
+type connection = { fd:Unix.file_descr; tls:Ol_tls.conn option; mutable tls_ready:bool;
+  input:Buffer.t; mutable output:string option; mutable offset:int; since:float }
 
 let valid s = s <> "" && String.length s <= 128 &&
   String.for_all (function 'a'..'z'|'A'..'Z'|'0'..'9'|'-'|'_' -> true | _ -> false) s
@@ -105,11 +105,12 @@ let wake entries max_warm e =
     (if reused then "program kept loaded" else "program loaded from disk") ((Unix.gettimeofday () -. began) *. 1000.);
   instance
 
-let serve path ~port ~bind ~key_file ~idle ~max_warm =
+let serve ?tls path ~port ~bind ~key_file ~idle ~max_warm =
   if port < 1 || port > 65535 || idle < 2. || idle > 3600. || max_warm < 1 || max_warm > 64 then
     failwith "port, idle timeout or warm capacity is outside the host limits";
   if not !Elab.sandbox then
     failwith "instance host requires --sandbox --strict";
+  let tls_ctx = Option.map (fun (cert, key) -> Ol_tls.create_ctx ~cert ~key) tls in
   let key = String.trim (read key_file) in
   if String.length key < 32 then failwith "operator key must have at least 32 characters";
   let entries = ref (manifest path) in
@@ -127,12 +128,12 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
       end
     with _ -> List.iter drop !entries; entries := [] in
   let connections : connection list ref = ref [] in
-  let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt socket Unix.SO_REUSEADDR true;
-  Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_of_string bind, port));
-  Unix.listen socket 64; Unix.set_nonblock socket;
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let socket = Ol_platform.listen_socket ~host:bind ~port () in
+  Ol_platform.ignore_sigpipe ();
+  Ol_platform.install_shutdown_handlers ();
   let close c = (try Unix.close c.fd with _ -> ()); connections := List.filter (fun x -> x != c) !connections in
+  let append_wire c s =
+    if s <> "" then c.output <- Some (match c.output with None -> s | Some prev -> prev ^ s) in
   let reply c (status,headers,body) =
     let status, headers, body =
       if String.length body > 4*1024*1024 then
@@ -141,8 +142,16 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
     let headers = headers @ ["Content-Length",string_of_int(String.length body);"Connection","close";
       "Content-Security-Policy",Server.sandbox_csp;"X-Content-Type-Options","nosniff";
       "Referrer-Policy","no-referrer";"X-DNS-Prefetch-Control","off"] in
-    c.output <- Some (Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n\r\n%s" status (Server.reason status)
-      (String.concat "\r\n" (List.map (fun (k,v) -> k ^ ": " ^ v) headers)) body) in
+    let plain = Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n\r\n%s" status (Server.reason status)
+      (String.concat "\r\n" (List.map (fun (k,v) -> k ^ ": " ^ v) headers)) body in
+    let wire = match c.tls with
+      | None -> plain
+      | Some tc ->
+          let enc = Ol_tls.encrypt tc plain in
+          Ol_tls.shutdown tc;
+          enc ^ Ol_tls.take_out tc in
+    c.output <- Some wire;
+    c.offset <- 0 in
   let error c status message = reply c (status,["Content-Type","text/plain"],message) in
   let request c (r:Server.request) =
     let header name = Option.value ~default:"" (List.assoc_opt name r.headers) in
@@ -182,13 +191,20 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
         Printf.eprintf "instance could not start: %s: %s
 %!" e.id (Printexc.to_string reason);
         e.failed <- true; drop e; error c 503 "instance could not start" in
-  Printf.printf "instance host: %d deployments, at most %d warm, port %d\n%!" (List.length !entries) max_warm port;
-  while true do
+  Printf.printf "instance host: %d deployments, at most %d warm, %s://%s\n%!"
+    (List.length !entries) max_warm (if tls_ctx <> None then "https" else "http")
+    (Ol_platform.format_host_port bind port);
+  let process_input c =
+    if Buffer.length c.input > 589824 then error c 413 "request too large"
+    else match Server.parse_request (Buffer.contents c.input) with
+    | `Need -> () | `Bad (s,m) -> error c s m
+    | `Req (r,_,used) -> if used <> Buffer.length c.input || String.length r.body > 524288 then error c 400 "one bounded request per connection" else request c r in
+  while not (Ol_platform.shutdown_requested ()) do
     reload ();
     let now = Unix.gettimeofday () in
     List.iter (fun e -> if e.live <> None && now -. e.used >= idle then (stop e; Printf.printf "instance idle: %s\n%!" e.id)) !entries;
     List.iter (fun c -> if now -. c.since > 10. then close c) !connections;
-    let readers = socket :: List.filter_map (fun c -> if c.output=None then Some c.fd else None) !connections in
+    let readers = socket :: List.filter_map (fun c -> if c.output=None || not c.tls_ready then Some c.fd else None) !connections in
     let writers = List.filter_map (fun c -> if c.output<>None then Some c.fd else None) !connections in
     let readable,writable,_ =
       try Unix.select readers writers [] 0.25
@@ -196,23 +212,62 @@ let serve path ~port ~bind ~key_file ~idle ~max_warm =
     if List.mem socket readable then (try
       let fd,_ = Unix.accept socket in Unix.set_nonblock fd;
       if List.length !connections >= 64 then Unix.close fd else
-        connections := !connections @ [{fd;input=Buffer.create 1024;output=None;offset=0;since=Unix.gettimeofday()}]
+        let tls = Option.map Ol_tls.create_conn tls_ctx in
+        connections := !connections @ [{fd;tls;tls_ready=(tls=None);input=Buffer.create 1024;output=None;offset=0;since=Unix.gettimeofday()}]
       with Unix.Unix_error _ -> ());
     List.iter (fun c ->
       try
         if List.mem c.fd readable then begin
           let bytes = Bytes.create 16384 in
           let n = Unix.read c.fd bytes 0 16384 in
-          if n=0 then close c else begin
-            Buffer.add_subbytes c.input bytes 0 n;
-            if Buffer.length c.input > 589824 then error c 413 "request too large"
-            else match Server.parse_request (Buffer.contents c.input) with
-            | `Need -> () | `Bad (s,m) -> error c s m
-            | `Req (r,_,used) -> if used <> Buffer.length c.input || String.length r.body > 524288 then error c 400 "one bounded request per connection" else request c r
-          end
+          if n=0 then close c else
+            match c.tls with
+            | None -> Buffer.add_subbytes c.input bytes 0 n; process_input c
+            | Some tc ->
+                Ol_tls.feed tc bytes 0 n;
+                if not c.tls_ready then begin
+                  match Ol_tls.handshake tc with
+                  | `Done -> c.tls_ready <- true; append_wire c (Ol_tls.take_out tc)
+                  | `Want_io -> append_wire c (Ol_tls.take_out tc)
+                end;
+                if c.tls_ready then begin
+                  let rec drain_p () =
+                    match Ol_tls.read tc 16384 with
+                    | Ol_tls.Data s -> Buffer.add_string c.input s; drain_p ()
+                    | Ol_tls.Want_io | Ol_tls.Eof -> ()
+                  in
+                  drain_p ();
+                  append_wire c (Ol_tls.take_out tc);
+                  if Buffer.length c.input > 0 then process_input c
+                end
         end;
         if List.mem c.fd writable then match c.output with None -> () | Some s ->
           let n = Unix.single_write_substring c.fd s c.offset (String.length s-c.offset) in
-          c.offset <- c.offset+n; if c.offset=String.length s then close c
+          c.offset <- c.offset+n;
+          if c.offset=String.length s then (
+            c.output <- None; c.offset <- 0;
+            if c.tls_ready || c.tls = None then close c)
       with Unix.Unix_error ((Unix.EAGAIN|Unix.EWOULDBLOCK),_,_) -> () | _ -> close c) !connections
-  done
+  done;
+  (try Unix.close socket with _ -> ());
+  let drain_until = Unix.gettimeofday () +. 2.0 in
+  while !connections <> [] && Unix.gettimeofday () < drain_until do
+    let writers = List.filter_map (fun c -> if c.output <> None then Some c.fd else None) !connections in
+    if writers = [] then List.iter close !connections
+    else
+      let _, w_ready, _ = try Unix.select [] writers [] 0.1 with Unix.Unix_error _ -> ([], [], []) in
+      List.iter (fun c ->
+        if List.mem c.fd w_ready then
+          match c.output with
+          | None -> ()
+          | Some s -> (
+              try
+                let n = Unix.single_write_substring c.fd s c.offset (String.length s - c.offset) in
+                c.offset <- c.offset + n;
+                if c.offset >= String.length s then close c
+              with Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> () | _ -> close c))
+        !connections
+  done;
+  List.iter close !connections;
+  List.iter drop !entries;
+  Printf.printf "instance host stopped cleanly\n%!"

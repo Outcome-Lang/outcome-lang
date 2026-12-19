@@ -4,6 +4,11 @@
  (link_flags (-linkall))
  (libraries ollang olc olcodec girprint dynlink unix wasmrt girwasm olcert digestif.c))
 
+(install
+ (section bin)
+ (package outcome-lang)
+ (files (ol.exe as ol)))
+
 ; runtime/cloudflare/worker.js, inside ol (ol build cloudflare writes it out)
 (rule
  (target worker_js.ml)

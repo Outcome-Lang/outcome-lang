@@ -491,7 +491,9 @@ class CoordinatorHTTP(unittest.TestCase):
             checked = subprocess.run([OL, "check", str(program), "--sandbox"], capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
             env = dict(os.environ, COORDINATOR_AUTH=self.auth["client-" + suffix],
-                       COORDINATOR_GRANT=tokens[suffix])
+                       COORDINATOR_GRANT=tokens[suffix],
+                       OL_NET_ALLOW_HTTP_SECRETS="1",
+                       OL_NET_ALLOW_PRIVATE="1")
             ports[suffix] = free_port()
             clients[suffix] = self.spawn([OL, "run", str(program), "--sandbox", "--port", str(ports[suffix]),
                         "--state-facts", "100", "--input-facts", "32", "--value-size", "2048",

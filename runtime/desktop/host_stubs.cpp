@@ -48,13 +48,13 @@ void ol_set_wake(void (*f)(void));
 #include <stdio.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char **environ;
 #endif
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <unistd.h>
 #endif
 
 static const int EV_CLOSED = 6;
@@ -466,17 +466,71 @@ static void reap_later(pid_t pid) {
   if (pthread_create(&th, nullptr, reaper, (void *)(intptr_t)pid) == 0) pthread_detach(th);
 }
 
-// the system's notification command
-static void os_notify(const char *title, const char *body, int, const char *) {
+// the system's notification command (with click callback on Linux via notify-send --action)
+#ifndef __APPLE__
+struct linux_notify_req {
+  std::string title;
+  std::string body;
+  int key;
+};
+static void *linux_notify_thread(void *arg) {
+  linux_notify_req *req = (linux_notify_req *)arg;
+  int pipefd[2];
+  if (pipe(pipefd) == 0) {
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, pipefd[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&fa, pipefd[0]);
+    posix_spawn_file_actions_addclose(&fa, pipefd[1]);
+    const char *argv[] = {"notify-send", "--action=default=Open", "--wait", "--",
+                          req->title.c_str(), req->body.c_str(), nullptr};
+    pid_t pid;
+    if (posix_spawnp(&pid, argv[0], &fa, nullptr, (char *const *)argv, environ) == 0) {
+      close(pipefd[1]);
+      char buf[64];
+      std::string out;
+      ssize_t n;
+      while ((n = read(pipefd[0], buf, sizeof buf)) > 0) out.append(buf, (size_t)n);
+      close(pipefd[0]);
+      int st = 0;
+      while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+      if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+        if (out.find("default") != std::string::npos) {
+          ol_push_event(2, 0, nullptr, 0, req->key);
+        }
+        posix_spawn_file_actions_destroy(&fa);
+        delete req;
+        return nullptr;
+      }
+    } else {
+      close(pipefd[0]);
+      close(pipefd[1]);
+    }
+    posix_spawn_file_actions_destroy(&fa);
+  }
+  // Fallback for older notify-send without --action/--wait
+  const char *fallback[] = {"notify-send", "--", req->title.c_str(), req->body.c_str(), nullptr};
+  pid_t pid;
+  if (posix_spawnp(&pid, fallback[0], nullptr, nullptr, (char *const *)fallback, environ) == 0) reap_later(pid);
+  delete req;
+  return nullptr;
+}
+#endif
+
+static void os_notify(const char *title, const char *body, int key, const char *) {
 #ifdef __APPLE__
+  (void)key;
   const char *argv[] = {"osascript", "-e", "on run argv", "-e",
                         "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
                         "--", title, body, nullptr};
-#else
-  const char *argv[] = {"notify-send", "--", title, body, nullptr};
-#endif
   pid_t pid;
   if (posix_spawnp(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) == 0) reap_later(pid);
+#else
+  linux_notify_req *req = new linux_notify_req{title, body, key};
+  pthread_t th;
+  if (pthread_create(&th, nullptr, linux_notify_thread, req) == 0) pthread_detach(th);
+  else delete req;
+#endif
 }
 
 // a window the user closes: the app hears of it, unless it is the last
@@ -556,35 +610,77 @@ static void pick_now(pick_req *r) {
 
 static void pick_folder(pick_req *r) { PostMessageW(msg_hwnd, MSG_PICK, 0, (LPARAM)r); }
 #else
-// macOS: AppleScript's choose folder; elsewhere zenity, or kdialog. On a
-// thread of its own: the dialog is another process.
-static void *pick_thread(void *arg) {
-  pick_req *r = (pick_req *)arg;
-  std::string t;
-  for (char c : r->title) if (c != '"' && c != '\'' && c != '\\') t += c;
 #ifdef __APPLE__
-  std::string cmd = "osascript -e 'POSIX path of (choose folder with prompt \"" + t + "\")' 2>/dev/null";
-#else
-  std::string cmd = "zenity --file-selection --directory --title='" + t + "' 2>/dev/null || kdialog --getexistingdirectory ~ 2>/dev/null";
-#endif
+// Native macOS NSOpenPanel on the main thread (no osascript subprocess).
+static void mac_pick_on_main(void *arg) {
+  pick_req *r = (pick_req *)arg;
   std::string out;
-  if (FILE *f = popen(cmd.c_str(), "r")) {
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
-    pclose(f);
+  id pool = msg<id>(msg<id>(cls("NSAutoreleasePool"), "alloc"), "init");
+  id panel = msg<id>(cls("NSOpenPanel"), "openPanel");
+  if (panel) {
+    msg<void>(panel, "setCanChooseFiles:", (BOOL)NO);
+    msg<void>(panel, "setCanChooseDirectories:", (BOOL)YES);
+    msg<void>(panel, "setAllowsMultipleSelection:", (BOOL)NO);
+    if (!r->title.empty()) {
+      id s = msg<id>(cls("NSString"), "stringWithUTF8String:", r->title.c_str());
+      msg<void>(panel, "setMessage:", s);
+    }
+    long res = msg<long>(panel, "runModal");
+    if (res == 1) { // NSModalResponseOK
+      id url = msg<id>(panel, "URL");
+      if (url) {
+        id path = msg<id>(url, "path");
+        if (path) {
+          const char *utf8 = msg<const char *>(path, "UTF8String");
+          if (utf8) out = utf8;
+        }
+      }
+    }
   }
-  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  msg<void>(pool, "drain");
   if (out.size() > 1 && out.back() == '/') out.pop_back();
   ol_push_event(5, 0, out.data(), out.size(), r->key);
   delete r;
-  return nullptr;
 }
 
 static void pick_folder(pick_req *r) {
-  pthread_t th;
-  if (pthread_create(&th, nullptr, pick_thread, r) == 0) pthread_detach(th);
+  dispatch_async_f(dispatch_get_main_queue(), r, mac_pick_on_main);
 }
+#else
+// Native Linux GtkFileChooserDialog on the GTK main loop (no zenity/kdialog subprocess).
+static void pick_folder(pick_req *r) {
+  webview_t w = win_of(r->wid);
+  if (!w) w = any_win();
+  if (!w) {
+    ol_push_event(5, 0, "", 0, r->key);
+    delete r;
+    return;
+  }
+  webview_dispatch(w, [](webview_t wv, void *arg) {
+    pick_req *req = (pick_req *)arg;
+    std::string out;
+    GtkWindow *parent = GTK_WINDOW(webview_get_window(wv));
+    GtkWidget *dlg = gtk_file_chooser_dialog_new(
+        req->title.empty() ? "Select Folder" : req->title.c_str(),
+        parent,
+        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "_Cancel", GTK_RESPONSE_CANCEL,
+        "_Open", GTK_RESPONSE_ACCEPT,
+        nullptr);
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+      char *fn = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+      if (fn) {
+        out = fn;
+        g_free(fn);
+      }
+    }
+    gtk_widget_destroy(dlg);
+    if (out.size() > 1 && out.back() == '/') out.pop_back();
+    ol_push_event(5, 0, out.data(), out.size(), req->key);
+    delete req;
+  }, r);
+}
+#endif
 #endif
 
 #ifdef __APPLE__

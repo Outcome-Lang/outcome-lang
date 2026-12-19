@@ -208,6 +208,8 @@ export const DESKTOP_RELS: { name: string; role: Role; tys: string[]; sig: strin
   { name: "pty_progress", role: "input", tys: ["int", "int", "int", "int"], sig: "input pty_progress(rid: int, id: int, phase: int, pct: int)" },
   { name: "exec", role: "output", tys: ["int", "int", "str", "str"], sig: "output exec(rid: int, id: int, cmd: str, cwd: str)" },
   { name: "exec_done", role: "input", tys: ["int", "int", "int", "str"], sig: "input exec_done(rid: int, id: int, code: int, out: str)" },
+  { name: "exec_batch", role: "output", tys: ["int", "int", "str", "str"], sig: "output exec_batch(rid: int, id: int, cmd: str, cwd: str)" },
+  { name: "exec_batch_done", role: "input", tys: ["int", "int", "int", "str"], sig: "input exec_batch_done(rid: int, id: int, code: int, out: str)" },
   { name: "exec_input", role: "output", tys: ["int", "int", "str", "str", "str"], sig: "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)" },
   { name: "pipe", role: "output", tys: ["int", "int", "str", "str"], sig: "output pipe(rid: int, id: int, cmd: str, cwd: str)" },
   { name: "piped", role: "input", tys: ["int", "int", "int"], sig: "input piped(rid: int, id: int, code: int)" },
@@ -765,10 +767,15 @@ class Checker {
         arity(2);
         const table = args[0];
         if (table.k === "list") {
+          let outOfRange = false;
           for (const v of table.es) {
-            if (v.k !== "int" || v.n < 0 || v.n > 255)
+            if (v.k !== "int")
               this.fail(v.pos, v, "a u8_at table needs literal integers from 0 to 255");
+            else if (v.n < 0 || v.n > 255)
+              outOfRange = true;
           }
+          if (outOfRange)
+            this.fail(table.pos, table, "a u8_at table entry is outside 0 to 255");
         } else if (table.k !== "nil" || table.ty.t !== "int") {
           this.fail(table.pos, table, "u8_at expects a literal byte array and an integer index");
         }
@@ -1845,8 +1852,10 @@ class Checker {
     for (const d of decls) {
       if (d.d !== "rel" || !d.stored) continue;
       const table = d.stored.table;
-      if (decls.some((e) => e.d === "rel" && e !== d && e.stored?.table.name === table.name))
-        this.attempt(() => this.fail(d.pos, table, `two inputs read the stored table ${table.name}`));
+      const myCols = (this.rels.get(d.name.name)?.cols ?? []).map((c) => `${c.name}:${showTy(c.ty)}`).join(",");
+      if (decls.some((e) => e.d === "rel" && e !== d && e.stored?.table.name === table.name &&
+          (this.rels.get(e.name.name)?.cols ?? []).map((c) => `${c.name}:${showTy(c.ty)}`).join(",") === myCols))
+        this.attempt(() => this.fail(d.pos, table, `two inputs read the stored table ${table.name} with the same columns`));
     }
     // in a module: [param limit: int = 5.] is a function limit() of that type
     for (const d of decls) {
@@ -1969,6 +1978,8 @@ class Checker {
         if (ri.role !== "state") this.fail(d.pos, d.name, `transient ${d.name.name}: only a state relation is transient`);
         if (!decls.some((x) => x.d === "desktop"))
           this.fail(d.pos, d.name, `transient ${d.name.name}: only a desktop app (desktop "name" page ...) has transient state`);
+        if (decls.some((x) => x.d === "rel" && x.stored?.table.name === d.name.name))
+          this.fail(d.pos, d.name, `transient ${d.name.name}: an input reads the saved ${d.name.name} (from stored ${d.name.name}), and a transient relation is never saved`);
       });
     }
     // The compiler checks partitions last, after the proofs.

@@ -1,15 +1,16 @@
 // Runs the real compiler (`ol check`) on a buffer: the authoritative check,
 // including the verified checker and property proofs.
 //
-// By default it runs the runtime's own build inside the ol-dev Docker image,
-// the same way ol.sh does, with the buffer on stdin so unsaved text is checked.
+// Prefers a native `ol` binary on PATH; otherwise falls back to the runtime's
+// own build inside the ol-dev Docker image, the same way ol.sh does.
 
 import { spawn } from "child_process";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import * as os from "os";
 import * as path from "path";
 
 export interface CompilerSettings {
-  /** Command and arguments; the program text arrives on stdin. Empty: the default Docker command. */
+  /** Command and arguments; the program text arrives on stdin. Empty: auto-detect native `ol` or Docker. */
   command: string[];
   /** The outcome-lang checkout (holding ol.sh). Empty: found from the file's directory. */
   root: string;
@@ -29,12 +30,31 @@ export type CompilerResult =
 const DOCKER_IMAGE = "ol-dev:par";
 
 /** The image the checkout's ol.sh runs in (ol-dev:1, or ol-dev:par for parallel ticks). */
-function imageOf(root: string): string {
+export function imageOf(root: string): string {
   try {
-    return /ol-dev:[\w.-]+/.exec(readFileSync(path.join(root, "ol.sh"), "utf8"))?.[0] ?? DOCKER_IMAGE;
+    const src = readFileSync(path.join(root, "ol.sh"), "utf8");
+    const assign = /^\s*image=["']?\$\{OL_IMAGE:-([^}"']+)\}["']?/m.exec(src);
+    if (assign?.[1]) return assign[1].trim();
+    const fallback = /(?:^|\s)(ol-dev:[\w.-]+)/m.exec(src.replace(/^#.*$/gm, ""));
+    return fallback?.[1] ?? DOCKER_IMAGE;
   } catch {
     return DOCKER_IMAGE;
   }
+}
+
+/** Find a native `ol` binary (OL_BIN env var or on PATH, preferred over Docker). */
+export function findNativeOl(): string | undefined {
+  const explicit = process.env.OL_BIN;
+  if (explicit && existsSync(explicit)) return explicit;
+  const names = process.platform === "win32" ? ["ol.exe", "ol.cmd", "ol.bat"] : ["ol"];
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const name of names) {
+      const full = path.join(dir, name);
+      if (existsSync(full)) return full;
+    }
+  }
+  return undefined;
 }
 
 const BINARY = "runtime/_build/default/bin/ol.exe";
@@ -53,11 +73,11 @@ export function findRoot(file: string): string | undefined {
 }
 
 /**
- * The command, and the path the compiler sees the buffer at. The buffer is
- * checked at the file's place in the checkout, so the files it names
- * (serve client "x.ol") are found: a scratch copy of the checkout is made of
- * links, real directories only along the file's path, and the buffer takes
- * the file's place in it.
+ * The Docker fallback command, and the path the compiler sees the buffer at.
+ * The buffer is checked at the file's place in the checkout, so the files it
+ * names (serve client "x.ol") are found: a scratch copy of the checkout is
+ * made of links, real directories only along the file's path, and the buffer
+ * takes the file's place in it.
  */
 export function defaultCommand(root: string, file?: string): { cmd: string[]; checked: string } {
   const rel = file ? path.relative(root, file).split(path.sep).join("/") : "";
@@ -96,18 +116,42 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
   const root = s.root || (file ? findRoot(file) : undefined);
   let cmd = s.command;
   let checked: string | undefined;
+  let tempFile: string | undefined;
+  let useStdin = true;
   if (cmd.length === 0) {
-    if (!root)
+    const native = findNativeOl();
+    if (native) {
+      useStdin = false;
+      const onDisk = file && existsSync(file) ? (() => { try { return readFileSync(file, "utf8"); } catch { return undefined; } })() : undefined;
+      if (file && onDisk === text) {
+        checked = file;
+        cmd = [native, "check", file];
+      } else {
+        const dir = file ? path.dirname(file) : os.tmpdir();
+        const base = `.ol-lsp-check-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.ol`;
+        tempFile = path.join(dir, base);
+        try {
+          writeFileSync(tempFile, text, "utf8");
+        } catch {
+          tempFile = path.join(os.tmpdir(), base);
+          writeFileSync(tempFile, text, "utf8");
+        }
+        checked = tempFile;
+        cmd = [native, "check", tempFile];
+      }
+    } else if (!root) {
       return Promise.resolve({
         kind: "unavailable",
-        message: "no outcome-lang checkout (with ol.sh) above this file; set outcomeLang.compiler.root",
+        message: "install `ol` on PATH, open an outcome-lang checkout (with ol.sh), or set outcomeLang.compiler.command",
       });
-    if (!existsSync(path.join(root, BINARY)))
+    } else if (!existsSync(path.join(root, BINARY))) {
       return Promise.resolve({
         kind: "unavailable",
-        message: `the compiler is not built yet (${BINARY}); run \`bash ol.sh check <file>\` once to build it`,
+        message: `the compiler is not built yet (${BINARY}); install \`ol\` on PATH or run \`bash ol.sh check <file>\` once`,
       });
-    ({ cmd, checked } = defaultCommand(root, file));
+    } else {
+      ({ cmd, checked } = defaultCommand(root, file));
+    }
   } else if (root) {
     cmd = cmd.map((a) => a.split("${root}").join(root));
   }
@@ -115,14 +159,21 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
     let out = "";
     let err = "";
     let done = false;
+    const cleanup = () => {
+      if (tempFile) {
+        try { unlinkSync(tempFile); } catch {}
+        tempFile = undefined;
+      }
+    };
     const finish = (r: CompilerResult) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
+        cleanup();
         resolve(r);
       }
     };
-    const child = spawn(cmd[0], cmd.slice(1), { cwd: root, windowsHide: true });
+    const child = spawn(cmd[0], cmd.slice(1), { cwd: root ?? (file ? path.dirname(file) : undefined), windowsHide: true });
     const timer = setTimeout(() => {
       child.kill();
       finish({ kind: "unavailable", message: `the compiler took longer than ${s.timeoutMs} ms` });
@@ -132,7 +183,8 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
     child.on("error", (e) => finish({ kind: "unavailable", message: `could not start ${cmd[0]}: ${e.message}` }));
     child.on("close", (code) => finish(interpret(code, out, err, checked)));
     child.stdin.on("error", () => {});
-    child.stdin.end(text);
+    if (useStdin) child.stdin.end(text);
+    else child.stdin.end();
   });
 }
 
@@ -147,7 +199,8 @@ export function interpret(code: number | null, out: string, err: string, checked
   const m = /^([^\n]*?):(\d+):(\d+): ([\s\S]*)$/.exec(err.replace(/\r\n/g, "\n"));
   if (code === 1 && m) {
     const r: CompilerResult = { kind: "error", line: Number(m[2]), col: Number(m[3]), message: m[4].trimEnd() };
-    if (checked && m[1] !== checked) r.other = path.posix.relative(path.posix.dirname(checked), m[1]);
+    const norm = (p: string) => p.replace(/\\/g, "/");
+    if (checked && norm(m[1]) !== norm(checked)) r.other = path.posix.relative(path.posix.dirname(norm(checked)), norm(m[1]));
     return r;
   }
   const detail = (err || out).trim().split("\n").slice(-5).join("\n");

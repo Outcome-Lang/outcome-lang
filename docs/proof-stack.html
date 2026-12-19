@@ -117,11 +117,11 @@ footer { margin-top: 56px; color: var(--muted); font-size: 15.5px; border-top: 1
   <h1>OL proof stack</h1>
   <p class="lead">OL's guarantees come from Rocq proofs. Each proof builds on the ones below it. This page shows the layers, what each layer adds, and how a promise in your program ends up true in the running server.</p>
   <ul class="stats" aria-label="Size of the proof tree">
-    <li><b>264</b> Rocq files</li>
-    <li><b>~138,000</b> lines</li>
+    <li><b>424</b> Rocq files</li>
+    <li><b>~215,500</b> lines</li>
     <li><b>0</b> <code>Admitted</code></li>
     <li><b>0</b> <code>Axiom</code></li>
-    <li>longest import chain: <b>39</b> files</li>
+    <li>CI-enforced assumption closure</li>
   </ul>
 </header>
 
@@ -434,8 +434,8 @@ footer { margin-top: 56px; color: var(--muted); font-size: 15.5px; border-top: 1
 </div>
 
 <footer>
-  Where to look: <code>_CoqProject</code> lists every file in build order. <code>extraction/Extract.v</code> lists what reaches the runtime. <a href="internals.md">internals.md</a> maps files to the runtime. The companion page <a href="runtime-paths.html">OL runtime paths</a> shows what runs.
-  Counts are from this checkout's <code>_CoqProject</code> (2026-11-13).
+  Where to look: <code>_CoqProject</code> lists every file in build order. <code>extraction/Extract.v</code> lists what reaches the runtime. <code>extraction/*Assumptions.v</code> (checked in CI by <code>scripts/check-assumptions.py</code>) audits zero-axiom closure for core, Wasm backend, delegation, and single-tick / cross-tick carried artifact certificates (<code>ArtifactTranslation</code>, <code>CarriedArtifactSound</code>). <a href="internals.md">internals.md</a> maps files to the runtime. The companion page <a href="runtime-paths.html">OL runtime paths</a> shows what runs.
+  Counts are from this checkout's <code>_CoqProject</code> (v0.1.0).
 </footer>
 
 </div>

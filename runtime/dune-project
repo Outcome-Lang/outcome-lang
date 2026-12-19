@@ -1,1 +1,33 @@
 (lang dune 3.17)
+
+(name outcome-lang)
+
+(version 0.1.0)
+
+(generate_opam_files true)
+
+(source
+ (github the-rooster/outcome-lang))
+
+(license MIT)
+
+(authors "the-rooster and Outcome Lang contributors")
+
+(maintainers "the-rooster")
+
+(homepage "https://github.com/the-rooster/outcome-lang")
+
+(bug_reports "https://github.com/the-rooster/outcome-lang/issues")
+
+(package
+ (name outcome-lang)
+ (synopsis "Formally verified declarative programming language and runtime")
+ (description
+  "Outcome Lang (.ol) compiles declarative state-transition programs with Rocq-verified static checks, incremental evaluation, HTTP/WebSocket server, WebAssembly sandbox, artifact certificates, and delegation coordinator.")
+ (depends
+  (ocaml (>= 5.0))
+  (dune (>= 3.17))
+  zarith
+  sqlite3
+  digestif
+  yojson))

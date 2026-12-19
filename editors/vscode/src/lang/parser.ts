@@ -948,7 +948,7 @@ class Parser {
     if (is(k, "kw", "init")) return [k, nm, ...rest];
     if (!k) this.fail(`an empty line in ${name.name}'s block`, first);
     this.fail(
-      "a relation's block holds what is true of it: key, keep, rebuild, transient, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
+      "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
       k);
   }
 

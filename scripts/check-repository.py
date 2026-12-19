@@ -62,6 +62,32 @@ def main():
         if f"../std/{module.name}" not in library:
             errors.append(f"standard module absent from docs/library.md: {module.name}")
 
+    # Enforce canonical release version across VERSION, dune-project, version.ml, and VS Code extension.
+    version_file = ROOT / "VERSION"
+    if not version_file.is_file():
+        errors.append("missing root VERSION file")
+    else:
+        version = version_file.read_text(encoding="utf-8").strip()
+        dune_proj = (ROOT / "runtime/dune-project").read_text(encoding="utf-8")
+        if f"(version {version})" not in dune_proj:
+            errors.append(f"runtime/dune-project version does not match VERSION ({version})")
+        ver_ml = (ROOT / "runtime/artifact/version.ml").read_text(encoding="utf-8")
+        if f'let current = "{version}"' not in ver_ml:
+            errors.append(f"runtime/artifact/version.ml does not match VERSION ({version})")
+        vs_pkg = (ROOT / "editors/vscode/package.json").read_text(encoding="utf-8")
+        if f'"version": "{version}"' not in vs_pkg:
+            errors.append(f"editors/vscode/package.json version does not match VERSION ({version})")
+    if not (ROOT / "LICENSE").is_file():
+        errors.append("missing root LICENSE file")
+    if not (ROOT / "README.md").is_file():
+        errors.append("missing root README.md file")
+
+    # Fast static proof-hygiene scan (zero Admitted / Axiom / kernel bypass).
+    hygiene = subprocess.run([sys.executable, str(ROOT / "scripts/check-assumptions.py"), "--static-only"],
+                             cwd=ROOT, capture_output=True, text=True)
+    if hygiene.returncode:
+        errors.append(hygiene.stderr.strip() or "static proof hygiene check failed")
+
     # Markdown destinations may contain spaces when enclosed in angle brackets.
     markdown_link = re.compile(r"!?\[[^\]\n]*\]\((<[^>]+>|[^)\n]+)\)")
     count = 0

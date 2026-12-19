@@ -65,6 +65,7 @@ let show_budget (b : A.budget) contract =
 
 let build ~file ~out ~args p =
   let path = Option.value ~default:(Filename.remove_extension file ^ ".wasm") out in
+  let carried = List.mem "--carried" args in
   try
     let c = claims p in
     let budget =
@@ -79,19 +80,19 @@ let build ~file ~out ~args p =
             if Big_int_Z.gt_big_int b.A.tick_cost (Big_int_Z.big_int_of_int !Server.tick_limit) then
               failwith (Printf.sprintf "sandbox budget rejected: tick cost %s is more than the tick limit %d"
                 (Big_int_Z.string_of_big_int b.A.tick_cost) !Server.tick_limit);
-            (* The host runs its own carried-state module, not the certified
-               tick artifact: check that it compiles and starts within the
-               claimed memory, where this build can. *)
-            if Wasmrt.available then (
+            (* For single-tick artifacts, check that the host's carried-state
+               module also compiles within the claimed memory; carried artifacts
+               certify the carried-state module itself. *)
+            if (not carried) && Wasmrt.available then (
               match Girwasm.register_server ~sandbox:true ~max_memory:memory p.Elab.prog max_int with
               | Ok () -> ()
               | Error e -> failwith ("the sandbox host cannot run this program within the claimed memory: " ^ e))
-            else
-              print_endline "note: this build has no Wasmtime, so the host's own Wasm module was not compiled here; admission compiles it";
+            else if not Wasmrt.available then
+              print_endline "note: this build has no Wasmtime, so runtime instantiation was not tested here";
             Some b
       end
     in
-    match A.issue ~steps:!Ol_budget.steps ?budget c with
+    match A.issue ~carried ~steps:!Ol_budget.steps ?budget c with
     | Error e -> Printf.eprintf "ol gen wasm: certificate refused: %s\n%!" e; exit 1
     | Ok ((v, _) as result) ->
         A.write ~path result;
@@ -99,6 +100,49 @@ let build ~file ~out ~args p =
         Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
   with Failure e | Sys_error e | Invalid_argument e -> Printf.eprintf "ol gen wasm: %s\n%!" e; exit 1
      | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
+
+(* Verify a carried cross-tick certificate and register its exact certified
+   Wasm bytes directly into Wasmtime for `ol run FILE --cert ARTIFACT.wasm`. *)
+let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
+  let cert_path = artifact_path ^ ".olcert" in
+  let c = claims p in
+  let expected_contract =
+    if !Elab.sandbox then None
+    else Some (A.contract_hash ~carried:true c)
+  in
+  let policy =
+    if not !Elab.sandbox then None
+    else
+      let memory_limit = Option.value ~default:Girwasm.sandbox_memory_cap max_memory in
+      Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit; memory_limit }
+  in
+  match A.verify_files ~steps:!Ol_budget.steps ?expected_contract ?policy ~artifact:artifact_path ~certificate:cert_path () with
+  | Error e ->
+      Printf.eprintf "%s: certified artifact %s refused: %s\n%!" file artifact_path e;
+      exit 2
+  | Ok v ->
+      if not (A.is_carried v) then begin
+        Printf.eprintf "%s: %s is a single-tick certificate; `ol run --cert` requires a cross-tick carried certificate (`ol gen wasm --carried`)\n%!"
+          file artifact_path;
+        exit 2
+      end;
+      if A.program v <> p.Elab.prog then begin
+        Printf.eprintf "%s: certified artifact %s is for a different program\n%!" file artifact_path;
+        exit 2
+      end;
+      let k = match A.carried_codec v with Some k -> k | None -> failwith "missing carried codec" in
+      let mem = match A.budget v, max_memory with
+        | Some b, Some m -> Some (min b.A.memory m)
+        | Some b, None -> Some b.A.memory
+        | None, m -> m
+      in
+      (match Girwasm.register_certified ~sandbox:!Elab.sandbox ?max_memory:mem ~bytes:(A.artifact v) ~k p.Elab.prog with
+       | Ok () ->
+           Printf.printf "certified Wasm-only: verified %s (%s) and loaded exact cross-tick bytes into Wasmtime\n%!"
+             artifact_path (String.sub (A.artifact_hash v) 0 16)
+       | Error e ->
+           Printf.eprintf "%s: could not instantiate certified Wasm %s: %s\n%!" file artifact_path e;
+           exit 2)
 
 (* ol check --sandbox --strict --emit-admitted: the operator's own admission.
    Everything is computed here from the freshly compiled source. A client's
@@ -162,8 +206,10 @@ let verify file args =
       if not sandbox then None
       else Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit;
                   memory_limit = memory_arg "--memory-limit-mib" args } in
-    Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> prerr_endline "ol verify: verification deadline exceeded"; exit 1));
-    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = timeout });
+    if not Sys.win32 then begin
+      Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> prerr_endline "ol verify: verification deadline exceeded"; exit 1));
+      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = timeout })
+    end;
     match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ?policy ~artifact:file ~certificate () with
     | Ok v ->
         print_string (A.report v);

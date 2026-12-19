@@ -79,9 +79,8 @@
    largest integer in an integer column of an input or of the state, default
    the largest native integer). From these it computes the most a tick can
    cost (theories/CostCheck.v, sandbox_tick) and refuses to start if that is
-   more than --tick-limit N (default 10^12); ticks then run on the ordinary
-   evaluator (no generated code), with only the inputs and what each tick
-   commits checked against the limits. *)
+   more than --tick-limit N (default 10^12); ticks then run exclusively in the
+   Wasmtime sandbox with per-tick input, commit, and memory limits enforced. *)
 
 open Olc
 
@@ -479,7 +478,106 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
   in
   (results, !state)
 
+let help_text =
+  Printf.sprintf
+{|ol %s — Outcome Lang compiler, verifier, and runtime
+
+Usage:
+  ol check FILE [OPTIONS]
+  ol run FILE [OPTIONS]
+  ol build FILE OUT.olapp|OUT.olc [OPTIONS]
+  ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR]
+  ol gen wasm FILE [OUT.wasm] [--carried] [--strict] [--sandbox] [--memory-mib N]
+  ol gen ts FILE [OUT.ts]
+  ol gen code FILE OUT.cmxs
+  ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
+  ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N]
+  ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]
+  ol replay FILE LOG [--against OLD.ol]
+  ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]
+  ol --version | -V | version
+  ol --help | -h | help
+
+Common options:
+  --strict                Reject outcomes left to runtime monitoring
+  --sandbox               Untrusted-program mode (Wasm-only execution + cost bounds)
+  --deterministic         Step budgets only (no wall-clock proof timeouts)
+  --fresh                 Ignore proof cache and re-verify everything
+  --check-budget N        Proof case-splitter step budget (default 1000000)
+  --proof-secs S          Per-proof wall-clock timeout in seconds (0 = unlimited)
+  --check-mb N            Memory limit for proof checking in MiB (0 = unlimited)
+
+Check options:
+  --report                Print requirements coverage table
+  --show-core             Print translated core program and properties
+  --estimate              Predict proof cost without running proofs
+  --bounds                Print per-rule symbolic cost bounds
+  --tick-bound            Print whole-tick sandbox bound breakdown
+  --fix / --stopgap       Apply compiler-suggested fixes for failed proofs
+  --admission             Verify HTTP sandbox admission profile
+  --emit-admitted DIR     Write admitted artifact bundle to DIR
+  --expect-contract HEX   Verify program/contract SHA-256 digest
+  --claim-tick-cost N     Verify tick cost does not exceed N
+  --memory-mib N          Wasm linear memory ceiling in MiB (1..128)
+
+Run options:
+  --dev                   Start immediately, prove in background, live-reload + /_ol/debug
+  --port N                Listen port (default 8080)
+  --bind HOST / --host H  Bind address: IPv4 or IPv6 (default 0.0.0.0; e.g. 127.0.0.1, ::, ::1)
+  --tls-cert FILE         TLS certificate chain PEM (enables HTTPS/WSS)
+  --tls-key FILE          TLS private key PEM (required with --tls-cert)
+  --db FILE.sqlite        SQLite state file
+  --metrics               Enable loopback GET /_ol/metrics (Prometheus format)
+  --record LOG            Record events to LOG for `ol replay`
+  --workers N             Parallel tick worker domains (default min(8, cores))
+  --remote-workers LIST   Comma-separated HOST:PORT remote tick workers
+  --worker-key FILE       Shared secret file for remote workers
+  --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
+  --admitted DIR          Boot from pre-admitted bundle produced by --emit-admitted
+  --cert ARTIFACT.wasm    Load and verify a certified carried-state Wasm artifact (.wasm + .olcert)
+  --gen PLUGIN.cmxs       Load generated OCaml plugin from `ol gen code`
+
+Sandbox limit flags (--sandbox):
+  --input-facts N         Max input facts per tick (default 256)
+  --state-facts N         Max state facts (default 10000)
+  --value-size N          Max value size (default 65536)
+  --int-max N             Max integer magnitude
+  --tick-limit N          Max admitted reference-model tick cost (default 10^12)
+|} Olart.version
+
+let parse_int_flag name v =
+  match int_of_string_opt v with
+  | Some n -> n
+  | None -> Printf.eprintf "%s takes an integer (got %S)\n" name v; exit 2
+
+let parse_float_flag name v =
+  match float_of_string_opt v with
+  | Some x when Float.is_finite x -> x
+  | _ -> Printf.eprintf "%s takes a number (got %S)\n" name v; exit 2
+
+let validate_flags ~cmd ~bool_flags ~val_flags args =
+  let rec loop = function
+    | [] -> ()
+    | f :: rest when List.mem f bool_flags -> loop rest
+    | f :: _ :: rest when List.mem f val_flags -> loop rest
+    | f :: [] when List.mem f val_flags ->
+        Printf.eprintf "%s: %s requires a value\n" cmd f; exit 2
+    | x :: _ ->
+        Printf.eprintf "%s: unknown option %s (run `ol --help` for usage)\n" cmd x; exit 2
+  in
+  loop args
+
 let () =
+  (match Array.to_list Sys.argv with
+   | [ _; ("--version" | "-V" | "version") ] ->
+       Printf.printf "ol %s (wasmtime: %s)\n" Olart.version Wasmrt.version;
+       exit 0
+   | [ _; ("--help" | "-h" | "help") ]
+   | _ :: _ :: ("--help" | "-h") :: _
+   | [ _; "help"; _ ] ->
+       print_string help_text;
+       exit 0
+   | _ -> ());
   (* proofs in parallel (Par), on worker domains; OL_PROOF_WORKERS=1: one at a time *)
   (let n =
      match Option.bind (Sys.getenv_opt "OL_PROOF_WORKERS") int_of_string_opt with
@@ -582,10 +680,19 @@ let () =
         (prerr_endline "ol instances requires --sandbox --strict"; exit 2);
       let rec arg name fallback = function
         | k :: v :: _ when k=name -> v | _::xs -> arg name fallback xs | [] -> fallback in
-      (try Instance_host.serve manifest ~port:(int_of_string (arg "--port" "8080" rest))
+      let rec arg_opt name = function
+        | k :: v :: _ when k=name -> Some v | _::xs -> arg_opt name xs | [] -> None in
+      let tls =
+        match arg_opt "--tls-cert" rest, arg_opt "--tls-key" rest with
+        | Some c, Some k -> Some (c, k)
+        | None, None -> None
+        | _ -> prerr_endline "--tls-cert and --tls-key must be given together"; exit 2
+      in
+      (try Instance_host.serve ?tls manifest
+        ~port:(parse_int_flag "--port" (arg "--port" "8080" rest))
         ~bind:(arg "--bind" "127.0.0.1" rest) ~key_file:(arg "--key-file" "" rest)
-        ~idle:(float_of_string (arg "--idle-seconds" "60" rest))
-        ~max_warm:(int_of_string (arg "--max-warm" "8" rest))
+        ~idle:(parse_float_flag "--idle-seconds" (arg "--idle-seconds" "60" rest))
+        ~max_warm:(parse_int_flag "--max-warm" (arg "--max-warm" "8" rest))
       with Failure msg | Invalid_argument msg | Sys_error msg -> prerr_endline msg; exit 2)
   | _ :: "check" :: file :: rest when List.mem "--estimate" rest ->
       (* what each proof will cost, predicted from the program's shape,
@@ -608,6 +715,10 @@ let () =
         es;
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
+      validate_flags ~cmd:"ol check"
+        ~bool_flags:[ "--strict"; "--fix"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
+        ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
+        rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
       (* what the verified checker said of each obligation, for --emit-admitted *)
@@ -652,11 +763,14 @@ let () =
       let rec opt = function "--static" :: d :: _ -> Some d | _ :: r -> opt r | [] -> None in
       Cloudflare.build ~file ~out ~cache_gets:(List.mem "--cache-gets" rest) ~instances:(List.mem "--instances" rest) ~static:(opt rest) p client
   | _ :: "build" :: file :: out :: rest ->
+      validate_flags ~cmd:"ol build"
+        ~bool_flags:[ "--strict"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
+        ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb" ]
+        rest;
       (* a desktop app: compiled and proved here, once; the native host only runs it *)
       let p = compile file in
       summary ~cache:!cache_note p;
       (* the host has no run-time monitors: every outcome must be proved *)
-      ignore rest;
       strict file p;
       if Filename.check_suffix out ".olc" then begin
         (* a program a host runs beside an app (the renderer, runtime/olr):
@@ -840,18 +954,26 @@ let () =
       in
       let rec opts port db = function
         | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r -> opts port db r
-        | "--port" :: n :: r -> opts (int_of_string n) db r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
+        | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
         | "--workers" :: _ :: r -> opts port db r
         | [] -> (port, db)
-        | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
+        | x :: _ -> Printf.eprintf "unknown option %s (run `ol --help` for usage)\n" x; exit 2
       in
       let port, db_path = opts 8080 None rest in
+      let rec arg_opt name = function k :: v :: _ when k = name -> Some v | _ :: r -> arg_opt name r | [] -> None in
+      let bind = match arg_opt "--bind" rest with Some b -> b | None -> Option.value ~default:"0.0.0.0" (arg_opt "--host" rest) in
+      let tls =
+        match arg_opt "--tls-cert" rest, arg_opt "--tls-key" rest with
+        | Some c, Some k -> Some (c, k)
+        | None, None -> None
+        | _ -> prerr_endline "--tls-cert and --tls-key must be given together"; exit 2
+      in
       Printf.printf "dev mode: running %s unproved (keys, answers and properties are checked on every tick until it is proved)\n%!" file;
       (try
-         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~port ~db_path ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~bind ?tls ~port ~db_path ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
            ~dev:{ Server.files; main = file; recompile = quick; reprove })
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
@@ -891,14 +1013,14 @@ let () =
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
         | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
-        | ("--admitted" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
-        | "--port" :: n :: r -> opts (int_of_string n) db r
+        | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
         | "--workers" :: _ :: r -> opts port db r
         | [] -> (port, db)
-        | x :: _ -> Printf.eprintf "unknown option %s\n" x; exit 2
+        | x :: _ -> Printf.eprintf "unknown option %s (run `ol --help` for usage)\n" x; exit 2
       in
       let port, db_path = opts 8080 None rest in
       let rec workers = function
@@ -910,6 +1032,13 @@ let () =
         | [] -> min 8 (Pool.recommended ())
       in
       let rec arg name = function x :: v :: _ when x = name -> Some v | _ :: r -> arg name r | [] -> None in
+      let bind = match arg "--bind" rest with Some b -> b | None -> Option.value ~default:"0.0.0.0" (arg "--host" rest) in
+      let tls =
+        match arg "--tls-cert" rest, arg "--tls-key" rest with
+        | Some c, Some k -> Some (c, k)
+        | None, None -> None
+        | _ -> prerr_endline "--tls-cert and --tls-key must be given together"; exit 2
+      in
       let remote_workers = match arg "--remote-workers" rest with Some l -> String.split_on_char ',' l | None -> [] in
       let worker_key =
         match arg "--worker-key" rest, remote_workers with
@@ -918,13 +1047,19 @@ let () =
         | None, _ -> prerr_endline "--remote-workers needs --worker-key FILE (the secret its workers were started with)"; exit 2
       in
       (try
-         (Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p; Server.serve p ?admitted_bounds ~workers:(workers rest)
+         (match arg "--cert" rest with
+          | Some cert_wasm ->
+              if not (List.mem "--strict" rest) then (prerr_endline "--cert requires --strict"; exit 2);
+              Certify.load_certified ~file ~artifact_path:cert_wasm ?max_memory p
+          | None ->
+              Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p);
+         Server.serve p ?admitted_bounds ~bind ?tls ~workers:(workers rest)
            ~remote_workers ?worker_key
            ~port ~db_path ~client
-           ?record:(record_opt rest) ~dir:(Filename.dirname file))
+           ?record:(record_opt rest) ~dir:(Filename.dirname file)
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
          exit 1)
   | _ ->
-      prerr_endline "usage: ol check FILE [--strict] [--fix] [--stopgap] [--sandbox] [--deterministic] [--show-core] [--report] [--estimate] [--check-budget N] [--proof-secs S] | ol run FILE [--dev] [--port N] [--db FILE.sqlite] [--record LOG] [--workers N] [--remote-workers HOST:PORT,... --worker-key FILE] [--gen OUT.cmxs] | ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N] [--strict] [--sandbox] [--check-budget N] [--proof-secs S] | ol replay FILE LOG [--against OLD.ol] | ol gen ts FILE [OUT.ts] | ol gen code FILE OUT.cmxs | ol gen wasm FILE [OUT.wasm] | ol build FILE OUT.olapp | ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR] | ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]";
+      prerr_string help_text;
       exit 2

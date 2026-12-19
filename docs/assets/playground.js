@@ -44,7 +44,8 @@
   const KEYWORDS = new Set((
     "input output state view key keep rebuild add update upsert delete prefer next always answers by else " +
     "checked foreign references promise eventually on fn enum type newtype refine where route use as with " +
-    "param export not if then else let in fold from match init page serve client to server shared own"
+    "param export not if then let in fold from match init page part serve client to server net shared share " +
+    "own limit partition desktop terminal transient widget extern otherwise stack for return stored reply stream stop when"
   ).split(" "));
   const BUILTINS = new Set("collect count sum min max true false none some nil ok err".split(" "));
   const TYPES = new Set("int str bool unit list option result html".split(" "));

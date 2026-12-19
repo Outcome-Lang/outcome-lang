@@ -30,7 +30,10 @@ let close t =
 
 let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit p =
   if not !Elab.sandbox || !Server.dev_mode then refuse "requires a sandbox host";
-  if p.Elab.externs <> [] || p.widgets <> [] || p.contracts <> [] || p.client_file <> None then
+  let non_stored_contracts =
+    List.exists (fun (r, _) -> not (List.mem_assoc r p.Elab.stored)) p.Elab.contracts
+  in
+  if p.Elab.externs <> [] || p.widgets <> [] || non_stored_contracts || p.client_file <> None then
     refuse "native effects, network contracts and browser connections are outside this instance host";
   if p.keys <> [] || p.answers <> [] || p.div_report <> [] then refuse "program must pass strict admission";
   if Sys.getenv_opt "OL_IVM" = Some "1" then refuse "OL_IVM is outside the sandbox cost model";
@@ -40,7 +43,9 @@ let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit
   if Big_int_Z.gt_big_int bounds.sb_w (Big_int_Z.big_int_of_int tick_limit) then refuse "tick cost exceeds admission budget";
   let store, facts, last_rid, fresh = match db_path with
     | None -> None, p.init, Server.first_rid (), false
-    | Some path -> let s, facts, rid, fresh = Storage.open_db path p in
+    | Some path ->
+        Server.migrate p path;
+        let s, facts, rid, fresh = Storage.open_db path p in
         Some s, (if fresh then p.init else facts), (if fresh then Server.first_rid () else rid), fresh in
     (* The proofs and the incremental path are about a sorted state
        (Termination.tick_state_sorted; CostIncr.ist_start refuses any other).
@@ -72,6 +77,8 @@ let tick t ~rid inputs =
     let stop message = close t; Error message in
     match Olart.input_error t.program.input_contracts t.program.input_keys inputs with
     | Some _ -> Error "invalid input contract"
+    | None when List.exists (fun (r, _) -> List.mem_assoc r t.program.stored) inputs ->
+        Error "stored migration inputs are only populated during database migration"
     | None when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) -> Error "input exceeds sandbox quota"
     | None when not (Server.Cur.fast t.current inputs) -> Error "input is outside bounded incremental evaluation"
     | None ->

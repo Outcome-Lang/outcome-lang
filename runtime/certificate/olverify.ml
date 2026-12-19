@@ -12,6 +12,8 @@ let () =
   let in_facts = ref 256 and st_facts = ref 10_000 and vsize = ref 65_536 and int_max = ref max_int in
   let tick_limit = ref 1_000_000_000_000 and memory_limit = ref 128 in
   Arg.parse [
+    "--version", Arg.Unit (fun () -> Printf.printf "olverify %s\n" Olart.version; exit 0), " print version and exit";
+    "-V", Arg.Unit (fun () -> Printf.printf "olverify %s\n" Olart.version; exit 0), " print version and exit";
     "--cert", Arg.String (fun s -> cert := Some s), "FILE certificate (default ARTIFACT.olcert)";
     "--expect-contract", Arg.String (fun s -> pin := Some s), "SHA256 approved program and contract";
     "--check-budget", Arg.Set_int steps, "N verifier-owned proof step budget";
@@ -33,8 +35,10 @@ let () =
     if not !sandbox then None
     else Some { A.p_limits = { A.in_facts = !in_facts; st_facts = !st_facts; vsize = !vsize; int_max = !int_max };
                 tick_limit = Big_int_Z.big_int_of_int !tick_limit; memory_limit = !memory_limit * mib } in
-  Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> die "verification deadline exceeded"));
-  ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = !seconds });
+  if not Sys.win32 then begin
+    Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> die "verification deadline exceeded"));
+    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = !seconds })
+  end;
   let certificate = Option.value ~default:(artifact ^ ".olcert") !cert in
   match A.verify_files ~steps:!steps ?expected_contract:!pin ?policy ~artifact ~certificate () with
   | Error e -> die e

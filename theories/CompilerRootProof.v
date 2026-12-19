@@ -87,6 +87,20 @@ Theorem cert_gen_sound f : rule_refines f cg_rule -> forall fuel p,
   refines (cert_gen f fuel p) (gen fuel p).
 Proof. intros H fuel p. unfold cert_gen, gen; cbn zeta. mono H. Qed.
 
+Lemma cert_cgh_next_sound f : rule_refines f cg_rule -> forall C rs hs s acc,
+  refines (cert_cgh_next f C rs hs s acc) (cgh_next C rs hs s acc).
+Proof. intros H C rs hs; induction hs as [|[h [c i]] hs IH]; intros s acc; cbn [cert_cgh_next cgh_next]; mono H. Qed.
+Local Hint Resolve cert_cgh_next_sound : core.
+
+Lemma cert_genh_sound f : rule_refines f cg_rule -> forall fuel p,
+  refines (cert_genh f fuel p) (genh fuel p).
+Proof. intros H fuel p. unfold cert_genh, genh; cbn zeta. mono H. Qed.
+Local Hint Resolve cert_genh_sound : core.
+
+Theorem cert_genh_checked_sound f : rule_refines f cg_rule -> forall fuel p,
+  refines (cert_genh_checked f fuel p) (genh_checked fuel p).
+Proof. intros H fuel p. unfold cert_genh_checked, genh_checked. mono H. Qed.
+
 Lemma cert_cdefs_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall ds G c,
   refines (cert_cdefs L db f G ds c) (cdefs L db G ds c).
 Proof. intros H ds; induction ds; intros; cbn [cert_cdefs cdefs]; mono H. Qed.
@@ -100,3 +114,23 @@ Local Hint Resolve cert_ctick_sound : core.
 Theorem cert_compile_tick_sound L nt f : wasm_refines f (GirWasm.cexp L (heap_base nt)) ->
   forall p ins outs, refines (cert_compile_tick f L nt p ins outs) (compile_tick L nt p ins outs).
 Proof. intros H p ins outs. unfold cert_compile_tick, compile_tick; cbn zeta; mono H. Qed.
+
+Lemma cert_cstep_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall p ins sts outs c00,
+  refines (cert_cstep L db f p ins sts outs c00) (cstep L db p ins sts outs c00).
+Proof. intros H p ins sts outs c00. unfold cert_cstep, cstep; mono H. Qed.
+Local Hint Resolve cert_cstep_sound : core.
+
+Lemma cert_cload_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall p sts c00,
+  refines (cert_cload L db f p sts c00) (cload L db p sts c00).
+Proof. intros H p sts c00. unfold cert_cload, cload; mono H. Qed.
+Local Hint Resolve cert_cload_sound : core.
+
+Lemma cert_cdump_sound L db f : wasm_refines f (GirWasm.cexp L db) -> forall p sts c00,
+  refines (cert_cdump L db f p sts c00) (cdump L db p sts c00).
+Proof. intros H p sts c00. unfold cert_cdump, cdump; mono H. Qed.
+Local Hint Resolve cert_cdump_sound : core.
+
+Theorem cert_compile_carried_sound L f : forall step load dump ins sts outs,
+  wasm_refines f (GirWasm.cexp L (heap_base (List.length sts))) ->
+  refines (cert_compile_carried f L step load dump ins sts outs) (compile_carried L step load dump ins sts outs).
+Proof. intros step load dump ins sts outs H. unfold cert_compile_carried, compile_carried; cbn zeta; mono H. Qed.
