@@ -2,10 +2,11 @@
   <img src="docs/assets/logo.svg" alt="Outcome Lang (OL)" width="112">
 </p>
 
-<h1 align="center">Outcome Lang</h1>
+<h1 align="center">Outcome Lang (<code>ol</code>)</h1>
 
 <p align="center">
-  <strong>A declarative programming language whose compiler proves safety, provenance, uniqueness, response coverage, liveness, and sandbox bounds against a mechanized Rocq semantics — before your program ever runs.</strong>
+  <strong>A verified declarative programming language built for general application development.</strong><br>
+  Prolog-inspired syntax, Rust-inspired compiler diagnostics, and a proof checker extracted from Rocq — programs state their invariants and will not compile until every invariant is proved true.
 </p>
 
 <p align="center">
@@ -17,120 +18,142 @@
 
 ---
 
-Programs are written as typed relations, rules, and contracts. Every external event (HTTP request, WebSocket message, timer, desktop action) is a deterministic **tick** from old state and input facts to outputs and next state. The compiler checks every declared contract at compile time — proving it or printing a minimal failing counterexample — and can emit **independently verifiable WebAssembly artifacts** whose single-tick and cross-tick behavior is bound to the proved compiler by checkable proof certificates.
-
-👉 **[Try Outcome Lang live in your browser](https://the-rooster.github.io/outcome-lang/)** (runs the real compiler and verified core in WebAssembly — nothing leaves your tab).
-
-## See the Prover Catch a Bug
-
-Write a rule that forgets to guard against negative inventory:
-
-```ol
-input order(rid: int, item: str, qty: int)
-output reply(rid: int, msg: str) { key rid. }
-state stock(item: str, count: int) { key item. always count >= 0. }
-
-// Bug: forgets to guard count >= qty
-next stock(item, count - qty) :- stock(item, count), order(_, item, qty).
-reply(rid, "accepted") :- order(rid, _, _).
-```
-
-`ol check orders.ol --strict` rejects it with a concrete counterexample and a verified fix:
-
-```text
-orders.ol:3:48: cannot prove this property:
-    always stock(item, count) => count >= 0.
-  The rule at line 6 produces stock facts:
-    next stock(item, count - qty) :- stock(item, count), order(_, item, qty).
-  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
-    stock("a", 0)
-    order(1, "a", 1)
-  the rule at line 6 makes stock("a", -1), which breaks it
-  A whole tick of the program on these facts does the same: unless the program can never reach
-  this state, this is a bug.
-  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):
-    line 6: add `0 <= (count - qty)`
-```
+👉 **[Try Outcome Lang live in your browser](https://the-rooster.github.io/outcome-lang/)** — runs the real compiler, verified checkers, and verified core in WebAssembly inside your tab.
 
 ## Why Outcome Lang?
 
-- **Contracts proved, not just tested**: State invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive response coverage (`answers`), deadline liveness (`eventually`), and egress data-flow confinement are checked by extracted Rocq verifiers.
-- **No hidden state or mutation order bugs**: Rules describe what holds in a tick; state persists only through explicit `next` / `keep` / `add` / `update` / `delete` transitions and survives restarts in SQLite with proved schema migrations (`from stored`).
-- **Single-tick and cross-tick certified WebAssembly**: `ol gen wasm --carried` emits a portable `.wasm` module plus an untrusted `.olcert` proof certificate. Any host can verify the exact Wasm bytes and contract claims offline with `olverify` (no source files, no compiler, no signing keys) and execute them directly inside Wasmtime (`ol run --sandbox --strict --cert`).
-- **Native & cross-platform**: Runs natively on **Linux, macOS, and Windows** — HTTP/1.1 + WebSocket server with IPv6 and TLS 1.2/1.3, browser reactive clients, native desktop apps (`ol-desktop`), and VS Code / standalone LSP editor tooling.
+Outcome Lang (`ol`) grew out of two observations:
+
+1. **Carving out provable lanes for coding agents.** Left unattended in imperative languages (TypeScript, Go, Rust), coding agents routinely contradict earlier design decisions, duplicate logic, and leave behind state spaces that explode into infinity — no pile of markdown instructions or unit tests truly constrains all reachable states. Rust tamed memory and thread safety with the borrow checker, but still leaves logic bugs and unintended states wide open. `ol` lets you state the invariants your system must uphold so the compiler refuses to build anything that violates them — letting both humans and coding agents move fast inside hard, machine-checked guardrails.
+2. **Knowing what untrusted code will do before running it.** In multi-tenant hosting and agentic platforms, it is hugely valuable to inspect a program's invariants, input/output contracts, egress data flow, and worst-case per-tick CPU/memory bounds *before* executing a single request.
+
+Under the hood, `ol`'s semantics, checkers, and code generator are mechanized in **[Rocq 9.0](https://rocq-prover.org/)** and extracted to OCaml and WebAssembly — relying only on Rocq's proof-checking kernel (zero `Admitted`, zero extra axioms).
+
+## How It Works (in 30 Seconds)
+
+An `ol` program processes inputs into outputs in deterministic, transactional **ticks**. Every tick has a unique request id (`rid`), reads the current state and arriving input facts, and derives outputs and next-tick state via declarative rules.
+
+Here is a tiny program that takes an integer `num` and an `instruction` (`"+"` or `"-"`) and emits the result:
+
+```ol
+input num(rid: int, n: int)
+input instruction(rid: int, instr: str)
+output out(rid: int, n: int)
+
+out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
+out(r, n - 1) :- num(r, n), instruction(r, i), i == "-".
+```
+
+Read `:-` as *"emit the left side when every condition on the right holds."*
+
+Now constrain the output to `[0, 100]` with an **`always`** invariant:
+
+```ol
+input num(rid: int, n: int)
+input instruction(rid: int, instr: str)
+
+output out(rid: int, n: int) {
+  always n >= 0 && n <= 100.
+}
+
+out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
+out(r, n - 1) :- num(r, n), instruction(r, i), i == "-".
+```
+
+`ol check step.ol --strict` refuses to compile, gives a concrete counterexample, and suggests a verified fix:
+
+```text
+step.ol:5:3: cannot prove this property:
+    always out(rid, n) => n >= 0 && n <= 100.
+  The rule at line 8 produces out facts:
+    out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
+  Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
+    num(1, -2)
+    instruction(1, "+")
+  the rule at line 8 makes out(1, -1), which breaks it
+  A whole tick of the program on these input facts does the same: if they can come in one
+  event, this is a bug.
+  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):
+    line 8: add `0 <= (n + 1) && (n + 1) <= 100`
+  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).
+```
+
+Apply the guard (or run `ol check --fix`), and the invariant is proved across **every** possible input:
+
+```ol
+out(r, n + 1) :- num(r, n), instruction(r, i), i == "+", 0 <= (n + 1), (n + 1) <= 100.
+out(r, n - 1) :- num(r, n), instruction(r, i), i == "-", 0 <= (n - 1), (n - 1) <= 100.
+```
+
+```text
+ok: 3 relations, 2 rules in 1 strata (+0 next rules); verified checker accepted
+proved for every run:
+  5    always out(rid, n) => n >= 0 && n <= 100.   (2 rules)
+```
+
+## Beyond Toys: What You Can Build in `ol`
+
+- **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
+- **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
+- **Full-stack web & native desktop apps**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3), reactive browser clients whose DOM is derived directly from proved facts, Cloudflare Workers deployments, and native Windows/macOS/Linux desktop apps (`ol-desktop`).
+- **Delegation & permission down-scoping**: Coordinate multiple `ol` services, tools, or agents via `olcoord`, proving capability narrowing and shared budget enforcement across call chains.
+- **Sandbox admission & certified WebAssembly**: Prove worst-case per-tick CPU/memory bounds for untrusted code, and emit portable `.wasm` + `.olcert` artifacts (both single-tick `ol-tick-proved-v1` and cross-tick carried `ol-carried-proved-v1`) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
+- **Standard library & editor tooling**: 11 `std/*.ol` modules (text, money, JSON, WebSockets, rate limiting, terminal emulation, syntax highlighting, source policies, desktop/headless interfaces), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
 
 ## Quick Start
 
-### 1. Install `ol`
+### 1. Install `ol` (Linux, macOS, Windows — no Docker needed)
 
-Download a prebuilt archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) (extract and put `bin/` on your `PATH`), or build from source in minutes — see [docs/install.md](docs/install.md) for all platforms (no Docker required).
+Download a prebuilt archive from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) and put `bin/` on your `PATH`, or build from source in minutes — see [docs/install.md](docs/install.md).
 
 ```sh
 ol --version
 ```
 
-### 2. Check and run your first app
+### 2. Check and run the todo web app
 
 ```sh
-# Prove every declared invariant, key, provenance rule, and response contract:
 ol check examples/todo/todo.ol --strict
-
-# Run the HTTP server with SQLite persistence:
 ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
 Open `http://127.0.0.1:8787`. Add, toggle, and clear todos; press `Ctrl+C` for a clean shutdown and restart to see state persist.
 
-### 3. Emit and verify a cross-tick WebAssembly certificate
+### 3. Emit, verify, and run a cross-tick WebAssembly certificate
 
 ```sh
-# Compile to a carried-state Wasm module + proof certificate:
+# Emit a carried-state Wasm module + proof certificate:
 ol gen wasm examples/migrations/after.ol after.wasm --carried --strict
 
-# Verify independently (no .ol source required):
+# Verify independently (no .ol source or compiler needed):
 olverify after.wasm
 
 # Run the verified binary directly in the Wasmtime sandbox:
 ol run examples/migrations/after.ol --sandbox --strict --cert after.wasm --port 8787 --db after.sqlite
 ```
 
-### 4. Production server options
+### 4. Serve with IPv6 & native TLS 1.2/1.3
 
 ```sh
-# Bind IPv6/IPv4 with native TLS 1.2/1.3 (HTTPS + WSS):
 ol run app.ol --bind :: --port 8443 --tls-cert fullchain.pem --tls-key privkey.pem --db app.sqlite
 ```
 
-Health checks are served at `GET /_ol/healthz`. `SIGINT`, `SIGTERM`, and Windows `Ctrl+C` drain in-flight ticks, close WebSockets, checkpoint SQLite WAL, and exit cleanly.
+`GET /_ol/healthz` reports readiness; `SIGINT`, `SIGTERM`, and Windows `Ctrl+C` drain active ticks, close WebSockets, checkpoint SQLite WAL, and exit cleanly.
 
-## A Taste of OL
+## Tradeoffs & Current Status
 
-```ol
-refine Title = str where value != "" && len(value) <= 200.
+Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with yourself about the tradeoffs before picking it up:
 
-state todo(id: int, title: str, done: bool) {
-  key id.
-  always title != "" && len(title) <= 200.
-  always next todo(id, title, _) || form(id, "title", title).
-  keep.
-  prefer delete.
-}
+- **Not for floating-point or physics workloads**: `ol`'s checkers reason over discrete atoms and exact integers. Floating-point math is not a good fit (and isn't built in today; see [ROADMAP.md](ROADMAP.md)).
+- **Proof-branch blowups can happen**: Checking all possible execution branches at compile time is harder than running a typechecker. Complex rules with many disjunctive branches can slow down proof checking; `ol` warns about slow obligations and caches proofs per obligation in `.ol-cache/`, though structuring rules cleanly still matters.
+- **Pre-1.0 stability**: No long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
 
-route POST "/add" form(title: Title) {
-  add todo(rid, title.value, false) :- form(rid, "title", title.value).
-  redirect(rid, "/").
-  bad: response(rid, 400, "text/plain; charset=utf-8", "a title is 1 to 200 bytes").
-}
-```
+## Formal Verification & Trust Boundary
 
-If any rule attempts to insert an empty title, overwrite an existing title without matching form input, collide on a key, or leave a route unanswered, `ol check --strict` rejects the program at compile time.
+`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
 
-## Formal Verification Summary
-
-Outcome Lang's core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
-
-- **Zero `Admitted`, zero axioms**: CI verifies every theorem in `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` (166 audited theorems) outputs `Closed under the global context` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
-- **Explicit trust boundary**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus trusted (Rocq/extraction, surface parser/elaborator, Wasmtime, OS/TLS/SQLite host).
+- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all **166 audited theorems** across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
+- **Explicit TCB**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus what stays trusted (Rocq/extraction, surface parser/elaborator, Wasm binary encoder, Wasmtime, OS/TLS/SQLite host).
 
 ## Documentation
 
@@ -158,4 +181,4 @@ Outcome Lang's core semantics, checkers, optimizer passes, and certified WebAsse
 
 ## License
 
-Outcome Lang is licensed under the [MIT License](LICENSE). Third-party dependency notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Outcome Lang is licensed under the [MIT License](LICENSE). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
