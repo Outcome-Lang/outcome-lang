@@ -489,6 +489,7 @@ Each line is the declaration it stands for, with the relation's name filled in:
 | `checked key a.` | `checked key R(a).` |
 | `checked COND.` (input blocks) | `checked R(c1, ..., cn) => COND.` |
 | `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
+| `transient.` (desktop apps) | `transient R.` |
 | `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
 | `limit N.` | `limit R N.` |
 | `share.` / `share to V by c.` | `share R.` / `share R to V by c.` |
@@ -2383,7 +2384,39 @@ only when neither can be used, and it never saves over a file it could not set a
 does not start). What each terminal printed is written the same way, and only when it
 changed. `ol-desktop APP.olapp --load-only [--show R]` loads (and migrates) the saved state
 without opening a window or saving anything, and prints how many facts each state relation
-has (and R's facts). `ol-desktop APP.olapp --render-json FILE` exports the current
+has (and R's facts). With `--save` it then writes the loaded state as a save would, so a
+saved state can be brought to the app's version without opening it.
+
+**Transient state.** Everything in a `state` relation is saved, so a desktop app that
+shows something it must not leave on the disk (decrypted messages, a document opened
+with a password) says so:
+
+```
+state msg(id: int, room: int, body: str) {
+  key id.
+  keep.
+  transient.
+  init (0, 0, "").
+}
+```
+
+`transient R.` (or `transient.` in R's block) changes nothing about a tick: `keep` still
+carries R's facts from one tick to the next, and R's keys and properties are proved as
+before. It changes what the host saves. R's facts are in no save, and a start never
+reads them from a saved state: R starts every run with its initial facts, as a relation
+new to the app does. The first save of a run also takes R's facts out of a
+`state.olstate` and `state.olstate.prev` written before R was transient (files set aside
+earlier, `.rejected-...` and `.unreadable-...`, are left as they are). `transient` is a
+compile error outside a desktop app, on a relation that is not state, and on one an
+input reads `from stored`.
+
+A saved state is checked against the app's properties after R's initial facts are put
+in. So a property that ties a saved relation to a transient one (the open room is a
+known room, say, with the rooms transient) must hold when the transient relation has
+only its initial facts, or the saved state is set aside as rejected. Keep such a
+reference transient too, or have the property allow the empty case. What the app sends
+to its page, and what the OS swaps or a debugger reads from the running process, is not
+covered: `transient` is about the saved state only. `ol-desktop APP.olapp --render-json FILE` exports the current
 page as the same `{"out": ...}` JSON the native renderer receives, without opening
 a window, running effects or committing a tick. Combine it with `--data DIR` to
 inspect an isolated state folder.

@@ -193,6 +193,9 @@ type decl =
          relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
   | DKeep of string * pos (* [keep R.] *)
   | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DTransient of string * pos
+      (* [transient R.]: a desktop app never writes R's facts to its saved state; each
+         start has R's initial facts *)
   | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
   | DOwn of string * string list * string * string list * string * pos
       (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its

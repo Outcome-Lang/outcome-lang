@@ -40,7 +40,7 @@ export const KEYWORDS = [
 export const SOFT_KEYWORDS = [
   "key", "always", "assume", "limit", "share", "partition", "shared", "use", "param", "export", "widget", "extern",
   "serve", "eventually", "checked", "promise", "route", "foreign", "update", "upsert", "delete", "add", "keep",
-  "rebuild", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "desktop", "terminal",
+  "rebuild", "transient", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "desktop", "terminal",
 ];
 
 /** The largest literal a program may write: a native OCaml int's (2^62 - 1), the same everywhere. */

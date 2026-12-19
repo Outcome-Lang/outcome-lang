@@ -711,7 +711,8 @@ let () =
           state_keys = p.Elab.state_keys;
           stored = p.Elab.stored;
           stored_props = List.filter (fun (r, _) -> List.mem_assoc r p.Elab.stored) p.Elab.contracts;
-          stored_keys = p.Elab.stored_keys }
+          stored_keys = p.Elab.stored_keys;
+          transient = p.Elab.transients }
       in
       let oc = open_out_bin out in
       output_string oc (Olart.encode_app app);

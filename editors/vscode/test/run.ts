@@ -470,6 +470,11 @@ const MUTATIONS: string[] = [
   "item(1, \"x\") :- not nope(1).",
   "item(1, \"x\") :- not row(1, \"a\").",
   "item(1, \"x\") :- request(r, _, _), y = row.",
+  // transient: a desktop app's state only
+  "state s(k: int, v: str)\nkey s(k).\ntransient s.",
+  "transient request.",
+  "transient nothing.",
+  "state s(k: int, v: str) {\n  key k.\n  transient.\n}",
   // relation blocks
   "state s(k: int, v: str) {\n  key k.\n  limit 5.\n  keep.\n  rebuild.\n}",
   "state s(k: int, v: str) {\n  key k.\n  prefer delete.\n  keep.\n}",

@@ -27,6 +27,7 @@ Full syntax and limits are in the [reference](language.md).
 | Bytes, Unicode, integer arithmetic and hashing | [textproc](../examples/textproc/csi.ol), [digest](../examples/digest/digest.ol) | [bytes](../runtime/test/bytes_agrees.ml), [crypto](../runtime/test/crypto_agrees.ml) |
 | Schema migrations | [before](../examples/migrations/before.ol), [after](../examples/migrations/after.ol) | [stored migrations](../runtime/test/migrate_checks.ml) |
 | Partitions and parallel ticks | [arena](../examples/arena/arena.ol) | [parallel host](../runtime/test/par_agrees.ml) |
+| Transient desktop state (`transient R.`: never in the saved state) | [language reference](language.md#migrations-when-the-state-changes-shape) | [transient](../runtime/test/transient_checks.ml) |
 | Desktop, headless and Cloudflare hosts | [Spoltify](../examples/spotify/spoltify.ol), [echo](../examples/headless/echo.ol), [casefile](../examples/casefile/casefile.ol) | [headless effects](../runtime/headless/checks.ml), [desktop shim](../runtime/desktop/shim_check.ml) |
 | Replay, remote workers, generated native/Wasm code | [todo](../examples/todo/todo.ol) as host workload | [remote workers](../runtime/test/remote_checks.ml), [generation](../runtime/test/gen_server.ml), [Wasm](../runtime/test/wasm_carried.ml) |
 

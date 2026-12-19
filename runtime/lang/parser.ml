@@ -1350,6 +1350,11 @@ let rec parse_decl s =
       let r = ident s in
       expect_sym s ".";
       if k = "keep" then DKeep (r, p) else DRebuild (r, p)
+  | IDENT "transient" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let r = ident s in
+      expect_sym s ".";
+      DTransient (r, p)
   | IDENT "prefer" when (match peek2 s with IDENT ("delete" | "update") -> true | _ -> false) ->
       advance s;
       let k = ident s in
@@ -1514,8 +1519,8 @@ and relation_block s (name : string) (cols : string list) : decl list =
     if fst sub.toks.(sub.i) <> EOF then
       error (snd sub.toks.(sub.i)) "unexpected %s in %s's block" (show_token (fst sub.toks.(sub.i))) name;
     let rec allowed = function
-      | DKey _ | DKeep _ | DRebuild _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _ | DAnswers _
-      | DAnswersElse _ | DProp _ | DInit _ -> true
+      | DKey _ | DKeep _ | DRebuild _ | DTransient _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _
+      | DAnswers _ | DAnswersElse _ | DProp _ | DInit _ -> true
       | DChecked (d, _) -> allowed d
       | _ -> false
     in
@@ -1552,7 +1557,7 @@ and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
       c :: relation_item name cols q rest
   | ((IDENT "checked", _) as c) :: rest ->
       (c :: nm :: sym "(" :: col_toks) @ (sym ")" :: sym "=>" :: rest)
-  | ((IDENT ("keep" | "rebuild" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
+  | ((IDENT ("keep" | "rebuild" | "transient" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
   | ((IDENT "prefer", _) as k) :: kind :: rest -> k :: kind :: nm :: rest
   | ((IDENT "own", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest
   | ((IDENT "own", _) as k) :: ((KW "by", _) :: _ :: (SYM "(", _) :: inner as rest) ->

@@ -482,14 +482,23 @@ let state_ok (st : C.db) =
   C.inv_check !app.Olart.state_props [] st
   && List.for_all (fun (r, ks) -> C.key_check st r ks) !app.Olart.state_keys
 
+(* [transient r.]: a relation whose facts are never written to the saved state
+   and never read from one (what the app shows but must not leave on the disk:
+   decrypted messages, say). Each start has its initial facts. *)
+let transient r = List.mem r !app.Olart.transient
+
 (* the state relations, as saved beside the facts: a relation the saved state
-   never had starts from the app's initial facts *)
+   never had starts from the app's initial facts, and so does a transient one,
+   which no saved state has *)
 let schema_sx () =
   Olart.L
     (List.filter_map
        (fun (d : C.reldecl) ->
-         if d.C.rrole = C.State then Some (Olart.decl_sx d) else None)
+         if d.C.rrole = C.State && not (transient d.C.rname) then Some (Olart.decl_sx d) else None)
        (a ()).Olart.prog.C.decls)
+
+(* the facts a save writes *)
+let saved_facts (st : C.db) = List.filter (fun ((r, _) : C.fact) -> not (transient r)) st
 
 (* the copy before the saved state: what the file held when a save replaced
    it, at most once a minute (save_state); a start loads it when the saved
@@ -576,11 +585,19 @@ let load_file f : (C.db, string * string) result =
               && C.db_okb decls [ fact ])
             facts
         in
+        (* a transient relation's facts are not read, even from a state saved
+           before the relation was transient: the next save drops them *)
+        let dropped = List.length (List.filter (fun ((r, _) : C.fact) -> transient r) mine) in
+        if dropped > 0 then Printf.printf "saved state: %d facts of transient relations left out\n%!" dropped;
+        let facts = List.filter (fun ((r, _) : C.fact) -> not (transient r)) facts in
+        let mine = List.filter (fun ((r, _) : C.fact) -> not (transient r)) mine in
         (* relations new since the state was saved start from their initial facts *)
         let fresh_rels =
           List.filter
             (fun (d : C.reldecl) ->
-              d.C.rrole = C.State && (not (!saved_had d mine)) && not (List.exists (fun (_, r) -> r = d.C.rname) migrating))
+              d.C.rrole = C.State
+              && (transient d.C.rname || not (!saved_had d mine))
+              && not (List.exists (fun (_, r) -> r = d.C.rname) migrating))
             decls
         in
         let seeded =
@@ -664,7 +681,8 @@ let state =
 
 (* --load-only: load the saved state (migrating it, or setting it aside, as a
    start would), say how many facts of each state relation it has (and, with
-   --show r, the facts of r), and exit: no window, no process, nothing saved *)
+   --show r, the facts of r), and exit: no window, no process, nothing saved
+   (unless --save asks for it) *)
 let () =
   if flag "--load-only" then begin
     List.iter
@@ -679,7 +697,10 @@ let () =
            (fun ((r, _) as f : C.fact) -> if r = show then Printf.printf "  %s\n" (Olart.to_string (Olart.fact_sx f)))
            !state
      | None -> ());
-    exit 0
+    (* with --save, the loaded state is then written as a save would write it: a
+       saved state can be brought to this version (its transient relations
+       dropped, its migrations done) without opening the app *)
+    if not (flag "--save") then exit 0
   end
 
 (* when the copy before the saved state last took the file *)
@@ -689,13 +710,47 @@ let last_prev = ref neg_infinity
    name. At most once a minute the file it replaces becomes the copy before
    it (a rename: nothing more is written), and the first save of a run does
    so, keeping the state the run started from. *)
+(* A state file saved before a relation was transient still holds its facts,
+   and so may the copy before it. The first save of a run takes them out of
+   both files, so that the save does not leave them behind as the copy. A file
+   that cannot be read is left as it is (a start sets it aside). *)
+let scrub_transient f =
+  if Sys.file_exists f then
+    match Olart.of_string (read_state f 5) with
+    | exception (Olart.Bad _ | Sys_error _) -> ()
+    | sx ->
+        let named x = match x with Olart.L (Olart.S r :: _) -> transient (Olart.intern r) | _ -> false in
+        let keep xs = List.filter (fun x -> not (named x)) xs in
+        let scrubbed =
+          match sx with
+          | Olart.L [ (Olart.A "ol-state-2" as tag); Olart.L schema; Olart.L facts ]
+            when List.exists named schema || List.exists named facts ->
+              Some (Olart.L [ tag; Olart.L (keep schema); Olart.L (keep facts) ])
+          | Olart.L [ (Olart.A "ol-state-1" as tag); Olart.L facts ] when List.exists named facts ->
+              Some (Olart.L [ tag; Olart.L (keep facts) ])
+          | _ -> None
+        in
+        Option.iter
+          (fun sx ->
+            let tmp = write_synced_temp ~perms:0o600 data_dir f (Olart.to_string sx) in
+            (try Sys.rename tmp f with e -> (try Sys.remove tmp with Sys_error _ -> ()); raise e);
+            Printf.printf "saved state: facts of transient relations taken out of %s\n%!" f)
+          scrubbed
+
+let scrubbed = ref false
+
 let save_state () =
   try
     mkdir_p data_dir;
     let f = state_file () in
+    if (not !scrubbed) && !app.Olart.transient <> [] then begin
+      scrubbed := true;
+      scrub_transient f;
+      scrub_transient (prev_file ())
+    end;
     let tmp =
       write_synced_temp ~perms:0o600 data_dir f
-        (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx !state) ]))
+        (Olart.to_string (Olart.L [ Olart.A "ol-state-2"; schema_sx (); Olart.L (List.map Olart.fact_sx (saved_facts !state)) ]))
     in
     let t = Unix.gettimeofday () in
     if Sys.file_exists f && t -. !last_prev >= 60. then
@@ -704,6 +759,8 @@ let save_state () =
     (try Sys.rename tmp f with e -> (try Sys.remove tmp with Sys_error _ -> ()); raise e);
     sync_dir data_dir
   with Sys_error m -> Printf.eprintf "could not save the state: %s\n%!" m
+
+let () = if flag "--load-only" then begin save_state (); exit 0 end
 
 (* ---------- processes ---------- *)
 

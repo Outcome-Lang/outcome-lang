@@ -1960,6 +1960,17 @@ class Checker {
         if (ri.role !== "state") this.fail(d.pos, d.name, `limit ${d.name.name}: only a state relation has a limit`);
       });
     }
+    // a transient relation is a desktop app's state
+    for (const d of decls) {
+      if (d.d !== "transient") continue;
+      this.attempt(() => {
+        const ri = this.rels.get(d.name.name);
+        if (!ri) this.fail(d.pos, d.name, `transient ${d.name.name}: there is no relation ${d.name.name}`);
+        if (ri.role !== "state") this.fail(d.pos, d.name, `transient ${d.name.name}: only a state relation is transient`);
+        if (!decls.some((x) => x.d === "desktop"))
+          this.fail(d.pos, d.name, `transient ${d.name.name}: only a desktop app (desktop "name" page ...) has transient state`);
+      });
+    }
     // The compiler checks partitions last, after the proofs.
     const pe = partitionError(decls, decls.filter((d): d is RuleDecl => d.d === "rule"), this.rels, this.src);
     if (pe) this.attempt(() => this.fail(pe.pos, pe.span, pe.message));

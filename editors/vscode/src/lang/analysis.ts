@@ -354,6 +354,7 @@ class Resolver {
         return;
       case "keep":
       case "rebuild":
+      case "transient":
       case "limit":
         this.rel(d.name);
         return;

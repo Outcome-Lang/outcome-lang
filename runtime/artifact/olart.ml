@@ -596,6 +596,9 @@ type app = {
          saved shape, to migrate a saved state (docs/language.md, Migrations) *)
   stored_props : C.props; (* what the program says of those inputs: the saved facts must meet it *)
   stored_keys : (string * int list) list; (* and their keys *)
+  transient : string list;
+      (* [transient r.]: state relations never written to the saved state, and never read
+         from one: each start has their initial facts *)
 }
 
 let encode_app (a : app) : string =
@@ -606,14 +609,14 @@ let encode_app (a : app) : string =
          L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.state_keys);
          client_sx a.client; S a.icon ]
        @ (match a.terminal with Some t -> [ client_sx t ] | None -> [])
-       @
-       if a.stored = [] then []
+       @ (if a.stored = [] then []
        else
          [ L
              [ A "stored";
                L (List.map (fun (i, r) -> L [ name i; name r ]) a.stored);
                L (List.map prop_sx a.stored_props);
-               L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.stored_keys) ] ]))
+               L (List.map (fun (r, ks) -> L (name r :: List.map (fun k -> A (string_of_int k)) ks)) a.stored_keys) ] ])
+       @ if a.transient = [] then [] else [ L [ A "transient"; L (List.map name a.transient) ] ]))
 
 let decode_app (src : string) : app =
   let keys_of =
@@ -627,8 +630,16 @@ let decode_app (src : string) : app =
       let icon = match rest with S b :: _ -> b | _ -> "" in
       let rest = match rest with S _ :: r -> r | r -> r in
       let stored_sx = List.find_opt (function L (A "stored" :: _) -> true | _ -> false) rest in
+      let transient =
+        match List.find_opt (function L (A "transient" :: _) -> true | _ -> false) rest with
+        | Some (L [ _; L rs ]) -> List.map sx_name rs
+        | Some _ -> bad "the transient relations"
+        | None -> []
+      in
       let terminal =
-        match List.filter (function L (A "stored" :: _) -> false | _ -> true) rest with t :: _ -> Some (sx_client t) | [] -> None
+        match List.filter (function L (A ("stored" | "transient") :: _) -> false | _ -> true) rest with
+        | t :: _ -> Some (sx_client t)
+        | [] -> None
       in
       let stored, stored_props, stored_keys =
         match stored_sx with
@@ -638,7 +649,7 @@ let decode_app (src : string) : app =
               keys_of ks )
         | _ -> ([], [], [])
       in
-      { app_name; page; icon; terminal; stored; stored_props; stored_keys;
+      { app_name; page; icon; terminal; stored; stored_props; stored_keys; transient;
         widgets = List.map (function L [ S n; S c ] -> (n, c) | _ -> bad "a widget") widgets;
         state_props = List.map sx_prop props;
         state_keys =

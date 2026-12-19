@@ -198,6 +198,8 @@ export type Decl =
   | { d: "keep"; name: Name; pos: number; start: number; end: number }
   /** [rebuild R.]: untouched facts are dropped */
   | { d: "rebuild"; name: Name; pos: number; start: number; end: number }
+  /** [transient R.]: a desktop app never writes R's facts to its saved state */
+  | { d: "transient"; name: Name; pos: number; start: number; end: number }
   /** [prefer delete R.] / [prefer update R.] */
   | { d: "prefer"; kind: Name; name: Name; pos: number; start: number; end: number }
   /** [limit todo 1000.]: the state holds at most 1000 todo facts */
