@@ -178,7 +178,7 @@
           "name": "keyword.other.enum.ol"
         },
         {
-          "match": "^\\s*\\b(update|upsert|delete|add|keep|rebuild|transient)(?=\\s+[A-Za-z_])|^\\s*\\b(prefer)\\s+(delete|update)\\b",
+          "match": "^\\s*\\b(update|upsert|delete|add|keep|rebuild|transient|cold|index)(?=\\s+[A-Za-z_])|^\\s*\\b(prefer)\\s+(delete|update)\\b",
           "captures": {
             "1": {
               "name": "storage.modifier.next.ol"

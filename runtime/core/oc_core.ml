@@ -37682,11 +37682,11 @@ let keep_holds_c m f k0 =
 
 (** val lost_c : rmap -> (string list * literal list) list -> fact -> int **)
 
-let lost_c m keeps f =
+let lost_c m keeps0 f =
   add (Stdlib.Int.succ 0)
     (list_sum
       (List.map (fun k0 -> add (Stdlib.Int.succ 0) (keep_holds_c m f k0))
-        keeps))
+        keeps0))
 
 (** val in_rmap_c : rmap -> fact -> int **)
 
@@ -78662,3 +78662,269 @@ let extreme_sts pages fuel p =
                 Some (ts :: (hts :: (ts :: (ts :: (hts :: (hts :: [])))))))))
           l0))
       (fun extra -> Some (List.append base (List.concat extra))))
+
+type cspec = (rel * int list) list
+
+(** val stored : cspec -> rel -> bool **)
+
+let stored sp r =
+  existsb (fun e ->
+    (fun (a : string) b -> a == b || String.equal a b) (fst e) r) sp
+
+(** val locs : cspec -> rel -> int list list **)
+
+let locs sp r =
+  List.map snd
+    (List.filter (fun e ->
+      (fun (a : string) b -> a == b || String.equal a b) (fst e) r) sp)
+
+(** val floc : int list -> value list -> value list **)
+
+let floc cs vs =
+  List.map (fun c -> nth c vs VUnit) cs
+
+(** val pval : env -> pat -> value **)
+
+let pval s = function
+| PVar x -> (match lookup s x with
+             | Some v -> v
+             | None -> VUnit)
+| PWild -> VUnit
+| PConst c -> c
+
+(** val ploc : env -> int list -> pat list -> value list **)
+
+let ploc s cs ps =
+  List.map (fun c -> pval s (nth c ps PWild)) cs
+
+(** val pat_bound : ctx -> pat -> bool **)
+
+let pat_bound g = function
+| PVar x -> (match lookup g x with
+             | Some _ -> true
+             | None -> false)
+| PWild -> false
+| PConst _ -> true
+
+(** val loc_bound : ctx -> pat list -> int list -> bool **)
+
+let loc_bound g ps cs =
+  forallb (fun c -> pat_bound g (nth c ps PWild)) cs
+
+(** val pick0 : cspec -> ctx -> rel -> pat list -> int list option **)
+
+let pick0 sp g r ps =
+  find (loc_bound g ps) (locs sp r)
+
+(** val lit_sites :
+    cspec -> literal list -> literal list -> ((literal list * rel) * pat
+    list) list **)
+
+let rec lit_sites sp pre0 = function
+| [] -> []
+| l0 :: ls' ->
+  List.append
+    (match l0 with
+     | LPos (r, ps) -> if stored sp r then ((pre0, r), ps) :: [] else []
+     | LNeg (r, ps) -> if stored sp r then ((pre0, r), ps) :: [] else []
+     | _ -> [])
+    (lit_sites sp (List.append pre0 (l0 :: [])) ls')
+
+(** val site_okb :
+    reldecl list -> cspec -> ((literal list * rel) * pat list) -> bool **)
+
+let site_okb d sp = function
+| (p, ps) ->
+  let (pre0, r) = p in
+  (match check_body d [] pre0 with
+   | Some g -> (match pick0 sp g r ps with
+                | Some _ -> true
+                | None -> false)
+   | None -> false)
+
+(** val sites_okb : reldecl list -> cspec -> rule -> bool **)
+
+let sites_okb d sp r =
+  forallb (site_okb d sp) (lit_sites sp [] r.body)
+
+type dem = (rel * int list) * value list
+
+(** val site_dems :
+    reldecl list -> cspec -> db -> ((literal list * rel) * pat list) -> dem
+    list **)
+
+let site_dems d sp d0 = function
+| (p, ps) ->
+  let (pre0, r) = p in
+  (match check_body d [] pre0 with
+   | Some g ->
+     (match pick0 sp g r ps with
+      | Some cs ->
+        List.map (fun e -> ((r, cs), (ploc e cs ps))) (eval_body d0 pre0 [])
+      | None -> [])
+   | None -> [])
+
+(** val index_of0 : string -> pat list -> int option **)
+
+let rec index_of0 x = function
+| [] -> None
+| p :: qs' ->
+  (match p with
+   | PVar y ->
+     if (fun (a : string) b -> a == b || String.equal a b) y x
+     then Some 0
+     else option_map (fun x0 -> Stdlib.Int.succ x0) (index_of0 x qs')
+   | _ -> option_map (fun x0 -> Stdlib.Int.succ x0) (index_of0 x qs'))
+
+(** val kidx : string list -> pat list -> int list -> int list option **)
+
+let rec kidx xs qs = function
+| [] -> Some []
+| c :: cs' ->
+  (match nth_error xs c with
+   | Some x ->
+     (match index_of0 x qs with
+      | Some i ->
+        (match kidx xs qs cs' with
+         | Some js -> Some (i :: js)
+         | None -> None)
+      | None -> None)
+   | None -> None)
+
+(** val kpick_go :
+    string list -> pat list -> int list list -> (int list * int list) option **)
+
+let rec kpick_go xs qs = function
+| [] -> None
+| cs :: ls' ->
+  (match kidx xs qs cs with
+   | Some js -> Some (cs, js)
+   | None -> kpick_go xs qs ls')
+
+(** val kpick :
+    cspec -> rel -> string list -> pat list -> (int list * int list) option **)
+
+let kpick sp r xs qs =
+  kpick_go xs qs (locs sp r)
+
+(** val neg_okb : cspec -> rel -> string list -> literal -> bool **)
+
+let neg_okb sp r xs = function
+| LNeg (n0, qs) ->
+  (&&) (negb (stored sp n0))
+    (match kpick sp r xs qs with
+     | Some _ -> true
+     | None -> false)
+| _ -> false
+
+(** val keeps : cspec -> rule -> bool **)
+
+let keeps sp r =
+  (&&) (stored sp r.head)
+    (match keep_vars r with
+     | Some xs -> forallb (neg_okb sp r.head xs) (tl r.body)
+     | None -> false)
+
+(** val neg_dems :
+    cspec -> rel -> string list -> db -> literal -> dem list **)
+
+let neg_dems sp r xs d = function
+| LNeg (n0, qs) ->
+  (match kpick sp r xs qs with
+   | Some p ->
+     let (cs, js) = p in
+     List.concat_map (fun f ->
+       if (fun (a : string) b -> a == b || String.equal a b) (fst f) n0
+       then ((r, cs), (List.map (fun i -> nth i (snd f) VUnit) js)) :: []
+       else []) d
+   | None -> [])
+| _ -> []
+
+(** val rule_dems : reldecl list -> cspec -> db -> rule -> dem list **)
+
+let rule_dems d sp d0 r =
+  if keeps sp r
+  then (match keep_vars r with
+        | Some xs -> List.concat_map (neg_dems sp r.head xs d0) (tl r.body)
+        | None -> [])
+  else List.concat_map (site_dems d sp d0) (lit_sites sp [] r.body)
+
+(** val demands : prog -> cspec -> db -> dem list **)
+
+let demands p sp d =
+  List.concat_map (rule_dems p.decls sp d)
+    (List.append (List.concat p.strata) p.next_rules)
+
+(** val cstate : reldecl list -> rel -> bool **)
+
+let cstate d r =
+  match find_decl d r with
+  | Some d0 -> role_eqb d0.rrole State
+  | None -> false
+
+(** val cold_ok : prog -> cspec -> bool **)
+
+let cold_ok p sp =
+  (&&)
+    ((&&)
+      (forallb (fun e ->
+        (&&) (cstate p.decls (fst e))
+          (existsb (fun r ->
+            (&&)
+              ((fun (a : string) b -> a == b || String.equal a b) r.head
+                (fst e))
+              (keeps sp r))
+            p.next_rules))
+        sp)
+      (forallb (fun r ->
+        (&&) (negb (stored sp r.head)) (sites_okb p.decls sp r))
+        (List.concat p.strata)))
+    (forallb (fun r -> (||) (keeps sp r) (sites_okb p.decls sp r))
+      p.next_rules)
+
+(** val cold_bound : string list -> pat -> bool **)
+
+let cold_bound b0 = function
+| PVar x -> mem0 x b0
+| PWild -> false
+| PConst _ -> true
+
+(** val cold_found : cspec -> string list -> rel -> pat list -> bool **)
+
+let cold_found sp b0 r ps =
+  (||) (negb (stored sp r))
+    (existsb (forallb (fun c -> cold_bound b0 (nth c ps PWild))) (locs sp r))
+
+(** val cold_score : cspec -> string list -> literal -> int option **)
+
+let cold_score sp b0 = function
+| LPos (r, ps) -> if cold_found sp b0 r ps then Some 0 else None
+| LNeg (r, ps) ->
+  if (&&) (ord_ready (pat_vars ps) b0) (cold_found sp b0 r ps)
+  then Some 0
+  else None
+| LBind (_, e) -> if ord_ready (ord_reads [] e) b0 then Some 0 else None
+| LGuard e -> if ord_ready (ord_reads [] e) b0 then Some 0 else None
+| LIn (_, e) -> if ord_ready (ord_reads [] e) b0 then Some 0 else None
+
+(** val cold_body : cspec -> literal list -> literal list **)
+
+let cold_body sp ls0 =
+  sgo (cold_score sp) (length ls0) [] ls0
+
+(** val cold_rule : reldecl list -> cspec -> rule -> rule **)
+
+let cold_rule d sp r =
+  let bs = cold_body sp r.body in
+  if (&&)
+       ((&&)
+         ((&&) (negb (sites_okb d sp r)) (sites_okb d sp (ord_with r bs)))
+         (check_rule d r))
+       (check_rule d (ord_with r bs))
+  then ord_with r bs
+  else r
+
+(** val cold_order : prog -> cspec -> prog **)
+
+let cold_order p sp =
+  map_rules (cold_rule p.decls sp) p

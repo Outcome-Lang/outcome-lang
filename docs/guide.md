@@ -36,16 +36,15 @@ state todo(id: int, title: str, done: bool) {
   key id.
   always title != "" && len(title) <= 200.
   always next todo(id, title, _) || form(id, "title", title).
-  keep.
   prefer delete.
   init (1, "Formalize the core calculus in Rocq", true).
   // The source includes three more initial todos.
 }
 ```
 
-`key id` means one todo per id. `always` constrains every stored title. `keep`
-retains facts untouched by a mutation; `prefer delete` gives an explicit policy
-if an update and a delete meet on one key.
+`key id` means one todo per id. `always` constrains every stored title. A todo
+stays until a rule deletes it, as all state does; `prefer delete` gives an
+explicit policy if an update and a delete meet on one key.
 
 `always next` relates each new todo to the tick that produced it: its title is
 unchanged, or came from the form of the request whose id names that todo. This is

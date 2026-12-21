@@ -18,23 +18,18 @@ output redirect(rid: int, location: str)
 
 state epoch(n: int, label: str, get10: int, get100: int, get1000: int, post1000: int) {
   key n.
-  keep.
 }
 state score(n: int, geo: int) {
   key n.
-  keep.
 }
 state result(n: int, bench: str, ol: int, rust: int) {
   key n, bench.
-  keep.
 }
 state llm_epoch(n: int, label: str) {
   key n.
-  keep.
 }
 state llm_result(n: int, model: str, solve: int, score: int, proved: int, turns: int, cost: int, secs: int) {
   key n, model.
-  keep.
 }
 
 fn rust10()      = 270.

@@ -25,7 +25,6 @@ refine Message = str where len(value) > 0 && len(value) <= 500.
 state entry(id: int, name: str, text: str) {
   key id.
   always name != "" && len(name) <= 40 && text != "" && len(text) <= 500.
-  keep.
 }
 
 // Both instances see every validated attempt; each owns its own window state.

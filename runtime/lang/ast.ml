@@ -204,6 +204,13 @@ type decl =
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)
+  | DIndex of string * string list * pos
+      (* [index message(room).]: a way to find the facts of a state relation, by these
+         columns; its keys are ways too. What a cold relation is read by (Elab.cold_spec) *)
+  | DCold of string * pos
+      (* [cold message.]: a state relation whose facts a host may leave in its database,
+         reading them by a key or an index when a tick asks for them (Elab.cold_spec,
+         theories/Cold.v) *)
   | DKey of string * string list * pos
   | DLimit of string * int * pos (* [limit todo 1000.]: the state holds at most 1000 todo facts *)
   | DAnswers of string * string * (string * string) list * pos

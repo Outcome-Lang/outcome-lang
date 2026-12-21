@@ -56,6 +56,7 @@ Compile, verify, and serve an OL program over HTTP/1.1 and WebSockets.
 | `--cert FILE.wasm` | Requires `--strict`. Verify `FILE.wasm` + `FILE.wasm.olcert` (carried cross-tick profile `ol-carried-proved-v1`), ensure it matches `FILE`'s core program, and execute its verified Wasm bytes directly in Wasmtime. |
 | `--admitted DIR` | Requires `--strict`. Load a pre-admitted program directory (bounds + Wasm cache). |
 | `--dev` | Serve immediately while proving in the background; live-reload on file edits; expose dev inspector at `/_ol/debug`. |
+| `--cache SIZE` | With `--db`: how much of the facts of cold relations (`cold R.`) stays in memory, as in `64M` or `2G` (default `256M`). The rest is read from the database when a tick asks for it. It changes speed and memory, never a result. |
 | `--workers N` | Parallel tick worker count (default `min(8, cores)`; `1` for serial execution). |
 | `--remote-workers H:P,...` | Offload batch ticks to remote `ol worker` processes (requires `--worker-key`). |
 | `--worker-key FILE` | Shared secret file authenticating remote worker connections. |

@@ -4,6 +4,14 @@ All notable changes to Outcome Lang will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (pre-1.0 rules described in [docs/stability.md](docs/stability.md)).
 
+## [Unreleased]
+
+### Changed
+- **State is kept by default.** A state relation keeps the facts no rule updates or deletes without saying `keep R.` (which is still accepted). `rebuild R.` is the way to say otherwise, and a relation with `next` rules written by hand is still exactly what those rules make. Before, a relation written with `add`, `update`, `upsert` or `delete` had to say `keep` or `rebuild` (a compile error otherwise), and a state relation that no rule wrote lost its initial facts after the first tick (with a warning from `ol check`); it now keeps them. `keep R.` no longer needs a key when nothing updates or deletes `R`.
+
+### Added
+- **Cold relations**: `cold R.` (in R's block: `cold.`) says a host may leave a state relation's facts in its database, and `index R(c).` (`index c.`) names a way to find them besides its keys. `ol run --db F --cache SIZE` then reads those facts when a tick asks for them and keeps up to SIZE of them in memory. The compiler refuses a rule that reads all of a cold relation, and orders a rule's conditions itself so that a cold relation is read after what gives its key or index. Proved in `theories/Cold.v` (a tick on the facts in memory is the tick of the whole state) and `theories/ColdOrder.v` (the reordered program has the same ticks). `ol check` lists which other state relations could be cold and what keeps the rest in memory.
+
 ## [0.1.0] - 2026-12-19
 
 First official public release of Outcome Lang.

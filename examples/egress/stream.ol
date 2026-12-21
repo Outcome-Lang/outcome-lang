@@ -47,19 +47,15 @@ to net tell(id: int, topic: str)
 
 state asked(id: int, topic: str) {
   key id.
-  keep.
 }
 state story(id: int, words: str) {
   key id.
-  keep.
 }
 state closed(id: int) {
   key id.
-  keep.
 }
 state ended(id: int, status: int) {
   key id.
-  keep.
 }
 
 // a story is never longer than this, however long its stream goes on

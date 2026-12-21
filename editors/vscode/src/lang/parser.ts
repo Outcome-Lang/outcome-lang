@@ -893,7 +893,7 @@ class Parser {
       this.expanded = sub.expanded;
       if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
       const allowed = (x: Decl): boolean =>
-        ["key", "keep", "rebuild", "transient", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
+        ["key", "keep", "rebuild", "transient", "prefer", "limit", "share", "partition", "index", "cold", "own", "answers", "prop", "init"].includes(x.d) ||
         (x.d === "checked" && allowed(x.inner));
       if (!allowed(d)) this.fail("this does not go in a relation's block", first);
       if (d.d === "prop") {
@@ -929,7 +929,11 @@ class Parser {
         return [k, ...this.relationItem(name, cols, first, rest)];
       return [k, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest];
     }
-    if (is(k, "ident", "keep", "rebuild", "transient", "limit", "share", "partition")) return [k, nm, ...rest];
+    if (is(k, "ident", "index")) {
+      if (is(rest[0], "sym", "(")) return [k, nm, ...rest];
+      return [k, nm, sym("("), ...untilDot(rest), sym(")"), dot];
+    }
+    if (is(k, "ident", "keep", "rebuild", "transient", "limit", "share", "partition", "cold")) return [k, nm, ...rest];
     if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
     if (is(k, "ident", "own") && is(rest[0], "sym", "(")) return [k, nm, ...rest];
     if (is(k, "ident", "own") && is(rest[0], "kw", "by") && is(rest[2], "sym", "(")) {
@@ -948,7 +952,7 @@ class Parser {
     if (is(k, "kw", "init")) return [k, nm, ...rest];
     if (!k) this.fail(`an empty line in ${name.name}'s block`, first);
     this.fail(
-      "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
+      "a relation's block holds what is true of it: key, index, keep, cold, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block",
       k);
   }
 
@@ -1409,6 +1413,22 @@ class Parser {
       const name = this.ident();
       this.expectSym(".");
       return done({ d: "transient", name });
+    }
+    if (this.isIdent("index") && peek2Ident) {
+      // [index message(room).]: like "key", only a keyword at the start of a declaration
+      this.advance();
+      const name = this.ident();
+      this.expectSym("(");
+      const cols = this.listUntil(() => this.ident(), ")");
+      this.expectSym(")");
+      this.expectDot("index");
+      return done({ d: "index", name, cols });
+    }
+    if (this.isIdent("cold") && peek2Ident) {
+      this.advance();
+      const name = this.ident();
+      this.expectDot("cold");
+      return done({ d: "cold", name });
     }
     if (this.isIdent("prefer") && (word2 === "delete" || word2 === "update")) {
       this.advance();

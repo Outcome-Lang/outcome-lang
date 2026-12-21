@@ -43,4 +43,3 @@ refused(rid, k) :- attempt(rid, k), full(k).
 
 add hit(rid, k, t) :- allowed(rid, k), time(rid, t).
 delete hit(r, k, _) :- hit(r, k, at), now(t), at <= t - window().
-keep hit.

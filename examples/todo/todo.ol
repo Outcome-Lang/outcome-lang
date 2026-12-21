@@ -34,7 +34,6 @@ state  todo(id: int, title: str, done: bool) {
   // A todo stays until a rule deletes it. When one tick both updates and
   // deletes a todo, deletion wins. This is an explicit conflict policy,
   // not an ordering of the rules.
-  keep.
   prefer delete.
   init (1, "Formalize the core calculus in Rocq", true).
   init (2, "Prove that every tick terminates", true).

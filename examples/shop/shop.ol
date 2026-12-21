@@ -20,7 +20,6 @@ output response(rid: int, status: int, ctype: str, body: str) {
 state  line(id: int, item: str, price: int) {
   key id.
   always price >= 0 && item != "".
-  keep.
 }
 
 view quote(rid: int, sub: int, tax: int, total: int) {

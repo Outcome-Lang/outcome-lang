@@ -152,7 +152,7 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
 
 `ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
 
-- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all **164 audited theorems** across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
+- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all **170 audited theorems** across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
 - **Explicit TCB**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus what stays trusted (Rocq/extraction, surface parser/elaborator, Wasm binary encoder, Wasmtime, OS/TLS/SQLite host).
 
 ## Documentation

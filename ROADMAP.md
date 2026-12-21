@@ -25,11 +25,12 @@ The items below are intentionally deferred past v0.1.0 to keep the initial relea
 - **Versioned ABI for `.olapp` & `.olcert`** — Forward-compatible certificate evolution and multi-profile migration tools.
 
 ### Storage & Scale
-- **Paged / out-of-core storage** — Support datasets larger than in-memory linear Wasm RAM by paging cold relations from SQLite/NVMe while preserving tick determinism and proof invariants.
+- **Cold relations, beyond the first version** — `cold R.` keeps a relation in SQLite and reads its facts by a key or an index (`index R(c).`) when a tick asks for them (`theories/Cold.v`, `ol run --db --cache SIZE`). Next: have the incremental and compiled engines report what they read, so a program with cold relations no longer runs on the reference evaluator, and then make every relation that could be cold (`ol check` lists them) cold without being asked; ordered indexes (the newest N facts of a room) for pagination; parallel ticks; the same for desktop apps, the Cloudflare host and the Wasm hosts; migrations that read a cold table a chunk at a time.
 - **Schema migration helpers** — Automatic diffing between two `.ol` revisions to scaffold `from stored` migration rules and verify backward-compatibility.
 - **Native ACME / automatic TLS** — Optional Let's Encrypt certificate provisioning and hot certificate reload without restart.
 
 ### Distributed & Multi-Tenant Runtime
+- **Partition sharding for horizontal scale** — Scale one application across machines by state ownership instead of a shared database: each node owns a set of partitions (`partition R by c.`) with its own SQLite file, requests are routed by partition key, and a tick on the partitions a node holds is the tick of the whole state (building on the proved locality theorems in `Partition.v` and `PLocal.v`). Global state and ticks that cross partitions stay on one sequencing node; `ol check` reports which ticks those are. Each node ships its committed changes to a standby that confirms before replies are sent, so failover keeps the stored-before-sent guarantee.
 - **High-availability `olcoord`** — Replicated delegation coordinator with persistent Raft/SQLite log and non-loopback mTLS transport for multi-host deployments.
 - **Multi-tenant sandbox control plane** — Production HTTP/gRPC admission API wrapping `olverify` + `Instance` lifecycle, rolling upgrades, and Prometheus/OpenTelemetry metrics.
 

@@ -7,19 +7,16 @@ output response(rid: int, status: int, ctype: str, body: html) { key rid. }
 
 state member(user: str, group: str) {
   key user, group.
-  keep.
   init ("ada", "engineering").
   init ("grace", "finance").
 }
 state parent(child: str, group: str) {
   key child, group.
-  keep.
   init ("engineering", "staff").
   init ("finance", "staff").
 }
 state grant(group: str, document: str) {
   key group, document.
-  keep.
   init ("staff", "handbook").
   init ("finance", "payroll").
 }

@@ -13,7 +13,6 @@ output redirect(rid: int, location: str)
 refine Text = str where length(value) > 0 && length(value) <= 280.
 state note(id: int, text: Text, pinned: bool) {
   key id.
-  keep.
 }
 
 // Each route block holds the rules for the requests it decodes: rid and the

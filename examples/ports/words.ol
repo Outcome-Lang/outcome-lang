@@ -26,11 +26,9 @@ refine NoteText = str where len(value) > 0 && len(value) <= 2000.
 
 state note(id: int, text: str) {
   key id.
-  keep.
 }
 state words(id: int, n: int) {
   key id.
-  keep.
   always n >= 0 && n <= 100000.
 }
 state waiting(id: int, since: int) {
@@ -39,7 +37,6 @@ state waiting(id: int, since: int) {
 }
 state uncounted(id: int) {
   key id.
-  keep.
 }
 
 view now(t: int)

@@ -208,6 +208,15 @@
     ]
   },
   {
+    "path": "archive/archive.ol",
+    "host": "http",
+    "features": [
+      "cold relations",
+      "indexes",
+      "aggregates"
+    ]
+  },
+  {
     "path": "projects/projects.ol",
     "host": "http",
     "features": [

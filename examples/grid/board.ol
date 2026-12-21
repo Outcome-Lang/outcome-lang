@@ -13,7 +13,6 @@ refine Coord = int where value >= 1 && value <= 8.
 
 state stone(x: Coord, y: Coord, color: str) {
   key x, y.
-  keep.
 }
 
 type Stone = (x: int, y: int, color: str).

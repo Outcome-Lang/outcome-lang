@@ -67,6 +67,8 @@ let () =
     "input pulse(id: int)\n\
      state t(id: int, title: str)\n\
      state u(id: int)\n\
+     rebuild t.\n\
+     rebuild u.\n\
      output out(id: int, title: str)\n\
      out(i, s) :- t(i, s).\n" in
   let pk, kk = check "bounded search and immutable bytes"

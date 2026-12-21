@@ -52,23 +52,18 @@ viewer(rid, u) :- header(rid, "x-ol-user", u), u != "".
 
 state file(id: str, name: str, ctype: str, bytes: int, sha256: str, added_by: str) {
   key id.
-  keep.
 }
 state sensitive(id: str) {
   key id.
-  keep.
 }
 state ocr_line(file: str, n: int, text: str) {
   key file, n.
-  keep.
 }
 state asked(id: int, file: str, n: int) {
   key id.
-  keep.
 }
 state finding(id: int, file: str, line: int, category: str, status: str, who: str) {
   key id.
-  keep.
 }
 
 add file(id, name, ct, b, sha, u) :- blob_stored(_, id, u, name, ct, b, sha).

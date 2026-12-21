@@ -60,6 +60,7 @@ let report (p : Elab.program) : string list =
   block "inferred of views, and proved:" p.Elab.inferred;
   props "proved for every run:" p.Elab.prop_report;
   List.iter say p.Elab.part_report;
+  List.iter say p.Elab.cold_report;
   block "keys and answers:" p.Elab.keys_report;
   block "proved to happen:" p.Elab.live_report;
   props "proved across ticks (each new state, against the tick that made it):" p.Elab.next_report;

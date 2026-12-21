@@ -59,6 +59,7 @@ From OC Require Symbols SymbolsGir SymbolsDelta.
 From OC Require GirWasmEndToEndW GirWasmSkipWFused.
 From OC Require GirDeltaAgg.
 From OC Require GirDeltaExtrema.
+From OC Require Cold ColdOrder.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -741,4 +742,6 @@ Extraction "runtime/core/oc_core.ml"
   encode_facts_s encode_rels_s decode_facts decode_rels row_layout encode_rels_n decode_rels_n
   GirWasm.compile_tick GirWasm.compile_carried GirWasm.compile_value GirWasm.prim_rt GirWasm.mk_prim_lib GirWasm.entry_index WasmSubEncode.encode GirWasmBench.bench_lib GirFuse.fuse_prog GirFuseGroup.fuse_all GirFuseView.fuse_view GirFuseRespProg.fuse_resp GirFuseFold.fuse_fold GirFuseTab.fuse_tab GirFuseLines.fuse_lines GirFuseReach.fuse_reach WasmLib.mixed_lib WasmLib.proved_lib WasmLib.proved_lib_st GirWasmEntry.wasm_compile GirWasmEntry.wasm_compile_st GirWasmKeepView.compile_carried_v GirWasmReclaim.add_reclaim GirWasmReclaim.reclaim_name WasmGroupV.f_groupv WasmGroupFold.f_groupfold WasmTabFold.f_tabfold WasmClosure.f_closure WasmAppendFast.f_append_fast WasmTabFoldDense.f_tabfold_dense WasmAppendP.f_append_p WasmTabFoldP.f_tabfold_p WasmGroupFoldP.f_gfold_p
   GirDeltaExtrema.gen_extreme GirDeltaExtrema.extreme_sts GirDeltaExtrema.extreme_prog GirDeltaExtrema.extreme_stores
-  GirDeltaPage.gendk_with GirDeltaPage.access_key_types GirDeltaPage.kwindow_table.
+  GirDeltaPage.gendk_with GirDeltaPage.access_key_types GirDeltaPage.kwindow_table
+  Cold.cold_ok Cold.demands Cold.keeps Cold.sites_okb Cold.stored Cold.locs Cold.floc
+  ColdOrder.cold_rule ColdOrder.cold_order.

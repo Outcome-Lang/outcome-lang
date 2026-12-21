@@ -1,7 +1,7 @@
 // Suite benchmark: report.ol's join plus aggregation (totals per customer),
 // from a program that keeps its tables: the two next rules below are the only
-// difference from report.ol, whose state is gone after one tick (no next
-// rules), so that every request there pays for deleting 1,800 facts and
+// difference from report.ol, whose state is gone after one tick (rebuild: no
+// next rules), so that every request there pays for deleting 1,800 facts and
 // loading them again. The Rust, JavaScript and Python versions keep their
 // tables between requests, as this program does. Same response, same hash.
 input  request(rid: int, method: str, path: str)

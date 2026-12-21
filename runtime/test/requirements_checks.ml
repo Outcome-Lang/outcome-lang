@@ -45,6 +45,14 @@ let rejected what f edits needle =
   | _ -> fail "%s: compiles" what
   | exception Ast.Error (_, m) -> if not (has m needle) then fail "%s: the error does not say %S:\n%s" what needle m
 
+(* the edit changes no requirement: the report is the unedited program's (an edit that keeps the line numbers) *)
+let unchanged what f edits =
+  match (compile f (read f), compile f (mutate what (read f) edits)) with
+  | a, b ->
+      if a.Elab.requirements <> b.Elab.requirements then
+        fail "%s: the report changes:\n%s" what (String.concat "\n" (List.map snd b.Elab.requirements))
+  | exception Ast.Error (_, m) -> fail "%s: %s" what m
+
 (* the break compiles, and the report flags a requirement as not declared *)
 let undeclared what f edits needle =
   match compile f (mutate what (read f) edits) with
@@ -57,7 +65,7 @@ let undeclared what f edits needle =
 let () =
   Server.quiet := true;
   (* ---------- todo ---------- *)
-  rejected "todo without a retention policy" "todo/todo.ol" [ ("  keep.\n", "") ] "say what happens to the todo facts";
+  unchanged "todo with keep written out (it is what state does unless it says rebuild)" "todo/todo.ol" [ ("  key id.\n", "  key id. keep.\n") ];
   (* Route shapes are disjoint. Introduce an actual competing mutation before
      testing that removing its conflict policy is rejected. *)
   rejected "todo with competing update and delete and no policy" "todo/todo.ol"
@@ -74,14 +82,22 @@ let () =
   rejected "todo keeping todos by hand too" "todo/todo.ol"
     [ ("  init (4, \"Spin up a web app\", false).\n}\n", "  init (4, \"Spin up a web app\", false).\n}\nnext todo(id, t, d) :- todo(id, t, d).\n") ]
     "cannot also have `next todo` rules";
-  undeclared "todo with no rule keeping todos" "todo/todo.ol"
-    [ ("  update todo(id, title, !done) :- todo(id, title, done).\n", "");
-      ("  delete todo(id: id, ..).\n", "");
-      ("  delete todo(id: id, ..) :- todo(id: id, done: true, ..).\n", "");
-      ("  keep.\n  prefer delete.\n", "");
-      ("  add todo(rid, title.value, false) :- form(rid, \"title\", title.value).\n", "");
-      ("  always next todo(id, title, _) || form(id, \"title\", title).\n", "") ]
-    "state todo: retention: NONE";
+  (* state no rule writes stays as it is: nothing is emptied by accident *)
+  (let what = "todo with no rule writing todos" in
+   match
+     compile "todo/todo.ol"
+       (mutate what (read "todo/todo.ol")
+          [ ("  update todo(id, title, !done) :- todo(id, title, done).\n", "");
+            ("  delete todo(id: id, ..).\n", "");
+            ("  delete todo(id: id, ..) :- todo(id: id, done: true, ..).\n", "");
+            ("  prefer delete.\n", "");
+            ("  add todo(rid, title.value, false) :- form(rid, \"title\", title.value).\n", "");
+            ("  always next todo(id, title, _) || form(id, \"title\", title).\n", "") ])
+   with
+   | p ->
+       if not (List.exists (fun (u, l) -> (not u) && has l "state todo: retention: keep (proved") p.Elab.requirements) then
+         fail "%s: the report does not say its facts are kept:\n%s" what (String.concat "\n" (List.map snd p.Elab.requirements))
+   | exception Ast.Error (_, m) -> fail "%s: %s" what m);
   (* Route blocks declare their answers automatically. The explicit-HTTP notes
      example still exercises a missing request outcome declaration. *)
   undeclared "notes with no request outcome" "notes/notes.ol"
@@ -106,7 +122,7 @@ let () =
     "cannot also have `next session` rules";
   print_endline "requirements: notes that show, delete or write another user's notes rejected";
   (* ---------- shop ---------- *)
-  rejected "shop without a retention policy" "shop/shop.ol" [ ("  keep.\n", "") ] "say what happens to the line facts";
+  unchanged "shop with keep written out" "shop/shop.ol" [ ("  key id.\n", "  key id. keep.\n") ];
   rejected "shop taking negative prices" "shop/shop.ol" [ ("some(price) = cents(ps), price >= 0, item != \"\".", "some(price) = cents(ps), item != \"\".") ]
     "cannot prove this property";
   rejected "shop with an empty cart unanswered" "shop/shop.ol"

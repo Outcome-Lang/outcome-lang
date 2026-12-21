@@ -27,7 +27,6 @@ from client clear_done().
 state todo(id: int, title: str, done: bool) {
   share.
   key id.
-  keep.
   prefer delete.
   always title != "" && len(title) <= 200.
   init (1, "Draw the page from node facts", true).

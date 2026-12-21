@@ -91,7 +91,20 @@ let () =
     | exception Ast.Error (_, m) -> if not (has m needle) then fail "%s: unexpected message %s" what m
   in
   let base = "input ev(rid: int, id: int)\nstate item(id: int, v: int)\nkey item(id).\n" in
-  rejects "no keep or rebuild" (base ^ "add item(id, 0) :- ev(_, id).\n") "say what happens to the item facts";
+  (* no keep line: the relation is kept, by the rule [keep item.] stands for *)
+  (let adds = base ^ "add item(id, 0) :- ev(_, id).\n" in
+   let said = Elab.compile ~file:"kept.ol" ("input ev(rid: int, id: int)\nstate item(id: int, v: int)\nkeep item.\nkey item(id).\nadd item(id, 0) :- ev(_, id).\n") in
+   let unsaid = Elab.compile ~file:"kept.ol" adds in
+   if unsaid.Elab.prog <> said.Elab.prog then fail "a relation with no keep line is not compiled as one with keep";
+   if not (List.exists (fun (u, l) -> (not u) && has l "item" && has l "keep (proved") unsaid.Elab.requirements) then
+     fail "a relation with no keep line is not reported as kept";
+   let rebuilt = Elab.compile ~file:"kept.ol" (adds ^ "rebuild item.\n") in
+   if rebuilt.Elab.prog = said.Elab.prog then fail "rebuild item. keeps its facts";
+   (* state no rule writes (its initial facts) stays, with a key or without; rules written by hand are all there is *)
+   let nexts text = List.length (Elab.compile ~file:"kept.ol" text).Elab.prog.C.next_rules in
+   if nexts "state cfg(k: int, v: int)\ninit cfg(1, 2).\n" <> 1 then fail "state with no rules is not kept";
+   if nexts "state cfg(k: int, v: int)\nrebuild cfg.\ninit cfg(1, 2).\n" <> 0 then fail "rebuild cfg. keeps its facts";
+   if nexts (base ^ "next item(id, 0) :- ev(_, id).\n") <> 1 then fail "a relation with next rules of its own is given another");
   rejects "keep twice" (base ^ "add item(id, 0) :- ev(_, id).\nkeep item.\nrebuild item.\n") "more than once";
   rejects "next rules beside them" (base ^ "add item(id, 0) :- ev(_, id).\nkeep item.\nnext item(id, 1) :- ev(_, id).\n")
     "cannot also have `next item` rules";
@@ -113,4 +126,4 @@ let () =
        | Some (st', _) -> if st' <> [ ("item", [ z 2; z 0 ]) ] then fail "rebuild kept an untouched fact"
        | None -> fail "rebuild tick failed")
    | exception Ast.Error (_, m) -> fail "rebuild: %s" m);
-  print_endline "mutation: missing retention, mixed next rules, change, unresolved update/delete and stray prefer are compile errors"
+  print_endline "mutation: no keep line keeps, and mixed next rules, change, unresolved update/delete and stray prefer are compile errors"

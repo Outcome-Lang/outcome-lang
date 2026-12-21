@@ -445,3 +445,9 @@
     (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))
+
+; cold relations: a small cache over the database agrees with the whole state in memory
+(test
+ (name cold_checks)
+ (modules cold_checks)
+ (libraries oc_core ollang olc zarith unix sqlite3))

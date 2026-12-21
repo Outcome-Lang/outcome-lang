@@ -67,6 +67,13 @@ type program = {
   caps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
   transients : string list;
       (* [transient r.]: state relations a desktop app never writes to its saved state *)
+  cold : (string * int list) list;
+      (* [cold r.]: state relations a host may leave in its database, each with the columns of
+         one locator, a key or an index (Cold.v; a relation is listed once per locator) *)
+  cold_report : string list;
+  cold_survey : string list;
+      (* which other state relations could be cold, and what keeps the rest in memory; in
+         [cold_report] too when the program declares an index or a cold relation *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
@@ -2945,6 +2952,8 @@ let rec rename_decl f (d : decl) : decl =
   | DKeep (n, p) -> DKeep (f n, p)
   | DRebuild (n, p) -> DRebuild (f n, p)
   | DTransient (n, p) -> DTransient (f n, p)
+  | DIndex (n, cols, p) -> DIndex (f n, cols, p)
+  | DCold (n, p) -> DCold (f n, p)
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
@@ -2968,7 +2977,7 @@ let rec rename_decl f (d : decl) : decl =
 let decl_pos = function
   | DPage (_, p) | DPart (_, _, _, p) -> p
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
-  | DTransient (_, p) | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
+  | DTransient (_, p) | DIndex (_, _, p) | DCold (_, p) | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
@@ -4095,6 +4104,236 @@ let cross_reason (spec : (string * int) list) (rels : (string * rel_info) list) 
                 r.C.head (col_name r.C.head i))
       | [] -> "it reads across partitions")
 
+(* [cold R.]: a state relation whose facts a host may leave in its database,
+   reading them when a tick asks for them by one of R's locators: its keys,
+   then its indexes ([index R(c).]) (theories/Cold.v). The spec lists each
+   cold relation with each locator's column indexes. What makes running on
+   part of the state sound is checked by the proved checker
+   ([Cold.cold_ok]): no rule reads a cold relation without one of its
+   locators given, and the rule that carries its facts over stops only for
+   facts a locator names. The order of a rule's conditions says nothing in
+   the language, so rules that read a cold relation before what gives its
+   locator are reordered first ([cold_reorder], theories/ColdOrder.v:
+   [tick_cold_order], the same ticks). *)
+
+(* the ways to find each state relation's facts: its keys, then its indexes *)
+let cold_locators (decls : decl list) (rels : (string * rel_info) list) (keys : (string * int list) list)
+    : (string * int list) list =
+  let state r = match List.assoc_opt r rels with Some ri -> ri.role = RState | None -> false in
+  let indexes =
+    List.filter_map
+      (function
+        | DIndex (r, cols, p) -> (
+            match List.assoc_opt r rels with
+            | None -> unknown_relation p r
+            | Some ri when ri.role <> RState ->
+                error p "index %s: only a state relation has indexes (views and outputs follow from their rules each tick)" r
+            | Some ri ->
+                if cols = [] then error p "index %s(): name the columns %s's facts are found by, as in index %s(COLUMN)." r r r;
+                let idx c =
+                  let rec go i = function
+                    | [] -> error p "index %s(%s): %s has no column %s" r (String.concat ", " cols) r c
+                    | (cn, _) :: rest -> if cn = c then i else go (i + 1) rest
+                  in
+                  go 0 ri.cols
+                in
+                let cs = List.map idx cols in
+                if List.length (List.sort_uniq compare cs) <> List.length cs then
+                  error p "index %s(%s) names a column twice" r (String.concat ", " cols);
+                Some (Lexer.intern r, cs))
+        | _ -> None)
+      decls
+  in
+  let all = List.filter_map (fun (r, k) -> if state r then Some (Lexer.intern r, k) else None) keys @ indexes in
+  List.fold_left (fun acc e -> if List.mem e acc then acc else acc @ [ e ]) [] all
+
+(* the cold relations, each with each of its locators *)
+let cold_declared (decls : decl list) (rels : (string * rel_info) list) (locators : (string * int list) list)
+    : (string * int list) list =
+  let spec =
+    List.concat_map
+      (function
+        | DCold (r, p) -> (
+            match List.assoc_opt r rels with
+            | None -> unknown_relation p r
+            | Some ri when ri.role <> RState ->
+                error p "cold %s: only a state relation is cold (views and outputs follow from their rules each tick)" r
+            | Some _ -> (
+                match List.filter (fun (n, _) -> n = r) locators with
+                | [] ->
+                    error p
+                      "cold %s: %s has no key or index to find its facts by; give it one (key %s(...). or index %s(...).)" r r r r
+                | ls -> ls))
+        | _ -> [])
+      decls
+  in
+  List.fold_left (fun acc e -> if List.mem e acc then acc else acc @ [ e ]) [] spec
+
+(* the program with each rule that reads a cold relation before what gives
+   its locator put in an order that gives it first, where there is one
+   (ColdOrder.cold_order); the rules keep their source positions *)
+let cold_reorder (prog : C.prog) (rules : (C.rule * pos) list) (spec : (string * int list) list)
+    : C.prog * (C.rule * pos) list =
+  if spec = [] then (prog, rules)
+  else
+    let ordered = C.cold_order prog spec in
+    let changed = ref [] in
+    let note (r : C.rule) (r' : C.rule) = if r != r' then changed := (r, r') :: !changed in
+    List.iter2 (List.iter2 note) prog.C.strata ordered.C.strata;
+    List.iter2 note prog.C.next_rules ordered.C.next_rules;
+    if !changed = [] || not (C.wf_prog ordered) then (prog, rules)
+    else (ordered, List.map (fun (r, at) -> ((match List.assq_opt r !changed with Some r' -> r' | None -> r), at)) rules)
+
+let cold_col_names (rels : (string * rel_info) list) r cs =
+  let cols = match List.assoc_opt r rels with Some ri -> ri.cols | None -> [] in
+  "(" ^ String.concat ", " (List.map (fun i -> match List.nth_opt cols i with Some (c, _) -> c | None -> "?") cs) ^ ")"
+
+let cold_found_by rels spec r =
+  String.concat " or " (List.filter_map (fun (n, cs) -> if n = r then Some (cold_col_names rels r cs) else None) spec)
+
+(* What keeps [r] from being cold under [spec] (which lists it), in the
+   program ordered for [spec]: where, the error, and the same in a few
+   words for the report. [None]: nothing does. *)
+let cold_problem (decls : decl list) (rels : (string * rel_info) list) (runtime_keys : (string * int list) list)
+    (rules : (C.rule * pos) list) (prog : C.prog) (spec : (string * int list) list) (r : string)
+    : (pos option * string * string) option =
+  let found_by = cold_found_by rels spec r in
+  let ( <|> ) a b = match a with Some _ -> a | None -> b () in
+  let all_rules = List.concat prog.C.strata @ prog.C.next_rules in
+  let at (ru : C.rule) = List.assq_opt ru rules in
+  (if !proving && List.mem_assoc r runtime_keys then
+     Some
+       ( None,
+         Printf.sprintf
+           "cold %s: a key of %s is not proved, so it is checked on all of %s after every tick; a cold relation's keys must be proved (ol check says why this one is not)"
+           r r r,
+         "a key of it is not proved, so it is checked on all of it after every tick" )
+   else None)
+  <|> (fun () ->
+        List.find_map
+          (function
+            | DLimit (n, _, _) when n = r ->
+                Some
+                  ( None,
+                    Printf.sprintf "cold %s: limit %s counts all of %s's facts after every tick, and a host does not hold all of a cold relation" r r r,
+                    "limit counts all of it after every tick" )
+            | DShare (n, _, _) when n = r ->
+                Some
+                  ( None,
+                    Printf.sprintf "cold %s: share %s sends all of %s to each client, and a host does not hold all of a cold relation" r r r,
+                    "share sends all of it to each client" )
+            | DShare (n, Some (v, _), _) when v = r ->
+                Some
+                  ( None,
+                    Printf.sprintf "cold %s: share %s reads all of its viewer %s for each client, and a host does not hold all of a cold relation" r n r,
+                    Printf.sprintf "share %s reads all of it for each client" n )
+            | DTransient (n, _) when n = r ->
+                Some (None, Printf.sprintf "cold %s: %s is transient, so it is never saved" r r, "it is transient, so never saved")
+            | DOwn (n, _, o, _, _, _) when n = r || o = r ->
+                Some
+                  ( None,
+                    Printf.sprintf "cold %s: own (%s by %s) is not supported for a cold relation yet" r n o,
+                    Printf.sprintf "own (%s by %s) is not supported for a cold relation yet" n o )
+            | _ -> None)
+          decls)
+  <|> (fun () ->
+        List.find_map
+          (fun (ru : C.rule) ->
+            if ru.C.head = r && (not (C.keeps spec ru)) && C.keep_vars ru <> None then
+              Some
+                ( None,
+                  Printf.sprintf
+                    "cold %s: %s is found by %s, but what deletes or changes its facts names them by other columns (%s), so a host could not tell which facts in its database go. Add an index on those columns (index %s(...).), or delete and update by a key or an index"
+                    r r found_by
+                    (String.concat ", "
+                       (List.filter_map (function C.LNeg (n, _) -> Some ("not " ^ n ^ "(...)") | _ -> None) ru.C.body))
+                    r,
+                  "what deletes or changes its facts names them by columns that are no key or index of it" )
+            else None)
+          all_rules)
+  <|> (fun () ->
+        List.find_map
+          (fun (ru : C.rule) ->
+            if C.keeps spec ru then None
+            else
+              List.find_map
+                (fun (((_, rel), _) as site) ->
+                  if rel = r && not (C.site_okb prog.C.decls spec site) then
+                    Some
+                      ( at ru,
+                        Printf.sprintf
+                          "this rule reads all of %s, which is cold: no key or index of %s (%s) is given where it reads %s, by a constant or by the rule's other conditions. Give one there, add an index on what the rule does give (index %s(...).), or do not declare %s cold (then it stays in memory)"
+                          r r found_by r r r,
+                        match at ru with
+                        | Some p -> Printf.sprintf "the rule at line %d reads all of it" p.line
+                        | None -> "a rule reads all of it" )
+                  else None)
+                (C.lit_sites spec [] ru.C.body))
+          all_rules)
+  <|> fun () ->
+  if List.exists (fun (x : C.rule) -> x.C.head = r && C.keeps spec x) prog.C.next_rules then None
+  else
+    Some
+      ( None,
+        Printf.sprintf
+          "cold %s: a cold relation's facts stay until a rule deletes them, and no rule of %s carries them over: write %s with add, update, upsert and delete (and no rebuild %s.)"
+          r r r r,
+        "its facts are not kept" )
+
+(* The cold relations' spec, checked, with what `ol check` says of it and
+   of the other state relations: which of them could be cold, each taken
+   alone beside the cold ones, and what keeps the others in memory.
+   [prog] and [rules] are ordered for the spec ([cold_reorder]). *)
+let cold_spec (decls : decl list) (rels : (string * rel_info) list) (locators : (string * int list) list)
+    (spec : (string * int list) list) (runtime_keys : (string * int list) list) (rules : (C.rule * pos) list)
+    (prog : C.prog) : string list * string list =
+  let names = List.fold_left (fun acc (r, _) -> if List.mem r acc then acc else acc @ [ r ]) [] spec in
+  let decl_pos r =
+    match List.find_map (function DCold (n, p) when n = r -> Some p | _ -> None) decls with
+    | Some p -> p
+    | None -> { line = 1; col = 1 }
+  in
+  List.iter
+    (fun r ->
+      match cold_problem decls rels runtime_keys rules prog spec r with
+      | Some (p, msg, _) -> error (match p with Some p -> p | None -> decl_pos r) "%s" msg
+      | None -> ())
+    names;
+  if names <> [] && not (C.cold_ok prog spec) then
+    error (decl_pos (List.hd names)) "cold: the proved check (Cold.cold_ok) refuses this program, and the compiler cannot say why (a compiler bug)";
+  let report =
+    if names = [] then []
+    else
+      [ Printf.sprintf
+          "cold: %s. A host with a database reads their facts when a tick asks for them; no rule reads all of one (Cold.cold_tick)"
+          (String.concat "; " (List.map (fun r -> r ^ ", found by " ^ cold_found_by rels spec r) names)) ]
+  in
+  let others =
+    List.filter_map
+      (fun (n, ri) -> if ri.role = RState && (not (String.contains n '#')) && not (List.mem n names) then Some n else None)
+      rels
+  in
+  let could, held =
+    List.partition_map
+      (fun r ->
+        match List.filter (fun (n, _) -> n = r) locators with
+        | [] -> Either.Right (r ^ " (it has no key or index)")
+        | ls -> (
+            let spec' = spec @ ls in
+            let prog', rules' = cold_reorder prog rules spec' in
+            match cold_problem decls rels runtime_keys rules' prog' spec' r with
+            | Some (_, _, why) -> Either.Right (Printf.sprintf "%s (%s)" r why)
+            | None ->
+                if C.cold_ok prog' spec' then Either.Left (r ^ ", found by " ^ cold_found_by rels spec' r)
+                else Either.Right (r ^ " (not beside the cold relations: the proved check refuses them together)")))
+      others
+  in
+  let survey =
+    (if could = [] then [] else [ "could be cold: " ^ String.concat "; " could ])
+    @ if held = [] then [] else [ "held in memory: " ^ String.concat "; " held ]
+  in
+  (report, survey)
+
 let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : (C.rule * pos) list) (prog : C.prog)
     : (string * int) list * string list =
   match List.filter_map (function DPartition (rs, col, p) -> Some (rs, col, p) | _ -> None) decls with
@@ -4246,10 +4485,11 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
      keep R.                   next R(xs) :- R(xs), not R#updated(K xs), not R#deleted(K xs).
      rebuild R.                (nothing: R's next state is only what its rules make)
 
-   A relation written this way must say what happens to the facts nothing
-   touches: [keep R.] carries them over (proved: Keep.tick_keeps, found in
-   the compiled program by the verified Keep.keep_rule), [rebuild R.] drops
-   them. It may not also have [next R] rules of its own, except a
+   A state relation keeps the facts nothing touches: [keep R.], which a
+   program may leave out ([default_keeps] writes it), carries them over
+   (proved: Keep.tick_keeps, found in the compiled program by the verified
+   Keep.keep_rule). [rebuild R.] drops them instead. A relation written this
+   way may not also have [next R] rules of its own, except a
    migration's (from an input [from stored R], when [keep] carries over
    only while that input is empty).
 
@@ -4275,6 +4515,28 @@ let last_kept : (string * string list) list ref = ref []
    the positions of R's columns that hold O's key (for the fix a failed proof
    suggests) *)
 let last_owned : ((int * int) * (string * int list)) list ref = ref []
+
+(* State is kept: [keep R.] is written for each state relation that says
+   neither [keep R.] nor [rebuild R.], after its declaration. The exception
+   is a relation whose [next R] rules are all written by hand (none with add,
+   update, upsert or delete): its next state is what those rules make. *)
+let default_keeps (decls : decl list) : decl list =
+  let said = Hashtbl.create 8 in
+  let updated = Hashtbl.create 8 in
+  List.iter
+    (function
+      | DKeep (r, _) | DRebuild (r, _) -> Hashtbl.replace said r ()
+      | DUpdate (_, h, _) -> Hashtbl.replace updated h.hname ()
+      | _ -> ())
+    decls;
+  List.iter (function DRule (true, h, _) when not (Hashtbl.mem updated h.hname) -> Hashtbl.replace said h.hname () | _ -> ()) decls;
+  List.concat_map
+    (function
+      | DRel (RState, r, _, p) as d when not (Hashtbl.mem said r) ->
+          Hashtbl.replace said r ();
+          [ d; DKeep (r, p) ]
+      | d -> [ d ])
+    decls
 
 let desugar_updates (decls : decl list) : decl list =
   last_kept := [];
@@ -4331,22 +4593,14 @@ let desugar_updates (decls : decl list) : decl list =
       decls;
     let reads n = Hashtbl.mem read n in
     let rels = List.sort_uniq compare (List.map snd uses @ List.map fst kept @ List.map fst rebuilt @ List.map fst prefers) in
-    (* each relation written this way says what happens to untouched facts, once *)
+    (* each relation written this way says what happens to untouched facts at most once *)
     List.iter
       (fun r ->
         let pos = match List.assoc_opt r kept with Some p -> Some p | None -> List.assoc_opt r rebuilt in
         let p = match pos with Some p -> p | None -> { line = 1; col = 1 } in
         ignore (cols_or p r);
         (match (List.filter (fun (r', _) -> r' = r) kept, List.filter (fun (r', _) -> r' = r) rebuilt) with
-         | [ _ ], [] | [], [ _ ] -> ()
-         | [], [] ->
-             let p =
-               List.find_map (function DUpdate (_, h, _) when h.hname = r -> Some h.hpos | _ -> None) decls
-               |> Option.value ~default:p
-             in
-             error p
-               "say what happens to the %s facts nothing updates or deletes: `keep %s.` carries them over, `rebuild %s.` drops them"
-               r r r
+         | [ _ ], [] | [], [ _ ] | [], [] -> ()
          | _ -> error p "%s says what happens to its untouched facts more than once (keep or rebuild, once)" r);
         (* no next rules of its own beside these, except a migration's *)
         List.iter
@@ -4402,8 +4656,8 @@ let desugar_updates (decls : decl list) : decl list =
           cs ocs;
         if not (List.mem_assoc r kept || List.mem_assoc r rebuilt) then
           error p
-            "own %s: %s must be written with add, update, upsert and delete (and keep %s. or rebuild %s.), so its facts can go with their owner's"
-            r r r r)
+            "own %s: %s must be written with add, update, upsert and delete, so its facts can go with their owner's"
+            r r)
       owns;
     (* the owners of R, each as the columns of R that hold O's key, in the key's order *)
     let owners r =
@@ -4492,7 +4746,8 @@ let desugar_updates (decls : decl list) : decl list =
       | DKeep (r, p) ->
           let cols = cols_or p r in
           let xs = List.map (fun (c, _) -> { e = EVar ("%k" ^ c); pos = p }) cols in
-          let keys = key_args p r xs in
+          (* the key is named only by the updates and deletes kept facts must miss *)
+          let keys = if updates r || has "delete" r then key_args p r xs else [] in
           let head = { hname = r; hargs = xs; hagg = None; hpos = p } in
           (* while a migration's input of R's old facts has any, the old facts make R *)
           let migrations =
@@ -5816,7 +6071,9 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (resolve_named (expand_pages (expand_uses file (Parser.parse_program src))))) in
+  let written =
+    default_keeps (expand_formulas (resolve_types (resolve_named (expand_pages (expand_uses file (Parser.parse_program src))))))
+  in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
@@ -7438,7 +7695,18 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         (keyed, List.map (fun (r, at) -> ((match List.assq_opt r !changed with Some r' -> r' | None -> r), at)) rules)
       end
   in
+  (* Cold relations: a rule that reads one before what gives its key or index is put in
+     an order that gives it first (theories/ColdOrder.v, [tick_cold_order]: the same
+     ticks), as the order of a rule's conditions says nothing. What follows is read off
+     the rules in that order. *)
+  let cold_locs = cold_locators decls rels keys in
+  let cold = cold_declared decls rels cold_locs in
+  let prog, rules = cold_reorder prog rules cold in
   let pspec, part_report = partitioning decls rels rules prog in
+  let cold_report, cold_survey = cold_spec decls rels cold_locs cold runtime_keys rules prog in
+  let cold_report =
+    if List.exists (function DIndex _ | DCold _ -> true | _ -> false) decls then cold_report @ cold_survey else cold_report
+  in
   let core_spec =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
       cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
@@ -7473,7 +7741,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
            | _ -> None)
          decls)
   in
-  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; transients; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; transients; cold; cold_report; cold_survey; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;

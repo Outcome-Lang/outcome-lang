@@ -5,6 +5,9 @@ state  customer(cid: int, name: str)
 key customer(cid).
 state  order(oid: int, cid: int, amount: int)
 key order(oid).
+// measured with no next rules (report_kept.ol is the program that keeps its tables)
+rebuild customer.
+rebuild order.
 
 view spent(cid: int, amounts: list<(int, int)>)
 spent(c, collect((o, a))) :- request(_, "GET", "/report"), order(o, c, a).

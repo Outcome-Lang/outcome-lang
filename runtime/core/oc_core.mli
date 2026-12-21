@@ -13622,3 +13622,71 @@ val gen_extreme : bool -> int -> prog -> gcodec option
 val extreme_prog : prog -> prog
 
 val extreme_sts : bool -> int -> prog -> ty list list option
+
+type cspec = (rel * int list) list
+
+val stored : cspec -> rel -> bool
+
+val locs : cspec -> rel -> int list list
+
+val floc : int list -> value list -> value list
+
+val pval : env -> pat -> value
+
+val ploc : env -> int list -> pat list -> value list
+
+val pat_bound : ctx -> pat -> bool
+
+val loc_bound : ctx -> pat list -> int list -> bool
+
+val pick0 : cspec -> ctx -> rel -> pat list -> int list option
+
+val lit_sites :
+  cspec -> literal list -> literal list -> ((literal list * rel) * pat list)
+  list
+
+val site_okb :
+  reldecl list -> cspec -> ((literal list * rel) * pat list) -> bool
+
+val sites_okb : reldecl list -> cspec -> rule -> bool
+
+type dem = (rel * int list) * value list
+
+val site_dems :
+  reldecl list -> cspec -> db -> ((literal list * rel) * pat list) -> dem list
+
+val index_of0 : string -> pat list -> int option
+
+val kidx : string list -> pat list -> int list -> int list option
+
+val kpick_go :
+  string list -> pat list -> int list list -> (int list * int list) option
+
+val kpick :
+  cspec -> rel -> string list -> pat list -> (int list * int list) option
+
+val neg_okb : cspec -> rel -> string list -> literal -> bool
+
+val keeps : cspec -> rule -> bool
+
+val neg_dems : cspec -> rel -> string list -> db -> literal -> dem list
+
+val rule_dems : reldecl list -> cspec -> db -> rule -> dem list
+
+val demands : prog -> cspec -> db -> dem list
+
+val cstate : reldecl list -> rel -> bool
+
+val cold_ok : prog -> cspec -> bool
+
+val cold_bound : string list -> pat -> bool
+
+val cold_found : cspec -> string list -> rel -> pat list -> bool
+
+val cold_score : cspec -> string list -> literal -> int option
+
+val cold_body : cspec -> literal list -> literal list
+
+val cold_rule : reldecl list -> cspec -> rule -> rule
+
+val cold_order : prog -> cspec -> prog

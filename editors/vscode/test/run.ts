@@ -396,6 +396,8 @@ const MUTATIONS: string[] = [
   // own
   "state s(k: int, v: str)\nkey s(k).\nstate c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by s(k).\nadd c(k, k, \"x\") :- request(k, _, _), s#next(k).\nkeep c.\nadd s(k, \"x\") :- request(k, _, _).\nkeep s.",
   "state c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by todo(id).\nkeep c.",
+  "state c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by todo(id).",
+  "state c(k: int, s: int, v: str)\nkey c(k).\nown c(s) by todo(id).\nadd c(k, k, \"x\") :- request(k, _, _), todo#next(k).",
   "own item(id) by todo(id).",
   "own todo(id) by item(id).",
   "own todo(id) by nope(id).",
@@ -475,6 +477,16 @@ const MUTATIONS: string[] = [
   "transient request.",
   "transient nothing.",
   "state s(k: int, v: str) {\n  key k.\n  transient.\n}",
+  // index and cold: ways to find a state relation's facts, and leaving them out of memory
+  "state s(k: int, v: str) {\n  key k.\n  keep.\n  index v.\n  cold.\n}",
+  "state s(k: int, v: str)\nkey s(k).\nkeep s.\nindex s(v).\ncold s.",
+  "state s(k: int, v: str) {\n  cold.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  index w.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  index v, v.\n}",
+  "state s(k: int, v: str) {\n  key k.\n  keep.\n  cold.\n  limit 5.\n}",
+  "index request(rid).",
+  "cold request.",
+  "cold nothing.",
   // relation blocks
   "state s(k: int, v: str) {\n  key k.\n  limit 5.\n  keep.\n  rebuild.\n}",
   "state s(k: int, v: str) {\n  key k.\n  prefer delete.\n  keep.\n}",

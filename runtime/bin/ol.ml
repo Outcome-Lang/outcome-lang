@@ -31,6 +31,11 @@
                                       runtime/olr, is one)
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
+     ol run FILE ... --db F --cache SIZE
+                                      keep up to SIZE (as in 256M; the default) of the facts
+                                      of cold relations (cold R.) in memory; the rest
+                                      stay in the database and are read when a tick asks
+                                      for them (theories/Cold.v)
      ol run FILE ... --remote-workers HOST:PORT,... --worker-key KEY
                                       also hand ticks of each batch to remote workers
      ol worker FILE --worker-key KEY [--listen [HOST:]PORT] [--workers N]
@@ -376,6 +381,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
       p.Elab.prop_report
   end;
   List.iter (fun l -> pr "%s\n" l) p.Elab.part_report;
+  List.iter (fun l -> pr "%s\n" l) p.Elab.cold_report;
   if p.Elab.keys_report <> [] then begin
     pr "keys and answers:\n";
     List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
@@ -530,6 +536,7 @@ Run options:
   --metrics               Enable loopback GET /_ol/metrics (Prometheus format)
   --record LOG            Record events to LOG for `ol replay`
   --workers N             Parallel tick worker domains (default min(8, cores))
+  --cache SIZE            Memory for the facts of cold relations (default 256M)
   --remote-workers LIST   Comma-separated HOST:PORT remote tick workers
   --worker-key FILE       Shared secret file for remote workers
   --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
@@ -729,7 +736,9 @@ let () =
       if List.mem "--report" rest then begin
         (* what the program says of its state and requests, and what it leaves unsaid *)
         print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
-        List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
+        List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements;
+        (* which state relations a host with a database could leave there (cold R.) *)
+        List.iter (fun l -> if not (List.mem l p.Elab.cold_report) then print_endline l) p.Elab.cold_survey
       end;
       if List.mem "--strict" rest then strict file p;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
@@ -1024,11 +1033,33 @@ let () =
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
-        | "--workers" :: _ :: r -> opts port db r
+        | ("--workers" | "--cache") :: _ :: r -> opts port db r
         | [] -> (port, db)
         | x :: _ -> Printf.eprintf "unknown option %s (run `ol --help` for usage)\n" x; exit 2
       in
       let port, db_path = opts 8080 None rest in
+      (* --cache 256M: how much of the cold relations' facts stay in memory *)
+      let rec cache = function
+        | "--cache" :: v :: _ -> (
+            let n = String.length v in
+            let unit, digits =
+              if n = 0 then (1, v)
+              else
+                match v.[n - 1] with
+                | 'k' | 'K' -> (1024, String.sub v 0 (n - 1))
+                | 'm' | 'M' -> (1024 * 1024, String.sub v 0 (n - 1))
+                | 'g' | 'G' -> (1024 * 1024 * 1024, String.sub v 0 (n - 1))
+                | _ -> (1, v)
+            in
+            match int_of_string_opt digits with
+            | Some k when k >= 0 && k <= max_int / unit -> Some (k * unit)
+            | _ -> Printf.eprintf "--cache takes a size in bytes, or with K, M or G (as in --cache 256M)\n"; exit 2)
+        | _ :: r -> cache r
+        | [] -> None
+      in
+      let cache = cache rest in
+      if cache <> None && p.Elab.cold = [] then
+        Printf.printf "--cache: the program declares no cold relation (cold R.), so all of its state is in memory\n%!";
       let rec workers = function
         | "--workers" :: n :: _ -> (
             match int_of_string_opt n with
@@ -1060,7 +1091,7 @@ let () =
           | None ->
               Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p);
          Server.serve p ?admitted_bounds ~bind ?tls ~workers:(workers rest)
-           ~remote_workers ?worker_key
+           ~remote_workers ?worker_key ?cache
            ~port ~db_path ~client
            ?record:(record_opt rest) ~dir:(Filename.dirname file)
        with Ast.Error (pos, msg) ->

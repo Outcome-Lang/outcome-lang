@@ -1326,7 +1326,7 @@ class Checker {
           else if (l.l === "not") read.add(l.rel.name);
         }
     const rels = [...new Set([...updates.map((u) => u.head.name.name), ...kept.map((k) => k.name.name), ...rebuilt.map((k) => k.name.name), ...prefers.map((k) => k.name.name)])].sort();
-    // each relation written this way says what happens to untouched facts, once
+    // each relation written this way says what happens to untouched facts at most once (none: keep)
     for (const r of rels) {
       this.attempt(() => {
         const at = kept.find((k) => k.name.name === r) ?? rebuilt.find((k) => k.name.name === r);
@@ -1335,11 +1335,6 @@ class Checker {
         colsOr(pos, span, r);
         const nk = keptAll.filter((k) => k.name.name === r).length;
         const nr = rebuiltAll.filter((k) => k.name.name === r).length;
-        if (nk + nr === 0) {
-          const u = updates.find((x) => x.head.name.name === r);
-          this.fail(u ? u.head.pos : pos, u ? u.head.name : span,
-            `say what happens to the ${r} facts nothing updates or deletes: \`keep ${r}.\` carries them over, \`rebuild ${r}.\` drops them`);
-        }
         if (nk + nr > 1) this.fail(pos, span, `${r} says what happens to its untouched facts more than once (keep or rebuild, once)`);
         // no next rules of its own beside these, except a migration's
         for (const d of decls) {
@@ -1385,9 +1380,9 @@ class Checker {
           if (!tyEq(t, t2))
             this.fail(o.pos, o.cols[i], `own ${r}(${c}) by ${ow}(${ocs[i]}): ${c} is a ${showTy(t)} but ${ow}.${ocs[i]} is a ${showTy(t2)}`);
         });
-        if (!keptAll.some((k) => k.name.name === r) && !rebuiltAll.some((k) => k.name.name === r))
+        if (!keptAll.some((k) => k.name.name === r) && !rebuiltAll.some((k) => k.name.name === r) && !updatesAll.some((u) => u.head.name.name === r))
           this.fail(o.pos, o.name,
-            `own ${r}: ${r} must be written with add, update, upsert and delete (and keep ${r}. or rebuild ${r}.), so its facts can go with their owner's`);
+            `own ${r}: ${r} must be written with add, update, upsert and delete, so its facts can go with their owner's`);
       });
     }
     // the views that say which keys are updated, deleted, missing or taken
@@ -1419,7 +1414,13 @@ class Checker {
     }
     // each update rule: the key's columns, and its head's arity
     for (const u of updates) this.attempt(() => keyArgs(u.head.pos, u.head.name, u.head.name.name, u.head.args.length + (u.head.aggCall ? 1 : 0)));
-    for (const k of kept) this.attempt(() => keyArgs(k.pos, k.name, k.name.name, (stateCols(k.name.name) ?? []).length));
+    // keep names the key only for the updates and deletes kept facts must miss
+    for (const k of kept)
+      this.attempt(() => {
+        const r = k.name.name;
+        if (isUpdated(r) || has("delete", r)) keyArgs(k.pos, k.name, r, (stateCols(r) ?? []).length);
+        else colsOr(k.pos, k.name, r);
+      });
     // O#next(k): O's key k has a fact in the next state; the owner's next rules cannot aggregate
     for (const ow of [...new Set(owns.map((o) => o.owner.name))]) {
       if (!stateCols(ow) || !keyCols(ow)) continue;
@@ -1967,6 +1968,47 @@ class Checker {
         const ri = this.rels.get(d.name.name);
         if (!ri) this.fail(d.pos, d.name, `limit ${d.name.name}: there is no relation ${d.name.name}`);
         if (ri.role !== "state") this.fail(d.pos, d.name, `limit ${d.name.name}: only a state relation has a limit`);
+      });
+    }
+    // an index is a way to find a state relation's facts, by columns it has
+    for (const d of decls) {
+      if (d.d !== "index") continue;
+      this.attempt(() => {
+        const r = d.name.name;
+        const ri = this.rels.get(r);
+        if (!ri) this.unknownRelation(d.pos, d.name, r);
+        if (ri.role !== "state")
+          this.fail(d.pos, d.name, `index ${r}: only a state relation has indexes (views and outputs follow from their rules each tick)`);
+        const named = d.cols.map((c) => c.name).join(", ");
+        if (d.cols.length === 0)
+          this.fail(d.pos, d.name, `index ${r}(): name the columns ${r}'s facts are found by, as in index ${r}(COLUMN).`);
+        for (const c of d.cols)
+          if (!ri.cols.some((x) => x.name.name === c.name)) this.fail(d.pos, c, `index ${r}(${named}): ${r} has no column ${c.name}`);
+        if (new Set(d.cols.map((c) => c.name)).size !== d.cols.length) this.fail(d.pos, d.name, `index ${r}(${named}) names a column twice`);
+      });
+    }
+    // a cold relation is state with a key or an index to find its facts by, held nowhere whole
+    for (const d of decls) {
+      if (d.d !== "cold") continue;
+      this.attempt(() => {
+        const r = d.name.name;
+        const ri = this.rels.get(r);
+        if (!ri) this.unknownRelation(d.pos, d.name, r);
+        if (ri.role !== "state")
+          this.fail(d.pos, d.name, `cold ${r}: only a state relation is cold (views and outputs follow from their rules each tick)`);
+        if (!decls.map(unchecked).some((x) => (x.d === "key" || x.d === "index") && x.name.name === r))
+          this.fail(d.pos, d.name, `cold ${r}: ${r} has no key or index to find its facts by; give it one (key ${r}(...). or index ${r}(...).)`);
+        for (const x of decls) {
+          if (x.d === "limit" && x.name.name === r)
+            this.fail(d.pos, d.name, `cold ${r}: limit ${r} counts all of ${r}'s facts after every tick, and a host does not hold all of a cold relation`);
+          if (x.d === "share" && x.name.name === r)
+            this.fail(d.pos, d.name, `cold ${r}: share ${r} sends all of ${r} to each client, and a host does not hold all of a cold relation`);
+          if (x.d === "share" && x.to?.viewer.name === r)
+            this.fail(d.pos, d.name, `cold ${r}: share ${x.name.name} reads all of its viewer ${r} for each client, and a host does not hold all of a cold relation`);
+          if (x.d === "transient" && x.name.name === r) this.fail(d.pos, d.name, `cold ${r}: ${r} is transient, so it is never saved`);
+          if (x.d === "own" && (x.name.name === r || x.owner.name === r))
+            this.fail(d.pos, d.name, `cold ${r}: own (${x.name.name} by ${x.owner.name}) is not supported for a cold relation yet`);
+        }
       });
     }
     // a transient relation is a desktop app's state

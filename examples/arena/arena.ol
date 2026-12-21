@@ -27,17 +27,14 @@ to client nope(why: str).
 
 state player(conn: int, name: str) {
   key conn.
-  keep.
   prefer update.
   partition by conn.
 }
 state lobby(lobby: str, opened: int) {
   key lobby.
-  keep.
 }
 state line(lobby: str, slot: int, text: str) {
   key lobby, slot.
-  keep.
 }
 
 // Keep this declaration together: a lobby and its ring-buffer lines belong

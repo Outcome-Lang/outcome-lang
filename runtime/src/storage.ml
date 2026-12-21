@@ -16,6 +16,7 @@ type rel_store = {
   cols : (string * Ast.sty) list;
   insert : Sqlite3.stmt;
   delete : Sqlite3.stmt;
+  by_cols : (int list, Sqlite3.stmt) Hashtbl.t; (* [fetch]'s statements, by the columns given *)
 }
 
 type t = {
@@ -230,7 +231,7 @@ let set_mode db =
 
 (* Opens (or creates) the database. Returns the store, the stored state, the
    last request id, and whether the database was just created. *)
-let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int * bool =
+let open_db ?(migrate = false) ?(cold = []) (path : string) (p : Elab.program) : t * db * int * bool =
   let existed = path <> ":memory:" && Sys.file_exists path in
   let db = Sqlite3.db_open path in
   if (not existed) && path <> ":memory:" && not Sys.win32 then
@@ -284,6 +285,20 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
            (String.concat ", " (List.map (fun (c, _) -> quote c) cols))))
     rels;
   if fresh then meta_set db "schema" schema;
+  (* A cold relation the host reads on demand ([cold]: relation, a
+     locator's columns) has an index for each locator, unless the primary
+     key (all the columns, in order) already starts with it. *)
+  List.iter
+    (fun (n, cs) ->
+      match List.assoc_opt n rels with
+      | Some cols when cs <> [] && cs <> List.init (List.length cs) (fun i -> i) ->
+          exec db
+            (Printf.sprintf "CREATE INDEX IF NOT EXISTS %s ON %s (%s)"
+               (quote ("ol_by_" ^ n ^ "_" ^ String.concat "_" (List.map string_of_int cs)))
+               (quote n)
+               (String.concat ", " (List.map (fun i -> quote (fst (List.nth cols i))) cs)))
+      | _ -> ())
+    cold;
   let stores =
     List.map
       (fun (n, cols) ->
@@ -294,12 +309,14 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
           cols;
           insert = Sqlite3.prepare db (Printf.sprintf "INSERT OR IGNORE INTO %s VALUES (%s)" (quote n) qs);
           delete = Sqlite3.prepare db (Printf.sprintf "DELETE FROM %s WHERE %s" (quote n) where);
+          by_cols = Hashtbl.create 4;
         })
       rels
   in
   let facts =
     List.concat_map
       (fun (n, cols) ->
+        if List.mem_assoc n cold then [] else
         let st =
           Sqlite3.prepare db
             (Printf.sprintf "SELECT %s FROM %s" (String.concat ", " (List.map (fun (c, _) -> quote c) cols)) (quote n))
@@ -317,6 +334,76 @@ let open_db ?(migrate = false) (path : string) (p : Elab.program) : t * db * int
   List.iter (fun r -> Hashtbl.replace rel_map r.name r) stores;
   let meta_set_stmt = Sqlite3.prepare db "INSERT OR REPLACE INTO ol_meta(key, value) VALUES (?, ?)" in
   ({ db; rels = stores; rel_map; meta_set_stmt }, facts, last_rid, fresh)
+
+(* ---------- reading on demand ----------
+
+   The facts of a relation the host does not hold in memory (Server, cold
+   relations: theories/Cold.v). TRUSTED: [fetch] returns exactly the stored
+   facts of [rel] whose columns [cs] have the values [vs], as of the writes
+   made so far on this connection (a tick of an open group included). *)
+
+let read_rows (r : rel_store) st =
+  let acc = ref [] in
+  while Sqlite3.step st = Sqlite3.Rc.ROW do
+    acc := (r.name, List.mapi (fun i (_, t) -> of_data t (Sqlite3.column st i)) r.cols) :: !acc
+  done;
+  !acc
+
+let select_of (r : rel_store) = Printf.sprintf "SELECT %s FROM %s" (String.concat ", " (List.map (fun (c, _) -> quote c) r.cols)) (quote r.name)
+
+let fetch (s : t) (rel : string) (cs : int list) (vs : value list) : db =
+  let r = try Hashtbl.find s.rel_map rel with Not_found -> fail "no table for relation %s" rel in
+  let st =
+    match Hashtbl.find_opt r.by_cols cs with
+    | Some st -> st
+    | None ->
+        let where =
+          if cs = [] then "" else " WHERE " ^ String.concat " AND " (List.map (fun i -> quote (fst (List.nth r.cols i)) ^ " = ?") cs)
+        in
+        let st = Sqlite3.prepare s.db (select_of r ^ where) in
+        Hashtbl.replace r.by_cols cs st;
+        st
+  in
+  ignore (Sqlite3.reset st);
+  List.iteri (fun i (c, v) -> check s.db (Sqlite3.bind st (i + 1) (to_data (snd (List.nth r.cols c)) v)) "bind") (List.combine cs vs);
+  let facts = read_rows r st in
+  ignore (Sqlite3.reset st);
+  facts
+
+(* All of a relation's stored facts, [chunk] at a time (to check a cold
+   state without holding it). *)
+let scan ?(chunk = 4096) (s : t) (rel : string) (f : db -> unit) : unit =
+  let r = try Hashtbl.find s.rel_map rel with Not_found -> fail "no table for relation %s" rel in
+  let st = Sqlite3.prepare s.db (select_of r) in
+  let acc = ref [] and n = ref 0 in
+  let flush () = if !acc <> [] then (f !acc; acc := []; n := 0) in
+  while Sqlite3.step st = Sqlite3.Rc.ROW do
+    acc := (r.name, List.mapi (fun i (_, t) -> of_data t (Sqlite3.column st i)) r.cols) :: !acc;
+    incr n;
+    if !n >= chunk then flush ()
+  done;
+  ignore (Sqlite3.finalize st);
+  flush ()
+
+(* whether two stored facts of [rel] agree on the columns [ks] (a key broken) *)
+let key_broken (s : t) (rel : string) (ks : int list) : bool =
+  let r = try Hashtbl.find s.rel_map rel with Not_found -> fail "no table for relation %s" rel in
+  let sql =
+    if ks = [] then Printf.sprintf "SELECT 1 FROM %s LIMIT 1 OFFSET 1" (quote r.name)
+    else
+      Printf.sprintf "SELECT 1 FROM %s GROUP BY %s HAVING count(*) > 1 LIMIT 1" (quote r.name)
+        (String.concat ", " (List.map (fun i -> quote (fst (List.nth r.cols i))) ks))
+  in
+  let st = Sqlite3.prepare s.db sql in
+  let broken = Sqlite3.step st = Sqlite3.Rc.ROW in
+  ignore (Sqlite3.finalize st);
+  broken
+
+let count (s : t) (rel : string) : int =
+  let st = Sqlite3.prepare s.db (Printf.sprintf "SELECT count(*) FROM %s" (quote rel)) in
+  let n = match Sqlite3.step st with Sqlite3.Rc.ROW -> (match Sqlite3.column st 0 with Sqlite3.Data.INT n -> Int64.to_int n | _ -> 0) | _ -> 0 in
+  ignore (Sqlite3.finalize st);
+  n
 
 (* ---------- migrating ----------
 
@@ -546,7 +633,12 @@ let write (s : t) ~(old_state : db) ~(new_state : db) ~(last_rid : int) : int * 
 
 let close (s : t) =
   ignore (Sqlite3.finalize s.meta_set_stmt);
-  List.iter (fun r -> ignore (Sqlite3.finalize r.insert); ignore (Sqlite3.finalize r.delete)) s.rels;
+  List.iter
+    (fun r ->
+      ignore (Sqlite3.finalize r.insert);
+      ignore (Sqlite3.finalize r.delete);
+      Hashtbl.iter (fun _ st -> ignore (Sqlite3.finalize st)) r.by_cols)
+    s.rels;
   if sqlite_mode <> "delete" then
     (try ignore (Sqlite3.exec s.db "PRAGMA wal_checkpoint(TRUNCATE)") with _ -> ());
   ignore (Sqlite3.db_close s.db)

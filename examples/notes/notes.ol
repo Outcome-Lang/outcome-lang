@@ -20,12 +20,10 @@ output response_header(rid: int, name: str, value: str)
 
 state session(token: str, user: str) {
   key token.
-  keep.
   always len(token) == 32 && user != "" && len(user) <= 32.
 }
 state note(id: int, owner: str, text: str) {
   key id.
-  keep.
   always owner != "" && text != "" && len(text) <= 500.
   // A note never changes owner or text, and a new one is its writer's.
   always next note(id, owner, text) || written(id, owner, text).

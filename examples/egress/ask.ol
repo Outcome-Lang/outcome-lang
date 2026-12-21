@@ -50,18 +50,15 @@ to net answer(id: int, question: str, model = "small")
 
 state asked(id: int, q: str) {
   key id.
-  keep.
 }
 state answered(id: int, text: str) {
   key id.
-  keep.
 }
 
 // A private value to try to leak when experimenting with the checker.
 // Even rendering this on the page would violate the sandbox feedback policy.
 state staff_note(text: str) {
   key ().
-  keep.
   init ("the staff room code is 4417").
 }
 

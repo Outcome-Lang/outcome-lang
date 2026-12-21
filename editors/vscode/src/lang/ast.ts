@@ -200,6 +200,10 @@ export type Decl =
   | { d: "rebuild"; name: Name; pos: number; start: number; end: number }
   /** [transient R.]: a desktop app never writes R's facts to its saved state */
   | { d: "transient"; name: Name; pos: number; start: number; end: number }
+  /** [index R(c).]: a way to find R's facts, by these columns; its keys are ways too (what a cold relation is read by) */
+  | { d: "index"; name: Name; cols: Name[]; pos: number; start: number; end: number }
+  /** [cold R.]: a host may leave R's facts in its database, reading them by a key or an index */
+  | { d: "cold"; name: Name; pos: number; start: number; end: number }
   /** [prefer delete R.] / [prefer update R.] */
   | { d: "prefer"; kind: Name; name: Name; pos: number; start: number; end: number }
   /** [limit todo 1000.]: the state holds at most 1000 todo facts */

@@ -11,7 +11,6 @@ input move(q: int, id: int, x: int, y: int) { checked key id. }
 input erase(q: int, id: int)
 state point(id: int, x: int, y: int) {
   key id.
-  keep.
   // A simultaneous move and erase keeps the moved position.
   prefer update.
   init (1, -32, 0).

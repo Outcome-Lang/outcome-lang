@@ -37,6 +37,7 @@ theories/Flow.v
 theories/Parallel.v
 theories/Share.v
 theories/Partition.v
+theories/Cold.v
 theories/Commutation.v
 theories/PLocal.v
 theories/Incr.v
@@ -292,6 +293,7 @@ theories/GirSkip.v
 theories/GirSkipW.v
 theories/GirIndex.v
 theories/GirOrder.v
+theories/ColdOrder.v
 theories/GirDeltaSub.v
 theories/GirDelta.v
 theories/GirDeltaOrder.v

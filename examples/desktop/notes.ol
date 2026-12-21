@@ -9,13 +9,11 @@ use "std/desktop.ol".
 
 state appearance(dark: bool) {
   key ().
-  keep.
   init (true).
 }
 
 state note(id: int, title: str, done: bool) {
   key id.
-  keep.
   prefer delete.
   always title != "" && len(title) <= 200.
   init (1, "Run natively with ol-desktop", true).
@@ -24,7 +22,6 @@ state note(id: int, title: str, done: bool) {
 
 state folder(path: str) {
   key ().
-  keep.
   init ("").
 }
 

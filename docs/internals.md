@@ -39,6 +39,8 @@ Paths below are repository-relative. `_CoqProject` is the complete build list.
 | `theories/Outcomes.v`, `Props.v`, `Surface.v` | Outcome monitors, property proofs and the translation of surface properties |
 | `theories/Static.v`, `Answers.v`, `Temporal.v`, `Live.v` | Keys, coverage, across-tick properties and deadline certificates |
 | `theories/Keep.v` | Retention reasoning for keyed state mutations |
+| `theories/Cold.v` | Cold relations: a tick on the facts in memory is the tick of the whole state when everything it could have read was loaded (`cold_ok`, `demands`, `cold_tick`, `cold_store`) |
+| `theories/ColdOrder.v` | A rule that reads a cold relation before what gives its key or index is reordered; the reordered program has the same ticks (`cold_rule`, `tick_cold_order`) |
 | `theories/Platform.v`, `Protocol.v`, `Json.v`, `Flow.v` | Input contracts, typed messages, JSON replies and outbound dependencies |
 | `theories/Codec.v` | The byte format of the runtime's files and worker messages, its total decoder and typed conversions; `cd_roundtrip`, `prog_cd`, `db_cd` |
 | `theories/Replica.v`, `Parallel.v`, `Partition.v`, `PLocal.v`, `Commutation.v` | Shared-state copies, serial-equivalent scheduling and locality |

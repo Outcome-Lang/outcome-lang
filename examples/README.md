@@ -17,6 +17,7 @@ state from the same current state.
 | [todo](todo/todo.ol) | Typed routes, refinements, retention, named records, typed HTML, across-tick provenance | Add, toggle, clear; reject an empty title; follow the guide's rename exercise |
 | [access](access/access.ol) | Recursive group inheritance, stratified negation | GET `/access/ada/handbook` and `/access/ada/payroll`; add another parent group |
 | [shipping](shipping/shipping.ol) | Nominal ids, enum payloads, results, exhaustive matches | GET `/quote/42?grams=750`, then try zero or malformed weight |
+| [archive](archive/archive.ol) | A `cold` relation: documents stay in SQLite and are read when a request names them | Run with `--db archive.sqlite --cache 1M`; POST a few documents to `/docs`, restart, GET `/docs/ID` and `/shelves/SHELF` |
 | [projects](projects/projects.ol) | Owned state, `#next` witnesses, `upsert` | Create a project, save its draft, close it; the draft disappears too |
 | [digest](digest/digest.ol) | SHA-256, bounded UTF-8 content | POST `/digest` with `text=abc`; compare with a local SHA-256 tool |
 | [algorithms/histogram](algorithms/histogram.ol) | Function-local scratch array, bounded iteration, sandbox admission | GET `/ABBCJBBB` (returns `5`); check with `--sandbox` |
@@ -118,7 +119,8 @@ Existing generated-code and partition tests also exercise these programs; see
 - **Name what matters.** Records replace tuple offsets such as `.1.0`. A pattern
   such as `file(id: id, ctype: content_type, ..)` exposes the columns a rule needs.
   Positional arguments remain useful for short, clear joins.
-- **State the lifetime.** Use mutations and `keep` for keyed entities. Explicit
+- **State the lifetime.** Use mutations for keyed entities: their facts stay until
+  a rule deletes them. Explicit
   `next` remains appropriate for an unkeyed history or a deadline proof that needs
   a visible retention witness (see [deadlines](deadlines/jobs.ol)).
 - **Make ordering deliberate.** `collect` sorts by value; records sort in field

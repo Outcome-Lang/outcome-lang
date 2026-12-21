@@ -3,6 +3,8 @@ input  request(rid: int, method: str, path: str)
 input  segment(rid: int, pos: int, seg: str)
 output response(rid: int, status: int, ctype: str, body: str)
 state  edge(src: int, dst: int)
+// measured with no next rules, as before state was kept by default
+rebuild edge.
 
 view reach(rid: int, n: int)
 reach(rid, y) :-

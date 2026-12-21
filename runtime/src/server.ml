@@ -660,6 +660,30 @@ end = struct
   let same a b = a == b
 end
 
+(* what a server that reads cold relations on demand keeps (below: cold relations) *)
+
+(* tables keyed by a locator value or a fact: hashed on more of the key than
+   [Hashtbl.hash] reads, which would stop before the values of a wide key *)
+module Deep (K : sig type t end) = Hashtbl.Make (struct
+  type t = K.t
+  let equal (a : t) (b : t) = compare a b = 0
+  let hash (k : t) = Hashtbl.hash_param 64 256 k
+end)
+module Locs = Deep (struct type t = (rel * int list) * value list end)
+module Facts = Deep (struct type t = fact end)
+
+type cold = {
+  c_spec : (rel * int list) list;
+  c_rels : (string, int list list) Hashtbl.t; (* a cold relation's locators *)
+  c_loaded : int ref Locs.t;
+      (* a loaded locator value, and the tick that last asked for it *)
+  c_budget : int; (* bytes of cached cold-relation facts to keep: an estimate, of the facts alone *)
+  mutable c_held : int; (* that estimate now (an upper bound between trims) *)
+  mutable c_fetches : int; (* locator values read from the database *)
+  mutable c_reruns : int; (* ticks run again after a read *)
+  mutable c_dropped : int; (* facts dropped from memory *)
+}
+
 type state = {
   mutable program : Elab.program; (* changes only in dev mode, when the source does *)
   mutable cur : Cur.t;
@@ -668,6 +692,7 @@ type state = {
   mutable written : int * int; (* facts deleted / inserted by the last tick *)
   mutable store : Storage.t option;
   mutable nfacts : int; (* how many facts the state has (for the log) *)
+  mutable cold : cold option; (* set when cold relations are read on demand ([cold_enable]) *)
 }
 
 (* the current state *)
@@ -1395,6 +1420,129 @@ let gen_report () =
   Printf.printf "generated code: %d ticks ran through it%s\n%!" !Cur.gen_ticks
     (if gen_checking && not !Elab.sandbox then Printf.sprintf ", %d checked against ist_tick" !gen_checked else "")
 
+(* ---------- cold relations ----------
+
+   [cold R.] (Elab.program.cold): R's facts need not all be in memory.
+   The state the server holds is then a cache of the database's: every fact
+   of the other relations, and of a cold relation the facts ticks asked
+   for. [c_loaded] says which locator values are whole in the cache: every
+   stored fact with those values is there ([Cold.cold_inv]).
+
+   A tick runs on the cache ([Partition.tick_d]: the reference tick, with
+   its final database), and [Cold.demands] says which locator values it
+   could have read. If all of them are loaded, the tick is the tick of the
+   whole state: the same outputs, and its change to the cache is the change
+   to the database ([Cold.cold_tick], [Cold.cold_store]). Otherwise the
+   missing ones are read from the database ([Cold.cold_inv_fetch]) and the
+   tick runs again; nothing of a tick that ran on too little is kept.
+
+   After a commit, if the cached facts of cold relations take more than
+   the budget (`ol run --cache SIZE`), the ones asked for longest ago are
+   dropped, with every loaded mark that covered them
+   ([Cold.cold_inv_evict]): nothing is written, the database has them.
+
+   TRUSTED: this bookkeeping (that [c_loaded] is true of the cache) and
+   [Storage.fetch]. *)
+exception Cold_read of string
+
+let rec value_bytes = function
+  | VUnit | VBool _ | VNil -> 8
+  | VInt _ -> 24
+  | VStr s -> 24 + String.length s
+  | VPair (a, b) | VCons (a, b) -> 24 + value_bytes a + value_bytes b
+  | VInl a | VInr a -> 16 + value_bytes a
+
+let fact_bytes ((_, vs) : fact) = List.fold_left (fun n v -> n + 24 + value_bytes v) 32 vs
+
+(* Reads cold relations on demand for the state [st], which must hold all
+   of the other relations and any part of these. *)
+let cold_enable st ~(budget : int) =
+  let p = st.program in
+  let c_rels = Hashtbl.create 8 in
+  List.iter (fun (r, cs) -> Hashtbl.replace c_rels r ((try Hashtbl.find c_rels r with Not_found -> []) @ [ cs ])) p.Elab.cold;
+  let held = List.fold_left (fun n ((r, _) as f) -> if Hashtbl.mem c_rels r then n + fact_bytes f else n) 0 (db_of st) in
+  st.cold <-
+    Some
+      { c_spec = p.Elab.cold; c_rels; c_loaded = Locs.create 1024; c_budget = budget; c_held = held; c_fetches = 0;
+        c_reruns = 0; c_dropped = 0 }
+
+(* The tick of the whole state, computed on the cache: [Cold.cold_tick]. *)
+let cold_tick st (c : cold) (inputs : db) : (Cur.step * db) option =
+  let p = st.program.Elab.prog in
+  let store = match st.store with Some s -> s | None -> invalid_arg "Server.cold_tick: no database" in
+  let rec go () =
+    match tick_d (fuel ()) p (db_of st) inputs with
+    | None -> None
+    | Some (d, (state', out)) ->
+        let missing = Locs.create 8 in
+        List.iter
+          (fun k -> match Locs.find_opt c.c_loaded k with Some at -> at := st.ticks | None -> Locs.replace missing k ())
+          (demands p c.c_spec d);
+        if Locs.length missing = 0 then Some (Cur.set st.cur state', out)
+        else begin
+          let got =
+            try Locs.fold (fun ((r, cs), vs) () acc -> List.rev_append (Storage.fetch store r cs vs) acc) missing []
+            with Storage.Error e -> raise (Cold_read e)
+          in
+          Locs.iter (fun k () -> Locs.replace c.c_loaded k (ref st.ticks)) missing;
+          c.c_fetches <- c.c_fetches + Locs.length missing;
+          let db = db_of st in
+          let db' = if got = [] then db else add_facts got db in
+          if List.length db' = List.length db then
+            (* the database had nothing memory lacked: the cache is the one
+               the tick ran on, and now all it asked for is loaded *)
+            Some (Cur.set st.cur state', out)
+          else begin
+            c.c_reruns <- c.c_reruns + 1;
+            c.c_held <- c.c_held + List.fold_left (fun n f -> n + fact_bytes f) 0 got;
+            set_db st db';
+            go ()
+          end
+        end
+  in
+  go ()
+
+(* the most loaded marks kept (a mark for a locator value with no facts
+   takes memory too) *)
+let cold_marks = 500_000
+
+(* Drops cached facts of cold relations down to three quarters of the
+   budget, the ones asked for longest ago first; any loaded mark may go. *)
+let cold_trim st (c : cold) =
+  if c.c_held > c.c_budget then begin
+    let db = db_of st in
+    let stamp ((r, vs) : fact) =
+      List.fold_left
+        (fun m cs -> match Locs.find_opt c.c_loaded ((r, cs), floc cs vs) with Some at -> max m !at | None -> m)
+        0 (Hashtbl.find c.c_rels r)
+    in
+    let mine =
+      List.filter_map (fun ((r, _) as f) -> if Hashtbl.mem c.c_rels r then Some (stamp f, fact_bytes f, f) else None) db
+    in
+    let held = List.fold_left (fun n (_, b, _) -> n + b) 0 mine in
+    c.c_held <- held;
+    if held > c.c_budget then begin
+      let goal = c.c_budget - (c.c_budget / 4) in
+      let drop = Facts.create 64 in
+      let rec take held = function
+        | (_, b, f) :: rest when held > goal -> Facts.replace drop f (); take (held - b) rest
+        | _ -> held
+      in
+      c.c_held <- take held (List.stable_sort (fun (a, _, _) (b, _, _) -> compare a b) mine);
+      Facts.iter
+        (fun (r, vs) () -> List.iter (fun cs -> Locs.remove c.c_loaded ((r, cs), floc cs vs)) (Hashtbl.find c.c_rels r))
+        drop;
+      c.c_dropped <- c.c_dropped + Facts.length drop;
+      set_db st (List.filter (fun f -> not (Facts.mem drop f)) db)
+    end
+  end;
+  if Locs.length c.c_loaded > cold_marks then begin
+    let stamps = Array.of_seq (Seq.map (fun at -> !at) (Locs.to_seq_values c.c_loaded)) in
+    Array.sort compare stamps;
+    let mid = stamps.(Array.length stamps / 2) in
+    Locs.filter_map_inplace (fun _ at -> if !at > mid then Some at else None) c.c_loaded
+  end
+
 let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
   let record =
     if !dev_mode then begin
@@ -1407,6 +1555,9 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
   in
   let failed msg = (match record with Some r -> r.Devtools.result <- msg | None -> ()); Failed msg in
   let next () =
+    match st.cold with
+    | Some c -> cold_tick st c inputs
+    | None ->
     if !Elab.sandbox || !incr_on || Cur.gen st.cur <> None then gen_check st inputs (incr_tick st inputs)
     else Option.map (fun (state', out) -> (Cur.set st.cur state', out)) (serial_tick st inputs)
   in
@@ -1446,7 +1597,28 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> ( match commit_step st sp out with Failed msg -> failed msg | res -> res))
+      | [] -> (
+          match commit_step st sp out with
+          | Failed msg -> failed msg
+          | res ->
+              Option.iter
+                (fun (c : cold) ->
+                  (* what the tick added is in memory too: count it, so that a server that
+                     only writes keeps to its budget as one that reads does *)
+                  c.c_held <-
+                    List.fold_left
+                      (fun n ((r, _) as f) -> if Hashtbl.mem c.c_rels r then n + fact_bytes f else n)
+                      c.c_held (Cur.adds sp);
+                  cold_trim st c)
+                st.cold;
+              res))
+
+(* a tick that could not read the stored facts it asked for did not run *)
+let run_tick ?what ?validated st (inputs : db) : outcome =
+  try run_tick ?what ?validated st inputs
+  with Cold_read e ->
+    if not !quiet then Printf.printf "  reading stored facts failed: %s (tick not run)\n%!" e;
+    Failed "storage failed, so this tick was not run\n"
 
 (* ---------- parallel ticks ----------
 
@@ -1588,6 +1760,9 @@ let in_group st f =
            st.cur <- before;
            st.ticks <- ticks;
            st.nfacts <- nfacts;
+           (* the cache is the one from before the batch, without what the
+              batch read: no locator value is known to be whole in it *)
+           Option.iter (fun c -> Locs.reset c.c_loaded) st.cold;
            Queue.iter
              (function
                | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
@@ -2210,7 +2385,47 @@ let migrate (p : Elab.program) path =
 
 (* [tick] works on a strictly sorted state and keeps it so
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
-let load_state (p : Elab.program) ~db_path =
+(* Whether a fact meets the program's properties when memory holds only
+   part of the cold relations ([on_demand]): the stored facts a property
+   mentions are read from the database, by the columns the fact gives. A
+   property that holds on part of the state holds on all of it
+   (Props.pf_holds_mono), so what is read only has to be enough. *)
+let props_ok_reading (p : Elab.program) (store : Storage.t) (db : db) ((r, vs) as f : fact) =
+  inv_check p.Elab.props db [ f ]
+  ||
+  let stored a = List.mem_assoc a p.Elab.cold in
+  let rec atoms = function
+    | PfAtom (a, ps) -> if stored a then [ (a, ps) ] else []
+    | PfAnd (x, y) | PfOr (x, y) -> atoms x @ atoms y
+    | PfGuard _ -> []
+  in
+  let read (pr : prop) =
+    let env = combine pr.pvars0 vs in
+    List.concat_map
+      (fun (a, ps) ->
+        let given =
+          List.concat
+            (List.mapi
+               (fun i pt ->
+                 match pt with
+                 | PConst v -> [ (i, v) ]
+                 | PVar x -> (match List.assoc_opt x env with Some v -> [ (i, v) ] | None -> [])
+                 | PWild -> [])
+               ps)
+        in
+        Storage.fetch store a (List.map fst given) (List.map snd given))
+      (atoms pr.pbody)
+  in
+  match List.concat_map read (props_of p.Elab.props r) with
+  | [] -> false
+  | more -> inv_check p.Elab.props (add_facts more db) [ f ]
+
+(* [on_demand]: the program's cold relations ([cold R.]) are not loaded;
+   the server reads their facts when ticks ask for them ([cold_enable]).
+   They are checked as the loaded state is, a chunk at a time. *)
+let load_state ?(on_demand = false) (p : Elab.program) ~db_path =
+  let on_demand = on_demand && p.Elab.cold <> [] && db_path <> None in
+  let is_cold r = on_demand && List.mem_assoc r p.Elab.cold in
   let mk db last_rid store =
     (* The proofs cover runs that start from a state of state facts only
        (Static.reach_keys, Live: as the compiler checks of init facts); a
@@ -2225,8 +2440,36 @@ let load_state (p : Elab.program) ~db_path =
     (* The proofs cover runs that start from a state meeting the properties;
        a stored state (perhaps written by an earlier version of the program)
        has to meet them too. *)
+    let props_ok db f =
+      match store with
+      | Some s when on_demand -> props_ok_reading p s db f
+      | _ -> inv_check p.Elab.props db [ f ]
+    in
     let bad =
-      List.filter (fun f -> not (db_okb p.Elab.prog.decls [ f ] && inv_check p.Elab.props db [ f ])) db
+      List.filter (fun f -> not (db_okb p.Elab.prog.decls [ f ] && props_ok db f)) db
+    in
+    (* the cold relations left in the database: their facts are checked a
+       chunk at a time, against memory and their own chunk (and what a
+       property makes [props_ok_reading] read) *)
+    let bad =
+      match store with
+      | Some s when on_demand ->
+          let bad = ref bad in
+          let mem = lazy (add_facts db []) in
+          List.iter
+            (fun r ->
+              let has_props = props_of p.Elab.props r <> [] in
+              Storage.scan ~chunk:50_000 s r (fun chunk ->
+                  let chunk = if has_props then add_facts chunk [] else chunk in
+                  let view = if has_props then add_facts chunk (Lazy.force mem) else [] in
+                  List.iter
+                    (fun f ->
+                      if List.length !bad < 5 && not (db_okb p.Elab.prog.decls [ f ] && ((not has_props) || props_ok view f)) then
+                        bad := f :: !bad)
+                    chunk))
+            (List.sort_uniq compare (List.map fst p.Elab.cold));
+          !bad
+      | _ -> bad
     in
     if bad <> [] then begin
       Printf.eprintf "the stored state breaks this program's properties (or types); %d fact%s, e.g.:\n"
@@ -2237,7 +2480,7 @@ let load_state (p : Elab.program) ~db_path =
     (* keys of state are proved by induction over ticks too *)
     List.iter
       (fun (r, ks) ->
-        if not (key_check db r ks) then begin
+        if not (key_check db r ks) || (is_cold r && match store with Some s -> Storage.key_broken s r ks | None -> false) then begin
           Printf.eprintf "the stored state breaks key %s (columns %s): two facts share it\n" r
             (String.concat ", " (List.map string_of_int ks));
           exit 1
@@ -2245,13 +2488,13 @@ let load_state (p : Elab.program) ~db_path =
       p.Elab.state_keys;
     let db = add_facts db [] in
     { program = p; cur = new_cur (fuel ()) p db; last_rid; ticks = 0; written = (0, 0); store;
-      nfacts = List.length db }
+      nfacts = List.length db; cold = None }
   in
   match db_path with
   | None -> mk p.Elab.init (first_rid ()) None
   | Some path ->
       migrate p path;
-      let store, stored, last_rid, fresh = Storage.open_db path p in
+      let store, stored, last_rid, fresh = Storage.open_db ~cold:(if on_demand then p.Elab.cold else []) path p in
       if fresh then begin
         (* A new database starts from the program's init facts. *)
         let st = mk p.Elab.init (first_rid ()) (Some store) in
@@ -2262,6 +2505,10 @@ let load_state (p : Elab.program) ~db_path =
       end
       else begin
         Printf.printf "loaded %d state facts from %s\n" (List.length stored) path;
+        if on_demand then
+          Printf.printf "left in %s, read when asked for: %s\n" path
+            (String.concat ", "
+               (List.map (fun r -> Printf.sprintf "%d %s" (Storage.count store r) r) (List.sort_uniq compare (List.map fst p.Elab.cold))));
         mk stored last_rid (Some store)
       end
 
@@ -2555,7 +2802,7 @@ let serve_worker (p : Elab.program) ~host ~port ~key ~workers =
     if Olart.input_error p.Elab.input_contracts p.Elab.input_keys inp <> None then None
     else try Some (step_d (ok s) (fuel ()) p.Elab.prog s inp) with _ -> None)
 
-let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(workers = 1) ?(remote_workers = []) ?worker_key (p : Elab.program) ~port ~db_path ~client =
+let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(workers = 1) ?(remote_workers = []) ?worker_key ?(cache = 256 * 1024 * 1024) (p : Elab.program) ~port ~db_path ~client =
   Gcconf.apply ();
   check_platform p;
   let tls_ctx =
@@ -2565,10 +2812,36 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         try Some (Ol_tls.create_ctx ~cert ~key)
         with Failure msg -> Printf.eprintf "%s\n%!" msg; exit 2)
   in
+  (* Stored relations ([cold R.]) are read on demand when the state is in a
+     database and ticks run here, one at a time, on the reference tick: not
+     in dev mode (it reloads the state), when recording (a recording starts
+     from the whole state), in a sandbox or with a certified module (their
+     ticks are the compiled ones), or with remote workers (they are sent the
+     state). Otherwise every relation is in memory, as without [cold]. *)
+  let on_demand =
+    p.Elab.cold <> [] && db_path <> None && dev = None && record = None && remote_workers = []
+    && (not !Elab.sandbox) && (not !certified_mode)
+    && not (List.exists (fun (r, _) -> List.mem_assoc r p.Elab.keys) p.Elab.cold)
+  in
+  let workers = if on_demand then 1 else workers in
   let st =
-    try load_state p ~db_path
+    try load_state ~on_demand p ~db_path
     with Storage.Error e -> Printf.eprintf "%s\n" e; exit 1
   in
+  if on_demand then begin
+    cold_enable st ~budget:cache;
+    let size =
+      if cache >= 1024 * 1024 then Printf.sprintf "%d MB" (cache / (1024 * 1024))
+      else if cache >= 1024 then Printf.sprintf "%d KB" (cache / 1024)
+      else Printf.sprintf "%d bytes" cache
+    in
+    Printf.printf "cold relations (%s) are read from the database when a tick asks for them; up to %s of their facts stay in memory (--cache), and ticks run one at a time\n%!"
+      (String.concat ", " (List.sort_uniq compare (List.map fst p.Elab.cold)))
+      size
+  end
+  else if p.Elab.cold <> [] then
+    Printf.printf "cold relations (%s) are all in memory here: they are read on demand only by ol run --db, without --dev, --record, --sandbox, --cert or --remote-workers\n%!"
+      (String.concat ", " (List.sort_uniq compare (List.map fst p.Elab.cold)));
   Ol_platform.ignore_sigpipe ();
   Ol_platform.install_shutdown_handlers ();
   (match !sandbox_limits with
@@ -3233,6 +3506,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
       "parallel ticks: %d batches, %d ticks committed (%d brought up to date on the partitions that changed), %d run again\n%!"
       !batches_n !committed_n !patched_n !rerun_n;
   gen_report ();
+  Option.iter
+    (fun c ->
+      Printf.printf "cold relations: %d key or index values read from the database, %d ticks run again, %d facts dropped from memory\n%!"
+        c.c_fetches c.c_reruns c.c_dropped)
+    st.cold;
   Option.iter Storage.close st.store;
   st.store <- None;
   Printf.printf "server stopped cleanly\n%!"

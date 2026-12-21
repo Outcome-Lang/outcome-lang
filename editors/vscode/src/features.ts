@@ -178,6 +178,8 @@ function outcomesOf(a: Analysis, rel: string): string[] {
     if (u.d === "partition" && u.rels.some((r) => r.name === rel)) out.push(`partition ${u.rels.map((r) => r.name).join(", ")} by ${u.col.name}.`);
     if ((u.d === "keep" || u.d === "rebuild" || u.d === "transient") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
     if (u.d === "limit" && u.name.name === rel) out.push(`limit ${rel} ${u.n}.`);
+    if (u.d === "index" && u.name.name === rel) out.push(`index ${rel}(${u.cols.map((c) => c.name).join(", ")}).`);
+    if (u.d === "cold" && u.name.name === rel) out.push(`cold ${rel}.`);
     if (u.d === "prefer" && u.name.name === rel) out.push(`prefer ${u.kind.name} ${rel}.`);
     if (u.d === "own" && (u.name.name === rel || u.owner.name === rel))
       out.push(`own ${u.name.name}(${u.cols.map((c) => c.name).join(", ")}) by ${u.owner.name}(${u.ownerCols.map((c) => c.name).join(", ")}).`);
@@ -353,6 +355,10 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
       case "limit":
       case "prefer":
         return { name: text, detail: d.d, kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };
+      case "index":
+        return { name: text, kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.name) };
+      case "cold":
+        return { name: text, detail: "cold", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };
       case "own":
         return { name: text, detail: "own", kind: SymbolKind.Key, range: full, selectionRange: range(doc, d.name) };
       case "enum":
@@ -654,9 +660,11 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["upsert", "upsert ${1:state}(${2}) :- ${0}.", "replace the fact of a key, or make it (a keyed state relation)"],
   ["add", "add ${1:state}(${2}) :- ${0}.", "add a fact for a key no fact has (a keyed state relation)"],
   ["delete", "delete ${1:state}(${2}) :- ${0}.", "remove the fact with this key (a keyed state relation)"],
-  ["keep", "keep ${1:state}.", "carry over the facts no update or delete touches"],
-  ["rebuild", "rebuild ${1:state}.", "carry nothing over: the next state is only what the rules make"],
+  ["keep", "keep ${1:state}.", "carry over the facts no update or delete touches (what state does unless it says rebuild)"],
+  ["rebuild", "rebuild ${1:state}.", "carry nothing over: the next state is only what the rules make this tick"],
   ["transient", "transient ${1:state}.", "a desktop app never writes this relation to its saved state"],
+  ["index", "index ${1:state}(${2:column}).", "a way to find this relation's facts, besides its keys"],
+  ["cold", "cold ${1:state}.", "a host may leave this relation's facts in its database and read them by a key or an index"],
   ["prefer", "prefer ${1|delete,update|} ${2:state}.", "which wins when an update and a delete meet on a key"],
   ["limit", "limit ${1:state} ${2:1000}.", "at most this many facts in the state"],
   ["own", "own ${1:state}(${2:id}) by ${3:owner}(${4:id}).", "a fact that goes when its owner's does"],

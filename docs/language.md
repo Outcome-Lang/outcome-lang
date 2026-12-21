@@ -159,15 +159,87 @@ A new database starts from the program's `init` facts. A database written for a 
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
 those start empty, and nothing stored is touched.
 
-The whole state is also in memory, and must fit there. SQLite is where it is kept, not
-where ticks read it. A tick is a function of the whole state (that is what the proofs
-are about), and the server evaluates it on the facts in memory. A fact like
+The state is also in memory. A tick is a function of the whole state (that is what the
+proofs are about), and the server evaluates it on the facts it holds. A fact like
 `todo(id, title, done)` with a 20-byte title takes about 200 bytes of heap. So a million
 such facts take about 200 MB, and the server needs headroom beyond that for the facts a
-tick derives (`runtime/bench/statemem.ml` measures it). Keeping cold relations only in
-SQLite and paging them in would need to know which facts a tick can read before running
-it, which is what incremental evaluation provides. Until then, the limit is the
-machine's memory.
+tick derives (`runtime/bench/statemem.ml` measures it).
+
+A relation too big for that is declared `cold`: its facts stay in SQLite, and the
+server holds only the ones ticks ask for. Every other relation is whole in memory.
+
+```
+state message(id: int, room: int, body: str) {
+  key id.
+  keep.
+  index room.   // a second way to find messages
+  cold.         // may be left out of memory
+}
+```
+
+`index R(c1, c2).` (in R's block: `index c1, c2.`) names columns R's facts are found
+by. A key is such a way already, so a relation has its keys and its indexes to be found
+by. `cold R.` (in R's block: `cold.`) says a host need not hold all of R. Neither
+changes what a tick computes. `cold` is a claim about the program, which the compiler
+checks:
+
+- Every rule that reads R, also under `not`, gives all the columns of a key or an index
+  of R: by a constant, or by a variable that the rule's other conditions bind.
+  `got(rid, t) :- read(rid, id), message(id, _, t).` passes, and so does the same rule
+  with its conditions the other way round: their order says nothing, and the compiler
+  reads `message` after what gives its id (`tick_cold_order` in
+  `theories/ColdOrder.v`: the same ticks). `all(rid, t) :- list(rid), message(_, _, t).`
+  is a compile error that names the rule: "this rule reads all of message, which is
+  cold".
+- R has `keep.`, and what deletes or updates its facts names them by a key or an index.
+  `delete message(room: r, ..)` needs `index room.`
+- R's keys are proved, not `checked`, and R has no `limit`, `share`, `own` or
+  `transient`: each of those needs all of R after every tick.
+
+`ol check` lists the cold relations with what they are found by. When a program
+declares an index or a cold relation, it also says of every other state relation whether
+it could be cold (each taken alone, beside the cold ones) and, if not, what keeps it in
+memory: "held in memory: session (the rule at line 41 reads all of it)". `ol check
+--report` says that for any program.
+
+With that, `ol run FILE --db F.sqlite` does not load R when it starts. It runs each tick
+on the facts it has, then works out what the tick could have read: for every place a
+rule reads R, the key or index values the rule's earlier conditions gave, and for every
+delete or update, the values it named. If all of those were in memory, the tick is the
+tick of the whole state: it makes the same outputs, and its change to memory is the
+change to the database (`cold_tick` and `cold_store` in `theories/Cold.v`). If some
+were not, the server reads them from SQLite, one indexed query per value, and runs the
+tick again. Nothing of a tick that ran on too little is stored or sent. What is trusted
+here is what is trusted of storage anyway: that a read returns exactly the stored facts
+with those values, and the server's record of which values it has loaded.
+
+`--cache SIZE` (as in `--cache 64M`; the default is 256M) says how much of the cold
+relations' facts stays in memory, counted as the size of the facts themselves (the
+process uses a few times that, for its indexes). After a commit, the facts asked for
+longest ago are dropped until the cache is under that size. Dropping writes nothing: the
+database has them. The setting changes speed and memory, never a result. A tick whose
+facts are in memory makes no query; one whose facts are not costs a read and a second
+run.
+
+What this first version leaves out:
+
+- A program with cold relations runs its ticks one at a time on the reference
+  evaluator (no `--workers`, no incremental or generated ticks), so a tick costs time in
+  proportion to the facts in memory. A small cache keeps ticks fast as well as small.
+  For that reason nothing is cold unless the program says so.
+- A key or an index is matched by equality. A rule cannot ask for "the 50 newest
+  messages of a room" without reading the room; give such a relation a coarser column (a
+  page or a day) and index it.
+- `--dev`, `--record`, `--sandbox`, `--cert` and `--remote-workers` hold every relation
+  in memory, and so do desktop apps and the Cloudflare host. A program with `cold`
+  runs there unchanged, and `index` alone changes nothing anywhere.
+- A migration (`from stored`) reads the tables it changes whole, once.
+- At start, the server checks the cold relations' facts against the program's types,
+  properties and keys a chunk at a time: that takes time in proportion to their size,
+  but not memory.
+
+[examples/archive](../examples/archive/archive.ol) is a small program with a cold
+relation.
 
 The incremental interpreter reads the literals of a rule in an order of its own
 when the written order would scan a relation it can look up instead: in
@@ -497,8 +569,10 @@ Each line is the declaration it stands for, with the relation's name filled in:
 | `key a, b.` / `key ().` | `key R(a, b).` / `key R().` |
 | `checked key a.` | `checked key R(a).` |
 | `checked COND.` (input blocks) | `checked R(c1, ..., cn) => COND.` |
-| `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
+| `rebuild.` (or `keep.`, the default) | `rebuild R.` (`keep R.`) |
 | `transient.` (desktop apps) | `transient R.` |
+| `index a, b.` | `index R(a, b).` |
+| `cold.` | `cold R.` |
 | `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
 | `limit N.` | `limit R N.` |
 | `share.` / `share to V by c.` | `share R.` / `share R to V by c.` |
@@ -513,19 +587,9 @@ In a property the relation's column names are its names, as in `always note(id, 
 text) => ...` written out; to name them otherwise, write the flat `always`. A relation
 block holds no rules.
 
-Nothing persists by accident: state is exactly what the `next` rules derive. Keeping,
-updating and deleting are all rules:
-
-```
-next todo(id, t, d)  :- todo(id, t, d), not touched(id).     // keep
-next todo(id, t, !d) :- todo(id, t, d), target("toggle", id). // flip
-// deleted todos: no rule carries them over
-```
-
-New entities are named by the id of the request that created them:
-`next todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t).`
-
-For a state relation with a key, the usual rules can be written as what they do:
+State stays. A fact of a state relation is there from the tick after the one that added
+it (or from the start, for an `init` fact) until a rule deletes it. A state relation with
+a key is written by saying what changes:
 
 ```
 key todo(id).
@@ -533,8 +597,11 @@ add todo(rid, t, false) :- request(rid, "POST", "/add"), form(rid, "title", t), 
 update todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
 delete todo(id, _, _) :- target(Delete, id).
 prefer delete todo.
-keep todo.
 ```
+
+New entities are named by the id of the request that created them (`rid` above). A view
+is the other kind of relation: nothing of it is kept, it is derived again in every tick.
+A state relation no rule writes keeps its initial facts.
 
 | written | does |
 |---|---|
@@ -542,11 +609,11 @@ keep todo.
 | `update R(...) :- body.` | replaces the fact of a key that has one (a key with none: nothing) |
 | `upsert R(...) :- body.` | replaces the fact of a key, or makes it if the key has none |
 | `delete R(...) :- body.` | drops the fact of a key |
-| `keep R.` | carries every fact nothing updated or deleted over to the next state |
-| `rebuild R.` | carries nothing over: the next state of `R` is only what its rules make |
+| (nothing), or `keep R.` | every fact nothing updated or deleted is carried over to the next state |
+| `rebuild R.` | instead, carries nothing over: the next state of `R` is only what its rules make this tick, so a fact lasts one tick unless it is made again |
 | `prefer delete R.` / `prefer update R.` | which applies when an update and a delete meet on a key |
 
-They expand to ordinary rules, proved like any: `keep` is `next todo(id, t, d) :- todo(id,
+They expand to ordinary rules, proved like any: keeping is `next todo(id, t, d) :- todo(id,
 t, d), not todo#updated(id), not todo#deleted(id).`, with the views `todo#updated` and
 `todo#deleted` made by the update and delete rules, and each update rule also reads its own
 `todo#updated` fact (which its body implies anyway). So no fact is both carried over and
@@ -555,14 +622,25 @@ only two updates of one key, or two adds, can still clash.
 
 Mistakes these catch at compile time:
 
-- A relation written with them must say what happens to the facts nothing touches: `keep
-  R.` or `rebuild R.`, once. Without one, every unrelated tick would drop them.
+- A relation written with them cannot say both `keep R.` and `rebuild R.`, or either
+  twice.
 - It cannot also have `next R` rules of its own (a migration's, from an input `from stored
   R`, is the exception; `keep` then carries over only while that input is empty).
 - An update and a delete of one key in one tick: the compiler proves their conditions
   cannot both hold (as the key of a view `R#op` made from both bodies), or the program says
   which wins with `prefer`. Otherwise it is a compile error showing a tick where both
   apply. `change`, which made the fact when the key had none, is now `update` or `upsert`.
+
+Underneath, these are `next` rules, and a program may write those by hand instead, for a
+relation with or without a key. Nothing is kept for a relation with `next` rules of its
+own: its next state is exactly what they derive, so a fact stays only if one of them
+carries it over:
+
+```
+next todo(id, t, d)  :- todo(id, t, d), not touched(id).     // keep
+next todo(id, t, !d) :- todo(id, t, d), target("toggle", id). // flip
+// deleted todos: no rule carries them over
+```
 
 `ol check` reports `proved: keep todo` when the compiled program has the copy rule above:
 the verified `Keep.keep_rule` finds it, and `Keep.tick_keeps` says what it guarantees. For
@@ -600,7 +678,7 @@ keep buf.
 `own R(c1, ...) by O(k1, ...).` says that each fact of `R` belongs to the fact of `O` whose
 key `k1, ...` is the `R` fact's columns `c1, ...`, column by column. The named columns of
 `O` must be its declared key (in any order), the types must match, and `R` must be written
-with `add`, `update`, `upsert` and `delete` (`keep R.` or `rebuild R.`). The columns of `R`
+with `add`, `update`, `upsert` and `delete`. The columns of `R`
 need not be its key: `own showing(id) by ptab(id).` makes the page tab a project shows go
 with that page tab. A relation can have several owners (each one must stay), and an owner
 can itself be owned.
@@ -646,7 +724,7 @@ own.ol:10:1: cannot prove this property:
 
 Also compile errors: an owner that is not a state relation or does not exist, an owner
 without a key or columns that are not its key, a column `R` does not have, columns of
-different types, an owned relation not written with `keep` or `rebuild`, and an initial
+different types, an owned relation with `next` rules written by hand, and an initial
 fact without its owner's. `runtime/test/own_checks.ml` runs random ticks (opens, closes,
 updates, chains of owners) and checks on every state that each owned fact has its owner,
 that owned facts go with their owner, and that facts nothing touches stay.
@@ -1382,7 +1460,7 @@ in the state it makes: so a command that answers "done" and writes nothing is ca
 and its tick rolled back.
 
 `ol check --report` lists the requirements: for each state relation, what keeps its
-facts across ticks (`keep`, proved; `rebuild`; or `next` rules written by hand), what wins
+facts across ticks (kept, proved; `rebuild`; or `next` rules written by hand), what wins
 when an update and a delete meet, its key, and the properties about it; for each request
 or route, whether it is answered, and the properties about who may run it; for each
 output, its key. Each is proved, checked on every tick, or NOT DECLARED, and `ol check`

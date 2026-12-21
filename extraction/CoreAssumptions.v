@@ -4,7 +4,7 @@
     Every command below must print "Closed under the global context". *)
 From OC Require Import Safety Termination Props Temporal Static Answers
   Live Flow CostCheck IncrProof Parallel Partition Replica Share Codec
-  Keep Surface Cache.
+  Keep Cold ColdOrder Surface Cache.
 
 Print Assumptions Safety.tick_eq.
 Print Assumptions Safety.tick_sound.
@@ -36,6 +36,12 @@ Print Assumptions Share.share_all_correct.
 Print Assumptions Codec.cd_roundtrip.
 Print Assumptions Codec.prog_cd.
 Print Assumptions Keep.tick_keeps.
+Print Assumptions Cold.cold_tick.
+Print Assumptions Cold.cold_tick_inv.
+Print Assumptions Cold.cold_store.
+Print Assumptions Cold.cold_inv_fetch.
+Print Assumptions Cold.cold_inv_evict.
+Print Assumptions ColdOrder.tick_cold_order.
 Print Assumptions Surface.tr_sprop_ok.
 Print Assumptions Cache.props_ok_c_sound.
 Print Assumptions Cache.next_ok_c_sound.

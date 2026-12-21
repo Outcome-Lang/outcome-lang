@@ -19,7 +19,6 @@ refine Title = str where len(value) > 0 && len(value) <= 200.
 
 state job(id: int, title: str) {
   key id.
-  keep.
 }
 state waiting(id: int, since: int) {
   key id.
@@ -27,11 +26,9 @@ state waiting(id: int, since: int) {
 }
 state completed(id: int) {
   key id.
-  keep.
 }
 state timed_out(id: int) {
   key id.
-  keep.
 }
 
 // Clock and deadline views.

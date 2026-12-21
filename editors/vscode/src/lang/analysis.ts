@@ -423,6 +423,13 @@ class Resolver {
         if (d.trig) this.rel(d.trig);
         return;
       }
+      case "index":
+        this.rel(d.name);
+        d.cols.forEach((c) => this.col(d.name, c, false));
+        return;
+      case "cold":
+        this.rel(d.name);
+        return;
       case "partition":
         d.rels.forEach((r) => this.rel(r));
         // the column of every relation named; it resolves to the first one's
