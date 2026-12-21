@@ -7704,6 +7704,8 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let prog, rules = cold_reorder prog rules cold in
   let pspec, part_report = partitioning decls rels rules prog in
   let cold_report, cold_survey = cold_spec decls rels cold_locs cold runtime_keys rules prog in
+  (* a line of a module the program uses reads "line N of FILE" *)
+  let cold_report, cold_survey = (List.map readable cold_report, List.map readable cold_survey) in
   let cold_report =
     if List.exists (function DIndex _ | DCold _ -> true | _ -> false) decls then cold_report @ cold_survey else cold_report
   in
