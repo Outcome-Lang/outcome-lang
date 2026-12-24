@@ -46,6 +46,7 @@ the message.
 """
 
 import collections
+import http.client
 import ipaddress
 import json
 import re
@@ -134,7 +135,106 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-opener = urllib.request.build_opener(NoRedirect)
+class SandboxSafeProxyHandler(urllib.request.ProxyHandler):
+    """Never detour pinned sandbox requests through environment HTTP proxies."""
+    def proxy_open(self, req, proxy, type):
+        if getattr(req, "_ol_pinned_addrs", None) is not None:
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
+def _connect_pinned(pinned_addrs, timeout, source_address=None):
+    if not pinned_addrs:
+        raise OSError("no validated addresses available for request")
+    last_err = None
+    for family, socktype, proto, sockaddr in pinned_addrs:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT and timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    raise last_err if last_err is not None else OSError("connection failed")
+
+
+class PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+                 source_address=None, blocksize=8192, pinned_addrs=None):
+        super().__init__(host, port=port, timeout=timeout,
+                         source_address=source_address, blocksize=blocksize)
+        self._pinned_addrs = pinned_addrs
+
+    def connect(self):
+        if self._pinned_addrs is None:
+            return super().connect()
+        self.sock = _connect_pinned(self._pinned_addrs, self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+                 source_address=None, *, context=None, blocksize=8192, pinned_addrs=None):
+        super().__init__(host, port=port, timeout=timeout,
+                         source_address=source_address, context=context, blocksize=blocksize)
+        self._pinned_addrs = pinned_addrs
+
+    def connect(self):
+        if self._pinned_addrs is None:
+            return super().connect()
+        sock = _connect_pinned(self._pinned_addrs, self.timeout, self.source_address)
+        try:
+            self.sock = sock
+            if self._tunnel_host:
+                self._tunnel()
+                server_hostname = self._tunnel_host
+            else:
+                server_hostname = self.host
+            self.sock = self._context.wrap_socket(sock, server_hostname=server_hostname)
+        except Exception:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            self.sock = None
+            raise
+
+
+class PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        pinned = getattr(req, "_ol_pinned_addrs", None)
+        return self.do_open(
+            lambda host, **kw: PinnedHTTPConnection(host, pinned_addrs=pinned, **kw),
+            req,
+        )
+
+
+class PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        pinned = getattr(req, "_ol_pinned_addrs", None)
+        return self.do_open(
+            lambda host, **kw: PinnedHTTPSConnection(host, pinned_addrs=pinned, **kw),
+            req,
+            context=self._context,
+        )
+
+
+opener = urllib.request.build_opener(
+    SandboxSafeProxyHandler,
+    NoRedirect,
+    PinnedHTTPHandler,
+    PinnedHTTPSHandler,
+)
 
 
 def parse_grants(text):
@@ -148,54 +248,69 @@ def parse_grants(text):
     return {k: v.lower() for k, v in grants.items()}
 
 
-def _is_disallowed_ip(addr):
+def _is_disallowed_ip(addr, fail_closed=False):
     try:
-        ip = ipaddress.ip_address(addr)
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
-        return False
-    return (ip.is_private or ip.is_loopback or ip.is_link_local
+        return fail_closed
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local
             or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
 
 
-def check_url(url, grants, has_secret=False):
+def _validate_url_syntax(url):
     target = urllib.parse.urlsplit(url)
     host = target.netloc.lower()
     if (target.scheme not in ("http", "https") or not host
             or target.username is not None or "\\" in url
             or any(ord(c) <= 32 or ord(c) == 127 for c in url)):
         raise PermissionError("disallowed request URL")
+    return target, host
+
+
+def check_url(url, grants, has_secret=False):
+    target, host = _validate_url_syntax(url)
+    pinned_addrs = None
     if grants is not None:
         if has_secret and target.scheme != "https" and os.environ.get("OL_NET_ALLOW_HTTP_SECRETS") != "1":
             raise PermissionError("secrets require an https:// URL in sandbox mode")
+        allow_private = os.environ.get("OL_NET_ALLOW_PRIVATE") == "1"
         hostname = (target.hostname or "").lower()
-        is_private = (hostname in ("localhost", "") or hostname.endswith(".localhost")
-                      or _is_disallowed_ip(hostname))
-        if not is_private:
-            try:
-                port = target.port or (443 if target.scheme == "https" else 80)
-                for info in socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM):
-                    if _is_disallowed_ip(info[4][0]):
-                        is_private = True
-                        break
-            except socket.gaierror:
-                pass
-        if is_private and os.environ.get("OL_NET_ALLOW_PRIVATE") != "1":
+        if not hostname:
+            raise PermissionError("disallowed request URL")
+        if not allow_private and (
+            hostname == "localhost" or hostname.endswith(".localhost")
+            or _is_disallowed_ip(hostname, fail_closed=False)
+        ):
             raise PermissionError("private or loopback host refused in sandbox mode")
-    return host
+        port = target.port or (443 if target.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise PermissionError("host resolution failed in sandbox mode: %s" % exc) from exc
+        if not infos:
+            raise PermissionError("host resolution returned no addresses in sandbox mode")
+        pinned_addrs = []
+        for family, socktype, proto, _, sockaddr in infos:
+            if not allow_private and _is_disallowed_ip(sockaddr[0], fail_closed=True):
+                raise PermissionError("private or loopback host refused in sandbox mode")
+            pinned_addrs.append((family, socktype, proto, sockaddr))
+    return host, pinned_addrs
+
+
+def check_secret_grant(name, url, grants):
+    # Check before touching DNS or the environment. This is independent of the
+    # compiler's check; argv[2] is supplied by the operator-facing runtime.
+    if grants is not None:
+        _, host = _validate_url_syntax(url)
+        if grants.get(name) != host:
+            raise PermissionError("the secret %s is not granted for this request's host" % name)
 
 
 def secret(name, url, grants):
-    # Check before touching the environment. This is independent of the
-    # compiler's check; argv[2] is supplied by the operator-facing runtime.
-    if grants is not None:
-        target = urllib.parse.urlsplit(url)
-        host = target.netloc.lower()
-        if (target.scheme not in ("http", "https") or not host
-                or target.username is not None or "\\" in url
-                or any(ord(c) <= 32 or ord(c) == 127 for c in url)
-                or grants.get(name) != host):
-            raise PermissionError("the secret %s is not granted for this request's host" % name)
-        check_url(url, grants, has_secret=True)
+    check_secret_grant(name, url, grants)
     v = os.environ.get(name)
     if v is None:
         raise KeyError("the secret %s is not set (an environment variable of ol run)" % name)
@@ -209,21 +324,21 @@ def jsonable(v):
 def prepare(name, c, fields, grants, secrets):
     """The request of a contract and its fields; its secrets are added to secrets."""
     values = [(f, jsonable(v)) for f, v in zip(c["fields"], fields)] + [(f, v) for f, v in c["fixed"]]
+    secret_names = [x for _, parts in c["headers"] for kind, x in parts if kind == "secret"]
+    for sname in secret_names:
+        check_secret_grant(sname, c["url"], grants)
+    _, pinned_addrs = check_url(c["url"], grants, has_secret=bool(secret_names))
     headers = {}
-    has_secret = False
     for h, parts in c["headers"]:
         text = ""
         for kind, x in parts:
             if kind == "secret":
-                has_secret = True
                 s = secret(x, c["url"], grants)
                 secrets.append(s.encode("utf-8"))
                 text += s
             else:
                 text += x
         headers[h] = text
-    if not has_secret:
-        check_url(c["url"], grants, has_secret=False)
     url, data = c["url"], None
     if c.get("blob"):
         raise RuntimeError("the body of %s is a file of the blobs port, which ol run does not provide (ol build cloudflare does)" % name)
@@ -242,7 +357,9 @@ def prepare(name, c, fields, grants, secrets):
         data = json.dumps(dict(values)).encode("utf-8")
         if not any(h.lower() == "content-type" for h in headers):
             headers["Content-Type"] = "application/json"
-    return urllib.request.Request(url, data=data, headers=headers, method=c["method"])
+    req = urllib.request.Request(url, data=data, headers=headers, method=c["method"])
+    req._ol_pinned_addrs = pinned_addrs
+    return req
 
 
 def request(name, c, fields, grants=None):

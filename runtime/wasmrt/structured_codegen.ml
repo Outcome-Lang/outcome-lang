@@ -1230,7 +1230,8 @@ let module_of lib db c suffix carried exports =
   if Option.fold ~none:false ~some:(fun s -> String.contains s 'p') (Sys.getenv_opt "OL_WASM_VARIANT")
   then m else
     let m = deduplicate m in
-    if Sys.getenv_opt "OL_WASM_NOCOMPACT" = Some "1" then m else {m with wm_funcs=List.map Local_alloc.compact m.wm_funcs}
+    if Sys.getenv_opt "OL_WASM_NOCOMPACT" = Some "1" || Sys.getenv_opt "OL_WASM_COMPACT" = Some "0"
+    then m else {m with wm_funcs=List.map Local_alloc.compact m.wm_funcs}
 
 let tick lib nt p ins outs =
   let db = heap_base nt in
@@ -1415,6 +1416,69 @@ let narrow_lib lib = { lib with pl_inst = (fun p ats ->
 %!" (String.concat " ; " (List.map gty_name ats)); None
   | PBsearch (n,upper), YA (YT cols) :: YI :: YI :: kts when n >= 1000 -> Some (YI,narrow_fn cols upper kts)
   | _ -> lib.pl_inst p ats) }
+
+let step_entry_flat ~keep_view lib db p ins sts outs c00 =
+  if not (List.for_all (List.for_all flat_col) outs) then None else
+  let (gi, pro), c0 = in_globals 0 ins (with_locals c00 [I32]) in
+  let (gt, pro'), c1 = tab_globals 0 sts c0 in
+  let kcs, c2 = fresh_i32s (List.length sts) c1 in
+  let* (gs, defs), c3 = definitions lib db (gi @ gt) p.gp_defs c2 in
+  let* (rt, main), c4 = cexp0 lib db gs [] p.gp_main c3 in
+  match rt with
+  | YT ts when List.length ts = List.length outs + List.length sts ->
+      let tgs = List.filteri (fun k _ -> k >= List.length outs) ts in
+      if not (List.for_all tab_type_ok (List.combine tgs sts) && List.for_all row_size_ok sts) then None else
+      let kr, c5 = fresh_vt I32 c4 in
+      let kf, c6 = fresh_vt I32 c5 in
+      let* (epi, kh), c7 = rows_epi kr ts outs c6 in
+      let offs = List.filteri (fun k _ -> k >= List.length outs) (offsets (z 0) ts) in
+      let* te = tabs_out kr kf 0 tgs offs in
+      let kp, c8 = fresh_vt I32 c7 in
+      let ke, c9 = fresh_vt I32 c8 in
+      let ks, c10 = fresh_vt I32 c9 in
+      let kl, c11 = fresh_vt I32 c10 in
+      let kd, c12 = fresh_vt I32 c11 in
+      let kq, c13 = fresh_vt I32 c12 in
+      let pre_saves, mid_lows, keep_inner, c14 =
+        if keep_view then
+          let kps, c14 = fresh_i32s (List.length sts) c13 in
+          saves 0 kps,
+          keep_lows 0 kps tgs,
+          deep_keeps 0 kf sts @ keep_tabs kp ke ks kl kd kf kq 0 (List.map no_ya tgs) sts,
+          c14
+        else
+          [], [], keep_tabs kp ke ks kl kd kf kq 0 tgs sts, c13
+      in
+      let keep =
+        [IGlobalGet 1; ILocalSet kd; IConst (I32, z 0); ILocalSet kf;
+         IGlobalGet 1; ILocalGet 0; IRel (I32, RGtU);
+         IIf0 (None, [IConst (I32, z 1); ILocalSet kf], []);
+         ILocalGet kf; IEqz I32;
+         IIf0 (None, keep_inner, [])]
+      in
+      let body =
+        pre_saves @ pro @ pro' @ counts_pro 0 kcs @ defs @ main @
+        [ILocalSet kr; IConst (I32, z 0); ILocalSet kf] @
+        epi @ te @ mid_lows @ keep @
+        [ILocalGet kf; IIf0 (None, [IGlobalGet 0; IGlobalSet 1], [ILocalGet kd; IGlobalSet 1]);
+         ILocalGet kh]
+      in
+      Some (fn [I32] [I32] c14 body, c14)
+  | _ -> None
+
+(* Flat-boundary carried compiler with per-definition outlining and function
+   deduplication. Keeps the exact carried gap/low-water epilogue of
+   [Oc_core.compile_carried]/[Oc_core.compile_carried_v] so in-module reclaim
+   and carried-region growth bounds remain active, while avoiding the monolithic
+   step() function that causes large Cranelift compile-time memory spikes. *)
+let carried_flat ~keep_view lib step load dump ins sts dsts outs =
+  if not (List.for_all (List.for_all flat_col) dsts) then None else
+  let db = heap_base (List.length sts) in
+  let* fs, c1 = step_entry_flat ~keep_view lib db step ins sts outs empty in
+  let* fl, c2 = cload lib db load sts c1 in
+  let* fd, c3 = dump_entry lib db dump dsts c2 in
+  Some (module_of lib db c3 (fun top -> [reset_carried; clear_func top; fl; fs; fd]) true
+    ["reset"; "clear"; "load"; "step"; "dump"])
 
 let carried lib step load dump ins sts outs =
   Delta_plan.bcache := bcache_on && narrow_on;

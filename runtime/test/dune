@@ -101,6 +101,11 @@
  (action (run python3 %{dep:server_release_checks.py} %{dep:../bin/ol.exe})))
 
 (test
+ (name tls_checks)
+ (modules tls_checks)
+ (libraries olc unix))
+
+(test
  (name sandbox_cache)
  (modules sandbox_cache)
  (libraries oc_core ollang unix)

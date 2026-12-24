@@ -546,14 +546,17 @@ let send fd status headers body =
   Buffer.add_string b body;
   let bytes = Buffer.contents b in
   match conn with
-  | Some h ->
-      let wire =
-        match h.tls with
-        | None -> bytes
-        | Some tc -> (try Ol_tls.encrypt tc bytes with Failure _ -> "")
-      in
-      h.outq <- (if h.outq = "" then wire else h.outq ^ wire);
-      Io.touch fd
+  | Some h -> (
+      match h.tls with
+      | None ->
+          h.outq <- (if h.outq = "" then bytes else h.outq ^ bytes);
+          Io.touch fd
+      | Some tc -> (
+          match Ol_tls.encrypt tc bytes with
+          | wire ->
+              h.outq <- (if h.outq = "" then wire else h.outq ^ wire);
+              Io.touch fd
+          | exception Failure _ -> hconn_close h))
   | None -> write_all fd bytes
 
 (* Done with a request on [fd]: its queued reply goes out, then the
@@ -1909,19 +1912,20 @@ let ws_flush c (w : ws) =
 let send_ws_raw c encoded =
   if encoded <> "" then
     match Hashtbl.find_opt conns c with
-    | Some w when not w.closing ->
-        let wire =
+    | Some w when not w.closing -> (
+        let encrypted =
           match w.tls with
-          | None -> encoded
-          | Some tc -> (try Ol_tls.encrypt tc encoded with Failure _ -> "")
+          | None -> Some encoded
+          | Some tc -> (try Some (Ol_tls.encrypt tc encoded) with Failure _ -> None)
         in
-        if wire = "" then ()
-        else if String.length w.outq + String.length wire > max_ws_outq then drop c
-        else begin
-          if w.outq = "" then w.out_since <- Unix.gettimeofday ();
-          w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
-          ws_flush c w
-        end
+        match encrypted with
+        | None -> drop c
+        | Some wire when wire = "" -> ()
+        | Some wire when String.length w.outq + String.length wire > max_ws_outq -> drop c
+        | Some wire ->
+            if w.outq = "" then w.out_since <- Unix.gettimeofday ();
+            w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
+            ws_flush c w)
     | _ -> ()
 
 let send_ws c text = send_ws_raw c (Websocket.encode text)
@@ -1976,41 +1980,46 @@ let view_of st r c db =
   | None -> db
 
 let ws_open ?tls ?(and_then = ignore) st fd key =
-  let c = next_rid st in
-  let now = Unix.gettimeofday () in
   let resp = Websocket.handshake_response key in
-  let wire =
+  let encrypted =
     match tls with
-    | None -> resp
-    | Some tc -> (try Ol_tls.encrypt tc resp with Failure _ -> resp)
+    | None -> Some resp
+    | Some tc -> (try Some (Ol_tls.encrypt tc resp) with Failure _ -> None)
   in
-  let w =
-    { fd; tls; inbuf = Buffer.create 256; outq = wire;
-      out_since = now; last_rx = now; last_ping = now;
-      frag = Buffer.create 64; frag_op = 1; synced = false; closing = false }
-  in
-  Hashtbl.replace conns c w;
-  Hashtbl.replace ws_by_fd fd c;
-  ws_flush c w;
-  Io.touch fd;
-  ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
-    ~and_then:(fun () ->
-      (* Shared state (Replica.v): every fact right after this tick, then the
-         changes of each later tick (sent by [after_commit] to synced
-         connections only). *)
-      (match Hashtbl.find_opt conns c with
-       | Some w ->
-           let b = Buffer.create 256 in
-           List.iter
-             (fun (r, _) ->
-               (* [Carried.snap_step_correct]: [snapshot_texts r (view_of st r c (db_of st))] *)
-               let sc = match List.assoc_opt r st.program.Elab.scopes with Some (v, i) -> Some (Lexer.intern v, i) | None -> None in
-               List.iter (fun msg -> Buffer.add_string b (Websocket.encode msg)) (Cur.snap st.cur (Lexer.intern r) sc c))
-             st.program.Elab.shares;
-           send_ws_raw c (Buffer.contents b);
-           w.synced <- true
-       | None -> ());
-      and_then c)
+  match encrypted with
+  | None ->
+      Io.forget fd;
+      (try Unix.close fd with _ -> ())
+  | Some wire ->
+      let c = next_rid st in
+      let now = Unix.gettimeofday () in
+      let w =
+        { fd; tls; inbuf = Buffer.create 256; outq = wire;
+          out_since = now; last_rx = now; last_ping = now;
+          frag = Buffer.create 64; frag_op = 1; synced = false; closing = false }
+      in
+      Hashtbl.replace conns c w;
+      Hashtbl.replace ws_by_fd fd c;
+      ws_flush c w;
+      Io.touch fd;
+      ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
+        ~and_then:(fun () ->
+          (* Shared state (Replica.v): every fact right after this tick, then the
+             changes of each later tick (sent by [after_commit] to synced
+             connections only). *)
+          (match Hashtbl.find_opt conns c with
+           | Some w ->
+               let b = Buffer.create 256 in
+               List.iter
+                 (fun (r, _) ->
+                   (* [Carried.snap_step_correct]: [snapshot_texts r (view_of st r c (db_of st))] *)
+                   let sc = match List.assoc_opt r st.program.Elab.scopes with Some (v, i) -> Some (Lexer.intern v, i) | None -> None in
+                   List.iter (fun msg -> Buffer.add_string b (Websocket.encode msg)) (Cur.snap st.cur (Lexer.intern r) sc c))
+                 st.program.Elab.shares;
+               send_ws_raw c (Buffer.contents b);
+               w.synced <- true
+           | None -> ());
+          and_then c)
 
 (* What each connection in [cs] is sent after a tick from [old_st] to
    [new_st]: the changes of every shared relation (the open ones, then the

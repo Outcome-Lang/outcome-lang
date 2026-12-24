@@ -34,9 +34,24 @@
 #include <caml/custom.h>
 #include <caml/fail.h>
 #include <caml/bigarray.h>
-#ifdef __GLIBC__
+#if defined(__GLIBC__)
+#include <malloc.h>
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+#elif defined(_WIN32)
 #include <malloc.h>
 #endif
+
+static inline void trim_native_heap(void)
+{
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#elif defined(__APPLE__)
+  malloc_zone_pressure_relief(NULL, 0);
+#elif defined(_WIN32)
+  _heapmin();
+#endif
+}
 
 #ifndef Val_none
 #define Val_none Val_int(0)
@@ -283,9 +298,7 @@ static void module_finalize(value v)
   if (Module_val(v) != NULL) {
     wasmtime_module_delete(Module_val(v));
     Module_val(v) = NULL;
-#ifdef __GLIBC__
-    malloc_trim(0);
-#endif
+    trim_native_heap();
   }
 }
 
@@ -316,10 +329,8 @@ CAMLprim value ol_wasm_module_new(value bytes)
   wasmtime_module_t *mod = NULL;
   wasmtime_error_t *err =
     wasmtime_module_new(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
-#ifdef __GLIBC__
   /* Release Cranelift's temporary native compilation arenas back to the OS. */
-  malloc_trim(0);
-#endif
+  trim_native_heap();
   if (err != NULL) { take_error("compile: ", err); CAMLreturn(result_error_msg()); }
   m = alloc_module(mod);
   CAMLreturn(block1(0, m));
@@ -397,9 +408,7 @@ static void inst_finalize(value v)
   if (i->store != NULL) {
     wasmtime_store_delete(i->store);
     i->store = NULL;
-#ifdef __GLIBC__
-    malloc_trim(0);
-#endif
+    trim_native_heap();
   }
 }
 
@@ -460,9 +469,7 @@ CAMLprim value ol_wasm_instance_free(value vi)
     i->store = NULL;
     i->ctx = NULL;
     i->has_mem = 0;
-#ifdef __GLIBC__
-    malloc_trim(0);
-#endif
+    trim_native_heap();
   }
   return Val_unit;
 }

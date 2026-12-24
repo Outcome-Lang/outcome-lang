@@ -18,21 +18,21 @@ open Olc [@@warning "-33"]
 
 let with_admission_gc f =
   (* The generated instruction trees are short-lived. Keep GC reserve small
-     while admitting under a container memory cap, then restore the caller's
+     while compiling or admitting a Wasm module, then restore the caller's
      runtime policy. This changes collection frequency, not admission limits. *)
   let gc = Gc.get () in
-  if !Elab.sandbox then Gc.set { gc with space_overhead = min gc.space_overhead 30 };
-  Fun.protect ~finally:(fun () -> if !Elab.sandbox then Gc.set gc) f
+  Gc.set { gc with space_overhead = min gc.space_overhead 30 };
+  Fun.protect ~finally:(fun () -> Gc.set gc) f
 
 let register ?cache_dir ?max_memory ~fuel (p : Elab.program) =
-  with_admission_gc (fun () ->
   if !Elab.sandbox || (Gir_hook.enabled && Gir_hook.wasm_wanted) then
-    match Girwasm.register_server ?cache_dir ?max_memory ~sandbox:!Elab.sandbox p.Elab.prog fuel with
-    | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)%s\n%!"
-        (if !Elab.sandbox then "sandbox Wasm-only" else "OL_GEN_KIND=w") Wasmrt.version
-        (* OL_WASM_SKIP=1: whether the module is a proved composition's (#295) *)
-        (if !Girwasm.skip_module = "" then "" else "; skip path: " ^ !Girwasm.skip_module)
-    | Error e ->
-        if !Elab.sandbox then
-          (Printf.eprintf "sandbox Wasm admission failed: %s\n%!" e; exit 2)
-        else Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e)
+    with_admission_gc (fun () ->
+      match Girwasm.register_server ?cache_dir ?max_memory ~sandbox:!Elab.sandbox p.Elab.prog fuel with
+      | Ok () -> Printf.printf "%s: ticks run through the Wasm module (wasmtime %s, tables in place)%s\n%!"
+          (if !Elab.sandbox then "sandbox Wasm-only" else "OL_GEN_KIND=w") Wasmrt.version
+          (* OL_WASM_SKIP=1: whether the module is a proved composition's (#295) *)
+          (if !Girwasm.skip_module = "" then "" else "; skip path: " ^ !Girwasm.skip_module)
+      | Error e ->
+          if !Elab.sandbox then
+            (Printf.eprintf "sandbox Wasm admission failed: %s\n%!" e; exit 2)
+          else Printf.printf "OL_GEN_KIND=w: not compiled (%s); ticks run as usual\n%!" e)

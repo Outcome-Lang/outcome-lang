@@ -25,7 +25,7 @@
 Outcome Lang (`ol`) grew out of two observations:
 
 1. **Carving out provable lanes for coding agents.** Left unattended in imperative languages (TypeScript, Go, Rust), coding agents routinely contradict earlier design decisions, duplicate logic, and leave behind state spaces that explode into infinity — no pile of markdown instructions or unit tests truly constrains all reachable states. Rust tamed memory and thread safety with the borrow checker, but still leaves logic bugs and unintended states wide open. `ol` lets you state the invariants your system must uphold so the compiler refuses to build anything that violates them — letting both humans and coding agents move fast inside hard, machine-checked guardrails.
-2. **Knowing what untrusted code will do before running it.** In multi-tenant hosting and agentic platforms, it is hugely valuable to inspect a program's invariants, input/output contracts, egress data flow, and worst-case per-tick CPU/memory bounds *before* executing a single request.
+2. **Knowing what untrusted code will do before running it.** In multi-tenant hosting and agentic platforms, it is hugely valuable to inspect a program's invariants, input/output contracts, egress data flow, and reference-model admission cost bounds (paired with Wasmtime memory and per-call timeout ceilings) *before* executing a single request.
 
 Under the hood, `ol`'s semantics, checkers, and code generator are mechanized in **[Rocq 9.0](https://rocq-prover.org/)** and extracted to OCaml and WebAssembly — relying only on Rocq's proof-checking kernel (zero `Admitted`, zero extra axioms).
 
@@ -91,13 +91,15 @@ proved for every run:
   5    always out(rid, n) => n >= 0 && n <= 100.   (2 rules)
 ```
 
+> **Note on `--fix`:** Adding a guard like `0 <= (n + 1) && (n + 1) <= 100` proves the invariant by narrowing which inputs match (out-of-range inputs produce no `out` fact). Pair guards with `answers` (or `route` blocks) when every request must receive an explicit response or error, and always review `--fix` / `--stopgap` edits.
+
 ## Beyond Toys: What You Can Build in `ol`
 
 - **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
 - **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
 - **Full-stack web & native desktop apps**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3), reactive browser clients whose DOM is derived directly from proved facts, Cloudflare Workers deployments, and native Windows/macOS/Linux desktop apps (`ol-desktop`).
 - **Delegation & permission down-scoping**: Coordinate multiple `ol` services, tools, or agents via [`olcoord`](docs/delegation-coordinator.md), proving capability narrowing, shared ancestor budgets, and cascading revocation across call chains.
-- **Sandbox admission & certified WebAssembly**: Prove worst-case per-tick CPU/memory bounds for untrusted code, and emit portable cross-tick `.wasm` + `.olcert` artifacts (`ol-carried-proved-v1`) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
+- **Sandbox admission & certified WebAssembly**: Compute static reference-evaluator tick cost bounds (`CostCheck.sandbox_tick`) alongside Wasmtime linear-memory and per-call timeout ceilings for untrusted code, and emit portable cross-tick `.wasm` + `.olcert` artifacts (`ol-carried-proved-v1`, for flat-column state programs within the proved primitive subset) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
 - **Standard library & editor tooling**: 11 `std/*.ol` modules (text, money, JSON, WebSockets, rate limiting, terminal emulation, syntax highlighting, source policies, desktop/headless interfaces), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
 
 ## Quick Start
@@ -142,18 +144,23 @@ ol run app.ol --bind :: --port 8443 --tls-cert fullchain.pem --tls-key privkey.p
 
 ## Tradeoffs & Current Status
 
-Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with yourself about the tradeoffs before picking it up:
+Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with yourself about the tradeoffs and exact proof boundaries before picking it up:
 
 - **Not for floating-point or physics workloads**: `ol`'s checkers reason over discrete atoms and exact integers. Floating-point math is not a good fit (and isn't built in today; see [ROADMAP.md](ROADMAP.md)).
 - **Proof-branch blowups can happen**: Checking all possible execution branches at compile time is harder than running a typechecker. Complex rules with many disjunctive branches can slow down proof checking; `ol` warns about slow obligations and caches proofs per obligation in `.ol-cache/`, though structuring rules cleanly still matters.
-- **Pre-1.0 stability**: No long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
+- **Static proofs vs. runtime monitors**: `always`, `always next`, `key`, `answers`, `eventually`, and `to net` egress contracts are proved statically (with `always` over `state` constrained to a single row's own columns, and folds, strings, lists, and non-linear arithmetic treated as opaque). `foreign ... references`, `promise ... => next`, `limit`, and `checked` outcomes are enforced at runtime by verified monitors rather than static proofs.
+- **Wasm & `--sandbox` proof boundaries**:
+  - Core semantics and proofs operate over unbounded exact integers (`Z`), while the Wasm backend narrows integers to 62-bit (`in_range_62`) and traps on overflow, linear-memory exhaustion, or per-call timeout. End-to-end Wasm theorems (`GirWasmEndToEnd`, `CarriedArtifactSound`) prove soundness on **normal return** (partial correctness); in `--sandbox`, traps terminate the instance/server before commit.
+  - Sandbox admission cost bounds (`CostCheck.sandbox_tick`) bound abstract work units of the **reference incremental evaluator**, not Wasm instruction counts or host RSS; Wasmtime enforces separate runtime linear-memory (≤128 MiB) and ~100 ms per-call ceilings.
+  - Default Wasm execution uses `WasmLib.mixed_lib` (with unproved benchmark primitive fallbacks); only `ol gen wasm` / `olverify` (`ol-carried-proved-v1`) and `OL_WASM_LIB=proved` are covered by the end-to-end Wasm proofs, and `ol-carried-proved-v1` requires flat state columns, excludes page primitives, and enforces explicit certificate node caps (large inlined helpers such as `std/json.ol` can exceed them).
+- **In-memory single-node state & pre-1.0 stability**: Active state must fit in RAM (SQLite is the durability/WAL sink), and there are no long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
 
 ## Formal Verification & Trust Boundary
 
 `ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
 
 - **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all **164 audited theorems** across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
-- **Explicit TCB**: See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for exactly what is proved versus what stays trusted (Rocq/extraction, surface parser/elaborator, Wasm binary encoder, Wasmtime, OS/TLS/SQLite host).
+- **Explicit TCB**: The surface frontend/elaborator (`runtime/lang/`), Wasm binary encoder (`WasmSubEncode.encode`), default `WasmLib.mixed_lib` fallbacks, Wasmtime, and native HTTP/TLS/SQLite/net-port host glue remain outside the proved kernel. See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for the full trust boundary.
 
 ## Documentation
 

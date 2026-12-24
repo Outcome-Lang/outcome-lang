@@ -1112,9 +1112,10 @@ let genw_reclaim_drop (m : C.wmodule) (names : C.rel list) (sts : C.ty list list
    least OL_WASM_COMPILE_MINOR words (default 8M, 64 MB; 0: as it is),
    then the caller's is restored: collection frequency only, nothing the
    compiler computes. *)
-let with_compile_gc f =
+let with_compile_gc ?(outline = false) f =
   let words = match Option.bind (Sys.getenv_opt "OL_WASM_COMPILE_MINOR") int_of_string_opt with
-    | Some w -> w | None -> 8 * 1024 * 1024 in
+    | Some w -> w
+    | None -> if outline then 0 else 8 * 1024 * 1024 in
   let before = (Gc.get ()).Gc.minor_heap_size in
   if words <= before then f () else begin
     Gc.set { (Gc.get ()) with Gc.minor_heap_size = words };
@@ -1154,11 +1155,20 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
         (match pr with C.PClosure _ -> has_closure := true | _ -> ());
         if variant 'p' && not (List.mem (pr, ats) !logged) then logged := (pr, ats) :: !logged;
         blib.C.pl_inst pr ats) } in
-      let compile = if not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1")
-        then Structured_codegen.carried
+      let use_structured = not proved_only && (Wasmio.structured rows || Sys.getenv_opt "OL_WASM_OUTLINE" = Some "1") in
+      let use_outline_flat =
+        not proved_only && not use_structured && not (variant 'p')
+        && Sys.getenv_opt "OL_WASM_LIB" <> Some "mixed"
+        && Sys.getenv_opt "OL_WASM_OUTLINE" <> Some "0"
+      in
+      let compile =
+        if use_structured then Structured_codegen.carried
+        else if use_outline_flat then
+          (fun lib st ld dm ins sts rows ->
+             Structured_codegen.carried_flat ~keep_view lib st ld dm ins sts (if keep_view then rsts else sts) rows)
         else if keep_view then (fun lib st ld dm ins sts rows -> C.compile_carried_v lib st ld dm ins sts rsts rows)
         else C.compile_carried in
-      match with_compile_gc (fun () ->
+      match with_compile_gc ~outline:(use_structured || use_outline_flat) (fun () ->
               compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows) with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
@@ -1205,6 +1215,7 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
           end in
           let m' =
             if not proved_only && not (variant 'p')
+               && not use_structured && not use_outline_flat
                && Sys.getenv_opt "OL_WASM_LIB" <> Some "mixed"
                && Sys.getenv_opt "OL_WASM_COMPACT" <> Some "0"
             then { m' with C.wm_funcs = List.map Local_alloc.compact m'.C.wm_funcs }
@@ -1323,7 +1334,7 @@ let compile_carried ?cache_dir ?theorem ?sts p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"; "OL_WASM_OUTLINE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k, theorem <> None) []) in
@@ -2418,6 +2429,8 @@ let register_certified ?sandbox ?fault ?max_memory ~bytes ~(k : C.gcodec) (p : C
   in
   match schemas k.C.gk_rels, schemas k.C.gk_states, schemas k.C.gk_outs with
   | Some ins, Some sts, Some outs ->
+      Gc.compact ();
       let* m = Wasmrt.compile bytes in
+      Gc.compact ();
       register_prepared ?sandbox ?fault ?max_memory (k, (m, ins, sts, outs @ sts @ sts), None, true)
   | _ -> Error "certified carried module has a missing relation schema"

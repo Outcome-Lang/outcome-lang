@@ -289,18 +289,23 @@ let serve ?tls_ctx ~bind db state port clock =
   in
   let queue_reply c status headers body =
     let plain = format_response status headers body in
-    let wire =
+    let encrypted =
       match c.tls with
-      | None -> plain
-      | Some tc ->
-          let enc = Olc.Ol_tls.encrypt tc plain in
-          Olc.Ol_tls.shutdown tc;
-          enc ^ Olc.Ol_tls.take_out tc
+      | None -> Some plain
+      | Some tc -> (
+          try
+            let enc = Olc.Ol_tls.encrypt tc plain in
+            Olc.Ol_tls.shutdown tc;
+            Some (enc ^ Olc.Ol_tls.take_out tc)
+          with Failure _ -> None)
     in
-    c.output <- Some wire;
-    c.offset <- 0;
-    c.deadline <- Unix.gettimeofday () +. send_timeout;
-    flush c
+    match encrypted with
+    | None -> close c
+    | Some wire ->
+        c.output <- Some wire;
+        c.offset <- 0;
+        c.deadline <- Unix.gettimeofday () +. send_timeout;
+        flush c
   in
   let accept () =
     match Unix.accept ~cloexec:true socket with

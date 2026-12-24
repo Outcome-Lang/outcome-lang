@@ -5,6 +5,7 @@
    (epoll / kqueue / WSAPoll / poll) across IPv4, IPv6, HTTP/1.1, and WebSockets,
    with zero extra opam dependencies and no link-time libssl-dev requirement. */
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,7 +116,6 @@ static int ensure_openssl(void)
     "libssl-3.dll",
     "C:\\Program Files\\Git\\mingw64\\bin\\libssl-3-x64.dll",
     "C:\\msys64\\mingw64\\bin\\libssl-3-x64.dll",
-    "libssl-1_1-x64.dll",
     NULL
   };
   const char *crypto_candidates[] = {
@@ -123,7 +123,6 @@ static int ensure_openssl(void)
     "libcrypto-3.dll",
     "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll",
     "C:\\msys64\\mingw64\\bin\\libcrypto-3-x64.dll",
-    "libcrypto-1_1-x64.dll",
     NULL
   };
 #elif defined(__APPLE__)
@@ -131,27 +130,21 @@ static int ensure_openssl(void)
     "libssl.3.dylib",
     "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
     "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
-    "libssl.1.1.dylib",
     NULL
   };
   const char *crypto_candidates[] = {
     "libcrypto.3.dylib",
     "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
     "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
-    "libcrypto.1.1.dylib",
     NULL
   };
 #else
   const char *ssl_candidates[] = {
     "libssl.so.3",
-    "libssl.so.1.1",
-    "libssl.so",
     NULL
   };
   const char *crypto_candidates[] = {
     "libcrypto.so.3",
-    "libcrypto.so.1.1",
-    "libcrypto.so",
     NULL
   };
 #endif
@@ -288,8 +281,13 @@ value ol_tls_ctx_create(value v_cert, value v_key)
   OSSL_CTX *ctx = api.SSL_CTX_new(meth);
   if (!ctx) caml_failwith("TLS: SSL_CTX_new failed");
 
-  /* Enforce TLS 1.2 minimum */
-  (void)api.SSL_CTX_ctrl(ctx, OL_SSL_CTRL_SET_MIN_PROTO_VER, OL_TLS1_2_VERSION, NULL);
+  /* Enforce TLS 1.2 minimum (fail closed if OpenSSL rejects it). */
+  if (api.SSL_CTX_ctrl(ctx, OL_SSL_CTRL_SET_MIN_PROTO_VER, OL_TLS1_2_VERSION, NULL) != 1) {
+    char err[256];
+    last_ssl_error(err, sizeof(err));
+    api.SSL_CTX_free(ctx);
+    caml_failwith(err);
+  }
 
   char err[256];
   if (api.SSL_CTX_use_certificate_chain_file(ctx, String_val(v_cert)) != 1) {
@@ -343,10 +341,26 @@ value ol_tls_conn_create(value v_ctx)
 value ol_tls_feed(value v_conn, value v_buf, value v_off, value v_len)
 {
   ol_tls_conn *c = Conn_val(v_conn);
+  if (c == NULL || c->rbio == NULL) caml_failwith("TLS: connection closed");
   intnat off = Long_val(v_off);
   intnat len = Long_val(v_len);
-  if (len <= 0) return Val_unit;
-  api.BIO_write(c->rbio, (const unsigned char *)Bytes_val(v_buf) + off, (int)len);
+  mlsize_t buf_len = caml_string_length(v_buf);
+  if (off < 0 || len < 0 || (uintnat)off > buf_len || (uintnat)len > buf_len - (uintnat)off) {
+    caml_invalid_argument("Ol_tls.feed: index out of bounds");
+  }
+  const unsigned char *p = (const unsigned char *)Bytes_val(v_buf) + off;
+  intnat rem = len;
+  while (rem > 0) {
+    int chunk = rem > INT_MAX ? INT_MAX : (int)rem;
+    int wrote = api.BIO_write(c->rbio, p, chunk);
+    if (wrote <= 0) {
+      char msg[256];
+      last_ssl_error(msg, sizeof(msg));
+      caml_failwith(msg);
+    }
+    p += wrote;
+    rem -= wrote;
+  }
   return Val_unit;
 }
 
@@ -355,6 +369,7 @@ value ol_tls_take_out(value v_conn)
   CAMLparam1(v_conn);
   CAMLlocal1(res);
   ol_tls_conn *c = Conn_val(v_conn);
+  if (c == NULL || c->wbio == NULL) CAMLreturn(caml_alloc_string(0));
   long pending = api.BIO_ctrl(c->wbio, OL_BIO_CTRL_PENDING, 0, NULL);
   if (pending <= 0) CAMLreturn(caml_alloc_string(0));
   if (pending > (1 << 22)) pending = (1 << 22);
@@ -374,6 +389,7 @@ value ol_tls_take_out(value v_conn)
 value ol_tls_handshake(value v_conn)
 {
   ol_tls_conn *c = Conn_val(v_conn);
+  if (c == NULL || c->ssl == NULL) caml_failwith("TLS: connection closed");
   if (api.SSL_is_init_finished(c->ssl)) return Val_int(0);
   int r = api.SSL_do_handshake(c->ssl);
   if (r == 1) return Val_int(0);
@@ -385,13 +401,13 @@ value ol_tls_handshake(value v_conn)
   return Val_int(-1);
 }
 
-/* Returns: string (len > 0 = plaintext, "" with status:
-   actually returns (status, string): 0 = Data, 1 = Want_io, 2 = Eof; raises Failure on protocol error) */
+/* Returns: (status, string): 0 = Data, 1 = Want_io, 2 = Eof; raises Failure on protocol error */
 value ol_tls_read(value v_conn, value v_max)
 {
   CAMLparam2(v_conn, v_max);
   CAMLlocal2(pair, str);
   ol_tls_conn *c = Conn_val(v_conn);
+  if (c == NULL || c->ssl == NULL) caml_failwith("TLS: connection closed");
   int max_n = Int_val(v_max);
   if (max_n < 1) max_n = 1;
   if (max_n > 65536) max_n = 65536;
@@ -430,14 +446,20 @@ value ol_tls_read(value v_conn, value v_max)
   CAMLreturn(Val_unit);
 }
 
-/* Returns bytes consumed (>= 0), or -1 on Want_io; raises Failure on error */
+/* Returns bytes consumed (> 0), 0 if len == 0, or -1 on Want_io; raises Failure on error */
 value ol_tls_write(value v_conn, value v_str, value v_off, value v_len)
 {
   ol_tls_conn *c = Conn_val(v_conn);
-  int off = Int_val(v_off);
-  int len = Int_val(v_len);
-  if (len <= 0) return Val_int(0);
-  int r = api.SSL_write(c->ssl, (const unsigned char *)String_val(v_str) + off, len);
+  if (c == NULL || c->ssl == NULL) caml_failwith("TLS: connection closed");
+  intnat off = Long_val(v_off);
+  intnat len = Long_val(v_len);
+  mlsize_t str_len = caml_string_length(v_str);
+  if (off < 0 || len < 0 || (uintnat)off > str_len || (uintnat)len > str_len - (uintnat)off) {
+    caml_invalid_argument("Ol_tls.write: index out of bounds");
+  }
+  if (len == 0) return Val_int(0);
+  int chunk = len > 65536 ? 65536 : (int)len;
+  int r = api.SSL_write(c->ssl, (const unsigned char *)String_val(v_str) + off, chunk);
   if (r > 0) return Val_int(r);
   int err = api.SSL_get_error(c->ssl, r);
   if (err == OL_SSL_ERROR_WANT_READ || err == OL_SSL_ERROR_WANT_WRITE) return Val_int(-1);
@@ -450,6 +472,6 @@ value ol_tls_write(value v_conn, value v_str, value v_off, value v_len)
 value ol_tls_shutdown(value v_conn)
 {
   ol_tls_conn *c = Conn_val(v_conn);
-  (void)api.SSL_shutdown(c->ssl);
+  if (c != NULL && c->ssl != NULL) (void)api.SSL_shutdown(c->ssl);
   return Val_unit;
 }
