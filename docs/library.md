@@ -12,12 +12,10 @@ relations and supply parameters, as in the guestbook's rate limiters.
 | [money.ol](../std/money.ol) | Exact integer cents, decimal parsing and formatting | [shop](../examples/shop/shop.ol) |
 | [ratelimit.ol](../std/ratelimit.ol) | Stateful admission windows, instantiated per policy | [guestbook](../examples/guestbook/guestbook.ol) |
 | [ws.ol](../std/ws.ol) | WebSocket connection tracking | [arena](../examples/arena/arena.ol) |
-| [json.ol](../std/json.ol) | JSON string, member, array and object encoding | [headless](../examples/headless/echo.ol) |
-| [desktop.ol](../std/desktop.ol) | Desktop input/output relations and helpers | [desktop notes](../examples/desktop/notes.ol) |
-| [headless.ol](../std/headless.ol) | Headless event and effect protocol with checked inputs | [headless echo](../examples/headless/echo.ol) |
-| [term.ol](../std/term.ol) | Stateful terminal model | [terminal conformance](../runtime/test/term_conform.ml) |
-| [highlight.ol](../std/highlight.ol) | Text highlighting helpers | `hl_lang` and `hl_lines` are documented in the module header |
+| [json.ol](../std/json.ol) | JSON string, member, array and object encoding | String/array/object JSON builders |
 | [codestyles.ol](../std/codestyles.ol) | Source facts and source-policy violations | [source policies](../examples/codestyles/main.ol) |
+
+*Host-specific modules (`desktop.ol`, `term.ol`, `highlight.ol`, `headless.ol`) live in the satellite repositories [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) and [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless).*
 
 `lists.ol` is specialized to the types in its declarations; OL does not have
 user-defined polymorphic functions. `text.mix` and `text.code_of` produce

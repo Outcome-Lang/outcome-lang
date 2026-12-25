@@ -19,7 +19,7 @@ See [docs/development.md](docs/development.md) for the full repository map and n
    ```
    On Windows PowerShell (inside an `opam exec` environment):
    ```powershell
-   dune build --root runtime --build-dir _build_win bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe
+   dune build --root runtime --build-dir _build_win bin/ol.exe certificate/olverify.exe
    ```
 3. To build and test the VS Code extension and standalone LSP:
    ```sh
@@ -32,7 +32,7 @@ See [docs/development.md](docs/development.md) for the full repository map and n
 
 ## Proof & Extraction Rules
 
-- **Never hand-edit extracted files** under `runtime/core/`, `runtime/delegation/`, or `runtime/wasmsub/`. Edit the `.v` files under `theories/` or `extraction/` and re-extract with Rocq 9.0 (`bash build.sh -j2`).
+- **Never hand-edit extracted files** under `runtime/core/` or `runtime/wasmsub/`. Edit the `.v` files under `theories/` or `extraction/` and re-extract with Rocq 9.0 (`bash build.sh -j2`).
 - **Zero axioms, zero `Admitted`**: Every audited theorem in `extraction/*Assumptions.v` must print `Closed under the global context`. Verify with:
   ```sh
   python3 scripts/check-assumptions.py

@@ -13,13 +13,12 @@ compiler in a browser; it needs the generated playground assets below.
 | `extraction/` | Rocq-to-OCaml extraction entry points and assumption audits |
 | `runtime/lang/` | Surface AST, parser, elaboration, diagnostics and proof cache |
 | `runtime/bin/` | `ol` command, code generation and deployment artifact builders |
-| `runtime/core/`, `runtime/delegation/`, `runtime/wasmsub/` | Committed extracted OCaml, regenerated from Rocq |
+| `runtime/core/`, `runtime/wasmsub/` | Committed extracted OCaml, regenerated from Rocq |
 | `runtime/src/`, `runtime/artifact/` | HTTP host, storage, scheduling, replay and artifacts |
-| `runtime/web/`, `runtime/play/` | Browser runtime and interactive compiler |
-| `runtime/desktop/`, `runtime/headless/` | Native desktop host and experimental headless host |
-| `runtime/gen/`, `runtime/girhook/`, `runtime/wasmrt/` | Generated-code printing, registration and Wasmtime bindings |
-| `runtime/coordinator/` | Delegation coordinator service |
-| `runtime/test/`, `runtime/*_test/` | Runtime, compiler, agreement and integration tests |
+| `runtime/play/` | Interactive browser tour compiler (`olplay`) |
+| `runtime/girhook/`, `runtime/wasmrt/` | Wasmtime bindings, carrier dispatch and compiled execution |
+| `runtime/certificate/` | Standalone `olverify` certificate verifier |
+| `runtime/test/` | Runtime, compiler, agreement and integration tests |
 | `tests/rocq/` | Executable core examples and server/proxy proofs (`OC.Examples`) |
 | `std/` | OL modules; see the [library map](library.md) |
 | `examples/` | Maintained teaching programs, their adapters and machine-readable catalog |
@@ -70,7 +69,6 @@ Rocq. To change a proved definition, edit its `.v` source and regenerate with Ro
 bash build.sh -j2
 python3 scripts/check-assumptions.py
 bash scripts/check-proof.sh tests/rocq/ServerProof.v
-bash scripts/verify-delegation.sh --native
 ```
 
 `_CoqProject` is the authoritative proof inventory. Keep the `OC.Examples`
@@ -96,9 +94,7 @@ Compiler changes should also run the interactive and editor suites:
 
 ```sh
 bash docs/build.sh
-MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W 2>/dev/null || pwd):/work" -w /work/runtime ol-dev:par opam exec --switch=5.3.0+flambda -- dune build @test/browser_load/fixtures
 node docs/test.mjs
-node --test docs/*.test.mjs
 cd editors/vscode
 npm ci
 npm run typecheck
@@ -109,45 +105,15 @@ npm run test:browser
 Build `ol-dev:wasm` from `docker/wasm` before `docs/build.sh`. The page can then
 be served with `python3 -m http.server -d docs 8000`. The docs build fails if
 the compiler build fails; it must never silently publish old compiler assets.
-With a native toolchain, build the browser fixtures with
-`opam exec -- dune build @test/browser_load/fixtures` in `runtime/`.
 
-Optional integrations have their own toolchains:
+Optional Wasmtime integration:
 
 ```sh
 docker build -t ol-dev:wasmrt docker/wasmrt
 bash scripts/wasmrt.sh 'cd runtime && dune runtest'
 ```
 
-The [headless host](../runtime/headless/README.md) requires Wasmtime for execution;
-its unit tests also run in the standard runtime suite. The desktop macOS workflow
-builds and tests the host on macOS. A Linux headless test cannot validate native
-Windows/macOS windows, notifications or clipboard behavior.
-
-### Desktop Wasm artifacts
-
-Build `desktop/ol_wasm.exe` and a desktop host linked with Wasmtime. On Windows,
-`scripts/setup-wasmtime-windows.ps1` downloads the pinned C API archive, verifies
-its SHA-256, and generates the MinGW import library. Set `WASMTIME_DIR` to the
-directory it prints and add its `lib` directory to `PATH` before building.
-Without `WASMTIME_DIR`, the existing unavailable-Wasmtime stubs remain available
-for native-only builds.
-
-`ol-desktop APP.olapp --package OUT.exe --wasm` builds portable modules for the
-client and optional terminal program into `OUT.olapp.wasm/`. Package that
-directory and `wasmtime.dll` with the executable. The directory selects Wasm
-automatically. `OL_DESKTOP_BACKEND=native|wasm|check` overrides selection; `check`
-compares every result and carried-state dump with the native reference. A trap
-invalidates the instance and fails the tick; the desktop engine never silently
-falls back to native execution.
-
-To run an unbundled `.olapp` through the incremental Wasm compiler, set
-`OL_DESKTOP_BACKEND=wasm`, `OL_WASM_SKIP=1` and `OL_WASM_DELTA=1` before
-starting `ol-desktop APP.olapp`. The host compiles the client and terminal
-programs on first use. A prebuilt `.olapp.wasm/` directory selects its
-packaged modules.
-
-To ship incremental Wasm, use `ol-desktop APP.olapp --package OUT.exe --wasm-incremental`
+Satellite hosts (`desktop`, `coordinator`, `headless`, `web`/Cloudflare) are maintained in separate repositories under the `outcome-lang` organization.
 or `ol-wasm --incremental APP.olapp [DIRECTORY]`. Both compile the client and
 its optional terminal program ahead of time. Each portable module carries its
 relation schemas and incremental store layout. The desktop host reads them

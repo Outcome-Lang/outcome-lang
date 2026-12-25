@@ -176,7 +176,7 @@ function outcomesOf(a: Analysis, rel: string): string[] {
     if (u.d === "share" && u.name.name === rel) out.push(`share ${rel}${u.to ? ` to ${u.to.viewer.name} by ${u.to.col.name}` : ""}.`);
     if (u.d === "eventually" && u.rel.name === rel) out.push(u.text);
     if (u.d === "partition" && u.rels.some((r) => r.name === rel)) out.push(`partition ${u.rels.map((r) => r.name).join(", ")} by ${u.col.name}.`);
-    if ((u.d === "keep" || u.d === "rebuild" || u.d === "transient") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
+    if ((u.d === "keep" || u.d === "rebuild") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
     if (u.d === "limit" && u.name.name === rel) out.push(`limit ${rel} ${u.n}.`);
     if (u.d === "prefer" && u.name.name === rel) out.push(`prefer ${u.kind.name} ${rel}.`);
     if (u.d === "own" && (u.name.name === rel || u.owner.name === rel))
@@ -349,7 +349,6 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
         return { name: text, detail: d.update ? d.update.kind : d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
       case "keep":
       case "rebuild":
-      case "transient":
       case "limit":
       case "prefer":
         return { name: text, detail: d.d, kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };
@@ -376,10 +375,6 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
             ...d.form.map((c) => ({ name: c.name.name, detail: `form ${showTyShort(c.ty)}`, kind: SymbolKind.Field, range: range(doc, c.name), selectionRange: range(doc, c.name) })),
           ],
         };
-      case "desktop":
-        return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.shellSpan) };
-      case "terminal":
-        return { name: text, kind: SymbolKind.File, range: full, selectionRange: range(doc, d.fileSpan) };
       case "param":
         return { name: d.name.name, detail: "param", kind: SymbolKind.Struct, range: full, selectionRange: range(doc, d.name) };
       case "paramConst":
@@ -656,13 +651,11 @@ const DECL_SNIPPETS: [string, string, string][] = [
   ["delete", "delete ${1:state}(${2}) :- ${0}.", "remove the fact with this key (a keyed state relation)"],
   ["keep", "keep ${1:state}.", "carry over the facts no update or delete touches"],
   ["rebuild", "rebuild ${1:state}.", "carry nothing over: the next state is only what the rules make"],
-  ["transient", "transient ${1:state}.", "a desktop app never writes this relation to its saved state"],
   ["prefer", "prefer ${1|delete,update|} ${2:state}.", "which wins when an update and a delete meet on a key"],
   ["limit", "limit ${1:state} ${2:1000}.", "at most this many facts in the state"],
   ["own", "own ${1:state}(${2:id}) by ${3:owner}(${4:id}).", "a fact that goes when its owner's does"],
   ["promise", "promise ${1:request}(${2:rid}) => next ${3:state}(${4:id}).", "every fact of a tick makes the fact it names in the next state"],
   ["foreign", "foreign ${1:state}(${2:col}) references ${3:state}(${4:id}).", "every fact of the next state has the one it names"],
-  ["desktop", "desktop \"${1:name}\" page \"${2:shell.html}\".", "a desktop app, run by the native host"],
   ["use", "use \"${1:std/text.ol}\".", "the declarations of another file"],
   ["use as", "use \"${1:std/ratelimit.ol}\" as ${2:name} with ${0}.", "an instance of a module, its names qualified (name.x)"],
 ];

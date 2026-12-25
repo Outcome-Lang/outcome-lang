@@ -23,7 +23,7 @@
  (name outcome-lang)
  (synopsis "Formally verified declarative programming language and runtime")
  (description
-  "Outcome Lang (.ol) compiles declarative state-transition programs with Rocq-verified static checks, incremental evaluation, HTTP/WebSocket server, WebAssembly sandbox, artifact certificates, and delegation coordinator.")
+  "Outcome Lang (.ol) compiles declarative state-transition programs with Rocq-verified static checks, incremental evaluation, HTTP/WebSocket server, WebAssembly sandbox, and artifact certificates.")
  (depends
   (ocaml (>= 5.0))
   (dune (>= 3.17))

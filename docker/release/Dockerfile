@@ -1,6 +1,6 @@
-# Self-contained multi-stage production image for Outcome Lang (ol, olverify,
-# olcoord, ol-wasm + std/, web/, ports/). Builds natively from committed
-# extracted OCaml sources with the pinned Wasmtime C API linked in.
+# Self-contained multi-stage production image for Outcome Lang (ol, olverify +
+# std/, ports/). Builds natively from committed extracted OCaml sources with
+# the pinned Wasmtime C API linked in.
 #
 # Build from repository root:
 #   docker build -f docker/release/Dockerfile -t outcome-lang:0.1.0 .
@@ -37,27 +37,19 @@ ENV WASMTIME_DIR=/opt/wasmtime
 
 USER opam
 WORKDIR /src
-RUN opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
+RUN opam install -y dune zarith sqlite3 digestif yojson
 
 COPY --chown=opam:opam VERSION LICENSE THIRD_PARTY_NOTICES.md ./
 COPY --chown=opam:opam std ./std
 COPY --chown=opam:opam runtime ./runtime
 
 RUN opam exec -- dune build --root runtime --profile release \
-      bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe desktop/ol_wasm.exe \
-      web/ol_dom.js web/olweb.bc.js web/olserve.bc.js web/olweb.bc.js.gz
+      bin/ol.exe certificate/olverify.exe
 
-RUN mkdir -p /tmp/stage/bin /tmp/stage/share/outcome-lang/web /tmp/stage/share/outcome-lang/ports \
+RUN mkdir -p /tmp/stage/bin /tmp/stage/share/outcome-lang/ports \
     && cp runtime/_build/default/bin/ol.exe /tmp/stage/bin/ol \
     && cp runtime/_build/default/certificate/olverify.exe /tmp/stage/bin/olverify \
-    && cp runtime/_build/default/coordinator/olcoord.exe /tmp/stage/bin/olcoord \
-    && cp runtime/_build/default/desktop/ol_wasm.exe /tmp/stage/bin/ol-wasm \
     && cp -r std /tmp/stage/share/outcome-lang/std \
-    && cp runtime/_build/default/web/ol_dom.js \
-          runtime/_build/default/web/olweb.bc.js \
-          runtime/_build/default/web/olserve.bc.js \
-          runtime/_build/default/web/olweb.bc.js.gz \
-          /tmp/stage/share/outcome-lang/web/ \
     && cp runtime/ports/olnet.py /tmp/stage/share/outcome-lang/ports/
 
 FROM debian:bookworm-slim
@@ -69,7 +61,6 @@ COPY --from=builder /tmp/stage/bin/* /usr/local/bin/
 COPY --from=builder /tmp/stage/share/outcome-lang /usr/local/share/outcome-lang
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/local/share/outcome-lang/
 ENV OL_STD=/usr/local/share/outcome-lang/std
-ENV OL_WEB_DIR=/usr/local/share/outcome-lang/web
 ENV OL_NET_PORT=/usr/local/share/outcome-lang/ports/olnet.py
 USER ol
 WORKDIR /work

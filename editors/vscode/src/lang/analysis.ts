@@ -354,7 +354,6 @@ class Resolver {
         return;
       case "keep":
       case "rebuild":
-      case "transient":
       case "limit":
         this.rel(d.name);
         return;
@@ -385,8 +384,6 @@ class Resolver {
         return;
       case "widget":
       case "extern":
-      case "desktop":
-      case "terminal":
         return;
       case "net":
         this.add("rel", d.name, `rel:${d.name.name}`, true);

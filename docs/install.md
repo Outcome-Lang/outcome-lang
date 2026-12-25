@@ -11,15 +11,13 @@ Download the archive for your platform from the [GitHub Releases](https://github
 - **Windows (`x86_64`)**: `outcome-lang-0.1.0-windows-x86_64.zip`
 
 Each archive is self-contained and includes:
-- `bin/ol` (`.exe` on Windows) — compiler, verifier, HTTP/WebSocket server, code & artifact generator
+- `bin/ol` (`.exe` on Windows) — compiler, verifier, HTTP/WebSocket server, and Wasm artifact generator
 - `bin/olverify` — standalone offline WebAssembly artifact verifier
-- `bin/olcoord` — delegation authority coordinator
-- `bin/ol-desktop` — native desktop app host (WebView2 / WKWebView / WebKitGTK)
-- `bin/ol-wasm` — standalone desktop `.olapp` Wasm exporter
-- `share/outcome-lang/std/` — standard library modules (`std/*.ol`)
-- `share/outcome-lang/web/` — browser runtime assets (`ol-dom.js`, `olweb.bc.js`, `olserve.bc.js`)
+- `share/outcome-lang/std/` — core standard library modules (`std/*.ol`)
 - `share/outcome-lang/ports/` — built-in `%net` port adapter (`olnet.py`)
 - Required shared libraries (Windows MinGW/Wasmtime DLLs, macOS `libgmp.10.dylib`) beside the executables
+
+*(Optional satellite hosts — `ol-desktop`, `olcoord`, `olhost`, and `olweb`/Cloudflare — live in dedicated repositories under the `outcome-lang` organization.)*
 
 ### Linux & macOS
 
@@ -45,7 +43,7 @@ For native TLS on Windows, `ol.exe` dynamically loads OpenSSL 3 (`libssl-3-x64.d
 
 ## Option 2: Build From Source (Native OCaml / opam)
 
-The repository includes committed extracted OCaml sources (`runtime/core/`, `runtime/delegation/`, `runtime/wasmsub/`), so building the compiler and runtime does **not** require Rocq.
+The repository includes committed extracted OCaml sources (`runtime/core/`, `runtime/wasmsub/`), so building the compiler and runtime does **not** require Rocq.
 
 ### Prerequisites
 
@@ -91,8 +89,8 @@ With opam 2.2+ on Windows (native MinGW-w64 toolchain):
 opam switch create ol 5.3.0
 opam install --switch=ol -y dune zarith sqlite3 digestif yojson
 
-# Build the CLI, verifier, and coordinator
-opam exec --switch=ol -- dune build --root runtime bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe
+# Build the CLI and verifier
+opam exec --switch=ol -- dune build --root runtime bin/ol.exe certificate/olverify.exe
 .\runtime\_build\default\bin\ol.exe --version
 ```
 
@@ -105,7 +103,7 @@ By default `ol` compiles cleanly without Wasmtime (linking stub bindings that re
 - **Windows**:
   ```powershell
   $env:WASMTIME_DIR = & .\scripts\setup-wasmtime-windows.ps1
-  opam exec --switch=ol -- dune build --root runtime bin/ol.exe desktop/ol_wasm.exe
+  opam exec --switch=ol -- dune build --root runtime bin/ol.exe certificate/olverify.exe
   ```
 - **Linux / macOS**: Download the matching `wasmtime-v37.0.3-<arch>-<os>-c-api.tar.xz` release from Bytecode Alliance, extract it, and set `WASMTIME_DIR=/path/to/wasmtime-v37.0.3-...` before running `dune build --root runtime`.
 

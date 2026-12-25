@@ -1,22 +1,9 @@
 (executable
  (name ol)
- (modules ol gents gencode genwasm certify admitted instance_host cloudflare worker_js)
- (link_flags (-linkall))
- (libraries ollang olc olcodec girprint dynlink unix wasmrt girwasm olcert digestif.c))
+ (modules ol gents genwasm certify admitted instance_host)
+ (libraries ollang olc olcodec unix wasmrt girwasm olcert digestif.c))
 
 (install
  (section bin)
  (package outcome-lang)
  (files (ol.exe as ol)))
-
-; runtime/cloudflare/worker.js, inside ol (ol build cloudflare writes it out)
-(rule
- (target worker_js.ml)
- (deps ../cloudflare/worker.js)
- (action
-  (with-stdout-to
-   %{target}
-   (progn
-    (echo "let text = {ol_worker_js|")
-    (cat ../cloudflare/worker.js)
-    (echo "|ol_worker_js}\n")))))

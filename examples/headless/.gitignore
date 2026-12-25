@@ -1,5 +1,0 @@
-*.bundle
-*.wasm
-*.parts/
-cache/
-.ol-cache/

@@ -35,7 +35,7 @@ jobs:
       - run: opam exec -- make -f Makefile.rocq -j2
       - name: Audit proof assumptions (zero Admitted, zero axioms)
         run: opam exec -- python3 scripts/check-assumptions.py
-      - run: git diff --exit-code -- runtime/core runtime/delegation runtime/wasmsub
+      - run: git diff --exit-code -- runtime/core runtime/wasmsub
 
   runtime:
     runs-on: ubuntu-latest
@@ -49,8 +49,7 @@ jobs:
           python-version: '3.11'
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev libgmp-dev libssl-dev pkg-config \
-            libwebkit2gtk-4.1-dev libgtk-3-dev
+          sudo apt-get install -y libsqlite3-dev libgmp-dev libssl-dev pkg-config
       - name: Install pinned Wasmtime C API and wasm-tools
         run: |
           wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
@@ -77,15 +76,9 @@ jobs:
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
       - name: Runtime test suite & strict examples
         run: opam exec -- bash scripts/test.sh --native
-      - name: Delegation coordinator HTTP checks
-        run: opam exec -- bash scripts/verify-delegation.sh --runtime-only
-      - name: Linux desktop host build & self-test
-        run: |
-          OL_DESKTOP=1 opam exec -- dune build --root runtime desktop/ol_desktop.exe
-          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
       - name: Playground & docs tests
         run: |
-          OL_PLAYGROUND=1 opam exec -- dune build --root runtime play/olplay.bc.js @test/browser_load/fixtures
+          OL_PLAYGROUND=1 opam exec -- dune build --root runtime play/olplay.bc.js
           node -e '
             const fs = require("fs"), files = {};
             for (const f of fs.readdirSync("std").filter(f => f.endsWith(".ol")).sort()) files[f] = fs.readFileSync("std/" + f, "utf8");
@@ -93,7 +86,6 @@ jobs:
             fs.writeFileSync("docs/play/std.js", "// generated\nself.OL_STD = " + JSON.stringify(files) + ";\n");
           '
           OL_PLAY_JS="$PWD/runtime/_build/default/play/olplay.bc.js" node docs/test.mjs
-          OL_PLAY_JS="$PWD/runtime/_build/default/play/olplay.bc.js" node --test docs/*.test.mjs
       - name: Editor checker parity against native ol
         working-directory: editors/vscode
         env:
@@ -122,17 +114,14 @@ jobs:
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson
-      - name: Build native binaries and desktop host
+      - name: Build native binaries
         run: |
-          OL_DESKTOP=1 opam exec -- dune build --root runtime \
-            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe \
-            desktop/ol_wasm.exe desktop/ol_desktop.exe
-      - name: Native macOS smoke, certificate, migration & desktop checks
+          opam exec -- dune build --root runtime \
+            bin/ol.exe certificate/olverify.exe
+      - name: Native macOS smoke, certificate & migration checks
         run: |
           ./runtime/_build/default/bin/ol.exe --version
           ./runtime/_build/default/certificate/olverify.exe --version
-          ./runtime/_build/default/coordinator/olcoord.exe --version
-          ./runtime/_build/default/desktop/ol_desktop.exe --selftest
           ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
           ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$RUNNER_TEMP/after.wasm" --strict
           ./runtime/_build/default/certificate/olverify.exe "$RUNNER_TEMP/after.wasm"
@@ -153,20 +142,16 @@ jobs:
           "WASMTIME_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$dir\lib" | Out-File -FilePath $env:GITHUB_PATH -Append
       - run: opam install -y dune zarith sqlite3 digestif yojson
-      - name: Build native Windows binaries and desktop host
+      - name: Build native Windows binaries
         shell: pwsh
         run: |
-          $env:OL_DESKTOP = "1"
           opam exec -- dune build --root runtime `
-            bin/ol.exe certificate/olverify.exe coordinator/olcoord.exe `
-            desktop/ol_wasm.exe desktop/ol_desktop.exe
-      - name: Native Windows smoke, certificate & desktop checks
+            bin/ol.exe certificate/olverify.exe
+      - name: Native Windows smoke, certificate & migration checks
         shell: pwsh
         run: |
           opam exec -- ./runtime/_build/default/bin/ol.exe --version
           opam exec -- ./runtime/_build/default/certificate/olverify.exe --version
-          opam exec -- ./runtime/_build/default/coordinator/olcoord.exe --version
-          opam exec -- ./runtime/_build/default/desktop/ol_desktop.exe --selftest
           opam exec -- ./runtime/_build/default/bin/ol.exe check examples/todo/todo.ol --strict
           opam exec -- ./runtime/_build/default/bin/ol.exe gen wasm examples/migrations/after.ol "$env:RUNNER_TEMP\after.wasm" --strict
           opam exec -- ./runtime/_build/default/certificate/olverify.exe "$env:RUNNER_TEMP\after.wasm"

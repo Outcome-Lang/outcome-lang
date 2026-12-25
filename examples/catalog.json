@@ -27,16 +27,6 @@
     ]
   },
   {
-    "path": "casefile/casefile.ol",
-    "host": "cloudflare",
-    "features": [
-      "blob access",
-      "egress",
-      "enumeration",
-      "authorization"
-    ]
-  },
-  {
     "path": "codestyles/main.ol",
     "host": "browser",
     "features": [
@@ -56,36 +46,6 @@
       "eventually",
       "clock",
       "routes"
-    ]
-  },
-  {
-    "path": "delegation/client_a.ol",
-    "host": "http",
-    "features": [
-      "delegated budgets",
-      "egress",
-      "automatic commit"
-    ],
-    "sandbox": true
-  },
-  {
-    "path": "delegation/client_b.ol",
-    "host": "http",
-    "features": [
-      "delegated budgets",
-      "egress",
-      "explicit commit"
-    ],
-    "sandbox": true
-  },
-  {
-    "path": "desktop/notes.ol",
-    "host": "desktop",
-    "features": [
-      "desktop effects",
-      "parts",
-      "with",
-      "state-only pages"
     ]
   },
   {
@@ -142,24 +102,6 @@
       "relation remapping",
       "rate limits",
       "routes"
-    ]
-  },
-  {
-    "path": "headless/echo.ol",
-    "host": "headless",
-    "features": [
-      "host effects",
-      "asynchronous replies",
-      "JSON decoding"
-    ]
-  },
-  {
-    "path": "headless/json.ol",
-    "host": "headless",
-    "features": [
-      "arguments",
-      "JSON encoding",
-      "byte operations"
     ]
   },
   {
@@ -261,19 +203,6 @@
       "retention",
       "named columns",
       "provenance"
-    ]
-  },
-  {
-    "path": "todo_live/todo_live.ol",
-    "host": "browser",
-    "features": [
-      "typed messages",
-      "shared state",
-      "page parts",
-      "count"
-    ],
-    "companions": [
-      "todo_live/todo_live_client.ol"
     ]
   }
 ]

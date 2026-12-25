@@ -97,10 +97,20 @@ proved for every run:
 
 - **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
 - **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
-- **Full-stack web & native desktop apps**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3), reactive browser clients whose DOM is derived directly from proved facts, Cloudflare Workers deployments, and native Windows/macOS/Linux desktop apps (`ol-desktop`).
-- **Delegation & permission down-scoping**: Coordinate multiple `ol` services, tools, or agents via [`olcoord`](docs/delegation-coordinator.md), proving capability narrowing, shared ancestor budgets, and cascading revocation across call chains.
+- **Transactional HTTP & WebSocket backends**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3) with typed routes, refinements, sessions, egress confinement (`to net`), and SQLite WAL persistence.
 - **Sandbox admission & certified WebAssembly**: Compute static reference-evaluator tick cost bounds (`CostCheck.sandbox_tick`) alongside Wasmtime linear-memory and per-call timeout ceilings for untrusted code, and emit portable cross-tick `.wasm` + `.olcert` artifacts (`ol-carried-proved-v1`, for flat-column state programs within the proved primitive subset) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
-- **Standard library & editor tooling**: 11 `std/*.ol` modules (text, money, JSON, WebSockets, rate limiting, terminal emulation, syntax highlighting, source policies, desktop/headless interfaces), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
+- **Standard library & editor tooling**: 7 core `std/*.ol` modules (`lists`, `text`, `money`, `ratelimit`, `ws`, `json`, `codestyles`), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
+
+## Ecosystem Repositories
+
+To keep the core language, verifier, and runtime lean and focused, optional hosts and platform adapters live in dedicated repositories under the `Outcome-Lang` organization:
+
+| Repository | Contents |
+| --- | --- |
+| [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) | Native desktop host (`ol-desktop`, WebView2/WKWebView/WebKitGTK, PTY/CLI shims), `std/desktop.ol`, `std/term.ol`, `std/highlight.ol`, desktop fuzzer, and experimental `olr` renderer |
+| [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator) | Verified delegation & authority coordinator (`olcoord`), its Rocq proofs, and SQLite/HTTP service |
+| [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless) | Experimental headless OS-effect runtime (`olhost`), bundle exporter, and `std/headless.ol` |
+| [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) | Reactive browser DOM client (`ol-dom.js`, `olweb`), JS server core (`olserve`), and Cloudflare Workers + Durable Objects adapter |
 
 ## Quick Start
 
@@ -157,9 +167,9 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
 
 ## Formal Verification & Trust Boundary
 
-`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 424 `.v` files).
+`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 417 `.v` files).
 
-- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all **164 audited theorems** across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, `extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
+- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all audited theorems across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, and `extraction/WasmBackendAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
 - **Explicit TCB**: The surface frontend/elaborator (`runtime/lang/`), Wasm binary encoder (`WasmSubEncode.encode`), default `WasmLib.mixed_lib` fallbacks, Wasmtime, and native HTTP/TLS/SQLite/net-port host glue remain outside the proved kernel. See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for the full trust boundary.
 
 ## Documentation
@@ -169,11 +179,9 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
 | [docs/install.md](docs/install.md) | Native installation (Linux, macOS, Windows), opam, and source builds |
 | [docs/guide.md](docs/guide.md) | Step-by-step first app tutorial |
 | [docs/language.md](docs/language.md) | Complete language & contract reference |
-| [docs/cli.md](docs/cli.md) | CLI commands (`ol`, `olverify`, `olcoord`, `ol-desktop`) and environment variables |
+| [docs/cli.md](docs/cli.md) | CLI commands (`ol`, `olverify`) and environment variables |
 | [docs/library.md](docs/library.md) | Standard library (`std/*.ol`) |
 | [docs/artifact-certificates.md](docs/artifact-certificates.md) | Cross-tick Wasm artifact certificates (`ol-carried-proved-v1`) |
-| [docs/delegation-coordinator.md](docs/delegation-coordinator.md) | Verified delegation authority coordinator (`olcoord`): quickstart, API, and proofs |
-| [docs/desktop.md](docs/desktop.md) | Building and packaging native desktop apps (`ol-desktop`) |
 | [docs/index.html](docs/index.html) | Interactive browser tour & playground |
 | [docs/proof-stack.html](docs/proof-stack.html) | Visual guide to the Rocq proof stack |
 | [docs/runtime-paths.html](docs/runtime-paths.html) | Execution paths (interpreters, GIR, Wasmtime, certificates) |

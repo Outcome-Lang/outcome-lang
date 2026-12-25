@@ -65,8 +65,6 @@ type program = {
   rels : (string * rel_info) list;
   keys : (string * int list) list; (* keys still checked at run time (not proved) *)
   caps : (string * int) list; (* [limit r n.]: checked on what each tick commits *)
-  transients : string list;
-      (* [transient r.]: state relations a desktop app never writes to its saved state *)
   answers : (string * int * (string * int) list) list;
   state_keys : (string * int list) list; (* proved by induction: a stored state must meet them *)
   imported_keys : (string * int list) list; (* a client's keys of its copies: the server must prove them *)
@@ -101,9 +99,6 @@ type program = {
   input_keys : (string * int list) list; (* explicit checked keys of input batches *)
   input_report : prop_decl list;
   widgets : string list; (* a client's widget scripts, as written (relative to the client program) *)
-  desktop : (string * string * string option) option;
-  terminal : string option; (* the program a desktop app's terminals run, as written *)
-      (* [desktop "name" page "shell.html" icon "icon.png".]: a desktop app (the icon optional) *)
   msg_decls : (bool * string * (string * sty) list) list; (* messages: incoming?, name, named fields *)
   live_report : string list; (* what is proved to happen eventually *)
   check_times : (string * float) list; (* each proof obligation and its CPU seconds, slowest first *)
@@ -2416,73 +2411,6 @@ let dom_keys = [ ("node", [ 0; 1 ]); ("text", [ 0; 1 ]); ("attr", [ 0; 1; 2 ]) ]
    most one edited field, key press and file. *)
 let browser_keys = Olart.browser_keys
 
-(* ---------- desktop apps ---------- *)
-
-(* A desktop app ([desktop "name" page "shell.html".]) is a page drawn from
-   facts, like a client program, run by the native host (runtime/desktop)
-   instead of a browser and a server. Besides the page's inputs, the host
-   gives it processes in pseudo-terminals, OS notifications and the window.
-   [pty], [window] and [window_title] are drawn like the page: they say what
-   should be running and shown now, so they have no tick id. *)
-let desktop_rels : (string * (role * sty list) * string) list =
-  [ ("pty", (ROutput, [ TyInt; TyStr; TyStr ]), "output pty(id: int, cmd: str, cwd: str)");
-    ("pty_write", (ROutput, [ TyInt; TyInt; TyStr ]), "output pty_write(rid: int, id: int, text: str)");
-    ("pty_output", (RInput, [ TyInt; TyInt ]), "input pty_output(rid: int, id: int)");
-    ("pty_exit", (RInput, [ TyInt; TyInt; TyInt ]), "input pty_exit(rid: int, id: int, code: int)");
-    ("pty_stopped", (RInput, [ TyInt; TyInt ]), "input pty_stopped(rid: int, id: int)");
-    ("pty_status", (RInput, [ TyInt; TyInt; TyStr; TyStr; TyStr; TyStr ]),
-     "input pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)");
-    ("pty_title", (RInput, [ TyInt; TyInt; TyStr ]), "input pty_title(rid: int, id: int, title: str)");
-    ("pty_bell", (RInput, [ TyInt; TyInt ]), "input pty_bell(rid: int, id: int)");
-    ("pty_notify", (RInput, [ TyInt; TyInt; TyStr; TyStr ]), "input pty_notify(rid: int, id: int, title: str, body: str)");
-    ("pty_progress", (RInput, [ TyInt; TyInt; TyInt; TyInt ]), "input pty_progress(rid: int, id: int, phase: int, pct: int)");
-    ("exec", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec(rid: int, id: int, cmd: str, cwd: str)");
-    ("exec_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_done(rid: int, id: int, code: int, out: str)");
-    ("exec_batch", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output exec_batch(rid: int, id: int, cmd: str, cwd: str)");
-    ("exec_batch_done", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input exec_batch_done(rid: int, id: int, code: int, out: str)");
-    ("exec_input", (ROutput, [ TyInt; TyInt; TyStr; TyStr; TyStr ]), "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)");
-    ("pipe", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output pipe(rid: int, id: int, cmd: str, cwd: str)");
-    ("piped", (RInput, [ TyInt; TyInt; TyInt ]), "input piped(rid: int, id: int, code: int)");
-    ("open_url", (ROutput, [ TyInt; TyStr ]), "output open_url(rid: int, url: str)");
-    ("reveal", (ROutput, [ TyInt; TyStr ]), "output reveal(rid: int, path: str)");
-    ("browser", (ROutput, [ TyInt; TyStr ]), "output browser(id: int, url: str)");
-    ("browser_closed", (RInput, [ TyInt; TyInt ]), "input browser_closed(rid: int, id: int)");
-    ("tz", (RInput, [ TyInt; TyInt ]), "input tz(rid: int, offset: int)");
-    ("read_text", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_text(rid: int, id: int, path: str)");
-    ("read_file", (ROutput, [ TyInt; TyInt; TyStr ]), "output read_file(rid: int, id: int, path: str)");
-    ("file_read", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input file_read(rid: int, id: int, code: int, text: str)");
-    ("cli", (RInput, [ TyInt; TyInt; TyStr ]), "input cli(rid: int, conn: int, words: str)");
-    ("cli_reply", (ROutput, [ TyInt; TyInt; TyStr ]), "output cli_reply(rid: int, conn: int, text: str)");
-    ("text_read", (RInput, [ TyInt; TyInt; TyInt ]), "input text_read(rid: int, id: int, code: int)");
-    ("write_text", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output write_text(rid: int, id: int, path: str, text: str)");
-    ("text_written", (RInput, [ TyInt; TyInt; TyInt; TyStr ]), "input text_written(rid: int, id: int, code: int, msg: str)");
-    ("pick_folder", (ROutput, [ TyInt; TyInt; TyStr ]), "output pick_folder(rid: int, key: int, title: str)");
-    ("folder_picked", (RInput, [ TyInt; TyInt; TyStr ]), "input folder_picked(rid: int, key: int, path: str)");
-    ("notify", (ROutput, [ TyInt; TyInt; TyStr; TyStr ]), "output notify(rid: int, key: int, title: str, body: str)");
-    ("notice_clicked", (RInput, [ TyInt; TyInt ]), "input notice_clicked(rid: int, key: int)");
-    ("focused", (RInput, [ TyInt; TyBool ]), "input focused(rid: int, on: bool)");
-    ("host", (RInput, [ TyInt; TyStr; TyStr; TyStr ]), "input host(rid: int, os: str, home: str, shell: str)");
-    ("boot", (RInput, [ TyInt ]), "input boot(rid: int)");
-    ("window_title", (ROutput, [ TyStr ]), "output window_title(title: str)");
-    ("window", (ROutput, [ TyInt; TyStr ]), "output window(id: int, title: str)");
-    ("window_closed", (RInput, [ TyInt; TyInt ]), "input window_closed(rid: int, id: int)");
-    ("viewer", (RInput, [ TyInt; TyInt ]), "input viewer(rid: int, id: int)");
-    ("raise_window", (ROutput, [ TyInt; TyInt ]), "output raise_window(rid: int, id: int)");
-    ("dragged_out", (RInput, [ TyInt; TyStr; TyInt ]), "input dragged_out(rid: int, kind: str, key: int)");
-    ("dropped", (RInput, [ TyInt; TyStr; TyInt; TyStr; TyInt; TyStr ]), "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)") ]
-
-(* What the host gives, by construction (runtime/desktop/desktop.ml, trusted
-   like ol-dom.js): one event per tick, so at most one fact of each of these,
-   and one host fact; except exec_batch_done, which carries every batched
-   command that ended since the last tick, one fact for each id. *)
-let desktop_keys =
-  [ ("pty_output", []); ("pty_exit", []); ("pty_stopped", []); ("pty_status", []); ("pty_title", []); ("pty_bell", []); ("pty_notify", []);
-    ("pty_progress", []); ("exec_done", []); ("exec_batch_done", [ 1 ]); ("piped", []); ("folder_picked", []); ("notice_clicked", []);
-    ("focused", []); ("host", []); ("boot", []); ("window_closed", []); ("viewer", []); ("dragged_out", []); ("dropped", []); ("browser_closed", []); ("tz", []); ("text_read", []); ("text_written", []); ("file_read", []); ("cli", []) ]
-
-(* required, like the page's: one process per id, one title per window *)
-let desktop_required_keys = [ ("pty", [ 0 ]); ("window_title", []); ("window", [ 0 ]); ("browser", [ 0 ]) ]
-
 (* ---------- the cost of proving ---------- *)
 
 (* How long each proof obligation took, in CPU seconds; one label may add up
@@ -2944,7 +2872,6 @@ let rec rename_decl f (d : decl) : decl =
   | DFn (n, ps, body, p) -> DFn (f n, ps, r body, p)
   | DKeep (n, p) -> DKeep (f n, p)
   | DRebuild (n, p) -> DRebuild (f n, p)
-  | DTransient (n, p) -> DTransient (f n, p)
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
@@ -2968,12 +2895,11 @@ let rec rename_decl f (d : decl) : decl =
 let decl_pos = function
   | DPage (_, p) | DPart (_, _, _, p) -> p
   | DRel (_, _, _, p) | DInit (_, _, p) | DFn (_, _, _, p) | DKeep (_, p) | DRebuild (_, p) | DPrefer (_, _, p)
-  | DTransient (_, p) | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
+  | DKey (_, _, p) | DLimit (_, _, p) | DAnswers (_, _, _, p) | DAnswersElse (_, _, _, _, p)
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
-  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DDesktop (_, _, _, p)
-  | DTerminal (_, p) | DOwn (_, _, _, _, _, p) ->
+  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DOwn (_, _, _, _, _, p) ->
       p
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
   | DProp pd -> pd.ppos
@@ -5961,28 +5887,6 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
           error ri.rpos "%s is the page's relation; declare it as %s" n (dom_signature n)
       | _ -> ())
     dom_rels;
-  let desktop = List.find_map (function DDesktop (n, f, i, _) -> Some (n, f, i) | _ -> None) decls in
-  let terminal = List.find_map (function DTerminal (f, _) -> Some f | _ -> None) decls in
-  if desktop <> None then begin
-    List.iter
-      (fun (n, (role, tys), sg) ->
-        match List.assoc_opt n rels with
-        | Some ri when ri.role <> role || List.map snd ri.cols <> tys ->
-            error ri.rpos "%s is the desktop host's relation; declare it as %s (or use \"std/desktop.ol\")" n sg
-        | _ -> ())
-      desktop_rels;
-    List.iter
-      (function
-        | DDesktop (_, _, _, p) when List.length (List.filter (function DDesktop _ -> true | _ -> false) decls) > 1 ->
-            error p "only one desktop declaration is allowed"
-        | DMsg (_, _, _, _, p) | DShared (_, _, p) | DServeClient (_, p) | DShare (_, _, p) ->
-            error p "a desktop app has no server: it talks to no clients and to no server"
-        | DNet n -> error n.npos "a desktop app makes no requests to the network (yet)"
-        | DExtern (_, _, p) | DPort (_, _, _, p) -> error p "a desktop app has no ports (yet); run processes with pty facts"
-        | DPartition (_, _, p) -> error p "a desktop app runs one tick at a time: no partitions"
-        | _ -> ())
-      decls
-  end;
   let enums =
     List.fold_left
       (fun acc d ->
@@ -6310,7 +6214,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
           match List.assoc_opt n rels with
           | Some ri when not (List.exists (fun ((r, _), _, _) -> r = n) keys_c) -> Some ((n, ks), false, ri.rpos)
           | _ -> None)
-        (dom_keys @ if desktop <> None then desktop_required_keys else [])
+        dom_keys
   in
   let imported_keys = List.filter_map (fun ((r, ks), _, _) -> if List.mem r shared_names then Some (r, ks) else None) keys_c in
   (* keys of the inputs that read stored tables: assumed, and checked on the
@@ -6587,8 +6491,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let ki =
     List.filter (fun (r, _) -> role_of_rel r = Some RInput)
       (C.platform_keys { C.msgs = msgs_in_l; exts; contract = contracts; jsons }
-       @ (if browser || List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else [])
-       @ if desktop <> None then browser_keys @ desktop_keys else [])
+       @ (if browser || List.exists (function DMsg (_, false, _, _, _) -> true | _ -> false) decls then browser_keys else []))
     @ input_keys @ imported_keys @ stored_keys
   in
   if trace then
@@ -7357,7 +7260,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let peers = List.filter_map (function DMsg (_, pc, _, _, p) -> Some (pc, p) | _ -> None) decls in
   let side =
     match peers with
-    | [] -> if desktop <> None then "desktop" else ""
+    | [] -> ""
     | (pc, _) :: _ ->
         (match List.find_opt (fun (pc', _) -> pc' <> pc) peers with
          | Some (_, p) -> error p "a program talks either to clients (it is a server) or to a server, not both"
@@ -7454,26 +7357,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         | _ -> None)
       decls
   in
-  (* [transient R.]: what a desktop app leaves out of its saved state. Only a desktop
-     app has a saved state the host writes as a whole; a server's state is its database. *)
-  let transients =
-    List.sort_uniq compare
-      (List.filter_map
-         (function
-           | DTransient (r, p) -> (
-               match List.assoc_opt r rels with
-               | Some { role = RState; _ } ->
-                   if desktop = None then
-                     error p "transient %s: only a desktop app (desktop \"name\" page ...) has transient state" r;
-                   if List.exists (function DStored (_, t, _) -> t = r | _ -> false) decls then
-                     error p "transient %s: an input reads the saved %s (from stored %s), and a transient relation is never saved" r r r;
-                   Some r
-               | Some _ -> error p "transient %s: only a state relation is transient" r
-               | None -> error p "transient %s: there is no relation %s" r r)
-           | _ -> None)
-         decls)
-  in
-  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; transients; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
+  { prog; core_spec; init; pspec; part_report; requirements; source_policies = []; rels; keys = runtime_keys; caps; answers = runtime_answers; state_keys = ks_state; imported_keys; nrules = List.length rules; props; platform; prop_report; keys_report; div_report;
     inferred = List.map (show_inferred rels) inferred; next_report;
     msgs_in = msgs true; msgs_out = msgs false; side; client_file; shares; scopes; shared; imports;
     rules_at = rules;
@@ -7483,8 +7367,6 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
     exts; jsons; contracts; contract_report = List.map fst contract_decls;
     input_contracts; input_keys; input_report = List.map fst input_decls;
     widgets = List.filter_map (function DWidget (f, _) -> Some f | _ -> None) decls;
-    desktop;
-    terminal;
     msg_decls = List.filter_map (function DMsg (inc, _, n, fs, _) -> Some (inc, n, fs) | _ -> None) decls;
     live_report;
     check_times = List.sort (fun (_, a) (_, b) -> compare b a) (List.of_seq (Hashtbl.to_seq timings));
@@ -7709,7 +7591,7 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
     (match List.assoc_opt "violation" p.rels with
      | Some { role = ROutput; _ } -> ()
      | _ -> bad Codestyles.origin "declare output violation, or use std/codestyles.ol");
-    if p.externs <> [] || p.widgets <> [] || p.desktop <> None || p.terminal <> None
+    if p.externs <> [] || p.widgets <> []
        || p.nets <> [] || p.client_file <> None || p.ports_in <> [] || p.ports_out <> [] then
       bad Codestyles.origin "source policies are pure: host declarations are not supported";
     if p.keys <> [] || p.answers <> [] || p.input_contracts <> [] || p.input_keys <> [] then

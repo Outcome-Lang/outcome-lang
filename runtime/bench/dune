@@ -1,8 +1,8 @@
 (executables
- (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof plcheck incrprobe incrcheck termbench termdraw ceiling reprprof cgproto)
- (modules :standard \ browser_state parload parcpu parcheck fzprof tbench wasmbench corpus appbench appincrprof durable_stock secondarymem wasmcover)
+ (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof incrprobe incrcheck ceiling reprprof cgproto)
+ (modules :standard \ parload parcpu parcheck wasmbench appbench appincrprof durable_stock secondarymem wasmcover)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix girrt gir_hook girwasm digestif.c))
+ (libraries ollang olc unix gir_hook girwasm digestif.c))
 
 ; Retained-state application comparisons; independent of the frozen suite.
 (executable
@@ -17,30 +17,12 @@
  (ocamlopt_flags (:standard -O3))
  (libraries ollang olc unix))
 
-; Friendzi through the server path; FZ_GEN=PLUGIN.cmxs (ol gen code) loads
-; generated code for it (linked whole, so a plugin finds what it uses)
-(executable
- (name fzprof)
- (modules fzprof)
- (ocamlopt_flags (:standard -O3))
- (link_flags (-linkall))
- (libraries ollang olc unix girrt gir_hook dynlink girwasm))
-
 ; Which programs the carried Wasm compiler accepts under the proved library
 ; alone, with in-place insertion added, and under the default mixed library
 (executable
  (name wasmcover)
  (modules wasmcover)
  (libraries ollang olc unix gir_hook girwasm))
-
-; bench/corpus.sh: a recording (ol run --record) replayed through the
-; server's tick path in one kind; CORPUS_GEN=PLUGIN.cmxs loads printed code
-(executable
- (name corpus)
- (modules corpus)
- (ocamlopt_flags (:standard -O3))
- (link_flags (-linkall))
- (libraries ollang olc unix girrt gir_hook dynlink girwasm wasmrt))
 
 ; the HTTP load generator of bench/par.sh, ticks over domains without I/O,
 ; and parallel against serial ticks on any program (all need OCaml 5)
@@ -49,31 +31,7 @@
  (modules parload parcpu parcheck)
  (enabled_if (>= %{ocaml_version} 5.0))
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix girrt gir_hook digestif.c))
-
-; The suite programs' generated modules (docs/archive/research/codegen.md), printed
-; with the runtime pasted in (olgen --rt: inlinable under dune's dev profile),
-; by olgen from the proved generator's output. The .ol files are outside the
-; dune project, so they are read by path (relative to _build/default/bench).
-(rule
- (targets gen_app.ml)
- (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/app.ol %{targets})))
-
-(rule
- (targets gen_reach.ml)
- (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/reach.ol %{targets})))
-
-(rule
- (targets gen_report.ml)
- (action (run %{exe:../gen/olgen.exe} --rt %{dep:../gen/rt.ml} ../../../../bench/suite/report.ol %{targets})))
-
-; terminol's ticks as ol-desktop runs them (tbench.ml), with a high-resolution clock
-(executable
- (name tbench)
- (modules tbench)
- (foreign_stubs (language c) (names tbench_clock))
- (ocamlopt_flags (:standard -O3))
- (libraries ollang olc olart ol_desktop_engine unix))
+ (libraries ollang olc unix gir_hook digestif.c))
 
 ; bench/wasmceiling's hand-written Wasm run from OCaml through runtime/wasmrt
 ; (wasmtime's C API; needs the ol-dev:wasmrt image to do anything)
@@ -88,9 +46,3 @@
  (modules secondarymem)
  (ocamlopt_flags (:standard -O3))
  (libraries oc_core zarith unix))
-
-; browser clients with large states, for bench/browser/state.mjs
-(executable
- (name browser_state)
- (modules browser_state)
- (libraries ollang olart oc_core zarith))

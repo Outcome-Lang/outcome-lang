@@ -194,54 +194,6 @@ export const PLATFORM_DECLS: Record<string, string> = {
   response_header: "output response_header(rid: int, name: str, value: str)",
 };
 
-/** What the desktop host gives an app: its relations, as a program declares them. */
-export const DESKTOP_RELS: { name: string; role: Role; tys: string[]; sig: string }[] = [
-  { name: "pty", role: "output", tys: ["int", "str", "str"], sig: "output pty(id: int, cmd: str, cwd: str)" },
-  { name: "pty_write", role: "output", tys: ["int", "int", "str"], sig: "output pty_write(rid: int, id: int, text: str)" },
-  { name: "pty_output", role: "input", tys: ["int", "int"], sig: "input pty_output(rid: int, id: int)" },
-  { name: "pty_exit", role: "input", tys: ["int", "int", "int"], sig: "input pty_exit(rid: int, id: int, code: int)" },
-  { name: "pty_stopped", role: "input", tys: ["int", "int"], sig: "input pty_stopped(rid: int, id: int)" },
-  { name: "pty_status", role: "input", tys: ["int", "int", "str", "str", "str", "str"], sig: "input pty_status(rid: int, id: int, st: str, kind: str, msg: str, record: str)" },
-  { name: "pty_title", role: "input", tys: ["int", "int", "str"], sig: "input pty_title(rid: int, id: int, title: str)" },
-  { name: "pty_bell", role: "input", tys: ["int", "int"], sig: "input pty_bell(rid: int, id: int)" },
-  { name: "pty_notify", role: "input", tys: ["int", "int", "str", "str"], sig: "input pty_notify(rid: int, id: int, title: str, body: str)" },
-  { name: "pty_progress", role: "input", tys: ["int", "int", "int", "int"], sig: "input pty_progress(rid: int, id: int, phase: int, pct: int)" },
-  { name: "exec", role: "output", tys: ["int", "int", "str", "str"], sig: "output exec(rid: int, id: int, cmd: str, cwd: str)" },
-  { name: "exec_done", role: "input", tys: ["int", "int", "int", "str"], sig: "input exec_done(rid: int, id: int, code: int, out: str)" },
-  { name: "exec_batch", role: "output", tys: ["int", "int", "str", "str"], sig: "output exec_batch(rid: int, id: int, cmd: str, cwd: str)" },
-  { name: "exec_batch_done", role: "input", tys: ["int", "int", "int", "str"], sig: "input exec_batch_done(rid: int, id: int, code: int, out: str)" },
-  { name: "exec_input", role: "output", tys: ["int", "int", "str", "str", "str"], sig: "output exec_input(rid: int, id: int, cmd: str, cwd: str, stdin: str)" },
-  { name: "pipe", role: "output", tys: ["int", "int", "str", "str"], sig: "output pipe(rid: int, id: int, cmd: str, cwd: str)" },
-  { name: "piped", role: "input", tys: ["int", "int", "int"], sig: "input piped(rid: int, id: int, code: int)" },
-  { name: "open_url", role: "output", tys: ["int", "str"], sig: "output open_url(rid: int, url: str)" },
-  { name: "reveal", role: "output", tys: ["int", "str"], sig: "output reveal(rid: int, path: str)" },
-  { name: "browser", role: "output", tys: ["int", "str"], sig: "output browser(id: int, url: str)" },
-  { name: "browser_closed", role: "input", tys: ["int", "int"], sig: "input browser_closed(rid: int, id: int)" },
-  { name: "tz", role: "input", tys: ["int", "int"], sig: "input tz(rid: int, offset: int)" },
-  { name: "read_text", role: "output", tys: ["int", "int", "str"], sig: "output read_text(rid: int, id: int, path: str)" },
-  { name: "read_file", role: "output", tys: ["int", "int", "str"], sig: "output read_file(rid: int, id: int, path: str)" },
-  { name: "file_read", role: "input", tys: ["int", "int", "int", "str"], sig: "input file_read(rid: int, id: int, code: int, text: str)" },
-  { name: "cli", role: "input", tys: ["int", "int", "str"], sig: "input cli(rid: int, conn: int, words: str)" },
-  { name: "cli_reply", role: "output", tys: ["int", "int", "str"], sig: "output cli_reply(rid: int, conn: int, text: str)" },
-  { name: "text_read", role: "input", tys: ["int", "int", "int"], sig: "input text_read(rid: int, id: int, code: int)" },
-  { name: "write_text", role: "output", tys: ["int", "int", "str", "str"], sig: "output write_text(rid: int, id: int, path: str, text: str)" },
-  { name: "text_written", role: "input", tys: ["int", "int", "int", "str"], sig: "input text_written(rid: int, id: int, code: int, msg: str)" },
-  { name: "pick_folder", role: "output", tys: ["int", "int", "str"], sig: "output pick_folder(rid: int, key: int, title: str)" },
-  { name: "folder_picked", role: "input", tys: ["int", "int", "str"], sig: "input folder_picked(rid: int, key: int, path: str)" },
-  { name: "notify", role: "output", tys: ["int", "int", "str", "str"], sig: "output notify(rid: int, key: int, title: str, body: str)" },
-  { name: "notice_clicked", role: "input", tys: ["int", "int"], sig: "input notice_clicked(rid: int, key: int)" },
-  { name: "focused", role: "input", tys: ["int", "bool"], sig: "input focused(rid: int, on: bool)" },
-  { name: "host", role: "input", tys: ["int", "str", "str", "str"], sig: "input host(rid: int, os: str, home: str, shell: str)" },
-  { name: "boot", role: "input", tys: ["int"], sig: "input boot(rid: int)" },
-  { name: "window_title", role: "output", tys: ["str"], sig: "output window_title(title: str)" },
-  { name: "window", role: "output", tys: ["int", "str"], sig: "output window(id: int, title: str)" },
-  { name: "window_closed", role: "input", tys: ["int", "int"], sig: "input window_closed(rid: int, id: int)" },
-  { name: "viewer", role: "input", tys: ["int", "int"], sig: "input viewer(rid: int, id: int)" },
-  { name: "raise_window", role: "output", tys: ["int", "int"], sig: "output raise_window(rid: int, id: int)" },
-  { name: "dragged_out", role: "input", tys: ["int", "str", "int"], sig: "input dragged_out(rid: int, kind: str, key: int)" },
-  { name: "dropped", role: "input", tys: ["int", "str", "int", "str", "int", "str"], sig: "input dropped(rid: int, kind: str, key: int, onto: str, onto_key: int, at: str)" },
-];
-
 /** [e] is text made only of string literals (joined, or chosen by if): the program's own text, trusted as HTML. */
 function literalText(e: Expr): boolean {
   switch (e.k) {
@@ -1769,30 +1721,6 @@ class Checker {
       if (ri.role !== pr.role || !same)
         this.attempt(() => this.fail(ri.decl.pos, ri.name, `${pr.name} is the page's relation; declare it as ${pageSignature(pr.name)}`));
     }
-    // a desktop app: the host's relations, and nothing of a server's
-    const desktops = decls.flatMap((d) => (d.d === "desktop" ? [d] : []));
-    if (desktops.length) {
-      for (const dr of DESKTOP_RELS) {
-        const ri = this.rels.get(dr.name);
-        if (!ri) continue;
-        const same = ri.cols.length === dr.tys.length && ri.cols.every((c, k) => c.ty.t === dr.tys[k]);
-        if (ri.role !== dr.role || !same)
-          this.attempt(() => this.fail(ri.decl.pos, ri.name, `${dr.name} is the desktop host's relation; declare it as ${dr.sig} (or use "std/desktop.ol")`));
-      }
-      for (const d of decls) {
-        this.attempt(() => {
-          const noServer = "a desktop app has no server: it talks to no clients and to no server";
-          const noPorts = "a desktop app has no ports (yet); run processes with pty facts";
-          if (d.d === "desktop" && desktops.length > 1) this.fail(d.pos, d, "only one desktop declaration is allowed");
-          if (d.d === "rel" && (d.via?.kind === "msg" || d.via?.kind === "shared")) this.fail(d.pos, d.name, noServer);
-          if (d.d === "serve" || d.d === "share") this.fail(d.pos, d, noServer);
-          if (d.d === "net") this.fail(d.pos, d.name, "a desktop app makes no requests to the network (yet)");
-          if (d.d === "extern") this.fail(d.pos, d.name, noPorts);
-          if (d.d === "rel" && d.port) this.fail(d.pos, d.name, noPorts);
-          if (d.d === "partition") this.fail(d.pos, d, "a desktop app runs one tick at a time: no partitions");
-        });
-      }
-    }
     // every type a declaration writes is known; enums and html are not inputs
     for (const d of [...decls, ...netRels, ...paramRels]) {
       if (d.d !== "rel") continue;
@@ -1967,19 +1895,6 @@ class Checker {
         const ri = this.rels.get(d.name.name);
         if (!ri) this.fail(d.pos, d.name, `limit ${d.name.name}: there is no relation ${d.name.name}`);
         if (ri.role !== "state") this.fail(d.pos, d.name, `limit ${d.name.name}: only a state relation has a limit`);
-      });
-    }
-    // a transient relation is a desktop app's state
-    for (const d of decls) {
-      if (d.d !== "transient") continue;
-      this.attempt(() => {
-        const ri = this.rels.get(d.name.name);
-        if (!ri) this.fail(d.pos, d.name, `transient ${d.name.name}: there is no relation ${d.name.name}`);
-        if (ri.role !== "state") this.fail(d.pos, d.name, `transient ${d.name.name}: only a state relation is transient`);
-        if (!decls.some((x) => x.d === "desktop"))
-          this.fail(d.pos, d.name, `transient ${d.name.name}: only a desktop app (desktop "name" page ...) has transient state`);
-        if (decls.some((x) => x.d === "rel" && x.stored?.table.name === d.name.name))
-          this.fail(d.pos, d.name, `transient ${d.name.name}: an input reads the saved ${d.name.name} (from stored ${d.name.name}), and a transient relation is never saved`);
       });
     }
     // The compiler checks partitions last, after the proofs.

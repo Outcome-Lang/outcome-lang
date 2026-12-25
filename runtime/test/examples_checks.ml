@@ -167,22 +167,6 @@ let ports () =
   let expired, _ = step p next (clock 512 10100) in
   require "stalled port times out to uncounted" (rows "waiting" expired = [] && rows "uncounted" expired = [[z 510]])
 
-let desktop () =
-  let p = load "desktop/notes.ol" in
-  let state = ref p.Elab.init in
-  let tick inputs =
-    let next, out = step p !state inputs in state := next; out in
-  ignore (tick [fact "tick" [z 900]; fact "click" [z 900; s "theme"; z 0]]);
-  require "theme toggles to light" (rows "appearance" !state = [[b false]]);
-  ignore (tick [fact "tick" [z 901]; fact "submitted" [z 901; s "new"; z 0]; fact "field" [z 901; s "title"; s "Ship clean samples"]]);
-  require "new note added" (List.exists (function [C.VInt id; C.VStr t; C.VBool false] -> Z.to_int id = 901 && t = "Ship clean samples" | _ -> false) (rows "note" !state));
-  ignore (tick [fact "tick" [z 902]; fact "click" [z 902; s "clear"; z 0]]);
-  require "clear removes completed init note only" (List.length (rows "note" !state) = 2);
-  let out = tick [fact "tick" [z 903]; fact "click" [z 903; s "pick"; z 0]] in
-  require "pick emits pick_folder" (rows "pick_folder" out <> []);
-  let out = tick [fact "tick" [z 904]; fact "folder_picked" [z 904; z 903; s "/tmp/notes"]] in
-  require "picked folder stored and notified" (rows "folder" !state = [[s "/tmp/notes"]] && rows "notify" out <> [])
-
 let epochs () =
   let p = load "epochs/epochs.ol" in
   let record id n get = request id "POST" "/epoch" ["n", string_of_int n; "label", "<epoch>"; "get10", "1000"; "get100", "2000"; "get1000", string_of_int get; "post1000", "3000"] in
@@ -299,7 +283,7 @@ let () =
   Server.quiet := true;
   List.iter (fun (name, test) -> test (); Printf.printf "examples: %s passed\n%!" name)
     ["todo routes and guide exercise", todo; "money and cart", shop; "session isolation", notes;
-     "spatial input contracts", range; "job deadlines", deadlines; "port contracts and deadlines", ports; "desktop notes", desktop; "record folds", epochs;
+     "spatial input contracts", range; "job deadlines", deadlines; "port contracts and deadlines", ports; "record folds", epochs;
      "sandbox feedback and private state", sandbox_feedback;
      "recursive access", access; "nominal shipping quotes", shipping;
      "owned drafts", projects; "stored schema migration", migration; "bounded digests", digest]

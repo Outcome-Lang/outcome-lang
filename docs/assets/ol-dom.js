@@ -11,11 +11,8 @@
 //
 // and this file makes the DOM match them. It turns a click on a button, link,
 // checkbox or [data-click] element into click(kind, key) (a link with an href
-// is followed instead, unless it has data-click: in place when it leads to
-// this page with other query parameters or to a sibling instance's page, see
-// inPage below, else by the browser), and a form's submission into
-// submitted(kind, key) plus field(name, value) for each named field. A form with data-native is
-// left to the browser (a plain upload).
+// is followed instead, unless it has data-click), and a form's submission into
+// submitted(kind, key) plus field(name, value) for each named field.
 // An element drawn with autofocus takes the focus when it appears.
 //
 // Text fields, keys and files, for editors:
@@ -58,17 +55,12 @@
 // server: the page then cannot send what it shows anywhere else.
 (function () {
   "use strict";
-  // attributes the browser reads by presence: a "false" value removes them
-  const BOOL_ATTRS = new Set(["disabled", "open", "autofocus", "required", "multiple", "readonly", "hidden", "autoplay", "controls", "loop", "muted", "novalidate", "default"]);
   const ROOT = "root";
   const BLOCKED = new Set(["script", "object", "embed", "base", "frame", "frameset", "style", "link", "meta"]);
-  // An iframe shows a web page (http or https, or a path on this server;
-  // never srcdoc), always
+  // An iframe shows a web page (http or https only, never srcdoc), always
   // sandboxed by this file with FRAME_SANDBOX (the program cannot set it); a
   // sandboxed server (OL_SANDBOX) draws none. With data-load, its page
   // having loaded is widget(kind, key, "load", src).
-  // Never combine allow-scripts with allow-same-origin: a same-origin framed
-  // document could remove its own sandbox attribute and access the parent.
   const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
   const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc", "srcset", "imagesrcset",
     "poster", "ping", "background", "cite", "data", "codebase", "manifest", "longdesc", "usemap"]);
@@ -79,8 +71,6 @@
   let prog = null;
   let ws = null;
 
-  // Strip C0 control chars and ASCII spaces as WHATWG URL parsers do before
-  // checking URL schemes.
   function cleanUrl(value) {
     return String(value).replace(/[\u0000-\u0020]/g, "");
   }
@@ -94,23 +84,24 @@
 
   function safeUrl(value) {
     const u = cleanUrl(value);
-    if (localUrl(u)) return true;
-    return /^(https?|mailto):/i.test(u);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return /^(https?:|mailto:)/i.test(u);
+    return true;
   }
 
   function safeStyle(value) {
-    // Reject CSS escapes, comments, expression(), url(), image-set(), and @import.
-    if (/\\|\/\*|expression|url\s*\(|image-set\s*\(|@import/i.test(value)) return false;
-    return true;
+    const s = String(value);
+    if (s.includes("\\") || s.includes("/*")) return false;
+    return !/expression\s*\(|url\s*\(|image-set\s*\(|@import/i.test(s);
   }
 
   function attrAllowed(name, value, tag) {
     const n = name.toLowerCase();
-    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^https?:\/\//i.test(cleanUrl(value)) && !localUrl(value))))
+    if (tag === "iframe" && (n === "srcdoc" || n === "sandbox" || n === "allow" || (n === "src" && !/^https?:\/\//i.test(cleanUrl(value)))))
       return false;
-    if (n.startsWith("on") || n === "srcdoc" || (n === "style" && !safeStyle(value))) return false;
-    if (URL_ATTRS.has(n) && !safeUrl(value)) return false;
-    if (SANDBOX && URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !localUrl(value)))
+    if (n.startsWith("on") || (n === "style" && !safeStyle(value))) return false;
+    if (URL_ATTRS.has(n) && (n === "srcdoc" || n === "srcset" || n === "imagesrcset" || n === "ping" || !safeUrl(value)))
+      return false;
+    if (SANDBOX && URL_ATTRS.has(n) && !localUrl(value))
       return false;
     return /^[a-z][a-z0-9_:.-]*$/i.test(name);
   }
@@ -121,10 +112,6 @@
   // (el._olSub) keeps its children: its own renderer owns them.
   function renderer(root) {
   const els = new Map(); // ident -> element
-  let previous = null; // one owned snapshot, never the caller's mutable arrays
-  const sameAttrs = (a, b) => a.size === b.size && [...a].every(([n, v]) => b.get(n) === v);
-  const sameContent = (a, b) => b && a.tag === b.tag && a.text === b.text && sameAttrs(a.attrs, b.attrs);
-  const sameNode = (a, b) => sameContent(a, b) && a.parent === b.parent && a.pos === b.pos;
   function render(out) {
     // what the facts ask for
     const want = new Map();
@@ -158,10 +145,6 @@
       return r;
     };
     for (const i of want.keys()) reaches(i, new Set());
-    for (const i of want.keys()) if (!reach.get(i)) want.delete(i);
-    // Invariant: identical effective page facts perform zero DOM writes and
-    // no post-render callbacks, even when rows arrive in a different order.
-    if (previous && want.size === previous.size && [...want].every(([i, w]) => sameNode(w, previous.get(i)))) return false;
     // elements that are gone, or became another tag
     for (const [i, el] of els) {
       const w = want.get(i);
@@ -176,16 +159,10 @@
         el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
         if (w.tag === "iframe") el.setAttribute("sandbox", FRAME_SANDBOX); // before it has a src
       }
-      // A change elsewhere must not reset a field, restart a custom widget,
-      // or touch attributes/text of this unchanged element.
-      else if (previous && sameContent(w, previous.get(i))) continue;
       for (const a of [...el.attributes]) if (!w.attrs.has(a.name) && !(w.tag === "iframe" && a.name === "sandbox")) el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
-        else if (n === "checked" && "checked" in el) { if (el.checked !== (v !== "false")) el.checked = v !== "false"; }
-        else if (n === "selected" && "selected" in el) { if (el.selected !== (v !== "false")) el.selected = v !== "false"; }
-        // the other boolean attributes: present when true, absent when "false"
-        else if (BOOL_ATTRS.has(n)) { if (v === "false") el.removeAttribute(n); else if (el.getAttribute(n) !== v) el.setAttribute(n, v); }
+        else if (n === "checked" && "checked" in el) el.checked = v !== "false";
         else if (el.getAttribute(n) !== v) el.setAttribute(n, v);
       }
       if (w.text !== null) {
@@ -223,8 +200,6 @@
     // does that for the page it loads)
     const af = fresh.find(el => el.hasAttribute("autofocus"));
     if (af) af.focus();
-    previous = want;
-    return true;
   }
   return { render, els };
   }
@@ -234,14 +209,12 @@
   // another program's page, drawn inside el (which then keeps its children)
   if (HOST) HOST.renderInto = (el, out) => {
     if (!el._olSub) { el._olSub = renderer(el); }
-    return el._olSub.render(out || {});
+    el._olSub.render(out || {});
   };
 
   // what the browser tells every tick, for the inputs the program declares
   let declared = new Set();
-  function storagePrefix() {
-    return META_REL && BASE ? "ol:" + BASE.pathname + ":" : "ol:";
-  }
+  const PREFIX = "ol:";
   function env() {
     const e = {};
     if (HOST) return e; // the host knows the time, and has no URL or storage of the page
@@ -253,20 +226,18 @@
     }
     if (declared.has("stored")) {
       e.stored = [];
-      const prefix = storagePrefix();
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
-          if (k && k.startsWith(prefix)) e.stored.push([k.slice(prefix.length), localStorage.getItem(k)]);
+          if (k && k.startsWith(PREFIX)) e.stored.push([k.slice(PREFIX.length), localStorage.getItem(k)]);
         }
       } catch (_) { /* storage blocked: nothing stored */ }
     }
     return e;
   }
   function save(rows) {
-    const prefix = storagePrefix();
     for (const [k, v] of rows || [])
-      try { if (v === "") localStorage.removeItem(prefix + k); else localStorage.setItem(prefix + k, String(v)); }
+      try { if (v === "") localStorage.removeItem(PREFIX + k); else localStorage.setItem(PREFIX + k, String(v)); }
       catch (_) { /* storage blocked */ }
   }
 
@@ -275,26 +246,19 @@
     for (const text of r.send || []) if (ws && ws.readyState === 1) ws.send(text);
     // the copy of the server's state changed without a tick: derive the page
     // again, once for a burst of changes (a snapshot is one message per fact)
-    if (r.synced) { resync(); return; }
-    const painted = render(r.out || {});
-    if (painted && HOST && HOST.rendered) HOST.rendered();
+    if (r.synced) {
+      if (!resync) { resync = true; setTimeout(() => { resync = false; handle(prog.tick(env())); }, 0); }
+      return;
+    }
+    render(r.out || {});
+    if (HOST && HOST.rendered) HOST.rendered();
     for (const row of (r.out && r.out.set_text) || []) setText(row);
     // the program's own state changed in this tick (a toggle, a selection):
     // draw what it now shows at once, rather than at the next event
     if (r.changed && !again) { again = true; try { handle(prog.tick(env())); } finally { again = false; } }
   }
   let again = false;
-  // The copy of the server's state changed without a tick (a snapshot is one
-  // message per fact, hundreds on opening a case): derive the page again
-  // once the burst pauses, and at least every 250 ms while it goes on, not
-  // once per message.
-  let syncTimer = null, syncSince = 0;
-  function resync() {
-    const now = performance.now();
-    if (!syncSince) syncSince = now;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { syncTimer = null; syncSince = 0; handle(prog.tick(env())); }, now - syncSince > 250 ? 0 : 40);
-  }
+  let resync = false;
   const act = inputs => {
     if (!prog) return;
     if (!inputs.edited) flushEdit(); // the program never acts on stale text
@@ -411,9 +375,7 @@
   }
   app.addEventListener("change", e => {
     const el = e.target;
-    if (el && el._ol && el.type === "file" && el.files && el.files.length) { const fs = [...el.files]; el.value = ""; sendFiles(el, fs); return; }
-    // a field with data-submit submits its form as it changes (a select that filters a list)
-    if (el && el.hasAttribute && el.hasAttribute("data-submit") && el.form) el.form.requestSubmit();
+    if (el && el._ol && el.type === "file" && el.files && el.files.length) { const fs = [...el.files]; el.value = ""; sendFiles(el, fs); }
   });
   const dropTarget = t => { const el = t && t.closest ? t.closest("[data-files]") : null; return el && el._ol && app.contains(el) ? el : null; };
   app.addEventListener("paste", e => {
@@ -434,7 +396,7 @@
     const t = e.target.closest("button, a, input[type=checkbox], input[type=radio], [data-click]");
     if (!t || !t._ol || !app.contains(t)) return;
     if (t.tagName === "A") {
-      if (t.hasAttribute("href") && !t.hasAttribute("data-click")) { if (inPage(t, e)) e.preventDefault(); return; } // a link: followed
+      if (t.hasAttribute("href") && !t.hasAttribute("data-click")) return; // a link: the browser follows it
       e.preventDefault();
     }
     if (t.tagName === "BUTTON" && t.form && t.type === "submit") return; // its form's submission follows
@@ -457,7 +419,6 @@
   }, true);
   app.addEventListener("submit", e => {
     const f = e.target;
-    if (f.hasAttribute("data-native")) return; // the browser submits it (a file upload to the server's blobs port)
     e.preventDefault();
     if (!f._ol) return;
     const fields = [], named = new Set(); // the first value of each name, as for a server's form
@@ -495,68 +456,15 @@
     badge.textContent = badge.dataset.open && badge.text ? label + "\n\n" + badge.text : label;
   }
 
-  // Where the program's files are: the root, or <meta name="ol-base" content="./"> for a
-  // page served below it (an instance on Cloudflare: /i/NAME/). Ignored in SANDBOX mode
-  // or when not a safe local URL so page HTML cannot redirect client.plan / widgets.
-  const RAW_META = SANDBOX ? "" : ((document.querySelector('meta[name="ol-base"]') || {}).content || "");
-  const META = RAW_META !== "" && localUrl(RAW_META) ? RAW_META : "";
-  const META_REL = META !== "" && !/^[\\/]/.test(META); // "./": the page's own directory
-  // Native hosts load their shell at about:blank (WebView2 NavigateToString).
-  // There is no server base there, and resolving "/" against it throws before
-  // HOST.handle is installed. Only browser clients fetch program files.
-  let BASE = HOST ? null : new URL(META || "/", location.href);
-  const rebase = () => { if (HOST) return false; const b = new URL(META || "/", location.href); const moved = b.href !== BASE.href; BASE = b; return moved; };
-  const at = p => new URL(p.replace(/^\//, ""), BASE).href;
-  let navigated = false; // the page was followed in place to another instance, not yet connected
   function connect() {
-    const s = ws = new WebSocket(at("ws").replace(/^http/, "ws"));
-    let opened = false;
-    s.onopen = () => { opened = true; navigated = false; prog.reset(); act({ connected: [[]] }); };
-    s.onmessage = e => {
+    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws.onopen = () => { prog.reset(); act({ connected: [[]] }); };
+    ws.onmessage = e => {
       if (dev && typeof e.data === "string" && e.data.startsWith(DEV)) { devMessage(JSON.parse(e.data.slice(DEV.length))); return; }
       handle(prog.receive(e.data, env()));
     };
-    // a page followed in place that is not this program's: the browser loads it instead
-    s.onclose = () => { if (navigated && !opened) location.reload(); else setTimeout(connect, 1000); };
+    ws.onclose = () => setTimeout(connect, 1000);
   }
-  // A link to this page with other query parameters is followed in place: the
-  // URL changes, the program sees its new param facts, and nothing loads
-  // again. So is one to a sibling instance's page (/i/X/ to /i/Y/, when
-  // ol-base is relative): the program starts afresh, connected to that
-  // instance. Any other link, one opened with a modifier key or in another
-  // target, a download or an anchor in this page is the browser's.
-  function inPage(a, e) {
-    if (HOST || !prog || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.defaultPrevented) return false;
-    if ((a.target && a.target !== "_self") || a.hasAttribute("download")) return false;
-    let u;
-    try { u = new URL(a.getAttribute("href"), location.href); } catch (_) { return false; }
-    if (u.origin !== location.origin) return false;
-    if (u.pathname === location.pathname) {
-      if (u.hash && u.search === location.search) return false;
-      go(u.href, false);
-      return true;
-    }
-    const dir = p => p.replace(/[^/]*\/$/, "");
-    if (!META_REL || !u.pathname.endsWith("/") || dir(u.pathname) !== dir(BASE.pathname)) return false;
-    go(u.href, true);
-    return true;
-  }
-  function go(href, other) {
-    if (href !== location.href) history.pushState(null, "", href);
-    window.scrollTo(0, 0);
-    if (other) { rebase(); switchInstance(); } else act({});
-  }
-  // another instance's page: the program starts afresh, on a connection to it
-  function switchInstance() {
-    if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); ws = null; }
-    if (editEl) dropPending(editEl);
-    prog = prog.fresh();
-    navigated = true;
-    act({});
-    connect();
-  }
-  // back and forward between pages followed in place
-  window.addEventListener("popstate", () => { if (HOST || !prog) return; if (rebase()) switchInstance(); else act({}); });
   if (HOST) {
     // a desktop app: compiled and proved by `ol build`; its widgets came with the page
     prog = HOST;
@@ -567,26 +475,14 @@
     act({});
     return;
   }
-  // compiled, and its properties proved, by ol before the server started: here it only runs.
-  // client.plan holds the program with the plans the compiler built for it (a hash line, then
-  // base64), when the server has it; else, or if it cannot be read, client.olc is the program's text.
-  const fromPlan = fetch(at("client.plan")).then(r => { if (!r.ok) return null; dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).catch(() => null).then(plan => {
-    const nl = plan ? plan.indexOf("\n") : -1;
-    if (nl <= 0) return null;
-    const bin = atob(plan.slice(nl + 1)), bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    try { return OL.load(undefined, plan.slice(0, nl), bytes); } catch (e) { console.warn("client.plan:", e.message); return null; }
-  });
-  fromPlan.then(p => p || fetch(at("client.olc")).then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
-    try { return OL.load(text); }
+  // compiled, and its properties proved, by ol before the server started: here it only runs
+  fetch("/client.olc").then(r => { dev = r.headers.get("X-OL-Dev") === "1"; return r.text(); }).then(text => {
+    try { prog = OL.load(text); }
     catch (e) { app.textContent = "client.olc: " + e.message; throw e; }
-  })).then(p => {
-    prog = p;
     console.info("client program\n" + prog.report().join("\n"));
     declared = new Set(prog.inputs());
-    if (SANDBOX) return;
-    return fetch(at("widgets.json")).then(r => r.ok ? r.json() : []).catch(() => [])
-      .then(urls => Promise.all(urls.filter(u => typeof u === "string" && localUrl(u)).map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
+    return fetch("/widgets.json").then(r => r.ok ? r.json() : []).catch(() => [])
+      .then(urls => Promise.all(urls.map(u => import(u).catch(err => console.error("widget " + u, err)))));
   }).then(() => {
     if (declared.has("now")) setInterval(() => act({}), 1000);
     act({});

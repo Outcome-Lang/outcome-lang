@@ -37,7 +37,7 @@ mkdir -p "$dest"
 rm -rf "$dest/olplay.bc.wasm.assets"
 cp "$out/olplay.bc.wasm.js" "$out/olplay.bc.js" "$dest/"
 cp -r "$out/olplay.bc.wasm.assets" "$dest/"
-cp runtime/web/ol-dom.js "$dest/ol-dom.js"
+cp docs/assets/ol-dom.js "$dest/ol-dom.js"
 chmod -R u+w "$dest"
 # the standard modules, for `use "std/..."`
 node -e '

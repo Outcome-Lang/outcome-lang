@@ -750,26 +750,22 @@ let gen_mode f (p : prog) : gkind option =
   | _ ->
       let has k = Gir_hook.find Gir_hook.Step (Obj.repr k.gk_step) <> None in
       let m =
-        if not Gir_hook.enabled then None
+        if not Gir_hook.wasm_wanted then None
         else
-          let order = Option.value (Sys.getenv_opt "OL_GEN_KIND") ~default:"hmc" in
-          let code = function
-            | 'h' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
-            | 'm' -> Option.map (fun k -> (k, KM)) (genm f p)
-            | 'c' -> Option.map (fun k -> (k, KC)) (genc f p)
-            | 'w' when wasm_delta ->
-                (match (if wasm_agg && saggs p <> [] then gmode f p (if wasm_page then KAK else KA) else None) with
-                 | Some mode -> Some mode
-                 | None ->
+          let candidate =
+            if wasm_delta then
+              (match (if wasm_agg && saggs p <> [] then gmode f p (if wasm_page then KAK else KA) else None) with
+               | Some mode -> Some mode
+               | None ->
                  match (if wasm_page then gendko f p else None) with
                  | Some k -> Some (k, KK)
                  | None -> Option.map (fun k -> (k, KD)) (gendo f p))
-            | 'w' when wasm_skip -> Option.map (fun k -> (k, KW)) (genwo f p)
-            | 'w' -> Option.map (fun k -> (k, KH)) (genh_checked f p)
-            | _ -> None
+            else if wasm_skip then Option.map (fun k -> (k, KW)) (genwo f p)
+            else Option.map (fun k -> (k, KH)) (genh_checked f p)
           in
-          List.find_map (fun c -> match code c with Some (k, kd) when has k -> Some kd | _ -> None)
-            (List.init (String.length order) (String.get order))
+          match candidate with
+          | Some (k, kd) when has k -> Some kd
+          | _ -> None
       in
       gen_choice := Some (p, f, m);
       m
@@ -1276,51 +1272,18 @@ let commit ?(unchanged = false) st (state', out) : outcome =
 (* no log lines for rolled-back ticks (for tests) *)
 let quiet = ref false
 
-(* OL_PLOCAL=1: serial ticks run on the partitions they may touch
-   ([Plocal]: proved, [PLocal.pl_tick_correct], given its cache); OL_PLOCAL=check: also the
-   full tick, and stop if they differ. *)
-let plocal_mode : [ `Off | `On | `Check ] ref =
-  ref (match Sys.getenv_opt "OL_PLOCAL" with Some "check" -> `Check | Some ("1" | "on") -> `On | _ -> `Off)
+let serial_tick st inputs = tick (fuel ()) st.program.Elab.prog (db_of st) inputs
 
-let plocal : Plocal.t option ref = ref None
-let plocal_checked = ref 0
-
-let serial_tick st inputs =
-  let full () = tick (fuel ()) st.program.Elab.prog (db_of st) inputs in
-  if !plocal_mode = `Off || st.program.Elab.pspec = [] then full ()
-  else begin
-    let pl =
-      match !plocal with
-      | Some pl when pl.Plocal.prog == st.program -> pl
-      | _ ->
-          let pl = Plocal.create st.program (db_of st) in
-          plocal := Some pl;
-          pl
-    in
-    let r = Plocal.tick pl (db_of st) inputs in
-    incr plocal_checked;
-    if !plocal_mode = `Check then begin
-      match (full (), r) with
-      | Some (s1, o1), Some (s2, o2) when db_eqb s1 s2 && db_eqb o1 o2 -> ()
-      | None, None -> ()
-      | _ ->
-          Printf.printf "Plocal: the tick on the partitions it may touch differs from the full tick\n%!";
-          exit 3
-    end;
-    r
-  end
-
-(* By default (OL_INCR=0 turns it off; so does OL_PLOCAL, as the two are not
-   proved together), serial ticks run incrementally ([IncrState.ist_tick], proved to
-   compute [tick] on the current state by [IncrState.ist_tick_built]): the
-   state's relation map, its first-key indexes and the previous tick's
-   derived facts carry over in [st.cur], strata whose relations did not
-   change are not run again, and the next state is computed as a delta. What
-   a tick carries is part of the state it commits ([commit_step]), so a
-   rolled-back tick leaves the current one as it was, and a state made
-   current some other way (a parallel batch, a restore, a reload) carries
-   nothing until its next incremental tick builds it. *)
-let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0" && !plocal_mode = `Off)
+(* By default (OL_INCR=0 turns it off for reference checks), serial ticks run
+   incrementally ([IncrState.ist_tick], proved to compute [tick] on the current
+   state by [IncrState.ist_tick_built]): the state's relation map, its first-key
+   indexes and the previous tick's derived facts carry over in [st.cur], strata
+   whose relations did not change are not run again, and the next state is
+   computed as a delta. What a tick carries is part of the state it commits
+   ([commit_step]), so a rolled-back tick leaves the current one as it was, and
+   a state made current some other way (a parallel batch, a restore, a reload)
+   carries nothing until its next incremental tick builds it. *)
+let incr_on = ref (Sys.getenv_opt "OL_INCR" <> Some "0")
 
 (* the tick is [tick] for [st.cur]'s program and fuel: a carried state is
    only ever made for the current ones, but if the program or the fuel were

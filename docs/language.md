@@ -2064,7 +2064,8 @@ unchanged elements keep their contents and widget instances. Explicit `set_text`
 commands still run, including repeated commands on an otherwise unchanged page;
 nested terminal pages have independent caches. This is an enforced, browser-tested
 invariant of the trusted renderer, not a Rocq theorem about browser painting or
-CSS animations. The regression page is `runtime/test/desktop_dom.browser.html`.
+CSS animations. (The native desktop renderer, page cache, and regression tests live
+in [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop).)
 
 The desktop host also retains one page derivation per window for a program whose
 page depends only on stored state. `runtime/desktop/page_cache.ml` follows positive
@@ -3255,6 +3256,10 @@ l is str, but S's is int: a partition column has one type`.
 
 ## Hosting on Cloudflare
 
+Cloudflare Workers + Durable Objects deployment (`cloudflare.ml`, `worker.js`,
+and `olserve.ml`) now lives in [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web).
+The deployment model described below documents that adapter:
+
 ```
 ol build cloudflare case.ol deploy/ [--cache-gets] [--instances] [--static DIR]
 cd deploy && npx wrangler deploy
@@ -3628,15 +3633,11 @@ dialog's or notification's key are tested through the event queue, as a native p
 them).
 
 
-## Headless host (experimental)
+## Satellite hosts (desktop, headless, coordinator, web/Cloudflare)
 
-`std/headless.ol` defines checked event inputs and asynchronous effect outputs.
-The [headless host guide](../runtime/headless/README.md) documents building,
-exporting and running bundles, capability paths, operations and bounds.
-The [echo example](../examples/headless/echo.ol) requests JSON decoding and
-prints a field when the reply arrives. [json.ol](../examples/headless/json.ol)
-demonstrates command-line arguments and JSON/byte encoding.
+Optional non-HTTP hosts live in dedicated repositories under the `Outcome-Lang` organization:
 
-The host compares a generated tick's entire next state and outputs with the
-reference evaluator before releasing effects. Specialization and external
-process/filesystem/network behavior are not proved by the OL compiler.
+- **Desktop host (`ol-desktop`)**: [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop)
+- **Headless OS-effect host (`olhost`)**: [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless)
+- **Delegation coordinator (`olcoord`)**: [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator)
+- **Browser DOM runtime & Cloudflare Workers**: [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web)

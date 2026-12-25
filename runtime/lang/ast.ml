@@ -193,9 +193,6 @@ type decl =
          relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
   | DKeep of string * pos (* [keep R.] *)
   | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
-  | DTransient of string * pos
-      (* [transient R.]: a desktop app never writes R's facts to its saved state; each
-         start has R's initial facts *)
   | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
   | DOwn of string * string list * string * string list * string * pos
       (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
@@ -233,9 +230,6 @@ type decl =
   | DExport of string list * pos (* in a module, [export allowed, refused.]: what its users may name *)
   | DExtern of string * string * pos (* [extern media = "node media.js".]: a port's handler process *)
   | DWidget of string * pos (* [widget "pad.js".]: a client's custom elements, in JavaScript *)
-  | DDesktop of string * string * string option * pos (* name, page shell, icon (PNG) *)
-  | DTerminal of string * pos (* [terminal "std/term.ol".]: the program a desktop app's terminals run *)
-      (* [desktop "name" page "shell.html".]: a desktop app (runtime/desktop), its name and page shell *)
   | DEventually of live_decl
   | DPort of string * bool * string * pos
       (* [input r(...) from media] (true) / [output r(...) to media] (false): relation, incoming?, port *)

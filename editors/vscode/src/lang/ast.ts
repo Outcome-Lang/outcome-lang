@@ -198,8 +198,6 @@ export type Decl =
   | { d: "keep"; name: Name; pos: number; start: number; end: number }
   /** [rebuild R.]: untouched facts are dropped */
   | { d: "rebuild"; name: Name; pos: number; start: number; end: number }
-  /** [transient R.]: a desktop app never writes R's facts to its saved state */
-  | { d: "transient"; name: Name; pos: number; start: number; end: number }
   /** [prefer delete R.] / [prefer update R.] */
   | { d: "prefer"; kind: Name; name: Name; pos: number; start: number; end: number }
   /** [limit todo 1000.]: the state holds at most 1000 todo facts */
@@ -220,10 +218,6 @@ export type Decl =
   | { d: "extern"; name: Name; cmd: string; pos: number; start: number; end: number }
   /** [widget "pad.js".]: a client's custom elements, in JavaScript */
   | { d: "widget"; file: string; fileSpan: Span; pos: number; start: number; end: number }
-  /** [desktop "name" page "shell.html" icon "icon.png".]: a desktop app */
-  | { d: "desktop"; name: string; shell: string; shellSpan: Span; icon?: string; pos: number; start: number; end: number }
-  /** [terminal "std/term.ol".]: the program a desktop app's terminals run */
-  | { d: "terminal"; file: string; fileSpan: Span; pos: number; start: number; end: number }
   /** [eventually R(xs), conds => G1(...) || G2(...) by deadline [on clock].] */
   | {
       d: "eventually";

@@ -50,8 +50,7 @@ let incr_genc = Sys.getenv_opt "OL_INCR" = Some "genc"
    it is, each with a new request id. *)
 let incr_genh = Sys.getenv_opt "OL_INCR" = Some "genh"
 let gen_check = Sys.getenv_opt "OL_GEN" = Some "check"
-let wasm_kind = match Sys.getenv_opt "OL_GEN_KIND" with Some k -> String.contains k 'w' | None -> false
-let () = Gen_app.registered; Gen_reach.registered; Gen_report.registered
+let wasm_kind = Gir_hook.wasm_wanted
 
 (* Each benchmark's response, as bench/rust's suite gives it (byte-identical by
    design, bench/suite.sh): a tick that renders something else, or nothing,

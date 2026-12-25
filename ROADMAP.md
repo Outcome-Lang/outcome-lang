@@ -1,6 +1,6 @@
 # Roadmap
 
-Outcome Lang **v0.1.0** delivers the verified language core, native cross-platform CLI and runtime (Linux, macOS, Windows), cross-tick certified WebAssembly artifacts, production HTTP/WebSocket/TLS/IPv6 server, desktop host, browser playground, and VS Code / LSP editor tooling.
+Outcome Lang **v0.1.0** delivers the verified language core, native cross-platform CLI and runtime (Linux, macOS, Windows), cross-tick certified WebAssembly artifacts, production HTTP/WebSocket/TLS/IPv6 server, interactive browser playground, and VS Code / LSP editor tooling (with optional desktop, coordinator, headless, and web/Cloudflare hosts split into separate repositories under `Outcome-Lang`).
 
 The items below are intentionally deferred past v0.1.0 to keep the initial release focused and well-verified.
 
@@ -30,7 +30,7 @@ The items below are intentionally deferred past v0.1.0 to keep the initial relea
 - **Native ACME / automatic TLS** — Optional Let's Encrypt certificate provisioning and hot certificate reload without restart.
 
 ### Distributed & Multi-Tenant Runtime
-- **High-availability `olcoord`** — Replicated delegation coordinator with persistent Raft/SQLite log and non-loopback mTLS transport for multi-host deployments.
+- **High-availability coordinator** (in [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator)) — Replicated delegation coordinator with persistent Raft/SQLite log and non-loopback mTLS transport for multi-host deployments.
 - **Multi-tenant sandbox control plane** — Production HTTP/gRPC admission API wrapping `olverify` + `Instance` lifecycle, rolling upgrades, and Prometheus/OpenTelemetry metrics.
 
 ## Long-Term (v1.0.0)

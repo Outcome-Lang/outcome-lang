@@ -3,7 +3,6 @@
 -Q extraction OC.Extraction
 
 theories/Types.v
-theories/Delegation.v
 theories/Order.v
 theories/Crypto.v
 theories/Expr.v
@@ -314,10 +313,6 @@ theories/Symbols.v
 theories/SymbolsGir.v
 theories/SymbolsDelta.v
 theories/WasmCodec.v
-theories/Coordination.v
-theories/CoordinationImpl.v
-theories/DelegationProtocol.v
-theories/DelegationJournal.v
 tests/rocq/Examples.v
 tests/rocq/ServerProof.v
 tests/rocq/ProxyProof.v
@@ -331,8 +326,6 @@ theories/WasmCertificateBytes.v
 theories/ArtifactTranslation.v
 extraction/ArtifactAssumptions.v
 extraction/CoreAssumptions.v
-extraction/ExtractDelegation.v
-extraction/DelegationAssumptions.v
 extraction/ExtractWasmSub.v
 theories/GirWasmCarriedRowPatch.v
 theories/GirWasmCarriedKeepMem.v

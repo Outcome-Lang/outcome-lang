@@ -448,14 +448,6 @@ const MUTATIONS: string[] = [
   "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t\" {\n}\nroute POST \"/t\" {\n  item(1, \"x\").\n}",
   "otherwise {\n  item(1, \"x\").\n}",
   "input segment(rid: int, pos: int, seg: str)\nroute POST \"/t/{id: int}\" {\n  update todo(id, t, true) :- todo(id, t, _).\n  bad: response(rid, 400, \"text/plain\", \"bad\").\n}",
-  // desktop apps
-  "desktop \"x\" page \"shell.html\".\nfrom client hi(x: int).",
-  "desktop \"x\" page \"shell.html\".\ndesktop \"y\" page \"shell.html\".",
-  "desktop \"x\" page \"shell.html\".\noutput pty(id: int, cmd: str)",
-  "desktop \"x\" page \"shell.html\" icon \"i.png\".",
-  "desktop \"x\" \"shell.html\".",
-  "desktop \"x\" page shell.",
-  "terminal \"std/term.ol\".",
   // names and their types
   "view v(x int)",
   "view v(x)",
@@ -470,11 +462,6 @@ const MUTATIONS: string[] = [
   "item(1, \"x\") :- not nope(1).",
   "item(1, \"x\") :- not row(1, \"a\").",
   "item(1, \"x\") :- request(r, _, _), y = row.",
-  // transient: a desktop app's state only
-  "state s(k: int, v: str)\nkey s(k).\ntransient s.",
-  "transient request.",
-  "transient nothing.",
-  "state s(k: int, v: str) {\n  key k.\n  transient.\n}",
   // relation blocks
   "state s(k: int, v: str) {\n  key k.\n  limit 5.\n  keep.\n  rebuild.\n}",
   "state s(k: int, v: str) {\n  key k.\n  prefer delete.\n  keep.\n}",
@@ -1309,7 +1296,6 @@ function partsAcrossFiles(): void {
   }
 }
 
-/** terminol (another checkout, read only): every file checks with no built-in errors. */
 // ---------- a case with values as a pattern (runtime/test/case_checks.ml) ----------
 
 function casePatterns(): void {
@@ -1340,19 +1326,6 @@ function casePatterns(): void {
     "a pattern under not");
   ok(errorsOf(base + "pair(rid, w, b) :- ev(rid), win(w, Pair(\"x\", b)).\n")[0]?.startsWith("expected int here but this has type str"),
     "a pattern's constant has its field's type");
-}
-
-function terminol(): void {
-  const t = process.env.TERMINOL ?? path.resolve(repo, "../../repos/terminol");
-  if (!existsSync(path.join(t, "terminol.ol"))) {
-    console.log(`(terminol not found at ${t}: skipped)`);
-    return;
-  }
-  for (const f of [path.join(t, "terminol.ol"), ...olFiles(path.join(t, "app")), ...olFiles(path.join(t, "lib"))]) {
-    const a = analyze(readFileSync(f, "utf8"), f, repo);
-    const e = [...a.syntaxErrors, ...a.check.errors].map((x) => x.message);
-    ok(!e.length, `terminol: ${path.relative(t, f)} has no built-in errors: ${e.slice(0, 3).join(" | ")}`);
-  }
 }
 
 // ---------- the server over LSP ----------
@@ -1598,7 +1571,6 @@ async function grammar(): Promise<void> {
   parts();
   partsAcrossFiles();
   casePatterns();
-  terminol();
   await grammar();
   await lsp(process.argv.includes("--parity"));
   if (process.argv.includes("--parity")) await parity();

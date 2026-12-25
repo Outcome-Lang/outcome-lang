@@ -16,19 +16,9 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
-     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 OL_GEN_KIND=w ol run FILE runs it)
-                                     also writes OUT.wasm.olcert for independent verification
-     ol verify OUT.wasm              verify its certificate without the OL source
-     ol gen code FILE OUT.cmxs        the proved code generator's code for FILE, compiled as a plugin
-                                      (needs the build tree and ocamlfind)
-     ol run FILE ... --gen OUT.cmxs   with OL_GEN=1 (or check), ticks run through that code
-                                      (theories/GirServer.v; docs/archive/research/codegen.md)
-     ol build FILE OUT.olapp          compile and prove the desktop app FILE (desktop "name" page
-                                      "shell.html".) into one file the native host runs
-                                      (runtime/desktop: ol-desktop OUT.olapp)
-     ol build FILE OUT.olc            compile and prove FILE into the compiled program alone
-                                      (as a browser's client gets it; the renderer,
-                                      runtime/olr, is one)
+     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 ol run FILE runs it)
+                                      also writes OUT.wasm.olcert for independent verification
+     ol verify OUT.wasm               verify its certificate without the OL source
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
                                       1: one at a time, as in dev mode); see theories/Parallel.v
      ol run FILE ... --remote-workers HOST:PORT,... --worker-key KEY
@@ -485,16 +475,12 @@ let help_text =
 Usage:
   ol check FILE [OPTIONS]
   ol run FILE [OPTIONS]
-  ol build FILE OUT.olapp|OUT.olc [OPTIONS]
-  ol build cloudflare FILE OUTDIR [--cache-gets] [--instances] [--static DIR]
   ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
-  ol gen code FILE OUT.cmxs
   ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
   ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N]
   ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]
   ol replay FILE LOG [--against OLD.ol]
-  ol fuzz FILE [--seed N] [--runs N] [--ticks N] [--quiet N] [--quiet-ms MS] [--checks N] [--no-restart] [--cross] [-v]
   ol --version | -V | version
   ol --help | -h | help
 
@@ -535,7 +521,6 @@ Run options:
   --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
   --admitted DIR          Boot from pre-admitted bundle produced by --emit-admitted
   --cert ARTIFACT.wasm    Load and verify a certified carried-state Wasm artifact (.wasm + .olcert)
-  --gen PLUGIN.cmxs       Load generated OCaml plugin from `ol gen code`
 
 Sandbox limit flags (--sandbox):
   --input-facts N         Max input facts per tick (default 256)
@@ -647,10 +632,6 @@ let () =
   if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
   if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
   if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
-  (* --gen PLUGIN.cmxs (ol gen code): generated code for the program, used
-     with OL_GEN set (Gencode) *)
-  (let rec gen = function "--gen" :: f :: _ -> Some f | _ :: r -> gen r | [] -> None in
-   match Array.to_list Sys.argv with _ :: "run" :: _ :: rest -> Option.iter Gencode.load (gen rest) | _ -> ());
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
@@ -754,95 +735,6 @@ let () =
         (* Nothing is published unless every check and claim above held. *)
         Option.iter (fun dir -> Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs) (emit rest)
       end)
-  | _ :: "build" :: "cloudflare" :: file :: out :: rest when out.[0] <> '-' ->
-      (* a Worker and Durable Objects that run the program (runtime/cloudflare) *)
-      let p = compile file in
-      summary ~cache:!cache_note p;
-      if List.mem "--strict" rest then strict file p;
-      let client = client_of ~strict_:(List.mem "--strict" rest) file p in
-      let rec opt = function "--static" :: d :: _ -> Some d | _ :: r -> opt r | [] -> None in
-      Cloudflare.build ~file ~out ~cache_gets:(List.mem "--cache-gets" rest) ~instances:(List.mem "--instances" rest) ~static:(opt rest) p client
-  | _ :: "build" :: file :: out :: rest ->
-      validate_flags ~cmd:"ol build"
-        ~bool_flags:[ "--strict"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
-        ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb" ]
-        rest;
-      (* a desktop app: compiled and proved here, once; the native host only runs it *)
-      let p = compile file in
-      summary ~cache:!cache_note p;
-      (* the host has no run-time monitors: every outcome must be proved *)
-      strict file p;
-      if Filename.check_suffix out ".olc" then begin
-        (* a program a host runs beside an app (the renderer, runtime/olr):
-           compiled and proved, written as a browser's client program is *)
-        let oc = open_out_bin out in
-        output_string oc (Olart.encode (Server.client_artifact p));
-        close_out oc;
-        Printf.printf "wrote %s\n" out;
-        exit 0
-      end;
-      let name, page, icon =
-        match p.Elab.desktop with
-        | Some d -> d
-        | None ->
-            Printf.eprintf "%s: not a desktop app (declare desktop \"name\" page \"shell.html\".)
-" file;
-            exit 1
-      in
-      let dir = Filename.dirname file in
-      let asset f =
-        let path = Filename.concat dir f in
-        try read_file path with Sys_error _ -> Printf.eprintf "%s: missing %s
-" file path; exit 1
-      in
-      (* the program its terminals run: compiled and proved here too *)
-      let terminal =
-        match p.Elab.terminal with
-        | None -> None
-        | Some f ->
-            let path =
-              if String.length f > 4 && String.sub f 0 4 = "std/" then
-                Filename.concat (Elab.std_dir ()) (String.sub f 4 (String.length f - 4))
-              else if Filename.is_relative f then Filename.concat dir f
-              else f
-            in
-            if not (Sys.file_exists path) then (Printf.eprintf "%s: missing %s\n" file path; exit 1);
-            let tp = compile path in
-            summary ~cache:!cache_note tp;
-            strict path tp;
-            Some (Server.client_artifact tp)
-      in
-      let app =
-        { Olart.app_name = name; client = Server.client_artifact p; page = asset page; terminal;
-          icon = (match icon with Some f -> asset f | None -> "");
-          widgets = List.map (fun w -> (w, asset w)) p.Elab.widgets;
-          state_props =
-            List.filter
-              (fun (r, (pr : Oc_core.prop)) ->
-                Oc_core.pf_pure pr.Oc_core.pbody
-                && (match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false))
-              p.Elab.props;
-          state_keys = p.Elab.state_keys;
-          stored = p.Elab.stored;
-          stored_props = List.filter (fun (r, _) -> List.mem_assoc r p.Elab.stored) p.Elab.contracts;
-          stored_keys = p.Elab.stored_keys;
-          transient = p.Elab.transients }
-      in
-      let oc = open_out_bin out in
-      output_string oc (Olart.encode_app app);
-      close_out oc;
-      Printf.printf "wrote %s: desktop app %S (%d widgets); run it with ol-desktop %s
-" out name
-        (List.length app.Olart.widgets) out
-  | _ :: "fuzz" :: file :: rest ->
-      (* random event sequences, checking the program's stuck_* monitors (src/fuzz.ml) *)
-      let p = compile file in
-      let st = Fuzz.main (Fuzz.parse_args rest) ~file p in
-      if st.Fuzz.hits <> [] then exit 1
-  | _ :: "gen" :: "code" :: file :: out :: _ ->
-      (* the proved generator's code for [file], as a plugin for ol run --gen *)
-      let p = compile file in
-      Gencode.build ~fuel:(Server.fuel ()) ~file ~out p
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
       validate_flags ~cmd:"ol gen wasm"
@@ -960,7 +852,7 @@ let () =
       in
       let rec opts port db = function
         | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
@@ -1019,7 +911,7 @@ let () =
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
         | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
-        | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--gen" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r

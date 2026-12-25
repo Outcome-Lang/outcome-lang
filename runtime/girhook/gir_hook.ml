@@ -127,8 +127,10 @@ let dump (p : Obj.t) (tabs : Obj.t list) (reference : unit -> Obj.t) : Obj.t =
   | Native_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> Obj.repr None)
   | No_tabs -> (match find Dump p with Some f -> f (Obj.repr tabs) | None -> reference_or_none reference)
 
-(* OL_GEN_KIND=w: the Wasm backend (docs/archive/research/wasm_backend.md). Its
-   tick registers here as an [Exec] function (runtime/wasmrt/girwasm.ml);
-   ol run then runs full ticks through it (Server.wasm_full,
-   runtime/bin/genwasm.ml). *)
-let wasm_wanted = match Sys.getenv_opt "OL_GEN_KIND" with Some s -> String.contains s 'w' | None -> false
+(* Wasm execution (OL_GEN=1 or OL_GEN=check; --sandbox enables Wasm unconditionally).
+   OL_GEN_KIND=w is still accepted for backward compatibility. *)
+let wasm_wanted =
+  enabled &&
+  match Sys.getenv_opt "OL_GEN_KIND" with
+  | None | Some "" -> true
+  | Some s -> String.contains s 'w'

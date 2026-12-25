@@ -3,7 +3,7 @@ opam-version: "2.0"
 version: "0.1.0"
 synopsis: "Formally verified declarative programming language and runtime"
 description:
-  "Outcome Lang (.ol) compiles declarative state-transition programs with Rocq-verified static checks, incremental evaluation, HTTP/WebSocket server, WebAssembly sandbox, artifact certificates, and delegation coordinator."
+  "Outcome Lang (.ol) compiles declarative state-transition programs with Rocq-verified static checks, incremental evaluation, HTTP/WebSocket server, WebAssembly sandbox, and artifact certificates."
 maintainer: ["the-rooster"]
 authors: ["the-rooster and Outcome Lang contributors"]
 license: "MIT"

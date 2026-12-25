@@ -7,7 +7,6 @@ on:
       - 'docs/**'
       - 'std/**'
       - 'runtime/play/**'
-      - 'runtime/web/ol-dom.js'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -46,14 +45,12 @@ jobs:
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js wasm_of_ocaml-compiler.6.4.1
-      - name: Build interactive Wasm + JS playground and web fixtures
+      - name: Build interactive Wasm + JS playground
         run: |
           opam exec -- bash docs/build.sh --native
-          opam exec -- dune build --root runtime web/olweb.bc.js web/olserve.bc.js @test/browser_load/fixtures
       - name: Verify every docs example against the built playground
         run: |
           node docs/test.mjs
-          OL_PLAY_JS="$PWD/docs/play/olplay.bc.js" node --test docs/*.test.mjs
       - name: Stage GitHub Pages site
         run: |
           python3 -m pip install --quiet markdown

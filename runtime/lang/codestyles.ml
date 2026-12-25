@@ -102,15 +102,13 @@ let inspect ~emit ~path decls =
     | DEventually d ->
         List.iter expr (d.largs @ d.lconds); expr d.ldeadline;
         List.iter (fun (_, es, _) -> List.iter expr es) d.lgoals
-    | DUse (s, p) | DServeClient (s, p) | DTerminal (s, p) ->
+    | DUse (s, p) | DServeClient (s, p) ->
         string p "import" s; at "source_import" p [C.VStr s]
     | DUseAs (s, _, args, p) ->
         string p "import" s; at "source_import" p [C.VStr s];
         List.iter (fun (_, e, _) -> expr e) args
     | DParamConst (_, _, e, _) -> Option.iter expr e
     | DExtern (_, s, p) | DWidget (s, p) -> string p "host" s
-    | DDesktop (title, shell, icon, p) ->
-        string p "text" title; string p "host" shell; Option.iter (string p "host") icon
     | DNet n ->
         string n.npos "network" n.nurl;
         Option.iter (string n.npos "network") n.nbody;
@@ -121,7 +119,7 @@ let inspect ~emit ~path decls =
         List.iter (fun (_, sources, _) -> List.iter (fun (s, p) -> net_source p s) sources) n.nfrom;
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nwhen;
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nstop
-    | DKeep _ | DRebuild _ | DTransient _ | DPrefer _ | DOwn _ | DStored _ | DKey _ | DLimit _
+    | DKeep _ | DRebuild _ | DPrefer _ | DOwn _ | DStored _ | DKey _ | DLimit _
     | DAnswers _ | DMsg _ | DShare _ | DShared _ | DPartition _ | DParam _
     | DExport _ | DPort _ -> ()
   in
@@ -156,7 +154,7 @@ let collect ~std_dir ~policy ~file ~src =
       inspect ~emit ~path decls;
       List.iter (function
         | DUse (target, p) | DUseAs (target, _, _, p)
-        | DServeClient (target, p) | DTerminal (target, p) ->
+        | DServeClient (target, p) ->
             let standard = String.starts_with ~prefix:"std/" target in
             let dependency =
               if standard then Filename.concat std_dir (String.sub target 4 (String.length target - 4))

@@ -893,7 +893,7 @@ class Parser {
       this.expanded = sub.expanded;
       if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
       const allowed = (x: Decl): boolean =>
-        ["key", "keep", "rebuild", "transient", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
+        ["key", "keep", "rebuild", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
         (x.d === "checked" && allowed(x.inner));
       if (!allowed(d)) this.fail("this does not go in a relation's block", first);
       if (d.d === "prop") {
@@ -929,7 +929,7 @@ class Parser {
         return [k, ...this.relationItem(name, cols, first, rest)];
       return [k, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest];
     }
-    if (is(k, "ident", "keep", "rebuild", "transient", "limit", "share", "partition")) return [k, nm, ...rest];
+    if (is(k, "ident", "keep", "rebuild", "limit", "share", "partition")) return [k, nm, ...rest];
     if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
     if (is(k, "ident", "own") && is(rest[0], "sym", "(")) return [k, nm, ...rest];
     if (is(k, "ident", "own") && is(rest[0], "kw", "by") && is(rest[2], "sym", "(")) {
@@ -1253,34 +1253,6 @@ class Parser {
       this.endDecl(p);
       return done({ d: "use", file: f.text, fileSpan: { start: f.start, end: f.end } });
     }
-    if (this.isIdent("desktop") && this.peek2().kind === "string") {
-      // [desktop "name" page "shell.html".]
-      this.advance();
-      const name = this.advance();
-      if (this.isIdent("page")) this.advance();
-      else this.fail(`expected page "FILE.html" (the app's page shell) but found ${showToken(this.peek())}`);
-      const f = this.peek();
-      if (f.kind !== "string") this.fail(`expected the page shell's file name (a string) but found ${showToken(f)}`);
-      this.advance();
-      let icon: string | undefined;
-      if (this.isIdent("icon")) {
-        // optionally its icon: icon "FILE.png"
-        this.advance();
-        const i = this.peek();
-        if (i.kind !== "string") this.fail(`expected the icon's file name (a PNG, a string) but found ${showToken(i)}`);
-        this.advance();
-        icon = i.text;
-      }
-      this.endDecl(p);
-      return done({ d: "desktop", name: name.text, shell: f.text, shellSpan: { start: f.start, end: f.end }, icon });
-    }
-    if (this.isIdent("terminal") && this.peek2().kind === "string") {
-      // [terminal "std/term.ol".]
-      this.advance();
-      const f = this.advance();
-      this.endDecl(p);
-      return done({ d: "terminal", file: f.text, fileSpan: { start: f.start, end: f.end } });
-    }
     if (this.isIdent("param") && peek2Ident) {
       this.advance();
       const name = this.ident();
@@ -1403,12 +1375,6 @@ class Parser {
       const name = this.ident();
       this.expectSym(".");
       return done({ d: t.text === "keep" ? "keep" : "rebuild", name });
-    }
-    if (this.isIdent("transient") && peek2Ident) {
-      this.advance();
-      const name = this.ident();
-      this.expectSym(".");
-      return done({ d: "transient", name });
     }
     if (this.isIdent("prefer") && (word2 === "delete" || word2 === "update")) {
       this.advance();

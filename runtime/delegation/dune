@@ -1,4 +1,0 @@
-(library
- (name delegation_core)
- (libraries zarith)
- (flags (:standard -w -a)))

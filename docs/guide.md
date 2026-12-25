@@ -168,10 +168,8 @@ a failed proof to distinguish a faulty rule from an outdated contract.
 
 - [shop](../examples/shop/shop.ol): money, typed form decoding, aggregation.
 - [notes](../examples/notes/notes.ol): sessions and ownership across requests.
-- [todo_live](../examples/todo_live/todo_live.ol): typed messages, shared state,
-  and a checked client whose page is derived from facts.
+- [arena](../examples/arena/arena.ol): typed WebSocket messages and partition groups.
 - [range](../examples/range/nearby.ol): contracts rejecting an invalid input batch
   before any rule runs, and spatial joins.
 - [deadlines](../examples/deadlines/jobs.ol): host clock and a proved `eventually` deadline.
-- [All examples](../examples/README.md): modules, partitions, egress, record folds,
-  and desktop application structure.
+- [All examples](../examples/README.md): modules, partitions, egress, migrations, and record folds.

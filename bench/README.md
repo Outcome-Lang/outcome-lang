@@ -1,8 +1,8 @@
 # Benchmark: one todo app, four implementations
 
 The result tables below are historical measurements of the stated workloads,
-not current release benchmarks. [renderer/](renderer/) retains frozen renderer
-experiments; [llm/](llm/) contains language-writability tasks. Fresh runs belong
+not current release benchmarks. Historical desktop renderer experiments live in
+[`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop); [llm/](llm/) contains language-writability tasks. Fresh runs belong
 in ignored output directories, with their revision and environment recorded.
 
 The [2026-11-11 Rust comparison](rust-comparison-2026-11-11.md) reruns the frozen
@@ -59,7 +59,6 @@ work running on the machine; ratios are more reliable than absolute numbers.
 | `join(list<str>)` primitive | linear page building instead of quadratic `++` | `unop_sound` (Expr.v) |
 | decimal printing by double-and-add over bits | no binary long division per digit | (no spec; tested against `string_of_int`) |
 | ticks start from `add_facts inputs state` | no re-deduplication of the whole state | `tick_state_nodup`, `tick_terminates` (Termination.v) |
-| a serial local tick runs on the partitions it may touch, chosen from each partition's remembered quiet tick (`OL_PLOCAL=1`, off by default) | Friendzi, 50 lobbies x 8 players: a report tick 104 → 2.4 ms | `pl_tick_correct` (PLocal.v); the quiet-tick cache it assumes (`cache_ok`) is trusted |
 | **trusted:** `str_cmp` runs as OCaml's native string comparison | fast fact and value ordering | same order as the proved one; `runtime/test/str_cmp_agrees.ml` |
 
 ## Suite epochs (geometric mean of ol/Rust over six benchmarks)
@@ -149,7 +148,7 @@ facts between ticks, re-runs only the strata that read a relation whose facts ch
 and computes the next state as a delta (keep rules `next R(..) :- R(..), not d(..)` lose
 only the facts matching a `d` fact, found from `d`'s side). Proved: `itick_spec`
 (IncrProof.v) gives exactly `tick`'s next state and outputs, plus the facts added and
-removed. The server uses it by default (`OL_INCR=0` turns it off, and so does `OL_PLOCAL`), carrying the state and its
+removed. The server uses it by default (`OL_INCR=0` turns it off), carrying the state and its
 `pstate` together as an `IncrState.ist` (`ist_tick_spec`, `ist_built_ok`: no cache to keep
 in sync). Checked against the full tick on every tick of fzprof runs
 (`FZ_INCR=check`, 10/25/50 lobbies, 2,616 ticks), random runs of every program in bench/

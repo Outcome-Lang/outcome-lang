@@ -113,33 +113,14 @@ Verifies cross-tick carried (`ol-carried-proved-v1`) certificates.
 
 ---
 
-## `olcoord`
+## Satellite Ecosystem Tools
 
-Delegation authority coordinator (loopback-only HTTP/HTTPS + journaled SQLite):
+The following optional hosts and tools live in dedicated repositories under the `Outcome-Lang` organization:
 
-```sh
-olcoord --config FILE.json --db FILE.sqlite [--bind 127.0.0.1|::1] [--port N] \
-  [--tls-cert FILE --tls-key FILE] [--max-clock-step SECS] [--accept-clock]
-olcoord --check --config FILE.json
-```
-
-See [docs/delegation-coordinator.md](delegation-coordinator.md) for the full
-quickstart, genesis schema, HTTP/RFC 8693 API reference, sandboxed OL client
-setup, operations guide, and formal proof boundary.
-
----
-
-## `ol-desktop`
-
-Native desktop application host:
-
-```sh
-ol-desktop APP.olapp [--data DIR] [--fresh] [--debug] [--watch] [--render-json FILE]
-ol-desktop APP.olapp --package OUT[.exe|.app] [--host FILE] [--wasm] [--bundle-id ID] [--app-version VER] [--min-macos VER]
-ol-desktop --selftest
-```
-
-See [docs/desktop.md](desktop.md) for details on packaging and native capabilities.
+- **`olcoord`** (verified delegation authority coordinator): [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator)
+- **`ol-desktop` / `ol-wasm`** (native WebView2/WebKit/WebKitGTK desktop host & terminal emulator): [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop)
+- **`olhost`** (experimental headless OS-effect runtime): [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless)
+- **`ol-dom.js` / `olweb` / Cloudflare Workers**: [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web)
 
 ---
 

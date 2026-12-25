@@ -11,6 +11,9 @@ Earlier full transcripts remain in Git history before the repository cleanup.
 `EPOCHS.md` is the story: what each epoch changed, why, and what happened.
 The tracker app (`examples/epochs`, page `/llm`) charts `results.jsonl`.
 
+[compare/](compare/README.md) runs the same tasks, and a series of changes, in TypeScript as a
+control: both languages got everything right, and ol cost 3 to 5 times as much.
+
 ## A run
 
 A model gets, as its system prompt, `docs/language.md` (copied to `/eval/LANGUAGE.md` in the harness), and as its

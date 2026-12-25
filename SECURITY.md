@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in Outcome Lang (`ol`, `olverify`, `olcoord`, `ol-desktop`, the Rocq proofs/extraction, or the VS Code extension), please report it privately rather than opening a public issue.
+If you discover a security vulnerability in Outcome Lang (`ol`, `olverify`, the Rocq proofs/extraction, or the VS Code extension), please report it privately rather than opening a public issue.
 
 - **Preferred channel**: GitHub Security Advisories on this repository ("Report a vulnerability" in the Security tab).
 - **What to include**: A minimal `.ol` program or artifact/certificate reproduction, the `ol --version` output, OS/architecture, and the security property violated (e.g., sandbox escape, proof soundness bypass, request smuggling, memory/tick bound violation, TLS/host flaw).
@@ -26,7 +26,6 @@ To evaluate any security claim honestly, keep the **Trusted Computing Base (TCB)
 - **Wasm binary encoder, mixed backend, and host runtime**: `WasmSubEncode.encode`, `WasmLib.mixed_lib` (used by default outside `ol-carried-proved-v1` / `OL_WASM_LIB=proved`), `Structured_codegen` / `Local_alloc`, Wasmtime C API (`runtime/wasmrt/`), and the OCaml host codec glue (`runtime/wasmrt/wasmio.ml`, `girwasm.ml`).
 - **Native host services**:
   - HTTP/1.1 + WebSocket server, TLS layer (dynamically loaded OpenSSL 3 only via `runtime/src/ol_tls.c`, fail-closed on write/handshake errors), SQLite storage (`runtime/src/storage.ml`), and process ports (`runtime/ports/olnet.py`).
-  - Delegation coordinator (`runtime/coordinator/olcoord.ml`) and desktop WebView/PTY host (`runtime/desktop/`).
 - **OCaml runtime, C toolchain, and OS kernel**.
 
 ### Host hardening invariants
@@ -36,7 +35,6 @@ To evaluate any security claim honestly, keep the **Trusted Computing Base (TCB)
 - **Outbound egress (`to net` / `olnet.py`)**: in sandbox mode, hostnames are resolved once per request (failing closed on DNS errors), private/loopback/link-local/CGNAT/IPv4-mapped private addresses are refused, the validated IP is pinned directly onto the outbound socket (preserving HTTP `Host` and TLS SNI to eliminate DNS rebinding TOCTOU), environment HTTP proxies are ignored for pinned sandbox requests, redirects are never followed, and secrets require `https://` plus an explicit per-host `--secret` grant.
 - **TLS (`--tls-cert` / `--tls-key`)**: enforces OpenSSL 3 with TLS 1.2 minimum (EOL OpenSSL 1.1 is not loaded), validates C buffer bounds on feed/write, drains memory BIOs completely, and closes connections fail-closed on encryption failure (never truncating or falling back to plaintext).
 - **HTTP request smuggling**: `Transfer-Encoding` is intentionally rejected; requests must specify a valid `Content-Length` within configured limits.
-- **Coordinator (`olcoord`)**: listens on loopback only (`127.0.0.1` / `::1`) and requires explicit capability tokens.
 - **Network exposure**: `ol run` defaults to `--bind 0.0.0.0` for container compatibility. Pass `--bind 127.0.0.1` or `--bind ::1` for local-only development, or enable `--tls-cert` / `--tls-key` (or a TLS-terminating reverse proxy) when serving external traffic.
 
 See [docs/artifact-certificates.md](docs/artifact-certificates.md) and [docs/proof-stack.html](docs/proof-stack.html) for the complete trust boundary breakdown.

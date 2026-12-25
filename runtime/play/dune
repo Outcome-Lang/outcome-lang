@@ -1,8 +1,6 @@
 ; the playground: the whole compiler (parser, checker, proofs) and the
 ; verified core in one page, with no server. Built to WebAssembly (and to
 ; JavaScript, for browsers without Wasm GC); see docs/build.sh.
-(copy_files
- (files ../web/olweb.ml))
 
 (executable
  (name olplay)

@@ -25,7 +25,6 @@ state from the same current state.
 | [shop](shop/shop.ol) | `std/money`, integer form decoding, sums, empty aggregates | `/quote?price=12.50&qty=3&tax=825`; add two equally priced cart lines |
 | [guestbook](guestbook/guestbook.ol) | Module instances, relation remapping, combined admission, routes | Sign four times with one name; examine each rate limiter's decision |
 | [notes/notes](notes/notes.ol) | Session joins, visibility/deletion proofs, `always next` | Sign in as two names; verify their notes stay separate |
-| [todo_live](todo_live/todo_live.ol) + [client](todo_live/todo_live_client.ol) | Typed messages, `share`/`shared`, event blocks, counts, page parts | Open two tabs; mutate in one and watch the other |
 | [grid](grid/board.ol) | Composite keys, refined coordinates, records | POST `/place/1/8`, repeat for 409, then `/place/9/8` for 404 |
 | [range](range/nearby.ol) | Checked input keys/conditions, grid joins, circular filtering | Feed search/move/erase facts; reject a negative radius or conflicting moves |
 | [textproc](textproc/csi.ol) | Options, byte operations, a named fold accumulator | POST `/move` with a cursor sequence or `/rows` with comma-separated lines |
@@ -35,12 +34,9 @@ state from the same current state.
 | [egress](egress/ask.ol) | `to net`, data-flow sources, host secrets, JSON replies | Run the local mock; inspect the contract before sending a question |
 | [stream](egress/stream.ol) | `reply stream`, one tick per event, closing a stream (`tell_stop`, `stop when`) | Run the local mock; tell the topic `forever` and watch the program close it |
 | [arena](arena/arena.ol) | Partition groups, typed messages, a 16-slot ring buffer | Send `name`, `open`, `say`; inspect which state each event touches |
-| [casefile](casefile/casefile.ol) | Authorized blob access, egress, list enumeration, human decisions | Trace `viewer -> ask -> classify -> finding -> decide` and sensitive-file exclusion |
-| [delegation](delegation/README.md) | A delegated budget, reserve/commit, host credentials (`olcoord`) | Run the local demo; compare automatic and explicit commit |
-| [desktop](desktop/notes.ol) | Native desktop app (`std/desktop.ol`), parts, `{with}`, OS folder picker & notifications | `ol build examples/desktop/notes.ol notes.olapp --strict` and `ol-desktop notes.olapp` |
 | [codestyles](codestyles/README.md) | OL rules over source syntax, centralized copy, required template labels | Remove a label or inline a string; `ol check` points at the violation |
-| [headless echo](headless/echo.ol) | Asynchronous host effects, JSON decoding | Export and run with the [headless host](../runtime/headless/README.md) |
-| [headless JSON](headless/json.ol) | Arguments, JSON encoding, byte conversion | Pass text and byte values to the headless host |
+
+*Satellite host examples (`desktop`, `delegation`, `headless`, `todo_live`, `casefile`) live in their dedicated repositories under the `outcome-lang` organization (`desktop`, `coordinator`, `headless`, `web`).*
 
 `range` consumes custom facts rather than HTTP; its scenarios run in the regression
 check below. [tests/rocq](../tests/rocq) holds proof examples, built by
@@ -60,10 +56,6 @@ Use a separate database for each program. A server declaring `serve client`
 checks its client and protocol too, so start with the server file.
 (If you built from source without installing onto `PATH`, invoke
 `runtime/_build/default/bin/ol.exe` directly, or `bash ol.sh` with Docker.)
-Desktop ([docs/desktop.md](../docs/desktop.md)) and delegation
-([docs/delegation-coordinator.md](../docs/delegation-coordinator.md)) have their
-own launch instructions. Casefile's model URL is a placeholder; its trusted
-identity comes from the Cloudflare Access adapter, not an arbitrary HTTP header.
 The notes session demo signs in **by name only**: it teaches authorization of
 state operations, not authentication of a real person.
 

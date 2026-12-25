@@ -14,11 +14,6 @@
 open Oc_core
 open Olc
 
-let () =
-  Gen_s_todo.registered;
-  Gen_s_rooms.registered;
-  Gen_s_timers.registered
-
 let read f = let ic = open_in_bin f in let s = really_input_string ic (in_channel_length ic) in close_in ic; s
 let compile file = Elab.compile ~file (read file)
 
@@ -100,12 +95,7 @@ let timers_events n =
       in
       fun st -> st.Server.last_rid <- st.Server.last_rid + gap; ev)
 
-(* each kind of generated code in turn (Server.gen_mode: OL_GEN_KIND) *)
-let kinds = [ ("in place", "h"); ("skipping strata", "m"); ("carried tables", "c") ]
-
-let rec check name p evs = List.iter (fun (kname, kd) -> check_kind (name ^ ", " ^ kname) kd p evs) kinds
-
-and check_kind name kd p evs =
+let check_kind name kd p evs =
   Unix.putenv "OL_GEN_KIND" kd;
   let plain = run false p evs in
   let t0 = !Server.Cur.gen_ticks and r0 = !Server.Cur.gen_reloads and f0 = !failed_n and b0 = !putback_n in
@@ -133,19 +123,12 @@ and check_kind name kd p evs =
 let () =
   Server.quiet := true;
   if not Gir_hook.enabled then (print_endline "gen_server: needs OL_GEN"; exit 1);
-  Random.init 12;
-  let todo = compile "gen_server.ol"
-  and rooms = compile "../../../../bench/rooms.ol"
-  and timers = compile "../../../../bench/timers.ol" in
-  for _ = 1 to 4 do check "todo" todo (todo_events 150) done;
-  for _ = 1 to 3 do check "rooms" rooms (rooms_events 200) done;
-  for _ = 1 to 3 do check "timers" timers (timers_events 200) done;
-  if !Server.Cur.gen_reloads = 0 then (print_endline "gen_server: no state reloaded its tables"; exit 1);
-  (* the Wasm backend's in-place code (OL_GEN_KIND=w, Girwasm.register_server,
-     registered after the printed modules, so it is the one found), with
-     wasmtime only *)
-  if not Wasmrt.available then print_endline "gen_server: built without wasmtime, Wasm kind skipped"
+  if not Wasmrt.available then print_endline "gen_server: built without wasmtime, Wasm server checks skipped"
   else begin
+    Random.init 12;
+    let todo = compile "gen_server.ol"
+    and rooms = compile "../../../../bench/rooms.ol"
+    and timers = compile "../../../../bench/timers.ol" in
     List.iter
       (fun (name, p, evs) ->
         match Girwasm.register_server p.Elab.prog 100000 with
@@ -156,6 +139,7 @@ let () =
             Printf.printf "gen_server: %s, Wasm in place: %d reloads of tables\n%!" name (!Server.Cur.gen_reloads - r0))
       [ ("todo", todo, fun () -> todo_events 150); ("rooms", rooms, fun () -> rooms_events 200);
         ("timers", timers, fun () -> timers_events 200) ];
+    if !Server.Cur.gen_reloads = 0 then (print_endline "gen_server: no state reloaded its tables"; exit 1);
     (* a step that traps (an integer past the native range) after it may
        have inserted rows in place: the tick falls back to the interpreter,
        the tables are undefined until the next load, and the next tick
