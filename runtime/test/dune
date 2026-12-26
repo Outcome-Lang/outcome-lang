@@ -409,3 +409,9 @@
  (name sandbox_sources)
  (modules sandbox_sources)
  (libraries oc_core ollang zarith unix))
+
+; An admission artifact: a round trip, old versions, and proof files that must not reach it.
+(rule
+ (alias runtest)
+ (deps admitted_checks.py ../bin/ol.exe)
+ (action (run python3 %{dep:admitted_checks.py} %{dep:../bin/ol.exe})))

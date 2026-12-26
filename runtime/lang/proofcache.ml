@@ -28,7 +28,8 @@ module C = Oc_core
    bigger budget may still prove it) *)
 type res = Holds | Fails of int * bool
 
-type key = Digest.t
+(* an obligation's key: a SHA-256, in hex *)
+type key = string
 
 let memo : (key, res) Hashtbl.t = Hashtbl.create 1024
 
@@ -47,7 +48,9 @@ let build_id = lazy (Option.value ~default:"this-process" (Lazy.force build))
 
 (* Avoid concatenating [build_id] onto a large marshaled obligation buffer. *)
 let key (o : C.oblig) : key =
-  Digest.string (Lazy.force build_id ^ Digest.string (Marshal.to_string o [ Marshal.No_sharing ]))
+  Olcrypto.sha256_hex (Lazy.force build_id ^ Olcrypto.sha256_hex (Marshal.to_string o [ Marshal.No_sharing ]))
+
+let is_key s = String.length s = 64 && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s
 
 (* Writes [path] whole or not at all, through a new file of this process's own:
    what is at [path] is replaced, and a link someone left there, or at the name
@@ -256,18 +259,15 @@ let start ?(sandbox = false) ~fresh (file : string) =
       try
         match Option.map (String.split_on_char '\n') (verified (In_channel.with_open_bin p In_channel.input_all)) with
         | Some (first :: entries) when first = header () ->
-            let add h r =
-              match Digest.from_hex h with
-              | exception Invalid_argument _ -> ()
-              | k ->
+            let add k r =
               if not (Hashtbl.mem memo k) then Hashtbl.replace memo k r;
               Hashtbl.replace from_disk k ()
             in
             List.iter
               (fun line ->
                 match String.split_on_char ' ' line with
-                | [ k ] -> add k Holds
-                | [ k; b; g ] -> Option.iter (fun b -> add k (Fails (b, g = "1"))) (int_of_string_opt b)
+                | [ k ] when is_key k -> add k Holds
+                | [ k; b; g ] when is_key k -> Option.iter (fun b -> add k (Fails (b, g = "1"))) (int_of_string_opt b)
                 | _ -> ())
               entries
         | _ -> ()
@@ -287,8 +287,8 @@ let finish () =
         Hashtbl.iter
           (fun k () ->
             match Hashtbl.find_opt memo k with
-            | Some Holds -> Buffer.add_string b (Digest.to_hex k ^ "\n")
-            | Some (Fails (n, g)) -> Printf.bprintf b "%s %d %d\n" (Digest.to_hex k) n (if g then 1 else 0)
+            | Some Holds -> Buffer.add_string b (k ^ "\n")
+            | Some (Fails (n, g)) -> Printf.bprintf b "%s %d %d\n" k n (if g then 1 else 0)
             | None -> ())
           used;
         let body = Buffer.contents b in

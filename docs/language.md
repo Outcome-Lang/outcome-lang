@@ -2455,7 +2455,7 @@ holds when it does not.
 
 So proofs are remembered: within a compile (the compiler's own per-item proofs and the
 verified whole-program checks share them), and from one compile to the next in
-`.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's
+`.ol-cache/FILE.proofs` beside the program, keyed by a hash (SHA-256) of the checker's
 build and the obligation. Editing one rule re-proves only what that rule, or a property or key it
 relies on, is part of: in a large multiplayer server/client app, a cold check proves
 hundreds of server and client obligations; after an edit, a handful. `ol check` reports it

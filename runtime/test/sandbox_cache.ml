@@ -177,7 +177,7 @@ let () =
        an earlier compile in this process. *)
     let obligation = Oc_core.ans_ob [] [] "request" 0 [] [] in
     if Oc_core.ob_ok obligation then failwith "fixture should have no answer";
-    write (cache "memory.ol") (signed (Proofcache.header () ^ "\n" ^ Digest.to_hex (Proofcache.key obligation) ^ "\n"));
+    write (cache "memory.ol") (signed (Proofcache.header () ^ "\n" ^ Proofcache.key obligation ^ "\n"));
     Proofcache.start ~fresh:false (file "memory.ol");
     if not (Proofcache.holds obligation) then failwith "fixture did not load its forged proof";
     Proofcache.start ~sandbox:true ~fresh:false (file "memory.ol");
