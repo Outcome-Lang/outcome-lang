@@ -178,4 +178,23 @@ view grant(rid: int)
       ("a rule that takes the constant first", "grant(rid) :- admin = admin(), is(rid, admin).\n");
       ("a parameter and a let of that name",
        "fn same(admin: str, b: str) = admin == b.\ngrant(rid) :- is(rid, r), same(r, admin()), let admin = r in admin == \"admin\".\n") ];
-  print_endline "cases: a constant's bare name in a rule or a property is a compile error, not a name that matches anything"
+  print_endline "cases: a constant's bare name in a rule or a property is a compile error, not a name that matches anything";
+  (* a rule that answers reads a view's one rule in its place: the view's [r = ...] is
+     then a test against the case the rule asks for, and its lets hide no column *)
+  let answers what view reads n =
+    match outputs what ("enum role = Admin | Guest.\nfn role_of(n: int) = if n == 2 then Admin else Guest.\ninput ev(rid: int)\noutput yes(rid: int)\n"
+                        ^ view ^ "yes(rid) :- ev(rid), " ^ reads ^ ".\n") with
+    | l when List.length l = n -> ()
+    | l -> fail "%s: %s" what (show l)
+  in
+  let who = "view who(rid: int, r: role)\nwho(rid, r) :- ev(rid), r = role_of(rid).\n" in
+  answers "a view read with another case than its rule made" who "who(rid, Admin)" 0;
+  answers "a view read with the case its rule made" who "who(rid, Guest)" 1;
+  answers "a view read with a name" who "who(rid, r), r == Guest" 1;
+  let one_of = "enum seat = Free | Taken(id: int).\nview at(rid: int, s: seat)\nat(rid, s) :- ev(rid), s = if rid == 2 then Free else Taken(rid).\n" in
+  answers "a view read with a case of an enum with values" one_of "at(rid, Free)" 0;
+  let sum = "view sum(a: int, b: int)\nsum(a, b) :- ev(a), b = 1, (let b = 5 in a + b) == 6.\n" in
+  answers "a view whose let is called like a column" sum "sum(x, x)" 1;
+  let ten = "view ten(a: int, b: int)\nten(a, b) :- ev(a), b = 1, (let b = 5 in a + b) == 10.\n" in
+  answers "a view whose let would hide another column" ten "ten(x, x)" 0;
+  print_endline "cases: a view read in place tests the case the rule asks for"

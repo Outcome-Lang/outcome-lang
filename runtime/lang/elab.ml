@@ -3415,15 +3415,19 @@ let unfold_views (decls : decl list) : decl list =
   (* a view whose body uses records, matches, results or [some(x) = e] / [x in e] is
      not unfolded (renaming their bound names apart is not written yet) *)
   let exception Unsupported in
-  let rec expr_names acc (e : expr) =
+  (* A let or fold inside the body that names its value like a column ([cols]) is not
+     unfolded either: read as v(x, x), its x would hide the other column's. *)
+  let rec expr_names cols acc (e : expr) =
+    let expr_names = expr_names cols in
+    let own x = if List.mem x cols then raise Unsupported in
     match e.e with
     | EVar x -> x :: acc
     | ECall (_, a) | ETuple a | EList a -> List.fold_left expr_names acc a
     | EBin (_, a, b) -> expr_names (expr_names acc a) b
     | EUn (_, a) | EProj (a, _) -> expr_names acc a
     | EIf (a, b, c) -> expr_names (expr_names (expr_names acc a) b) c
-    | ELet (x, a, b) -> expr_names (expr_names (x :: acc) a) b
-    | EFold (a, b, x, y, c) -> expr_names (expr_names (expr_names (x :: y :: acc) a) b) c
+    | ELet (x, a, b) -> own x; expr_names (expr_names (x :: acc) a) b
+    | EFold (a, b, x, y, c) -> own x; own y; expr_names (expr_names (expr_names (x :: y :: acc) a) b) c
     | EInt _ | EStr _ | EBool _ | EUnit | EWild | ENil _ -> acc
     | _ -> raise Unsupported
   in
@@ -3447,15 +3451,22 @@ let unfold_views (decls : decl list) : decl list =
     in
     { e with e = d }
   in
-  let lit_names acc = function
-    | LNot (_, a, _) -> List.fold_left expr_names acc a
-    | LBind (x, e, _) -> expr_names (x :: acc) e
-    | LExpr e -> expr_names acc e
+  let lit_names cols acc = function
+    | LNot (_, a, _) -> List.fold_left (expr_names cols) acc a
+    | LBind (x, e, _) -> expr_names cols (x :: acc) e
+    | LExpr e -> expr_names cols acc e
     | LSome _ | LIn _ -> raise Unsupported
   in
+  (* enum cases (capitalized) are constants, not names *)
+  let is_name x = x <> "" && Char.lowercase_ascii x.[0] = x.[0] in
   let rename_lit m = function
     | LNot (r, a, p) -> LNot (r, List.map (rename m) a, p)
-    | LBind (x, e, p) -> LBind ((match List.assoc_opt x m with Some y -> y | None -> x), rename m e, p)
+    | LBind (x, e, p) -> (
+        match List.assoc_opt x m with
+        (* read as v(Admin): the column [x = e] has to be Admin, not to be called so *)
+        | Some y when not (is_name y) -> LExpr { e = EBin ("==", { e = EVar y; pos = p }, rename m e); pos = p }
+        | Some y -> LBind (y, rename m e, p)
+        | None -> LBind (x, rename m e, p))
     | LExpr e -> LExpr (rename m e)
     | LSome _ | LIn _ -> raise Unsupported
   in
@@ -3478,7 +3489,8 @@ let unfold_views (decls : decl list) : decl list =
                && (let xs = List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs in
                    List.length (List.sort_uniq compare xs) = List.length xs)
                && not (mentions v body)
-               && (try ignore (List.fold_left lit_names [] body); true with Unsupported -> false) ->
+               && (let cols = List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs in
+                   try ignore (List.fold_left (lit_names cols) [] body); true with Unsupported -> false) ->
             Some (v, (List.map (function { e = EVar x; _ } -> x | _ -> "") h.hargs, body))
         | _ -> None)
       views
@@ -3491,9 +3503,8 @@ let unfold_views (decls : decl list) : decl list =
               let hvars, vbody = List.assoc v cands in
               incr counter;
               let fresh x = Printf.sprintf "%s~%d" x !counter in
-              let own = List.sort_uniq compare (List.fold_left lit_names [] vbody) in
-              (* enum cases (capitalized) are constants, not names to rename *)
-              let own = List.filter (fun x -> x <> "" && Char.lowercase_ascii x.[0] = x.[0]) own in
+              let own = List.sort_uniq compare (List.fold_left (lit_names []) [] vbody) in
+              let own = List.filter is_name own in
               let m =
                 List.map
                   (fun x ->
