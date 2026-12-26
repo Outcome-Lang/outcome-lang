@@ -107,6 +107,14 @@ By default `ol` compiles cleanly without Wasmtime (linking stub bindings that re
   ```
 - **Linux / macOS**: Download the matching `wasmtime-v48.0.12-<arch>-<os>-c-api.tar.xz` release from Bytecode Alliance, extract it, and set `WASMTIME_DIR=/path/to/wasmtime-v48.0.12-...` before running `dune build --root runtime`.
 
+Wasmtime is the boundary of the sandbox, so keep it at the newest patch release of
+its version: 48.0.x is a long-term support version, which gets security fixes
+without other changes. The pin is the version and the SHA-256 of each platform's
+C API archive, in `docker/wasmrt/Dockerfile`, `docker/release/Dockerfile`,
+`scripts/setup-wasmtime-windows.ps1` and above (`git grep 48.0.12` finds them); the
+workflows hold the macOS checksum. Compiled-module caches are bound to the version;
+admitted artifacts must be made again with the new `ol`.
+
 ### Building the Native Desktop Host (`ol-desktop`)
 
 Set `OL_DESKTOP=1` when invoking Dune:

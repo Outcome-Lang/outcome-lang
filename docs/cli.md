@@ -92,6 +92,19 @@ Verify a `.wasm` artifact and its `.olcert` certificate (same flags and offline 
 - `ol build APP.ol APP.olapp` — compile and prove a desktop application into a portable `.olapp` bundle for `ol-desktop`.
 - `ol build FILE.ol OUT.olc` — compile and prove a standalone program artifact.
 
+### `ol instances MANIFEST --sandbox --strict --key-file FILE [OPTIONS]`
+
+Host many admitted programs over private HTTP ([hosting runtime](hosting-runtime.md)). Takes the sandbox limits the programs were admitted with, and:
+
+| Option | Description |
+| --- | --- |
+| `--port N`, `--bind HOST` | Where to listen (default `127.0.0.1:8080`). |
+| `--key-file FILE` | The operator key every request must carry (at least 32 characters). |
+| `--idle-seconds S` | Close an instance not used for that long (default `60`). |
+| `--max-warm N` | Programs loaded at once (default `8`), each in a worker process. |
+| `--shared-process` | Run every program inside the host process instead: less memory, but one program's slow load or crash is everyone's. Always so on Windows. |
+| `--tls-cert FILE`, `--tls-key FILE` | Serve HTTPS. |
+
 ### `ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]`
 
 Run a remote tick worker serving an `ol run --remote-workers` coordinator.
@@ -108,11 +121,11 @@ Standalone offline artifact verifier (links neither the OL source parser/elabora
 
 ```sh
 olverify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] \
-  [--check-budget N] [--timeout SECONDS] \
+  [--show-contract] [--check-budget N] [--timeout SECONDS] \
   [--sandbox --input-facts N --state-facts N --value-size N --int-max N --tick-limit N --memory-limit-mib N]
 ```
 
-Verifies cross-tick carried (`ol-carried-proved-v1`) certificates.
+Verifies cross-tick carried (`ol-carried-proved-v1`) certificates. `--show-contract` prints what was proved and the premises it rests on.
 
 ---
 
@@ -147,6 +160,8 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_PROOF_WORKERS` | Number of parallel proof worker processes during `ol check`. |
 | `OL_PROOF_SECS` | Default per-obligation proof wall-clock timeout in seconds (default `60`). |
 | `OL_CHECK_SECS` | The same as `--check-secs`, for every `ol check`, `run`, `gen`, `worker` and `replay`. |
+| `OL_WASM_MAX_MEMORY` | Most bytes of memory one Wasm instance may have, outside a sandbox (default 1 GiB). A value that is not a positive number is an error. |
+| `OL_WASM_TIMEOUT_MS` | Processor time one Wasm call may take, outside a sandbox (default `5000`; `0`: no limit). A call ends in any case after ten times that. |
 | `OL_WASM_CACHE_SHARED` | Set to `1` to read and write compiled modules and admitted artifacts in a directory that others own or can write: whoever can write there can then run code as this user. |
 | `OL_LIVE_SECS` | CPU timeout for liveness (`eventually`) certificate search. |
 | `OL_DETERMINISTIC` | Set to `1` to disable wall-clock proof timeouts (same as `--deterministic`). |
