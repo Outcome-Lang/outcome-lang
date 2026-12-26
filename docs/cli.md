@@ -132,13 +132,19 @@ The following optional hosts and tools live in dedicated repositories under the 
 | --- | --- |
 | `OL_STD` | Override directory searched for `use "std/..."` imports. |
 | `OL_WEB_DIR` | Override directory searched for browser runtime assets (`ol-dom.js`, `olweb.bc.js`, `olserve.bc.js`). |
-| `OL_NET_PORT` | Override path to the `%net` port script (`olnet.py`). |
+| `OL_PORTS` | Directory whose `olnet.py` is the `%net` port script, instead of the one that comes with `ol`. |
+| `OL_PORT_ENV` | Environment variables port handlers get besides the usual ones: `NAME`, `PORT:NAME` or `*`, separated by commas (`docs/language.md`, Ports). |
+| `OL_PORT_RESTARTS` | How many times in a row a failing port handler is started again (default `20`). |
+| `OL_MAX_PORT_QUEUE` | Bytes that may wait for a port handler that does not read (default 64 MiB). |
 | `OL_NET_ALLOW_PRIVATE` | The loopback/private hosts sandboxed `to net` requests may reach (e.g., a local `olcoord`), as the contracts' URLs have them, separated by commas: `127.0.0.1:8799,db.lan`. `1` allows every one. |
 | `OL_NET_ALLOW_HTTP_SECRETS` | Set to `1` to allow `to net` secrets over plain `http://` in local dev/tests. HTTPS is required by default: when a contract is compiled (except to `localhost`, `127.0.0.1` and `[::1]`), and, in a sandbox, for every request that carries one. |
 | `OL_ALLOW_CROSS_ORIGIN_POST` | Set to `1` for the effect of `--allow-cross-origin-post`. |
 | `OL_PYTHON` | Override Python interpreter used to launch `olnet.py` (`python3` / `python`). |
 | `OL_LIBSSL` | Explicit path to OpenSSL 3 `libssl` shared library (`libssl.so.3`, `libssl.3.dylib`, `libssl-3-x64.dll`) for `--tls-cert`/`--tls-key`. |
 | `OL_WS_PING_SECS` | WebSocket server ping keepalive interval in seconds (default `30`; `0` disables). |
+| `OL_WS_MESSAGE_SECS` | Seconds a WebSocket message has to come whole (default `30`; `0` for no limit). |
+| `OL_MAX_FIELDS` | Most form fields, headers or cookies in a request (default `2000`). |
+| `OL_MAX_BODY`, `OL_MAX_CONNS`, `OL_MAX_TOTAL_INBUF` | Most bytes in a request's body (8 MiB), open connections (10000), and bytes unfinished requests and WebSocket messages hold together (256 MiB). |
 | `OL_CODESTYLES` | The source policy (`codestyles.ol`) to check programs against, instead of the nearest one above the entry point. The only policy a `--sandbox` compile runs. |
 | `OL_NO_CACHE` | Set to `1` to disable reading/writing `.ol-cache/` proof cache files. |
 | `OL_CACHE_KEY_FILE` | File holding the key proof cache files are signed with (default `ol/proofcache.key` in the user's configuration directory, made when missing). Files signed with another key are proved again. |

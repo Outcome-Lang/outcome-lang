@@ -333,6 +333,7 @@ module Outq = struct
   let pending t = t.bytes
   let is_empty t = t.bytes = 0
   let length t = Queue.length t.q
+  let to_list t = List.of_seq (Queue.to_seq t.q)
 
   (* without what is already partly written: another reader could not tell
      where the next string starts *)
@@ -2473,6 +2474,8 @@ type port = {
   pname : string;
   shown : string; (* what runs, for the log *)
   spawn : Unix.file_descr -> Unix.file_descr -> int; (* starts the handler on these two, its pid *)
+  nets : (string * net_shape) list; (* the net port's contracts *)
+  waiting : (string, int) Hashtbl.t; (* its requests that have no reply yet, as sent, and how many of each *)
   mutable ppid : int;
   mutable to_h : Unix.file_descr;
   mutable from_h : Unix.file_descr;
@@ -2480,6 +2483,7 @@ type port = {
   mutable gen : int; (* how many times it has been started *)
   mutable started : float;
   mutable wait : float; (* seconds before it is started again *)
+  mutable fails : int; (* how many times in a row it ended within a minute *)
   mutable deaf : bool; (* it has closed its input *)
   inbuf : Buffer.t;
   mutable need : int; (* bytes the message at the start of [inbuf] takes, as far as it has said *)
@@ -2491,9 +2495,20 @@ and port_state =
   | Up
   | Ending of { since : float; broken : bool; mutable killed : bool } (* its pipes are closed, it has not exited yet *)
   | Down of float (* started again then *)
-  | Finished (* it exited by itself, with code 0 *)
+  | Finished (* it exited by itself, with code 0, or failed too often *)
+
+and net_shape = { arity : int (* fields the program fills in *); streamed : bool }
 
 let ports : port list ref = ref []
+
+(* Events that say a request got no reply, for a net port that ended with
+   requests open: the main loop runs their ticks. *)
+let port_events : (port * string) Queue.t = Queue.create ()
+
+(* how many times in a row a handler is started again before the server gives
+   it up; 0: never *)
+let port_restarts =
+  match Option.bind (Sys.getenv_opt "OL_PORT_RESTARTS") int_of_string_opt with Some n when n >= 0 -> n | _ -> 20
 
 (* what a handler that does not read its messages may leave waiting *)
 let max_port_queue =
@@ -2579,9 +2594,79 @@ let port_start h =
   h.deaf <- false;
   h.need <- 0;
   Buffer.reset h.inbuf;
-  Outq.restart h.outq;
   Io.touch out_r;
   Printf.printf "port %s: started %s (pid %d)\n%!" h.pname h.shown pid
+
+(* The environment of a port's handler: what programs in general rely on
+   (where things are, the locale, certificates, the interpreters' own
+   settings), and not the rest of the server's, which may hold any
+   credential of whoever runs it. The operator names what a handler needs
+   beyond that in OL_PORT_ENV: NAME for every handler, PORT:NAME for one,
+   * for everything. The net port gets its own settings, and [secrets]. *)
+let usual_env =
+  [ "PATH"; "HOME"; "USER"; "LOGNAME"; "SHELL"; "PWD"; "LANG"; "LANGUAGE"; "TZ"; "TERM"; "TMPDIR"; "TMP"; "TEMP";
+    "LD_LIBRARY_PATH"; "DYLD_LIBRARY_PATH"; "VIRTUAL_ENV"; "CONDA_PREFIX"; "NODE_PATH"; "NODE_OPTIONS"; "JAVA_HOME";
+    "SSL_CERT_FILE"; "SSL_CERT_DIR"; "REQUESTS_CA_BUNDLE"; "CURL_CA_BUNDLE"; "NODE_EXTRA_CA_CERTS";
+    (* Windows' own *)
+    "SYSTEMROOT"; "SYSTEMDRIVE"; "WINDIR"; "COMSPEC"; "PATHEXT"; "OS"; "APPDATA"; "LOCALAPPDATA"; "PROGRAMDATA";
+    "ALLUSERSPROFILE"; "PUBLIC"; "USERPROFILE"; "USERNAME"; "USERDOMAIN"; "COMPUTERNAME"; "HOMEDRIVE"; "HOMEPATH";
+    "NUMBER_OF_PROCESSORS" ]
+
+let usual_prefix = [ "LC_"; "XDG_"; "PYTHON"; "PROGRAMFILES"; "COMMONPROGRAMFILES"; "PROCESSOR_" ]
+let proxies = [ "HTTP_PROXY"; "HTTPS_PROXY"; "ALL_PROXY"; "NO_PROXY" ]
+
+let port_env ~name ~secrets =
+  let split s = List.filter (( <> ) "") (List.map String.trim (String.split_on_char ',' s)) in
+  let same = if Sys.win32 then fun a b -> String.uppercase_ascii a = String.uppercase_ascii b else ( = ) in
+  let named =
+    List.filter_map
+      (fun e ->
+        match String.index_opt e ':' with
+        | None -> if name = "%net" then None else Some e
+        | Some i -> if String.sub e 0 i = name then Some (String.sub e (i + 1) (String.length e - i - 1)) else None)
+      (split (Option.value ~default:"" (Sys.getenv_opt "OL_PORT_ENV")))
+  in
+  let passes k v =
+    let up = String.uppercase_ascii k in
+    let k' = if Sys.win32 then up else k in
+    let starts = List.exists (fun prefix -> String.starts_with ~prefix k') in
+    List.mem k' usual_env || starts usual_prefix
+    || (List.mem up proxies && (name = "%net" || not (String.contains v '@'))) (* a proxy's password is a secret *)
+    || (name = "%net" && (starts [ "OL_NET_" ] || List.exists (same k) secrets))
+    || List.exists (fun n -> n = "*" || same n k) named
+  in
+  Array.of_list
+    (List.filter
+       (fun kv ->
+         match String.index_from_opt kv (min 1 (String.length kv)) '=' with
+         | Some i -> passes (String.sub kv 0 i) (String.sub kv (i + 1) (String.length kv - i - 1))
+         | None -> false)
+       (Array.to_list (Unix.environment ())))
+
+(* The secrets the net port may read: those the contracts name. One the
+   operator gave for a host (--secret NAME=HOST) goes to no other, in a
+   sandbox or not: the compiler refuses a contract that says so, and here
+   the port does not get the secret at all. (In a sandbox the port has the
+   grants themselves, and refuses any other secret.) *)
+let net_secrets (p : Elab.program) =
+  let uses =
+    List.concat_map
+      (fun (n : Elab.net_info) ->
+        List.concat_map
+          (fun (_, parts) -> List.filter_map (function Ast.NSecret k -> Some (k, Elab.url_host n.Elab.net_url) | _ -> None) parts)
+          n.Elab.net_headers)
+      p.Elab.nets
+  in
+  let elsewhere (k, host) =
+    match Option.bind !Elab.secret_grants (List.assoc_opt k) with
+    | Some h -> String.lowercase_ascii h <> host
+    | None -> false
+  in
+  let kept_back = List.sort_uniq compare (List.map fst (List.filter elsewhere uses)) in
+  List.iter
+    (fun k -> Printf.printf "the net port does not get the secret %s: a contract sends it to a host it was not given for\n%!" k)
+    kept_back;
+  List.filter (fun k -> not (List.mem k kept_back)) (List.sort_uniq compare (List.map fst uses))
 
 let start_ports (p : Elab.program) ~dir =
   (* the platform's other ports ("%blobs", "%access") are provided by the
@@ -2598,6 +2683,7 @@ let start_ports (p : Elab.program) ~dir =
     List.map
       (fun (name, cmd) ->
         let shown = if name = "%net" then "the net port (" ^ String.concat ", " (List.map (fun n -> n.Elab.net_name) p.Elab.nets) ^ ")" else cmd in
+        let env = port_env ~name ~secrets:(if name = "%net" then net_secrets p else []) in
         let spawn =
           if name = "%net" then
             let py, script, contracts_json, grants_opt = net_command p in
@@ -2606,7 +2692,7 @@ let start_ports (p : Elab.program) ~dir =
               | None -> [| py; script; contracts_json |]
               | Some g -> [| py; script; contracts_json; g |]
             in
-            fun in_r out_w -> Unix.create_process py argv in_r out_w Unix.stderr
+            fun in_r out_w -> Unix.create_process_env py argv env in_r out_w Unix.stderr
           else if Sys.win32 then
             let comspec = Option.value ~default:"cmd.exe" (Sys.getenv_opt "COMSPEC") in
             (* from [dir], not by a cd in the command: the quotes around the
@@ -2615,14 +2701,22 @@ let start_ports (p : Elab.program) ~dir =
               let back = Sys.getcwd () in
               Sys.chdir dir;
               Fun.protect ~finally:(fun () -> Sys.chdir back) (fun () ->
-                Unix.create_process comspec [| comspec; "/c"; cmd |] in_r out_w Unix.stderr)
+                Unix.create_process_env comspec [| comspec; "/c"; cmd |] env in_r out_w Unix.stderr)
           else
             fun in_r out_w ->
-              Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
+              Unix.create_process_env "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] env in_r out_w Unix.stderr
+        in
+        let nets =
+          if name <> "%net" then []
+          else
+            List.map
+              (fun (n : Elab.net_info) -> (n.Elab.net_name, { arity = List.length n.Elab.net_fields; streamed = n.Elab.net_stream <> None }))
+              p.Elab.nets
         in
         let h =
-          { pname = name; shown; spawn; ppid = 0; to_h = Unix.stdin; from_h = Unix.stdin; state = Down 0.; gen = 0;
-            started = 0.; wait = 1.; deaf = false; inbuf = Buffer.create 256; need = 0; outq = Outq.create (); dropped = 0 }
+          { pname = name; shown; spawn; nets; waiting = Hashtbl.create 16; ppid = 0; to_h = Unix.stdin; from_h = Unix.stdin;
+            state = Down 0.; gen = 0; started = 0.; wait = 1.; fails = 0; deaf = false; inbuf = Buffer.create 256; need = 0;
+            outq = Outq.create (); dropped = 0 }
         in
         port_start h;
         h)
@@ -2645,6 +2739,90 @@ let port_flush h =
         h.deaf <- true;
         Outq.clear h.outq
 
+(* [text] (NAME field ...) from the end of its name on, over [k] fields: where
+   they end. A string is its length, a colon and its bytes; the others have
+   no space. *)
+let skip_fields text i k =
+  let len = String.length text in
+  let rec field i k =
+    if k = 0 then Some i
+    else if i >= len || text.[i] <> ' ' then None
+    else
+      let rec digits j = if j < len && text.[j] >= '0' && text.[j] <= '9' then digits (j + 1) else j in
+      let j = digits (i + 1) in
+      if j < len && text.[j] = ':' then
+        match int_of_string_opt (String.sub text (i + 1) (j - i - 1)) with
+        | Some n when n >= 0 && n <= len - j - 1 -> field (j + 1 + n) (k - 1)
+        | _ -> None
+      else field (Option.value ~default:len (String.index_from_opt text j ' ')) (k - 1)
+  in
+  field i k
+
+let name_end text = Option.value ~default:(String.length text) (String.index_opt text ' ')
+
+(* A request sent to the net port is open until its NAME_reply comes, which
+   repeats its fields. A stream's fields are open once, however often it is
+   asked for. *)
+let net_opened h text =
+  match List.assoc_opt (String.sub text 0 (name_end text)) h.nets with
+  | None -> () (* NAME_stop *)
+  | Some n ->
+      let k = Option.value ~default:0 (Hashtbl.find_opt h.waiting text) in
+      if not (n.streamed && k > 0) then Hashtbl.replace h.waiting text (k + 1)
+
+let net_answered h text =
+  let i = name_end text in
+  let name = String.sub text 0 i in
+  if String.ends_with ~suffix:"_reply" name then
+    let base = String.sub name 0 (i - 6) in
+    match List.assoc_opt base h.nets with
+    | None -> ()
+    | Some n -> (
+        match skip_fields text i n.arity with
+        | None -> ()
+        | Some j -> (
+            let key = base ^ String.sub text i (j - i) in
+            match Hashtbl.find_opt h.waiting key with
+            | Some k when k > 1 -> Hashtbl.replace h.waiting key (k - 1)
+            | _ -> Hashtbl.remove h.waiting key))
+
+(* the event of a request that gets no reply: status 0, and why *)
+let net_unanswered h text why =
+  let i = name_end text in
+  if List.mem_assoc (String.sub text 0 i) h.nets then
+    Queue.add
+      ( h,
+        Printf.sprintf "%s_reply%s 0 %d:%s" (String.sub text 0 i) (String.sub text i (String.length text - i))
+          (String.length why) why )
+      port_events
+
+(* the port has ended: whatever it was given and has not answered gets no
+   reply. What it had not begun to read it gets when it is started again,
+   without the acknowledgements, which were for its predecessor. *)
+let net_ended h =
+  Outq.restart h.outq;
+  let queued = List.filter (( <> ) (frame "%ack")) (Outq.to_list h.outq) in
+  Outq.clear h.outq;
+  List.iter (Outq.add h.outq) queued;
+  let left = Hashtbl.create 16 in
+  let count t f = Option.value ~default:0 (Hashtbl.find_opt t f) in
+  List.iter (fun f -> Hashtbl.replace left f (count left f + 1)) queued;
+  let was = Hashtbl.fold (fun text k acc -> (text, k) :: acc) h.waiting [] in
+  Hashtbl.reset h.waiting;
+  List.iter
+    (fun (text, k) ->
+      let kept = min k (count left (frame text)) in
+      if kept > 0 then Hashtbl.replace h.waiting text kept;
+      for _ = kept + 1 to k do net_unanswered h text "the net port ended before it had a reply" done)
+    (List.sort compare was)
+
+(* the handler is not started again: nothing will read what waits for it *)
+let port_finish h =
+  h.state <- Finished;
+  Hashtbl.iter (fun text k -> for _ = 1 to k do net_unanswered h text "the net port is not running" done) h.waiting;
+  Hashtbl.reset h.waiting;
+  Outq.clear h.outq
+
 let port_send h text =
   let why =
     if h.state = Finished then Some "its handler has finished"
@@ -2656,9 +2834,11 @@ let port_send h text =
   match why with
   | Some why ->
       if h.dropped = 0 then Printf.printf "port %s: messages to it are dropped: %s\n%!" h.pname why;
-      h.dropped <- h.dropped + 1
+      h.dropped <- h.dropped + 1;
+      net_unanswered h text "the net port is not taking requests"
   | None ->
       Outq.add h.outq (frame text);
+      net_opened h text;
       port_flush h
 
 let send_ports (p : Elab.program) (out : db) =
@@ -2679,16 +2859,27 @@ let port_end ?broken h =
   Option.iter (fun why -> Printf.printf "port %s: %s; its handler is stopped\n%!" h.pname why) broken;
   List.iter (fun fd -> Io.forget fd; try Unix.close fd with _ -> ()) [ h.from_h; h.to_h ];
   if broken <> None && not Sys.win32 then (try Unix.kill h.ppid Sys.sigterm with _ -> ());
-  h.state <- Ending { since = Unix.gettimeofday (); broken = broken <> None; killed = false }
+  h.state <- Ending { since = Unix.gettimeofday (); broken = broken <> None; killed = false };
+  if h.nets <> [] then net_ended h else Outq.restart h.outq
 
 (* A handler that failed is started again, after 1 second, then 2, up to 60
-   if it keeps failing. It gets the messages it had not begun to read; those
-   it had are not sent twice. One that exited with code 0 has finished. *)
+   if it keeps failing, and given up after OL_PORT_RESTARTS (20) times in a
+   row. It gets the messages it had not begun to read; those it had are not
+   sent twice. One that exited with code 0 has finished; the net port never
+   does, by itself. *)
 let port_again h now =
-  if now -. h.started > 60. then h.wait <- 1.;
-  Printf.printf "port %s: its handler is started again in %g s\n%!" h.pname h.wait;
-  h.state <- Down (now +. h.wait);
-  h.wait <- Float.min 60. (h.wait *. 2.)
+  if now -. h.started > 60. then (h.wait <- 1.; h.fails <- 0);
+  h.fails <- h.fails + 1;
+  if h.fails > port_restarts then begin
+    Printf.printf "port %s: its handler failed %d times in a row and is not started again\n%!" h.pname h.fails;
+    port_finish h
+  end
+  else begin
+    Printf.printf "port %s: its handler is started again in %g s%s\n%!" h.pname h.wait
+      (if h.fails = 1 && h.nets = [] then " (it gets the usual environment variables only: OL_PORT_ENV names others)" else "");
+    h.state <- Down (now +. h.wait);
+    h.wait <- Float.min 60. (h.wait *. 2.)
+  end
 
 let port_poll now =
   List.iter
@@ -2711,10 +2902,9 @@ let port_poll now =
               end
           | exception Unix.Unix_error (Unix.EINTR, _, _) -> ()
           | exception Unix.Unix_error _ -> port_again h now
-          | _, Unix.WEXITED 0 when not e.broken && not e.killed ->
+          | _, Unix.WEXITED 0 when not e.broken && not e.killed && h.nets = [] ->
               Printf.printf "port %s: its handler exited (code 0)\n%!" h.pname;
-              h.state <- Finished;
-              Outq.clear h.outq
+              port_finish h
           | _, how ->
               Printf.printf "port %s: its handler exited%s\n%!" h.pname
                 (match how with
@@ -2726,7 +2916,8 @@ let port_poll now =
 (* the longest the main loop may sleep: a pipe on Windows does not say when
    it can be written *)
 let port_timeout () =
-  if Sys.win32 && List.exists (fun h -> h.state = Up && not (Outq.is_empty h.outq)) !ports then 0.01 else infinity
+  if not (Queue.is_empty port_events) then 0.
+  else if Sys.win32 && List.exists (fun h -> h.state = Up && not (Outq.is_empty h.outq)) !ports then 0.01 else infinity
 
 let max_port_frame = 16 lsl 20
 
@@ -3380,10 +3571,21 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     @ Hashtbl.fold (fun fd _ acc -> fd :: acc) hconns []
   in
   let again = ref [] and next_full = ref 0. in
+  (* a message from a port is an event: its tick *)
+  let port_event ?(and_then = ignore) h text =
+    let rid = next_rid st in
+    let shown = Metrics.short text in
+    let ev = EvExtern (Zint.z_of_int rid, now_z (), text) in
+    if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
+              (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
+    then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname (Metrics.plain shown);
+    ws_tick ~and_then st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid ev
+  in
   Io.touch sock;
   while not (Ol_platform.shutdown_requested ()) do
     dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
+    for _ = 1 to Queue.length port_events do let h, text = Queue.pop port_events in port_event h text done;
     if clock () && Unix.gettimeofday () >= !next_clock then begin
       next_clock := Float.max (!next_clock +. 1.) (Unix.gettimeofday () +. 0.5);
       let rid = next_rid st in
@@ -3460,19 +3662,13 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                   let texts, broken = take_frames h and gen = h.gen in
                   List.iter
                     (fun text ->
-                      let rid = next_rid st in
-                      let shown = Metrics.short text in
-                      let ev = EvExtern (Zint.z_of_int rid, now_z (), text) in
-                      if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
-                                (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
-                      then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname (Metrics.plain shown);
+                      if h.nets <> [] then net_answered h text;
                       (* the net port waits for this before it reads the next
                          piece of a streamed reply *)
                       let ack () =
-                        if h.pname = "%net" && h.gen = gen && h.state = Up then (Outq.add h.outq (frame "%ack"); port_flush h)
+                        if h.nets <> [] && h.gen = gen && h.state = Up then (Outq.add h.outq (frame "%ack"); port_flush h)
                       in
-                      ws_tick ~and_then:ack st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
-                        (EvExtern (Zint.z_of_int rid, now_z (), text)))
+                      port_event ~and_then:ack h text)
                     texts;
                   Option.iter (fun why -> port_end ~broken:why h) broken)
         | `Port_in h -> port_flush h

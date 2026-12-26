@@ -1659,9 +1659,13 @@ on one client: a request is read as its bytes come, and handled once it is whole
 reply is written as the socket takes it. Connections stay open between requests
 (HTTP/1.1 keep-alive) unless a request or reply says `Connection: close`. Limits: a
 request's head is at most 64 KiB (431), its body `OL_MAX_BODY` bytes (8 MiB by default;
-413); a request must arrive within 10 s of its first byte (408); an idle connection lasts
-30 s, and a reply must be taken within 30 s; at most `OL_MAX_CONNS` connections (10000)
-are open, and past that a new one is closed at once.
+413); a request has at most `OL_MAX_FIELDS` (2000) form fields, its query's and its body's
+together (413), and as many headers and cookies (431); it must arrive within 10 s of its
+first byte (408); an idle connection lasts 30 s, and a reply must be taken within 30 s; at
+most `OL_MAX_CONNS` connections (10000) are open, and past that a new one is closed at once.
+A WebSocket message is at most 1 MiB and must come whole within `OL_WS_MESSAGE_SECS` (30;
+0 for no limit). Unfinished requests and messages together hold at most
+`OL_MAX_TOTAL_INBUF` bytes (256 MiB).
 
 | relation | role | contents |
 |---|---|---|
@@ -1680,7 +1684,10 @@ computes `header`, `cookie` and `random` from the event, and `platform_keys_hold
 their keys: one value per header name and per cookie name, one `random` per tick. A
 reply may not set the headers the platform sets itself (its length, type, location,
 framing and the sandbox's policy); a header that breaks this, or whose value is not one
-line, makes the reply a 500 that says why. In a sandbox, a program may only add headers
+line, makes the reply a 500. A status is 200 to 599. A 500 of the platform's own does not
+say why to the client, since the reason can name outcomes and facts: it gives the
+request's number, and the reason is in the server's log under it (with `--dev`, in the
+reply too). In a sandbox, a program may only add headers
 that cannot send anything elsewhere: `set-cookie`, `cache-control`, `expires`, `vary`,
 `content-language`, `content-disposition`, `last-modified`, `x-frame-options`,
 `permissions-policy` and `etag` (no CORS, `Refresh` or `Link`). Like any input, a header or
@@ -2647,6 +2654,27 @@ for name, fields in olport.messages():
         olport.send("counted", note_id, len(text.split()))
 ```
 
+The server never waits for a handler. What a handler has not read yet waits in a queue of
+at most `OL_MAX_PORT_QUEUE` bytes (64 MiB); messages past that are dropped, with a line in
+the log. A handler that fails (it raises, or exits with a code other than 0) is started
+again after a second, then two, up to 60, and given up after `OL_PORT_RESTARTS` failures
+in a row (20; 0 never starts it again; a minute without a failure starts the count over).
+It then gets the messages it had not begun to read, but not the one it failed on, nor any
+it had read before: a message is delivered at most once. A handler that exits with code 0
+has finished. Only messages go to its standard output: a stray `print` ends it, since
+where the next message starts is then unknown (print to standard error).
+
+A handler does not get the server's whole environment, which may hold any credential of
+whoever runs it. It gets the usual variables (`PATH`, `HOME`, the user, the locale, `TMP`,
+certificate files, `PYTHON*`, `NODE_PATH`, proxies without a password, and Windows'
+own), and those the operator names in `OL_PORT_ENV`, separated by commas: `NAME` for every
+handler, `counter:NAME` for the handler of the port `counter` only, `*` or `counter:*`
+for all of them:
+
+```sh
+OL_PORT_ENV=AWS_REGION,media:AWS_SECRET_ACCESS_KEY ol run app.ol
+```
+
 ### Requests to the network: `to net`
 
 A server can call out to a web service. The declaration is the request's contract: where
@@ -2739,7 +2767,12 @@ except the fields from the contract alone:
   has an `https://` URL, or one on this machine (`http://localhost`, `127.0.0.1` or
   `[::1]`); `OL_NET_ALLOW_HTTP_SECRETS=1` allows `http://` elsewhere, for tests. A secret
   whose value no header can carry (a line end left in the variable) gives status 0 and an
-  error that names the variable, not its value.
+  error that names the variable, not its value. The port gets only the secrets the
+  contracts name, not the rest of the server's environment.
+
+If the port itself ends (killed, say), it is started again like any handler. The requests
+it had taken get their `NAME_reply` with status 0, since it is not known whether they were
+made; those it had not taken are made when it is back.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
 string (GET, DELETE), unless the contract says what the body is:

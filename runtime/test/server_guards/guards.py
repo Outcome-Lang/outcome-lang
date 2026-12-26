@@ -9,6 +9,7 @@ a comparison with the same work done alone in the same run, with a floor, so
 a busy machine does not fail it.
 """
 import http.client
+import json
 import os
 import re
 import shutil
@@ -431,8 +432,9 @@ def ports():
     check(s.logged("99999999999 bytes") and s.logged("its handler is stopped"), "a message that is too long")
     put(s, "after")
     check(until(s, 3) == 3, "a message after the long one")
-    left = subprocess.run(["ps", "-o", "stat=", "--ppid", str(s.p.pid)], capture_output=True, text=True).stdout.split()
-    check(len(left) == 1 and left[0][0] != "Z", "handlers left over", left)
+    if sys.platform == "linux":
+        left = subprocess.run(["ps", "-o", "stat=", "--ppid", str(s.p.pid)], capture_output=True, text=True).stdout.split()
+        check(len(left) == 1 and left[0][0] != "Z", "handlers left over", left)
     s.stop()
 
     # one that exits by itself has finished
@@ -442,6 +444,29 @@ def ports():
     time.sleep(1.5)
     put(s, "after")
     check(s.logged("its handler has finished") and s.text().count(": started ") == 1, "a message to a finished handler", s.text()[-400:])
+    s.stop()
+
+    # one that keeps failing is given up
+    s = Server("port.ol", env={"OL_PORT_RESTARTS": "1"})
+    put(s, "boom")
+    check(s.logged("started again") and s.logged(": started ", 5), "a first failure")
+    time.sleep(1.5)
+    put(s, "boom")
+    check(s.logged("not started again"), "a handler that keeps failing")
+    s.stop()
+
+    # a handler gets the usual environment and what OL_PORT_ENV names, no more
+    s = Server("port.ol", env={"OL_PORT_ENV": "FOR_ALL, echo:FOR_ECHO,other:FOR_OTHER", "FOR_ALL": "a", "FOR_ECHO": "b",
+                               "FOR_OTHER": "c", "AWS_SECRET_ACCESS_KEY": "d", "LC_TIME": "C",
+                               "HTTP_PROXY": "http://proxy:3128", "HTTPS_PROXY": "http://user:pass@proxy:3128"})
+    out = os.path.join(TMP, "env.json")
+    put(s, "env=" + out)
+    until(s, 1)
+    got = json.load(open(out)) if os.path.exists(out) else {}
+    names = ("PATH", "PYTHONPATH", "LC_TIME", "HTTP_PROXY", "FOR_ALL", "FOR_ECHO")
+    check(all(n in got for n in names), "the environment a handler needs", sorted(got))
+    names = ("FOR_OTHER", "AWS_SECRET_ACCESS_KEY", "HTTPS_PROXY", "OL_PORT_ENV")
+    check(got and not any(n in got for n in names), "the rest of the server's environment", sorted(got))
     s.stop()
 
     # a handler that does not read holds up nobody, and its queue has an end
@@ -456,7 +481,54 @@ def ports():
     s.stop()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports")}
+def netport():
+    ports = os.path.join(TMP, "ports")
+    os.makedirs(ports, exist_ok=True)
+    shutil.copy(os.path.join(HERE, "netport.py"), os.path.join(ports, "olnet.py"))
+
+    def start(**env):
+        return Server("net.ol", env=dict(env, OL_PORTS=ports, NET_KEY="k1", NET_OTHER="k2"))
+
+    def ask(s, text):
+        s.req("POST", "/ask", "t=" + text)
+
+    def until(s, want, secs=15):
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            got = s.req("GET", "/")[2].decode()
+            if want in got:
+                return got
+            time.sleep(0.1)
+        return got
+
+    s = start()
+    ask(s, "hi")
+    got = until(s, "hi 200")
+    check("hi 200 KEY=k1 OTHER=None" in got, "the net port's reply, with the one secret it needs", got)
+    # it ends with two requests open: both are answered, and the next is made
+    ask(s, "hold")
+    ask(s, "die")
+    got = until(s, "die 0")
+    check("hold 0 the net port ended" in got and "die 0 the net port ended" in got, "requests open when the net port ended", got)
+    ask(s, "again")
+    got = until(s, "again 200")
+    check("again 200" in got and got.count("\n") == 4, "a request while the net port was down", got)
+    s.stop()
+
+    # given up: what waited, and what comes later, is answered too
+    s = start(OL_PORT_RESTARTS="1")
+    ask(s, "die")
+    until(s, "die 0")
+    ask(s, "die")
+    ask(s, "queued")
+    check(s.logged("not started again"), "a net port that keeps failing")
+    ask(s, "late")
+    got = until(s, "late 0")
+    check(got.count("die 0") == 2 and "queued 0" in got and "late 0" in got, "requests to a net port given up", got)
+    s.stop()
+
+
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports", "netport")}
 
 
 def main():

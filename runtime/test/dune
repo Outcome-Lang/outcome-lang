@@ -432,4 +432,9 @@
 (rule
  (alias runtest)
  (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
- (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits log websockets ports)))
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits log websockets ports netport)))
+
+(test
+ (name server_checks)
+ (modules server_checks)
+ (libraries oc_core ollang olc unix))
