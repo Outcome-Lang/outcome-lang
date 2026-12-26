@@ -31,8 +31,8 @@ type net_info = {
    no JavaScript of its own (widgets) *)
 let sandbox = ref false
 
-(* [ol run --secret NAME=HOST]: the secrets the operator gives a sandboxed
-   program, each for one host. None when not running (ol check). *)
+(* [ol run --secret NAME=HOST]: the secrets the operator gives a
+   program, each for one host. None: ol check, which was given none. *)
 let secret_grants : (string * string) list option ref = ref None
 
 (* A URL's host (and port), as the net port connects to it. *)
@@ -3792,17 +3792,18 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   then error n.npos "a request's URL starts with https:// (or http://) and has no spaces or control characters";
   if String.contains n.nurl '@' || String.contains n.nurl '\\' then
     error n.npos "a request's URL has no @ or backslash (so its host reads the same to everyone)";
-  (* a sandboxed program uses only the secrets the operator gives it, each for
-     the host it is given for *)
+  (* a secret the operator gives for a host goes to that host only, and a
+     sandboxed program uses no others *)
   let host = url_host n.nurl in
   List.iter
     (fun (_, parts) ->
       List.iter
         (function
-          | NSecret k when !sandbox -> (
+          | NSecret k -> (
               match !secret_grants with
               | Some g -> (
                   match List.assoc_opt k g with
+                  | None when not !sandbox -> ()
                   | None -> error n.npos "a sandboxed program gets only the secrets it is given; %s is not (ol run --secret %s=%s)" k k host
                   | Some h when String.lowercase_ascii h <> host -> error n.npos "the secret %s is given for %s, not for %s" k h host
                   | Some _ -> ())

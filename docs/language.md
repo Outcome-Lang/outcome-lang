@@ -2762,9 +2762,11 @@ so only send a secret to an endpoint you trust with it.
 
 In a sandbox, the operator gives each secret for one host: `ol run --sandbox --secret
 ANSWER_KEY=api.example.com`. A contract that uses a secret it was not given, or uses it
-for another host, is refused. The net port independently checks the grant before
+for another host, is refused. Outside a sandbox a program may use secrets it was not
+given, but one named with `--secret` still goes to that host only. The net port independently checks the grant before
 reading the environment variable. Hosts are compared case-insensitively, including
-an explicit port: a grant for api.example.com does not grant api.example.com:8443.
+an explicit port: a grant for api.example.com does not grant api.example.com:8443. `ol check` takes the same
+option, to check a program with the grants it will run with.
 User information in the URL is refused. An explicit empty grant map allows no secrets.
 A sandboxed program's requests go to public addresses only. The operator can let them
 reach a private service with `OL_NET_ALLOW_PRIVATE`: the hosts as the contracts' URLs have

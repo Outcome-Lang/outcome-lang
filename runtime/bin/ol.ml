@@ -521,6 +521,7 @@ Run options:
   --remote-workers LIST   Comma-separated HOST:PORT remote tick workers
   --worker-key FILE       Shared secret file for remote workers
   --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
+  --allow-cross-origin-post  Accept form posts from other sites' pages
   --admitted DIR          Boot from pre-admitted bundle produced by --emit-admitted
   --cert ARTIFACT.wasm    Load and verify a certified carried-state Wasm artifact (.wasm + .olcert)
 
@@ -643,10 +644,14 @@ let () =
   if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
-  (* --secret NAME=HOST, for ol run: a secret the operator gives the program,
-     for one host. A sandboxed program gets no others. *)
+  (* --allow-cross-origin-post: the server takes posts other sites' pages send
+     (Server reads the variable, which a deployment can set instead) *)
+  if Array.exists (( = ) "--allow-cross-origin-post") Sys.argv then Unix.putenv "OL_ALLOW_CROSS_ORIGIN_POST" "1";
+  (* --secret NAME=HOST, for ol run, and for ol check of what it will run: a
+     secret the operator gives the program, for one host. A sandboxed program
+     that runs gets no others. *)
   (match Array.to_list Sys.argv with
-   | _ :: "run" :: _ :: rest ->
+   | _ :: (("run" | "check") as cmd) :: _ :: rest ->
        let rec grants = function
          | "--secret" :: g :: r -> (
              match String.index_opt g '=' with
@@ -656,7 +661,8 @@ let () =
          | _ :: r -> grants r
          | [] -> []
        in
-       Elab.secret_grants := Some (grants rest)
+       let g = grants rest in
+       if cmd = "run" || g <> [] then Elab.secret_grants := Some g
    | _ -> ());
   if !Elab.sandbox && Array.exists (( = ) "--dev") Sys.argv then begin
     (* dev mode serves a program before it is proved *)
@@ -707,7 +713,7 @@ let () =
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
         ~bool_flags:[ "--strict"; "--fix"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
-        ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
+        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
@@ -860,7 +866,7 @@ let () =
            | _ -> [])
       in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics") :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics" | "--allow-cross-origin-post") :: r -> opts port db r
         | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
@@ -919,7 +925,7 @@ let () =
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post") :: r -> opts port db r
         | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r

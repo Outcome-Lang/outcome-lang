@@ -344,6 +344,17 @@ tail(rid, "all") :- request(rid, _, "/tail").|}
   Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "1";
   ignore (Elab.compile (net {|"http://example.com/x" header "X-Api-Key" = secret KEY|}));
   Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "";
+  (* a secret granted for a host goes there only, in a sandbox or not *)
+  let key = net {|"https://example.com/x" header "X-Api-Key" = secret KEY|} in
+  Elab.secret_grants := Some [ ("KEY", "Example.com"); ("OTHER", "b.example") ];
+  ignore (Elab.compile key);
+  Elab.secret_grants := Some [ ("OTHER", "b.example") ];
+  ignore (Elab.compile key);
+  Elab.secret_grants := Some [ ("KEY", "b.example") ];
+  (match Elab.compile key with
+   | _ -> failwith "a secret for another host than it is granted for: accepted"
+   | exception Ast.Error (_, msg) -> expect "a grant" msg "the secret KEY is given for b.example, not for example.com");
+  Elab.secret_grants := None;
   (* every hole of a body template is a field, wherever it stands *)
   List.iter
     (fun (t, hole) -> refused ("the template " ^ t) (Printf.sprintf {|"https://example.com/x" body %S|} t) (hole ^ ", which is not one of its fields"))
