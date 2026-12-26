@@ -271,6 +271,9 @@ let rec default_value c = function
 (* the enum a case belongs to *)
 let enum_of c x = List.find_map (fun (n, cs) -> if List.mem x cs then Some n else None) c.enums
 
+(* a case of an enum, with values or without *)
+let is_case c x = enum_of c x <> None || union_case x <> None
+
 (* Capitalized names are enum cases, never variables, so a mistyped case
    is an error rather than a new variable that matches anything. *)
 let not_a_case c p x =
@@ -1042,7 +1045,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
                 | TyEnum u -> (match union_of u with Some cs -> (match List.assoc_opt k cs with Some (_ :: _) -> true | _ -> false) | None -> false)
                 | _ -> false)
                && List.exists
-                    (fun (x : expr) -> match x.e with EWild -> true | EVar y -> enum_of c y = None && not (List.mem_assoc y !env) | _ -> false)
+                    (fun (x : expr) -> match x.e with EWild -> true | EVar y -> not (is_case c y) && not (List.mem_assoc y !env) | _ -> false)
                     subs ->
             (* A pattern: only facts with this case, its values bound (or compared,
                when a name is already bound, or a constant) *)
@@ -1208,7 +1211,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
               in
               match sub.e with
               | EWild -> ()
-              | EVar y when enum_of c y = None -> lit (LBind (y, value (), sub.pos))
+              | EVar y when not (is_case c y) -> lit (LBind (y, value (), sub.pos))
               | _ -> lit (LExpr { e = EBin ("==", value (), sub); pos = sub.pos }))
             subs
         end
@@ -1226,7 +1229,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
             let value = if n = 1 then ex (EVar tv) else part i (ex (EVar tv)) in
             match sub.e with
             | EWild -> ()
-            | EVar y when enum_of c y = None -> lit (LBind (y, value, sub.pos))
+            | EVar y when not (is_case c y) -> lit (LBind (y, value, sub.pos))
             | _ -> lit (LExpr { e = EBin ("==", value, sub); pos = sub.pos }))
           subs)
       ps
@@ -5681,6 +5684,47 @@ let place_named cols_of ~head ?agg (rel : string) (p : pos) (args : expr list) :
         (if head then "" else " (end with .. to match any value in the columns not named)");
     (List.map (fun c -> match Hashtbl.find_opt given c with Some v -> v | None -> { e = EWild; pos = p }) cols, agg)
 
+(* A case of an enum is a constant wherever it is read, so it cannot also name a value.
+   [Admin = role(u)] would name the role and test nothing, where Admin == role(u) was
+   meant; [always grant(rid, Admin) => ok(Admin)] would be about every grant and one
+   constant. So a case where a rule, function, let, fold, match or property names a
+   value is an error. *)
+let no_case_names (decls : decl list) : decl list =
+  let cases = List.concat_map (function DEnum (_, cs, _) -> cs | DUnion (_, cs, _) -> List.map fst cs | _ -> []) decls in
+  let own p x =
+    if List.mem x cases then
+      error p "%s is a case of an enum, a constant, so it cannot name a value here: test for it with ==, or start the name with a small letter" x
+  in
+  let rec ex (e : expr) : expr =
+    (match e.e with
+     | ELet (x, _, _) | EMatch (_, _, x, _) -> own e.pos x
+     | EFold (_, _, x, acc, _) -> own e.pos x; own e.pos acc
+     | EMatchCases (_, cs) -> List.iter (fun (_, xs, _, q) -> List.iter (own q) xs) cs
+     | _ -> ());
+    map_expr_children ex e
+  in
+  let see e = ignore (ex e) in
+  let lit = function
+    | LNot (_, args, _) -> List.iter see args
+    | LBind (x, e, p) | LSome (x, e, p) -> own p x; see e
+    | LIn (xs, e, p) -> List.iter (own p) xs; see e
+    | LExpr e -> see e
+  in
+  let head h = List.iter see h.hargs; Option.iter see h.hagg in
+  let rec check = function
+    | DRule (_, h, lits) | DUpdate (_, h, lits) -> head h; List.iter lit lits
+    | DAnswersElse (_, _, _, h, _) -> head h
+    | DFn (_, ps, body, p) -> List.iter (fun (x, _) -> own p x) ps; see body
+    | DProp pd ->
+        List.iter (fun (a : expr) -> match a.e with EVar x -> own a.pos x | _ -> ()) pd.pargs;
+        see pd.prhs
+    | DNominal (_, _, pred, _) -> Option.iter see pred
+    | DChecked (d, _) -> check d
+    | _ -> ()
+  in
+  if cases <> [] then List.iter check decls;
+  decls
+
 (* Every atom with named columns or [..] as the plain atom it stands for, in column
    order with [_] for the columns [..] leaves out. Only notation: nothing after this
    sees a name. *)
@@ -5806,7 +5850,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (resolve_named (expand_pages (no_made_names (expand_uses file (Parser.parse_program src)))))) in
+  let written = expand_formulas (no_case_names (resolve_types (resolve_named (expand_pages (no_made_names (expand_uses file (Parser.parse_program src))))))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in
@@ -7197,7 +7241,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
             (fun i (a : expr) ->
               let v = fresh c ("c" ^ string_of_int i) in
               match a.e with
-              | EVar x when not (List.mem x (List.map fst !extra)) && not (List.mem_assoc x []) -> x
+              | EVar x when not (is_case c x) && not (List.mem x (List.map fst !extra)) && not (List.mem_assoc x []) -> x
               | EWild -> v
               | _ ->
                   extra := (v, a) :: !extra;

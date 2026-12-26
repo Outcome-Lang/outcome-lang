@@ -113,4 +113,42 @@ label(w, "project") :- win(w, Project(_)).
 |}) "has 2 values";
   rejected "a pattern under not" (base ^ {|home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).
 |}) "under 'not'";
-  print_endline "cases: a case with the wrong number of values, and a pattern under not, are compile errors"
+  (* a case inside a pattern is that case, not a new name that matches any *)
+  let seats =
+    outputs "a case inside a case"
+      {|enum who = Admin | User(id: int).
+enum seat = Taken(w: who) | Pair(a: who, b: int) | Free.
+input ev(rid: int)
+state seat(id: int, s: seat)
+next seat(i, s) :- seat(i, s).
+init seat(1, Taken(Admin)).
+init seat(2, Taken(User(7))).
+init seat(3, Pair(User(8), 5)).
+init seat(4, Pair(Admin, 6)).
+output admin(rid: int, id: int)
+output pair(rid: int, id: int, b: int)
+admin(rid, i) :- ev(rid), seat(i, Taken(Admin)).
+pair(rid, i, b) :- ev(rid), seat(i, Pair(Admin, b)).
+|}
+  in
+  if seats <> List.sort compare [ (Lexer.intern "admin", [ one; one ]); (Lexer.intern "pair", [ one; C.VInt (Zint.z_of_int 4); C.VInt (Zint.z_of_int 6) ]) ]
+  then fail "a case inside a pattern matched something else: %s" (show seats);
+  (* and a case never names a value: [Admin = r] would test nothing *)
+  let roles =
+    {|enum role = Admin | Guest.
+input ev(rid: int)
+view is(rid: int, r: role)
+is(rid, if rid == 1 then Admin else Guest) :- ev(rid).
+view grant(rid: int, r: role)
+|}
+  in
+  let names what text = rejected what (roles ^ text) "cannot name a value" in
+  names "a case bound with =" "grant(rid, r) :- is(rid, r), Admin = r.\n";
+  names "a case bound with some(...)" "grant(rid, r) :- is(rid, r), some(Admin) = some(r).\n";
+  names "a case bound with in" "grant(rid, r) :- is(rid, r), Admin in [r].\n";
+  names "a case as a function's parameter" "fn ok2(Admin: role) = Admin == Admin.\n";
+  names "a case bound by let" "fn ok2(r: role) = let Admin = r in Admin == Admin.\n";
+  names "a case bound by fold" "fn ok2(l: list<role>) = fold l from false with (Admin, b) => b || Admin == Admin.\n";
+  names "a case bound by match" "fn ok2(r: option<role>) = match r with none => false | some(Admin) => Admin == Admin.\n";
+  names "a case as a property's column" "grant(rid, r) :- is(rid, r).\nalways grant(rid, Admin) => Admin == Admin.\n";
+  print_endline "cases: a case with the wrong number of values, a pattern under not, and a case where a value is named, are compile errors"

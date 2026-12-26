@@ -260,8 +260,11 @@ next todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
 ```
 
 Cases start with a capital letter and variables do not, so a mistyped case
-(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. Cases
-of one enum only compare with each other. In SQLite a case is stored as its name, and the
+(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. A
+case is a constant everywhere, inside another case's pattern too (`seat(i, Taken(Admin))`),
+so it cannot name a value: `Toggle = act` is a compile error (`act == Toggle` tests it),
+and so is a case as a parameter, a `let`, `fold` or `match` name, or a property's column.
+Cases of one enum only compare with each other. In SQLite a case is stored as its name, and the
 stored schema lists the cases, so a database written when the enum had other cases is
 refused. Inputs cannot have enum columns (a decoder could hand the program any string).
 The compiler guesses, for every column of an enum type, that it holds one of the cases,
