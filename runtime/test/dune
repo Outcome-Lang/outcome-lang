@@ -448,3 +448,17 @@
  (alias runtest)
  (deps check_deadline.py ../bin/ol.exe)
  (action (run python3 %{dep:check_deadline.py} %{dep:../bin/ol.exe})))
+
+; The instance host over real HTTP: its contract, and what one deployment or a
+; stranger cannot do to the others. They look at worker processes in /proc.
+(rule
+ (alias runtest)
+ (enabled_if (and (= %{system} linux) (<> %{env:WASMTIME_DIR=} "")))
+ (deps instance_host.py ../bin/ol.exe)
+ (action (run python3 %{dep:instance_host.py} %{dep:../bin/ol.exe})))
+
+(rule
+ (alias runtest)
+ (enabled_if (and (= %{system} linux) (<> %{env:WASMTIME_DIR=} "")))
+ (deps instance_host_faults.py ../bin/ol.exe)
+ (action (run python3 %{dep:instance_host_faults.py} %{dep:../bin/ol.exe})))

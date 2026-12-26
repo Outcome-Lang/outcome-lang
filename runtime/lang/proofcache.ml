@@ -43,7 +43,10 @@ let disabled = Sys.getenv_opt "OL_NO_CACHE" <> None
 
 (* This build of the checker. One that cannot read its own executable has no
    name to share with another run: its results stay in this process. *)
-let build = lazy (try Some (Olcrypto.sha256_hex (In_channel.with_open_bin Sys.executable_name In_channel.input_all)) with _ -> None)
+(* what [build] is when another process of this same executable has worked it out *)
+let known_build : string option ref = ref None
+let build = lazy (if !known_build <> None then !known_build else
+  try Some (Olcrypto.sha256_hex (In_channel.with_open_bin Sys.executable_name In_channel.input_all)) with _ -> None)
 let build_id = lazy (Option.value ~default:"this-process" (Lazy.force build))
 
 (* Avoid concatenating [build_id] onto a large marshaled obligation buffer. *)

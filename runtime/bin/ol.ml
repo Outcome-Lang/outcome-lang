@@ -483,7 +483,7 @@ Usage:
   ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
   ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
-  ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N]
+  ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N] [--shared-process]
   ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]
   ol replay FILE LOG [--against OLD.ol]
   ol --version | -V | version
@@ -717,7 +717,7 @@ let () =
         | None, None -> None
         | _ -> prerr_endline "--tls-cert and --tls-key must be given together"; exit 2
       in
-      (try Instance_host.serve ?tls manifest
+      (try Instance_host.serve ?tls ~shared:(List.mem "--shared-process" rest) manifest
         ~port:(parse_int_flag "--port" (arg "--port" "8080" rest))
         ~bind:(arg "--bind" "127.0.0.1" rest) ~key_file:(arg "--key-file" "" rest)
         ~idle:(parse_float_flag "--idle-seconds" (arg "--idle-seconds" "60" rest))

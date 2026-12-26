@@ -1,4 +1,5 @@
-"""Admission invalidation and real shared-process HTTP acceptance. Linux fixture."""
+"""Admission invalidation and real HTTP acceptance, with a process per loaded program
+and with --shared-process. Linux fixture. Faults: instance_host_faults.py."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
@@ -102,78 +103,88 @@ answers request(rid) by response(rid) else response(rid,204,"text/plain","").
     token = secrets.token_hex(32)
     (root/'key').write_text(token)
     before = {str(p): (p.stat().st_mtime_ns,hashlib.sha256(p.read_bytes()).hexdigest()) for p in root.rglob('*') if p.is_file() and 'artifact' in p.parts}
-    with socket.socket() as reserve:
-        reserve.bind(('127.0.0.1',0))
-        port = reserve.getsockname()[1]
-    log = open(root/'host.log','w+')
-    process = subprocess.Popen([OL,'instances',str(manifest),'--sandbox','--strict','--port',str(port),
-        '--key-file',str(root/'key'),'--max-warm','2','--idle-seconds','2',*LIMITS],env=ENV,stdout=log,stderr=subprocess.STDOUT)
-    def request(name, path='/', method='GET', tenant=None, key=None):
-        conn = http.client.HTTPConnection('127.0.0.1',port,timeout=10)
-        conn.request(method,path,headers={'X-OL-Key':token if key is None else key,'X-OL-Deployment':name,'X-OL-Tenant':tenant or 'tenant-'+name})
-        reply=conn.getresponse()
-        result=reply.status,reply.read().decode()
-        conn.close()
-        return result
-    try:
-        for _ in range(80):
-            try:
-                if request('a',key='invalid')[0] == 403:
-                    break
-            except OSError:
-                time.sleep(.1)
-        else:
+    for shared in (False, True):
+        with socket.socket() as reserve:
+            reserve.bind(('127.0.0.1',0))
+            port = reserve.getsockname()[1]
+        log = open(root/f'host-{shared}.log','w+')
+        process = subprocess.Popen([OL,'instances',str(manifest),'--sandbox','--strict','--port',str(port),
+            '--key-file',str(root/'key'),'--max-warm','2','--idle-seconds','2',*LIMITS,*(['--shared-process'] if shared else [])],env=ENV,stdout=log,stderr=subprocess.STDOUT)
+        def request(name, path='/', method='GET', tenant=None, key=None):
+            conn = http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+            conn.request(method,path,headers={'X-OL-Key':token if key is None else key,'X-OL-Deployment':name,'X-OL-Tenant':tenant or 'tenant-'+name})
+            reply=conn.getresponse()
+            result=reply.status,reply.read().decode()
+            conn.close()
+            return result
+        try:
+            for _ in range(80):
+                try:
+                    if request('a',key='invalid')[0] == 403:
+                        break
+                except OSError:
+                    time.sleep(.1)
+            else:
+                log.flush();log.seek(0)
+                raise AssertionError('Host did not start: '+log.read())
+            require(request('a',tenant='tenant-b')[0] == 404,'Cross-tenant selector accepted')
+            status,body=request('page')
+            require(status==200 and 'safe &lt;OL&gt;' in body,'Cached native page failed or escaped incorrectly')
+            for name,n in [('a',3),('b',7),('c',11)]:
+                require(request(name)==(200,'0'),'Fresh instance failed: '+name)
+                for _ in range(n):
+                    require(request(name,'/increment','POST')[0]==204,'Mutation failed')
+            for name,n in [('a',3),('b',7),('c',11)]:
+                require(request(name)==(200,str(n)),'LRU eviction lost or crossed state')
+            require(request('trap')==(200,'0'),'Trap instance did not start')
+            require(request('trap','/overflow','POST')[0]==503,'Wasm trap fell back to the reference evaluator')
+            status=json.loads(request('trap','/_ol/instance-status')[1])
+            require(status['failed'] and not status['resident'],'Trapped instance was not stopped')
+            require(request('a')==(200,'3'),'Trap stopped or changed a neighbouring instance')
+            # The failed tick was not committed; the next request wakes the instance from
+            # its last committed state, as often as it takes.
+            for _ in range(3):
+                require(request('trap')==(200,'0'),'A trapped instance did not come back')
+                require(not json.loads(request('trap','/_ol/instance-status')[1])['failed'],'A recovered instance is marked failed')
+                require(request('trap','/overflow','POST')[0]==503,'The second trap was not one')
+            require(request('a','/secret')==(204,''),'Operator credential reached OL inputs')
+            require(request('pair','/bump','POST')[0]==204 and request('pair')==(200,'1 2'),'Two-relation state was not written')
+            time.sleep(2.8)
+            status=json.loads(request('pair','/_ol/instance-status')[1])
+            # Eviction frees the instance but keeps its program and native module
+            # loaded for the next wake.
+            require(not status['resident'] and status['loaded'],'Idle eviction dropped the loaded program: '+json.dumps(status))
+            require(request('pair')==(200,'1 2'),'An instance with facts in two state relations did not reload after eviction')
             log.flush();log.seek(0)
-            raise AssertionError('Host did not start: '+log.read())
-        require(request('a',tenant='tenant-b')[0] == 404,'Cross-tenant selector accepted')
-        status,body=request('page')
-        require(status==200 and 'safe &lt;OL&gt;' in body,'Cached native page failed or escaped incorrectly')
-        for name,n in [('a',3),('b',7),('c',11)]:
-            require(request(name)==(200,'0'),'Fresh instance failed: '+name)
-            for _ in range(n):
-                require(request(name,'/increment','POST')[0]==204,'Mutation failed')
-        for name,n in [('a',3),('b',7),('c',11)]:
-            require(request(name)==(200,str(n)),'LRU eviction lost or crossed state')
-        require(request('trap')==(200,'0'),'Trap instance did not start')
-        require(request('trap','/overflow','POST')[0]==503,'Wasm trap fell back to the reference evaluator')
-        status=json.loads(request('trap','/_ol/instance-status')[1])
-        require(status['failed'] and not status['resident'],'Trapped instance was not stopped')
-        require(request('a')==(200,'3'),'Trap stopped or changed a neighbouring instance')
-        require(request('a','/secret')==(204,''),'Operator credential reached OL inputs')
-        require(request('pair','/bump','POST')[0]==204 and request('pair')==(200,'1 2'),'Two-relation state was not written')
-        time.sleep(2.8)
-        status=json.loads(request('pair','/_ol/instance-status')[1])
-        # Eviction frees the instance but keeps its program and native module
-        # loaded for the next wake.
-        require(not status['resident'] and status['loaded'],'Idle eviction dropped the loaded program: '+json.dumps(status))
-        require(request('pair')==(200,'1 2'),'An instance with facts in two state relations did not reload after eviction')
-        log.flush();log.seek(0)
-        require(log.read().count('instance awake: pair (program kept loaded')==1,'Waking an evicted instance read its program from disk again')
-        # A replaced admitted artifact is read again, never served from memory.
-        admitted=pair/'artifact'/'program.admitted'
-        stamp=admitted.stat()
-        os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns+1_000_000_000))
-        time.sleep(2.8)
-        require(request('pair')==(200,'1 2'),'Instance did not wake after its artifact changed on disk')
-        os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
-        log.flush();log.seek(0)
-        require(log.read().count('instance awake: pair (program loaded from disk')==2,'A changed admitted artifact was not loaded again')
-        require(not json.loads(request('pair','/_ol/instance-status')[1])['failed'],'Reloaded two-relation instance is marked failed')
-        log.flush();log.seek(0)
-        require('instance idle:' in log.read(),'Idle instance was not evicted')
-        started = time.perf_counter()
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            replies=list(pool.map(lambda _:request('a'),range(8)))
-        require(all(r==(200,'3') for r in replies),'Concurrent cached wake failed')
-        elapsed=round((time.perf_counter()-started)*1000,1)
-        after={str(p):(p.stat().st_mtime_ns,hashlib.sha256(p.read_bytes()).hexdigest()) for p in root.rglob('*') if p.is_file() and 'artifact' in p.parts}
-        require(before==after,'Pool rewrote compiled artifacts')
-        require(not Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().strip(),'Host spawned per-app child processes')
-        print(json.dumps({'result':'PASS shared-process HTTP, tenant selector, LRU/idle reload, state isolation, key stripping, immutable caches','pid':process.pid,'concurrent_cold_batch_ms':elapsed}))
-    finally:
-        process.terminate()
-        process.wait(timeout=10)
-        log.close()
+            require(log.read().count('instance awake: pair (program kept loaded')==1,'Waking an evicted instance read its program from disk again')
+            # A replaced admitted artifact is read again, never served from memory.
+            admitted=pair/'artifact'/'program.admitted'
+            stamp=admitted.stat()
+            os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns+1_000_000_000))
+            time.sleep(2.8)
+            require(request('pair')==(200,'1 2'),'Instance did not wake after its artifact changed on disk')
+            os.utime(admitted,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+            log.flush();log.seek(0)
+            require(log.read().count('instance awake: pair (program loaded from disk')==2,'A changed admitted artifact was not loaded again')
+            require(not json.loads(request('pair','/_ol/instance-status')[1])['failed'],'Reloaded two-relation instance is marked failed')
+            log.flush();log.seek(0)
+            require('instance idle:' in log.read(),'Idle instance was not evicted')
+            started = time.perf_counter()
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                replies=list(pool.map(lambda _:request('a'),range(8)))
+            require(all(r==(200,'3') for r in replies),'Concurrent cached wake failed')
+            elapsed=round((time.perf_counter()-started)*1000,1)
+            after={str(p):(p.stat().st_mtime_ns,hashlib.sha256(p.read_bytes()).hexdigest()) for p in root.rglob('*') if p.is_file() and 'artifact' in p.parts}
+            require(before==after,'Pool rewrote compiled artifacts')
+            children=len(Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().split())
+            require(children==0 if shared else 1<=children<=2,f'{children} worker processes, with --max-warm 2 and shared={shared}')
+            print(json.dumps({'result':'PASS '+('shared-process' if shared else 'process-per-program')+' HTTP, tenant selector, LRU/idle reload, state isolation, key stripping, immutable caches','pid':process.pid,'concurrent_cold_batch_ms':elapsed}))
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+            log.close()
+            for database in root.glob('*/state.sqlite*'):
+                database.unlink()
 
     # Standalone --sandbox also uses Wasm without environment switches.
     # Inheriting OL_GEN=check must not re-enable reference execution.

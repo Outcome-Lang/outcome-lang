@@ -1318,6 +1318,9 @@ let theorem_module (w : C.wasm_program) : (string * C.ty list list * C.ty list l
       Ok (b, w.C.wp_ins, w.C.wp_sts, w.C.wp_outs @ w.C.wp_sts @ w.C.wp_sts)
   | None -> Error "the encoder refuses the module"
 
+(* what names this build of the compiler in a cache key ([Sys_error]: nothing does) *)
+let executable = ref (fun () -> Digest.file Sys.executable_name)
+
 let compile_carried ?cache_dir ?theorem ?sts p k =
   (* Cache directories are operator-owned admission artifacts, never uploads.
      Both stages survive instance/process teardown: emitted Wasm and Cranelift. *)
@@ -1341,7 +1344,7 @@ let compile_carried ?cache_dir ?theorem ?sts p k =
           |> List.sort compare in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         (* no key (the executable cannot be read): no cache *)
-        let name = match Digest.file Sys.executable_name with
+        let name = match !executable () with
           | exe -> Some (sha (Marshal.to_string (exe, Wasmrt.version, options, p, k, theorem <> None) []) ^ ".wasm-cd")
           | exception Sys_error _ -> None in
         (* The emitted module and its schemas, in the proved codec (Cdio:

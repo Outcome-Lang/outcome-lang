@@ -23,8 +23,11 @@ let read f =
     (fun () -> really_input_string ic (in_channel_length ic))
 let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let file_hash f = hash (read f)
-let compiler_digest = lazy (file_hash Sys.executable_name)
-let compiler () = Lazy.force compiler_digest
+let compiler () = match Lazy.force Proofcache.build with
+  | Some digest -> digest
+  | None -> raise (Sys_error "cannot read this executable")
+(* one hash of the executable for every use of it *)
+let () = Girwasm.executable := compiler
 let magic = "OL-ADMITTED-4\n"
 let limit = 256 * 1024 * 1024
 
