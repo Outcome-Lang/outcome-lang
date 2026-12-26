@@ -98,14 +98,14 @@ opam exec --switch=ol -- dune build --root runtime bin/ol.exe certificate/olveri
 
 ### Enabling Wasmtime (Sandbox & Certified Wasm Execution)
 
-By default `ol` compiles cleanly without Wasmtime (linking stub bindings that report Wasmtime unavailable). To enable `--sandbox` execution and `--cert FILE.wasm` execution, point `WASMTIME_DIR` at the pinned Wasmtime C API (v37.0.3):
+By default `ol` compiles cleanly without Wasmtime (linking stub bindings that report Wasmtime unavailable). To enable `--sandbox` execution and `--cert FILE.wasm` execution, point `WASMTIME_DIR` at the pinned Wasmtime C API (v48.0.12):
 
 - **Windows**:
   ```powershell
   $env:WASMTIME_DIR = & .\scripts\setup-wasmtime-windows.ps1
   opam exec --switch=ol -- dune build --root runtime bin/ol.exe certificate/olverify.exe
   ```
-- **Linux / macOS**: Download the matching `wasmtime-v37.0.3-<arch>-<os>-c-api.tar.xz` release from Bytecode Alliance, extract it, and set `WASMTIME_DIR=/path/to/wasmtime-v37.0.3-...` before running `dune build --root runtime`.
+- **Linux / macOS**: Download the matching `wasmtime-v48.0.12-<arch>-<os>-c-api.tar.xz` release from Bytecode Alliance, extract it, and set `WASMTIME_DIR=/path/to/wasmtime-v48.0.12-...` before running `dune build --root runtime`.
 
 ### Building the Native Desktop Host (`ol-desktop`)
 

@@ -102,7 +102,7 @@ jobs:
       - name: Install pinned Wasmtime C API (macOS arm64)
         run: |
           wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
-          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          wt_sha="68d78134443917d4b57c32c5c899f48a78d0c0916c82f12e448ee52ada45876d"
           release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
