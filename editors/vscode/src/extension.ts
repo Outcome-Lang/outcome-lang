@@ -87,13 +87,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.window.showErrorMessage(plan.error);
         return;
       }
-      // a task rather than a terminal's shell: the process gets its arguments as they are
-      const name = `ol run ${path.basename(file)}`;
-      const task = new vscode.Task(
-        { type: "process" }, vscode.workspace.workspaceFolders ? vscode.TaskScope.Workspace : vscode.TaskScope.Global, name, "outcome-lang",
-        new vscode.ProcessExecution(plan.command, plan.args, { cwd: plan.cwd, env: plan.env }));
-      task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated };
-      await vscode.tasks.executeTask(task);
+      // the terminal's own process, in place of a shell: it gets its arguments as they are
+      const term = vscode.window.createTerminal({
+        name: `ol run ${path.basename(file)}`, shellPath: plan.command, shellArgs: plan.args, cwd: plan.cwd, env: plan.env,
+      });
+      term.show();
     }),
   );
 }
