@@ -16,7 +16,8 @@
      ol run FILE ... --record LOG     also record every event to LOG
      ol run FILE ... --metrics        GET /_ol/metrics (Prometheus text), to clients on this machine
      ol gen ts FILE [OUT.ts]          a typed TypeScript client for the server FILE
-     ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 ol run FILE runs it)
+     ol build FILE OUT.olapp|OUT.olc [OPTIONS]
+  ol gen wasm FILE [OUT.wasm]      the Wasm backend's module of FILE's tick (OL_GEN=1 ol run FILE runs it)
                                       also writes OUT.wasm.olcert for independent verification
      ol verify OUT.wasm               verify its certificate without the OL source
      ol run FILE ... --workers N      run up to N ticks at once (default: the cores, at most 8;
@@ -948,6 +949,78 @@ let () =
         Option.iter (fun dir -> refuse_failure (fun () ->
           Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs)) (emit rest)
       end)
+  | _ :: "build" :: file :: out :: rest ->
+      validate_flags ~cmd:"ol build"
+        ~bool_flags:[ "--strict"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
+        ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb" ]
+        rest;
+      (* a desktop app: compiled and proved here, once; the native host only runs it *)
+      let p = compile file in
+      summary ~cache:!cache_note p;
+      (* the host has no run-time monitors: every outcome must be proved *)
+      strict file p;
+      if Filename.check_suffix out ".olc" then begin
+        (* a program a host runs beside an app (the renderer, runtime/olr):
+           compiled and proved, written as a browser's client program is *)
+        let oc = open_out_bin out in
+        output_string oc (Olart.encode (Server.client_artifact p));
+        close_out oc;
+        Printf.printf "wrote %s\n" out;
+        exit 0
+      end;
+      let name, page, icon =
+        match p.Elab.desktop with
+        | Some d -> d
+        | None ->
+            Printf.eprintf "%s: not a desktop app (declare desktop \"name\" page \"shell.html\".)
+" file;
+            exit 1
+      in
+      let dir = Filename.dirname file in
+      let asset f =
+        let path = Filename.concat dir f in
+        try read_file path with Sys_error _ -> Printf.eprintf "%s: missing %s
+" file path; exit 1
+      in
+      (* the program its terminals run: compiled and proved here too *)
+      let terminal =
+        match p.Elab.terminal with
+        | None -> None
+        | Some f ->
+            let path =
+              if String.length f > 4 && String.sub f 0 4 = "std/" then
+                Filename.concat (Elab.std_dir ()) (String.sub f 4 (String.length f - 4))
+              else if Filename.is_relative f then Filename.concat dir f
+              else f
+            in
+            if not (Sys.file_exists path) then (Printf.eprintf "%s: missing %s\n" file path; exit 1);
+            let tp = compile path in
+            summary ~cache:!cache_note tp;
+            strict path tp;
+            Some (Server.client_artifact tp)
+      in
+      let app =
+        { Olart.app_name = name; client = Server.client_artifact p; page = asset page; terminal;
+          icon = (match icon with Some f -> asset f | None -> "");
+          widgets = List.map (fun w -> (w, asset w)) p.Elab.widgets;
+          state_props =
+            List.filter
+              (fun (r, (pr : Oc_core.prop)) ->
+                Oc_core.pf_pure pr.Oc_core.pbody
+                && (match List.assoc_opt r p.Elab.rels with Some ri -> ri.Elab.role = Ast.RState | None -> false))
+              p.Elab.props;
+          state_keys = p.Elab.state_keys;
+          stored = p.Elab.stored;
+          stored_props = List.filter (fun (r, _) -> List.mem_assoc r p.Elab.stored) p.Elab.contracts;
+          stored_keys = p.Elab.stored_keys;
+          transient = p.Elab.transients }
+      in
+      let oc = open_out_bin out in
+      output_string oc (Olart.encode_app app);
+      close_out oc;
+      Printf.printf "wrote %s: desktop app %S (%d widgets); run it with ol-desktop %s
+" out name
+        (List.length app.Olart.widgets) out
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
       validate_flags ~cmd:"ol gen wasm"

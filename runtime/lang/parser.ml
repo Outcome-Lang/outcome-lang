@@ -1027,6 +1027,42 @@ let rec parse_decl s =
           ignore (end_decl s p);
           DUse (f, p)
       | _ -> assert false)
+  | IDENT "desktop" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      (* [desktop "name" page "shell.html".] *)
+      advance s;
+      match peek s with
+      | STRING name -> (
+          advance s;
+          (match peek s with
+           | IDENT "page" -> advance s
+           | t -> error (pos s) "expected page \"FILE.html\" (the app's page shell) but found %s" (show_token t));
+          match peek s with
+          | STRING f -> (
+              advance s;
+              (* optionally its icon: icon "FILE.png" *)
+              match peek s with
+              | IDENT "icon" -> (
+                  advance s;
+                  match peek s with
+                  | STRING i ->
+                      advance s;
+                      ignore (end_decl s p);
+                      DDesktop (name, f, Some i, p)
+                  | t -> error (pos s) "expected the icon's file name (a PNG, a string) but found %s" (show_token t))
+              | _ ->
+                  ignore (end_decl s p);
+                  DDesktop (name, f, None, p))
+          | t -> error (pos s) "expected the page shell's file name (a string) but found %s" (show_token t))
+      | _ -> assert false)
+  | IDENT "terminal" when (match peek2 s with STRING _ -> true | _ -> false) -> (
+      (* [terminal "std/term.ol".] *)
+      advance s;
+      match peek s with
+      | STRING f ->
+          advance s;
+          ignore (end_decl s p);
+          DTerminal (f, p)
+      | _ -> assert false)
   | IDENT "param" when (match peek2 s with IDENT _ -> true | _ -> false) ->
       advance s;
       let name = ident s in
@@ -1349,6 +1385,11 @@ let rec parse_decl s =
       let r = ident s in
       expect_sym s ".";
       if k = "keep" then DKeep (r, p) else DRebuild (r, p)
+  | IDENT "transient" when (match peek2 s with IDENT _ -> true | _ -> false) ->
+      advance s;
+      let r = ident s in
+      expect_sym s ".";
+      DTransient (r, p)
   | IDENT "prefer" when (match peek2 s with IDENT ("delete" | "update") -> true | _ -> false) ->
       advance s;
       let k = ident s in
@@ -1733,7 +1774,7 @@ and relation_block s (name : string) (cols : string list) : decl list =
     if fst sub.toks.(sub.i) <> EOF then
       error (snd sub.toks.(sub.i)) "unexpected %s in %s's block" (show_token (fst sub.toks.(sub.i))) name;
     let rec allowed = function
-      | DKey _ | DKeep _ | DRebuild _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _
+      | DKey _ | DKeep _ | DRebuild _ | DTransient _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _
       | DAnswers _ | DAnswersElse _ | DProp _ | DInit _ -> true
       | DChecked (d, _) -> allowed d
       | _ -> false
@@ -1771,7 +1812,7 @@ and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
       c :: relation_item name cols q rest
   | ((IDENT "checked", _) as c) :: rest ->
       (c :: nm :: sym "(" :: col_toks) @ (sym ")" :: sym "=>" :: rest)
-  | ((IDENT ("keep" | "rebuild" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
+  | ((IDENT ("keep" | "rebuild" | "transient" | "limit" | "share" | "partition"), _) as k) :: rest -> k :: nm :: rest
   | ((IDENT "prefer", _) as k) :: kind :: rest -> k :: kind :: nm :: rest
   | ((IDENT "own", _) as k) :: (((SYM "(", _) :: _) as rest) -> k :: nm :: rest
   | ((IDENT "own", _) as k) :: ((KW "by", _) :: _ :: (SYM "(", _) :: inner as rest) ->

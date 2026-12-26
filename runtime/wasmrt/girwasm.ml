@@ -287,6 +287,13 @@ let blib : C.prim_lib =
            | None -> None)
       | _ -> blib.C.pl_inst pr ats) }
 
+let blib : C.prim_lib =
+  if proved_only then blib else
+    { blib with C.pl_inst = (fun p args ->
+        match blib.C.pl_inst p args with
+        | Some _ as found -> found
+        | None -> Desktop_prims.instance p args) }
+
 (* [PTabEq] ([GirSkipW.genw]'s head flags) is answered by the libraries
    themselves: WasmLib.st_inst's entry WasmPrimTabEq.tabeq_st, proved
    (inst_ok and inst_okF), in mixed_lib and the proved-only libraries. *)
@@ -2220,7 +2227,8 @@ let with_extrema ?cache_dir p fuel k ordinary =
   if not extrema_on then ordinary () else with_extrema_using ~pages:page_on
     ~build:(fun ~sts q m -> compile_carried ?cache_dir ~sts q m) p fuel k ordinary
 
-(* Share the incremental codec selection for delta/aggregate/page modes. *)
+(* Share the incremental codec selection between native admission and portable
+   desktop packaging. The latter needs the emitted bytes and their actual schemas. *)
 let select_delta ~pages ~aggregates ~aggregate ~overlay p fuel =
   match (if aggregates && C.saggs p <> [] then C.gmode fuel p (if pages then C.KAK else C.KA) else None) with
   | Some (k, _) ->
@@ -2233,6 +2241,17 @@ let select_delta ~pages ~aggregates ~aggregate ~overlay p fuel =
           match C.gendo fuel p with
           | Some k -> overlay false k
           | None -> Error "no overlay code for this program (GirDeltaOrder.gendo)"
+
+let desktop_delta_module p fuel =
+  let build ~sts = carried_module ~sts in
+  let ordinary ?sts q k =
+    let* bytes = carried_module ?sts q k in
+    Ok (k, bytes, None, false) in
+  let extrema = with_extrema_using ~pages:true ~build p fuel in
+  select_delta ~pages:true ~aggregates:true p fuel
+    ~aggregate:(fun sts k -> extrema k (fun () -> ordinary ?sts (C.genda_prog p) k))
+    ~overlay:(fun _ k -> extrema k (fun () -> with_access_using ~pages:true ~build p fuel k
+      (fun () -> ordinary (C.gendo_prog p) k)))
 
 let instantiate_prepared ?sandbox ?fault ?max_memory (_, compiled, adapter, proved) =
   let* instance = instantiate_carried ?sandbox ?fault ?max_memory ~proved compiled in

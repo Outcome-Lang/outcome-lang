@@ -42,7 +42,7 @@
 ; the Wasm backend's tick: compile (proved), encode, run, through the codec
 (library
  (name girwasm)
- (modules girwasm reachcache structured_codegen generated_codegen local_alloc delta_plan access_indexes)
+ (modules girwasm reachcache desktop_prims structured_codegen generated_codegen local_alloc delta_plan access_indexes)
  (libraries wasmrt wasmio wasmsym oc_core olcodec gir_hook unix digestif.c))
 
 (rule
