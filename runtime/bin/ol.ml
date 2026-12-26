@@ -103,9 +103,9 @@ let apply_fixes file (fixes : (Ast.pos * string) list) =
         String.sub s 0 o ^ text ^ String.sub s o (String.length s - o))
       src sorted
   in
-  let oc = open_out_bin file in
-  output_string oc out;
-  close_out oc;
+  (* beside the file and renamed: a stop halfway leaves the source as it was *)
+  let real = Unix.realpath file in
+  Proofcache.replace_file ~perm:((Unix.stat real).Unix.st_perm) real out;
   List.iter
     (fun ((p : Ast.pos), text) ->
       let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in

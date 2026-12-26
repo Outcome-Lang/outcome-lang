@@ -3,6 +3,7 @@ file and the program then compiles, with the property proved.
 
 usage: python3 fix_cli.py OL_EXE"""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,21 @@ with tempfile.TemporaryDirectory() as d:
         fail("--fix did not fix the rule:\n" + r.stdout + r.stderr + "\n" + text)
     if "checked" in text:
         fail("--fix without --stopgap added an input contract:\n" + text)
+
+    # the fixed text is written beside the file and renamed, so a stop halfway cannot
+    # leave half a program: another name of the old file still has the old text
+    if os.name == "posix":
+        f = Path(d) / "whole.ol"
+        f.write_text(SRC)
+        f.chmod(0o640)
+        os.link(f, Path(d) / "whole.before")
+        link = Path(d) / "whole.link.ol"
+        link.symlink_to(f)
+        r = check(link, "--fix")
+        if r.returncode != 0 or f.read_text() == SRC or not link.is_symlink() or f.stat().st_mode & 0o777 != 0o640:
+            fail("--fix through a link:\n" + r.stdout + r.stderr)
+        if (Path(d) / "whole.before").read_text() != SRC:
+            fail("--fix wrote into the source in place")
 
     # --fix --stopgap: an input contract, no rule changed, and the property proved
     f = Path(d) / "stopgap.ol"
