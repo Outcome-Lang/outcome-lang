@@ -2737,7 +2737,9 @@ except the fields from the contract alone:
 - secrets: `secret ANSWER_KEY` is the environment variable `ANSWER_KEY` of `ol run`. The
   port adds it to the request, so the program never sees it. A contract with a secret
   has an `https://` URL, or one on this machine (`http://localhost`, `127.0.0.1` or
-  `[::1]`); `OL_NET_ALLOW_HTTP_SECRETS=1` allows `http://` elsewhere, for tests. A secret
+  `[::1]`); `OL_NET_ALLOW_HTTP_SECRETS`, set when compiling and when
+  running, names other hosts that may be reached over `http://`, separated by commas (a
+  private name the platform itself answers, such as `processor.internal`); `1` is any. A secret
   whose value no header can carry (a line end left in the variable) gives status 0 and an
   error that names the variable, not its value.
 

@@ -343,6 +343,12 @@ tail(rid, "all") :- request(rid, _, "/tail").|}
   ignore (Elab.compile (net {|"http://example.com/x" header "Accept" = "text/plain"|}));
   Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "1";
   ignore (Elab.compile (net {|"http://example.com/x" header "X-Api-Key" = secret KEY|}));
+  (* to the hosts the operator names, and no other *)
+  Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "other.internal, Processor.internal";
+  ignore (Elab.compile (net {|"http://processor.internal/x" header "X-Api-Key" = secret KEY|}));
+  List.iter
+    (fun url -> refused ("a secret to " ^ url) (Printf.sprintf {|%S header "X-Api-Key" = secret KEY|} url) "goes over https://")
+    [ "http://example.com/x"; "http://processor.internal.example.com/x"; "http://processor.internal:8080/x" ];
   Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "";
   (* a secret granted for a host goes there only, in a sandbox or not *)
   let key = net {|"https://example.com/x" header "X-Api-Key" = secret KEY|} in

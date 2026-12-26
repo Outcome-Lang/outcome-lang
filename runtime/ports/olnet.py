@@ -8,7 +8,7 @@ request fact the program sends (its free fields only), it:
 - builds the request from the contract alone: the program never supplies a
   URL, a header or a secret. Secrets (`secret NAME` in a header) are read from
   the environment variable NAME, here, and never enter the program. A secret
-  goes over https only (or to this machine, or with OL_NET_ALLOW_HTTP_SECRETS=1).
+  goes over https only (or to this machine, or to a host OL_NET_ALLOW_HTTP_SECRETS names; 1 is any).
 - sets the headers that frame and route a request (Host, Content-Length, ...)
   itself, and refuses a contract that does.
 - sends the fields, and the contract's fixed fields, as a JSON object (POST,
@@ -351,16 +351,21 @@ def _validate_url_syntax(url):
     return target, host
 
 
+def named(host, variable):
+    """Whether the operator's VARIABLE names this host (as in a URL, with its port), or is 1: every host."""
+    allowed = os.environ.get(variable, "")
+    return allowed == "1" or host in [h.strip().lower() for h in allowed.split(",")]
+
+
 def check_url(url, grants, has_secret=False):
     target, host = _validate_url_syntax(url)
     pinned_addrs = None
     hostname = (target.hostname or "").lower()
-    if (has_secret and target.scheme != "https" and os.environ.get("OL_NET_ALLOW_HTTP_SECRETS") != "1"
+    if (has_secret and target.scheme != "https" and not named(host, "OL_NET_ALLOW_HTTP_SECRETS")
             and (grants is not None or hostname not in ("localhost", "127.0.0.1", "::1"))):
-        raise PermissionError("secrets require an https:// URL (or OL_NET_ALLOW_HTTP_SECRETS=1)")
+        raise PermissionError("secrets require an https:// URL (or OL_NET_ALLOW_HTTP_SECRETS with its host)")
     if grants is not None:
-        allowed = os.environ.get("OL_NET_ALLOW_PRIVATE", "")
-        allow_private = allowed == "1" or host in [h.strip().lower() for h in allowed.split(",")]
+        allow_private = named(host, "OL_NET_ALLOW_PRIVATE")
         if not hostname:
             raise PermissionError("disallowed request URL")
         if not allow_private and (

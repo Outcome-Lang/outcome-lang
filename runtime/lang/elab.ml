@@ -3971,7 +3971,14 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
         parts)
     n.nheaders;
   (* a secret crosses the network over https only. Plain http is for a service on
-     this machine; the operator can allow it elsewhere, as for the net port *)
+     this machine; the operator can allow it elsewhere, as for the net port: to the
+     hosts of a list (a private address the platform itself answers), or to any *)
+  let allowed_http =
+    match Sys.getenv_opt "OL_NET_ALLOW_HTTP_SECRETS" with
+    | Some "1" -> true
+    | Some hosts -> List.mem host (List.map (fun h -> String.lowercase_ascii (String.trim h)) (String.split_on_char ',' hosts))
+    | None -> false
+  in
   let this_machine =
     let name =
       match String.rindex_opt host ':' with
@@ -3983,8 +3990,12 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   in
   if has_prefix "http://" n.nurl && (not this_machine)
      && List.exists (fun (_, parts) -> List.exists (function NSecret _ -> true | NLit _ -> false) parts) n.nheaders
-     && Sys.getenv_opt "OL_NET_ALLOW_HTTP_SECRETS" <> Some "1"
-  then error n.npos "a request that carries a secret goes over https:// (http:// is for this machine: localhost)";
+     && not allowed_http
+  then
+    error n.npos
+      "a request that carries a secret goes over https:// (http:// is for this machine: localhost). If %s is a private \
+       address that never crosses a network, say so with OL_NET_ALLOW_HTTP_SECRETS=%s"
+      host host;
   (* The net port sets the headers that frame and route a request. With Host, a
      request (and its secret) would reach another site behind the same address.
      Some servers read a _ in a name as a -. *)

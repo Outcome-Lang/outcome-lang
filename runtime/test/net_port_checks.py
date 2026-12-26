@@ -396,11 +396,15 @@ class NetPortChecks(unittest.TestCase):
         self.assertEqual(self.ask(c, [b"q"], None, {"KEY": "k"})[0], 0)
         self.assertEqual(self.ask(self.contract("http://localhost.evil.example/"), [b"q"], None, {"KEY": "k"})[0], 0)
         for url, env in [("http://localhost:8799/ask", {}), ("http://127.0.0.1/ask", {}), ("http://[::1]:8799/ask", {}),
-                         ("http://api.example/ask", {"OL_NET_ALLOW_HTTP_SECRETS": "1"})]:
+                         ("http://api.example/ask", {"OL_NET_ALLOW_HTTP_SECRETS": "1"}),
+                         ("http://api.example/ask", {"OL_NET_ALLOW_HTTP_SECRETS": "other.example, API.example"})]:
             with self.subTest(url=url), patch.dict(net.os.environ, dict(env, KEY="k"), clear=True):
                 secrets = []
                 req = net.prepare("ask", self.contract(url), [b"q"], None, secrets)
                 self.assertEqual((req.get_header("Authorization"), secrets), ("Bearer k", [b"k"]))
+
+        with patch.dict(net.os.environ, {"OL_NET_ALLOW_HTTP_SECRETS": "other.example,api.example:8080"}):
+            self.assertEqual(self.ask(c, [b"q"], None, {"KEY": "k"})[0], 0)
 
     def test_a_hole_of_no_field_is_status_zero(self):
         status, body = self.ask(dict(self.contract(), headers=[], body='{"a":{{q}},"b":{{nope}}}'), [b"q"])
