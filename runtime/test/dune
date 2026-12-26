@@ -427,3 +427,18 @@
  (name expansion_checks)
  (modules expansion_checks)
  (libraries oc_core ollang zarith unix))
+
+; The trusted Wasm host against hostile modules and cache files: native code is read
+; back only after its digest holds, modules are measured, instances and decodes limited.
+(test
+ (name wasm_limits)
+ (modules wasm_limits)
+ (libraries oc_core unix wasmrt wasmio gir_hook))
+
+; An instance is used only by the domain that made it (needs OCaml 5).
+(test
+ (name wasm_limits_domain)
+ (modules wasm_limits_domain)
+ (enabled_if (>= %{ocaml_version} 5.0))
+ (build_if (>= %{ocaml_version} 5.0))
+ (libraries wasmrt))

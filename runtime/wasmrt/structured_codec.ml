@@ -74,22 +74,22 @@ let encode schemas facts base =
     Some (Bytes.sub_string !data 0 !used)
   with Refused -> None
 
-let decode schemas (view : Wasmrt.view) header =
+(* [budget]: the bytes of memory the decode may read (rows, list and sum
+   cells, string bytes, each counted every time it is read); by default
+   four times the memory. A malformed or hostile graph that names the same bytes
+   again and again runs out and is refused. *)
+let decode ?budget schemas (view : Wasmrt.view) header =
   try
     let length = Bigarray.Array1.dim view in
     let room at n = if at < 0 || n < 0 || at > length - n then raise Refused in
     let byte at = Char.code (Bigarray.Array1.get view at) in
     let word at = room at 4;
       byte at lor (byte (at+1) lsl 8) lor (byte (at+2) lsl 16) lor (byte (at+3) lsl 24) in
-    (* A malformed or aliased graph cannot expand without bound in the host. *)
-    let budget = ref (max 1024 length) in
-    let byte_budget = ref (max (1 lsl 20) (if length <= max_int / 4 then length * 4 else max_int)) in
-    let spend () = decr budget; if !budget < 0 then raise Refused in
-    let spend_bytes n =
-      if n < 0 || n > !byte_budget then raise Refused;
-      byte_budget := !byte_budget - n in
+    (* A malformed graph cannot expand without bound in the host. *)
+    let budget = ref (match budget with Some b -> b | None -> 4 * length + 65536) in
+    let spend n = budget := !budget - n; if !budget < 0 then raise Refused in
     let rec get t at =
-      spend (); room at (size t);
+      spend (1 + size t); room at (size t);
       match t with
       | C.TUnit -> C.VUnit
       | C.TBool -> (match word at with 0 -> C.VBool false | 1 -> C.VBool true | _ -> raise Refused)
@@ -98,8 +98,7 @@ let decode schemas (view : Wasmrt.view) header =
           if n < Int64.of_int min_int || n > Int64.of_int max_int then raise Refused;
           C.VInt (Big_int_Z.big_int_of_int (Int64.to_int n))
       | C.TStr ->
-          let p = word at and n = word (at+4) in room p n;
-          spend_bytes n;
+          let p = word at and n = word (at+4) in room p n; spend n;
           C.VStr (Wasmrt.view_sub view p n)
       | C.TProd (a,b) -> C.VPair (get a at, get b (at + up (align b) (size a)))
       | C.TSum (a,b) ->
@@ -123,6 +122,6 @@ let decode schemas (view : Wasmrt.view) header =
       let p = word (header+8*k) and count = word (header+8*k+4) in
       if width = 0 && count > 1 then raise Refused;
       if width > 0 && count > length / width then raise Refused;
-      room p (count * width);
+      room p (count * width); spend (count * width + 8);
       List.init count (fun r -> List.map (fun (t,o) -> get t (p+r*width+o)) cols)) schemas)
   with Refused -> None

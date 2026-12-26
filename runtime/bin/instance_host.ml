@@ -75,7 +75,7 @@ let load entries max_warm e =
     if List.exists (fun name -> List.mem_assoc name p.Elab.rels) ["clock";"ws_open";"ws_msg";"ws_close"] then
       failwith "clock and socket events are outside the HTTP instance profile";
     if client <> None then failwith "browser sockets are outside the instance HTTP profile";
-    let prepared = match Girwasm.prepare_server ~cache_dir:e.artifact p.prog max_int with
+    let prepared = match Girwasm.prepare_server ~cache_dir:e.artifact ~sandbox:true p.prog max_int with
       | Ok m -> m | Error _ -> failwith "compiled Wasm could not load" in
     let start () = match Girwasm.register_prepared ~sandbox:true ~max_memory prepared with
       | Ok () -> () | Error _ -> failwith "compiled Wasm could not load" in

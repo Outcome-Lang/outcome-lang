@@ -11,16 +11,17 @@ module C = Oc_core
 module Structured_codec = Structured_codec
 let structured = Structured_codec.structured
 
-(* the instance's memory as the codec's [getb] (the byte at an address, or
-   256 outside memory): a view of the memory itself, used at once (before
-   any other call into the instance) *)
-let getter (i : Wasmrt.inst) : int -> int =
-  let v = Wasmrt.view i in
-  let n = Bigarray.Array1.dim v in
-  fun a ->
-    (* Keep [i] reachable for the lifetime of the view closure. *)
-    ignore (Sys.opaque_identity i);
-    if a >= 0 && a < n then Char.code (Bigarray.Array1.unsafe_get v a) else 256
+(* What one decode of an instance's output may read, in bytes of the memory
+   it reads: rows (with a little for each, since a row costs the host more
+   than its bytes) and string bytes, each counted every time it is read. The
+   module chose every pointer and count, so nothing stops a header from
+   naming the same megabyte as the string of a million rows; an honest image
+   reads each of its bytes about once. By default the host's work is bounded
+   by a multiple of the instance's memory; a sandbox passes a tighter budget
+   (girwasm.ml). Past it the decode refuses (None: a bail), as for any
+   malformed image. *)
+let default_budget (n : int) : int = (1 lsl 20) + (if n <= max_int / 16 then 8 * n else max_int / 2)
+let row_cost = 8
 
 (* [write_rels i schemas facts base]: the relations' image (header of
    (ptr, count) pairs, then each relation) written at [base]; its length, or
@@ -30,19 +31,26 @@ let write_rels i schemas facts base =
   | Some s when Wasmrt.mem_reserve i (base + String.length s) && Wasmrt.write i base s -> Some (String.length s)
   | _ -> None
 (* the relations whose header is at [hdr] (as a module returns its outputs) *)
-let read_rels (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value list list list option =
+let read_rels ?budget (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value list list list option =
+  (* the view is used at once, before any other call into the instance,
+     and does not leave this function *)
   let v = Wasmrt.view i in
   let n = Bigarray.Array1.dim v in
-  let byte_budget = ref (max (1 lsl 20) (if n <= max_int / 4 then n * 4 else max_int)) in
+  let left = ref (match budget with Some b -> b | None -> default_budget n) in
   let b a = Char.code (Bigarray.Array1.unsafe_get v a) in
-  (* [getw]: the same memory, 4 bytes at a time (2^32 when one is outside,
-     where [getter] gives 256); [gets]: in bulk (None exactly when a byte of
-     it is outside or the cumulative decoded-byte budget is exceeded) *)
-  let getw a = if a >= 0 && a + 4 <= n then b a lor (b (a + 1) lsl 8) lor (b (a + 2) lsl 16) lor (b (a + 3) lsl 24) else 1 lsl 32 in
+  (* the codec's [getb]: the byte at an address, 256 outside memory;
+     [getw]: the same memory, 4 bytes at a time (2^32 when one is outside);
+     [gets]: in bulk (None exactly when a byte of it is outside). Once the
+     budget is spent every read answers "outside", which the proved decoder
+     refuses. *)
+  let getb a = if a >= 0 && a < n && (decr left; !left >= 0) then b a else 256 in
+  let getw a =
+    if a >= 0 && a + 4 <= n && (left := !left - 4; !left >= 0)
+    then b a lor (b (a + 1) lsl 8) lor (b (a + 2) lsl 16) lor (b (a + 3) lsl 24) else 1 lsl 32 in
   let gets a k =
-    if a < 0 || k < 0 || a + k > n || k > !byte_budget then None
+    if a < 0 || k < 0 || a + k > n || k > !left then None
     else begin
-      byte_budget := !byte_budget - k;
+      left := !left - k;
       if k > 256 then Wasmrt.read i a k
       else begin
         let s = Bytes.create k in
@@ -50,7 +58,8 @@ let read_rels (i : Wasmrt.inst) (schemas : C.ty list list) (hdr : int) : C.value
         Some (Bytes.unsafe_to_string s)
       end
     end in
-  let res = C.decode_rels_n (getter i) getw gets schemas hdr in
+  let res = C.decode_rels_n getb getw gets schemas hdr in
+  (* Keep [i] (whose finalizer frees the memory) reachable until here. *)
   ignore (Sys.opaque_identity i);
   res
 
@@ -489,6 +498,10 @@ let rec get_rels budget rc (c : codec) v n k h =
     let l = Array.unsafe_get c k in
     if not l.flat then raise Refused;
     if l.rs = 0 && cnt > 1 then raise Refused;
+    (* the rows are paid for before any is read: a count past the budget
+       allocates nothing *)
+    if cnt > (!budget - 8) / (l.rs + row_cost) then raise Refused;
+    budget := !budget - 8 - cnt * (l.rs + row_cost);
     let r =
       if cnt = 0 then []
       else if l.rs = 0 then [ l.read_row budget rc v n p ]
@@ -499,20 +512,20 @@ let rec get_rels budget rc (c : codec) v n k h =
       end in
     r :: get_rels budget rc c v n (k + 1) (h + 8)
 
-let decode_budget_bytes n = max (1 lsl 20) (if n <= max_int / 4 then n * 4 else max_int)
 
 (* [decode c v h]: [decode_rels_n] on the view (its [getb], [getw] and
    [gets] all read [v], with the same bounds), for the schemas [c] was
    prepared from, at the header [h] *)
-let decode (c : codec) (v : view) (h : int) : C.value list list list option =
-  let n = Bigarray.Array1.dim v in
-  try Some (get_rels (ref (decode_budget_bytes n)) None c v n 0 h) with Refused -> None
+let budget_of budget (v : view) = match budget with Some b -> b | None -> default_budget (Bigarray.Array1.dim v)
+
+let decode ?budget (c : codec) (v : view) (h : int) : C.value list list list option =
+  try Some (get_rels (ref (budget_of budget v)) None c v (Bigarray.Array1.dim v) 0 h) with Refused -> None
 
 (* [decode], its long strings shared with those the previous call with [r]
    returned where the bytes are the same *)
-let decode_reusing (r : reuse) (c : codec) (v : view) (h : int) : C.value list list list option =
+let decode_reusing ?budget (r : reuse) (c : codec) (v : view) (h : int) : C.value list list list option =
   let n = Bigarray.Array1.dim v in
-  r.cur <- []; r.kept <- 0; r.bytes <- 0; r.budget := decode_budget_bytes n;
+  r.cur <- []; r.kept <- 0; r.bytes <- 0; r.budget := budget_of budget v;
   match get_rels r.budget (Some r) c v n 0 h with
   | rows -> r.last <- r.cur; r.cur <- []; Some rows
   | exception Refused -> r.last <- []; r.cur <- []; None
@@ -550,22 +563,22 @@ let write_view c v base facts =
   else write_view ~empty_ok:true c.flat v base facts
 (* the structured encoder itself, for the differential test *)
 let reference_encode = Structured_codec.encode
-let decode c v h =
-  if c.has_struct then Structured_codec.decode c.schemas v h else decode c.flat v h
+let decode ?budget c v h =
+  if c.has_struct then Structured_codec.decode ?budget c.schemas v h else decode ?budget c.flat v h
 type nonrec reuse = reuse
 let reuse = reuse
-let decode_reusing r c v h =
-  if c.has_struct then Structured_codec.decode c.schemas v h else decode_reusing r c.flat v h
+let decode_reusing ?budget r c v h =
+  if c.has_struct then Structured_codec.decode ?budget c.schemas v h else decode_reusing ?budget r c.flat v h
 let write_rels i schemas facts base =
   let encoded = if Structured_codec.structured schemas then Structured_codec.encode schemas facts base
     else C.encode_rels_n schemas facts base in
   match encoded with
   | Some s when Wasmrt.mem_reserve i (base + String.length s) && Wasmrt.write i base s -> Some (String.length s)
   | _ -> None
-let read_rels i schemas header =
+let read_rels ?budget i schemas header =
   if Structured_codec.structured schemas then begin
-    let res = Structured_codec.decode schemas (Wasmrt.view i) header in
+    let res = Structured_codec.decode ?budget schemas (Wasmrt.view i) header in
     ignore (Sys.opaque_identity i);
     res
-  end else read_rels i schemas header
+  end else read_rels ?budget i schemas header
 end

@@ -23,7 +23,21 @@
    recorded kinds. A trap or any error returns None (a bail); the message is
    kept for ol_wasm_last_error. Modules have no imports, so Wasm code never
    calls back into OCaml; the OCaml runtime lock is held during calls (ticks
-   are short). */
+   are short) and released only while a module is compiled.
+
+   Limits (a module is treated as hostile: a compiler bug or a planted
+   file must not take the host down):
+   - the engine accepts only the Wasm features the compiler emits (the MVP,
+     bulk memory, multi-value); every other proposal is off;
+   - every store is limited: one instance, one linear memory of at most
+     max_memory bytes (never unlimited), no tables;
+   - every call has an epoch deadline. If the thread that advances the
+     epoch cannot be started, or the process is a fork()ed child (which
+     does not inherit that thread), every entry point fails: no call ever
+     runs without a working deadline;
+   - an instance belongs to the OCaml domain that made it: a call from
+     another domain is refused (two domains in one store is a data race in
+     wasmtime). */
 
 #define CAML_NAME_SPACE
 #include <string.h>
@@ -52,6 +66,14 @@ static inline void trim_native_heap(void)
   _heapmin();
 #endif
 }
+#include <caml/signals.h>
+#include <caml/version.h>
+#if OCAML_VERSION >= 50000
+#include <caml/domain_state.h>
+#define OL_DOMAIN_ID() ((int) Caml_state->id)
+#else
+#define OL_DOMAIN_ID() 0
+#endif
 
 #ifndef Val_none
 #define Val_none Val_int(0)
@@ -152,6 +174,77 @@ CAMLprim value ol_wasm_view_eq(value vv, value vp, value s)
   return Val_bool(memcmp((uint8_t *) Caml_ba_data_val(vv) + p, String_val(s), l) == 0);
 }
 
+/* ---- who can write a path ---- */
+
+#ifdef _WIN32
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <caml/osdeps.h>
+
+/* this user, the system, the administrators, or Windows' own installer */
+static int operator_sid(PSID sid, PSID me)
+{
+  static const char installer[] = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+  char *name = NULL;
+  int same = 0;
+  if (EqualSid(sid, me) || IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid))
+    return 1;
+  if (ConvertSidToStringSidA(sid, &name)) { same = strcmp(name, installer) == 0; LocalFree(name); }
+  return same;
+}
+
+static int private_path(const wchar_t *path)
+{
+  HANDLE token;
+  union { TOKEN_USER user; char room[256]; } me;
+  DWORD got;
+  PSID owner = NULL;
+  PACL acl = NULL;
+  PSECURITY_DESCRIPTOR sd = NULL;
+  int ok = 0;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+  BOOL known = GetTokenInformation(token, TokenUser, &me, sizeof(me), &got);
+  CloseHandle(token);
+  if (!known) return 0;
+  if (GetNamedSecurityInfoW((LPWSTR) path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                            &owner, NULL, &acl, NULL, &sd) != ERROR_SUCCESS) return 0;
+  /* no list at all lets everyone in */
+  if (owner != NULL && acl != NULL && operator_sid(owner, me.user.User.Sid)) {
+    const ACCESS_MASK writes = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER
+      | GENERIC_WRITE | GENERIC_ALL;
+    ok = 1;
+    for (DWORD k = 0; ok && k < acl->AceCount; k++) {
+      ACE_HEADER *ace;
+      if (!GetAce(acl, k, (void **) &ace)) { ok = 0; break; }
+      if (ace->AceFlags & INHERIT_ONLY_ACE) continue;
+      if (ace->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+      if (ace->AceType != ACCESS_ALLOWED_ACE_TYPE) { ok = 0; break; } /* one this does not read */
+      ACCESS_ALLOWED_ACE *a = (ACCESS_ALLOWED_ACE *) ace;
+      if ((a->Mask & writes) && !operator_sid((PSID) &a->SidStart, me.user.User.Sid)) ok = 0;
+    }
+  }
+  LocalFree(sd);
+  return ok;
+}
+#endif
+
+/* string -> bool: Windows only: the path belongs to this user, the system or
+   the administrators, and its access list lets no one else change it (true
+   elsewhere: wasmrt.ml reads the owner and mode itself) */
+CAMLprim value ol_wasm_private_path(value path)
+{
+#ifdef _WIN32
+  wchar_t *w = caml_stat_strdup_to_utf16(String_val(path));
+  int ok = private_path(w);
+  caml_stat_free(w);
+  return Val_bool(ok);
+#else
+  (void) path;
+  return Val_true;
+#endif
+}
+
 #ifdef HAVE_WASMTIME
 
 #include <wasmtime.h>
@@ -162,14 +255,26 @@ CAMLprim value ol_wasm_view_eq(value vv, value vp, value s)
 #include <pthread.h>
 #include <time.h>
 #endif
+#include <stdlib.h>
 
 /* The process's engine, made once (pthread_once: domains may race), with
    epoch interruption on: a detached thread advances the engine's epoch
    every EPOCH_MS milliseconds, and every call sets its deadline that many
    epochs ahead (ol_wasm_call), so a call running past its time limit traps
-   (a bail) instead of hanging the tick. */
+   (a bail) instead of hanging the tick.
+
+   Without the ticker no deadline ever arrives, so the engine exists only
+   together with a started ticker: when either cannot be made, [engine]
+   stays NULL and get_engine raises, every time. A fork()ed child keeps the
+   engine's memory but not the ticker thread: [ticker_lost] is set in the
+   child (pthread_atfork) and every entry point then refuses. (The runtime
+   does not fork without exec; this is so that a future one fails closed
+   instead of hanging.) OL_WASM_FAULT_TICKER=1 makes the ticker fail to
+   start, for the test of that path (runtime/test/wasm_limits.ml): it can
+   only make the engine unavailable. */
 #define EPOCH_MS 10
 static wasm_engine_t *engine = NULL;
+static volatile int ticker_lost = 0;
 static volatile int64_t g_epoch = 1;
 
 static inline uint64_t load_epoch(void)
@@ -222,28 +327,80 @@ static void *epoch_ticker(void *arg)
 #endif
 }
 
+#ifndef _WIN32
+static void ticker_forked(void) { ticker_lost = 1; }
+#endif
+
 static void make_engine(void)
 {
   wasm_config_t *cfg = wasm_config_new();
+  if (cfg == NULL) return;
   /* Compile one function at a time. Admission builders have bounded memory;
      parallel Cranelift workers multiply their temporary working sets even
      when the container has only one CPU. Generated code is unchanged. */
   wasmtime_config_parallel_compilation_set(cfg, false);
   wasmtime_config_cranelift_opt_level_set(cfg, WASMTIME_OPT_LEVEL_SPEED);
   wasmtime_config_epoch_interruption_set(cfg, true);
-  engine = wasm_engine_new_with_config(cfg); /* takes cfg */
+  /* Only what the compiler emits (oc_core's [instr]: the MVP, memory.copy
+     and memory.fill, block types): a module using anything else does not
+     validate, so the parts of Cranelift and of the runtime behind it are
+     never reached. Dependent proposals are turned off before what they
+     need. Those added since version 37 are set where the header has them. */
+  wasmtime_config_wasm_threads_set(cfg, false);
+  wasmtime_config_wasm_tail_call_set(cfg, false);
+  wasmtime_config_wasm_stack_switching_set(cfg, false);
+#if defined(WASMTIME_VERSION_MAJOR) && WASMTIME_VERSION_MAJOR >= 48
+  wasmtime_config_wasm_exceptions_set(cfg, false);
+  wasmtime_config_wasm_custom_page_sizes_set(cfg, false);
+  wasmtime_config_wasm_branch_hinting_set(cfg, false);
+  wasmtime_config_shared_memory_set(cfg, false);
+#ifdef WASMTIME_FEATURE_COMPONENT_MODEL_ASYNC
+  wasmtime_config_wasm_component_model_async_stackful_set(cfg, false);
+  wasmtime_config_wasm_component_model_more_async_builtins_set(cfg, false);
+  wasmtime_config_wasm_component_model_async_set(cfg, false);
+#endif
+#ifdef WASMTIME_FEATURE_COMPONENT_MODEL
+  wasmtime_config_wasm_component_model_map_set(cfg, false);
+  wasmtime_config_concurrency_support_set(cfg, false);
+  wasmtime_config_wasm_component_model_set(cfg, false);
+#endif
+#endif
+  wasmtime_config_wasm_gc_set(cfg, false);
+  wasmtime_config_wasm_function_references_set(cfg, false);
+  wasmtime_config_wasm_reference_types_set(cfg, false);
+#if defined(WASMTIME_VERSION_MAJOR) && WASMTIME_VERSION_MAJOR >= 48
+  wasmtime_config_gc_support_set(cfg, false);
+#endif
+  wasmtime_config_wasm_relaxed_simd_set(cfg, false);
+  wasmtime_config_wasm_simd_set(cfg, false);
+  wasmtime_config_wasm_multi_memory_set(cfg, false);
+  wasmtime_config_wasm_memory64_set(cfg, false);
+  wasmtime_config_wasm_wide_arithmetic_set(cfg, false);
+  wasmtime_config_wasm_bulk_memory_set(cfg, true);
+  wasmtime_config_wasm_multi_value_set(cfg, true);
+  wasm_engine_t *e = wasm_engine_new_with_config(cfg); /* takes cfg */
+  if (e == NULL) return;
+  const char *fault = getenv("OL_WASM_FAULT_TICKER");
+  int started = 0;
+  engine = e; /* the ticker reads it */
+  if (fault == NULL || fault[0] != '1') {
 #ifdef _WIN32
-  HANDLE ticker = CreateThread(NULL, 0, epoch_ticker, NULL, 0, NULL);
-  if (ticker) CloseHandle(ticker);
-  else { wasm_engine_delete(engine); engine = NULL; }
+    HANDLE ticker = CreateThread(NULL, 0, epoch_ticker, NULL, 0, NULL);
+    if (ticker) { CloseHandle(ticker); started = 1; }
 #else
-  pthread_t t;
-  pthread_attr_t a;
-  pthread_attr_init(&a);
-  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-  int rc = pthread_create(&t, &a, epoch_ticker, NULL);
-  pthread_attr_destroy(&a);
-  if (rc != 0) { wasm_engine_delete(engine); engine = NULL; }
+    pthread_t t;
+    pthread_attr_t a;
+    if (pthread_attr_init(&a) == 0) {
+      if (pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) == 0
+          && pthread_create(&t, &a, epoch_ticker, NULL) == 0)
+        started = 1;
+      pthread_attr_destroy(&a);
+    }
+#endif
+  }
+  if (!started) { engine = NULL; wasm_engine_delete(e); return; }
+#ifndef _WIN32
+  pthread_atfork(NULL, NULL, ticker_forked);
 #endif
 }
 
@@ -252,20 +409,22 @@ static BOOL CALLBACK make_engine_once(PINIT_ONCE once, PVOID parameter, PVOID *c
 {
   (void)once; (void)parameter; (void)context;
   make_engine();
-  return engine != NULL;
+  return TRUE; /* once, whatever the outcome: get_engine checks [engine] */
 }
 #endif
 
+/* the engine, or an OCaml Failure: call it before taking any resource */
 static wasm_engine_t *get_engine(void)
 {
 #ifdef _WIN32
-  if (!InitOnceExecuteOnce(&engine_once, make_engine_once, NULL, NULL))
-    caml_failwith("wasmtime: cannot start epoch timer");
+  InitOnceExecuteOnce(&engine_once, make_engine_once, NULL, NULL);
 #else
   pthread_once(&engine_once, make_engine);
   if (engine == NULL)
     caml_failwith("wasmtime: cannot start epoch timer");
 #endif
+  if (engine == NULL || ticker_lost)
+    caml_failwith("wasmtime: no engine with a running epoch timer (calls would have no time limit)");
   return engine;
 }
 
@@ -327,8 +486,19 @@ CAMLprim value ol_wasm_module_new(value bytes)
   CAMLparam1(bytes);
   CAMLlocal1(m);
   wasmtime_module_t *mod = NULL;
-  wasmtime_error_t *err =
-    wasmtime_module_new(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
+  wasm_engine_t *e = get_engine(); /* may raise: nothing is held yet */
+  size_t n = caml_string_length(bytes);
+  /* Cranelift takes seconds on a large module: compile a copy of the bytes
+     with the runtime lock released, so other OCaml threads and domains (and
+     their collections) go on. Nothing of the OCaml heap is touched in
+     between; the module has no imports, so nothing calls back. */
+  uint8_t *copy = malloc(n ? n : 1);
+  if (copy == NULL) { set_error("compile: ", "out of memory", 13); CAMLreturn(result_error_msg()); }
+  memcpy(copy, String_val(bytes), n);
+  caml_enter_blocking_section();
+  wasmtime_error_t *err = wasmtime_module_new(e, copy, n, &mod);
+  caml_leave_blocking_section();
+  free(copy);
   /* Release Cranelift's temporary native compilation arenas back to the OS. */
   trim_native_heap();
   if (err != NULL) { take_error("compile: ", err); CAMLreturn(result_error_msg()); }
@@ -350,31 +520,25 @@ CAMLprim value ol_wasm_module_serialize(value m)
 }
 
 /* string (an artifact ol_wasm_module_serialize made) -> (module, string)
-   result. wasmtime checks the artifact was made by this version with a
-   compatible configuration; it does not check the code itself, so the
-   cache's files are trusted (wasmrt.ml keys them by a digest of the Wasm
-   bytes and only reads what it wrote, see there). */
-CAMLprim value ol_wasm_module_deserialize(value bytes)
+   result. UNSAFE on any other bytes: wasmtime checks the artifact was made
+   by this version with a compatible configuration, not the machine code in
+   it. The only caller (wasmrt.ml, [Cache]) passes bytes it has read whole
+   from a file it accepts (owner, mode) and whose SHA-256 it has just
+   checked; there is deliberately no variant that maps a file by path
+   (checking a file and then mapping it by name are two different reads). */
+CAMLprim value ol_wasm_module_deserialize(value bytes, value voff)
 {
-  CAMLparam1(bytes);
+  CAMLparam2(bytes, voff);
   CAMLlocal1(m);
   wasmtime_module_t *mod = NULL;
+  wasm_engine_t *e = get_engine(); /* may raise: nothing is held yet */
+  intnat off = Long_val(voff);
+  size_t n = caml_string_length(bytes);
+  if (off < 0 || (size_t) off > n) { set_error("deserialize: ", "bad offset", 10); CAMLreturn(result_error_msg()); }
+  /* the artifact is the bytes from [off] on (after the cache's header) */
   wasmtime_error_t *err =
-    wasmtime_module_deserialize(get_engine(), (const uint8_t *) String_val(bytes), caml_string_length(bytes), &mod);
+    wasmtime_module_deserialize(e, (const uint8_t *) String_val(bytes) + off, n - (size_t) off, &mod);
   if (err != NULL) { take_error("deserialize: ", err); CAMLreturn(result_error_msg()); }
-  m = alloc_module(mod);
-  CAMLreturn(block1(0, m));
-}
-
-/* Load the trusted native cache directly, avoiding an OCaml string and a
-   second copy of the compiled code. Wasmtime can map the file itself. */
-CAMLprim value ol_wasm_module_deserialize_file(value path)
-{
-  CAMLparam1(path);
-  CAMLlocal1(m);
-  wasmtime_module_t *mod = NULL;
-  wasmtime_error_t *err = wasmtime_module_deserialize_file(get_engine(), String_val(path), &mod);
-  if (err != NULL) { take_error("deserialize_file: ", err); CAMLreturn(result_error_msg()); }
   m = alloc_module(mod);
   CAMLreturn(block1(0, m));
 }
@@ -387,6 +551,7 @@ typedef struct {
   wasmtime_instance_t inst;
   wasmtime_memory_t mem;
   int has_mem;
+  int owner;           /* the OCaml domain that made it: the only one that may use it */
   uint64_t deadline;   /* epochs each call may run (EPOCH_MS each) */
   uint64_t last_epoch; /* g_epoch when deadline was last refreshed */
 } inst_t;
@@ -399,6 +564,10 @@ static inline void refresh_epoch(inst_t *i)
     i->last_epoch = ep;
   }
 }
+
+/* the instance may be used here and now: it lives, this is its domain, and
+   the epoch ticker runs (not a fork()ed child) */
+#define INST_OK(i) ((i)->store != NULL && (i)->owner == OL_DOMAIN_ID() && !ticker_lost)
 
 #define Inst_val(v) ((inst_t *) Data_custom_val(v))
 
@@ -426,17 +595,25 @@ static uint64_t deadline_of_ms(intnat ms)
 
 /* module -> max_memory -> timeout_ms -> (instance, string) result: a new
    store, the module instantiated in it with no imports, and its export
-   "memory" if it has one. The store's linear memory may grow to at most
-   max_memory bytes (<= 0: unlimited; memory.grow past it returns -1), and
-   each call (and the start function) traps after about timeout_ms
-   milliseconds (<= 0: no limit). */
+   "memory" if it has one. The store holds one instance with at most one
+   linear memory, which may grow to at most max_memory bytes (memory.grow
+   past it returns -1; max_memory <= 0 is refused: there is no unlimited
+   store), and no table. Each call (and the start function) traps after
+   about timeout_ms milliseconds (<= 0: no limit). */
 CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
 {
   CAMLparam3(m, vmax, vms);
   CAMLlocal1(v);
-  wasmtime_store_t *store = wasmtime_store_new(get_engine(), NULL, NULL);
+  wasm_engine_t *e = get_engine(); /* may raise: nothing is held yet */
+  if (Long_val(vmax) <= 0) {
+    set_error("instantiate: ", "the memory limit must be positive", 33);
+    CAMLreturn(result_error_msg());
+  }
+  wasmtime_store_t *store = wasmtime_store_new(e, NULL, NULL);
+  if (store == NULL) { set_error("instantiate: ", "no store", 8); CAMLreturn(result_error_msg()); }
   wasmtime_context_t *ctx = wasmtime_store_context(store);
-  if (Long_val(vmax) > 0) wasmtime_store_limiter(store, (int64_t) Long_val(vmax), -1, -1, -1, -1);
+  /* memory bytes, table elements, instances, tables, memories */
+  wasmtime_store_limiter(store, (int64_t) Long_val(vmax), 0, 1, 0, 1);
   uint64_t deadline = deadline_of_ms(Long_val(vms));
   wasmtime_context_set_epoch_deadline(ctx, deadline);
   wasmtime_instance_t inst;
@@ -444,20 +621,26 @@ CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
   wasmtime_error_t *err = wasmtime_instance_new(ctx, Module_val(m), NULL, 0, &inst, &trap);
   if (err != NULL) { take_error("instantiate: ", err); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
   if (trap != NULL) { take_trap("instantiate (start trapped): ", trap); wasmtime_store_delete(store); CAMLreturn(result_error_msg()); }
-  /* Report store/linear-memory weight so OCaml GC reclaims evicted instances. */
-  v = caml_alloc_custom(&inst_ops, sizeof(inst_t), 2 * 1024 * 1024, 64 * 1024 * 1024);
+  wasmtime_memory_t mem;
+  int has_mem = 0;
+  size_t held = 0;
+  wasmtime_extern_t item;
+  if (wasmtime_instance_export_get(ctx, &inst, "memory", 6, &item)) {
+    if (item.kind == WASMTIME_EXTERN_MEMORY) { mem = item.of.memory; has_mem = 1; held = wasmtime_memory_data_size(ctx, &mem); }
+    else wasmtime_extern_delete(&item);
+  }
+  /* the collector is told of the linear memory the block keeps alive (its
+     size now), so unreachable instances are collected before they pile up */
+  v = caml_alloc_custom_mem(&inst_ops, sizeof(inst_t), held);
   inst_t *i = Inst_val(v);
   i->store = store;
   i->ctx = ctx;
   i->inst = inst;
-  i->has_mem = 0;
+  i->has_mem = has_mem;
+  if (has_mem) i->mem = mem;
+  i->owner = OL_DOMAIN_ID();
   i->deadline = deadline;
   i->last_epoch = 0;
-  wasmtime_extern_t item;
-  if (wasmtime_instance_export_get(ctx, &inst, "memory", 6, &item)) {
-    if (item.kind == WASMTIME_EXTERN_MEMORY) { i->mem = item.of.memory; i->has_mem = 1; }
-    else wasmtime_extern_delete(&item);
-  }
   CAMLreturn(block1(0, v));
 }
 
@@ -510,7 +693,7 @@ CAMLprim value ol_wasm_func(value vi, value name, value sig)
   CAMLlocal1(v);
   inst_t *i = Inst_val(vi);
   wasmtime_extern_t item;
-  if (i->store == NULL) { set_error("func: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
+  if (!INST_OK(i)) { set_error("func: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
   if (!wasmtime_instance_export_get(i->ctx, &i->inst, String_val(name), caml_string_length(name), &item)) {
     set_error("func: no export ", String_val(name), caml_string_length(name));
     CAMLreturn(result_error_msg());
@@ -558,7 +741,7 @@ CAMLprim value ol_wasm_call(value vi, value vf, value args)
   inst_t *i = Inst_val(vi);
   fn_t *f = Fn_val(vf);
   wasmtime_val_raw_t raw[MAXP];
-  if (i->store == NULL || (int) Wosize_val(args) != f->np) { set_error("call: ", "bad arguments", 13); return Val_none; }
+  if (!INST_OK(i) || (int) Wosize_val(args) != f->np) { set_error("call: ", "bad arguments", 13); return Val_none; }
   for (int k = 0; k < MAXP; k++) raw[k].i64 = 0;
   for (int k = 0; k < f->np; k++) {
     if (f->pk[k] == 'i') raw[k].i32 = (int32_t) Long_val(Field(args, k));
@@ -593,7 +776,7 @@ CAMLprim value ol_wasm_call1_i32(value vi, value vf, value va)
   inst_t *i = Inst_val(vi);
   fn_t *f = Fn_val(vf);
   wasmtime_val_raw_t raw[1];
-  if (i->store == NULL || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i') {
+  if (!INST_OK(i) || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i') {
     set_error("call1_i32: ", "not an (i32) -> i32 function", 28);
     return Val_long(-1);
   }
@@ -627,7 +810,7 @@ CAMLprim value ol_wasm_global(value vi, value name)
   CAMLlocal1(v);
   inst_t *i = Inst_val(vi);
   wasmtime_extern_t item;
-  if (i->store == NULL) { set_error("global: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
+  if (!INST_OK(i)) { set_error("global: ", "instance freed", 14); CAMLreturn(result_error_msg()); }
   if (!wasmtime_instance_export_get(i->ctx, &i->inst, String_val(name), caml_string_length(name), &item)) {
     set_error("global: no export ", String_val(name), caml_string_length(name));
     CAMLreturn(result_error_msg());
@@ -655,7 +838,7 @@ CAMLprim value ol_wasm_global_get(value vi, value vg)
 {
   inst_t *i = Inst_val(vi);
   wasmtime_val_t v;
-  if (i->store == NULL) return Val_long(-1);
+  if (!INST_OK(i)) return Val_long(-1);
   wasmtime_global_get(i->ctx, &Glob_val(vg)->g, &v);
   return Val_long((intnat) (uint32_t) v.of.i32);
 }
@@ -666,7 +849,7 @@ CAMLprim value ol_wasm_global_set(value vi, value vg, value vx)
 {
   inst_t *i = Inst_val(vi);
   wasmtime_val_t v;
-  if (i->store == NULL) return Val_false;
+  if (!INST_OK(i)) return Val_false;
   v.kind = WASMTIME_I32;
   v.of.i32 = (int32_t) Long_val(vx);
   wasmtime_error_t *err = wasmtime_global_set(i->ctx, &Glob_val(vg)->g, &v);
@@ -679,7 +862,7 @@ CAMLprim value ol_wasm_global_set(value vi, value vg, value vx)
 /* the instance's memory and its size in bytes (NULL and 0 without one) */
 static uint8_t *mem_data(inst_t *i, size_t *size)
 {
-  if (i->store == NULL || !i->has_mem) { *size = 0; return NULL; }
+  if (!INST_OK(i) || !i->has_mem) { *size = 0; return NULL; }
   *size = wasmtime_memory_data_size(i->ctx, &i->mem);
   return wasmtime_memory_data(i->ctx, &i->mem);
 }
@@ -702,7 +885,7 @@ CAMLprim value ol_wasm_step_fast(value vi, value vhp, value vctop, value vf, val
 {
   inst_t *i = Inst_val(vi);
   fn_t *f = Fn_val(vf);
-  if (i->store == NULL || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i' || Wosize_val(vout) < 2) {
+  if (!INST_OK(i) || f->np != 1 || f->pk[0] != 'i' || f->nr != 1 || f->rk != 'i' || Wosize_val(vout) < 2) {
     set_error("step_fast: ", "bad arguments", 13);
     return Val_long(-1);
   }
@@ -869,8 +1052,7 @@ CAMLprim value ol_wasm_available(value unit) { return Val_false; }
 CAMLprim value ol_wasm_version(value unit) { return caml_copy_string("none"); }
 CAMLprim value ol_wasm_module_new(value b) { return unavailable_error(); }
 CAMLprim value ol_wasm_module_serialize(value m) { return Val_none; }
-CAMLprim value ol_wasm_module_deserialize(value b) { return unavailable_error(); }
-CAMLprim value ol_wasm_module_deserialize_file(value b) { return unavailable_error(); }
+CAMLprim value ol_wasm_module_deserialize(value b, value o) { return unavailable_error(); }
 CAMLprim value ol_wasm_instantiate(value m, value x, value t) { return unavailable_error(); }
 CAMLprim value ol_wasm_instance_free(value i) { (void)i; return Val_unit; }
 CAMLprim value ol_wasm_set_timeout(value i, value t) { return Val_unit; }
