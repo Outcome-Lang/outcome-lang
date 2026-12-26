@@ -33,6 +33,7 @@ Parse, elaborate, and check all declared contracts (`always`, `always next`, `ke
 | `--stopgap` | Suggest (or with `--fix`, apply) input contracts ruling out failing counterexamples. |
 | `--check-budget N` | Case-splitter step budget per proof obligation (default `1000000`). |
 | `--proof-secs S` | Wall-clock timeout per proof obligation in seconds (default `60`; `0` disables). |
+| `--check-secs S` | Wall-clock limit for the whole check (parse, proofs, bounds and, for an admission, the Wasm compile). When it is up the program is refused with exit status 1: nothing is admitted, written or started. Default `300` with `--sandbox`, also with `--deterministic`; otherwise none. `0` disables. Proofs use up to `OL_PROOF_WORKERS` cores, so the CPU time is at most that many times the limit. |
 | `--input-facts N` | Sandbox limit: max facts per request (default `256`). |
 | `--state-facts N` | Sandbox limit: max total state facts (default `10000`). |
 | `--value-size N` | Sandbox limit: max scalar/list value size (default `65536`). |
@@ -145,6 +146,8 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_CACHE_KEY` | That key itself (at least 32 characters), for machines that share a cache. |
 | `OL_PROOF_WORKERS` | Number of parallel proof worker processes during `ol check`. |
 | `OL_PROOF_SECS` | Default per-obligation proof wall-clock timeout in seconds (default `60`). |
+| `OL_CHECK_SECS` | The same as `--check-secs`, for every `ol check`, `run`, `gen`, `worker` and `replay`. |
+| `OL_WASM_CACHE_SHARED` | Set to `1` to read and write compiled modules and admitted artifacts in a directory that others own or can write: whoever can write there can then run code as this user. |
 | `OL_LIVE_SECS` | CPU timeout for liveness (`eventually`) certificate search. |
 | `OL_DETERMINISTIC` | Set to `1` to disable wall-clock proof timeouts (same as `--deterministic`). |
 | `OL_GEN` | Execution backend selector: `0` (interpreter), `1` (compiled/Wasm), `check` (differential check against interpreter). |

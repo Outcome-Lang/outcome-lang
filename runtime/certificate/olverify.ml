@@ -35,10 +35,7 @@ let () =
     if not !sandbox then None
     else Some { A.p_limits = { A.in_facts = !in_facts; st_facts = !st_facts; vsize = !vsize; int_max = !int_max };
                 tick_limit = Big_int_Z.big_int_of_int !tick_limit; memory_limit = !memory_limit * mib } in
-  if not Sys.win32 then begin
-    Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> die "verification deadline exceeded"));
-    ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = !seconds })
-  end;
+  (try Deadline.start ~seconds:!seconds "ol verify: verification deadline exceeded" with Failure e -> die e);
   let certificate = Option.value ~default:(artifact ^ ".olcert") !cert in
   match A.verify_files ~steps:!steps ?expected_contract:!pin ?policy ~artifact ~certificate () with
   | Error e -> die e

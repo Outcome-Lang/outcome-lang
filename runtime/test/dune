@@ -442,3 +442,9 @@
  (enabled_if (>= %{ocaml_version} 5.0))
  (build_if (>= %{ocaml_version} 5.0))
  (libraries wasmrt))
+
+; Checking what someone else wrote ends in time, with a refusal and never a proof.
+(rule
+ (alias runtest)
+ (deps check_deadline.py ../bin/ol.exe)
+ (action (run python3 %{dep:check_deadline.py} %{dep:../bin/ol.exe})))

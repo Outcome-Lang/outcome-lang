@@ -205,10 +205,7 @@ let verify file args =
       if not sandbox then None
       else Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit;
                   memory_limit = memory_arg "--memory-limit-mib" args } in
-    if not Sys.win32 then begin
-      Sys.set_signal Sys.sigalrm (Sys.Signal_handle (fun _ -> prerr_endline "ol verify: verification deadline exceeded"; exit 1));
-      ignore (Unix.setitimer Unix.ITIMER_REAL { Unix.it_interval = 0.; it_value = timeout })
-    end;
+    Deadline.start ~seconds:timeout "ol verify: verification deadline exceeded";
     match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ?policy ~artifact:file ~certificate () with
     | Ok v ->
         print_string (A.report v);
