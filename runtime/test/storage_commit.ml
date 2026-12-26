@@ -17,7 +17,7 @@ let run ~fail_commit ~raise_body =
   Storage.exec store.db "PRAGMA foreign_keys=ON";
   Storage.exec store.db "CREATE TABLE commit_parent (id INTEGER PRIMARY KEY)";
   Storage.exec store.db "CREATE TABLE commit_child (id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED)";
-  let before = st.Server.cur in
+  let before = st.Server.cur and first = st.Server.last_rid in
   let replies = ref [] and effects = ref 0 and commits = ref 0 in
   let old_after = !Server.after_commit and old_commit = !Storage.on_commit in
   Server.after_commit := (fun _ -> incr effects);
@@ -52,7 +52,7 @@ let run ~fail_commit ~raise_body =
   ensure (Server.db_of st = expected) "wrong memory state";
   Storage.close store;
   let reopened, rows, rid, _ = Storage.open_db path p in
-  ensure (norm rows = expected && rid = (if fail_commit then 0 else 2)) "restart differs from acknowledged state";
+  ensure (norm rows = expected && rid = (if fail_commit then first else 2)) "restart differs from acknowledged state";
   (* Recovery after the failed group must allow a standalone durable tick. *)
   ignore (Storage.write_delta reopened ~dels:expected ~adds:[fact 3] ~last_rid:3);
   Storage.close reopened;

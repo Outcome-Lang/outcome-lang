@@ -72,24 +72,35 @@ let python_executable () =
       else
         Option.value ~default:"python3" (find_in_path [ "python3"; "python" ])
 
-let write_embedded_olnet () =
-  let digest = String.sub (Digest.to_hex (Digest.string Olnet_py.text)) 0 12 in
-  let tmp_root = Filename.get_temp_dir_name () in
-  let dir = Filename.concat tmp_root ("ol-ports-" ^ Olart.version ^ "-" ^ digest) in
-  let path = Filename.concat dir "olnet.py" in
-  (if not (Sys.file_exists dir) then try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  if not (Sys.file_exists path) then begin
-    let tmp = path ^ ".tmp." ^ string_of_int (Unix.getpid ()) in
-    let oc = open_out_bin tmp in
-    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc Olnet_py.text);
-    (try Unix.chmod tmp 0o700 with _ -> ());
-    (try Unix.rename tmp path with _ ->
-       if not (Sys.file_exists path) then (
-         let oc2 = open_out_bin path in
-         Fun.protect ~finally:(fun () -> close_out_noerr oc2) (fun () -> output_string oc2 Olnet_py.text));
-       (try Sys.remove tmp with _ -> ()))
-  end;
-  path
+(* The net port's script, for an ol that came as one file. It goes into a
+   directory of this process's own, new under a name nobody can know, and is
+   removed at exit: under a fixed name in the shared temporary directory, the
+   script there might be one another user had put first. *)
+let embedded_olnet =
+  lazy
+    (let rec fresh tries =
+       let name = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq (Ol_platform.random_bytes 16)))) in
+       let dir = Filename.concat (Filename.get_temp_dir_name ()) ("ol-ports-" ^ name) in
+       match Unix.mkdir dir 0o700 with
+       | () -> dir
+       | exception Unix.Unix_error (Unix.EEXIST, _, _) when tries > 0 -> fresh (tries - 1)
+     in
+     let dir = fresh 10 in
+     let path = Filename.concat dir "olnet.py" and pid = Unix.getpid () in
+     at_exit (fun () ->
+         (* not when a process this one forked ends *)
+         if Unix.getpid () = pid then begin
+           (try Sys.remove path with Sys_error _ -> ());
+           try Unix.rmdir dir with Unix.Unix_error _ -> ()
+         end);
+     let oc =
+       Unix.out_channel_of_descr (Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ] 0o600)
+     in
+     set_binary_mode_out oc true;
+     Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc Olnet_py.text; flush oc);
+     path)
+
+let write_embedded_olnet () = Lazy.force embedded_olnet
 
 let olnet_path () =
   let dir = exe_dir () in

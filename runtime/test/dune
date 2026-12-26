@@ -427,3 +427,21 @@
  (name expansion_checks)
  (modules expansion_checks)
  (libraries oc_core ollang zarith unix))
+
+; what ol run holds against clients, port handlers and files it cannot trust
+; TODO: add the section "numbers" once the core reads and writes digits in less
+; than quadratic time; it is expected to fail until then
+(rule
+ (alias runtest)
+ (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits sites connections log websockets ports netport sandbox_stop storage damage files worker libraries)))
+
+(test
+ (name server_checks)
+ (modules server_checks)
+ (libraries oc_core ollang olc unix))
+
+(test
+ (name storage_checks)
+ (modules storage_checks)
+ (libraries oc_core ollang olc sqlite3 unix))
