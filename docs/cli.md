@@ -131,8 +131,8 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_STD` | Override directory searched for `use "std/..."` imports. |
 | `OL_WEB_DIR` | Override directory searched for browser runtime assets (`ol-dom.js`, `olweb.bc.js`, `olserve.bc.js`). |
 | `OL_NET_PORT` | Override path to the `%net` port script (`olnet.py`). |
-| `OL_NET_ALLOW_PRIVATE` | Set to `1` to allow sandboxed `to net` egress to loopback/private hosts (e.g., local `olcoord`). |
-| `OL_NET_ALLOW_HTTP_SECRETS` | Set to `1` to allow sandboxed `to net` secrets over plain `http://` during local dev/tests (HTTPS is required by default). |
+| `OL_NET_ALLOW_PRIVATE` | The loopback/private hosts sandboxed `to net` requests may reach (e.g., a local `olcoord`), as the contracts' URLs have them, separated by commas: `127.0.0.1:8799,db.lan`. `1` allows every one. |
+| `OL_NET_ALLOW_HTTP_SECRETS` | Set to `1` to allow `to net` secrets over plain `http://` in local dev/tests. HTTPS is required by default: when a contract is compiled (except to `localhost`, `127.0.0.1` and `[::1]`), and, in a sandbox, for every request that carries one. |
 | `OL_PYTHON` | Override Python interpreter used to launch `olnet.py` (`python3` / `python`). |
 | `OL_LIBSSL` | Explicit path to OpenSSL 3 `libssl` shared library (`libssl.so.3`, `libssl.3.dylib`, `libssl-3-x64.dll`) for `--tls-cert`/`--tls-key`. |
 | `OL_WS_PING_SECS` | WebSocket server ping keepalive interval in seconds (default `30`; `0` disables). |

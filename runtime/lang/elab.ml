@@ -3686,7 +3686,7 @@ let rule_mentions s (r : C.rule) =
 (* Inputs that bundle many elements: requests to different paths, a form's fields,
    a path's segments, a message's words. A contract must say which element a source is
    ([form.value[key = "q"]]); the whole column would allow them all. *)
-let element_keys = [ ("request", "path"); ("form", "key"); ("segment", "pos"); ("ws_arg", "pos") ]
+let element_keys = [ ("request", "path"); ("form", "key"); ("segment", "pos"); ("ws_arg", "pos"); ("header", "name"); ("cookie", "name") ]
 
 (* The elements the contracts name: each split input's key column, and the
    constants that name its elements. *)
@@ -3733,7 +3733,7 @@ let net_elems c rels (net_decls : net_decl list) : Egress.elems =
    on compared with what the contract allows (with the sources to add, if
    they need more), then the verified checker's verdict for the request's
    existence, each field, and the whole request. *)
-let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) (n : net_decl) : net_info * string =
+let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) net_decls (n : net_decl) : net_info * string =
   let module S = Egress.S in
   let s = n.nname in
   let input r p =
@@ -3810,8 +3810,34 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
           | _ -> ())
         parts)
     n.nheaders;
+  (* a secret crosses the network over https only. Plain http is for a service on
+     this machine; the operator can allow it elsewhere, as for the net port *)
+  let this_machine =
+    let name =
+      match String.rindex_opt host ':' with
+      | Some i when String.for_all (fun ch -> ch >= '0' && ch <= '9') (String.sub host (i + 1) (String.length host - i - 1)) ->
+          String.sub host 0 i
+      | _ -> host
+    in
+    List.mem name [ "localhost"; "127.0.0.1"; "[::1]" ]
+  in
+  if has_prefix "http://" n.nurl && (not this_machine)
+     && List.exists (fun (_, parts) -> List.exists (function NSecret _ -> true | NLit _ -> false) parts) n.nheaders
+     && Sys.getenv_opt "OL_NET_ALLOW_HTTP_SECRETS" <> Some "1"
+  then error n.npos "a request that carries a secret goes over https:// (http:// is for this machine: localhost)";
+  (* The net port sets the headers that frame and route a request. With Host, a
+     request (and its secret) would reach another site behind the same address.
+     Some servers read a _ in a name as a -. *)
+  let reserved h =
+    let h = String.map (function '_' -> '-' | ch -> ch) (String.lowercase_ascii h) in
+    has_prefix "proxy-" h
+    || List.mem h
+         [ "host"; "content-length"; "transfer-encoding"; "connection"; "keep-alive"; "upgrade"; "te"; "trailer"; "expect";
+           "forwarded"; "x-forwarded-for"; "x-forwarded-host"; "x-forwarded-proto"; "x-real-ip" ]
+  in
   List.iter
     (fun (h, parts) ->
+      if reserved h then error n.npos "a contract does not set the header %s: the platform frames and routes the request" h;
       let token_char ch = ch = '-' || ch = '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') in
       if h = "" || not (String.for_all token_char h) then error n.npos "a header's name is letters, digits, - and _: %S" h;
       List.iter
@@ -3941,7 +3967,34 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
           (List.init arity (Egress.col_deps deps r)))
       S.empty client_visible
   in
-  let feedback a = if has_client_source a then client_deps else S.empty in
+  (* A reply repeats the fields of its request, and is there only if one was sent: a
+     contract that names NAME_reply (or _data, _chunk, _event) passes on what NAME was
+     sent with. So it must cover that too: the request behind each source, with the
+     field a column repeats. *)
+  let sent_with a =
+    List.concat_map
+      (fun (m : net_decl) ->
+        let of_reply r = List.exists (fun x -> r = m.nname ^ x) [ "_reply"; "_data"; "_chunk"; "_event" ] in
+        let fields = List.length (List.filter (fun (_, nf, _) -> match nf with NFree _ -> true | NFixed _ -> false) m.nfields) in
+        match
+          S.fold
+            (fun t acc ->
+              match t with
+              | Egress.Row (r, _) when of_reply r -> 0 :: acc
+              | Egress.Col (r, _, i) when of_reply r -> 0 :: (if i <= fields then i :: acc else acc)
+              | _ -> acc)
+            a []
+        with
+        | [] -> []
+        | cols -> [ (m.nname, List.sort_uniq compare cols) ])
+      net_decls
+  in
+  let feedback a =
+    List.fold_left
+      (fun acc (m, cols) -> List.fold_left (fun acc i -> S.union acc (Egress.col_deps deps m i)) (S.union acc (Egress.row_deps deps m)) cols)
+      (if has_client_source a then client_deps else S.empty)
+      (sent_with a)
+  in
   let extra = S.diff (S.union (feedback wset) (S.union (Egress.row_deps deps s) (Egress.col_deps deps s 0))) (Egress.allowed deps wset) in
   if not (S.is_empty extra) then
     problems :=
@@ -3994,6 +4047,10 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   if !problems <> [] then begin
     if has_client_source (S.union (if n.nstream <> None then stop_set else S.empty) (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)))) then
       problems := "client input (an HTTP request or WebSocket event) may repeat anything sent to the client; its contract must also cover that data's sources" :: !problems;
+    List.iter
+      (fun (m, _) ->
+        problems := Printf.sprintf "a reply repeats what its request was sent with: a contract that names %s's must also cover the sources of %s" m m :: !problems)
+      (List.filter (fun (m, _) -> m <> s) (sent_with (S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)))));
     let writers = List.filter_map (fun ((r : C.rule), (p : pos)) -> if r.C.head = s then Some p.line else None) rules in
     error n.npos
       "the contract of %s does not cover what its requests can depend on:\n  %s\n  The requests are made by %s. A request carries only what its contract lists, and a string constant the contract does not list counts as a secret."
@@ -4014,7 +4071,12 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
           (fun (r, arity) ->
             if not (Egress.verified prog init deps a r (List.init arity Fun.id)) then
               error n.npos "the verified checker cannot cover client-visible %s with the sources of %s" r s)
-          client_visible)
+          client_visible;
+      List.iter
+        (fun (m, cols) ->
+          if not (Egress.verified prog init deps a m cols) then
+            error n.npos "the verified checker cannot cover what %s was sent with, which its reply repeats, with the sources of %s" m s)
+        (sent_with a))
     (((wset, s, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), s, [ 0; j + 1 ])) free)
      @ [ (all_from, s, List.init (1 + List.length free) Fun.id) ]
      @ if n.nstream <> None then [ (stop_set, stop_rel, stop_cols) ] else []);
@@ -4063,12 +4125,17 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   (match n.nbody with
    | Some t ->
        let names = List.map fst free @ List.map fst fixed in
+       (* the holes the platform fills, read as it reads them: {{, a name, }}. Any
+          other {{ is the template's own text, and a hole may follow it. *)
+       let len = String.length t in
+       let first ch = ch = '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') in
        let rec holes i acc =
          match String.index_from_opt t i '{' with
-         | Some a when a + 1 < String.length t && t.[a + 1] = '{' -> (
-             match String.index_from_opt t (a + 2) '}' with
-             | Some b when b + 1 < String.length t && t.[b + 1] = '}' -> holes (b + 2) (String.sub t (a + 2) (b - a - 2) :: acc)
-             | _ -> acc)
+         | Some a when a + 2 < len && t.[a + 1] = '{' && first t.[a + 2] ->
+             let b = ref (a + 3) in
+             while !b < len && (first t.[!b] || (t.[!b] >= '0' && t.[!b] <= '9')) do incr b done;
+             if !b + 1 < len && t.[!b] = '}' && t.[!b + 1] = '}' then holes (!b + 2) (String.sub t (a + 2) (!b - a - 2) :: acc)
+             else holes (a + 1) acc
          | Some a -> holes (a + 1) acc
          | None -> acc
        in
@@ -6334,7 +6401,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
              (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))
              (List.sort_uniq compare visible))
       in
-      List.split (List.map (net_contract c rels rules prog init deps (client_inputs, client_visible)) net_decls)
+      List.split (List.map (net_contract c rels rules prog init deps (client_inputs, client_visible) net_decls) net_decls)
   in
   (* the columns named, by the verified Surface.tr_cols (tr_key_ok: each is
      the column of that name); a name no column has is an error *)

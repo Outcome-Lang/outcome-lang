@@ -2709,9 +2709,17 @@ The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes e
 except the fields from the contract alone:
 
 - the method (`get`, `post`, `put`, `patch` or `delete`) and the URL;
-- the headers, and the fixed fields (`model = "small"`);
+- the headers, and the fixed fields (`model = "small"`). The headers that frame and route
+  a request are the port's own (`Host`, `Content-Length`, `Transfer-Encoding`,
+  `Connection`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer`, `Expect`, `Proxy-*`, `Forwarded`,
+  `X-Forwarded-For`/`-Host`/`-Proto`, `X-Real-IP`): a contract that sets one is a compile
+  error, since with it a request could reach another site than its URL says;
 - secrets: `secret ANSWER_KEY` is the environment variable `ANSWER_KEY` of `ol run`. The
-  port adds it to the request, so the program never sees it.
+  port adds it to the request, so the program never sees it. A contract with a secret
+  has an `https://` URL, or one on this machine (`http://localhost`, `127.0.0.1` or
+  `[::1]`); `OL_NET_ALLOW_HTTP_SECRETS=1` allows `http://` elsewhere, for tests. A secret
+  whose value no header can carry (a line end left in the variable) gives status 0 and an
+  error that names the variable, not its value.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
 string (GET, DELETE), unless the contract says what the body is:
@@ -2743,7 +2751,10 @@ namespace, and the request goes to the object named like the program's instance
 (`processor.internal` with `--instances`: one processor per case). The contract is proved
 the same way; what the object does with the request is the object's.
 
-The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB (no more of it is read from the network; a reply of
+The port does not follow redirects: a request only ever goes to the contract's URL. A
+request with no whole reply after 60 seconds is given up, however the reply trickles in
+(status 0). A reply's body is UTF-8 text (bytes that are not are replaced), cut at 1 MiB
+between characters (no more of it is read from the network; a reply of
 unknown length comes piece by piece instead, with `reply stream`, below), and every exact copy of a secret in
 it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
 secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
@@ -2755,6 +2766,9 @@ for another host, is refused. The net port independently checks the grant before
 reading the environment variable. Hosts are compared case-insensitively, including
 an explicit port: a grant for api.example.com does not grant api.example.com:8443.
 User information in the URL is refused. An explicit empty grant map allows no secrets.
+A sandboxed program's requests go to public addresses only. The operator can let them
+reach a private service with `OL_NET_ALLOW_PRIVATE`: the hosts as the contracts' URLs have
+them, separated by commas (`OL_NET_ALLOW_PRIVATE=127.0.0.1:8799`), or `1` for any.
 `ol check` lists every header and secret each contract uses.
 
 The contract says what a request may depend on, in terms of sources:
@@ -2768,7 +2782,8 @@ The contract says what a request may depend on, in terms of sources:
 Some inputs hold many elements in one relation:
 - `request` holds the requests to every path (by `path`);
 - `form` holds every field of a form (by `key`);
-- `segment` holds every segment of a path, and `ws_arg` every word of a message (by `pos`).
+- `segment` holds every segment of a path, and `ws_arg` every word of a message (by `pos`);
+- `header` holds every header of a request, and `cookie` every cookie (by `name`).
 
 For these, a source must say which element it means. `form.value` on its own is an error,
 because it would allow every field, a password field as much as the question. A tick's id
@@ -2790,6 +2805,14 @@ This applies separately to field contents and to whether a request is sent, incl
 an inferred `when` clause. The verified flow checker checks these sinks too. This
 conservative rule does not inspect the client's code to distinguish a user's input
 from echoed data.
+
+A reply is an input too: `answer_reply.body` lets what the service said leave. But a reply
+repeats the fields its request was sent with, and is there only because one was sent. So a
+contract that names `answer_reply` (or `_data`, `_chunk`, `_event`) must also allow what
+decided that `answer` was sent, and the sources of each field it names: relaying
+`answer_reply.question` to a second service needs `form.value[key = "q"]` in that service's
+contract. The status, the body and what `json(...)` reads from it are the service's own
+data, whatever it was asked.
 
 A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
 that reads the relation with a variable in that column (`form(rid, k, v)`) may read any
@@ -2896,7 +2919,7 @@ the request, as `ask_reply` and `ask_data` are):
 - **The end.** When the stream ends, `ask_reply` comes once, with the reply's status and
   an empty body, whether the service finished or the program closed it. Status 0 means
   it broke (the body says why): the service could not be reached, the connection was
-  lost, or nothing came for 60 seconds. A reply that is not 2xx is not streamed: it comes
+  lost, nothing came for 60 seconds, or no whole piece did for five minutes. A reply that is not 2xx is not streamed: it comes
   back whole as `ask_reply`, as any other reply does.
 - **One piece, one tick.** The platform holds one piece of a stream at a time. It reads no
   more of that stream from the network until the piece's tick has run, so the service is
