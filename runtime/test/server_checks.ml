@@ -37,7 +37,62 @@ let fields () =
   require (at 0 = Some 9 && at 1 = Some 12 && at 2 = Some 20 && at 3 = Some 22 && at 4 = Some 25) "fields skipped";
   require (at 7 = None && Server.skip_fields "a 9:short" 1 1 = None) "fields that are not there"
 
+(* A sandboxed program's own markup: what would leave this server without a
+   click is refused, however it is spelled, and what cannot is not. *)
+let markup () =
+  let html = "text/html" and xml = "application/xhtml+xml" in
+  let refused ct body = require (Result.is_error (Server.sandbox_type ct body)) ("sent: " ^ ct ^ " " ^ body) in
+  let sent ?(as_ = "text/html; charset=utf-8") ct body =
+    match Server.sandbox_type ct body with
+    | Ok t -> require (t = as_) (Printf.sprintf "%s sent as %s" ct t)
+    | Error why -> failwith (Printf.sprintf "refused (%s): %s" (String.trim why) body)
+  in
+  List.iter (refused html)
+    [ "<meta http-equiv=refresh content='0;url=https://x.example'>"; "<META\nHTTP-EQUIV = \"Refresh\" content=0>";
+      "<meta/http-equiv='&#114;efresh'>"; "<p title='<'><meta content='>' http-equiv=refresh>";
+      "<!-- > --><meta http-equiv=refresh>"; "<meta =x http-equiv=refresh>"; "<meta http-equiv=refresh"; "<svg><meta http-equiv='refresh'/>";
+      "<link rel=preconnect href=//x.example>"; "<link rel=dns-prefetch href='https://x.example'>";
+      "<LINK href='/ok' rel=preconnect HREF=//x.example>"; "<link href='&#47;/x.example'>"; "<link href='/\t/x.example'>";
+      "<link href='\\\\x.example'>"; "<iframe srcdoc='&lt;meta http-equiv=refresh>'>"; "<iframe\012SRCDOC=x>"; "\xff<p>" ];
+  List.iter (sent html)
+    [ ""; "<p>http-equiv=refresh</p>"; "&lt;meta http-equiv=refresh&gt;"; "<meta charset=utf-8><meta name=viewport content='x'>";
+      "<meta http-equiv='Content-Type' content='text/html'>"; "<link rel=stylesheet href='/style.css?a=1&b=2'>";
+      "<link rel=icon href=icon.png>"; "<a href='https://x.example/?q=1'>out</a>"; "1 < 2 && a<b"; "<p title='srcdoc='>caf\xc3\xa9" ];
+  List.iter (refused xml)
+    [ "<h:meta http-equiv='refresh'/>"; "<h:link rel='preconnect' href='//x.example'/>"; "<!DOCTYPE a [<!ENTITY e '&#60;meta/>'>]><a>&e;</a>";
+      "<?xml-stylesheet type='text/xsl' href='/x'?><a/>" ];
+  sent ~as_:"image/svg+xml; charset=utf-8" "image/svg+xml" "<svg xmlns='http://www.w3.org/2000/svg'><a href='/x'/></svg>";
+  (* types a browser may read as another, or as several documents *)
+  List.iter (fun ct -> refused ct "x")
+    [ "text/plain, text/html"; "text/html x"; "html"; ""; "multipart/x-mixed-replace; boundary=b"; "message/rfc822"; "text/javascript"; "application/ecmascript; charset=x" ];
+  sent "Text/HTML; charset=utf-7" "+ADw-";
+  sent ~as_:"text/plain" "text/plain" "<meta http-equiv=refresh>";
+  sent ~as_:"application/json; charset=utf-8" "application/json; charset=utf-8" "{}";
+  (* reading it costs its length, whatever it is *)
+  let t0 = Sys.time () in
+  let many = String.concat "" (List.init 300_000 (fun _ -> "<a ")) in
+  ignore (Server.sandbox_type html many);
+  ignore (Server.sandbox_type html (String.concat "" (List.init 300_000 (fun _ -> "<a x='"))));
+  let nested = Sys.time () -. t0 in
+  let t0 = Sys.time () in
+  sent html (String.concat "" (List.init 300_000 (fun _ -> "<p class='a'>x</p>")));
+  require (nested < 1. +. (10. *. (Sys.time () -. t0))) "tags inside tags"
+
+(* the headers a sandboxed program may add, and those any other may *)
+let headers () =
+  let ok n v = Result.is_ok (Server.program_header n v) in
+  Elab.sandbox := true;
+  require (ok "Set-Cookie" "sid=domain; Path=/; HttpOnly") "a cookie";
+  require (not (ok "Set-Cookie" "sid=1; Path=/; DOMAIN = example.org")) "a sandboxed cookie for a whole domain";
+  require (not (ok "Content-Security-Policy" "default-src *")) "a sandboxed program's own policy";
+  Elab.sandbox := false;
+  require (ok "Set-Cookie" "sid=1; Domain=example.org") "a cookie for a domain";
+  require (ok "Content-Security-Policy" "default-src 'self'") "a program's own policy";
+  require (not (ok "X-Content-Type-Options" "x")) "nosniff"
+
 let () =
   secrets ();
   fields ();
-  print_endline "server: secrets for the net port and its messages' fields"
+  markup ();
+  headers ();
+  print_endline "server: secrets for the net port, its messages' fields, and a sandboxed program's pages, types and headers"

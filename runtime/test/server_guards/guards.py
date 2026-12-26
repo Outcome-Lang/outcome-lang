@@ -245,6 +245,57 @@ def limits():
     s.stop()
 
 
+def sites():
+    """who may ask what: other sites' pages, other names, proxies"""
+    s = Server("web.ol")
+    here = "127.0.0.1:%d" % s.port
+    _, h, _ = s.req("GET", "/")
+    check(h.get("X-Content-Type-Options") == "nosniff", "nosniff", dict(h))
+    _, h, _ = s.req("GET", "/csp")
+    check(h.get_all("Content-Security-Policy") == ["default-src 'none'"], "a program's own policy", dict(h))
+
+    def post(server=s, **headers):
+        return server.req("POST", "/post", "", {k.replace("_", "-"): v for k, v in headers.items()})[0]
+
+    for what, headers, want in (("no Origin", {}, 200),
+                                ("this Origin", {"Origin": "http://" + here}, 200),
+                                ("this Origin, https before a proxy", {"Origin": "https://" + here}, 200),
+                                ("another Origin", {"Origin": "http://other.example"}, 403),
+                                ("Origin null", {"Origin": "null"}, 403),
+                                ("another site, no Origin", {"Sec_Fetch_Site": "cross-site"}, 403),
+                                ("a sister site", {"Sec_Fetch_Site": "same-site", "Origin": "http://b.example"}, 403),
+                                ("this site, a proxy's Host", {"Sec_Fetch_Site": "same-origin", "Origin": "https://app.example"}, 200),
+                                ("the address bar", {"Sec_Fetch_Site": "none"}, 200)):
+        got = post(**headers)
+        check(got == want, "a POST from " + what, got)
+    st = s.req("GET", "/post", None, {"Origin": "http://other.example", "Sec-Fetch-Site": "cross-site"})[0]
+    check(st == 200, "a GET from another site", st)
+    s.stop()
+    for args, env in (([], {"OL_ALLOW_CROSS_ORIGIN_POST": "1"}), (["--allow-cross-origin-post"], {})):
+        s = Server("web.ol", *args, env=env)
+        got = post(s, Origin="http://other.example")
+        check(got == 200, "a POST from another site, allowed by %s" % (args or env), got)
+        s.stop()
+
+    s = Server("web.ol", env={"OL_HOSTS": "app.example, [::1]"})
+    for host, want in (("app.example", 200), ("APP.example:8080", 200), ("[::1]:80", 200), ("other.example", 421), ("127.0.0.1", 421)):
+        got = s.req("GET", "/", None, {"Host": host})[0]
+        check(got == want, "Host %s with OL_HOSTS" % host, got)
+    check(s.req("GET", "/_ol/healthz")[0] == 200, "the health check with OL_HOSTS")
+    s.stop()
+
+    # the operator's pages: for programs of this machine, by its own name, not through a proxy
+    for args, path in ((["--dev"], "/_ol/ticks"), (["--metrics"], "/_ol/metrics")):
+        s = Server("web.ol", *args)
+        for what, headers, ok in (("this machine", {}, True), ("localhost", {"Host": "localhost:1"}, True),
+                                  ("a name pointed at this machine", {"Host": "other.example"}, False),
+                                  ("a proxy", {"X-Forwarded-For": "192.0.2.1"}, False), ("a proxy", {"Via": "1.1 p"}, False),
+                                  ("another site", {"Origin": "http://other.example"}, False)):
+            st, _, body = s.req("GET", path, None, headers)
+            check((st == 200) == ok, "%s from %s" % (path, what), (st, body[:60]))
+        s.stop()
+
+
 # ---------- the log ----------
 
 def log():
@@ -553,7 +604,7 @@ def sandbox_stop():
     s.stop()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports", "netport",
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "log", "websockets", "ports", "netport",
                                                       "sandbox_stop")}
 
 

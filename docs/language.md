@@ -1683,7 +1683,8 @@ A request with no reply gets a 500, and so does one with several replies. `Platf
 computes `header`, `cookie` and `random` from the event, and `platform_keys_hold` proves
 their keys: one value per header name and per cookie name, one `random` per tick. A
 reply may not set the headers the platform sets itself (its length, type, location,
-framing and the sandbox's policy); a header that breaks this, or whose value is not one
+framing, `X-Content-Type-Options: nosniff`, which every reply has, and the sandbox's
+policy); outside a sandbox it may set a `Content-Security-Policy` of its own. A header that breaks this, or whose value is not one
 line, makes the reply a 500. A status is 200 to 599. A 500 of the platform's own does not
 say why to the client, since the reason can name outcomes and facts: it gives the
 request's number, and the reason is in the server's log under it (with `--dev`, in the
@@ -1693,6 +1694,20 @@ that cannot send anything elsewhere: `set-cookie`, `cache-control`, `expires`, `
 `permissions-policy` and `etag` (no CORS, `Refresh` or `Link`). Like any input, a header or
 cookie is a source a `to net` contract has to list to let it leave
 (`header.value[name = "authorization"]`, `cookie.value[name = "sid"]`).
+
+**Requests from other sites.** A form on any site can post to this server with the
+visitor's cookies. So a request that is not a `GET`, `HEAD` or `OPTIONS` and comes from a page
+of another site is refused (403) before the program sees it. Browsers say so in
+`Sec-Fetch-Site`, or in an `Origin` that is not this server's; requests with neither
+(`curl`, webhooks, other servers) pass. `ol run --allow-cross-origin-post` (or
+`OL_ALLOW_CROSS_ORIGIN_POST=1`) lets them in, for an API that pages of other sites call.
+A proxy in front of the server should pass on the `Host` it was asked for. A `GET` that changes
+state is not protected.
+
+`OL_HOSTS=app.example,www.app.example` names the hosts the server goes by: a request for
+any other gets a 421 (except `/_ol/healthz`). Without it, a page of someone else's domain
+that they point at the server's address can read the server as its own; set it for a server
+that only its network's address protects, such as one on `localhost` or a LAN.
 
 `examples/notes/notes.ol` keeps a session per browser: signing in stores
 `session(token, user)` with a fresh `random` token, set as an `HttpOnly` cookie, and
@@ -2525,6 +2540,11 @@ read, each of which can be asked why in turn. This costs nothing at run time: a 
 function of the state before it and its inputs, so the server keeps only those two
 (shared with the live state) and recomputes the rest with the verified core when asked.
 
+These pages show and change everything the program knows, so only a browser on this machine
+gets them, at a name of this machine (`localhost`, `127.0.0.1`, `[::1]`) or one in
+`OL_HOSTS`. A request a proxy passed on (it has `X-Forwarded-For`, `Forwarded` or `Via`)
+is refused, since the proxy's clients may be anywhere. `/_ol/metrics` has the same rule.
+
 **Go back** sets the live state to the state before any recent tick (stored too, with
 `--db`), and reloads the pages: replay a bug from just before it happened.
 
@@ -3034,10 +3054,23 @@ requests:
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response
   carries a Content-Security-Policy (`default-src 'self'`, no inline scripts,
-  `form-action 'self'`, and the `sandbox` directive, which stops meta refresh and popups)
+  `form-action 'self'`, and the `sandbox` directive, which stops popups)
   and `X-Content-Type-Options: nosniff`. It also sends
-  `X-DNS-Prefetch-Control: off` and `Referrer-Policy: no-referrer`; a program
+  `X-DNS-Prefetch-Control: off` and `Referrer-Policy: same-origin`; a program
   cannot override these headers. The browser enforces these policies.
+- No policy a browser enforces stops a page from navigating itself with
+  `<meta http-equiv=refresh>`, or a `<link>` from opening a connection to another host
+  (`rel=preconnect`, `rel=dns-prefetch`). So the platform reads the HTML, XML and SVG a
+  program sends and refuses (500, with the reason in the log) a page with an `http-equiv`
+  other than `content-type`, `content-security-policy` or `x-ua-compatible`, a `<link>` that
+  leads anywhere else, a `srcdoc`, or, in XML, an entity declaration or a style sheet
+  instruction. A page is sent as UTF-8 and must be UTF-8. A content type is one
+  `type/subtype` with its parameters, and not `multipart` or `message`.
+- **What stays possible is a link the visitor follows.** A page may have
+  `<a href="https://elsewhere.example/?...">`, and its URL may hold anything the page
+  shows its visitor: when they click it, the browser sends that to the other site. A
+  sandbox keeps a program from sending data by itself, not from asking a person to.
+- Its cookies are for its own host: a `Set-Cookie` with a `Domain` is refused.
 - The only scripts are the platform's own, `ol.js` and `ol-dom.js`. The platform refuses a
   response with a script content type (500), and nosniff keeps a script tag from running
   anything else.
@@ -3640,7 +3673,7 @@ What happens when something goes wrong, and the limits:
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
 | tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): admission and input/state quota checks | proved for the reference incremental evaluator in Rocq (`theories/CostCheck.v`, `sandbox_tick`, with costs in `theories/Cost*.v`), extracted to OCaml. Sandbox execution uses compiled Wasm with no reference comparison or fallback; W remains an admission policy, not a proved Wasm cost or host-memory bound. The Wasm backend and host glue retain their documented trusted boundaries. Successful compiled-only dispatch refines the existing dispatch (`GirServer.gst_tick_compiled_agrees`) |
-| the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
+| the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, no markup that leaves the server without a click (`Markup.check`), redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` and `server_checks.ml` test the URL, markup and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |

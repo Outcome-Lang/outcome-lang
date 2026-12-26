@@ -519,8 +519,11 @@ let write_all fd s =
    enforces it), so the network sees only the program's [to net] requests.
    The only scripts are the platform's (ol.js, ol-dom.js): a program serves
    none ([script_type]), inline ones do not run, and nosniff keeps a script
-   tag from running anything else. The sandbox directive stops automatic
-   navigation (meta refresh) and popups. *)
+   tag from running anything else. The sandbox directive stops popups, and a
+   page in a frame from navigating the one around it. No directive stops a
+   page that navigates itself, by a meta refresh, or a connection opened
+   ahead of a link: such markup is refused ([Markup.check]). What stays is a
+   link the visitor follows, wherever it leads and whatever its URL holds. *)
 let sandbox_csp =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
    font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; form-action 'self'; \
@@ -561,9 +564,10 @@ let header_safe v = not (String.exists (fun c -> Char.code c < 32 || Char.code c
 
 (* Browser Origin is a serialized HTTP(S) origin, not an arbitrary URL.
    A native client may omit it; multiple origins or hosts are ambiguous. *)
+let header_values name headers = List.filter_map (fun (n, v) -> if n = name then Some v else None) headers
+
 let websocket_origin_ok headers =
-  let values name = List.filter_map (fun (n, v) -> if n = name then Some v else None) headers in
-  match values "origin", values "host" with
+  match header_values "origin" headers, header_values "host" headers with
   | [], _ -> true
   | [ o ], [ h ] ->
       let o = String.lowercase_ascii o and h = String.lowercase_ascii (String.trim h) in
@@ -572,15 +576,97 @@ let websocket_origin_ok headers =
       && (o = "http://" ^ h || o = "https://" ^ h)
   | _ -> false
 
+(* A request that may change something, from a page of this site or from no
+   page at all. A form on any other site can post here with the visitor's
+   cookies, so by default such a request is refused before the program sees
+   it. Browsers say where a request comes from in Sec-Fetch-Site (over https,
+   and to this machine), which holds behind a proxy that sends another Host,
+   and in Origin, which is this server's own or another's. Clients that are
+   no browsers send neither. *)
+let own_site (meth : string) headers =
+  List.mem meth [ "GET"; "HEAD"; "OPTIONS" ]
+  ||
+  match header_values "sec-fetch-site" headers with
+  | [ s ] -> List.mem (String.lowercase_ascii (String.trim s)) [ "same-origin"; "none" ]
+  | _ :: _ -> false
+  | [] -> websocket_origin_ok headers
+
+(* read when a request comes: ol run --allow-cross-origin-post sets it *)
+let cross_origin_post_allowed () = Sys.getenv_opt "OL_ALLOW_CROSS_ORIGIN_POST" = Some "1"
+
+(* The names this server goes by (OL_HOSTS, separated by commas), if the
+   operator says: a request for any other is refused. Without them, a name
+   someone else controls can be pointed at this server's address, and pages
+   of that name then read it from a visitor's browser as their own. *)
+let host_names =
+  lazy
+    (List.filter (( <> ) "")
+       (List.map (fun s -> String.lowercase_ascii (String.trim s))
+          (String.split_on_char ',' (Option.value ~default:"" (Sys.getenv_opt "OL_HOSTS")))))
+
+let without_port h =
+  match String.rindex_opt h ':' with
+  | Some i when not (String.contains_from h i ']') -> String.sub h 0 i
+  | _ -> h
+
+let host_of headers = Option.map (fun h -> String.lowercase_ascii (String.trim h)) (List.nth_opt (header_values "host" headers) 0)
+let host_named h = List.mem h (Lazy.force host_names) || List.mem (without_port h) (Lazy.force host_names)
+
+let host_ok headers =
+  Lazy.force host_names = [] || match host_of headers with Some h -> host_named h | None -> false
+
+(* A request for the operator's own pages (--dev, --metrics): from a program
+   on this machine ([local], its address), under a name of this machine or
+   one of OL_HOSTS, not passed on by a proxy, whose clients may be anywhere,
+   and not from another site's page. *)
+let operator_request ~local headers =
+  let this_machine h =
+    let n = without_port h in
+    n = "localhost" || String.ends_with ~suffix:".localhost" n || n = "[::1]"
+    || (String.starts_with ~prefix:"127." n && String.for_all (function '0' .. '9' | '.' -> true | _ -> false) n)
+  in
+  local
+  && (match host_of headers with Some h -> this_machine h || host_named h | None -> true)
+  && not (List.exists (fun (k, _) -> List.mem k [ "forwarded"; "via"; "x-real-ip" ] || String.starts_with ~prefix:"x-forwarded-" k) headers)
+  && websocket_origin_ok headers
+
+(* A sandboxed program's reply as a browser takes it: the type to send it
+   with, or why it is not sent. A type is TYPE/SUBTYPE and parameters, since
+   browsers differ in what they make of anything else; a page is UTF-8, said
+   so, since in another encoding (UTF-7, UTF-16) its text could be markup
+   this has not read ([Markup.check]). *)
+let sandbox_type ctype body : (string, string) result =
+  let essence = String.lowercase_ascii (String.trim (List.hd (String.split_on_char ';' ctype))) in
+  let token s =
+    s <> ""
+    && String.for_all (function 'a' .. 'z' | '0' .. '9' | '!' | '#' | '$' | '&' | '^' | '_' | '.' | '+' | '-' -> true | _ -> false) s
+  in
+  let ends suffix = String.ends_with ~suffix essence in
+  match String.split_on_char '/' essence with
+  | [ t; sub ] when token t && token sub && not (String.contains ctype ',') ->
+      let xml = ends "/xml" || ends "+xml" || ends "/xsl" in
+      if script_type ctype then Error "a sandboxed program serves no scripts\n"
+      else if t = "multipart" || t = "message" then Error "a sandboxed program's reply is one document (not multipart)\n"
+      else if not (essence = "text/html" || xml) then Ok ctype
+      else if not (text_ok (VStr body)) then Error "a sandboxed program's page is UTF-8 text\n"
+      else (
+        match Markup.check ~xml ~local_url body with
+        | Ok () -> Ok (essence ^ "; charset=utf-8")
+        | Error what -> Error (Printf.sprintf "a sandboxed program's page may not have %s\n" what))
+  | _ -> Error (Printf.sprintf "%S is not a content type\n" ctype)
+
 let send fd status headers body =
   (* the platform's own headers first, and no value that could start another *)
   let headers = List.filter (fun (_, v) -> header_safe v) headers in
   let headers =
-    if !Elab.sandbox then
-      [ ("Content-Security-Policy", sandbox_csp); ("X-Content-Type-Options", "nosniff"); ("Referrer-Policy", "no-referrer");
-        ("X-DNS-Prefetch-Control", "off") ]
-      @ headers
-    else headers
+    (* a reply is what its type says, never what a browser guesses from it *)
+    ("X-Content-Type-Options", "nosniff")
+    ::
+    (if !Elab.sandbox then
+       (* same-origin rather than no-referrer, with which a browser says
+          "Origin: null" in a page's own form posts too ([own_site]) *)
+       [ ("Content-Security-Policy", sandbox_csp); ("Referrer-Policy", "same-origin"); ("X-DNS-Prefetch-Control", "off") ] @ headers
+     else headers)
   in
   let conn = Hashtbl.find_opt hconns fd in
   (* an error reply closes the connection: what follows it in the stream may
@@ -1805,7 +1891,7 @@ let stored_note st =
    (no CORS, no refresh, no links to preload). *)
 let platform_headers =
   [ "content-length"; "content-type"; "connection"; "transfer-encoding"; "location"; "upgrade";
-    "content-security-policy"; "x-content-type-options"; "content-encoding"; "x-dns-prefetch-control" ]
+    "x-content-type-options"; "content-encoding"; "x-dns-prefetch-control" ]
 
 let sandbox_headers =
   [ "set-cookie"; "cache-control"; "expires"; "vary"; "content-language"; "content-disposition"; "last-modified";
@@ -1823,6 +1909,12 @@ let program_header name value : (string * string, string) result =
   else if List.mem n platform_headers then Error (Printf.sprintf "the platform sets %s itself" name)
   else if !Elab.sandbox && not (List.mem n sandbox_headers) then
     Error (Printf.sprintf "a sandboxed program cannot set %s (only %s)" name (String.concat ", " sandbox_headers))
+  else if
+    !Elab.sandbox && n = "set-cookie"
+    && List.exists
+         (fun a -> String.lowercase_ascii (String.trim (List.hd (String.split_on_char '=' a))) = "domain")
+         (List.tl (String.split_on_char ';' value))
+  then Error "a sandboxed program's cookie is for this server alone (no Domain)"
   else Ok (name, value)
 
 let text_plain = [ ("Content-Type", "text/plain; charset=utf-8") ]
@@ -1849,10 +1941,10 @@ let respond_why rid res : (int * (string * string) list * string, string) result
                   Some (Error "a content type is one line\n")
               | "redirect", [ _; VStr loc ] when not (header_safe loc) ->
                   Some (Error "a redirect's location is one line\n")
-              | "response", [ _; VInt _; VStr ct; VStr _ ] when !Elab.sandbox && script_type ct ->
-                  Some (Error "a sandboxed program serves no scripts\n")
               | "response", [ _; VInt s; VStr _; VStr _ ] when Zint.int_of_z s < 200 || Zint.int_of_z s > 599 ->
                   Some (Error "a response's status is 200 to 599\n")
+              | "response", [ _; VInt s; VStr ct; VStr b ] when !Elab.sandbox ->
+                  Some (Result.map (fun ct -> (Zint.int_of_z s, [ ("Content-Type", ct) ], b)) (sandbox_type ct b))
               | "response", [ _; VInt s; VStr ct; VStr b ] -> Some (Ok (Zint.int_of_z s, [ ("Content-Type", ct) ], b))
               | "redirect", [ _; VStr loc ] when !Elab.sandbox && not (local_url loc) ->
                   Some (Error "a sandboxed program redirects only to this server\n")
@@ -3209,6 +3301,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   if dev <> None then Printf.printf "dev tools: %s://%s/_ol/debug (recent ticks, why each fact holds, time travel)\n%!" scheme host_port;
   (* A request read whole from its connection (hconns): answered here, or as
      a tick, whose reply goes out once it is committed. *)
+  let local fd = match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false in
   let http fd (req : request option) =
     try
       match req with
@@ -3216,9 +3309,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
           send fd 200 [ ("Content-Type", "application/json"); ("Cache-Control", "no-store") ]
             (Printf.sprintf "{\"status\":\"ok\",\"version\":%S,\"ticks\":%d}\n" Olart.version st.ticks);
           release fd
-      | Some req
-        when !Metrics.enabled && req.target = "/_ol/metrics"
-             && (match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false) ->
+      | Some req when not (host_ok req.headers) ->
+          Metrics.reply 421;
+          send fd 421 text_plain "this server does not go by that name\n";
+          release fd
+      | Some req when !Metrics.enabled && req.target = "/_ol/metrics" && operator_request ~local:(local fd) req.headers ->
           let gauges =
             [ ("ol_state_facts", "gauge", float st.nfacts);
               ("ol_http_connections", "gauge", float (Hashtbl.length hconns));
@@ -3253,8 +3348,10 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
               body;
           release fd
       | Some req when dev <> None && String.length req.target >= 5 && String.sub req.target 0 5 = "/_ol/" ->
-          let is_local = match Hashtbl.find_opt hconns fd with Some h -> h.local | None -> false in
-          if not is_local then (send fd 403 [ ("Content-Type", "text/plain") ] "dev tools are available on loopback only\n"; release fd)
+          if not (operator_request ~local:(local fd) req.headers) then begin
+            send fd 403 text_plain "dev tools are for this machine only, at localhost or a name in OL_HOSTS\n";
+            release fd
+          end
           else begin
           drain st;
           let path, query =
@@ -3327,6 +3424,12 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
               ws_open ?tls:ws_tls ?outq ~early st fd key ~and_then:(fun c ->
                   if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
           | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; release fd)
+      | Some req when not (own_site req.meth req.headers || cross_origin_post_allowed ()) ->
+          Metrics.reply 403;
+          Printf.printf "%s refused: sent by a page of another site (ol run --allow-cross-origin-post lets such requests in)\n%!"
+            (Metrics.plain (Metrics.short (req.meth ^ " " ^ req.target)));
+          send fd 403 text_plain "a page of another site cannot send this request\n";
+          release fd
       | Some req -> handle st fd req
       | None -> send fd 400 [] "bad request\n"; release fd
     with e ->
