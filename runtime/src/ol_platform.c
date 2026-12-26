@@ -3,6 +3,7 @@
    - Monotonic boot-relative uptime including suspend (CLOCK_BOOTTIME / mach_continuous_time / GetTickCount64)
    - Boot session identifier (Linux /proc/sys/kernel/random/boot_id, macOS kern.bootsessionuuid)
    - Dual-stack IPV6_V6ONLY socket option
+   - Pipes whose writes do not wait
    - Process shutdown flag (Unix SIGINT/SIGTERM, Windows SetConsoleCtrlHandler) */
 
 #define _GNU_SOURCE
@@ -239,6 +240,22 @@ value ol_set_ipv6_v6only(value v_fd, value v_only)
 #else
   int fd = Int_val(v_fd);
   (void)setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &flag, sizeof(flag));
+#endif
+  return Val_unit;
+}
+
+value ol_set_nonblock_pipe(value v_fd)
+{
+#ifdef _WIN32
+  DWORD mode = PIPE_NOWAIT;
+  if (!SetNamedPipeHandleState(Handle_val(v_fd), &mode, NULL, NULL)) {
+    win32_maperr(GetLastError());
+    uerror("SetNamedPipeHandleState", Nothing);
+  }
+#else
+  int fd = Int_val(v_fd);
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) uerror("fcntl", Nothing);
 #endif
   return Val_unit;
 }

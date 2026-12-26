@@ -4,6 +4,9 @@ external random_bytes : int -> string = "ol_random_bytes"
 external boot_uptime : unit -> float option = "ol_boot_uptime"
 external boot_id : unit -> string option = "ol_boot_id"
 external set_ipv6_v6only : Unix.file_descr -> bool -> unit = "ol_set_ipv6_v6only"
+(* a pipe's end whose writes take what fits and return: [Unix.set_nonblock]
+   is for sockets only on Windows *)
+external set_nonblock_pipe : Unix.file_descr -> unit = "ol_set_nonblock_pipe"
 external install_ctrl_handler : unit -> unit = "ol_install_ctrl_handler"
 external shutdown_requested : unit -> bool = "ol_shutdown_requested"
 external request_shutdown : unit -> unit = "ol_request_shutdown"
@@ -57,7 +60,8 @@ let format_host_port host port =
 let listen_socket ?(backlog = 64) ~host ~port () =
   let addr = resolve_bind_addr host in
   let domain = Unix.domain_of_sockaddr (Unix.ADDR_INET (addr, port)) in
-  let sock = Unix.socket domain Unix.SOCK_STREAM 0 in
+  (* not for the port handlers, which are started again while it listens *)
+  let sock = Unix.socket ~cloexec:true domain Unix.SOCK_STREAM 0 in
   Fun.protect
     ~finally:ignore
     (fun () ->

@@ -391,7 +391,72 @@ def websockets():
     s.stop()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets")}
+def ports():
+    def seen(s):
+        m = re.search(rb"seen: (\d+)", s.req("GET", "/", timeout=3)[2])
+        return int(m.group(1)) if m else -1
+
+    def until(s, n, secs=15):
+        t0 = time.time()
+        while time.time() - t0 < secs and seen(s) < n:
+            time.sleep(0.1)
+        return seen(s)
+
+    def put(s, data, path="/one"):
+        return s.req("POST", path, "d=" + data, timeout=15)[0]
+
+    # both sides write more than a pipe holds
+    s = Server("port.ol")
+    st = put(s, "e" * 300000, "/two")
+    check(st == 200 and until(s, 2) == 2, "two messages of 300 kB to a handler that echoes them", st)
+    s.stop()
+
+    # a handler that fails is started again, and gets what waited for it
+    s = Server("port.ol")
+    put(s, "boom")
+    check(s.logged("started again"), "a handler that raised")
+    put(s, "after")
+    check(until(s, 1) == 1, "a message sent while the handler was down")
+    s.stop()
+
+    # what is not a message ends the handler: nothing after it is read
+    s = Server("port.ol")
+    put(s, "junk")
+    check(s.logged("not a message"), "a handler that printed to its output")
+    check(until(s, 1) == 1, "the message before it")
+    check(s.req("GET", "/forged")[2] == b"none\n", "the text after it")
+    put(s, "after")
+    check(until(s, 2) == 2, "a message after the junk")
+    put(s, "huge")
+    check(s.logged("99999999999 bytes") and s.logged("its handler is stopped"), "a message that is too long")
+    put(s, "after")
+    check(until(s, 3) == 3, "a message after the long one")
+    left = subprocess.run(["ps", "-o", "stat=", "--ppid", str(s.p.pid)], capture_output=True, text=True).stdout.split()
+    check(len(left) == 1 and left[0][0] != "Z", "handlers left over", left)
+    s.stop()
+
+    # one that exits by itself has finished
+    s = Server("port.ol")
+    put(s, "quit")
+    check(s.logged("exited (code 0)"), "a handler that finished")
+    time.sleep(1.5)
+    put(s, "after")
+    check(s.logged("its handler has finished") and s.text().count(": started ") == 1, "a message to a finished handler", s.text()[-400:])
+    s.stop()
+
+    # a handler that does not read holds up nobody, and its queue has an end
+    s = Server("port.ol", env={"OL_MAX_PORT_QUEUE": "2500000"})
+    put(s, "nap")
+    st = []
+    worst, alone = slowest_other(s, lambda: st.extend(put(s, "w" * 1000000) for _ in range(6)))
+    check(st == [200] * 6 and worst < alone + 1.5, "six messages of 1 MB to a handler that sleeps", (st, worst, alone))
+    check(s.logged("messages to it are dropped"), "messages past the queue's limit")
+    got = until(s, 3)
+    check(3 <= got <= 5, "the messages within it", got)
+    s.stop()
+
+
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports")}
 
 
 def main():

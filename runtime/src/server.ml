@@ -334,13 +334,28 @@ module Outq = struct
   let is_empty t = t.bytes = 0
   let length t = Queue.length t.q
 
+  (* without what is already partly written: another reader could not tell
+     where the next string starts *)
+  let restart t =
+    if t.off > 0 then begin
+      let s = Queue.pop t.q in
+      t.bytes <- t.bytes - (String.length s - t.off);
+      t.off <- 0
+    end
+
   let rec flush t fd =
     match Queue.peek_opt t.q with
     | None -> ()
     | Some s -> (
         let n = String.length s - t.off in
-        match Unix.single_write_substring fd s t.off n with
-        | 0 -> () (* a full pipe on Windows *)
+        let rec write n =
+          match Unix.single_write_substring fd s t.off n with
+          (* a pipe on Windows takes a write whole or not at all *)
+          | 0 when n > 64 -> write (n / 2)
+          | k -> k
+        in
+        match write n with
+        | 0 -> ()
         | k ->
             t.bytes <- t.bytes - k;
             if k = n then (ignore (Queue.pop t.q); t.off <- 0) else t.off <- t.off + k;
@@ -2454,9 +2469,35 @@ let server_artifact (p : Elab.program) : Olart.server =
    (Protocol.encode: "name field field ..."), each message framed as its
    length in bytes, a newline, then the message. *)
 
-type port = { pname : string; ppid : int; to_h : Unix.file_descr; from_h : Unix.file_descr; mutable inbuf : string }
+type port = {
+  pname : string;
+  shown : string; (* what runs, for the log *)
+  spawn : Unix.file_descr -> Unix.file_descr -> int; (* starts the handler on these two, its pid *)
+  mutable ppid : int;
+  mutable to_h : Unix.file_descr;
+  mutable from_h : Unix.file_descr;
+  mutable state : port_state;
+  mutable gen : int; (* how many times it has been started *)
+  mutable started : float;
+  mutable wait : float; (* seconds before it is started again *)
+  mutable deaf : bool; (* it has closed its input *)
+  inbuf : Buffer.t;
+  mutable need : int; (* bytes the message at the start of [inbuf] takes, as far as it has said *)
+  outq : Outq.t; (* messages it has not read yet *)
+  mutable dropped : int; (* how many did not fit since the queue was last empty *)
+}
+
+and port_state =
+  | Up
+  | Ending of { since : float; broken : bool; mutable killed : bool } (* its pipes are closed, it has not exited yet *)
+  | Down of float (* started again then *)
+  | Finished (* it exited by itself, with code 0 *)
 
 let ports : port list ref = ref []
+
+(* what a handler that does not read its messages may leave waiting *)
+let max_port_queue =
+  match Option.bind (Sys.getenv_opt "OL_MAX_PORT_QUEUE") int_of_string_opt with Some n when n > 0 -> n | _ -> 64 lsl 20
 
 let frame text = string_of_int (String.length text) ^ "\n" ^ text
 
@@ -2522,6 +2563,26 @@ let net_command (p : Elab.program) =
   in
   (py, script, contracts_json, grants_opt)
 
+let port_start h =
+  let in_r, in_w = Unix.pipe ~cloexec:true () in
+  let out_r, out_w = Unix.pipe ~cloexec:true () in
+  let close = List.iter (fun fd -> try Unix.close fd with _ -> ()) in
+  let pid = try h.spawn in_r out_w with e -> close [ in_r; in_w; out_r; out_w ]; raise e in
+  close [ in_r; out_w ];
+  Ol_platform.set_nonblock_pipe in_w;
+  h.ppid <- pid;
+  h.to_h <- in_w;
+  h.from_h <- out_r;
+  h.state <- Up;
+  h.gen <- h.gen + 1;
+  h.started <- Unix.gettimeofday ();
+  h.deaf <- false;
+  h.need <- 0;
+  Buffer.reset h.inbuf;
+  Outq.restart h.outq;
+  Io.touch out_r;
+  Printf.printf "port %s: started %s (pid %d)\n%!" h.pname h.shown pid
+
 let start_ports (p : Elab.program) ~dir =
   (* the platform's other ports ("%blobs", "%access") are provided by the
      Cloudflare host (runtime/cloudflare); ol run has none of them yet *)
@@ -2536,10 +2597,8 @@ let start_ports (p : Elab.program) ~dir =
   ports :=
     List.map
       (fun (name, cmd) ->
-        let in_r, in_w = Unix.pipe ~cloexec:true () in
-        let out_r, out_w = Unix.pipe ~cloexec:true () in
         let shown = if name = "%net" then "the net port (" ^ String.concat ", " (List.map (fun n -> n.Elab.net_name) p.Elab.nets) ^ ")" else cmd in
-        let pid =
+        let spawn =
           if name = "%net" then
             let py, script, contracts_json, grants_opt = net_command p in
             let argv =
@@ -2547,18 +2606,60 @@ let start_ports (p : Elab.program) ~dir =
               | None -> [| py; script; contracts_json |]
               | Some g -> [| py; script; contracts_json; g |]
             in
-            Unix.create_process py argv in_r out_w Unix.stderr
+            fun in_r out_w -> Unix.create_process py argv in_r out_w Unix.stderr
           else if Sys.win32 then
             let comspec = Option.value ~default:"cmd.exe" (Sys.getenv_opt "COMSPEC") in
-            Unix.create_process comspec [| comspec; "/c"; "cd /d " ^ Filename.quote dir ^ " && " ^ cmd |] in_r out_w Unix.stderr
+            (* from [dir], not by a cd in the command: the quotes around the
+               path would reach cmd.exe escaped, which it does not read *)
+            fun in_r out_w ->
+              let back = Sys.getcwd () in
+              Sys.chdir dir;
+              Fun.protect ~finally:(fun () -> Sys.chdir back) (fun () ->
+                Unix.create_process comspec [| comspec; "/c"; cmd |] in_r out_w Unix.stderr)
           else
-            Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
+            fun in_r out_w ->
+              Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "cd " ^ Filename.quote dir ^ " && exec " ^ cmd |] in_r out_w Unix.stderr
         in
-        Unix.close in_r;
-        Unix.close out_w;
-        Printf.printf "port %s: started %s (pid %d)\n%!" name shown pid;
-        { pname = name; ppid = pid; to_h = in_w; from_h = out_r; inbuf = "" })
+        let h =
+          { pname = name; shown; spawn; ppid = 0; to_h = Unix.stdin; from_h = Unix.stdin; state = Down 0.; gen = 0;
+            started = 0.; wait = 1.; deaf = false; inbuf = Buffer.create 256; need = 0; outq = Outq.create (); dropped = 0 }
+        in
+        port_start h;
+        h)
       p.Elab.externs
+
+(* Messages wait in the port's queue until its handler reads them: the
+   server never waits for a handler. *)
+let port_flush h =
+  if h.state = Up && not h.deaf then
+    match Outq.flush h.outq h.to_h with
+    | () ->
+        Io.touch h.to_h;
+        if Outq.is_empty h.outq && h.dropped > 0 then begin
+          Printf.printf "port %s: its handler reads again; %d messages to it were dropped\n%!" h.pname h.dropped;
+          h.dropped <- 0
+        end
+    | exception Unix.Unix_error _ ->
+        Printf.printf "port %s: cannot write\n%!" h.pname;
+        Io.touch h.to_h;
+        h.deaf <- true;
+        Outq.clear h.outq
+
+let port_send h text =
+  let why =
+    if h.state = Finished then Some "its handler has finished"
+    else if h.deaf then Some "its handler has closed its input"
+    else if Outq.pending h.outq > 0 && Outq.pending h.outq + String.length text > max_port_queue then
+      Some (Printf.sprintf "its handler has not read the %d bytes waiting for it" (Outq.pending h.outq))
+    else None
+  in
+  match why with
+  | Some why ->
+      if h.dropped = 0 then Printf.printf "port %s: messages to it are dropped: %s\n%!" h.pname why;
+      h.dropped <- h.dropped + 1
+  | None ->
+      Outq.add h.outq (frame text);
+      port_flush h
 
 let send_ports (p : Elab.program) (out : db) =
   List.iter
@@ -2566,34 +2667,97 @@ let send_ports (p : Elab.program) (out : db) =
       match (List.assoc_opt r p.Elab.ports_out, vs) with
       | Some port, _ :: fields -> (
           match List.find_opt (fun x -> x.pname = port) !ports with
-          | Some h -> ( try write_all h.to_h (frame (encode r fields)) with _ -> Printf.printf "port %s: cannot write\n%!" port)
+          | Some h -> port_send h (encode r fields)
           | None -> ())
       | _ -> ())
     out
 
+(* The handler's pipes are closed: because it exited, or, with [broken],
+   because what it sends cannot be read any more. How it ends decides what
+   comes next ([port_poll]). *)
+let port_end ?broken h =
+  Option.iter (fun why -> Printf.printf "port %s: %s; its handler is stopped\n%!" h.pname why) broken;
+  List.iter (fun fd -> Io.forget fd; try Unix.close fd with _ -> ()) [ h.from_h; h.to_h ];
+  if broken <> None && not Sys.win32 then (try Unix.kill h.ppid Sys.sigterm with _ -> ());
+  h.state <- Ending { since = Unix.gettimeofday (); broken = broken <> None; killed = false }
+
+(* A handler that failed is started again, after 1 second, then 2, up to 60
+   if it keeps failing. It gets the messages it had not begun to read; those
+   it had are not sent twice. One that exited with code 0 has finished. *)
+let port_again h now =
+  if now -. h.started > 60. then h.wait <- 1.;
+  Printf.printf "port %s: its handler is started again in %g s\n%!" h.pname h.wait;
+  h.state <- Down (now +. h.wait);
+  h.wait <- Float.min 60. (h.wait *. 2.)
+
+let port_poll now =
+  List.iter
+    (fun h ->
+      match h.state with
+      | Up -> if Sys.win32 && not (Outq.is_empty h.outq) then port_flush h
+      | Finished -> ()
+      | Down at when now < at -> ()
+      | Down _ -> (
+          try port_start h; port_flush h
+          with Unix.Unix_error (e, _, _) ->
+            Printf.printf "port %s: cannot start %s: %s\n%!" h.pname h.shown (Unix.error_message e);
+            port_again h now)
+      | Ending e -> (
+          match Unix.waitpid [ Unix.WNOHANG ] h.ppid with
+          | 0, _ ->
+              if now -. e.since > 5. && not e.killed then begin
+                e.killed <- true;
+                try Unix.kill h.ppid Sys.sigkill with _ -> ()
+              end
+          | exception Unix.Unix_error (Unix.EINTR, _, _) -> ()
+          | exception Unix.Unix_error _ -> port_again h now
+          | _, Unix.WEXITED 0 when not e.broken && not e.killed ->
+              Printf.printf "port %s: its handler exited (code 0)\n%!" h.pname;
+              h.state <- Finished;
+              Outq.clear h.outq
+          | _, how ->
+              Printf.printf "port %s: its handler exited%s\n%!" h.pname
+                (match how with
+                 | Unix.WEXITED n -> Printf.sprintf " (code %d)" n
+                 | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> " (stopped by a signal)");
+              port_again h now))
+    !ports
+
+(* the longest the main loop may sleep: a pipe on Windows does not say when
+   it can be written *)
+let port_timeout () =
+  if Sys.win32 && List.exists (fun h -> h.state = Up && not (Outq.is_empty h.outq)) !ports then 0.01 else infinity
+
 let max_port_frame = 16 lsl 20
 
-(* complete messages in a port's buffer, oldest first *)
-let rec take_frames h =
-  match String.index_opt h.inbuf '\n' with
-  | None -> []
-  | Some i -> (
-      match parse_content_length (String.sub h.inbuf 0 i) with
-      | None ->
-          Printf.printf "port %s: bad frame header, input dropped\n%!" h.pname;
-          h.inbuf <- "";
-          []
-      | Some n when n > max_port_frame ->
-          Printf.printf "port %s: frame too large (%d bytes), input dropped\n%!" h.pname n;
-          h.inbuf <- "";
-          []
-      | Some n ->
-          if String.length h.inbuf < i + 1 + n then []
-          else begin
-            let text = String.sub h.inbuf (i + 1) n in
-            h.inbuf <- String.sub h.inbuf (i + 1 + n) (String.length h.inbuf - i - 1 - n);
-            text :: take_frames h
-          end)
+(* The complete messages in a port's buffer, oldest first, and what is wrong
+   with what follows them, if it cannot be a message. Where the next one
+   starts is then unknown, and the text of a message could pass for one, so
+   the handler is not read any further. *)
+let take_frames h =
+  if Buffer.length h.inbuf < h.need then ([], None)
+  else begin
+    let s = Buffer.contents h.inbuf in
+    let len = String.length s in
+    h.need <- 0;
+    let rec go off acc =
+      match String.index_from_opt s off '\n' with
+      | None -> (off, acc, if len - off > 20 then Some "it sent something that is not a message" else None)
+      | Some i -> (
+          match parse_content_length (String.sub s off (i - off)) with
+          | None -> (off, acc, Some "it sent something that is not a message")
+          | Some n when n > max_port_frame ->
+              (off, acc, Some (Printf.sprintf "it sent a message of %d bytes, more than %d" n max_port_frame))
+          | Some n when len < i + 1 + n -> h.need <- i + 1 + n - off; (off, acc, None)
+          | Some n -> go (i + 1 + n) (String.sub s (i + 1) n :: acc))
+    in
+    let off, acc, broken = go 0 [] in
+    if off > 0 then begin
+      Buffer.reset h.inbuf;
+      Buffer.add_substring h.inbuf s off (len - off)
+    end;
+    (List.rev acc, broken)
+  end
 
 (* ---------- dev mode ---------- *)
 
@@ -2743,7 +2907,6 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   end;
   install_sharing st;
   start_ports st.program ~dir;
-  List.iter (fun ph -> Io.touch ph.from_h) !ports;
   to_ports := (fun out -> send_ports st.program out);
   (match record with
    | Some path ->
@@ -3093,7 +3256,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
            | _ -> ());
     (* Drop stalled WebSocket writers and send server ping keepalives. *)
     Hashtbl.fold
-      (fun c w acc ->
+      (fun c (w : ws) acc ->
         if (not (Outq.is_empty w.outq)) && now -. w.out_since > ws_write_timeout then (`Drop c) :: acc
         else if ws_message_secs > 0. && w.msg_since > 0. && now -. w.msg_since > ws_message_secs then begin
           Printf.printf "ws #%d: dropped, a message did not arrive in %g s\n%!" c ws_message_secs;
@@ -3195,8 +3358,8 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
           match Hashtbl.find_opt ws_by_fd fd with
           | Some c -> `Ws c
           | None -> (
-              match List.find_opt (fun ph -> ph.from_h = fd) !ports with
-              | Some ph -> `Port ph
+              match List.find_opt (fun ph -> ph.state = Up && (ph.from_h = fd || ph.to_h = fd)) !ports with
+              | Some ph -> if ph.from_h = fd then `Port ph else `Port_in ph
               | None -> ( match !prover with Some (_, pfd, _) when pfd = fd -> `Prover | _ -> `None)))
   in
   let wants fd =
@@ -3206,12 +3369,13 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         (match Hashtbl.find_opt conns c with
          | Some w -> (if w.closing then 0 else 1) lor (if Outq.is_empty w.outq then 0 else 2)
          | None -> 0)
+    | `Port_in ph -> if Outq.is_empty ph.outq || Sys.win32 then 0 else 2
     | `None -> 0
     | _ -> 1
   in
   let all_fds () =
     (sock :: (match !prover with Some (_, fd, _) -> [ fd ] | None -> []))
-    @ List.map (fun ph -> ph.from_h) !ports
+    @ List.concat_map (fun ph -> if ph.state = Up then [ ph.from_h; ph.to_h ] else []) !ports
     @ Hashtbl.fold (fun fd _ acc -> fd :: acc) ws_by_fd []
     @ Hashtbl.fold (fun fd _ acc -> fd :: acc) hconns []
   in
@@ -3235,6 +3399,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     (* what changed sets its interest; once a second, every descriptor's
        does, and connections that waited too long go *)
     let now = Unix.gettimeofday () in
+    port_poll now;
     if now >= !next_full then begin
       next_full := now +. 1.;
       hconn_sweep now;
@@ -3254,7 +3419,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         | _ -> ())
       touched;
     let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else 0.25 in
-    let timeout = if dev <> None then Float.min timeout 0.25 else Float.min timeout 0.25 in
+    let timeout = Float.min timeout (Float.min 0.25 (port_timeout ())) in
     let timeout = let f = Float.max 0. (!next_full -. Unix.gettimeofday ()) in Float.min timeout f in
     let timeout = if !again <> [] then 0. else timeout in
     Io.iter_wait ~max:1024 (int_of_float (Float.ceil (timeout *. 1000.)))
@@ -3288,13 +3453,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
             if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && ((h.phase = `Reading && not h.eof) || not h.tls_ready) then hconn_read h
         | `Port h -> (
               match Unix.read fd port_read_buf 0 65536 with
-              | 0 | (exception _) ->
-                  Printf.printf "port %s: its handler exited\n%!" h.pname;
-                  Io.forget h.from_h;
-                  (try Unix.close h.from_h; Unix.close h.to_h with _ -> ());
-                  ports := List.filter (fun x -> x != h) !ports
+              | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
+              | 0 | (exception _) -> port_end h
               | k ->
-                  h.inbuf <- h.inbuf ^ Bytes.sub_string port_read_buf 0 k;
+                  Buffer.add_subbytes h.inbuf port_read_buf 0 k;
+                  let texts, broken = take_frames h and gen = h.gen in
                   List.iter
                     (fun text ->
                       let rid = next_rid st in
@@ -3305,10 +3468,14 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                       then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname (Metrics.plain shown);
                       (* the net port waits for this before it reads the next
                          piece of a streamed reply *)
-                      let ack () = if h.pname = "%net" then try write_all h.to_h (frame "%ack") with _ -> () in
+                      let ack () =
+                        if h.pname = "%net" && h.gen = gen && h.state = Up then (Outq.add h.outq (frame "%ack"); port_flush h)
+                      in
                       ws_tick ~and_then:ack st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid
                         (EvExtern (Zint.z_of_int rid, now_z (), text)))
-                    (take_frames h))
+                    texts;
+                  Option.iter (fun why -> port_end ~broken:why h) broken)
+        | `Port_in h -> port_flush h
         | `Prover -> (
           match !prover with
           | Some (pid, pfd, buf) when pfd = fd -> (
@@ -3344,8 +3511,15 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
     |> List.iter (fun (h : hconn) -> if Outq.is_empty h.outq then hconn_close h else (pending := true; hconn_flush h));
     Hashtbl.fold (fun c w acc -> (c, w) :: acc) conns []
-    |> List.iter (fun (c, w) -> if Outq.is_empty w.outq then drop c else (pending := true; ws_flush c w));
+    |> List.iter (fun (c, (w : ws)) -> if Outq.is_empty w.outq then drop c else (pending := true; ws_flush c w));
     if !pending then Unix.sleepf 0.01
+  done;
+  (* the messages of the last ticks, to handlers that read them *)
+  let unsent () = List.filter (fun ph -> ph.state = Up && not (Outq.is_empty ph.outq)) !ports in
+  List.iter port_flush (unsent ());
+  while unsent () <> [] && Unix.gettimeofday () < drain_until do
+    Unix.sleepf 0.01;
+    List.iter port_flush (unsent ())
   done;
   Hashtbl.fold (fun _ h acc -> h :: acc) hconns [] |> List.iter hconn_close;
   Hashtbl.fold (fun c _ acc -> c :: acc) conns [] |> List.iter drop;
@@ -3359,11 +3533,12 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
    | None -> ());
   List.iter
     (fun ph ->
-      Io.forget ph.from_h;
-      (try Unix.close ph.to_h with _ -> ());
-      (try Unix.close ph.from_h with _ -> ());
-      if not Sys.win32 then (try Unix.kill ph.ppid Sys.sigterm with _ -> ());
-      (try ignore (Unix.waitpid [ Unix.WNOHANG ] ph.ppid) with _ -> ()))
+      if ph.state = Up then port_end ph;
+      match ph.state with
+      | Ending _ ->
+          if not Sys.win32 then (try Unix.kill ph.ppid Sys.sigterm with _ -> ());
+          (try ignore (Unix.waitpid [ Unix.WNOHANG ] ph.ppid) with _ -> ())
+      | _ -> ())
     !ports;
   ports := [];
   if !pool <> None then
