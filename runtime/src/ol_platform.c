@@ -3,6 +3,7 @@
    - Monotonic boot-relative uptime including suspend (CLOCK_BOOTTIME / mach_continuous_time / GetTickCount64)
    - Boot session identifier (Linux /proc/sys/kernel/random/boot_id, macOS kern.bootsessionuuid)
    - Dual-stack IPV6_V6ONLY socket option
+   - A listening port no other process can take over
    - Pipes whose writes do not wait
    - How many descriptors the process may have
    - Process shutdown flag (Unix SIGINT/SIGTERM, Windows SetConsoleCtrlHandler) */
@@ -87,6 +88,26 @@ value ol_reset_shutdown(value unit)
 {
   (void)unit;
   ol_shutdown_flag = 0;
+  return Val_unit;
+}
+
+/* Before a listening socket is bound: its port is this process's alone.
+   Elsewhere SO_REUSEADDR only skips the wait after a restart; on Windows it
+   lets any other program that sets it bind the same port as well, and receive
+   what clients send here. SO_EXCLUSIVEADDRUSE refuses that. */
+value ol_own_port(value fd)
+{
+#ifdef _WIN32
+  BOOL on = TRUE;
+  if (setsockopt(Socket_val(fd), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&on, sizeof(on)) != 0) {
+    caml_win32_maperr(WSAGetLastError());
+    caml_uerror("setsockopt", Nothing);
+  }
+#else
+  int on = 1;
+  if (setsockopt(Int_val(fd), SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) != 0)
+    caml_uerror("setsockopt", Nothing);
+#endif
   return Val_unit;
 }
 

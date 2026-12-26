@@ -592,7 +592,7 @@ def ports():
     worst, alone = slowest_other(s, lambda: st.extend(put(s, "w" * 1000000) for _ in range(6)))
     check(st == [200] * 6 and worst < alone + 1.5, "six messages of 1 MB to a handler that sleeps", (st, worst, alone))
     check(s.logged("messages to it are dropped"), "messages past the queue's limit")
-    got = until(s, 3)
+    got = until(s, 3, secs=90)  # each is a megabyte there and back
     check(3 <= got <= 5, "the messages within it", got)
     s.stop()
 
@@ -904,8 +904,43 @@ def worker():
         log.close()
 
 
+def port():
+    """no other program can listen on the server's port, whatever it asks for,
+    and the server gets the port back after a restart"""
+    s = Server("kv.ol")
+    for host in ("127.0.0.1", "0.0.0.0"):
+        other = socket.socket()
+        other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            other.bind((host, s.port))
+            other.listen(5)
+            taken = True
+        except OSError:
+            taken = False
+        # Windows gives the wildcard address to another program still, but what
+        # is sent to the server's own address goes to the server
+        check(not taken or host == "0.0.0.0", "another program listening on the server's port at " + host)
+        got = [s.req("GET", "/_ol/healthz", timeout=5)[0] for _ in range(20)]
+        check(got == [200] * 20, "requests to the server while another program wants its port at " + host, got)
+        other.close()
+    s.stop()
+    again = Server("kv.ol", "--port", str(s.port), wait=False)
+    again.port = s.port
+    again.up()
+    check(again.req("GET", "/_ol/healthz")[0] == 200, "the same port after a restart")
+    again.stop()
+
+
+def loaded(pid, name):
+    """the files a process has loaded as [name] (Windows)"""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Process -Id %d).Modules.FileName" % pid],
+                         capture_output=True, text=True).stdout
+    return sorted({f for f in map(str.strip, out.splitlines()) if os.path.basename(f).lower().startswith(name)})
+
+
 def libraries():
-    """a library in the directory ol runs in is not loaded (Windows)"""
+    """a library in the directory ol runs in is not loaded, and libcrypto is the
+    one that belongs to libssl (Windows)"""
     openssl = shutil.which("openssl")
     if os.name != "nt" or not openssl:
         return
@@ -923,7 +958,23 @@ def libraries():
     with ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port), timeout=10)) as c:
         c.sendall(b"GET /_ol/healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         check(c.recv(100).startswith(b"HTTP/1.1 200"), "TLS with other libraries in the directory ol runs in")
+    pair = loaded(s.p.pid, "libssl") + loaded(s.p.pid, "libcrypto")
     s.stop()
+    check(len(pair) == 2, "one libssl and one libcrypto", pair)
+
+    # another program's libcrypto comes first on the PATH, without a libssl
+    if len(pair) == 2:
+        first = os.path.join(TMP, "first")
+        os.makedirs(first)
+        shutil.copy(pair[1], first)
+        path = os.pathsep.join([first, os.path.dirname(pair[0]), os.environ["PATH"]])
+        s = Server("kv.ol", "--tls-cert", cert, "--tls-key", key, cwd=d, env={"PATH": path})
+        with ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port), timeout=10)) as c:
+            c.sendall(b"GET /_ol/healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            check(c.recv(100).startswith(b"HTTP/1.1 200"), "TLS with another libcrypto first on the PATH")
+        got = loaded(s.p.pid, "libcrypto")
+        check(len(got) == 1 and os.path.dirname(got[0]) != first, "the libcrypto that belongs to libssl", got)
+        s.stop()
 
 
 def numbers():
@@ -958,7 +1009,7 @@ def numbers():
 
 SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "connections", "log", "websockets", "ports", "netport",
                                                       "sandbox_stop", "storage", "damage", "files",
-                                                      "worker", "libraries")}
+                                                      "worker", "port", "libraries")}
 # runs only by its name
 LATER = {"numbers": numbers}
 

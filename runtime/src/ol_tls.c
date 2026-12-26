@@ -106,6 +106,25 @@ static void *find_sym(lib_handle a, lib_handle b, const char *name)
 #endif
 }
 
+#ifdef _WIN32
+/* The libcrypto in the folder libssl was loaded from. Windows does not search
+   what libssl depends on for a name, so libcrypto is asked for by itself, and
+   the first one on the PATH can be another program's, of another version:
+   with a structure made by one and read by the other, memory is corrupted. */
+static lib_handle crypto_beside(lib_handle ssl)
+{
+  char path[MAX_PATH + 8], rest[64];
+  DWORD n = GetModuleFileNameA(ssl, path, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return NULL;
+  char *name = strrchr(path, '\\');
+  if (name == NULL || _strnicmp(++name, "libssl", 6) != 0 || strlen(name + 6) >= sizeof(rest)) return NULL;
+  strcpy(rest, name + 6);
+  strcpy(name, "libcrypto");
+  strcat(name, rest);
+  return LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+#endif
+
 static int ensure_openssl(void)
 {
   if (api.loaded) return 1;
@@ -125,12 +144,7 @@ static int ensure_openssl(void)
     "C:\\Program Files\\Git\\mingw64\\bin\\libssl-3-x64.dll",
     NULL
   };
-  const char *crypto_candidates[] = {
-    "libcrypto-3-x64.dll",
-    "libcrypto-3.dll",
-    "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll",
-    NULL
-  };
+  const char *crypto_candidates[] = { NULL }; /* crypto_beside */
 #elif defined(__APPLE__)
   const char *ssl_candidates[] = {
     "libssl.3.dylib",
@@ -155,12 +169,21 @@ static int ensure_openssl(void)
   };
 #endif
 
-  for (int i = 0; !ssl_lib && ssl_candidates[i] != NULL; i++) {
-    ssl_lib = open_lib(ssl_candidates[i]);
-  }
   const char *env_crypto = getenv("OL_LIBCRYPTO");
   if (env_crypto && env_crypto[0] != '\0') {
     crypto_lib = open_lib(env_crypto);
+  }
+#ifdef _WIN32
+  if (ssl_lib && !crypto_lib) crypto_lib = crypto_beside(ssl_lib);
+#endif
+  for (int i = 0; !ssl_lib && ssl_candidates[i] != NULL; i++) {
+    ssl_lib = open_lib(ssl_candidates[i]);
+#ifdef _WIN32
+    if (ssl_lib && !crypto_lib && !(crypto_lib = crypto_beside(ssl_lib))) {
+      FreeLibrary(ssl_lib);
+      ssl_lib = NULL;
+    }
+#endif
   }
   for (int i = 0; !crypto_lib && crypto_candidates[i] != NULL; i++) {
     crypto_lib = open_lib(crypto_candidates[i]);

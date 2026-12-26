@@ -312,7 +312,7 @@ let collect (jobs : (worker * int * int) list) (results : 'a option array) (wrap
 let serve_worker (p : Elab.program) ~host ~port ~key ~(pool : Pool.t option) ~(step : db -> db -> result) =
   let addr = addr_of host in
   let sock = Unix.socket (Unix.domain_of_sockaddr (Unix.ADDR_INET (addr, port))) Unix.SOCK_STREAM 0 in
-  Unix.setsockopt sock Unix.SO_REUSEADDR true;
+  Ol_platform.own_port sock;
   Unix.bind sock (Unix.ADDR_INET (addr, port));
   Unix.listen sock 4;
   (* a connection that cannot be accepted (its client has left, or there is no

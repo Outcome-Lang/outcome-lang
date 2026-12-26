@@ -8,6 +8,7 @@ external set_ipv6_v6only : Unix.file_descr -> bool -> unit = "ol_set_ipv6_v6only
    is for sockets only on Windows *)
 external set_nonblock_pipe : Unix.file_descr -> unit = "ol_set_nonblock_pipe"
 external fd_limit : unit -> int = "ol_fd_limit"
+external own_port : Unix.file_descr -> unit = "ol_own_port"
 external install_ctrl_handler : unit -> unit = "ol_install_ctrl_handler"
 external shutdown_requested : unit -> bool = "ol_shutdown_requested"
 external request_shutdown : unit -> unit = "ol_request_shutdown"
@@ -78,7 +79,7 @@ let listen_socket ?(backlog = 64) ~host ~port () =
     ~finally:ignore
     (fun () ->
       try
-        Unix.setsockopt sock Unix.SO_REUSEADDR true;
+        own_port sock;
         if domain = Unix.PF_INET6 && addr = Unix.inet6_addr_any then
           set_ipv6_v6only sock false;
         Unix.bind sock (Unix.ADDR_INET (addr, port));
