@@ -51,8 +51,8 @@
   "devDependencies": {
     "@types/node": "20.16.11",
     "@types/vscode": "1.85.0",
-    "@vscode/vsce": "3.2.1",
-    "esbuild": "0.24.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
     "typescript": "5.6.3",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.1.0"
@@ -207,6 +207,11 @@
           "description": "Show column names next to the positional arguments of relations."
         }
       }
+    }
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.27"
     }
   }
 }
