@@ -946,6 +946,7 @@ let persist st (sp : Cur.step) =
 let next_rid st =
   let rid = st.last_rid + 1 in
   st.last_rid <- rid;
+  Option.iter (fun s -> Storage.reserve s rid) st.store;
   rid
 
 (* Where a new state's ids start: the clock when the state was made, in
@@ -2423,24 +2424,26 @@ let ws_read st c w =
    those rules like for any (given what the program says of the old facts,
    which is checked here first), and load_state checks the result as it checks
    any stored state. *)
-let migrate (p : Elab.program) path =
+let rec migrate (p : Elab.program) path =
+  if p.Elab.stored <> [] && Sys.file_exists path then
+    Fun.protect ~finally:(Storage.lock path) (fun () -> migrate_locked p path)
+
+(* what stops it is [Storage.Error]: of ol run, or of one hosted instance *)
+and migrate_locked p path =
+  let refuse fmt = Printf.ksprintf (fun s -> raise (Storage.Error s)) fmt in
   match Storage.migration path p with
   | None -> ()
   | Some m ->
       let decls = p.Elab.prog.decls in
       let bad = List.filter (fun f -> not (db_okb decls [ f ] && inv_check p.Elab.contracts (norm m.Storage.old) [ f ])) m.Storage.old in
-      if bad <> [] then begin
-        Printf.eprintf "%s: the stored facts break what the program says of them (always ... of the inputs that read them); %d fact%s, e.g.:\n"
-          path (List.length bad) (if List.length bad = 1 then "" else "s");
-        List.iteri (fun i f -> if i < 5 then Printf.eprintf "  %s\n" (Zint.show_fact f)) bad;
-        exit 1
-      end;
+      if bad <> [] then
+        refuse "%s: the stored facts break what the program says of them (always ... of the inputs that read them); %d fact%s, e.g.:%s"
+          path (List.length bad) (if List.length bad = 1 then "" else "s")
+          (String.concat "" (List.filteri (fun i _ -> i < 5) (List.map (fun f -> "\n  " ^ Zint.show_fact f) bad)));
       List.iter
         (fun (r, ks) ->
-          if not (key_check (norm m.Storage.old) r ks) then begin
-            Printf.eprintf "%s: the stored facts break key %s, which the program says they meet: two facts share it\n" path r;
-            exit 1
-          end)
+          if not (key_check (norm m.Storage.old) r ks) then
+            refuse "%s: the stored facts break key %s, which the program says they meet: two facts share it" path r)
         p.Elab.stored_keys;
       let rid = m.Storage.last_rid + 1 in
       let z = Zint.z_of_int rid in
@@ -2451,12 +2454,10 @@ let migrate (p : Elab.program) path =
         @ if declared "time" then [ ("time", [ VInt z; VInt (Zint.z_of_int (int_of_float (Unix.gettimeofday () *. 1000.))) ]) ] else []
       in
       (match Olart.input_error p.Elab.input_contracts p.Elab.input_keys inputs with
-       | Some error -> Printf.eprintf "%s: migration refused: %s\n" path error; exit 1
+       | Some error -> refuse "%s: migration refused: %s" path error
        | None -> ());
       match tick 100_000 p.Elab.prog (add_facts m.Storage.kept []) (add_facts inputs []) with
-      | None ->
-          Printf.eprintf "%s: migrating it did not reach a fixpoint\n" path;
-          exit 1
+      | None -> refuse "%s: migrating it did not reach a fixpoint" path
       | Some (state', _) ->
           m.Storage.commit state' rid;
           let count r db = List.length (List.filter (fun (r', _) -> r' = r) db) in
@@ -3115,8 +3116,10 @@ let swap st ~db_path (p : Elab.program) =
   let kept =
     match (st.store, db_path) with
     | Some s, Some path ->
-        Storage.close s;
+        (* the old one stays open until the new one is: if that fails, the old
+           program goes on, and stores what it does *)
         let store, facts, _, _ = Storage.open_db ~migrate:true path p in
+        Storage.close s;
         st.store <- Some store;
         facts
     | _ ->

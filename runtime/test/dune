@@ -432,9 +432,14 @@
 (rule
  (alias runtest)
  (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
- (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits sites log websockets ports netport sandbox_stop)))
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits sites log websockets ports netport sandbox_stop storage damage)))
 
 (test
  (name server_checks)
  (modules server_checks)
  (libraries oc_core ollang olc unix))
+
+(test
+ (name storage_checks)
+ (modules storage_checks)
+ (libraries oc_core ollang olc sqlite3 unix))

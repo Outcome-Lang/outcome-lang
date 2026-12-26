@@ -137,8 +137,8 @@ in-flight ticks, closing WebSockets, stopping child ports, and checkpointing
 SQLite WAL). See [docs/cli.md](cli.md) and [docs/install.md](install.md) for
 all options and native installation.
 
-State persists in SQLite (opened with `PRAGMA busy_timeout=5000` and WAL
-checkpointed on clean close): one table per `state` relation (one column per declared
+State persists in SQLite (WAL checkpointed on clean close; a write waits up to 5 seconds,
+or `OL_SQLITE_BUSY_MS`, for another program that holds the database): one table per `state` relation (one column per declared
 column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
 shows it. After each tick only the facts that changed are written, and nothing the tick
 sends (its response, messages, replica updates, port requests) goes out before they are
@@ -150,6 +150,19 @@ WAL journal with full sync: every commit is synced before the tick's sends go ou
 one fsync per commit. The database is then three files (`todo.sqlite`, `-wal`, `-shm`):
 back it up with `sqlite3 todo.sqlite ".backup copy.sqlite"` (or copy all three with the
 server stopped), delete all three together, and don't open it read-only.
+**One server per database.** A server keeps the whole state in memory, so two on one
+database would write over each other's. While it runs, `ol run` holds an operating
+system lock on `todo.sqlite.lock`, and a second one does not start. The lock goes with the
+process, however it ends; the file stays, and may be deleted when no server runs. On a file
+system without locks the server says so and starts, and every write checks that the
+database is still as this server left it: if not, the tick is answered with a 500 and
+nothing is written. `OL_DB_LOCK=off` leaves the lock out.
+**A damaged database stops the start.** If a table cannot be read whole, has a value that is
+not of its column's type, or is missing, `ol run` names it and exits, and changes nothing in
+the file: a server with part of its state would answer from it and store what follows.
+Restore a backup, or read out what can be read with
+`sqlite3 todo.sqlite .recover | sqlite3 recovered.sqlite`; `OL_DB_ACCEPT_LOSS=1` starts
+without the facts that are lost.
 `OL_SQLITE_MODE=delete` uses the rollback journal with full sync instead, for network or
 read-only filesystems, or when another machine opens the database while the server runs
 (such as the Windows side of a Docker Desktop bind mount, where WAL's shared-memory index
@@ -157,7 +170,8 @@ is not coherent). `OL_SQLITE_MODE=walnormal` skips the sync at commit: a process
 still loses nothing, but a power or OS crash can lose the last acknowledged ticks.
 A new database starts from the program's `init` facts. A database written for a different
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
-those start empty, and nothing stored is touched.
+those start empty, and nothing stored is touched. A state relation cannot be called `ol_meta`
+or `sqlite_...`, nor differ from another only in case, since SQLite would mix their tables.
 
 The whole state is also in memory, and must fit there. SQLite is where it is kept, not
 where ticks read it. A tick is a function of the whole state (that is what the proofs
@@ -1820,9 +1834,9 @@ of the tick that opened it:
 | `clock(rid: int)` | input | a tick every second, if declared |
 
 A tick's `rid` names it: ids count up by one (from the clock's milliseconds when the state was
-first made, so they never meet the small ids `init` facts use, then from where the stored
-state left off), so
-they are unique forever, but they are not the time and do not say when what they name
+first made, so they never meet the small ids `init` facts use), so
+they are unique forever: with `--db`, a restarted server goes on past every id the last one
+can have given out, which leaves a gap of up to a few thousand. But they are not the time and do not say when what they name
 was made. The time is `time(rid, ms)` (one per tick; `Platform.ev_time`), and several
 ticks can share one. Timers are rules: store a deadline (a time), and compare it with
 the time of a `clock` tick (`late(id) :- clock(r), time(r, t), waiting(id, s), t >= s + 10000.`).

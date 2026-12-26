@@ -137,7 +137,20 @@ observed(r, n) :- request(r, _, _), counter(n, _).
       ~identity:{tenant="tenant-40";deployment="v2"}
       ~limits ~tick_limit:1_000_000_000_000 p_v2 in
     require (value (run migrated 0) = 9) "Instance.create did not migrate stored state on wake";
-    I.close migrated);
+    I.close migrated;
+    I.close migrated;
+    (* a wake that is refused leaves the database free, in this process and for others *)
+    (match I.create ~initialize:(fun () -> failwith "no module") ~db_path:path
+       ~identity:{tenant="tenant-40";deployment="v2"} ~limits ~tick_limit:1_000_000_000_000 p_v2 with
+     | _ -> failwith "an instance without its module"
+     | exception Failure _ -> ());
+    require (Hashtbl.length Olc.Storage.locks = 0) "a refused or closed instance kept its database locked";
+    if Sys.os_type <> "Win32" then
+      match Unix.fork () with
+      | 0 -> (try I.close (I.create ~initialize:init_v2 ~db_path:path
+                ~identity:{tenant="tenant-40";deployment="v2"} ~limits ~tick_limit:1_000_000_000_000 p_v2); Unix._exit 0
+              with _ -> Unix._exit 1)
+      | pid -> require (snd (Unix.waitpid [] pid) = Unix.WEXITED 0) "another process could not open a closed instance's database");
   let path = Filename.temp_file "ol-instance-trap-" ".sqlite" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
     let initialize () =

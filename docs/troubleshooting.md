@@ -58,8 +58,14 @@ When you change a `state` relation's columns between versions of a program:
 3. Confirm all contracts prove cleanly with `ol check --strict`.
 If existing rows in SQLite violate the stored input's `always` / `key` premises, `ol run` refuses the migration without modifying the database.
 
+### `... is in use by another server`
+Another `ol run` has this `--db` open: each keeps the whole state in memory, so two would write over each other's. Stop the other one, or use another file. The lock belongs to the process, so nothing has to be cleaned up after a crash.
+
+### `the table ... cannot be read whole`, `... that cannot be read`, `... is missing`
+The database is damaged, and `ol run` does not start on part of the state. It has changed nothing in the file. Restore a backup, or save what can be read into a new file with `sqlite3 state.sqlite .recover | sqlite3 recovered.sqlite` and start on that. To start on the damaged file without the facts that are lost, set `OL_DB_ACCEPT_LOSS=1`.
+
 ### `database is locked`
-`ol` opens SQLite in WAL mode with `PRAGMA busy_timeout=5000` and checkpoints WAL on clean shutdown. Make sure two `ol run` processes are not pointing `--db` at the exact same `.sqlite` file simultaneously.
+Another program (a backup, a `sqlite3` shell in a transaction) holds the database for longer than a write waits, which is 5 seconds or `OL_SQLITE_BUSY_MS`. The ticks that waited are answered with a 500, and nothing of them is kept.
 
 ---
 

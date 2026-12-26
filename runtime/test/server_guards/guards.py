@@ -604,8 +604,153 @@ def sandbox_stop():
     s.stop()
 
 
+INIT = """state thing(n: int, s: str) { key n. keep. }
+input request(rid: int, method: str, path: str)
+output response(rid: int, status: int, ctype: str, body: str)
+init thing(1, "first").
+init thing(2, "second").
+view total(rid: int, t: int)
+total(rid, sum(n)) :- request(rid, _, _), thing(n, _).
+response(rid, 200, "text/plain", show(t)) :- total(rid, t).
+response(rid, 200, "text/plain", "none") :- request(rid, _, _), not total(rid, _).
+"""
+
+
+def add(server, text="x"):
+    st, _, body = server.req("POST", "/add", "t=" + text)
+    return st, body
+
+
+def refused(what, path, *words):
+    """ol run on the database [path] ends, and says [words]"""
+    s = Server("kv.ol", "--db", path, wait=False)
+    t0 = time.time()
+    while s.p.poll() is None and "listening on" not in s.text() and time.time() - t0 < 120:
+        time.sleep(0.1)
+    time.sleep(0.5)
+    code = s.p.poll()
+    s.stop()
+    log = s.text()
+    check(code == 1 and all(w in log for w in words), what, (code, log[-600:]))
+
+
+def storage():
+    """one server per database"""
+    db = os.path.join(TMP, "s.sqlite")
+
+    # a second server on the database, and what a killed one leaves
+    a = Server("kv.ol", "--db", db)
+    check(add(a, "a")[0] == 200, "a note stored")
+    refused("a second server on one database", db, "in use by another server")
+    check(add(a, "b")[0] == 200, "the first server goes on")
+    if os.name != "nt":
+        for f in (db, db + ".lock"):
+            check(os.path.exists(f) and os.stat(f).st_mode & 0o077 == 0, "the mode of " + os.path.basename(f))
+    for _ in range(5):
+        a.req("GET", "/")
+    st, last = add(a, "c")
+    for _ in range(5):
+        a.req("GET", "/")
+    a.stop()
+    a = Server("kv.ol", "--db", db)
+    check(a.req("GET", "/")[2].count(b"\n") == 3, "what a killed server had stored")
+    st, now = add(a, "d")
+    check(int(now.split()[1]) > int(last.split()[1]) + 5, "tick ids after a restart", (last, now))
+    a.stop()
+
+    # where no lock can be had, the one that is behind stores nothing
+    off = {"OL_DB_LOCK": "off"}
+    a, b = Server("kv.ol", "--db", db, env=off), Server("kv.ol", "--db", db, env=off)
+    check(add(a, "e")[0] == 200, "a note from the first of two servers")
+    st, _ = add(b, "f")
+    check(st == 500 and b.logged("was changed by another server"), "a note from the second, which does not know of it", st)
+    check(add(a, "g")[0] == 200, "the first of two servers goes on")
+    a.stop(), b.stop()
+    with sqlite3.connect(db) as c:
+        texts = sorted(t for (t,) in c.execute("SELECT text FROM note"))
+    c.close()
+    check(texts == ["a", "b", "c", "d", "e", "g"], "the notes of two servers", texts)
+
+    # another program holds the database: its ticks fail together, not one wait after another
+    a = Server("kv.ol", "--db", db, env={"OL_SQLITE_BUSY_MS": "1000"})
+    add(a, "warm")
+    c = sqlite3.connect(db, isolation_level=None)
+    c.execute("BEGIN IMMEDIATE")
+    got, t0 = [], time.time()
+    ts = [threading.Thread(target=lambda: got.append(add(a, "locked")[0])) for _ in range(20)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    took = time.time() - t0
+    c.execute("ROLLBACK")
+    c.close()
+    check(got == [500] * 20, "notes while the database is locked", got)
+    check(took < 12, "20 ticks waited together for a lock of 1 s", took)
+    check(add(a, "after")[0] == 200, "a note after the lock")
+    a.stop()
+
+
+def damage():
+    """a database that cannot be read whole: named, not changed, and how to go on"""
+    db = os.path.join(TMP, "d.sqlite")
+    a = Server("kv.ol", "--db", db)
+    add(a, "a")
+    for i in range(400):
+        add(a, "n%d-" % i + "y" * 200)
+    a.stop()
+    c = sqlite3.connect(db)
+    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    c.execute("PRAGMA journal_mode=DELETE")
+    total = c.execute("SELECT count(*) FROM note").fetchone()[0]
+    size = c.execute("PRAGMA page_size").fetchone()[0]
+    roots = {r for (r,) in c.execute("SELECT rootpage FROM sqlite_master")}
+    c.close()
+    whole = open(db, "rb").read()
+
+    def damaged(name, change=None, data=whole):
+        path = os.path.join(TMP, name + ".sqlite")
+        with open(path, "wb") as f:
+            f.write(data)
+        if change:
+            with sqlite3.connect(path) as c:
+                c.execute(change)
+            c.close()
+        return path, open(path, "rb").read()
+
+    pages = [i for i in range(1, len(whole) // size) if i + 1 not in roots and b"yyyyyy" in whole[i * size:(i + 1) * size]]
+    hole = pages[len(pages) // 2] * size
+    page = damaged("page", data=whole[:hole] + b"\0" * size + whole[hole + size:])
+    value = damaged("value", "UPDATE note SET at = x'00' WHERE text = 'a'")
+    table = damaged("table", "DROP TABLE note")
+    for what, (path, before), word in (("a damaged page", page, "cannot be read whole"),
+                                       ("a value that is none", value, "has 1 fact that cannot be read"),
+                                       ("a missing table", table, "is missing")):
+        refused(what, path, "the table note", word, "restore a backup", "OL_DB_ACCEPT_LOSS=1")
+        check(open(path, "rb").read() == before, what + ": the file is as it was")
+    refused("a file that is no database", damaged("junk", data=b"not a database " * 99)[0], "junk.sqlite", "restore a backup")
+    for what, (path, _), least, most in (("a damaged page", page, 100, total - 1), ("a value that is none", value, total - 1, total - 1),
+                                         ("a missing table", table, 0, 0)):
+        a = Server("kv.ol", "--db", path, env={"OL_DB_ACCEPT_LOSS": "1"})
+        n = a.req("GET", "/")[2].count(b"\n")
+        check(least <= n <= most and "going on without what is lost" in a.text(), what + ", accepted", (n, total))
+        a.stop()
+
+    # a server that ended after it made the tables, before the first facts
+    prog, db = os.path.join(TMP, "init.ol"), os.path.join(TMP, "i.sqlite")
+    with open(prog, "w") as f:
+        f.write(INIT)
+    a = Server(prog, "--db", db)
+    check(a.req("GET", "/")[2] == b"3", "the first facts")
+    a.stop()
+    with sqlite3.connect(db) as c:
+        c.execute("DELETE FROM thing")
+        c.execute("DELETE FROM ol_meta WHERE key <> 'schema'")
+    c.close()
+    a = Server(prog, "--db", db)
+    check(a.req("GET", "/")[2] == b"3", "the first facts, after a start that did not finish", a.text()[-300:])
+    a.stop()
+
+
 SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "log", "websockets", "ports", "netport",
-                                                      "sandbox_stop")}
+                                                      "sandbox_stop", "storage", "damage")}
 
 
 def main():

@@ -28,10 +28,13 @@ let event_inputs t event =
 let stopped t = t.stopped
 let refuse s = invalid_arg ("OL instance: " ^ s)
 
+(* any number of times: a tick that fails closes its instance, and so may the
+   host that evicts it afterwards *)
 let close t =
   t.stopped <- true;
-  Option.iter Storage.close t.store;
+  let store = t.store in
   t.store <- None;
+  Option.iter Storage.close store;
   Gir_hook.close_context t.context
 
 let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit p =
@@ -53,18 +56,18 @@ let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit
         Server.migrate p path;
         let s, facts, rid, fresh = Storage.open_db path p in
         Some s, (if fresh then p.init else facts), (if fresh then Server.first_rid () else rid), fresh in
+  let context = Gir_hook.context () in
+  try
     (* The proofs and the incremental path are about a sorted state
        (Termination.tick_state_sorted; CostIncr.ist_start refuses any other).
        The database returns facts table by table, so put them in that order,
        as Server.load_state does. Without this an instance holding facts in
        more than one relation could never wake again. *)
     let facts = add_facts facts [] in
-  try
     if not (List.for_all (has_role p.prog.decls State) facts) ||
        not (db_okb p.prog.decls facts && inv_check p.props facts facts) ||
        not (List.for_all (fun (r,ks) -> key_check facts r ks) p.state_keys) ||
        not (state_okb cp keys lims caps sg facts) then refuse "stored state violates admitted boundaries";
-    let context = Gir_hook.context () in
     let current = Gir_hook.with_context context (fun () ->
       initialize ();
       Server.Cur.make ~ids:false ~gen:(Some KH) max_int p.prog
@@ -73,7 +76,7 @@ let create ~initialize ?db_path ?admitted_bounds ~identity ~limits:l ~tick_limit
     if fresh then Option.iter (fun s -> Storage.write_all s facts ~last_rid) store;
     { identity; program=p; context; current; store; last_rid; stopped=false;
       bounds }
-  with e -> Option.iter Storage.close store; raise e
+  with e -> Option.iter Storage.close store; Gir_hook.close_context context; raise e
 
 let tick t ~rid inputs =
   if t.stopped then Error "instance is stopped"
@@ -81,14 +84,23 @@ let tick t ~rid inputs =
   else Gir_hook.with_context t.context (fun () ->
     let b = t.bounds in
     let stop message = close t; Error message in
-    match Olart.input_error t.program.input_contracts t.program.input_keys inputs with
-    | Some _ -> Error "invalid input contract"
-    | None when List.exists (fun (r, _) -> List.mem_assoc r t.program.stored) inputs ->
-        Error "stored migration inputs are only populated during database migration"
-    | None when not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) -> Error "input exceeds sandbox quota"
-    | None when not (Server.Cur.fast t.current inputs) -> Error "input is outside bounded incremental evaluation"
+    (* nothing has run yet: an input these checks refuse, or raise on, is
+       refused and leaves the instance as it was *)
+    let refused =
+      try
+        if Olart.input_error t.program.input_contracts t.program.input_keys inputs <> None then Some "invalid input contract"
+        else if List.exists (fun (r, _) -> List.mem_assoc r t.program.stored) inputs then
+          Some "stored migration inputs are only populated during database migration"
+        else if not (inputs_okb b.sb_cp b.sb_keys b.sb_lims b.sb_sg inputs) then Some "input exceeds sandbox quota"
+        else if not (Server.Cur.fast t.current inputs) then Some "input is outside bounded incremental evaluation"
+        else None
+      with _ -> Some "input could not be checked"
+    in
+    match refused with
+    | Some why -> Error why
     | None ->
       try
+        Option.iter (fun s -> Storage.reserve s rid) t.store;
         match Server.Cur.tick ~compiled_only:true t.current inputs with
         | None -> stop "instance Wasm execution failed"
         | Some (step, out) ->

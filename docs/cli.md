@@ -139,6 +139,9 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_NET_ALLOW_PRIVATE` | The loopback/private hosts sandboxed `to net` requests may reach (e.g., a local `olcoord`), as the contracts' URLs have them, separated by commas: `127.0.0.1:8799,db.lan`. `1` allows every one. |
 | `OL_NET_ALLOW_HTTP_SECRETS` | Set to `1` to allow `to net` secrets over plain `http://` in local dev/tests. HTTPS is required by default: when a contract is compiled (except to `localhost`, `127.0.0.1` and `[::1]`), and, in a sandbox, for every request that carries one. |
 | `OL_ALLOW_CROSS_ORIGIN_POST` | Set to `1` for the effect of `--allow-cross-origin-post`. |
+| `OL_DB_LOCK` | `off`: do not lock the `--db` database against a second server. |
+| `OL_DB_ACCEPT_LOSS` | `1`: start on a damaged `--db` database without the facts that cannot be read (default: do not start). |
+| `OL_SQLITE_BUSY_MS` | How long a write waits for another program that holds the database (default `5000`). |
 | `OL_HOSTS` | Host names the server goes by, separated by commas; a request for any other gets a 421 (default: any name). |
 | `OL_WS_ALLOW_CROSS_ORIGIN` | Set to `1` to accept WebSockets from pages of other sites (not with `--sandbox`). |
 | `OL_PYTHON` | Override Python interpreter used to launch `olnet.py` (`python3` / `python`). |
