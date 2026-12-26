@@ -575,6 +575,10 @@ The program can read what was accepted and what was not, to answer truthfully:
 with no fact) and `todo#exists(id)` (an add of a key that has one). For example
 `response(rid, 404, "text/plain", "no such todo") :- target(rid, Toggle, id),
 todo#missing(id).` The last two views are made only when the program reads them.
+Programs only read such views (every name with a `#`: these, `O#next` below, a route's
+`NAME#bad`). Declaring one, starting one with `init`, or writing a rule for one is a compile
+error, in the program and in its modules, also through a module's parameter: what is proved
+with these views is about the rules the compiler writes for them.
 `runtime/test/mutation_checks.ml` runs random ticks against all of this.
 
 #### Ownership: `own R(cols) by O(key)`

@@ -3135,6 +3135,35 @@ let expand_uses (file : string) (decls : decl list) : decl list =
   in
   dedup [] all
 
+(* A name with a # is a view the compiler makes: todo#missing, tab#next, a route's
+   toggle#bad. What it proves with one ([own]: every new fact has its owner,
+   tab#next) is about the rules it writes for that view, so a fact of any other rule
+   would make the proof say something the program does not do. A program reads these
+   views and never writes them: it cannot declare one, start one, or write a rule for
+   one, whether by its name or as the parameter of a module. Asked of the program as
+   written, its modules in place, before the compiler's own are added. *)
+let no_made_names (decls : decl list) : decl list =
+  let own p n =
+    if String.contains n '#' then
+      error p
+        "%s is a view the compiler makes, and only the compiler's rules say what is in it: read it in a rule's body, but \
+         do not declare it, write a rule for it or name anything else with a #"
+        n
+  in
+  let rec check = function
+    | DRel (_, n, _, p) | DInit (n, _, p) | DFn (n, _, _, p) | DMsg (_, _, n, _, p) | DShared (n, _, p) | DType (n, _, p)
+    | DExtern (n, _, p) | DRoute (_, _, _, n, p) | DNominal (n, _, _, p) ->
+        own p n
+    | DRule (_, h, _) | DUpdate (_, h, _) | DAnswersElse (_, _, _, h, _) -> own h.hpos h.hname
+    | DEnum (n, cs, p) -> List.iter (own p) (n :: cs)
+    | DUnion (n, cs, p) -> List.iter (own p) (n :: List.map fst cs)
+    | DNet n -> own n.npos n.nname
+    | DChecked (d, _) -> check d
+    | _ -> ()
+  in
+  List.iter check decls;
+  decls
+
 (* [answers SRC(k) by T1(c1), ... else D(...).] as ordinary declarations. Every rule
    for a target T makes a fact of the view answer_T instead, T copies answer_T, and the
    default D holds for a SRC fact that no answer_T has. Then [answers] holds by
@@ -3165,6 +3194,12 @@ let answers_else (decls : decl list) : decl list =
           if List.exists (function DRel (_, n, _, _) -> n = view t | _ -> false) decls then
             error p "answers ... else ... names its answers view %s, but the program declares %s too" (view t) (view t))
         targets;
+      List.iter
+        (function
+          | DRule (_, h, _) when List.exists (fun (t, _) -> h.hname = view t) targets ->
+              error h.hpos "%s is the view answers ... else makes: write a rule for its target instead" h.hname
+          | _ -> ())
+        decls;
       if not (List.mem_assoc d.hname targets) then
         error d.hpos "the default answer must be a fact of one of the targets (%s)" (String.concat ", " (List.map fst targets));
       let index name c =
@@ -5086,6 +5121,12 @@ let expand_routes (decls : decl list) : decl list =
         @ if bad_bodies = [] then [] else [ DAnswers (name ^ "#bad", "rid", List.map (fun t -> (t, "rid")) answer_by, p) ]
     in
     List.iter (fun n -> if declared n then error p0 "%s is the routes': it cannot be declared too" n) [ "unrouted"; "route#any" ];
+    List.iter
+      (function
+        | DRule (_, { hname = "unrouted"; hpos; _ }, _) ->
+            error hpos "unrouted is the routes': it holds for the requests of no route's shape, and no other rule adds to it"
+        | _ -> ())
+      decls;
     let unrouted =
       [ DRel (RView, "route#any", [ ("rid", TyInt) ], p0);
         DRel (RView, "unrouted", [ ("rid", TyInt) ], p0);
@@ -5742,7 +5783,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   Ast.warnings := [];
   inference_gave_up := [];
   fixes := [];
-  let written = expand_formulas (resolve_types (resolve_named (expand_pages (expand_uses file (Parser.parse_program src))))) in
+  let written = expand_formulas (resolve_types (resolve_named (expand_pages (no_made_names (expand_uses file (Parser.parse_program src)))))) in
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in

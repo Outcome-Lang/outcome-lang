@@ -113,6 +113,13 @@ let () =
   rejects "a name twice" (http ^ "route GET \"/{x: int}/{x: int}\" => two.\n") "names x twice";
   rejects "a type a path cannot have" (http ^ "route GET \"/{x: bool}\" => b.\n") "a route decodes int, str";
   rejects "form without its input" (http ^ "route POST \"/a\" form(t: str) => a.\n") "declare input form";
+  rejects "a rule for unrouted" (http ^ "route GET \"/\" => home.\nunrouted(rid) :- request(rid, _, \"/x\").\n") "no other rule adds to it";
+  rejects "a rule for a route's #bad view"
+    (http ^ "route GET \"/{x: int}\" => n.\nn#bad(rid) :- request(rid, _, \"/x\").\n") "is a view the compiler makes";
+  rejects "a rule for the view of answers ... else"
+    (http ^ "answers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"\").\n\
+             answer_response(rid, 200, \"text/plain\", \"\") :- request(rid, _, \"/x\").\n")
+    "write a rule for its target instead";
   print_endline "route: clashing names, undecodable types and missing inputs are compile errors"
 ;;
 
