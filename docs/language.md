@@ -829,7 +829,8 @@ Pure and total: every expression terminates.
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
   `some(n)` only when the text is `n` written out, as `show(n)` writes it, so `"12x"`,
   `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
-  `s == show(n)`), `chars(str)` (the
+  `s == show(n)`; in a sandbox, whose Wasm holds the integers from -2^62 to 2^62 - 1, a
+  number past them is `none` too, in `int(s)` as in a route's `{id: int}`), `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
   `lower(str)` and `upper(str)` (ASCII letters only), and `length(str)`: the number of
   characters (code points), where `len(str)` is the number of bytes. Every string a

@@ -415,3 +415,9 @@
  (alias runtest)
  (deps admitted_checks.py ../bin/ol.exe)
  (action (run python3 %{dep:admitted_checks.py} %{dep:../bin/ol.exe})))
+
+; int(s) in a sandbox, whose Wasm holds the integers of 63 bits: none past them, not a trap.
+(rule
+ (alias runtest)
+ (deps sandbox_ints.py ../bin/ol.exe)
+ (action (run python3 %{dep:sandbox_ints.py} %{dep:../bin/ol.exe})))

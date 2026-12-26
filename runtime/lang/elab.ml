@@ -248,6 +248,28 @@ let int_of_str s =
   let n = C.EUn (C.OParseInt, s) in
   C.EIf (C.EBin (C.OEq, C.EUn (C.OShow, n), s), C.EInr (C.TUnit, n), C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)))
 
+(* What a text s must pass for int(s) to be read in a sandbox, whose Wasm holds
+   the integers from -2^62 to 2^62 - 1 and stops the program at any other. The
+   first condition, that no such integer is longer, also tells the cost bounds
+   how short s is from there on. Reading s stops at its first character that is
+   no digit, so fewer than 19 (after a -) are never too much; of 19, the first 10
+   and the other 9 say; 20 always are, or no plain integer. Outside a sandbox integers have no such end. *)
+let fits_int p (s : expr) =
+  let e x = { e = x; pos = p } in
+  let v x = e (EVar x) and call f args = e (ECall (f, args)) and int n = e (EInt (Zint.z_of_int n)) in
+  let bin op a b = e (EBin (op, a, b)) in
+  let read s = call "%parse_int" [ s ] in
+  (* the limits, as texts: a cost bound counts an integer constant by its value *)
+  let lim t = read (e (EStr t)) in
+  [ bin "<=" (call "len" [ s ]) (int 20);
+    e (ELet ("%neg", e (EIf (call "starts_with" [ s; e (EStr "-") ], int 1, int 0)),
+         bin "||" (bin "<" (call "len" [ s ]) (bin "+" (int 19) (v "%neg")))
+           (bin "&&" (bin "==" (call "len" [ s ]) (bin "+" (int 19) (v "%neg")))
+              (e (ELet ("%head", read (call "slice" [ s; v "%neg"; int 10 ]),
+                    bin "||" (bin "<" (v "%head") (lim "4611686018"))
+                      (bin "&&" (bin "==" (v "%head") (lim "4611686018"))
+                         (bin "<=" (read (call "slice" [ s; bin "+" (v "%neg") (int 10); int 9 ])) (bin "+" (lim "427387903") (v "%neg")))))))))) ]
+
 (* A value of each type, for the branch of some(x) = e that its guard rules out. *)
 let rec default_value c = function
   | TyInt -> C.VInt (Zint.z_of_int 0)
@@ -719,7 +741,12 @@ and elab_call c env p f args =
          "-0" and "" are none, not a number made up from part of them *)
       arity 1;
       let s = arg 0 TyStr in
-      (int_of_str s, TyOpt TyInt)
+      if not !sandbox then (int_of_str s, TyOpt TyInt)
+      else
+        let text = "%int" in
+        let fits = List.map (fun g -> fst (elab c ((text, TyStr) :: env) g)) (fits_int p { e = EVar text; pos = p }) in
+        let none = C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)) in
+        (bind_let text s (List.fold_right (fun g rest -> C.EIf (g, rest, none)) fits (int_of_str (C.EVar text))), TyOpt TyInt)
   | "some" ->
       arity 1;
       let ca, ta = elab c env (List.hd args) in
@@ -918,8 +945,17 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
       | TyOpt t -> C.SCase (s x, "_", s a, y, surf c ((y, t) :: env) b)
       | _ -> assert false)
   | ECall ("int", [ a ]) ->
-      let n = C.SUn (C.OParseInt, s a) in
-      C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), s a), C.SInr (C.TUnit, n), C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)))
+      let none = C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)) in
+      let exact a =
+        let n = C.SUn (C.OParseInt, a) in
+        C.SIf (C.SBin (C.SEq, C.SUn (C.OShow, n), a), C.SInr (C.TUnit, n), none)
+      in
+      if not !sandbox then exact (s a)
+      else
+        let text = "%int" in
+        let fits = List.map (surf c ((text, TyStr) :: env)) (fits_int e.pos { e with e = EVar text }) in
+        C.SLet (text, s a, List.fold_right (fun g rest -> C.SIf (g, rest, none)) fits (exact (C.SVar text)))
+  | ECall ("%parse_int", [ a ]) -> C.SUn (C.OParseInt, s a)
   | ECall ("some", [ a ]) -> C.SInr (C.TUnit, s a)
   | ECall ("text", [ a ]) -> C.SUn (C.OEscape, s a)
   | ECall (("raw" | "%stack_int"), [ a ]) -> s a
@@ -1094,6 +1130,7 @@ let elab_body c (lits : literal list) : C.literal list * (string * sty) list =
              reading one s read one x; the option form hides that from the checkers *)
           let cx, _ = elab c !env { e with e = ECall ("%parse_int", [ a ]) } in
           let ca, _ = elab c !env a in
+          if !sandbox then List.iter (fun g -> emit (C.LGuard (fst (elab c !env g)))) (fits_int p a);
           emit (C.LBind (x, cx));
           emit (C.LGuard (C.EBin (C.OEq, C.EUn (C.OShow, C.EVar x), ca)));
           env := (x, TyInt) :: !env
@@ -5190,7 +5227,8 @@ let expand_routes (decls : decl list) : decl list =
       | TyInt ->
           (* the int whose decimal text it is (as int(s), but without the
              option, so the checkers read it: a parse and a comparison) *)
-          [ LBind (x, { e = ECall ("%parse_int", [ v p raw ]); pos = p }, p);
+          (if !sandbox then List.map (fun g -> LExpr g) (fits_int p (v p raw)) else [])
+          @ [ LBind (x, { e = ECall ("%parse_int", [ v p raw ]); pos = p }, p);
             LExpr { e = EBin ("==", { e = ECall ("show", [ v p x ]); pos = p }, v p raw); pos = p } ]
       | TyEnum n when nominal_of n <> None ->
           let base, pred = Option.get (nominal_of n) in
@@ -5233,7 +5271,15 @@ let expand_routes (decls : decl list) : decl list =
       let rec failures t r x =
         match t with
         | TyStr -> []
-        | TyInt -> [ [ LExpr { e = EBin ("!=", { e = ECall ("show", [ { e = ECall ("%parse_int", [ v p r ]); pos = p } ]); pos = p }, v p r); pos = p } ] ]
+        | TyInt ->
+            let fits = if !sandbox then fits_int p (v p r) else [] in
+            (* the first condition it fails, after those it passes *)
+            let rec unfit ok = function
+              | g :: rest -> (List.rev ok @ [ LExpr { e = EUn ("!", g); pos = p } ]) :: unfit (LExpr g :: ok) rest
+              | [] -> []
+            in
+            unfit [] fits
+            @ [ List.map (fun g -> LExpr g) fits @ [ LExpr { e = EBin ("!=", { e = ECall ("show", [ { e = ECall ("%parse_int", [ v p r ]); pos = p } ]); pos = p }, v p r); pos = p } ] ]
         | TyEnum nm when nominal_of nm <> None -> (
             let base, pred = Option.get (nominal_of nm) in
             let b = x ^ "#base" in
