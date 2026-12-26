@@ -259,7 +259,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
   let tls_ctx = Option.map (fun (cert, key) -> Ol_tls.create_ctx ~cert ~key) tls in
   let key = String.trim (read key_file) in
   if String.length key < 32 then failwith "operator key must have at least 32 characters";
-  if not shared then ignore (Admitted.compiler ());
+  if not shared then (ignore (Admitted.compiler ()); Gc.compact () (* it read the whole executable *));
   let fresh app = { app; worker=None; queue=Queue.create (); resident=false; loaded=false; starts=0; failed=false; failures=0; retry=0. } in
   let digest () = match read path with s -> Digest.string s | exception e -> Printexc.to_string e in
   let seen = ref (digest ()) in
