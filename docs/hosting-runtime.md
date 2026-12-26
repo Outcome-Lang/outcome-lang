@@ -193,6 +193,12 @@ makes way, and the key is checked before a body is read.
 Requests select an instance with `X-OL-Deployment`, `X-OL-Tenant` and `X-OL-Key`.
 The gateway must authorize the actual end user before sending this private hop.
 Selector and key headers, cookies and Authorization are stripped from OL input.
+As in `ol run`, a state-changing request that a page of another site sent gets a 403
+(`--allow-cross-origin-post` lets them in), a request for a name that is not in
+`--hosts LIST` a 421, if you give that list, and one with too many form fields or
+headers a 413 or 431. For that the gateway has to pass on the visitor's `Host`,
+`Origin` and `Sec-Fetch-Site`. Why a request failed is in the host's log, not in the
+reply.
 
 The default bind is loopback. `--bind 0.0.0.0` is for a private worker network,
 never an unauthenticated public endpoint. Packages, artifacts and configuration
@@ -248,7 +254,10 @@ A deployment that does not start (its artifact or stored state is refused, or it
 worker died) is tried again by the next request, and after that at most every 1,
 2, 4, .. 30 seconds, with `Retry-After` on the 503s between. State the program
 does not allow is never used: each start checks it and refuses, until the operator
-has put it right. `failed` in the status reply says that the last attempt failed,
+has put it right. The same goes for a damaged database: the log says what is wrong
+with it, and nothing in it is changed. A database that another host has open is only
+waited for, so two hosts may share a volume while one takes over from the other.
+`failed` in the status reply says that the last attempt failed,
 and is cleared by the next that does not.
 
 **Why hosted instances may go on after a failed tick.** `ol run --sandbox` stops

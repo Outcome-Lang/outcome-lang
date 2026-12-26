@@ -204,7 +204,7 @@ answers request(rid) by response(rid) else response(rid,204,"text/plain","").
     for checked in (False, True):
         log=open(root/f'standalone-{checked}.log','w+')
         env=dict(ENV, OL_GEN='check') if checked else ENV
-        process=subprocess.Popen([OL,'run',str(solo_source),'--admitted',str(solo_artifact),
+        process=subprocess.Popen([OL,'run',str(solo_source),'--bind','127.0.0.1','--admitted',str(solo_artifact),
             '--sandbox','--strict','--port',str(solo_port),'--db',str(solo_db),*LIMITS],
             env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
@@ -236,7 +236,7 @@ answers request(rid) by response(rid) else response(rid,204,"text/plain","").
     source=root/'a/main.ol'; artifact=root/'a/artifact'; admitted=artifact/'program.admitted'
     original_source=source.read_text(); original=admitted.read_bytes()
     def rejected(expected, extra=()):
-        r=subprocess.run([OL,'run',str(source),'--admitted',str(artifact),'--sandbox','--strict',*LIMITS,*extra],env=ENV,capture_output=True,text=True,timeout=10)
+        r=subprocess.run([OL,'run',str(source),'--bind','127.0.0.1','--admitted',str(artifact),'--sandbox','--strict',*LIMITS,*extra],env=ENV,capture_output=True,text=True,timeout=10)
         require(r.returncode!=0 and expected in r.stdout+r.stderr,'Artifact boundary did not fail closed: '+expected)
     source.write_text(original_source+'\n// modified\n')
     rejected('source, dependency or policy changed')

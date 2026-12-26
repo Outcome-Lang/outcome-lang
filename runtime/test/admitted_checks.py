@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="ol-admitted-") as temp:
     admitted = artifact / "program.admitted"
     source.write_text(SOURCE)
     admit = ["check", source, "--sandbox", "--strict", *LIMITS, "--emit-admitted"]
-    run = ["run", source, "--sandbox", "--strict", *LIMITS, "--admitted", artifact]
+    run = ["run", source, "--bind", "127.0.0.1", "--sandbox", "--strict", *LIMITS, "--admitted", artifact]
 
     out = ol(*admit, artifact)
     if not admitted.exists():
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="ol-admitted-") as temp:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     log = open(root / "log", "w+")
-    server = subprocess.Popen([OL, *map(str, run), "--port", str(port), "--bind", "127.0.0.1"], env=ENV, stdout=log, stderr=log)
+    server = subprocess.Popen([OL, *map(str, run), "--port", str(port)], env=ENV, stdout=log, stderr=log)
     try:
         body = None
         for _ in range(100):
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="ol-admitted-") as temp:
         shared(False)
         link = root / "link"
         link.symlink_to(artifact)
-        out = ol("run", source, "--sandbox", "--strict", *LIMITS, "--admitted", link, expect=2)
+        out = ol("run", source, "--bind", "127.0.0.1", "--sandbox", "--strict", *LIMITS, "--admitted", link, expect=2)
         require("not a directory" in out, "a linked artifact directory:\n" + out)
 
     # A program that makes outbound requests: loading refuses it, so admission says so

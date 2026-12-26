@@ -118,7 +118,8 @@ type result =
   | Page of page
   | Stopped     (* this request's tick failed (a trap, a quota, an outcome): its instance is
                    closed, and the next request wakes one from the last committed state *)
-  | Not_started (* the program did not load or its stored state is refused *)
+  | Not_started (* the program did not load, or its stored state is refused, or is in use by
+                   another host: what is not so for ever is tried again *)
 type answer = { woke:bool; resident:bool; loaded:bool; result:result }
 
 let max_page = 4*1024*1024
@@ -126,6 +127,7 @@ let plain status text = Page (status, ["Content-Type","text/plain"], text)
 let size (_,headers,body) = List.fold_left (fun n (k,v) -> n + String.length k + String.length v) (String.length body) headers
 (* The operator log gets the reason; the client never does. *)
 let log_error what e reason = Printf.eprintf "%s: %s: %s\n%!" what e.id reason
+let why = function Storage.Error m | Failure m | Invalid_argument m | Sys_error m -> m | e -> Printexc.to_string e
 
 let perform apps max_warm e job =
   let woke = ref false in
@@ -140,6 +142,7 @@ let perform apps max_warm e job =
         let rid = Instance.next_rid instance in
         let event = EvHttp (Zint.z_of_int rid, Server.now_z (), r.meth, r.target,
           Option.value ~default:"" (List.assoc_opt "content-type" r.headers), r.body, headers, Server.random_hex ()) in
+        match Instance.refused event with Some (status,text) -> plain status text | None ->
         (* Input construction uses this instance's own admitted schema. *)
         let inputs = Instance.event_inputs instance event in
         if List.exists (fun (_,vs) -> not (List.for_all text_ok vs)) inputs then plain 400 "invalid UTF-8"
@@ -147,9 +150,10 @@ let perform apps max_warm e job =
           | Error reason when Instance.stopped instance -> log_error "instance stopped" e reason; stop e; Stopped
           | Error _ -> plain 503 "instance unavailable"
           | Ok output ->
-              let page = Server.respond rid (Server.Committed output) in
+              let page = Server.respond_public ~say:(log_error "request failed" e) ~what:(r.meth ^ " " ^ r.target)
+                rid (Server.Committed output) in
               if size page > max_page then plain 502 "response too large" else Page page)
-    with reason -> log_error "instance could not start" e (Printexc.to_string reason); drop e; Not_started in
+    with reason -> log_error "instance could not start" e (why reason); drop e; Not_started in
   { woke = !woke; resident = e.live <> None; loaded = e.image <> None; result }
 
 (* ---------- between host and worker: length-prefixed trees of the proved codec ---------- *)
@@ -195,7 +199,8 @@ let to_answer t = match Cdio.get_node 4 t with
   | _ -> Cdio.bad "expected an answer"
 
 (* The worker: its deployment and then one job after another from standard input, a
-   socket to the host, each answered there. It ends when the host closes it. *)
+   socket to the host, each answered there. When the host closes it, the worker closes
+   its database, as a server that stops does, and ends. *)
 let worker_variable = "OL_INSTANCE_WORKER"
 (* this very executable, also when another has taken its name since *)
 let executable () = if Sys.file_exists "/proc/self/exe" then "/proc/self/exe" else Sys.executable_name
@@ -205,7 +210,7 @@ let work () =
   (try Out_channel.with_open_text "/proc/self/oom_score_adj" (fun oc -> output_string oc "500") with Sys_error _ -> ());
   let rec exactly n b from = if from < n then
     match Unix.read Unix.stdin b from (n-from) with
-    | 0 -> exit 0 | k -> exactly n b (from+k)
+    | 0 -> raise End_of_file | k -> exactly n b (from+k)
     | exception Unix.Unix_error (Unix.EINTR,_,_) -> exactly n b from in
   let receive () =
     let b = Bytes.create 4 in exactly 4 b 0;
@@ -213,10 +218,13 @@ let work () =
     if n > max_request then Cdio.bad "message too large";
     let b = Bytes.create n in exactly n b 0; tree (Bytes.unsafe_to_string b) in
   let e = to_app (receive ()) in
-  while true do
-    let answer = frame (of_answer (perform [e] 1 e (to_job (receive ())))) in
-    ignore (Unix.write_substring Unix.stdin answer 0 (String.length answer))
-  done
+  (try
+    while true do
+      let answer = frame (of_answer (perform [e] 1 e (to_job (receive ())))) in
+      ignore (Unix.write_substring Unix.stdin answer 0 (String.length answer))
+    done
+  with End_of_file | Unix.Unix_error _ -> ());
+  drop e; exit 0
 
 (* ---------- the host ---------- *)
 
@@ -226,13 +234,15 @@ type connection = { fd:Unix.file_descr; tls:Ol_tls.conn option; mutable tls_read
   mutable known:bool;  (* it has shown the operator key *)
   mutable phase:[`Reading | `Waiting | `Replied] }
 type worker = { pid:int; pipe:Unix.file_descr; received:Buffer.t; mutable sending:string;
-  mutable until:float option; (* while it has a job: when that must be done *)
+  mutable until:float option; (* while it has a job, or is leaving: when that must be done *)
+  mutable leaving:bool;       (* told to end; it closes its end of the pipe when it has *)
   mutable serving:connection option }
 type entry = { app:app; mutable worker:worker option; queue:(connection * job * float) Queue.t;
   mutable resident:bool; mutable loaded:bool; mutable starts:int;
   mutable failed:bool; (* the last request or start failed; cleared by the next that does not *)
   mutable failures:int; mutable retry:float }
 
+let leave_seconds = 3. (* for closing the database when it is told to end *)
 let load_seconds = 60. (* for a job that may load and start the program *)
 let job_seconds = 10.  (* for a request to a resident instance *)
 let wait_seconds = 60. (* a request's wait for its turn *)
@@ -280,7 +290,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
       else page in
     let headers = headers @ ["Content-Length",string_of_int(String.length body);"Connection","close";
       "Content-Security-Policy",Server.sandbox_csp;"X-Content-Type-Options","nosniff";
-      "Referrer-Policy","no-referrer";"X-DNS-Prefetch-Control","off"] in
+      "Referrer-Policy","same-origin";"X-DNS-Prefetch-Control","off"] in
     let plain = Printf.sprintf "HTTP/1.1 %d %s\r\n%s\r\n\r\n%s" status (Server.reason status)
       (String.concat "\r\n" (List.map (fun (k,v) -> k ^ ": " ^ v) headers)) body in
     (* after what is still to be written: the end of a TLS handshake *)
@@ -295,13 +305,31 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
 
   (* ---- workers ---- *)
   let state e = if shared then (e.app.live <> None, e.app.image <> None) else (e.resident, e.loaded) in
+  (* An idle worker is told to end, so that it closes its database (all of the state
+     is then in the one file); one that hangs or was in the middle of something is
+     killed, by which nothing is lost: a commit is durable before its answer. *)
+  let leave e = Option.iter (fun w ->
+    w.leaving <- true; w.until <- Some (!now +. leave_seconds);
+    try Unix.shutdown w.pipe Unix.SHUTDOWN_SEND with Unix.Unix_error _ -> ()) e.worker in
   let end_worker e = match e.worker with None -> () | Some w ->
-    (* nothing is lost: a commit is durable before its answer *)
     (try Unix.kill w.pid Sys.sigkill with Unix.Unix_error _ -> ());
     let rec reap () = try ignore (Unix.waitpid [] w.pid) with Unix.Unix_error (Unix.EINTR,_,_) -> reap () | Unix.Unix_error _ -> () in
     reap ();
     (try Unix.close w.pipe with Unix.Unix_error _ -> ());
     e.worker <- None; e.resident <- false; e.loaded <- false in
+  (* the same for several, and wait for it *)
+  let end_workers es =
+    let idle = List.filter (fun e -> match e.worker with Some w -> w.until = None || w.leaving | None -> false) es in
+    List.iter leave idle;
+    let until = Unix.gettimeofday () +. leave_seconds in
+    let rec gone w =
+      let left = until -. Unix.gettimeofday () in
+      if left > 0. then match Unix.select [w.pipe] [] [] left with
+        | [], _, _ -> ()
+        | _ -> (match Unix.read w.pipe (Bytes.create 4096) 0 4096 with 0 -> () | _ -> gone w)
+        | exception Unix.Unix_error (Unix.EINTR,_,_) -> gone w in
+    List.iter (fun e -> try Option.iter gone e.worker with Unix.Unix_error _ -> ()) idle;
+    List.iter end_worker es in
   let not_started e =
     e.failed <- true; e.failures <- e.failures+1; e.retry <- !now +. delay e.failures in
   let finish e c job (a:answer) =
@@ -322,7 +350,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
       (Array.to_list (Unix.environment ())))) [| worker_variable ^ "=1" |] in
     match Unix.create_process_env (executable ()) Sys.argv env theirs Unix.stdout Unix.stderr with
     | pid -> Unix.close theirs; Unix.set_nonblock ours;
-        let w = { pid; pipe=ours; received=Buffer.create 4096; sending=frame (of_app e.app); until=None; serving=None } in
+        let w = { pid; pipe=ours; received=Buffer.create 4096; sending=frame (of_app e.app); until=None; leaving=false; serving=None } in
         e.worker <- Some w; w
     | exception x -> Unix.close ours; Unix.close theirs; raise x in
   let give e w c job =
@@ -330,14 +358,16 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
     w.serving <- c;
     w.until <- Some (!now +. if e.resident then job_seconds else load_seconds) in
   (* A place for one more worker: when there are [max_warm], that of the least
-     recently used one with nothing to do. *)
+     recently used one with nothing to do, once it has ended. *)
   let room () =
     let running = List.filter (fun e -> e.worker <> None) !entries in
-    List.length running < max_warm ||
-    match List.sort (fun a b -> compare a.app.used b.app.used)
-            (List.filter (fun e -> match e.worker with Some w -> w.until = None | None -> false) running) with
-    | oldest :: _ -> end_worker oldest; true
-    | [] -> false in
+    List.length running < max_warm || begin
+      if not (List.exists (fun e -> match e.worker with Some w -> w.leaving | None -> false) running) then
+        List.sort (fun a b -> compare a.app.used b.app.used)
+          (List.filter (fun e -> match e.worker with Some w -> w.until = None | None -> false) running)
+        |> List.to_seq |> Seq.take 1 |> Seq.iter leave;
+      false
+    end in
   (* One job at a time to each deployment that has any, longest wait first. *)
   let dispatch () =
     let rec head e = match Queue.peek_opt e.queue with
@@ -366,6 +396,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
   let from_worker e w =
     let bytes = Bytes.create 65536 in
     match Unix.read w.pipe bytes 0 65536 with
+    | 0 when w.leaving -> end_worker e
     | exception Unix.Unix_error ((Unix.EAGAIN|Unix.EWOULDBLOCK|Unix.EINTR),_,_) -> ()
     | exception Unix.Unix_error (x,_,_) -> lost e w (Unix.error_message x)
     | 0 -> lost e w "its process ended"
@@ -395,7 +426,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
     Printf.printf "instance idle: %s\n%!" e.app.id in
   let remove e =
     let w = e.worker in
-    end_worker e; drop e.app;
+    end_workers [e]; drop e.app;
     let gone c = if List.memq c !connections then error c 404 "deployment unavailable" in
     Option.iter (fun w -> Option.iter gone w.serving) w;
     Queue.iter (fun (c,_,_) -> gone c) e.queue; Queue.clear e.queue in
@@ -410,7 +441,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
       match manifest path with
       | exception reason ->
           Printf.eprintf "instance host: the manifest is not used, the last good one stays: %s\n%!"
-            (match reason with Failure m | Sys_error m -> m | e -> Printexc.to_string e)
+            (why reason)
       | next ->
           let same a b = (a.id,a.tenant,a.source,a.artifact,a.database) = (b.id,b.tenant,b.source,b.artifact,b.database) in
           let old = !entries in
@@ -421,6 +452,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
   let request c (r:Server.request) =
     let header name = Option.value ~default:"" (List.assoc_opt name r.headers) in
     let names = List.map fst r.headers in
+    let ready = r.meth = "HEAD" && r.target = "/_ol/instance-ready" in
     let duplicate n = List.length (List.filter ((=) n) names) > 1 in
     if List.mem_assoc "transfer-encoding" r.headers || List.exists duplicate ["content-length";"x-ol-key";"x-ol-deployment";"x-ol-tenant"] then error c 400 "invalid request framing"
     else if not (equal (header "x-ol-key") key) then error c 403 "access denied"
@@ -430,10 +462,17 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
         let resident, loaded = state e in
         reply c (200,["Content-Type","application/json"],Printf.sprintf
           "{\"resident\":%b,\"failed\":%b,\"starts\":%d,\"pid\":%d,\"loaded\":%b}" resident e.failed e.starts (Unix.getpid ()) loaded)
+    (* what the standalone server refuses before a program sees it: the gateway passes
+       on the visitor's Host, Origin and Sec-Fetch-Site *)
+    | Some _ when not ready && not (Server.host_ok r.headers) -> error c 421 "this server does not go by that name"
+    | Some e when not (Server.own_site r.meth r.headers || Server.cross_origin_post_allowed ()) ->
+        log_error "request refused" e.app (Server.Metrics.plain (Server.Metrics.short (r.meth ^ " " ^ r.target)) ^
+          ": sent by a page of another site (--allow-cross-origin-post lets such requests in)");
+        error c 403 "a page of another site cannot send this request"
     | Some e when Queue.length e.queue >= max_queued -> error c 503 "instance busy" ~headers:["Retry-After","1"]
     | Some e ->
         c.phase <- `Waiting;
-        Queue.push (c, (if r.meth = "HEAD" && r.target = "/_ol/instance-ready" then Start else Request r), !now) e.queue in
+        Queue.push (c, (if ready then Start else Request r), !now) e.queue in
   (* The operator key is checked as soon as the head is there: without it a
      connection cannot make the host hold a body. *)
   let known c = c.known || begin
@@ -490,7 +529,7 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
       if List.mem w.pipe writable then to_worker e w;
       if current e w && List.mem w.pipe readable then from_worker e w;
       if current e w then match w.until with
-        | Some t when !now > t -> lost e w "it did not answer in time"
+        | Some t when !now > t -> if w.leaving then end_worker e else lost e w "it did not answer in time"
         | _ -> ()) workers;
     let served = !connections in
     if List.mem socket readable then accept 32;
@@ -543,5 +582,6 @@ let serve ?tls ?(shared=false) path ~port ~bind ~key_file ~idle ~max_warm =
   let drain_until = Unix.gettimeofday () +. 2.0 in
   while !connections <> [] && Unix.gettimeofday () < drain_until do turn ~accepting:false 0.1 done;
   List.iter close !connections;
-  List.iter (fun e -> end_worker e; drop e.app) !entries;
+  end_workers !entries;
+  List.iter (fun e -> drop e.app) !entries;
   Printf.printf "instance host stopped cleanly\n%!"
