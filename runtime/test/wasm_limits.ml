@@ -257,8 +257,59 @@ let register_checks () =
     if Gir_hook.lookup Gir_hook.Step ir = None || Gir_hook.lookup Gir_hook.Load ir = None then fail "a registration was lost")
 
 (* run in a child process, with the environment the parent chose *)
+(* (func (export "count") (param i32) (result i32)
+     (loop (br_if 0 (local.tee 0 (i32.sub (local.get 0) (i32.const 1))))) (local.get 0)) *)
+let counting =
+  header ^ "\x01\x06\x01\x60\x01\x7f\x01\x7f" ^ "\x03\x02\x01\x00"
+  ^ "\x07\x09\x01\x05count\x00\x00"
+  ^ "\x0a\x12\x01\x10\x00\x03\x40\x20\x00\x41\x01\x6b\x22\x00\x0d\x00\x0b\x20\x00\x0b"
+
+(* Calls that compute for about half their time limit, on a processor that four
+   other processes want too: they wait for longer than the limit, and finish. *)
+let contended () =
+  let m = ok (Wasmrt.compile counting) in
+  let count i = ok (Wasmrt.func i "count" "i:i") in
+  let free = ok (Wasmrt.instantiate ~timeout_ms:0 m) in
+  let cost n = let t = Sys.time () in
+    if Wasmrt.call (count free) [| n |] <> Some 0 then fail "count"; Sys.time () -. t in
+  let rec size n = if cost n >= 0.05 || n > 1 lsl 29 then n else size (2 * n) in
+  let n = size (1 lsl 20) in
+  let n = int_of_float (float_of_int n *. 0.05 /. Float.max 0.001 (cost n)) in
+  let i = ok (Wasmrt.instantiate ~timeout_ms:100 m) in
+  let waited = ref 0. in
+  for _ = 1 to 6 do
+    let t = Unix.gettimeofday () in
+    if Wasmrt.call (count i) [| n |] <> Some 0 then
+      fail "a call was stopped for the time other processes had the processor: %s" (Wasmrt.last_error ());
+    waited := Float.max !waited (Unix.gettimeofday () -. t)
+  done;
+  Printf.printf "wasm_limits: a call of 50 ms took %.0f ms on a shared processor, limit 100\n%!" (!waited *. 1000.);
+  (* what does not end still does not get more than its own time *)
+  let t = Sys.time () in
+  if Wasmrt.call (count i) [| 0 |] <> None then fail "2^32 steps in 100 ms";
+  if Sys.time () -. t > 0.5 then fail "a call computed for %.2f s, limit 0.1" (Sys.time () -. t)
+
+let contended_check () =
+  match In_channel.with_open_bin "/proc/self/status" In_channel.input_all with
+  | exception Sys_error _ -> ()
+  | status ->
+      let field = "Cpus_allowed_list:" in
+      let line = List.find (String.starts_with ~prefix:field) (String.split_on_char '\n' status) in
+      let list = String.trim (String.sub line (String.length field) (String.length line - String.length field)) in
+      let cpu = List.hd (String.split_on_char ',' (List.hd (String.split_on_char '-' list))) in
+      let run what =
+        Unix.create_process "taskset" [| "taskset"; "-c"; cpu; Sys.executable_name; what |] Unix.stdin Unix.stdout Unix.stderr in
+      if Sys.command "command -v taskset >/dev/null" = 0 then begin
+        let others = List.init 4 (fun _ -> run "busy") in
+        let status = snd (Unix.waitpid [] (run "contended")) in
+        List.iter (fun p -> Unix.kill p Sys.sigkill; ignore (Unix.waitpid [] p)) others;
+        if status <> Unix.WEXITED 0 then fail "the contended check failed"
+      end
+
 let child what =
   match what with
+  | "contended" -> contended ()
+  | "busy" -> let t = Unix.gettimeofday () in while Unix.gettimeofday () -. t < 60. do () done
   | "no-ticker" ->
       (* OL_WASM_FAULT_TICKER=1: the epoch timer does not start, so there
          is no engine: every entry point refuses, every time *)
@@ -291,6 +342,7 @@ let () =
     size_checks ();
     feature_checks ();
     register_checks ();
+    contended_check ();
     in_child "no-ticker" [| "OL_WASM_FAULT_TICKER=1" |];
     in_child "bad-memory" [| "OL_WASM_MAX_MEMORY=lots" |];
     in_child "bad-memory" [| "OL_WASM_MAX_MEMORY=0" |];

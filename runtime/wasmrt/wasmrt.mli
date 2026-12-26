@@ -80,9 +80,9 @@ val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) r
     memory may grow to at most [max_memory] bytes (memory.grow past it
     returns -1; default OL_WASM_MAX_MEMORY, else 1 GiB), which holds that
     one instance, one memory and no table, and whose calls trap (a bail:
-    [None]) after about [timeout_ms] milliseconds (epoch interruption,
-    10 ms granularity; default OL_WASM_TIMEOUT_MS, else 5000; <= 0: no
-    limit). There is no unlimited memory: [max_memory <= 0], or an
+    [None]) after about [timeout_ms] milliseconds of their thread's CPU time,
+    and at ten times that of wall time (epoch interruption, 10 ms
+    granularity; default OL_WASM_TIMEOUT_MS, else 5000; <= 0: no limit). There is no unlimited memory: [max_memory <= 0], or an
     OL_WASM_MAX_MEMORY / OL_WASM_TIMEOUT_MS that is not such a number, is an
     [Error]. So is an engine whose epoch timer could not be started.
     The instance belongs to the domain that made it: used from another

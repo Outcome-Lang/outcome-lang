@@ -545,6 +545,51 @@ CAMLprim value ol_wasm_module_deserialize(value bytes, value voff)
 
 /* ---- instances ---- */
 
+/* A call's time limit is on the CPU time of its thread: on a busy machine a
+   call can wait for the processor longer than it computes, and stopping it for
+   that would let one program fail another's requests. The epochs count wall
+   time, so when a call's epochs are up, [call_late] looks at what it computed:
+   it goes on for what is left of its limit, and in any case ends after
+   LATE_FACTOR times the limit. The clock is read only when the epoch changed. */
+#define LATE_FACTOR 10
+typedef struct {
+  uint64_t limit; /* epochs a call may compute */
+  uint64_t began; /* g_epoch, and */
+  int64_t cpu;    /* the thread's CPU milliseconds, when the deadline was set */
+} call_time_t;
+
+static int64_t thread_cpu_ms(void)
+{
+#ifdef _WIN32
+  FILETIME made, ended, kernel, user;
+  if (!GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user)) return -1;
+  uint64_t k = ((uint64_t) kernel.dwHighDateTime << 32) | kernel.dwLowDateTime;
+  uint64_t u = ((uint64_t) user.dwHighDateTime << 32) | user.dwLowDateTime;
+  return (int64_t) ((k + u) / 10000);
+#else
+  struct timespec t;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) != 0) return -1;
+  return (int64_t) t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
+
+static wasmtime_error_t *call_late(wasmtime_context_t *ctx, void *data, uint64_t *more,
+                                   wasmtime_update_deadline_kind_t *kind)
+{
+  call_time_t *t = data;
+  int64_t now = thread_cpu_ms();
+  (void) ctx;
+  if (now >= 0 && t->cpu >= 0 && load_epoch() - t->began < LATE_FACTOR * t->limit) {
+    uint64_t used = (uint64_t) (now - t->cpu) / EPOCH_MS;
+    if (used + 1 < t->limit) {
+      *more = t->limit - used - 1;
+      *kind = WASMTIME_UPDATE_DEADLINE_CONTINUE;
+      return NULL;
+    }
+  }
+  return wasmtime_error_new("interrupt: the call ran past its time limit");
+}
+
 typedef struct {
   wasmtime_store_t *store;
   wasmtime_context_t *ctx;
@@ -554,6 +599,7 @@ typedef struct {
   int owner;           /* the OCaml domain that made it: the only one that may use it */
   uint64_t deadline;   /* epochs each call may run (EPOCH_MS each) */
   uint64_t last_epoch; /* g_epoch when deadline was last refreshed */
+  call_time_t *time;   /* what call_late looks at; the store frees it */
 } inst_t;
 
 static inline void refresh_epoch(inst_t *i)
@@ -562,6 +608,9 @@ static inline void refresh_epoch(inst_t *i)
   if (i->deadline <= 2 || i->last_epoch != ep) {
     wasmtime_context_set_epoch_deadline(i->ctx, i->deadline);
     i->last_epoch = ep;
+    i->time->limit = i->deadline;
+    i->time->began = ep;
+    i->time->cpu = thread_cpu_ms();
   }
 }
 
@@ -598,8 +647,9 @@ static uint64_t deadline_of_ms(intnat ms)
    "memory" if it has one. The store holds one instance with at most one
    linear memory, which may grow to at most max_memory bytes (memory.grow
    past it returns -1; max_memory <= 0 is refused: there is no unlimited
-   store), and no table. Each call (and the start function) traps after
-   about timeout_ms milliseconds (<= 0: no limit). */
+   store), and no table. Each call (and the start function) fails after
+   about timeout_ms milliseconds of CPU time, or ten times that of wall time
+   (<= 0: no limit). */
 CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
 {
   CAMLparam3(m, vmax, vms);
@@ -615,6 +665,12 @@ CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
   /* memory bytes, table elements, instances, tables, memories */
   wasmtime_store_limiter(store, (int64_t) Long_val(vmax), 0, 1, 0, 1);
   uint64_t deadline = deadline_of_ms(Long_val(vms));
+  call_time_t *time = malloc(sizeof(call_time_t));
+  if (time == NULL) { wasmtime_store_delete(store); caml_raise_out_of_memory(); }
+  time->limit = deadline;
+  time->began = load_epoch();
+  time->cpu = thread_cpu_ms();
+  wasmtime_store_epoch_deadline_callback(store, call_late, time, free);
   wasmtime_context_set_epoch_deadline(ctx, deadline);
   wasmtime_instance_t inst;
   wasm_trap_t *trap = NULL;
@@ -641,6 +697,7 @@ CAMLprim value ol_wasm_instantiate(value m, value vmax, value vms)
   i->owner = OL_DOMAIN_ID();
   i->deadline = deadline;
   i->last_epoch = 0;
+  i->time = time;
   CAMLreturn(block1(0, v));
 }
 
