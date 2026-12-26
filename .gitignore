@@ -25,6 +25,7 @@ bench/c/bench
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+*.sqlite.lock
 *.state
 
 # Scratch work

@@ -131,12 +131,12 @@ def fields(n, *more):
     return "&".join(["k%d=v" % i for i in range(n)] + list(more))
 
 
-def slowest_other(server, work):
+def slowest_other(server, work, limit=300):
     """the longest any other client waited for a reply while [work] ran, and
     the longest one waited before it"""
     def ask():
         t = time.time()
-        server.req("GET", "/_ol/healthz", timeout=300)
+        server.req("GET", "/_ol/healthz", timeout=limit)
         return time.time() - t
 
     alone = max(ask() for _ in range(5))
@@ -370,6 +370,8 @@ def log():
     c.send("caf\u00e9 ".encode() * 20)
     time.sleep(1)
     data = open(s.log, "rb").read()
+    if os.name == "nt":
+        data = data.replace(b"\r\n", b"\n")  # a line's end there
     check(not re.search(rb"[\x00-\x09\x0b-\x1f\x7f]", data), "control characters in the log")
     check(b"\xc2\x9b" not in data, "a C1 control character in the log")
     check(b"\n[tick 999]" not in data and b"/forged" in data, "a line of the log a client wrote")
@@ -649,7 +651,13 @@ def sandbox_stop():
     """A trap stops a sandboxed server before it commits; its client is told, and the log says
     which shape of request it was."""
     db = os.path.join(TMP, "trap.sqlite")
-    s = Server("trap.ol", *SANDBOX, "--db", db)
+    try:
+        s = Server("trap.ol", *SANDBOX, "--db", db)
+    except Stop as e:
+        if "wasmtime unavailable" not in str(e):
+            raise
+        print("sandbox_stop: not run, this ol was built without wasmtime")
+        return
     check(s.req("POST", "/", "n=7")[2] == b"49\n", "a number that fits")
     st, _, body = s.req("POST", "/secret-path", "n=4000000001&x=secret-value")
     check(st == 500 and b"secret" not in body, "the client whose tick trapped", (st, body))
@@ -922,27 +930,30 @@ def numbers():
     """a long number from one client does not hold up the others. This needs
     digits read and written in less than quadratic time in the core: until
     then it fails, and is not among the sections run by default."""
-    s = Server("num.ol")
     n = "1" + "0" * 79999
     more = n[:-1] + "1"
     got = {}
 
-    def ws():
+    def path(s):
+        got["a path"] = s.req("GET", "/n/" + n[:60000], timeout=30)[::2]  # a request's head has room for 64 KiB
+
+    def form(s):
+        got["a form"] = s.req("POST", "/n", "id=" + n, timeout=30)[::2]
+
+    def message(s):
         w = Ws(s)
         w.send(("n " + n).encode())
-        got["a message"] = w.recv(120, until=b"1" + b"0" * 79998 + b"1")
+        got["a message"] = w.recv(30, until=more.encode())
         w.s.close()
 
-    # a request's head has room for 64 KiB
-    for what, work in (("a path", lambda: got.update({"a path": s.req("GET", "/n/" + n[:60000], timeout=120)[::2]})),
-                       ("a form", lambda: got.update({"a form": s.req("POST", "/n", "id=" + n, timeout=120)[::2]})),
-                       ("a message", ws)):
-        worst, alone = slowest_other(s, work)
+    for what, work, reply in (("a path", path, (200, b"one more is " + n[:59999].encode() + b"1")),
+                              ("a form", form, (200, b"one more is " + more.encode())),
+                              ("a message", message, None)):
+        s = Server("num.ol")
+        worst, alone = slowest_other(s, lambda: work(s), limit=30)
         check(worst < alone + 1, "others wait for a long number in " + what, (worst, alone))
-    check(got["a path"] == (200, b"one more is " + n[:59999].encode() + b"1"), "a number of 60,000 digits in a path", got["a path"])
-    check(got["a form"] == (200, b"one more is " + more.encode()), "a number of 80,000 digits in a form", got["a form"])
-    check(more.encode() in got["a message"], "a number of 80,000 digits in a message", got["a message"][-60:])
-    s.stop()
+        check(got[what] == reply if reply else more.encode() in got[what], "the reply to a long number in " + what, got[what][-60:])
+        s.stop()
 
 
 SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "connections", "log", "websockets", "ports", "netport",
