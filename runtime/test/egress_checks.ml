@@ -318,4 +318,88 @@ tail(rid, "all") :- request(rid, _, "/tail").|}
   in
   if List.mem_assoc "tail_event" p.Elab.rels || not (List.mem_assoc "tail_chunk" p.Elab.rels) then
     failwith "a stream without json(...) has chunks and no events";
-  print_endline "egress: streamed replies declare their pieces, and closing one is a checked sink"
+  print_endline "egress: streamed replies declare their pieces, and closing one is a checked sink";
+  (* the headers that frame and route a request are the platform's *)
+  let net ?(when_ = {|x from "hi" when request[path = "/x"]|}) url =
+    Printf.sprintf "input  request(rid: int, method: str, path: str)\nto net other(x: str) post %s\n  %s.\nother(rid, \"hi\") :- request(rid, _, \"/x\").\n" url when_
+  in
+  let refused why url needle =
+    match Elab.compile (net url) with
+    | _ -> failwith ("accepted, but should be rejected: " ^ why)
+    | exception Ast.Error (_, msg) -> expect why msg needle
+  in
+  List.iter
+    (fun h -> refused ("the header " ^ h) (Printf.sprintf {|"https://example.com/x" header %S = "v"|} h) "does not set the header")
+    [ "Host"; "host"; "Content-Length"; "content_length"; "Transfer-Encoding"; "Connection"; "Keep-Alive"; "Upgrade"; "TE";
+      "Trailer"; "Expect"; "Proxy-Authorization"; "proxy_connection"; "Forwarded"; "X-Forwarded-For"; "X-Real-IP" ];
+  ignore (Elab.compile (net {|"https://example.com/x" header "X-Api-Key" = secret KEY header "Accept" = "text/plain" header "X-Host" = "v"|}));
+  (* a secret crosses the network over https only *)
+  List.iter
+    (fun url -> refused ("a secret to " ^ url) (Printf.sprintf {|%S header "X-Api-Key" = secret KEY|} url) "goes over https://")
+    [ "http://example.com/x"; "http://localhost.example.com/x"; "http://127.0.0.1.example.com:8080/x"; "http://10.0.0.1/x"; "http://localhost:80.example.com/x" ];
+  List.iter
+    (fun url -> ignore (Elab.compile (net (Printf.sprintf {|%S header "X-Api-Key" = secret KEY|} url))))
+    [ "https://example.com/x"; "http://localhost:8799/x"; "http://127.0.0.1/x"; "http://[::1]:8080/x"; "http://LOCALHOST/x" ];
+  ignore (Elab.compile (net {|"http://example.com/x" header "Accept" = "text/plain"|}));
+  Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "1";
+  ignore (Elab.compile (net {|"http://example.com/x" header "X-Api-Key" = secret KEY|}));
+  Unix.putenv "OL_NET_ALLOW_HTTP_SECRETS" "";
+  (* a secret granted for a host goes there only, in a sandbox or not *)
+  let key = net {|"https://example.com/x" header "X-Api-Key" = secret KEY|} in
+  Elab.secret_grants := Some [ ("KEY", "Example.com"); ("OTHER", "b.example") ];
+  ignore (Elab.compile key);
+  Elab.secret_grants := Some [ ("OTHER", "b.example") ];
+  ignore (Elab.compile key);
+  Elab.secret_grants := Some [ ("KEY", "b.example") ];
+  (match Elab.compile key with
+   | _ -> failwith "a secret for another host than it is granted for: accepted"
+   | exception Ast.Error (_, msg) -> expect "a grant" msg "the secret KEY is given for b.example, not for example.com");
+  Elab.secret_grants := None;
+  (* every hole of a body template is a field, wherever it stands *)
+  List.iter
+    (fun (t, hole) -> refused ("the template " ^ t) (Printf.sprintf {|"https://example.com/x" body %S|} t) (hole ^ ", which is not one of its fields"))
+    [ ({|{"a":{{x}},"b":{{nope}}}|}, "{{nope}}"); ({|{{ {"a":{{x}},"b":{{nope}}}|}, "{{nope}}"); ({|{{x} {{y}}|}, "{{y}}"); ("{{{y}}}", "{{y}}") ];
+  ignore (Elab.compile (net {|"https://example.com/x" body "{\"m\":[{\"c\":{{x}}}],\"t\":\"{{ not a hole }} {{x\"}"|}));
+  (* a header or a cookie is one of many: say which *)
+  let reads r = Printf.sprintf
+    "input  request(rid: int, method: str, path: str)\ninput  %s(rid: int, name: str, value: str)\nto net other(x: str) post \"https://example.com/x\"\n  x from %s.value%s when %s%s.\nother(rid, v) :- %s(rid, \"lang\", v).\n" r r in
+  List.iter
+    (fun r ->
+      (match Elab.compile (reads r "" r "" r) with
+       | _ -> failwith (r ^ ".value without a name, accepted")
+       | exception Ast.Error (_, msg) -> expect r msg "holds many elements; say which");
+      let e = {|[name = "lang"]|} in
+      ignore (Elab.compile (reads r e r e r)))
+    [ "header"; "cookie" ];
+  print_endline "egress: a contract sets no routing header, sends a secret over https, and names its fields, headers and cookies";
+  (* A reply repeats its request's fields. Passing one on is covered only by a contract
+     that covers what the first request was sent with. *)
+  let relay ?(reply = "audit_reply") from when_ rule =
+    Printf.sprintf
+      {|input  request(rid: int, method: str, path: str)
+input  form(rid: int, key: str, value: str)
+to net audit(pw: str) post "https://a.example/x"
+  pw from form.value[key = "password"] when request[path = "/login"], form[key = "password"]%s.
+to net stats(y: str) post "https://b.example/y" y from %s when %s.
+audit(rid, p) :- request(rid, _, "/login"), form(rid, "password", p).
+stats(rid, %s) :- %s.
+|} (if reply = "audit_reply" then "" else " reply stream lines") from when_ (if rule = `Field then "p" else "b")
+      (if reply = "audit_reply" then "audit_reply(rid, p, _, b)" else "audit_chunk(rid, p, _, _, b)")
+  in
+  let covered = {|request[path = "/login"], form[key = "password"]|} in
+  List.iter
+    (fun reply ->
+      List.iter
+        (fun (what, text) ->
+          match Elab.compile text with
+          | _ -> failwith (what ^ ": accepted")
+          | exception Ast.Error (_, msg) ->
+              expect what msg "a reply repeats what its request was sent with";
+              expect what msg {|[key = "password"]|})
+        [ ("a field passed on through a reply", relay ~reply (reply ^ ".pw") reply `Field);
+          ("a field passed on, its request covered", relay ~reply (reply ^ ".pw") (reply ^ ", " ^ covered) `Field);
+          ("a request sent because another was", relay ~reply (reply ^ ".body") reply `Body) ];
+      ignore (Elab.compile (relay ~reply (reply ^ {|.pw, form.value[key = "password"]|}) (reply ^ ", " ^ covered) `Field));
+      ignore (Elab.compile (relay ~reply (reply ^ ".body") (reply ^ ", " ^ covered) `Body)))
+    [ "audit_reply"; "audit_chunk" ];
+  print_endline "egress: a contract that names a reply covers what its request was sent with"

@@ -118,8 +118,42 @@ let () =
     "must be written with add";
   rejects "an initial fact without its owner" (base ^ "own buf(id) by tab(id).\ninit tab(1, \"a\").\ninit buf(2, \"\").\n")
     "has no initial tab fact";
+  (* a rule of the program's for a view the compiler makes would forge what is
+     proved with it: here, that every buf has its tab after the tick *)
+  let made = "is a view the compiler makes" in
+  let forged = base ^ "own buf(id) by tab(id).\nadd buf(id, \"\") :- ev(_, \"edit\", id), tab#next(id).\n" in
+  rejects "a rule for tab#next" (forged ^ "tab#next(id) :- ev(_, \"edit\", id).\n") made;
+  rejects "a next rule for tab#next" (forged ^ "next tab#next(id) :- ev(_, \"edit\", id).\n") made;
+  rejects "a declaration of tab#next" (forged ^ "view tab#next(id: int)\n") made;
+  rejects "an initial tab#next fact" (forged ^ "init tab#next(7).\n") made;
+  rejects "a function named tab#next" (forged ^ "fn tab#next(id: int) = true.\n") made;
+  rejects "a rule for tab#deleted" (forged ^ "tab#deleted(id) :- ev(_, \"edit\", id).\n") made;
+  rejects "a rule for tab#next in an on block" (forged ^ "on ev(_, \"edit\", id) {\n  tab#next(id).\n}\n") made;
+  rejects "a default answer that is a compiler's view"
+    (forged ^ "answers ev(rid) by tab#next(rid) else tab#next(rid).\n") made;
+  (* and so would a module's, given the view as its parameter *)
+  let dir = Filename.temp_file "ol_own_" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o700;
+  let modf = Filename.concat dir "m.ol" and sub = Filename.concat dir "sub.ol" in
+  Out_channel.with_open_bin modf (fun oc ->
+      output_string oc "param on(id: int).\nparam src(rid: int, op: str, id: int).\non(id) :- src(_, \"edit\", id).\n");
+  Out_channel.with_open_bin sub (fun oc -> output_string oc "tab#next(id) :- ev(_, \"edit\", id).\n");
+  let in_dir what text =
+    match Elab.compile ~file:(Filename.concat dir "main.ol") text with
+    | _ -> fail "%s compiles" what
+    | exception Ast.Error (_, m) -> if not (has m made) then fail "%s: unexpected message %s" what m
+  in
+  in_dir "a module that writes tab#next, its parameter" (forged ^ "use \"m.ol\" as m with on = tab#next, src = ev.\n");
+  in_dir "a used file's rule for tab#next" (forged ^ "use \"sub.ol\".\n");
+  List.iter Sys.remove [ modf; sub ];
+  Unix.rmdir dir;
+  (* reading them is what they are for *)
+  (match Elab.compile ~file:"ok.ol" (forged ^ "view gone(id: int)\ngone(id) :- tab#deleted(id).\n") with
+   | _ -> ()
+   | exception Ast.Error (_, m) -> fail "reading tab#next and tab#deleted: %s" m);
   (match Elab.compile ~file:"ok.ol" (base ^ "own buf(id) by tab(id).\ninit tab(1, \"a\").\ninit buf(1, \"\").\n") with
    | _ -> ()
    | exception Ast.Error (_, m) -> fail "an owned initial fact with its owner: %s" m);
   print_endline
-    "own: an add or upsert without its owner (or with one that may be going), a missing or keyless owner, wrong columns and orphan initial facts are compile errors"
+    "own: an add or upsert without its owner (or with one that may be going), a missing or keyless owner, wrong columns, orphan initial facts and rules for the compiler's own views are compile errors"

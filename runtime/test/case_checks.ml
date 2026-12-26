@@ -113,4 +113,88 @@ label(w, "project") :- win(w, Project(_)).
 |}) "has 2 values";
   rejected "a pattern under not" (base ^ {|home(rid, w) :- ev(rid), win(w, _), not win(w, Project(_)).
 |}) "under 'not'";
-  print_endline "cases: a case with the wrong number of values, and a pattern under not, are compile errors"
+  (* a case inside a pattern is that case, not a new name that matches any *)
+  let seats =
+    outputs "a case inside a case"
+      {|enum who = Admin | User(id: int).
+enum seat = Taken(w: who) | Pair(a: who, b: int) | Free.
+input ev(rid: int)
+state seat(id: int, s: seat)
+next seat(i, s) :- seat(i, s).
+init seat(1, Taken(Admin)).
+init seat(2, Taken(User(7))).
+init seat(3, Pair(User(8), 5)).
+init seat(4, Pair(Admin, 6)).
+output admin(rid: int, id: int)
+output pair(rid: int, id: int, b: int)
+admin(rid, i) :- ev(rid), seat(i, Taken(Admin)).
+pair(rid, i, b) :- ev(rid), seat(i, Pair(Admin, b)).
+|}
+  in
+  if seats <> List.sort compare [ (Lexer.intern "admin", [ one; one ]); (Lexer.intern "pair", [ one; C.VInt (Zint.z_of_int 4); C.VInt (Zint.z_of_int 6) ]) ]
+  then fail "a case inside a pattern matched something else: %s" (show seats);
+  (* and a case never names a value: [Admin = r] would test nothing *)
+  let roles =
+    {|enum role = Admin | Guest.
+input ev(rid: int)
+view is(rid: int, r: role)
+is(rid, if rid == 1 then Admin else Guest) :- ev(rid).
+view grant(rid: int, r: role)
+|}
+  in
+  let names what text = rejected what (roles ^ text) "cannot name a value" in
+  names "a case bound with =" "grant(rid, r) :- is(rid, r), Admin = r.\n";
+  names "a case bound with some(...)" "grant(rid, r) :- is(rid, r), some(Admin) = some(r).\n";
+  names "a case bound with in" "grant(rid, r) :- is(rid, r), Admin in [r].\n";
+  names "a case as a function's parameter" "fn ok2(Admin: role) = Admin == Admin.\n";
+  names "a case bound by let" "fn ok2(r: role) = let Admin = r in Admin == Admin.\n";
+  names "a case bound by fold" "fn ok2(l: list<role>) = fold l from false with (Admin, b) => b || Admin == Admin.\n";
+  names "a case bound by match" "fn ok2(r: option<role>) = match r with none => false | some(Admin) => Admin == Admin.\n";
+  names "a case as a property's column" "grant(rid, r) :- is(rid, r).\nalways grant(rid, Admin) => Admin == Admin.\n";
+  print_endline "cases: a case with the wrong number of values, a pattern under not, and a case where a value is named, are compile errors";
+  (* a constant (a function without parameters) by its bare name would match anything *)
+  let roles =
+    {|input ev(rid: int)
+fn admin() = "admin".
+view is(rid: int, r: str)
+is(rid, if rid == 1 then "admin" else "guest") :- ev(rid).
+view grant(rid: int)
+|}
+  in
+  let names what text = rejected what (roles ^ text) "write admin() for its value" in
+  names "a constant as a column" "grant(rid) :- is(rid, admin).\n";
+  names "a constant bound with =" "grant(rid) :- is(rid, r), admin = r.\n";
+  names "a constant bound with in" "grant(rid) :- is(rid, r), admin in [r].\n";
+  names "a constant under not" "grant(rid) :- ev(rid), not is(rid, admin).\n";
+  names "a constant in a condition" "grant(rid) :- is(rid, r), r == admin.\n";
+  names "a constant as a property's column"
+    "view given(rid: int, r: str)\ngiven(rid, r) :- is(rid, r).\ngrant(rid) :- ev(rid).\nalways given(rid, admin) => admin == admin.\n";
+  List.iter
+    (fun (what, text) ->
+      match outputs what (roles ^ "output yes(rid: int)\nyes(rid) :- grant(rid).\n" ^ text) with
+      | [ _ ] -> ()
+      | l -> fail "%s: %s" what (show l))
+    [ ("a constant called", "grant(rid) :- is(rid, admin()).\n");
+      ("a rule that takes the constant first", "grant(rid) :- admin = admin(), is(rid, admin).\n");
+      ("a parameter and a let of that name",
+       "fn same(admin: str, b: str) = admin == b.\ngrant(rid) :- is(rid, r), same(r, admin()), let admin = r in admin == \"admin\".\n") ];
+  print_endline "cases: a constant's bare name in a rule or a property is a compile error, not a name that matches anything";
+  (* a rule that answers reads a view's one rule in its place: the view's [r = ...] is
+     then a test against the case the rule asks for, and its lets hide no column *)
+  let answers what view reads n =
+    match outputs what ("enum role = Admin | Guest.\nfn role_of(n: int) = if n == 2 then Admin else Guest.\ninput ev(rid: int)\noutput yes(rid: int)\n"
+                        ^ view ^ "yes(rid) :- ev(rid), " ^ reads ^ ".\n") with
+    | l when List.length l = n -> ()
+    | l -> fail "%s: %s" what (show l)
+  in
+  let who = "view who(rid: int, r: role)\nwho(rid, r) :- ev(rid), r = role_of(rid).\n" in
+  answers "a view read with another case than its rule made" who "who(rid, Admin)" 0;
+  answers "a view read with the case its rule made" who "who(rid, Guest)" 1;
+  answers "a view read with a name" who "who(rid, r), r == Guest" 1;
+  let one_of = "enum seat = Free | Taken(id: int).\nview at(rid: int, s: seat)\nat(rid, s) :- ev(rid), s = if rid == 2 then Free else Taken(rid).\n" in
+  answers "a view read with a case of an enum with values" one_of "at(rid, Free)" 0;
+  let sum = "view sum(a: int, b: int)\nsum(a, b) :- ev(a), b = 1, (let b = 5 in a + b) == 6.\n" in
+  answers "a view whose let is called like a column" sum "sum(x, x)" 1;
+  let ten = "view ten(a: int, b: int)\nten(a, b) :- ev(a), b = 1, (let b = 5 in a + b) == 10.\n" in
+  answers "a view whose let would hide another column" ten "ten(x, x)" 0;
+  print_endline "cases: a view read in place tests the case the rule asks for"

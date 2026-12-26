@@ -176,6 +176,21 @@ on ev(rid, k) {
     (base ^ "state tab(id: int) {\n  key id.\n  keep.\n}\nadd tab(k) :- ev(_, k, _).\nstate agent(id: int, t: str) {\n  key id.\n  keep.\n  own by tab(id).\n}\nadd agent(k, show(k)) :- ev(_, k, _), tab#next(k).\n")
     (fun p -> string_of_int (List.length p.Elab.rules_at) ^ " rules / " ^ String.concat "; " p.Elab.keys_report);
   print_endline "blocks: limit, prefer, checked key, answers, promise, share, partition and own in a relation's block mean their flat declarations";
+  (* what comes with one event is one tick in the report on what runs in parallel *)
+  let rooms = decls ^ "state room(r: str, o: int)\npartition room by r.\nnext room(r, o) :- room(r, o).\nnext room(s, rid) :- segment(rid, 0, s).\n" in
+  let alone what text events =
+    let r = (compile what (rooms ^ text)).Elab.part_report in
+    let line start = Option.value ~default:"" (List.find_opt (String.starts_with ~prefix:start) r) in
+    if not (has (line "  ticks that read across partitions") events) || has (line "  ticks of different partitions run in parallel") events then
+      fail "%s: the report says\n%s" what (String.concat "\n" r)
+  in
+  let across input atom = Printf.sprintf "input %s\noutput all(rid: int, o: int)\nall(rid, o) :- %s, room(_, o).\n" input atom in
+  List.iter
+    (fun (input, atom) -> alone atom (across input atom) "HTTP requests (line")
+    [ ("header(rid: int, name: str, value: str)", "header(rid, \"x-all\", _)"); ("cookie(rid: int, name: str, value: str)", "cookie(rid, \"all\", _)");
+      ("random(rid: int, hex: str)", "random(rid, _)") ];
+  let ping = "to net ping(id: int)\n  get \"https://a.example/x\"\n  id from request.rid\n  when request[path = \"/\"]\n  reply json(n: int).\nping(rid, rid) :- request(rid, _, \"/\").\noutput all(rid: int, o: int)\n" in
+  alone "a reply and its data" (ping ^ "all(rid, o) :- ping_reply(rid, _, 200, _), ping_data(rid, _, _), room(_, o).\n") "ping_reply (line";
   let rejects what text needle =
     match Elab.compile ~file:"bad.ol" text with
     | _ -> fail "%s compiles" what
@@ -200,4 +215,5 @@ on ev(rid, k) {
     (compile "bad reading a str path value"
        (web
        ^ "route POST \"/n/{name: str}/{k: int}\" {\n  redirect(rid, \"/\").\n  bad: response(rid, 404, \"text/plain\", name).\n}\notherwise {\n  response(rid, 404, \"text/plain\", \"no\").\n}\n"));
+  rejects "a rule across partitions in every tick" (rooms ^ across "time(rid: int, ms: int)" "time(rid, _)") "it can fire in every tick";
   print_endline "blocks: declarations inside blocks, nested blocks, undecoded values in bad and rules in relation blocks are compile errors"
