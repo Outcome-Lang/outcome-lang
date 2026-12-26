@@ -170,7 +170,8 @@ class Resolver {
         return;
       case "if": this.expr(scope, e.c); this.expr(scope, e.a); this.expr(scope, e.b); return;
       case "let": this.expr(scope, e.a); this.expr(this.bindVar(scope, e.x), e.b); return;
-      case "fold": {
+      case "fold":
+      case "foldl": {
         this.expr(scope, e.l);
         this.expr(scope, e.init);
         this.expr(this.bindVar(this.bindVar(scope, e.x), e.acc), e.body);

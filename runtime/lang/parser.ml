@@ -78,6 +78,9 @@ let record_type p fs =
    of its file *)
 let aliases : (string, sty) Hashtbl.t = Hashtbl.create 8
 
+(* Active type parameter names while parsing a generic [fn f<T, U>(...)]. *)
+let active_tparams : string list ref = ref []
+
 (* [ok<T>(], [err<T>(]: a result constructor, not a comparison ok < x *)
 let rec result_ctor s =
   let save = s.i in
@@ -140,7 +143,8 @@ and parse_type s =
       record_type p fs
   | IDENT n -> (
       advance s;
-      match Hashtbl.find_opt aliases n with Some t -> t | None -> TyEnum n)
+      if List.mem n !active_tparams then TyVar n
+      else match Hashtbl.find_opt aliases n with Some t -> t | None -> TyEnum n)
   | t -> error p "expected a type but found %s" (show_token t)
 
 let mk e pos = { e; pos }
@@ -231,7 +235,7 @@ let rec parse_expr s =
        | [ ("none", [], a, _); ("some", [ x ], b, _) ] | [ ("some", [ x ], b, _); ("none", [], a, _) ] ->
            mk (EMatch (e, a, x, b)) p
        | _ -> mk (EMatchCases (e, cs)) p)
-  | KW "fold" ->
+  | (KW "fold" | KW "foldl") as kw ->
       advance s;
       let l = parse_expr s in
       expect s (KW "from");
@@ -244,7 +248,7 @@ let rec parse_expr s =
       expect_sym s ")";
       expect_sym s "=>";
       let b = parse_expr s in
-      mk (EFold (l, i, x, acc, b)) p
+      mk (if kw = KW "foldl" then EFoldl (l, i, x, acc, b) else EFold (l, i, x, acc, b)) p
   | _ -> parse_or s
 
 and binary s next ops =
@@ -423,7 +427,7 @@ and parse_primary s =
       let es = sep_by s parse_expr "," in
       expect_sym s "]";
       mk (EList es) p
-  | KW (("if" | "let" | "fold") as k) ->
+  | KW (("if" | "let" | "fold" | "foldl") as k) ->
       error p "%s inside a larger expression needs parentheses: write (%s ...)%s" k k
         (if k = "if" then ", e.g. \"a\" ++ (if c then \"x\" else \"y\") ++ \"b\"" else "")
   | KW "not" -> error p "not is for rule bodies (not fact(...)); in an expression write !(condition)"
@@ -524,10 +528,12 @@ let parse_head s =
   let agg_of (a : expr) =
     match a.e with
     | ECall ("collect", [ e ]) -> Some e
-    (* count(), sum(e), min(e), max(e): aggregates over the body's solutions,
+    (* collect0(e), count0(), sum0(e): total empty-default aggregates;
+       count(), sum(e), min(e), max(e): aggregates over the body's solutions,
        marked with a name no program can write (Elab.expand_aggregates) *)
-    | ECall ((("count" as k), ([] as es)))
-    | ECall ((("sum" | "min" | "max") as k), ([ _ ] as es)) -> Some { a with e = ECall ("%" ^ k, es) }
+    | ECall ((("count" | "count0") as k), ([] as es))
+    | ECall ((("sum" | "sum0" | "min" | "max" | "collect0") as k), ([ _ ] as es)) ->
+        Some { a with e = ECall ("%" ^ k, es) }
     | _ -> None
   in
   let args, agg =
@@ -758,19 +764,36 @@ let rec parse_decl s =
   | KW "fn" ->
       advance s;
       let name = ident s in
-      expect_sym s "(";
-      let params =
-        list_until s
-          (fun s ->
-            let x = typed_name s "parameter" in
-            (x, parse_type s))
-          ")"
+      let tparams =
+        if peek s = SYM "<" then begin
+          advance s;
+          let ts = sep_by s ident "," in
+          expect_sym s ">";
+          List.iteri
+            (fun i t ->
+              if List.mem t (List.filteri (fun j _ -> j < i) ts) then
+                error p "fn %s names type parameter %s twice" name t)
+            ts;
+          ts
+        end
+        else []
       in
-      expect_sym s ")";
-      expect_sym s "=";
-      let body = parse_expr s in
-      expect_dot s "fn";
-      DFn (name, params, body, p)
+      let saved_tp = !active_tparams in
+      active_tparams := tparams;
+      Fun.protect ~finally:(fun () -> active_tparams := saved_tp) (fun () ->
+          expect_sym s "(";
+          let params =
+            list_until s
+              (fun s ->
+                let x = typed_name s "parameter" in
+                (x, parse_type s))
+              ")"
+          in
+          expect_sym s ")";
+          expect_sym s "=";
+          let body = parse_expr s in
+          expect_dot s "fn";
+          DFn (name, tparams, params, body, p))
   | IDENT "checked" when (match peek2 s with IDENT "key" | IDENT "always" | KW "answers" -> true | _ -> false) ->
       (* an outcome allowed to stay a run-time check when the compiler cannot prove it *)
       advance s;
@@ -1354,11 +1377,203 @@ let rec parse_decl s =
       match block_rules s ("the block on " ^ s.slice q last) (LExpr a) (fun _ -> ()) with
       | [] -> error p "this on block has no rules"
       | d :: ds -> extra := List.rev_append ds !extra; d)
+  | IDENT "test" when (match peek2 s with STRING _ -> true | _ -> false) ->
+      (* test "name" { http ...; tick ...; assert ...; reject ... } *)
+      advance s;
+      let tname = match peek s with STRING x -> advance s; x | _ -> assert false in
+      expect_sym s "{";
+      let parse_kv_pairs () =
+        expect_sym s "(";
+        let ps =
+          list_until s
+            (fun s ->
+              let k =
+                match peek s with
+                | IDENT x -> advance s; x
+                | STRING x -> advance s; x
+                | t -> error (pos s) "expected a key name or string but found %s" (show_token t)
+              in
+              expect_sym s ":";
+              let v =
+                match peek s with
+                | STRING x -> advance s; x
+                | INT n -> advance s; Z.to_string n
+                | KW "true" -> advance s; "true"
+                | KW "false" -> advance s; "false"
+                | t -> error (pos s) "expected a string value but found %s" (show_token t)
+              in
+              (k, v))
+            ")"
+        in
+        expect_sym s ")";
+        ps
+      in
+      let parse_test_assert () =
+        let ap = pos s in
+        let neg = if peek s = KW "not" then (advance s; true) else false in
+        let kind =
+          match peek s with
+          | KW "state" -> advance s; `State
+          | KW "output" -> advance s; `Output
+          | t -> error (pos s) "expected state or output in test assertion but found %s" (show_token t)
+        in
+        let rel = ident s in
+        expect_sym s "(";
+        let args = list_until s parse_arg ")" in
+        expect_sym s ")";
+        { ta_neg = neg; ta_kind = kind; ta_rel = rel; ta_args = args; ta_pos = ap }
+      in
+      let rec steps acc =
+        match peek s with
+        | SYM "}" -> advance s; List.rev acc
+        | EOF -> error (pos s) "test %S has no closing }" tname
+        | IDENT "http" ->
+            let sp = pos s in
+            advance s;
+            let meth = ident s in
+            let path =
+              match peek s with
+              | STRING x -> advance s; x
+              | t -> error (pos s) "expected request path string after http %s but found %s" meth (show_token t)
+            in
+            let tform = ref [] and theaders = ref [] and tbody = ref None in
+            let rec opts () =
+              match peek s with
+              | IDENT "form" -> advance s; tform := !tform @ parse_kv_pairs (); opts ()
+              | IDENT "header" | IDENT "headers" -> advance s; theaders := !theaders @ parse_kv_pairs (); opts ()
+              | IDENT "body" ->
+                  advance s;
+                  let b = match peek s with STRING x -> advance s; x | t -> error (pos s) "expected body string but found %s" (show_token t) in
+                  tbody := Some b; opts ()
+              | _ -> ()
+            in
+            opts ();
+            let tstatus = ref None and tcontains = ref [] and tnot_contains = ref [] and tlocation = ref None and tctype = ref None in
+            if peek s = SYM "=>" then begin
+              advance s;
+              let rec exps () =
+                (match peek s with
+                 | IDENT "status" ->
+                     advance s;
+                     let code = match peek s with INT n -> advance s; Z.to_int n | t -> error (pos s) "expected HTTP status integer but found %s" (show_token t) in
+                     tstatus := Some code
+                 | IDENT "contains" ->
+                     advance s;
+                     let sub = match peek s with STRING x -> advance s; x | t -> error (pos s) "expected string after contains but found %s" (show_token t) in
+                     tcontains := !tcontains @ [ sub ]
+                 | IDENT "not_contains" ->
+                     advance s;
+                     let sub = match peek s with STRING x -> advance s; x | t -> error (pos s) "expected string after not_contains but found %s" (show_token t) in
+                     tnot_contains := !tnot_contains @ [ sub ]
+                 | IDENT "location" ->
+                     advance s;
+                     let loc = match peek s with STRING x -> advance s; x | t -> error (pos s) "expected string after location but found %s" (show_token t) in
+                     tlocation := Some loc
+                 | IDENT "ctype" ->
+                     advance s;
+                     let ct = match peek s with STRING x -> advance s; x | t -> error (pos s) "expected string after ctype but found %s" (show_token t) in
+                     tctype := Some ct
+                 | t -> error (pos s) "expected status, contains, not_contains, location or ctype but found %s" (show_token t));
+                if peek s = SYM "," then (advance s; exps ())
+              in
+              exps ()
+            end;
+            expect_dot s "test http step";
+            steps
+              (THttp
+                 {
+                   tmeth = meth;
+                   tpath = path;
+                   tform = !tform;
+                   theaders = !theaders;
+                   tbody = !tbody;
+                   tstatus = !tstatus;
+                   tcontains = !tcontains;
+                   tnot_contains = !tnot_contains;
+                   tlocation = !tlocation;
+                   tctype = !tctype;
+                   tpos = sp;
+                 }
+              :: acc)
+        | IDENT "tick" ->
+            let sp = pos s in
+            advance s;
+            let parse_fact () =
+              let fp = pos s in
+              let rel = ident s in
+              expect_sym s "(";
+              let args = list_until s parse_expr ")" in
+              expect_sym s ")";
+              (rel, args, fp)
+            in
+            let tinputs =
+              if peek s = SYM "=>" || peek s = SYM "." then [] else sep_by s (fun _ -> parse_fact ()) ","
+            in
+            let texpect =
+              if peek s = SYM "=>" then (advance s; sep_by s (fun _ -> parse_test_assert ()) ",") else []
+            in
+            expect_dot s "test tick step";
+            steps (TTick { tinputs; texpect; tpos = sp } :: acc)
+        | IDENT "assert" ->
+            advance s;
+            let a = parse_test_assert () in
+            expect_dot s "test assert";
+            steps (TAssert a :: acc)
+        | IDENT "reject" ->
+            let sp = pos s in
+            advance s;
+            let tsnippet =
+              match peek s with
+              | STRING x -> advance s; x
+              | t -> error (pos s) "expected OL snippet string after reject but found %s" (show_token t)
+            in
+            let texpect_err =
+              if peek s = KW "with" then begin
+                advance s;
+                match peek s with
+                | STRING x -> advance s; Some x
+                | t -> error (pos s) "expected error substring after with but found %s" (show_token t)
+              end
+              else None
+            in
+            expect_dot s "test reject";
+            steps (TReject { tsnippet; texpect_err; tpos = sp } :: acc)
+        | t -> error (pos s) "expected http, tick, assert or reject in test block but found %s" (show_token t)
+      in
+      DTest { test_name = tname; test_steps = steps []; test_pos = p }
   | IDENT "otherwise" when peek2 s = SYM "{" -> (
-      (* otherwise { rules }: for requests of no route's shape, unrouted(rid) *)
+      (* otherwise { rules }: for requests of no route's shape, unrouted(rid).
+         When any rule in the block references [method] or [path] (without an
+         explicit request(...) literal), bind unrouted#req(rid, method, path)
+         directly so Answers.v proves totality with zero extra queries. *)
       advance s;
       let rid = LExpr { e = ECall ("unrouted", [ { e = EVar "rid"; pos = p } ]); pos = p } in
-      match block_rules s "otherwise" rid (fun _ -> ()) with
+      let rs = block_rules s "otherwise" rid (fun _ -> ()) in
+      if rs = [] then error p "this otherwise block has no rules";
+      let uses_mp d =
+        let names = List.map fst (decl_names d) in
+        let has_req =
+          match d with
+          | DRule (_, _, lits) | DUpdate (_, _, lits) ->
+              List.exists (function LExpr { e = ECall ("request", _); _ } -> true | _ -> false) lits
+          | _ -> false
+        in
+        (not has_req) && (List.mem "method" names || List.mem "path" names)
+      in
+      let any_mp = List.exists uses_mp rs in
+      let rewrite d =
+        if not any_mp then d
+        else
+          let names = List.map fst (decl_names d) in
+          let m = if List.mem "method" names then { e = EVar "method"; pos = p } else { e = EWild; pos = p } in
+          let pa = if List.mem "path" names then { e = EVar "path"; pos = p } else { e = EWild; pos = p } in
+          let hd_req = LExpr { e = ECall ("unrouted#req", [ { e = EVar "rid"; pos = p }; m; pa ]); pos = p } in
+          match d with
+          | DRule (nx, h, _ :: tl) -> DRule (nx, h, hd_req :: tl)
+          | DUpdate (k, h, _ :: tl) -> DUpdate (k, h, hd_req :: tl)
+          | d -> d
+      in
+      match List.map rewrite rs with
       | [] -> error p "this otherwise block has no rules"
       | d :: ds -> extra := List.rev_append ds !extra; d)
   | IDENT _ -> rule_rest s p false (parse_head s)
@@ -1416,14 +1631,18 @@ and route_block s p meth path segs form name =
   let carried = List.filter_map (function RParam (x, TyStr) -> Some x | _ -> None) segs in
   let view = LExpr { e = ECall (name, List.map var ("rid" :: params)); pos = p } in
   let bad = LExpr { e = ECall (name ^ "#bad", List.map var ("rid" :: carried)); pos = p } in
-  (* in a bad request only rid and the path's str values are known *)
+  (* in a bad request rid, the path's str values, and raw_<param> for any path
+     segment or form field are known. When any bad: rule uses a raw_<param>,
+     bind name#bad_raw(rid, ...carried, ...raw_params) directly so Answers.v
+     proves totality with zero extra queries. *)
+  let raw_params = List.map (fun x -> "raw_" ^ x) params in
   let lost = List.filter (fun x -> not (List.mem x carried)) params in
   let check_bad d =
     match List.find_opt (fun (x, _) -> List.mem x lost) (decl_names d) with
     | Some (x, q) ->
-        error q "%s did not decode in a bad request: only rid%s %s known here (name another value differently)" x
+        error q "%s did not decode in a bad request: only rid%s %s known here (use raw_%s for its raw text, or name another value differently)" x
           (String.concat "" (List.map (fun c -> ", " ^ c) carried))
-          (if carried = [] then "is" else "are")
+          (if carried = [] then "is" else "are") x
     | None -> ()
   in
   let bad_ok q = if params = [] then error q "this route has no values to decode, so no request of its shape is bad" in
@@ -1440,15 +1659,39 @@ and route_block s p meth path segs form name =
         advance s;
         let d = block_rule s (where ^ ", a bad request") bad in
         check_bad d;
-        go (d :: acc)
+        go ((true, d) :: acc)
     | IDENT "bad", SYM "{" ->
         bad_ok (pos s);
         advance s;
         let ds = block_rules s (where ^ ", a bad request") bad check_bad in
-        go (List.rev_append ds acc)
-    | _ -> go (block_rule s where view :: acc)
+        go (List.rev_append (List.map (fun d -> (true, d)) ds) acc)
+    | _ -> go ((false, block_rule s where view) :: acc)
   in
-  let rules = go [] in
+  let tagged = go [] in
+  let any_raw =
+    List.exists
+      (fun (is_bad, d) ->
+        is_bad && List.exists (fun (n, _) -> List.mem n raw_params) (decl_names d))
+      tagged
+  in
+  let rules =
+    List.map
+      (fun (is_bad, d) ->
+        if not (is_bad && any_raw) then d
+        else
+          let used = List.map fst (decl_names d) in
+          let raw_args =
+            List.map (fun rn -> if List.mem rn used then var rn else { e = EWild; pos = p }) raw_params
+          in
+          let hd_raw =
+            LExpr { e = ECall (name ^ "#bad_raw", List.map var ("rid" :: carried) @ raw_args); pos = p }
+          in
+          match d with
+          | DRule (nx, h, _ :: tl) -> DRule (nx, h, hd_raw :: tl)
+          | DUpdate (k, h, _ :: tl) -> DUpdate (k, h, hd_raw :: tl)
+          | d -> d)
+      tagged
+  in
   extra := List.rev_append rules saved;
   DRoute (meth, segs, form, name, p)
 
@@ -1542,7 +1785,7 @@ and decl_names (d : decl) : (string * pos) list =
     | ECall (_, a) | ETuple a | EList a -> List.fold_left ex acc a
     | EBin (_, a, b) | ELet (_, a, b) -> ex (ex acc a) b
     | EUn (_, a) | EProj (a, _) | EField (a, _) | EOk (_, a) | EErr (_, a) | ENamed (_, a) -> ex acc a
-    | EIf (a, b, c) | EFold (a, b, _, _, c) | EMatch (a, b, _, c) -> ex (ex (ex acc a) b) c
+    | EIf (a, b, c) | EFold (a, b, _, _, c) | EFoldl (a, b, _, _, c) | EMatch (a, b, _, c) -> ex (ex (ex acc a) b) c
     | ERecord fs -> List.fold_left (fun acc (_, x) -> ex acc x) acc fs
     | EWith (a, fs) -> List.fold_left (fun acc (_, x) -> ex acc x) (ex acc a) fs
     | EMatchCases (a, cs) -> List.fold_left (fun acc (_, _, x, _) -> ex acc x) (ex acc a) cs

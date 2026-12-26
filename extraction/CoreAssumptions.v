@@ -14,6 +14,8 @@ Print Assumptions Termination.tick_state_sorted.
 Print Assumptions Props.tick_props.
 Print Assumptions Props.reach_props.
 Print Assumptions Props.reach_outputs.
+Print Assumptions Props.lia_cert_ok_sound.
+Print Assumptions Props.refutation_ok_sound.
 Print Assumptions Temporal.tick_next.
 Print Assumptions Temporal.reach_next.
 Print Assumptions Static.tick_keys.

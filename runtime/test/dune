@@ -1,4 +1,14 @@
 (test
+ (name lia_solver_checks)
+ (modules lia_solver_checks)
+ (libraries oc_core ol_lia_solver ol_proof_hints ollang zarith))
+
+(test
+ (name phase3_checks)
+ (modules phase3_checks)
+ (libraries oc_core ollang olc zarith unix))
+
+(test
  (name plan_fields)
  (modules plan_fields)
  (libraries oc_core zarith))

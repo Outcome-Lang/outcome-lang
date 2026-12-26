@@ -277,7 +277,7 @@ export function renameExpr(rn: (x: string) => string, e: Expr): Expr {
     case "tuple": case "list": return { ...e, es: e.es.map(r) };
     case "if": return { ...e, c: r(e.c), a: r(e.a), b: r(e.b) };
     case "let": return { ...e, x: nm(e.x), a: r(e.a), b: r(e.b) };
-    case "fold": return { ...e, l: r(e.l), init: r(e.init), x: nm(e.x), acc: nm(e.acc), body: r(e.body) };
+    case "fold": case "foldl": return { ...e, l: r(e.l), init: r(e.init), x: nm(e.x), acc: nm(e.acc), body: r(e.body) };
     case "record": return { ...e, fs: e.fs.map((f) => ({ ...f, e: r(f.e) })) };
     case "with": return { ...e, a: r(e.a), fs: e.fs.map((f) => ({ ...f, e: r(f.e) })) };
     case "match": return { ...e, e: r(e.e), none: r(e.none), x: nm(e.x), some: r(e.some) };

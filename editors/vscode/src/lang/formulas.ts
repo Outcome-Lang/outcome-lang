@@ -38,7 +38,7 @@ export function hasAtom(e: Expr, isRel: (f: string) => boolean): boolean {
     case "record": return e.fs.some((f) => h(f.e));
     case "with": return h(e.a) || e.fs.some((f) => h(f.e));
     case "if": return h(e.c) || h(e.a) || h(e.b);
-    case "fold": return h(e.l) || h(e.init) || h(e.body);
+    case "fold": case "foldl": return h(e.l) || h(e.init) || h(e.body);
     case "match": return h(e.e) || h(e.none) || h(e.some);
     case "matchCases": return h(e.e) || e.cases.some((c) => h(c.body));
     case "stack": case "slot": return childExprs(e).some(h);
@@ -165,7 +165,7 @@ function varsOf(e: Expr, isCase: (x: string) => boolean): { name: string; at: Ex
       case "un": case "proj": case "field": case "ok": case "err": g(e.a); return;
       case "if": g(e.c); g(e.a); g(e.b); return;
       case "let": g(e.a); go([e.x.name, ...bound], e.b); return;
-      case "fold": g(e.l); g(e.init); go([e.x.name, e.acc.name, ...bound], e.body); return;
+      case "fold": case "foldl": g(e.l); g(e.init); go([e.x.name, e.acc.name, ...bound], e.body); return;
       case "match": g(e.e); g(e.none); go([e.x.name, ...bound], e.some); return;
       case "matchCases": g(e.e); e.cases.forEach((c) => go([...c.vars.map((v) => v.name), ...bound], c.body)); return;
       case "record": e.fs.forEach((f) => g(f.e)); return;

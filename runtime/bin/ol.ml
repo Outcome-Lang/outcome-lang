@@ -81,24 +81,30 @@ let read_file f =
   s
 
 (* --fix: apply the fixes the compiler suggests (each checked by the
-   verified checker) and compile again, until it compiles or has none *)
+   verified checker) and compile again, until it compiles or has none.
+   Domain-narrowing fixes (guards that drop inputs/facts) are refused unless
+   --allow-narrowing is explicitly passed. *)
 let fix = Array.exists (( = ) "--fix") Sys.argv
+let allow_narrowing = Array.exists (( = ) "--allow-narrowing") Sys.argv
 
 (* --stopgap: also suggest input contracts that rule a failing case out
    (Elab.stopgap); with --fix, apply those instead of the rule fixes *)
 let () = if Array.exists (( = ) "--stopgap") Sys.argv then Elab.stopgap := true
 
-let apply_fixes file (fixes : (Ast.pos * string) list) =
+(* --check-overflow: prove all integer arithmetic stays within Wasm 62-bit range [-2^62, 2^62 - 1] *)
+let () = if Array.exists (( = ) "--check-overflow") Sys.argv then Elab.check_overflow := true
+
+let apply_fixes file (fixes : (Ast.pos * string * Elab.fix_kind) list) =
   let src = read_file file in
   let starts = ref [ 0 ] in
   String.iteri (fun i c -> if c = '\n' then starts := (i + 1) :: !starts) src;
   let starts = Array.of_list (List.rev !starts) in
   let offset (p : Ast.pos) = starts.(p.line - 1) + p.col - 1 in
   (* from the end, so earlier offsets stay right *)
-  let sorted = List.sort (fun (a, _) (b, _) -> compare (offset b) (offset a)) fixes in
+  let sorted = List.sort (fun (a, _, _) (b, _, _) -> compare (offset b) (offset a)) fixes in
   let out =
     List.fold_left
-      (fun s (p, text) ->
+      (fun s (p, text, _) ->
         let o = offset p in
         String.sub s 0 o ^ text ^ String.sub s o (String.length s - o))
       src sorted
@@ -107,7 +113,7 @@ let apply_fixes file (fixes : (Ast.pos * string) list) =
   output_string oc out;
   close_out oc;
   List.iter
-    (fun ((p : Ast.pos), text) ->
+    (fun ((p : Ast.pos), text, _) ->
       let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in
       Printf.printf "%s:%d: fixed: added `%s`\n%!" file p.line shown)
     (List.rev sorted)
@@ -117,7 +123,8 @@ let fresh = Array.exists (( = ) "--fresh") Sys.argv
 (* what the proof cache did for the last program compiled *)
 let cache_note = ref ""
 
-let rec compile ?(round = 1) file =
+let rec compile ?(round = 1) ?orig_src file =
+  let orig_src = match orig_src with Some s -> s | None -> read_file file in
   Proofcache.start ~sandbox:!Elab.sandbox ~fresh file;
   try
     let p = Elab.with_mem_limit (fun () -> Elab.compile ~file (read_file file)) in
@@ -140,13 +147,30 @@ let rec compile ?(round = 1) file =
   | Ast.Error (p, msg) ->
     (* the file's own fixes (Elab.compile names its positions file 0), not a module's *)
     let own =
-      List.filter (fun ((q : Ast.pos), _) -> match Ast.file_of q with None -> true | Some f -> f = file) !Elab.fixes
+      List.filter (fun ((q : Ast.pos), _, _) -> match Ast.file_of q with None -> true | Some f -> f = file) !Elab.fixes
     in
+    let has_narrowing = List.exists (fun (_, _, k) -> k = Elab.FixNarrowing) own in
     if fix && own <> [] && round <= 20 then begin
-      apply_fixes file own;
-      compile ~round:(round + 1) file
+      if has_narrowing && not allow_narrowing then begin
+        Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
+        Printf.eprintf
+          "%s: refused to apply --fix automatically: the suggested edit narrows a rule's domain (silently dropping inputs/facts that break the invariant). Handle the failure case explicitly, pass --fix --allow-narrowing to apply the narrowing guard anyway, or pass --fix --stopgap to add an explicit input contract.\n"
+          file;
+        exit 1
+      end
+      else begin
+        apply_fixes file own;
+        compile ~round:(round + 1) ~orig_src file
+      end
     end
     else begin
+      if fix && round > 1 && read_file file <> orig_src then begin
+        (* A narrowing fix broke a downstream obligation (e.g. answers totality): restore original file *)
+        let oc = open_out_bin file in
+        output_string oc orig_src;
+        close_out oc;
+        Printf.eprintf "%s: rolled back --fix because the resulting program still failed verification:\n" file
+      end;
       Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
       exit 1
     end
@@ -160,6 +184,12 @@ let strict file (p : Elab.program) =
     Printf.eprintf "%s: --strict: %d division%s whose divisor may be 0:\n" file (List.length p.Elab.div_report)
       (if List.length p.Elab.div_report = 1 then "" else "s");
     List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.div_report;
+    exit 1
+  end;
+  if !Elab.check_overflow && p.Elab.overflow_report <> [] then begin
+    Printf.eprintf "%s: --check-overflow: %d arithmetic operation%s not proved within Wasm 62-bit range:\n"
+      file (List.length p.Elab.overflow_report) (if List.length p.Elab.overflow_report = 1 then "" else "s");
+    List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;
     exit 1
   end;
   if n > 0 then begin
@@ -386,6 +416,7 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
   List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" l) p.Elab.div_report;
+  List.iter (fun l -> pr "WARNING: %s (--check-overflow rejects this)\n" l) p.Elab.overflow_report;
   List.iter (fun (u, l) -> if u then pr "WARNING: not declared: %s (ol check --report lists every requirement)\n" l) p.Elab.requirements;
   if p.Elab.live_report <> [] then begin
     pr
@@ -475,6 +506,8 @@ let help_text =
 Usage:
   ol check FILE [OPTIONS]
   ol run FILE [OPTIONS]
+  ol fmt FILE... [--check] [--write]
+  ol test [PATH...]
   ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
   ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
@@ -486,6 +519,7 @@ Usage:
 
 Common options:
   --strict                Reject outcomes left to runtime monitoring
+  --check-overflow        Prove all arithmetic stays within Wasm 62-bit integer range [-2^62, 2^62 - 1]
   --sandbox               Untrusted-program mode (Wasm-only execution + cost bounds)
   --deterministic         Step budgets only (no wall-clock proof timeouts)
   --fresh                 Ignore proof cache and re-verify everything
@@ -499,7 +533,8 @@ Check options:
   --estimate              Predict proof cost without running proofs
   --bounds                Print per-rule symbolic cost bounds
   --tick-bound            Print whole-tick sandbox bound breakdown
-  --fix / --stopgap       Apply compiler-suggested fixes for failed proofs
+  --fix [--allow-narrowing | --stopgap]
+                          Apply compiler-suggested fixes (narrowing guards require --allow-narrowing)
   --admission             Verify HTTP sandbox admission profile
   --emit-admitted DIR     Write admitted artifact bundle to DIR
   --expect-contract HEX   Verify program/contract SHA-256 digest
@@ -629,7 +664,12 @@ let () =
     Liveness.no_cpu_limit := true
   end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
-  if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  if Array.exists (( = ) "--sandbox") Sys.argv then begin
+    Elab.sandbox := true;
+    Option.iter (fun l -> Elab.int_max_bound := Some (Z.of_int l.Server.int_max)) !Server.sandbox_limits
+  end
+  else if Array.exists (( = ) "--int-max") Sys.argv then
+    Option.iter (fun l -> Elab.int_max_bound := Some (Z.of_int l.Server.int_max)) !Server.sandbox_limits;
   if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
   if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
@@ -655,6 +695,113 @@ let () =
     exit 2
   end;
   match Array.to_list Sys.argv with
+  | _ :: "fmt" :: rest ->
+      let check_only = ref false and write_in_place = ref false and paths = ref [] in
+      List.iter
+        (function
+          | "--check" -> check_only := true
+          | "--write" | "-w" -> write_in_place := true
+          | f when String.length f > 0 && f.[0] = '-' ->
+              Printf.eprintf "ol fmt: unknown option %s (expected --check or --write)\n" f;
+              exit 2
+          | p -> paths := p :: !paths)
+        rest;
+      let rec collect_ol acc p =
+        if Sys.is_directory p then
+          Array.fold_left
+            (fun a name ->
+              if name = ".git" || name = "node_modules" || String.starts_with ~prefix:"_build" name then a
+              else collect_ol a (Filename.concat p name))
+            acc (Sys.readdir p)
+        else if Filename.check_suffix p ".ol" then p :: acc
+        else acc
+      in
+      let files =
+        match List.rev !paths with
+        | [] ->
+            Printf.eprintf "usage: ol fmt FILE... [--check] [--write]\n";
+            exit 2
+        | ps -> List.sort compare (List.fold_left collect_ol [] ps)
+      in
+      if files = [] then (Printf.eprintf "ol fmt: no .ol files found\n"; exit 2);
+      let unformatted = ref 0 in
+      List.iter
+        (fun f ->
+          let src = read_file f in
+          let formatted =
+            try Fmt.format_source src
+            with Ast.Error (pos, msg) ->
+              Printf.eprintf "%s: %s\n" (Ast.where f pos) (Ast.readable msg);
+              exit 1
+          in
+          if !check_only then begin
+            if formatted <> src then begin
+              Printf.printf "%s\n" f;
+              incr unformatted
+            end
+          end
+          else if !write_in_place then begin
+            if formatted <> src then begin
+              let oc = open_out_bin f in
+              output_string oc formatted;
+              close_out oc;
+              Printf.printf "formatted %s\n" f
+            end
+          end
+          else print_string formatted)
+        files;
+      if !check_only && !unformatted > 0 then exit 1
+  | _ :: "test" :: rest ->
+      let paths =
+        List.filter
+          (fun a ->
+            if String.length a > 0 && a.[0] = '-' then begin
+              if not (List.mem a [ "--fresh"; "--deterministic"; "--check-overflow" ]) then
+                (Printf.eprintf "ol test: unknown option %s\n" a; exit 2);
+              false
+            end
+            else true)
+          rest
+      in
+      let rec collect_tests acc p =
+        if Sys.is_directory p then
+          Array.fold_left
+            (fun a name ->
+              if name = ".git" || name = "node_modules" || String.starts_with ~prefix:"_build" name then a
+              else collect_tests a (Filename.concat p name))
+            acc (Sys.readdir p)
+        else if Filename.check_suffix p ".ol" then p :: acc
+        else acc
+      in
+      let files =
+        match paths with
+        | [] ->
+            List.filter (fun f -> Filename.check_suffix f ".test.ol") (collect_tests [] ".")
+            |> List.sort compare
+        | ps -> List.sort compare (List.fold_left collect_tests [] ps)
+      in
+      let passed = ref 0 and failed = ref 0 in
+      List.iter
+        (fun f ->
+          let rs =
+            try Oltest.run_file f
+            with Ast.Error (pos, msg) ->
+              [ { Oltest.file = f; name = "<compile>"; ok = false; message = Printf.sprintf "%s: %s" (Ast.where f pos) (Ast.readable msg) } ]
+          in
+          List.iter
+            (fun (r : Oltest.test_result) ->
+              if r.ok then begin
+                incr passed;
+                Printf.printf "PASS %s :: %s\n%!" r.file r.name
+              end
+              else begin
+                incr failed;
+                Printf.printf "FAIL %s :: %s\n  %s\n%!" r.file r.name r.message
+              end)
+            rs)
+        files;
+      Printf.printf "\n%d passed, %d failed\n" !passed !failed;
+      if !failed > 0 || (!passed = 0 && paths <> []) then exit 1
   | _ :: "verify" :: file :: rest -> Certify.verify file rest
   | _ :: "instances" :: manifest :: rest ->
       if not (List.mem "--sandbox" rest && List.mem "--strict" rest) then
@@ -697,7 +844,7 @@ let () =
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
-        ~bool_flags:[ "--strict"; "--fix"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
+        ~bool_flags:[ "--strict"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
         ~val_flags:[ "--check-budget"; "--proof-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
@@ -712,7 +859,13 @@ let () =
         print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
         List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
       end;
-      if List.mem "--strict" rest then strict file p;
+      if List.mem "--strict" rest then strict file p
+      else if !Elab.check_overflow && p.Elab.overflow_report <> [] then begin
+        Printf.eprintf "%s: --check-overflow: %d arithmetic operation%s not proved within Wasm 62-bit range:\n"
+          file (List.length p.Elab.overflow_report) (if List.length p.Elab.overflow_report = 1 then "" else "s");
+        List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;
+        exit 1
+      end;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let client_proofs = if client = None then [] else Proofcache.snapshot () in
       let rec emit = function "--emit-admitted" :: dir :: _ -> Some dir | _ :: r -> emit r | [] -> None in
@@ -738,13 +891,19 @@ let () =
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
       validate_flags ~cmd:"ol gen wasm"
-        ~bool_flags:[ "--strict"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
+        ~bool_flags:[ "--strict"; "--check-overflow"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--allow-narrowing"; "--stopgap"; "--bounds"; "--tick-bound" ]
         ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-mb";
                      "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit" ]
         flag_args;
       (* A fixed proved-library cross-tick profile and an independently checked sidecar. *)
       let p = compile file in
-      if List.mem "--strict" rest then strict file p;
+      if List.mem "--strict" rest then strict file p
+      else if !Elab.check_overflow && p.Elab.overflow_report <> [] then begin
+        Printf.eprintf "%s: --check-overflow: %d arithmetic operation%s not proved within Wasm 62-bit range:\n"
+          file (List.length p.Elab.overflow_report) (if List.length p.Elab.overflow_report = 1 then "" else "s");
+        List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;
+        exit 1
+      end;
       if !Elab.sandbox && not (List.mem "--strict" rest) then
         (prerr_endline "ol gen wasm --sandbox requires --strict"; exit 2);
       Certify.build ~file ~args:flag_args ~out p
@@ -910,7 +1069,7 @@ let () =
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
+        | ("--strict" | "--check-overflow" | "--fix" | "--allow-narrowing" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds") :: r -> opts port db r
         | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r

@@ -1132,24 +1132,140 @@ Qed.
 Definition consts (c : list tm) : list value :=
   flat_map (fun t => match t with TC v => [v] | _ => [] end) c.
 
-(** Two different constants in one class. *)
-Definition cls_clash (c : list tm) : bool :=
-  match consts c with
-  | [] => false
-  | v :: vs => existsb (fun w => negb (value_eqb v w)) vs
+(** Constructor shape disjointness: two terms in the same equivalence class
+    cannot evaluate to values with incompatible outer constructors (e.g.
+    [VInl _] vs [VInr _], [VNil] vs [VCons _ _], or distinct nested sum tags
+    representing enum/union/option/result cases). *)
+Inductive cshape : Type :=
+| CSAny
+| CSAtom (tag : nat)
+| CSInl (s : cshape)
+| CSInr (s : cshape).
+
+Fixpoint val_cshape (v : value) : cshape :=
+  match v with
+  | VUnit => CSAtom 0
+  | VBool _ => CSAtom 1
+  | VInt _ => CSAtom 2
+  | VStr _ => CSAtom 3
+  | VPair _ _ => CSAtom 4
+  | VNil => CSAtom 5
+  | VCons _ _ => CSAtom 6
+  | VInl a => CSInl (val_cshape a)
+  | VInr b => CSInr (val_cshape b)
   end.
+
+Fixpoint expr_cshape (e : expr) : cshape :=
+  match e with
+  | EConst v _ => val_cshape v
+  | EPair _ _ => CSAtom 4
+  | ENil _ => CSAtom 5
+  | ECons _ _ => CSAtom 6
+  | EInl _ a => CSInl (expr_cshape a)
+  | EInr _ b => CSInr (expr_cshape b)
+  | ELet _ _ b => expr_cshape b
+  | _ => CSAny
+  end.
+
+Definition tm_cshape (t : tm) : cshape :=
+  match t with
+  | TC v => val_cshape v
+  | TPr _ _ => CSAtom 4
+  | TE _ e _ => expr_cshape e
+  | _ => CSAny
+  end.
+
+Fixpoint cshape_compat (s1 s2 : cshape) : bool :=
+  match s1, s2 with
+  | CSAny, _ | _, CSAny => true
+  | CSAtom a, CSAtom b => Nat.eqb a b
+  | CSInl x, CSInl y | CSInr x, CSInr y => cshape_compat x y
+  | _, _ => false
+  end.
+
+Lemma cshape_compat_refl : forall s, cshape_compat s s = true.
+Proof.
+  induction s as [| n | s IH | s IH]; simpl; [reflexivity | apply Nat.eqb_refl | exact IH | exact IH].
+Qed.
+
+Lemma cshape_compat_val : forall v s1 s2,
+  cshape_compat s1 (val_cshape v) = true ->
+  cshape_compat s2 (val_cshape v) = true ->
+  cshape_compat s1 s2 = true.
+Proof.
+  induction v as [| b | z | s | a _ b _ | a IHa | b IHb | | h _ t _]; intros s1 s2 H1 H2;
+    destruct s1 as [| n1 | x1 | x1]; destruct s2 as [| n2 | x2 | x2]; simpl in *; try reflexivity; try discriminate.
+  all: try (apply Nat.eqb_eq in H1; apply Nat.eqb_eq in H2; subst; apply Nat.eqb_refl).
+  - apply IHa; assumption.
+  - apply IHb; assumption.
+Qed.
+
+Lemma expr_cshape_ok : forall e E v,
+  eval E e = Some v -> cshape_compat (expr_cshape e) (val_cshape v) = true.
+Proof.
+  induction e as [x | v0 t0 | o a _ | o a _ b _ | a _ b _ | a _ | a _
+                  | tr a IH | tl a IH | a _ x l _ y r _ | c _ a _ b _
+                  | x a _ b IHb | t0 | h _ tl _ | l _ i _ x acc b _];
+    intros E v He; simpl; try reflexivity.
+  - simpl in He. injection He as <-. apply cshape_compat_refl.
+  - simpl in He. destruct (eval E a); [| discriminate]. destruct (eval E b); [| discriminate].
+    injection He as <-. reflexivity.
+  - simpl in He. destruct (eval E a) as [va|] eqn:Ea; [| discriminate].
+    injection He as <-. simpl. eapply IH; eauto.
+  - simpl in He. destruct (eval E a) as [va|] eqn:Ea; [| discriminate].
+    injection He as <-. simpl. eapply IH; eauto.
+  - simpl in He. destruct (eval E a) as [va|] eqn:Ea; [| discriminate].
+    eapply IHb; eauto.
+  - simpl in He. injection He as <-. reflexivity.
+  - simpl in He. destruct (eval E h); [| discriminate]. destruct (eval E tl); [| discriminate].
+    injection He as <-. reflexivity.
+Qed.
+
+Lemma tm_cshape_ok : forall V t v,
+  tsem V t = Some v -> cshape_compat (tm_cshape t) (val_cshape v) = true.
+Proof.
+  intros V t v Ht. destruct t as [a | v0 | o a | o a b | c a b | a b | x e a]; simpl; try reflexivity.
+  - simpl in Ht. injection Ht as <-. apply cshape_compat_refl.
+  - simpl in Ht. destruct (tsem V a); [| discriminate]. destruct (tsem V b); [| discriminate].
+    injection Ht as <-. reflexivity.
+  - simpl in Ht. destruct (tsem V a) as [va|]; [| discriminate].
+    eapply expr_cshape_ok; eauto.
+Qed.
+
+Definition cshapes (c : list tm) : list cshape :=
+  flat_map (fun t => match tm_cshape t with CSAny => [] | s => [s] end) c.
+
+Definition cshape_list_clash (ss : list cshape) : bool :=
+  existsb (fun s1 => existsb (fun s2 => negb (cshape_compat s1 s2)) ss) ss.
+
+(** Two different constants, or two incompatible constructor shapes, in one class. *)
+Definition cls_clash (c : list tm) : bool :=
+  (match consts c with
+   | [] => false
+   | v :: vs => existsb (fun w => negb (value_eqb v w)) vs
+   end) || cshape_list_clash (cshapes c).
 
 Lemma cls_clash_sound : forall V c, cls_ok V c -> cls_clash c = true -> False.
 Proof.
   intros V c [v Hv] Hc. unfold cls_clash in Hc.
-  assert (Hk : forall w, In w (consts c) -> w = v).
-  { intros w Hw. unfold consts in Hw. apply in_flat_map in Hw as [t [Ht Hw]].
-    destruct t; try contradiction. destruct Hw as [<- | []].
-    specialize (Hv _ Ht). simpl in Hv. inversion Hv; auto. }
-  destruct (consts c) as [|w ws] eqn:Hcs; try discriminate.
-  apply existsb_exists in Hc as [u [Hu Hne]].
-  rewrite (Hk w (or_introl eq_refl)), (Hk u (or_intror Hu)) in Hne.
-  rewrite value_eqb_refl in Hne. discriminate.
+  apply orb_true_iff in Hc as [Hc | Hc].
+  - assert (Hk : forall w, In w (consts c) -> w = v).
+    { intros w Hw. unfold consts in Hw. apply in_flat_map in Hw as [t [Ht Hw]].
+      destruct t; try contradiction. destruct Hw as [<- | []].
+      specialize (Hv _ Ht). simpl in Hv. inversion Hv; auto. }
+    destruct (consts c) as [|w ws] eqn:Hcs; try discriminate.
+    apply existsb_exists in Hc as [u [Hu Hne]].
+    rewrite (Hk w (or_introl eq_refl)), (Hk u (or_intror Hu)) in Hne.
+    rewrite value_eqb_refl in Hne. discriminate.
+  - assert (Hs : forall s, In s (cshapes c) -> cshape_compat s (val_cshape v) = true).
+    { intros s Hin. unfold cshapes in Hin. apply in_flat_map in Hin as [t [Ht Hs']].
+      pose proof (tm_cshape_ok V t v (Hv t Ht)) as Hok.
+      destruct (tm_cshape t); try contradiction; destruct Hs' as [<- | []]; exact Hok. }
+    unfold cshape_list_clash in Hc.
+    apply existsb_exists in Hc as [s1 [H1 Hc]].
+    apply existsb_exists in Hc as [s2 [H2 Hne]].
+    pose proof (cshape_compat_val v s1 s2 (Hs s1 H1) (Hs s2 H2)) as Hcomp.
+    rewrite Hcomp in Hne. discriminate.
 Qed.
 
 Definition same_cls (cls : list (list tm)) (a b : tm) : bool :=
@@ -1752,13 +1868,154 @@ Proof.
     eapply Forall_incl_in; [| exact H]. intros p Hp. eapply pgroups_incl; eauto.
 Qed.
 
-Definition fm_contra (G : aenv) (cls : list (list tm)) (lits : list lit) : bool :=
-  fm_solve (with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls))).
+(** *** Verified linear integer arithmetic certificates
 
-Lemma fm_contra_sound : forall G V lits, vtyped G V ->
-  Forall (lit_holds V) lits -> fm_contra G (classes lits) lits = true -> False.
+    An untrusted solver (Simplex + Chvatal-Gomory cuts + branch-and-bound)
+    produces a compact [lia_cert] checked in linear time by [lia_cert_ok]:
+    - [LCFarkas ws]: positive combination of constraints in [cs] giving [0 <= c]
+      with [c < 0].
+    - [LCCut ws d next]: positive combination whose coefficients are all
+      divisible by [d > 0]; dividing through and taking Euclidean floor of the
+      constant yields a valid integer cut, prepended to [cs] before [next].
+    - [LCSplit vidx bound l r]: integer branch-and-bound split on variable
+      [t = vars[vidx]]: [t <= bound] checked by [l], [t >= bound + 1] by [r]. *)
+
+Inductive lia_cert : Type :=
+| LCFarkas (ws : list (nat * Z))
+| LCCut (ws : list (nat * Z)) (d : Z) (next : lia_cert)
+| LCSplit (vidx : nat) (bound : Z) (l r : lia_cert).
+
+Fixpoint pcomb_go (ws : list (nat * Z)) (cs : list poly) (acc : poly) : option poly :=
+  match ws with
+  | [] => Some acc
+  | (i, w) :: ws' =>
+      if Z.ltb 0 w then
+        match nth_error cs i with
+        | Some q => pcomb_go ws' cs (padd acc (pscale w q))
+        | None => None
+        end
+      else None
+  end.
+
+Definition pcomb (ws : list (nat * Z)) (cs : list poly) : option poly :=
+  pcomb_go ws cs ([], 0%Z).
+
+Lemma pcomb_go_sound : forall V ws cs acc p,
+  Forall (pholds V) cs -> pholds V acc -> pcomb_go ws cs acc = Some p -> pholds V p.
 Proof.
-  intros G V lits HV H Hc. unfold fm_contra in Hc. eapply fm_solve_sound; [| exact Hc].
+  intros V ws cs. induction ws as [|[i w] ws IH]; intros acc p Hcs Hacc Hp; simpl in Hp.
+  - injection Hp as <-. exact Hacc.
+  - destruct (Z.ltb 0 w) eqn:Hw; [| discriminate].
+    apply Z.ltb_lt in Hw.
+    destruct (nth_error cs i) as [q|] eqn:Hq; [| discriminate].
+    apply nth_error_In in Hq.
+    assert (Hqok : pholds V q) by (rewrite Forall_forall in Hcs; apply Hcs, Hq).
+    eapply IH; [exact Hcs | | exact Hp].
+    unfold pholds in *. rewrite peval_add, peval_scale. nia.
+Qed.
+
+Lemma pcomb_sound : forall V ws cs p,
+  Forall (pholds V) cs -> pcomb ws cs = Some p -> pholds V p.
+Proof.
+  intros V ws cs p Hcs Hp. eapply pcomb_go_sound; [exact Hcs | | exact Hp].
+  unfold pholds, peval. simpl. lia.
+Qed.
+
+Definition pdiv_cut (d : Z) (p : poly) : option poly :=
+  let q := pnorm p in
+  if Z.ltb 0 d && forallb (fun tk => Z.eqb (Z.modulo (snd tk) d) 0) (fst q) then
+    Some (map (fun tk => (fst tk, Z.div (snd tk) d)) (fst q), Z.div (snd q) d)
+  else None.
+
+Lemma psum_div : forall V d ks,
+  (0 < d)%Z ->
+  forallb (fun tk => Z.eqb (Z.modulo (snd tk) d) 0) ks = true ->
+  psum V ks = (d * psum V (map (fun tk => (fst tk, Z.div (snd tk) d)) ks))%Z.
+Proof.
+  intros V d ks Hd. induction ks as [|[t k] ks IH]; intros Hall; simpl in *; [lia |].
+  apply andb_true_iff in Hall as [Hk Hrest]. apply Z.eqb_eq in Hk.
+  pose proof (Z.div_mod k d ltac:(lia)) as Hdm. rewrite Hk in Hdm.
+  rewrite (IH Hrest). nia.
+Qed.
+
+Lemma pdiv_cut_sound : forall V d p q,
+  pholds V p -> pdiv_cut d p = Some q -> pholds V q.
+Proof.
+  intros V d p q Hp Hcut. unfold pdiv_cut in Hcut.
+  remember (pnorm p) as qp eqn:Eqp.
+  destruct (Z.ltb 0 d && forallb (fun tk => Z.eqb (Z.modulo (snd tk) d) 0) (fst qp)) eqn:Hok; [| discriminate].
+  apply andb_true_iff in Hok as [Hd Hdiv]. apply Z.ltb_lt in Hd.
+  injection Hcut as <-.
+  unfold pholds in *. rewrite <- peval_norm, <- Eqp in Hp.
+  unfold peval in *. cbn [fst snd] in *.
+  rewrite (psum_div V d (fst qp) Hd Hdiv) in Hp.
+  pose proof (Z.div_mod (snd qp) d ltac:(lia)) as Hdm.
+  pose proof (Z.mod_pos_bound (snd qp) d Hd) as Hmb.
+  nia.
+Qed.
+
+Fixpoint lia_cert_ok (vars : list tm) (cs : list poly) (cert : lia_cert) : bool :=
+  match cert with
+  | LCFarkas ws =>
+      match pcomb ws cs with
+      | Some p => p_absurd p
+      | None => false
+      end
+  | LCCut ws d next =>
+      match pcomb ws cs with
+      | Some p =>
+          match pdiv_cut d p with
+          | Some cut => lia_cert_ok vars (cut :: cs) next
+          | None => false
+          end
+      | None => false
+      end
+  | LCSplit vidx bound l r =>
+      match nth_error vars vidx with
+      | Some t =>
+          let le_p : poly := ([(t, (-1)%Z)], bound) in
+          let ge_p : poly := ([(t, 1%Z)], (- bound - 1)%Z) in
+          lia_cert_ok vars (le_p :: cs) l && lia_cert_ok vars (ge_p :: cs) r
+      | None => false
+      end
+  end.
+
+Theorem lia_cert_ok_sound : forall cert vars V cs,
+  Forall (pholds V) cs -> lia_cert_ok vars cs cert = true -> False.
+Proof.
+  induction cert as [ws | ws d next IH | vidx bound l IHl r IHr]; intros vars V cs Hcs Hok; simpl in Hok.
+  - destruct (pcomb ws cs) as [p|] eqn:Hp; [| discriminate].
+    eapply p_absurd_sound; [eapply pcomb_sound; eauto | exact Hok].
+  - destruct (pcomb ws cs) as [p|] eqn:Hp; [| discriminate].
+    destruct (pdiv_cut d p) as [cut|] eqn:Hcut; [| discriminate].
+    eapply (IH vars V); [| exact Hok].
+    constructor; [eapply pdiv_cut_sound; [eapply pcomb_sound; eauto | exact Hcut] | exact Hcs].
+  - destruct (nth_error vars vidx) as [t|] eqn:Ht; [| discriminate].
+    cbv zeta in Hok. apply andb_true_iff in Hok as [Hl Hr].
+    destruct (Z_le_gt_dec (wz V t) bound) as [Hle | Hgt].
+    + eapply (IHl vars V); [| exact Hl].
+      constructor; [unfold pholds, peval; cbn [fst snd psum]; lia | exact Hcs].
+    + eapply (IHr vars V); [| exact Hr].
+      constructor; [unfold pholds, peval; cbn [fst snd psum]; lia | exact Hcs].
+Qed.
+
+Inductive lia_oracle_result : Type :=
+| LiaUnsat (cert : lia_cert)
+| LiaSat
+| LiaUnknown.
+
+(** Untrusted solver hook: overridden at extraction with the OCaml
+    Simplex + Chvatal-Gomory cut + branch-and-bound solver. Any UNSAT claim is
+    checked by [lia_cert_ok]; soundness holds for arbitrary oracle behavior. *)
+Definition lia_oracle (_ : list tm) (_ : list poly) : lia_oracle_result := LiaUnknown.
+
+Definition lia_polys (G : aenv) (cls : list (list tm)) (lits : list lit) : list poly :=
+  with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls)).
+
+Lemma lia_polys_ok : forall G V lits, vtyped G V ->
+  Forall (lit_holds V) lits -> Forall (pholds V) (lia_polys G (classes lits) lits).
+Proof.
+  intros G V lits HV H. unfold lia_polys.
   apply with_lengths_ok.
   apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [q [<- Hq]].
   unfold pholds. rewrite peval_norm. apply in_app_or in Hq as [Hq | Hq].
@@ -1767,6 +2024,29 @@ Proof.
   - apply in_flat_map in Hq as [c [Hc' Hq]]. pose proof (classes_ok V lits H) as Hcls.
     rewrite Forall_forall in Hcls. pose proof (cls_cons_ok V G c (Hcls c Hc')) as Hk.
     rewrite Forall_forall in Hk. apply Hk, Hq.
+Qed.
+
+Definition fm_contra (G : aenv) (cls : list (list tm)) (lits : list lit) : bool :=
+  let cs := lia_polys G cls lits in
+  let vars := fm_vars cs in
+  match lia_oracle vars cs with
+  | LiaUnsat cert => lia_cert_ok vars cs cert || fm_solve cs
+  | LiaSat => false
+  | LiaUnknown => fm_solve cs
+  end.
+
+Lemma fm_contra_sound : forall G V lits, vtyped G V ->
+  Forall (lit_holds V) lits -> fm_contra G (classes lits) lits = true -> False.
+Proof.
+  intros G V lits HV H Hc. unfold fm_contra in Hc. cbv zeta in Hc.
+  pose proof (lia_polys_ok G V lits HV H) as Hps.
+  destruct (lia_oracle (fm_vars (lia_polys G (classes lits) lits)) (lia_polys G (classes lits) lits))
+    as [cert | |].
+  - apply orb_true_iff in Hc as [Hc | Hc].
+    + eapply lia_cert_ok_sound; eauto.
+    + eapply fm_solve_sound; eauto.
+  - discriminate.
+  - eapply fm_solve_sound; eauto.
 Qed.
 
 Definition theory0 (G : aenv) (lits : list lit) : bool :=
@@ -2782,7 +3062,8 @@ Inductive refutation : Type :=
 | RFLeft (p : refutation)
 | RFRight (p : refutation)
 | RFSmall (p : refutation)
-| RFSplit (a b : refutation).
+| RFSplit (a b : refutation)
+| RFLia (use_canon : bool) (cert : lia_cert).
 
 Fixpoint refutation_ok (G : aenv) (lits : list lit) (todo : list hf) (p : refutation) : bool :=
   match p with
@@ -2812,13 +3093,17 @@ Fixpoint refutation_ok (G : aenv) (lits : list lit) (todo : list hf) (p : refuta
   | RFSplit a b => match todo with
       | HO x y :: rest => refutation_ok G lits (x :: rest) a && refutation_ok G lits (y :: rest) b
       | _ => false end
+  | RFLia use_canon cert =>
+      let ls := if use_canon then canon_lits lits else lits in
+      let cs := lia_polys G (classes ls) ls in
+      lia_cert_ok (fm_vars cs) cs cert
   end.
 
 Theorem refutation_ok_sound : forall p G V lits todo,
   vtyped G V -> refutation_ok G lits todo p = true ->
   Forall (lit_holds V) lits -> Forall (hf_holds V) todo -> False.
 Proof.
-  induction p as [| |p IH|p IH|p IH|p IH|p IH|p IH|p IH|p IH|a IHa b IHb];
+  induction p as [| |p IH|p IH|p IH|p IH|p IH|p IH|p IH|p IH|a IHa b IHb|uc cert];
     intros G V lits todo HV Hp Hl Ht; cbn [refutation_ok] in Hp.
   - eapply theory_full_sound; eauto.
   - apply existsb_exists in Hp as [x [Hx Hxfalse]].
@@ -2856,52 +3141,109 @@ Proof.
     inversion Ht as [|? ? Hh Hr]; subst. destruct h; try discriminate.
     apply andb_true_iff in Hp as [Ha Hb]. cbn [hf_holds] in Hh.
     destruct Hh; [eapply IHa|eapply IHb]; eauto.
+  - cbv zeta in Hp. destruct uc.
+    + eapply lia_cert_ok_sound; [apply lia_polys_ok; [exact HV | apply canon_lits_ok; exact Hl] | exact Hp].
+    + eapply lia_cert_ok_sound; [apply lia_polys_ok; [exact HV | exact Hl] | exact Hp].
 Qed.
 
-(** An untrusted producer, following the existing heuristics. Failed branches
-    have no proof object and are absent from the final certificate. *)
-Fixpoint produce_refutation (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list hf)
-  : option refutation * nat :=
-  match fuel, budget with
-  | O, _ | _, O => (None, O)
-  | S n, S k =>
-      let wrap f res := (option_map f (fst res), snd res) in
-      match todo with
-      | [] => (if theory_full G lits then Some RFTheory else None, k)
-      | HT :: rest => wrap RFStep (produce_refutation n k G lits rest)
-      | HF :: _ => (Some RFFalse, k)
-      | HL l :: rest => wrap RFStep (match expand_any G l with
-          | Some h => produce_refutation n k G lits (h :: rest)
-          | None => produce_refutation n k G (l :: lits) rest end)
-      | HA a b :: rest => wrap RFStep (produce_refutation n k G lits (a :: b :: rest))
-      | HO a b :: rest =>
-          if existsb (fun x => negb (is_or x)) rest then wrap RFDelay
-            (produce_refutation n k G lits
-              (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b]))
-          else if theory G lits then (Some RFTheory, k)
-          else match new_bounds G lits (HO a b :: rest) with
-          | (_ :: _) as bs => wrap RFBounds (produce_refutation n k G (bs ++ lits) (HO a b :: rest))
-          | [] =>
-              let ps := map (prune G lits) (HO a b :: rest) in
-              if existsb is_hf ps then (Some (RFPrune RFFalse), k)
-              else if existsb (fun x => negb (is_or x)) ps then
-                wrap (fun p => RFPrune (RFSort p))
-                  (produce_refutation n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps))
-              else match split_comp lits ps with
-              | Some (cl, ct, rt) =>
-                  match produce_refutation n k G cl ct with
-                  | (Some p, k') => (Some (RFPrune (RFLeft p)), k')
-                  | (None, k') => wrap (fun p => RFPrune (RFRight p)) (produce_refutation n k' G lits rt)
-                  end
-              | None => match pick_small ps with
-                  | HO x y :: rs => match produce_refutation n k G lits (x :: rs) with
-                      | (None, k') => (None, k')
-                      | (Some p, k') => wrap (fun q => RFPrune (RFSmall (RFSplit p q)))
-                          (produce_refutation n k' G lits (y :: rs)) end
-                  | _ => (None, k) end
-              end
+(** Base-32768 wire encoding for [Z] inside [refutation_tokens] (every nat < 32768,
+    safe even on 31-bit OCaml/JS/Wasm targets). *)
+Fixpoint pos_limbs_go (fuel : nat) (n : Z) : list nat :=
+  match fuel with
+  | O => []
+  | S f =>
+      if Z.leb n 0 then []
+      else Z.to_nat (Z.modulo n 32768) :: pos_limbs_go f (Z.div n 32768)
+  end.
+
+Definition z_tokens (z : Z) (tail : list nat) : list nat :=
+  if Z.eqb z 0 then 0 :: tail
+  else
+    let '(tag, mag) := if Z.ltb 0 z then (1%nat, z) else (2%nat, (- z)%Z) in
+    let limbs := pos_limbs_go 32 mag in
+    tag :: List.length limbs :: limbs ++ tail.
+
+Fixpoint read_limbs (k : nat) (xs : list nat) (mult acc : Z) : option (Z * list nat) :=
+  match k, xs with
+  | O, _ => Some (acc, xs)
+  | S k', d :: rest =>
+      if Nat.ltb d 32768 then
+        read_limbs k' rest (mult * 32768)%Z (acc + Z.of_nat d * mult)%Z
+      else None
+  | S _, [] => None
+  end.
+
+Definition read_z (xs : list nat) : option (Z * list nat) :=
+  match xs with
+  | 0 :: rest => Some (0%Z, rest)
+  | 1 :: k :: rest => read_limbs k rest 1%Z 0%Z
+  | 2 :: k :: rest => option_map (fun zr => ((- fst zr)%Z, snd zr)) (read_limbs k rest 1%Z 0%Z)
+  | _ => None
+  end.
+
+Fixpoint ws_tokens_body (ws : list (nat * Z)) (tail : list nat) : list nat :=
+  match ws with
+  | [] => tail
+  | (i, w) :: rest => i :: z_tokens w (ws_tokens_body rest tail)
+  end.
+
+Definition ws_tokens (ws : list (nat * Z)) (tail : list nat) : list nat :=
+  List.length ws :: ws_tokens_body ws tail.
+
+Fixpoint read_ws_body (k : nat) (xs : list nat) : option (list (nat * Z) * list nat) :=
+  match k with
+  | O => Some ([], xs)
+  | S k' =>
+      match xs with
+      | i :: rest =>
+          match read_z rest with
+          | Some (w, rest') =>
+              option_map (fun wr => ((i, w) :: fst wr, snd wr)) (read_ws_body k' rest')
+          | None => None
           end
+      | [] => None
       end
+  end.
+
+Definition read_ws (xs : list nat) : option (list (nat * Z) * list nat) :=
+  match xs with
+  | k :: rest => read_ws_body k rest
+  | [] => None
+  end.
+
+Fixpoint lia_cert_tokens (c : lia_cert) (tail : list nat) : list nat :=
+  match c with
+  | LCFarkas ws => 0 :: ws_tokens ws tail
+  | LCCut ws d next => 1 :: ws_tokens ws (z_tokens d (lia_cert_tokens next tail))
+  | LCSplit vidx bound l r =>
+      2 :: vidx :: z_tokens bound (lia_cert_tokens l (lia_cert_tokens r tail))
+  end.
+
+Fixpoint read_lia_cert (fuel : nat) (xs : list nat) : option (lia_cert * list nat) :=
+  match fuel, xs with
+  | S n, 0 :: rest =>
+      option_map (fun wr => (LCFarkas (fst wr), snd wr)) (read_ws rest)
+  | S n, 1 :: rest =>
+      match read_ws rest with
+      | Some (ws, rest1) =>
+          match read_z rest1 with
+          | Some (d, rest2) =>
+              option_map (fun nr => (LCCut ws d (fst nr), snd nr)) (read_lia_cert n rest2)
+          | None => None
+          end
+      | None => None
+      end
+  | S n, 2 :: vidx :: rest =>
+      match read_z rest with
+      | Some (bound, rest1) =>
+          match read_lia_cert n rest1 with
+          | Some (l, rest2) =>
+              option_map (fun rr => (LCSplit vidx bound l (fst rr), snd rr)) (read_lia_cert n rest2)
+          | None => None
+          end
+      | None => None
+      end
+  | _, _ => None
   end.
 
 (** Flat, typed wire form. Decoding is fuel-bounded and does not read runtime
@@ -2914,6 +3256,7 @@ Fixpoint refutation_tokens (p : refutation) (tail : list nat) : list nat :=
   | RFSort q => 6 :: refutation_tokens q tail | RFLeft q => 7 :: refutation_tokens q tail
   | RFRight q => 8 :: refutation_tokens q tail | RFSmall q => 9 :: refutation_tokens q tail
   | RFSplit a b => 10 :: refutation_tokens a (refutation_tokens b tail)
+  | RFLia uc cert => 11 :: (if uc then 1%nat else 0%nat) :: lia_cert_tokens cert tail
   end.
 
 Fixpoint read_refutation (fuel : nat) (xs : list nat) : option (refutation * list nat) :=
@@ -2927,8 +3270,92 @@ Fixpoint read_refutation (fuel : nat) (xs : list nat) : option (refutation * lis
       | 10 => match read_refutation n rest with
           | Some (a, rest') => option_map (fun pc => (RFSplit a (fst pc), snd pc)) (read_refutation n rest')
           | None => None end
+      | 11 => match rest with
+          | uc :: rest' =>
+              match uc with
+              | 0 => option_map (fun cr => (RFLia false (fst cr), snd cr)) (read_lia_cert n rest')
+              | 1 => option_map (fun cr => (RFLia true (fst cr), snd cr)) (read_lia_cert n rest')
+              | _ => None
+              end
+          | [] => None end
       | _ => None end
   | _, _ => None
+  end.
+
+(** Try to produce a verified [RFLia] leaf certificate directly from [lia_oracle]
+    when linear arithmetic closes the branch; falls back to [RFTheory] otherwise. *)
+Definition try_lia_refutation (G : aenv) (lits : list lit) : option refutation :=
+  let check_one uc ls :=
+    let cs := lia_polys G (classes ls) ls in
+    let vars := fm_vars cs in
+    match lia_oracle vars cs with
+    | LiaUnsat cert =>
+        if lia_cert_ok vars cs cert then
+          let rf := RFLia uc cert in
+          match read_refutation 4096 (refutation_tokens rf []) with
+          | Some (rf', []) => if refutation_ok G lits [] rf' then Some rf' else None
+          | _ => None
+          end
+        else None
+    | _ => None
+    end in
+  match check_one false lits with
+  | Some r => Some r
+  | None => check_one true (canon_lits lits)
+  end.
+
+(** An untrusted producer, following the existing heuristics. Failed branches
+    have no proof object and are absent from the final certificate. *)
+Fixpoint produce_refutation (fuel budget : nat) (G : aenv) (lits : list lit) (todo : list hf)
+  : option refutation * nat :=
+  match fuel, budget with
+  | O, _ | _, O => (None, O)
+  | S n, S k =>
+      let wrap f res := (option_map f (fst res), snd res) in
+      match todo with
+      | [] =>
+          (match try_lia_refutation G lits with
+           | Some r => Some r
+           | None => if theory_full G lits then Some RFTheory else None
+           end, k)
+      | HT :: rest => wrap RFStep (produce_refutation n k G lits rest)
+      | HF :: _ => (Some RFFalse, k)
+      | HL l :: rest => wrap RFStep (match expand_any G l with
+          | Some h => produce_refutation n k G lits (h :: rest)
+          | None => produce_refutation n k G (l :: lits) rest end)
+      | HA a b :: rest => wrap RFStep (produce_refutation n k G lits (a :: b :: rest))
+      | HO a b :: rest =>
+          if existsb (fun x => negb (is_or x)) rest then wrap RFDelay
+            (produce_refutation n k G lits
+              (filter (fun x => negb (is_or x)) rest ++ filter is_or rest ++ [HO a b]))
+          else match try_lia_refutation G lits with
+          | Some r => (Some r, k)
+          | None =>
+              if theory G lits then (Some RFTheory, k)
+              else match new_bounds G lits (HO a b :: rest) with
+              | (_ :: _) as bs => wrap RFBounds (produce_refutation n k G (bs ++ lits) (HO a b :: rest))
+              | [] =>
+                  let ps := map (prune G lits) (HO a b :: rest) in
+                  if existsb is_hf ps then (Some (RFPrune RFFalse), k)
+                  else if existsb (fun x => negb (is_or x)) ps then
+                    wrap (fun p => RFPrune (RFSort p))
+                      (produce_refutation n k G lits (filter (fun x => negb (is_or x)) ps ++ filter is_or ps))
+                  else match split_comp lits ps with
+                  | Some (cl, ct, rt) =>
+                      match produce_refutation n k G cl ct with
+                      | (Some p, k') => (Some (RFPrune (RFLeft p)), k')
+                      | (None, k') => wrap (fun p => RFPrune (RFRight p)) (produce_refutation n k' G lits rt)
+                      end
+                  | None => match pick_small ps with
+                      | HO x y :: rs => match produce_refutation n k G lits (x :: rs) with
+                          | (None, k') => (None, k')
+                          | (Some p, k') => wrap (fun q => RFPrune (RFSmall (RFSplit p q)))
+                              (produce_refutation n k' G lits (y :: rs)) end
+                      | _ => (None, k) end
+                  end
+              end
+          end
+      end
   end.
 
 Inductive refutation_mode := RFSearch | RFRecord | RFCheck (certs : list refutation).

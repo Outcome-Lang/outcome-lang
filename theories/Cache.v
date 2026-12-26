@@ -80,7 +80,7 @@ Qed.
 
 Lemma fm_contra_ext : forall G G' cls lits, aenv_eq G G' -> fm_contra G cls lits = fm_contra G' cls lits.
 Proof.
-  intros G G' cls lits H. unfold fm_contra.
+  intros G G' cls lits H. unfold fm_contra, lia_polys.
   rewrite (flat_map_ext (cls_cons G) (cls_cons G')) by (intros; apply cls_cons_ext; exact H).
   reflexivity.
 Qed.

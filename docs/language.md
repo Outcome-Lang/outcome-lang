@@ -116,9 +116,10 @@ What makes it prove:
   n), n >= cap.` for 409, plus `not room(name, _, _)` for 404. Write the split as
   conditions on the same pattern (`ticket(id, _, s), s == Open` and `ticket(id, _, s), s
   != Open`), not as a constant in one rule and a condition in the other.
-- **405 through a view read with and without `not`** (`odd_method`): a rule in
-  `otherwise` reading `request(rid, m, _), m != "GET"` does not prove, since the checker
-  does not relate the unrouted request to the request it stands for.
+- **405 in `otherwise`**: rules inside `otherwise { ... }` may split directly on
+  `method`, `path`, or `request(rid, m, p)` (the compiler proves `always unrouted(rid) =>
+  request(rid, _, _)` and binds `request(rid, method, path)` automatically when referenced),
+  so splitting 404 vs. 405 no longer requires an auxiliary `odd_method` view.
 - **`some(n) = int(s)`** to read a number from text yourself (routes do it for
   `{id: int}`): `int(s)` is `none` unless `s` is a number written plainly.
 
@@ -294,9 +295,12 @@ refine Title = str where len(value) > 0 && len(value) <= 200.
 `Title(t)` is allowed only where the checker can prove the condition of `t`, from the
 rule's body (`t != "", len(t) <= 200`); otherwise it is a compile error. The compiler
 then proves `always R(..., x, ...) => <the condition of x>` for every column of type
-`Title`, like any property, so the rest of the program can rely on it. A refinement
-cannot be an input column (a decoder could hand the program anything; decode into one
-with a rule) or sit inside another type (`option<Title>`).
+`Title` — including values wrapped inside `option<Title>`, `list<Title>`,
+`result<Title, E>`, pairs, and records — so the rest of the program can rely on it. A
+refinement cannot be an input column (a decoder could hand the program anything; decode
+into one with a rule). Passing a refined value where its base type is expected coerces
+read-only without writing `.value` (while opaque `newtype`s still require `.value`
+explicitly).
 
 **Enums with values**: cases may carry fields.
 
@@ -325,11 +329,10 @@ It is only notation: the compiler writes `win(w, Project(p))` as `win(w, s)`,
 `not`, a case gives every value, each bound already; to say no fact has the case at all,
 use a view.
 
-What the checker cannot prove yet is that two cases are different values: a view with a
-key column that rules fill with different cases (`env(Home, "") :- ...` and
-`env(Project(p), a) :- ...` with `key s`) does not prove. Key such a view by what the cases
-come from instead (`win_env(w, a)` with `key w`, from `here(w, Home)` and
-`here(w, Project(p))`): that a column has one case and not another, the checker does see.
+The checker also proves symbolic constructor disjointness across enum cases (including
+cases with payloads), `none`/`some`, `ok`/`err`, and `nil`/`cons`, so keys and
+disjointness proofs over views carrying different enum constructors (`Home` vs.
+`Project(p)`) discharge automatically.
 
 **Results**: `result<T, E>` is `ok<E>(x)` or `err<T>(e)` (the type argument names the
 other side), taken apart with `match r with ok(x) => ... | err(e) => ...`.
@@ -662,6 +665,9 @@ items(rid, collect((id, title))) :- request(rid, "GET", "/"), todo(id, title, _)
 ```
 
 An empty group produces no fact, so handle "nothing found" with `not items(rid, _)`.
+When you want a total aggregate that still emits an empty/zero fact (`nil<T>` or `0`)
+for every group bound in the prefix, use **`collect0(e)`**, **`count0()`**, or
+**`sum0(e)`** instead (for example `items(rid, collect0((id, title))) :- home(rid), todo(id, title, _).`).
 
 Because the list has no duplicates, `collect(price)` over two orders of the same price
 holds that price once. To count or add things up, use `count()`, `sum(e)`, `min(e)` or
@@ -808,11 +814,16 @@ Pure and total: every expression terminates.
   to the division, with functions inlined (`if n == 0 then 0 else 100 / n` is fine). A
   division it cannot prove is a `WARNING` naming its line, and `--strict` rejects it.
   `safe_div(x, d)` and `safe_mod(x, d)` are `option<int>`: `none` when `d` is 0, so the
-  program says what that means.
+  program says what that means. For explicit Wasm 62-bit range safety (`[-2^62, 2^62 - 1]`),
+  `checked_add(a, b)`, `checked_sub(a, b)`, `checked_mul(a, b)`, and `checked_neg(a)`
+  return `option<int>` (`none` on overflow), and `ol check --check-overflow` statically
+  checks all integer arithmetic against the 62-bit bound.
 - `if c then a else b`, `let x = e in body`. Inside a larger expression, `if`, `let` and
-  `fold` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
+  `fold`/`foldl` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
+- `foldl list from init with (x, acc) => body`: a left fold (element first, accumulator
+  second, matching `fold`), equivalent to `fold rev(list) from init with (x, acc) => body`.
 - Strings `"..."` or `'...'` (the same string either way) take the escapes `\n`, `\t`, `\r`,
   `\e` (escape, for terminal sequences), `\"`, `\'` and `\\`. Single quotes suit HTML, whose
   attributes use double quotes: `'<a href="/n/' ++ show(id) ++ '">'`.
@@ -876,8 +887,9 @@ Pure and total: every expression terminates.
 - Build big strings with `join`, not repeated `++` (strings are immutable, so a `++`
   chain inside a fold copies the growing string every step):
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
-- Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
-  may not recurse.
+- Functions: `fn name(x: T, ...) = expr.` and generic functions `fn name<T, U>(x: T, y: list<U>) = expr.`
+  Type parameters are inferred at each call site and monomorphized by inlining; functions
+  may call other functions and may not recurse.
 - `u8_at([3, 7, 255], i)` indexes an immutable table of literal bytes. Index 0
   returns 3. Any index outside the table returns -1. Write an
   empty table as `nil<int>`. Packing happens at compile time. Each Wasm lookup
@@ -1718,9 +1730,13 @@ rule, decoded.
   ```
 
   Naming another of the route's values there is a compile error that says it did not
-  decode. A route with nothing to decode has no `bad`.
+  decode; use **`raw_<param>`** (e.g. `raw_id` for a path parameter `{id: int}`, or
+  `raw_title` for a form field `form(title: Title)`) to access the raw unvalidated string
+  (`""` if a form field was omitted) in `bad:` error responses. A route with nothing to
+  decode has no `bad`.
 - **`otherwise { ... }`** is for a request of no route's shape (another path, or another
-  method).
+  method). Rules inside `otherwise` can reference `method` and `path` directly (or read
+  `request(rid, m, p)`), because the compiler proves `always unrouted(rid) => request(rid, _, _)`.
 - Rules are a route's own as in any event block ("Blocks"): heads are written in full,
   and the rules of a block hold together with every other rule.
 

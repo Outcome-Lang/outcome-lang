@@ -4758,6 +4758,24 @@ val classes : lit list -> tm list list
 
 val consts : tm list -> value list
 
+type cshape0 =
+| CSAny
+| CSAtom of int
+| CSInl of cshape0
+| CSInr of cshape0
+
+val val_cshape : value -> cshape0
+
+val expr_cshape : expr -> cshape0
+
+val tm_cshape : tm -> cshape0
+
+val cshape_compat : cshape0 -> cshape0 -> bool
+
+val cshapes : tm list -> cshape0 list
+
+val cshape_list_clash : cshape0 list -> bool
+
 val cls_clash : tm list -> bool
 
 val same_cls : tm list list -> tm -> tm -> bool
@@ -4849,6 +4867,29 @@ val with_lengths : poly0 list -> poly0 list
 val fm_vars : poly0 list -> tm list
 
 val fm_solve : poly0 list -> bool
+
+type lia_cert =
+| LCFarkas of (int * Big_int_Z.big_int) list
+| LCCut of (int * Big_int_Z.big_int) list * Big_int_Z.big_int * lia_cert
+| LCSplit of int * Big_int_Z.big_int * lia_cert * lia_cert
+
+val pcomb_go :
+  (int * Big_int_Z.big_int) list -> poly0 list -> poly0 -> poly0 option
+
+val pcomb : (int * Big_int_Z.big_int) list -> poly0 list -> poly0 option
+
+val pdiv_cut : Big_int_Z.big_int -> poly0 -> poly0 option
+
+val lia_cert_ok : tm list -> poly0 list -> lia_cert -> bool
+
+type lia_oracle_result =
+| LiaUnsat of lia_cert
+| LiaSat
+| LiaUnknown
+
+val lia_oracle : tm list -> poly0 list -> lia_oracle_result
+
+val lia_polys : aenv -> tm list list -> lit list -> poly0 list
 
 val fm_contra : aenv -> tm list list -> lit list -> bool
 
@@ -4987,15 +5028,41 @@ type refutation =
 | RFRight of refutation
 | RFSmall of refutation
 | RFSplit of refutation * refutation
+| RFLia of bool * lia_cert
 
 val refutation_ok : aenv -> lit list -> hf list -> refutation -> bool
 
-val produce_refutation :
-  int -> int -> aenv -> lit list -> hf list -> refutation option * int
+val pos_limbs_go : int -> Big_int_Z.big_int -> int list
+
+val z_tokens : Big_int_Z.big_int -> int list -> int list
+
+val read_limbs :
+  int -> int list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  (Big_int_Z.big_int * int list) option
+
+val read_z : int list -> (Big_int_Z.big_int * int list) option
+
+val ws_tokens_body : (int * Big_int_Z.big_int) list -> int list -> int list
+
+val ws_tokens : (int * Big_int_Z.big_int) list -> int list -> int list
+
+val read_ws_body :
+  int -> int list -> ((int * Big_int_Z.big_int) list * int list) option
+
+val read_ws : int list -> ((int * Big_int_Z.big_int) list * int list) option
+
+val lia_cert_tokens : lia_cert -> int list -> int list
+
+val read_lia_cert : int -> int list -> (lia_cert * int list) option
 
 val refutation_tokens : refutation -> int list -> int list
 
 val read_refutation : int -> int list -> (refutation * int list) option
+
+val try_lia_refutation : aenv -> lit list -> refutation option
+
+val produce_refutation :
+  int -> int -> aenv -> lit list -> hf list -> refutation option * int
 
 type refutation_mode =
 | RFSearch

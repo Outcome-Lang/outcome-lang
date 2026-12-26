@@ -62,6 +62,7 @@ type sty =
   | TyOpt of sty (* option<T>: none or some(x) *)
   | TyResult of sty * sty (* result<T, E>: ok(x) or err(e) *)
   | TyHtml (* text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ *)
+  | TyVar of string (* type parameter inside a generic [fn f<T>(...)]: instantiated at call sites *)
 
 let rec show_sty = function
   | TyInt -> "int"
@@ -75,6 +76,7 @@ let rec show_sty = function
   | TyOpt t -> "option<" ^ show_sty t ^ ">"
   | TyResult (a, b) -> "result<" ^ show_sty a ^ ", " ^ show_sty b ^ ">"
   | TyHtml -> "html"
+  | TyVar v -> v
 
 type expr = { e : expr_desc; pos : pos }
 
@@ -99,6 +101,7 @@ and expr_desc =
   | EIf of expr * expr * expr
   | ELet of string * expr * expr
   | EFold of expr * expr * string * string * expr
+  | EFoldl of expr * expr * string * string * expr (* left-to-right fold *)
   | ERecord of (string * expr) list (* (id: 1, title: "x") *)
   | EWith of expr * (string * expr) list (* r with (title: "y"): r, some fields changed *)
   | EField of expr * string (* r.title *)
@@ -125,6 +128,7 @@ let map_expr_children ?(rn = Fun.id) r (e : expr) : expr =
     | EIf (c, a, b) -> EIf (r c, r a, r b)
     | ELet (x, a, b) -> ELet (rn x, r a, r b)
     | EFold (l, i, x, acc, b) -> EFold (r l, r i, rn x, rn acc, r b)
+    | EFoldl (l, i, x, acc, b) -> EFoldl (r l, r i, rn x, rn acc, r b)
     | ERecord fs -> ERecord (List.map (fun (f, a) -> (f, r a)) fs)
     | EWith (a, fs) -> EWith (r a, List.map (fun (f, b) -> (f, r b)) fs)
     | EField (a, f) -> EField (r a, f)
@@ -178,7 +182,9 @@ type decl =
   | DRel of role * string * (string * sty) list * pos
   | DRule of bool * head * literal list (* [true] for [next] rules *)
   | DInit of string * expr list * pos
-  | DFn of string * (string * sty) list * expr * pos
+  | DFn of string * string list * (string * sty) list * expr * pos
+      (* name, type parameters (<T, ...>), parameters, body, pos *)
+  | DTest of test_decl (* [test "name" { ... }]: stripped from production builds, run by [ol test] *)
   | DEnum of string * string list * pos (* [enum action = Toggle | Delete.] *)
   | DType of string * sty * pos (* [type point = (x: int, y: int).]: a name for a type, in this file *)
   | DUnion of string * (string * (string * sty) list) list * pos
@@ -309,6 +315,46 @@ and prop_decl = {
   prhs : expr;
   ppos : pos;
   ptext : string; (* the declaration as written *)
+}
+
+and test_assert = {
+  ta_neg : bool;
+  ta_kind : [ `State | `Output ];
+  ta_rel : string;
+  ta_args : expr list;
+  ta_pos : pos;
+}
+
+and test_step =
+  | THttp of {
+      tmeth : string;
+      tpath : string;
+      tform : (string * string) list;
+      theaders : (string * string) list;
+      tbody : string option;
+      tstatus : int option;
+      tcontains : string list;
+      tnot_contains : string list;
+      tlocation : string option;
+      tctype : string option;
+      tpos : pos;
+    }
+  | TTick of {
+      tinputs : (string * expr list * pos) list;
+      texpect : test_assert list;
+      tpos : pos;
+    }
+  | TAssert of test_assert
+  | TReject of {
+      tsnippet : string;
+      texpect_err : string option;
+      tpos : pos;
+    }
+
+and test_decl = {
+  test_name : string;
+  test_steps : test_step list;
+  test_pos : pos;
 }
 
 (* Source text of declarations, by start position (for messages). *)

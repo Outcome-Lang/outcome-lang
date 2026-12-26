@@ -207,6 +207,10 @@
           "name": "keyword.other.route.ol"
         },
         {
+          "match": "^\\s*\\b(test)(?=\\s+\")",
+          "name": "keyword.control.block.ol"
+        },
+        {
           "match": "^\\s*\\b(on)(?=\\s+[A-Za-z_])|^\\s*\\b(otherwise)(?=\\s*\\{)|^\\s*\\b(bad)(?=\\s*[:{])|(?<=\\)|\\\")\\s*\\b(as)(?=\\s+[A-Za-z_]\\w*\\s*\\{)",
           "name": "keyword.control.block.ol"
         },
@@ -371,7 +375,7 @@
     "expression": {
       "patterns": [
         {
-          "match": "\\b(if|then|else|let|in|fold|from|with|match)\\b|\\bstack(?=\\s+[A-Za-z_]\\w*\\s*\\[)|\\bfor(?=\\s+[A-Za-z_]\\w*\\s+in\\b)|\\breturn(?!\\s*\\()",
+          "match": "\\b(if|then|else|let|in|fold|foldl|from|with|match)\\b|\\bstack(?=\\s+[A-Za-z_]\\w*\\s*\\[)|\\bfor(?=\\s+[A-Za-z_]\\w*\\s+in\\b)|\\breturn(?!\\s*\\()",
           "name": "keyword.control.ol"
         },
         {
@@ -391,7 +395,7 @@
           "name": "support.function.builtin.ol"
         },
         {
-          "match": "\\b(show|escape|len|length|join|int|starts_with|chars|lower|upper|slice|slice_chars|byte|u8_at|bounded_iter|from_byte|find|split|repeat|rev|enumerate|safe_div|safe_mod|sha256|hmac_sha256|password_hash|text|raw|some|collect|count|sum|min|max)(?=\\s*\\()",
+          "match": "\\b(show|escape|len|length|join|int|starts_with|chars|lower|upper|slice|slice_chars|byte|u8_at|bounded_iter|from_byte|find|split|repeat|rev|enumerate|safe_div|safe_mod|checked_add|checked_sub|checked_mul|checked_neg|sha256|hmac_sha256|password_hash|text|raw|some|collect|collect0|count|count0|sum|sum0|min|max)(?=\\s*\\()",
           "name": "support.function.builtin.ol"
         },
         {
