@@ -2843,7 +2843,9 @@ A host `NAME.internal` in a contract's URL is not the network: on Cloudflare it 
 Worker's binding `NAME` (upper-cased, `-` as `_`), a Durable Object or Container
 namespace, and the request goes to the object named like the program's instance
 (`processor.internal` with `--instances`: one processor per case). The contract is proved
-the same way; what the object does with the request is the object's.
+the same way; what the object does with the request is the object's. The Worker sends it
+secrets over `http://` too; the compiler does not know the binding, so compile such a contract
+with `OL_NET_ALLOW_HTTP_SECRETS=processor.internal`.
 
 The port does not follow redirects: a request only ever goes to the contract's URL. A
 request with no whole reply after 60 seconds is given up, however the reply trickles in
@@ -3418,30 +3420,30 @@ l is str, but S's is int: a partition column has one type`.
 
 ## Hosting on Cloudflare
 
-Cloudflare Workers + Durable Objects deployment (`cloudflare.ml`, `worker.js`,
-and `olserve.ml`) now lives in [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web).
-The deployment model described below documents that adapter:
+`ol-cloudflare`, in [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web), serves a program
+from Cloudflare Workers and Durable Objects:
 
 ```
-ol build cloudflare case.ol deploy/ [--cache-gets] [--instances] [--static DIR]
+ol-cloudflare case.ol deploy/ [--cache-gets] [--instances] [--static DIR] [--strict]
 cd deploy && npx wrangler deploy
 ```
 
-`ol build cloudflare` checks and proves the program (and its client) as `ol check`
-does, then writes it as a Cloudflare Worker with Durable Objects:
+It checks and proves the program (and its client) as `ol check` does, without the proofs
+remembered beside the source, then writes it as a Cloudflare Worker with Durable Objects:
 
 | file | what it is |
 |---|---|
-| `worker.js` | the Worker and the Durable Object `OLProgram` (`runtime/cloudflare/worker.js`) |
-| `olserve.js` | the verified core as a server: the same extracted tick as `ol run` (incremental, on a carried state), compiled by js_of_ocaml (`runtime/web/olserve.ml`) |
+| `worker.js` | the Worker and the Durable Object `OLProgram` (`cloudflare/worker.js` there) |
+| `olserve.js` | the verified core as a server: the same extracted tick as `ol run` (incremental, on a carried state), compiled by js_of_ocaml (`web/olserve.ml`) |
 | `ol-files.js` | the compiled, proved server program, and the static files `ol run` serves (`ol.js`, `ol-dom.js`, `/client.olc`, widgets) |
-| `wrangler.toml` | written only when there is none: the Durable Object, its SQLite storage, the cron trigger, the R2 bucket of the blobs port. Yours to change; `ol build` never rewrites it |
+| `wrangler.toml` | written only when there is none: the Durable Object, its SQLite storage, the cron trigger, the R2 bucket of the blobs port. Yours to change; `ol-cloudflare` never rewrites it |
 
 A Durable Object is the server. It runs every tick, one at a time, as `ol run --workers 1`
 does: HTTP requests and WebSocket messages go to it, and it keeps the connections. The
 state lives in its SQLite storage, one row per fact. Each tick's change is written in one
-transaction before any reply, message or request leaves, and a tick that fails changes
-nothing. When it starts, the object checks the stored state against the program's
+transaction before any reply, message or request leaves. A tick that fails, or whose change
+cannot be stored, did not happen: nothing it would send leaves, and the next tick starts from
+the state that is stored. When it starts, the object checks the stored state against the program's
 properties and keys, as `ol run` checks its database, then runs `boot(rid)`. If a new
 version of the program declares a state relation differently, that relation's stored
 facts are dropped.
@@ -3450,41 +3452,54 @@ facts are dropped.
 state, at `/i/NAME/...` (a name of up to 64 letters, digits, `_`, `.` and `-`). The program
 sees the path after the prefix, and the header `x-ol-instance: NAME`; a page's links
 stay inside the instance when they are relative paths. A case-management tool keeps one
-instance per case (`examples/casefile/casefile.ol`). Without the flag, one object
+instance per case (`examples/casefile/casefile.ol` there). Whoever may use the app makes an
+instance by asking for a new name, up to `OL_MAX_INSTANCES` of them (10000). Without the flag, one object
 (`main`) serves everything.
 
 **Who is asking**: put a Cloudflare Access application in front of the Worker and set
 `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.toml`'s `[vars]`. The Worker then
-checks every request's assertion (its RS256 signature against the team's published keys,
-audience, issuer and expiry) and gives the program the signed-in account's email as the
-header `x-ol-user`; a request without a valid assertion is refused (403), and an
-`x-ol-user` a client sends itself is dropped. So `header(rid, "x-ol-user", u)` is the
+checks the assertion of every request (its RS256 signature against the team's published keys,
+audience, issuer and expiry) before it serves anything, static files included, and gives the
+program the signed-in account's email as the header `x-ol-user`. A request without a valid
+assertion is refused (403), and an `x-ol-user` a client sends itself is dropped. The assertion
+and Access's cookies do not reach the program: they sign in whoever has them. A WebSocket is
+closed when the sign-in it was opened with ends. So `header(rid, "x-ol-user", u)` is the
 viewer, and a property such as `always blob_send(rid, id) => viewer(rid, _) && file(id,
 ...)` is about real identities. Without the two variables (`wrangler dev`), requests are
 anonymous, or `OL_DEV_USER` in `.dev.vars` names a user for local development; never set
-it on a deployed Worker. `node runtime/cloudflare/access_test.mjs deploy/` runs a built
+it on a deployed Worker. `node tests/worker/access.mjs deploy/` (there) runs a built
 Worker's handler on signed, expired, forged and unsigned assertions. A WebSocket's user
 reaches the program through the access port (below).
 
 The rest of the platform maps onto Cloudflare like this:
 
+- **Requests**: the limits and refusals of `ol run` ([The HTTP platform](#the-http-platform)):
+  a 64 KiB head, `OL_MAX_FIELDS` fields, headers and cookies, no state-changing request from
+  a page of another site, a status of 200 to 599, and a 500 that gives the request's number,
+  with the reason in the Worker's log. A body, a WebSocket message and a reply from the network
+  are at most 1 MiB.
 - **Static files**: the Worker serves them itself, with ETags (a browser that has them gets
   a 304), and Cloudflare compresses them. A page served below the root (an instance,
   `/i/NAME/`) tells `ol-dom.js` where the program's files and socket are with
   `<meta name="ol-base" content="./">`; without it they are at the root, as under `ol run`. `--static DIR` adds every file under `DIR` at its
-  path (a stylesheet, images, fonts), typed by extension; with instances, `/i/NAME/app.css`
+  path (a stylesheet, images, fonts), typed by extension, but for names that begin with a dot
+  (`.env`, `.git`; `.well-known` at the top is served), which it lists; with instances, `/i/NAME/app.css`
   is `DIR/app.css`, so a page links it as `app.css`.
-- **`clock(rid)`**: a cron trigger, once a minute, to every object (with instances, an index
-  object remembers which exist). So `eventually ... by D on clock` is met within a minute
-  of `D`, not within a second.
+- **`clock(rid)`**: a cron trigger, once a minute. So `eventually ... by D on clock` is met
+  within a minute of `D`, not within a second. With instances, an index object remembers which
+  exist, and each minute the clock reaches `OL_CLOCK_BATCH` of them (400), in turn: with 1000
+  instances, each within three minutes.
 - **`to net`**: `fetch()`, built from the contract alone like the net port: no redirects,
-  the 1 MiB cap, secrets taken out of replies. A secret comes from the Worker's secrets
-  (`wrangler secret put NAME`), and `ol build` lists the ones the program needs. A reply's
-  JSON data (`reply json(...)`) is decoded by the verified decoder, as under `ol run`.
-  A streamed reply (`reply stream`) is read one piece at a time, each piece's tick run
-  before the next is read. A piece is at most 4096 bytes here (a longer one is cut): the
-  verified message decoder, compiled to JavaScript, recurses once per byte of a message,
-  and a JavaScript stack does not hold a long one.
+  the 1 MiB cap, the 60 seconds (`OL_NET_DEADLINE`), secrets taken out of replies. A secret
+  comes from the Worker's secrets (`wrangler secret put NAME`), and `ol-cloudflare` lists the
+  ones the program needs. It goes over `https://`, to `localhost`, to a binding (`NAME.internal`)
+  or to a host that `OL_NET_ALLOW_HTTP_SECRETS` names. A streamed reply (`reply stream`) is read
+  one piece at a time, each piece's tick run before the next is read; a piece is at most 1 MiB
+  (a longer one is cut), and a stream without a whole piece for 5 minutes is given up.
+  The verified message decoder recurses once per byte, and a JavaScript stack does not hold a
+  long message, so `olserve.js` reads messages in a loop, and takes what it read only if the
+  verified encoder gives the same bytes back. A reply's JSON is parsed by the verified parser;
+  picking the fields of `reply json(...)` out of it is the adapter's code, tested against the core's.
 - **`password_hash`**: the runtime's `node:crypto` PBKDF2 (the `nodejs_compat` flag), about
   100 ms where digestif's OCaml compiled to JavaScript takes seconds. Its results are
   the same bytes.
@@ -3515,14 +3530,18 @@ output blob_delete(rid: int, id: str) to blobs
   a tick with `blob_stored(rid, id, user, name, ctype, bytes, sha256)`, `user` the
   uploader's `x-ol-user`. The program's rules decide what the file is (record it, or
   not). A PUT is answered with JSON, `{"id", "name", "bytes", "sha256"}`; a form is sent
-  back to its page. If the tick fails, the file is removed and the reply is a 500 that
-  says why.
+  back to its page. If the tick fails, the file is removed and the reply is a 500. A file
+  is at most 16 MiB and its name 255 characters, and a form has at most 16 files, 16 MiB
+  together; all of them are checked before one is stored.
+- Without a rule against it, anyone who can reach the Worker can upload, and the bytes are
+  stored before a tick is asked. `checked user != "".` in `blob_stored`'s block refuses an
+  upload nobody signed in for, and the Worker then removes its file.
 - A request's tick that emits `blob_send(rid, id)` is answered with that file as the
   body: the program's `response(rid, 200, ctype, "")` gives the status and type (an
   empty type takes the file's own), and its `response_header` facts come too. So who
   may download what is a rule, and a property of `blob_send` proves it.
 - `blob_delete(rid, id)` removes a file. A program that declares no `blob_delete` can
-  remove nothing: `examples/casefile/casefile.ol` keeps originals that way.
+  remove nothing: `examples/casefile/casefile.ol` (there) keeps originals that way.
 
 The Worker is trusted for this: that it stores what it was sent under the id it reports,
 reports the right hash, and serves the file `blob_send` names. The proofs cover the
@@ -3545,11 +3564,29 @@ by that.
 **`--cache-gets`**: the Durable Object remembers the reply to a GET that changed nothing,
 sent nothing and made no request, until the next tick that changes the state. Each such
 reply carries an ETag (this build of the program and the state's version) with
-`Cache-Control: no-cache`, so a browser asks again every time and gets a 304 until the
-state changes. Only use the flag when a GET's reply depends on nothing but the request
-and the state. A rule that compares `rid` with a time (say, a page that shows posts once
-their date has passed) would give a stale page. Publishing from a `clock` tick, which
-changes the state, is fine.
+`Cache-Control: private, no-cache`, so a browser asks again every time and gets a 304 until
+the state changes. A reply is kept for requests with the same path and query and the same values of
+the headers the rules read. None is kept if a rule may read any header, if the request has a
+cookie, an `Authorization` header or a signed-in user, if the reply sets a cookie or says
+`private` or `no-store`, or if a second run of the tick, with another `random`, another id
+and the time a day later, gives another reply. At most 256 replies are kept, 8 MiB together.
+What that second run cannot see is a time further off: a page that shows posts once their
+date has passed can stay stale when the date is more than a day away. Publishing from a
+`clock` tick, which changes the state, is fine.
+
+**Settings**: variables of the deployment (`[vars]` in `wrangler.toml`), beside
+`ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`:
+
+| variable | |
+|---|---|
+| `OL_MAX_FIELDS` | the most form fields, headers or cookies in a request (2000) |
+| `OL_NET_DEADLINE` | the seconds a `to net` request has for its whole reply (60) |
+| `OL_CLOCK_BATCH` | how many instances the clock reaches each minute (400) |
+| `OL_MAX_INSTANCES` | how many instances there may be (10000) |
+| `OL_ALLOW_CROSS_ORIGIN_POST` | `1` lets pages of other sites send requests that change state |
+| `OL_NET_ALLOW_HTTP_SECRETS` | hosts that secrets may go to without encryption, separated by commas; `1` is any |
+| `OL_SHOW_ERRORS` | `1` puts the reason of a 500 in the reply, which can name the program's facts (for `wrangler dev`) |
+| `OL_DEV_USER` | who everyone is while Access is off (for `wrangler dev`) |
 
 WebAssembly would not make things more compatible: the core compiled by js_of_ocaml
 runs on any Workers runtime, and starts in about 0.1 s (decoding a large program is most
@@ -3700,9 +3737,9 @@ What happens when something goes wrong, and the limits:
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
 | OCaml 5's domains and parallel garbage collector | trusted, like the OCaml compiler |
-| `olserve.js` (the core as a server on Cloudflare, `runtime/web/olserve.ml`) | the same proved code, compiled by js_of_ocaml: the incremental tick on a carried state (`gst_tick`), the outcome checks (`key_step`, `answers_rows`), the inputs of each event (`inputs_of`, with JSON replies), the shared relations' messages (`share_step`, `snap_step`); trusted, small: wiring them as `runtime/src/server.ml` does, and the reply rules (`Server.respond`, copied) |
-| the Durable Object (`runtime/cloudflare/worker.js`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`), one object per instance (`--instances`), the blobs port (R2: a fresh id per upload, the hash it reports, serving the file `blob_send` names) and the access port | trusted, about 700 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
-| the Worker's check of Cloudflare Access assertions (RS256 against the team's published keys, audience, issuer, expiry) and the header `x-ol-user` it sets from it, never from a client | trusted; `runtime/cloudflare/access_test.mjs` runs a built Worker's handler on signed, expired, forged and unsigned assertions |
+| `olserve.js` (the core as a server on Cloudflare, `web/olserve.ml` in `Outcome-Lang/web`) | the same proved code, compiled by js_of_ocaml: the incremental tick on a carried state (`gst_tick`), the outcome checks (`key_step`, `answers_rows`), the inputs of each event (`inputs_of`, with JSON replies), the shared relations' messages (`share_step`, `snap_step`); messages read in a loop and checked with the verified encoder (`web/wire/ol_wire.ml`); trusted, small: wiring them as `runtime/src/server.ml` does, the reply rules (`Server.respond`, copied), and picking the fields of a JSON reply |
+| the Durable Object (`cloudflare/worker.js` in `Outcome-Lang/web`): storing each tick's change before sending, the connections, `fetch()` for `to net` (as the net port), the cron clock, cached GET replies (`--cache-gets`), one object per instance (`--instances`), the blobs port (R2: a fresh id per upload, the hash it reports, serving the file `blob_send` names) and the access port | trusted, about 1000 lines; Cloudflare's Durable Objects run one event at a time and store in SQLite |
+| the Worker's check of Cloudflare Access assertions (RS256 against the team's published keys, audience, issuer, expiry) and the header `x-ol-user` it sets from it, never from a client | trusted; `tests/worker/access.mjs` in `Outcome-Lang/web` runs a built Worker's handler on signed, expired, forged and unsigned assertions |
 | `password_hash` through `node:crypto`'s PBKDF2 on Cloudflare | trusted, like digestif; the same function, which the test vectors pin down |
 | with `OL_PLOCAL=1` only (off by default): running a serial local tick on just the partitions it may touch | the tick, the choice of partitions and the splice are proved (`PLocal.pl_tick_correct`, extracted); trusted: the cache it assumes (`PLocal.cache_ok`, kept by `runtime/src/plocal.ml`): for the current state, the remembered quiet tick of the global facts (`quiet_glob`) and of each partition with state (`quiet_part`), one per such partition, and `prep`, `crels` and `tick_local` remembered per program or set of input relations. `OL_PLOCAL=check` runs the full tick too and stops on a difference, and `runtime/bench/plcheck.ml` does so with random messages for any program |
 | each connection's share of a tick's changes, computed once for all connections (`Share.share_all`: each scoped relation diffed once with `rel_prep`, each connection's scope found once per scope relation with `conn_scope`, the diff routed with `conn_sync`, falling back to the definition on states `sorted_b` rejects, skipping a relation whose diff is empty while its scope relation is unchanged): the same messages, in the same order, as each connection's `sync_texts` of the open relations and of its `scoped` views, for all states | proved in Rocq (`Share.share_all_correct`, built on `Replica.conn_sync_correct`), extracted to OCaml |

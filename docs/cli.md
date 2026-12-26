@@ -83,7 +83,6 @@ Graceful shutdown: sending `SIGINT`, `SIGTERM`, or Windows `Ctrl+C`/`Ctrl+Break`
 | `ol gen wasm FILE [OUT.wasm] [--sandbox] [--strict] [LIMITS]` | Emit a certified cross-tick WebAssembly module (`ol-carried-proved-v1`, with `load`/`step`/`dump`/`reclaim`/`ctop`) and sidecar certificate `OUT.wasm.olcert`, usable with `olverify` and `ol run --cert`. |
 | `ol gen ts FILE [OUT.ts]` | Generate a typed TypeScript client for `FILE`'s HTTP routes and WebSocket protocol. |
 | `ol gen code FILE OUT.cmxs` | Generate and compile an OCaml native GIR plugin for `ol run --gen`. |
-| `ol gen cloudflare FILE OUT_DIR` | Package a Cloudflare Worker deployment bundle. |
 
 ### `ol verify FILE.wasm [OPTIONS]`
 
@@ -139,7 +138,7 @@ The following optional hosts and tools live in dedicated repositories under the 
 - **`olcoord`** (verified delegation authority coordinator): [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator)
 - **`ol-desktop` / `ol-wasm`** (native WebView2/WebKit/WebKitGTK desktop host & terminal emulator): [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop)
 - **`olhost`** (experimental headless OS-effect runtime): [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless)
-- **`ol-dom.js` / `olweb` / Cloudflare Workers**: [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web)
+- **`ol-cloudflare`** (writes a program as a Cloudflare Worker), **`ol-dom.js`** and **`olweb`**: [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web)
 
 ---
 
