@@ -94,6 +94,13 @@ theories/WasmBridge.v
 theories/WasmRows.v
 theories/WasmMerge.v
 theories/WasmSearch.v
+theories/Lookup.v
+theories/WasmLookup.v
+theories/WasmLookupRun.v
+theories/WasmLookupNum.v
+theories/WasmLookupStr.v
+theories/WasmLookupCall.v
+theories/WasmLookupInst.v
 theories/WasmMergeV.v
 theories/WasmMergeOrigin.v
 theories/WasmSortV.v
@@ -275,6 +282,7 @@ theories/GirInPlace.v
 theories/GirInPlaceIns.v
 theories/GirFrame.v
 theories/GirSimp.v
+theories/GirLookup.v
 theories/GirFuse.v
 theories/GirFuseGroup.v
 theories/GirFuseView.v

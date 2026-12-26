@@ -259,6 +259,61 @@ Definition first_below (upper : bool) (k x : gv) : bool :=
   | _ => false
   end.
 
+(** Whether a row's first column is the key. *)
+Definition key_is (k x : gv) : bool := first_below true k x && negb (first_below false k x).
+
+(** ** The rows with a key, in one search ([PLookup])
+
+    What the search computes on any table, as a function of the tests' answers
+    row by row: on a table sorted by its first column, the rows with the key
+    ([Lookup.lookup_rows_filter]). *)
+Definition row_sat (p : gv -> bool) (t : list gv) (i : nat) : bool :=
+  match nth_error t i with Some x => p x | None => false end.
+
+(** Halving without branches: from [lo], [n] rows on, to one row or none. *)
+Fixpoint lk_halve (fuel : nat) (sat : nat -> bool) (lo n : nat) : nat * nat :=
+  match fuel with
+  | O => (lo, n)
+  | S f =>
+      let h := Nat.div2 n in
+      if Nat.eqb h 0 then (lo, n) else lk_halve f sat (if sat (lo + h) then lo + h else lo) (n - h)
+  end.
+
+Fixpoint lk_search (fuel : nat) (sat : nat -> bool) (lo hi : nat) : nat :=
+  match fuel with
+  | O => lo
+  | S f =>
+      if Nat.ltb lo hi then
+        let m := Nat.div2 (lo + hi) in if sat m then lk_search f sat (S m) hi else lk_search f sat lo m
+      else lo
+  end.
+
+Definition lk_first (sat : nat -> bool) (len : nat) : nat :=
+  let r := lk_halve len sat 0 len in
+  if Nat.eqb (snd r) 0 then fst r else if sat (fst r) then S (fst r) else fst r.
+
+(** The rows from [a] on that pass, [S c] of them known to: one by one
+    [d] more times, then by halving. *)
+Fixpoint lk_run (d : nat) (sat : nat -> bool) (len a c : nat) : nat :=
+  if sat (a + S c) then
+    match d with
+    | O => S (fst (lk_halve (len - (a + S c)) sat (a + S c) (len - (a + S c))) - a)
+    | S d' => lk_run d' sat len a (S c)
+    end
+  else S c.
+
+(** The first row not below the key (a string's search keeps its last
+    comparison, a number's has no branches); how many have it from there. *)
+Definition lookup_first (k : gv) (t : list gv) : nat :=
+  let lt := row_sat (first_below false k) t in
+  match k with GS _ => lk_search (length t) lt 0 (length t) | _ => lk_first lt (length t) end.
+
+Definition lookup_count (k : gv) (t : list gv) : nat :=
+  let eq := row_sat (key_is k) t in
+  if eq (lookup_first k t) then lk_run 7 eq (length t) (lookup_first k t) 0 else O.
+
+Definition lookup_rows (k : gv) (t : list gv) : list gv := firstn (lookup_count k t) (skipn (lookup_first k t) t).
+
 (** A row below a key row. *)
 Definition row_below (k x : gv) : bool := match row_cmp x k with Lt => true | _ => false end.
 
@@ -455,6 +510,8 @@ Inductive prim : Type :=
                                below a key ([gbs], [first_below]) *)
 | PRBsearch (ts : list ty)  (* in a sorted table of rows, the number below a row ([gbs], [row_below]) *)
 | PTabEq (ts : list ty)     (* whether two tables hold the same rows ([tabs_eqb]) *)
+| PLookup (n : nat)         (* a sorted table of [n]-column rows and a key: the rows whose first
+                               column is the key ([lookup_rows]) *)
 | PArith (t : ctree)        (* an expression of the evaluator over the decoded arguments
                                ([CVar i]: argument [i]), only its result encoded: integer
                                arithmetic whose intermediate values may leave the native range *)
@@ -525,6 +582,11 @@ Definition prim_sem (p : prim) (vs : list gv) : option gv :=
       match tab_rows tg with Some t => bs_result (gbs bs_fuel (first_below upper k) t 0 (length t)) | None => None end
   | PTabEq _, [a; b] =>
       match tab_rows a, tab_rows b with Some x, Some y => Some (GB (tabs_eqb x y)) | _, _ => None end
+  | PLookup _, [tg; k] =>
+      match tab_rows tg with
+      | Some t => if in_range (Z.of_nat (length t)) then Some (GA (lookup_rows k t)) else None
+      | None => None
+      end
   | PRBsearch _, [tg; k] =>
       match tab_rows tg with Some t => bs_result (gbs bs_fuel (row_below k) t 0 (length t)) | None => None end
   | PRowDec ts, [GT gs] =>
@@ -717,6 +779,13 @@ Proof. reflexivity. Qed.
 
 Lemma prim_rbsearch : forall ts tg k, prim_sem (PRBsearch ts) [tg; k] =
   match tab_rows tg with Some t => bs_result (gbs bs_fuel (row_below k) t 0 (length t)) | None => None end.
+Proof. reflexivity. Qed.
+
+Lemma prim_lookup : forall n tg k, prim_sem (PLookup n) [tg; k] =
+  match tab_rows tg with
+  | Some t => if in_range (Z.of_nat (length t)) then Some (GA (lookup_rows k t)) else None
+  | None => None
+  end.
 Proof. reflexivity. Qed.
 
 Lemma prim_bsearch_GA : forall n u t k, prim_sem (PBsearch n u) [GA t; k] = bs_result (gbs bs_fuel (first_below u k) t 0 (length t)).

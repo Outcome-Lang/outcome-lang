@@ -30,7 +30,7 @@ From OC Require Import Types Order Expr Plan Gir WasmSub GirWasm GirWasmProof Gi
   WasmPrims WasmBridge WasmRows WasmMerge WasmMergeV WasmSortV WasmSortCall WasmCopy WasmRowOrigin WasmRowFoot
   WasmArrList WasmPrimArrPtr WasmPairs WasmRowsList WasmPrimMergeL WasmPrimMergeLL WasmPrimSortL
   WasmLib WasmLibFoot WasmLibStFoot WasmLibStRFoot.
-From OC Require WasmAppendP WasmAppendPCall WasmTabFoldPV WasmTabFoldPCall WasmGroupFoldPCall WasmPrimTabEq
+From OC Require WasmAppendP WasmAppendPCall WasmTabFoldPV WasmTabFoldPCall WasmGroupFoldPCall WasmPrimTabEq WasmLookupInst
   WasmClosureInst WasmClosure2.
 From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
@@ -406,6 +406,7 @@ Proof.
   try exact (tabfold_st_okR _ _ _ _ _ H);
   try exact (gfold_st_okR proved_lib_st _ _ _ _ eq_refl H);
   try exact (tabeq_st_okR _ _ _ _ _ H);
+  try exact (WasmLookupInst.lookup_st_okR proved_lib_st _ _ _ _ eq_refl H);
   try exact (listeq_st_okR _ _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;

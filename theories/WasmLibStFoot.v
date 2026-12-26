@@ -12,7 +12,7 @@ From Stdlib Require Import ZArith NArith List Bool String Lia.
 From OC Require Import Types Gir WasmSub GirWasm GirWasmLibFoot WasmLib WasmLibFoot.
 From OC Require Import WasmMergeV WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
 From OC Require Import WasmRowsList WasmPrimSortL WasmPrimMergeLL WasmPrimJoinNil.
-From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosureInst WasmPrimTabEq.
+From OC Require WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosureInst WasmPrimTabEq WasmLookupInst.
 From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr.
 Import ListNotations.
 
@@ -26,6 +26,7 @@ Proof.
   try exact (WasmTabFoldPCall.tabfold_st_okF _ _ _ _ _ H);
   try exact (WasmGroupFoldPCall.gfold_st_okF proved_lib_st _ _ _ _ eq_refl H);
   try exact (WasmPrimTabEq.tabeq_st_okF proved_lib_st _ _ _ _ H);
+  try exact (WasmLookupInst.lookup_st_okF proved_lib_st _ _ _ _ eq_refl H);
   try exact (WasmPrimListEq.listeq_st_okF proved_lib_st _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;

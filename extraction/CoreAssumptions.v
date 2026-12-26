@@ -5,7 +5,7 @@
 From OC Require Import Safety Termination Props Temporal Static Answers
   Live Flow CostCheck IncrProof Parallel Partition Replica Share Codec
   Keep Surface Cache.
-From OC Require Demand GirSimp Reuse.
+From OC Require Demand GirLookup GirSimp Reuse.
 
 Print Assumptions Safety.tick_eq.
 Print Assumptions Safety.tick_sound.
@@ -46,5 +46,7 @@ Print Assumptions Cache.answers_ok_c_sound.
 Print Assumptions Demand.tick_dm.
 Print Assumptions Demand.ticks_dm.
 Print Assumptions GirSimp.simp_prog_eq.
+Print Assumptions GirLookup.lk_codec_load.
+Print Assumptions GirLookup.lk_codec_tick.
 Print Assumptions Reuse.tick_reuse.
 Print Assumptions Reuse.reuse_req_ok_ren.

@@ -3,7 +3,7 @@
    f_strcmp, on random inputs written into the memory, and its result is
    compared with a reference (another proved function, or OCaml).
    Covered: PSortPairs by hash grouping against the plain sort, and the
-   proved OParseInt, OPrefix and OCharLen entries against prim_sem.
+   proved OParseInt, OPrefix, OCharLen and PLookup entries against prim_sem.
    Without wasmtime it prints a notice and succeeds. *)
 open Oc_core
 
@@ -128,6 +128,66 @@ let check_insrows () =
   done;
   Printf.printf "prims_wasm_agree: %d proved insertion list/vector, header, origin, frame and doubled growth checks passed\n" !checks
 
+(* The rows with a key, by one search (PLookup): a part of the table itself,
+   on sorted tables and on others, for keys in the table and keys not in it. *)
+let check_lookup () =
+  let get = function Ok x -> x | Error e -> failwith e in
+  let checks = ref 0 and found = ref 0 in
+  let table = 16384 and key_at = 1024 and text i = 65536 + 16 * i in
+  Random.init 8313;
+  List.iter (fun strings ->
+    let kt = if strings then YS else YI in
+    let f = match proved_lib_st.pl_inst (PLookup 2) [ YA (YT [ kt; YI ]); kt ] with
+      | Some (YA _, f) -> f | _ -> failwith "missing proved lookup" in
+    let np = if strings then 4 else 3 in
+    let wrap =
+      { fn_params = (if strings then [ I32; I32; I32; I32 ] else [ I32; I32; I64 ]); fn_results = []; fn_locals = [ I32; I32 ];
+        fn_body = List.init np (fun i -> ILocalGet i) @
+          [ ICall 2; ILocalSet np; ILocalSet (np + 1);
+            IConst (I32, z 8); ILocalGet (np + 1); IStore (I32, None, z 0);
+            IConst (I32, z 12); ILocalGet np; IStore (I32, None, z 0) ] } in
+    let m = { (module_of []) with wm_funcs = [ alloc; f_strcmp; f; wrap ];
+      wm_exports = [ "memory", EMem; "hp", EGlobal 0; "lookup", EFunc 3 ] } in
+    let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "lookup encoder refuses" in
+    let inst = get (Wasmrt.instantiate (get (Wasmrt.compile bytes))) in
+    let run = get (Wasmrt.func inst "lookup" (if strings then "iiii:" else "iiI:")) in
+    (* keys in the order of the rows: a shared start, so that the strings differ late *)
+    let name k = String.make (k mod 5) 'a' ^ Printf.sprintf "k%03d" k in
+    let key k = if strings then GS (name k) else GI (z (k - 6)) in
+    for k = 0 to 15 do assert (Wasmrt.write inst (text k) (name k)) done;
+    for trial = 0 to 400 do
+      let n = if trial < 4 then trial else Random.int 60 in
+      let rows = List.init n (fun _ -> Random.int 14, Random.int 9) in
+      let rows = if trial mod 3 = 0 then rows
+        else List.sort_uniq (fun (a, x) (b, y) ->
+          if strings && a <> b then compare (name a) (name b) else compare (a, x) (b, y)) rows in
+      let n = List.length rows in
+      let data = String.concat "" (List.map (fun (k, v) ->
+        (if strings then le32 (text k) ^ le32 (String.length (name k)) else le64 (k - 6)) ^ le64 v) rows) in
+      assert (Wasmrt.write inst table data);
+      let tab = GA0 (List.map (fun (k, v) -> GT1 [ key k; GI (z v) ]) rows) in
+      for k = 0 to 15 do
+        incr checks;
+        assert (Wasmrt.write inst key_at (name k));
+        let args = if strings then [| table; n; key_at; String.length (name k) |] else [| table; n; k - 6 |] in
+        if Wasmrt.call run args = None then failwith "lookup trapped";
+        let hdr = Option.get (Wasmrt.read inst 8 8) in
+        let p = rd32 hdr 0 and c = rd32 hdr 4 in
+        let first = (p - table) / 16 in
+        if p < table || (p - table) mod 16 <> 0 || first + c > n then failwith "lookup result is not a part of the table";
+        let part = List.filteri (fun i _ -> first <= i && i < first + c) rows in
+        if prim_sem (PLookup 2) [ tab; key k ] <> Some (GA0 (List.map (fun (k, v) -> GT1 [ key k; GI (z v) ]) part)) then
+          failwith "lookup disagrees with prim_sem";
+        if trial mod 3 <> 0 then begin
+          if part <> List.filter (fun (j, _) -> j = k) rows then failwith "lookup on a sorted table misses rows";
+          found := !found + c
+        end;
+        if Wasmrt.read inst table (16 * n) <> Some data then failwith "lookup wrote to the table"
+      done
+    done) [ false; true ];
+  if !found = 0 then failwith "lookup found no row";
+  Printf.printf "prims_wasm_agree: %d proved lookups, by int and by string, agree with prim_sem (%d rows found)\n" !checks !found
+
 let check_text_primitives () =
   let ops = [ PUn OParseInt, [ YS ]; PBin OPrefix, [ YS; YS ]; PUn OCharLen, [ YS ] ] in
   let fs = List.map (fun (p, ats) ->
@@ -198,6 +258,7 @@ let () =
   else begin
     check_arr_list ();
     check_insrows ();
+    check_lookup ();
     check_text_primitives ();
     let m = module_of [ f_groupv [ YI ] YI; f_sortpairs [ YI ] YI ] in
     let bytes = match encode0 m with Some b -> string_of_chars b | None -> failwith "encoder refuses" in
